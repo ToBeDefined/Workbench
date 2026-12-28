@@ -103,6 +103,7 @@ export interface FacadeSessionsOptions {
     warn?(message: string, meta?: Record<string, unknown>): void;
   };
   getSessionExtras?: (threadId: string) => { configOptions?: unknown[]; modes?: unknown } | undefined;
+  shouldSuppressEvent?: (ev: DomainEventLike, info: { connectionId: string; threadId: string }) => boolean;
   onReplayOverflow?: (info: { connectionId: string; threadId: string; reason: string }) => void;
   onSlowConsumerDrop?: (info: { connectionId: string; threadId: string; reason: string }) => void;
 }
@@ -385,6 +386,12 @@ export class FacadeSessionsManager {
     if (view.historyIds.has(key) || view.deliveredKeys.has(key)) return;
     const seq = domainEventSeq(ev);
     if (seq !== undefined && seq <= view.lastDeliveredSeq) return;
+
+    if (this.opts.shouldSuppressEvent?.(ev, { connectionId: view.connId, threadId: view.threadId })) {
+      this.rememberDelivered(view, key);
+      if (seq !== undefined && seq > view.lastDeliveredSeq) view.lastDeliveredSeq = seq;
+      return;
+    }
 
     const notifications = mapDomainEventToSessionUpdates(ev, view.threadId);
     for (const n of notifications) {
