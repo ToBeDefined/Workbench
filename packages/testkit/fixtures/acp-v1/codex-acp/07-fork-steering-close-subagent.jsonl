@@ -1,0 +1,10 @@
+{"dir":"out","t":1798467363286,"frame":{"jsonrpc":"2.0","id":8,"method":"session/fork","params":{"sessionId":"01a2bd02-1b46-7631-b863-4d80d4e3e2d8","cwd":"$WORKDIR","mcpServers":[]}}}
+{"dir":"in","t":1798467363288,"frame":{"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found","data":"session/fork"},"id":8}}
+{"dir":"out","t":1798467363288,"frame":{"jsonrpc":"2.0","id":9,"method":"_session/steering","params":{"sessionId":"01a2bd02-1b46-7631-b863-4d80d4e3e2d8","prompt":[{"type":"text","text":"idle steering probe"}],"_meta":{"steering":{"queue":"steering","idleBehavior":"promptRequired"}}}}}
+{"dir":"in","t":1798467363289,"frame":{"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found","data":"_session/steering"},"id":9}}
+{"dir":"out","t":1798467363290,"frame":{"jsonrpc":"2.0","id":10,"method":"session/prompt","params":{"sessionId":"01a2bd02-1b46-7631-b863-4d80d4e3e2d8","prompt":[{"type":"text","text":"WB_ACP_SUBAGENT_MARKER delegate small task"}]}}}
+{"dir":"in","t":1798467363312,"frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2bd02-1b46-7631-b863-4d80d4e3e2d8","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"CODEX_LOCAL_MOCK_REPLY_OK"}}}}}
+{"dir":"in","t":1798467363312,"frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2bd02-1b46-7631-b863-4d80d4e3e2d8","update":{"sessionUpdate":"usage_update","used":65,"size":258400}}}}
+{"dir":"in","t":1798467363313,"frame":{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":10}}
+{"dir":"out","t":1798467364315,"frame":{"jsonrpc":"2.0","id":11,"method":"session/close","params":{"sessionId":"01a2bd02-1b46-7631-b863-4d80d4e3e2d8"}}}
+{"dir":"in","t":1798467364316,"frame":{"jsonrpc":"2.0","result":{},"id":11}}

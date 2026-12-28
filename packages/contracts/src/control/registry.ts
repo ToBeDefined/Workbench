@@ -1,5 +1,6 @@
 import type { ControlMethodSpec } from './core.js';
 import { coreControlSpecs } from './core.js';
+import { sessionControlSpecs } from './session.js';
 
 export type { ControlMethodSpec } from './core.js';
 export type SpecGroupInput =
@@ -97,4 +98,4 @@ export function assertRegistryMatchesRouterMethods(registryLike: ControlSpecRegi
   }
 }
 
-export const registry: ControlSpecRegistry = composeControlSpecs([coreControlSpecs]);
+export const registry: ControlSpecRegistry = composeControlSpecs([coreControlSpecs, sessionControlSpecs]);

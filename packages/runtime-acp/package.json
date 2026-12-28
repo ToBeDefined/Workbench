@@ -1,0 +1,80 @@
+{
+  "name": "@wb/runtime-acp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "exports": {
+    "./config-options": {
+      "types": "./dist/config-options.d.ts",
+      "source": "./src/config-options.ts",
+      "default": "./dist/config-options.js"
+    },
+    "./driver": {
+      "types": "./dist/driver.d.ts",
+      "source": "./src/driver.ts",
+      "default": "./dist/driver.js"
+    },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "source": "./src/errors.ts",
+      "default": "./dist/errors.js"
+    },
+    "./event-map": {
+      "types": "./dist/event-map.d.ts",
+      "source": "./src/event-map.ts",
+      "default": "./dist/event-map.js"
+    },
+    "./host-bridge": {
+      "types": "./dist/host-bridge.d.ts",
+      "source": "./src/host-bridge.ts",
+      "default": "./dist/host-bridge.js"
+    },
+    "./launch": {
+      "types": "./dist/launch.d.ts",
+      "source": "./src/launch.ts",
+      "default": "./dist/launch.js"
+    },
+    "./mcp-inject": {
+      "types": "./dist/mcp-inject.d.ts",
+      "source": "./src/mcp-inject.ts",
+      "default": "./dist/mcp-inject.js"
+    },
+    "./permission-router": {
+      "types": "./dist/permission-router.d.ts",
+      "source": "./src/permission-router.ts",
+      "default": "./dist/permission-router.js"
+    },
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "source": "./src/session.ts",
+      "default": "./dist/session.js"
+    },
+    "./steering": {
+      "types": "./dist/steering.d.ts",
+      "source": "./src/steering.ts",
+      "default": "./dist/steering.js"
+    },
+    "./subagents": {
+      "types": "./dist/subagents.d.ts",
+      "source": "./src/subagents.ts",
+      "default": "./dist/subagents.js"
+    },
+    "./turn-tracker": {
+      "types": "./dist/turn-tracker.d.ts",
+      "source": "./src/turn-tracker.ts",
+      "default": "./dist/turn-tracker.js"
+    }
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.16.1",
+    "@wb/contracts": "workspace:*",
+    "@wb/protocol": "workspace:*",
+    "@wb/runtime-core": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

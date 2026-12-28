@@ -386,7 +386,7 @@ describe('M0-DMN-01 route loading, registry parity, and startup health', () => {
     const rt = await startTestDaemon({ workbenchHome: home, ompBinaryPath: fakeOmp });
 
     expect(rt.router.methods()).toEqual(registry.methods());
-    expect(rt.router.methods()).toHaveLength(Object.keys(coreControlSpecs).length);
+    expect(rt.router.methods()).toHaveLength(registry.size);
 
     const client = await connectClient(rt.socketPath);
     const t0 = performance.now();

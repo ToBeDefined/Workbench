@@ -92,15 +92,19 @@
   },
   "dependencies": {
     "@wb/artifacts": "workspace:*",
+    "@wb/context": "workspace:*",
     "@wb/contracts": "workspace:*",
     "@wb/jobs": "workspace:*",
     "@wb/kernel": "workspace:*",
     "@wb/native-bridge": "workspace:*",
+    "@wb/orchestration": "workspace:*",
     "@wb/policy": "workspace:*",
     "@wb/protocol": "workspace:*",
+    "@wb/runtime-acp": "workspace:*",
     "@wb/runtime-core": "workspace:*",
     "@wb/runtime-omp": "workspace:*",
     "@wb/storage": "workspace:*",
+    "@wb/tool-gateway": "workspace:*",
     "@wb/workspace": "workspace:*",
     "zod": "^4.6.7"
   }

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": 1,
+  "captureMethod": "local_mock_loopback",
+  "externalPaidModelCalls": false,
+  "totalCostUsd": 0,
+  "recordedAt": "2026-12-28T14:16:05.438Z",
+  "loopbackOnly": true,
+  "sdkPinForClient": "2.16.1",
+  "agents": [
+    {
+      "slug": "omp-acp",
+      "agentName": "omp",
+      "version": "19.8.15",
+      "sdkVersion": "omp-embedded-acp-v1/19.8.15",
+      "directory": "omp-acp",
+      "scenarioFiles": [
+        "01-initialize.jsonl",
+        "02-session-new-config.jsonl",
+        "03-prompt-tool-diff-usage.jsonl",
+        "04-permission-allow-once.jsonl",
+        "05-session-load.jsonl",
+        "06-session-resume.jsonl",
+        "07-fork-steering-close-subagent.jsonl"
+      ]
+    },
+    {
+      "slug": "claude-code-acp",
+      "agentName": "@zed-industries/claude-code-acp",
+      "version": "0.16.2",
+      "sdkVersion": "0.14.1",
+      "directory": "claude-code-acp",
+      "scenarioFiles": [
+        "01-initialize.jsonl",
+        "02-session-new-config.jsonl",
+        "03-prompt-tool-diff-usage.jsonl",
+        "04-permission-allow-once.jsonl",
+        "05-session-load.jsonl",
+        "06-session-resume.jsonl",
+        "07-fork-steering-close-subagent.jsonl"
+      ]
+    },
+    {
+      "slug": "codex-acp",
+      "agentName": "codex-acp",
+      "version": "0.16.0",
+      "sdkVersion": "native-rust-codex-acp/0.16.0",
+      "directory": "codex-acp",
+      "scenarioFiles": [
+        "01-initialize.jsonl",
+        "02-session-new-config.jsonl",
+        "03-prompt-tool-diff-usage.jsonl",
+        "04-permission-allow-once.jsonl",
+        "05-session-load.jsonl",
+        "06-session-resume.jsonl",
+        "07-fork-steering-close-subagent.jsonl"
+      ]
+    }
+  ],
+  "unavailableAgents": []
+}
