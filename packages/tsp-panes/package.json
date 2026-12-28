@@ -53,6 +53,7 @@
   "dependencies": {
     "@stencil-hq/tern": "1.0.6",
     "@wb/contracts": "workspace:*",
+    "@wb/protocol": "workspace:*",
     "zod": "^4.6.7"
   }
 }
