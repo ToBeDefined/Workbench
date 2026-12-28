@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { coreControlSpecs } from '@wb/contracts/control/core';
+import { sessionControlSpecs } from '@wb/contracts/control/session';
 import { registry } from '@wb/contracts/control/registry';
 import type { AgentDriver } from '@wb/contracts/agent';
+import type { DriverFactory, SessionService } from '@wb/orchestration/session-service';
 import { UdsServer } from '@wb/protocol/uds-server';
 import type { RpcRouter } from '@wb/protocol/router';
 import { openDatabase, closeDatabase, type WorkbenchDb } from '@wb/storage/db';
@@ -17,6 +19,7 @@ import {
   loadRouteModules,
 } from './router-loader.js';
 import { RunService, type RunServiceHooks } from './services/run-service.js';
+import { createM1Services, type M1Services } from './composition-m1.js';
 import { DaemonMetricsMonitor, runDoctorChecks, type DoctorReport } from './services/doctor-service.js';
 
 export interface StartDaemonOptions extends ResolveDaemonConfigInput {
@@ -26,6 +29,9 @@ export interface StartDaemonOptions extends ResolveDaemonConfigInput {
   routesDirs?: string[];
   hooks?: RunServiceHooks;
   outboundHighWaterBytes?: number;
+  sessionServiceDrivers?: Record<string, AgentDriver | DriverFactory>;
+  allowedObservedRoots?: string[];
+  autoApprovePermissions?: boolean;
 }
 
 export interface DaemonRuntime {
@@ -35,6 +41,8 @@ export interface DaemonRuntime {
   udsServer: UdsServer;
   runService: RunService;
   monitor: DaemonMetricsMonitor;
+  sessionService: SessionService;
+  m1Services: M1Services;
   socketPath: string;
   epoch: string;
   startedAt: number;
@@ -63,6 +71,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
   let db: WorkbenchDb | undefined;
   let monitor: DaemonMetricsMonitor | undefined;
   let runService: RunService | undefined;
+  let m1Services: M1Services | undefined;
 
   try {
     db = openDatabase(cfg.dbPath);
@@ -111,12 +120,28 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       ...(input.hooks !== undefined ? { hooks: input.hooks } : {}),
     });
 
+    m1Services = await createM1Services({
+      db,
+      config: cfg,
+      runService,
+      policyEngine,
+      ...(input.sessionServiceDrivers !== undefined ? { sessionServiceDrivers: input.sessionServiceDrivers } : {}),
+      ...(input.allowedObservedRoots !== undefined ? { allowedObservedRoots: input.allowedObservedRoots } : {}),
+      ...(input.autoApprovePermissions !== undefined ? { autoApprovePermissions: input.autoApprovePermissions } : {}),
+    });
+
     const rs = runService;
     const monitorRef = monitor;
     const dbRef = db;
+    const m1Ref = m1Services;
     const routeContext: Record<string, unknown> = {
       runService: rs,
       coreControlSpecs,
+      sessionControlSpecs,
+      sessionService: m1Ref.sessionService,
+      contextFabric: m1Ref.contextFabric,
+      toolGateway: m1Ref.toolGateway,
+      m1Services: m1Ref,
       runDoctor: () => runDoctorChecks({ config: cfg, db: dbRef, monitor: monitorRef }),
     };
 
@@ -143,6 +168,8 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       udsServer,
       runService: rs,
       monitor: monitorRef,
+      sessionService: m1Ref.sessionService,
+      m1Services: m1Ref,
       socketPath: cfg.socketPath,
       epoch: cfg.epoch,
       startedAt,
@@ -151,6 +178,13 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
         if (stopPromise) return stopPromise;
         stopPromise = (async () => {
           try { monitorRef.stop(); } catch {}
+          // M1 graceful shutdown order: stop new SessionService prompts & close bindings, then M0 RunService, then UDS, then DB.
+          try {
+            await m1Ref.sessionService.closeAll({ park: cfg.closeBindingsOnShutdown === 'park' });
+          } catch {}
+          for (const fn of m1Ref.disposables) {
+            try { await fn(); } catch {}
+          }
           try { await rs.stop(opts); } catch {}
           try { await udsServer.close(); } catch {}
           try { closeDatabase(dbRef); } catch {}
@@ -161,6 +195,12 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
     return runtime;
   } catch (err) {
     try { monitor?.stop(); } catch {}
+    if (m1Services) {
+      try { await m1Services.sessionService.closeAll({ park: false }); } catch {}
+      for (const fn of m1Services.disposables) {
+        try { await fn(); } catch {}
+      }
+    }
     try { if (runService) await runService.stop({ graceMs: 1_000 }); } catch {}
     try { if (db) closeDatabase(db); } catch {}
     try { await udsServer.close(); } catch {}
