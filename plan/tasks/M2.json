@@ -685,35 +685,53 @@
       "size": "M",
       "priority": "P1",
       "packages": [
-        "@wb/web-server"
+        "@wb/web-server",
+        "@wb/web-client"
       ],
       "dependsOn": [
         "M2-POL-03",
         "M0-PRO-01"
       ],
       "files": [
-        "packages/web-server/**"
+        "packages/web-server/package.json",
+        "packages/web-server/tsconfig.json",
+        "packages/web-server/src/server.ts",
+        "packages/web-server/src/routes.ts",
+        "packages/web-server/src/auth.ts",
+        "packages/web-server/test/server.test.ts",
+        "clients/web/package.json",
+        "clients/web/index.html",
+        "clients/web/styles.css",
+        "clients/web/src/main.js",
+        "clients/web/src/api.js",
+        "clients/web/src/reducer.js",
+        "clients/web/test/reducer.test.mjs"
       ],
-      "scope": "实现无重型前端依赖的本机 HTTP 审批/状态页：查看待审批 gate 与任务摘要、批准/拒绝并附一句话、看最近截图缩略图链接；供 Tailscale 或局域网内手机浏览器访问。",
+      "scope": "实现零依赖本机 Web 审批/状态服务（packages/web-server）与统一浏览器前端骨架（clients/web 基础版）：复用同一组 `/api/v1/*` 路由常量（WEB_API_ROUTES）与同一套 fragment 换 HttpOnly cookie + CSRF 机制，M5 在此之上扩展远程路由与页面，不另建第二套前端或第二套路径。",
       "nonGoals": [
         "不实现完整聊天/diff 编辑器 Web 版（那部分由 Tern 远程提供）",
         "默认不绑定 `0.0.0.0`（默认 `127.0.0.1`，远程绑定需显式开启并强制认证）"
       ],
       "interfaces": [
-        "`startApprovalWebServer({bind, port, gateService, tokenStore})`：默认绑 `127.0.0.1` 随机端口；所有 `/api/*` 请求校验短期 bearer token 或 exchange 后 HttpOnly SameSite cookie + CSRF token",
-        "首次访问 URL 把 secret 放在 `#fragment`（如 `http://host:port/#t=<token>`），前端 JS 取出后立即 `history.replaceState` 抹掉并 POST `/api/session/exchange` 换 HttpOnly cookie（secret 不进 URL query/Referer/服务端访问日志）",
-        "API：`GET /api/gates`、`POST /api/gates/:id/resolve`（带 `Idempotency-Key` header）、`GET /api/tasks`（只读摘要）"
+        "`packages/web-server/package.json`：`name: \"@wb/web-server\"`，`type: \"module\"`，exports 含 `./server`、`./routes`、`./auth`（已在 `plan/package-exports-contract.json` 预声明，供 `M5-WAP-01` 跨包复用 `./auth` 与静态服务助手）；`clients/web/package.json`：`name: \"@wb/web-client\"`, `private: true`, `type: \"module\"`, `scripts.test: \"node --test test/\"`（零第三方运行依赖）",
+        "`startApprovalWebServer({ bind, port, gateService, tokenStore, staticDir, publicOrigin?, trustedProxyCidrs? })`：默认绑 `127.0.0.1` 随机端口（绑定非 loopback 必须显式配置 TLS 与 token 认证）；**本机 TCP Web 同样强制认证、绝不裸奔**（UDS owner 通道除外）：所有 `/api/v1/*` 请求校验短期一次性 token 兑换后的 HttpOnly SameSite=Strict cookie + CSRF token（mutation 校验 `X-CSRF-Token` 与 `Idempotency-Key` header）。本机 TCP 安全基线与 M5 同源（吸取 Ray CVE-2025-62593 / Ollama CVE-2024-28224 / MCP GHSA-9h52-p55h-vw2f 本机服务被恶意网页 DNS rebinding/跨站请求攻陷教训）：① **Host 精确含端口白名单**（默认只允许 `127.0.0.1:<port>`、`localhost:<port>` 等显式监听 host:port，拒绝其他 Host 头——防恶意网页把域名 A 记录重绑定到 127.0.0.1 后携带同源 Origin 调本机 API）；② 非 GET/HEAD 强制 `Content-Type: application/json` + 精确 `Origin`（拒绝 `null`）+ `X-CSRF-Token`；③ 完整 CSP（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`）+ `X-Frame-Options: DENY` + `Referrer-Policy: no-referrer` + `Cache-Control: no-store` + `X-Content-Type-Options: nosniff`；④ token exchange 与登录失败限流（**`127.0.0.1` TCP 不豁免失败封禁**，只有 UDS owner 标记连接豁免）；⑤ **绝不使用 `User-Agent` 是否以 `Mozilla` 开头或是否含浏览器字样做任何认证/放行判断**（Firefox/Safari fetch 可自定义 User-Agent）；⑥ cookie 与 CSRF 助手签名支持可选 `cookieName`（供 `M5-WAP-01` 传 `__Host-wb_session`）：`requireCookieAndCsrf(req, store, opts?: { cookieName?: string, expectedOrigin?: string })`、`buildSessionCookie(token, opts?: { cookieName?: string, secure?: boolean, maxAgeSeconds?: number })`（当 `cookieName` 以 `__Host-` 开头强制输出 `Secure; Path=/` 且无 `Domain`）",
+        "**路由常量唯一来源**：所有 API 路由引用从 `@wb/contracts/control/core` 导入的 `WEB_API_ROUTES`（M2 使用 `exchange`、`gates`、`gateResolve`、`tasks` 子集，路径形如 `POST /api/v1/session/exchange`、`GET /api/v1/gates`、`POST /api/v1/gates/:id/resolve`、`GET /api/v1/tasks`），**禁止再出现 `/api/gates` 无 `/v1` 前缀的旧路由**，禁止硬编码第二份路由字符串",
+        "**统一静态前端托管**：`staticDir` 默认指向仓库 `clients/web` 根（发布包内随 `workbenchd` 附带 `clients/web` 资源目录，路径通过显式配置/包相对解析确定并启动自检存在），只放行 `index.html`、`styles.css`、`/src/*.js` 白名单文件（realpath 必须位于 staticDir 内防目录穿越，HTML 与 API 响应带 `Cache-Control: no-store`、CSP `default-src 'self'`（`script-src 'self'` 禁内联脚本）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`）；**`packages/web-server` 内不内嵌 HTML/JS 字符串**",
+        "`clients/web` 基础版（本任务创建，纯浏览器 `.js` ESM、禁 import `node:*` 与服务端 `.ts`、禁第三方 UI 框架/React/Vite）：`index.html` 用 `<script type=\"module\" src=\"/src/main.js\"></script>` 无内联脚本，`src/reducer.js` 为无 DOM 纯函数 `(state, action) => nextState`，`src/api.js` 导出 `createApiClient({ fetchImpl, getCsrfToken, baseUrl })` 与路径常量 `WEB_API_PATHS`（字面量路径与 `WEB_API_ROUTES` 的路径部分严格一致，由 Node 测试静态对齐 `control/core.ts` 源码），支持 fragment `#t=` 读取后立即 `history.replaceState` 抹除并 POST `WEB_API_ROUTES.exchange`",
+        "`packages/web-server/src/auth.ts` 导出可复用的 `issueTokenExchange`、`requireCookieAndCsrf`、`buildSessionCookie` 与 `serveStaticFile`（带 size 上限与白名单 realpath 校验），供 M2 本任务路由和 M5 `web-remote` 直接 import 复用，保持同一套 cookie/CSRF/安全头行为",
+        "对外服务函数提供 `approvalUrl` 生成（供后续 CLI/集成任务拼出带 `#t=<token>` 的配对 URL），M2 覆盖 gates 列表/审批与 tasks 摘要查询即可满足本机兜底审批闭环"
       ],
       "steps": [
-        "用 Node `node:http` 实现小路由与严格 JSON body 上限（64KB），所有响应带安全 header（CSP `default-src 'self'`、X-Content-Type-Options、Referrer-Policy no-referrer）",
-        "写内嵌单页 HTML+原生 JS（约 200 行）：自动拉取 gates、点击选项提交带幂等键请求、显示已解决状态与其他端同步刷新",
-        "提供 `wb web approval-url`（命令在集成任务或后续 CLI 中调用启动器返回配对 URL）所需的服务函数"
+        "用 `node:http` 实现 `server.ts` 与 `routes.ts`（只挂 `WEB_API_ROUTES` 中 M2 子集，严格 JSON body 上限 64KB 超出返回 413）与 `src/auth.ts`（HttpOnly cookie、CSRF、fragment token exchange、白名单静态文件与防穿越 realpath 校验）",
+        "创建 `clients/web` 基础骨架（package.json/index.html/styles.css/src/reducer.js/src/api.js/src/main.js）：实现 gates 列表、批准/拒绝带幂等键提交、已解决状态刷新与任务摘要列表，样式适配移动端触控目标 ≥44px 与 `prefers-color-scheme` 亮暗色",
+        "编写 `web-server/test/server.test.ts`（真实 `node:http` 127.0.0.1 随机端口 + fetch 全流程，含 exchange 后 `#t=` 不在后续请求头/Referer 泄露、CSRF 缺失拒绝、越权 scope 拒绝、并发 409 幂等）与 `clients/web/test/reducer.test.mjs`（`node --test` 测纯 reducer 与 `api.js` 路径对齐 `WEB_API_ROUTES`）"
       ],
       "tests": [
-        "无 token / 错 token 请求返回 401 且不回退默认 Owner 权限",
-        "带错误 CSRF header 的跨站 POST 返回 403",
-        "URL fragment 不在任何服务端请求日志中出现",
-        "重复 Idempotency-Key 不重复执行 gate resolve"
+        "`GET /api/gates` 返回 404，而 `WEB_API_ROUTES` 定义的 `/api/v1/gates` 正常；所有响应无内联脚本、安全 header 齐全",
+        "请求 `/` 返回的 `clients/web/index.html` 引用的 `/src/main.js`、`/styles.css` 均能 200 加载且来自 `clients/web`；目录穿越 `/src/../../package.json` 被拒绝",
+        "静态源码检查 `clients/web/src/*.js` 不含 `node:` import 或 React/Vite 引用；`api.js` 导出的 `WEB_API_PATHS` 路径集合与 `control/core.ts` 中 `WEB_API_ROUTES` 对应子集严格相等",
+        "无 cookie 调 mutation 401/403，有 cookie 无 CSRF 拒绝，exchange 后带齐 cookie+CSRF+Idempotency-Key 审批成功且重放幂等",
+        "本机 TCP 安全负向：伪造 Host `evil.example` 或 `127.0.0.1.evil.example` 请求本机端口被拒（DNS rebinding 防线）；`Origin: null` 或跨源 Origin POST 403；`text/plain` POST 415；HTML 响应含 `frame-ancestors 'none'` 与 `X-Frame-Options: DENY`；同 IP 连续兑换失败达到阈值后即使来自 `127.0.0.1` 也被限流拒绝"
       ],
       "verify": [
         "pnpm exec vitest run packages/web-server"
@@ -898,7 +916,7 @@
         "不修改 clients/tern-plugin/plugin.toml"
       ],
       "interfaces": [
-        "`package.json`：name `@wb/tsp-panes`，type module，预声明 `./runtime`、`./mission-pane`、`./mission-view-model`、`./launcher`、`./core-bridge-client` exports（Paseo source/default 模式，后续 TSP-02/03 不改本文件），dependencies：`\"@stencil-hq/tern\": \"1.0.6\"`、`\"@wb/contracts\": \"workspace:*\"`、`\"zod\"`（按仓库 workspace 版本规范），无 React 依赖（SDK 自带 jsx-runtime）",
+        "`package.json`：name `@wb/tsp-panes`，type module，预声明 `./runtime`、`./mission-pane`、`./mission-view-model`、`./launcher`、`./core-bridge-client`、`./pool-pane`、`./pool-view-model`（后两个由有序后续任务 `M3-LPB-01` 创建源文件，已在 `plan/package-exports-contract.json` 预声明） exports（Paseo source/default 模式，后续 TSP-02/03 不改本文件），dependencies：`\"@stencil-hq/tern\": \"1.0.6\"`、`\"@wb/contracts\": \"workspace:*\"`、`\"zod\"`（按仓库 workspace 版本规范），无 React 依赖（SDK 自带 jsx-runtime）",
         "`tsconfig.json`：extends 根 base，compilerOptions 加 `\"jsx\": \"react-jsx\"`、`\"jsxImportSource\": \"@stencil-hq/tern\"`（tsc 与 vitest esbuild 均读取此配置）",
         "`startTspPane(options: { app: string, mode: \"inline\" | \"screen\" | \"flow\", title: string, font?: \"sans\" | \"mono\", closable?: boolean, onEvent: (ev: PaneEvent) => void, onExit?: (code: number) => void }): Promise<TspPaneHandle | null>`：封装官方 `connect({ app })` → `session.open({ mode, font, title, closable })`；`connect` 返回 `null`（不在 Tern 内、屏幕/tmux 不支持 TSP 等）时返回 `null` 由调用方走文本/plain 降级，绝不崩溃",
         "`TspPaneHandle`：`{ surface, render(node: unknown): void, pushInputHandler(fn), close(): Promise<void>, closed: Promise<void> }`：内部捕获重复 key 导致的 `ViewError` 并转成结构化错误回调（不让异常炸掉 Node 进程）；消费 `for await (const input of session)` 把 TSP action/change/key/pointer 事件路由为 `PaneEvent`（含 item id、action id、value）交给上层 handler",

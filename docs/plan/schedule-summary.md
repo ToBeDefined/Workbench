@@ -9,12 +9,12 @@
 | 里程碑 | 任务数 | S / M / L | 总权重 (WU) | 本地波次数 | 里程碑内关键链 WU | P0 / P1 / P2 | 任务卡文件 |
 | --- | ---: | --- | ---: | ---: | ---: | --- | --- |
 | M0 · foundation | 31 | 2 / 24 / 5 | 70 | 10 | 25 | 28 / 3 / 0 | [`M0-foundation.md`](tasks/M0-foundation.md) |
-| M1 · acp-context | 26 | 1 / 20 / 5 | 61 | 8 | 22 | 23 / 3 / 0 | [`M1-acp-context.md`](tasks/M1-acp-context.md) |
+| M1 · acp-context | 26 | 1 / 19 / 6 | 63 | 8 | 22 | 23 / 3 / 0 | [`M1-acp-context.md`](tasks/M1-acp-context.md) |
 | M2 · tern-policy | 21 | 1 / 17 / 3 | 47 | 7 | 20 | 17 / 4 / 0 | [`M2-tern-policy.md`](tasks/M2-tern-policy.md) |
-| M3 · mobile-workflow | 36 | 4 / 25 / 7 | 82 | 8 | 24 | 32 / 4 / 0 | [`M3-mobile-workflow.md`](tasks/M3-mobile-workflow.md) |
+| M3 · mobile-workflow | 36 | 4 / 24 / 8 | 84 | 8 | 24 | 32 / 4 / 0 | [`M3-mobile-workflow.md`](tasks/M3-mobile-workflow.md) |
 | M4 · gitlab-delivery | 19 | 0 / 15 / 4 | 46 | 7 | 20 | 13 / 6 / 0 | [`M4-gitlab-delivery.md`](tasks/M4-gitlab-delivery.md) |
-| M5 · remote-runners | 20 | 1 / 18 / 1 | 41 | 11 | 24 | 13 / 7 / 0 | [`M5-remote-runners.md`](tasks/M5-remote-runners.md) |
-| **合计** | **153** | — | **347 WU** | — | 全局关键路径 **53 WU** | — | — |
+| M5 · remote-runners | 21 | 1 / 18 / 2 | 45 | 11 | 24 | 15 / 6 / 0 | [`M5-remote-runners.md`](tasks/M5-remote-runners.md) |
+| **合计** | **154** | — | **355 WU** | — | 全局关键路径 **53 WU** | — | — |
 
 > **WU（Work Unit）含义**：S = 1 WU（约 0.5 个聚焦人日或 1 个短 agent 块）、M = 2 WU（约 1 个聚焦人日）、L = 4 WU（约 2 个聚焦人日且需子检查点）。WU 用于相对工作量与关键路径比较，**不是日历承诺**；若单人串行，日历量级约等于总 WU × 0.6~1 人日，若按依赖动态并行 3~4 个 agent，墙钟时间主要由全局关键路径链与集成门决定。
 
@@ -54,15 +54,15 @@
 | W2 | 3 | 3 | `M0-CON-02` `M0-CON-03` `M0-STO-01` |
 | W3 | 8 | 7 | `M0-ART-01` `M0-CON-04` `M0-CON-05` `M0-NAT-01` `M0-RTM-01` `M0-STO-02` `M1-ACP-01` `M1-CTX-02` |
 | W4 | 11 | 11 | `M0-CON-06` `M0-KRN-01` `M0-POL-01` `M0-PRO-01` `M0-WSM-01` `M1-CTX-01` `M1-RTM-01` `M3-CON-01` `M3-RST-01` `M4-CON-01` `M5-SEC-02` |
-| W5 | 24 | 21 | `M0-JOB-01` `M0-KRN-02` `M0-LPB-01` `M0-OMP-02` `M0-WSM-02` `M1-ACP-02` `M1-CTX-03` `M1-CTX-08` `M1-HST-01` `M1-TGW-01` `M2-FAC-01` `M2-POL-01` `M2-TSP-01` `M3-FIX-01` `M3-PRF-01` `M3-RST-02` `M3-RST-03` `M3-RST-04` `M3-STO-01` `M4-GLB-01` `M4-VWR-01` `M5-RAT-01` `M5-SEC-01` `M5-WUI-01` |
-| W6 | 16 | 15 | `M0-KRN-03` `M0-OMP-03` `M0-WSM-03` `M1-ACP-03` `M1-HST-02` `M1-TGW-03` `M2-TSP-02` `M3-DEV-01` `M3-EVD-01` `M3-JOB-01` `M3-RST-05` `M3-WFL-01` `M4-CAP-01` `M4-FOR-01` `M4-GLB-02` `M5-PRO-01` |
+| W5 | 22 | 21 | `M0-JOB-01` `M0-KRN-02` `M0-LPB-01` `M0-OMP-02` `M0-WSM-02` `M1-ACP-02` `M1-CTX-03` `M1-CTX-08` `M1-HST-01` `M1-TGW-01` `M2-FAC-01` `M2-POL-01` `M2-TSP-01` `M3-FIX-01` `M3-RST-02` `M3-RST-03` `M3-RST-04` `M3-STO-01` `M4-GLB-01` `M4-VWR-01` `M5-RAT-01` `M5-SEC-01` |
+| W6 | 17 | 16 | `M0-KRN-03` `M0-OMP-03` `M0-WSM-03` `M1-ACP-03` `M1-HST-02` `M1-TGW-03` `M2-TSP-02` `M3-DEV-01` `M3-EVD-01` `M3-JOB-01` `M3-PRF-01` `M3-RST-05` `M3-WFL-01` `M4-CAP-01` `M4-FOR-01` `M4-GLB-02` `M5-PRO-01` |
 | W7 | 22 | 16 | `M0-DMN-01` `M0-TST-01` `M1-ACP-04` `M1-ACP-05` `M1-CTX-04` `M1-CTX-05` `M1-LPB-01` `M1-TGW-02` `M2-POL-02` `M3-DEV-02` `M3-EVD-04` `M3-MTC-00` `M3-OMP-01` `M3-UID-01` `M3-WFL-02` `M3-WFL-03` `M3-WSM-01` `M4-CIR-01` `M4-DOM-02` `M4-GLB-03` `M5-PRO-02` `M5-PRO-03` |
 | W8 | 19 | 17 | `M0-CLI-01` `M1-CTX-06` `M1-DLC-01` `M1-LPB-02` `M1-TST-01` `M2-TST-01` `M3-AND-01` `M3-DEV-03` `M3-DEV-04` `M3-IOS-01` `M3-IOS-02` `M3-UID-02` `M3-UID-03` `M3-UID-04` `M3-WFL-04` `M4-EVL-01` `M4-GLB-04` `M5-RUN-01` `M5-XFR-01` |
-| W9 | 8 | 5 | `M0-E2E-01` `M1-ORC-01` `M3-EVD-02` `M3-LPB-01` `M3-WFE-01` `M4-CAP-02` `M4-DOM-01` `M5-RUN-02` |
+| W9 | 7 | 4 | `M0-E2E-01` `M1-ORC-01` `M3-EVD-02` `M3-WFE-01` `M4-CAP-02` `M4-DOM-01` `M5-RUN-02` |
 | W10 | 7 | 5 | `M1-CLI-01` `M2-FAC-02` `M2-POL-03` `M3-EVD-03` `M4-CIW-01` `M5-RUN-03` `M5-XFR-02` |
 | W11 | 9 | 5 | `M1-DMN-01` `M2-FAC-03` `M2-NOT-01` `M2-PLG-01` `M2-WEB-01` `M4-CHS-01` `M5-RUN-04` `M5-SCH-01` `M5-XFR-03` |
-| W12 | 8 | 6 | `M1-E2E-01` `M2-FAC-04` `M2-PLG-02` `M2-PLG-03` `M2-TSP-03` `M4-VWR-02` `M5-SCH-02` `M5-WAP-01` |
-| W13 | 5 | 2 | `M2-FAC-05` `M2-PLG-04` `M2-PLG-05` `M4-VWR-03` `M5-SCH-03` |
+| W12 | 9 | 6 | `M1-E2E-01` `M2-FAC-04` `M2-PLG-02` `M2-PLG-03` `M2-TSP-03` `M4-VWR-02` `M5-SCH-02` `M5-WAP-01` `M5-WUI-01` |
+| W13 | 7 | 4 | `M2-FAC-05` `M2-PLG-04` `M2-PLG-05` `M3-LPB-01` `M4-VWR-03` `M5-SCH-03` `M5-SEC-03` |
 | W14 | 1 | 1 | `M2-DMN-01` |
 | W15 | 2 | 2 | `M2-E2E-01` `M3-DMN-01` |
 | W16 | 2 | 2 | `M3-E2E-01` `M4-DMN-01` |
@@ -71,4 +71,4 @@
 
 ## 4. 并行文件所有权审计
 
-校验器已对全部 153 个任务两两检查传递依赖关系与文件/目录前缀重叠：**0 组无序任务存在文件所有权重叠**。任何未列入 `dependsOn` 传递闭包的两个任务绝不会被要求同时修改同一文件或目录前缀。
+校验器已对全部 154 个任务两两检查传递依赖关系与文件/目录前缀重叠：**0 组无序任务存在文件所有权重叠**。任何未列入 `dependsOn` 传递闭包的两个任务绝不会被要求同时修改同一文件或目录前缀。

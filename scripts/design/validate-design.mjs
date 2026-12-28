@@ -14,6 +14,7 @@ for (const f of [
   'flows-delivery-remote.js',
   'flows-workspace.js',
   'flows-pool.js',
+  'flows-remote-security.js',
   'flows-data.js',
   'plan-data.js',
   'mockups-core.js',

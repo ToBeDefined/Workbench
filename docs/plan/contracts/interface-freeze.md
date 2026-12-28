@@ -37,9 +37,9 @@
 - **`package.json` 修改权与预声明 `exports`（关键并行保障）**：
   - 普通并行特性任务**绝不修改任何 `package.json` / `tsconfig.json`**（只往 `src/` 写自己 `files` 声明的新文件）。
   - 允许改某包 `package.json` 的只有：① 该包的**脚手架创建任务**；② 对该 `package.json` 拥有明确 `files` 所有权的 **`DMN` 组合根链任务**（如 `apps/workbenchd/package.json` 归 `M0-DMN-01`→…→`M5-DMN-01` 有序链，用于追加 workspace `dependencies` 字段，追加时不得删改既有 `exports`）；③ `M5-PRO-01` 给 `packages/protocol/package.json` 加 `ws`（依赖 `M0-PRO-01` 有序）。
-  - **预声明子路径数据源：`plan/package-exports-contract.json`**（已生成并随计划入库，从全部 153 个任务的 `files` 静态提取了 30 个包的 392 个非 test 公共子路径，含 `.ts` 与 `.tsx`——包含后续里程碑才创建的 `control/session.ts`、`forge.ts`、`wss-server.ts`、`mission-pane.tsx` 等）。`new-package.mjs` 创建包时自动把该包全部预声明子路径写进 `exports`（`./<sub>` → `{ types:'./dist/<sub>.d.ts', source:'./src/<sub>.ts', default:'./dist/<sub>.js' }`；`.tsx` 源文件对应 `./src/<sub>.tsx` 与 `./dist/<sub>.js` 同理映射，由 `sync-package-exports.mjs` 按实际后缀生成）。
+  - **预声明子路径数据源：`plan/package-exports-contract.json`**（已生成并随计划入库，从全部 154 个任务的显式 `files` 静态提取了 **37 个包的 419 个**非 test 公共子路径（全部包目录均以精确文件声明所有权、零 `/**` 包目录特例），含 `.ts` 与 `.tsx`——包含后续里程碑才创建的 `control/session.ts`、`forge.ts`、`wss-server.ts`、`mission-pane.tsx` 等）。`new-package.mjs` 创建包时自动把该包全部预声明子路径写进 `exports`（`./<sub>` → `{ types:'./dist/<sub>.d.ts', source:'./src/<sub>.ts', default:'./dist/<sub>.js' }`；`.tsx` 源文件对应 `./src/<sub>.tsx` 与 `./dist/<sub>.js` 同理映射，由 `sync-package-exports.mjs` 按实际后缀生成）。
   - 这样既保证 `exports` 是**显式子路径清单（无通配暴露私有实现）**，又保证未来才实现的文件从 scaffold 完成那一刻起就具备合法 exports——后续同包任务只创建对应文件，**永不改 `package.json` 加 exports**。需要手动核对或修复时由 scaffold/`DMN` 任务（仅对 `files` 里拥有的那个包）运行 `node scripts/sync-package-exports.mjs --only <pkgDir>`（只改该包 `package.json` 的 `exports` 字段）；`node scripts/sync-package-exports.mjs --check` 校验当前已存在的包全部符合契约。
-  - 两个整目录自包含包由各自唯一任务全权管理（`files` 为目录 `/**`）：`packages/web-server/**`（`M2-WEB-01`）与 `packages/web-remote/**`（`M5-WAP-01`）。其中 `packages/web-remote` 的公共入口固定为 **`@wb/web-remote/server`**（在 `src/server.ts` 导出 `startRemoteWebServer` 并在其 `package.json` `exports` 中显式声明 `"./server"`），供 `M5-DMN-01` 跨包 import。
+  - **禁止用包级 `/**` 目录所有权绕过 `package.json`/`exports` 预声明**（历史 8 个 `/**` 包已全部展开为精确 `package.json`、`tsconfig.json` 与 `src` 文件清单，由 `scripts/plan/audit-architecture.mjs` 强制检查每个含 TS 源码的目录都有显式 `package.json`/`tsconfig.json` 归属）。各包 `package.json` 的 `name` 与目录映射以 `plan/package-layers.json` 为准（例如 `packages/web-remote` 包名 `@wb/web-remote`、公共入口 `@wb/web-remote/server`；`packages/web-server` 包名 `@wb/web-server`、导出 `./server`/`./routes`/`./auth` 供 M5 复用；`clients/web` 包名为 **`@wb/web-client`**、`private: true` 纯静态浏览器 JS 不产生 Node 子路径 exports）。
   - 若计划外新增了需要被**其他包** import 的新文件：先由主控集成者把子路径加进 `plan/package-exports-contract.json` 并由合法持有该 `package.json` 的任务同步 `exports`；**同包内部**文件互相 import 不需要走 `exports`，直接用相对路径 `./sub.js` 即可。
 
 - **`source` 条件解析与相对 import 后缀（防 `dist` 未编译报错）**：
@@ -53,11 +53,11 @@
 - `packages/runtime-*` / `packages/orchestration` / `packages/workflow`：不 import `apps/*`；不反向依赖 `apps/workbenchd`。
 - **跨包并行解耦用结构化 Port（依赖倒置 DIP）**：功能模块 A 需要功能模块 B 的能力但 B 尚未合入（或不希望声明硬包依赖）时，在 A 自己的文件里定义最小结构化接口（如 `GateServicePort`、`TreeHasher`、`ArtifactTransferPort`、`EventLogReader`），构造函数注入；只有该里程碑的 **`DMN` 组合根任务**在 `apps/workbenchd` 里 import 两边具体实现并装配。
 - 任何 `packages/*` 与 `clients/*` **禁止 import `apps/*` 内部源码**。`clients/web` 浏览器代码连 Node 内置模块也不能在运行路径 import（纯浏览器 `.js` ESM）。
-- 新包默认层归属（供 `package-map.mjs` 规则参考）：`@wb/contracts` 独立最底层；`@wb/kernel`、`@wb/policy` 领域纯层；`@wb/runner-remote`、`@wb/web-remote`、`@wb/protocol`、`@wb/storage`、`@wb/context`、`@wb/workspace`、`@wb/artifacts` 为基础设施/服务层（可依赖 contracts、声明过的协议/存储接口）；`apps/workbenchd`、`apps/workbench-runner`、`apps/wb` 为应用组合根层（可依赖所有服务层）；`clients/*` 为客户端适配层（只可依赖公开协议契约与纯工具，不可 import 服务端内部实现）。
+- **逐包精确层归属唯一数据源：`plan/package-layers.json`**（39 个包/客户端目录 → `npmName`/`layer`/`allowedDependencies` 显式白名单，已验证图无环；供 `scripts/lib/package-map.mjs` 直接读取生成规则，禁止在脚本里另写一套硬编码）：`@wb/contracts` 零内部依赖；`@wb/kernel`/`@wb/policy` 仅依赖 `@wb/contracts`；**`@wb/storage` 仅依赖 `@wb/contracts`**（不依赖 `workspace`/`artifacts`）；`@wb/artifacts` 仅依赖 `@wb/contracts`；`@wb/testkit` 标 `testOnly: true` **只能被测试文件（`test/` 或 `*.test.ts`）import**，生产 `src` 引用即违规；`apps/*` 组合根可 import 内部 `@wb/*` 公共子路径（不得 import `clients/*` 或其他 `apps/*`）；`clients/web` 浏览器运行时零 `@wb` import（路径一致性由静态对齐测试保证）。`node scripts/plan/audit-architecture.mjs` 在计划期检查映射/预声明/归属并在代码实现后自动扫描 `src/**/*.ts` import 白名单。
 
 ### 1.4 已分配的核心包名
 - `@wb/contracts`、`@wb/protocol`、`@wb/storage`、`@wb/kernel`、`@wb/policy`、`@wb/artifacts`、`@wb/workspace`、`@wb/context`、`@wb/orchestration`、`@wb/workflow`、`@wb/devices`、`@wb/ui-driver`、`@wb/forge-gitlab` 等（以各任务 `packages` 字段为准）。
-- 应用与客户端：`@wb/workbenchd`（`apps/workbenchd`）、`@wb/wb`（`apps/wb`）、`@wb/workbench-runner`（`apps/workbench-runner`）、`@wb/tern-plugin`（`clients/tern-plugin`）、`@wb/runner-remote`（`packages/runner-remote`）、`@wb/web-remote`（`packages/web-remote`）、`@workbench/web-client`（`clients/web`）、`@wb/tsp-panes`（`packages/tsp-panes`，官方 `@stencil-hq/tern` TSX 原生面板包）。
+- 应用与客户端：`@wb/workbenchd`（`apps/workbenchd`）、`@wb/wb`（`apps/wb`）、`@wb/workbench-runner`（`apps/workbench-runner`）、`@wb/tern-plugin`（`clients/tern-plugin`）、`@wb/runner-remote`（`packages/runner-remote`）、`@wb/web-remote`（`packages/web-remote`）、`@workbench/web-client`（`clients/web`）、`@wb/tsp-panes`（`packages/tsp-panes`，官方 `@stencil-hq/tern` TSX 原生面板包）；浏览器端包名统一为 **`@wb/web-client`**（`clients/web`，不再使用旧的无 `@wb` 前缀别名）。全量 39 个包目录映射见 `plan/package-layers.json`（`M0-ENG-01.files` 已包含）。
 
 ---
 
@@ -70,7 +70,7 @@
 | `packages/storage/migrations/002_context.sql` | 2 | **`M1-CTX-01`** | `context_blocks`（UNIQUE(thread_id, kind, version)）、`adr_records`、`hypothesis_records`、`artifact_annotations` 等 Context 域表 |
 | `packages/storage/migrations/003_workflow_verification.sql` | 3 | **`M3-STO-01`**（**独占 M3 全部新增主库 DDL**，其他 M3 任务不得自行新建迁移文件改主库表结构） | `devices`、`device_leases`（含 `fencing_token`、`owned_by_workbench_snapshot`，部分唯一索引保证同设备最多一条 active/releasing 租约）、`verification_evidence`、`review_findings`（UNIQUE(task_id, dedupe_key)）、`workflow_runs`、`workflow_node_attempts`、`workflow_timers`、`workflow_outputs` |
 | `packages/storage/migrations/004_forge.sql` | 4 | **`M4-GLB-02`** | `forge_cache(kind, cache_key, head_sha, payload_json, fetched_at, expires_at, PK(kind, cache_key))` 及 M4 域缓存表 |
-| `packages/storage/migrations/005_remote.sql` | 5 | **`M5-SEC-02`**（独占 M5 主库迁移） | `principals`、`pairing_invites`、`remote_sessions`、`remote_runners`（status 含 `online/draining/quarantined/offline/reconciling`）、`remote_audit_log`、`distributed_leases`（供 `M5-SCH-02` 读写） |
+| `packages/storage/migrations/005_remote.sql` | 5 | **计划已预置并通过 `node:sqlite` 实测**；**`M5-SEC-02`** 负责集成 `runMigrations` 账本校验与 `migration-005.test.ts`（11 张表结构不改；后续业务任务只写 DML 不改 DDL） | 共 **11 张表**：`principals`、`pairing_invites`、`remote_sessions`、`ws_tickets`、`dpop_replay_proofs`、`webauthn_credentials`、`remote_resource_owners`、`remote_object_grants`、`remote_runners`（status 含 `online/draining/quarantined/offline/reconciling`）、`remote_audit_log`（含 `prev_hash`/`entry_hash` 哈希链列）、`distributed_leases`（供 `M5-SCH-02` 读写）。无 FK 指向 006+ 表，`principals`/`remote_sessions` FK 为 `NO ACTION` 禁止物理删（只能 `revoked_at` 软撤销）；详见 §13.2 |
 
 ### 2.2 迁移与 SQL 编写纪律
 1. **迁移框架行为**（`M0-STO-01`）：按文件名数字升序；每个迁移在单个 `BEGIN IMMEDIATE ... COMMIT` 同步事务中执行并写入 sha256 checksum；已应用版本 checksum 不符或 `min_reader_version` 高于当前版本 → **拒绝启动且绝不删库**；迁移前后跑 `PRAGMA quick_check`；执行迁移连接 `PRAGMA foreign_keys = ON`。
@@ -174,22 +174,25 @@ FRAME_TOO_LARGE, PACK_UNAVAILABLE
 ### 6.1 `packages/contracts/src/control/` 文件归属
 | 文件 | 唯一创建者（任务 ID） | 导出内容 |
 | --- | --- | --- |
-| `control/core.ts` | `M0-CON-04` | Core 系统/健康/任务基础方法 specs |
+| `control/core.ts` | `M0-CON-04` | Core 系统/健康/任务基础方法 specs + 唯一 Web 路由字面量源 `WEB_API_ROUTES` |
 | `control/registry.ts` | `M0-CON-04` 创建；**只有** `M0-CON-04` → `M1-DMN-01` → `M2-DMN-01` → `M3-DMN-01` → `M4-DMN-01` → `M5-DMN-01` 依次修改 | `composeControlSpecs(groups)` 合并各域分组并检测重名（重名报错/抛异常） |
 | `control/session.ts` | `M1-ORC-01`（`M1-DMN-01` 负责注册进 `registry.ts`） | session/thread/switchDriver RPC specs |
 | `control/gates.ts` | `M2-POL-03`（`M2-DMN-01` 注册） | gates list/resolve/cancel RPC specs |
 | `control/verify.ts` | `M3-CON-01`（`M3-DMN-01` 注册） | verify/device/workflow RPC specs |
 | `control/forge.ts` | `M4-CON-01`（`M4-DMN-01` 注册） | mr/pipeline/diff/capability RPC specs |
-| `control/remote.ts` | `M5-SEC-02`（`M5-DMN-01` 注册） | `remote` 命名空间 RPC specs、`REMOTE_SCOPES`、`REMOTE_WEB_ROUTES`、`remoteApiPath` |
-| `control/pool.ts` | `M3-LPB-01`（**不改 `registry.ts`**，由 `routes/pool.ts` 自动发现模块直接用 specs 在 `router` 注册） | `pool.list/import/admit/disable/drain/reconcile/inspect` specs |
+| `control/remote.ts` | `M5-SEC-02`（`M5-DMN-01` 注册） | `remote` 命名空间 RPC specs、`REMOTE_SCOPES`（14 项）、`DEFAULT_REMOTE_SCOPES`、`REMOTE_WEB_ROUTES`（`WEB_API_ROUTES` 别名）、`REMOTE_SECURITY_ROUTES`（独立 7 键安全路由）、`remoteApiPath`、`remoteSecurityApiPath`、`REMOTE_ALLOWED_METHODS`、`REMOTE_FORBIDDEN_METHOD_PATTERNS`、`isRemoteMethodAllowed`、`assertRemoteMethodAllowed` |
+| `control/pool.ts` | `M3-LPB-01`（**M3-DMN-01** 通过 `dependsOn` 在 `M3-LPB-01` 之后合入 `registry.ts`） | `pool.list/import/admit/disable/drain/reconcile/inspect` specs |
+| `control/data.ts` | `M1-DLC-01`（**M3-DMN-01** 通过 `dependsOn` 在 `M1-DLC-01` 之后合入 `registry.ts`） | `data.status/sweep/archive/backup/verifyRestore/purge` specs |
 
 - 契约文件统一遵循 `M0-CON-04` 类型：`ControlMethodSpec { name, request: ZodType, response: ZodType, requiredScope: string, kind: 'query' | 'command' | 'subscription' }`。
 - `WireEnvelope`（`M0-CON-04`）：`{ v: 1, connectionId, epoch, seq, type: 'cmd' | 'res' | 'evt' | 'ack' | 'ping' | 'pong', id?, method?, replyTo?, traceparent?, body }`。`epoch` 在同一服务进程生命周期内不变，进程重启产生新 `epoch`（客户端据此触发 `snapshot_required` 或重新拉快照，见 `M5-PRO-02`）。
 
 ### 6.2 `workbenchd` 路由自动发现
 - `apps/workbenchd/src/router-loader.ts`（`M0-DMN-01`）提供 `loadRouteModules(dir)`：**按文件名排序**动态 import 目录内 `.ts`/`.js` 非 test 文件，每个模块必须导出 `export function register(router, ctx): void`。
+- **`ControlRouter` 唯一注册契约（`router.register(spec, handler)`）**：`router` 实现的 `register(spec, handler)` 是挂载业务 handler 的**唯一合法方式**——router 内部维护 `Map<name, { spec, handler }>`，每次请求严格执行：`CallerScope` 鉴权（缺 `spec.requiredScope` 抛 `POLICY_DENIED`）→ `spec.request.parse`（Zod 失败映射 `-32602` + `INVALID_INPUT`/`INVALID_PARAMS`）→ `handler` → `spec.response.parse`；方法名重复 `register` 立即抛错启动失败。路由文件**禁止绕开 `router.register(spec, handler)` 直接往底层传输挂裸函数**（否则 scope 或 schema 校验会旁路）。
+- **启动方法集一致性自检**：`workbenchd` 启动在所有 `loadRouteModules` 完成后断言 `router.methods()`（排序方法名数组）与 `composeControlSpecs(registry)` 的方法全集**完全相等**（只在一边存在的任何 method 都导致启动失败并打印差异）。因此特性任务创建 `control/<domain>.ts` specs 且本任务不改 `registry.ts` 时，**必须存在显式依赖它的下游 `DMN-01` 把该 specs 组加进 `registry.ts`**（已由 `audit-architecture.mjs` 做 DAG 下游可达检查强制保证）。
 - 文件命名按里程碑/域隔离（`core.ts`、`session.ts`、`gates.ts`、`bridge.ts`、`verify.ts`、`forge.ts`、`capabilities.ts`、`remote.ts`），互不修改他人路由文件；**只有各里程碑 `DMN-01` 任务能改 `apps/workbenchd/src/composition.ts` 与 `apps/workbenchd/package.json`**。
-- `ctx` 扩展向后兼容：后续 `DMN` 往 `ctx` 上新增可选/新增字段时必须保证既有 `core.ts` 等路由解构字段不缺失。
+- `ctx` 扩展向后兼容：后续 `DMN` 往 `ctx` 上新增可选/新增字段时必须保证既有 `core.ts` 等路由解构字段不缺失。冻结组合根注入字段：`M3-DMN-01` 在 `composition.ts` 注入 `ctx.pool`（全局共享的单个 PoolRuntime：LeaseCoordinator + DirectoryPoolBroker + FtcWorkspaceAdapter，**禁止路由文件内各自 new 多实例**）与 `ctx.lifecycle`（生命周期深模块方法集合，供 `routes/data.ts` 调用）。
 
 ### 6.3 `wb` CLI 命令自动发现
 - `apps/wb/src/bin.ts`（`M0-CLI-01`）启动时扫描 `apps/wb/src/commands/` 下命令模块，同名命令报错并以非零退出。
@@ -285,26 +288,27 @@ return {
 
 ## 8. 远程协议、鉴权与 Web HTTP API 冻结（M5）
 
-### 8.1 Scope 与身份
-- `REMOTE_SCOPES`：`gate:read`、`gate:resolve`、`task:read`、`task:submit`、`task:control`、`runner:enroll`、`runner:dispatch`、`admin:pair`、`admin:runner`。
-- 权限判定**精确匹配** `principal.scopes` 包含 `spec.requiredScope`（不做隐式通配）；默认 Web 配对会话只给 `gate:read, gate:resolve, task:read`；`task:submit`/`task:control`/admin 类必须显式指定。
-- 设备密钥：Ed25519（SPKI 导出，`fingerprint = sha256(spkiDer)` hex 前 32 字符）；challenge 签名消息固定域分隔串 `wb-auth-v1\n<role>\n<audience>\n<nonce>\n<exp>`；challenge 默认有效期 ≤120s 且服务端消费一次后作废（防重放）。
-- 私钥只存本机 0600（目录 0700），**绝不写日志、绝不进 pairing URL、绝不作为 RPC 参数传出**。
+### 8.1 Scope 与身份（2026-12-28 远程安全加严定稿）
+- `REMOTE_SCOPES`（14 项）：保留原 9 项 `gate:read`、`gate:resolve`、`task:read`、`task:submit`、`task:control`、`runner:enroll`、`runner:dispatch`、`admin:pair`、`admin:runner`，新增 5 项 `evidence:read`、`gate:resolve:high`、`task:steer`、`task:interrupt`、`runner:read`。
+- **默认只读基线（安全加严，取代旧默认）**：`DEFAULT_REMOTE_SCOPES = ['gate:read', 'task:read', 'evidence:read']`——新配对/新远程 Web 会话默认**不再**授予 `gate:resolve`。权限判定精确匹配语义 scope 集合（禁 `*`/`all` omnibus scope，不按 role 名分支）；`task:control` 仅作存量兼容别名在鉴权时展开为 `task:steer` + `task:interrupt`，新签发写细粒度 scope；`gate:resolve` 仅允许 `riskClass ∈ {low, medium}` 的 Gate，`riskClass = high` 必须 `gate:resolve:high` **且**近 5 分钟 Passkey UV step-up。
+- 设备密钥：Ed25519（每台主机独立 keypair，SPKI 导出，`fingerprint = sha256(spkiDer)` hex 前 32 字符）；challenge 签名消息固定域分隔串 `wb-auth-v1\n<role>\n<audience>\n<nonce>\n<exp>`；`audience` 用户/设备为 `'workbench-control'`、Runner 为 `'runner:'+runnerId`（跨 audience 拒绝）；challenge 默认且最大有效期 ≤120s 且服务端 nonce 单次消费后作废（防重放）。
+- 私钥只存本机 0600（目录 0700，tmp+fsync+rename）或系统 Keychain，**绝不写日志、绝不入 DB、绝不进 pairing URL、绝不作为 RPC 参数传出**。
+- 邀请码与 Passkey/step-up/撤销传播的完整冻结规则见 **§13.3 / §13.4**。
 
-### 8.2 Web HTTP 路由（`REMOTE_WEB_ROUTES` 单点定义于 `M5-SEC-02`）
+### 8.2 Web HTTP 路由（`WEB_API_ROUTES` 单点定义于 `M0-CON-04` `control/core.ts`；`REMOTE_WEB_ROUTES` 为其别名）
 | 键 | 方法 + 路径 | 所需 scope | 说明 |
 | --- | --- | --- | --- |
 | `exchange` | `POST /api/v1/session/exchange` | 无（用一次性 invite token） | body `{ token }`；原子消费 invite；返回 HttpOnly Cookie + JSON `{ principalId, scopes, csrfToken }` |
 | `gates` | `GET /api/v1/gates` | `gate:read` | 列出可见 open gates |
-| `gateResolve` | `POST /api/v1/gates/:id/resolve` | `gate:resolve` | 必填 `X-CSRF-Token` 与 `Idempotency-Key` header；body `{ choice, note?, expectedRevision? }`；**actorPrincipalId 只取 session** |
+| `gateResolve` | `POST /api/v1/gates/:id/resolve` | `gate:resolve`（low/medium）；`gate:resolve:high` + step-up（high） | 必填 `X-CSRF-Token` 与 `Idempotency-Key` header；body `{ choice, note?, expectedRevision? }`（`.strict()`）；**actorPrincipalId 只取 session**；先过 BOLA 归属 |
 | `tasks` | `GET /api/v1/tasks` | `task:read` | 任务摘要列表 |
 | `taskCreate` | `POST /api/v1/tasks` | `task:submit` | 提交任务（服务端硬 cap 预算上限） |
-| `taskEvidence` | `GET /api/v1/tasks/:id/evidence` | `task:read` | 证据元数据与受控访问路径 |
+| `taskEvidence` | `GET /api/v1/tasks/:id/evidence` | `evidence:read`（含 BOLA 任务归属校验） | 证据元数据与受控访问路径（安全加严：证据含截图/日志，不再只用 `task:read`） |
 | `events` | `GET /api/v1/events` | `task:read` | SSE 流，支持 `Last-Event-ID`/cursor 续传与 15s keepalive |
 
-- 安全头与 cookie：`Set-Cookie: wb_session=<token>; HttpOnly; Path=/; SameSite=Strict`（HTTPS 加 `Secure`；仅显式 `allowInsecureLoopbackCookie` 且 Host 为 loopback 时本地测试可省略 Secure）；所有非 GET/HEAD `/api/v1/*` 校验 `X-CSRF-Token`（DB 存 hash）与 `Origin`（存在时必须同源或等于 `publicOrigin`）；不盲目信任 `X-Forwarded-For`。
+- 安全头与 cookie（安全加严）：① **M2 本机 `web-server`**（loopback TCP）默认 cookie `wb_session`（`HttpOnly; Path=/; SameSite=Strict`，仅 loopback 本地无 TLS 时无 `Secure`）；② **M5 `web-remote` 生产/HTTPS** 固定为 `__Host-wb_session=<token>; Secure; HttpOnly; Path=/; SameSite=Strict`（无 `Domain`，`__Host-` 前缀防子域 cookie tossing），仅 `allowInsecureLoopbackCookie===true` 且 Host 与 bind 均 loopback 的本地测试才用 `wb_local_session=<token>; HttpOnly; Path=/; SameSite=Strict`（绝不发不带 Secure 的 `__Host-` cookie）；③ 非 GET/HEAD 必须同时满足：`X-CSRF-Token`（sha256 与 DB `csrf_secret_hash` `timingSafeEqual`）+ **`Origin` 必须存在且精确等于 `publicOrigin`/已验证 loopback origin（`Origin: null` 一律 403，缺失 Origin 也 403）** + **`Content-Type: application/json`（否则 415）**；④ 所有响应带完整 CSP（含 `frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`）+ `X-Frame-Options: DENY` + `X-Content-Type-Options: nosniff` + `Referrer-Policy: no-referrer` + `Cache-Control: no-store`（HTTPS 加 HSTS）；⑤ **Host 精确含端口白名单**（防 DNS rebinding，绝不按 `User-Agent` 判断）；⑥ 入口先剥 `X-Forwarded-*`/`Tailscale-*` 等头，仅对 `trustedProxyCidrs`（默认空 `[]`）内直连来源采信转发 IP/scheme，Tailscale 身份头不作认证依据；⑦ CSRF 原始 token 前端存内存/`sessionStorage`，禁 `localStorage`。完整冻结串见 §13.4。
 - 前端 pairing 链接：`https://<host>/#t=<inviteToken>`（token 在 URL **fragment** 而非 query——浏览器不会把 fragment 发给服务器或放进 Referer）；`main.js` 启动第一件事读出 token 后立刻 `history.replaceState(null, '', location.pathname + location.search)` 抹掉地址栏 fragment，再 POST exchange。
-- `clients/web/src/api.js` 的 `WEB_API_ROUTES` 字面量必须与 `REMOTE_WEB_ROUTES` 路径字符串**逐字一致**（Node 测试静态断言集合相等）。
+- **前后端单前端与路由同源**：M2 `packages/web-server`（仅暴露 `exchange`/`gates`/`gateResolve`/`tasks` 子集路由）与 M5 `packages/web-remote`（暴露全部已授权路由并叠加 `REMOTE_SCOPES`）**共用同一套零依赖浏览器前端 `clients/web`（`@wb/web-client`）与同一组路径字符串**：`REMOTE_WEB_ROUTES` 在 `M5-SEC-02` 中直接引用/别名 `WEB_API_ROUTES`（7 键名与上表 1:1 一致：`exchange/gates/gateResolve/tasks/taskCreate/taskEvidence/events`），禁止另写一份不同路径。`clients/web/src/api.js` 导出 `WEB_API_PATHS` 字面量对象（浏览器纯 `.js` 不 import `.ts`，由源码静态对齐测试保证 `WEB_API_PATHS` 与 `WEB_API_ROUTES`/`REMOTE_WEB_ROUTES` 路径字符串逐字相等）。**安全专用 7 个端点放在独立常量 `REMOTE_SECURITY_ROUTES`**（见 §13.5），不加入 `WEB_API_ROUTES`/`REMOTE_WEB_ROUTES`/`WEB_API_PATHS` 以免破坏 7 键集合相等断言；若前端安全面板调用，另导出 `WEB_SECURITY_PATHS` 单独核对。`packages/web-server` 与 `packages/web-remote` 均通过白名单静态托管 `clients/web`（不内嵌 HTML/JS 字符串）并复用 `@wb/web-server/auth` 的 cookie/CSRF/fragment exchange 实现。
 
 ### 8.3 远程 Runner 与放置/租约不变量
 - **出站连接**：Runner 只发起出站 WSS 连接（穿越 NAT，不开公网入站端口），TLS 证书校验必须开启（测试自签 CA 显式传 `ca`，严禁 `rejectUnauthorized:false` 或 `NODE_TLS_REJECT_UNAUTHORIZED=0`）。
@@ -312,7 +316,8 @@ return {
 - **游标同步**：重连携带 `{ epoch, seq }` cursor；epoch 不匹配或游标早于服务端保留水位 → `snapshot_required` + 新快照；客户端按 seq 去重（`<= lastAppliedSeq` 丢弃，跳号触发 gap fill）。
 - **放置安全**：`PlacementRequirement.allowLocalFallback` **默认 `false`**；远端指定平台（如 `ios` + `darwin`）无可用 Runner 时排队或明确报错，**绝不静默回退到本机执行**。`quarantined`/`draining`/`offline`/`reconciling` 状态 Runner 不被分配新任务。
 - **quarantine 非破坏原则**：设备/Runner 失联进入 quarantine 只停止派新任务、把 in-flight 标 `interrupted_unknown`（不盲目重跑同 prompt 导致双跑）；**quarantine 动作集合不包含 kill 远端进程或擦除设备**。
-- **Auth-gateway 凭证隔离**：Runner 的 omp `models.yml` 只拿到短期 per-binding gateway token，真实上游 API Key 只存在于 gateway 进程内存（`credentialProvider` 注入）；网关转发前剥离客户端 `Authorization`/`x-api-key`/`cookie` 再注入真实凭证，且绝不把真实 key 回显在响应或日志里；硬预算/模型白名单/客户端断开 abort 上游流必须在网关层强制。
+- **Auth-gateway 凭证隔离**：Runner 的 omp `models.yml` 只拿到短期 per-binding gateway token，真实上游 API Key 只存在于 gateway 进程内存（`credentialProvider` 注入）；网关转发前剥离客户端 `Authorization`/`x-api-key`/`cookie` 再注入真实凭证，且绝不把真实 key 回显在响应或日志里；硬预算/模型白名单/客户端断开 abort 上游流必须在网关层强制。安全加严（§13.8）：`upstreamBaseUrl` 只取 Runner 本地受信配置，禁客户端 `baseUrl`/`x-base-url`/`apiBase` 参数或 header 覆盖；origin 精确白名单 + 固定路径白名单（拒 `//` 绝对路径与绝对形式 request-target）+ 跨 origin redirect 不跟随；上游错误/流式 chunk 做真 key 子串扫描替换 `[REDACTED]`。
+- **Runner 双向零信任补充（冻结细则见 §13.8）**：Runner 只接受 `aud === 'runner:'+ownRunnerId` 凭证（拒 `aud='workbench-control'` 用户 token passthrough）；Runner 本地执行白名单 `RUNNER_ALLOWED_METHODS`（6 个 `session.*`）+ 不可被远端关闭的本地 PolicyEngine + `realpath` 限制在本地 `allowedProjectRoots` 内（路径段边界比较，禁字符串 `startsWith`）；spawn 子进程 env 剔除 `SSH_AUTH_SOCK`/`SSH_AGENT_PID`/`NODE_OPTIONS`/`GIT_CONFIG_*`/`LD_PRELOAD`/`DYLD_*` 等；所有 git 命令固定带 `-c core.hooksPath=/dev/null -c protocol.ext.allow=never -c protocol.file.allow=user` + `GIT_TERMINAL_PROMPT=0`；SSH 引导强制 `ForwardAgent=no`、token 走 0600 `--enroll-token-file` 不进 argv。
 
 ---
 
@@ -339,7 +344,7 @@ return {
 
 - 官方包：`@stencil-hq/tern` 固定 **`"1.0.6"`**（npm latest 已核实、与 Tern 1.0.6 对齐，零运行时依赖）；在 `packages/tsp-panes/tsconfig.json` 内配 `"jsx": "react-jsx", "jsxImportSource": "@stencil-hq/tern"`（不改根 `tsconfig.base.json`）。TS 调用真实 SDK 前必须只读核对安装包 `dist/*.d.ts` 的真实 `OpenOptions`/`Session`/`props` 类型签名。
 - `startTspPane` 在 `connect()` 返回 `null`（非 Tern 环境）时返回 `null` 由调用方文本降级，不抛未捕获异常；捕获重复 key `ViewError` 走错误回调。视图遵循 `design.md`：head row + 至多 4 格 `<stats>` + underline `<tabs>` + 单视图全宽 `<table>`（恰好 1 个 grow 列、数字列 `align:'end'` 与 `mono`、`priority` 合理）+ 选中对象 `card` + dock key legend；四态（loading `<skeleton>` / empty `<empty>` / error / success）齐全；不写自定义外观 CSS。
-- 进程入口：`wb pane open --kind mission|cockpit|changeset`（`apps/wb/src/commands/pane.ts` 自动发现）与 Luau 模块 `clients/tern-plugin/window/open-cockpit.luau`（由 `M2-PLG-05` 在 `window.luau` 中接入注册，走 `tern new tab`/`tern split` 安全 argv 数组，禁止 shell 拼接）。
+- 进程入口：`wb pane open --kind mission|cockpit|changeset`（`apps/wb/src/commands/pane.ts` 自动发现）（`--kind` 在 M2 为 `mission|cockpit|changeset`，由有序后续任务 `M3-LPB-01` 在 `apps/wb/src/commands/pane.ts` 中扩展加入 `pool` 并新建 `packages/tsp-panes/src/pool-pane.tsx`/`pool-view-model.ts`）与 Luau 模块 `clients/tern-plugin/window/open-cockpit.luau`（由 `M2-PLG-05` 在 `window.luau` 中接入注册，走 `tern new tab`/`tern split` 安全 argv 数组，禁止 shell 拼接）。
 
 ---
 
@@ -395,7 +400,7 @@ return {
 ### 10.6 零破坏备份还原与脚本沙箱红线（`M1-LPB-01` / `M1-LPB-02`）
 
 - **槽内 `gitCommonDir` 红线**：槽内每个 git 仓 `git rev-parse --git-common-dir` realpath 必须位于槽 `canonical_path` 内；若为指向槽外仓库的 worktree gitdir 指针，立即拒绝清理并 `quarantined`（`gitdir_outside_slot`），保护外部仓库索引/HEAD。
-- **备份先行且可验证**：释放/覆盖性切换前逐仓生成 `git bundle create <tmp> --branches --tags HEAD` 并 `git bundle verify` 通过（保住未推送 `config/branch` commit、本地 `wb/*` 分支与 detached HEAD），连同 `git diff --binary HEAD`、非忽略 untracked 清单与内容归档（超阈值文件记入 `skippedUnarchived`）写入 CAS（`@wb/artifacts`），并**写 `artifact_links` 挂到任务/租约防 CAS GC 误回收**。备份未成功绝不执行还原清理（直接 `quarantined`）。
+- **备份先行且可验证（按需增量 bundle）**：释放/覆盖性切换前逐仓先只读 `git rev-list HEAD --not --remotes`——**无未推送 commit 的仓不打 bundle**（`needsBundle=false` 记 commit sha 与基线，未提交修改由 patch 保护）；**有未推送 commit 的仓只打增量 bundle**（`git bundle create <tmp> HEAD --not --remotes`）并 `git bundle verify` 通过，manifest 记录 `prerequisiteShas[]`（恢复前先验证前提基线对象在本地存在），连同 `git diff --binary HEAD`、非忽略 untracked 清单与内容归档（超阈值文件记入 `skippedUnarchived`）写入 CAS（`@wb/artifacts`），写 `pool_backups` 行并**同事务写 `artifact_links`（`owner_kind="pool_backup"`）防 CAS GC 误回收**。备份未成功绝不执行还原清理（直接 `quarantined`）。
 - **零破坏还原方式**（静态扫描 `M1-LPB-01` src 文件禁含 `reset --hard`、`git clean`、`checkout -- .` 字符串；verify/代码禁递归强删清场）：
   1. 当前存在未归档新增 untracked（含 `skippedUnarchived` 或 staged 重置后新增的未归档文件）→ **不删**，转 `quarantined`（`unarchived_untracked`）。
   2. tracked 恢复只针对相对 baseline 有差异且已备份的路径清单，用 `git restore --source=<baselineCommit> --worktree --pathspec-from-file=- --pathspec-file-nul`（stdin NUL 分隔路径，或经临时 index 校验后的 `checkout-index --stdin -z` 等价实现）逐路径恢复，不全仓强覆盖。
@@ -407,8 +412,8 @@ return {
 ### 10.7 `M3-LPB-01` 控制面与 CLI 文件归属（自动发现，不改中心文件）
 
 - `packages/contracts/src/control/pool.ts`（`M3-LPB-01` 独有）：导出 `poolControlSpecs`，类型为 `ControlMethodSpec` 集合：`pool.list`、`pool.import`、`pool.admit`、`pool.disable`、`pool.drain`、`pool.reconcile`、`pool.inspect`。**不改 `control/registry.ts`**（由路由直接挂载 specs，避免与 `DMN-01` 链争用文件）。
-- `apps/workbenchd/src/routes/pool.ts`（`M3-LPB-01` 独有）：必须导出 `export function register(router, ctx): void` 供 `router-loader.ts` 自动发现；内部用 `WeakMap` 惰性复用 `PoolRuntime`（`LeaseCoordinator` + `DirectoryPoolBroker` + `FtcWorkspaceAdapter`），stateDir 取自 `ctx` 已有配置字段并做兼容读取，**不改 `composition.ts`**。
-- `apps/wb/src/commands/pool.ts`（`M3-LPB-01` 独有）：导出 `command = { name: 'pool', summary, flags, run }` 供 `bin.ts` 自动发现；二级子命令 `list/import/admit/drain/undrain/disable/quarantine/reconcile/inspect` 在文件内解析；`ctx.json` 为 true 时 stdout 只输出合法 JSON。**不改 `bin.ts` 或任何 `package.json`**（新增 `./pool`、`./control/pool` 等 13 个池/工作区子路径已预声明；此后数据管理扩展再增 4 个 `lifecycle/*` 子路径，全量预声明总数为 **392**，以 `plan/package-exports-contract.json` 为准）。
+- `apps/workbenchd/src/routes/pool.ts`（`M3-LPB-01` 独有）：必须导出 `export function register(router, ctx): void` 供 `router-loader.ts` 自动发现；对 `poolControlSpecs` 每项调用 **`router.register(spec, handler)`**，handler 调用组合根注入的 **`ctx.pool`**（由 `M3-DMN-01` 在 `composition.ts` 创建的全局唯一 PoolRuntime，本文件不改 `composition.ts`、不自建多实例）；池 TSX 面板 UI 文件（`pool-pane.tsx`/`pool-view-model.ts`）也在 `M3-LPB-01.files` 内显式归属。
+- `apps/wb/src/commands/pool.ts`（`M3-LPB-01` 独有）：导出 `command = { name: 'pool', summary, flags, run }` 供 `bin.ts` 自动发现；二级子命令 `list/import/admit/drain/undrain/disable/quarantine/reconcile/inspect` 在文件内解析；`ctx.json` 为 true 时 stdout 只输出合法 JSON。**不改 `bin.ts` 或任何 `package.json`**（新增 `./pool`、`./control/pool` 等 13 个池/工作区子路径已预声明；此后数据管理扩展再增 4 个 `lifecycle/*` 子路径，`pool-pane` 等 UI 子路径也已预声明；全量预声明总数为 **37 个包 419 个子路径**，以 `plan/package-exports-contract.json` 为准）。
 
 ---
 
@@ -440,6 +445,8 @@ return {
 
 ### 11.4 Retention、连续前缀裁剪与水位（`M1-DLC-01`）
 
+- **热事件双触发裁剪**：默认 `hotEventsTtlMs = 14d` 之外，冻结体积/行数上限 `hotEventsMaxBytes = 3 GiB`（`3 * 1024^3`）与 `hotEventsMaxRows = 1_500_000`——时间或体积/行数**任一先到**即触发有界冷归档裁剪（连续前缀与 `context_boundary_seq` 保护规则不变；若边界挡住无法降到阈值以下只告警不越界强删）。
+
 - `DEFAULT_LIFECYCLE_POLICY` 冻结默认值：`outboxDoneTtlMs=7d`、`outboxFailedTtlMs=14d`、`inboxDedupTtlMs=30d`（下限 7d）、`commandReceiptTtlMs=30d`（仅终态且无未完成 outbox）、`hotEventsTtlMs=14d`（仅归档 cutoff 非直删 TTL）、`batchRows=1000`。所有写操作在独立短事务分批执行（无跨 await 事务、无在事务内写 gzip/拷文件）；支持 `dryRun: true` 零写入预览。
 - **连续前缀不变量**：热库 `events` 保留的 `seq` 集合恒为连续区间 `[oldestAvailableSeq, maxSeq]`，只删已落盘冷归档的最小 seq 连续前缀，**不留中间空洞**（否则游标 `afterSeq` 在洞之前的订阅者会静默漏事件而不触发 `oldestAvailableSeq` 检查）。`oldest_available_seq` 存 `meta` 键 `'storage.oldest_available_seq'`（初值 1，只增不减）。
 - 线程边界保护：非豁免 thread 的 `context_boundary_seq` 之前的上下文事件绝不裁；**仅**当 thread 所属任务已终态、`thread_heads.updated_at` 超 `threadBoundaryIdleMs`（默认 14d）且无活跃 `session_bindings` 时，才在归档 manifest 记录后豁免其阻塞。归档先写 `.jsonl.gz`（gzip sha256 记录到原子发布的 `.manifest.json`）后，在单事务内确认起始游标未变再删 `events`、解 event links、推进 `meta` 游标。`pageEvents` 游标小于 `oldestAvailableSeq - 1` 时抛 `VERSION_CONFLICT` + `reasonCode: 'history_archived'`（M5 直接映射 `snapshot_required`）。
@@ -456,5 +463,258 @@ return {
 
 ### 11.6 文件归属与分层红线（`M1-DLC-01`）
 
-- `M1-DLC-01` 独有 6 个新文件：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts`、`packages/storage/test/{lifecycle-retention,backup-restore}.test.ts`。**不改任何 `package.json`、迁移 SQL、`control/registry.ts`、`composition.ts`、`commands/*.ts`**（4 个新模块子路径 `./lifecycle/*` 已在 `plan/package-exports-contract.json` 预声明，全量 392）。后续 `data.*` RPC 与 `wb data` CLI 由对应里程碑 `DMN` 任务按既有自动发现规则挂载。
-- **依赖方向红线**：`@wb/storage` 源码不得 import `@wb/workspace` 或 `@wb/artifacts`（pool 滚动保留 SQL 在 storage 内基于 `pool_backups` 表实现，解 links 通过构造函数注入的 `unlinkOwnerInTx` 端口回调由组装层接入）。池专篇 §11.2 任务统计按本轮总账更新为 153。
+- `M1-DLC-01`（size **L**，4 WU）独有 **9 个新文件**：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts`、`packages/storage/test/{lifecycle-retention,backup-restore}.test.ts`，以及控制面三件套 `packages/contracts/src/control/data.ts`（`dataControlSpecs`：`data.status/sweep/archive/backup/verifyRestore/purge`）、`apps/workbenchd/src/routes/data.ts`（导出 `register(router, ctx)` 用 `router.register(spec, handler)` 注册、调 `ctx.lifecycle`）、`apps/wb/src/commands/data.ts`（导出 `command.name = "data"`，子命令 `status/sweep/archive/backup/verify-restore/purge`，走 UDS RPC 不直连 DB，`purge` 必须带 `--yes`）。**不改任何 `package.json`、迁移 SQL、`control/registry.ts`、`composition.ts`、`bin.ts`**；`dataControlSpecs` 由 `M3-DMN-01`（显式依赖 `M1-DLC-01`）合入 `registry.ts` 并通过启动方法集一致性自检。
+- **依赖方向红线**：`@wb/storage` 源码不得 import `@wb/workspace` 或 `@wb/artifacts`（pool 滚动保留 SQL 在 storage 内基于 `pool_backups` 表实现，解 links 通过构造函数注入的 `unlinkOwnerInTx` 端口回调由组装层接入）。池专篇 §11.2 任务统计按本轮总账更新为 154。
+
+---
+
+## 12. 架构一致性收口与性能稳定性冻结契约（2026-12-28 定稿）
+
+> 本节收口多轮专项叠加产生的接缝漂移与巨表/性能稳定性隐患。配套只读机器审计脚本：`scripts/plan/audit-architecture.mjs`。
+
+### 12.1 六处跨文档接缝最终结论
+
+| 接缝 | 唯一冻结结论 | 机器保障 |
+| --- | --- | --- |
+| 仓库配置文件命名与 Schema | 唯一文件 **`.workbench.yml`**（仓库根）+ 唯一私有覆盖 `~/.workbench/projects/<hash>/project.yaml`。顶层放 `ProjectWorkspaceSpec` 字段，`ProjectProfile` 放可选顶层 **`profile`** mapping 段；M0 `M0-WSM-02` 白名单放行并原样透传 `profile`，M3 `M3-PRF-01`（`merge.ts`）Zod 校验合并；禁静默降级 `in-place-locked`；发现旧无点前缀配置名报错提示迁移 | `audit-architecture.mjs` 旧读取指令正则 + `M3-PRF-01`/`M0-WSM-02` 测试 |
+| 包 `package.json` / `tsconfig.json` / `exports` 归属 | 全 Backlog **0 个包级 `/**` 目录所有权特例**；每个含 TS 源码的包目录都有任务显式持有 `package.json` 与 `tsconfig.json`；预声明契约覆盖 **37 包 / 419 子路径**（`clients/web` 为纯浏览器 `.js` 无 TS 子路径） | `audit-architecture.mjs` 逐包检查 + 跨包 `@wb/*/...` 子路径引用 ⊆ 预声明契约 + 生成物一致性 |
+| 池面板与 `data.*` 控制面落地 | 池 UI 落地为 **TSX TSP 面板** `packages/tsp-panes/src/pool-pane.tsx` + 纯函数 `pool-view-model.ts`（归 `M3-LPB-01`），`wb pane open --kind pool` 由 `M3-LPB-01` 在 `apps/wb/src/commands/pane.ts` 扩展（显式 `dependsOn` `M2-TSP-03`）。`data.*` RPC specs/`routes/data.ts`/`wb data` CLI 归 `M1-DLC-01`；`poolControlSpecs` 与 `dataControlSpecs` 由 `M3-DMN-01`（显式 `dependsOn` 二者）合入 `registry.ts` 并在 `composition.ts` 注入 `ctx.pool`/`ctx.lifecycle` | `audit-architecture.mjs` UI 设计稿归属表 + Control specs 下游 `registry.ts` 可达检查 |
+| RPC 鉴权与路由表单一性 | 唯一注册入口 **`router.register(spec, handler)`**（强制 requiredScope 鉴权 → request Zod → handler → response Zod + 重名抛错）；启动断言 `router.methods()` 与 `registry` 方法全集完全相等 | `M0-DMN-01`/`M0-CON-04` 接口冻结 + 契约测试 |
+| Web 审批前端与 API 路径 | 唯一零依赖纯 `.js` ESM 前端 **`clients/web`（`@wb/web-client`）**，无 React/Vite；唯一路径字面量源 **`WEB_API_ROUTES`**（`M0-CON-04` `control/core.ts`），`REMOTE_WEB_ROUTES` 为其别名；M2 `web-server` 与 M5 `web-remote` 共用同一 `clients/web` 静态托管和 `@wb/web-server/auth` 认证助手 | `M2-WEB-01`/`M5-WUI-01`/`M5-WAP-01` parity 测试 + 主文档选型表冻结 |
+| 包名与层映射 | 任务 `packages` 字段只准填 `plan/package-layers.json` 中的 `npmName`（全部 `@wb/*`，含 `@wb/web-client`）或根包 `@workbench/root`；层规则只认 `plan/package-layers.json`；Rust sidecar 帧协议唯一格式为 **4 字节 LE 长度 + UTF-8 JSON（≤16 MiB，大文件传路径）**；目录树无旧的独立 sidecar-client 包目录 | `audit-architecture.mjs` 包名白名单、层 DAG 无环、源码 import 扫描与主文档残留标记检查 |
+
+### 12.2 索引与查询零全表扫（已落入预置 `001_core.sql` 并实测）
+
+- 新增 8 个性能索引（与已有 `outbox_poll` 等并存）：`outbox_live_pending (lane, not_before) WHERE status='pending'`、`outbox_live_leased (lane, lease_expires_at) WHERE status='leased'`、`outbox_status_updated (status, updated_at)`（不用 3-of-4 IN 部分索引——实测 SQLite 部分索引蕴含推导会退回 SCAN）、`inbox_dedup_received (received_at)`、`command_receipts_status_updated (status, updated_at) WHERE status IN ('committed','failed')`、`managed_processes_ended (ended_at) WHERE ended_at IS NOT NULL`、`resource_leases_released (released_at) WHERE released_at IS NOT NULL`、`artifacts_created (created_at)`。
+- `events_fts` 的 `thread_id` 改为 **FTS 可索引列**（去掉 `UNINDEXED`；`event_id` 仍 UNINDEXED），按线程搜索用列过滤短语 `thread_id : "<id>" AND (<query>)`（含连字符/下划线 ID 已在 `node:sqlite` 实测精确命中）。
+- **Outbox 轮询禁 OR**：`claimOutbox` 拆成 pending 领取与 leased 过期回收两条独立预编译查询（分别命中两个 live 部分索引）在同一事务内执行合并，禁止 OR 合并查询（实测退化为全表 SCAN）。TTL 清理查询同样必须命中上述索引。
+- **EXPLAIN 测试硬规则**：普通 B-tree 表热查询/轮询/TTL/GC SQL 的 `EXPLAIN QUERY PLAN` 必须含 `SEARCH` 且**不含任何表 `SCAN`**；`events_fts` 查询 SQL 必须含 `events_fts MATCH` 且计划匹配 `/VIRTUAL TABLE INDEX \d+:M/`（`M` 表示 MATCH 约束下推）。以上 12 条用例已固化进 `audit-architecture.mjs`。
+
+### 12.3 主线程同步数据库纪律与 SLO 统一
+
+- **单写者进程**：主库 `workbench.db` 只由 `workbenchd` 读写打开；`wb` CLI 与外部工具只走 UDS RPC（不直连写主库）。
+- **锁等待不卡事件循环**：主库 `busy_timeout = 100`（`M0-STO-01` 与 Runner 本地库 `M5-RUN-01` 同样从 5000 改为 **100**）——进程内写天然单线程串行，跨连接短暂锁在 100ms 内失败交由调用方异步 `setTimeout` 退避重试，禁止主线程在 SQLite busy handler 里睡 5 秒。
+- **SLO 统一**：主线程常规单命令事务 **p95 ≤ 3ms、p99 ≤ 10ms**（CI 硬门槛 p95 ≤ 5ms 防机器噪声误杀，目标按 p95 ≤ 3ms 优化）；慢事务 >10ms 自动记日志；本机实测基线（events+FTS+head+outbox 同事务）p50=0.07ms / p95=0.12ms / p99=1.47ms。
+- **FTS 与 worker**：打开库设 FTS `automerge = 2` 减小前台合并块，worker 定期增量 merge；**`DatabaseSync` 实例禁止跨 `worker_thread` 传递共享**——每个 worker 必须以 DB 路径自行 `new DatabaseSync(path)` 独立开连接；checkpoint 连接不持长读快照。单事务内 event 写入 ≤500 条，单条 outbox 内联 payload ≤256 KiB（超限存 CAS 并写 links）。
+- **禁止在线全库 VACUUM**（约 2× 磁盘需求 + 长写锁）；日常靠热表裁剪后 freelist 复用维持物理大小平台期，需要物理缩容用低峰 `VACUUM INTO` 快照替换。
+
+### 12.4 背压、容量与过载稳定性护栏
+
+- **订阅缓冲硬上限**：单 UDS/WSS 订阅连接待推送缓冲上限 **2,000 事件或 4 MiB**（先到为准），慢消费者超限发送 `snapshot_required` 并断开/清理该订阅缓冲（`M0-DMN-01` 与 `M5-PRO-02` 强制实现测试）。
+- **Outbox 退避与上限**：可重试失败 `not_before` 指数退避（1s→2s→…→**60s 封顶**）；单 lane `pending` >5,000 告警（不阻塞独立 cancel/control lane）。
+- **守护进程自监控与过载熔断**：周期采集 event-loop lag、RSS、打开 FD、活跃 binding/Job、未应答 pending RPC 数并在 `wb doctor` 输出；当 **pending RPC >5,000** 或持续 event-loop lag p99 >500ms 进入过载保护：拒新 session/新任务（`INFRA_ERROR` + `reasonCode: "daemon_overloaded"` + `retryable: true`），**cancel/control 命令始终放行**。agent 子进程退出 reject 全部 pending Promise 并清理未响应请求表。
+- **逻辑表外慢增长项**：`checkpoints` 改每任务单链头 ref（`M0-WSM-01`）后，`checkpoints` 表行与 git 隐藏链头 ref 仅对“活跃任务、被证据引用或 pinned”长期保留；终态超 90d 且无引用的链删单条链头 ref（CAS 保护不碰并发）供 `git gc` 回收。
+
+### 12.5 池释放与增量 bundle 性能冻结
+
+池备份先查未推送 commit（`git rev-list HEAD --not --remotes`）：**无未推送 commit 的仓 `needsBundle=false` 不打 bundle**（patch + untracked 归档 + 记 commit sha 即可还原）；有未推送 commit 的仓只打 `HEAD --not --remotes` 增量 bundle（verify 后记录 `prerequisiteShas`）。清理还原前必须验证 manifest 中的 prerequisites 在本地仓对象库存在（不存在则拒绝清理进 quarantine，绝不带缺口覆盖）。已写入 `M1-LPB-01` 与数据/池专篇。
+
+### 12.6 CI 门禁顺序
+
+提交或大规模派工前按顺序执行（全部零第三方依赖 Node 脚本）：
+1. `node scripts/plan/validate-and-render.mjs --self-test` 与 `--check`（DAG、里程碑依赖方向、无序文件所有权、生成文档新鲜度）。
+2. `node scripts/plan/audit-architecture.mjs`（§12 全部机器可检项 + SQL `EXPLAIN` 零全表扫）。
+3. `node scripts/design/validate-design.mjs`（流程图几何与 mockup 结构、任务 ID 真实存在）。
+4. 改 HTML 时 `node scripts/design/verify-html.mjs`（隔离临时 profile 真实 Chrome E2E，零外网请求断言）。
+---
+
+## 13. 远程控制安全冻结契约（安全第一，2026-12-28 定稿）
+
+> 本节与 §8 共同构成 M5 远程与本机 TCP Web 安全的**最高冻结契约**；若旧文字与本节冲突（例如旧默认 scope 含 `gate:resolve`、旧 cookie 名 `wb_session` 用于 M5 生产、旧 evidence 只需 `task:read`），**以本节与已更新后的 §8 为准**。
+> 完整论证、威胁模型、STRIDE/攻击树与代码示例见 [`../../architecture/remote-security-architecture.md`](../../architecture/remote-security-architecture.md)（C1–C12 控制编号一致）；一手证据见 [`../../research/remote-security-and-control-research.md`](../../research/remote-security-and-control-research.md)；运维应急与离线校验脚本见 [`../runbooks/remote-security-operations.md`](../runbooks/remote-security-operations.md)。
+> **真实 Backlog 基线**：**154 个任务 / 355 WU（`S/M/L = 9 / 117 / 28`）**，全局关键路径 **53 WU（18 任务，链不变）**；预声明 exports 契约 **37 个包 / 419 个子路径**；`audit-architecture.mjs` 检查 001+005 共 39 张逻辑表与 **20 条 SQL `EXPLAIN QUERY PLAN` 零全表扫**。
+
+### 13.1 C1–C12 控制编号与暴露面 fail-closed（C1）
+
+| 编号 | 名称 | 核心红线一句话 |
+| --- | --- | --- |
+| **C1** | Fail-closed 暴露面与监听门禁 | `assertSecureRemoteExposure` 统一启动/reload 门禁；TCP 禁 `auth none`、`funnel` 硬拒、`serve` 仍需自身认证、非 loopback 强制 TLS1.3 |
+| **C2** | 浏览器入口与 HTTP 防滥用防线 | Host 精确含端口白名单、Origin/CSRF/JSON Content-Type/CSP/`__Host-` cookie、转发头剥离、限流与 5 次失败封 15min（loopback TCP 不豁免）、禁 User-Agent 判定 |
+| **C3** | 强身份与抗钓鱼认证 | 32B 一次性邀请（≤10min、活跃≤4、attempts≤5、原子消费、模糊错误）、每主机独立 Ed25519 challenge（audience+role 域分隔、nonce ≤120s 单次）、WebAuthn Passkey（UV、challenge ≤2min 单次、signCount 防克隆） |
+| **C4** | 发送者约束、一次性 WSS Ticket 与 TLS | DPoP RFC 9449 §4.3 十二条全验后原子写重放表；`ws_tickets` ≤30s 单次消费；URL 禁长期 token；TLS1.3 禁 `rejectUnauthorized:false` |
+| **C5** | 最小 Scope、ABAC、Step-up、BOLA 与 BOPLA | 默认只读三件套、高危 gate ABAC + step-up（≤5min 绑 session+action）、`authz_version` 变更旧 session 失效且 ≤5s 断 SSE/WSS、Account 级 BOLA（跨账号 404 防枚举、无主资源仅本机认领）、`.strict()` 与 DTO 白名单与预算/项目白名单 |
+| **C6** | 远程方法面收敛 | `REMOTE_ALLOWED_METHODS` 9 项 default-deny + `REMOTE_FORBIDDEN_METHOD_PATTERNS` 双保险；禁 shell/任意文件写/改 `cliPath` 配置/stdio 注册/改暴露配置/自动 merge；统一 `router.register(spec, handler)` 与 `router.methods() === registry` 自检 |
+| **C7** | 跨机 Runner 双向零信任与执行隔离 | `aud='runner:<id>'` 与用户 token 隔离（禁 token passthrough）、`RUNNER_ALLOWED_METHODS`、本地 Policy、`allowedProjectRoots` realpath 围栏、剔除 `SSH_AUTH_SOCK`/`NODE_OPTIONS`/`GIT_CONFIG_*`、git hooks/ext 关闭 |
+| **C8** | 凭证代理与跨机 Bundle 安全 | auth-gateway 锁死上游 origin 防 `baseUrl` 劫持与凭证回显；bundle 流式解压防 tar bomb（≤2GiB/≤5万文件/单文件 ≤256MiB）与 symlink/硬链接/PAX path 逃逸 |
+| **C9** | 出站 SSRF 守卫 | `new URL` 规范化 + `net.isIP`/`net.BlockList`（含 `::/96` 但不加 `::ffff:0:0/96`）+ DNS `all:true` 全验 + pinned `lookup` 防 TOCTOU + 手动 redirect ≤3 跳复检 + `maxBytes` ≤5MiB / `timeoutMs` ≤15s |
+| **C10** | 防篡改审计哈希链与 fail-closed | `remote_audit_log` 12 字段含显式 `id` canonicalJson + `prev_hash` SHA-256 链在 `BEGIN IMMEDIATE` 内原子成链；深度脱敏；high-risk 审计失败拒绝执行；支持归档锚点续验 |
+| **C11** | 数据最小化、密钥生命周期与表容量控制 | 11 表索引化 TTL 分批清理（`purgeExpiredAuthRows` 每 60s ≤1000 行×50 批小事务）；审计热表 90 天归档锚点续链；私钥不入 DB/不进备份；推送默认 Hide previews；禁同源未沙箱 HTML 预览 |
+| **C12** | 漏洞边界治理、安全测试门禁与锁版 | 漏洞 vs 已知非目标 triage 表；C1–C12 单测/集成/离线混沌 E2E 必过；`jose@6.3.1`、`@simplewebauthn/server@14.2.1` 精确锁版 |
+
+**`assertSecureRemoteExposure(config)` 签名（`M5-WAP-01` 导出，`M5-DMN-01` 启动/reload 调用）**：
+
+```ts
+export function assertSecureRemoteExposure(config: {
+  bindHost: string;
+  unixSocketPath?: string;
+  tls?: unknown;
+  publicOrigin?: string;
+  authMode: string;
+  tailscaleMode?: 'off' | 'serve' | 'funnel';
+}): void; // 违规抛错：FUNNEL_FORBIDDEN / INSECURE_EXPOSURE_REFUSED / TLS_REQUIRED_FOR_REMOTE
+```
+
+判定顺序固定：① `tailscaleMode === 'funnel'` → 抛 `FUNNEL_FORBIDDEN`；② `unixSocketPath` 非空（UDS）→ 允许 `local-owner`（外层强制父目录 0700、socket 0600）；③ TCP 且 `authMode === 'none'` → 抛 `INSECURE_EXPOSURE_REFUSED`（loopback TCP 也不豁免）；④ `tailscaleMode === 'serve'` 要求 `publicOrigin` 为 `https://` 且不豁免任何 session 校验；⑤ `bindHost` 非 loopback 或 `publicOrigin` host 非 loopback → 必须有 `tls`（`minVersion: 'TLSv1.3'`）或（非空 `trustedProxyCidrs` + `https://` `publicOrigin`），且 `publicOrigin` 必须 `https://`（仅纯 loopback 且 `allowInsecureLoopbackCookie === true` 例外）。
+
+默认值冻结：`web-remote` 默认不启动（需 `remote.enabled: true` 或 `WB_REMOTE_WEB_ENABLED=1`）；默认 `bindHost='127.0.0.1'`、`tailscaleMode='off'`、`trustedProxyCidrs=[]`、`authMode='pair-invite'`（推荐配 WebAuthn 后开启 Passkey）。
+
+### 13.2 `005_remote.sql` 11 张表与迁移纪律
+
+- 文件 `packages/storage/migrations/005_remote.sql` 已由计划预置并通过 Node v24.19.0 `node:sqlite` 在 `001_core.sql` 之上实测（`BEGIN IMMEDIATE` 重复执行幂等、`foreign_key_check` 0 违规、`integrity_check` = `ok`、邀请码与 ticket 条件 UPDATE 第二次 `changes=0`、8 条查询 `EXPLAIN` 全部 `SEARCH`）。`M5-SEC-02` 负责接入 `runMigrations` 账本与 `migration-005.test.ts` 集成校验；所有业务任务**禁止 `CREATE TABLE IF NOT EXISTS` 绕过迁移账本**。
+- 11 张表清单（逻辑表总数 28 + 11 = **39**）与关键索引：
+  1. `principals`：PK `id`，`account_id`（索引 `principals_account`），`kind CHECK IN ('device','runner','service','human')`，`public_key_fingerprint UNIQUE`，`public_key_jwk_json`，`credential_kinds_json` 默认 `'[]'`，`scopes_json` 默认 `'[]'`，`authz_version INTEGER NOT NULL DEFAULT 1 CHECK (>=1)`，`revocation_epoch INTEGER NOT NULL DEFAULT 0`，`last_authenticated_at`，`revoked_at`；部分索引 `(kind) WHERE revoked_at IS NULL`。
+  2. `pairing_invites`：PK `token_hash`，`created_by REFERENCES principals(id)`，`account_id`，`kind_for CHECK IN ('device','human') DEFAULT 'device'`（Runner enroll 邀请 `kind_for='device'` 且 `default_scopes_json='["runner:enroll"]'`，由 Web `session/exchange` 显式拒兑），`default_scopes_json`，`expires_at`，`attempt_count` 默认 0，`max_attempts` 默认 5，`used_at`，`used_by`，`revoked_at`，`created_ip_prefix`，`created_at`；部分索引 `pairing_invites_live_expiry(expires_at) WHERE used_at IS NULL AND revoked_at IS NULL`，索引 `(created_by, created_at DESC)`。
+  3. `remote_sessions`：PK `id`，`principal_id FK`，`account_id`，`token_hash UNIQUE`，`csrf_secret_hash`，`cnf_jkt`（DPoP JWK thumbprint），`auth_method CHECK IN ('pair-invite','webauthn','device-challenge','step-up-webauthn','local-owner')`，`authz_version`，`scopes_json`，`auth_time`，`last_step_up_at`，`step_up_method`，`expires_at`，`idle_expires_at`，`last_seen_at`，`revoked_at`，`created_at`；部分索引 `remote_sessions_active_exp(expires_at)`、`remote_sessions_active_idle(idle_expires_at)`（均 `WHERE revoked_at IS NULL`）、`cnf_jkt`，普通索引 `principal_id`。
+  4. `ws_tickets`：PK `ticket_hash`，`principal_id FK`，`session_id REFERENCES remote_sessions(id)`，`cnf_jkt`，`scopes_json`，`expires_at`（≤30s），`used_at`，`created_at`；部分索引 `ws_tickets_live_exp(expires_at) WHERE used_at IS NULL`、索引 `session_id`。
+  5. `dpop_replay_proofs`：PK `replay_key`，`expires_at`；索引 `dpop_replay_expiry(expires_at)`。
+  6. `webauthn_credentials`：PK `credential_id`（base64url），`principal_id FK`，`public_key_jwk_json`（统一存 `{"format":"cose","alg":<int>,"coseBase64url":"..."}` JSON 文本），`sign_count DEFAULT 0 CHECK (>=0)`，`transports_json`，`aaguid`（仅展示不作授权依据），`created_at`，`last_used_at`，`revoked_at`；部分索引 `(principal_id) WHERE revoked_at IS NULL`。
+  7. `remote_resource_owners`：PK `(resource_kind, resource_id)`（`resource_kind IN ('task','gate','evidence','thread','session_binding')`），`owner_account_id`，`created_at`；索引 `(owner_account_id, resource_kind)`；**无外键指向 `tasks`**。
+  8. `remote_object_grants`：PK `(resource_kind, resource_id, grantee_account_id)`，`scopes_json`，`expires_at`，`created_by`，`created_at`；索引 `(grantee_account_id, resource_kind)`。
+  9. `remote_runners`：PK `principal_id FK`，`labels_json`，`capabilities_json`，`endpoint_info_json`，`allowed_projects_json`，`runner_generation`，`status CHECK IN ('online','draining','quarantined','offline','reconciling')`，`last_heartbeat_at`，`last_seq`，`epoch`，`updated_at`；索引 `(status, last_heartbeat_at)`。
+  10. `remote_audit_log`：`id INTEGER PRIMARY KEY AUTOINCREMENT`，`ts`，`actor_principal_id`，`actor_account_id`，`auth_method`，`remote_ip`，`risk_class CHECK IN ('low','medium','high') DEFAULT 'low'`，`action`，`target_kind`，`target_id`，`outcome CHECK IN ('allow','deny','error')`，`detail_json`，`prev_hash`，`entry_hash`；索引 `(ts)`、`(actor_principal_id, ts)`、部分索引 `(risk_class, ts) WHERE outcome != 'allow'`。
+  11. `distributed_leases`：PK `resource_key`，`holder_principal`，`holder_generation`，`fencing_token`，`state`，`expires_at`，`updated_at`（归 `M5-SCH-02`，与本机 `resource_leases` 分离）；索引 `expires_at`。
+
+### 13.3 C3 配对邀请与设备 challenge / WebAuthn 冻结参数
+
+- **邀请码**：`randomBytes(32).toString('base64url')`；URL 仅放 fragment `#t=<token>`，前端 `history.replaceState` 立即抹除；DB 只存 `sha256(token)` hex；`MAX_INVITE_TTL_MS = 600_000`（10 分钟硬上限）；单 `created_by` 活跃（`used_at IS NULL AND revoked_at IS NULL AND expires_at > now`）邀请数 **< 4 才允许再建**（即上限 4）；`max_attempts = 5`；创建时 `requestedScopes ⊆ creator.scopes`。
+- **原子消费 SQL（必须检查 `changes === 1`）**：
+
+```sql
+UPDATE pairing_invites
+   SET used_at = ?, used_by = ?
+ WHERE token_hash = ?
+   AND used_at IS NULL
+   AND revoked_at IS NULL
+   AND expires_at > ?
+   AND attempt_count < max_attempts;
+```
+
+  失败计数 SQL：`UPDATE pairing_invites SET attempt_count = attempt_count + 1 WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND attempt_count < max_attempts`。
+  在同一 `BEGIN IMMEDIATE` 事务内先校验创建者 `principals.revoked_at IS NULL` 且 `invite.default_scopes_json` 每个 scope 仍 ⊆ 创建者当前 `scopes_json`（创建者被撤销或降权时未消费邀请同步失效）；`session/exchange` 另拒 `default_scopes_json` 含 `runner:enroll` 的 Runner 专用邀请。
+  所有失败统一抛 `INVITE_INVALID_OR_EXPIRED`（HTTP 401 相同响应体），未知 token 做 dummy sha256 防计时枚举。消费与建 principal/session 同事务提交或回滚。
+- **Web `session/exchange` 结果**：session token `randomBytes(32)`（DB 只存 sha256）；新 session scopes = `invite.default_scopes_json`（未显式指定时为 `DEFAULT_REMOTE_SCOPES`）∩ 邀请允许范围，**绝不读 exchange body 里的 scopes**（body schema 只有 `{ token }`）；session 绝对 TTL ≤ 8h、idle TTL ≤ 15min（纯只读 session 可配 idle ≤ 1h）；节流更新 `last_seen_at`/`idle_expires_at`（距上次 >30s 才写库）。
+- **设备 Ed25519 challenge**：签名串 `wb-auth-v1\n<role>\n<audience>\n<nonce>\n<exp>`；`role` ∈ `control-device | runner | human-browser`；`audience` ∈ `'workbench-control'` 或 `'runner:'+runnerId`；`ttlMs` ≤ `120_000`；nonce 为 32B 随机，服务端缓存原子删除保证单次使用。
+- **WebAuthn**：`@simplewebauthn/server@14.2.1`；`rpID` 纯域名无端口/scheme，`expectedOrigins` 精确 origin 字符串全等（禁通配/startsWith）；challenge 由服务端生成并按 `challengeKey`（绑 session+purpose）存储，TTL ≤ `120_000`ms，`finish*` 原子取出即删；注册校验 `origin`/`rpIdHash`/`UP`（`attestationType: 'none'` 默认）；step-up 强制 `userVerification: 'required'`（UV=1）。**`signCount` 防克隆**：`signCount > 0 || newCounter > 0` 时必须 `newCounter > signCount`，否则拒绝并立即把该 `credential_id` 行 `revoked_at` 置位 + 写 `riskClass:'high'` 审计；两者皆 0 允许并记录。绑定新 Passkey（`webauthn/register/options` 与 `verify`）对非 `uds-owner` 远程请求强制要求已有近 5min UV step-up 或本机 owner 批准。
+
+### 13.4 C2 HTTP/浏览器安全矩阵与限流封禁冻结表
+
+- **中间件固定顺序**：剥伪造头（`X-Forwarded-*`/`Forwarded`/`X-Real-IP`/`Tailscale-*`，仅 `remoteAddress ∈ trustedProxyCidrs` 时采信代理 IP/scheme，`trustedProxyCidrs` 默认 `[]`）→ **Host 精确含端口白名单**（`Host` 单值、小写归一、缺省端口按 scheme 补齐后与 `allowedHosts` 全等比对，禁后缀匹配，缺失或不符 400/403 + `Connection: close`）→ 限流/封禁检查 → session 有效性（`revoked_at IS NULL`、`expires_at > now`、`idle_expires_at > now`、`principals.revoked_at IS NULL`、`session.authz_version = principals.authz_version`）→ 非 GET/HEAD 强制 `Origin` 存在且精确等于期望 origin（拒 `null`、拒缺失；有 `Sec-Fetch-Site` 时 `cross-site` 拒）→ 除 `exchange` 外强制 `X-CSRF-Token` 哈希 `timingSafeEqual` 比对与 mutation `Idempotency-Key`（长度 8..128，服务端键 `sha256(principalId + ':' + key)`）→ 非 GET/HEAD 强制 `Content-Type` media type 精确为 `application/json`（否则 415）→ body ≤ 256KiB（超出 413 并断 socket）→ DPoP/step-up → scope + 动态 payload scope → BOLA/BOPLA → handler → 审计。
+- **公开免 session 路径白名单**：仅静态公开登录资源（`/`、`index.html`、`styles.css`、白名单 `/src/*.js`）与 `POST /api/v1/session/exchange`；其余 `/api/v1/*` 全部要求有效 session。
+- **Cookie 精确串**：
+  - 生产/HTTPS：`__Host-wb_session=<token>; Secure; HttpOnly; Path=/; SameSite=Strict`（禁 `Domain`）。
+  - 仅 `allowInsecureLoopbackCookie===true` 且 loopback 本地测试：`wb_local_session=<token>; HttpOnly; Path=/; SameSite=Strict`（绝不输出无 `Secure` 的 `__Host-` cookie）。
+  - M2 本机 `web-server` loopback 默认：`wb_session=<token>; HttpOnly; Path=/; SameSite=Strict`。`buildSessionCookie` 遇 `__Host-` 前缀强制带 `Secure; Path=/`。
+- **安全响应头精确 CSP**（`M2-WEB-01` 与 `M5-WAP-01` 同源）：
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+```
+
+  并带 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`（HTTPS 另加 `Strict-Transport-Security: max-age=31536000; includeSubDomains` 与 `Cross-Origin-Opener-Policy: same-origin`）。禁跨源 CORS 放行头；不在同源渲染未沙箱 HTML（一律 `textContent` 转义；如未来预览须独立沙箱 origin 或 `<iframe sandbox="">` 且无 `allow-same-origin`）。
+- **禁 `User-Agent` 信任分支**（测试静态扫描源码）；`Origin`/`CSRF`/`Host` 失败 TCP 连 loopback 一样限流封禁。
+- **`REMOTE_RATE_LIMITS` 冻结数值表（`M5-RAT-01`）**：
+
+| 键/动作 | 维度 | 默认阈值 | 触发结果 |
+| --- | --- | --- | --- |
+| 握手/challenge | `ip` | 20/min，burst 5；未认证并发每 IP ≤16；握手超时 5s | 429 / WSS close；超时 terminate |
+| `session/exchange` 速率 | `ip` | 10/min，burst 5 | 429 + `Retry-After` |
+| `session/exchange` 连续失败封禁（`AuthFailureTracker`） | `ip`（含 `127.0.0.1`） | 连续失败 ≥5 次封 15min（`now + 900_000`），成功清零 | 封禁期 429；UDS `channelKind==='uds-owner'` 显式豁免（绝不按 IP 判 owner） |
+| 密码备选模式（显式开启才可用） | 全局+IP | bcrypt cost=12、≤72B；3 次失败后 500ms→5s 指数退避；并发验证 2、队列 16 | 满队列直接 429；改密立即 `authz_version+1` 断旧连 |
+| `gate:resolve` | `principal`+`session` | 60/min，burst 20 | 429 |
+| `task:submit` | `principal` | 10/min，burst 3 | 429 |
+| `task:steer` / `task:interrupt` | `principal` | 30/min，burst 10 | 429 |
+| WSS 入站 | `connectionId` | 100 msg/s、burst 500、单帧 ≤ `1_048_576`（1 MiB） | 超大小 close 1009，超速 close 1008 |
+| `SubscriptionBudget` 出站 | `connId` / `principal` | 60s ≤20MB 或 ≤2000 帧；每 principal 并发订阅 ≤8 | `throttle` 或 `disconnect` |
+| Runner 入站遥测 / 单任务上传 | `runner` / `task` | 200 msg/s burst 1000 / 累计 ≤5 GiB 可配 | 限速或配额拒绝 |
+
+### 13.5 C4 DPoP 十二条、一次性 WSS Ticket 与独立安全路由
+
+- **DPoP（`M5-SEC-03` `packages/web-remote/src/dpop.ts`）**：用 `jose@6.3.1` 严格实现 RFC 9449 §4.3 十二条 MUST：① `DPoP` header 恰好 1 个（`extractSingleDpopHeader` 拒数组/逗号拼接多值）；② 单格式良好 compact JWS；③ 必需 claims `jti`（非空 ≤128）、`htm`、`htu`、`iat`（整数秒）；④ `typ === 'dpop+jwt'`；⑤ `alg` 白名单**仅 `ES256`、`EdDSA`**（拒 `none`、`HS256/384/512`）且与 JWK 类型匹配；⑥ `jose.importJWK` 公钥验签通过；⑦ `jwk` 不得含 `d`/`p`/`q`/`dp`/`dq`/`qi`/`oth` 私钥成员；⑧ `htm` 大写后与请求 method 全等；⑨ `htu` 剥 query/fragment 并规范化 scheme/host/默认端口/pathname 后与期望 URL 全等（期望 origin 取 `expectedOrigins` 白名单或已过 Host 白名单的 origin，**绝不盲信原始 `Host` header**）；⑩ 配置 `nonceProvider` 时 `nonce` 匹配并单次消费；⑪ `iat` 窗口 `[now - 60_000, now + 30_000]`；⑫ 传 `accessToken` 时 `ath === base64url(sha256(accessToken))` 且若给 `expectedJkt` 则 `jkt === expectedJkt`。DPoP 只做 sender-constraining，**必须同时校验 `remote_sessions` 有效**，不可单独当身份认证。
+- **重放原子消费顺序（先验后消费，防预烧 `jti`）**：十二条全部通过后才执行：
+
+```sql
+INSERT INTO dpop_replay_proofs (replay_key, expires_at) VALUES (?, ?);
+-- replay_key = base64url(sha256(jkt + ':' + jti))，expires_at = now + iatMaxAgeMs + maxClockSkewMs（默认 now + 90_000）
+```
+
+  捕获唯一约束冲突（`SQLITE_CONSTRAINT_PRIMARYKEY`/`SQLITE_CONSTRAINT_UNIQUE`）抛 `DpopError('replay')`；禁用 `INSERT OR REPLACE` 与先插后验。所有 `DpopError` 对外统一 401 + `WWW-Authenticate: DPoP error="invalid_token"`，具体 `code` 只进内部审计。
+- **一次性 `ws_tickets`**：由已认证 session（需 DPoP 若绑定 `cnfJkt`）调 `POST /api/v1/security/ws-ticket` 铸 32B ticket（DB 存 `ticket_hash`），TTL ≤ `30_000`ms；WSS 升级经子协议/header 提交（推荐子协议，不放在 URL query；`URL` query 中 `token=` 不作认证凭证）；原子消费 SQL：
+
+```sql
+UPDATE ws_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?;
+```
+
+  `changes===1` 后再查关联 `remote_sessions`/`principals` 未撤销且 `authz_version` 一致才允许升级；升级不授予额外权限，后续每条消息仍查 scope/白名单/BOLA。Runner 走 `/ws/runner` Ed25519 challenge（`audience='runner:<runnerId>'`），不用 `ws_tickets`。
+- **`REMOTE_SECURITY_ROUTES`（`M5-SEC-02` 导出，独立于 `WEB_API_ROUTES`）**：
+
+| 键 | 方法 + 路径 | 保护要求与说明 |
+| --- | --- | --- |
+| `wsTicket` | `POST /api/v1/security/ws-ticket` | 有效 session + CSRF/Origin + DPoP（若绑 `cnfJkt`）→ 返回 `{ ticket, expiresAt }` |
+| `stepUpChallenge` | `POST /api/v1/security/step-up/challenge` | 有效 session → 返回 WebAuthn assertion options（`userVerification: 'required'`），challenge ≤2min 单次 |
+| `stepUpVerify` | `POST /api/v1/security/step-up/verify` | 验证 assertion（UV+origin+challenge 单次+signCount）→ 更新 `last_step_up_at` 并返回 ≤5min step-up token |
+| `webauthnRegisterOptions` | `POST /api/v1/security/webauthn/register/options` | 远程请求需近 5min UV step-up 或本机 owner 批准；返回注册 options |
+| `webauthnRegisterVerify` | `POST /api/v1/security/webauthn/register/verify` | 校验后写 `webauthn_credentials`（COSE 公钥 JSON），记 `high` risk 审计 |
+| `sessions` | `GET /api/v1/security/sessions` | 只返回 `principal_id === session.principalId` 的本主体会话列表（DTO 白名单） |
+| `sessionRevoke` | `DELETE /api/v1/security/sessions/:id` | 只能撤销本 `principal_id` 的 session（跨 principal 返回 404）；立即生效并 ≤5s 断 SSE/WSS |
+
+  配套 `remoteSecurityApiPath(kind, params?)`（参数 `encodeURIComponent`）。`remoteControlSpecs` 9 个 RPC spec 与 `REMOTE_ALLOWED_METHODS` 集合一一对应；测试断言 `REMOTE_WEB_ROUTES` 与 `WEB_API_ROUTES` 深相等、`REMOTE_SECURITY_ROUTES` 键不与 `WEB_API_ROUTES` 重叠。
+
+### 13.6 C5 Scope、Step-up、撤权传播、BOLA 与 BOPLA 冻结规则
+
+- **Scope 展开与矩阵**：`task:control` 鉴权时展开为 `task:steer` + `task:interrupt`；无 `*` 通配；`grantScopes` 请求 scopes ⊆ 调用者 scopes。
+- **Gate 审批 ABAC**：`riskClass`（服务端 gate 属性，非 body 字段）为 `low`/`medium` 需 `gate:resolve`；`high` 需 `gate:resolve:high` 且 `authVerifierPort.assertStepUp` 通过；先过 BOLA 再执行；`actorPrincipalId` 永远取 `session.principalId`。
+- **Step-up（`M5-SEC-03` `step-up.ts`）**：常量 `STEP_UP_WINDOW_MS = 300_000`（5min 硬上限）；`assertRecentStepUp` 要求 `session.last_step_up_at` 非空且 `now - last_step_up_at ∈ [-30_000, min(maxAgeMs, 300_000)]`；`last_step_up_at` 只由 Passkey UV 验证成功写入（邀请码兑换不写）。`issueStepUpToken` 用进程内存 `randomBytes(32)` 密钥做 HMAC-SHA256（重启即失效），payload 含 `{ sessionId, principalId, actionKey, iat, exp }` 且 `exp - iat ≤ 300_000`，验证用 `timingSafeEqual` 且 `sessionId`/`principalId`/`actionKey` 精确全等（防跨 session/跨动作搬运）。
+- **改权与撤销传播**：`grantScopes`（`admin:pair` + step-up，禁 `targetPrincipalId === actorPrincipalId`）更新 `principals.scopes_json` 并 `authz_version + 1`；旧 session 因 `session.authz_version ≠ principal.authz_version` 下次请求立即 401，且服务端通过内部撤销广播 + ≤2s 兜底轮询保证活跃 SSE/WSS **≤5 秒**内关闭。`principals.revoked_at` 同理立即全失效。`remote.device.revoke` 撤他人设备需 step-up；`sessionRevoke` 撤自己 session 只需本人 session 认证。
+- **BOLA（`ResourceAclPort`）**：有效权限 = `session.scopes` 过接口 scope ∧ 对象可见性（`remote_resource_owners.owner_account_id === session.accountId` OR 有效未过期 `remote_object_grants` 且 grant `scopes_json` 覆盖动作 scope）。**跨账号访问统一返回与真不存在逐字节一致的 404**（同时写 `outcome='deny', risk_class='medium'` 审计，防枚举）。列表在 SQL `WHERE` 层按账号过滤（禁全量查出内存 filter）；SSE/`remote.sync.subscribe` 事件流同样按 `resourceAcl` 过滤，无归属全局系统事件只发 `local-owner`。**无主资源只允许 `channelKind==='uds-owner'` 惰性认领**写归属，远程请求返回 404 且不写归属。证据类访问先经 Domain Port 解析所属 `taskId` 并按 `task` 归属鉴权（避免每个 artifact 一行撑大 owner 表）。归属只写冗余 `owner_account_id` 主键点查。
+- **BOPLA**：所有请求 body/query 与 RPC request Zod **`.strict()`**；`POST /api/v1/tasks` 仅接受 `{ title, objective, projectRef, constraints?, budget? }`，`projectRef` 必须在服务端 `allowedProjectRefs` 白名单（拒裸路径），预算按 `serverBudgetCeiling` 夹紧并返回 `appliedBudget`；响应一律手工 DTO 白名单投影，**禁 `...row` 展开 DB 行**，测试断言不含内部绝对路径。
+
+### 13.7 C6 远程方法面白名单与 Router 纪律
+
+- `REMOTE_ALLOWED_METHODS`（`M5-SEC-02` 导出）精确等于以下 9 个字面量：`['remote.invite.create', 'remote.invite.revoke', 'remote.device.list', 'remote.device.revoke', 'remote.principal.grantScopes', 'remote.runner.list', 'remote.runner.quarantine', 'remote.runner.resume', 'remote.sync.subscribe']`（测试断言与 `remoteControlSpecs` 方法名集合相等）。`remote.invite.create` 额外强制 scopes ⊆ creator；`grantScopes`、`runner.quarantine`、`runner.resume` 额外强制 step-up；`runner.list` 需 `runner:read`；`remote.sync.subscribe` 需 `task:read`。
+- `REMOTE_FORBIDDEN_METHOD_PATTERNS` 双保险正则数组（即使误加白名单也拒）：终端/shell/exec/spawn、`fs.write/delete/rm` 等写删、`config.apply/set/patch/write`、`cliPath`/`binaryPath`、改监听/`funnel`/`serve`/`auth.mode`、自动 merge/force-push、`pool.import`/`pool.admit`/`data.purge`/`data.backup`/`data.sweep` 等本机治理操作。`isRemoteMethodAllowed(method)` = `method ∈ REMOTE_ALLOWED_METHODS` 且不命中任何 `REMOTE_FORBIDDEN_METHOD_PATTERNS`；`assertRemoteMethodAllowed` 违规抛错。
+- 远程 WSS `cmd` 调用未在白名单内的 `method` 一律拒绝（错误码 `METHOD_NOT_ALLOWED_FOR_REMOTE`），**绝不透传给内部 `ControlRouter`**；HTTP `/api/v1/*` 无通用 method 透传，只调注入 Domain Port。本机 `uds-owner` 豁免 `REMOTE_ALLOWED_METHODS` 但仍有 `requiredScope` 与 Zod 校验。所有 RPC 仍只通过 **`router.register(spec, handler)`** 挂载，启动自检 `router.methods()` 与 `registry` 方法集一致（见 §6.2/§12）。
+
+### 13.8 C7 Runner 双向零信任与 C8 凭证代理 / Bundle 参数冻结
+
+- **Runner audience**：Runner 只接受 `aud === 'runner:'+ownRunnerId`（或一次性 enroll audience 专用握手）的凭证；`aud='workbench-control'` 用户 Web token 在 Runner 一律拒绝（禁 token passthrough）。Control WSS 连接强制 TLS 校验 + pin CA/指纹，指纹非预期变化抛 `PEER_IDENTITY_CHANGED` 拒发签名/凭证。
+- **`RUNNER_ALLOWED_METHODS`（`M5-RUN-03` 导出）**：`['session.open', 'session.send', 'session.interrupt', 'session.request', 'session.respond', 'session.close']`——除此之外一律拒。Runner 本地独立执行 PolicyEngine（远端参数不能关 Policy 或抬高自动批准级别）。
+- **路径 realpath 围栏**：`allowedProjectRoots` 本地配置（禁 `/` 与纯 home 根），全部转 canonical realpath；目标路径用“最近已存在祖先 `realpath` + 剩余相对段”解析后经 `path.relative` 段边界判定包含（`rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))`），拒 symlink 逃逸。
+- **子进程 env 白名单**：不从 `process.env` 全量继承；显式剔除/永不放行 `SSH_AUTH_SOCK`、`SSH_AGENT_PID`、`NODE_OPTIONS`、`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*`、`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES`、`DYLD_LIBRARY_PATH`、`BASH_ENV`、`PYTHONSTARTUP` 及未显式配置的代理变量；git 远端凭证用任务隔离 `GIT_ASKPASS`/`http.extraHeader` 临时注入，`GIT_CONFIG_GLOBAL` 指向受控最小配置，`GIT_TERMINAL_PROMPT=0`、`GIT_CONFIG_NOSYSTEM=1`。
+- **git 命令固定安全参数**：`git -c core.hooksPath=/dev/null -c protocol.ext.allow=never -c protocol.file.allow=user -c core.fsmonitor=false ...`（防 `.git/hooks` 与 `ext::` 投毒）；项目脚本批准按完整命令文本 + digest，执行前最后重算比对。SSH 引导强制 `-o ForwardAgent=no -o StrictHostKeyChecking=yes`，enroll secret 用 0600 `--enroll-token-file` 传递（不进 argv，消费后即删）。
+- **auth-gateway（`M5-XFR-03`）**：`upstreamBaseUrl` 只来自本地配置且 origin ∈ `allowedUpstreamOrigins`；客户端 body/header 的 `baseUrl`/`x-base-url`/`apiBase` 等一律忽略或 400；出站 path 白名单（如 `/v1/messages`/`/v1/chat/completions`/`/v1/responses`），拒 `//` 与绝对 request-target；`redirect: 'manual'` 不跟随跨 origin；剥入站 `Authorization`/`x-api-key`/`proxy-authorization`/`cookie`/`host`/`origin` 后注入真 key；上游响应流做真 key 子串滑窗替换 `[REDACTED]` 且不转发 `set-cookie`；`maxConcurrency` 默认 4（队列 ≤16）、`requestTimeoutMs` 默认 `120_000`、客户端断开 abort 上游。
+- **WorkspaceBundle 导入（`M5-XFR-01`）**：默认 `maxFileBytes = 268_435_456`（256MiB）、`maxTotalBytes = 2_147_483_648`（2GiB）、`maxFiles = 50_000`；流式解析 tar，typeflag 仅允许 `'0'`/`'\0'`/`'5'`，**拒绝软/硬链接（typeflag `1`/`2`）、设备/FIFO 及 PAX path/linkpath 覆盖扩展头**；拒绝对路径、`..` 段、反斜杠、盘符、NUL；写文件 `'wx'` 且权限 `0o600 & mode`（目录 `0o700`，屏蔽 setuid/setgid 位）；目标目录由 Runner 调度器在 `allowedProjectRoots` 下生成（非远程直接传任意路径）；解压字节实时计数超限立即中止并清理本次临时产物；最后校验 manifest `sha256` 与 `computeTreeHash`。
+
+### 13.9 C9 出站 SSRF 守卫冻结规则（`M5-SEC-03` `ssrf-guard.ts`）
+
+- 导出 `createDefaultBlockList()`、`assertSafeOutboundUrl(rawUrl, opts?)`、`createPinnedLookup(pinned)`、`safeOutboundFetch(rawUrl, init?)`（只用 `node:url`/`node:net`/`node:dns/promises`/`node:http`/`node:https`，零新增依赖）。
+- **BlockList 实测冻结配置（Node v24.19.0 实测结论）**：
+  - IPv4 `addSubnet(..., 'ipv4')`：`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.0.0.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`224.0.0.0/4`、`240.0.0.0/4`。
+  - IPv6 `addSubnet(..., 'ipv6')`：`::/96`（覆盖 `::` 与 IPv4-compatible `::7f00:1` 等——实测 BlockList 不自动解映射该形式，`::/96` 可拦且不碰 `::ffff:` 段）、`fc00::/7`、`fe80::/10`、`ff00::/8`。
+  - **绝不加 `::ffff:0:0/96` 整段**：BlockList 内建对 `::ffff:` 自动解映射（不配该段时 `::ffff:127.0.0.1` 命中 IPv4 `127/8` 返回 `true`、公网 `::ffff:8.8.8.8` 返回 `false`）；实测加了 `::ffff:0:0/96` 会把公网 `::ffff:8.8.8.8` 也拦成 `true`。
+- **URL/DNS/连接流程**：`new URL` 规范化（自动归一 `0x7f000001`、整数、八进制）；默认仅 `https:`（`http:` 只在 `allowHttpLoopback===true` 且解析 IP 全 loopback 时允许）；拒 `file:`/`gopher:`/`data:`/`javascript:`；`url.hostname` 去 `[]` 后 `net.isIP` 判 IP 直接查 BlockList，域名查 `dnsLookup(host, { all: true, verbatim: true })` 全部记录任一命中 BlockList 或空记录即拒；`allowlistHosts` 仅支持精确小写全等或带前导点的后缀（`host === d` 或 `host.endsWith('.' + d)`，禁裸 `endsWith(d)`），只豁免私网拦截不豁免协议限制；建连必须用 `http(s).request` 的 `lookup: createPinnedLookup(pinnedAddresses)`（不重查 DNS 防 TOCTOU）且 `servername` 保留域名做 SNI/证书验证；手动处理 301/302/303/307/308（≤3 跳，每跳重新全量校验，非 loopback 禁 https→http 降级，跨 origin 剥凭证头）；响应流超 `maxBytes`（默认 5MiB）立即 destroy，总超时 `timeoutMs`（默认 15s）abort。
+
+### 13.10 C10 审计哈希链精确公式、脱敏与 fail-closed
+
+- **哈希链算法（`M5-RAT-01` `AuditLogger`，已在 `node:sqlite` 实测脚本核对）**：在 `BEGIN IMMEDIATE` 内读尾行 `SELECT id, entry_hash FROM remote_audit_log ORDER BY id DESC LIMIT 1`：无行则 `id = 1`、`prev_hash = '0'.repeat(64)`；有行则 `id = last.id + 1`、`prev_hash = last.entry_hash`（表被归档清空后首行从 `<stateDir>/audit-chain-anchor.json` 读取 `nextExpectedId`/`prevHash` 衔接）。`detail_json = canonicalJson(redactAuditDetail(entry.detail ?? {}))`（**canonical 后的 JSON 字符串原文**）。构造 12 键 `payload = { id, ts, actor_principal_id, actor_account_id, auth_method, remote_ip, risk_class, action, target_kind, target_id, outcome, detail_json }`（缺省键一律 `null`，`risk_class` 默认 `'low'`），`canonicalJson` 对键按码元字典序递归排序、无空白、UTF-8；`entry_hash = sha256Hex(prev_hash + '\n' + canonicalJson(payload))`；显式带 `id` INSERT 14 列后提交。
+- **脱敏 `redactAuditDetail`**：键名小写去 `_`/`-` 后含 `token|secret|password|passwd|authorization|cookie|dpop|proof|privatekey|spki|credential|csrftoken|apikey|sessionid` → `'[REDACTED]'`；字符串形似 JWT（`eyJ...` 三段）、含 `-----BEGIN ` 或 `wb-gw-` 前缀长 token 同样替换 `'[REDACTED]'`；`http(s)://` 字符串剥 query 只留 `origin + pathname`；单字符串 ≤512 字符、数组 ≤50 项、深度 ≤6、循环引用保护；脱敏异常 fallback 固定 `'{"redactionError":true}'` 绝不回退写原文。
+- **fail-closed**：`riskClass === 'high'` mutation 在审计写失败时**中止业务执行**（`runAuditedMutation` 同事务或先落意图审计）；deny/只读审计失败降级为指标计数 + stderr 摘要（不阻塞拒绝动作与普通只读可用性）。审计只记 mutation/认证/越权/管理/证据下载事件，普通轮询 GET 与 SSE 每帧不逐行写（防表膨胀）。
+- 导出 `verifyAuditChain(db, { fromId?, toId? }?)` 在线校验；Runbook §6 提供支持 `--anchor-file`/`--anchor-id`+`--anchor-hash` 的零依赖只读离线脚本（已实测改行 exit 3、删行 exit 2、干净 exit 0）。
+
+### 13.11 C11 生命周期清理归属与周期（闭环无主表零遗留）
+
+- **`purgeExpiredAuthRows(now?)`（归 `M5-SEC-03` 实现）**：清理过期 `dpop_replay_proofs`、过期 `ws_tickets`、终结超 24h 的 `pairing_invites`，以及过期/撤销超 7 天的 `remote_sessions`（**清理过期 session 前同事务先删这些 session 关联的 `ws_tickets`** 以满足 `ws_tickets.session_id` FK `NO ACTION`）。全部用 `DELETE ... WHERE rowid IN (SELECT rowid ... WHERE <索引列条件> LIMIT 1000)` 分批小事务，每张表单次调用最多 50 批（≤5 万行/次），单轮耗时受控不卡主线程。
+- **调度归属（`M5-DMN-01`）**：在 `remote-composition.ts` 注册每 **60 秒**执行一次的周期任务（`setInterval` 调 `.unref()`，启动后约 5s 先跑一次），退出时清理句柄。测试断言清理 SQL `EXPLAIN QUERY PLAN` 无 `SCAN `。
+- **`remote_audit_log` 归档（热表默认保留 90 天）**：超期先导出 `.jsonl.gz` 到冷存储并记录 `archiveSha256` 与最后一条 `(archivedThroughId, lastArchivedEntryHash)` 写入 `audit-chain-anchor.json`，再按主键 `WHERE id IN (SELECT id FROM remote_audit_log WHERE id <= ? LIMIT 5000)` 小批删除；在线下一行通过锚点文件续链不断链。
+- 私钥目录 `keys/` **不进默认数据快照备份**；推送通知默认不含任务标题/代码详情（Hide previews）。
+
+### 13.12 C12 依赖锁版、文件所有权与组合根注入职责
+
+- **第三方依赖精确锁版（`M5-WAP-01` 独占 `packages/web-remote/package.json` 与 `tsconfig.json`）**：`"dependencies"` 含 `"@wb/contracts": "workspace:*"`、`"@wb/web-server": "workspace:*"`、`"jose": "6.3.1"`、`"@simplewebauthn/server": "14.2.1"`（精确版本，不用 `^`/`~`）。
+- **`exports` 预声明**：`plan/package-exports-contract.json` 中 `packages/web-remote` 含 8 个子路径 `./server`、`./router`、`./session`、`./handlers`（`M5-WAP-01` 4 个 src）与 `./dpop`、`./webauthn`、`./step-up`、`./ssrf-guard`（`M5-SEC-03` 4 个 src），`M5-WAP-01` 建 `package.json` 时一次性全部写入。
+- **`M5-SEC-03` 精确 `files`（6 个，不碰 `M5-WAP-01` 文件）**：
+  - `packages/web-remote/src/dpop.ts`、`packages/web-remote/src/webauthn.ts`、`packages/web-remote/src/step-up.ts`、`packages/web-remote/src/ssrf-guard.ts`
+  - `packages/web-remote/test/dpop-stepup.test.ts`、`packages/web-remote/test/ssrf-webauthn.test.ts`
+  - `M5-SEC-03` `dependsOn: ['M5-SEC-01', 'M5-SEC-02', 'M5-RAT-01', 'M5-WAP-01']`，`size: 'L'`（3 个 checkpoints），`priority: 'P0'`，`packages: ['@wb/web-remote']`，`gateKind: 'unit'`；只用 `jose`/`@simplewebauthn/server`/Node 内置模块与最小结构化 `SqliteDbLike` 接口，不 import `@wb/storage`/`@wb/protocol`（`web-remote` 层依赖白名单保持 `['@wb/contracts', '@wb/web-server']` 不变）。
+- **解耦与组合根接线（DIP）**：`M5-WAP-01` 的 4 个 `src/*.ts` 不 import `M5-SEC-03` 文件——通过 `AuthVerifierPort`（`verifyDpop`、`assertStepUp`）、`SecurityOpsPort`（7 个安全端点实现）与 `ResourceAclPort` 构造注入解耦；**`M5-DMN-01`（`dependsOn` 已含 `'M5-SEC-03'`）在 `apps/workbenchd/src/remote-composition.ts` 统一 import `@wb/web-remote/dpop`、`/webauthn`、`/step-up`、`/ssrf-guard` 与 `@wb/web-remote/server` 组装上述 Port 实现并注入 `startRemoteWebServer`**，启动先调 `assertSecureRemoteExposure` 再注册 `purgeExpiredAuthRows` 周期清理。
+- **本机与远程共用纪律**：`M2-WEB-01`（`packages/web-server`）实现同源 Host/Origin/CSRF/CSP/loopback 失败限流与禁 UA 判定，并让 `requireCookieAndCsrf`/`buildSessionCookie` 支持可选 `cookieName` 参数；M5 远程安全改动不改变本机 UDS `local-owner` 流畅体验，也不绕过 `M2-POL-03` `resolveGate` 幂等审批状态机与 `M5-SCH-02` fencing 账本。
+

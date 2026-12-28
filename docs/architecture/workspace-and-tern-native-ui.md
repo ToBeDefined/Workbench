@@ -235,6 +235,6 @@ GitLab 一个 MR 只能属于一个 project。多仓工程改了一个功能往�
 - **跨 Runner 迁移**：`M5-XFR-01` 的 `WorkspaceBundle` 在多仓模式下导出为 **WorkspaceSet Bundle**（manifest 记录 `repos[]` 各自的 `relPath`、打包归档与 `perRepoTreeHashes`，在目标 Runner 上按相同相对目录结构重组后校验 `compositeHash` 一致）。`in-place` 模式工作区不参与自动跨机 bundle 迁移（只迁移隔离副本）。
 - **对现有 Backlog 的处理（增量扩展，不推翻重排）**：
   - `001_core.sql` 直接预置新增多仓/变更集 4 表与目录池/互斥/备份 4 表（`directory_pools`, `pool_slots`, `resource_leases`, `pool_backups`；已用 `node:sqlite` 验证全库 **28 张逻辑表**全部建表、部分唯一索引、CHECK、触发器与完整性通过），无跨里程碑迁移序号空洞。
-  - **2026-12-28 后续扩展（`FutuClient1..N` 目录池模式）**：再增 `M0-CON-06`、`M0-LPB-01`、`M1-LPB-01`、`M1-LPB-02`、`M3-LPB-01` 共 5 个任务（随后数据管理扩展再加 `M1-DLC-01` 等，当前全 Backlog 153 任务），原地扩展 `M0-CON-05`/`M0-WSM-02`/`M3-WSM-01`；完整设计与冻结契约见 [`directory-pool-and-parallel-mutex.md`](./directory-pool-and-parallel-mutex.md) 与 `interface-freeze.md` §10。
+  - **2026-12-28 后续扩展（`FutuClient1..N` 目录池模式）**：再增 `M0-CON-06`、`M0-LPB-01`、`M1-LPB-01`、`M1-LPB-02`、`M3-LPB-01` 共 5 个任务（随后数据管理扩展再加 `M1-DLC-01`、远程安全加严再加 `M5-SEC-03`，当前全 Backlog 154 任务），原地扩展 `M0-CON-05`/`M0-WSM-02`/`M3-WSM-01`；完整设计与冻结契约见 [`directory-pool-and-parallel-mutex.md`](./directory-pool-and-parallel-mutex.md) 与 `interface-freeze.md` §10。
   - 新增 **5 个多仓任务**：`M0-CON-05`（契约）、`M0-WSM-02`（拓扑探测/配置）、`M0-WSM-03`（多仓 worktree 编排 + 基线 overlay + compositeHash）、`M3-WSM-01`（reflink 快照 + in-place 锁 + 路由选择器）、`M4-CHS-01`（ChangeSet 多 MR 交付与聚合 CI）。全部只新增文件、不改兄弟任务文件。
   - 原有 `M0-WSM-01` 继续作为单仓 git 底层工具与 worktree 基础层被多仓适配器复用；`M4-GLB-04`/`M4-CIW-01` 的单仓实现由 `M4-CHS-01` 通过 Port 组合调用。

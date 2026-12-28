@@ -3,16 +3,16 @@ globalThis.WB_PLAN_DATA = {
   "generatedFrom": "plan/meta.json + plan/tasks/*.json",
   "title": "个人 AI 开发工作台实施任务 Backlog",
   "totals": {
-    "tasks": 153,
-    "wu": 347,
+    "tasks": 154,
+    "wu": 355,
     "sizes": {
       "S": 9,
-      "M": 119,
-      "L": 25
+      "M": 117,
+      "L": 28
     },
     "globalCriticalWu": 53,
     "globalCriticalTaskCount": 18,
-    "globalMaxStaticWaveWidth": 24
+    "globalMaxStaticWaveWidth": 22
   },
   "globalCriticalChain": [
     "M0-ENG-01",
@@ -63,11 +63,11 @@ globalThis.WB_PLAN_DATA = {
       "exitDemo": "在 omp 完成需求分析与一半实现并留下失败测试 → 切换到 Claude ACP 继续 → 再切回 omp/Codex：目标/验收/ADR 版本/已排除假设与代码 treeHash 一致；注入 handoff 投递响应丢失后不重复注入；只读观察 Tern 内手开的 omp JSONL 不抢写。",
       "dogfoodStage": "可用 M1 SessionService + Capsule 派独立 coding agent 实现 M2 互不重叠的纯 TS 包（Facade 子模块、Policy 规则、测试工具）。",
       "count": 26,
-      "wu": 61,
+      "wu": 63,
       "sizeCounts": {
         "S": 1,
-        "M": 20,
-        "L": 5
+        "M": 19,
+        "L": 6
       },
       "waveCount": 8,
       "maxWaveWidth": 8,
@@ -101,11 +101,11 @@ globalThis.WB_PLAN_DATA = {
       "exitDemo": "一句话 iOS 小功能任务与 Android 小功能任务各自在独立 worktree 和模拟器完成实现→构建→安装→UI 验证→失败自修→截图证据包；注入模拟器掉线判为 infra_error 不乱改代码；故意改验收测试被 anti-cheat 拦截；大日志/树哈希在 Rust 加速下结果与 Git/基准一致。",
       "dogfoodStage": "用 Workbench M3 端到端工作流实现 M4 的独立 Capability Pack（domain packs、Viewer 映射模块）与测试。",
       "count": 36,
-      "wu": 82,
+      "wu": 84,
       "sizeCounts": {
         "S": 4,
-        "M": 25,
-        "L": 7
+        "M": 24,
+        "L": 8
       },
       "waveCount": 8,
       "maxWaveWidth": 10,
@@ -138,12 +138,12 @@ globalThis.WB_PLAN_DATA = {
       "entryGate": "M4 退出门通过；本地/远程调用边界 audit 完成（领域代码无本机隐式路径假设）；远程鉴权威胁模型评审通过。",
       "exitDemo": "Control 与 Runner 跨进程同机及跨两台机器（Mac+iOS、Linux+Android/通用）跑通；网络闪断 60 秒重连后不重复发 prompt、不出现双写者、旧 generation 结果被隔离；手机上通过 Tern 远程或 Web 审批页处理 gate；失联设备进入 quarantine 不被二次分配。",
       "dogfoodStage": "完整工作台形态；后续用 Super-agent 自我迭代并持续跑 eval 套件与上游 Tern canary。",
-      "count": 20,
-      "wu": 41,
+      "count": 21,
+      "wu": 45,
       "sizeCounts": {
         "S": 1,
         "M": 18,
-        "L": 1
+        "L": 2
       },
       "waveCount": 11,
       "maxWaveWidth": 3,
@@ -165,7 +165,7 @@ globalThis.WB_PLAN_DATA = {
       "globalWave": 0,
       "downstreamWu": 53,
       "onCriticalPath": true,
-      "filesCount": 9,
+      "filesCount": 11,
       "files": [
         "package.json",
         "pnpm-workspace.yaml",
@@ -175,7 +175,9 @@ globalThis.WB_PLAN_DATA = {
         "scripts/sync-package-exports.mjs",
         "scripts/new-package.mjs",
         "scripts/check-import-boundaries.mjs",
-        "scripts/lib/package-map.mjs"
+        "scripts/lib/package-map.mjs",
+        "plan/package-layers.json",
+        "scripts/plan/audit-architecture.mjs"
       ],
       "packages": [
         "@workbench/root"
@@ -967,7 +969,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 3,
       "globalWave": 3,
-      "downstreamWu": 20,
+      "downstreamWu": 38,
       "onCriticalPath": false,
       "filesCount": 2,
       "files": [
@@ -994,7 +996,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 5,
       "globalWave": 5,
-      "downstreamWu": 16,
+      "downstreamWu": 34,
       "onCriticalPath": false,
       "filesCount": 3,
       "files": [
@@ -1021,7 +1023,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 6,
       "globalWave": 6,
-      "downstreamWu": 14,
+      "downstreamWu": 32,
       "onCriticalPath": false,
       "filesCount": 4,
       "files": [
@@ -1049,7 +1051,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 4,
       "globalWave": 4,
-      "downstreamWu": 18,
+      "downstreamWu": 36,
       "onCriticalPath": false,
       "filesCount": 2,
       "files": [
@@ -1076,7 +1078,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 5,
       "globalWave": 5,
-      "downstreamWu": 12,
+      "downstreamWu": 30,
       "onCriticalPath": false,
       "filesCount": 5,
       "files": [
@@ -1796,7 +1798,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 0,
       "globalWave": 7,
-      "downstreamWu": 10,
+      "downstreamWu": 28,
       "onCriticalPath": false,
       "filesCount": 6,
       "files": [
@@ -1827,7 +1829,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 1,
       "globalWave": 8,
-      "downstreamWu": 6,
+      "downstreamWu": 24,
       "onCriticalPath": false,
       "filesCount": 5,
       "files": [
@@ -1845,8 +1847,8 @@ globalThis.WB_PLAN_DATA = {
       "id": "M1-DLC-01",
       "title": "数据生命周期治理：Retention 冷归档、磁盘水位配额、无停机一致性快照备份与恢复对账",
       "milestone": "M1",
-      "size": "M",
-      "wu": 2,
+      "size": "L",
+      "wu": 4,
       "priority": "P0",
       "gateKind": "integration",
       "stream": "storage",
@@ -1857,20 +1859,26 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 1,
       "globalWave": 8,
-      "downstreamWu": 2,
+      "downstreamWu": 20,
       "onCriticalPath": false,
-      "filesCount": 6,
+      "filesCount": 9,
       "files": [
         "packages/storage/src/lifecycle/retention.ts",
         "packages/storage/src/lifecycle/watermarks.ts",
         "packages/storage/src/lifecycle/backup.ts",
         "packages/storage/src/lifecycle/restore-verify.ts",
         "packages/storage/test/lifecycle-retention.test.ts",
-        "packages/storage/test/backup-restore.test.ts"
+        "packages/storage/test/backup-restore.test.ts",
+        "packages/contracts/src/control/data.ts",
+        "apps/workbenchd/src/routes/data.ts",
+        "apps/wb/src/commands/data.ts"
       ],
       "packages": [
         "@wb/storage",
-        "@wb/artifacts"
+        "@wb/artifacts",
+        "@wb/contracts",
+        "@wb/workbenchd",
+        "@wb/wb"
       ]
     },
     {
@@ -2307,12 +2315,25 @@ globalThis.WB_PLAN_DATA = {
       "globalWave": 11,
       "downstreamWu": 20,
       "onCriticalPath": false,
-      "filesCount": 1,
+      "filesCount": 13,
       "files": [
-        "packages/web-server/**"
+        "packages/web-server/package.json",
+        "packages/web-server/tsconfig.json",
+        "packages/web-server/src/server.ts",
+        "packages/web-server/src/routes.ts",
+        "packages/web-server/src/auth.ts",
+        "packages/web-server/test/server.test.ts",
+        "clients/web/package.json",
+        "clients/web/index.html",
+        "clients/web/styles.css",
+        "clients/web/src/main.js",
+        "clients/web/src/api.js",
+        "clients/web/src/reducer.js",
+        "clients/web/test/reducer.test.mjs"
       ],
       "packages": [
-        "@wb/web-server"
+        "@wb/web-server",
+        "@wb/web-client"
       ]
     },
     {
@@ -2567,15 +2588,22 @@ globalThis.WB_PLAN_DATA = {
       "stream": "project",
       "dependsOn": [
         "M0-CON-01",
-        "M0-POL-01"
+        "M0-POL-01",
+        "M0-WSM-02"
       ],
       "localWave": 0,
-      "globalWave": 5,
+      "globalWave": 6,
       "downstreamWu": 27,
       "onCriticalPath": false,
-      "filesCount": 1,
+      "filesCount": 7,
       "files": [
-        "packages/project-profile/**"
+        "packages/project-profile/package.json",
+        "packages/project-profile/tsconfig.json",
+        "packages/project-profile/src/schema.ts",
+        "packages/project-profile/src/detect.ts",
+        "packages/project-profile/src/merge.ts",
+        "packages/project-profile/src/secrets.ts",
+        "packages/project-profile/test/project-profile.test.ts"
       ],
       "packages": [
         "@wb/project-profile"
@@ -2766,7 +2794,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 3,
       "globalWave": 7,
-      "downstreamWu": 20,
+      "downstreamWu": 22,
       "onCriticalPath": false,
       "filesCount": 4,
       "files": [
@@ -3242,8 +3270,7 @@ globalThis.WB_PLAN_DATA = {
         "scripts/build-native.mjs"
       ],
       "packages": [
-        "@wb/native-bridge",
-        "wb-native"
+        "@wb/native-bridge"
       ]
     },
     {
@@ -3269,7 +3296,7 @@ globalThis.WB_PLAN_DATA = {
         "packages/native-bridge/test/cmd-guard-fuzz.test.ts"
       ],
       "packages": [
-        "wb-native"
+        "@wb/native-bridge"
       ]
     },
     {
@@ -3295,7 +3322,7 @@ globalThis.WB_PLAN_DATA = {
         "packages/native-bridge/test/log-digester-rust.test.ts"
       ],
       "packages": [
-        "wb-native"
+        "@wb/native-bridge"
       ]
     },
     {
@@ -3322,7 +3349,7 @@ globalThis.WB_PLAN_DATA = {
         "packages/native-bridge/test/tree-hasher-rust.test.ts"
       ],
       "packages": [
-        "wb-native"
+        "@wb/native-bridge"
       ]
     },
     {
@@ -3352,8 +3379,7 @@ globalThis.WB_PLAN_DATA = {
         "packages/native-bridge/test/composite.test.ts"
       ],
       "packages": [
-        "@wb/native-bridge",
-        "wb-native"
+        "@wb/native-bridge"
       ]
     },
     {
@@ -3435,7 +3461,9 @@ globalThis.WB_PLAN_DATA = {
         "M3-RST-05",
         "M3-FIX-01",
         "M2-DMN-01",
-        "M1-DMN-01"
+        "M1-DMN-01",
+        "M1-DLC-01",
+        "M3-LPB-01"
       ],
       "localWave": 6,
       "globalWave": 15,
@@ -3504,7 +3532,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 0,
       "globalWave": 7,
-      "downstreamWu": 6,
+      "downstreamWu": 22,
       "onCriticalPath": false,
       "filesCount": 4,
       "files": [
@@ -3521,34 +3549,40 @@ globalThis.WB_PLAN_DATA = {
       "id": "M3-LPB-01",
       "title": "目录池/ftc-worktree 接入路由、移动验证互斥与 `wb pool` 管理面（Control specs / 自动发现路由 / CLI / E2E）",
       "milestone": "M3",
-      "size": "M",
-      "wu": 2,
+      "size": "L",
+      "wu": 4,
       "priority": "P0",
       "gateKind": "local-e2e",
       "stream": "pool",
       "dependsOn": [
         "M1-LPB-02",
         "M3-WSM-01",
-        "M3-DEV-02"
+        "M3-DEV-02",
+        "M2-TSP-03"
       ],
       "localWave": 4,
-      "globalWave": 9,
-      "downstreamWu": 2,
+      "globalWave": 13,
+      "downstreamWu": 20,
       "onCriticalPath": false,
-      "filesCount": 6,
+      "filesCount": 10,
       "files": [
         "packages/workspace/src/pool/ftc-worktree-provider.ts",
         "packages/workspace/test/ftc-worktree-provider.test.ts",
         "packages/contracts/src/control/pool.ts",
         "apps/workbenchd/src/routes/pool.ts",
         "apps/wb/src/commands/pool.ts",
-        "apps/workbenchd/test/pool-routes.test.ts"
+        "apps/workbenchd/test/pool-routes.test.ts",
+        "packages/tsp-panes/src/pool-pane.tsx",
+        "packages/tsp-panes/src/pool-view-model.ts",
+        "packages/tsp-panes/test/pool-pane.test.ts",
+        "apps/wb/src/commands/pane.ts"
       ],
       "packages": [
         "@wb/workspace",
         "@wb/contracts",
         "@wb/workbenchd",
-        "@wb/wb"
+        "@wb/wb",
+        "@wb/tsp-panes"
       ]
     },
     {
@@ -3718,9 +3752,14 @@ globalThis.WB_PLAN_DATA = {
       "globalWave": 6,
       "downstreamWu": 18,
       "onCriticalPath": false,
-      "filesCount": 1,
+      "filesCount": 6,
       "files": [
-        "packages/forge-core/**"
+        "packages/forge-core/package.json",
+        "packages/forge-core/tsconfig.json",
+        "packages/forge-core/src/remote-url.ts",
+        "packages/forge-core/src/tools.ts",
+        "packages/forge-core/src/register.ts",
+        "packages/forge-core/test/forge-core.test.ts"
       ],
       "packages": [
         "@wb/forge-core"
@@ -3797,9 +3836,13 @@ globalThis.WB_PLAN_DATA = {
       "globalWave": 5,
       "downstreamWu": 16,
       "onCriticalPath": false,
-      "filesCount": 1,
+      "filesCount": 5,
       "files": [
-        "packages/viewer-tern/**"
+        "packages/viewer-tern/package.json",
+        "packages/viewer-tern/tsconfig.json",
+        "packages/viewer-tern/src/map-viewer.ts",
+        "packages/viewer-tern/src/view-props.ts",
+        "packages/viewer-tern/test/map-viewer.test.ts"
       ],
       "packages": [
         "@wb/viewer-tern"
@@ -3937,9 +3980,13 @@ globalThis.WB_PLAN_DATA = {
       "globalWave": 9,
       "downstreamWu": 14,
       "onCriticalPath": false,
-      "filesCount": 1,
+      "filesCount": 5,
       "files": [
-        "packages/domain-client-scheme/**"
+        "packages/domain-client-scheme/package.json",
+        "packages/domain-client-scheme/tsconfig.json",
+        "packages/domain-client-scheme/src/pack.ts",
+        "packages/domain-client-scheme/src/tools.ts",
+        "packages/domain-client-scheme/test/pack.test.ts"
       ],
       "packages": [
         "@wb/domain-client-scheme"
@@ -3963,9 +4010,13 @@ globalThis.WB_PLAN_DATA = {
       "globalWave": 7,
       "downstreamWu": 14,
       "onCriticalPath": false,
-      "filesCount": 1,
+      "filesCount": 5,
       "files": [
-        "packages/domain-client-log/**"
+        "packages/domain-client-log/package.json",
+        "packages/domain-client-log/tsconfig.json",
+        "packages/domain-client-log/src/pack.ts",
+        "packages/domain-client-log/src/tools.ts",
+        "packages/domain-client-log/test/pack.test.ts"
       ],
       "packages": [
         "@wb/domain-client-log"
@@ -4256,7 +4307,7 @@ globalThis.WB_PLAN_DATA = {
       "milestone": "M5",
       "size": "S",
       "wu": 1,
-      "priority": "P1",
+      "priority": "P0",
       "gateKind": "unit",
       "stream": "remote-guard",
       "dependsOn": [
@@ -4590,11 +4641,17 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 3,
       "globalWave": 12,
-      "downstreamWu": 8,
+      "downstreamWu": 12,
       "onCriticalPath": false,
-      "filesCount": 1,
+      "filesCount": 7,
       "files": [
-        "packages/web-remote/**"
+        "packages/web-remote/package.json",
+        "packages/web-remote/tsconfig.json",
+        "packages/web-remote/src/server.ts",
+        "packages/web-remote/src/router.ts",
+        "packages/web-remote/src/session.ts",
+        "packages/web-remote/src/handlers.ts",
+        "packages/web-remote/test/server.test.ts"
       ],
       "packages": [
         "@wb/web-remote"
@@ -4610,18 +4667,31 @@ globalThis.WB_PLAN_DATA = {
       "gateKind": "unit",
       "stream": "remote-web-ui",
       "dependsOn": [
-        "M5-SEC-02"
+        "M5-SEC-02",
+        "M2-WEB-01"
       ],
       "localWave": 1,
-      "globalWave": 5,
+      "globalWave": 12,
       "downstreamWu": 8,
       "onCriticalPath": false,
-      "filesCount": 1,
+      "filesCount": 13,
       "files": [
-        "clients/web/**"
+        "clients/web/package.json",
+        "clients/web/index.html",
+        "clients/web/styles.css",
+        "clients/web/src/main.js",
+        "clients/web/src/api.js",
+        "clients/web/src/reducer.js",
+        "clients/web/src/sse.js",
+        "clients/web/src/views/gates.js",
+        "clients/web/src/views/tasks.js",
+        "clients/web/src/views/task-detail.js",
+        "clients/web/src/views/new-task.js",
+        "clients/web/test/reducer.test.mjs",
+        "clients/web/test/contract-parity.test.mjs"
       ],
       "packages": [
-        "@workbench/web-client"
+        "@wb/web-client"
       ]
     },
     {
@@ -4647,7 +4717,8 @@ globalThis.WB_PLAN_DATA = {
         "M5-XFR-03",
         "M5-WAP-01",
         "M5-WUI-01",
-        "M5-RAT-01"
+        "M5-RAT-01",
+        "M5-SEC-03"
       ],
       "localWave": 9,
       "globalWave": 17,
@@ -4695,6 +4766,38 @@ globalThis.WB_PLAN_DATA = {
         "@wb/workbenchd",
         "@wb/workbench-runner",
         "@wb/wb"
+      ]
+    },
+    {
+      "id": "M5-SEC-03",
+      "title": "DPoP 发送者约束（RFC 9449 全量校验+重放原子去重）、WebAuthn Passkey、5 分钟 Step-up 与出站 SSRF 守卫",
+      "milestone": "M5",
+      "size": "L",
+      "wu": 4,
+      "priority": "P0",
+      "gateKind": "unit",
+      "stream": "remote-security",
+      "dependsOn": [
+        "M5-SEC-01",
+        "M5-SEC-02",
+        "M5-RAT-01",
+        "M5-WAP-01"
+      ],
+      "localWave": 4,
+      "globalWave": 13,
+      "downstreamWu": 10,
+      "onCriticalPath": false,
+      "filesCount": 6,
+      "files": [
+        "packages/web-remote/src/dpop.ts",
+        "packages/web-remote/src/webauthn.ts",
+        "packages/web-remote/src/step-up.ts",
+        "packages/web-remote/src/ssrf-guard.ts",
+        "packages/web-remote/test/dpop-stepup.test.ts",
+        "packages/web-remote/test/ssrf-webauthn.test.ts"
+      ],
+      "packages": [
+        "@wb/web-remote"
       ]
     }
   ],

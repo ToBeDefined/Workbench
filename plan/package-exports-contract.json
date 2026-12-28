@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "note": "Pre-declared public package.json exports subpaths derived from plan/tasks/*.json files ownership (including .tsx). Scaffold tasks (and per-package DMN tasks that own package.json) run sync-package-exports.mjs --only <pkgDir> to materialize these into that package only. Subtrees like packages/web-server/** and packages/web-remote/** own their own package.json directly.",
+  "note": "Pre-declared public package.json exports subpaths derived from plan/tasks/*.json explicit files ownership (including .tsx and former /** packages now listed explicitly). Scaffold tasks (and per-package DMN tasks that own package.json) run sync-package-exports.mjs --only <pkgDir> to materialize these into that package only. clients/web is pure static browser JS with no TS public subpaths; plan/package-layers.json maps every package directory to its npm package name.",
   "packages": {
     "apps/wb": {
       "subpaths": [
@@ -118,6 +118,7 @@
         "./capability",
         "./clock",
         "./control/core",
+        "./control/data",
         "./control/forge",
         "./control/gates",
         "./control/pool",
@@ -158,6 +159,25 @@
         "./leases",
         "./reconciler",
         "./scheduler"
+      ]
+    },
+    "packages/domain-client-log": {
+      "subpaths": [
+        "./pack",
+        "./tools"
+      ]
+    },
+    "packages/domain-client-scheme": {
+      "subpaths": [
+        "./pack",
+        "./tools"
+      ]
+    },
+    "packages/forge-core": {
+      "subpaths": [
+        "./register",
+        "./remote-url",
+        "./tools"
       ]
     },
     "packages/forge-gitlab": {
@@ -270,6 +290,14 @@
         "./risk",
         "./rules",
         "./shell-guard"
+      ]
+    },
+    "packages/project-profile": {
+      "subpaths": [
+        "./detect",
+        "./merge",
+        "./schema",
+        "./secrets"
       ]
     },
     "packages/protocol": {
@@ -420,6 +448,8 @@
         "./launcher",
         "./mission-pane",
         "./mission-view-model",
+        "./pool-pane",
+        "./pool-view-model",
         "./runtime",
         "./view-model"
       ]
@@ -453,6 +483,31 @@
         "./triage",
         "./ui-agent-profile",
         "./ui-tools"
+      ]
+    },
+    "packages/viewer-tern": {
+      "subpaths": [
+        "./map-viewer",
+        "./view-props"
+      ]
+    },
+    "packages/web-remote": {
+      "subpaths": [
+        "./dpop",
+        "./handlers",
+        "./router",
+        "./server",
+        "./session",
+        "./ssrf-guard",
+        "./step-up",
+        "./webauthn"
+      ]
+    },
+    "packages/web-server": {
+      "subpaths": [
+        "./auth",
+        "./routes",
+        "./server"
       ]
     },
     "packages/workflow": {

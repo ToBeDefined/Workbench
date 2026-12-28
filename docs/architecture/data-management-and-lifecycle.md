@@ -93,7 +93,13 @@
 
 - `002_context.sql`（`M1-CTX-01` 独占）：`context_blocks`（`UNIQUE(thread_id, kind, version)`，复合唯一键 → **若引用大 artifact 必须显式在删除块版本时调用解 link，或优先让 context_blocks 存文本本体 ≤ maxBytes 不入 CAS**；本设计默认 `context_blocks` 存受 `maxBytes` 约束的文本本体，减少孤儿引用面）、`adr_records`、`hypothesis_records`、`artifact_annotations`。
 - `003_workflow_verification.sql`（`M3-STO-01` 独占）：`devices`、`device_leases`、`verification_evidence`（引用截图/日志 artifact 时必须在写证据行同一事务写 `artifact_links(owner_kind='evidence', owner_id=evidenceId)`；`evidence` 的宿主表在 003 迁移存在后才加入 GC 反查映射的**启用表名单**，未迁移前对账器查 `sqlite_master` 不存在该表时自动跳过，绝不因表不存在报错或盲删）、`review_findings`、`workflow_runs` 等。**当 `evidence` 加入反查白名单时，`M0-ART-01` 的静态 `ARTIFACT_OWNER_KINDS` 映射通过 options 扩展参数传入宿主表名/列名映射（默认 9 个 `001` 内映射固定，003 集成方注册 `'evidence' → { table: 'verification_evidence', pk: 'id' }`，同样要求单列主键）**。
-- `004_forge.sql` / `005_remote.sql`：forge 缓存自带 `expires_at`，缓存清理函数在删行同事务解其 links（或 forge 缓存内容直接入库 JSON 不经 CAS）；`distributed_leases` 归 `M5-SCH-02` 用，不与 `resource_leases` 混表（本机资源用 `resource_leases`，跨机租约用 `distributed_leases`，各自清晰）。
+- `004_forge.sql` / `005_remote.sql`：forge 缓存自带 `expires_at`，缓存清理函数在删行同事务解其 links（或 forge 缓存内容直接入库 JSON 不经 CAS）；**`005_remote.sql` 已由计划预置并通过 `node:sqlite` 实测（11 张表，`M5-SEC-02` 集成迁移账本校验）**：`principals`、`pairing_invites`、`remote_sessions`、`ws_tickets`、`dpop_replay_proofs`、`webauthn_credentials`、`remote_resource_owners`、`remote_object_grants`、`remote_runners`、`remote_audit_log`（SHA-256 哈希链 `prev_hash`/`entry_hash`）与 `distributed_leases`（`distributed_leases` 归 `M5-SCH-02` 用，不与本机 `resource_leases` 混表）。
+  - **远程 11 表容量与 TTL 闭环（防慢增长巨型表，详见 [`remote-security-architecture.md`](./remote-security-architecture.md) §C11 与 `interface-freeze.md` §13.11）**：
+    - **主体/凭证/Runner 小表**（`principals`、`webauthn_credentials`、`remote_runners`、`remote_object_grants`）：软撤销（`revoked_at`）不物理删主体与凭证，行数与设备/Runner/授权数成正比（几十~几千行），主键/外键索引点查无全表扫。
+    - **短 TTL 高周转表**（`ws_tickets` ≤30s、`dpop_replay_proofs` ≤90s）：常驻行数严格受 `写入速率 × TTL` 约束（万行级以内），由 **`M5-SEC-03` 实现的 `purgeExpiredAuthRows(now)`** 按 `expires_at` 索引分批小事务清理（`DELETE ... WHERE rowid IN (SELECT rowid ... WHERE expires_at < ? LIMIT 1000)`），`M5-DMN-01` 在组合根注册每 **60s** 执行一次的 `.unref()` 定时器。
+    - **中 TTL 会话与邀请表**：`pairing_invites` 活跃数受“单创建者 ≤4”硬上限约束，终结/过期超 24h 的行由 `purgeExpiredAuthRows` 分批清；`remote_sessions` 过期或撤销超 7 天的行由同一函数清理（**清理前同事务先删这些 session 关联的 `ws_tickets`**，满足 `ws_tickets.session_id` FK `NO ACTION` 约束）；清理 `expires_at`/`idle_expires_at` 均走部分索引（查询带 `revoked_at IS NULL` 匹配部分索引谓词）。
+    - **对象归属表 `remote_resource_owners` / `remote_object_grants`**：按 `(resource_kind, resource_id)` 主键组织、无外键指向 `tasks`（避免归档/删任务被远程表阻塞）；证据访问按所属 `taskId` 查归属避免每 artifact 一行膨胀；终态任务超期归档时由生命周期 sweep 按主键精确删对应 owner/grant 行。
+    - **`remote_audit_log` 唯一潜在只增大表治理**：源头只记 mutation/认证/越权/管理/证据下载（普通轮询 GET 与 SSE 每帧不逐条写）；热表默认保留 **90 天**，超期先导出 `.jsonl.gz` 冷归档到 CAS/冷存储（记录 `archiveSha256`），再把最后一条 `(archivedThroughId, lastArchivedEntryHash)` 写入 `<stateDir>/audit-chain-anchor.json`（0600 原子写）作为续链锚点，随后按主键范围 `WHERE id IN (SELECT id FROM remote_audit_log WHERE id <= ? LIMIT 5000)` 小批删除（单事务小、可中断续跑、不执行在线全库 `VACUUM`），在线 `AuditLogger` 从锚点读取下一 `id` 与 `prev_hash` 继续成链；离线 `verifyAuditChain` 与 Runbook 只读脚本支持从锚点续验。
 
 ### 3.3 为什么严禁直接 `DELETE FROM tasks`
 
@@ -218,7 +224,7 @@
 
 | 数据类别 | 默认保留参数 | 清理/归档触发条件与硬保护 |
 | --- | --- | --- |
-| `events` + `events_fts`（热库） | `hotEventsTtlMs = 14d`（仅作归档候选 cutoff） | **必须成功写出 gzip 冷归档并校验 sha 后**，按 §6.2 连续前缀裁剪；绝不直接无归档 DELETE |
+| `events` + `events_fts`（热库） | `hotEventsTtlMs = 14d` + **体积/行数双上限** `hotEventsMaxBytes = 3 GiB`、`hotEventsMaxRows = 1_500_000` | 时间 TTL 或体积/行数**任一先到**即触发有界冷归档；**必须成功写出 gzip 冷归档并校验 sha 后**，按 §6.2 连续前缀裁剪；绝不直接无归档 DELETE |
 | `outbox`（`done`/`cancelled`/`orphaned`） | `outboxDoneTtlMs = 7d` | `updated_at < now - TTL` 且状态为终态；同事务解 `outbox` links 后删行 |
 | `outbox`（`failed`） | `outboxFailedTtlMs = 14d` | 失败原因排障窗口更长；同事务解 links 后删行（`pending`/`leased` 未过期永不删） |
 | `inbox_dedup` | `inboxDedupTtlMs = 30d`（下限 7d） | `received_at < now - TTL`；TTL 必须大于对应外部平台最大重试周期防重放 |
@@ -370,15 +376,15 @@
   - `M0-STO-02`：FTS 显式 `rowid=seq` 与脱敏白名单 `body`；`event`/`outbox` 同事务直接参数化写 `artifact_links`（**不 import `@wb/artifacts`**，保持与 `M0-ART-01` 并行、不拉长关键路径）；`meta` `storage.oldest_available_seq` 与 `pageEvents` 的 `history_archived` 判定。`dependsOn` 保持不变（`['M0-STO-01', 'M0-CON-02']`）。
   - `M0-ART-01`：把原“同事务内 unlink 文件、扫业务列引用”修正为 **9 类 `ARTIFACT_OWNER_KINDS` + 注入扩展、纯 SQL 候选、`.gc-trash` 可逆 rename + FK NO ACTION 并发保护 + COMMIT 后 unlink + 启动 `recoverGcTrash` 崩溃自愈 + `keep_until` 默认保护 + 0600/0700 权限 + `sweepTempFiles`**，默认 `graceMs=900000`（15 分钟），`collectGarbage` 尊重 `cas-backup-gc` 备份租约推迟本轮。
   - `M1-LPB-01`：池备份元数据持久化到 `pool_backups` 表并同事务写 `artifact_links('pool_backup', id)`（`lease.meta` 只存 `poolBackupId`），实现 `enforcePoolBackupRetention`（默认 keep 3 + TTL 7d + pinned/quarantine 最新备份保护 + `cleaned_at` 诚实状态），`pool.inspect` 输出 `blobAvailable`。
-- **新增 1 个任务 `M1-DLC-01`（`M1.json`，M / 2 WU，`integration`，依赖 `M0-STO-02`/`M0-ART-01`/`M1-LPB-01`）**：
-  - 纯新增 6 个文件（与全部现有任务零重叠）：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts` 与对应 2 个测试文件。
-  - 只动 `@wb/storage` 包内新文件，通过构造函数注入 `unlinkOwnerInTx` 端口（依赖反转，保持 `@wb/storage` 不 import `@wb/workspace` 或 `@wb/artifacts` 的分层红线），CLI/Control RPC 不在本任务抢 `DMN` 文件。
-  - **全量 Backlog 更新后真实统计**：**153 任务、347 WU（S/M/L = 9/119/25），全局关键路径仍为 53 WU（18 任务）**，0 环、0 无序文件冲突；`package-exports-contract.json` 预声明子路径更新为 **392 个**（新增 `./lifecycle/retention` 等 4 个存储子路径），所有 `package.json` 无需后续改动。
-  - `control/registry.ts` 不在本轮改动：后续可在对应里程碑 `DMN` 集成任务中挂载 `data.status / data.sweep / data.archive / data.backup / data.verify-restore / data.purge` RPC 与 `wb data` CLI（建议命令归属随挂载任务走 `commands/data.ts`，自动发现规则已就绪）。
+- **任务 `M1-DLC-01`（`M1.json`，收口后 size **L / 4 WU**，`integration`，依赖 `M0-STO-02`/`M0-ART-01`/`M1-LPB-01`）：**
+  - 独有 **9 个文件**（与所有无序任务零重叠）：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts` 与对应 2 个测试文件 + 控制面 `packages/contracts/src/control/data.ts`（`dataControlSpecs`）、`apps/workbenchd/src/routes/data.ts`（`router.register(spec, handler)` 调 `ctx.lifecycle`）、`apps/wb/src/commands/data.ts`（`wb data` CLI）。由 `M3-DMN-01`（显式 `dependsOn` 本任务）将 `dataControlSpecs` 合入 `registry.ts` 并在 `composition.ts` 注入 `ctx.lifecycle` 与周期定时器。
+  - `@wb/storage` 源码本身仍只依赖 `@wb/contracts`（生命周期解 links 通过构造函数注入端口，不反向 import `@wb/artifacts`/`@wb/workspace`）；路由与 CLI 通过自动发现加载、不修改 `composition.ts`/`bin.ts`/`package.json`。
+  - **架构与性能收口后全量真实统计**：**154 任务、355 WU（S/M/L = 9/117/28），全局关键路径仍为 53 WU（18 任务）**，0 环、0 无序文件冲突；`package-exports-contract.json` 预声明为 **37 个包 419 个子路径**（原 `/**` 包全部展开为精确文件后自动纳入），所有 `package.json` 无需后续改动。
+  - `control/registry.ts` 由 `M3-DMN-01`（在 `M1-DLC-01` 之后）把 `dataControlSpecs` 与 `poolControlSpecs` 统一合入；启动自检 `router` 方法集与 `registry` 一致。
 
 ### 11.2 已实测 vs 待实现后测试
 
-- **本轮已实测**：28 表建表（含 `BEGIN IMMEDIATE` 单事务内执行）与幂等重跑；FTS 触发器删除同步；`keep_until` + `NOT EXISTS` 候选 SQL 结果正确；`artifact_links` 外键 NO ACTION 拦截有引用删除、解 link 后删除成功；`pool_backups` 全部 CHECK/FK 行为；`session_bindings` 新列外键 SET NULL 与 `workspace_sets.task_id` CASCADE 真实行为；`VACUUM INTO ?` 参数绑定与 `fs.statfsSync` 字段；Backlog 153 任务 DAG/文件所有权与 exports 契约生成。
+- **本轮已实测**：28 表建表（含 `BEGIN IMMEDIATE` 单事务内执行）与幂等重跑；FTS 触发器删除同步；`keep_until` + `NOT EXISTS` 候选 SQL 结果正确；`artifact_links` 外键 NO ACTION 拦截有引用删除、解 link 后删除成功；`pool_backups` 全部 CHECK/FK 行为；`session_bindings` 新列外键 SET NULL 与 `workspace_sets.task_id` CASCADE 真实行为；`VACUUM INTO ?` 参数绑定与 `fs.statfsSync` 字段；Backlog 154 任务 DAG/文件所有权与 exports 契约生成。
 - **待任务实现后验证（已写成任务卡强制测试项）**：可逆 GC 在并发新 link 注入与进程在 `.gc-trash` 各阶段崩溃下的恢复测试（`M0-ART-01`）；冷归档 gzip sha 校验、边界保护与崩溃重试幂等（`M1-DLC-01`）；快照拷贝期间持续写入下的一致性验证与恢复后租约净化测试（`M1-DLC-01`）。操作手册见 [`../plan/runbooks/data-backup-and-recovery.md`](../plan/runbooks/data-backup-and-recovery.md)。
 
 ---

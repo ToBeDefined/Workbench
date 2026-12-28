@@ -124,7 +124,7 @@ pnpm exec vitest run packages/capability-host/test/host.test.ts
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `forge` · 里程碑内波次 `W1` · 全局最早波次 `W6`
 - **包**：`@wb/forge-core`
 - **依赖**：`M4-CON-01`, `M1-TGW-01`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/forge-core/**`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/forge-core/package.json`, `packages/forge-core/tsconfig.json`, `packages/forge-core/src/remote-url.ts`, `packages/forge-core/src/tools.ts`, `packages/forge-core/src/register.ts`, `packages/forge-core/test/forge-core.test.ts`
 
 **目标与范围**：实现与具体 Git 托管商无关的 Provider 注册表和暴露给 Agent 的精简 `forge_*` 工具集（写工具独立 scope 且经策略门控）。
 
@@ -132,6 +132,7 @@ pnpm exec vitest run packages/capability-host/test/host.test.ts
 - `ForgeRegistry.register(forgeKind, provider)` 与 `resolveForRepo(repoRootOrRemote)` 根据 git remote URL 识别 GitLab host/项目路径
 - 暴露工具（≤8 个，分页且默认小预算）：`forge_mr_get`、`forge_mr_diff_files`、`forge_mr_file_diff`、`forge_mr_discussions`、`forge_ci_jobs`、`forge_ci_trace_tail`（只读 scope）与 `forge_mr_reply`、`forge_ci_retry`（外部写 scope，默认仅允许任务自建 Draft MR 范围）
 - 工具 handler 对 `forge_ci_trace_tail` 返回字节上限（默认 16KB 尾部）和 job 元数据，绝不一次返回完整大 trace
+- `packages/forge-core/package.json` 由本任务创建：`name: "@wb/forge-core"`、`type: "module"`，dependencies `@wb/contracts`/`@wb/tool-gateway`（workspace:*）与 `zod`，exports 显式声明 `./remote-url`、`./tools`、`./register`（均已由 `plan/package-exports-contract.json` 预声明；同包 tsconfig 同步创建）
 
 **实施步骤**：
 1. 脚手架创建 `forge-core` 包（依赖 `@wb/contracts`、`@wb/tool-gateway` 与 zod，这两个包均在依赖祖先任务中已存在）
@@ -193,7 +194,7 @@ pnpm --filter @wb/forge-gitlab exec tsc -p tsconfig.json --noEmit
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `viewer` · 里程碑内波次 `W1` · 全局最早波次 `W5`
 - **包**：`@wb/viewer-tern`
 - **依赖**：`M4-CON-01`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/viewer-tern/**`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/viewer-tern/package.json`, `packages/viewer-tern/tsconfig.json`, `packages/viewer-tern/src/map-viewer.ts`, `packages/viewer-tern/src/view-props.ts`, `packages/viewer-tern/test/map-viewer.test.ts`
 
 **目标与范围**：实现数据驱动查看器协议到 Tern `ui.luau` 可渲染 model 结构的纯函数映射（含 `nativeLeaves` code/diff/markdown 和 table/stats/meter 字段约定）。
 
@@ -204,6 +205,7 @@ pnpm --filter @wb/forge-gitlab exec tsc -p tsconfig.json --noEmit
 - `mapViewerModelToTern(model: ViewerModel, opts?: {maxInlineBytes?}) -> {tree?: unknown, nativeLeaves?: Record<string, {kind:'code'|'diff'|'markdown', text:string, lang?:string}>, fallbackText?: string}`
 - 处理 payload 上限：单个 nativeLeaf 文本超 256KB 时提供首屏窗口并附 `truncatedNote` 与按需加载 token（防超大 diff 把 host→window model 撑爆）
 - `device_live` 与 `html_sandbox` 在受限环境降级为安全链接/摘要（不自动打开）
+- `packages/viewer-tern/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@wb/viewer-tern"`、`type: "module"`，deps 仅 `@wb/contracts`（workspace:*），exports 声明 `./map-viewer`、`./view-props`（已预声明）；`src/map-viewer.ts` 导出主映射函数 `mapViewerModel`（供 `@wb/viewer-tern/map-viewer` 导入）
 
 **实施步骤**：
 1. 创建独立纯 TS 包（deps 仅 `@wb/contracts`）
@@ -366,7 +368,7 @@ pnpm exec vitest run packages/capability-host/test/agent-profiles.test.ts packag
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `unit` · 工作流 `domain-packs` · 里程碑内波次 `W2` · 全局最早波次 `W9`
 - **包**：`@wb/domain-client-scheme`
 - **依赖**：`M4-CAP-01`, `M3-UID-02`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/domain-client-scheme/**`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/domain-client-scheme/package.json`, `packages/domain-client-scheme/tsconfig.json`, `packages/domain-client-scheme/src/pack.ts`, `packages/domain-client-scheme/src/tools.ts`, `packages/domain-client-scheme/test/pack.test.ts`
 
 **目标与范围**：把现有本地 scheme 数据集（`client-scheme` 技能数据）包装成只读查询 CapabilityPack 与受控模拟器 `openurl` 工具，让验证 agent 一键直达深层页面而非连点十几层 UI。
 
@@ -377,6 +379,7 @@ pnpm exec vitest run packages/capability-host/test/agent-profiles.test.ts packag
 - 配置项 `datasetPath`（指向本机 client-scheme 数据目录或 META 文件）；`triggers` 可注册数据新鲜度提示（只读 META 的 fetched_at 字段，过期在工具结果中附 warning）
 - 工具 `scheme_search({query, limit?})`（只读检索中文/英文描述→候选 scheme 与参数说明）与 `scheme_build({schemeId, params?})`（只生成 URL 字符串和参数清单，不打开）
 - 设备工具 `open_scheme_on_simulator({url, leaseBinding})`：只允许在**当前任务持有的模拟器租约**设备上打开，并强制 scheme 白名单（目标 App 的 scheme，硬禁 `tel:`、`facetime:`、`sms:`、`mailto:` 及支付/交易类 scheme 关键字或用户配置黑名单）
+- `packages/domain-client-scheme/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@wb/domain-client-scheme"`、`type: "module"`，deps `@wb/contracts`（workspace:*）与 `zod`（按现有 lockfile 版本），exports 声明 `./pack`、`./tools`（已预声明）；`src/pack.ts` 默认或具名导出 `clientSchemePack`（符合 `M4-CAP-01` `CapabilityPack` 接口含 `manifest` 与工具注册，供 `M4-DMN-01` 通过 `@wb/domain-client-scheme/pack` 导入注册）
 
 **实施步骤**：
 1. 阅读本机 `~/.agents/skills/client-scheme/SKILL.md` 了解其本地数据文件格式与查询脚本入口（只读）并设计适配器（优先只读读其结构化 JSON 数据或用只读子进程查询，避免重复造检索逻辑）
@@ -402,7 +405,7 @@ pnpm exec vitest run packages/domain-client-scheme
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `unit` · 工作流 `domain-packs` · 里程碑内波次 `W2` · 全局最早波次 `W7`
 - **包**：`@wb/domain-client-log`
 - **依赖**：`M4-CAP-01`, `M0-NAT-01`, `M0-POL-01`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/domain-client-log/**`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/domain-client-log/package.json`, `packages/domain-client-log/tsconfig.json`, `packages/domain-client-log/src/pack.ts`, `packages/domain-client-log/src/tools.ts`, `packages/domain-client-log/test/pack.test.ts`
 
 **目标与范围**：把 `client-log` 拉取/解密流程封装为可审批 Job（凭证走环境/secretRef 不进 prompt），输出落 Runner 本地 CAS/受控目录，模型只能按关键词/时间窗/崩溃栈切片检索读取。
 
@@ -414,6 +417,7 @@ pnpm exec vitest run packages/domain-client-scheme
 - 配置项：下载/解密命令模板（受控 wrapper 脚本路径白名单，参数为声明式参数不拼 shell）与凭证 secretRef；每次拉取创建独立 `jobId` 和临时工作目录
 - 工具 `client_log_fetch({querySpec, timeRange?})` 返回 `{jobId, status:'started'}`（长任务异步，通过 Job 完成唤醒而非同步卡 10 分钟）
 - 工具 `client_log_search({logArtifactId, pattern, maxMatches?})` 与 `client_log_slice({logArtifactId, startLine, lineCount})`：在本机文件检索并按行窗口返回，自动脱敏手机号/token/身份证样式字符串
+- `packages/domain-client-log/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@wb/domain-client-log"`、`type: "module"`，deps `@wb/contracts`、`@wb/native-bridge`（workspace:*）与 `zod`，exports 声明 `./pack`、`./tools`（已预声明）；`src/pack.ts` 导出 `clientLogPack`（符合 `M4-CAP-01` `CapabilityPack` 接口，供 `M4-DMN-01` 通过 `@wb/domain-client-log/pack` 导入注册）
 
 **实施步骤**：
 1. 阅读本机 `client-log` skill 说明确认输入参数形态（牛牛号/设备标识、时间范围、输出 zip/ftlog/解密日志目录），设计结构化参数 schema（禁止模型传任意 shell 字符串参数）
@@ -646,7 +650,7 @@ node scripts/check-import-boundaries.mjs
 - 插件 `host.luau` 扩展 `mission` model 支持 `activeTab == 'mr'`，`window.luau` 在收到 MR findings/discussions 更新时调用 `m4_mr_review.luau`
 
 **实施步骤**：
-1. 更新 `apps/workbenchd/package.json` 加入 `forge-gitlab`、`forge-core`、`capability-host`、两个 domain pack 和 `viewer-tern` 依赖并 `pnpm install` 更新 lockfile
+1. 更新 `apps/workbenchd/package.json` 加入 `forge-gitlab`、`forge-core`、`capability-host`、两个 domain pack 和 `viewer-tern` 依赖并 `pnpm install` 更新 lockfile（import 使用预声明公共子路径：domain packs 分别经 `@wb/domain-client-scheme/pack` 与 `@wb/domain-client-log/pack` 导入其 `pack` 导出对象，forge-core 工具经 `@wb/forge-core/register` 导入注册函数，viewer-tern 经 `@wb/viewer-tern/map-viewer` 导入映射函数，禁止深链未导出路径）
 2. 实现 `routes/forge.ts`（`control/forge.ts` 契约方法）与 `routes/capabilities.ts` 并注册进 `control/registry.ts`
 3. 在 `host.luau`/`ui.luau` 中 require M4 MR 模块并合并 model（保留其他 tab 的 key 与状态），在 `window.luau` 挂载 MR review 事件处理
 4. 实现 `wb mr view/diff/checks` 和 `wb pack list/enable/disable` CLI（只调 Control API）

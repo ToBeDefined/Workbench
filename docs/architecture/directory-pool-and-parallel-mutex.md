@@ -4,7 +4,7 @@
 > **源码核实范围**（全程只读，未修改 FutuClient 任何文件、未执行任何写状态或拉远端 ref 的 `ftc` 命令）：
 > - `/Users/tbd/Git/FutuClient1/AGENTS.md`、`.agents/skills/ftc/SKILL.md` 及 `references/workspace.md`、`references/sandbox.md`
 > - `cli/wrapper/ftc`（wrapper help 与 `-C`/`-W`/`-S`/`--lab`/`-T` 实现）、`cli/ftc_cli/core/storage.py`、`core/project_registry.py`、`core/system/file_lock.py`、`core/repository_cache.py`、`main.py`、`ui/clack/style.py`、`features/run/run_worker.py`
-> - 方案与契约已同步进 `interface-freeze.md` §10、`001_core.sql` 池首轮新增 3 张表；随后数据管理详细设计再新增 `pool_backups` 等修订，全库现为 **28 张逻辑表** 实测通过）与 Backlog（池首轮新增 5 个任务、原地扩展 3 个既有任务，随后数据管理扩展再增 `M1-DLC-01` 并扩展存储任务，当前总计 **153 任务**，DAG/文件所有权校验 0 冲突）。
+> - 方案与契约已同步进 `interface-freeze.md` §10、`001_core.sql` 池首轮新增 3 张表；随后数据管理详细设计再新增 `pool_backups` 等修订，全库现为 **28 张逻辑表** 实测通过）与 Backlog（池首轮新增 5 个任务、原地扩展 3 个既有任务，随后数据管理扩展再增 `M1-DLC-01` 并扩展存储任务，远程安全加严再增 `M5-SEC-03`，当前总计 **154 任务**，DAG/文件所有权校验 0 冲突）。
 
 ---
 
@@ -36,7 +36,7 @@
 | **`create` 重定义完整范围 + 默认远端副作用**：已有分支再次 `create` 仍按完整定义处理，未选模块可能被关闭；仅追加用 `add`；`create` 正常流程包含创建需求远端分支和发布分支配置；只有明确限定本地时才按 help 关闭（`references/workspace.md:7-10`）。`AGENTS.md` 同样写明：“再次 `create` 会重新定义完整范围，可能关闭未选模块。” | **严禁把 `ftc create` 当“补模块/重置池”命令乱用**。池内切已有需求默认走 `switch`；补模块走 `add`；`create` 只用于显式授权的新需求分支。`local-only` 时仅当运行时 help 确认支持才加 `--no-push`，否则宁可拒绝也不带远端副作用硬跑。 |
 | **`add` 会发布 `config/branch`**：`workspace.md:10` 明确“add 会发布 config/branch，不能把它当纯本机 module open”。`config/branch` 本身是 `ftc` 管理的独立仓库（`AGENTS.md`、`wrapper/ftc:1809-1814` clone `multiplatform/branch.git`）。 | `FtcAdapter.addModules` 视为**远端配置发布操作**，必须持有显式授权 `allowRemoteConfigPublish`（或确认 local-only 且 help 提供本地参数）；否则抛 `POLICY_DENIED` + `remote_publish_unauthorized`。池预热阶段按模块画像预挂载常用子仓，减少任务运行时临时 `add`。 |
 | **`switch` 恢复范围但可能移动分支指针**：根据目标分支定义选择范围并恢复本地配置、保留锁定配置；有登记模块时 `--all` 展开到登记模块（`workspace.md:14-18`）；“稳定版切换可能移动分支指针，**暂存工作文件并不保护未推送提交**”。 | 槽位切分支用 `ftc switch <branch>`（恢复登记源码范围用 `--all`，以运行时 `switch --help` 核对参数名）。**switch/merge 前必须先做 `git bundle` 备份**（`git stash` 保护不了未推送 commit 和分支指针移动）。 |
-| **`merge` 的 `config/branch` 本地提交保护**：`config/branch` 中 `ftc merge` 产生的本地提交在 `ftc push` 发布前必须保护，只有用户显式 `--force` 才可丢弃（`AGENTS.md`）；冲突恢复用 `merge --continue` 恢复原范围与固定快照，不重新带 source 发起（`workspace.md:26`）。 | 备份覆盖**所有** git 仓（含 `config/branch` 与根壳仓）的本地分支与 HEAD（`git bundle create ... --branches --tags HEAD` 并 `git bundle verify`）。清理/合入前绝不默认 `--force`；`ftc push` 永不自动执行（发布只走用户显式授权 Gate 或 ChangeSet `wb/*` 分支流程）。 |
+| **`merge` 的 `config/branch` 本地提交保护**：`config/branch` 中 `ftc merge` 产生的本地提交在 `ftc push` 发布前必须保护，只有用户显式 `--force` 才可丢弃（`AGENTS.md`）；冲突恢复用 `merge --continue` 恢复原范围与固定快照，不重新带 source 发起（`workspace.md:26`）。 | 备份覆盖**所有** git 仓（含 `config/branch` 与根壳仓）的本地分支与 HEAD（对有未推送 commit 的仓生成 `HEAD --not --remotes` 增量 bundle 并 `git bundle verify`，无未推送 commit 的仓只记 sha 不打 bundle）。清理/合入前绝不默认 `--force`；`ftc push` 永不自动执行（发布只走用户显式授权 Gate 或 ChangeSet `wb/*` 分支流程）。 |
 | **用户级 `~/.ftc` 跨所有工作区共享**：`storage.user_root()` 固定 `Path.home() / ".ftc"`（`core/storage.py:36-39`），`settings.yaml`、token、离线依赖是 USER scope，跨所有工作区共享；项目级 `.ftc` 跟随 `FTC_WORKSPACE_ROOT` 不跟随 `FTC_CLI_ROOT`（`storage.py:1-8`）。 | ① 池任务**禁止修改个人级 `ftc config` 偏好**（抛 `ftc_personal_config_write_denied`），确需修改须申领全局 `ftc-user-config` 互斥租约并在结束前恢复原值；② 不手改 `~/.ftc` 文件，让 `ftc` 自己用原生锁维护。 |
 | **全局克隆缓存加速子仓准备**：`core/repository_cache.py:1` “完整 clone 的用户级对象缓存；业务仓保持独立”，缓存根在 `storage.user("repositories")` 即 **`~/.ftc/repositories`**（`:488`），使用 `file_lock`（flock）保护并发。但 `CI`、`JENKINS_URL`、`FTC_LAB_ROOT`、`GIT_DIR` 等环境变量任一非空**会禁用缓存**（`:32-36,61-65`）。 | 子仓 clone 默认享受 `~/.ftc/repositories` 对象缓存（无论池预热还是 `ftc-worktree` 都快很多）；适配器**绝不设 `CI=true`** 来防交互，改用 `FTC_PLAIN=1` + 非 TTY stdin。不手改缓存目录，由 `ftc` 原生 flock 保证并发安全。 |
 | **工程登记表原生识别 4 类工程**：`~/.ftc/projects/registry.json`（`project_registry.py:65-68` 用 `file_lock` 写），`_PROJECT_KINDS = {"project", "worktree", "sandbox", "lab"}`（`:27`），`_is_worktree` 检查 `.git` 指针与 `commondir`（`:112-129`）。 | 池槽位（独立 clone，kind=`project`）和 `ftc-worktree`（linked worktree，kind=`worktree`）都能被 `ftc project list` 原生识别；`FutuClient1..6` 与用户其他 worktree 天然都在 ftc 视野内。 |
@@ -348,11 +348,14 @@ bootstrap:
 0. **前置 `gitCommonDir` 槽内包含红线**：对每个仓执行 `git rev-parse --git-common-dir` 并 `realpathSync.native`。**其真实路径必须位于该槽位 `canonical_path` 内部**！如果脚本或人为在槽里建了一个指向外部 `FutuClient1/.git` 的 linked worktree（`.git` 文件指向槽外），立即拒绝任何清理写入并抛 `gitdir_outside_slot` 转 `quarantined`——否则在槽里 `git checkout` 会改到外部仓的索引/HEAD！（这也是为什么池槽位要求是**独立 clone 的子仓**，与 `ftc-worktree` 下子仓独立 clone 的布局一致。）
 1. **本地全部提交备份（含未 push commit）**：
    ```bash
-   git -C <repoDir> bundle create <tmpBundlePath> --branches --tags HEAD
+   # 先判定是否有未推送 commit：无则 needsBundle=false（零 bundle 开销）
+   git -C <repoDir> rev-list HEAD --not --remotes
+   # 有未推送 commit 时只打增量 bundle（仅包含未推送 commit，不含全历史）：
+   git -C <repoDir> bundle create <tmpBundlePath> HEAD --not --remotes
    git -C <repoDir> bundle verify <tmpBundlePath>
    ```
    把通过 verify 的 bundle 文件字节写入 CAS（`@wb/artifacts` `put`），记录 sha256 与 repoId。
-   - 为什么用 `--branches --tags HEAD` 而不是只看当前分支：`ftc merge` 可能在 `config/branch` 生成未推送提交、任务可能创建了 `wb/*` 分支或处于 detached HEAD，`--branches --tags HEAD` 把所有本地分支 tip、tag 与当前 HEAD（含游离提交）一并打包。
+   - **为什么按需打增量 bundle 而不是每次全量打包**：FutuClient 多仓一次释放十几个仓，全量 bundle 包含整个仓库历史、体积几十~几百 MB 且每次二进制不同无法被 CAS 去重，释放会卡几十秒以上。改用 `git rev-list HEAD --not --remotes` 先筛选：没有未推送 commit 的仓 `needsBundle=false`（其未提交修改已由 `git diff --binary HEAD` 完整保护）；只有存在未推送 commit 的仓才生成 `HEAD --not --remotes` 增量 bundle（覆盖游离 HEAD、`config/branch` 未 push 提交与任务 commit），并在 manifest 记录 `prerequisiteShas`（从 `git bundle verify` 输出解析）。恢复前必须确认这些 prerequisite 基线对象在目标仓本地对象库存在（缺失则拒绝还原并转 quarantine，绝不带缺口覆盖）。
    - 恢复方式（写进 `pool.inspect` 输出供用户一键复制）：`git clone <bundleFile> recovered-repo` 或 `git -C <targetRepo> fetch <bundleFile> 'refs/heads/*:refs/recovery/*'`。
 2. **工作区未提交修改 patch**：`git diff --binary HEAD`（覆盖 staged + unstaged tracked 改动，含二进制；无改动则为空字节）写 CAS。另用临时 `GIT_INDEX_FILE` 计算当前 `treeHash` 记录（不碰真实 `.git/index`，复用 `M0-WSM-03` 方法）。
 3. **未跟踪（untracked、非忽略）文件归档**：
@@ -476,7 +479,7 @@ bootstrap:
 | workbenchd 在 `releasing` 清到一半被 SIGKILL | 重启 `reconcileOnStartup` 扫到非 available 且无活跃持有者的槽位 → 不直接放回 `available`，而是重走备份 + 精准还原 + 健康门禁，过不了进 `quarantined`。 |
 | 用户一边让 AI 跑 `in-place-locked` 于 `/Users/tbd/Git`，一边另一 Project 申领池槽位 `/Users/tbd/Git/FutuClient2` | `resource_leases` 中 `in-place` 租约 `canonical_path=/Users/tbd/Git` 与槽位 `/Users/tbd/Git/FutuClient2` 组件边界祖先重叠 → 后者 `acquire` 返回 `WORKTREE_BUSY(path_overlap)`。 |
 | 任务超时残留 `xcodebuild`/`gradle` 子进程，释放后 PID 被系统复用给别的程序 | 清理只针对 `lease.meta` / `managed_processes` 中本租约 pgid 且核对 `process_start_token` 后杀；健康门禁第 3 项发现本租约进程未退直接 `quarantined`，绝不放给下一任务。 |
-| `ftc merge` 在 `config/branch` 留了本地 commit 未 push，释放时差点被切分支覆盖 | 切分支/还原前已做 `git bundle --branches --tags HEAD` 并通过 verify 存 CAS 且挂 `artifact_links`；stable switch 指针移动也丢不了 commit；提供 `pool.inspect` 恢复命令。 |
+| `ftc merge` 在 `config/branch` 留了本地 commit 未 push，释放时差点被切分支覆盖 | 切分支/还原前已对含未推送 commit 的仓做增量 `git bundle`（`HEAD --not --remotes`）并通过 verify 存 CAS 且挂 `artifact_links`；stable switch 指针移动也丢不了 commit；提供 `pool.inspect` 恢复命令。 |
 | 某脚本往槽里 clone 了 linked worktree 指向外部仓 `.git` | 备份/引导后核验发现 `gitCommonDir` realpath 不在槽 `canonical_path` 内 → `gitdir_outside_slot`，拒绝执行清理并 `quarantined`，外部仓完全不被触碰。 |
 
 ---
@@ -506,7 +509,7 @@ bootstrap:
 | pending auto_stash、未归档 untracked、gitdir 越界、祖先 `.futuclient-root`、脚本非零退出、清理后健康门禁失败 | `INFRA_ERROR`（或 Gate 挂载详情） | `pending_auto_stash` / `unarchived_untracked` / `gitdir_outside_slot` / `foreign_workspace_root_ancestor` / `bootstrap_script_failed` / `cleanup_health_check_failed` | `false`（槽位已 quarantined 保护现场） |
 | 外部进程/工具执行超时 | `TIMEOUT` | `bootstrap_timeout` 等 | 视阶段而定（bootstrap 超时后槽位已隔离，重试需重新申领其他槽位） |
 
-### 11.2 Backlog 增量映射（池首轮后 152 任务；数据管理扩展加入 `M1-DLC-01` 后全量 153 任务，0 无序文件冲突）
+### 11.2 Backlog 增量映射（池首轮后 152 任务；数据管理扩展与远程安全加严（`M5-SEC-03`）后当前全量 154 任务，0 无序文件冲突）
 
 | 类型 | 任务 ID | 内容 | 规模 / 测试层 |
 | --- | --- | --- | --- |
@@ -517,13 +520,13 @@ bootstrap:
 | 新增 | `M0-LPB-01` | `LeaseCoordinator` + `path-guards.ts` + `host-lock.ts`（SQLite 锁库宿主互斥、realpath 重叠、fencing） | M / integration |
 | 新增 | `M1-LPB-01` | `DirectoryPoolBroker`（准入/七态机/drain）、`slot-snapshot-backup.ts`（bundle+diff+untracked CAS）、`slot-restore.ts`（精准还原保缓存）、`pool-workspace-provider.ts`（接 `WorkspaceSet`） | L / integration |
 | 新增 | `M1-LPB-02` | `FtcWorkspaceAdapter` + `ftc-help-cache.ts`（真实 help 参数探测、非交互 env、禁用 flag、范围与授权纪律）+ `script-bootstrap.ts`（脚本 sha256/pgid/start token 沙箱） | L / integration |
-| 新增 | `M3-LPB-01` | `FtcWorktreeProvider`（壳仓 worktree + ftc 子仓挂载）、`build-permit` + DeviceBroker 互斥编排、`control/pool.ts` + `routes/pool.ts`（自动发现）+ `commands/pool.ts`（`wb pool` CLI）+ local-e2e | M / local-e2e |
+| 新增 | `M3-LPB-01` | `FtcWorktreeProvider`（壳仓 worktree + ftc 子仓挂载）、`build-permit` + DeviceBroker 互斥编排、`control/pool.ts` + `routes/pool.ts`（`router.register` 挂载、specs 由 `M3-DMN-01` 合入 registry）+ `commands/pool.ts`（`wb pool` CLI）+ **池 TSX TSP 面板 `pool-pane.tsx`/`pool-view-model.ts` 与 `pane.ts --kind pool`** + local-e2e | L / local-e2e |
 
-> 预声明包 exports：`plan/package-exports-contract.json` 池首轮扩至 388 个子路径，数据生命周期扩展（新增 `packages/storage/src/lifecycle/*.ts` 4 个子路径）后当前为 **392 个**（30 个包不变），新增 `./pool`、`./control/pool` 与 `packages/workspace/src/pool/*.ts` 子路径均已预声明，后续实现任务**不需要改任何 `package.json`**。SQL 表全部预置在 `001_core.sql`，不产生 002–005 迁移序号空洞（`002` 仍归 `M1-CTX-01` 等原负责人）。
+> 预声明包 exports：`plan/package-exports-contract.json` 经多轮扩展并将原 `/**` 包目录全部展开为显式源文件后，当前为 **37 个包 419 个子路径**，新增 `./pool`、`./control/pool` 与 `packages/workspace/src/pool/*.ts` 子路径均已预声明，后续实现任务**不需要改任何 `package.json`**。SQL 表全部预置在 `001_core.sql`，不产生 002–005 迁移序号空洞（`002` 仍归 `M1-CTX-01` 等原负责人）。
 
 ### 11.3 本次已验证 vs 待实现阶段验证（诚实边界）
 
-- **已在本机实测验证**：FutuClient 6 个目录分支与 dirty 现状（只读 `git status`/`branch`）；`ftc` wrapper/skill/core 源码上述全部行为引用；`001_core.sql` **28 张逻辑表**建表与计数、`foreign_key_check`/`integrity_check`、部分唯一索引拦截重复活跃租约、CHECK 约束、FK `SET NULL` 不级联误删租约、两阶段原子提交切换，以及数据管理新增约束（`pool_backups` CHECK/FK、`events_fts_ad` 触发器删除同步、`keep_until` 候选 SQL 与 NO ACTION 拦截有引用删除）；`node:sqlite` 独立锁库 `busy_timeout=0` + `BEGIN IMMEDIATE` 双连接互斥与 COMMIT 后释放；`VACUUM INTO ?` 参数绑定与 `fs.statfsSync`；Backlog **153 任务** DAG 无环、依赖里程碑方向、无序任务文件零重叠（关键路径仍 53 WU）。
+- **已在本机实测验证**：FutuClient 6 个目录分支与 dirty 现状（只读 `git status`/`branch`）；`ftc` wrapper/skill/core 源码上述全部行为引用；`001_core.sql` **28 张逻辑表**建表与计数、`foreign_key_check`/`integrity_check`、部分唯一索引拦截重复活跃租约、CHECK 约束、FK `SET NULL` 不级联误删租约、两阶段原子提交切换，以及数据管理新增约束（`pool_backups` CHECK/FK、`events_fts_ad` 触发器删除同步、`keep_until` 候选 SQL 与 NO ACTION 拦截有引用删除）；`node:sqlite` 独立锁库 `busy_timeout=0` + `BEGIN IMMEDIATE` 双连接互斥与 COMMIT 后释放；`VACUUM INTO ?` 参数绑定与 `fs.statfsSync`；Backlog **154 任务** DAG 无环、依赖里程碑方向、无序任务文件零重叠（关键路径仍 53 WU）。
 - **待任务实现后验证（未在本轮执行）**：真实 `ftc switch/create/add/merge` 在非交互与 `local-only` 下的具体参数名与输出格式（设计上已通过 `ftc-help-cache.ts` 运行时读 `--help` 核对 + fake ftc 测试覆盖，不在真实 `FutuClient1..6` 上试验）；`flock` 原生试锁探测依赖宿主 helper/sidecar（通过 `processProbe` seam 隔离，无 helper 时自动退化为租约 + `managed_processes` 检查）；大规模真实 FutuClient 专用槽位的首次预热磁盘/耗时预算（建议在实现 `M1-LPB-01` 后用一个新建的 `/Users/tbd/Git/FutuPool` 专用目录做人工验收，绝不拿正在使用的 `FutuClient1` 试刀）。
 
 ---

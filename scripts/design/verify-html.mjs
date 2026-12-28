@@ -39,6 +39,7 @@ const FLOW_IDS = [
   'mobile-verify',
   'gitlab-delivery',
   'remote-sync-fence',
+  'remote-security-defense',
   'tern-ui-topology',
 ];
 
@@ -269,6 +270,23 @@ try {
   await navigateAndWait(`${fileUrl}?theme=dark#/flow/remote-sync-fence`);
   await sleep(200);
   await screenshot('10-remote-sync-fence-dark');
+
+  await navigateAndWait(`${fileUrl}?theme=dark#/flow/remote-security-defense`);
+  await sleep(250);
+  await screenshot('10b-remote-security-defense-dark');
+  await navigateAndWait(`${fileUrl}?theme=light#/flow/remote-security-defense`);
+  await sleep(250);
+  await screenshot('10c-remote-security-defense-light');
+  await navigateAndWait(`${fileUrl}?theme=dark#/flow/remote-security-defense`);
+  await evalJs(`window.WB_DESIGN_APP.flowViewer.startScenario('sec-attack-blocked', { autoStart: false })`);
+  await sleep(250);
+  await screenshot('10d-remote-security-attack-scenario-dark');
+  await evalJs(`window.WB_DESIGN_APP.flowViewer.startScenario('sec-legit-owner-flow', { autoStart: false })`);
+  await sleep(200);
+  await evalJs(`window.WB_DESIGN_APP.flowViewer.selectNode('z-abac')`);
+  await sleep(150);
+  ok(await evalJs(`document.querySelector('#dlFlowInspector').textContent.includes('gate:resolve:high')`), 'remote-security-defense inspector shows high-risk gate ABAC + step-up invariant');
+  await screenshot('10e-remote-security-stepup-inspector-dark');
 
   // 5. All UI mockups — real DOM clicks, tabs, gates, scenes, Inline/Split, remote sync
   for (const theme of ['dark', 'light']) {

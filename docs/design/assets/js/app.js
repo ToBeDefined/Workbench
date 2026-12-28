@@ -19,6 +19,7 @@
     'mobile-verify',
     'gitlab-delivery',
     'remote-sync-fence',
+    'remote-security-defense',
     'tern-ui-topology',
   ];
   const flowsById = {};

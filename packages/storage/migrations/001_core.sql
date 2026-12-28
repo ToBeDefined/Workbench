@@ -72,7 +72,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS events_dedupe_unique
 
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
   event_id UNINDEXED,
-  thread_id UNINDEXED,
+  thread_id,
   body,
   tokenize = 'unicode61'
 );
@@ -450,3 +450,13 @@ CREATE TABLE IF NOT EXISTS pool_backups (
 );
 CREATE INDEX IF NOT EXISTS pool_backups_slot_tier_time ON pool_backups(pool_slot_id, tier, created_at DESC);
 CREATE INDEX IF NOT EXISTS pool_backups_keep_until ON pool_backups(keep_until) WHERE cleaned_at IS NULL AND tier = 'rolling';
+
+-- Performance & bounded-scan indexes for live outbox polling, TTL sweeps, and CAS GC (verified via EXPLAIN QUERY PLAN).
+CREATE INDEX IF NOT EXISTS outbox_live_pending ON outbox(lane, not_before) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS outbox_live_leased ON outbox(lane, lease_expires_at) WHERE status = 'leased';
+CREATE INDEX IF NOT EXISTS outbox_status_updated ON outbox(status, updated_at);
+CREATE INDEX IF NOT EXISTS inbox_dedup_received ON inbox_dedup(received_at);
+CREATE INDEX IF NOT EXISTS command_receipts_status_updated ON command_receipts(status, updated_at) WHERE status IN ('committed', 'failed');
+CREATE INDEX IF NOT EXISTS managed_processes_ended ON managed_processes(ended_at) WHERE ended_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS resource_leases_released ON resource_leases(released_at) WHERE released_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS artifacts_created ON artifacts(created_at);

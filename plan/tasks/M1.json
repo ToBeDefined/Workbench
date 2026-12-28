@@ -688,7 +688,7 @@
         "`admit(slotId)`：执行准入健康检查（根标记/仓库可访问、无本工作台外活跃进程迹象、gitCommonDir 在槽内）→ 记录 `PoolSlotBaseline`（逐仓 HEAD sha 与临时 index treeHash）→ 仅当槽位干净或用户确认保留基线时置 `enabled=true, state=\"available\"`；有未提交/未推送改动且未确认保护策略时保持 `admission_pending` 并返回现场摘要供人工决策",
         "`acquireForTask({ taskId, runnerId, projectKey, selector: PoolSelector, cleanupPolicy?: PoolCleanupPolicy }): Promise<AcquiredPoolSlot>`：有界轮询 `state=\"available\" AND enabled=1 AND drain_after_release=0` 且 ownership 满足 selector 的候选槽位（默认 selector.ownership=dedicated 时绝不申领 borrowed 槽位！）；对每个候选先 `BEGIN IMMEDIATE` 内把 `state` 从 available 条件 UPDATE 为 `reserved`（`WHERE id=? AND state=\"available\" AND enabled=1` 影响行数=1 才继续，`fencing_generation += 1` 生成 fencingToken），随后在外部（不在 DB 写事务内！）持 LeaseCoordinator `dir-slot` + `canonical_path` 租约与宿主锁 → 复查槽位健康与 fencing → 置 `active` 并写 `current_lease_id`；准备失败回滚清理：若现场未破坏则回 available，若已被脚本/switch 改动过则按释放流程备份还原或置 `quarantined`。无可用槽位且超过 maxWaitMs 抛 `WORKTREE_BUSY` + `reasonCode: pool_exhausted`（携带各槽位占用者/状态摘要，绝不降级去抢 borrowed 用户目录！）",
         "`PoolSlotWorkspaceSet`：实现统一 `WorkspaceSet` 接口（`workspaceRoot = slot.canonicalPath`，`BoundRepo.mode = \"pool\"`，`originalRoot` 与 `isolatedDir` 均为槽内仓真实路径，relPath 保持槽内相对路径；`computeSnapshot()` 复用 M0-WSM-03 `computeWorkspaceSnapshot` 临时 index 逻辑得到 perRepo treeHash 与 compositeHash）；返回给 Agent 的 cwd 为该目录，同时注入 `WB_POOL_SLOT_ID` 与 `WB_POOL_FENCING_TOKEN` 环境变量供宿主工具校验租约",
-        "`slot-snapshot-backup.ts`：`backupSlotState(slotDir, taskId, cas)`：用 `scanGitRepos` 思路只读枚举槽内全部 git 仓（含根壳仓、`config/branch`、挂载子仓；跳过 `.repo_cache`/`Pods`/`node_modules`/`build`/`.ftc`），对每个仓执行：① `git rev-parse --git-common-dir` 并 realpath 断言**严格位于槽 canonicalPath 内部**（若槽内仓的 gitdir 指向外部 FutuClient1 的 .git，抛 `gitdir_outside_slot` 拒绝操作，防共享索引串改！）；② `git bundle create <tmp> --branches --tags HEAD` 后 `git bundle verify` 校验完整性，bundle 字节写入 CAS（**保住所有本地 commit，含 ftc merge 产生但未 push 的 `config/branch` 提交与 detached HEAD 提交——绝不只靠 git stash**）；③ `git diff --binary HEAD` 写 CAS；④ `git ls-files --others --exclude-standard -z` 得 untracked 清单（**区分 `.gitignore` 忽略的构建产物与未跟踪源码文件**，默认只收集非忽略 untracked；超过单文件默认 50MB 或总量默认 512MB 阈值或 symlink 的文件记入 `skippedUnarchived`）；返回 `BackupManifest`（所有 artifact sha256 + 各仓 HEAD/baseSha/treeHash + modifiedTrackedPaths + untrackedEntries[{rel,sha256?,archived}] + skippedUnarchived）",
+        "`slot-snapshot-backup.ts`：`backupSlotState(slotDir, taskId, cas)`：用 `scanGitRepos` 思路只读枚举槽内全部 git 仓（含根壳仓、`config/branch`、挂载子仓；跳过 `.repo_cache`/`Pods`/`node_modules`/`build`/`.ftc`），对每个仓：① `git rev-parse --git-common-dir` realpath 断言**严格位于槽 canonicalPath 内部**（指向外部 gitdir 指针抛 `gitdir_outside_slot` 拒绝清理，防共享索引串改！）；② **按需增量 bundle（性能与去重关键）**：先只读 `git rev-list HEAD --not --remotes` 判定未推送 commit 集合——**无未推送 commit 的仓不打 bundle**（记 `{ needsBundle: false, headSha, baseCommit }`，未提交 tracked 改动由 diff patch 覆盖）；**有未推送 commit 的仓只打增量 bundle**（`git bundle create <tmp> HEAD --not --remotes`）并 `git bundle verify` 通过，解析并记录 `prerequisiteShas[]` 到 manifest，bundle 存 CAS（体积小 KB~MB 级、生成毫秒~亚秒级；仅当所有仓都无未推送 commit 时整个槽位零 bundle 开销）；③ `git diff --binary HEAD` 写 CAS；④ `git ls-files --others --exclude-standard -z` 非忽略 untracked 清单与小文件归档（超阈值记 `skippedUnarchived`）；持久化到 `pool_backups` 表并同一事务写 `artifact_links(\"pool_backup\", id)`（同前约定），返回含 `needsBundle`/`prerequisiteShas`/`headSha` 的 `BackupManifest`",
         "`slot-restore.ts`：`restoreSlotToBaseline(slotDir, baseline: PoolSlotBaseline, backup: BackupManifest, opts)`：① 若 `skippedUnarchived` 中存在本次新增且未备份的 untracked 文件 → **拒绝删除该文件**，把槽位置 `quarantined`（reasonCode `unarchived_untracked`）保留现场供人处理；② 仅对本次备份清单中相对 baseline 有变化的 tracked 文件用临时 `GIT_INDEX_FILE` + `git read-tree <baselineCommit>` 对齐索引后 `git checkout-index -f --stdin -z`（stdin 精确传入已备份路径列表，工作区其它文件完全不动；先 `git read-tree` 到临时 index 再校验，正式 index 更新放在工作区文件恢复一致后一次原子 `git read-tree <baselineCommit>` 落正式 index——严禁触碰 `.git/index.lock` 若被活进程持有）实现 tracked 恢复；③ 仅对本 manifest 中 `archived=true` 且 sha256 核对备份过的 untracked 相对路径执行 `fs.unlinkSync`（先 lstat 拒绝目录与 symlink 跟随，realpath 父目录必须在槽内），随后对因此变空的目录用非递归 `fs.rmdirSync`（非空即停，不递归强删）——**保留 Pods、build、.gradle、DerivedData 等所有被 ignore 的编译缓存，下次任务增量编译秒开**；④ `keep-branch` 策略：先把各仓当前 HEAD 以 `refs/workbench/pool-keep/<taskId>/<repoId>` 只新增 ref 保住再还原；⑤ `retain` 策略：不还原文件，只停止本租约进程并把槽位置 `disabled`（人工查看后手动 reconcile）",
         "两阶段释放 `releaseSlot(leaseId)`：① `BEGIN IMMEDIATE` 校验 fencingToken 匹配并将槽位置 `releasing`、lease 置 `state=\"releasing\"`（保持 `released_at IS NULL` 与宿主锁不释放——**清理全程别的任务绝对领不到此槽位**）；② 只停止 `managed_processes` 与 lease.meta 记录的属于本租约的进程组（杀前核对 PID + process_start_token 防 PID 复用误杀，禁 pkill/killall/按端口杀进程）；③ 按 cleanupPolicy 备份与还原（`bundle-and-restore` 默认；`ftc` 任务额外检查 `.ftc/auto_stash` 未恢复记录 → 存在则进 quarantine）；④ 释放后健康门禁：所有仓 `treeHash === baseline.treeHash`（临时 index 计算）+ HEAD 符合预期 + 无本租约存活进程 + 对 `.ftc/locks/build-workspace.lock` 做只试抢立即放开的非阻塞 flock/SQLite 等价探测确认无残留构建占用 + 磁盘剩余空间达标；⑤ 全部通过才在**同一个 `BEGIN IMMEDIATE` 事务**内执行 `pool_slots.state = (drain_after_release ? \"disabled\" : \"available\")`、`enabled = (drain_after_release ? 0 : 1)`、`current_lease_id = NULL` 与 `resource_leases.state = \"released\", released_at = now`，提交后释放 LeaseCoordinator 宿主锁；任一步失败进 `quarantined`（保留租约行未释放状态或标 quarantined 槽位永不可领，并写 `last_health_json` 记录失败原因与 CAS 备份引用供一键恢复）",
         "崩溃恢复 `reconcileOnStartup(runnerId)`：启动时扫描本 runner 上 `state IN (\"reserved\",\"active\",\"releasing\")` 的槽位——**绝不直接置回 available**；核对原持有 workbenchd 实例是否仍存活（若本实例独占 runner 锁）：尝试按幂等备份+还原协议完成收尾并过健康门禁才回 available，否则置 `quarantined`；`drain` API（`setSlotDrain(slotId, true)`）允许用户在任务运行中“收回目录自己用”：不抢占当前任务，只置 `drain_after_release=1`，当前任务释放后直接归 `disabled` 不还给池",
@@ -697,7 +697,7 @@
       ],
       "steps": [
         "实现 import/admit/disable/drain 与 PoolSlot 行 CRUD，测试 imported borrowed 目录默认 admission_pending+enabled=false 且 acquire 永不选中",
-        "实现 slot-snapshot-backup.ts（git bundle 含本地未推送 commit 的恢复验证：把 bundle fetch 到全新空仓库能拿到未 push 的 commit 内容；gitdir 外部指针拒绝）",
+        "实现按需增量 bundle 备份与恢复（验证：含未推送 commit 的仓生成 `HEAD --not --remotes` 增量 bundle 经 verify 后可 fetch 恢复全部未 push commit；无未推送 commit 的仓 `needsBundle=false` 零 bundle 产物）",
         "实现 slot-restore.ts（在临时槽位目录造 tracked 修改、staged 新文件、untracked 源码、untracked 超大文件、Pods/build 模拟缓存目录与 symlink，验证还原后 baseline treeHash 完全一致、超大未归档文件不被删且槽位进 quarantined、Pods/build 缓存原封不动）",
         "实现 acquireForTask / releaseSlot 两阶段状态机与 fencing 校验（模拟释放在还原中途抛错、daemon 在 releasing 中途重启、drainAfterRelease 在 active 时设置三个故障注入用例）",
         "实现 PoolWorkspaceProvider（`packages/workspace/src/pool/pool-workspace-provider.ts`）把 PoolWorkspaceSet 与 M0-CON-05 `WorkspaceSet` 接口对齐，提供 `createPoolProvider(deps)` 工厂供路由/工作流按 strategy=directory-pool 调用"
@@ -709,7 +709,8 @@
         "释放全程 `releasing` 期间（备份/清理注入 500ms 延迟）并发 acquire 请求拿不到该槽位；`Pods/` 与 `build/` 下放置的缓存标记文件在释放前后字节不变",
         "borrowed 槽位上用户手动打开修改了文件（外部进程 cwd 在槽内模拟）→ 释放健康门禁失败进 quarantined 而非强行清理覆盖",
         "同一槽位连续产生 4 份 rolling 备份（间隔时间可推进时钟）后调用 `enforcePoolBackupRetention`（默认 keep=3）：最旧第 1 份的 `artifact_links` 被清除且 `pool_backups.cleaned_at` 非空（manifest sha 仍可查），其余 3 份 links 完好且 bundle 在 GC 后仍存在；再对剩余 pinned 一份调多次也不被清理",
-        "槽位处于 `quarantined` 时其最近隔离备份不被滚存 TTL/代数清理；手动 pin（tier 改 pinned、keep_until 置 NULL）后即使超出代数也永久保留 links 与 bundle"
+        "槽位处于 `quarantined` 时其最近隔离备份不被滚存 TTL/代数清理；手动 pin（tier 改 pinned、keep_until 置 NULL）后即使超出代数也永久保留 links 与 bundle",
+        "性能与正确性：10 个模拟干净基线子仓（无未 push commit）+ 1 个含 2 个未 push commit 的子仓做释放备份：干净仓 `needsBundle=false` 零 bundle 文件，只有 1 个小增量 bundle 生成且 `bundle verify` 通过，其 commit 在带相同 prerequisite 基线对象的仓内可完整 fetch 恢复"
       ],
       "verify": [
         "pnpm exec vitest run packages/workspace/test/directory-pool-broker.test.ts packages/workspace/test/slot-restore-safety.test.ts",
@@ -790,11 +791,14 @@
       "id": "M1-DLC-01",
       "title": "数据生命周期治理：Retention 冷归档、磁盘水位配额、无停机一致性快照备份与恢复对账",
       "stream": "storage",
-      "size": "M",
+      "size": "L",
       "priority": "P0",
       "packages": [
         "@wb/storage",
-        "@wb/artifacts"
+        "@wb/artifacts",
+        "@wb/contracts",
+        "@wb/workbenchd",
+        "@wb/wb"
       ],
       "dependsOn": [
         "M0-STO-02",
@@ -807,13 +811,16 @@
         "packages/storage/src/lifecycle/backup.ts",
         "packages/storage/src/lifecycle/restore-verify.ts",
         "packages/storage/test/lifecycle-retention.test.ts",
-        "packages/storage/test/backup-restore.test.ts"
+        "packages/storage/test/backup-restore.test.ts",
+        "packages/contracts/src/control/data.ts",
+        "apps/workbenchd/src/routes/data.ts",
+        "apps/wb/src/commands/data.ts"
       ],
       "scope": "实现工作台数据全生命周期治理深模块（纯 @wb/storage 接口，不依赖 UI/CLI）：终态账本行按 TTL 有界清理、事件按连续前缀冷归档 gzip JSONL 后安全裁剪（推进 oldest_available_seq）、CAS 高低水位与磁盘容量护栏、暂停 GC 不停业务写的一致性快照备份（VACUUM INTO + CAS clonefile）及恢复到隔离目录的租约/锁状态净化与完整性校验。",
       "nonGoals": [
-        "不修改任何 package.json、migrations 文件或 M0-STO-02 / M0-ART-01 / M1-LPB-01 已有文件（跨模块写库/解 link 通过它们的公开接口与数据库视图调用；不修改 control/registry.ts / routes / wb commands）",
-        "绝不直接覆盖运行中的 `~/.workbench`：恢复接口只写到全新空目标目录或显式隔离 staging 目录，原子切换由运维 runbook 人工确认停机后执行",
-        "绝不直接 DELETE 未归档热 `events`、活跃 `pool_backups` links 或 pinned 备份，绝不绕过触发器手工留 FTS 孤儿"
+        "不修改任何 package.json、迁移 SQL 或 M0-STO-02 / M0-ART-01 / M1-LPB-01 已有文件；不修改 `control/registry.ts`、`composition.ts`、`bin.ts`（`dataControlSpecs` 由 `M3-DMN-01` 有序合入 registry，路由/CLI 靠自动发现加载）",
+        "绝不直接覆盖运行中的 `~/.workbench`：恢复接口只写全新空目标目录，原子切换由运维 runbook 人工停机确认执行",
+        "绝不直接 DELETE 未归档热 events、活跃 pool_backups links 或 pinned 备份，绝不绕过触发器手工留 FTS 孤儿"
       ],
       "interfaces": [
         "`LifecyclePolicy` 与 `DEFAULT_LIFECYCLE_POLICY` 常量（冻结默认数值，支持构造时部分覆盖，时间 ms）：`outboxDoneTtlMs = 7*864e5`、`outboxFailedTtlMs = 14*864e5`、`inboxDedupTtlMs = 30*864e5`（覆盖且最小强制下限 7d，小于下限抛 INVALID_INPUT）、`commandReceiptTtlMs = 30*864e5`（仅 status IN committed/failed 且关联 outbox 均已终态的行）、`hotEventsTtlMs = 14*864e5`（只作为归档候选 cutoff，绝不未归档直删）、`poolRollingTtlMs = 7*864e5`、`poolRollingKeepCount = 3`、`batchRows = 1000`（单事务最大处理行数防长事务卡写者）",
@@ -821,7 +828,11 @@
         "`archiveAndPruneEvents({ db, archiveDir, olderThanMs = DEFAULT_LIFECYCLE_POLICY.hotEventsTtlMs, maxBatchRows = 10000, now }): ArchiveResult | { archived: 0, reason }`（**连续前缀裁剪铁律：热库保留的 `events.seq` 永远是从 `storage.oldest_available_seq` 开始的连续后缀，不留中间空洞**）：① 计算安全 cutoffSeq：取 `seq` 满足 `occurred_at < now - olderThanMs` 的最大连续前缀上界，但**不得超过任何 thread 未交接上下文边界**——对存在 `thread_id` 的事件，只裁剪 `e.seq <= h.context_boundary_seq` 的前缀（SQL：候选最大 seq `maxSafe` 取满足 `e.thread_id IS NULL OR EXISTS (SELECT 1 FROM thread_heads h WHERE h.thread_id = e.thread_id AND h.context_boundary_seq >= e.seq)` 的**最长连续前缀末端**，遇到第一个不满足条件的 seq 即停止，保证不留空洞；`storage.oldest_available_seq` 初值 1，`thread_heads.context_boundary_seq` 由 ContextFabric 推进后才允许裁对应老事件）；② 把 `[oldestSeq, cutoffSeq)` 区间事件按 `seq ASC` 流式写为 `<archiveDir>/events-<from>-<to>.jsonl.gz`（`node:zlib` createGzip 管道写 `.tmp`，边写边算 gzip 文件 sha256，结束后 fsync + 原子 rename），并写同前缀 `.manifest.json`（`{ fromSeq, toSeqExclusive, count, gzipSha256, uncompressedBytes, createdAt }`）原子落盘；③ 进**单个 `BEGIN IMMEDIATE` 短事务**：先重新校验当前 `storage.oldest_available_seq === fromSeq` 且区间最大 seq 仍 `<` 各线程最新 `context_boundary_seq`（边界被推进只会更安全，若发现并发新事件落入区间不影响）→ 收集本区间 `event_id`（LIMIT maxBatchRows 控制内存，超大区间分批归档每批一个文件！）→ `DELETE FROM events WHERE seq >= ? AND seq < ?`（触发器 `events_fts_ad` 自动清 FTS）→ 批量 `DELETE FROM artifact_links WHERE owner_kind='event' AND owner_id IN (...)` → 更新 `meta` 表 `storage.oldest_available_seq` 为新下界 → COMMIT。归档文件写失败/校验失败绝不删热库；进程在归档后 COMMIT 前崩溃 → 热库仍在（幂等重跑覆盖或重命名新 seq 文件），进程在 COMMIT 后响应前崩溃 → 重跑看到 `oldest_available_seq` 已推进则跳过已完成区间",
         "`assessCapacity({ db, artifactsDir, watchDir, policy? }): CapacityReport` 与 `canAcceptArtifactWrite(bytes)`：用 SQL `SUM(bytes)` 得 CAS 字节、`fs.statfsSync(watchDir).bavail * fs.statfsSync(watchDir).bsize` 得可用磁盘字节（Node 24 内置已实测，零 `df` 子进程）、`statSync` 得 db/-wal 大小；默认阈值 `casHighBytes = 20GB`、`casLowBytes = 12GB`（迟滞回差）、`minFreeDiskBytes = 20GB`、`warnFreeDiskBytes = 40GB`，返回 `{ level: \"ok\"|\"warn\"|\"pressure\"|\"critical\", casBytes, freeDiskBytes, recommendedAction }`：`pressure`（CAS > 高水位但磁盘尚可）建议立即触发 `collectGarbage` + `sweepRetention`（只清理超 TTL/超 grace 项，绝不强删 pinned 或活跃引用）；`critical`（`freeDiskBytes < minFreeDiskBytes`）时 `canAcceptArtifactWrite` 返回 false，上层对非必要大 artifact（录屏/非关键日志 spill）跳过写入并在任务事件中记降级原因，**核心状态事件/元数据小写不被阻断**；迟滞逻辑保证回收直到 `< casLowBytes` 才退出 pressure 状态，不反复抖动",
         "`createConsistentSnapshot({ dbPath, stateDir, artifactsDir, outDir, now, keepGenerations = 3, leaseCoordinator? }): Promise<SnapshotManifest>`（**无停机快照：只暂停 GC 不暂停业务写入**）：① 在 `outDir` 下建同卷隐藏 `.staging-<id>` 目录（0700）；② 若提供 `leaseCoordinator` 先申领 `resourceKey=\"cas-backup-gc\"`, `kind=\"custom\"` 租约（`M0-ART-01` GC 检查同键租约/锁而推迟删除）；未传时退化为进程内互斥锁并在 manifest 记 `gcFence: \"process-local\"`；③ 对源库另开只读/普通连接执行 `PRAGMA wal_checkpoint(PASSIVE)`，随后用 `db.prepare(\"VACUUM INTO ?\").run(stagingDbPath)`（**已在 Node 24 `node:sqlite` 实测参数绑定可用**——`VACUUM INTO` 本身产生一致 SQLite 快照，绝不用 fs.copyFile 直接拷主库文件而漏掉 WAL！）导出 `<staging>/workbench.db`；④ 打开 staging DB（只读）跑 `PRAGMA integrity_check`（必须 ok）与 `PRAGMA foreign_key_check`（必须空），读出 `artifacts` 表全部 `(sha256, rel_path, bytes)` 生成 `<staging>/artifacts-manifest.json`（含排序后 sha 列表的整体 SHA-256）；⑤ 按 manifest 拷贝 CAS 文件（macOS 优先 `cp -c` clonefile，非 APFS/失败回退流式 copy；因 GC 已暂停，manifest 中的对象源文件保证存在，新 put 进来的对象不在 manifest 中自然不拷也不影响一致性），完成后**全量或抽样核对字节数与 sha256**（默认全量 sha256 校验，超大可选 sample 但 manifest 记录模式）并确认每个 staging 文件 `0600`；⑥ 释放 GC 租约（在 staging 目录 rename 发布前保持 GC 暂停直到拷贝完成即可先放）→ 把 `.staging-<id>` 原子 `rename` 为 `<outDir>/snap-<id>`，原子写 `latest.json`（tmp+rename）；⑦ 按 `keepGenerations` 只清理 `<outDir>` 下符合命名 `snap-*` 且非本次刚生成且非 latest 指向的最老快照目录（realpath 校验严格在 `outDir` 内、禁删任何不匹配 `snap-` 前缀的目录）",
-        "`verifyAndStageRestore({ snapshotDir, targetDir, verifyArtifactHashes?: \"all\" | \"size\" | \"sample\", now }): Promise<RestoreReport>`（**只恢复到全新空目录 `targetDir`（存在且非空直接拒绝），绝不原地覆盖活库**）：① 校验 `snapshot.json`/`artifacts-manifest.json` 自身 sha256 与 `workbench.db` 存在性，对 staging 拷贝出的 DB 跑 `integrity_check`/`foreign_key_check` 与 `schema_migrations` 兼容检查（调用方传入当前代码迁移版本与 min_reader 支持列表，不兼容返回明确拒绝而非硬开）；② 按 manifest 核对 CAS 文件存在与大小（`\"all\"` 时全量 sha256），缺失文件列入 `missingArtifacts[]` 报告；③ 在**已拷贝到 `targetDir` 的恢复 DB 副本**内执行**租约/锁状态净化（Lease Sanitization）**（单事务同步执行）：`session_bindings` 将所有 `active_writer_key IS NOT NULL` 的行置 `active_writer_key=NULL` 并把非终态 `status` 改为 `\"restored_needs_reconcile\"`；`outbox` 中 `status=\"leased\"` 且 `lease_expires_at > now` 的行重置回 `status=\"pending\"`、`lease_owner=NULL`、`lease_expires_at=NULL`（让重启后调度器安全接管）；`pool_slots` 中 `state IN (\"reserved\",\"active\",\"releasing\")` 的行改为 `state=\"quarantined\", enabled=0`（**恢复备份后绝不假设旧槽位仍安全空闲或仍归旧租约所有**，统一交 `reconcileOnStartup` 重新备份还原核验）；`resource_leases` 中 `released_at IS NULL` 的行统一标 `state=\"released\", released_at=now`（配合 `pool_slots` 已 quarantined 不会放出脏槽位，同时解除历史陈旧锁记录阻塞）；④ 返回 `RestoreReport`（含净化行数统计、缺失 artifact 列表、校验结果与下一步执行 `wb` reconcile 指引文本）。**写 targetDir 失败清理仅限自己新建的 targetDir**"
+        "`verifyAndStageRestore({ snapshotDir, targetDir, verifyArtifactHashes?: \"all\" | \"size\" | \"sample\", now }): Promise<RestoreReport>`（**只恢复到全新空目录 `targetDir`（存在且非空直接拒绝），绝不原地覆盖活库**）：① 校验 `snapshot.json`/`artifacts-manifest.json` 自身 sha256 与 `workbench.db` 存在性，对 staging 拷贝出的 DB 跑 `integrity_check`/`foreign_key_check` 与 `schema_migrations` 兼容检查（调用方传入当前代码迁移版本与 min_reader 支持列表，不兼容返回明确拒绝而非硬开）；② 按 manifest 核对 CAS 文件存在与大小（`\"all\"` 时全量 sha256），缺失文件列入 `missingArtifacts[]` 报告；③ 在**已拷贝到 `targetDir` 的恢复 DB 副本**内执行**租约/锁状态净化（Lease Sanitization）**（单事务同步执行）：`session_bindings` 将所有 `active_writer_key IS NOT NULL` 的行置 `active_writer_key=NULL` 并把非终态 `status` 改为 `\"restored_needs_reconcile\"`；`outbox` 中 `status=\"leased\"` 且 `lease_expires_at > now` 的行重置回 `status=\"pending\"`、`lease_owner=NULL`、`lease_expires_at=NULL`（让重启后调度器安全接管）；`pool_slots` 中 `state IN (\"reserved\",\"active\",\"releasing\")` 的行改为 `state=\"quarantined\", enabled=0`（**恢复备份后绝不假设旧槽位仍安全空闲或仍归旧租约所有**，统一交 `reconcileOnStartup` 重新备份还原核验）；`resource_leases` 中 `released_at IS NULL` 的行统一标 `state=\"released\", released_at=now`（配合 `pool_slots` 已 quarantined 不会放出脏槽位，同时解除历史陈旧锁记录阻塞）；④ 返回 `RestoreReport`（含净化行数统计、缺失 artifact 列表、校验结果与下一步执行 `wb` reconcile 指引文本）。**写 targetDir 失败清理仅限自己新建的 targetDir**",
+        "**热事件双触发上限**：`DEFAULT_LIFECYCLE_POLICY` 额外包含 `hotEventsMaxBytes = 3 * 1024^3`（3 GiB）与 `hotEventsMaxRows = 1_500_000`——`hotEventsTtlMs`（14d）或热库 `events` 估算字节/行数超上限**任一先到**即触发有界 `archiveAndPruneEvents`（仍严格遵守连续前缀与 `context_boundary_seq` 安全边界；若因边界未推进无法裁到水位以下则返回告警指标供 ContextFabric 推进上下文压缩，绝不越界强删）",
+        "`packages/contracts/src/control/data.ts`：导出 `dataControlSpecs`（`ControlMethodSpec` 记录：`data.status`（query，返回 CAS 字节/文件数、DB/WAL 字节、可用盘字节与水位 level、上次 GC/retention/快照时间）、`data.sweep`（command，入参 `{ dryRun?: boolean }` 返回 SweepReport）、`data.archive`（command，触发一次有界热事件冷归档）、`data.backup`（command，触发一致性快照返回 SnapshotManifest 摘要）、`data.verifyRestore`（command，入参 `{ snapshotDir, targetDir, verifyArtifactHashes? }` 恢复到指定全新空目录并净化）、`data.purge`（command，入参 `{ taskId, confirm: true }` 执行软清理并校验任务无活跃租约）；全部 `requiredScope` 用本地控制 scope，**不改 `control/registry.ts`**",
+        "`apps/workbenchd/src/routes/data.ts`：导出 `register(router, ctx): void`，对 `dataControlSpecs` 中每个 spec 调用 **`router.register(spec, handler)`**（统一享受 router 的 scope/Zod 校验），handler 从 `ctx.lifecycle`（由 `M3-DMN-01` 在 `composition.ts` 注入）调 `M1-DLC-01` 深模块方法；`ctx` 缺该服务时在单测用 mock ctx 验证，运行时由组合根保证注入",
+        "`apps/wb/src/commands/data.ts`：导出 `command = { name: \"data\", summary, flags, run(args, ctx) }`（自动发现，不修改 `bin.ts`），单文件解析二级子命令 `status | sweep [--dry-run] | archive | backup | verify-restore --snapshot <dir> --target <dir> | purge <taskId> --yes`（`purge` 不带 `--yes` 直接拒绝退出码非零）；通过 `ctx.client` UDS RPC 调上述 `data.*` 方法（**CLI 绝不直连 SQLite**）；`ctx.json` 为 true 时 stdout 只输出合法 JSON"
       ],
       "steps": [
         "实现 `DEFAULT_LIFECYCLE_POLICY` 与 `sweepRetention`（依赖注入 `unlinkOwnerInTx` 端口，保持 storage 包分层纯净不反向 import workspace/artifacts 内部实现）及 `dryRun` 预览",
@@ -838,7 +849,10 @@
         "容量水位：`casBytes` 高于高水位报 pressure 并在 `sweepRetention`+`collectGarbage` 后低于低水位回到 ok（迟滞不抖动）；模拟 `minFreeDiskBytes` 高于当前空闲时 `level=critical` 且 `canAcceptArtifactWrite` 返回 false",
         "一致性快照：快照拷贝期间源库持续写入新事件和新 artifact（后台写入协程）：快照产物 DB 可独立打开、integrity/FK check 全过、manifest 中所有 CAS 文件 sha256 与快照内一致（不存在 DB 有记录但 CAS 缺文件的撕裂），且全程业务写入未被阻塞失败",
         "恢复到已存在的非空目录立即抛错且不改动该目录任何文件；恢复到空目录后：原 `session_bindings.active_writer_key` 全部置 NULL、`outbox` leased 变 pending、`resource_leases` 无未释放行、`pool_slots` 原 active 项全部转 quarantined（不直接变 available）",
-        "代数轮换：连续生成 4 份快照且 `keepGenerations=3` 后，`outDir` 只剩 3 份 `snap-*` 目录且 `latest.json` 指向最新一份；`outDir` 中人为放置的非 `snap-` 前缀目录不被清理触碰"
+        "代数轮换：连续生成 4 份快照且 `keepGenerations=3` 后，`outDir` 只剩 3 份 `snap-*` 目录且 `latest.json` 指向最新一份；`outDir` 中人为放置的非 `snap-` 前缀目录不被清理触碰",
+        "所有 `sweepRetention` 清理 SQL 在真实 `001_core.sql` 库上的 `EXPLAIN QUERY PLAN` 断言全部命中新增索引（无 `SCAN outbox` / `SCAN inbox_dedup` 等全表扫）",
+        "双触发测试：热事件未达到 14 天但模拟行数/估算字节超过 `hotEventsMaxRows`/`hotEventsMaxBytes` 配置阈值时同样触发有界冷归档并推进 `oldest_available_seq`",
+        "`routes/data.ts` 用 mock `router.register` 验证所有 `dataControlSpecs` 均通过 `register(spec, handler)` 挂载；`wb data status` 在 mock UDS client 下返回结构化结果，`ctx.json=true` 时 stdout 为纯合法 JSON，`purge` 无 `--yes` 拒绝执行"
       ],
       "verify": [
         "pnpm exec vitest run packages/storage/test/lifecycle-retention.test.ts packages/storage/test/backup-restore.test.ts",
@@ -849,7 +863,8 @@
         "所有清理与快照目录删除操作均先经 realpath 前缀边界校验并限定在显式传入的 archiveDir/outDir/targetDir 内",
         "所有 DB 写操作都在同步短事务内（无跨 await 事务、无在事务内写 gzip/拷大文件）"
       ],
-      "gateKind": "integration"
+      "gateKind": "integration",
+      "checkpoints": ["Retention 与热事件冷归档：TTL 小批清理、连续前缀安全 cutoff（含行数/体积双触发上限）、gzip 冷归档验证与游标原子推进通过测试", "水位护栏与一致性快照：fs.statfsSync 容量分级与迟滞、持 cas-backup-gc 租约 VACUUM INTO 无停机快照与原子发布轮换通过测试", "恢复净化与控制面接线：verifyAndStageRestore 四类租约净化、dataControlSpecs / routes/data.ts / wb data CLI 自动发现挂载测试通过"]
     }
   ]
 }

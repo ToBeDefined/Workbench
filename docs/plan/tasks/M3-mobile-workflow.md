@@ -7,7 +7,7 @@
 - **进入门禁**：M2 退出门通过；M0 的移动端权限 Spike 结论已落地为 doctor/权限引导；专用模拟器池命名空间与清理安全测试就绪。
 - **退出演示验收**：一句话 iOS 小功能任务与 Android 小功能任务各自在独立 worktree 和模拟器完成实现→构建→安装→UI 验证→失败自修→截图证据包；注入模拟器掉线判为 infra_error 不乱改代码；故意改验收测试被 anti-cheat 拦截；大日志/树哈希在 Rust 加速下结果与 Git/基准一致。
 - **Dogfooding 爬坡方式**：用 Workbench M3 端到端工作流实现 M4 的独立 Capability Pack（domain packs、Viewer 映射模块）与测试。
-- **规模统计**：共 **36** 个任务（S: 4 / M: 25 / L: 7），合计权重 **82 WU**；优先级 P0: 32 / P1: 4 / P2: 0
+- **规模统计**：共 **36** 个任务（S: 4 / M: 24 / L: 8），合计权重 **84 WU**；优先级 P0: 32 / P1: 4 / P2: 0
 - **测试层级分布**：`unit`: 20 · `integration`: 11 · `contract`: 3 · `sim-e2e`: 1 · `local-e2e`: 1
 - **里程碑内最长关键链**（24 WU）：`M3-CON-01` → `M3-STO-01` → `M3-WFL-01` → `M3-WFL-02` → `M3-WFL-04` → `M3-WFE-01` → `M3-DMN-01` → `M3-E2E-01`
 - **本地执行状态命令**：`node scripts/plan/validate-and-render.mjs next` 查看当前依赖已满足且无文件冲突的下一批任务
@@ -86,10 +86,10 @@ pnpm exec vitest run packages/jobs/test/job-spool.test.ts packages/jobs/test/job
 
 ### [M3-PRF-01] `@wb/project-profile`：项目配置 Schema、被动探测与 SecretRef
 
-- **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `project` · 里程碑内波次 `W0` · 全局最早波次 `W5`
+- **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `project` · 里程碑内波次 `W0` · 全局最早波次 `W6`
 - **包**：`@wb/project-profile`
-- **依赖**：`M0-CON-01`, `M0-POL-01`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/project-profile/**`
+- **依赖**：`M0-CON-01`, `M0-POL-01`, `M0-WSM-02`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/project-profile/package.json`, `packages/project-profile/tsconfig.json`, `packages/project-profile/src/schema.ts`, `packages/project-profile/src/detect.ts`, `packages/project-profile/src/merge.ts`, `packages/project-profile/src/secrets.ts`, `packages/project-profile/test/project-profile.test.ts`
 
 **目标与范围**：实现 `workbench.yaml`（或本地私有覆盖文件）的 Zod schema、YAML 读写，以及无副作用的 Xcode/Gradle/脚本命令自动探测和缓存。
 
@@ -101,9 +101,11 @@ pnpm exec vitest run packages/jobs/test/job-spool.test.ts packages/jobs/test/job
 - `ProjectProfile` schema 对应架构 §10.1（ios/android/verification/accounts/deepLinks/hooks/limits/safety 各节）
 - `detectProject({repoRoot, runner}): Promise<DetectedProject>`：跑 `xcodebuild -list -json`（仅当发现 workspace/project）与解析 settings.gradle、package.json scripts，结果缓存 key 为相关构建文件内容 hash
 - `SecretRefResolver.resolve(ref, secretBackend)` 只在 Job 真正启动环境注入时解析，返回值永不进模型上下文
+- `src/schema.ts` 导出 `ProjectProfileSchema` 与 `ProjectProfile` 类型（对应架构 §10.1 的 `ios/android/verification/accounts/deepLinks/hooks/limits/safety` 各节）；仓库配置唯一来源为 `.workbench.yml` 顶层 `profile` 段（不在仓库根另建第二个 yaml 文件）
+- `src/merge.ts` 导出 `resolveProjectConfig({ workspaceSpec, rawProfile, localOverride?, projectKeyHash }): { workspace: ProjectWorkspaceSpec, profile: ProjectProfile }`：把 M0 `ProjectWorkspaceSpec`（工作区/池/bootstrap）与校验后的 `ProjectProfile`（`profile` 段）合并为统一只读视图；本地覆盖仅读 `~/.workbench/projects/<projectKeyHash>/project.yaml`（权限 0600），合并优先级为本地私有覆盖 > 仓库 `.workbench.yml`（其中敏感 secret 只能写 `secretRef`）；**安全硬规则**：本地/仓库配置不得通过合并悄悄把显式 `worktree`/`directory-pool` 降级为 `in-place-locked`（`in-place-locked` 必须在生效层显式声明）
 
 **实施步骤**：
-1. package.json 添加 `yaml` 依赖与 zod；实现 repo `workbench.yaml` 读取 + 本地 `~/.workbench/projects/<hash>/project.yaml` 覆盖合并（敏感项只允许本地覆盖）
+1. `packages/project-profile/package.json`（name 固定 `"@wb/project-profile"`，exports 预声明 `./schema`、`./detect`、`./merge`、`./secrets`，dependencies 声明 `yaml`、`zod` 与 `@wb/contracts`，本任务自持 package.json 可合法声明 yaml）与 tsconfig.json；`src/merge.ts` 实现从仓库统一配置文件 **`.workbench.yml` 的 `profile` 段**读取原始对象（复用 `M0-WSM-02` 透传的 `profile` 字段），经 `src/schema.ts` 的 ProjectProfile Zod 严格校验后与本地覆盖合并 repo `.workbench.yml` 读取 + 本地 `~/.workbench/projects/<hash>/project.yaml` 覆盖合并（敏感项只允许本地覆盖）
 2. 实现 Xcode `-list -json` 解析 workspace/schemes/targets 与 Gradle `settings.gradle(.kts)` 模块解析（可选执行 `./gradlew projects --console=plain` 只读探测并缓存）
 3. 实现 `workbench project init` 草稿生成函数：只写用户指定路径并预览差异，不自动覆盖已有配置
 
@@ -111,6 +113,7 @@ pnpm exec vitest run packages/jobs/test/job-spool.test.ts packages/jobs/test/job
 - 带 flavor/多 scheme 的 fixture 解析正确
 - 探测缓存命中时不重复 spawn xcodebuild
 - 配置中含 `${ENV_VAR}` 或 secretRef 不在日志中泄露
+- `.workbench.yml` 的 `profile` 段与 `~/.workbench/projects/<hash>/project.yaml` 本地覆盖合并 round-trip；非法 profile 字段被 Zod 拒绝；覆盖层试图静默引入 in-place-locked 时按安全规则拒绝或要求显式确认；不存在对 `workbench.yaml` 旧文件名的读取
 
 **验证命令**：
 
@@ -125,7 +128,7 @@ pnpm --filter @wb/project-profile exec tsc -p tsconfig.json --noEmit
 ### [M3-RST-01] Rust 独立 workspace 与 `wb-native-worker` sidecar 骨架 + TS 客户端熔断
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `native` · 里程碑内波次 `W0` · 全局最早波次 `W4`
-- **包**：`@wb/native-bridge`, `wb-native`
+- **包**：`@wb/native-bridge`
 - **依赖**：`M0-NAT-01`
 - **文件所有权**（禁止越界修改未列出文件）：`native/Cargo.toml`, `native/rust-toolchain.toml`, `native/crates/wb-native-worker/Cargo.toml`, `native/crates/wb-native-worker/src/main.rs`, `packages/native-bridge/src/sidecar-client.ts`, `packages/native-bridge/test/sidecar-client.test.ts`, `scripts/build-native.mjs`
 
@@ -133,7 +136,7 @@ pnpm --filter @wb/project-profile exec tsc -p tsconfig.json --noEmit
 
 **Interface / 不变量**：
 - `native/rust-toolchain.toml` 用 stable channel；Cargo workspace `resolver = "2"`、`members = ["crates/*"]`
-- sidecar 帧协议：长度前缀 4 字节 LE JSON 头 + payload（或单行 JSON 协议帧 `<1MB`，大字节内容走文件路径参数由 sidecar 自己流式读—推荐 sidecar 输入传文件路径+参数、响应返回 JSON 摘要+落盘结果路径，避免 IPC 大拷贝）
+- `sidecar 帧协议（唯一冻结格式，不再二选一）**：`4 字节 little-endian uint32 长度 N + N 字节 UTF-8 JSON` 帧（`N` 上限 **16 MiB**，超限立即判协议错误关闭进程）；消息带 `id`/`method`/`params` 或 `id`/`result`/`error`/`cancel`；**大文件/日志绝不内嵌 base64 进 JSON 帧**——请求只传文件路径与参数，Rust 自己流式读文件，响应返回结构化 JSON 摘要与落盘结果路径，避免 IPC 大拷贝与内存膨胀
 - `SidecarClient`：懒拉起二进制、请求 id 配对、单次调用 timeout 后 kill sidecar 进程并重启一次、连续崩溃 3 次熔断（`circuit_open`）并自动回退注入的 TS fallback
 
 **实施步骤**：
@@ -278,7 +281,7 @@ pnpm --filter @wb/mobile-toolchains exec tsc -p tsconfig.json --noEmit
 ### [M3-RST-02] Rust `cmd-guard`：`tree-sitter-bash` 命令 AST 分析库与 TS 差分安全测试
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `native` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`wb-native`
+- **包**：`@wb/native-bridge`
 - **依赖**：`M3-RST-01`
 - **文件所有权**（禁止越界修改未列出文件）：`native/crates/cmd-guard/**`, `packages/native-bridge/src/cmd-analyzer-rust.ts`, `packages/native-bridge/test/cmd-guard-fuzz.test.ts`
 
@@ -313,7 +316,7 @@ pnpm exec vitest run packages/native-bridge/test/cmd-guard-fuzz.test.ts
 ### [M3-RST-03] Rust `log-digest`：构建/测试/CI 大日志流式诊断提取与失败签名
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `native` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`wb-native`
+- **包**：`@wb/native-bridge`
 - **依赖**：`M3-RST-01`
 - **文件所有权**（禁止越界修改未列出文件）：`native/crates/log-digest/**`, `packages/native-bridge/src/log-digester-rust.ts`, `packages/native-bridge/test/log-digester-rust.test.ts`
 
@@ -348,7 +351,7 @@ pnpm exec vitest run packages/native-bridge/test/log-digester-rust.test.ts
 ### [M3-RST-04] Rust `tree-hash`：并行 Git tree OID 计算与 `git write-tree` 一致性校验
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `native` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`wb-native`
+- **包**：`@wb/native-bridge`
 - **依赖**：`M3-RST-01`, `M0-WSM-01`
 - **文件所有权**（禁止越界修改未列出文件）：`native/crates/tree-hash/**`, `packages/native-bridge/src/tree-hasher-rust.ts`, `packages/native-bridge/test/tree-hasher-rust.test.ts`
 
@@ -730,7 +733,7 @@ pnpm exec vitest run packages/workflow/test/ir-validate.test.ts
 ### [M3-RST-05] Sidecar 方法路由接线与 `native-bridge` 自动降级复合实现
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `native` · 里程碑内波次 `W2` · 全局最早波次 `W6`
-- **包**：`@wb/native-bridge`, `wb-native`
+- **包**：`@wb/native-bridge`
 - **依赖**：`M3-RST-02`, `M3-RST-03`, `M3-RST-04`
 - **文件所有权**（禁止越界修改未列出文件）：`native/crates/wb-native-worker/src/main.rs`, `native/crates/wb-native-worker/src/dispatch.rs`, `native/crates/wb-native-worker/Cargo.toml`, `packages/native-bridge/src/composite.ts`, `packages/native-bridge/test/composite.test.ts`
 
@@ -1109,23 +1112,26 @@ pnpm exec vitest run packages/verification/test/ui-tools-pack.test.ts
 
 ### [M3-LPB-01] 目录池/ftc-worktree 接入路由、移动验证互斥与 `wb pool` 管理面（Control specs / 自动发现路由 / CLI / E2E）
 
-- **元信息**：规模 `M` · 优先级 `P0` · 测试层 `local-e2e` · 工作流 `pool` · 里程碑内波次 `W4` · 全局最早波次 `W9`
-- **包**：`@wb/workspace`, `@wb/contracts`, `@wb/workbenchd`, `@wb/wb`
-- **依赖**：`M1-LPB-02`, `M3-WSM-01`, `M3-DEV-02`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/pool/ftc-worktree-provider.ts`, `packages/workspace/test/ftc-worktree-provider.test.ts`, `packages/contracts/src/control/pool.ts`, `apps/workbenchd/src/routes/pool.ts`, `apps/wb/src/commands/pool.ts`, `apps/workbenchd/test/pool-routes.test.ts`
+- **元信息**：规模 `L` · 优先级 `P0` · 测试层 `local-e2e` · 工作流 `pool` · 里程碑内波次 `W4` · 全局最早波次 `W13`
+- **包**：`@wb/workspace`, `@wb/contracts`, `@wb/workbenchd`, `@wb/wb`, `@wb/tsp-panes`
+- **依赖**：`M1-LPB-02`, `M3-WSM-01`, `M3-DEV-02`, `M2-TSP-03`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/pool/ftc-worktree-provider.ts`, `packages/workspace/test/ftc-worktree-provider.test.ts`, `packages/contracts/src/control/pool.ts`, `apps/workbenchd/src/routes/pool.ts`, `apps/wb/src/commands/pool.ts`, `apps/workbenchd/test/pool-routes.test.ts`, `packages/tsp-panes/src/pool-pane.tsx`, `packages/tsp-panes/src/pool-view-model.ts`, `packages/tsp-panes/test/pool-pane.test.ts`, `apps/wb/src/commands/pane.ts`
 
 **目标与范围**：把 directory-pool 与 ftc-worktree 两种策略完整接入工作台执行链路与管理界面：ftc-worktree（壳仓 git worktree + 内部 ftc switch/mount 子仓）Provider、构建并发信号量与模拟器设备租约协同、Control API `pool.*` 与 `wb pool` CLI（列表/导入/准入/排空/隔离对账）以及多任务真实并发 local-e2e 验证。
 
 **Non-goals（本任务不做）**：
-- 不修改 `control/registry.ts`、`composition.ts`、`bin.ts`、`package.json`（遵循自动发现规则：`routes/pool.ts` 导出 register、`commands/pool.ts` 导出 command、control/pool.ts 导出 specs 由路由直接挂载注册）
+- 不修改 `control/registry.ts`、`composition.ts`、`bin.ts` 或任何 `package.json`（`pane.ts` 已在本任务 `files` 且通过 dependsOn `M2-TSP-03` 有序位于其后，合法扩展 `pool` kind；`poolControlSpecs` 由 `M3-DMN-01` 合入 `registry.ts`）
 - E2E 测试只用临时目录夹具壳仓/子仓与假 ftc 脚本，不碰真实 FutuClient1..6、不连真实远端 GitLab、不碰非自有模拟器
 
 **Interface / 不变量**：
 - `FtcWorktreeProvider`（`ftc-worktree-provider.ts`）：`create({ spec, taskId, runnerId, baseRef, auth, ftcAdapter, leaseCoordinator, db, stateDir })`：① 对 FutuClient 壳仓（含 `.futuclient-root` 的根仓）在 `<stateDir>/tasks/<taskId>/ws` 执行 `git -C <sourceRepo> worktree add --detach <dst> <baseSha>`（复用 M0-WSM-01 git 执行器与 GitLimiter；**用 `git-common-meta` 短时互斥租约包裹 `worktree add/remove` 元数据写**，普通 checkout 完成后立即释放该短租约）；② 断言 `<dst>/.futuclient-root` 为普通文件；③ 在 `<dst>` 内调用 M1-LPB-02 `FtcWorkspaceAdapter`：进入已有分支用 `prepareBaseline`（`switch` 恢复登记模块范围；子仓 clone 自动受益于 `~/.ftc/repositories` 用户级克隆缓存——保持 `FTC_REPOSITORY_CACHE` 启用、不设 CI=true）；创建全新需求分支仅在 `auth` 允许时用 `createRequirement`（local-only 时按 help 支持加 `--no-push`）；④ 用 M0-WSM-03 `computeWorkspaceSnapshot` 计算 worktree 内各仓 treeHash（此时各子仓是独立 clone 而非 linked worktree，快照遍历用 `scanGitRepos` 枚举）；⑤ 释放时先走 FtcAdapter/备份流程保护未交付改动，再同样持 `git-common-meta` 短租约执行 `git worktree remove`（只删 `<stateDir>/tasks/<taskId>` 前缀下 DB 登记的目录）
 - **构建与设备资源互斥编排**（提供 `withPooledVerificationResources` 辅助供 WorkflowExecutor 调用）：同时申领 `build-permit` 信号量（`resourceKey = "build-permit:heavy:" + i`，`i ∈ [0, machineHeavyBuildSlots)`，默认 `machineHeavyBuildSlots = 2` 可在 stateDir 配置调整，用 LeaseCoordinator 非阻塞试 N 个 permit 槽位实现原子计数信号量）+ 既有 `DeviceBroker` 模拟器 UDID 租约（**统一按 LeaseCoordinator 规范顺序先拿 build-permit 再请求设备租约，释放逆序**），避免两个并行池任务在一台模拟器上装同 Bundle ID 互踩或同时全量编译把机器 CPU/内存打满；槽位内构建目录/DerivedData 默认每槽位固定路径（`~/.workbench/derived-data/<slotId>` 或槽内既有 DerivedData，跨任务保留增量热缓存但不同槽位互不共享）
-- `control/pool.ts`：`poolControlSpecs` 遵循 `ControlMethodSpec`（`ControlMethodSpec` 类型从 `control/core.ts` 或 M0-CON-04 导出位置相对/子路径导入）：`pool.list`（query，列出池与槽位状态、ownerTaskId、分支、treeHash 摘要、fencingGeneration、cache 热标记与 quarantine reason）、`pool.import`（command，`requiredScope` 本机控制权限，导入目录默认 `admission_pending`）、`pool.admit`（command）、`pool.disable` / `pool.drain`（command，drain 支持 `drainAfterRelease`）、`pool.reconcile`（command，对 quarantined 槽位重跑备份与健康检查：通过则回 available，失败返回原因绝不强放）、`pool.inspect`（query，返回某槽位活跃租约、进程组、CAS 备份 artifact sha256 与 bundle 恢复指引命令文本）。**不修改 `control/registry.ts`**
-- `apps/workbenchd/src/routes/pool.ts`：导出 `export function register(router, ctx): void`（符合 `router-loader.ts` 自动发现）：用 `poolControlSpecs` 在 `router` 上注册上述 `pool.*` handler；通过 WeakMap<db, PoolRuntime> 惰性单例创建/复用本机 `LeaseCoordinator` + `DirectoryPoolBroker` + `FtcWorkspaceAdapter`（stateDir 来自 `ctx.config.stateDir` 或 ctx 既有配置字段，做好缺省兼容不破坏既有路由），优雅停机钩子（若 ctx 暴露 onClose）只关闭空闲 broker 连接不强行释放 active 槽位（留给 reconcile）
+- `control/pool.ts`：`poolControlSpecs` 遵循 `ControlMethodSpec`（`ControlMethodSpec` 类型从 `control/core.ts` 或 M0-CON-04 导出位置相对/子路径导入）：`pool.list`（query，列出池与槽位状态、ownerTaskId、分支、treeHash 摘要、fencingGeneration、cache 热标记与 quarantine reason）、`pool.import`（command，`requiredScope` 本机控制权限，导入目录默认 `admission_pending`）、`pool.admit`（command）、`pool.disable` / `pool.drain`（command，drain 支持 `drainAfterRelease`）、`pool.reconcile`（command，对 quarantined 槽位重跑备份与健康检查：通过则回 available，失败返回原因绝不强放）、`pool.inspect`（query，返回某槽位活跃租约、进程组、CAS 备份 artifact sha256 与 bundle 恢复指引命令文本）。`poolControlSpecs` 由有序后续任务 `M3-DMN-01` 合入 `control/registry.ts`（本任务不改 `registry.ts`）
+- `apps/workbenchd/src/routes/pool.ts`：导出 `export function register(router, ctx): void`（符合 `router-loader.ts` 自动发现）：**对每个 `poolControlSpecs` spec 调用 `router.register(spec, handler)`**（由统一 `ControlRouter` 执行 requiredScope 鉴权与 request/response Zod 校验，**严禁绕开 spec 直接挂裸 handler**）；handler 通过 `ctx.pool`（PoolRuntime 实例，由 `M3-DMN-01` 在 `composition.ts` 注入到 ctx；单测中用注入的 mock ctx.pool 验证，无需启动完整组合根）调用 `DirectoryPoolBroker` / `FtcWorkspaceAdapter`，不在路由文件里自行 new 全局单例绕过组合根；不在本文件改 `control/registry.ts`
 - `apps/wb/src/commands/pool.ts`：导出 `export const command = { name: "pool", summary, flags, async run(args, ctx) }`（`name` 全局唯一，符合 M0-CLI-01 `bin.ts` 自动发现；绝不修改 `bin.ts`）：子命令内部解析 `args._`：`wb pool list [--pool ID] [--all]`、`wb pool import --dir <父目录或槽位路径> --ownership dedicated|borrowed --name <名>`（打印“默认待准入 admission_pending，不会自动派发任务”提示）、`wb pool admit <slotId>`、`wb pool drain <slotId>` / `wb pool undrain <slotId>`、`wb pool disable <slotId>`、`wb pool quarantine <slotId>` / `wb pool reconcile <slotId>`、`wb pool inspect <slotId>`。`ctx.json` 为 true 时 stdout 只输出合法 JSON，人类可读表格/提示输出仅走非 json 分支（遵循既有 cli-kit 模式）
+- `packages/tsp-panes/src/pool-view-model.ts`（纯函数、零 Node/TTY 依赖）：`buildPoolViewModel(input: { slots, selectedSlotId?, loading, error? }): PoolPaneViewModel` 把 `pool.list`/`pool.inspect` 结果映射为面板视图模型——stats 四项（可申领专用槽位/占用中/排队任务数/受保护未准入目录）、池过滤 tabs、槽位表格行（名称、归属 dedicated/borrowed 徽章、7 种状态 badge tone 映射、fencing 与缓存标记、分支与占用任务）、选中槽位详情 KV 与 CAS 备份列表（`blobAvailable=false` 明确显示“已回收仅存审计 sha”），四态（loading/empty/error/success）齐全
+- `packages/tsp-panes/src/pool-pane.tsx`：使用官方 `@stencil-hq/tern` 1.0.6 TSX 组件（`<col>/<stats>/<tabs>/<table>/<card>/<kv>/<badge>/<button>`，通过 `M2-TSP-01` `startTspPane` runtime 与 `core-bridge-client` 连 Core UDS）渲染「目录池与互斥控制台」（对应设计册 `pool-dashboard`）：所有交互动作只调用 `pool.*` command RPC（admit/drain/reconcile 等，高风险操作走 Gate/二次确认参数）并订阅刷新，UI 进程不直连 DB/文件、不执行 shell；组件 `key` 全局唯一避免 `ViewError`
+- `apps/wb/src/commands/pane.ts`（本任务 `files` 已包含，有序在 `M2-TSP-03` 之后）：把 `buildTernPaneCommand` 的入口映射表与 `pane` 命令 `--kind` 允许值从 `mission|cockpit|changeset` 扩展加入 **`pool`**（`--kind pool` 指向 `@wb/tsp-panes/pool-pane` 构建产物入口，保持 `--print-argv` JSON argv 安全数组输出与原三种 kind 行为完全不变）
 
 **实施步骤**：
 1. 实现 `ftc-worktree-provider.ts` 与测试（临时壳仓含 `.futuclient-root` 与 `cli/` 目录 + 本地 bare 子仓 origin，配合假 ftc switch 在 worktree 内 clone 子仓：验证两个并发任务各自 worktree 子仓互不影响，且 `worktree add/remove` 在 git-common-meta 互斥下无 `.git/worktrees` 元数据竞争）
@@ -1138,6 +1144,8 @@ pnpm exec vitest run packages/verification/test/ui-tools-pack.test.ts
 - `wb pool import` 默认产生的槽位 `enabled=false` 且 `state=admission_pending`，`wb pool list --json` stdout 可被 `JSON.parse` 一次解析成功
 - quarantined 槽位调用 `pool.reconcile`：现场仍有未归档异常时不回 available；现场可安全备份并还原到 baseline 时回 available 且 `pool.list` 状态同步
 - 同时申领 build-permit + 设备租约时严格先 permit 后 device，异常取消中途也已拿到的 permit 不泄漏（全部最终释放）
+- `pool-view-model` 纯函数离线单测覆盖 7 种槽位状态 tone 映射、`blobAvailable=false` 诚实标记与四态渲染数据；`pool-pane` 生成的组件树无重复 key（用 `@stencil-hq/tern` runtime 测试或纯 view 构建断言）
+- `wb pane open --kind pool --print-argv` 输出合法 JSON 且 argv 数组含 pool-pane 入口（无 shell 字符串拼接），`--kind mission` 原行为回归通过；`routes/pool.ts` 在 mock router 下每个方法都通过 `router.register(spec, handler)` 注册且 `ctx.pool` mock 被正确调用
 
 **验证命令**：
 
@@ -1147,8 +1155,13 @@ node scripts/check-import-boundaries.mjs
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] 不修改 control/registry.ts、apps/workbenchd/src/composition.ts、apps/wb/src/bin.ts 或任何 package.json
+- [ ] 不修改 control/registry.ts、apps/workbenchd/src/composition.ts、apps/wb/src/bin.ts 或任何 package.json（pane.ts 的有序扩展除外）
 - [ ] 提供的 Tern/原生面板或后续 Viewer 可直接消费 `pool.list`/`pool.inspect` 数据模型（与 HTML 设计册 `pool-dashboard` 原型字段一致）
+
+**子交付检查点（L 任务必须逐个落地验证）**：
+- [ ] FtcWorktreeProvider 与 build-permit+设备互斥编排：壳仓 worktree + ftc 子仓挂载并发隔离、permit 信号量与 UDID 租约无死锁无泄漏
+- [ ] 池后端控制面：`control/pool.ts` + `routes/pool.ts`（router.register 挂 specs）+ `wb pool` CLI 自动发现挂载，导入/准入/申领/drain/quarantine/reconcile 全流程测试通过
+- [ ] 池原生 UI 面板与集成 E2E：`pool-view-model.ts`/`pool-pane.tsx` TSX TSP 面板与 `pane.ts --kind pool` 接入，路由/CLI/面板共享数据模型 local-e2e 通过
 
 ### [M3-WFL-04] 角色 Profile、Review 收敛规则与默认端到端/并行写工作流模板
 
@@ -1231,15 +1244,19 @@ pnpm exec vitest run packages/workflow/test/executor.test.ts packages/workflow/t
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `integration` · 工作流 `daemon` · 里程碑内波次 `W6` · 全局最早波次 `W15`
 - **包**：`@wb/workbenchd`, `@wb/wb`
-- **依赖**：`M3-WFE-01`, `M3-EVD-03`, `M3-EVD-04`, `M3-UID-02`, `M3-UID-03`, `M3-UID-04`, `M3-DEV-03`, `M3-DEV-04`, `M3-IOS-02`, `M3-AND-01`, `M3-PRF-01`, `M3-RST-05`, `M3-FIX-01`, `M2-DMN-01`, `M1-DMN-01`
+- **依赖**：`M3-WFE-01`, `M3-EVD-03`, `M3-EVD-04`, `M3-UID-02`, `M3-UID-03`, `M3-UID-04`, `M3-DEV-03`, `M3-DEV-04`, `M3-IOS-02`, `M3-AND-01`, `M3-PRF-01`, `M3-RST-05`, `M3-FIX-01`, `M2-DMN-01`, `M1-DMN-01`, `M1-DLC-01`, `M3-LPB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`apps/workbenchd/package.json`, `apps/workbenchd/src/composition.ts`, `apps/workbenchd/src/composition-m3.ts`, `apps/workbenchd/src/adapters/workflow-ports.ts`, `apps/workbenchd/src/adapters/mobile-ports.ts`, `apps/workbenchd/src/routes/verify.ts`, `packages/contracts/src/control/registry.ts`, `apps/wb/package.json`, `apps/wb/src/commands/project.ts`, `apps/wb/src/commands/verify.ts`, `apps/wb/src/commands/workflow.ts`, `apps/workbenchd/test/m3-routes.test.ts`
 
-**目标与范围**：完成 M3 所有模块的“最后一公里”组装；这是唯一修改 `composition.ts`/`registry.ts`/CLI 包清单的 M3 任务，并行特性任务互不冲突。
+**目标与范围**：完成 M3 所有模块的“最后一公里”组装；这是唯一修改 `composition.ts`/`registry.ts`/CLI 包清单的 M3 任务，并行特性任务互不冲突。 同时负责把 `poolControlSpecs`（`control/pool.ts`，M3-LPB-01）与 `dataControlSpecs`（`control/data.ts`，M1-DLC-01）汇总进 `registry.ts`，在 `composition.ts` 注入 `ctx.pool` 与 `ctx.lifecycle` 并注册生命周期周期任务，执行启动时路由表与 registry 方法集一致性自检。
 
 **Interface / 不变量**：
 - `workflow-ports.ts` 把 `SessionService` 包装成 `AgentStepRunnerPort`（含 outcome 工具回调关联 attemptId、上下文 Capsule 注入、milestone prompt 构造），把 omp `goal-phase` 包装为可选原生目标执行器
 - `mobile-ports.ts` 将 `BaguetteDriver`（iOS simulator）和 `SimUseDriver`（Android & iOS 跨平台）按 `DeviceTarget` 选择绑定给 `MobileVerifier`，并保证设备租约释放时关闭 baguette 持久 input 会话
 - 后台 writer 在跑验证 gate 时先暂停该 writer 的新 prompt（屏障保证 treeHash 在 gate 期间稳定）
+- **registry 汇总**：在 `packages/contracts/src/control/registry.ts` 的 `composeControlSpecs` 组合中显式加入 `poolControlSpecs`（来自 `./pool.js`）与 `dataControlSpecs`（来自 `./data.js`）以及既有 `verify` 等 specs；重名抛错；`registry.ts` 仍是唯一静态方法清单 SSOT
+- **组合根服务注入**：`composition.ts`（或 `composition-m3.ts` 由 `composition.ts` 调用，遵守组合根文件所有权）创建并装配池运行时（`LeaseCoordinator` + `DirectoryPoolBroker` + `FtcWorkspaceAdapter` 单实例，供所有任务/路由共享，禁止路由内各自 new 导致多实例宿主锁/状态分裂）挂到 `ctx.pool`，生命周期管理器（`sweepRetention`、`archiveAndPruneEvents`、`assessCapacity`、`createConsistentSnapshot`、`verifyAndStageRestore` 绑定具体存储/CAS 实现）挂到 `ctx.lifecycle`；优雅停机时先停周期定时器再关资源
+- **启动自检**：`workbenchd` 启动挂载全部路由后执行 `M0-DMN-01` 冻结的“`router.methods()` 与 `registry` 方法全集相等”断言，不一致拒绝启动并打印差异方法名（测试覆盖故意漏挂/多挂场景）
+- **生命周期后台调度**：注册低频后台定时器（默认每 15min 触发一次 `sweepRetention` + CAS `collectGarbage` + 池滚动备份清理；每日低峰触发一次 `createConsistentSnapshot`；非空主库执行未应用迁移前强制快照），定时器触发用 `unref()` 或显式 close 清理不影响进程退出，任一任务异常只记告警日志不使 daemon 崩溃
 
 **实施步骤**：
 1. 在 `apps/workbenchd/package.json` 添加 M3 各新工作区包依赖并运行 `pnpm install` 更新 lockfile（本任务显式在所有 M3 包任务之后执行）
@@ -1250,6 +1267,7 @@ pnpm exec vitest run packages/workflow/test/executor.test.ts packages/workflow/t
 **测试要求**：
 - 通过 UDS 启动一个 fake agent + fake MobileVerifyPort 的 workflow run 能走到终点并生成证据记录
 - 验证期间若 writer 尝试发送第二个修改 prompt 被 writer 屏障拦下直到 gate 完成
+- `registry` 方法全集包含 `pool.list`/`pool.admit`/`data.status`/`data.backup` 且与 `router` 启动后注册方法集合完全一致；mock 注入 `ctx.pool` 与 `ctx.lifecycle` 后 `routes/pool.ts` 与 `routes/data.ts` 均可通过 router 调用成功
 
 **验证命令**：
 
