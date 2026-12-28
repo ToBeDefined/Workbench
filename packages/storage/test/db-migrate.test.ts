@@ -84,9 +84,21 @@ describe('openDatabase & migrations', () => {
 
     // Pre-authored 005_remote.sql in migrations dir applies cleanly after 001 without FK gaps (and 002-004 later hole-fill).
     const fullRun = runMigrations(db2);
-    expect(fullRun.appliedVersions).toEqual([5]);
-    expect(fullRun.totalApplied).toBe(2);
+    expect(fullRun.appliedVersions).toEqual([5, 6]);
+    expect(fullRun.totalApplied).toBe(3);
     expect((db2.prepare("SELECT count(*) AS c FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'events_fts_%'").get() as { c: number }).c).toBe(39);
+
+    const indexRows = db2.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN ('session_bindings_task_updated', 'worktrees_owner_updated') ORDER BY name").all() as Array<{ name: string }>;
+    expect(indexRows.map((r) => r.name)).toEqual(['session_bindings_task_updated', 'worktrees_owner_updated']);
+    const hotPlans: Array<[string, Array<string | number>]> = [
+      ['SELECT id FROM session_bindings WHERE task_id = ? ORDER BY updated_at DESC LIMIT ?', ['x', 10]],
+      ["SELECT id FROM worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC LIMIT 1", ['x']],
+    ];
+    for (const [q, params] of hotPlans) {
+      const details = db2.prepare('EXPLAIN QUERY PLAN ' + q).all(...params).map((r) => String((r as { detail: string }).detail)).join(' | ');
+      expect(details).toContain('SEARCH');
+      expect(details).not.toContain('SCAN ');
+    }
 
     const fullDbPath = path.join(dir, 'full.db');
     const fullDb = openTracked(fullDbPath, { durabilityMode: 'full' });

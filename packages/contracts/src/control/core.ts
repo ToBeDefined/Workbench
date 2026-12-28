@@ -194,6 +194,67 @@ export const eventsSubscribeSpec: ControlMethodSpec = {
   kind: 'subscription',
 };
 
+
+const LiveStreamFrameBase = {
+  bindingId: z.string().min(1),
+  occurredAt: z.number().int().nonnegative(),
+  runId: z.string().min(1).optional(),
+};
+
+/**
+ * Live-only stream frames (ephemeral: never persisted to `events`, no ledger `seq`).
+ * Clients combine durable `events.subscribe` replay with `live.subscribe` deltas; `gap` tells clients
+ * to re-pull a snapshot when subscriber backpressure forced delta drops.
+ */
+export const LiveStreamFrameSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      ...LiveStreamFrameBase,
+      kind: z.literal('message_delta'),
+      messageId: z.string().min(1),
+      contentIndex: z.number().int().nonnegative(),
+      channel: z.enum(['text', 'thinking']),
+      delta: z.string(),
+      coalescedCount: z.number().int().positive(),
+    })
+    .strict(),
+  z
+    .object({
+      ...LiveStreamFrameBase,
+      kind: z.literal('tool_progress'),
+      toolCallId: z.string().min(1),
+      toolName: z.string().optional(),
+      delta: z.string(),
+      coalescedCount: z.number().int().positive(),
+    })
+    .strict(),
+  z
+    .object({
+      ...LiveStreamFrameBase,
+      kind: z.literal('gap'),
+      reason: z.string().min(1),
+      droppedFrames: z.number().int().nonnegative(),
+    })
+    .strict(),
+]);
+
+export type LiveStreamFrame = z.infer<typeof LiveStreamFrameSchema>;
+
+export const liveSubscribeSpec: ControlMethodSpec = {
+  name: 'live.subscribe',
+  request: z
+    .object({
+      bindingId: z.string().min(1).optional(),
+      taskId: z.string().min(1).optional(),
+      threadId: z.string().min(1).optional(),
+      runId: z.string().min(1).optional(),
+    })
+    .strict(),
+  response: LiveStreamFrameSchema,
+  requiredScope: LOCAL_READ_SCOPE,
+  kind: 'subscription',
+};
+
 export const coreControlSpecs: Record<string, ControlMethodSpec> = Object.freeze({
   [systemHealthSpec.name]: systemHealthSpec,
   [systemMetricsSpec.name]: systemMetricsSpec,
@@ -206,4 +267,5 @@ export const coreControlSpecs: Record<string, ControlMethodSpec> = Object.freeze
   [promptSubmitSpec.name]: promptSubmitSpec,
   [gateResolveSpec.name]: gateResolveSpec,
   [eventsSubscribeSpec.name]: eventsSubscribeSpec,
+  [liveSubscribeSpec.name]: liveSubscribeSpec,
 });

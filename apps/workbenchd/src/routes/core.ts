@@ -25,6 +25,7 @@ interface RunServiceRouteApi {
     idempotencyKey?: string;
   }): { gateId: string; status: string; resolution?: unknown };
   subscribeEvents(req: { afterSeq: number; threadId?: string; taskId?: string; runId?: string }): AsyncIterable<unknown>;
+  subscribeLive(req: { bindingId?: string; taskId?: string; threadId?: string; runId?: string }): AsyncIterable<unknown>;
 }
 
 export function register(router: ControlRouter, ctx: Record<string, unknown>): void {
@@ -56,5 +57,9 @@ export function register(router: ControlRouter, ctx: Record<string, unknown>): v
   router.register(
     spec('events.subscribe'),
     (req: { afterSeq: number; threadId?: string; taskId?: string; runId?: string }) => rs.subscribeEvents(req),
+  );
+  router.register(
+    spec('live.subscribe'),
+    (req: { bindingId?: string; taskId?: string; threadId?: string; runId?: string }) => rs.subscribeLive(req),
   );
 }

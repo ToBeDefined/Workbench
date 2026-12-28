@@ -4,12 +4,14 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ErrorCode } from '@wb/contracts/errors';
 import { DomainEventSchema, type DomainEvent } from '@wb/contracts/events';
+import type { LiveStreamFrame } from '@wb/contracts/control/core';
 import type { DriverHostRequest, PermissionOrUserResponse } from '@wb/contracts/agent';
 import { PolicyRequestSchema, type PolicyDecision, type PolicyRequest } from '@wb/contracts/policy';
 import { AutonomyProfileSchema, isTerminalTaskStatus, TaskSpecSchema, type Task, type TaskSpec, type TaskStatus } from '@wb/contracts/task';
 import type { RuntimeEvent } from '@wb/contracts/runtime-event';
 import type { WorkbenchDb } from '@wb/storage/db';
 import { inTransaction } from '@wb/storage/tx';
+import { prepared } from '@wb/storage/projections';
 import { EventStore, type NewEventInput } from '@wb/storage/event-store';
 import {
   claimOutbox,
@@ -41,6 +43,7 @@ import {
   type ManagedBinding,
 } from '../runtime/local-session-host.js';
 import type { DaemonMetricsMonitor } from './doctor-service.js';
+import { LiveStreamHub } from './live-stream-hub.js';
 
 function sha256Hex(text: string): string {
   return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
@@ -267,6 +270,7 @@ export class RunService {
   readonly policyEngine: PolicyEngine;
   readonly metricsMonitor: DaemonMetricsMonitor;
   readonly localSessionHost: LocalSessionHost;
+  readonly liveStreamHub: LiveStreamHub;
   readonly eventStore: EventStore;
   readonly dispatcherWorkerId = `disp_${crypto.randomUUID().slice(0, 8)}`;
 
@@ -282,6 +286,7 @@ export class RunService {
   private readonly gateWaiters = new Map<string, GateWaiter>();
   private readonly finalizingRuns = new Set<string>();
   private readonly runWorkspace = new Map<string, RunWorkspaceInfo>();
+  private readonly terminalRunApiCache = new Map<string, Record<string, unknown>>();
   private dispatcher: OutboxDispatcher | null = null;
 
   private started = false;
@@ -303,6 +308,7 @@ export class RunService {
     });
     this.kernelState = createInitialKernelState(this.cfg.epoch);
     this.eventStore = new EventStore(this.db, { epoch: this.cfg.epoch });
+    this.liveStreamHub = new LiveStreamHub();
     this.localSessionHost = new LocalSessionHost({
       db: this.db,
       cfg: this.cfg,
@@ -320,18 +326,22 @@ export class RunService {
     return this.subscribers.size;
   }
 
+  get activeLiveSubscriptionCount(): number {
+    return this.liveStreamHub.activeCount;
+  }
+
   get isStopping(): boolean {
     return this.stopping;
   }
 
   get pendingOutboxCount(): number {
-    const r = this.db.prepare("SELECT COUNT(*) AS c FROM outbox WHERE status IN ('pending', 'leased')").get() as { c: number };
+    const r = prepared(this.db, "SELECT COUNT(*) AS c FROM outbox WHERE status IN ('pending', 'leased')").get() as { c: number };
     return Number(r.c);
   }
 
   get runningJobCount(): number {
     try {
-      const r = this.db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE status IN ('running', 'queued', 'leased')").get() as { c: number };
+      const r = prepared(this.db, "SELECT COUNT(*) AS c FROM jobs WHERE status = 'running'").get() as { c: number };
       return Number(r.c);
     } catch {
       return 0;
@@ -342,7 +352,7 @@ export class RunService {
     if (this.started) return;
     this.startedAtMs = Date.now();
 
-    for (const row of this.db.prepare('SELECT id, spec_json FROM tasks').all() as Array<{ id: string; spec_json: string }>) {
+    for (const row of prepared(this.db, 'SELECT id, spec_json FROM tasks').all() as Array<{ id: string; spec_json: string }>) {
       try {
         const parsed = TaskSpecSchema.safeParse(JSON.parse(row.spec_json));
         if (parsed.success) this.taskSpecs.set(row.id, parsed.data);
@@ -359,12 +369,12 @@ export class RunService {
       if (!page.hasMore || page.events.length === 0) break;
     }
 
-    for (const row of this.db.prepare("SELECT logical_turn_key FROM prompt_deliveries WHERE status = 'delivered'").all() as Array<{ logical_turn_key: string }>) {
+    for (const row of prepared(this.db, "SELECT logical_turn_key FROM prompt_deliveries WHERE status = 'delivered'").all() as Array<{ logical_turn_key: string }>) {
       this.deliveredLogicalTurns.add(row.logical_turn_key);
     }
 
     this.dbIntegrityCheck = String(
-      (this.db.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check,
+      (prepared(this.db, 'PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check,
     );
 
     const { changedBindings, pidsToTerminate } = this.reconcileStartup();
@@ -443,15 +453,13 @@ export class RunService {
 
   private reconcileStartup(): { changedBindings: number; pidsToTerminate: number[] } {
     const now = Date.now();
-    const activeBindings = this.db
-      .prepare("SELECT id, pid, active_writer_key FROM session_bindings WHERE active_writer_key IS NOT NULL OR status IN ('active', 'running')")
+    const activeBindings = prepared(this.db, "SELECT id, pid, active_writer_key FROM session_bindings WHERE active_writer_key IS NOT NULL OR status IN ('active', 'running')")
       .all() as Array<{ id: string; pid: number | null; active_writer_key: string | null }>;
 
     let changedBindings = 0;
     const pidsToTerminate: number[] = [];
     for (const b of activeBindings) {
-      const mp = this.db
-        .prepare('SELECT process_start_token FROM managed_processes WHERE owner_binding_id = ? ORDER BY created_at DESC LIMIT 1')
+      const mp = prepared(this.db, 'SELECT process_start_token FROM managed_processes WHERE owner_binding_id = ? ORDER BY created_at DESC LIMIT 1')
         .get(b.id) as { process_start_token: string } | undefined;
       if (b.pid && isProcessAlive(b.pid) && mp?.process_start_token && mp.process_start_token !== 'unknown') {
         const currentToken = readProcessStartToken(b.pid);
@@ -460,11 +468,9 @@ export class RunService {
         }
       }
       inTransaction(this.db, () => {
-        this.db
-          .prepare("UPDATE session_bindings SET status = 'interrupted', active_writer_key = NULL, updated_at = ? WHERE id = ?")
+        prepared(this.db, "UPDATE session_bindings SET status = 'interrupted', active_writer_key = NULL, updated_at = ? WHERE id = ?")
           .run(now, b.id);
-        this.db
-          .prepare("UPDATE managed_processes SET status = 'ended', ended_at = ? WHERE owner_binding_id = ? AND ended_at IS NULL")
+        prepared(this.db, "UPDATE managed_processes SET status = 'ended', ended_at = ? WHERE owner_binding_id = ? AND ended_at IS NULL")
           .run(now, b.id);
       });
       changedBindings += 1;
@@ -475,11 +481,9 @@ export class RunService {
     }
 
     inTransaction(this.db, () => {
-      this.db
-        .prepare("UPDATE outbox SET status = 'pending', lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE status = 'leased'")
+      prepared(this.db, "UPDATE outbox SET status = 'pending', lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE status = 'leased'")
         .run(now);
-      this.db
-        .prepare("UPDATE prompt_deliveries SET status = 'uncertain', updated_at = ? WHERE status IN ('sent_awaiting_ack', 'prepared')")
+      prepared(this.db, "UPDATE prompt_deliveries SET status = 'uncertain', updated_at = ? WHERE status IN ('sent_awaiting_ack', 'prepared')")
         .run(now);
     });
 
@@ -501,7 +505,7 @@ export class RunService {
       for (const [, w] of waiters) clearTimeout(w.timer);
       try {
         inTransaction(this.db, () => {
-          this.db.prepare("UPDATE gates SET status = 'cancelled', resolved_at = ? WHERE status = 'open'").run(Date.now());
+          prepared(this.db, "UPDATE gates SET status = 'cancelled', resolved_at = ? WHERE status = 'open'").run(Date.now());
         });
       } catch {}
       for (const [, w] of waiters) w.resolve({ outcome: 'cancelled' });
@@ -511,6 +515,7 @@ export class RunService {
         closeAllHostLockConnections();
       } catch {}
 
+      this.liveStreamHub.closeAll();
       for (const buf of this.subscribers) buf.dispose();
       this.subscribers.clear();
     })();
@@ -538,8 +543,7 @@ export class RunService {
     const principalId = input.principalId ?? 'local-owner';
     const payloadHash = sha256Hex(JSON.stringify({ type: input.type, payload: input.payload }));
 
-    const existing = this.db
-      .prepare('SELECT status, result_json, payload_hash FROM command_receipts WHERE command_id = ?')
+    const existing = prepared(this.db, 'SELECT status, result_json, payload_hash FROM command_receipts WHERE command_id = ?')
       .get(commandId) as { status: string; result_json: string | null; payload_hash: string } | undefined;
     if (existing && existing.status === 'committed') {
       if (existing.payload_hash !== payloadHash) {
@@ -591,7 +595,7 @@ export class RunService {
       outboxEffects,
       now: issuedAt,
       applyProjection: (tx) => {
-        this.syncTasksTableInTx(tx, nextState);
+        this.syncTasksTableInTx(tx, nextState, this.collectDirtyTaskIds(dec.events, nextState));
         this.applyEventsToSqlInTx(tx, dec.events);
         this.linkThreadsToTasksInTx(tx, nextState, dec.events);
         input.extraApplyInTx?.(tx);
@@ -649,7 +653,8 @@ export class RunService {
       events: [newEv],
       now,
       applyProjection: (tx) => {
-        this.syncTasksTableInTx(tx, previewState);
+        const dirty = refs.taskId ? [refs.taskId] : this.collectDirtyTaskIds([preview], previewState);
+        this.syncTasksTableInTx(tx, previewState, dirty);
         this.applyEventsToSqlInTx(tx, [preview]);
         return null;
       },
@@ -681,23 +686,48 @@ export class RunService {
     return out;
   }
 
-  private syncTasksTableInTx(tx: DatabaseSync, state: KernelState): void {
-    for (const t of state.tasks.values()) {
+  private collectDirtyTaskIds(events: readonly DomainEvent[], state: KernelState): Set<string> {
+    const ids = new Set<string>();
+    for (const e of events) {
+      const p = e.payload ?? {};
+      if (e.taskId) ids.add(e.taskId);
+      if (typeof p.taskId === 'string' && p.taskId) ids.add(p.taskId);
+      const pTaskId = (p.task as { id?: string } | undefined)?.id;
+      if (pTaskId) ids.add(pTaskId);
+      const pRunTaskId = (p.run as { taskId?: string } | undefined)?.taskId;
+      if (pRunTaskId) ids.add(pRunTaskId);
+      const runId = e.runId ?? (typeof p.runId === 'string' ? p.runId : undefined);
+      if (runId) {
+        const tId = state.runs.get(runId)?.taskId;
+        if (tId) ids.add(tId);
+      }
+    }
+    return ids;
+  }
+
+  /** Upserts ONLY dirty tasks passed in `onlyTaskIds` (startup passes undefined to rebuild full projection). */
+  private syncTasksTableInTx(tx: DatabaseSync, state: KernelState, onlyTaskIds?: Iterable<string>): void {
+    const stmt = prepared(
+      tx,
+      `INSERT INTO tasks (id, title, objective, status, autonomy_profile, budget_json, spec_json, created_at, updated_at, terminal_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         objective = excluded.objective,
+         status = excluded.status,
+         autonomy_profile = excluded.autonomy_profile,
+         budget_json = excluded.budget_json,
+         spec_json = excluded.spec_json,
+         updated_at = excluded.updated_at,
+         terminal_at = COALESCE(tasks.terminal_at, excluded.terminal_at)`,
+    );
+    const ids = onlyTaskIds ? [...new Set(onlyTaskIds)] : [...state.tasks.keys()];
+    for (const id of ids) {
+      const t = state.tasks.get(id);
+      if (!t) continue;
       const spec = this.getOrRebuildSpec(t);
       const terminalAt = isTerminalTaskStatus(t.status) ? t.updatedAt : null;
-      tx.prepare(
-        `INSERT INTO tasks (id, title, objective, status, autonomy_profile, budget_json, spec_json, created_at, updated_at, terminal_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET
-           title = excluded.title,
-           objective = excluded.objective,
-           status = excluded.status,
-           autonomy_profile = excluded.autonomy_profile,
-           budget_json = excluded.budget_json,
-           spec_json = excluded.spec_json,
-           updated_at = excluded.updated_at,
-           terminal_at = COALESCE(tasks.terminal_at, excluded.terminal_at)`,
-      ).run(
+      stmt.run(
         t.id,
         t.title || 'Untitled task',
         t.objective || spec.objective || 'task',
@@ -715,7 +745,7 @@ export class RunService {
   private getOrRebuildSpec(t: TaskRecord): TaskSpec {
     const cached = this.taskSpecs.get(t.id);
     if (cached) return cached;
-    const row = this.db.prepare('SELECT spec_json FROM tasks WHERE id = ?').get(t.id) as { spec_json: string } | undefined;
+    const row = prepared(this.db, 'SELECT spec_json FROM tasks WHERE id = ?').get(t.id) as { spec_json: string } | undefined;
     if (row) {
       try {
         const parsed = TaskSpecSchema.safeParse(JSON.parse(row.spec_json));
@@ -744,7 +774,7 @@ export class RunService {
         const runId = (p.runId as string | undefined) ?? ev.runId ?? null;
         const choices = Array.isArray(p.choices) ? p.choices : ['Approve', 'Deny'];
         const expiresAt = this.cfg.gateTimeoutMs > 0 ? ev.occurredAt + this.cfg.gateTimeoutMs : null;
-        tx.prepare(
+        prepared(tx, 
           `INSERT INTO gates (id, task_id, run_id, work_unit_key, gate_key, kind, status, title, summary, choices_json, recommended, timeout_policy_json, expires_at, resolution_json, opened_at, resolved_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)
            ON CONFLICT(id) DO UPDATE SET title = excluded.title, choices_json = excluded.choices_json`,
@@ -774,15 +804,15 @@ export class RunService {
             ? { choice: p.choice ?? null, resolvedBy: 'local-owner' }
             : { reason: p.reason ?? ev.type },
         );
-        tx.prepare('UPDATE gates SET status = ?, resolution_json = COALESCE(resolution_json, ?), resolved_at = COALESCE(resolved_at, ?) WHERE id = ?')
+        prepared(tx, 'UPDATE gates SET status = ?, resolution_json = COALESCE(resolution_json, ?), resolved_at = COALESCE(resolved_at, ?) WHERE id = ?')
           .run(status, resJson, ev.occurredAt, gateId);
       } else if (ev.type === 'task_cancelled' || ev.type === 'run_cancelled') {
         const runId = (p.runId as string | undefined) ?? ev.runId;
         const taskId = (p.taskId as string | undefined) ?? ev.taskId;
         if (ev.type === 'run_cancelled' && runId) {
-          tx.prepare("UPDATE gates SET status = 'cancelled', resolved_at = ? WHERE status = 'open' AND run_id = ?").run(ev.occurredAt, runId);
+          prepared(tx, "UPDATE gates SET status = 'cancelled', resolved_at = ? WHERE status = 'open' AND run_id = ?").run(ev.occurredAt, runId);
         } else if (taskId) {
-          tx.prepare("UPDATE gates SET status = 'cancelled', resolved_at = ? WHERE status = 'open' AND task_id = ?").run(ev.occurredAt, taskId);
+          prepared(tx, "UPDATE gates SET status = 'cancelled', resolved_at = ? WHERE status = 'open' AND task_id = ?").run(ev.occurredAt, taskId);
         }
       }
     }
@@ -795,13 +825,13 @@ export class RunService {
       if (!taskId) continue;
       const threadId = ev.threadId ?? (p.threadId as string | undefined);
       const candidateThread = threadId ?? `thr_${taskId}`;
-      tx.prepare('INSERT OR IGNORE INTO threads (id, task_id, created_at, updated_at) VALUES (?, ?, ?, ?)').run(
+      prepared(tx, 'INSERT OR IGNORE INTO threads (id, task_id, created_at, updated_at) VALUES (?, ?, ?, ?)').run(
         candidateThread,
         state.tasks.has(taskId) ? taskId : null,
         ev.occurredAt,
         ev.occurredAt,
       );
-      tx.prepare('UPDATE threads SET task_id = ?, updated_at = ? WHERE id = ? AND task_id IS NULL').run(
+      prepared(tx, 'UPDATE threads SET task_id = ?, updated_at = ? WHERE id = ? AND task_id IS NULL').run(
         state.tasks.has(taskId) ? taskId : null,
         ev.occurredAt,
         candidateThread,
@@ -838,7 +868,7 @@ export class RunService {
 
   subscribeEvents(req: { afterSeq: number; threadId?: string; taskId?: string; runId?: string }): BoundedEventBuffer {
     const maxSeqAtSubscribe = Number(
-      (this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM events').get() as { s: number }).s,
+      (prepared(this.db, 'SELECT COALESCE(MAX(seq), 0) AS s FROM events').get() as { s: number }).s,
     );
     const filter: SubscriptionFilter = {
       ...(req.threadId !== undefined ? { threadId: req.threadId } : {}),
@@ -889,6 +919,15 @@ export class RunService {
     return buf;
   }
 
+  subscribeLive(req: { bindingId?: string; taskId?: string; threadId?: string; runId?: string }): AsyncIterable<LiveStreamFrame> {
+    return this.liveStreamHub.subscribe({
+      ...(req.bindingId !== undefined ? { bindingId: req.bindingId } : {}),
+      ...(req.taskId !== undefined ? { taskId: req.taskId } : {}),
+      ...(req.runId !== undefined ? { runId: req.runId } : {}),
+      ...(req.threadId !== undefined ? { threadId: req.threadId } : {}),
+    });
+  }
+
   // ---- Control API methods (return shapes validated by coreControlSpecs.response) ----
 
   health(): Record<string, unknown> {
@@ -912,6 +951,7 @@ export class RunService {
       ...this.metricsMonitor.snapshot(),
       epoch: this.cfg.epoch,
       activeSubscriptions: this.activeSubscriptionCount,
+      liveSubscriptionsActive: this.activeLiveSubscriptionCount,
       activeBindings: this.localSessionHost.activeCount,
       outboxPending: this.pendingOutboxCount,
       runningJobs: this.runningJobCount,
@@ -954,13 +994,13 @@ export class RunService {
 
   listTasks(req: { status?: TaskStatus; limit: number }): { tasks: Task[] } {
     const rows = req.status
-      ? this.db.prepare('SELECT * FROM tasks WHERE status = ? ORDER BY updated_at DESC LIMIT ?').all(req.status, req.limit)
-      : this.db.prepare('SELECT * FROM tasks ORDER BY updated_at DESC LIMIT ?').all(req.limit);
+      ? prepared(this.db, 'SELECT * FROM tasks WHERE status = ? ORDER BY updated_at DESC LIMIT ?').all(req.status, req.limit)
+      : prepared(this.db, 'SELECT * FROM tasks ORDER BY updated_at DESC LIMIT ?').all(req.limit);
     return { tasks: (rows as Array<Record<string, unknown>>).map((r) => this.rowToApiTask(r)) };
   }
 
   getTask(req: { taskId: string }): { task: Task; recentRuns: unknown[]; openGates: unknown[] } {
-    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.taskId) as Record<string, unknown> | undefined;
+    const row = prepared(this.db, 'SELECT * FROM tasks WHERE id = ?').get(req.taskId) as Record<string, unknown> | undefined;
     if (!row) {
       throw new DomainErrorException('NOT_FOUND', `task ${req.taskId} not found`, { reasonCode: 'task_not_found' });
     }
@@ -972,8 +1012,7 @@ export class RunService {
       .slice(0, 20)
       .map((r) => this.enrichRunForApi(r));
 
-    const gateRows = this.db
-      .prepare("SELECT * FROM gates WHERE task_id = ? AND status = 'open' ORDER BY opened_at DESC")
+    const gateRows = prepared(this.db, "SELECT * FROM gates WHERE task_id = ? AND status = 'open' ORDER BY opened_at DESC")
       .all(req.taskId) as Array<Record<string, unknown>>;
     const openGates = gateRows.map((g) => ({
       gateId: String(g.id),
@@ -1026,6 +1065,10 @@ export class RunService {
   }
 
   private enrichRunForApi(r: RunRecord): Record<string, unknown> {
+    if (isTerminalRunStatus(r.status)) {
+      const hit = this.terminalRunApiCache.get(r.id);
+      if (hit) return hit;
+    }
     const out: Record<string, unknown> = {
       id: r.id,
       runId: r.id,
@@ -1037,19 +1080,16 @@ export class RunService {
       ...(r.endedAt !== undefined ? { endedAt: r.endedAt } : {}),
       ...(r.lastError !== undefined ? { lastError: r.lastError } : {}),
     };
-    const ckptRow = this.db
-      .prepare("SELECT payload_json, tree_hash FROM events WHERE run_id = ? AND type = 'checkpoint_created' ORDER BY seq DESC LIMIT 1")
+    const ckptRow = prepared(this.db, "SELECT payload_json, tree_hash FROM events WHERE run_id = ? AND type = 'checkpoint_created' ORDER BY seq DESC LIMIT 1")
       .get(r.id) as { payload_json: string; tree_hash: string | null } | undefined;
     let ckptPayload: Record<string, unknown> = {};
     if (ckptRow) {
       try { ckptPayload = JSON.parse(ckptRow.payload_json) as Record<string, unknown>; } catch {}
     }
     const ws = this.runWorkspace.get(r.id);
-    const wtRow = this.db
-      .prepare("SELECT root_path, base_sha, branch FROM worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC LIMIT 1")
+    const wtRow = prepared(this.db, "SELECT root_path, base_sha, branch FROM worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC LIMIT 1")
       .get(r.taskId) as { root_path: string; base_sha: string; branch: string } | undefined;
-    const bindingRow = this.db
-      .prepare('SELECT session_file_path FROM session_bindings WHERE task_id = ? ORDER BY updated_at DESC LIMIT 1')
+    const bindingRow = prepared(this.db, 'SELECT session_file_path FROM session_bindings WHERE task_id = ? ORDER BY updated_at DESC LIMIT 1')
       .get(r.taskId) as { session_file_path: string | null } | undefined;
 
     const worktreePath =
@@ -1073,6 +1113,10 @@ export class RunService {
     if (typeof ckptPayload.diffStat === 'string') out.diffStat = ckptPayload.diffStat;
     if (sessionFilePath) out.sessionFilePath = sessionFilePath;
     if (wtRow?.branch) out.branch = wtRow.branch;
+    if (isTerminalRunStatus(r.status)) {
+      if (this.terminalRunApiCache.size > 2_000) this.terminalRunApiCache.clear();
+      this.terminalRunApiCache.set(r.id, out);
+    }
     return out;
   }
 
@@ -1121,6 +1165,7 @@ export class RunService {
   }
 
   resumeRun(req: { runId: string; reason?: string }): { runId: string; status: string } {
+    this.terminalRunApiCache.delete(req.runId);
     if (!this.kernelState.runs.has(req.runId)) {
       throw new DomainErrorException('NOT_FOUND', `run ${req.runId} not found`, { reasonCode: 'run_not_found' });
     }
@@ -1199,8 +1244,7 @@ export class RunService {
       }
     }
     if (!logicalTurnKey) {
-      const pendingOutbox = this.db
-        .prepare("SELECT dedupe_key, payload_json FROM outbox WHERE run_id = ? AND kind = 'prompt.deliver' ORDER BY created_at DESC LIMIT 1")
+      const pendingOutbox = prepared(this.db, "SELECT dedupe_key, payload_json FROM outbox WHERE run_id = ? AND kind = 'prompt.deliver' ORDER BY created_at DESC LIMIT 1")
         .get(targetRun.id) as { dedupe_key: string; payload_json: string } | undefined;
       if (pendingOutbox) {
         logicalTurnKey = pendingOutbox.dedupe_key;
@@ -1217,7 +1261,7 @@ export class RunService {
   }
 
   private taskMatchesThread(taskId: string, threadId: string): boolean {
-    const row = this.db.prepare('SELECT task_id FROM threads WHERE id = ?').get(threadId) as { task_id: string | null } | undefined;
+    const row = prepared(this.db, 'SELECT task_id FROM threads WHERE id = ?').get(threadId) as { task_id: string | null } | undefined;
     return row?.task_id === taskId;
   }
 
@@ -1373,7 +1417,7 @@ export class RunService {
 
   private isOutboxItemCurrent(item: OutboxItemLike): boolean {
     if (this.stopping) return false;
-    const row = this.db.prepare('SELECT status, generation FROM outbox WHERE id = ?').get(item.id) as
+    const row = prepared(this.db, 'SELECT status, generation FROM outbox WHERE id = ?').get(item.id) as
       | { status: string; generation: number }
       | undefined;
     if (!row || row.status !== 'leased' || row.generation !== item.generation) return false;
@@ -1396,8 +1440,7 @@ export class RunService {
 
   private resolveThreadIdForRun(taskId: string, payloadThreadId: unknown): string {
     if (typeof payloadThreadId === 'string' && payloadThreadId) return payloadThreadId;
-    const row = this.db
-      .prepare('SELECT id FROM threads WHERE task_id = ? ORDER BY created_at ASC LIMIT 1')
+    const row = prepared(this.db, 'SELECT id FROM threads WHERE task_id = ? ORDER BY created_at ASC LIMIT 1')
       .get(taskId) as { id: string } | undefined;
     return row?.id ?? `thr_${taskId}`;
   }
@@ -1420,8 +1463,7 @@ export class RunService {
     }
 
     // Non-idempotent delivery dedupe gate: once status='delivered' is committed, never deliver again even if outbox stayed leased.
-    const deliveryRow = this.db
-      .prepare('SELECT status FROM prompt_deliveries WHERE logical_turn_key = ?')
+    const deliveryRow = prepared(this.db, 'SELECT status FROM prompt_deliveries WHERE logical_turn_key = ?')
       .get(logicalTurnKey) as { status: string } | undefined;
     if (deliveryRow?.status === 'delivered' || this.deliveredLogicalTurns.has(logicalTurnKey)) {
       this.deliveredLogicalTurns.add(logicalTurnKey);
@@ -1450,8 +1492,7 @@ export class RunService {
       }
       const threadId = this.resolveThreadIdForRun(taskId, payload.threadId);
 
-      const priorSession = this.db
-        .prepare('SELECT session_file_path FROM session_bindings WHERE task_id = ? AND session_file_path IS NOT NULL ORDER BY updated_at DESC LIMIT 1')
+      const priorSession = prepared(this.db, 'SELECT session_file_path FROM session_bindings WHERE task_id = ? AND session_file_path IS NOT NULL ORDER BY updated_at DESC LIMIT 1')
         .get(taskId) as { session_file_path: string | null } | undefined;
       const resumeSessionFile =
         priorSession?.session_file_path && fs.existsSync(priorSession.session_file_path)
@@ -1475,13 +1516,12 @@ export class RunService {
       }
 
       const now = Date.now();
-      const maxSeq = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0) AS s FROM events').get() as { s: number }).s);
+      const maxSeq = Number((prepared(this.db, 'SELECT COALESCE(MAX(seq),0) AS s FROM events').get() as { s: number }).s);
       const deliveryId = `pd_${sha256Hex(logicalTurnKey).slice(0, 24)}`;
       const payloadHash = sha256Hex(text);
       const marker = `wb-prompt:${logicalTurnKey}`;
       inTransaction(this.db, () => {
-        this.db
-          .prepare(
+        prepared(this.db, 
             `INSERT INTO prompt_deliveries
              (delivery_id, thread_id, binding_id, logical_turn_key, marker, payload_hash, capsule_hash, event_from_seq, event_to_seq, constraint_version, status, created_at, updated_at)
              VALUES (?,?,?,?,?,?,?,?,?,?, 'sent_awaiting_ack', ?, ?)
@@ -1511,8 +1551,7 @@ export class RunService {
 
       // Commit business dedupe record BEFORE returning (outbox complete happens after this in dispatcher).
       inTransaction(this.db, () => {
-        this.db
-          .prepare("UPDATE prompt_deliveries SET status = 'delivered', last_error = NULL, updated_at = ? WHERE logical_turn_key = ?")
+        prepared(this.db, "UPDATE prompt_deliveries SET status = 'delivered', last_error = NULL, updated_at = ? WHERE logical_turn_key = ?")
           .run(Date.now(), logicalTurnKey);
       });
       this.deliveredLogicalTurns.add(logicalTurnKey);
@@ -1541,8 +1580,7 @@ export class RunService {
       if (!this.stopping) {
         try {
           inTransaction(this.db, () => {
-            this.db
-              .prepare("UPDATE prompt_deliveries SET status = 'uncertain', last_error = ?, updated_at = ? WHERE logical_turn_key = ? AND status != 'delivered'")
+            prepared(this.db, "UPDATE prompt_deliveries SET status = 'uncertain', last_error = ?, updated_at = ? WHERE logical_turn_key = ? AND status != 'delivered'")
               .run(msg.slice(0, 512), Date.now(), logicalTurnKey);
           });
         } catch {}
@@ -1562,8 +1600,7 @@ export class RunService {
     const cached = this.runWorkspace.get(runId);
     if (cached && fs.existsSync(cached.worktreePath)) return cached;
 
-    const existingWt = this.db
-      .prepare("SELECT id, root_path, base_sha FROM worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC LIMIT 1")
+    const existingWt = prepared(this.db, "SELECT id, root_path, base_sha FROM worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC LIMIT 1")
       .get(taskId) as { id: string; root_path: string; base_sha: string } | undefined;
     if (existingWt && fs.existsSync(existingWt.root_path)) {
       const info: RunWorkspaceInfo = {
@@ -1618,6 +1655,13 @@ export class RunService {
   }
 
   private handleRuntimeEvent(binding: ManagedBinding, ev: RuntimeEvent): void {
+    if (ev.type === 'message_delta' || ev.type === 'tool_progress') {
+      this.liveStreamHub.offer(binding, ev);
+      return;
+    }
+    if (ev.type === 'turn_completed' || ev.type === 'session_settled') {
+      this.liveStreamHub.flushBinding(binding.bindingId);
+    }
     if (ev.type === 'session_settled' || STREAM_BRIDGE_EVENT_TYPES.has(ev.type)) {
       try {
         if (ev.type !== 'runtime_ready') {
@@ -1759,8 +1803,7 @@ export class RunService {
   }
 
   private async recoverWorkspaceInfoForRun(runId: string, taskId: string, binding: ManagedBinding): Promise<RunWorkspaceInfo> {
-    const wtRow = this.db
-      .prepare("SELECT id, root_path, base_sha FROM worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC LIMIT 1")
+    const wtRow = prepared(this.db, "SELECT id, root_path, base_sha FROM worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC LIMIT 1")
       .get(taskId) as { id: string; root_path: string; base_sha: string } | undefined;
     if (wtRow && fs.existsSync(wtRow.root_path)) {
       const info: RunWorkspaceInfo = {

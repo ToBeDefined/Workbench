@@ -219,6 +219,12 @@ export function buildDefaultSteps(opts, cwd = REPO_ROOT) {
       group: 'integration',
       argv: nodeCmd('scripts/check-import-boundaries.mjs', ['--self-test']),
     });
+    steps.push({
+      name: 'm0-e2e-crash-recovery',
+      group: 'integration',
+      argv: nodeCmd('test-e2e/m0/run-all.mjs'),
+      timeoutMs: 180_000,
+    });
   }
   return steps;
 }
@@ -321,6 +327,15 @@ function runSelfTest() {
   // Verify safeGateEnv always overrides hostile ambient env to offline values
   const hostileEnv = safeGateEnv.call(null);
   assert(hostileEnv.WB_RUN_LIVE_MODEL_TESTS === '0' && hostileEnv.WB_RUN_SIM_TESTS === '0' && hostileEnv.WB_GITLAB_SANDBOX_TOKEN === '', 'safeGateEnv must force offline env values');
+
+  // 1b. buildDefaultSteps withIntegration must include M0 E2E crash-recovery step under <3min budget
+  const integrationSteps = buildDefaultSteps({ scope: 'all', withIntegration: true, failFast: false, selfTest: false, help: false }, REPO_ROOT);
+  const e2eStep = integrationSteps.find((st) => st.name === 'm0-e2e-crash-recovery');
+  assert(Boolean(e2eStep), 'withIntegration steps must include m0-e2e-crash-recovery');
+  if (e2eStep) {
+    assert(e2eStep.argv.includes('test-e2e/m0/run-all.mjs'), 'm0-e2e-crash-recovery must run test-e2e/m0/run-all.mjs');
+    assert(typeof e2eStep.timeoutMs === 'number' && e2eStep.timeoutMs <= 180_000, 'm0-e2e-crash-recovery timeoutMs must be <= 180000');
+  }
 
   // 2. Validate actual .github/workflows/ci.yml
   const ciPath = path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml');

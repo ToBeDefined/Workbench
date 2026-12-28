@@ -21,7 +21,8 @@
     "check:exports": "node scripts/sync-package-exports.mjs --check",
     "check:boundaries": "node scripts/check-import-boundaries.mjs",
     "audit:arch": "node scripts/plan/audit-architecture.mjs",
-    "check": "pnpm run check:exports && pnpm run check:boundaries && pnpm run audit:arch && pnpm run typecheck"
+    "check": "pnpm run check:exports && pnpm run check:boundaries && pnpm run audit:arch && pnpm run typecheck",
+    "test:e2e:m0": "node test-e2e/m0/run-all.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

@@ -279,6 +279,7 @@ for (const t of tasks) {
   }
 }
 
+let sqlExplainCasesTotal = 0;
 // ---------- 7. SQL EXPLAIN QUERY PLAN hard rules (no full SCAN on hot/poll/TTL/GC paths) ----------
 {
   const sql = readText('packages/storage/migrations/001_core.sql');
@@ -359,7 +360,27 @@ for (const t of tasks) {
     if (details.includes('SCAN ')) err(`[sql-plan-005] '${label}' performs full SCAN -> ${details}`);
   }
   if (db.prepare('PRAGMA foreign_key_check').all().length !== 0) err('[sql005] foreign_key_check returned violations');
-  if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') err('[sql005] integrity_check failed');
+  // 006_hot_query_indexes.sql: additive indexes only (no new tables), idempotent, and hot RunService queries must not SCAN.
+  const sql006 = readText('packages/storage/migrations/006_hot_query_indexes.sql');
+  db.exec('BEGIN IMMEDIATE;');
+  db.exec(sql006);
+  db.exec('COMMIT;');
+  db.exec('BEGIN IMMEDIATE;');
+  db.exec(sql006);
+  db.exec('COMMIT;');
+
+  const hotIndexCases = [
+    ['run-service session_bindings by task', 'SELECT id, session_file_path FROM session_bindings WHERE task_id = ? ORDER BY updated_at DESC LIMIT ?', 2],
+    ['run-service worktrees by owner task', "SELECT id, root_path FROM worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC LIMIT 1", 1],
+    ['run-service live outbox count', "SELECT COUNT(*) FROM outbox WHERE status IN ('pending', 'leased')", 0],
+    ['run-service running jobs count', "SELECT COUNT(*) FROM jobs WHERE status = 'running'", 0],
+  ];
+  for (const [label, q, nParams] of hotIndexCases) {
+    const details = db.prepare('EXPLAIN QUERY PLAN ' + q).all(...Array(nParams).fill('x')).map((r) => r.detail).join(' | ');
+    if (details.includes('SCAN ') || !details.includes('SEARCH')) err(`[sql-plan-006] '${label}' does not use index SEARCH -> ${details}`);
+  }
+  sqlExplainCasesTotal = cases.length + cases005.length + hotIndexCases.length;
+  if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') err('[sql006] integrity_check failed');
   db.close();
 }
 
@@ -383,7 +404,7 @@ for (const t of tasks) {
   if (!freeze.includes('router.register(spec, handler)') && !freeze.includes('`register(spec, handler)`')) err('[freeze-doc] ControlRouter register(spec, handler) rule missing from interface-freeze.md');
 }
 
-console.log(`Architecture audit scanned: ${tasks.length} tasks, ${Object.keys(layerPkgs).length} package dirs, ${subRefsChecked} cross-package subpath refs, ${mockups.length} HTML mockups, ${scannedSrcFiles} implemented TS source files, 20 SQL EXPLAIN cases (001 + 005).`);
+console.log(`Architecture audit scanned: ${tasks.length} tasks, ${Object.keys(layerPkgs).length} package dirs, ${subRefsChecked} cross-package subpath refs, ${mockups.length} HTML mockups, ${scannedSrcFiles} implemented TS source files, ${sqlExplainCasesTotal} SQL EXPLAIN cases (001 + 005 + 006).`);
 for (const w of warnings) console.log('WARN:', w);
 if (errors.length) {
   console.error(`Architecture audit FAILED (${errors.length} issue(s)):`);
