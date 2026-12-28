@@ -1,0 +1,160 @@
+{
+  "name": "@wb/workspace",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "exports": {
+    "./bundle/archive": {
+      "types": "./dist/bundle/archive.d.ts",
+      "source": "./src/bundle/archive.ts",
+      "default": "./dist/bundle/archive.js"
+    },
+    "./bundle/export": {
+      "types": "./dist/bundle/export.d.ts",
+      "source": "./src/bundle/export.ts",
+      "default": "./dist/bundle/export.js"
+    },
+    "./bundle/import": {
+      "types": "./dist/bundle/import.d.ts",
+      "source": "./src/bundle/import.ts",
+      "default": "./dist/bundle/import.js"
+    },
+    "./checkpoints": {
+      "types": "./dist/checkpoints.d.ts",
+      "source": "./src/checkpoints.ts",
+      "default": "./dist/checkpoints.js"
+    },
+    "./git": {
+      "types": "./dist/git.d.ts",
+      "source": "./src/git.ts",
+      "default": "./dist/git.js"
+    },
+    "./leases": {
+      "types": "./dist/leases.d.ts",
+      "source": "./src/leases.ts",
+      "default": "./dist/leases.js"
+    },
+    "./limiter": {
+      "types": "./dist/limiter.d.ts",
+      "source": "./src/limiter.ts",
+      "default": "./dist/limiter.js"
+    },
+    "./multi/baseline-overlay": {
+      "types": "./dist/multi/baseline-overlay.d.ts",
+      "source": "./src/multi/baseline-overlay.ts",
+      "default": "./dist/multi/baseline-overlay.js"
+    },
+    "./multi/composite-tree": {
+      "types": "./dist/multi/composite-tree.d.ts",
+      "source": "./src/multi/composite-tree.ts",
+      "default": "./dist/multi/composite-tree.js"
+    },
+    "./multi/in-place-adapter": {
+      "types": "./dist/multi/in-place-adapter.d.ts",
+      "source": "./src/multi/in-place-adapter.ts",
+      "default": "./dist/multi/in-place-adapter.js"
+    },
+    "./multi/project-config": {
+      "types": "./dist/multi/project-config.d.ts",
+      "source": "./src/multi/project-config.ts",
+      "default": "./dist/multi/project-config.js"
+    },
+    "./multi/provider-router": {
+      "types": "./dist/multi/provider-router.d.ts",
+      "source": "./src/multi/provider-router.ts",
+      "default": "./dist/multi/provider-router.js"
+    },
+    "./multi/reflink-adapter": {
+      "types": "./dist/multi/reflink-adapter.d.ts",
+      "source": "./src/multi/reflink-adapter.ts",
+      "default": "./dist/multi/reflink-adapter.js"
+    },
+    "./multi/repo-inventory": {
+      "types": "./dist/multi/repo-inventory.d.ts",
+      "source": "./src/multi/repo-inventory.ts",
+      "default": "./dist/multi/repo-inventory.js"
+    },
+    "./multi/worktree-adapter": {
+      "types": "./dist/multi/worktree-adapter.d.ts",
+      "source": "./src/multi/worktree-adapter.ts",
+      "default": "./dist/multi/worktree-adapter.js"
+    },
+    "./pool/directory-pool-broker": {
+      "types": "./dist/pool/directory-pool-broker.d.ts",
+      "source": "./src/pool/directory-pool-broker.ts",
+      "default": "./dist/pool/directory-pool-broker.js"
+    },
+    "./pool/ftc-adapter": {
+      "types": "./dist/pool/ftc-adapter.d.ts",
+      "source": "./src/pool/ftc-adapter.ts",
+      "default": "./dist/pool/ftc-adapter.js"
+    },
+    "./pool/ftc-help-cache": {
+      "types": "./dist/pool/ftc-help-cache.d.ts",
+      "source": "./src/pool/ftc-help-cache.ts",
+      "default": "./dist/pool/ftc-help-cache.js"
+    },
+    "./pool/ftc-worktree-provider": {
+      "types": "./dist/pool/ftc-worktree-provider.d.ts",
+      "source": "./src/pool/ftc-worktree-provider.ts",
+      "default": "./dist/pool/ftc-worktree-provider.js"
+    },
+    "./pool/host-lock": {
+      "types": "./dist/pool/host-lock.d.ts",
+      "source": "./src/pool/host-lock.ts",
+      "default": "./dist/pool/host-lock.js"
+    },
+    "./pool/lease-coordinator": {
+      "types": "./dist/pool/lease-coordinator.d.ts",
+      "source": "./src/pool/lease-coordinator.ts",
+      "default": "./dist/pool/lease-coordinator.js"
+    },
+    "./pool/path-guards": {
+      "types": "./dist/pool/path-guards.d.ts",
+      "source": "./src/pool/path-guards.ts",
+      "default": "./dist/pool/path-guards.js"
+    },
+    "./pool/pool-workspace-provider": {
+      "types": "./dist/pool/pool-workspace-provider.d.ts",
+      "source": "./src/pool/pool-workspace-provider.ts",
+      "default": "./dist/pool/pool-workspace-provider.js"
+    },
+    "./pool/script-bootstrap": {
+      "types": "./dist/pool/script-bootstrap.d.ts",
+      "source": "./src/pool/script-bootstrap.ts",
+      "default": "./dist/pool/script-bootstrap.js"
+    },
+    "./pool/slot-restore": {
+      "types": "./dist/pool/slot-restore.d.ts",
+      "source": "./src/pool/slot-restore.ts",
+      "default": "./dist/pool/slot-restore.js"
+    },
+    "./pool/slot-snapshot-backup": {
+      "types": "./dist/pool/slot-snapshot-backup.d.ts",
+      "source": "./src/pool/slot-snapshot-backup.ts",
+      "default": "./dist/pool/slot-snapshot-backup.js"
+    },
+    "./tree": {
+      "types": "./dist/tree.d.ts",
+      "source": "./src/tree.ts",
+      "default": "./dist/tree.js"
+    },
+    "./worktrees": {
+      "types": "./dist/worktrees.d.ts",
+      "source": "./src/worktrees.ts",
+      "default": "./dist/worktrees.js"
+    }
+  },
+  "dependencies": {
+    "@wb/artifacts": "workspace:*",
+    "@wb/contracts": "workspace:*",
+    "@wb/native-bridge": "workspace:*",
+    "@wb/storage": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
