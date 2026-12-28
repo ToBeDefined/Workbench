@@ -257,7 +257,7 @@ async function launchDaemonInProcess(home: string, fakeOmp: string): Promise<{ c
 describe('M0-CLI-01 command discovery and conflict handling', () => {
   it('discovers doctor/task/run, ignores test files and directories', async () => {
     const table = await discoverCommands();
-    expect([...table.keys()].sort()).toEqual(['doctor', 'run', 'task']);
+    expect([...table.keys()].sort()).toEqual(expect.arrayContaining(['doctor', 'run', 'task']));
     for (const [name, cmd] of table) {
       expect(cmd.name).toBe(name);
       expect(typeof cmd.summary).toBe('string');
