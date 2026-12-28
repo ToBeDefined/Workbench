@@ -32,6 +32,9 @@ importers:
 
   apps/wb:
     dependencies:
+      '@wb/acp-facade':
+        specifier: workspace:*
+        version: link:../../packages/acp-facade
       '@wb/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -44,6 +47,9 @@ importers:
 
   apps/workbenchd:
     dependencies:
+      '@wb/acp-facade':
+        specifier: workspace:*
+        version: link:../../packages/acp-facade
       '@wb/artifacts':
         specifier: workspace:*
         version: link:../../packages/artifacts
@@ -86,6 +92,9 @@ importers:
       '@wb/tool-gateway':
         specifier: workspace:*
         version: link:../../packages/tool-gateway
+      '@wb/web-server':
+        specifier: workspace:*
+        version: link:../../packages/web-server
       '@wb/workspace':
         specifier: workspace:*
         version: link:../../packages/workspace
