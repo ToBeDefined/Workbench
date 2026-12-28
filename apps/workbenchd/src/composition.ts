@@ -20,6 +20,8 @@ import {
 } from './router-loader.js';
 import { RunService, type RunServiceHooks } from './services/run-service.js';
 import { createM1Services, type M1Services } from './composition-m1.js';
+import { createM2Services, type M2Services } from './composition-m2.js';
+import { createUnifiedGateResolver } from './routes/gates.js';
 import { DaemonMetricsMonitor, runDoctorChecks, type DoctorReport } from './services/doctor-service.js';
 
 export interface StartDaemonOptions extends ResolveDaemonConfigInput {
@@ -32,6 +34,10 @@ export interface StartDaemonOptions extends ResolveDaemonConfigInput {
   sessionServiceDrivers?: Record<string, AgentDriver | DriverFactory>;
   allowedObservedRoots?: string[];
   autoApprovePermissions?: boolean;
+  m2?: {
+    policyHookSocketPath?: string | undefined;
+    disablePolicyHook?: boolean | undefined;
+  } | undefined;
 }
 
 export interface DaemonRuntime {
@@ -43,6 +49,7 @@ export interface DaemonRuntime {
   monitor: DaemonMetricsMonitor;
   sessionService: SessionService;
   m1Services: M1Services;
+  m2Services: M2Services;
   socketPath: string;
   epoch: string;
   startedAt: number;
@@ -72,6 +79,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
   let monitor: DaemonMetricsMonitor | undefined;
   let runService: RunService | undefined;
   let m1Services: M1Services | undefined;
+  let m2Services: M2Services | undefined;
 
   try {
     db = openDatabase(cfg.dbPath);
@@ -130,18 +138,43 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       ...(input.autoApprovePermissions !== undefined ? { autoApprovePermissions: input.autoApprovePermissions } : {}),
     });
 
+    m2Services = await createM2Services({
+      db,
+      config: cfg,
+      policyEngine,
+      sessionService: m1Services.sessionService,
+      ...(input.autoApprovePermissions !== undefined ? { autoApprovePermissions: input.autoApprovePermissions } : {}),
+      ...(input.m2?.policyHookSocketPath !== undefined ? { policyHookSocketPath: input.m2.policyHookSocketPath } : {}),
+      ...(input.m2?.disablePolicyHook !== undefined ? { disablePolicyHook: input.m2.disablePolicyHook } : {}),
+    });
+
     const rs = runService;
     const monitorRef = monitor;
     const dbRef = db;
     const m1Ref = m1Services;
+    const m2Ref = m2Services;
+    const origResolveGate = rs.resolveGate.bind(rs);
+    const unifiedGateResolve = createUnifiedGateResolver(m2Ref.gatesService, origResolveGate, (id) => m2Ref.isM2ManagedGate(id));
+    const wrappedResolveGate: typeof rs.resolveGate = (req) =>
+      unifiedGateResolve(req) as unknown as ReturnType<RunService['resolveGate']>;
+    rs.resolveGate = wrappedResolveGate;
+
     const routeContext: Record<string, unknown> = {
       runService: rs,
+      db: dbRef,
       coreControlSpecs,
       sessionControlSpecs,
       sessionService: m1Ref.sessionService,
       contextFabric: m1Ref.contextFabric,
       toolGateway: m1Ref.toolGateway,
       m1Services: m1Ref,
+      m2Services: m2Ref,
+      gatesService: m2Ref.gatesService,
+      m2OwnedGateIds: m2Ref.m2OwnedGateIds,
+      approvalBroker: m2Ref.approvalBroker,
+      permissionRouter: m2Ref.permissionRouter,
+      policyHookServer: m2Ref.policyHookServer,
+      policyEngine,
       runDoctor: () => runDoctorChecks({ config: cfg, db: dbRef, monitor: monitorRef }),
     };
 
@@ -170,6 +203,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       monitor: monitorRef,
       sessionService: m1Ref.sessionService,
       m1Services: m1Ref,
+      m2Services: m2Ref,
       socketPath: cfg.socketPath,
       epoch: cfg.epoch,
       startedAt,
@@ -178,6 +212,8 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
         if (stopPromise) return stopPromise;
         stopPromise = (async () => {
           try { monitorRef.stop(); } catch {}
+          try { rs.resolveGate = origResolveGate; } catch {}
+          try { await m2Ref.close(); } catch {}
           // M1 graceful shutdown order: stop new SessionService prompts & close bindings, then M0 RunService, then UDS, then DB.
           try {
             await m1Ref.sessionService.closeAll({ park: cfg.closeBindingsOnShutdown === 'park' });
@@ -195,6 +231,9 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
     return runtime;
   } catch (err) {
     try { monitor?.stop(); } catch {}
+    if (m2Services) {
+      try { await m2Services.close(); } catch {}
+    }
     if (m1Services) {
       try { await m1Services.sessionService.closeAll({ park: false }); } catch {}
       for (const fn of m1Services.disposables) {
