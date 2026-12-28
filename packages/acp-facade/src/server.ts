@@ -67,6 +67,7 @@ export interface AcpFacadeServerOptions {
   env?: Record<string, string | undefined>;
   logger?: FacadeLogger;
   onCloseHook?(ctx: FacadeConnectionContext): void | Promise<void>;
+  onOutboundMessage?: (message: Record<string, unknown>) => void | Promise<void>;
 }
 
 let connectionSeq = 0;
@@ -101,6 +102,9 @@ export class AcpFacadeServer {
   private readonly abortController = new AbortController();
   private closePromise: Promise<void> | null = null;
   private resolveClosed!: () => void;
+  private readonly outboundMessage: ((message: Record<string, unknown>) => void | Promise<void>) | undefined;
+  private readonly pendingOutbound = new Map<string, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
+  private outboundSeq = 0;
 
   constructor(options: AcpFacadeServerOptions = {}) {
     this.connection = createConnectionContext(options.connectionId);
@@ -110,6 +114,7 @@ export class AcpFacadeServer {
     this.env = options.env;
     this.logger = options.logger ?? createStderrLogger(false);
     this.externalCloseHook = options.onCloseHook;
+    this.outboundMessage = options.onOutboundMessage;
     this.closed = new Promise<void>((resolve) => {
       this.resolveClosed = resolve;
     });
@@ -136,7 +141,62 @@ export class AcpFacadeServer {
     return response === null ? null : JSON.stringify(response);
   }
 
+  private emitOutbound(message: Record<string, unknown>): void {
+    if (this.connection.state === 'closed' || !this.outboundMessage) return;
+    try {
+      void Promise.resolve(this.outboundMessage(message)).catch(() => undefined);
+    } catch {
+      // outbound transport write failure is handled by transport close
+    }
+  }
+
+  sendNotification(method: string, params: unknown): void {
+    this.emitOutbound({ jsonrpc: '2.0', method, params });
+  }
+
+  requestClient(method: string, params: unknown): Promise<unknown> {
+    if (this.connection.state === 'closed') {
+      return Promise.reject(new RequestError(RPC_ERROR_CODES.REQUEST_CANCELLED, 'Connection is closed'));
+    }
+    this.outboundSeq += 1;
+    const id = `fac_out_${process.pid}_${Date.now().toString(36)}_${this.outboundSeq}_${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise<unknown>((resolve, reject) => {
+      this.pendingOutbound.set(id, { resolve, reject });
+      this.emitOutbound({ jsonrpc: '2.0', id, method, params });
+    });
+  }
+
+  cancelClientRequest(requestId: string, reason = 'request_cancelled'): boolean {
+    const key = String(requestId);
+    const entry = this.pendingOutbound.get(key);
+    if (!entry) return false;
+    this.pendingOutbound.delete(key);
+    this.sendNotification('$/cancel_request', { requestId: key, reason });
+    entry.reject(new RequestError(RPC_ERROR_CODES.REQUEST_CANCELLED, reason));
+    return true;
+  }
+
+  pendingOutboundRequestIds(): string[] {
+    return [...this.pendingOutbound.keys()];
+  }
+
   async handleMessage(message: unknown): Promise<JsonRpcResponseObject | null> {
+    if (isPlainObject(message) && !('method' in message) && 'id' in message && ('result' in message || 'error' in message)) {
+      const key = String(message.id);
+      const entry = this.pendingOutbound.get(key);
+      if (entry) {
+        this.pendingOutbound.delete(key);
+        if (isPlainObject(message.error)) {
+          const code = typeof message.error.code === 'number' ? message.error.code : RPC_ERROR_CODES.INTERNAL_ERROR;
+          const m = typeof message.error.message === 'string' ? message.error.message : 'Client request failed';
+          entry.reject(new RequestError(code, m, message.error.data));
+        } else {
+          entry.resolve(message.result);
+        }
+      }
+      return null;
+    }
+
     if (!isPlainObject(message)) {
       return jsonRpcErrorResponse(null, new RequestError(RPC_ERROR_CODES.INVALID_REQUEST, 'Invalid Request: ACP expects a single JSON object, not batches'));
     }
@@ -246,6 +306,14 @@ export class AcpFacadeServer {
   private async performClose(_reason: string): Promise<void> {
     this.connection.state = 'closed';
     this.connection.subscriptions.clear();
+    for (const entry of this.pendingOutbound.values()) {
+      try {
+        entry.reject(new RequestError(RPC_ERROR_CODES.REQUEST_CANCELLED, 'Connection closed'));
+      } catch {
+        // ignore reject error
+      }
+    }
+    this.pendingOutbound.clear();
     if (!this.abortController.signal.aborted) this.abortController.abort();
 
     try {

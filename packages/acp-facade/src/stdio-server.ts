@@ -45,6 +45,9 @@ export class AcpFacadeStdioServer {
       ...(options.env !== undefined ? { env: options.env } : {}),
       ...(options.logger !== undefined ? { logger: options.logger } : {}),
       ...(options.onCloseHook !== undefined ? { onCloseHook: options.onCloseHook } : {}),
+      onOutboundMessage: (message) => {
+        this.enqueueOutboundLine(JSON.stringify(message));
+      },
     };
     this.server = new AcpFacadeServer(serverOpts);
     this.closed = new Promise<void>((resolve) => {
@@ -98,8 +101,21 @@ export class AcpFacadeStdioServer {
 
   private enqueueLine(line: string): void {
     if (line.trim().length === 0) return;
-    const run = this.dispatchChain.then(() => this.processAndWriteLine(line));
-    this.dispatchChain = run.catch(() => undefined);
+    let concurrentPrompt = false;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const m = (parsed as { method?: unknown }).method;
+        if (m === 'session/prompt' || m === 'session/fork') concurrentPrompt = true;
+      }
+    } catch {
+      // malformed lines run sequentially to emit parse error
+    }
+
+    const run = concurrentPrompt ? this.processAndWriteLine(line) : this.dispatchChain.then(() => this.processAndWriteLine(line));
+    if (!concurrentPrompt) {
+      this.dispatchChain = run.catch(() => undefined);
+    }
     const task = run
       .catch((err: unknown) => {
         this.logger?.error('line processing failed', { message: err instanceof Error ? err.message : String(err) });
@@ -110,11 +126,24 @@ export class AcpFacadeStdioServer {
     this.inFlight.add(task);
   }
 
+  private enqueueOutboundLine(line: string): Promise<void> {
+    const next = this.writeChain.then(() => writeLine(this.output, line));
+    this.writeChain = next.catch(() => undefined);
+    return next;
+  }
+
+  sendNotification(method: string, params: unknown): void {
+    this.server.sendNotification(method, params);
+  }
+
+  requestClient(method: string, params: unknown): Promise<unknown> {
+    return this.server.requestClient(method, params);
+  }
+
   private async processAndWriteLine(line: string): Promise<void> {
     const responseLine = await this.server.handleRawLine(line);
     if (responseLine !== null) {
-      this.writeChain = this.writeChain.then(() => writeLine(this.output, responseLine));
-      await this.writeChain;
+      await this.enqueueOutboundLine(responseLine);
     }
   }
 
