@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type { PolicyDecision } from '@wb/contracts/policy';
 import { ApprovalTimeoutPolicySchema } from './autonomy.js';
 import type { ApprovalTimeoutPolicy } from './autonomy.js';

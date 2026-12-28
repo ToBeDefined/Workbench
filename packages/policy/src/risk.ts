@@ -151,10 +151,10 @@ function isSensitiveConfigPath(p: string): boolean {
     /\/\.git\/hooks(?:\/|$)/.test(norm) ||
     /\/\.git\/(?:config|HEAD)$/.test(norm) ||
     /\/\.github\/workflows(?:\/|$)/.test(norm) ||
-    /\/\.gitlab-ci\.yml$/.test(norm) ||
+    norm.endsWith('/.gitlab-ci.yml') ||
     /\/\.claude\/settings/.test(norm) ||
     /\/\.omp\/(?:settings|config)/.test(norm) ||
-    /\/\.mcp\.json$/.test(norm)
+    norm.endsWith('/.mcp.json')
   );
 }
 
@@ -197,15 +197,6 @@ function urlHostOf(u: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function isPackageManagerFetch(tokens: string[]): boolean {
-  const joined = tokens.join(' ');
-  if (/\b(?:pnpm|npm)\s+(?:install|i|ci)\b/.test(joined) && !/--registry(?:=|\s+)https?:\/\/(?!(?:registry\.npmjs\.org))/.test(joined)) return true;
-  if (/\byarn\s+install\b/.test(joined)) return true;
-  if (/\b(?:pod\s+install|bundle\s+install|swift\s+package\s+resolve)\b/.test(joined)) return true;
-  if (/\b(?:\.\/)?gradlew\s+[^\n;|]*(?:dependencies|assemble|build)\b/.test(joined)) return true;
-  return false;
 }
 
 function isReadOnlyShellCommand(cmd: string): boolean {

@@ -181,7 +181,7 @@ describe('M2-POL-01 A0–A4 policy evaluation matrix', () => {
 
         const yoloReq: PolicyRequest = {
           ...req,
-          metadata: { ...(req.metadata ?? {}), yolo: true, globalYolo: true },
+          metadata: { ...req.metadata, yolo: true, globalYolo: true },
         };
         const yd = evaluatePolicyDetailed(yoloReq, profile);
         expect(yd.decision).not.toBe('allow');

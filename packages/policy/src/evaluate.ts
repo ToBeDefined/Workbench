@@ -100,7 +100,7 @@ function protectedWriteHit(req: PolicyRequest, targetPaths: string[], command: s
   const protectedPaths = req.protectedPaths ?? [];
   if (protectedPaths.length === 0) return undefined;
   const cwd = req.cwd ?? req.worktreeRoot ?? '/';
-  const targets = [...targetPaths.map((t) => path.resolve(cwd, t))];
+  const targets = targetPaths.map((t) => path.resolve(cwd, t));
   if (command) {
     const re = /(?:>>?|>\|)\s*["']?([^\s"';|&]+)/g;
     let m: RegExpExecArray | null;
