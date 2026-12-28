@@ -48,3 +48,5 @@ export function createPolicyEngine(opts: PolicyEngineOptions = {}): PolicyEngine
 }
 
 export { redactSecrets, checkPathInRoots, isPathAllowedInRoots };
+export { triageFailure, detectTestTampering } from './triage.js';
+export type { FailureCategory, FailureTriageInput, FailureTriageVerdict, TamperScanResult } from './triage.js';

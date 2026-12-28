@@ -1,6 +1,6 @@
 import type { PolicyDecision, PolicyRequest } from '@wb/contracts/policy';
 import type { CommandAnalyzerPort, ShellRiskAssessment } from './shell-guard.js';
-import { checkPathInRoots } from './path-guard.js';
+import { checkPathInRoots, matchProtectedWriteTarget } from './path-guard.js';
 
 export interface RuleContext {
   analyzer?: CommandAnalyzerPort;
@@ -30,6 +30,48 @@ export const READ_ONLY_TOOLS_SET = READ_ONLY_TOOL_KINDS;
 
 export function createDefaultPolicyRules(): PolicyRuleFn[] {
   return [
+    // R0: Explicit protectedPaths write ban (never overridden by writeRoots auto-allow)
+    (req) => {
+      const protectedPaths = req.protectedPaths;
+      if (!protectedPaths || protectedPaths.length === 0) return null;
+      if (WRITE_TOOL_KINDS.has(req.toolKind)) {
+        const candidates: string[] = [];
+        if (req.paths) candidates.push(...req.paths);
+        if (req.input) {
+          if (typeof req.input.path === 'string') candidates.push(req.input.path);
+          if (typeof req.input.filePath === 'string') candidates.push(req.input.filePath);
+        }
+        for (const target of candidates) {
+          const hit = matchProtectedWriteTarget(target, req.cwd ?? req.worktreeRoot, protectedPaths);
+          if (hit.protected) {
+            return {
+              decision: 'deny',
+              reasonCode: 'protected_path_write_forbidden',
+              ruleId: 'protected-path-guard',
+              matchedSummary: `write to protected path '${target}' forbidden by protectedPaths rule '${hit.matched}'`,
+            };
+          }
+        }
+      }
+      if (SHELL_TOOL_KINDS.has(req.toolKind) && req.command) {
+        const redirectRe = /(?:>>?|>\|)\s*["']?([^\s"';|&]+)/g;
+        let m: RegExpExecArray | null;
+        while ((m = redirectRe.exec(req.command)) !== null) {
+          const target = m[1]!;
+          const hit = matchProtectedWriteTarget(target, req.cwd ?? req.worktreeRoot, protectedPaths);
+          if (hit.protected) {
+            return {
+              decision: 'deny',
+              reasonCode: 'protected_path_write_forbidden',
+              ruleId: 'protected-path-guard',
+              matchedSummary: `shell redirection to protected path '${target}' forbidden`,
+            };
+          }
+        }
+      }
+      return null;
+    },
+
     // R1: Sub-agent cannot trigger external push or MR writes (architecture §12.2)
     (req) => {
       if (req.agentKind === 'sub') {

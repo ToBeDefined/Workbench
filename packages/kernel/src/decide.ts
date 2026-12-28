@@ -11,7 +11,10 @@ import {
 } from './state.js';
 import { project } from './project.js';
 import { checkInvariants } from './invariants.js';
-import { CommandEnvelopeSchema, deterministicEventId } from './commands.js';
+import { CommandEnvelopeSchema, deterministicEventId, fnv1aHex } from './commands.js';
+import { findDependencyCycle } from '@wb/contracts/plan';
+import { applyPlanPatchOps, applyWritePathAutoSerialization, buildWorkUnitsFromSpecs } from './plan-graph.js';
+import type { DecisionRecord, HypothesisRecord, TaskPlanRecord } from './state.js';
 import { canReservePromptBudget, evaluateBudget } from './budget.js';
 import { activeAttemptsForRun } from './attempts.js';
 import type { DecisionResult, EffectIntent, TaskKernel } from './ports.js';
@@ -369,6 +372,147 @@ export function decide(state: KernelState, rawEnvelope: unknown): DecisionResult
       return finish(events, []);
     }
 
+    case 'hypothesis.record': {
+      const pTaskId = typeof p.taskId === 'string' ? p.taskId : '';
+      if (!state.tasks.has(pTaskId)) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.NOT_FOUND, `task ${pTaskId} not found for hypothesis.record`) };
+      }
+      const statement = typeof p.statement === 'string' ? p.statement.trim() : '';
+      if (!statement || statement.length > 2000) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.INVALID_INPUT, 'hypothesis.record requires non-empty statement (<=2000 chars)') };
+      }
+      const rawStatus = typeof p.status === 'string' ? p.status : 'proposed';
+      if (!['proposed', 'testing', 'supported', 'rejected'].includes(rawStatus)) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.INVALID_INPUT, `invalid hypothesis status '${rawStatus}'`) };
+      }
+      const id = typeof p.hypothesisId === 'string' && p.hypothesisId
+        ? p.hypothesisId.slice(0, 96)
+        : `hyp_${fnv1aHex(`${envelope.commandId}:${pTaskId}`).slice(0, 12)}`;
+      const existing = state.hypotheses.get(id);
+      if (existing) {
+        // Idempotent same-statement record; different statement on explicit id is a conflict
+        if (existing.statement !== statement) {
+          return { ok: false, error: makeDomainError(ERROR_CODES.IDEMPOTENCY_CONFLICT, `hypothesis ${id} already exists with different statement`) };
+        }
+        return { ok: true, events: [], effects: [] };
+      }
+      const rec: HypothesisRecord = {
+        id,
+        taskId: pTaskId,
+        statement,
+        status: rawStatus as HypothesisRecord['status'],
+        ...(typeof p.note === 'string' ? { note: p.note.slice(0, 2000) } : {}),
+        evidenceEventIds: Array.isArray(p.evidenceEventIds) ? p.evidenceEventIds.filter((x): x is string => typeof x === 'string') : [],
+        ...(typeof p.treeHash === 'string' && p.treeHash ? { treeHash: p.treeHash } : {}),
+        createdAt: envelope.issuedAt,
+        updatedAt: envelope.issuedAt,
+      };
+      return finish([ev('hypothesis_recorded', { hypothesis: rec }, { taskId: pTaskId })], []);
+    }
+
+    case 'hypothesis.resolve': {
+      const id = typeof p.hypothesisId === 'string' ? p.hypothesisId : '';
+      const prev = state.hypotheses.get(id);
+      if (!prev) return { ok: false, error: makeDomainError(ERROR_CODES.NOT_FOUND, `hypothesis ${id} not found`) };
+      const status = typeof p.status === 'string' ? p.status : '';
+      if (!['proposed', 'testing', 'supported', 'rejected'].includes(status)) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.INVALID_INPUT, `invalid hypothesis status '${status}'`) };
+      }
+      return finish(
+        [
+          ev('hypothesis_updated', {
+            hypothesisId: id,
+            status,
+            ...(typeof p.note === 'string' ? { note: p.note.slice(0, 2000) } : {}),
+            ...(Array.isArray(p.evidenceEventIds) ? { evidenceEventIds: p.evidenceEventIds.filter((x): x is string => typeof x === 'string') } : {}),
+          }, { taskId: prev.taskId }),
+        ],
+        [],
+      );
+    }
+
+    case 'decision.record': {
+      const pTaskId = typeof p.taskId === 'string' ? p.taskId : '';
+      if (!state.tasks.has(pTaskId)) return { ok: false, error: makeDomainError(ERROR_CODES.NOT_FOUND, `task ${pTaskId} not found`) };
+      const title = typeof p.title === 'string' ? p.title.trim() : '';
+      const choice = typeof p.choice === 'string' ? p.choice.trim() : '';
+      const rationale = typeof p.rationale === 'string' ? p.rationale.trim() : '';
+      if (!title || !choice || !rationale) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.INVALID_INPUT, 'decision.record requires non-empty title, choice and rationale') };
+      }
+      const rec: DecisionRecord = {
+        id: `dec_${fnv1aHex(`${envelope.commandId}:${pTaskId}`).slice(0, 12)}`,
+        taskId: pTaskId,
+        title: title.slice(0, 300),
+        choice: choice.slice(0, 2000),
+        rationale: rationale.slice(0, 2000),
+        alternatives: Array.isArray(p.alternatives) ? p.alternatives.filter((x): x is string => typeof x === 'string').slice(0, 20) : [],
+        createdAt: envelope.issuedAt,
+      };
+      return finish([ev('decision_recorded', { decision: rec }, { taskId: pTaskId })], []);
+    }
+
+    case 'plan.propose': {
+      const pTaskId = typeof p.taskId === 'string' ? p.taskId : '';
+      if (!state.tasks.has(pTaskId)) return { ok: false, error: makeDomainError(ERROR_CODES.NOT_FOUND, `task ${pTaskId} not found`) };
+      const existing = state.plans.get(pTaskId);
+      if (existing && existing.status === 'active' && p.replace !== true) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.VERSION_CONFLICT, `task ${pTaskId} already has an active plan (use plan.patch)`, { reasonCode: 'plan_already_active' }) };
+      }
+      if (p.expectedPlanVersion !== undefined && (existing?.planVersion ?? 0) !== p.expectedPlanVersion) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.VERSION_CONFLICT, `expectedPlanVersion ${String(p.expectedPlanVersion)} mismatch`, { reasonCode: 'plan_version_conflict' }) };
+      }
+      const built = buildWorkUnitsFromSpecs(pTaskId, p.units, envelope.issuedAt);
+      if (!built.ok) return { ok: false, error: makeDomainError(ERROR_CODES.INVALID_INPUT, built.reason, { reasonCode: 'invalid_plan_units' }) };
+      const hotspots = Array.isArray(p.hotspotFiles) ? p.hotspotFiles.filter((x): x is string => typeof x === 'string') : undefined;
+      const ser = applyWritePathAutoSerialization(built.units, envelope.issuedAt, hotspots);
+      const cycle = findDependencyCycle(ser.units);
+      if (cycle) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.INVALID_INPUT, `plan dependency cycle: ${cycle.join('->')}`, { reasonCode: 'plan_dependency_cycle' }) };
+      }
+      const plan: TaskPlanRecord = {
+        taskId: pTaskId,
+        planVersion: (existing?.planVersion ?? 0) + 1,
+        status: 'active',
+        units: ser.units,
+        autoSerialized: ser.autoSerialized,
+        createdAt: existing?.createdAt ?? envelope.issuedAt,
+        updatedAt: envelope.issuedAt,
+      };
+      return finish([ev('plan_activated', { plan }, { taskId: pTaskId })], []);
+    }
+
+    case 'plan.patch': {
+      const pTaskId = typeof p.taskId === 'string' ? p.taskId : '';
+      const plan = state.plans.get(pTaskId);
+      if (!plan) return { ok: false, error: makeDomainError(ERROR_CODES.NOT_FOUND, `plan for task ${pTaskId} not found`) };
+      if (p.expectedPlanVersion !== plan.planVersion) {
+        return {
+          ok: false,
+          error: makeDomainError(ERROR_CODES.VERSION_CONFLICT, `plan version mismatch: expected ${String(p.expectedPlanVersion)}, current ${plan.planVersion}`, {
+            reasonCode: 'plan_version_conflict',
+            details: { expectedPlanVersion: p.expectedPlanVersion, currentPlanVersion: plan.planVersion },
+          }),
+        };
+      }
+      const patched = applyPlanPatchOps(pTaskId, plan.units, p.ops, envelope.issuedAt);
+      if (!patched.ok) return { ok: false, error: makeDomainError(ERROR_CODES.INVALID_INPUT, patched.reason, { reasonCode: 'invalid_plan_patch' }) };
+      const hotspots = Array.isArray(p.hotspotFiles) ? p.hotspotFiles.filter((x): x is string => typeof x === 'string') : undefined;
+      const ser = applyWritePathAutoSerialization(patched.units, envelope.issuedAt, hotspots);
+      const cycle = findDependencyCycle(ser.units);
+      if (cycle) {
+        return { ok: false, error: makeDomainError(ERROR_CODES.INVALID_INPUT, `plan dependency cycle: ${cycle.join('->')}`, { reasonCode: 'plan_dependency_cycle' }) };
+      }
+      const nextPlan: TaskPlanRecord = {
+        ...plan,
+        planVersion: plan.planVersion + 1,
+        units: ser.units,
+        autoSerialized: ser.autoSerialized,
+        updatedAt: envelope.issuedAt,
+      };
+      return finish([ev('plan_patched', { plan: nextPlan }, { taskId: pTaskId })], []);
+    }
+
     default:
       return { ok: false, error: makeDomainError(ERROR_CODES.METHOD_NOT_FOUND, `unknown kernel command type '${envelope.type}'`, { reasonCode: 'unknown_command_type' }) };
   }
@@ -390,3 +534,6 @@ export class DefaultTaskKernel implements TaskKernel {
 export function createTaskKernel(): TaskKernel {
   return new DefaultTaskKernel();
 }
+
+export { applyWritePathAutoSerialization, applyPlanPatchOps, buildWorkUnitsFromSpecs } from './plan-graph.js';
+export type { PlanPatchOp } from './plan-graph.js';

@@ -1,3 +1,4 @@
+import { findDependencyCycle } from '@wb/contracts/plan';
 import { isTerminalRunStatus, type KernelState } from './state.js';
 
 export function checkInvariants(state: KernelState): string[] {
@@ -38,6 +39,22 @@ export function checkInvariants(state: KernelState): string[] {
         violations.push(`terminal run ${r.id} (${r.status}) still has active attempt ${a.id}`);
       }
     }
+  }
+
+  for (const plan of state.plans.values()) {
+    if (plan.planVersion < 1) violations.push(`plan ${plan.taskId} has invalid planVersion ${plan.planVersion}`);
+    const ids = new Set<string>();
+    for (const u of plan.units) {
+      if (ids.has(u.id)) violations.push(`plan ${plan.taskId} has duplicate unit id ${u.id}`);
+      ids.add(u.id);
+    }
+    for (const u of plan.units) {
+      for (const d of u.dependsOn) {
+        if (!ids.has(d)) violations.push(`plan ${plan.taskId} unit ${u.id} depends on missing unit ${d}`);
+      }
+    }
+    const cycle = findDependencyCycle(plan.units);
+    if (cycle) violations.push(`plan ${plan.taskId} dependency cycle: ${cycle.join('->')}`);
   }
 
   return violations;

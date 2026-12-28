@@ -150,6 +150,7 @@ export const promptSubmitSpec: ControlMethodSpec = {
       threadId: z.string().min(1).optional(),
       runId: z.string().min(1).optional(),
       text: z.string().min(1),
+      mode: z.enum(['auto', 'steer', 'interrupt']).default('auto'),
     })
     .strict(),
   response: z
@@ -172,6 +173,7 @@ export const gateResolveSpec: ControlMethodSpec = {
       note: z.string().max(4096).optional(),
       expectedRevision: z.number().int().nonnegative().optional(),
       idempotencyKey: z.string().min(1).optional(),
+      actionDigest: z.string().min(8).max(128).optional(),
     })
     .strict(),
   response: z.object({ gateId: z.string(), status: z.string(), resolution: z.unknown().optional() }).passthrough(),

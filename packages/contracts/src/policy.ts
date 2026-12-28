@@ -66,6 +66,8 @@ export const PolicyRequestSchema = z
     bindingId: z.string().optional(),
     sessionId: z.string().optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
+    protectedPaths: z.array(z.string().min(1)).optional(),
+    role: z.enum(['writer', 'scout', 'planner', 'critic', 'verifier', 'test_author']).optional(),
   })
   .strict();
 

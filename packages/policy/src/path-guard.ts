@@ -145,3 +145,47 @@ export function checkPathInRoots(target: string, roots: string[], options: PathC
 export function isPathAllowedInRoots(target: string, roots: string[], options: PathCheckOptions = {}): boolean {
   return checkPathInRoots(target, roots, options).ok;
 }
+
+export function matchProtectedWriteTarget(
+  target: string,
+  baseCwd: string | undefined,
+  protectedPaths: readonly string[],
+): { protected: boolean; matched?: string } {
+  if (!target || protectedPaths.length === 0) return { protected: false };
+  const base = baseCwd ?? process.cwd();
+  let resolved: string;
+  try {
+    resolved = path.resolve(base, target);
+  } catch {
+    return { protected: false };
+  }
+  for (const raw of protectedPaths) {
+    if (!raw || typeof raw !== 'string') continue;
+    const normRule = raw.replace(/\/+$/, '');
+    if (!normRule) continue;
+    if (normRule.includes('*')) {
+      const relPosix = path.relative(base, resolved).split(path.sep).join('/');
+      const re = globPatternToRegExp(normRule.replace(/^\.\//, ''));
+      if (re.test(relPosix) || re.test(path.basename(relPosix))) return { protected: true, matched: raw };
+      continue;
+    }
+    const ruleAbs = path.isAbsolute(normRule) ? path.resolve(normRule) : path.resolve(base, normRule);
+    if (resolved === ruleAbs || isPathContainedWithin(resolved, ruleAbs)) {
+      return { protected: true, matched: raw };
+    }
+  }
+  return { protected: false };
+}
+
+function globPatternToRegExp(glob: string): RegExp {
+  const esc = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let out = '^';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    if (c === '*') {
+      if (glob[i + 1] === '*') { out += '.*'; i += 1; }
+      else out += '[^/]*';
+    } else out += esc(c);
+  }
+  return new RegExp(out + '$');
+}

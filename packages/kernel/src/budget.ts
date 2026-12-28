@@ -95,3 +95,6 @@ export function applyBudgetDelta(
   if (evaluateBudget(next).exhausted) next.exhausted = true;
   return next;
 }
+
+export { detectStagnation, scoreRound, selectBestRoundIndex } from './stagnation.js';
+export type { RoundHistoryItem, StagnationAction, StagnationResult } from './stagnation.js';

@@ -12,6 +12,11 @@ export const COMMAND_TYPES = [
   'budget.recordUsage',
   'effect_failed',
   'effect_succeeded',
+  'hypothesis.record',
+  'hypothesis.resolve',
+  'decision.record',
+  'plan.propose',
+  'plan.patch',
 ] as const;
 
 export const CommandTypeSchema = z.enum(COMMAND_TYPES);

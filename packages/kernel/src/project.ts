@@ -11,6 +11,9 @@ import {
   type RunRecord,
   type TaskRecord,
   type WorkUnitRecord,
+  type HypothesisRecord,
+  type DecisionRecord,
+  type TaskPlanRecord,
   type PendingRequestState,
 } from './state.js';
 
@@ -536,6 +539,7 @@ export function project(state: KernelState, event: DomainEvent): KernelState {
         title: p.title as string | undefined,
         revision: typeof p.revision === 'number' ? p.revision : 1,
         openedAt: now,
+        ...(typeof p.actionDigest === 'string' && p.actionDigest.length > 0 ? { actionDigest: p.actionDigest } : {}),
       };
       return { ...metaOnly(), gates: mapSet(state.gates, id, g) };
     }
@@ -609,6 +613,61 @@ export function project(state: KernelState, event: DomainEvent): KernelState {
         }
       }
       return metaOnly();
+    }
+
+    case 'hypothesis_recorded': {
+      const h = p.hypothesis as HypothesisRecord | undefined;
+      if (h && typeof h.id === 'string' && h.id) {
+        return { ...metaOnly(), hypotheses: mapSet(state.hypotheses, h.id, h) };
+      }
+      return metaOnly();
+    }
+
+    case 'hypothesis_updated': {
+      const id = String(p.hypothesisId ?? '');
+      const prev = state.hypotheses.get(id);
+      if (!prev) return metaOnly();
+      const next: HypothesisRecord = {
+        ...prev,
+        status: (p.status as HypothesisRecord['status']) ?? prev.status,
+        ...(p.note !== undefined ? { note: String(p.note) } : {}),
+        ...(Array.isArray(p.evidenceEventIds) ? { evidenceEventIds: p.evidenceEventIds.map(String) } : {}),
+        updatedAt: now,
+      };
+      return { ...metaOnly(), hypotheses: mapSet(state.hypotheses, id, next) };
+    }
+
+    case 'decision_recorded': {
+      const d = p.decision as DecisionRecord | undefined;
+      if (d && typeof d.id === 'string' && d.id) {
+        return { ...metaOnly(), decisions: mapSet(state.decisions, d.id, d) };
+      }
+      return metaOnly();
+    }
+
+    case 'plan_activated':
+    case 'plan_patched': {
+      const plan = p.plan as TaskPlanRecord | undefined;
+      if (!plan || typeof plan.taskId !== 'string' || !Array.isArray(plan.units)) return metaOnly();
+      const nextPlans = mapSet(state.plans, plan.taskId, plan);
+      const nextWorkUnitsMap = new Map<string, WorkUnitRecord>();
+      for (const [wuId, wu] of state.workUnits) {
+        if (wu.taskId !== plan.taskId) nextWorkUnitsMap.set(wuId, wu);
+      }
+      for (const u of plan.units) {
+        nextWorkUnitsMap.set(u.id, {
+          id: u.id,
+          taskId: u.taskId,
+          title: u.title,
+          status: u.status,
+          dependsOn: [...u.dependsOn],
+          generation: u.generation,
+          ...(u.outcome !== undefined ? { outcome: u.outcome } : {}),
+          ...(u.treeHash !== undefined ? { treeHash: u.treeHash } : {}),
+          updatedAt: u.updatedAt,
+        });
+      }
+      return { ...metaOnly(), plans: nextPlans, workUnits: nextWorkUnitsMap };
     }
 
     default:

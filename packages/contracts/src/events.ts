@@ -59,6 +59,14 @@ export const DOMAIN_EVENT_TYPES = [
   'effect_failed',
   'reconcile_required',
   'session_settled',
+  'hypothesis_recorded',
+  'hypothesis_updated',
+  'decision_recorded',
+  'plan_activated',
+  'plan_patched',
+  'verification_started',
+  'verification_completed',
+  'outcome_reported',
 ] as const;
 
 export const DomainEventTypeSchema = z.enum(DOMAIN_EVENT_TYPES);

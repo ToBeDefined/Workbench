@@ -1,5 +1,5 @@
 import type { AutonomyProfile, TaskBudget, TaskStatus } from '@wb/contracts/task';
-import type { WorkUnitStatus } from '@wb/contracts/plan';
+import type { WorkUnit, WorkUnitStatus } from '@wb/contracts/plan';
 
 export type RunStatus =
   | 'running'
@@ -105,6 +105,7 @@ export interface AttemptRecord {
 }
 
 export interface GateRecord {
+  actionDigest?: string;
   id: string;
   taskId?: string | undefined;
   runId?: string | undefined;
@@ -128,6 +129,38 @@ export interface BudgetAccount {
   exhausted: boolean;
 }
 
+export interface HypothesisRecord {
+  id: string;
+  taskId: string;
+  statement: string;
+  status: 'proposed' | 'testing' | 'supported' | 'rejected';
+  note?: string;
+  evidenceEventIds: string[];
+  treeHash?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DecisionRecord {
+  id: string;
+  taskId: string;
+  title: string;
+  choice: string;
+  rationale: string;
+  alternatives: string[];
+  createdAt: number;
+}
+
+export interface TaskPlanRecord {
+  taskId: string;
+  planVersion: number;
+  status: 'active' | 'completed' | 'superseded';
+  units: WorkUnit[];
+  autoSerialized: Array<[string, string]>;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface KernelState {
   epoch: string;
   tasks: ReadonlyMap<string, TaskRecord>;
@@ -137,6 +170,9 @@ export interface KernelState {
   attempts: ReadonlyMap<string, AttemptRecord>;
   gates: ReadonlyMap<string, GateRecord>;
   budgets: ReadonlyMap<string, BudgetAccount>;
+  hypotheses: ReadonlyMap<string, HypothesisRecord>;
+  decisions: ReadonlyMap<string, DecisionRecord>;
+  plans: ReadonlyMap<string, TaskPlanRecord>;
   processedEventIds: ReadonlySet<string>;
   appliedCount: number;
   maxSeqByThread: ReadonlyMap<string, number>;
@@ -167,6 +203,9 @@ export function createInitialKernelState(epoch = 'kernel-epoch'): KernelState {
     attempts: new Map(),
     gates: new Map(),
     budgets: new Map(),
+    hypotheses: new Map(),
+    decisions: new Map(),
+    plans: new Map(),
     processedEventIds: new Set(),
     appliedCount: 0,
     maxSeqByThread: new Map(),
@@ -189,6 +228,9 @@ export interface SerializedKernelState {
   attempts: Record<string, AttemptRecord>;
   gates: Record<string, GateRecord>;
   budgets: Record<string, BudgetAccount>;
+  hypotheses?: Record<string, HypothesisRecord>;
+  decisions?: Record<string, DecisionRecord>;
+  plans?: Record<string, TaskPlanRecord>;
   processedEventIds: string[];
   appliedCount: number;
   maxSeqByThread: Record<string, number>;
@@ -205,6 +247,9 @@ export function toSerializableState(state: KernelState): SerializedKernelState {
     attempts: sortedRecordFromMap(state.attempts),
     gates: sortedRecordFromMap(state.gates),
     budgets: sortedRecordFromMap(state.budgets),
+    hypotheses: sortedRecordFromMap(state.hypotheses),
+    decisions: sortedRecordFromMap(state.decisions),
+    plans: sortedRecordFromMap(state.plans),
     processedEventIds: [...state.processedEventIds].sort(),
     appliedCount: state.appliedCount,
     maxSeqByThread: sortedRecordFromMap(state.maxSeqByThread),
@@ -232,6 +277,9 @@ export function deserializeKernelState(json: string | SerializedKernelState): Ke
     attempts: entriesToMap(raw.attempts),
     gates: entriesToMap(raw.gates),
     budgets: entriesToMap(raw.budgets),
+    hypotheses: entriesToMap(raw.hypotheses),
+    decisions: entriesToMap(raw.decisions),
+    plans: entriesToMap(raw.plans),
     processedEventIds: new Set(raw.processedEventIds ?? []),
     appliedCount: raw.appliedCount ?? 0,
     maxSeqByThread: entriesToMap(raw.maxSeqByThread),
