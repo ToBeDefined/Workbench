@@ -93,6 +93,8 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  clients/tern-plugin: {}
+
   packages/acp-facade:
     dependencies:
       '@agentclientprotocol/sdk':
