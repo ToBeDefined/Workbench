@@ -127,7 +127,6 @@ for i, note in ann.notes do
 	seenIds[note.id] = true
 	truthy(#note.title <= 200, "title <= 200 bytes")
 	truthy(#note.text <= 2048, "text <= 2048 bytes (index " .. tostring(i) .. " len=" .. tostring(#note.text) .. ")")
-	eq(utf8.len(note.text), utf8.len(note.text), "utf8.len returns number without error")
 	truthy(utf8.len(note.text) ~= nil, "text is valid UTF-8 after truncation")
 	truthy(string.find(note.title, "%c") == nil and string.find(note.title, "\n") == nil, "title has no control/newline chars")
 	eq(annotate.findingIdFromNoteId(note.id), "finding-" .. tostring(i), "note id decodes back to exact findingId")
