@@ -95,6 +95,8 @@ importers:
 
   clients/tern-plugin: {}
 
+  clients/web: {}
+
   packages/acp-facade:
     dependencies:
       '@agentclientprotocol/sdk':
@@ -316,6 +318,12 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  packages/web-server:
+    dependencies:
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/workspace:
     dependencies:
