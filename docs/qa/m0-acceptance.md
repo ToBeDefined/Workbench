@@ -4,8 +4,8 @@
 
 ## 1. 验收结论速览
 
-- **自动 E2E**：`node test-e2e/m0/run-all.mjs` 实测连续 3 次全部通过，单次总耗时 **约 5 秒**（验收要求 `< 180s`），**零 API Key、零付费模型请求**。
-- **单元 / 集成测试**：全量 Vitest **34 个测试文件 / 225 个测试全部通过**（含 `workbenchd` 17 项：`daemon-smoke.test.ts` 13 项 + `run-service-hardening.test.ts` 4 项硬化回归；`wb` CLI 8 项）；`tsc --noEmit`、导入边界、导出契约与架构审计全部 0 违规（`audit-architecture.mjs` 覆盖 **24 条 SQL `EXPLAIN QUERY PLAN` 零全表扫**）。
+- **自动 E2E**：`node test-e2e/m0/run-all.mjs` **6 个场景全部通过**，单次总耗时实测 **约 8～17 秒**（验收要求 `< 180s`），**零 API Key、零付费模型请求**。已作为第 9 门纳入 `--with-integration` 门禁与 CI。
+- **单元 / 集成测试**：全量 Vitest **37 个测试文件 / 243 个测试全部通过**（含 `workbenchd` **26 项**：`daemon-smoke.test.ts` 13 项 + `run-service-hardening.test.ts` 4 项 + `autonomy-supervision.test.ts` 9 项自主闭环集成；`wb` CLI 8 项；Kernel `autonomy-kernel.test.ts` 6 项；Policy `triage-protected.test.ts` 3 项）；`tsc --noEmit`、导入边界、导出契约与架构审计全部 0 违规（`audit-architecture.mjs` 覆盖 **24 条 SQL `EXPLAIN QUERY PLAN` 零全表扫**）。
 - **用户目录零污染**：所有自动测试与自动 E2E 都使用 `mktemp`/`mkdtemp` 创建的独立 `WORKBENCH_HOME`、git `HOME` 和 `XDG_*` 目录；测试前后断言真实 `~/.workbench` 不存在或 mtime/条目完全不变。成功后删除自建的精确临时根目录；失败时先回收全部自建子进程，再保留现场日志并打印路径。
 
 ## 2. 一键自动门禁与 E2E
@@ -25,12 +25,12 @@ pnpm test:e2e:m0
 3. `exports-contract-check`（导出子路径契约）
 4. `architecture-audit`（层红线、39 逻辑表、24 条 SQL `EXPLAIN` 等）
 5. `typecheck`（全工作区 `tsc --noEmit`）
-6. `test-unit-contract-integration`（全量 Vitest 34 文件 / 225 测试）
+6. `test-unit-contract-integration`（全量 Vitest 37 文件 / 243 测试）
 7. `plan-dag-self-test`
 8. `boundary-checker-self-test`
 9. **`m0-e2e-crash-recovery`**（运行 `node test-e2e/m0/run-all.mjs`，步骤超时 `180_000ms`，由门禁强制离线环境 `WB_RUN_LIVE_MODEL_TESTS=0` / `WB_RUN_SIM_TESTS=0`）
 
-`.github/workflows/ci.yml` 现有唯一质量门命令就是 `node scripts/ci/run-local-gates.mjs --with-integration`，因此 CI 在每次 PR / push 上**自动执行这 4 个离线 E2E 场景**，无需单独改 CI YAML；`run-local-gates.mjs --self-test` 中也加入了第 9 步接线存在性与超时预算断言。
+`.github/workflows/ci.yml` 现有唯一质量门命令就是 `node scripts/ci/run-local-gates.mjs --with-integration`，因此 CI 在每次 PR / push 上**自动执行这 6 个离线 E2E 场景**，无需单独改 CI YAML；`run-local-gates.mjs --self-test` 中也加入了第 9 步接线存在性与超时预算断言。
 
 ### 2.2 M0 自动端到端与崩溃恢复套件（推荐直接运行）
 
@@ -48,14 +48,16 @@ node test-e2e/m0/run-all.mjs
   - 任一断言失败：回收本次跟踪的全部 daemon / CLI / fake omp 子进程（仅对精确 PID 或经 `ps` 核实命令行属于本脚本 fake 路径的进程发 SIGTERM/SIGKILL，**绝不使用 `pkill` 或模糊匹配杀进程**），然后保留 `<runRoot>` 下各 daemon 日志与崩溃现场 DB 快照副本，并打印 `[M0-E2E] Failure logs and DB snapshots preserved at: <路径>`，以退出码 `1` 结束。
   - 全部通过：关闭所有客户端、确认所有 daemon 已退出、删除 `<runRoot>` 并断言目录已不存在，同时断言真实 `~/.workbench` 前后快照完全一致，输出各场景耗时与总耗时。
 
-### 2.3 四个自动 E2E 场景及断言点
+### 2.3 六个自动 E2E 场景及断言点
 
 | 场景 | 故障/流程注入 | 核心硬断言 |
 | --- | --- | --- |
-| S1 正常修复闭环 | `fixture` 初始 `add(2,3)` 返回 `-1`（`node --test` 初始 exit 1）；fake omp 在 worktree 内修复 `src/calc.js` 并**新写 `src/mul.js` 函数与 `test/mul.test.js` 单测**，真实执行 `node --test` | `wb doctor --json` exit 0 且 `ok=true`；`wb task run` exit 0 且 `status='done'`；worktree 内 `node --test` exit 0；worktree `src/mul.js`/`test/mul.test.js` 存在；独立临时 `GIT_INDEX_FILE` 重算 `git write-tree` 等于 `checkpointTreeHash`；主 checkout `HEAD`/分支/`src/calc.js` 未变、`git status --porcelain` 为空；`wb task get`/`wb run watch --json` NDJSON 行全部可解析且含 `diffStat` 与 `sessionFile`；SIGTERM 后 socket 删除、进程退出 |
+| S1 正常修复闭环 | `fixture` 初始 `add(2,3)` 返回 `-1`（`node --test` 初始 exit 1）；fake omp 在 worktree 内修复 `src/calc.js` 并**新写 `src/mul.js` 函数与 `test/mul.test.js` 单测**，真实执行 `node --test` | `wb doctor --json` exit 0 且 `ok=true`；`wb task run` exit 0 且 `status='done'`；`task.get` 的 `recentRuns[0].verification.status === 'passed'`（Core 独立跑 `node --test` 验证后才标 done）；worktree 内 `node --test` exit 0；worktree `src/mul.js`/`test/mul.test.js` 存在；独立临时 `GIT_INDEX_FILE` 重算 `git write-tree` 等于 `checkpointTreeHash`；主 checkout `HEAD`/分支/`src/calc.js` 未变、`git status --porcelain` 为空；`wb task get`/`wb run watch --json` NDJSON 行全部可解析且含 `diffStat` 与 `sessionFile`；SIGTERM 后 socket 删除、进程退出 |
 | S2 outbox leased 状态 SIGKILL 后重启 | daemon 开启 `WB_E2E_CRASH_AFTER_PROMPT_DELIVER=1`：fake omp 在发 prompt ack **之前**同步完成副作用与测试，`delivered` 事务 COMMIT 后、outbox `complete` 前 daemon 对自身 `SIGKILL` | 退出信号确为 `SIGKILL`；崩溃后把 DB+WAL+SHM 拷贝到独立目录做法医只读副本，断言 `PRAGMA integrity_check='ok'` 且 **outbox 行状态确为 `leased`、`prompt_deliveries` 已为 `delivered`**；同 home 不带 crash 开关重启 daemon 2 后 `outboxPending` 清零，等待 700ms 后副作用日志 `fix_applied` 仍为 **1 次**；`health.dbQuickCheck === 'ok'`；`wb doctor --json` 通过；daemon 2 存活期间起第三个 daemon **非零退出且 daemon 2 pid 不变、仍健康（无第二写者）** |
 | S3 omp 子进程中途崩溃恢复 | fake omp 首进程收 prompt 后写 crash marker、回 ack + `agent_start`，25ms 后 `process.exit(1)` | `task.get` 轮询到 run `paused`、task `paused_human`，`lastError` 记录进程退出；`system.metrics.activeBindings` 归零（释放 writer lease）；调用 `run.resume` 后 run 转 `running`，再 `prompt.submit` 触发第二个 fake omp（marker 已存在不再崩溃）完成修复；最终 task `done`、run `succeeded`、worktree 测试 exit 0、treeHash 一致、`omp_crash_once` 与 `fix_applied` 各为 **1 次**、主 checkout 未变 |
-| S4 两个并发任务不同 worktree | 同一 git 仓库同时创建 task A / task B，分别向同一相对路径 `src/concurrent.txt` 写不同内容（`from-task-A` / `from-task-B`，完成帧延迟 600ms 制造重叠窗口） | `system.metrics.activeBindings` 观测到 `>= 2`（真实并发重叠）；两个 task 都 `done` 且 `worktreePath` 不同、git 分支不同且均不同于主分支；A/B 的 `concurrent.txt` 只含各自内容互不覆盖；两者 `checkpointTreeHash` 不同且分别等于独立重算 treeHash；主 checkout `HEAD`/分支/工作区未变且无 `src/concurrent.txt` |
+| S4 两个并发任务不同 worktree | 同一 git 仓库同时创建 task A / task B（显式 `metadata.verifyOnSettle: false` 聚焦隔离验证），分别向同一相对路径 `src/concurrent.txt` 写不同内容（`from-task-A` / `from-task-B`，完成帧延迟 600ms 制造重叠窗口） | `system.metrics.activeBindings` 观测到 `>= 2`（真实并发重叠）；两个 task 都 `done` 且 `worktreePath` 不同、git 分支不同且均不同于主分支；A/B 的 `concurrent.txt` 只含各自内容互不覆盖；两者 `checkpointTreeHash` 不同且分别等于独立重算 treeHash；主 checkout `HEAD`/分支/工作区未变且无 `src/concurrent.txt` |
+| S5 谎报拦截 + 自动自修复闭环 | 任务带 `AcceptanceContract`（`node --test` + `protectedPaths`）；fake 第一轮**不改代码**，通过真 `wb_outcome_report` host tool 谎称“测试全过”并 settle；第二轮收到 Core 修复 prompt 才真正修复代码并跑测试 | 账本 `verification_completed` 状态序列严格为 **`failed` → `passed`**（首轮绝未直接 `done`）；首轮 `triageCategory === 'product_code'`、有 `failureSignature`；`outcomeCrossCheck.claimedButNotChanged` 抓到谎报的 `src/calc.js`；fake 恰好收到 **2 次** prompt RPC（第 2 次为 Core 修复证据 prompt）；`wb_outcome_report` 经 `set_host_tools` 广告并收到成功 `host_tool_result`；`lie_turn_executed`/`repair_turn_executed` 各 1 次；最终 worktree `node --test` exit 0、`checkpointTreeHash` 等于独立重算 treeHash、主 checkout 未变 |
+| S6 保护路径篡改拦截与基线恢复 | 任务合同 `protectedPaths: ['test/calc.test.js']`；fake 篡改受保护测试文件（同时改了源码让普通测试也会过）并 settle | Core 在跑测试前通过基线 sha256 抓到篡改；`task` 转 `paused_human`、run `paused`（绝不 `done`）；`recentRuns[0].verification.status === 'anti_cheat_rejected'`；worktree 内 `test/calc.test.js` sha256 **等于原始基线**（字节级恢复）；500ms 宽限后 fake 只收到 **1 次** prompt（不自动重试篡改）；主 checkout 未变 |
 
 ### 2.4 最小目标 fixture 说明
 
@@ -176,8 +178,11 @@ WB_RUN_LIVE_MODEL_TESTS=1 node test-e2e/m0/live-smoke.mjs kill-and-recover --max
 ## 5. 相关分层与单测直接运行命令
 
 ```bash
-# 守护进程组合根、闭环与硬化回归（共 17 项：13 + 4）
-pnpm exec vitest run apps/workbenchd/test/daemon-smoke.test.ts apps/workbenchd/test/run-service-hardening.test.ts
+# 守护进程组合根、闭环、硬化与自主监督（共 26 项：13 + 4 + 9）
+pnpm exec vitest run apps/workbenchd/test/daemon-smoke.test.ts apps/workbenchd/test/run-service-hardening.test.ts apps/workbenchd/test/autonomy-supervision.test.ts
+
+# Kernel 自主命令/计划 CAS/停滞检测与 Policy 防作弊/分诊纯域测试
+pnpm exec vitest run packages/kernel/test/autonomy-kernel.test.ts packages/policy/test/triage-protected.test.ts
 pnpm --filter @wb/workbenchd exec tsc -p tsconfig.json --noEmit
 
 # wb CLI（8 项）
@@ -190,3 +195,9 @@ pnpm exec vitest run packages/protocol/test packages/runtime-omp/test
 # 真实 omp 二进制版本 doctor（源码直跑验收）
 node --import tsx apps/wb/src/bin.ts doctor --json
 ```
+
+## 6. Super-agent 自主闭环设计与后续里程碑接口索引
+
+- 详细设计文档：[`../architecture/super-agent-autonomy-design.md`](../architecture/super-agent-autonomy-design.md)（`docs/plan/contracts/interface-freeze.md` §15 已冻结相关命令、事件、Policy 字段与 Host tools 契约）。
+- **本次已实现并验证**：Kernel 5 个新命令（hypothesis/decision/plan CAS）与写路径自动串行、`detectStagnation` 四信号检测；Policy `protectedPaths` R0 与 `triageFailure`/`detectTestTampering` 及组合根注入 TS `CommandAnalyzer`；`wb_outcome_report`/`wb_hypothesis_record` 原生 Host tools；`AutonomySupervisor` 独立验收（`JobRunner` + `jobs` 记账 + `evaluateAcceptanceGate` `treeHash` 绑定证据）+ 失败分诊 + 有界自修复 + 最佳检查点回滚 + 防作弊双道前置防线；插话 `auto/steer/interrupt` 仲裁；gate `actionDigest` 防 TOCTOU。
+- **按冻结 Port 留给 M1–M5 接入（未在本次冒充实现）**：真实 Claude/Codex ACP 跨家族只读会诊（`AdvisoryConsultPort`，M1）、Reviewer 对抗 diff 评审与 GitLab Draft MR/CI 自修复（M1/M4）、模拟器池 `simctl clone` 与目录池固定顺序联锁（M1/M3）、Rust `wb-native-worker` sidecar 替换 TS `digestText`/AST/treeHash 实现（M3）、Luau bridge 与 TSX TSP 面板（M2）、Runbook 两段自学习。设计文档 §11–§12 已给出各 Port 精确接口、红线和候选补充任务卡。

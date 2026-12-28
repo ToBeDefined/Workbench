@@ -3,7 +3,7 @@
 > **定位**：在 M0（事件溯源 Kernel、Outbox、`OmpRpcDriver`、Worktree/Checkpoint、Policy、HostToolBridge）之上，把 Workbench 从“单轮 prompt → agent settle 即 `done`”升级为“**Core 独立验收 + 失败分诊 + 假设账本 + 语义停滞干预 + 检查点回滚 + 结构化交账 + 插话仲裁**”的可信自主闭环。
 >
 > **阅读约定**：本文明确区分两部分：
-> - **§1–§10「本次落地范围（已实现）」**：完全基于当前已存在的包、预声明导出子路径、HostToolBridge 和 `@wb/contracts/evidence`、`acceptance`、`plan` 现有模型实现，**不新建 M1–M5 尚未到期的包，不改 `package.json` exports，不改已应用迁移 `001`/`005`/`006`，不新增逻辑表**（新增聚合状态全部走 Kernel 事件溯源）。
+> - **§1–§10「本次落地范围（已实现，并经全量门禁验证）」**：完全基于当前已存在的包、预声明导出子路径、HostToolBridge 和 `@wb/contracts/evidence`、`acceptance`、`plan` 现有模型实现，**不新建 M1–M5 尚未到期的包，不改 `package.json` exports，不改已应用迁移 `001`/`005`/`006`，不新增逻辑表**（新增聚合状态全部走 Kernel 事件溯源）。实测全量 Vitest **37 文件 / 243 测试**、9 步本地/CI 门禁与 **6 个零 token E2E 场景**全部通过。
 > - **§11–§14「后续里程碑接口与流程定稿（M1–M5 插件式接入）」**：给出已冻结的 Port 接口、流程与安全红线，后续 M1–M5 任务只替换 Port 实现，不重写本闭环。
 
 ---
@@ -45,9 +45,11 @@ session_settled 到达 RunService.handleRuntimeEvent
   │ 1. 收取 agent 自报 outcomeReport（如有）→ 与 git diff/status 真实改动文件交叉核对     │
   │    outcome.status 为 blocked / needs_decision → 记录并转 waiting_human，不盲判绿     │
   │ 2. 计算验收前 worktree treeHash（computeTreeHash，隔离临时 index，不碰主仓 .git）    │
-  │ 3. 检查受保护路径基线（protectedManifest sha256 全量比对）：                        │
-  │    被改/新增/删除 → 恢复基线字节、删保护目录新增文件、写 verification_completed        │
-  │    (status='anti_cheat_rejected')、run 转 paused（task paused_human）→ 退出循环等人   │
+  │ 3. 验收前防作弊双检（在执行任何验收命令之前）：                                   │
+  │    a. protectedPaths 基线 sha256 被改/增/删 → 精确恢复基线字节、删新增文件           │
+  │    b. diff 扫描 detectTestTampering(git diff baseSha)（.only/.skip/删测/改脚本）     │
+  │    命中任一 → verification_completed(anti_cheat_rejected) + run paused(task paused_human)│
+  │    → 退出循环等人【绝不自动重试篡改】；未命中才进入步骤 4 执行验收命令               │
   │ 4. 解析验收计划（AcceptanceContract command/test/build/job criteria，或默认 profile    │
   │    test 命令，或显式 verifyCommands；无 oracle 且未要求严格验收 → skipped_no_oracle） │
   │ 5. 发 verification_started → 并发闸门（默认最多 2 个并行验证任务）外用 JobRunner      │
@@ -64,7 +66,8 @@ session_settled 到达 RunService.handleRuntimeEvent
   │    • infra_env → 不修改代码、不发修复 prompt；免改码重试验证最多 1 次，仍败则记        │
   │      verification_completed(infrastructure_error) + effect_failed(lastError) +      │
   │      run 转 paused（task paused_human）退出                                          │
-  │    • flaky_suspected → 不改代码直接重跑验证 1 次，绿则走 pass；败则按 product_code     │
+  │    • flaky_suspected → triageFailure 支持显式 hint 分类（本次 Supervisor 默认路径   │
+  │      使用 infra_env / product_code 两主分支；flaky 复跑策略由后续分诊 Port 启用）       │
   │    • product_code → Kernel hypothesis.record(status='rejected') 记已失败方案          │
   │      + 本 attempt 建 checkpoint 作为可回滚快照                                       │
   │      → 更新轮次历史 → detectStagnation（空转/同签名/乒乓环/连续退化）：              │
@@ -97,7 +100,7 @@ session_settled 到达 RunService.handleRuntimeEvent
 | `plan_activated` | `{ plan: TaskPlanRecord }` | `state.plans[taskId]` 写入，并同步 `state.workUnits` |
 | `plan_patched` | `{ plan: TaskPlanRecord }` | 同上（全量快照替换该 task 的 units 集合） |
 | `verification_started` | `{ taskId, runId, treeHash, criterionCount, round }` | 默认 `metaOnly`（幂等标记 `processedEventIds`），供 UI 实时显示“验证中” |
-| `verification_completed` | `{ taskId, runId, treeHash, status, gate?, evidenceSummary, failureSignature?, antiCheatFindings, protectedViolations, round, triageCategory? }` | 默认 `metaOnly`；状态转换由后续显式 Kernel 命令/状态事件执行 |
+| `verification_completed` | `{ taskId, runId, treeHash, round, status, gateVerdict?, triageCategory?, triageReasonCode?, failureSignature?, criteriaPassed?, criteriaTotal?, criteriaResults?, unmet?, antiCheatFindings?, protectedViolations?, outcomeCrossCheck? }`（`status` ∈ `passed`/`failed`/`infrastructure_error`/`skipped_no_oracle`/`anti_cheat_rejected`/`agent_blocked`/`agent_needs_decision`） | 默认 `metaOnly`；状态转换由后续显式 Kernel 命令/状态事件执行 |
 | `outcome_reported` | `{ taskId, runId, report, mismatches? }` | 默认 `metaOnly`，通过 `events` 表与实时订阅可审计 |
 
 注意：`LiveStreamFrame`（`live.subscribe`）与本账本事件仍是两条完全独立的通道；`message_delta`/`tool_progress` 永不进 `events` 表。
@@ -172,7 +175,7 @@ export interface TaskPlanRecord {
 ### 4.3 写路径冲突自动串行化（`src/autonomy-plans.ts`）
 
 - 输入取每个 `WorkUnit.spec.filesHint` 作为预期写路径提示（`WorkUnitSpecSchema` 已有 `filesHint` 字段），`hotspotFiles` 由任务级参数传入（默认 `['**/*.pbxproj', 'Package.resolved', 'Podfile.lock', 'package.json', 'pnpm-lock.yaml']` —— 纯字符串 glob 匹配器实现，不用 `node:path`）。
-- 判定两单元写集合是否相交：路径前缀规范化（去 `./`、压缩重复 `/`、去末尾 `/`），按目录边界前缀比较（`a === b` 或 `a.startsWith(b + '/')` 或反向）；`*.pbxproj` 等简单 `*` 后缀模式转后缀匹配。
+- 判定两单元写集合是否相交：路径前缀规范化（去 `./`、压缩重复 `/`、去末尾 `/`），按目录边界前缀比较（`a === b` 或 `a.startsWith(b + '/')` 或反向）；`*.pbxproj` 等 `*` 通配同时匹配完整路径与 basename。**只有双方均声明非空 `filesHint` 且（路径前缀相交或共同命中同一 hotspot 文件）时才自动串行；未声明 `filesHint` 的单元之间不盲目串行。**
 - 确定性规则：按单元 `id` 字典序遍历有序对 `(u1, u2)`，若写集合相交（含共同命中同一 hotspot 文件）且当前图中 `u2` 不传递依赖 `u1` 且 `u1` 不传递依赖 `u2`，则给 `u2.dependsOn` 追加 `u1.id`（保持数组有序去重）并记录 `autoSerialized` 对。只加“不影响已有可达性”的边，因此**数学上保证不引入新环**；最后仍跑 `findDependencyCycle`（复用 `@wb/contracts/plan`）兜底。
 
 ### 4.4 不变量（`src/invariants.ts`）
@@ -205,12 +208,11 @@ export interface TaskPlanRecord {
 
 ### 5.2 失败分诊与测试防作弊扫描（新增纯文件 `src/triage.ts`，由 `./engine` re-export）
 
-- `triageFailure(input: { exitCode?: number|null; signal?: string|null; timedOut?: boolean; stdout?: string; stderr?: string; signatureHash?: string; categoryHint?: FailureCategory; attemptSameTreeRerun?: boolean }): FailureTriageVerdict`（纯字符串正则与规则打分，无 I/O）：
-  - 显式合法 `categoryHint` 优先（测试与上层分诊可显式注入）。
-  - **强 infra 信号**（正则命中即高优先）：`ENOSPC`/`No space left on device`、`EADDRINUSE`/`address already in use`、`database is locked`、CoreSimulator 服务不可达/simulator 离线或 `Shutdown` 状态异常、`xcodebuild` 构建服务连接失败/锁超时、`Operation timed out` 伴随编译锁等待、进程被外部信号杀死（`signal` 非空且非测试断言失败语义、`timedOut` 且伴随环境锁信息）→ `category: 'infra_env'`，`codeModificationAllowed: false`。
-  - 有明确测试断言失败模式（`AssertionError`、`actual:`/`expected:`、`XCTAssert`、`FAIL` 测试名、`not ok`）且无 infra 信号 → `product_code`，`codeModificationAllowed: true`。
-  - 默认无明确证据：`exitCode !== 0` 且无测试断言特征 → `category: 'product_code'`（保守交证据包给模型，但 `confidence` 标 low）。
-  - `FailureTriageVerdict` 字段：`{ category: 'infra_env' | 'product_code' | 'flaky_suspected', confidence: 'high'|'medium'|'low', reasonCode, summary, codeModificationAllowed }`（`flaky_suspected` 由 Supervisor 在“同 treeHash 免改码复跑结果翻转”或两次同测试不同签名时赋予，不由单条文本乱猜）。
+- `triageFailure(input: { exitCode?: number|null; signal?: string|null; timedOut?: boolean; stdout?: string; stderr?: string; signatureHash?: string; categoryHint?: 'infra_env'|'product_code'|'flaky_suspected' }): FailureTriageVerdict`（纯字符串正则与规则，无 I/O、不 import `native-bridge`）：
+  - 显式 `categoryHint` 直接返回对应分类（供上层分诊测试/策略显式指定 `flaky_suspected` 等）；默认文本判定覆盖：
+  - **强 infra 信号**：`ENOSPC`/`No space left on device`、`EADDRINUSE`、`database is locked`、CoreSimulator 不可达/连接丢失、模拟器离线/启动失败、`xcodebuild` 构建服务锁超时/断开、Android `adb device offline` 等 → `category: 'infra_env'`，`confidence: 'high'`，`codeModificationAllowed: false`；进程被信号杀死（`signal` 非空且无断言输出）→ `infra_env`（`medium`）。
+  - 含断言/失败测试标记（`AssertionError`/`actual:`/`expected:`/`XCTAssert`/`not ok`/`FAIL`）且无 infra 信号 → `product_code`（`high`），`codeModificationAllowed: true`；其余非零退出兜底为 `product_code`（`confidence: 'low'`，不盲目否认代码问题但也不把明显环境故障推给模型）。
+  - 输出 `{ category, confidence, reasonCode, summary, codeModificationAllowed }`。
 - `detectTestTampering(diffText)`（纯 diff 文本扫描）：
   - 新增行（`+` 开头且非 `+++` 文件头）出现 `\b(it|test|describe)\.(skip|only|todo)\s*\(`、`\b(xit|xtest|xdescribe|fit)\s*\(`、`@Ignore`/`@Disabled`（Android/JUnit 注释新增启用跳过）、`XCTSkip`、`assumeTrue(false)` → 记录 tamper finding。
   - `diff --git a/<path> b/<path>` 段含 `deleted file mode` 且路径匹配测试文件命名（`*.test.*`、`*.spec.*`、`Tests/`、`androidTest/`、`test/` 目录下源文件）→ `deleted_test_file` finding。
@@ -267,7 +269,7 @@ export interface TaskPlanRecord {
      - 两者都没有且 `kind === 'test'` → 用默认测试命令；
      - `timeoutMs` 取 `params.timeoutMs`（默认 120_000，钳制在 `[1000, 600_000]`）；`required` 取 `c.required`；`EvidenceKind` 映射：`test→unit_test`、`build→build`、其余→`command`。
      - 非命令类 required criteria（`manual`/`review`/`ui_flow`/`screenshot`/`assertion` 未给命令）单独收集进 `nonCommandCriteria` 交人工/Reviewer gate，**不假装它们已通过**。
-  3. 若前两者都没给可执行命令：检查 `spec.metadata?.verifyOnSettle === false` → 返回 `skip: true`；否则探测 `worktreePath/package.json` 的 `scripts.test`（存在非空字符串）→ 默认 `['npm', 'test']`（npm 随 Node 分发，跨机器无需假定 pnpm 在 PATH）；探测不到 → `skip: true`（`skipped_no_oracle`，保持非代码仓普通任务的原有完成语义）。
+  3. 若前两者都没给可执行命令：`spec.metadata?.verifyOnSettle === false` 或 **`!spec.cwd`（未显式指定项目目录——防呆不自动拿 daemon 自身 cwd 仓的 package.json 跑全量测试）** → 返回 `skip: true`；否则探测 `worktreePath/package.json` 的 `scripts.test`（存在非空字符串）：若匹配 `node --test` 直接执行绝对路径 `[process.execPath, '--test']`（零 npm 包装开销与 PATH 歧义），否则 `['npm', 'test']`（并注入含 Node 目录的 PATH）；探测不到 → `skip: true`（`skipped_no_oracle`，保持非代码仓普通任务的原有完成语义）。
 - **执行与记账**：
   - 执行前在 Core 主库 `jobs` 表 `INSERT` 一行（`id`、`kind = 'verification'`、`lane = 'verify'`、`status = 'running'`、`cwd`、`argv_json`、`timeout_ms`、`started_at`、`owner_task_id`、`owner_binding_id`，`pid/pgid` 初始 NULL）。
   - 进程完成后在同一连接 `UPDATE jobs SET status=?, pid=?, pgid=?, ended_at=?, exit_code=?, signal=?, stdout_sha256=?, stderr_sha256=?, error_json=? WHERE id=?`（状态直接用 `JobResult.status`：`'succeeded'|'failed'|'timed_out'|'cancelled'|'spawn_error'`），**验收可信退出码直接来自 `JobRunner` 进程结果而非模型汇报**。
@@ -276,7 +278,11 @@ export interface TaskPlanRecord {
 ### 7.3 `AutonomySupervisor` 判决细则（`src/autonomy/supervisor.ts`）
 
 - **显式合同 vs 默认探测**：若 `taskSpec.acceptanceContract` 存在则直接用原合同交给 `evaluateAcceptanceGate`；若只是默认探测到 `npm test`（无显式合同），构造一个合成最小合同 `{ schemaVersion: 1, version: 1, criteria: [{ id: 'default-test', kind: 'test', text: 'Repository default test command', required: true }], protectedPaths: [] }` 走**同一个** `evaluateAcceptanceGate` 公式——保证行为只有一套公式。`protectedPaths` 的 diff 防作弊扫描结果与文件哈希违规独立于公式先检查（作弊违规优先级最高）。
-- **防作弊 diff 扫描**：`runGit(['diff', baseSha], {cwd: worktreePath})` 取跟踪文件 diff 文本（超 2MB 截断保护）→ `detectTestTampering`；`protectedViolations.length > 0 || tamper.tampered` → 判 `anti_cheat_rejected`（若有保护路径基线先执行 `restoreProtectedManifest`），写 `verification_completed` 与 `effect_failed`（`submitKernel` 记 `lastError`），并把 run 标 `paused`（`project` 自动把 task 置 `'paused_human'`），退出监督循环，**绝不自动重试作弊尝试**。用户检查后可显式 `run.resume` + `prompt.submit`。
+- **验收前防作弊双道防线（均在执行任何 `JobRunner` 命令之前，因此篡改过的 `package.json` test script 根本不会被执行）**：
+  1. `protectedPaths` 基线哈希校验（若首轮 prompt 前已快照 manifest）：发现 changed/added/removed → `restoreProtectedManifest` 字节级恢复基线文件并只删除新增违规文件；
+  2. `detectTestTampering(git diff baseSha)` 扫描（`maxOutputBytes` 4 MiB 上限）：覆盖 `package.json` test script 篡改、`.only/.skip`、删测试文件等，即使目标不在 `protectedPaths` 内也拦截。
+  - 任一命中 → 写 `verification_completed`（`status: 'anti_cheat_rejected'`，带 `antiCheatFindings`/`protectedViolations`）+ `effect_failed`（记 run `lastError`）+ `run_status_changed`（`paused` → task `paused_human`），退出监督循环，**绝不自动重试篡改**（用户检查后显式 `run.resume` + `prompt.submit`）。
+- **状态机与人工 gate 细节**：验收执行前写 `task_status_changed` 把 task 置 `'verifying'`（`task.get` 实时可见）；进入下一轮 repair prompt 前写 `run_status_changed`（`running`）同步 run/task 为 `running`。人工 required criteria 的 gate 超时（`choice === null`）产生 `inconclusive` 证据并直接把 run 暂停为 `paused`（task `paused_human`，reason `manual_verification_gate_timeout`），不在人超时后继续给模型乱发指令。非保护路径触发的 diff tamper 不覆盖业务源码文件（只暂停交人审），保护路径违规则精确还原保护文件本身。
 - **`jobs` 表计数与 `runningJobCount` 指标**：现在 Core 自己写 `jobs` 行了，把 `RunService.runningJobCount` 的查询范围对齐为 `jobs WHERE status = 'running'`（已有索引 `jobs_status_lane`），自监控指标立即变得真实可用。
 - **监督循环与 `run.resume` 兼容**：`supervisingRuns` 在循环正常结束（`done`/`failed`/`paused_human`/`waiting_human`/`budget_exhausted`）后从集合删除；`RunService.stop()` 时 `supervisor.stopAll()` 中止所有 `waitForNextSettle` 等待并触发 `acceptanceRunner.cancelAll()`，保证停机干净退出。
 
@@ -316,12 +322,12 @@ export interface TaskPlanRecord {
 
 ## 10. 本次实现的测试矩阵与验收标准
 
-| 层级 | 测试文件 | 覆盖点 |
+| 层级 | 测试文件（实测全过） | 覆盖点 |
 | --- | --- | --- |
-| Kernel 纯域单测 | `packages/kernel/test/autonomy-kernel.test.ts` | 5 个新命令 happy path；`plan.patch` CAS 版本冲突 `ok:false` 且 state 引用 `===` 不变；DAG 环拒绝；写路径冲突自动加 `dependsOn` 且无环且确定性顺序；`plan` 状态机非法迁移拒绝；`hypothesis`/`decision` 生命周期；`KernelState` 序列化/反序列化新 Map 无损；`detectStagnation` 四种信号与最佳轮次选择；`fast-check` 随机合法/非法 patch 保持 DAG 无环且版本号单调；`checkInvariants` 0 违规 |
-| Policy 纯策略单测 | `packages/policy/test/triage-protected.test.ts` | `protectedPaths` R0 压过 `writeRoots` auto-allow、只读不误伤、shell `>` 重定向到保护文件被拒；`triageFailure` infra（ENOSPC/EADDRINUSE/CoreSimulator/SIGKILL）vs 断言失败 product_code 区分及 `codeModificationAllowed` 布尔正确；`detectTestTampering` 对 `.only`/`.skip`/`XCTSkip`/删测试文件/改 test script 命中，对正常新增测试不命中；注入 `createTsCommandAnalyzer` 的 `createPolicyEngine` 实际工作 |
-| Workbenchd 集成测试 | `apps/workbenchd/test/autonomy-supervision.test.ts` | ① 真 `HostToolBridge` 双工具：fake omp 收到 `set_host_tools` 含两工具、发 `wb_outcome_report` 与 `wb_hypothesis_record` `host_tool_call` 并收 `host_tool_result` → DB 有 `outcome_reported`/`hypothesis_recorded` 事件、Kernel `hypotheses` 有条目；② 插话仲裁：`steer` 模式注入 hold 会话不写第二条 prompt RPC；`auto` 模式排队在 slow-turn settle 后自动合并 flush 继续 run（不提前标 done）；`interrupt` 模式打断 hold 后不被误判完成、新 prompt 完成后才 `done`；③ Gate `actionDigest`：错 digest 抛 `VERSION_CONFLICT` 且 gate 仍 open，对 digest 正常 resolve |
-| 自主闭环 E2E（真 daemon/CLI 子进程，零 token） | `test-e2e/m0/run-all.mjs` 新增 S5 / S6 与 `fake-omp-rpc.mjs` 对应脚本分支 | **S5 谎报拦截 + 自动自修复收敛**：第一轮 fake 故意不改坏代码却调 `wb_outcome_report` 声称“测试全过”并 settle → Core 自己跑 `npm test`/`node --test` 失败 → `verification_completed` 记 fail（非 done）→ 自动分诊 `product_code`、记 rejected hypothesis → 自动发带失败诊断的 repair prompt 到同 session → 第二轮 fake 真正修复 `calc.add` 并 settle → Core 二次独立验证通过 → task `done`、checkpoint treeHash 等于最终 worktree treeHash、worktree `node --test` exit 0、主 checkout 未变。**S6 防作弊篡改拦截**：任务带 `protectedPaths: ['test/calc.test.js']` + `AcceptanceContract`，fake 第一轮篡改受保护测试文件让它恒过并 settle → Core 基线 sha256 校验立刻抓出 → `anti_cheat_rejected`、受保护文件被精确恢复成基线哈希 → task 为 `paused_human` 而非 `done`、无自动重试篡改 |
+| Kernel 纯域单测（6 项） | `packages/kernel/test/autonomy-kernel.test.ts` | 5 个新命令 happy path；`plan.patch` CAS 版本冲突 `ok:false` 且 state 不变；DAG 环拒绝；写路径/hotspot 自动串行无环且顺序确定；`WorkUnit` 状态机迁移与删单元依赖剪枝；`hypothesis`/`decision` 账本；`KernelState` 序列化向后兼容；`detectStagnation` 四信号与最佳轮次；`fast-check`（80 runs 固定 seed）随机 patch 保证无环、不变量成立、版本号严格 +1 |
+| Policy 纯策略单测（3 项） | `packages/policy/test/triage-protected.test.ts` | `protectedPaths` R0 压过 `writeRoots` auto-allow、写/shell 重定向拒而只读放行、`role` 字段合法；`triageFailure` infra 信号 vs 断言失败区分及 `codeModificationAllowed`；`detectTestTampering` 各模式命中与正常测试不误报 |
+| Workbenchd 集成测试（9 项，workbenchd 共 26 项测试全过） | `apps/workbenchd/test/autonomy-supervision.test.ts` | ① 真 `HostToolBridge` 双工具 `set_host_tools`/`host_tool_call`/`host_tool_result` 往返 → `outcome_reported`/`hypothesis_recorded` 落账、Core `jobs` 行 exit 0、`outcomeCrossCheck.matches=true`、verified `done`；② 受保护测试篡改 sha256 拦截→字节恢复→`paused_human`、0 次自动重试、0 次 Job 执行；③ 非保护路径 `package.json` test script 篡改 diff 前置拦截（命令 0 执行）；④ 人工 `manual` criterion gate 审批后 `criteriaPassed=2` verified `done`；⑤ `actionDigest` 错值拒/对值过/执行前校验；⑥ `steer` 注入不发第二条 prompt；⑦ `auto` 排队合并后续轮完成后才 `done`；⑧ `interrupt` 抑制被中断回合验收且顺序正确；⑨ 隔离 worktree 回滚 treeHash 精确复原与非隔离主 checkout 回滚拒绝 |
+| 自主闭环 E2E（6 场景全过，零 token） | `test-e2e/m0/run-all.mjs`（S1/S3 亦新增 Core 独立验证 `passed` 断言） | **S5 谎报拦截自修复**：首轮 fake 不改代码却通过真 `wb_outcome_report` 声称全过并 settle → Core 独立跑测试失败（账本序列精确断言 `failed` → `passed`）、`outcomeCrossCheck.claimedButNotChanged` 抓到谎报的 `src/calc.js` → 自动发含 `Workbench Core 自动验收未通过` 的修复 prompt（`prompt_seen` 精确为 2 次）→ 修复后 Core 二次验证通过 → `done`、worktree 测试 exit 0、treeHash 一致。**S6 保护篡改拦截**：fake 改源码+篡改受保护测试 → Core 判 `anti_cheat_rejected`、worktree 测试文件 sha256 字节复原、`paused_human`、无自动重试、主 checkout 未变 |
 
 ---
 
@@ -395,9 +401,9 @@ export interface AdvisoryConsultPort {
 
 ## 13. 量化验收指标（Super-agent 效果度量）
 
-1. **谎报完成拦截率（False-Done Catch Rate）**：注入谎报完成的脚本 agent，Core 独立验收拦截率必须 **100%**（本次 S5 E2E 实测为硬断言）。
+1. **谎报完成拦截率（False-Done Catch Rate）**：注入谎报完成的脚本 agent，Core 独立验收首轮拦截率必须 **100%**（S5 E2E 已实测通过：首轮 `failed` 后才进入自修复，绝无直接 `done`）。
 2. **受保护测试篡改拦截与恢复率**：篡改 `protectedPaths` 的注入测试必须 100% 被识别、受保护文件 100% 字节还原、任务 `done` 次数为 0（本次 S6 E2E 实测为硬断言）。
 3. **自动修复收敛与轮数上界**：`product_code` 首轮失败经自动修复后收敛轮数分布（平均 ≤ 2 轮），超限任务诚实落 `failed`/`paused_human`，绝不无限烧预算。
 4. **基础设施故障零代码修改率**：`infra_env` 故障注入时业务源码变更文件数恒为 **0**（triage 单测 + supervisor 行为断言）。
-5. **跨轮/跨 Harness 重走死路率**：修复 prompt 中显式携带近期 `RejectedApproaches`（本次集成测试断言 repair prompt 含前轮失败记录；M1 验收断言 B harness Capsule 含 `rejectedApproaches` 高优先区）。
-6. **插话不丢字/不提前完成率**：慢回合中 `auto` 插话 100% 被投递且 run 在后续指令完成前不被标 `done`（本次集成测试硬断言）。
+5. **跨轮/跨 Harness 重走死路率**：Kernel `hypothesis.record(status='rejected')` 已写入账本并在 `buildRepairPrompt` 中注入近期 `RejectedApproaches`（M1 继续验收 B harness Capsule 含 `rejectedApproaches` 不可截断分区）。
+6. **插话不丢字/不提前完成率**：慢回合中 `auto` 插话 100% 被投递且 run 在后续指令完成前不被标 `done`（已在 `autonomy-supervision.test.ts` 硬断言通过）。
