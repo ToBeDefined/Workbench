@@ -93,8 +93,8 @@ export function checkFileSpecifiers({ relFile, specifiers, byDir, byNpmName, con
       if (pkgDir === 'packages/contracts' && isSrc) {
         at(`@wb/contracts src must be zero-Node-IO contract code and must not import '${spec}'`);
       }
-      if (pkgDir === 'packages/kernel' && isSrc && (FORBIDDEN_PURE_IO_BUILTINS.has(spec) || spec === 'node:fs' || spec === 'fs' || spec === 'node:fs/promises' || spec === 'fs/promises' || spec === 'node:crypto' || spec === 'crypto' || spec === 'node:os' || spec === 'os' || spec === 'node:process' || spec === 'process')) {
-        at(`${pkgDir} pure domain layer must not import IO builtin '${spec}'`);
+      if (pkgDir === 'packages/kernel' && isSrc && BUILTIN_SET.has(spec)) {
+        at(`kernel pure domain layer forbids all node:* builtin imports (got '${spec}')`);
       }
       if (pkgDir === 'packages/policy' && isSrc && FORBIDDEN_PURE_IO_BUILTINS.has(spec) && !['node:fs', 'fs', 'node:fs/promises', 'fs/promises'].includes(spec)) {
         at(`${pkgDir} policy layer must not import process/network/db IO builtin '${spec}' (path realpath via node:fs allowed)`);
@@ -252,13 +252,13 @@ function runSelfTest() {
 
     // 2. Violating imports (layer violation, bare root, deep src, node:fs in policy, testkit in src, undeclared external) -> non-zero
     setupFixture([
-      `import fs from 'node:fs';`,
+      `import { spawn } from 'node:child_process';`,
       `import x from '@wb/contracts';`,
       `import y from '@wb/contracts/src/internal';`,
       `import { z } from '@wb/storage/zod-helper';`,
       `import { something } from '@wb/testkit/helpers';`,
       `import p from 'left-pad';`,
-      `console.log(fs, x, y, z, p, something);`,
+      `console.log(spawn, x, y, z, p, something);`,
       '',
     ].join('\n'));
     // Fix storage subpath to an actually predeclared one so this test specifically tests layer rule on @wb/storage
@@ -272,7 +272,7 @@ function runSelfTest() {
     if (badRun.status === 0) {
       throw new Error('self-test: violating fixture must return non-zero exit code');
     }
-    if (!badRun.stderr.includes('node:fs') || !badRun.stderr.includes('not allowed to import @wb/storage')) {
+    if (!badRun.stderr.includes('node:child_process') || !badRun.stderr.includes('not allowed to import @wb/storage')) {
       throw new Error(`self-test: violation report missing expected reasons:\n${badRun.stderr}`);
     }
 
