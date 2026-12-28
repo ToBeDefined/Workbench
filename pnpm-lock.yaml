@@ -90,6 +90,21 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/context:
+    dependencies:
+      '@wb/artifacts':
+        specifier: workspace:*
+        version: link:../artifacts
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@wb/storage':
+        specifier: workspace:*
+        version: link:../storage
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/contracts:
     dependencies:
       zod:
