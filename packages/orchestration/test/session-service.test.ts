@@ -62,6 +62,7 @@ class FakeSessionHandle implements AgentSessionHandle {
   closedWith: { park?: boolean } | null = null;
   backgroundWriterActive = false;
   canYield = true;
+  failNextSend = false;
   history: Array<{ role: string; text: string; content: string; nativeSeq: number }> = [];
   private seq = 0;
   private closed = false;
@@ -108,6 +109,7 @@ class FakeSessionHandle implements AgentSessionHandle {
 
   async send(input: PromptInput, _signal: AbortSignal) {
     if (this.closed) throw new Error('handle closed');
+    if (this.failNextSend) { this.failNextSend = false; throw new Error('injected send failure once'); }
     if (this.opts.failSend) throw new Error('injected send failure');
     const text = input.text ?? input.prompt ?? '';
     this.sentPrompts.push(text);
@@ -316,6 +318,28 @@ describe('SessionService core lifecycle', () => {
     await obs;
     ac.abort();
     expect(liveSeen.join('')).toContain('hello world');
+  });
+
+  it('does not confirm an uncertain failed-send delivery on an unrelated later session_settled', async () => {
+    const { db } = setupDb();
+    const dOmp = new FakeAgentDriver('omp-rpc');
+    const service = new SessionService({ db, drivers: { 'omp-rpc': dOmp } });
+    await service.openOrAttach({ threadId: 'th_unc', cwd: '/tmp', driverKind: 'omp-rpc', mode: 'managed' });
+    await service.prompt({ threadId: 'th_unc', text: 'turn 1' });
+    await service.waitForSettled({ threadId: 'th_unc', timeoutMs: 2_000 });
+
+    const h = dOmp.handles[0]!;
+    h.failNextSend = true;
+    const r2 = await service.prompt({ threadId: 'th_unc', text: 'turn 2 fails to send' });
+    expect(r2.status).toBe('uncertain');
+    const dId = String(r2.deliveryId);
+
+    // Trigger an unrelated session_settled via interrupt on idle handle
+    await service.interrupt({ threadId: 'th_unc' });
+    await new Promise((r) => setTimeout(r, 50));
+    const row = db.prepare('SELECT status FROM prompt_deliveries WHERE delivery_id = ?').get(dId) as { status: string };
+    expect(row.status).toBe('uncertain');
+    await service.closeAll();
   });
 
   it('rollbackConversationAndFiles refuses before touching files when rewind unsupported, honors explicit file_only fallback', async () => {

@@ -751,7 +751,7 @@ export class SessionService {
   }
 
   private confirmPendingDeliveriesForBinding(entry: ManagedSession): void {
-    const pending = this.deliveryRepo.listByBinding(entry.bindingId, { statuses: ['sent_awaiting_ack', 'uncertain'] });
+    const pending = this.deliveryRepo.listByBinding(entry.bindingId, { statuses: ['sent_awaiting_ack'] });
     for (const before of pending) {
       if (before.status === 'delivered' || before.status === 'superseded') continue;
       const rec = this.deliveryMachine.confirmDelivery(before.deliveryId, { eventSeq: 0 });
