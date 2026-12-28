@@ -13,6 +13,8 @@
     'autonomy-loop',
     'arch-layers',
     'workspace-strategy',
+    'pool-strategy',
+    'data-lifecycle',
     'context-handoff',
     'mobile-verify',
     'gitlab-delivery',
@@ -146,10 +148,10 @@
       `<button type="button" class="dl-nav-item" aria-current="${active ? 'page' : 'false'}" data-nav-href="${esc(href)}">${icon(iconName)}<span class="dl-nav-text">${esc(title)}${meta ? `<span class="dl-nav-meta">${esc(meta)}</span>` : ''}</span></button>`;
 
     const flowItems = sortedFlows
-      .map((f) => item(`#/flow/${f.id}`, f.shortTitle, f.badge, 'route', isCurrent('flow', f.id)))
+      .map((f) => item(`#/flow/${f.id}`, f.shortTitle, '', 'route', isCurrent('flow', f.id)))
       .join('');
     const mockItems = mocks
-      .map((m) => item(`#/mock/${m.id}`, m.shortTitle, m.badge, 'layers', isCurrent('mock', m.id)))
+      .map((m) => item(`#/mock/${m.id}`, m.shortTitle, '', 'layers', isCurrent('mock', m.id)))
       .join('');
 
     els.sidebar.innerHTML = `
@@ -299,15 +301,15 @@
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
             <div class="mk-flat-list">
               <div class="mk-sb-sec" style="padding:8px 12px"><span>流程图（点击即看 · 可播放）</span></div>
-              ${['autonomy-loop', 'workspace-strategy', 'context-handoff', 'mobile-verify'].map((id) => flowsById[id]).filter(Boolean).map((f) => `<button type="button" class="mk-flat-row" data-nav-href="#/flow/${f.id}">${icon('route', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">${esc(f.shortTitle)}</span><span class="mk-muted" style="font-size:11.5px">${esc(f.badge)} · ${f.nodes.length} 个节点</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>`).join('')}
+              ${['autonomy-loop', 'workspace-strategy', 'pool-strategy', 'context-handoff', 'mobile-verify'].map((id) => flowsById[id]).filter(Boolean).map((f) => `<button type="button" class="mk-flat-row" data-nav-href="#/flow/${f.id}">${icon('route', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">${esc(f.shortTitle)}</span><span class="mk-muted" style="font-size:11.5px">${esc(f.badge)} · ${f.nodes.length} 个节点</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>`).join('')}
             </div>
             <div class="mk-flat-list">
               <div class="mk-sb-sec" style="padding:8px 12px"><span>高保真界面设计稿（可操作）</span></div>
-              ${mocks.slice(0, 3).map((m) => `<button type="button" class="mk-flat-row" data-nav-href="#/mock/${m.id}">${icon('layers', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">${esc(m.shortTitle)}</span><span class="mk-muted" style="font-size:11.5px">${esc(m.badge)}</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>`).join('')}
+              ${['tern-desktop', 'pool-dashboard', 'tsp-cockpit'].map((id) => mocksById[id]).filter(Boolean).map((m) => `<button type="button" class="mk-flat-row" data-nav-href="#/mock/${m.id}">${icon('layers', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">${esc(m.shortTitle)}</span><span class="mk-muted" style="font-size:11.5px">${esc(m.badge)}</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>`).join('')}
             </div>
             <div class="mk-flat-list">
               <div class="mk-sb-sec" style="padding:8px 12px"><span>真实数据与契约映射</span></div>
-              <button type="button" class="mk-flat-row" data-nav-href="#/roadmap">${icon('activity', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">M0–M5 任务与波次矩阵</span><span class="mk-muted" style="font-size:11.5px">真实 139 任务数据 · 可点击检索</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>
+              <button type="button" class="mk-flat-row" data-nav-href="#/roadmap">${icon('activity', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">M0–M5 任务与波次矩阵</span><span class="mk-muted" style="font-size:11.5px">${globalThis.WB_PLAN_DATA.totals.tasks} 任务真实数据 · 可点击检索</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>
               <button type="button" class="mk-flat-row" data-nav-href="#/guide">${icon('shield-check', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">设计规范与代码文件映射</span><span class="mk-muted" style="font-size:11.5px">设计稿对应哪些 Luau/TS 模块与任务卡</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>
             </div>
           </div>
@@ -322,6 +324,8 @@
       ['原生 Diff Review + AI 批注', 'clients/tern-plugin/window/annotate.luau · window.luau（cx.git:annotate + annotation click）· packages/forge-gitlab/src/discussions.ts', 'M2-PLG-03 / 05 · M4-GLB-04 · M4-VWR-03'],
       ['TSP 全屏工作流驾驶舱 / 原生 Mission Control', 'packages/tsp-panes/src/{mission-pane.tsx,runtime.ts}：官方 `@stencil-hq/tern`（1.0.6）TSX TSP SDK → surface.render 原生组件树；TSP-03 经 `wb pane open` 或 Luau `open-cockpit` 拉起', 'M2-TSP-01 · M2-TSP-02 · M2-TSP-03 · M2-PLG-05（window.luau 接线）'],
       ['多仓 WorkspaceSet 与 ChangeSet 跨仓交付（桌面稿可切「多仓工程」查看）', 'packages/workspace/src/multi/{repo-inventory,worktree-adapter,reflink-adapter,provider-router,composite-tree}.ts · packages/workflow/src/multi/* · packages/forge-gitlab/src/changeset-linker.ts', 'M0-CON-05 · M0-WSM-02 / 03 · M3-WSM-01 · M4-CHS-01'],
+      ['数据生命周期 / GC / 冷归档 / 快照恢复（流程图 data-lifecycle）', 'packages/storage/src/{event-store,outbox,receipts}.ts · packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts · packages/artifacts/src/{cas,links,gc,spool}.ts', 'M0-STO-01 · M0-STO-02 · M0-ART-01 · M1-DLC-01 · M1-LPB-01'],
+      ['目录池与并行互斥控制台（FutuClient1..N 多目录池）', 'packages/workspace/src/pool/{directory-pool-broker,lease-coordinator,host-lock,slot-snapshot-backup,slot-restore,ftc-adapter,script-bootstrap}.ts · packages/contracts/src/{pool,control/pool}.ts · apps/workbenchd/src/routes/pool.ts · apps/wb/src/commands/pool.ts', 'M0-CON-06 · M0-LPB-01 · M1-LPB-01 · M1-LPB-02 · M3-LPB-01'],
       ['远程 Web 审批（手机 + 桌面）', 'clients/web/src/views/{gates,tasks,task-detail,new-task}.js · reducer.js · api.js；服务端 packages/web-remote/src/server.ts', 'M5-WUI-01 · M5-WAP-01 · M5-SEC-02 · M5-DMN-01'],
       ['omp 原生 TSP 会话与 rewind', 'omp 自带 TSP（role:"omp.session" / omp.rewind）由 tern-surface 渲染；Core 只读观测用 omp-jsonl-tail.ts', 'M0-OMP-02 / 03 · M1-CTX-08'],
     ];

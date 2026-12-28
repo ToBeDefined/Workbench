@@ -852,7 +852,8 @@
         "@wb/workspace"
       ],
       "dependsOn": [
-        "M0-WSM-03"
+        "M0-WSM-03",
+        "M0-LPB-01"
       ],
       "files": [
         "packages/workspace/src/multi/reflink-adapter.ts",
@@ -869,21 +870,23 @@
         "`ReflinkSnapshotAdapter`：macOS 检测 APFS（`diskutil info` 或尝试小文件 `cp -c` clone 测试）用 `cp -Rc src dst`；Linux 用 `cp -a --reflink=auto`；不支持 CoW 文件系统默认拒绝超过 `maxNonCowBytes`（默认 8GB）的目录复制（报错建议改用 worktree 或显式提高阈值）",
         "`.git` 指针安全检查（硬红线）：若源目录中某仓库的 `.git` 是**文件**（worktree gitdir 指针或 submodule gitdir 指针）而非目录，禁止直接 `cp -Rc` 后两个目录共用同一外部 gitdir/index！处理：① 普通子模块（gitdir 指向父仓 `.git/modules/...`）给出明确报错或回退为对该仓执行 git worktree 克隆独立索引；② 对 linked worktree 指针文件拒绝裸复制并回退到 worktree/reflink 重建 gitdir；实现 `assertSafeToCloneGitDir(repoDir)` 并在测试中覆盖",
         "副本内清理陈旧 `.git/index.lock`（仅当目标副本内该文件存在且确认非本进程创建时删除副本内的 lock，绝不碰原目录 lock），记录 `mode: \"reflink\"` 到 `BoundRepo`；隔离副本内首个 commit 前不强制改分支（已有完整独立 `.git` 目录，分支操作都在副本 `.git` 内发生，不污染原仓 refs）",
-        "`InPlaceLockedAdapter`：仅在 `isolationPolicy === \"in-place-locked\"` 显式配置时启用：先在 Core DB 获取 `project_root` 级独占写者租约（复用 SQLite 锁表/事务条件写入，带超时与 fencingToken），其他任务遇到该租约进入排队或明确报 `WORKTREE_BUSY`；开始前把各仓当前 diff patch 与 HEAD SHA 写入 CAS 与备份 ref（`refs/workbench/backup/<task>/<ts>`，只新建不移动已有分支），返回 `mode: \"in-place\"` 绑定",
-        "`resolveWorkspaceAdapter({ spec, perRepoOverride? }): RepoIsolationMode` 纯函数路由：`single-git` 默认 worktree（reflink 备选）；`multi-git` 默认 worktree（逐仓不可用时按 override 或自动 fallback 该仓为 reflink，形成**混合模式 WorkspaceSet**）；`repo-manifest` 若含 `.repo` 强绑定建议 reflink（`--repo` 不进入隔离副本也能 git 操作）；显式 `in-place-locked` 走原地锁"
+        "`InPlaceLockedAdapter`：仅在 `isolationPolicy === \"in-place-locked\"` 显式配置时启用：通过 `LeaseCoordinator`（M0-LPB-01）申领 `kind: \"in-place\"`、`resourceKey: \"in-place:<realpath>\"`、`canonicalPath = realpathSync.native(projectRoot)` 的独占租约（复用 `001_core.sql` 预置的 `resource_leases` 表与部分唯一索引，带 fencingToken；**自动与所有目录池槽位及 project-root 租约做 realpath 祖先重叠互斥**——例如原地 `/Git` 与池槽位 `/Git/FutuClient2` 互斥）。其他任务遇到冲突进入有界排队或收到 `WORKTREE_BUSY`（路径重叠时 reasonCode `path_overlap`）。开始前把各仓当前 diff patch 与 `git bundle` HEAD/本地分支写入 CAS 与只新增备份 ref（`refs/workbench/backup/<task>/<ts>`），返回 `mode: \"in-place\"` 绑定；释放时先确认无本租约存活进程再释放租约",
+        "`resolveWorkspaceAdapter({ spec, perRepoOverride? })` 纯函数路由返回判别联合计划（不 import 池实现，只输出策略计划）：显式 `directory-pool` → `{ strategy: \"directory-pool\", poolSelector: spec.pool ?? {} }`（交由 M1-LPB-01 `PoolWorkspaceProvider` 申领槽位，slot 内各仓 mode=\"pool\"）；显式 `ftc-worktree` → `{ strategy: \"ftc-worktree\" }`（交由 M3-LPB-01 `FtcWorktreeProvider` 建壳仓 worktree 再 ftc 挂载子仓）；`single-git` 默认 `{ strategy: \"worktree\" }`（reflink 备选）；`multi-git` 默认 `{ strategy: \"multi-worktree\", perRepo: Record<repoId, RepoIsolationMode> }`（逐仓不可用时按 override 或自动 fallback 该仓为 reflink，形成**混合模式 WorkspaceSet**）；`repo-manifest` 若含 `.repo` 强绑定建议 reflink；显式 `in-place-locked` 返回 `{ strategy: \"in-place-locked\" }`"
       ],
       "steps": [
         "实现 `assertSafeToCloneGitDir` 与 CoW 能力探测（测试环境 APFS 上真实测 `cp -c`，在非 macOS 自动跳过或测 fallback 逻辑）",
         "实现 `reflink-adapter.ts`（argv 数组执行 `cp`，限制超时与大小预检，统计 clone 耗时）",
-        "实现 `in-place-adapter.ts` 的 DB 独占租约（可用独立小表 `project_inplace_locks`? **不能新建主库表绕过迁移**——改用 `001_core.sql` 已有的 `worktrees` 表存一条 `mode='in-place'` 记录并借助其唯一约束，或用 `command_receipts`/`gates`? 最干净：使用 `worktrees` 表 `repo_root` 对应列路径 + 应用层事务检查同 root_dir 是否存在未释放 worktrees/in-place 记录（在事务内 `SELECT ... WHERE path=? AND released_at IS NULL` + 立即 INSERT，BEGIN IMMEDIATE 串行化写事务保证跨进程原子互斥））",
-        "实现 `provider-router.ts` 纯函数路由（输入 topology、显式 policy、各仓探测能力返回每仓 `RepoIsolationMode` 与原因 reasonCode）",
+        "实现 `in-place-adapter.ts`：注入 `LeaseCoordinator` 调用 acquire，传入 `{ resourceKey: \"in-place:\" + canonicalRealpath(projectRoot), kind: \"in-place\", canonicalPath: canonicalRealpath(projectRoot) }`，获取统一租约（`resource_leases` 表已在 001_core.sql 预置，CHECK 强制 canonical_path 非空；**禁止**改用 `worktrees` 表——该表没有 `mode`/`released_at` 列），与目录池槽位共享同一套路径祖先重叠互斥",
+        "实现 `provider-router.ts` 纯函数路由（输入 topology、显式 policy（含 ftc-worktree / directory-pool）、pool 配置、各仓探测能力，返回上述判别联合策略计划与原因 reasonCode）",
         "编写测试覆盖 APFS CoW 快照修改互不影响（若环境支持）、非 CoW 阈值拒绝、`.git` 指针文件拒绝裸拷保护、两个并发 acquire 同一工程原地锁只有一个成功"
       ],
       "tests": [
         "`.git` 为含 `gitdir: /abs/...` 的指针文件时 assertSafeToCloneGitDir 抛安全错误且未发生复制",
         "并发 20 个请求 acquire 同一 projectRoot 的 in-place 锁：恰好 1 个成功，其余收到 WORKTREE_BUSY 或排队超时",
         "混合模式路由：multi-git 下某仓禁止 worktree 时返回该仓 reflink、其余 worktree 的混合计划",
-        "in-place 备份后原仓 HEAD 未移动、生成 refs/workbench/backup 前缀 ref 且不删任何未跟踪文件"
+        "in-place 备份后原仓 HEAD 未移动、生成 refs/workbench/backup 前缀 ref 且不删任何未跟踪文件",
+        "isolationPolicy 为 ftc-worktree / directory-pool 时 resolveWorkspaceAdapter 分别返回对应 strategy 计划",
+        "in-place 租约占住 `/Git` 时 `/Git/FutuClient2` 槽位租约被拒（反之亦然），而 `/Git/FutuClient1` 与 `/Git/FutuClient10` 互不阻塞"
       ],
       "verify": [
         "pnpm exec vitest run packages/workspace/test/workspace-adapter-router.test.ts",
@@ -894,6 +897,65 @@
         "不修改 packages/workspace/package.json"
       ],
       "gateKind": "integration"
+    },
+    {
+      "id": "M3-LPB-01",
+      "title": "目录池/ftc-worktree 接入路由、移动验证互斥与 `wb pool` 管理面（Control specs / 自动发现路由 / CLI / E2E）",
+      "stream": "pool",
+      "size": "M",
+      "priority": "P0",
+      "packages": [
+        "@wb/workspace",
+        "@wb/contracts",
+        "@wb/workbenchd",
+        "@wb/wb"
+      ],
+      "dependsOn": [
+        "M1-LPB-02",
+        "M3-WSM-01",
+        "M3-DEV-02"
+      ],
+      "files": [
+        "packages/workspace/src/pool/ftc-worktree-provider.ts",
+        "packages/workspace/test/ftc-worktree-provider.test.ts",
+        "packages/contracts/src/control/pool.ts",
+        "apps/workbenchd/src/routes/pool.ts",
+        "apps/wb/src/commands/pool.ts",
+        "apps/workbenchd/test/pool-routes.test.ts"
+      ],
+      "scope": "把 directory-pool 与 ftc-worktree 两种策略完整接入工作台执行链路与管理界面：ftc-worktree（壳仓 git worktree + 内部 ftc switch/mount 子仓）Provider、构建并发信号量与模拟器设备租约协同、Control API `pool.*` 与 `wb pool` CLI（列表/导入/准入/排空/隔离对账）以及多任务真实并发 local-e2e 验证。",
+      "nonGoals": [
+        "不修改 `control/registry.ts`、`composition.ts`、`bin.ts`、`package.json`（遵循自动发现规则：`routes/pool.ts` 导出 register、`commands/pool.ts` 导出 command、control/pool.ts 导出 specs 由路由直接挂载注册）",
+        "E2E 测试只用临时目录夹具壳仓/子仓与假 ftc 脚本，不碰真实 FutuClient1..6、不连真实远端 GitLab、不碰非自有模拟器"
+      ],
+      "interfaces": [
+        "`FtcWorktreeProvider`（`ftc-worktree-provider.ts`）：`create({ spec, taskId, runnerId, baseRef, auth, ftcAdapter, leaseCoordinator, db, stateDir })`：① 对 FutuClient 壳仓（含 `.futuclient-root` 的根仓）在 `<stateDir>/tasks/<taskId>/ws` 执行 `git -C <sourceRepo> worktree add --detach <dst> <baseSha>`（复用 M0-WSM-01 git 执行器与 GitLimiter；**用 `git-common-meta` 短时互斥租约包裹 `worktree add/remove` 元数据写**，普通 checkout 完成后立即释放该短租约）；② 断言 `<dst>/.futuclient-root` 为普通文件；③ 在 `<dst>` 内调用 M1-LPB-02 `FtcWorkspaceAdapter`：进入已有分支用 `prepareBaseline`（`switch` 恢复登记模块范围；子仓 clone 自动受益于 `~/.ftc/repositories` 用户级克隆缓存——保持 `FTC_REPOSITORY_CACHE` 启用、不设 CI=true）；创建全新需求分支仅在 `auth` 允许时用 `createRequirement`（local-only 时按 help 支持加 `--no-push`）；④ 用 M0-WSM-03 `computeWorkspaceSnapshot` 计算 worktree 内各仓 treeHash（此时各子仓是独立 clone 而非 linked worktree，快照遍历用 `scanGitRepos` 枚举）；⑤ 释放时先走 FtcAdapter/备份流程保护未交付改动，再同样持 `git-common-meta` 短租约执行 `git worktree remove`（只删 `<stateDir>/tasks/<taskId>` 前缀下 DB 登记的目录）",
+        "**构建与设备资源互斥编排**（提供 `withPooledVerificationResources` 辅助供 WorkflowExecutor 调用）：同时申领 `build-permit` 信号量（`resourceKey = \"build-permit:heavy:\" + i`，`i ∈ [0, machineHeavyBuildSlots)`，默认 `machineHeavyBuildSlots = 2` 可在 stateDir 配置调整，用 LeaseCoordinator 非阻塞试 N 个 permit 槽位实现原子计数信号量）+ 既有 `DeviceBroker` 模拟器 UDID 租约（**统一按 LeaseCoordinator 规范顺序先拿 build-permit 再请求设备租约，释放逆序**），避免两个并行池任务在一台模拟器上装同 Bundle ID 互踩或同时全量编译把机器 CPU/内存打满；槽位内构建目录/DerivedData 默认每槽位固定路径（`~/.workbench/derived-data/<slotId>` 或槽内既有 DerivedData，跨任务保留增量热缓存但不同槽位互不共享）",
+        "`control/pool.ts`：`poolControlSpecs` 遵循 `ControlMethodSpec`（`ControlMethodSpec` 类型从 `control/core.ts` 或 M0-CON-04 导出位置相对/子路径导入）：`pool.list`（query，列出池与槽位状态、ownerTaskId、分支、treeHash 摘要、fencingGeneration、cache 热标记与 quarantine reason）、`pool.import`（command，`requiredScope` 本机控制权限，导入目录默认 `admission_pending`）、`pool.admit`（command）、`pool.disable` / `pool.drain`（command，drain 支持 `drainAfterRelease`）、`pool.reconcile`（command，对 quarantined 槽位重跑备份与健康检查：通过则回 available，失败返回原因绝不强放）、`pool.inspect`（query，返回某槽位活跃租约、进程组、CAS 备份 artifact sha256 与 bundle 恢复指引命令文本）。**不修改 `control/registry.ts`**",
+        "`apps/workbenchd/src/routes/pool.ts`：导出 `export function register(router, ctx): void`（符合 `router-loader.ts` 自动发现）：用 `poolControlSpecs` 在 `router` 上注册上述 `pool.*` handler；通过 WeakMap<db, PoolRuntime> 惰性单例创建/复用本机 `LeaseCoordinator` + `DirectoryPoolBroker` + `FtcWorkspaceAdapter`（stateDir 来自 `ctx.config.stateDir` 或 ctx 既有配置字段，做好缺省兼容不破坏既有路由），优雅停机钩子（若 ctx 暴露 onClose）只关闭空闲 broker 连接不强行释放 active 槽位（留给 reconcile）",
+        "`apps/wb/src/commands/pool.ts`：导出 `export const command = { name: \"pool\", summary, flags, async run(args, ctx) }`（`name` 全局唯一，符合 M0-CLI-01 `bin.ts` 自动发现；绝不修改 `bin.ts`）：子命令内部解析 `args._`：`wb pool list [--pool ID] [--all]`、`wb pool import --dir <父目录或槽位路径> --ownership dedicated|borrowed --name <名>`（打印“默认待准入 admission_pending，不会自动派发任务”提示）、`wb pool admit <slotId>`、`wb pool drain <slotId>` / `wb pool undrain <slotId>`、`wb pool disable <slotId>`、`wb pool quarantine <slotId>` / `wb pool reconcile <slotId>`、`wb pool inspect <slotId>`。`ctx.json` 为 true 时 stdout 只输出合法 JSON，人类可读表格/提示输出仅走非 json 分支（遵循既有 cli-kit 模式）"
+      ],
+      "steps": [
+        "实现 `ftc-worktree-provider.ts` 与测试（临时壳仓含 `.futuclient-root` 与 `cli/` 目录 + 本地 bare 子仓 origin，配合假 ftc switch 在 worktree 内 clone 子仓：验证两个并发任务各自 worktree 子仓互不影响，且 `worktree add/remove` 在 git-common-meta 互斥下无 `.git/worktrees` 元数据竞争）",
+        "实现 `control/pool.ts` Zod specs 与 `routes/pool.ts` 自动发现挂载（测试用真实 `loadRouteModules` 加载 routes 目录或单测注册器验证 `pool.*` 可调、无重复方法名）",
+        "实现 `commands/pool.ts`（单文件二级子命令解析，json 输出纯净性测试）与 `withPooledVerificationResources`（模拟 4 个并发任务争抢 `machineHeavyBuildSlots=2` 与 2 台模拟器：同一时刻重型构建并发数 ≤2 且同一模拟器不被两个任务同时持有）",
+        "编写 `pool-routes.test.ts` 集成 E2E（临时 sqlite + 6 个模拟 FutuClient 目录 fixture + 假 ftc 脚本）：验证 HTTP/UDS 或内存 router 调用链下导入→未 admit 不可分配→admit 2 个专用槽位→3 个并发任务申领只有 2 个获得→第 3 个 pool_exhausted 而非抢用户目录→释放后热缓存保留并回到 available"
+      ],
+      "tests": [
+        "ftc-worktree 两个并发任务在各自 worktree 内通过假 ftc 挂载同一子仓不同分支文件，两边内容与 `.git` 完全独立，释放后源壳仓 `git worktree list` 干净且源仓 HEAD/工作区不变",
+        "`wb pool import` 默认产生的槽位 `enabled=false` 且 `state=admission_pending`，`wb pool list --json` stdout 可被 `JSON.parse` 一次解析成功",
+        "quarantined 槽位调用 `pool.reconcile`：现场仍有未归档异常时不回 available；现场可安全备份并还原到 baseline 时回 available 且 `pool.list` 状态同步",
+        "同时申领 build-permit + 设备租约时严格先 permit 后 device，异常取消中途也已拿到的 permit 不泄漏（全部最终释放）"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/workspace/test/ftc-worktree-provider.test.ts apps/workbenchd/test/pool-routes.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "不修改 control/registry.ts、apps/workbenchd/src/composition.ts、apps/wb/src/bin.ts 或任何 package.json",
+        "提供的 Tern/原生面板或后续 Viewer 可直接消费 `pool.list`/`pool.inspect` 数据模型（与 HTML 设计册 `pool-dashboard` 原型字段一致）"
+      ],
+      "gateKind": "local-e2e"
     }
   ]
 }

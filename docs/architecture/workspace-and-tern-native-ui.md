@@ -133,7 +133,9 @@ interface WorkspaceSet {
 | --- | --- | --- | --- | --- | --- |
 | **`worktree`**（单仓/多仓默认主力） | 每仓 `git worktree add --detach <任务根>/<relPath> <baseSha>`；可选叠加冻结 baseline patch | 通过显式 baseline overlay 叠加；不带编译缓存（首次全量编译） | **完全保持**（每仓路径 `relPath` 与原工程一致） | 最强（`.git` linked worktree 完全独立，git 自身还禁止同一分支同时 checkout 到两个 worktree） | 单仓工程；多仓工程里正常的 git 子仓库 |
 | **`reflink-snapshot`**（CoW 文件系统快照，不用 worktree） | macOS APFS：`cp -Rc`（clonefile 写时复制）；Linux：`cp -a --reflink=auto` | **完整保留** `.git`、分支、stash、未提交改动、未跟踪文件，甚至增量编译缓存 | 保持（目录树整体原样复制到任务根） | 强（每个副本有独立 `.git` 目录时，所有 git 写入只发生副本内） | 多仓 `repo` manifest 布局、submodule 复杂布局、带大量未提交调试状态、想复用增量编译缓存、某仓 worktree 失败降级 |
-| **`in-place-locked`**（原地独占逃生门，显式开启才用） | 直接在原目录执行，但持有 Core DB 级**工程独占写锁** | 原地即原状 | 完全不变（绝对路径 100% 不变） | 逻辑互斥隔离（并发隔离=0，靠串行化防踩踏） | 脚本写死绝对路径且无法改、`repo` 强绑定原路径且不支持 reflink 的极端工程 |
+| **`in-place-locked`**（原地独占逃生门，显式开启才用） | 直接在原目录执行，通过 `LeaseCoordinator` 持有 `resource_leases` 独占租约并与所有池槽位做 realpath 祖先重叠互斥 | 原地即原状（启动前 bundle+patch 备份） | 完全不变（绝对路径 100% 不变） | 逻辑互斥隔离（并发隔离=0，靠串行化防踩踏） | 脚本写死绝对路径且无法改、`repo` 强绑定原路径且不支持 reflink 的极端工程 |
+| **`ftc-worktree`**（FutuClient 壳仓专用隔离） | 对壳仓 `git worktree add --detach`，再在该 worktree 内用 `ftc switch`（或授权后 `create`）挂载子仓（子仓为独立 clone，受益于 `~/.ftc/repositories` 对象缓存） | 子仓源码 checkout 快，编译目录冷/中 | 壳仓与子仓布局一致 | 强（壳仓 linked worktree + 独立子仓 `.git`；需遵守 ftc 远端发布纪律） | FutuClient 工程希望任务级干净隔离、不要求共享原目录热编译缓存的场景 |
+| **`directory-pool`**（多本地目录槽位池，正对 `FutuClient1..N`） | 预置或导入多个长期本地目录槽位（如 `/Users/tbd/Git/FutuPool/A1..A4`），每槽本身是完整多仓工作区；按租约独占申领，两阶段释放时备份并精准还原回槽位基线 | **热缓存**（保留 `Pods/`、`build/` 与槽位 DerivedData） | 槽位内部相对布局不变 | 强（`LeaseCoordinator` 四层互斥：SQLite 唯一租约 + 宿主锁库 + realpath 祖先重叠 + 进程/编译/设备互斥；导入目录默认待准入不抢） | 壳仓 `ftc` 或脚本拉子仓的重编译多仓工程、习惯用多个本地目录并行开发的团队/个人（详见专篇 `directory-pool-and-parallel-mutex.md`） |
 
 ### 3. `multi-worktree` 的关键设计细节
 
@@ -178,7 +180,8 @@ APFS 的 `clonefile`（`cp -c` / `cp -Rc`）是**写时复制**：创建副本�
 projectKey: client-suite
 workspaceRoot: /Users/tbd/work/client-suite
 topology: multi-git                # single-git | multi-git | submodules | repo-manifest | plain
-isolationPolicy: auto              # auto | worktree | multi-worktree | reflink-snapshot | in-place-locked
+isolationPolicy: auto              # auto | worktree | multi-worktree | ftc-worktree | directory-pool | reflink-snapshot | in-place-locked
+# 当 isolationPolicy 为 directory-pool 时可配 pool（PoolSelector，ownership 默认 dedicated 不抢用户目录）与 bootstrap（kind: ftc 或 script）——完整示例见 directory-pool-and-parallel-mutex.md §四
 includeBaselineChanges: true       # 启动时冻结携带原目录未提交改动
 
 repos:                             # 显式清单最可靠；也支持只写 exclude 自动扫描
@@ -231,6 +234,7 @@ GitLab 一个 MR 只能属于一个 project。多仓工程改了一个功能往�
 
 - **跨 Runner 迁移**：`M5-XFR-01` 的 `WorkspaceBundle` 在多仓模式下导出为 **WorkspaceSet Bundle**（manifest 记录 `repos[]` 各自的 `relPath`、打包归档与 `perRepoTreeHashes`，在目标 Runner 上按相同相对目录结构重组后校验 `compositeHash` 一致）。`in-place` 模式工作区不参与自动跨机 bundle 迁移（只迁移隔离副本）。
 - **对现有 Backlog 的处理（增量扩展，不推翻重排）**：
-  - `001_core.sql` 直接预置新增 4 张多仓/变更集表（已用 `node:sqlite` 验证 24 张逻辑表全部建表、部分唯一索引与完整性通过），无跨里程碑迁移序号空洞。
+  - `001_core.sql` 直接预置新增多仓/变更集 4 表与目录池/互斥/备份 4 表（`directory_pools`, `pool_slots`, `resource_leases`, `pool_backups`；已用 `node:sqlite` 验证全库 **28 张逻辑表**全部建表、部分唯一索引、CHECK、触发器与完整性通过），无跨里程碑迁移序号空洞。
+  - **2026-12-28 后续扩展（`FutuClient1..N` 目录池模式）**：再增 `M0-CON-06`、`M0-LPB-01`、`M1-LPB-01`、`M1-LPB-02`、`M3-LPB-01` 共 5 个任务（随后数据管理扩展再加 `M1-DLC-01` 等，当前全 Backlog 153 任务），原地扩展 `M0-CON-05`/`M0-WSM-02`/`M3-WSM-01`；完整设计与冻结契约见 [`directory-pool-and-parallel-mutex.md`](./directory-pool-and-parallel-mutex.md) 与 `interface-freeze.md` §10。
   - 新增 **5 个多仓任务**：`M0-CON-05`（契约）、`M0-WSM-02`（拓扑探测/配置）、`M0-WSM-03`（多仓 worktree 编排 + 基线 overlay + compositeHash）、`M3-WSM-01`（reflink 快照 + in-place 锁 + 路由选择器）、`M4-CHS-01`（ChangeSet 多 MR 交付与聚合 CI）。全部只新增文件、不改兄弟任务文件。
   - 原有 `M0-WSM-01` 继续作为单仓 git 底层工具与 worktree 基础层被多仓适配器复用；`M4-GLB-04`/`M4-CIW-01` 的单仓实现由 `M4-CHS-01` 通过 Port 组合调用。

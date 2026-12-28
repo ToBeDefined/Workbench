@@ -13,9 +13,12 @@ for (const f of [
   'flows-context-ui.js',
   'flows-delivery-remote.js',
   'flows-workspace.js',
+  'flows-pool.js',
+  'flows-data.js',
   'plan-data.js',
   'mockups-core.js',
   'mockups-more.js',
+  'mockups-pool.js',
 ]) {
   const p = path.join(JS_DIR, f);
   if (fs.existsSync(p)) await import(pathToFileURL(p).href);

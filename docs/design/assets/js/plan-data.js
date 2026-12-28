@@ -3,16 +3,16 @@ globalThis.WB_PLAN_DATA = {
   "generatedFrom": "plan/meta.json + plan/tasks/*.json",
   "title": "个人 AI 开发工作台实施任务 Backlog",
   "totals": {
-    "tasks": 147,
-    "wu": 331,
+    "tasks": 153,
+    "wu": 347,
     "sizes": {
       "S": 9,
-      "M": 115,
-      "L": 23
+      "M": 119,
+      "L": 25
     },
     "globalCriticalWu": 53,
     "globalCriticalTaskCount": 18,
-    "globalMaxStaticWaveWidth": 23
+    "globalMaxStaticWaveWidth": 24
   },
   "globalCriticalChain": [
     "M0-ENG-01",
@@ -39,15 +39,15 @@ globalThis.WB_PLAN_DATA = {
       "id": "M0",
       "slug": "foundation",
       "name": "M0 · 工程地基、持久状态机、omp RPC 最小闭环",
-      "goal": "建立可独立运行的 workbenchd + wb CLI（UDS JSON-RPC）+ SQLite 事件/Outbox + 纯 TaskKernel + OmpRpcDriver + 隔离 worktree/最小策略/JobRunner，并在实现大量功能前完成 omp RPC 与移动端权限/点击两个高风险 Spike。",
+      "goal": "建立可独立运行的 workbenchd + wb CLI（UDS JSON-RPC）+ SQLite 事件/Outbox + 纯 TaskKernel + OmpRpcDriver + 隔离 worktree/最小策略/JobRunner，并在实现大量功能前完成 omp RPC 与移动端权限/点击两个高风险 Spike。 同时预置目录池与统一资源租约表并实现 `LeaseCoordinator`（realpath 重叠互斥与 SQLite 宿主锁库）。",
       "entryGate": "主架构文档与本实施计划已评审；本机 Node 24 与已安装 omp 19.8.15 可用；开发测试使用独立临时目录，不触碰用户 ~/.workbench（若不存在则创建 0700）以外的用户配置。",
       "exitDemo": "1) `wb doctor` 通过；2) 在临时 git 仓库 `wb task run` 驱动 omp 写一个函数和单测并跑过；3) 中途 SIGKILL workbenchd 后重启，账本/outbox/binding 正确恢复且无第二写者；4) omp RPC 录制 fixture 覆盖 host tools/URI/ask/settled；5) 本任务自建 WB-Spike 模拟器完成 describe-ui + 无害点击且只清理自己创建的 UDID。",
       "dogfoodStage": "人工+交互式 coding agent 在独立 git worktree 实现；M0 后期用 `scripts/plan/validate-and-render.mjs next` 按依赖波次派单。",
-      "count": 29,
-      "wu": 66,
+      "count": 31,
+      "wu": 70,
       "sizeCounts": {
         "S": 2,
-        "M": 22,
+        "M": 24,
         "L": 5
       },
       "waveCount": 10,
@@ -58,19 +58,19 @@ globalThis.WB_PLAN_DATA = {
       "id": "M1",
       "slug": "acp-context",
       "name": "M1 · ACP 多 harness 与跨 Harness ContextFabric",
-      "goal": "实现严格 ACP v1 Driver（含 HostTools、子代理只读约束、CommandPolicy）、ContextFabric（Capsule/预算选择/delta/投递对账/代码 treeHash 对齐）、统一 ToolGateway（omp host tools + wb:// + stdio MCP）以及多 harness SessionService 切换。",
+      "goal": "实现严格 ACP v1 Driver（含 HostTools、子代理只读约束、CommandPolicy）、ContextFabric（Capsule/预算选择/delta/投递对账/代码 treeHash 对齐）、统一 ToolGateway（omp host tools + wb:// + stdio MCP）以及多 harness SessionService 切换。 落地 `DirectoryPoolBroker`（默认不抢用户目录、CAS bundle+patch 备份与保缓存精准还原、quarantine）及 `ftc`/脚本引导适配器。",
       "entryGate": "M0 退出门全部通过；omp RPC live fixture 已归档；storage/core schema 稳定。",
       "exitDemo": "在 omp 完成需求分析与一半实现并留下失败测试 → 切换到 Claude ACP 继续 → 再切回 omp/Codex：目标/验收/ADR 版本/已排除假设与代码 treeHash 一致；注入 handoff 投递响应丢失后不重复注入；只读观察 Tern 内手开的 omp JSONL 不抢写。",
       "dogfoodStage": "可用 M1 SessionService + Capsule 派独立 coding agent 实现 M2 互不重叠的纯 TS 包（Facade 子模块、Policy 规则、测试工具）。",
-      "count": 23,
-      "wu": 51,
+      "count": 26,
+      "wu": 61,
       "sizeCounts": {
         "S": 1,
-        "M": 19,
-        "L": 3
+        "M": 20,
+        "L": 5
       },
       "waveCount": 8,
-      "maxWaveWidth": 7,
+      "maxWaveWidth": 8,
       "localCriticalWu": 22
     },
     {
@@ -96,15 +96,15 @@ globalThis.WB_PLAN_DATA = {
       "id": "M3",
       "slug": "mobile-workflow",
       "name": "M3 · iOS/Android 模拟器验证闭环、完整 WorkflowDirector 与首批 Rust 热路径",
-      "goal": "实现 Job/构建工具链（xcodebuild/xcresult/Gradle/JUnit）、WB 专用模拟器池与租约隔离、baguette/sim-use/maestro 三 Adapter、Evidence 绑 treeHash 与防作弊 Gate、停滞断路器与 YieldGovernor、端到端 WorkflowExecutor，并落地 Rust sidecar 首批热路径与 TS fallback 差分测试。",
+      "goal": "实现 Job/构建工具链（xcodebuild/xcresult/Gradle/JUnit）、WB 专用模拟器池与租约隔离、baguette/sim-use/maestro 三 Adapter、Evidence 绑 treeHash 与防作弊 Gate、停滞断路器与 YieldGovernor、端到端 WorkflowExecutor，并落地 Rust sidecar 首批热路径与 TS fallback 差分测试。 接入 `directory-pool` / `ftc-worktree` 策略与 `wb pool` 管理面，原地锁统一走 `resource_leases`。",
       "entryGate": "M2 退出门通过；M0 的移动端权限 Spike 结论已落地为 doctor/权限引导；专用模拟器池命名空间与清理安全测试就绪。",
       "exitDemo": "一句话 iOS 小功能任务与 Android 小功能任务各自在独立 worktree 和模拟器完成实现→构建→安装→UI 验证→失败自修→截图证据包；注入模拟器掉线判为 infra_error 不乱改代码；故意改验收测试被 anti-cheat 拦截；大日志/树哈希在 Rust 加速下结果与 Git/基准一致。",
       "dogfoodStage": "用 Workbench M3 端到端工作流实现 M4 的独立 Capability Pack（domain packs、Viewer 映射模块）与测试。",
-      "count": 35,
-      "wu": 80,
+      "count": 36,
+      "wu": 82,
       "sizeCounts": {
         "S": 4,
-        "M": 24,
+        "M": 25,
         "L": 7
       },
       "waveCount": 8,
@@ -967,7 +967,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 3,
       "globalWave": 3,
-      "downstreamWu": 14,
+      "downstreamWu": 20,
       "onCriticalPath": false,
       "filesCount": 2,
       "files": [
@@ -989,11 +989,12 @@ globalThis.WB_PLAN_DATA = {
       "stream": "workspace",
       "dependsOn": [
         "M0-CON-05",
-        "M0-WSM-01"
+        "M0-WSM-01",
+        "M0-CON-06"
       ],
       "localWave": 5,
       "globalWave": 5,
-      "downstreamWu": 12,
+      "downstreamWu": 16,
       "onCriticalPath": false,
       "filesCount": 3,
       "files": [
@@ -1020,7 +1021,7 @@ globalThis.WB_PLAN_DATA = {
       ],
       "localWave": 6,
       "globalWave": 6,
-      "downstreamWu": 10,
+      "downstreamWu": 14,
       "onCriticalPath": false,
       "filesCount": 4,
       "files": [
@@ -1028,6 +1029,62 @@ globalThis.WB_PLAN_DATA = {
         "packages/workspace/src/multi/baseline-overlay.ts",
         "packages/workspace/src/multi/composite-tree.ts",
         "packages/workspace/test/multi-worktree-set.test.ts"
+      ],
+      "packages": [
+        "@wb/workspace",
+        "@wb/storage"
+      ]
+    },
+    {
+      "id": "M0-CON-06",
+      "title": "`DirectoryPool` / `PoolSlot` / `ResourceLease` 与脚本引导契约",
+      "milestone": "M0",
+      "size": "M",
+      "wu": 2,
+      "priority": "P0",
+      "gateKind": "unit",
+      "stream": "contracts",
+      "dependsOn": [
+        "M0-CON-05"
+      ],
+      "localWave": 4,
+      "globalWave": 4,
+      "downstreamWu": 18,
+      "onCriticalPath": false,
+      "filesCount": 2,
+      "files": [
+        "packages/contracts/src/pool.ts",
+        "packages/contracts/test/pool-contracts.test.ts"
+      ],
+      "packages": [
+        "@wb/contracts"
+      ]
+    },
+    {
+      "id": "M0-LPB-01",
+      "title": "统一互斥租约协调器 `LeaseCoordinator`（realpath 祖先重叠 + DB 部分唯一索引 + SQLite 宿主锁库 + fencing）",
+      "milestone": "M0",
+      "size": "M",
+      "wu": 2,
+      "priority": "P0",
+      "gateKind": "integration",
+      "stream": "pool",
+      "dependsOn": [
+        "M0-CON-06",
+        "M0-STO-02",
+        "M0-WSM-01"
+      ],
+      "localWave": 5,
+      "globalWave": 5,
+      "downstreamWu": 12,
+      "onCriticalPath": false,
+      "filesCount": 5,
+      "files": [
+        "packages/workspace/src/pool/lease-coordinator.ts",
+        "packages/workspace/src/pool/path-guards.ts",
+        "packages/workspace/src/pool/host-lock.ts",
+        "packages/workspace/test/lease-coordinator.test.ts",
+        "packages/workspace/test/path-guards.test.ts"
       ],
       "packages": [
         "@wb/workspace",
@@ -1721,6 +1778,99 @@ globalThis.WB_PLAN_DATA = {
       "packages": [
         "@wb/wb",
         "@wb/testkit"
+      ]
+    },
+    {
+      "id": "M1-LPB-01",
+      "title": "目录池 Broker `DirectoryPoolBroker`：准入/状态机、CAS patch+bundle 备份、精准还原保缓存与两阶段释放隔离",
+      "milestone": "M1",
+      "size": "L",
+      "wu": 4,
+      "priority": "P0",
+      "gateKind": "integration",
+      "stream": "pool",
+      "dependsOn": [
+        "M0-LPB-01",
+        "M0-WSM-03",
+        "M0-ART-01"
+      ],
+      "localWave": 0,
+      "globalWave": 7,
+      "downstreamWu": 10,
+      "onCriticalPath": false,
+      "filesCount": 6,
+      "files": [
+        "packages/workspace/src/pool/directory-pool-broker.ts",
+        "packages/workspace/src/pool/slot-snapshot-backup.ts",
+        "packages/workspace/src/pool/slot-restore.ts",
+        "packages/workspace/src/pool/pool-workspace-provider.ts",
+        "packages/workspace/test/directory-pool-broker.test.ts",
+        "packages/workspace/test/slot-restore-safety.test.ts"
+      ],
+      "packages": [
+        "@wb/workspace",
+        "@wb/storage",
+        "@wb/artifacts"
+      ]
+    },
+    {
+      "id": "M1-LPB-02",
+      "title": "`FtcWorkspaceAdapter` 与脚本拉仓引导：非交互 ftc 契约、范围/远端写入纪律、原生 flock 协作与脚本沙箱执行",
+      "milestone": "M1",
+      "size": "L",
+      "wu": 4,
+      "priority": "P0",
+      "gateKind": "integration",
+      "stream": "pool",
+      "dependsOn": [
+        "M1-LPB-01"
+      ],
+      "localWave": 1,
+      "globalWave": 8,
+      "downstreamWu": 6,
+      "onCriticalPath": false,
+      "filesCount": 5,
+      "files": [
+        "packages/workspace/src/pool/ftc-adapter.ts",
+        "packages/workspace/src/pool/ftc-help-cache.ts",
+        "packages/workspace/src/pool/script-bootstrap.ts",
+        "packages/workspace/test/ftc-adapter.test.ts",
+        "packages/workspace/test/script-bootstrap.test.ts"
+      ],
+      "packages": [
+        "@wb/workspace"
+      ]
+    },
+    {
+      "id": "M1-DLC-01",
+      "title": "数据生命周期治理：Retention 冷归档、磁盘水位配额、无停机一致性快照备份与恢复对账",
+      "milestone": "M1",
+      "size": "M",
+      "wu": 2,
+      "priority": "P0",
+      "gateKind": "integration",
+      "stream": "storage",
+      "dependsOn": [
+        "M0-STO-02",
+        "M0-ART-01",
+        "M1-LPB-01"
+      ],
+      "localWave": 1,
+      "globalWave": 8,
+      "downstreamWu": 2,
+      "onCriticalPath": false,
+      "filesCount": 6,
+      "files": [
+        "packages/storage/src/lifecycle/retention.ts",
+        "packages/storage/src/lifecycle/watermarks.ts",
+        "packages/storage/src/lifecycle/backup.ts",
+        "packages/storage/src/lifecycle/restore-verify.ts",
+        "packages/storage/test/lifecycle-retention.test.ts",
+        "packages/storage/test/backup-restore.test.ts"
+      ],
+      "packages": [
+        "@wb/storage",
+        "@wb/artifacts"
       ]
     },
     {
@@ -3349,7 +3499,8 @@ globalThis.WB_PLAN_DATA = {
       "gateKind": "integration",
       "stream": "workspace",
       "dependsOn": [
-        "M0-WSM-03"
+        "M0-WSM-03",
+        "M0-LPB-01"
       ],
       "localWave": 0,
       "globalWave": 7,
@@ -3364,6 +3515,40 @@ globalThis.WB_PLAN_DATA = {
       ],
       "packages": [
         "@wb/workspace"
+      ]
+    },
+    {
+      "id": "M3-LPB-01",
+      "title": "目录池/ftc-worktree 接入路由、移动验证互斥与 `wb pool` 管理面（Control specs / 自动发现路由 / CLI / E2E）",
+      "milestone": "M3",
+      "size": "M",
+      "wu": 2,
+      "priority": "P0",
+      "gateKind": "local-e2e",
+      "stream": "pool",
+      "dependsOn": [
+        "M1-LPB-02",
+        "M3-WSM-01",
+        "M3-DEV-02"
+      ],
+      "localWave": 4,
+      "globalWave": 9,
+      "downstreamWu": 2,
+      "onCriticalPath": false,
+      "filesCount": 6,
+      "files": [
+        "packages/workspace/src/pool/ftc-worktree-provider.ts",
+        "packages/workspace/test/ftc-worktree-provider.test.ts",
+        "packages/contracts/src/control/pool.ts",
+        "apps/workbenchd/src/routes/pool.ts",
+        "apps/wb/src/commands/pool.ts",
+        "apps/workbenchd/test/pool-routes.test.ts"
+      ],
+      "packages": [
+        "@wb/workspace",
+        "@wb/contracts",
+        "@wb/workbenchd",
+        "@wb/wb"
       ]
     },
     {

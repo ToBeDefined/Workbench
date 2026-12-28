@@ -76,6 +76,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
   body,
   tokenize = 'unicode61'
 );
+-- Insert into events_fts with explicit rowid = events.seq; DELETE on events cascades by trigger to prevent FTS leakage.
+CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON events BEGIN
+  DELETE FROM events_fts WHERE rowid = old.seq;
+END;
 
 CREATE TABLE IF NOT EXISTS thread_heads (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
@@ -134,6 +138,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
   bytes INTEGER NOT NULL CHECK (bytes >= 0),
   mime_type TEXT NOT NULL,
   rel_path TEXT NOT NULL,
+  keep_until INTEGER,
   created_at INTEGER NOT NULL
 );
 
@@ -182,6 +187,8 @@ CREATE TABLE IF NOT EXISTS session_bindings (
   native_session_id TEXT,
   session_file_path TEXT,
   worktree_id TEXT REFERENCES worktrees(id) ON DELETE SET NULL,
+  workspace_set_id TEXT REFERENCES workspace_sets(id) ON DELETE SET NULL,
+  pool_slot_id TEXT REFERENCES pool_slots(id) ON DELETE SET NULL,
   pid INTEGER,
   pgid INTEGER,
   status TEXT NOT NULL,
@@ -356,3 +363,90 @@ CREATE TABLE IF NOT EXISTS changeset_mrs (
   UNIQUE(changeset_id, repo_id)
 );
 CREATE INDEX IF NOT EXISTS changeset_mrs_sha ON changeset_mrs(project_path, head_sha);
+
+-- Directory pool & unified resource mutex leases (additive; verified with node:sqlite).
+CREATE TABLE IF NOT EXISTS directory_pools (
+  id TEXT PRIMARY KEY,
+  project_key TEXT NOT NULL,
+  runner_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  parent_dir TEXT NOT NULL,
+  ownership TEXT NOT NULL CHECK (ownership IN ('dedicated', 'borrowed')),
+  default_enabled INTEGER NOT NULL DEFAULT 0 CHECK (default_enabled IN (0, 1)),
+  config_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(runner_id, parent_dir)
+);
+CREATE INDEX IF NOT EXISTS directory_pools_project ON directory_pools(project_key, runner_id);
+
+CREATE TABLE IF NOT EXISTS pool_slots (
+  id TEXT PRIMARY KEY,
+  pool_id TEXT NOT NULL REFERENCES directory_pools(id),
+  runner_id TEXT NOT NULL,
+  canonical_path TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  ownership TEXT NOT NULL CHECK (ownership IN ('dedicated', 'borrowed')),
+  state TEXT NOT NULL CHECK (state IN ('admission_pending', 'available', 'reserved', 'active', 'releasing', 'quarantined', 'disabled')),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  drain_after_release INTEGER NOT NULL DEFAULT 0 CHECK (drain_after_release IN (0, 1)),
+  fencing_generation INTEGER NOT NULL DEFAULT 0,
+  current_lease_id TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  modules_json TEXT NOT NULL DEFAULT '[]',
+  baseline_json TEXT NOT NULL DEFAULT '{}',
+  cache_hint_json TEXT NOT NULL DEFAULT '{}',
+  last_health_json TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pool_slots_pool_state ON pool_slots(pool_id, state, enabled);
+CREATE INDEX IF NOT EXISTS pool_slots_runner_state ON pool_slots(runner_id, state);
+CREATE INDEX IF NOT EXISTS pool_slots_lease ON pool_slots(current_lease_id);
+
+-- Leases are released explicitly by LeaseCoordinator only; FK actions never cascade-delete a live lease.
+CREATE TABLE IF NOT EXISTS resource_leases (
+  id TEXT PRIMARY KEY,
+  resource_key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('dir-slot', 'project-root', 'in-place', 'path-overlap', 'git-common-meta', 'ftc-user-config', 'ftc-cli-latest', 'build-permit', 'custom')),
+  runner_id TEXT NOT NULL,
+  owner_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  workspace_set_id TEXT REFERENCES workspace_sets(id) ON DELETE SET NULL,
+  pool_slot_id TEXT REFERENCES pool_slots(id),
+  canonical_path TEXT,
+  fencing_token INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('held', 'releasing', 'released')),
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  acquired_at INTEGER NOT NULL,
+  heartbeat_at INTEGER NOT NULL,
+  released_at INTEGER,
+  CHECK (kind NOT IN ('dir-slot', 'project-root', 'in-place') OR canonical_path IS NOT NULL),
+  CHECK ((state = 'released') = (released_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS resource_leases_active_key_unique
+  ON resource_leases(resource_key) WHERE released_at IS NULL;
+CREATE INDEX IF NOT EXISTS resource_leases_active_paths
+  ON resource_leases(canonical_path) WHERE released_at IS NULL AND canonical_path IS NOT NULL;
+CREATE INDEX IF NOT EXISTS resource_leases_task ON resource_leases(owner_task_id, released_at);
+CREATE INDEX IF NOT EXISTS resource_leases_slot ON resource_leases(pool_slot_id, released_at);
+CREATE INDEX IF NOT EXISTS resource_leases_runner_state ON resource_leases(runner_id, released_at);
+
+-- Data lifecycle & pool backup retention metadata (additive; verified with node:sqlite).
+CREATE INDEX IF NOT EXISTS session_bindings_workspace_set ON session_bindings(workspace_set_id);
+CREATE INDEX IF NOT EXISTS session_bindings_pool_slot ON session_bindings(pool_slot_id);
+
+CREATE TABLE IF NOT EXISTS pool_backups (
+  id TEXT PRIMARY KEY,
+  pool_slot_id TEXT NOT NULL REFERENCES pool_slots(id),
+  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  lease_id TEXT,
+  backup_kind TEXT NOT NULL CHECK (backup_kind IN ('release', 'acquire-pre', 'quarantine', 'manual')),
+  tier TEXT NOT NULL CHECK (tier IN ('rolling', 'pinned')),
+  manifest_json TEXT NOT NULL,
+  keep_until INTEGER,
+  cleaned_at INTEGER,
+  created_at INTEGER NOT NULL,
+  CHECK (tier <> 'pinned' OR keep_until IS NULL)
+);
+CREATE INDEX IF NOT EXISTS pool_backups_slot_tier_time ON pool_backups(pool_slot_id, tier, created_at DESC);
+CREATE INDEX IF NOT EXISTS pool_backups_keep_until ON pool_backups(keep_until) WHERE cleaned_at IS NULL AND tier = 'rolling';

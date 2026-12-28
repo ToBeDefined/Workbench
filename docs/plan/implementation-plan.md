@@ -1,6 +1,6 @@
 # Workbench 实施执行手册（任务拆分、并行调度与集成规约）
 
-> **目标**：把“个人 AI 开发工作台”的架构方案拆成 **147 个可直接派发给人类或 coding agent 的任务卡**（含单仓/多仓统一工作区与基于 `@stencil-hq/tern` 的 TSX 原生面板扩展），在机器强制的依赖与文件所有权约束下安全并行执行，最终推进到“发送一个任务 → 自我设计与分析 → 实现 → iOS/Android 模拟器验证与自修 → GitLab Draft MR + CI 绿”的低人工参与闭环。
+> **目标**：把“个人 AI 开发工作台”的架构方案拆成 **153 个可直接派发给人类或 coding agent 的任务卡**（含单/多仓/目录池/ftc-worktree 多策略统一工作区、并行互斥、数据生命周期治理与基于 `@stencil-hq/tern` 的 TSX 原生面板扩展），在机器强制的依赖与文件所有权约束下安全并行执行，最终推进到“发送一个任务 → 自我设计与分析 → 实现 → iOS/Android 模拟器验证与自修 → GitLab Draft MR + CI 绿”的低人工参与闭环。
 > **计划数据日期**：2026-12-28。所有统计数字均来自 `scripts/plan/validate-and-render.mjs` 的真实输出，非人工估算。
 
 ---
@@ -15,13 +15,16 @@
 | **各里程碑细化任务卡**（生成） | `docs/plan/tasks/M0-foundation.md`、`M1-acp-context.md`、`M2-tern-policy.md`、`M3-mobile-workflow.md`、`M4-gitlab-delivery.md`、`M5-remote-runners.md` | 每张任务卡含：规模/优先级/测试层/波次、包、依赖、**文件所有权白名单**、目标范围、Non-goals、Interface 与不变量、实施步骤、测试要求、`verify` 命令、验收清单、L 任务 checkpoints |
 | **接口与跨任务契约冻结**（手写） | [`contracts/interface-freeze.md`](./contracts/interface-freeze.md) | 包 exports 与分层规则、SQL 迁移负责人表、错误码全集、跨驱动不变量、路由/CLI 自动发现、Tern 插件沙箱契约、M5 Web/远程安全契约 |
 | **本地验证与 Spike Runbook**（手写） | [`runbooks/local-verification-and-spikes.md`](./runbooks/local-verification-and-spikes.md) | 隔离 Tern daemon/插件测试精确命令与防假绿实测模板、baguette/TCC/模拟器安全规则、`glab 1.136` 参数速查、未验证项索引 |
+| **数据管理、生命周期与备份恢复专篇**（手写） | [`../architecture/data-management-and-lifecycle.md`](../architecture/data-management-and-lifecycle.md) | 表级 SSOT/外键矩阵、artifact_links 统一引用收口与可逆 `.gc-trash` GC、连续前缀冷归档证明、磁盘高低水位、无停机快照与恢复租约净化 |
+| **数据备份、恢复与抢救 Runbook**（手写） | [`runbooks/data-backup-and-recovery.md`](./runbooks/data-backup-and-recovery.md) | 今天即可执行的只读巡检与 `VACUUM INTO` 快照脚本、停机恢复与四步租约净化命令、恢复演练清单与损坏抢救流程 |
 | 总体架构设计 | [`../architecture/workbench-architecture.md`](../architecture/workbench-architecture.md) | 17 章总体架构（分层、ACP/omp 驱动、ContextFabric、Tern 零改集成、移动验证、GitLab、远程、技术栈） |
 | **UI 技术栈与 TSP 原生界面设计** | [`../architecture/ui-stack-and-tsp.md`](../architecture/ui-stack-and-tsp.md) | 基于 Tern Rust UI 框架（`stencil-ui`/`stencil-gfx`/TSP/`ui.luau`/`WKWebView`）替代 Electron 的选型论证与界面矩阵 |
 | Super-agent 与上下文调研 | [`../research/super-agent-and-context-sharing.md`](../research/super-agent-and-context-sharing.md) | 一手资料调研结论与来源 URL |
-| **流程图与高保真界面设计稿（HTML）** | [`../design/index.html`](../design/index.html) | 离线双击可开：8 张可交互/可播放流程图 + 5 张用 Tern 原生 CSS 实现的交互设计稿（支持单/多仓切换演示）+ 147 任务实时路线图；`node scripts/design/validate-design.mjs` / `verify-html.mjs` 校验 |
+| **流程图与高保真界面设计稿（HTML）** | [`../design/index.html`](../design/index.html) | 离线双击可开：10 张可交互/可播放流程图 + 6 张用 Tern 原生 CSS 实现的交互设计稿（支持单/多仓切换与目录池并发申领演示）+ 153 任务实时路线图；`node scripts/design/validate-design.mjs` / `verify-html.mjs` 校验 |
 | **预置并已实测的 SQL 核心 schema** | `packages/storage/migrations/001_core.sql` | 已在本机 Node 24 `node:sqlite` 跑通建表、部分唯一索引、FTS5、外键与 integrity check；由 `M0-STO-01` 集成 |
-| **预声明包 exports 契约清单** | `plan/package-exports-contract.json` | 从全量任务 `files` 提取的 30 个包、375 个公共子路径（含 `.tsx`）；`M0-ENG-01` 的 `new-package.mjs` 据此一次预生成全部 `exports`，后续同包任务不改 `package.json` |
-| **多仓工作区与 Tern 原生 UI 深化设计** | [`../architecture/workspace-and-tern-native-ui.md`](../architecture/workspace-and-tern-native-ui.md) | 专项定稿：基于 `@stencil-hq/tern` `1.0.6` TSX SDK 与 `tern-acpchat` 保真原生 UI；单仓 worktree / 多仓 WorkspaceSet / CoW 快照 / 原地锁四种隔离 Adapter 与 ChangeSet 多 MR 聚合 CI 交付 |
+| **预声明包 exports 契约清单** | `plan/package-exports-contract.json` | 从全量任务 `files` 提取的 30 个包、392 个公共子路径（含 `.tsx`）；`M0-ENG-01` 的 `new-package.mjs` 据此一次预生成全部 `exports`，后续同包任务不改 `package.json` |
+| **多仓工作区与 Tern 原生 UI 深化设计** | [`../architecture/workspace-and-tern-native-ui.md`](../architecture/workspace-and-tern-native-ui.md) | 专项定稿：基于 `@stencil-hq/tern` `1.0.6` TSX SDK 与 `tern-acpchat` 保真原生 UI；单仓 worktree / 多仓 WorkspaceSet / CoW 快照 / 原地锁等隔离 Adapter 与 ChangeSet 多 MR 聚合 CI 交付 |
+| **目录池与多策略并行互斥专篇** | [`../architecture/directory-pool-and-parallel-mutex.md`](../architecture/directory-pool-and-parallel-mutex.md) | 针对 `FutuClient1..N` 多本地目录 + 壳仓 `ftc`/脚本拉子仓模式：Project 级多策略（新增 `directory-pool`、`ftc-worktree`）、槽位七状态机与默认不抢用户目录、四层互斥（SQLite 租约/宿主锁库/realpath 祖先重叠/进程与设备信号量）、CAS bundle+patch 备份与保缓存精准还原、`ftc` 原生语义护栏 |
 | 本地执行状态文件 | `.plan-state.json`（已在 `.gitignore`） | `claim`/`complete` 等命令原子写入（tmp+rename，0600）；**不进 git、不随 worktree 共享**（主仓与所有 worktree 统一用环境变量指向同一个主仓绝对路径状态文件，见 §4.4） |
 
 ---
@@ -32,21 +35,21 @@
 
 | 里程碑 | 目标摘要 | 任务数 | S / M / L | 总权重 WU | 里程碑内本地波次数 | 里程碑内关键链 WU | P0 / P1 / P2 | 任务卡 |
 | --- | --- | ---: | --- | ---: | ---: | ---: | --- | --- |
-| **M0 · foundation** | 工程地基、SQLite 事件账本（含多仓 4 表）、纯 TaskKernel、omp RPC 最小闭环、单/多仓契约与多仓 worktree 编排、两个高风险 Spike | 29 | 2 / 22 / 5 | 66 | 10 | 25 | 26 / 3 / 0 | [`tasks/M0-foundation.md`](tasks/M0-foundation.md) |
-| **M1 · acp-context** | 严格 ACP v1 Driver、ContextFabric Capsule/跨 harness 切换、ToolGateway | 23 | 1 / 19 / 3 | 51 | 8 | 22 | 20 / 3 / 0 | [`tasks/M1-acp-context.md`](tasks/M1-acp-context.md) |
+| **M0 · foundation** | 工程地基、SQLite 事件账本（含多仓 4 表 + 池/租约/备份 4 表，共 28 张逻辑表）、纯 TaskKernel、omp RPC 最小闭环、单/多仓与池契约、多仓 worktree 编排与统一互斥 LeaseCoordinator、两个高风险 Spike | 31 | 2 / 24 / 5 | 70 | 10 | 25 | 28 / 3 / 0 | [`tasks/M0-foundation.md`](tasks/M0-foundation.md) |
+| **M1 · acp-context** | 严格 ACP v1 Driver、ContextFabric Capsule/跨 harness 切换、ToolGateway、目录池 Broker（备份/精准还原保缓存）与 `ftc`/脚本引导适配器、数据生命周期/Retention 冷归档/一致性快照备份与恢复净化 | 26 | 1 / 20 / 5 | 61 | 8 | 22 | 23 / 3 / 0 | [`tasks/M1-acp-context.md`](tasks/M1-acp-context.md) |
 | **M2 · tern-policy** | 原版 Tern 原生 Facade 体验、Luau `ui.luau` + 官方 `@stencil-hq/tern` TSX TSP 双原生界面通道、A0–A4 策略与审批 | 21 | 1 / 17 / 3 | 47 | 7 | 20 | 17 / 4 / 0 | [`tasks/M2-tern-policy.md`](tasks/M2-tern-policy.md) |
-| **M3 · mobile-workflow** | iOS/Android 模拟器池与三 UiDriver、完整 WorkflowExecutor、Rust 热路径 + CoW/reflink 与原地锁隔离兜底 | 35 | 4 / 24 / 7 | 80 | 8 | 24 | 31 / 4 / 0 | [`tasks/M3-mobile-workflow.md`](tasks/M3-mobile-workflow.md) |
+| **M3 · mobile-workflow** | iOS/Android 模拟器池与三 UiDriver、完整 WorkflowExecutor、Rust 热路径 + CoW/reflink 与原地锁隔离兜底（统一走 resource_leases）、目录池/ftc-worktree 接入与 `wb pool` 管理面 | 36 | 4 / 25 / 7 | 82 | 8 | 24 | 32 / 4 / 0 | [`tasks/M3-mobile-workflow.md`](tasks/M3-mobile-workflow.md) |
 | **M4 · gitlab-delivery** | GitLab Draft MR + CI 绿自修交付、跨仓 ChangeSet 多 MR 联动聚合 CI、原生 diff 批注联动、CapabilityPack 扩展 | 19 | 0 / 15 / 4 | 46 | 7 | 20 | 13 / 6 / 0 | [`tasks/M4-gitlab-delivery.md`](tasks/M4-gitlab-delivery.md) |
 | **M5 · remote-runners** | 独立 Runner 进程、配对鉴权/epoch/seq 同步、fencing/quarantine、跨机迁移、Web 远程审批 | 20 | 1 / 18 / 1 | 41 | 11 | 24 | 13 / 7 / 0 | [`tasks/M5-remote-runners.md`](tasks/M5-remote-runners.md) |
-| **合计** | — | **147** | **9 / 115 / 23** | **331 WU** | — | 全局关键路径 **53 WU** | — | — |
+| **合计** | — | **153** | **9 / 119 / 25** | **347 WU** | — | 全局关键路径 **53 WU** | — | — |
 
-> **WU（Work Unit）说明**：`S = 1 WU`（约 0.5 个聚焦人日或 1 个短 agent 块）、`M = 2 WU`（约 1 个聚焦人日）、`L = 4 WU`（约 2 个聚焦人日且强制 ≥2 个 checkpoints 子交付点）。WU 衡量相对工作量与关键路径，不是日历承诺。单人纯串行日历量级约 `331 × 0.6~1` 人日（因 agent 杠杆与返工率浮动很大）；3–5 个 coding agent 动态并行时，墙钟瓶颈由**全局关键路径链 + 每波次集成质量门 + 模拟器/编译资源槽位**决定。
+> **WU（Work Unit）说明**：`S = 1 WU`（约 0.5 个聚焦人日或 1 个短 agent 块）、`M = 2 WU`（约 1 个聚焦人日）、`L = 4 WU`（约 2 个聚焦人日且强制 ≥2 个 checkpoints 子交付点）。WU 衡量相对工作量与关键路径，不是日历承诺。单人纯串行日历量级约 `347 × 0.6~1` 人日（因 agent 杠杆与返工率浮动很大）；3–5 个 coding agent 动态并行时，墙钟瓶颈由**全局关键路径链 + 每波次集成质量门 + 模拟器/编译资源槽位**决定。
 
 ### 1.2 各里程碑内部波次宽度（`localLevel` 实测分布）
-- M0（10 波）：`W0:1 W1:4 W2:3 W3:6 W4:4 W5:4 W6:3 W7:2 W8:1 W9:1`（里程碑内最大静态波宽 **6**）。
-- M1（8 波）：`W0:7 W1:6 W2:5 W3:1 W4:1 W5:1 W6:1 W7:1`（最大静态波宽 **7**；后期收敛到 SessionService 集成链）。
+- M0（10 波）：`W0:1 W1:4 W2:3 W3:6 W4:5 W5:5 W6:3 W7:2 W8:1 W9:1`（里程碑内最大静态波宽 **6**）。
+- M1（8 波）：`W0:8 W1:8 W2:5 W3:1 W4:1 W5:1 W6:1 W7:1`（最大静态波宽 **8**；后期收敛到 SessionService 集成链）。
 - M2（7 波）：`W0:4 W1:4 W2:4 W3:4 W4:3 W5:1 W6:1`（最大静态波宽 **4**）。
-- M3（8 波）：`W0:5 W1:7 W2:10 W3:6 W4:4 W5:1 W6:1 W7:1`（最大静态波宽 **10**；注意静态波宽是理论上限，`next` 动态派单并受并发上限与文件冲突抑制）。
+- M3（8 波）：`W0:5 W1:7 W2:10 W3:6 W4:5 W5:1 W6:1 W7:1`（最大静态波宽 **10**；注意静态波宽是理论上限，`next` 动态派单并受并发上限与文件冲突抑制）。
 - M4（7 波）：`W0:2 W1:6 W2:5 W3:2 W4:1 W5:2 W6:1`（最大静态波宽 **6**）。
 - M5（11 波）：`W0:2 W1:3 W2:2 W3:3 W4:1 W5:2 W6:3 W7:1 W8:1 W9:1 W10:1`（最大静态波宽 **3**——因为远程链路存在强串行握手/桥接/调度/fencing 依赖，这是远程正确性优先的正常形态）。
 
@@ -70,14 +73,14 @@ M0-ENG-01 (M) → M0-CON-01 (S) → M0-CON-02 (M) → M0-STO-02 (L)
 
 ### 2.1 为什么用 JSON 作为唯一计划源
 - Markdown 任务卡方便人阅读和贴给 worker，但手工改 `.md` 会造成依赖图与实际不一致；因此生成器每次运行覆盖 `docs/plan/tasks/M*.md` 与 `docs/plan/schedule-summary.md`（文件首行带 `<!-- GENERATED ... DO NOT EDIT DIRECTLY -->`），并在 `--check` 模式下校验 git 中的生成文档是否与 JSON 完全同步、无残留旧文件。
-- 机器可强制校验的规则（`analyzeBacklog` 实测全量 147 任务通过、耗时约 **0.1 秒**）：
+- 机器可强制校验的规则（`analyzeBacklog` 实测全量 153 任务通过、耗时约 **0.1 秒**）：
   1. ID 唯一且匹配 `^M[0-5]-[A-Z][A-Z0-9]{2}-[0-9]{2}$`（流代码 3 位，如 `CON`、`E2E`、`SEC`），且前缀与所在 `milestone` 一致；`stream` 为小写 kebab-case。
   2. `size ∈ {S,M,L}`、`priority ∈ {P0,P1,P2}`、`gateKind` 在 `meta.gateKinds` 中；必填非空数组 `packages/interfaces/steps/tests/verify/acceptance`，`dependsOn` 可为空数组，`files` 非空。
   3. **禁止依赖晚里程碑任务**（如 M2 不能依赖 M3）；禁止自依赖、禁止重复依赖外的循环依赖（拓扑排序必须覆盖全部任务）。
   4. `size: "L"` 必须提供 ≥2 个 `checkpoints`；`gateKind: "real-model"` 必须提供 `costGuard`；`gateKind: "external-sandbox"` 必须提供 `externalGuard`。
   5. `files` 只允许仓库相对精确路径或 `目录/**` 后缀（目录前缀至少 2 段路径，防 `packages/**` 这种过宽占有）；禁绝对路径、`..`、部分 `*` glob；同任务 `files` 内不重复。
   6. `verify` 命令静态安全扫描：禁止 `sudo`、`pkill`/`killall`、根目录 `rm -rf`、不带 `=<ref>:<sha>` 的 `git push --force`、`git reset --hard`、`--no-verify`。
-  7. **核心并行保障：任意两个在传递依赖闭包中互不相关（即可以并行执行）的任务，其 `files` 模式（精确文件或目录前缀）绝不能有交集**（两两 BigInt 位集祖先矩阵比对，147 任务也只需毫秒级）。若两个任务确实要改同一文件，必须建立显式 `dependsOn`（直接或间接）使它们**有序串行**。
+  7. **核心并行保障：任意两个在传递依赖闭包中互不相关（即可以并行执行）的任务，其 `files` 模式（精确文件或目录前缀）绝不能有交集**（两两 BigInt 位集祖先矩阵比对，153 任务也只需毫秒级）。若两个任务确实要改同一文件，必须建立显式 `dependsOn`（直接或间接）使它们**有序串行**。
 
 ### 2.2 命令全集（均在仓库根目录或指定 cwd 执行）
 ```bash
@@ -207,7 +210,7 @@ node scripts/plan/validate-and-render.mjs status [--json]
 
 ### 5.2 包 `package.json` 单所有者 + 全量子路径 exports 预声明
 - 普通并行特性任务**绝不改 `package.json`**；只有脚手架任务、对它有明确 `files` 所有权的 `DMN` 链任务（仅追加 `dependencies` 不动 `exports`）以及 `M5-PRO-01`（给 `protocol` 加 `ws`）能碰它。
-- `plan/package-exports-contract.json` 预置了从全量任务 `files` 提取的全部公共子路径（30 个包、375 个子路径，含 `.tsx`）。`M0-ENG-01` 的 `new-package.mjs` 创建包时一次性写入这些显式 `exports`（无通配），因此**后续里程碑才实现的文件（如 `control/gates.ts`、`wss-server.ts`）在 scaffold 完成当天就已具备合法公共子路径 exports**，后续同包任务只创建源文件即可被跨包 import，永不改 `package.json`。
+- `plan/package-exports-contract.json` 预置了从全量任务 `files` 提取的全部公共子路径（30 个包、392 个子路径，含 `.tsx`）。`M0-ENG-01` 的 `new-package.mjs` 创建包时一次性写入这些显式 `exports`（无通配），因此**后续里程碑才实现的文件（如 `control/gates.ts`、`wss-server.ts`）在 scaffold 完成当天就已具备合法公共子路径 exports**，后续同包任务只创建源文件即可被跨包 import，永不改 `package.json`。
 - 配套 `source` 解析：`tsconfig.base.json` 配 `customConditions: ['source']`、根 `vitest.config.ts` 配 `resolve.conditions: ['source']`（`M0-ENG-01` 建立），确保 tsc/vitest 直接解析 `./src/*.ts` 而不要求预先 `tsc` 出 `dist/`；同包内相对 import 统一写 `.js` 后缀（NodeNext ESM）。不建巨型 `index.ts` barrel。
 - `packages/protocol/package.json` 在 M5 要加 `ws` 依赖：唯一放在 `M5-PRO-01`，其余 M5 协议任务全部显式不改它（任务卡 `acceptance` 里也写了这条约束）。
 

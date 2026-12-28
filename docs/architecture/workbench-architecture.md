@@ -3,7 +3,7 @@
 > **目标**：发送一个任务后，系统能够自我理解、自我设计、自我分析、实现、在 iOS / Android 真机或模拟环境完成验证、自我审查与有限次数的修复，最终交付可核查的结果，尽量降低人工参与成本。  
 > **日期与基准**：2026-12-28。结论基于本机源码、运行中 CLI 帮助、官方规范与一手工程资料的实际核查，不是基于旧印象。  
 > **配套调研**：[`../research/super-agent-and-context-sharing.md`](../research/super-agent-and-context-sharing.md)（Super-agent 名词辨析、单/多 agent 证据、Manus/Cognition/Anthropic/OpenAI/Temporal 原文引用）。  
-> **实施落地与 UI 专项**：[`../plan/implementation-plan.md`](../plan/implementation-plan.md)（147 个细化任务、DAG/文件所有权校验、并行 worktree/集成 SOP、派单模板与契约冻结）；[`./ui-stack-and-tsp.md`](./ui-stack-and-tsp.md)（Tern Rust UI 框架 `stencil-ui`/`stencil-gfx`/TSP/`ui.luau` 原生界面体系替代 Electron 的论证与分层矩阵）；[`./workspace-and-tern-native-ui.md`](./workspace-and-tern-native-ui.md)（基于 `@stencil-hq/tern` TSX SDK 与 `tern-acpchat` 深化接入 Tern 原生 UI，以及单仓 worktree / 多仓 WorkspaceSet / CoW 快照双模式隔离与 ChangeSet 多 MR 交付定稿）。  
+> **实施落地与 UI 专项**：[`../plan/implementation-plan.md`](../plan/implementation-plan.md)（153 个细化任务、DAG/文件所有权校验、并行 worktree/集成 SOP、派单模板与契约冻结）；[`./data-management-and-lifecycle.md`](./data-management-and-lifecycle.md)（数据管理/生命周期/引用收口 GC/Retention/一致性快照与恢复详细专篇，含备份恢复 Runbook）；[`./directory-pool-and-parallel-mutex.md`](./directory-pool-and-parallel-mutex.md)（多 Project 多工作区策略、`directory-pool` 本地目录槽位池承接 `FutuClient1..N` 模式、`ftc-worktree`、四层并行互斥与零破坏热缓存释放专篇）；[`./ui-stack-and-tsp.md`](./ui-stack-and-tsp.md)（Tern Rust UI 框架 `stencil-ui`/`stencil-gfx`/TSP/`ui.luau` 原生界面体系替代 Electron 的论证与分层矩阵）；[`./workspace-and-tern-native-ui.md`](./workspace-and-tern-native-ui.md)（基于 `@stencil-hq/tern` TSX SDK 与 `tern-acpchat` 深化接入 Tern 原生 UI，以及单仓 worktree / 多仓 WorkspaceSet / CoW 快照双模式隔离与 ChangeSet 多 MR 交付定稿）。  
 > **术语约定**（沿用深模块设计词汇）：**Module**（有 Interface 和 Implementation 的模块，规模不限）、**Interface**（调用方必须知道的全部约定，含不变量、顺序、错误模式、配额与配置）、**Implementation**（Interface 背后的实现）、**Seam**（可以不修改调用点而替换行为的位置）、**Adapter**（在某个 Seam 上满足 Interface 的具体实现）。避免用含糊的“组件/服务/API 层”代替这些概念。
 
 ---
@@ -318,28 +318,28 @@
 └──────────────────┼───────────────────────────────────────────┼──────────────────┘
                    │ stdio ACP / UDS JSON-RPC                  │ WSS / UDS JSON-RPC
                    ▼                                           ▼
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│ Control Plane（workbenchd；单机时与本地 Runner 同进程）                              │
-│                                                                                 │
-│  接入层：Control Gateway（UDS/WSS JSON-RPC、auth scopes、cursor 订阅）               │
-│         AcpSessionFacadeHandler（threadId↔ACP session、回放、steer、fork）          │
-│         ToolBridge（omp host_tools 回调路由 + stdio/HTTP MCP 请求路由）              │
-│                                                                                 │
-│  核心领域 Modules（纯决策与 I/O 分离）：                                            │
-│  ┌──────────────────┐ ┌────────────────────┐ ┌─────────────────────────────────┐ │
-│  │ TaskKernel       │ │ WorkflowDirector   │ │ ContextFabric                   │ │
-│  │ 命令/事件/reducer│ │ DAG + Yield Governor│ │ 事件账本、CapsuleCompiler       │ │
-│  │ 投影/预算/审批单 │ │ 里程碑、fan-out/join│ │ delta 游标、投递状态机、Memory  │ │
-│  └──────────────────┘ └────────────────────┘ └─────────────────────────────────┘ │
-│  ┌──────────────────┐ ┌────────────────────┐ ┌─────────────────────────────────┐ │
-│  │ PolicyEngine     │ │ VerificationHub    │ │ ForgeHub（GitLab 优先）          │ │
-│  │ A0-A4 规则/门控  │ │ 证据/Gate 公式/分诊 │ │ MR/diff/discussions/CI 缓存索引  │ │
-│  └──────────────────┘ └────────────────────┘ └─────────────────────────────────┘ │
-│                                                                                 │
-│  持久层（storage）：node:sqlite（WAL、event+projection+outbox 同事务、FTS5）          │
-│                     Artifact CAS（sha256 文件树 + SQLite 元数据引用计数）            │
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│ Control Plane（workbenchd；单机时与本地 Runner 同进程）                                 │
+│                                                                                         │
+│  接入层：Control Gateway（UDS/WSS JSON-RPC、auth scopes、cursor 订阅）                  │
+│         AcpSessionFacadeHandler（threadId↔ACP session、回放、steer、fork）              │
+│         ToolBridge（omp host_tools 回调路由 + stdio/HTTP MCP 请求路由）                 │
+│                                                                                         │
+│  核心领域 Modules（纯决策与 I/O 分离）：                                                │
+│  ┌──────────────────┐ ┌────────────────────┐ ┌─────────────────────────────────┐        │
+│  │ TaskKernel       │ │ WorkflowDirector   │ │ ContextFabric                   │        │
+│  │ 命令/事件/reducer│ │ DAG + Yield Governor│ │ 事件账本、CapsuleCompiler       │       │
+│  │ 投影/预算/审批单 │ │ 里程碑、fan-out/join│ │ delta 游标、投递状态机、Memory  │       │
+│  └──────────────────┘ └────────────────────┘ └─────────────────────────────────┘        │
+│  ┌──────────────────┐ ┌────────────────────┐ ┌─────────────────────────────────┐        │
+│  │ PolicyEngine     │ │ VerificationHub    │ │ ForgeHub（GitLab 优先）          │       │
+│  │ A0-A4 规则/门控  │ │ 证据/Gate 公式/分诊 │ │ MR/diff/discussions/CI 缓存索引  │      │
+│  └──────────────────┘ └────────────────────┘ └─────────────────────────────────┘        │
+│                                                                                         │
+│  持久层（storage）：node:sqlite（WAL、event+projection+outbox 同事务、FTS5）            │
+│                     Artifact CAS（sha256 文件树 + artifact_links 可达性）               │
 │  调度：Outbox Effect Workers（按 lane 隔离：agent / git / build / device / ci / notify）│
-└───────────────────────────────────────┬─────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────────────────────────────────┘
                                         │ 本机内：直接函数调用/进程内 channel
                                         │ 远程时：Runner 主动出站 WSS（同 envelope 协议）
 ┌───────────────────────────────────────▼─────────────────────────────────────────┐
@@ -561,7 +561,8 @@ export interface WorkspaceManager {
 ```
 
 - **实现要点**：
-  - 所有自动写代码的任务**默认使用独立 `git worktree`**（分支 `wb/<taskSlug>-<shortId>`），绝不在用户当前主 checkout 上自动跑自主修改。`path.resolve` 规范化路径而不轻易 `realpath` 主 key（参考 Paseo 对 symlink 路径与 projectKey 的区分，但权限校验时另做 resolved realpath 检查）。
+  - 所有自动写代码的任务**默认使用独立 `git worktree`**（分支 `wb/<taskSlug>-<shortId>`），绝不在用户当前主 checkout 上自动跑自主修改。`projectKey` 逻辑标识可用 `path.resolve` 规范化路径而不轻易 `realpath`（参考 Paseo 对 symlink 路径与 projectKey 的区分）；**但凡涉及物理目录互斥/锁/越界校验（`resource_leases.canonical_path`、目录池槽位、in-place 互斥）一律使用 `fs.realpathSync.native` 解析后的物理真实路径并按路径分量边界判祖先重叠**，防止 symlink 别名绕过互斥。
+  - **非单仓 worktree 的多策略扩展**：多仓工程用 `WorkspaceSet`（`multi-worktree` / `reflink-snapshot` / `in-place-locked`），`FutuClient` 类壳仓+子仓工程额外支持 `ftc-worktree`（壳仓 worktree 内 `ftc` 挂载子仓）与 **`directory-pool`**（`FutuClient1..N` 式长期本地目录池，统一 `LeaseCoordinator` 互斥、两阶段释放与 CAS bundle 备份精准还原）。详见专篇 [`directory-pool-and-parallel-mutex.md`](./directory-pool-and-parallel-mutex.md) 与 `interface-freeze.md` §10。
   - `computeTreeHash` 与 checkpoint 快照用临时索引文件（`GIT_INDEX_FILE=<workbenchStateDir>/tmp-index/<id>`）执行 `git read-tree HEAD` → `git add -A`（排除 `.gitignore` 忽略项与工作台外部状态目录）→ `git write-tree` → `git commit-tree`（若需要 commit 对象）→ `git update-ref refs/workbench/checkpoints/<task>/<seq>`。**用户的 HEAD、分支 ref、真实 index 完全不动。**
   - Worktree 的 Git 命令全局限流与优先级（Paseo 经验：默认全局限速如 64 次启动/s、并发 8，分 `high` 交互 worktree 操作 / `normal` 用户等待的 diff / `background` 扫描预热三档），防止一次扫描几十个工作树产生上千个 git 进程饿死前台 diff 请求。
   - **回滚前置检查**：回滚代码前先问 `AgentDriver` 能否回滚对应会话（`nativeConversationRewind` 且能定位到对应 native leaf/turn）；若不能回滚会话，提供两种显式选择而非静默分叉——(a) 只回代码并在下一次 prompt 里告知模型“代码已回滚到 checkpoint X，你的对话记忆未回滚”；(b) 新建干净 native session，从对应 `treeHash` + Capsule 重新开始。T3 的原则（不能在会话回滚不了时先动文件假装全量回滚）在这里落为显式策略。
@@ -1928,8 +1929,8 @@ Workbench/
 │   ├── contracts/                 # 纯 zod schema、Command/Event、RuntimeEvent、ViewerModel、WireEnvelope（零运行时 I/O）
 │   ├── kernel/                    # TaskKernel 纯 decide/project、WorkflowDirector 转移纯函数、YieldGovernor、CommandPolicy、GateEvaluator
 │   ├── policy/                    # PolicyEngine 规则、风险分级、敏感信息 redact、路径守卫（调用 CommandAnalyzer 内部 seam）
-│   ├── storage/                   # node:sqlite 连接、migration、事务 EventStore+Projection+Outbox、receipts、leases、FTS5、worker checkpoint
-│   ├── artifacts/                 # CAS 文件系统、spool 日志、流式分块 hash、引用计数/GC
+│   ├── storage/                   # node:sqlite 连接、migration、事务 EventStore+Projection+Outbox、receipts、FTS5、worker checkpoint、lifecycle（Retention/水位/快照恢复）
+│   ├── artifacts/                 # CAS 文件系统、spool 日志、流式分块 hash、artifact_links 可达性 GC（.gc-trash 可逆隔离）
 │   ├── runtime-core/              # AgentDriver / AgentSessionHandle / Capabilities 定义、进程树与 managed-process 注册表
 │   ├── runtime-acp/               # AcpV1Driver、HostTools(fs/terminal)、steer/configOptions/subagent 兼容、ACP wire 录制器
 │   ├── runtime-omp/               # OmpRpcDriver（v2 chunk、set_host_tools、uri schemes、subagent、goal、settled）、overlay 生成器、policy-guard.mjs

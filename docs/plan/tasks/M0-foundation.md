@@ -2,13 +2,13 @@
 
 # M0 · 工程地基、持久状态机、omp RPC 最小闭环
 
-> **目标**：建立可独立运行的 workbenchd + wb CLI（UDS JSON-RPC）+ SQLite 事件/Outbox + 纯 TaskKernel + OmpRpcDriver + 隔离 worktree/最小策略/JobRunner，并在实现大量功能前完成 omp RPC 与移动端权限/点击两个高风险 Spike。
+> **目标**：建立可独立运行的 workbenchd + wb CLI（UDS JSON-RPC）+ SQLite 事件/Outbox + 纯 TaskKernel + OmpRpcDriver + 隔离 worktree/最小策略/JobRunner，并在实现大量功能前完成 omp RPC 与移动端权限/点击两个高风险 Spike。 同时预置目录池与统一资源租约表并实现 `LeaseCoordinator`（realpath 重叠互斥与 SQLite 宿主锁库）。
 
 - **进入门禁**：主架构文档与本实施计划已评审；本机 Node 24 与已安装 omp 19.8.15 可用；开发测试使用独立临时目录，不触碰用户 ~/.workbench（若不存在则创建 0700）以外的用户配置。
 - **退出演示验收**：1) `wb doctor` 通过；2) 在临时 git 仓库 `wb task run` 驱动 omp 写一个函数和单测并跑过；3) 中途 SIGKILL workbenchd 后重启，账本/outbox/binding 正确恢复且无第二写者；4) omp RPC 录制 fixture 覆盖 host tools/URI/ask/settled；5) 本任务自建 WB-Spike 模拟器完成 describe-ui + 无害点击且只清理自己创建的 UDID。
 - **Dogfooding 爬坡方式**：人工+交互式 coding agent 在独立 git worktree 实现；M0 后期用 `scripts/plan/validate-and-render.mjs next` 按依赖波次派单。
-- **规模统计**：共 **29** 个任务（S: 2 / M: 22 / L: 5），合计权重 **66 WU**；优先级 P0: 26 / P1: 3 / P2: 0
-- **测试层级分布**：`unit`: 13 · `integration`: 13 · `real-model`: 1 · `local-e2e`: 1 · `sim-e2e`: 1
+- **规模统计**：共 **31** 个任务（S: 2 / M: 24 / L: 5），合计权重 **70 WU**；优先级 P0: 28 / P1: 3 / P2: 0
+- **测试层级分布**：`unit`: 14 · `integration`: 14 · `real-model`: 1 · `local-e2e`: 1 · `sim-e2e`: 1
 - **里程碑内最长关键链**（25 WU）：`M0-ENG-01` → `M0-CON-01` → `M0-CON-03` → `M0-NAT-01` → `M0-POL-01` → `M0-OMP-02` → `M0-OMP-03` → `M0-DMN-01` → `M0-CLI-01` → `M0-E2E-01`
 - **本地执行状态命令**：`node scripts/plan/validate-and-render.mjs next` 查看当前依赖已满足且无文件冲突的下一批任务
 
@@ -287,12 +287,14 @@ node scripts/check-import-boundaries.mjs
 - **依赖**：`M0-CON-01`, `M0-ENG-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/storage/package.json`, `packages/storage/tsconfig.json`, `packages/storage/src/db.ts`, `packages/storage/src/migrate.ts`, `packages/storage/src/tx.ts`, `packages/storage/src/json.ts`, `packages/storage/migrations/001_core.sql`, `packages/storage/test/db-migrate.test.ts`
 
-**目标与范围**：实现基于 `node:sqlite` `DatabaseSync` 的生产级打开与迁移层，加载并校验方案预置且已实测的 `001_core.sql`，强制 WAL/外键/0600 权限。
+**目标与范围**：实现基于 `node:sqlite` `DatabaseSync` 的生产级打开与迁移层，加载并校验方案预置且已实测的 `001_core.sql`（28 张逻辑表、FTS 删除触发器、pool_backups、keep_until、session_bindings 工作区/池外键），强制 WAL/外键/0600 权限与数据管理不变量。
 
 **Interface / 不变量**：
 - `openDatabase({path, now}) -> WorkbenchDb`：父目录 0700、db/-wal/-shm 0600、PRAGMA journal_mode=WAL、synchronous=NORMAL、foreign_keys=ON、busy_timeout=5000
 - `inTransaction<T>(db, fn: () => T): T`：BEGIN IMMEDIATE/COMMIT/ROLLBACK；用 `isTransaction` 拒绝嵌套事务并在 fn 返回 Promise 时抛错（禁事务跨 await）
 - `runMigrations`：按文件名数字序排序，在单个事务中执行并记录 sha256 checksum；已应用版本 checksum 不一致或 `min_reader_version` 高于当前读取器版本时拒绝启动且绝不删库
+- `001_core.sql` 数据管理结构约束（已预置，代码只校验不私改）：共 **28 张逻辑表**（含 FTS5 表 `events_fts`，不含其 shadow 表）；`events_fts` 由触发器 `events_fts_ad` 在 `AFTER DELETE ON events` 时按 `rowid = old.seq` 自动同步删除（写入方必须显式指定 `rowid = events.seq`）；`artifacts.keep_until INTEGER`（可空对象级 GC 保护截止时间）；`pool_backups` 表（CHECK 约束 `tier ∈ rolling|pinned`、`pinned` 必须 `keep_until IS NULL`、`backup_kind ∈ release|acquire-pre|quarantine|manual`）；`session_bindings` 含可空 `workspace_set_id`（FK→workspace_sets ON DELETE SET NULL）与 `pool_slot_id`（FK→pool_slots ON DELETE SET NULL）
+- PRAGMA 补充约定：`wal_autocheckpoint` 保持 SQLite 默认（1000 页）作为后台 checkpoint 兜底（`M0-STO-02` 另有主动 PASSIVE worker）；`synchronous` 默认 `NORMAL`（进程崩溃原子安全），允许 stateDir 配置 `durabilityMode: "normal" | "full"` 切 `FULL`（掉电级更强、吞吐降低，切换仅在无写事务时执行）
 
 **实施步骤**：
 1. 确认 `001_core.sql` 包含方案全部核心表、部分唯一索引（active_writer_key、open gates）与 events_fts
@@ -304,6 +306,9 @@ node scripts/check-import-boundaries.mjs
 - 被篡改已应用 SQL 文件 checksum 报错且不执行
 - 事务回调返回 Promise 被拒绝
 - DB/WAL 文件权限为 0600
+- 迁移后逻辑表计数恰好 28；`pool_backups` 的 pinned 非空 keep_until 被 CHECK 拒绝，running/dedicated FK 行为符合 001_core.sql
+- 显式以 `rowid = events.seq` 插入 `events_fts` 后执行 `DELETE FROM events WHERE seq=?`，触发器 `events_fts_ad` 自动删除对应 FTS 行（FTS count 归零）
+- `session_bindings` 插入有效 `workspace_set_id`/`pool_slot_id` 后，删除对应 `workspace_sets`/`pool_slots` 父行（先清 NO ACTION 子表）时这两列被 `ON DELETE SET NULL` 置 NULL 而 binding 行保留
 
 **验证命令**：
 
@@ -367,9 +372,9 @@ node scripts/check-import-boundaries.mjs
 - 不改 control/registry.ts
 
 **Interface / 不变量**：
-- `WorkspaceTopology = z.enum(["single-git", "multi-git", "submodules", "repo-manifest", "plain"])`；`WorkspaceIsolationPolicy = z.enum(["auto", "worktree", "multi-worktree", "reflink-snapshot", "in-place-locked"])`
+- `WorkspaceTopology = z.enum(["single-git", "multi-git", "submodules", "repo-manifest", "plain"])`；`WorkspaceIsolationPolicy = z.enum(["auto", "worktree", "multi-worktree", "ftc-worktree", "directory-pool", "reflink-snapshot", "in-place-locked"])`（新增 `ftc-worktree` 壳仓 worktree+ftc 挂载与 `directory-pool` 本地目录槽位池两种策略）
 - `RepoEntry` schema：`{ id, relPath（相对 workspaceRoot 的规范相对路径，禁 ".." 与绝对路径）, originalRoot, defaultBranch, gitlabProjectPath? }`；`ProjectWorkspaceSpec`：`{ projectKey, workspaceRoot, topology, isolationPolicy, repos: RepoEntry[], includeBaselineChanges: boolean }`
-- `RepoIsolationMode = z.enum(["worktree", "reflink", "in-place"])`；`BoundRepo`：`{ repoId, relPath, originalRoot, isolatedDir, mode, baseSha, branchName?, baselineTreeHash, currentTreeHash?, hasChanges }`
+- `RepoIsolationMode = z.enum(["worktree", "reflink", "in-place", "pool"])（`pool` 表示该仓位于已申领的目录池槽位内，release 走槽位两阶段回收而非删除目录）；`BoundRepo`：`{ repoId, relPath, originalRoot, isolatedDir, mode, baseSha, branchName?, baselineTreeHash, currentTreeHash?, hasChanges }`
 - `WorkspaceSnapshot` 判别联合：`{ kind: "single", treeHash, perRepo: Record<string,string> } | { kind: "multi", compositeHash, perRepo: Record<string,string> }`；`EvidenceScope`：`{ kind: "composite" } | { kind: "repos", repoIds: string[] }`
 - `ChangeSetItem`：`{ repoId, projectPath, sourceBranch, targetBranch, baseSha, headSha?, hasChanges, mrIid?, mrUrl?, state, ciStatus, pipelineId? }`；`ChangeSet`：`{ id, taskId, branchSlug, title, status, loops, items: ChangeSetItem[] }`（`loops` 代码修复自修计数上限默认 3）
 
@@ -382,6 +387,7 @@ node scripts/check-import-boundaries.mjs
 - `relPath` 为 `../escape` 或 `/abs` 或 `a/../b` 时 Zod 拒绝
 - 相同 repos 不同输入顺序经 formatCompositeInput 输出完全一致的规范化字符串（compositeHash 与顺序无关）
 - ChangeSetItem 缺 mrIid 且 state=opened 时按业务校验拒绝（schema 或 refine）
+- WorkspaceIsolationPolicy 接受 ftc-worktree 与 directory-pool、RepoIsolationMode 接受 pool，原枚举值不变
 
 **验证命令**：
 
@@ -468,13 +474,16 @@ pnpm exec vitest run packages/runtime-core/test/supervisor.test.ts
 - **依赖**：`M0-STO-01`, `M0-CON-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/storage/src/event-store.ts`, `packages/storage/src/projections.ts`, `packages/storage/src/receipts.ts`, `packages/storage/src/outbox.ts`, `packages/storage/src/inbox.ts`, `packages/storage/src/wal-checkpointer.ts`, `packages/storage/src/checkpoint-worker.ts`, `packages/storage/test/event-store.test.ts`, `packages/storage/test/outbox-tx.test.ts`, `packages/storage/test/wal-checkpoint.test.ts`
 
-**目标与范围**：把 T3/Paseo 的“单事务 event+projection+receipt+outbox”落成深存储模块，写回调保持同步，流式期关闭自动 checkpoint 风暴。
+**目标与范围**：把 T3/Paseo 的“单事务 event+projection+receipt+outbox”落成深存储模块（含 FTS rowid 同步、同事务 artifact_links 收口与 oldestAvailableSeq 水位），写回调保持同步，流式期关闭自动 checkpoint 风暴。
 
 **Interface / 不变量**：
 - `commitCommand({commandId, principalId, payloadHash, events, applyProjection(tx), outboxEffects, inboxKey?})` 同步执行：重放 commandId 且 payloadHash 相同直接返回首次结果，payloadHash 不同抛 IDEMPOTENCY_CONFLICT
 - `claimOutbox({lane, workerId, limit, leaseMs, now})` 用单条 `UPDATE ... RETURNING` 或单事务安全领取 pending 与 lease 过期任务，不重复领未过期租约
 - `completeOutbox(id, leaseOwner, expectedGeneration)` 要求 leaseOwner 匹配，过期旧 worker 提交被拒
 - `pageEvents({threadId, afterSeq, limit, byteBudget})` 同时受行数和总字节预算约束，返回 nextCursor
+- **FTS5 写入硬契约**：在写 `events` 的同一 `inTransaction` 内执行 `INSERT INTO events_fts(rowid, event_id, thread_id, body) VALUES (?, ?, ?, ?)`，`rowid` **必须显式等于 `events.seq`**（绝不自增 FTS 独立 rowid，否则删除触发器按 seq 删会失配）；`body` 只写**脱敏后的白名单可搜索摘要**（标题/文本 preview/摘要，严禁把工具原始 stdout/完整 payload_json 放进 FTS——可能含 token 且双份膨胀；>16KB 原文外置 CAS）；删除 `events` 完全交给触发器 `events_fts_ad`，代码不再手写第二条 FTS 删除语句
+- **artifact 引用同事务收口（与 `@wb/artifacts/links` 协作）**：事件输入声明 `artifactRefs?: string[]`（外置 CAS sha256 列表）时，在写 `events` 同一事务内调用 `linkArtifactsInTx(tx, shaList, "event", eventId)` 写 `artifact_links`；`outboxEffects` 声明 `artifactRefs` 时同一事务写 `artifact_links`（`owner_kind="outbox"`, `owner_id = outbox.id`）。outbox 到达 `done/cancelled/orphaned/failed` 终态时**不立即解 link**（保留到 retention 终态 TTL 清理，防刚完成回执引用的日志被 GC 提前收走）；业务代码绝不直接 SQL INSERT `artifact_links` 绕过 ownerKind 校验
+- `storage.oldest_available_seq` 水位（存 `meta` 表 `key`，初始 1，只增不减）：`pageEvents` 若请求的 `afterSeq < oldestAvailableSeq - 1` 返回领域错误 `VERSION_CONFLICT` + `reasonCode: "history_archived"` + `details: { oldestAvailableSeq, currentEpoch }`（与 M5 订阅 `snapshot_required` 判定直接对齐）；`events` 热库删除只允许由 `M1-DLC-01` 归档后连续前缀清理执行，普通运行路径绝不 DELETE `events`
 
 **实施步骤**：
 1. 实现 receipts 先查再写：命中 committed 回放缓存响应，命中 received 视为同进程串行冲突或崩溃恢复项
@@ -487,6 +496,9 @@ pnpm exec vitest run packages/runtime-core/test/supervisor.test.ts
 - 投影回调抛错时 events/outbox/receipt 全部回滚
 - 两个 worker 并发 claim 同一 lane 不领到同一 outbox 行
 - 5 万事件写入期间主线程单次事务 p95 < 20ms 且 WAL 文件有界
+- 事件带 `artifactRefs` 时 event 行与 `artifact_links(owner_kind=event)` 同事务可见；投影回调抛错时两者同时回滚为 0
+- `events_fts` 的 `rowid` 恒等于对应 `events.seq`；普通检索只命中写入的白名单脱敏 body 而非完整 payload_json
+- `afterSeq` 小于 `storage.oldest_available_seq - 1` 时抛 VERSION_CONFLICT 且 details 含正确 oldestAvailableSeq 与 epoch
 
 **验证命令**：
 
@@ -509,22 +521,32 @@ pnpm exec vitest run packages/storage/test/event-store.test.ts packages/storage/
 - **依赖**：`M0-CON-01`, `M0-STO-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/artifacts/package.json`, `packages/artifacts/tsconfig.json`, `packages/artifacts/src/cas.ts`, `packages/artifacts/src/spool.ts`, `packages/artifacts/src/links.ts`, `packages/artifacts/src/gc.ts`, `packages/artifacts/test/cas-gc.test.ts`
 
-**目标与范围**：实现 sha256 寻址不可变大对象存储、流式落盘 spool 与基于 `artifact_links` 可达性而非易漂移计数器的安全 GC。
+**目标与范围**：实现 sha256 寻址不可变大对象存储（0600/0700 权限）、Job spool 与基于 `artifact_links` 唯一引用收口 + `keep_until` + 可逆 `.gc-trash` 隔离的安全 GC（绝不在事务未提交前物理 unlink 文件）。
 
 **Interface / 不变量**：
-- `putStream(source, {mimeType}) -> Promise<{sha256, bytes, relPath}>` 写 `.tmp` 边算 sha256 边校验大小上限，原子 rename 进 `artifacts/<aa>/<bb>/<hex>`
-- `readSlice({sha256, byteOffset?, byteLength?, lineStart?, lineEnd?})` 有界读取（单次最大 1MB），绝不整文件读入内存返回调用方
-- `collectGarbage({graceMs, now})` 只删既无 `artifact_links` 引用、无未完成 outbox/payload 引用且 `created_at < now - graceMs` 的对象
+- `putStream(source, {mimeType, maxBytes?, keepUntilMs?}) -> Promise<{sha256, bytes, relPath}>`：先写 `<casRoot>/tmp/<uuid>.tmp`（**mode 0600**，目录 **0700**）边算 sha256 边校验大小上限（默认单对象硬上限 2GB 可配），完成后原子 rename 进 `artifacts/<aa>/<bb>/<hex>`（文件权限保持 0600），并在独立短事务 upsert `artifacts` 元数据行（可选 `keep_until` 非空写入；同 sha256 已存在且当前 keep_until 非空时不缩短已有保护期，只取更长值）
+- `readSlice({sha256, byteOffset?, byteLength?, lineStart?, lineEnd?})`：有界读取（单次最大 1MB），绝不整文件读入内存返回调用方；非 UTF-8 文本返回明确 binary 标记供图像等走专门接口
+- `ARTIFACT_OWNER_KINDS` 常量映射（冻结 `owner_kind` 合法值与自动反查宿主表映射；所有写 link 必须经过 `linkArtifactsInTx` 校验 owner_kind）：`task→tasks(id)`、`work_unit→work_units(id)`、`event→events(event_id)`、`outbox→outbox(id)`、`job→jobs(id)`、`session_binding→session_bindings(id)`、`pool_backup→pool_backups(id)`、`workspace_set→workspace_sets(id)`、`checkpoint→checkpoints(id)`（这 9 个均位于 001_core.sql 且为单列主键/唯一键，支持孤儿 link 自动对账）。其他未来 owner（如复合键 context_block）由调用方显式解 link，**不在自动反查映射内的 owner_kind 在 GC 对账时一律跳过保留、绝不盲删其 links**
+- `linkArtifactsInTx(tx, sha256List, ownerKind, ownerId): void` 与 `unlinkOwnerInTx(tx, ownerKind, ownerId): void`（**同步函数，必须由调用方在其外层同步 `inTransaction` 内调用**，ownerKind 须在 `ARTIFACT_OWNER_KINDS` 注册否则抛 INVALID_INPUT；sha 在 `artifacts` 表不存在时抛 INVALID_INPUT/FK 约束——先确保 `putStream` 元数据行已落库）
+- `collectGarbage({graceMs = 900000, now, dryRun = false, maxItemsPerRun = 500})`（**默认 graceMs 固定 15 分钟**；扫描前先获取 `cas-backup-gc` 互斥保护——若一致性备份正在拷贝窗口持锁则本轮直接返回 `{ deferred: "backup_in_progress" }` 不执行删除）：① 孤儿 link 对账：对 9 个已注册 ownerKind 中宿主表在 `sqlite_master` 存在的项，用小批量 `BEGIN IMMEDIATE` 事务执行 `DELETE FROM artifact_links WHERE rowid IN (SELECT l.rowid FROM artifact_links l WHERE l.owner_kind=? AND NOT EXISTS (SELECT 1 FROM <hostTable> h WHERE h.<pk> = l.owner_id) LIMIT ?)`（`artifact_links` 隐式 rowid 存在可用；未注册/宿主表未创建如后续迁移表 owner 一律跳过）；② 候选查询（纯 SQL，绝不扫业务 JSON 文本）：`SELECT sha256, rel_path FROM artifacts a WHERE a.created_at < ? AND (a.keep_until IS NULL OR a.keep_until < ?) AND NOT EXISTS (SELECT 1 FROM artifact_links l WHERE l.sha256 = a.sha256) LIMIT ?`（参数依次为 `now - graceMs`、`now`、`maxItemsPerRun`）；③ **可逆隔离删除（文件 IO 在 DB 事务外）**：对每个候选先原子 `renameSync` 到 `<casRoot>/.gc-trash/<sha256>`（若目标 trash 已存在同名先比对并安全处理）→ 然后进 `BEGIN IMMEDIATE` 短事务执行 `DELETE FROM artifacts WHERE sha256=?`（**外键 NO ACTION 是数据库级最后防线**：若恰有并发事务刚插入新 `artifact_links` 引用，DELETE 会抛 FOREIGN KEY 约束 → ROLLBACK 并立即把 `.gc-trash` 文件 `renameSync` 回原 `rel_path`，计入 `restored`；COMMIT 成功后**才** `unlinkSync` trash 文件，计入 `deleted`；任何异常未 COMMIT 均执行回滚+rename 回原路径）
+- `.gc-trash` 崩溃自愈 `recoverGcTrash(): Promise<{restored, purged}>`（`openArtifactStore` 启动时与 GC 前调用）：扫描 `.gc-trash` 下 sha 文件并查 `artifacts` 表——DB 行仍存在说明上次删除未 COMMIT 或回滚 → rename 回原路径恢复；DB 行不存在说明已 COMMIT 只是 unlink 前崩溃 → 直接 unlink trash 文件清理。保证“DB 记录”与“正式路径文件”最终严格一致，永不出现在正式路径外找不到已提交引用的状态
+- `sweepTempFiles({ olderThanMs = 86400000, now })`：清理 `<casRoot>/tmp` 下超 TTL（默认 24h）且不在本进程活跃句柄集合中的 `.tmp` 文件（返回清理计数与字节）；Job spool 与远程 `.part` 临时块目录通过各自 TTL 回调注册到统一清理列表，扫描只处理已注册目录且先做 realpath 边界检查
 
 **实施步骤**：
-1. 实现流式 hash 落盘、重复内容秒返已有记录、磁盘配额上限检查
-2. 实现按行/字节窗口切片读取与二进制识别（非 UTF-8 文本返回明确 binary 标记供图像走专门接口）
-3. 实现 GC mark 阶段收集 SQL 各引用列（artifact_sha / diff / log 字段）与 artifact_links，删除前二次确认未被并发新 link 引用（同一事务删除记录后 unlink 文件）
+1. 实现流式 hash 落盘（0600/0700 权限断言）、重复内容秒返与更长 keep_until 合并、原子 rename 与 `artifacts` 元数据 upsert
+2. 实现按行/字节窗口切片读取（≤1MB）与二进制识别标记
+3. 实现 `ARTIFACT_OWNER_KINDS` 校验与同步 `linkArtifactsInTx`/`unlinkOwnerInTx`（供 M0-STO-02 与 M1-LPB-01 在事务内直接 import 调用）
+4. 实现 `.gc-trash` 可逆 GC（候选纯 SQL → rename → BEGIN IMMEDIATE DELETE 依赖外键 NO ACTION 拦并发 link → COMMIT 后 unlink / 失败 rename 还原）与启动 `recoverGcTrash` 自愈 + 孤儿 link 反查对账
+5. 实现 `sweepTempFiles`（排除活跃句柄，realpath 防逃逸）
 
 **测试要求**：
-- 同一内容并发写 20 次只留一个正式文件且 hash 正确
+- 同一内容并发写 20 次只留一个正式文件且 hash 正确，文件权限均为 0600
 - 100MB 流式写入内存峰值 <32MB
-- 被 link 引用对象不被 GC 删除，孤儿对象过 grace 后被删
+- 被 link 引用或 keep_until 未到期或不足 graceMs 的对象不被 GC 删除；孤儿对象过 grace 后回收且 trash 目录清空
+- **并发 link 竞态测试**：注入 hook 在文件 rename 进 `.gc-trash` 之后、DELETE 事务之前，用另一连接插入一条新 `artifact_links` 引用 → `collectGarbage` 捕获外键失败并把文件 rename 还原回原路径，DB 行与新 link 完好、文件 sha256 不变
+- **崩溃注入测试**：模拟 rename 进 `.gc-trash` 后、DELETE 事务前进程退出（文件留 trash、DB 行在）→ 重开触发 `recoverGcTrash` 后文件回到原路径且 DB 行可读；反向模拟 DELETE COMMIT 后未 unlink（DB 行不在、文件在 trash）→ `recoverGcTrash` 清理 trash 文件
+- 孤儿 link 对账：插入 `owner_kind="job"` 但对应 job 行已不存在的 link → GC 清掉该孤儿 link 并回收对象；而未知/未注册 owner_kind 的 link 不被自动对账删除（对象继续保留）
+- `collectGarbage` 在持 `cas-backup-gc` 租约（模拟备份进行中）时返回 deferred 不删任何对象；`sweepTempFiles` 不删本进程活跃写入中的 `.tmp`
 
 **验证命令**：
 
@@ -533,9 +555,52 @@ pnpm exec vitest run packages/artifacts/test/cas-gc.test.ts
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] CAS 目录中永不残留半截正式文件；崩溃残留 `.tmp` 能被安全清理
+- [ ] CAS 目录中永不残留半截正式文件；源码中不存在“在 DB 事务未 COMMIT 前 unlink 正式/trash 文件”的顺序（测试静态与故障注入双重验证）
+- [ ] GC 代码不查询 `LIKE '%sha256%'` 或扫描 `payload_json`（引用全部走 `artifact_links` 索引）
+- [ ] 不修改 packages/artifacts/package.json（所有子路径已在预声明 exports 契约中）
 
-## 波次 W4（本波次可并行任务数：4）
+## 波次 W4（本波次可并行任务数：5）
+
+### [M0-CON-06] `DirectoryPool` / `PoolSlot` / `ResourceLease` 与脚本引导契约
+
+- **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W4` · 全局最早波次 `W4`
+- **包**：`@wb/contracts`
+- **依赖**：`M0-CON-05`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/pool.ts`, `packages/contracts/test/pool-contracts.test.ts`
+
+**目标与范围**：定义多 Project 多工作区策略下的目录池（DirectoryPool）、槽位（PoolSlot）状态机、统一互斥资源租约（ResourceLease）、池选择器与脚本/ftc 引导（BootstrapSpec）Zod 契约。错误码只引用 M0-CON-01 已冻结的 ERROR_CODES，细原因放 reasonCode。
+
+**Non-goals（本任务不做）**：
+- 不修改 errors.ts / workspace.ts / control/registry.ts / package.json（WorkspaceIsolationPolicy 扩展归 M0-CON-05）
+
+**Interface / 不变量**：
+- `PoolOwnership = z.enum(["dedicated", "borrowed"])`（dedicated=AI 专用池目录；borrowed=借用用户已有本地目录如 FutuClient1，默认不准入）；`PoolSlotState = z.enum(["admission_pending", "available", "reserved", "active", "releasing", "quarantined", "disabled"])`
+- `PoolSelector`：`{ poolIds?: string[], tags?: string[], modules?: string[], ownership?: "dedicated" | "borrowed" | "any"（默认 "dedicated"，避免默认抢用户目录）, maxWaitMs?: number（非负，默认 0 立即排队或快速失败） }`；`PoolSlot`：`{ id, poolId, runnerId, canonicalPath（realpath 后绝对路径）, displayName, ownership, state, enabled, drainAfterRelease, fencingGeneration（非负整数，每次申领递增）, currentLeaseId?, tags: string[], modules: string[], baseline: PoolSlotBaseline }`
+- `PoolSlotBaseline`：`{ repos: Array<{ repoId, relPath, headSha, branchName?: string | null, treeHash }>, moduleScopeNote?: string, capturedAt: number }`；`PoolCleanupPolicy = z.enum(["bundle-and-restore", "keep-branch", "retain"])`（retain 释放后槽位进 disabled 供人工查看，绝不直接回 available）
+- `BootstrapSpec` 判别联合：`{ kind: "ftc", entryBranch?: string, scope: "registered" | "selector", moduleArgs?: string[], localOnly?: boolean } | { kind: "script", argv: string[]（非空、禁 shell -c 拼接，首参可为槽位内相对路径）, cwdRelPath?: string（默认 "."，禁 .. 逃逸）, sha256?: string（64 位 hex，配置后强制核对）, timeoutMs: number（>0 默认 900000）, envAllowlist?: string[], remoteWrites?: "local-only" | "task-authorized"（默认 local-only） }`
+- `MutexResourceKind = z.enum(["dir-slot", "project-root", "in-place", "path-overlap", "git-common-meta", "ftc-user-config", "ftc-cli-latest", "build-permit", "custom"])`；`ResourceLeaseRequest`：`{ resourceKey, kind, canonicalPath?（dir-slot/project-root/in-place 必填且为 realpath） }`；`ResourceLease`：`{ id, resourceKey, kind, runnerId, ownerTaskId, workspaceSetId?, poolSlotId?, canonicalPath?, fencingToken（正整数）, state: "held" | "releasing" | "released", acquiredAt, heartbeatAt, releasedAt }`
+- `reasonCode` 约定字符串常量集合（DomainError.code 只用 ERROR_CODES）：`pool_exhausted`、`slot_quarantined`、`slot_not_admitted`、`path_overlap`（WORKTREE_BUSY / INVALID_INPUT）；`admission_required`、`script_sha256_mismatch`、`remote_publish_unauthorized`、`forbidden_ftc_flag`、`ftc_personal_config_write_denied`（POLICY_DENIED）；`fencing_token_mismatch`（STALE_GENERATION）；`pending_auto_stash`、`unarchived_untracked`、`gitdir_outside_slot`、`foreign_workspace_root_ancestor`、`bootstrap_script_failed`、`cleanup_health_check_failed`（INFRA_ERROR）
+
+**实施步骤**：
+1. 编写 pool.ts 全部 Zod schema 与推导类型（.strict() 拒绝未知字段拼写错误；canonicalPath 必须绝对路径且不含 NUL）
+2. 编写 BootstrapSpec script 分支 refine：argv 非空且首参非空字符串、cwdRelPath 非绝对且不含 `..` 段、sha256 匹配 /^[0-9a-f]{64}$/、timeoutMs 正整数上限
+3. 编写 PoolSlot 业务 refine：state 为 available 时 enabled 必须为 true 或保持 disabled 拒绝入池一致性说明；enabled=false 的槽位状态语义在文档注明（admission_pending/quarantined/disabled 必须 enabled=false 或 drainAfterRelease 保护）
+
+**测试要求**：
+- PoolSelector 默认 ownership=dedicated（不传时解析结果 ownership === "dedicated"）
+- BootstrapSpec script 拒绝 `cwdRelPath: "../other"`、`argv: []`、非 64 hex 的 sha256 与 shell `sh -c "a && b"` 拼接模式（首参为 sh/bash 且带 -c 拒绝，强制脚本文件 argv）
+- PoolSlotState 七个状态枚举全部 round-trip；PoolCleanupPolicy 三值合法
+
+**验证命令**：
+
+```bash
+pnpm exec vitest run packages/contracts/test/pool-contracts.test.ts
+node scripts/check-import-boundaries.mjs
+```
+
+**验收标准**（完成前必须逐项满足并附证据）：
+- [ ] 只新增本任务两个文件；不改 errors.ts / workspace.ts / package.json
+- [ ] 所有错误 reasonCode 字符串有导出常量表供后续任务复用，DomainError.code 仅取 ERROR_CODES 现有值
 
 ### [M0-KRN-01] `@wb/kernel` 状态模型、纯投影 reducer 与状态不变量
 
@@ -677,7 +742,7 @@ pnpm exec vitest run packages/workspace/test/worktree-tree.test.ts
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 用户主 checkout 的工作区、暂存区与当前分支在整个测试过程中逐字节无变化
 
-## 波次 W5（本波次可并行任务数：4）
+## 波次 W5（本波次可并行任务数：5）
 
 ### [M0-JOB-01] `@wb/jobs` 有界 JobRunner、进程组强杀与 CommandOutputHub
 
@@ -746,6 +811,50 @@ pnpm exec vitest run packages/kernel/test/decide.test.ts
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 同一 state + 同一 command 两次调用 decide 返回完全相同的 events 与 effects（确定性测试）
 
+### [M0-LPB-01] 统一互斥租约协调器 `LeaseCoordinator`（realpath 祖先重叠 + DB 部分唯一索引 + SQLite 宿主锁库 + fencing）
+
+- **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `pool` · 里程碑内波次 `W5` · 全局最早波次 `W5`
+- **包**：`@wb/workspace`, `@wb/storage`
+- **依赖**：`M0-CON-06`, `M0-STO-02`, `M0-WSM-01`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/pool/lease-coordinator.ts`, `packages/workspace/src/pool/path-guards.ts`, `packages/workspace/src/pool/host-lock.ts`, `packages/workspace/test/lease-coordinator.test.ts`, `packages/workspace/test/path-guards.test.ts`
+
+**目标与范围**：为目录池槽位、原地工作区、路径重叠保护、git common 元数据写、ftc 全局配置写与重型编译信号量提供统一互斥租约层。纯 node:sqlite + node:fs 实现，零 native 插件依赖，跨进程崩溃后由 OS 自动释放文件锁。
+
+**Non-goals（本任务不做）**：
+- 不修改 packages/workspace/package.json、src/leases.ts（worktree writer lease 继续保留，本协调器管理物理目录与互斥资源）或 migrations 文件
+- 绝不删除任何锁文件或锁库文件（删除 inode 会让另一进程拿到新 inode 导致互斥失效）
+
+**Interface / 不变量**：
+- `path-guards.ts`：`canonicalRealpath(p)` 用 `fs.realpathSync.native` 解析真实路径（不存在路径抛 INVALID_INPUT，绝不回退字符串拼接）；`isSameOrDescendant(childReal, parentReal)` 用 `path.relative` 按路径分量边界判断（`rel === "" || (!rel.startsWith(".." + path.sep) && rel !== ".." && !path.isAbsolute(rel))`——`/Git/FutuClient1` 与 `/Git/FutuClient10` 互不为祖先）；`pathsOverlap(aReal, bReal)` = 互为祖先或相等；`findAncestorRootMarkers(realPath, markerName = ".futuclient-root")` 返回路径上方祖先目录中的标记文件列表
+- `host-lock.ts`：每个 resourceKey 对应 `<hostLockDir>/<sha256(resourceKey)>.sqlite` 独立小锁库（`hostLockDir` 默认 `~/.workbench/host-locks`，必须本机文件系统，禁 NFS/SMB；目录 0700）。`tryAcquireHostLocks(keys): HostLockSet` 先按键字典序排序，逐个打开（已缓存连接复用）执行 `PRAGMA busy_timeout = 0` + `BEGIN IMMEDIATE` 非阻塞抢锁；任一遇到 SQLITE_BUSY 立即回滚已抢到的锁并按序关闭，返回 busy（不在事件循环里 sleep 自旋）。`HostLockSet.release()` 幂等执行 COMMIT（rollback 兜底）并释放引用；**锁库文件终身保留绝不 unlink**。已在 Node 24 `node:sqlite` 实测两个连接 `BEGIN IMMEDIATE` 互斥与释放后获取
+- `LeaseCoordinator`：`acquire(requests: ResourceLeaseRequest[], ctx: { ownerTaskId, runnerId, workspaceSetId?, poolSlotId?, meta? }): Promise<LeaseHandle[]>`：① 校验并排序 requests（按 resourceKey 字典序去重）；② 若含 canonicalPath 请求先规范化 realpath；③ 先按字典序 `tryAcquireHostLocks`（全部非阻塞，失败立即整体失败返回 WORKTREE_BUSY + reasonCode 区分 slot 忙/路径重叠/信号量满，支持 opts.wait 外部有界排队重试）；④ 在主库 `BEGIN IMMEDIATE` 内检查所有 canonicalPath 与已存在 `released_at IS NULL` 且 `canonical_path IS NOT NULL` 租约之间无 `pathsOverlap`（组件边界祖先重叠），计算 `fencing_token = COALESCE(MAX(fencing_token),0)+1`（按 resource_key 维度），插入 `resource_leases`（依赖部分唯一索引 `resource_leases_active_key_unique` 兜底同 resourceKey 原子唯一）并 COMMIT；⑤ 任一步失败 ROLLBACK 并释放全部宿主锁
+- `LeaseHandle`：`{ id, resourceKey, kind, fencingToken, assertValid(): Promise<void>（校验未释放且 fencing_token 与 DB 一致，不符抛 STALE_GENERATION + reasonCode fencing_token_mismatch）, markReleasing(): Promise<void>, release(): Promise<void>（须先由调用方完成业务清理，在同一事务内配合槽位状态切换或单独标记 released） }`；`heartbeat(leaseId)` 更新 `heartbeat_at`（TTL 过期绝不自动抢断仍存活租约——恢复扫描必须结合 managed_processes PID + process_start_token 与槽位状态判定）
+- `releaseMany(handles)` 与 `releasePathMutexOnly`：释放按获取逆序进行；`probeActivePathLeases(realPaths)` 只读返回冲突租约摘要供诊断 UI 显示“谁占着这个目录”
+
+**实施步骤**：
+1. 实现 path-guards.ts（macOS 大小写与 symlink 用临时目录真实测：symlink 指向 FutuClient1 的别名与真实路径 canonicalRealpath 后相等并互斥）
+2. 实现 host-lock.ts（连接缓存注意多进程各自进程内缓存，测试用子进程或独立 DatabaseSync 实例验证跨连接互斥；进程退出未 COMMIT 时 OS 关闭 fd 自动释放 SQLite 锁，测试 spawn 子进程持锁后 SIGKILL，父进程随后可立即获取）
+3. 实现 LeaseCoordinator.acquire 排序加锁与单事务写入（死锁测试：20 个并发任务按随机顺序请求 A+B 或 B+A 资源集合，零死锁且任何时刻每个资源最多一个活跃租约）
+4. 实现路径祖先重叠互斥测试与 TTL 心跳（过期不抢断活进程租约）
+
+**测试要求**：
+- FutuClient1 与 FutuClient10 不互斥（pathsOverlap=false），而 `/Git`（in-place）与 `/Git/FutuClient2`（dir-slot）互斥（一方持租约时另一方 acquire 返回 WORKTREE_BUSY 且 reasonCode=path_overlap）
+- 两个不同 stateDir 的主 SQLite DB（模拟两个 workbenchd 实例）通过共享 hostLockDir 对同一 canonicalPath 互斥：并发 20 次 acquire 恰好 1 个成功
+- 持锁子进程被 SIGKILL 后不删除任何锁库文件即可被新进程立即获取锁（验证无陈旧锁文件残留问题）
+- 多资源 AB-BA 反向请求并发 50 轮零死锁全部完成；fencingToken 每次重新获取单调递增，旧 handle.assertValid 在释放后被拒
+
+**验证命令**：
+
+```bash
+pnpm exec vitest run packages/workspace/test/lease-coordinator.test.ts packages/workspace/test/path-guards.test.ts
+node scripts/check-import-boundaries.mjs
+```
+
+**验收标准**（完成前必须逐项满足并附证据）：
+- [ ] 不修改 packages/workspace/package.json 与 001_core.sql
+- [ ] 源码与测试中无 unlink 锁库/锁文件调用
+- [ ] 全程 busy_timeout=0 非阻塞宿主锁 + BEGIN IMMEDIATE 短事务，不在 SQLite 写事务内执行外部子进程
+
 ### [M0-OMP-02] `OmpRpcClient` NDJSON/v2 chunk 传输、命令关联与脱敏录制器
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `runtime-omp` · 里程碑内波次 `W5` · 全局最早波次 `W5`
@@ -786,7 +895,7 @@ pnpm exec vitest run packages/runtime-omp/test/transport-chunks.test.ts packages
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `workspace` · 里程碑内波次 `W5` · 全局最早波次 `W5`
 - **包**：`@wb/workspace`
-- **依赖**：`M0-CON-05`, `M0-WSM-01`
+- **依赖**：`M0-CON-05`, `M0-WSM-01`, `M0-CON-06`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/multi/repo-inventory.ts`, `packages/workspace/src/multi/project-config.ts`, `packages/workspace/test/multi-repo-inventory.test.ts`
 
 **目标与范围**：自动识别单仓、平铺多仓目录、嵌套独立 .git 多仓、git submodules 与 repo manifest 工程，产出可编辑的仓库清单配置；全程只读探测，绝不修改用户目录、不执行 repo sync。
@@ -798,7 +907,7 @@ pnpm exec vitest run packages/runtime-omp/test/transport-chunks.test.ts packages
 - `discoverWorkspaceTopology(rootDir, opts?: { maxDepth?: number, exclude?: string[] }): Promise<WorkspaceTopology>`：根目录自身 `.git` 且无嵌套仓为 `single-git`；有 `.gitmodules` 为 `submodules`；有 `.repo/manifest.xml` 或 `.repo/manifests/` 为 `repo-manifest`；根为仓且内部嵌套非排除独立 `.git` 或非仓根下有 ≥2 个子 git 仓为 `multi-git`；否则 `plain`
 - `scanGitRepos(rootDir, opts?): Promise<RepoEntry[]>`：跳过 `node_modules`、`Pods`、`build`、`.git`、`.repo`、`DerivedData`、`vendor` 等目录（不跟随 symlink 防止扫出工程根）；嵌套独立仓不把父仓 `.git` 内部算进去；`relPath` 统一 POSIX `/` 分隔
 - `readRepoManifestProjects(manifestXmlPath): RepoEntry[]`：只读解析 Android repo 工具 manifest XML 中 `<project name=... path=... revision?>`（处理缺省 path = name、XML 实体解码；不解析 remote 私有凭证 URL 入库明文可只保留 project key）
-- `loadOrInitProjectConfig(rootDir, explicitPath?): Promise<{ spec: ProjectWorkspaceSpec, source: "file" | "detected" }>`：读 `.workbench.yml`（支持显式 repos 列表与 isolationPolicy 覆盖）；无文件时基于探测返回 `source: "detected"` 草案供用户确认；`renderProjectConfigYaml(spec)` 生成可回读的无歧义 YAML 文本
+- `loadOrInitProjectConfig(rootDir, explicitPath?): Promise<{ spec: ProjectWorkspaceSpec & { pool?: PoolSelector, bootstrap?: BootstrapSpec }, source: "file" | "detected" }>`：读 `.workbench.yml`（支持显式 repos 列表、isolationPolicy（含 ftc-worktree / directory-pool）覆盖，以及可选 `pool`（PoolSelector schema）与 `bootstrap`（BootstrapSpec schema，从 `@wb/contracts/pool` 导入校验）块）；无文件时基于探测返回 `source: "detected"` 草案供用户确认；`renderProjectConfigYaml(spec)` 生成可回读的无歧义 YAML 文本
 
 **实施步骤**：
 1. 实现有界深度目录遍历（限制深度默认 4、最大目录数 20000、不跟随 symlink）收集 `.git` 目录或 `.git` 文件位置
@@ -811,6 +920,7 @@ pnpm exec vitest run packages/runtime-omp/test/transport-chunks.test.ts packages
 - 嵌套独立子仓被发现且 node_modules 内故意放置的假 `.git` 被排除
 - symlink 指向外部 git 目录时不跟随逃逸出 rootDir
 - `.workbench.yml` 写出后再次读入完全相等（round-trip），恶意 `relPath: ..` 被拒绝
+- `.workbench.yml` 带合法 `pool` 与 `bootstrap` 块时解析 round-trip 相等；非法 script `cwdRelPath: "../x"` 报错
 
 **验证命令**：
 

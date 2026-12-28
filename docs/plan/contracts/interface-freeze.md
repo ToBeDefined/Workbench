@@ -37,7 +37,7 @@
 - **`package.json` 修改权与预声明 `exports`（关键并行保障）**：
   - 普通并行特性任务**绝不修改任何 `package.json` / `tsconfig.json`**（只往 `src/` 写自己 `files` 声明的新文件）。
   - 允许改某包 `package.json` 的只有：① 该包的**脚手架创建任务**；② 对该 `package.json` 拥有明确 `files` 所有权的 **`DMN` 组合根链任务**（如 `apps/workbenchd/package.json` 归 `M0-DMN-01`→…→`M5-DMN-01` 有序链，用于追加 workspace `dependencies` 字段，追加时不得删改既有 `exports`）；③ `M5-PRO-01` 给 `packages/protocol/package.json` 加 `ws`（依赖 `M0-PRO-01` 有序）。
-  - **预声明子路径数据源：`plan/package-exports-contract.json`**（已生成并随计划入库，从全部 147 个任务的 `files` 静态提取了 30 个包的 375 个非 test 公共子路径，含 `.ts` 与 `.tsx`——包含后续里程碑才创建的 `control/session.ts`、`forge.ts`、`wss-server.ts`、`mission-pane.tsx` 等）。`new-package.mjs` 创建包时自动把该包全部预声明子路径写进 `exports`（`./<sub>` → `{ types:'./dist/<sub>.d.ts', source:'./src/<sub>.ts', default:'./dist/<sub>.js' }`；`.tsx` 源文件对应 `./src/<sub>.tsx` 与 `./dist/<sub>.js` 同理映射，由 `sync-package-exports.mjs` 按实际后缀生成）。
+  - **预声明子路径数据源：`plan/package-exports-contract.json`**（已生成并随计划入库，从全部 153 个任务的 `files` 静态提取了 30 个包的 392 个非 test 公共子路径，含 `.ts` 与 `.tsx`——包含后续里程碑才创建的 `control/session.ts`、`forge.ts`、`wss-server.ts`、`mission-pane.tsx` 等）。`new-package.mjs` 创建包时自动把该包全部预声明子路径写进 `exports`（`./<sub>` → `{ types:'./dist/<sub>.d.ts', source:'./src/<sub>.ts', default:'./dist/<sub>.js' }`；`.tsx` 源文件对应 `./src/<sub>.tsx` 与 `./dist/<sub>.js` 同理映射，由 `sync-package-exports.mjs` 按实际后缀生成）。
   - 这样既保证 `exports` 是**显式子路径清单（无通配暴露私有实现）**，又保证未来才实现的文件从 scaffold 完成那一刻起就具备合法 exports——后续同包任务只创建对应文件，**永不改 `package.json` 加 exports**。需要手动核对或修复时由 scaffold/`DMN` 任务（仅对 `files` 里拥有的那个包）运行 `node scripts/sync-package-exports.mjs --only <pkgDir>`（只改该包 `package.json` 的 `exports` 字段）；`node scripts/sync-package-exports.mjs --check` 校验当前已存在的包全部符合契约。
   - 两个整目录自包含包由各自唯一任务全权管理（`files` 为目录 `/**`）：`packages/web-server/**`（`M2-WEB-01`）与 `packages/web-remote/**`（`M5-WAP-01`）。其中 `packages/web-remote` 的公共入口固定为 **`@wb/web-remote/server`**（在 `src/server.ts` 导出 `startRemoteWebServer` 并在其 `package.json` `exports` 中显式声明 `"./server"`），供 `M5-DMN-01` 跨包 import。
   - 若计划外新增了需要被**其他包** import 的新文件：先由主控集成者把子路径加进 `plan/package-exports-contract.json` 并由合法持有该 `package.json` 的任务同步 `exports`；**同包内部**文件互相 import 不需要走 `exports`，直接用相对路径 `./sub.js` 即可。
@@ -66,7 +66,7 @@
 ### 2.1 迁移文件分配表（文件名数字序 = `schema_migrations.version`）
 | 迁移文件 | version | 唯一负责创建/写入该文件的任务 | 包含的表 / 对象 |
 | --- | ---: | --- | --- |
-| `packages/storage/migrations/001_core.sql` | 1 | 计划已预置并通过 `node:sqlite` 实测；`M0-STO-01` 集成校验（禁止改名/重排既有列语义） | **24 张逻辑表/虚拟表**（不含 FTS5 自动创建的 5 张 shadow 表）：`schema_migrations`, `meta`, `command_receipts`, `tasks`, `threads`, `events`, `events_fts` (FTS5), `thread_heads`, `work_units`, `outbox`, `inbox_dedup`, `artifacts`, `artifact_links`, `worktrees`, `checkpoints`, `session_bindings`, `prompt_deliveries`, `gates`, `jobs`, `managed_processes`，以及多仓扩展 4 张：**`workspace_sets`, `workspace_set_repos`, `changesets`, `changeset_mrs`** |
+| `packages/storage/migrations/001_core.sql` | 1 | 计划已预置并通过 `node:sqlite` 实测；`M0-STO-01` 集成校验（禁止改名/重排既有列语义） | **28 张逻辑表/虚拟表**（不含 FTS5 自动创建的 5 张 shadow 表）：`schema_migrations`, `meta`, `command_receipts`, `tasks`, `threads`, `events`, `events_fts` (FTS5), `thread_heads`, `work_units`, `outbox`, `inbox_dedup`, `artifacts`（含 `keep_until` 列）, `artifact_links`, `worktrees`, `checkpoints`, `session_bindings`（含 `workspace_set_id`/`pool_slot_id` 可空外键）, `prompt_deliveries`, `gates`, `jobs`, `managed_processes`，多仓扩展 4 张 `workspace_sets`, `workspace_set_repos`, `changesets`, `changeset_mrs`，以及目录池/互斥/备份扩展 4 张：**`directory_pools`, `pool_slots`, `resource_leases`, `pool_backups`**；另含触发器 **`events_fts_ad`**（`AFTER DELETE ON events` 按 `rowid=old.seq` 同步删除 FTS） |
 | `packages/storage/migrations/002_context.sql` | 2 | **`M1-CTX-01`** | `context_blocks`（UNIQUE(thread_id, kind, version)）、`adr_records`、`hypothesis_records`、`artifact_annotations` 等 Context 域表 |
 | `packages/storage/migrations/003_workflow_verification.sql` | 3 | **`M3-STO-01`**（**独占 M3 全部新增主库 DDL**，其他 M3 任务不得自行新建迁移文件改主库表结构） | `devices`、`device_leases`（含 `fencing_token`、`owned_by_workbench_snapshot`，部分唯一索引保证同设备最多一条 active/releasing 租约）、`verification_evidence`、`review_findings`（UNIQUE(task_id, dedupe_key)）、`workflow_runs`、`workflow_node_attempts`、`workflow_timers`、`workflow_outputs` |
 | `packages/storage/migrations/004_forge.sql` | 4 | **`M4-GLB-02`** | `forge_cache(kind, cache_key, head_sha, payload_json, fetched_at, expires_at, PK(kind, cache_key))` 及 M4 域缓存表 |
@@ -75,7 +75,7 @@
 ### 2.2 迁移与 SQL 编写纪律
 1. **迁移框架行为**（`M0-STO-01`）：按文件名数字升序；每个迁移在单个 `BEGIN IMMEDIATE ... COMMIT` 同步事务中执行并写入 sha256 checksum；已应用版本 checksum 不符或 `min_reader_version` 高于当前版本 → **拒绝启动且绝不删库**；迁移前后跑 `PRAGMA quick_check`；执行迁移连接 `PRAGMA foreign_keys = ON`。
 2. **命名与类型**：表/列 `snake_case`；主键 TEXT（UUIDv7/ULID 等可排序 ID）；时间戳 INTEGER 毫秒；JSON 统一 TEXT 列经 `@wb/storage` 的 `stringifyJson` 编码，**不直接绑定裸 JS 对象为 SQL 参数**；**无外键指向更晚版本迁移才创建的表**（避免跨里程碑打开低版本子集时报错）。
-3. **严禁业务代码绕过迁移建主库表**：Control 主库新表只能进上述 `00X_*.sql`（**包括 `M5-SCH-02` 的 `distributed_leases`**，禁止在代码里 `CREATE TABLE IF NOT EXISTS` 绕过 checksum 账本）。Runner 进程自己的**独立本地 SQLite 文件**（存 `runner_command_receipts`、`runner_event_spool`）物理上不与 Control DB 同文件，由 `M5-RUN-01` 在 Runner 本地库自建 `CREATE TABLE IF NOT EXISTS` 是允许的唯一例外。
+3. **严禁业务代码绕过迁移建主库表**：Control 主库新表只能进上述 `00X_*.sql`（**包括 `M5-SCH-02` 的 `distributed_leases`**，禁止在代码里 `CREATE TABLE IF NOT EXISTS` 绕过 checksum 账本）。Runner 进程自己的**独立本地 SQLite 文件**（存 `runner_command_receipts`、`runner_event_spool`）物理上不与 Control DB 同文件，由 `M5-RUN-01` 在 Runner 本地库自建 `CREATE TABLE IF NOT EXISTS` 是允许的例外；**第二个明确例外**是 `M0-LPB-01` 的 `host-lock.ts`：为跨进程/跨主库实例互斥在 `hostLockDir`（本机文件系统）下为每个 `sha256(resourceKey)` 打开的纯锁用途 `<hash>.sqlite` 文件——**只借 SQLite 原生文件锁执行 `BEGIN IMMEDIATE`，不建任何业务表、不存业务数据、绝不 unlink 锁库文件**（业务主库表仍严禁绕过迁移自建）。
 4. **`inTransaction` 同步铁律**：`inTransaction<T>(db, fn: () => T): T` 内 `fn` **禁止返回 Promise / 禁止跨 `await`**（实现检测 `isTransaction` 拒绝嵌套事务、发现 Promise 立即抛错）。所有外部网络/子进程/模型调用必须先完成后进事务、或在事务提交后通过 Outbox 执行。
 
 ### 2.3 `001_core.sql` 已落地的关键索引语义（不要破坏）
@@ -88,6 +88,7 @@
 - **Gate 唯一 open 索引**：`gates(work_unit_key, gate_key) WHERE status = 'open'`。`work_unit_key` 列 `NOT NULL DEFAULT ''`（用空串而非 NULL 表达“任务级 gate”，确保 SQLite 部分唯一索引把无 workUnit 的同 key gate 也约束为最多一个 open）。`status` CHECK 限定 `open/resolved/expired/cancelled`。
 - **Artifact GC 可达性**：判断 CAS 对象是否可回收依据 `artifact_links` 引用与未完成 outbox/payload 引用 + grace period，**不依赖容易漂移的内存/列 `ref_count`**；`M0-ART-01` `putStream` 先写 `.tmp` 边算 sha256 边限大小再原子 rename。
 - **Prompt 投递幂等账本**：`prompt_deliveries` 含 `logical_turn_key UNIQUE`、`marker`、`payload_hash`、`capsule_hash`、`status`（`prepared / sent_awaiting_ack / delivered / uncertain / superseded`）——崩溃恢复“先查后重发”靠它，不靠猜。
+- **互斥租约唯一索引与状态同步 CHECK**（`resource_leases`，目录池/`in-place`/路径重叠/`git-common-meta`/`build-permit`/`ftc-user-config` 共用）：`CREATE UNIQUE INDEX resource_leases_active_key_unique ON resource_leases(resource_key) WHERE released_at IS NULL;`；表级 `CHECK ((state = 'released') = (released_at IS NOT NULL))` 保证 `state` 与 `released_at` 永远同步，`CHECK (kind NOT IN ('dir-slot','project-root','in-place') OR canonical_path IS NOT NULL)` 保证路径类租约必有 realpath；`owner_task_id`/`workspace_set_id` 外键为 **`ON DELETE SET NULL`（禁止 CASCADE 删租约）**，`pool_slot_id` 外键 NO ACTION（禁止删有租约历史的槽位行）。`pool_slots.canonical_path` 全局 UNIQUE，导入默认 `state='admission_pending', enabled=0`。
 
 ---
 
@@ -180,6 +181,7 @@ FRAME_TOO_LARGE, PACK_UNAVAILABLE
 | `control/verify.ts` | `M3-CON-01`（`M3-DMN-01` 注册） | verify/device/workflow RPC specs |
 | `control/forge.ts` | `M4-CON-01`（`M4-DMN-01` 注册） | mr/pipeline/diff/capability RPC specs |
 | `control/remote.ts` | `M5-SEC-02`（`M5-DMN-01` 注册） | `remote` 命名空间 RPC specs、`REMOTE_SCOPES`、`REMOTE_WEB_ROUTES`、`remoteApiPath` |
+| `control/pool.ts` | `M3-LPB-01`（**不改 `registry.ts`**，由 `routes/pool.ts` 自动发现模块直接用 specs 在 `router` 注册） | `pool.list/import/admit/disable/drain/reconcile/inspect` specs |
 
 - 契约文件统一遵循 `M0-CON-04` 类型：`ControlMethodSpec { name, request: ZodType, response: ZodType, requiredScope: string, kind: 'query' | 'command' | 'subscription' }`。
 - `WireEnvelope`（`M0-CON-04`）：`{ v: 1, connectionId, epoch, seq, type: 'cmd' | 'res' | 'evt' | 'ack' | 'ping' | 'pong', id?, method?, replyTo?, traceparent?, body }`。`epoch` 在同一服务进程生命周期内不变，进程重启产生新 `epoch`（客户端据此触发 `snapshot_required` 或重新拉快照，见 `M5-PRO-02`）。
@@ -318,13 +320,13 @@ return {
 
 ### 9.1 多仓与单仓统一工作区契约（对应 `M0-CON-05`、`M0-WSM-02`、`M0-WSM-03`、`M3-WSM-01`）
 
-- **上层只面向 `WorkspaceSet`**：`{ id, workspaceRoot, modeSummary, repos: BoundRepo[], computeSnapshot(), release() }`；单仓是其 `repos.length === 1` 的特例，底层沿用 `M0-WSM-01` worktree 基础能力。每个仓的隔离模式独立为 `BoundRepo.mode ∈ 'worktree' | 'reflink' | 'in-place'`（允许一个多仓工程内 worktree 与 reflink **混合使用**）。
+- **上层只面向 `WorkspaceSet`**：`{ id, workspaceRoot, modeSummary, repos: BoundRepo[], computeSnapshot(), release() }`；单仓是其 `repos.length === 1` 的特例，底层沿用 `M0-WSM-01` worktree 基础能力。每个仓的隔离模式独立为 `BoundRepo.mode ∈ 'worktree' | 'reflink' | 'in-place' | 'pool'`（允许一个多仓工程内 worktree 与 reflink **混合使用**；`pool` 表示仓位于已申领的目录池槽位内，其 `release` 走槽位两阶段回收而非删目录）。
 - **相对布局保持硬规则**：多仓 worktree 聚合时，每个仓的隔离目录必须是 `<任务隔离根>/<repo.relPath>`，**`relPath` 与原工程完全一致**，保证跨仓相对路径源码引用（`../kmp-shared`、Podfile `:path`）指向隔离副本而不串回用户主目录。`relPath` 禁绝对路径与 `..`（DB `UNIQUE(workspace_set_id, rel_path)` 兜底）。
 - **分支与基线**：worktree 初始 `git worktree add --detach <dir> <baseSha>`；仅在有提交时建 `wb/<taskSlug>` 分支。`includeBaselineChanges`（默认 true）通过只读导出 `git diff --binary HEAD`（含 staged+unstaged）+ 非忽略 untracked 文件在任务创建时刻**冻结叠加**到隔离副本（超大小阈值文件记入 skipped 清单）；冻结后用户原目录后续改动不影响任务，任务改动不污染原目录。
 - **`.git` 指针安全红线（CoW 快照专用）**：`reflink-snapshot`（macOS `cp -Rc` / Linux `cp -a --reflink=auto`）只允许复制 `.git` 为**目录**的普通独立 clone；若 `.git` 是含 `gitdir: ...` 的指针文件（外部 worktree/submodule 链接），**禁止裸 `cp` 导致两个目录共用外部 gitdir/index**——必须回退到为该仓建独立 `git worktree` 或显式重建独立 gitdir。非 CoW 文件系统超过默认 8GB 阈值默认拒绝复制。
 - **临时 index 算 treeHash**：计算 per-repo `treeHash` 一律使用环境变量 `GIT_INDEX_FILE=<临时文件>`（`read-tree` + `add -A` + `write-tree` 后删临时文件），**绝不修改仓内真实 `.git/index`**（测试断言字节不变）。
 - **多仓代码指纹与 Evidence stale 粒度**：`compositeHash = sha256(按 repoId 排序拼接 "<repoId>\\0<treeHash>\\n")`；`EvidenceScope` 支持 `{ kind: "composite" }`（跨仓联调证据，任一相关仓变即 stale）与 `{ kind: "repos", repoIds: [...] }`（单仓内部测试证据只在该仓 `perRepo` hash 变化时 stale）。
-- **原地逃生门 `in-place-locked`**：仅在 `.workbench.yml` 显式配置时启用；以 `BEGIN IMMEDIATE` 事务写 `worktrees` 表 `mode='in-place'` 未释放占用记录实现工程级互斥（占用中其他任务报 `WORKTREE_BUSY`）；启动前创建 `refs/workbench/backup/<task>/<ts>` 备份 ref 与 CAS patch。**全工作台代码禁止 `git reset --hard`、`git clean -f`、`git checkout -- .` 丢弃用户文件**。
+- **原地逃生门 `in-place-locked`**：仅在 `.workbench.yml` 显式配置时启用；通过 `LeaseCoordinator`（`M0-LPB-01`）写 `resource_leases`（`kind='in-place'`、`canonical_path=realpath`）获取独占租约（占用中或路径重叠时报 `WORKTREE_BUSY`），**与目录池槽位共享同一套 realpath 祖先重叠互斥**；启动前创建 `refs/workbench/backup/<task>/<ts>` 备份 ref、`git bundle` 与 CAS patch。**全工作台代码禁止 `git reset --hard`、`git clean`（任何形式）、`git checkout -- .` 丢弃用户文件**。
 - **探测只读**：`RepoInventory` 识别 `single-git / multi-git / submodules / repo-manifest / plain`；不跟随 symlink 逃逸 rootDir；`.repo` manifest XML 只读解析 `<project>`，绝不执行 `repo sync`。
 
 ### 9.2 `ChangeSet` 跨仓交付契约（对应 `M4-CHS-01`）
@@ -338,3 +340,121 @@ return {
 - 官方包：`@stencil-hq/tern` 固定 **`"1.0.6"`**（npm latest 已核实、与 Tern 1.0.6 对齐，零运行时依赖）；在 `packages/tsp-panes/tsconfig.json` 内配 `"jsx": "react-jsx", "jsxImportSource": "@stencil-hq/tern"`（不改根 `tsconfig.base.json`）。TS 调用真实 SDK 前必须只读核对安装包 `dist/*.d.ts` 的真实 `OpenOptions`/`Session`/`props` 类型签名。
 - `startTspPane` 在 `connect()` 返回 `null`（非 Tern 环境）时返回 `null` 由调用方文本降级，不抛未捕获异常；捕获重复 key `ViewError` 走错误回调。视图遵循 `design.md`：head row + 至多 4 格 `<stats>` + underline `<tabs>` + 单视图全宽 `<table>`（恰好 1 个 grow 列、数字列 `align:'end'` 与 `mono`、`priority` 合理）+ 选中对象 `card` + dock key legend；四态（loading `<skeleton>` / empty `<empty>` / error / success）齐全；不写自定义外观 CSS。
 - 进程入口：`wb pane open --kind mission|cockpit|changeset`（`apps/wb/src/commands/pane.ts` 自动发现）与 Luau 模块 `clients/tern-plugin/window/open-cockpit.luau`（由 `M2-PLG-05` 在 `window.luau` 中接入注册，走 `tern new tab`/`tern split` 安全 argv 数组，禁止 shell 拼接）。
+
+---
+
+## 10. 补充冻结契约：目录池（DirectoryPool）、`ftc` 多仓工作区与统一并行互斥（2026-12-28 定稿）
+
+> 完整论证、`ftc` 源码行号证据、配置示例、时序与恢复步骤见专篇 [`../../architecture/directory-pool-and-parallel-mutex.md`](../../architecture/directory-pool-and-parallel-mutex.md)。本节为**强制冻结契约**，对应任务：`M0-CON-05`（扩展）、`M0-WSM-02`（扩展）、`M0-CON-06`、`M0-LPB-01`、`M1-LPB-01`、`M1-LPB-02`、`M3-WSM-01`（修正扩展）、`M3-LPB-01`。
+
+### 10.1 策略枚举与 Project 路由
+
+- `WorkspaceIsolationPolicy = 'auto' | 'worktree' | 'multi-worktree' | 'ftc-worktree' | 'directory-pool' | 'reflink-snapshot' | 'in-place-locked'`（在 `M0-CON-05` `workspace.ts` 唯一定义）；`RepoIsolationMode = 'worktree' | 'reflink' | 'in-place' | 'pool'`。
+- **上层只面向 `WorkspaceSet`**：目录池申领成功后由 `PoolWorkspaceProvider`（`packages/workspace/src/pool/pool-workspace-provider.ts`）产出标准 `WorkspaceSet`，其中 `workspaceRoot = slot.canonicalPath`、各仓 `BoundRepo.mode = 'pool'`、`computeSnapshot()` 复用临时 `GIT_INDEX_FILE` 算法产出 `perRepo` 与 `compositeHash`；其 `release()` 映射到目录池两阶段释放（**绝不物理删除槽位目录**）。
+- `provider-router.ts`（归 `M3-WSM-01`）保持**纯函数路由**，对 `directory-pool` / `ftc-worktree` 只返回判别计划 `{ strategy: 'directory-pool', poolSelector }` / `{ strategy: 'ftc-worktree' }`，**不在纯函数内 import 池/ftc 执行实现**。显式指定策略的前置条件不满足（如池内 0 个已 admit 槽位）→ 明确报错或排队，**禁止静默降级 `in-place-locked` 去改用户原目录**。
+
+### 10.2 目录池准入与槽位状态机
+
+- 状态枚举（`PoolSlotState`，DB CHECK 同步）：`'admission_pending' | 'available' | 'reserved' | 'active' | 'releasing' | 'quarantined' | 'disabled'`。
+- **导入默认不准入**：`importPool` / `wb pool import` 落库一律 `state='admission_pending', enabled=0`；`PoolSelector.ownership` 默认 `'dedicated'`——**只有 `state='available' AND enabled=1 AND drain_after_release=0` 且 ownership 满足 selector 的槽位可申领**（`borrowed` 槽位必须显式 `ownership: 'borrowed' | 'any'` 才进入候选）。任何情况下池耗尽只返回 `WORKTREE_BUSY` + `reasonCode: 'pool_exhausted'`（或按 `maxWaitMs` 有界排队），**绝不回退去抢未准入/`borrowed` 用户目录**。
+- 物理槽位约束：`canonical_path = fs.realpathSync.native` 全局唯一；同池任意两槽位 `canonical_path` 互不包含（组件边界判断）；槽位向上祖先目录不得存在 `.futuclient-root`（否则报 `foreign_workspace_root_ancestor`）；`.futuclient-root` 本身必须 `lstat` 普通文件非 symlink。
+- 状态转换原子性：`available → reserved` 用条件 UPDATE CAS（`WHERE id=? AND state='available' AND enabled=1 AND drain_after_release=0` 影响行数=1）并在同事务 `fencing_generation += 1`、写 `reserved`；随后的子进程准备（`ftc switch`/脚本）**必须在 DB 写事务外执行**，成功后置 `active` 并写 `current_lease_id`。
+
+### 10.3 两阶段释放与原子提交不变量
+
+- `release` 第一步在 `BEGIN IMMEDIATE` 事务内把槽位转 `'releasing'`、`resource_leases.state = 'releasing'`（保持 `released_at IS NULL`），**不释放宿主锁**——清理全程任何并发 acquire 在 DB 候选查询、部分唯一索引和宿主锁三层都拿不到该槽位。
+- **归还可用（或 drain 归还停用）必须是单个事务原子完成**：健康门禁全过后，在同一个 `BEGIN IMMEDIATE` 事务内同时更新 `pool_slots`（`state = drainAfterRelease ? 'disabled' : 'available'`，对应 `enabled`、`drain_after_release=0`、`current_lease_id=NULL`）与 `resource_leases`（`state='released', released_at=now`）；提交之后才释放宿主锁。
+- `drain`（用户收回目录自用）：对 `active` 槽位只置 `drain_after_release=1`（`enabled` 保持 1 直到释放事务，但 `drain_after_release=0` 条件已保证新任务不再申领它），不中断正在运行的任务；释放后直接归 `disabled` 而不回 `available`。
+- **`quarantined` 永不自动回 `available`**：`reconcileOnStartup`（守护进程重启恢复）对非 `available` 状态遗留槽位**绝不直接清空置 `available`**——先核对原持有进程是否存活（存活则不抢），已死则重走“备份 → 精准还原 → 健康门禁”，任何一步失败落 `quarantined`（`enabled=0`）。`pool.reconcile` 只有重跑备份+还原+健康门禁全过才可回 `available`；`retain` 清理策略归宿 `disabled` 而非 `available`。
+
+### 10.4 `LeaseCoordinator` 四层互斥硬契约（`M0-LPB-01`）
+
+- **L1 主库 `resource_leases`**：多资源 `acquire` 在单个 `BEGIN IMMEDIATE` 同步事务内 all-or-nothing 插入（事务内只做 SQL，禁止子进程/网络/`await`）；依赖 `resource_leases_active_key_unique`（`WHERE released_at IS NULL`）保证同 `resource_key` 最多一条活跃租约；`fencing_token` 按 `resource_key` 取 `MAX+1` 单调递增；`assertValid()` 在清理/还原前核对未释放且 token 一致，不符抛 `STALE_GENERATION`（`reasonCode: fencing_token_mismatch`）。**TTL 过期绝不直接抢断活进程租约**。
+- **L2 宿主锁库（`host-lock.ts`）**：`<hostLockDir>/<sha256(resourceKey)>.sqlite`（`hostLockDir` 默认 `~/.workbench/host-locks` 0700，必须本机文件系统禁 NFS/SMB），连接设 `PRAGMA busy_timeout = 0` 后执行 `BEGIN IMMEDIATE` 并**持有事务与连接到租约结束**；任一锁遇 `SQLITE_BUSY` 立即逆序 `ROLLBACK` 释放已抢到的全部锁，不在事件循环 sleep 自旋（配合调用方外部有界排队重试）。
+  - 加锁顺序：先把本次全部 `requests` 按 `resourceKey` 字典序排序去重 → 按序非阻塞抢宿主锁 → 全拿到后再进主库事务写租约。释放顺序：主库事务标 `released` 提交 → 释放宿主锁。
+  - **锁库文件终身保留绝不 unlink**（进程退出由 OS 释放 fcntl 锁，无陈旧锁问题；unlink 会让两个进程锁不同 inode 导致互斥失效）。
+- **L3 `realpath` 祖先重叠互斥**：`canonicalRealpath` 一律 `fs.realpathSync.native`（不存在即抛 `INVALID_INPUT`，不 fallback 字符串拼接）。包含/重叠判定必须用 `path.relative(parent, child)` 且满足 `rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel))` 的**路径分量边界**比较（`/Git/FutuClient1` 与 `/Git/FutuClient10` 不互斥）。在主库 `BEGIN IMMEDIATE` 事务内对所有 `released_at IS NULL AND canonical_path IS NOT NULL` 的 `dir-slot | project-root | in-place` 租约做两两 `pathsOverlap` 检查；`in-place-locked`（`M3-WSM-01`）**必须使用本接口**，禁止写 `worktrees` 表不存在的 `mode`/`released_at` 列。`git worktree add/remove` 等共享 `.git` common dir 元数据写须外加短时 `git-common-meta` 租约（命令完成即放）。
+- **L4 进程/编译/设备/`ftc` 全局状态**：
+  - 清理只停 `managed_processes` 与 `lease.meta` 记录的本租约进程/PGID，杀前核对 `process_start_token`（PID 复用防护），先 SIGTERM 宽限后 SIGKILL；**禁 `pkill`/`killall`/按端口杀进程**。
+  - 重型编译经 `build-permit` 信号量（`resource_key = 'build-permit:heavy:' + i`，`i ∈ [0, N)`，N 默认 2）非阻塞试槽占位；模拟器设备经既有 `DeviceBroker`（`device_leases`）租约，只用 `ownedByWorkbench` 设备。
+  - 跨资源固定获取顺序：**池槽位/`dir-slot` 租约 → `build-permit` → `DeviceBroker` 设备租约**；释放严格逆序，中途异常已拿资源 `finally` 全部释放不泄漏。
+
+### 10.5 `ftc` 原生机制与脚本引导红线（`M1-LPB-02`）
+
+- **env / spawn 硬约束**：`cwd = 工作区 canonical 根`，`env.FTC_WORKSPACE_ROOT = 同一路径`（防向上找错根）；默认**删除 `FTC_CLI_ROOT`** 用工作区自带 `cli/`；`env.FTC_PLAIN = "1"` 且 `stdio: ['ignore','pipe','pipe']`（stdin 非 TTY）；**绝不设 `CI=true`**（`repository_cache.py` 见 CI 非空会禁用 `~/.ftc/repositories` 克隆缓存）；`GIT_TERMINAL_PROMPT = "0"`；`FTC_AGENT_SESSION_ROOT = <stateDir>/ftc-sessions/<slotId>`。所有子进程 `shell: false`、argv 数组、超时 + 输出字节上限。
+- **wrapper 参数黑名单**（spawn 前拒绝，抛 `POLICY_DENIED` + `forbidden_ftc_flag`）：`-W`/`--worktree`（含 `=` 形式）、`--last-worktree`、`-S`/`--sandbox`（含 `=` 形式）、`--lab`（含 `=` 形式）、已移除的 `-A`/`--agent`；`-L`/`--cli-latest` 默认禁用（显式授权须先持 `ftc-cli-latest` 租约）。
+- **锁文件与 `auto_stash`**：**绝不删除 `.ftc/locks/*.lock`**（它们是长期保留 inode 的 `fcntl.flock` 文件，删除即产生两把并发锁；注意与 `.git/index.lock` 存在性锁区分）。运行生命周期命令前只读检查 `<slot>/.ftc/auto_stash`：存在未恢复记录默认抛 `INFRA_ERROR` + `pending_auto_stash` 并转 `quarantined` 挂 Gate，绝不静默丢弃或让命令卡进交互 `p.select`。
+- **操作授权矩阵**：
+  - 切已有分支优先 `switch`（恢复登记范围参数以运行时 `ftc switch --help` 实测为准，`--all` 须 help 确认存在才传），**执行前必须完成 `git bundle` 备份**（稳定版切换可能移动分支指针，stash 保不住未推送 commit）；执行后核验各子仓分支与模块范围而非只看根仓。
+  - `add` 默认会发布 `config/branch` → 未显式授权 `allowRemoteConfigPublish`（或确认 local-only 参数）抛 `remote_publish_unauthorized`；**严禁把 `create` 当补模块命令**。
+  - `create` 定义完整范围且默认建远端分支+发布分支配置 → 仅用于显式授权的新需求分支；`local-only` 时仅当运行时 help 确认支持才加 `--no-push`，不支持则拒绝执行，绝不带远端副作用硬跑。
+  - `merge` 不自动 `--force` 丢 `config/branch` 本地提交；冲突保留现场开 Gate，`merge --continue` 按原范围恢复。`ftc push` **永不自动执行**（只能由用户显式发布 Gate 触发；自动代码交付走 ChangeSet 只为 `hasChanges` 仓推 `wb/*` 分支建 Draft MR，不自动 merge）。
+  - `~/.ftc/settings.yaml` 等用户级个人偏好默认禁止在池任务中写（抛 `ftc_personal_config_write_denied`），确需写须持 `ftc-user-config` 全局租约并备份恢复原值；`~/.ftc/repositories` 与 `projects/registry.json` 交给 `ftc` 原生 flock 自管，代码不手改。
+  - 具体 flag 一律经 `ftc-help-cache.ts` 读取当前 `--help` 探测确认后再拼 argv，不盲传未核实参数。
+
+### 10.6 零破坏备份还原与脚本沙箱红线（`M1-LPB-01` / `M1-LPB-02`）
+
+- **槽内 `gitCommonDir` 红线**：槽内每个 git 仓 `git rev-parse --git-common-dir` realpath 必须位于槽 `canonical_path` 内；若为指向槽外仓库的 worktree gitdir 指针，立即拒绝清理并 `quarantined`（`gitdir_outside_slot`），保护外部仓库索引/HEAD。
+- **备份先行且可验证**：释放/覆盖性切换前逐仓生成 `git bundle create <tmp> --branches --tags HEAD` 并 `git bundle verify` 通过（保住未推送 `config/branch` commit、本地 `wb/*` 分支与 detached HEAD），连同 `git diff --binary HEAD`、非忽略 untracked 清单与内容归档（超阈值文件记入 `skippedUnarchived`）写入 CAS（`@wb/artifacts`），并**写 `artifact_links` 挂到任务/租约防 CAS GC 误回收**。备份未成功绝不执行还原清理（直接 `quarantined`）。
+- **零破坏还原方式**（静态扫描 `M1-LPB-01` src 文件禁含 `reset --hard`、`git clean`、`checkout -- .` 字符串；verify/代码禁递归强删清场）：
+  1. 当前存在未归档新增 untracked（含 `skippedUnarchived` 或 staged 重置后新增的未归档文件）→ **不删**，转 `quarantined`（`unarchived_untracked`）。
+  2. tracked 恢复只针对相对 baseline 有差异且已备份的路径清单，用 `git restore --source=<baselineCommit> --worktree --pathspec-from-file=- --pathspec-file-nul`（stdin NUL 分隔路径，或经临时 index 校验后的 `checkout-index --stdin -z` 等价实现）逐路径恢复，不全仓强覆盖。
+  3. 只 unlink `archived=true` 且当前内容 sha256 与归档记录一致的非目录文件（`lstat` 检查、父目录 realpath 在仓内），空目录仅非递归 `rmdirSync`（`ENOTEMPTY` 即停）。**保留 `.gitignore` 忽略的 `Pods/`、`build/`、`.gradle/` 等热编译缓存**。
+  4. index 对齐用 `git read-tree <baselineCommit>`（执行前确认无活进程持 `.git/index.lock`）；HEAD 用 `git switch --detach <baselineSha>` 回槽位基线；`wb/*` 分支 ref 保留不删（不执行 `git branch -D` 删分支）。
+- **健康门禁**：逐仓临时 index 算 treeHash == baseline treeHash + HEAD 符合基线 + 无本租约存活进程（start token 核对）+ 无外部构建锁冲突（`processProbe` seam）+ 无 pending `auto_stash` + 磁盘余量达标，全过才走 §10.3 原子提交。
+- **`ScriptBootstrapAdapter`**：脚本路径 realpath 在槽内（绝对路径须在 `allowedExternalScripts` 白名单）+ `sha256` 实时核对（不符抛 `script_sha256_mismatch` 不执行）+ 拒 `sh -c`/`bash -c` 字符串拼接 + `cwd` 组件边界在槽内 + 最小 env 白名单（不整包继承宿主 env）+ `detached` 独立 pgid 并登记 `managed_processes`（pid/pgid/start token）；超时/非零退出/取消 → 核对 start token 后只杀本 pgid，**槽位一律转 `quarantined`（`bootstrap_script_failed`）绝不直接还池**；退出码 0 后还须核验 `.futuclient-root` 与子仓 git 有效且 `gitCommonDir` 在槽内。
+
+### 10.7 `M3-LPB-01` 控制面与 CLI 文件归属（自动发现，不改中心文件）
+
+- `packages/contracts/src/control/pool.ts`（`M3-LPB-01` 独有）：导出 `poolControlSpecs`，类型为 `ControlMethodSpec` 集合：`pool.list`、`pool.import`、`pool.admit`、`pool.disable`、`pool.drain`、`pool.reconcile`、`pool.inspect`。**不改 `control/registry.ts`**（由路由直接挂载 specs，避免与 `DMN-01` 链争用文件）。
+- `apps/workbenchd/src/routes/pool.ts`（`M3-LPB-01` 独有）：必须导出 `export function register(router, ctx): void` 供 `router-loader.ts` 自动发现；内部用 `WeakMap` 惰性复用 `PoolRuntime`（`LeaseCoordinator` + `DirectoryPoolBroker` + `FtcWorkspaceAdapter`），stateDir 取自 `ctx` 已有配置字段并做兼容读取，**不改 `composition.ts`**。
+- `apps/wb/src/commands/pool.ts`（`M3-LPB-01` 独有）：导出 `command = { name: 'pool', summary, flags, run }` 供 `bin.ts` 自动发现；二级子命令 `list/import/admit/drain/undrain/disable/quarantine/reconcile/inspect` 在文件内解析；`ctx.json` 为 true 时 stdout 只输出合法 JSON。**不改 `bin.ts` 或任何 `package.json`**（新增 `./pool`、`./control/pool` 等 13 个池/工作区子路径已预声明；此后数据管理扩展再增 4 个 `lifecycle/*` 子路径，全量预声明总数为 **392**，以 `plan/package-exports-contract.json` 为准）。
+
+---
+
+## 11. 补充冻结契约：数据生命周期、Artifact 引用收口与安全 GC、Retention、快照备份与恢复（2026-12-28 定稿）
+
+> 完整设计、证明与恢复矩阵见专篇 [`../../architecture/data-management-and-lifecycle.md`](../../architecture/data-management-and-lifecycle.md)，操作命令与演练清单见 [`../runbooks/data-backup-and-recovery.md`](../runbooks/data-backup-and-recovery.md)。对应任务：`M0-STO-01`、`M0-STO-02`、`M0-ART-01`、`M1-LPB-01`（原地扩展）、`M1-DLC-01`（新增生命周期深模块）。
+
+### 11.1 SQL 结构冻结（001_core.sql，28 张逻辑表已实测）
+
+- `events_fts` 与 `events` 同步：任何插入 `events_fts` 必须显式指定 `rowid = events.seq`（`INSERT INTO events_fts(rowid, event_id, thread_id, body) VALUES (?, ?, ?, ?)`）；删除 `events` 由触发器 `events_fts_ad`（`DELETE FROM events_fts WHERE rowid = old.seq`）自动完成，业务代码**不得手写 UPDATE/DELETE `events_fts`**，也不得让 FTS 自分配独立 rowid。`body` 只写**脱敏后白名单摘要文本**（标题/文本 preview），严禁塞工具原始 stdout 或完整 `payload_json`。
+- `artifacts` 含 `keep_until INTEGER`（NULL 默认）：对象级最短保护截止线，`now < keep_until` 时即使 0 条 link 也不回收；合并写入只延长不缩短。
+- `artifact_links.sha256` 外键保持 **NO ACTION**（不改为 CASCADE）：这是数据库级最后防线——只要还有任何一行指向该 sha 的 link（包括并发刚插入的 link），`DELETE FROM artifacts` 立即抛 FOREIGN KEY 约束错误，业务不得绕过。
+- `pool_backups`：`tier ∈ ('rolling','pinned')` 且 `tier='pinned'` 必须 `keep_until IS NULL`（CHECK 强制）；`backup_kind ∈ ('release','acquire-pre','quarantine','manual')`；`pool_slot_id` 外键 NO ACTION（有备份记录的槽位禁止物理删行）；`task_id` 外键 `ON DELETE SET NULL`（删任务不连带删备份元数据）；`cleaned_at` NULL=大对象仍在，非 NULL=已解 links 并回收大对象、仅留 manifest sha 审计。
+- `session_bindings` 含可空 `workspace_set_id`、`pool_slot_id`（均 FK `ON DELETE SET NULL`）与索引。`worktrees` 表冻结定位为“可被会话/checkpoint 引用的目录登记行”（非互斥锁）：目录池 admit 与 in-place 申领时 upsert 对应 `root_path` 行并在同事务同步状态，使 `session_bindings.worktree_id` 与 treeHash/checkpoint 接口在池模式下闭环可用；互斥只认 `resource_leases`。
+
+### 11.2 删除纪律与 SSOT 红线
+
+- **运行期与 retention sweeper 严禁 `DELETE FROM tasks` / `DELETE FROM threads`**：实测 `work_units.task_id`、`workspace_sets.task_id`（连带 `workspace_set_repos`）、`gates.task_id` 对 `tasks` 为 `ON DELETE CASCADE`，物理删任务会抹掉审计历史。内容清除（`purge`）默认走软清理：前置无活跃租约检查 → 单事务删该任务 `events`（触发器自动清 FTS）+ 解对应 `artifact_links` + 清上下文/payload → 改写 `tasks.title/objective` 为占位文本并在 `spec_json` 写入 `purgedAt`（`status` 保持原合法终态枚举值不变）。物理硬删 task 仅限已快照备份并人工二次确认的显式运维场景。
+- 已释放历史行清理也只允许显式条件：`resource_leases` 仅删 `released_at IS NOT NULL` 且超 90d 行；`managed_processes` 仅删 `ended_at IS NOT NULL` 且超 30d 行。
+
+### 11.3 Artifact 引用收口与可逆 GC（`M0-ART-01` / `M0-STO-02`）
+
+- **引用收口铁律**：任何业务字段/JSON 里保存了需保留的 CAS sha256，就必须在同一事务写对应 `artifact_links` 行（如 `jobs.stdout_sha256`/`stderr_sha256` 更新同事务写 `('job', job.id)` links；`events` 的 `artifactRefs` 与 `outbox` 的 `artifactRefs` 同事务写 `event`/`outbox` links）。outbox 到达终态时不立即解 link（保留至终态 TTL 清理时同事务解 links 再删行），防止刚完成回执引用的产物被提前回收。
+- **`owner_kind` 冻结全集与自动反查映射**：内置 9 个单列主键映射（写 `artifact_links` 必须校验 owner_kind 合法）：`task→tasks(id)`、`work_unit→work_units(id)`、`event→events(event_id)`、`outbox→outbox(id)`、`job→jobs(id)`、`session_binding→session_bindings(id)`、`pool_backup→pool_backups(id)`、`workspace_set→workspace_sets(id)`、`checkpoint→checkpoints(id)`。后续迁移表（如 003 的 `evidence→verification_evidence(id)`）通过 GC 注册映射扩展且**宿主表在 `sqlite_master` 存在时**才纳入自动对账。未注册 owner_kind 或宿主表尚未迁移者在对账时**一律跳过保留，绝不盲删其 links**。
+- **`M0-STO-02` 不依赖 `@wb/artifacts`**：`artifact_links` 在 `001_core.sql` 归 storage 所有，`M0-STO-02` 在写 event/outbox 的同一事务内直接用参数化 SQL（owner_kind 固定字面量 `'event'`/`'outbox'`，与上表冻结常量一致）写 links，保持 `M0-STO-02` 与 `M0-ART-01` 可并行、不拉长关键路径。
+- **GC 只认 `artifact_links` + `keep_until` + `graceMs`**：默认 `graceMs = 900000`（15 分钟，下限 1 分钟）；禁止在 GC 中 `LIKE '%sha%'` 扫业务 JSON 或依赖 `ref_count`（`workbench-architecture.md` 两处“引用计数”旧文案已统一修正为可达性链接）。孤儿 link 对账用 `NOT EXISTS` 小批短事务只删孤儿 link 行。
+- **可逆文件隔离流程（禁止未 COMMIT 先 unlink）**：① 候选查询（无 link 且 `keep_until` 已过/NULL 且 `created_at < now - graceMs`）→ ② 先将文件同卷原子 `rename` 到 `<casRoot>/.gc-trash/<sha>` → ③ 开 `BEGIN IMMEDIATE` 短事务 `DELETE FROM artifacts WHERE sha256=?`：若并发新 link 触发外键 NO ACTION 失败或其他异常 → `ROLLBACK` 并把 trash 文件 **rename 回原路径**（计 restored）；只有 **COMMIT 成功后**才 `unlink` trash 文件 → ④ 启动时 `recoverGcTrash()` 按“DB 有行→rename 还原、DB 无行→unlink trash”自愈（覆盖四格崩溃矩阵，见专篇 §5.4）。CAS 目录 0700、所有文件 0600。
+- 池滚动备份默认 `rollingTtlMs = 7d`、每槽位保留最近 `rollingKeepCount = 3` 份，解 links 后标 `pool_backups.cleaned_at` 并保留 manifest sha 审计；`pinned` 备份与 **`quarantined` 槽位的最新一份恢复备份**不被自动清理；`pool.inspect` 必须如实输出 `blobAvailable: cleanedAt === null`（已回收 blob 的备份显示不可直接恢复，不谎称可恢复）。
+
+### 11.4 Retention、连续前缀裁剪与水位（`M1-DLC-01`）
+
+- `DEFAULT_LIFECYCLE_POLICY` 冻结默认值：`outboxDoneTtlMs=7d`、`outboxFailedTtlMs=14d`、`inboxDedupTtlMs=30d`（下限 7d）、`commandReceiptTtlMs=30d`（仅终态且无未完成 outbox）、`hotEventsTtlMs=14d`（仅归档 cutoff 非直删 TTL）、`batchRows=1000`。所有写操作在独立短事务分批执行（无跨 await 事务、无在事务内写 gzip/拷文件）；支持 `dryRun: true` 零写入预览。
+- **连续前缀不变量**：热库 `events` 保留的 `seq` 集合恒为连续区间 `[oldestAvailableSeq, maxSeq]`，只删已落盘冷归档的最小 seq 连续前缀，**不留中间空洞**（否则游标 `afterSeq` 在洞之前的订阅者会静默漏事件而不触发 `oldestAvailableSeq` 检查）。`oldest_available_seq` 存 `meta` 键 `'storage.oldest_available_seq'`（初值 1，只增不减）。
+- 线程边界保护：非豁免 thread 的 `context_boundary_seq` 之前的上下文事件绝不裁；**仅**当 thread 所属任务已终态、`thread_heads.updated_at` 超 `threadBoundaryIdleMs`（默认 14d）且无活跃 `session_bindings` 时，才在归档 manifest 记录后豁免其阻塞。归档先写 `.jsonl.gz`（gzip sha256 记录到原子发布的 `.manifest.json`）后，在单事务内确认起始游标未变再删 `events`、解 event links、推进 `meta` 游标。`pageEvents` 游标小于 `oldestAvailableSeq - 1` 时抛 `VERSION_CONFLICT` + `reasonCode: 'history_archived'`（M5 直接映射 `snapshot_required`）。
+- **容量水位默认值**：`casHighBytes = 20 GiB`、`casLowBytes = 12 GiB`（迟滞回差防抖动）、`warnFreeDiskBytes = 40 GiB`、`minFreeDiskBytes = 20 GiB`；可用空间用 `fs.statfsSync`（`bavail * bsize`）。`critical`（低于 `minFreeDiskBytes`）时拒绝非关键大 artifact 写入并降级摘要（不阻断核心小事件/租约事务）；绝不通过强删活跃/pinned 引用来腾水位。
+
+### 11.5 一致性快照与恢复净化（`M1-DLC-01`）
+
+- **快照绝不用 `cp` 拷活库主文件**：用参数化 `VACUUM INTO ?`（已在 Node 24 实测）导出一致性 DB 到同卷 `.staging-<id>`，打开导出库校验 `integrity_check`/`foreign_key_check` 并导出当时 `artifacts` manifest；拷贝窗口通过 `cas-backup-gc` 租约**只暂停 GC、不暂停业务写入**，manifest 内 CAS 文件以 clonefile（macOS `cp -c`，回退普通复制）拷贝并核对 sha256（默认全量）；写 `snapshot.json` 后原子 rename 为 `snap-<id>` 并原子更新 `latest.json`。代数轮换默认保留最近 `3` 代，且只清理严格在 `outDir` realpath 内、名为 `snap-*` 且含合法 `snapshot.json` 的自建目录。
+- **恢复只写全新空目标目录**（非空立即拒绝，绝不原地覆盖活库）：除完整性、CAS sha 与 `schema_migrations`/`min_reader_version` 兼容校验外，必须在**目标副本**单事务内做状态净化：
+  - `session_bindings`：所有 `active_writer_key` 置 NULL，非终态 `status` 改 `'restored_needs_reconcile'`；
+  - `outbox`：所有 `status='leased'` 重置为 `pending, lease_owner=NULL, lease_expires_at=NULL`；
+  - `pool_slots`：所有 `state IN ('reserved','active','releasing')` 改 `state='quarantined', enabled=0`（交 reconcile 恢复，绝不直接回 available）；
+  - `resource_leases`：所有 `released_at IS NULL` 行标 `state='released', released_at=now`。
+
+### 11.6 文件归属与分层红线（`M1-DLC-01`）
+
+- `M1-DLC-01` 独有 6 个新文件：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts`、`packages/storage/test/{lifecycle-retention,backup-restore}.test.ts`。**不改任何 `package.json`、迁移 SQL、`control/registry.ts`、`composition.ts`、`commands/*.ts`**（4 个新模块子路径 `./lifecycle/*` 已在 `plan/package-exports-contract.json` 预声明，全量 392）。后续 `data.*` RPC 与 `wb data` CLI 由对应里程碑 `DMN` 任务按既有自动发现规则挂载。
+- **依赖方向红线**：`@wb/storage` 源码不得 import `@wb/workspace` 或 `@wb/artifacts`（pool 滚动保留 SQL 在 storage 内基于 `pool_backups` 表实现，解 links 通过构造函数注入的 `unlinkOwnerInTx` 端口回调由组装层接入）。池专篇 §11.2 任务统计按本轮总账更新为 153。

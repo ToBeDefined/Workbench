@@ -33,6 +33,8 @@ const FLOW_IDS = [
   'autonomy-loop',
   'arch-layers',
   'workspace-strategy',
+  'pool-strategy',
+  'data-lifecycle',
   'context-handoff',
   'mobile-verify',
   'gitlab-delivery',
@@ -194,7 +196,7 @@ try {
   await sleep(250);
   await screenshot('02-autonomy-flow-playing-dark-check');
 
-  // 4. Visit all 7 flowcharts in BOTH dark & light, click a node, assert inspector & non-empty SVG
+  // 4. Visit all flowcharts in BOTH dark & light, click a node, assert inspector & non-empty SVG
   for (const flow of FLOW_IDS) {
     for (const theme of ['dark', 'light']) {
       await navigateAndWait(`${fileUrl}?theme=${theme}#/flow/${flow}`);
@@ -235,6 +237,27 @@ try {
   await navigateAndWait(`${fileUrl}?theme=dark#/flow/workspace-strategy`);
   await sleep(200);
   await screenshot('09b-workspace-strategy-dark');
+
+  await navigateAndWait(`${fileUrl}?theme=dark#/flow/pool-strategy`);
+  await sleep(200);
+  await screenshot('09d-pool-strategy-dark');
+  await navigateAndWait(`${fileUrl}?theme=light#/flow/pool-strategy`);
+  await sleep(200);
+  await screenshot('09e-pool-strategy-light');
+  await navigateAndWait(`${fileUrl}?theme=dark#/flow/pool-strategy`);
+  await evalJs(`window.WB_DESIGN_APP.flowViewer.startScenario('pool-3-tasks-flow', { autoStart: false })`);
+  await sleep(200);
+  await screenshot('09f-pool-strategy-scenario-dark');
+
+  await navigateAndWait(`${fileUrl}?theme=dark#/flow/data-lifecycle`);
+  await sleep(200);
+  await screenshot('09g-data-lifecycle-dark');
+  await evalJs(`window.WB_DESIGN_APP.flowViewer.startScenario('gc-race-flow', { autoStart: false })`);
+  await sleep(200);
+  await screenshot('09h-data-lifecycle-scenario-dark');
+  await navigateAndWait(`${fileUrl}?theme=light#/flow/data-lifecycle`);
+  await sleep(200);
+  await screenshot('09i-data-lifecycle-light');
   await evalJs(`window.WB_DESIGN_APP.flowViewer.startScenario('multi-set-flow', { autoStart: false })`);
   await sleep(300);
   await screenshot('09c-workspace-strategy-playing-dark');
@@ -247,7 +270,7 @@ try {
   await sleep(200);
   await screenshot('10-remote-sync-fence-dark');
 
-  // 5. All 5 UI mockups — real DOM clicks, tabs, gates, scenes, Inline/Split, remote sync
+  // 5. All UI mockups — real DOM clicks, tabs, gates, scenes, Inline/Split, remote sync
   for (const theme of ['dark', 'light']) {
     await setViewport(1560, 1000, false);
     await navigateAndWait(`${fileUrl}?theme=${theme}#/mock/tern-desktop?scene=gate&tab=gates`);
@@ -333,6 +356,49 @@ try {
     ok(await evalJs(`window.WB_DESIGN_APP.mockHost.state.restores.length === 1 && document.querySelector('[data-mock-root="omp-native"]').textContent.includes('已恢复到检查点 #2')`), 'omp rewind restore inserts checkpoint divider');
   }
 
+  // 5a. Pool dashboard interactive E2E (dark + light): concurrent dispatch never steals user dirs, two-phase release wakes queue, quarantine excluded
+  for (const theme of ['dark', 'light']) {
+    await setViewport(1560, 1000, false);
+    await navigateAndWait(`${fileUrl}?theme=${theme}#/mock/pool-dashboard`);
+    await sleep(150);
+    ok(await evalJs(`window.WB_DESIGN_APP.mockHost.state.slots.length === 9`), `pool dashboard renders 9 prototype slots (${theme})`);
+    ok(await evalJs(`document.querySelectorAll('[data-mock-root="pool-dashboard"] .sf-tbl-body .sf-tbl-row').length === 9`), `pool dashboard table renders 9 rows (${theme})`);
+    if (theme === 'dark') await screenshot('25-pool-dashboard-initial-dark');
+    else await screenshot('26-pool-dashboard-initial-light');
+
+    await evalJs(`document.querySelector('.mk-toolbar [data-act="pool-sim-concurrent"]').click()`);
+    ok(await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; return s.queue.length === 1 && s.slots.filter(x => x.ownership === 'borrowed').every(x => x.state === 'admission_pending' && x.enabled === false); })()`), `concurrent dispatch assigns only free dedicated slots and queues 3rd without touching FutuClient1..6 (${theme})`);
+    await evalJs(`document.querySelector('.mk-toolbar [data-act="pool-sim-concurrent"]').click()`);
+    ok(await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; const activeJia = s.slots.filter(x => x.state === 'active' && x.taskId === 't-feed-a').length; return activeJia === 1 && s.queue.length === 1 && s.slots.filter(x => x.ownership === 'borrowed' && x.state !== 'admission_pending').length === 0; })()`), `repeated dispatch never double-assigns or steals user directories (${theme})`);
+    await screenshot(`27-pool-dashboard-dispatch-${theme}`);
+
+    await evalJs(`document.querySelector('.mk-toolbar [data-act="pool-begin-release"]').click()`);
+    ok(await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; const r = s.slots.filter(x => x.state === 'releasing'); return r.length === 1 && !!r[0].bundleSha; })()`), `two-phase release puts slot in releasing with verified CAS bundle backup (${theme})`);
+    await screenshot(`28-pool-dashboard-releasing-${theme}`);
+    await evalJs(`document.querySelector('.mk-toolbar [data-act="pool-sim-concurrent"]').click()`);
+    ok(await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; return s.slots.filter(x => x.state === 'releasing').length === 1 && s.slots.filter(x => x.ownership === 'borrowed' && x.state !== 'admission_pending').length === 0; })()`), `releasing slot cannot be acquired by concurrent dispatch (${theme})`);
+
+    await evalJs(`document.querySelector('.mk-toolbar [data-act="pool-finish-release"]').click()`);
+    ok(await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; return s.slots.filter(x => x.state === 'releasing').length === 0 && s.queue.length === 0 && s.slots.some(x => x.taskId === 't-push-c') && s.slots.filter(x => x.ownership === 'borrowed' && x.state !== 'admission_pending').length === 0; })()`), `release finish restores clean slots and wakes queue safely without touching user dirs (${theme})`);
+
+    await evalJs(`document.querySelector('.mk-toolbar [data-act="pool-sim-quarantine"]').click()`);
+    const qId = await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; const q = s.slots.find(x => x.state === 'quarantined'); return q ? q.id : null; })()`);
+    ok(!!qId, `simulated cleanup failure produces quarantined slot (${theme})`);
+    if (qId) {
+      await evalJs(`document.querySelector('.mk-toolbar [data-act="pool-sim-concurrent"]').click()`);
+      ok(await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; const q = s.slots.find(x => x.id === '${qId}'); return q && q.state === 'quarantined' && q.enabled === false; })()`), `quarantined slot is never assigned to new tasks (${theme})`);
+      await screenshot(`29-pool-dashboard-quarantine-${theme}`);
+      await evalJs(`document.querySelector('[data-act="pool-reconcile"][data-id="${qId}"]').click()`);
+      ok(await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; const q = s.slots.find(x => x.id === '${qId}'); return q && q.state !== 'quarantined' && q.treeHash === q.baseTreeHash; })()`), `reconcile only returns slot to pool after baseline treeHash matches (${theme})`);
+    }
+
+    await evalJs(`(() => { const h = window.WB_DESIGN_APP.mockHost; h.state.tab = 'borrowed'; h.refresh(); })()`);
+    await sleep(80);
+    await evalJs(`document.querySelector('[data-act="pool-admit"][data-id="slot-fc3"]').click()`);
+    ok(await evalJs(`(() => { const s = window.WB_DESIGN_APP.mockHost.state; const fc3 = s.slots.find(x => x.id === 'slot-fc3'); return fc3.state === 'available' && fc3.ownership === 'borrowed'; })()`), `admit makes borrowed slot available but keeps borrowed ownership (${theme})`);
+    await screenshot(`30-pool-dashboard-borrowed-admit-${theme}`);
+  }
+
   // 5b. Exhaustively sweep every mockup state/tab combination in live DOM for double-escaped HTML tags
   await setViewport(1560, 1000, false);
   for (const theme of ['dark', 'light']) {
@@ -342,6 +408,7 @@ try {
       '#/mock/tsp-cockpit', '#/mock/tsp-cockpit?tab=units', '#/mock/tsp-cockpit?tab=events',
       '#/mock/remote-web', '#/mock/remote-web?tab=tasks', '#/mock/remote-web?tab=new&canSubmit=1', '#/mock/remote-web?layout=phone&tab=new',
       '#/mock/omp-native', '#/mock/omp-native?rewind=1',
+      '#/mock/pool-dashboard', '#/mock/pool-dashboard?tab=borrowed', '#/mock/pool-dashboard?tab=quarantined',
     ]) {
       await navigateAndWait(`${fileUrl}?theme=${theme}${combo}`);
       const hasEscaped = await evalJs(`document.querySelector('.dl-mock-canvas').innerHTML.includes('&lt;span') || document.querySelector('.dl-mock-canvas').innerHTML.includes('&lt;div') || document.querySelector('.dl-mock-canvas').innerHTML.includes('&lt;svg')`);
@@ -354,7 +421,7 @@ try {
   await navigateAndWait(`${fileUrl}?theme=dark#/roadmap?task=M0-CON-01`);
   await sleep(150);
   ok(await evalJs(`document.querySelector('[data-rm-task-detail]').textContent.includes('M0-CON-01')`), 'roadmap selects task from URL param');
-  ok(await evalJs(`document.querySelectorAll('[data-rm-matrix] [data-rm-act="select-task"]').length === window.WB_PLAN_DATA.tasks.length`), 'roadmap matrix renders all 139 real tasks');
+  ok(await evalJs(`document.querySelectorAll('[data-rm-matrix] [data-rm-act="select-task"]').length === window.WB_PLAN_DATA.tasks.length`), 'roadmap matrix renders all real tasks');
   await screenshot('21-roadmap-dark');
 
   await navigateAndWait(`${fileUrl}?theme=light#/guide`);

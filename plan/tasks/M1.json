@@ -647,6 +647,209 @@
       "verify": ["node test-e2e/m1/run-all.mjs"],
       "acceptance": ["所有 M1 自动 E2E 在 CI 离线环境下 <5 分钟跑完且 0 外部 API 调用", "真实模型手动验收总预算上限 $5 并需显式 env 开启"],
       "gateKind": "local-e2e"
+    },
+    {
+      "id": "M1-LPB-01",
+      "title": "目录池 Broker `DirectoryPoolBroker`：准入/状态机、CAS patch+bundle 备份、精准还原保缓存与两阶段释放隔离",
+      "stream": "pool",
+      "size": "L",
+      "priority": "P0",
+      "packages": [
+        "@wb/workspace",
+        "@wb/storage",
+        "@wb/artifacts"
+      ],
+      "dependsOn": [
+        "M0-LPB-01",
+        "M0-WSM-03",
+        "M0-ART-01"
+      ],
+      "files": [
+        "packages/workspace/src/pool/directory-pool-broker.ts",
+        "packages/workspace/src/pool/slot-snapshot-backup.ts",
+        "packages/workspace/src/pool/slot-restore.ts",
+        "packages/workspace/src/pool/pool-workspace-provider.ts",
+        "packages/workspace/test/directory-pool-broker.test.ts",
+        "packages/workspace/test/slot-restore-safety.test.ts"
+      ],
+      "scope": "实现本地目录槽位池（正对 FutuClient1..N 式多目录并行开发）：导入默认不准入、专用池与用户借用目录区分、槽位七状态机（含 releasing/quarantined 与 drainAfterRelease）、基于统一 LeaseCoordinator 的原子申领、释放前全量现场备份（含未推送 commit 的 git bundle）与零破坏精准还原（保留增量编译缓存），任何异常进 quarantined 绝不回 available。",
+      "nonGoals": [
+        "不修改 packages/workspace/package.json 或 001_core.sql 或既有 multi/*.ts 文件",
+        "严禁使用 git reset --hard、git clean（任何形式）、git checkout -- .、递归 rm -rf 清理目录、删除 .ftc/locks/*.lock、对非 wb/* 分支 push 或自动执行 ftc push",
+        "绝不自动把用户现有 FutuClient1..6 等目录启用入池（导入一律 admission_pending + enabled=false，需显式 admit）"
+      ],
+      "checkpoints": [
+        "准入与状态机闭环：import/admit/disable/drain/quarantine 管理 + 槽位原子申领（DB 部分唯一索引 + LeaseCoordinator 槽位与路径租约 + pool_slots.fencing_generation 递增），dedicated 与 borrowed 行为分离",
+        "全量现场备份与零破坏精准还原：slot-snapshot-backup（含 gitCommonDir 槽内包含校验、git bundle 备份全部本地分支与 HEAD 并经 bundle verify、diff/untracked CAS 归档）+ slot-restore（按清单恢复，不碰 Pods/build 缓存，不删未归档文件）",
+        "两阶段释放、健康门禁与崩溃恢复：releasing 期间他人不可领，健康全过后同一事务原子切 available + released_at；daemon 重启恢复不将半成品槽位直接放回 available，PoolWorkspaceProvider 输出标准 WorkspaceSet"
+      ],
+      "interfaces": [
+        "`DirectoryPoolBroker(db, cas: Pick<ArtifactStore,\"put\" | \"get\">, leaseCoordinator, opts: { stateDir, now, processProbe? })`：`importPool({ projectKey, runnerId, name, parentDir, ownership, slotDirs? })`：创建 directory_pools 行并为每个候选目录 `fs.realpathSync.native` 去重落 pool_slots；`state=\"admission_pending\"`, `enabled=false`（即使 dedicated 导入已有目录也默认待准入；仅 `provisionDedicatedSlots` 新建空目录走显式初始化后准入）。校验槽位为真实目录、不在其它槽位内部嵌套（组件边界 realpath 检查）、且其祖先目录不含 `.futuclient-root`（否则报 foreign_workspace_root_ancestor）",
+        "`admit(slotId)`：执行准入健康检查（根标记/仓库可访问、无本工作台外活跃进程迹象、gitCommonDir 在槽内）→ 记录 `PoolSlotBaseline`（逐仓 HEAD sha 与临时 index treeHash）→ 仅当槽位干净或用户确认保留基线时置 `enabled=true, state=\"available\"`；有未提交/未推送改动且未确认保护策略时保持 `admission_pending` 并返回现场摘要供人工决策",
+        "`acquireForTask({ taskId, runnerId, projectKey, selector: PoolSelector, cleanupPolicy?: PoolCleanupPolicy }): Promise<AcquiredPoolSlot>`：有界轮询 `state=\"available\" AND enabled=1 AND drain_after_release=0` 且 ownership 满足 selector 的候选槽位（默认 selector.ownership=dedicated 时绝不申领 borrowed 槽位！）；对每个候选先 `BEGIN IMMEDIATE` 内把 `state` 从 available 条件 UPDATE 为 `reserved`（`WHERE id=? AND state=\"available\" AND enabled=1` 影响行数=1 才继续，`fencing_generation += 1` 生成 fencingToken），随后在外部（不在 DB 写事务内！）持 LeaseCoordinator `dir-slot` + `canonical_path` 租约与宿主锁 → 复查槽位健康与 fencing → 置 `active` 并写 `current_lease_id`；准备失败回滚清理：若现场未破坏则回 available，若已被脚本/switch 改动过则按释放流程备份还原或置 `quarantined`。无可用槽位且超过 maxWaitMs 抛 `WORKTREE_BUSY` + `reasonCode: pool_exhausted`（携带各槽位占用者/状态摘要，绝不降级去抢 borrowed 用户目录！）",
+        "`PoolSlotWorkspaceSet`：实现统一 `WorkspaceSet` 接口（`workspaceRoot = slot.canonicalPath`，`BoundRepo.mode = \"pool\"`，`originalRoot` 与 `isolatedDir` 均为槽内仓真实路径，relPath 保持槽内相对路径；`computeSnapshot()` 复用 M0-WSM-03 `computeWorkspaceSnapshot` 临时 index 逻辑得到 perRepo treeHash 与 compositeHash）；返回给 Agent 的 cwd 为该目录，同时注入 `WB_POOL_SLOT_ID` 与 `WB_POOL_FENCING_TOKEN` 环境变量供宿主工具校验租约",
+        "`slot-snapshot-backup.ts`：`backupSlotState(slotDir, taskId, cas)`：用 `scanGitRepos` 思路只读枚举槽内全部 git 仓（含根壳仓、`config/branch`、挂载子仓；跳过 `.repo_cache`/`Pods`/`node_modules`/`build`/`.ftc`），对每个仓执行：① `git rev-parse --git-common-dir` 并 realpath 断言**严格位于槽 canonicalPath 内部**（若槽内仓的 gitdir 指向外部 FutuClient1 的 .git，抛 `gitdir_outside_slot` 拒绝操作，防共享索引串改！）；② `git bundle create <tmp> --branches --tags HEAD` 后 `git bundle verify` 校验完整性，bundle 字节写入 CAS（**保住所有本地 commit，含 ftc merge 产生但未 push 的 `config/branch` 提交与 detached HEAD 提交——绝不只靠 git stash**）；③ `git diff --binary HEAD` 写 CAS；④ `git ls-files --others --exclude-standard -z` 得 untracked 清单（**区分 `.gitignore` 忽略的构建产物与未跟踪源码文件**，默认只收集非忽略 untracked；超过单文件默认 50MB 或总量默认 512MB 阈值或 symlink 的文件记入 `skippedUnarchived`）；返回 `BackupManifest`（所有 artifact sha256 + 各仓 HEAD/baseSha/treeHash + modifiedTrackedPaths + untrackedEntries[{rel,sha256?,archived}] + skippedUnarchived）",
+        "`slot-restore.ts`：`restoreSlotToBaseline(slotDir, baseline: PoolSlotBaseline, backup: BackupManifest, opts)`：① 若 `skippedUnarchived` 中存在本次新增且未备份的 untracked 文件 → **拒绝删除该文件**，把槽位置 `quarantined`（reasonCode `unarchived_untracked`）保留现场供人处理；② 仅对本次备份清单中相对 baseline 有变化的 tracked 文件用临时 `GIT_INDEX_FILE` + `git read-tree <baselineCommit>` 对齐索引后 `git checkout-index -f --stdin -z`（stdin 精确传入已备份路径列表，工作区其它文件完全不动；先 `git read-tree` 到临时 index 再校验，正式 index 更新放在工作区文件恢复一致后一次原子 `git read-tree <baselineCommit>` 落正式 index——严禁触碰 `.git/index.lock` 若被活进程持有）实现 tracked 恢复；③ 仅对本 manifest 中 `archived=true` 且 sha256 核对备份过的 untracked 相对路径执行 `fs.unlinkSync`（先 lstat 拒绝目录与 symlink 跟随，realpath 父目录必须在槽内），随后对因此变空的目录用非递归 `fs.rmdirSync`（非空即停，不递归强删）——**保留 Pods、build、.gradle、DerivedData 等所有被 ignore 的编译缓存，下次任务增量编译秒开**；④ `keep-branch` 策略：先把各仓当前 HEAD 以 `refs/workbench/pool-keep/<taskId>/<repoId>` 只新增 ref 保住再还原；⑤ `retain` 策略：不还原文件，只停止本租约进程并把槽位置 `disabled`（人工查看后手动 reconcile）",
+        "两阶段释放 `releaseSlot(leaseId)`：① `BEGIN IMMEDIATE` 校验 fencingToken 匹配并将槽位置 `releasing`、lease 置 `state=\"releasing\"`（保持 `released_at IS NULL` 与宿主锁不释放——**清理全程别的任务绝对领不到此槽位**）；② 只停止 `managed_processes` 与 lease.meta 记录的属于本租约的进程组（杀前核对 PID + process_start_token 防 PID 复用误杀，禁 pkill/killall/按端口杀进程）；③ 按 cleanupPolicy 备份与还原（`bundle-and-restore` 默认；`ftc` 任务额外检查 `.ftc/auto_stash` 未恢复记录 → 存在则进 quarantine）；④ 释放后健康门禁：所有仓 `treeHash === baseline.treeHash`（临时 index 计算）+ HEAD 符合预期 + 无本租约存活进程 + 对 `.ftc/locks/build-workspace.lock` 做只试抢立即放开的非阻塞 flock/SQLite 等价探测确认无残留构建占用 + 磁盘剩余空间达标；⑤ 全部通过才在**同一个 `BEGIN IMMEDIATE` 事务**内执行 `pool_slots.state = (drain_after_release ? \"disabled\" : \"available\")`、`enabled = (drain_after_release ? 0 : 1)`、`current_lease_id = NULL` 与 `resource_leases.state = \"released\", released_at = now`，提交后释放 LeaseCoordinator 宿主锁；任一步失败进 `quarantined`（保留租约行未释放状态或标 quarantined 槽位永不可领，并写 `last_health_json` 记录失败原因与 CAS 备份引用供一键恢复）",
+        "崩溃恢复 `reconcileOnStartup(runnerId)`：启动时扫描本 runner 上 `state IN (\"reserved\",\"active\",\"releasing\")` 的槽位——**绝不直接置回 available**；核对原持有 workbenchd 实例是否仍存活（若本实例独占 runner 锁）：尝试按幂等备份+还原协议完成收尾并过健康门禁才回 available，否则置 `quarantined`；`drain` API（`setSlotDrain(slotId, true)`）允许用户在任务运行中“收回目录自己用”：不抢占当前任务，只置 `drain_after_release=1`，当前任务释放后直接归 `disabled` 不还给池",
+        "`enforcePoolBackupRetention({ db, slotId?, rollingKeepCount = 3, rollingTtlMs = 604800000, now })`（供本模块与 `M1-DLC-01` 生命周期 sweeper 调用，同步在短事务内执行）：筛选 `tier=\"rolling\" AND cleaned_at IS NULL` 的备份，按 `pool_slot_id` 分组、组内按 `created_at DESC` 排序；**保留**前 `rollingKeepCount` 份（默认 3）且 `keep_until > now` 的备份，**外加保护规则**：`tier=\"pinned\"` 一律不动、以及所属槽位当前 `state=\"quarantined\"` 时最近一份 `backup_kind=\"quarantine\"`（或最新一份尚未恢复成功的 release）备份**受保护不清理**直到槽位成功 reconcile 回 `available`；对超出/到期的备份在同一 `BEGIN IMMEDIATE` 事务内执行 `unlinkOwnerInTx(tx, \"pool_backup\", backup.id)` 删除其全部 `artifact_links` 并 `UPDATE pool_backups SET cleaned_at=? WHERE id=?`（`manifest_json` 与 sha 记录保留作审计）。解 link 后 blob 由 `M0-ART-01` GC 按 grace 安全回收",
+        "`pool.inspect`（及 `M3-LPB-01` 对应字段）返回槽位备份列表时直接读 `pool_backups` 表，每项输出 `{ backupId, tier, backupKind, createdAt, keepUntil, cleanedAt, blobAvailable: cleanedAt === null, manifest: { repos, bundleSha256 列表 } }`——**对已清理 `cleaned_at` 非空的备份必须明确返回 `blobAvailable: false` 并提示大对象已按保留策略回收、只剩审计 sha 摘要，绝不谎称仍可恢复**"
+      ],
+      "steps": [
+        "实现 import/admit/disable/drain 与 PoolSlot 行 CRUD，测试 imported borrowed 目录默认 admission_pending+enabled=false 且 acquire 永不选中",
+        "实现 slot-snapshot-backup.ts（git bundle 含本地未推送 commit 的恢复验证：把 bundle fetch 到全新空仓库能拿到未 push 的 commit 内容；gitdir 外部指针拒绝）",
+        "实现 slot-restore.ts（在临时槽位目录造 tracked 修改、staged 新文件、untracked 源码、untracked 超大文件、Pods/build 模拟缓存目录与 symlink，验证还原后 baseline treeHash 完全一致、超大未归档文件不被删且槽位进 quarantined、Pods/build 缓存原封不动）",
+        "实现 acquireForTask / releaseSlot 两阶段状态机与 fencing 校验（模拟释放在还原中途抛错、daemon 在 releasing 中途重启、drainAfterRelease 在 active 时设置三个故障注入用例）",
+        "实现 PoolWorkspaceProvider（`packages/workspace/src/pool/pool-workspace-provider.ts`）把 PoolWorkspaceSet 与 M0-CON-05 `WorkspaceSet` 接口对齐，提供 `createPoolProvider(deps)` 工厂供路由/工作流按 strategy=directory-pool 调用"
+      ],
+      "tests": [
+        "导入 6 个模拟用户目录 FutuClient1..6（含未提交修改与不同分支）后 10 个并发任务默认 acquire：0 个用户目录被分配；admit 其中 2 个 dedicated 后恰好 2 个任务获得、其余排队/报 pool_exhausted",
+        "两个任务并发争抢同一个 available 槽位：恰好 1 个进入 active，另一个不会同时写入该目录；fencing_generation 每次申领严格 +1，旧 fencingToken 调 release 被拒（STALE_GENERATION）",
+        "A 任务在槽位内修改文件并 commit（未 push）后异常退出（不释放直接模拟崩溃）→ reconcileOnStartup 生成 git bundle CAS 备份并能完整恢复该 commit，槽位要么健康回 available 要么 quarantined，绝不带脏状态发给 B 任务",
+        "释放全程 `releasing` 期间（备份/清理注入 500ms 延迟）并发 acquire 请求拿不到该槽位；`Pods/` 与 `build/` 下放置的缓存标记文件在释放前后字节不变",
+        "borrowed 槽位上用户手动打开修改了文件（外部进程 cwd 在槽内模拟）→ 释放健康门禁失败进 quarantined 而非强行清理覆盖",
+        "同一槽位连续产生 4 份 rolling 备份（间隔时间可推进时钟）后调用 `enforcePoolBackupRetention`（默认 keep=3）：最旧第 1 份的 `artifact_links` 被清除且 `pool_backups.cleaned_at` 非空（manifest sha 仍可查），其余 3 份 links 完好且 bundle 在 GC 后仍存在；再对剩余 pinned 一份调多次也不被清理",
+        "槽位处于 `quarantined` 时其最近隔离备份不被滚存 TTL/代数清理；手动 pin（tier 改 pinned、keep_until 置 NULL）后即使超出代数也永久保留 links 与 bundle"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/workspace/test/directory-pool-broker.test.ts packages/workspace/test/slot-restore-safety.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "测试前后对模拟“用户专用目录”（未入池 borrowed 目录）做全量文件树 sha256 快照对比零变化",
+        "静态扫描本任务 src 文件不含 `reset --hard`、`git clean`、`checkout -- .`、`pkill`、`killall` 字符串",
+        "所有清理只处理本租约记录的资源；未归档成功的 untracked 文件零删除"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-LPB-02",
+      "title": "`FtcWorkspaceAdapter` 与脚本拉仓引导：非交互 ftc 契约、范围/远端写入纪律、原生 flock 协作与脚本沙箱执行",
+      "stream": "pool",
+      "size": "L",
+      "priority": "P0",
+      "packages": [
+        "@wb/workspace"
+      ],
+      "dependsOn": [
+        "M1-LPB-01"
+      ],
+      "files": [
+        "packages/workspace/src/pool/ftc-adapter.ts",
+        "packages/workspace/src/pool/ftc-help-cache.ts",
+        "packages/workspace/src/pool/script-bootstrap.ts",
+        "packages/workspace/test/ftc-adapter.test.ts",
+        "packages/workspace/test/script-bootstrap.test.ts"
+      ],
+      "scope": "封装 FutuClient `ftc` 与“跟仓脚本拉子仓”两类多仓工作区引导机制，严格贴合已核实的 ftc 源码行为（.futuclient-root 标记、FTC_WORKSPACE_ROOT 优先级、~/.ftc 用户级共享配置与克隆缓存、create/add/switch 远端副作用、auto_stash 恢复提示、.ftc/locks flock 语义）。",
+      "nonGoals": [
+        "测试绝不执行真实 `/Users/tbd/Git/FutuClient*` 目录中的任何命令、绝不连接真实 GitLab 生产远端、绝不运行真实 `ftc push` 或真实创建远端分支（全部用临时 git 仓库 + 假 ftc 可执行脚本）",
+        "不修改 packages/workspace/package.json 与 M1-LPB-01 已有文件（需要复用其导出直接相对路径 import）",
+        "不默认开启 `--no-push` 替代正常授权工作流，也绝不在未授权时开启远端发布——按任务 remoteWrites 授权与 help 实测参数显式映射"
+      ],
+      "checkpoints": [
+        "FtcWorkspaceAdapter 安全外壳：help 能力缓存与非交互环境构造、禁用危险 wrapper 参数、根标记/gitdir 槽内校验、pending auto_stash 与未推送提交预检、四类工作流（switch/add/create/merge）授权与参数白名单",
+        "ScriptBootstrapAdapter 脚本拉仓沙箱：脚本 realpath/sha256 指纹校验、固定 cwd 与 env 白名单、独立进程组与 managed_processes 登记、超时只杀本组并核对 start token、失败部分拉仓隔离 quarantine",
+        "全量 fake-ftc 与脚本 fixture 集成测试通过（覆盖 create 全范围重定义防误用、add 发布 config/branch 授权拦截、merge 未推送提交保护、flock 锁文件零删除）"
+      ],
+      "interfaces": [
+        "`ftc-help-cache.ts`：`probeFtcCapabilities({ ftcBin, workspaceRoot, runner })`：只读执行 `ftc --wrapper-help` 与 `ftc create --help` / `ftc add --help` / `ftc switch --help` / `ftc merge --help`（超时 20s、stdin ignore、env `FTC_PLAIN=1`），缓存 `{ helpTextSha256, supportsNoPush, supportsAll, supportsJson, localOnlyFlag, switchFlagHints }`（按 ftcBin realpath + mtime 缓存）；**每次组装 argv 前只使用当前 help 中确认存在的选项名**，帮助不含某开关时不瞎传，改用明确报错/降级策略",
+        "`FtcWorkspaceAdapter` 环境硬约束 `buildFtcEnv(slotCanonicalPath, opts)`：`cwd = slotCanonicalPath` 且 `env.FTC_WORKSPACE_ROOT = slotCanonicalPath`（源码核实其优先级高于从 cwd 向上找 `.futuclient-root`，防嵌套错位）；**删除 `FTC_CLI_ROOT`** 并不传 `-C`/`-W`（优先用槽位工作区自带 `cli/` 与分支 `config/base` 匹配，或显式 `--local-cli` 若 help 支持）；`env.FTC_PLAIN = \"1\"` 且 spawn `stdio: [\"ignore\", \"pipe\", \"pipe\"]`（stdin 非 TTY 自动 plain，避免 `_check_pending_auto_stash` 的 `p.select` 交互卡死；**不设 `CI=true`**，因为 `repository_cache.py` 检测 CI 环境变量非空会禁用 `~/.ftc/repositories` 克隆缓存！）；`env.GIT_TERMINAL_PROMPT = \"0\"`；`env.FTC_AGENT_SESSION_ROOT = <stateDir>/ftc-sessions/<slotId>`（隔离默认共享的 `~/.ftc/agent-sessions`）；查询类命令追加 `--json`（help 支持时）进一步保证无提示并解析结构化结果",
+        "**禁止传入的 wrapper 参数**（argv 预检拒绝，抛 POLICY_DENIED + reasonCode `forbidden_ftc_flag`）：`-W`/`--worktree`/`--last-worktree`（切换 CLI 来源到别的目录并写 `.ftc/last-worktree`）、`-L`/`--cli-latest`（刷新共享 `~/.ftc/cli-latest` 且 CLI 版本与分支 config/base 错配；若用户显式要求须持有 `ftc-cli-latest` 全局互斥租约才放行）、`-S`/`--sandbox`（在已有工作区 `.ftc/sandbox` 内嵌套 clone 且仍共享个人配置）、`--lab`（与槽位池职责重叠且外部服务不隔离）、顶层 `-A`（已移除）",
+        "**运行前不变量预检** `assertSlotReadyForFtc(slotDir, leaseHandle)`：① `<slot>/.futuclient-root` 经 `lstat` 是**普通文件且非 symlink**（与 `project_registry._has_marker` 一致）；② `leaseHandle.assertValid()` 通过且 `cwd` 组件边界位于槽内；③ 绝不删除 `.ftc/locks/*.lock`（`workspace-init.lock`/`build-workspace.lock`/`run-registry.lock` 是长期保留的 `fcntl.flock` inode 锁文件——源码 `file_lock.py` 注释明确“锁文件保持原位，避免出现两把锁”；与 `.git/index.lock` 存在性锁严格区分）；④ 检查 `<slot>/.ftc/auto_stash` 是否有未恢复记录（只读扫描记录文件/mtime 与状态，不调 ftc 触发恢复）：存在时默认抛 INFRA_ERROR + `reasonCode: pending_auto_stash` 并把槽位置 `quarantined` 挂恢复 Gate（仅当任务显式授权 `autoStashRecovery: \"restore\"` 时按 help 指引执行恢复并核验后才继续，绝不静默丢弃或忽略）",
+        "**四类工作流语义与远端写入授权** `FtcWorkspaceAdapter`：`prepareBaseline(slotDir, spec.bootstrap /* kind:\"ftc\" */, auth)`：默认优先 `ftc switch <branch> --all`（切到已有需求分支并恢复其登记模块范围；`--all` 语义来自 workspace.md 与 help 核对——恢复分支登记源码范围，稳定版分支可能移动分支指针，故**执行 switch 前必须先完成 M1-LPB-01 全量 bundle+diff 备份**）；`switch` 后核对根仓与涉及子仓分支、模块范围与 `.futuclient-root` 定位（不能只看根仓分支）。**`ftc add` 非纯本地操作**：workspace.md 明确“add 会发布 config/branch”，因此 `addModules` 必须要求 `auth.allowRemoteConfigPublish === true`（或本次为 localOnly 且 help 确认有本地开关时加对应参数），否则抛 POLICY_DENIED + `remote_publish_unauthorized`；补模块只允许 `addModules`，**严禁把 `create` 当补模块命令**。`createRequirement` 仅在创建全新需求分支且显式授权时调用：注意 `create` 定义**完整范围**（未选模块可能被关闭）且默认**创建远端分支并发布分支配置**；`auth.remoteWrites === \"local-only\"` 时仅当 help 确认 `supportsNoPush` 才追加 `--no-push`，否则拒绝执行而不是带着远端副作用硬跑；`auth` 未授权远端创建分支时同样拦截。`mergeUpstream` / `continueMerge`：禁止自动 `--force` 丢弃本地提交（尤其 `config/branch` 由 `ftc merge` 产生的未 push 提交），冲突时保留现场返回结构化冲突仓清单并转人工 Gate（支持 `merge --continue` 时恢复原范围，不重新带 source 发起）。**`ftc push` 永不自动执行**：交付远端代码只走 ChangeSet `wb/*` 分支流程或用户显式授权的发布 Gate",
+        "**个人级共享状态互斥**：`~/.ftc/settings.yaml`（`storage.user_root()`）跨所有 FutuClient 工作区共享——适配器**禁止在并行池任务中执行修改个人偏好的 `ftc config` 写入**（抛 POLICY_DENIED + `ftc_personal_config_write_denied`），项目级配置限定在工作区文件且按池基线恢复；确需临时改个人配置必须申领 LeaseCoordinator 的 `ftc-user-config` 全局资源租约并在释放前恢复原值。允许 ftc 自己用原生 `file_lock` 维护 `~/.ftc/projects/registry.json` 与 `~/.ftc/repositories` 克隆缓存（不手改这两个位置）",
+        "`ScriptBootstrapAdapter` `runBootstrapScript(slotCanonicalPath, scriptSpec: BootstrapSpec, ctx: { taskId, lease, signal? }): Promise<BootstrapResult>`：① 脚本路径解析：若首参为相对路径，必须在槽 canonicalPath 内 `realpathSync.native` 后仍组件边界位于槽内（拒绝 symlink 逃逸到槽外或指向 FutuClient1 内脚本）；若首参为绝对路径，必须在配置 `allowedExternalScripts` 白名单内；若配置了 `sha256` 必须实时 sha256 文件内容完全相等（不符抛 POLICY_DENIED + `script_sha256_mismatch`——池槽位已先还原基线故脚本内容应回到基线版本）；② 拒绝 `sh -c`/`bash -c` 字符串拼接（契约层已校验，运行层复核），用 `spawn(argv[0], argv.slice(1), { cwd: slotCanonicalPath, detached: true, stdio: [\"ignore\",\"pipe\",\"pipe\"], env })` 执行，env 仅传 `PATH/HOME/USER/LANG/TMPDIR/SSH_AUTH_SOCK`（SSH_AUTH_SOCK 仅 remoteWrites/git fetch 需要时透传）+ `scriptSpec.envAllowlist` 白名单变量 + `GIT_TERMINAL_PROMPT=0` + `FTC_PLAIN=1`；③ 启动后把 `{ pid, pgid: child.pid, process_start_token }` 写入 `managed_processes` 并在 `lease.meta` 记录，输出流按上限截断写日志/CAS；④ 超时（默认 15min）或取消：仅对**先核对 leader process_start_token 仍匹配**的 `-pgid` 发 SIGTERM → 宽限 10s → 对仍存活且 token 匹配的 pgid 发 SIGKILL（严禁 pkill -f / killall / 按端口杀）；⑤ 退出码非 0、超时或被取消后：校验槽内各子仓状态，**一律将槽位置 `quarantined`（reasonCode `bootstrap_script_failed`）并保留现场/CAS 日志，绝不把拉了一半子仓的目录放回 available**；⑥ 退出码 0 后核验 `.futuclient-root` 存在、声明的子仓均为 git 仓且 `git rev-parse --git-common-dir` realpath 在槽内（独立 clone，非外部 worktree gitdir 指针），更新模块清单 `modules_json`"
+      ],
+      "steps": [
+        "编写 `ftc-help-cache.ts` 与 `buildFtcEnv`：实现假 ftc Node/bash 脚本（记录 argv/cwd/env 到 JSON 文件；若检测到 stdin 是 TTY 或未设 FTC_PLAIN 且 `.ftc/auto_stash` 非空则模拟打印选择菜单并挂起等待输入）验证适配器永不卡交互",
+        "实现运行前预检与 forbidden flag 拦截（测试断言 `-W`/`--last-worktree`/`-L`/`-S` 任一出现在透传 extraArgs 都在 spawn 前拒绝且假 ftc 调用次数为 0）",
+        "实现 switch/add/create/merge 包装与授权矩阵（用假 ftc 模拟 `config/branch` 子目录为独立 git 仓并制造未 push commit，验证 merge/switch 前 bundle 已生成且可恢复、未授权 add/create 远端发布被 POLICY_DENIED 拦截、local-only 且支持 --no-push 时才带 --no-push）",
+        "实现 `script-bootstrap.ts`（managed_processes 写入复用 DB 接口，start token 用 `ps -o lstart= -p <pid>` 或 `/proc` 启动时间读取并规范化）与超时/部分失败 quarantine 逻辑",
+        "编写全部测试（所有 fixture 位于 `fs.mkdtempSync` 临时目录，每个测试结束清理自建临时目录；绝不引用 `/Users/tbd/Git/FutuClient` 真实路径，可用 `/tmp/fake-FutuClient1` 等虚构字符串测试路径规则）"
+      ],
+      "tests": [
+        "假 ftc 在 auto_stash 非空且收到 TTY/plain 缺失时挂起 30s：适配器在 2s 内以非交互方式完成查询或预检拦截，0 次超时挂起，且发现 pending auto_stash 默认抛 pending_auto_stash 并隔离槽位",
+        "FTC_WORKSPACE_ROOT 设置为槽位路径（即使 cwd 位于槽内子目录 `android/trader` 调用，工作区根仍解析为槽位而非外层或内层目录）；槽位放在某假 `.futuclient-root` 目录内部时 import/acquire 被拒绝",
+        "在槽内 `.ftc/locks/` 预置 `build-workspace.lock` 空文件并持有 flock 子进程：适配器任何操作后该文件仍存在（inode 未变），且检测到锁被外部持有时不并发跑构建",
+        "merge 在 `config/branch` 产生未 push 本地 commit 后释放槽位：备份 bundle 可恢复该 commit；任何流程未授权时不调用 `ftc push`、不丢 `config/branch` commit（除非显式用户 force 授权）",
+        "script-bootstrap：配置 sha256 后篡改脚本内容 → POLICY_DENIED `script_sha256_mismatch` 且脚本未执行；脚本 fork 出孙进程后超时 → 仅该 pgid 被杀，无关“守护进程”（同用户不同 pgid）存活，槽位进入 quarantined 不被后续 acquire 选中"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/workspace/test/ftc-adapter.test.ts packages/workspace/test/script-bootstrap.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "测试运行期间真实 `/Users/tbd/Git` 下所有目录零写入（测试代码静态检查不含该真实路径字面量拼接访问）",
+        "适配器不手改 `~/.ftc` 下任何文件（仅通过环境变量 FTC_AGENT_SESSION_ROOT 把会话目录指向 stateDir，并允许 ftc 自身原生锁机制写其 registry/cache）",
+        "所有子进程调用均为 argv 数组、无 shell: true、stdin ignore"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-DLC-01",
+      "title": "数据生命周期治理：Retention 冷归档、磁盘水位配额、无停机一致性快照备份与恢复对账",
+      "stream": "storage",
+      "size": "M",
+      "priority": "P0",
+      "packages": [
+        "@wb/storage",
+        "@wb/artifacts"
+      ],
+      "dependsOn": [
+        "M0-STO-02",
+        "M0-ART-01",
+        "M1-LPB-01"
+      ],
+      "files": [
+        "packages/storage/src/lifecycle/retention.ts",
+        "packages/storage/src/lifecycle/watermarks.ts",
+        "packages/storage/src/lifecycle/backup.ts",
+        "packages/storage/src/lifecycle/restore-verify.ts",
+        "packages/storage/test/lifecycle-retention.test.ts",
+        "packages/storage/test/backup-restore.test.ts"
+      ],
+      "scope": "实现工作台数据全生命周期治理深模块（纯 @wb/storage 接口，不依赖 UI/CLI）：终态账本行按 TTL 有界清理、事件按连续前缀冷归档 gzip JSONL 后安全裁剪（推进 oldest_available_seq）、CAS 高低水位与磁盘容量护栏、暂停 GC 不停业务写的一致性快照备份（VACUUM INTO + CAS clonefile）及恢复到隔离目录的租约/锁状态净化与完整性校验。",
+      "nonGoals": [
+        "不修改任何 package.json、migrations 文件或 M0-STO-02 / M0-ART-01 / M1-LPB-01 已有文件（跨模块写库/解 link 通过它们的公开接口与数据库视图调用；不修改 control/registry.ts / routes / wb commands）",
+        "绝不直接覆盖运行中的 `~/.workbench`：恢复接口只写到全新空目标目录或显式隔离 staging 目录，原子切换由运维 runbook 人工确认停机后执行",
+        "绝不直接 DELETE 未归档热 `events`、活跃 `pool_backups` links 或 pinned 备份，绝不绕过触发器手工留 FTS 孤儿"
+      ],
+      "interfaces": [
+        "`LifecyclePolicy` 与 `DEFAULT_LIFECYCLE_POLICY` 常量（冻结默认数值，支持构造时部分覆盖，时间 ms）：`outboxDoneTtlMs = 7*864e5`、`outboxFailedTtlMs = 14*864e5`、`inboxDedupTtlMs = 30*864e5`（覆盖且最小强制下限 7d，小于下限抛 INVALID_INPUT）、`commandReceiptTtlMs = 30*864e5`（仅 status IN committed/failed 且关联 outbox 均已终态的行）、`hotEventsTtlMs = 14*864e5`（只作为归档候选 cutoff，绝不未归档直删）、`poolRollingTtlMs = 7*864e5`、`poolRollingKeepCount = 3`、`batchRows = 1000`（单事务最大处理行数防长事务卡写者）",
+        "`sweepRetention({ db, cas, now, policy?, dryRun?: boolean }): SweepReport`：按独立小事务（每批 ≤ `batchRows`）逐项清理，返回各类 `{ candidateCount, deletedCount, freedArtifactLinks, skippedProtected }`（`dryRun: true` 只统计候选与可解 link 数、零写入，供状态页预览）：① 终态 `outbox`（status IN done/cancelled/orphaned 超 `outboxDoneTtlMs` 或 failed 超 `outboxFailedTtlMs`，且 `lease_expires_at` 不晚于 now）：每批事务内先调 `unlinkOwnerInTx(tx, \"outbox\", id)`（或直接同事务 DELETE 对应 outbox links）再 DELETE 行；② `inbox_dedup` 中 `received_at < now - max(policy.inboxDedupTtlMs, 7d)` 行；③ 终态 `command_receipts` 超 `commandReceiptTtlMs` 行；④ 池滚动备份：对全部有 rolling 备份的槽位调用 `M1-LPB-01` 导出的 `enforcePoolBackupRetention`（若跨包不想 import 则按 `pool_backups` 表 SQL 实现同一规则并在测试中验证两模块结果一致——推荐直接 `import` `@wb/workspace`? **注意分层红线：`@wb/storage` 不能反向 import `@wb/workspace`！`packages/storage` 在分层最底**——所以 `M1-DLC-01` 在 `@wb/storage` 内直接用 `pool_backups` SQL 实现同一保留查询规则（这是本包表级 DDL 职责内 SQL），并在测试中断言与池规则行为一致；`@wb/storage` 只允许调用注入的 `linkRepo`（来自 `@wb/artifacts`）接口解 links，绝不 import `@wb/workspace` 或 `@wb/artifacts` 内部实现，跨包调用通过构造函数注入的 `UnlinkOwnerPort` 接口实现）。",
+        "`archiveAndPruneEvents({ db, archiveDir, olderThanMs = DEFAULT_LIFECYCLE_POLICY.hotEventsTtlMs, maxBatchRows = 10000, now }): ArchiveResult | { archived: 0, reason }`（**连续前缀裁剪铁律：热库保留的 `events.seq` 永远是从 `storage.oldest_available_seq` 开始的连续后缀，不留中间空洞**）：① 计算安全 cutoffSeq：取 `seq` 满足 `occurred_at < now - olderThanMs` 的最大连续前缀上界，但**不得超过任何 thread 未交接上下文边界**——对存在 `thread_id` 的事件，只裁剪 `e.seq <= h.context_boundary_seq` 的前缀（SQL：候选最大 seq `maxSafe` 取满足 `e.thread_id IS NULL OR EXISTS (SELECT 1 FROM thread_heads h WHERE h.thread_id = e.thread_id AND h.context_boundary_seq >= e.seq)` 的**最长连续前缀末端**，遇到第一个不满足条件的 seq 即停止，保证不留空洞；`storage.oldest_available_seq` 初值 1，`thread_heads.context_boundary_seq` 由 ContextFabric 推进后才允许裁对应老事件）；② 把 `[oldestSeq, cutoffSeq)` 区间事件按 `seq ASC` 流式写为 `<archiveDir>/events-<from>-<to>.jsonl.gz`（`node:zlib` createGzip 管道写 `.tmp`，边写边算 gzip 文件 sha256，结束后 fsync + 原子 rename），并写同前缀 `.manifest.json`（`{ fromSeq, toSeqExclusive, count, gzipSha256, uncompressedBytes, createdAt }`）原子落盘；③ 进**单个 `BEGIN IMMEDIATE` 短事务**：先重新校验当前 `storage.oldest_available_seq === fromSeq` 且区间最大 seq 仍 `<` 各线程最新 `context_boundary_seq`（边界被推进只会更安全，若发现并发新事件落入区间不影响）→ 收集本区间 `event_id`（LIMIT maxBatchRows 控制内存，超大区间分批归档每批一个文件！）→ `DELETE FROM events WHERE seq >= ? AND seq < ?`（触发器 `events_fts_ad` 自动清 FTS）→ 批量 `DELETE FROM artifact_links WHERE owner_kind='event' AND owner_id IN (...)` → 更新 `meta` 表 `storage.oldest_available_seq` 为新下界 → COMMIT。归档文件写失败/校验失败绝不删热库；进程在归档后 COMMIT 前崩溃 → 热库仍在（幂等重跑覆盖或重命名新 seq 文件），进程在 COMMIT 后响应前崩溃 → 重跑看到 `oldest_available_seq` 已推进则跳过已完成区间",
+        "`assessCapacity({ db, artifactsDir, watchDir, policy? }): CapacityReport` 与 `canAcceptArtifactWrite(bytes)`：用 SQL `SUM(bytes)` 得 CAS 字节、`fs.statfsSync(watchDir).bavail * fs.statfsSync(watchDir).bsize` 得可用磁盘字节（Node 24 内置已实测，零 `df` 子进程）、`statSync` 得 db/-wal 大小；默认阈值 `casHighBytes = 20GB`、`casLowBytes = 12GB`（迟滞回差）、`minFreeDiskBytes = 20GB`、`warnFreeDiskBytes = 40GB`，返回 `{ level: \"ok\"|\"warn\"|\"pressure\"|\"critical\", casBytes, freeDiskBytes, recommendedAction }`：`pressure`（CAS > 高水位但磁盘尚可）建议立即触发 `collectGarbage` + `sweepRetention`（只清理超 TTL/超 grace 项，绝不强删 pinned 或活跃引用）；`critical`（`freeDiskBytes < minFreeDiskBytes`）时 `canAcceptArtifactWrite` 返回 false，上层对非必要大 artifact（录屏/非关键日志 spill）跳过写入并在任务事件中记降级原因，**核心状态事件/元数据小写不被阻断**；迟滞逻辑保证回收直到 `< casLowBytes` 才退出 pressure 状态，不反复抖动",
+        "`createConsistentSnapshot({ dbPath, stateDir, artifactsDir, outDir, now, keepGenerations = 3, leaseCoordinator? }): Promise<SnapshotManifest>`（**无停机快照：只暂停 GC 不暂停业务写入**）：① 在 `outDir` 下建同卷隐藏 `.staging-<id>` 目录（0700）；② 若提供 `leaseCoordinator` 先申领 `resourceKey=\"cas-backup-gc\"`, `kind=\"custom\"` 租约（`M0-ART-01` GC 检查同键租约/锁而推迟删除）；未传时退化为进程内互斥锁并在 manifest 记 `gcFence: \"process-local\"`；③ 对源库另开只读/普通连接执行 `PRAGMA wal_checkpoint(PASSIVE)`，随后用 `db.prepare(\"VACUUM INTO ?\").run(stagingDbPath)`（**已在 Node 24 `node:sqlite` 实测参数绑定可用**——`VACUUM INTO` 本身产生一致 SQLite 快照，绝不用 fs.copyFile 直接拷主库文件而漏掉 WAL！）导出 `<staging>/workbench.db`；④ 打开 staging DB（只读）跑 `PRAGMA integrity_check`（必须 ok）与 `PRAGMA foreign_key_check`（必须空），读出 `artifacts` 表全部 `(sha256, rel_path, bytes)` 生成 `<staging>/artifacts-manifest.json`（含排序后 sha 列表的整体 SHA-256）；⑤ 按 manifest 拷贝 CAS 文件（macOS 优先 `cp -c` clonefile，非 APFS/失败回退流式 copy；因 GC 已暂停，manifest 中的对象源文件保证存在，新 put 进来的对象不在 manifest 中自然不拷也不影响一致性），完成后**全量或抽样核对字节数与 sha256**（默认全量 sha256 校验，超大可选 sample 但 manifest 记录模式）并确认每个 staging 文件 `0600`；⑥ 释放 GC 租约（在 staging 目录 rename 发布前保持 GC 暂停直到拷贝完成即可先放）→ 把 `.staging-<id>` 原子 `rename` 为 `<outDir>/snap-<id>`，原子写 `latest.json`（tmp+rename）；⑦ 按 `keepGenerations` 只清理 `<outDir>` 下符合命名 `snap-*` 且非本次刚生成且非 latest 指向的最老快照目录（realpath 校验严格在 `outDir` 内、禁删任何不匹配 `snap-` 前缀的目录）",
+        "`verifyAndStageRestore({ snapshotDir, targetDir, verifyArtifactHashes?: \"all\" | \"size\" | \"sample\", now }): Promise<RestoreReport>`（**只恢复到全新空目录 `targetDir`（存在且非空直接拒绝），绝不原地覆盖活库**）：① 校验 `snapshot.json`/`artifacts-manifest.json` 自身 sha256 与 `workbench.db` 存在性，对 staging 拷贝出的 DB 跑 `integrity_check`/`foreign_key_check` 与 `schema_migrations` 兼容检查（调用方传入当前代码迁移版本与 min_reader 支持列表，不兼容返回明确拒绝而非硬开）；② 按 manifest 核对 CAS 文件存在与大小（`\"all\"` 时全量 sha256），缺失文件列入 `missingArtifacts[]` 报告；③ 在**已拷贝到 `targetDir` 的恢复 DB 副本**内执行**租约/锁状态净化（Lease Sanitization）**（单事务同步执行）：`session_bindings` 将所有 `active_writer_key IS NOT NULL` 的行置 `active_writer_key=NULL` 并把非终态 `status` 改为 `\"restored_needs_reconcile\"`；`outbox` 中 `status=\"leased\"` 且 `lease_expires_at > now` 的行重置回 `status=\"pending\"`、`lease_owner=NULL`、`lease_expires_at=NULL`（让重启后调度器安全接管）；`pool_slots` 中 `state IN (\"reserved\",\"active\",\"releasing\")` 的行改为 `state=\"quarantined\", enabled=0`（**恢复备份后绝不假设旧槽位仍安全空闲或仍归旧租约所有**，统一交 `reconcileOnStartup` 重新备份还原核验）；`resource_leases` 中 `released_at IS NULL` 的行统一标 `state=\"released\", released_at=now`（配合 `pool_slots` 已 quarantined 不会放出脏槽位，同时解除历史陈旧锁记录阻塞）；④ 返回 `RestoreReport`（含净化行数统计、缺失 artifact 列表、校验结果与下一步执行 `wb` reconcile 指引文本）。**写 targetDir 失败清理仅限自己新建的 targetDir**"
+      ],
+      "steps": [
+        "实现 `DEFAULT_LIFECYCLE_POLICY` 与 `sweepRetention`（依赖注入 `unlinkOwnerInTx` 端口，保持 storage 包分层纯净不反向 import workspace/artifacts 内部实现）及 `dryRun` 预览",
+        "实现 `archiveAndPruneEvents` 的连续前缀安全 cutoff 计算（逐线程 context_boundary_seq 保护）、gzip JSONL 流式归档 sha256 manifest 落盘与单事务裁剪+`oldest_available_seq` 推进",
+        "实现 `assessCapacity` / `canAcceptArtifactWrite`（`fs.statfsSync` 与 SQL SUM(bytes)）与高低水位迟滞状态",
+        "实现 `createConsistentSnapshot`（GC 租约暂停 + VACUUM INTO 参数绑定 + CAS clonefile + manifest sha 校验 + 原子 rename 发布 + 代数轮换）",
+        "实现 `verifyAndStageRestore`（只写全新空目录、完整性/迁移版本/CAS 校验、四类租约/锁状态净化）",
+        "编写完整集成测试（全部在 mktemp 临时目录用真实 node:sqlite 和文件树，不碰真实 ~/.workbench）"
+      ],
+      "tests": [
+        "终态 outbox TTL 清理会同步解 `outbox` owner 的 `artifact_links`；非终态（pending/leased 未到期）outbox 即使超过 TTL 也不被删除",
+        "冷归档后：热库保留的 `events.seq` 为严格连续后缀无空洞（`MIN(seq) === 新 oldest_available_seq`）、对应区间 FTS 行已被触发器清空、归档 `.jsonl.gz` 解压后行数与 sha256 与 manifest 完全一致；某 thread `context_boundary_seq` 小于 cutoff 时该线程边界前事件绝不被裁",
+        "构造热库已有 artifact links 在已归档事件区间：归档裁剪后对应 event links 被解，只有完全无其他 link 且过 grace 的 artifact 才被后续 GC 回收",
+        "容量水位：`casBytes` 高于高水位报 pressure 并在 `sweepRetention`+`collectGarbage` 后低于低水位回到 ok（迟滞不抖动）；模拟 `minFreeDiskBytes` 高于当前空闲时 `level=critical` 且 `canAcceptArtifactWrite` 返回 false",
+        "一致性快照：快照拷贝期间源库持续写入新事件和新 artifact（后台写入协程）：快照产物 DB 可独立打开、integrity/FK check 全过、manifest 中所有 CAS 文件 sha256 与快照内一致（不存在 DB 有记录但 CAS 缺文件的撕裂），且全程业务写入未被阻塞失败",
+        "恢复到已存在的非空目录立即抛错且不改动该目录任何文件；恢复到空目录后：原 `session_bindings.active_writer_key` 全部置 NULL、`outbox` leased 变 pending、`resource_leases` 无未释放行、`pool_slots` 原 active 项全部转 quarantined（不直接变 available）",
+        "代数轮换：连续生成 4 份快照且 `keepGenerations=3` 后，`outDir` 只剩 3 份 `snap-*` 目录且 `latest.json` 指向最新一份；`outDir` 中人为放置的非 `snap-` 前缀目录不被清理触碰"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/storage/test/lifecycle-retention.test.ts packages/storage/test/backup-restore.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "不修改任何 package.json、迁移 SQL 或既有任务文件；`@wb/storage` 源码不 import `@wb/workspace` 或 `@wb/artifacts`（依赖反转通过注入 port，由分层检查与测试保证）",
+        "所有清理与快照目录删除操作均先经 realpath 前缀边界校验并限定在显式传入的 archiveDir/outDir/targetDir 内",
+        "所有 DB 写操作都在同步短事务内（无跨 await 事务、无在事务内写 gzip/拷大文件）"
+      ],
+      "gateKind": "integration"
     }
   ]
 }
