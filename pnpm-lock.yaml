@@ -153,6 +153,30 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/orchestration:
+    dependencies:
+      '@wb/context':
+        specifier: workspace:*
+        version: link:../context
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@wb/runtime-core':
+        specifier: workspace:*
+        version: link:../runtime-core
+      '@wb/storage':
+        specifier: workspace:*
+        version: link:../storage
+      '@wb/tool-gateway':
+        specifier: workspace:*
+        version: link:../tool-gateway
+      '@wb/workspace':
+        specifier: workspace:*
+        version: link:../workspace
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/policy:
     dependencies:
       '@wb/contracts':
