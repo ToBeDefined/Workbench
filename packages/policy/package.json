@@ -1,0 +1,62 @@
+{
+  "name": "@wb/policy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "exports": {
+    "./approval-policy": {
+      "types": "./dist/approval-policy.d.ts",
+      "source": "./src/approval-policy.ts",
+      "default": "./dist/approval-policy.js"
+    },
+    "./autonomy": {
+      "types": "./dist/autonomy.d.ts",
+      "source": "./src/autonomy.ts",
+      "default": "./dist/autonomy.js"
+    },
+    "./engine": {
+      "types": "./dist/engine.d.ts",
+      "source": "./src/engine.ts",
+      "default": "./dist/engine.js"
+    },
+    "./evaluate": {
+      "types": "./dist/evaluate.d.ts",
+      "source": "./src/evaluate.ts",
+      "default": "./dist/evaluate.js"
+    },
+    "./path-guard": {
+      "types": "./dist/path-guard.d.ts",
+      "source": "./src/path-guard.ts",
+      "default": "./dist/path-guard.js"
+    },
+    "./redact": {
+      "types": "./dist/redact.d.ts",
+      "source": "./src/redact.ts",
+      "default": "./dist/redact.js"
+    },
+    "./risk": {
+      "types": "./dist/risk.d.ts",
+      "source": "./src/risk.ts",
+      "default": "./dist/risk.js"
+    },
+    "./rules": {
+      "types": "./dist/rules.d.ts",
+      "source": "./src/rules.ts",
+      "default": "./dist/rules.js"
+    },
+    "./shell-guard": {
+      "types": "./dist/shell-guard.d.ts",
+      "source": "./src/shell-guard.ts",
+      "default": "./dist/shell-guard.js"
+    }
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

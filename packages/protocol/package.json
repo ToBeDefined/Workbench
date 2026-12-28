@@ -1,0 +1,117 @@
+{
+  "name": "@wb/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "exports": {
+    "./artifact-stream": {
+      "types": "./dist/artifact-stream.d.ts",
+      "source": "./src/artifact-stream.ts",
+      "default": "./dist/artifact-stream.js"
+    },
+    "./audit": {
+      "types": "./dist/audit.d.ts",
+      "source": "./src/audit.ts",
+      "default": "./dist/audit.js"
+    },
+    "./broadcast": {
+      "types": "./dist/broadcast.d.ts",
+      "source": "./src/broadcast.ts",
+      "default": "./dist/broadcast.js"
+    },
+    "./challenge": {
+      "types": "./dist/challenge.d.ts",
+      "source": "./src/challenge.ts",
+      "default": "./dist/challenge.js"
+    },
+    "./chunk-store": {
+      "types": "./dist/chunk-store.d.ts",
+      "source": "./src/chunk-store.ts",
+      "default": "./dist/chunk-store.js"
+    },
+    "./codec": {
+      "types": "./dist/codec.d.ts",
+      "source": "./src/codec.ts",
+      "default": "./dist/codec.js"
+    },
+    "./identity": {
+      "types": "./dist/identity.d.ts",
+      "source": "./src/identity.ts",
+      "default": "./dist/identity.js"
+    },
+    "./key-store": {
+      "types": "./dist/key-store.d.ts",
+      "source": "./src/key-store.ts",
+      "default": "./dist/key-store.js"
+    },
+    "./ndjson-stream": {
+      "types": "./dist/ndjson-stream.d.ts",
+      "source": "./src/ndjson-stream.ts",
+      "default": "./dist/ndjson-stream.js"
+    },
+    "./rate-limit": {
+      "types": "./dist/rate-limit.d.ts",
+      "source": "./src/rate-limit.ts",
+      "default": "./dist/rate-limit.js"
+    },
+    "./reconnect-machine": {
+      "types": "./dist/reconnect-machine.d.ts",
+      "source": "./src/reconnect-machine.ts",
+      "default": "./dist/reconnect-machine.js"
+    },
+    "./router": {
+      "types": "./dist/router.d.ts",
+      "source": "./src/router.ts",
+      "default": "./dist/router.js"
+    },
+    "./stdio-bridge": {
+      "types": "./dist/stdio-bridge.d.ts",
+      "source": "./src/stdio-bridge.ts",
+      "default": "./dist/stdio-bridge.js"
+    },
+    "./sync-client": {
+      "types": "./dist/sync-client.d.ts",
+      "source": "./src/sync-client.ts",
+      "default": "./dist/sync-client.js"
+    },
+    "./sync-server": {
+      "types": "./dist/sync-server.d.ts",
+      "source": "./src/sync-server.ts",
+      "default": "./dist/sync-server.js"
+    },
+    "./uds-client": {
+      "types": "./dist/uds-client.d.ts",
+      "source": "./src/uds-client.ts",
+      "default": "./dist/uds-client.js"
+    },
+    "./uds-server": {
+      "types": "./dist/uds-server.d.ts",
+      "source": "./src/uds-server.ts",
+      "default": "./dist/uds-server.js"
+    },
+    "./wire-budget": {
+      "types": "./dist/wire-budget.d.ts",
+      "source": "./src/wire-budget.ts",
+      "default": "./dist/wire-budget.js"
+    },
+    "./wss-client": {
+      "types": "./dist/wss-client.d.ts",
+      "source": "./src/wss-client.ts",
+      "default": "./dist/wss-client.js"
+    },
+    "./wss-server": {
+      "types": "./dist/wss-server.d.ts",
+      "source": "./src/wss-server.ts",
+      "default": "./dist/wss-server.js"
+    }
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
