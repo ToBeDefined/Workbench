@@ -1,0 +1,305 @@
+--!nonstrict
+-- Host-context NDJSON bridge client. Only host.luau / host modules may require('./src/bridge-client').
+
+export type BridgeCallback = (result: any, err: any) -> ()
+
+export type BridgeOptions = {
+	argv: { string }?,
+	nodePath: string?,
+	bridgePath: string?,
+	socketPath: string?,
+	cwd: string?,
+	baseBackoffMs: number?,
+	maxBackoffMs: number?,
+	requestTimeoutMs: number?,
+	maxQueue: number?,
+	onPush: ((channel: string, data: any) -> ())?,
+	onStatus: ((connected: boolean, info: { [string]: any }?) -> ())?,
+}
+
+local DEFAULT_BASE_BACKOFF_MS = 500
+local DEFAULT_MAX_BACKOFF_MS = 10_000
+local DEFAULT_REQUEST_TIMEOUT_MS = 15_000
+local DEFAULT_MAX_QUEUE = 256
+
+local methods = {}
+methods.__index = methods
+
+local function notifyStatus(self: any, connected: boolean, info: { [string]: any }?)
+	if self.opts.onStatus then
+		pcall(self.opts.onStatus, connected, info)
+	end
+end
+
+local function failAllPending(self: any, errTable: { [string]: any })
+	for id, entry in pairs(self.pending) do
+		self.pending[id] = nil
+		if entry.timer then
+			pcall(function()
+				entry.timer:cancel()
+			end)
+		end
+		pcall(entry.cb, nil, errTable)
+	end
+end
+
+local function buildArgv(self: any): { string }
+	if self.opts.argv and #self.opts.argv > 0 then
+		local copy = {}
+		for i, v in self.opts.argv do
+			copy[i] = tostring(v)
+		end
+		return copy
+	end
+	local nodePath = self.opts.nodePath or tern.getenv("WB_BRIDGE_NODE") or "node"
+	local scriptPath = self.opts.bridgePath or tern.getenv("WB_STDIO_BRIDGE_PATH") or "packages/protocol/dist/stdio-bridge.js"
+	local socketPath = self.opts.socketPath or tern.getenv("WORKBENCH_CORE_SOCKET") or tern.getenv("WB_CORE_SOCKET") or ""
+	return { nodePath, scriptPath, "--socket", socketPath }
+end
+
+local handleLine
+
+local function scheduleRestart(self: any)
+	if self.stopped or self.restartTimer then
+		return
+	end
+	self.restartAttempt += 1
+	local base = self.opts.baseBackoffMs or DEFAULT_BASE_BACKOFF_MS
+	local cap = self.opts.maxBackoffMs or DEFAULT_MAX_BACKOFF_MS
+	local delayMs = math.min(cap, base * 2 ^ math.min(self.restartAttempt - 1, 8))
+	self.restartTimer = tern.timer(delayMs, function(_cx: WindowCx?)
+		self.restartTimer = nil
+		if not self.stopped then
+			self:connect()
+		end
+	end)
+end
+
+handleLine = function(self: any, line: string)
+	if line == "" then
+		return
+	end
+	local ok, msg = pcall(tern.json.decode, line)
+	if not ok or type(msg) ~= "table" then
+		tern.log.debug("bridge-client: ignoring non-JSON stdout line")
+		return
+	end
+	if msg.type == "push" then
+		if self.opts.onPush then
+			local pushOk, pushErr = pcall(self.opts.onPush, tostring(msg.channel or ""), msg.data)
+			if not pushOk then
+				tern.log.debug("bridge-client onPush handler failed: " .. tostring(pushErr))
+			end
+		end
+		return
+	end
+	if msg.id ~= nil then
+		local key = tostring(msg.id)
+		local entry = self.pending[key]
+		if entry then
+			self.pending[key] = nil
+			if entry.timer then
+				pcall(function()
+					entry.timer:cancel()
+				end)
+			end
+			local cbOk, cbErr = pcall(entry.cb, msg.result, msg.error)
+			if not cbOk then
+				tern.log.debug("bridge-client response callback failed: " .. tostring(cbErr))
+			end
+		end
+	end
+end
+
+local function flushOutbox(self: any)
+	if not self.child or self.stopped then
+		return
+	end
+	local queued = self.outbox
+	self.outbox = {}
+	for _, item in queued do
+		local wOk, wErr = pcall(function()
+			self.child:write(item.line .. "\n")
+		end)
+		if not wOk then
+			local entry = self.pending[item.id]
+			if entry then
+				self.pending[item.id] = nil
+				if entry.timer then
+					pcall(function()
+						entry.timer:cancel()
+					end)
+				end
+				pcall(entry.cb, nil, { message = tostring(wErr), code = "BRIDGE_WRITE_FAILED" })
+			end
+		end
+	end
+end
+
+local function spawnProcess(self: any)
+	if self.stopped then
+		return
+	end
+	local argv = buildArgv(self)
+	local opts: SpawnOptions = {
+		split = "lines",
+		stdout = function(line: string, _cx: WindowCx?)
+			handleLine(self, line)
+		end,
+		exit = function(result: SpawnExit, _cx: WindowCx?)
+			if self.child and self.child.pid == result.pid then
+				self.child = nil
+			end
+			if self.stopped then
+				return
+			end
+			self.connected = false
+			failAllPending(self, { message = "bridge process exited", code = "BRIDGE_EXIT", status = result.status })
+			notifyStatus(self, false, { reason = "exit", status = result.status })
+			scheduleRestart(self)
+		end,
+	}
+	if self.opts.cwd then
+		opts.cwd = self.opts.cwd
+	end
+
+	local ok, child = pcall(tern.process.spawn, argv, opts)
+	if not ok then
+		self.connected = false
+		notifyStatus(self, false, { reason = "spawn_failed", error = tostring(child) })
+		scheduleRestart(self)
+		return
+	end
+	self.child = child
+	self.connected = true
+	self.restartAttempt = 0
+	notifyStatus(self, true, { pid = child.pid })
+	flushOutbox(self)
+end
+
+function methods.start(self: any)
+	if not self.stopped and (self.child ~= nil or self.restartTimer ~= nil) then
+		return
+	end
+	self.stopped = false
+	spawnProcess(self)
+end
+
+function methods.connect(self: any)
+	self.stopped = false
+	if self.child ~= nil then
+		return
+	end
+	if self.restartTimer ~= nil then
+		pcall(function()
+			self.restartTimer:cancel()
+		end)
+		self.restartTimer = nil
+	end
+	spawnProcess(self)
+end
+
+function methods.request(self: any, method: string, params: any, cb: BridgeCallback, timeoutMs: number?): string
+	self.seq += 1
+	local id = "bc-" .. tostring(self.seq) .. "-" .. tostring(math.floor(tern.now() * 1000))
+	local paramsValue = params
+	if paramsValue == nil then
+		paramsValue = {}
+	end
+	local payload = { id = id, method = method, params = paramsValue }
+	local encoded = tern.json.encode(payload)
+
+	local timeout = timeoutMs or self.opts.requestTimeoutMs or DEFAULT_REQUEST_TIMEOUT_MS
+	local entry: { [string]: any } = { cb = cb, timer = nil }
+	entry.timer = tern.timer(timeout, function(_cx: WindowCx?)
+		local pendingEntry = self.pending[id]
+		if pendingEntry then
+			self.pending[id] = nil
+			pcall(pendingEntry.cb, nil, { message = "request timed out: " .. method, code = "TIMEOUT", reasonCode = "timeout" })
+		end
+	end)
+	self.pending[id] = entry
+
+	if self.child == nil then
+		local maxQueue = self.opts.maxQueue or DEFAULT_MAX_QUEUE
+		if #self.outbox >= maxQueue then
+			self.pending[id] = nil
+			pcall(function()
+				entry.timer:cancel()
+			end)
+			pcall(cb, nil, { message = "bridge outbox full", code = "BRIDGE_BUSY" })
+			return id
+		end
+		table.insert(self.outbox, { id = id, line = encoded })
+		if not self.stopped then
+			self:connect()
+		end
+		return id
+	end
+
+	local wOk, wErr = pcall(function()
+		self.child:write(encoded .. "\n")
+	end)
+	if not wOk then
+		self.pending[id] = nil
+		pcall(function()
+			entry.timer:cancel()
+		end)
+		pcall(cb, nil, { message = tostring(wErr), code = "BRIDGE_WRITE_FAILED" })
+	end
+	return id
+end
+
+function methods.isConnected(self: any): boolean
+	return self.child ~= nil and self.connected == true and not self.stopped
+end
+
+function methods.stop(self: any)
+	self.stopped = true
+	if self.restartTimer then
+		pcall(function()
+			self.restartTimer:cancel()
+		end)
+		self.restartTimer = nil
+	end
+	failAllPending(self, { message = "bridge client stopped", code = "BRIDGE_STOPPED" })
+	self.outbox = {}
+	local child = self.child
+	self.child = nil
+	self.connected = false
+	if child then
+		pcall(function()
+			child:close_stdin()
+		end)
+		pcall(function()
+			child:kill("terminate")
+		end)
+	end
+	notifyStatus(self, false, { reason = "stopped" })
+end
+
+local M = {}
+
+function M.create(opts: BridgeOptions?): any
+	local o: any = opts or {}
+	local inst: any = {
+		opts = o,
+		seq = 0,
+		pending = {},
+		outbox = {},
+		child = nil,
+		restartTimer = nil,
+		restartAttempt = 0,
+		stopped = false,
+		connected = false,
+	}
+	setmetatable(inst, methods)
+	if o.autoStart == true then
+		inst:connect()
+	end
+	return inst
+end
+
+M.spawn = M.create
+
+return M

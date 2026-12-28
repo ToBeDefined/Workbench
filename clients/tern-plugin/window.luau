@@ -1,0 +1,1 @@
+-- Workbench window entry placeholder; extended by M2-PLG-05.

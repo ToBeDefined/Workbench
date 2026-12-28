@@ -1,0 +1,27 @@
+schema = 1
+id = "workbench"
+name = "Workbench"
+version = "0.1.0"
+description = "Workbench Mission Control for multi-repo agent tasks, approvals and verification evidence."
+host = "host.luau"
+window = "window.luau"
+
+[ui.main]
+entry = "ui.luau"
+capabilities = []
+modules = [
+  "src/view-model.luau",
+  "views/shared.luau",
+  "views/overview.luau",
+  "views/detail.luau",
+  "views/gates.luau",
+  "views/evidence.luau",
+  "mr/model-mr.luau",
+  "mr/views-mr.luau",
+  "mr/actions-mr.luau",
+]
+
+[[blocks]]
+id = "mission"
+title = "Mission Control"
+ui = "main"
