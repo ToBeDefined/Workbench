@@ -93,8 +93,11 @@ export function checkFileSpecifiers({ relFile, specifiers, byDir, byNpmName, con
       if (pkgDir === 'packages/contracts' && isSrc) {
         at(`@wb/contracts src must be zero-Node-IO contract code and must not import '${spec}'`);
       }
-      if ((pkgDir === 'packages/kernel' || pkgDir === 'packages/policy') && isSrc && FORBIDDEN_PURE_IO_BUILTINS.has(spec)) {
+      if (pkgDir === 'packages/kernel' && isSrc && (FORBIDDEN_PURE_IO_BUILTINS.has(spec) || spec === 'node:fs' || spec === 'fs' || spec === 'node:fs/promises' || spec === 'fs/promises' || spec === 'node:crypto' || spec === 'crypto' || spec === 'node:os' || spec === 'os' || spec === 'node:process' || spec === 'process')) {
         at(`${pkgDir} pure domain layer must not import IO builtin '${spec}'`);
+      }
+      if (pkgDir === 'packages/policy' && isSrc && FORBIDDEN_PURE_IO_BUILTINS.has(spec)) {
+        at(`${pkgDir} policy layer must not import process/network/db IO builtin '${spec}' (path realpath via node:fs allowed)`);
       }
       continue;
     }
