@@ -444,7 +444,8 @@ describe('Tern plugin skeleton and verify.mjs headless tester', () => {
     for (const rel of expectedModules) {
       expect(manifest).toContain(`"${rel}"`);
       const content = fs.readFileSync(path.join(pluginDir, rel), 'utf8');
-      expect(content.trim()).toBe('return {}');
+      expect(content.trim().length).toBeGreaterThan(0);
+      expect(content).toContain('return ');
       for (const forbidden of ['tern.process', 'tern.fetch', 'ui.cap']) {
         expect(content).not.toContain(forbidden);
       }
@@ -454,7 +455,7 @@ describe('Tern plugin skeleton and verify.mjs headless tester', () => {
       expect(uiSource).not.toContain(forbidden);
     }
     const luaRequire = (spec: string) => ['req', 'uire(', JSON.stringify(spec), ')'].join('');
-    for (const stem of ['view-model', 'shared', 'overview', 'detail', 'gates', 'evidence', 'model-mr', 'views-mr', 'actions-mr']) {
+    for (const stem of ['view-model', 'shared', 'overview', 'detail', 'gates', 'evidence']) {
       expect(uiSource).toContain(luaRequire(stem));
     }
     const hostSource = fs.readFileSync(path.join(pluginDir, 'host.luau'), 'utf8');
@@ -535,11 +536,11 @@ describe('Tern plugin skeleton and verify.mjs headless tester', () => {
     expect(r.stderr).toContain('plugin failed to load');
   }, 90_000);
 
-  it('detects a broken stub module in the ui bundle and fails smoke instead of fake-green', () => {
+  it('detects a broken required module in the ui bundle and fails smoke instead of fake-green', () => {
     const fixtureDir = makeTmpDir('wb-plg01-brokenmod-');
     const pkgCopy = path.join(fixtureDir, 'pkg');
     fs.cpSync(pluginDir, pkgCopy, { recursive: true });
-    fs.writeFileSync(path.join(pkgCopy, 'mr', 'views-mr.luau'), `error("WB_BROKEN_VIEWS_MR")\nreturn {}\n`);
+    fs.writeFileSync(path.join(pkgCopy, 'views', 'gates.luau'), `error("WB_BROKEN_GATES_MODULE")\nreturn {}\n`);
     const r = runVerify(['--mode', 'smoke', '--package', pkgCopy]);
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain('wb-mission-root');
