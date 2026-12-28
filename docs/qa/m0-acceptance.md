@@ -5,17 +5,32 @@
 ## 1. 验收结论速览
 
 - **自动 E2E**：`node test-e2e/m0/run-all.mjs` 实测连续 3 次全部通过，单次总耗时 **约 5 秒**（验收要求 `< 180s`），**零 API Key、零付费模型请求**。
-- **单元 / 集成测试**：`workbenchd`（13 项）与 `wb` CLI（8 项）以及协议层全部 Vitest 测试通过，`tsc --noEmit`、导入边界、导出契约与架构审计全部 0 违规。
+- **单元 / 集成测试**：全量 Vitest **34 个测试文件 / 225 个测试全部通过**（含 `workbenchd` 17 项：`daemon-smoke.test.ts` 13 项 + `run-service-hardening.test.ts` 4 项硬化回归；`wb` CLI 8 项）；`tsc --noEmit`、导入边界、导出契约与架构审计全部 0 违规（`audit-architecture.mjs` 覆盖 **24 条 SQL `EXPLAIN QUERY PLAN` 零全表扫**）。
 - **用户目录零污染**：所有自动测试与自动 E2E 都使用 `mktemp`/`mkdtemp` 创建的独立 `WORKBENCH_HOME`、git `HOME` 和 `XDG_*` 目录；测试前后断言真实 `~/.workbench` 不存在或 mtime/条目完全不变。成功后删除自建的精确临时根目录；失败时先回收全部自建子进程，再保留现场日志并打印路径。
 
 ## 2. 一键自动门禁与 E2E
 
-### 2.1 全量本地质量门（类型、边界、契约、架构审计、全量 Vitest）
+### 2.1 全量本地质量门（9 步，含离线 E2E）
 
 ```bash
 node scripts/ci/run-local-gates.mjs --with-integration
 pnpm plan:check
+# 也可单独运行 M0 E2E（已包含在上面 --with-integration 的第 9 门中）：
+pnpm test:e2e:m0
 ```
+
+`--with-integration` 固定执行 **9 个门禁步骤**（合计实测约 **15～16 秒**）：
+1. `plan-check`（DAG/文件冲突/生成文档新鲜度）
+2. `import-boundaries`（跨包导入与层白名单）
+3. `exports-contract-check`（导出子路径契约）
+4. `architecture-audit`（层红线、39 逻辑表、24 条 SQL `EXPLAIN` 等）
+5. `typecheck`（全工作区 `tsc --noEmit`）
+6. `test-unit-contract-integration`（全量 Vitest 34 文件 / 225 测试）
+7. `plan-dag-self-test`
+8. `boundary-checker-self-test`
+9. **`m0-e2e-crash-recovery`**（运行 `node test-e2e/m0/run-all.mjs`，步骤超时 `180_000ms`，由门禁强制离线环境 `WB_RUN_LIVE_MODEL_TESTS=0` / `WB_RUN_SIM_TESTS=0`）
+
+`.github/workflows/ci.yml` 现有唯一质量门命令就是 `node scripts/ci/run-local-gates.mjs --with-integration`，因此 CI 在每次 PR / push 上**自动执行这 4 个离线 E2E 场景**，无需单独改 CI YAML；`run-local-gates.mjs --self-test` 中也加入了第 9 步接线存在性与超时预算断言。
 
 ### 2.2 M0 自动端到端与崩溃恢复套件（推荐直接运行）
 
@@ -49,6 +64,22 @@ node test-e2e/m0/run-all.mjs
 - `src/calc.js`：带 JSDoc 类型标注的 ES module，`add(a,b)` 故意写成 `a - b`，`sub(a,b)` 为 `a - b`。
 - `test/calc.test.js`：2 个 `node:test` 测试（`add` 初始故意失败、`sub` 通过）。
 - `node --test`（无需任何参数）默认发现 `test/` 下测试文件，直接可跑。
+
+### 2.5 M0 后性能与流式硬化项与验证位置
+
+本次针对多语言性能/流畅度评审中确认的 M0 代码热点做了 4 项硬化，均已落地并有自动测试守护：
+
+1. **dirty-only 任务投影（消除全表 UPSERT 写放大）**：`RunService.syncTasksTableInTx` 运行期只 UPSERT 本次事件涉及的脏 `taskId` 集合（启动 replay 后全量对齐一次除外）。
+   - 验证：`apps/workbenchd/test/run-service-hardening.test.ts` 建 25 个任务后挂 SQLite `TEMP TRIGGER` 记录 `UPDATE` 行，分别取消其中 2 个不同任务，断言 `temp.task_update_log` 里**只出现被取消的那 1 个 taskId**，其余 24/23 个任务零写入。
+2. **`live.subscribe` 实时流式通道（打字机流体验，不污染账本）**：`coreControlSpecs`/`registry`/路由新增第 12 个方法 `live.subscribe`（`local:read` scope），配合 `LiveStreamFrameSchema`（`message_delta` / `tool_progress` / `gap` 三种帧，无持久化 `seq`）。Core 内 `LiveStreamHub` 按 **35ms** 窗口合并 delta、队尾同流键二次合并、单订阅上限 **256 帧 / 256 KiB**，超限发 `gap` 通知客户端重拉快照；`turn_completed`/`session_settled` 前先 `flushBinding` 保序；timer `.unref()` 且空闲无 timer。
+   - 验证：
+     - UDS 端到端用例订阅 `live.subscribe` 收 fake omp 发的 6 段 `text_delta`，断言拼接后完整等于原文、每帧过 `LiveStreamFrameSchema`、`events` 表 `message_delta` 行数为 **0**、按 `taskId` 过滤隔离正确；关闭一个客户端后 `activeLiveSubscriptionCount` 降为 1 而会话 binding 仍存活，全部断开后归零。
+     - Hub 单测覆盖队尾合并（`foobar` / `coalescedCount: 2`）、`tool_progress` 帧、超容量产生 `gap`（`droppedFrames=7` 且只保留最新 3 条）、字节上限触发 `gap`、`return()`/`closeAll()` 后缓冲字节归零。
+3. **热查询索引迁移 `006_hot_query_indexes.sql`（版本 6）**：新增 `session_bindings_task_updated (task_id, updated_at DESC)` 和 `worktrees_owner_updated (owner_task_id, updated_at DESC)`。版本号用 6 是因为 2–5 已被计划中 `002_context`/`003_workflow_verification`/`004_forge`/`005_remote` 预留。
+   - 验证：`packages/storage/test/db-migrate.test.ts` 断言 `runMigrations` 全量应用 `[5, 6]`、`totalApplied=3`、两索引存在且两条热查询 `EXPLAIN QUERY PLAN` 含 `SEARCH` 不含 `SCAN `；`audit-architecture.mjs` 额外对 `006` 做重复执行幂等并检查 4 条 RunService 热查询（含 `outbox`/`jobs` 计数）。
+4. **预编译语句缓存与终态富化缓存**：`RunService` 所有 SQL 统一经 `@wb/storage/projections` 的 `prepared()` WeakMap 缓存；终态 run 的 `recentRuns` 摘要缓存并在 `run.resume` 时失效；`runningJobCount` 过滤修正为 `status='running'`。
+
+> **客户端消费实时流的正确姿势**：同时开两条订阅——`events.subscribe`（带 `afterSeq` 断点游标，负责持久终态、审批、checkpoint 与断线补拉）+ `live.subscribe`（按 `bindingId`/`taskId`/`runId`/`threadId` 过滤，只负责即时渲染 `message_delta`/`tool_progress`）。收到 `kind: 'gap'` 帧说明本地消费太慢丢了中间增量，应通过 `events.subscribe` 重拉游标或 `task.get` 快照对齐，不要把 `live.subscribe` 当可靠账本。
 
 ## 3. M0 `exitDemo` 5 条逐项对照（`plan/meta.json`）
 
@@ -145,8 +176,8 @@ WB_RUN_LIVE_MODEL_TESTS=1 node test-e2e/m0/live-smoke.mjs kill-and-recover --max
 ## 5. 相关分层与单测直接运行命令
 
 ```bash
-# 守护进程组合根与闭环（13 项）
-pnpm exec vitest run apps/workbenchd/test/daemon-smoke.test.ts
+# 守护进程组合根、闭环与硬化回归（共 17 项：13 + 4）
+pnpm exec vitest run apps/workbenchd/test/daemon-smoke.test.ts apps/workbenchd/test/run-service-hardening.test.ts
 pnpm --filter @wb/workbenchd exec tsc -p tsconfig.json --noEmit
 
 # wb CLI（8 项）

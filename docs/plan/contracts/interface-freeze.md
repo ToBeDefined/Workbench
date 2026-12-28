@@ -488,7 +488,7 @@ return {
 - 新增 8 个性能索引（与已有 `outbox_poll` 等并存）：`outbox_live_pending (lane, not_before) WHERE status='pending'`、`outbox_live_leased (lane, lease_expires_at) WHERE status='leased'`、`outbox_status_updated (status, updated_at)`（不用 3-of-4 IN 部分索引——实测 SQLite 部分索引蕴含推导会退回 SCAN）、`inbox_dedup_received (received_at)`、`command_receipts_status_updated (status, updated_at) WHERE status IN ('committed','failed')`、`managed_processes_ended (ended_at) WHERE ended_at IS NOT NULL`、`resource_leases_released (released_at) WHERE released_at IS NOT NULL`、`artifacts_created (created_at)`。
 - `events_fts` 的 `thread_id` 改为 **FTS 可索引列**（去掉 `UNINDEXED`；`event_id` 仍 UNINDEXED），按线程搜索用列过滤短语 `thread_id : "<id>" AND (<query>)`（含连字符/下划线 ID 已在 `node:sqlite` 实测精确命中）。
 - **Outbox 轮询禁 OR**：`claimOutbox` 拆成 pending 领取与 leased 过期回收两条独立预编译查询（分别命中两个 live 部分索引）在同一事务内执行合并，禁止 OR 合并查询（实测退化为全表 SCAN）。TTL 清理查询同样必须命中上述索引。
-- **EXPLAIN 测试硬规则**：普通 B-tree 表热查询/轮询/TTL/GC SQL 的 `EXPLAIN QUERY PLAN` 必须含 `SEARCH` 且**不含任何表 `SCAN`**；`events_fts` 查询 SQL 必须含 `events_fts MATCH` 且计划匹配 `/VIRTUAL TABLE INDEX \d+:M/`（`M` 表示 MATCH 约束下推）。以上 12 条用例已固化进 `audit-architecture.mjs`。
+- **EXPLAIN 测试硬规则**：普通 B-tree 表热查询/轮询/TTL/GC SQL 的 `EXPLAIN QUERY PLAN` 必须含 `SEARCH` 且**不含任何表 `SCAN`**；`events_fts` 查询 SQL 必须含 `events_fts MATCH` 且计划匹配 `/VIRTUAL TABLE INDEX \d+:M/`（`M` 表示 MATCH 约束下推）。其中 001 的 12 条用例已固化进 `audit-architecture.mjs`（与 005 的 8 条及后续 006/RunService 热查询共 24 条一并检查）。
 
 ### 12.3 主线程同步数据库纪律与 SLO 统一
 
@@ -522,7 +522,7 @@ return {
 
 > 本节与 §8 共同构成 M5 远程与本机 TCP Web 安全的**最高冻结契约**；若旧文字与本节冲突（例如旧默认 scope 含 `gate:resolve`、旧 cookie 名 `wb_session` 用于 M5 生产、旧 evidence 只需 `task:read`），**以本节与已更新后的 §8 为准**。
 > 完整论证、威胁模型、STRIDE/攻击树与代码示例见 [`../../architecture/remote-security-architecture.md`](../../architecture/remote-security-architecture.md)（C1–C12 控制编号一致）；一手证据见 [`../../research/remote-security-and-control-research.md`](../../research/remote-security-and-control-research.md)；运维应急与离线校验脚本见 [`../runbooks/remote-security-operations.md`](../runbooks/remote-security-operations.md)。
-> **真实 Backlog 基线**：**154 个任务 / 355 WU（`S/M/L = 9 / 117 / 28`）**，全局关键路径 **53 WU（18 任务，链不变）**；预声明 exports 契约 **37 个包 / 419 个子路径**；`audit-architecture.mjs` 检查 001+005 共 39 张逻辑表与 **20 条 SQL `EXPLAIN QUERY PLAN` 零全表扫**。
+> **真实 Backlog 基线**：**154 个任务 / 355 WU（`S/M/L = 9 / 117 / 28`）**，全局关键路径 **53 WU（18 任务，链不变）**；预声明 exports 契约 **37 个包 / 419 个子路径**；`audit-architecture.mjs` 检查 001+005 共 39 张逻辑表与 **24 条 SQL `EXPLAIN QUERY PLAN` 零全表扫（001 12 + 005 8 + 006 热查询 4）**。
 
 ### 13.1 C1–C12 控制编号与暴露面 fail-closed（C1）
 
@@ -718,3 +718,12 @@ UPDATE ws_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND 
 - **解耦与组合根接线（DIP）**：`M5-WAP-01` 的 4 个 `src/*.ts` 不 import `M5-SEC-03` 文件——通过 `AuthVerifierPort`（`verifyDpop`、`assertStepUp`）、`SecurityOpsPort`（7 个安全端点实现）与 `ResourceAclPort` 构造注入解耦；**`M5-DMN-01`（`dependsOn` 已含 `'M5-SEC-03'`）在 `apps/workbenchd/src/remote-composition.ts` 统一 import `@wb/web-remote/dpop`、`/webauthn`、`/step-up`、`/ssrf-guard` 与 `@wb/web-remote/server` 组装上述 Port 实现并注入 `startRemoteWebServer`**，启动先调 `assertSecureRemoteExposure` 再注册 `purgeExpiredAuthRows` 周期清理。
 - **本机与远程共用纪律**：`M2-WEB-01`（`packages/web-server`）实现同源 Host/Origin/CSRF/CSP/loopback 失败限流与禁 UA 判定，并让 `requireCookieAndCsrf`/`buildSessionCookie` 支持可选 `cookieName` 参数；M5 远程安全改动不改变本机 UDS `local-owner` 流畅体验，也不绕过 `M2-POL-03` `resolveGate` 幂等审批状态机与 `M5-SCH-02` fencing 账本。
 
+## 14. M0 后性能与流式硬化补充冻结（2026-12-28）
+
+- **Control 方法集扩展**：`coreControlSpecs`（同步进入 `registry` 与 `workbenchd` 路由自检）新增第 12 个方法 **`live.subscribe`**（`local:read` scope，`kind: 'subscription'`）。其余 11 个核心方法的请求/响应 schema 不变。
+- **Live-only 流式帧不变量**：`LiveStreamFrame`（`@wb/contracts/control/core` 的 `LiveStreamFrameSchema`）只允许 3 种 `kind`：`message_delta`、`tool_progress`、`gap`；公共字段仅 `bindingId`/`occurredAt`/`runId?`，**不得携带账本 `seq`**。`message_delta`/`tool_progress` **永不写 `events` 表、永不进 `project`**；持久化与断线补拉仍唯一走 `events.subscribe`。
+- **LiveStreamHub 资源与背压红线**：默认窗口 **35ms** 合并（30–50ms 区间内），窗口 timer `.unref()` 且空闲无 timer；单订阅默认上限 **256 帧 / 256 KiB**，队尾同流键可二次合并；超限丢旧帧并发 `gap` 控制帧通知客户端重拉快照；取消订阅、UDS 客户端断连、daemon `stop()` 必须释放缓冲并使订阅计数归零。
+- **增量投影与热查询索引**：`006_hot_query_indexes.sql` 固定使用 **版本 6**（2/3/4/5 分别为 `002_context`/`003_workflow_verification`/`004_forge`/`005_remote` 预留），只含 `session_bindings_task_updated` 与 `worktrees_owner_updated` 两个索引（0 新表、逻辑表仍为 39）。运行期 `tasks` SQL 投影只写脏 taskId（启动重建除外）；`RunService` 重复 SQL 统一走 `prepared()` 语句缓存。`audit-architecture.mjs` EXPLAIN 门禁总用例数为 **24 条**。
+- **Rust 形态收口**：M3–M5 **只构建 `wb-native-worker` sidecar，不构建 NAPI `.node` addon**，`pnpm-workspace.yaml` `allowBuilds` 不新增原生编译包例外；sidecar 帧仍固定 4 字节 LE 长度 + UTF-8 JSON（≤16 MiB，大文件传路径）。
+- **Luau bridge 资源红线**：`wb bridge stdio` 每个 Tern host 插件上下文 **最多 1 个实例**，1 条 UDS 连接多路复用全部 block 订阅；推送 Luau 的单次 `model` / `save()` payload **≤ 64 KiB**；bridge stdin EOF 时只能自行清理退出，绝不关闭 Core 或 agent 子进程。
+- **质量门禁基线**：`node scripts/ci/run-local-gates.mjs --with-integration` 固定包含第 9 步 **`m0-e2e-crash-recovery`**（运行 `node test-e2e/m0/run-all.mjs`，超时 ≤ 180s，离线零 token），`--self-test` 校验该步骤接线存在；主线程事务 CI 硬门保持 **p95 ≤ 5ms / p99 ≤ 10ms**（SLO 目标 p95 ≤ 3ms 不变）。

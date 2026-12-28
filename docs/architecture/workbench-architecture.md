@@ -638,6 +638,13 @@ export interface UiDriver {
 
 **费用去重红线**：ACP subagents 规范明确规定父会话 `cost` 已包含全部后代成本，**客户端不能把 child cost 加到 parent cost 上**，且未知 cost 不等于 0。`BudgetLedger` 以 `rootRunId` 为归集单位：优先使用 provider 报告的根级累计 cost；对不报告 cost 的会话用 token 用量 × 价格表估算并标 `isEstimated: true`；omp 私有 side calls（title/compaction）若已含在统计里不要二次计账。
 
+**LiveStreamHub 与 `live.subscribe`（M0 后已落地实现）**：
+
+- **契约**：`coreControlSpecs` 增加第 12 个方法 **`live.subscribe`**（`requiredScope: local:read`，`kind: 'subscription'`），响应为独立的 `LiveStreamFrameSchema` 判别联合（定义于 `@wb/contracts/control/core`），共 3 种 `kind`：`message_delta`（`messageId`/`contentIndex`/`channel: text|thinking`/`delta`/`coalescedCount`）、`tool_progress`（`toolCallId`/`toolName?`/`delta`/`coalescedCount`）和背压控制帧 `gap`（`reason`/`droppedFrames`）。公共字段仅 `bindingId`/`occurredAt`/`runId?`，**不带持久化 `seq`**。
+- **与权威事件账本彻底分离**：`message_delta`/`tool_progress` **绝不写 `events` 表、不进 `project` 状态折叠、不分配账本 `seq`**；持久化通道仍用 `events.subscribe`（支持 `afterSeq` 补拉、接收 `message_completed` 等持久事件）。客户端推荐消费组合 = `events.subscribe` 保证权威终态与断线补拉 + `live.subscribe` 渲染打字机流式效果。
+- **合并与背压预算**：窗口默认 **35ms**（符合设计区间 30–50ms）按流键合并相邻 delta；窗口定时器 `.unref()` 且只在有未刷 delta 时存在，空闲零唤醒、无残留定时器。单订阅队列上限默认 **256 帧 / 256 KiB**，并对仍在队尾未消费的同流键帧做二次合并（滞后客户端追赶时仍拿到连续文本）；超限淘汰最老帧并按 `bindingId` 汇总发出 **1 条 `gap` 帧**，提示客户端重拉快照而非无限占用内存。
+- **完成保序与生命周期回收**：`turn_completed`/`session_settled` 到达时先 `flushBinding` 刷完该会话剩余 delta 再写持久事件；客户端断连、取消订阅或 daemon `stop()` 都会触发 `dispose()` 清空队列并摘除 Hub 订阅（UDS 侧 `router.activeSubscriptions` 同步归零，不影响存活会话 binding）。
+
 ### 6.2 `AcpV1Driver` 规格
 
 1. **依赖与协议版本**：
@@ -827,6 +834,8 @@ compaction:
 | **独立 TSP 程序**（TypeScript 用 Tern TS SDK 或 Rust 用 `tern-sdk`，作为 pane 命令运行） | 超复杂的自定义交互画布（如可拖拽节点编辑器、大型实时对比 diff 树、内嵌复杂自定义工具面板）且不想受 Luau 2s/50ms 预算限制 | 普通 TS/Rust 进程，无 Luau VM 预算上限，可直接连本机 Core UDS socket，事件回调无需绕道 Lua；TSP 走 pane PTY 流，天然跨 Tern daemon、ssh、桌面/手机/网页 replica 渲染；Tern 原生有 Rust/TS/Python/Go 4 种 SDK | 不能直接用 window-only 的 `cx.git:annotate` 等 Lua API；自定义外观要按 TSP 节点设计而非 `chat=true` 内建聊天皮肤 |
 | **Window Luau 半（`window.luau`）** | 本地增强：⌘K 命令、快捷键、`tern.route.link` 处理 `workbench://task/...` 深链、`cx.git:open` 打开本地 diff Review 并 `cx.git:annotate` 写入评审意见/AI findings、监听 `annotation` 点击回传、把选中的代码/行发给指定任务 | 直接调用窗口原生能力（git 原生 Review、diff 批注、布局分栏），响应快 | 只在本地 Tern 桌面窗口运行；每次 handler 50ms 预算，绝不在这里做网络等待（只发异步消息或触发 host/子进程） |
 
+> **TSP pane 流式渲染与数据切片纪律（性能红线）**：独立 TSP 进程虽不受 Luau VM 2s/50ms 预算限制，但 TSP 走 PTY 带内转义流，不能按 token 频率全量 `surface.render`。所有自写 TS/TSX TSP pane 必须遵守：① **100ms 级 dirty-flag 合并 render**（事件回调只标记脏状态，定时 flush 最多每 100ms 一次完整视图提交）；② 大 diff/大表格只按当前视口切片经 UDS 分页拉取，不把整棵几千行节点树塞进单帧 TSP；③ 滚动位置、选中行、展开折叠等纯视图本地状态保存在 pane 内存中，不逐按键发 UDS RPC 或写 SQLite；④ 高频模型输出文本优先交给 `tern-acpchat` 或 omp 原生 TSP 流式组件渲染，自写工作台 pane 聚焦结构化任务/验证/MR 状态。
+
 #### 7.2.2 Luau ↔ Core 通信架构（不碰网络超时与 2s 预算）
 
 ```text
@@ -843,7 +852,8 @@ Mission Control service model（内存缓存最近视图 + save() 保存轻量�
 ui.luau / window.luau（点击按钮 → event → 向 connector 进程 stdin 写一行 JSON command）
 ```
 
-- `wb bridge stdio` 是一个常驻轻量 Node 进程（几十 MB 内存，每插件实例一个）：负责维护到 Core UDS socket 的持久连接、断线指数退避重连、按 `lastEventSeq` 断点续传、按 block 实例 ID 订阅不同任务（避免每个 block 开一条 UDS）、过滤和裁剪推给 Luau 的 model 大小（例如只推当前选中任务详情 + 其他任务一行摘要，大日志绝不推给 Lua VM）。这样 Luau 回调只是微秒级内存更新和 `cx:render()`，永远不会超 2s/50ms 预算。
+- `wb bridge stdio` 是一个常驻轻量 Node 进程（几十 MB 内存，**每个 Tern host 插件上下文固定最多 1 个实例，严禁按 block 实例各起一个**）：通过 `--scope host-plugin` 维护 **1 条到 Core UDS socket 的持久连接**，内部**多路复用本插件所有 block/pane 的 N 路订阅**（按 `blockInstanceId` 分发，绝不让每个 block 各开一条 UDS 或各起一个 Node 进程——否则开 20～30 个面板会多占 1GB+ Node 内存）。bridge 负责断线指数退避重连、按 `lastEventSeq` 断点续传，并在发送给 Luau 前强制裁剪 model：**单个 `model` / block `save()` payload 硬上限 64 KiB**（只推当前选中任务详情 + 其他任务一行摘要；大 diff/大日志绝不推给 Lua VM，需要查看时由 Luau 发分页查询消息经 bridge 拉取单页切片）。这样 Luau 回调只是微秒级内存更新和 `cx:render()`，永远不会超 2s/50ms 预算。
+- **bridge 与插件 VM 生命周期解耦红线**：Tern 在插件目录任意文件变更时会重载整个上下文插件 VM，并关闭 `tern.process.spawn` 子进程 stdin、丢弃其输出回调。bridge 必须把 **stdin EOF 视为“当前宿主 VM 已下线”信号，立即清理自身 UDS 连接并自行退出（`exit(0)`），严禁杀掉或关闭 Core、也严禁触碰任何 omp/agent 子进程**；新 VM 拉起新 bridge 后用 `save()` 保存的轻量游标向 Core 增量补拉（Core 全程无感知、不重启、agent 会话不断）。
 - **持久化与重载**：Luau 插件每次 reload 会重建 VM；block 的 `save` 只存轻量 `{workbenchTaskId, selectedTab, scrollAnchor, lastAppliedServerSeq}` 等 JSON 小对象（不要存大 model），重载后 `init` 拿这些参数向 `wb bridge` 重新拉取最新快照，实现“插件热重载用户无感、状态还在”。Core 离线时 UI 显示“Workbench Core 未连接（点击重连/启动）”，不崩溃。
 
 #### 7.2.3 首批 Mission Control 视图清单
@@ -1870,7 +1880,7 @@ interface WireEnvelope {
 <a id="sec-14"></a>
 ## 14. 技术栈选型定稿（TS 核心 + Rust 热路径）
 
-根据你的选择，技术栈定为 **TypeScript / Node 24 领域核心 + Rust 独立 sidecar 与可选 NAPI 热路径**。下面把分层职责、Rust 切入点、工具链、调试和性能指标定清楚。
+根据你的选择，技术栈定为 **TypeScript / Node 24 领域核心 + Rust 独立 sidecar 热路径（统一 `wb-native-worker`，不引入 NAPI `.node` addon）**。下面把分层职责、Rust 切入点、工具链、调试和性能指标定清楚。
 
 ### 14.1 为什么核心是 Node 24 + TypeScript（而不是 Bun 或 Rust 或 Effect）
 
@@ -1904,14 +1914,19 @@ interface WireEnvelope {
 
 你选择了“TS 核心 + Rust 热路径”。关键是**让 Rust 热路径成为可选加速实现，而不是核心启动的前置硬耦合**——平时写 TS 业务逻辑完全不用碰 Rust，跑到特定重活时自然调用 Rust，测性能或部署正式版时启用完整 Rust 加速。
 
-#### 两种调用形态的选择规则
+#### 调用形态定稿：统一 sidecar 独立进程（NAPI 已评估否决）
 
 | 形态 | 适用场景 | 优点 | 约束与防护 |
 | --- | --- | --- | --- |
 | **独立 Rust Sidecar 进程**（**默认首选**，进程名 `wb-native-worker`） | 耗时 >10ms、流式处理大文件（几十 MB 构建日志/diff/pack 分析）、或可能 panic/崩溃的重活 | **进程隔离最安全**：Rust panic、segfault 或 OOM 不会杀死持有 SQLite 事务的 Node 主进程；可按需拉起、空闲退出；通过 stdio **4 字节 little-endian uint32 长度前缀 + N 字节 UTF-8 JSON 帧**通信（单帧上限 **16 MiB** 唯一冻结格式；大日志/文件只传文件路径参数由 sidecar 流式读盘，不在帧内嵌大 base64）；开发期 TS 未编译 sidecar 时自动用 TS fallback 顶上 | 协议保持版本化；每次请求带 `requestId` 和取消机制（发 `cancel` 消息或关闭 stdin/杀进程组）；批量处理流式输入边算边出结果不攒内存；Core 记录 sidecar 重启次数，连续崩溃 3 次熔断降级到 TS fallback 并报诊断 |
-| **NAPI-RS 原生模块**（`.node` addon，**仅限纯函数、极短同步、零外部 I/O**） | 每次调用 <1~5ms、调用频繁、输入输出小、要求避免 IPC 序列化开销的纯计算（如命令 AST 解析、单行日志模板归一化、字符串指纹计算） | 无子进程管理成本，函数调用级调用；Rust 编译一次后 TS 直接 import 调用 | **必须 `std::panic::catch_unwind` 包裹所有导出函数**（NAPI panic 若穿透会 abort 整个 Node 进程）；禁止在 addon 内做阻塞网络/文件长任务（长任务用 `napi::Env::spawn` AsyncTask 到 libuv worker 线程池）；只处理字符串/字节 Buffer 输入输出，不跨边界传复杂带生命周期 JS 对象引用；代码开启 `#![forbid(unsafe_code)]`（除非底层 crate 必需） |
+| **NAPI-RS `.node` addon（对比备选，已否决，M3–M5 不实施）** | 无（M3–M5 所有 Rust 热路径统一走 sidecar） | 理论上省去 IPC 调用开销 | **否决原因**：需为 darwin-arm64/darwin-x64/linux-gnu/linux-musl 维护 `.node` prebuild 矩阵与 `pnpm allowBuilds` 原生编译例外；FFI 边界一旦漏 `catch_unwind` 发生 panic 会直接 abort 持有 SQLite 事务的 Node 主进程；增加远程 Runner 免编译静态分发复杂度 |
 
-> **个人项目的实用建议**：**M0–M2 只建 TS Interface 与 TS 实现，不急于写 Rust**；等 M3 接入真实 `xcodebuild`/GitLab diff/大仓库 `treeHash` 后，用 profile 实测哪几个函数真的吃 CPU，再把它们下沉到 **`wb-native-worker` sidecar**（跨平台编译和调试最省心）。NAPI 只留给像 `tree-sitter-bash` 解析命令这种每次 tool call 都要调、又希望 <1ms 的纯函数，并配 `catch_unwind`。这样既满足你“TS 核心 + Rust 热路径”的技术路线，又守住“快速迭代、便于调试”。
+> **实施定稿与 sidecar 调用纪律**：M0–M2 只建 TS Interface 与 TS 实现；M3 接入真实 `xcodebuild`/GitLab diff/大仓库 `treeHash` 后，用 profile 实测确认的 CPU 热点**全部下沉到唯一的 `wb-native-worker` sidecar 进程**，**不构建任何 NAPI `.node` 包**（保持 `pnpm-workspace.yaml` `allowBuilds` 最小白名单与远程 Runner 零原生编译分发）。调用 sidecar 必须遵守 5 条性能纪律：
+> 1. **最小收益门槛（不为小活跨进程）**：简单短 shell 字符串（无 `$()`/复杂嵌套引号/管道组合等结构）与 **< 1 MiB** 的小日志直接走 TS fallback 处理，不发 IPC；只有大日志、复杂 AST 命令和大仓库 treeHash 才调 sidecar。
+> 2. **大文件只传路径、禁传大 base64**：帧内只传文件路径与参数，由 Rust 流式读盘处理（单帧 ≤ 16 MiB 硬顶；把几十 MB 文本 base64 塞进 JSON 帧的编解码开销比 Rust 扫描本身还大，属于负优化）。
+> 3. **预热进程池与空闲回收**：维护 **1～2 个常驻预热 `wb-native-worker` 进程**轮询复用，空闲 **60s** 无请求自动退出；避免每次 tool call 临时 fork Rust 进程付几十 ms 冷启动。
+> 4. **treeHash 可信度对账**：Rust 增量 `TreeHasher` 结果在前 **20 次**计算及之后 **1% 抽样**必须与 `git write-tree`（隔离临时 index）交叉比对；任何不一致立即作废缓存、全量重算并降级 git CLI 路径报警，保证证据 treeHash 100% 等价 git 原生。
+> 5. **取消与熔断**：每次请求带 `requestId` 与 `AbortSignal` 联动（发 `cancel` 帧或关闭 stdin），连续崩溃 3 次熔断降级 TS fallback 并上报诊断。
 
 #### Rust 独立 workspace 规则（与 Tern 完全解耦）
 
@@ -1985,7 +2000,7 @@ Workbench/
 │   ├── Cargo.toml
 │   └── crates/
 │       ├── wb-native-worker/      # sidecar 二进制（stdio RPC loop，聚合下列库）
-│       ├── cmd-guard/             # tree-sitter-bash 命令分析（也可单独出 NAPI 包）
+│       ├── cmd-guard/             # tree-sitter-bash 命令分析（编进 sidecar，不单独出 NAPI 包）
 │       ├── log-digest/            # 日志流式诊断与失败签名
 │       └── tree-hash/             # 快速 git tree OID 计算与元数据缓存
 ├── clients/
@@ -2016,6 +2031,13 @@ Workbench/
 **Node NDJSON 两个工程细节写死进 client 实现**：
 1. 永远用流式 `StringDecoder`（或 `TextDecoder.decode(chunk, {stream:true})`）拼接后再按 `\n` 切行，残余半行留到下一轮 buffer；EOF 时 flush decoder 处理最后一行；空行忽略；单缓冲超过 `maxLineBytes` 无换行立即报协议溢出并关闭连接，防止坏 agent 无限输出无换行垃圾吃光内存。
 2. stdout 解析与 JSON.parse 错误隔离：omp RPC 官方保证 stdout 只有协议帧，但某些第三方 ACP agent 的 CLI 启动 banner/错误提示可能污染 stdout——ACP driver 对非 JSON 行记入 `protocol_violation` 日志和 stderr-like 诊断计数，不直接让整个 daemon 崩溃；连续违规超阈值（如 5 行非空非 JSON）则判定该 agent 启动方式错误并关闭给出清晰诊断（显示污染行帮助用户修正 command/args）。`Client` 对 sent request id 使用递增安全整数或 UUID 字符串（ACP JSON-RPC id 支持 string/number，按 SDK 默认）并设置未响应请求表定期清理，防止 child 死后 Promise 永久泄漏不 resolve（child `exit` 事件必须 reject 所有 pending requests 并触发 `runtime_exited`）。
+
+#### M0 后落地性能硬化与门禁（已实现并有回归测试）
+
+- **投影写放大收口（dirty-only task projection）**：`RunService.syncTasksTableInTx` 在非启动全量重建时**只 UPSERT 本次事件/命令涉及的脏 `taskId` 集合**（从事件 task/run 引用提取），杜绝每写 1 条事件就全表重刷所有历史 `tasks` 行（否则 5000 任务 × 高频工具事件会造成 O(N_tasks) 写放大与 WAL 膨胀）。回归测试用 SQLite `TEMP TRIGGER` 精确断言取消 1 个任务时其余 24 个任务 **0 行 `UPDATE`**。
+- **热查询索引迁移 `006_hot_query_indexes.sql`（版本 6）**：新增 `session_bindings_task_updated (task_id, updated_at DESC)` 与 `worktrees_owner_updated (owner_task_id, updated_at DESC)`（纯索引、0 新表、不改 `001`/`005` 字节）。版本号取 6 是因为 2/3/4/5 已在计划中分别预留给 `002_context`/`003_workflow_verification`/`004_forge`/`005_remote`，避免与后续里程碑预定迁移撞号。`audit-architecture.mjs` 对 `006` 做重复执行幂等校验并对 4 条 RunService 热查询断言 `EXPLAIN` 为 `SEARCH` 且无 `SCAN`（EXPLAIN 用例总数更新为 **24 条**）。
+- **预编译语句与终态缓存**：`RunService` 全部 SQL 改走 `@wb/storage/projections` 的 `prepared(db, sql)` WeakMap 预编译语句缓存（消除每次 `task.get` 反复 `db.prepare` 编译），终态 run 的 `recentRuns` 富化结果做内存缓存并在 `run.resume` 时显式失效；`runningJobCount` 过滤收敛为真实 `JobStatus` 的 `status='running'`。
+- **崩溃恢复 E2E 进门禁/CI**：`node test-e2e/m0/run-all.mjs` 作为独立步骤 **`m0-e2e-crash-recovery`**（`timeoutMs: 180_000`）纳入 `node scripts/ci/run-local-gates.mjs --with-integration`（共 **9 门**），`.github/workflows/ci.yml` 现有命令自动覆盖，CI 每次 PR/push 强制执行 4 个零 API key E2E 场景。
 
 ### 14.5.1 数据规模、索引纪律与热表平台期（防巨型表与查询退化）
 
@@ -2135,7 +2157,7 @@ Workbench/
   - `DeviceManager` 模拟器池（`WB-*` iOS 模拟器与 `wb_*` AVD 前缀、`ownedByWorkbench` 标志、partial unique index 设备租约、fencing token、心跳、L1/L2/L3 清理与 quarantine、端口与 DerivedData 隔离）；
   - `UiDriver` 三 Adapter：`BaguetteDriver`（含持久 `input` JSONL 会话、条件 arm 顺序、坐标点单位与截图坑处理）+ `SimUseDriver`（iOS+Android 统一 `--expect`/`wait`/崩溃即停纪律）+ `MaestroFlowRunner`（跑固定 smoke YAML）；
   - `VerificationHub`：预写 UI 成功标准、UI 验证 worker 隔离噪音上下文、Evidence 绑 `treeHash` 与 build hash、三类失败分诊（product/infra/inconclusive）、`GateEvaluator` 公式 + **防 reward hacking 的 `protectedVerificationPaths` 检查** + 停滞断路器 L1–L4 阶梯 + 干净上下文 reviewer；
-  - **Rust 热路径第一批（sidecar `wb-native-worker`）**：`LogDigester`（大编译日志诊断提取与 failure signature）与 `TreeHasher`（大仓库快速 tree OID），可选 NAPI/sidecar `CommandAnalyzer`（`tree-sitter-bash`）；全部配齐 TS fallback 与差分/fuzz 测试。
+  - **Rust 热路径第一批（sidecar `wb-native-worker`）**：`LogDigester`（大编译日志诊断提取与 failure signature）与 `TreeHasher`（大仓库快速 tree OID），sidecar `CommandAnalyzer`（`tree-sitter-bash`）；全部配齐 TS fallback 与差分/fuzz 测试。
   - `EvidencePack` HTML 报告（前后截图、录屏/步骤、断言与日志链接）。
 - **验收演示（端到端硬指标）**：
   1. 选一个真实 iOS 小功能任务（如“给设置页加一个开关并持久化，验证重启 app 后仍开启”）：你只发一句话，它自己理解工程 scheme、在独立 worktree 实现、build、在 WB 专用模拟器安装、通过 `baguette`（必要时 deep link 直达页面）操作并截图断言、发现初次失败自动修（≤3 轮内收敛）、跑单测、出一份含截图证据的报告，全过程你 0 次手动敲命令；
@@ -2204,7 +2226,7 @@ Workbench/
 ### 17.1 用户已明确确认的 4 项决策（本文已按此定稿）
 
 1. **主工作台界面**：**原版 Tern + 独立核心**（ACP Facade + Luau/UI bundle 插件 + 原生 TSP omp pane，不改或极小改 Tern 源码）。
-2. **核心语言栈**：**混合：TS 核心 + Rust 热路径**（Node 24 + TS 负责状态机/协议/工具/存储；Rust stable 独立 sidecar / 受控 NAPI 负责命令 AST、日志摘要、treeHash 等热路径，均保留安全或等价 TS fallback 保障开发期 `tsx watch` 速度）。
+2. **核心语言栈**：**混合：TS 核心 + Rust 热路径**（Node 24 + TS 负责状态机/协议/工具/存储；Rust stable 独立 sidecar（wb-native-worker，不采用 NAPI addon）负责命令 AST、日志摘要、treeHash 等热路径，均保留安全或等价 TS fallback 保障开发期 `tsx watch` 速度）。
 3. **移动验证第一阶段**：**先做模拟器（iOS Simulator + Android Emulator）专用池，真机留标准 `DeviceTarget`/`DeviceCapabilities`/租约 Interface**（真机物理限制已预先建模）。
 4. **默认任务终点**：**自动推进到 GitLab MR + CI 绿**（默认创建/更新 Draft MR、push `wb/*` 任务分支、跟踪当前 `headSha` pipeline 做 ≤3 轮有界自修，独立 review 收敛后停下通知你；**合并 MR、去 Draft、auto-merge 与正式发布默认仍需人工确认**）。
 

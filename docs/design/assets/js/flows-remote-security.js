@@ -263,7 +263,7 @@ globalThis.WB_FLOWS.push({
     {
       id: 'au-supply', x: 44, y: 1300, w: 312, h: 88, kind: 'store', tone: 'accent', title: 'C12 锁版与静态红线门禁', sub: 'jose@6.3.1 · simplewebauthn 14.2.1', icon: 'shield-check',
       desc: '密码学/WebAuthn 只用审计过的库并精确锁版（M5-WAP-01 声明 package.json）；CI 静态扫描禁 rejectUnauthorized:false、NODE_TLS_REJECT_UNAUTHORIZED=0 与 User-Agent 信任分支。',
-      invariants: ['audit-architecture.mjs 检查 39 逻辑表 + 20 条 EXPLAIN 零全表扫', 'M5-E2E-01 默认离线安全混沌连续 3 次通过'],
+      invariants: ['audit-architecture.mjs 检查 39 逻辑表 + 24 条 EXPLAIN 零全表扫', 'M5-E2E-01 默认离线安全混沌连续 3 次通过'],
       tasks: ['M5-WAP-01', 'M5-E2E-01'], ref: 'interface-freeze.md §13.12'
     },
     {
