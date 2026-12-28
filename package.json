@@ -2,6 +2,7 @@
   "name": "@workbench/root",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.17.0",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -12,6 +13,23 @@
     "plan:self-test": "node scripts/plan/validate-and-render.mjs --self-test",
     "design:build": "node scripts/design/build-plan-data.mjs",
     "design:check": "node scripts/design/validate-design.mjs && node scripts/design/build-plan-data.mjs --check",
-    "design:verify:browser": "node scripts/design/verify-html.mjs"
+    "design:verify:browser": "node scripts/design/verify-html.mjs",
+    "build": "pnpm -r --if-present run build",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "vitest run",
+    "lint": "oxlint .",
+    "check:exports": "node scripts/sync-package-exports.mjs --check",
+    "check:boundaries": "node scripts/check-import-boundaries.mjs",
+    "audit:arch": "node scripts/plan/audit-architecture.mjs",
+    "check": "pnpm run check:exports && pnpm run check:boundaries && pnpm run audit:arch && pnpm run typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "fast-check": "^5.0.1",
+    "oxlint": "^1.100.0",
+    "tsx": "^4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   }
 }
