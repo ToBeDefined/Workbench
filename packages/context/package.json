@@ -1,0 +1,174 @@
+{
+  "name": "@wb/context",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "exports": {
+    "./blocks": {
+      "types": "./dist/blocks.d.ts",
+      "source": "./src/blocks.ts",
+      "default": "./dist/blocks.js"
+    },
+    "./capsule": {
+      "types": "./dist/capsule.d.ts",
+      "source": "./src/capsule.ts",
+      "default": "./dist/capsule.js"
+    },
+    "./capsule-types": {
+      "types": "./dist/capsule-types.d.ts",
+      "source": "./src/capsule-types.ts",
+      "default": "./dist/capsule-types.js"
+    },
+    "./coherence": {
+      "types": "./dist/coherence.d.ts",
+      "source": "./src/coherence.ts",
+      "default": "./dist/coherence.js"
+    },
+    "./coverage": {
+      "types": "./dist/coverage.d.ts",
+      "source": "./src/coverage.ts",
+      "default": "./dist/coverage.js"
+    },
+    "./delivery-machine": {
+      "types": "./dist/delivery-machine.d.ts",
+      "source": "./src/delivery-machine.ts",
+      "default": "./dist/delivery-machine.js"
+    },
+    "./delivery-reconcile": {
+      "types": "./dist/delivery-reconcile.d.ts",
+      "source": "./src/delivery-reconcile.ts",
+      "default": "./dist/delivery-reconcile.js"
+    },
+    "./delivery-repo": {
+      "types": "./dist/delivery-repo.d.ts",
+      "source": "./src/delivery-repo.ts",
+      "default": "./dist/delivery-repo.js"
+    },
+    "./delta-tracker": {
+      "types": "./dist/delta-tracker.d.ts",
+      "source": "./src/delta-tracker.ts",
+      "default": "./dist/delta-tracker.js"
+    },
+    "./escape": {
+      "types": "./dist/escape.d.ts",
+      "source": "./src/escape.ts",
+      "default": "./dist/escape.js"
+    },
+    "./foreign-import": {
+      "types": "./dist/foreign-import.d.ts",
+      "source": "./src/foreign-import.ts",
+      "default": "./dist/foreign-import.js"
+    },
+    "./import-claude": {
+      "types": "./dist/import-claude.d.ts",
+      "source": "./src/import-claude.ts",
+      "default": "./dist/import-claude.js"
+    },
+    "./migrate/pack-session": {
+      "types": "./dist/migrate/pack-session.d.ts",
+      "source": "./src/migrate/pack-session.ts",
+      "default": "./dist/migrate/pack-session.js"
+    },
+    "./migrate/session-manifest": {
+      "types": "./dist/migrate/session-manifest.d.ts",
+      "source": "./src/migrate/session-manifest.ts",
+      "default": "./dist/migrate/session-manifest.js"
+    },
+    "./observed-sessions": {
+      "types": "./dist/observed-sessions.d.ts",
+      "source": "./src/observed-sessions.ts",
+      "default": "./dist/observed-sessions.js"
+    },
+    "./omp-discovery": {
+      "types": "./dist/omp-discovery.d.ts",
+      "source": "./src/omp-discovery.ts",
+      "default": "./dist/omp-discovery.js"
+    },
+    "./omp-jsonl-tail": {
+      "types": "./dist/omp-jsonl-tail.d.ts",
+      "source": "./src/omp-jsonl-tail.ts",
+      "default": "./dist/omp-jsonl-tail.js"
+    },
+    "./records-repo": {
+      "types": "./dist/records-repo.d.ts",
+      "source": "./src/records-repo.ts",
+      "default": "./dist/records-repo.js"
+    },
+    "./render-capsule": {
+      "types": "./dist/render-capsule.d.ts",
+      "source": "./src/render-capsule.ts",
+      "default": "./dist/render-capsule.js"
+    },
+    "./retire-policy": {
+      "types": "./dist/retire-policy.d.ts",
+      "source": "./src/retire-policy.ts",
+      "default": "./dist/retire-policy.js"
+    },
+    "./select-history": {
+      "types": "./dist/select-history.d.ts",
+      "source": "./src/select-history.ts",
+      "default": "./dist/select-history.js"
+    },
+    "./store": {
+      "types": "./dist/store.d.ts",
+      "source": "./src/store.ts",
+      "default": "./dist/store.js"
+    },
+    "./token-budget": {
+      "types": "./dist/token-budget.d.ts",
+      "source": "./src/token-budget.ts",
+      "default": "./dist/token-budget.js"
+    },
+    "./tools/artifact-tools": {
+      "types": "./dist/tools/artifact-tools.d.ts",
+      "source": "./src/tools/artifact-tools.ts",
+      "default": "./dist/tools/artifact-tools.js"
+    },
+    "./tools/capsule-tools": {
+      "types": "./dist/tools/capsule-tools.d.ts",
+      "source": "./src/tools/capsule-tools.ts",
+      "default": "./dist/tools/capsule-tools.js"
+    },
+    "./tools/decision-tools": {
+      "types": "./dist/tools/decision-tools.d.ts",
+      "source": "./src/tools/decision-tools.ts",
+      "default": "./dist/tools/decision-tools.js"
+    },
+    "./tools/event-tools": {
+      "types": "./dist/tools/event-tools.d.ts",
+      "source": "./src/tools/event-tools.ts",
+      "default": "./dist/tools/event-tools.js"
+    },
+    "./tools/evidence-tools": {
+      "types": "./dist/tools/evidence-tools.d.ts",
+      "source": "./src/tools/evidence-tools.ts",
+      "default": "./dist/tools/evidence-tools.js"
+    },
+    "./tools/outcome-tools": {
+      "types": "./dist/tools/outcome-tools.d.ts",
+      "source": "./src/tools/outcome-tools.ts",
+      "default": "./dist/tools/outcome-tools.js"
+    },
+    "./tools/plan-tools": {
+      "types": "./dist/tools/plan-tools.d.ts",
+      "source": "./src/tools/plan-tools.ts",
+      "default": "./dist/tools/plan-tools.js"
+    },
+    "./tools/register": {
+      "types": "./dist/tools/register.d.ts",
+      "source": "./src/tools/register.ts",
+      "default": "./dist/tools/register.js"
+    }
+  },
+  "dependencies": {
+    "@wb/artifacts": "workspace:*",
+    "@wb/contracts": "workspace:*",
+    "@wb/storage": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
