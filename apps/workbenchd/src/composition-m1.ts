@@ -19,6 +19,7 @@ import { ObservedSessionObserver } from '@wb/context/observed-sessions';
 import { OmpRpcDriver } from '@wb/runtime-omp/driver';
 import type { HostToolBridge } from '@wb/runtime-omp/host-port';
 import { AcpV1Driver } from '@wb/runtime-acp/driver';
+import '@wb/runtime-acp/event-map';
 import { buildAcpMcpServers, WORKBENCH_ACP_SERVER_NAME } from '@wb/runtime-acp/mcp-inject';
 import {
   SessionService,
