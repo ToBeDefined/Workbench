@@ -1,12 +1,12 @@
 import type { McpServerSpec } from '@wb/contracts/agent';
 
 export interface DomainEventLike {
-  eventId?: string;
-  seq?: number;
+  eventId?: string | undefined;
+  seq?: number | undefined;
   type: string;
-  payload?: Record<string, unknown>;
-  threadId?: string;
-  occurredAt?: number;
+  payload?: Record<string, unknown> | undefined;
+  threadId?: string | undefined;
+  occurredAt?: number | undefined;
 }
 
 export interface SessionNotificationFrame {
