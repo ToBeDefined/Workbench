@@ -4,6 +4,11 @@ export default defineConfig({
   resolve: {
     conditions: ['source'],
   },
+  ssr: {
+    resolve: {
+      conditions: ['source'],
+    },
+  },
   test: {
     environment: 'node',
     pool: 'forks',
@@ -13,6 +18,11 @@ export default defineConfig({
       'clients/tern-plugin/test/**/*.test.{ts,tsx,mts}',
     ],
     exclude: ['**/node_modules/**', '**/dist/**'],
+    server: {
+      deps: {
+        inline: [/^@wb\//],
+      },
+    },
     testTimeout: 20_000,
     hookTimeout: 30_000,
     teardownTimeout: 10_000,
