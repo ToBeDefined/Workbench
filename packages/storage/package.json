@@ -1,0 +1,92 @@
+{
+  "name": "@wb/storage",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "exports": {
+    "./checkpoint-worker": {
+      "types": "./dist/checkpoint-worker.d.ts",
+      "source": "./src/checkpoint-worker.ts",
+      "default": "./dist/checkpoint-worker.js"
+    },
+    "./db": {
+      "types": "./dist/db.d.ts",
+      "source": "./src/db.ts",
+      "default": "./dist/db.js"
+    },
+    "./event-store": {
+      "types": "./dist/event-store.d.ts",
+      "source": "./src/event-store.ts",
+      "default": "./dist/event-store.js"
+    },
+    "./inbox": {
+      "types": "./dist/inbox.d.ts",
+      "source": "./src/inbox.ts",
+      "default": "./dist/inbox.js"
+    },
+    "./json": {
+      "types": "./dist/json.d.ts",
+      "source": "./src/json.ts",
+      "default": "./dist/json.js"
+    },
+    "./lifecycle/backup": {
+      "types": "./dist/lifecycle/backup.d.ts",
+      "source": "./src/lifecycle/backup.ts",
+      "default": "./dist/lifecycle/backup.js"
+    },
+    "./lifecycle/restore-verify": {
+      "types": "./dist/lifecycle/restore-verify.d.ts",
+      "source": "./src/lifecycle/restore-verify.ts",
+      "default": "./dist/lifecycle/restore-verify.js"
+    },
+    "./lifecycle/retention": {
+      "types": "./dist/lifecycle/retention.d.ts",
+      "source": "./src/lifecycle/retention.ts",
+      "default": "./dist/lifecycle/retention.js"
+    },
+    "./lifecycle/watermarks": {
+      "types": "./dist/lifecycle/watermarks.d.ts",
+      "source": "./src/lifecycle/watermarks.ts",
+      "default": "./dist/lifecycle/watermarks.js"
+    },
+    "./migrate": {
+      "types": "./dist/migrate.d.ts",
+      "source": "./src/migrate.ts",
+      "default": "./dist/migrate.js"
+    },
+    "./outbox": {
+      "types": "./dist/outbox.d.ts",
+      "source": "./src/outbox.ts",
+      "default": "./dist/outbox.js"
+    },
+    "./projections": {
+      "types": "./dist/projections.d.ts",
+      "source": "./src/projections.ts",
+      "default": "./dist/projections.js"
+    },
+    "./receipts": {
+      "types": "./dist/receipts.d.ts",
+      "source": "./src/receipts.ts",
+      "default": "./dist/receipts.js"
+    },
+    "./tx": {
+      "types": "./dist/tx.d.ts",
+      "source": "./src/tx.ts",
+      "default": "./dist/tx.js"
+    },
+    "./wal-checkpointer": {
+      "types": "./dist/wal-checkpointer.d.ts",
+      "source": "./src/wal-checkpointer.ts",
+      "default": "./dist/wal-checkpointer.js"
+    }
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
