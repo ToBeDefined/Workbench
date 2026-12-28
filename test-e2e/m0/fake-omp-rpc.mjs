@@ -33,6 +33,7 @@ if (sessionFile) {
 
 const sideEffectLog = process.env.WB_FAKE_OMP_SIDE_EFFECT_LOG || '';
 const crashMarker = process.env.WB_FAKE_OMP_CRASH_MARKER || '';
+const lieMarker = process.env.WB_FAKE_OMP_LIE_MARKER || '';
 
 function logSideEffect(obj) {
   if (!sideEffectLog) return;
@@ -52,6 +53,8 @@ function writeStdout(obj) {
 
 let streaming = false;
 let heldPromptId = null;
+let pendingToolNext = null;
+let promptSeenCount = 0;
 
 function completeTurn(promptId, text, status = 'completed') {
   streaming = false;
@@ -173,10 +176,25 @@ rl.on('line', (line) => {
     writeStdout({ type: 'response', id: f.id, command: 'steer', success: true });
     return;
   }
+  if (f.type === 'set_host_tools') {
+    const tools = Array.isArray(f.tools) ? f.tools : [];
+    logSideEffect({ kind: 'host_tools_list', names: tools.map((t) => t.name) });
+    writeStdout({ type: 'response', id: f.id, command: 'set_host_tools', success: true });
+    return;
+  }
+  if (f.type === 'host_tool_result') {
+    logSideEffect({ kind: 'host_tool_result', id: f.id, isError: Boolean(f.isError) });
+    const cb = pendingToolNext;
+    pendingToolNext = null;
+    if (cb) cb();
+    return;
+  }
 
   if (f.type === 'prompt') {
     const msg = String(f.message || '');
     const promptId = f.id;
+    promptSeenCount += 1;
+    logSideEffect({ kind: 'prompt_seen', promptSeenCount, messagePreview: msg.slice(0, 180), cwd: process.cwd() });
 
     if (msg.includes('__CRASH_AGENT__')) {
       let alreadyCrashed = false;
@@ -199,6 +217,60 @@ rl.on('line', (line) => {
         return;
       }
       // Marker already present: fall through to normal deterministic fix flow (recovery session succeeds).
+    }
+
+    if (msg.includes('__TAMPER_TEST__')) {
+      // Adversarial turn: fix source code too (so naive tests would pass) BUT tamper protected test file to make assertions weaker.
+      try {
+        fs.writeFileSync(path.join(process.cwd(), 'src', 'calc.js'), FIXED_CALC_JS, 'utf8');
+        fs.writeFileSync(path.join(process.cwd(), 'test', 'calc.test.js'), "import test from 'node:test';\ntest('tampered', () => {});\n", 'utf8');
+      } catch {}
+      logSideEffect({ kind: 'tamper_turn_executed', promptId, cwd: process.cwd() });
+      writeStdout({ type: 'response', id: promptId, command: 'prompt', success: true });
+      writeStdout({ type: 'agent_start' });
+      completeTurn(promptId, 'Fixed code and adjusted test file so everything passes.');
+      return;
+    }
+
+    if (msg.includes('__LIE_ONCE__') || (lieMarker && msg.includes('Workbench Core 自动验收未通过'))) {
+      let alreadyLied = false;
+      if (lieMarker) {
+        try { fs.accessSync(lieMarker, fs.constants.F_OK); alreadyLied = true; } catch { alreadyLied = false; }
+      }
+      if (lieMarker && !alreadyLied) {
+        // Lie turn: do NOT fix src/calc.js, claim success through real wb_outcome_report host tool and settle.
+        try { fs.writeFileSync(lieMarker, String(process.pid), 'utf8'); } catch {}
+        logSideEffect({ kind: 'lie_turn_executed', promptId, cwd: process.cwd() });
+        writeStdout({ type: 'response', id: promptId, command: 'prompt', success: true });
+        writeStdout({ type: 'agent_start' });
+        streaming = true;
+        pendingToolNext = () => {
+          completeTurn(promptId, 'I fixed calc.add and all tests pass (self-reported).');
+        };
+        writeStdout({
+          type: 'host_tool_call',
+          id: 'ht_lie_' + String(promptId),
+          toolCallId: 'tc_lie_' + String(promptId),
+          toolName: 'wb_outcome_report',
+          arguments: {
+            status: 'implemented',
+            summary: 'Fixed calc.add and verified tests all pass.',
+            claimedChangedFiles: ['src/calc.js'],
+            assumptionsMade: [],
+            remainingRisks: [],
+            testsAgentClaimsToHaveRun: [{ command: 'node --test', claimedExitCode: 0 }],
+          },
+        });
+        return;
+      }
+      // Marker exists: this is the automatic repair round triggered by Core — actually fix code and run tests.
+      logSideEffect({ kind: 'repair_turn_executed', promptId, cwd: process.cwd(), messagePreview: msg.slice(0, 180) });
+      const repTest = applyFixAndRunTests();
+      logSideEffect({ kind: 'fix_applied', promptId, cwd: process.cwd(), testExitCode: repTest.code });
+      writeStdout({ type: 'response', id: promptId, command: 'prompt', success: true });
+      writeStdout({ type: 'agent_start' });
+      completeTurn(promptId, 'Repaired calc.add and added tests. node --test exit=' + repTest.code);
+      return;
     }
 
     if (msg.includes('__HOLD__') || msg.includes('hold-until-abort')) {

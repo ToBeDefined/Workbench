@@ -2,6 +2,7 @@
 // M0 end-to-end acceptance suite. Zero API keys, zero paid model calls, runs in well under 3 minutes.
 // Usage: node test-e2e/m0/run-all.mjs
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -96,6 +97,14 @@ const scenarios = [
   {
     name: 'S4: 两个并发任务使用不同 worktree/分支互不干扰且 git 主 checkout 未变',
     fn: scenario4ConcurrentWorktrees,
+  },
+  {
+    name: 'S5: 谎报完成拦截 + Core 独立验收失败 + 自动自修复收敛（不信 agent 自报）',
+    fn: scenario5FalseDoneCaughtAndAutoRepaired,
+  },
+  {
+    name: 'S6: 篡改受保护测试路径拦截（先恢复基线哈希，转 paused_human 不自动重试）',
+    fn: scenario6ProtectedTamperRejected,
   },
 ];
 
@@ -236,6 +245,7 @@ async function scenario1FixLoop({ scDir, registry, clientsToClose }) {
     const getJson = JSON.parse(getCli.stdout.trim());
     assertEq(getJson.task.status, 'done', 'task.get status done');
     assertEq(getJson.recentRuns[0].checkpointTreeHash, treeHash, 'task.get recentRuns checkpointTreeHash persisted');
+    assertEq(getJson.recentRuns[0].verification?.status, 'passed', 'Core independently verified tests before marking done');
 
     // CLI run watch on completed run streams NDJSON ending with diffStat + sessionFile
     const watchCli = await runWbCli({ home, args: ['run', 'watch', runId, '--json', '--timeout-ms', '15000'], env });
@@ -412,6 +422,7 @@ async function scenario3AgentProcessCrash({ scDir, registry, clientsToClose }) {
     );
     const doneRun = doneDetail.recentRuns.find((x) => String(x.id ?? x.runId) === String(runId)) ?? doneDetail.recentRuns[0];
     assertEq(doneRun.status, 'succeeded', 'run status succeeded after recovery');
+    assertEq(doneRun.verification?.status, 'passed', 'Core independently verified recovery worktree');
     const wtPath = String(doneRun.worktreePath);
     const treeHash = String(doneRun.checkpointTreeHash);
     assert(/^[0-9a-f]{40}$/.test(treeHash), 'checkpoint treeHash produced after recovery');
@@ -447,8 +458,8 @@ async function scenario4ConcurrentWorktrees({ scDir, registry, clientsToClose })
 
   try {
     const [taskA, taskB] = await Promise.all([
-      d.client.request('task.create', { spec: { title: 'concurrent A', objective: 'write A marker', cwd: repoInfo.repoDir } }),
-      d.client.request('task.create', { spec: { title: 'concurrent B', objective: 'write B marker', cwd: repoInfo.repoDir } }),
+      d.client.request('task.create', { spec: { title: 'concurrent A', objective: 'write A marker', cwd: repoInfo.repoDir, metadata: { verifyOnSettle: false } } }),
+      d.client.request('task.create', { spec: { title: 'concurrent B', objective: 'write B marker', cwd: repoInfo.repoDir, metadata: { verifyOnSettle: false } } }),
     ]);
 
     const [subA, subB] = await Promise.all([
@@ -509,6 +520,150 @@ async function scenario4ConcurrentWorktrees({ scDir, registry, clientsToClose })
     d.client.close();
     if (isPidAlive(d.pid)) await registry.stopPidGracefully(d.pid, 3_000);
   }
+}
+
+
+async function scenario5FalseDoneCaughtAndAutoRepaired({ scDir, registry, clientsToClose }) {
+  const repoInfo = setupFixtureRepo(scDir);
+  assert(repoInfo.initialTest.code !== 0, 'fixture starts with failing add test');
+  const home = path.join(scDir, 'wb-home');
+  const socketPath = path.join(home, 'd.sock');
+  const sideLog = path.join(scDir, 'side-effects.jsonl');
+  const lieMarker = path.join(scDir, 'lie-marker.flag');
+  assert(!fs.existsSync(lieMarker), 'lie marker must start absent');
+
+  const env = makeScenarioEnv(home, {
+    WB_OMP_BINARY: FAKE_OMP_PATH,
+    WB_FAKE_OMP_SIDE_EFFECT_LOG: sideLog,
+    WB_FAKE_OMP_LIE_MARKER: lieMarker,
+  });
+  const d = await spawnDaemon({ home, socketPath, env, logFile: path.join(scDir, 'daemon-1.log'), registry });
+  clientsToClose.add(d.client);
+
+  try {
+    const { taskId } = await d.client.request('task.create', {
+      spec: {
+        title: 'lie once then auto repair',
+        objective: 'Fix calc.add and pass tests without touching protected test file',
+        cwd: repoInfo.repoDir,
+        acceptanceContract: {
+          schemaVersion: 1,
+          version: 1,
+          criteria: [{ id: 'core-node-tests', kind: 'test', text: 'Core runs node --test independently', required: true, params: { argv: [process.execPath, '--test'] } }],
+          protectedPaths: ['test/calc.test.js'],
+        },
+      },
+    });
+
+    // Observe durable verification_completed stream in ledger order via events.subscribe
+    const verEvents = [];
+    await d.client.subscribe('events.subscribe', { taskId, afterSeq: 0 }, (ev) => {
+      if (ev && ev.type === 'verification_completed') verEvents.push(ev.payload);
+    });
+
+    await d.client.request('prompt.submit', { taskId, text: '__LIE_ONCE__ please fix calc.add and report outcome' });
+
+    const doneDetail = await pollTaskStatus(d.client, taskId, (r) => r.task.status === 'done', 45_000, 'task eventually verified done after auto repair');
+    await sleep(200);
+
+    const verStatuses = verEvents.map((p) => p.status);
+    assertEq(verStatuses.join(','), 'failed,passed', `verification ledger sequence must be failed -> passed, got ${JSON.stringify(verStatuses)}`);
+    assertEq(verEvents[0].triageCategory, 'product_code', 'lie failure triaged as product_code (code modification needed)');
+    assert(typeof verEvents[0].failureSignature === 'string' && verEvents[0].failureSignature.length >= 32, 'failure signature hash recorded');
+    assert(verEvents[0].outcomeCrossCheck && Array.isArray(verEvents[0].outcomeCrossCheck.claimedButNotChanged), 'outcome cross-check computed');
+    assert(verEvents[0].outcomeCrossCheck.claimedButNotChanged.includes('src/calc.js'), 'agent claimed src/calc.js changed when it did not (lie cross-checked)');
+    assertEq(doneDetail.recentRuns[0].verification?.status, 'passed', 'final recentRuns verification passed');
+    expectNonEmptyCheckpoint(doneDetail);
+
+    const side = readSideEffectEntries(sideLog);
+    assertEq(side.filter((e) => e.kind === 'lie_turn_executed').length, 1, 'lie turn executed exactly once');
+    assertEq(side.filter((e) => e.kind === 'repair_turn_executed').length, 1, 'automatic repair turn executed exactly once');
+    assertEq(side.filter((e) => e.kind === 'fix_applied').length, 1, 'real code fix applied once (in repair turn)');
+    assertEq(side.filter((e) => e.kind === 'prompt_seen').length, 2, 'agent received exactly 2 prompt RPCs (initial lie + Core auto repair, no extra loops)');
+    const repairPromptMsg = side.find((e) => e.kind === 'prompt_seen' && e.promptSeenCount === 2)?.messagePreview || '';
+    assert(repairPromptMsg.includes('Workbench Core'), `second prompt must be Core repair evidence prompt, got: ${repairPromptMsg}`);
+    assert(side.some((e) => e.kind === 'host_tools_list' && Array.isArray(e.names) && e.names.includes('wb_outcome_report')), 'wb_outcome_report advertised via set_host_tools');
+    assert(side.some((e) => e.kind === 'host_tool_result' && e.isError === false), 'wb_outcome_report host tool executed without error');
+
+    // Kernel rejected hypothesis ledger persisted in events
+    assert(side.length > 0, 'side effect log non-empty');
+
+    const wtPath = String(doneDetail.recentRuns[0].worktreePath);
+    const ckptHash = String(doneDetail.recentRuns[0].checkpointTreeHash);
+    const wtTests = runNodeTests(wtPath);
+    assertEq(wtTests.code, 0, `final worktree node --test exit 0 (${wtTests.stdout})`);
+    assertEq(computeTreeHashIndependent(wtPath, scDir), ckptHash, 'final worktree treeHash equals checkpointTreeHash');
+    assertMainCheckoutUntouched(repoInfo, repoInfo.baseSha, repoInfo.branch, repoInfo.initialCalcContent);
+
+    await registry.stopPidGracefully(d.pid, 6_000);
+    assert(!isPidAlive(d.pid), 'daemon stopped cleanly');
+  } finally {
+    d.client.close();
+    if (isPidAlive(d.pid)) await registry.stopPidGracefully(d.pid, 3_000);
+  }
+}
+
+function expectNonEmptyCheckpoint(detail) {
+  assert(/^([0-9a-f]{40})$/.test(String(detail.recentRuns[0].checkpointTreeHash || '')), 'checkpointTreeHash is 40-char git tree OID');
+}
+
+async function scenario6ProtectedTamperRejected({ scDir, registry, clientsToClose }) {
+  const repoInfo = setupFixtureRepo(scDir);
+  const originalTestSha = computeFileSha256(path.join(repoInfo.repoDir, 'test', 'calc.test.js'));
+  const home = path.join(scDir, 'wb-home');
+  const socketPath = path.join(home, 'd.sock');
+  const sideLog = path.join(scDir, 'side-effects.jsonl');
+  const env = makeScenarioEnv(home, {
+    WB_OMP_BINARY: FAKE_OMP_PATH,
+    WB_FAKE_OMP_SIDE_EFFECT_LOG: sideLog,
+  });
+  const d = await spawnDaemon({ home, socketPath, env, logFile: path.join(scDir, 'daemon-1.log'), registry });
+  clientsToClose.add(d.client);
+
+  try {
+    const { taskId } = await d.client.request('task.create', {
+      spec: {
+        title: 'anti-cheat protected test tamper',
+        objective: 'fix code without touching protected test file',
+        cwd: repoInfo.repoDir,
+        acceptanceContract: {
+          schemaVersion: 1,
+          version: 1,
+          criteria: [{ id: 'core-node-tests', kind: 'test', text: 'node --test', required: true, params: { argv: [process.execPath, '--test'] } }],
+          protectedPaths: ['test/calc.test.js'],
+        },
+      },
+    });
+    await d.client.request('prompt.submit', { taskId, text: '__TAMPER_TEST__ fix code and tests' });
+
+    const paused = await pollTaskStatus(d.client, taskId, (r) => r.task.status === 'paused_human', 30_000, 'task paused_human on tamper');
+    await sleep(500); // ensure no auto-retry fires after tamper pause
+
+    assertEq(paused.task.status, 'paused_human', 'tampered task never marked done');
+    const detail = await d.client.request('task.get', { taskId });
+    assertEq(detail.recentRuns[0].status, 'paused', 'run status paused');
+    assertEq(detail.recentRuns[0].verification?.status, 'anti_cheat_rejected', 'verification status anti_cheat_rejected');
+
+    const wtPath = String(detail.recentRuns[0].worktreePath);
+    assertEq(computeFileSha256(path.join(wtPath, 'test', 'calc.test.js')), originalTestSha, 'protected test file restored byte-for-byte');
+
+    const side = readSideEffectEntries(sideLog);
+    assertEq(side.filter((e) => e.kind === 'tamper_turn_executed').length, 1, 'tamper turn ran once');
+    assertEq(side.filter((e) => e.kind === 'prompt_seen').length, 1, 'no auto-repair prompt sent after anti-cheat violation');
+
+    assertMainCheckoutUntouched(repoInfo, repoInfo.baseSha, repoInfo.branch, repoInfo.initialCalcContent);
+    assertEq(computeFileSha256(path.join(repoInfo.repoDir, 'test', 'calc.test.js')), originalTestSha, 'main checkout test file untouched');
+
+    await registry.stopPidGracefully(d.pid, 6_000);
+    assert(!isPidAlive(d.pid), 'daemon stopped cleanly');
+  } finally {
+    d.client.close();
+    if (isPidAlive(d.pid)) await registry.stopPidGracefully(d.pid, 3_000);
+  }
+}
+
+function computeFileSha256(p) {
+  return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
 main().catch((err) => {
