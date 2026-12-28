@@ -16,13 +16,15 @@ interface RunServiceRouteApi {
     threadId?: string;
     runId?: string;
     text: string;
-  }): { localPromptId: string; status: string; logicalTurnKey?: string; runId: string };
+    mode?: 'auto' | 'steer' | 'interrupt';
+  }): Promise<{ localPromptId: string; status: string; logicalTurnKey?: string; runId: string }> | { localPromptId: string; status: string; logicalTurnKey?: string; runId: string };
   resolveGate(req: {
     gateId: string;
     choice: string;
     note?: string;
     expectedRevision?: number;
     idempotencyKey?: string;
+    actionDigest?: string;
   }): { gateId: string; status: string; resolution?: unknown };
   subscribeEvents(req: { afterSeq: number; threadId?: string; taskId?: string; runId?: string }): AsyncIterable<unknown>;
   subscribeLive(req: { bindingId?: string; taskId?: string; threadId?: string; runId?: string }): AsyncIterable<unknown>;
@@ -47,11 +49,11 @@ export function register(router: ControlRouter, ctx: Record<string, unknown>): v
   router.register(spec('run.resume'), (req: { runId: string; reason?: string }) => rs.resumeRun(req));
   router.register(
     spec('prompt.submit'),
-    (req: { commandId?: string; taskId?: string; threadId?: string; runId?: string; text: string }) => rs.submitPrompt(req),
+    (req: { commandId?: string; taskId?: string; threadId?: string; runId?: string; text: string; mode?: 'auto' | 'steer' | 'interrupt' }) => rs.submitPrompt(req),
   );
   router.register(
     spec('gate.resolve'),
-    (req: { gateId: string; choice: string; note?: string; expectedRevision?: number; idempotencyKey?: string }) =>
+    (req: { gateId: string; choice: string; note?: string; expectedRevision?: number; idempotencyKey?: string; actionDigest?: string }) =>
       rs.resolveGate(req),
   );
   router.register(

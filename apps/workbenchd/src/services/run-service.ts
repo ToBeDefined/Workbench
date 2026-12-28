@@ -44,6 +44,10 @@ import {
 } from '../runtime/local-session-host.js';
 import type { DaemonMetricsMonitor } from './doctor-service.js';
 import { LiveStreamHub } from './live-stream-hub.js';
+import { collectProtectedPaths } from '@wb/contracts/acceptance';
+import { createAutonomyHostBridge, type OutcomeReport } from '../autonomy/host-tools.js';
+import { AutonomySupervisor, actionDigestOf, type CheckpointSummary, type RunWorkspaceInfo } from '../autonomy/supervisor.js';
+import { buildProtectedManifest, loadProtectedManifest, saveProtectedManifest } from '../autonomy/protected-guard.js';
 
 function sha256Hex(text: string): string {
   return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
@@ -217,13 +221,7 @@ interface GateWaiter {
   bindingId?: string;
 }
 
-interface RunWorkspaceInfo {
-  worktreePath: string;
-  worktreeId?: string;
-  repoRoot: string;
-  baseSha?: string;
-  isolated: boolean;
-}
+
 
 export interface RunServiceHooks {
   afterPromptDeliveredBeforeOutboxComplete?: (info: {
@@ -284,9 +282,15 @@ export class RunService {
   private readonly deliveredLogicalTurns = new Set<string>();
   private readonly subscribers = new Set<BoundedEventBuffer>();
   private readonly gateWaiters = new Map<string, GateWaiter>();
-  private readonly finalizingRuns = new Set<string>();
   private readonly runWorkspace = new Map<string, RunWorkspaceInfo>();
   private readonly terminalRunApiCache = new Map<string, Record<string, unknown>>();
+  private readonly outcomeReports = new Map<string, OutcomeReport>();
+  private readonly busyBindingIds = new Set<string>();
+  private readonly queuedPrompts = new Map<string, Array<{ text: string; localPromptId: string; taskId: string; queuedAt: number }>>();
+  private readonly suppressNextSettle = new Set<string>();
+  private readonly settleWaiters = new Map<string, Set<{ resolve: (v: { binding: ManagedBinding; event: RuntimeEvent }) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>>();
+  private readonly autonomySupervisor: AutonomySupervisor;
+  private readonly autonomyBridge: ReturnType<typeof createAutonomyHostBridge>;
   private dispatcher: OutboxDispatcher | null = null;
 
   private started = false;
@@ -309,17 +313,60 @@ export class RunService {
     this.kernelState = createInitialKernelState(this.cfg.epoch);
     this.eventStore = new EventStore(this.db, { epoch: this.cfg.epoch });
     this.liveStreamHub = new LiveStreamHub();
+    this.autonomyBridge = createAutonomyHostBridge({
+      onOutcomeReport: (report, bindingId) => this.handleOutcomeReportFromTool(report, bindingId),
+      onHypothesisRecord: (input, bindingId) => this.handleHypothesisFromTool(input, bindingId),
+    });
+    const effectiveBridge = this.bridge ?? this.autonomyBridge;
     this.localSessionHost = new LocalSessionHost({
       db: this.db,
       cfg: this.cfg,
       ...(this.driver ? { driver: this.driver } : {}),
-      ...(this.bridge ? { bridge: this.bridge } : {}),
+      bridge: effectiveBridge,
       onRuntimeEvent: (binding, ev) => this.handleRuntimeEvent(binding, ev),
       onSessionClosed: (binding) => this.handleUnexpectedSessionClose(binding),
       onDriverRequest: (b, req) => this.handleDriverRequest(b, req),
       onPolicyCheck: (input, req) => this.evaluatePolicy(input, req),
       logger: this.logger,
     });
+
+    this.autonomySupervisor = new AutonomySupervisor({
+      db: this.db,
+      cfg: this.cfg,
+      logger: this.logger,
+      getTaskSpec: (taskId) => this.taskSpecs.get(taskId),
+      getRun: (runId) => this.kernelState.runs.get(runId),
+      getTask: (taskId) => this.kernelState.tasks.get(taskId),
+      getProtectedPathsForTask: (taskId) => this.getProtectedPathsForTask(taskId),
+      getRunWorkspace: async (runId, taskId, b) => this.runWorkspace.get(runId) ?? await this.recoverWorkspaceInfoForRun(runId, taskId, b),
+      submitKernel: (cmd) => {
+        this.submitKernelCommand(cmd);
+      },
+      persistEvent: (type, payload, refs) => {
+        this.persistStandaloneDomainEvent(type, payload, refs ?? {});
+      },
+      computeCheckpoint: (input) => this.computeCheckpointForRun(input),
+      submitPromptToRun: (input) => this.dispatchKernelPromptToRun({ runId: input.runId, taskId: input.taskId, text: input.text }),
+      hasQueuedPrompts: (runId) => this.hasQueuedPrompts(runId),
+      flushQueuedPrompts: (runId) => { this.flushQueuedPrompts(runId); },
+      waitForNextSettle: (runId, timeoutMs) => this.waitForNextSettle(runId, timeoutMs),
+      openManualGate: (input) => this.openInternalManualGate(input),
+      assertGateActionApproved: (gateId, expected) => this.assertGateActionApproved(gateId, expected),
+      getRejectedHypotheses: (taskId, limit) => this.getRejectedHypothesesForTask(taskId, limit),
+      consumeOutcomeReport: (runId) => {
+        const r = this.outcomeReports.get(runId);
+        this.outcomeReports.delete(runId);
+        return r;
+      },
+      clearTerminalRunCache: (runId) => this.terminalRunApiCache.delete(runId),
+    });
+  }
+
+  get autonomySupervisorStats(): { activeSupervisions: number; activeVerificationJobs: number } {
+    return {
+      activeSupervisions: this.autonomySupervisor.activeSupervisionCount,
+      activeVerificationJobs: this.autonomySupervisor.activeVerificationJobCount,
+    };
   }
 
   get activeSubscriptionCount(): number {
@@ -510,6 +557,8 @@ export class RunService {
       } catch {}
       for (const [, w] of waiters) w.resolve({ outcome: 'cancelled' });
 
+      await this.autonomySupervisor.stopAll();
+      this.rejectAllSettleWaiters(new Error('daemon stopping'));
       await this.localSessionHost.closeAll({ park: this.cfg.closeBindingsOnShutdown === 'park' });
       try {
         closeAllHostLockConnections();
@@ -952,6 +1001,8 @@ export class RunService {
       epoch: this.cfg.epoch,
       activeSubscriptions: this.activeSubscriptionCount,
       liveSubscriptionsActive: this.activeLiveSubscriptionCount,
+      activeSupervisions: this.autonomySupervisorStats.activeSupervisions,
+      activeVerificationJobs: this.autonomySupervisorStats.activeVerificationJobs,
       activeBindings: this.localSessionHost.activeCount,
       outboxPending: this.pendingOutboxCount,
       runningJobs: this.runningJobCount,
@@ -1113,6 +1164,21 @@ export class RunService {
     if (typeof ckptPayload.diffStat === 'string') out.diffStat = ckptPayload.diffStat;
     if (sessionFilePath) out.sessionFilePath = sessionFilePath;
     if (wtRow?.branch) out.branch = wtRow.branch;
+    const verRow = prepared(this.db, "SELECT payload_json FROM events WHERE run_id = ? AND type = 'verification_completed' ORDER BY seq DESC LIMIT 1").get(r.id) as { payload_json: string } | undefined;
+    if (verRow) {
+      try {
+        const vp = JSON.parse(verRow.payload_json) as Record<string, unknown>;
+        out.verification = {
+          status: vp.status,
+          round: vp.round,
+          treeHash: vp.treeHash,
+          ...(vp.gateVerdict !== undefined ? { gateVerdict: vp.gateVerdict } : {}),
+          ...(vp.failureSignature !== undefined ? { failureSignature: vp.failureSignature } : {}),
+          ...(vp.triageCategory !== undefined ? { triageCategory: vp.triageCategory } : {}),
+          ...(vp.criteriaPassed !== undefined ? { criteriaPassed: vp.criteriaPassed, criteriaTotal: vp.criteriaTotal } : {}),
+        };
+      } catch {}
+    }
     if (isTerminalRunStatus(r.status)) {
       if (this.terminalRunApiCache.size > 2_000) this.terminalRunApiCache.clear();
       this.terminalRunApiCache.set(r.id, out);
@@ -1176,13 +1242,14 @@ export class RunService {
     return { runId: req.runId, status: this.kernelState.runs.get(req.runId)?.status ?? 'running' };
   }
 
-  submitPrompt(req: {
+  async submitPrompt(req: {
     commandId?: string;
     taskId?: string;
     threadId?: string;
     runId?: string;
     text: string;
-  }): { localPromptId: string; status: string; logicalTurnKey?: string; runId: string } {
+    mode?: 'auto' | 'steer' | 'interrupt';
+  }): Promise<{ localPromptId: string; status: string; logicalTurnKey?: string; runId: string; queuedCount?: number }> {
     if (this.stopping) {
       throw new DomainErrorException('CANCELLED', 'daemon is shutting down', { reasonCode: 'daemon_stopping', retryable: true });
     }
@@ -1190,9 +1257,7 @@ export class RunService {
     let targetRun: RunRecord | undefined;
     if (req.runId) {
       targetRun = this.kernelState.runs.get(req.runId);
-      if (!targetRun) {
-        throw new DomainErrorException('NOT_FOUND', `run ${req.runId} not found`, { reasonCode: 'run_not_found' });
-      }
+      if (!targetRun) throw new DomainErrorException('NOT_FOUND', `run ${req.runId} not found`, { reasonCode: 'run_not_found' });
     } else if (req.taskId) {
       if (!this.kernelState.tasks.has(req.taskId)) {
         throw new DomainErrorException('NOT_FOUND', `task ${req.taskId} not found`, { reasonCode: 'task_not_found' });
@@ -1204,14 +1269,9 @@ export class RunService {
         const newRunId = shortId('run_', 10);
         const task = this.kernelState.tasks.get(req.taskId)!;
         if (isTerminalTaskStatus(task.status) && task.status !== 'failed') {
-          throw new DomainErrorException('INVALID_INPUT', `task ${req.taskId} is in terminal status '${task.status}'`, {
-            reasonCode: 'task_terminal',
-          });
+          throw new DomainErrorException('INVALID_INPUT', `task ${req.taskId} is in terminal status '${task.status}'`, { reasonCode: 'task_terminal' });
         }
-        this.submitKernelCommand({
-          type: 'run.start',
-          payload: { taskId: req.taskId, runId: newRunId },
-        });
+        this.submitKernelCommand({ type: 'run.start', payload: { taskId: req.taskId, runId: newRunId } });
         targetRun = this.kernelState.runs.get(newRunId)!;
       }
     } else if (req.threadId) {
@@ -1224,40 +1284,257 @@ export class RunService {
       throw new DomainErrorException('INVALID_INPUT', 'prompt.submit requires taskId, runId, or threadId of an active run');
     }
 
+    const mode = req.mode ?? 'auto';
+    const localPromptId = shortId('lp_', 8);
+    const runId = targetRun.id;
+
+    if (mode === 'interrupt') {
+      for (const b of this.localSessionHost.findByRun(runId)) this.suppressNextSettle.add(b.bindingId);
+      await this.localSessionHost.interruptRun(runId, 'user interrupt for new prompt').catch(() => {});
+      return this.dispatchKernelPromptToRun({ runId, taskId: targetRun.taskId, text: req.text, ...(req.commandId ? { commandId: req.commandId } : {}), ...(req.threadId ? { threadId: req.threadId } : {}), localPromptId });
+    }
+
+    if (this.isRunTurnInFlight(runId)) {
+      if (mode === 'steer') {
+        const live = this.localSessionHost.findByRun(runId)[0];
+        if (live) {
+          try {
+            const sr = await live.handle.steer({ text: req.text, localPromptId }, new AbortController().signal);
+            if (sr.kind === 'injected') {
+              this.persistStandaloneDomainEvent('prompt_sent', {
+                promptId: localPromptId, logicalTurnKey: `steer_${crypto.randomUUID().slice(0, 8)}`, steered: true,
+                textPreview: req.text.slice(0, 120), runId, taskId: targetRun.taskId,
+              }, { taskId: targetRun.taskId, runId });
+              return { localPromptId, status: 'steered', runId };
+            }
+          } catch {}
+        }
+      }
+
+      const list = this.queuedPrompts.get(runId) ?? [];
+      list.push({ text: req.text, localPromptId, taskId: targetRun.taskId, queuedAt: Date.now() });
+      this.queuedPrompts.set(runId, list);
+      this.persistStandaloneDomainEvent('prompt_queued', {
+        promptId: localPromptId, logicalTurnKey: `q_${localPromptId}`, text: req.text, runId, taskId: targetRun.taskId,
+      }, { taskId: targetRun.taskId, runId });
+      return { localPromptId, status: 'queued', runId, queuedCount: list.length };
+    }
+
+    return this.dispatchKernelPromptToRun({
+      runId,
+      taskId: targetRun.taskId,
+      text: req.text,
+      localPromptId,
+      ...(req.commandId !== undefined ? { commandId: req.commandId } : {}),
+      ...(req.threadId !== undefined ? { threadId: req.threadId } : {}),
+    });
+  }
+
+  private dispatchKernelPromptToRun(input: {
+    runId: string;
+    taskId: string;
+    text: string;
+    commandId?: string;
+    threadId?: string;
+    localPromptId?: string;
+  }): { localPromptId: string; status: string; logicalTurnKey?: string; runId: string; dispatched: boolean; budgetExhausted?: boolean } {
     const res = this.submitKernelCommand({
-      commandId: req.commandId ?? shortId('psub_', 12),
+      commandId: input.commandId ?? shortId('psub_', 12),
       type: 'prompt.submit',
       payload: {
-        runId: targetRun.id,
-        taskId: targetRun.taskId,
-        text: req.text,
-        ...(req.threadId !== undefined ? { threadId: req.threadId } : {}),
+        runId: input.runId,
+        taskId: input.taskId,
+        text: input.text,
+        ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
       },
     });
 
-    let promptId = '';
+    let promptId = input.localPromptId ?? '';
     let logicalTurnKey: string | undefined;
+    let budgetExhausted = false;
     for (const ev of res.events) {
       if (ev.type === 'prompt_intent') {
         promptId = String(ev.payload.promptId ?? '');
         logicalTurnKey = String(ev.payload.logicalTurnKey ?? '');
       }
+      if (ev.type === 'budget_exhausted') budgetExhausted = true;
     }
     if (!logicalTurnKey) {
       const pendingOutbox = prepared(this.db, "SELECT dedupe_key, payload_json FROM outbox WHERE run_id = ? AND kind = 'prompt.deliver' ORDER BY created_at DESC LIMIT 1")
-        .get(targetRun.id) as { dedupe_key: string; payload_json: string } | undefined;
+        .get(input.runId) as { dedupe_key: string; payload_json: string } | undefined;
       if (pendingOutbox) {
         logicalTurnKey = pendingOutbox.dedupe_key;
-        try { promptId = String((JSON.parse(pendingOutbox.payload_json) as { promptId?: string }).promptId ?? ''); } catch {}
+        try { promptId = promptId || String((JSON.parse(pendingOutbox.payload_json) as { promptId?: string }).promptId ?? ''); } catch {}
       }
     }
-
+    let dispatched = false;
+    if (logicalTurnKey) {
+      const row = prepared(this.db, "SELECT id FROM outbox WHERE dedupe_key = ? AND kind = 'prompt.deliver' AND status IN ('pending', 'leased', 'done')").get(logicalTurnKey) as { id: string } | undefined;
+      dispatched = Boolean(row);
+    }
     return {
       localPromptId: promptId || shortId('lp_', 8),
-      status: logicalTurnKey ? 'accepted' : 'queued',
+      status: logicalTurnKey && dispatched ? 'accepted' : 'queued',
       ...(logicalTurnKey !== undefined ? { logicalTurnKey } : {}),
-      runId: targetRun.id,
+      runId: input.runId,
+      dispatched,
+      ...(budgetExhausted ? { budgetExhausted: true } : {}),
     };
+  }
+
+  private isRunTurnInFlight(runId: string): boolean {
+    for (const b of this.localSessionHost.findByRun(runId)) {
+      if (this.busyBindingIds.has(b.bindingId)) return true;
+    }
+    return false;
+  }
+
+  private hasQueuedPrompts(runId: string): boolean {
+    return (this.queuedPrompts.get(runId)?.length ?? 0) > 0;
+  }
+
+  private flushQueuedPrompts(runId: string): void {
+    const list = this.queuedPrompts.get(runId);
+    if (!list || list.length === 0) return;
+    this.queuedPrompts.delete(runId);
+    const run = this.kernelState.runs.get(runId);
+    if (!run || isTerminalRunStatus(run.status)) return;
+    const merged = list
+      .map((item, i) => (list.length > 1 ? `--- Follow-up instruction ${i + 1} ---\n${item.text}` : item.text))
+      .join('\n\n');
+    this.dispatchKernelPromptToRun({ runId, taskId: run.taskId, text: merged });
+  }
+
+  private waitForNextSettle(runId: string, timeoutMs: number): Promise<{ binding: ManagedBinding; event: RuntimeEvent }> {
+    return new Promise((resolve, reject) => {
+      const entry = {
+        resolve: (v: { binding: ManagedBinding; event: RuntimeEvent }) => {
+          clearTimeout(entry.timer);
+          this.removeSettleWaiter(runId, entry);
+          resolve(v);
+        },
+        reject: (e: Error) => {
+          clearTimeout(entry.timer);
+          this.removeSettleWaiter(runId, entry);
+          reject(e);
+        },
+        timer: setTimeout(() => {
+          this.removeSettleWaiter(runId, entry);
+          reject(new Error(`waitForNextSettle timeout after ${timeoutMs}ms for run ${runId}`));
+        }, timeoutMs),
+      };
+      entry.timer.unref?.();
+      const set = this.settleWaiters.get(runId) ?? new Set();
+      set.add(entry);
+      this.settleWaiters.set(runId, set);
+    });
+  }
+
+  private removeSettleWaiter(runId: string, entry: { resolve: unknown; reject: unknown; timer: ReturnType<typeof setTimeout> }): void {
+    const set = this.settleWaiters.get(runId);
+    if (!set) return;
+    for (const e of set) {
+      if (e.timer === entry.timer) set.delete(e);
+    }
+    if (set.size === 0) this.settleWaiters.delete(runId);
+  }
+
+  private resolveSettleWaiters(runId: string, binding: ManagedBinding, ev: RuntimeEvent): void {
+    const set = this.settleWaiters.get(runId);
+    if (!set || set.size === 0) return;
+    for (const e of set) e.resolve({ binding, event: ev });
+  }
+
+  private rejectAllSettleWaiters(err: Error, runId?: string): void {
+    const targets = runId ? [runId] : [...this.settleWaiters.keys()];
+    for (const id of targets) {
+      const set = this.settleWaiters.get(id);
+      if (!set) continue;
+      for (const e of set) e.reject(err);
+    }
+  }
+
+  private openInternalManualGate(input: { taskId: string; runId: string; title: string; choices: string[]; actionDigest?: string }): Promise<{ gateId: string; choice: string | null }> {
+    const gateId = `gate_${crypto.randomUUID().slice(0, 12)}`;
+    this.persistStandaloneDomainEvent('gate_opened', {
+      gateId, title: input.title, revision: 1, choices: input.choices, kind: 'acceptance', taskId: input.taskId, runId: input.runId,
+      ...(input.actionDigest !== undefined ? { actionDigest: input.actionDigest } : {}),
+    }, { taskId: input.taskId, runId: input.runId });
+
+    let resolveFn!: (r: PermissionOrUserResponse) => void;
+    const promise = new Promise<PermissionOrUserResponse>((resolve) => { resolveFn = resolve; });
+    const timer = setTimeout(() => this.expireGate(gateId), this.cfg.gateTimeoutMs);
+    timer.unref?.();
+    this.gateWaiters.set(gateId, {
+      promise, resolve: resolveFn, timer, taskId: input.taskId, runId: input.runId,
+    });
+    return promise.then((res) => ({ gateId, choice: res.outcome === 'selected' ? res.optionId : null }));
+  }
+
+  assertGateActionApproved(gateId: string, expectedActionObj: unknown): void {
+    const gate = this.kernelState.gates.get(gateId);
+    if (!gate || gate.status !== 'resolved') {
+      throw new DomainErrorException('POLICY_DENIED', `gate ${gateId} is not resolved`, { reasonCode: 'gate_not_resolved' });
+    }
+    if (gate.actionDigest) {
+      const expectedDigest = actionDigestOf(expectedActionObj);
+      if (gate.actionDigest !== expectedDigest) {
+        throw new DomainErrorException('VERSION_CONFLICT', 'gate actionDigest does not match action being executed', { reasonCode: 'gate_action_digest_mismatch' });
+      }
+    }
+  }
+
+  private handleOutcomeReportFromTool(report: OutcomeReport, bindingId: string): void {
+    const managed = this.localSessionHost.get(bindingId);
+    if (!managed) throw new Error(`unknown binding ${bindingId} for wb_outcome_report`);
+    this.outcomeReports.set(managed.runId, report);
+    this.persistStandaloneDomainEvent('outcome_reported', { taskId: managed.taskId, runId: managed.runId, report }, {
+      taskId: managed.taskId, runId: managed.runId, threadId: managed.threadId,
+    });
+  }
+
+  private handleHypothesisFromTool(input: { statement: string; status: string }, bindingId: string): string {
+    const managed = this.localSessionHost.get(bindingId);
+    if (!managed) throw new Error(`unknown binding ${bindingId} for wb_hypothesis_record`);
+    const res = this.submitKernelCommand({
+      type: 'hypothesis.record',
+      payload: { taskId: managed.taskId, statement: input.statement, status: input.status },
+    });
+    for (const e of res.events) {
+      if (e.type === 'hypothesis_recorded') {
+        const h = (e.payload.hypothesis as { id?: string } | undefined)?.id;
+        if (h) return h;
+      }
+    }
+    return 'recorded';
+  }
+
+  private getProtectedPathsForTask(taskId: string): string[] {
+    const spec = this.taskSpecs.get(taskId);
+    const set = new Set<string>();
+    if (spec?.acceptanceContract) for (const p of collectProtectedPaths(spec.acceptanceContract)) set.add(p);
+    const metaP = spec?.metadata?.protectedPaths;
+    if (Array.isArray(metaP)) for (const p of metaP) if (typeof p === 'string' && p) set.add(p);
+    return [...set].sort();
+  }
+
+  freezeProtectedPaths(taskId: string, worktreePath: string, relativePaths: string[]): void {
+    const literal = relativePaths.filter((p) => !p.includes('*'));
+    const manifest = buildProtectedManifest(worktreePath, literal);
+    saveProtectedManifest(this.cfg.stateDir, taskId, manifest);
+  }
+
+  getProtectedManifestBaselineHash(taskId: string, relPath: string): string | undefined {
+    return loadProtectedManifest(this.cfg.stateDir, taskId)?.files[relPath];
+  }
+
+  private getRejectedHypothesesForTask(taskId: string, limit: number): string[] {
+    const out: string[] = [];
+    for (const h of [...this.kernelState.hypotheses.values()].reverse()) {
+      if (h.taskId === taskId && h.status === 'rejected') out.push(`${h.statement}${h.note ? ` -> ${h.note.slice(0, 120)}` : ''}`);
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
   private taskMatchesThread(taskId: string, threadId: string): boolean {
@@ -1271,10 +1548,16 @@ export class RunService {
     note?: string;
     expectedRevision?: number;
     idempotencyKey?: string;
+    actionDigest?: string;
   }): { gateId: string; status: string; resolution?: unknown } {
     const existedBefore = this.kernelState.gates.get(req.gateId);
     if (!existedBefore) {
       throw new DomainErrorException('NOT_FOUND', `gate ${req.gateId} not found`, { reasonCode: 'gate_not_found' });
+    }
+    if (existedBefore.actionDigest && req.actionDigest !== undefined && req.actionDigest !== existedBefore.actionDigest) {
+      throw new DomainErrorException('VERSION_CONFLICT', 'gate actionDigest mismatch: approved action differs from requested digest', {
+        reasonCode: 'gate_action_digest_mismatch',
+      });
     }
     const commandId = req.idempotencyKey
       ? `gate_resolve_${req.idempotencyKey}`.slice(0, 190)
@@ -1306,17 +1589,29 @@ export class RunService {
 
   // ---- Policy & Gates ----
 
-  private evaluatePolicy(input: { cwd: string; autonomyProfile?: string }, req: PolicyRequest): PolicyDecision {
+  private evaluatePolicy(input: { cwd: string; autonomyProfile?: string; taskId?: string }, req: PolicyRequest): PolicyDecision {
     try {
       const profileParsed = AutonomyProfileSchema.safeParse(input.autonomyProfile ?? req.autonomyProfile ?? 'A2');
+      const taskId = input.taskId ?? req.taskId;
+      const protectedPaths = taskId ? this.getProtectedPathsForTask(taskId) : [];
+      const inferredPaths: string[] = [];
+      if (req.paths) inferredPaths.push(...req.paths);
+      if (req.input) {
+        for (const k of ['path', 'filePath', 'file_path']) {
+          const v = req.input[k];
+          if (typeof v === 'string' && v && !inferredPaths.includes(v)) inferredPaths.push(v);
+        }
+      }
       const enriched = PolicyRequestSchema.parse({
         ...req,
+        ...(inferredPaths.length > 0 ? { paths: inferredPaths } : {}),
         toolKind: req.toolKind || 'bash',
         cwd: req.cwd ?? input.cwd,
         worktreeRoot: req.worktreeRoot ?? input.cwd,
         readRoots: req.readRoots ?? [input.cwd],
         writeRoots: req.writeRoots ?? [input.cwd],
         autonomyProfile: profileParsed.success ? profileParsed.data : 'A2',
+        ...(protectedPaths.length > 0 ? { protectedPaths } : {}),
       });
       return this.policyEngine.evaluate(enriched);
     } catch (err) {
@@ -1490,6 +1785,16 @@ export class RunService {
       if (this.stopping || signal.aborted) {
         return { ok: false, errorMessage: 'daemon stopping during workspace preparation', errorCode: 'CANCELLED', retryable: true };
       }
+
+      const protectedRules = this.getProtectedPathsForTask(taskId).filter((p) => !p.includes('*'));
+      if (protectedRules.length > 0 && !loadProtectedManifest(this.cfg.stateDir, taskId)) {
+        try {
+          saveProtectedManifest(this.cfg.stateDir, taskId, buildProtectedManifest(ws.worktreePath, protectedRules));
+        } catch (err) {
+          this.logger('warn', `protected baseline snapshot failed for task ${taskId}: ${(err as Error).message}`);
+        }
+      }
+
       const threadId = this.resolveThreadIdForRun(taskId, payload.threadId);
 
       const priorSession = prepared(this.db, 'SELECT session_file_path FROM session_bindings WHERE task_id = ? AND session_file_path IS NOT NULL ORDER BY updated_at DESC LIMIT 1')
@@ -1659,8 +1964,10 @@ export class RunService {
       this.liveStreamHub.offer(binding, ev);
       return;
     }
+    if (ev.type === 'turn_started') this.busyBindingIds.add(binding.bindingId);
     if (ev.type === 'turn_completed' || ev.type === 'session_settled') {
       this.liveStreamHub.flushBinding(binding.bindingId);
+      if (ev.type === 'session_settled') this.busyBindingIds.delete(binding.bindingId);
     }
     if (ev.type === 'session_settled' || STREAM_BRIDGE_EVENT_TYPES.has(ev.type)) {
       try {
@@ -1680,13 +1987,25 @@ export class RunService {
     }
 
     if (ev.type === 'session_settled') {
-      void this.finalizeRunOnSettle(binding.runId, binding.taskId, binding).catch((err) => {
-        this.logger('error', `finalizeRunOnSettle failed for ${binding.runId}: ${(err as Error).message}`);
-      });
+      this.resolveSettleWaiters(binding.runId, binding, ev);
+      if (this.suppressNextSettle.delete(binding.bindingId)) {
+        if (this.hasQueuedPrompts(binding.runId)) this.flushQueuedPrompts(binding.runId);
+        return;
+      }
+      if (this.autonomySupervisor.isSupervising(binding.runId)) return;
+      if (this.hasQueuedPrompts(binding.runId)) {
+        this.flushQueuedPrompts(binding.runId);
+        return;
+      }
+      this.autonomySupervisor.startSupervision(binding, binding.runId, binding.taskId);
+    } else if (ev.type === 'runtime_exited') {
+      this.busyBindingIds.delete(binding.bindingId);
     }
   }
 
   private handleUnexpectedSessionClose(binding: ManagedBinding): void {
+    this.busyBindingIds.delete(binding.bindingId);
+    this.rejectAllSettleWaiters(new Error('session process closed'), binding.runId);
     if (this.stopping) return;
     const run = this.kernelState.runs.get(binding.runId);
     if (!run || isTerminalRunStatus(run.status)) return;
@@ -1713,93 +2032,75 @@ export class RunService {
     }
   }
 
-  private async finalizeRunOnSettle(runId: string, taskId: string, binding: ManagedBinding): Promise<void> {
-    if (this.stopping || this.finalizingRuns.has(runId)) return;
-    const run = this.kernelState.runs.get(runId);
-    if (!run || isTerminalRunStatus(run.status) || run.status === 'cancelling') return;
+  private async computeCheckpointForRun(input: {
+    runId: string;
+    taskId: string;
+    binding: ManagedBinding;
+    extra?: Record<string, unknown>;
+  }): Promise<CheckpointSummary> {
+    const { runId, taskId, binding, extra } = input;
+    const ws = this.runWorkspace.get(runId) ?? await this.recoverWorkspaceInfoForRun(runId, taskId, binding);
+    let treeHash = '';
+    let checkpointCommitOid: string | undefined;
+    let refName: string | undefined;
+    let diffStat = '';
 
-    this.finalizingRuns.add(runId);
-    try {
-      const ws = this.runWorkspace.get(runId) ?? await this.recoverWorkspaceInfoForRun(runId, taskId, binding);
-      let treeHash = '';
-      let checkpointCommitOid: string | undefined;
-      let refName: string | undefined;
-      let diffStat = '';
-
-      if (ws && fs.existsSync(ws.worktreePath)) {
-        if (ws.worktreeId) {
-          try {
-            const ckpt = await createCheckpoint({
-              db: this.db,
-              worktreeId: ws.worktreeId,
-              taskId,
-              message: `workbench checkpoint ${runId}`,
-            });
-            treeHash = ckpt.treeHash;
-            checkpointCommitOid = ckpt.commitOid;
-            refName = ckpt.refName;
-          } catch (err) {
-            this.logger('warn', `checkpoint commit failed, computing tree hash directly: ${(err as Error).message}`);
-          }
-        }
-        if (!treeHash) {
-          try {
-            treeHash = await computeTreeHash(ws.worktreePath);
-          } catch (err) {
-            this.logger('warn', `computeTreeHash failed: ${(err as Error).message}`);
-          }
-        }
-
+    if (ws && fs.existsSync(ws.worktreePath)) {
+      if (ws.worktreeId) {
         try {
-          const baseRef = ws.baseSha ?? 'HEAD';
-          const diff = checkpointCommitOid
-            ? await runGit(['diff', '--stat', baseRef, checkpointCommitOid], { cwd: ws.worktreePath, allowNonZero: true, timeoutMs: 15_000 })
-            : await runGit(['diff', '--stat', baseRef], { cwd: ws.worktreePath, allowNonZero: true, timeoutMs: 15_000 });
-          diffStat = diff.stdout.trim();
-          const statusShort = await runGit(['status', '--short'], { cwd: ws.worktreePath, allowNonZero: true, timeoutMs: 10_000 });
-          if (!diffStat && statusShort.stdout.trim()) diffStat = statusShort.stdout.trim();
-        } catch {
-          diffStat = '';
+          const ckpt = await createCheckpoint({
+            db: this.db,
+            worktreeId: ws.worktreeId,
+            taskId,
+            message: `workbench checkpoint ${runId}`,
+          });
+          treeHash = ckpt.treeHash;
+          checkpointCommitOid = ckpt.commitOid;
+          refName = ckpt.refName;
+        } catch (err) {
+          this.logger('warn', `checkpoint commit failed, computing tree hash directly: ${(err as Error).message}`);
         }
       }
-
-      if (!this.kernelState.runs.has(runId) || isTerminalRunStatus(this.kernelState.runs.get(runId)!.status)) return;
-
-      const sessionFilePath = binding.handle.nativeRef.sessionFile ?? binding.sessionFilePath;
-      this.persistStandaloneDomainEvent(
-        'checkpoint_created',
-        {
-          taskId,
-          runId,
-          treeHash,
-          ...(checkpointCommitOid !== undefined ? { checkpointCommitOid, commitOid: checkpointCommitOid } : {}),
-          ...(refName !== undefined ? { refName } : {}),
-          diffStat,
-          worktreePath: ws?.worktreePath ?? binding.cwd,
-          ...(sessionFilePath ? { sessionFilePath } : {}),
-        },
-        {
-          taskId,
-          runId,
-          threadId: binding.threadId,
-          ...(treeHash ? { treeHash } : {}),
-        },
-      );
-
-      this.submitKernelCommand({
-        commandId: shortId('recon_', 10),
-        type: 'run.reconcileResult',
-        payload: {
-          runId,
-          outcome: 'completed',
-          ...(treeHash ? { treeHash } : {}),
-        },
-      });
-    } catch (err) {
-      if (!this.stopping) this.logger('warn', `finalizeRunOnSettle warning for ${runId}: ${(err as Error).message}`);
-    } finally {
-      if (this.finalizingRuns.size > 10_000) this.finalizingRuns.clear();
+      if (!treeHash) {
+        try { treeHash = await computeTreeHash(ws.worktreePath); } catch {}
+      }
+      try {
+        const baseRef = ws.baseSha ?? 'HEAD';
+        const diff = checkpointCommitOid
+          ? await runGit(['diff', '--stat', baseRef, checkpointCommitOid], { cwd: ws.worktreePath, allowNonZero: true, timeoutMs: 15_000 })
+          : await runGit(['diff', '--stat', baseRef], { cwd: ws.worktreePath, allowNonZero: true, timeoutMs: 15_000 });
+        diffStat = diff.stdout.trim();
+        if (!diffStat) {
+          const st = await runGit(['status', '--short'], { cwd: ws.worktreePath, allowNonZero: true, timeoutMs: 10_000 });
+          diffStat = st.stdout.trim();
+        }
+      } catch {}
     }
+
+    const sessionFilePath = binding.handle.nativeRef.sessionFile ?? binding.sessionFilePath;
+    const payload: Record<string, unknown> = {
+      ...extra,
+      taskId,
+      runId,
+      treeHash,
+      ...(checkpointCommitOid !== undefined ? { checkpointCommitOid, commitOid: checkpointCommitOid } : {}),
+      ...(refName !== undefined ? { refName } : {}),
+      diffStat,
+      worktreePath: ws?.worktreePath ?? binding.cwd,
+      ...(sessionFilePath ? { sessionFilePath } : {}),
+    };
+    this.persistStandaloneDomainEvent('checkpoint_created', payload, {
+      taskId, runId, threadId: binding.threadId, ...(treeHash ? { treeHash } : {}),
+    });
+    this.terminalRunApiCache.delete(runId);
+
+    return {
+      treeHash,
+      ...(checkpointCommitOid !== undefined ? { checkpointCommitOid } : {}),
+      ...(refName !== undefined ? { refName } : {}),
+      diffStat,
+      worktreePath: ws?.worktreePath ?? binding.cwd,
+    };
   }
 
   private async recoverWorkspaceInfoForRun(runId: string, taskId: string, binding: ManagedBinding): Promise<RunWorkspaceInfo> {

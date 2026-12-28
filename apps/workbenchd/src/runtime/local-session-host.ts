@@ -58,7 +58,7 @@ export interface LocalSessionHostOptions {
   onRuntimeEvent?: (binding: ManagedBinding, event: RuntimeEvent) => void;
   onSessionClosed?: (binding: ManagedBinding) => void;
   onDriverRequest?: (binding: { taskId: string; runId: string; bindingId: string }, req: import('@wb/contracts/agent').DriverHostRequest) => Promise<PermissionOrUserResponse>;
-  onPolicyCheck?: (input: { cwd: string; autonomyProfile?: string }, req: PolicyRequest) => PolicyDecision | Promise<PolicyDecision>;
+  onPolicyCheck?: (input: { cwd: string; autonomyProfile?: string; taskId?: string }, req: PolicyRequest) => PolicyDecision | Promise<PolicyDecision>;
   logger?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
@@ -216,7 +216,7 @@ export class LocalSessionHost {
         : {}),
       ...(this.opts.onPolicyCheck
         ? {
-          onPolicyCheck: (req) => this.opts.onPolicyCheck!({ cwd: input.cwd, ...(input.autonomyProfile ? { autonomyProfile: input.autonomyProfile } : {}) }, req),
+          onPolicyCheck: (req) => this.opts.onPolicyCheck!({ cwd: input.cwd, ...(input.autonomyProfile ? { autonomyProfile: input.autonomyProfile } : {}), taskId: input.taskId }, req),
         }
         : {}),
     };

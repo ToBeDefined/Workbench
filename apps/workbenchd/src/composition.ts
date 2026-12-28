@@ -8,6 +8,7 @@ import type { RpcRouter } from '@wb/protocol/router';
 import { openDatabase, closeDatabase, type WorkbenchDb } from '@wb/storage/db';
 import { runMigrations } from '@wb/storage/migrate';
 import { createPolicyEngine, type PolicyEngine } from '@wb/policy/engine';
+import { createTsCommandAnalyzer } from '@wb/native-bridge/command-analyzer-ts';
 import type { HostToolBridge } from '@wb/runtime-omp/host-port';
 import { resolveDaemonConfig, ensureDaemonDirectories, type DaemonConfig, type ResolveDaemonConfigInput } from './config.js';
 import {
@@ -67,7 +68,27 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
     db = openDatabase(cfg.dbPath);
     runMigrations(db);
 
-    const policyEngine = input.policyEngine ?? createPolicyEngine();
+    const tsAnalyzer = createTsCommandAnalyzer();
+    const policyEngine = input.policyEngine ?? createPolicyEngine({
+      commandAnalyzer: {
+        analyze: (cmd) => {
+          const r = tsAnalyzer.analyze(cmd);
+          return {
+            parseOk: r.parseOk,
+            invocations: r.invocations.map((inv) => ({
+              program: inv.program,
+              argv: inv.argv,
+              ...(inv.subcommand !== undefined ? { subcommand: inv.subcommand } : {}),
+            })),
+            redirectTargets: r.redirectTargets,
+            networkUrls: r.networkUrls,
+            flags: r.flags,
+            riskSignals: r.riskSignals,
+            ...(r.reason !== undefined ? { reason: r.reason } : {}),
+          };
+        },
+      },
+    });
     monitor = new DaemonMetricsMonitor({
       config: cfg,
       getPendingRpcRequests: () => router.inFlightCallCount,
