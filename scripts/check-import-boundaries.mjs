@@ -160,8 +160,10 @@ export function checkFileSpecifiers({ relFile, specifiers, byDir, byNpmName, con
     const extName = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
     if (!extName || extName.startsWith('.')) continue;
 
-    if (isSrc && TEST_ONLY_EXTERNALS.has(extName)) {
-      at(`test-only library '${extName}' imported in production src file`);
+    if (TEST_ONLY_EXTERNALS.has(extName)) {
+      if (isSrc) {
+        at(`test-only library '${extName}' imported in production src file`);
+      }
       continue;
     }
     const importerPkg = getPkgJson(pkgDir, pkgJsonCache);
