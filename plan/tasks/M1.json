@@ -1,0 +1,652 @@
+{
+  "milestone": "M1",
+  "tasks": [
+    {
+      "id": "M1-RTM-01",
+      "title": "统一 `CommandPolicy`：steer / queue / interrupt_restart 决策与能力门禁",
+      "stream": "runtime",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/runtime-core"],
+      "dependsOn": ["M0-RTM-01", "M0-CON-03"],
+      "files": ["packages/runtime-core/src/command-policy.ts", "packages/runtime-core/src/policy-types.ts", "packages/runtime-core/test/command-policy.test.ts"],
+      "scope": "实现与 harness 无关的纯函数投递策略（基于 T3 CommandPolicy 与 Paseo 取消边界），所有 AgentDriver 与 Facade 共用同一份决策逻辑。",
+      "interfaces": [
+        "`resolveDelivery(state: TurnDeliveryState, input: DeliveryInput): DeliveryDecision`",
+        "`DeliveryDecision = {kind:'start_immediately'} | {kind:'steer_active', transport:'native'|'extension'|'rpc'} | {kind:'queue_after_active', reason} | {kind:'restart_active', afterInterrupt:true}`",
+        "输入模型显式包含 `phase: idle|preparing|running|compacting|cancelling`、capabilities、是否 slash command / 维护命令（/compact /logout /clear）、队列是否被人工 hold"
+      ],
+      "steps": [
+        "实现纯函数规则：preparing/compacting/cancelling/slash/维护命令不直接 steer；优先 native/extension active steer，其次队列，再其次允许中断重启",
+        "实现 `unattendedSteerAllowed`（严格禁止打断工具的 steering、无 pending request、同模型选择等约束，供 watcher/后台汇报使用）",
+        "实现 fork 策略 `decideForkPolicy`：`native_fork`（满足同 continuation 身份与 turn 边界）或 `portable_context`"
+      ],
+      "tests": [
+        "表格覆盖全部 5 种 phase × 能力组合的决策快照测试",
+        "cancelling 中除 permission/elicitation 回复外的所有输入一律 queue_after_active",
+        " slash command 在 steering 开启时仍进 queue_after_active"
+      ],
+      "verify": ["pnpm exec vitest run packages/runtime-core/test/command-policy.test.ts", "pnpm --filter @wb/runtime-core exec tsc -p tsconfig.json --noEmit"],
+      "acceptance": ["CommandPolicy 为纯函数，返回结果不含副作用且带可审计 reason 码"],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M1-TST-01",
+      "title": "`testkit` 共享 `adapterContract` 一致性与脚本化 Driver",
+      "stream": "testkit",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/testkit"],
+      "dependsOn": ["M0-RTM-01", "M0-TST-01"],
+      "files": ["packages/testkit/src/adapter-contract.ts", "packages/testkit/src/scripted-driver.ts", "packages/testkit/src/wire-replay.ts", "packages/testkit/test/adapter-contract-self.test.ts"],
+      "scope": "实现所有 AgentDriver 必须通过的统一契约测试套件，以及可精确控制时序/故障/事件流的 ScriptedDriver，供无 token 状态机集成测试使用。",
+      "nonGoals": ["不在契约测试里假设每个 driver 都支持 steer/fork（按声明 capabilities 跳过或断言 UNSUPPORTED_CAPABILITY）"],
+      "interfaces": [
+        "`runAgentDriverContract({name, makeDriver, capabilities, cleanup})` 返回 Vitest suite 或一组测试定义",
+        "契约覆盖：probe 不创建会话、open 事件单调 nativeSeq、send→turn 事件→完整 message→settled、steer active/idle 按 capabilities 行为、interrupt 幂等与 settle 后才允许下一 prompt、close 幂等释放进程、readMessages（若声明）分页一致",
+        "`ScriptedDriver` 支持脚本步骤（emit、waitForCommand、failNextPrompt、crashProcess、delayResponse）"
+      ],
+      "steps": [
+        "实现 ScriptedDriver（进程外纯内存实现接口，nativeSeq 单调递增，cancel/close 时清理所有挂起 timer）",
+        "实现 wire-replay 工具：读取录制 JSONL，把 response 按原请求 id 或方法匹配回放给 client 解析器，注入指定断点延迟",
+        "用 ScriptedDriver 跑通 adapterContract 全套测试验证测试框架自身正确"
+      ],
+      "tests": [
+        "ScriptedDriver 通过全部 adapterContract 用例",
+        "向 ScriptedDriver 注入 `interrupt 不 settle` 时契约测试能抓出违规 driver（负向自测试）"
+      ],
+      "verify": ["pnpm exec vitest run packages/testkit/test/adapter-contract-self.test.ts"],
+      "acceptance": ["契约套件后续直接复用于 OmpRpcDriver、AcpV1Driver 与 ReplayDriver，不重写用例"],
+      "gateKind": "contract"
+    },
+    {
+      "id": "M1-ACP-01",
+      "title": "高风险 Spike：真实 Claude/Codex/omp ACP 适配器线级行为录制",
+      "stream": "runtime-acp",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/testkit"],
+      "dependsOn": ["M0-CON-03", "M0-ENG-01"],
+      "files": ["scripts/spikes/capture-acp.mjs", "packages/testkit/fixtures/acp-v1/**", "docs/research/acp-adapters-spike.md"],
+      "scope": "录制当前环境可启动的至少 2 个真实异构 ACP agent（如 Claude Code adapter、Codex adapter，外加 `omp acp` 基线）的真实 initialize/configOptions/load/prompt/tool/permission/subagent/steering 行为，发现与规范或假设不符处。",
+      "interfaces": [
+        "默认 `--dry-run` 或 `--check-fixtures`；真实抓取需 `WB_RUN_LIVE_MODEL_TESTS=1` 与 `--execute`",
+        "`--check-fixtures` 离线检查每个录制目录含 meta.json（agent command、版本、SDK 版本、能力 snapshot）和脱敏后的 NDJSON 消息"
+      ],
+      "steps": [
+        "探测本机可用的 ACP agent 入口：Claude/Codex 官方 adapter（通过 ACP Registry 或固定 npm 包版本解析，不修改用户全局 CLI 配置）以及已安装的 `omp acp`；缺哪个在报告中明确标注而不是静默少测",
+        "实现最小 ACP stdio client（JSON-RPC 行协议），在临时 git repo 中运行 `initialize(protocolVersion:1)`，按能力尝试 `session/new`（带一个本地测试 stdio MCP server，验证 env 传递与是否不读 omp mcp.json）",
+        "录制场景：① initialize 完整响应；② session/new configOptions/modes 结构（model/thought_level/mode category 名）；③ 简单代码读取/修改 prompt 的工具调用 diff 字段与 usage_update 形状；④ permission request options 与 allow_once 回复；⑤ session/load 回放顺序与完成信号；⑥ session/resume 是否有意外回放；⑦ 能力允许时 session/fork 或 `_session/steering` 测试；⑧ subagent 事件实际用的是 schema `subagent_update` 还是厂商私有 tag",
+        "每个场景进程超时强杀保护，使用 `--max-cost` 或模型选择最便宜的已登录模型控制花费；把发现的不兼容差异写入 `docs/research/acp-adapters-spike.md`（标明应放通用能力降级还是 first-party flavor）"
+      ],
+      "tests": [
+        "`--check-fixtures` 确认覆盖至少 2 个不同 harness 家族（或明确记录客观缺失原因并由用户确认替代）与关键方法帧",
+        "fixture 中 mcpServers.env/headers 值全部 `<redacted>`"
+      ],
+      "verify": ["node scripts/spikes/capture-acp.mjs --check-fixtures"],
+      "acceptance": [
+        "`docs/research/acp-adapters-spike.md` 列出每个被测 agent 的 configOptions、steering、fork/load 与 subagent 实测差异",
+        "真实模型总预算 ≤ $3（单 harness ≤ $1），未开显式 env 时零模型请求"
+      ],
+      "gateKind": "real-model",
+      "costGuard": "默认 dry-run；真实录制必须 `WB_RUN_LIVE_MODEL_TESTS=1`，每个 ACP agent 最多 5 个小 turn、优先选择便宜模型，累计预估/实测花费超 $3 或单 turn 超 5 分钟立即 abort 并停止抓取。"
+    },
+    {
+      "id": "M1-HST-01",
+      "title": "`@wb/host-tools` 根集合文件读写与路径防逃逸",
+      "stream": "host-tools",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/host-tools"],
+      "dependsOn": ["M0-POL-01", "M0-CON-01"],
+      "files": ["packages/host-tools/package.json", "packages/host-tools/tsconfig.json", "packages/host-tools/src/paths.ts", "packages/host-tools/src/fs-handler.ts", "packages/host-tools/src/policy-gate.ts", "packages/host-tools/test/fs-guard.test.ts"],
+      "scope": "实现 ACP `fs/read_text_file`、`fs/write_text_file` 的 Runner 本地安全处理器，与具体 ACP client 解耦（接收标准 params 对象，返回 JSON-RPC 风格结果/错误对象）。",
+      "interfaces": [
+        "`handleFsRequest(method: 'fs/read_text_file'|'fs/write_text_file', params, ctx: {rootSet, policy, sessionId}): Promise<{result?: unknown, error?: RpcErrorShape}>`",
+        "路径校验顺序：path.resolve → 对已存在祖先 realpath → 组件级 rootSet 包含检查 → 保护路径清单检查 → PolicyEngine 写权限检查 → `O_NOFOLLOW` 打开并 fstat 核对",
+        "行切片 `line`/`limit` 参数按 ACP 规范处理（1-based line），输出字节上限与超大文件拒绝策略明确"
+      ],
+      "steps": [
+        "实现 `paths.ts` 最近存在祖先 realpath 解析（新文件向上找存在父目录）与大小写不敏感平台（macOS APFS 默认）规范化比较",
+        "实现 fs-handler 读写逻辑（文本编码 UTF-8、写前备份内存快照供 diff 展示、写失败不留半截文件采用临时文件 rename）",
+        "接入 PolicyEngine 保护 `.git/hooks`、agent 配置、MCP 配置、SSH 等高危路径"
+      ],
+      "tests": [
+        "symlink 逃逸、`..` 逃逸、大小写路径绕过测试全部被拒",
+        "写新文件到合法根目录成功且父目录不在根集合内被拒",
+        "越权写 `.git/hooks/pre-commit` 被策略拒绝"
+      ],
+      "verify": ["pnpm exec vitest run packages/host-tools/test/fs-guard.test.ts", "pnpm --filter @wb/host-tools exec tsc -p tsconfig.json --noEmit"],
+      "acceptance": ["所有错误返回结构化 JSON-RPC 错误对象而不把异常堆栈抛给 agent"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-HST-02",
+      "title": "`@wb/host-tools` 终端请求处理器与进程组生命周期",
+      "stream": "host-tools",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/host-tools"],
+      "dependsOn": ["M1-HST-01", "M0-JOB-01"],
+      "files": ["packages/host-tools/src/terminals.ts", "packages/host-tools/src/terminal-store.ts", "packages/host-tools/src/env-sanitize.ts", "packages/host-tools/test/terminal-host.test.ts"],
+      "scope": "实现 ACP `terminal/create`、`output`、`wait_for_exit`、`kill`、`release` 在 Runner 本机的受控执行与字节截断管理。",
+      "interfaces": [
+        "`TerminalHost.handle(method, params, ctx: {rootSet, sessionId, policy}): Promise<RpcReply>`",
+        "`terminal/create` cwd 必须经 paths 根集合校验（缺省用 session cwd），强制 `PAGER=''`、`GIT_PAGER='cat'`、非交互 stdin，按 `output_byte_limit` 保留尾部/首段窗口并标记 truncated",
+        "`wait_for_exit` 返回 Promise 但支持 session 取消时 reject/settle；`kill` 杀进程组不 release；`release` kill 并释放资源（ACP 语义）"
+      ],
+      "steps": [
+        "基于 JobRunner 启动子进程并记录 Terminal 状态与 ring buffer（超 byte limit 按 UTF-8 字符边界截断）",
+        "实现 `wait_for_exit` 订阅退出事件与 timeout 定时器，在 session close/cancel 时 reject/取消全部未完成 wait",
+        "实现 env 参数（ACP `{name,value}[]`）与清理环境合并、日志/审计中对 value 脱敏"
+      ],
+      "tests": [
+        "指定 cwd 逃逸根集合被拒；终端命令 cwd 默认使用 child session 有效 cwd",
+        "`printf` 长输出按 output_byte_limit 截断且 truncated=true",
+        "session cancel 时运行中的 `sleep` 被进程组强杀且 release 后再次 output 返回错误"
+      ],
+      "verify": ["pnpm exec vitest run packages/host-tools/test/terminal-host.test.ts"],
+      "acceptance": ["不遗留未 `terminal/release` 的孤儿后台进程（session 结束统一扫描回收）"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-ACP-02",
+      "title": "`@wb/runtime-acp` AcpV1Driver 连接、会话与 ConfigOptions 生命周期",
+      "stream": "runtime-acp",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/runtime-acp"],
+      "dependsOn": ["M1-ACP-01", "M1-RTM-01", "M0-RTM-01"],
+      "files": ["packages/runtime-acp/package.json", "packages/runtime-acp/tsconfig.json", "packages/runtime-acp/src/driver.ts", "packages/runtime-acp/src/session.ts", "packages/runtime-acp/src/launch.ts", "packages/runtime-acp/src/config-options.ts", "packages/runtime-acp/src/errors.ts", "packages/runtime-acp/test/session-lifecycle.test.ts"],
+      "scope": "基于官方 `@agentclientprotocol/sdk` 稳定 v1 入口实现 AcpV1Driver 骨架：initialize 协商、session/new/load/resume/close、MCP servers 配置注入接口与 configOptions 管理。",
+      "nonGoals": ["通用 driver 内绝不写 `if (agentInfo.name === 'claude')` 之类的 agent 私有分支（特殊行为留独立 flavor 文件）"],
+      "interfaces": [
+        "依赖 `@agentclientprotocol/sdk` 在 package.json 精确 pin（实施时验证版本，默认入口为 v1 stable）；禁止 import `./unstable` 或 `./experimental/*`",
+        "`open` 发送 `protocolVersion: 1` 与 clientCapabilities（fs/terminal 按 hostTools 模式、subagents `{}`、elicitation 按策略）；记录 initialize 完整 capabilities",
+        "仅对 advertise 能力发送 `additionalDirectories`、`systemPrompt`（只来自可信 Workbench 控制面）、初始 `configOptions`；`session/load|resume` 每次重传完整 additionalDirectories"
+      ],
+      "steps": [
+        "用 SDK ClientSideConnection + ndJsonStream 包装子进程 stdin/stdout，stderr 单独收集环形缓冲，绑定退出回调 reject 全部 pending",
+        "实现 configOptions 读写：按返回的完整 `configOptions` 查找 `category`（`model`、`model_config`、`thought_level`、`mode`）与 `id`，通过 `session/set_config_option` 更新；旧 `session/set_mode` 与 legacy `session/set_model` 隔离在 `src/legacy-config.ts`（新文件归本任务）",
+        "实现串行 configure 队列（模型切换后等 config_option_update 或 response 确认生效再 resolve）与 resume 模型失效 fallback",
+        "实现 passive `probe`（只做二进制解析与 `--version`/`--help`，不启动真实会话）"
+      ],
+      "tests": [
+        "对回放 fixture 执行 open→configure→close 通过",
+        "当 agent 未 advertise `systemPrompt` 时发送的请求不包含该字段",
+        "进程在 session/new 中途退出时 pending promise 全部 reject 并回收子进程"
+      ],
+      "verify": ["pnpm exec vitest run packages/runtime-acp/test/session-lifecycle.test.ts", "pnpm --filter @wb/runtime-acp exec tsc -p tsconfig.json --noEmit"],
+      "acceptance": ["通过 `@wb/testkit` 的 adapterContract 中生命周期/close/capabilities 部分测试"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-ACP-03",
+      "title": "ACP RuntimeEvent 映射、Child Subagent 只读状态机与 Steering 处理",
+      "stream": "runtime-acp",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/runtime-acp"],
+      "dependsOn": ["M1-ACP-02"],
+      "files": ["packages/runtime-acp/src/event-map.ts", "packages/runtime-acp/src/subagents.ts", "packages/runtime-acp/src/steering.ts", "packages/runtime-acp/src/turn-tracker.ts", "packages/runtime-acp/test/event-subagent.test.ts", "packages/runtime-acp/test/steering-turn.test.ts"],
+      "scope": "把 ACP `session/update`、厂商扩展通知和 child session 事件映射为 canonical RuntimeEvent，严格执行 ACP 子会话权限/取消限制和 turn settle 语义。",
+      "interfaces": [
+        "`SubagentTable` 记录 child sessionId、parent、capabilities、state（running/idle/requires_action/unknown）与是否 live（区分 load 回放历史状态与响应后当前状态）",
+        "`steering.ts`：仅当 `initialize._meta.steering.supported===true` 时暴露 `activeSteering:'extension_prompt'`，发送 `_session/steering`（带 `_meta:{steering:{idleBehavior:'promptRequired'}}`），解析 `injected/startedNewTurn/promptRequired` 为 SteerAck",
+        "`TurnTracker` 判断 logical idle：父 prompt settled 且活跃 child 数==0 且无未收口 terminal/权限等待（`unknown` 状态按保守策略处理）"
+      ],
+      "steps": [
+        "实现 `SessionUpdate` 全分支映射（user/agent message chunk、thought、tool_call、tool_call_update、plan、config_option_update、usage_update、session_info_update、compaction、notice、subagent_update、session_message、session_message_chunk）",
+        "实现 child announce-before-traffic 规则与未 announce 未知 sessionId 更新的安全缓存/告警；child 工具调用 diff 内容与 rawOutput 字节上限裁剪并 spill",
+        "在 driver 层强制拦截发往 child sessionId 的非法 `session/prompt/load/resume/close/set_config`（抛协议断言错或返回不支持，绝不误发下游）",
+        "按 `capabilities.cancel` 判断 child 是否可 `session/cancel`；处理 load/resume 时 child 状态重置与父 close 取消后代请求"
+      ],
+      "tests": [
+        "向 child 调 `handle.prompt()` 在本地直接拒绝且 stdout 无 `session/prompt` 发出",
+        "收到 child `state:idle, stopReason:error` 时不当作成功完成（映射 stopReason error）",
+        "`_session/steering` 返回 `promptRequired` 时 `handle.steer()` 返回 `prompt_required` 且不重发文本",
+        "cost 统计只取根会话 cost 不叠加 child cost"
+      ],
+      "verify": ["pnpm exec vitest run packages/runtime-acp/test/event-subagent.test.ts packages/runtime-acp/test/steering-turn.test.ts"],
+      "acceptance": ["通过 adapterContract 的事件、steer、interrupt 与 subagent 用例"],
+      "gateKind": "contract"
+    },
+    {
+      "id": "M1-ACP-04",
+      "title": "ACP Client 与 HostTools 桥接及权限/ elicitation 事件路由",
+      "stream": "runtime-acp",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/runtime-acp"],
+      "dependsOn": ["M1-ACP-02", "M1-HST-02"],
+      "files": ["packages/runtime-acp/src/host-bridge.ts", "packages/runtime-acp/src/permission-router.ts", "packages/runtime-acp/test/host-bridge.test.ts"],
+      "scope": "把 ACP Agent 发给 Client 的 `fs/*`、`terminal/*`、`session/request_permission`、`elicitation/create` 接到 Runner HostTools 与上层 PermissionPolicy 回调端口。",
+      "interfaces": [
+        "HostTools 开关来自 OpenSessionSpec：若开启则 initialize 声明 fs/terminal capability 并由 HostBridge 处理；关闭则声明不支持走 agent 自带工具",
+        "`PermissionHandler` 端口：`(req: NormalizedPermissionRequest, ctx) => Promise<PermissionResponseChoice>`；调用方取消时必须以 `cancelled` outcome 回应底层",
+        "child session 的 fs/terminal 请求也走同一根集合与策略检查（ACP 规范禁止 child 绕过父限制），并使用 child 有效 root set（由 subagent_update.cwd 推导且经过策略校验）"
+      ],
+      "steps": [
+        "在 SDK client handler 中把 fs/terminal 方法转给 HST-01/02 handler 并转成协议合法 response/error",
+        "把 permission options 原样保留 optionId（绝不伪造 optionId），自动裁决结果映射为 `selected(optionId)` 或 `cancelled`",
+        "实现 `$/cancel_request` 撤回时关闭对应 pending 权限/提问请求并回 cancelled"
+      ],
+      "tests": ["agent 发 fs 读写请求时读写的是 Runner worktree 且携带正确 session 隔离上下文", "interrupt/cancel 时 pending permission 全部收到 cancelled outcome", "未知 agent→client 请求方法返回 `-32601` 而不挂起"],
+      "verify": ["pnpm exec vitest run packages/runtime-acp/test/host-bridge.test.ts"],
+      "acceptance": ["permission router 对所有终局保证恰好回复一次（迟到第二次回复忽略）"],
+      "gateKind": "contract"
+    },
+    {
+      "id": "M1-TGW-01",
+      "title": "`@wb/tool-gateway` ToolRegistry、调用方 Scope 与静态工具目录",
+      "stream": "tool-gateway",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/tool-gateway"],
+      "dependsOn": ["M0-POL-01", "M0-CON-03"],
+      "files": ["packages/tool-gateway/package.json", "packages/tool-gateway/tsconfig.json", "packages/tool-gateway/src/registry.ts", "packages/tool-gateway/src/types.ts", "packages/tool-gateway/src/scopes.ts", "packages/tool-gateway/src/json-schema.ts", "packages/tool-gateway/test/registry.test.ts"],
+      "scope": "实现宿主中立的工具注册与执行模块：Zod input schema 校验、调用方身份与权限 scope 注入、超时与 AbortSignal 传播、按角色白名单裁剪目录。",
+      "interfaces": [
+        "`ToolDef { name, description, inputSchema: ZodType, requiredScopes: string[], destructive: boolean, handler(args, ctx: ToolCallContext): Promise<ToolResult> }`",
+        "`ToolCallContext { callerScope, signal, reportProgress(textOrData), auditId, now() }`：callerScope 由宿主适配层注入，工具参数里即使有 taskId 也必须与 callerScope 允许范围核对",
+        "`ToolRegistry.listForRole(profileToolFilter)` 只影响给模型看的目录，真正执行时 `execute(name, rawArgs, ctx)` 每次都重新校验 schema 与 `callerScope.grants`"
+      ],
+      "steps": [
+        "用 zod `z.toJSONSchema`（验证 Zod 4 严格输出兼容 JSON Schema draft）导出 MCP/omp 兼容 parameters，处理 ref/unavailable 格式",
+        "实现工具名长度（≤64 字符）与前缀冲突检查；同名注册默认抛错（显式 override 选项只供测试）",
+        "实现 `ToolResult` 规范化（content text/image/resource 引用 + isError），大输出自动转 artifact 引用截断"
+      ],
+      "tests": ["工具目录中隐藏的工具直接调用仍被拒（FORBIDDEN）", "handler 收到 AbortSignal 后取消可中断", "超长输出自动落 artifact 并返回截断摘要 + sha256"],
+      "verify": ["pnpm exec vitest run packages/tool-gateway/test/registry.test.ts", "pnpm --filter @wb/tool-gateway exec tsc -p tsconfig.json --noEmit"],
+      "acceptance": ["目录过滤与实际权限执行分离且权限永不被目录隐藏替代"],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M1-TGW-02",
+      "title": "`ToolRegistry` 到 omp `set_host_tools` 与 `wb://` URI 的通用桥",
+      "stream": "tool-gateway",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/tool-gateway"],
+      "dependsOn": ["M1-TGW-01", "M0-OMP-03"],
+      "files": ["packages/tool-gateway/src/omp-host-bridge.ts", "packages/tool-gateway/src/uri-provider.ts", "packages/tool-gateway/src/uri-router.ts", "packages/tool-gateway/test/omp-bridge.test.ts"],
+      "scope": "实现 `OmpRpcDriver` 所需的 `HostToolBridge` 接口：把 ToolRegistry 中当前 binding 可见工具映射成 omp host tools，并把 `wb://` URL 路由到已注册 URI provider。",
+      "interfaces": [
+        "`createOmpHostToolBridge({registry, uriRouter, bindingContext, toolFilter}): OmpRpcHostToolBridge` 实现 M0 定义的 host-port 接口",
+        "在会话握手阶段一次性计算完整静态工具清单（`ToolRegistry` 集合在会话开始后不因权限开关而动态增删，权限在执行时判断）",
+        "`uriRouter.registerScheme('wb', handler)` 解析并严格验证 `wb://<resource>/<id>` 白名单 host 名，防 `..` 路径穿越"
+      ],
+      "steps": [
+        "把 `host_tool_call` 的 arguments 经 Zod 校验后调 `registry.execute`，把返回转成 `HostToolResultPayload`（content/details/isError）",
+        "把 progress 回调节流转换为 `host_tool_update`（如每 100ms 最多一次，终态前 flush 最后一次）；把 omp `host_tool_cancel` 转成对应 AbortController.abort()",
+        "实现 `wb://` 协议解析与 provider 注册表（capsule/current、artifact/<sha>、diff/<id> 等后续由 provider 模块注入）"
+      ],
+      "tests": ["ToolCallContext.callerScope 由 bindingContext 固定注入而非取自模型 arguments", "并发 5 个 host tool 调用各自 id 精确配对不串结果", "收到 cancel 信号后已完成请求晚到的结果不再重复发送 host_tool_result", "`wb://unknown/...` 返回 isError host_uri_result 而不抛未捕获异常"],
+      "verify": ["pnpm exec vitest run packages/tool-gateway/test/omp-bridge.test.ts"],
+      "acceptance": ["与 M0 OmpRpcDriver 联调 fake host_tool_call 帧能闭环返回合法 result payload"],
+      "gateKind": "contract"
+    },
+    {
+      "id": "M1-TGW-03",
+      "title": "Stdio MCP Server 与轻量 shim 进程及短期 Scope Token 存储",
+      "stream": "tool-gateway",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/tool-gateway"],
+      "dependsOn": ["M1-TGW-01", "M0-PRO-01"],
+      "files": ["packages/tool-gateway/package.json", "packages/tool-gateway/src/mcp-server.ts", "packages/tool-gateway/src/token-vault.ts", "packages/tool-gateway/src/shim-protocol.ts", "packages/tool-gateway/test/mcp-server.test.ts"],
+      "scope": "实现把 ToolRegistry 暴露为标准 MCP stdio server 的能力，以及供 ACP agent 本地拉起的 shim 与 Core 通信用的短期 scoped token 库。",
+      "interfaces": [
+        "`TokenVault.issue({principal, grants, ttlMs, threadId, bindingId}): string` 生成 256-bit 随机 token，DB 只存 sha256 hash 与过期时间；`verify(token)` 常量时间比较并返回 CallerScope",
+        "token 撤销支持按 bindingId 批量 revoke（binding close 或权限降级时立即失效）；过期清理后台任务",
+        "MCP stdio server 声明的 tools 与 ToolRegistry.listForRole 一致，调用 MCP `tools/call` 时通过 shim 携带 token 到 Core 校验 scope 后执行"
+      ],
+      "steps": [
+        "选用 `@modelcontextprotocol/sdk` 稳定版本的 Server + StdioServerTransport（在 TGW-03 新文件封装，package.json 添加依赖须在本任务显式依赖顺序或单独脚本—本任务拥有 `packages/tool-gateway/package.json`? 与 TGW-01 冲突避免：TGW-01 scaffold 已预装 `@modelcontextprotocol/sdk` 依赖！实施时确认；本任务 files 不含 package.json）",
+        "实现 shim 通信协议：shim 从启动 env/0600 token-file 读取 token（读完文件立即 unlink 防长期落盘），通过 Runner UDS 连接 Core `ToolBridge` 路由，支持 progress notification 转发",
+        "处理 MCP `tools/list` 缓存失效（catalog 静态不中途变更）与请求超时"
+      ],
+      "tests": ["过期或被 revoke 的 token 调用 MCP tool 返回权限拒绝", "shim 退出后 Core 侧待处理 tool call 收到取消", "token 明文不出现在 TokenVault DB 查询结果中"],
+      "verify": ["pnpm exec vitest run packages/tool-gateway/test/mcp-server.test.ts"],
+      "acceptance": ["shim 启动时间 <200ms、空载 RSS <40MB（在无重型依赖懒加载条件下）"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-CTX-01",
+      "title": "`@wb/context` 脚手架、`002_context.sql` 与受控 Context Store 块",
+      "stream": "context",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/context"],
+      "dependsOn": ["M0-STO-02", "M0-CON-02"],
+      "files": ["packages/context/package.json", "packages/context/tsconfig.json", "packages/storage/migrations/002_context.sql", "packages/context/src/store.ts", "packages/context/src/blocks.ts", "packages/context/src/records-repo.ts", "packages/context/test/context-store.test.ts"],
+      "scope": "实现 L2 结构化 Context Store：带版本、来源 provenance、大小上限与只读标记的受控块（goal/acceptance/constraints）、计划版本、ADR 决策链与已排除假设记录。",
+      "interfaces": [
+        "SQL 表：`context_blocks(id, thread_id, kind, version, status, content_json, provenance_json, size_bytes, read_only, created_at)` 唯一键 `(thread_id, kind, version)`；`adr_records`、`hypothesis_records`、`artifact_annotations` 等",
+        "`putBlock({threadId, kind, content, expectedBaseVersion?, provenance, maxBytes})` 乐观锁：expectedBaseVersion 不等于当前最新版本时返回 VERSION_CONFLICT 并附最新版本号",
+        "`provenance` 必含 `{authorKind: 'human_user'|'workbench_policy'|'agent'|'system', threadId, bindingId?, sourceEventSeq?, treeHash?}`；`authorKind==='human_user'` 只能由已认证本地控制面或明确用户入口写入（模型工具调用身份不可写该 authorKind）"
+      ],
+      "steps": [
+        "编写 `002_context.sql`（无外键指向未来里程碑表，表名与字段 snake_case）并在 storage 迁移框架注册测试中验证",
+        "实现块读写与版本历史查询（读取永远默认取最新 active 版本，历史版本不可变）",
+        "实现 ADR `proposed/accepted/superseded` 状态与 supersede 链查询；`hypothesis` 的 `confirmed/ruled_out/open` 与证据 artifactId 关联"
+      ],
+      "tests": ["两个并发 putBlock 同 baseVersion 只有一个成功另一个 VERSION_CONFLICT", "单块超大小上限被拒绝", "Agent scope 尝试伪造 `authorKind:'human_user'` 被强制改写或拒绝"],
+      "verify": ["pnpm exec vitest run packages/context/test/context-store.test.ts", "pnpm --filter @wb/context exec tsc -p tsconfig.json --noEmit"],
+      "acceptance": ["Context Store 不存未脱敏 secret（写入前统一过 `redactSecrets`）"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-CTX-02",
+      "title": "Token/字节预算计算、完整历史条目选择与防注入转义",
+      "stream": "context",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/context"],
+      "dependsOn": ["M0-CON-01", "M0-CON-02", "M0-CON-03"],
+      "files": ["packages/context/src/token-budget.ts", "packages/context/src/select-history.ts", "packages/context/src/escape.ts", "packages/context/src/coverage.ts", "packages/context/test/select-history.test.ts", "packages/context/test/token-budget.test.ts"],
+      "scope": "实现纯函数的上下文预算窗口计算与历史选择器（借鉴 T3 `handoffBudget`/`selectHistory` 并修正细节），输出确定性、可解释的选择结果。",
+      "interfaces": [
+        "`computeHandoffBudget({configuredCapTokens, modelWindow, usedTokens?, autoCompactThreshold?, currentPromptText, imageCount})` 保守字节估算（UTF-8 bytes/4 + 图片 allowance）并扣除 workReserve，返回可用 bytes",
+        "`selectCompleteItems({candidates, budgetBytes, protectedMustHaveIds})` 优先保最新真实用户指令、原始 brief、最新回复、最新失败与 file_change，再从新到旧选**完整**条目；任何输出总字节 ≤ budgetBytes",
+        "`escapeHistoricalText(text)` 对 `/command` 插 word joiner（防 slash 执行）、对 XML 标签字符与 RTL/zero-width 控制字符转义或显式标注"
+      ],
+      "steps": [
+        "定义 `HistoricalItem` 候选模型（itemId、role、kind、text、automatedPrompt、usageLimitResume、compactionCommand、runStatus、attachments、turnId）",
+        "实现优先级 pass 选择算法（预留最宽 omitted ID 列表成本上限 budget/8，超预算长条目优先剥离工具正文而不是切断句子）",
+        "生成 coverage 元数据（selectedCount、omittedCount、omittedIds 前 20、contextBoundarySeq、includedItemIds）与标准声明文本"
+      ],
+      "tests": [
+        "1000 个随机候选 + 随机预算下 JSON/文本序列化后字节从不超预算（fast-check 属性测试）",
+        "硬契约 must-have 在预算足够时 100% 入选，预算不足时返回结构化 `BUDGET_INSUFFICIENT` 而不丢硬契约",
+        "包含 `</chat-history>` 和 `/clear` 的文本渲染后不会闭合标签或触发斜杠命令"
+      ],
+      "verify": ["pnpm exec vitest run packages/context/test/select-history.test.ts packages/context/test/token-budget.test.ts"],
+      "acceptance": ["相同输入永远输出字节级相同的 selected 顺序与 coverage"],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M1-CTX-03",
+      "title": "`CapsuleCompiler` 与代码现场 `treeHash` 一致性校验",
+      "stream": "context",
+      "size": "L",
+      "priority": "P0",
+      "packages": ["@wb/context"],
+      "dependsOn": ["M1-CTX-01", "M1-CTX-02", "M0-WSM-01"],
+      "files": ["packages/context/src/capsule-types.ts", "packages/context/src/capsule.ts", "packages/context/src/render-capsule.ts", "packages/context/src/coherence.ts", "packages/context/src/delta-tracker.ts", "packages/context/test/capsule.test.ts", "packages/context/test/coherence.test.ts"],
+      "checkpoints": [
+        "Capsule 数据结构、分区组装（硬契约/ADR 版本 diff/workspace/plan/失败与排除假设/delta/nextAction/回查指南）与 Markdown 渲染完成",
+        "Workspace coherence（源 treeHash 捕获、跨 worktree 目标 checkout 或 bundle 同步后 treeHash 断言）就绪",
+        "增量游标与 delivered ADR/constraint/artifact 版本跟踪使二次交接只发真正新增内容且硬约束不漏"
+      ],
+      "scope": "实现 L3 Handoff Capsule 编译器：把 L0 事件与 L2 Context Store 编译成面向特定目标 binding 和预算的紧凑包裹，并确保接收方磁盘代码与上下文一致。",
+      "interfaces": [
+        "`compileCapsule(input: CompileCapsuleInput): Promise<{capsule, renderedMarkdown, estimatedTokens, hash}>`",
+        "`verifyOrAlignWorkspace({sourceWorktree, targetWorktree?, expectedTreeHash, mode:'in_place'|'clone_worktree'|'bundle_sync'}) -> Promise<{treeHash, diffSummaryArtifactId}>`",
+        "硬契约与硬约束的选取不依赖目标 `lastDeliveredEventSeq`，而依赖目标 `deliveredConstraintVersion` 与各 ADR `deliveredVersions` 映射"
+      ],
+      "steps": [
+        "实现 `capsule-types.ts`（schemaVersion=1，与架构 §8.5 字段对齐），实现从事件账本重建覆盖区间与 contextBoundary/reset_boundary/compaction 过滤",
+        "实现 `coherence.ts`：目标 worktree 空闲且 treeHash 不符时报告差异或执行显式 checkpoint checkout；跨 worktree 用 WorkspaceManager 创建/同步目标 worktree，最后重新计算实际 treeHash 断言一致",
+        "实现 `delta-tracker.ts`：计算目标尚未见过的约束版本、ADR 版本、artifact 引用集合与新事件区间；生成紧凑 Markdown（明确区分不可信历史与指令来源标签）"
+      ],
+      "tests": [
+        "第 10 条消息含关键 ADR、后 70 条全是测试日志时，新目标首次 Capsule 仍包含 ADR 与当前验收标准",
+        "目标已收到 ADR-1 v1 后 ADR-1 升 v2，第二次 delta Capsule 包含 v2 但不重复发无关旧 ADR",
+        "目标 worktree 存在外部未预期修改导致 treeHash 不一致时 coherence 报错并附 diff stat 而不静默覆盖",
+        "所有失败现场带 artifact 指针且近期堆栈摘要保留，已排除假设专块完整"
+      ],
+      "verify": ["pnpm exec vitest run packages/context/test/capsule.test.ts packages/context/test/coherence.test.ts"],
+      "acceptance": ["Capsule 中所有引用 artifactId 都存在于 CAS 且可通过对应接口读回"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-CTX-04",
+      "title": "Handoff 投递状态机、Prompt Marker 与崩溃后先查后重发对账",
+      "stream": "context",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/context"],
+      "dependsOn": ["M1-CTX-03", "M0-OMP-03", "M1-ACP-02"],
+      "files": ["packages/context/src/delivery-repo.ts", "packages/context/src/delivery-machine.ts", "packages/context/src/delivery-reconcile.ts", "packages/context/test/delivery.test.ts", "packages/context/test/delivery-reconcile.test.ts"],
+      "scope": "实现 `prompt_deliveries` 持久状态机，把 Capsule/prompt 发送与 canonical 事件游标推进绑定，确保崩溃或响应丢失后绝不盲目重复注入。",
+      "interfaces": [
+        "`prepareDelivery({threadId, bindingId, logicalTurnKey, payloadText, capsuleMeta})`：幂等创建记录，计算唯一 marker `wb-delivery:<deliveryId>` 并附加在文本末尾不可见 HTML 注释",
+        "状态转移：`prepared -> sent_awaiting_ack -> delivered | uncertain`，异常终态 `superseded`；每次状态更新持久化",
+        "`reconcilePendingDeliveries({bindingId, driverHandle})`：优先用 `readMessages`（omp `get_messages_page`/`get_entries`）查找 marker；ACP 无可靠 readMessages 且可 load 时走受控核对，否则标记 `uncertain` 并建议新 binding"
+      ],
+      "steps": [
+        "实现 `delivery-repo.ts` 使用 M0 `prompt_deliveries` 表（`logical_turn_key` UNIQUE 防重复 turn）和 `session_bindings.last_delivered_event_seq` 更新",
+        "实现发送前落库 `prepared`，调用 send 前原子更新 `sent_awaiting_ack`；收到该 user message 的 message_end/entries 确认或 prompt_result 后标 `delivered` 并推进 `lastDeliveredEventSeq`（单调只增）",
+        "实现 reconcile 策略接口供 RunService 启动恢复调用：核对到 marker 直接补标 delivered；明确核对不到才重发同一 deliveryId；无法核实返回 `action:'recreate_native_session'`，由上层把旧 binding 标 retired 新建 binding 投递"
+      ],
+      "tests": [
+        "模拟 omp 已收到带 marker 的 prompt 但 Core 在收到响应前崩溃：reconcile 找到 marker 后不重发，只恢复事件订阅",
+        "模拟 marker 不在历史且会话 idle：reconcile 只重发一次（同 deliveryId）",
+        "不支持 readMessages 且无法核实的 ACP binding 返回 recreate_native_session，不往旧 binding 再发一次",
+        "`lastDeliveredEventSeq` 在并发/重复回调下不倒退"
+      ],
+      "verify": ["pnpm exec vitest run packages/context/test/delivery.test.ts packages/context/test/delivery-reconcile.test.ts"],
+      "acceptance": ["任意中断点注入故障后，同一会话内 Capsule 文本最多被确认投递一次"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-CTX-05",
+      "title": "外来 session 导入 omp（Claude 非交互 CLI）与 compaction/reset 分支退役策略",
+      "stream": "context",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@wb/context"],
+      "dependsOn": ["M1-CTX-03", "M0-OMP-03"],
+      "files": ["packages/context/src/foreign-import.ts", "packages/context/src/import-claude.ts", "packages/context/src/retire-policy.ts", "packages/context/test/foreign-retire.test.ts"],
+      "scope": "实现 Claude JSONL 经官方非交互 `omp session import-claude` 导入新 omp session 的路径，以及 Codex/Agy/通用来源回退到 Capsule 的规则与过期 native 分支退役判定。",
+      "interfaces": [
+        "`importClaudeToOmp({sourceJsonlPath, targetCwd, sessionDir?})` 只调用官方 `omp session import-claude <path> --cwd <dir>`（argv 数组），解析 stdout 返回的新 session 文件路径并校验文件存在",
+        "严禁在无头 `OmpRpcDriver` 自动传布尔 `--from-codex` / `--from-agy`（它们是交互选择器 flag）；Codex/Agy 默认返回 `use_portable_capsule`",
+        "`shouldRetireNativeBinding({binding, currentContextBoundarySeq, compactionEvents})` 在逻辑边界或后续 compaction 已跨跃该 binding 最后覆盖游标时返回 `true`"
+      ],
+      "steps": [
+        "实现导入前源 JSONL 存在/格式轻校验（读取首行 title/header 不修改源文件），导入进程超时与临时目录隔离",
+        "记录 `foreign_session_import` provenance 到 Context Store（源 harness、源 session id、导入时间、目标 binding），并注明签名 thinking 在跨 provider 时不应直接续用",
+        "实现 `retire-policy.ts` 与 SessionService 的 `ContextStrategy` 枚举对接（native_continue / native_resume_or_load / native_fork / foreign_import_to_omp / structured_capsule_delta / fresh_from_capsule）"
+      ],
+      "tests": [
+        "用构造的 Claude 格式 JSONL fixture 验证命令 argv 精确（单测用 fake omp executable 输出 session path）",
+        "Codex 来源在默认策略下绝不触发 `--from-codex` 进程启动",
+        "发生 compaction ordinal 大于旧 binding lastRunOrdinal 时旧 native root 被判 retired 并转 fresh_from_capsule"
+      ],
+      "verify": ["pnpm exec vitest run packages/context/test/foreign-retire.test.ts"],
+      "acceptance": ["导入过程不修改源 Claude/Codex session 文件一个字节"],
+      "gateKind": "contract"
+    },
+    {
+      "id": "M1-CTX-06",
+      "title": "ContextFabric 的 8~10 个 `wb_*` 标准工具实现",
+      "stream": "context",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/context"],
+      "dependsOn": ["M1-TGW-01", "M1-CTX-03", "M1-CTX-04"],
+      "files": ["packages/context/src/tools/capsule-tools.ts", "packages/context/src/tools/event-tools.ts", "packages/context/src/tools/artifact-tools.ts", "packages/context/src/tools/plan-tools.ts", "packages/context/src/tools/decision-tools.ts", "packages/context/src/tools/evidence-tools.ts", "packages/context/src/tools/outcome-tools.ts", "packages/context/src/tools/register.ts", "packages/context/test/context-tools.test.ts"],
+      "scope": "实现供 omp host tools 与 ACP MCP 共用的精简 `wb_*` 工具集（同一后端 ContextFabric，跨 harness 一致命名和返回 schema）。",
+      "interfaces": [
+        "导出 `registerContextTools(registry: ToolRegistry, deps)`，注册：`wb_context_get`、`wb_event_query`、`wb_artifact_read`、`wb_plan_propose`、`wb_decision_record`、`wb_hypothesis_note`、`wb_evidence_query`、`wb_outcome_report`（委派 `wb_delegate` 仅在 coordinator scope 下注册）",
+        "`wb_outcome_report` 必须校验 `outcome` 属于当前 WorkUnit 声明的合法 outcome 列表：不合法返回 `isError:true` 并列出合法值让模型重报",
+        "**不提供**任何让模型直接写“测试已通过”的工具（`wb_evidence_query` 只读）"
+      ],
+      "steps": [
+        "为每个工具写紧凑 description（告诉模型何时用、别全量拉）和严格 Zod input schema（limit/byteBudget 有上限默认值）",
+        "实现游标分页（`afterSeq`/`beforeSeq`/`itemId`/`textOffset`）与 `CallerScope` 越权校验（threadId 只能查授权任务及其子线程）",
+        "实现 outcome 报告的 pending 幂等（同 `attemptId + outcomeReportKey` 重复提交返回原结果）并触发编排回调钩子"
+      ],
+      "tests": ["模型传其他任务的 threadId/artifactId 时返回权限拒绝", "outcome 不在声明列表时报错并附合法 outcome 列表且 attempt 保持运行", "`wb_artifact_read` 单次返回字节不超 byteBudget"],
+      "verify": ["pnpm exec vitest run packages/context/test/context-tools.test.ts"],
+      "acceptance": ["同一工具输入经 MCP 调用和 omp host tool 调用返回语义等价结果"],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M1-CTX-08",
+      "title": "Tern 中手开 omp JSONL 的只读观察器与会话发现",
+      "stream": "context",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@wb/context"],
+      "dependsOn": ["M1-CTX-01", "M0-STO-02"],
+      "files": ["packages/context/src/omp-discovery.ts", "packages/context/src/omp-jsonl-tail.ts", "packages/context/src/observed-sessions.ts", "packages/context/test/omp-tail.test.ts"],
+      "scope": "只读发现并增量 tail 本机 omp session JSONL（用于观察用户手动在 Tern 跑的 omp），把完成的条目汇入 `originKind:'observed'` 的 Thread 而不干扰写者。",
+      "nonGoals": ["绝不向 JSONL 写任何字节、绝不删除 artifact/blob、绝不主动 resume 正在活跃的 session"],
+      "interfaces": [
+        "`discoverOmpSessions({roots, projectCwd?})` 递归扫描配置的 omp sessions 根目录（支持 `PI_CODING_AGENT_DIR`/profile 目录参数，不自行拼 project 目录名），解析首行 title 槽与 header",
+        "`tailJsonlFile(path, fromOffset)` 按字节偏移读取完整以 `\\n` 结尾的行，末尾半行保留偏移下次再读；单文件最大行长保护",
+        "读取前/中通过 `omp session lease --json -- <id>`（批量节流）感知活跃写者并写入 binding `leaseOwner:'external_interactive'`"
+      ],
+      "steps": [
+        "实现目录扫描缓存与 mtime/size 快速跳过未变化文件（限制最大扫描文件数与后台低优先级）",
+        "实现增量字节读取器（处理文件被 compaction/migration 截断重写导致 size 变小的情况：检测到 size < lastOffset 或 inode 变化时重置 offset 去重 eventId）",
+        "把 JSONL `message`/`compaction`/`reset_boundary` 映射为 canonical 观察事件写入指定 Thread（事件 dedupeKey 用 `omp:<sessionId>:<entryId>` 幂等）"
+      ],
+      "tests": ["尾部半行 JSON 不报错且补齐换行后下次只读一次", "文件被重写截断时从 0 重读且 eventId 去重不重复", "全程以只读方式打开文件（文件 atime 之外内容 mtime/size 不变）"],
+      "verify": ["pnpm exec vitest run packages/context/test/omp-tail.test.ts"],
+      "acceptance": ["用户正在写的活跃 omp session 的 JSONL 内容哈希在观察前后完全一致"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-ACP-05",
+      "title": "ACP 会话级 `mcpServers`（stdio shim）注入与安全合并",
+      "stream": "runtime-acp",
+      "size": "S",
+      "priority": "P0",
+      "packages": ["@wb/runtime-acp"],
+      "dependsOn": ["M1-TGW-03", "M1-ACP-02"],
+      "files": ["packages/runtime-acp/src/mcp-inject.ts", "packages/runtime-acp/test/mcp-inject.test.ts"],
+      "scope": "在 ACP `session/new|load|resume|fork` 构造传入 `mcpServers`：注入 Workbench stdio shim 并合并用户可信 MCP，严格按 agent capability 过滤 HTTP 传输。",
+      "interfaces": [
+        "`buildAcpMcpServers({workbenchShim, userServers, agentMcpCapabilities, policy}) -> {servers: McpServer[], omitted: Array<{name, reason}>}`",
+        "workbench 内置 server 名固定（如 `workbench_ctx`），env 用 `{name:'WB_MCP_TOKEN_FILE', value:path0600}` 传递 token 文件路径（不把 token 明文放 argv）",
+        "若 `mcpCapabilities.http !== true` 剔除 http 类型 servers 并记入 omitted 供 notice 展示；stdio servers 总是允许（ACP 强制 stdio 支持）"
+      ],
+      "steps": [
+        "按 ACP 规范形状构造 stdio `{name, command, args, env: [{name,value}]}`（command 为绝对路径），HTTP `{type:'http', name, url, headers}`",
+        "实现同名冲突处理（用户同名 server 不被静默覆盖，内置用专用名；重复 external server 去重并报告）",
+        "保证返回给 RuntimeEvent/日志的对象经过深脱敏，不记录 env/headers value"
+      ],
+      "tests": ["http 不支持时只发 stdio 且 omitted 列出原因", "env 中含 secret 的对象进日志预览时被 redact", "每次 session/load 都重新构造完整列表（不依赖服务端隐式记忆）"],
+      "verify": ["pnpm exec vitest run packages/runtime-acp/test/mcp-inject.test.ts"],
+      "acceptance": ["构造逻辑不启动任何 MCP server 进程（启动由目标 agent 负责）"],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M1-ORC-01",
+      "title": "`@wb/orchestration` SessionService：跨 Harness 线程绑定与切换深模块",
+      "stream": "orchestration",
+      "size": "L",
+      "priority": "P0",
+      "packages": ["@wb/orchestration"],
+      "dependsOn": ["M1-CTX-03", "M1-CTX-04", "M1-CTX-05", "M1-CTX-06", "M1-TGW-02", "M1-TGW-03", "M1-ACP-04", "M1-ACP-05", "M0-OMP-03", "M1-ACP-03"],
+      "files": ["packages/orchestration/package.json", "packages/orchestration/tsconfig.json", "packages/contracts/src/control/session.ts", "packages/orchestration/src/session-service.ts", "packages/orchestration/src/binding-repo.ts", "packages/orchestration/src/context-strategy.ts", "packages/orchestration/src/controller-lease.ts", "packages/orchestration/test/session-service.test.ts", "packages/orchestration/test/switch-driver.test.ts"],
+      "checkpoints": [
+        "binding 注册、active writer lease（active_writer_key）、DriverRegistry 创建句柄与 SessionService 生命周期 API 完成",
+        "同 driver 原生 resume/fork 与跨 harness Capsule 切换策略、ContextStrategy 决策及回滚安全策略完成",
+        "控制器租约、thread 事件桥（runtime events → canonical events → outbox/live）与上下文工具接入（host tools + MCP）端到端单测完成"
+      ],
+      "scope": "实现面向任务/Thread 层的核心会话深模块：对上只暴露 `openOrAttach / prompt / steer / interrupt / switchDriver / forkThread / close`，对内封装 driver 差异、lease、Capsule 编译投递与对账。",
+      "interfaces": [
+        "`SessionService.openOrAttach({threadId?, taskId, cwd, driverKind, model?, profile, mode:'managed'|'observed'})`",
+        "`switchDriver({threadId, targetDriverKind, strategy?})`：原子选择策略 → 准备目标 worktree/代码 coherence → 创建新 binding（旧 binding 释放或 park）→ 首 turn 附带 Capsule → 更新 Thread active binding",
+        "多控制器：`acquireInteractiveLease({threadId, controllerId})` 唯一写交互租约，observer 连接只订阅（显式 takeover 记录审计事件）"
+      ],
+      "steps": [
+        "实现 `DriverFactoryRegistry` 按 driverKind 懒创建 driver instance（config 来自 instance-config），把 OMP host-port 接 `ToolRegistry` omp bridge、ACP mcpServers 接 `mcp-inject`",
+        "把 driver `RuntimeEvent` 翻译成 Kernel 命令/事件（message_completed、tool_completed、plan_updated、budget 消耗等），message_delta 走 LiveStreamHub 不落库",
+        "实现 `switchDriver` 各 ContextStrategy 分支，先保证旧 binding 停止写或处于 idle（写者互斥）再打开新 binding，投递首 turn 走 `DeliveryMachine`",
+        "失败回滚：目标 binding 打开或首次 prompt 发送前失败时保留旧 binding 可继续使用，写 `switch_failed` notice 事件，不破坏 Thread 原有 active 指针"
+      ],
+      "tests": [
+        "open→prompt→settled→switchDriver 到新 driver→再切回：Thread 事件序连续、每次切换只向新 native session 注入一次 Capsule",
+        "旧 binding 有后台 active writer 占用且拒绝让出时 switchDriver 报 WORKTREE_BUSY 而不是双写同一 worktree",
+        "回滚策略：provider 不支持会话回滚时 `rollbackConversationAndFiles` 在碰文件前拒绝并提供显式降级选项",
+        "两个 controller 并发抢 interactive lease 只有一个成功，observer 仍能收到 live delta"
+      ],
+      "verify": ["pnpm exec vitest run packages/orchestration/test/session-service.test.ts packages/orchestration/test/switch-driver.test.ts"],
+      "acceptance": ["所有外部调用方（CLI、未来 Facade）只依赖 SessionService 小接口，不需要知道底层是 ACP 还是 RPC"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-CLI-01",
+      "title": "`wb thread` / `wb context` CLI 命令（跨 harness 切换与上下文检查）",
+      "stream": "cli",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@wb/wb"],
+      "dependsOn": ["M1-ORC-01", "M0-CLI-01"],
+      "files": ["apps/wb/src/commands/thread.ts", "apps/wb/src/commands/context.ts", "apps/wb/test/commands-m1.test.ts"],
+      "scope": "新增三个自包含 CLI 命令文件（由 M0 CLI 自动发现加载，不改 `bin.ts`）：`thread`（open/prompt/switch-driver/fork/transcript）、`context`（show/capsule-preview/events）。",
+      "interfaces": [
+        "`wb thread switch-driver <threadId> --to <driverKind> [--strategy auto|portable_capsule|native_fork]` 打印切换前后 binding 与策略及 Capsule 预算摘要",
+        "`wb context capsule-preview <threadId> --for <driverKind>` 离线预览将生成的 Capsule（不实际发 prompt），含 token 估算与 omitted 统计"
+      ],
+      "steps": [
+        "按 M0 `command` 接口实现 `thread.ts` 与 `context.ts`（一个文件内用子命令路由分发）",
+        "`context capsule-preview` 调 SessionService 的只读预览接口（compileCapsule 不落投递状态）",
+        "实现 `--json` 完整结构化输出"
+      ],
+      "tests": ["命令参数缺失退出码 2 并打印 help", "capsule-preview 不创建 session_binding 也不写 prompt_deliveries"],
+      "verify": ["pnpm exec vitest run apps/wb/test/commands-m1.test.ts"],
+      "acceptance": ["不修改 `apps/wb/src/bin.ts` 即可被 CLI 自动发现执行"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-DMN-01",
+      "title": "M1 组合根与 Control API 路由集成",
+      "stream": "daemon",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/workbenchd"],
+      "dependsOn": ["M1-ORC-01", "M1-CLI-01", "M1-CTX-08", "M1-TST-01", "M0-DMN-01", "M0-CON-04"],
+      "files": ["packages/contracts/src/control/registry.ts", "apps/workbenchd/package.json", "apps/workbenchd/src/composition.ts", "apps/workbenchd/src/composition-m1.ts", "apps/workbenchd/src/routes/session.ts", "apps/workbenchd/test/m1-routes.test.ts"],
+      "scope": "把 M1 新增的 `control/session.ts` schema 组注册进 Control registry，并在 workbenchd 组合根实例化 ContextFabric、ToolGateway、SessionService 与相关路由，支持优雅停机时按序 park/close bindings。",
+      "interfaces": [
+        "`composition-m1.ts` 导出 `createM1Services(baseCtx)` 返回 `{contextFabric, toolGateway, sessionService, disposables}`，由 `composition.ts` 调用并合并进 context",
+        "`routes/session.ts` 通过 `loadRouteModules` 自动注册 `thread.open/prompt/steer/cancel/switchDriver/fork/attachObserved/context.preview/list` 方法"
+      ],
+      "steps": [
+        "在 `packages/contracts/src/control/registry.ts` 组合 core 与 session 方法组（测试重名与 schema 完整性）",
+        "在 workbenchd 启动顺序中确保 ContextFabric/ToolGateway 在 SessionService 前初始化，关闭时先停新 prompt 再 abort/close bindings 最后关 DB",
+        "把 Tern 可写的外部只读 observed 会话目录路径限制在允许的 omp session 根目录下，防恶意 RPC 让 Core 扫全盘"
+      ],
+      "tests": ["`thread.prompt` 通过 UDS 从 RPC 请求一路到 fake driver 并回传事件流", "SIGTERM 后子进程句柄全部 close/dispose，DB 无遗留 active_writer_key（或明确标记可恢复 lease）"],
+      "verify": ["pnpm exec vitest run apps/workbenchd/test/m1-routes.test.ts", "node scripts/check-import-boundaries.mjs"],
+      "acceptance": ["通过 UDS 连接 daemon 的两个客户端看到同一 Thread 的事件流顺序一致"],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M1-E2E-01",
+      "title": "M1 跨 Harness 交接、崩溃对账与只读观察端到端验收",
+      "stream": "test-e2e",
+      "size": "L",
+      "priority": "P0",
+      "packages": ["@wb/wb", "@wb/testkit"],
+      "dependsOn": ["M1-DMN-01", "M1-TST-01", "M1-CTX-05", "M1-CTX-08", "M1-ORC-01"],
+      "files": ["test-e2e/m1/**", "docs/qa/m1-acceptance.md"],
+      "checkpoints": [
+        "构建两个不同协议方言的脚本化 ACP fake agent 与 fake omp RPC agent（支持 tool 写文件、跑测试、session/load 回放、marker 查询）",
+        "跑通 omp → Claude-like ACP → Codex-like ACP → omp 多跳切换及中途 kill Core 后的投递去重，全部无付费模型",
+        "提供真实 3-harness 手动模型验收脚本（预算硬上限）并产出验收报告模板"
+      ],
+      "scope": "证明 M1 退出目标“跨 harness 上下文共享与切换”在无 token 自动化与有预算真实模型两个层面都成立。",
+      "interfaces": [
+        "`node test-e2e/m1/run-all.mjs` 运行全部离线 M1 E2E 并输出机器可读报告 JSON 到 stdout（或指定 --out）"
+      ],
+      "steps": [
+        "实现两个有不同 tool 名称习惯（如一个用 `Bash`/`Edit`、另一个用 `exec_command`/`apply_patch`）的 fake ACP server 脚本，模拟真实 session 树与 compaction",
+        "编写场景 1：omp 完成计划并留下失败测试 → 切 ACP-A 修复一半 → 切 ACP-B 评审 → 切回 omp：每棒都准确引用原始验收与已排除假设，git treeHash 对齐",
+        "编写场景 2：分别在 Capsule prompt 已进底层历史但响应未回、以及 fork 响应前两个时刻 `SIGKILL` Core：重启后同一 native session 不重复注入 Capsule",
+        "编写场景 3：模拟外部交互 omp JSONL 活跃写入（`omp session lease` 报持有），观察器只读汇入且绝不写该文件、不并发打开写者；补充真实模型手动验收脚本与文档"
+      ],
+      "tests": ["离线多跳交接断言每段交接的包大小在预算内且必需硬约束都在", "崩溃注入测试重复运行 20 次无重复 prompt 且无 lease 死锁"],
+      "verify": ["node test-e2e/m1/run-all.mjs"],
+      "acceptance": ["所有 M1 自动 E2E 在 CI 离线环境下 <5 分钟跑完且 0 外部 API 调用", "真实模型手动验收总预算上限 $5 并需显式 env 开启"],
+      "gateKind": "local-e2e"
+    }
+  ]
+}

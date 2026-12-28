@@ -1,0 +1,996 @@
+{
+  "milestone": "M5",
+  "tasks": [
+    {
+      "id": "M5-SEC-01",
+      "title": "设备身份密钥对、challenge-response 签名认证与一次性配对邀请码",
+      "stream": "remote-security",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/protocol"],
+      "dependsOn": ["M0-PRO-01"],
+      "files": [
+        "packages/protocol/src/identity.ts",
+        "packages/protocol/src/key-store.ts",
+        "packages/protocol/src/challenge.ts",
+        "packages/protocol/test/remote-identity.test.ts"
+      ],
+      "scope": "为远程 Control、Runner 和浏览器/移动客户端提供设备级 Ed25519 密钥身份、抗重放 challenge-response 握手签名与单次原子消费配对码；私钥只存本机 0600 文件（接口预留系统 Keychain 适配器），绝不写日志或同步到对端。",
+      "nonGoals": [
+        "不引入外部 PKI 服务或第三方 OAuth 依赖",
+        "不改 packages/protocol/package.json（仅用 node:crypto 内置能力）"
+      ],
+      "interfaces": [
+        "`DeviceKeyPair { publicKeySpki: string; fingerprint: string }`（fingerprint = sha256(spkiDer) hex 前 32 字符）与 `generateDeviceKeyPair()` 基于 `node:crypto.generateKeyPairSync('ed25519')`",
+        "`loadOrCreateDeviceKey(storeDir, deviceName)`：目录 0700、私钥 PKCS8 PEM 文件 0600（原子写 + rename），公钥 0644；文件已存在则加载并校验公私钥匹配",
+        "`createChallenge({ audience, principalId?, ttlMs? })` 生成 32 字节随机 nonce + 过期时间；`signChallenge(privateKey, challenge, role)` 签名域分隔串 `wb-auth-v1\\n<role>\\n<audience>\\n<nonce>\\n<exp>`；`verifyChallenge(...)` 校验签名、audience 精确匹配、过期与可选 expectedFingerprint 绑定",
+        "`PairingInviteCodec`：生成 24 字节一次性 token（展示为带连字符分组或 base64url），只把 `sha256(token)`、过期时间、默认 scopes、最大使用次数=1 存库；`consumeInvite(tokenHash, now)` 由调用方在同一 SQLite 事务内执行条件更新（`WHERE token_hash=? AND used_at IS NULL AND expires_at>?`），二次消费返回 null"
+      ],
+      "steps": [
+        "实现 `identity.ts` 的 Ed25519 生成、SPKI 导入导出与稳定 fingerprint 计算（兼容原始 raw key 与 SPKI 两种输入，输出格式唯一）",
+        "实现 `key-store.ts` 安全落盘：写入临时文件后 fsync+rename，权限检查（若已有文件权限比 0600 宽则收紧并告警），绝不打印私钥内容",
+        "实现 `challenge.ts` 域分隔签名验证（防跨 role 重放：runner 挑战签名不能被当成 browser 客户端挑战重放）与邀请码哈希/生成工具",
+        "编写单测覆盖正常签名验证、错误 audience/role 拒绝、过期拒绝、篡改 nonce 拒绝、文件权限位检查、邀请码 hash 不可逆推原文"
+      ],
+      "tests": [
+        "同一 keypair 对正确 challenge 验签通过，换 audience 或 role 后验签必失败",
+        "并发 20 次消费同一个 mock invite 条件更新只有 1 次成功（可用真实临时 node:sqlite 内存库执行条件 UPDATE 验证）",
+        "落盘私钥文件 mode 为 0600、父目录 mode 为 0700，异常日志与返回对象不含私钥 PEM"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/protocol/test/remote-identity.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "密钥与签名全部使用 Node 内置 `node:crypto`，无新增 npm 依赖",
+        "任何 challenge 都绑定 audience 与 role 且有时限（默认 ≤120 秒）"
+      ],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M5-SEC-02",
+      "title": "`005_remote.sql`、远程 Principals/Scopes 与 `control/remote.ts` 及 Web 路由常量冻结",
+      "stream": "remote-security",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/contracts", "@wb/storage"],
+      "dependsOn": ["M0-CON-04", "M0-STO-02"],
+      "files": [
+        "packages/storage/migrations/005_remote.sql",
+        "packages/storage/test/migration-005.test.ts",
+        "packages/contracts/src/control/remote.ts",
+        "packages/contracts/test/remote-contracts.test.ts"
+      ],
+      "scope": "冻结远程域数据库迁移、主体与语义权限模型、Runner 注册/心跳/隔离状态表、审计表，以及前后端共享的控制 RPC 分组与 Web HTTP 路由常量（本任务不改 `control/registry.ts`，由 M5-DMN-01 统一注册）。",
+      "nonGoals": [
+        "不改 control/registry.ts 或 packages/contracts/package.json",
+        "不修改 001–004 任何既有迁移文件"
+      ],
+      "interfaces": [
+        "`005_remote.sql` 表：`principals(id, kind, display_name, public_key_fingerprint UNIQUE, scopes_json, created_at, revoked_at)`（kind IN device/runner/service/human）、`pairing_invites(token_hash PK, created_by, default_scopes_json, expires_at, used_at, used_by)`、`remote_sessions(id PK, principal_id, token_hash UNIQUE, csrf_secret_hash, expires_at, last_seen_at, revoked_at)`、`remote_runners(principal_id PK, labels_json, capabilities_json, endpoint_info_json, runner_generation INTEGER, status IN online/draining/quarantined/offline/reconciling, last_heartbeat_at, last_seq INTEGER, epoch INTEGER)`、`remote_audit_log(id INTEGER PK AUTOINCREMENT, ts, actor_principal_id, action, target_kind, target_id, outcome, detail_json)`、**以及供 M5-SCH-02 使用的 `distributed_leases(resource_key TEXT PRIMARY KEY, holder_principal TEXT NOT NULL, holder_generation TEXT NOT NULL, fencing_token INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL, expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`**（Control 库所有远程域新表统一进迁移账本，禁止业务代码内 `CREATE TABLE IF NOT EXISTS` 绕过迁移；无外键指向后续文件表；索引覆盖 `remote_sessions(principal_id)`、`remote_audit_log(ts)` 与 `distributed_leases(expires_at)`）",
+        "`REMOTE_SCOPES` 常量集合：`gate:read`、`gate:resolve`、`task:read`、`task:submit`、`task:control`（steer/interrupt）、`runner:enroll`、`runner:dispatch`、`admin:pair`、`admin:runner`；默认 Web 审批会话只授予 `gate:read, gate:resolve, task:read`，必须显式提权才有 `task:submit`/`task:control`",
+        "`REMOTE_WEB_ROUTES` as const（冻结路径，前后端共同引用字符串）：`exchange: 'POST /api/v1/session/exchange'`、`gates: 'GET /api/v1/gates'`、`gateResolve: 'POST /api/v1/gates/:id/resolve'`、`tasks: 'GET /api/v1/tasks'`、`taskCreate: 'POST /api/v1/tasks'`、`taskEvidence: 'GET /api/v1/tasks/:id/evidence'`、`events: 'GET /api/v1/events'`；并提供纯字符串模板函数 `remoteApiPath(kind, params?)`",
+        "`remoteControlSpecs` 导出符合 `ControlMethodSpec`（`M0-CON-04`）的分组对象 `remote: Record<string, ControlMethodSpec>`（key 命名空间 `remote.*`）：`remote.invite.create`、`remote.invite.revoke`、`remote.device.list`、`remote.device.revoke`、`remote.principal.grantScopes`（admin:pair）、`remote.runner.list`、`remote.runner.quarantine`、`remote.runner.resume`、`remote.sync.subscribe`（subscription）",
+        "`requiredScope` 使用字符串字面量类型（与 `ControlMethodSpec.requiredScope: string` 对齐），不 import 任何内部包（contracts 零内部依赖纪律）"
+      ],
+      "steps": [
+        "编写 `005_remote.sql`（版本号 5，遵守 `001_core.sql` 的 snake_case 与 INTEGER 毫秒时间戳风格，迁移测试用 `runMigrations` 在临时 node:sqlite 库跑通并校验 `PRAGMA foreign_key_check` 与 `quick_check`）",
+        "在 `control/remote.ts` 用 Zod 定义 invite/device/runner/session/quarantine 的请求响应 schema、`SemanticScope` 枚举校验器与 `REMOTE_WEB_ROUTES`/`remoteApiPath`",
+        "定义 `remote` RPC specs 分组（method 名以 `remote.` 开头且不与其他域重名），写 round-trip 与非法 scope/非法枚举拒绝测试",
+        "在契约测试中导出/快照 `REMOTE_WEB_ROUTES` 的所有方法+路径字符串，作为 WAP-01 与 WUI-01 的共同核对基线"
+      ],
+      "tests": [
+        "迁移从 001+002（若已应用则含已有全部）顺序执行到 005 成功，重复执行不重复跑（schema_migrations checksum 校验通过）",
+        "`remoteApiPath('gateResolve', {id:'g-1'})` 返回 `/api/v1/gates/g-1/resolve`，id 经 encodeURIComponent 处理",
+        "默认 Web 会话 scopes 不包含 `task:submit` 或 `admin:pair`",
+        "所有 `remote.*` spec 的 request/response schema 对样例数据校验通过"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/contracts/test/remote-contracts.test.ts packages/storage/test/migration-005.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "`control/remote.ts` 除 zod 外不 import 任何 `@wb/*` 包",
+        "Web 路由路径在 `REMOTE_WEB_ROUTES` 单点定义，M5-WAP-01 与 M5-WUI-01 直接使用或逐字断言一致"
+      ],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M5-PRO-01",
+      "title": "WSS 传输服务/客户端、心跳保活、单次序列化广播与慢消费者断开",
+      "stream": "remote-protocol",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/protocol"],
+      "dependsOn": ["M0-PRO-01", "M5-SEC-01", "M5-SEC-02"],
+      "files": [
+        "packages/protocol/package.json",
+        "packages/protocol/src/wss-server.ts",
+        "packages/protocol/src/wss-client.ts",
+        "packages/protocol/src/broadcast.ts",
+        "packages/protocol/test/wss-transport.test.ts"
+      ],
+      "scope": "在 `@wb/protocol` 增加基于 `ws` 的远程 WSS/WS 双向传输（复用 `M0-CON-04` `WireEnvelope`），支持 TLS 配置注入、可插拔握手鉴权回调、应用层 ping/pong 与 RTT 上报、单客户端高水位背压断开与一次序列化多连接复用广播。",
+      "nonGoals": [
+        "不实现 cursor 断点续传/epoch 补拉（归 M5-PRO-02）",
+        "不实现二进制 artifact 分块（归 M5-PRO-03）"
+      ],
+      "interfaces": [
+        "`packages/protocol/package.json` 新增依赖 `ws`（固定 semver 范围）与 devDependency `@types/ws`；**本任务是 M5 唯一修改 `packages/protocol/package.json` 的任务**",
+        "`startWssServer({ host, port, tls?: { cert, key, ca?, requestCert? }, verifyClient: (ctx: HandshakeContext) => Promise<AuthenticatedPeer | null>, maxLineBytes?, outboundHighWaterBytes?, heartbeatMs? })`：握手时校验 path 白名单与 `verifyClient`（内部用 `M5-SEC-01` challenge-response 或 bearer token 哈希查 session），返回连接句柄 `send(peerId, frame)` 与 `onMessage`/`onClose`",
+        "`WssClient.connect({ url, tls?, headers?, authProvider, heartbeatMs, connectTimeoutMs })`：支持 Node `ws` 自定义 CA（绝不全局设置 `NODE_TLS_REJECT_UNAUTHORIZED=0` 或 `rejectUnauthorized:false` 硬编码），暴露底层 `ws` 连接丢失事件供上层重连状态机订阅",
+        "`FrameBroadcaster`：`broadcast(peers, envelope)` 对每个 envelope **只 JSON.stringify + 编码一次**，循环调用各 socket `send(encodedBuffer)`（ws 支持 Buffer 零拷贝复用），慢消费者（`bufferedAmount > outboundHighWaterBytes` 或发送队列超预算）立即 terminate 并触发离线清理回调，绝不让单个慢客户端阻塞广播循环",
+        "心跳：协议层 ping/pong + 应用层 `{v:1, type:'ping'|'pong'}` 双通道（代理中间件空闲断连防护），连续 N 次未回 pong 判死并关闭"
+      ],
+      "steps": [
+        "修改 `packages/protocol/package.json` 添加 `ws` 与 `@types/ws`（lockfile 由集成分支统一 `pnpm install --lockfile-only` 再生，见执行手册）",
+        "实现 `wss-server.ts`：底层 `http`/`https` server + `WebSocketServer({ noServer:true })` 手动处理 `upgrade`（可精细拒绝非授权路径返回 401/404 而不升级连接），每连接维护有界出站计数",
+        "实现 `wss-client.ts`：连接超时、ping/pong 统计、TLS 证书选项显式传入（测试自签证书通过 `ca` 传入）",
+        "实现 `broadcast.ts`：一次序列化广播 + 慢消费者水位监控；`ws` 单帧上限默认 2MB（超出走 artifact chunk 通道）",
+        "测试用 `127.0.0.1` 随机端口（`port:0`）起真实 WSS/WS 服务，用 openssl 在临时目录生成测试证书或使用显式 CA 自签证书（测试后只删临时目录）"
+      ],
+      "tests": [
+        "50 个并发订阅客户端接收同一 10KB 事件广播：事件到达全部正确，序列化 spy/计数只调用 1 次 JSON.stringify",
+        "模拟慢消费者（客户端暂停读取或 mocked bufferedAmount 持续超阈值）：该连接被断开，其余 49 个客户端仍正常收帧",
+        "错误 token / 无效签名握手在 upgrade 阶段被拒绝（HTTP 401），服务端不泄露有效 token 列表",
+        "TLS 开启时客户端不信任的自签 CA 连接失败；把测试 CA 显式加入 `ca` 后连接成功且 ping/pong RTT 有数值"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/protocol/test/wss-transport.test.ts",
+        "pnpm --filter @wb/protocol exec tsc -p tsconfig.json --noEmit",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "代码与测试中不存在 `rejectUnauthorized: false` 或 `NODE_TLS_REJECT_UNAUTHORIZED=0`",
+        "`ws` 依赖只由本任务写入 `packages/protocol/package.json`"
+      ],
+      "featureFlag": "WB_REMOTE_TRANSPORT_ENABLED=1（组合根未接入前独立包测试直接可用）",
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-PRO-02",
+      "title": "epoch/seq 游标同步、断线补拉、snapshot_required 与重连状态机",
+      "stream": "remote-protocol",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/protocol"],
+      "dependsOn": ["M5-PRO-01"],
+      "files": [
+        "packages/protocol/src/sync-server.ts",
+        "packages/protocol/src/sync-client.ts",
+        "packages/protocol/src/reconnect-machine.ts",
+        "packages/protocol/test/sync-cursor.test.ts",
+        "packages/protocol/test/reconnect-machine.test.ts"
+      ],
+      "scope": "实现跨连接的有序事件同步协议：服务端按 `(epoch, seq)` 游标补发事件日志缺口，epoch 变更或游标早于保留水位时明确下发 `snapshot_required`；客户端纯函数重连状态机驱动退避重连、游标恢复与幂等去重，保证重连后事件流不丢不重（at-least-once 传输 + 客户端 seq 去重 = exactly-once 处理效果）。",
+      "nonGoals": [
+        "不实现 artifact 二进制分块传输（归 M5-PRO-03）",
+        "不直接依赖 @wb/storage 具体实现（通过结构化 EventLogReader Port 注入）"
+      ],
+      "interfaces": [
+        "`EventLogReader` Port（结构化接口）：`getHeadEpoch(): number`、`readAfter(cursor: {epoch:number, seq:number}, limit: number): Promise<{events: SyncEvent[], nextCursor, hasMore: boolean}>`、`getOldestAvailableSeq(epoch: number): number`、`getSnapshot(params): Promise<unknown>`",
+        "订阅握手请求 `{kind:'subscribe', channel, cursor?: {epoch, seq}, subscriptionId}`；服务端逻辑：无游标→先发 snapshot 再发实时事件（需快照与实时衔接防竞态：订阅时在同一临界区记录 highWatermarkSeq，先推 snapshot 再推 `(snapshotSeq, highWatermarkSeq]` 缓冲事件再推实时）；游标 epoch 不等当前 epoch 或 `seq < oldestAvailableSeq - 1` → 发 `{type:'snapshot_required', currentEpoch, reason}` 并附最新 snapshot，客户端应用快照后更新游标",
+        "乱序/重复防护：同一 channel 服务端发送严格按 seq 递增（允许重发但绝不跳过未补的 seq 直接推 live）；客户端纯 reducer `reduceSyncState(state, msg)`：seq <= lastAppliedSeq 丢弃；seq === lastAppliedSeq+1 应用并推进；seq > lastAppliedSeq+1 触发 `request_gap_fill` 并暂存有界缓冲（上限 500 条或 4MB，超限转 snapshot_required）",
+        "`createReconnectMachine({ baseDelayMs=250, maxDelayMs=15000, jitterRatio=0.2, maxAttempts?: number })`：纯状态机 `reduce(state, event)` 处理 `connect_requested/connected/disconnected/attempt_failed/reset`，输出 effect 列表（`{type:'schedule_connect', afterMs}` 等），延迟由外部时钟调度（测试注入虚拟时钟，无需真 sleep）"
+      ],
+      "steps": [
+        "实现 `reconnect-machine.ts` 纯函数状态机与指数退避+jitter 计算（可注入随机源便于确定性测试）",
+        "实现 `sync-server.ts`：订阅注册、临界区快照+水位对齐、gap 分页拉取（每批 ≤200 条且 ≤1MB）、慢消费者背压暂停推流恢复后继续",
+        "实现 `sync-client.ts`：包装 `M5-PRO-01` 客户端连接，维护 `(epoch, seq)` 游标与本地去重窗口，断线重连自动携带最后确认的 cursor 重新 `subscribe`，对外只 emit 严格有序且无重复的事件回调",
+        "编写乱序/丢帧/重复帧/重连期间新事件到达/epoch 切换的注入测试"
+      ],
+      "tests": [
+        "订阅后断线期间服务端新增 37 条事件，重连携带 cursor 后客户端按序收到 37 条且每条恰好回调一次",
+        "服务端 cursor epoch 为旧值（模拟 Control 重启换 epoch）：下发 `snapshot_required` 与新快照，客户端应用快照后继续接收后续 seq 且无空洞",
+        "注入重复 seq 与跳号帧：重复 seq 被去重，跳号触发 gap fill 拉齐后按序交付",
+        "reconnect 状态机连续失败时退避间隔单调增长至 maxDelayMs 封顶并带 jitter，手动 reset 后立即恢复可连接态"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/protocol/test/sync-cursor.test.ts packages/protocol/test/reconnect-machine.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "任意乱序/重复/重连测试序列结束后客户端 `lastAppliedSeq` 等于服务端 `highWatermarkSeq` 且 handler 无重复调用",
+        "不修改 `packages/protocol/package.json`"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-PRO-03",
+      "title": "二进制 Artifact 分块流式传输、断点续传与 CAS 哈希秒传",
+      "stream": "remote-protocol",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@wb/protocol"],
+      "dependsOn": ["M5-PRO-01"],
+      "files": [
+        "packages/protocol/src/artifact-stream.ts",
+        "packages/protocol/src/chunk-store.ts",
+        "packages/protocol/test/artifact-stream.test.ts"
+      ],
+      "scope": "在控制面协议上实现大二进制（截图、录屏、xcresult 附件、WorkspaceBundle）的分块传输与断点续传：先比对 CAS sha256 命中即秒传，未命中按 256KB 分块发送并跟踪接收位图，中断重连后只补未收到的块，最终整体 sha256 校验通过才原子落盘。",
+      "nonGoals": [
+        "不实现 CAS 引用计数/GC 策略（复用 M0-ART-01 `@wb/artifacts` 的 CAS 接口）",
+        "不修改 `packages/protocol/package.json`"
+      ],
+      "interfaces": [
+        "`ArtifactTransferPort`：`hasArtifact(sha256): Promise<boolean>`、`writeAt(sha256, offset, chunk: Buffer)`（写入隔离的 `.part` 临时文件或内存/临时块目录）、`commitPart(sha256, totalBytes): Promise<void>`（全文件 hash 校验通过后原子 rename 进 CAS 目标路径）",
+        "`ArtifactChunkStore`（`chunk-store.ts`）：管理每个传输会话的已接收块区间集合（interval set 或 bitset），返回有序缺失区间列表 `missingRanges(sha256)`，断连重连后客户端先请求 `artifact_status` 再只补缺失区间",
+        "`sendArtifact({ source: AsyncIterable<Buffer> | (() => ReadableLike), sha256, sizeBytes, transport, chunkBytes=262144, signal? })`：单块帧为 header JSON（`artifactId, offset, length, chunkSha256`）+ 二进制 payload（`ws` binary frame，不走 base64 膨胀）；单块失败按指数退避最多重试 3 次",
+        "背压与限制：单次传输 sizeBytes 硬上限默认 2GB 可配置，传输中随时响应 `AbortSignal` 并保留已落盘 `.part` 供续传（带 TTL 清理接口）"
+      ],
+      "steps": [
+        "实现 `chunk-store.ts` 区间合并与 `missingRanges` 计算（纯数据结构，重点测相邻/重叠区间合并）",
+        "实现 `artifact-stream.ts` 发送端与接收端状态机：begin → status 查询 → missing ranges 循环 → commit（服务端校验整体 sha256 与 sizeBytes 后提交，校验失败删除 `.part` 并返回明确错误）",
+        "实现基于内存/临时目录的测试 `ArtifactTransferPort` 与本地 loopback WSS/WS 传输适配器",
+        "编写中途断连（例如发到第 7/20 块时 close 连接）→ 重连 → status 查询 → 只补剩余块 → hash 一致的集成测试"
+      ],
+      "tests": [
+        "服务端已存在相同 sha256 对象时，客户端发起传输后 0 个二进制 chunk 帧被发送即完成（秒传）",
+        "传输到 35% 时强制断开连接，重连后统计后续 chunk 帧 offset 均 ≥ 已确认区间末端（不重传已完成块），最终 sha256 匹配",
+        "篡改其中一个 chunk 的 1 字节导致整体 sha256 不匹配时拒绝 commit，目标路径不存在半成品文件",
+        "并发 4 个不同 sha256 传输互不串块（按 artifactId/transferId 隔离）"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/protocol/test/artifact-stream.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "二进制帧用二进制传输而非 base64 字符串，JSON 控制消息与数据帧明确区分",
+        "不修改 `packages/protocol/package.json`"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-RAT-01",
+      "title": "Core API 速率限制、订阅 wire 字节预算与远程操作审计日志",
+      "stream": "remote-guard",
+      "size": "S",
+      "priority": "P1",
+      "packages": ["@wb/protocol"],
+      "dependsOn": ["M5-SEC-02"],
+      "files": [
+        "packages/protocol/src/rate-limit.ts",
+        "packages/protocol/src/wire-budget.ts",
+        "packages/protocol/src/audit.ts",
+        "packages/protocol/test/rate-limit-budget.test.ts"
+      ],
+      "scope": "为远程入口提供防滥用保护：按 principalId 与来源 IP 双维 token bucket 限流、每连接订阅数与推送字节/帧速率预算熔断、以及写入 `005_remote.sql` `remote_audit_log` 表的脱敏审计记录器（供 RPC 路由中间件和 Web API 共同调用）。",
+      "nonGoals": [
+        "不修改 `packages/protocol/package.json`",
+        "不修改 `router.ts` 或 `registry.ts`（以可组合中间件/Guard 函数形式导出，由 M5-DMN-01 和 WAP-01 接入）"
+      ],
+      "interfaces": [
+        "`TokenBucketLimiter`：`check(key, cost=1, now): { allowed: boolean, remaining: number, retryAfterMs: number }`，支持不同动作配置不同桶（如 `gate:resolve` 60/min burst 20、`task:submit` 10/min burst 3、`session/exchange` 按 IP 5/min burst 5 防爆破）",
+        "`SubscriptionBudget`：`trackFrame(connId, bytes)` 维护滑动窗口（如 60 秒窗口最大 20MB 出站或 2000 帧），超限返回 `{action:'throttle'|'disconnect', reason}`，重连或 unsubscribe 释放配额",
+        "`AuditLogger`：`record({ actorPrincipalId, action, targetKind?, targetId?, outcome:'allow'|'deny'|'error', detail? }, db)` 写入 `remote_audit_log`；写入前对 `detail` 递归剔除键名匹配 `token|secret|password|authorization|cookie|privateKey` 的字段并对字符串做长度截断（单字段 ≤512 字符）",
+        "`composeRemoteGuards({ limiter, budget, audit })` 返回纯判定函数，可在 UDS 不需要而 WSS/Web 需要的策略配置下显式启用"
+      ],
+      "steps": [
+        "实现 `rate-limit.ts` 纯内存 token bucket（注入 now 函数，支持清理空闲 bucket 防内存泄漏）",
+        "实现 `wire-budget.ts` 滑动窗口计数器",
+        "实现 `audit.ts` 写库 SQL（INSERT 到 `remote_audit_log`）与递归脱敏函数（处理嵌套数组/对象、循环引用保护）",
+        "编写单元测试覆盖限流边界、窗口滚动恢复、敏感字段完全不出现在 `detail_json`"
+      ],
+      "tests": [
+        "`session/exchange` 同 IP 连续 10 次爆破尝试在第 6 次起返回 `allowed:false` 且 `retryAfterMs>0`",
+        "detail 中嵌套的 `Authorization`、`nested.apiToken`、`cookie` 字段在写库 JSON 里完全不存在（替换为 `[REDACTED]` 或省略）",
+        "订阅出站超 20MB/60s 窗口后 `trackFrame` 返回 throttle/disconnect 判定"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/protocol/test/rate-limit-budget.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "不修改 `packages/protocol/package.json`",
+        "审计写入失败不泄露敏感 payload（失败日志只打 error message 摘要）"
+      ],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M5-RUN-01",
+      "title": "`runner-remote` 脚手架、本地持久 command receipts、事件 outbox spool 与 generation fence",
+      "stream": "remote-runner",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/runner-remote"],
+      "dependsOn": ["M5-SEC-02", "M5-PRO-02", "M0-STO-02", "M0-WSM-01"],
+      "files": [
+        "packages/runner-remote/package.json",
+        "packages/runner-remote/tsconfig.json",
+        "packages/runner-remote/src/receipts.ts",
+        "packages/runner-remote/src/event-spool.ts",
+        "packages/runner-remote/src/service.ts",
+        "packages/runner-remote/src/fence.ts",
+        "packages/runner-remote/test/receipts-spool.test.ts"
+      ],
+      "scope": "建立 Runner 侧核心库（独立包、独立本地 SQLite 状态库，使用 Node 24 内置 `node:sqlite` 自建本包私有小表，不往 Control 的 migrations 目录加文件）：保证网络重试下控制端命令在 Runner 上最多执行一次、Runner 事件在断网期间持久积压并按序补发、旧 generation 的控制指令被本地直接拒绝。",
+      "nonGoals": [
+        "不实现具体 Agent 会话托管（归 M5-RUN-02）",
+        "不修改 packages/storage/migrations/* 与 packages/storage/src/*"
+      ],
+      "interfaces": [
+        "`package.json` name `@wb/runner-remote`，预声明公共子路径 exports（`./receipts`、`./event-spool`、`./service`、`./fence`、`./session-host`、`./remote-session-handle`、`./placement/*` 由 scaffold 任务预声明全包子路径，后续 RUN/SCH/XFR 任务只往 `src/` 新文件写实现，不改 `package.json`）；依赖仅声明已合入且需要的 `@wb/contracts`、`@wb/protocol`、`zod`（通过结构化 Port 使用 storage 类型，避免循环依赖）",
+        "`RunnerReceiptStore`（本地 SQLite `runner_command_receipts(command_id TEXT PK, payload_hash TEXT NOT NULL, state TEXT CHECK(state IN('accepted','running','done','failed')), result_json TEXT, fencing_token INTEGER NOT NULL, created_at INTEGER, updated_at INTEGER)`）：`claimOrGet(commandId, payloadHash, fencingToken)` 同事务原子判定：同 id 同 hash 已完成→直接返回缓存 `result_json`（标 `deduped:true`）；同 id 同 hash 仍在 running→返回 `{inFlight:true}` 不重复执行；同 id 不同 hash→抛 `IDEMPOTENCY_CONFLICT`；不同 id 但 `fencingToken < maxSeenFencingToken`→拒绝 `STALE_GENERATION`",
+        "`EventSpool`（本地 SQLite `runner_event_spool(seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE, channel TEXT, payload_json TEXT, created_at INTEGER, acked_at INTEGER)`）：`append(event)` 先落盘再尝试发送；`pendingAfter(lastAckedSeq, limit)` 取未确认批次；收到控制端 ack(seq) 批量标记 acked（保留 24h 后清理）；spool 容量超阈值（默认 50MB 或 5 万行）时阻塞新的非关键遥测并告警，关键状态事件走独立保留配额不丢弃",
+        "`RunnerRemoteService`：`handleCommand(envelope)` 串联 fence 检查 → receipts claim → 调注入的 handler（`Map<method, CommandHandler>`）→ 写 result receipt → 发响应；执行结果同时经 `EventSpool` 保证断线后状态最终可见"
+      ],
+      "steps": [
+        "创建包脚手架与 `tsconfig.json`（继承根 `tsconfig.base.json`），预声明 exports 子路径映射供本包后续任务直接使用",
+        "实现 `receipts.ts`（用 `node:sqlite` `DatabaseSync` 打开 runner 本地 db 文件并设 `journal_mode=WAL`、`busy_timeout=5000`，所有 check-and-set 在同步事务内完成）",
+        "实现 `event-spool.ts` 与 `fence.ts`（持久化 `max_fencing_token` 与 `runner_generation` 到本地 meta 表，Runner 进程重启后 fencing 状态不丢）",
+        "实现 `service.ts` 命令分发、并发同 `commandId` 合并为同一个 in-flight Promise、未知 method 返回标准错误",
+        "编写测试：进程内 close 再重开 DB 模拟 Runner 重启后 receipt 与 fence 仍生效；50 路并发同 commandId 只有 1 次真实 handler 执行"
+      ],
+      "tests": [
+        "同一 commandId 并发调用 50 次：注入的 handler 计数严格为 1，所有调用方拿到相同结果",
+        "handler 执行成功后响应发出前断连：重连后控制端重发同 commandId，Runner 直接返回缓存结果不再次执行 handler",
+        "fencingToken=10 处理成功后，携带 fencingToken=9 的新命令立即被拒（`STALE_GENERATION`），重启 Runner 进程后依然被拒",
+        "EventSpool 写入 100 条未 ack 事件后关闭重开 DB，仍可按 seq 升序完整读出 100 条"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/runner-remote/test/receipts-spool.test.ts",
+        "pnpm --filter @wb/runner-remote exec tsc -p tsconfig.json --noEmit",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "Runner 本地 receipt/spool 库与 Control 核心库物理分离，绝不写 Control SQLite",
+        "所有命令副作用都经过 receipts 去重与 fence 校验"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-RUN-02",
+      "title": "Runner Session Host 与 Control 侧远程 `AgentSessionHandle` 桥",
+      "stream": "remote-runner",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/runner-remote"],
+      "dependsOn": ["M5-RUN-01", "M0-CON-03", "M0-OMP-03"],
+      "files": [
+        "packages/runner-remote/src/session-host.ts",
+        "packages/runner-remote/src/remote-session-handle.ts",
+        "packages/runner-remote/src/host-protocol.ts",
+        "packages/runner-remote/test/remote-session-bridge.test.ts"
+      ],
+      "scope": "把本地 `AgentDriver` / `AgentSessionHandle` 生命周期封装在 Runner 进程内，通过消息协议暴露给 Control：Control 侧拿到实现同一个 `AgentSessionHandle` 接口的远程代理对象，对 `SessionService` 和 `TaskKernel` 透明，且严格保持 steer/interrupt/事件订阅/资源清理语义。",
+      "nonGoals": [
+        "不在 Control 进程本地 spawn agent 子进程",
+        "不修改 `packages/runner-remote/package.json`"
+      ],
+      "interfaces": [
+        "`RunnerSessionHost`（Runner 侧）：`open({ bindingId, driverKind, sessionSpec, runnerGeneration })` 用注入的 `driverResolver(kind): AgentDriver` 打开本地 session；维护 `bindingId → { handle, driver, generation, openTurn, lastEventSeq, subscribers }`；收到 `binding.close` 或 Runner drain 时按策略 graceful close",
+        "`RemoteAgentSessionHandle`（Control 侧）：实现 `@wb/contracts` `AgentSessionHandle`（`send/steer/interrupt/configure/respondToRequest/close/subscribe` 及可选 `fork/readMessages` 按远端 capabilities 暴露）",
+        "`host-protocol.ts` Zod schema：`session.open/opened`、`session.send`、`session.steer/steer_ack`、`session.interrupt`、`session.interrupt_settled`、`session.request`（permission/ask_user 反向请求，带 requestId）与 `session.respond`、`session.event`（带单调 `bindingSeq`）、`session.closed`",
+        "关键不变量（与 `M0-CON-03` 对齐）：`interrupt()` 必须等 Runner 本地真实 turn 完全 settle（或超时返回明确错误）后才 resolve，期间后续 `send` 排队不得抢跑；反向权限请求超时未答时 Runner 侧按 deny/cancel 安全兜底，绝不无限挂起 turn"
+      ],
+      "steps": [
+        "编写 `host-protocol.ts` 全部消息 Zod schema（含请求响应关联 id 与 `bindingId`、`generation`）",
+        "实现 `session-host.ts`：处理 open/send/steer/interrupt/respond/close，把本地 RuntimeEvent 映射成带 `bindingSeq` 的事件帧发送；本地 handle 抛错时映射为可序列化 DomainError，并把异常退出转成 `session.closed {reason:'crashed'}` 事件",
+        "实现 `remote-session-handle.ts`：内部 request/response Promise map（超时清理）、多 subscriber 扇出、断线时 `subscribe` 缓冲策略（断线期间事件由 Runner 侧 EventSpool 保存，重连按 `bindingSeq` 补拉或显式报 `session.lost`）",
+        "编写内存双向消息通道测试：用脚本化 FakeAgentDriver（模拟 steer 返回 injected/prompt_required/unsupported、interrupt 延迟 settle、权限 ask 回调）跑完整生命周期"
+      ],
+      "tests": [
+        "Control 调 `steer` 在远端 FakeDriver 返回 `prompt_required` 时原样返回 `{kind:'prompt_required'}`，不被吞掉或误报 injected",
+        "Control 调 `interrupt` 后远端延迟 200ms 才 settle：Promise 在 settle 前不 resolve，且 settle 后紧接的 `send` 按序执行",
+        "Runner 本地 Agent 子进程崩溃：Control 侧收到 `session.closed` 且 pending 的 steer/send 以明确错误 reject 而非永远 pending",
+        "权限请求经桥接到达 Control `respondToRequest` 处理器并回传远端，错误 principal 注入的 respond 不被接受"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/runner-remote/test/remote-session-bridge.test.ts",
+        "pnpm --filter @wb/runner-remote exec tsc -p tsconfig.json --noEmit"
+      ],
+      "acceptance": [
+        "`RemoteAgentSessionHandle` 在类型层面满足 `@wb/contracts` `AgentSessionHandle`（tsc --noEmit 验证）",
+        "不修改 `packages/runner-remote/package.json`"
+      ],
+      "gateKind": "contract"
+    },
+    {
+      "id": "M5-RUN-03",
+      "title": "`workbench-runner` 独立进程入口：出站 WSS 拨号、能力标签上报与优雅 drain",
+      "stream": "remote-runner",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/workbench-runner", "@wb/runner-remote"],
+      "dependsOn": ["M5-RUN-02", "M5-PRO-03", "M5-RAT-01"],
+      "files": [
+        "apps/workbench-runner/package.json",
+        "apps/workbench-runner/tsconfig.json",
+        "apps/workbench-runner/src/main.ts",
+        "apps/workbench-runner/src/config.ts",
+        "apps/workbench-runner/src/dial.ts",
+        "apps/workbench-runner/src/labels.ts",
+        "apps/workbench-runner/test/runner-boot.test.ts"
+      ],
+      "scope": "提供独立可部署的 `workbench-runner` 可执行入口：加载本地状态目录与设备密钥、通过出站 WSS（NAT 友好，无需 Runner 暴露公网入站端口）主动连接 Control、完成 challenge-response 认证并上报静态/动态能力标签、接入 SessionHost 与 artifact 传输 handler、支持优雅 drain 与状态目录隔离。",
+      "nonGoals": [
+        "不实现 system service plist/unit 安装（归 M5-RUN-04）",
+        "不监听公网入站端口"
+      ],
+      "interfaces": [
+        "`apps/workbench-runner/package.json` name `@wb/workbench-runner`，`bin: { 'workbench-runner': './dist/main.js' }`，`scripts.start: 'node dist/main.js'`、`scripts.dev: 'tsx watch src/main.ts'`（保留 `source` 条件 exports 让 tsx 免预编译直接跑）",
+        "CLI/env 配置（Zod 校验）：`--state-dir DIR`（默认 `~/.workbench-runner`，0700，可用 env `WB_RUNNER_STATE_DIR`）、`--control-url wss://host:port/runner`（env `WB_CONTROL_URL`）、`--device-name NAME`、`--label key=value`（可多次）、`--drain-timeout-ms MS`（默认 30000）；绝不把 pairing secret 长期留在 argv（首次配对用 `--enroll-token-file PATH` 或一次性交互 stdin，读完即弃）",
+        "`collectRunnerLabels({ overrides, probe })` 返回 `{ os: process.platform, arch: process.arch, hostname（脱敏可选 hash）, tags: string[], platforms: ['ios'?,'android'?], capabilities: { simctl, baguette, gradle, maestro, omp }, maxConcurrentJobs, projectKeys: string[], gitVersion }`：探测可执行文件用 `which`/spawn `--version`（限时 3s），失败标 false 不阻塞启动",
+        "出站连接生命周期：启动 → 加载/生成设备密钥（`M5-SEC-01`）→ 若未 enroll 则用一次性邀请码换取 `runner:enroll` 凭证并持久化 credential → challenge 签名握手 → 上报 labels + `runner_generation`（每次进程启动随机或单调递增）→ 维持心跳与 `M5-PRO-02` 事件同步 → 断线指数退避重连 → `SIGTERM/SIGINT` 进入 `draining`（拒绝新 `session.open`/新任务，通知 Control，等待在跑 turn 完成或在 drainTimeoutMs 内 interrupt 并 checkpoint，最后 close 退出码 0）"
+      ],
+      "steps": [
+        "写 `apps/workbench-runner/package.json` 与 `tsconfig.json`（exports `./package.json` 可选，依赖 `@wb/runner-remote`、`@wb/protocol`、`@wb/contracts`）",
+        "实现 `config.ts`（Zod 解析与 0700 目录初始化）、`labels.ts`（系统/工具链探测，支持 `--label` 覆盖合并）",
+        "实现 `dial.ts`：用 `M5-PRO-01` WssClient 连接 Control，完成设备签名 challenge 与 enroll 交换，挂接 `RunnerSessionHost`（`M5-RUN-02`）与 `M5-PRO-03` artifact 接收 handler、应用 `M5-RAT-01` 入站速率限制",
+        "实现 `main.ts`：组合上述模块 + 心跳 + 优雅 drain；测试通过 `tsx src/main.ts` 或直接 import `startRunnerProcess(config)` 在子进程/同进程内配合本地假 Control WSS server 验证"
+      ],
+      "tests": [
+        "启动真实 Runner 子进程（临时 `--state-dir`）连本地假 Control WSS server：握手成功且上报 labels 含正确 `os`/`arch`",
+        "向假 Control 发送重复 `commandId` 的 open/prompt 命令：Runner 不重复创建 session",
+        "运行中给 Runner 子进程发 SIGTERM：进入 draining 后拒绝新 session.open，已在跑的短任务完成后进程以 exit code 0 退出",
+        "错误设备密钥签名握手被假 Control 拒绝后，Runner 按退避重试且不崩溃死循环（限制测试观察窗口内尝试次数有界）"
+      ],
+      "verify": [
+        "pnpm exec vitest run apps/workbench-runner/test/runner-boot.test.ts",
+        "pnpm --filter @wb/workbench-runner exec tsc -p tsconfig.json --noEmit",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "Runner 只发起出站连接，不监听任何 TCP 端口",
+        "state-dir 目录权限 0700、私钥 0600，测试只使用临时目录"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-RUN-04",
+      "title": "用户级 service manager（launchd/systemd user 无 sudo）与 `wb runner` 安装管理命令",
+      "stream": "remote-runner",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@wb/runner-remote", "@wb/wb"],
+      "dependsOn": ["M5-RUN-03", "M0-CLI-01"],
+      "files": [
+        "packages/runner-remote/src/service-manager.ts",
+        "scripts/install-runner.mjs",
+        "apps/wb/src/commands/runner.ts",
+        "packages/runner-remote/test/service-manager.test.ts"
+      ],
+      "scope": "提供 Runner 作为用户级后台服务驻留的能力：生成 macOS LaunchAgent plist 与 Linux systemd `--user` unit（绝不使用 sudo 或系统域 `/Library/LaunchDaemons`），提供幂等安装/卸载脚本与自动发现的 `wb runner` CLI 命令；所有测试仅生成到临时目录并做语法 lint，绝不加载/卸载用户真实服务。",
+      "nonGoals": [
+        "不使用 sudo、不写 `/Library` 或 `/etc`",
+        "不在 verify 中执行真实 `launchctl bootstrap/bootout` 或 `systemctl --user enable/start`",
+        "不修改 `apps/wb/package.json` 或 `apps/wb/src/bin.ts`（走命令目录自动发现）"
+      ],
+      "interfaces": [
+        "`renderLaunchAgentPlist({ label='so.workbench.runner', programArgs, workingDirectory, stdoutPath, stderrPath, envAllowlist, runAtLoad=true })`：生成合法 XML plist（字符串转义 XML 特殊字符），只放白名单环境变量（PATH、HOME、LANG、WB_RUNNER_* 非敏感项），敏感 token 绝不写 plist EnvironmentVariables",
+        "`renderSystemdUserUnit({ description, execStart, workingDirectory, environmentFile, restartSec=5 })`：生成 `[Unit]/[Service]/[Install]` unit，`Restart=on-failure`、`KillSignal=SIGTERM`、`TimeoutStopSec=45`",
+        "`ServiceManager` 接口：`renderPlan(targetDir)` 纯函数返回待写文件列表；`install({ targetDir, dryRun })` 默认在测试传入临时 `targetDir` 时只写文件不执行任何 launchctl/systemctl；真实启用（仅用户手动运行脚本且显式 `--apply`）才调用 `launchctl bootstrap gui/<uid> <plist>` 或 `systemctl --user daemon-reload`",
+        "`scripts/install-runner.mjs` 支持 `--dry-run --out <dir>`（只打印将执行动作并把 plist/unit 写到 `<dir>`）、`--platform darwin|linux`（默认 `process.platform`）",
+        "`apps/wb/src/commands/runner.ts` 导出 `export const command = { name:'runner', summary, flags, run(args, ctx) }`：支持子命令 `runner render-service --out DIR`、`runner status`（查询本地 runner 状态目录/pid 文件或 RPC `remote.runner.list`）、`runner enroll --control URL --invite-file PATH`（本地生成密钥并发起配对，不打印私钥）"
+      ],
+      "steps": [
+        "实现 `service-manager.ts` XML plist 与 systemd unit 生成器（处理路径空格、XML 转义 `&<>`、日志目录预创建路径）",
+        "实现 `scripts/install-runner.mjs`：`--dry-run --out` 完全无副作用于系统目录；不带 `--apply` 时拒绝调用 launchctl/systemctl",
+        "实现 `apps/wb/src/commands/runner.ts`（遵循 `M0-CLI-01` `command` 导出契约，`ctx.json` 为 true 时 stdout 只输出 JSON）",
+        "测试在临时目录生成 plist/unit，darwin 上可用 `plutil -lint <plistPath>`（只读校验）验证 XML 合法性，并断言内容不含私钥/token"
+      ],
+      "tests": [
+        "`renderLaunchAgentPlist` 生成的 plist 通过 `plutil -lint`（macOS）且 `ProgramArguments` 为数组形式无 shell 拼接",
+        "路径含空格与 `&` 时 plist XML 转义正确",
+        "`install({ targetDir: tmpDir })` 与 `install-runner.mjs --dry-run --out tmpDir` 只写 tmpDir 且未 spawn launchctl/systemctl（用 spy/假 PATH bin 断言）",
+        "`wb runner` 命令模块导出符合 `command` schema 且 flags 含 `--json` 支持"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/runner-remote/test/service-manager.test.ts",
+        "node scripts/install-runner.mjs --dry-run --platform darwin --out \"$(mktemp -d)\"",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "代码与 verify 中无 `sudo`、`launchctl bootout gui/` 对真实用户域的调用",
+        "不修改 `apps/wb/package.json` 或 `apps/wb/src/bin.ts`"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-XFR-01",
+      "title": "`WorkspaceBundle` 跨机工作区导出/导入（treeHash 对齐与防路径穿越）",
+      "stream": "remote-transfer",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/workspace"],
+      "dependsOn": ["M5-PRO-03", "M0-WSM-01", "M0-ART-01"],
+      "files": [
+        "packages/workspace/src/bundle/archive.ts",
+        "packages/workspace/src/bundle/export.ts",
+        "packages/workspace/src/bundle/import.ts",
+        "packages/workspace/test/workspace-bundle.test.ts"
+      ],
+      "scope": "实现可跨机器搬运工作区代码状态的 `WorkspaceBundle`：包含基线/分支 git bundle 提交对象、未提交修改与未跟踪文件的确定性归档、逐文件 sha256 与整体 manifest，导入到目标 Runner 隔离目录后计算出的 `treeHash` 必须与原工作区完全一致；同时严防恶意归档路径穿越与符号链接逃逸。",
+      "nonGoals": [
+        "不搬运 `node_modules`、`.git/hooks`、`.workbench` 状态目录或用户全局 git 配置",
+        "不修改 `packages/workspace/package.json`（实现放 `src/bundle/` 新子目录）"
+      ],
+      "interfaces": [
+        "`exportWorkspaceBundle({ worktreeRoot, baseRef, outDir, limits?: {maxFileBytes, maxTotalBytes, maxFiles}, excludePatterns? }) -> Promise<{ archivePath, manifestPath, treeHash, manifest }>`",
+        "归档内容：`manifest.json`（schemaVersion:1、baseCommitSha、headCommitSha、branchName、files: 有序数组 `{path, mode, sizeBytes, sha256, kind:'file'}`、treeHash、createdAt）+ `commits.bundle`（`git bundle create` 包含 `baseRef` 到 `HEAD` 的可达提交，导入端校验）+ `files.tar`（纯 TS 实现的确定性 ustar 写入器：固定排序、uid/gid=0、mtime=0，不用外部 tar 避免平台差异）",
+        "`treeHash` 计算与验证直接复用 `@wb/workspace` 已有 tree 模块（`import { computeTreeHash } from '@wb/workspace/tree'` 或同包相对路径 `../tree.ts`）：导出前在工作区临时 index 计算（遵循 `M0-WSM-01` 不污染真实 index 的约定），导入完成后对目标目录同样计算并断言相等",
+        "`importWorkspaceBundle({ archivePath, manifestPath, targetDir, verifyTreeHash=true })`：targetDir 必须为空目录或新建目录（0700）；逐项拒绝：绝对路径、`..` 路径段、反斜杠盘符、NUL 字节、符号链接（S_ISLNK）与硬链接、设备文件、超过 `maxTotalBytes` 的解压膨胀；写文件用 `'wx'` 防覆盖冲突"
+      ],
+      "steps": [
+        "实现 `archive.ts` 最小 ustar 编码/流式解码器（header 512 字节、checksum 校验、长文件名用 prefix/name 字段合法拆分 ≤255 字节，超限明确报错而非静默截断）",
+        "实现 `export.ts`：用 `M0-WSM-01` 的 git 限流/argv 安全封装列出 `git ls-files --cached --others --exclude-standard -z` 与 `git diff` 状态，收集普通文件并计算 sha256；写 git bundle 并打包",
+        "实现 `import.ts`：先验证 manifest schema 与签名/哈希清单 → 安全解包 files.tar → `git clone`/fetch 本地 `commits.bundle` 还原 `.git` 并 checkout 对应 HEAD（或用 `git read-tree`/`git checkout-index` 重建临时 index）→ 计算 `treeHash` 与 manifest 对比",
+        "编写安全测试：手工构造含 `../../evil.txt`、绝对路径 `/tmp/evil`、symlink 指向外部的恶意 tar 条目，确认全部被拒绝且目标目录外没有任何文件被创建"
+      ],
+      "tests": [
+        "包含未提交修改 + 新未跟踪文件 + 多字节中文文件名 + 可执行权限文件（0755）的工作区导出再导入后，`treeHash` 完全一致且文件内容/权限一致",
+        "恶意 `../escape`、绝对路径、symlink 条目在导入时抛错且目标目录外文件未被触碰",
+        "超过 `maxTotalBytes` 限制时提前中止导入并清理不完整 targetDir 内容（保留错误现场在隔离子目录或报告）",
+        "超大 node_modules 目录存在时不会被打进 bundle"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/workspace/test/workspace-bundle.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "导入后 `treeHash` 与导出侧一致是硬性验收条件，不一致必须抛错",
+        "tar 解析不拼接 shell 命令，不信任归档内任何路径字符串"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-XFR-02",
+      "title": "omp 跨机会话 `pack/unpack`、归属迁移标记与源端写者租约释放检查",
+      "stream": "remote-transfer",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@wb/context", "@wb/runner-remote"],
+      "dependsOn": ["M5-XFR-01", "M5-RUN-02", "M1-CTX-01", "M1-CTX-08"],
+      "files": [
+        "packages/context/src/migrate/session-manifest.ts",
+        "packages/context/src/migrate/pack-session.ts",
+        "packages/runner-remote/src/session-transfer.ts",
+        "packages/runner-remote/test/session-transfer.test.ts"
+      ],
+      "scope": "实现 omp 会话跨 Runner 迁移闭环：源 Runner 优雅 pause/关闭本地写者并释放会话写租约 → 打包 omp 会话目录（JSONL 会话日志、相关状态文件与 manifest，可选随附 WorkspaceBundle）→ 传输到目标 Runner → 目标解包并改写绝对路径引用（若 cwd 变化）→ 标记源会话已迁移（防双活）→ 目标用 `AgentDriver` fork/open 恢复继续执行。",
+      "nonGoals": [
+        "不做在线双写同时执行（迁移是严格的串行交接 handoff，不是多主复制）",
+        "不使用交互式 `omp` import flags 或 Claude 转换器（迁移的是原生 omp 会话）",
+        "不修改 `packages/context/package.json`"
+      ],
+      "interfaces": [
+        "`SessionBundleManifest`（`session-manifest.ts` Zod schema）：`{ schemaVersion:1, harnessKind:'omp', sourceSessionId, sourceCwd, cwdRelativeToWorkspace?: boolean, sourceWorkspaceTreeHash?, files: [{relPath, sha256, sizeBytes}], ompVersion?: string, packedAt, sourceLeaseReleased: boolean, migrationNonce }`",
+        "`packOmpSession({ sessionFilePath, sourceCwd, sourceWorkspaceTreeHash, assertWriteLeaseReleased: () => Promise<boolean>, outDir })`：调用方必须传入租约释放断言（未释放时拒绝 pack 或只产出只读快照副本并标 `sourceLeaseReleased:false` 禁止后续 resume 写）；流式复制 JSONL 并逐行校验可解析 JSON（最后一行撕裂写入做截断保护并记录 `truncatedTail:true` 到 manifest）",
+        "omp JSONL 内 cwd/路径引用处理：默认要求目标 workspace 映射通过显式 `pathMappings: Array<{from, to}>` 提供，只在 JSONL 结构化字段（如 `cwd`）精确替换前缀，不全局盲替换文本内容中的普通字符串（避免篡改代码内容）；若 omp 原生 `--resume` 只依赖 session id 与 cwd 匹配，记录目标 cwd 与 session 文件放置目录规则并在测试中核验",
+        "`RunnerSessionTransfer`（`runner-remote/src/session-transfer.ts`）：`prepareHandoff({ bindingId, targetRunnerId })` 在源端 `interrupt` settle → `close` handle → 确认 lease 释放 → 调 `packOmpSession` → 经 `M5-PRO-03` 发送 bundle；`acceptHandoff` 在目标端解包到目标 state 目录（路径安全校验复用 XFR-01 规则）→ 校验文件 sha256 → 标记源 binding `movedTo: {runnerId, migrationNonce}`（源端拒绝任何后续 `send/steer` 到已迁出 binding）→ 目标端 `driver.open({ resumeSessionPath })`"
+      ],
+      "steps": [
+        "编写 `session-manifest.ts` schema 与 `pack-session.ts` JSONL 逐行校验/尾行截断检测/流式打包（复用 `WorkspaceBundle` 的 tar 或纯文件 manifest 目录打包）",
+        "调研本机 omp 19.x session 文件存放规则（只读查看已安装 omp 包代码/文档，不触发模型调用）：确认 session 文件路径与 `--cwd` 的关系、`resume` 指定 session 文件方式，把结论写进 `session-manifest.ts` 注释/接口文档并在测试中 mock 验证",
+        "实现 `session-transfer.ts`：源端 `movedBindings` 持久标记（写入 Runner 本地 receipts DB 或专用小表）拦截后续写操作；目标端解包校验 hash 后通过 `SessionHost` 打开新 binding 并关联原 logical session/thread id",
+        "测试使用完全合成、无真实 API 密钥、无模型调用的 JSONL fixture（手写 10–50 行 omp 风格 JSONL 消息与 tool 记录）"
+      ],
+      "tests": [
+        "源写者租约未释放（`assertWriteLeaseReleased` 返回 false）时尝试可写迁移直接失败，不产生产生双写风险的包",
+        "源端完成 handoff 后再向旧 `RemoteAgentSessionHandle` 发 `send`/`steer`，源端返回明确 `SESSION_MOVED` 错误而不唤醒本地旧 session",
+        "含撕裂尾行（半行 JSON）的 JSONL 打包时截断到最后完整换行并在 manifest 标 `truncatedTail:true`",
+        "目标端解包后所有文件 sha256 与 manifest 一致，路径映射只改 cwd 字段不改消息正文中的同名字符串"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/runner-remote/test/session-transfer.test.ts",
+        "pnpm --filter @wb/context exec tsc -p tsconfig.json --noEmit",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "迁移流程严格串行：源端停写并关句柄早于目标端恢复写",
+        "测试不调用任何付费模型、不修改用户真实 `~/.omp` 目录"
+      ],
+      "gateKind": "contract"
+    },
+    {
+      "id": "M5-XFR-03",
+      "title": "`omp auth-gateway` 凭证代理与 Runner 沙箱 `models.yml` 生成",
+      "stream": "remote-transfer",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@wb/runner-remote"],
+      "dependsOn": ["M5-RUN-03", "M5-RAT-01"],
+      "files": [
+        "packages/runner-remote/src/auth-gateway/server.ts",
+        "packages/runner-remote/src/auth-gateway/models-config.ts",
+        "packages/runner-remote/src/auth-gateway/budget.ts",
+        "packages/runner-remote/test/auth-gateway.test.ts"
+      ],
+      "scope": "避免把用户的 Anthropic/OpenAI 长期 API Key 复制到每台 Runner 机器：Runner 上的 omp 通过 `models.yml` 指向 auth-gateway（支持跑在 Control 侧或 Runner 本地回环地址的代理），网关持有上游凭证并注入 `Authorization`/`x-api-key` 头转发请求，同时强制模型白名单、每次任务硬预算与并发上限、用量统计与脱敏审计。",
+      "nonGoals": [
+        "不修改用户真实的 `~/.omp/agent/models.yml`（只为 Runner 托管的每个 binding 生成隔离 OMP 配置目录或 `--config` 指定文件）",
+        "测试中绝不读取真实环境里的 API Key 或访问真实模型上游（全部指向本地 `127.0.0.1` 假上游 HTTP server）",
+        "不修改 `packages/runner-remote/package.json`"
+      ],
+      "interfaces": [
+        "`startAuthGateway({ bindHost='127.0.0.1', port=0, upstreamBaseUrl, credentialProvider: () => Promise<{headerName:'Authorization'|'x-api-key', headerValue:string}>, allowedModels: string[], budget: GatewayBudget, maxBodyBytes=16MB, maxConcurrency=4 })`：返回 `{ port, close(), usageSnapshot() }`",
+        "认证与授权：客户端（omp）请求携带 gateway 签发的短期 per-binding bearer token（`Authorization: Bearer wb-gw-<random>`，仅存内存哈希映射 `{tokenHash, bindingId, modelAllowlist, budgetUsdCents, spentUsdCents, expiresAt}`）；网关验证 token 与目标 model 白名单，把上游真实 key 写入上游 header，**剥离**入站 `Authorization`/`x-api-key`/`cookie` 后再加真实凭证，绝不把真实 key 回写给客户端或写进错误响应",
+        "预算与限流（`budget.ts`）：`GatewayBudget` 支持 pre-check（估算 prompt token 上限 + max_tokens 预估是否超预算，超了直接 429/402 拒绝）与 post-check（解析非流式 `usage` 字段或流式 SSE `message_delta`/`response.completed` 中的 token usage，按注入的 `PricingTable` 折算美元累加；达到硬上限后拒绝该 binding 新请求但允许已开始的流式响应读完收尾）",
+        "`renderRunnerModelsYml({ gatewayBaseUrl, providerModelEntries, defaultModel, bindingTokenEnvRef })`：生成隔离 `models.yml` 文本（YAML 字符串安全转义或 JSON 兼容子集——YAML 1.2 是 JSON 超集，优先用 `JSON.stringify` 产出合法 YAML/JSON 结构避免手写缩进注入），baseUrl 指向 `http://127.0.0.1:<port>/...` 或配置的网关地址，apiKey 引用环境变量名而不内联明文到共享文件（或写入 0600 权限的 per-binding 临时文件并在 close 时删除）",
+        "流式转发：使用 Node 内置 `fetch`（undici）转发 SSE 并保持背压，客户端断开立即 abort 上游请求防止空跑烧钱；上游 4xx/5xx 状态码与 body 摘要透传前过滤可能回显的凭证片段"
+      ],
+      "steps": [
+        "实现 `budget.ts`：PricingTable（每百万 input/output token 价格，可配置默认值）、per-binding 花费累加器、并发计数器与 pre-check 估算器",
+        "实现 `models-config.ts`：生成合法 JSON 语法的 YAML（经 `node:yaml`? 无依赖则用 JSON.stringify，确认 omp `models.yml` 解析器为 YAML 兼容 JSON——在步骤里只读核验本机 omp 的 YAML 解析库）并写 0600 权限临时文件",
+        "实现 `server.ts`：`node:http` server 解析请求 JSON 校验 model 白名单与 body 大小上限、剥离客户端凭证头、注入 `credentialProvider` 真实头、转发至 `upstreamBaseUrl`（支持上游路径前缀拼接）、SSE 透传时按行扫描 usage 事件更新花费、绑定关闭后清理临时 models 文件",
+        "测试用 `node:http` 在 `127.0.0.1` 随机端口起假上游 server（返回固定 JSON usage 与多 chunk SSE `data:` 事件，记录收到的 headers/body）配合假凭证 `sk-test-fake-secret` 跑全部场景"
+      ],
+      "tests": [
+        "omp 客户端带 gateway token 请求成功到达假上游，且假上游收到的 `Authorization`/`x-api-key` 是 credentialProvider 提供的值，**不包含**客户端原始 gateway token",
+        "请求 model 不在 `allowedModels` 时网关直接拒绝（假上游收到 0 个请求）",
+        "预算设为 $0.01，第一次响应 usage 折算 $0.012 后，该 binding 下一次请求被预算拒绝；其他未超预算 binding 仍可正常请求",
+        "客户端中途 abort SSE 请求时假上游的 response `close` 事件被触发（上游流被取消）；所有响应与日志不含 `sk-test-fake-secret`"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/runner-remote/test/auth-gateway.test.ts",
+        "pnpm --filter @wb/runner-remote exec tsc -p tsconfig.json --noEmit"
+      ],
+      "acceptance": [
+        "真实上游凭证永不落盘到 Runner `models.yml`，也绝不出现在网关响应或错误日志中",
+        "默认只绑 `127.0.0.1`（跨机网关模式需由 Control 侧鉴权+加密通道显式开启并另行评审）"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-SCH-01",
+      "title": "多 Runner 能力标签放置策略、仓库亲和与禁止隐式回退本地",
+      "stream": "remote-scheduler",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/runner-remote"],
+      "dependsOn": ["M5-RUN-03"],
+      "files": [
+        "packages/runner-remote/src/placement/policy.ts",
+        "packages/runner-remote/src/placement/registry.ts",
+        "packages/runner-remote/src/placement/project-key.ts",
+        "packages/runner-remote/test/placement.test.ts"
+      ],
+      "scope": "实现 Control 侧多 Runner 注册表与放置决策器：按任务需求（平台 iOS/Android/Linux/macOS、模拟器能力、工具链标签、仓库亲和、并发余量、负载评分）挑选目标 Runner；明确保证远端指定平台失败时绝不静默回退到本机执行（避免 Mac 专用 iOS 任务被丢到 Linux 或污染本机环境）。",
+      "nonGoals": [
+        "不实现分布式租约扣留/fencing 执行（归 M5-SCH-02）",
+        "不修改 `packages/orchestration/package.json`（策略独立放在 runner-remote/placement）"
+      ],
+      "interfaces": [
+        "`RunnerRegistry`（`registry.ts`）：内存 + 可注入持久化回调维护 `remote_runners` 状态镜像（`online/draining/quarantined/offline`、labels、capabilities、`activeSlots`、`runnerGeneration`）；`upsertHeartbeat(principalId, { labels, runnerGeneration, activeSlots, seq })` 若 `runnerGeneration` 小于已记录值则忽略旧代心跳防乱序覆盖",
+        "`PlacementRequirement` Zod schema：`{ os?: 'darwin'|'linux'|'any', platforms?: Array<'ios'|'android'>, requiredTags?: string[], requiredCapabilities?: string[], projectKey?: string, preferLocal?: boolean, allowLocalFallback?: boolean /* 默认 false */, minFreeSlots?: number }`",
+        "`placeRunner({ requirement, runners, localRunnerId, now }) -> { decision:'assigned', runnerId, score, reasons } | { decision:'queued', reason, missingRequirements } | { decision:'rejected', reason }` 纯函数：先硬过滤（状态必须 online、os/platform/tags/capabilities 全满足、`activeSlots < maxConcurrentJobs`），再打分（同 `projectKey` 缓存亲和 +20、preferLocal 且本机满足条件 +15、空闲槽位多 +分），明确本地也是通过同一 `localRunnerId` 注册项参与匹配而非特殊兜底分支",
+        "`normalizeGitProjectKey(remoteUrl: string | null | undefined): string | null`（`project-key.ts`）：支持 `git@host:group/sub/repo.git`、`ssh://git@host:2222/group/repo.git`、`https://user:token@host/group/repo.git`、`file:///path`（file 协议返回 null 防本机路径跨机误配）→ 统一规范化为小写 host + `/` + 去 `.git` 的 namespace/repo（去凭据、去尾斜杠、去默认端口）"
+      ],
+      "steps": [
+        "实现 `project-key.ts` URL/SCP 风格解析（用 `node:url` URL 解析处理 ssh/https，手写 scp 风格 `host:path` 分割，绝不把 username/password 带进 projectKey）",
+        "实现 `registry.ts` Runner 状态表与心跳代际保护、心跳超时标记 offline 纯函数 `expireStaleRunners(now, ttlMs)`",
+        "实现 `policy.ts` 硬过滤 + 加权打分 + 决策原因可解释字符串列表；硬写 `allowLocalFallback` 默认 false：显式要求 `os:'darwin', platforms:['ios']` 而池内只有 Linux Runner 时返回 `queued` 或 `rejected`，绝不挑选本机非匹配项",
+        "编写表格驱动单测覆盖 Mac+iOS、Linux+Android、双平台 Runner、满载排队、draining/quarantined 排除、旧 generation 心跳忽略与各种 remote URL 规范化"
+      ],
+      "tests": [
+        "需求 `{os:'darwin', platforms:['ios'], allowLocalFallback:false}` 且本机 Linux、远端 Mac 满载时返回 `queued` 而不是分给本机 Linux",
+        "`git@gitlab.example.com:group/sub/repo.git` 与 `https://oauth2:secret@gitlab.example.com/group/sub/repo.git` 归一化为同一个 `gitlab.example.com/group/sub/repo` 且不含 `secret`",
+        "`runnerGeneration: 5` 在线后收到迟到的 `runnerGeneration: 3` 心跳不会把 runner 状态改回旧数据",
+        "`quarantined` 与 `draining` 状态 Runner 得分阶段前已被过滤"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/runner-remote/test/placement.test.ts",
+        "pnpm --filter @wb/runner-remote exec tsc -p tsconfig.json --noEmit"
+      ],
+      "acceptance": [
+        "`allowLocalFallback` 默认值为 false 且有回归测试守护",
+        "不修改 `packages/runner-remote/package.json`"
+      ],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M5-SCH-02",
+      "title": "分布式写者租约、网络分区 fencing 与失联设备隔离（quarantine）",
+      "stream": "remote-scheduler",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/runner-remote"],
+      "dependsOn": ["M5-SCH-01", "M3-DEV-02"],
+      "files": [
+        "packages/runner-remote/src/distributed-leases/broker.ts",
+        "packages/runner-remote/src/distributed-leases/fence-enforcer.ts",
+        "packages/runner-remote/src/distributed-leases/quarantine.ts",
+        "packages/runner-remote/test/distributed-leases.test.ts"
+      ],
+      "scope": "防止网络分区下脑裂双写：Control 侧对 `threadId`/`worktreeId`/`workspaceKey` 发放带单调递增 `fencingToken`、租约 TTL 与 holder（`runnerPrincipalId + runnerGeneration`）绑定的分布式租约；Runner 侧每次写操作与结果提交都校验 fencing；心跳失联或 runnerGeneration 不明的设备进入 quarantine，隔离期间不被分配新任务也不被盲目擦除/重启其上进程。",
+      "nonGoals": [
+        "不替换本机设备模拟器 `DeviceBroker`（设备租约由 `M3-DEV-02` 负责，本任务负责跨机写者/工作区/任务执行租约）",
+        "不使用 Redis/etcd 等外部组件（基于 Control SQLite 事务条件更新，单写者账本保证强一致）"
+      ],
+      "interfaces": [
+        "`DistributedLeaseBroker`（`broker.ts`）：使用注入的 Control SQLite db handle，读写已由 `005_remote.sql` 迁移建立的 `distributed_leases` 表（**禁止在代码里 `CREATE TABLE IF NOT EXISTS` 绕过迁移账本**）；每次 acquire/过期抢占严格在 `BEGIN IMMEDIATE` 同步事务内基于现有行 `fencing_token + 1` 递增（或专用单调 sequence 表行，同样须在 005 内定义）确保 token 单调不复用；`acquire({ resourceKey, holderPrincipal, holderGeneration, ttlMs, now })` 仅在无有效租约或已过期时成功；`renew`、`release` 都要求 `fencingToken` 与 holder 精确匹配；测试通过 `runMigrations` 在临时 `node:sqlite` 库执行 001..005 后构造实例",
+        "`FenceEnforcer`（`fence-enforcer.ts`）：纯函数/轻量类 `assertWriteAllowed({ lease, presentedToken, holderPrincipal, holderGeneration, now })` 返回 `Result<ok, STALE_GENERATION | SESSION_LEASED>`；任何写结果提交（evidence 落盘、git push 前检查、artifact link）都必须经过 `assertWriteAllowed`",
+        "`QuarantineManager`（`quarantine.ts`）：状态机 `healthy → suspect（连续 2 次心跳延迟）→ quarantined（失联超 TTL 或 fencing 冲突报告或 generation 不一致）→ draining_recover（显式 reconcile 后）→ online`；`quarantine(reason)` 立即撤销该 runner 未开始的排队分配，并把其名下 in-flight 任务标记为 `interrupted_unknown`（不自动重跑，防止旧 runner 其实还在跑造成双写）；绝不调用任何远程 kill/wipe 命令作为隔离动作",
+        "Runner 端本地 fence 联动：当 Control 下发更高 `fencingToken` 或收到 `lease_revoked` 通知时，Runner 立即阻断对应本地 binding 的新 prompt/steer 并按安全策略 pause（复用 `M5-RUN-01` `FenceGuard`）"
+      ],
+      "steps": [
+        "实现 `broker.ts` 基于 `BEGIN IMMEDIATE` 的 acquire/renew/release 原子 SQL 逻辑（纯同步 `node:sqlite` 事务，事务内无 await）",
+        "实现 `fence-enforcer.ts` 校验逻辑与统一错误码（`STALE_GENERATION` 复用 `M0-CON-01` 错误码常量）",
+        "实现 `quarantine.ts` 状态转换表与动作列表（纯函数 `reduceQuarantine(state, event)` 输出状态与新 effect，如 `cancel_queued`、`mark_attempt_unknown`、`record_audit`），由调用方执行副作用",
+        "编写并发分区测试：模拟 Runner A 持租约后网络断开 → TTL 到期后 Runner B 获得新 fencingToken → Runner A 恢复网络带着旧 token 提交写操作被 Control 和 Runner 本地双向拒绝"
+      ],
+      "tests": [
+        "同一 resourceKey 在 50 个并发 acquire 中只有未过期持有者或最新递增 token 有效，任意时刻最多 1 个未过期租约",
+        "租约过期被 B 以 token=2 接管后，A 持 token=1 的 `assertWriteAllowed` 100% 返回 `STALE_GENERATION`",
+        "Runner 失联进入 quarantine 后：不接收新 placement、旧 in-flight 状态为 `interrupted_unknown`（不是自动重新执行），audit 记录 quarantine 原因",
+        "错误 holderGeneration（旧进程重启后冒充原 generation）的 renew 请求失败"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/runner-remote/test/distributed-leases.test.ts",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "任何抢占新租约都严格递增 `fencing_token`，即使旧租约是正常 release 也不复用 token",
+        "quarantine 动作集合中不包含 kill 进程或擦除设备"
+      ],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M5-SCH-03",
+      "title": "远端断线重连恢复对账（Runner Inventory 与 Control 账本对齐）",
+      "stream": "remote-scheduler",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@wb/runner-remote"],
+      "dependsOn": ["M5-SCH-02", "M5-RUN-02"],
+      "files": [
+        "packages/runner-remote/src/recovery/runner-inventory.ts",
+        "packages/runner-remote/src/recovery/remote-reconcile.ts",
+        "packages/runner-remote/src/session-host.ts",
+        "packages/runner-remote/test/remote-reconcile.test.ts"
+      ],
+      "scope": "实现 Runner 重连或 Control 重启后的状态对账器：Runner 上报本地真实存活的 session/binding/attempt 清单、已执行 command receipts 水位与事件 spool 未确认区间；Control 将本地 `remote_runs`/租约账本与之对比，产出确定性修复动作（收养合法存活会话、废弃失联孤儿 attempt、补拉缺失事件、终止冲突旧代 session），避免重启后重复派发 prompt。",
+      "nonGoals": [
+        "不自动把状态不明的在跑 turn 盲目重跑一遍（未知状态先对账再决策）",
+        "不修改 `packages/runner-remote/package.json`"
+      ],
+      "interfaces": [
+        "`collectRunnerInventory(sessionHost, receiptStore, eventSpool)`：返回 `{ runnerPrincipalId, runnerGeneration, activeBindings: [{bindingId, sessionId, state, currentTurnId?, lastBindingSeq}], receiptsHighWater: [{commandId, state}], unackedEventRange: {minSeq, maxSeq, count} }`",
+        "`reconcileRunnerState({ controlView, inventory, leaseCheck })` 纯函数返回 `ReconcileAction[]`：action 类型 `adopt_session`（Control 认为 active 且 runner 上仍活着且租约仍属于该 runner+generation）、`close_orphan_session`（Runner 上活着但 Control 无对应 active 任务或租约已判死→下发 `session.close` 安全关闭，不再发新 prompt）、`mark_attempt_lost`（Control 认为 running 但 Runner 上报不存在且 receipt 无 done→标 `lost/interrupted` 并交由上层策略决定是否新建 attempt 而非原地重发同 prompt）、`resend_spooled_events`（按 unackedEventRange 补发）、`reconcile_receipt`（把 Runner 已 done 而 Control 未收到响应的 command result 回填给 Control command ledger）",
+        "对账流程幂等：同一 inventory 重复执行两次 `reconcileRunnerState` 第二次产出的新副作用动作数为 0（已 apply 的动作有 actionId 记录或状态已收敛）",
+        "对账完成前该 Runner 在 `RunnerRegistry` 标记 `reconciling`（对 `M5-SCH-01` 的 placement 而言视为不可分配新任务，通过 placement 硬过滤要求的 `status==='online'` 实现：对账完成才把 registry 状态置回 online）"
+      ],
+      "steps": [
+        "实现 `runner-inventory.ts`：从 `RunnerSessionHost.listBindings()` 读取活跃句柄摘要（bindingId、sessionId、state、currentTurnId、lastBindingSeq）并结合 `M5-RUN-01` `RunnerReceiptStore`/`EventSpool` 汇总 receipts 高水位与未确认事件区间",
+        "在 `packages/runner-remote/src/session-host.ts` 上补充只读方法 `listBindings(): ActiveBindingSummary[]`（本任务 `dependsOn` 含 `M5-RUN-02` 属于有序修改，禁止改动既有 open/close/send 行为语义）并在 `session-host` 相关测试中补一条只读回归断言",
+        "实现 `remote-reconcile.ts` 纯函数 diff 引擎与 action 执行器（执行器逐条写审计日志，actionId = sha256(runnerPrincipalId+runnerGeneration+type+bindingId+inventoryRevision) 防重复执行）",
+        "编写测试覆盖 6 类典型分歧（正常一致、孤儿 session、丢失 binding、done receipt 未回传、事件 spool 未 ack、runner 重启后旧 generation session 残留）"
+      ],
+      "tests": [
+        "Control 记录 attempt 正在 running 但 Runner inventory 中该 binding 不存在且 receipt 为 done：产生 `reconcile_receipt` + `mark_attempt_lost`（若 outcome 已明确完成则不重复重跑）而不是直接重新发 prompt",
+        "Runner 上存在 Control 已取消任务的孤儿 session：产出 `close_orphan_session` 动作，且执行一次后再次对账产出 0 个动作",
+        "对账期间 placement 不会把新任务分给 `reconciling` 状态 Runner（联合 `placement/policy.ts` 测试）",
+        "同一批 action 重放两次，Runner 侧 command receipts 去重保证 close 等幂等命令只生效一次"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/runner-remote/test/remote-reconcile.test.ts",
+        "pnpm --filter @wb/runner-remote exec tsc -p tsconfig.json --noEmit",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "对账逻辑不盲目重发 prompt，所有恢复动作可解释且幂等",
+        "任何对 `session-host.ts` 的修改仅为向后兼容的只读方法且不与并行任务冲突"
+      ],
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-WAP-01",
+      "title": "`web-remote` 独立 Web API/SSE 服务：fragment 配对换 Cookie+CSRF、幂等 Gate 审批与任务/证据接口",
+      "stream": "remote-web-api",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/web-remote"],
+      "dependsOn": ["M5-SEC-02", "M5-PRO-02", "M5-RAT-01", "M2-POL-03", "M2-WEB-01"],
+      "files": ["packages/web-remote/**"],
+      "scope": "实现供浏览器/手机远程访问的独立 `packages/web-remote` HTTP+SSE 服务（用 Node 内置 `node:http` 实现，零 Web 框架新依赖）：严格按 `M5-SEC-02` 冻结的 `/api/v1/*` 路径、HttpOnly Cookie + CSRF + Origin 校验、按 session principal 语义授权、幂等 gate resolve、任务只读/提交、证据查询、SSE 实时推送与静态托管 `clients/web` 构建产物（源码目录）。与 M2 本机兜底页 `web-server` 并存、互不覆盖。",
+      "nonGoals": [
+        "不实现 WebSocket 服务端（复用 M5-PRO-01 另端口或独立升级处理，Web UI 实时通道统一走本包 SSE）",
+        "不修改 `packages/web-server/**`（M2 本地兜底页保持独立）",
+        "不修改 `packages/contracts/src/control/registry.ts`（由 M5-DMN-01 挂载）"
+      ],
+      "interfaces": [
+        "`packages/web-remote/package.json`（本任务独占整个 `packages/web-remote/**`）：name `@wb/web-remote`、`type: 'module'`，公共入口固定为 `src/server.ts`，`package.json` 的 `exports` 显式声明 `\"./server\": { \"types\": \"./dist/server.d.ts\", \"source\": \"./src/server.ts\", \"default\": \"./dist/server.js\" }`（供 `M5-DMN-01` 通过 `@wb/web-remote/server` import，已写入 `interface-freeze.md`）。导出 `startRemoteWebServer(options): Promise<RemoteWebServerHandle>`，`options` 包含 `{ bindHost='127.0.0.1', port=0, publicOrigin?: string, allowInsecureLoopbackCookie?: boolean, staticDir?: string, gateService: GateServicePort, taskQuery: TaskQueryPort, taskSubmit: TaskSubmitPort, evidenceQuery: EvidenceQueryPort, eventStream: RemoteEventStreamPort, inviteStore: InviteStorePort, sessionStore: SessionStorePort, principalStore: PrincipalStorePort, rateLimiter, auditLogger }`（所有 Port 为构造参数注入的结构化 TypeScript 接口，方便 Control 集成测试用内存实现）",
+        "配对与换会话：用户打开 `https://host/#t=<inviteToken>`，前端 JS 立即 `history.replaceState` 抹掉 fragment 后 `POST /api/v1/session/exchange` body `{token}`；服务端校验邀请码 hash 未过期未使用 → 事务内原子消费 invite（`M5-SEC-01` 语义）并创建 `principals`（若首次）与 `remote_sessions`（`session token` 随机 32 字节，DB 只存 sha256）→ 返回 `Set-Cookie: wb_session=<token>; HttpOnly; Path=/; SameSite=Strict`（HTTPS 加 `Secure`；仅当 `allowInsecureLoopbackCookie===true` 且请求 Host 为 loopback 时允许无 Secure 便于本地测试）+ JSON `{ principalId, scopes, csrfToken }`（csrfToken 只在 exchange 响应与已认证 GET `/api/v1/session`（如需要可加）返回，DB 存 hash）",
+        "CSRF 与 Origin 防护：所有非 GET/HEAD 的 `/api/v1/*` 请求必须同时满足：有效 session cookie + header `X-CSRF-Token` 哈希匹配 session 记录 + `Origin` header（若存在）严格等于 `publicOrigin` 或同源 Host 推导 origin（不匹配返回 403）",
+        "路径与参数严格对齐 `REMOTE_WEB_ROUTES`：从 `packages/contracts/src/control/remote.ts`（用 vitest/tsx 环境）或逐字一致的常量导入——推荐直接 `import { REMOTE_WEB_ROUTES } from '@wb/contracts/control/remote'`（`@wb/contracts` 已含 zod，Node 24/TS 直接可用，确保路径零漂移）；解析 `:id` 模板参数并 decodeURIComponent",
+        "`GET /api/v1/gates`：只返回当前 principal scopes 允许查看的 open gates（若 scope 只限特定 task/thread 标签则过滤），返回字段含 `id, kind, title, summary, riskLevel, options, createdAt, expiresAt, workUnitKey, revision`",
+        "`POST /api/v1/gates/:id/resolve`：body `{ choice, note?, expectedRevision? }` + 必填 `Idempotency-Key` header（缺失返回 400）；调用 `GateServicePort.resolveGate({ gateId, choice, note, actorPrincipalId: session.principalId, idempotencyKey, expectedRevision })`——**actorPrincipalId 永远取自服务端 session，绝不读取 body 里的 actor/user 字段**；同 `Idempotency-Key` 重放返回首次结果；不同 choice 冲突按 `M2-POL-03` 返回 `GATE_ALREADY_RESOLVED`（409）",
+        "`GET /api/v1/tasks`（`task:read`）、`POST /api/v1/tasks`（需 `task:submit` scope，body 经 Zod 校验 title/objective/cwdRef/repoUrl/constraints/budget 上限，默认 ceiling 不可超服务端上限）、`GET /api/v1/tasks/:id/evidence`（`task:read`，返回证据元数据与图片/附件短期签名 URL 或经鉴权的代理路径 `/api/v1/artifacts/:sha256`——若提供 `/api/v1/artifacts/:sha256` 路由需校验该 artifact 属于 principal 可见 task）",
+        "`GET /api/v1/events` SSE：`Content-Type: text/event-stream`、`Cache-Control: no-cache`、支持 `Last-Event-ID` header 或 query `cursor` 续传、每 15s 发 `: keepalive\\n\\n` 注释帧；先检查 `task:read` scope；按 `M5-PRO-02` 游标或 seq 推送，慢客户端受 `M5-RAT-01` `SubscriptionBudget` 限制",
+        "静态文件托管：当配置 `staticDir` 时，对非 `/api/` GET 路径映射到 `staticDir`（SPA fallback 到 `index.html`），严格 `path.resolve` 包含性检查防 `../` 逃逸，拒绝 dotfiles；响应头带 CSP `default-src 'self'; img-src 'self' data: blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`"
+      ],
+      "steps": [
+        "初始化 `packages/web-remote/package.json`（零第三方运行依赖，只声明 `@wb/contracts` workspace 依赖与 dev 脚本）与 `tsconfig.json`",
+        "实现路由匹配器（把 `REMOTE_WEB_ROUTES` 的 `'METHOD /path/:param'` 编译为正则）与 JSON body 有界读取（默认 ≤256KB，超出立即 413 并断开）",
+        "实现 exchange、session 中间件、CSRF/Origin 校验与 `M5-RAT-01` 限流/审计接入（exchange 按 IP 限流、所有 mutation 与 gate resolve 写审计）",
+        "实现 gates/tasks/evidence/SSE/静态文件各 handler 模块（拆小文件便于阅读，全部在本目录内）",
+        "编写集成测试：用真实 `node:http` server（`127.0.0.1` 随机端口）+ 内存 Port 实现，用原生 `fetch`（手动携带 cookie 与 csrf header）跑完整 HTTP 交互"
+      ],
+      "tests": [
+        "完整配对流：POST exchange 用正确 invite 返回 Set-Cookie 与 csrfToken → 带 Cookie+X-CSRF-Token POST resolve 成功 → 同一 invite 再次 exchange 失败（401/410）",
+        "安全负向测试：无 CSRF header 的 POST 返回 403；Origin 为 `https://evil.example` 返回 403；body 里伪造 `actorPrincipalId:'admin'` 时注入 `resolveGate` 的仍是 session 的 principalId；无 `Idempotency-Key` 返回 400",
+        "幂等与并发：相同 `Idempotency-Key` 重复提交返回同一 resolution 且 gateService 底层只执行一次；两个不同 choice 并发提交时一个成功另一个 409",
+        "scope 不足（只有 `gate:read` 的 session 调 `POST /api/v1/tasks`）返回 403 且写一条 deny 审计记录",
+        "SSE 客户端收到初始事件后断开重连带 `Last-Event-ID`，能续传断线期间事件不重复；`/..%2f..%2fetc%2fpasswd` 类路径返回 400/404 不泄露文件"
+      ],
+      "verify": [
+        "pnpm exec vitest run packages/web-remote",
+        "pnpm --filter @wb/web-remote exec tsc -p tsconfig.json --noEmit",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "所有 HTTP 路径与 `REMOTE_WEB_ROUTES` 完全一致（有测试断言路由表与 `REMOTE_WEB_ROUTES` 集合相等）",
+        "verify 完全离线，只绑定 `127.0.0.1` 随机端口，不触碰真实数据库/网络/GitLab"
+      ],
+      "featureFlag": "WB_REMOTE_WEB_ENABLED=1（由组合根控制是否启动监听）",
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-WUI-01",
+      "title": "轻量无打包器静态 Web 远程审批与任务面板（`clients/web`）",
+      "stream": "remote-web-ui",
+      "size": "M",
+      "priority": "P1",
+      "packages": ["@workbench/web-client"],
+      "dependsOn": ["M5-SEC-02"],
+      "files": ["clients/web/**"],
+      "scope": "实现手机/桌面浏览器直接打开的纯静态 Web 客户端（原生 HTML + CSS + 浏览器 ES Modules `.js`，不引入 React/Vite 等打包依赖、不用任何外部 CDN 字体或脚本，满足严格 CSP `script-src 'self'`）：支持 fragment 配对自动换 Cookie 并抹除地址栏 token、Gates 收件箱一键审批、任务列表/详情与验证证据截图查看、新建任务表单、SSE 实时刷新与断线重连提示。",
+      "nonGoals": [
+        "不使用 npm 第三方 UI 框架或运行时 CSS-in-JS",
+        "不 import 服务端 `.ts` 源码作为浏览器运行时依赖（纯前端 `.js` 模块自包含，路由字符串与契约常量的对齐由 Node 测试静态断言保证）",
+        "不与 M5-WAP-01 共享任何文件"
+      ],
+      "interfaces": [
+        "`clients/web/package.json`：`{ \"name\":\"@workbench/web-client\", \"private\":true, \"type\":\"module\", \"scripts\":{ \"test\":\"node --test test/\" } }`（本任务自包含，不依赖 pnpm 安装第三方包）",
+        "目录结构（全部在 `clients/web/` 下）：`index.html`、`styles.css`、`src/main.js`（DOM 挂载与事件绑定）、`src/api.js`（fetch 封装：自动带 `credentials:'same-origin'`、所有 mutation 带 `X-CSRF-Token` 与 `Idempotency-Key: crypto.randomUUID()`、解析 RFC7807/JSON 错误）、`src/reducer.js`（纯函数状态机 `(state, action) => state`，处理会话状态、路由 tab、gate 列表更新/乐观锁版本冲突提示、task 列表、SSE 事件去重 `lastEventId`）、`src/sse.js`（原生 `EventSource` 或 fetch 流式读取封装——为支持自定义 Last-Event-ID 与精确错误回调，优先原生 `EventSource` 自动重连 + 服务端 `id:` 字段）、`src/views/{gates,tasks,task-detail,new-task}.js`",
+        "fragment 配对引导（`src/main.js` 启动第一步执行）：读取 `location.hash`，若匹配 `/#t=([^&]+)/` 立即 `history.replaceState(null, '', location.pathname + location.search)` 抹掉 token（确保后续任何资源请求 Referer 也不含 token——同时配 meta `referrer` content=`no-referrer`），再调 `POST /api/v1/session/exchange`；若返回 401/410 显示明确“配对链接无效或已过期，请重新生成配对链接”界面而非白屏",
+        "API 路径常量（`src/api.js`）：必须与 `packages/contracts/src/control/remote.ts` 的 `REMOTE_WEB_ROUTES` 字符串逐字一致：`/api/v1/session/exchange`、`/api/v1/gates`、`/api/v1/gates/${encodeURIComponent(id)}/resolve`、`/api/v1/tasks`、`/api/v1/tasks/${encodeURIComponent(id)}/evidence`、`/api/v1/events`",
+        "审批交互安全：高风险 choice（如 force push、删除设备数据、提权类动作按服务端 `riskLevel==='high'` 标记）点击后显示二次确认区（需填写或确认备注并点确认按钮才发请求）；普通 approve/reject 一键提交，提交中禁用按钮防双击；遇到 409 `GATE_ALREADY_RESOLVED` 时提示“已被其他端处理”并立即刷新该 gate 状态",
+        "移动端可用性：viewport meta、触控目标 ≥44px、窄屏单列卡片布局、暗色/浅色 `prefers-color-scheme` 自适应、SSE 连接状态角标（已连接/重连中）"
+      ],
+      "steps": [
+        "编写 `src/reducer.js` 纯状态 reducer（不依赖任何 DOM API，可在 Node 直接测试）",
+        "编写 `src/api.js`：纯函数 `createApiClient({ fetchImpl, getCsrfToken, baseUrl='' })` 依赖注入 fetch 便于测试；把所有 HTTP 路径模板集中在此文件导出常量 `WEB_API_PATHS`",
+        "编写 `index.html`（严格不使用内联 `<script>` 以免被 CSP 拦截，只用 `<script type=\"module\" src=\"/src/main.js\"></script>`；注意 `staticDir` 托管时保证 `/src/*.js` 与 `/styles.css` 相对/绝对路径在 `staticDir` 根下可访问）、`styles.css`、各 views 模块与 `src/sse.js`、`src/main.js`",
+        "编写 `test/reducer.test.mjs`（node:test 内置测试 + assert）：测状态转换、乱序 SSE 去重、409 冲突处理动作、view 筛选",
+        "编写 `test/contract-parity.test.mjs`：用 `node:fs` 读取 `packages/contracts/src/control/remote.ts` 源码文本与 `src/api.js` 源码文本，断言 `REMOTE_WEB_ROUTES` 中每个路径字面量（如 `/api/v1/gates/:id/resolve` 转成模板前后的公共前缀与片段）在 `api.js` 中都有对应实现；更稳妥做法：`api.js` 导出字面量路由对象 `WEB_API_ROUTES = { exchange:'/api/v1/session/exchange', ... }`（`:id` 占位符写法与 `REMOTE_WEB_ROUTES` 完全一致，用函数替换 `:id`），测试断言 `Object.values(WEB_API_ROUTES).sort()` 等于从 `remote.ts` 正则提取出的路径列表排序结果"
+      ],
+      "tests": [
+        "`WEB_API_ROUTES` 的路径字符串集合与 `control/remote.ts` 中 `REMOTE_WEB_ROUTES` 的路径字符串集合完全相等（文本解析断言）",
+        "reducer 收到重复 `eventId`/`lastEventId` 事件时不重复插入 gate/task 变更通知，收到 `gate_resolved` 更新对应 gate 状态为 resolved",
+        "`api.js` 在 mock fetch 测试中：POST resolve 自动带上 `X-CSRF-Token`、`Idempotency-Key`、`Content-Type: application/json` 与 `credentials:'same-origin'`，body 不包含 `actorPrincipalId`",
+        "所有 `.js` 文件通过 `node --check` 语法检查且 `src/views/*.js`、`src/reducer.js` 在 Node 中 import 不抛 DOM 未定义错误（DOM 操作只在 `main.js` 顶层入口执行）"
+      ],
+      "verify": [
+        "node --test clients/web/test/",
+        "node --check clients/web/src/main.js",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "`index.html` 无任何内联 `<script>` 与任何 `http://`/`https://` 外部资源引用（CSP 友好）",
+        "`verify` 零第三方依赖、零网络访问，在干净 Node 24 环境直接通过"
+      ],
+      "gateKind": "unit"
+    },
+    {
+      "id": "M5-DMN-01",
+      "title": "M5 组合根接线：Control 远程 WSS/Web/邀请码/调度 RPC、CLI 命令与 Registry 注册",
+      "stream": "composition",
+      "size": "M",
+      "priority": "P0",
+      "packages": ["@wb/workbenchd", "@wb/wb", "@wb/contracts"],
+      "dependsOn": [
+        "M4-DMN-01",
+        "M3-DMN-01",
+        "M0-CON-04",
+        "M5-SEC-01",
+        "M5-SEC-02",
+        "M5-PRO-02",
+        "M5-PRO-03",
+        "M5-RUN-04",
+        "M5-SCH-03",
+        "M5-XFR-02",
+        "M5-XFR-03",
+        "M5-WAP-01",
+        "M5-WUI-01",
+        "M5-RAT-01"
+      ],
+      "files": [
+        "packages/contracts/src/control/registry.ts",
+        "apps/workbenchd/package.json",
+        "apps/workbenchd/src/composition.ts",
+        "apps/workbenchd/src/remote-composition.ts",
+        "apps/workbenchd/src/routes/remote.ts",
+        "apps/wb/src/commands/remote.ts",
+        "apps/workbenchd/test/remote-routes.test.ts"
+      ],
+      "scope": "作为 M5 唯一收口任务，把远程子系统接入 `workbenchd`：在 `control/registry.ts` 注册 `remote` 契约组（并确认 forge/verify/gates/session 各组都已在 M1–M4 注册）、在 `workbenchd` 组合根按需启动 WSS 传输、Runner 注册/心跳/placement/分布式租约/对账服务、auth-gateway（如配置启用）与 `web-remote` HTTP/SSE 服务（默认关闭，显式开启后才绑端口），并提供 `wb remote` 管理命令。",
+      "nonGoals": [
+        "不在 `featureFlag` 未开启时默认监听非 loopback 地址或改变 M0–M4 本地 UDS 默认行为",
+        "不修改 Tern 插件文件或 `apps/wb/src/bin.ts`（CLI 新命令走 `commands/remote.ts` 自动发现）"
+      ],
+      "interfaces": [
+        "`control/registry.ts`：在现有 compose 列表中加入从 `./remote.js`（或 `./remote` 按仓库 NodeNext 后缀规范）import 的 `remote` 组；保留既有全部组且方法名无冲突（有测试断言 compose 后无 duplicate key）",
+        "`apps/workbenchd/src/remote-composition.ts`：`createRemoteSubsystem({ config, db, clock, eventStore, gatesService, sessionService, agentDrivers, logger })` 组装 `M5-PRO-01` WSS server（可插拔握手：Runner 设备密钥 challenge 或已认证 session token）、`M5-PRO-02` sync-server（把 Control DomainEvent/EventStore 适配成 `EventLogReader`）、`M5-PRO-03` artifact 传输适配到 `@wb/artifacts` CAS、`M5-SCH-01` RunnerRegistry、`M5-SCH-02` DistributedLeaseBroker/Quarantine、`M5-SCH-03` reconcile 触发器、从 `@wb/web-remote/server` 导入并调用 `M5-WAP-01` 的 `startRemoteWebServer`（`GateServicePort` 适配到 `M2-POL-03` gates-service，所有 resolve 走 ApprovalBroker 幂等逻辑）",
+        "`apps/workbenchd/src/routes/remote.ts`：导出 `register(router, ctx)`（与 `M0-DMN-01` `loadRouteModules` 自动发现契约一致——若 `ctx` 中需要 remote 子系统句柄，在 `composition.ts` 把 remote subsystem 挂到路由 ctx 上），把 `M5-SEC-02` `remoteControlSpecs` 的方法逐个绑到 RPC handler：所有方法先经 `M5-RAT-01` scope/权限/限流检查并写 `AuditLogger`，`remote.sync.subscribe` 走订阅通道",
+        "`apps/wb/src/commands/remote.ts`：导出单个 `command`（遵循 `M0-CLI-01` 自动发现，`name:'remote'`），子命令：`remote pair --scopes gate:read,gate:resolve,task:read --ttl 10m`（调 `remote.invite.create` 返回带 `#t=` 的 URL）、`remote devices`、`remote revoke --principal ID`、`remote runners`、`remote quarantine --runner ID` / `remote resume --runner ID`、`remote web-url`（打印可分享的远程审批链接，默认只打 loopback/显式配置的 publicOrigin）",
+        "端口与监听默认安全：WSS 默认 `127.0.0.1:0`（仅本机测试）或配置显式指定 host；`web-remote` 默认不启动（需 `remote.enabled: true` 或 `WB_REMOTE_WEB_ENABLED=1`），启动时若 `publicOrigin` 为 https 则配 TLS 终止说明（原生直连 tls 或受信反代，文档写清 trusted proxy 校验条件——不信任伪造 X-Forwarded-For）"
+      ],
+      "steps": [
+        "检查 `M0-DMN-01` 的 `router-loader.ts` 如何向 `register(router, ctx)` 传 `ctx`：在 `composition.ts` 中确保 `ctx` 包含/扩展 remote 服务引用而不破坏 `core.ts`、`session.ts`、`gates.ts` 等既有路由模块对 `ctx` 字段的解构（先读现有 `ctx` 构造方式，向后兼容扩展）",
+        "修改 `packages/contracts/src/control/registry.ts` 加入 `remote` 组并跑契约测试确认无方法重名",
+        "实现 `remote-composition.ts`：为 `web-remote` 需要的各 Port 编写薄适配器连接真实 `gates-service`（`M2-POL-03`）、`@wb/artifacts` CAS、EventStore、RunnerRegistry；GateService 适配层若需要幂等键透传，用本地 `Map`/SQLite 短表记录 `(principalId, idempotencyKey) → resolution` 保证 Web 重试幂等",
+        "实现 `routes/remote.ts` 与 `apps/wb/src/commands/remote.ts`，更新 `apps/workbenchd/package.json` 依赖（`@wb/protocol`、`@wb/runner-remote`、`@wb/web-remote`、`@wb/artifacts`、`@wb/workspace` 等本任务实际用到的 workspace 包）",
+        "编写 `remote-routes.test.ts`：在临时目录启动完整 `workbenchd`（in-process 或子进程），用 `wb` CLI/UDS 客户端调 `remote.invite.create`，再对返回邀请走真实 `web-remote` HTTP exchange → gates 列表 → resolve，验证权限、审计与幂等"
+      ],
+      "tests": [
+        "compose 后的 control registry 包含 `remote.invite.create` 等全部新 spec 且所有历史方法仍然存在",
+        "默认启动 `workbenchd`（未设 `WB_REMOTE_WEB_ENABLED=1`）时不监听任何非 UDS TCP 端口",
+        "开启 remote web 后：通过 `wb remote pair` 创建的邀请完成一次真实 exchange，用 `gate:read` scope 会话尝试 `POST /api/v1/tasks` 返回 403，而调 `remote.device.list` RPC（需要 admin:pair）也被 scope 拒绝",
+        "经 Web 审批 resolve 一个真实 open gate 后，`M2-POL-03` gates 表状态变为 resolved 且 `actor_principal_id` 为配对创建的 principal；重复 `Idempotency-Key` 返回原结果",
+        "`wb remote runners --json` 输出合法 JSON（空列表也可）"
+      ],
+      "verify": [
+        "pnpm exec vitest run apps/workbenchd/test/remote-routes.test.ts packages/contracts/test/wire.test.ts",
+        "pnpm install --frozen-lockfile",
+        "pnpm --filter @wb/workbenchd exec tsc -p tsconfig.json --noEmit",
+        "node scripts/check-import-boundaries.mjs"
+      ],
+      "acceptance": [
+        "只有本任务在 M5 中修改 `control/registry.ts`、`workbenchd/src/composition.ts` 与 `workbenchd/package.json`",
+        "remote 默认关闭时不改变 M0–M4 本地行为，既有 `apps/workbenchd` 冒烟测试保持通过"
+      ],
+      "featureFlag": "WB_REMOTE_WEB_ENABLED（默认未开启；Runner WSS 监听同样需 config.remote.listen 显式配置）",
+      "gateKind": "integration"
+    },
+    {
+      "id": "M5-E2E-01",
+      "title": "M5 端到端验收：双/多进程远程执行、网络混沌重连不双写、跨机交接与人工验收清单",
+      "stream": "test-e2e",
+      "size": "L",
+      "priority": "P0",
+      "packages": ["@wb/workbenchd", "@wb/workbench-runner", "@wb/wb"],
+      "dependsOn": ["M5-DMN-01", "M4-E2E-01"],
+      "files": ["test-e2e/m5/**", "docs/qa/m5-acceptance.md"],
+      "checkpoints": [
+        "离线自动化基础闭环：真实 workbenchd（Control）+ 独立 workbench-runner 进程（至少 2 个 Runner 模拟异构标签 darwin/ios 与 linux/android）在回环网络跑通注册、配对、放置、远程 session prompt/steer/审批、证据与 artifact 回传",
+        "混沌与脑裂防护层：自研 TCP 混沌代理（断连 RST/FIN、黑障丢包 stall、延迟抖动、限速）+ 应用层重复 `commandId`/重连游标注入，验证 60 秒断连恢复后不重复 prompt、fencing 旧代写入被拒、失联 Runner 进入 quarantine 且 in-flight 标 `interrupted_unknown`、artifact 传到一半断连只补缺失块续传、跨机 WorkspaceBundle+omp session 迁移后源端不可再写",
+        "真实跨机与真模型可选验收手册（`docs/qa/m5-acceptance.md` 含逐步可勾选清单与预期证据）：Mac Control + 第二台机器（Mac/Linux）Runner 真机部署（用户手动执行）、可选真实 omp 模型（受 costGuard 硬预算约束）、手机 Tern 远程（`tern remote`）或浏览器打开 Web 审批页处理 gate、网页 native Review/审批体验核对"
+      ],
+      "scope": "证明 M5 远程拆分在进程边界、网络不可靠与并发故障下仍然正确，而不是只在单进程 mock 下正确：默认 `verify` 在纯回环离线环境用真实多进程跑通功能与故障注入，外部真机跨机与付费模型验证放到明确的人工/受门禁脚本中。",
+      "nonGoals": [
+        "默认 verify 绝不访问公网、绝不连接真实付费模型、绝不触碰用户默认 Tern 配置或真实 `~/.workbench`/`~/.workbench-runner`",
+        "不使用 sudo，不操作非 WB-* 模拟器，不自动 merge 任何 MR"
+      ],
+      "interfaces": [
+        "`node test-e2e/m5/run-local-chaos.mjs`：默认离线总入口（`verify` 调用）。内部使用 Node 内置 `node:child_process.spawn`（argv 数组，`tsx` 或直接 node 运行 tsx loader）启动隔离的 workbenchd（`--config`/`WB_STATE_DIR` 指向 `os.tmpdir()` 下 `mkdtemp` 目录）与 2 个独立 workbench-runner 进程（各自独立 `--state-dir`），所有 socket/端口用临时目录 UDS 或 `127.0.0.1:0` 分配；退出时 finally 中只 kill 本脚本 spawn 记录的精确 child PID/进程组并清理临时目录",
+        "`test-e2e/m5/chaos-tcp-proxy.mjs`：纯 Node `node:net` 写的 TCP 透明转发代理（**注意：对 TLS/WSS 密文流不能在 TCP 字节层随意复制插入重复字节**，否则破坏 TLS record 序列号/MAC！）——混沌原语限定为：`dropConnections()`（销毁现有 socket 模拟闪断）、`blackhole(ms)`（暂停双向转发制造无 RST 假死/网络分区，到期恢复或主动断开）、`addLatency(ms, jitterMs)`（延迟队列转发）、`throttleBps(bytesPerSec)`（限速）；应用层“重复帧/乱序 RPC”通过直接调用 Control/Runner 协议客户端重发同 `commandId` envelope 或测试专用故障注入钩子完成，语义真实且不破坏 TLS",
+        "`test-e2e/m5/fake-remote-driver.mjs` 或进程内脚本化 driver 适配器：默认离线 E2E 使用确定性脚本化 AgentDriver（接收 prompt 后写指定测试文件、发起一次需要审批的工具调用、响应 steer/interrupt、产出 JSONL/artifact），通过 env/config 让 workbench-runner 加载该 driver（**该假 driver 只用于测试，不注册进生产默认 driver 表**，通过测试 config 显式注入路径）；另提供 `WB_RUN_LIVE_MODEL_TESTS=1` 可选脚本用真实 `omp` 驱动最小任务",
+        "`docs/qa/m5-acceptance.md`：包含环境隔离检查清单（测试前后对比用户 `~/Library/Application Support/Tern` 未改动、无遗留非本测试 spawn 进程）、跨两台物理机部署命令、手机端访问验证步骤、预期截图/日志/审计字段核对表与常见故障排查（时钟漂移、NAT/防火墙、自签 CA 信任、TCC 权限）"
+      ],
+      "steps": [
+        "先阅读 M0–M5 组合根的实际 config 加载字段与 `wb` CLI 参数（不臆造 CLI flag：以 `apps/workbenchd/src/config.ts` 与 `apps/wb/src/commands/*.ts` 实现为准），写一个最小可重复的测试 harness 管理隔离 state-dir、随机 loopback 端口、子进程 stdout/stderr 环形日志捕获与超时看门狗",
+        "实现场景 1（基础远程闭环）：Control 起服务 + Runner A 上报 `darwin/ios` 标签 + Runner B 上报 `linux/android` 标签 → 提交 iOS 标签任务 → 断言只调度到 Runner A → prompt 触发脚本化写文件与审批 gate → 本地 Web API/UDS 审批通过 → 任务完成且证据 artifact sha256 在 Control CAS 可读、任务终态正确、未自动 merge",
+        "实现场景 2（60 秒断连与防双写加速验证）：通过 chaos proxy 对 Runner A 连接制造 blackhole（测试可用注入时钟把租约 TTL 配短如 5–15s 加速验证 60s 逻辑等价性，并保留一段真实 30–60s 可选 `--slow-realtime` 模式）→ 期间 Control 派新任务给 Runner B，Runner B 获取更高 fencingToken → 恢复网络或 Runner A 重连 → 断言：Runner A 旧 generation/旧 token 写入被拒绝（`STALE_GENERATION`）、同 `commandId` 重发只执行一次副作用（文件计数器=1）、客户端 `commandId` 重发 10 次 prompt 只产生 1 次模型 turn 调用计数",
+        "实现场景 3（quarantine 与恢复对账）：让 Runner B 彻底 SIGKILL（测试脚本只 kill 自己 spawn 的 Runner B 精确 PID）→ 心跳超时后 registry 变 quarantine/offline → 断言不再向 B 分配新任务、B 的 in-flight 标记 `interrupted_unknown` 而非自动重跑 → 重启 B 携带新 runner_generation 重连 → 对账清理孤儿 session 后 B 恢复可调度",
+        "实现场景 4（artifact 断点续传 + WorkspaceBundle/session 迁移）：传输 ≥4MB 合成附件（可压缩性低，随机字节）在第 30% 处 drop 连接 → 恢复后续传完成且 sha256 与原始文件一致，已完成分块未重传；把 Runner A 上修改过未提交的文件 + 合成 omp JSONL session 按 XFR-02 流程 handoff 到 Runner B → 目标侧 treeHash 与源一致、目标可继续对话（脚本化 driver 断言收到上下文/历史）、向源旧 binding 发 send 返回 `SESSION_MOVED` 或被拒",
+        "编写 `docs/qa/m5-acceptance.md` 手工跨机与真模型验收清单（明确真模型步骤要求 `WB_RUN_LIVE_MODEL_TESTS=1` 与 `--max-cost-usd` 硬上限，测试脚本内实现预算熔断检查）"
+      ],
+      "tests": [
+        "离线 E2E 全部 4 个自动化场景在 `node test-e2e/m5/run-local-chaos.mjs` 单次运行中全绿，进程退出码为 0",
+        "结束后 `ps` 检查无本测试遗留的 `workbenchd`/`workbench-runner` 子进程残留（脚本记录 spawn PID 集合逐个核对）",
+        "脑裂场景中断言日志/审计中出现了 `STALE_GENERATION` 拒绝记录，且没有任何旧 token 写成功记录",
+        "全部测试数据都在 `os.tmpdir()` 隔离目录下，测试前后用户真实配置目录哈希/文件列表不变"
+      ],
+      "verify": ["node test-e2e/m5/run-local-chaos.mjs"],
+      "acceptance": [
+        "`node test-e2e/m5/run-local-chaos.mjs` 完全离线可重复运行通过（连续跑 3 次无 flake 方为完成）",
+        "跨机真实部署与付费模型步骤在 `docs/qa/m5-acceptance.md` 中有明确的前置确认、成本/环境保护与逐步核对项",
+        "故障注入脚本不杀任何非自身 spawn 的进程（禁止 pkill/killall）"
+      ],
+      "costGuard": "默认离线 verify 调用脚本化假 AgentDriver，成本为 $0。仅可选真模型脚本 `run-live-model.mjs` 在显式 `WB_RUN_LIVE_MODEL_TESTS=1` 且命令行提供 `--max-cost-usd <= 5` 时运行真实 omp，单任务预算上限取 min(请求预算, 2 USD)、总测试硬上限 5 USD 或 20 分钟，触发任一门禁立即 interrupt 并终止测试。",
+      "gateKind": "integration"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@workbench/root",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "plan:check": "node scripts/plan/validate-and-render.mjs --check",
+    "plan:render": "node scripts/plan/validate-and-render.mjs",
+    "plan:next": "node scripts/plan/validate-and-render.mjs next",
+    "plan:self-test": "node scripts/plan/validate-and-render.mjs --self-test",
+    "design:build": "node scripts/design/build-plan-data.mjs",
+    "design:check": "node scripts/design/validate-design.mjs && node scripts/design/build-plan-data.mjs --check",
+    "design:verify:browser": "node scripts/design/verify-html.mjs"
+  }
+}
