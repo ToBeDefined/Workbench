@@ -51,6 +51,7 @@ export class UdsClient {
   private readonly pending = new Map<string | number, PendingCall>();
   private readonly serverEpochByKey = new Map<string | number, unknown>();
   private readonly subCallbacks = new Map<string, (data: unknown) => void>();
+  private readonly earlySubDeliveries = new Map<string, unknown[]>();
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(opts: UdsClientOptions) {
@@ -125,6 +126,7 @@ export class UdsClient {
       this.reader = null;
       this.failAllPending('connection closed');
       this.subCallbacks.clear();
+      this.earlySubDeliveries.clear();
       if (this.heartbeatTimer) {
         clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = null;
@@ -172,8 +174,7 @@ export class UdsClient {
       if (m.type === 'evt') {
         const body = (m.body ?? {}) as { subscriptionId?: string; event?: unknown; error?: unknown };
         if (body.subscriptionId) {
-          if (body.error) this.subCallbacks.get(body.subscriptionId)?.({ error: body.error });
-          else this.subCallbacks.get(body.subscriptionId)?.(body.event);
+          this.dispatchSubDelivery(body.subscriptionId, body.error ? { error: body.error } : body.event);
         }
         this.events.emit('event', body);
         return;
@@ -188,8 +189,13 @@ export class UdsClient {
     if (typeof m.method === 'string') {
       if (m.method === 'subscription.event' || m.method === 'event') {
         const p = (m.params ?? {}) as { subscriptionId?: string; event?: unknown };
-        if (p.subscriptionId) this.subCallbacks.get(p.subscriptionId)?.(p.event);
+        if (p.subscriptionId) this.dispatchSubDelivery(p.subscriptionId, p.event);
         this.events.emit('event', p.event);
+        return;
+      }
+      if (m.method === 'subscription.error') {
+        const p = (m.params ?? {}) as { subscriptionId?: string; error?: unknown };
+        if (p.subscriptionId) this.dispatchSubDelivery(p.subscriptionId, { error: p.error });
         return;
       }
       void this.handleServerRequest(m.id as string | number | undefined, m.method, m.params ?? {}, 'jsonrpc');
@@ -199,6 +205,26 @@ export class UdsClient {
       const key = toRequestKey(m.id);
       if (key !== undefined) this.resolvePending(key, m);
     }
+  }
+
+  private dispatchSubDelivery(subscriptionId: string, payload: unknown): void {
+    const cb = this.subCallbacks.get(subscriptionId);
+    if (cb) {
+      try { cb(payload); } catch {}
+      return;
+    }
+    // Events pushed by server immediately after subscribe ack can arrive in the same socket chunk before
+    // the async subscribe() continuation registers subCallbacks. Buffer them bounded per subscriptionId.
+    let arr = this.earlySubDeliveries.get(subscriptionId);
+    if (!arr) {
+      if (this.earlySubDeliveries.size >= 64) {
+        const oldest = this.earlySubDeliveries.keys().next().value;
+        if (oldest !== undefined) this.earlySubDeliveries.delete(oldest);
+      }
+      arr = [];
+      this.earlySubDeliveries.set(subscriptionId, arr);
+    }
+    if (arr.length < 2000) arr.push(payload);
   }
 
   private resolvePending(key: string | number, payload: unknown): void {
@@ -308,11 +334,20 @@ export class UdsClient {
     if (!subscriptionId) {
       throw new Error(`subscription method '${method}' did not return subscriptionId`);
     }
-    this.subCallbacks.set(subscriptionId, onEvent as (e: unknown) => void);
+    const cb = onEvent as (e: unknown) => void;
+    this.subCallbacks.set(subscriptionId, cb);
+    const early = this.earlySubDeliveries.get(subscriptionId);
+    if (early) {
+      this.earlySubDeliveries.delete(subscriptionId);
+      for (const item of early) {
+        try { cb(item); } catch {}
+      }
+    }
     return {
       subscriptionId,
       unsubscribe: async () => {
         this.subCallbacks.delete(subscriptionId);
+        this.earlySubDeliveries.delete(subscriptionId);
         if (this.isConnected) {
           try {
             await this.request('subscription.unsubscribe', { subscriptionId }, { timeoutMs: 3_000 });
@@ -376,6 +411,8 @@ export class UdsClient {
       });
     }
     this.connected = false;
+    this.earlySubDeliveries.clear();
+    this.subCallbacks.clear();
     this.failAllPending('client closed');
   }
 }

@@ -328,3 +328,28 @@ describe('UdsServer / UdsClient transport behavior', () => {
     expect(await c.ping()).toBe(true);
   }, 60_000);
 });
+
+describe('UdsClient early subscription delivery race', () => {
+  for (const protocol of ['wire', 'jsonrpc'] as const) {
+    it(`delivers replay events arriving in same burst as subscribe ack (${protocol})`, async () => {
+      const TOTAL = 40;
+      const { server } = await startServer({}, (r) => {
+        r.register(methodSpec('sub.burst', 'subscription'), async function* () {
+          for (let i = 0; i < TOTAL; i++) yield { n: i };
+        });
+      });
+
+      const c = await connectClient(server.socketPath, { protocol });
+      const received: number[] = [];
+      const sub = await c.subscribe<{ n: number }>('sub.burst', {}, (ev) => { received.push(ev.n); });
+      const deadline = Date.now() + 2000;
+      while (received.length < TOTAL && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+
+      expect(received).toEqual(Array.from({ length: TOTAL }, (_, i) => i));
+      await sub.unsubscribe();
+      expect(c.subscriptionCount).toBe(0);
+    });
+  }
+});
