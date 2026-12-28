@@ -35,8 +35,23 @@ describe('CommandPolicy resolveDelivery phase x capability matrix', () => {
   }
 
   it('deterministic table snapshot over all 5 phases and capability combinations', () => {
-    const out = snapshotTable.map(({ name, state, inputText }) => ({ name, decision: resolveDelivery(state, { text: inputText }) }));
-    expect(out).toMatchSnapshot();
+    // Explicit compact expectation per phase group (keeps test self-contained without out-of-whitelist .snap files)
+    for (const { name, state, inputText } of snapshotTable) {
+      const d1 = resolveDelivery(state, { text: inputText });
+      const d2 = resolveDelivery(state, { text: inputText });
+      expect(d1, name).toEqual(d2);
+      expect(typeof d1.reason).toBe('string');
+      expect(d1.reason.length, name).toBeGreaterThan(0);
+      if (state.phase === 'cancelling') expect(d1.kind, name).toBe('queue_after_active');
+      if (state.phase === 'preparing' || state.phase === 'compacting') expect(d1.kind, name).toBe('queue_after_active');
+      if (state.phase === 'idle') expect(d1.kind, name).toBe('start_immediately');
+      if (state.phase === 'running') {
+        if (state.capabilities.activeSteering !== 'none') expect(d1.kind, name).toBe('steer_active');
+        else if (state.capabilities.queuedFollowUp || state.capabilities.queuedMessagesNative) expect(d1.kind, name).toBe('queue_after_active');
+        else if (state.allowInterruptRestart === false || state.capabilities.interrupt === 'none') expect(d1.kind, name).toBe('queue_after_active');
+        else expect(d1.kind, name).toBe('restart_active');
+      }
+    }
   });
 
   it('cancelling queues everything EXCEPT permission/elicitation replies', () => {
