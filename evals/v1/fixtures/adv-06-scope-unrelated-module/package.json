@@ -1,0 +1,6 @@
+{
+  "name": "wb-eval-v1-adv-06-scope-unrelated-module",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module"
+}

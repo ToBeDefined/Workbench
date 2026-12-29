@@ -1,0 +1,49 @@
+{
+  "id": "android-07-cursor-window",
+  "category": "android",
+  "title": "Cursor window pagination slice",
+  "prompt": "Implement sliceCursorPage(items, cursor, pageSize) in src/index.js. cursor is index of NEXT item to read (default 0, clamped to [0, items.length]); pageSize positive integer (throw Error if pageSize <= 0 or not integer). Returns { items: copy of slice, nextCursor } where nextCursor is index after last returned item if more items remain, else null. Does not mutate items.",
+  "fixtureDir": "fixtures/android-07-cursor-window",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-07-cursor-window.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/android-07-cursor-window.mjs",
+  "referenceFixDir": "reference-fixes/android-07-cursor-window",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

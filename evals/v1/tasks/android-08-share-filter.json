@@ -1,0 +1,49 @@
+{
+  "id": "android-08-share-filter",
+  "category": "android",
+  "title": "Share target MIME prefix filter",
+  "prompt": "Implement filterShareTargets(targets, mimePrefix, excludedIds = []) in src/index.js. Each target is { id, mimeTypes: string[] }. Returns array of target objects (not ids) whose mimeTypes contains at least one MIME type starting with mimePrefix AND whose id is NOT in excludedIds. Preserves target order, returns new array.",
+  "fixtureDir": "fixtures/android-08-share-filter",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-08-share-filter.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/android-08-share-filter.mjs",
+  "referenceFixDir": "reference-fixes/android-08-share-filter",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

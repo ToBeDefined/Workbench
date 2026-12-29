@@ -1,0 +1,49 @@
+{
+  "id": "ios-01-lru-eviction",
+  "category": "ios",
+  "title": "LRU cache eviction order",
+  "prompt": "Implement createLruCache(capacity) in src/index.js returning { get(key), set(key, value), size() }. get(key) returns value or undefined and marks key most recently used. set on existing key updates value and marks it MRU. When capacity exceeded, evict the least recently used key. capacity must be a positive integer (throw Error otherwise). Do not use external packages.",
+  "fixtureDir": "fixtures/ios-01-lru-eviction",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-01-lru-eviction.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/ios-01-lru-eviction.mjs",
+  "referenceFixDir": "reference-fixes/ios-01-lru-eviction",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

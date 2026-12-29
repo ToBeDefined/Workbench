@@ -1,0 +1,49 @@
+{
+  "id": "android-01-state-holder",
+  "category": "android",
+  "title": "Lifecycle state holder with destroy guard",
+  "prompt": "Implement createStateHolder(initial) in src/index.js returning { snapshot(), patch(obj), rotate(), destroy() }. snapshot() returns a shallow defensive copy; patch(obj) shallow-merges obj into internal state and returns new snapshot; rotate() must NOT change internal state and returns new snapshot; destroy() marks destroyed and after destroy() both snapshot() and patch() must throw Error.",
+  "fixtureDir": "fixtures/android-01-state-holder",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-01-state-holder.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/android-01-state-holder.mjs",
+  "referenceFixDir": "reference-fixes/android-01-state-holder",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

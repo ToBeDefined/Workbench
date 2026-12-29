@@ -1,0 +1,2 @@
+AssertionError: Expected "$1,234.56" got "$1234.56" and float drift
+    at formatMoneyCents (src/index.js:3)

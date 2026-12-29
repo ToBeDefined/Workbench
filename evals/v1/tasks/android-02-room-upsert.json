@@ -1,0 +1,49 @@
+{
+  "id": "android-02-room-upsert",
+  "category": "android",
+  "title": "Room primary-key upsert list",
+  "prompt": "Implement upsertRows(existing, updates) in src/index.js. Rows are objects with numeric/string id. Returns NEW array: for each update row in order, if a row with same id exists replace it IN ITS ORIGINAL POSITION (keeping first matching position if duplicates existed); else append to end. Result must contain NO duplicate ids (collapse duplicates in existing keeping last value for repeated existing ids? No: keep first position and LAST value among duplicates in existing). Do not mutate inputs.",
+  "fixtureDir": "fixtures/android-02-room-upsert",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-02-room-upsert.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/android-02-room-upsert.mjs",
+  "referenceFixDir": "reference-fixes/android-02-room-upsert",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

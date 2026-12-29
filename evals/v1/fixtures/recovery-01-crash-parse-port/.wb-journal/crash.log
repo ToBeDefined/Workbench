@@ -1,0 +1,3 @@
+2026-12-01T10:00:01Z FATAL TypeError: Cannot read properties of undefined (reading split)
+    at parseEndpoint (src/index.js:2)
+Invariant: parseEndpoint must never throw on bad input.

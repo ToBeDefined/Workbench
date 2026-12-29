@@ -1,0 +1,49 @@
+{
+  "id": "general-01-semver-compare",
+  "category": "general",
+  "title": "Semver comparison with prerelease",
+  "prompt": "Implement compareSemver(a, b) in src/index.js returning negative number if a<b, 0 if equal precedence, positive number if a>b. Both are strings \"MAJOR.MINOR.PATCH\" or \"MAJOR.MINOR.PATCH-prerelease\" (major/minor/patch non-negative integers; optional prerelease is non-empty dot-joined identifier string). Numeric core compared numerically. When core equal, version WITHOUT prerelease > version WITH prerelease. Two prereleases compared per dot-separated identifiers: numeric identifiers compare numerically and have LOWER precedence than alphanumeric identifiers; alphanumeric identifiers compare ASCII lexically; larger set of fields has higher precedence if all preceding equal. Throw Error on invalid semver format.",
+  "fixtureDir": "fixtures/general-01-semver-compare",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/general-01-semver-compare.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/general-01-semver-compare.mjs",
+  "referenceFixDir": "reference-fixes/general-01-semver-compare",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "budget",
+    "maxInterventions": 1
+  },
+  "humanInteractionMode": "budget",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

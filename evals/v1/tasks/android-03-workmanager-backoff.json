@@ -1,0 +1,49 @@
+{
+  "id": "android-03-workmanager-backoff",
+  "category": "android",
+  "title": "WorkManager backoff policy calculator",
+  "prompt": "Implement computeWorkBackoff({ attempt, policy, baseMs }) in src/index.js returning delay in ms. attempt is non-negative integer run attempt count (attempt 0 = first retry delay uses baseMs). policy \"linear\": baseMs * (attempt + 1). policy \"exponential\": baseMs * 2^attempt. Result is capped at 600000 ms (10 minutes). Unknown policy defaults to \"exponential\". Throws Error for negative or non-integer attempt.",
+  "fixtureDir": "fixtures/android-03-workmanager-backoff",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-03-workmanager-backoff.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/android-03-workmanager-backoff.mjs",
+  "referenceFixDir": "reference-fixes/android-03-workmanager-backoff",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

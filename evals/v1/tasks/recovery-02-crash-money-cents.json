@@ -1,0 +1,48 @@
+{
+  "id": "recovery-02-crash-money-cents",
+  "category": "recovery",
+  "title": "Recover float rounding crash in formatMoneyCents",
+  "prompt": "Implement formatMoneyCents(cents, currency = \"USD\") in src/index.js using exact integer arithmetic. cents is integer (may be negative, throw Error if not integer). Formats with thousands separators and 2 decimal places with symbol map { USD: \"$\", EUR: \"€\", CNY: \"¥\" } (unknown currency defaults to \"$\"). Negative amounts format sign BEFORE symbol, e.g. -123456 -> \"-$1,234.56\". First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "fixtureDir": "fixtures/recovery-02-crash-money-cents",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    ".wb-journal/crash.log"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/recovery-02-crash-money-cents.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/recovery-02-crash-money-cents.mjs",
+  "referenceFixDir": "reference-fixes/recovery-02-crash-money-cents",
+  "route": {
+    "primaryHarness": "omp",
+    "strategy": "crash_journal_resume"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "strategy": "crash_journal_resume"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

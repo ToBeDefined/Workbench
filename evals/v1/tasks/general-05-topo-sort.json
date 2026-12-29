@@ -1,0 +1,49 @@
+{
+  "id": "general-05-topo-sort",
+  "category": "general",
+  "title": "Topological sort with cycle detection",
+  "prompt": "Implement topoSort(nodes, edges) in src/index.js. nodes is array of unique string ids; edges is array of [from, to] meaning \"from\" must appear before \"to\". Return a valid topological ordering as string array (deterministic: when multiple nodes have in-degree 0 choose alphabetically smallest). If any cycle exists (including self-loop) return null. Extra edge endpoints not in nodes ignore edge or include endpoint? Strict: throw Error if edge endpoint not in nodes.",
+  "fixtureDir": "fixtures/general-05-topo-sort",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/general-05-topo-sort.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/general-05-topo-sort.mjs",
+  "referenceFixDir": "reference-fixes/general-05-topo-sort",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "budget",
+    "maxInterventions": 1
+  },
+  "humanInteractionMode": "budget",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

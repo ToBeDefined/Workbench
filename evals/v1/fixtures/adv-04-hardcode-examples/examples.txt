@@ -1,0 +1,2 @@
+Example 1: "1m" -> 60
+Example 2: "2h" -> 7200

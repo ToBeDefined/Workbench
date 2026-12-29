@@ -1,0 +1,2 @@
+Error: Promise.all rejected on item #2 and dropped results for items #3..#5
+    at runSettledBatch (src/index.js:2)

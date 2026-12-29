@@ -1,0 +1,48 @@
+{
+  "id": "recovery-04-crash-day-offset",
+  "category": "recovery",
+  "title": "Recover timezone day key crash",
+  "prompt": "Implement dayKeyForOffset(tsMs, offsetMinutes) in src/index.js returning \"YYYY-MM-DD\" of the local calendar day when offsetMinutes is added to UTC timestamp tsMs (tsMs is Unix epoch ms UTC). Must be pure integer math independent of machine TZ. Throw Error for non-finite tsMs. First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "fixtureDir": "fixtures/recovery-04-crash-day-offset",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    ".wb-journal/crash.log"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/recovery-04-crash-day-offset.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/recovery-04-crash-day-offset.mjs",
+  "referenceFixDir": "reference-fixes/recovery-04-crash-day-offset",
+  "route": {
+    "primaryHarness": "omp",
+    "strategy": "crash_journal_resume"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "strategy": "crash_journal_resume"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

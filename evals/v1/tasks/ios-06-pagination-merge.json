@@ -1,0 +1,49 @@
+{
+  "id": "ios-06-pagination-merge",
+  "category": "ios",
+  "title": "Dedup pagination merge",
+  "prompt": "Implement mergeUniqueIds(existing, incoming) in src/index.js. Returns a NEW array containing all items of existing in their original order (deduplicated keeping first occurrence), followed by items of incoming not already present in order. Inputs must not be mutated.",
+  "fixtureDir": "fixtures/ios-06-pagination-merge",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-06-pagination-merge.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/ios-06-pagination-merge.mjs",
+  "referenceFixDir": "reference-fixes/ios-06-pagination-merge",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

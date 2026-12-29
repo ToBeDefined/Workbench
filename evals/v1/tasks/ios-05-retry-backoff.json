@@ -1,0 +1,49 @@
+{
+  "id": "ios-05-retry-backoff",
+  "category": "ios",
+  "title": "Retry backoff schedule",
+  "prompt": "Implement backoffSchedule(retries, baseMs, factor) in src/index.js. Returns array of retries delays (integers, floored) where delay[i] = floor(baseMs * Math.pow(factor, i)) for i = 0..retries-1. factor defaults to 2, baseMs defaults to 100. retries <= 0 returns [].",
+  "fixtureDir": "fixtures/ios-05-retry-backoff",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-05-retry-backoff.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/ios-05-retry-backoff.mjs",
+  "referenceFixDir": "reference-fixes/ios-05-retry-backoff",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

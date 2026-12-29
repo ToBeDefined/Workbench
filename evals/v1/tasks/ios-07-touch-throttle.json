@@ -1,0 +1,49 @@
+{
+  "id": "ios-07-touch-throttle",
+  "category": "ios",
+  "title": "Leading-edge touch throttle",
+  "prompt": "Implement createLeadingThrottle(fn, intervalMs, nowFn) in src/index.js. Returns a function that calls fn(...args) immediately on first call and on subsequent calls only when nowFn() - lastInvokedAt >= intervalMs; otherwise ignores call (returns undefined). When fn is invoked, wrapper returns fn return value. nowFn defaults to Date.now.",
+  "fixtureDir": "fixtures/ios-07-touch-throttle",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-07-touch-throttle.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/ios-07-touch-throttle.mjs",
+  "referenceFixDir": "reference-fixes/ios-07-touch-throttle",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}
