@@ -1,13 +1,12 @@
-use serde_json::{json, Value};
-use std::env;
+mod dispatch;
+
+use serde_json::{json, Map, Value};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process;
-use std::thread;
-use std::time::Duration;
+use std::time::Instant;
 
-pub const HEADER_BYTES: usize = 4;
-pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024;
+pub const MAX_FRAME_BYTES: u32 = dispatch::MAX_FRAME_BYTES;
 
 fn read_exact_or_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<bool> {
     let mut filled = 0;
@@ -29,7 +28,7 @@ fn read_exact_or_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<bool
 }
 
 pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
-    let mut header = [0u8; HEADER_BYTES];
+    let mut header = [0u8; 4];
     if !read_exact_or_eof(reader, &mut header)? {
         return Ok(None);
     }
@@ -58,55 +57,36 @@ pub fn write_frame<W: Write>(writer: &mut W, value: &Value) -> io::Result<()> {
     writer.flush()
 }
 
-pub fn dispatch(method: &str, params: &Value) -> Result<Value, (String, String)> {
-    match method {
-        "ping" => Ok(json!({
-            "pong": true,
-            "pid": process::id(),
-            "protocol": "u32le-json",
-        })),
-        "version" => Ok(json!({
-            "name": "wb-native-worker",
-            "version": env!("CARGO_PKG_VERSION"),
-            "pid": process::id(),
-            "maxFrameBytes": MAX_FRAME_BYTES,
-        })),
-        "panic_test" | "test_panic" | "debug.panic" => {
-            panic!("intentional panic_test request for crash isolation verification")
+fn envelope_with_timing(id: Value, outcome: Result<Value, (String, String)>, start: Instant) -> Value {
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    let mut map = Map::new();
+    map.insert("id".to_string(), id);
+    match outcome {
+        Ok(v) => {
+            map.insert("result".to_string(), v);
         }
-        "hang" | "test_hang" | "debug.hang" => {
-            let sleep_ms = params
-                .get("sleepMs")
-                .or_else(|| params.get("sleep_ms"))
-                .and_then(Value::as_u64)
-                .unwrap_or(60_000)
-                .min(3_600_000);
-            thread::sleep(Duration::from_millis(sleep_ms));
-            Ok(json!({ "sleptMs": sleep_ms }))
+        Err((code, message)) => {
+            map.insert("error".to_string(), json!({ "code": code, "message": message }));
         }
-        "crash_test" | "test_crash" | "debug.crash" => {
-            // Hard process exit to simulate native fatal crash / segfault-like termination.
-            process::exit(42);
-        }
-        _ => Err((
-            "METHOD_NOT_FOUND".to_string(),
-            format!("unknown method '{method}'"),
-        )),
     }
+    map.insert("_engine".to_string(), json!("rust"));
+    map.insert("durationMs".to_string(), json!(ms));
+    map.insert("_durationMs".to_string(), json!(ms));
+    Value::Object(map)
 }
 
 pub fn handle_request_value(req: &Value) -> Value {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
+    let start = Instant::now();
     if req.get("cancel").and_then(Value::as_bool) == Some(true) {
-        return json!({ "id": id, "result": { "cancelled": true } });
+        return envelope_with_timing(id, Ok(json!({ "cancelled": true })), start);
     }
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or(Value::Null);
 
-    let outcome = catch_unwind(AssertUnwindSafe(|| dispatch(method, &params)));
+    let outcome = catch_unwind(AssertUnwindSafe(|| dispatch::dispatch(method, &params)));
     match outcome {
-        Ok(Ok(result)) => json!({ "id": id, "result": result }),
-        Ok(Err((code, message))) => json!({ "id": id, "error": { "code": code, "message": message } }),
+        Ok(res) => envelope_with_timing(id, res, start),
         Err(payload) => {
             let msg = if let Some(s) = payload.downcast_ref::<&str>() {
                 (*s).to_string()
@@ -115,7 +95,7 @@ pub fn handle_request_value(req: &Value) -> Value {
             } else {
                 "panic with non-string payload".to_string()
             };
-            json!({ "id": id, "error": { "code": "PANIC", "message": msg } })
+            envelope_with_timing(id, Err(("PANIC".to_string(), msg)), start)
         }
     }
 }
@@ -131,7 +111,9 @@ pub fn run_loop<R: Read, W: Write>(reader: &mut R, writer: &mut W) -> io::Result
             Err(e) => {
                 let resp = json!({
                     "id": null,
-                    "error": { "code": "PARSE_ERROR", "message": format!("invalid UTF-8 JSON frame: {e}") }
+                    "error": { "code": "PARSE_ERROR", "message": format!("invalid UTF-8 JSON frame: {e}") },
+                    "_engine": "rust",
+                    "durationMs": 0.0,
                 });
                 write_frame(writer, &resp)?;
                 continue;
@@ -190,6 +172,7 @@ mod tests {
         let frames = decode_all(&writer);
         assert_eq!(frames.len(), 4);
         assert_eq!(frames[0]["result"]["pong"], true);
+        assert_eq!(frames[0]["_engine"], "rust");
         assert_eq!(frames[1]["error"]["code"], "PANIC");
         assert_eq!(frames[2]["result"]["name"], "wb-native-worker");
         assert_eq!(frames[3]["error"]["code"], "METHOD_NOT_FOUND");
@@ -246,5 +229,14 @@ mod tests {
     fn cancel_message_returns_structured_result() {
         let v = handle_request_value(&json!({ "id": "c1", "cancel": true }));
         assert_eq!(v["result"]["cancelled"], true);
+    }
+
+    #[test]
+    fn worker_dispatch_returns_engine_and_timing_on_real_library_methods() {
+        let resp = handle_request_value(&json!({ "id": "w1", "method": "cmd.analyze", "params": { "source": "echo hello" } }));
+        assert_eq!(resp["_engine"], "rust");
+        assert!(resp["durationMs"].is_number());
+        assert_eq!(resp["result"]["parseOk"], true);
+        assert_eq!(resp["result"]["invocations"][0]["program"], "echo");
     }
 }

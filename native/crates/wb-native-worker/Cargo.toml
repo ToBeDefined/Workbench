@@ -11,3 +11,6 @@ path = "src/main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+wb-cmd-guard = { path = "../cmd-guard" }
+wb-log-digest = { path = "../log-digest" }
+wb-tree-hash = { path = "../tree-hash" }
