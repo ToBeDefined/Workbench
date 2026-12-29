@@ -48,6 +48,28 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  apps/workbench-runner:
+    dependencies:
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@wb/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@wb/runner-remote':
+        specifier: workspace:*
+        version: link:../../packages/runner-remote
+      ws:
+        specifier: 8.18.0
+        version: 8.18.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/ws':
+        specifier: 8.5.13
+        version: 8.5.13
+
   apps/workbenchd:
     dependencies:
       '@wb/acp-facade':
