@@ -164,7 +164,7 @@ function M.findingIdFromNoteId(noteId: any): string?
 	if type(noteId) ~= "string" then
 		return nil
 	end
-	local hexPart, idxPart = string.match(noteId, "^wbf%-([0-9a-f]+)%-(%d+)$")
+	local hexPart, _idxPart = string.match(noteId, "^wbf%-([0-9a-f]+)%-(%d+)$")
 	if not hexPart or #hexPart % 2 ~= 0 then
 		return nil
 	end

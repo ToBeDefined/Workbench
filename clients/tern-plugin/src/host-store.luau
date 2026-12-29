@@ -38,6 +38,13 @@ local MODEL_FIELDS = {
 	"launchResult",
 	"launchBusy",
 	"taskActivity",
+	"missionLedger",
+	"attentionItems",
+	"overviewMissions",
+	"resourcesData",
+	"steerDraft",
+	"steerMode",
+	"steerNotice",
 }
 
 local function shallowCopy(t)
@@ -130,12 +137,14 @@ function M.create(opts)
 	end
 	local throttleMs = tonumber(o.throttleMs or DEFAULT_THROTTLE_MS) or DEFAULT_THROTTLE_MS
 	local requestTimeoutMs = tonumber(o.requestTimeoutMs or DEFAULT_REQUEST_TIMEOUT_MS) or DEFAULT_REQUEST_TIMEOUT_MS
+	local buildRouteUrl = o.buildRouteUrl
 	local decodeIntent = o.decodeIntent
 	local applyEventFn = o.applyEvent
 	local nowFn = o.now or function()
 		return tern.now()
 	end
 	local bridge = o.bridge
+	local refreshOverviewAggregate, refreshMissionLedger, refreshResourcesData
 
 	local store = {
 		bridge = bridge,
@@ -386,6 +395,10 @@ function M.create(opts)
 			local selectedTaskId = (type(saved) == "table" and saved.selectedTaskId) or priorModel.selectedTaskId
 			if args[1] ~= nil and args[1] ~= "" and type(saved) ~= "table" then
 				selectedTaskId = args[1]
+				tab = "detail"
+			end
+			if args[2] ~= nil and args[2] ~= "" then
+				tab = tostring(args[2])
 			end
 			state.activeTab = tab
 			state.selectedTab = tab
@@ -399,6 +412,9 @@ function M.create(opts)
 			existing.lastSelectedTaskId = selectedTaskId
 
 			store:requestSnapshot(state, nil)
+			if state.selectedTaskId ~= nil then
+				refreshMissionLedger(state, existing, true)
+			end
 			return state
 		end
 
@@ -407,8 +423,12 @@ function M.create(opts)
 		if selectedTaskId == nil and type(saved) == "table" then
 			selectedTaskId = saved.selectedTaskId
 		end
-		if (selectedTaskId == nil or selectedTaskId == "") and args[1] ~= nil and args[1] ~= "" then
-			selectedTaskId = args[1]
+		if args[1] ~= nil and args[1] ~= "" and type(saved) ~= "table" then
+			selectedTaskId = tostring(args[1])
+			tab = "detail"
+		end
+		if args[2] ~= nil and args[2] ~= "" then
+			tab = tostring(args[2])
 		end
 
 		local lastSeq = tonumber(state.lastSeq) or tonumber(type(saved) == "table" and saved.lastSeq) or 0
@@ -437,6 +457,13 @@ function M.create(opts)
 
 		initScopeChannels(inst, state, saved)
 		store:requestSnapshot(state, nil)
+		refreshOverviewAggregate(state, inst, true)
+		if state.selectedTaskId ~= nil then
+			refreshMissionLedger(state, inst, true)
+		end
+		if state.activeTab == "pool" then
+			refreshResourcesData(state, inst)
+		end
 		return state
 	end
 
@@ -699,6 +726,108 @@ function M.create(opts)
 		end)
 	end
 
+	local lastOverviewFetchAt = -100000
+	local lastLedgerFetchAt = -100000
+
+	local function mergeActionDigestGates(state, newGates)
+		if type(newGates) ~= "table" then
+			return
+		end
+		local byId = {}
+		local merged = {}
+		for _, g in state.gates or {} do
+			if type(g) == "table" then
+				local id = tostring(g.id or g.gateId or "")
+				if id ~= "" then
+					byId[id] = true
+					local copy = shallowCopy(g)
+					for _, ng in newGates do
+						if type(ng) == "table" and tostring(ng.id or ng.gateId or "") == id and type(ng.actionDigest) == "string" then
+							copy.actionDigest = ng.actionDigest
+						end
+					end
+					table.insert(merged, copy)
+				else
+					table.insert(merged, g)
+				end
+			end
+		end
+		for _, ng in newGates do
+			if type(ng) == "table" then
+				local id = tostring(ng.id or ng.gateId or "")
+				if id ~= "" and not byId[id] then
+					table.insert(merged, ng)
+				end
+			end
+		end
+		state.gates = merged
+	end
+
+	refreshOverviewAggregate = function(state, inst, force)
+		local now = nowFn()
+		if not force and now - lastOverviewFetchAt < 1500 then
+			return
+		end
+		lastOverviewFetchAt = now
+		bridgeRequest("workbench.overview", { limit = 100 }, function(res, _err)
+			if type(res) ~= "table" then
+				return
+			end
+			if type(res.attention) == "table" and type(res.attention.items) == "table" then
+				state.attentionItems = res.attention.items
+				mergeActionDigestGates(state, state.attentionItems)
+			end
+			if type(res.missions) == "table" then
+				state.overviewMissions = res.missions
+			end
+			for _, target in store.instances do
+				if not target.closed then
+					target.state.attentionItems = state.attentionItems
+					target.state.overviewMissions = state.overviewMissions
+					target.state.gates = state.gates
+					scheduleRender(target)
+				end
+			end
+		end)
+	end
+
+	refreshMissionLedger = function(state, inst, force)
+		local tid = state.selectedTaskId
+		if tid == nil or tostring(tid) == "" then
+			return
+		end
+		local now = nowFn()
+		if not force and now - lastLedgerFetchAt < 800 then
+			return
+		end
+		lastLedgerFetchAt = now
+		bridgeRequest("workbench.mission", { taskId = tostring(tid) }, function(res, _err)
+			if type(res) ~= "table" then
+				return
+			end
+			state.missionLedger = res
+			if type(res.openGates) == "table" then
+				mergeActionDigestGates(state, res.openGates)
+			end
+			scheduleStateRender(state, inst)
+		end)
+	end
+
+	refreshResourcesData = function(state, inst)
+		bridgeRequest("workbench.resources", {}, function(res, _err)
+			if type(res) ~= "table" then
+				return
+			end
+			state.resourcesData = res
+			for _, target in store.instances do
+				if not target.closed then
+					target.state.resourcesData = res
+					scheduleRender(target)
+				end
+			end
+		end)
+	end
+
 	function store:event(state, ev, cx)
 		if cx ~= nil then
 			local inst0 = store.byState[state]
@@ -723,6 +852,13 @@ function M.create(opts)
 			state.selectedTab = intent.tab
 			inst.lastActiveTab = intent.tab
 			renderNow(inst)
+			if intent.tab == "pool" then
+				refreshResourcesData(state, inst)
+			elseif intent.tab == "detail" then
+				refreshMissionLedger(state, inst, true)
+			elseif intent.tab == "attention" or intent.tab == "overview" then
+				refreshOverviewAggregate(state, inst, true)
+			end
 			return
 		end
 
@@ -735,6 +871,7 @@ function M.create(opts)
 			scheduleRender(inst)
 			store:requestSnapshot(state, nil)
 			fetchTaskActivity(state, intent.taskId, nil, inst)
+			refreshMissionLedger(state, inst, true)
 			return
 		end
 
@@ -778,10 +915,14 @@ function M.create(opts)
 			state.lastError = nil
 			store.rpcSeq = store.rpcSeq + 1
 			local idem = "wb-luau-" .. tostring(store.rpcSeq) .. "-" .. tostring(math.floor(nowFn()))
+			local lmode = form.mode
+			if lmode ~= "session" and lmode ~= "workflow" and lmode ~= "autonomy" then
+				lmode = "autonomy"
+			end
 			local params = {
 				goal = goal,
 				title = string.sub(goal, 1, 60),
-				mode = form.mode == "session" and "session" or "workflow",
+				mode = lmode,
 				driverKind = (type(form.driverKind) == "string" and form.driverKind ~= "") and form.driverKind or "omp-rpc",
 				isolationMode = type(form.isolationMode) == "string" and form.isolationMode or "auto",
 				autonomyProfile = type(form.autonomyProfile) == "string" and form.autonomyProfile or "A2",
@@ -789,6 +930,16 @@ function M.create(opts)
 			}
 			if type(form.cwd) == "string" and form.cwd ~= "" then
 				params.cwd = form.cwd
+			end
+			if type(form.verifyText) == "string" and form.verifyText ~= "" then
+				local vcmds = {}
+				for line in string.gmatch(form.verifyText, "[^\n;]+") do
+					local t = line:gsub("^%s+", ""):gsub("%s+$", "")
+					if t ~= "" then table.insert(vcmds, t) end
+				end
+				if #vcmds > 0 then
+					params.verifyCommands = vcmds
+				end
 			end
 			renderNow(inst)
 			bridgeRequest("workbench.launch", params, function(res, err)
@@ -807,7 +958,9 @@ function M.create(opts)
 					inst.lastActiveTab = "detail"
 					store:requestSnapshot(state, nil)
 					fetchTaskActivity(state, res.taskId, type(res.threadId) == "string" and res.threadId or nil, inst)
+					refreshMissionLedger(state, inst, true)
 				end
+				refreshOverviewAggregate(state, inst, true)
 				scheduleRender(inst)
 			end)
 			return
@@ -832,6 +985,103 @@ function M.create(opts)
 			return
 		end
 
+		if intent.kind == "route_action" then
+			if type(buildRouteUrl) == "function" then
+				local p = {}
+				local raw = type(intent.rawParams) == "table" and intent.rawParams or {}
+				local idPart = raw.idPart and tostring(raw.idPart) or ""
+				local subPart = raw.subPart and tostring(raw.subPart) or ""
+				if intent.action == "switch_harness" then
+					if idPart ~= "" then p.taskId = idPart end
+					if subPart ~= "" then p.threadId = subPart end
+				elseif intent.action == "open_chat" then
+					if idPart ~= "" then p.taskId = idPart end
+					if subPart ~= "" then p.threadId = subPart end
+				else
+					if idPart ~= "" then p.taskId = idPart end
+					if subPart ~= "" then p.dir = subPart end
+				end
+				if state.selectedTaskId ~= nil and p.taskId == nil and intent.action ~= "switch_harness" and intent.action ~= "open_chat" then
+					p.taskId = tostring(state.selectedTaskId)
+				end
+				local okUrl, routeUrl = pcall(buildRouteUrl, intent.action, p)
+				if okUrl and type(routeUrl) == "string" and cx ~= nil and type(cx.open) == "function" then
+					pcall(function()
+						cx:open(routeUrl)
+					end)
+				end
+			end
+			return
+		end
+
+		if intent.kind == "steer_field" then
+			state.steerDraft = intent.value
+			scheduleRender(inst)
+			return
+		end
+
+		if intent.kind == "steer_mode" then
+			state.steerMode = intent.mode
+			scheduleRender(inst)
+			return
+		end
+
+		if intent.kind == "steer_send" then
+			local draft = tostring(state.steerDraft or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if draft == "" or state.selectedTaskId == nil then
+				state.steerNotice = "请先输入插话内容或选择任务"
+				scheduleRender(inst)
+				return
+			end
+			local mode = state.steerMode or "auto"
+			bridgeRequest("prompt.submit", { taskId = tostring(state.selectedTaskId), text = draft, mode = mode }, function(res, err)
+				if err ~= nil then
+					state.steerNotice = "插话失败：" .. tostring(type(err) == "table" and (err.message or err.code) or err)
+				else
+					state.steerDraft = ""
+					local stTxt = type(res) == "table" and tostring(res.status or "accepted") or "accepted"
+					state.steerNotice = "已送达 Core 插话仲裁（" .. stTxt .. "）"
+					refreshMissionLedger(state, inst, true)
+				end
+				scheduleRender(inst)
+			end)
+			scheduleRender(inst)
+			return
+		end
+
+		if intent.kind == "refresh_resources" then
+			refreshResourcesData(state, inst)
+			return
+		end
+
+		if intent.kind == "refresh_ledger" then
+			refreshMissionLedger(state, inst, true)
+			return
+		end
+
+		if intent.kind == "open_evidence_report" then
+			local evId = tostring(intent.evidenceId or "")
+			local found = nil
+			for _, item in state.evidence or {} do
+				if type(item) == "table" and tostring(item.id or item.artifactId or "") == evId then
+					found = item
+					break
+				end
+			end
+			local path = type(found) == "table" and (found.reportPath or found.path or found.artifactPath or found.filePath) or nil
+			if type(path) == "string" and string.sub(path, 1, 1) == "/" and string.find(path, "[%z\r\n]") == nil then
+				local cx = inst.cx
+				if cx ~= nil and type(cx.open) == "function" then
+					pcall(function() cx:open(path, "tab") end)
+					safeToast(inst, "info", "已打开验证报告", tostring(found.label or evId))
+					return
+				end
+			end
+			local msg = type(found) == "table" and tostring(found.summary or found.label or found.status or "已生成报告") or ("未找到证据记录 " .. evId)
+			safeToast(inst, "info", "验证证据", msg)
+			return
+		end
+
 		if intent.kind == "refresh" then
 			store:requestSnapshot(state, nil)
 			return
@@ -847,6 +1097,49 @@ function M.create(opts)
 					end
 					if type(g.actionDigest) == "string" and #g.actionDigest >= 8 then
 						intent.actionDigest = g.actionDigest
+					end
+					local rawChoice = tostring(intent.choice or "")
+					local choices = type(g.choices) == "table" and g.choices or {}
+					local function optionIdOf(c)
+						if type(c) == "table" then
+							local v = c.id or c.optionId or c.value
+							return v ~= nil and tostring(v) or nil
+						end
+						if type(c) == "string" then return c end
+						return nil
+					end
+					local function isRejectOpt(id)
+						local l = tostring(id or ""):lower()
+						return string.find(l, "reject", 1, true) ~= nil or string.find(l, "deny", 1, true) ~= nil
+					end
+					local explicitMatch = false
+					for _, c in choices do
+						local cid = optionIdOf(c)
+						if cid ~= nil and cid == rawChoice then
+							intent.choice = cid
+							explicitMatch = true
+							break
+						end
+					end
+					if not explicitMatch and (rawChoice == "approve" or rawChoice == "reject") then
+						local picked = nil
+						for _, c in choices do
+							local cid = optionIdOf(c)
+							if cid ~= nil then
+								local rej = isRejectOpt(cid)
+								if (rawChoice == "reject" and rej) or (rawChoice == "approve" and not rej) then
+									picked = cid
+									break
+								end
+							end
+						end
+						if picked ~= nil then
+							intent.choice = picked
+						elseif rawChoice == "approve" and type(g.recommended) == "string" and g.recommended ~= "" then
+							intent.choice = g.recommended
+						elseif rawChoice == "reject" then
+							intent.choice = "reject_once"
+						end
 					end
 					break
 				end

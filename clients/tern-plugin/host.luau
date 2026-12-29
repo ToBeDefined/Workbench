@@ -44,10 +44,12 @@ local function ensureRuntime()
 	if store ~= nil then
 		return
 	end
+	local okRoute, urlRoute = pcall(require, "./src/url-route")
 	store = hostStore.create({
 		decodeIntent = viewModel.decodeIntent,
 		applyEvent = viewModel.applyEvent,
 		throttleMs = 50,
+		buildRouteUrl = (okRoute and type(urlRoute) == "table" and urlRoute.buildRouteUrl) or nil,
 	})
 
 	local socketPath = resolveSocketPath()
@@ -93,12 +95,19 @@ end
 
 local function freshState(): MissionState
 	return {
-		launchForm = { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" },
+		launchForm = { goal = "", cwd = "", mode = "autonomy", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2", verifyText = "" },
 		launchResult = nil,
 		launchBusy = false,
 		taskActivity = nil,
-		activeTab = "overview",
-		selectedTab = "overview",
+		missionLedger = nil,
+		attentionItems = {},
+		overviewMissions = {},
+		resourcesData = nil,
+		steerDraft = "",
+		steerMode = "auto",
+		steerNotice = nil,
+		activeTab = "attention",
+		selectedTab = "attention",
 		selectedTaskId = nil,
 		selectedGateId = nil,
 		lastSeq = 0,
@@ -423,6 +432,14 @@ local def: BlockDef<MissionState> = {
 			launchResult = state.launchResult,
 			launchBusy = state.launchBusy == true,
 			taskActivity = state.taskActivity,
+			missionLedger = state.missionLedger,
+			attentionItems = state.attentionItems or {},
+			overviewMissions = state.overviewMissions or {},
+			resourcesData = state.resourcesData,
+			steerDraft = state.steerDraft or "",
+			steerMode = state.steerMode or "auto",
+			steerNotice = state.steerNotice,
+			mountKind = "block",
 			nativeLeaves = mrFields.nativeLeaves,
 		}
 	end,

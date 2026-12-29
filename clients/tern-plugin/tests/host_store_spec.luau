@@ -470,4 +470,149 @@ do
 	st2:unmountBlock(gs, mcx2)
 end
 
+-- Super-agent entry: autonomy launch mode, verifyCommands, route_action bridge and steer arbitration.
+do
+	local urlRoute = require("../src/url-route")
+	local attentionView = require("../views/attention")
+	local poolView = require("../views/pool")
+	local detailView = require("../views/detail")
+
+	local modeIntent = vm.decodeIntent("launch-mode:autonomy", "click", "")
+	truthy(modeIntent ~= nil and modeIntent.kind == "launch_choice" and modeIntent.value == "autonomy", "launch-mode:autonomy decoded")
+
+	local timers3 = makeFakeTimers()
+	local mb3 = makeMockBridge()
+	mb3.responder = function(method, params, cb)
+		if method == "workbench.launch" then
+			cb({ taskId = "task_auto_1", mode = params.mode, threadId = "thr_auto_1", status = "running" }, nil)
+			return true
+		end
+		if method == "prompt.submit" then
+			cb({ status = "queued", taskId = params.taskId }, nil)
+			return true
+		end
+		if method == "workbench.overview" then
+			cb({ attention = { items = { { id = "a1", kind = "gate", severity = "high", title = "允许 git push", gateId = "g1", actionDigest = "1234567890abcdef" } } }, missions = {} }, nil)
+			return true
+		end
+		return false
+	end
+
+	local st3 = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timers3.setTimer,
+		cancelTimer = timers3.cancelTimer,
+		now = function() return timers3.now end,
+		bridge = mb3,
+		buildRouteUrl = urlRoute.buildRouteUrl,
+	})
+	st3.bridge = mb3
+
+	local openedUrls = {}
+	local mcx3 = {
+		render = function() end,
+		toast = function() end,
+		open = function(self, url) table.insert(openedUrls, url) end,
+	}
+	local s3 = {
+		activeTab = "launch", selectedTab = "launch", selectedTaskId = "task_auto_1",
+		tasks = {}, gates = {}, gateNotes = {}, pendingGateIds = {}, lastSeq = 0, snapshotVersion = 0,
+		launchForm = {
+			goal = "修复结算并发抵扣", cwd = "/tmp/p", mode = "autonomy",
+			driverKind = "omp-rpc", isolationMode = "pool", autonomyProfile = "A2",
+			verifyText = "npm test\n ./gradlew test ; ",
+		},
+		launchBusy = false,
+	}
+	st3:initBlock(s3, mcx3, {}, nil)
+	st3:event(s3, { key = "launch-submit", ev = "click", value = "" }, mcx3)
+	local launchParams3 = nil
+	for _, c in mb3.calls do if c.method == "workbench.launch" then launchParams3 = c.params end end
+	truthy(launchParams3 ~= nil, "autonomy workbench.launch sent")
+	eq(launchParams3.mode, "autonomy", "autonomy mode forwarded")
+	eq(#launchParams3.verifyCommands, 2, "verifyText split into 2 verifyCommands")
+	eq(launchParams3.verifyCommands[2], "./gradlew test", "second verifyCommand trimmed")
+
+	st3:event(s3, { key = "winact:open_split:task_auto_1:left", ev = "click", value = "" }, mcx3)
+	eq(#openedUrls, 1, "route_action called cx:open once")
+	truthy(string.sub(openedUrls[1], 1, #"tern-workbench:action/open_split") == "tern-workbench:action/open_split", "route_action URL uses tern-workbench action scheme")
+	truthy(string.find(openedUrls[1], "taskId=task_auto_1", 1, true) ~= nil, "route_action URL encodes taskId")
+	truthy(string.find(openedUrls[1], "dir=left", 1, true) ~= nil, "route_action URL encodes dir")
+
+	st3:event(s3, { key = "steer-text", ev = "input", value = "先不要改公共接口，只在订单层做幂等" }, mcx3)
+	st3:event(s3, { key = "steer-mode:steer", ev = "click", value = "" }, mcx3)
+	st3:event(s3, { key = "steer-send", ev = "click", value = "" }, mcx3)
+	local steerParams = nil
+	for _, c in mb3.calls do if c.method == "prompt.submit" then steerParams = c.params end end
+	truthy(steerParams ~= nil, "steer_send sent prompt.submit RPC")
+	eq(steerParams.taskId, "task_auto_1", "steer taskId is selectedTaskId")
+	eq(steerParams.mode, "steer", "steer mode forwarded")
+	eq(s3.steerDraft, "", "steer draft cleared after send")
+	truthy(string.find(s3.steerNotice, "插话", 1, true) ~= nil, "steerNotice set")
+
+	s3.attentionItems = { { id = "a1", kind = "gate", severity = "critical", title = "批准推送", summary = "git push", gateId = "g1", taskId = "task_auto_1", actionDigest = "abcdef1234567890" } }
+	s3.resourcesData = { poolSlots = { { id = "slot-1", state = "leased", path = "/Users/tbd/Git/FutuClient2" } }, devices = { { name = "iPhone 16 Pro", platform = "ios" } } }
+	s3.missionLedger = {
+		hypotheses = { { id = "h1", statement = "乐观锁可防重复扣减", status = "supported" }, { id = "h2", statement = "前端防抖足够", status = "rejected" } },
+		decisions = { { title = "选择服务端原子扣减", rationale = "跨端一致" } },
+		workUnits = { { id = "wu1", title = "服务端幂等修复", status = "running" } },
+		verifications = { { verification = { status = "failed", treeHash = "abcdef1234567890" } } },
+		bindings = { { threadId = "thr_auto_1" } },
+		steerQueue = { queuedCount = 1, turnInFlight = true },
+	}
+
+	local function renderToTree(fn)
+		local nodes = {}
+		local ui = {
+			el = function(key, parent, tag) nodes[key] = { tag = tag, parent = parent, classes = {}, attrs = {}, text = nil } end,
+			classes = function(key, c) if nodes[key] then nodes[key].classesStr = c end end,
+			attr = function(key, k, v) if nodes[key] then nodes[key].attrs[k] = v end end,
+			text = function(key, t) if nodes[key] then nodes[key].text = t end end,
+			bind = function(key, ev) end,
+		}
+		fn(ui)
+		return nodes
+	end
+	local attNodes = renderToTree(function(ui) attentionView.render(ui, s3, { shared = shared }) end)
+	truthy(attNodes["att-card-1"] ~= nil and attNodes["winact:open_warroom:task_auto_1"] ~= nil, "attention renders card with warroom action")
+	local poolNodes = renderToTree(function(ui) poolView.render(ui, s3, { shared = shared }) end)
+	truthy(poolNodes["pool-slot-1"] ~= nil and poolNodes["pool-dev-1"] ~= nil, "pool renders slots and devices")
+	local detNodes = renderToTree(function(ui) detailView.render(ui, s3, { shared = shared }) end)
+	truthy(detNodes["dt-hyp-1"] ~= nil and detNodes["detail-refresh-ledger"] ~= nil and detNodes["steer-send"] ~= nil, "detail renders hypothesis ledger and steer controls")
+	st3:unmountBlock(s3, mcx3)
+end
+
+
+-- Gate approve/reject maps to real permission optionIds and carries digest + revision.
+do
+	local timers4 = makeFakeTimers()
+	local mb4 = makeMockBridge()
+	local st4 = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timers4.setTimer,
+		cancelTimer = timers4.cancelTimer,
+		now = function() return timers4.now end,
+		bridge = mb4,
+	})
+	st4.bridge = mb4
+	local mcx4 = { render = function() end, toast = function() end }
+	local gs4 = {
+		activeTab = "attention", selectedTab = "attention", selectedTaskId = nil,
+		tasks = {}, gateNotes = {}, pendingGateIds = {}, lastSeq = 0, snapshotVersion = 0,
+		gates = { { id = "gp1", status = "open", title = "Push?", revision = 5, actionDigest = "digest_1234567890",
+			choices = { { id = "allow_once", label = "允许一次" }, { id = "reject_once", label = "拒绝" } } } },
+	}
+	st4:initBlock(gs4, mcx4, {}, nil)
+	st4:event(gs4, { key = "gate:gp1-approve", ev = "click", value = "" }, mcx4)
+	local rp4 = nil
+	for _, c in mb4.calls do if c.method == "gate.resolve" then rp4 = c.params end end
+	truthy(rp4 ~= nil, "gate approve RPC sent")
+	eq(rp4.choice, "allow_once", "approve mapped to real optionId allow_once")
+	eq(rp4.actionDigest, "digest_1234567890", "gate digest included from state")
+	eq(rp4.expectedRevision, 5, "expectedRevision included from state")
+	st4:unmountBlock(gs4, mcx4)
+end
+
 return { ok = true }

@@ -80,7 +80,7 @@ function M.sendToHost(cx, data, onAnswer, timeoutMs)
 		local nextOk = pcall(function()
 			awaitable:next(function(answer, err, _freshCx)
 				if cb then
-					pcall(cb, answer, err)
+					pcall(cb, answer, err, _freshCx)
 				end
 			end)
 		end)

@@ -3,6 +3,8 @@
 -- Runs on the window replica via stencil-ui DOM/CSS; zero process/network APIs here.
 
 local launch = require("launch")
+local attention = require("attention")
+local pool = require("pool")
 local viewModel = require("view-model")
 local shared = require("shared")
 local overview = require("overview")
@@ -12,6 +14,8 @@ local evidence = require("evidence")
 local viewsMr = require("views-mr")
 
 local TAB_VIEWS = {
+	attention = attention,
+	pool = pool,
 	launch = launch,
 	overview = overview,
 	detail = detail,
@@ -21,12 +25,14 @@ local TAB_VIEWS = {
 }
 
 local NAV_ITEMS = {
+	{ id = "attention", label = "待你处理", showAttention = true },
+	{ id = "overview", label = "任务矩阵" },
 	{ id = "launch", label = "新建任务", isCta = true },
-	{ id = "overview", label = "任务总览" },
-	{ id = "gates", label = "审批中心", showGates = true },
+	{ id = "detail", label = "单任务驾驶舱" },
+	{ id = "pool", label = "工作区与池" },
+	{ id = "gates", label = "门禁列表", showGates = true },
 	{ id = "evidence", label = "验证证据" },
 	{ id = "mr", label = "合并请求" },
-	{ id = "detail", label = "任务详情" },
 }
 
 local deps = { shared = shared, viewsMr = viewsMr }
@@ -140,6 +146,7 @@ end
 
 local function drawRail(rec, m, tab)
 	local openGates = countOpenGates(m.gates)
+	local attCount = type(m.attentionItems) == "table" and #m.attentionItems or openGates
 	local runningCount = countRunningTasks(m.tasks)
 
 	rec.el("wb-rail", "wb-body", "nav")
@@ -161,6 +168,7 @@ local function drawRail(rec, m, tab)
 		rec.attr(key, "type", "button")
 		rec.classes(key, cls)
 		rec.attr(key, "data-nav-tab", item.id)
+		rec.bind(key, "click")
 
 		rec.el(key .. "-label", key, "span")
 		rec.classes(key .. "-label", "wb-nav-text")
@@ -171,6 +179,12 @@ local function drawRail(rec, m, tab)
 			rec.el(ck, key, "span")
 			rec.classes(ck, openGates > 0 and "wb-nav-count" or "wb-nav-count muted")
 			rec.text(ck, tostring(openGates))
+		end
+		if item.showAttention and attCount > 0 then
+			local ck = key .. "-att-count"
+			rec.el(ck, key, "span")
+			rec.classes(ck, "wb-nav-count")
+			rec.text(ck, tostring(attCount))
 		end
 	end
 
@@ -193,7 +207,7 @@ local function drawRail(rec, m, tab)
 	rec.text("wb-rail-stat-gate-k", "待审批")
 	rec.el("wb-rail-stat-gate-v", "wb-rail-stat-gate", "span")
 	rec.classes("wb-rail-stat-gate-v", "wb-rail-stat-val")
-	rec.text("wb-rail-stat-gate-v", tostring(openGates))
+	rec.text("wb-rail-stat-gate-v", tostring(attCount))
 end
 
 local function drawStatusbar(rec, m)
@@ -251,9 +265,11 @@ end
 local function renderInstance(ui, model)
 	local m = type(model) == "table" and model or {}
 	local rec, ctx = shared.beginTree()
-	if shared.isStatusbarModel(m) then
+	if m.mountKind == "statusbar" or shared.isStatusbarModel(m) then
 		drawStatusbar(rec, m)
-	elseif shared.isBlockModel(m) then
+	elseif m.mountKind == "sidebar" then
+		drawSidebar(rec, m)
+	elseif m.mountKind == "block" or shared.isBlockModel(m) then
 		local tab = currentTab(m)
 		rec.el("wb-root", "", "section")
 		rec.classes("wb-root", "wb-mission-root wb-shell")

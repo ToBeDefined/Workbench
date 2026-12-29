@@ -302,8 +302,258 @@ local function renderBase(ui: any, model: any, deps: any)
 	ui.text("dt-tip-body", "在 Tern 原生聊天窗（wb-omp）中可以继续追问、纠正方向或处理权限审批弹窗；审批决定与 Mission Control 共享同一个 Core Gate。")
 end
 
+local HYP_STATUS = {
+	proposed = { text = "提议", tone = "accent" },
+	testing = { text = "验证中", tone = "live" },
+	supported = { text = "已证实", tone = "ok" },
+	rejected = { text = "已证伪", tone = "bad" },
+}
+
+local VER_STATUS_CN = {
+	passed = { text = "验收通过", tone = "ok" },
+	failed = { text = "验收未过", tone = "bad" },
+	infrastructure_error = { text = "基础设施故障", tone = "warn" },
+	anti_cheat_rejected = { text = "防篡改拦截", tone = "bad" },
+	skipped_no_oracle = { text = "无 Oracle 豁免", tone = "muted" },
+}
+
+local function renderCockpitExtras(ui, model, deps)
+	local m = type(model) == "table" and model or {}
+	local ledger = type(m.missionLedger) == "table" and m.missionLedger or {}
+	local task = findSelectedTask(m)
+	local taskId = task and tostring(task.id) or (m.selectedTaskId and tostring(m.selectedTaskId) or nil)
+	if taskId == nil then
+		return
+	end
+
+	ui.el("dt-cockpit-extra", "dt-root", "div")
+	ui.classes("dt-cockpit-extra", "wb-view wb-cockpit-extra")
+
+	if taskId ~= nil then
+		local threadId = nil
+		if type(ledger.bindings) == "table" and type(ledger.bindings[1]) == "table" and ledger.bindings[1].threadId ~= nil then
+			threadId = tostring(ledger.bindings[1].threadId)
+		end
+		if threadId == nil and type(m.taskActivity) == "table" and m.taskActivity.threadId ~= nil then
+			threadId = tostring(m.taskActivity.threadId)
+		end
+
+		ui.el("dt-win-bar", "dt-cockpit-extra", "section")
+		ui.classes("dt-win-bar", "wb-card")
+		ui.el("dt-win-bar-head", "dt-win-bar", "div")
+		ui.classes("dt-win-bar-head", "wb-card-head")
+		ui.el("dt-win-bar-title", "dt-win-bar-head", "h3")
+		ui.classes("dt-win-bar-title", "wb-card-title")
+		ui.text("dt-win-bar-title", "在 Tern 中展开此任务")
+
+		ui.el("dt-win-btns", "dt-win-bar", "div")
+		ui.classes("dt-win-btns", "wb-btn-row")
+		local defs = {
+			{ key = "winact:open_warroom:" .. taskId, label = "三叶作战室 Tab", act = "open_warroom" },
+			{ key = "winact:open_split:" .. taskId .. ":right", label = "右侧分屏", act = "open_split" },
+			{ key = "winact:open_split:" .. taskId .. ":down", label = "下方分屏", act = "open_below" },
+			{ key = "winact:open_new_window:" .. taskId, label = "独立新窗口", act = "open_new_window" },
+			{ key = "winact:open_chat:" .. taskId .. ":" .. tostring(threadId or ""), label = "原生聊天窗", act = "open_chat" },
+			{ key = "winact:switch_harness:" .. taskId .. ":" .. tostring(threadId or ""), label = "切换 Harness (胶囊)", act = "switch_harness" },
+		}
+		for _, item in ipairs(defs) do
+			ui.el(item.key, "dt-win-btns", "button")
+			ui.attr(item.key, "type", "button")
+			ui.classes(item.key, "wb-btn")
+			ui.attr(item.key, "data-winact", item.act)
+			ui.text(item.key, item.label)
+			ui.bind(item.key, "click")
+		end
+	end
+
+	ui.el("dt-ledgers-grid", "dt-cockpit-extra", "div")
+	ui.classes("dt-ledgers-grid", "wb-detail-grid")
+	ui.el("dt-ledgers-left", "dt-ledgers-grid", "div")
+	ui.classes("dt-ledgers-left", "wb-stack wb-detail-left")
+	ui.el("dt-ledgers-right", "dt-ledgers-grid", "div")
+	ui.classes("dt-ledgers-right", "wb-stack wb-detail-right")
+
+	ui.el("dt-hyp-card", "dt-ledgers-left", "section")
+	ui.classes("dt-hyp-card", "wb-card")
+	ui.el("dt-hyp-head", "dt-hyp-card", "div")
+	ui.classes("dt-hyp-head", "wb-card-head")
+	ui.el("dt-hyp-title", "dt-hyp-head", "h3")
+	ui.classes("dt-hyp-title", "wb-card-title")
+	ui.text("dt-hyp-title", "假设账本（防重走死路）")
+	local hyps = type(ledger.hypotheses) == "table" and ledger.hypotheses or {}
+	ui.el("dt-hyp-count", "dt-hyp-head", "span")
+	ui.classes("dt-hyp-count", "wb-card-meta")
+	ui.text("dt-hyp-count", tostring(#hyps) .. " 条记录")
+	if #hyps == 0 then
+		ui.el("dt-hyp-empty", "dt-hyp-card", "p")
+		ui.classes("dt-hyp-empty", "wb-field-hint")
+		ui.text("dt-hyp-empty", "首轮失败被验证拦截或 agent 主动记录假设后，这里会记录方案状态与已排除路径。")
+	end
+	for i = 1, math.min(#hyps, 20) do
+		local h = hyps[i]
+		if type(h) == "table" then
+			local hs = tostring(h.status or "proposed")
+			local meta = HYP_STATUS[hs] or { text = hs, tone = "muted" }
+			local hk = "dt-hyp-" .. tostring(i)
+			ui.el(hk, "dt-hyp-card", "div")
+			ui.classes(hk, "wb-hyp-row")
+			ui.el(hk .. "-top", hk, "div")
+			ui.classes(hk .. "-top", "wb-card-head")
+			ui.el(hk .. "-b", hk .. "-top", "span")
+			ui.classes(hk .. "-b", "wb-badge tone-" .. meta.tone)
+			ui.text(hk .. "-b", meta.text)
+			ui.el(hk .. "-t", hk, "p")
+			ui.classes(hk .. "-t", "wb-gate-summary")
+			ui.text(hk .. "-t", tostring(h.statement or h.id or ""))
+		end
+	end
+
+	local wus = type(ledger.workUnits) == "table" and ledger.workUnits or {}
+	if #wus > 0 then
+		ui.el("dt-wu-card", "dt-ledgers-left", "section")
+		ui.classes("dt-wu-card", "wb-card")
+		ui.el("dt-wu-title", "dt-wu-card", "h3")
+		ui.classes("dt-wu-title", "wb-card-title")
+		ui.text("dt-wu-title", "工作单元与执行拓扑 (" .. tostring(#wus) .. ")")
+		for i = 1, math.min(#wus, 20) do
+			local w = wus[i]
+			if type(w) == "table" then
+				local wk = "dt-wu-" .. tostring(i)
+				ui.el(wk, "dt-wu-card", "div")
+				ui.classes(wk, "wb-plan-row")
+				ui.el(wk .. "-t", wk, "span")
+				ui.text(wk .. "-t", tostring(w.title or w.id or ""))
+				ui.el(wk .. "-s", wk, "span")
+				ui.classes(wk .. "-s", "wb-badge tone-muted")
+				ui.text(wk .. "-s", tostring(w.status or ""))
+			end
+		end
+	end
+
+	ui.el("dt-dec-card", "dt-ledgers-right", "section")
+	ui.classes("dt-dec-card", "wb-card")
+	ui.el("dt-dec-title", "dt-dec-card", "h3")
+	ui.classes("dt-dec-title", "wb-card-title")
+	ui.text("dt-dec-title", "决策记录")
+	local decs = type(ledger.decisions) == "table" and ledger.decisions or {}
+	if #decs == 0 then
+		ui.el("dt-dec-empty", "dt-dec-card", "p")
+		ui.classes("dt-dec-empty", "wb-field-hint")
+		ui.text("dt-dec-empty", "暂无已记录的方案转向决策。")
+	end
+	for i = 1, math.min(#decs, 10) do
+		local dec = decs[i]
+		if type(dec) == "table" then
+			local dk = "dt-dec-" .. tostring(i)
+			ui.el(dk, "dt-dec-card", "div")
+			ui.classes(dk, "wb-kv-list")
+			ui.el(dk .. "-t", dk, "div")
+			ui.classes(dk .. "-t", "wb-section-title")
+			ui.text(dk .. "-t", tostring(dec.title or dec.choice or ""))
+			if dec.rationale ~= nil then
+				ui.el(dk .. "-r", dk, "p")
+				ui.classes(dk .. "-r", "wb-field-hint")
+				ui.text(dk .. "-r", tostring(dec.rationale))
+			end
+		end
+	end
+
+	ui.el("dt-ver-card", "dt-ledgers-right", "section")
+	ui.classes("dt-ver-card", "wb-card")
+	ui.el("dt-ver-head", "dt-ver-card", "div")
+	ui.classes("dt-ver-head", "wb-card-head")
+	ui.el("dt-ver-title", "dt-ver-head", "h3")
+	ui.classes("dt-ver-title", "wb-card-title")
+	ui.text("dt-ver-title", "Core 独立验收记录")
+	ui.el("detail-refresh-ledger", "dt-ver-head", "button")
+	ui.attr("detail-refresh-ledger", "type", "button")
+	ui.classes("detail-refresh-ledger", "wb-btn wb-btn-quiet wb-mini-btn")
+	ui.text("detail-refresh-ledger", "刷新账本")
+	ui.bind("detail-refresh-ledger", "click")
+	local vers = type(ledger.verifications) == "table" and ledger.verifications or {}
+	local verShown = 0
+	for i, v in ipairs(vers) do
+		if type(v) == "table" and (type(v.verification) == "table" or v.status ~= nil) and verShown < 5 then
+			verShown += 1
+			local vs = type(v.verification) == "table" and tostring(v.verification.status or "unknown") or tostring(v.status or "unknown")
+			local sh = type(deps) == "table" and deps.shared or nil
+			local fallbackTone = (sh and sh.toneForStatus) and sh.toneForStatus(vs) or "muted"
+			local vmeta = VER_STATUS_CN[vs] or { text = (sh and sh.statusTextCn) and sh.statusTextCn(vs) or vs, tone = fallbackTone }
+			local vk = "dt-ver-" .. tostring(verShown)
+			ui.el(vk, "dt-ver-card", "div")
+			ui.classes(vk, "wb-kv-row")
+			ui.el(vk .. "-b", vk, "span")
+			ui.classes(vk .. "-b", "wb-badge tone-" .. vmeta.tone)
+			ui.text(vk .. "-b", vmeta.text)
+			ui.el(vk .. "-h", vk, "span")
+			ui.classes(vk .. "-h", "wb-card-meta wb-mono")
+			local vth = type(v.verification) == "table" and v.verification.treeHash or nil
+			local th = vth and string.sub(tostring(vth), 1, 10) or (v.checkpointTreeHash and string.sub(tostring(v.checkpointTreeHash), 1, 10) or (v.runId and string.sub(tostring(v.runId), 1, 12) or ""))
+			ui.text(vk .. "-h", th)
+		end
+	end
+	if verShown == 0 then
+		ui.el("dt-ver-none", "dt-ver-card", "p")
+		ui.classes("dt-ver-none", "wb-field-hint")
+		ui.text("dt-ver-none", "尚未触发 Core 独立验收。")
+	end
+
+	ui.el("dt-steer-card", "dt-cockpit-extra", "section")
+	ui.classes("dt-steer-card", "wb-card")
+	ui.el("dt-steer-head", "dt-steer-card", "div")
+	ui.classes("dt-steer-head", "wb-card-head")
+	ui.el("dt-steer-title", "dt-steer-head", "h3")
+	ui.classes("dt-steer-title", "wb-card-title")
+	ui.text("dt-steer-title", "运行中插话（Core 监督仲裁保护）")
+	local sq = type(ledger.steerQueue) == "table" and ledger.steerQueue or {}
+	ui.el("dt-steer-state", "dt-steer-head", "span")
+	ui.classes("dt-steer-state", "wb-card-meta")
+	local inFlightText = sq.turnInFlight == true and "当前回合进行中" or "当前空闲"
+	ui.text("dt-steer-state", inFlightText .. " · 排队插话 " .. tostring(sq.queuedCount or 0) .. " 条")
+
+	ui.el("dt-steer-modes", "dt-steer-card", "div")
+	ui.classes("dt-steer-modes", "wb-seg-group")
+	local curMode = m.steerMode or "auto"
+	local modes = {
+		{ id = "auto", label = "自动排队 (推荐)" },
+		{ id = "steer", label = "立即插话 steer" },
+		{ id = "interrupt", label = "打断重来 interrupt" },
+	}
+	for _, md in ipairs(modes) do
+		local mk = "steer-mode:" .. md.id
+		ui.el(mk, "dt-steer-modes", "button")
+		ui.attr(mk, "type", "button")
+		ui.classes(mk, (curMode == md.id) and "wb-seg-btn is-active" or "wb-seg-btn")
+		ui.text(mk, md.label)
+		ui.attr(mk, "data-pill", md.id)
+		ui.bind(mk, "click")
+	end
+
+	ui.el("dt-steer-input-row", "dt-steer-card", "div")
+	ui.classes("dt-steer-input-row", "wb-btn-row")
+	ui.el("steer-text", "dt-steer-input-row", "input")
+	ui.classes("steer-text", "wb-input wb-steer-input")
+	ui.attr("steer-text", "type", "text")
+	ui.attr("steer-text", "placeholder", "补充约束、纠正方向或追加要求…（排队模式不会导致提前判 done）")
+	ui.attr("steer-text", "value", tostring(m.steerDraft or ""))
+	ui.bind("steer-text", "input")
+
+	ui.el("steer-send", "dt-steer-input-row", "button")
+	ui.attr("steer-send", "type", "button")
+	ui.classes("steer-send", "wb-btn wb-btn-primary")
+	ui.text("steer-send", "发送插话")
+	ui.bind("steer-send", "click")
+
+	if m.steerNotice ~= nil and tostring(m.steerNotice) ~= "" then
+		ui.el("dt-steer-notice", "dt-steer-card", "p")
+		ui.classes("dt-steer-notice", "wb-field-hint")
+		ui.text("dt-steer-notice", tostring(m.steerNotice))
+	end
+end
+
 function M.render(ui: any, model: any, deps: any)
 	renderBase(ui, model, deps)
+	renderCockpitExtras(ui, model, deps)
 end
 
 return M

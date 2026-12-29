@@ -162,11 +162,14 @@ tern plugin unlink workbench
 - ACP Facade 从“只有测试桩 runtime”补齐为可独立运行的生产 UDS 桥，并通过 `wb-omp` 进入 Tern 原生聊天窗。
 - 跨 harness 上下文胶囊底层（`SessionService` 的 `thread.switchDriver` / `context.preview`）与目录池/验证/MR 能力在 Core 侧已存在，桌面桥已有统一发起与 ACP 会话入口。
 
+### 后续第三轮已完成的收敛（详见本文 §8）
+- **P0 跨 harness 切换入口已落地**：`Detail` 驾驶舱已加「切换 Harness (胶囊)」按钮（`winact:switch_harness:<taskId>:<threadId>`），走 `cx:pick` 选择目标驱动 → `context.preview` 预览胶囊 token/省略统计 → `cx:prompt` 输入 `YES` 二次确认 → `thread.switchDriver` 执行切换，成功/失败均 toast 提示。
+- **P0 执行引擎与账本可见性已收敛**：`workbench.launch` 默认 `mode = autonomy` 进入 `RunService` + `AutonomySupervisor`；Core 新增 `workbench.overview` / `workbench.mission` / `workbench.resources` 聚合读模型 RPC，插件新增「待你处理（Attention）」收件箱与「工作区与池」视图，详情驾驶舱展示假设账本（proposed/supported/rejected）、决策记录、工作单元、Core 独立验收记录与 `prompt.submit` 插话仲裁框（`auto/steer/interrupt`）。
+- **Evidence 报告打开动作已补齐**：`evidence-open-<id>` 在 `host-store` 中处理，优先 `cx:open(reportPath)` 本地打开报告文件，否则 toast 展示证据摘要。
+
 ### 尚未完成、建议按序推进的后续项（诚实清单）
-1. **P0 — 工作流阶段与事件流深度呈现**
-   - 当前 `Detail` 展示的是会话事件摘要文本；应订阅 `workflow.subscribe` / `workflow.status` 在 `Detail` 或专用 TSP Pane 中渲染 `intake/spec/plan/write/verify/review` 节点树、当前重试轮次、预算消耗与关联 `threadId`，并支持暂停/恢复/取消（对应 RPC `workflow.pause/resume/cancel` 已存在）。
-2. **P0 — 跨 harness 切换入口（ContextFabric 胶囊交接 UI 化）**
-   - `thread.switchDriver` 与 `context.preview` 已有完整 Capsule 编译与交付逻辑；需要在 `Detail` / 会话面板加「切换到另一 Harness（生成上下文胶囊并交接）」操作，并验证目标 harness driver（如 `acp-v1` 驱动的 Claude/Codex 或另一 omp profile）在 `SessionService` 中的注册配置。
+1. **P0 — 工作流（M3 `mode = workflow` 显式备选）阶段节点树呈现**
+   - `Detail` 当前聚焦 `autonomy` 模式的事件摘要与 Super-agent 账本；仅当用户显式选 `mode = workflow` 时走 M3 DAG，后续如需强化该备选模式，可订阅 `workflow.subscribe` / `workflow.status` 渲染节点重试轮次与暂停/恢复/取消。
 3. **P1 — 工作区隔离策略与工作流 `provision` 的真实闭环**
    - 本轮 `isolationMode` 已写入任务 `spec.labels/metadata` 与 `workflow.inputs`，但 `workspacePort`（`createWorkspaceStepPort`）目前如何按 `auto/worktree/pool/in-place` 选择隔离执行策略需要按 `directory-pool-and-parallel-mutex.md` 与 `workspace-and-tern-native-ui.md` 做针对性对齐和验证（单仓 worktree、多仓 WorkspaceSet、`FutuClient1..N` 目录池槽位锁与原地互斥锁）。发起前建议接入 `project.detect` 自动识别多仓工程并推荐隔离模式。
 4. **P1 — iOS/Android 验证命令默认配置与证据回显**
@@ -213,3 +216,94 @@ tern plugin unlink workbench
 视觉迭代使用官方无头 `tern plugin test` 在临时 `TERN_CONFIG_DIR`/`HOME` 下离屏渲染 PNG（不弹窗、不抢焦点、不连运行中的 Tern）：
 - 本地脚本：`.workbench-local/preview-ui.mjs`（已 gitignore）。
 - 原理：在临时复制的插件 `host.luau` 末尾包装 `def.model`，当 `WB_UI_PREVIEW=1` 时返回一份包含多状态任务、不同风险 Gate、阶段/活动/证据数据的预览 model，按 `WB_UI_PREVIEW_TAB` 切换 Tab 分别执行 `shot`，一次输出 light 与 dark 两张 PNG 供逐像素 review。
+
+---
+
+## 8. Super-agent 主入口插件实装架构（Phase 0–4，2026-12-29）
+
+> 对应计划文档：[`../plan/tern-superagent-entry-plugin-plan.md`](../plan/tern-superagent-entry-plugin-plan.md)（§13 含完整实施清单与实测证据）。本插件现已成为 Workbench 在 Tern 内的统一主入口（原生 Luau UI + 原生窗格编排 + Super-agent 自主闭环）。
+
+### 8.1 分层与依赖方向（逻辑 / 数据 / UI 分离）
+
+```
+┌─ Tern 原生层（Rust / stencil-ui / Session 窗口管理）────────────────────────┐
+│  [[blocks]] mission → [ui.main] ui.luau（replica VM，只持 model→DOM 纯映射）│
+│  tern.ui.mount(overlay.modal) → omni.luau（replica VM，Omni 浮层）          │
+│  window.luau（窗口 VM，唯一持有 cx:new_block / layout:tab / pick / prompt）  │
+└────────────▲──────────────────────────────▲─────────────────────────────────┘
+             │ def.model(state) / def.event │ tern.ui event(ev, cx)
+┌────────────┴──────────────────────────────┴─────────────────────────────────┐
+│ 插件 Host / Window 逻辑层（宿主 VM Luau）                                  │
+│  host.luau        组装依赖、桥接生命周期、按 pane 分实例                     │
+│  src/host-store.luau  实例状态机、50ms 合并渲染、RPC 派发、账本/资源拉取、    │
+│                       route_action → buildRouteUrl → cx:open               │
+│  window/launcher.luau      白名单 argv / Launch / TabSpec 构造 + 窗口动作执行 │
+│  window/omni-controller.luau  Omni reducer + workbench.launch 调用         │
+│  window/context-collect.luau  cwd / 选区 / 目录上下文芯片采集               │
+│  src/url-route.luau        tern-workbench:action/* 编解码与 action 白名单   │
+└────────────▲───────────────────────────────────────────────────────────────┘
+             │ 纯函数注入：decodeIntent / applyEvent / buildRouteUrl / bridge
+┌────────────┴───────────────────────────────────────────────────────────────┐
+│ 纯视图与纯模型层（零网络/零进程副作用）                                     │
+│  views/{attention,overview,launch,detail,pool,gates,evidence}.luau + mr/*    │
+│  src/view-model.luau   encodeUiEvent / decodeIntent / applyEvent / VALID_TABS│
+│  views/shared.luau     beginTree / applyTree（安全 keyed reconciler）+ 格式化│
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+关键约束：
+- `views/*.luau` 自身不做 `require`（保持 `deps.shared` 注入），方便单测直接调用并在 Tern UI bundle 中按 manifest stem 打包。
+- `ui.luau` / `omni.luau` 的 `draw` 只通过 `shared.beginTree()` 的录制器 `rec` 构造树，最后一次性 `shared.applyTree(ui, prevState, ctx)`；不在绘制中混调裸 `ui`。
+- `applyTree` 严格保证 Tern `Scene`/`Document` 不变量（拓扑父先子后、全量 `gone` 子树深先删除、有子节点容器不写 `text`、先建更后 `insert` 校兄弟序），杜绝 `Scene` 非原子批次失败后的永久脱节。
+
+### 8.2 Core 控制与读模型契约（本轮使用）
+
+| RPC | 参数要点 | 返回要点 | 插件消费位置 |
+| --- | --- | --- | --- |
+| `workbench.launch` | `goal`、`mode?`（默认 `autonomy`；`workflow`/`session` 显式选）、`cwd?`、`driverKind?`、`isolationMode?`、`autonomyProfile?`、`verifyCommands?`、`protectedPaths?`、`acceptanceContract?`、`autoStart?`（默认 `true`）、`idempotencyKey?` | `{ taskId, mode, status, runId?/threadId?/workflowRunId?, reused }` | 发起台 `launch_submit`、Omni 浮层提交 |
+| `workbench.overview` | `{ limit? }` | `{ attention: { total, items }, missions, ... }` | `attention` / `overview` 切页与刷新、门禁 `actionDigest` 合并 |
+| `workbench.mission` | `{ taskId }` | `{ task, mode, phaseText, openGates, recentRuns, verifications, workUnits, hypotheses, decisions, budget, bindings, steerQueue, ... }` | `detail` 驾驶舱账本与插话状态 |
+| `workbench.resources` | `{}` | `{ poolSlots: [...], devices: [...] }` | `pool` 目录池与设备租约视图 |
+| `prompt.submit` | `{ taskId, text, mode: "auto"\|"steer"\|"interrupt" }` | `{ localPromptId, status, ... }` | 驾驶舱插话仲裁框（走 Core 插话仲裁，不抢 writer） |
+| `gate.resolve` | `{ gateId, choice, expectedRevision?, actionDigest?, note?, idempotencyKey }` | `{ gateId, status, resolution? }` | Attention / Gates 批准拒绝（choice 已映射真实 optionId） |
+| `context.preview` / `thread.switchDriver` | `{ threadId, targetDriverKind }` | 胶囊预览 / `{ ok, newBindingId, ... }` | Harness 胶囊切换（预览 → `YES` 确认 → 执行） |
+
+### 8.3 窗口动作与 Tern 原生能力映射
+
+窗口动作既可由命令面板直接触发，也可由 Block 按钮通过 `winact:` intent → `tern-workbench:action/<name>?...` → `cx:open` → `tern.route.link` → `launcher.executeWindowAction` 作用于**发送该事件的当前窗口**：
+
+| 动作 `action` | 实现方式 | 状态 / 验证情况 |
+| --- | --- | --- |
+| `open_cockpit` | `cx:new_block("workbench.mission", args, how)`（默认 `tab`） | 单测 + smoke 已验 |
+| `open_split` | `cx:new_block(..., "beside", { target, dir, ratio, focus = true })`（`dir` 支持 `left/right/up/down`） | 真实无头 replica 点击验证：同 Tab 左右/上下分屏且两 pane 各自独立 Tab |
+| `open_warroom` | `cx.layout:tab({ split="right", ratio=0.4, [1]=Cockpit, [2]={ split="down", [1]=wb-omp 聊天, [2]=shell } }, { focus=true })` | `openChat=false` 离屏截图验证三叶布局；默认聊天叶跑 `tern acp wb-omp`（未在测试拉起） |
+| `open_float` / 下方分屏按钮 | `cx:new_block(..., "beside", { dir="down", ratio=0.42 })` | 真实无头点击验证三窗格布局（避免 PiP/glimpse 对复杂面板定位不稳定） |
+| `open_new_window` | 写 `tern.kv.wbPendingNewWindowLaunch`（20s TTL）→ `cx:command("new_window")` → 新窗口 `window_start` 消费后 `new_block` | 逻辑实现 + 单测；跨 OS 窗口生命周期待用户桌面点验 |
+| `open_chat` | 优先离散 argv `tern new tab/split ... -- <ternExe> acp wb-omp [--resume threadId]`（`tern.process.run`） | argv 白名单与单引号转义单测已验 |
+| `switch_harness` | `cx:pick` → `context.preview` → `cx:prompt`（输入 `YES`）→ `thread.switchDriver` | 代码路径与 RPC 参数核对；真实模型会话未触发 |
+
+其它入口：
+- 命令 `open_mission`（`Workbench: Open Mission Control`，快捷键 `cmd+alt+shift+m`）：整页 Tab 打开主入口（默认首页「待你处理」）。
+- 命令 `open_omni`（`Workbench: Open Omni Composer`，快捷键 `ctrl+alt+space`）：呼出居中 Omni 浮层，自动附带当前目录/选区等上下文芯片，默认 `autonomy` 提交并可勾选「执行并开作战室」。
+- 命令 `open_attention`、`open_warroom_tab`、`open_cockpit_new_window` 同步注册。
+- `tern.chrome.widget("wb-superagent")`：进行中任务数 / 待审批数角标与展开卡片。
+- `tern.git.line_item` / `tern.git.file_item`：diff 选中行或文件右键「交给 Workbench 处理…」→ 预填目标与文件/行号上下文芯片打开 Omni。
+
+### 8.4 用户在自己 Tern 桌面中的启用与连接（由用户手动执行，工具不代操作屏幕）
+
+当前环境已经就绪的事实（本轮已核实）：
+- 插件以 `tern plugin link` 方式直接链接到本仓库 `clients/tern-plugin`，Tern 会读取链接目录的最新源码与样式。
+- 插件配置文件 `~/Library/Application Support/Tern/plugin-data/workbench/kv.json` 已包含 `localBridge`，且 `socketPath` 正指向本轮重启并验证过的隔离 Core socket：`/Users/tbd/Git/Other/Workbench/.workbench-local/wb.sock`（`bridgePath` 指向 `packages/protocol/dist/stdio-bridge.js`，`nodePath` 已配置）。该隔离 Core 已在最新 `dist` 上运行并通过在线 UDS 验证。
+
+用户只需在 Tern 中执行（或由用户在终端运行）：
+```bash
+tern plugin reload workbench
+```
+（若环境需要重新准备 `localBridge`、`wb-omp` 自定义 agent 或重新 link，可手动运行 `.workbench-local/open-native-desktop.sh`，它会备份 `settings.json` 后写入配置并 reload 插件。）
+
+也可以用环境变量覆盖 socket（优先级高于 `kv.json`）：启动 Tern 前导出 `WORKBENCH_CORE_SOCKET=<你的Core wb.sock路径>` 或 `WB_CORE_SOCKET=...`。注意 `tern.kv` 是按插件命名空间隔离的，在其他插件 VM 里调用 `tern.kv.set` 不会写入 `workbench` 插件的 kv。
+
+日常使用入口：
+- `⌘K` 搜 `Workbench: Open Mission Control`（或按 `cmd+alt+shift+m`）整页打开主工作台；左侧导航在「待你处理 / 任务矩阵 / 新建任务 / 单任务驾驶舱 / 工作区与池 / 门禁列表 / 验证证据 / 合并请求」间切换。
+- `ctrl+alt+space`（或命令面板 `Workbench: Open Omni Composer`）随时呼出居中 Omni 浮层下达目标（默认 `autonomy` 自主验收+自修复闭环，自动附带当前目录/选区等上下文芯片）。
+- 任务矩阵行内按钮可一键「作战室 / 分屏 / 新窗口 / 原生会话」；详情页可切 Harness（胶囊交接）、看假设与验收账本、运行中插话；Git diff 行/文件右键可把选中代码交给 Workbench 处理。

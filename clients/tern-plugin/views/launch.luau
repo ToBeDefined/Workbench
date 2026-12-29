@@ -4,6 +4,7 @@
 local M = {}
 
 local MODE_DESC = {
+	autonomy = "Super-agent 自主闭环（默认推荐）：Core 独立运行验收命令、校验 treeHash、检测测试篡改、失败分诊并自动修复，已证伪假设记入账本避免重走死路。",
 	workflow = "端到端自动工作流：理解需求 → 方案规格 → 计划评审 → 准备隔离工作区 → 编码实现 → 构建/设备验证 → 评审与修复。",
 	session = "单会话直接执行：立即创建 Core 托管的 agent 会话并投递目标，适合小步修改与交互式调试。",
 }
@@ -24,6 +25,7 @@ local function pillBtn(ui, key, parent, text, active)
 	ui.attr(key, "type", "button")
 	ui.classes(key, active and "wb-seg-btn is-active" or "wb-seg-btn")
 	ui.text(key, text)
+	ui.attr(key, "data-pill", key)
 	ui.bind(key, "click")
 end
 
@@ -46,7 +48,7 @@ end
 function M.render(ui: any, model: any, deps: any)
 	local m = type(model) == "table" and model or {}
 	local form = if type(m.launchForm) == "table" then m.launchForm else {}
-	local mode = tostring(form.mode or "workflow")
+	local mode = tostring(form.mode or "autonomy")
 	local iso = tostring(form.isolationMode or "auto")
 	local autonomy = tostring(form.autonomyProfile or "A2")
 	local busy = m.launchBusy == true
@@ -115,6 +117,18 @@ function M.render(ui: any, model: any, deps: any)
 	ui.attr("launch-driver", "placeholder", "omp-rpc")
 	ui.bind("launch-driver", "input")
 
+	ui.el("ln-verify-field", "ln-brief-card", "div")
+	ui.classes("ln-verify-field", "wb-field")
+	ui.el("ln-verify-label", "ln-verify-field", "label")
+	ui.classes("ln-verify-label", "wb-field-label")
+	ui.text("ln-verify-label", "独立验收命令（可选，每行一条）")
+	ui.el("launch-verify", "ln-verify-field", "textarea")
+	ui.classes("launch-verify", "wb-textarea wb-verify-textarea")
+	ui.attr("launch-verify", "value", tostring(form.verifyText or ""))
+	ui.attr("launch-verify", "placeholder", "例如：pnpm test\n不填时自动探测工程默认 test 脚本（Core 独立运行，不信 agent 自报）")
+	ui.attr("launch-verify", "rows", "2")
+	ui.bind("launch-verify", "input")
+
 	ui.el("ln-action-bar", "ln-brief-card", "div")
 	ui.classes("ln-action-bar", "wb-action-bar")
 	ui.el("launch-submit", "ln-action-bar", "button")
@@ -148,8 +162,9 @@ function M.render(ui: any, model: any, deps: any)
 	ui.text("ln-config-title", "执行契约")
 
 	local rMode = contractSection(ui, "ln-c-mode", "ln-config-card", "执行方式", MODE_DESC[mode])
-	pillBtn(ui, "launch-mode:workflow", rMode, "完整工作流", mode == "workflow")
-	pillBtn(ui, "launch-mode:session", rMode, "单会话直跑", mode == "session")
+	pillBtn(ui, "launch-mode:autonomy", rMode, "自主闭环 (默认)", mode == "autonomy")
+	pillBtn(ui, "launch-mode:workflow", rMode, "阶段流水线", mode == "workflow")
+	pillBtn(ui, "launch-mode:session", rMode, "交互直跑(无验收)", mode == "session")
 
 	local rIso = contractSection(ui, "ln-c-iso", "ln-config-card", "工作区隔离策略", ISO_DESC[iso])
 	pillBtn(ui, "launch-iso:auto", rIso, "auto", iso == "auto")

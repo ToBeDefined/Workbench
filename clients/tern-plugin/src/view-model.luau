@@ -5,6 +5,8 @@
 local M = {}
 
 local VALID_TABS = {
+	attention = true,
+	pool = true,
 	launch = true,
 	overview = true,
 	detail = true,
@@ -463,8 +465,11 @@ function M.decodeIntent(key, evName, value)
 	if key == "launch-driver" and name == "input" then
 		return { kind = "launch_field", field = "driverKind", value = v }
 	end
+	if key == "launch-verify" and name == "input" then
+		return { kind = "launch_field", field = "verifyText", value = v }
+	end
 	local modeVal = string.match(key, "^launch%-mode:(.+)$")
-	if modeVal and name == "click" and (modeVal == "workflow" or modeVal == "session") then
+	if modeVal and name == "click" and (modeVal == "autonomy" or modeVal == "workflow" or modeVal == "session") then
 		return { kind = "launch_choice", field = "mode", value = modeVal }
 	end
 	local isoVal = string.match(key, "^launch%-iso:(.+)$")
@@ -488,6 +493,66 @@ function M.decodeIntent(key, evName, value)
 	local detailTaskId = string.match(key, "^launch%-detail:(.+)$")
 	if detailTaskId and name == "click" then
 		return { kind = "select_task", taskId = detailTaskId }
+	end
+
+	local openEvId = string.match(key, "^evidence%-open%-(.+)$")
+	if openEvId and name == "click" then
+		return { kind = "open_evidence_report", evidenceId = openEvId }
+	end
+	local sbTaskId = string.match(key, "^sb%-task%-(.+)$")
+	if sbTaskId and name == "click" then
+		return { kind = "select_task", taskId = sbTaskId }
+	end
+	if name == "click" then
+		if key == "ov-new-task-btn" or key == "ov-empty-cta" then
+			return { kind = "select_tab", tab = "launch" }
+		end
+		if key == "dt-back-btn" or key == "dt-empty-go" then
+			return { kind = "select_tab", tab = "overview" }
+		end
+		local rawRowId = string.match(key, "^task%-row%-(.+)$")
+		if rawRowId and rawRowId ~= "" then
+			return { kind = "select_task", taskId = rawRowId }
+		end
+		local rawApproveId = string.match(key, "^gate:(.+)%-approve$") or string.match(key, "^gate%-(.+)%-approve$")
+		if rawApproveId and rawApproveId ~= "" then
+			return { kind = "resolve_gate", gateId = rawApproveId, choice = "approve" }
+		end
+		local rawRejectId = string.match(key, "^gate:(.+)%-reject$") or string.match(key, "^gate%-(.+)%-reject$")
+		if rawRejectId and rawRejectId ~= "" then
+			return { kind = "resolve_gate", gateId = rawRejectId, choice = "reject" }
+		end
+	end
+	local rawNoteGateId = string.match(key, "^gate%-note%-(.+)$")
+	if rawNoteGateId and rawNoteGateId ~= "" and name == "input" then
+		return { kind = "set_gate_note", gateId = rawNoteGateId, note = v }
+	end
+
+	local winAct, idPart, subPart = string.match(key, "^winact:([a-z_]+):([^:]*):?([^:]*)$")
+	if winAct and name == "click" then
+		local p = {}
+		if idPart ~= "" then p.idPart = idPart end
+		if subPart and subPart ~= "" then p.subPart = subPart end
+		return { kind = "route_action", action = winAct, rawParams = p }
+	end
+	if key == "steer-text" and name == "input" then
+		return { kind = "steer_field", value = v }
+	end
+	local steerM = string.match(key, "^steer%-mode:([a-z]+)$")
+	if steerM and name == "click" and (steerM == "auto" or steerM == "steer" or steerM == "interrupt") then
+		return { kind = "steer_mode", mode = steerM }
+	end
+	if key == "steer-send" and name == "click" then
+		return { kind = "steer_send" }
+	end
+	if key == "pool-refresh" and name == "click" then
+		return { kind = "refresh_resources" }
+	end
+	if key == "detail-refresh-ledger" and name == "click" then
+		return { kind = "refresh_ledger" }
+	end
+	if key == "att-go-new" and name == "click" then
+		return { kind = "select_tab", tab = "launch" }
 	end
 
 	if name == "refresh" then

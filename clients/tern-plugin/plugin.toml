@@ -14,6 +14,8 @@ modules = [
   "src/view-model.luau",
   "views/shared.luau",
   "views/launch.luau",
+  "views/attention.luau",
+  "views/pool.luau",
   "views/overview.luau",
   "views/detail.luau",
   "views/gates.luau",
@@ -23,7 +25,16 @@ modules = [
   "mr/actions-mr.luau",
 ]
 
+[ui.omni]
+entry = "omni.luau"
+styles = ["omni.css"]
+capabilities = []
+modules = [
+  "views/shared.luau",
+]
+
 [[blocks]]
 id = "mission"
 title = "Mission Control"
 ui = "main"
+palette = false

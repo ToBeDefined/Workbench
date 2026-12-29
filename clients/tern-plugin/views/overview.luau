@@ -170,13 +170,17 @@ function M.render(ui: any, model: any, deps: any)
 			for _, task in rows do
 				totalShown += 1
 				local id = tostring(task.id)
+				local shellKey = "task-shell-" .. id
+				ui.el(shellKey, listKey, "div")
+				ui.classes(shellKey, "wb-task-shell")
+
 				local rowKey = "task-row-" .. id
 				local isSelected = selectedTaskId ~= nil and selectedTaskId == id
 				local rowCls = taskStripeClass(task, sh)
 				if isSelected then
 					rowCls = rowCls .. " selected"
 				end
-				ui.el(rowKey, listKey, "div")
+				ui.el(rowKey, shellKey, "div")
 				ui.classes(rowKey, rowCls)
 				ui.attr(rowKey, "data-task-id", id)
 				ui.attr(rowKey, "role", "button")
@@ -210,6 +214,24 @@ function M.render(ui: any, model: any, deps: any)
 					meta = string.sub(meta, 1, 160)
 				end
 				ui.text("task-meta-" .. id, meta)
+
+				local actRow = "task-acts-" .. id
+				ui.el(actRow, shellKey, "div")
+				ui.classes(actRow, "wb-task-acts")
+				local actionDefs = {
+					{ key = "winact:open_warroom:" .. id, label = "作战室", act = "open_warroom" },
+					{ key = "winact:open_split:" .. id .. ":right", label = "分屏", act = "open_split" },
+					{ key = "winact:open_new_window:" .. id, label = "新窗口", act = "open_new_window" },
+					{ key = "winact:open_chat:" .. id, label = "原生会话", act = "open_chat" },
+				}
+				for _, ad in ipairs(actionDefs) do
+					ui.el(ad.key, actRow, "button")
+					ui.attr(ad.key, "type", "button")
+					ui.classes(ad.key, "wb-btn wb-btn-quiet wb-mini-btn")
+					ui.attr(ad.key, "data-winact", ad.act)
+					ui.text(ad.key, ad.label)
+					ui.bind(ad.key, "click")
+				end
 			end
 		end
 	end

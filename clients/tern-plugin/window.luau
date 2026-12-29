@@ -8,6 +8,10 @@ local openTask = require("./window/open-task")
 local openCockpit = require("./window/open-cockpit")
 local windowBridge = require("./src/window-bridge")
 local m4MrReview = require("./window/m4_mr_review")
+local launcher = require("./window/launcher")
+local contextCollect = require("./window/context-collect")
+local omniController = require("./window/omni-controller")
+local urlRoute = require("./src/url-route")
 
 local tasksCache = {}
 local gatesCache = {}
@@ -15,6 +19,7 @@ local summaryModel = windowBridge.buildSummaryModel({}, {})
 
 local SIDEBAR_MOUNT_ID = "wb-mission-sidebar"
 local STATUS_MOUNT_ID = "wb-mission-status"
+local statusbarModelWithKind
 local mrReviewState: { [string]: any }? = nil
 local lastMrAnnotateResult: { [string]: any }? = nil
 
@@ -31,6 +36,12 @@ local function safeGetCwd(cx): string?
 			local p = cx.session:focused()
 			if isObj(p) and type(p.cwd) == "string" then
 				return p.cwd
+			end
+			if type(p) == "number" and type(cx.session.pane) == "function" then
+				local info = cx.session:pane(p)
+				if isObj(info) and type(info.cwd) == "string" and info.cwd ~= "" then
+					return info.cwd
+				end
 			end
 		end
 		return nil
@@ -76,7 +87,7 @@ local bridgeDeps = {
 
 local function refreshSummaryMounts()
 	pcall(tern.ui.update, SIDEBAR_MOUNT_ID, summaryModel)
-	pcall(tern.ui.update, STATUS_MOUNT_ID, windowBridge.statusbarModel(summaryModel))
+	pcall(tern.ui.update, STATUS_MOUNT_ID, statusbarModelWithKind())
 end
 
 local function refreshSummaryFromHost(cx)
@@ -170,7 +181,7 @@ local regOk = pcall(function()
 			if type(cx) ~= "table" and type(cx) ~= "userdata" then
 				return nil
 			end
-			return cx:new_block("workbench.mission", nil, "tab")
+			return cx:new_block("workbench.mission", nil, "tab", { focus = true })
 		end,
 		focusNextPendingGate = function(cx)
 			if type(cx) ~= "table" and type(cx) ~= "userdata" then
@@ -195,6 +206,67 @@ local regOk = pcall(function()
 end)
 if not regOk then
 	tern.log.debug("workbench window: command registration skipped")
+end
+
+local omniStateRef = { model = nil }
+
+local function openChatWindowAction(cx: any, o: any): ()
+	local opts = type(o) == "table" and o or {}
+	local cwd = (type(opts.cwd) == "string" and opts.cwd ~= "") and opts.cwd or safeGetCwd(cx) or "."
+	local placement = opts.placement or "tab"
+	local threadId = opts.threadId ~= nil and tostring(opts.threadId) or nil
+	local okB, argv = pcall(launcher.buildAcpDiscreteArgv, {
+		agentId = "wb-omp",
+		cwd = cwd,
+		threadId = threadId,
+		placement = placement == "split" and "split" or "tab",
+		dir = opts.dir or "right",
+	})
+	if not okB then
+		if isObj(cx) and type(cx.toast) == "function" then
+			pcall(function() cx:toast("error", "打开会话参数无效", tostring(argv)) end)
+		end
+		return
+	end
+	tern.process.run(argv, { timeout_ms = 15000 }, function(r: any)
+		if (r == nil or r.status ~= 0) and isObj(cx) and type(cx.toast) == "function" then
+			pcall(function() cx:toast("error", "打开会话失败", tostring(r and r.stderr or "")) end)
+		end
+	end)
+end
+
+local launcherDeps = {
+	requestCoreRpc = windowBridge.requestCoreRpc,
+	openChat = openChatWindowAction,
+}
+
+local function openOmniModal(cx: any, prefillGoal: string?, cwdOverride: string?, extraChips: any?): ()
+	local info = contextCollect.collect(cx)
+	local chips = {}
+	if type(extraChips) == "table" then
+		for _, c in ipairs(extraChips) do table.insert(chips, c) end
+	end
+	for _, c in ipairs(info.chips) do
+		if #chips < 5 then table.insert(chips, c) end
+	end
+	local cwd = cwdOverride or ((info.cwd ~= "" and info.cwd) or safeGetCwd(cx) or "")
+	omniController.open(cx, {
+		goal = prefillGoal or "",
+		cwd = cwd,
+		chips = chips,
+	}, {
+		stateRef = omniStateRef,
+		requestCoreRpc = windowBridge.requestCoreRpc,
+		openWarroom = function(wcx: any, taskId: string, warCwd: string?)
+			launcher.executeWindowAction(wcx, "open_warroom", { taskId = taskId, cwd = warCwd }, launcherDeps)
+		end,
+	})
+end
+
+statusbarModelWithKind = function()
+	local m = windowBridge.statusbarModel(summaryModel)
+	m.mountKind = "statusbar"
+	return m
 end
 
 local function resolveTspLaunchConfig()
@@ -236,10 +308,130 @@ pcall(tern.command, {
 	end,
 })
 
+pcall(tern.command, {
+	id = "open_omni",
+	title = "Workbench: Open Omni Composer",
+	icon = "sparkle",
+	run = function(cx)
+		openOmniModal(cx, nil, nil, nil)
+	end,
+})
+
+pcall(tern.command, {
+	id = "open_warroom_tab",
+	title = "Workbench: Open Mission Warroom Tab (3-pane)",
+	icon = "columns",
+	run = function(cx)
+		local tid = tasksCache[1] and tostring(tasksCache[1].id) or nil
+		launcher.executeWindowAction(cx, "open_warroom", { taskId = tid }, launcherDeps)
+	end,
+})
+
+pcall(tern.command, {
+	id = "open_cockpit_new_window",
+	title = "Workbench: Open Cockpit in New Tern Window",
+	icon = "sidebar",
+	run = function(cx)
+		launcher.executeWindowAction(cx, "open_new_window", { layout = "cockpit" }, launcherDeps)
+	end,
+})
+
+pcall(tern.command, {
+	id = "open_attention",
+	title = "Workbench: Open Attention Inbox",
+	icon = "inbox",
+	run = function(cx)
+		if isObj(cx) and type(cx.new_block) == "function" then
+			pcall(function() cx:new_block("workbench.mission", nil, "tab") end)
+		end
+	end,
+})
+
+pcall(tern.bind, "ctrl+alt+space", "plugin.workbench.open_omni")
+
+if type(tern.chrome) == "table" and type(tern.chrome.widget) == "function" then
+	pcall(tern.chrome.widget, "wb-superagent", {
+		name = "Workbench",
+		description = "Super-agent 进行中任务与待审批",
+		icon = "sparkle",
+		styles = { "text" },
+		render = function(_pane)
+			local pending = tonumber(summaryModel.pendingGateCount) or 0
+			local active = tonumber(summaryModel.totalActive) or 0
+			local cardRows = {}
+			if pending > 0 then
+				table.insert(cardRows, { label = "待审批", text = tostring(pending) .. " 项需裁决", tone = "warn" })
+			end
+			for i = 1, math.min(#tasksCache, 5) do
+				table.insert(cardRows, { label = "任务", text = tostring(tasksCache[i].title or tasksCache[i].id):sub(1, 80) })
+			end
+			return {
+				text = "WB " .. tostring(active) .. (pending > 0 and (" · " .. tostring(pending) .. " 待办") or ""),
+				tone = pending > 0 and "warn" or "accent",
+				title = "Workbench Super-agent",
+				command = "plugin.workbench.open_attention",
+				card = cardRows,
+			}
+		end,
+	})
+end
+
+if type(tern.git) == "table" then
+	if type(tern.git.line_item) == "function" then
+		pcall(tern.git.line_item, {
+			id = "wb-omni-fix-lines",
+			title = "交给 Workbench 修复选中代码…",
+			icon = "sparkle",
+			run = function(info: any, cx: any)
+				if type(info) ~= "table" then return end
+				local p = tostring(info.path or "")
+				local fromL = tostring(info.from or 1)
+				local toL = tostring(info.to or info.from or 1)
+				openOmniModal(
+					cx,
+					"请检查并修复 " .. p .. " 第 " .. fromL .. "-" .. toL .. " 行附近的问题（diff 侧：" .. tostring(info.side or "new") .. "）。",
+					tostring(info.root or ""),
+					{ { label = p .. ":" .. fromL .. "-" .. toL } }
+				)
+			end,
+		})
+	end
+	if type(tern.git.file_item) == "function" then
+		pcall(tern.git.file_item, {
+			id = "wb-omni-fix-file",
+			title = "交给 Workbench 处理此文件…",
+			icon = "file",
+			run = function(info: any, cx: any)
+				if type(info) ~= "table" then return end
+				local p = tostring(info.path or "")
+				openOmniModal(
+					cx,
+					"请处理并改进文件 " .. p .. "（先分析上下文，实现后给出变更与验证结论）。",
+					tostring(info.root or ""),
+					{ { label = p } }
+				)
+			end,
+		})
+	end
+end
+
 local chord = (tern.runtime and tern.runtime.os == "macos") and "cmd+alt+shift+m" or "ctrl+alt+shift+m"
 pcall(tern.bind, chord, "plugin.workbench.open_mission")
 
 pcall(tern.route.link, function(link, cx)
+	local url = isObj(link) and link.url or nil
+	if type(url) == "string" then
+		local okP, parsed = pcall(urlRoute.parseRouteUrl, url)
+		if okP and type(parsed) == "table" then
+			local okE, execErr = pcall(function()
+				launcher.executeWindowAction(cx, parsed.action, parsed.params, launcherDeps)
+			end)
+			if not okE and isObj(cx) and type(cx.toast) == "function" then
+				pcall(function() cx:toast("error", "Workbench 窗口动作失败", tostring(execErr)) end)
+			end
+			return { handled = true }
+		end
+	end
 	local ok, decision = pcall(windowBridge.handleRouteLink, cx, link, bridgeDeps)
 	if ok and type(decision) == "table" then
 		return decision
@@ -250,18 +442,24 @@ end)
 pcall(tern.ui.mount, SIDEBAR_MOUNT_ID, {
 	ui = "main",
 	slot = "sidebar.panel",
-	model = { activeTab = "overview", tasks = summaryModel.activeTasks, gates = {}, pendingGateCount = summaryModel.pendingGateCount },
-	event = function(ev)
+	model = { mountKind = "sidebar", activeTab = "overview", tasks = summaryModel.activeTasks, gates = {}, pendingGateCount = summaryModel.pendingGateCount },
+	event = function(ev, cx)
 		local actionEv = type(ev) == "table" and ev or {}
 		local rowTaskId = string.match(tostring(actionEv.key or ""), "^task%-row%-(.+)$")
 		if rowTaskId and (actionEv.ev == "click" or actionEv.ev == "select") then
 			pcall(tern.ui.update, SIDEBAR_MOUNT_ID, {
+				mountKind = "sidebar",
 				activeTab = "overview",
 				tasks = summaryModel.activeTasks,
 				gates = {},
 				selectedTaskId = rowTaskId,
 				pendingGateCount = summaryModel.pendingGateCount,
 			})
+			if isObj(cx) then
+				pcall(function()
+					launcher.executeWindowAction(cx, "open_split", { taskId = rowTaskId, dir = "right" }, launcherDeps)
+				end)
+			end
 		end
 	end,
 })
@@ -269,7 +467,7 @@ pcall(tern.ui.mount, SIDEBAR_MOUNT_ID, {
 pcall(tern.ui.mount, STATUS_MOUNT_ID, {
 	ui = "main",
 	slot = "statusbar.widget",
-	model = windowBridge.statusbarModel(summaryModel),
+	model = statusbarModelWithKind(),
 })
 
 pcall(tern.on, "annotation", function(ev, cx)
@@ -316,6 +514,7 @@ pcall(tern.on, "git_changed", function(_ev, cx)
 end)
 
 pcall(tern.on, "window_start", function(cx)
+	pcall(launcher.consumePendingNewWindow, cx, nil)
 	pcall(refreshSummaryFromHost, cx)
 	pcall(refreshSummaryMounts)
 end)

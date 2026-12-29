@@ -22,6 +22,8 @@ export const EXPECTED_UI_MODULES = [
   'src/view-model.luau',
   'views/shared.luau',
   'views/launch.luau',
+  'views/attention.luau',
+  'views/pool.luau',
   'views/overview.luau',
   'views/detail.luau',
   'views/gates.luau',
@@ -333,8 +335,7 @@ export function runSmoke(opts) {
     if (!fs.existsSync(scAbs)) throw new Error(`scenario file not found: ${scAbs}`);
     scenarioLines = fs.readFileSync(scAbs, 'utf8').split('\n');
   } else {
-    const title = readMissionBlockTitle(pkgDir);
-    scenarioLines = [`palette "New ${title}"`, 'wait 200', 'key Enter', 'wait 500', 'shot smoke'];
+    scenarioLines = ['palette "Workbench: Open Mission Control"', 'wait 200', 'key Enter', 'wait 500', 'shot smoke'];
   }
 
   const result = runPluginScenario({

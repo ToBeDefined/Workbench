@@ -1,6 +1,6 @@
 # Workbench Tern 主入口插件重设计计划（Super-Agent 驱动）
 
-> **版本 / 日期**：v1.0 草案，2026-12-29  
+> **版本 / 日期**：v1.1（Phase 0–4 已实施并完成离线自验），2026-12-29  
 > **定位**：将现有 `clients/tern-plugin` 从“一个展示任务列表与简单发起表单的插件”彻底重设计为 **Workbench 在 Tern 中的主入口插件（Super-Agent Cockpit & Native Orchestrator）**。  
 > **阅读约定**：本文所有 Tern 接口签名均已对照本机 Tern 源码类型声明（`app/tern-plugins/types/tern.d.luau`）与 CLI 帮助核实；Super-agent 机制与数据模型均对照 [`../architecture/super-agent-autonomy-design.md`](../architecture/super-agent-autonomy-design.md)、`apps/workbenchd/src/services/run-service.ts`、`apps/workbenchd/src/autonomy/supervisor.ts` 和 `packages/kernel/src/state.ts` 核实，不凭概念臆造。  
 > **范围纪律**：本计划是独立的新插件演进计划，**不修改已完成的历史 154 任务 DAG 基线**（`plan/tasks/M*.json` / `.plan-state.json`），**不修改任何已应用 SQLite 迁移文件字节**；优先零新表，直接复用 Kernel 事件溯源投影与现有表。后续若需并入正式任务 DAG，通过统一的计划生成脚本一次性变更并校验。
@@ -518,3 +518,61 @@ clients/tern-plugin/            # 保留插件根位置（已 link 到 Tern，�
    - 进阶长期路线（B，投入更大）：在后续 Core 里程碑把 `RunService` 的底层会话宿主统一切换到 `SessionService`（让监督会话天然就是 `SessionService` 的 thread，ACP Facade 聊天窗可原生共用 `DeliveryMachine` 和上下文胶囊），本计划 Phase 0 不阻塞于此，接口预留 `threadIds` 字段平滑过渡。
 3. **Omni 浮层默认快捷键**
    - **推荐（默认）**：`ctrl+alt+space`（避开 macOS 系统输入法切换 `ctrl+space` 与 Tern 已有快捷键冲突），用户可通过命令面板 `Workbench: Open Omni Composer` 随时呼出；如你希望用 `cmd+shift+j` 或 `opt+space` 可在计划中改一处常量。
+
+---
+
+## 13. 实施完成记录与实测证据（2026-12-29 实施轮）
+
+### 13.1 三个方向决策的执行结果
+
+均按第 12 节推荐默认值落地：
+1. **默认执行引擎 `autonomy`**：`workbench.launch` 不传 `mode` 时默认 `autonomy`，走 `RunService.createTask`（写入 `acceptanceContract`、`metadata.verifyCommands` / `protectedPaths`）→ `RunService.submitPrompt` → `AutonomySupervisor` 自主闭环。M3 `workflow` 与 `session` 作为发起台/ Omni 浮层显式可选项。另支持 `autoStart: false`（只建任务与契约、不启动 agent，供初始化/预览/测试使用）。
+2. **监督期只读流 + `prompt.submit` 插话仲裁**：详情驾驶舱通过 `workbench.mission` 拉账本与 `steerQueue` 状态，插话框走 `prompt.submit`（`taskId` + `text` + `mode: auto|steer|interrupt`），由 Core 决定排队、`steer` 立即注入或 `interrupt` 打断重投，不抢占 writer lease。独立交互会话可一键打开 `wb-omp` 原生聊天窗。
+3. **Omni 浮层快捷键 `ctrl+alt+space`**：已在 `window.luau` 绑定 `plugin.workbench.open_omni`；命令面板命令 `Workbench: Open Omni Composer` 同步可用。
+
+### 13.2 各 Phase 落地清单
+
+| Phase | 交付内容 | 主要文件 |
+| --- | --- | --- |
+| Phase 0（commit `d1064fb`） | `workbench.launch` 默认 autonomy 闭环 + 契约/验收命令/保护路径自动装配；`workbench.overview` / `workbench.mission` / `workbench.resources` 三个聚合读模型 RPC；`RunService` 内存账本只读投影（`getKernelOpenGatesMerged` / `getKernelRunSummariesByTask` / `getAutonomyLedgerSnapshot`，避免无索引扫 `events.task_id`）；`actionDigest` 全链路透传 | `apps/workbenchd/src/routes/workbench.ts`、`services/mission-read-model.ts`、`services/run-service.ts`、`packages/contracts/src/control/registry.ts`、`acp-facade/src/uds-runtime.ts` 等 |
+| Phase 1（窗口编排与原生集成） | `window/launcher.luau`（纯 argv/Launch/URL 构造 + 白名单与 POSIX 转义 + `executeWindowAction` 执行器）；`src/url-route.luau`（`tern-workbench:action/<name>` URL 编解码）；`window/context-collect.luau`（焦点 pane `cwd`、选区、目录等上下文胶囊芯片）；`window/omni-controller.luau` + `omni.luau` + `omni.css`（`overlay.modal` 浮层，`pill` 模式/隔离/自治选择、提交 `workbench.launch`、可选自动开作战室）；chrome widget（进行中/待审批角标与点击展开卡片）、`tern.git.line_item` / `file_item` 右键「交给 Workbench 处理…」、命令面板命令组与 `ctrl+alt+space` / `cmd+alt+shift+m` 快捷键 | `window/launcher.luau`、`window/omni-controller.luau`、`window/context-collect.luau`、`src/url-route.luau`、`omni.luau`、`omni.css`、`window.luau` |
+| Phase 2（Attention / 矩阵 / Cockpit / 账本） | 默认首页 `attention`「待你处理」收件箱（只呈现门禁/防篡改/预算/停滞/MR 等待办，非门禁项提供详情/分屏/作战室按钮，门禁项提供批准/拒绝并带 `actionDigest` + `expectedRevision`）；`overview` 任务矩阵卡片行与 4 个窗口动作按钮（放在 `task-row` 外部避免事件冒泡）；`detail` 驾驶舱新增窗口动作栏、假设账本、工作单元、决策记录、Core 独立验收记录与插话仲裁框 | `views/attention.luau`、`views/overview.luau`、`views/detail.luau`、`views/launch.luau`、`styles.css` |
+| Phase 3（目录池/设备、Harness 切换、证据与 MR） | `views/pool.luau` 目录池槽位（idle/leased/quarantined 状态色）与移动设备租约视图，切到 `pool` Tab 自动拉 `workbench.resources`；`switch_harness` 胶囊交接链；`open_evidence_report` 本地报告打开/摘要 toast；MR 既有原生评审联动与 Git diff 右键派修菜单保留并接 Omni | `views/pool.luau`、`src/host-store.luau`、`src/view-model.luau`、`ui.luau` |
+
+### 13.3 实测中修正的关键设计与排坑（重要维护知识）
+
+1. **`fullscreen` 与多栏分屏互斥**：Tern `session/plugin.rs` 中 `if plugin.fullscreen { how = Where::Tab }`，一旦 `[[blocks]]` 设 `fullscreen = true`，`open_split` / `open_warroom` 会被强制变成独立 Tab。
+   - **最终方案**：`[[blocks]]` 设 `palette = false` 且不开启 `fullscreen`（保留分屏/多栏能力），主入口统一走我们自己的命令 `open_mission`（标题 `Workbench: Open Mission Control`，`cx:new_block("workbench.mission", nil, "tab", { focus = true })`），并绑定 `cmd+alt+shift+m`；`scripts/verify.mjs` 的 smoke 场景同步改为通过该真实主入口命令打开。内置半屏 `New Mission Control` 不再干扰。
+2. **多窗格隔离与 taskId 直达驾驶舱**：`host-store` 按 pane key 维护独立实例状态；`initBlock` 在收到 `args[1] = taskId`（来自 `open_split` / `open_warroom` / 原生命令）时自动选中该任务并把初始 Tab 切到 `detail`，因此分屏窗格可直接落到对应任务驾驶舱（已离屏截图验证左右两 pane 分别显示矩阵与指定任务详情）。
+3. **窗口动作 URL 桥**：Block host 中的按钮不能随意改动别的 pane，统一由 `winact:<action>:<id>:<sub>` → `decodeIntent`（`route_action`）→ `host-store` 构造 `tern-workbench:action/<name>?...`（`url-route.luau`）→ `cx:open(url)` → Tern `view::open_url` → `routed_link` → 我们的 `tern.route.link` 处理器（返回 `{ handled = true }`）→ 窗口本地 `launcher.executeWindowAction(cx, ...)`。整条链路已在真实无头 replica 中点击验证（日志确认 `cx:open` → `route.link` → `new_block` 返回新 pane id）。
+4. **浮动预览按钮收敛为原生下方分屏**：Tern 的 `float`（PiP）为终端小视频块设计，`glimpse/over` 对复杂驾驶舱展示位置不直观；最终 `open_float` 动作与详情页按钮（`下方分屏`，key `winact:open_split:<taskId>:down`）统一走确定性的原生 `beside dir=down` 分屏。当前详情页 6 个窗口按钮为：`三叶作战室 Tab`、`右侧分屏`、`下方分屏`、`独立新窗口`、`原生聊天窗`、`切换 Harness (胶囊)`。
+5. **replica 协调器 `applyTree` 对齐 Tern `Scene` 非原子语义**：Tern `Scene::patch` 遇错不 rollback（前半批 ops 已生效），旧 `applyTree` 用 `pcall` 吞 `insert` 错误且把 `prevState` 留在旧版本，导致 Luau 缓存与 Tern 树脱节、后续连锁报 `unknown parent`。
+   - 重写为：拓扑 DFS 序（父必先于子）、传递闭包 `gone` 集合并按深度降序对**每个**被删 key 显式发 `ui.remove`（对真实 `Scene` 幂等安全，同时兼容测试用 `createFakeUi` 的非级联标记）、`hasChildren` 容器禁写 `text`、`src`/`href`/`style` 属性过滤、先建/更完全部节点再反向发 `insert` 保证兄弟顺序与 `ctx.order` 完全一致，不吞 `insert` 错误。
+   - 新增 `tests/ui_reconcile_spec.luau`：内置严格模拟 Tern `Scene/Document` 规则的 DOM 模拟器（含插入点校验、`holds_elements` 校验、最终结构与兄弟顺序逐项比对），多轮增删/前插/重排/跨视图切换全过。
+6. **左侧导航按钮漏绑事件（交互全链路的直接根因）**：`ui.luau` `drawRail` 原先画了 `<button data-nav-tab>` 却漏写 `rec.bind(key, "click")`，导致点击导航完全不发事件。已补上绑定，并写了脚本全局扫描确认所有 `views/*.luau` 的 `button` 元素均有 `ui.bind`。
+7. **Luau 模式串陷阱**：`string.match` 不支持正则 `|` 分支（原 `^steer%-mode:(auto|steer|interrupt)$` 永远匹配不到正常值），已改为先匹配 `([a-z]+)` 再显式白名单判断；`launch-mode:autonomy` 点击也补入 `decodeIntent` 白名单。
+8. **审批按钮的 `optionId` 映射**：Core `gate.resolve` 会把 `choice` 直接作为 `optionId` 交回 ACP 权限应答，传 `"approve"` 可能不被 agent 识别。`host-store` `resolve_gate` 现在先匹配 `gate.choices` 中显式 `optionId`/`id`，否则把 `"approve"`/`"reject"` 映射到真实的 `allow_once`/`reject_once` 类选项 id，并自动附带 `actionDigest` 与 `expectedRevision`。
+9. **Omni 浮层居中与 `pill` 变量名**：`omni.luau` 全部绘制统一走 `rec`（`shared.beginTree` 录制器），不在 `draw` 内混用裸 `ui`；`omni.css` 根节点采用 Tern 官方模态卡片居中写法（`position: fixed; left: 50%; top: 10vh; transform: translateX(-50%); width: min(680px, calc(100vw - 48px)); max-height: 84vh`），全部嵌套规则包在 `.wb-omni-root` 内不污染 Tern 全局。
+
+### 13.4 自动化验证证据（全部非交互桌面操作、零付费模型调用）
+
+- **Luau 单测 7 套件全绿**：`window_spec`、`host_store_spec`、`model_spec`、`mr_spec`、`mr_window_spec`、`launcher_spec`、`ui_reconcile_spec` 全部 `unit OK`。
+- **类型与冒烟**：`luau-lsp` typecheck `35 Luau files checked` 通过；`verify.mjs --mode smoke`（通过 `Workbench: Open Mission Control` 打开）`wb-mission-root` 挂载成功且 stderr 干净。
+- **真实无头 replica 交互 E2E（`tern plugin test`，临时 `TERN_CONFIG_DIR`/`HOME`）**：`.workbench-local/preview-ui.mjs` 驱动三组真实鼠标点击/键盘输入/命令面板场景：
+  - `tabs-e2e`：命令面板打开主入口 → 依次点击 rail 各 Tab → `workflow`/`autonomy` 胶囊切换 → `steer` 胶囊 → 点击插话输入框逐字输入英文 → 高频来回切 Tab。`exit=0`、`warnCount=0`；截图确认受控输入回写 `keep public API unchanged`、模式胶囊高亮正确。
+  - `window-actions-e2e`：矩阵页点击「分屏」→ 右侧打开指定任务驾驶舱（左侧保持任务矩阵）→ 再点击「下方分屏」→ 同 Tab 三窗格。`exit=0`、`warnCount=0`；截图确认多窗格独立状态正确。
+  - `omni-e2e`：命令面板打开 Omni → 点击文本域输入目标 → 点击「阶段流水线」胶囊 → `Escape` 关闭。`exit=0`、`warnCount=0`；截图确认居中模态、胶囊高亮与关闭后恢复桌面。
+  - 另单独离屏验证 `open_warroom`（`openChat=false` 纯终端叶，避免测试拉起真实 `omp`）生成单 Tab 三叶布局，截图确认三栏完整。
+  - 全程 CSS 解析 0 错误/0 未知属性告警、replica 0 故障卡。
+- **TS 侧回归**：根 vitest 12 文件 67 用例（`workbench-mission-model`、`workbench-launch`、`acp-facade-uds-runtime`、`m1..m4-routes`、`daemon-smoke`、`remote-routes`、`launch`、`cli-basic`、`commands-m1`）+ `@wb/acp-facade` 36 用例 + `@wb/tsp-panes` 22 用例全部通过；`contracts`/`workbenchd`/`wb`/`acp-facade`/`tsp-panes` build 通过；`sync-package-exports.mjs --check` OK；`check-import-boundaries.mjs` 637 文件 0 违规；`oxlint` 0 告警 0 错误。
+- **隔离 Core 在线 UDS 验证**：重启 `.workbench-local/start-workbench.mjs`（新 PID，加载最新 `dist`）后，经 `wb.sock` 实测：
+  - `workbench.launch`（`autoStart: false`、省略 `mode`）返回 `mode = "autonomy"` 并创建任务（未启动 agent/模型）；
+  - `workbench.mission` 返回完整 `hypotheses / decisions / workUnits / verifications / openGates / bindings / steerQueue` 字段；
+  - `workbench.overview` 的 `missions` 包含刚创建任务、`attention.items` 结构正确；
+  - `workbench.resources` 返回 `{ poolSlots: [], devices: [] }` 结构正确。
+
+### 13.5 未在用户桌面实测的边界（如实说明）
+
+- `open_new_window` 通过 `tern.kv.wbPendingNewWindowLaunch`（20s TTL）+ 新窗口 `window_start` 中 `consumePendingNewWindow` 投递 Cockpit：逻辑与单测就绪，但 `tern plugin test` 只有一个临时无头窗口，跨 OS 窗口生命周期未在用户桌面实测（按约束我们不操作用户桌面）。建议用户在桌面自行点一次「独立新窗口」确认。
+- `open_chat` 与 `open_warroom` 默认聊天叶会启动 `tern acp wb-omp`（本地 omp 子进程）。为守零模型费用纪律，自动化测试只覆盖了离散 argv 构造/转义与 `openChat=false` 布局，未在无头测试中真正启动 `wb-omp` 会话。
+- `switch_harness` 真实执行依赖目标 driver（如 `acp-v1`）已在 Core `SessionService` 注册且该任务有可切换的交互 thread 绑定（`threadId`）；监督期未绑定交互 thread 的任务会提示「无可切换会话」。

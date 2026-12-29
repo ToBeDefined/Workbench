@@ -436,11 +436,15 @@ local function applyValue(realUi, node)
 	end
 end
 
+local function isSafeAttrName(name)
+	return name ~= "style" and name ~= "src" and not string.find(name:lower(), "href", 1, true)
+end
+
 local function fillNewNode(realUi, node)
 	node.domClasses = domClasses(node.tag, node.classes)
 	realUi.el(node.key, node.parent, node.tag)
 	for name, val in pairs(node.attrs) do
-		if name ~= "value" then
+		if name ~= "value" and isSafeAttrName(name) then
 			realUi.attr(node.key, name, val)
 		end
 	end
@@ -461,14 +465,14 @@ end
 
 local function updateExistingNode(realUi, old, node)
 	for name, val in pairs(node.attrs) do
-		if name ~= "value" and old.attrs[name] ~= val then
+		if name ~= "value" and isSafeAttrName(name) and old.attrs[name] ~= val then
 			realUi.attr(node.key, name, val)
 		end
 	end
 	for name, _ in pairs(old.attrs) do
-		if name ~= "value" and node.attrs[name] == nil then
+		if name ~= "value" and isSafeAttrName(name) and node.attrs[name] == nil then
 			if type(realUi.unset) == "function" then
-				pcall(realUi.unset, node.key, name)
+				realUi.unset(node.key, name)
 			else
 				realUi.attr(node.key, name, "")
 			end
@@ -478,7 +482,7 @@ local function updateExistingNode(realUi, old, node)
 		if node.attrs.value ~= nil then
 			applyValue(realUi, node)
 		elseif (node.tag == "input" or node.tag == "textarea") and type(realUi.field) == "function" then
-			pcall(realUi.field, node.key, "")
+			realUi.field(node.key, "")
 		else
 			realUi.attr(node.key, "value", "")
 		end
@@ -499,83 +503,131 @@ end
 
 function M.applyTree(realUi, prevState, frameCtx)
 	local prevNodes = (type(prevState) == "table" and type(prevState.nodes) == "table") and prevState.nodes or {}
-	local effectivePrev = {}
-	for k, v in pairs(prevNodes) do
-		effectivePrev[k] = v
+	local prevOrder = (type(prevState) == "table" and type(prevState.order) == "table") and prevState.order or {}
+
+	local childrenOf = {}
+	local roots = {}
+	local seenKey = {}
+	for _, k in ipairs(frameCtx.order or {}) do
+		local node = frameCtx.nodes[k]
+		if node ~= nil and not seenKey[k] then
+			seenKey[k] = true
+			local p = node.parent or ""
+			if p ~= "" and frameCtx.nodes[p] ~= nil and p ~= k then
+				childrenOf[p] = childrenOf[p] or {}
+				table.insert(childrenOf[p], k)
+			else
+				table.insert(roots, k)
+			end
+		end
 	end
 
-	local function depthOf(startKey)
+	local orderedKeys = {}
+	local visited = {}
+	local function visit(k)
+		if visited[k] then return end
+		visited[k] = true
+		table.insert(orderedKeys, k)
+		local kids = childrenOf[k]
+		if kids ~= nil then
+			for _, ck in ipairs(kids) do
+				visit(ck)
+			end
+		end
+	end
+	for _, rk in ipairs(roots) do
+		visit(rk)
+	end
+
+	local cleanNodes = {}
+	for _, k in ipairs(orderedKeys) do
+		cleanNodes[k] = frameCtx.nodes[k]
+	end
+
+	local hasChildren = {}
+	for _, k in ipairs(orderedKeys) do
+		local p = cleanNodes[k].parent or ""
+		if p ~= "" and cleanNodes[p] ~= nil then
+			hasChildren[p] = true
+		end
+	end
+	for _, k in ipairs(orderedKeys) do
+		local node = cleanNodes[k]
+		if hasChildren[k] and node.text ~= nil then
+			frameCtx.invalidText = frameCtx.invalidText or {}
+			table.insert(frameCtx.invalidText, k)
+			node.text = nil
+		end
+	end
+
+	local prevChildren = {}
+	for k, old in pairs(prevNodes) do
+		local p = (type(old) == "table" and old.parent) or ""
+		prevChildren[p] = prevChildren[p] or {}
+		table.insert(prevChildren[p], k)
+	end
+	local gone = {}
+	local function markGone(k)
+		if gone[k] then return end
+		gone[k] = true
+		for _, ck in ipairs(prevChildren[k] or {}) do
+			markGone(ck)
+		end
+	end
+	for k, old in pairs(prevNodes) do
+		local cur = cleanNodes[k]
+		if type(old) ~= "table" or cur == nil or old.tag ~= cur.tag or old.parent ~= cur.parent then
+			markGone(k)
+		end
+	end
+
+	local function prevDepth(k)
 		local d = 0
-		local cur = prevNodes[startKey]
+		local cur = prevNodes[k]
 		local guard = 0
-		while cur ~= nil and cur.parent ~= nil and cur.parent ~= "" and prevNodes[cur.parent] ~= nil and guard < 64 do
+		while type(cur) == "table" and cur.parent ~= nil and cur.parent ~= "" and prevNodes[cur.parent] ~= nil and guard < 256 do
 			d += 1
 			cur = prevNodes[cur.parent]
 			guard += 1
 		end
 		return d
 	end
-
-	local removedList = {}
-	for k, _ in pairs(prevNodes) do
-		if frameCtx.nodes[k] == nil then
-			table.insert(removedList, k)
+	local allGone = {}
+	for k in pairs(gone) do
+		table.insert(allGone, k)
+	end
+	table.sort(allGone, function(a, b)
+		local da, db = prevDepth(a), prevDepth(b)
+		if da ~= db then return da > db end
+		return tostring(a) < tostring(b)
+	end)
+	local effectivePrev = {}
+	for k, v in pairs(prevNodes) do
+		if not gone[k] then
+			effectivePrev[k] = v
 		end
 	end
-	table.sort(removedList, function(a, b)
-		return depthOf(a) > depthOf(b)
-	end)
-	for _, k in ipairs(removedList) do
-		pcall(realUi.remove, k)
+	for _, k in ipairs(allGone) do
+		realUi.remove(k)
 	end
 
 	local created = {}
-	for k, node in pairs(frameCtx.nodes) do
-		local old = prevNodes[k]
-		if old ~= nil and (old.tag ~= node.tag or old.parent ~= node.parent) then
-			local dropSet = { [k] = true }
-			local changed = true
-			while changed do
-				changed = false
-				for pk, pv in pairs(prevNodes) do
-					if dropSet[pk] == nil and dropSet[pv.parent] ~= nil then
-						dropSet[pk] = true
-						changed = true
-					end
-				end
-			end
-			local dropList = {}
-			for dk, _ in pairs(dropSet) do
-				table.insert(dropList, dk)
-				effectivePrev[dk] = nil
-			end
-			table.sort(dropList, function(a, b)
-				return depthOf(a) > depthOf(b)
-			end)
-			for _, dk in ipairs(dropList) do
-				pcall(realUi.remove, dk)
-			end
-		end
-	end
-
-	for _, k in ipairs(frameCtx.order) do
-		local node = frameCtx.nodes[k]
-		if node ~= nil then
-			local old = effectivePrev[k]
-			if old == nil then
-				created[k] = true
-				fillNewNode(realUi, node)
-			else
-				updateExistingNode(realUi, old, node)
-			end
+	for _, k in ipairs(orderedKeys) do
+		local node = cleanNodes[k]
+		local old = effectivePrev[k]
+		if old == nil then
+			created[k] = true
+			fillNewNode(realUi, node)
+		else
+			updateExistingNode(realUi, old, node)
 		end
 	end
 
 	if type(realUi.insert) == "function" then
 		local prevByParent = {}
-		for _, k in ipairs((type(prevState) == "table" and prevState.order) or {}) do
+		for _, k in ipairs(prevOrder) do
 			local old = effectivePrev[k]
-			if old ~= nil and frameCtx.nodes[k] ~= nil and not created[k] then
+			if old ~= nil and cleanNodes[k] ~= nil and not created[k] then
 				local p = old.parent or ""
 				prevByParent[p] = prevByParent[p] or {}
 				table.insert(prevByParent[p], k)
@@ -593,32 +645,27 @@ function M.applyTree(realUi, prevState, frameCtx)
 
 		local nextDesired = {}
 		local lastByParent = {}
-		for i = #frameCtx.order, 1, -1 do
-			local k = frameCtx.order[i]
-			local node = frameCtx.nodes[k]
-			if node ~= nil then
-				local p = node.parent or ""
-				nextDesired[k] = lastByParent[p]
-				lastByParent[p] = k
-			end
+		for i = #orderedKeys, 1, -1 do
+			local k = orderedKeys[i]
+			local p = cleanNodes[k].parent or ""
+			nextDesired[k] = lastByParent[p]
+			lastByParent[p] = k
 		end
-		for i = #frameCtx.order, 1, -1 do
-			local k = frameCtx.order[i]
-			local node = frameCtx.nodes[k]
-			if node ~= nil then
-				local want = nextDesired[k]
-				if created[k] then
-					if want ~= nil then
-						pcall(realUi.insert, k, node.parent or "", want)
-					end
-				elseif prevNext[k] ~= nil and prevNext[k] ~= (want or false) then
-					pcall(realUi.insert, k, node.parent or "", want)
+		for i = #orderedKeys, 1, -1 do
+			local k = orderedKeys[i]
+			local node = cleanNodes[k]
+			local want = nextDesired[k]
+			if created[k] then
+				if want ~= nil then
+					realUi.insert(k, node.parent or "", want)
 				end
+			elseif prevNext[k] ~= nil and prevNext[k] ~= (want or false) then
+				realUi.insert(k, node.parent or "", want)
 			end
 		end
 	end
 
-	return { nodes = frameCtx.nodes, order = frameCtx.order }
+	return { nodes = cleanNodes, order = orderedKeys }
 end
 
 function M.isBlockModel(model)

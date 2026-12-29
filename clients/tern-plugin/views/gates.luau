@@ -19,7 +19,6 @@ end
 
 function M.render(ui: any, model: any, deps: any)
 	local m = type(model) == "table" and model or {}
-	local sh = type(deps) == "table" and deps.shared or nil
 	local gates = m.gates or {}
 
 	ui.el("gt-root", "", "section")

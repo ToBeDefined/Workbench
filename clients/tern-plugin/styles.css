@@ -1217,3 +1217,57 @@
   font-weight: 500;
   color: var(--t2);
 }
+
+.wb-mission-root.wb-shell {
+  .wb-task-shell {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    background: var(--bg-4);
+    border: 1px solid var(--l1);
+    border-radius: var(--r-ctl);
+    overflow: hidden;
+  }
+  .wb-task-shell > .wb-task-row {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+  .wb-task-shell:hover {
+    border-color: var(--l2);
+  }
+  .wb-task-acts {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 10px 8px 14px;
+    border-top: 1px solid var(--l1);
+  }
+  .wb-mini-btn {
+    padding: 2px 8px;
+    font-size: 11px;
+    line-height: 17px;
+  }
+  .wb-hyp-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--l1);
+  }
+  .wb-hyp-row:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .wb-steer-input {
+    flex: 1 1 260px;
+    min-width: 0;
+  }
+  .wb-verify-textarea {
+    min-height: 58px;
+  }
+  .wb-nav-item {
+    padding: 6px 10px;
+  }
+}
