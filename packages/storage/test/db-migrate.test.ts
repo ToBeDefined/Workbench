@@ -84,9 +84,9 @@ describe('openDatabase & migrations', () => {
 
     // Pre-authored 005_remote.sql in migrations dir applies cleanly after 001 without FK gaps (and 002-004 later hole-fill).
     const fullRun = runMigrations(db2);
-    expect(fullRun.appliedVersions).toEqual([2, 3, 5, 6]);
-    expect(fullRun.totalApplied).toBe(5);
-    expect((db2.prepare("SELECT count(*) AS c FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'events_fts_%'").get() as { c: number }).c).toBe(51);
+    expect(fullRun.appliedVersions).toEqual([2, 3, 4, 5, 6]);
+    expect(fullRun.totalApplied).toBe(6);
+    expect((db2.prepare("SELECT count(*) AS c FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'events_fts_%'").get() as { c: number }).c).toBe(52);
 
     const indexRows = db2.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN ('session_bindings_task_updated', 'worktrees_owner_updated') ORDER BY name").all() as Array<{ name: string }>;
     expect(indexRows.map((r) => r.name)).toEqual(['session_bindings_task_updated', 'worktrees_owner_updated']);
