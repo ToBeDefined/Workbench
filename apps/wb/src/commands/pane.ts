@@ -5,7 +5,7 @@ import { asBooleanFlag, type FlagSpec, type WbCommand } from '../cli-kit.js';
 const flags: Record<string, FlagSpec> = {
   kind: {
     type: 'string',
-    description: 'Pane kind: mission | cockpit | changeset',
+    description: 'Pane kind: mission | cockpit | changeset | pool',
     default: 'mission',
     placeholder: '<kind>',
   },
@@ -27,7 +27,7 @@ const flags: Record<string, FlagSpec> = {
   },
 };
 
-const VALID_KINDS = new Set(['mission', 'cockpit', 'changeset']);
+const VALID_KINDS = new Set(['mission', 'cockpit', 'changeset', 'pool']);
 const VALID_PLACEMENTS = new Set(['tab', 'split-right', 'split-down']);
 
 interface LocalPaneArgvInput {
@@ -65,7 +65,7 @@ function strFlag(v: string | boolean | undefined): string | undefined {
 
 export const command: WbCommand = {
   name: 'pane',
-  summary: 'Open a TSP native pane (mission, cockpit or changeset) in a Tern tab or split',
+  summary: 'Open a TSP native pane (mission, cockpit, changeset or pool) in a Tern tab or split',
   flags,
   examples: [
     'wb pane open --kind mission --print-argv',
@@ -85,17 +85,18 @@ export const command: WbCommand = {
     };
 
     const kind = strFlag(args.flags.kind) ?? 'mission';
-    if (!VALID_KINDS.has(kind)) return fail(`invalid --kind '${kind}' (expected mission, cockpit or changeset)`, 2);
+    if (!VALID_KINDS.has(kind)) return fail(`invalid --kind '${kind}' (expected mission, cockpit, changeset or pool)`, 2);
 
     const placement = strFlag(args.flags.placement) ?? 'tab';
     if (!VALID_PLACEMENTS.has(placement)) return fail(`invalid --placement '${placement}'`, 2);
 
     const ternExe = strFlag(args.flags['tern-exe']) ?? ctx.env.WB_TERN_BIN ?? '/Applications/Tern.app/Contents/MacOS/tern';
     const cwd = strFlag(args.flags.cwd) ?? ctx.cwd;
+    const defaultEntryForKind = kind === 'pool' ? 'packages/tsp-panes/dist/pool-pane.js' : 'packages/tsp-panes/dist/runtime.js';
     const entryScript =
       strFlag(args.flags['entry-script']) ??
       ctx.env.WB_TSP_PANE_ENTRY ??
-      path.resolve(ctx.cwd, 'packages/tsp-panes/dist/runtime.js');
+      path.resolve(ctx.cwd, defaultEntryForKind);
     const entryNode = strFlag(args.flags['entry-node']) ?? process.execPath;
     const taskId = strFlag(args.flags.task);
     const threadId = strFlag(args.flags.thread);
