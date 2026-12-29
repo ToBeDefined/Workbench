@@ -73,6 +73,7 @@ export class RemoteAgentSessionHandle implements AgentSessionHandle {
   private lastSeenBindingSeq: number;
   private closedFlag = false;
   private closeReason: string | null = null;
+  private closedCode = 'SESSION_CLOSED';
   private unsubChannel: (() => void) | undefined;
 
   compact?: (instructions?: string) => Promise<void>;
@@ -132,7 +133,7 @@ export class RemoteAgentSessionHandle implements AgentSessionHandle {
 
   private request<T>(frame: HostProtocolMessage & { callId: string }, kind: string, timeoutMs: number, signal?: AbortSignal): Promise<T> {
     if (this.closedFlag && kind !== 'close') {
-      return Promise.reject(asDomainErrorInstance('SESSION_CLOSED', `remote session closed: ${this.closeReason ?? 'closed'}`));
+      return Promise.reject(asDomainErrorInstance(this.closedCode, `remote session closed: ${this.closeReason ?? 'closed'}`));
     }
     const callId = frame.callId;
     return new Promise<T>((resolve, reject) => {
@@ -181,7 +182,7 @@ export class RemoteAgentSessionHandle implements AgentSessionHandle {
 
   private rejectAllPending(reason: string): void {
     for (const p of this.pendingCalls.values()) {
-      p.reject(asDomainErrorInstance('SESSION_CLOSED', `remote session closed (${reason})`));
+      p.reject(asDomainErrorInstance(this.closedCode, `remote session closed (${reason})`));
     }
     this.pendingCalls.clear();
   }
@@ -262,6 +263,8 @@ export class RemoteAgentSessionHandle implements AgentSessionHandle {
         const wasClosed = this.closedFlag;
         this.closedFlag = true;
         this.closeReason = msg.reason;
+        if (msg.code === 'SESSION_MOVED' || msg.reason === 'moved') this.closedCode = 'SESSION_MOVED';
+        else this.closedCode = 'SESSION_CLOSED';
         this.rejectAllPending(`reason=${msg.reason}`);
         this.opts.onSessionClosed?.({ reason: msg.reason, code: msg.code, detail: msg.detail });
         for (const fn of this.closedListeners) {
