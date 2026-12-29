@@ -173,7 +173,7 @@ describe('M5 composition root: registry, remote RPCs, web-remote integration, WS
       expect(registry.has(key)).toBe(true);
     }
     expect(Object.keys(remoteControlSpecs)).toHaveLength(9);
-    expect(registry.size).toBe(78);
+    expect(registry.size).toBe(81);
     for (const historical of ['task.create', 'gate.open', 'thread.open', 'workflow.start', 'capability.enable']) {
       if (registry.methods().some((m) => m === historical)) expect(registry.has(historical)).toBe(true);
     }

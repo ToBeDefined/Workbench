@@ -384,17 +384,19 @@ export async function runFacadeOnStdio(opts: RunUdsFacadeOptions): Promise<{ don
     logger,
   });
 
-  const pendingGates = new Map<string, { rpcRequestId: string | null; rejectChoiceId: string | null }>();
+  const pendingGates = new Map<string, { rpcRequestId: string | null; rejectChoiceId: string | null; actionDigest: string | null }>();
   let pollingGates = false;
   let stopped = false;
 
-  async function resolveCoreGate(gateId: string, choice: string): Promise<void> {
+  async function resolveCoreGate(gateId: string, choice: string, actionDigest?: string | null): Promise<void> {
     try {
-      await client.request('gate.resolve', {
+      const params: Record<string, unknown> = {
         gateId,
         choice,
         idempotencyKey: `acp-facade-${gateId}-${choice}`,
-      });
+      };
+      if (actionDigest && actionDigest.length >= 8) params.actionDigest = actionDigest;
+      await client.request('gate.resolve', params);
     } catch (err) {
       logger.debug('gate.resolve failed (may already be resolved)', { gateId, err: err instanceof Error ? err.message : String(err) });
     }
@@ -428,19 +430,26 @@ export async function runFacadeOnStdio(opts: RunUdsFacadeOptions): Promise<{ don
           },
         });
         const newIds = stdioServer.server.pendingOutboundRequestIds().filter((id) => !rpcIdsBefore.has(id));
+        const rawG = g as unknown as Record<string, unknown>;
+        const gMeta = rawG.meta && typeof rawG.meta === 'object' ? (rawG.meta as Record<string, unknown>) : {};
+        const digestVal = typeof rawG.actionDigest === 'string' && rawG.actionDigest.length >= 8
+          ? rawG.actionDigest
+          : (typeof gMeta.actionDigest === 'string' && gMeta.actionDigest.length >= 8 ? gMeta.actionDigest : null);
         pendingGates.set(g.id, {
           rpcRequestId: newIds[0] ?? null,
           rejectChoiceId: rejectOpt?.optionId ?? null,
+          actionDigest: digestVal,
         });
 
         void reqPromise
           .then(async (raw) => {
             const un = unwrapPermissionResponse(raw);
+            const digestForResolve = pendingGates.get(g.id)?.actionDigest ?? null;
             if (!un.cancelled && un.optionId) {
-              await resolveCoreGate(g.id, un.optionId);
+              await resolveCoreGate(g.id, un.optionId, digestForResolve);
             } else {
               const rejectChoice = pendingGates.get(g.id)?.rejectChoiceId;
-              if (rejectChoice) await resolveCoreGate(g.id, rejectChoice);
+              if (rejectChoice) await resolveCoreGate(g.id, rejectChoice, digestForResolve);
             }
           })
           .catch(() => undefined)

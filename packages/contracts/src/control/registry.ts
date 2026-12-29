@@ -9,6 +9,7 @@ import { dataControlSpecs } from './data.js';
 import { forgeControlSpecs } from './forge.js';
 import { remote } from './remote.js';
 import { LOCAL_CONTROL_SCOPE, LOCAL_READ_SCOPE } from '../policy.js';
+import { AcceptanceContractSchema } from '../acceptance.js';
 
 export type { ControlMethodSpec } from './core.js';
 export type SpecGroupInput =
@@ -252,12 +253,15 @@ export const workbenchLaunchSpec: ControlMethodSpec = {
       title: z.string().min(1).max(200).optional(),
       taskId: z.string().min(1).optional(),
       cwd: z.string().min(1).optional(),
-      mode: z.enum(['workflow', 'session']).default('workflow'),
+      mode: z.enum(['autonomy', 'workflow', 'session']).default('autonomy'),
       driverKind: z.string().min(1).optional(),
       autonomyProfile: z.enum(['A0', 'A1', 'A2', 'A3', 'A4']).default('A2'),
       isolationMode: z.enum(['auto', 'worktree', 'pool', 'in-place']).default('auto'),
       template: z.string().min(1).optional(),
       model: z.string().min(1).optional(),
+      acceptanceContract: AcceptanceContractSchema.optional(),
+      verifyCommands: z.array(z.string().min(1)).optional(),
+      protectedPaths: z.array(z.string().min(1)).optional(),
       commands: z.record(z.string(), z.array(z.string().min(1)).min(1)).optional(),
       workflowInputs: z.record(z.string(), z.unknown()).optional(),
       idempotencyKey: z.string().min(1).max(200).optional(),
@@ -267,8 +271,9 @@ export const workbenchLaunchSpec: ControlMethodSpec = {
   response: z
     .object({
       taskId: z.string().min(1),
-      mode: z.enum(['workflow', 'session']),
+      mode: z.enum(['autonomy', 'workflow', 'session']),
       status: z.string().min(1),
+      runId: z.string().optional(),
       workflowRunId: z.string().optional(),
       threadId: z.string().optional(),
       bindingId: z.string().optional(),
@@ -279,8 +284,35 @@ export const workbenchLaunchSpec: ControlMethodSpec = {
   kind: 'command',
 };
 
+export const workbenchOverviewSpec: ControlMethodSpec = {
+  name: 'workbench.overview',
+  request: z.object({ limit: z.number().int().min(1).max(200).default(100) }).strict(),
+  response: z.object({}).passthrough(),
+  requiredScope: LOCAL_READ_SCOPE,
+  kind: 'query',
+};
+
+export const workbenchMissionSpec: ControlMethodSpec = {
+  name: 'workbench.mission',
+  request: z.object({ taskId: z.string().min(1) }).strict(),
+  response: z.object({}).passthrough(),
+  requiredScope: LOCAL_READ_SCOPE,
+  kind: 'query',
+};
+
+export const workbenchResourcesSpec: ControlMethodSpec = {
+  name: 'workbench.resources',
+  request: z.object({}).strict(),
+  response: z.object({}).passthrough(),
+  requiredScope: LOCAL_READ_SCOPE,
+  kind: 'query',
+};
+
 export const workbenchControlSpecs: Record<string, ControlMethodSpec> = Object.freeze({
   [workbenchLaunchSpec.name]: workbenchLaunchSpec,
+  [workbenchOverviewSpec.name]: workbenchOverviewSpec,
+  [workbenchMissionSpec.name]: workbenchMissionSpec,
+  [workbenchResourcesSpec.name]: workbenchResourcesSpec,
 });
 
 export const registry: ControlSpecRegistry = composeControlSpecs([

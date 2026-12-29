@@ -441,4 +441,33 @@ do
 	st:unmountBlock(lstate, mcx)
 end
 
+
+-- actionDigest is forwarded when resolving kernel/acceptance gates that carry a digest.
+do
+	local timers2 = makeFakeTimers()
+	local mb2 = makeMockBridge()
+	local st2 = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timers2.setTimer,
+		cancelTimer = timers2.cancelTimer,
+		now = function() return timers2.now end,
+		bridge = mb2,
+	})
+	st2.bridge = mb2
+	local mcx2 = { render = function() end, toast = function() end }
+	local gs = {
+		activeTab = "gates", selectedTab = "gates", selectedTaskId = nil,
+		tasks = {}, gateNotes = {}, pendingGateIds = {}, lastSeq = 0, snapshotVersion = 0,
+		gates = { { id = "gd1", status = "open", title = "Confirm action", revision = 3, actionDigest = "abcdef1234567890", choices = { "Approve" } } },
+	}
+	st2:initBlock(gs, mcx2, {}, nil)
+	st2:event(gs, { key = "gate:gd1", ev = "resolve", value = "Approve" }, mcx2)
+	local resolveParams = nil
+	for _, c in mb2.calls do if c.method == "gate.resolve" then resolveParams = c.params end end
+	truthy(resolveParams ~= nil, "gate resolve RPC sent")
+	eq(resolveParams.actionDigest, "abcdef1234567890", "actionDigest forwarded on gate.resolve")
+	st2:unmountBlock(gs, mcx2)
+end
+
 return { ok = true }

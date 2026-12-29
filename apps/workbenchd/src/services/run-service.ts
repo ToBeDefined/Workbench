@@ -1050,6 +1050,92 @@ export class RunService {
     return { tasks: (rows as Array<Record<string, unknown>>).map((r) => this.rowToApiTask(r)) };
   }
 
+  private deepCloneJson<T>(value: T): T {
+    return JSON.parse(JSON.stringify(value === undefined ? null : value)) as T;
+  }
+
+  getKernelOpenGatesMerged(): Array<Record<string, unknown>> {
+    const out: Array<Record<string, unknown>> = [];
+    for (const g of this.kernelState.gates.values()) {
+      if (g.status !== 'open') continue;
+      out.push(this.deepCloneJson({
+        id: g.id,
+        gateId: g.id,
+        taskId: g.taskId ?? null,
+        runId: g.runId ?? null,
+        status: g.status,
+        title: g.title ?? 'Approval required',
+        revision: g.revision,
+        openedAt: g.openedAt,
+        ...(g.actionDigest !== undefined ? { actionDigest: g.actionDigest } : {}),
+      }));
+    }
+    return out;
+  }
+
+  getKernelRunSummariesByTask(): Record<string, Array<Record<string, unknown>>> {
+    const byTask: Record<string, Array<Record<string, unknown>>> = {};
+    const runs = [...this.kernelState.runs.values()].sort((a, b) => b.startedAt - a.startedAt);
+    for (const r of runs) {
+      const arr = byTask[r.taskId] ?? [];
+      if (arr.length < 5) {
+        arr.push({
+          id: r.id,
+          status: r.status,
+          startedAt: r.startedAt,
+          endedAt: r.endedAt ?? null,
+          lastOutcome: r.lastOutcome ?? null,
+          lastError: r.lastError ?? null,
+        });
+      }
+      byTask[r.taskId] = arr;
+    }
+    return byTask;
+  }
+
+  getAutonomyLedgerSnapshot(taskId: string): Record<string, unknown> {
+    const task = this.kernelState.tasks.get(taskId);
+    if (!task) {
+      throw new DomainErrorException('NOT_FOUND', `task ${taskId} not found`, { reasonCode: 'task_not_found' });
+    }
+    const runs = [...this.kernelState.runs.values()].filter((r) => r.taskId === taskId).sort((a, b) => b.startedAt - a.startedAt);
+    const activeRun = runs.find((r) => r.status === 'running' || r.status === 'waiting_human' || r.status === 'paused');
+    const activeRunId = activeRun?.id ?? task.activeRunId ?? null;
+    const workUnits = [...this.kernelState.workUnits.values()].filter((w) => w.taskId === taskId);
+    const hypotheses = [...this.kernelState.hypotheses.values()]
+      .filter((h) => h.taskId === taskId)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const decisions = [...this.kernelState.decisions.values()]
+      .filter((d) => d.taskId === taskId)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const bindings = [...this.kernelState.bindings.values()]
+      .filter((b) => b.taskId === taskId)
+      .map((b) => ({
+        id: b.id,
+        threadId: b.threadId ?? null,
+        taskId: b.taskId ?? null,
+        runId: b.runId ?? null,
+        driverKind: b.driverKind ?? null,
+        status: b.status,
+      }));
+    const plan = this.kernelState.plans.get(taskId) ?? null;
+    const budget = this.kernelState.budgets.get(taskId) ?? null;
+    return this.deepCloneJson({
+      activeRunId,
+      plan,
+      workUnits,
+      hypotheses,
+      decisions,
+      budget,
+      bindings,
+      steerQueue: {
+        activeRunId,
+        queuedCount: activeRunId !== null ? (this.queuedPrompts.get(activeRunId)?.length ?? 0) : 0,
+        turnInFlight: activeRunId !== null ? this.isRunTurnInFlight(activeRunId) : false,
+      },
+    });
+  }
+
   getTask(req: { taskId: string }): { task: Task; recentRuns: unknown[]; openGates: unknown[] } {
     const row = prepared(this.db, 'SELECT * FROM tasks WHERE id = ?').get(req.taskId) as Record<string, unknown> | undefined;
     if (!row) {

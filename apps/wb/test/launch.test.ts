@@ -85,6 +85,11 @@ describe('wb launch CLI', () => {
     expect(a.humanOut.some((s) => s.includes('task_mock_launch_1'))).toBe(true);
 
     const b = makeCtx(true);
+    const defMode = makeCtx(true);
+    const pd = parseFlags(['--objective', '默认闭环'], launchCommand.flags);
+    expect(await launchCommand.run(pd, defMode.ctx)).toBe(0);
+    expect(defMode.calls[0]!.params.mode).toBe('autonomy');
+
     const bad = parseFlags(['--objective', 'x', '--mode', 'bogus'], launchCommand.flags);
     expect(await launchCommand.run(bad, b.ctx)).toBe(2);
     expect(b.calls).toHaveLength(0);

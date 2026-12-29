@@ -95,6 +95,9 @@ local function buildRpcForIntent(intent, sequence, nowMs)
 		if type(intent.expectedRevision) == "number" and intent.expectedRevision >= 0 then
 			req.expectedRevision = math.floor(intent.expectedRevision)
 		end
+		if type(intent.actionDigest) == "string" and #intent.actionDigest >= 8 then
+			req.actionDigest = intent.actionDigest
+		end
 		return "gate.resolve", req
 	end
 	if intent.kind == "pause_run" and intent.runId ~= nil then
@@ -838,8 +841,13 @@ function M.create(opts)
 			store.rpcSeq = store.rpcSeq + 1
 			local expectedRev = nil
 			for _, g in state.gates or {} do
-				if type(g) == "table" and tostring(g.id) == tostring(intent.gateId) and type(g.revision) == "number" then
-					expectedRev = g.revision
+				if type(g) == "table" and tostring(g.id or g.gateId) == tostring(intent.gateId) then
+					if type(g.revision) == "number" then
+						expectedRev = g.revision
+					end
+					if type(g.actionDigest) == "string" and #g.actionDigest >= 8 then
+						intent.actionDigest = g.actionDigest
+					end
 					break
 				end
 			end
