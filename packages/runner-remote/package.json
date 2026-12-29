@@ -1,0 +1,117 @@
+{
+  "name": "@wb/runner-remote",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "@wb/protocol": "workspace:*"
+  },
+  "exports": {
+    "./auth-gateway/budget": {
+      "types": "./dist/auth-gateway/budget.d.ts",
+      "source": "./src/auth-gateway/budget.ts",
+      "default": "./dist/auth-gateway/budget.js"
+    },
+    "./auth-gateway/models-config": {
+      "types": "./dist/auth-gateway/models-config.d.ts",
+      "source": "./src/auth-gateway/models-config.ts",
+      "default": "./dist/auth-gateway/models-config.js"
+    },
+    "./auth-gateway/server": {
+      "types": "./dist/auth-gateway/server.d.ts",
+      "source": "./src/auth-gateway/server.ts",
+      "default": "./dist/auth-gateway/server.js"
+    },
+    "./distributed-leases/broker": {
+      "types": "./dist/distributed-leases/broker.d.ts",
+      "source": "./src/distributed-leases/broker.ts",
+      "default": "./dist/distributed-leases/broker.js"
+    },
+    "./distributed-leases/fence-enforcer": {
+      "types": "./dist/distributed-leases/fence-enforcer.d.ts",
+      "source": "./src/distributed-leases/fence-enforcer.ts",
+      "default": "./dist/distributed-leases/fence-enforcer.js"
+    },
+    "./distributed-leases/quarantine": {
+      "types": "./dist/distributed-leases/quarantine.d.ts",
+      "source": "./src/distributed-leases/quarantine.ts",
+      "default": "./dist/distributed-leases/quarantine.js"
+    },
+    "./event-spool": {
+      "types": "./dist/event-spool.d.ts",
+      "source": "./src/event-spool.ts",
+      "default": "./dist/event-spool.js"
+    },
+    "./fence": {
+      "types": "./dist/fence.d.ts",
+      "source": "./src/fence.ts",
+      "default": "./dist/fence.js"
+    },
+    "./host-protocol": {
+      "types": "./dist/host-protocol.d.ts",
+      "source": "./src/host-protocol.ts",
+      "default": "./dist/host-protocol.js"
+    },
+    "./placement/policy": {
+      "types": "./dist/placement/policy.d.ts",
+      "source": "./src/placement/policy.ts",
+      "default": "./dist/placement/policy.js"
+    },
+    "./placement/project-key": {
+      "types": "./dist/placement/project-key.d.ts",
+      "source": "./src/placement/project-key.ts",
+      "default": "./dist/placement/project-key.js"
+    },
+    "./placement/registry": {
+      "types": "./dist/placement/registry.d.ts",
+      "source": "./src/placement/registry.ts",
+      "default": "./dist/placement/registry.js"
+    },
+    "./receipts": {
+      "types": "./dist/receipts.d.ts",
+      "source": "./src/receipts.ts",
+      "default": "./dist/receipts.js"
+    },
+    "./recovery/remote-reconcile": {
+      "types": "./dist/recovery/remote-reconcile.d.ts",
+      "source": "./src/recovery/remote-reconcile.ts",
+      "default": "./dist/recovery/remote-reconcile.js"
+    },
+    "./recovery/runner-inventory": {
+      "types": "./dist/recovery/runner-inventory.d.ts",
+      "source": "./src/recovery/runner-inventory.ts",
+      "default": "./dist/recovery/runner-inventory.js"
+    },
+    "./remote-session-handle": {
+      "types": "./dist/remote-session-handle.d.ts",
+      "source": "./src/remote-session-handle.ts",
+      "default": "./dist/remote-session-handle.js"
+    },
+    "./service": {
+      "types": "./dist/service.d.ts",
+      "source": "./src/service.ts",
+      "default": "./dist/service.js"
+    },
+    "./service-manager": {
+      "types": "./dist/service-manager.d.ts",
+      "source": "./src/service-manager.ts",
+      "default": "./dist/service-manager.js"
+    },
+    "./session-host": {
+      "types": "./dist/session-host.d.ts",
+      "source": "./src/session-host.ts",
+      "default": "./dist/session-host.js"
+    },
+    "./session-transfer": {
+      "types": "./dist/session-transfer.d.ts",
+      "source": "./src/session-transfer.ts",
+      "default": "./dist/session-transfer.js"
+    }
+  }
+}
