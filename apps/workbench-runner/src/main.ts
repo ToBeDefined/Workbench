@@ -187,7 +187,22 @@ export async function startRunnerProcess(options: StartRunnerProcessOptions): Pr
   const inboundLimiter = new TokenBucketLimiter({ ratePerSecond: 80, burst: 160 });
 
   const defaultDriver = new LoopbackAgentDriver(config.fakeTurnDurationMs);
-  const driverResolver = options.driverResolver ?? (() => defaultDriver);
+  let driverResolver: (kind: string) => AgentDriver = options.driverResolver ?? (() => defaultDriver);
+  // Test-only explicit module injection via env (never registered into any production driver table).
+  const testDriverModule = process.env.WB_RUNNER_TEST_DRIVER_MODULE;
+  if (!options.driverResolver && typeof testDriverModule === 'string' && testDriverModule.length > 0) {
+    const mod = await import(pathToFileURL(path.resolve(testDriverModule)).href) as {
+      createDriver?: (opts: { fakeTurnDurationMs: number }) => AgentDriver;
+      default?: AgentDriver;
+      driver?: AgentDriver;
+    };
+    const resolved = typeof mod.createDriver === 'function'
+      ? mod.createDriver({ fakeTurnDurationMs: config.fakeTurnDurationMs })
+      : (mod.default ?? mod.driver);
+    if (resolved && typeof resolved.open === 'function') {
+      driverResolver = () => resolved;
+    }
+  }
 
   let activeSession: DialSession | null = null;
   let draining = false;

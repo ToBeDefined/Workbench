@@ -173,7 +173,13 @@ export async function collectRunnerLabels(options: CollectRunnerLabelsOptions = 
   };
 
   for (const key of ['os', 'arch', 'hostname', 'platforms'] as const) {
-    if (ov[key] !== undefined) (base as Record<string, unknown>)[key] = ov[key];
+    if (ov[key] !== undefined) {
+      if (key === 'platforms' && typeof ov.platforms === 'string') {
+        base.platforms = ov.platforms.split(',').map((s) => s.trim()).filter(Boolean);
+      } else {
+        (base as Record<string, unknown>)[key] = ov[key];
+      }
+    }
   }
   return base;
 }
