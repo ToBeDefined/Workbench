@@ -23,6 +23,7 @@ import { createM1Services, type M1Services } from './composition-m1.js';
 import { createM2Services, type M2Services } from './composition-m2.js';
 import { createM3Services, snapshotBeforePendingMigrations, type M3Overrides, type M3Services } from './composition-m3.js';
 import { createM4Services, wrapWorkflowManagerJobRunnerForGitLab, type M4Overrides, type M4Services } from './composition-m4.js';
+import { createRemoteSubsystem, type RemoteSubsystem, type RemoteSubsystemConfig } from './remote-composition.js';
 import { createUnifiedGateResolver } from './routes/gates.js';
 import { DaemonMetricsMonitor, runDoctorChecks, type DoctorReport } from './services/doctor-service.js';
 
@@ -42,6 +43,7 @@ export interface StartDaemonOptions extends ResolveDaemonConfigInput {
   } | undefined;
   m3?: M3Overrides | undefined;
   m4?: M4Overrides | undefined;
+  remote?: RemoteSubsystemConfig | undefined;
 }
 
 export interface DaemonRuntime {
@@ -56,6 +58,7 @@ export interface DaemonRuntime {
   m2Services: M2Services;
   m3Services?: M3Services | undefined;
   m4Services?: M4Services | undefined;
+  remoteSubsystem?: RemoteSubsystem | undefined;
   socketPath: string;
   epoch: string;
   startedAt: number;
@@ -88,6 +91,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
   let m2Services: M2Services | undefined;
   let m3Services: M3Services | undefined;
   let m4Services: M4Services | undefined;
+  let remoteSubsystem: RemoteSubsystem | undefined;
 
   try {
     db = openDatabase(cfg.dbPath);
@@ -217,7 +221,23 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
     };
     ssForBarrier.prompt = wrappedSessionPrompt;
 
+    const remoteEnvOverrides: RemoteSubsystemConfig = {
+      ...(process.env.WB_REMOTE_WEB_ENABLED === '1' ? { enabled: true } : {}),
+      ...(process.env.WB_REMOTE_WSS_ENABLED === '1' ? { wssEnabled: true } : {}),
+      ...(process.env.WB_REMOTE_TAILSCALE_MODE ? { tailscaleMode: process.env.WB_REMOTE_TAILSCALE_MODE as RemoteSubsystemConfig['tailscaleMode'] } : {}),
+      ...(process.env.WB_REMOTE_AUTH_MODE ? { authMode: process.env.WB_REMOTE_AUTH_MODE } : {}),
+      ...(process.env.WB_REMOTE_PORT ? { port: Number(process.env.WB_REMOTE_PORT) } : {}),
+      ...(process.env.WB_REMOTE_PUBLIC_ORIGIN ? { publicOrigin: process.env.WB_REMOTE_PUBLIC_ORIGIN } : {}),
+    };
+    remoteSubsystem = await createRemoteSubsystem({
+      config: { ...cfg, remote: { ...remoteEnvOverrides, ...input.remote } },
+      db: dbRef,
+      gatesService: m2Ref.gatesService,
+      router,
+    });
+
     const routeContext: Record<string, unknown> = {
+      remoteSubsystem,
       runService: rs,
       db: dbRef,
       coreControlSpecs,
@@ -275,6 +295,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       m2Services: m2Ref,
       m3Services: m3Ref,
       m4Services: m4Ref,
+      remoteSubsystem,
       socketPath: cfg.socketPath,
       epoch: cfg.epoch,
       startedAt,
@@ -295,6 +316,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
           for (const fn of m1Ref.disposables) {
             try { await fn(); } catch {}
           }
+          try { await remoteSubsystem?.close(); } catch {}
           try { await rs.stop(opts); } catch {}
           try { await udsServer.close(); } catch {}
           try { closeDatabase(dbRef); } catch {}
@@ -321,6 +343,9 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       }
     }
     try { if (runService) await runService.stop({ graceMs: 1_000 }); } catch {}
+    if (remoteSubsystem) {
+      try { await remoteSubsystem.close(); } catch {}
+    }
     try { if (db) closeDatabase(db); } catch {}
     try { await udsServer.close(); } catch {}
     throw err;

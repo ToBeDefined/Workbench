@@ -119,6 +119,8 @@
     "@wb/web-server": "workspace:*",
     "@wb/workflow": "workspace:*",
     "@wb/workspace": "workspace:*",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@wb/runner-remote": "workspace:*",
+    "@wb/web-remote": "workspace:*"
   }
 }
