@@ -324,4 +324,57 @@ do
 	store:unmountBlock(state, bareCx)
 end
 
+-- Declarative tree reconciler (shared.beginTree / shared.applyTree) regression coverage.
+do
+	local gatesView = require("../views/gates")
+	local fake = shared.createFakeUi()
+	local deps = { shared = shared }
+	local prev = nil
+
+	local function renderGates(gatesList)
+		local rec, ctx = shared.beginTree()
+		local model = {
+			activeTab = "gates",
+			selectedTab = "gates",
+			gates = gatesList,
+			bridgeConnected = true,
+			nativeLeaves = {},
+			loading = false,
+			summary = "s",
+		}
+		truthy(shared.isBlockModel(model), "block model recognized")
+		truthy(not shared.isStatusbarModel(model), "block model is not statusbar model")
+		gatesView.render(rec, model, deps)
+		prev = shared.applyTree(fake.ui, prev, ctx)
+	end
+
+	renderGates({})
+	truthy(fake.nodes["gt-empty"] ~= nil and not fake.nodes["gt-empty"].removed, "empty placeholder mounted initially")
+	truthy(fake.nodes["wb-test-root"] == nil, "unrelated key absent")
+
+	renderGates({ { id = "g1", status = "open", title = "Gate one", summary = "Approve?", riskClass = "A2", recommended = "approve" } })
+	eq(fake.nodes["gt-empty"].removed, true, "empty placeholder removed once gates arrive")
+	truthy(fake.nodes["gate-row-g1"] ~= nil and not fake.nodes["gate-row-g1"].removed, "gate row mounted")
+	truthy(fake.nodes["gate:g1-approve"] ~= nil and not fake.nodes["gate:g1-approve"].removed, "approve button mounted")
+
+	-- Re-render identical frame must not re-create existing nodes via ui.el.
+	local dupBefore = fake.duplicateEl
+	renderGates({ { id = "g1", status = "open", title = "Gate one", summary = "Approve?", riskClass = "A2", recommended = "approve" } })
+	eq(fake.duplicateEl, dupBefore, "steady-state update does not duplicate ui.el")
+
+	renderGates({ { id = "g1", status = "resolved", resolution = { choice = "approve" }, title = "Gate one", summary = "Approve?" } })
+	eq(fake.nodes["gate:g1-approve"].removed, true, "approve button removed after gate resolved")
+	eq(fake.nodes["wb-mission-root"] == nil, true, "gate view alone does not emit chrome root")
+
+	-- Switching away removes stale tab subtree root children.
+	local rec2, ctx2 = shared.beginTree()
+	overview.render(rec2, { activeTab = "overview", tasks = {}, bridgeConnected = true }, deps)
+	prev = shared.applyTree(fake.ui, prev, ctx2)
+	eq(fake.nodes["gate-row-g1"].removed, true, "stale gate row removed after switching to overview")
+	truthy(fake.nodes["ov-root"] ~= nil and not fake.nodes["ov-root"].removed, "overview root active")
+	fake.ui.assertUniqueKeys()
+
+	truthy(shared.isStatusbarModel({ text = "WB 1 active", pendingGateCount = 0 }), "statusbar model detected")
+end
+
 return { ok = true }

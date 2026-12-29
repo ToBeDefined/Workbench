@@ -1,5 +1,7 @@
 --!nonstrict
 -- Workbench restricted UI bundle wired to view-model and the tab view modules via bare stems.
+-- Uses a per-mount-instance declarative tree diff over the keyed bundle `ui` API so re-renders
+-- never leave stale nodes behind, and renders compact views for sidebar/statusbar mounts.
 
 local viewModel = require("view-model")
 local shared = require("shared")
@@ -22,25 +24,10 @@ local TAB_LABELS = {
 	{ id = "evidence", label = "Evidence" },
 }
 
-local TAB_ROOTS = {
-	overview = "ov-root",
-	detail = "dt-root",
-	gates = "gt-root",
-	evidence = "ev-root",
-}
-
 local deps = { shared = shared }
+local prevState = nil
 
-local lastTab: string? = nil
-local lastCounts = { tasks = -1, gates = -1, evidence = -1, failures = -1 }
-
-local function safeRemove(ui: any, key: string)
-	if type(ui.remove) == "function" then
-		pcall(ui.remove, key)
-	end
-end
-
-local function currentTab(model: any): string
+local function currentTab(model)
 	local tab = "overview"
 	if type(model) == "table" then
 		local raw = model.activeTab or model.selectedTab
@@ -51,75 +38,76 @@ local function currentTab(model: any): string
 	return tab
 end
 
-local function drawChrome(ui: any, tab: string)
-	ui.el("wb-root", "", "section")
-	ui.classes("wb-root", "wb-mission-root wb-mission")
-	ui.el("wb-tabs", "wb-root", "div")
-	ui.classes("wb-tabs", "wb-tabs")
+local function drawChrome(rec, tab)
+	rec.el("wb-root", "", "section")
+	rec.classes("wb-root", "wb-mission-root wb-mission")
+	rec.el("wb-tabs", "wb-root", "div")
+	rec.classes("wb-tabs", "wb-tabs")
 	for _, item in TAB_LABELS do
 		local key = "tab-" .. item.id
-		ui.el(key, "wb-tabs", "button")
-		ui.classes(key, if item.id == tab then "wb-tab selected" else "wb-tab")
-		ui.attr(key, "type", "button")
-		ui.attr(key, "data-tab", item.id)
-		ui.text(key, item.label)
-		ui.bind(key, "click")
+		rec.el(key, "wb-tabs", "button")
+		rec.classes(key, if item.id == tab then "wb-tab selected" else "wb-tab")
+		rec.attr(key, "type", "button")
+		rec.attr(key, "data-tab", item.id)
+		rec.text(key, item.label)
+		rec.bind(key, "click")
 	end
 end
 
-local function draw(ui: any, model: any, forceClean: boolean)
-	local m = type(model) == "table" and model or {}
-	local tab = currentTab(m)
+local function drawStatusbar(rec, m)
+	rec.el("wb-statusbar-widget", "", "span")
+	rec.classes("wb-statusbar-widget", "wb-statusbar-widget")
+	rec.text("wb-statusbar-widget", tostring(m.text or "WB"))
+end
 
-	if forceClean or lastTab == nil then
-		for _, rootKey in TAB_ROOTS do
-			safeRemove(ui, rootKey)
-		end
-	else
-		local tCount = #(m.tasks or {})
-		local gCount = #(m.gates or {})
-		local eCount = #(m.evidence or {})
-		local fCount = #(m.failures or {})
-		local shrank = false
-		if tab == "overview" and lastCounts.tasks >= 0 and tCount < lastCounts.tasks then
-			shrank = true
-		elseif tab == "gates" and lastCounts.gates >= 0 and gCount < lastCounts.gates then
-			shrank = true
-		elseif tab == "evidence" then
-			if lastCounts.evidence >= 0 and eCount < lastCounts.evidence then
-				shrank = true
-			end
-			if lastCounts.failures >= 0 and fCount < lastCounts.failures then
-				shrank = true
-			end
-		end
-
-		if tab ~= lastTab or shrank then
-			for _, rootKey in TAB_ROOTS do
-				safeRemove(ui, rootKey)
-			end
+local function drawSidebar(rec, m)
+	rec.el("wb-sidebar-root", "", "section")
+	rec.classes("wb-sidebar-root", "wb-sidebar-root")
+	rec.el("wb-sidebar-title", "wb-sidebar-root", "h3")
+	rec.text("wb-sidebar-title", "Mission Control")
+	local shown = 0
+	for _, task in m.tasks or {} do
+		if type(task) == "table" and task.id ~= nil and shown < 8 then
+			shown += 1
+			local id = tostring(task.id)
+			local key = "task-row-" .. id
+			rec.el(key, "wb-sidebar-root", "div")
+			rec.classes(key, "wb-task-row")
+			rec.attr(key, "data-task-id", id)
+			rec.attr(key, "role", "button")
+			rec.text(key, tostring(task.title or id))
+			rec.bind(key, "click")
 		end
 	end
+	local gatesShown = tonumber(m.pendingGateCount) or 0
+	rec.el("wb-sidebar-gates", "wb-sidebar-root", "p")
+	rec.classes("wb-sidebar-gates", "wb-muted")
+	rec.text("wb-sidebar-gates", "Pending gates: " .. tostring(gatesShown))
+end
 
-	drawChrome(ui, tab)
-	TAB_VIEWS[tab].render(ui, m, deps)
-
-	lastTab = tab
-	lastCounts = {
-		tasks = #(m.tasks or {}),
-		gates = #(m.gates or {}),
-		evidence = #(m.evidence or {}),
-		failures = #(m.failures or {}),
-	}
+local function renderInstance(ui, model)
+	local m = type(model) == "table" and model or {}
+	local rec, ctx = shared.beginTree()
+	if shared.isStatusbarModel(m) then
+		drawStatusbar(rec, m)
+	elseif shared.isBlockModel(m) or next(m) == nil then
+		local tab = currentTab(m)
+		drawChrome(rec, tab)
+		TAB_VIEWS[tab].render(rec, m, deps)
+	else
+		drawSidebar(rec, m)
+	end
+	prevState = shared.applyTree(ui, prevState, ctx)
 end
 
 return {
 	mount = function(ui: any, model: any)
-		draw(ui, model, true)
+		prevState = nil
+		renderInstance(ui, model)
 	end,
 
 	update = function(ui: any, model: any)
-		draw(ui, model, false)
+		renderInstance(ui, model)
 	end,
 
 	event = function(ui: any, ev: any)
