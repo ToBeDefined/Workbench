@@ -1,0 +1,28 @@
+{
+  "name": "@wb/domain-client-log",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "@wb/native-bridge": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "exports": {
+    "./pack": {
+      "types": "./dist/pack.d.ts",
+      "source": "./src/pack.ts",
+      "default": "./dist/pack.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "source": "./src/tools.ts",
+      "default": "./dist/tools.js"
+    }
+  }
+}
