@@ -1,0 +1,67 @@
+{
+  "name": "@wb/devices",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "exports": {
+    "./android-pool": {
+      "types": "./dist/android-pool.d.ts",
+      "source": "./src/android-pool.ts",
+      "default": "./dist/android-pool.js"
+    },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "source": "./src/capabilities.ts",
+      "default": "./dist/capabilities.js"
+    },
+    "./cleanup-android": {
+      "types": "./dist/cleanup-android.d.ts",
+      "source": "./src/cleanup-android.ts",
+      "default": "./dist/cleanup-android.js"
+    },
+    "./cleanup-ios": {
+      "types": "./dist/cleanup-ios.d.ts",
+      "source": "./src/cleanup-ios.ts",
+      "default": "./dist/cleanup-ios.js"
+    },
+    "./device-repo": {
+      "types": "./dist/device-repo.d.ts",
+      "source": "./src/device-repo.ts",
+      "default": "./dist/device-repo.js"
+    },
+    "./inventory": {
+      "types": "./dist/inventory.d.ts",
+      "source": "./src/inventory.ts",
+      "default": "./dist/inventory.js"
+    },
+    "./ios-pool": {
+      "types": "./dist/ios-pool.d.ts",
+      "source": "./src/ios-pool.ts",
+      "default": "./dist/ios-pool.js"
+    },
+    "./leases": {
+      "types": "./dist/leases.d.ts",
+      "source": "./src/leases.ts",
+      "default": "./dist/leases.js"
+    },
+    "./reconciler": {
+      "types": "./dist/reconciler.d.ts",
+      "source": "./src/reconciler.ts",
+      "default": "./dist/reconciler.js"
+    },
+    "./scheduler": {
+      "types": "./dist/scheduler.d.ts",
+      "source": "./src/scheduler.ts",
+      "default": "./dist/scheduler.js"
+    }
+  }
+}

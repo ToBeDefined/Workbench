@@ -1,0 +1,21 @@
+[package]
+name = "wb-tree-hash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "wb_tree_hash"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wb-tree-hash-sidecar"
+path = "src/bin/tree-hash-sidecar.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ignore.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+hex.workspace = true

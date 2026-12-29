@@ -33,6 +33,7 @@
   "dependencies": {
     "@wb/acp-facade": "workspace:*",
     "@wb/contracts": "workspace:*",
+    "@wb/project-profile": "workspace:*",
     "@wb/protocol": "workspace:*",
     "zod": "^4.6.7"
   },

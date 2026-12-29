@@ -1,0 +1,16 @@
+[package]
+name = "wb-native-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "wb-native-worker"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+wb-cmd-guard = { path = "../cmd-guard" }
+wb-log-digest = { path = "../log-digest" }
+wb-tree-hash = { path = "../tree-hash" }

@@ -95,7 +95,7 @@ describe('005_remote.sql migration ledger, idempotency, constraints and plans', 
     const fullDb = makeDb();
     runMigrations(fullDb);
     const fullCount = fullDb.prepare("SELECT count(*) AS c FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'events_fts_%'").get() as { c: number };
-    expect(fullCount.c).toBe(43);
+    expect(fullCount.c).toBe(51);
   });
 
   it('NO ACTION FKs prevent physical delete of referenced principals and sessions', () => {

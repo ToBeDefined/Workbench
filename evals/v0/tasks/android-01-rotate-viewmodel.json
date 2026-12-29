@@ -1,0 +1,29 @@
+{
+  "id": "android-01-rotate-viewmodel",
+  "category": "android",
+  "title": "ViewModel survives configuration rotation",
+  "prompt": "Implement createViewModel(initial = {}) in src/index.js returning { getState(), setState(patch), onConfigurationChange(), destroy(), isDestroyed() }.\nInternal state is a shallow object initialized from { ...initial }.\ngetState() returns a shallow defensive copy of current state (mutating returned object must NOT change internal state).\nsetState(patch): shallow-merges patch ({ ...state, ...patch }); if already destroyed throw Error.\nonConfigurationChange(): simulates Activity rotation. State must be PRESERVED unchanged (NOT reset to initial); returns getState() snapshot.\ndestroy(): marks destroyed = true. isDestroyed() returns boolean.",
+  "fixtureDir": "fixtures/android-01-rotate-viewmodel",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-01-rotate-viewmodel.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/android-01-rotate-viewmodel",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

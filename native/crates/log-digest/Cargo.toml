@@ -1,0 +1,22 @@
+[package]
+name = "wb-log-digest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "wb_log_digest"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wb-log-digest-sidecar"
+path = "src/bin/log-digest-sidecar.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+memchr.workspace = true
+aho-corasick.workspace = true
+sha2.workspace = true
+hex.workspace = true
+regex = "1"

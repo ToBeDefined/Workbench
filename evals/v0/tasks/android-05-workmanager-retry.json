@@ -1,0 +1,29 @@
+{
+  "id": "android-05-workmanager-retry",
+  "category": "android",
+  "title": "WorkManager exponential backoff retry cap",
+  "prompt": "Implement planWorkRetry(attemptNumber, policy) in src/index.js returning { action, delayMs }.\npolicy = { maxAttempts: integer >= 1, baseDelayMs: number > 0, maxDelayMs: number > 0 }.\nattemptNumber is the 1-based attempt number that JUST failed.\nIf attemptNumber >= policy.maxAttempts: return { action: \"fail\", delayMs: 0 } (must NOT retry beyond maxAttempts).\nIf attemptNumber < policy.maxAttempts: delayMs = Math.min(policy.maxDelayMs, policy.baseDelayMs * Math.pow(2, attemptNumber - 1)), action = \"retry\" (so failed attempt 1 -> baseDelayMs, attempt 2 -> 2*baseDelayMs, capped at maxDelayMs).",
+  "fixtureDir": "fixtures/android-05-workmanager-retry",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-05-workmanager-retry.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/android-05-workmanager-retry",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

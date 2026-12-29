@@ -1,0 +1,28 @@
+{
+  "title": "Test - WBSettingsToy",
+  "startTime": 1767000000,
+  "finishTime": 1767000042,
+  "environmentDescription": "iPhone 17 · iOS 27.3 Simulator",
+  "result": "Failed",
+  "totalTestCount": 4,
+  "passedTests": 1,
+  "failedTests": 2,
+  "skippedTests": 1,
+  "expectedFailures": 0,
+  "testFailures": [
+    {
+      "testName": "testTogglePersists()",
+      "targetName": "WBSettingsToyUITests",
+      "failureText": "XCTAssertTrue failed - toggle_persist was not restored after relaunch\nstack trace line 1\n",
+      "testIdentifier": 1001,
+      "testIdentifierString": "WBSettingsToyUITests/ToggleTests/testTogglePersists()"
+    },
+    {
+      "testName": "testNavDetail()",
+      "targetName": "WBSettingsToyUITests",
+      "failureText": "XCTAssertEqual failed: (\"WRONG_LABEL\") is not equal to (\"DETAIL_OK\")",
+      "testIdentifier": 1002,
+      "testIdentifierString": "WBSettingsToyUITests/NavTests/testNavDetail()"
+    }
+  ]
+}

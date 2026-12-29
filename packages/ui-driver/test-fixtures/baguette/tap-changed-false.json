@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "changed": false,
+  "used": "touch",
+  "hint": "Tapped label via touch fallback; nothing in the tree changed",
+  "screen": { "width": 402, "height": 874, "orientation": "portrait" },
+  "affordances": [
+    { "label": "toggle_persist", "role": "AXSwitch" },
+    { "label": "nav_detail", "role": "AXButton" }
+  ],
+  "text": ["toggle_persist", "nav_detail"]
+}

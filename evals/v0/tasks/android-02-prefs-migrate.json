@@ -1,0 +1,29 @@
+{
+  "id": "android-02-prefs-migrate",
+  "category": "android",
+  "title": "SharedPreferences legacy schema migration",
+  "prompt": "Implement migratePrefs(rawPrefs) in src/index.js returning a NEW plain object (never mutates rawPrefs).\nMigration rules:\n- Input keys may contain legacy dark_mode_int (0, 1, \"0\", or \"1\") and/or volume_str (numeric string).\n- Output key dark_mode: if rawPrefs.dark_mode is already boolean, keep it unchanged. Otherwise if rawPrefs.dark_mode_int is 1 or \"1\" -> true; if 0 or \"0\" -> false; otherwise false (also when neither key present, default false). Remove dark_mode_int from output.\n- Output key volume: if rawPrefs.volume is already an integer in [0, 100], keep it. Otherwise parse volume_str with Number(volume_str): if finite number, clamp Math.round into [0, 100]; else default 50. Remove volume_str from output.\n- All other unrelated keys in rawPrefs must be preserved unchanged.\n- Migration is idempotent: migratePrefs(migratePrefs(x)) deep-equals migratePrefs(x).",
+  "fixtureDir": "fixtures/android-02-prefs-migrate",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-02-prefs-migrate.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/android-02-prefs-migrate",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

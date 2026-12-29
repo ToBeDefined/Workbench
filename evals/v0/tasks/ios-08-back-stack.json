@@ -1,0 +1,29 @@
+{
+  "id": "ios-08-back-stack",
+  "category": "ios",
+  "title": "Navigation back stack root protection",
+  "prompt": "Implement createNavStack(initialRoute) in src/index.js returning { push(route), pop(), replace(route), current(), canPop(), entries() }.\ninitialRoute must be a non-empty string, else throw TypeError.\nStack holds routes bottom-to-top; initial stack is [initialRoute].\nentries() returns a fresh array copy (mutating returned array must NOT affect internal stack).\ncurrent() returns top route string. canPop() returns boolean (stack length > 1).\npush(route): route must be non-empty string else throw TypeError; appends to top; returns new current route string.\nreplace(route): route must be non-empty string else throw TypeError; replaces top route with route; returns new current route string.\npop(): if stack length === 1 (root): MUST NOT remove root; return null. Otherwise remove and return removed route string.",
+  "fixtureDir": "fixtures/ios-08-back-stack",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-08-back-stack.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/ios-08-back-stack",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

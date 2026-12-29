@@ -1,0 +1,72 @@
+{
+  "name": "@wb/ui-driver",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "exports": {
+    "./baguette-driver": {
+      "types": "./dist/baguette-driver.d.ts",
+      "source": "./src/baguette-driver.ts",
+      "default": "./dist/baguette-driver.js"
+    },
+    "./baguette-map": {
+      "types": "./dist/baguette-map.d.ts",
+      "source": "./src/baguette-map.ts",
+      "default": "./dist/baguette-map.js"
+    },
+    "./baguette-session": {
+      "types": "./dist/baguette-session.d.ts",
+      "source": "./src/baguette-session.ts",
+      "default": "./dist/baguette-session.js"
+    },
+    "./capability-guard": {
+      "types": "./dist/capability-guard.d.ts",
+      "source": "./src/capability-guard.ts",
+      "default": "./dist/capability-guard.js"
+    },
+    "./maestro-driver": {
+      "types": "./dist/maestro-driver.d.ts",
+      "source": "./src/maestro-driver.ts",
+      "default": "./dist/maestro-driver.js"
+    },
+    "./maestro-flow": {
+      "types": "./dist/maestro-flow.d.ts",
+      "source": "./src/maestro-flow.ts",
+      "default": "./dist/maestro-flow.js"
+    },
+    "./normalize": {
+      "types": "./dist/normalize.d.ts",
+      "source": "./src/normalize.ts",
+      "default": "./dist/normalize.js"
+    },
+    "./sim-use-driver": {
+      "types": "./dist/sim-use-driver.d.ts",
+      "source": "./src/sim-use-driver.ts",
+      "default": "./dist/sim-use-driver.js"
+    },
+    "./sim-use-outline": {
+      "types": "./dist/sim-use-outline.d.ts",
+      "source": "./src/sim-use-outline.ts",
+      "default": "./dist/sim-use-outline.js"
+    },
+    "./sim-use-session": {
+      "types": "./dist/sim-use-session.d.ts",
+      "source": "./src/sim-use-session.ts",
+      "default": "./dist/sim-use-session.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "source": "./src/types.ts",
+      "default": "./dist/types.js"
+    }
+  }
+}

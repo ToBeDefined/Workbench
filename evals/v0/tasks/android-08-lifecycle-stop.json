@@ -1,0 +1,29 @@
+{
+  "id": "android-08-lifecycle-stop",
+  "category": "android",
+  "title": "Lifecycle sensor gating stops after ON_STOP",
+  "prompt": "Implement createLifecycleGate() in src/index.js returning { dispatch(event), getState(), isActive(), shouldDeliver() }.\nInitial lifecycle state is \"INITIALIZED\". dispatch(event) transitions state as follows and returns new state:\n- ON_CREATE -> CREATED\n- ON_START -> STARTED\n- ON_RESUME -> RESUMED\n- ON_PAUSE -> STARTED (paused UI is still started/visible so still active)\n- ON_STOP -> STOPPED (must be inactive)\n- ON_DESTROY -> DESTROYED (must be inactive)\nUnknown event must throw Error. After ON_DESTROY only ON_DESTROY allowed (stays DESTROYED); other events after DESTROYED throw Error.\nisActive() returns true iff current state is STARTED or RESUMED. shouldDeliver() returns exactly isActive() (sensor/callback delivery gate).",
+  "fixtureDir": "fixtures/android-08-lifecycle-stop",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-08-lifecycle-stop.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/android-08-lifecycle-stop",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

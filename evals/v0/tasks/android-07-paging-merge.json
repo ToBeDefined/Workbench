@@ -1,0 +1,29 @@
+{
+  "id": "android-07-paging-merge",
+  "category": "android",
+  "title": "Paging state append/prepend/refresh reduction",
+  "prompt": "Implement reducePagingState(state, event) in src/index.js returning NEW state { items, nextKey, prevKey } (never mutate input state).\nstate = { items: Array<{ id: string }>, nextKey: string | null, prevKey: string | null }.\nEvents:\n- { type: \"refresh\", page: { items, nextKey, prevKey } } -> items = deduped page.items (first id wins), nextKey = page.nextKey ?? null, prevKey = page.prevKey ?? null.\n- { type: \"append\", page: { items, nextKey } } -> append page.items items whose id is NOT already in state.items AND not already added earlier in this append batch; keep state.prevKey unchanged; nextKey = page.nextKey ?? null.\n- { type: \"prepend\", page: { items, prevKey } } -> result items = (deduped page.items filtered to ids NOT present in state.items) concatenated BEFORE state.items (order within prepended items preserved); keep state.nextKey unchanged; prevKey = page.prevKey ?? null.\nUnknown event.type must throw Error.",
+  "fixtureDir": "fixtures/android-07-paging-merge",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-07-paging-merge.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/android-07-paging-merge",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

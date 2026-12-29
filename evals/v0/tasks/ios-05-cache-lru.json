@@ -1,0 +1,29 @@
+{
+  "id": "ios-05-cache-lru",
+  "category": "ios",
+  "title": "LRU cache eviction and recency promotion",
+  "prompt": "Implement createLruCache(capacity) in src/index.js returning { get(key), put(key, value), size(), keys() }.\ncapacity must be an integer >= 1, otherwise throw RangeError.\nget(key) returns value (or undefined when missing) and marks that key as most-recently-used when present.\nput(key, value) inserts or updates key, marks it most-recently-used, and evicts the least-recently-used entries while size() > capacity.\nkeys() returns array of keys ordered from OLDEST (least recently used) to NEWEST (most recently used). size() returns current item count.",
+  "fixtureDir": "fixtures/ios-05-cache-lru",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-05-cache-lru.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/ios-05-cache-lru",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

@@ -7,7 +7,10 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { coreControlSpecs } from '@wb/contracts/control/core';
 import { sessionControlSpecs } from '@wb/contracts/control/session';
-import { composeControlSpecs, registry } from '@wb/contracts/control/registry';
+import { composeControlSpecs, registry, workflowControlSpecs } from '@wb/contracts/control/registry';
+import { verifyControlSpecs } from '@wb/contracts/control/verify';
+import { poolControlSpecs } from '@wb/contracts/control/pool';
+import { dataControlSpecs } from '@wb/contracts/control/data';
 import type { PolicyDecision, PolicyRequest } from '@wb/contracts/policy';
 import { UdsClient } from '@wb/protocol/uds-client';
 import { closeAllHostLockConnections } from '@wb/workspace/pool/host-lock';
@@ -192,7 +195,18 @@ describe('M2 control registry and UDS gate routes', () => {
     expect(registry.has('gate.get')).toBe(true);
     expect(registry.has('gate.subscribe')).toBe(true);
     expect(registry.has('gate.resolve')).toBe(true);
-    const expectedSize = new Set([...Object.keys(coreControlSpecs), ...Object.keys(sessionControlSpecs), 'gate.open', 'gate.list', 'gate.get', 'gate.subscribe']).size;
+    const expectedSize = new Set([
+      ...Object.keys(coreControlSpecs),
+      ...Object.keys(sessionControlSpecs),
+      'gate.open',
+      'gate.list',
+      'gate.get',
+      'gate.subscribe',
+      ...Object.keys(verifyControlSpecs),
+      ...Object.keys(poolControlSpecs),
+      ...Object.keys(dataControlSpecs),
+      ...Object.keys(workflowControlSpecs),
+    ]).size;
     expect(registry.size).toBe(expectedSize);
     expect(composeControlSpecs([coreControlSpecs, sessionControlSpecs]).has('gate.open')).toBe(false);
 
