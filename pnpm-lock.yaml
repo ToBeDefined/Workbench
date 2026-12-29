@@ -56,6 +56,9 @@ importers:
       '@wb/artifacts':
         specifier: workspace:*
         version: link:../../packages/artifacts
+      '@wb/capability-host':
+        specifier: workspace:*
+        version: link:../../packages/capability-host
       '@wb/context':
         specifier: workspace:*
         version: link:../../packages/context
@@ -65,6 +68,18 @@ importers:
       '@wb/devices':
         specifier: workspace:*
         version: link:../../packages/devices
+      '@wb/domain-client-log':
+        specifier: workspace:*
+        version: link:../../packages/domain-client-log
+      '@wb/domain-client-scheme':
+        specifier: workspace:*
+        version: link:../../packages/domain-client-scheme
+      '@wb/forge-core':
+        specifier: workspace:*
+        version: link:../../packages/forge-core
+      '@wb/forge-gitlab':
+        specifier: workspace:*
+        version: link:../../packages/forge-gitlab
       '@wb/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs
@@ -107,6 +122,9 @@ importers:
       '@wb/verification':
         specifier: workspace:*
         version: link:../../packages/verification
+      '@wb/viewer-tern':
+        specifier: workspace:*
+        version: link:../../packages/viewer-tern
       '@wb/web-server':
         specifier: workspace:*
         version: link:../../packages/web-server
