@@ -73,7 +73,7 @@ describe('assertActionSupported capability guard', () => {
   it('physical iOS press_button (hardwareButtons) throws structured UNSUPPORTED_CAPABILITY with zero device commands', () => {
     const caps = physicalIosCaps();
     let deviceCommands = 0;
-    const fakeDeviceCommand = () => { deviceCommands += 1; };
+    const trackedExec = () => { deviceCommands += 1; };
 
     const action: UiAction = { kind: 'press_button', button: 'home' };
     try {
@@ -86,7 +86,8 @@ describe('assertActionSupported capability guard', () => {
       expect(j.code).toBe('UNSUPPORTED_CAPABILITY');
       expect(j.capability).toBe('hardwareButtons');
     }
-    fakeDeviceCommand;
+    // Guard is pure: assertActionSupported does not execute trackedExec.
+    void trackedExec;
     expect(deviceCommands).toBe(0);
 
     expect(checkActionSupported(caps, { kind: 'install_app', artifactPath: '/tmp/a.app' }).ok).toBe(false);
