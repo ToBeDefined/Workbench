@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Full offline verification of Rust wb-server, MyGo native desktop App, and Tern Luau plugin.
+# Never touches the user's screen, never calls a paid model, always cleans up temp processes.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$REPO"
+
+BINS="$REPO/native/target/debug"
+TMP="$(mktemp -d /tmp/wb-verify-XXXXXX)"
+SRV_PID=""
+cleanup() {
+  if [ -n "${SRV_PID}" ] && kill -0 "${SRV_PID}" 2>/dev/null; then
+    kill -TERM "${SRV_PID}" 2>/dev/null || true
+    sleep 0.3
+    kill -KILL "${SRV_PID}" 2>/dev/null || true
+  fi
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+echo "==> [1/6] cargo build wb-server + wb + wb-stdio-bridge"
+cargo build --manifest-path native/Cargo.toml -p wb-server
+cargo build --manifest-path native/Cargo.toml -p wb-server --bins
+
+echo "==> [2/6] cargo test native workspace (native crates unit tests + wb-server integration suites)"
+cargo test --manifest-path native/Cargo.toml --workspace -- --test-threads=4
+
+echo "==> [3/6] MyGo Go App vet + unit tests + headless ui.NewTester E2E vs real Rust wb-server"
+(
+  cd apps/desktop
+  go vet ./...
+  WB_SERVER_BIN="$BINS/wb-server" go test ./...
+)
+
+echo "==> [4/6] Build Workbench.app (zero WebView) + codesign verify + .app binary --self-test"
+bash apps/desktop/scripts/build-app.sh "$REPO/dist/mygo-desktop"
+codesign --verify --verbose=1 "$REPO/dist/mygo-desktop/Workbench.app"
+
+SOCK="$TMP/wb.sock"
+mkdir -p "$TMP/home"
+"$BINS/wb-server" serve --home "$TMP/home" --socket "$SOCK" > "$TMP/server.stdout" 2> "$TMP/server.stderr" &
+SRV_PID=$!
+for i in $(seq 1 50); do
+  if grep -q "WB_SERVER_READY" "$TMP/server.stderr" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -q "WB_SERVER_READY" "$TMP/server.stderr"
+
+SELF_OUT="$("$REPO/dist/mygo-desktop/Workbench.app/Contents/MacOS/Workbench" --self-test --server-socket "$SOCK")"
+echo "  .app --self-test output: $SELF_OUT"
+echo "$SELF_OUT" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['ok'] and d['engine']=='rust-wb-server' and d['zeroWebView']"
+
+echo "==> [5/6] Rust wb CLI over UDS + schema export check + cross-client sync via CLI"
+"$BINS/wb" --socket "$SOCK" doctor | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'checks' in d"
+"$BINS/wb" --socket "$SOCK" launch --goal "CLI smoke task" --no-start | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['mode']=='autonomy' and d['taskId']"
+"$BINS/wb" --socket "$SOCK" overview | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['missions']"
+"$BINS/wb-server" schema > contracts/wb-server-schemas.json
+python3 -c "import json; s=json.load(open('contracts/wb-server-schemas.json')); assert len(s)>=15, s.keys()"
+
+echo "==> [6/6] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
+for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec; do
+  node clients/tern-plugin/scripts/verify.mjs --unit "tests/${spec}.luau" 2>&1 | grep -E "^unit OK"
+done
+node clients/tern-plugin/scripts/verify.mjs --mode smoke 2>&1 | grep -E "^smoke OK"
+if [ -x "$REPO/.workbench-local/tools/luau-lsp/luau-lsp" ] || command -v luau-lsp >/dev/null 2>&1; then
+  node clients/tern-plugin/scripts/verify.mjs --mode typecheck 2>&1 | grep -E "typecheck OK"
+fi
+
+echo "ALL_OFFLINE_VERIFICATION_PASSED"

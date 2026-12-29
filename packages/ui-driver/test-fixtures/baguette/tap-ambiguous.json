@@ -1,6 +1,0 @@
-{
-  "ok": false,
-  "error": "ambiguous label 'Save': 2 matches",
-  "matches": ["Save draft", "Save settings"],
-  "visible": ["Save draft", "Save settings", "Cancel"]
-}

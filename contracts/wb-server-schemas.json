@@ -1,0 +1,883 @@
+{
+  "capsulePreview": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "capsule": true,
+      "estimatedTokens": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "fromDriver": {
+        "type": "string"
+      },
+      "omittedCount": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "summaryMarkdown": {
+        "type": "string"
+      },
+      "targetDriverKind": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "capsule",
+      "estimatedTokens",
+      "fromDriver",
+      "omittedCount",
+      "summaryMarkdown",
+      "targetDriverKind",
+      "threadId"
+    ],
+    "title": "CapsulePreview",
+    "type": "object"
+  },
+  "decisionRecord": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "createdAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "type": "string"
+      },
+      "rationale": {
+        "type": "string"
+      },
+      "taskId": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "createdAt",
+      "id",
+      "rationale",
+      "taskId",
+      "title"
+    ],
+    "title": "DecisionRecord",
+    "type": "object"
+  },
+  "deviceLease": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "deviceId": {
+        "type": "string"
+      },
+      "holderTaskId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "leaseExpiresAt": {
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "name": {
+        "type": "string"
+      },
+      "platform": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "deviceId",
+      "name",
+      "platform",
+      "state"
+    ],
+    "title": "DeviceLease",
+    "type": "object"
+  },
+  "diffFileEntry": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "additions": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "deletions": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "newContent": {
+        "type": "string"
+      },
+      "oldContent": {
+        "type": "string"
+      },
+      "oldPath": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "path": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "additions",
+      "deletions",
+      "newContent",
+      "oldContent",
+      "path",
+      "status"
+    ],
+    "title": "DiffFileEntry",
+    "type": "object"
+  },
+  "eventEnvelope": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "kind": {
+        "type": "string"
+      },
+      "payload": true,
+      "runId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "seq": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "taskId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskSeq": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "ts": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "kind",
+      "payload",
+      "seq",
+      "taskSeq",
+      "ts"
+    ],
+    "title": "EventEnvelope",
+    "type": "object"
+  },
+  "gateRecord": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "definitions": {
+      "GateChoice": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "actionDigest": {
+        "type": "string"
+      },
+      "choice": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "choices": {
+        "items": {
+          "$ref": "#/definitions/GateChoice"
+        },
+        "type": "array"
+      },
+      "createdAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "recommended": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "resolvedAt": {
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "revision": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "riskClass": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "summary": {
+        "type": "string"
+      },
+      "taskId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "title": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "actionDigest",
+      "choices",
+      "createdAt",
+      "id",
+      "kind",
+      "revision",
+      "riskClass",
+      "status",
+      "summary",
+      "title"
+    ],
+    "title": "GateRecord",
+    "type": "object"
+  },
+  "gateResolveRequest": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "actionDigest": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "choice": {
+        "type": "string"
+      },
+      "expectedRevision": {
+        "default": null,
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "gateId": {
+        "type": "string"
+      },
+      "idempotencyKey": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "note": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "choice",
+      "gateId"
+    ],
+    "title": "GateResolveRequest",
+    "type": "object"
+  },
+  "hypothesisRecord": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "createdAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "evidence": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "statement": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "taskId": {
+        "type": "string"
+      },
+      "updatedAt": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "createdAt",
+      "evidence",
+      "id",
+      "statement",
+      "status",
+      "taskId",
+      "updatedAt"
+    ],
+    "title": "HypothesisRecord",
+    "type": "object"
+  },
+  "launchRequest": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "acceptanceContract": {
+        "default": null
+      },
+      "autoStart": {
+        "default": true,
+        "type": "boolean"
+      },
+      "autonomyProfile": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "budgetUsd": {
+        "default": null,
+        "format": "double",
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "cwd": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "driverCommand": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "driverKind": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "goal": {
+        "type": "string"
+      },
+      "idempotencyKey": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "isolationMode": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "maxAttempts": {
+        "default": null,
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "mode": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "parentTaskId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "poolSlotId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "protectedPaths": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "verifyCommands": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "goal"
+    ],
+    "title": "LaunchRequest",
+    "type": "object"
+  },
+  "poolSlot": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "holderTaskId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "id": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "leaseExpiresAt": {
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "projectMode": {
+        "type": "string"
+      },
+      "rootPath": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "label",
+      "projectMode",
+      "rootPath",
+      "state"
+    ],
+    "title": "PoolSlot",
+    "type": "object"
+  },
+  "promptSubmitRequest": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "mode": {
+        "default": "auto",
+        "type": "string"
+      },
+      "runId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "text": {
+        "type": "string"
+      },
+      "threadId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "title": "PromptSubmitRequest",
+    "type": "object"
+  },
+  "runRecord": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "attempt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "costUsd": {
+        "format": "double",
+        "type": "number"
+      },
+      "endedAt": {
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "exitCode": {
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "failureSig": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "startedAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "status": {
+        "type": "string"
+      },
+      "summary": {
+        "type": "string"
+      },
+      "taskId": {
+        "type": "string"
+      },
+      "tokens": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "treeHash": {
+        "type": "string"
+      },
+      "verification": true,
+      "verifyStatus": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "attempt",
+      "costUsd",
+      "failureSig",
+      "id",
+      "kind",
+      "startedAt",
+      "status",
+      "summary",
+      "taskId",
+      "tokens",
+      "treeHash"
+    ],
+    "title": "RunRecord",
+    "type": "object"
+  },
+  "taskRecord": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "activeRunId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "attempt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "autonomyProfile": {
+        "type": "string"
+      },
+      "budgetUsd": {
+        "format": "double",
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "cwd": {
+        "type": "string"
+      },
+      "driverKind": {
+        "type": "string"
+      },
+      "effectiveCwd": {
+        "type": "string"
+      },
+      "failureSig": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isolationMode": {
+        "type": "string"
+      },
+      "lastSeq": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "maxAttempts": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "mode": {
+        "type": "string"
+      },
+      "objective": {
+        "type": "string"
+      },
+      "parentTaskId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "poolSlotId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "protectedPaths": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "repeatFailCount": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "spentUsd": {
+        "format": "double",
+        "type": "number"
+      },
+      "status": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "title": {
+        "type": "string"
+      },
+      "updatedAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "verifyCommands": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "workspaceMode": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "attempt",
+      "autonomyProfile",
+      "createdAt",
+      "cwd",
+      "driverKind",
+      "effectiveCwd",
+      "failureSig",
+      "id",
+      "isolationMode",
+      "lastSeq",
+      "maxAttempts",
+      "mode",
+      "objective",
+      "protectedPaths",
+      "repeatFailCount",
+      "spentUsd",
+      "status",
+      "title",
+      "updatedAt",
+      "verifyCommands",
+      "workspaceMode"
+    ],
+    "title": "TaskRecord",
+    "type": "object"
+  },
+  "verificationRecord": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "attempt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "baselineTreeHash": {
+        "type": "string"
+      },
+      "commands": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "createdAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "type": "string"
+      },
+      "logArtifactId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "logDigest": true,
+      "protectedViolations": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "runId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "status": {
+        "type": "string"
+      },
+      "taskId": {
+        "type": "string"
+      },
+      "treeHash": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "attempt",
+      "baselineTreeHash",
+      "commands",
+      "createdAt",
+      "id",
+      "logDigest",
+      "protectedViolations",
+      "status",
+      "taskId",
+      "treeHash"
+    ],
+    "title": "VerificationRecord",
+    "type": "object"
+  },
+  "workUnitRecord": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "taskId": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "updatedAt": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id",
+      "status",
+      "taskId",
+      "title",
+      "updatedAt"
+    ],
+    "title": "WorkUnitRecord",
+    "type": "object"
+  }
+}

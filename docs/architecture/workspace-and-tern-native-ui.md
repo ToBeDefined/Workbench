@@ -1,5 +1,7 @@
 # 专项深化设计：基于 Tern 原生 UI 构建工作台 & 多仓/单仓双模式工作区
 
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+
 > **日期与基准**：2026-12-28。针对两条反馈的专项定稿：
 > 1. **基于 Tern / 接入 Tern 的 UI 效果**：保留 Tern 配合 omp 时的原生 UI 质感，不另造仿制界面。
 > 2. **多 Git 仓库工程隔离**：很多工程是多 git 仓工作区，不能套用单仓 `git worktree`；同时单仓工程仍应享受 worktree 的轻量隔离。

@@ -8,9 +8,6 @@ license.workspace = true
 name = "wb_log_digest"
 path = "src/lib.rs"
 
-[[bin]]
-name = "wb-log-digest-sidecar"
-path = "src/bin/log-digest-sidecar.rs"
 
 [dependencies]
 serde.workspace = true

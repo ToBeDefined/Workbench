@@ -1,5 +1,7 @@
 # Workbench Tern 主入口插件重设计计划（Super-Agent 驱动）
 
+> **【架构替代说明 · 2026-12-30】** 本计划属于历史演进记录。当前已改为直接以纯 Rust `wb-server` + MyGo 原生桌面 App 实现（TS 旧代码已移除，`plan/` 历史任务 DAG 基线作为只读档案保留）。现行实施记录见 [`./rust-mygo-direct-replacement-plan.md`](./rust-mygo-direct-replacement-plan.md)，架构总纲见 [`../architecture/rust-server-mygo-native-architecture.md`](../architecture/rust-server-mygo-native-architecture.md)。
+
 > **版本 / 日期**：v1.1（Phase 0–4 已实施并完成离线自验），2026-12-29  
 > **定位**：将现有 `clients/tern-plugin` 从“一个展示任务列表与简单发起表单的插件”彻底重设计为 **Workbench 在 Tern 中的主入口插件（Super-Agent Cockpit & Native Orchestrator）**。  
 > **阅读约定**：本文所有 Tern 接口签名均已对照本机 Tern 源码类型声明（`app/tern-plugins/types/tern.d.luau`）与 CLI 帮助核实；Super-agent 机制与数据模型均对照 [`../architecture/super-agent-autonomy-design.md`](../architecture/super-agent-autonomy-design.md)、`apps/workbenchd/src/services/run-service.ts`、`apps/workbenchd/src/autonomy/supervisor.ts` 和 `packages/kernel/src/state.ts` 核实，不凭概念臆造。  

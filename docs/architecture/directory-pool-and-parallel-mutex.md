@@ -1,5 +1,7 @@
 # 专项深化设计：多策略工作区、目录池（DirectoryPool）与并行互斥
 
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+
 > **日期与基准**：2026-12-28。针对真实工作方式定稿：本机 `/Users/tbd/Git` 下存在 `FutuClient1`、`FutuClient2` … `FutuClient6` 多个长期并存的本地目录，由根壳仓 + `ftc` CLI（或项目自带脚本）拉取/挂载各子仓；不同 Project 的管理方式不同——有的适合 `git worktree`，有的必须用多本地目录池。
 > **源码核实范围**（全程只读，未修改 FutuClient 任何文件、未执行任何写状态或拉远端 ref 的 `ftc` 命令）：
 > - `/Users/tbd/Git/FutuClient1/AGENTS.md`、`.agents/skills/ftc/SKILL.md` 及 `references/workspace.md`、`references/sandbox.md`

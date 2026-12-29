@@ -5,3 +5,9 @@ coverage/
 .plan-state.json
 .workbench-local/
 .DS_Store
+/native/target/
+/dist/
+
+# Mobile/build caches
+DerivedData/
+.gradle/

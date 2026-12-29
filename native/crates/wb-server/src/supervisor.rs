@@ -1,0 +1,1052 @@
+use crate::capsule;
+use crate::drivers::{self, AgentEvent, DriverHandle, SpawnDriverSpec};
+use crate::policy;
+use crate::store::Store;
+use crate::types::*;
+use crate::verify;
+use crate::workspace::{self, PreparedWorkspace};
+use crate::AppState;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tokio::sync::{broadcast, Mutex};
+
+pub struct RuntimeFlags {
+    pub turn_in_flight: AtomicBool,
+    pub loop_running: AtomicBool,
+    pub cancel_requested: AtomicBool,
+    pub interrupt_requested: AtomicBool,
+}
+
+pub struct TaskRuntime {
+    pub task_id: String,
+    pub flags: Arc<RuntimeFlags>,
+    pub driver: Mutex<Option<DriverHandle>>,
+    pub workspace: parking_lot::Mutex<Option<PreparedWorkspace>>,
+    pub allowed_signatures: parking_lot::Mutex<HashSet<String>>,
+}
+
+struct LoopGuard {
+    flag: Arc<RuntimeFlags>,
+}
+impl Drop for LoopGuard {
+    fn drop(&mut self) {
+        self.flag.loop_running.store(false, Ordering::SeqCst);
+    }
+}
+
+pub struct Supervisor {
+    pub runtimes: Mutex<HashMap<String, Arc<TaskRuntime>>>,
+    pub gate_tx: broadcast::Sender<GateRecord>,
+    pub home: PathBuf,
+    pub default_omp_bin: Option<String>,
+    pub driver_env_extra: std::sync::Mutex<HashMap<String, String>>,
+    pub gate_timeout_ms: u64,
+}
+
+impl Supervisor {
+    pub fn new(home: PathBuf, default_omp_bin: Option<String>) -> Self {
+        let (gate_tx, _) = broadcast::channel(4096);
+        Self {
+            runtimes: Mutex::new(HashMap::new()),
+            gate_tx,
+            home,
+            default_omp_bin,
+            driver_env_extra: std::sync::Mutex::new(HashMap::new()),
+            gate_timeout_ms: 15 * 60_000,
+        }
+    }
+
+    pub fn notify_gate_resolved(&self, gate: GateRecord) {
+        let _ = self.gate_tx.send(gate);
+    }
+
+    pub async fn is_turn_in_flight(&self, task_id: &str) -> bool {
+        let map = self.runtimes.lock().await;
+        map.get(task_id).map(|r| r.flags.turn_in_flight.load(Ordering::SeqCst) || r.flags.loop_running.load(Ordering::SeqCst)).unwrap_or(false)
+    }
+
+    pub async fn get_or_create_rt(&self, task_id: &str) -> Arc<TaskRuntime> {
+        let mut map = self.runtimes.lock().await;
+        if let Some(r) = map.get(task_id) { return r.clone(); }
+        let rt = Arc::new(TaskRuntime {
+            task_id: task_id.to_string(),
+            flags: Arc::new(RuntimeFlags {
+                turn_in_flight: AtomicBool::new(false),
+                loop_running: AtomicBool::new(false),
+                cancel_requested: AtomicBool::new(false),
+                interrupt_requested: AtomicBool::new(false),
+            }),
+            driver: Mutex::new(None),
+            workspace: parking_lot::Mutex::new(None),
+            allowed_signatures: parking_lot::Mutex::new(HashSet::new()),
+        });
+        map.insert(task_id.to_string(), rt.clone());
+        rt
+    }
+
+    pub async fn spawn_loop(self: &Arc<Self>, state: Arc<AppState>, task_id: &str, first_prompt: Option<String>) -> RpcResult<bool> {
+        let rt = self.get_or_create_rt(task_id).await;
+        if rt.flags.loop_running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            return Ok(false);
+        }
+        rt.flags.cancel_requested.store(false, Ordering::SeqCst);
+        rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+        let s = self.clone();
+        let tid = task_id.to_string();
+        let rt_c = rt.clone();
+        tokio::spawn(async move {
+            let _guard = LoopGuard { flag: rt.flags.clone() };
+            if let Err(e) = s.run_loop(state, tid, rt_c, first_prompt).await {
+                tracing_eprintln(&format!("task loop error: {}", e));
+            }
+        });
+        Ok(true)
+    }
+
+    async fn ensure_driver(&self, task: &TaskRecord, rt: &TaskRuntime) -> RpcResult<DriverHandle> {
+        let mut slot = rt.driver.lock().await;
+        if slot.is_some() { return Ok(slot.take().unwrap()); }
+        drop(slot);
+
+        let resume_id = if task.thread_id.is_some() && task.attempt == 0 { None } else { task.thread_id.clone() };
+        let task_cmd_override: Option<String> = self.driver_env_extra.lock().unwrap().get(&format!("__task_driver:{}", task.id)).cloned();
+        let driver_cmd = if task.driver_kind == "omp-rpc" && task_cmd_override.is_some() {
+            task_cmd_override.clone()
+        } else if task.driver_kind.starts_with("acp") {
+            Some(task.driver_kind.trim_start_matches("acp:").to_string()).filter(|s| !s.is_empty() && s != "acp-v1").or_else(|| {
+                self.driver_env_extra.lock().unwrap().get("__acp_command").cloned()
+            })
+        } else {
+            self.default_omp_bin.clone()
+        };
+        let env_extra: HashMap<String, String> = {
+            let guard = self.driver_env_extra.lock().unwrap();
+            guard.iter().filter(|(k, _)| k.starts_with("WB_FAKE_") || k.starts_with("WB_TEST_") || !k.starts_with("__")).map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        let spec = SpawnDriverSpec {
+            driver_kind: if task.driver_kind.starts_with("acp") { "acp".into() } else { "omp-rpc".into() },
+            cwd: task.effective_cwd.clone(),
+            session_dir: self.home.join("omp-sessions").to_string_lossy().into_owned(),
+            resume_thread_id: resume_id,
+            model: None,
+            autonomy_profile: task.autonomy_profile.clone(),
+            budget_usd: task.budget_usd,
+            max_time: None,
+            driver_command: driver_cmd,
+            env_extra,
+        };
+        drivers::spawn_driver(&spec, &self.home).await
+    }
+
+    async fn run_loop(&self, state: Arc<AppState>, task_id: String, rt: Arc<TaskRuntime>, first_prompt: Option<String>) -> anyhow::Result<()> {
+        let mut task = self.store_task(&state.store, &task_id).await?;
+        let mut ws = rt.workspace.lock().clone();
+
+        if ws.is_none() {
+            // Workspace acquisition with polite lease queueing for in-place mutual exclusion
+            let deadline = now_ms() + 10 * 60_000;
+            let mut attempt_wait = 0;
+            let prepared = loop {
+                if rt.flags.cancel_requested.load(Ordering::SeqCst) { return Ok(()); }
+                match workspace::prepare_workspace(&state.store, &task, &self.home).await {
+                    Ok(p) => break p,
+                    Err(e) if e.code == "WORKSPACE_BUSY" && task.isolation_mode != "pool" => {
+                        if now_ms() > deadline { return Err(anyhow::anyhow!("workspace lease wait timed out")); }
+                        attempt_wait += 1;
+                        if attempt_wait == 1 {
+                            state.store.patch_task(&task_id, json!({ "status": "queued_lease" })).await.ok();
+                            state.store.append_event(Some(task_id.clone()), None, "workspace_lease_queued", json!({ "reason": e.message })).await.ok();
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                        task = self.store_task(&state.store, &task_id).await?;
+                    }
+                    Err(e) if e.code == "WORKSPACE_BUSY" => {
+                        // pool mode also queues briefly then opens pool_exhausted gate if still unavailable
+                        if now_ms() > deadline.min(now_ms() + 10_000) && attempt_wait > 0 {
+                            state.store.patch_task(&task_id, json!({ "status": "stagnated" })).await.ok();
+                            let (g, _) = state.store.create_gate(Some(task_id.clone()), "pool_exhausted", "目录池槽位已全部占用", &e.message, "medium", &json!({ "kind": "pool_exhausted" }),
+                                vec![GateChoice { id: "retry_pool".into(), label: "重试分配槽位".into() }, GateChoice { id: "abort".into(), label: "终止任务".into() }], Some("retry_pool".into()), json!({}), None).await?;
+                            let _ = g;
+                            state.hub.publish_push("overview", json!({ "reason": "pool_exhausted" }));
+                            return Ok(());
+                        }
+                        attempt_wait += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    }
+                    Err(e) => {
+                        state.store.patch_task(&task_id, json!({ "status": "failed" })).await.ok();
+                        state.store.append_event(Some(task_id.clone()), None, "workspace_failed", json!({ "error": e.message })).await.ok();
+                        return Ok(());
+                    }
+                }
+            };
+            state.store.patch_task(&task_id, json!({ "effectiveCwd": prepared.effective_cwd, "status": "ready" })).await.ok();
+            state.store.append_event(Some(task_id.clone()), None, "workspace_prepared", json!({ "mode": prepared.workspace_mode, "effectiveCwd": prepared.effective_cwd, "poolSlotId": prepared.pool_slot_id })).await.ok();
+            *rt.workspace.lock() = Some(prepared);
+            ws = rt.workspace.lock().clone();
+        }
+        let ws_ref = ws.clone().unwrap();
+
+        // Lease renewal heartbeat while loop active
+        let hb_stop = Arc::new(AtomicBool::new(false));
+        {
+            let hb_s = state.store.clone();
+            let hb_ws = ws_ref.clone();
+            let hb_tid = task_id.clone();
+            let hb_flag = hb_stop.clone();
+            tokio::spawn(async move {
+                while !hb_flag.load(Ordering::SeqCst) {
+                    workspace::renew_workspace_lease(&hb_s, &hb_ws, &hb_tid).await;
+                    for _ in 0..60 {
+                        if hb_flag.load(Ordering::SeqCst) { return; }
+                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    }
+                }
+            });
+        }
+
+        // Seed initial plan work units from acceptance criteria if none exist
+        let existing_wus = state.store.list_work_units(&task_id).await.unwrap_or_default();
+        if existing_wus.is_empty() {
+            let criteria = state.acceptance_criteria(&task_id).await;
+            if !criteria.is_empty() {
+                for (i, c) in criteria.iter().take(10).enumerate() {
+                    state.store.upsert_work_unit(&task_id, &format!("wu_{}_{}", short6(&task_id), i), c, "pending").await.ok();
+                }
+            } else {
+                for (i, title) in ["理解与设计", "代码实现", "独立验证与交付"].iter().enumerate() {
+                    state.store.upsert_work_unit(&task_id, &format!("wu_{}_{}", short6(&task_id), i), title, if i == 0 { "running" } else { "pending" }).await.ok();
+                }
+            }
+        }
+
+        let mut next_prompt = first_prompt.unwrap_or_else(|| task.objective.clone());
+        let mut repair_evidence: Option<String> = None;
+        let mut prev_failed_tree = String::new();
+        let mut last_failed_sig = task.failure_sig.clone();
+        let mut repeat_fail = task.repeat_fail_count;
+        let mut attempt = task.attempt;
+
+        'outer: loop {
+            if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                state.store.update_task_status(&task_id, "cancelled", Some("task_cancelled")).await.ok();
+                break 'outer;
+            }
+
+            'turn: loop {
+                if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                    state.store.update_task_status(&task_id, "cancelled", Some("task_cancelled")).await.ok();
+                    break 'outer;
+                }
+
+                let steers = state.store.drain_queued_steer(&task_id, 30).await.unwrap_or_default();
+                let (non_interrupt, interrupt_items): (Vec<_>, Vec<_>) = steers.into_iter().partition(|(_, txt)| !txt.starts_with("__INTERRUPT__"));
+                let interrupt_texts: Vec<String> = interrupt_items.into_iter().map(|(id, txt)| { let _ = id; txt.trim_start_matches("__INTERRUPT__").to_string() }).collect();
+                let normal_texts: Vec<String> = non_interrupt.into_iter().map(|(_, t)| t).collect();
+
+                if attempt > 0 && normal_texts.is_empty() {
+                    if let Some(max_a) = state.max_attempts(&state.store, &task_id).await {
+                        if attempt >= max_a {
+                            state.store.patch_task(&task_id, json!({ "status": "budget_exhausted" })).await.ok();
+                            state.store.create_gate(Some(task_id.clone()), "budget", "自动修复轮次已达上限", &format!("已连续尝试 {} 轮仍未通过验收，是否追加预算轮次或终止？", attempt), "medium",
+                                &json!({ "kind": "max_attempts", "attempt": attempt }), vec![
+                                    GateChoice { id: "continue_more".into(), label: "追加轮次继续自修复".into() },
+                                    GateChoice { id: "abort".into(), label: "终止任务".into() },
+                                ], Some("abort".into()), json!({}), None).await.ok();
+                            state.hub.publish_push("overview", json!({ "reason": "budget" }));
+                            break 'outer;
+                        }
+                    }
+                }
+
+                attempt += 1;
+                state.store.patch_task(&task_id, json!({ "status": if attempt > 1 { "repairing" } else { "running" }, "attempt": attempt, "activeRunId": Value::Null })).await.ok();
+
+                // Build prompt for this turn
+                let prompt_text = if !interrupt_texts.is_empty() {
+                    format!("用户要求打断重来。请立即按以下最新指令调整实现（不要继续旧方向）：\n{}", interrupt_texts.join("\n"))
+                } else if !normal_texts.is_empty() {
+                    if let Some(ev) = &repair_evidence {
+                        format!("用户插话指令（优先遵守）：\n{}\n\n当前仍有待通过的独立验收信息供参考：\n{}", normal_texts.join("\n\n"), truncate_chars(ev, 2000))
+                    } else {
+                        normal_texts.join("\n\n")
+                    }
+                } else if let Some(ev) = &repair_evidence {
+                    build_repair_prompt(&task.objective, ev)
+                } else {
+                    next_prompt.clone()
+                };
+
+                let eff_cwd = state.store.get_task(&task_id).await.ok().flatten().map(|t| t.effective_cwd).unwrap_or_else(|| ws_ref.effective_cwd.clone());
+                let (base_tree, _) = verify::tree_hash_of(std::path::Path::new(&eff_cwd));
+                let prot_snap = verify::snapshot_protected(std::path::Path::new(&eff_cwd), &task.protected_paths);
+
+                let run_id = new_id("run");
+                state.store.insert_run(&run_id, &task_id, attempt, "agent_turn", "running").await.ok();
+                state.store.patch_task(&task_id, json!({ "activeRunId": run_id, "status": if attempt > 1 { "repairing" } else { "running" } })).await.ok();
+                state.hub.publish_push("overview", json!({ "reason": "turn_started", "taskId": task_id }));
+
+                // Ensure live driver
+                let mut handle = match self.ensure_driver(&self.store_task(&state.store, &task_id).await?, &rt).await {
+                    Ok(h) => h,
+                    Err(e) => {
+                        state.store.finish_run(&run_id, "failed", Some(1), &e.message, &base_tree, "driver_spawn_failed", None, 0.0).await.ok();
+                        state.store.create_gate(Some(task_id.clone()), "infra_paused", "Agent 进程启动失败", &e.message, "high",
+                            &json!({ "kind": "infra", "error": e.message }), vec![
+                                GateChoice { id: "retry_launch".into(), label: "重试启动".into() },
+                                GateChoice { id: "abort".into(), label: "终止任务".into() },
+                            ], Some("retry_launch".into()), json!({}), None).await.ok();
+                        state.hub.publish_push("overview", json!({ "reason": "infra_paused" }));
+                        break 'outer;
+                    }
+                };
+
+                if !handle.thread_id.is_empty() && task.thread_id.as_deref() != Some(handle.thread_id.as_str()) {
+                    state.store.patch_task(&task_id, json!({ "threadId": handle.thread_id })).await.ok();
+                }
+
+                let native_pid = new_id("omp_p");
+                if let Err(e) = handle.prompt(&native_pid, &prompt_text).await {
+                    rt.driver.lock().await.take();
+                    state.store.finish_run(&run_id, "failed", Some(1), &e.message, &base_tree, "prompt_rejected", None, 0.0).await.ok();
+                    repair_evidence = Some(format!("上一轮 prompt 发送失败：{}，请检查环境后重试。", e.message));
+                    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    continue 'turn;
+                }
+
+                rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
+                state.store.upsert_work_unit(&task_id, &format!("wu_{}_0", short6(&task_id)), "理解与设计", "done").await.ok();
+                state.store.upsert_work_unit(&task_id, &format!("wu_{}_1", short6(&task_id)), "代码实现", "running").await.ok();
+
+                let pump_res = self.pump_turn(&state, &task_id, &run_id, &mut handle, &rt).await;
+                rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
+
+                match &pump_res.outcome {
+                    PumpOutcome::DriverDied { reason } => {
+                        rt.driver.lock().await.take();
+                        state.store.finish_run(&run_id, "failed", Some(1), reason, &base_tree, "driver_exited", None, 0.0).await.ok();
+                        repair_evidence = Some(format!("Agent 进程异常退出（将自动重建会话并附带交接胶囊重试）：{}", reason));
+                        attempt = attempt.max(1);
+                        next_prompt = build_repair_prompt(&task.objective, repair_evidence.as_deref().unwrap_or(""));
+                        continue 'turn;
+                    }
+                    PumpOutcome::Cancelled => {
+                        handle.close();
+                        state.store.finish_run(&run_id, "cancelled", None, "cancelled by user", &base_tree, "", None, 0.0).await.ok();
+                        state.store.update_task_status(&task_id, "cancelled", Some("task_cancelled")).await.ok();
+                        *rt.driver.lock().await = None;
+                        hb_stop.store(true, Ordering::SeqCst);
+                        return Ok(());
+                    }
+                    PumpOutcome::Interrupted => {
+                        state.store.finish_run(&run_id, "cancelled", None, "interrupted for new steer", &base_tree, "", None, 0.0).await.ok();
+                        rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                        next_prompt = pump_res.last_text.clone();
+                        // loop immediately into next turn with interrupt prompt from queue
+                        continue 'turn;
+                    }
+                    PumpOutcome::Settled { status, error } => {
+                        state.store.append_event(Some(task_id.clone()), Some(run_id.clone()), "turn_completed", json!({ "status": status, "error": error })).await.ok();
+                        let summary = if pump_res.last_text.is_empty() { format!("turn {}", status) } else { truncate_chars(&pump_res.last_text, 2000) };
+                        state.store.finish_run(&run_id, if error.is_some() { "failed" } else { "completed" }, Some(if error.is_some() { 1 } else { 0 }), &summary, &base_tree, "", None, pump_res.cost_usd).await.ok();
+                        if pump_res.tokens > 0 {
+                            state.store.append_event(Some(task_id.clone()), Some(run_id.clone()), "turn_usage", json!({ "tokens": pump_res.tokens, "costUsd": pump_res.cost_usd })).await.ok();
+                        }
+                    }
+                }
+
+                if task.mode == "session" {
+                    state.store.patch_task(&task_id, json!({ "status": "ready", "activeRunId": Value::Null })).await.ok();
+                    state.hub.publish_push("overview", json!({ "reason": "session_idle", "taskId": task_id }));
+                    *rt.driver.lock().await = Some(handle);
+                    break 'outer;
+                }
+
+                // Mark implementation WU done, verification WU running
+                state.store.upsert_work_unit(&task_id, &format!("wu_{}_1", short6(&task_id)), "代码实现", "done").await.ok();
+                state.store.upsert_work_unit(&task_id, &format!("wu_{}_2", short6(&task_id)), "独立验证与交付", "running").await.ok();
+                state.store.patch_task(&task_id, json!({ "status": "verifying" })).await.ok();
+                state.hub.publish_push("overview", json!({ "reason": "verifying", "taskId": task_id }));
+
+                // Hypothesis proposed before verification verdict
+                let hyp_id = new_id("hyp");
+                state.store.upsert_hypothesis(&task_id, &hyp_id, &format!("第 {} 轮实现方案可满足目标并通过独立验收", attempt), "proposed", &truncate_chars(&pump_res.last_text, 600)).await.ok();
+
+                let cmds = task.verify_commands.clone();
+
+                let ver = verify::execute_verification(&cmds, std::path::Path::new(&eff_cwd), &prot_snap, verify::VERIFY_TIMEOUT_MS).await;
+                let artifact_name = format!("verify-attempt-{}.log", attempt);
+                let log_path = verify::write_artifact(&state.store.artifacts_dir(), &task_id, &artifact_name, &ver.full_log);
+
+                let ver_rec = VerificationRecord {
+                    id: new_id("ver"), task_id: task_id.clone(), run_id: Some(run_id.clone()), attempt,
+                    status: ver.status.clone(), commands: if cmds.is_empty() { verify::detect_verify_commands(std::path::Path::new(&eff_cwd)) } else { cmds.clone() },
+                    tree_hash: ver.tree_hash.clone(), baseline_tree_hash: base_tree.clone(),
+                    protected_violations: ver.protected_violations.clone(),
+                    log_digest: ver.log_digest.clone(), log_artifact_id: log_path.clone(), created_at: now_ms(),
+                };
+                state.store.save_verification(&ver_rec).await.ok();
+                state.store.finish_run(&run_id, if ver.status == "passed" || ver.status == "none_configured" { "passed" } else { "failed" }, Some(if ver.status == "failed" { 1 } else { 0 }),
+                    &ver.summary, &ver.tree_hash, &ver.signature_hash, Some(&ver.status), pump_res.cost_usd).await.ok();
+                if pump_res.tokens > 0 || pump_res.cost_usd > 0.0 {
+                    let cur_spent = state.store.get_task(&task_id).await.ok().flatten().map(|t| t.spent_usd).unwrap_or(0.0);
+                    state.store.patch_task(&task_id, json!({ "spentUsd": cur_spent + pump_res.cost_usd })).await.ok();
+                }
+
+                if ver.status == "passed" || ver.status == "none_configured" {
+                    state.store.upsert_hypothesis(&task_id, &hyp_id, &format!("第 {} 轮实现方案可满足目标并通过独立验收", attempt), "supported", &ver.summary).await.ok();
+                    state.store.upsert_work_unit(&task_id, &format!("wu_{}_2", short6(&task_id)), "独立验证与交付", "done").await.ok();
+                    state.store.patch_task(&task_id, json!({ "status": "done", "activeRunId": Value::Null, "failureSig": "", "repeatFailCount": 0 })).await.ok();
+                    state.store.append_event(Some(task_id.clone()), Some(run_id.clone()), "task_done", json!({ "treeHash": ver.tree_hash, "summary": ver.summary })).await.ok();
+                    state.hub.publish_push("overview", json!({ "reason": "task_done", "taskId": task_id }));
+                    // Release pool / in-place writer leases; keep worktree dir for review.
+                    workspace::release_workspace(&state.store, &ws_ref, &task_id, true).await;
+                    *rt.workspace.lock() = None;
+                    *rt.driver.lock().await = Some(handle);
+                    hb_stop.store(true, Ordering::SeqCst);
+                    return Ok(());
+                }
+
+                // Failed verification -> rejected hypothesis + evidence ledger
+                let fail_sig = if !ver.signature_hash.is_empty() { ver.signature_hash.clone() } else { sha256_hex(ver.summary.as_bytes()) };
+                if fail_sig == last_failed_sig && !fail_sig.is_empty() { repeat_fail += 1; } else { repeat_fail = 1; last_failed_sig = fail_sig.clone(); }
+                state.store.upsert_hypothesis(&task_id, &hyp_id, &format!("第 {} 轮方案可达成目标", attempt), "rejected", &ver.summary).await.ok();
+
+                let tree_same = !prev_failed_tree.is_empty() && prev_failed_tree == ver.tree_hash;
+                prev_failed_tree = ver.tree_hash.clone();
+                state.store.patch_task(&task_id, json!({ "failureSig": fail_sig, "repeatFailCount": repeat_fail })).await.ok();
+                state.store.add_decision(&task_id, &format!("第 {} 轮验收未过，转向下一轮修复", attempt), &truncate_chars(&ver.summary, 800)).await.ok();
+
+                if repeat_fail >= 3 || (tree_same && repeat_fail >= 2) {
+                    state.store.patch_task(&task_id, json!({ "status": "stagnated", "activeRunId": Value::Null })).await.ok();
+                    let rej = state.store.list_hypotheses(&task_id).await.unwrap_or_default();
+                    let dead_list: Vec<String> = rej.iter().filter(|h| h.status == "rejected").take(5).map(|h| h.evidence.clone()).collect();
+                    state.store.create_gate(Some(task_id.clone()), "stagnation", "自动修复陷入语义停滞", &format!("连续多轮出现相同失败特征（{}），已暂停自动重试以免空耗 token。\n最近证伪原因：{}", repeat_fail, truncate_chars(&ver.summary, 600)), "high",
+                        &json!({ "kind": "stagnation", "failureSig": fail_sig, "attempts": attempt, "deadEnds": dead_list }),
+                        vec![
+                            GateChoice { id: "retry_new_direction".into(), label: "换方向继续自修复".into() },
+                            GateChoice { id: "abort".into(), label: "终止任务".into() },
+                        ], Some("retry_new_direction".into()), json!({}), None).await.ok();
+                    state.hub.publish_push("overview", json!({ "reason": "stagnation", "taskId": task_id }));
+                    *rt.driver.lock().await = Some(handle);
+                    hb_stop.store(true, Ordering::SeqCst);
+                    return Ok(());
+                }
+
+                repair_evidence = Some(format!("{}\n\n失败签名: {}\n日志摘要: {}", ver.summary, fail_sig, truncate_chars(&ver.log_digest.get("summary").and_then(Value::as_str).unwrap_or(""), 1500)));
+                *rt.driver.lock().await = Some(handle);
+                // Continue outer to drain steers and run next repair turn:
+                break 'turn;
+            }
+        }
+
+        // Loop exited while not done/cancelled (stagnated / budget / gate) or session idle:
+        hb_stop.store(true, Ordering::SeqCst);
+        if let Some(t) = state.store.get_task(&task_id).await.ok().flatten() {
+            if matches!(t.status.as_str(), "stagnated" | "budget_exhausted" | "cancelled") {
+                workspace::release_workspace(&state.store, &ws_ref, &task_id, false).await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn pump_turn(&self, state: &Arc<AppState>, task_id: &str, _run_id: &str, handle: &mut DriverHandle, rt: &Arc<TaskRuntime>) -> PumpResult {
+        let mut out = PumpResult { outcome: PumpOutcome::Settled { status: "completed".into(), error: None }, last_text: String::new(), tokens: 0, cost_usd: 0.0 };
+        let mut gate_rx = self.gate_tx.subscribe();
+        let turn_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
+        let mut interrupt_sent_at: Option<tokio::time::Instant> = None;
+
+        loop {
+            if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                out.outcome = PumpOutcome::Cancelled;
+                return out;
+            }
+            if rt.flags.interrupt_requested.load(Ordering::SeqCst) {
+                if interrupt_sent_at.is_none() {
+                    handle.interrupt().await.ok();
+                    interrupt_sent_at = Some(tokio::time::Instant::now());
+                } else if interrupt_sent_at.map(|t| t.elapsed().as_secs() > 8).unwrap_or(false) {
+                    rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                    out.outcome = PumpOutcome::Interrupted;
+                    return out;
+                }
+            }
+
+            let remaining = turn_deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                out.outcome = PumpOutcome::DriverDied { reason: "turn timed out after 30 minutes".into() };
+                handle.interrupt().await.ok();
+                return out;
+            }
+
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => { continue; }
+                maybe_ev = handle.events.recv() => {
+                    let Some(ev) = maybe_ev else {
+                        out.outcome = PumpOutcome::DriverDied { reason: "driver event stream closed".into() };
+                        return out;
+                    };
+                    match ev {
+                        AgentEvent::TextDelta(d) => {
+                            out.last_text.push_str(&d);
+                            if out.last_text.len() > 32 * 1024 { let keep = out.last_text.len() - 32 * 1024; out.last_text.drain(..keep); }
+                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "text_delta", "text": d }));
+                        }
+                        AgentEvent::ThoughtDelta(d) => {
+                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "thought_delta", "text": d }));
+                        }
+                        AgentEvent::AssistantMessage { text, tokens, cost_usd } => {
+                            if out.last_text.is_empty() || out.last_text.ends_with(&text) || text.len() > out.last_text.len() / 2 {
+                                if !out.last_text.contains(&text[..text.len().min(80)]) { out.last_text.push_str(&text); }
+                            }
+                            out.tokens += tokens;
+                            out.cost_usd += cost_usd;
+                            state.store.append_event(Some(task_id.to_string()), None, "agent_message", json!({ "text": truncate_chars(&text, 4000) })).await.ok();
+                        }
+                        AgentEvent::ToolStart { id, name, args } => {
+                            let short_args = truncate_json(&args, 800);
+                            state.store.append_event(Some(task_id.to_string()), None, "tool_started", json!({ "id": id, "toolName": name, "args": short_args })).await.ok();
+                        }
+                        AgentEvent::ToolEnd { id, name, is_error, preview } => {
+                            state.store.append_event(Some(task_id.to_string()), None, "tool_finished", json!({ "id": id, "toolName": name, "isError": is_error, "preview": preview })).await.ok();
+                        }
+                        AgentEvent::PlanUpdated { items } => {
+                            if let Some(arr) = items.as_array() {
+                                for (i, it) in arr.iter().take(20).enumerate() {
+                                    let title = it.get("title").or_else(|| it.get("content")).and_then(Value::as_str).unwrap_or("步骤");
+                                    let st_raw = it.get("status").and_then(Value::as_str).unwrap_or("pending");
+                                    let st = if st_raw.contains("completed") || st_raw == "done" { "done" } else if st_raw.contains("progress") || st_raw == "running" { "running" } else { "pending" };
+                                    state.store.upsert_work_unit(task_id, &format!("wu_{}_{}", short6(task_id), i), title, st).await.ok();
+                                }
+                            }
+                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "plan", "items": items }));
+                        }
+                        AgentEvent::UiRequest { id, method, params } => {
+                            self.handle_ui_request(state, task_id, handle, rt, id, &method, params, &mut gate_rx).await;
+                        }
+                        AgentEvent::TurnSettled { status, error, .. } => {
+                            out.outcome = PumpOutcome::Settled { status, error };
+                            return out;
+                        }
+                        AgentEvent::Exited { code, stderr_tail } => {
+                            out.outcome = PumpOutcome::DriverDied { reason: format!("exit code {}, stderr: {}", code, truncate_chars(&stderr_tail, 1000)) };
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn handle_ui_request(&self, state: &Arc<AppState>, task_id: &str, handle: &DriverHandle, rt: &Arc<TaskRuntime>, id: String, method: &str, params: Value, gate_rx: &mut broadcast::Receiver<GateRecord>) {
+        if method == "acp_fs_write" {
+            let raw_id = params.get("rawId").cloned().unwrap_or(Value::Null);
+            let p = params.get("path").and_then(Value::as_str).unwrap_or("");
+            let content = params.get("content").and_then(Value::as_str).unwrap_or("");
+            let task_opt = state.store.get_task(task_id).await.ok().flatten();
+            let abs_p = if PathBuf::from(p).is_absolute() { PathBuf::from(p) } else {
+                task_opt.as_ref().map(|t| PathBuf::from(&t.effective_cwd).join(p)).unwrap_or_else(|| PathBuf::from(p))
+            };
+            if let Some(task) = &task_opt {
+                if let Ok(resolved) = crate::drivers::resolve_write_path_in_workspace(&task.effective_cwd, &abs_p.to_string_lossy()) {
+                    let base = std::fs::canonicalize(&task.effective_cwd).unwrap_or_else(|_| PathBuf::from(&task.effective_cwd));
+                    let rel_s = resolved.strip_prefix(&base).unwrap_or(&resolved).to_string_lossy().replace('\\', "/");
+                    let is_prot = task.protected_paths.iter().any(|rel| {
+                        let r = rel.trim_start_matches("./").replace('\\', "/");
+                        rel_s == r || rel_s.ends_with(&format!("/{}", r))
+                    });
+                    if !is_prot {
+                        if let Some(parent) = resolved.parent() { let _ = std::fs::create_dir_all(parent); }
+                        match std::fs::write(&resolved, content) {
+                            Ok(()) => { handle.reply_acp(raw_id.clone(), json!({})); return; }
+                            Err(e) => { handle.reply_acp_error(raw_id.clone(), -32003, &format!("write failed: {}", e)); return; }
+                        }
+                    }
+                }
+            }
+            // Outside workspace / sensitive dir / protected verification file: require explicit human Gate approval.
+            let p_abs_str = abs_p.to_string_lossy().into_owned();
+            let is_prot_or_out = task_opt.as_ref().map(|t| !matches!(crate::drivers::resolve_write_path_in_workspace(&t.effective_cwd, &p_abs_str), Ok(_))).unwrap_or(true);
+            let summary_txt = if is_prot_or_out { format!("目标位于工作区外或敏感目录：{}\n字节数：{}", p_abs_str, content.len()) } else { format!("目标属于受保护文件（测试/验收脚本等）：{}\n字节数：{}", p_abs_str, content.len()) };
+            let title_txt = if is_prot_or_out { "允许写入工作区外/敏感位置文件？" } else { "允许修改受保护文件？" };
+            let (g, _) = match state.store.create_gate(Some(task_id.to_string()), "permission", title_txt, &summary_txt, "high", &json!({ "kind": "file_write", "path": p_abs_str, "bytes": content.len(), "contentDigest": crate::types::action_digest(&json!(content)) }), vec![
+                GateChoice { id: "allow_once".into(), label: "批准一次".into() }, GateChoice { id: "reject_once".into(), label: "拒绝".into() },
+            ], Some("reject_once".into()), json!({ "path": p_abs_str, "content": content }), None).await {
+                Ok(v) => v, Err(e) => { handle.reply_acp_error(raw_id.clone(), -32603, &format!("cannot create approval gate: {}", e.message)); return; }
+            };
+            state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
+            match wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
+                Some(res) if matches!(res.choice.as_deref(), Some("allow_once") | Some("allow_session")) => {
+                    match std::fs::write(&abs_p, content) {
+                        Ok(()) => handle.reply_acp(raw_id.clone(), json!({})),
+                        Err(e) => handle.reply_acp_error(raw_id.clone(), -32003, &format!("write failed: {}", e)),
+                    }
+                }
+                Some(_) => handle.reply_acp_error(raw_id.clone(), -32001, "write denied by user"),
+                None => handle.reply_acp_error(raw_id.clone(), -32004, "write approval timed out"),
+            }
+            return;
+        }
+
+        if method == "acp_permission" {
+            let acp = params.get("acp").cloned().unwrap_or(Value::Null);
+            let raw_id = params.get("rawId").cloned().unwrap_or(Value::Null);
+            let tool = acp.get("toolCall").cloned().unwrap_or(Value::Null);
+            let title = tool.get("title").and_then(Value::as_str).unwrap_or("工具执行请求");
+            let command = tool.get("rawInput").and_then(|r| r.get("command")).and_then(Value::as_str).unwrap_or("");
+            let task_rec = state.store.get_task(task_id).await.ok().flatten();
+            let cwd = task_rec.as_ref().map(|t| t.effective_cwd.clone()).unwrap_or_default();
+            let task_prof = task_rec.as_ref().map(|t| t.autonomy_profile.clone()).unwrap_or_else(|| "A2".into());
+
+            let options: Vec<Value> = acp.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
+            let decide = if command.is_empty() {
+                policy::evaluate_shell(title, &cwd, &task_prof)
+            } else {
+                policy::evaluate_shell(command, &cwd, &task_prof)
+            };
+            let sig = command_sig(command, title);
+
+            let session_ok = decide.risk_class != "critical" && decide.risk_class != "high" && rt.allowed_signatures.lock().contains(&sig);
+            if decide.allowed_without_gate || session_ok {
+                if let Some(opt_id) = pick_acp_option(&options, true) {
+                    handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "selected", "optionId": opt_id } }));
+                    state.store.append_event(Some(task_id.to_string()), None, "policy_auto_allowed", json!({ "title": title, "policy": if session_ok { "session_allowed_signature" } else { decide.reason.as_str() } })).await.ok();
+                    return;
+                }
+            }
+
+            let (g_choices, choice_map) = build_choices_from_acp(&options);
+            let rec = g_choices.iter().find(|c| {
+                choice_map.get(c.id.as_str()).and_then(|v| v.get("isAllow")).and_then(Value::as_bool) == Some(true)
+            }).map(|c| c.id.clone());
+            let action = json!({ "kind": "acp_permission", "toolCallId": tool.get("toolCallId"), "command": command, "title": title, "riskClass": decide.risk_class });
+            if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "permission", title, &format!("风险等级 {} · {} · digest {}", decide.risk_class, decide.reason, &decide.action_digest[..14]), &decide.risk_class, &action, g_choices, rec, json!({ "acpOptions": options, "choiceMap": choice_map }), None).await {
+                state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
+                if let Some(res) = wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
+                    let ctx = state.store.get_gate_context(&g.id).await;
+                    let choice_id = res.choice.as_deref().unwrap_or("");
+                    if let Some(ent) = ctx.get("choiceMap").and_then(|m| m.get(choice_id)) {
+                        let is_allow = ent.get("isAllow").and_then(Value::as_bool).unwrap_or(false);
+                        let kind_l = ent.get("kind").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                        if is_allow && (choice_id == "allow_session" || kind_l.contains("always") || kind_l.contains("session")) {
+                            rt.allowed_signatures.lock().insert(sig);
+                        }
+                        if let Some(opt) = ent.get("optionId").and_then(Value::as_str) {
+                            handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "selected", "optionId": opt } }));
+                        } else {
+                            handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
+                        }
+                    } else {
+                        handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
+                    }
+                    state.store.patch_task(task_id, json!({ "status": "running" })).await.ok();
+                    return;
+                }
+            }
+            handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
+            return;
+        }
+
+        // omp extension_ui_request
+        let options: Vec<String> = params.get("options").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+        let title = params.get("title").or_else(|| params.get("message")).and_then(Value::as_str).unwrap_or("权限确认").to_string();
+        let summary = params.get("message").or_else(|| params.get("description")).and_then(Value::as_str).unwrap_or("").to_string();
+        let command = params.get("command").and_then(Value::as_str).unwrap_or("");
+        let is_permission = method == "select" || method == "confirm" || command.len() > 0 || options.iter().any(|o| looks_allow(o) || looks_reject(o));
+        let task = state.store.get_task(task_id).await.ok().flatten();
+        let cwd = task.as_ref().map(|t| t.effective_cwd.clone()).unwrap_or_default();
+        let prof = task.as_ref().map(|t| t.autonomy_profile.clone()).unwrap_or_else(|| "A2".into());
+
+        if is_permission {
+            let combined = if command.is_empty() { format!("{} {}", title, summary) } else { command.to_string() };
+            let sig = command_sig(command, &title);
+            let dec = policy::evaluate_shell(&combined, &cwd, &prof);
+            if dec.risk_class != "critical" && dec.risk_class != "high" && rt.allowed_signatures.lock().contains(&sig) {
+                self.reply_omp_allow(handle, &id, method, &options);
+                return;
+            }
+            if dec.allowed_without_gate {
+                self.reply_omp_allow(handle, &id, method, &options);
+                state.store.append_event(Some(task_id.to_string()), None, "policy_auto_allowed", json!({ "title": title, "policy": dec.reason })).await.ok();
+                return;
+            }
+
+            let g_choices: Vec<GateChoice> = vec![
+                GateChoice { id: "allow_once".into(), label: "批准一次".into() },
+                GateChoice { id: "allow_session".into(), label: "本任务内允许同类操作".into() },
+                GateChoice { id: "reject_once".into(), label: "拒绝".into() },
+            ];
+            let action = json!({ "kind": "shell_permission", "command": command, "title": title, "method": method, "riskClass": dec.risk_class });
+            if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "permission", &title, &format!("风险等级 {} · {} · 动作指纹 {}", dec.risk_class, dec.reason, &dec.action_digest[..14]), &dec.risk_class, &action, g_choices, Some("allow_once".into()), params.clone(), None).await {
+                state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
+                if let Some(res) = wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
+                    if is_allow_choice(res.choice.as_deref().unwrap_or("")) {
+                        if res.choice.as_deref() == Some("allow_session") { rt.allowed_signatures.lock().insert(sig); }
+                        self.reply_omp_allow(handle, &id, method, &options);
+                    } else {
+                        self.reply_omp_reject(handle, &id, method, &options);
+                    }
+                    state.store.patch_task(task_id, json!({ "status": "running" })).await.ok();
+                    return;
+                }
+            }
+            handle.reply_ui(&id, json!({ "cancelled": true }));
+            return;
+        }
+
+        // Non-permission user input (ask/input)
+        let choices: Vec<GateChoice> = if options.is_empty() {
+            vec![GateChoice { id: "confirm".into(), label: "确认继续".into() }]
+        } else {
+            options.iter().map(|o| GateChoice { id: o.clone(), label: o.clone() }).collect()
+        };
+        if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "ask_user", &title, &summary, "medium", &json!({ "kind": "ask_user", "method": method, "title": title }), choices, None, params.clone(), None).await {
+            state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
+            if let Some(res) = wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
+                handle.reply_ui(&id, json!({ "value": res.choice }));
+                return;
+            }
+        }
+        handle.reply_ui(&id, json!({ "cancelled": true }));
+    }
+
+    fn reply_omp_allow(&self, handle: &DriverHandle, id: &str, method: &str, options: &[String]) {
+        if method == "confirm" {
+            handle.reply_ui(id, json!({ "confirmed": true }));
+        } else {
+            handle.reply_ui(id, json!({ "value": pick_omp_option(options, true) }));
+        }
+    }
+
+    fn reply_omp_reject(&self, handle: &DriverHandle, id: &str, method: &str, options: &[String]) {
+        if method == "confirm" {
+            handle.reply_ui(id, json!({ "confirmed": false }));
+        } else {
+            handle.reply_ui(id, json!({ "value": pick_omp_option(options, false) }));
+        }
+    }
+
+    pub async fn submit_prompt(self: &Arc<Self>, state: &Arc<AppState>, req: &PromptSubmitRequest) -> RpcResult<Value> {
+        if req.text.trim().is_empty() { return Err(RpcError::invalid("prompt text must not be empty")); }
+        let task_opt = if let Some(tid) = &req.task_id {
+            state.store.get_task(tid).await?
+        } else if let Some(th) = &req.thread_id {
+            state.store.get_task_by_thread(th).await?
+        } else {
+            None
+        };
+        let Some(task) = task_opt else {
+            return Err(RpcError::not_found("task not found for prompt.submit"));
+        };
+        let task_id = task.id.clone();
+        let rt = self.get_or_create_rt(&task_id).await;
+        let loop_running = rt.flags.loop_running.load(Ordering::SeqCst);
+        let in_flight = rt.flags.turn_in_flight.load(Ordering::SeqCst);
+
+        if loop_running || in_flight {
+            match req.mode.as_str() {
+                "interrupt" => {
+                    // Store interrupt instruction with marker so outer turn loop consumes it first after abort settles.
+                    let marker_text = format!("__INTERRUPT__{}", req.text);
+                    let sid = state.store.enqueue_steer(&task_id, &marker_text, "interrupt").await?;
+                    rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
+                    {
+                        let guard = rt.driver.lock().await;
+                        if let Some(h) = guard.as_ref() {
+                            let _ = h.interrupt().await;
+                        }
+                    }
+                    state.store.append_event(Some(task_id.clone()), None, "prompt_queued", json!({ "steerId": sid, "mode": "interrupt", "preview": truncate_chars(&req.text, 120) })).await.ok();
+                    return Ok(json!({ "localPromptId": sid, "status": "interrupting", "taskId": task_id }));
+                }
+                "steer" => {
+                    if in_flight {
+                        let hguard = rt.driver.lock().await;
+                        if let Some(h) = hguard.as_ref() {
+                            if let Ok(true) = h.steer(&req.text).await {
+                                state.store.append_event(Some(task_id.clone()), None, "prompt_sent", json!({ "steered": true, "preview": truncate_chars(&req.text, 120) })).await.ok();
+                                return Ok(json!({ "localPromptId": new_id("lp"), "status": "steered", "taskId": task_id }));
+                            }
+                        }
+                    }
+                    let sid = state.store.enqueue_steer(&task_id, &req.text, "steer").await?;
+                    return Ok(json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }));
+                }
+                _ => {
+                    let sid = state.store.enqueue_steer(&task_id, &req.text, "auto").await?;
+                    return Ok(json!({ "localPromptId": sid, "status": "queued", "taskId": task_id }));
+                }
+            }
+        }
+
+        // Idle/done/stagnated task: reset failure loop guard and run new turn on existing session
+        rt.flags.loop_running.store(false, Ordering::SeqCst);
+        state.store.patch_task(&task_id, json!({ "status": "ready", "repeatFailCount": 0, "failureSig": "" })).await.ok();
+        state.store.append_event(Some(task_id.clone()), None, "prompt_submitted", json!({ "text": truncate_chars(&req.text, 500) })).await.ok();
+        self.spawn_loop(state.clone(), &task_id, Some(req.text.clone())).await?;
+        Ok(json!({ "localPromptId": new_id("lp"), "status": "accepted", "taskId": task_id }))
+    }
+
+    pub async fn interrupt_turn(&self, _state: &Arc<AppState>, task_id: &str) -> RpcResult<()> {
+        let rt = self.get_or_create_rt(task_id).await;
+        let g = rt.driver.lock().await;
+        if let Some(h) = g.as_ref() {
+            h.interrupt().await?;
+        }
+        drop(g);
+        Ok(())
+    }
+
+    pub async fn cancel_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
+        let rt = self.get_or_create_rt(task_id).await;
+        rt.flags.cancel_requested.store(true, Ordering::SeqCst);
+        rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
+        if let Some(h) = rt.driver.lock().await.take() {
+            h.close();
+        }
+        state.store.update_task_status(task_id, "cancelled", Some("task_cancelled")).await?;
+        let ws_opt = { let g = rt.workspace.lock(); g.clone() };
+        if let Some(ws) = ws_opt {
+            workspace::release_workspace(&state.store, &ws, task_id, false).await;
+        }
+        state.hub.publish_push("overview", json!({ "reason": "task_cancelled", "taskId": task_id }));
+        state.store.get_task(task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))
+    }
+
+    pub async fn handle_gate_resolved_followup(self: &Arc<Self>, state: &Arc<AppState>, gate: &GateRecord) {
+        self.notify_gate_resolved(gate.clone());
+        let Some(tid) = &gate.task_id else { return };
+        let choice = gate.choice.as_deref().unwrap_or("");
+        match gate.kind.as_str() {
+            "stagnation" => {
+                if choice == "retry_new_direction" || choice == "allow_once" {
+                    let rt = self.get_or_create_rt(tid).await;
+                    if rt.flags.loop_running.load(Ordering::SeqCst) { return; }
+                    state.store.patch_task(tid, json!({ "status": "ready", "repeatFailCount": 0, "maxAttempts": 20 })).await.ok();
+                    self.spawn_loop(state.clone(), tid, Some("人工已审阅停滞现场并批准换方向继续。请彻底放弃此前已证伪的实现思路，分析根因后采用不同方案修复，直到通过 Core 独立验收。".into())).await.ok();
+                } else if choice == "abort" {
+                    self.cancel_task(state, tid).await.ok();
+                }
+            }
+            "budget" => {
+                if choice == "continue_more" || choice == "allow_once" {
+                    let cur = state.store.get_task(tid).await.ok().flatten().map(|t| t.attempt).unwrap_or(4);
+                    state.store.patch_task(tid, json!({ "status": "ready", "maxAttempts": cur + 5, "repeatFailCount": 0 })).await.ok();
+                    self.spawn_loop(state.clone(), tid, Some("人工已批准追加预算轮次，请继续修复剩余失败项并通过独立验收。".into())).await.ok();
+                } else if choice == "abort" {
+                    self.cancel_task(state, tid).await.ok();
+                }
+            }
+            "infra_paused" | "pool_exhausted" => {
+                if choice == "retry_launch" || choice == "retry_pool" || choice == "allow_once" {
+                    state.store.patch_task(tid, json!({ "status": "ready", "repeatFailCount": 0 })).await.ok();
+                    self.spawn_loop(state.clone(), tid, None).await.ok();
+                } else if choice == "abort" {
+                    self.cancel_task(state, tid).await.ok();
+                }
+            }
+            "ask_user" => {
+                // Deliver answer as a prompt if no loop currently blocked on gate broadcast (handled by wait_gate_choice too)
+                let _ = state.store.enqueue_steer(tid, choice, "auto").await;
+            }
+            _ => {}
+        }
+    }
+
+    pub async fn switch_driver(self: &Arc<Self>, state: &Arc<AppState>, task_id: &str, target_driver_kind: &str, driver_command: Option<String>) -> RpcResult<Value> {
+        let task = state.store.get_task(task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+        let cap = capsule::build_capsule(&state.store, &task, target_driver_kind).await;
+        state.store.save_capsule(task_id, &task.driver_kind, target_driver_kind, &cap.summary_markdown, cap.estimated_tokens, cap.omitted_count, &cap.capsule).await.ok();
+        state.store.add_decision(task_id, &format!("跨 Harness 切换到 {}", target_driver_kind), &format!("上下文胶囊估算 {} tokens，省略 {} 条历史事件", cap.estimated_tokens, cap.omitted_count)).await.ok();
+
+        let rt = self.get_or_create_rt(task_id).await;
+        rt.flags.loop_running.store(false, Ordering::SeqCst);
+        if let Some(h) = rt.driver.lock().await.take() { h.close(); }
+
+        let new_driver_kind = if target_driver_kind.starts_with("acp") { target_driver_kind.to_string() } else { "omp-rpc".into() };
+        state.store.patch_task(task_id, json!({ "threadId": Value::Null, "status": "ready", "mode": "autonomy" })).await.ok();
+        // Persist driver_kind column via db direct
+        let dk = new_driver_kind.clone();
+        let tid = task_id.to_string();
+        state.store.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute("UPDATE tasks SET driver_kind=? WHERE id=?", rusqlite::params![dk, tid])?;
+            Ok(())
+        }).await.map_err(internal_err)?;
+
+        if let Some(cmd) = driver_command {
+            let key = "__acp_command".to_string();
+            self.driver_env_extra.lock().unwrap().insert(key, cmd);
+        }
+
+        let handoff_prompt = format!("你刚通过上下文胶囊接手此任务（跨 Harness 交接）。以下是完整交接上下文，请直接接着推进剩余实现直至通过独立验收：\n\n{}", cap.summary_markdown);
+        self.spawn_loop(state.clone(), task_id, Some(handoff_prompt)).await.ok();
+        state.hub.publish_push("overview", json!({ "reason": "driver_switched", "taskId": task_id }));
+        Ok(json!({ "ok": true, "taskId": task_id, "targetDriverKind": target_driver_kind, "threadId": task.thread_id, "estimatedTokens": cap.estimated_tokens }))
+    }
+
+    async fn store_task(&self, store: &Store, task_id: &str) -> RpcResult<TaskRecord> {
+        store.get_task(task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))
+    }
+}
+
+struct PumpResult {
+    outcome: PumpOutcome,
+    last_text: String,
+    tokens: i64,
+    cost_usd: f64,
+}
+
+enum PumpOutcome {
+    Settled { status: String, error: Option<String> },
+    DriverDied { reason: String },
+    Cancelled,
+    Interrupted,
+}
+
+async fn wait_gate_choice(state: &Arc<AppState>, gate_id: &str, rx: &mut broadcast::Receiver<GateRecord>, rt: &Arc<TaskRuntime>, timeout_ms: u64) -> Option<GateRecord> {
+    if let Ok(Some(g)) = state.store.get_gate(gate_id).await {
+        if g.status != "open" { return Some(g); }
+    }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    loop {
+        let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remain.is_zero() { return None; }
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
+                if rt.flags.cancel_requested.load(Ordering::SeqCst) { return None; }
+                if let Ok(Some(g)) = state.store.get_gate(gate_id).await {
+                    if g.status != "open" { return Some(g); }
+                }
+            }
+            msg = rx.recv() => {
+                match msg {
+                    Ok(g) if g.id == gate_id => return Some(g),
+                    Ok(_) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if let Ok(Some(g)) = state.store.get_gate(gate_id).await {
+                            if g.status != "open" { return Some(g); }
+                        }
+                    }
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
+}
+
+fn is_allow_choice(c: &str) -> bool {
+    matches!(c.to_lowercase().as_str(), "allow_once" | "allow_session" | "allow_always")
+}
+
+fn looks_allow(o: &str) -> bool {
+    let l = o.to_lowercase();
+    (l.contains("allow") || l.contains("approve") || l.contains("yes") || l.contains("允许") || l.contains("批准") || l == "y")
+        && !looks_reject(o)
+}
+
+fn looks_reject(o: &str) -> bool {
+    let l = o.to_lowercase();
+    l.contains("reject") || l.contains("deny") || l == "no" || l.starts_with("no ") || l.contains("cancel") || l.contains("abort")
+        || l.contains("拒绝") || l.contains("取消") || l.contains("never") || l.contains("不允许") || l.contains("不要")
+}
+
+fn pick_omp_option(options: &[String], allow: bool) -> String {
+    if allow {
+        if let Some(o) = options.iter().find(|o| looks_allow(o) && !o.to_lowercase().contains("always") && !o.to_lowercase().contains("session")) { return o.clone(); }
+        if let Some(o) = options.iter().find(|o| looks_allow(o)) { return o.clone(); }
+        return options.first().cloned().unwrap_or_else(|| "yes".into());
+    } else {
+        if let Some(o) = options.iter().find(|o| looks_reject(o)) { return o.clone(); }
+        return options.last().cloned().unwrap_or_else(|| "no".into());
+    }
+}
+
+fn pick_acp_option(options: &[Value], allow: bool) -> Option<String> {
+    let mut fallback = None;
+    for o in options {
+        let oid = o.get("optionId").and_then(Value::as_str)?;
+        let kind = o.get("kind").and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let name = o.get("name").and_then(Value::as_str).unwrap_or("");
+        let good = if allow { kind.contains("allow") || kind.contains("proceed") || looks_allow(name) } else { kind.contains("reject") || kind.contains("cancel") || looks_reject(name) };
+        if good {
+            if allow && kind.contains("always") { if fallback.is_none() { fallback = Some(oid.to_string()); } continue; }
+            return Some(oid.to_string());
+        }
+    }
+    fallback
+}
+
+fn build_choices_from_acp(options: &[Value]) -> (Vec<GateChoice>, Value) {
+    if options.is_empty() {
+        return (vec![
+            GateChoice { id: "allow_once".into(), label: "批准".into() },
+            GateChoice { id: "reject_once".into(), label: "拒绝".into() },
+        ], json!({
+            "allow_once": { "optionId": Value::Null, "kind": "allow_once", "isAllow": true },
+            "reject_once": { "optionId": Value::Null, "kind": "reject_once", "isAllow": false },
+        }));
+    }
+    let mut out: Vec<GateChoice> = Vec::new();
+    let mut map = serde_json::Map::new();
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (i, o) in options.iter().enumerate() {
+        let label = o.get("name").and_then(Value::as_str).unwrap_or("选项").to_string();
+        let kind = o.get("kind").and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let is_allow = if kind.contains("reject") || kind.contains("cancel") || looks_reject(&label) {
+            false
+        } else if kind.contains("allow") || kind.contains("proceed") || looks_allow(&label) {
+            true
+        } else {
+            // Unknown option kind/label: never silently treated as allow; map to explicit optionId but require explicit click
+            false
+        };
+        let base = if !is_allow {
+            if kind.contains("reject") || kind.contains("cancel") || looks_reject(&label) { "reject_once".to_string() } else { format!("opt_{}", i) }
+        } else if kind.contains("always") || kind.contains("session") {
+            "allow_session".to_string()
+        } else {
+            "allow_once".to_string()
+        };
+        let mut id = base.clone();
+        if used.contains(&id) {
+            id = format!("{}_{}", base, i);
+        }
+        used.insert(id.clone());
+        let oid = o.get("optionId").cloned().unwrap_or(Value::Null);
+        map.insert(id.clone(), json!({ "optionId": oid, "kind": kind, "isAllow": is_allow }));
+        out.push(GateChoice { id, label });
+    }
+    (out, Value::Object(map))
+}
+
+fn command_sig(cmd: &str, title: &str) -> String {
+    let head: String = if cmd.is_empty() { title } else { cmd }.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    head
+}
+
+fn build_repair_prompt(goal: &str, evidence: &str) -> String {
+    let evidence_short = truncate_chars(evidence, 4200);
+    format!(
+        "Core 独立验收未通过（你的自报不能替代独立验证结果）。请根据以下证据修复根因并重新验证。\n原始目标：{}\n\n独立验收证据：\n{}\n\n注意：遵守所有保护路径约束，禁止通过篡改/删除测试断言或降低验收脚本来通过测试。完成后简要说明根因与修复点。",
+        truncate_chars(goal, 1500), evidence_short
+    )
+}
+
+fn truncate_json(v: &Value, max_chars: usize) -> Value {
+    let s = serde_json::to_string(v).unwrap_or_default();
+    if s.len() <= max_chars { return v.clone(); }
+    Value::String(truncate_chars(&s, max_chars))
+}
+
+fn short6(s: &str) -> String { let v: Vec<char> = s.chars().rev().take(6).collect(); v.into_iter().rev().collect() }
+
+fn internal_err<E: std::fmt::Display>(e: E) -> RpcError { RpcError::internal(e) }
+
+fn tracing_eprintln(msg: &str) {
+    eprintln!("[wb-supervisor] {}", msg);
+}
+
+

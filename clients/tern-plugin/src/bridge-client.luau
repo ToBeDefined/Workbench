@@ -52,8 +52,19 @@ local function buildArgv(self: any): { string }
 		return copy
 	end
 	local nodePath = self.opts.nodePath or tern.getenv("WB_BRIDGE_NODE") or "node"
-	local scriptPath = self.opts.bridgePath or tern.getenv("WB_STDIO_BRIDGE_PATH") or "packages/protocol/dist/stdio-bridge.js"
+	local scriptPath = self.opts.bridgePath or tern.getenv("WB_STDIO_BRIDGE_PATH") or "wb-stdio-bridge"
 	local socketPath = self.opts.socketPath or tern.getenv("WORKBENCH_CORE_SOCKET") or tern.getenv("WB_CORE_SOCKET") or ""
+	local nativeBin = self.opts.bridgeBinary or tern.getenv("WB_STDIO_BRIDGE_BIN")
+	if type(nativeBin) == "string" and nativeBin ~= "" then
+		return { nativeBin, "--socket", socketPath }
+	end
+	local slen = #scriptPath
+	local isJs = (slen >= 3 and string.sub(scriptPath, slen - 2) == ".js")
+		or (slen >= 4 and string.sub(scriptPath, slen - 3) == ".mjs")
+		or (slen >= 3 and string.sub(scriptPath, slen - 2) == ".ts")
+	if not isJs then
+		return { scriptPath, "--socket", socketPath }
+	end
 	return { nodePath, scriptPath, "--socket", socketPath }
 end
 

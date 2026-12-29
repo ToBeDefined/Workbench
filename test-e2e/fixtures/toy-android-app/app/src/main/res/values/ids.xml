@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <item name="toggle_persist" type="id" />
-    <item name="label_status" type="id" />
-    <item name="btn_go_detail" type="id" />
-    <item name="detail_ok" type="id" />
-</resources>

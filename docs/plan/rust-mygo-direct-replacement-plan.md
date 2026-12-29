@@ -1,0 +1,160 @@
+# 直接替换实施计划与验收记录：Rust wb-server + MyGo 原生桌面 App
+
+> **日期**：2026-12-30  
+> **决策来源**：用户在架构路线讨论后直接拍板三条指令：「1. 不用过渡，直接改，直接移除旧代码」「2. 立即开始」「3. 不允许嵌入 WebView」，同时明确不喜欢 Tauri、Server 主力使用 Rust、UI 只作为 Server 进程的调度和展示、以后既可独立做 App 也可作为 Tern 插件。  
+> **执行结果**：**已完成实现、旧代码移除、安全加固、端到端离线自验并提交到本地 `main`**（未 push）。
+
+---
+
+## 1. 方案选型复盘（为什么是这个组合）
+
+在动手前对比过三条路线：
+
+| 路线 | 问题 | 结论 |
+|---|---|---|
+| 基于 Tern 做深度 fork / 改 Tern 源码 UI | 用户希望保留 Tern 升级能力且不被 Tern 内部 UI 绑定；多 Git 工程/跨 Harness/独立后台诉求强 | **放弃改 Tern 内核**。Tern 作为上游桌面宿主之一，通过标准插件接口 + 原生 ACP stdio 接入 |
+| Tauri（内嵌 WebView 写前端） | 用户明确**不希望用 Tauri**、**不允许嵌入 WebView** | **排除** |
+| **纯 Rust 常驻 Server + MyGo（Go 原生 GPU UI）桌面 App + Tern 薄插件共用同一后端** | Server 用 Rust 保证性能/安全/稳定，UI 与后端彻底分离，UI 关进程任务照跑；MyGo 纯 GPU 原生绘制无 WebView，同时 Luau 薄插件可连同一 Server | **采纳并落地** |
+
+### MyGo 组件选型关键结论
+
+- 锁定 **`github.com/egoist/mygo v1.0.0-beta.18`**，Go 版本 `1.27.4`（Apple Silicon 实测编译通过）。
+- 不使用第三方 `lobe-mygo`（其最新版锁定 `mygo v0.10.0`，Context 与 `ui.Element` API 与 beta.18 不兼容）。直接使用 beta.18 官方自带 `ui`、`style`、`ui/markdown`、`ui/editor`（`editor.DiffView` 原生左右/统一 diff）。
+- 无窗口测试用官方 `ui.NewTester` 与捕获的 `ctx.Post` 驱动真实 `views.Shell`，做到**零打扰用户桌面**验证 GUI 交互链路。
+
+---
+
+## 2. 已删除的旧代码清单（直接移除，无过渡桥）
+
+以下文件/目录已执行 `git rm`（或物理删除未跟踪产物），仓库运行与测试**完全不依赖 Node/TypeScript/pnpm**：
+
+- `apps/workbenchd/`（旧 TS 主服务，含 M0–M4 `composition*.ts`、`routes/*`、`autonomy/supervisor.ts` 等全部 TS 实现）
+- `apps/workbench-runner/`（旧 TS runner 进程）
+- `apps/wb/`（旧 TS CLI，含所有 `commands/*.ts` 与 `dist/`）
+- `packages/`（全部 **36 个 TypeScript 包**，含 kernel、storage、contracts、acp、orchestrator、ui 相关包等）
+- `clients/web/`（旧 Web 网页前端——用户此前明确指出「我要的是桌面客户端，为什么是个 Web 网页」）
+- `test-e2e/`（旧 TS 端到端测试）
+- 根构建配置：`package.json`、`pnpm-workspace.yaml`、`pnpm-lock.yaml`、`tsconfig.base.json`、`vitest.config.ts`
+- 旧 TS 工程脚本：`scripts/build-native.mjs`、`sync-package-exports.mjs`、`check-import-boundaries.mjs`、`new-package.mjs`、`install-runner.mjs`、`scripts/ci/`、`scripts/lib/`、`scripts/spikes/`、`scripts/fixtures/`
+- Rust 过渡 sidecar 形态：`native/crates/wb-native-worker`、`cmd-guard` / `tree-hash` / `log-digest` 的 `src/bin/*-sidecar.rs` 与对应 `[[bin]]` 配置（改为纯库被 `wb-server` 直接内嵌调用）。
+- Tern 插件中对旧 TS 包的残留引用：`window.luau` 中引用 `packages/tsp-panes` 的 `resolveTspLaunchConfig`、`open_tsp_cockpit`、`open_tsp_mission` 命令已删除（保留纯 argv 构建的 `window/open-cockpit.luau` 供原 `window_spec.luau` 使用）。
+
+### 保留未动的资产
+
+- **git tag `archive/pre-rust-rewrite`**（指向基线提交 `f5c5b41`）：完整保存旧 TS 实现，仅作为历史档案存在，任何时候可 `git show archive/pre-rust-rewrite:<path>` 查阅找回。
+- `plan/` 历史 154 任务 DAG 基线 JSON 与 `.plan-state.json`（未修改基线字节）；`scripts/plan`、`scripts/design` 历史生成脚本。
+- `evals/` 数据集。
+- `docs/` 历史设计文档（顶部统一加了「架构替代说明」指向现行总纲，历史论证过程与 HTML 设计稿保留）。
+
+---
+
+## 3. 分阶段实施与真实交付物
+
+### 阶段 1：Rust `wb-server` 内核与数据层
+- 新建 `native/crates/wb-server`（加入 `native/Cargo.toml` 自动 workspace 成员），依赖 `tokio`、`rusqlite`（bundled SQLite，WAL）、`serde`/`serde_json`、`schemars`、`parking_lot`、`ed25519-dalek`、`hmac`、`sha1`/`sha2`、`base64`、`tokio-tungstenite`、`tokio-rustls`/`rustls`（ring provider）、`reqwest`（rustls-tls）等。
+- 实现 `types.rs`（camelCase 契约 + canonical JSON `action_digest` + `schemars` Schema 导出）、`ndjson.rs`（32MiB 单行上限）、`db.rs`（单写者专属线程 + WAL/PRAGMA + 17 张表与索引 DDL）、`store.rs`（事务提交后广播 DAO、TOCTOU Gate、租约与池槽位、防巨表清理）、`hub.rs`（最小权限 scope 判定 + 广播）。
+
+### 阶段 2：驱动、Supervisor 自主闭环与安全内核
+- `drivers.rs`：omp RPC v2（协议协商、`rpc_chunk` base64 重组、双路径回合落定确认、steer/follow_up/abort、`extension_ui_request`）+ 通用 ACP v1 stdio 客户端。
+- `supervisor.rs`：任务闭环状态机、工作区准备/续约/释放、策略裁决与 Gate 等待回传、独立验收与失败证据回投自修复、假设账本/工作单元更新、停滞熔断与预算 Gate、三模式插话仲裁、跨 Harness `switch_driver`。
+- `verify.rs`：自动探测验收命令、进程组超时 `SIGKILL`、2MiB 有界流式捕获、内嵌 `tree-hash` 与 `log-digest`、保护文件字节级快照与还原、完整日志写 `artifacts/<taskId>/`。
+- `policy.rs`：内嵌 `cmd-guard` 风险分析 + 分级规则（critical 永不自动放行、MR 合并绝不自动执行）。
+
+### 阶段 3：多工作区互斥、GitLab、远程安全与多接口形态
+- `workspace.rs`、`gitops.rs`：`auto`/`worktree`/`pool`/`in-place` 四种隔离模式与嵌套多 git 仓识别；`repo.diff` 返回文件左右内容供原生 DiffView。
+- `gitlab.rs`：MR 列表、MR diff patch 展开（`expand_patch`）为左右文本、创建带 `Draft:` 前缀的 Draft MR（**无自动合并接口**）。环境变量 `WB_GITLAB_URL`（默认 `https://gitlab.com`）与 `WB_GITLAB_TOKEN`（`PRIVATE-TOKEN` 头），请求超时 30s。
+- `auth.rs`：Ed25519 DPoP 验签、token 与 JWK thumbprint 绑定、SQLite `jti` 防重放、`iat` ±120s 窗口、IP 8 次失败锁 60s、RFC 6238 TOTP step-up（±30s 时钟窗口）。
+- `server.rs`：UDS JSON-RPC NDJSON 服务 + 可选 WSS+TLS（非 loopback 强制 TLS + `remote_enabled` fail-closed）+ 订阅 forwarder（游标去重与 `try_send` 慢消费者保护）+ 全部 RPC 方法实现。
+- `capsule.rs` / `read_model.rs`：跨 Harness 胶囊（含「已证伪方案」）与 Overview/Mission/Resources 读模型。
+- 三个二进制入口（`native/crates/wb-server/src/bin/` 及 `main.rs` 子命令）：
+  - `wb-server serve`（默认）：常驻 Server，`stderr` 打印 `WB_SERVER_READY {...}`。
+  - `wb-server acp-stdio --socket <sock>`：对外 ACP v1 stdio 服务端，让 Tern `wb-omp` 原生聊天直接驱动 Server 任务。
+  - `wb-server stdio-bridge` 及独立二进制 `wb-stdio-bridge`：stdin↔UDS 原生透明管道，供 Tern Luau 插件零 Node 连接。
+  - `wb-server schema`：导出 JSON Schema。
+  - 独立 `wb` CLI（Rust）：支持 `doctor`、`overview`、`launch` 等子命令与 `--socket` 参数。
+
+### 阶段 4：MyGo 纯原生桌面 App（零 WebView）
+- 目录 `apps/desktop`（Go module `wb/desktop`），结构：
+  - `cmd/desktop/main.go`：支持 `--server-socket`（或环境变量 `WORKBENCH_CORE_SOCKET` / `WB_CORE_SOCKET`，默认 `~/.workbench/wb.sock`）、`--self-test`（只走 UDS RPC 自检输出 JSON 不弹窗）、`--version`。
+  - `internal/rpc/client.go`：UDS 长连接客户端、pending 匹配、断线重连、超时控制。
+  - `internal/store/store.go`：泛型 Signal（`ui.NewSignalFunc` + `DeepEqual`）、主线程 `Poster` 注入、动作后台执行、220ms 推送防抖刷新。
+  - `internal/theme/theme.go`、`internal/views/{shell,attention,overview,launch,detail,diff,pool,omni}.go`：7 个主导航 Tab + 原生 `markdown` + 原生 `editor.DiffView` + 原生 `ui.Dialog` Omni 模态框 + 跨 Harness 切换 + 插话模式胶囊。
+  - `scripts/build-app.sh`：生成 `Workbench.app`（`CFBundleIdentifier=dev.workbench.superagent`、最低系统 macOS 14、`workbench://` Deep Link、Retina 支持声明），`CGO_ENABLED=0` 编译并本地 ad-hoc codesign。
+
+### 阶段 5：Tern 薄插件改接、工程脚本、CI 与文档
+- Tern 插件 `bridge-client.luau` / `host.luau` 支持原生 `bridgeBinary`（`wb-stdio-bridge`）并默认使用原生二进制，socket 默认回退 `$HOME/.workbench/wb.sock`。
+- 根 `Makefile`（`build` / `test` / `verify` / `app` / `release-bins` / `install-local` / `clean`）。
+- `scripts/verify.sh`（6 阶段全离线一键自验，`set -euo pipefail`，临时进程全部 trap 清理，绝不触碰用户屏幕与配置）。
+- `scripts/install-local.sh`（供用户手动运行：装 release 二进制、`.app`、备份并配置 Tern `kv.json` `localBridge` 与 `settings.json` `agents.custom` `wb-omp`、launchd LaunchAgent 常驻）。
+- `.github/workflows/ci.yml`：macOS runner 执行 `cargo test` 与 Go `go vet` / `go test` / 打包 `.app` 验证。
+- `contracts/wb-server-schemas.json`：由 `wb-server schema` 生成的契约快照。
+
+---
+
+## 4. 本轮收尾代码审查中发现并已修复的真实缺陷（全部有测试闭环）
+
+在写正式安全与协议文档过程中，对代码做了逐行安全与协议核对，额外发现并修复了以下问题（修复前这些问题在部分旧测试未覆盖到的边界会真实触发）：
+
+1. **远程桥接越权漏洞（高危）**：旧 `handle_bridge_local` 处理 `bridge.subscribe` 时内部用合成 `full=true`、scope `local:all` 身份调用快照与业务方法，导致远程只读 token 可通过 `bridge.subscribe` 调用 `pool.import` 甚至 `auth.createToken` 铸币。已改为全程使用调用者真实 `ConnAuth`、快照错误 fail-closed 直接返回错误、禁止嵌套 `.subscribe`/`bridge.*` 包装，并补 6 种攻击向量回归测试。
+2. **订阅重放 >500 条断档与实时交接竞态**：旧实现只拉一批 500 条且注册订阅在拉取之后，超过 500 条的历史会产生空洞。已改为「三段式追平 + 共享 `AtomicI64` `fetch_max` 原子游标」，并用 1,250 历史 + 并发 120 实时写入压测验证连续无重无漏。
+3. **单任务按全局 `seq` 拉取的索引缺陷**：补 `idx_events_task_global_seq(task_id, seq)` 部分索引，消除跨任务扫描/临时排序。
+4. **配置假开关**：`wss_plain_loopback` 与 `remote_enabled` 字段原先声明了未在 `start_server` 检查。已改为真实强制校验，CLI 明文 WS 需显式 `--allow-plain-ws`。
+5. **IP 锁定键前缀不一致**：`is_ip_locked` 在 TCP accept 用裸 IP、登录时用 `ws:<ip>` 导致预检不匹配。已统一 strip 前缀使用同一裸 IP 键。
+6. **ACP 权限审批「点取消被判批准」高危绕过**：旧 `looks_reject` 不含英文 `cancel` → `Cancel` 映射 `opt_0` → `is_allow_choice("opt_0")` 为 true。已改显式 allow 白名单 + `choiceMap` 精确 `optionId` 映射，端到端证明 `Cancel` 回传 `cancel-opt`。
+7. **ACP 宿主 `fs/*` 沙箱缺失与错误回包编码错误**：
+   - 旧 `fs/read_text_file` 无路径限制可读 `~/.ssh` 或 Server 签名私钥；现限制在工作区规范路径内、禁敏感凭据目录、禁符号链接逃逸、限 8MiB。
+   - 旧 `fs/write_text_file` 拒绝/超时回的是 `result: {"error": ...}` 而非 JSON-RPC `error`，且允许时未正确处理符号链接目标与相对路径 cwd；现增加 `ReplyAcpError` 通道与规范路径解析，拒绝一律回标准 JSON-RPC error，修复相对路径按进程 cwd 写偏的 bug。
+   - `allow_session` 会话白名单原先在 `policy` 检查之前判断，可能放宽到 high/critical 风险；现已强制 high/critical 不享受会话快捷放行。
+8. **通用 ACP 客户端驱动完全不可用（3 个连环协议 bug，本次首次测出）**：
+   - `spawn_acp` 在 `initialize` 握手完成后才启动 stdout reader 任务，而 `call_rpc` 依赖该 reader 投递响应 → 初始化必卡 30s 超时。已改为 reader 先行启动、握手走 `pending` 表、子进程回收由独立 reaper 任务承担。
+   - ACP `session/prompt` 响应是**整轮完成**而非「受理 ACK」，但 `handle.prompt` 等它返回后才进 `pump_turn` → 回合中权限请求无人消费死锁。已改为写入子进程 stdin 成功后立即回 ACK，回合完成由 `TurnSettled` 异步通知 `pump_turn`。
+   - ACP `Steer` 先写了一条 `session/prompt` 又返回 `Ok(false)` 让上层入队 → 下一轮重复执行同一指令。已改为只返回 `Ok(false)` 不直接写子进程。
+   - `Supervisor` 只对 omp 回写 `threadId` → ACP 任务 `threadId` 永远 null。已改为所有驱动统一回写非空 `handle.thread_id`。
+9. **远程 Step-Up token 无法实际审批 Gate**：`auth.stepUp` 签发的 token 只含 `gate:resolve:elevated`，过不了 `gate.resolve` 前置的 `gate:resolve` scope 检查。已在 `has_scope` 中使 elevated 蕴含普通 resolve 且签发时同时包含两者，并把测试补到「用提权 token 重新登录并真实把 high 风险 Gate 审批为 `resolved`」。
+10. **小表慢增长收口**：在 30 秒 `reconcile_leases` 中补了过期/撤销 `auth_tokens` 清理（原先已有 `dpop_jti` 10 分钟窗口清理），保证安全元数据表也不无限膨胀。
+
+---
+
+## 5. 验证证据汇总（全部真实运行通过）
+
+由 `bash scripts/verify.sh` 统一串起 6 阶段离线验证，最终输出 `ALL_OFFLINE_VERIFICATION_PASSED`：
+
+- **Rust workspace `cargo test`**（全部 0 失败）：
+  - `cmd-guard`：7 项（含 shell 混淆展开、`rm -rf` 引号混淆、管道进 shell、`p95` 延迟 < 2ms 基准断言）。
+  - `log-digest`：5 项（含 50MB 流式日志 RSS < 32MB、错误签名跨路径稳定、501 级联错误归组）。
+  - `tree-hash`：3 项（含 100 个随机 git 仓库与 `git write-tree` 计算结果 100% 一致、linked worktree `.git` 文件处理）。
+  - `wb-server` 集成测试：**16 个测试全过**（`superagent_integration.rs` 10 个 + `security_and_replay_regression.rs` 5 个 + `tern_bridge_integration.rs` 1 个）。
+- **Go App**：
+  - `go vet ./...` 与 `go test ./...` 全过（含 5 个 `store` 单元测试与 `internal/e2e/app_e2e_test.go` 无头 `ui.NewTester` 驱动真实 `wb-server` 子进程 + 假 omp `lie_then_fix` 全链路：中文输入发起任务 → 2 轮自修复 `done` → 界面出现「已完成」「假设账本」→ 插话回执 → 原生 DiffView 显示 `result.txt` → Omni 模态框发起第二任务 → 零 `WebView` 静态扫描）。
+  - `.app` 打包约 **14.8 MiB** 单二进制，`codesign --verify` 通过；`.app` 内二进制加 `--self-test` 连真实临时 Server 输出：
+    `{"attention":0,"engine":"rust-wb-server","ok":true,"poolSlots":0,"tasks":0,"zeroWebView":true}`（`pid` 为实际运行 PID）。
+- **Rust `wb` CLI**：`doctor`、`launch --no-start`（断言默认 `mode == "autonomy"`）、`overview` 通过 UDS 真实调用通过。
+- **契约 Schema**：`contracts/wb-server-schemas.json` 由二进制导出并校验为含 ≥15 个 Schema 的合法 JSON。
+- **Tern Luau 插件**：`window_spec`、`host_store_spec`、`model_spec`、`mr_spec`、`mr_window_spec`、`launcher_spec`、`ui_reconcile_spec` 共 7 个单测套件 + `smoke` + `luau-lsp` `typecheck`（35 个 Luau 文件）在删除全部 TS 包后全部通过。
+
+---
+
+## 6. 当前未验证 / 边界项（诚实清单）
+
+1. **未在用户真实桌面主动弹窗肉眼检查 MyGo 窗口视觉**：遵守「不操作用户屏幕/不主动弹窗」约束，UI 验证全部基于 `ui.NewTester` 无头渲染断言与 `.app --self-test`。用户首次双击打开 `.app` 后的实际视觉细节可能需要按个人审美微调间距/字号/配色（样式集中在 `internal/theme` 与各 view 的 `style` 声明，改起来很快）。
+2. **未跑真实 `omp` 大模型会话**：所有自动化测试使用讲真实 omp RPC v2 协议的 Python 假脚本（确定性且零模型费用）。真实 `omp` 路径的二进制解析逻辑 `resolve_omp_bin` 与 `doctor` 已测可用性检查；首次真实任务联调建议用一个小改动任务在 A2 档位观察。
+3. **MyGo 处于 Beta 版本**：锁定 `v1.0.0-beta.18`。升级 MyGo 版本时需要跟着 API 做适配并跑 `go test ./...` 与 `scripts/verify.sh`。
+4. **Tern 集成脚本未在用户真实 Tern 配置目录执行过**：`scripts/install-local.sh` 已写好并核对 Tern 源码配置 schema，但为避免擅自改动用户运行环境，由用户自行决定运行时机。
+5. **安全与平台边界**：见 [`../architecture/remote-security-and-macos-setup.md`](../architecture/remote-security-and-macos-setup.md) §3（远程 Passkey 硬件断言未接入、token scope 是能力级而非按用户行级隔离、无公网中继、依赖时钟同步 ±120s）与 [`../architecture/superagent-loop-in-rust.md`](../architecture/superagent-loop-in-rust.md) §8（`protectedPaths` 按文件快照，目录递归快照未实现）。
+
+---
+
+## 7. 后续迭代 Backlog（按优先级建议）
+
+- **P0（首次真实试用反馈后）**：
+  - 根据用户打开 `.app` 的真实观感微调布局密度、中文字体栈、快捷键（如 ⌘K 唤起 Omni 快速发起、⌘Enter 提交任务/批准推荐 Gate）。
+  - 目录级 `protectedPaths` 递归快照（或自动扫描测试目录生成文件清单做字节快照），补齐目录保护死角。
+  - iOS / Android 模拟器内嵌原生视图增强：当前 `device_leases` 提供设备互斥与租约；后续可在 Rust Server 对接 `simctl io booted recordVideo`/截图或流式帧，通过 Go 原生纹理绘制实时画面（无需 WebView），配合 `baguette` / `idb` / `adb` 做闭环点击验证与证据截图归档。
+- **P1（远程与多租户强化）**：
+  - 接入 WebAuthn / Passkey 硬件断言作为 `auth.stepUp` 的第二种验证方式。
+  - 若需要多账号共享，为 `tasks` 与事件查询加 `owner_principal_id` 行级过滤。
+  - 远程 `task_stream:<taskId>` 流式 token 的按需订阅（基于 scope 开放只读流式推送，提高远程观察实时性）。
+- **P2（生态扩展）**：
+  - 工作区多仓 ChangeSet 编排与多仓多 Draft MR 批量创建联动。
+  - GitLab MR 讨论（Discussions）只读拉取展示与人工确认后的行内评论写回（仍保持零自动合并）。
+  - Deep Link `workbench://task/<id>` 与 Tern 命令面板双向跳转打磨。

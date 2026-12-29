@@ -1,5 +1,7 @@
 # 以 Tern 插件形式提供工作台能力：落地架构、边界与实测手册
 
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+
 > **日期与状态**：2026-12-29 实装并完成离线/非 GUI 端到端测试。  
 > **背景问题**：桌面端究竟该做成什么形态？能否“以 Tern 插件形式提供整个能力并接入 Tern”？此前界面只把 Core 任务列表塞进了一个 Tab，与“发送一个任务 → 自我分析/设计/实现/验证/交付，尽量少人工参与”的目标差距很大。  
 > **配套设计**：[`./ui-stack-and-tsp.md`](./ui-stack-and-tsp.md)、[`./workbench-architecture.md`](./workbench-architecture.md)、[`./workspace-and-tern-native-ui.md`](./workspace-and-tern-native-ui.md)。

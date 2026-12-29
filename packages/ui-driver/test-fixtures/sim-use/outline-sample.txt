@@ -1,5 +1,0 @@
-App: WBSettingsToy 402x874
-@1 Button "toggle_persist" Switch value=off (16,120,370,44)
-@2 Button "nav_detail" (16,180,370,44)
-@3 StaticText "DETAIL_OK" (40,320,120,20)
-@4 Cell "Row 4" (0,420,402,52)

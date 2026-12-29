@@ -1,5 +1,7 @@
 # 个人 AI 开发工作台总体架构设计
 
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+
 > **目标**：发送一个任务后，系统能够自我理解、自我设计、自我分析、实现、在 iOS / Android 真机或模拟环境完成验证、自我审查与有限次数的修复，最终交付可核查的结果，尽量降低人工参与成本。  
 > **日期与基准**：2026-12-28。结论基于本机源码、运行中 CLI 帮助、官方规范与一手工程资料的实际核查，不是基于旧印象。  
 > **配套调研**：[`../research/super-agent-and-context-sharing.md`](../research/super-agent-and-context-sharing.md)（Super-agent 名词辨析、单/多 agent 证据、Manus/Cognition/Anthropic/OpenAI/Temporal 原文引用）。  

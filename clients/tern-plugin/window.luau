@@ -5,7 +5,6 @@
 local commands = require("./window/commands")
 local annotate = require("./window/annotate")
 local openTask = require("./window/open-task")
-local openCockpit = require("./window/open-cockpit")
 local windowBridge = require("./src/window-bridge")
 local m4MrReview = require("./window/m4_mr_review")
 local launcher = require("./window/launcher")
@@ -268,45 +267,6 @@ statusbarModelWithKind = function()
 	m.mountKind = "statusbar"
 	return m
 end
-
-local function resolveTspLaunchConfig()
-	local kvCfg = nil
-	pcall(function()
-		local v = tern.kv.get("localBridge")
-		if type(v) == "table" then
-			kvCfg = v
-		end
-	end)
-	local entry = tern.getenv("WB_TSP_PANE_ENTRY")
-	if type(entry) ~= "string" or entry == "" then
-		entry = (kvCfg and type(kvCfg.tspEntry) == "string" and kvCfg.tspEntry ~= "") and kvCfg.tspEntry or "packages/tsp-panes/dist/runtime.js"
-	end
-	local socketPath = tern.getenv("WORKBENCH_CORE_SOCKET") or tern.getenv("WB_CORE_SOCKET")
-	if type(socketPath) ~= "string" or socketPath == "" then
-		socketPath = (kvCfg and type(kvCfg.socketPath) == "string") and kvCfg.socketPath or nil
-	end
-	return entry, socketPath
-end
-
-pcall(tern.command, {
-	id = "open_tsp_cockpit",
-	title = "Workbench: Open TSP Cockpit",
-	icon = "sparkle",
-	run = function(cx)
-		local entry, socketPath = resolveTspLaunchConfig()
-		pcall(openCockpit.openCockpit, cx, { paneKind = "cockpit", cwd = safeGetCwd(cx), entryScript = entry, socketPath = socketPath })
-	end,
-})
-
-pcall(tern.command, {
-	id = "open_tsp_mission",
-	title = "Workbench: Open TSP Mission Pane",
-	icon = "columns",
-	run = function(cx)
-		local entry, socketPath = resolveTspLaunchConfig()
-		pcall(openCockpit.openCockpit, cx, { paneKind = "mission", cwd = safeGetCwd(cx), entryScript = entry, socketPath = socketPath })
-	end,
-})
 
 pcall(tern.command, {
 	id = "open_omni",

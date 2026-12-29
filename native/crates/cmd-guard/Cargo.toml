@@ -8,9 +8,6 @@ license.workspace = true
 name = "wb_cmd_guard"
 path = "src/lib.rs"
 
-[[bin]]
-name = "wb-cmd-guard-sidecar"
-path = "src/bin/cmd-guard-sidecar.rs"
 
 [dependencies]
 serde.workspace = true

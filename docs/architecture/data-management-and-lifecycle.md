@@ -1,5 +1,7 @@
 # 数据管理、生命周期与备份恢复详细设计（Data Management & Lifecycle）
 
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+
 > **日期与基准**：2026-12-28。本篇补齐此前数据管理中“写路径事务正确性”之外缺失的**数据全生命周期治理**（存多久、占多少盘、怎么安全回收、怎么一致性备份、恢复后怎么对账），并修正核对源码/SQLite 实测发现的 4 处具体模型漏洞。
 > **已在本机 Node 24.19 实测验证**（测试脚本运行后已清理，未触碰任何真实 `~/.workbench`）：
 > - 修订后 `packages/storage/migrations/001_core.sql` 共 **28 张逻辑表/虚拟表**（不含 FTS5 shadow 表），在 `BEGIN IMMEDIATE ... COMMIT` 迁移事务内执行 + 重复执行幂等，`PRAGMA integrity_check` = `ok`、`foreign_key_check` 为空、外键执行确实开启。

@@ -1,5 +1,7 @@
 # Workbench UI 技术栈：基于 Tern Rust UI 框架的原生界面 vs Electron
 
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+
 > **日期与基准**：2026-12-28。结论基于本地 Tern 源码（`/Users/tbd/Git/Other/tern`）与本机 Tern `1.0.6 (d6485d8)` 二进制实测，不是凭框架名推测。
 > **回答的问题**：Tern 里有一套 Rust 实现的 UI 框架，能否基于它来做工作台的 UI、替代 Electron？
 > **可交互流程图与界面设计稿**：[`../design/index.html`](../design/index.html)（直接用浏览器打开，离线零依赖；含 7 张可播放流程图与 5 张使用 Tern 原生 CSS 实现的高保真交互设计稿）。

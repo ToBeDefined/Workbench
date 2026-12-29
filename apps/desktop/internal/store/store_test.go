@@ -1,0 +1,149 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+type mockCall struct {
+	method string
+	params map[string]any
+}
+
+type mockCaller struct {
+	mu    sync.Mutex
+	calls []mockCall
+}
+
+func (m *mockCaller) Call(method string, params any, out any) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pm := map[string]any{}
+	if b, err := json.Marshal(params); err == nil {
+		_ = json.Unmarshal(b, &pm)
+	}
+	m.calls = append(m.calls, mockCall{method: method, params: pm})
+	switch method {
+	case "workbench.launch":
+		if out != nil {
+			b, _ := json.Marshal(map[string]any{"taskId": "task_mock_1", "mode": pm["mode"], "status": "running", "started": true})
+			_ = json.Unmarshal(b, out)
+		}
+	case "prompt.submit":
+		if out != nil {
+			b, _ := json.Marshal(map[string]any{"status": "queued"})
+			_ = json.Unmarshal(b, out)
+		}
+	case "workbench.mission", "workbench.overview", "workbench.resources":
+		if out != nil {
+			b, _ := json.Marshal(map[string]any{})
+			_ = json.Unmarshal(b, out)
+		}
+	}
+	return nil
+}
+
+func (m *mockCaller) find(method string) *mockCall {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := len(m.calls) - 1; i >= 0; i-- {
+		if m.calls[i].method == method { return &m.calls[i] }
+	}
+	return nil
+}
+
+func (m *mockCaller) count(method string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, c := range m.calls { if c.method == method { n++ } }
+	return n
+}
+
+func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() { return }
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition not met before timeout")
+}
+
+func TestLaunchDefaultsToAutonomyAndSplitsVerifyCommands(t *testing.T) {
+	mc := &mockCaller{}
+	s := New(mc)
+	s.LaunchGoal.Set("  修复优惠券并发抵扣  ")
+	s.LaunchVerify.Set("go test ./...\npnpm test; ./gradlew test\n")
+	s.LaunchIso.Set("pool")
+	s.LaunchAuto.Set("A3")
+	s.LaunchCwd.Set("/tmp/repo")
+
+	s.LaunchFromForm()
+	waitUntil(t, 2*time.Second, func() bool { return s.ActiveTab.Get() == "detail" && s.SelectedID.Get() == "task_mock_1" })
+
+	c := mc.find("workbench.launch")
+	if c == nil { t.Fatal("workbench.launch not called") }
+	if c.params["mode"] != "autonomy" { t.Fatalf("expected autonomy mode, got %v", c.params["mode"]) }
+	if c.params["isolationMode"] != "pool" || c.params["autonomyProfile"] != "A3" { t.Fatalf("contract fields wrong: %v", c.params) }
+	if c.params["goal"] != "修复优惠券并发抵扣" { t.Fatalf("goal not trimmed: %v", c.params["goal"]) }
+	vc, ok := c.params["verifyCommands"].([]any)
+	if !ok || len(vc) != 3 { t.Fatalf("verifyCommands expected 3 items, got %#v", c.params["verifyCommands"]) }
+	if s.LaunchGoal.Get() != "" { t.Fatal("launch goal not cleared") }
+}
+
+func TestEmptyGoalRejectedWithoutRPC(t *testing.T) {
+	mc := &mockCaller{}
+	s := New(mc)
+	s.LaunchFromForm()
+	if mc.count("workbench.launch") != 0 { t.Fatal("empty goal must not call RPC") }
+	if s.Notice.Get() == "" { t.Fatal("notice expected on empty goal") }
+}
+
+func TestSteerModesAndGateDigestForwarded(t *testing.T) {
+	mc := &mockCaller{}
+	s := New(mc)
+	s.SelectedID.Set("task_steer")
+	s.SteerText.Set("只改订单层，不要动公共接口")
+	s.SteerMode.Set("steer")
+	s.SubmitSteer()
+	waitUntil(t, 2*time.Second, func() bool { return s.SteerText.Get() == "" })
+	c := mc.find("prompt.submit")
+	if c == nil || c.params["mode"] != "steer" || c.params["taskId"] != "task_steer" {
+		t.Fatalf("prompt.submit params wrong: %+v", c)
+	}
+
+	s.ResolveGate("gate_1", "allow_once", "sha256:abc123digest", 7)
+	waitUntil(t, 2*time.Second, func() bool { return mc.find("gate.resolve") != nil })
+	g := mc.find("gate.resolve")
+	if g.params["actionDigest"] != "sha256:abc123digest" || g.params["expectedRevision"].(float64) != 7 {
+		t.Fatalf("gate.resolve TOCTOU params not forwarded: %v", g.params)
+	}
+}
+
+func TestDebounceCoalescesBursts(t *testing.T) {
+	mc := &mockCaller{}
+	s := New(mc)
+	for i := 0; i < 50; i++ {
+		s.scheduleRefresh("task_x")
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := mc.count("workbench.overview"); n > 2 {
+		t.Fatalf("debounce expected <=2 overview refreshes for burst, got %d", n)
+	}
+}
+
+type errCaller struct{}
+func (errCaller) Call(string, any, any) error { return errors.New("offline") }
+
+func TestOfflineLaunchSetsErrorNotice(t *testing.T) {
+	s := New(errCaller{})
+	s.LaunchGoal.Set("测试离线失败")
+	s.LaunchFromForm()
+	waitUntil(t, 2*time.Second, func() bool { return s.NoticeTone.Get() == "bad" })
+	if s.Notice.Get() == "" { t.Fatal("notice expected") }
+}

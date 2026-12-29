@@ -1,5 +1,7 @@
 # 远程控制安全架构定稿（安全第一 · C1–C12 防线体系）
 
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+
 > **版本**：v1.0 定稿（2026-12-28）
 > **地位**：Workbench 所有远程/跨机/非 UDS 网络暴露能力的**最高优先级安全规范**。当任何功能需求、性能优化或“方便调试”与本规范冲突时，**安全规范优先**；修改本规范中的冻结数值/常量必须走契约评审并同步 `docs/plan/contracts/interface-freeze.md` §13 与对应任务卡。
 > **证据与背景**：[`../research/remote-security-and-control-research.md`](../research/remote-security-and-control-research.md)（RFC/NIST 原文、6 个真实 CVE/GHSA 案例、Paseo/T3 Code/Tern 源码核查、既有方案 14 项差距 G1–G14）。

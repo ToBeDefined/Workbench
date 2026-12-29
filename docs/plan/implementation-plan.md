@@ -1,5 +1,7 @@
 # Workbench 实施执行手册（任务拆分、并行调度与集成规约）
 
+> **【架构替代说明 · 2026-12-30】** 本计划属于历史演进记录。当前已改为直接以纯 Rust `wb-server` + MyGo 原生桌面 App 实现（TS 旧代码已移除，`plan/` 历史任务 DAG 基线作为只读档案保留）。现行实施记录见 [`./rust-mygo-direct-replacement-plan.md`](./rust-mygo-direct-replacement-plan.md)，架构总纲见 [`../architecture/rust-server-mygo-native-architecture.md`](../architecture/rust-server-mygo-native-architecture.md)。
+
 > **目标**：把“个人 AI 开发工作台”的架构方案拆成 **154 个可直接派发给人类或 coding agent 的任务卡**（含单/多仓/目录池/ftc-worktree 多策略统一工作区、并行互斥、数据生命周期治理与基于 `@stencil-hq/tern` 的 TSX 原生面板扩展），在机器强制的依赖与文件所有权约束下安全并行执行，最终推进到“发送一个任务 → 自我设计与分析 → 实现 → iOS/Android 模拟器验证与自修 → GitLab Draft MR + CI 绿”的低人工参与闭环。
 > **计划数据日期**：2026-12-28。所有统计数字均来自 `scripts/plan/validate-and-render.mjs` 的真实输出，非人工估算。
 

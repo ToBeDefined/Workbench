@@ -1,0 +1,171 @@
+# Workbench 现行架构总纲：纯 Rust wb-server + MyGo 原生桌面 App（零 WebView）
+
+> **生效日期**：2026-12-30  
+> **地位**：**当前唯一生效的架构总纲**。此前基于 TypeScript `workbenchd` / `packages/*` / `clients/web` / TSP 插件内重编排的文档均作为历史演进记录保留（各篇顶部已加替代说明），不再代表实现。  
+> **历史代码基线**：旧 TS 全量代码封存于本地 git tag `archive/pre-rust-rewrite`（基线提交 `f5c5b41`），工作区中已**直接物理删除**，无任何 TS 过渡桥接层。
+
+---
+
+## 1. 三条硬约束（用户拍板，不可妥协）
+
+1. **不用过渡，直接改，直接移除旧代码**：Server 核心直接以 Rust 从零实现为 `wb-server`，删除 `apps/workbenchd`、`apps/workbench-runner`、`apps/wb`（TS 版）、`packages/`（36 个 TS 包）、`clients/web`、`test-e2e/`、根 `package.json`/`pnpm-lock.yaml`/`tsconfig.base.json`/`vitest.config.ts` 及旧 Node 构建/同步脚本。仓库运行时**零 TypeScript 依赖、零 Node 进程**。
+2. **Server 主力使用 Rust，UI 只负责调度与展示**：一个常驻后台 `wb-server` 进程持有全部状态、任务闭环、Agent 子进程、数据库、锁与远程连接。**关掉任何 UI，后台任务照常执行**；重新打开 UI 即从 Server 恢复现场并实时同步。
+3. **不允许嵌入 WebView**：桌面 App 100% 由 MyGo 原生 GPU `ui` 绘制（Metal/CoreAnimation 原生窗口与自绘控件），不内嵌 `WebView` / `WKWebView` / Chromium。代码中有静态扫描测试强制保证非测试 `.go` 文件不出现 `WebView`/`WKWebView` 符号。
+
+---
+
+## 2. 进程拓扑：一个大脑，三种平级客户端
+
+```
+                         ┌──────────────────────────────────────────────┐
+                         │  wb-server (Rust 常驻主进程, launchd 可托管)   │
+                         │  ├─ SQLite (WAL) + artifacts/ 文件存储         │
+                         │  ├─ Supervisor 自修复闭环 / 假设账本 / Gate     │
+                         │  ├─ omp RPC v2 驱动 + 通用 ACP v1 驱动         │
+                         │  ├─ 进程内安全内核 (cmd-guard/tree-hash/...)   │
+                         │  ├─ 工作区隔离/目录池/互斥锁/设备租约           │
+                         │  └─ Hub 广播 + 游标 fanout + scope 鉴权         │
+                         └───────┬──────────────────┬──────────────┬────┘
+                                 │                  │              │
+                    UDS JSON-RPC │        UDS JSON-RPC│      UDS JSON-RPC
+                   (或 WSS+TLS)  │       (透明字节管) │              │
+            ┌────────────────────┴─┐  ┌──────────────┴───────┐  ┌───┴────────────────┐
+            │ ① MyGo 原生桌面 App  │  │ ② Tern Luau 插件     │  │ ③ Rust `wb` CLI    │
+            │ apps/desktop (Go)    │  │ clients/tern-plugin  │  │ (native/.../bin/wb)│
+            │ 纯 GPU 原生绘制      │  │ 经原生 Rust 二进制   │  │ 脚本化 / 终端操作  │
+            │ 零 WebView           │  │ `wb-stdio-bridge`    │  └────────────────────┘
+            └──────────────────────┘  │ + Tern 原生 ACP 聊天 │
+                                      │ 直连 `wb-server     │
+                                      │  acp-stdio` (`wb-omp`)│
+                                      └──────────────────────┘
+```
+
+- **UDS（本地默认）**：Unix Domain Socket，路径默认 `~/.workbench/wb.sock`（可通过 `--socket` 覆盖）。本地 UDS 连接视为本机全权操作者（`full=true`），免登录即可调用全部方法。
+- **WSS / WS（远程/跨设备）**：可选 TCP/WebSocket 监听，仅显式传 `--wss-bind` 才开启。**非 loopback 必须同时具备 TLS 证书/私钥且 `remote_enabled=true`**，否则启动直接报错退出（fail-closed）。所有远程连接必须先通过 `auth.login`（token + Ed25519 DPoP 证明）鉴权，再按最小 scope 访问。
+- **Tern 接入有两条互补路径**：
+  1. **插件工作台入口（Mission Control）**：`clients/tern-plugin`（Luau）通过原生编译的 `wb-stdio-bridge` 子进程（stdin/stdout NDJSON ↔ UDS 透明管道）与 `wb-server` 通信。Luau 插件只做界面渲染与轻量交互状态，不含重型编排。
+  2. **Tern 原生 ACP 聊天体验（`wb-omp`）**：把 `wb-server acp-stdio --socket <sock>` 注册为 Tern 自定义 ACP agent（`settings.json` 的 `agents.custom`，id 为 `wb-omp`）。用户在 Tern 里 `tern acp wb-omp` 即可用 Tern 原生聊天 UI（markdown、代码块、工具卡片、Tern 风格 diff 等）对话，底层任务仍托管在 `wb-server` 中，与桌面 App、Luau 面板实时同步。
+
+---
+
+## 3. Rust Server 内部分层（`native/crates/wb-server/`）
+
+严格按「接入与传输 → 鉴权与作用域 → 编排与读模型 → 存储与事件 → 内核与外部驱动/系统」分层：
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ 接入层: server.rs (UDS / WSS+TLS, NDJSON 会话, bridge.* 订阅扇出)      │
+│         acp_stdio.rs (对外 ACP v1 stdio Server)  bridge.rs (原生桥)    │
+├──────────────────────────────────────────────────────────────────────┤
+│ 安全层: auth.rs (Ed25519 DPoP 验签, jti 防重放, TOTP step-up, IP 锁定) │
+│         hub.rs (最小权限 scope 判定 has_scope)  policy.rs (策略裁决)    │
+├──────────────────────────────────────────────────────────────────────┤
+│ 应用层: supervisor.rs (任务闭环状态机, 插话仲裁, 门禁等待, 自修复)      │
+│         read_model.rs (overview / mission / resources 读模型投影)      │
+│         capsule.rs (跨 Harness 上下文胶囊与已证伪假设打包)             │
+├──────────────────────────────────────────────────────────────────────┤
+│ 领域/存储层: store.rs (Store::tx 事务提交后立即广播事件, DAO)          │
+│              db.rs (独立 SQLite 线程, WAL, DDL/索引, 备份关闭)          │
+│              hub.rs (进程内事件/推送/topic 广播总线)                    │
+├──────────────────────────────────────────────────────────────────────┤
+│ 驱动与内核层:                                                        │
+│  drivers.rs: omp RPC v2 (主力, 含 rpc_chunk base64 重组/协议协商)       │
+│              + 通用 ACP v1 stdio client (连接外部 ACP agent)          │
+│  verify.rs: 独立验收执行、进程组超时、保护文件快照还原、防作弊         │
+│  workspace.rs + gitops.rs: worktree / 目录池 / in-place 隔离与 Diff    │
+│  gitlab.rs: GitLab MR 查询、MR diff 展开为左右文本、创建 Draft MR      │
+│  native/crates/cmd-guard, tree-hash, log-digest (同进程库直接调用)    │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+### 关键设计原则
+
+- **逻辑 / 数据 / UI 分离**：
+  - UI（Go `views/*`、Luau `views/*`）只发起 RPC 与渲染读模型/事件，不直接读写 SQLite，不跑 Agent，不做任务调度。
+  - `read_model.rs` 专门负责把多表聚合为 UI 友好的 `overview` / `mission` / `resources` 视图（带 15s 设备信息缓存，避免每次刷新都 fork `xcrun simctl` / `adb`）。
+  - `store.rs` 是唯一的持久化写入入口，所有写操作走 `Store::tx` 事务，并在事务 `commit` **之后**通过 `hub.publish_event` 广播（保证订阅者收到事件时一定能从 SQLite 查到该事件）。
+- **原 native sidecar 改为进程内库调用**：
+  - 原 `wb-native-worker` 二进制及 `cmd-guard-sidecar`、`tree-hash-sidecar`、`log-digest-sidecar` 三个 `src/bin/*` 已删除。
+  - `wb-server` 通过 crate 依赖直接调用 `wb_cmd_guard::analyze`、`wb_tree_hash::*`、`wb_log_digest::*` 函数，零 IPC 序列化开销、零额外常驻子进程。语言分工减少了跨进程边界，符合性能与可维护性目标。
+- **单写者 SQLite 线程模型**：
+  - `Db` 在专属 OS 线程上持有单个 `rusqlite::Connection`，所有数据库操作通过 channel + oneshot 投递执行，进程内不会有多连接写冲突（`SQLITE_BUSY` 风险最小化）。
+  - 慢查询/大事务不阻塞 Tokio 异步 worker 线程。
+
+### 驱动分工
+
+- **`omp-rpc`（默认主力，`driverKind: "omp-rpc"`）**：直接驱动 `omp` 二进制 `--mode rpc`。
+  - 严格对齐 omp RPC v2 协议：启动等 `ready` → 发送 `negotiate_protocol`（协议版本 `2`）→ 处理 `rpc_chunk` base64 分片重组 → 发送 `prompt`（保留 `nativePromptId`）。
+  - 回合判停：收到 `prompt_result` 且 `sessionSettled == true`，或收到 `session_settled` 后主动调用 `get_state` 确认 `isSettled && !hasPendingAsyncWork && !isStreaming` 后才算回合落定，避免在 omp 后台异步任务未收尾时误判完成。
+  - 支持 `steer` / `follow_up` / `abort`；支持 `extension_ui_request`（权限/确认/选择/输入）→ 经策略裁决自动放行或开 Gate → 回传真实 omp option 字符串的 `extension_ui_response`。
+- **通用 ACP v1 驱动（`driverKind: "acp"` / `"acp:<command line>"`）**：通过 stdio JSON-RPC 连接外部 ACP agent（如 `claude-code-acp`、`gemini --acp` 等）。
+  - 处理 `session/request_permission`（映射到策略/Gate）与 `fs/read_text_file`、`fs/write_text_file`（宿主文件接口沙箱）。
+  - 支持 `session/new`、`session/load`（带 `resume_thread_id` 恢复会话）与 `session/cancel`。
+  - `driverKind` 形如 `acp:/path/to/agent --flag` 时，`acp:` 后的命令行字符串按空白拆分启动（因此路径中不要包含未转义空格，或把包装脚本放在无空格路径下）。也可通过 `driverCommand` 参数覆盖 omp 二进制命令用于测试/自定义。
+
+---
+
+## 4. MyGo 原生桌面 App 技术栈（`apps/desktop/`）
+
+- **框架与版本**：`github.com/egoist/mygo v1.0.0-beta.18`（在 `go.mod` 中精确锁定 beta.18，本机 Go `1.27.4 darwin/arm64`）。
+  - **为什么不用 `lobe-mygo`**：调研发现 `lobe-mygo` 最新发布版锁定在 `mygo v0.10.0`，其 `Context` 创建窗口、`ui.Element` 构造器签名与 `v1.0.0-beta.18` 不兼容，强行使用会产生大量类型不匹配或被迫降级 MyGo 主框架。
+  - 因此直接使用 MyGo beta.18 **官方自带的原生组件包**，不引入第三方 UI 封装库：
+    - 基础组件与布局：`ui.View`、`ui.Dynamic`（响应式结构重算）、`ui.Text`（闭包动态文本绑定）、`ui.Button`、`ui.TextInput`、`ui.ScrollView` 等。
+    - Markdown 渲染：官方 `ui/markdown`（`markdown.View` / `markdown.Stream` 流式渲染）。
+    - 代码 Diff 查看：官方 `ui/editor` 的 **`editor.DiffView`**（`editor.DiffState{Old: editor.NewBuffer(...), New: editor.NewBuffer(...), Layout: editor.DiffSplit | editor.DiffUnified}`）。`repo.diff` 与 `gitlab.getMrDiff` 直接返回每个文件的 `oldContent`/`newContent` 文本，原生 DiffView 直接消费，无需 HTML 渲染 diff。
+    - 样式系统：官方 `style` 包（`s.Of`、`s.Background`、`s.TextColor`、`s.Radius`、`s.PaddingX` 等原子样式组合）。
+    - 浮层/弹窗：官方 `ui.Dialog(s.OmniOpen, ...)`（用于 Omni 快速发起任务模态框）。
+- **响应式与主线程模型**：
+  - 状态容器在 `internal/store/store.go`：泛型信号 `Sig[T]` 基于 `ui.NewSignalFunc` 实现，用 `reflect.DeepEqual` 做相等性判断（解决 Go 切片 `[]T` 不可比较、默认 `Signal[T comparable]` 无法直接实例化的问题）。
+  - 所有 RPC 调用（UDS JSON-RPC）在后台 goroutine 执行，结果通过 MyGo 官方 `ctx.Post`（测试中为 `capturedCtx.Post`）投递回 UI 主线程更新 Signal，**绝不在后台 goroutine 直接改 UI Signal 触发绘制**。
+  - `internal/rpc/client.go`：长连接后台读循环 + `pending` map 匹配请求 id + 断线自动重连 + `CallTimeout` 超时控制。收到推送后 `store.scheduleRefresh` 做 **220ms 防抖合并**，避免 token 洪流导致 UI 高频整页刷新。
+- **零 WebView 保证**：
+  - App 全部界面由 MyGo 原生控件绘制；`cmd/desktop/main.go --self-test` 输出 `"zeroWebView": true`。
+  - `internal/e2e/app_e2e_test.go` 包含静态源码扫描，非测试 `.go` 文件若出现 `WebView` 或 `WKWebView` 符号立即测试失败。
+- **无窗口测试纪律**：
+  - 使用 MyGo 官方 `ui.NewTester` 在**完全不创建 OS 窗口**的前提下挂载 `views.Shell` 执行真实点击、聚焦输入框、键盘输入中文文本、断言界面文本。
+  - 绝不通过脚本操作用户的鼠标、键盘、窗口焦点或主动弹窗打扰用户。
+- **导航与页面**（7 个主 Tab，见 `internal/views/shell.go` `NavTabs`）：
+  - `attention`（待办注意力收件箱：待批 Gate、失败/停滞提醒）
+  - `overview`（任务总览）
+  - `launch`（新建任务表单：目标、目录、模式 `autonomy/workflow/session`、隔离模式 `auto/worktree/pool/in-place`、自主档位 `A1–A4`、验收命令、保护路径）
+  - `detail`（任务详情：工作单元计划、假设账本（含已证伪方案）、验收记录、实时流式文本、插话输入支持 `auto/steer/interrupt` 模式、切换 Harness、开启 Diff 视图）
+  - `diff`（原生 `editor.DiffView` 代码差异查看）
+  - `pool`（本地目录池槽位列表、导入目录池、释放槽位；设备租约概览）
+  - `gates`（门禁审批列表与一键批准/拒绝）
+  - 另有 Omni 全局快速发起模态框（`omni.go`）和「Tern Mission Control」联动入口（通过 Tern 插件命令或 Deep Link `workbench://`）。
+
+---
+
+## 5. 语言分工与取舍结论
+
+| 语言 | 负责范围 | 目录 | 为什么这样分工 |
+|---|---|---|---|
+| **Rust** | 常驻 Server、SQLite 存储、Supervisor 自修复闭环、omp RPC v2 与 ACP v1 驱动、Gate/Policy 策略、DPoP/TOTP 安全鉴权、GitLab/worktree/目录池互斥、进程内 native 安全内核、`wb` CLI、`wb-stdio-bridge` 原生桥、ACP stdio 服务端 | `native/crates/wb-server`（及 `cmd-guard`、`tree-hash`、`log-digest`） | 性能高、内存安全（处理不可信 agent 输出与 shell 解析）、单二进制部署无运行时依赖、Tokio 并发处理多 agent/多客户端长连接 |
+| **Go** | 仅桌面客户端：MyGo 原生 GPU UI、视图组件、客户端侧轻量 Store/Signal、UDS RPC 客户端与重连 | `apps/desktop` | MyGo 官方框架本身是 Go 生态；客户端无重业务编排，UI 状态与网络层薄、编译快（14.8MB 单二进制）、迭代快 |
+| **Luau** | Tern 插件内的薄客户端界面与交互意图转发（通过原生 `wb-stdio-bridge` 或直接调 Tern API） | `clients/tern-plugin` | Tern 插件宿主原生运行 Luau；插件只做展示层与打开 Tern 窗口/原生聊天等宿主能力调用，重逻辑全部下沉 Rust Server |
+| **Python** | **仅测试夹具**：模拟 omp RPC v2 与 ACP v1 协议的假 agent 脚本（讲真实线协议，写真实文件制造验收失败/修复/篡改场景） | 测试代码内的内联脚本 | 离线确定性验证闭环逻辑、零付费模型调用、测试结束自动清理 |
+| **Shell** | 一键离线自验（`scripts/verify.sh`）、本地安装（`scripts/install-local.sh`，由用户自行决定是否运行）、`.app` 打包（`apps/desktop/scripts/build-app.sh`） | `scripts/`、`apps/desktop/scripts/` | 串联 cargo / go / codesign / 离线测试工具链 |
+| **已移除** | TypeScript / Node 运行时与 npm/pnpm 构建链 | 无（已删除） | 按用户拍板直接移除，消除双引擎心智负担与 Node 进程开销 |
+
+---
+
+## 6. 保留与未保留资产边界
+
+- **保留未动**：
+  - `plan/` 目录下历史 154 任务 DAG 基线 JSON 与 `scripts/plan`、`scripts/design`（作为历史规划档案保留，字节未改）。
+  - `evals/` 评测数据集。
+  - `docs/design/` 下此前生成的 HTML 流程图与界面设计稿（历史视觉参考）。
+  - `clients/tern-plugin` 的 7 个 Luau 单测、smoke 与 `luau-lsp` typecheck 继续全绿。
+- **清理**：
+  - 删除了 `apps/wb/dist` 等旧编译产物、`node_modules`。
+  - `.gitignore` 已加入 `/native/target/`、`/dist/`、`.workbench-local/`、`node_modules/`，构建产物不会误提交。
+
+---
+
+## 7. 配套文档索引
+
+- 线协议、订阅游标、RPC 方法与权限 scope 表：[`./protocol-and-rpc-contract.md`](./protocol-and-rpc-contract.md)
+- SQLite 数据模型、索引与防巨型表硬措施：[`./data-model-and-storage-bloat-guard.md`](./data-model-and-storage-bloat-guard.md)
+- Rust Super-agent 自主闭环状态机与自修复机制：[`./superagent-loop-in-rust.md`](./superagent-loop-in-rust.md)
+- 远程安全模型、边界与本机安装/运行手册：[`./remote-security-and-macos-setup.md`](./remote-security-and-macos-setup.md)
+- 本轮直接替换实施计划与验收记录：[`../plan/rust-mygo-direct-replacement-plan.md`](../plan/rust-mygo-direct-replacement-plan.md)

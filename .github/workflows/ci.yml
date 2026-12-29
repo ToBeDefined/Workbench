@@ -1,51 +1,33 @@
-name: CI
+name: native-ci
 
 on:
-  pull_request:
   push:
-    branches:
-      - main
-      - "integration/*"
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  pull_request:
 
 jobs:
-  quality:
-    name: Offline quality gates (unit/contract/integration)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      # Hard-offline guarantees: default PR/push CI never invokes paid models, GitLab sandbox, or simulators.
-      WB_RUN_LIVE_MODEL_TESTS: "0"
-      WB_RUN_SIM_TESTS: "0"
-      WB_GITLAB_SANDBOX_TOKEN: ""
-      CI: "true"
-      NO_COLOR: "1"
+  rust-server-and-native:
+    runs-on: macos-14
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Build and test native crates and wb-server
+        run: cargo test --manifest-path native/Cargo.toml --workspace
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.17.0
-          run_install: false
-
-      - name: Setup Node 24 with pnpm store cache
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install dependencies (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-
-      - name: Run local quality gates
-        run: node scripts/ci/run-local-gates.mjs --with-integration
+  mygo-desktop-app:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Go 1.27
+        run: |
+          brew install go
+          go version
+      - name: Build wb-server for Go E2E tests
+        run: cargo build --manifest-path native/Cargo.toml -p wb-server --bins
+      - name: Vet and test MyGo App (headless ui.NewTester, zero GUI window)
+        run: |
+          cd apps/desktop
+          go vet ./...
+          WB_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/wb-server" go test ./...
+      - name: Build .app bundle
+        run: bash apps/desktop/scripts/build-app.sh

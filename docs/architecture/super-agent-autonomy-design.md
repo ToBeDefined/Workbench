@@ -1,5 +1,7 @@
 # Super-agent 自主闭环与可信交付设计
 
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+
 > **定位**：在 M0（事件溯源 Kernel、Outbox、`OmpRpcDriver`、Worktree/Checkpoint、Policy、HostToolBridge）之上，把 Workbench 从“单轮 prompt → agent settle 即 `done`”升级为“**Core 独立验收 + 失败分诊 + 假设账本 + 语义停滞干预 + 检查点回滚 + 结构化交账 + 插话仲裁**”的可信自主闭环。
 >
 > **阅读约定**：本文明确区分两部分：

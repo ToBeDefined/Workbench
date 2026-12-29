@@ -37,6 +37,10 @@ local function resolveSocketPath(): string?
 			return v
 		end
 	end
+	local home = tern.getenv("HOME")
+	if type(home) == "string" and home ~= "" then
+		return home .. "/.workbench/wb.sock"
+	end
 	return nil
 end
 
@@ -71,12 +75,19 @@ local function ensureRuntime()
 			bOpts.socketPath = socketPath
 		end
 		local kvCfg = readLocalBridgeConfig()
-		local bridgePath = tern.getenv("WB_STDIO_BRIDGE_PATH")
-		if (type(bridgePath) ~= "string" or bridgePath == "") and kvCfg ~= nil then
-			bridgePath = kvCfg.bridgePath
+		local bridgeBin = tern.getenv("WB_STDIO_BRIDGE_BIN")
+		if (type(bridgeBin) ~= "string" or bridgeBin == "") and kvCfg ~= nil then
+			bridgeBin = kvCfg.bridgeBinary
 		end
-		if type(bridgePath) == "string" and bridgePath ~= "" then
-			bOpts.bridgePath = bridgePath
+		if type(bridgeBin) == "string" and bridgeBin ~= "" then
+			bOpts.bridgeBinary = bridgeBin
+		else
+			local explicitBridgePath = tern.getenv("WB_STDIO_BRIDGE_PATH")
+			if type(explicitBridgePath) == "string" and explicitBridgePath ~= "" then
+				bOpts.bridgePath = explicitBridgePath
+			else
+				bOpts.bridgeBinary = "wb-stdio-bridge"
+			end
 		end
 		local nodePath = tern.getenv("WB_BRIDGE_NODE")
 		if (type(nodePath) ~= "string" or nodePath == "") and kvCfg ~= nil then
