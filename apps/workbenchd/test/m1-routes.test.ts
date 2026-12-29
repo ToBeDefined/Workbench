@@ -9,6 +9,7 @@ import { sessionControlSpecs } from '@wb/contracts/control/session';
 import { gateControlSpecs } from '@wb/contracts/control/gates';
 import { composeControlSpecs, registry, workflowControlSpecs, capabilityLifecycleControlSpecs } from '@wb/contracts/control/registry';
 import { forgeControlSpecs } from '@wb/contracts/control/forge';
+import { remoteControlSpecs } from '@wb/contracts/control/remote';
 import { verifyControlSpecs } from '@wb/contracts/control/verify';
 import { poolControlSpecs } from '@wb/contracts/control/pool';
 import { dataControlSpecs } from '@wb/contracts/control/data';
@@ -209,7 +210,8 @@ describe('M1 control registry and session routes', () => {
         Object.keys(dataControlSpecs).length +
         Object.keys(workflowControlSpecs).length +
         Object.keys(forgeControlSpecs).length +
-        Object.keys(capabilityLifecycleControlSpecs).length,
+        Object.keys(capabilityLifecycleControlSpecs).length +
+        Object.keys(remoteControlSpecs).length,
     );
     expect(registry.has('thread.open')).toBe(true);
     expect(registry.has('thread.switchDriver')).toBe(true);
