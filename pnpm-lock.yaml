@@ -32,6 +32,9 @@ importers:
 
   apps/wb:
     dependencies:
+      '@wb/acp-facade':
+        specifier: workspace:*
+        version: link:../../packages/acp-facade
       '@wb/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -44,6 +47,9 @@ importers:
 
   apps/workbenchd:
     dependencies:
+      '@wb/acp-facade':
+        specifier: workspace:*
+        version: link:../../packages/acp-facade
       '@wb/artifacts':
         specifier: workspace:*
         version: link:../../packages/artifacts
@@ -86,9 +92,31 @@ importers:
       '@wb/tool-gateway':
         specifier: workspace:*
         version: link:../../packages/tool-gateway
+      '@wb/web-server':
+        specifier: workspace:*
+        version: link:../../packages/web-server
       '@wb/workspace':
         specifier: workspace:*
         version: link:../../packages/workspace
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  clients/tern-plugin: {}
+
+  clients/web: {}
+
+  packages/acp-facade:
+    dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: 2.16.1
+        version: 2.16.1(zod@4.6.7)
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@wb/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -284,6 +312,27 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  packages/tsp-panes:
+    dependencies:
+      '@stencil-hq/tern':
+        specifier: 1.0.6
+        version: 1.0.6
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@wb/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/web-server:
+    dependencies:
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/workspace:
     dependencies:
@@ -724,6 +773,10 @@ packages:
 
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
+
+  '@stencil-hq/tern@1.0.6':
+    resolution: {integrity: sha512-1GSSE2oMN4NpKBHhXL87pOfYsVhQZqh9q4u8L2mus3J/dR+x9WxpBQ792kUI1q3rjrY37Iu8+Wi5BCaxTyTMpg==}
+    engines: {node: '>=22'}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -1624,6 +1677,8 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.2': {}
+
+  '@stencil-hq/tern@1.0.6': {}
 
   '@types/chai@5.2.3':
     dependencies:

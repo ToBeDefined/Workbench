@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { coreControlSpecs } from '@wb/contracts/control/core';
 import { sessionControlSpecs } from '@wb/contracts/control/session';
+import { gateControlSpecs } from '@wb/contracts/control/gates';
 import { composeControlSpecs, registry } from '@wb/contracts/control/registry';
 import { CONSERVATIVE_CAPABILITIES } from '@wb/contracts/capabilities';
 import type {
@@ -195,7 +196,7 @@ describe('M1 control registry and session routes', () => {
     for (const name of Object.keys(coreControlSpecs)) {
       expect(registry.has(name)).toBe(true);
     }
-    expect(registry.size).toBe(Object.keys(coreControlSpecs).length + Object.keys(sessionControlSpecs).length);
+    expect(registry.size).toBe(Object.keys(coreControlSpecs).length + Object.keys(sessionControlSpecs).length + Object.keys(gateControlSpecs).length);
     expect(registry.has('thread.open')).toBe(true);
     expect(registry.has('thread.switchDriver')).toBe(true);
     expect(registry.has('context.preview')).toBe(true);

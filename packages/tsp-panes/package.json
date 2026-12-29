@@ -1,0 +1,59 @@
+{
+  "name": "@wb/tsp-panes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "exports": {
+    "./core-bridge-client": {
+      "types": "./dist/core-bridge-client.d.ts",
+      "source": "./src/core-bridge-client.ts",
+      "default": "./dist/core-bridge-client.js"
+    },
+    "./launcher": {
+      "types": "./dist/launcher.d.ts",
+      "source": "./src/launcher.ts",
+      "default": "./dist/launcher.js"
+    },
+    "./mission-pane": {
+      "types": "./dist/mission-pane.d.ts",
+      "source": "./src/mission-pane.tsx",
+      "default": "./dist/mission-pane.js"
+    },
+    "./mission-view-model": {
+      "types": "./dist/mission-view-model.d.ts",
+      "source": "./src/mission-view-model.ts",
+      "default": "./dist/mission-view-model.js"
+    },
+    "./pool-pane": {
+      "types": "./dist/pool-pane.d.ts",
+      "source": "./src/pool-pane.tsx",
+      "default": "./dist/pool-pane.js"
+    },
+    "./pool-view-model": {
+      "types": "./dist/pool-view-model.d.ts",
+      "source": "./src/pool-view-model.ts",
+      "default": "./dist/pool-view-model.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "source": "./src/runtime.ts",
+      "default": "./dist/runtime.js"
+    },
+    "./view-model": {
+      "types": "./dist/view-model.d.ts",
+      "source": "./src/view-model.ts",
+      "default": "./dist/view-model.js"
+    }
+  },
+  "dependencies": {
+    "@stencil-hq/tern": "1.0.6",
+    "@wb/contracts": "workspace:*",
+    "@wb/protocol": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

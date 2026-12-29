@@ -27,4 +27,4 @@ minimumReleaseAgeExclude:
   - '@oxlint/binding-win32-ia32-msvc@1.100.0'
   - '@oxlint/binding-win32-x64-msvc@1.100.0'
   - oxlint@1.100.0
-
+  - '@stencil-hq/tern@1.0.6'

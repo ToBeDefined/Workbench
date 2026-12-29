@@ -1,0 +1,638 @@
+--!nonstrict
+-- Shared status mappings, small render helpers and a fake bundle `ui` recorder for tests.
+-- Zero requires; pure Luau and restricted-bundle safe.
+
+local M = {}
+
+local STATUS_LABELS = {
+	running = "Running",
+	in_progress = "Running",
+	queued = "Queued",
+	active = "Active",
+	blocked = "Needs input",
+	waiting_gate = "Awaiting approval",
+	awaiting_approval = "Awaiting approval",
+	attention = "Needs input",
+	open = "Open",
+	pending = "Pending",
+	done = "Done",
+	completed = "Completed",
+	succeeded = "Passed",
+	passed = "Passed",
+	failed = "Failed",
+	cancelled = "Cancelled",
+	rejected = "Rejected",
+	approved = "Approved",
+	resolved = "Resolved",
+	expired = "Expired",
+	offline = "Offline",
+}
+
+function M.statusLabel(status): string
+	local s = tostring(status or ""):lower()
+	if STATUS_LABELS[s] then
+		return STATUS_LABELS[s]
+	end
+	if s == "" then
+		return "Unknown"
+	end
+	return s:sub(1, 1):upper() .. s:sub(2)
+end
+
+function M.statusClass(status): string
+	local s = tostring(status or ""):lower()
+	if s == "done" or s == "completed" or s == "succeeded" or s == "passed" or s == "approved" or s == "resolved" then
+		return "ok"
+	end
+	if s == "failed" or s == "rejected" or s == "expired" or s == "error" then
+		return "failed"
+	end
+	if s == "blocked" or s == "waiting_gate" or s == "awaiting_approval" or s == "open" or s == "pending" or s == "attention" then
+		return "warn"
+	end
+	if s == "running" or s == "in_progress" or s == "active" or s == "queued" then
+		return "accent"
+	end
+	return "muted"
+end
+
+function M.taskGroup(task): string
+	if type(task) ~= "table" then
+		return "running"
+	end
+	local s = tostring(task.status or task.state or ""):lower()
+	if s == "done" or s == "completed" or s == "succeeded" or s == "failed" or s == "cancelled" then
+		return "done"
+	end
+	if s == "blocked" or s == "waiting_gate" or s == "awaiting_approval" or task.hasOpenGate == true then
+		return "attention"
+	end
+	return "running"
+end
+
+function M.riskLabel(risk): string
+	local r = tostring(risk or ""):upper()
+	if r == "A0" or r == "A1" then
+		return "Low risk"
+	elseif r == "A2" then
+		return "Medium risk"
+	elseif r == "A3" then
+		return "Elevated risk"
+	elseif r == "A4" then
+		return "High risk · human required"
+	end
+	return "Risk " .. r
+end
+
+function M.truncateBytes(text, maxBytes): string
+	local s = tostring(text or "")
+	local limit = tonumber(maxBytes) or 0
+	if limit <= 0 then
+		return ""
+	end
+	if #s <= limit then
+		return s
+	end
+	local out = {}
+	local total = 0
+	for _, code in utf8.codes(s) do
+		local ch = utf8.char(code)
+		local b = #ch
+		if total + b > limit then
+			break
+		end
+		table.insert(out, ch)
+		total += b
+	end
+	return table.concat(out)
+end
+
+function M.el(ui, key, parent, tag, opts)
+	ui.el(key, parent or "", tag or "div")
+	if opts == nil then
+		return key
+	end
+	if opts.classes then
+		ui.classes(key, opts.classes)
+	end
+	if opts.attrs then
+		for name, val in opts.attrs do
+			if val ~= nil then
+				ui.attr(key, name, tostring(val))
+			end
+		end
+	end
+	if opts.text ~= nil then
+		ui.text(key, tostring(opts.text))
+	end
+	if opts.bind then
+		local events = opts.bind
+		if type(events) == "string" then
+			ui.bind(key, events)
+		else
+			for _, evName in events do
+				ui.bind(key, evName)
+			end
+		end
+	end
+	return key
+end
+
+function M.text(ui, key, parent, value, className)
+	ui.el(key, parent or "", "span")
+	if className and className ~= "" then
+		ui.classes(key, className)
+	end
+	ui.text(key, tostring(value or ""))
+	return key
+end
+
+function M.button(ui, key, parent, label, className, attrs)
+	ui.el(key, parent, "button")
+	ui.classes(key, className or "wb-btn")
+	ui.attr(key, "type", "button")
+	if attrs then
+		for name, val in attrs do
+			if val ~= nil then
+				ui.attr(key, name, tostring(val))
+			end
+		end
+	end
+	ui.text(key, tostring(label))
+	ui.bind(key, "click")
+	return key
+end
+
+function M.badge(ui, key, parent, label, tone)
+	ui.el(key, parent, "span")
+	ui.classes(key, "wb-badge " .. tostring(tone or ""))
+	ui.attr(key, "data-tone", tostring(tone or "muted"))
+	ui.text(key, tostring(label))
+	return key
+end
+
+-- createFakeUi builds an in-memory recorder matching the bundle `ui` API used by views.
+function M.createFakeUi()
+	local nodes = {}
+	local order = {}
+	local calls = {}
+	local sent = {}
+	local state = {
+		nodes = nodes,
+		order = order,
+		calls = calls,
+		sent = sent,
+		duplicateEl = 0,
+		removed = {},
+	}
+
+	local ui = {}
+
+	function ui.el(key, parent, tag)
+		key = tostring(key)
+		if nodes[key] and not nodes[key].removed then
+			state.duplicateEl += 1
+		end
+		local node = {
+			key = key,
+			parent = tostring(parent or ""),
+			tag = tostring(tag or "div"),
+			text = nil,
+			classes = "",
+			attrs = {},
+			binds = {},
+			removed = false,
+		}
+		if not nodes[key] then
+			table.insert(order, key)
+		end
+		nodes[key] = node
+		table.insert(calls, { method = "el", key = key, parent = node.parent, tag = node.tag })
+	end
+
+	function ui.text(key, text)
+		key = tostring(key)
+		if not nodes[key] then
+			nodes[key] = { key = key, parent = "", tag = "span", text = nil, classes = "", attrs = {}, binds = {}, removed = false }
+			table.insert(order, key)
+		end
+		nodes[key].text = tostring(text)
+		table.insert(calls, { method = "text", key = key, text = nodes[key].text })
+	end
+
+	function ui.classes(key, cls)
+		key = tostring(key)
+		if nodes[key] then
+			nodes[key].classes = tostring(cls or "")
+		end
+		table.insert(calls, { method = "classes", key = key, value = tostring(cls or "") })
+	end
+
+	function ui.attr(key, name, value)
+		key = tostring(key)
+		if nodes[key] then
+			nodes[key].attrs[tostring(name)] = tostring(value)
+		end
+		table.insert(calls, { method = "attr", key = key, name = tostring(name), value = tostring(value) })
+	end
+
+	function ui.bind(key, evName)
+		key = tostring(key)
+		if nodes[key] then
+			nodes[key].binds[tostring(evName)] = true
+		end
+		table.insert(calls, { method = "bind", key = key, event = tostring(evName) })
+	end
+
+	function ui.remove(key)
+		key = tostring(key)
+		if nodes[key] then
+			nodes[key].removed = true
+		end
+		state.removed[key] = true
+		table.insert(calls, { method = "remove", key = key })
+	end
+
+	function ui.send(key, name, value)
+		local entry = { key = tostring(key), name = tostring(name), value = value == nil and "" or tostring(value) }
+		table.insert(sent, entry)
+		table.insert(calls, { method = "send", key = entry.key, name = entry.name, value = entry.value })
+	end
+
+	function ui.embed(key, kind, token)
+		if nodes[key] then
+			nodes[key].embed = { kind = tostring(kind), token = tostring(token) }
+		end
+		table.insert(calls, { method = "embed", key = key, kind = kind, token = token })
+	end
+
+	function ui.canvas(key, items)
+		table.insert(calls, { method = "canvas", key = key, count = #(items or {}) })
+	end
+
+	function ui.scroll_into_view(key, block)
+		table.insert(calls, { method = "scroll_into_view", key = key, block = block })
+	end
+
+	function ui.shortcut(key, chord, action, opts)
+		table.insert(calls, { method = "shortcut", key = key, chord = chord, action = action })
+	end
+
+	function ui.allActiveKeys()
+		local keys = {}
+		for _, k in order do
+			if nodes[k] and not nodes[k].removed then
+				table.insert(keys, k)
+			end
+		end
+		return keys
+	end
+
+	function ui.assertUniqueKeys()
+		local seen = {}
+		for _, k in ui.allActiveKeys() do
+			assert(type(k) == "string" and k ~= "", "element key must be non-empty string")
+			assert(not seen[k], "duplicate element key: " .. k)
+			seen[k] = true
+		end
+		assert(state.duplicateEl == 0, "ui.el called twice for same key without removal: count=" .. tostring(state.duplicateEl))
+		return true
+	end
+
+	state.ui = ui
+	return state
+end
+
+local function hasClass(cls, needle)
+	return string.find(" " .. tostring(cls or "") .. " ", " " .. needle .. " ", 1, true) ~= nil
+end
+
+local function withExtraClass(cls, extra)
+	if hasClass(cls, extra) then
+		return cls
+	end
+	if cls == nil or cls == "" then
+		return extra
+	end
+	return cls .. " " .. extra
+end
+
+local function domClasses(tag, cls)
+	local out = tostring(cls or "")
+	if tag == "button" then
+		if hasClass(out, "wb-btn-approve") then
+			out = withExtraClass(out, "btn")
+			out = withExtraClass(out, "sm")
+			out = withExtraClass(out, "tint")
+		elseif hasClass(out, "wb-btn-reject") then
+			out = withExtraClass(out, "btn")
+			out = withExtraClass(out, "sm")
+			out = withExtraClass(out, "quiet")
+		elseif hasClass(out, "wb-tab") then
+			out = withExtraClass(out, "btn")
+			out = withExtraClass(out, "sm")
+			if hasClass(out, "selected") then
+				out = withExtraClass(out, "tint")
+			else
+				out = withExtraClass(out, "quiet")
+			end
+		else
+			out = withExtraClass(out, "btn")
+			out = withExtraClass(out, "sm")
+		end
+	end
+	if hasClass(out, "wb-badge") then
+		out = withExtraClass(out, "badge")
+	end
+	return out
+end
+
+function M.beginTree()
+	local ctx = { nodes = {}, order = {} }
+	local rec: { [string]: any } = {}
+
+	function rec.el(key, parent, tag)
+		local k = tostring(key)
+		local p = tostring(parent or "")
+		local tg = tostring(tag or "div")
+		local node = ctx.nodes[k]
+		if node == nil then
+			node = { key = k, parent = p, tag = tg, attrs = {}, classes = "", text = nil, binds = {}, domClasses = nil }
+			ctx.nodes[k] = node
+			table.insert(ctx.order, k)
+		else
+			node.parent = p
+			node.tag = tg
+		end
+	end
+
+	function rec.text(key, text)
+		local node = ctx.nodes[tostring(key)]
+		if node ~= nil then
+			node.text = tostring(text or "")
+		end
+	end
+
+	function rec.classes(key, cls)
+		local node = ctx.nodes[tostring(key)]
+		if node ~= nil then
+			node.classes = tostring(cls or "")
+		end
+	end
+
+	function rec.attr(key, name, value)
+		local node = ctx.nodes[tostring(key)]
+		if node ~= nil and tostring(name) ~= "style" then
+			node.attrs[tostring(name)] = value == nil and "" or tostring(value)
+		end
+	end
+
+	function rec.bind(key, evName)
+		local node = ctx.nodes[tostring(key)]
+		if node ~= nil then
+			node.binds[tostring(evName)] = true
+		end
+	end
+
+	function rec.remove(key)
+		local k = tostring(key)
+		if ctx.nodes[k] ~= nil then
+			ctx.nodes[k] = nil
+		end
+	end
+
+	function rec.send(_key, _name, _value)
+	end
+
+	function rec.embed(key, kind, token)
+		local node = ctx.nodes[tostring(key)]
+		if node ~= nil then
+			node.attrs["data-embed-kind"] = tostring(kind)
+			node.attrs["data-embed-token"] = tostring(token)
+		end
+	end
+
+	function rec.canvas(_key, _items)
+	end
+
+	function rec.scroll_into_view(_key, _block)
+	end
+
+	function rec.shortcut(_key, _chord, _action, _opts)
+	end
+
+	return rec, ctx
+end
+
+local function applyValue(realUi, node)
+	local v = node.attrs.value
+	if v == nil then
+		return
+	end
+	if (node.tag == "input" or node.tag == "textarea") and type(realUi.field) == "function" then
+		pcall(realUi.field, node.key, v)
+	else
+		realUi.attr(node.key, "value", v)
+	end
+end
+
+local function fillNewNode(realUi, node)
+	node.domClasses = domClasses(node.tag, node.classes)
+	realUi.el(node.key, node.parent, node.tag)
+	for name, val in pairs(node.attrs) do
+		if name ~= "value" then
+			realUi.attr(node.key, name, val)
+		end
+	end
+	if node.tag == "input" and node.attrs.autocomplete == nil then
+		realUi.attr(node.key, "autocomplete", "off")
+	end
+	applyValue(realUi, node)
+	if node.domClasses ~= "" then
+		realUi.classes(node.key, node.domClasses)
+	end
+	if node.text ~= nil then
+		realUi.text(node.key, node.text)
+	end
+	for ev in pairs(node.binds) do
+		realUi.bind(node.key, ev)
+	end
+end
+
+local function updateExistingNode(realUi, old, node)
+	for name, val in pairs(node.attrs) do
+		if name ~= "value" and old.attrs[name] ~= val then
+			realUi.attr(node.key, name, val)
+		end
+	end
+	for name, _ in pairs(old.attrs) do
+		if name ~= "value" and node.attrs[name] == nil then
+			if type(realUi.unset) == "function" then
+				pcall(realUi.unset, node.key, name)
+			else
+				realUi.attr(node.key, name, "")
+			end
+		end
+	end
+	if node.attrs.value ~= old.attrs.value then
+		if node.attrs.value ~= nil then
+			applyValue(realUi, node)
+		elseif (node.tag == "input" or node.tag == "textarea") and type(realUi.field) == "function" then
+			pcall(realUi.field, node.key, "")
+		else
+			realUi.attr(node.key, "value", "")
+		end
+	end
+	node.domClasses = domClasses(node.tag, node.classes)
+	if old.domClasses ~= node.domClasses then
+		realUi.classes(node.key, node.domClasses)
+	end
+	if old.text ~= node.text and (node.text ~= nil or old.text ~= nil) then
+		realUi.text(node.key, node.text or "")
+	end
+	for ev in pairs(node.binds) do
+		if not old.binds[ev] then
+			realUi.bind(node.key, ev)
+		end
+	end
+end
+
+function M.applyTree(realUi, prevState, frameCtx)
+	local prevNodes = (type(prevState) == "table" and type(prevState.nodes) == "table") and prevState.nodes or {}
+	local effectivePrev = {}
+	for k, v in pairs(prevNodes) do
+		effectivePrev[k] = v
+	end
+
+	local function depthOf(startKey)
+		local d = 0
+		local cur = prevNodes[startKey]
+		local guard = 0
+		while cur ~= nil and cur.parent ~= nil and cur.parent ~= "" and prevNodes[cur.parent] ~= nil and guard < 64 do
+			d += 1
+			cur = prevNodes[cur.parent]
+			guard += 1
+		end
+		return d
+	end
+
+	local removedList = {}
+	for k, _ in pairs(prevNodes) do
+		if frameCtx.nodes[k] == nil then
+			table.insert(removedList, k)
+		end
+	end
+	table.sort(removedList, function(a, b)
+		return depthOf(a) > depthOf(b)
+	end)
+	for _, k in ipairs(removedList) do
+		pcall(realUi.remove, k)
+	end
+
+	local created = {}
+	for k, node in pairs(frameCtx.nodes) do
+		local old = prevNodes[k]
+		if old ~= nil and (old.tag ~= node.tag or old.parent ~= node.parent) then
+			local dropSet = { [k] = true }
+			local changed = true
+			while changed do
+				changed = false
+				for pk, pv in pairs(prevNodes) do
+					if dropSet[pk] == nil and dropSet[pv.parent] ~= nil then
+						dropSet[pk] = true
+						changed = true
+					end
+				end
+			end
+			local dropList = {}
+			for dk, _ in pairs(dropSet) do
+				table.insert(dropList, dk)
+				effectivePrev[dk] = nil
+			end
+			table.sort(dropList, function(a, b)
+				return depthOf(a) > depthOf(b)
+			end)
+			for _, dk in ipairs(dropList) do
+				pcall(realUi.remove, dk)
+			end
+		end
+	end
+
+	for _, k in ipairs(frameCtx.order) do
+		local node = frameCtx.nodes[k]
+		if node ~= nil then
+			local old = effectivePrev[k]
+			if old == nil then
+				created[k] = true
+				fillNewNode(realUi, node)
+			else
+				updateExistingNode(realUi, old, node)
+			end
+		end
+	end
+
+	if type(realUi.insert) == "function" then
+		local prevByParent = {}
+		for _, k in ipairs((type(prevState) == "table" and prevState.order) or {}) do
+			local old = effectivePrev[k]
+			if old ~= nil and frameCtx.nodes[k] ~= nil and not created[k] then
+				local p = old.parent or ""
+				prevByParent[p] = prevByParent[p] or {}
+				table.insert(prevByParent[p], k)
+			end
+		end
+		local prevNext = {}
+		for p, list in pairs(prevByParent) do
+			for i = 1, #list - 1 do
+				prevNext[list[i]] = list[i + 1]
+			end
+			if #list > 0 then
+				prevNext[list[#list]] = false
+			end
+		end
+
+		local nextDesired = {}
+		local lastByParent = {}
+		for i = #frameCtx.order, 1, -1 do
+			local k = frameCtx.order[i]
+			local node = frameCtx.nodes[k]
+			if node ~= nil then
+				local p = node.parent or ""
+				nextDesired[k] = lastByParent[p]
+				lastByParent[p] = k
+			end
+		end
+		for i = #frameCtx.order, 1, -1 do
+			local k = frameCtx.order[i]
+			local node = frameCtx.nodes[k]
+			if node ~= nil then
+				local want = nextDesired[k]
+				if created[k] then
+					if want ~= nil then
+						pcall(realUi.insert, k, node.parent or "", want)
+					end
+				elseif prevNext[k] ~= nil and prevNext[k] ~= (want or false) then
+					pcall(realUi.insert, k, node.parent or "", want)
+				end
+			end
+		end
+	end
+
+	return { nodes = frameCtx.nodes, order = frameCtx.order }
+end
+
+function M.isBlockModel(model)
+	if type(model) ~= "table" then
+		return false
+	end
+	return model.nativeLeaves ~= nil or model.loading ~= nil or type(model.summary) == "string"
+end
+
+function M.isStatusbarModel(model)
+	if type(model) ~= "table" then
+		return false
+	end
+	return model.activeTab == nil and type(model.text) == "string"
+end
+
+return M

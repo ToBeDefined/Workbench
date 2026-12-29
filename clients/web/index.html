@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Workbench 审批与任务状态</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main id="app" class="app-shell">
+      <header class="app-header">
+        <div>
+          <h1>Workbench 审批</h1>
+          <p class="muted">多仓智能体任务 · 本机安全审批</p>
+        </div>
+        <span id="conn-status" class="status-pill">未连接</span>
+      </header>
+
+      <div id="session-banner" class="session-banner" role="status">正在初始化…</div>
+
+      <nav class="tabs" aria-label="视图切换">
+        <button type="button" id="tab-gates" class="tab-btn touch-target" data-tab="gates">审批门</button>
+        <button type="button" id="tab-tasks" class="tab-btn touch-target" data-tab="tasks">任务摘要</button>
+      </nav>
+
+      <section id="gates-view" class="view-section" aria-label="审批门列表">
+        <ul id="gates-list" class="card-list"></ul>
+      </section>
+
+      <section id="tasks-view" class="view-section" aria-label="任务摘要列表" hidden>
+        <ul id="tasks-list" class="card-list"></ul>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

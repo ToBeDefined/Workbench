@@ -1,0 +1,10 @@
+{
+  "name": "@wb/tern-plugin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "node scripts/verify.mjs --mode typecheck",
+    "test": "node scripts/verify.mjs --mode smoke"
+  }
+}
