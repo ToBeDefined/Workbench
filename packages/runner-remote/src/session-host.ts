@@ -57,6 +57,16 @@ interface HostBindingState {
   terminationPromise: Promise<never>;
   rejectTermination: (err: Error) => void;
   nativeSeqCounter: number;
+  currentTurnId?: string | undefined;
+}
+
+export interface ActiveBindingSummary {
+  bindingId: string;
+  sessionId: string;
+  state: 'running' | 'idle' | 'closed';
+  currentTurnId?: string | undefined;
+  lastBindingSeq: number;
+  runnerGeneration: number;
 }
 
 export interface RunnerSessionHostStats {
@@ -181,7 +191,7 @@ export class RunnerSessionHost {
         },
       };
 
-      const handle = await driver.open(msg.sessionSpec as never, driverCtx);
+      const handle = await driver.open({ ...msg.sessionSpec, bindingId: (msg.sessionSpec.bindingId as string | undefined) ?? msg.bindingId } as never, driverCtx);
       let rejectTermination!: (err: Error) => void;
       const terminationPromise = new Promise<never>((_res, rej) => { rejectTermination = rej; });
       terminationPromise.catch(() => undefined);
@@ -244,8 +254,14 @@ export class RunnerSessionHost {
           occurredAt: typeof rawEv.occurredAt === 'number' ? rawEv.occurredAt : Date.now(),
         } as RuntimeEvent;
 
-        if (ev.type === 'turn_started') b.openTurn = true;
-        else if (ev.type === 'turn_completed' || ev.type === 'session_settled') b.openTurn = false;
+        if (ev.type === 'turn_started') {
+          b.openTurn = true;
+          const turnId = (ev as { nativeTurnId?: unknown }).nativeTurnId;
+          if (typeof turnId === 'string' && turnId) b.currentTurnId = turnId;
+        } else if (ev.type === 'turn_completed' || ev.type === 'session_settled') {
+          b.openTurn = false;
+          b.currentTurnId = undefined;
+        }
 
         this.recordAndEmitEvent(b, ev);
 
@@ -491,6 +507,30 @@ export class RunnerSessionHost {
 
   get isDraining(): boolean {
     return this.draining;
+  }
+
+  listBindings(options: { includeClosed?: boolean } = {}): ActiveBindingSummary[] {
+    const out: ActiveBindingSummary[] = [];
+    for (const b of this.bindings.values()) {
+      if (!options.includeClosed && b.closed) continue;
+      out.push({
+        bindingId: b.bindingId,
+        sessionId: b.handle.nativeRef?.sessionId ?? b.bindingId,
+        state: b.closed ? 'closed' : (b.openTurn ? 'running' : 'idle'),
+        ...(b.currentTurnId !== undefined ? { currentTurnId: b.currentTurnId } : {}),
+        lastBindingSeq: b.lastEventSeq,
+        runnerGeneration: b.generation,
+      });
+    }
+    return out.sort((a, b) => a.bindingId.localeCompare(b.bindingId));
+  }
+
+  getRunnerGeneration(): number {
+    return this.generation;
+  }
+
+  getRunnerPrincipalId(): string {
+    return this.opts.principalId ?? 'runner-local';
   }
 
   dispose(): void {
