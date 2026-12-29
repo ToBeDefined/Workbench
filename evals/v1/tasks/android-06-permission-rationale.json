@@ -1,0 +1,49 @@
+{
+  "id": "android-06-permission-rationale",
+  "category": "android",
+  "title": "Permission rationale decision",
+  "prompt": "Implement shouldShowPermissionRationale(flags) in src/index.js for flags { granted, requestedBefore, permanentlyDenied }. Returns false if granted is true or permanentlyDenied is true; otherwise returns true iff requestedBefore is true; otherwise false. Boolean coercion of fields is fine (treat truthy as true).",
+  "fixtureDir": "fixtures/android-06-permission-rationale",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-06-permission-rationale.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/android-06-permission-rationale.mjs",
+  "referenceFixDir": "reference-fixes/android-06-permission-rationale",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

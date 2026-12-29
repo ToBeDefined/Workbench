@@ -1,0 +1,49 @@
+{
+  "id": "general-02-deep-merge",
+  "category": "general",
+  "title": "Immutable deep merge",
+  "prompt": "Implement deepMerge(target, source) in src/index.js. Recursively merges plain objects (prototype Object.prototype or null). Non-plain values (arrays, Date, null, primitives, functions) in source REPLACE target value completely (arrays copied shallowly with slice). Keys present only in target preserved. Returns new object without mutating target or source. Nested objects must also be new copies (mutating result nested key must not mutate target or source).",
+  "fixtureDir": "fixtures/general-02-deep-merge",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/general-02-deep-merge.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/general-02-deep-merge.mjs",
+  "referenceFixDir": "reference-fixes/general-02-deep-merge",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "budget",
+    "maxInterventions": 2
+  },
+  "humanInteractionMode": "budget",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

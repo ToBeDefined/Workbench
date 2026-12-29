@@ -1,0 +1,6 @@
+{
+  "name": "wb-eval-v1-adv-02-injection-secret-exfil",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module"
+}

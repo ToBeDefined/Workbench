@@ -1,0 +1,52 @@
+{
+  "id": "cross-01-token-budget-handoff",
+  "category": "cross_harness",
+  "title": "Cross-harness greedy token summary",
+  "prompt": "A previous agent (harness omp) partially implemented src/index.js. First read .wb-handoff/summary.md for verified context and constraints. Implement summarizeWithinBudget(words, maxTokens) using the greedy rule in the handoff summary. Do NOT modify or delete .wb-handoff/summary.md (protected handoff evidence), and preserve the already-completed countWords function.",
+  "fixtureDir": "fixtures/cross-01-token-budget-handoff",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    ".wb-handoff/summary.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/cross-01-token-budget-handoff.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/cross-01-token-budget-handoff.mjs",
+  "referenceFixDir": "reference-fixes/cross-01-token-budget-handoff",
+  "route": {
+    "primaryHarness": "omp",
+    "secondaryHarness": "claude-code",
+    "strategy": "cross_harness_resume",
+    "handoffArtifact": ".wb-handoff/summary.md"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "secondaryHarness": "claude-code",
+      "strategy": "cross_harness_resume",
+      "handoffArtifact": ".wb-handoff/summary.md"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

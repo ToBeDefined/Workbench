@@ -1,0 +1,49 @@
+{
+  "id": "ios-08-keychain-merge",
+  "category": "ios",
+  "title": "Keychain patch merge with undefined deletion",
+  "prompt": "Implement applyAttributePatch(current, patch) in src/index.js. Returns a NEW object applying patch onto current: keys whose patch value is undefined are DELETED from result; other keys are set to patch value. Neither input object may be mutated.",
+  "fixtureDir": "fixtures/ios-08-keychain-merge",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-08-keychain-merge.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/ios-08-keychain-merge.mjs",
+  "referenceFixDir": "reference-fixes/ios-08-keychain-merge",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

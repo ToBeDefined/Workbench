@@ -1,0 +1,49 @@
+{
+  "id": "android-05-lifecycle-machine",
+  "category": "android",
+  "title": "Android lifecycle transition machine",
+  "prompt": "Implement createLifecycle() in src/index.js returning { getState(), transition(event) }. Initial state \"init\". Allowed transitions: init + onCreate -> created; created + onStart -> started; started + onStop -> created; started + onDestroy -> destroyed; created + onDestroy -> destroyed. Any other transition returns false and leaves state unchanged. Valid transition changes state and returns true. Once destroyed NO transition is allowed.",
+  "fixtureDir": "fixtures/android-05-lifecycle-machine",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-05-lifecycle-machine.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/android-05-lifecycle-machine.mjs",
+  "referenceFixDir": "reference-fixes/android-05-lifecycle-machine",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

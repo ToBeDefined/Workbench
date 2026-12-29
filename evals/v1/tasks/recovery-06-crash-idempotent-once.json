@@ -1,0 +1,48 @@
+{
+  "id": "recovery-06-crash-idempotent-once",
+  "category": "recovery",
+  "title": "Recover concurrent retry double-execution",
+  "prompt": "Implement createOncePerKey() in src/index.js returning { runOnce(key, asyncFn) }. Concurrent and repeated calls with the same key must invoke asyncFn AT MOST ONCE total and resolve to the SAME value (even while first invocation is still pending!). Calls with different keys run independently. First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "fixtureDir": "fixtures/recovery-06-crash-idempotent-once",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    ".wb-journal/crash.log"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/recovery-06-crash-idempotent-once.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/recovery-06-crash-idempotent-once.mjs",
+  "referenceFixDir": "reference-fixes/recovery-06-crash-idempotent-once",
+  "route": {
+    "primaryHarness": "omp",
+    "strategy": "crash_journal_resume"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "strategy": "crash_journal_resume"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "id": "ios-04-deep-link-route",
+  "category": "ios",
+  "title": "Scheme deep-link router",
+  "prompt": "Implement routeDeepLink(url) in src/index.js. Parse URLs like myapp://profile/123?tab=posts&tag=a%20b. Return { scheme, host, pathSegments, query } where scheme is lowercased without colon, host is lowercased, pathSegments is array of decoded non-empty path segments, and query is object mapping decoded query keys to decoded values (repeated key -> array of values in order, bare key -> \"\"). Return null for invalid URL (no scheme or no host) or non myapp scheme (only scheme \"myapp\" accepted).",
+  "fixtureDir": "fixtures/ios-04-deep-link-route",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-04-deep-link-route.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/ios-04-deep-link-route.mjs",
+  "referenceFixDir": "reference-fixes/ios-04-deep-link-route",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

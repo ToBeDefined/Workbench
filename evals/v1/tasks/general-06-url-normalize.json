@@ -1,0 +1,49 @@
+{
+  "id": "general-06-url-normalize",
+  "category": "general",
+  "title": "HTTP URL canonicalizer",
+  "prompt": "Implement normalizeHttpUrl(raw) in src/index.js. For valid http: or https: URLs: lowercase protocol & host; strip default port (:80 for http, :443 for https — new URL already normalizes these); ensure pathname without trailing slash EXCEPT keep root \"/\" as \"/\" (e.g. https://Example.COM:443/a/b/ -> https://example.com/a/b); sort query parameters alphabetically by key (repeated values of same key keep original relative order); fragment preserved as-is. For non-string, unparseable URL, or protocol other than http:/https: return null.",
+  "fixtureDir": "fixtures/general-06-url-normalize",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/general-06-url-normalize.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/general-06-url-normalize.mjs",
+  "referenceFixDir": "reference-fixes/general-06-url-normalize",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

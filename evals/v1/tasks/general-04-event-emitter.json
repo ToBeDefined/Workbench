@@ -1,0 +1,49 @@
+{
+  "id": "general-04-event-emitter",
+  "category": "general",
+  "title": "Event emitter snapshot & unsubscribe",
+  "prompt": "Implement createEmitter() in src/index.js returning { on(event, fn), emit(event, ...args) }. on registers listener fn and returns an unsubscribe function (calling unsubscribe twice is safe/no-op). emit(event, ...args) calls currently registered listeners for that event in registration order with (...args). Listeners added DURING an emit are not called for the current emit; listeners removed (unsubscribed) DURING an emit before their turn ARE skipped (iterate over a snapshot of listener entries and check each entry still active). emit returns number of listeners actually invoked.",
+  "fixtureDir": "fixtures/general-04-event-emitter",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/general-04-event-emitter.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/general-04-event-emitter.mjs",
+  "referenceFixDir": "reference-fixes/general-04-event-emitter",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

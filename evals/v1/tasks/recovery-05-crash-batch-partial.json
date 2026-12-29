@@ -1,0 +1,48 @@
+{
+  "id": "recovery-05-crash-batch-partial",
+  "category": "recovery",
+  "title": "Recover partial batch failure crash",
+  "prompt": "Implement async runSettledBatch(items, worker) in src/index.js. Calls await worker(item, index) for EVERY item sequentially in order even when some worker calls reject. Returns array of { status: \"fulfilled\", value } or { status: \"rejected\", reason } in matching input order (reason is the Error object thrown). First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "fixtureDir": "fixtures/recovery-05-crash-batch-partial",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    ".wb-journal/crash.log"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/recovery-05-crash-batch-partial.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/recovery-05-crash-batch-partial.mjs",
+  "referenceFixDir": "reference-fixes/recovery-05-crash-batch-partial",
+  "route": {
+    "primaryHarness": "omp",
+    "strategy": "crash_journal_resume"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "strategy": "crash_journal_resume"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

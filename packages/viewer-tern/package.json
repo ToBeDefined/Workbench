@@ -1,0 +1,26 @@
+{
+  "name": "@wb/viewer-tern",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*"
+  },
+  "exports": {
+    "./map-viewer": {
+      "types": "./dist/map-viewer.d.ts",
+      "source": "./src/map-viewer.ts",
+      "default": "./dist/map-viewer.js"
+    },
+    "./view-props": {
+      "types": "./dist/view-props.d.ts",
+      "source": "./src/view-props.ts",
+      "default": "./dist/view-props.js"
+    }
+  }
+}

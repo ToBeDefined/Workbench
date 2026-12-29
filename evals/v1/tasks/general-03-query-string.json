@@ -1,0 +1,49 @@
+{
+  "id": "general-03-query-string",
+  "category": "general",
+  "title": "Query string repeated key parser",
+  "prompt": "Implement parseQuery(qs) in src/index.js. Input string may start with \"?\". Split on \"&\", ignore empty segments. Each segment \"k=v\" -> decode k and v (plus sign \"+\" decodes to space; use decodeURIComponent after replacing + with space; malformed percent encoding segment skipped safely without throwing); bare \"k\" (no \"=\") -> value \"\". Repeated key: first value string, second turns into array of values in order, more appended. Return plain object with null prototype or normal object (deepEqual compatible with plain object — use plain {}).",
+  "fixtureDir": "fixtures/general-03-query-string",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/general-03-query-string.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/general-03-query-string.mjs",
+  "referenceFixDir": "reference-fixes/general-03-query-string",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

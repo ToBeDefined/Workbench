@@ -65,7 +65,7 @@ describe('003_workflow_verification.sql migration', () => {
   it('applies in numeric order after 002 and before 005/006 with all 8 tables and clean integrity/FK checks', () => {
     const db = makeDb();
     const r = runMigrations(db);
-    expect(r.appliedVersions).toEqual([1, 2, 3, 5, 6]);
+    expect(r.appliedVersions).toEqual([1, 2, 3, 4, 5, 6]);
 
     for (const t of EXPECTED_003_TABLES) {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(t), `missing table ${t}`).toBeTruthy();
@@ -93,7 +93,7 @@ describe('003_workflow_verification.sql migration', () => {
     db.prepare('INSERT INTO context_blocks (id, thread_id, kind, version, status, content_json, provenance_json, size_bytes, created_at) VALUES (?,?,?,?,?,?,?,?,?)').run('cb1', 'th1', 'goal', 1, 'active', '{}', '{}', 2, now);
 
     const post = runMigrations(db);
-    expect(post.appliedVersions).toEqual([3, 5, 6]);
+    expect(post.appliedVersions).toEqual([3, 4, 5, 6]);
     expect((db.prepare("SELECT count(*) AS c FROM tasks WHERE id='t_existing'").get() as { c: number }).c).toBe(1);
     expect((db.prepare("SELECT count(*) AS c FROM context_blocks WHERE id='cb1'").get() as { c: number }).c).toBe(1);
 

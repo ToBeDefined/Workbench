@@ -1,0 +1,49 @@
+{
+  "id": "ios-02-notification-dedup",
+  "category": "ios",
+  "title": "Time-window notification deduper",
+  "prompt": "Implement createDeduper(windowMs, nowFn) in src/index.js returning shouldNotify(id). nowFn() returns current time in ms. First notification for an id is allowed (true). Another notification for the same id within < windowMs since last ALLOWED notification must return false; at elapsed >= windowMs it is allowed again (and resets window). Different ids are independent.",
+  "fixtureDir": "fixtures/ios-02-notification-dedup",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-02-notification-dedup.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/ios-02-notification-dedup.mjs",
+  "referenceFixDir": "reference-fixes/ios-02-notification-dedup",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

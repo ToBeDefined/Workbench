@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { coreControlSpecs } from '@wb/contracts/control/core';
 import { sessionControlSpecs } from '@wb/contracts/control/session';
 import { gateControlSpecs } from '@wb/contracts/control/gates';
-import { composeControlSpecs, registry, workflowControlSpecs } from '@wb/contracts/control/registry';
+import { composeControlSpecs, registry, workflowControlSpecs, capabilityLifecycleControlSpecs } from '@wb/contracts/control/registry';
+import { forgeControlSpecs } from '@wb/contracts/control/forge';
 import { verifyControlSpecs } from '@wb/contracts/control/verify';
 import { poolControlSpecs } from '@wb/contracts/control/pool';
 import { dataControlSpecs } from '@wb/contracts/control/data';
@@ -206,7 +207,9 @@ describe('M1 control registry and session routes', () => {
         Object.keys(verifyControlSpecs).length +
         Object.keys(poolControlSpecs).length +
         Object.keys(dataControlSpecs).length +
-        Object.keys(workflowControlSpecs).length,
+        Object.keys(workflowControlSpecs).length +
+        Object.keys(forgeControlSpecs).length +
+        Object.keys(capabilityLifecycleControlSpecs).length,
     );
     expect(registry.has('thread.open')).toBe(true);
     expect(registry.has('thread.switchDriver')).toBe(true);

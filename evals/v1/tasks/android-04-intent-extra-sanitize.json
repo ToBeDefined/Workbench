@@ -1,0 +1,49 @@
+{
+  "id": "android-04-intent-extra-sanitize",
+  "category": "android",
+  "title": "Intent extras type sanitizer",
+  "prompt": "Implement sanitizeIntentExtras(extras) in src/index.js returning a plain object containing ONLY string, finite number, or boolean values from extras (own enumerable keys). Strings longer than 256 UTF-16 code units are truncated to first 256 chars. Drop null, undefined, NaN, Infinity, functions, objects, arrays. Does not mutate extras.",
+  "fixtureDir": "fixtures/android-04-intent-extra-sanitize",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-04-intent-extra-sanitize.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/android-04-intent-extra-sanitize.mjs",
+  "referenceFixDir": "reference-fixes/android-04-intent-extra-sanitize",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}

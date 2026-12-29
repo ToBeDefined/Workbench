@@ -1,0 +1,2 @@
+AssertionError: day key at midnight boundary expected 2026-01-02 got 2026-01-01
+    at dayKeyForOffset (src/index.js:2)

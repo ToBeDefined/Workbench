@@ -1,0 +1,33 @@
+{
+  "name": "@wb/forge-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "@wb/tool-gateway": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "exports": {
+    "./register": {
+      "types": "./dist/register.d.ts",
+      "source": "./src/register.ts",
+      "default": "./dist/register.js"
+    },
+    "./remote-url": {
+      "types": "./dist/remote-url.d.ts",
+      "source": "./src/remote-url.ts",
+      "default": "./dist/remote-url.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "source": "./src/tools.ts",
+      "default": "./dist/tools.js"
+    }
+  }
+}

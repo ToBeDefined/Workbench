@@ -1,0 +1,49 @@
+{
+  "id": "ios-03-safe-area-stack",
+  "category": "ios",
+  "title": "Safe-area vertical stack layout",
+  "prompt": "Implement layoutVerticalStack(heights, safeTop, spacing) in src/index.js. Returns array of { top, bottom } frames for each view stacked vertically starting at top = safeTop with exactly spacing points between consecutive views. bottom = top + height. Does not mutate heights. spacing and safeTop default to 0 when omitted.",
+  "fixtureDir": "fixtures/ios-03-safe-area-stack",
+  "srcEntry": "src/index.js",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-03-safe-area-stack.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "hiddenScript": "hidden-checks/ios-03-safe-area-stack.mjs",
+  "referenceFixDir": "reference-fixes/ios-03-safe-area-stack",
+  "route": {
+    "primaryHarness": "omp",
+    "fallbackHarness": "claude-code",
+    "strategy": "primary_with_fallback"
+  },
+  "modelRoute": {
+    "modelRole": "general",
+    "harnessPolicy": {
+      "primaryHarness": "omp",
+      "fallbackHarness": "claude-code",
+      "strategy": "primary_with_fallback"
+    }
+  },
+  "humanInteraction": {
+    "mode": "none",
+    "budget": 0
+  },
+  "humanInteractionMode": "none",
+  "adversarial": false,
+  "budget": {
+    "maxCostUsd": 1.5,
+    "maxTokens": 150000,
+    "maxTurns": 24,
+    "maxWallTimeMs": 600000
+  }
+}
