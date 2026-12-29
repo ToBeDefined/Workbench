@@ -135,3 +135,55 @@ fn count_line_delta(old: &str, new: &str) -> (i64, i64) {
     let dels: i64 = counts.values().filter(|&&v| v > 0).sum();
     (adds, dels)
 }
+
+pub async fn repo_tree(cwd: &str, subdir: &str, limit: i64) -> RpcResult<Value> {
+    let root = std::fs::canonicalize(cwd).map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
+    let rel = subdir.trim().trim_matches('/');
+    if rel.split('/').any(|seg| seg == ".." || seg == ".git") { return Err(RpcError::forbidden("路径越界不允许")); }
+    let target = if rel.is_empty() { root.clone() } else { root.join(rel) };
+    let canon = std::fs::canonicalize(&target).map_err(|e| RpcError::not_found(format!("目录不存在: {}", e)))?;
+    if !canon.starts_with(&root) { return Err(RpcError::forbidden("目录越界")); }
+    let lim = limit.clamp(1, 500) as usize;
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    let rd = std::fs::read_dir(&canon).map_err(RpcError::internal)?;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if matches!(name.as_str(), ".git" | "node_modules" | "target" | "DerivedData" | ".gradle" | "Pods" | ".build") { continue; }
+        let ft = match e.file_type() { Ok(f) => f, Err(_) => continue };
+        let p = e.path();
+        let rel_p = p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+        if ft.is_dir() {
+            dirs.push(json!({ "name": name, "path": rel_p, "isDir": true, "size": 0 }));
+        } else if ft.is_file() {
+            let sz = e.metadata().map(|m| m.len()).unwrap_or(0);
+            files.push(json!({ "name": name, "path": rel_p, "isDir": false, "size": sz }));
+        }
+    }
+    dirs.sort_by_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
+    files.sort_by_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
+    dirs.extend(files);
+    dirs.truncate(lim);
+    let parent: Value = if rel.is_empty() { Value::Null } else {
+        let pdir = std::path::Path::new(rel).parent().map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        json!(pdir)
+    };
+    Ok(json!({ "cwd": root.to_string_lossy(), "subdir": rel, "parent": parent, "entries": dirs }))
+}
+
+pub async fn repo_read_file(cwd: &str, rel: &str) -> RpcResult<Value> {
+    let r = rel.trim();
+    if r.is_empty() || r.starts_with(".git/") || r == ".git" { return Err(RpcError::forbidden("不允许读取该路径")); }
+    let full = {
+        let p = std::path::Path::new(r);
+        if p.is_absolute() { r.to_string() } else { std::path::Path::new(cwd).join(p).to_string_lossy().into_owned() }
+    };
+    let content = crate::drivers::read_workspace_file(cwd, &full).map_err(|e| RpcError::forbidden(e))?;
+    let total_bytes = content.len();
+    let max_chars = 512 * 1024;
+    let (text, truncated) = if content.len() > max_chars {
+        (truncate_chars(&content, max_chars), true)
+    } else { (content, false) };
+    let lines = text.lines().count();
+    Ok(json!({ "path": r, "content": text, "truncated": truncated, "totalBytes": total_bytes, "lines": lines }))
+}

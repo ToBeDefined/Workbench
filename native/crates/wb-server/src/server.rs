@@ -185,7 +185,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
     store.reconcile_leases().await.ok();
 
     let supervisor = Arc::new(Supervisor::new(config.home.clone(), config.omp_bin.clone()));
-    let gitlab = GitlabClient::from_env();
+    let gitlab = GitlabClient::from_env().with_runtime(store.clone(), config.home.clone());
     let auth = crate::auth::AuthManager::load_or_init(store.clone(), &config.home);
     let (shutdown_tx, _) = watch::channel(false);
 
@@ -565,7 +565,22 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                 }
             }
 
+            if mode == "workflow" {
+                let ws: crate::workflow::WorkflowSpec = match &req.workflow_spec {
+                    Some(v) => serde_json::from_value(v.clone()).map_err(|e| RpcError::invalid(format!("workflowSpec 格式错误: {}", e)))?,
+                    None => crate::workflow::builtin_workflow(&req.goal, req.cwd.as_deref().unwrap_or(""), req.mobile.clone()),
+                };
+                if let Err(e) = crate::workflow::validate_dag(&ws) { return Err(RpcError::invalid(e)); }
+                req.workflow_spec = Some(serde_json::to_value(&ws).unwrap_or(Value::Null));
+            }
             let (task, reused) = state.store.create_task(&req, &mode).await?;
+            if let Some(ms) = &req.mobile {
+                let js = serde_json::to_string(ms).unwrap_or_default();
+                state.store.set_task_mobile_spec(&task.id, &js).await?;
+            }
+            if let Some(ws) = &req.workflow_spec {
+                state.store.set_task_workflow_spec(&task.id, &ws.to_string()).await?;
+            }
             if let Some(cmd) = &req.driver_command {
                 state.supervisor.driver_env_extra.lock().unwrap().insert(format!("__task_driver:{}", task.id), cmd.clone());
             }
@@ -891,6 +906,133 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             state.auth.create_token(&format!("stepup:{}", auth.principal), vec!["gate:resolve".into(), "gate:resolve:elevated".into()], Some(5 * 60_000), params.get("jwk").cloned(), "step_up").await
         }
 
+        "repo.tree" => {
+            need_scope(auth, "local:read")?;
+            let cwd = params.get("cwd").or_else(|| params.get("repoPath")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("cwd required"))?;
+            let sub = params.get("subdir").and_then(Value::as_str).unwrap_or("");
+            let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(300);
+            crate::gitops::repo_tree(cwd, sub, lim).await
+        }
+        "repo.file" => {
+            need_scope(auth, "local:read")?;
+            let cwd = params.get("cwd").or_else(|| params.get("repoPath")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("cwd required"))?;
+            let rel = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
+            crate::gitops::repo_read_file(cwd, rel).await
+        }
+        "mobile.devices" => {
+            need_scope(auth, "local:read")?;
+            Ok(crate::mobile::list_mobile_devices(&state.store, params.get("platform").and_then(Value::as_str)).await)
+        }
+        "mobile.runs" => {
+            need_scope(auth, "local:read")?;
+            let tid = params.get("taskId").and_then(Value::as_str).map(|s| s.to_string());
+            let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(20);
+            Ok(json!({ "runs": state.store.list_mobile_runs(tid, lim).await }))
+        }
+        "mobile.artifact" => {
+            need_scope(auth, "local:read")?;
+            let pstr = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
+            let base_dir = std::fs::canonicalize(state.store.artifacts_dir()).map_err(|_| RpcError::not_found("artifacts dir not found"))?;
+            let canon = std::fs::canonicalize(pstr).map_err(|_| RpcError::not_found("screenshot artifact not found"))?;
+            if !canon.starts_with(&base_dir) { return Err(RpcError::forbidden("artifact path must be inside wb-server artifacts dir")); }
+            if canon.extension().and_then(|s| s.to_str()) != Some("png") { return Err(RpcError::invalid("only png screenshot artifacts are served")); }
+            let meta = std::fs::metadata(&canon).map_err(RpcError::internal)?;
+            if meta.len() > 12 * 1024 * 1024 { return Err(RpcError::invalid("screenshot file exceeds 12MB")); }
+            use base64::Engine;
+            let bytes = std::fs::read(&canon).map_err(RpcError::internal)?;
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            Ok(json!({ "path": canon.to_string_lossy(), "bytes": bytes.len(), "base64": b64 }))
+        }
+        "mobile.verify" => {
+            need_scope(auth, "task:submit")?;
+            let tid_opt = params.get("taskId").and_then(Value::as_str).map(|s| s.to_string());
+            let mut task_rec = None;
+            if let Some(tid) = &tid_opt {
+                task_rec = state.store.get_task(tid).await?.or(None);
+                if task_rec.is_none() { return Err(RpcError::not_found("task not found")); }
+            }
+            let m_spec: crate::mobile::MobileVerifySpec = if let Some(sv) = params.get("spec") {
+                serde_json::from_value(sv.clone()).map_err(|e| RpcError::invalid(format!("invalid mobile spec: {}", e)))?
+            } else if let Some(tid) = &tid_opt {
+                if let Some(ms) = state.store.get_task_mobile_spec(tid).await { ms }
+                else { return Err(RpcError::invalid("no mobileSpec on task and no spec param provided")); }
+            } else { return Err(RpcError::invalid("either taskId or spec is required")); };
+            let cwd_str = params.get("cwd").and_then(Value::as_str).map(|s| s.to_string())
+                .or_else(|| task_rec.as_ref().map(|t| t.effective_cwd.clone())).unwrap_or_else(|| ".".into());
+            let run_task_id = tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
+            let st_c = state.store.clone();
+            let cwd_p = std::path::PathBuf::from(cwd_str);
+            if params.get("background").and_then(Value::as_bool).unwrap_or(true) {
+                let bg_tid = run_task_id.clone();
+                tokio::spawn(async move {
+                    let r = crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec).await;
+                    st_c.append_event(Some(bg_tid.clone()), None, "mobile_adhoc_done", json!({ "passed": r.passed })).await.ok();
+                });
+                Ok(json!({ "started": true, "taskId": run_task_id }))
+            } else {
+                let r = crate::mobile::run_mobile_verify(&st_c, &run_task_id, &cwd_p, &m_spec).await;
+                Ok(crate::mobile::to_value(&r))
+            }
+        }
+        "mobile.boot" => {
+            need_scope(auth, "local:control")?;
+            let dk = params.get("deviceKey").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("deviceKey required"))?;
+            Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk).await? }))
+        }
+        "mobile.shutdown" => {
+            need_scope(auth, "local:control")?;
+            let dk = params.get("deviceKey").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("deviceKey required"))?;
+            Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk).await? }))
+        }
+        "workflow.nodes" => {
+            need_scope(auth, "local:read")?;
+            let tid = params.get("taskId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            Ok(json!({ "nodes": state.store.list_workflow_nodes(tid).await, "spec": state.store.get_workflow_spec(tid).await }))
+        }
+        "settings.get" => {
+            need_scope(auth, "local:read")?;
+            let key = params.get("key").and_then(Value::as_str).unwrap_or("");
+            if !is_allowed_setting_key(key) { return Err(RpcError::forbidden("setting key not in allowlist")); }
+            Ok(json!({ "key": key, "value": state.store.meta_get(key).await }))
+        }
+        "settings.set" => {
+            need_scope(auth, "local:control")?;
+            let key = params.get("key").and_then(Value::as_str).unwrap_or("");
+            if !is_allowed_setting_key(key) { return Err(RpcError::forbidden("setting key not in allowlist")); }
+            let val = params.get("value").and_then(Value::as_str).unwrap_or("");
+            state.store.meta_set(key, val).await?;
+            Ok(json!({ "ok": true }))
+        }
+        "gitlab.getConfig" => {
+            need_scope(auth, "local:read")?;
+            Ok(state.gitlab.public_config().await)
+        }
+        "gitlab.setConfig" => {
+            need_scope(auth, "local:control")?;
+            if !auth.full { return Err(RpcError::forbidden("GitLab credentials can only be configured from local UDS").with_reason("local_only")); }
+            if let Some(u) = params.get("baseUrl").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                state.gitlab.set_base_url(u).await?;
+            }
+            if let Some(t) = params.get("token").and_then(Value::as_str) {
+                state.gitlab.save_token(t).await?;
+            }
+            Ok(state.gitlab.public_config().await)
+        }
+        "gitlab.testConnection" => {
+            need_scope(auth, "local:read")?;
+            state.gitlab.test_connection().await
+        }
+        "gitlab.listProjects" => {
+            need_scope(auth, "local:read")?;
+            state.gitlab.list_projects(params.get("search").and_then(Value::as_str)).await
+        }
+        "gitlab.getMr" => {
+            need_scope(auth, "local:read")?;
+            let pid = params.get("projectId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("projectId required"))?;
+            let iid = params.get("iid").and_then(Value::as_i64).ok_or_else(|| RpcError::invalid("iid required"))?;
+            state.gitlab.get_mr(pid, iid).await
+        }
+
         "mr.list" => {
             need_scope(auth, "local:read")?;
             if let Some(pid) = params.get("projectId").and_then(Value::as_str) {
@@ -1029,4 +1171,8 @@ async fn handle_generic_subscribe(
     subs.lock().insert(sub_id.clone(), SubSpec { channel: channel.clone(), kind: "events".into(), topic: "events".into(), task_id: task_id.clone(), last_seq: last_seq.clone() });
     replay_events_catchup(state, &task_id, &last_seq, &channel, out_tx).await?;
     Ok(json!({ "subscriptionId": sub_id, "subscribed": true }))
+}
+
+fn is_allowed_setting_key(k: &str) -> bool {
+    matches!(k, "gitlab.baseUrl" | "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel")
 }

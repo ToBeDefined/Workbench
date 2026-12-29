@@ -143,6 +143,10 @@ impl Supervisor {
 
     async fn run_loop(&self, state: Arc<AppState>, task_id: String, rt: Arc<TaskRuntime>, first_prompt: Option<String>) -> anyhow::Result<()> {
         let mut task = self.store_task(&state.store, &task_id).await?;
+        if task.mode == "workflow" {
+            let wf_fut: std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>> = Box::pin(crate::workflow::run_workflow_loop(self, &state, &task_id, &rt, first_prompt));
+            return wf_fut.await;
+        }
         let mut ws = rt.workspace.lock().clone();
 
         if ws.is_none() {
@@ -377,9 +381,38 @@ impl Supervisor {
 
                 let cmds = task.verify_commands.clone();
 
-                let ver = verify::execute_verification(&cmds, std::path::Path::new(&eff_cwd), &prot_snap, verify::VERIFY_TIMEOUT_MS).await;
+                let mut ver = verify::execute_verification(&cmds, std::path::Path::new(&eff_cwd), &prot_snap, verify::VERIFY_TIMEOUT_MS).await;
                 let artifact_name = format!("verify-attempt-{}.log", attempt);
                 let log_path = verify::write_artifact(&state.store.artifacts_dir(), &task_id, &artifact_name, &ver.full_log);
+
+                if (ver.status == "passed" || ver.status == "none_configured") && task.mode != "session" {
+                    if let Some(m_spec) = state.store.get_task_mobile_spec(&task_id).await {
+                        state.store.append_event(Some(task_id.clone()), None, "mobile_verify_started", json!({ "platform": m_spec.platform, "attempt": attempt })).await.ok();
+                        let m_res = crate::mobile::run_mobile_verify(&state.store, &task_id, std::path::Path::new(&eff_cwd), &m_spec).await;
+                        if m_res.status == "infra_busy" {
+                            state.store.create_gate(Some(task_id.clone()), "device_busy", "移动设备/模拟器正被占用", &m_res.summary, "medium", &json!({ "kind": "device_busy" }),
+                                vec![GateChoice { id: "retry_pool".into(), label: "重试验证".into() }, GateChoice { id: "abort".into(), label: "终止任务".into() }], Some("retry_pool".into()), json!({}), None).await.ok();
+                            state.store.patch_task(&task_id, json!({ "status": "stagnated", "activeRunId": Value::Null })).await.ok();
+                            state.hub.publish_push("overview", json!({ "reason": "device_busy", "taskId": task_id }));
+                            *rt.driver.lock().await = Some(handle);
+                            hb_stop.store(true, Ordering::SeqCst);
+                            return Ok(());
+                        }
+                        ver.summary = format!("{}\n\n[移动端验证] {}", ver.summary, m_res.summary);
+                        if let Some(obj) = ver.log_digest.as_object_mut() {
+                            obj.insert("mobile".into(), crate::mobile::to_value(&m_res));
+                            if !m_res.screenshots.is_empty() {
+                                obj.insert("mobileScreenshots".into(), json!(m_res.screenshots));
+                            }
+                        }
+                        if m_res.passed {
+                            ver.status = "passed".into();
+                        } else {
+                            ver.status = "failed".into();
+                            ver.signature_hash = sha256_hex(format!("mobile:{}:{}", m_res.platform, m_res.summary).as_bytes());
+                        }
+                    }
+                }
 
                 let ver_rec = VerificationRecord {
                     id: new_id("ver"), task_id: task_id.clone(), run_id: Some(run_id.clone()), attempt,
@@ -1053,7 +1086,7 @@ impl Supervisor {
                     self.cancel_task(state, tid).await.ok();
                 }
             }
-            "infra_paused" | "pool_exhausted" => {
+            "infra_paused" | "pool_exhausted" | "device_busy" => {
                 if choice == "retry_launch" || choice == "retry_pool" || choice == "allow_once" {
                     state.store.patch_task(tid, json!({ "status": "ready", "repeatFailCount": 0 })).await.ok();
                     self.spawn_loop(state.clone(), tid, None).await.ok();

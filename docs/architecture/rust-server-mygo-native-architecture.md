@@ -68,6 +68,9 @@
 │              db.rs (独立 SQLite 线程, WAL, DDL/索引, 备份关闭)          │
 │              hub.rs (进程内事件/推送/topic 广播总线)                    │
 ├──────────────────────────────────────────────────────────────────────┤
+│ 工作流/移动: workflow.rs (声明式 DAG 多节点引擎, 并行子任务与门禁)     │
+│              mobile.rs (iOS/Android 无头构建装机/UI断言/截图流水线)   │
+├──────────────────────────────────────────────────────────────────────┤
 │ 驱动与内核层:                                                        │
 │  drivers.rs: omp RPC v2 (主力, 含 rpc_chunk base64 重组/协议协商)       │
 │              + 通用 ACP v1 stdio client (连接外部 ACP agent)          │
@@ -184,3 +187,15 @@
   - `kv.json` 的 `localBridge` 指向 `~/.workbench/wb.sock` 与 `~/.workbench/bin/wb-stdio-bridge`。
   - `settings.json` 的 `agents.custom` 中 `wb-omp` 已原地更新指向 `~/.workbench/bin/wb-server acp-stdio --socket ~/.workbench/wb.sock`，原有自定义 agent（`kimi-code`、`cursor`）完整保留（修改前均已时间戳备份到 `~/.workbench/backups/`）。
   - 在 Tern 命令面板中可用的命令：`Workbench: Open Attention Inbox`（打开 Mission Control 标签页）、`Workbench: Open Mission Warroom Tab (3-pane)`、`Workbench: Open Cockpit in New Tern Window`（新开独立 Tern 窗口）、`Workbench: Open Omni Composer`（快捷键 `ctrl+alt+space`）；状态栏也有 `Workbench` 挂件。
+
+
+---
+
+## 9. 全部剩余目标收口（2026-12-30 第三轮：移动闭环、DAG 引擎、MR/代码面板、远程客户端与 UI 重塑）
+
+- **移动端一体化闭环**：新增 `mobile.rs`，在 Supervisor `verifying` 阶段接入 iOS（baguette + simctl）与 Android（adb + uiautomator）无头设备租约、构建、安装、启动、UI 操作/文本断言与 PNG 截图取证，失败证据回投自修复（`infra_busy` 转 `device_busy` Gate 不烧模型预算）。已在本机真实 iOS 模拟器与 `-no-window` Android 模拟器上实测通过（详见 [`./mobile-and-workflow-pipeline.md`](./mobile-and-workflow-pipeline.md)）。
+- **声明式 DAG 工作流**：新增 `workflow.rs`，`mode: "workflow"` 真正进入多节点有向无环图执行器（Kahn 环检测、`maxParallel` 有界并发、子任务隔离租约、上游产出摘要注入、失败 Gate 支持 `retry_node`/`skip_node`/`abort`、父任务 `work_units` 进度投影）。
+- **GitLab MR 与代码浏览**：后端新增 `gitlab.listProjects`（项目搜索）、`gitlab.getMr`、`gitlab.testConnection`、`gitlab.getConfig`、`gitlab.setConfig`（Token 写入 0700 私有目录的 0600 文件，永不进 SQLite 也不回显，且仅允许本机 UDS 写入）、`repo.tree` 与 `repo.file`（沙箱路径保护）。MyGo App 新增 **GitLab MR** 面板（项目搜索/状态筛选/MR 列表/原生 `DiffView` 展示 MR 变更/创建强制 `Draft:` 前缀 MR）和 **代码浏览** 面板（原生 `editor.View` 只读语法高亮 + 行号 + 自定义深色主题）。已对本地真实 HTTP 模拟 GitLab 服务器完成集成测试。
+- **MyGo App 远程客户端**：`internal/rpc/wsclient.go` 基于纯 Go `coder/websocket` + `crypto/tls`（默认严格系统根证书校验、支持自定义 PEM CA）实现 WebSocket 长连接、`auth.login`（Ed25519 DPoP 证明，`jti` 每次随机，`htu` 绑定）鉴权后再置为在线、自动重连、心跳与 `StepUpAndRelogin`（TOTP 换 5 分钟提权 token 并在原连接重登更新 scope）。设备私钥存放在 `~/.workbench/desktop-dpop.key`（`0600`）。「连接与设置」页支持一键通过本机 UDS 临时连接签发绑定本机公钥的远程 Token、一键切换 UDS/WSS；远程审批高危 Gate 遇到 `step_up_required` 时自动弹出 TOTP 输入对话框并在提权后自动重试原操作。已用 Go 端到端测试连接真实 TLS `wb-server` 验证通过。
+- **UI 全面重塑与离屏像素审查**：按 `docs/design/mygo-native-ui-design-system.md` 建立设计系统（冷调墨蓝石板底色 + 唯一信号青绿强调色、发丝边框与层级圆角梯度、左对齐侧栏分组导航、KPI 指标条、驾驶舱四阶段步条 + 子标签 + 常驻插话栏；原生 `DiffView` 与 `editor.View` 应用自定义深色 `Theme` 及 `Width(Fill)/Height(Fill)` 尺寸）。使用 `ui.Tester.Image()`（纯 CPU 光栅化，不开窗口）渲染 10 张界面截图逐张审查并修复了非激活按钮回退白底、导航文字居中、徽章横向拉伸、编辑器尺寸塌缩等问题；`WB_UI_PREVIEW_DIR` 环境变量可随时重生成审查图。
+- **Schema 契约**：`wb-server schema` / `contracts/wb-server-schemas.json` 现导出 **20 个**核心类型（新增 `mobileStep`、`mobileVerifySpec`、`mobileRunResult`、`workflowNodeSpec`、`workflowSpec`）。

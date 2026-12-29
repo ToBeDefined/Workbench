@@ -19,41 +19,60 @@ func Sig[T any](v T) *ui.Signal[T] {
 }
 
 type Store struct {
-	caller rpc.Caller
+	caller      rpc.Caller
+	callerMu    sync.RWMutex
+	managed     rpc.ManagedClient
+	bindCancel  context.CancelFunc
+	dpopKey     *rpc.DPoPKey
+	dpopOnce    sync.Once
+	stepUpRetry func()
+	LocalSocket string
+
+	Mobile             *MobileUIState
+	MR                 *MRUIState
+	Code               *CodeUIState
+	Settings           *SettingsUIState
+	DetailTab          *ui.Signal[string]
+	OverviewFilter     *ui.Signal[string]
+	LaunchMobileOn     *ui.Signal[bool]
+	LaunchMobilePlat   *ui.Signal[string]
+	LaunchMobileAssert *ui.Signal[string]
+	LaunchProtected    *ui.Signal[string]
+
 	poster func(func())
 
-	Connected   *ui.Signal[bool]
-	ActiveTab   *ui.Signal[string]
-	SelectedID  *ui.Signal[string]
-	Overview    *ui.Signal[model.Overview]
-	Ledger      *ui.Signal[model.Mission]
-	Resources   *ui.Signal[model.Resources]
-	DiffFiles   *ui.Signal[[]model.DiffFile]
-	DiffSelIdx  *ui.Signal[int]
-	DiffLayout  *ui.Signal[string]
-	StreamText  *ui.Signal[string]
-	Gates       *ui.Signal[[]model.Gate]
+	Connected  *ui.Signal[bool]
+	ActiveTab  *ui.Signal[string]
+	SelectedID *ui.Signal[string]
+	Overview   *ui.Signal[model.Overview]
+	Ledger     *ui.Signal[model.Mission]
+	Resources  *ui.Signal[model.Resources]
+	DiffFiles  *ui.Signal[[]model.DiffFile]
+	DiffSelIdx *ui.Signal[int]
+	DiffLayout *ui.Signal[string]
+	StreamText *ui.Signal[string]
+	Gates      *ui.Signal[[]model.Gate]
 
 	// Launch form
-	LaunchGoal    *ui.Signal[string]
-	LaunchCwd     *ui.Signal[string]
-	LaunchVerify  *ui.Signal[string]
-	LaunchMode    *ui.Signal[string]
-	LaunchIso     *ui.Signal[string]
-	LaunchAuto    *ui.Signal[string]
-	LaunchDriver  *ui.Signal[string]
-	LaunchAcpCmd  *ui.Signal[string]
-	LaunchBusy    *ui.Signal[bool]
+	LaunchGoal   *ui.Signal[string]
+	LaunchCwd    *ui.Signal[string]
+	LaunchVerify *ui.Signal[string]
+	LaunchMode   *ui.Signal[string]
+	LaunchIso    *ui.Signal[string]
+	LaunchAuto   *ui.Signal[string]
+	LaunchDriver *ui.Signal[string]
+	LaunchAcpCmd *ui.Signal[string]
+	LaunchBusy   *ui.Signal[bool]
 
 	// Steer
 	SteerText *ui.Signal[string]
 	SteerMode *ui.Signal[string]
 
 	// Omni modal
-	OmniOpen   *ui.Signal[bool]
-	OmniGoal   *ui.Signal[string]
-	OmniMode   *ui.Signal[string]
-	OmniWarroom *ui.Signal[bool]
+	OmniOpen      *ui.Signal[bool]
+	OmniGoal      *ui.Signal[string]
+	OmniMode      *ui.Signal[string]
+	OmniWarroom   *ui.Signal[bool]
 	WarroomOpened *ui.Signal[string] // last taskId for which warroom layout was requested
 
 	PoolPath *ui.Signal[string]
@@ -68,21 +87,21 @@ type Store struct {
 }
 
 func New(caller rpc.Caller) *Store {
-	return &Store{
+	s := &Store{
 		caller: caller,
 		poster: func(f func()) { f() },
 
-		Connected:   Sig(true),
-		ActiveTab:   Sig("attention"),
-		SelectedID:  Sig(""),
-		Overview:    Sig(model.Overview{}),
-		Ledger:      Sig(model.Mission{}),
-		Resources:   Sig(model.Resources{}),
-		DiffFiles:   Sig([]model.DiffFile{}),
-		DiffSelIdx:  Sig(0),
-		DiffLayout:  Sig("split"),
-		StreamText:  Sig(""),
-		Gates:       Sig([]model.Gate{}),
+		Connected:  Sig(true),
+		ActiveTab:  Sig("attention"),
+		SelectedID: Sig(""),
+		Overview:   Sig(model.Overview{}),
+		Ledger:     Sig(model.Mission{}),
+		Resources:  Sig(model.Resources{}),
+		DiffFiles:  Sig([]model.DiffFile{}),
+		DiffSelIdx: Sig(0),
+		DiffLayout: Sig("split"),
+		StreamText: Sig(""),
+		Gates:      Sig([]model.Gate{}),
 
 		LaunchGoal:   Sig(""),
 		LaunchCwd:    Sig(""),
@@ -107,7 +126,53 @@ func New(caller rpc.Caller) *Store {
 
 		Notice:     Sig(""),
 		NoticeTone: Sig("info"),
+
+		DetailTab:          Sig("plan"),
+		OverviewFilter:     Sig("all"),
+		LaunchMobileOn:     Sig(false),
+		LaunchMobilePlat:   Sig("ios"),
+		LaunchMobileAssert: Sig(""),
+		LaunchProtected:    Sig(""),
 	}
+	s.caller = caller
+	s.Mobile = newMobileUIState()
+	s.MR = newMRUIState()
+	s.Code = newCodeUIState()
+	s.Settings = newSettingsUIState()
+	if uc, ok := caller.(*rpc.Client); ok {
+		s.LocalSocket = uc.SocketPath()
+	}
+	s.LocalSocket = orDefault(s.LocalSocket, defaultLocalSocket())
+	return s
+}
+
+func orDefault(v, def string) string {
+	if v != "" {
+		return v
+	}
+	return def
+}
+
+func (s *Store) getCaller() rpc.Caller {
+	s.callerMu.RLock()
+	defer s.callerMu.RUnlock()
+	return s.caller
+}
+
+func (s *Store) callWithTimeout(method string, params any, out any, d time.Duration) error {
+	c := s.getCaller()
+	if tc, ok := c.(interface {
+		CallTimeout(string, any, any, time.Duration) error
+	}); ok {
+		return tc.CallTimeout(method, params, out, d)
+	}
+	return c.Call(method, params, out)
+}
+
+func (s *Store) getManaged() rpc.ManagedClient {
+	s.callerMu.RLock()
+	defer s.callerMu.RUnlock()
+	return s.managed
 }
 
 // SetPoster sets the main-thread dispatcher (e.g. ui.Context.Post). Safe to call once at view mount.
@@ -123,7 +188,11 @@ func (s *Store) onUI(f func()) {
 	s.mu.Lock()
 	p := s.poster
 	s.mu.Unlock()
-	if p != nil { p(f) } else { f() }
+	if p != nil {
+		p(f)
+	} else {
+		f()
+	}
 }
 
 func (s *Store) setNotice(msg, tone string) {
@@ -133,46 +202,80 @@ func (s *Store) setNotice(msg, tone string) {
 	})
 }
 
-// BindClient wires push handlers, status and reconnect refresh on a real rpc.Client.
+// BindClient wires push handlers, status and reconnect refresh on a real rpc.Client (local UDS).
 func (s *Store) BindClient(ctx context.Context, c *rpc.Client) {
-	c.SetHandlers(
+	s.LocalSocket = orDefault(s.LocalSocket, c.SocketPath())
+	s.connectManagedWithCtx(ctx, c)
+}
+
+func (s *Store) connectManaged(c rpc.ManagedClient) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.callerMu.Lock()
+	oldCancel := s.bindCancel
+	s.bindCancel = cancel
+	s.callerMu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
+	s.connectManagedWithCtx(ctx, c)
+}
+
+func (s *Store) connectManagedWithCtx(ctx context.Context, m rpc.ManagedClient) {
+	s.callerMu.Lock()
+	oldManaged := s.managed
+	s.caller = m
+	s.managed = m
+	s.callerMu.Unlock()
+
+	if oldManaged != nil && oldManaged != m {
+		oldManaged.Close()
+	}
+
+	m.SetHandlers(
 		func(connected bool) {
+			if s.getManaged() != m {
+				return
+			}
 			s.onUI(func() { s.Connected.Set(connected) })
 		},
 		func(ch string, data json.RawMessage) {
 			s.handlePush(ch, data)
 		},
 		func() {
-			// on (re)connect: re-subscribe and pull fresh snapshots
+			if s.getManaged() != m {
+				return
+			}
 			s.subscribeStreams()
 			s.RefreshOverview()
 			s.RefreshLedger()
 		},
 	)
-	c.StartLifecycle(ctx)
-	// Kick initial load immediately (Call auto-dials fast path).
+	m.StartLifecycle(ctx)
 	s.RefreshOverview()
 	go func() {
-		// ensure subscriptions registered after initial connection settles
 		time.Sleep(150 * time.Millisecond)
 		s.subscribeStreams()
 	}()
 }
 
 func (s *Store) subscribeStreams() {
-	_ = s.caller.Call("bridge.subscribe", map[string]any{
+	_ = s.getCaller().Call("bridge.subscribe", map[string]any{
 		"channel": "wb_domain_events", "subscriptionId": "wb_domain_events",
 		"method": "events.subscribe", "params": map[string]any{"channel": "wb_domain_events"}, "afterSeq": 0,
 	}, nil)
-	_ = s.caller.Call("live.subscribe", map[string]any{"channel": "wb_hub_push", "topic": "*"}, nil)
+	_ = s.getCaller().Call("live.subscribe", map[string]any{"channel": "wb_hub_push", "topic": "*"}, nil)
 }
 
 func (s *Store) handlePush(channel string, raw json.RawMessage) {
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil { return }
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return
+	}
 
 	if channel == "wb_domain_events" {
-		if f := s.onPushEvent; f != nil { f(m) }
+		if f := s.onPushEvent; f != nil {
+			f(m)
+		}
 		tid, _ := m["taskId"].(string)
 		s.scheduleRefresh(tid)
 		return
@@ -208,7 +311,9 @@ func (s *Store) scheduleRefresh(taskID string) {
 		})
 	}
 	if taskID != "" && taskID == s.SelectedID.Get() {
-		if s.ledgerTimer != nil { s.ledgerTimer.Stop() }
+		if s.ledgerTimer != nil {
+			s.ledgerTimer.Stop()
+		}
 		s.ledgerTimer = time.AfterFunc(250*time.Millisecond, func() { s.RefreshLedger() })
 	}
 }
@@ -226,13 +331,31 @@ func (s *Store) SetTab(tab string) {
 		s.LoadDiff()
 	case "detail":
 		s.RefreshLedger()
+		tid := s.SelectedID.Get()
+		if tid != "" {
+			s.LoadMobileRunsFor(tid)
+		}
+	case "mobile":
+		s.RefreshMobileDevices()
+		s.LoadRecentMobileRuns()
+	case "mr":
+		s.InitMRDefaults()
+	case "code":
+		if s.Code.Root.Get() == "" {
+			s.OpenCodeRoot("")
+		} else {
+			s.LoadCodeTree(s.Code.Subdir.Get())
+		}
+	case "settings":
+		s.PrepareDPoPKeyForUI()
+		s.LoadGitLabSettings()
 	}
 }
 
 func (s *Store) RefreshOverview() {
 	go func() {
 		var ov model.Overview
-		if err := s.caller.Call("workbench.overview", map[string]any{"limit": 100}, &ov); err != nil {
+		if err := s.getCaller().Call("workbench.overview", map[string]any{"limit": 100}, &ov); err != nil {
 			s.setNotice("连接 Server 失败: "+err.Error(), "bad")
 			return
 		}
@@ -248,7 +371,7 @@ func (s *Store) RefreshGates() {
 		var res struct {
 			Gates []model.Gate `json:"gates"`
 		}
-		if err := s.caller.Call("gate.list", map[string]any{"limit": 200}, &res); err == nil {
+		if err := s.getCaller().Call("gate.list", map[string]any{"limit": 200}, &res); err == nil {
 			s.onUI(func() { s.Gates.Set(res.Gates) })
 		}
 	}()
@@ -256,13 +379,17 @@ func (s *Store) RefreshGates() {
 
 func (s *Store) RefreshLedger() {
 	tid := s.SelectedID.Get()
-	if tid == "" { return }
+	if tid == "" {
+		return
+	}
 	go func() {
 		var m model.Mission
-		if err := s.caller.Call("workbench.mission", map[string]any{"taskId": tid}, &m); err != nil {
+		if err := s.getCaller().Call("workbench.mission", map[string]any{"taskId": tid}, &m); err != nil {
 			return
 		}
-		if s.SelectedID.Get() != tid { return }
+		if s.SelectedID.Get() != tid {
+			return
+		}
 		s.onUI(func() { s.Ledger.Set(m) })
 	}()
 }
@@ -270,7 +397,7 @@ func (s *Store) RefreshLedger() {
 func (s *Store) RefreshResources() {
 	go func() {
 		var r model.Resources
-		if err := s.caller.Call("workbench.resources", map[string]any{}, &r); err == nil {
+		if err := s.getCaller().Call("workbench.resources", map[string]any{}, &r); err == nil {
 			s.onUI(func() { s.Resources.Set(r) })
 		}
 	}()
@@ -284,6 +411,7 @@ func (s *Store) SelectTask(taskID string) {
 	})
 	s.RefreshLedger()
 	s.LoadDiffFor(taskID)
+	s.LoadMobileRunsFor(taskID)
 }
 
 func splitVerify(text string) []string {
@@ -291,14 +419,18 @@ func splitVerify(text string) []string {
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		t := strings.TrimSpace(p)
-		if t != "" { out = append(out, t) }
+		if t != "" {
+			out = append(out, t)
+		}
 	}
 	return out
 }
 
 func (s *Store) resolveDriverKind() string {
 	dk := s.LaunchDriver.Get()
-	if dk == "" { dk = "omp-rpc" }
+	if dk == "" {
+		dk = "omp-rpc"
+	}
 	if acpCmd := strings.TrimSpace(s.LaunchAcpCmd.Get()); acpCmd != "" {
 		return "acp:" + acpCmd
 	}
@@ -306,15 +438,34 @@ func (s *Store) resolveDriverKind() string {
 }
 
 func (s *Store) buildLaunchParams(goal, mode, cwd, iso, prof string) map[string]any {
-	if mode == "" || mode == "auto" { mode = "autonomy" }
+	if mode == "" || mode == "auto" {
+		mode = "autonomy"
+	}
 	p := map[string]any{
 		"goal": goal, "mode": mode,
 		"driverKind": s.resolveDriverKind(), "isolationMode": iso, "autonomyProfile": prof,
 		"idempotencyKey": "mygo-" + time.Now().Format("20060102150405.000"),
 	}
-	if cwd != "" { p["cwd"] = cwd }
+	if cwd != "" {
+		p["cwd"] = cwd
+	}
 	vc := splitVerify(s.LaunchVerify.Get())
-	if len(vc) > 0 { p["verifyCommands"] = vc }
+	if len(vc) > 0 {
+		p["verifyCommands"] = vc
+	}
+	if pr := strings.TrimSpace(s.LaunchProtected.Get()); pr != "" {
+		p["protectedPaths"] = splitVerify(pr)
+	}
+	if s.LaunchMobileOn.Get() {
+		plat := s.LaunchMobilePlat.Get()
+		if plat == "" {
+			plat = "ios"
+		}
+		p["mobile"] = map[string]any{
+			"platform": plat,
+			"steps":    buildMobileStepsFromText(s.LaunchMobileAssert.Get(), ""),
+		}
+	}
 	return p
 }
 
@@ -324,18 +475,24 @@ func (s *Store) LaunchFromForm() {
 		s.setNotice("请先输入任务目标（Goal）", "bad")
 		return
 	}
-	if s.LaunchBusy.Get() { return }
+	if s.LaunchBusy.Get() {
+		return
+	}
 	iso := s.LaunchIso.Get()
-	if iso == "" { iso = "auto" }
+	if iso == "" {
+		iso = "auto"
+	}
 	prof := s.LaunchAuto.Get()
-	if prof == "" { prof = "A2" }
+	if prof == "" {
+		prof = "A2"
+	}
 	params := s.buildLaunchParams(goal, s.LaunchMode.Get(), strings.TrimSpace(s.LaunchCwd.Get()), iso, prof)
 
 	s.LaunchBusy.Set(true)
 	go func() {
 		defer s.onUI(func() { s.LaunchBusy.Set(false) })
 		var res model.LaunchResult
-		if err := s.caller.Call("workbench.launch", params, &res); err != nil {
+		if err := s.getCaller().Call("workbench.launch", params, &res); err != nil {
 			s.setNotice("发起失败: "+err.Error(), "bad")
 			return
 		}
@@ -358,16 +515,20 @@ func (s *Store) LaunchOmni() {
 		return
 	}
 	mode := s.OmniMode.Get()
-	if mode == "" { mode = "autonomy" }
+	if mode == "" {
+		mode = "autonomy"
+	}
 	cwd := strings.TrimSpace(s.LaunchCwd.Get())
 	iso := s.LaunchIso.Get()
-	if iso == "" { iso = "auto" }
+	if iso == "" {
+		iso = "auto"
+	}
 	params := s.buildLaunchParams(goal, mode, cwd, iso, "A2")
 	wantWarroom := s.OmniWarroom.Get()
 
 	go func() {
 		var res model.LaunchResult
-		if err := s.caller.Call("workbench.launch", params, &res); err != nil {
+		if err := s.getCaller().Call("workbench.launch", params, &res); err != nil {
 			s.setNotice("Omni 发起失败: "+err.Error(), "bad")
 			return
 		}
@@ -404,10 +565,12 @@ func (s *Store) SubmitSteer() {
 		return
 	}
 	mode := s.SteerMode.Get()
-	if mode == "" { mode = "auto" }
+	if mode == "" {
+		mode = "auto"
+	}
 	go func() {
 		var res map[string]any
-		if err := s.caller.Call("prompt.submit", map[string]any{"taskId": tid, "text": text, "mode": mode}, &res); err != nil {
+		if err := s.getCaller().Call("prompt.submit", map[string]any{"taskId": tid, "text": text, "mode": mode}, &res); err != nil {
 			s.setNotice("插话失败: "+err.Error(), "bad")
 			return
 		}
@@ -423,12 +586,22 @@ func (s *Store) SubmitSteer() {
 
 func (s *Store) ResolveGate(gateID, choice, digest string, revision int64) {
 	p := map[string]any{"gateId": gateID, "choice": choice}
-	if digest != "" { p["actionDigest"] = digest }
-	if revision > 0 { p["expectedRevision"] = revision }
+	if digest != "" {
+		p["actionDigest"] = digest
+	}
+	if revision > 0 {
+		p["expectedRevision"] = revision
+	}
 	go func() {
 		var res map[string]any
-		if err := s.caller.Call("gate.resolve", p, &res); err != nil {
-			s.setNotice("门禁裁决失败: "+err.Error(), "bad")
+		if err := s.getCaller().Call("gate.resolve", p, &res); err != nil {
+			msg := err.Error()
+			if strings.Contains(msg, "step_up_required") || strings.Contains(msg, "step-up") {
+				s.setStepUpPending(func() { s.ResolveGate(gateID, choice, digest, revision) })
+				s.setNotice("远程高危门禁需 TOTP 二次提权，请在弹窗中输入 6 位验证码", "warn")
+				return
+			}
+			s.setNotice("门禁裁决失败: "+msg, "bad")
 			return
 		}
 		s.setNotice("门禁已批准/裁决（"+choice+"）", "ok")
@@ -439,9 +612,11 @@ func (s *Store) ResolveGate(gateID, choice, digest string, revision int64) {
 }
 
 func (s *Store) CancelTask(taskID string) {
-	if taskID == "" { return }
+	if taskID == "" {
+		return
+	}
 	go func() {
-		if err := s.caller.Call("task.cancel", map[string]any{"taskId": taskID}, nil); err != nil {
+		if err := s.getCaller().Call("task.cancel", map[string]any{"taskId": taskID}, nil); err != nil {
 			s.setNotice("取消失败: "+err.Error(), "bad")
 			return
 		}
@@ -453,10 +628,12 @@ func (s *Store) CancelTask(taskID string) {
 
 func (s *Store) SwitchHarness(target string) {
 	tid := s.SelectedID.Get()
-	if tid == "" { return }
+	if tid == "" {
+		return
+	}
 	go func() {
 		var res map[string]any
-		if err := s.caller.Call("thread.switchDriver", map[string]any{"taskId": tid, "targetDriverKind": target}, &res); err != nil {
+		if err := s.getCaller().Call("thread.switchDriver", map[string]any{"taskId": tid, "targetDriverKind": target}, &res); err != nil {
 			s.setNotice("Harness 切换失败: "+err.Error(), "bad")
 			return
 		}
@@ -482,19 +659,23 @@ func (s *Store) LoadDiffFor(taskID string) {
 		var res struct {
 			Files []model.DiffFile `json:"files"`
 		}
-		if err := s.caller.Call("repo.diff", p, &res); err != nil {
+		if err := s.getCaller().Call("repo.diff", p, &res); err != nil {
 			s.setNotice("加载 Diff 失败: "+err.Error(), "bad")
 			return
 		}
 		s.onUI(func() {
 			s.DiffFiles.Set(res.Files)
-			if s.DiffSelIdx.Get() >= len(res.Files) { s.DiffSelIdx.Set(0) }
+			if s.DiffSelIdx.Get() >= len(res.Files) {
+				s.DiffSelIdx.Set(0)
+			}
 		})
 	}()
 }
 
 func (s *Store) OpenDiffForTask(taskID string) {
-	if taskID != "" { s.SelectedID.Set(taskID) }
+	if taskID != "" {
+		s.SelectedID.Set(taskID)
+	}
 	s.onUI(func() { s.ActiveTab.Set("diff") })
 	s.LoadDiffFor(taskID)
 }
@@ -506,7 +687,7 @@ func (s *Store) ImportPool() {
 		return
 	}
 	go func() {
-		if err := s.caller.Call("pool.import", map[string]any{"paths": []string{p}}, nil); err != nil {
+		if err := s.getCaller().Call("pool.import", map[string]any{"paths": []string{p}}, nil); err != nil {
 			s.setNotice("导入目录池失败: "+err.Error(), "bad")
 			return
 		}

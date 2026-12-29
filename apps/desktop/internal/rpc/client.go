@@ -18,22 +18,24 @@ type Caller interface {
 }
 
 type RPCError struct {
-	Code      string `json:"code"`
+	Code       string `json:"code"`
 	DomainCode string `json:"domainCode"`
-	Message   string `json:"message"`
+	Message    string `json:"message"`
 	ReasonCode string `json:"reasonCode"`
-	Retryable bool   `json:"retryable"`
+	Retryable  bool   `json:"retryable"`
 }
 
 func (e *RPCError) Error() string {
-	if e.Message != "" { return e.Message }
+	if e.Message != "" {
+		return e.Message
+	}
 	return e.Code
 }
 
 type wireResp struct {
-	id      string
-	result  json.RawMessage
-	err     *RPCError
+	id     string
+	result json.RawMessage
+	err    *RPCError
 }
 
 type Client struct {
@@ -76,6 +78,8 @@ func (c *Client) SetHandlers(onStatus func(bool), onPush func(string, json.RawMe
 
 func (c *Client) IsConnected() bool { return c.connected.Load() }
 
+func (c *Client) SocketPath() string { return c.socketPath }
+
 func (c *Client) ConnectOnce() error {
 	c.mu.Lock()
 	if c.conn != nil && c.IsConnected() {
@@ -84,7 +88,9 @@ func (c *Client) ConnectOnce() error {
 	}
 	c.mu.Unlock()
 	conn, err := net.DialTimeout("unix", c.socketPath, 5*time.Second)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	c.attachConn(conn)
 	return nil
 }
@@ -117,7 +123,9 @@ func (c *Client) StartLifecycle(ctx context.Context) {
 			if err != nil {
 				time.Sleep(backoff)
 				backoff = backoff * 2
-				if backoff > 3*time.Second { backoff = 3 * time.Second }
+				if backoff > 3*time.Second {
+					backoff = 3 * time.Second
+				}
 				continue
 			}
 			backoff = 200 * time.Millisecond
@@ -125,7 +133,9 @@ func (c *Client) StartLifecycle(ctx context.Context) {
 			c.mu.Lock()
 			onOpen := c.onOpen
 			c.mu.Unlock()
-			if onOpen != nil { onOpen() }
+			if onOpen != nil {
+				onOpen()
+			}
 		}
 	}()
 }
@@ -143,7 +153,9 @@ func (c *Client) attachConn(conn net.Conn) {
 	c.mu.Lock()
 	onStatus := c.onStatus
 	c.mu.Unlock()
-	if onStatus != nil { onStatus(true) }
+	if onStatus != nil {
+		onStatus(true)
+	}
 	go c.readLoop(conn)
 }
 
@@ -156,13 +168,19 @@ func (c *Client) readLoop(conn net.Conn) {
 			return
 		}
 		trim := bytes.TrimSpace(line)
-		if len(trim) == 0 { continue }
+		if len(trim) == 0 {
+			continue
+		}
 		var raw map[string]json.RawMessage
-		if json.Unmarshal(trim, &raw) != nil { continue }
+		if json.Unmarshal(trim, &raw) != nil {
+			continue
+		}
 
 		if idRaw, ok := raw["id"]; ok && (raw["result"] != nil || raw["error"] != nil) {
 			var idStr string
-			if json.Unmarshal(idRaw, &idStr) != nil { continue }
+			if json.Unmarshal(idRaw, &idStr) != nil {
+				continue
+			}
 			var resp wireResp
 			resp.id = idStr
 			resp.result = raw["result"]
@@ -176,23 +194,35 @@ func (c *Client) readLoop(conn net.Conn) {
 			}
 			c.mu.Lock()
 			ch, ok := c.pending[idStr]
-			if ok { delete(c.pending, idStr) }
+			if ok {
+				delete(c.pending, idStr)
+			}
 			c.mu.Unlock()
-			if ok { ch <- resp }
+			if ok {
+				ch <- resp
+			}
 			continue
 		}
 
 		typ := ""
-		if tRaw, ok := raw["type"]; ok { _ = json.Unmarshal(tRaw, &typ) }
+		if tRaw, ok := raw["type"]; ok {
+			_ = json.Unmarshal(tRaw, &typ)
+		}
 		if chRaw, ok := raw["channel"]; ok || typ == "push" {
 			chName := ""
-			if chRaw != nil { _ = json.Unmarshal(chRaw, &chName) }
+			if chRaw != nil {
+				_ = json.Unmarshal(chRaw, &chName)
+			}
 			data := raw["data"]
-			if data == nil { data = json.RawMessage(`{}`) }
+			if data == nil {
+				data = json.RawMessage(`{}`)
+			}
 			c.mu.Lock()
 			h := c.onPush
 			c.mu.Unlock()
-			if h != nil { h(chName, data) }
+			if h != nil {
+				h(chName, data)
+			}
 		}
 	}
 }
@@ -201,10 +231,16 @@ func readBoundedLine(r *bufio.Reader, max int) ([]byte, error) {
 	var buf []byte
 	for {
 		frag, isPrefix, err := r.ReadLine()
-		if err != nil { return nil, err }
-		if len(buf)+len(frag) > max { return nil, errors.New("rpc line too large") }
+		if err != nil {
+			return nil, err
+		}
+		if len(buf)+len(frag) > max {
+			return nil, errors.New("rpc line too large")
+		}
 		buf = append(buf, frag...)
-		if !isPrefix { return buf, nil }
+		if !isPrefix {
+			return buf, nil
+		}
 	}
 }
 
@@ -225,7 +261,9 @@ func (c *Client) handleDisconnect(conn net.Conn) {
 
 	_ = conn.Close()
 	wasConnected := c.connected.Swap(false)
-	if wasConnected && onStatus != nil { onStatus(false) }
+	if wasConnected && onStatus != nil {
+		onStatus(false)
+	}
 	for _, ch := range pend {
 		ch <- wireResp{err: &RPCError{Code: "BRIDGE_EXIT", Message: "连接已断开"}}
 	}
@@ -236,9 +274,13 @@ func (c *Client) Call(method string, params any, out any) error {
 }
 
 func (c *Client) CallTimeout(method string, params any, out any, timeout time.Duration) error {
-	if params == nil { params = map[string]any{} }
+	if params == nil {
+		params = map[string]any{}
+	}
 	pBytes, err := json.Marshal(params)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 
 	c.mu.Lock()
 	conn := c.conn
@@ -251,7 +293,9 @@ func (c *Client) CallTimeout(method string, params any, out any, timeout time.Du
 		c.mu.Lock()
 		conn = c.conn
 		c.mu.Unlock()
-		if conn == nil { return &RPCError{Code: "BRIDGE_UNAVAILABLE", Message: "未连接到 Server"} }
+		if conn == nil {
+			return &RPCError{Code: "BRIDGE_UNAVAILABLE", Message: "未连接到 Server"}
+		}
 	}
 
 	id := fmt.Sprintf("go-%d", c.seq.Add(1))
@@ -261,7 +305,9 @@ func (c *Client) CallTimeout(method string, params any, out any, timeout time.Du
 	c.mu.Unlock()
 
 	frame, err := json.Marshal(map[string]any{"id": id, "method": method, "params": json.RawMessage(pBytes)})
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	frame = append(frame, '\n')
 
 	c.writeMu.Lock()
@@ -276,12 +322,18 @@ func (c *Client) CallTimeout(method string, params any, out any, timeout time.Du
 
 	select {
 	case r := <-ch:
-		if r.err != nil { return r.err }
-		if out == nil { return nil }
+		if r.err != nil {
+			return r.err
+		}
+		if out == nil {
+			return nil
+		}
 		return json.Unmarshal(r.result, out)
 	case <-time.After(timeout):
 		c.mu.Lock()
-		if _, ok := c.pending[id]; ok { delete(c.pending, id) }
+		if _, ok := c.pending[id]; ok {
+			delete(c.pending, id)
+		}
 		c.mu.Unlock()
 		return &RPCError{Code: "TIMEOUT", Message: fmt.Sprintf("请求 %s 超时", method)}
 	case <-c.closeCh:

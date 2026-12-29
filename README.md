@@ -9,6 +9,8 @@
 - **一个常驻大脑，多种平级界面**：任务闭环在后台 Rust 进程 `wb-server` 中运行。关闭桌面 App 或 Tern，任务照常推进；重新打开任意客户端立即恢复现场并实时同步。
 - **零 WebView 原生桌面体验**：`apps/desktop` 使用 [MyGo](https://github.com/egoist/mygo)（锁定 `v1.0.0-beta.18`）GPU 原生 `ui`、`ui/markdown` 流式渲染与官方 `ui/editor` `DiffView` 代码差异查看；原生 `.app` 单二进制约 15MB。静态扫描测试强制保证无 `WebView` 代码。
 - **Super-agent 自主闭环（默认 `autonomy` + `A2`）**：发送目标后自动探测/执行验收命令，独立验证 agent 产出（不信任 agent 自报），失败证据自修复回投，受保护测试/验收脚本被篡改时字节级还原并判违规，语义停滞自动熔断开 Gate 请求人工换方向。
+- **iOS / Android 一体化移动验证（已在真机模拟器验证）**：`mobile.rs` 自动租用未启动模拟器并无头启动（绝不干扰你正在用的设备、绝不弹 Simulator 窗口），执行 xcodebuild/gradlew 构建、安装、启动与点击/输入/文本断言，截图落盘为原生证据，失败自动带证据回投自修复。也支持 `mode: "workflow"` 多节点 DAG 工作流引擎（有界并行子任务、上游摘要注入、失败节点 Gate）。
+- **扩展面板齐全**：原生语法高亮代码浏览器、本地工作区 Diff（原生 `editor.DiffView`）、GitLab MR 面板（项目搜索、MR 列表、原生 DiffView 看 MR Diff、创建强制 `Draft:` MR 且绝不自动合并）、设备与移动截图证据查看器、连接与设置面板（App 端 WSS+TLS+DPoP 远程客户端、一键签发绑定本机公钥的 Token、TOTP 提权弹窗自动重试、GitLab Token 0600 文件安全存储）。
 - **多 Harness 支持 + 上下文胶囊**：主力走 `omp` RPC v2 驱动（`omp-rpc`），同时支持任意 ACP v1 stdio agent（`acp-v1` / `acp:<cmd>`）；跨 Harness 切换时生成包含「已证伪方案（禁止重走）」的上下文胶囊无缝交接。
 - **多工作区策略与互斥**：支持单仓 `worktree`、多本地目录池 `pool`（适配 `FutuClient1..N` 由根壳仓拉取子仓的管理模式）、原地 `in-place`（写者租约互斥）与自动识别 `auto`；模拟器/设备租约避免并发抢同一台模拟器。
 - **安全第一**：
@@ -22,7 +24,7 @@
 
 ```
 native/                  Rust workspace
-  crates/wb-server/      常驻 Server、Supervisor 闭环、omp RPC v2 / ACP v1 驱动、存储、远程安全、CLI、原生桥
+  crates/wb-server/      常驻 Server、Supervisor 闭环、DAG 引擎(workflow.rs)、移动流水线(mobile.rs)、omp RPC v2 / ACP v1 驱动、存储、远程安全、CLI、原生桥
   crates/cmd-guard/      Shell 命令风险静态分析内核（进程内库调用）
   crates/tree-hash/      Git tree OID 计算（与 git write-tree 对齐）
   crates/log-digest/     流式大日志根因签名与上下文压缩
@@ -30,6 +32,7 @@ apps/desktop/            MyGo 纯原生桌面 App（Go，零 WebView）
 clients/tern-plugin/     Tern Luau 薄插件（经原生 wb-stdio-bridge 连 wb-server，保留原生 UI 与窗口联动）
 contracts/               wb-server schema 导出的 JSON Schema 契约
 scripts/verify.sh        6 阶段全离线一键自验（不碰屏幕、不调付费模型、不改用户配置）
+scripts/verify-live-mobile.sh 真机无头移动流水线验证（真实编译 iOS .app 与 Android APK 并在无窗口设备跑点击断言截图）
 scripts/install-local.sh 用户手动安装脚本（装 release 二进制、.app、launchd 常驻、Tern 配置）
 docs/                    全部设计与实施文档（现行文档见下）
 ```
@@ -81,9 +84,19 @@ cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/
 cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock launch --goal "修复 result 使其等于 42 并通过验收" --cwd /path/to/repo
 ```
 
+### 4. 重跑真机移动验证 / 生成 UI 审查截图
+
+```bash
+make verify-live-mobile
+# 仅在指定目录输出离屏 UI PNG（全程 ui.Tester 无窗口 CPU 渲染）：
+WB_UI_PREVIEW_DIR=/tmp/wb-ui-shots go test -count=1 ./apps/desktop/internal/e2e -run TestRenderOffscreenPreviews
+```
+
 ## 文档索引
 
 - **现行总纲**：[Rust wb-server + MyGo 原生架构](docs/architecture/rust-server-mygo-native-architecture.md)
+- **移动流水线与 DAG 工作流**：[mobile-and-workflow-pipeline.md](docs/architecture/mobile-and-workflow-pipeline.md)
+- **MyGo 原生 UI 设计系统**：[mygo-native-ui-design-system.md](docs/design/mygo-native-ui-design-system.md)
 - **协议与 RPC 契约**：[protocol-and-rpc-contract.md](docs/architecture/protocol-and-rpc-contract.md)
 - **数据模型与防巨表**：[data-model-and-storage-bloat-guard.md](docs/architecture/data-model-and-storage-bloat-guard.md)
 - **Super-agent 自主闭环**：[superagent-loop-in-rust.md](docs/architecture/superagent-loop-in-rust.md)

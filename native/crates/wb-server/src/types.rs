@@ -276,6 +276,10 @@ pub struct LaunchRequest {
     pub pool_slot_id: Option<String>,
     #[serde(default)]
     pub driver_command: Option<String>,
+    #[serde(default)]
+    pub mobile: Option<crate::mobile::MobileVerifySpec>,
+    #[serde(default)]
+    pub workflow_spec: Option<serde_json::Value>,
 }
 
 fn default_true() -> bool {
@@ -405,5 +409,10 @@ pub fn export_json_schemas() -> Value {
         "launchRequest": serde_json::to_value(schemars::schema_for!(LaunchRequest)).unwrap_or(Value::Null),
         "promptSubmitRequest": serde_json::to_value(schemars::schema_for!(PromptSubmitRequest)).unwrap_or(Value::Null),
         "gateResolveRequest": serde_json::to_value(schemars::schema_for!(GateResolveRequest)).unwrap_or(Value::Null),
+        "mobileStep": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileStep)).unwrap_or(Value::Null),
+        "mobileVerifySpec": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileVerifySpec)).unwrap_or(Value::Null),
+        "mobileRunResult": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileRunResult)).unwrap_or(Value::Null),
+        "workflowNodeSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowNodeSpec)).unwrap_or(Value::Null),
+        "workflowSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowSpec)).unwrap_or(Value::Null),
     })
 }

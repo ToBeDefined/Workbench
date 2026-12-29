@@ -141,6 +141,8 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         "budget": { "budgetUsd": task.budget_usd, "spentUsd": task.spent_usd, "attempt": task.attempt, "maxAttempts": task.max_attempts },
         "bindings": task.thread_id.as_ref().map(|th| json!([{ "threadId": th, "driverKind": task.driver_kind }])).unwrap_or_else(|| json!([])),
         "steerQueue": { "queuedCount": queued_count, "turnInFlight": in_flight },
+        "workflowNodes": state.store.list_workflow_nodes(task_id).await,
+        "mobileRuns": state.store.list_mobile_runs(Some(task_id.to_string()), 20).await,
         "ts": now_ms(),
     }))
 }

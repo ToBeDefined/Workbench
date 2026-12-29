@@ -56,7 +56,7 @@ echo "==> [5/6] Rust wb CLI over UDS + schema export check + cross-client sync v
 "$BINS/wb" --socket "$SOCK" launch --goal "CLI smoke task" --no-start | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['mode']=='autonomy' and d['taskId']"
 "$BINS/wb" --socket "$SOCK" overview | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['missions']"
 "$BINS/wb-server" schema > contracts/wb-server-schemas.json
-python3 -c "import json; s=json.load(open('contracts/wb-server-schemas.json')); assert len(s)>=15, s.keys()"
+python3 -c "import json; s=json.load(open('contracts/wb-server-schemas.json')); assert len(s)>=20, s.keys()"
 
 echo "==> [6/6] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
 for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec; do

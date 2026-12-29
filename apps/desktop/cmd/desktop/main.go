@@ -18,8 +18,12 @@ import (
 )
 
 func defaultSocket() string {
-	if v := os.Getenv("WORKBENCH_CORE_SOCKET"); v != "" { return v }
-	if v := os.Getenv("WB_CORE_SOCKET"); v != "" { return v }
+	if v := os.Getenv("WORKBENCH_CORE_SOCKET"); v != "" {
+		return v
+	}
+	if v := os.Getenv("WB_CORE_SOCKET"); v != "" {
+		return v
+	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".workbench", "wb.sock")
 }
@@ -56,10 +60,17 @@ func runSelfTest(socketPath string) int {
 		return 1
 	}
 
+	mobCount := 0
+	var mobRes struct {
+		Devices []map[string]any `json:"devices"`
+	}
+	if err := c.CallTimeout("mobile.devices", map[string]any{"platform": "ios"}, &mobRes, 15*time.Second); err == nil {
+		mobCount = len(mobRes.Devices)
+	}
 	out, _ := json.Marshal(map[string]any{
 		"ok": true, "engine": engine, "pid": os.Getpid(),
 		"tasks": len(ov.Missions), "attention": ov.Attention.Total,
-		"poolSlots": len(res.PoolSlots), "zeroWebView": true,
+		"poolSlots": len(res.PoolSlots), "mobileDevices": mobCount, "zeroWebView": true,
 	})
 	fmt.Println(string(out))
 	c.Close()
@@ -86,15 +97,17 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	mygo.App.WhenReady(func() {
+		st.LocalSocket = *socket
+		st.Settings.EndpointText.Set("本地 UDS · " + *socket)
 		st.BindClient(ctx, c)
 		st.RefreshOverview()
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:    "Workbench · Super-agent 控制台",
-			Width:    1440,
-			Height:   920,
-			MinWidth: 1080,
+			Title:     "Workbench · Super-agent 控制台",
+			Width:     1440,
+			Height:    920,
+			MinWidth:  1080,
 			MinHeight: 720,
-			Content:  viewsContent(st),
+			Content:   viewsContent(st),
 		})
 	})
 	if err := mygo.App.Run(); err != nil {

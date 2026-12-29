@@ -341,6 +341,40 @@ CREATE TABLE IF NOT EXISTS dpop_jti (
 );
 CREATE INDEX IF NOT EXISTS idx_jti_time ON dpop_jti(seen_at);
 
+CREATE TABLE IF NOT EXISTS task_specs (
+    task_id TEXT PRIMARY KEY,
+    mobile_spec_json TEXT,
+    workflow_spec_json TEXT,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_nodes (
+    parent_task_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    child_task_id TEXT,
+    attempt INTEGER NOT NULL DEFAULT 0,
+    summary TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (parent_task_id, node_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wfn_parent ON workflow_nodes(parent_task_id, status);
+CREATE INDEX IF NOT EXISTS idx_wfn_active ON workflow_nodes(parent_task_id) WHERE status IN ('running', 'waiting_gate');
+
+CREATE TABLE IF NOT EXISTS mobile_runs (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mobile_runs_task ON mobile_runs(task_id, created_at DESC, id DESC);
+
 PRAGMA user_version = 1;
 COMMIT;
 ",

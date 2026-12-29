@@ -814,6 +814,30 @@ impl Store {
                     if total_deleted >= 20_000 { break 'tasks_loop; }
                 }
             }
+            // Bound mobile_runs to newest 50 per task and remove their screenshot files from disk
+            let mut m_tids: Vec<String> = Vec::new();
+            {
+                let mut stmt = conn.prepare("SELECT DISTINCT task_id FROM mobile_runs LIMIT 200")?;
+                let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                for r in rows.flatten() { m_tids.push(r); }
+            }
+            for tid in m_tids {
+                let mut old_stmt = conn.prepare("SELECT id, evidence_json FROM mobile_runs WHERE task_id=?1 ORDER BY created_at DESC, id DESC LIMIT 200 OFFSET 50")?;
+                let olds: Vec<(String, String)> = {
+                    let rs = old_stmt.query_map(params![tid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                    rs.flatten().collect()
+                };
+                for (rid, ej) in olds {
+                    if let Ok(v) = serde_json::from_str::<Value>(&ej) {
+                        if let Some(arr) = v.get("screenshots").and_then(Value::as_array) {
+                            for p in arr.iter().filter_map(Value::as_str) {
+                                let _ = std::fs::remove_file(p);
+                            }
+                        }
+                    }
+                    conn.execute("DELETE FROM mobile_runs WHERE id=?", params![rid])?;
+                }
+            }
             conn.execute("DELETE FROM events WHERE ts < ? AND task_id IS NULL", params![now_ms() - 7 * 86_400_000])?;
             conn.execute("DELETE FROM gates WHERE status != 'open' AND COALESCE(resolved_at, created_at) < ?", params![now_ms() - 90 * 86_400_000])?;
             Ok(total_deleted)
@@ -830,6 +854,124 @@ impl Store {
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             Ok(json!({ "eventsMaxSeq": max_seq, "maxTaskEventSeq": max_task_seq, "openGates": open_gates, "activeTasks": active_tasks, "dbFileBytes": size }))
         }).await.unwrap_or_else(|_| json!({}))
+    }
+
+    pub async fn set_task_mobile_spec(&self, task_id: &str, spec_json: &str) -> RpcResult<()> {
+        let tid = task_id.to_string();
+        let js = truncate_chars(spec_json, 128 * 1024).to_string();
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute("INSERT INTO task_specs(task_id, mobile_spec_json, updated_at) VALUES(?1,?2,?3) ON CONFLICT(task_id) DO UPDATE SET mobile_spec_json=excluded.mobile_spec_json, updated_at=excluded.updated_at", params![tid, js, now_ms()])?;
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn get_task_mobile_spec(&self, task_id: &str) -> Option<crate::mobile::MobileVerifySpec> {
+        let tid = task_id.to_string();
+        let row: Option<String> = self.db.run(move |conn| -> anyhow::Result<Option<String>> {
+            Ok(conn.query_row("SELECT mobile_spec_json FROM task_specs WHERE task_id=?1", params![tid], |r| r.get(0)).optional()?)
+        }).await.ok().flatten();
+        row.and_then(|s| serde_json::from_str(&s).ok())
+    }
+
+    pub async fn set_task_workflow_spec(&self, task_id: &str, spec_json: &str) -> RpcResult<()> {
+        let tid = task_id.to_string();
+        let js = truncate_chars(spec_json, 256 * 1024).to_string();
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute("INSERT INTO task_specs(task_id, workflow_spec_json, updated_at) VALUES(?1,?2,?3) ON CONFLICT(task_id) DO UPDATE SET workflow_spec_json=excluded.workflow_spec_json, updated_at=excluded.updated_at", params![tid, js, now_ms()])?;
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn get_workflow_spec(&self, task_id: &str) -> Option<Value> {
+        let tid = task_id.to_string();
+        let row: Option<String> = self.db.run(move |conn| -> anyhow::Result<Option<String>> {
+            Ok(conn.query_row("SELECT workflow_spec_json FROM task_specs WHERE task_id=?1", params![tid], |r| r.get(0)).optional()?)
+        }).await.ok().flatten();
+        row.and_then(|s| serde_json::from_str(&s).ok())
+    }
+
+    pub async fn insert_mobile_run(&self, id: &str, task_id: &str, platform: &str, device_id: &str, status: &str, summary: &str, evidence: &Value) -> RpcResult<()> {
+        let (id_c, tid_c, p_c, d_c, st_c, sm_c, ej_c) = (id.to_string(), task_id.to_string(), platform.to_string(), device_id.to_string(), status.to_string(), truncate_chars(summary, 4000).to_string(), evidence.to_string());
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute("INSERT INTO mobile_runs(id, task_id, platform, device_id, status, summary, evidence_json, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![id_c, tid_c, p_c, d_c, st_c, sm_c, ej_c, now_ms()])?;
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn list_mobile_runs(&self, task_id: Option<String>, limit: i64) -> Vec<Value> {
+        let lim = limit.clamp(1, 100);
+        self.db.run(move |conn| -> anyhow::Result<Vec<Value>> {
+            let mut out = Vec::new();
+            if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
+                let mut stmt = conn.prepare("SELECT evidence_json FROM mobile_runs WHERE task_id=?1 ORDER BY created_at DESC, id DESC LIMIT ?2")?;
+                let rows = stmt.query_map(params![tid, lim], |r| r.get::<_, String>(0))?;
+                for r in rows.flatten() { if let Ok(v) = serde_json::from_str::<Value>(&r) { out.push(v); } }
+            } else {
+                let mut stmt = conn.prepare("SELECT evidence_json FROM mobile_runs ORDER BY created_at DESC, id DESC LIMIT ?1")?;
+                let rows = stmt.query_map(params![lim], |r| r.get::<_, String>(0))?;
+                for r in rows.flatten() { if let Ok(v) = serde_json::from_str::<Value>(&r) { out.push(v); } }
+            }
+            Ok(out)
+        }).await.unwrap_or_default()
+    }
+
+    pub async fn upsert_workflow_node(&self, parent_id: &str, node_id: &str, title: &str, kind: &str, status: &str, child_task_id: Option<&str>, summary: &str, attempt: Option<i64>) -> RpcResult<()> {
+        let (p, n, t, k, s, ct, sm, at) = (parent_id.to_string(), node_id.to_string(), truncate_chars(title, 300).to_string(), kind.to_string(), status.to_string(), child_task_id.map(|s| s.to_string()), truncate_chars(summary, 4000).to_string(), attempt);
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute(
+                "INSERT INTO workflow_nodes(parent_task_id, node_id, title, kind, status, child_task_id, attempt, summary, updated_at) VALUES(?1,?2,?3,?4,?5,?6,COALESCE(?7,0),?8,?9) \
+                 ON CONFLICT(parent_task_id, node_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, status=excluded.status, child_task_id=COALESCE(excluded.child_task_id, child_task_id), attempt=COALESCE(?7, attempt), summary=excluded.summary, updated_at=excluded.updated_at",
+                params![p, n, t, k, s, ct, at, sm, now_ms()],
+            )?;
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn list_workflow_nodes(&self, parent_id: &str) -> Vec<Value> {
+        let p = parent_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Vec<Value>> {
+            let mut stmt = conn.prepare("SELECT node_id, title, kind, status, child_task_id, attempt, summary, updated_at FROM workflow_nodes WHERE parent_task_id=?1 ORDER BY rowid ASC LIMIT 100")?;
+            let rows = stmt.query_map(params![p], |r| {
+                let kind: String = r.get(2)?;
+                let kl = match kind.as_str() { "agent" => "智能体实现", "command" => "命令验证", "mobile" => "移动端验收", _ => "节点" };
+                Ok(json!({
+                    "nodeId": r.get::<_, String>(0)?, "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?,
+                    "kind": kind, "kindLabel": kl, "status": r.get::<_, String>(3)?,
+                    "childTaskId": r.get::<_, Option<String>>(4)?, "attempt": r.get::<_, i64>(5)?,
+                    "summary": r.get::<_, String>(6)?, "updatedAt": r.get::<_, i64>(7)?,
+                }))
+            })?;
+            let mut out = Vec::new();
+            for r in rows.flatten() { out.push(r); }
+            Ok(out)
+        }).await.unwrap_or_default()
+    }
+
+    pub async fn last_agent_message(&self, task_id: &str) -> Option<String> {
+        let tid = task_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Option<String>> {
+            let pj: Option<String> = conn.query_row("SELECT payload_json FROM events WHERE task_id=?1 AND kind='agent_message' ORDER BY seq DESC LIMIT 1", params![tid], |r| r.get(0)).optional()?;
+            Ok(pj)
+        }).await.ok().flatten().and_then(|s| {
+            let v: Value = serde_json::from_str(&s).ok()?;
+            v.get("text").and_then(Value::as_str).map(|t| t.to_string())
+        })
+    }
+
+    pub async fn meta_get(&self, key: &str) -> Option<String> {
+        let k = key.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Option<String>> {
+            Ok(conn.query_row("SELECT value FROM meta WHERE key=?1", params![k], |r| r.get(0)).optional()?)
+        }).await.ok().flatten()
+    }
+
+    pub async fn meta_set(&self, key: &str, value: &str) -> RpcResult<()> {
+        let (k, v) = (key.to_string(), truncate_chars(value, 32 * 1024).to_string());
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute("INSERT INTO meta(key, value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![k, v])?;
+            Ok(())
+        }).await.map_err(RpcError::internal)
     }
 
     pub fn artifacts_dir(&self) -> PathBuf {

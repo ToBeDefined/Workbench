@@ -50,7 +50,9 @@ func (m *mockCaller) find(method string) *mockCall {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := len(m.calls) - 1; i >= 0; i-- {
-		if m.calls[i].method == method { return &m.calls[i] }
+		if m.calls[i].method == method {
+			return &m.calls[i]
+		}
 	}
 	return nil
 }
@@ -59,7 +61,11 @@ func (m *mockCaller) count(method string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n := 0
-	for _, c := range m.calls { if c.method == method { n++ } }
+	for _, c := range m.calls {
+		if c.method == method {
+			n++
+		}
+	}
 	return n
 }
 
@@ -67,7 +73,9 @@ func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if cond() { return }
+		if cond() {
+			return
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("condition not met before timeout")
@@ -86,21 +94,37 @@ func TestLaunchDefaultsToAutonomyAndSplitsVerifyCommands(t *testing.T) {
 	waitUntil(t, 2*time.Second, func() bool { return s.ActiveTab.Get() == "detail" && s.SelectedID.Get() == "task_mock_1" })
 
 	c := mc.find("workbench.launch")
-	if c == nil { t.Fatal("workbench.launch not called") }
-	if c.params["mode"] != "autonomy" { t.Fatalf("expected autonomy mode, got %v", c.params["mode"]) }
-	if c.params["isolationMode"] != "pool" || c.params["autonomyProfile"] != "A3" { t.Fatalf("contract fields wrong: %v", c.params) }
-	if c.params["goal"] != "修复优惠券并发抵扣" { t.Fatalf("goal not trimmed: %v", c.params["goal"]) }
+	if c == nil {
+		t.Fatal("workbench.launch not called")
+	}
+	if c.params["mode"] != "autonomy" {
+		t.Fatalf("expected autonomy mode, got %v", c.params["mode"])
+	}
+	if c.params["isolationMode"] != "pool" || c.params["autonomyProfile"] != "A3" {
+		t.Fatalf("contract fields wrong: %v", c.params)
+	}
+	if c.params["goal"] != "修复优惠券并发抵扣" {
+		t.Fatalf("goal not trimmed: %v", c.params["goal"])
+	}
 	vc, ok := c.params["verifyCommands"].([]any)
-	if !ok || len(vc) != 3 { t.Fatalf("verifyCommands expected 3 items, got %#v", c.params["verifyCommands"]) }
-	if s.LaunchGoal.Get() != "" { t.Fatal("launch goal not cleared") }
+	if !ok || len(vc) != 3 {
+		t.Fatalf("verifyCommands expected 3 items, got %#v", c.params["verifyCommands"])
+	}
+	if s.LaunchGoal.Get() != "" {
+		t.Fatal("launch goal not cleared")
+	}
 }
 
 func TestEmptyGoalRejectedWithoutRPC(t *testing.T) {
 	mc := &mockCaller{}
 	s := New(mc)
 	s.LaunchFromForm()
-	if mc.count("workbench.launch") != 0 { t.Fatal("empty goal must not call RPC") }
-	if s.Notice.Get() == "" { t.Fatal("notice expected on empty goal") }
+	if mc.count("workbench.launch") != 0 {
+		t.Fatal("empty goal must not call RPC")
+	}
+	if s.Notice.Get() == "" {
+		t.Fatal("notice expected on empty goal")
+	}
 }
 
 func TestSteerModesAndGateDigestForwarded(t *testing.T) {
@@ -138,6 +162,7 @@ func TestDebounceCoalescesBursts(t *testing.T) {
 }
 
 type errCaller struct{}
+
 func (errCaller) Call(string, any, any) error { return errors.New("offline") }
 
 func TestOfflineLaunchSetsErrorNotice(t *testing.T) {
@@ -145,7 +170,9 @@ func TestOfflineLaunchSetsErrorNotice(t *testing.T) {
 	s.LaunchGoal.Set("测试离线失败")
 	s.LaunchFromForm()
 	waitUntil(t, 2*time.Second, func() bool { return s.NoticeTone.Get() == "bad" })
-	if s.Notice.Get() == "" { t.Fatal("notice expected") }
+	if s.Notice.Get() == "" {
+		t.Fatal("notice expected")
+	}
 }
 
 func TestLaunchDriverSelectionIncludesCustomAcpCommand(t *testing.T) {

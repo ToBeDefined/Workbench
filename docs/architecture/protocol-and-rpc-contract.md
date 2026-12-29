@@ -244,3 +244,29 @@
 4. 任何新增的远程可访问 RPC 必须显式调用 `need_scope(auth, ...)`；任何内部回调 `invoke_method`（如桥接快照/订阅）必须传入**调用者的 `ConnAuth`**，严禁合成 `full: true` 身份代行。
 
 - **Gate `status` 补充值**：除 `open` / `resolved` 外，当 omp 主动发来 `method: "cancel"`（对话框自身超时或被 abort）或本地 Gate 等待超时时，Gate 行会被更新为 `status: "cancelled"`，对应连接/回合收到唤醒但不再向已失效的 agent 对话框发送回包。
+
+
+### 第三轮新增方法清单（移动流水线、DAG 工作流、代码浏览与 GitLab 配置）
+
+| 方法 | scope | 关键参数 / 返回 | 说明 |
+|---|---|---|---|
+| `mobile.devices` | `local:read` | `platform?` (`ios`/`android`) → `{devices:[{id,udid,serial,avdName,name,platform,runtime,state,leaseKey,leaseState,holderTaskId}]}` | 合并实时设备状态与 SQLite 设备租约状态 |
+| `mobile.verify` | `task:submit` | `taskId` 或 `spec`（`MobileVerifySpec`）+ `cwd?` + `background?`（默认 true） | `background:false` 同步返回完整 `MobileRunResult`；`true` 后台执行并实时发事件 |
+| `mobile.runs` | `local:read` | `taskId?`, `limit?`（默认 20，clamp 1..100）→ `{runs:[...]}` | 按时间倒序 |
+| `mobile.artifact` | `local:read` | `path` → `{path, bytes, base64}` | 仅限 `artifacts/` 目录内 `.png`（≤12MB），防路径逃逸 |
+| `mobile.boot` | `local:control` | `deviceKey`（`ios:<udid>`）→ `{ok}` | 无头启动（baguette boot + bootstatus，不开 Simulator.app） |
+| `mobile.shutdown` | `local:control` | `deviceKey`（`ios:<udid>` 或 `android:<serial>`）→ `{ok}` | 关闭对应模拟器/模拟器进程 |
+| `workflow.nodes` | `local:read` | `taskId` → `{nodes:[{nodeId,title,kind,kindLabel,status,childTaskId,attempt,summary}], spec}` | 父工作流 DAG 节点状态查询 |
+| `repo.tree` | `local:read` | `cwd`, `subdir?`, `limit?`（≤500）→ `{cwd, subdir, parent, entries:[{name,path,isDir,size}]}` | `path` 为相对工程根的路径；过滤 `.git`/`node_modules`/`target` 等；拒绝 `..` |
+| `repo.file` | `local:read` | `cwd`, `path` → `{path, content, truncated, totalBytes, lines}` | 复用 `read_workspace_file` 工作区与敏感目录沙箱，超过 512KB 截断并标 `truncated:true` |
+| `gitlab.getConfig` | `local:read` | → `{baseUrl, hasToken, tokenSource}` | 永不回传 Token 字符串 |
+| `gitlab.setConfig` | `local:control`（仅限 `full` 本地 UDS） | `{baseUrl?, token?}` | Token 写入 `home/secrets/gitlab-token`（0600，目录 0700）；`baseUrl` 限 `https://` 或本机回环 |
+| `gitlab.testConnection` | `local:read` | → `{ok, baseUrl, hasToken, tokenSource}` | 请求 GitLab API 测试地址与 Token |
+| `gitlab.listProjects` | `local:read` | `search?` → `{projects:[{id,name,pathWithNamespace,webUrl}]}` | 搜当前用户 membership 项目 |
+| `gitlab.getMr` | `local:read` | `projectId`, `iid` → MR 详情字段 | 包含 `sourceBranch`/`targetBranch`/`webUrl`/`author`/`description` |
+| `settings.get` | `local:read` | `key`（白名单：`gitlab.baseUrl`/`gitlab.projectId`/`ui.defaultTab`/`workflow.maxParallel`）→ `{key,value}` | 非白名单键拒绝 |
+| `settings.set` | `local:control` | `key`（同上白名单）+ `value` → `{ok:true}` | 防止借通用 KV 读写安全敏感 meta |
+
+`workbench.launch` 新增可选参数：
+- `mobile`（`MobileVerifySpec`）：持久化到 `task_specs.mobile_spec_json`，该任务每轮 shell 独立验收通过后自动追加执行移动流水线验证；失败并入自修复证据闭环。
+- `workflowSpec`（`WorkflowSpec`，配合 `mode: "workflow"`）：自定义多节点 DAG；缺省自动生成「理解实现子任务 → 移动验证节点（若提供 `mobile`）或独立命令节点」内置 DAG，发起前做严格 DAG 合法性校验。

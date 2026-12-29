@@ -208,3 +208,46 @@
 | 8. 分层、便于合并更新 Tern | 完成 | Luau 薄插件零改 Tern 源码，Rust 内核独立，App 独立 | — |
 | 9. 快速迭代、易调试、高性能 | 完成 | `make verify` 全量约 35s；单静态二进制 Rust Server + 15MB Go App；进程内 native 内核零 sidecar | — |
 | 10. 可扩展添加能力（看代码、GitLab diff 等） | 扩展机制完成 / 部分面板已做 | `repo.diff`（返回左右文本喂原生 `DiffView`）已接入 App Diff Tab；`gitlab.listMrs`/`getMrDiff`/`createDraftMr` RPC 已实现（patch 展开为左右文本）；插件有 MR 视图 | **MyGo App 里还没有 GitLab MR 列表/MR diff 面板与通用代码文件浏览器**；GitLab HTTP API 未对真实私有 GitLab 实例联调（需配置 `WB_GITLAB_URL`/`WB_GITLAB_TOKEN`） |
+
+
+---
+
+## 10. 第三轮收口：自行推进完成全部剩余开发（2026-12-30）
+
+用户要求：「现在已经全部迁移 rust 和 go 了吗？架构合理吗？UI 足够美观吗？自行推进完成所有开发」。本轮已在不打扰用户桌面、不调用付费模型的前提下，将此前对照表中的所有功能缺口实现完毕并统一验证通过：
+
+### 10.1 语言与架构核查结论
+- **运行时语言分工**：
+  - 后端 Server、Agent 驱动（omp RPC v2 / ACP v1）、Supervisor 闭环、DAG 工作流引擎、移动验证流水线、存储与锁、GitLab 客户端、远程安全内核、CLI 与桥接二进制：**100% Rust**。
+  - 独立桌面 App（MyGo 原生 GPU UI）与远程 WSS+DPoP 客户端：**100% Go**。
+  - **仓库中跟踪的 `.ts` / `.tsx` 文件为 0 个**，`pnpm`/`tsconfig`/TS `package` 编译链已物理移除。唯一非 Rust/Go 的宿主内运行代码是 `clients/tern-plugin` 的 Luau 薄插件——这是 **Tern 插件沙箱唯一支持的执行语言**（Tern 不加载 Go 或原生 Rust 插件），它只做界面和 RPC 转发，不含业务逻辑，这是合理保留而非未迁移债。其余脚本为 Bash/Python 构建测试脚本，历史静态 HTML 设计稿资产和 `evals/v0/fixtures` 评测数据中的 JS 属于离线文档/测试数据集。
+- **架构合理性**：延续「Rust 常驻 `wb-server` 单一事实源 + 事务提交后广播 + 读模型投影 + 进程内安全内核 + 薄客户端」；新增能力按模块边界落在独立文件（`mobile.rs`、`workflow.rs`、`gitops.rs`/`gitlab.rs` 扩展；App 侧 `store/mobile.go`、`mr.go`、`code.go`、`settings.go` 与 `rpc/wsclient.go`），没有把编排逻辑下沉进 UI，也没有继续膨胀单文件核心。新存储表采用纯增量 `CREATE TABLE IF NOT EXISTS` 侧表方式，不破坏老库结构。
+
+### 10.2 本轮新增验证证据（全部通过）
+
+1. **Rust 离线集成测试**（`tests/mobile_workflow_gitlab_test.rs` 新增 4 项全过；`wb-server` 集成测试总数达 **23 个**）：
+   - 移动假工具链全流程与设备选择保护、移动端失败进自修复闭环到 `done` + Android bounds 中心坐标点击、DAG 真并发启动差 <1.2s 与拓扑依赖与上游摘要注入与失败 Gate `skip_node` 恢复、真实本地 HTTP GitLab API 与 Token 0600 存储与沙箱路径测试。
+2. **Go 远程客户端 E2E**（`internal/e2e/wss_e2e_test.go::TestWSSClientRealTLSWithDPoPAndStepUp`）：
+   - 用 Go `crypto/x509` 生成非 CA 终端证书启动真实 TLS `wb-server`，Go `WSClient` 经 `wss://` 完成 DPoP 登录、scope 校验、远程铸币拒绝、错误 TOTP 拒绝且会话不损坏、正确 RFC 6238 TOTP 原地提权 scope 生效；明文 WS 打 TLS 端口被拒。
+3. **UI 离屏截图视觉审查（不开窗口）**：
+   - 使用 `ui.Tester.Image()`（纯 CPU 软件光栅化）渲染 10 个界面到 `/tmp` PNG（命令：`WB_UI_PREVIEW_DIR=/tmp/wb-ui-shots go test ./apps/desktop/internal/e2e -run TestRenderOffscreenPreviews`）。
+   - 逐张肉眼审查后修复：非激活按钮默认回退白底（改为显式暗色背景）、导航按钮文字居中（改为 `Justify(Start)` 左对齐）、`CodeChip`/`Badge`/按钮在 Column 中被拉伸（加 `AlignSelf(Start)`）、原生 `DiffView`/`editor.View` 因根 Box 未设 Fill 尺寸而空白（改为官方 `.Style(Width(Fill), Height(Fill))` 并调用 `Refresh()` 且设自定义深色 `EditorTheme`）。
+   - 重渲染确认原生 Diff 行/词级高亮、代码语法高亮/行号/缩进线、驾驶舱步条与假设账本、移动截图框、侧栏与表单层级全部清晰美观；新 UI 上原 Go E2E 与 WSS E2E 全部通过。
+4. **真机无头 iOS 与 Android 验证（`scripts/verify-live-mobile.sh`）**：
+   - 本机真实编译 iOS `.app`（swiftc + codesign）与真实签名 Android `.apk`（aapt2/d8/apksigner），在完全无头设备上跑 `wb-server` `mobile.verify`：iOS 7 步全过（含点击前后文本真实变化与截图，27.8s）、Android 7 步全过（10.4s）。结束后测试设备全部清理回收，用户原有的两台 Booted 模拟器完全未受影响，未打开 Simulator.app GUI 窗口，零模型调用。
+5. **全量离线统一自验**：`bash scripts/verify.sh` 输出 `ALL_OFFLINE_VERIFICATION_PASSED`（约 52s，0 编译告警；Schema 导出 20 个类型；`.app --self-test` 新增返回本机模拟器数量 `mobileDevices`）。
+
+### 10.3 更新后的目标完成度（最终诚实对照）
+
+| 原始目标 | 状态 | 说明 |
+|---|---|---|
+| 1. 通过 ACP 调用不同 agent | **已完成** | 通用 ACP v1 客户端驱动 + 桌面表单可选 `acp-v1`/自定义命令 + `thread.switchDriver` + Tern `wb-omp` ACP 服务 |
+| 2. 上下文跨不同 Harness 共享 | **已完成** | 含已证伪方案的胶囊交接 + DAG 工作流上游摘要传递 + omp 会话 ID 恢复 |
+| 3. 完整开发工作流，特别是 iOS / 安卓，开发验证一体化 | **已完成核心闭环** | 自主实现/验收/自修复闭环 + 内置移动构建装机、启动、UI 点击/输入/断言、截图取证与失败自修复流水线（已在真模拟器实测）+ 声明式多节点 DAG 工作流引擎。唯一可选增强是 App 内「MJPEG 实时视频流」连续画面（当前已支持任意多张验证截图原生查看与失败后自动取证） |
+| 4. 远程能力与安全 | **已完成个人工作台形态** | 服务端 WSS+TLS、DPoP、防重放、TOTP 提权、最小 scope；App 端 WSS+DPoP 客户端、设置切换、一键本地签发绑定公钥 Token、TOTP 提权弹窗自动重试均实现并测通。仅企业多租户行级 ACL 与 WebAuthn 硬件密钥断言为明确边界外事项（已在安全文档声明） |
+| 5–9. 参考竞品/Super-agent/omp 体验/可更新分层/高性能迭代 | **已完成** | 不改 Tern 源码的 Luau 薄插件 + `wb-omp` 原生聊天；Rust 单二进制后台 + Go 15MB 原生 App；`make verify` 一键自验 |
+| 10. 易扩展添加代码查看、GitLab diff 等能力 | **已完成基础套件** | 模块化 RPC 与读模型；原生代码浏览页（语法高亮/沙箱/目录树）、本地 Diff 页、GitLab MR 列表面板（搜索项目、状态筛选、原生 DiffView 看 MR 变更）、创建 Draft MR（零自动合并）、非密设置 KV |
+
+**仅存的非代码阻塞验证项**（需要用户主观选择何时触发，不能由自动化无代价替代）：
+- 真实付费模型长链路任务（会消耗用户自己 `omp` 或第三方 API 的 token 额度）：首次由用户在 App 或 Tern 点击「开始执行任务」发起即可验证真实端到端交付效果。
+- 用户公司内部私有 GitLab 实例的真实凭证与网络可达性：在 App「连接与设置」填入实例地址与 Token，点「测试 GitLab 连接」即可立即验证（连接测试逻辑已实现并经真实 HTTP 测试验证）。

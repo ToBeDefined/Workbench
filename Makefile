@@ -1,4 +1,4 @@
-.PHONY: build test verify app release-bins install-local clean
+.PHONY: build test verify app release-bins install-local clean verify-live-mobile
 
 CARGO ?= cargo
 GO ?= go
@@ -14,6 +14,9 @@ test: build
 
 verify:
 	bash scripts/verify.sh
+
+verify-live-mobile:
+	bash scripts/verify-live-mobile.sh
 
 app:
 	bash apps/desktop/scripts/build-app.sh

@@ -74,7 +74,7 @@ async fn main() {
 
     let ready = serde_json::json!({
         "engine": "rust-wb-server", "pid": std::process::id(), "socket": socket, "home": home,
-        "wssBind": wss_bind, "ready": true
+        "wssBind": wss_bind, "wssAddr": handle.local_addr.lock().unwrap().map(|a| a.to_string()), "ready": true
     });
     eprintln!("WB_SERVER_READY {}", serde_json::to_string(&ready).unwrap_or_default());
 

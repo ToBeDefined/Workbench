@@ -1,10 +1,14 @@
+use crate::store::Store;
 use crate::types::*;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 
 #[derive(Clone)]
 pub struct GitlabClient {
     pub base_url: String,
     pub token: Option<String>,
+    pub store: Option<Store>,
+    pub home: Option<PathBuf>,
     client: reqwest::Client,
 }
 
@@ -12,21 +16,117 @@ impl GitlabClient {
     pub fn from_env() -> Self {
         let base = std::env::var("WB_GITLAB_URL").unwrap_or_else(|_| "https://gitlab.com".into()).trim_end_matches('/').to_string();
         let token = std::env::var("WB_GITLAB_TOKEN").ok().filter(|s| !s.is_empty());
-        Self { base_url: base, token, client: reqwest::Client::new() }
+        Self { base_url: base, token, store: None, home: None, client: reqwest::Client::new() }
     }
 
-    fn authed(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
+    pub fn with_runtime(mut self, store: Store, home: PathBuf) -> Self {
+        self.store = Some(store);
+        self.home = Some(home);
+        self
+    }
+
+    async fn effective(&self) -> (String, Option<String>, String) {
+        let mut base = self.base_url.clone();
+        let mut token = self.token.clone();
+        let mut source = if token.is_some() { "env_or_config".into() } else { "none".into() };
+        if let Some(st) = &self.store {
+            if let Some(b) = st.meta_get("gitlab.baseUrl").await.filter(|s| !s.trim().is_empty()) {
+                base = b.trim_end_matches('/').to_string();
+            }
+        }
+        if let Some(h) = &self.home {
+            let p = h.join("secrets/gitlab-token");
+            if let Ok(raw) = tokio::fs::read_to_string(&p).await {
+                let t = raw.trim().to_string();
+                if !t.is_empty() {
+                    token = Some(t);
+                    source = "secrets_file_0600".into();
+                }
+            }
+        }
+        (base, token, source)
+    }
+
+    pub async fn public_config(&self) -> Value {
+        let (base, tok, src) = self.effective().await;
+        json!({ "baseUrl": base, "hasToken": tok.is_some(), "tokenSource": src })
+    }
+
+    pub async fn set_base_url(&self, url: &str) -> RpcResult<()> {
+        let u = url.trim().trim_end_matches('/');
+        if !(u.starts_with("https://") || u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost")) {
+            return Err(RpcError::invalid("GitLab URL 必须使用 https://（本机回环测试可用 http://127.0.0.1）"));
+        }
+        if let Some(st) = &self.store {
+            st.meta_set("gitlab.baseUrl", u).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn save_token(&self, token: &str) -> RpcResult<()> {
+        let t = token.trim();
+        let Some(home) = &self.home else { return Err(RpcError::internal("home not configured for secrets storage")); };
+        let dir = home.join("secrets");
+        std::fs::create_dir_all(&dir).map_err(RpcError::internal)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        if t.is_empty() {
+            let _ = std::fs::remove_file(dir.join("gitlab-token"));
+            return Ok(());
+        }
+        let file = dir.join("gitlab-token");
+        tokio::fs::write(&file, t).await.map_err(RpcError::internal)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    fn authed(&self, method: reqwest::Method, url: &str, token: &Option<String>) -> reqwest::RequestBuilder {
         let rb = self.client.request(method, url).timeout(std::time::Duration::from_secs(30));
-        match &self.token {
+        match token {
             Some(t) => rb.header("PRIVATE-TOKEN", t),
             None => rb,
         }
     }
 
+    pub async fn list_projects(&self, search: Option<&str>) -> RpcResult<Value> {
+        let (base, tok, _) = self.effective().await;
+        let q = search.map(enc).unwrap_or_default();
+        let url = format!("{}/api/v4/projects?membership=true&simple=true&per_page=30&order_by=last_activity_at&search={}", base, q);
+        let resp = self.authed(reqwest::Method::GET, &url, &tok).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab request failed: {}", e)))?;
+        if !resp.status().is_success() {
+            return Err(RpcError::new("GITLAB_API_ERROR", format!("GitLab HTTP {}", resp.status().as_u16())));
+        }
+        let arr: Value = resp.json().await.map_err(internal_err)?;
+        let items: Vec<Value> = arr.as_array().cloned().unwrap_or_default().into_iter().map(|p| json!({
+            "id": p.get("id"), "name": p.get("name"), "pathWithNamespace": p.get("path_with_namespace"), "webUrl": p.get("web_url"),
+        })).collect();
+        Ok(json!({ "projects": items }))
+    }
+
+    pub async fn test_connection(&self) -> RpcResult<Value> {
+        let (base, tok, src) = self.effective().await;
+        let url = format!("{}/api/v4/projects?per_page=1&membership=true", base);
+        let resp = self.authed(reqwest::Method::GET, &url, &tok).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab request failed: {}", e)))?;
+        let code = resp.status().as_u16();
+        if !resp.status().is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(RpcError::new("GITLAB_API_ERROR", format!("GitLab 连接测试失败 HTTP {}: {}", code, truncate_chars(&body, 200))).with_reason("gitlab_auth_failed"));
+        }
+        Ok(json!({ "ok": true, "baseUrl": base, "hasToken": tok.is_some(), "tokenSource": src }))
+    }
+
     pub async fn list_mrs(&self, project_id: &str, state: Option<&str>) -> RpcResult<Value> {
+        let (base, tok, _) = self.effective().await;
         let st = state.unwrap_or("opened");
-        let url = format!("{}/api/v4/projects/{}/merge_requests?state={}&per_page=50&order_by=updated_at&sort=desc", self.base_url, enc(project_id), enc(st));
-        let resp = self.authed(reqwest::Method::GET, &url).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab request failed: {}", e)))?;
+        let url = format!("{}/api/v4/projects/{}/merge_requests?state={}&per_page=50&order_by=updated_at&sort=desc", base, enc(project_id), enc(st));
+        let resp = self.authed(reqwest::Method::GET, &url, &tok).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab request failed: {}", e)))?;
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
@@ -37,14 +137,29 @@ impl GitlabClient {
             "iid": m.get("iid"), "id": m.get("id"), "projectId": m.get("project_id"), "title": m.get("title"),
             "state": m.get("state"), "sourceBranch": m.get("source_branch"), "targetBranch": m.get("target_branch"),
             "headSha": m.get("sha"), "webUrl": m.get("web_url"), "author": m.get("author").and_then(|a| a.get("username")),
-            "draft": m.get("draft"),
+            "draft": m.get("draft"), "description": m.get("description").and_then(Value::as_str).map(|s| truncate_chars(s, 500).to_string()),
         })).collect();
-        Ok(json!({ "mrs": items }))
+        Ok(json!({ "mrs": items, "baseUrl": base }))
+    }
+
+    pub async fn get_mr(&self, project_id: &str, iid: i64) -> RpcResult<Value> {
+        let (base, tok, _) = self.effective().await;
+        let url = format!("{}/api/v4/projects/{}/merge_requests/{}", base, enc(project_id), iid);
+        let resp = self.authed(reqwest::Method::GET, &url, &tok).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab MR request failed: {}", e)))?;
+        if !resp.status().is_success() { return Err(RpcError::new("GITLAB_API_ERROR", format!("GitLab HTTP {}", resp.status().as_u16()))); }
+        let m: Value = resp.json().await.map_err(internal_err)?;
+        Ok(json!({
+            "iid": m.get("iid"), "title": m.get("title"), "state": m.get("state"), "draft": m.get("draft"),
+            "sourceBranch": m.get("source_branch"), "targetBranch": m.get("target_branch"), "webUrl": m.get("web_url"),
+            "author": m.get("author").and_then(|a| a.get("name")).or_else(|| m.get("author").and_then(|a| a.get("username"))),
+            "sha": m.get("sha"), "mergeStatus": m.get("merge_status"), "description": m.get("description").and_then(Value::as_str).map(|s| truncate_chars(s, 4000).to_string()),
+        }))
     }
 
     pub async fn get_mr_diff_files(&self, project_id: &str, iid: i64) -> RpcResult<Vec<DiffFileEntry>> {
-        let url = format!("{}/api/v4/projects/{}/merge_requests/{}/diffs?per_page=100", self.base_url, enc(project_id), iid);
-        let resp = self.authed(reqwest::Method::GET, &url).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab diff failed: {}", e)))?;
+        let (base, tok, _) = self.effective().await;
+        let url = format!("{}/api/v4/projects/{}/merge_requests/{}/diffs?per_page=100", base, enc(project_id), iid);
+        let resp = self.authed(reqwest::Method::GET, &url, &tok).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab diff failed: {}", e)))?;
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
             return Err(RpcError::new("GITLAB_API_ERROR", format!("GitLab HTTP {}", code)));
@@ -71,13 +186,14 @@ impl GitlabClient {
     }
 
     pub async fn create_draft_mr(&self, project_id: &str, source_branch: &str, target_branch: &str, title: &str, description: &str) -> RpcResult<Value> {
-        let url = format!("{}/api/v4/projects/{}/merge_requests", self.base_url, enc(project_id));
+        let (base, tok, _) = self.effective().await;
+        let url = format!("{}/api/v4/projects/{}/merge_requests", base, enc(project_id));
         let t = if title.starts_with("Draft:") || title.starts_with("draft:") { title.to_string() } else { format!("Draft: {}", title) };
         let body = json!({
             "source_branch": source_branch, "target_branch": target_branch, "title": t,
             "description": description, "remove_source_branch": false, "squash": false
         });
-        let resp = self.authed(reqwest::Method::POST, &url).json(&body).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab create MR failed: {}", e)))?;
+        let resp = self.authed(reqwest::Method::POST, &url, &tok).json(&body).send().await.map_err(|e| RpcError::new("UPSTREAM_ERROR", format!("gitlab create MR failed: {}", e)))?;
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
             let txt = resp.text().await.unwrap_or_default();

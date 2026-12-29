@@ -22,7 +22,7 @@
 
 ## 2. 表清单、用途与索引
 
-共 **17 张逻辑表**，`PRAGMA user_version = 1`（初始版本，直接以最终结构建表，未经历 TS 版迁移包袱）：
+共 **20 张逻辑表**（后续三轮新增的 3 张表均为 `CREATE TABLE IF NOT EXISTS` 纯增量建表，老库无需 `ALTER TABLE` 即可安全在线升级），`PRAGMA user_version = 1`（初始版本，直接以最终结构建表，未经历 TS 版迁移包袱）：
 
 | 表名 | 内容与写入频率 | 主键 / 关键索引 | 防膨胀属性 |
 |---|---|---|---|
@@ -43,6 +43,9 @@
 | `capsules` | 跨 Harness 上下文胶囊：`from_driver`/`to_driver`、Markdown 交接摘要、`est_tokens`、`omitted`、胶囊 JSON | `idx_cap_task(task_id, created_at DESC)` | 摘要长度有预算上限（按 token 预算裁剪并记录 `omitted` 条数） |
 | `auth_tokens` | 远程访问令牌（SHA-256 哈希主键 `token_hash`、principal、scopes、过期时间、`revoked`、绑定 JWK thumbprint；明文 token 不落库） | PK `token_hash` | 默认 TTL 7 天、step-up token 5 分钟；每次验证检查 `revoked == 0` 且未过期；每 30 秒清理过期超 1 天或已撤销的 token 记录 |
 | `dpop_jti` | DPoP 已见 `jti` 防重放记录（`jti` 主键、`seen_at`） | PK `jti`；`idx_jti_time(seen_at)` | 每 30 秒 `reconcile_leases` 通过 `idx_jti_time` 删除超过 10 分钟的 `jti`（远大于 `iat` ±120s 允许窗口，安全且表大小恒定） |
+| `task_specs` | 任务扩展规格（`mobile_spec_json`、`workflow_spec_json`）—— 独立 1:1 侧表，避免改动核心 `tasks` 列布局与老库迁移 | PK `task_id`（每任务最多 1 行） | 单 JSON 分别截断 128KB / 256KB 上限；随任务一一对应 |
+| `workflow_nodes` | 工作流节点状态（`parent_task_id`、`node_id`、类型、状态、`child_task_id`、`attempt`、摘要） | **复合主键 `(parent_task_id, node_id)`**；`idx_wfn_parent(parent_task_id, status)`；部分索引 `idx_wfn_active` 仅含活动节点 | 每工作流节点数硬上限 **64**（`validate_dag` 拒绝超限），所以表总行数与历史工作流数线性成正比且有界小行；`summary` 截断 ≤4KB |
+| `mobile_runs` | 移动验证运行记录（平台、设备 ID、状态、摘要、`evidence_json` 步骤与截图路径列表） | PK `id`；`idx_mobile_runs_task(task_id, created_at DESC, id DESC)` | **截图 PNG 绝不入库**（存 `artifacts/` 文件）；每任务仅保留最新 **50 条**记录，`sweep_storage` 删除超量行时**同步删除磁盘截图文件**，防数据库和磁盘双重膨胀 |
 
 ---
 
