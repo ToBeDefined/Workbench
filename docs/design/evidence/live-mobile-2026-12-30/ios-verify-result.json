@@ -1,0 +1,78 @@
+{
+  "id": "ios-live-1",
+  "result": {
+    "createdAt": 1798569980458,
+    "deviceId": "B7A46A7C-F684-429A-A6D4-B43426DCA982",
+    "durationMs": 27814,
+    "id": "mob_0c22add2a3264705a2efee13f94ee784",
+    "passed": true,
+    "platform": "ios",
+    "screenshots": [
+      "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
+      "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png"
+    ],
+    "status": "passed",
+    "steps": [
+      {
+        "action": "install",
+        "detail": "simctl install 成功",
+        "durationMs": 2502,
+        "index": 0,
+        "label": "/tmp/wb-livemob-RpUv12/ios/WBMobileToy.app",
+        "status": "passed"
+      },
+      {
+        "action": "launch",
+        "detail": "应用已启动",
+        "durationMs": 959,
+        "index": 1,
+        "label": "com.workbench.mobileverify.ios",
+        "status": "passed"
+      },
+      {
+        "action": "assert_text",
+        "detail": "屏幕包含预期文本 'WB_IOS_READY_42'",
+        "durationMs": 730,
+        "index": 0,
+        "label": "WB_IOS_READY_42",
+        "status": "passed"
+      },
+      {
+        "action": "screenshot",
+        "detail": "截图已保存: /tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
+        "durationMs": 497,
+        "index": 1,
+        "label": "ios_initial",
+        "screenshotPath": "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
+        "status": "passed"
+      },
+      {
+        "action": "tap_text",
+        "detail": "已按标签点击 'WB_TAP_BTN'",
+        "durationMs": 963,
+        "index": 2,
+        "label": "WB_TAP_BTN",
+        "status": "passed"
+      },
+      {
+        "action": "assert_text",
+        "detail": "屏幕包含预期文本 'WB_IOS_TAPPED_OK'",
+        "durationMs": 700,
+        "index": 3,
+        "label": "WB_IOS_TAPPED_OK",
+        "status": "passed"
+      },
+      {
+        "action": "screenshot",
+        "detail": "截图已保存: /tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png",
+        "durationMs": 498,
+        "index": 4,
+        "label": "ios_after_tap",
+        "screenshotPath": "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png",
+        "status": "passed"
+      }
+    ],
+    "summary": "移动端验证通过：ios 平台设备 B7A46A7C-F684-429A-A6D4-B43426DCA982，共 7 个步骤全部成功，2 张截图证据。",
+    "taskId": "adhoc_mvr_d0a878"
+  }
+}

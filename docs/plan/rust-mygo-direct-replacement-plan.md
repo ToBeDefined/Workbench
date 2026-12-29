@@ -251,3 +251,13 @@
 **仅存的非代码阻塞验证项**（需要用户主观选择何时触发，不能由自动化无代价替代）：
 - 真实付费模型长链路任务（会消耗用户自己 `omp` 或第三方 API 的 token 额度）：首次由用户在 App 或 Tern 点击「开始执行任务」发起即可验证真实端到端交付效果。
 - 用户公司内部私有 GitLab 实例的真实凭证与网络可达性：在 App「连接与设置」填入实例地址与 Token，点「测试 GitLab 连接」即可立即验证（连接测试逻辑已实现并经真实 HTTP 测试验证）。
+
+
+### 10.4 本机常驻安装原地升级验证（老库平滑升级）
+
+在保留旧版 17 表数据库（含 1 个任务）的情况下，先通过 SQLite 在线 `backup` API 备份到 `~/.workbench/backups/wb-server-pre-upgrade-*.db`，再运行 `bash scripts/install-local.sh` 升级至包含新模块的最新 release 二进制与新 UI `.app`：
+
+- 老库自动增量新增 `task_specs` / `workflow_nodes` / `mobile_runs` 三张表，表总数达 **20 张**，**原有任务数据 100% 保留**（无 `ALTER TABLE`、无停机手工迁移）。
+- launchd 重启后 `doctor` 通过；在 launchd 托管环境下 `mobile.devices` 正确返回 **7 台 iOS 模拟器 + 2 个 Android AVD**，证明 plist 注入的 `PATH` 与 `ANDROID_HOME` 生效。
+- 已安装至 `~/Applications/Workbench.app` 的新 App 二进制 `--self-test` 通过默认 socket 连上升级后的常驻 Server，返回 `{"ok":true,"engine":"rust-wb-server","tasks":1,"mobileDevices":7,"zeroWebView":true}`。
+- 用**已安装的 release `~/.workbench/bin/wb-server`** 作为测试后端跑全套 Go 测试（含闭环 E2E 与 WSS E2E）全部通过；工作区 git 干净。

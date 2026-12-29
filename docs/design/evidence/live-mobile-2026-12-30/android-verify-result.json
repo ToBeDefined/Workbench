@@ -1,0 +1,78 @@
+{
+  "id": "and-live-1",
+  "result": {
+    "createdAt": 1798570003367,
+    "deviceId": "emulator-5588",
+    "durationMs": 10378,
+    "id": "mob_8d9394fd92ac4cbeaf3f21942b0c429b",
+    "passed": true,
+    "platform": "android",
+    "screenshots": [
+      "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
+      "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png"
+    ],
+    "status": "passed",
+    "steps": [
+      {
+        "action": "install",
+        "detail": "adb install 成功",
+        "durationMs": 955,
+        "index": 0,
+        "label": "/tmp/wb-livemob-RpUv12/and/app-debug-signed.apk",
+        "status": "passed"
+      },
+      {
+        "action": "launch",
+        "detail": "应用已启动",
+        "durationMs": 927,
+        "index": 1,
+        "label": "com.workbench.andverify",
+        "status": "passed"
+      },
+      {
+        "action": "assert_text",
+        "detail": "屏幕包含预期文本 'WB_ANDROID_READY'",
+        "durationMs": 2309,
+        "index": 0,
+        "label": "WB_ANDROID_READY",
+        "status": "passed"
+      },
+      {
+        "action": "screenshot",
+        "detail": "截图已保存: /tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
+        "durationMs": 336,
+        "index": 1,
+        "label": "android_initial",
+        "screenshotPath": "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
+        "status": "passed"
+      },
+      {
+        "action": "tap_text",
+        "detail": "已点击文本 'WB_ANDROID_BTN' 中心坐标 (672,559)",
+        "durationMs": 2560,
+        "index": 2,
+        "label": "WB_ANDROID_BTN",
+        "status": "passed"
+      },
+      {
+        "action": "assert_text",
+        "detail": "屏幕包含预期文本 'WB_ANDROID_TAPPED_OK'",
+        "durationMs": 2041,
+        "index": 3,
+        "label": "WB_ANDROID_TAPPED_OK",
+        "status": "passed"
+      },
+      {
+        "action": "screenshot",
+        "detail": "截图已保存: /tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png",
+        "durationMs": 170,
+        "index": 4,
+        "label": "android_after_tap",
+        "screenshotPath": "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png",
+        "status": "passed"
+      }
+    ],
+    "summary": "移动端验证通过：android 平台设备 emulator-5588，共 7 个步骤全部成功，2 张截图证据。",
+    "taskId": "adhoc_mvr_f17ddf"
+  }
+}

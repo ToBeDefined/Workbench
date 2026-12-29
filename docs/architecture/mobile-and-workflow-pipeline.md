@@ -191,6 +191,16 @@ App 界面还提供一个简洁的中文/英文行式 DSL 便于快速手写步�
   - 截图审查确认初始 `WB_ANDROID_READY` → 点击后变绿 `WB_ANDROID_TAPPED_OK`。
   - 结束后 `emulator-5588` 被 `emu kill` 正常回收，`adb devices` 恢复为空。
 
+### 7.1.1 本机真机截图与结果归档
+
+真实模拟器运行前后的截图与完整 JSON 结果已归档在仓库内供直接查看（相对本文件的路径）：
+
+- iOS 初始 `WB_IOS_READY_42`：[`../design/evidence/live-mobile-2026-12-30/ios-screenshot-0.png`](../design/evidence/live-mobile-2026-12-30/ios-screenshot-0.png)
+- iOS 点击后变绿 `WB_IOS_TAPPED_OK`：[`../design/evidence/live-mobile-2026-12-30/ios-screenshot-1.png`](../design/evidence/live-mobile-2026-12-30/ios-screenshot-1.png)
+- Android 初始 `WB_ANDROID_READY`：[`../design/evidence/live-mobile-2026-12-30/android-screenshot-0.png`](../design/evidence/live-mobile-2026-12-30/android-screenshot-0.png)
+- Android 点击后变绿 `WB_ANDROID_TAPPED_OK`：[`../design/evidence/live-mobile-2026-12-30/android-screenshot-1.png`](../design/evidence/live-mobile-2026-12-30/android-screenshot-1.png)
+- JSON 原始结果：同目录下 `ios-verify-result.json` 与 `android-verify-result.json`。
+
 ### 7.2 确定性集成测试（纳入 `make verify` / `scripts/verify.sh`）
 
 `tests/mobile_workflow_gitlab_test.rs` 4 项测试全部通过：
