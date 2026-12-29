@@ -188,3 +188,28 @@ tern plugin unlink workbench
   2. 直接 spawn `apps/wb/dist/bin.js acp-facade`（不设 `WB_ACP_FACADE_RUNTIME_MODULE`）验证默认加载内置 runtime，`initialize` 成功且 stdin EOF 后子进程退出码为 0。
 - `apps/wb/test/launch.test.ts`：`wb launch` 自动发现、参数映射、`--no-start`、非法参数退出码 2。
 - 回归与静态检查：`m1-routes`、`m2-routes`、`daemon-smoke`、`remote-routes`、CLI `cli-basic` / `commands-m1`、`tsp-panes` 全量测试通过；插件 5 个 Luau 单测套件（含新增 `launch` 意图与 `launch_submit` 测试、`newproxy` userdata 桥测试）、`verify.mjs --mode smoke`、`luau-lsp` typecheck 全绿。
+
+
+---
+
+## 7. 原生 UI 视觉重设计（2026-12-29 第二轮）
+
+### 问题根因
+此前 Luau 视图只写了 `wb-*` class 名，却在 `plugin.toml` 中**没有声明任何样式表**，所有控件退化为默认裸 HTML 样式；同时 `ui.luau` 的外壳 chrome 与各 Tab 根节点是并列的多个 `parent=""` 根，缺少统一撑满高度的工作台容器与滚动区。
+
+### 设计与实现
+- **样式表挂载**：新增 `clients/tern-plugin/styles.css` 并在 `plugin.toml` 的 `[ui.main]` 下声明 `styles = ["styles.css"]`。
+- **严格作用域纪律**：Tern 插件样式表是**全局注入、不自动加前缀**的（见 Tern `docs/src/styles/index.md` “Plugin sheets are global”）。因此本文件全部规则使用 CSS Nesting 包在 `.wb-mission-root.wb-shell { ... }`、`.wb-sidebar-root { ... }`、`.wb-statusbar-widget { ... }` 三个根块内，绝不污染 Tern 主界面或终端 pane。
+- **主题 token 纪律**：全部颜色、圆角、字体读取 Tern 主题 token（`--bg-2..4`、`--t1..3`、`--l1..3`、`--fill-1..3`、`--accent-ink / --accent-fill(-hover) / --accent-tint / --accent-border`、`--ok-* / --warn-* / --bad-* / --live-*`、`--sel-bg`、`--r-ctl / --r-card / --r-chip`、`--sans / --mono`），零硬编码 hex 背景。亮/暗/自定义主题（如 Dracula）自动适配。
+  - 文字色相色用 `--H-ink`，实底按钮用 `--H-fill`（配白字对比度达标），浅底胶囊用 `--H-tint` + `--H-ink`。
+- **单根外壳布局**：`ui.luau` 在 block 模式下统一绘制 `wb-root`（保留 `wb-mission-root` class 与节点 key）→ 顶部连接栏 `wb-topbar`（品牌标 + Core 连接状态胶囊 + 刷新按钮）+ `wb-body`（左 152px 导航 rail + 右 `wb-main` 滚动内容区）。通过 `makeViewUi` 代理把子视图的顶层 `parent == ""` 统一映射到 `wb-main`，因此各 Tab 切换只替换 `wb-main` 内的子树，外壳不闪动，且直调视图函数的单测保持 `parent == ""` 行为不变。
+- **信息层级与自适应**：
+  - 不堆叠四宫格营销卡片，Overview 用一条扁平 hairline 遥测条 + 细线圆角任务行（左侧状态色条、中文状态胶囊、目标摘要）。
+  - `New Task` 发起台采用左「目标描述」+ 右「执行契约」（分段 pill 选择器 + 实时中文说明）双栏；`Detail` 采用工作流阶段脊柱 stepper + 双栏信息卡。
+  - **窄分屏自适应**：所有多列网格（发起台、详情、双列字段）改为 `flex-direction: row; flex-wrap: wrap` 配合 `flex-basis`（如 `380px` / `230px`），容器足够宽时两列并排、窄于阈值时自动上下全宽展开；卡片头允许折行但标题 `.wb-card-title` 强制 `white-space: nowrap`。
+- **控件细节**：不使用 `disabled="false"`（`stencil-css` 的 `:disabled` 仅按属性是否存在判断），改用 `.is-disabled` class + host 侧 `launchBusy` 守卫。导航按钮 key 复用 `tab-<name>`（走既有 `encodeUiEvent` → `select_tab` 通道）和 `wb-refresh`（走既有 `refresh` 通道），零新增后端事件分支。
+
+### 离屏视觉自验工作流（不干扰桌面）
+视觉迭代使用官方无头 `tern plugin test` 在临时 `TERN_CONFIG_DIR`/`HOME` 下离屏渲染 PNG（不弹窗、不抢焦点、不连运行中的 Tern）：
+- 本地脚本：`.workbench-local/preview-ui.mjs`（已 gitignore）。
+- 原理：在临时复制的插件 `host.luau` 末尾包装 `def.model`，当 `WB_UI_PREVIEW=1` 时返回一份包含多状态任务、不同风险 Gate、阶段/活动/证据数据的预览 model，按 `WB_UI_PREVIEW_TAB` 切换 Tab 分别执行 `shot`，一次输出 light 与 dark 两张 PNG 供逐像素 review。

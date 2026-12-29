@@ -8,6 +8,7 @@ window = "window.luau"
 
 [ui.main]
 entry = "ui.luau"
+styles = ["styles.css"]
 capabilities = []
 modules = [
   "src/view-model.luau",

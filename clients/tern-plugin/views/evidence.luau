@@ -1,5 +1,5 @@
 --!nonstrict
--- Evidence tab: iOS/Android verification gate states, failure summary and evidence items. Pure Luau.
+-- Evidence tab: iOS/Android platform verification cards, failure summary and evidence artifacts.
 
 local M = {}
 
@@ -9,7 +9,7 @@ local function fallbackClass(status): string
 		return "ok"
 	end
 	if s == "failed" or s == "error" or s == "blocked" then
-		return "failed"
+		return "bad"
 	end
 	return "muted"
 end
@@ -63,48 +63,71 @@ local function collectChecks(platform)
 	return out
 end
 
-local function renderPlatform(ui, model, prefix, parent, title, platform)
-	local sh = nil
+local function renderPlatform(ui, model, prefix, parent, title, platform, sh)
 	ui.el(prefix .. "-sec", parent, "section")
 	ui.classes(prefix .. "-sec", "wb-evidence-platform wb-evidence-" .. prefix)
-	ui.el(prefix .. "-title", prefix .. "-sec", "h3")
+	ui.el(prefix .. "-head", prefix .. "-sec", "div")
+	ui.classes(prefix .. "-head", "wb-card-head")
+	ui.el(prefix .. "-title", prefix .. "-head", "h3")
+	ui.classes(prefix .. "-title", "wb-card-title")
 	ui.text(prefix .. "-title", title)
 
 	local status = tostring(type(platform) == "table" and platform.status or "unverified")
-	ui.el(prefix .. "-status", prefix .. "-sec", "span")
-	ui.classes(prefix .. "-status", "wb-badge wb-status-" .. status)
+	local tone = sh and sh.toneForStatus and sh.toneForStatus(status) or fallbackClass(status)
+	ui.el(prefix .. "-status", prefix .. "-head", "span")
+	ui.classes(prefix .. "-status", "wb-badge tone-" .. tostring(tone))
 	ui.attr(prefix .. "-status", "data-status", status)
-	ui.text(prefix .. "-status", status)
+	ui.text(prefix .. "-status", sh and sh.statusTextCn and sh.statusTextCn(status) or status)
 
 	local checks = collectChecks(platform)
+	if #checks == 0 then
+		ui.el(prefix .. "-nochecks", prefix .. "-sec", "p")
+		ui.classes(prefix .. "-nochecks", "wb-field-hint")
+		ui.text(prefix .. "-nochecks", "尚未绑定验证检查项。")
+	end
 	for _, c in checks do
 		local cKey = prefix .. "-check-" .. c.name
 		ui.el(cKey, prefix .. "-sec", "div")
 		ui.classes(cKey, "wb-evidence-check wb-check-" .. c.status)
 		ui.attr(cKey, "data-status", c.status)
-		ui.text(cKey, c.name .. ": " .. c.status)
+		ui.text(cKey, c.name .. "：" .. c.status)
 	end
 end
 
 function M.render(ui: any, model: any, deps: any)
 	local m = type(model) == "table" and model or {}
+	local sh = type(deps) == "table" and deps.shared or nil
 	local mobile = type(m.mobile) == "table" and m.mobile or {}
 
 	ui.el("ev-root", "", "section")
-	ui.classes("ev-root", "wb-view wb-view-evidence")
+	ui.classes("ev-root", "wb-view wb-evidence")
 
-	renderPlatform(ui, m, "ios", "ev-root", "iOS verification", mobile.ios or m.ios)
-	renderPlatform(ui, m, "android", "ev-root", "Android verification", mobile.android or m.android)
+	ui.el("ev-head", "ev-root", "div")
+	ui.classes("ev-head", "wb-head-titles")
+	ui.el("ev-title", "ev-head", "h2")
+	ui.classes("ev-title", "wb-page-title")
+	ui.text("ev-title", "验证证据")
+	ui.el("ev-sub", "ev-head", "p")
+	ui.classes("ev-sub", "wb-page-sub")
+	ui.text("ev-sub", "证据严格绑定 Git treeHash：代码改动后旧验证结果自动失效，需重新验证。")
 
-	ui.el("ev-failures-title", "ev-root", "h3")
-	ui.text("ev-failures-title", "Failure summary")
+	ui.el("ev-platform-grid", "ev-root", "div")
+	ui.classes("ev-platform-grid", "wb-ev-hero-grid")
+	renderPlatform(ui, m, "ios", "ev-platform-grid", "iOS 验证", mobile.ios or m.ios, sh)
+	renderPlatform(ui, m, "android", "ev-platform-grid", "Android 验证", mobile.android or m.android, sh)
+
+	ui.el("ev-failures-card", "ev-root", "section")
+	ui.classes("ev-failures-card", "wb-card")
+	ui.el("ev-failures-title", "ev-failures-card", "h3")
+	ui.classes("ev-failures-title", "wb-card-title")
+	ui.text("ev-failures-title", "失败摘要")
 	local failures = m.failures or {}
 	if #failures == 0 then
-		ui.el("ev-failures-empty", "ev-root", "p")
-		ui.classes("ev-failures-empty", "wb-muted")
-		ui.text("ev-failures-empty", "No verification failures recorded.")
+		ui.el("ev-failures-empty", "ev-failures-card", "p")
+		ui.classes("ev-failures-empty", "wb-field-hint")
+		ui.text("ev-failures-empty", "当前没有验证失败记录。")
 	else
-		ui.el("ev-failures", "ev-root", "div")
+		ui.el("ev-failures", "ev-failures-card", "div")
 		for i, f in failures do
 			local fKey = "ev-fail-" .. tostring(i)
 			ui.el(fKey, "ev-failures", "p")
@@ -113,14 +136,24 @@ function M.render(ui: any, model: any, deps: any)
 		end
 	end
 
-	ui.el("ev-list-title", "ev-root", "h3")
-	ui.text("ev-list-title", "Evidence items (" .. tostring(#(m.evidence or {})) .. ")")
-	ui.el("ev-list", "ev-root", "div")
+	ui.el("ev-items-card", "ev-root", "section")
+	ui.classes("ev-items-card", "wb-card")
+	ui.el("ev-list-head", "ev-items-card", "div")
+	ui.classes("ev-list-head", "wb-card-head")
+	ui.el("ev-list-title", "ev-list-head", "h3")
+	ui.classes("ev-list-title", "wb-card-title")
+	ui.text("ev-list-title", "证据产物")
+	ui.el("ev-list-count", "ev-list-head", "span")
+	ui.classes("ev-list-count", "wb-card-meta")
+	ui.text("ev-list-count", tostring(#(m.evidence or {})) .. " 项")
+
+	ui.el("ev-list", "ev-items-card", "div")
+	ui.classes("ev-list", "wb-stack")
 	local items = m.evidence or {}
 	if #items == 0 then
 		ui.el("ev-empty", "ev-list", "p")
-		ui.classes("ev-empty", "wb-muted")
-		ui.text("ev-empty", "No evidence artifacts attached yet.")
+		ui.classes("ev-empty", "wb-field-hint")
+		ui.text("ev-empty", "运行构建、单测或模拟器验证后，截图与报告会出现在这里。")
 	end
 	local shown = 0
 	for i, item in items do
@@ -132,25 +165,31 @@ function M.render(ui: any, model: any, deps: any)
 			ui.classes(rowKey, "wb-evidence-item")
 			ui.attr(rowKey, "data-kind", tostring(item.kind or "artifact"))
 
-			ui.el("ev-label-" .. id, rowKey, "span")
-			ui.text("ev-label-" .. id, tostring(item.label or item.kind or item.name or "Evidence"))
+			ui.el(rowKey .. "-top", rowKey, "div")
+			ui.classes(rowKey .. "-top", "wb-card-head")
+			ui.el("ev-label-" .. id, rowKey .. "-top", "span")
+			ui.classes("ev-label-" .. id, "wb-section-title")
+			ui.text("ev-label-" .. id, tostring(item.label or item.kind or item.name or "证据"))
 
-			local st = tostring(item.status or "available")
-			local tone = type(deps) == "table" and deps.shared and deps.shared.statusClass and deps.shared.statusClass(st) or fallbackClass(st)
-			ui.el("ev-status-" .. id, rowKey, "span")
-			ui.classes("ev-status-" .. id, "wb-badge " .. tostring(tone))
+			local st = tostring(item.status or item.verdict or "available")
+			local tone = sh and sh.toneForStatus and sh.toneForStatus(st) or fallbackClass(st)
+			ui.el("ev-status-" .. id, rowKey .. "-top", "span")
+			ui.classes("ev-status-" .. id, "wb-badge tone-" .. tostring(tone))
 			ui.text("ev-status-" .. id, st)
 
-			ui.el("ev-summary-" .. id, rowKey, "p")
-			ui.classes("ev-summary-" .. id, "wb-muted")
-			ui.text("ev-summary-" .. id, tostring(item.summary or item.detail or ""))
+			local summaryText = tostring(item.summary or item.detail or item.kind or "")
+			if summaryText ~= "" then
+				ui.el("ev-summary-" .. id, rowKey, "p")
+				ui.classes("ev-summary-" .. id, "wb-field-hint")
+				ui.text("ev-summary-" .. id, summaryText)
+			end
 
 			local openKey = "evidence-open-" .. id
 			ui.el(openKey, rowKey, "button")
-			ui.classes(openKey, "wb-btn wb-evidence-open")
+			ui.classes(openKey, "wb-btn")
 			ui.attr(openKey, "type", "button")
 			ui.attr(openKey, "data-artifact", tostring(item.artifactId or item.path or id))
-			ui.text(openKey, "Open report")
+			ui.text(openKey, "查看报告")
 			ui.bind(openKey, "click")
 		end
 	end

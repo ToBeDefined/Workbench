@@ -387,6 +387,12 @@ function M.encodeUiEvent(ev)
 		if key == "wb-refresh" or key == "refresh" then
 			return triple("wb-refresh", "refresh", "")
 		end
+		if key == "ov-new-task-btn" or key == "ov-empty-cta" then
+			return triple("tab", "change", "launch")
+		end
+		if key == "dt-back-btn" or key == "dt-empty-go" then
+			return triple("tab", "change", "overview")
+		end
 	end
 
 	if string.match(key, "^gate:[^\n]+$") and (name == "resolve" or name == "note") then

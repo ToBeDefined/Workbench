@@ -1,7 +1,6 @@
 --!nonstrict
--- Workbench restricted UI bundle wired to view-model and the tab view modules via bare stems.
--- Uses a per-mount-instance declarative tree diff over the keyed bundle `ui` API so re-renders
--- never leave stale nodes behind, and renders compact views for sidebar/statusbar mounts.
+-- Workbench restricted UI bundle: unified native shell (topbar + left rail + content host).
+-- Runs on the window replica via stencil-ui DOM/CSS; zero process/network APIs here.
 
 local launch = require("launch")
 local viewModel = require("view-model")
@@ -21,13 +20,13 @@ local TAB_VIEWS = {
 	mr = viewsMr,
 }
 
-local TAB_LABELS = {
-	{ id = "launch", label = "New Task" },
-	{ id = "overview", label = "Overview" },
-	{ id = "detail", label = "Detail" },
-	{ id = "gates", label = "Gates" },
-	{ id = "evidence", label = "Evidence" },
-	{ id = "mr", label = "MR" },
+local NAV_ITEMS = {
+	{ id = "launch", label = "新建任务", isCta = true },
+	{ id = "overview", label = "任务总览" },
+	{ id = "gates", label = "审批中心", showGates = true },
+	{ id = "evidence", label = "验证证据" },
+	{ id = "mr", label = "合并请求" },
+	{ id = "detail", label = "任务详情" },
 }
 
 local deps = { shared = shared, viewsMr = viewsMr }
@@ -46,20 +45,155 @@ local function currentTab(model)
 	return tab
 end
 
-local function drawChrome(rec, tab)
-	rec.el("wb-root", "", "section")
-	rec.classes("wb-root", "wb-mission-root wb-mission")
-	rec.el("wb-tabs", "wb-root", "div")
-	rec.classes("wb-tabs", "wb-tabs")
-	for _, item in TAB_LABELS do
-		local key = "tab-" .. item.id
-		rec.el(key, "wb-tabs", "button")
-		rec.classes(key, if item.id == tab then "wb-tab selected" else "wb-tab")
-		rec.attr(key, "type", "button")
-		rec.attr(key, "data-tab", item.id)
-		rec.text(key, item.label)
-		rec.bind(key, "click")
+local function countOpenGates(gatesList)
+	if type(gatesList) ~= "table" then
+		return 0
 	end
+	local n = 0
+	for _, g in gatesList do
+		if type(g) == "table" then
+			local s = tostring(g.status or "open"):lower()
+			if s == "open" or s == "pending" or s == "waiting" then
+				n += 1
+			end
+		end
+	end
+	return n
+end
+
+local function countRunningTasks(tasks)
+	if type(tasks) ~= "table" then
+		return 0
+	end
+	local n = 0
+	for _, t in tasks do
+		if type(t) == "table" and shared.taskGroup(t) == "running" then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function makeViewUi(rec)
+	local proxy = {}
+	function proxy.el(key, parent, tag)
+		local p = (parent == nil or parent == "") and "wb-main" or parent
+		rec.el(key, p, tag)
+	end
+	function proxy.text(key, text)
+		rec.text(key, text)
+	end
+	function proxy.classes(key, cls)
+		rec.classes(key, cls)
+	end
+	function proxy.attr(key, name, value)
+		rec.attr(key, name, value)
+	end
+	function proxy.bind(key, ev)
+		rec.bind(key, ev)
+	end
+	function proxy.embed(key, kind, token)
+		rec.embed(key, kind, token)
+	end
+	function proxy.send(k, n, v)
+		rec.send(k, n, v)
+	end
+	return proxy
+end
+
+local function drawTopbar(rec, m)
+	local offline = m.offline == true or m.bridgeConnected == false
+	rec.el("wb-topbar", "wb-root", "header")
+	rec.classes("wb-topbar", "wb-topbar")
+
+	rec.el("wb-brand", "wb-topbar", "div")
+	rec.classes("wb-brand", "wb-brand")
+	rec.el("wb-brand-mark", "wb-brand", "span")
+	rec.classes("wb-brand-mark", "wb-brand-mark")
+	rec.text("wb-brand-mark", "W")
+	rec.el("wb-brand-title", "wb-brand", "span")
+	rec.classes("wb-brand-title", "wb-brand-title")
+	rec.text("wb-brand-title", "Workbench")
+	rec.el("wb-brand-divider", "wb-brand", "div")
+	rec.classes("wb-brand-divider", "wb-brand-divider")
+	rec.el("wb-brand-sub", "wb-brand", "span")
+	rec.classes("wb-brand-sub", "wb-brand-sub")
+	rec.text("wb-brand-sub", "多仓智能开发工作台")
+
+	rec.el("wb-topbar-right", "wb-topbar", "div")
+	rec.classes("wb-topbar-right", "wb-topbar-right")
+
+	rec.el("wb-conn-pill", "wb-topbar-right", "div")
+	rec.classes("wb-conn-pill", offline and "wb-conn-pill is-offline" or "wb-conn-pill")
+	rec.el("wb-conn-dot", "wb-conn-pill", "span")
+	rec.classes("wb-conn-dot", "wb-conn-dot")
+	rec.el("wb-conn-text", "wb-conn-pill", "span")
+	rec.classes("wb-conn-text", "wb-conn-text")
+	rec.text("wb-conn-text", offline and "Core 未连接" or "Core 已连接")
+
+	rec.el("wb-refresh", "wb-topbar-right", "button")
+	rec.attr("wb-refresh", "type", "button")
+	rec.classes("wb-refresh", "wb-btn wb-btn-quiet")
+	rec.text("wb-refresh", "刷新")
+	rec.bind("wb-refresh", "click")
+end
+
+local function drawRail(rec, m, tab)
+	local openGates = countOpenGates(m.gates)
+	local runningCount = countRunningTasks(m.tasks)
+
+	rec.el("wb-rail", "wb-body", "nav")
+	rec.classes("wb-rail", "wb-rail")
+	rec.el("wb-rail-label", "wb-rail", "div")
+	rec.classes("wb-rail-label", "wb-rail-label")
+	rec.text("wb-rail-label", "工作台导航")
+
+	for _, item in ipairs(NAV_ITEMS) do
+		local key = "tab-" .. item.id
+		local cls = "wb-nav-item"
+		if tab == item.id then
+			cls = cls .. " is-active"
+		end
+		if item.isCta then
+			cls = cls .. " wb-nav-cta"
+		end
+		rec.el(key, "wb-rail", "button")
+		rec.attr(key, "type", "button")
+		rec.classes(key, cls)
+		rec.attr(key, "data-nav-tab", item.id)
+
+		rec.el(key .. "-label", key, "span")
+		rec.classes(key .. "-label", "wb-nav-text")
+		rec.text(key .. "-label", item.label)
+
+		if item.showGates then
+			local ck = key .. "-count"
+			rec.el(ck, key, "span")
+			rec.classes(ck, openGates > 0 and "wb-nav-count" or "wb-nav-count muted")
+			rec.text(ck, tostring(openGates))
+		end
+	end
+
+	rec.el("wb-rail-spacer", "wb-rail", "div")
+	rec.classes("wb-rail-spacer", "wb-rail-spacer")
+	rec.el("wb-rail-foot", "wb-rail", "div")
+	rec.classes("wb-rail-foot", "wb-rail-foot")
+
+	rec.el("wb-rail-stat-run", "wb-rail-foot", "div")
+	rec.classes("wb-rail-stat-run", "wb-rail-stat")
+	rec.el("wb-rail-stat-run-k", "wb-rail-stat-run", "span")
+	rec.text("wb-rail-stat-run-k", "进行中")
+	rec.el("wb-rail-stat-run-v", "wb-rail-stat-run", "span")
+	rec.classes("wb-rail-stat-run-v", "wb-rail-stat-val")
+	rec.text("wb-rail-stat-run-v", tostring(runningCount))
+
+	rec.el("wb-rail-stat-gate", "wb-rail-foot", "div")
+	rec.classes("wb-rail-stat-gate", "wb-rail-stat")
+	rec.el("wb-rail-stat-gate-k", "wb-rail-stat-gate", "span")
+	rec.text("wb-rail-stat-gate-k", "待审批")
+	rec.el("wb-rail-stat-gate-v", "wb-rail-stat-gate", "span")
+	rec.classes("wb-rail-stat-gate-v", "wb-rail-stat-val")
+	rec.text("wb-rail-stat-gate-v", tostring(openGates))
 end
 
 local function drawStatusbar(rec, m)
@@ -71,26 +205,47 @@ end
 local function drawSidebar(rec, m)
 	rec.el("wb-sidebar-root", "", "section")
 	rec.classes("wb-sidebar-root", "wb-sidebar-root")
-	rec.el("wb-sidebar-title", "wb-sidebar-root", "h3")
-	rec.text("wb-sidebar-title", "Mission Control")
+
+	rec.el("wb-sb-head", "wb-sidebar-root", "div")
+	rec.classes("wb-sb-head", "wb-sb-head")
+	rec.el("wb-sb-title", "wb-sb-head", "span")
+	rec.classes("wb-sb-title", "wb-sb-title")
+	rec.text("wb-sb-title", "Workbench 任务")
+	local activeTasks = type(m.tasks) == "table" and #m.tasks or 0
+	rec.el("wb-sb-badge", "wb-sb-head", "span")
+	rec.classes("wb-sb-badge", "wb-sb-badge")
+	rec.text("wb-sb-badge", tostring(activeTasks))
+
+	rec.el("wb-sb-list", "wb-sidebar-root", "div")
+	rec.classes("wb-sb-list", "wb-sb-list")
 	local shown = 0
 	for _, task in m.tasks or {} do
 		if type(task) == "table" and task.id ~= nil and shown < 8 then
 			shown += 1
 			local id = tostring(task.id)
-			local key = "task-row-" .. id
-			rec.el(key, "wb-sidebar-root", "div")
-			rec.classes(key, "wb-task-row")
-			rec.attr(key, "data-task-id", id)
+			local key = "sb-task-" .. id
+			rec.el(key, "wb-sb-list", "div")
+			rec.classes(key, "wb-sb-row")
 			rec.attr(key, "role", "button")
-			rec.text(key, tostring(task.title or id))
+			rec.attr(key, "tabindex", "0")
+
+			local tone = shared.toneForStatus(task.status)
+			local dotCls = "wb-sb-dot"
+			if tone == "ok" then dotCls = dotCls .. " ok" elseif tone == "warn" then dotCls = dotCls .. " warn" end
+			rec.el(key .. "-dot", key, "span")
+			rec.classes(key .. "-dot", dotCls)
+
+			rec.el(key .. "-text", key, "span")
+			rec.classes(key .. "-text", "wb-sb-title-text")
+			rec.text(key .. "-text", tostring(task.title or id))
 			rec.bind(key, "click")
 		end
 	end
-	local gatesShown = tonumber(m.pendingGateCount) or 0
-	rec.el("wb-sidebar-gates", "wb-sidebar-root", "p")
-	rec.classes("wb-sidebar-gates", "wb-muted")
-	rec.text("wb-sidebar-gates", "Pending gates: " .. tostring(gatesShown))
+
+	local gatesPending = tonumber(m.pendingGateCount) or 0
+	rec.el("wb-sb-foot", "wb-sidebar-root", "p")
+	rec.classes("wb-sb-foot", "wb-sb-foot")
+	rec.text("wb-sb-foot", "待审批 " .. tostring(gatesPending) .. " 项")
 end
 
 local function renderInstance(ui, model)
@@ -98,31 +253,38 @@ local function renderInstance(ui, model)
 	local rec, ctx = shared.beginTree()
 	if shared.isStatusbarModel(m) then
 		drawStatusbar(rec, m)
-	elseif shared.isBlockModel(m) or next(m) == nil then
+	elseif shared.isBlockModel(m) then
 		local tab = currentTab(m)
-		drawChrome(rec, tab)
-		TAB_VIEWS[tab].render(rec, m, deps)
+		rec.el("wb-root", "", "section")
+		rec.classes("wb-root", "wb-mission-root wb-shell")
+		drawTopbar(rec, m)
+		rec.el("wb-body", "wb-root", "div")
+		rec.classes("wb-body", "wb-body")
+		drawRail(rec, m, tab)
+		rec.el("wb-main", "wb-body", "main")
+		rec.classes("wb-main", "wb-main")
+		TAB_VIEWS[tab].render(makeViewUi(rec), m, deps)
 	else
 		drawSidebar(rec, m)
 	end
+
 	local oldPrev = prevState
 	prevState = shared.applyTree(ui, prevState, ctx)
 
-	-- shared.applyTree replays el/text/attr/classes/bind; native embeds need explicit ui.embed replay.
 	if type(ui.embed) == "function" then
 		local nextEmbedTokens = {}
 		local ctxNodes = (type(ctx) == "table" and type(ctx.nodes) == "table") and ctx.nodes or {}
 		local ctxOrder = (type(ctx) == "table" and type(ctx.order) == "table") and ctx.order or {}
 		for _, k in ipairs(ctxOrder) do
 			local node = ctxNodes[k]
-			if type(node) == "table" and type(node.embed) == "table" then
+			if type(node) == "table" and type(node.attrs) == "table" and node.attrs["data-embed-kind"] ~= nil then
 				local key = tostring(k)
-				local token = tostring(node.embed.token or "")
+				local token = tostring(node.attrs["data-embed-token"] or "")
 				nextEmbedTokens[key] = token
 				local oldToken = prevEmbedTokens[key]
 				if oldToken ~= token or (type(oldPrev) == "table" and type(oldPrev.nodes) == "table" and oldPrev.nodes[key] == nil) then
 					pcall(function()
-						ui.embed(key, tostring(node.embed.kind or "native"), token)
+						ui.embed(key, tostring(node.attrs["data-embed-kind"] or "native"), token)
 					end)
 				end
 			end
@@ -204,6 +366,14 @@ return {
 		if type(ev) ~= "table" then
 			return
 		end
+		local rawKey = tostring(ev.key or "")
+		local rawEv = tostring(ev.ev or "")
+		-- Sidebar rows stay on the window mount's native key contract.
+		if string.match(rawKey, "^sb%-task%-(.+)$") ~= nil and rawEv == "click" then
+			local taskId = string.match(rawKey, "^sb%-task%-(.+)$")
+			ui.send("task-row-" .. tostring(taskId), "click", ev.value ~= nil and tostring(ev.value) or "")
+			return
+		end
 		if handleMrUiEvent(ui, ev) then
 			return
 		end
@@ -212,8 +382,8 @@ return {
 			ui.send(k, n, v)
 			return
 		end
-		if ev.ev == "click" or ev.ev == "input" or ev.ev == "submit" then
-			ui.send(tostring(ev.key or ""), tostring(ev.ev), ev.value ~= nil and tostring(ev.value) or "")
+		if rawEv == "click" or rawEv == "input" or rawEv == "submit" then
+			ui.send(rawKey, rawEv, ev.value ~= nil and tostring(ev.value) or "")
 		end
 	end,
 }

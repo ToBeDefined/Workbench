@@ -437,7 +437,7 @@ do
 	eq(lstate.activeTab, "detail", "successful launch navigates to detail tab")
 	eq(lstate.launchBusy, false, "launchBusy cleared after completion")
 	truthy(lstate.taskActivity ~= nil and #lstate.taskActivity.events == 1, "taskActivity events loaded for launched thread")
-	eq(lstate.taskActivity.events[1].text, "message_completed: done-step", "activity event summarized")
+	eq(lstate.taskActivity.events[1].text, "done-step", "activity event summarized")
 	st:unmountBlock(lstate, mcx)
 end
 

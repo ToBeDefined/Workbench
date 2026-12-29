@@ -1,29 +1,46 @@
 --!nonstrict
--- Launch tab: native task composer (goal, repo cwd, mode, driver, isolation, autonomy) and launch result actions.
--- Pure Luau rendering against the `ui` bundle / recorder interface.
+-- New Task composer: mission brief on the left, execution contract on the right, receipt card below.
 
 local M = {}
 
-local function label(ui, key, parent, text)
-	ui.el(key, parent, "h3")
-	ui.text(key, text)
-end
+local MODE_DESC = {
+	workflow = "端到端自动工作流：理解需求 → 方案规格 → 计划评审 → 准备隔离工作区 → 编码实现 → 构建/设备验证 → 评审与修复。",
+	session = "单会话直接执行：立即创建 Core 托管的 agent 会话并投递目标，适合小步修改与交互式调试。",
+}
+local ISO_DESC = {
+	["auto"] = "由系统按工程特征决定隔离策略（默认）。",
+	["worktree"] = "为任务分配独立 Git worktree，不污染当前检出分支。",
+	["pool"] = "从本地多目录槽位池申请目录并加互斥锁（适合 FutuClient1..N 这类多工程并行）。",
+	["in-place"] = "在当前目录原地执行，并持有写者互斥锁防止多任务踩踏。",
+}
+local AUTO_DESC = {
+	["A2"] = "A2：常规读写自动放行，涉及风险命令或越权操作时向你请求批准。",
+	["A3"] = "A3：较高自主度，更多本地构建与验证步骤自动执行，关键门禁仍需确认。",
+	["A4"] = "A4：高自主度闭环，推送/合并/高风险外部动作仍需人工裁决。",
+}
 
-local function button(ui, key, parent, text, selected, evName)
+local function pillBtn(ui, key, parent, text, active)
 	ui.el(key, parent, "button")
 	ui.attr(key, "type", "button")
-	ui.classes(key, if selected then "wb-btn wb-tab selected" else "wb-btn wb-tab")
+	ui.classes(key, active and "wb-seg-btn is-active" or "wb-seg-btn")
 	ui.text(key, text)
-	ui.bind(key, evName or "click")
+	ui.bind(key, "click")
 end
 
-local function textInput(ui, key, parent, value, placeholder, tag)
-	ui.el(key, parent, tag or "input")
-	ui.attr(key, "type", "text")
-	ui.attr(key, "value", value or "")
-	ui.attr(key, "placeholder", placeholder or "")
-	ui.classes(key, "wb-filter-input")
-	ui.bind(key, "input")
+local function contractSection(ui, key, parent, label, hint)
+	ui.el(key, parent, "div")
+	ui.classes(key, "wb-contract-row")
+	ui.el(key .. "-label", key, "div")
+	ui.classes(key .. "-label", "wb-field-label")
+	ui.text(key .. "-label", label)
+	ui.el(key .. "-row", key, "div")
+	ui.classes(key .. "-row", "wb-seg-group")
+	if hint ~= nil and hint ~= "" then
+		ui.el(key .. "-hint", key, "p")
+		ui.classes(key .. "-hint", "wb-field-hint")
+		ui.text(key .. "-hint", hint)
+	end
+	return key .. "-row"
 end
 
 function M.render(ui: any, model: any, deps: any)
@@ -35,83 +52,166 @@ function M.render(ui: any, model: any, deps: any)
 	local busy = m.launchBusy == true
 
 	ui.el("ln-root", "", "section")
-	ui.classes("ln-root", "wb-view wb-view-launch")
+	ui.classes("ln-root", "wb-view wb-launch")
 
-	ui.el("ln-title", "ln-root", "h2")
-	ui.text("ln-title", "New Task · 发起任务")
+	ui.el("ln-head", "ln-root", "div")
+	ui.classes("ln-head", "wb-head-titles")
+	ui.el("ln-title", "ln-head", "h2")
+	ui.classes("ln-title", "wb-page-title")
+	ui.text("ln-title", "新建任务")
+	ui.el("ln-lead", "ln-head", "p")
+	ui.classes("ln-lead", "wb-page-sub")
+	ui.text("ln-lead", "描述你要达成的目标。只有你点击「开始执行任务」后，Core 才会真正启动 agent 会话。")
 
-	ui.el("ln-hint", "ln-root", "p")
-	ui.classes("ln-hint", "wb-muted")
-	ui.text("ln-hint", "只有点击「发起任务」才会真实启动执行。完整工作流走 intake→spec→plan→provision→write→verify→review 闭环；单会话直跑直接拉起驱动会话。")
+	ui.el("ln-grid", "ln-root", "div")
+	ui.classes("ln-grid", "wb-launch-grid")
 
-	label(ui, "ln-goal-label", "ln-root", "任务目标 (Goal / Objective)")
-	textInput(ui, "launch-goal", "ln-root", form.goal or "", "输入任务目标，例如：修复某功能缺陷、完成设计实现并执行验证…", "textarea")
-	ui.attr("launch-goal", "rows", "4")
+	ui.el("ln-left-col", "ln-grid", "div")
+	ui.classes("ln-left-col", "wb-stack wb-launch-left")
+	ui.el("ln-brief-card", "ln-left-col", "section")
+	ui.classes("ln-brief-card", "wb-card")
 
-	label(ui, "ln-cwd-label", "ln-root", "工程目录 (cwd，可留空用默认目录)")
-	textInput(ui, "launch-cwd", "ln-root", form.cwd or "", "/Users/tbd/Git/FutuClient1 或具体子仓绝对路径", "input")
+	ui.el("ln-brief-head", "ln-brief-card", "div")
+	ui.classes("ln-brief-head", "wb-card-head")
+	ui.el("ln-brief-title", "ln-brief-head", "h3")
+	ui.classes("ln-brief-title", "wb-card-title")
+	ui.text("ln-brief-title", "目标描述")
+	ui.el("ln-brief-meta", "ln-brief-head", "span")
+	ui.classes("ln-brief-meta", "wb-card-meta")
+	ui.text("ln-brief-meta", "建议写清背景、约束与验收标准")
 
-	label(ui, "ln-driver-label", "ln-root", "Harness / Driver（默认 omp-rpc）")
-	textInput(ui, "launch-driver", "ln-root", form.driverKind or "omp-rpc", "omp-rpc", "input")
+	ui.el("launch-goal", "ln-brief-card", "textarea")
+	ui.classes("launch-goal", "wb-textarea")
+	ui.attr("launch-goal", "value", tostring(form.goal or ""))
+	ui.attr("launch-goal", "placeholder", "例如：修复结算页优惠券重复抵扣的问题；补充对应单元测试，并在 iOS 模拟器上回归结算流程。要求：不改动对外接口，最后给出变更文件与验证结论。")
+	ui.attr("launch-goal", "rows", "5")
+	ui.attr("launch-goal", "aria-label", "任务目标描述")
+	ui.bind("launch-goal", "input")
 
-	label(ui, "ln-mode-label", "ln-root", "执行模式")
-	ui.el("ln-mode-row", "ln-root", "div")
-	button(ui, "launch-mode:workflow", "ln-mode-row", "完整工作流 (自我设计/实现/验证)", mode == "workflow")
-	button(ui, "launch-mode:session", "ln-mode-row", "单会话直跑 (对话式)", mode == "session")
+	ui.el("ln-path-grid", "ln-brief-card", "div")
+	ui.classes("ln-path-grid", "wb-form-grid-2")
 
-	label(ui, "ln-iso-label", "ln-root", "工作区隔离方式（写入任务元数据）")
-	ui.el("ln-iso-row", "ln-root", "div")
-	button(ui, "launch-iso:auto", "ln-iso-row", "auto", iso == "auto")
-	button(ui, "launch-iso:worktree", "ln-iso-row", "worktree", iso == "worktree")
-	button(ui, "launch-iso:pool", "ln-iso-row", "pool 多目录池", iso == "pool")
-	button(ui, "launch-iso:in-place", "ln-iso-row", "in-place 原地互斥锁", iso == "in-place")
+	ui.el("ln-cwd-field", "ln-path-grid", "div")
+	ui.classes("ln-cwd-field", "wb-field wb-cwd-field")
+	ui.el("ln-cwd-label", "ln-cwd-field", "label")
+	ui.classes("ln-cwd-label", "wb-field-label")
+	ui.text("ln-cwd-label", "工程目录 (cwd)")
+	ui.el("launch-cwd", "ln-cwd-field", "input")
+	ui.classes("launch-cwd", "wb-input")
+	ui.attr("launch-cwd", "type", "text")
+	ui.attr("launch-cwd", "value", tostring(form.cwd or ""))
+	ui.attr("launch-cwd", "placeholder", "/Users/tbd/Git/FutuClient1 或子仓路径")
+	ui.bind("launch-cwd", "input")
 
-	label(ui, "ln-auto-label", "ln-root", "自治级别 (A0 保守 → A4 高度自主)")
-	ui.el("ln-auto-row", "ln-root", "div")
-	button(ui, "launch-auto:A2", "ln-auto-row", "A2 (默认)", autonomy == "A2")
-	button(ui, "launch-auto:A3", "ln-auto-row", "A3", autonomy == "A3")
-	button(ui, "launch-auto:A4", "ln-auto-row", "A4", autonomy == "A4")
+	ui.el("ln-driver-field", "ln-path-grid", "div")
+	ui.classes("ln-driver-field", "wb-field wb-driver-field")
+	ui.el("ln-driver-label", "ln-driver-field", "label")
+	ui.classes("ln-driver-label", "wb-field-label")
+	ui.text("ln-driver-label", "Harness / Driver")
+	ui.el("launch-driver", "ln-driver-field", "input")
+	ui.classes("launch-driver", "wb-input")
+	ui.attr("launch-driver", "type", "text")
+	ui.attr("launch-driver", "value", tostring(form.driverKind or "omp-rpc"))
+	ui.attr("launch-driver", "placeholder", "omp-rpc")
+	ui.bind("launch-driver", "input")
 
-	ui.el("ln-actions", "ln-root", "div")
-	ui.el("launch-submit", "ln-actions", "button")
+	ui.el("ln-action-bar", "ln-brief-card", "div")
+	ui.classes("ln-action-bar", "wb-action-bar")
+	ui.el("launch-submit", "ln-action-bar", "button")
 	ui.attr("launch-submit", "type", "button")
-	ui.classes("launch-submit", "wb-btn wb-btn-primary")
-	ui.attr("launch-submit", "disabled", if busy then "true" else "false")
-	ui.text("launch-submit", if busy then "正在发起任务…" else "发起任务并执行")
+	ui.classes("launch-submit", busy and "wb-btn wb-btn-primary wb-btn-lg is-disabled" or "wb-btn wb-btn-primary wb-btn-lg")
+	ui.text("launch-submit", busy and "正在启动任务…" or "开始执行任务")
 	ui.bind("launch-submit", "click")
 
-	button(ui, "launch-clear", "ln-actions", "清空输入", false)
+	ui.el("launch-clear", "ln-action-bar", "button")
+	ui.attr("launch-clear", "type", "button")
+	ui.classes("launch-clear", "wb-btn wb-btn-quiet")
+	ui.text("launch-clear", "清空")
+	ui.bind("launch-clear", "click")
+
+	ui.el("ln-cost-note", "ln-action-bar", "span")
+	ui.classes("ln-cost-note", "wb-cost-note")
+	ui.text("ln-cost-note", "执行会调用模型并产生费用")
 
 	if m.lastError ~= nil and tostring(m.lastError) ~= "" then
-		ui.el("ln-error", "ln-root", "p")
-		ui.classes("ln-error", "wb-banner wb-offline")
-		ui.text("ln-error", "错误：" .. tostring(m.lastError))
+		ui.el("ln-error", "ln-left-col", "p")
+		ui.classes("ln-error", "wb-alert wb-alert-bad")
+		ui.text("ln-error", tostring(m.lastError))
 	end
+
+	ui.el("ln-config-card", "ln-grid", "section")
+	ui.classes("ln-config-card", "wb-card wb-launch-right")
+	ui.el("ln-config-head", "ln-config-card", "div")
+	ui.classes("ln-config-head", "wb-card-head")
+	ui.el("ln-config-title", "ln-config-head", "h3")
+	ui.classes("ln-config-title", "wb-card-title")
+	ui.text("ln-config-title", "执行契约")
+
+	local rMode = contractSection(ui, "ln-c-mode", "ln-config-card", "执行方式", MODE_DESC[mode])
+	pillBtn(ui, "launch-mode:workflow", rMode, "完整工作流", mode == "workflow")
+	pillBtn(ui, "launch-mode:session", rMode, "单会话直跑", mode == "session")
+
+	local rIso = contractSection(ui, "ln-c-iso", "ln-config-card", "工作区隔离策略", ISO_DESC[iso])
+	pillBtn(ui, "launch-iso:auto", rIso, "auto", iso == "auto")
+	pillBtn(ui, "launch-iso:worktree", rIso, "worktree", iso == "worktree")
+	pillBtn(ui, "launch-iso:pool", rIso, "pool 多目录池", iso == "pool")
+	pillBtn(ui, "launch-iso:in-place", rIso, "in-place 原地锁", iso == "in-place")
+
+	local rAuto = contractSection(ui, "ln-c-auto", "ln-config-card", "自治级别", AUTO_DESC[autonomy])
+	pillBtn(ui, "launch-auto:A2", rAuto, "A2", autonomy == "A2")
+	pillBtn(ui, "launch-auto:A3", rAuto, "A3", autonomy == "A3")
+	pillBtn(ui, "launch-auto:A4", rAuto, "A4", autonomy == "A4")
 
 	local lr = m.launchResult
 	if type(lr) == "table" and lr.taskId ~= nil then
 		ui.el("ln-result", "ln-root", "section")
-		ui.classes("ln-result", "wb-group")
-		ui.el("ln-result-title", "ln-result", "h3")
+		ui.classes("ln-result", "wb-card")
+		ui.el("ln-result-head", "ln-result", "div")
+		ui.classes("ln-result-head", "wb-card-head")
+		ui.el("ln-result-title", "ln-result-head", "h3")
+		ui.classes("ln-result-title", "wb-card-title")
 		ui.text("ln-result-title", "最近一次发起已受理")
-		local lines = {
-			"taskId: " .. tostring(lr.taskId),
-			"status: " .. tostring(lr.status or ""),
+		ui.el("ln-result-badge", "ln-result-head", "span")
+		ui.classes("ln-result-badge", "wb-badge tone-accent")
+		ui.text("ln-result-badge", (deps and deps.shared and deps.shared.statusTextCn and deps.shared.statusTextCn(lr.status or "running")) or tostring(lr.status or "已创建"))
+
+		ui.el("ln-result-kv", "ln-result", "div")
+		ui.classes("ln-result-kv", "wb-kv-list")
+		local kvRows = {
+			{ k = "任务 ID", v = tostring(lr.taskId) },
 		}
 		if lr.workflowRunId ~= nil then
-			table.insert(lines, "workflowRunId: " .. tostring(lr.workflowRunId))
+			table.insert(kvRows, { k = "工作流 ID", v = tostring(lr.workflowRunId) })
 		end
 		if lr.threadId ~= nil then
-			table.insert(lines, "threadId: " .. tostring(lr.threadId))
+			table.insert(kvRows, { k = "会话 ID", v = tostring(lr.threadId) })
 		end
-		for i, line in ipairs(lines) do
-			local k = "ln-result-line-" .. tostring(i)
-			ui.el(k, "ln-result", "p")
-			ui.text(k, line)
+		for i, kv in ipairs(kvRows) do
+			local rk = "ln-rkv-" .. tostring(i)
+			ui.el(rk, "ln-result-kv", "div")
+			ui.classes(rk, "wb-kv-row")
+			ui.el(rk .. "-k", rk, "span")
+			ui.classes(rk .. "-k", "wb-kv-k")
+			ui.text(rk .. "-k", kv.k)
+			ui.el(rk .. "-v", rk, "span")
+			ui.classes(rk .. "-v", "wb-kv-v wb-mono")
+			ui.text(rk .. "-v", kv.v)
 		end
+
 		ui.el("ln-result-btns", "ln-result", "div")
-		button(ui, "task-chat:" .. tostring(lr.taskId), "ln-result-btns", "在 Tern 原生聊天窗打开会话 (wb-omp)", false)
-		button(ui, "launch-detail:" .. tostring(lr.taskId), "ln-result-btns", "查看任务详情与运行记录", false)
+		ui.classes("ln-result-btns", "wb-btn-row")
+		ui.el("task-chat:" .. tostring(lr.taskId), "ln-result-btns", "button")
+		ui.attr("task-chat:" .. tostring(lr.taskId), "type", "button")
+		ui.classes("task-chat:" .. tostring(lr.taskId), "wb-btn wb-btn-primary")
+		ui.text("task-chat:" .. tostring(lr.taskId), "打开会话")
+		ui.bind("task-chat:" .. tostring(lr.taskId), "click")
+
+		local dKey = "launch-detail:" .. tostring(lr.taskId)
+		ui.el(dKey, "ln-result-btns", "button")
+		ui.attr(dKey, "type", "button")
+		ui.classes(dKey, "wb-btn")
+		ui.text(dKey, "查看详情")
+		ui.bind(dKey, "click")
 	end
 end
 

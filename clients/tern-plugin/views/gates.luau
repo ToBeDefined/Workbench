@@ -1,20 +1,20 @@
 --!nonstrict
--- Gates tab: question, risk label, recommendation, note field, approve/reject buttons. Pure Luau.
+-- Gates tab: risk-striped approval cards with summary, decision note and approve/reject actions.
 
 local M = {}
 
 local function fallbackRiskLabel(risk): string
 	local r = tostring(risk or ""):upper()
 	if r == "A0" or r == "A1" then
-		return "Low risk"
+		return "低风险"
 	elseif r == "A2" then
-		return "Medium risk"
+		return "中风险"
 	elseif r == "A3" then
-		return "Elevated risk"
+		return "较高风险"
 	elseif r == "A4" then
-		return "High risk · human required"
+		return "高风险"
 	end
-	return "Risk " .. r
+	return "风险 " .. r
 end
 
 function M.render(ui: any, model: any, deps: any)
@@ -23,21 +23,38 @@ function M.render(ui: any, model: any, deps: any)
 	local gates = m.gates or {}
 
 	ui.el("gt-root", "", "section")
-	ui.classes("gt-root", "wb-view wb-view-gates")
+	ui.classes("gt-root", "wb-view wb-gates")
+
+	ui.el("gt-head", "gt-root", "div")
+	ui.classes("gt-head", "wb-page-head")
+	ui.el("gt-head-titles", "gt-head", "div")
+	ui.classes("gt-head-titles", "wb-head-titles")
+	ui.el("gt-page-title", "gt-head-titles", "h2")
+	ui.classes("gt-page-title", "wb-page-title")
+	ui.text("gt-page-title", "审批中心")
+	ui.el("gt-page-sub", "gt-head-titles", "p")
+	ui.classes("gt-page-sub", "wb-page-sub")
+	ui.text("gt-page-sub", "以下操作被策略判定为需要人工裁决；你的决定会直接唤醒等待中的 agent。")
+
+	ui.el("gt-title", "gt-head", "span")
+	ui.classes("gt-title", "wb-badge tone-warn")
+	ui.text("gt-title", tostring(#gates) .. " 项")
 
 	if m.offline == true or m.bridgeConnected == false then
 		ui.el("gt-offline", "gt-root", "p")
-		ui.classes("gt-offline", "wb-banner wb-offline")
-		ui.text("gt-offline", "Offline: gate decisions will queue only after Core reconnects.")
+		ui.classes("gt-offline", "wb-alert wb-alert-warn")
+		ui.text("gt-offline", "Core 当前离线：恢复连接后再提交审批决定。")
 	end
 
-	ui.el("gt-title", "gt-root", "h2")
-	ui.text("gt-title", "Approval gates (" .. tostring(#gates) .. ")")
-
 	if #gates == 0 then
-		ui.el("gt-empty", "gt-root", "p")
-		ui.classes("gt-empty", "wb-muted wb-empty")
-		ui.text("gt-empty", "No gates waiting for review.")
+		ui.el("gt-empty", "gt-root", "div")
+		ui.classes("gt-empty", "wb-empty-box")
+		ui.el("gt-empty-title", "gt-empty", "div")
+		ui.classes("gt-empty-title", "wb-empty-title")
+		ui.text("gt-empty-title", "没有等待你裁决的事项")
+		ui.el("gt-empty-desc", "gt-empty", "p")
+		ui.classes("gt-empty-desc", "wb-empty-desc")
+		ui.text("gt-empty-desc", "符合当前自治级别的操作已被自动放行；需要人工确认的权限或方案会出现在这里。")
 		return
 	end
 
@@ -51,64 +68,93 @@ function M.render(ui: any, model: any, deps: any)
 			local resolved = s == "resolved" or s == "approved" or s == "rejected" or s == "expired" or s == "cancelled" or g.resolution ~= nil
 			local pending = g.pending == true or (type(m.pendingGateIds) == "table" and m.pendingGateIds[id] ~= nil)
 
+			local riskValue = tostring(g.riskClass or g.risk or (g.payload and g.payload.riskClass) or "A1"):upper()
+			local riskTone = "warn"
+			local cardTone = "wb-gate-card risk-med"
+			if riskValue == "A3" or riskValue == "A4" or riskValue == "HIGH" then
+				riskTone = "bad"
+				cardTone = "wb-gate-card risk-high"
+			elseif riskValue == "A0" or riskValue == "A1" or riskValue == "LOW" then
+				riskTone = "accent"
+				cardTone = "wb-gate-card risk-low"
+			end
+			if resolved then
+				cardTone = "wb-gate-card"
+			end
+
 			local rowKey = "gate-row-" .. id
 			ui.el(rowKey, "gt-root", "section")
-			ui.classes(rowKey, pending and "wb-gate-row pending" or "wb-gate-row")
+			ui.classes(rowKey, cardTone)
 			ui.attr(rowKey, "data-gate-id", id)
 			ui.attr(rowKey, "data-status", status)
 
-			local qKey = "gate-q-" .. id
-			ui.el(qKey, rowKey, "p")
-			ui.classes(qKey, "wb-gate-question")
-			ui.text(qKey, tostring(g.question or g.summary or g.title or "Approval required"))
+			local headKey = rowKey .. "-head"
+			ui.el(headKey, rowKey, "div")
+			ui.classes(headKey, "wb-gate-head")
+			ui.el("gate-q-" .. id, headKey, "h3")
+			ui.classes("gate-q-" .. id, "wb-gate-q")
+			ui.text("gate-q-" .. id, tostring(g.title or g.question or g.summary or "需要人工确认的操作"))
 
-			local riskValue = g.riskClass or g.risk or (g.payload and g.payload.riskClass) or "A1"
-			local riskLabel = sh and sh.riskLabel and sh.riskLabel(riskValue) or fallbackRiskLabel(riskValue)
-			ui.el("gate-risk-" .. id, rowKey, "span")
-			ui.classes("gate-risk-" .. id, "wb-badge wb-gate-risk")
-			ui.attr("gate-risk-" .. id, "data-risk", tostring(riskValue))
+			ui.el("gate-risk-" .. id, headKey, "span")
+			ui.classes("gate-risk-" .. id, "wb-badge tone-" .. (resolved and "muted" or riskTone))
+			ui.attr("gate-risk-" .. id, "data-risk", riskValue)
+			local riskLabel = string.sub(riskValue, 1, 1) == "A" and fallbackRiskLabel(riskValue) or riskValue
 			ui.text("gate-risk-" .. id, tostring(riskLabel))
+
+			local summary = tostring(g.summary or "")
+			if summary ~= "" and summary ~= tostring(g.title or "") then
+				ui.el("gate-sum-" .. id, rowKey, "p")
+				ui.classes("gate-sum-" .. id, "wb-gate-summary")
+				ui.text("gate-sum-" .. id, summary)
+			end
 
 			local rec = g.recommendedOption or g.recommended or g.recommendedId
 			if rec ~= nil and tostring(rec) ~= "" then
-				ui.el("gate-rec-" .. id, rowKey, "span")
-				ui.classes("gate-rec-" .. id, "wb-muted wb-gate-recommended")
-				ui.text("gate-rec-" .. id, "Recommended option: " .. tostring(rec))
+				ui.el("gate-rec-" .. id, rowKey, "p")
+				ui.classes("gate-rec-" .. id, "wb-field-hint")
+				ui.text("gate-rec-" .. id, "建议选项：" .. tostring(rec))
 			end
 
 			if pending then
 				local choice = tostring(g.optimisticChoice or (type(m.pendingGateIds) == "table" and m.pendingGateIds[id]) or "")
 				ui.el("gate-pending-" .. id, rowKey, "p")
-				ui.classes("gate-pending-" .. id, "wb-muted wb-gate-pending")
-				ui.text("gate-pending-" .. id, "Pending server confirmation (" .. choice .. ")")
+				ui.classes("gate-pending-" .. id, "wb-alert wb-alert-info")
+				ui.text("gate-pending-" .. id, "已提交「" .. choice .. "」，等待 Core 确认…")
 			end
 
-			local noteKey = "gate-note-" .. id
-			ui.el(noteKey, rowKey, "input")
-			ui.classes(noteKey, "wb-gate-note")
-			ui.attr(noteKey, "type", "text")
-			ui.attr(noteKey, "placeholder", "Optional note for this decision")
-			ui.attr(noteKey, "aria-label", "Decision note for gate " .. id)
-			local noteVal = type(m.gateNotes) == "table" and m.gateNotes[id] or nil
-			ui.attr(noteKey, "value", noteVal ~= nil and tostring(noteVal) or "")
-			ui.bind(noteKey, "input")
-
 			if not resolved then
+				ui.el("gate-note-" .. id, rowKey, "input")
+				ui.classes("gate-note-" .. id, "wb-input")
+				ui.attr("gate-note-" .. id, "type", "text")
+				ui.attr("gate-note-" .. id, "placeholder", "备注（可选）：补充你的处理意见…")
+				ui.attr("gate-note-" .. id, "aria-label", "审批备注 " .. id)
+				local noteVal = type(m.gateNotes) == "table" and m.gateNotes[id] or nil
+				ui.attr("gate-note-" .. id, "value", noteVal ~= nil and tostring(noteVal) or "")
+				ui.bind("gate-note-" .. id, "input")
+
+				local btnsKey = rowKey .. "-btns"
+				ui.el(btnsKey, rowKey, "div")
+				ui.classes(btnsKey, "wb-btn-row")
+
 				local approveKey = "gate:" .. id .. "-approve"
-				ui.el(approveKey, rowKey, "button")
-				ui.classes(approveKey, "wb-btn wb-btn-approve")
+				ui.el(approveKey, btnsKey, "button")
+				ui.classes(approveKey, "wb-btn wb-btn-ok")
 				ui.attr(approveKey, "type", "button")
-				ui.attr(approveKey, "aria-label", "Approve gate " .. id)
-				ui.text(approveKey, "Approve")
+				ui.attr(approveKey, "aria-label", "批准 " .. id)
+				ui.text(approveKey, "批准")
 				ui.bind(approveKey, "click")
 
 				local rejectKey = "gate:" .. id .. "-reject"
-				ui.el(rejectKey, rowKey, "button")
-				ui.classes(rejectKey, "wb-btn wb-btn-reject")
+				ui.el(rejectKey, btnsKey, "button")
+				ui.classes(rejectKey, "wb-btn wb-btn-danger-quiet")
 				ui.attr(rejectKey, "type", "button")
-				ui.attr(rejectKey, "aria-label", "Reject gate " .. id)
-				ui.text(rejectKey, "Reject")
+				ui.attr(rejectKey, "aria-label", "拒绝 " .. id)
+				ui.text(rejectKey, "拒绝")
 				ui.bind(rejectKey, "click")
+			else
+				ui.el("gate-done-" .. id, rowKey, "span")
+				ui.classes("gate-done-" .. id, "wb-badge tone-muted")
+				ui.text("gate-done-" .. id, "已处理")
 			end
 		end
 	end

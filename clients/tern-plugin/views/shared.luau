@@ -635,4 +635,68 @@ function M.isStatusbarModel(model)
 	return model.activeTab == nil and type(model.text) == "string"
 end
 
+-- Semantic tone and Chinese label helpers for the redesigned workbench views.
+function M.toneForStatus(status): string
+	local s = tostring(status or ""):lower()
+	if s == "done" or s == "completed" or s == "succeeded" or s == "passed" or s == "approved" or s == "resolved" then
+		return "ok"
+	end
+	if s == "failed" or s == "rejected" or s == "error" then
+		return "bad"
+	end
+	if s == "cancelled" or s == "canceled" or s == "expired" then
+		return "muted"
+	end
+	if s == "blocked" or s == "waiting_gate" or s == "awaiting_approval" or s == "waiting_human" or s == "open" then
+		return "warn"
+	end
+	if s == "running" or s == "in_progress" or s == "active" or s == "verifying" then
+		return "accent"
+	end
+	if s == "planning" or s == "pending" or s == "queued" then
+		return "live"
+	end
+	return "muted"
+end
+
+function M.statusTextCn(status): string
+	local s = tostring(status or ""):lower()
+	local map = {
+		running = "进行中",
+		in_progress = "进行中",
+		ready = "就绪",
+		draft = "草稿",
+		planning = "规划中",
+		verifying = "验证中",
+		waiting_gate = "待审批",
+		waiting_human = "待人工确认",
+		blocked = "阻塞",
+		done = "已完成",
+		completed = "已完成",
+		succeeded = "已通过",
+		passed = "已通过",
+		failed = "失败",
+		cancelled = "已取消",
+		canceled = "已取消",
+		open = "待审批",
+		resolved = "已处理",
+	}
+	return map[s] or (tostring(status or "") ~= "" and tostring(status) or "未知")
+end
+
+function M.elText(ui, key, parent, tag, cls, text)
+	ui.el(key, parent, tag)
+	if cls ~= nil and cls ~= "" then
+		ui.classes(key, cls)
+	end
+	ui.text(key, tostring(text or ""))
+end
+
+function M.kvRow(ui, key, parent, label, value, mono)
+	ui.el(key, parent, "div")
+	ui.classes(key, "wb-kv-row")
+	M.elText(ui, key .. "-k", key, "span", "wb-kv-k", label)
+	M.elText(ui, key .. "-v", key, "span", mono and "wb-kv-v wb-mono" or "wb-kv-v", value)
+end
+
 return M

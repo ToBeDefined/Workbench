@@ -572,20 +572,40 @@ function M.create(opts)
 		end
 		local evType = tostring(ev.type or "event")
 		local p = if type(ev.payload) == "table" then ev.payload else {}
+		local prefixMap = {
+			message_completed = "",
+			message_delta = "",
+			plan_updated = "计划 · ",
+			tool_started = "工具 · ",
+			tool_completed = "结果 · ",
+			tool_progress = "进度 · ",
+			gate_opened = "审批 · ",
+			gate_resolved = "裁决 · ",
+			prompt_sent = "指令 · ",
+			turn_started = "回合 · ",
+			turn_completed = "回合 · ",
+		}
+		local prefix = prefixMap[evType]
+		if prefix == nil then
+			prefix = tostring(evType) .. " · "
+		end
 		local text = nil
 		if type(p.text) == "string" and p.text ~= "" then
 			text = p.text
 		elseif type(p.summary) == "string" and p.summary ~= "" then
 			text = p.summary
 		elseif type(p.toolName) == "string" then
-			text = evType .. " · " .. p.toolName
+			text = p.toolName
 		elseif type(p.title) == "string" and p.title ~= "" then
-			text = evType .. " · " .. p.title
+			text = p.title
 		else
-			text = evType
+			text = ""
 		end
 		text = string.gsub(text, "\n", " ")
-		return evType .. ": " .. string.sub(text, 1, 200)
+		if text == "" then
+			return string.sub(prefix:gsub("%s*·%s*$", ""), 1, 40)
+		end
+		return prefix .. string.sub(text, 1, 200)
 	end
 
 	local function scheduleStateRender(state, inst)
