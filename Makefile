@@ -9,7 +9,7 @@ build:
 
 test: build
 	$(CARGO) test --manifest-path native/Cargo.toml --workspace
-	cd apps/desktop && $(GO) vet ./... && WB_SERVER_BIN="$(CURDIR)/native/target/debug/wb-server" $(GO) test ./...
+	cd apps/desktop && $(GO) vet ./... && WB_SERVER_BIN="$(CURDIR)/native/target/debug/wb-server" $(GO) test -count=1 ./...
 	node clients/tern-plugin/scripts/verify.mjs --mode smoke
 
 verify:

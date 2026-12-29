@@ -157,7 +157,7 @@
 | `task.cancel` / `task.pause` / `turn.interrupt` | 取消任务 / 暂停 / 中断当前回合 | `task:submit` | 置取消/中断标志并通知运行中的 driver |
 | `prompt.submit` | 向任务提交用户输入/插话 | `task:submit` | 参数 `text`（必填非空）、`taskId` 或 `threadId`、`mode`（`auto` / `steer` / `interrupt`） |
 | `gate.list` | 门禁列表（可按 `status` / `taskId` 过滤） | `local:read` | 返回 `{ gates: [...] }` |
-| `gate.resolve` | 处理门禁（批准/拒绝等） | `gate:resolve` | **远程连接（非 `full`）若 Gate 的 `riskClass` 为 `high` 或 `critical`，还必须持有 `gate:resolve:elevated`**，否则返回 `reasonCode: step_up_required`；支持 `actionDigest` + `expectedRevision` 做 TOCTOU 防并发双批校验 |
+| `gate.resolve` | 处理门禁（批准/拒绝等） | `gate:resolve` | **远程连接（非 `full`）若 Gate 的 `riskClass` 为 `high` 或 `critical`，还必须持有 `gate:resolve:elevated`**，否则返回 `reasonCode: step_up_required`；支持 `actionDigest` + `expectedRevision` 做 TOCTOU 防并发双批校验；`input`/`editor` 弹窗的文本内容放在 `note`（也接受别名 `inputText`/`value`/`text`）传入 |
 | `context.preview` | 预览跨 Harness 交接胶囊（含已证伪假设段、估算 token 数、省略条数） | `local:read` | 参数 `taskId`/`threadId` + `targetDriverKind` |
 | `context.events` / `events.history` | 查询任务上下文事件 | `local:read` | 支持 `threadId` / `taskId` 过滤与 `type` 字段 |
 | `thread.switchDriver` | 切换任务 Harness（生成胶囊并切换驱动续跑） | `local:control` | 参数 `taskId`、`targetDriverKind`、`driverCommand` 可选 |
@@ -242,3 +242,5 @@
 2. Go 客户端模型在 `apps/desktop/internal/model/types.go` 中保持 `camelCase` JSON tag 与 Rust `types.rs` 对齐。
 3. Luau 插件只消费 JSON 动态表，通过 7 个 `tests/*_spec.luau` 单测与 `smoke` 校验桥协议字段形状。
 4. 任何新增的远程可访问 RPC 必须显式调用 `need_scope(auth, ...)`；任何内部回调 `invoke_method`（如桥接快照/订阅）必须传入**调用者的 `ConnAuth`**，严禁合成 `full: true` 身份代行。
+
+- **Gate `status` 补充值**：除 `open` / `resolved` 外，当 omp 主动发来 `method: "cancel"`（对话框自身超时或被 abort）或本地 Gate 等待超时时，Gate 行会被更新为 `status: "cancelled"`，对应连接/回合收到唤醒但不再向已失效的 agent 对话框发送回包。

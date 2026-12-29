@@ -41,6 +41,8 @@ type Store struct {
 	LaunchMode    *ui.Signal[string]
 	LaunchIso     *ui.Signal[string]
 	LaunchAuto    *ui.Signal[string]
+	LaunchDriver  *ui.Signal[string]
+	LaunchAcpCmd  *ui.Signal[string]
 	LaunchBusy    *ui.Signal[bool]
 
 	// Steer
@@ -88,6 +90,8 @@ func New(caller rpc.Caller) *Store {
 		LaunchMode:   Sig("autonomy"),
 		LaunchIso:    Sig("auto"),
 		LaunchAuto:   Sig("A2"),
+		LaunchDriver: Sig("omp-rpc"),
+		LaunchAcpCmd: Sig(""),
 		LaunchBusy:   Sig(false),
 
 		SteerText: Sig(""),
@@ -292,11 +296,20 @@ func splitVerify(text string) []string {
 	return out
 }
 
+func (s *Store) resolveDriverKind() string {
+	dk := s.LaunchDriver.Get()
+	if dk == "" { dk = "omp-rpc" }
+	if acpCmd := strings.TrimSpace(s.LaunchAcpCmd.Get()); acpCmd != "" {
+		return "acp:" + acpCmd
+	}
+	return dk
+}
+
 func (s *Store) buildLaunchParams(goal, mode, cwd, iso, prof string) map[string]any {
 	if mode == "" || mode == "auto" { mode = "autonomy" }
 	p := map[string]any{
 		"goal": goal, "mode": mode,
-		"driverKind": "omp-rpc", "isolationMode": iso, "autonomyProfile": prof,
+		"driverKind": s.resolveDriverKind(), "isolationMode": iso, "autonomyProfile": prof,
 		"idempotencyKey": "mygo-" + time.Now().Format("20060102150405.000"),
 	}
 	if cwd != "" { p["cwd"] = cwd }

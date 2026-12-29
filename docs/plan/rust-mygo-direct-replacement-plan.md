@@ -158,3 +158,53 @@
   - 工作区多仓 ChangeSet 编排与多仓多 Draft MR 批量创建联动。
   - GitLab MR 讨论（Discussions）只读拉取展示与人工确认后的行内评论写回（仍保持零自动合并）。
   - Deep Link `workbench://task/<id>` 与 Tern 命令面板双向跳转打磨。
+
+
+---
+
+## 8. 第二轮：真实 `omp` 协议实测、真实 WSS TLS、方式 A 正式安装与验收（2026-12-30）
+
+在用户要求「哪个方式更好？你自行决定，然后进行测试和验证能力」后，自主选定**方式 A（launchd 常驻后台 + `~/Applications` 原生 App + Tern 联动）**，执行安装并在真实守护进程上做了不弹窗、零模型费用的全链路验证。在此之前先对照真实 `omp` 19.8.16 二进制内嵌 Schema 与本机探测修复了一批协议级隐患（详见 `superagent-loop-in-rust.md` §10）：
+
+- 真实 `omp` `PromptAck.agentInvoked=false` 后不发 `prompt_result` → 驱动自动补 `TurnSettled`（修复本地命令 30 分钟挂起）+ 捕获 `command_output`。
+- 启动即发的 `setWidget(autoresearch)` 等免回包通知不再被当成 `ask_user` Gate；`method:"cancel"` 正确关闭对应 Gate 并停止迟到回包。
+- `approval:true` 英文选项（`Approve Once`/`Deny`）与普通 `select` 真实选项、`input` `value` 回传、`form` 免 WebView 即时取消、从 `title` 提取 `git push` 风险取最保守裁决。
+- `pump_turn` 改为非阻塞对话框调度（`UiResponder` + `dialog_fut`），审批等待期间 `cancel`/打断/取消/进程退出都能即时处理。
+
+### 本轮真实环境验证结果（全部通过）
+
+- **方式 A 安装**：`bash scripts/install-local.sh` 在沙盒 HOME 下两次幂等测试通过（4 份时间戳备份、`plutil -lint` OK、原配置字段保留），随后在本机真实执行成功：
+  - `launchd` `dev.workbench.server` 处于 `running`（`keepalive | runatload`），常驻内存 RSS 约 10MB。
+  - `wb doctor` 通过，找到真实 `omp`（`/Users/tbd/Library/Application Support/Tern/omp/bin/omp`）。
+  - 原生 App 已装到 `~/Applications/Workbench.app`，`codesign --verify` 通过，二进制 `--self-test`（默认 socket）返回 `"ok":true, "engine":"rust-wb-server", "zeroWebView":true`。
+  - Tern 插件热重载后 `status: "ready"`、`problems: []`；`settings.json` `wb-omp` 指向已安装 `wb-server acp-stdio`，`kimi-code`/`cursor` 保留。
+- **真实 `wb-omp` 链路零模型验收**：直接用 `settings.json` 中的 `command + args` 拉起 ACP 进程：
+  - `initialize` → `session/new` 在常驻 Server 上创建 `mode: "session"` 任务。
+  - 同一时刻用 Tern 插件同款 `wb-stdio-bridge` 客户端订阅 `mission` 频道，实时收到该任务的事件推送（验证跨接口同步）。
+  - `session/prompt` 发 `/dirs` → 流式收到 `session/update` `agent_message_chunk`（含 `Workspace directories`）并返回 `stopReason: "end_turn"`，**0 模型 token**。
+- **崩溃自愈与持久化验收**：对 launchd 托管进程发送 `SIGKILL`（`kill -9`），20 秒内 launchd 拉起新 PID（实测从 92020 变为 94216），`doctor` 恢复可用，崩溃前的任务仍完整保存在 SQLite `task.list` 中。
+- **新增自动化测试**（`real_omp_and_tls_verification.rs` 3 项 + 原有测试）：
+  - 真实 `omp` 19.8.16 二进制 + Supervisor `/dirs` 闭环 `done`（0 Gate、0 模型调用）。
+  - 真实 `wss://` TLS 加密 + 明文拒绝 + DPoP/scope/step-up 检查。
+  - 100% 真实 omp v2 帧形状的全 UI 生命周期测试（4 个 Gate，含 1 个被 `cancel` 置 `cancelled`、0 个多余 Gate、`form` 零 Gate）。
+  - 桌面 App 新增 `TestLaunchDriverSelectionIncludesCustomAcpCommand` 单测；`scripts/verify.sh` 与 `Makefile` 的 Go 测试改为 `-count=1` 防缓存掩盖二进制变更。
+  - 全量 `scripts/verify.sh` 再次输出 `ALL_OFFLINE_VERIFICATION_PASSED`。
+
+---
+
+## 9. 原始目标完成度对照（诚实回答「是否已经完成了所有目标」）
+
+**结论：核心后端架构、Super-agent 闭环、真实 omp RPC v2 链路、Tern 双通道接入、零 WebView 原生桌面 App 骨架、远程安全服务端、防巨表与互斥机制均已完成并在真机验证；但原始 10 条目标尚未 100% 全部产品化落地**，剩余明确差距如下：
+
+| 原始目标 | 当前状态 | 已完成内容 | 尚未完成的差距 |
+|---|---|---|---|
+| 1. 通过 ACP 调用不同 agent | 后端完成 / UI 已通 | 通用 ACP v1 stdio 客户端驱动（`acp-v1`/`acp:<cmd>`）+ `wb-omp` 对外 ACP server；真实 ACP 假 agent 全流程测试通过；App 新建表单支持选择/输入 ACP 命令 | 未用真实付费外部 ACP agent（如真实 `claude-code-acp`）跑过自然语言模型任务 |
+| 2. 上下文跨不同 Harness 共享 | 完成（胶囊级） | 含「已证伪方案」的上下文胶囊、`context.preview`、`thread.switchDriver` 切换续跑（已测试） | 采用结构化胶囊摘要交接（各 Harness 原生会话格式不同，不直接共享原生 session 文件） |
+| 3. 完整开发工作流，特别是 iOS / 安卓，含开发验证一体化 | **部分完成（主要剩余差距）** | 通用自主闭环（自实现→独立 shell 验收→防篡改→自修复→GitLab Draft MR RPC）；`device_leases` 设备租约与发现；`auto` 验收命令支持 Swift/Gradle 等；agent 可在 shell 中调用 `xcodebuild`/`adb`/`baguette` | **缺少内置移动端专用验证器与工作流节点**（自动租模拟器→build `.app`/`.apk`→install/launch→自动 UI 操作→截图/视图树证据落盘→失败证据回投自修）；MyGo App 无模拟器实时画面原生面板；`mode:"workflow"` 当前等价于 `autonomy` 循环，**没有独立的声明式多节点 DAG 工作流引擎** |
+| 4. 远程能力（含设计） | 服务端完成 / 客户端部分 | WSS+TLS（真实加密链路测试）、DPoP（jkt/jti/iat）、IP 限速、最小 scope、TOTP step-up（端到端验证） | **MyGo App 的 RPC 客户端目前只连本地 UDS，尚未实现 App 连远程 `wss://` 的 WebSocket+TLS+DPoP 客户端与连接设置界面**（远程现在需用支持该协议的脚本/自定义客户端连） |
+| 5. 参考 tern / paseo / t3code | 完成 | 已参考并采用前后端分离 UDS JSON-RPC、ACP stdio 桥与插件薄客户端方案 | — |
+| 6. 参考 Super-agent 文章设计 | 完成 | 不信自报独立验收、假设账本（含证伪）、失败证据包回投、语义停滞熔断、防篡改还原、插话仲裁均已实现测试 | — |
+| 7. omp 主力体验 + 结合 Tern | 完成并装机验证 | omp RPC v2 真二进制握手与本地命令闭环实测通过；Tern 薄插件 link 并 `ready`；`wb-omp` 原生 ACP 聊天已实测流式收尾；支持新开 Tern 窗口 Cockpit / 3-pane Warroom / Omni | 完整自然语言付费任务在 Tern 原生聊天中的长链路体验待用户首次实跑验证 |
+| 8. 分层、便于合并更新 Tern | 完成 | Luau 薄插件零改 Tern 源码，Rust 内核独立，App 独立 | — |
+| 9. 快速迭代、易调试、高性能 | 完成 | `make verify` 全量约 35s；单静态二进制 Rust Server + 15MB Go App；进程内 native 内核零 sidecar | — |
+| 10. 可扩展添加能力（看代码、GitLab diff 等） | 扩展机制完成 / 部分面板已做 | `repo.diff`（返回左右文本喂原生 `DiffView`）已接入 App Diff Tab；`gitlab.listMrs`/`getMrDiff`/`createDraftMr` RPC 已实现（patch 展开为左右文本）；插件有 MR 视图 | **MyGo App 里还没有 GitLab MR 列表/MR diff 面板与通用代码文件浏览器**；GitLab HTTP API 未对真实私有 GitLab 实例联调（需配置 `WB_GITLAB_URL`/`WB_GITLAB_TOKEN`） |

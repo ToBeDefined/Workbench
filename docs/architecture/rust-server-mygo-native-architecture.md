@@ -169,3 +169,18 @@
 - Rust Super-agent 自主闭环状态机与自修复机制：[`./superagent-loop-in-rust.md`](./superagent-loop-in-rust.md)
 - 远程安全模型、边界与本机安装/运行手册：[`./remote-security-and-macos-setup.md`](./remote-security-and-macos-setup.md)
 - 本轮直接替换实施计划与验收记录：[`../plan/rust-mygo-direct-replacement-plan.md`](../plan/rust-mygo-direct-replacement-plan.md)
+
+
+---
+
+## 8. 本机当前运行状态（2026-12-30 已按方式 A 安装并实测）
+
+在用户确认「自行决定方式并测试验证能力」后，已正式执行 `bash scripts/install-local.sh` 并完成了真机非弹窗验证：
+
+- **后台常驻**：`launchd` 服务 `dev.workbench.server`（`RunAtLoad` + `KeepAlive` + `ThrottleInterval=5`）运行 release 版 `~/.workbench/bin/wb-server`，socket 为 `~/.workbench/wb.sock`（`0600`）。plist 注入了包含 Homebrew、Android SDK `platform-tools`/`emulator`、`~/.local/bin`、nvm 的 `PATH` 以及 `JAVA_HOME`（自动探测为 JDK 17）、`ANDROID_HOME`、`WORKBENCH_CORE_SOCKET`，保证后台环境下能找到 `omp`、`adb`、`xcodebuild`、`git`、`java` 等工具。
+- **原生桌面 App**：已安装至 `~/Applications/Workbench.app`（双击即可连接默认 `~/.workbench/wb.sock`；ad-hoc 签名验证通过，无 WebView）。新建任务表单已支持选择 `omp-rpc` / `ACP agent` 或输入自定义 ACP 命令（提交为 `driverKind = "acp:<命令>"`）。
+- **Tern 集成（已生效）**：
+  - 插件 `workbench` 已通过 `plugins/workbench.path` link 到本仓库，`tern plugin reload workbench` 热重载后 `status: "ready"`、`problems: []`。
+  - `kv.json` 的 `localBridge` 指向 `~/.workbench/wb.sock` 与 `~/.workbench/bin/wb-stdio-bridge`。
+  - `settings.json` 的 `agents.custom` 中 `wb-omp` 已原地更新指向 `~/.workbench/bin/wb-server acp-stdio --socket ~/.workbench/wb.sock`，原有自定义 agent（`kimi-code`、`cursor`）完整保留（修改前均已时间戳备份到 `~/.workbench/backups/`）。
+  - 在 Tern 命令面板中可用的命令：`Workbench: Open Attention Inbox`（打开 Mission Control 标签页）、`Workbench: Open Mission Warroom Tab (3-pane)`、`Workbench: Open Cockpit in New Tern Window`（新开独立 Tern 窗口）、`Workbench: Open Omni Composer`（快捷键 `ctrl+alt+space`）；状态栏也有 `Workbench` 挂件。

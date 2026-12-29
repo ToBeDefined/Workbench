@@ -23,9 +23,19 @@ func LaunchView(st *store.Store) {
 						theme.Muted("工程目录 (cwd)")
 						ui.TextInput(st.LaunchCwd).Placeholder("默认当前工作目录或仓库路径").Style(theme.InputBox, s.Width(s.Fill), s.Height(34))
 					})
-					ui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
-						theme.Muted("Driver")
-						theme.Muted("omp-rpc（主力，可经 switchDriver 跨 Harness）")
+					ui.Column().Style(s.Grow(1.3), s.Gap(6)).Children(func() {
+						theme.Muted("Driver（Harness）")
+						ui.Dynamic(func() {
+							d := st.LaunchDriver.Get()
+							hasCustom := st.LaunchAcpCmd.Get() != ""
+							theme.Pill("omp-rpc 主力", d == "omp-rpc" && !hasCustom, func() { st.LaunchDriver.Set("omp-rpc"); st.LaunchAcpCmd.Set("") })
+							theme.Pill("ACP agent", d != "omp-rpc" || hasCustom, func() { if st.LaunchDriver.Get() == "omp-rpc" { st.LaunchDriver.Set("acp-v1") } })
+						})
+						ui.Dynamic(func() {
+							if st.LaunchDriver.Get() != "omp-rpc" || st.LaunchAcpCmd.Get() != "" {
+								ui.TextInput(st.LaunchAcpCmd).Placeholder("自定义 ACP 命令（可选），如 /path/to/claude-code-acp；留空用默认 acp-v1").Style(theme.InputBox, s.Width(s.Fill), s.Height(30))
+							}
+						})
 					})
 				})
 

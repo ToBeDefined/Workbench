@@ -305,7 +305,7 @@ fn default_auto() -> String {
 pub struct GateResolveRequest {
     pub gate_id: String,
     pub choice: String,
-    #[serde(default)]
+    #[serde(default, alias = "inputText", alias = "value", alias = "text")]
     pub note: Option<String>,
     #[serde(default)]
     pub expected_revision: Option<i64>,

@@ -53,16 +53,13 @@ make verify
 
 ## 如何运行工作台
 
-### 1. 长期使用（推荐，由你手动执行安装）
+### 1. 长期使用（当前已在方式 A 安装并就绪）
 
-```bash
-bash scripts/install-local.sh
-```
-
-运行后：
-- 后台常驻 Rust Server（launchd）：`~/.workbench/bin/wb-server`，socket 位于 `~/.workbench/wb.sock`。
-- 原生桌面 App：`~/Applications/Workbench.app`（双击打开）。
-- Tern 插件自动连接同一 Server；Tern 原生 ACP 聊天里可通过 `/Applications/Tern.app/Contents/MacOS/tern acp wb-omp` 使用 `wb-omp`。
+当前机器已按推荐的方式 A 安装完成；如需重装或升级二进制，重新运行 `bash scripts/install-local.sh` 即可。当前已就绪的组件：
+- 后台常驻 Rust Server（launchd 服务 `dev.workbench.server`）：`~/.workbench/bin/wb-server`，socket 位于 `~/.workbench/wb.sock`（开机自启、崩溃自动拉起）。
+- 原生桌面 App：`~/Applications/Workbench.app`（**双击即可打开**并连上后台）。
+- Tern 插件已热重载并 `ready`：在 Tern 命令面板执行 `Workbench: Open Attention Inbox`（打开 Mission Control）或 `Workbench: Open Cockpit in New Tern Window`（新开独立窗口），快捷键 `ctrl+alt+space` 打开 Omni。
+- Tern 原生 ACP 聊天：运行 `/Applications/Tern.app/Contents/MacOS/tern acp wb-omp`，或在 Tern 的 agent 选择器中选择 `Workbench (Rust Server native bridge)`。
 
 完整细节与卸载步骤见 [`docs/architecture/remote-security-and-macos-setup.md`](docs/architecture/remote-security-and-macos-setup.md)。
 

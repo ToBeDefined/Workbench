@@ -1,112 +1,229 @@
 #!/usr/bin/env bash
-# Local user-run installer for Workbench Rust Server + MyGo native App + Tern plugin bridge.
-# This script touches user-level config (~/.workbench, Tern plugin kv.json, optional wb-omp agent);
-# run it explicitly when YOU want to install on your desktop.
+# Install Workbench Rust Server + MyGo native App + Tern plugin bridge for daily use.
+# Usage: bash scripts/install-local.sh
+# Sandbox/testing overrides (all optional):
+#   WB_REAL_HOME          override HOME used for install paths (default: $HOME)
+#   WB_SKIP_LAUNCHCTL=1   write plist and build artifacts without calling launchctl
+#   WB_SKIP_TERN=1        skip touching Tern config dir
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-WB_HOME="$HOME/.workbench"
-BIN_DIR="$WB_HOME/bin"
-SOCK="$WB_HOME/wb.sock"
-mkdir -p "$BIN_DIR" "$WB_HOME/sessions" "$WB_HOME/overlays"
-chmod 700 "$WB_HOME"
+REAL_HOME="${WB_REAL_HOME:-$HOME}"
+WB_HOME_DIR="${WB_DATA_HOME:-$REAL_HOME/.workbench}"
+BIN_DIR="$WB_HOME_DIR/bin"
+SOCK="$WB_HOME_DIR/wb.sock"
+BACKUP_DIR="$WB_HOME_DIR/backups"
+APP_PARENT="$REAL_HOME/Applications"
+LAUNCHAGENTS_DIR="$REAL_HOME/Library/LaunchAgents"
+PLIST="$LAUNCHAGENTS_DIR/dev.workbench.server.plist"
+TERN_DIR="${WB_TERN_DIR:-${TERN_CONFIG_DIR:-$REAL_HOME/Library/Application Support/Tern}}"
+ANDROID_SDK="${ANDROID_HOME:-$REAL_HOME/Library/Android/sdk}"
 
-echo "==> Building release Rust binaries (wb-server, wb, wb-stdio-bridge)"
+mkdir -p "$BIN_DIR" "$WB_HOME_DIR/sessions" "$WB_HOME_DIR/overlays" "$BACKUP_DIR" "$APP_PARENT" "$LAUNCHAGENTS_DIR"
+chmod 700 "$WB_HOME_DIR" "$BACKUP_DIR"
+
+echo "==> [1/5] Building release Rust binaries (wb-server, wb, wb-stdio-bridge)"
 cargo build --release --manifest-path "$REPO/native/Cargo.toml" -p wb-server
 install -m 755 "$REPO/native/target/release/wb-server" "$BIN_DIR/wb-server"
 install -m 755 "$REPO/native/target/release/wb" "$BIN_DIR/wb"
 install -m 755 "$REPO/native/target/release/wb-stdio-bridge" "$BIN_DIR/wb-stdio-bridge"
 
-echo "==> Building pure-native MyGo desktop App (zero WebView)"
-APP_PARENT="$HOME/Applications"
-mkdir -p "$APP_PARENT"
-bash "$REPO/apps/desktop/scripts/build-app.sh" "$WB_HOME/app-build"
+echo "==> [2/5] Building pure-native MyGo desktop App (zero WebView) -> $APP_PARENT/Workbench.app"
+APP_STAGE="$WB_HOME_DIR/app-build"
+bash "$REPO/apps/desktop/scripts/build-app.sh" "$APP_STAGE"
 rm -rf "$APP_PARENT/Workbench.app"
-cp -R "$WB_HOME/app-build/Workbench.app" "$APP_PARENT/Workbench.app"
-codesign --force --sign - --timestamp=none "$APP_PARENT/Workbench.app" 2>/dev/null || true
+cp -R "$APP_STAGE/Workbench.app" "$APP_PARENT/Workbench.app"
+codesign --force --sign - --timestamp=none "$APP_PARENT/Workbench.app" >/dev/null 2>&1 || true
+codesign --verify "$APP_PARENT/Workbench.app"
 
-echo "==> Configuring Tern plugin bridge & wb-omp ACP agent (backup first)"
-KVDIR="$HOME/Library/Application Support/Tern/plugin-data/workbench"
-KVFILE="$KVDIR/kv.json"
-mkdir -p "$KVDIR"
-KVFILE="$KVFILE" BIN_DIR="$BIN_DIR" SOCK="$SOCK" node -e '
-const fs = require("fs");
-const p = process.env.KVFILE;
-let cur = {};
-if (fs.existsSync(p)) { try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch {} }
-cur.localBridge = {
-  socketPath: process.env.SOCK,
-  bridgeBinary: process.env.BIN_DIR + "/wb-stdio-bridge",
-};
-fs.writeFileSync(p, JSON.stringify(cur, null, 2), { mode: 0o600 });
-console.log("  wrote localBridge in", p);
-'
+if [ "${WB_SKIP_TERN:-0}" != "1" ]; then
+  echo "==> [3/5] Configuring Tern localBridge and wb-omp agent (with timestamped backups)"
+  TERN_DIR="$TERN_DIR" BIN_DIR="$BIN_DIR" SOCK="$SOCK" BACKUP_DIR="$BACKUP_DIR" WB_TERN_ENABLE="${WB_SKIP_TERN_JSON:-0}" python3 - <<'PY'
+import json, os, shutil, time
+from pathlib import Path
 
-if command -v tern >/dev/null 2>&1 || [ -x "/Applications/Tern.app/Contents/MacOS/tern" ]; then
-  TERN_BIN="$(command -v tern || echo /Applications/Tern.app/Contents/MacOS/tern)"
-  SETTINGS="$HOME/Library/Application Support/Tern/settings.json"
-  mkdir -p "$WB_HOME/backups"
-  if [ -f "$SETTINGS" ]; then cp "$SETTINGS" "$WB_HOME/backups/tern-settings-$(date +%s).json"; fi
-  if [ -f "$SETTINGS" ]; then
-    SETTINGS="$SETTINGS" BIN_DIR="$BIN_DIR" SOCK="$SOCK" node -e '
-const fs = require("fs");
-const p = process.env.SETTINGS;
-const j = JSON.parse(fs.readFileSync(p, "utf8"));
-if (!j.agents || typeof j.agents !== "object") j.agents = {};
-if (!Array.isArray(j.agents.custom)) j.agents.custom = [];
-const entry = {
-  id: "wb-omp",
-  name: "Workbench (Rust Server native bridge)",
-  command: process.env.BIN_DIR + "/wb-server",
-  args: ["acp-stdio", "--socket", process.env.SOCK],
-};
-const idx = j.agents.custom.findIndex((c) => c && c.id === "wb-omp");
-if (idx >= 0) j.agents.custom[idx] = entry; else j.agents.custom.push(entry);
-fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
-console.log("  updated Tern custom agent wb-omp -> wb-server acp-stdio");
-'
-  fi
-  "$TERN_BIN" plugin reload workbench >/dev/null 2>&1 || true
+tern_dir = Path(os.environ["TERN_DIR"])
+bin_dir = os.environ["BIN_DIR"]
+sock = os.environ["SOCK"]
+backups = Path(os.environ["BACKUP_DIR"])
+stamp = time.strftime("%Y%m%d-%H%M%S")
+tsuffix = f"{stamp}-{int(time.time()*1000)%100000}"
+
+def load_json(p: Path):
+    if not p.is_file():
+        return {}
+    shutil.copy2(p, backups / f"{p.name}.{tsuffix}.bak")
+    try:
+        v = json.loads(p.read_text(encoding="utf-8"))
+        return v if isinstance(v, dict) else {}
+    except Exception as e:
+        print(f"  WARN: {p} invalid JSON ({e}); starting from empty dict (backup kept)")
+        return {}
+
+def write_json(p: Path, obj):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+
+kv_p = tern_dir / "plugin-data" / "workbench" / "kv.json"
+kv = load_json(kv_p)
+lb = kv.get("localBridge") if isinstance(kv.get("localBridge"), dict) else {}
+lb.update({"socketPath": sock, "bridgeBinary": f"{bin_dir}/wb-stdio-bridge"})
+kv["localBridge"] = lb
+write_json(kv_p, kv)
+print("  updated", kv_p)
+
+st_p = tern_dir / "settings.json"
+st = load_json(st_p)
+agents = st.get("agents")
+if not isinstance(agents, dict):
+    agents = {}
+st["agents"] = agents
+custom = agents.get("custom")
+if not isinstance(custom, list):
+    custom = []
+agents["custom"] = custom
+entry = {
+    "id": "wb-omp",
+    "name": "Workbench (Rust Server native bridge)",
+    "command": f"{bin_dir}/wb-server",
+    "args": ["acp-stdio", "--socket", sock],
+    "env": {},
+}
+replaced = False
+for i, c in enumerate(custom):
+    if isinstance(c, dict) and c.get("id") == "wb-omp":
+        merged = dict(c)
+        merged.update(entry)
+        custom[i] = merged
+        replaced = True
+        break
+if not replaced:
+    custom.append(entry)
+write_json(st_p, st)
+print(f"  updated {st_p} wb-omp (replaced={replaced}, custom total={len(custom)})")
+PY
+else
+  echo "==> [3/5] Skipping Tern configuration (WB_SKIP_TERN=1)"
 fi
 
-# Start background Server now (LaunchAgent plist written for persistence across reboots)
-mkdir -p "$HOME/Library/LaunchAgents"
-PLIST="$HOME/Library/LaunchAgents/dev.workbench.server.plist"
-cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>dev.workbench.server</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$BIN_DIR/wb-server</string>
-    <string>serve</string>
-    <string>--home</string>
-    <string>$WB_HOME</string>
-    <string>--socket</string>
-    <string>$SOCK</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardErrorPath</key><string>$WB_HOME/server.log</string>
-</dict>
-</plist>
-EOF
+echo "==> [4/5] Writing launchd plist with full toolchain PATH / JAVA_HOME / ANDROID_HOME"
+PLIST="$PLIST" BIN_DIR="$BIN_DIR" REAL_HOME="$REAL_HOME" WB_HOME_DIR="$WB_HOME_DIR" SOCK="$SOCK" ANDROID_SDK="$ANDROID_SDK" python3 - <<'PY'
+import os, plistlib, subprocess
+from pathlib import Path
 
-launchctl bootout "gui/$(id -u)/dev.workbench.server" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load "$PLIST" 2>/dev/null || true
+plist = Path(os.environ["PLIST"])
+bin_dir = os.environ["BIN_DIR"]
+home = os.environ["REAL_HOME"]
+sock = os.environ["SOCK"]
+android = os.environ["ANDROID_SDK"]
 
-for i in $(seq 1 30); do
-  [ -S "$SOCK" ] && break
-  sleep 0.2
-done
+extra = ["/opt/homebrew/bin", "/usr/local/bin", f"{home}/.local/bin", f"{home}/.cargo/bin"]
+cur_path = os.environ.get("PATH", "")
+path_parts = []
+for p in extra + cur_path.split(":") + [f"{android}/platform-tools", f"{android}/emulator"]:
+    if p and p not in path_parts:
+        path_parts.append(p)
+
+env = {
+    "HOME": home,
+    "PATH": ":".join(path_parts),
+    "WORKBENCH_CORE_SOCKET": sock,
+}
+if os.path.isdir(android):
+    env["ANDROID_HOME"] = android
+    env["ANDROID_SDK_ROOT"] = android
+java_home = os.environ.get("JAVA_HOME", "").strip()
+if not java_home and os.path.exists("/usr/libexec/java_home"):
+    try:
+        java_home = subprocess.check_output(["/usr/libexec/java_home"], text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        java_home = ""
+if java_home:
+    env["JAVA_HOME"] = java_home
+    env["PATH"] = f"{java_home}/bin:" + env["PATH"]
+
+d = {
+    "Label": "dev.workbench.server",
+    "ProgramArguments": [
+        f"{bin_dir}/wb-server", "serve",
+        "--home", os.environ["WB_HOME_DIR"],
+        "--socket", sock,
+    ],
+    "RunAtLoad": True,
+    "KeepAlive": True,
+    "ThrottleInterval": 5,
+    "StandardOutPath": f"{os.environ['WB_HOME_DIR']}/server.stdout.log",
+    "StandardErrorPath": f"{os.environ['WB_HOME_DIR']}/server.log",
+    "EnvironmentVariables": env,
+}
+plist.parent.mkdir(parents=True, exist_ok=True)
+with open(plist, "wb") as f:
+    plistlib.dump(d, f)
+print("  wrote", plist)
+print("  PATH entries:", len(path_parts), "| JAVA_HOME:", env.get("JAVA_HOME", "(none)"), "| ANDROID_HOME:", env.get("ANDROID_HOME", "(none)"))
+PY
+
+if [ "${WB_SKIP_LAUNCHCTL:-0}" != "1" ]; then
+  echo "==> Starting / restarting launchd service dev.workbench.server"
+  UID_NUM="$(id -u)"
+  launchctl bootout "gui/$UID_NUM/dev.workbench.server" 2>/dev/null || true
+  sleep 0.5
+  if ! launchctl bootstrap "gui/$UID_NUM" "$PLIST" 2>/dev/null; then
+    launchctl load "$PLIST"
+  fi
+  READY=0
+  for _ in $(seq 1 60); do
+    if [ -S "$SOCK" ]; then
+      if "$BIN_DIR/wb" --socket "$SOCK" doctor 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get('checks') else 1)" 2>/dev/null; then
+        READY=1
+        break
+      fi
+    fi
+    sleep 0.25
+  done
+  if [ "$READY" != "1" ]; then
+    echo "ERROR: wb-server did not become ready on $SOCK; recent server.log:" >&2
+    tail -40 "$WB_HOME_DIR/server.log" >&2 || true
+    exit 1
+  fi
+  echo "  background server is READY on $SOCK"
+  "$BIN_DIR/wb" --socket "$SOCK" doctor
+else
+  echo "==> Skipping launchctl (WB_SKIP_LAUNCHCTL=1)"
+fi
+
+if [ "${WB_SKIP_TERN:-0}" != "1" ] && [ "${WB_SKIP_TERN_RELOAD:-0}" != "1" ]; then
+  TERN_BIN="$(command -v tern || true)"
+  if [ -z "$TERN_BIN" ] && [ -x "/Applications/Tern.app/Contents/MacOS/tern" ]; then
+    TERN_BIN="/Applications/Tern.app/Contents/MacOS/tern"
+  fi
+  if [ -n "$TERN_BIN" ]; then
+    echo "==> Reloading Tern workbench plugin and checking load status"
+    RELOAD_LOG="$(mktemp -t wb-tern-reload)"
+    if ! "$TERN_BIN" plugin reload workbench >"$RELOAD_LOG" 2>&1; then cat "$RELOAD_LOG"; fi
+    rm -f "$RELOAD_LOG"
+    "$TERN_BIN" plugin list --json 2>/dev/null | python3 -c '
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for p in d.get("plugins", []):
+    if p.get("id") == "workbench":
+        print("  Tern plugin workbench status:", p.get("status"), "| problems:", p.get("problems") or p.get("problem") or [])
+        break
+' || true
+  fi
+fi
 
 cat <<DONE
 
-Workbench 本地安装完成：
-- Rust Server 常驻后台 (launchd): $BIN_DIR/wb-server (socket: $SOCK)
-- MyGo 原生桌面 App (零 WebView): $APP_PARENT/Workbench.app
+Workbench 安装完成：
+- 后台常驻 Rust Server: $BIN_DIR/wb-server (launchd label dev.workbench.server, socket $SOCK)
+- MyGo 原生桌面 App (零 WebView): $APP_PARENT/Workbench.app （双击打开）
 - Rust CLI: $BIN_DIR/wb --socket $SOCK doctor
-- Tern 插件已连接同一 Server；在 Tern 里按 ⌘K 输入 "Workbench: Open Mission Control"，或运行 $TERN_BIN acp wb-omp 打开原生 ACP 聊天。
+- Tern: 插件已 link 指向本仓库并热重载；原生 ACP 聊天可用 'tern acp wb-omp'（agent id: wb-omp）
 DONE

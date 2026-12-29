@@ -108,7 +108,7 @@ Workbench 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS）
 
 ## 4. 本机 macOS 安装与运行手册（由用户自行执行）
 
-> 自动化代理**没有替你执行** `scripts/install-local.sh`，也没有主动弹出 GUI 窗口或修改你的 Tern 配置。下面步骤由你自己选择执行。  
+> **状态更新（2026-12-30）**：用户在随后指令中明确要求「哪个方式更好？你自行决定，然后进行测试和验证能力」，已据此正式执行方式 A 安装并在真机完成非弹窗验证（launchd 常驻、`--self-test`、Tern 插件 `ready`、`wb-omp` ACP 链路、`SIGKILL` 崩溃自愈）。脚本仍保留给用户复用/重装，日常不需要重复运行。全程没有主动弹出 GUI 窗口或操作用户屏幕。  
 > 安装脚本与手动运行都**零付费模型调用验证逻辑除外**——真实任务一旦用真实 `omp` 跑起来，会消耗你自己 `omp` 账号的模型额度。
 
 ### 方式 A（推荐长期使用）：一键安装为常驻后台 + 原生 App + Tern 联动
@@ -215,3 +215,11 @@ bash scripts/install-local.sh
 - **进程退出与孤儿清理**：Server 收到关闭信号时触发 `AppState::shutdown()`：广播关闭、置所有任务 `cancel_requested`、关闭所有活动 driver（`close` 发送 abort/session/cancel 并向进程组发 `SIGTERM`）、checkpoint WAL 后关闭 SQLite。验收命令超时按进程组 `SIGKILL`，避免孙进程泄漏。
 - **背压与慢客户端隔离**：每个客户端连接的写队列由独立 writer task 消费；实时事件 forwarder 对慢连接使用 `try_send`（队列满时丢弃瞬时易失性帧而不阻塞全局广播总线），持久化事件靠客户端 `seq` 游标在重连/重同步时恢复，绝不让一个卡死的远程客户端拖慢 Agent 执行或其他客户端。
 - **编译与运行资源**：MyGo App 为单静态二进制（约 14.8 MiB，`CGO_ENABLED=0`），无 JVM、无 Chromium 运行时；`wb-server` release 二进制同为单静态可执行文件，SQLite 页缓存固定 32 MiB 上限。
+
+
+### 远程 TLS 加密链路的实测补充
+
+新增集成测试 `real_wss_tls_encrypted_remote_with_dpop_and_scope` 使用 OpenSSL 生成带 `SAN=DNS:localhost, IP:127.0.0.1` 与 `basicConstraints=critical,CA:FALSE` 的自签终端证书，在仅允许 TLS 的端口（`wss_plain_loopback=false`）上验证：
+
+- 明文 `ws://` 客户端连接 TLS 端口握手失败（证明无法降级明文）。
+- 客户端仅信任该测试根证书通过 `wss://` 完成真实 TLS 握手后，未登录调用被拒（`UNAUTHENTICATED`）；JWK 绑定 token + Ed25519 DPoP 登录成功；`task:read` token 读概览成功但发起任务被拒（`POLICY_DENIED`）；远程自铸 token 被拒（`local_only`）；远程审批 `high` Gate 触发 `step_up_required`。

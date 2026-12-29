@@ -206,3 +206,26 @@
     - 1,250 条历史 + 重放期间并发 120 条写入 + 实时事件的零断档零重复交接。
     - ACP `fs/*` 宿主路径沙箱拦截越界与符号链接逃逸及 `.ssh` 敏感目录。
     - 真实 ACP stdio 端到端：权限 Gate 拒绝精确映射 `cancel-opt`、工作区外读与符号链接读被拒返回 JSON-RPC error、保护文件写与工作区外写经 Gate 拒绝返回 JSON-RPC error 且磁盘文件未被改动，任务验收后 `done`。
+
+
+---
+
+## 10. 真实 omp 19.8.16 线协议联调修正与非阻塞对话框调度（2026-12-30 实测）
+
+假脚本测试通过后，进一步对照真实 `omp` 19.8.16 二进制内嵌的 `wire/commands.ts` / `wire/state.ts` / `wire/frames.ts` Schema 并在本机直接启动真实 `omp` 探测，发现并修复了以下假脚本完全测不出的兼容问题：
+
+1. **`PromptAck.agentInvoked == false` 契约（必现 30 分钟挂起 bug）**：omp 本地内建命令（如 `/dirs`）的 `prompt` 回包是 `{success:true, data:{agentInvoked:false}}`，且 Schema 明确规定 **之后不再发送 `prompt_result`**。实测真实 `omp` 确认仅发一条 `command_output` 和该 ACK。修复：驱动 writer 检测到 `agentInvoked == false` 时，在释放 `prompt()` ACK 之前先向事件队列投递 `TurnSettled { status: "completed" }`，`pump_turn` 立即收尾进入验收/下一轮；同时把 `command_output` 帧文本记为 `agent_message` 事件，确保回执内容落账。已有真实 `omp` 二进制 + Supervisor 零模型测试验证。
+2. **区分免回包 UI 通知与交互弹窗**：omp 源码中 `notify`/`setStatus`/`setWidget`/`setTitle`/`set_editor_text`/`open_url` 直接 `output()` 发出，不注册 `pendingRequests`，**不应收到任何 `extension_ui_response`**。启动时 omp 就会推 `setWidget(autoresearch)`，旧实现把它转成 `ask_user` Gate 会卡死回合。现在：
+   - `notify` / `setStatus` / `setWidget` / `set_editor_text` / `open_url`：转为轻量 `task_stream` 推送或事件记录（`open_url` 只展示链接供人点击，后台进程绝不自动打开浏览器抢焦点），不回包、不开 Gate。
+   - `setTitle`：同步更新任务 `title` 并推送概览刷新，不回包。
+   - `form`（HTML 表单，需要 WebView，而本项目禁止 WebView）与需显式开启的 `ask` 对话框：立即回传符合 Schema 的 `{"cancelled": true}` 并记审计事件，不开 Gate、不挂起回合。
+3. **`method: "cancel"` 对话框关闭帧**：omp 的 `select`/`confirm`/`input` 在自身超时或 `AbortSignal` 中止时会发送 `{method:"cancel", targetId:<原请求id>}` 并删除 `pendingRequests[targetId]`。现在每个 Gate 的 `context.uiRequestId` 记录原始请求 id；收到 `cancel` 时把对应打开的 Gate 在 SQLite 中更新为 **`status='cancelled'`** 并广播 `gate_tx` 唤醒等待者，且**不再回传迟到的 `extension_ui_response`**。本地 Gate 等待超时（`min(自身上限, omp timeout - 250ms)`）也同步把 Gate 行置为 `cancelled` 并回传 `{"cancelled": true, "timedOut": true}`（omp `confirm` 源码确认该回包走 `false` + `onTimeout` 分支）。
+4. **权限 `select` 与普通 `select` 分流**：
+   - `approval: true`（或 `method == "confirm"`，或选项明显是允许/拒绝）走权限策略：真实 omp 选项文案为 `"Approve Once"` / `"Approve for session"` / `"Deny"`（`looks_allow`/`looks_reject` 兼容），批准回传选中的真实 option 字符串（如 `"Approve Once"`），`confirm` 回传 `{confirmed: bool}`。
+   - 真实 `SelectUiRequest` 没有 `command` 字段，命令常嵌在 `title`（如 `"Bash: git push origin main"` 或反引号包裹片段）中。现在 `extract_command_candidates` 同时提取显式 command、`title`、`summary`、`: ` 后缀与反引号片段，`worst_policy_decision` 取**风险最高/最保守**的裁决，避免外壳文案掩盖 `git push` 等高危命令（有测试验证 `"Bash: git push origin main"` 在 A2 下正确开 `high` Gate）。
+   - 普通非权限 `select`（如 `options: ["方案甲", "方案乙"]`）：Gate 直接呈现真实选项文案，用户选哪个就把哪个原字符串放进 `{"value": choice}` 回传，不折叠成允许/拒绝。
+   - `input` / `editor`：开 `input_request` Gate，用户在 `gate.resolve` 的 `note`（或别名 `inputText` / `value` / `text`）里填写文本，回传 `{"value": <文本>}`；直接选提交且备注为空时使用 `prefill`，取消则回 `{"cancelled": true}`。
+5. **回合终态状态保留与 prompt 拒绝处理**：`session_settled` 经 `get_state` 确认（`isSettled`/`!isStreaming`/`!isCompacting`/`!hasPendingAsyncWork`/`queuedMessageCount == 0`）后，使用本轮真实的 `prompt_result.status` 与 `error.message`（不再硬编码 `completed` 掩盖 `aborted`/`error`）；若 `prompt` 命令 ACK 返回 `success: false`，映射为 `PROMPT_REJECTED` 错误交 supervisor 修复重试，不再误进 `pump_turn` 空等。
+6. **`pump_turn` 非阻塞对话框调度器（架构改进）**：
+   - 旧实现 `pump_turn` 内联 `.await` 等待 Gate 结果，导致等待审批期间无法读取 `method:"cancel"`、无法感知子进程 `Exited`、无法处理用户取消/打断标志。
+   - 现在引入轻量可克隆的 `UiResponder`（只持 `mpsc::UnboundedSender<DriverCmd>`），等待 Gate 的对话框以独立 `dialog_fut` 挂在 `tokio::select!` 分支上（多个并发对话框进 `pending_ui` 队列串行处理）；免回包通知内联快速处理。因此等待 Gate 期间事件循环照常每 200ms 处理取消/打断（立即清理任务所有 open Gate 并中断子进程）、`cancel`、回合完成与进程退出。

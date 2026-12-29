@@ -1,5 +1,5 @@
 use crate::capsule;
-use crate::drivers::{self, AgentEvent, DriverHandle, SpawnDriverSpec};
+use crate::drivers::{self, AgentEvent, DriverHandle, SpawnDriverSpec, UiResponder};
 use crate::policy;
 use crate::store::Store;
 use crate::types::*;
@@ -453,19 +453,36 @@ impl Supervisor {
         Ok(())
     }
 
+    async fn cancel_task_open_gates(&self, state: &Arc<AppState>, task_id: &str) {
+        let open = state.store.list_gates(Some("open".into()), Some(task_id.to_string()), 200).await.unwrap_or_default();
+        for g in open {
+            if let Ok(Some(cg)) = state.store.cancel_gate_from_driver(&g.id).await {
+                self.notify_gate_resolved(cg);
+            }
+        }
+    }
+
     async fn pump_turn(&self, state: &Arc<AppState>, task_id: &str, _run_id: &str, handle: &mut DriverHandle, rt: &Arc<TaskRuntime>) -> PumpResult {
         let mut out = PumpResult { outcome: PumpOutcome::Settled { status: "completed".into(), error: None }, last_text: String::new(), tokens: 0, cost_usd: 0.0 };
-        let mut gate_rx = self.gate_tx.subscribe();
+        let responder = handle.ui_responder();
         let turn_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
         let mut interrupt_sent_at: Option<tokio::time::Instant> = None;
 
+        // Active Gate-blocking dialog runs as a cancellable future so `pump_turn` stays responsive to:
+        // omp `method:"cancel"`, stream events, driver exit, user cancel/interrupt and turn timeout.
+        type DialogFut<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
+        let mut dialog_fut: Option<DialogFut<'_>> = None;
+        let mut pending_ui: std::collections::VecDeque<(String, String, Value)> = std::collections::VecDeque::new();
+
         loop {
             if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                self.cancel_task_open_gates(state, task_id).await;
                 out.outcome = PumpOutcome::Cancelled;
                 return out;
             }
             if rt.flags.interrupt_requested.load(Ordering::SeqCst) {
                 if interrupt_sent_at.is_none() {
+                    self.cancel_task_open_gates(state, task_id).await;
                     handle.interrupt().await.ok();
                     interrupt_sent_at = Some(tokio::time::Instant::now());
                 } else if interrupt_sent_at.map(|t| t.elapsed().as_secs() > 8).unwrap_or(false) {
@@ -482,10 +499,26 @@ impl Supervisor {
                 return out;
             }
 
+            if dialog_fut.is_none() {
+                if let Some((id, method, params)) = pending_ui.pop_front() {
+                    let st_c = state.clone();
+                    let rt_c = rt.clone();
+                    let resp_c = responder.clone();
+                    let tid_c = task_id.to_string();
+                    dialog_fut = Some(Box::pin(async move {
+                        self.handle_ui_request(&st_c, &tid_c, &resp_c, &rt_c, id, &method, params).await;
+                    }));
+                }
+            }
+
             tokio::select! {
-                _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => { continue; }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+                _ = async { if let Some(f) = dialog_fut.as_mut() { f.as_mut().await; } }, if dialog_fut.is_some() => {
+                    drop(dialog_fut.take());
+                }
                 maybe_ev = handle.events.recv() => {
                     let Some(ev) = maybe_ev else {
+                        drop(dialog_fut.take());
                         out.outcome = PumpOutcome::DriverDied { reason: "driver event stream closed".into() };
                         return out;
                     };
@@ -525,13 +558,24 @@ impl Supervisor {
                             state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "plan", "items": items }));
                         }
                         AgentEvent::UiRequest { id, method, params } => {
-                            self.handle_ui_request(state, task_id, handle, rt, id, &method, params, &mut gate_rx).await;
+                            match method.as_str() {
+                                // Fast / non-blocking UI notifications & auto-cancelled dialogs are handled inline (never wait on a Gate).
+                                "cancel" | "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text" | "open_url" | "form" | "ask" => {
+                                    self.handle_ui_request(state, task_id, &responder, rt, id, &method, params).await;
+                                }
+                                // Gate-blocking dialogs are queued into the async dialog future slot so pump_turn never blocks on them.
+                                _ => {
+                                    pending_ui.push_back((id, method, params));
+                                }
+                            }
                         }
                         AgentEvent::TurnSettled { status, error, .. } => {
+                            drop(dialog_fut.take());
                             out.outcome = PumpOutcome::Settled { status, error };
                             return out;
                         }
                         AgentEvent::Exited { code, stderr_tail } => {
+                            drop(dialog_fut.take());
                             out.outcome = PumpOutcome::DriverDied { reason: format!("exit code {}, stderr: {}", code, truncate_chars(&stderr_tail, 1000)) };
                             return out;
                         }
@@ -541,7 +585,9 @@ impl Supervisor {
         }
     }
 
-    async fn handle_ui_request(&self, state: &Arc<AppState>, task_id: &str, handle: &DriverHandle, rt: &Arc<TaskRuntime>, id: String, method: &str, params: Value, gate_rx: &mut broadcast::Receiver<GateRecord>) {
+    async fn handle_ui_request(&self, state: &Arc<AppState>, task_id: &str, responder: &UiResponder, rt: &Arc<TaskRuntime>, id: String, method: &str, params: Value) {
+        let mut gate_rx = self.gate_tx.subscribe();
+        let gate_rx = &mut gate_rx;
         if method == "acp_fs_write" {
             let raw_id = params.get("rawId").cloned().unwrap_or(Value::Null);
             let p = params.get("path").and_then(Value::as_str).unwrap_or("");
@@ -561,8 +607,8 @@ impl Supervisor {
                     if !is_prot {
                         if let Some(parent) = resolved.parent() { let _ = std::fs::create_dir_all(parent); }
                         match std::fs::write(&resolved, content) {
-                            Ok(()) => { handle.reply_acp(raw_id.clone(), json!({})); return; }
-                            Err(e) => { handle.reply_acp_error(raw_id.clone(), -32003, &format!("write failed: {}", e)); return; }
+                            Ok(()) => { responder.reply_acp(raw_id.clone(), json!({})); return; }
+                            Err(e) => { responder.reply_acp_error(raw_id.clone(), -32003, &format!("write failed: {}", e)); return; }
                         }
                     }
                 }
@@ -575,18 +621,18 @@ impl Supervisor {
             let (g, _) = match state.store.create_gate(Some(task_id.to_string()), "permission", title_txt, &summary_txt, "high", &json!({ "kind": "file_write", "path": p_abs_str, "bytes": content.len(), "contentDigest": crate::types::action_digest(&json!(content)) }), vec![
                 GateChoice { id: "allow_once".into(), label: "批准一次".into() }, GateChoice { id: "reject_once".into(), label: "拒绝".into() },
             ], Some("reject_once".into()), json!({ "path": p_abs_str, "content": content }), None).await {
-                Ok(v) => v, Err(e) => { handle.reply_acp_error(raw_id.clone(), -32603, &format!("cannot create approval gate: {}", e.message)); return; }
+                Ok(v) => v, Err(e) => { responder.reply_acp_error(raw_id.clone(), -32603, &format!("cannot create approval gate: {}", e.message)); return; }
             };
             state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
             match wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
                 Some(res) if matches!(res.choice.as_deref(), Some("allow_once") | Some("allow_session")) => {
                     match std::fs::write(&abs_p, content) {
-                        Ok(()) => handle.reply_acp(raw_id.clone(), json!({})),
-                        Err(e) => handle.reply_acp_error(raw_id.clone(), -32003, &format!("write failed: {}", e)),
+                        Ok(()) => responder.reply_acp(raw_id.clone(), json!({})),
+                        Err(e) => responder.reply_acp_error(raw_id.clone(), -32003, &format!("write failed: {}", e)),
                     }
                 }
-                Some(_) => handle.reply_acp_error(raw_id.clone(), -32001, "write denied by user"),
-                None => handle.reply_acp_error(raw_id.clone(), -32004, "write approval timed out"),
+                Some(_) => responder.reply_acp_error(raw_id.clone(), -32001, "write denied by user"),
+                None => responder.reply_acp_error(raw_id.clone(), -32004, "write approval timed out"),
             }
             return;
         }
@@ -612,7 +658,7 @@ impl Supervisor {
             let session_ok = decide.risk_class != "critical" && decide.risk_class != "high" && rt.allowed_signatures.lock().contains(&sig);
             if decide.allowed_without_gate || session_ok {
                 if let Some(opt_id) = pick_acp_option(&options, true) {
-                    handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "selected", "optionId": opt_id } }));
+                    responder.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "selected", "optionId": opt_id } }));
                     state.store.append_event(Some(task_id.to_string()), None, "policy_auto_allowed", json!({ "title": title, "policy": if session_ok { "session_allowed_signature" } else { decide.reason.as_str() } })).await.ok();
                     return;
                 }
@@ -635,97 +681,264 @@ impl Supervisor {
                             rt.allowed_signatures.lock().insert(sig);
                         }
                         if let Some(opt) = ent.get("optionId").and_then(Value::as_str) {
-                            handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "selected", "optionId": opt } }));
+                            responder.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "selected", "optionId": opt } }));
                         } else {
-                            handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
+                            responder.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
                         }
                     } else {
-                        handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
+                        responder.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
                     }
                     state.store.patch_task(task_id, json!({ "status": "running" })).await.ok();
                     return;
                 }
             }
-            handle.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
+            responder.reply_acp(raw_id.clone(), json!({ "outcome": { "outcome": "cancelled" } }));
             return;
         }
 
-        // omp extension_ui_request
+        // omp extension_ui_request (aligned with omp RPC v2 ExtensionUiRequest schema)
+        // Fire-and-forget notifications in omp never register a pendingRequests entry: never reply or open a Gate for them.
+        match method {
+            "notify" => {
+                state.hub.publish_push(&format!("task_stream:{}", task_id), json!({
+                    "kind": "notice", "message": params.get("message").and_then(Value::as_str).unwrap_or(""),
+                    "notifyType": params.get("notifyType").cloned().unwrap_or(Value::Null)
+                }));
+                return;
+            }
+            "setStatus" => {
+                state.hub.publish_push(&format!("task_stream:{}", task_id), json!({
+                    "kind": "status", "statusKey": params.get("statusKey").cloned().unwrap_or(Value::Null),
+                    "statusText": params.get("statusText").cloned().unwrap_or(Value::Null)
+                }));
+                return;
+            }
+            "setWidget" => {
+                state.hub.publish_push(&format!("task_stream:{}", task_id), json!({
+                    "kind": "widget", "widgetKey": params.get("widgetKey").cloned().unwrap_or(Value::Null),
+                    "widgetLines": params.get("widgetLines").cloned().unwrap_or(Value::Null),
+                    "widgetPlacement": params.get("widgetPlacement").cloned().unwrap_or(Value::Null)
+                }));
+                return;
+            }
+            "setTitle" => {
+                if let Some(t) = params.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+                    let short_t = truncate_chars(t, 120);
+                    state.store.patch_task(task_id, json!({ "title": short_t })).await.ok();
+                    state.hub.publish_push("overview", json!({ "reason": "title_changed", "taskId": task_id }));
+                }
+                return;
+            }
+            "set_editor_text" => {
+                state.hub.publish_push(&format!("task_stream:{}", task_id), json!({
+                    "kind": "editor_text", "text": params.get("text").and_then(Value::as_str).unwrap_or("")
+                }));
+                return;
+            }
+            "open_url" => {
+                let url = params.get("url").and_then(Value::as_str).unwrap_or("");
+                state.store.append_event(Some(task_id.to_string()), None, "agent_open_url", json!({
+                    "url": truncate_chars(url, 500),
+                    "instructions": truncate_chars(params.get("instructions").and_then(Value::as_str).unwrap_or(""), 300)
+                })).await.ok();
+                state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "open_url", "url": url }));
+                return;
+            }
+            "cancel" => {
+                // omp timed out or aborted a dialog and removed pendingRequests[targetId]: close our matching Gate and do not reply.
+                if let Some(target_id) = params.get("targetId").and_then(Value::as_str) {
+                    let open = state.store.list_gates(Some("open".into()), Some(task_id.to_string()), 100).await.unwrap_or_default();
+                    for g in open {
+                        let ctx = state.store.get_gate_context(&g.id).await;
+                        if ctx.get("uiRequestId").and_then(Value::as_str) == Some(target_id) {
+                            if let Ok(Some(cancelled)) = state.store.cancel_gate_from_driver(&g.id).await {
+                                self.notify_gate_resolved(cancelled);
+                                state.hub.publish_push("overview", json!({ "reason": "gate_cancelled", "gateId": g.id, "taskId": task_id }));
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        // HTML form (would require WebView which is forbidden) and opt-in `ask` dialog: reply with schema-valid cancel immediately.
+        if method == "form" || method == "ask" {
+            state.store.append_event(Some(task_id.to_string()), None, "ui_dialog_auto_cancelled", json!({
+                "method": method, "title": params.get("title").and_then(Value::as_str).unwrap_or(""),
+                "reason": "dialog kind not renderable without WebView or requires opt-in"
+            })).await.ok();
+            responder.reply_ui(&id, json!({ "cancelled": true }));
+            return;
+        }
+
+        let approval_flag = params.get("approval").and_then(Value::as_bool);
         let options: Vec<String> = params.get("options").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
-        let title = params.get("title").or_else(|| params.get("message")).and_then(Value::as_str).unwrap_or("权限确认").to_string();
-        let summary = params.get("message").or_else(|| params.get("description")).and_then(Value::as_str).unwrap_or("").to_string();
+        let title = params.get("title").and_then(Value::as_str).or_else(|| params.get("message").and_then(Value::as_str)).unwrap_or("确认请求").to_string();
+        let summary = params.get("message").and_then(Value::as_str).or_else(|| params.get("description").and_then(Value::as_str)).unwrap_or("").to_string();
         let command = params.get("command").and_then(Value::as_str).unwrap_or("");
-        let is_permission = method == "select" || method == "confirm" || command.len() > 0 || options.iter().any(|o| looks_allow(o) || looks_reject(o));
+        let timeout_ms = params.get("timeout").and_then(Value::as_i64).filter(|t| *t > 0)
+            .map(|t| (t as u64).saturating_sub(250).max(1_000).min(self.gate_timeout_ms))
+            .unwrap_or(self.gate_timeout_ms);
         let task = state.store.get_task(task_id).await.ok().flatten();
         let cwd = task.as_ref().map(|t| t.effective_cwd.clone()).unwrap_or_default();
         let prof = task.as_ref().map(|t| t.autonomy_profile.clone()).unwrap_or_else(|| "A2".into());
 
+        let is_permission = if approval_flag == Some(true) || method == "confirm" {
+            true
+        } else if approval_flag == Some(false) {
+            false
+        } else {
+            method == "select" && (command.len() > 0 || options.iter().any(|o| looks_allow(o) || looks_reject(o)))
+        };
+
         if is_permission {
-            let combined = if command.is_empty() { format!("{} {}", title, summary) } else { command.to_string() };
-            let sig = command_sig(command, &title);
-            let dec = policy::evaluate_shell(&combined, &cwd, &prof);
+            let (dec, best_cmd) = worst_policy_decision(command, &title, &summary, &cwd, &prof);
+            let sig = command_sig(&best_cmd, &title);
             if dec.risk_class != "critical" && dec.risk_class != "high" && rt.allowed_signatures.lock().contains(&sig) {
-                self.reply_omp_allow(handle, &id, method, &options);
+                self.reply_omp_allow(responder, &id, method, &options);
                 return;
             }
             if dec.allowed_without_gate {
-                self.reply_omp_allow(handle, &id, method, &options);
+                self.reply_omp_allow(responder, &id, method, &options);
                 state.store.append_event(Some(task_id.to_string()), None, "policy_auto_allowed", json!({ "title": title, "policy": dec.reason })).await.ok();
                 return;
             }
 
-            let g_choices: Vec<GateChoice> = vec![
-                GateChoice { id: "allow_once".into(), label: "批准一次".into() },
-                GateChoice { id: "allow_session".into(), label: "本任务内允许同类操作".into() },
-                GateChoice { id: "reject_once".into(), label: "拒绝".into() },
-            ];
-            let action = json!({ "kind": "shell_permission", "command": command, "title": title, "method": method, "riskClass": dec.risk_class });
-            if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "permission", &title, &format!("风险等级 {} · {} · 动作指纹 {}", dec.risk_class, dec.reason, &dec.action_digest[..14]), &dec.risk_class, &action, g_choices, Some("allow_once".into()), params.clone(), None).await {
-                state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
-                if let Some(res) = wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
-                    if is_allow_choice(res.choice.as_deref().unwrap_or("")) {
-                        if res.choice.as_deref() == Some("allow_session") { rt.allowed_signatures.lock().insert(sig); }
-                        self.reply_omp_allow(handle, &id, method, &options);
-                    } else {
-                        self.reply_omp_reject(handle, &id, method, &options);
-                    }
-                    state.store.patch_task(task_id, json!({ "status": "running" })).await.ok();
-                    return;
-                }
+            let g_choices: Vec<GateChoice> = if method == "confirm" {
+                vec![GateChoice { id: "allow_once".into(), label: "确认".to_string() }, GateChoice { id: "reject_once".into(), label: "取消".to_string() }]
+            } else {
+                vec![
+                    GateChoice { id: "allow_once".into(), label: "批准一次".to_string() },
+                    GateChoice { id: "allow_session".into(), label: "本任务内允许同类低风险操作".to_string() },
+                    GateChoice { id: "reject_once".into(), label: "拒绝".to_string() },
+                ]
+            };
+            let mut gctx = params.clone();
+            if let Some(m) = gctx.as_object_mut() {
+                m.insert("uiRequestId".into(), json!(id));
+                m.insert("command".into(), json!(best_cmd));
             }
-            handle.reply_ui(&id, json!({ "cancelled": true }));
+            let action = json!({ "kind": "shell_permission", "command": best_cmd, "title": title, "method": method, "riskClass": dec.risk_class });
+            if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "permission", &title, &format!("风险等级 {} · {} · 动作指纹 {}", dec.risk_class, dec.reason, &dec.action_digest[..14.min(dec.action_digest.len())]), &dec.risk_class, &action, g_choices, Some("allow_once".into()), gctx, None).await {
+                state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
+                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms).await {
+                    Some(res) => {
+                        if res.status == "resolved" {
+                            if is_allow_choice(res.choice.as_deref().unwrap_or("")) {
+                                if res.choice.as_deref() == Some("allow_session") && dec.risk_class != "high" && dec.risk_class != "critical" {
+                                    rt.allowed_signatures.lock().insert(sig);
+                                }
+                                self.reply_omp_allow(responder, &id, method, &options);
+                            } else {
+                                self.reply_omp_reject(responder, &id, method, &options);
+                            }
+                            state.store.patch_task(task_id, json!({ "status": "running" })).await.ok();
+                        }
+                        // status != resolved means omp itself cancelled/expired the dialog: pendingRequests already cleaned, do not reply.
+                    }
+                    None => {
+                        let _ = state.store.cancel_gate_from_driver(&g.id).await;
+                        responder.reply_ui(&id, json!({ "cancelled": true, "timedOut": true }));
+                    }
+                }
+                return;
+            }
+            responder.reply_ui(&id, json!({ "cancelled": true }));
             return;
         }
 
-        // Non-permission user input (ask/input)
-        let choices: Vec<GateChoice> = if options.is_empty() {
-            vec![GateChoice { id: "confirm".into(), label: "确认继续".into() }]
-        } else {
-            options.iter().map(|o| GateChoice { id: o.clone(), label: o.clone() }).collect()
-        };
-        if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "ask_user", &title, &summary, "medium", &json!({ "kind": "ask_user", "method": method, "title": title }), choices, None, params.clone(), None).await {
-            state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
-            if let Some(res) = wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
-                handle.reply_ui(&id, json!({ "value": res.choice }));
+        if method == "input" || method == "editor" {
+            let prefill = params.get("prefill").and_then(Value::as_str).unwrap_or("");
+            let is_secret = params.get("secret").and_then(Value::as_bool).unwrap_or(false);
+            let sum = if is_secret {
+                format!("敏感输入请求（内容不回显在摘要）: {}", title)
+            } else if !prefill.is_empty() {
+                format!("{}\n预填内容：{}\n（备注/输入框填写自定义内容后选「提交输入」，直接选提交则采用预填内容）", title, truncate_chars(prefill, 600))
+            } else {
+                format!("{}\n（在备注/输入框填写文本并选择「提交输入」）", title)
+            };
+            let mut gctx = params.clone();
+            if let Some(m) = gctx.as_object_mut() {
+                m.insert("uiRequestId".into(), json!(id));
+                m.insert("inputHint".into(), json!("在 gate.resolve 的 note 或 inputText 字段传入文本内容"));
+            }
+            let choices = vec![GateChoice { id: "submit".into(), label: "提交输入".into() }, GateChoice { id: "cancel".into(), label: "取消".into() }];
+            if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "input_request", &title, &sum, "medium", &json!({ "kind": "input_request", "method": method, "title": title }), choices, Some("submit".into()), gctx, None).await {
+                state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
+                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms).await {
+                    Some(res) if res.status == "resolved" => {
+                        let c = res.choice.as_deref().unwrap_or("cancel");
+                        if c == "submit" || c == "allow_once" || c == "confirm" {
+                            let note = state.store.get_gate_note(&g.id).await.unwrap_or_default();
+                            let val = if note.is_empty() { prefill.to_string() } else { note };
+                            responder.reply_ui(&id, json!({ "value": val }));
+                        } else {
+                            responder.reply_ui(&id, json!({ "cancelled": true }));
+                        }
+                    }
+                    Some(_) => {} // driver cancelled
+                    None => {
+                        let _ = state.store.cancel_gate_from_driver(&g.id).await;
+                        responder.reply_ui(&id, json!({ "cancelled": true, "timedOut": true }));
+                    }
+                }
+                return;
+            }
+            responder.reply_ui(&id, json!({ "cancelled": true }));
+            return;
+        }
+
+        // Non-permission `select` with real choices: present the actual option strings and return the chosen string in `value`.
+        if method == "select" && !options.is_empty() {
+            let usable: Vec<String> = options.iter().filter(|o| o.chars().count() <= 200).take(50).cloned().collect();
+            if usable.is_empty() {
+                responder.reply_ui(&id, json!({ "cancelled": true }));
+                return;
+            }
+            let init_idx = params.get("initialIndex").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let rec = usable.get(init_idx).or_else(|| usable.first()).cloned();
+            let mut gctx = params.clone();
+            if let Some(m) = gctx.as_object_mut() { m.insert("uiRequestId".into(), json!(id)); }
+            let choices: Vec<GateChoice> = usable.iter().map(|o| GateChoice { id: o.clone(), label: o.clone() }).collect();
+            if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "select_request", &title, &truncate_chars(&summary, 600), "medium", &json!({ "kind": "select_request", "method": method, "title": title }), choices, rec, gctx, None).await {
+                state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
+                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms).await {
+                    Some(res) if res.status == "resolved" => {
+                        if let Some(c) = res.choice.filter(|c| usable.iter().any(|u| u == c)) {
+                            responder.reply_ui(&id, json!({ "value": c }));
+                        } else {
+                            responder.reply_ui(&id, json!({ "cancelled": true }));
+                        }
+                    }
+                    Some(_) => {}
+                    None => {
+                        let _ = state.store.cancel_gate_from_driver(&g.id).await;
+                        responder.reply_ui(&id, json!({ "cancelled": true, "timedOut": true }));
+                    }
+                }
                 return;
             }
         }
-        handle.reply_ui(&id, json!({ "cancelled": true }));
+
+        // Fallback: never leave an unknown interactive dialog hanging forever without a protocol-valid reply.
+        responder.reply_ui(&id, json!({ "cancelled": true }));
     }
 
-    fn reply_omp_allow(&self, handle: &DriverHandle, id: &str, method: &str, options: &[String]) {
+    fn reply_omp_allow(&self, responder: &UiResponder, id: &str, method: &str, options: &[String]) {
         if method == "confirm" {
-            handle.reply_ui(id, json!({ "confirmed": true }));
+            responder.reply_ui(id, json!({ "confirmed": true }));
         } else {
-            handle.reply_ui(id, json!({ "value": pick_omp_option(options, true) }));
+            responder.reply_ui(id, json!({ "value": pick_omp_option(options, true) }));
         }
     }
 
-    fn reply_omp_reject(&self, handle: &DriverHandle, id: &str, method: &str, options: &[String]) {
+    fn reply_omp_reject(&self, responder: &UiResponder, id: &str, method: &str, options: &[String]) {
         if method == "confirm" {
-            handle.reply_ui(id, json!({ "confirmed": false }));
+            responder.reply_ui(id, json!({ "confirmed": false }));
         } else {
-            handle.reply_ui(id, json!({ "value": pick_omp_option(options, false) }));
+            responder.reply_ui(id, json!({ "value": pick_omp_option(options, false) }));
         }
     }
 
@@ -939,6 +1152,52 @@ async fn wait_gate_choice(state: &Arc<AppState>, gate_id: &str, rx: &mut broadca
 
 fn is_allow_choice(c: &str) -> bool {
     matches!(c.to_lowercase().as_str(), "allow_once" | "allow_session" | "allow_always")
+}
+
+fn risk_severity(r: &str) -> u8 {
+    match r { "critical" => 4, "high" => 3, "medium" => 2, _ => 1 }
+}
+
+fn extract_command_candidates(explicit_cmd: &str, title: &str, summary: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |s: &str| {
+        let t = s.trim();
+        if !t.is_empty() && !out.iter().any(|x| x == t) { out.push(t.to_string()); }
+    };
+    if !explicit_cmd.trim().is_empty() { push(explicit_cmd); }
+    push(title);
+    if !summary.trim().is_empty() { push(summary); }
+    for src in [title, summary] {
+        if let Some(pos) = src.find(": ") {
+            let tail = src[pos + 2..].trim();
+            if !tail.is_empty() { push(tail); }
+        }
+        // Extract backtick-quoted command snippets (common in approval titles)
+        let mut rest = src;
+        while let Some(a) = rest.find('`') {
+            let after = &rest[a + 1..];
+            if let Some(b) = after.find('`') {
+                push(&after[..b]);
+                rest = &after[b + 1..];
+            } else { break; }
+        }
+    }
+    if out.is_empty() { out.push(title.to_string()); }
+    out
+}
+
+fn worst_policy_decision(explicit_cmd: &str, title: &str, summary: &str, cwd: &str, prof: &str) -> (policy::PolicyDecision, String) {
+    let cands = extract_command_candidates(explicit_cmd, title, summary);
+    let mut best: Option<(policy::PolicyDecision, String, (u8, u8))> = None;
+    for c in cands {
+        let d = policy::evaluate_shell(&c, cwd, prof);
+        let score = (risk_severity(&d.risk_class), if !d.allowed_without_gate { 1u8 } else { 0u8 });
+        if best.as_ref().map(|(_, _, s)| score > *s).unwrap_or(true) {
+            best = Some((d, c, score));
+        }
+    }
+    let (d, c, _) = best.unwrap();
+    (d, c)
 }
 
 fn looks_allow(o: &str) -> bool {

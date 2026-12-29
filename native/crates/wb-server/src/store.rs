@@ -488,6 +488,31 @@ impl Store {
         }).await
     }
 
+    pub async fn cancel_gate_from_driver(&self, gate_id: &str) -> RpcResult<Option<GateRecord>> {
+        let gid = gate_id.to_string();
+        self.tx(move |conn, hub| -> anyhow::Result<Option<GateRecord>> {
+            let tx = conn.transaction()?;
+            let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=? WHERE id=? AND status='open'", params![now_ms(), gid])?;
+            if changed == 0 {
+                tx.commit()?;
+                return Ok(None);
+            }
+            let g: GateRecord = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![gid], gate_from_row)?;
+            let ev = emit_event_tx(&tx, g.task_id.as_deref(), None, "gate_cancelled", json!({ "gateId": g.id, "revision": g.revision }))?;
+            tx.commit()?;
+            hub.publish_event(ev);
+            Ok(Some(g))
+        }).await
+    }
+
+    pub async fn get_gate_note(&self, gate_id: &str) -> Option<String> {
+        let gid = gate_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Option<String>> {
+            let s: Option<String> = conn.query_row("SELECT note FROM gate_notes WHERE gate_id=?", params![gid], |r| r.get(0)).optional()?;
+            Ok(s)
+        }).await.ok().flatten()
+    }
+
     pub async fn get_gate(&self, gate_id: &str) -> RpcResult<Option<GateRecord>> {
         let gid = gate_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<Option<GateRecord>> {

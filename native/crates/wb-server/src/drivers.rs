@@ -79,10 +79,33 @@ impl DriverHandle {
         let _ = self.tx.send(DriverCmd::ReplyAcpError { id, code, message: message.to_string() });
     }
 
+    pub fn ui_responder(&self) -> UiResponder {
+        UiResponder { tx: self.tx.clone() }
+    }
+
     pub fn close(&self) {
         let _ = self.tx.send(DriverCmd::Close);
         #[cfg(unix)]
         unsafe { if self.pgid > 0 { libc::kill(-self.pgid, libc::SIGTERM); } }
+    }
+}
+
+#[derive(Clone)]
+pub struct UiResponder {
+    pub tx: mpsc::UnboundedSender<DriverCmd>,
+}
+
+impl UiResponder {
+    pub fn reply_ui(&self, id: &str, payload: Value) {
+        let _ = self.tx.send(DriverCmd::ReplyUi { id: id.to_string(), payload });
+    }
+
+    pub fn reply_acp(&self, id: Value, result: Value) {
+        let _ = self.tx.send(DriverCmd::ReplyAcp { id, result });
+    }
+
+    pub fn reply_acp_error(&self, id: Value, code: i64, message: &str) {
+        let _ = self.tx.send(DriverCmd::ReplyAcpError { id, code, message: message.to_string() });
     }
 }
 
@@ -413,13 +436,28 @@ async fn start_omp_tasks(
     let stdin_w = stdin_shared.clone();
 
     // Writer loop
+    let ev_tx_w = ev_tx.clone();
     tokio::spawn(async move {
         while let Some(cmd) = cmd_rx.recv().await {
             match cmd {
                 DriverCmd::Prompt { id, text, reply } => {
                     let f = json!({ "type": "prompt", "id": id, "message": text });
                     let r = call_rpc(&stdin_w, &pending_w, f, 30_000).await;
-                    let _ = reply.send(r);
+                    match r {
+                        Ok(v) if v.get("success").and_then(Value::as_bool) == Some(false) => {
+                            let msg = v.get("error").and_then(Value::as_str).unwrap_or("prompt rejected by agent").to_string();
+                            let _ = reply.send(Err(RpcError::new("PROMPT_REJECTED", msg).with_reason("prompt_rejected")));
+                        }
+                        Ok(v) if v.get("data").and_then(|d| d.get("agentInvoked")).and_then(Value::as_bool) == Some(false) => {
+                            // omp PromptAck contract: agentInvoked=false means prompt completed locally and NO prompt_result follows.
+                            // Enqueue TurnSettled BEFORE releasing prompt() so pump_turn never waits 30min for a frame that never comes.
+                            let _ = ev_tx_w.send(AgentEvent::TurnSettled { status: "completed".into(), error: None, prompt_id: Some(id.clone()) });
+                            let _ = reply.send(Ok(v));
+                        }
+                        other => {
+                            let _ = reply.send(other);
+                        }
+                    }
                 }
                 DriverCmd::Steer { text, reply } => {
                     let f = json!({ "type": "steer", "message": text });
@@ -454,6 +492,7 @@ async fn start_omp_tasks(
     });
 
     // Reader loop
+    let last_prompt_outcome: Arc<Mutex<(String, Option<String>)>> = Arc::new(Mutex::new(("completed".to_string(), None)));
     tokio::spawn(async move {
         let mut reasm = ChunkReassembler::new();
         let mut queue: std::collections::VecDeque<Value> = early.into();
@@ -523,6 +562,13 @@ async fn start_omp_tasks(
                         preview: crate::types::truncate_chars(&res_str, 500),
                     });
                 }
+                "command_output" => {
+                    if let Some(t) = f.get("text").and_then(Value::as_str) {
+                        if !t.trim().is_empty() {
+                            let _ = ev_tx.send(AgentEvent::AssistantMessage { text: t.to_string(), tokens: 0, cost_usd: 0.0 });
+                        }
+                    }
+                }
                 "todo_updated" => {
                     let items = f.get("todos").cloned().unwrap_or_else(|| f.get("data").and_then(|d| d.get("todos")).cloned().unwrap_or(Value::Null));
                     let _ = ev_tx.send(AgentEvent::PlanUpdated { items });
@@ -535,12 +581,16 @@ async fn start_omp_tasks(
                     });
                 }
                 "prompt_result" => {
+                    let st = f.get("status").and_then(Value::as_str).unwrap_or("completed").to_string();
+                    let err = f.get("error").and_then(|e| {
+                        if e.is_null() { None }
+                        else if let Some(s) = e.as_str() { Some(s.to_string()) }
+                        else { Some(e.get("message").and_then(Value::as_str).unwrap_or("unknown error").to_string()) }
+                    });
+                    *last_prompt_outcome.lock().await = (st.clone(), err.clone());
                     if f.get("sessionSettled").and_then(Value::as_bool).unwrap_or(false) {
-                        let _ = ev_tx.send(AgentEvent::TurnSettled {
-                            status: f.get("status").and_then(Value::as_str).unwrap_or("completed").to_string(),
-                            error: f.get("error").map(|e| e.to_string()),
-                            prompt_id: f.get("id").and_then(Value::as_str).map(|s| s.to_string()),
-                        });
+                        let pid = f.get("id").and_then(Value::as_str).map(|s| s.to_string());
+                        let _ = ev_tx.send(AgentEvent::TurnSettled { status: st, error: err, prompt_id: pid });
                     }
                 }
                 "session_settled" => {
@@ -555,7 +605,8 @@ async fn start_omp_tasks(
                         Err(_) => true,
                     };
                     if confirmed {
-                        let _ = ev_tx.send(AgentEvent::TurnSettled { status: "completed".into(), error: None, prompt_id: None });
+                        let (st, err) = last_prompt_outcome.lock().await.clone();
+                        let _ = ev_tx.send(AgentEvent::TurnSettled { status: st, error: err, prompt_id: None });
                     }
                 }
                 _ => {}

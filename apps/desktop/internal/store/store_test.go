@@ -147,3 +147,22 @@ func TestOfflineLaunchSetsErrorNotice(t *testing.T) {
 	waitUntil(t, 2*time.Second, func() bool { return s.NoticeTone.Get() == "bad" })
 	if s.Notice.Get() == "" { t.Fatal("notice expected") }
 }
+
+func TestLaunchDriverSelectionIncludesCustomAcpCommand(t *testing.T) {
+	s := New(nil)
+	if got := s.resolveDriverKind(); got != "omp-rpc" {
+		t.Fatalf("default driver must be omp-rpc, got %q", got)
+	}
+	s.LaunchDriver.Set("acp-v1")
+	if got := s.resolveDriverKind(); got != "acp-v1" {
+		t.Fatalf("expected acp-v1, got %q", got)
+	}
+	s.LaunchAcpCmd.Set("  /opt/agents/my-acp --fast  ")
+	if got := s.resolveDriverKind(); got != "acp:/opt/agents/my-acp --fast" {
+		t.Fatalf("expected custom acp driverKind, got %q", got)
+	}
+	p := s.buildLaunchParams("goal", "autonomy", "", "auto", "A2")
+	if p["driverKind"] != "acp:/opt/agents/my-acp --fast" {
+		t.Fatalf("buildLaunchParams driverKind mismatch: %v", p["driverKind"])
+	}
+}
