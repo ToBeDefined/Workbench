@@ -347,20 +347,34 @@ export async function createRemoteSubsystem(input: CreateRemoteSubsystemInput): 
   const taskQuery: TaskQueryPort = input.taskQuery ?? {
     listTasks({ accountId }: { accountId: string }) {
       const rows = db.prepare(`
-        SELECT t.id FROM tasks t
+        SELECT t.id, t.title, t.objective, t.status, t.created_at, t.updated_at
+        FROM tasks t
         LEFT JOIN remote_resource_owners o ON o.resource_kind = 'task' AND o.resource_id = t.id
         WHERE COALESCE(o.owner_account_id, ?) = ?
+        ORDER BY t.updated_at DESC
         LIMIT 200
-      `).all(DEFAULT_ACCOUNT_ID, accountId) as Array<{ id: string }>;
-      return rows.map((r) => {
-        const row = db.prepare('SELECT id, status FROM tasks WHERE id = ?').get(r.id) as Record<string, unknown> | undefined;
-        return row ? { id: r.id, status: String(row.status ?? 'unknown') } : { id: r.id };
-      });
+      `).all(DEFAULT_ACCOUNT_ID, accountId) as Array<Record<string, unknown>>;
+      return rows.map((row) => ({
+        id: String(row.id),
+        title: String(row.title ?? row.id),
+        goal: String(row.objective ?? ''),
+        status: String(row.status ?? 'unknown'),
+        createdAt: Number(row.created_at ?? 0),
+        updatedAt: Number(row.updated_at ?? 0),
+      }));
     },
   };
   const taskSubmit: TaskSubmitPort = input.taskSubmit ?? {
-    submitTask(body: Record<string, unknown>) {
-      return { id: `remote-task-${crypto.randomUUID().slice(0, 8)}`, status: 'queued', goal: body.goal };
+    async submitTask(body: Record<string, unknown>) {
+      const objective = String(body.goal ?? body.prompt ?? body.title ?? 'Remote task');
+      const title = String(body.title ?? objective.slice(0, 80)) || 'Remote task';
+      const spec: Record<string, unknown> = { title, objective };
+      if (typeof body.cwdRef === 'string' && body.cwdRef.startsWith('/')) spec.cwd = body.cwdRef;
+      const res = await router.call('task.create', { spec }, {
+        callerScope: { principalId: 'principal-local-owner', scopes: ['local:all', 'local:control'], kind: 'local-owner', channelKind: 'uds-owner' },
+      });
+      const created = res as { taskId: string; status: string };
+      return { task: { id: created.taskId, title, goal: objective, status: created.status } };
     },
   };
   const evidenceQuery: EvidenceQueryPort = input.evidenceQuery ?? {
