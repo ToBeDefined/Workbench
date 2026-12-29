@@ -1,0 +1,10 @@
+{
+  "screen": { "width": 402, "height": 874, "orientation": "portrait" },
+  "text": ["WBSettingsToy", "Settings"],
+  "affordances": [
+    { "label": "toggle_persist", "names": ["toggle_persist"], "role": "AXSwitch", "value": "0", "frame": { "x": 16, "y": 120, "width": 370, "height": 44 } },
+    { "label": "nav_detail", "names": ["nav_detail"], "role": "AXButton", "frame": { "x": 16, "y": 180, "width": 370, "height": 44 } },
+    { "label": "counter_increment", "names": ["counter_increment"], "role": "AXButton", "frame": { "x": 16, "y": 240, "width": 120, "height": 44 } }
+  ],
+  "values": { "counter_value": "0" }
+}
