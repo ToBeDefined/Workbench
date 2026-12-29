@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import { StringDecoder } from 'node:string_decoder';
+import { execFileSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { redactSecrets } from '@wb/policy/redact';
-import { spawnDetachedGroup, terminateChildProcessGroup } from './process-group.js';
+import { spawnDetachedGroup, terminateChildProcessGroup, isPidAlive, signalGroupSafely } from './process-group.js';
 import { CommandOutputHub } from './output-hub.js';
+import type { JobOutputBatch, OutputStreamKind } from './output-hub.js';
 import { ProcessReaper } from './reaper.js';
+import { SpoolStreamWriter } from './spool-writer.js';
+import type { SpoolCasSink } from './spool-writer.js';
 
 export type JobStatus = 'running' | 'succeeded' | 'failed' | 'timed_out' | 'cancelled' | 'spawn_error';
 
@@ -18,6 +21,8 @@ export interface JobSpec {
   env?: Record<string, string>;
   timeoutMs: number;
   maxInlineBytes?: number;
+  ownerTaskId?: string;
+  ownerBindingId?: string;
 }
 
 export interface JobTail {
@@ -49,8 +54,18 @@ export interface JobResult {
   spoolPaths: { stdout: string; stderr: string };
   stdoutSha256: string;
   stderrSha256: string;
+  stdoutBytes: number;
+  stderrBytes: number;
+  truncated: boolean;
+  headTailSummary: string;
   tail: JobTail;
   envSnapshotRedacted: Record<string, string>;
+  processStartToken?: string | null;
+  casArtifacts?: {
+    stdout?: { sha256: string; bytes: number };
+    stderr?: { sha256: string; bytes: number };
+  };
+  casError?: string;
   error?: string;
 }
 
@@ -61,14 +76,51 @@ export interface JobHandle {
   tail(): JobTail;
 }
 
+export interface JobOutputHubPort {
+  publish(jobId: string, text: string, stream?: OutputStreamKind): unknown;
+  complete(jobId: string): Promise<void>;
+}
+
+export interface ManagedProcessRegistration {
+  id: string;
+  pid: number;
+  pgid: number;
+  processStartToken: string;
+  kind: string;
+  cwd: string;
+  argv: string[];
+  ownerJobId: string;
+  ownerTaskId?: string;
+  ownerBindingId?: string;
+  startedAt: number;
+  timeoutMs: number;
+  status: 'running';
+}
+
+export interface ManagedProcessExitInfo {
+  endedAt: number;
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  status: JobResult['status'];
+}
+
+export interface ManagedProcessPort {
+  register?(rec: ManagedProcessRegistration): void | Promise<void>;
+  markExited?(recordId: string, info: ManagedProcessExitInfo): void | Promise<void>;
+}
+
 export interface JobRunnerOptions {
   spoolDir?: string;
-  hub?: CommandOutputHub;
+  hub?: CommandOutputHub | JobOutputHubPort | { publish: (jobId: string, text: string, stream?: OutputStreamKind) => unknown; complete: (jobId: string) => Promise<void> };
   reaper?: ProcessReaper;
   envAllowlist?: string[];
   killGraceMs?: number;
   stdioDrainGraceMs?: number;
   now?: () => number;
+  cas?: SpoolCasSink;
+  casStore?: SpoolCasSink;
+  managedProcesses?: ManagedProcessPort;
+  readStartToken?: (pid: number) => string | null;
 }
 
 const DEFAULT_ENV_ALLOWLIST = [
@@ -77,26 +129,8 @@ const DEFAULT_ENV_ALLOWLIST = [
 ];
 
 const RING_BYTES = 64 * 1024;
-
-class RingBuffer {
-  private buf = Buffer.alloc(0);
-  constructor(private readonly maxBytes: number) {}
-
-  push(chunk: Buffer): void {
-    if (chunk.length >= this.maxBytes) {
-      this.buf = Buffer.from(chunk.subarray(chunk.length - this.maxBytes));
-      return;
-    }
-    this.buf = Buffer.concat([this.buf, chunk]);
-    if (this.buf.length > this.maxBytes) {
-      this.buf = this.buf.subarray(this.buf.length - this.maxBytes);
-    }
-  }
-
-  toString(): string {
-    return this.buf.toString('utf8');
-  }
-}
+const SUMMARY_HEAD_CHARS = 512;
+const SUMMARY_TAIL_CHARS = 1024;
 
 export function buildJobEnv(explicit: Record<string, string> | undefined, allowlist = DEFAULT_ENV_ALLOWLIST): Record<string, string> {
   const out: Record<string, string> = {};
@@ -110,14 +144,79 @@ export function buildJobEnv(explicit: Record<string, string> | undefined, allowl
   return out;
 }
 
+export function readProcessStartToken(pid: number): string | null {
+  if (!Number.isInteger(pid) || pid <= 1 || process.platform === 'win32') return null;
+  if (!isPidAlive(pid)) return null;
+  try {
+    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, LC_ALL: 'C' },
+    });
+    const normalized = String(out || '').trim().replace(/\s+/g, ' ');
+    return normalized ? `${pid}:${normalized}` : null;
+  } catch {
+    return null;
+  }
+}
+
+export function verifyProcessStartToken(pid: number, expectedToken: string): boolean {
+  if (!expectedToken || !isPidAlive(pid)) return false;
+  const cur = readProcessStartToken(pid);
+  return cur !== null && cur === expectedToken;
+}
+
+export interface TokenVerifiedSignalInput {
+  pid: number;
+  pgid?: number;
+  processStartToken: string;
+  signal?: NodeJS.Signals;
+  verifyFn?: (pid: number, token: string) => boolean;
+}
+
+export function signalProcessIfStartTokenMatches(input: TokenVerifiedSignalInput): { signalled: boolean; reason?: string } {
+  if (!input.processStartToken) return { signalled: false, reason: 'missing_start_token' };
+  const verify = input.verifyFn ?? verifyProcessStartToken;
+  if (!verify(input.pid, input.processStartToken)) {
+    return { signalled: false, reason: 'start_token_mismatch' };
+  }
+  const sig = input.signal ?? 'SIGTERM';
+  const targetGroup = input.pgid ?? input.pid;
+  if (targetGroup > 1 && targetGroup !== process.pid) {
+    const ok = signalGroupSafely(targetGroup, sig);
+    return ok ? { signalled: true } : { signalled: false, reason: 'group_signal_failed' };
+  }
+  if (!isPidAlive(input.pid)) return { signalled: false, reason: 'process_not_alive' };
+  try {
+    process.kill(input.pid, sig);
+    return { signalled: true };
+  } catch {
+    return { signalled: false, reason: 'signal_failed' };
+  }
+}
+
+export function buildHeadTailSummary(stdoutHead: string, stdoutTail: string, stderrTail: string, stdoutBytes: number, stderrBytes: number): string {
+  const lines = [
+    `stdoutBytes=${stdoutBytes} stderrBytes=${stderrBytes}`,
+  ];
+  if (stdoutHead) lines.push(`[stdout head] ${stdoutHead.slice(0, SUMMARY_HEAD_CHARS)}`);
+  if (stdoutTail) lines.push(`[stdout tail] ${stdoutTail.slice(-SUMMARY_TAIL_CHARS)}`);
+  if (stderrTail) lines.push(`[stderr tail] ${stderrTail.slice(-SUMMARY_TAIL_CHARS)}`);
+  return lines.join('\n');
+}
+
 export class JobRunner {
   private readonly envAllowlist: string[];
   private readonly killGraceMs: number;
   private readonly stdioDrainGraceMs: number;
   private readonly nowFn: () => number;
-  private readonly hub: CommandOutputHub;
+  private readonly hub: JobOutputHubPort;
   private readonly reaper: ProcessReaper;
   private readonly spoolDir: string;
+  private readonly casSink: SpoolCasSink | null;
+  private readonly managedProcesses: ManagedProcessPort | null;
+  private readonly readStartTokenFn: (pid: number) => string | null;
   private readonly active = new Map<string, { pid: number; pgid: number; child: ChildProcess }>();
 
   constructor(options: JobRunnerOptions = {}) {
@@ -125,16 +224,19 @@ export class JobRunner {
     this.killGraceMs = options.killGraceMs ?? 1000;
     this.stdioDrainGraceMs = options.stdioDrainGraceMs ?? 300;
     this.nowFn = options.now ?? Date.now;
-    this.hub = options.hub ?? new CommandOutputHub();
+    this.hub = (options.hub ?? new CommandOutputHub()) as JobOutputHubPort;
     this.reaper = options.reaper ?? new ProcessReaper();
     this.spoolDir = path.resolve(options.spoolDir ?? path.join(process.cwd(), '.workbench-spool'));
+    this.casSink = options.cas ?? options.casStore ?? null;
+    this.managedProcesses = options.managedProcesses ?? null;
+    this.readStartTokenFn = options.readStartToken ?? readProcessStartToken;
   }
 
   get activeCount(): number {
     return this.active.size;
   }
 
-  get outputHub(): CommandOutputHub {
+  get outputHub(): CommandOutputHub | JobOutputHubPort {
     return this.hub;
   }
 
@@ -145,6 +247,10 @@ export class JobRunner {
 
   async terminateAllActive(): Promise<void> {
     await Promise.all([...this.active.values()].map((entry) => terminateChildProcessGroup(entry.child, this.killGraceMs).catch(() => {})));
+  }
+
+  killByPidWithToken(input: TokenVerifiedSignalInput): { signalled: boolean; reason?: string } {
+    return signalProcessIfStartTokenMatches(input);
   }
 
   start(spec: JobSpec): JobHandle {
@@ -159,21 +265,10 @@ export class JobRunner {
     fs.mkdirSync(this.spoolDir, { recursive: true, mode: 0o700 });
     const stdoutPath = path.join(this.spoolDir, `${spec.id}.stdout.log`);
     const stderrPath = path.join(this.spoolDir, `${spec.id}.stderr.log`);
-    const outFd = fs.openSync(stdoutPath, 'w', 0o600);
-    const errFd = fs.openSync(stderrPath, 'w', 0o600);
-
-    const outHash = crypto.createHash('sha256');
-    const errHash = crypto.createHash('sha256');
+    const outWriter = new SpoolStreamWriter(stdoutPath, { headWindowBytes: RING_BYTES, tailWindowBytes: RING_BYTES });
+    const errWriter = new SpoolStreamWriter(stderrPath, { headWindowBytes: RING_BYTES, tailWindowBytes: RING_BYTES });
     const outDec = new StringDecoder('utf8');
     const errDec = new StringDecoder('utf8');
-    const outHead: Buffer[] = [];
-    const errHead: Buffer[] = [];
-    let outHeadLen = 0;
-    let errHeadLen = 0;
-    const outTail = new RingBuffer(RING_BYTES);
-    const errTail = new RingBuffer(RING_BYTES);
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
     let streamsClosed = false;
 
     const startedAt = this.nowFn();
@@ -184,15 +279,17 @@ export class JobRunner {
     let spawnError: string | null = null;
     let escalatedToSigkill = false;
     let settled = false;
+    let managedRecordId: string | null = null;
+    let processStartToken: string | null = null;
     let exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     let drainTimer: NodeJS.Timeout | null = null;
     let terminatingPromise: Promise<unknown> | null = null;
 
     const buildTail = (): JobTail => {
-      let stdoutStr = outTail.toString();
-      let stderrStr = errTail.toString();
+      let stdoutStr = outWriter.tailBuffer().toString('utf8');
+      let stderrStr = errWriter.tailBuffer().toString('utf8');
       const maxInline = Math.max(0, spec.maxInlineBytes ?? RING_BYTES * 2);
-      const truncated = stdoutBytes > RING_BYTES || stderrBytes > RING_BYTES || stdoutStr.length + stderrStr.length > maxInline;
+      const truncated = outWriter.bytes > RING_BYTES || errWriter.bytes > RING_BYTES || stdoutStr.length + stderrStr.length > maxInline;
       if (stdoutStr.length + stderrStr.length > maxInline) {
         if (stdoutStr.length >= maxInline) {
           stdoutStr = stdoutStr.slice(0, maxInline);
@@ -204,11 +301,11 @@ export class JobRunner {
       return {
         stdout: stdoutStr,
         stderr: stderrStr,
-        stdoutHead: Buffer.concat(outHead).toString('utf8'),
-        stderrHead: Buffer.concat(errHead).toString('utf8'),
+        stdoutHead: outWriter.headBuffer().toString('utf8'),
+        stderrHead: errWriter.headBuffer().toString('utf8'),
         truncated,
-        stdoutBytes,
-        stderrBytes,
+        stdoutBytes: outWriter.bytes,
+        stderrBytes: errWriter.bytes,
       };
     };
 
@@ -228,12 +325,8 @@ export class JobRunner {
         const tErr = errDec.end();
         if (tErr) this.hub.publish(spec.id, tErr, 'stderr');
       } catch {}
-      try {
-        fs.closeSync(outFd);
-      } catch {}
-      try {
-        fs.closeSync(errFd);
-      } catch {}
+      outWriter.close();
+      errWriter.close();
     };
 
     const finalize = (code: number | null, signal: NodeJS.Signals | null) => {
@@ -256,7 +349,19 @@ export class JobRunner {
               ? 'succeeded'
               : 'failed';
 
-      const result: JobResult = {
+      if (managedRecordId && this.managedProcesses?.markExited) {
+        try {
+          void Promise.resolve(this.managedProcesses.markExited(managedRecordId, {
+            endedAt,
+            exitCode: code,
+            signal,
+            status,
+          })).catch(() => {});
+        } catch {}
+      }
+
+      const tail = buildTail();
+      const buildResult = (casFields: Pick<JobResult, 'casArtifacts' | 'casError'>): JobResult => ({
         id: spec.id,
         kind: spec.kind,
         status,
@@ -273,14 +378,39 @@ export class JobRunner {
         ...(cancelReason ? { cancelReason } : {}),
         escalatedToSigkill,
         spoolPaths: { stdout: stdoutPath, stderr: stderrPath },
-        stdoutSha256: outHash.digest('hex'),
-        stderrSha256: errHash.digest('hex'),
-        tail: buildTail(),
+        stdoutSha256: outWriter.close().sha256,
+        stderrSha256: errWriter.close().sha256,
+        stdoutBytes: outWriter.bytes,
+        stderrBytes: errWriter.bytes,
+        truncated: tail.truncated,
+        headTailSummary: buildHeadTailSummary(tail.stdoutHead, tail.stdout, tail.stderr, outWriter.bytes, errWriter.bytes),
+        tail,
         envSnapshotRedacted: redactSecrets(spec.env ?? {}) as Record<string, string>,
+        processStartToken,
         ...(spawnError ? { error: spawnError } : {}),
+        ...casFields,
+      });
+
+      const finish = async (): Promise<void> => {
+        const casFields: Pick<JobResult, 'casArtifacts' | 'casError'> = {};
+        if (this.casSink) {
+          try {
+            const [casOut, casErr] = await Promise.all([
+              outWriter.uploadToCas(this.casSink, 'text/plain; charset=utf-8'),
+              errWriter.uploadToCas(this.casSink, 'text/plain; charset=utf-8'),
+            ]);
+            casFields.casArtifacts = {
+              stdout: { sha256: casOut.casSha256 ?? casOut.sha256, bytes: casOut.casBytes ?? casOut.bytes },
+              stderr: { sha256: casErr.casSha256 ?? casErr.sha256, bytes: casErr.casBytes ?? casErr.bytes },
+            };
+          } catch (e) {
+            casFields.casError = e instanceof Error ? e.message : String(e);
+          }
+        }
+        void this.hub.complete(spec.id).catch(() => {});
+        resolveDone(buildResult(casFields));
       };
-      void this.hub.complete(spec.id).catch(() => {});
-      resolveDone(result);
+      void finish();
     };
 
     let pid = -1;
@@ -294,9 +424,9 @@ export class JobRunner {
     }, spec.timeoutMs);
 
     const requestTermination = () => {
-      if (settled || !child) return;
+      if (settled || !child) return Promise.resolve();
       if (!terminatingPromise) {
-        terminatingPromise = terminateChildProcessGroup(child, this.optsKillGrace(), () => {}).then((r) => {
+        terminatingPromise = terminateChildProcessGroup(child, this.killGraceMs, () => {}).then((r) => {
           escalatedToSigkill = escalatedToSigkill || r.escalatedToSigkill;
           if (exitInfo && !settled) {
             if (drainTimer) clearTimeout(drainTimer);
@@ -313,6 +443,7 @@ export class JobRunner {
       pid = child.pid ?? -1;
       pgid = pid;
       this.active.set(spec.id, { pid, pgid, child });
+      processStartToken = pid > 1 ? this.readStartTokenFn(pid) : null;
 
       this.reaper.register({
         id: spec.id,
@@ -322,47 +453,47 @@ export class JobRunner {
         timeoutMs: spec.timeoutMs,
         kind: spec.kind,
         ownedByThisInstance: true,
+        ...(processStartToken ? { processStartToken } : {}),
       });
 
-      child.stdout?.on('data', (chunk: Buffer) => {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        stdoutBytes += buf.length;
-        outHash.update(buf);
+      if (this.managedProcesses?.register && pid > 1) {
+        managedRecordId = `mp_${spec.id}_${pid}`;
+        const rec: ManagedProcessRegistration = {
+          id: managedRecordId,
+          pid,
+          pgid,
+          processStartToken: processStartToken ?? `${pid}:${startedAt}`,
+          kind: spec.kind,
+          cwd: spec.cwd,
+          argv: [...spec.argv],
+          ownerJobId: spec.id,
+          ...(spec.ownerTaskId !== undefined ? { ownerTaskId: spec.ownerTaskId } : {}),
+          ...(spec.ownerBindingId !== undefined ? { ownerBindingId: spec.ownerBindingId } : {}),
+          startedAt,
+          timeoutMs: spec.timeoutMs,
+          status: 'running',
+        };
         try {
-          fs.writeSync(outFd, buf);
+          void Promise.resolve(this.managedProcesses.register(rec)).catch(() => {});
         } catch {}
-        if (outHeadLen < RING_BYTES) {
-          const take = Buffer.from(buf.subarray(0, Math.min(buf.length, RING_BYTES - outHeadLen)));
-          if (take.length > 0) {
-            outHead.push(take);
-            outHeadLen += take.length;
-          }
-        }
-        outTail.push(buf);
+      }
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        if (streamsClosed) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        outWriter.write(buf);
         this.hub.publish(spec.id, outDec.write(buf), 'stdout');
       });
 
       child.stderr?.on('data', (chunk: Buffer) => {
+        if (streamsClosed) return;
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        stderrBytes += buf.length;
-        errHash.update(buf);
-        try {
-          fs.writeSync(errFd, buf);
-        } catch {}
-        if (errHeadLen < RING_BYTES) {
-          const take = Buffer.from(buf.subarray(0, Math.min(buf.length, RING_BYTES - errHeadLen)));
-          if (take.length > 0) {
-            errHead.push(take);
-            errHeadLen += take.length;
-          }
-        }
-        errTail.push(buf);
+        errWriter.write(buf);
         this.hub.publish(spec.id, errDec.write(buf), 'stderr');
       });
 
       child.once('exit', (code, signal) => {
         exitInfo = { code, signal };
-        // Bound post-exit stdio drain wait: if grandchildren hold pipes open, still settle and clean group.
         drainTimer = setTimeout(() => {
           if (settled) return;
           try {
@@ -404,8 +535,6 @@ export class JobRunner {
       },
     };
   }
-
-  private optsKillGrace(): number {
-    return this.killGraceMs;
-  }
 }
+
+export type { JobOutputBatch };
