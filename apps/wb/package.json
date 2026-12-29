@@ -1,6 +1,7 @@
 {
   "name": "@wb/wb",
   "version": "0.0.0",
+  "description": "Workbench CLI (Control API client, including mr and pack commands)",
   "private": true,
   "type": "module",
   "scripts": {

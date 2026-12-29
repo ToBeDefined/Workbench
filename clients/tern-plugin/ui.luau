@@ -9,12 +9,14 @@ local overview = require("overview")
 local detail = require("detail")
 local gates = require("gates")
 local evidence = require("evidence")
+local viewsMr = require("views-mr")
 
 local TAB_VIEWS = {
 	overview = overview,
 	detail = detail,
 	gates = gates,
 	evidence = evidence,
+	mr = viewsMr,
 }
 
 local TAB_LABELS = {
@@ -22,10 +24,13 @@ local TAB_LABELS = {
 	{ id = "detail", label = "Detail" },
 	{ id = "gates", label = "Gates" },
 	{ id = "evidence", label = "Evidence" },
+	{ id = "mr", label = "MR" },
 }
 
-local deps = { shared = shared }
+local deps = { shared = shared, viewsMr = viewsMr }
 local prevState = nil
+local prevEmbedTokens = {}
+local lastMrSelection = { mrIid = nil, path = nil }
 
 local function currentTab(model)
 	local tab = "overview"
@@ -97,12 +102,94 @@ local function renderInstance(ui, model)
 	else
 		drawSidebar(rec, m)
 	end
+	local oldPrev = prevState
 	prevState = shared.applyTree(ui, prevState, ctx)
+
+	-- shared.applyTree replays el/text/attr/classes/bind; native embeds need explicit ui.embed replay.
+	if type(ui.embed) == "function" then
+		local nextEmbedTokens = {}
+		local ctxNodes = (type(ctx) == "table" and type(ctx.nodes) == "table") and ctx.nodes or {}
+		local ctxOrder = (type(ctx) == "table" and type(ctx.order) == "table") and ctx.order or {}
+		for _, k in ipairs(ctxOrder) do
+			local node = ctxNodes[k]
+			if type(node) == "table" and type(node.embed) == "table" then
+				local key = tostring(k)
+				local token = tostring(node.embed.token or "")
+				nextEmbedTokens[key] = token
+				local oldToken = prevEmbedTokens[key]
+				if oldToken ~= token or (type(oldPrev) == "table" and type(oldPrev.nodes) == "table" and oldPrev.nodes[key] == nil) then
+					pcall(function()
+						ui.embed(key, tostring(node.embed.kind or "native"), token)
+					end)
+				end
+			end
+		end
+		prevEmbedTokens = nextEmbedTokens
+	end
+
+	if type(m) == "table" then
+		lastMrSelection.mrIid = m.selectedMrIid or (type(m.mrPanel) == "table" and m.mrPanel.selectedMrIid)
+		lastMrSelection.path = m.selectedDiffFile or (type(m.mrPanel) == "table" and m.mrPanel.selectedDiffFile)
+	end
+end
+
+local function handleMrUiEvent(ui: any, ev: any): boolean
+	local key = tostring(ev.key or "")
+	local evName = tostring(ev.ev or "")
+
+	if key == "mr-ci-toggle" and evName == "click" then
+		ui.send("mr-panel", "toggle_ci", "")
+		return true
+	end
+
+	local mrRowIid = string.match(key, "^mr%-row:(.+)$")
+	if mrRowIid and evName == "click" then
+		ui.send("mr-panel", "select_mr", mrRowIid)
+		return true
+	end
+
+	local filePath = string.match(key, "^mr%-file:%d+:(.+)$")
+	if filePath and evName == "click" then
+		ui.send("mr-panel", "select_diff_file", filePath)
+		return true
+	end
+
+	if key == "mr-open-native-review" and evName == "click" then
+		local p = tostring(ev.value or lastMrSelection.path or "")
+		ui.send("mr-intent:open_native_review", p, tostring(lastMrSelection.mrIid or ""))
+		return true
+	end
+
+	local adoptId = string.match(key, "^mr%-adopt:(.+)$")
+	if adoptId and evName == "click" then
+		ui.send("mr-intent:adopt_finding", adoptId, tostring(lastMrSelection.mrIid or ""))
+		return true
+	end
+
+	local dismissId = string.match(key, "^mr%-dismiss:(.+)$")
+	if dismissId and evName == "click" then
+		ui.send("mr-intent:dismiss_finding", dismissId, tostring(lastMrSelection.mrIid or ""))
+		return true
+	end
+
+	local replyId = string.match(key, "^mr%-reply:(.+)$")
+	if replyId and evName == "click" then
+		ui.send("mr-intent:reply_mr_discussion", replyId, tostring(lastMrSelection.mrIid or ""))
+		return true
+	end
+
+	if string.sub(key, 1, 3) == "mr-" and evName == "click" then
+		ui.send(key, "click", ev.value ~= nil and tostring(ev.value) or "")
+		return true
+	end
+
+	return false
 end
 
 return {
 	mount = function(ui: any, model: any)
 		prevState = nil
+		prevEmbedTokens = {}
 		renderInstance(ui, model)
 	end,
 
@@ -112,6 +199,9 @@ return {
 
 	event = function(ui: any, ev: any)
 		if type(ev) ~= "table" then
+			return
+		end
+		if handleMrUiEvent(ui, ev) then
 			return
 		end
 		local k, n, v = viewModel.encodeUiEvent(ev)

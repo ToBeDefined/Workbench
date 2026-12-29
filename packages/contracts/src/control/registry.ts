@@ -6,6 +6,7 @@ import { gateControlSpecs } from './gates.js';
 import { verifyControlSpecs } from './verify.js';
 import { poolControlSpecs } from './pool.js';
 import { dataControlSpecs } from './data.js';
+import { forgeControlSpecs } from './forge.js';
 import { LOCAL_CONTROL_SCOPE, LOCAL_READ_SCOPE } from '../policy.js';
 
 export type { ControlMethodSpec } from './core.js';
@@ -221,6 +222,27 @@ export const workflowControlSpecs: Record<string, ControlMethodSpec> = Object.fr
   [workflowReportOutcomeSpec.name]: workflowReportOutcomeSpec,
 });
 
+export const capabilityEnableSpec: ControlMethodSpec = {
+  name: 'capability.enable',
+  request: z.object({ packId: z.string().min(1) }).strict(),
+  response: z.object({ packId: z.string().min(1), enabled: z.boolean(), tools: z.array(z.string()).optional() }).strict(),
+  requiredScope: LOCAL_CONTROL_SCOPE,
+  kind: 'command',
+};
+
+export const capabilityDisableSpec: ControlMethodSpec = {
+  name: 'capability.disable',
+  request: z.object({ packId: z.string().min(1) }).strict(),
+  response: z.object({ packId: z.string().min(1), enabled: z.boolean(), tools: z.array(z.string()).optional() }).strict(),
+  requiredScope: LOCAL_CONTROL_SCOPE,
+  kind: 'command',
+};
+
+export const capabilityLifecycleControlSpecs: Record<string, ControlMethodSpec> = Object.freeze({
+  [capabilityEnableSpec.name]: capabilityEnableSpec,
+  [capabilityDisableSpec.name]: capabilityDisableSpec,
+});
+
 export const registry: ControlSpecRegistry = composeControlSpecs([
   coreControlSpecs,
   sessionControlSpecs,
@@ -229,4 +251,6 @@ export const registry: ControlSpecRegistry = composeControlSpecs([
   poolControlSpecs,
   dataControlSpecs,
   workflowControlSpecs,
+  forgeControlSpecs,
+  capabilityLifecycleControlSpecs,
 ]);

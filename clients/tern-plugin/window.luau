@@ -7,6 +7,7 @@ local annotate = require("./window/annotate")
 local openTask = require("./window/open-task")
 local openCockpit = require("./window/open-cockpit")
 local windowBridge = require("./src/window-bridge")
+local m4MrReview = require("./window/m4_mr_review")
 
 local tasksCache = {}
 local gatesCache = {}
@@ -14,6 +15,8 @@ local summaryModel = windowBridge.buildSummaryModel({}, {})
 
 local SIDEBAR_MOUNT_ID = "wb-mission-sidebar"
 local STATUS_MOUNT_ID = "wb-mission-status"
+local mrReviewState: { [string]: any }? = nil
+local lastMrAnnotateResult: { [string]: any }? = nil
 
 local function safeGetCwd(cx): string?
 	if type(cx) ~= "table" then
@@ -88,6 +91,50 @@ local function refreshSummaryFromHost(cx)
 	end, 3000)
 end
 
+local function applyMrReviewUpdate(cx, payload, paneTarget)
+	if type(payload) ~= "table" or type(cx) ~= "table" then
+		return false
+	end
+	local nested = type(payload.mrReview) == "table" and payload.mrReview or (type(payload.mr) == "table" and payload.mr or nil)
+	local rs: { [string]: any } = {}
+	if type(nested) == "table" then
+		for k, v in pairs(nested) do
+			rs[k] = v
+		end
+	end
+	rs.repo = rs.repo or rs.repoRoot or payload.repo or payload.repoRoot
+	rs.mergeBaseSha = rs.mergeBaseSha or payload.mergeBaseSha or (type(rs.diffRefs) == "table" and rs.diffRefs.base_sha) or payload.baseSha
+	rs.headSha = rs.headSha or payload.headSha or (type(rs.diffRefs) == "table" and rs.diffRefs.head_sha) or payload.sha
+	rs.discussions = rs.discussions or payload.mrDiscussions or payload.discussions
+	rs.findings = rs.findings or payload.mrFindings or payload.findings
+	if type(rs.source) ~= "table" and type(payload.source) == "table" and payload.source.kind == "range" then
+		rs.source = payload.source
+		if rs.mergeBaseSha == nil then
+			rs.mergeBaseSha = payload.source.oldest
+		end
+		if rs.headSha == nil then
+			rs.headSha = payload.source.newest
+		end
+	end
+
+	if rs.mergeBaseSha == nil or rs.headSha == nil then
+		return false
+	end
+	mrReviewState = rs
+	local spec: { [string]: any } = { pane = paneTarget or rs.pane or "@focused" }
+	if rs.repo ~= nil then
+		spec.repo = rs.repo
+	end
+	local ok, res = pcall(function()
+		return m4MrReview.annotateMrOnPane(cx, spec, rs)
+	end)
+	if ok and type(res) == "table" then
+		lastMrAnnotateResult = res
+		return res.applied == true
+	end
+	return false
+end
+
 local function refreshAnnotationsForPane(cx, paneTarget)
 	local paneId = paneTarget
 	if paneId == nil and type(cx) == "table" and type(cx.session) == "table" and type(cx.session.focused) == "function" then
@@ -107,6 +154,9 @@ local function refreshAnnotationsForPane(cx, paneTarget)
 		local repoRoot = answer.repo
 		local source = answer.source
 		pcall(windowBridge.applyFindingsToPane, cx, paneId, findings, repoRoot, source, bridgeDeps)
+		if answer.mrReview ~= nil or answer.mr ~= nil or (answer.mergeBaseSha ~= nil and answer.headSha ~= nil) then
+			pcall(applyMrReviewUpdate, cx, answer, paneId)
+		end
 	end, 4000)
 end
 
@@ -200,6 +250,30 @@ pcall(tern.ui.mount, STATUS_MOUNT_ID, {
 })
 
 pcall(tern.on, "annotation", function(ev, cx)
+	local okMr, mrIntent = pcall(function()
+		return m4MrReview.handleAnnotationEvent(ev, lastMrAnnotateResult or mrReviewState or {}, cx)
+	end)
+	if okMr and type(mrIntent) == "table" then
+		pcall(function()
+			if type(cx) == "table" and type(cx.toast) == "function" then
+				cx:toast("info", "MR annotation: " .. tostring(mrIntent.intent or mrIntent.action), tostring(mrIntent.path or ""))
+			end
+		end)
+		pcall(windowBridge.sendToHost, cx, {
+			op = "wb.mr_annotation_intent",
+			intent = mrIntent,
+			action = mrIntent.action,
+			kind = mrIntent.kind,
+			findingId = mrIntent.findingId,
+			discussionId = mrIntent.discussionId,
+			commentId = mrIntent.commentId,
+			mrIid = mrIntent.mrIid,
+			path = mrIntent.path,
+			line = mrIntent.line,
+		}, nil, 3000)
+		return true
+	end
+
 	local ok, handled = pcall(windowBridge.handleAnnotationEvent, cx, ev, bridgeDeps)
 	if ok and handled == true then
 		return true
@@ -208,6 +282,9 @@ pcall(tern.on, "annotation", function(ev, cx)
 end)
 
 pcall(tern.on, "review_changed", function(ev, cx)
+	if type(ev) == "table" and (ev.mrReview ~= nil or ev.mr ~= nil or (ev.mergeBaseSha ~= nil and ev.headSha ~= nil)) then
+		pcall(applyMrReviewUpdate, cx, ev, ev.pane)
+	end
 	pcall(refreshAnnotationsForPane, cx, type(ev) == "table" and ev.pane or nil)
 end)
 

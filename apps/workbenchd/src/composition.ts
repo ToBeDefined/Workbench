@@ -22,6 +22,7 @@ import { RunService, type RunServiceHooks } from './services/run-service.js';
 import { createM1Services, type M1Services } from './composition-m1.js';
 import { createM2Services, type M2Services } from './composition-m2.js';
 import { createM3Services, snapshotBeforePendingMigrations, type M3Overrides, type M3Services } from './composition-m3.js';
+import { createM4Services, wrapWorkflowManagerJobRunnerForGitLab, type M4Overrides, type M4Services } from './composition-m4.js';
 import { createUnifiedGateResolver } from './routes/gates.js';
 import { DaemonMetricsMonitor, runDoctorChecks, type DoctorReport } from './services/doctor-service.js';
 
@@ -40,6 +41,7 @@ export interface StartDaemonOptions extends ResolveDaemonConfigInput {
     disablePolicyHook?: boolean | undefined;
   } | undefined;
   m3?: M3Overrides | undefined;
+  m4?: M4Overrides | undefined;
 }
 
 export interface DaemonRuntime {
@@ -53,6 +55,7 @@ export interface DaemonRuntime {
   m1Services: M1Services;
   m2Services: M2Services;
   m3Services?: M3Services | undefined;
+  m4Services?: M4Services | undefined;
   socketPath: string;
   epoch: string;
   startedAt: number;
@@ -84,6 +87,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
   let m1Services: M1Services | undefined;
   let m2Services: M2Services | undefined;
   let m3Services: M3Services | undefined;
+  let m4Services: M4Services | undefined;
 
   try {
     db = openDatabase(cfg.dbPath);
@@ -170,6 +174,22 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
     const m1Ref = m1Services;
     const m2Ref = m2Services;
     const m3Ref = m3Services;
+
+    const m4Ref = await createM4Services({
+      config: cfg,
+      policyEngine,
+      toolGateway: m1Ref.toolGateway,
+      workflowManager: m3Ref.workflowManager,
+      workflowHandleOutcomeReport: async (req) => {
+        const r = await m3Ref.handleOutcomeReport(req as Parameters<typeof m3Ref.handleOutcomeReport>[0]);
+        return { accepted: r.accepted, reason: r.reason, runId: r.runId, matched: r.accepted };
+      },
+      ...(input.m4 !== undefined ? { overrides: input.m4 } : {}),
+    });
+    m4Services = m4Ref;
+    const wrappedJobRunner = wrapWorkflowManagerJobRunnerForGitLab(m3Ref.workflowManager, m4Ref.wrappedJobStepRunner, m4Ref.gitlabDeliveryPort);
+    if (wrappedJobRunner) m4Ref.wrappedJobStepRunner = wrappedJobRunner;
+
     const origResolveGate = rs.resolveGate.bind(rs);
     const unifiedGateResolve = createUnifiedGateResolver(m2Ref.gatesService, origResolveGate, (id) => m2Ref.isM2ManagedGate(id));
     const wrappedResolveGate: typeof rs.resolveGate = (req) =>
@@ -218,6 +238,12 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       workflowService: m3Ref.workflowManager,
       pool: m3Ref.poolRuntime,
       lifecycle: m3Ref.lifecycle,
+      m4Services: m4Ref,
+      forgeProvider: m4Ref.forgeProvider,
+      forgeRegistry: m4Ref.forgeRegistry,
+      capabilityHost: m4Ref.capabilityHost,
+      gitlabDeliveryPort: m4Ref.gitlabDeliveryPort,
+      ciWatchPort: m4Ref.ciWatchPort,
       runDoctor: () => runDoctorChecks({ config: cfg, db: dbRef, monitor: monitorRef }),
     };
 
@@ -248,6 +274,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       m1Services: m1Ref,
       m2Services: m2Ref,
       m3Services: m3Ref,
+      m4Services: m4Ref,
       socketPath: cfg.socketPath,
       epoch: cfg.epoch,
       startedAt,
@@ -258,6 +285,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
           try { monitorRef.stop(); } catch {}
           try { rs.resolveGate = origResolveGate; } catch {}
           try { ssForBarrier.prompt = origSessionPrompt as SessionService['prompt']; } catch {}
+          try { await m4Ref.close(); } catch {}
           try { await m3Ref.close(); } catch {}
           try { await m2Ref.close(); } catch {}
           // M1 graceful shutdown order: stop new SessionService prompts & close bindings, then M0 RunService, then UDS, then DB.
@@ -277,6 +305,9 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
     return runtime;
   } catch (err) {
     try { monitor?.stop(); } catch {}
+    if (m4Services) {
+      try { await m4Services.close(); } catch {}
+    }
     if (m3Services) {
       try { await m3Services.close(); } catch {}
     }
