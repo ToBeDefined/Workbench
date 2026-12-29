@@ -658,7 +658,7 @@ export async function createRemoteSubsystem(input: CreateRemoteSubsystemInput): 
         const peerMeta = (mctx.peer.metadata ?? {}) as Record<string, unknown>;
         const isRunnerPeer = peerMeta.kind === 'runner' || authenticatedRunnerConns.has(mctx.connectionId) || peerMeta.kind === 'pending-runner';
 
-        if (peerMeta.kind === 'pending-runner') {
+        if (peerMeta.kind === 'pending-runner' && !authenticatedRunnerConns.has(mctx.connectionId)) {
           if (method === '' && (msg.type === 'runner.hello')) {
             const runnerId = String(msg.runnerId ?? '');
             if (!runnerId) return;
@@ -691,6 +691,9 @@ export async function createRemoteSubsystem(input: CreateRemoteSubsystemInput): 
               return;
             }
             pendingRunnerHandshakes.delete(mctx.connectionId);
+            if (mctx.peer.metadata && typeof mctx.peer.metadata === 'object') {
+              (mctx.peer.metadata as Record<string, unknown>).kind = 'runner';
+            }
             authenticatedRunnerConns.set(mctx.connectionId, {
               runnerId: pending.runnerId,
               connectionId: mctx.connectionId,
