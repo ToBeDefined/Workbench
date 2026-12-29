@@ -123,6 +123,9 @@ importers:
       '@wb/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@wb/runner-remote':
+        specifier: workspace:*
+        version: link:../../packages/runner-remote
       '@wb/runtime-acp':
         specifier: workspace:*
         version: link:../../packages/runtime-acp
@@ -147,6 +150,9 @@ importers:
       '@wb/viewer-tern':
         specifier: workspace:*
         version: link:../../packages/viewer-tern
+      '@wb/web-remote':
+        specifier: workspace:*
+        version: link:../../packages/web-remote
       '@wb/web-server':
         specifier: workspace:*
         version: link:../../packages/web-server
