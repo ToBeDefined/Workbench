@@ -244,6 +244,45 @@ export const capabilityLifecycleControlSpecs: Record<string, ControlMethodSpec> 
   [capabilityDisableSpec.name]: capabilityDisableSpec,
 });
 
+export const workbenchLaunchSpec: ControlMethodSpec = {
+  name: 'workbench.launch',
+  request: z
+    .object({
+      goal: z.string().min(1).max(200_000),
+      title: z.string().min(1).max(200).optional(),
+      taskId: z.string().min(1).optional(),
+      cwd: z.string().min(1).optional(),
+      mode: z.enum(['workflow', 'session']).default('workflow'),
+      driverKind: z.string().min(1).optional(),
+      autonomyProfile: z.enum(['A0', 'A1', 'A2', 'A3', 'A4']).default('A2'),
+      isolationMode: z.enum(['auto', 'worktree', 'pool', 'in-place']).default('auto'),
+      template: z.string().min(1).optional(),
+      model: z.string().min(1).optional(),
+      commands: z.record(z.string(), z.array(z.string().min(1)).min(1)).optional(),
+      workflowInputs: z.record(z.string(), z.unknown()).optional(),
+      idempotencyKey: z.string().min(1).max(200).optional(),
+      autoStart: z.boolean().default(true),
+    })
+    .strict(),
+  response: z
+    .object({
+      taskId: z.string().min(1),
+      mode: z.enum(['workflow', 'session']),
+      status: z.string().min(1),
+      workflowRunId: z.string().optional(),
+      threadId: z.string().optional(),
+      bindingId: z.string().optional(),
+      reused: z.boolean(),
+    })
+    .passthrough(),
+  requiredScope: LOCAL_CONTROL_SCOPE,
+  kind: 'command',
+};
+
+export const workbenchControlSpecs: Record<string, ControlMethodSpec> = Object.freeze({
+  [workbenchLaunchSpec.name]: workbenchLaunchSpec,
+});
+
 export const registry: ControlSpecRegistry = composeControlSpecs([
   coreControlSpecs,
   sessionControlSpecs,
@@ -254,5 +293,6 @@ export const registry: ControlSpecRegistry = composeControlSpecs([
   workflowControlSpecs,
   forgeControlSpecs,
   capabilityLifecycleControlSpecs,
+  workbenchControlSpecs,
   remote,
 ]);

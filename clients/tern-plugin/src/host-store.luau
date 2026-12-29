@@ -34,6 +34,10 @@ local MODEL_FIELDS = {
 	"gateNotes",
 	"loading",
 	"lastError",
+	"launchForm",
+	"launchResult",
+	"launchBusy",
+	"taskActivity",
 }
 
 local function shallowCopy(t)
@@ -548,6 +552,130 @@ function M.create(opts)
 		end
 	end
 
+	local function findTaskCwdLocal(state, taskId)
+		for _, t in state.tasks or {} do
+			if type(t) == "table" and tostring(t.id) == tostring(taskId) then
+				if type(t.cwd) == "string" and t.cwd ~= "" then
+					return t.cwd
+				end
+				if type(t.spec) == "table" and type(t.spec.cwd) == "string" and t.spec.cwd ~= "" then
+					return t.spec.cwd
+				end
+			end
+		end
+		return nil
+	end
+
+	local function summarizeActivityEvent(ev)
+		if type(ev) ~= "table" then
+			return tostring(ev)
+		end
+		local evType = tostring(ev.type or "event")
+		local p = if type(ev.payload) == "table" then ev.payload else {}
+		local text = nil
+		if type(p.text) == "string" and p.text ~= "" then
+			text = p.text
+		elseif type(p.summary) == "string" and p.summary ~= "" then
+			text = p.summary
+		elseif type(p.toolName) == "string" then
+			text = evType .. " · " .. p.toolName
+		elseif type(p.title) == "string" and p.title ~= "" then
+			text = evType .. " · " .. p.title
+		else
+			text = evType
+		end
+		text = string.gsub(text, "\n", " ")
+		return evType .. ": " .. string.sub(text, 1, 200)
+	end
+
+	local function scheduleStateRender(state, inst)
+		local targetInst = inst or store.byState[state]
+		if targetInst and not targetInst.closed then
+			scheduleRender(targetInst)
+		end
+	end
+
+	local function fetchTaskActivity(state, taskId, threadId, inst)
+		local function loadThreadEvents(tid)
+			bridgeRequest("context.events", { threadId = tid, afterSeq = 0, limit = 200 }, function(res, _err)
+				local list = (type(res) == "table" and type(res.events) == "table") and res.events or {}
+				local out = {}
+				local startIdx = math.max(1, #list - 19)
+				for i = startIdx, #list do
+					local ev = list[i]
+					table.insert(out, { id = tostring(i), text = summarizeActivityEvent(ev) })
+				end
+				state.taskActivity = { taskId = tostring(taskId), threadId = tostring(tid), events = out }
+				scheduleStateRender(state, inst)
+			end)
+		end
+
+		if type(threadId) == "string" and threadId ~= "" then
+			loadThreadEvents(threadId)
+			return
+		end
+
+		bridgeRequest("thread.list", { taskId = tostring(taskId), limit = 5 }, function(res, _err)
+			local threads = (type(res) == "table" and type(res.threads) == "table") and res.threads or {}
+			local first = threads[1]
+			local tid = type(first) == "table" and (first.id or first.threadId) or nil
+			if tid ~= nil and tostring(tid) ~= "" then
+				loadThreadEvents(tostring(tid))
+			else
+				state.taskActivity = { taskId = tostring(taskId), events = {} }
+				scheduleStateRender(state, inst)
+			end
+		end)
+	end
+
+	local function spawnTernChatTab(cwd, threadId, onDone)
+		local ternExe = tern.getenv("WB_TERN_BIN") or "/Applications/Tern.app/Contents/MacOS/tern"
+		local agentId = tern.getenv("WB_FACADE_AGENT_ID") or "wb-omp"
+		local argv = { ternExe, "new", "tab", "--cwd", cwd, "--keep-open", "--", ternExe, "acp", agentId }
+		if type(threadId) == "string" and threadId ~= "" then
+			table.insert(argv, "--resume")
+			table.insert(argv, threadId)
+		end
+		tern.process.run(argv, { timeout_ms = 15000 }, function(r)
+			local ok = r ~= nil and r.status == 0
+			if onDone then
+				onDone(ok, r and r.stderr or "")
+			end
+		end)
+	end
+
+	local function openChatForTask(state, taskId, inst)
+		local cwd = findTaskCwdLocal(state, taskId)
+		if cwd == nil or cwd == "" then
+			local f = type(state.launchForm) == "table" and state.launchForm.cwd or nil
+			cwd = (type(f) == "string" and f ~= "") and f or (tern.getenv("PWD") or "/tmp")
+		end
+		local tid = nil
+		local act = state.taskActivity
+		if type(act) == "table" and tostring(act.taskId or "") == tostring(taskId) and type(act.threadId) == "string" then
+			tid = act.threadId
+		end
+		local lr = state.launchResult
+		if (tid == nil or tid == "") and type(lr) == "table" and tostring(lr.taskId or "") == tostring(taskId) and type(lr.threadId) == "string" then
+			tid = lr.threadId
+		end
+		local function done(ok, stderrText)
+			if not ok then
+				safeToast(inst, "error", "Open chat failed", tostring(stderrText or ""))
+			end
+		end
+		if tid ~= nil and tid ~= "" then
+			spawnTernChatTab(cwd, tid, done)
+			return
+		end
+		bridgeRequest("thread.list", { taskId = tostring(taskId), limit = 5 }, function(res, _err)
+			local threads = (type(res) == "table" and type(res.threads) == "table") and res.threads or {}
+			local first = threads[1]
+			local found = type(first) == "table" and (first.id or first.threadId) or nil
+			spawnTernChatTab(cwd, found ~= nil and tostring(found) or nil, done)
+		end)
+	end
+
 	function store:event(state, ev, cx)
 		if cx ~= nil then
 			local inst0 = store.byState[state]
@@ -577,9 +705,93 @@ function M.create(opts)
 
 		if intent.kind == "select_task" then
 			state.selectedTaskId = intent.taskId
+			state.activeTab = "detail"
+			state.selectedTab = "detail"
 			inst.lastSelectedTaskId = intent.taskId
+			inst.lastActiveTab = "detail"
 			scheduleRender(inst)
 			store:requestSnapshot(state, nil)
+			fetchTaskActivity(state, intent.taskId, nil, inst)
+			return
+		end
+
+		if intent.kind == "launch_field" then
+			local form = type(state.launchForm) == "table" and state.launchForm or { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" }
+			form[intent.field] = intent.value
+			state.launchForm = form
+			scheduleRender(inst)
+			return
+		end
+
+		if intent.kind == "launch_choice" then
+			local form = type(state.launchForm) == "table" and state.launchForm or { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" }
+			form[intent.field] = intent.value
+			state.launchForm = form
+			scheduleRender(inst)
+			return
+		end
+
+		if intent.kind == "launch_reset" then
+			state.launchForm = { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" }
+			state.launchResult = nil
+			state.lastError = nil
+			scheduleRender(inst)
+			return
+		end
+
+		if intent.kind == "launch_submit" then
+			if state.launchBusy == true then
+				return
+			end
+			local form = type(state.launchForm) == "table" and state.launchForm or {}
+			local goal = tostring(form.goal or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if goal == "" then
+				state.lastError = "请先输入任务目标 (Goal)"
+				safeToast(inst, "error", "无法发起任务", "请先在任务目标输入框填写目标")
+				scheduleRender(inst)
+				return
+			end
+			state.launchBusy = true
+			state.lastError = nil
+			store.rpcSeq = store.rpcSeq + 1
+			local idem = "wb-luau-" .. tostring(store.rpcSeq) .. "-" .. tostring(math.floor(nowFn()))
+			local params = {
+				goal = goal,
+				title = string.sub(goal, 1, 60),
+				mode = form.mode == "session" and "session" or "workflow",
+				driverKind = (type(form.driverKind) == "string" and form.driverKind ~= "") and form.driverKind or "omp-rpc",
+				isolationMode = type(form.isolationMode) == "string" and form.isolationMode or "auto",
+				autonomyProfile = type(form.autonomyProfile) == "string" and form.autonomyProfile or "A2",
+				idempotencyKey = idem,
+			}
+			if type(form.cwd) == "string" and form.cwd ~= "" then
+				params.cwd = form.cwd
+			end
+			renderNow(inst)
+			bridgeRequest("workbench.launch", params, function(res, err)
+				state.launchBusy = false
+				if err ~= nil then
+					state.lastError = tostring(type(err) == "table" and (err.message or err.code) or err)
+					safeToast(inst, "error", "Launch failed", state.lastError)
+					scheduleRender(inst)
+					return
+				end
+				state.launchResult = type(res) == "table" and res or nil
+				if type(res) == "table" and res.taskId ~= nil then
+					state.selectedTaskId = res.taskId
+					state.activeTab = "detail"
+					state.selectedTab = "detail"
+					inst.lastActiveTab = "detail"
+					store:requestSnapshot(state, nil)
+					fetchTaskActivity(state, res.taskId, type(res.threadId) == "string" and res.threadId or nil, inst)
+				end
+				scheduleRender(inst)
+			end)
+			return
+		end
+
+		if intent.kind == "open_chat" then
+			openChatForTask(state, intent.taskId, inst)
 			return
 		end
 

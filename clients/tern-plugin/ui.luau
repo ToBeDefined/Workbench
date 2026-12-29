@@ -3,6 +3,7 @@
 -- Uses a per-mount-instance declarative tree diff over the keyed bundle `ui` API so re-renders
 -- never leave stale nodes behind, and renders compact views for sidebar/statusbar mounts.
 
+local launch = require("launch")
 local viewModel = require("view-model")
 local shared = require("shared")
 local overview = require("overview")
@@ -12,6 +13,7 @@ local evidence = require("evidence")
 local viewsMr = require("views-mr")
 
 local TAB_VIEWS = {
+	launch = launch,
 	overview = overview,
 	detail = detail,
 	gates = gates,
@@ -20,6 +22,7 @@ local TAB_VIEWS = {
 }
 
 local TAB_LABELS = {
+	{ id = "launch", label = "New Task" },
 	{ id = "overview", label = "Overview" },
 	{ id = "detail", label = "Detail" },
 	{ id = "gates", label = "Gates" },

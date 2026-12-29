@@ -93,6 +93,10 @@ end
 
 local function freshState(): MissionState
 	return {
+		launchForm = { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" },
+		launchResult = nil,
+		launchBusy = false,
+		taskActivity = nil,
 		activeTab = "overview",
 		selectedTab = "overview",
 		selectedTaskId = nil,
@@ -415,6 +419,10 @@ local def: BlockDef<MissionState> = {
 			loading = state.loading == true,
 			lastError = state.lastError,
 			summary = summary,
+			launchForm = state.launchForm or { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" },
+			launchResult = state.launchResult,
+			launchBusy = state.launchBusy == true,
+			taskActivity = state.taskActivity,
 			nativeLeaves = mrFields.nativeLeaves,
 		}
 	end,

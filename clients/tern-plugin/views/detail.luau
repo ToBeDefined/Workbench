@@ -41,7 +41,7 @@ local function formatCost(cost): string
 	return table.concat(parts, " · ")
 end
 
-function M.render(ui: any, model: any, deps: any)
+local function renderBase(ui: any, model: any, deps: any)
 	local m = type(model) == "table" and model or {}
 	local sh = type(deps) == "table" and deps.shared or nil
 	local task = findSelectedTask(m)
@@ -58,7 +58,8 @@ function M.render(ui: any, model: any, deps: any)
 	ui.el("dt-title", "dt-root", "h2")
 	ui.text("dt-title", task and tostring(task.title or task.goal or task.id) or "Task detail")
 
-	local goalText = tostring(m.goal or (task and (task.goal or task.prompt)) or "")
+	local taskSpec = (task and type(task.spec) == "table") and task.spec or {}
+	local goalText = tostring(m.goal or (task and (task.objective or task.goal or task.prompt or taskSpec.objective)) or "")
 	ui.el("dt-goal-label", "dt-root", "h3")
 	ui.text("dt-goal-label", "Goal")
 	ui.el("dt-goal", "dt-root", "p")
@@ -123,6 +124,57 @@ function M.render(ui: any, model: any, deps: any)
 		ui.classes("dt-tl-empty", "wb-muted")
 		ui.text("dt-tl-empty", "No timeline events yet.")
 	end
+end
+
+local function renderRunSection(ui: any, model: any, deps: any)
+	local m = type(model) == "table" and model or {}
+	local task = findSelectedTask(m)
+	ui.el("dt-run-root", "", "section")
+	ui.classes("dt-run-root", "wb-view wb-view-detail-run")
+	ui.el("dt-run-title", "dt-run-root", "h3")
+	ui.text("dt-run-title", "运行会话与操作")
+
+	if task == nil then
+		ui.el("dt-run-empty", "dt-run-root", "p")
+		ui.classes("dt-run-empty", "wb-muted")
+		ui.text("dt-run-empty", "从 Overview 选择一个任务，或在 New Task 发起新任务。")
+		return
+	end
+
+	local taskId = tostring(task.id)
+	local cwdText = tostring(task.cwd or (type(task.spec) == "table" and task.spec.cwd) or "")
+	ui.el("dt-run-meta", "dt-run-root", "p")
+	ui.text("dt-run-meta", "taskId: " .. taskId .. " · status: " .. tostring(task.status or "") .. (cwdText ~= "" and (" · cwd: " .. cwdText) or ""))
+
+	local chatKey = "task-chat:" .. taskId
+	ui.el(chatKey, "dt-run-root", "button")
+	ui.attr(chatKey, "type", "button")
+	ui.classes(chatKey, "wb-btn wb-btn-primary")
+	ui.text(chatKey, "在 Tern 原生聊天窗打开会话 (wb-omp)")
+	ui.bind(chatKey, "click")
+
+	local act = m.taskActivity
+	if type(act) == "table" then
+		ui.el("dt-act-title", "dt-run-root", "h3")
+		ui.text("dt-act-title", "会话最近事件" .. (act.threadId ~= nil and (" (" .. tostring(act.threadId) .. ")") or ""))
+		local evs = type(act.events) == "table" and act.events or {}
+		if #evs == 0 then
+			ui.el("dt-act-empty", "dt-run-root", "p")
+			ui.classes("dt-act-empty", "wb-muted")
+			ui.text("dt-act-empty", "该任务还没有会话事件（可通过 New Task 发起单会话或工作流执行）。")
+		end
+		for i, ev in ipairs(evs) do
+			local k = "dt-act-ev-" .. tostring(i)
+			ui.el(k, "dt-run-root", "p")
+			ui.classes(k, "wb-timeline-item")
+			ui.text(k, tostring(type(ev) == "table" and ev.text or ev))
+		end
+	end
+end
+
+function M.render(ui: any, model: any, deps: any)
+	renderBase(ui, model, deps)
+	renderRunSection(ui, model, deps)
 end
 
 return M

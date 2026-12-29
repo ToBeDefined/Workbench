@@ -84,6 +84,11 @@
       "source": "./src/subagent-cards.ts",
       "default": "./dist/subagent-cards.js"
     },
+    "./uds-runtime": {
+      "types": "./dist/uds-runtime.d.ts",
+      "source": "./src/uds-runtime.ts",
+      "default": "./dist/uds-runtime.js"
+    },
     "./wrapper": {
       "types": "./dist/wrapper.d.ts",
       "source": "./src/wrapper.ts",

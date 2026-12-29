@@ -3,6 +3,7 @@
 > **日期与基准**：2026-12-28。结论基于本地 Tern 源码（`/Users/tbd/Git/Other/tern`）与本机 Tern `1.0.6 (d6485d8)` 二进制实测，不是凭框架名推测。
 > **回答的问题**：Tern 里有一套 Rust 实现的 UI 框架，能否基于它来做工作台的 UI、替代 Electron？
 > **可交互流程图与界面设计稿**：[`../design/index.html`](../design/index.html)（直接用浏览器打开，离线零依赖；含 7 张可播放流程图与 5 张使用 Tern 原生 CSS 实现的高保真交互设计稿）。
+> **最新实装状态（2026-12-29）**：Tern 插件（`New Task` 发起台 / `Overview` / `Detail` 会话活动）、生产 ACP Facade UDS runtime（`wb-omp` 原生 ACP 聊天接入 Core 托管会话）与 `workbench.launch` RPC 已实装，详见 [`./tern-plugin-desktop-integration.md`](./tern-plugin-desktop-integration.md)（含 `mlua` userdata 守卫、无头虚拟时钟与 `gate.resolve` schema 等实测排坑）。
 
 ## 0. 一句话结论
 

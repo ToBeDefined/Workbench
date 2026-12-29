@@ -12,6 +12,7 @@ capabilities = []
 modules = [
   "src/view-model.luau",
   "views/shared.luau",
+  "views/launch.luau",
   "views/overview.luau",
   "views/detail.luau",
   "views/gates.luau",

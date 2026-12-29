@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { coreControlSpecs } from '@wb/contracts/control/core';
 import { sessionControlSpecs } from '@wb/contracts/control/session';
-import { composeControlSpecs, registry, workflowControlSpecs, capabilityLifecycleControlSpecs } from '@wb/contracts/control/registry';
+import { composeControlSpecs, registry, workflowControlSpecs, capabilityLifecycleControlSpecs, workbenchControlSpecs } from '@wb/contracts/control/registry';
 import { forgeControlSpecs } from '@wb/contracts/control/forge';
 import { remoteControlSpecs } from '@wb/contracts/control/remote';
 import { verifyControlSpecs } from '@wb/contracts/control/verify';
@@ -210,6 +210,7 @@ describe('M2 control registry and UDS gate routes', () => {
       ...Object.keys(workflowControlSpecs),
       ...Object.keys(forgeControlSpecs),
       ...Object.keys(capabilityLifecycleControlSpecs),
+      ...Object.keys(workbenchControlSpecs),
       ...Object.keys(remoteControlSpecs),
     ]).size;
     expect(registry.size).toBe(expectedSize);

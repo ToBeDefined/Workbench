@@ -377,4 +377,68 @@ do
 	truthy(shared.isStatusbarModel({ text = "WB 1 active", pendingGateCount = 0 }), "statusbar model detected")
 end
 
+-- Launch composer intents and host-store launch_submit integration (pure in-memory).
+do
+	local launchView = require("../views/launch")
+	local dGoal = vm.decodeIntent("launch-goal", "input", "修复登录页崩溃")
+	eq(dGoal.kind, "launch_field", "launch-goal maps to launch_field")
+	eq(dGoal.field, "goal", "launch-goal field name")
+	eq(dGoal.value, "修复登录页崩溃", "launch-goal preserves unicode text")
+	eq(vm.decodeIntent("launch-iso:in-place", "click", "").value, "in-place", "launch-iso whitelist accepts in-place")
+	eq(vm.decodeIntent("launch-mode:session", "click", "").value, "session", "launch-mode accepts session")
+	eq(vm.decodeIntent("launch-submit", "click", "").kind, "launch_submit", "launch-submit click maps to launch_submit")
+	eq(vm.decodeIntent("task-chat:task_9", "click", "").taskId, "task_9", "task-chat extracts taskId")
+	eq(vm.decodeIntent("launch-iso:evil", "click", ""), nil, "launch-iso rejects unknown isolation mode")
+
+	local rec, ctx = shared.beginTree()
+	launchView.render(rec, { launchForm = { goal = "G1", mode = "workflow", isolationMode = "auto", autonomyProfile = "A2" }, launchBusy = false }, { shared = shared })
+	truthy(ctx.nodes["ln-root"] ~= nil, "launch view root exists")
+	eq(ctx.nodes["launch-goal"].attrs.value, "G1", "launch goal input value bound from model")
+	truthy(ctx.nodes["launch-submit"] ~= nil, "launch submit button rendered")
+
+	local timers = makeFakeTimers()
+	local mb = makeMockBridge()
+	mb.responder = function(method, params, cb)
+		if method == "workbench.launch" then
+			cb({ taskId = "task_l_1", mode = params.mode, threadId = "thr_l_1", status = "running", reused = false }, nil)
+			return true
+		end
+		if method == "context.events" then
+			cb({ events = { { type = "message_completed", payload = { text = "done-step" } } } }, nil)
+			return true
+		end
+		return false
+	end
+	local st = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timers.setTimer,
+		cancelTimer = timers.cancelTimer,
+		now = function() return timers.now end,
+		bridge = mb,
+	})
+	st.bridge = mb
+	local mcx = { render = function() end, toast = function() end }
+	local lstate = {
+		activeTab = "launch", selectedTab = "launch", selectedTaskId = nil,
+		tasks = {}, gates = {}, gateNotes = {}, pendingGateIds = {}, lastSeq = 0, snapshotVersion = 0,
+		launchForm = { goal = "  测试发起目标  ", cwd = "/tmp/proj", mode = "session", driverKind = "omp-rpc", isolationMode = "worktree", autonomyProfile = "A2" },
+		launchBusy = false,
+	}
+	st:initBlock(lstate, mcx, {}, nil)
+	st:event(lstate, { key = "launch-submit", ev = "click", value = "" }, mcx)
+	eq(mb.methodCounts["workbench.launch"], 1, "launch_submit issued workbench.launch once")
+	local foundReq = nil
+	for _, c in mb.calls do if c.method == "workbench.launch" then foundReq = c.params end end
+	eq(foundReq.goal, "测试发起目标", "launch goal trimmed before RPC")
+	eq(foundReq.mode, "session", "launch mode forwarded to RPC")
+	eq(foundReq.cwd, "/tmp/proj", "launch cwd forwarded to RPC")
+	truthy(lstate.launchResult ~= nil and lstate.launchResult.taskId == "task_l_1", "launchResult stored from RPC response")
+	eq(lstate.activeTab, "detail", "successful launch navigates to detail tab")
+	eq(lstate.launchBusy, false, "launchBusy cleared after completion")
+	truthy(lstate.taskActivity ~= nil and #lstate.taskActivity.events == 1, "taskActivity events loaded for launched thread")
+	eq(lstate.taskActivity.events[1].text, "message_completed: done-step", "activity event summarized")
+	st:unmountBlock(lstate, mcx)
+end
+
 return { ok = true }

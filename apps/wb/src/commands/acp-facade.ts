@@ -85,7 +85,8 @@ async function resolveRuntime(ctx: Record<string, unknown>, env: NodeJS.ProcessE
     const mod = (await import(url)) as Record<string, unknown>;
     return (mod.default && typeof mod.default === 'object' ? mod.default : mod) as FacadeCliRuntime;
   }
-  throw new Error('No acp-facade runtime configured (inject ctx.acpFacadeRuntime or set WB_ACP_FACADE_RUNTIME_MODULE)');
+  const builtin = (await import('@wb/acp-facade/uds-runtime')) as Record<string, unknown>;
+  return (builtin.default && typeof builtin.default === 'object' ? builtin.default : builtin) as FacadeCliRuntime;
 }
 
 function normalizeHandle(

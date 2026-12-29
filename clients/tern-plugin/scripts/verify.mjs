@@ -21,6 +21,7 @@ export const REPO_ROOT = path.resolve(PACKAGE_ROOT, '..', '..');
 export const EXPECTED_UI_MODULES = [
   'src/view-model.luau',
   'views/shared.luau',
+  'views/launch.luau',
   'views/overview.luau',
   'views/detail.luau',
   'views/gates.luau',

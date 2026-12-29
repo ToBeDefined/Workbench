@@ -5,6 +5,7 @@
 local M = {}
 
 local VALID_TABS = {
+	launch = true,
 	overview = true,
 	detail = true,
 	gates = true,
@@ -445,6 +446,42 @@ function M.decodeIntent(key, evName, value)
 	local evidenceId = string.match(key, "^evidence:(.+)$")
 	if evidenceId and name == "open_report" then
 		return { kind = "open_evidence_report", evidenceId = evidenceId }
+	end
+
+	if key == "launch-goal" and name == "input" then
+		return { kind = "launch_field", field = "goal", value = v }
+	end
+	if key == "launch-cwd" and name == "input" then
+		return { kind = "launch_field", field = "cwd", value = v }
+	end
+	if key == "launch-driver" and name == "input" then
+		return { kind = "launch_field", field = "driverKind", value = v }
+	end
+	local modeVal = string.match(key, "^launch%-mode:(.+)$")
+	if modeVal and name == "click" and (modeVal == "workflow" or modeVal == "session") then
+		return { kind = "launch_choice", field = "mode", value = modeVal }
+	end
+	local isoVal = string.match(key, "^launch%-iso:(.+)$")
+	if isoVal and name == "click" and (isoVal == "auto" or isoVal == "worktree" or isoVal == "pool" or isoVal == "in-place") then
+		return { kind = "launch_choice", field = "isolationMode", value = isoVal }
+	end
+	local autoVal = string.match(key, "^launch%-auto:(A[0-4])$")
+	if autoVal and name == "click" then
+		return { kind = "launch_choice", field = "autonomyProfile", value = autoVal }
+	end
+	if key == "launch-submit" and name == "click" then
+		return { kind = "launch_submit" }
+	end
+	if key == "launch-clear" and name == "click" then
+		return { kind = "launch_reset" }
+	end
+	local chatTaskId = string.match(key, "^task%-chat:(.+)$")
+	if chatTaskId and name == "click" then
+		return { kind = "open_chat", taskId = chatTaskId }
+	end
+	local detailTaskId = string.match(key, "^launch%-detail:(.+)$")
+	if detailTaskId and name == "click" then
+		return { kind = "select_task", taskId = detailTaskId }
 	end
 
 	if name == "refresh" then

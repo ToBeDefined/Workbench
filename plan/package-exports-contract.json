@@ -55,6 +55,7 @@
         "./stdio-server",
         "./steering",
         "./subagent-cards",
+        "./uds-runtime",
         "./wrapper"
       ]
     },
