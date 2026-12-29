@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from '@wb/contracts/clock';
 import { hasRemoteScope, isRemoteMethodAllowed } from '@wb/contracts/control/remote';
 import { AuditLogger } from '@wb/protocol/audit';
-import { PairingInviteCodec, consumeInvite, hashInviteToken } from '@wb/protocol/challenge';
+import { PairingInviteCodec, consumeInvite, hashInviteToken, createChallenge, verifyChallenge, type Challenge } from '@wb/protocol/challenge';
 import { TokenBucketLimiter, AuthFailureTracker } from '@wb/protocol/rate-limit';
 import { SubscriptionBudget } from '@wb/protocol/wire-budget';
 import { startWssServer, type WssServerHandle, type AuthenticatedPeer } from '@wb/protocol/wss-server';
@@ -89,6 +89,12 @@ export interface RemoteSubsystem {
   auditLogger: AuditLogger;
   outboundUrlGuard: typeof assertSafeOutboundUrl;
   resourceAcl: ResourceAclPort & { listVisibleResourceIds?: (kind: string, accountId: string) => string[] };
+  runnerBridge: {
+    listRunners(): Array<{ runnerId: string; connectionId: string; labels: Record<string, unknown>; seq: number }>;
+    send(runnerId: string, frame: Record<string, unknown>): boolean | undefined;
+    inbox(): Array<{ runnerId?: string; connectionId: string; frame: Record<string, unknown>; at: number }>;
+    pendingGates(): Array<{ requestId: string; gateId: string; bindingId: string; connectionId: string }>;
+  };
   sessionStore: SessionStorePort;
   inviteCodec: PairingInviteCodec;
   limiter: TokenBucketLimiter;
@@ -525,8 +531,39 @@ export async function createRemoteSubsystem(input: CreateRemoteSubsystemInput): 
     ? webHandle.publicOrigin
     : (rCfg.publicOrigin ?? `http://${bindHost}:${rCfg.port ?? 0}`);
 
-  // WebSocket server (default OFF; only started when explicitly enabled).
-  const closeDisposables: Array<() => void> = [];
+  // Runner challenge-handshake state on WSS (independent from user session tokens).
+  const pendingRunnerHandshakes = new Map<string, { challenge: Challenge; publicKeySpki: string; runnerId: string }>();
+  const authenticatedRunnerConns = new Map<string, { runnerId: string; connectionId: string; labels: Record<string, unknown>; gen: number; seq: number }>();
+  const runnerInbox: Array<{ runnerId?: string; connectionId: string; frame: Record<string, unknown>; at: number }> = [];
+  const runnerGateRequests = new Map<string, { gateId: string; bindingId: string; connectionId: string; generation: number; resolvedSent: boolean }>();
+
+  const runnerGateTimer = setInterval(() => {
+    for (const [requestId, info] of runnerGateRequests) {
+      if (info.resolvedSent) continue;
+      const g = gatesService.getGateSync(info.gateId);
+      if (g && g.status !== 'open') {
+        info.resolvedSent = true;
+        const choice = g.resolution?.choice ?? 'approve';
+        const connInfo = [...authenticatedRunnerConns.values()].find((r) => r.connectionId === info.connectionId);
+        if (wssHandle) {
+          wssHandle.sendToConnection(info.connectionId, {
+            type: 'session.respond',
+            callId: `resp-${requestId}`,
+            bindingId: info.bindingId,
+            generation: info.generation,
+            requestId,
+            response: { outcome: 'selected', optionId: String(choice) },
+            principalId: 'principal-local-owner',
+          });
+        }
+        runnerGateRequests.delete(requestId);
+        void connInfo;
+      }
+    }
+  }, 80);
+  runnerGateTimer.unref?.();
+  const closeDisposables: Array<() => void> = [() => clearInterval(runnerGateTimer)];
+
   if (wssEnabled) {
     const wssOptions: Parameters<typeof startWssServer>[0] = {
       host: bindHost,
@@ -535,12 +572,9 @@ export async function createRemoteSubsystem(input: CreateRemoteSubsystemInput): 
       defaultPath: '/ws',
       ...(rCfg.wssTls ? { tls: rCfg.wssTls, allowPlaintextLoopbackWsForTests: false } : { allowPlaintextLoopbackWsForTests: true }),
       verifyClient: async (ctx): Promise<AuthenticatedPeer | null> => {
-        // Runner path or audience check: separate from user session tokens.
+        // Runner path upgrades as pending-runner and MUST complete Ed25519 challenge-response before any session traffic.
         if (ctx.path === '/runner') {
-          const runnerToken = ctx.query.get('runnerToken') ?? '';
-          // Runner token must be minted for runner audience (runner:<runnerId>); user web token cannot impersonate.
-          if (!runnerToken.startsWith('runner-tok-')) return null;
-          return { id: `runner-peer-${crypto.randomUUID().slice(0, 8)}`, metadata: { kind: 'runner', channelKind: 'runner-ws' } };
+          return { id: `pending-runner-${crypto.randomUUID().slice(0, 12)}`, metadata: { kind: 'pending-runner', channelKind: 'runner-ws' } } as AuthenticatedPeer;
         }
 
         const ticket = ctx.query.get('ticket') ?? (typeof ctx.headers['x-ws-ticket'] === 'string' ? ctx.headers['x-ws-ticket'] : '');
@@ -620,9 +654,102 @@ export async function createRemoteSubsystem(input: CreateRemoteSubsystemInput): 
         const method = String(msg.method ?? '');
         const id = msg.id ?? null;
 
-        // Runner channel isolation: user session tokens cannot call runner methods.
+        // Runner channel handling: challenge handshake, labels, events and reverse permission gates.
         const peerMeta = (mctx.peer.metadata ?? {}) as Record<string, unknown>;
-        const isRunnerPeer = peerMeta.kind === 'runner';
+        const isRunnerPeer = peerMeta.kind === 'runner' || authenticatedRunnerConns.has(mctx.connectionId) || peerMeta.kind === 'pending-runner';
+
+        if (peerMeta.kind === 'pending-runner') {
+          if (method === '' && (msg.type === 'runner.hello')) {
+            const runnerId = String(msg.runnerId ?? '');
+            if (!runnerId) return;
+            const challenge = createChallenge({ audience: `runner:${runnerId}` });
+            pendingRunnerHandshakes.set(mctx.connectionId, {
+              challenge,
+              publicKeySpki: String(msg.publicKeySpki ?? ''),
+              runnerId,
+            });
+            wssHandle?.sendToConnection(mctx.connectionId, { type: 'runner.challenge', challenge });
+            return;
+          }
+          if (msg.type === 'runner.challenge_response') {
+            const pending = pendingRunnerHandshakes.get(mctx.connectionId);
+            if (!pending) {
+              wssHandle?.sendToConnection(mctx.connectionId, { type: 'runner.error', code: 'NO_CHALLENGE' });
+              return;
+            }
+            const ok = verifyChallenge({
+              publicKeySpki: String(msg.publicKeySpki ?? pending.publicKeySpki),
+              signature: String(msg.signature ?? ''),
+              challenge: pending.challenge,
+              role: 'runner',
+              expectedRole: 'runner',
+              expectedAudience: `runner:${pending.runnerId}`,
+            });
+            if (!ok) {
+              pendingRunnerHandshakes.delete(mctx.connectionId);
+              wssHandle?.sendToConnection(mctx.connectionId, { type: 'runner.error', code: 'AUTH_FAILED' });
+              return;
+            }
+            pendingRunnerHandshakes.delete(mctx.connectionId);
+            authenticatedRunnerConns.set(mctx.connectionId, {
+              runnerId: pending.runnerId,
+              connectionId: mctx.connectionId,
+              labels: {},
+              gen: Date.now(),
+              seq: 0,
+            });
+            runnerRegistry.upsertHeartbeat(pending.runnerId, {
+              labels: {} as never,
+              runnerGeneration: Date.now(),
+              activeSlots: 0,
+              seq: 1,
+            });
+            wssHandle?.sendToConnection(mctx.connectionId, { type: 'runner.ready', runnerId: pending.runnerId });
+            return;
+          }
+          // Drop all non-handshake traffic before authentication completes.
+          return;
+        }
+
+        if (authenticatedRunnerConns.has(mctx.connectionId)) {
+          const rInfo = authenticatedRunnerConns.get(mctx.connectionId)!;
+          if (msg.type === 'runner.labels') {
+            rInfo.labels = (msg.labels && typeof msg.labels === 'object' ? msg.labels : {}) as Record<string, unknown>;
+            rInfo.seq += 1;
+            runnerRegistry.upsertHeartbeat(rInfo.runnerId, {
+              labels: rInfo.labels as never,
+              runnerGeneration: rInfo.gen,
+              seq: rInfo.seq,
+              activeSlots: 0,
+            });
+            runnerRegistry.setStatus(rInfo.runnerId, 'online');
+            return;
+          }
+          if (msg.type === 'session.request') {
+            const requestId = String(msg.requestId ?? '');
+            const reqPayload = (msg.request && typeof msg.request === 'object' ? msg.request : {}) as Record<string, unknown>;
+            const gate = gatesService.openGateSync({
+              title: `Runner permission request: ${String(reqPayload.title ?? requestId)}`,
+              kind: 'permission',
+              gateKey: `runner-req-${requestId}`,
+              workUnitKey: '',
+              choices: ['approve', 'reject'],
+              riskClass: 'medium',
+            });
+            runnerGateRequests.set(requestId, {
+              gateId: gate.id,
+              bindingId: String(msg.bindingId ?? ''),
+              connectionId: mctx.connectionId,
+              generation: Number(msg.generation ?? 1),
+              resolvedSent: false,
+            });
+            runnerInbox.push({ runnerId: rInfo.runnerId, connectionId: mctx.connectionId, frame: msg, at: Date.now() });
+            return;
+          }
+          // session.opened / session.event / session.send_ack etc. recorded for Control orchestration & audit.
+          runnerInbox.push({ runnerId: rInfo.runnerId, connectionId: mctx.connectionId, frame: msg, at: Date.now() });
+          return;
+        }
 
         // Strict remote allowlist gate BEFORE touching internal router.
         if (!isRunnerPeer && !isRemoteMethodAllowed(method)) {
@@ -681,10 +808,15 @@ export async function createRemoteSubsystem(input: CreateRemoteSubsystemInput): 
     const revokeTimer = setInterval(() => {
       if (!wssHandle) return;
       for (const info of wssHandle.listPeers()) {
-        const row = db.prepare('SELECT revoked_at, expires_at FROM remote_sessions WHERE id = ?').get(info.peerId) as { revoked_at: number | null; expires_at: number } | undefined;
+        const row = db.prepare(`
+          SELECT s.revoked_at, s.expires_at, s.authz_version AS s_authz, p.revoked_at AS p_revoked, p.authz_version AS p_authz
+          FROM remote_sessions s LEFT JOIN principals p ON p.id = s.principal_id
+          WHERE s.id = ?
+        `).get(info.peerId) as { revoked_at: number | null; expires_at: number; s_authz?: number; p_revoked?: number | null; p_authz?: number } | undefined;
         if (!row) continue;
         const now = Date.now();
-        if (row.revoked_at !== null || row.expires_at <= now) {
+        const principalInvalid = row.p_revoked !== null && row.p_revoked !== undefined || (row.p_authz !== undefined && row.s_authz !== undefined && row.p_authz !== row.s_authz);
+        if (row.revoked_at !== null || row.expires_at <= now || principalInvalid) {
           const ws = connectionWsMap.get(info.connectionId);
           try {
             if (ws && ws.readyState === 1) ws.close(4001, 'session_revoked');
@@ -724,6 +856,22 @@ export async function createRemoteSubsystem(input: CreateRemoteSubsystemInput): 
     auditLogger,
     outboundUrlGuard: assertSafeOutboundUrl,
     resourceAcl: resourceAcl as RemoteSubsystem['resourceAcl'],
+    runnerBridge: {
+      listRunners() {
+        return Array.from(authenticatedRunnerConns.values()).map((r) => ({ runnerId: r.runnerId, connectionId: r.connectionId, labels: r.labels, seq: r.seq }));
+      },
+      send(runnerId: string, frame: Record<string, unknown>) {
+        const entry = Array.from(authenticatedRunnerConns.values()).find((r) => r.runnerId === runnerId);
+        if (!entry || !wssHandle) return false;
+        return wssHandle.sendToConnection(entry.connectionId, frame);
+      },
+      inbox() {
+        return runnerInbox.map((i) => ({ ...i }));
+      },
+      pendingGates() {
+        return Array.from(runnerGateRequests.entries()).map(([requestId, v]) => ({ requestId, gateId: v.gateId, bindingId: v.bindingId, connectionId: v.connectionId }));
+      },
+    },
     sessionStore,
     inviteCodec,
     limiter,
