@@ -1,0 +1,60 @@
+{
+  "name": "@wb/web-remote",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@wb/contracts": "workspace:*",
+    "@wb/web-server": "workspace:*",
+    "@simplewebauthn/server": "14.2.1",
+    "jose": "6.3.1",
+    "zod": "^4.6.7"
+  },
+  "exports": {
+    "./dpop": {
+      "types": "./dist/dpop.d.ts",
+      "source": "./src/dpop.ts",
+      "default": "./dist/dpop.js"
+    },
+    "./handlers": {
+      "types": "./dist/handlers.d.ts",
+      "source": "./src/handlers.ts",
+      "default": "./dist/handlers.js"
+    },
+    "./router": {
+      "types": "./dist/router.d.ts",
+      "source": "./src/router.ts",
+      "default": "./dist/router.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "source": "./src/server.ts",
+      "default": "./dist/server.js"
+    },
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "source": "./src/session.ts",
+      "default": "./dist/session.js"
+    },
+    "./ssrf-guard": {
+      "types": "./dist/ssrf-guard.d.ts",
+      "source": "./src/ssrf-guard.ts",
+      "default": "./dist/ssrf-guard.js"
+    },
+    "./step-up": {
+      "types": "./dist/step-up.d.ts",
+      "source": "./src/step-up.ts",
+      "default": "./dist/step-up.js"
+    },
+    "./webauthn": {
+      "types": "./dist/webauthn.d.ts",
+      "source": "./src/webauthn.ts",
+      "default": "./dist/webauthn.js"
+    }
+  }
+}

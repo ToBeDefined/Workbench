@@ -7,6 +7,7 @@ import { verifyControlSpecs } from './verify.js';
 import { poolControlSpecs } from './pool.js';
 import { dataControlSpecs } from './data.js';
 import { forgeControlSpecs } from './forge.js';
+import { remote } from './remote.js';
 import { LOCAL_CONTROL_SCOPE, LOCAL_READ_SCOPE } from '../policy.js';
 
 export type { ControlMethodSpec } from './core.js';
@@ -253,4 +254,5 @@ export const registry: ControlSpecRegistry = composeControlSpecs([
   workflowControlSpecs,
   forgeControlSpecs,
   capabilityLifecycleControlSpecs,
+  remote,
 ]);

@@ -9,6 +9,7 @@ import { coreControlSpecs } from '@wb/contracts/control/core';
 import { sessionControlSpecs } from '@wb/contracts/control/session';
 import { composeControlSpecs, registry, workflowControlSpecs, capabilityLifecycleControlSpecs } from '@wb/contracts/control/registry';
 import { forgeControlSpecs } from '@wb/contracts/control/forge';
+import { remoteControlSpecs } from '@wb/contracts/control/remote';
 import { verifyControlSpecs } from '@wb/contracts/control/verify';
 import { poolControlSpecs } from '@wb/contracts/control/pool';
 import { dataControlSpecs } from '@wb/contracts/control/data';
@@ -209,6 +210,7 @@ describe('M2 control registry and UDS gate routes', () => {
       ...Object.keys(workflowControlSpecs),
       ...Object.keys(forgeControlSpecs),
       ...Object.keys(capabilityLifecycleControlSpecs),
+      ...Object.keys(remoteControlSpecs),
     ]).size;
     expect(registry.size).toBe(expectedSize);
     expect(composeControlSpecs([coreControlSpecs, sessionControlSpecs]).has('gate.open')).toBe(false);

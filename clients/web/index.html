@@ -2,36 +2,39 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="light dark" />
-    <title>Workbench 审批与任务状态</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    />
+    <title>Workbench 远程审批与任务面板</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <main id="app" class="app-shell">
       <header class="app-header">
         <div>
-          <h1>Workbench 审批</h1>
-          <p class="muted">多仓智能体任务 · 本机安全审批</p>
+          <h1>Workbench 工作台</h1>
+          <p class="muted">远程审批 · 任务追踪 · 验证证据</p>
         </div>
-        <span id="conn-status" class="status-pill">未连接</span>
+        <div class="header-status">
+          <span id="sse-status" class="status-pill" data-state="disconnected">实时：未连接</span>
+          <span id="conn-status" class="status-pill">未认证</span>
+        </div>
       </header>
 
       <div id="session-banner" class="session-banner" role="status">正在初始化…</div>
+      <div id="action-banner" class="action-banner" role="status" hidden></div>
 
       <nav class="tabs" aria-label="视图切换">
-        <button type="button" id="tab-gates" class="tab-btn touch-target" data-tab="gates">审批门</button>
-        <button type="button" id="tab-tasks" class="tab-btn touch-target" data-tab="tasks">任务摘要</button>
+        <button type="button" id="tab-gates" class="tab-btn touch-target" data-action="switch-tab" data-tab="gates">审批门</button>
+        <button type="button" id="tab-tasks" class="tab-btn touch-target" data-action="switch-tab" data-tab="tasks">任务</button>
+        <button type="button" id="tab-new-task" class="tab-btn touch-target" data-action="switch-tab" data-tab="new-task">新建任务</button>
       </nav>
 
-      <section id="gates-view" class="view-section" aria-label="审批门列表">
-        <ul id="gates-list" class="card-list"></ul>
-      </section>
-
-      <section id="tasks-view" class="view-section" aria-label="任务摘要列表" hidden>
-        <ul id="tasks-list" class="card-list"></ul>
-      </section>
+      <div id="view-root" class="view-root"></div>
     </main>
 
     <script type="module" src="/src/main.js"></script>
