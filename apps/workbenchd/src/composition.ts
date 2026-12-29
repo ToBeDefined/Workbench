@@ -4,7 +4,7 @@ import { coreControlSpecs } from '@wb/contracts/control/core';
 import { sessionControlSpecs } from '@wb/contracts/control/session';
 import { registry } from '@wb/contracts/control/registry';
 import type { AgentDriver } from '@wb/contracts/agent';
-import type { DriverFactory, SessionService } from '@wb/orchestration/session-service';
+import type { DriverFactory, SessionPromptInput, SessionService } from '@wb/orchestration/session-service';
 import { UdsServer } from '@wb/protocol/uds-server';
 import type { RpcRouter } from '@wb/protocol/router';
 import { openDatabase, closeDatabase, type WorkbenchDb } from '@wb/storage/db';
@@ -21,6 +21,7 @@ import {
 import { RunService, type RunServiceHooks } from './services/run-service.js';
 import { createM1Services, type M1Services } from './composition-m1.js';
 import { createM2Services, type M2Services } from './composition-m2.js';
+import { createM3Services, snapshotBeforePendingMigrations, type M3Overrides, type M3Services } from './composition-m3.js';
 import { createUnifiedGateResolver } from './routes/gates.js';
 import { DaemonMetricsMonitor, runDoctorChecks, type DoctorReport } from './services/doctor-service.js';
 
@@ -38,6 +39,7 @@ export interface StartDaemonOptions extends ResolveDaemonConfigInput {
     policyHookSocketPath?: string | undefined;
     disablePolicyHook?: boolean | undefined;
   } | undefined;
+  m3?: M3Overrides | undefined;
 }
 
 export interface DaemonRuntime {
@@ -50,6 +52,7 @@ export interface DaemonRuntime {
   sessionService: SessionService;
   m1Services: M1Services;
   m2Services: M2Services;
+  m3Services?: M3Services | undefined;
   socketPath: string;
   epoch: string;
   startedAt: number;
@@ -80,9 +83,11 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
   let runService: RunService | undefined;
   let m1Services: M1Services | undefined;
   let m2Services: M2Services | undefined;
+  let m3Services: M3Services | undefined;
 
   try {
     db = openDatabase(cfg.dbPath);
+    await snapshotBeforePendingMigrations(db, { stateDir: cfg.stateDir, artifactsDir: cfg.artifactCasDir });
     runMigrations(db);
 
     const tsAnalyzer = createTsCommandAnalyzer();
@@ -148,16 +153,49 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       ...(input.m2?.disablePolicyHook !== undefined ? { disablePolicyHook: input.m2.disablePolicyHook } : {}),
     });
 
+    m3Services = await createM3Services({
+      db,
+      config: cfg,
+      policyEngine,
+      sessionService: m1Services.sessionService,
+      toolGateway: m1Services.toolGateway,
+      gatesService: m2Services.gatesService,
+      artifactStore: m1Services.contextFabric.artifactStore,
+      ...(input.m3 !== undefined ? { overrides: input.m3 } : {}),
+    });
+
     const rs = runService;
     const monitorRef = monitor;
     const dbRef = db;
     const m1Ref = m1Services;
     const m2Ref = m2Services;
+    const m3Ref = m3Services;
     const origResolveGate = rs.resolveGate.bind(rs);
     const unifiedGateResolve = createUnifiedGateResolver(m2Ref.gatesService, origResolveGate, (id) => m2Ref.isM2ManagedGate(id));
     const wrappedResolveGate: typeof rs.resolveGate = (req) =>
       unifiedGateResolve(req) as unknown as ReturnType<RunService['resolveGate']>;
     rs.resolveGate = wrappedResolveGate;
+
+    const ssForBarrier = m1Ref.sessionService;
+    const origSessionPrompt = ssForBarrier.prompt.bind(ssForBarrier);
+    const wrappedSessionPrompt: SessionService['prompt'] = async (
+      inputOrThreadId: string | SessionPromptInput,
+      textArg?: string,
+      opts?: Partial<SessionPromptInput>,
+    ) => {
+      const threadId = typeof inputOrThreadId === 'string' ? inputOrThreadId : inputOrThreadId.threadId;
+      const keys: string[] = [];
+      if (threadId) {
+        keys.push(`thread:${threadId}`);
+        try {
+          const row = dbRef.prepare('SELECT task_id FROM threads WHERE id = ?').get(threadId) as { task_id: string | null } | undefined;
+          if (row?.task_id) keys.push(`task:${row.task_id}`);
+        } catch { /* thread lookup best effort */ }
+      }
+      if (keys.length > 0) m3Ref.writerBarrier.assertAllowed(keys);
+      return origSessionPrompt(inputOrThreadId, textArg, opts);
+    };
+    ssForBarrier.prompt = wrappedSessionPrompt;
 
     const routeContext: Record<string, unknown> = {
       runService: rs,
@@ -175,6 +213,11 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       permissionRouter: m2Ref.permissionRouter,
       policyHookServer: m2Ref.policyHookServer,
       policyEngine,
+      m3Services: m3Ref,
+      verifyService: m3Ref.verifyService,
+      workflowService: m3Ref.workflowManager,
+      pool: m3Ref.poolRuntime,
+      lifecycle: m3Ref.lifecycle,
       runDoctor: () => runDoctorChecks({ config: cfg, db: dbRef, monitor: monitorRef }),
     };
 
@@ -204,6 +247,7 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
       sessionService: m1Ref.sessionService,
       m1Services: m1Ref,
       m2Services: m2Ref,
+      m3Services: m3Ref,
       socketPath: cfg.socketPath,
       epoch: cfg.epoch,
       startedAt,
@@ -213,6 +257,8 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
         stopPromise = (async () => {
           try { monitorRef.stop(); } catch {}
           try { rs.resolveGate = origResolveGate; } catch {}
+          try { ssForBarrier.prompt = origSessionPrompt as SessionService['prompt']; } catch {}
+          try { await m3Ref.close(); } catch {}
           try { await m2Ref.close(); } catch {}
           // M1 graceful shutdown order: stop new SessionService prompts & close bindings, then M0 RunService, then UDS, then DB.
           try {
@@ -231,6 +277,9 @@ export async function startDaemon(input: StartDaemonOptions = {}): Promise<Daemo
     return runtime;
   } catch (err) {
     try { monitor?.stop(); } catch {}
+    if (m3Services) {
+      try { await m3Services.close(); } catch {}
+    }
     if (m2Services) {
       try { await m2Services.close(); } catch {}
     }
