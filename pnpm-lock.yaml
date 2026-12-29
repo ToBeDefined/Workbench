@@ -148,6 +148,18 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/capability-host:
+    dependencies:
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@wb/tool-gateway':
+        specifier: workspace:*
+        version: link:../tool-gateway
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/context:
     dependencies:
       '@wb/artifacts':
