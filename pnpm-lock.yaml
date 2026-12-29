@@ -38,6 +38,9 @@ importers:
       '@wb/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@wb/project-profile':
+        specifier: workspace:*
+        version: link:../../packages/project-profile
       '@wb/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -59,6 +62,9 @@ importers:
       '@wb/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@wb/devices':
+        specifier: workspace:*
+        version: link:../../packages/devices
       '@wb/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs
@@ -74,6 +80,9 @@ importers:
       '@wb/policy':
         specifier: workspace:*
         version: link:../../packages/policy
+      '@wb/project-profile':
+        specifier: workspace:*
+        version: link:../../packages/project-profile
       '@wb/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -92,9 +101,18 @@ importers:
       '@wb/tool-gateway':
         specifier: workspace:*
         version: link:../../packages/tool-gateway
+      '@wb/ui-driver':
+        specifier: workspace:*
+        version: link:../../packages/ui-driver
+      '@wb/verification':
+        specifier: workspace:*
+        version: link:../../packages/verification
       '@wb/web-server':
         specifier: workspace:*
         version: link:../../packages/web-server
+      '@wb/workflow':
+        specifier: workspace:*
+        version: link:../../packages/workflow
       '@wb/workspace':
         specifier: workspace:*
         version: link:../../packages/workspace
