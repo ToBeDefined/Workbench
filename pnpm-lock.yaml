@@ -374,6 +374,15 @@ importers:
         specifier: 8.5.13
         version: 8.5.13
 
+  packages/runner-remote:
+    dependencies:
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@wb/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/runtime-acp:
     dependencies:
       '@agentclientprotocol/sdk':
