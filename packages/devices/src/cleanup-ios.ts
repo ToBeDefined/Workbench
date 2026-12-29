@@ -182,6 +182,7 @@ export interface CleanupIosOptions {
   appInstallPath?: string;
   useBaguetteDefaults?: boolean;
   baguetteBin?: string;
+  defaultsWrites?: Array<{ bundleId: string; key: string; value: unknown }>;
   allowNonWbTerminate?: boolean;
 }
 
@@ -240,8 +241,12 @@ export async function cleanupIosDevice(opts: CleanupIosOptions): Promise<Cleanup
       else res.skippedReason = `terminate exit ${t.exitCode} for ${bundleId}`;
 
       if (opts.useBaguetteDefaults) {
-        const b = await exec([opts.baguetteBin ?? 'baguette', 'defaults', 'clean', '--udid', udid, '--bundle-id', bundleId], { timeoutMs: 30_000 });
-        if (b.exitCode === 0) res.baguetteCleaned.push(bundleId);
+        for (const w of opts.defaultsWrites ?? []) {
+          if (w.bundleId !== bundleId) continue;
+          const vType = typeof w.value === 'boolean' ? 'bool' : Number.isInteger(w.value) ? 'int' : typeof w.value === 'number' ? 'float' : 'string';
+          const b = await exec([opts.baguetteBin ?? 'baguette', 'defaults', 'write', '--udid', udid, '--bundle-id', bundleId, '--key', w.key, '--type', vType, '--value', String(w.value)], { timeoutMs: 30_000 });
+          if (b.exitCode === 0 && !res.baguetteCleaned.includes(bundleId)) res.baguetteCleaned.push(bundleId);
+        }
       }
       if (owned) {
         // App data reset via uninstall only on WB-owned devices and strictly whitelisted bundleIds.
