@@ -411,7 +411,7 @@ local function resolvePaneAndRepo(cx, paneSpec, reviewState)
 		expectedSource = ps.source or expectedSource
 	end
 
-	if type(expectedSource) ~= "table" and type(cxAny) == "table" and type(cxAny.git) == "table" and type(cxAny.git.review) == "function" then
+	if type(expectedSource) ~= "table" and (type(cxAny) == "table" or type(cxAny) == "userdata") and (type(cxAny.git) == "table" or type(cxAny.git) == "userdata") and type(cxAny.git.review) == "function" then
 		expectedSource = nil
 	end
 
@@ -419,7 +419,7 @@ local function resolvePaneAndRepo(cx, paneSpec, reviewState)
 end
 
 function M.annotateMrOnPane(cx, paneSpec, reviewState)
-	if type(cx) ~= "table" or type(cx.git) ~= "table" or type(cx.git.review) ~= "function" then
+	if (type(cx) ~= "table" and type(cx) ~= "userdata") or (type(cx.git) ~= "table" and type(cx.git) ~= "userdata") or type(cx.git.review) ~= "function" then
 		return { applied = false, reason = "pane_mismatch", detail = "cx.git.review unavailable" }
 	end
 

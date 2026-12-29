@@ -178,4 +178,54 @@ local normAnn = annotate.toAnnotations({
 eq(#normAnn.notes, 1, "only in-repo absolute path accepted")
 eq(normAnn.notes[1].path, "src/abs.ts", "absolute path normalized to repo-relative path")
 
+-- 6. Tern real cx / namespaces / Awaitable are mlua UserData: guards must accept userdata.
+local windowBridge = require("../src/window-bridge")
+local openCockpit = require("../window/open-cockpit")
+
+local function makeUd(fields)
+	local u = newproxy(true)
+	local mt = getmetatable(u)
+	mt.__index = fields
+	mt.__tostring = function()
+		return "mock-ud"
+	end
+	return u
+end
+
+local awaitableUd = makeUd({
+	next = function(self, cb)
+		cb({ tasks = { { id = "ud-task-1", status = "running" } }, gates = {} }, nil)
+		return self
+	end,
+})
+local hostsUd = makeUd({
+	send = function(_self, _host, _data, _opts)
+		return awaitableUd
+	end,
+})
+local cxUd = makeUd({ hosts = hostsUd })
+
+local gotAnswer = nil
+local sendOk = windowBridge.sendToHost(cxUd, { op = "wb.mission_summary" }, function(answer, _err)
+	gotAnswer = answer
+end, 1000)
+eq(sendOk, true, "sendToHost accepts userdata cx and userdata hosts namespace")
+truthy(gotAnswer ~= nil and gotAnswer.tasks ~= nil, "sendToHost resolves awaitable userdata via :next")
+eq(gotAnswer.tasks[1].id, "ud-task-1", "userdata bridge roundtrip delivers task payload")
+
+local launchArgv = openCockpit.buildPaneLaunchArgs({
+	ternExe = "/Applications/Tern.app/Contents/MacOS/tern",
+	entryScript = "/abs/mission-entry.js",
+	paneKind = "mission",
+	cwd = "/tmp",
+	socketPath = "/tmp/wb-test.sock",
+})
+local sawSock = false
+for i, a in launchArgv do
+	if a == "--socket" and launchArgv[i + 1] == "/tmp/wb-test.sock" then
+		sawSock = true
+	end
+end
+eq(sawSock, true, "buildPaneLaunchArgs forwards --socket after --kind")
+
 return { ok = true }

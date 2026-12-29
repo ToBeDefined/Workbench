@@ -51,11 +51,15 @@ function M.statusbarModel(summary)
 	return { text = text, pendingGateCount = pending }
 end
 
+local function isObj(v: any): boolean
+	return type(v) == "table" or type(v) == "userdata"
+end
+
 -- Sends a message to this plugin's host half on the current host (`cx.hosts:send(nil, data, { timeout_ms })`).
 -- Non-blocking: hooks async Awaitable `:next` or handles a synchronous mock return value.
 function M.sendToHost(cx, data, onAnswer, timeoutMs)
 	local cb = onAnswer
-	if type(cx) ~= "table" or type(cx.hosts) ~= "table" or type(cx.hosts.send) ~= "function" then
+	if not isObj(cx) or not isObj(cx.hosts) or type(cx.hosts.send) ~= "function" then
 		if cb then
 			pcall(cb, nil, { message = "cx.hosts:send is unavailable in this context" })
 		end
@@ -72,7 +76,7 @@ function M.sendToHost(cx, data, onAnswer, timeoutMs)
 		return false
 	end
 
-	if type(awaitable) == "table" and type(awaitable.next) == "function" then
+	if isObj(awaitable) and type(awaitable.next) == "function" then
 		local nextOk = pcall(function()
 			awaitable:next(function(answer, err, _freshCx)
 				if cb then
@@ -118,7 +122,7 @@ function M.routeDecisionForUrl(url)
 end
 
 function M.handleRouteLink(cx, link, deps)
-	local url = type(link) == "table" and link.url or nil
+	local url = isObj(link) and link.url or nil
 	local decision = M.routeDecisionForUrl(url)
 	if decision == false then
 		-- Tern route.link passes through on nil return (never return false to Tern's route hook).
@@ -181,7 +185,7 @@ function M.applyFindingsToPane(cx, paneTarget, findings, repoRoot, currentSource
 	if not okBuild or type(spec) ~= "table" then
 		return false
 	end
-	if type(cx) ~= "table" or type(cx.git) ~= "table" or type(cx.git.annotate) ~= "function" then
+	if not isObj(cx) or not isObj(cx.git) or type(cx.git.annotate) ~= "function" then
 		return false
 	end
 	local target = paneTarget

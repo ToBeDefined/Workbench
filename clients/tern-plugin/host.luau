@@ -12,12 +12,26 @@ type MissionState = { [string]: any }
 local store: any = nil
 local sharedBridge: any = nil
 
+local function readLocalBridgeConfig(): { [string]: any }?
+	local ok, cfg = pcall(function()
+		return tern.kv.get("localBridge")
+	end)
+	if ok and type(cfg) == "table" then
+		return cfg
+	end
+	return nil
+end
+
 local function resolveSocketPath(): string?
 	local candidates = {
 		tern.getenv("WORKBENCH_CORE_SOCKET"),
 		tern.getenv("WB_CORE_SOCKET"),
 		tern.getenv("WORKBENCH_SOCKET"),
 	}
+	local kvCfg = readLocalBridgeConfig()
+	if kvCfg ~= nil then
+		table.insert(candidates, kvCfg.socketPath)
+	end
 	for _, v in candidates do
 		if type(v) == "string" and v ~= "" then
 			return v
@@ -54,11 +68,18 @@ local function ensureRuntime()
 		if socketPath ~= nil then
 			bOpts.socketPath = socketPath
 		end
+		local kvCfg = readLocalBridgeConfig()
 		local bridgePath = tern.getenv("WB_STDIO_BRIDGE_PATH")
+		if (type(bridgePath) ~= "string" or bridgePath == "") and kvCfg ~= nil then
+			bridgePath = kvCfg.bridgePath
+		end
 		if type(bridgePath) == "string" and bridgePath ~= "" then
 			bOpts.bridgePath = bridgePath
 		end
 		local nodePath = tern.getenv("WB_BRIDGE_NODE")
+		if (type(nodePath) ~= "string" or nodePath == "") and kvCfg ~= nil then
+			nodePath = kvCfg.nodePath
+		end
 		if type(nodePath) == "string" and nodePath ~= "" then
 			bOpts.nodePath = nodePath
 		end
@@ -103,7 +124,7 @@ local function freshState(): MissionState
 end
 
 local function scheduleHostRender(cx: any)
-	if type(cx) == "table" and type(cx.render) == "function" then
+	if (type(cx) == "table" or type(cx) == "userdata") and type(cx.render) == "function" then
 		pcall(function()
 			cx:render()
 		end)
@@ -461,3 +482,96 @@ local def: BlockDef<MissionState> = {
 }
 
 tern.block.define("mission", def)
+
+local function safeReplyOnce(ev: any, state: { done: boolean }, value: any)
+	if state.done then
+		return
+	end
+	state.done = true
+	pcall(function()
+		ev:reply(value)
+	end)
+end
+
+local function requestBridgeRpc(method: string, params: any, cb: (any, any) -> ())
+	if sharedBridge == nil or type(sharedBridge.request) ~= "function" then
+		cb(nil, { message = "bridge not initialized", code = "BRIDGE_UNAVAILABLE" })
+		return
+	end
+	local ok, err = pcall(function()
+		sharedBridge:request(method, params or {}, cb, 5000)
+	end)
+	if not ok then
+		cb(nil, { message = tostring(err), code = "BRIDGE_CALL_FAILED" })
+	end
+end
+
+pcall(tern.on, "message", function(ev: any, _cx: any)
+	local data = type(ev) == "table" and ev.data or nil
+	if type(data) ~= "table" then
+		return nil
+	end
+	local op = data.op
+	if op == "wb.review_findings" then
+		return { findings = {} }
+	end
+	if op == "wb.finding_action" or op == "wb.mr_annotation_intent" then
+		return { handled = false }
+	end
+	if op ~= "wb.mission_summary" and op ~= "wb.core_rpc" then
+		return nil
+	end
+
+	ensureRuntime()
+	if sharedBridge == nil then
+		return { error = { message = "Core bridge is not configured", code = "BRIDGE_UNAVAILABLE" } }
+	end
+
+	if op == "wb.mission_summary" then
+		local replyState = { done = false }
+		local tasksOut: { [string]: any } = {}
+		local gatesOut: { [string]: any } = {}
+		local remaining = 2
+		local function finishOne()
+			remaining -= 1
+			if remaining == 0 then
+				safeReplyOnce(ev, replyState, { tasks = tasksOut, gates = gatesOut, bridgeConnected = sharedBridge ~= nil and sharedBridge:isConnected() })
+			end
+		end
+		requestBridgeRpc("task.list", { limit = 50 }, function(res: any, _err: any)
+			if type(res) == "table" and type(res.tasks) == "table" then
+				tasksOut = res.tasks
+			end
+			finishOne()
+		end)
+		requestBridgeRpc("gate.list", { limit = 100 }, function(res: any, _err: any)
+			if type(res) == "table" and type(res.gates) == "table" then
+				gatesOut = res.gates
+			end
+			finishOne()
+		end)
+		return nil
+	end
+
+	local method = data.method
+	if type(method) ~= "string" or method == "" or string.sub(method, 1, 7) == "bridge." then
+		return { error = { message = "invalid or forbidden rpc method", code = "INVALID_METHOD" } }
+	end
+	local params = type(data.params) == "table" and data.params or {}
+	local replyState = { done = false }
+	requestBridgeRpc(method, params, function(res: any, err: any)
+		if err ~= nil then
+			safeReplyOnce(ev, replyState, {
+				error = {
+					message = tostring(type(err) == "table" and (err.message or err.domainCode or err.code) or err),
+					code = type(err) == "table" and err.code or nil,
+				},
+			})
+		elseif type(res) == "table" then
+			safeReplyOnce(ev, replyState, res)
+		else
+			safeReplyOnce(ev, replyState, { result = res })
+		end
+	end)
+	return nil
+end)

@@ -73,6 +73,11 @@ function M.buildPaneLaunchArgs(opts: any): { string }
 		table.insert(argv, "--thread")
 		table.insert(argv, tostring(o.threadId))
 	end
+	if o.socketPath ~= nil and tostring(o.socketPath) ~= "" then
+		validateNoNul(tostring(o.socketPath), "socketPath")
+		table.insert(argv, "--socket")
+		table.insert(argv, tostring(o.socketPath))
+	end
 	return argv
 end
 
@@ -81,7 +86,7 @@ function M.openCockpit(cx: any, opts: any): { string }
 	local o = type(opts) == "table" and opts or {}
 	local cwd: string? = (type(o.cwd) == "string" and o.cwd ~= "") and o.cwd or nil
 
-	if type(cx) == "table" and type(cx.runProcess) == "function" then
+	if (type(cx) == "table" or type(cx) == "userdata") and type(cx.runProcess) == "function" then
 		cx:runProcess(argv, o.onResult)
 		return argv
 	end

@@ -18,14 +18,18 @@ local STATUS_MOUNT_ID = "wb-mission-status"
 local mrReviewState: { [string]: any }? = nil
 local lastMrAnnotateResult: { [string]: any }? = nil
 
+local function isObj(v: any): boolean
+	return type(v) == "table" or type(v) == "userdata"
+end
+
 local function safeGetCwd(cx): string?
-	if type(cx) ~= "table" then
+	if not isObj(cx) then
 		return nil
 	end
 	local ok, cwd = pcall(function()
-		if type(cx.session) == "table" and type(cx.session.focused) == "function" then
+		if isObj(cx.session) and type(cx.session.focused) == "function" then
 			local p = cx.session:focused()
-			if type(p) == "table" and type(p.cwd) == "string" then
+			if isObj(p) and type(p.cwd) == "string" then
 				return p.cwd
 			end
 		end
@@ -50,7 +54,7 @@ local bridgeDeps = {
 	decodeAnnotationClick = annotate.decodeAnnotationClick,
 	toAnnotations = annotate.toAnnotations,
 	openTask = function(cx, taskId)
-		if type(cx) ~= "table" then
+		if not isObj(cx) then
 			return
 		end
 		local cwd = lookupTaskCwd(taskId) or safeGetCwd(cx)
@@ -61,7 +65,7 @@ local bridgeDeps = {
 		openTask.openTaskChatPane(cx, opts, nil, nil)
 	end,
 	openMr = function(cx, mrId)
-		if type(cx) ~= "table" then
+		if not isObj(cx) then
 			return
 		end
 		pcall(function()
@@ -92,7 +96,7 @@ local function refreshSummaryFromHost(cx)
 end
 
 local function applyMrReviewUpdate(cx, payload, paneTarget)
-	if type(payload) ~= "table" or type(cx) ~= "table" then
+	if type(payload) ~= "table" or not isObj(cx) then
 		return false
 	end
 	local nested = type(payload.mrReview) == "table" and payload.mrReview or (type(payload.mr) == "table" and payload.mr or nil)
@@ -137,11 +141,11 @@ end
 
 local function refreshAnnotationsForPane(cx, paneTarget)
 	local paneId = paneTarget
-	if paneId == nil and type(cx) == "table" and type(cx.session) == "table" and type(cx.session.focused) == "function" then
+	if paneId == nil and isObj(cx) and isObj(cx.session) and type(cx.session.focused) == "function" then
 		local ok, p = pcall(function()
 			return cx.session:focused()
 		end)
-		if ok and type(p) == "table" then
+		if ok and isObj(p) then
 			paneId = p.pane or p.id
 		end
 	end
@@ -163,13 +167,13 @@ end
 local regOk = pcall(function()
 	commands.register(tern, {
 		openMission = function(cx)
-			if type(cx) ~= "table" then
+			if type(cx) ~= "table" and type(cx) ~= "userdata" then
 				return nil
 			end
 			return cx:new_block("workbench.mission", nil, "tab")
 		end,
 		focusNextPendingGate = function(cx)
-			if type(cx) ~= "table" then
+			if type(cx) ~= "table" and type(cx) ~= "userdata" then
 				return nil
 			end
 			local firstGate = nil
@@ -193,13 +197,32 @@ if not regOk then
 	tern.log.debug("workbench window: command registration skipped")
 end
 
+local function resolveTspLaunchConfig()
+	local kvCfg = nil
+	pcall(function()
+		local v = tern.kv.get("localBridge")
+		if type(v) == "table" then
+			kvCfg = v
+		end
+	end)
+	local entry = tern.getenv("WB_TSP_PANE_ENTRY")
+	if type(entry) ~= "string" or entry == "" then
+		entry = (kvCfg and type(kvCfg.tspEntry) == "string" and kvCfg.tspEntry ~= "") and kvCfg.tspEntry or "packages/tsp-panes/dist/runtime.js"
+	end
+	local socketPath = tern.getenv("WORKBENCH_CORE_SOCKET") or tern.getenv("WB_CORE_SOCKET")
+	if type(socketPath) ~= "string" or socketPath == "" then
+		socketPath = (kvCfg and type(kvCfg.socketPath) == "string") and kvCfg.socketPath or nil
+	end
+	return entry, socketPath
+end
+
 pcall(tern.command, {
 	id = "open_tsp_cockpit",
 	title = "Workbench: Open TSP Cockpit",
 	icon = "sparkle",
 	run = function(cx)
-		local entry = tern.getenv("WB_TSP_PANE_ENTRY") or "packages/tsp-panes/dist/runtime.js"
-		pcall(openCockpit.openCockpit, cx, { paneKind = "cockpit", cwd = safeGetCwd(cx), entryScript = entry })
+		local entry, socketPath = resolveTspLaunchConfig()
+		pcall(openCockpit.openCockpit, cx, { paneKind = "cockpit", cwd = safeGetCwd(cx), entryScript = entry, socketPath = socketPath })
 	end,
 })
 
@@ -208,8 +231,8 @@ pcall(tern.command, {
 	title = "Workbench: Open TSP Mission Pane",
 	icon = "columns",
 	run = function(cx)
-		local entry = tern.getenv("WB_TSP_PANE_ENTRY") or "packages/tsp-panes/dist/runtime.js"
-		pcall(openCockpit.openCockpit, cx, { paneKind = "mission", cwd = safeGetCwd(cx), entryScript = entry })
+		local entry, socketPath = resolveTspLaunchConfig()
+		pcall(openCockpit.openCockpit, cx, { paneKind = "mission", cwd = safeGetCwd(cx), entryScript = entry, socketPath = socketPath })
 	end,
 })
 
@@ -255,7 +278,7 @@ pcall(tern.on, "annotation", function(ev, cx)
 	end)
 	if okMr and type(mrIntent) == "table" then
 		pcall(function()
-			if type(cx) == "table" and type(cx.toast) == "function" then
+			if isObj(cx) and type(cx.toast) == "function" then
 				cx:toast("info", "MR annotation: " .. tostring(mrIntent.intent or mrIntent.action), tostring(mrIntent.path or ""))
 			end
 		end)
@@ -295,4 +318,14 @@ end)
 pcall(tern.on, "window_start", function(cx)
 	pcall(refreshSummaryFromHost, cx)
 	pcall(refreshSummaryMounts)
+end)
+
+local lastSummaryFocusRefreshAt = 0
+pcall(tern.on, "focus", function(_ev, cx)
+	local now = (type(tern.now) == "function") and tern.now() or 0
+	if now - lastSummaryFocusRefreshAt < 2000 then
+		return
+	end
+	lastSummaryFocusRefreshAt = now
+	pcall(refreshSummaryFromHost, cx)
 end)
