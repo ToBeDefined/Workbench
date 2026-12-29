@@ -1,0 +1,29 @@
+{
+  "id": "ios-04-notif-permission",
+  "category": "ios",
+  "title": "iOS notification permission transition matrix",
+  "prompt": "Implement nextPermissionState(current, event) in src/index.js (named export). States: notDetermined, provisional, authorized, denied.\nTransition table (known current + known event):\n- notDetermined: grant -> authorized; grantProvisional -> provisional; deny -> denied; request/revoke/settingsEnable -> notDetermined.\n- provisional: grant -> authorized; deny/revoke -> denied; grantProvisional/request/settingsEnable -> provisional.\n- authorized: revoke/deny -> denied; grant/grantProvisional/request/settingsEnable -> authorized.\n- denied: settingsEnable -> authorized; ALL other events (including grant, request, grantProvisional, deny, revoke) -> denied (iOS cannot grant directly once denied without Settings).\nKnown events: request, grant, grantProvisional, deny, revoke, settingsEnable. Unknown current or unknown event must throw Error (any Error instance).",
+  "fixtureDir": "fixtures/ios-04-notif-permission",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-04-notif-permission.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/ios-04-notif-permission",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "android-03-ime-back",
+  "category": "android",
+  "title": "Back press priority: overlay, IME, fragment, activity",
+  "prompt": "Implement handleBackPress(uiState) in src/index.js returning { nextState, handled }. Never mutate input uiState.\nuiState shape: { keyboardVisible: boolean, overlayVisible: boolean, fragmentDepth: integer >= 1, activityFinishing: boolean }.\nPriority order (first matching rule wins):\n1) overlayVisible === true -> nextState.overlayVisible = false, handled = true (other fields unchanged, activityFinishing stays false unless already true).\n2) else keyboardVisible === true -> nextState.keyboardVisible = false, handled = true.\n3) else fragmentDepth > 1 -> nextState.fragmentDepth = uiState.fragmentDepth - 1, handled = true.\n4) else (root fragment, no overlay/keyboard) -> nextState.activityFinishing = true, handled = true.",
+  "fixtureDir": "fixtures/android-03-ime-back",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-03-ime-back.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/android-03-ime-back",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

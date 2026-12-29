@@ -1,0 +1,29 @@
+{
+  "id": "android-06-deep-link",
+  "category": "android",
+  "title": "Verified App Links https and exact host validation",
+  "prompt": "Implement resolveVerifiedAppLink(uriString, allowedHosts) in src/index.js returning { route, params } or null.\nSecurity rules (Android App Links):\n- Only https: scheme allowed (http:, intent:, javascript: etc. MUST return null).\n- url.hostname.toLowerCase() must EXACTLY match one entry of allowedHosts (compare case-insensitively against lowercase entries). Do NOT allow suffix lookalikes such as eviltrusted.com when trusted.com is allowed, nor untrusted subdomains unless explicitly listed.\n- route = url.pathname (path string starting with /). params = plain object of query parameter key->string values.\n- Return null if uriString is not a valid absolute URL string or fails any rule above. Never throw on malformed strings.",
+  "fixtureDir": "fixtures/android-06-deep-link",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/android-06-deep-link.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/android-06-deep-link",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

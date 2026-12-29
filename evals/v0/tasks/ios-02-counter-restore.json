@@ -1,0 +1,29 @@
+{
+  "id": "ios-02-counter-restore",
+  "category": "ios",
+  "title": "Counter persisted state sanitization and cap",
+  "prompt": "Implement two named exports in src/index.js: restoreCounter(savedRaw, maxCount = 100) and incrementCounter(count, maxCount = 100).\nrestoreCounter: converts savedRaw via Number(savedRaw). If NaN or not finite -> returns 0. Otherwise Math.floor(value), then clamp into [0, maxCount] (below 0 -> 0, above maxCount -> maxCount).\nincrementCounter: computes n = restoreCounter(count, maxCount) + 1, value = Math.min(maxCount, n), capped = (n > maxCount), and returns { value, capped } (capped is true iff uncapped n exceeded maxCount).",
+  "fixtureDir": "fixtures/ios-02-counter-restore",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-02-counter-restore.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/ios-02-counter-restore",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

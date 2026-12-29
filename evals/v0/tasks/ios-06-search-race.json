@@ -1,0 +1,29 @@
+{
+  "id": "ios-06-search-race",
+  "category": "ios",
+  "title": "Out-of-order search response race guard",
+  "prompt": "Implement createSearchController(fetchFn) in src/index.js returning { search(query), currentResults() }.\nfetchFn(query) returns a Promise of an array of strings. currentResults() returns the current committed results array (initially []).\nsearch(query) behavior:\n- If query === \"\" (empty string): do NOT call fetchFn; clear state to [] immediately and return Promise resolving to { query: \"\", stale: false, results: [] }.\n- Otherwise call fetchFn(query) and start a new request generation. When it resolves with data (array):\n  - If this call is STILL the most recently started non-empty search: commit results to controller state and resolve { query, stale: false, results: data }.\n  - If a newer non-empty search has been started since: do NOT modify controller state and resolve { query, stale: true, results: data }.",
+  "fixtureDir": "fixtures/ios-06-search-race",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-06-search-race.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/ios-06-search-race",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

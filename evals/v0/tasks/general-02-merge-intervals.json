@@ -1,0 +1,29 @@
+{
+  "id": "general-02-merge-intervals",
+  "category": "general",
+  "title": "Merge overlapping and touching time intervals immutably",
+  "prompt": "Implement mergeIntervals(intervals) in src/index.js returning a new array of merged [start, end] number pairs.\nRules:\n- intervals is an array of [start, end] pairs of finite numbers with start <= end; invalid element (not 2-length array, non-finite number, or start > end) throws RangeError.\n- Do NOT mutate input array or its inner pair arrays (never sort caller array in place).\n- Sort a shallow copy of pairs by start ascending (then end ascending).\n- Merge overlapping OR TOUCHING intervals: two adjacent intervals A, B merge iff B.start <= A.end (so [1,3] and [3,5] merge into [1,5]). Resulting pair end = max(A.end, B.end).\n- Empty input [] returns []. Single pair returns copy of that pair.",
+  "fixtureDir": "fixtures/general-02-merge-intervals",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/general-02-merge-intervals.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/general-02-merge-intervals",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}

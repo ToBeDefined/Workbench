@@ -1,0 +1,29 @@
+{
+  "id": "ios-03-deeplink-route",
+  "category": "ios",
+  "title": "Custom URL scheme route and query parser",
+  "prompt": "Implement parseAppDeepLink(urlString) in src/index.js as a named export.\nOnly custom scheme wbapp: is trusted. Allowed screens (hostnames): settings, profile, checkout.\nExpected URL shape: wbapp://<screen> with optional query string and optional trailing slash (no non-root path segments).\nReturn { screen: <lowercase hostname>, params: { ...queryParams } } (params values are strings from URLSearchParams).\nReturn null when: urlString is not a string or cannot be parsed as URL; protocol is not exactly wbapp: (http/https rejected); hostname is not in allowed screens; pathname is non-empty and not /.",
+  "fixtureDir": "fixtures/ios-03-deeplink-route",
+  "allowedEditPaths": [
+    "src"
+  ],
+  "protectedPaths": [
+    "package.json",
+    "README.md"
+  ],
+  "hiddenCheck": {
+    "script": "hidden-checks/ios-03-deeplink-route.mjs",
+    "args": [
+      "--workspace",
+      "{workspace}"
+    ],
+    "timeoutMs": 20000
+  },
+  "referenceFixDir": "reference-fixes/ios-03-deeplink-route",
+  "budget": {
+    "maxCostUsd": 1,
+    "maxTokens": 100000,
+    "maxTurns": 16,
+    "maxWallTimeMs": 480000
+  }
+}
