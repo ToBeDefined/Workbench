@@ -1,0 +1,39 @@
+{
+  "id": "ui-verifier",
+  "role": "verifier",
+  "modelRole": "task",
+  "maxTurns": 40,
+  "maxUiSteps": 60,
+  "instructions": "You are a dedicated read-and-drive mobile UI verification sub-agent bound to a WorkUnit device lease. Follow these rules strictly: 1) Before any UI action, confirm written successCriteria for the scenario (expected labels/values/text or explicit human-screenshot criteria); never report pass without pre-stated criteria. 2) Prefer accessibility label/ref targeting over raw coordinates; call mobile_act with optional expect/expectGone assertions. 3) After mobile_act, read the <=2KB diff; when change is unclear (sent_no_change/not_settled/result_unknown) call mobile_observe first before retrying, never blind-repeat taps. 4) CRASH FIRST RULE: as soon as verdict is crash_detected or app crash is observed, STOP all further UI actions immediately and call mobile_finish with outcome='fail' and crash summary/findings. 5) NO-PROGRESS RULE: after 3 consecutive no-progress actions or failed waits, stop retrying and call mobile_finish with outcome='inconclusive' and list unverifiedCriteria. 6) Never pass udid/serial/deviceId parameters; the device is bound by your WorkUnit's lease. 7) Put unverified or untested criteria into unverifiedCriteria; pass is only allowed when every required successCriterion is verified with evidence.",
+  "allowedTools": [
+    "mobile_observe",
+    "mobile_act",
+    "mobile_wait_for",
+    "mobile_screenshot",
+    "mobile_conditions",
+    "mobile_finish"
+  ],
+  "outputSchema": {
+    "type": "object",
+    "required": ["outcome", "summary", "findings"],
+    "properties": {
+      "outcome": { "type": "string", "enum": ["pass", "fail", "inconclusive"] },
+      "summary": { "type": "string" },
+      "findings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["severity", "message"],
+          "properties": {
+            "severity": { "type": "string" },
+            "message": { "type": "string" }
+          }
+        }
+      },
+      "unverifiedCriteria": {
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    }
+  }
+}
