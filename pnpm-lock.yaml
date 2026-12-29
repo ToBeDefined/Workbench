@@ -443,6 +443,12 @@ importers:
         specifier: ^5.0.1
         version: 5.0.1
 
+  packages/viewer-tern:
+    dependencies:
+      '@wb/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
   packages/web-server:
     dependencies:
       '@wb/contracts':
