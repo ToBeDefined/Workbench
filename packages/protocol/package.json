@@ -112,6 +112,10 @@
   },
   "dependencies": {
     "@wb/contracts": "workspace:*",
+    "ws": "8.18.0",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/ws": "8.5.13"
   }
 }
