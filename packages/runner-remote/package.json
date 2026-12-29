@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@wb/contracts": "workspace:*",
-    "@wb/protocol": "workspace:*"
+    "@wb/protocol": "workspace:*",
+    "zod": "^4.6.7"
   },
   "exports": {
     "./auth-gateway/budget": {
