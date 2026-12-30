@@ -2,7 +2,8 @@
 
 > **日期**：2026-12-30  
 > **适用范围**：`apps/desktop`（MyGo `v1.0.0-beta.18` 官方 `ui` / `ui/editor` / `ui/markdown` / `style` 绘制，100% 原生 GPU，零 WebView）。  
-> **视觉验收方式**：全部页面通过 `ui.Tester` 无窗口挂载后调用 `tst.Image()`（CPU 光栅化当前帧）导出 PNG 截图逐张审查迭代，不在用户桌面弹窗。
+> **视觉验收方式**：全部页面通过 `ui.Tester` 无窗口挂载后调用 `tst.Image()`（CPU 光栅化当前帧）导出 PNG 截图逐张审查迭代，不在用户桌面弹窗。  
+> **可直接查看的画廊**：打开 [`./ui-gallery.html`](./ui-gallery.html) 在浏览器中集中浏览全部 10 张界面实拍渲染图与色板（单图位于 `./ui-previews/`）。
 
 ## 1. 设计定位与题材语汇
 
