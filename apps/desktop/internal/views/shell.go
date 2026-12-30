@@ -87,11 +87,13 @@ func Shell(st *store.Store) func() {
 				s.Background(theme.BgSide), s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.Border),
 				s.PaddingX(14), s.PaddingY(5), s.Gap(10), s.Align(s.Center), s.Width(s.Fill),
 			).Children(func() {
-				dotC := theme.Ok
-				if !st.Connected.Get() {
-					dotC = theme.Bad
-				}
-				ui.Column().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotC)).Children(func() {})
+				ui.Dynamic(func() {
+					dotC := theme.Ok
+					if !st.Connected.Get() {
+						dotC = theme.Bad
+					}
+					ui.Column().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotC)).Children(func() {})
+				})
 				theme.Dim("wb-server")
 				ui.Column().Style(s.Grow(1)).Children(func() {})
 				ui.Text(func() string { return st.Notice.Get() }).Style(s.TextColor(theme.AccentFg), s.FontSize(11))

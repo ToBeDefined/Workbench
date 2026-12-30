@@ -232,3 +232,47 @@
   - `TestMyGoAppEndToEndAgainstRealRustServer`：假 omp `lie_then_fix` 两轮自修复至 `done` → `tail=true` 拉到含 `42` 的真实 `agent_message` → 任务内 `假设账本` 与真实 `context.preview` 胶囊预览 → 切 `代码变更` 加载真实 Diff 文件 → 底部插话 `steer` 送达 → 底部工具坞 `资源` 与侧栏任务行往返导航 → 零 WebView 静态扫描。
   - `TestTaskInlineGateBannerEndToEnd`：假 omp `git push origin main` 权限请求在 A2 下开 Gate 并阻塞 → 会话页显示内联横幅 → 切到 `代码变更` 子标签横幅仍置顶可见 → 在 `代码变更` 页直接点击批准 → omp 收到 `extension_ui_response` 并完成任务到 `done`。
   - 全量 `bash scripts/verify.sh` 输出 `ALL_OFFLINE_VERIFICATION_PASSED`。
+
+---
+
+## 12. 桌面 App 易崩溃（Go panic exit 2）根因与根治记录（2026-12-30）
+
+### 现象与证据链
+
+用户反馈桌面 App「很容易 crash」。排查确认这不是原生 Metal 崩溃，而是 **Go 运行期 panic / fatal error 以退出码 2 退出**：
+
+1. **无 `.ips` 崩溃报告**：`~/Library/Logs/DiagnosticReports/` 无 `Workbench` 文件，因为 Go `panic` / `fatal error` 直接调用 `exit(2)`，不产生硬件信号崩溃报告；且由 `open` 启动的 GUI 应用 stderr 被丢弃。
+2. **launchd 退出码铁证**：统一系统日志中 `runningboardd` 记录 `termination reported by launchd (0, 0, 512)`，`512 >> 8 = 2`，正是 Go panic 退出码。
+3. **死亡时间点**：统一日志显示进程 `IMKClient` / `CursorUIViewService` / `inputanalyticsd` 连接刚激活（用户点击输入框并打字后约 170ms）即退出。
+4. **MyGo 自身运行期警告**：用终端启动同一 `.app` 二进制捕获 stderr，立即看到 MyGo 明确告警：
+   `mygo: ... reads a signal on a goroutine: signals belong to the main thread, and the app may panic later, anywhere in MyGo`（定位到 `store.go` 的 `scheduleRefresh` 与 `RefreshOverview` 调用链）。
+5. **`go test -race`**：直接报出 `reactive.(*Signal).Get` / `Signal.Set` / `reactive.changed` 的数据竞争。
+
+### 根因
+
+MyGo 的响应式依赖图（包级 `rt` 状态、观察者链表、`changed()` 同步触发的 `flush()`）**不是线程安全的，只能在主 UI 线程访问**。旧代码同时违反了这一点：
+
+- **`main.go` 漏接 `SetPoster` 且启动顺序错误**：`main.go` 在创建窗口前直接调 `st.BindClient` + `st.RefreshOverview()`，从未调用 `SetPoster`；`Store` 默认 poster 是 `func(f){ f() }`（在当前调用 goroutine 上直接执行）。于是所有后台 RPC 回调 goroutine、推送 reader 回调、定时器回调一调 `s.onUI` 就在后台线程直接执行 `Signal.Set` → `changed()` → 若不在批处理中则**在后台 goroutine 同步执行 `flush()` 跑 UI 视图重建**。当用户正在输入框打字（主线程高频 `track()`/`Get()`/`Set()` 与视图遍历）时，两个线程并发读写同一棵未加锁的依赖链表与引擎 map → `concurrent map read and map write` 或视图状态 panic → 退出码 2。
+  - **为什么此前 E2E 全绿却测不出来**：旧 E2E 手动调了 `st.SetPoster(capturedCtx.Post)` 把回调都串行到了测试线程，掩盖了 `main.go` 没接线的 bug；而 `ui.NewTester` 下 `windowsMain` 为空，MyGo 运行期的跨 goroutine 检查器也不启用。
+- **定时器/推送回调裸调 `.Get()`**：`scheduleRefresh`（`time.AfterFunc` 定时器 goroutine）、`handlePush`（RPC reader goroutine）、`RefreshLedger` / `mobile.refreshSoonAfterMobile` 的 goroutine 内直接读 `s.SelectedID.Get()`，`track()` 会触碰全局 `rt` 追踪指针。
+- **视图漏包 `ui.Dynamic` 的一次性读取**：官方 `uivet` 静态检查报出 32 处问题。除线程问题外，还有多处在 `Children` / `Modal` view body（只运行一次）里直接 `.Get()` 导致 UI 不刷新：截图放大弹窗的位图加载完后不显示、`LaunchBusy`/`DraftBusy`/`StepUpBusy` 加载文案不变、MR Diff 切文件/切布局不更新、底部工具坞选中高亮不变等。
+
+### 修复措施
+
+1. **统一生产与测试挂载入口 `internal/app.Mount`**（`apps/desktop/internal/app/root.go`）：
+   - `main.go` 和 `app_e2e_test.go` 共用同一 `Mount` 函数，测试不再走与生产不同的手动接线。
+   - 严格顺序：先 `st.SetPoster(uic.Post)` → 再 `uic.Post(startOnce)` 把 `BindClient` 与初始设置推到主线程事件回调里执行（既保证 `poster` 先于一切 RPC 回调就绪，又满足 MyGo「禁止在组件 body 内写 Signal」的运行时规则）。
+2. **消除所有后台线程信号访问**：`handlePush`、`scheduleRefresh`（拆出仅 UI 线程执行的 `scheduleRefreshNow`，`AfterFunc` 回调体内重新 `s.onUI`）、`RefreshLedger`、`SetTab`、`LoadDiffFor`、`OpenDiffForTask`、`refreshSoonAfterMobile` 中的所有 Signal `.Get()`/`.Set()` 与定时器字段读写全部收进 `s.onUI` 闭包；后台 goroutine 只做纯 RPC 网络请求与局部变量计算。
+3. **视图层清零 `uivet` 问题**：外层 `ui.Dynamic` 内的信号值提升为局部变量供内层 `Children` 使用；弹窗内随异步任务变化的按钮状态、截图位图、代码选中态单独用 `ui.Dynamic` 绑定（输入框本身不包进 `Dynamic`，避免打字时重建丢焦点）；`EnsureWindowTheme` 用 `ui.Untrack` 读取当前 Theme。最终 `uivet` **0 问题**。
+4. **纯单测 poster 对齐**：`store_test.go` 使用排队式 `uiPump`，由测试 goroutine 在 `waitUntil` 中排空，与生产主线程模型一致，`go test -race` 零竞争。
+
+### 永久自动化防线与实测结果
+
+- **仓库内置 `tools/uivet`**：独立 `go.mod`（模块名 `github.com/egoist/mygo/cmd/uivet-runner` 以满足 Go `internal/` 可见性规则，不污染 `apps/desktop/go.mod`），直接调用 MyGo 官方 `internal/uivet.Check`。
+- **`scripts/verify.sh` 与 `Makefile test`** 第 3 阶段现强制执行：`uivet` 0 问题检查 + `go vet` + `go test -race -count=1 ./...`。
+- **回归守卫测试**：
+  - `internal/e2e/wiring_guard_test.go`：静态断言 `main.go` 必须通过 `app.Mount` 启动 `BindClient`、`app.Mount` 必须先 `SetPoster` 再投递 `startOnce`、禁止 inline poster。
+  - `TestInteractiveTypingDuringPushStorm`：假 omp 模拟 320 条 `text_delta` 流式 delta + 32 对 `tool_execution_start/end` + 验收事件风暴期间，测试连续聚焦输入框打中文、切 4 个子标签、开关新建任务弹窗，在 `-race` 下验证无竞争、UI 完整、`tail` 时间线包含真实工具与 Agent 消息。
+- **真实 Metal 窗口浸泡（非 `NewTester`）实测**：
+  - 正式 release `.app` 二进制连隔离 `wb-server` + 假 omp，跑 450 delta/任务 × 2 并行任务 + 40 条 `steer` 插话 RPC + 每 50ms 一次 CLI `overview` 轮询共 22 秒：**进程存活、stderr 0 字节（0 条 MyGo 警告、0 panic）、两个任务均独立验收通过到 `done`**。
+  - `CGO_ENABLED=1 go build -race` 编译的**真实 Metal 窗口二进制**开启 `GORACE=halt_on_error=1`，跑 3 轮流式任务 + 45 条插话 + 每 30ms 一次 CLI 轮询共 16 秒：**进程存活、stderr 0 字节、零数据竞争**。

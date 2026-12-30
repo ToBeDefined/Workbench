@@ -156,14 +156,19 @@ func renderInlineGateBanner(st *store.Store, g model.Gate) {
 func renderShotZoomDialog(st *store.Store) {
 	theme.Modal(st.TV.ShotZoomOpen, 520, func() {
 		ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(16)).Children(func() {
-			theme.MonoText(trunc(st.Mobile.ShotPath.Get(), 52), 11, theme.TextSub)
+			ui.Dynamic(func() {
+				theme.MonoText(trunc(st.Mobile.ShotPath.Get(), 52), 11, theme.TextSub)
+			})
 			theme.BtnGhost("x", "关闭", func() { st.TV.ShotZoomOpen.Set(false) })
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.PaddingY(4)).Children(func() {
-			ui.Column().Style(s.Width(348), s.Height(712), s.Background(theme.BgSide), s.BorderWidth(2), s.BorderColor(s.Hex("#2B384A")), s.Radius(22), s.Padding(6)).Children(func() {
-				if bm := st.Mobile.ShotBitmap.Get(); bm != nil {
-					ui.Image(bm).Style(s.Width(s.Fill), s.Height(s.Fill))
-				}
+			ui.Dynamic(func() {
+				bm := st.Mobile.ShotBitmap.Get()
+				ui.Column().Style(s.Width(348), s.Height(712), s.Background(theme.BgSide), s.BorderWidth(2), s.BorderColor(s.Hex("#2B384A")), s.Radius(22), s.Padding(6)).Children(func() {
+					if bm != nil {
+						ui.Image(bm).Style(s.Width(s.Fill), s.Height(s.Fill))
+					}
+				})
 			})
 		})
 	})

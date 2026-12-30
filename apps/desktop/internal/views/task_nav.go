@@ -124,11 +124,13 @@ func TaskSidebar(st *store.Store) {
 			s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.BorderSoft),
 			s.PaddingX(8), s.PaddingY(6), s.Align(s.Center), s.Gap(4),
 		).Children(func() {
-			cur := st.ActiveTab.Get()
-			utilBtn("layers", "资源", cur == "pool", func() { st.SetTab("pool") })
-			utilBtn("pr", "MR", cur == "mr", func() { st.SetTab("mr") })
-			utilBtn("file", "代码", cur == "code", func() { st.SetTab("code") })
-			utilBtn("sliders", "设置", cur == "settings", func() { st.SetTab("settings") })
+			ui.Dynamic(func() {
+				cur := st.ActiveTab.Get()
+				utilBtn("layers", "资源", cur == "pool", func() { st.SetTab("pool") })
+				utilBtn("pr", "MR", cur == "mr", func() { st.SetTab("mr") })
+				utilBtn("file", "代码", cur == "code", func() { st.SetTab("code") })
+				utilBtn("sliders", "设置", cur == "settings", func() { st.SetTab("settings") })
+			})
 		})
 	})
 }
@@ -226,11 +228,6 @@ func buildTaskGroups(st *store.Store) []taskGroup {
 }
 
 func taskNavRow(st *store.Store, t model.TaskSummary) {
-	sel := st.ActiveTab.Get() == "task" && st.SelectedID.Get() == t.ID
-	bg := s.RGBA(0, 0, 0, 0)
-	if sel {
-		bg = theme.AccentSoft
-	}
 	iconName := "clock"
 	iconCol := theme.TextMute
 	stTxtCol := theme.TextSub
@@ -261,32 +258,34 @@ func taskNavRow(st *store.Store, t model.TaskSummary) {
 	}
 
 	tid := t.ID
-	selBg := bg
-	barC := s.RGBA(0, 0, 0, 0)
-	titleC := s.Hex("#D8DFEA")
-	if sel {
-		selBg = s.Hex("#18253A")
-		barC = theme.Accent
-		titleC = s.Hex("#FFFFFF")
-	}
 	ui.Column().Style(s.PaddingX(8), s.Width(s.Fill)).Children(func() {
-		ui.Button("").Label(trunc(title, 40)).OnClick(func() { st.SelectTask(tid) }).Style(
-			s.Width(s.Fill), s.Background(selBg), s.BorderWidth(0), s.Radius(6), s.Padding(0),
-			s.Align(s.Start), s.Hover(s.Background(theme.HoverBg)),
-		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Padding(0)).Children(func() {
-				ui.Column().Style(s.Width(2.5), s.Height(46), s.Background(barC), s.Radius(2)).Children(func() {})
-				ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Grow(1), s.PaddingX(8), s.PaddingY(8)).Children(func() {
-					theme.Icon(iconName, 13.5, iconCol).Style(s.PaddingY(2))
-					ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-						ui.Text(trunc(title, 22)).Style(s.TextColor(titleC), s.FontSize(12.5), s.FontWeight(500), s.NoWrap(true))
-						ui.Row().Style(s.Gap(5), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-							ui.Text(theme.StatusCN(t.Status)).Style(s.TextColor(stTxtCol), s.FontSize(10.5))
-							theme.Dim("· " + trunc(proj, 14))
-							ui.Column().Style(s.Grow(1)).Children(func() {})
-							if t.Status == "running" || t.Status == "repairing" || t.Status == "verifying" {
-								theme.Dim(itoa(int(t.Attempt)) + " 轮")
-							}
+		ui.Dynamic(func() {
+			selBg := s.RGBA(0, 0, 0, 0)
+			barC := s.RGBA(0, 0, 0, 0)
+			titleC := s.Hex("#D8DFEA")
+			if st.ActiveTab.Get() == "task" && st.SelectedID.Get() == tid {
+				selBg = s.Hex("#18253A")
+				barC = theme.Accent
+				titleC = s.Hex("#FFFFFF")
+			}
+			ui.Button("").Label(trunc(title, 40)).OnClick(func() { st.SelectTask(tid) }).Style(
+				s.Width(s.Fill), s.Background(selBg), s.BorderWidth(0), s.Radius(6), s.Padding(0),
+				s.Align(s.Start), s.Hover(s.Background(theme.HoverBg)),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Padding(0)).Children(func() {
+					ui.Column().Style(s.Width(2.5), s.Height(46), s.Background(barC), s.Radius(2)).Children(func() {})
+					ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Grow(1), s.PaddingX(8), s.PaddingY(8)).Children(func() {
+						theme.Icon(iconName, 13.5, iconCol).Style(s.PaddingY(2))
+						ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+							ui.Text(trunc(title, 22)).Style(s.TextColor(titleC), s.FontSize(12.5), s.FontWeight(500), s.NoWrap(true))
+							ui.Row().Style(s.Gap(5), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+								ui.Text(theme.StatusCN(t.Status)).Style(s.TextColor(stTxtCol), s.FontSize(10.5))
+								theme.Dim("· " + trunc(proj, 14))
+								ui.Column().Style(s.Grow(1)).Children(func() {})
+								if t.Status == "running" || t.Status == "repairing" || t.Status == "verifying" {
+									theme.Dim(itoa(int(t.Attempt)) + " 轮")
+								}
+							})
 						})
 					})
 				})

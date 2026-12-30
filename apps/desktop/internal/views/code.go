@@ -34,6 +34,7 @@ func CodeView(st *store.Store) {
 				})
 				theme.Divider()
 				ui.Dynamic(func() {
+					selPath := st.Code.SelPath.Get()
 					entries := st.Code.Entries.Get()
 					if sErr := st.Code.TreeErr.Get(); sErr != "" {
 						ui.Column().Style(s.Padding(10)).Children(func() { theme.TextLabel(sErr, 12, theme.Bad) })
@@ -53,7 +54,7 @@ func CodeView(st *store.Store) {
 										name = name + "/"
 										fg = theme.AccentFg
 									}
-									sel := !e.IsDir && e.Path == st.Code.SelPath.Get()
+									sel := !e.IsDir && e.Path == selPath
 									bg := theme.Card
 									if sel {
 										bg = theme.AccentBg
@@ -72,9 +73,10 @@ func CodeView(st *store.Store) {
 			ui.Column().Style(s.Grow(1), s.Background(theme.CodeWell), s.BorderWidth(1), s.BorderColor(theme.Border), s.Radius(8), s.Padding(12), s.Gap(8)).Children(func() {
 				ui.Dynamic(func() {
 					if p := st.Code.SelPath.Get(); p != "" {
+						truncated := st.Code.Truncated.Get()
 						ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
 							theme.MonoText(p, 12, theme.AccentFg)
-							if st.Code.Truncated.Get() {
+							if truncated {
 								theme.Badge("大文件预览已截断至 512KB", "warn")
 							}
 						})

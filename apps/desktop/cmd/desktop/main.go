@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"wb/desktop/internal/app"
 	"wb/desktop/internal/model"
 	"wb/desktop/internal/rpc"
 	"wb/desktop/internal/store"
@@ -91,23 +92,24 @@ func main() {
 		os.Exit(runSelfTest(*socket))
 	}
 
-	st := store.New(nil)
 	c := rpc.NewClient(*socket)
-	st = store.New(c)
+	st := store.New(c)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	mygo.App.WhenReady(func() {
 		st.LocalSocket = *socket
-		st.Settings.EndpointText.Set("本地 UDS · " + *socket)
-		st.BindClient(ctx, c)
-		st.RefreshOverview()
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "Workbench · Super-agent 控制台",
+			Title:     "Workbench",
 			Width:     1440,
 			Height:    920,
 			MinWidth:  1080,
 			MinHeight: 720,
-			Content:   viewsContent(st),
+			Content: ui.View(app.Mount(st, func() {
+				st.Settings.EndpointText.Set("本地 UDS · " + *socket)
+				st.BindClient(ctx, c)
+			}, func() {
+				views.Shell(st)()
+			})),
 		})
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -117,8 +119,4 @@ func main() {
 		os.Exit(1)
 	}
 	c.Close()
-}
-
-func viewsContent(st *store.Store) *ui.Content {
-	return ui.View(views.Shell(st))
 }

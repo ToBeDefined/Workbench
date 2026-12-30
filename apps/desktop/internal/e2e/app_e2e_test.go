@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"wb/desktop/internal/app"
 	"wb/desktop/internal/rpc"
 	"wb/desktop/internal/store"
 	"wb/desktop/internal/views"
@@ -81,10 +82,24 @@ for raw in sys.stdin:
             awaiting_ui = mid
             send({"type":"agent_start"})
             send({"type":"extension_ui_request", "id": f"uireq_{n}", "method": "select", "title": ptitle, "message": pcmd, "command": pcmd, "options": ["允许一次", "本任务允许", "拒绝"]})
+        elif mode == "stream_burst":
+            import time
+            send({"type":"agent_start"})
+            for k in range(320):
+                send({"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"text_delta","delta":f"片段{k} "}})
+                if k % 20 == 0:
+                    send({"type":"tool_execution_start","toolCallId":f"tc_{n}_{k}","toolName":"bash","args":{"command":"go test ./..."}})
+                    send({"type":"tool_execution_end","toolCallId":f"tc_{n}_{k}","toolName":"bash","isError":False,"result":"ok"})
+                time.sleep(0.008)
+            write_result("42\n")
+            send({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"并发风暴完成 result=42"}],"usage":{"totalTokens":500}}})
+            finish_turn(mid)
         else:
             write_result("42\n")
             txt = "已修复 result=42"
             send({"type":"agent_start"})
+            send({"type":"tool_execution_start","toolCallId":"tc_lie","toolName":"bash","args":{"command":"go test ./..."}})
+            send({"type":"tool_execution_end","toolCallId":"tc_lie","toolName":"bash","isError":n==1,"result":"ok"})
             send({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":txt}],"usage":{"totalTokens":50}}})
             finish_turn(mid)
     elif t == "abort":
@@ -98,7 +113,7 @@ func startRustServer(t *testing.T) (socketPath string, repoDir string) {
 	absBin := os.Getenv("WB_SERVER_BIN")
 	if absBin == "" {
 		cwd, _ := os.Getwd()
-		root := filepath.Clean(filepath.Join(cwd, "..", "..", ".."))
+		root := filepath.Clean(filepath.Join(cwd, "..", "..", "..", ".."))
 		for _, cand := range []string{
 			filepath.Join(root, "native", "target", "debug", "wb-server"),
 			filepath.Join(root, ".workbench-local", "rust-target", "debug", "wb-server"),
@@ -207,19 +222,12 @@ func mountTaskFirstApp(t *testing.T, socketPath string) (*store.Store, *ui.Teste
 	t.Cleanup(func() { client.Close() })
 	st := store.New(client)
 
-	var capturedCtx *ui.Context
-	tst := ui.NewTester(func() {
-		if capturedCtx == nil {
-			capturedCtx = ui.Current()
-		}
+	tst := ui.NewTester(app.Mount(st, func() {
+		st.BindClient(ctx, client)
+	}, func() {
 		views.Shell(st)()
-	}, 1440, 960)
+	}), 1440, 960)
 	t.Cleanup(func() { tst.Close() })
-	if capturedCtx == nil {
-		t.Fatal("ui.Current context not captured during mount")
-	}
-	st.SetPoster(func(f func()) { capturedCtx.Post(f) })
-	st.BindClient(ctx, client)
 	if !advanceUntil(tst, 8*time.Second, func() bool { return st.Connected.Get() }) {
 		t.Fatal("store did not become connected")
 	}
@@ -468,6 +476,91 @@ func TestTaskInlineGateBannerEndToEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repoDir, ".perm-response.json")); err != nil {
 		t.Fatalf("fake omp never received extension_ui_response after gate approval: %v", err)
+	}
+	assertNoWebViewSymbols(t)
+}
+
+func TestInteractiveTypingDuringPushStorm(t *testing.T) {
+	socketPath, repoDir := startRustServer(t)
+	st, tst := mountTaskFirstApp(t, socketPath)
+
+	if err := os.WriteFile(filepath.Join(repoDir, ".fake-plan.json"), []byte(`{"mode":"stream_burst"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tid := openComposerAndLaunch(t, tst, st, repoDir, "在高频流式推送下保持界面与输入稳定")
+
+	steerPh := "给这个任务补充指令、纠正方向或追加要求…"
+	searchPh := "搜索任务、目标或目录…"
+
+	// Storm window overlaps 320 text_delta pushes, 32 tool start/end pairs (context.events
+	// writes + debounce timers) and domain refresh broadcasts while we type, click tabs,
+	// and open/close the composer modal — the exact pattern that used to panic off-thread.
+	deadline := time.Now().Add(4 * time.Second)
+	step := 0
+	for time.Now().Before(deadline) {
+		step++
+		steps := step
+		switch steps % 12 {
+		case 0:
+			_ = tst.Focus(steerPh)
+			tst.Type("补充")
+		case 1:
+			tst.Type("并发约束")
+		case 2:
+			st.SetDetailTab("changes")
+		case 3:
+			st.SetDetailTab("verify")
+		case 4:
+			st.SetDetailTab("context")
+		case 5:
+			st.SetDetailTab("session")
+		case 6:
+			_ = tst.Focus(searchPh)
+			tst.Type("修复")
+		case 7:
+			st.TV.TaskSearch.Set("")
+			st.TV.ComposerOpen.Set(true)
+		case 8:
+			st.TV.ComposerOpen.Set(false)
+		default:
+			st.SetDetailTab("session")
+		}
+		tst.Advance(30 * time.Millisecond)
+		tst.Frame()
+		time.Sleep(12 * time.Millisecond)
+	}
+
+	st.TV.ComposerOpen.Set(false)
+	st.TV.TaskSearch.Set("")
+	st.SetDetailTab("session")
+	st.SteerText.Set("")
+	st.LoadTaskTimeline(tid)
+
+	advanceUntil(tst, 8*time.Second, func() bool { return st.Ledger.Get().Task.Status == "done" })
+	tst.Advance(60 * time.Millisecond)
+	tst.Frame()
+
+	if _, found := tst.Find("发送插话"); !found {
+		t.Fatal("UI is not intact after push storm + typing: 发送插话 button missing")
+	}
+	if st.Connected.Get() != true {
+		t.Fatal("lost connection during push storm")
+	}
+	// Real persisted timeline should include tool events and agent message via tail=true.
+	if !advanceUntil(tst, 5*time.Second, func() bool {
+		items := st.TV.Timeline.Get()
+		hasTool, hasAgent := false, false
+		for _, it := range items {
+			if it.Kind == "tool" {
+				hasTool = true
+			}
+			if it.Kind == "agent" && strings.Contains(it.Text, "result=42") {
+				hasAgent = true
+			}
+		}
+		return hasTool && hasAgent
+	}) {
+		t.Fatalf("timeline missing tool/agent items after storm: n=%d", len(st.TV.Timeline.Get()))
 	}
 	assertNoWebViewSymbols(t)
 }

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"wb/desktop/internal/rpc"
 )
 
 type mockCall struct {
@@ -69,21 +71,98 @@ func (m *mockCaller) count(method string) int {
 	return n
 }
 
+// uiPump mirrors MyGo's main-thread Context.Post: callbacks are queued by worker
+// goroutines and executed strictly on the test goroutine when drained.
+type uiPump struct {
+	mu     sync.Mutex
+	q      []func()
+	closed bool
+}
+
+func (p *uiPump) post(f func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.q = append(p.q, f)
+}
+
+func (p *uiPump) drain() {
+	for {
+		p.mu.Lock()
+		if len(p.q) == 0 || p.closed {
+			p.mu.Unlock()
+			return
+		}
+		f := p.q[0]
+		p.q[0] = nil
+		p.q = p.q[1:]
+		p.mu.Unlock()
+		f()
+	}
+}
+
+func (p *uiPump) close() {
+	p.mu.Lock()
+	p.closed = true
+	p.q = nil
+	p.mu.Unlock()
+}
+
+var unitPumps struct {
+	sync.Mutex
+	list []*uiPump
+}
+
+func drainUnitPumps() {
+	unitPumps.Lock()
+	list := append([]*uiPump(nil), unitPumps.list...)
+	unitPumps.Unlock()
+	for _, p := range list {
+		p.drain()
+	}
+}
+
+func newUnitStore(t *testing.T, caller rpc.Caller) *Store {
+	t.Helper()
+	s := New(caller)
+	p := &uiPump{}
+	s.SetPoster(p.post)
+	unitPumps.Lock()
+	unitPumps.list = append(unitPumps.list, p)
+	unitPumps.Unlock()
+	t.Cleanup(func() {
+		p.close()
+		unitPumps.Lock()
+		for i, q := range unitPumps.list {
+			if q == p {
+				unitPumps.list = append(unitPumps.list[:i], unitPumps.list[i+1:]...)
+				break
+			}
+		}
+		unitPumps.Unlock()
+	})
+	return s
+}
+
 func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
+		drainUnitPumps()
 		if cond() {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	drainUnitPumps()
 	t.Fatal("condition not met before timeout")
 }
 
 func TestLaunchDefaultsToAutonomyAndSplitsVerifyCommands(t *testing.T) {
 	mc := &mockCaller{}
-	s := New(mc)
+	s := newUnitStore(t, mc)
 	s.LaunchGoal.Set("  修复优惠券并发抵扣  ")
 	s.LaunchVerify.Set("go test ./...\npnpm test; ./gradlew test\n")
 	s.LaunchIso.Set("pool")
@@ -119,8 +198,9 @@ func TestLaunchDefaultsToAutonomyAndSplitsVerifyCommands(t *testing.T) {
 
 func TestEmptyGoalRejectedWithoutRPC(t *testing.T) {
 	mc := &mockCaller{}
-	s := New(mc)
+	s := newUnitStore(t, mc)
 	s.LaunchFromForm()
+	drainUnitPumps()
 	if mc.count("workbench.launch") != 0 {
 		t.Fatal("empty goal must not call RPC")
 	}
@@ -131,7 +211,7 @@ func TestEmptyGoalRejectedWithoutRPC(t *testing.T) {
 
 func TestSteerModesAndGateDigestForwarded(t *testing.T) {
 	mc := &mockCaller{}
-	s := New(mc)
+	s := newUnitStore(t, mc)
 	s.SelectedID.Set("task_steer")
 	s.SteerText.Set("只改订单层，不要动公共接口")
 	s.SteerMode.Set("steer")
@@ -152,12 +232,14 @@ func TestSteerModesAndGateDigestForwarded(t *testing.T) {
 
 func TestDebounceCoalescesBursts(t *testing.T) {
 	mc := &mockCaller{}
-	s := New(mc)
+	s := newUnitStore(t, mc)
 	for i := 0; i < 50; i++ {
 		s.scheduleRefresh("task_x")
 		time.Sleep(2 * time.Millisecond)
 	}
 	time.Sleep(500 * time.Millisecond)
+	drainUnitPumps()
+	time.Sleep(30 * time.Millisecond)
 	if n := mc.count("workbench.overview"); n > 2 {
 		t.Fatalf("debounce expected <=2 overview refreshes for burst, got %d", n)
 	}
@@ -168,7 +250,7 @@ type errCaller struct{}
 func (errCaller) Call(string, any, any) error { return errors.New("offline") }
 
 func TestOfflineLaunchSetsErrorNotice(t *testing.T) {
-	s := New(errCaller{})
+	s := newUnitStore(t, errCaller{})
 	s.LaunchGoal.Set("测试离线失败")
 	s.LaunchFromForm()
 	waitUntil(t, 2*time.Second, func() bool { return s.NoticeTone.Get() == "bad" })
@@ -178,7 +260,7 @@ func TestOfflineLaunchSetsErrorNotice(t *testing.T) {
 }
 
 func TestLaunchDriverSelectionIncludesCustomAcpCommand(t *testing.T) {
-	s := New(nil)
+	s := newUnitStore(t, nil)
 	if got := s.resolveDriverKind(); got != "omp-rpc" {
 		t.Fatalf("default driver must be omp-rpc, got %q", got)
 	}

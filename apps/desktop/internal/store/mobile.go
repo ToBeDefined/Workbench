@@ -263,9 +263,11 @@ func (s *Store) refreshSoonAfterMobile() {
 		go func(d time.Duration) {
 			time.Sleep(d)
 			s.LoadRecentMobileRuns()
-			if tid := s.SelectedID.Get(); tid != "" {
-				s.LoadMobileRunsFor(tid)
-			}
+			s.onUI(func() {
+				if tid := s.SelectedID.Get(); tid != "" {
+					s.LoadMobileRunsFor(tid)
+				}
+			})
 		}(t)
 	}
 }

@@ -26,11 +26,15 @@ cargo build --manifest-path native/Cargo.toml -p wb-server --bins
 echo "==> [2/6] cargo test native workspace (native crates unit tests + wb-server integration suites)"
 cargo test --manifest-path native/Cargo.toml --workspace -- --test-threads=4
 
-echo "==> [3/6] MyGo Go App vet + unit tests + headless ui.NewTester E2E vs real Rust wb-server"
+echo "==> [3/6] MyGo uivet static checks + go vet + race-enabled unit & headless E2E vs real Rust wb-server"
+(
+  cd "$REPO/tools/uivet"
+  go run . "$REPO/apps/desktop"
+)
 (
   cd apps/desktop
   go vet ./...
-  WB_SERVER_BIN="$BINS/wb-server" go test -count=1 ./...
+  WB_SERVER_BIN="$BINS/wb-server" go test -race -count=1 ./...
 )
 
 echo "==> [4/6] Build Workbench.app (zero WebView) + codesign verify + .app binary --self-test"

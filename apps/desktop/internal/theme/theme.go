@@ -50,7 +50,8 @@ var windowTheme = buildWindowTheme()
 // style.Palette tokens (buttons, dialogs, markdown, inputs) never fall back to light.
 func EnsureWindowTheme() {
 	c := ui.Current()
-	if c.Theme() != windowTheme {
+	curTheme := ui.Untrack(func() *ui.Theme { return c.Theme() })
+	if curTheme != windowTheme {
 		c.SetTheme(windowTheme)
 	}
 }

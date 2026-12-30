@@ -46,11 +46,13 @@ func CreateDraftMRDialog(st *store.Store) {
 		theme.Divider()
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 			theme.Btn("取消", false, func() { st.TV.DraftMROpen.Set(false) })
-			lbl := "创建 Draft MR"
-			if st.MR.DraftBusy.Get() {
-				lbl = "正在创建…"
-			}
-			theme.BtnIcon("pr", lbl, true, func() { st.CreateDraftMR() })
+			ui.Dynamic(func() {
+				lbl := "创建 Draft MR"
+				if st.MR.DraftBusy.Get() {
+					lbl = "正在创建…"
+				}
+				theme.BtnIcon("pr", lbl, true, func() { st.CreateDraftMR() })
+			})
 		})
 	})
 }
@@ -129,6 +131,19 @@ func MRGlobalView(st *store.Store) {
 						theme.Muted("选择左侧 MR 查看变更 Diff。")
 						return
 					}
+					selIdx := st.MR.DiffSelIdx.Get()
+					layout := st.MR.DiffLayout.Get()
+					if selIdx < 0 || selIdx >= len(files) {
+						selIdx = 0
+					}
+					f := files[selIdx]
+					ds := &editor.DiffState{
+						Old:          editor.NewBuffer(f.OldContent),
+						New:          editor.NewBuffer(f.NewContent),
+						Layout:       diffLayoutOf(layout),
+						ContextLines: 4,
+						Theme:        theme.EditorTheme,
+					}
 					ui.Column().Style(s.Gap(8)).Children(func() {
 						ui.Row().Style(s.Gap(4)).Children(func() {
 							for fi := range files {
@@ -136,21 +151,9 @@ func MRGlobalView(st *store.Store) {
 									break
 								}
 								iCopy := fi
-								theme.Pill(baseName(files[fi].Path), fi == st.MR.DiffSelIdx.Get(), func() { st.MR.DiffSelIdx.Set(iCopy) }).Style(s.PaddingX(7), s.PaddingY(3))
+								theme.Pill(baseName(files[fi].Path), fi == selIdx, func() { st.MR.DiffSelIdx.Set(iCopy) }).Style(s.PaddingX(7), s.PaddingY(3))
 							}
 						})
-						idx := st.MR.DiffSelIdx.Get()
-						if idx < 0 || idx >= len(files) {
-							idx = 0
-						}
-						f := files[idx]
-						ds := &editor.DiffState{
-							Old:          editor.NewBuffer(f.OldContent),
-							New:          editor.NewBuffer(f.NewContent),
-							Layout:       diffLayoutOf(st.MR.DiffLayout.Get()),
-							ContextLines: 4,
-							Theme:        theme.EditorTheme,
-						}
 						ui.Column().Style(s.Background(theme.CodeWell), s.BorderWidth(1), s.BorderColor(theme.Border), s.Radius(8), s.Height(540)).Children(func() {
 							editor.DiffView(ds).Style(s.Width(s.Fill), s.Height(s.Fill))
 							ds.Refresh()

@@ -31,14 +31,15 @@ func ChangesTab(st *store.Store) {
 				})
 				ui.Dynamic(func() {
 					if st.TV.ChangesSource.Get() == "mr" {
+						list := st.MR.List.Get()
+						mrSel := st.MR.SelIdx.Get()
 						ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 							ui.TextInput(st.MR.ProjectID).Placeholder("项目 ID").Style(theme.InputBox, s.Width(90), s.Height(27))
 							theme.BtnSmall("加载 MR", false, func() { st.LoadGitLabMrs() })
-							list := st.MR.List.Get()
 							for i := 0; i < minInt(len(list), 5); i++ {
 								m := list[i]
 								iCopy := i
-								theme.Pill("!"+itoa64(m.IID), iCopy == st.MR.SelIdx.Get(), func() { st.SelectMR(iCopy) }).Style(s.PaddingX(7), s.PaddingY(3))
+								theme.Pill("!"+itoa64(m.IID), iCopy == mrSel, func() { st.SelectMR(iCopy) }).Style(s.PaddingX(7), s.PaddingY(3))
 							}
 						})
 					}
@@ -121,6 +122,7 @@ func ChangesTab(st *store.Store) {
 						idx = 0
 					}
 					f := files[idx]
+					layout := st.DiffLayout.Get()
 					ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
 						ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center), s.PaddingX(12), s.PaddingY(6), s.Background(theme.CodeWell), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.BorderSoft)).Children(func() {
 							theme.MonoText(f.Path, 11.5, theme.Text)
@@ -133,7 +135,7 @@ func ChangesTab(st *store.Store) {
 							ds := &editor.DiffState{
 								Old:          editor.NewBuffer(f.OldContent),
 								New:          editor.NewBuffer(f.NewContent),
-								Layout:       diffLayoutOf(st.DiffLayout.Get()),
+								Layout:       diffLayoutOf(layout),
 								ContextLines: 4,
 								Theme:        theme.EditorTheme,
 							}
@@ -242,6 +244,8 @@ func VerifyTab(st *store.Store) {
 					return
 				}
 				r := runs[idx]
+				shotPath := st.Mobile.ShotPath.Get()
+				shotBM := st.Mobile.ShotBitmap.Get()
 				ui.Column().Style(s.Gap(6)).Children(func() {
 					ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
 						theme.SectionTitle("运行步骤 (" + itoa(len(r.Steps)) + ")")
@@ -258,18 +262,18 @@ func VerifyTab(st *store.Store) {
 						ui.Row().Style(s.Gap(5)).Children(func() {
 							for si, sp := range r.Screenshots {
 								p := sp
-								theme.Pill("图 "+itoa(si+1), st.Mobile.ShotPath.Get() == p, func() { st.SelectMobileShot(p) }).Style(s.PaddingX(7), s.PaddingY(3))
+								theme.Pill("图 "+itoa(si+1), shotPath == p, func() { st.SelectMobileShot(p) }).Style(s.PaddingX(7), s.PaddingY(3))
 							}
 						})
 					}
 				})
 
 				ui.Column().Style(s.Grow(1), s.Background(theme.CodeWell), s.BorderWidth(1), s.BorderColor(theme.BorderSoft), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Width(s.Fill)).Children(func() {
-					if bm := st.Mobile.ShotBitmap.Get(); bm != nil {
+					if shotBM != nil {
 						ui.Column().Style(s.Width(268), s.Height(546), s.Background(theme.BgSide), s.BorderWidth(2), s.BorderColor(s.Hex("#2B384A")), s.Radius(24), s.Padding(6)).Children(func() {
-							ui.Image(bm).Style(s.Width(s.Fill), s.Height(s.Fill))
+							ui.Image(shotBM).Style(s.Width(s.Fill), s.Height(s.Fill))
 						})
-						theme.Dim(trunc(st.Mobile.ShotPath.Get(), 72))
+						theme.Dim(trunc(shotPath, 72))
 					} else {
 						theme.Muted("暂无截图")
 					}

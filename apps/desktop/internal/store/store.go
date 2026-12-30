@@ -273,50 +273,56 @@ func (s *Store) handlePush(channel string, raw json.RawMessage) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return
 	}
-
-	if channel == "wb_domain_events" {
-		if f := s.onPushEvent; f != nil {
-			f(m)
+	s.onUI(func() {
+		if channel == "wb_domain_events" {
+			if f := s.onPushEvent; f != nil {
+				f(m)
+			}
+			tid, _ := m["taskId"].(string)
+			s.scheduleRefreshNow(tid)
+			return
 		}
-		tid, _ := m["taskId"].(string)
-		s.scheduleRefresh(tid)
-		return
-	}
-	if channel == "wb_hub_push" {
-		topic, _ := m["_topic"].(string)
-		if strings.HasPrefix(topic, "task_stream:") {
-			tid := strings.TrimPrefix(topic, "task_stream:")
-			kind, _ := m["kind"].(string)
-			if tid == s.SelectedID.Get() {
-				if kind == "text_delta" {
+		if channel == "wb_hub_push" {
+			topic, _ := m["_topic"].(string)
+			if strings.HasPrefix(topic, "task_stream:") {
+				tid := strings.TrimPrefix(topic, "task_stream:")
+				kind, _ := m["kind"].(string)
+				if tid == s.SelectedID.Get() && kind == "text_delta" {
 					txt, _ := m["text"].(string)
 					if txt != "" {
-						s.onUI(func() {
-							s.StreamText.Set(s.StreamText.Get() + txt)
-						})
+						s.StreamText.Set(s.StreamText.Get() + txt)
 					}
 				}
 			}
 		}
-	}
+	})
 }
 
+// scheduleRefresh coalesces bursty push notifications; safe to call from any goroutine.
 func (s *Store) scheduleRefresh(taskID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.onUI(func() { s.scheduleRefreshNow(taskID) })
+}
+
+// scheduleRefreshNow runs on the UI thread; timer callbacks re-enter via onUI.
+func (s *Store) scheduleRefreshNow(taskID string) {
 	if s.debounceTimer == nil {
 		s.debounceTimer = time.AfterFunc(220*time.Millisecond, func() {
-			s.RefreshOverview()
-			s.mu.Lock()
-			s.debounceTimer = nil
-			s.mu.Unlock()
+			s.onUI(func() {
+				s.debounceTimer = nil
+				s.RefreshOverview()
+			})
 		})
 	}
 	if taskID != "" && taskID == s.SelectedID.Get() {
 		if s.ledgerTimer != nil {
 			s.ledgerTimer.Stop()
 		}
-		s.ledgerTimer = time.AfterFunc(250*time.Millisecond, func() { s.RefreshLedger() })
+		s.ledgerTimer = time.AfterFunc(250*time.Millisecond, func() {
+			s.onUI(func() {
+				s.ledgerTimer = nil
+				s.RefreshLedger()
+			})
+		})
 	}
 }
 
@@ -327,34 +333,36 @@ func (s *Store) SetTab(tab string) {
 	case "overview", "attention":
 		tab = "board"
 	}
-	s.onUI(func() { s.ActiveTab.Set(tab) })
-	switch tab {
-	case "task":
-		s.RefreshOverview()
-		if s.SelectedID.Get() != "" {
-			s.RefreshLedger()
-			s.LoadDiffFor(s.SelectedID.Get())
-			s.LoadMobileRunsFor(s.SelectedID.Get())
+	s.onUI(func() {
+		s.ActiveTab.Set(tab)
+		switch tab {
+		case "task":
+			s.RefreshOverview()
+			if tid := s.SelectedID.Get(); tid != "" {
+				s.RefreshLedger()
+				s.LoadDiffFor(tid)
+				s.LoadMobileRunsFor(tid)
+			}
+		case "board":
+			s.RefreshOverview()
+		case "pool":
+			s.RefreshResources()
+			s.RefreshMobileDevices()
+		case "gates":
+			s.RefreshGates()
+		case "mr":
+			s.InitMRDefaults()
+		case "code":
+			if s.Code.Root.Get() == "" {
+				s.OpenCodeRoot("")
+			} else {
+				s.LoadCodeTree(s.Code.Subdir.Get())
+			}
+		case "settings":
+			s.PrepareDPoPKeyForUI()
+			s.LoadGitLabSettings()
 		}
-	case "board":
-		s.RefreshOverview()
-	case "pool":
-		s.RefreshResources()
-		s.RefreshMobileDevices()
-	case "gates":
-		s.RefreshGates()
-	case "mr":
-		s.InitMRDefaults()
-	case "code":
-		if s.Code.Root.Get() == "" {
-			s.OpenCodeRoot("")
-		} else {
-			s.LoadCodeTree(s.Code.Subdir.Get())
-		}
-	case "settings":
-		s.PrepareDPoPKeyForUI()
-		s.LoadGitLabSettings()
-	}
+	})
 }
 
 func (s *Store) RefreshOverview() {
@@ -393,21 +401,25 @@ func (s *Store) RefreshGates() {
 }
 
 func (s *Store) RefreshLedger() {
-	tid := s.SelectedID.Get()
-	if tid == "" {
-		return
-	}
-	go func() {
-		var m model.Mission
-		if err := s.getCaller().Call("workbench.mission", map[string]any{"taskId": tid}, &m); err != nil {
+	s.onUI(func() {
+		tid := s.SelectedID.Get()
+		if tid == "" {
 			return
 		}
-		if s.SelectedID.Get() != tid {
-			return
-		}
-		s.onUI(func() { s.Ledger.Set(m) })
-		s.LoadTaskTimeline(tid)
-	}()
+		go func() {
+			var m model.Mission
+			if err := s.getCaller().Call("workbench.mission", map[string]any{"taskId": tid}, &m); err != nil {
+				return
+			}
+			s.onUI(func() {
+				if s.SelectedID.Get() != tid {
+					return
+				}
+				s.Ledger.Set(m)
+			})
+			s.LoadTaskTimeline(tid)
+		}()
+	})
 }
 
 func (s *Store) RefreshResources() {
@@ -666,41 +678,47 @@ func (s *Store) SwitchHarness(target string) {
 }
 
 func (s *Store) LoadDiff() {
-	s.LoadDiffFor(s.SelectedID.Get())
+	s.onUI(func() { s.LoadDiffFor(s.SelectedID.Get()) })
 }
 
 func (s *Store) LoadDiffFor(taskID string) {
-	p := map[string]any{}
-	if taskID != "" {
-		p["taskId"] = taskID
-	} else if c := strings.TrimSpace(s.LaunchCwd.Get()); c != "" {
-		p["cwd"] = c
-	} else {
-		return
-	}
-	go func() {
-		var res struct {
-			Files []model.DiffFile `json:"files"`
-		}
-		if err := s.getCaller().Call("repo.diff", p, &res); err != nil {
-			s.setNotice("加载 Diff 失败: "+err.Error(), "bad")
+	s.onUI(func() {
+		p := map[string]any{}
+		if taskID != "" {
+			p["taskId"] = taskID
+		} else if c := strings.TrimSpace(s.LaunchCwd.Get()); c != "" {
+			p["cwd"] = c
+		} else {
 			return
 		}
-		s.onUI(func() {
-			s.DiffFiles.Set(res.Files)
-			if s.DiffSelIdx.Get() >= len(res.Files) {
-				s.DiffSelIdx.Set(0)
-			}
-		})
-	}()
+		go s.fetchDiff(p)
+	})
+}
+
+func (s *Store) fetchDiff(p map[string]any) {
+	var res struct {
+		Files []model.DiffFile `json:"files"`
+	}
+	if err := s.getCaller().Call("repo.diff", p, &res); err != nil {
+		s.setNotice("加载 Diff 失败: "+err.Error(), "bad")
+		return
+	}
+	s.onUI(func() {
+		s.DiffFiles.Set(res.Files)
+		if s.DiffSelIdx.Get() >= len(res.Files) {
+			s.DiffSelIdx.Set(0)
+		}
+	})
 }
 
 func (s *Store) OpenDiffForTask(taskID string) {
-	if taskID != "" {
-		s.SelectedID.Set(taskID)
-	}
-	s.onUI(func() { s.ActiveTab.Set("diff") })
-	s.LoadDiffFor(taskID)
+	s.onUI(func() {
+		if taskID != "" {
+			s.SelectedID.Set(taskID)
+		}
+		s.ActiveTab.Set("diff")
+		s.LoadDiffFor(taskID)
+	})
 }
 
 func (s *Store) ImportPool() {

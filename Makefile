@@ -9,7 +9,8 @@ build:
 
 test: build
 	$(CARGO) test --manifest-path native/Cargo.toml --workspace
-	cd apps/desktop && $(GO) vet ./... && WB_SERVER_BIN="$(CURDIR)/native/target/debug/wb-server" $(GO) test -count=1 ./...
+	cd tools/uivet && $(GO) run . "$(CURDIR)/apps/desktop"
+	cd apps/desktop && $(GO) vet ./... && WB_SERVER_BIN="$(CURDIR)/native/target/debug/wb-server" $(GO) test -race -count=1 ./...
 	python3 clients/tern-plugin/scripts/verify.py --mode smoke
 
 verify:

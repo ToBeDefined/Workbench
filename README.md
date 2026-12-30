@@ -50,7 +50,7 @@ make verify
 通过时最后一行输出：`ALL_OFFLINE_VERIFICATION_PASSED`。它会自动跑完：
 
 1. Rust `wb-server`、`wb`、`wb-stdio-bridge` 构建与全 workspace 测试（含真实 SQLite WAL、git worktree、假 omp RPC v2 与假 ACP stdio 集成测试）。
-2. Go `go vet` + 单元测试 + `ui.NewTester` **无窗口**端到端测试（挂载任务第一维度真实界面连接真实 `wb-server` 子进程跑通模态发起、两轮自修复、最近事件时间线、跨子标签置顶 Gate 横幅批准、任务内插话、代码 Diff 与上下文胶囊预览）。
+2. MyGo 官方 `uivet` 静态检查（0 问题）+ Go `go vet` + `go test -race` 全量测试（单元测试 + `ui.NewTester` **无窗口**端到端测试，挂载与正式 App 共用的 `app.Mount` 连接真实 `wb-server`：跑通模态发起、两轮自修复、最近事件时间线、跨子标签置顶 Gate 横幅批准、任务内插话、代码 Diff、上下文胶囊预览，以及「高频流式推送风暴中连续打字、切标签、开关弹窗」零数据竞争压力测试）。
 3. `Workbench.app` 打包、`codesign --verify`、以及 `.app` 二进制 `--self-test`（不弹窗自检连 Server）。
 4. `wb` CLI 通过 UDS 做 `doctor` / `launch` / `overview` 冒烟测试，并刷新 `contracts/wb-server-schemas.json`。
 5. Tern Luau 插件 7 个单测、`smoke` 与 `typecheck`。

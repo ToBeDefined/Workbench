@@ -150,11 +150,13 @@ func renderStepUpDialog(st *store.Store) {
 		theme.Divider()
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 			theme.Btn("取消", false, func() { st.CloseStepUp() })
-			lbl := "验证并重试审批"
-			if st.Settings.StepUpBusy.Get() {
-				lbl = "正在验证…"
-			}
-			theme.BtnIcon("check", lbl, true, func() { st.SubmitStepUp() })
+			ui.Dynamic(func() {
+				lbl := "验证并重试审批"
+				if st.Settings.StepUpBusy.Get() {
+					lbl = "正在验证…"
+				}
+				theme.BtnIcon("check", lbl, true, func() { st.SubmitStepUp() })
+			})
 		})
 	})
 }

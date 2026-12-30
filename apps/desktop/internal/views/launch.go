@@ -41,32 +41,40 @@ func NewTaskComposerDialog(st *store.Store) {
 		// Labeled contract rows — each option group says what it controls.
 		optionRow("模式", func() {
 			m := st.LaunchMode.Get()
-			theme.Pill("自主闭环", m == "autonomy", func() { st.LaunchMode.Set("autonomy") })
-			theme.Pill("工作流编排", m == "workflow", func() { st.LaunchMode.Set("workflow") })
-			theme.Pill("交互会话", m == "session", func() { st.LaunchMode.Set("session") })
+			optionPills(func() {
+				theme.Pill("自主闭环", m == "autonomy", func() { st.LaunchMode.Set("autonomy") })
+				theme.Pill("工作流编排", m == "workflow", func() { st.LaunchMode.Set("workflow") })
+				theme.Pill("交互会话", m == "session", func() { st.LaunchMode.Set("session") })
+			})
 		})
 		optionRow("隔离", func() {
 			iso := st.LaunchIso.Get()
-			theme.Pill("自动", iso == "auto", func() { st.LaunchIso.Set("auto") })
-			theme.Pill("worktree", iso == "worktree", func() { st.LaunchIso.Set("worktree") })
-			theme.Pill("目录池", iso == "pool", func() { st.LaunchIso.Set("pool") })
-			theme.Pill("原地互斥", iso == "in-place", func() { st.LaunchIso.Set("in-place") })
+			optionPills(func() {
+				theme.Pill("自动", iso == "auto", func() { st.LaunchIso.Set("auto") })
+				theme.Pill("worktree", iso == "worktree", func() { st.LaunchIso.Set("worktree") })
+				theme.Pill("目录池", iso == "pool", func() { st.LaunchIso.Set("pool") })
+				theme.Pill("原地互斥", iso == "in-place", func() { st.LaunchIso.Set("in-place") })
+			})
 		})
 		optionRow("档位", func() {
 			a := st.LaunchAuto.Get()
-			theme.Pill("A1", a == "A1", func() { st.LaunchAuto.Set("A1") })
-			theme.Pill("A2", a == "A2", func() { st.LaunchAuto.Set("A2") })
-			theme.Pill("A3", a == "A3", func() { st.LaunchAuto.Set("A3") })
-			theme.Pill("A4", a == "A4", func() { st.LaunchAuto.Set("A4") })
+			optionPills(func() {
+				theme.Pill("A1", a == "A1", func() { st.LaunchAuto.Set("A1") })
+				theme.Pill("A2", a == "A2", func() { st.LaunchAuto.Set("A2") })
+				theme.Pill("A3", a == "A3", func() { st.LaunchAuto.Set("A3") })
+				theme.Pill("A4", a == "A4", func() { st.LaunchAuto.Set("A4") })
+			})
 		})
 		optionRow("驱动", func() {
 			d := st.LaunchDriver.Get()
 			custom := st.LaunchAcpCmd.Get() != ""
-			theme.Pill("omp-rpc 主力", d == "omp-rpc" && !custom, func() { st.LaunchDriver.Set("omp-rpc"); st.LaunchAcpCmd.Set("") })
-			theme.Pill("ACP Agent", d != "omp-rpc" || custom, func() {
-				if st.LaunchDriver.Get() == "omp-rpc" {
-					st.LaunchDriver.Set("acp-v1")
-				}
+			optionPills(func() {
+				theme.Pill("omp-rpc 主力", d == "omp-rpc" && !custom, func() { st.LaunchDriver.Set("omp-rpc"); st.LaunchAcpCmd.Set("") })
+				theme.Pill("ACP Agent", d != "omp-rpc" || custom, func() {
+					if st.LaunchDriver.Get() == "omp-rpc" {
+						st.LaunchDriver.Set("acp-v1")
+					}
+				})
 			})
 			if d != "omp-rpc" || custom {
 				ui.TextInput(st.LaunchAcpCmd).Placeholder("自定义 ACP 启动命令").Style(theme.InputBox, s.Width(240), s.Height(29), s.FontSize(11.5))
@@ -74,8 +82,10 @@ func NewTaskComposerDialog(st *store.Store) {
 		})
 		optionRow("移动验证", func() {
 			on := st.LaunchMobileOn.Get()
-			theme.SmallIconBtn("phone", map[bool]string{true: "移动端闭环验收 · 开", false: "移动端闭环验收 · 关"}[on], on, func() {
-				st.LaunchMobileOn.Set(!on)
+			optionPills(func() {
+				theme.SmallIconBtn("phone", map[bool]string{true: "移动端闭环验收 · 开", false: "移动端闭环验收 · 关"}[on], on, func() {
+					st.LaunchMobileOn.Set(!on)
+				})
 			})
 			if on {
 				p := st.LaunchMobilePlat.Get()
@@ -89,11 +99,13 @@ func NewTaskComposerDialog(st *store.Store) {
 			theme.Dim("Cmd+Enter 发起 · Esc 关闭")
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				theme.Btn("取消", false, st.CloseComposer)
-				lbl := "开始执行任务"
-				if st.LaunchBusy.Get() {
-					lbl = "正在启动…"
-				}
-				theme.BtnIcon("play", lbl, true, func() { st.LaunchFromForm() })
+				ui.Dynamic(func() {
+					lbl := "开始执行任务"
+					if st.LaunchBusy.Get() {
+						lbl = "正在启动…"
+					}
+					theme.BtnIcon("play", lbl, true, func() { st.LaunchFromForm() })
+				})
 			})
 		})
 	})
@@ -104,10 +116,10 @@ func optionRow(label string, build func()) {
 		ui.Column().Style(s.Width(58)).Children(func() {
 			theme.TextLabel(label, 12, theme.TextSub)
 		})
-		ui.Dynamic(func() {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				build()
-			})
-		})
+		ui.Dynamic(build)
 	})
+}
+
+func optionPills(build func()) {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true), s.Grow(1)).Children(build)
 }
