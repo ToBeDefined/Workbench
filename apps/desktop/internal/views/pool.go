@@ -3,6 +3,7 @@ package views
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"wb/desktop/internal/components"
 	"wb/desktop/internal/store"
 	"wb/desktop/internal/theme"
 )
@@ -10,12 +11,13 @@ import (
 // ResourcesView is the sidebar-footer utility for directory pool and simulator resources.
 func ResourcesView(st *store.Store) {
 	ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
-		ui.Dynamic(func() {
-			sub := st.TV.PoolSubTab.Get()
-			ui.Row().Style(s.Gap(6)).Children(func() {
-				theme.Pill("目录池槽位", sub != "devices", func() { st.TV.PoolSubTab.Set("pool") })
-				theme.Pill("模拟器与移动验证", sub == "devices", func() { st.TV.PoolSubTab.Set("devices"); st.RefreshMobileDevices() })
-			})
+		ui.Row().Style(s.Gap(6)).Children(func() {
+			components.SlidingPills("资源与设备分段", st.TV.PoolSubTab, []string{"pool", "devices"}, []string{"目录池槽位", "模拟器与移动验证"}).Style(s.AlignSelf(s.Start))
+		})
+		ui.Watch(st.TV.PoolSubTab.Get, func(v string, _ string) {
+			if v == "devices" {
+				st.RefreshMobileDevices()
+			}
 		})
 		ui.Dynamic(func() {
 			if st.TV.PoolSubTab.Get() == "devices" {

@@ -276,3 +276,70 @@ MyGo 的响应式依赖图（包级 `rt` 状态、观察者链表、`changed()` 
 - **真实 Metal 窗口浸泡（非 `NewTester`）实测**：
   - 正式 release `.app` 二进制连隔离 `wb-server` + 假 omp，跑 450 delta/任务 × 2 并行任务 + 40 条 `steer` 插话 RPC + 每 50ms 一次 CLI `overview` 轮询共 22 秒：**进程存活、stderr 0 字节（0 条 MyGo 警告、0 panic）、两个任务均独立验收通过到 `done`**。
   - `CGO_ENABLED=1 go build -race` 编译的**真实 Metal 窗口二进制**开启 `GORACE=halt_on_error=1`，跑 3 轮流式任务 + 45 条插话 + 每 30ms 一次 CLI 轮询共 16 秒：**进程存活、stderr 0 字节、零数据竞争**。
+
+---
+
+## 13. 原生一体化标题栏、magpie 动效调研与 CrychicUI 接入（2026-12-30）
+
+### magpie 的 UI 技术栈核实（给用户的确凿答案）
+
+用户问及 `https://github.com/yetone/magpie` 是否使用 MyGo、以及它的丝滑动画。核查结果：
+
+- **magpie 的桌面 UI 不是 MyGo，而是 Wails v3 + 系统 WebView（macOS 为 WebKit）的 HTML/CSS 界面**（其终端 TUI 另用 `bubbletea`）。三处证据：
+  1. `magpie/go.mod`（核查版本 `v0.1.8049`）直接依赖 `github.com/wailsapp/wails/v3 v3.0.0-beta.24`，`internal/gui/app.go` import `wails/v3/pkg/application`；全仓库 `.go` 代码无任何 `egoist/mygo` 引用。
+  2. 本机 `/Applications/magpie.app`（`0.1.7926`）二进制 `otool -L` 链接 `/System/Library/Frameworks/WebKit.framework`。
+  3. 二进制符号表包含 `github.com/wailsapp/wails/v3/internal/assetserver/webview...`。
+- **它动画丝滑的原因**：HTML/CSS transition 由 WebKit 合成器线程跑插值与光栅化，不重跑业务组件树；其 `internal/gui/glide.go` 用 `cubic-bezier` 曲线同步原生窗口高度变化，保证窗口边缘与内部 CSS 动画同步。其窗口为 `Frameless: true`（完全自绘标题栏）。
+- **我们把它的动效配方搬到 MyGo 原生 GPU（零 WebView）**：
+  - 从其打包前端 CSS 中统计出的核心曲线与时长（`internal/gui/assets`）：
+    - `cubic-bezier(.23, 1, .32, 1)`（出现 **72 次**，expo-out 主曲线）与 `cubic-bezier(.22, 1, .36, 1)`（**19 次**）；
+    - 颜色/背景 hover **120–150ms**（`background .12s, color .12s`、`background-color .15s`）、透明度过渡 **150–180ms**、位移/缩放入场 **200–220ms**。
+  - 落地在 `apps/desktop/internal/theme/motion.go`：`EaseExpoOut`、`EaseSoftOut`（`ui.CubicBezier`）与 `AnimFast`/`AnimHover`/`AnimEnter`/`AnimFade`，映射为 MyGo 原生 `ui.Transition` 与弹簧参数（`ui.Snappy`、`ui.Smooth`）。
+  - **为什么原生 MyGo 动画同样高效**：`ui.Transition` 文档明确保证 *"A running transition paints, and lays out only for Size, but never runs a binding or a component, and the window draws frames only while one moves"*——动画帧只插值绘制属性并在有运动时请求帧，完全不重跑 Go binding 或组件树，等价于 CSS 合成器线程的工作方式。
+
+### 第三方 MyGo 组件库调研与选择性接入（CrychicUI）
+
+实测各主流候选库对 `mygo v1.0.0-beta.18` 的版本兼容性（读其发布 `go.mod` + 临时模块真实编译与 `ui.Tester` 离屏渲染）：
+
+| 库 | `go.mod` 声明的 mygo | 结论 |
+|---|---|---|
+| `lobe-mygo`（含 `main` 最新伪版本 `v0.0.0-20261204...`） | `v0.10.0` | 不兼容（旧 v0.x API） |
+| `shadcn-ui-mygo v1.0.1` | `v0.11.1` | 不兼容（旧 v0.x API） |
+| `smallnest/uix v0.2.3` | `v0.4.5` | 不兼容（过旧 v0.4 API） |
+| `oneo-me/onevra` | 未声明 mygo | 不采用（依赖未声明完整） |
+| `CrychicUI v1.1.1` | `v1.0.0-beta.15`（MVS 取我们的 `beta.18`） | **实测在 `beta.18` 下编译与离屏渲染通过，选择性接入** |
+
+接入方式（保证可维护性与解耦）：
+
+- **适配层隔离**：新增 `apps/desktop/internal/components`（`components.go`），所有第三方组件调用收口在该包内，视图层不直接 import CrychicUI；配色由 MyGo `Palette` 令牌驱动，自动贴合工作台深色 Token。
+- **音效彻底关闭**：`components.init()` 调用 `sound.SetEnabled(false)`。核查 `sound.emit` 源码确认：`enabled=false` 时仅写入有界内存 ring buffer 并打一条默认被抑制的 `slog.Debug`，**直接 `return`，不合成 PCM、不触碰音频设备、不启动音频 goroutine、不输出 stderr**。
+- **接入的组件**：`agent.ToolCall`（工具调用弹簧高度展开/收起、chevron 180° 旋转、运行旋转图标/成功/失败状态标记）、`agent.Plan`（计划轨道颜色 `ui.Transition{Colors:true, ui.Smooth}` 过渡、阶梯入场）；按钮与门禁/Toast 结合自研组件或 `Palette` 定制。
+
+### 原生一体化标题栏与交互升级
+
+- **隐藏系统标题条、保留原生窗口控制**：`WindowOptions.TitleBarStyle = mygo.TitleBarHiddenInset`，`TrafficLightPosition = &mygo.Point{X: 14, Y: 14}`。保留 macOS 原生窗口阴影、圆角、四边缩放、原生红绿灯按钮。
+- **自定义 46px 顶栏 `internal/views/titlebar.go`**（`UnifiedTitleBar`）：
+  - 用 `ctx.TitleBar()` 的 `Left` 动态计算左侧占位，精准避开原生红绿灯（全屏时 `Left=0` 自动收回占位）；
+  - 顶栏整体 `.DragWindow()`（空白处按住拖动窗口、双击缩放，内部按钮自动吃自己的点击）；
+  - 左侧：侧栏开关（`panel-left` 矢量图标，`⌘B` 快捷键，宽度通过 `ui.Transition{Width: true}` 260ms 平滑收展，外层 `Overflow(Clip)` 包裹固定宽 272 的内层避免挤压变形）；中间：面包屑（`Workbench › 当前任务标题` + 实时 `StatusBadge` 或工具页名）；右侧：`快速发起`（`⌘K` 打开 Omni 弹窗）与连接状态点。
+- **去掉工具页双重标题头**：`board`/`pool`/`mr`/`code`/`settings` 的标题统一由一体化顶栏面包屑承担，内容区直接进入面板，省出约 70px 垂直空间。
+- **Tab 与分段控件（无桥接副作用的原生实现）**：`TaskTabs`（子标签下划线）和 `SlidingPills`（分段滑块）直接使用 `ui.Button` + `ui.Show` + **`ui.Transition{Match: sharedMark, Animation: ui.Snappy}`**（MyGo 原生 matchedGeometryEffect），下划线/滑块以弹簧从旧位置滑向新位置；文字颜色通过 `s.TextColor(func() s.Color {...})` 闭包绑定在同一节点上插值过渡。直接操作 ID 信号（`DetailTab`、`CtxSubTab`、`TaskFilter`、`PoolSubTab`），**不使用会产生初始化副作用的双信号桥**。
+- **弹窗与时间线动画**：
+  - `theme.Modal`（全部 5 个模态框）：backdrop `Opacity` 淡入/淡出（110ms 退场），面板 `Snappy` 弹簧从 `Scale(0.96), Y(14), Opacity(0)` 入场，130ms `EaseIn` 退场；Esc 与点击遮罩关闭原生生效。
+  - `TaskWorkspace` 子标签内容：`TabPaneMotion` 交叉淡入淡出（210ms 入 / 120ms 出），只过渡绘层。
+  - 任务列表与时间线：使用 `ui.For` 按键保活（任务 `t.ID`、时间线事件 `Seq`），配 `Transition.Position` 让行平滑滑位；时间线新消息/工具卡单独播 `Enter` 上浮淡入，**不重刷旧行、不跳动滚动位置**。工具开始/结束按 `toolCallId` 配对，卡片状态从旋转执行中平滑变为成功/失败；失败工具默认展开。
+- **原生 Toast 反馈**：根节点挂 `ui.ToastViewport(nil)`，通过 `ui.Watch(st.Notice.Get, ...)` 把 `Store` 通知送入 MyGo 官方通知栈（3.4s 自动关闭、错误 5.2s、悬停暂停计时、Esc 关闭、最多 3 条堆叠）；`buildWindowTheme` 显式设置 `Inverse=#1E2C40` / `InverseText=#EEF3FC` 使 Toast 为深蓝灰高亮卡片而非白底；首次挂载不弹启动 Toast。
+
+### 动画真实性的自动化验证（不靠「代码里写了 Transition」就当动画生效）
+
+新增 `internal/e2e/motion_test.go`（全部在 `go test -race` 下运行）：
+- 注意 MyGo `ui.Tester` 默认会关闭/跳变部分过渡，测试显式调用 `tst.SetReduceMotion(false)` 并按 `16ms` 虚拟时钟逐帧调用 `tst.Frame()` 采样。
+- 对屏幕真实像素做连续帧差统计（排除 ±8 抗锯齿灰度噪声）与结束静止阈值判定，严格验证：
+  1. 子标签下划线窄条在切换时存在 **≥5 个连续运动的帧间过渡**（非瞬移）且最终完全静止，同时面板过渡连续 **≥8 帧** 变化；
+  2. `⌘B` 侧栏收展宽度曲线连续多帧插值且收敛，并且主区左对齐的「任务目标」文本 `X` 确实左移超过 200px（主区真实变宽）；
+  3. `⌘K` 弹窗弹簧入场多帧插值收敛，`Esc` 正常关闭；
+  4. CrychicUI `ToolCard` 点击展开高度动画多帧插值收敛且展开区可见。
+
+同时将接线与并发门禁保持在 `scripts/verify.sh`：`uivet` 0 问题 + `go vet` + `go test -race ./...` 全量通过。
+
+- **产物体积与许可说明**：接入 CrychicUI `agent`/`button`/`feedback`（含其图标库）后，Go 侧 `.app` 可执行文件约 **20MB**（此前约 15MB）；`otool -L` 仅链接 `libSystem`/`libresolv`/`CoreFoundation`/`Security`，**完全不链接 WebKit/WebView**。CrychicUI 为 MIT 许可（图标为 Lucide 图标集），其 LICENSE 与第三方声明随 Go module 分发，不引入运行时外部依赖进程。

@@ -3,9 +3,12 @@ package views
 import (
 	"strings"
 
+	"github.com/ELY-Open-Source/CrychicUI/agent"
+	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"wb/desktop/internal/components"
 	"wb/desktop/internal/model"
 	"wb/desktop/internal/store"
 	"wb/desktop/internal/theme"
@@ -30,13 +33,19 @@ func SessionTab(st *store.Store) {
 							})
 						})
 
+						ui.For(func() []tlEntry { return timelineEntries(st) }, func(e tlEntry) int64 { return e.Key }, func(e tlEntry) {
+							it := e.Item
+							ui.Column().Style(
+								s.Width(s.Fill),
+								s.Enter(s.Opacity(0), s.Y(10)),
+								theme.TransEnterItem,
+							).Children(func() {
+								tlItem(st, it)
+							})
+						})
 						ui.Dynamic(func() {
-							items := st.TV.Timeline.Get()
-							if len(items) == 0 {
+							if len(st.TV.Timeline.Get()) == 0 {
 								theme.Muted("等待 Agent 首轮输出…")
-							}
-							for i := range items {
-								tlItem(st, items[i])
 							}
 						})
 
@@ -76,42 +85,7 @@ func SessionTab(st *store.Store) {
 		ui.Column().Style(s.Width(292), s.Height(s.Fill), s.Background(theme.BgSide), s.BorderWidth(0, 0, 0, 1), s.BorderColor(theme.Border)).Children(func() {
 			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.Column().Style(s.Padding(14), s.Gap(14), s.Width(s.Fill)).Children(func() {
-					// Plan checklist
-					ui.Column().Style(s.Gap(8)).Children(func() {
-						ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-							theme.SectionTitle("本轮计划")
-							ui.Dynamic(func() {
-								thm := st.Ledger.Get()
-								doneN := 0
-								for _, p := range thm.Plan {
-									if p.Status == "done" {
-										doneN++
-									}
-								}
-								theme.Dim(itoa(doneN) + "/" + itoa(len(thm.Plan)))
-							})
-						})
-						ui.Dynamic(func() {
-							plan := st.Ledger.Get().Plan
-							if len(plan) == 0 {
-								theme.Muted("agent 首轮拆解后自动列出")
-							}
-							for _, p := range plan {
-								pi := p
-								ic := "clock"
-								col := theme.TextMute
-								if pi.Status == "done" {
-									ic, col = "check-circle", theme.Ok
-								} else if pi.Status == "running" {
-									ic, col = "zap", theme.AccentFg
-								}
-								ui.Row().Style(s.Gap(7), s.Align(s.Start), s.PaddingY(2)).Children(func() {
-									theme.Icon(ic, 13, col).Style(s.PaddingY(1))
-									ui.Text(trunc(pi.Title, 30)).Style(s.TextColor(theme.Text), s.FontSize(12))
-								})
-							}
-						})
-					})
+					components.PlanPanel(func() []model.PlanStep { return st.Ledger.Get().Plan })
 
 					theme.Divider()
 
@@ -166,8 +140,54 @@ func orText(v, def string) string {
 	return v
 }
 
+type tlEntry struct {
+	Key  int64
+	Item model.TimelineItem
+}
+
+func timelineEntries(st *store.Store) []tlEntry {
+	items := st.TV.Timeline.Get()
+	out := make([]tlEntry, 0, len(items))
+	used := map[int64]bool{}
+	for i, it := range items {
+		k := it.Seq
+		if k == 0 || used[k] {
+			k = -int64(i+1) * 1000003
+		}
+		used[k] = true
+		out = append(out, tlEntry{Key: k, Item: it})
+	}
+	return out
+}
+
+func toolStepState(raw string) agent.StepState {
+	switch raw {
+	case "running":
+		return agent.StepRunning
+	case "failed":
+		return agent.StepFailed
+	default:
+		return agent.StepDone
+	}
+}
+
 func tlItem(st *store.Store, it model.TimelineItem) {
 	switch it.Kind {
+	case "tool":
+		seq := it.Seq
+		initSt := toolStepState(it.State)
+		args := it.Text
+		components.ToolCard(it.Title, args, func() agent.StepState {
+			for _, cur := range st.TV.Timeline.Get() {
+				if seq != 0 && cur.Seq == seq {
+					return toolStepState(cur.State)
+				}
+			}
+			return initSt
+		}, initSt == agent.StepFailed)
+	case "tool_err":
+		feedback.Alert(feedback.ToneDanger, orText(it.Title, "工具执行报错"), orText(it.Text, "执行失败")).
+			Style(s.Width(s.Fill), s.Radius(8))
 	case "agent":
 		ui.Column().Style(s.Width(s.Fill), s.PaddingY(8), s.Gap(8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.BorderSoft)).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -185,12 +205,6 @@ func tlItem(st *store.Store, it model.TimelineItem) {
 				theme.TextLabel(it.Title, 11, theme.AccentFg)
 				ui.Text(it.Text).Style(s.TextColor(theme.Text), s.FontSize(12.5), s.LineHeight(1.5))
 			})
-		})
-	case "tool":
-		ui.Row().Style(s.Width(s.Fill), s.Background(theme.BgSide), s.BorderWidth(1), s.BorderColor(theme.BorderSoft), s.Radius(6), s.PaddingX(11), s.PaddingY(7), s.Gap(8), s.Align(s.Center)).Children(func() {
-			theme.Icon("terminal", 13, theme.TextMute)
-			theme.MonoText(trunc(it.Title, 18), 11.5, theme.Text)
-			theme.MonoText(trunc(it.Text, 60), 11, theme.TextSub)
 		})
 	default:
 		fg, _ := theme.ToneColors(it.Tone)

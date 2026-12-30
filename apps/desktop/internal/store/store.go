@@ -128,7 +128,7 @@ func New(caller rpc.Caller) *Store {
 		Notice:     Sig(""),
 		NoticeTone: Sig("info"),
 
-		DetailTab:          Sig("plan"),
+		DetailTab:          Sig("session"),
 		OverviewFilter:     Sig("all"),
 		LaunchMobileOn:     Sig(false),
 		LaunchMobilePlat:   Sig("ios"),

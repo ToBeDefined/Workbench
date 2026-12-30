@@ -9,6 +9,7 @@ import (
 
 // Crisp 24x24 Lucide-style line icons (stroke inherits text color in ui.Icon).
 var iconPaths = map[string]string{
+	"panel-left":    `<path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 3v18"/>`,
 	"plus":          `<path d="M12 5v14M5 12h14"/>`,
 	"search":        `<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`,
 	"inbox":         `<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>`,

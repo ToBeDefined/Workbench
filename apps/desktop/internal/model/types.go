@@ -316,4 +316,6 @@ type TimelineItem struct {
 	Tone  string `json:"tone"`
 	Icon  string `json:"icon"`
 	Ts    int64  `json:"ts"`
+	Seq   int64  `json:"seq"`
+	State string `json:"state"`
 }

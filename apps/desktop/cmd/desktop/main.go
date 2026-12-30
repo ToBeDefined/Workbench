@@ -104,6 +104,10 @@ func main() {
 			Height:    920,
 			MinWidth:  1080,
 			MinHeight: 720,
+			// Native hidden title bar: real traffic lights sit inside our unified header,
+			// keeping macOS window shadow, rounded corners, resize edges and drag/zoom.
+			TitleBarStyle:        mygo.TitleBarHiddenInset,
+			TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
 			Content: ui.View(app.Mount(st, func() {
 				st.Settings.EndpointText.Set("本地 UDS · " + *socket)
 				st.BindClient(ctx, c)

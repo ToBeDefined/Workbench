@@ -8,6 +8,7 @@
 
 - **一个常驻大脑，多种平级界面**：任务闭环在后台 Rust 进程 `wb-server` 中运行。关闭桌面 App 或 Tern，任务照常推进；重新打开任意客户端立即恢复现场并实时同步。
 - **零 WebView 原生桌面体验**：`apps/desktop` 使用 [MyGo](https://github.com/egoist/mygo)（锁定 `v1.0.0-beta.18`）GPU 原生 `ui`、`ui/markdown` 流式渲染与官方 `ui/editor` `DiffView` 代码差异查看；原生 `.app` 单二进制约 15MB。静态扫描测试强制保证无 `WebView` 代码。
+- **原生一体化标题栏与丝滑动效（零 WebView）**：窗口使用 `TitleBarHiddenInset` 隐藏系统标题白条但保留 macOS 原生红绿灯、窗口阴影/圆角/缩放边；自绘 46px 顶栏支持拖动、双击缩放、任务面包屑与状态徽章、`⌘K` 快速发起、`⌘B` 弹簧收展侧栏。动效参数提取自 magpie 的 CSS 曲线（`cubic-bezier(.23,1,.32,1)` / `(.22,1,.36,1)`），用 MyGo 原生 `ui.Transition`（只重绘不重跑组件绑定）、弹簧物理与 `Match` 几何滑动实现：下划线/分段滑块滑行、弹窗弹簧出入场、子标签交叉淡入、时间线新消息增量入场、按钮按压回弹、官方深色 `ToastViewport` 通知。接入经实测兼容 `mygo v1.0.0-beta.18` 的 **CrychicUI**（`agent.ToolCall` 弹簧折叠卡、`agent.Plan` 轨道动画等），统一经 `internal/components` 适配层隔离并全局静音音效。
 - **任务第一维度（Task-First）界面**：左栏只放按「需要你处理 / 进行中 / 已完成 / 未通过」分组的任务列表（支持搜索与过滤），右栏是选中任务的专属工作台——**内联 Gate 审批横幅**在所有子标签之上置顶可直接批准；任务内 4 个子标签聚合「对话与插话（实时事件时间线 + 常驻底部插话栏）」「代码变更（工作区 / MR Diff 与创建 Draft MR）」「验证与截图（独立验收 + 模拟器原生截图）」「计划与上下文（假设账本 / 工作流 DAG / Harness 胶囊预览与交接）」。新建任务为模态弹窗；目录池、全局 MR、代码浏览、设置收在侧栏底部工具坞。详见 [`docs/design/task-first-ui-design.md`](docs/design/task-first-ui-design.md) 与真实渲染画廊 [`docs/design/ui-gallery.html`](docs/design/ui-gallery.html)。
 - **Super-agent 自主闭环（默认 `autonomy` + `A2`）**：发送目标后自动探测/执行验收命令，独立验证 agent 产出（不信任 agent 自报），失败证据自修复回投，受保护测试/验收脚本被篡改时字节级还原并判违规，语义停滞自动熔断开 Gate 请求人工换方向。
 - **iOS / Android 一体化移动验证（已在真机模拟器验证）**：`mobile.rs` 自动租用未启动模拟器并无头启动（绝不干扰你正在用的设备、绝不弹 Simulator 窗口），执行 xcodebuild/gradlew 构建、安装、启动与点击/输入/文本断言，截图落盘为原生证据，失败自动带证据回投自修复。也支持 `mode: "workflow"` 多节点 DAG 工作流引擎（有界并行子任务、上游摘要注入、失败节点 Gate）。
@@ -50,7 +51,7 @@ make verify
 通过时最后一行输出：`ALL_OFFLINE_VERIFICATION_PASSED`。它会自动跑完：
 
 1. Rust `wb-server`、`wb`、`wb-stdio-bridge` 构建与全 workspace 测试（含真实 SQLite WAL、git worktree、假 omp RPC v2 与假 ACP stdio 集成测试）。
-2. MyGo 官方 `uivet` 静态检查（0 问题）+ Go `go vet` + `go test -race` 全量测试（单元测试 + `ui.NewTester` **无窗口**端到端测试，挂载与正式 App 共用的 `app.Mount` 连接真实 `wb-server`：跑通模态发起、两轮自修复、最近事件时间线、跨子标签置顶 Gate 横幅批准、任务内插话、代码 Diff、上下文胶囊预览，以及「高频流式推送风暴中连续打字、切标签、开关弹窗」零数据竞争压力测试）。
+2. MyGo 官方 `uivet` 静态检查（0 问题）+ Go `go vet` + `go test -race` 全量测试（单元测试 + `ui.NewTester` **无窗口**端到端测试，挂载与正式 App 共用的 `app.Mount` 连接真实 `wb-server`：跑通模态发起、两轮自修复、最近事件时间线、跨子标签置顶 Gate 横幅批准、任务内插话、代码 Diff、上下文胶囊预览，以及「高频流式推送风暴中连续打字、切标签、开关弹窗」零数据竞争压力测试，以及逐帧像素差验证动画真实多帧插值与收敛的测试）。
 3. `Workbench.app` 打包、`codesign --verify`、以及 `.app` 二进制 `--self-test`（不弹窗自检连 Server）。
 4. `wb` CLI 通过 UDS 做 `doctor` / `launch` / `overview` 冒烟测试，并刷新 `contracts/wb-server-schemas.json`。
 5. Tern Luau 插件 7 个单测、`smoke` 与 `typecheck`。

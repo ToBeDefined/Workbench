@@ -4,33 +4,31 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"wb/desktop/internal/components"
 	"wb/desktop/internal/store"
 	"wb/desktop/internal/theme"
 )
 
 func ContextTab(st *store.Store) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Row().Style(s.PaddingX(16), s.PaddingY(9), s.Gap(6), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.BorderSoft)).Children(func() {
-			ui.Dynamic(func() {
-				sub := st.TV.CtxSubTab.Get()
-				theme.Pill("假设账本", sub != "dag" && sub != "capsule", func() { st.TV.CtxSubTab.Set("hypotheses") })
-				theme.Pill("工作流 DAG", sub == "dag", func() { st.TV.CtxSubTab.Set("dag") })
-				theme.Pill("Harness 胶囊交接", sub == "capsule", func() { st.TV.CtxSubTab.Set("capsule") })
-			})
+		ui.Row().Style(s.PaddingX(16), s.PaddingY(10), s.Gap(6), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.BorderSoft)).Children(func() {
+			components.SlidingPills("计划与上下文分段", st.TV.CtxSubTab, []string{"hypotheses", "dag", "capsule"}, []string{"假设账本", "工作流 DAG", "Harness 胶囊交接"})
 		})
 
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.Column().Style(s.Padding(18), s.Gap(14), s.Width(s.Fill)).Children(func() {
-					ui.Dynamic(func() {
-						switch st.TV.CtxSubTab.Get() {
-						case "dag":
-							renderDagSection(st)
-						case "capsule":
-							renderCapsuleSection(st)
-						default:
-							renderHypothesesSection(st)
-						}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Enter(s.Opacity(0), s.Y(5)), theme.TransEnterItem).Children(func() {
+						ui.Dynamic(func() {
+							switch st.TV.CtxSubTab.Get() {
+							case "dag":
+								renderDagSection(st)
+							case "capsule":
+								renderCapsuleSection(st)
+							default:
+								renderHypothesesSection(st)
+							}
+						})
 					})
 				})
 			})

@@ -6,6 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"wb/desktop/internal/components"
 	"wb/desktop/internal/model"
 	"wb/desktop/internal/store"
 	"wb/desktop/internal/theme"
@@ -20,27 +21,11 @@ type taskGroup struct {
 
 func TaskSidebar(st *store.Store) {
 	ui.Column().Style(
-		s.Width(272), s.Height(s.Fill), s.Background(theme.BgSide),
+		s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.BgSide),
 		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.BorderSoft), s.Align(s.Start),
 	).Children(func() {
-		// Brand header
-		ui.Row().Style(s.PaddingX(16), s.PaddingY(14), s.Gap(10), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(25), s.Height(25), s.Radius(6), s.Background(theme.Accent), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text("W").Style(s.Font(theme.MonoFont), s.TextColor(s.Hex("#FFFFFF")), s.FontSize(13.5), s.FontWeight(700))
-			})
-			ui.Text("Workbench").Style(s.TextColor(theme.Text), s.FontSize(14), s.FontWeight(600))
-			ui.Column().Style(s.Grow(1)).Children(func() {})
-			ui.Dynamic(func() {
-				dot := theme.Bad
-				if st.Connected.Get() {
-					dot = theme.Ok
-				}
-				ui.Column().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(dot)).Children(func() {})
-			})
-		})
-
-		// Primary CTA + board link
-		ui.Column().Style(s.PaddingX(12), s.Gap(4), s.Width(s.Fill)).Children(func() {
+		// Compact top actions
+		ui.Column().Style(s.PaddingX(12), s.PaddingY(10), s.Gap(6), s.Width(s.Fill)).Children(func() {
 			theme.BtnIcon("plus", "新建任务", true, st.OpenComposer).Style(s.Width(s.Fill), s.AlignSelf(s.Stretch), s.PaddingY(7), s.Radius(7))
 			ui.Dynamic(func() {
 				isBoard := st.ActiveTab.Get() == "board" || (st.ActiveTab.Get() == "task" && st.SelectedID.Get() == "")
@@ -56,6 +41,7 @@ func TaskSidebar(st *store.Store) {
 				}).Style(
 					s.Width(s.Fill), s.Background(bg), s.BorderWidth(0), s.Radius(6),
 					s.PaddingX(10), s.PaddingY(6), s.Align(s.Center), s.Hover(s.Background(theme.HoverBg)),
+					theme.TransHover, s.Pressed(s.Scale(0.98)),
 				).Children(func() {
 					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 						theme.Icon("grid", 13.5, fg)
@@ -65,52 +51,25 @@ func TaskSidebar(st *store.Store) {
 			})
 		})
 
-		// Search & filter row
-		ui.Column().Style(s.PaddingX(12), s.PaddingY(12), s.Gap(8), s.Width(s.Fill)).Children(func() {
+		// Search & sliding filter pills
+		ui.Column().Style(s.PaddingX(12), s.PaddingY(2), s.Gap(8), s.Width(s.Fill)).Children(func() {
 			ui.TextInput(st.TV.TaskSearch).Placeholder("搜索任务、目标或目录…").Style(theme.InputBox, s.Width(s.Fill), s.Height(31), s.FontSize(12))
-			ui.Dynamic(func() {
-				f := st.TV.TaskFilter.Get()
-				ui.Row().Style(s.Gap(4)).Children(func() {
-					theme.Pill("全部", f == "all", func() { st.TV.TaskFilter.Set("all") }).Style(s.PaddingX(9), s.PaddingY(3))
-					theme.Pill("待批", f == "gates", func() { st.TV.TaskFilter.Set("gates") }).Style(s.PaddingX(9), s.PaddingY(3))
-					theme.Pill("活跃", f == "active", func() { st.TV.TaskFilter.Set("active") }).Style(s.PaddingX(9), s.PaddingY(3))
-				})
-			})
+			components.SlidingPills("任务过滤", st.TV.TaskFilter, []string{"all", "gates", "active"}, []string{"全部", "待批", "活跃"}).Style(s.AlignSelf(s.Start))
 		})
 
-		ui.Column().Style(s.Height(1), s.Width(s.Fill), s.Background(theme.BorderSoft)).Children(func() {})
+		ui.Column().Style(s.Height(1), s.Width(s.Fill), s.Background(theme.BorderSoft), s.MarginY(8)).Children(func() {})
 
-		// Grouped task list
+		// Grouped task list: each group keeps stable ui.For identity so rows glide on reorder.
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Column().Style(s.PaddingY(6), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.PaddingY(2), s.Width(s.Fill)).Children(func() {
+					for gi := 0; gi < 4; gi++ {
+						groupSection(st, gi)
+					}
 					ui.Dynamic(func() {
-						groups := buildTaskGroups(st)
-						total := 0
-						for _, g := range groups {
-							total += len(g.Tasks)
-						}
-						if total == 0 {
-							ui.Column().Style(s.Padding(20), s.Gap(6)).Children(func() {
+						if allGroupCount(st) == 0 {
+							ui.Column().Style(s.Padding(20)).Children(func() {
 								theme.Muted("没有匹配的任务")
-							})
-							return
-						}
-						for _, g := range groups {
-							grp := g
-							if len(grp.Tasks) == 0 {
-								continue
-							}
-							ui.Column().Style(s.Gap(2), s.PaddingY(5), s.Width(s.Fill)).Children(func() {
-								ui.Row().Style(s.PaddingX(14), s.PaddingY(4), s.Align(s.Center), s.Gap(6), s.Width(s.Fill)).Children(func() {
-									theme.Icon(grp.Icon, 12, groupToneColor(grp.Tone))
-									ui.Text(grp.Title).Style(s.TextColor(groupToneColor(grp.Tone)), s.FontSize(11), s.FontWeight(600))
-									ui.Column().Style(s.Grow(1)).Children(func() {})
-									ui.Text(itoa(len(grp.Tasks))).Style(s.TextColor(theme.TextMute), s.FontSize(10.5))
-								})
-								for _, t := range grp.Tasks {
-									taskNavRow(st, t)
-								}
 							})
 						}
 					})
@@ -118,9 +77,9 @@ func TaskSidebar(st *store.Store) {
 			})
 		})
 
-		// Bottom utility dock: flat equal-width icon buttons, zero outlines
+		// Bottom utility dock: flat equal-width icon buttons with smooth hover/press motion.
 		ui.Row().Style(
-			s.Height(56), s.Width(s.Fill), s.Background(theme.BgSide),
+			s.Height(54), s.Width(s.Fill), s.Background(theme.BgSide),
 			s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.BorderSoft),
 			s.PaddingX(8), s.PaddingY(6), s.Align(s.Center), s.Gap(4),
 		).Children(func() {
@@ -145,6 +104,7 @@ func utilBtn(iconName, label string, active bool, fn func()) {
 	ui.Button("").Label(label).OnClick(fn).Style(
 		s.Grow(1), s.Height(s.Fill), s.Background(bg), s.BorderWidth(0), s.Radius(6),
 		s.Align(s.Center), s.Justify(s.Center), s.Hover(s.Background(theme.HoverBg)),
+		theme.TransHover, s.Pressed(s.Scale(0.95)),
 	).Children(func() {
 		ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(3)).Children(func() {
 			theme.Icon(iconName, 15, fg)
@@ -166,6 +126,49 @@ func groupToneColor(tone string) s.Color {
 	}
 }
 
+func groupMeta(idx int) taskGroup {
+	metas := [4]taskGroup{
+		{Title: "需要你处理", Icon: "alert", Tone: "warn"},
+		{Title: "进行中", Icon: "zap", Tone: "accent"},
+		{Title: "已完成", Icon: "check", Tone: "muted"},
+		{Title: "未通过", Icon: "x", Tone: "muted"},
+	}
+	return metas[idx]
+}
+
+func groupTasks(st *store.Store, idx int) []model.TaskSummary {
+	return buildTaskGroups(st)[idx].Tasks
+}
+
+func allGroupCount(st *store.Store) int {
+	n := 0
+	for _, g := range buildTaskGroups(st) {
+		n += len(g.Tasks)
+	}
+	return n
+}
+
+func groupSection(st *store.Store, idx int) {
+	g := groupMeta(idx)
+	ui.Column().Style(s.Gap(2), s.PaddingY(4), s.Width(s.Fill)).Children(func() {
+		ui.Dynamic(func() {
+			list := groupTasks(st, idx)
+			if len(list) == 0 {
+				return
+			}
+			ui.Row().Style(s.PaddingX(14), s.PaddingY(4), s.Align(s.Center), s.Gap(6), s.Width(s.Fill)).Children(func() {
+				theme.Icon(g.Icon, 12, groupToneColor(g.Tone))
+				ui.Text(g.Title).Style(s.TextColor(groupToneColor(g.Tone)), s.FontSize(11), s.FontWeight(600))
+				ui.Column().Style(s.Grow(1)).Children(func() {})
+				ui.Text(itoa(len(list))).Style(s.TextColor(theme.TextMute), s.FontSize(10.5))
+			})
+		})
+		ui.For(func() []model.TaskSummary { return groupTasks(st, idx) }, func(t model.TaskSummary) string { return t.ID }, func(t model.TaskSummary) {
+			taskNavRow(st, t)
+		})
+	})
+}
+
 func buildTaskGroups(st *store.Store) []taskGroup {
 	ov := st.Overview.Get()
 	f := st.TV.TaskFilter.Get()
@@ -179,7 +182,6 @@ func buildTaskGroups(st *store.Store) []taskGroup {
 	}
 	for _, g := range st.Gates.Get() {
 		if g.Status == "open" && g.TaskID != nil {
-			// avoid double counting same gate already in ov.OpenGates
 			found := false
 			for _, og := range ov.OpenGates {
 				if og.ID == g.ID {
@@ -218,12 +220,11 @@ func buildTaskGroups(st *store.Store) []taskGroup {
 			failed = append(failed, t)
 		}
 	}
-	_ = gateCounts
 	return []taskGroup{
-		{Title: "需要你处理", Icon: "alert", Tone: "warn", Tasks: attention},
-		{Title: "进行中", Icon: "zap", Tone: "accent", Tasks: active},
-		{Title: "已完成", Icon: "check", Tone: "muted", Tasks: done},
-		{Title: "未通过", Icon: "x", Tone: "muted", Tasks: failed},
+		{Tasks: attention},
+		{Tasks: active},
+		{Tasks: done},
+		{Tasks: failed},
 	}
 }
 
@@ -258,7 +259,12 @@ func taskNavRow(st *store.Store, t model.TaskSummary) {
 	}
 
 	tid := t.ID
-	ui.Column().Style(s.PaddingX(8), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(
+		s.PaddingX(8), s.Width(s.Fill),
+		s.Enter(s.Opacity(0), s.X(-8)),
+		s.Exit(s.Opacity(0)),
+		theme.TransRowMove,
+	).Children(func() {
 		ui.Dynamic(func() {
 			selBg := s.RGBA(0, 0, 0, 0)
 			barC := s.RGBA(0, 0, 0, 0)
@@ -270,7 +276,7 @@ func taskNavRow(st *store.Store, t model.TaskSummary) {
 			}
 			ui.Button("").Label(trunc(title, 40)).OnClick(func() { st.SelectTask(tid) }).Style(
 				s.Width(s.Fill), s.Background(selBg), s.BorderWidth(0), s.Radius(6), s.Padding(0),
-				s.Align(s.Start), s.Hover(s.Background(theme.HoverBg)),
+				s.Align(s.Start), s.Hover(s.Background(theme.HoverBg)), theme.TransColor,
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Padding(0)).Children(func() {
 					ui.Column().Style(s.Width(2.5), s.Height(46), s.Background(barC), s.Radius(2)).Children(func() {})

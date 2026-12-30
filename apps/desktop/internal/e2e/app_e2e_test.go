@@ -244,7 +244,8 @@ func openComposerAndLaunch(t *testing.T, tst *ui.Tester, st *store.Store, repoDi
 	if !advanceUntil(tst, 3*time.Second, func() bool { return st.TV.ComposerOpen.Get() }) {
 		t.Fatal("composer modal did not open")
 	}
-	tst.Advance(50 * time.Millisecond)
+	// Let the spring entrance settle before pointer targeting.
+	tst.Advance(500 * time.Millisecond)
 	tst.Frame()
 
 	goalPlaceholder := "输入任务目标：背景、约束、验收标准…（支持中文输入法与 Cmd+Enter 发起）"

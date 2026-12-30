@@ -3,24 +3,12 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Workbench · 任务第一维度（Task-First）原生桌面 UI 设计评审画廊</title>
+<title>Workbench · 原生一体化标题栏 + magpie 动效 + CrychicUI 设计评审画廊</title>
 <style>
   :root {
-    --bg: #0E131A;
-    --rail: #0B0F15;
-    --card: #141B24;
-    --raised: #1B2430;
-    --well: #0F151D;
-    --border: #202A37;
-    --border-soft: #19212D;
-    --text: #ECEFF5;
-    --sub: #97A4B8;
-    --mute: #5E6B80;
-    --accent: #3B7EF6;
-    --accent-fg: #8BB8FF;
-    --accent-soft: rgba(59, 126, 246, 0.14);
-    --warn: #E6B35A;
-    --ok: #3BC48D;
+    --bg: #0E131A; --rail: #0B0F15; --card: #141B24; --raised: #1B2430; --well: #0F151D;
+    --border: #202A37; --border-soft: #19212D; --text: #ECEFF5; --sub: #97A4B8; --mute: #5E6B80;
+    --accent: #3B7EF6; --accent-fg: #8BB8FF; --accent-soft: rgba(59, 126, 246, 0.14);
   }
   * { box-sizing: border-box; }
   body {
@@ -29,28 +17,27 @@
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
     line-height: 1.6;
   }
-  header, .swatches, .changes, .section-head, .cards, footer { max-width: 1360px; margin-left: auto; margin-right: auto; }
+  header, .swatches, .changes, .matrix, .section-head, .cards, footer { max-width: 1360px; margin-left: auto; margin-right: auto; }
   .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
-  .logo {
-    width: 38px; height: 38px; border-radius: 8px; background: var(--accent);
-    color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center;
-    font-family: Menlo, monospace; font-size: 19px;
-  }
+  .logo { width: 38px; height: 38px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-family: Menlo, monospace; font-size: 19px; }
   h1 { font-size: 25px; font-weight: 650; margin: 0; letter-spacing: -0.2px; }
-  .subtitle { color: var(--sub); font-size: 14px; margin: 4px 0 0; max-width: 980px; }
+  .subtitle { color: var(--sub); font-size: 14px; margin: 4px 0 0; max-width: 1020px; }
   .meta-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
   .mpill { font-size: 12px; padding: 3px 10px; border-radius: 5px; background: var(--accent-soft); color: var(--accent-fg); }
   .mpill.dim { background: rgba(255,255,255,0.04); color: var(--sub); }
-  .changes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 26px; }
+  .changes { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; margin-top: 26px; }
   .chg { background: var(--card); border: 1px solid var(--border-soft); border-radius: 10px; padding: 14px 16px; }
   .chg h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; color: var(--accent-fg); }
-  .chg p { margin: 0; font-size: 12.5px; color: var(--sub); line-height: 1.65; }
-  .chg code { color: var(--text); font-family: Menlo, monospace; font-size: 11.5px; }
-  .swatches { margin-top: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-  .swatch { background: var(--card); border: 1px solid var(--border-soft); border-radius: 8px; overflow: hidden; }
-  .swatch-color { height: 36px; border-bottom: 1px solid var(--border-soft); }
-  .swatch-meta { padding: 7px 10px; font-size: 12px; }
-  .swatch-meta code { color: var(--sub); font-family: Menlo, monospace; font-size: 11px; display: block; }
+  .chg p { margin: 0; font-size: 12.5px; color: var(--sub); line-height: 1.7; }
+  .chg code, .matrix code, footer code { color: var(--text); font-family: Menlo, monospace; font-size: 11.5px; }
+  .matrix { margin-top: 20px; background: var(--card); border: 1px solid var(--border-soft); border-radius: 10px; overflow: hidden; }
+  .matrix h3 { margin: 0; padding: 12px 16px; font-size: 13.5px; border-bottom: 1px solid var(--border-soft); background: #111822; }
+  .matrix table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .matrix th, .matrix td { text-align: left; padding: 9px 16px; border-bottom: 1px solid var(--border-soft); }
+  .matrix tr:last-child td { border-bottom: 0; }
+  .matrix th { color: var(--sub); font-weight: 500; font-size: 12px; }
+  .ok { color: #3BC48D; font-weight: 600; }
+  .no { color: #F06C75; }
   .section-head { margin-top: 36px; margin-bottom: 16px; display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--border-soft); padding-bottom: 10px; }
   .section-head h2 { font-size: 16px; margin: 0; font-weight: 600; }
   .section-head span { color: var(--mute); font-size: 12.5px; }
@@ -64,7 +51,6 @@
   .notes { padding: 11px 18px; color: var(--sub); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 6px 22px; }
   .notes b { color: var(--text); font-weight: 600; }
   footer { margin-top: 36px; color: var(--mute); font-size: 12px; border-top: 1px solid var(--border-soft); padding-top: 16px; }
-  footer code { color: var(--sub); font-family: Menlo, monospace; }
   #lightbox { position: fixed; inset: 0; background: rgba(4,7,12,.88); display: none; align-items: center; justify-content: center; z-index: 999; cursor: zoom-out; }
   #lightbox img { max-width: 96vw; max-height: 96vh; border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.6); }
 </style>
@@ -74,151 +60,141 @@
   <div class="brand">
     <div class="logo">W</div>
     <div>
-      <h1>Workbench · 任务第一维度（Task-First）原生桌面 UI</h1>
-      <p class="subtitle">左侧只放任务，右侧就是选中任务的完整工作台：内联审批横幅、会话插话、代码 Diff 与 Draft MR、验收与移动截图、假设账本与跨 Harness 胶囊全部收在任务内部。以下 10 张均为 MyGo 官方 <code>ui.Tester</code> 无窗口 CPU 光栅化输出的真实客户端像素（零 WebView）。</p>
+      <h1>Workbench · 原生标题栏、丝滑动效与 CrychicUI 组件升级</h1>
+      <p class="subtitle">左侧只放任务，右侧是选中任务的专属工作台；顶部改为原生隐藏标题栏（保留系统红绿灯、原生拖拽/双击缩放/圆角阴影）；动效曲线参考 magpie，在 MyGo GPU 上用 <code>ui.Transition</code> 弹簧物理原生实现；并接入经实测兼容 <code>mygo v1.0.0-beta.18</code> 的 CrychicUI 控件（隔离适配层 + 全局静音）。以下 11 张均由 MyGo <code>ui.Tester</code> 离屏 CPU 光栅化真实渲染，零 WebView。</p>
     </div>
   </div>
   <div class="meta-pills">
-    <span class="mpill">任务是唯一第一维度</span>
-    <span class="mpill">100% 原生 GPU · 零 WebView</span>
-    <span class="mpill dim">全局深色 ui.Theme（Palette Token 已对齐）</span>
-    <span class="mpill dim">37 枚原生矢量 SVG 线性图标</span>
-    <span class="mpill dim">原生 editor.DiffView / 位图截图</span>
+    <span class="mpill">原生隐藏标题栏 · 系统红绿灯内嵌</span>
+    <span class="mpill">ui.Transition 弹簧 + Match 几何滑动</span>
+    <span class="mpill">CrychicUI v1.1.1（经适配层接入）</span>
+    <span class="mpill dim">100% 原生 GPU · 零 WebView · 静音</span>
+    <span class="mpill dim">像素级多帧插值自动化测试实证</span>
   </div>
 
   <div class="changes">
     <div class="chg">
-      <h3>1 · 从「功能模块分区」改为「任务容器」</h3>
-      <p>删掉侧栏里的 Diff / MR / 移动 / 门禁一级入口。左侧按「需要你处理 / 进行中 / 已完成 / 未通过」分组列任务；点选后所有细节都在任务的 4 个子标签里。目录池、全局 MR、代码浏览、设置沉到侧栏底部工具坞。</p>
+      <h3>1 · 标题栏：去掉系统白条，原生一体化</h3>
+      <p>窗口设置 <code>TitleBarStyle: TitleBarHiddenInset</code> 与 <code>TrafficLightPosition</code>：系统原生红绿灯直接落在我们的 46px 顶栏左侧；通过 <code>ctx.TitleBar()</code> 实时避让红绿灯区域（全屏时自动收缩），空白处支持 <code>DragWindow()</code> 拖动与双击缩放。顶栏集成侧栏开关（<code>⌘B</code>）、面包屑任务标题 + 状态徽章、<code>⌘K</code> 快速发起和连接状态点。</p>
     </div>
     <div class="chg">
-      <h3>2 · 根治浅色 Token 串色（白边、黑字、套娃）</h3>
-      <p>之前窗口未注入深色 <code>ui.Theme</code>，导致 <code>style.Palette.Border</code> 解析成浅色边框、Markdown 正文 <code>Palette.Text</code> 变成黑字、<code>ui.Dialog</code> 默认浅色面板与内层卡片叠成双框。现由 <code>theme.EnsureWindowTheme()</code> 统一注入墨蓝深色调色板。</p>
+      <h3>2 · magpie 动效参数搬到 MyGo GPU</h3>
+      <p>调研核实：magpie（<code>yetone/magpie</code>）桌面 UI 实际是 <b>Wails v3 + WebKit WebView</b>（HTML/CSS），并非 MyGo。其丝滑来自 CSS 合成器动画。我们提取了它的真实 CSS 曲线 <code>cubic-bezier(.23,1,.32,1)</code>（72 次使用）与 <code>(.22,1,.36,1)</code>，以及 120–150ms 颜色过渡、200–220ms 入场时长，交给 MyGo 原生 <code>ui.Transition</code>（只重绘不重跑组件绑定）与弹簧物理。</p>
     </div>
     <div class="chg">
-      <h3>3 · 弹窗单卡片 + 选项分行带标签</h3>
-      <p>全部 5 个弹窗改用 <code>ui.DialogBase</code> 直接给 <code>panel</code> 上样式，配半透明压暗遮罩，不再套两层卡片。新建任务里的模式 / 隔离 / 档位 / 驱动 / 移动验证分行并标明左侧小标签，去掉大段解释文案。</p>
+      <h3>3 · 具体哪些界面元素在动</h3>
+      <p>• 子标签下划线用 <code>Transition.Match</code>（matchedGeometryEffect）弹簧滑到目标标签；<br>• 分段胶囊滑块弹簧滑动（假设账本/DAG/胶囊、全部/待批/活跃）；<br>• 侧栏 <code>⌘B</code> 收展宽度 260ms 曲线平滑伸缩；<br>• 全部弹窗弹簧缩放+上浮入场、淡出离场，遮罩同步淡入淡出；<br>• 任务子标签交叉淡入过渡；左侧任务行 <code>Position</code> 位移滑动 + 新行淡入；<br>• 时间线新消息 <code>ui.For</code> 按键保活增量入场（只新行进动画，老行不动）；<br>• 工具调用卡点击展开/收起高度弹簧 + 箭头 180° 旋转，运行中转圈图标平滑变对勾；<br>• 按钮统一 <code>Pressed(Scale(0.97))</code> 按压弹簧 + hover 颜色 Oklab 平滑过渡；<br>• 通知改用 MyGo 官方 <code>ToastViewport</code> 原生 Toast（自动消失、悬停暂停、Esc 关闭）。</p>
     </div>
     <div class="chg">
-      <h3>4 · 安静的工具栏与克制的强调色</h3>
-      <p>头栏按钮改为无边框 Ghost 按钮（不再随当前子标签随机变蓝），选项胶囊改为无边框扁平 chip；主蓝 <code>#3B7EF6</code> 只留给「新建任务」「发送插话」「批准」这类真正的主行动。</p>
+      <h3>4 · 控件库调研结论与隔离接入</h3>
+      <p>通过 <code>internal/components</code> 适配层包装第三方组件，视图层不直接耦合外部库；在 <code>init()</code> 中调用 <code>sound.SetEnabled(false)</code> 彻底关闭合成音效（无音频线程、无 stderr 日志）。主要接入其 <code>agent</code> 包的 <code>ToolCall</code>（弹簧折叠卡）与 <code>Plan</code>（轨道颜色过渡 + 阶梯入场），以及主题配色 token 体系。我们用真实像素哈希差测试证明上述动画真的逐帧插值而非瞬移。</p>
     </div>
   </div>
 
-  <div class="swatches">
-    <div class="swatch"><div class="swatch-color" style="background:#0E131A"></div><div class="swatch-meta">画布 Bg<code>#0E131A</code></div></div>
-    <div class="swatch"><div class="swatch-color" style="background:#0B0F15"></div><div class="swatch-meta">侧栏 BgSide<code>#0B0F15</code></div></div>
-    <div class="swatch"><div class="swatch-color" style="background:#141B24"></div><div class="swatch-meta">卡片 Card<code>#141B24</code></div></div>
-    <div class="swatch"><div class="swatch-color" style="background:#1B2430"></div><div class="swatch-meta">抬升 CardAlt<code>#1B2430</code></div></div>
-    <div class="swatch"><div class="swatch-color" style="background:#3B7EF6"></div><div class="swatch-meta">主强调 Accent<code>#3B7EF6</code></div></div>
-    <div class="swatch"><div class="swatch-color" style="background:#6FA6FF"></div><div class="swatch-meta">强调文字 AccentFg<code>#6FA6FF</code></div></div>
-    <div class="swatch"><div class="swatch-color" style="background:#3BC48D"></div><div class="swatch-meta">通过 Ok<code>#3BC48D</code></div></div>
-    <div class="swatch"><div class="swatch-color" style="background:#E6B35A"></div><div class="swatch-meta">待批 Warn<code>#E6B35A</code></div></div>
-    <div class="swatch"><div class="swatch-color" style="background:#F06C75"></div><div class="swatch-meta">失败 Bad<code>#F06C75</code></div></div>
+  <div class="matrix">
+    <h3>MyGo 第三方 UI 组件库兼容性实测（以本仓库锁定的 mygo v1.0.0-beta.18 为准）</h3>
+    <table>
+      <tr><th>组件库</th><th>声明的 MyGo 版本</th><th>能否接入</th><th>说明</th></tr>
+      <tr><td><code>CrychicUI v1.1.1</code></td><td><code>v1.0.0-beta.15</code>（MVS 采用 beta.18）</td><td class="ok">已实测编译与渲染通过，选择性接入</td><td>40 个 agent 专用组件 + 55 反馈组件等；遵循 Palette 令牌；支持一键静音；已用 ui.Tester 离屏实拍验证</td></tr>
+      <tr><td><code>lobe-mygo</code>（含最新 main）</td><td><code>v0.10.0</code></td><td class="no">不兼容</td><td>锁定旧 v0.x API，强行引入会与 beta.18 产生 API 冲突</td></tr>
+      <tr><td><code>shadcn-ui-mygo v1.0.1</code></td><td><code>v0.11.1</code></td><td class="no">不兼容</td><td>锁定旧 v0.11 API</td></tr>
+      <tr><td><code>smallnest/uix v0.2.3</code></td><td><code>v0.4.5</code></td><td class="no">不兼容</td><td>锁定过旧的 v0.4 API</td></tr>
+      <tr><td><code>oneo-me/onevra</code></td><td>go.mod 未声明 mygo 依赖</td><td class="no">不采用</td><td>版本停在 2026-10，依赖未声明完整，不可作为生产底座</td></tr>
+    </table>
   </div>
 
   <div class="section-head">
     <h2>真实像素评审图（点击任意图片放大，Esc 关闭）</h2>
-    <span>重生成命令：cd apps/desktop &amp;&amp; WB_UI_PREVIEW_DIR=/tmp/wb-shots go test ./internal/e2e -run TestRenderOffscreenPreviews</span>
+    <span>重生成：cd apps/desktop &amp;&amp; WB_UI_PREVIEW_DIR=/tmp/wb-shots go test ./internal/e2e -run TestRenderOffscreenPreviews</span>
   </div>
 </header>
 
 <div class="cards">
   <div class="card">
-    <div class="card-head"><span class="card-title">1. 任务工作区 · 对话与插话（默认视图）</span><span class="card-tag">task / session</span></div>
+    <div class="card-head"><span class="card-title">1. 一体化标题栏 + 任务对话与插话 + 新工具卡与计划卡</span><span class="card-tag">titlebar · task / session</span></div>
     <div class="shot-wrap"><img src="./ui-previews/01_task_session.png" alt="任务会话与插话" /></div>
     <div class="notes">
-      <span><b>左侧任务树</b>：分组 + 状态图标 + 项目目录 + 轮次，选中行蓝底细条。</span>
-      <span><b>时间线</b>：任务目标卡、Markdown 回复（高对比正文 + 蓝色行内代码）、终端单行工具条、红色报错卡、蓝色插话气泡。</span>
-      <span><b>底部固定插话栏</b>：auto / steer / interrupt 三档常驻不滚走。</span>
-      <span><b>右侧检查器</b>：本轮计划、环境参数、最近独立验收。</span>
+      <span><b>顶部 46px 一体化顶栏</b>：原生红绿灯位于最左（离屏渲染无红绿灯，侧栏开关已避让），面包屑 + 状态徽章 + ⌘K + 连接状态。</span>
+      <span><b>新组件</b>：CrychicUI <code>ToolCall</code> 弹簧折叠工具卡（含成功徽章、旋转 chevron）+ <code>Plan</code> 计划轨道卡。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><span class="card-title">2. 任务内联 Gate 横幅（任何子标签下直接拍板）</span><span class="card-tag">waiting_gate · inline banner</span></div>
+    <div class="card-head"><span class="card-title">2. 任务内联 Gate 审批横幅（置顶于所有子标签之上）</span><span class="card-tag">gate banner · spring enter</span></div>
     <div class="shot-wrap"><img src="./ui-previews/02_task_gate.png" alt="任务内联门禁横幅" /></div>
     <div class="notes">
-      <span><b>置顶位置</b>：头栏之下、子标签之上——切到代码变更或验证截图也照样能看到并批准。</span>
-      <span><b>信息聚焦</b>：风险等级徽章 + 操作摘要 + 策略选项按钮（主批准项蓝底白字）。</span>
-      <span><b>E2E 实证</b>：测试在「代码变更」子标签内点批准，真实 omp 收到回复并跑通验收至 done。</span>
+      <span><b>视觉层级</b>：琥珀色细边框卡片 + 风险徽章 + digest 指纹 + CrychicUI 主/次按钮；入场带 210ms 弹簧上浮淡入。</span>
+      <span><b>跨标签常驻</b>：切到代码变更或验证截图仍可一键裁决（已有真实 Server E2E 覆盖）。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><span class="card-title">3. 任务代码变更（工作区 / 关联 MR Diff）</span><span class="card-tag">task / changes</span></div>
+    <div class="card-head"><span class="card-title">3. 任务代码变更（原生 DiffView 满高显示）</span><span class="card-tag">task / changes</span></div>
     <div class="shot-wrap"><img src="./ui-previews/03_task_changes.png" alt="任务代码 Diff" /></div>
     <div class="notes">
-      <span><b>无外层滚动</b>：原生 <code>editor.DiffView</code> 填满右侧全高，并排 / 统一一键切换。</span>
-      <span><b>就近交付</b>：左文件列表带 +/- 计数，工具条可直接「关联 MR Diff」或弹窗「创建 Draft MR」。</span>
+      <span><b>下划线紧贴标签栏底线</b>：激活下划线用 Match 弹簧在标签间滑行。</span>
+      <span><b>内容区交叉淡入</b>：切换子标签时旧面板淡出、新面板 210ms 淡入上浮。</span>
     </div>
   </div>
 
   <div class="card">
     <div class="card-head"><span class="card-title">4. 任务验证与移动截图证据</span><span class="card-tag">task / verify</span></div>
     <div class="shot-wrap"><img src="./ui-previews/04_task_verify.png" alt="任务验证与模拟器截图" /></div>
-    <div class="notes">
-      <span><b>左列</b>：Core 独立验收轮次结果 + 移动端运行卡片（左对齐、选中态清晰）。</span>
-      <span><b>右列</b>：步骤逐项断言状态 + 原生手机框位图预览 + 多图切换 + 放大原图弹窗。</span>
-    </div>
+    <div class="notes"><span><b>原生位图</b>：手机框内直接绘制原生 <code>ui.Bitmap</code>，支持多图切换与放大查看。</span></div>
   </div>
 
   <div class="card">
-    <div class="card-head"><span class="card-title">5. 计划与上下文 · 假设账本</span><span class="card-tag">task / context · hypotheses</span></div>
-    <div class="shot-wrap"><img src="./ui-previews/05_task_context.png" alt="假设账本与决策记录" /></div>
+    <div class="card-head"><span class="card-title">5. 计划与上下文 · 滑块分段控件</span><span class="card-tag">task / context · hypotheses</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/05_task_context.png" alt="假设账本与滑块分段控件" /></div>
     <div class="notes">
-      <span><b>三子分段</b>：假设账本 / 工作流 DAG / Harness 胶囊交接。</span>
-      <span><b>已证伪防重走</b>：每条假设配证实绿 / 证伪红 / 提议琥珀状态徽章与验收证据。</span>
+      <span><b>滑块分段</b>：假设账本 / 工作流 DAG / Harness 胶囊交接 采用共享 Match 滑块，切换时滑块弹簧滑过去而非生硬跳色。</span>
     </div>
   </div>
 
   <div class="card">
     <div class="card-head"><span class="card-title">6. 跨 Harness 上下文胶囊预览与交接</span><span class="card-tag">task / context · capsule</span></div>
     <div class="shot-wrap"><img src="./ui-previews/06_capsule_preview.png" alt="上下文胶囊预览" /></div>
-    <div class="notes">
-      <span><b>先预览再交接</b>：预览胶囊调用 <code>context.preview</code> 显示 token 估算、省略条数与打包后的 Markdown 全文。</span>
-      <span><b>一键续跑</b>：确认后执行 <code>SwitchHarness</code> 把任务交给 omp-rpc 或 ACP Agent 继续跑。</span>
-    </div>
+    <div class="notes"><span><b>Markdown 渲染</b>：修复深色 Palette 后正文清晰，蓝色行内代码高亮。</span></div>
   </div>
 
   <div class="card">
-    <div class="card-head"><span class="card-title">7. 新建任务模态弹窗（不离开当前上下文）</span><span class="card-tag">composer modal</span></div>
+    <div class="card-head"><span class="card-title">7. 新建任务模态弹窗（弹簧入场 + 标签化选项行）</span><span class="card-tag">composer modal · spring</span></div>
     <div class="shot-wrap"><img src="./ui-previews/07_composer_modal.png" alt="新建任务模态弹窗" /></div>
     <div class="notes">
-      <span><b>单卡片无套娃</b>：基于 <code>ui.DialogBase</code> 直接给 panel 上深色样式与阴影，半透明遮罩压暗背景。</span>
-      <span><b>选项有标签</b>：模式 / 隔离 / 档位 / 驱动 / 移动验证逐行排列，支持中文 IME 与 Cmd+Enter 发起。</span>
+      <span><b>弹簧入场</b>：Snappy 弹簧从 Scale(0.96)/Y(14)/Opacity(0) 弹到静止，关闭时 130ms 淡出下沉，背景遮罩同步淡入淡出。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><span class="card-title">8. 全部任务看板（宏观总览，单一标题头）</span><span class="card-tag">board</span></div>
+    <div class="card-head"><span class="card-title">8. 全部任务看板（统一顶栏下干净的内容画布）</span><span class="card-tag">board</span></div>
     <div class="shot-wrap"><img src="./ui-previews/08_board.png" alt="全部任务看板" /></div>
-    <div class="notes">
-      <span><b>入口</b>：侧栏顶部「全部任务看板」。未选任务时默认展示。</span>
-      <span><b>跳转</b>：点「打开」或点左侧任意任务行，立即进入该任务的专属工作台。</span>
-    </div>
+    <div class="notes"><span><b>去掉重复标题条</b>：工具页标题上移进一体化顶栏，内容区不再叠两层标题。</span></div>
   </div>
 
   <div class="card">
-    <div class="card-head"><span class="card-title">9. 底部工具坞 · 资源与目录池槽位</span><span class="card-tag">utility / pool</span></div>
+    <div class="card-head"><span class="card-title">9. 底部工具坞 · 资源与目录池（滑块分段）</span><span class="card-tag">utility / pool</span></div>
     <div class="shot-wrap"><img src="./ui-previews/09_resources.png" alt="资源与目录池" /></div>
-    <div class="notes">
-      <span><b>辅助工具沉底</b>：目录池槽位（FutuClient1..N 互斥）与模拟器/移动手动验证放在同一页内两个分段。</span>
-    </div>
+    <div class="notes"><span><b>分段统一</b>：资源页内切换目录池与模拟器也换成弹簧滑块分段控件。</span></div>
   </div>
 
   <div class="card">
     <div class="card-head"><span class="card-title">10. 底部工具坞 · 连接与安全设置</span><span class="card-tag">utility / settings</span></div>
     <div class="shot-wrap"><img src="./ui-previews/10_settings.png" alt="连接与安全设置" /></div>
+    <div class="notes"><span><b>精简文案</b>：远程 WSS / DPoP Token / GitLab 配置保持紧凑卡片布局。</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><span class="card-title">11. 原生 Toast 通知反馈（MyGo 官方 ToastViewport）</span><span class="card-tag">native toast feedback</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/11_toast_and_motion.png" alt="原生 Toast 通知" /></div>
     <div class="notes">
-      <span><b>远程安全</b>：本地 UDS / 远程 WSS（DPoP 绑定鉴权）切换、一键签发绑定本机公钥 Token、GitLab 0600 Token 配置。</span>
-      <span><b>文案精简</b>：去掉大段说明段落，仅保留字段标签与一行安全提示。</span>
+      <span><b>深色高对比 Toast</b>：通过 <code>Inverse=#1E2C40</code> / <code>InverseText=#EEF3FC</code> 令牌定制深色高亮通知，告别白底弹条。</span>
+      <span><b>原生交互</b>：3.4 秒自动消失（鼠标悬停暂停计时、Esc 关闭），多条通知自动堆叠；App 启动首次同步不弹 Toast。</span>
     </div>
   </div>
 </div>
 
 <footer>
-  本画廊全部图片来自真实 Go 代码（<code>apps/desktop/internal/e2e/ui_preview_test.go</code>）的离屏渲染，不使用 HTML/CSS 仿制 App 界面；历史流程图 HTML（<code>index.html</code>）仅作早期方案存档。现行布局规范见 <code>docs/design/task-first-ui-design.md</code>。
+  本画廊全部图片来自真实 Go 代码（<code>apps/desktop/internal/e2e/ui_preview_test.go</code>）的离屏渲染，不使用 HTML/CSS 仿制 App 界面。动画的多帧插值与收敛由 <code>motion_test.go</code> 的逐帧像素差测试自动验证。相关文档：<code>docs/design/task-first-ui-design.md</code>、<code>docs/architecture/rust-server-mygo-native-architecture.md</code>。
 </footer>
 
 <div id="lightbox"><img src="" alt="放大预览" /></div>
@@ -227,15 +203,10 @@
     var lb = document.getElementById('lightbox');
     var img = lb.querySelector('img');
     document.querySelectorAll('.shot-wrap img').forEach(function (el) {
-      el.addEventListener('click', function () {
-        img.src = el.src;
-        lb.style.display = 'flex';
-      });
+      el.addEventListener('click', function () { img.src = el.src; lb.style.display = 'flex'; });
     });
     lb.addEventListener('click', function () { lb.style.display = 'none'; });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') lb.style.display = 'none';
-    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') lb.style.display = 'none'; });
   })();
 </script>
 </body>

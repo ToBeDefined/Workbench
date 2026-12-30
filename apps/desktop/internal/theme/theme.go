@@ -2,6 +2,7 @@ package theme
 
 import (
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -77,6 +78,8 @@ func buildWindowTheme() *ui.Theme {
 	t.FocusRingWidth = 1
 	t.FocusRingOffset = 1
 	t.Scrollbar = s.RGBA(151, 164, 184, 0.22)
+	t.Inverse = s.Hex("#1E2C40")
+	t.InverseText = s.Hex("#EEF3FC")
 	t.Radius = 6
 	t.FontSize = 12.5
 	return t
@@ -129,18 +132,23 @@ func buildMarkdownTheme() *markdown.Theme {
 	return mt
 }
 
-// Modal shows a single clean dark card on a dimmed backdrop, without nested default panel chrome.
+// Modal shows a single clean dark card on a dimmed backdrop with spring enter/exit motion.
 func Modal(open *ui.Signal[bool], width float32, build func()) {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(
 			s.Background(s.RGBA(4, 7, 12, 0.68)),
 			s.Align(s.Center), s.Justify(s.Center), s.Padding(24),
+			s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
+			ui.Animate(&ui.Transition{Animation: AnimFade, Opacity: true, ExitDuration: 110 * time.Millisecond}),
 		)
 		panel.Style(
 			s.Width(width), s.MaxWidth(width),
 			s.Background(Card), s.BorderWidth(1), s.BorderColor(s.Hex("#2B384A")),
 			s.Radius(14), s.Padding(22), s.Gap(14),
 			s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.55)}),
+			s.Enter(s.Opacity(0), s.Scale(0.96), s.Y(14)),
+			s.Exit(s.Opacity(0), s.Scale(0.98), s.Y(8)),
+			ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Opacity: true, Pose: true, ExitDuration: 130 * time.Millisecond, ExitEase: ui.EaseIn}),
 		)
 		build()
 	})
@@ -342,6 +350,7 @@ func BtnIconStyle(iconName, label string, primary bool, danger bool, onClick fun
 	b := ui.Button("").Label(label).OnClick(onClick).Style(
 		s.Background(bg), s.BorderWidth(bw), s.BorderColor(bd), s.Radius(6),
 		s.PaddingX(11), s.PaddingY(padY), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
+		TransHover, s.Pressed(s.Scale(0.97)),
 	)
 	b = b.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
@@ -377,7 +386,7 @@ func BtnGhostToggle(iconName, label string, active bool, onClick func()) ui.Elem
 	return ui.Button("").Label(label).OnClick(onClick).Style(
 		s.Background(bg), s.BorderWidth(0), s.Radius(6),
 		s.PaddingX(8), s.PaddingY(5), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
-		s.Hover(s.Background(HoverBg)),
+		s.Hover(s.Background(HoverBg)), TransHover, s.Pressed(s.Scale(0.96)),
 	).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
 			if iconName != "" {
@@ -394,7 +403,7 @@ func BtnGhostDanger(iconName, label string, onClick func()) ui.Element {
 	return ui.Button("").Label(label).OnClick(onClick).Style(
 		s.Background(s.RGBA(0, 0, 0, 0)), s.BorderWidth(0), s.Radius(6),
 		s.PaddingX(8), s.PaddingY(5), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
-		s.Hover(s.Background(BadBg)),
+		s.Hover(s.Background(BadBg)), TransHover, s.Pressed(s.Scale(0.96)),
 	).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(5)).Children(func() {
 			if iconName != "" {
@@ -425,7 +434,7 @@ func SmallIconBtn(iconName, label string, active bool, onClick func()) ui.Elemen
 	return ui.Button("").Label(label).OnClick(onClick).Style(
 		s.Background(bg), s.BorderWidth(0), s.Radius(5),
 		s.PaddingX(8), s.PaddingY(4), s.AlignSelf(s.Start), s.Align(s.Center),
-		s.Hover(s.Background(HoverBg)),
+		s.Hover(s.Background(HoverBg)), TransHover, s.Pressed(s.Scale(0.97)),
 	).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(5)).Children(func() {
 			if iconName != "" {
@@ -439,17 +448,40 @@ func SmallIconBtn(iconName, label string, active bool, onClick func()) ui.Elemen
 }
 
 func Pill(label string, active bool, onClick func()) ui.Element {
-	bg := s.RGBA(255, 255, 255, 0.04)
-	fg := TextSub
-	if active {
-		bg = s.RGBA(59, 126, 246, 0.18)
-		fg = s.Hex("#8BB8FF")
+	return PillFn(label, func() bool { return active }, onClick)
+}
+
+// PillFn binds active colors via property closures so toggling animates colors on the same node.
+func PillFn(label string, activeFn func() bool, onClick func()) ui.Element {
+	bgFn := func() s.Color {
+		if activeFn() {
+			return s.RGBA(59, 126, 246, 0.2)
+		}
+		return s.RGBA(255, 255, 255, 0.04)
+	}
+	fgFn := func() s.Color {
+		if activeFn() {
+			return s.Hex("#8BB8FF")
+		}
+		return TextSub
 	}
 	return ui.Button("").Label(label).OnClick(onClick).Style(
-		s.Background(bg), s.BorderWidth(0), s.Radius(5),
+		s.Background(bgFn), s.BorderWidth(0), s.Radius(5),
 		s.PaddingX(9), s.PaddingY(4), s.AlignSelf(s.Start), s.Hover(s.Background(CardAlt)),
+		TransColor,
 	).Children(func() {
-		ui.Text(label).Style(s.TextColor(fg), s.FontSize(11.5), s.FontWeight(500), s.NoWrap(true))
+		ui.Text(label).Style(s.TextColor(fgFn), s.FontSize(11.5), s.FontWeight(500), s.NoWrap(true), TransColor)
+	})
+}
+
+// BtnIconOnly renders a square icon button with an explicit accessible label.
+func BtnIconOnly(iconName, ariaLabel string, onClick func()) ui.Element {
+	return ui.Button("").Label(ariaLabel).OnClick(onClick).Style(
+		s.Background(s.RGBA(0, 0, 0, 0)), s.BorderWidth(0), s.Radius(6),
+		s.Width(30), s.Height(28), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(HoverBg)), TransHover, s.Pressed(s.Scale(0.93)),
+	).Children(func() {
+		Icon(iconName, 15, TextSub)
 	})
 }
 

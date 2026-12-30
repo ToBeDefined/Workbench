@@ -197,7 +197,9 @@ func TestRenderOffscreenPreviews(t *testing.T) {
 	st.DetailTab.Set("session")
 
 	render := func(name string) {
-		tst.Advance(60 * time.Millisecond)
+		tst.Advance(700 * time.Millisecond)
+		tst.Frame()
+		tst.Advance(250 * time.Millisecond)
 		tst.Frame()
 		img := tst.Image()
 		f, err := os.Create(filepath.Join(outDir, name+".png"))
@@ -249,6 +251,14 @@ func TestRenderOffscreenPreviews(t *testing.T) {
 		{"10_settings", func() {
 			st.ActiveTab.Set("settings")
 			st.Settings.GitLabStatus.Set("当前状态：baseUrl=https://gitlab.internal.example.com，已配置 Token=true")
+		}},
+		{"11_toast_and_motion", func() {
+			st.ActiveTab.Set("task")
+			st.DetailTab.Set("session")
+			st.Ledger.Set(missionFor("repairing"))
+			st.SteerText.Set("")
+			st.NoticeTone.Set("ok")
+			st.Notice.Set("插话已送达 Core 仲裁（steer）")
 		}},
 	}
 	for _, sc := range screens {

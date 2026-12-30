@@ -3,6 +3,7 @@ package views
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"wb/desktop/internal/components"
 	"wb/desktop/internal/model"
 	"wb/desktop/internal/store"
 	"wb/desktop/internal/theme"
@@ -45,32 +46,23 @@ func TaskWorkspace(st *store.Store) {
 			}
 		})
 
-		// Task-scoped underline tabs
-		ui.Row().Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.Border), s.PaddingX(10), s.Gap(2), s.Width(s.Fill)).Children(func() {
-			ui.Dynamic(func() {
-				cur := st.DetailTab.Get()
-				if cur == "" || cur == "plan" {
-					cur = "session"
-				}
-				theme.UnderlineTab("message", "对话与插话", cur == "session", func() { st.SetDetailTab("session") })
-				theme.UnderlineTab("diff", "代码变更", cur == "changes" || cur == "diff", func() { st.SetDetailTab("changes") })
-				theme.UnderlineTab("phone", "验证与截图", cur == "verify", func() { st.SetDetailTab("verify") })
-				theme.UnderlineTab("layers", "计划与上下文", cur == "context" || cur == "workflow", func() { st.SetDetailTab("context") })
-			})
+		// Task-scoped tabs with a spring-gliding underline
+		ui.Row().Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.BorderSoft), s.PaddingX(12), s.Width(s.Fill)).Children(func() {
+			components.TaskTabs(st)
 		})
 
-		// Sub-tab content fills remaining space (each manages its own internal scrollers)
+		// Sub-tab content crossfades on switch; each pane manages its own internal scrollers.
 		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Width(s.Fill)).Children(func() {
 			ui.Dynamic(func() {
 				switch st.DetailTab.Get() {
 				case "changes", "diff":
-					ChangesTab(st)
+					theme.TabPaneMotion(func() { ChangesTab(st) })
 				case "verify":
-					VerifyTab(st)
+					theme.TabPaneMotion(func() { VerifyTab(st) })
 				case "context", "workflow":
-					ContextTab(st)
+					theme.TabPaneMotion(func() { ContextTab(st) })
 				default:
-					SessionTab(st)
+					theme.TabPaneMotion(func() { SessionTab(st) })
 				}
 			})
 		})
@@ -118,39 +110,7 @@ func renderTaskTopBar(st *store.Store, t model.TaskRecord, m model.Mission, tid 
 }
 
 func renderInlineGateBanner(st *store.Store, g model.Gate) {
-	ui.Column().Style(
-		s.MarginX(16), s.MarginY(6), s.Background(s.Hex("#221C12")),
-		s.BorderWidth(1), s.BorderColor(s.Hex("#57421E")), s.Radius(8), s.Padding(11), s.Gap(8), s.Width(s.Fill),
-	).Children(func() {
-		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-			theme.Icon("alert", 18, theme.Warn)
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					theme.TextLabel(g.Title, 13, theme.Text)
-					theme.Badge("风险 "+g.RiskClass, g.RiskClass)
-				})
-				if g.Summary != "" {
-					theme.Muted(trunc(g.Summary, 120))
-				}
-			})
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				choices := g.Choices
-				if len(choices) == 0 {
-					choices = []model.GateChoice{{ID: "allow_once", Label: "批准一次"}, {ID: "reject_once", Label: "拒绝"}}
-				}
-				for j, ch := range choices {
-					if j >= 3 {
-						break
-					}
-					cc := ch
-					primary := j == 0 && cc.ID != "abort" && cc.ID != "reject_once"
-					theme.BtnIcon("", cc.Label, primary, func() {
-						st.ResolveGate(g.ID, cc.ID, g.ActionDigest, g.Revision)
-					}).Style(s.PaddingY(4))
-				}
-			})
-		})
-	})
+	components.GateBanner(st, g)
 }
 
 func renderShotZoomDialog(st *store.Store) {

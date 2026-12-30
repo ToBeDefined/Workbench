@@ -24,6 +24,7 @@ type TaskViewUI struct {
 	CapsuleMD      *ui.Signal[string]
 	CapsuleMeta    *ui.Signal[string]
 	CapsuleLoading *ui.Signal[bool]
+	SidebarOpen    *ui.Signal[bool]
 }
 
 func newTaskViewUI() *TaskViewUI {
@@ -41,6 +42,7 @@ func newTaskViewUI() *TaskViewUI {
 		CapsuleMD:      Sig(""),
 		CapsuleMeta:    Sig(""),
 		CapsuleLoading: Sig(false),
+		SidebarOpen:    Sig(true),
 	}
 }
 
@@ -84,9 +86,21 @@ func (s *Store) LoadTaskTimeline(tid string) {
 			return
 		}
 		items := make([]model.TimelineItem, 0, len(res.Events))
+		fallbackSeq := int64(0)
+		toolPos := map[string]int{}
 		for _, ev := range res.Events {
 			kind, _ := ev["type"].(string)
 			ts, _ := ev["ts"].(float64)
+			seqF, _ := ev["seq"].(float64)
+			seq := int64(seqF)
+			fallbackSeq--
+			if seq == 0 {
+				seq = fallbackSeq
+			}
+			push := func(it model.TimelineItem) {
+				it.Seq = seq
+				items = append(items, it)
+			}
 			pl, _ := ev["payload"].(map[string]any)
 			str := func(k string) string { s, _ := pl[k].(string); return s }
 
@@ -96,40 +110,47 @@ func (s *Store) LoadTaskTimeline(tid string) {
 				if t == "" {
 					continue
 				}
-				items = append(items, model.TimelineItem{Kind: "user", Title: "你发送的指令", Text: t, Tone: "accent", Icon: "message", Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "user", Title: "你发送的指令", Text: t, Tone: "accent", Icon: "message", Ts: int64(ts)})
 			case "prompt_sent":
 				if steered, _ := pl["steered"].(bool); steered {
 					t := firstNonEmpty(str("preview"), str("text"))
 					if t != "" {
-						items = append(items, model.TimelineItem{Kind: "user", Title: "插话已送达", Text: t, Tone: "accent", Icon: "send", Ts: int64(ts)})
+						push(model.TimelineItem{Kind: "user", Title: "插话已送达", Text: t, Tone: "accent", Icon: "send", Ts: int64(ts)})
 					}
 				}
 			case "prompt_queued":
 				t := firstNonEmpty(str("preview"), str("text"))
 				if t != "" {
-					items = append(items, model.TimelineItem{Kind: "user", Title: "指令已排队（" + str("mode") + "）", Text: t, Tone: "muted", Icon: "clock", Ts: int64(ts)})
+					push(model.TimelineItem{Kind: "user", Title: "指令已排队（" + str("mode") + "）", Text: t, Tone: "muted", Icon: "clock", Ts: int64(ts)})
 				}
 			case "agent_message":
 				t := str("text")
 				if strings.TrimSpace(t) == "" {
 					continue
 				}
-				items = append(items, model.TimelineItem{Kind: "agent", Title: "Agent", Text: t, Tone: "", Icon: "sparkles", Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "agent", Title: "Agent", Text: t, Tone: "", Icon: "sparkles", Ts: int64(ts)})
 			case "tool_started":
 				tn := str("toolName")
 				if tn == "" {
 					tn = "工具"
 				}
-				items = append(items, model.TimelineItem{Kind: "tool", Title: tn, Text: summarizeArgs(pl["args"], 110), Tone: "muted", Icon: "terminal", Ts: int64(ts)})
+				if id := str("id"); id != "" {
+					toolPos[id] = len(items)
+				}
+				push(model.TimelineItem{Kind: "tool", Title: tn, Text: summarizeArgs(pl["args"], 180), State: "running", Tone: "muted", Icon: "terminal", Ts: int64(ts)})
 			case "tool_finished":
 				isErr, _ := pl["isError"].(bool)
-				if isErr {
-					tn := str("toolName")
-					title := "工具执行报错"
-					if tn != "" {
-						title = tn + " 报错"
+				id := str("id")
+				if idx, ok := toolPos[id]; ok && id != "" {
+					if isErr {
+						items[idx].State = "failed"
+						items[idx].Text = valueText(pl["preview"], 220)
+					} else {
+						items[idx].State = "done"
 					}
-					items = append(items, model.TimelineItem{Kind: "tool_err", Title: title, Text: valueText(pl["preview"], 160), Tone: "bad", Icon: "alert", Ts: int64(ts)})
+					delete(toolPos, id)
+				} else if isErr {
+					push(model.TimelineItem{Kind: "tool_err", Title: str("toolName") + " 报错", Text: valueText(pl["preview"], 200), State: "failed", Tone: "bad", Icon: "alert", Ts: int64(ts)})
 				}
 			case "verification_completed":
 				ver, _ := pl["verification"].(map[string]any)
@@ -142,20 +163,20 @@ func (s *Store) LoadTaskTimeline(tid string) {
 				if vstatus != "passed" {
 					tone, ic, title = "bad", "alert", "独立验收未通过"
 				}
-				items = append(items, model.TimelineItem{Kind: "verify", Title: title, Text: summary, Tone: tone, Icon: ic, Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "verify", Title: title, Text: summary, Tone: tone, Icon: ic, Ts: int64(ts)})
 			case "workspace_failed":
-				items = append(items, model.TimelineItem{Kind: "error", Title: "工作区准备失败", Text: str("error"), Tone: "bad", Icon: "alert", Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "error", Title: "工作区准备失败", Text: str("error"), Tone: "bad", Icon: "alert", Ts: int64(ts)})
 			case "mobile_verify_started":
-				items = append(items, model.TimelineItem{Kind: "verify", Title: "开始移动端验证", Text: strings.ToUpper(str("platform")) + " 构建安装与 UI 步骤", Tone: "accent", Icon: "phone", Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "verify", Title: "开始移动端验证", Text: strings.ToUpper(str("platform")) + " 构建安装与 UI 步骤", Tone: "accent", Icon: "phone", Ts: int64(ts)})
 			case "mobile_verify_completed":
 				passed, _ := pl["passed"].(bool)
 				tone := "bad"
 				if passed {
 					tone = "ok"
 				}
-				items = append(items, model.TimelineItem{Kind: "verify", Title: "移动端验证结果", Text: str("summary"), Tone: tone, Icon: "phone", Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "verify", Title: "移动端验证结果", Text: str("summary"), Tone: tone, Icon: "phone", Ts: int64(ts)})
 			case "task_done":
-				items = append(items, model.TimelineItem{Kind: "done", Title: "任务通过独立验收", Text: str("summary"), Tone: "ok", Icon: "check-circle", Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "done", Title: "任务通过独立验收", Text: str("summary"), Tone: "ok", Icon: "check-circle", Ts: int64(ts)})
 			case "gate_opened":
 				title := "需要人工审批"
 				if gm, ok := pl["gate"].(map[string]any); ok {
@@ -163,9 +184,9 @@ func (s *Store) LoadTaskTimeline(tid string) {
 						title = "待审批：" + gt
 					}
 				}
-				items = append(items, model.TimelineItem{Kind: "gate", Title: title, Text: "审批横幅已置顶，可直接在上方裁决", Tone: "warn", Icon: "alert", Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "gate", Title: title, Text: "审批横幅已置顶，可直接在上方裁决", Tone: "warn", Icon: "alert", Ts: int64(ts)})
 			case "gate_resolved":
-				items = append(items, model.TimelineItem{Kind: "gate", Title: "门禁已裁决", Text: "选择：" + str("choice"), Tone: "ok", Icon: "check-circle", Ts: int64(ts)})
+				push(model.TimelineItem{Kind: "gate", Title: "门禁已裁决", Text: "选择：" + str("choice"), Tone: "ok", Icon: "check-circle", Ts: int64(ts)})
 			}
 		}
 		if len(items) > 120 {
