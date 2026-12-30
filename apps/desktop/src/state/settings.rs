@@ -1,0 +1,126 @@
+use super::*;
+
+impl Store {
+    pub fn load_gitlab_settings(&self) {
+        self.rpc_silent::<GitLabConfig, _>("gitlab.getConfig", json!({}), 15, |st, res| {
+            if let Ok(cfg) = res {
+                let status = format!(
+                    "当前状态：baseUrl={}，已配置 Token={}（来源 {}）",
+                    cfg.base_url, cfg.has_token, cfg.token_source
+                );
+                st.gl_base_url.set(cfg.base_url.clone());
+                st.gl_status.set(status);
+                st.gitlab_config.set(cfg);
+            }
+        });
+    }
+
+    pub fn save_gitlab_settings(&self) {
+        if self.gl_busy.get() {
+            return;
+        }
+        let base = self.gl_base_url.get().trim().to_string();
+        let tok = self.gl_token.get();
+        self.gl_busy.set(true);
+        let mut p = json!({});
+        if !base.is_empty() {
+            p["baseUrl"] = json!(base);
+        }
+        if !tok.is_empty() {
+            p["token"] = json!(tok);
+        }
+        self.rpc_silent::<GitLabConfig, _>("gitlab.setConfig", p, 15, |st, res| {
+            st.gl_busy.set(false);
+            match res {
+                Ok(cfg) => {
+                    st.gl_token.set(String::new());
+                    st.gl_status.set(format!(
+                        "已保存（Token 写入 0600 文件，不进 SQLite）。当前 hasToken={}",
+                        cfg.has_token
+                    ));
+                    st.gitlab_config.set(cfg);
+                }
+                Err(e) => st
+                    .gl_status
+                    .set(format!("保存失败（仅允许在本机 UDS 配置凭证）: {e}")),
+            }
+        });
+    }
+
+    pub fn test_gitlab_connection(&self) {
+        self.gl_status.set("正在测试 GitLab 连接…".to_string());
+        self.rpc_silent::<Value, _>(
+            "gitlab.testConnection",
+            json!({}),
+            25,
+            |st, res| match res {
+                Ok(_) => st
+                    .gl_status
+                    .set("GitLab 连接测试成功（认证与地址均可用）".to_string()),
+                Err(e) => st.gl_status.set(format!("连接失败: {e}")),
+            },
+        );
+    }
+
+    pub fn mint_remote_token(&self) {
+        if self.mint_busy.get() {
+            return;
+        }
+        let preset = self.mint_preset.get();
+        let scopes: Vec<&str> = if preset == "readonly" {
+            vec!["task:read", "gate:read"]
+        } else {
+            vec!["task:read", "gate:read", "task:submit", "gate:resolve"]
+        };
+        let jwk = self.infra.dpop.public_jwk_value();
+        let jkt = self.infra.dpop.thumbprint();
+        let sock = self.local_socket_path();
+        self.mint_busy.set(true);
+        self.mint_status
+            .set("正在通过本机 UDS 签发绑定设备公钥的远程 Token…".to_string());
+        let st = self.clone();
+        spawn(async move {
+            let res = blocking(move || -> Result<Value, RpcError> {
+                let one =
+                    UdsClient::new(sock, Arc::new(|_| {}), Arc::new(|_, _| {}), Arc::new(|| {}));
+                let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                while !one.is_connected() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let r = one.call(
+                    "auth.createToken",
+                    json!({
+                        "principalId": format!("desktop-{}", &jkt[..8.min(jkt.len())]),
+                        "scopes": scopes,
+                        "ttlMs": 7 * 24 * 3600 * 1000i64,
+                        "jwk": jwk,
+                    }),
+                    Duration::from_secs(8),
+                );
+                one.close();
+                r
+            })
+            .await;
+            st.mint_busy.set(false);
+            match res {
+                Ok(Ok(v)) => {
+                    let token = v
+                        .get("token")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    st.minted_token.set(token.clone());
+                    st.remote_token.set(token);
+                    st.mint_status.set(
+                        "已生成 7 天有效、绑定本机公钥的 Token（已自动填入远程 Token 输入框）"
+                            .to_string(),
+                    );
+                }
+                Ok(Err(e)) => st
+                    .mint_status
+                    .set(format!("签发失败（需在本机且 wb-server 运行中）: {e}")),
+                Err(e) => st.mint_status.set(format!("签发异常: {e}")),
+            }
+        });
+    }
+}

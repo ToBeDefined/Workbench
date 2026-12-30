@@ -35,21 +35,51 @@ pub fn ac_op(hex: u32, opacity: f32) -> AdaptiveColor {
     ac(hex).opacity(opacity)
 }
 
-pub fn bg() -> AdaptiveColor { ac(HEX_BG) }
-pub fn bg_side() -> AdaptiveColor { ac(HEX_BG_SIDE) }
-pub fn card() -> AdaptiveColor { ac(HEX_CARD) }
-pub fn card_alt() -> AdaptiveColor { ac(HEX_CARD_ALT) }
-pub fn muted() -> AdaptiveColor { ac(HEX_MUTED) }
-pub fn border() -> AdaptiveColor { ac(HEX_BORDER).opacity(0.72) }
-pub fn text() -> AdaptiveColor { ac(HEX_TEXT) }
-pub fn text_sec() -> AdaptiveColor { ac(HEX_TEXT_SEC) }
-pub fn text_muted() -> AdaptiveColor { ac(HEX_TEXT_MUTED) }
-pub fn accent() -> AdaptiveColor { ac(HEX_ACCENT) }
-pub fn accent_soft() -> AdaptiveColor { ac(HEX_ACCENT_SOFT) }
-pub fn cyan() -> AdaptiveColor { ac(HEX_CYAN) }
-pub fn ok() -> AdaptiveColor { ac(HEX_OK) }
-pub fn warn() -> AdaptiveColor { ac(HEX_WARN) }
-pub fn bad() -> AdaptiveColor { ac(HEX_BAD) }
+pub fn bg() -> AdaptiveColor {
+    ac(HEX_BG)
+}
+pub fn bg_side() -> AdaptiveColor {
+    ac(HEX_BG_SIDE)
+}
+pub fn card() -> AdaptiveColor {
+    ac(HEX_CARD)
+}
+pub fn card_alt() -> AdaptiveColor {
+    ac(HEX_CARD_ALT)
+}
+pub fn muted() -> AdaptiveColor {
+    ac(HEX_MUTED)
+}
+pub fn border() -> AdaptiveColor {
+    ac(HEX_BORDER).opacity(0.72)
+}
+pub fn text() -> AdaptiveColor {
+    ac(HEX_TEXT)
+}
+pub fn text_sec() -> AdaptiveColor {
+    ac(HEX_TEXT_SEC)
+}
+pub fn text_muted() -> AdaptiveColor {
+    ac(HEX_TEXT_MUTED)
+}
+pub fn accent() -> AdaptiveColor {
+    ac(HEX_ACCENT)
+}
+pub fn accent_soft() -> AdaptiveColor {
+    ac(HEX_ACCENT_SOFT)
+}
+pub fn cyan() -> AdaptiveColor {
+    ac(HEX_CYAN)
+}
+pub fn ok() -> AdaptiveColor {
+    ac(HEX_OK)
+}
+pub fn warn() -> AdaptiveColor {
+    ac(HEX_WARN)
+}
+pub fn bad() -> AdaptiveColor {
+    ac(HEX_BAD)
+}
 
 pub fn tone_color(tone: &str) -> AdaptiveColor {
     match tone {

@@ -72,20 +72,15 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::ac(0x232F48)))
                         .on_press(move || st_conn.set_tab("settings"))
-                        .child(
-                            view()
-                                .size(px(7.0))
-                                .rounded_full()
-                                .bg(move || {
-                                    if !st_dot.connected.get() {
-                                        t::bad()
-                                    } else if st_dot.conn_mode.get() == "wss" {
-                                        t::cyan()
-                                    } else {
-                                        t::ok()
-                                    }
-                                }),
-                        )
+                        .child(view().size(px(7.0)).rounded_full().bg(move || {
+                            if !st_dot.connected.get() {
+                                t::bad()
+                            } else if st_dot.conn_mode.get() == "wss" {
+                                t::cyan()
+                            } else {
+                                t::ok()
+                            }
+                        }))
                         .child(
                             text(move || {
                                 k::sh(match st_mode.conn_mode.get().as_str() {
@@ -98,13 +93,23 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         )
                         .test_id("badge-connection"),
                 )
-                .child(k::btn("⌘K 快速派发", k::BtnKind::Secondary, "btn-omni", move || {
-                    st_omni.omni_goal.set(String::new());
-                    st_omni.omni_open.set(true);
-                }))
-                .child(k::btn("+ 新建任务", k::BtnKind::Primary, "btn-topbar-new-task", move || {
-                    st_new.open_composer();
-                })),
+                .child(k::btn(
+                    "⌘K 快速派发",
+                    k::BtnKind::Secondary,
+                    "btn-omni",
+                    move || {
+                        st_omni.omni_goal.set(String::new());
+                        st_omni.omni_open.set(true);
+                    },
+                ))
+                .child(k::btn(
+                    "+ 新建任务",
+                    k::BtnKind::Primary,
+                    "btn-topbar-new-task",
+                    move || {
+                        st_new.open_composer();
+                    },
+                )),
         );
 
     nsh_base::title_bar()

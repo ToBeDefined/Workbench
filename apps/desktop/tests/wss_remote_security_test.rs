@@ -40,7 +40,11 @@ fn wb_server_bin() -> PathBuf {
 
 fn compute_totp(secret_hex: &str) -> String {
     let secret = hex::decode(secret_hex).unwrap();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 30;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 30;
     let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(&secret).unwrap();
     mac.update(&now.to_be_bytes());
     let digest = mac.finalize().into_bytes();
@@ -104,11 +108,25 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     };
     let st = Command::new(openssl)
         .args([
-            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key.to_str().unwrap(),
-            "-out", cert.to_str().unwrap(), "-days", "1", "-subj", "/CN=localhost",
-            "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
-            "-addext", "basicConstraints=critical,CA:FALSE",
-            "-addext", "extendedKeyUsage=serverAuth",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            key.to_str().unwrap(),
+            "-out",
+            cert.to_str().unwrap(),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+            "-addext",
+            "extendedKeyUsage=serverAuth",
         ])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -116,7 +134,11 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         .expect("run openssl");
     assert!(st.success(), "openssl self-signed cert failed");
 
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let sock = PathBuf::from(format!("/tmp/wbnws-{pid}.sock"));
     let _ = std::fs::remove_file(&sock);
     let totp_secret_hex = "00112233445566778899aabbccddeeff00112233";
@@ -124,12 +146,18 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     let stderr_file = std::fs::File::create(tmp.join("server.err")).unwrap();
     let child = Command::new(&bin)
         .arg("serve")
-        .arg("--home").arg(tmp.join("home"))
-        .arg("--socket").arg(&sock)
-        .arg("--wss-bind").arg(format!("127.0.0.1:{port}"))
-        .arg("--tls-cert").arg(&cert)
-        .arg("--tls-key").arg(&key)
-        .arg("--totp-secret-hex").arg(totp_secret_hex)
+        .arg("--home")
+        .arg(tmp.join("home"))
+        .arg("--socket")
+        .arg(&sock)
+        .arg("--wss-bind")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--tls-cert")
+        .arg(&cert)
+        .arg("--tls-key")
+        .arg(&key)
+        .arg("--totp-secret-hex")
+        .arg(totp_secret_hex)
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()
@@ -148,11 +176,19 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         Arc::new(|_, _| {}),
         Arc::new(|| {}),
     );
-    assert!(wait_connected(local_uds.as_ref(), 10), "local UDS not ready: {}", std::fs::read_to_string(tmp.join("server.err")).unwrap_or_default());
+    assert!(
+        wait_connected(local_uds.as_ref(), 10),
+        "local UDS not ready: {}",
+        std::fs::read_to_string(tmp.join("server.err")).unwrap_or_default()
+    );
 
     let ca_pem = std::fs::read(&cert).unwrap();
     let key_a = Arc::new(DPoPKey::from_seed([42u8; 32]));
-    let operator_token = mint_token(&sock.to_string_lossy(), &["task:read", "gate:read", "task:submit", "gate:resolve"], &key_a);
+    let operator_token = mint_token(
+        &sock.to_string_lossy(),
+        &["task:read", "gate:read", "task:submit", "gate:resolve"],
+        &key_a,
+    );
 
     // 1. Strict TLS without custom CA must reject self-signed server cert.
     let strict_ws = WsClient::new(
@@ -167,7 +203,10 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(900));
-    assert!(!strict_ws.is_connected(), "WSS without CA trust must reject self-signed cert");
+    assert!(
+        !strict_ws.is_connected(),
+        "WSS without CA trust must reject self-signed cert"
+    );
     strict_ws.close();
 
     // 2. Correct custom CA + matching DPoP key -> connects and calls RPC.
@@ -182,8 +221,17 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         Arc::new(|| {}),
     )
     .unwrap();
-    assert!(wait_connected(ws.as_ref(), 10), "WSS with correct CA and DPoP key failed to connect");
-    let ov = ws.call("workbench.overview", json!({"limit": 10}), Duration::from_secs(8)).expect("overview over WSS");
+    assert!(
+        wait_connected(ws.as_ref(), 10),
+        "WSS with correct CA and DPoP key failed to connect"
+    );
+    let ov = ws
+        .call(
+            "workbench.overview",
+            json!({"limit": 10}),
+            Duration::from_secs(8),
+        )
+        .expect("overview over WSS");
     assert!(ov.get("missions").is_some());
     assert!(ws.scopes().contains(&"task:read".to_string()));
 
@@ -201,7 +249,10 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(1200));
-    assert!(!stolen.is_connected(), "DPoP-bound token must reject mismatched device key");
+    assert!(
+        !stolen.is_connected(),
+        "DPoP-bound token must reject mismatched device key"
+    );
     stolen.close();
 
     // 4. Read-only scope token cannot launch tasks remotely.
@@ -217,13 +268,19 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         Arc::new(|| {}),
     )
     .unwrap();
-    assert!(wait_connected(ro_ws.as_ref(), 10), "read-only WSS failed to connect");
+    assert!(
+        wait_connected(ro_ws.as_ref(), 10),
+        "read-only WSS failed to connect"
+    );
     let launch_err = ro_ws.call(
         "workbench.launch",
         json!({"goal": "should be denied"}),
         Duration::from_secs(8),
     );
-    assert!(launch_err.is_err(), "read-only token must be denied workbench.launch");
+    assert!(
+        launch_err.is_err(),
+        "read-only token must be denied workbench.launch"
+    );
     ro_ws.close();
 
     // 5. TOTP step-up: wrong code rejected, valid RFC6238 code elevates and re-auths in place.
@@ -231,7 +288,9 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     assert!(bad.is_err(), "wrong TOTP code must be rejected");
 
     let good_code = compute_totp(totp_secret_hex);
-    let elevated = ws.step_up(&good_code, key_a.public_jwk_value()).expect("valid TOTP step-up must succeed");
+    let elevated = ws
+        .step_up(&good_code, key_a.public_jwk_value())
+        .expect("valid TOTP step-up must succeed");
     assert!(
         elevated.iter().any(|s| s.contains("elevated")),
         "elevated scopes should contain gate:resolve:elevated, got {elevated:?}"

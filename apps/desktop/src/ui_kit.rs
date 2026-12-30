@@ -1,6 +1,6 @@
 use crate::theme as t;
-use nsh_core::prelude::*;
 use nsh_core::element::ImageSrc;
+use nsh_core::prelude::*;
 use std::sync::Arc;
 
 pub fn sh(s: impl Into<String>) -> SharedString {
@@ -47,7 +47,11 @@ pub fn dot_tone(tone: &str, size: f32) -> View {
         .duration(200.0)
 }
 
-pub fn text_label_dyn(label: impl IntoReactive<SharedString>, size: f32, color: AdaptiveColor) -> Text {
+pub fn text_label_dyn(
+    label: impl IntoReactive<SharedString>,
+    size: f32,
+    color: AdaptiveColor,
+) -> Text {
     text(label)
         .text_size(px(size))
         .text_color(color)
@@ -178,6 +182,7 @@ where
         .duration(180.0)
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
         .hover(move |s| s.bg(hover_bg))
+        .focus_visible(|s| s.ring(px(2.0)).ring_color(t::ac(0x6366F1).opacity(0.55)))
         .active(|s| s.scale(0.965).opacity(0.88))
         .on_press(move || on_press())
         .child(
@@ -219,9 +224,14 @@ pub fn text_field(
         .rounded(px(10.0))
         .border(px(1.0))
         .border_color(t::border())
-        .transition_colors()
+        .transition_all()
         .duration(160.0)
         .hover(|s| s.border_color(t::ac(0x3B4C73)))
+        .focus(|s| {
+            s.border_color(t::accent_soft())
+                .ring(px(2.0))
+                .ring_color(t::ac(0x6366F1).opacity(0.28))
+        })
         .test_id(test_id)
 }
 
@@ -262,7 +272,13 @@ pub fn select_pills(
             .py(px(4.5))
             .rounded(px(8.0))
             .cursor_pointer()
-            .bg(move || if selected.get() == v_bg { t::ac(0x2A3762) } else { t::ac(0xFFFFFF).opacity(0.0) })
+            .bg(move || {
+                if selected.get() == v_bg {
+                    t::ac(0x2A3762)
+                } else {
+                    t::ac(0xFFFFFF).opacity(0.0)
+                }
+            })
             .transition_all()
             .duration(160.0)
             .ease_bezier(0.23, 1.0, 0.32, 1.0)
@@ -280,7 +296,11 @@ pub fn select_pills(
                         }
                     }),
             );
-        let item = if tid.is_empty() { item } else { item.test_id(&tid) };
+        let item = if tid.is_empty() {
+            item
+        } else {
+            item.test_id(&tid)
+        };
         kids.push(item.into_element());
     }
     row = row.children(kids);
@@ -318,10 +338,7 @@ pub fn empty_state(icon: &str, title: &str, subtitle: &str) -> View {
         .py(px(30.0))
         .child(text_label(icon.to_string(), 26.0, t::accent_soft()))
         .child(heading(title.to_string(), 15.0))
-        .child(
-            text_label(subtitle.to_string(), 12.0, t::text_muted())
-                .text_center(),
-        )
+        .child(text_label(subtitle.to_string(), 12.0, t::text_muted()).text_center())
 }
 
 pub fn modal_card(
@@ -403,12 +420,11 @@ pub fn some_sh(s: impl Into<String>) -> Option<SharedString> {
 }
 
 pub fn toggle_btn(
-    label: impl Into<SharedString>,
+    label: impl IntoReactive<SharedString>,
     active: impl Fn() -> bool + 'static,
     test_id: &str,
     on_press: impl Fn() + 'static,
 ) -> View {
-    let label_s: SharedString = label.into();
     let active = std::rc::Rc::new(active);
     let active_bg = active.clone();
     let active_bd = active.clone();
@@ -420,15 +436,27 @@ pub fn toggle_btn(
         .py(px(5.0))
         .rounded(px(8.0))
         .cursor_pointer()
-        .bg(move || if active_bg() { t::ac(0x2A3762) } else { t::ac(0x1A2334) })
+        .bg(move || {
+            if active_bg() {
+                t::ac(0x2A3762)
+            } else {
+                t::ac(0x1A2334)
+            }
+        })
         .border(px(1.0))
-        .border_color(move || if active_bd() { t::ac(0x5B6BB8) } else { t::border() })
+        .border_color(move || {
+            if active_bd() {
+                t::ac(0x5B6BB8)
+            } else {
+                t::border()
+            }
+        })
         .transition_all()
         .duration(150.0)
         .hover(|s| s.opacity(0.88))
         .on_press(move || on_press())
         .child(
-            text(label_s)
+            text(label)
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t::text()),
@@ -438,21 +466,31 @@ pub fn toggle_btn(
 
 pub fn svg_icon(svg_markup: &str, size: f32) -> Svg {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    let uri = format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg_markup.as_bytes()));
-    svg(ImageSrc::from(uri))
-        .w(px(size))
-        .h(px(size))
-        .flex_none()
+    let uri = format!(
+        "data:image/svg+xml;base64,{}",
+        STANDARD.encode(svg_markup.as_bytes())
+    );
+    svg(ImageSrc::from(uri)).w(px(size)).h(px(size)).flex_none()
 }
 
 pub fn icon_paths(name: &str, color_hex: &str) -> String {
     let inner = match name {
-        "brand" => r#"<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>"#,
-        "board" => r#"<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="12" rx="1.5"/><rect x="17" y="4" width="4" height="8" rx="1.5"/>"#,
-        "pool" => r#"<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/>"#,
-        "mr" => r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7M18 8.5v3a3 3 0 0 1-3 3H8.5"/>"#,
+        "brand" => {
+            r#"<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>"#
+        }
+        "board" => {
+            r#"<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="12" rx="1.5"/><rect x="17" y="4" width="4" height="8" rx="1.5"/>"#
+        }
+        "pool" => {
+            r#"<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/>"#
+        }
+        "mr" => {
+            r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7M18 8.5v3a3 3 0 0 1-3 3H8.5"/>"#
+        }
         "code" => r#"<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>"#,
-        "settings" => r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>"#,
+        "settings" => {
+            r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>"#
+        }
         "sidebar" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>"#,
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
         _ => r#"<circle cx="12" cy="12" r="8"/>"#,

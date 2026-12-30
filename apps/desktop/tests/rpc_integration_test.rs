@@ -39,7 +39,11 @@ fn unique_temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn uds_client_reconnects_and_calls_real_wb_server() {
     let bin = wb_server_bin();
-    assert!(bin.exists(), "wb-server binary missing at {} (build with cargo build -p wb-server)", bin.display());
+    assert!(
+        bin.exists(),
+        "wb-server binary missing at {} (build with cargo build -p wb-server)",
+        bin.display()
+    );
 
     let tmp = unique_temp_dir("uds");
     let sock_dir = PathBuf::from(format!("/tmp/wbns-{}", std::process::id()));
@@ -69,15 +73,27 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         .stderr(Stdio::from(stderr_file))
         .spawn()
         .expect("spawn wb-server");
-    let mut guard = ServerGuard { child, dir: tmp.clone() };
+    let mut guard = ServerGuard {
+        child,
+        dir: tmp.clone(),
+    };
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while !client.is_connected() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(60));
     }
-    assert!(client.is_connected(), "UdsClient did not auto-connect to real wb-server");
+    assert!(
+        client.is_connected(),
+        "UdsClient did not auto-connect to real wb-server"
+    );
 
-    let health: Value = call_typed(client.as_ref(), "system.health", json!({}), Duration::from_secs(5)).unwrap();
+    let health: Value = call_typed(
+        client.as_ref(),
+        "system.health",
+        json!({}),
+        Duration::from_secs(5),
+    )
+    .unwrap();
     assert_eq!(health["engine"], "rust-wb-server");
 
     let launched: Value = call_typed(
@@ -96,21 +112,51 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
     let task_id = launched["taskId"].as_str().unwrap().to_string();
     assert!(task_id.starts_with("task_"));
 
-    let ov: Value = call_typed(client.as_ref(), "workbench.overview", json!({"limit": 50}), Duration::from_secs(5)).unwrap();
-    assert!(ov["missions"].as_array().unwrap().iter().any(|m| m["id"] == task_id));
+    let ov: Value = call_typed(
+        client.as_ref(),
+        "workbench.overview",
+        json!({"limit": 50}),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(
+        ov["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == task_id)
+    );
 
-    let m: Value = call_typed(client.as_ref(), "workbench.mission", json!({"taskId": task_id}), Duration::from_secs(5)).unwrap();
+    let m: Value = call_typed(
+        client.as_ref(),
+        "workbench.mission",
+        json!({"taskId": task_id}),
+        Duration::from_secs(5),
+    )
+    .unwrap();
     assert_eq!(m["task"]["id"], task_id);
 
-    let _: Value = call_typed(client.as_ref(), "task.cancel", json!({"taskId": task_id}), Duration::from_secs(5)).unwrap();
+    let _: Value = call_typed(
+        client.as_ref(),
+        "task.cancel",
+        json!({"taskId": task_id}),
+        Duration::from_secs(5),
+    )
+    .unwrap();
 
     // Restart server on same socket -> UdsClient must reconnect automatically.
     guard.child.kill().unwrap();
     guard.child.wait().unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!client.is_connected(), "expected disconnected after server kill");
+    assert!(
+        !client.is_connected(),
+        "expected disconnected after server kill"
+    );
 
-    let stderr_file2 = std::fs::OpenOptions::new().append(true).open(tmp.join("server.err")).unwrap();
+    let stderr_file2 = std::fs::OpenOptions::new()
+        .append(true)
+        .open(tmp.join("server.err"))
+        .unwrap();
     let child2 = Command::new(&bin)
         .arg("serve")
         .arg("--home")
@@ -127,8 +173,17 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
     while !client.is_connected() && Instant::now() < deadline2 {
         std::thread::sleep(Duration::from_millis(80));
     }
-    assert!(client.is_connected(), "UdsClient failed to auto-reconnect after server restart");
-    let h2: Value = call_typed(client.as_ref(), "system.health", json!({}), Duration::from_secs(5)).unwrap();
+    assert!(
+        client.is_connected(),
+        "UdsClient failed to auto-reconnect after server restart"
+    );
+    let h2: Value = call_typed(
+        client.as_ref(),
+        "system.health",
+        json!({}),
+        Duration::from_secs(5),
+    )
+    .unwrap();
     assert_eq!(h2["engine"], "rust-wb-server");
 
     client.close();

@@ -10,6 +10,30 @@ pub fn app_shell(st: Store) -> AnyElement {
     let st_b = st.clone();
     let st_n = st.clone();
     let st_esc = st.clone();
+    let st_enter = st.clone();
+
+    on_key_with(
+        "mod+enter",
+        nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| {
+            use crate::store_logic::EnterAction;
+            let action = crate::store_logic::resolve_mod_enter_action(
+                st_enter.omni_open.get(),
+                st_enter.composer_open.get(),
+                &st_enter.active_tab.get(),
+                !st_enter.selected_id.get().is_empty(),
+            );
+            match action {
+                EnterAction::OmniLaunch => st_enter.launch_omni(),
+                EnterAction::ComposerLaunch => st_enter.launch_from_composer(),
+                EnterAction::SteerSubmit => st_enter.submit_steer(),
+                EnterAction::None => {}
+            }
+        },
+    );
 
     on_key("mod+k", move |_| {
         let open = !st_k.omni_open.get();
@@ -48,7 +72,12 @@ pub fn app_shell(st: Store) -> AnyElement {
         .h_full()
         .flex_col()
         .bg(t::bg())
-        .child(view().w_full().flex_none().child(super::titlebar::unified_titlebar(st.clone())))
+        .child(
+            view()
+                .w_full()
+                .flex_none()
+                .child(super::titlebar::unified_titlebar(st.clone())),
+        )
         .child(
             view()
                 .flex_1()
@@ -108,80 +137,71 @@ fn main_router(st: Store) -> AnyElement {
         .flex_1()
         .h_full()
         .w_full()
-        .child(
-            when(
-                move || st_task_cond.active_tab.get() == "task" && !st_task_cond.selected_id.get().is_empty(),
-                move || super::task_workspace::task_workspace(st_task_body.clone()).into_element(),
-            ),
-        )
-        .child(
-            when(
-                move || {
-                    let t = st_board_cond.active_tab.get();
-                    t == "board" || (t == "task" && st_board_sel(&st_board_cond))
-                },
-                move || {
-                    view()
-                        .flex_1()
-                        .h_full()
-                        .p(px(14.0))
-                        .child(super::board::board_view(st_board_body.clone()))
-                        .into_element()
-                },
-            ),
-        )
-        .child(
-            when(
-                move || st_pool.active_tab.get() == "pool",
-                move || {
-                    view()
-                        .flex_1()
-                        .h_full()
-                        .p(px(14.0))
-                        .child(super::pool_mobile::pool_view(st_pool.clone()))
-                        .into_element()
-                },
-            ),
-        )
-        .child(
-            when(
-                move || st_mr.active_tab.get() == "mr",
-                move || {
-                    view()
-                        .flex_1()
-                        .h_full()
-                        .p(px(14.0))
-                        .child(super::mr_code::mr_view(st_mr.clone()))
-                        .into_element()
-                },
-            ),
-        )
-        .child(
-            when(
-                move || st_code.active_tab.get() == "code",
-                move || {
-                    view()
-                        .flex_1()
-                        .h_full()
-                        .p(px(14.0))
-                        .child(super::mr_code::code_view(st_code.clone()))
-                        .into_element()
-                },
-            ),
-        )
-        .child(
-            when(
-                move || st_settings.active_tab.get() == "settings",
-                move || {
-                    view()
-                        .flex_1()
-                        .h_full()
-                        .p(px(14.0))
-                        .child(super::settings::settings_view(st_settings.clone()))
-                        .into_element()
-                },
-            ),
-        )
+        .child(when(
+            move || {
+                st_task_cond.active_tab.get() == "task"
+                    && !st_task_cond.selected_id.get().is_empty()
+            },
+            move || super::task_workspace::task_workspace(st_task_body.clone()).into_element(),
+        ))
+        .child(when(
+            move || {
+                let t = st_board_cond.active_tab.get();
+                t == "board" || (t == "task" && st_board_sel(&st_board_cond))
+            },
+            move || {
+                view()
+                    .flex_1()
+                    .h_full()
+                    .p(px(14.0))
+                    .child(super::board::board_view(st_board_body.clone()))
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_pool.active_tab.get() == "pool",
+            move || {
+                view()
+                    .flex_1()
+                    .h_full()
+                    .p(px(14.0))
+                    .child(super::pool_mobile::pool_view(st_pool.clone()))
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_mr.active_tab.get() == "mr",
+            move || {
+                view()
+                    .flex_1()
+                    .h_full()
+                    .p(px(14.0))
+                    .child(super::mr_code::mr_view(st_mr.clone()))
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_code.active_tab.get() == "code",
+            move || {
+                view()
+                    .flex_1()
+                    .h_full()
+                    .p(px(14.0))
+                    .child(super::mr_code::code_view(st_code.clone()))
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_settings.active_tab.get() == "settings",
+            move || {
+                view()
+                    .flex_1()
+                    .h_full()
+                    .p(px(14.0))
+                    .child(super::settings::settings_view(st_settings.clone()))
+                    .into_element()
+            },
+        ))
         .into_element()
 }
 
@@ -210,15 +230,28 @@ fn status_strip(st: Store) -> View {
                 .child(
                     text(move || {
                         if st_txt.connected.get() {
-                            k::sh(format!("● 已连接 wb-server · {}", st_txt.conn_endpoint.get()))
+                            k::sh(format!(
+                                "● 已连接 wb-server · {}",
+                                st_txt.conn_endpoint.get()
+                            ))
                         } else {
                             k::sh("○ 正在连接 wb-server…".to_string())
                         }
                     })
                     .text_size(px(10.8))
-                    .text_color(move || if st_col.connected.get() { t::ok() } else { t::warn() }),
+                    .text_color(move || {
+                        if st_col.connected.get() {
+                            t::ok()
+                        } else {
+                            t::warn()
+                        }
+                    }),
                 )
-                .child(k::text_label("⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务", 10.5, t::text_muted())),
+                .child(k::text_label(
+                    "⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务",
+                    10.5,
+                    t::text_muted(),
+                )),
         )
         .child(
             text("Rust wb-server  ·  NSH 原生桌面  ·  零 WebView / 零 QuickJS")
@@ -270,9 +303,14 @@ fn toast_overlay(st: Store) -> AnyElement {
                                 .text_color(t::text())
                                 .max_w(px(480.0)),
                         )
-                        .child(k::btn_small("×", k::BtnKind::Ghost, "btn-dismiss-toast", move || {
-                            st_c.dismiss_toast();
-                        })),
+                        .child(k::btn_small(
+                            "×",
+                            k::BtnKind::Ghost,
+                            "btn-dismiss-toast",
+                            move || {
+                                st_c.dismiss_toast();
+                            },
+                        )),
                 )
                 .into_element()
         },
@@ -355,7 +393,11 @@ fn detached_windows(st: Store) -> AnyElement {
                                 .flex_1()
                                 .bg(t::bg())
                                 .p(px(10.0))
-                                .child(super::terminal_view::terminal_panel(st_b.clone(), None, true))
+                                .child(super::terminal_view::terminal_panel(
+                                    st_b.clone(),
+                                    None,
+                                    true,
+                                ))
                                 .into_element()
                         }
                     })

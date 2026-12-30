@@ -1,3 +1,4 @@
+use self::null_to_default as nd;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -12,30 +13,30 @@ where
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GateChoice {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Gate {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
     #[serde(default)]
     pub task_id: Option<String>,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub kind: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub summary: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub risk_class: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub action_digest: String,
     #[serde(default)]
     pub choices: Vec<GateChoice>,
@@ -52,27 +53,27 @@ pub struct Gate {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionItem {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub kind: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub severity: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub summary: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub gate_id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub task_id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub action_digest: String,
     #[serde(default)]
     pub revision: i64,
     #[serde(default)]
     pub choices: Vec<GateChoice>,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub risk_class: String,
 }
 
@@ -94,21 +95,21 @@ pub struct OverviewStats {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskSummary {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub task_id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub objective: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub mode: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub driver_kind: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub autonomy_profile: String,
     #[serde(default)]
     pub spent_usd: f64,
@@ -118,15 +119,15 @@ pub struct TaskSummary {
     pub max_attempts: i64,
     #[serde(default)]
     pub updated_at: i64,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub cwd: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub effective_cwd: String,
     #[serde(default)]
     pub pool_slot_id: Option<String>,
     #[serde(default)]
     pub thread_id: Option<String>,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub phase_text: String,
 }
 
@@ -155,25 +156,25 @@ pub struct Overview {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRecord {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub objective: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub mode: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub driver_kind: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub cwd: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub effective_cwd: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub isolation_mode: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub autonomy_profile: String,
     #[serde(default)]
     pub verify_commands: Vec<String>,
@@ -200,57 +201,57 @@ pub struct TaskRecord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Hypothesis {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub statement: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub evidence: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Decision {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub rationale: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkUnit {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanStep {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct VerificationInner {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub tree_hash: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub summary: String,
     #[serde(default)]
     pub protected_violations: Vec<String>,
@@ -259,15 +260,15 @@ pub struct VerificationInner {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Verification {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
     #[serde(default)]
     pub attempt: i64,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
     #[serde(default)]
     pub commands: Vec<String>,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub tree_hash: String,
     #[serde(default)]
     pub log_digest: Value,
@@ -306,9 +307,9 @@ pub struct Budget {
 pub struct Mission {
     #[serde(default)]
     pub task: TaskRecord,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub mode: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub phase_text: String,
     #[serde(default)]
     pub open_gates: Vec<Gate>,
@@ -337,30 +338,30 @@ pub struct Mission {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PoolSlot {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub root_path: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub label: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub state: String,
     #[serde(default)]
     pub holder_task_id: Option<String>,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub project_mode: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLease {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub device_id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub platform: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub name: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub state: String,
     #[serde(default)]
     pub holder_task_id: Option<String>,
@@ -378,15 +379,15 @@ pub struct Resources {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffFile {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub path: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub old_path: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub old_content: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub new_content: String,
     #[serde(default)]
     pub additions: i64,
@@ -405,7 +406,7 @@ pub struct DiffSummary {
     pub files: i64,
     #[serde(default)]
     pub is_git_repo: bool,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub cwd: String,
 }
 
@@ -414,7 +415,7 @@ pub struct DiffSummary {
 pub struct DiffResponse {
     #[serde(default)]
     pub files: Vec<DiffFile>,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub patch: String,
     #[serde(default)]
     pub summary: DiffSummary,
@@ -423,11 +424,11 @@ pub struct DiffResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchResult {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub task_id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub mode: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
     #[serde(default)]
     pub reused: bool,
@@ -442,23 +443,23 @@ pub struct LaunchResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowNode {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub node_id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub kind: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub kind_label: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
     #[serde(default)]
     pub child_task_id: Option<String>,
     #[serde(default)]
     pub attempt: i64,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub summary: String,
     #[serde(default)]
     pub updated_at: i64,
@@ -469,15 +470,15 @@ pub struct WorkflowNode {
 pub struct MobileStepResult {
     #[serde(default)]
     pub index: i64,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub action: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub label: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub detail: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub screenshot_path: String,
     #[serde(default)]
     pub duration_ms: i64,
@@ -486,19 +487,19 @@ pub struct MobileStepResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileRun {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub task_id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub platform: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub device_id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub status: String,
     #[serde(default)]
     pub passed: bool,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub summary: String,
     #[serde(default)]
     pub steps: Vec<MobileStepResult>,
@@ -513,25 +514,25 @@ pub struct MobileRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileDevice {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub id: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub udid: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub serial: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub avd_name: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub name: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub platform: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub runtime: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub state: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub lease_key: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub lease_state: String,
     #[serde(default)]
     pub holder_task_id: Option<String>,
@@ -554,9 +555,9 @@ pub struct MobileRunsResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoEntry {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub name: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub path: String,
     #[serde(default)]
     pub is_dir: bool,
@@ -567,9 +568,9 @@ pub struct RepoEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoTree {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub cwd: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub subdir: String,
     #[serde(default)]
     pub parent: Option<String>,
@@ -580,9 +581,9 @@ pub struct RepoTree {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoFile {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub path: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub content: String,
     #[serde(default)]
     pub truncated: bool,
@@ -597,21 +598,21 @@ pub struct RepoFile {
 pub struct MRItem {
     #[serde(default)]
     pub iid: i64,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub state: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub source_branch: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub target_branch: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub web_url: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub author: String,
     #[serde(default)]
     pub draft: bool,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub description: String,
 }
 
@@ -627,11 +628,11 @@ pub struct MRListResponse {
 pub struct GitLabProject {
     #[serde(default)]
     pub id: i64,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub name: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub path_with_namespace: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub web_url: String,
 }
 
@@ -645,32 +646,32 @@ pub struct GitLabProjectsResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GitLabConfig {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub base_url: String,
     #[serde(default)]
     pub has_token: bool,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub token_source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TimelineItem {
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub kind: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub title: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub text: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub tone: String,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub icon: String,
     #[serde(default)]
     pub ts: i64,
     #[serde(default)]
     pub seq: i64,
-    #[serde(default, deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "nd")]
     pub state: String,
 }
 

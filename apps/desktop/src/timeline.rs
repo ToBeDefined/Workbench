@@ -24,7 +24,15 @@ fn value_text(v: &Value, max: usize) -> String {
 
 pub fn summarize_args(v: &Value, max: usize) -> String {
     if let Some(m) = v.as_object() {
-        for k in ["command", "path", "file_path", "filePath", "pattern", "query", "url"] {
+        for k in [
+            "command",
+            "path",
+            "file_path",
+            "filePath",
+            "pattern",
+            "query",
+            "url",
+        ] {
             if let Some(s) = m.get(k).and_then(Value::as_str) {
                 if !s.trim().is_empty() {
                     return truncate_chars(s.trim(), max);
@@ -50,13 +58,20 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
     let mut tool_pos: HashMap<String, usize> = HashMap::new();
 
     for ev in events {
-        let kind = ev.get("type").or_else(|| ev.get("kind")).and_then(Value::as_str).unwrap_or("");
+        let kind = ev
+            .get("type")
+            .or_else(|| ev.get("kind"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let ts = ev.get("ts").and_then(Value::as_i64).unwrap_or(0);
         fallback_seq -= 1;
         let seq_raw = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
         let seq = if seq_raw != 0 { seq_raw } else { fallback_seq };
         let empty = Map::new();
-        let pl = ev.get("payload").and_then(Value::as_object).unwrap_or(&empty);
+        let pl = ev
+            .get("payload")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
         let str_of = |k: &str| pl.get(k).and_then(Value::as_str).unwrap_or("");
 
         macro_rules! emit {
@@ -78,7 +93,14 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
             "prompt_submitted" => {
                 let t = str_of("text");
                 if !t.trim().is_empty() {
-                    emit!("user", "你发送的指令".into(), t.to_string(), "accent", "message", "");
+                    emit!(
+                        "user",
+                        "你发送的指令".into(),
+                        t.to_string(),
+                        "accent",
+                        "message",
+                        ""
+                    );
                 }
             }
             "prompt_sent" => {
@@ -109,27 +131,55 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                 }
             }
             "tool_started" => {
-                let tn = if str_of("toolName").is_empty() { "工具" } else { str_of("toolName") };
+                let tn = if str_of("toolName").is_empty() {
+                    "工具"
+                } else {
+                    str_of("toolName")
+                };
                 let id = {
                     let a = str_of("id");
-                    if a.is_empty() { str_of("toolCallId") } else { a }
+                    if a.is_empty() {
+                        str_of("toolCallId")
+                    } else {
+                        a
+                    }
                 };
                 if !id.is_empty() {
                     tool_pos.insert(id.to_string(), items.len());
                 }
-                emit!("tool", tn.to_string(), summarize_args(pl.get("args").unwrap_or(&Value::Null), 180), "muted", "terminal", "running");
+                emit!(
+                    "tool",
+                    tn.to_string(),
+                    summarize_args(pl.get("args").unwrap_or(&Value::Null), 180),
+                    "muted",
+                    "terminal",
+                    "running"
+                );
             }
             "tool_finished" => {
                 let is_err = pl.get("isError").and_then(Value::as_bool).unwrap_or(false);
                 let id = {
                     let a = str_of("id");
-                    if a.is_empty() { str_of("toolCallId") } else { a }
+                    if a.is_empty() {
+                        str_of("toolCallId")
+                    } else {
+                        a
+                    }
                 };
-                let preview = value_text(pl.get("preview").or_else(|| pl.get("result")).unwrap_or(&Value::Null), 220);
+                let preview = value_text(
+                    pl.get("preview")
+                        .or_else(|| pl.get("result"))
+                        .unwrap_or(&Value::Null),
+                    220,
+                );
                 if !id.is_empty() {
                     if let Some(idx) = tool_pos.remove(id) {
                         if let Some(item) = items.get_mut(idx) {
-                            item.state = if is_err { "failed".into() } else { "done".into() };
+                            item.state = if is_err {
+                                "failed".into()
+                            } else {
+                                "done".into()
+                            };
                             if is_err && !preview.is_empty() {
                                 item.text = format!("{}\n{}", item.text, preview);
                             }
@@ -138,13 +188,27 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     }
                 }
                 if is_err {
-                    let tn = if str_of("toolName").is_empty() { "工具" } else { str_of("toolName") };
-                    emit!("tool_err", format!("{tn} 报错"), truncate_chars(&preview, 200), "bad", "alert", "failed");
+                    let tn = if str_of("toolName").is_empty() {
+                        "工具"
+                    } else {
+                        str_of("toolName")
+                    };
+                    emit!(
+                        "tool_err",
+                        format!("{tn} 报错"),
+                        truncate_chars(&preview, 200),
+                        "bad",
+                        "alert",
+                        "failed"
+                    );
                 }
             }
             "verification_completed" => {
                 let ver = pl.get("verification").and_then(Value::as_object);
-                let summary = ver.and_then(|v| v.get("summary")).and_then(Value::as_str).unwrap_or_else(|| str_of("summary"));
+                let summary = ver
+                    .and_then(|v| v.get("summary"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| str_of("summary"));
                 let mut vstatus = str_of("status");
                 if vstatus.is_empty() {
                     if let Some(v) = ver {
@@ -154,7 +218,11 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                 let passed = vstatus == "passed" || vstatus == "succeeded";
                 emit!(
                     "verify",
-                    if passed { "独立验收通过".into() } else { "独立验收未通过".into() },
+                    if passed {
+                        "独立验收通过".into()
+                    } else {
+                        "独立验收未通过".into()
+                    },
                     summary.to_string(),
                     if passed { "ok" } else { "bad" },
                     if passed { "check-circle" } else { "alert" },
@@ -162,7 +230,14 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                 );
             }
             "workspace_failed" => {
-                emit!("error", "工作区准备失败".into(), str_of("error").into(), "bad", "alert", "failed");
+                emit!(
+                    "error",
+                    "工作区准备失败".into(),
+                    str_of("error").into(),
+                    "bad",
+                    "alert",
+                    "failed"
+                );
             }
             "mobile_verify_started" => {
                 emit!(
@@ -186,7 +261,14 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                 );
             }
             "task_done" => {
-                emit!("done", "任务通过独立验收".into(), str_of("summary").into(), "ok", "check-circle", "done");
+                emit!(
+                    "done",
+                    "任务通过独立验收".into(),
+                    str_of("summary").into(),
+                    "ok",
+                    "check-circle",
+                    "done"
+                );
             }
             "gate_opened" => {
                 let title = pl
@@ -196,7 +278,14 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     .filter(|s| !s.is_empty())
                     .map(|t| format!("待审批：{t}"))
                     .unwrap_or_else(|| "需要人工审批".to_string());
-                emit!("gate", title, "审批横幅已置顶，可直接在上方裁决".into(), "warn", "alert", "open");
+                emit!(
+                    "gate",
+                    title,
+                    "审批横幅已置顶，可直接在上方裁决".into(),
+                    "warn",
+                    "alert",
+                    "open"
+                );
             }
             "gate_resolved" => {
                 emit!(
@@ -243,11 +332,17 @@ pub fn build_mobile_steps_from_text(assert_text: &str, steps_text: &str) -> Vec<
             let verb = verb.trim();
             let arg = arg.trim();
             match verb {
-                "assert_text" | "断言" | "断言文本" => steps.push(json!({"action": "assert_text", "text": arg, "timeoutMs": 8000})),
+                "assert_text" | "断言" | "断言文本" => {
+                    steps.push(json!({"action": "assert_text", "text": arg, "timeoutMs": 8000}))
+                }
                 "assert_not_text" => steps.push(json!({"action": "assert_not_text", "text": arg})),
-                "tap_text" | "点击" | "点按" => steps.push(json!({"action": "tap_text", "text": arg})),
+                "tap_text" | "点击" | "点按" => {
+                    steps.push(json!({"action": "tap_text", "text": arg}))
+                }
                 "type_text" | "输入" => steps.push(json!({"action": "type_text", "text": arg})),
-                "screenshot" | "截图" => steps.push(json!({"action": "screenshot", "label": arg})),
+                "screenshot" | "截图" => {
+                    steps.push(json!({"action": "screenshot", "label": arg}))
+                }
                 "wait" | "等待" => steps.push(json!({"action": "wait", "ms": 1000})),
                 "launch" | "启动" => steps.push(json!({"action": "wait", "ms": 1200})),
                 _ => {}
@@ -316,7 +411,10 @@ mod tests {
 
     #[test]
     fn mobile_steps_parse_chinese_dsl_and_json() {
-        let steps = build_mobile_steps_from_text("欢迎", "点击:登录\n输入: hello\n# 注释\n{\"action\":\"wait\",\"ms\":500}");
+        let steps = build_mobile_steps_from_text(
+            "欢迎",
+            "点击:登录\n输入: hello\n# 注释\n{\"action\":\"wait\",\"ms\":500}",
+        );
         assert_eq!(steps.len(), 5);
         assert_eq!(steps[0]["action"], "tap_text");
         assert_eq!(steps[2]["ms"], 500);

@@ -25,9 +25,14 @@ pub fn task_sidebar(st: Store) -> View {
                     "accent",
                 )),
         )
-        .child(k::btn_small("+ 新建任务", k::BtnKind::Primary, "btn-new-task", move || {
-            st_plus.open_composer();
-        }));
+        .child(k::btn_small(
+            "+ 新建任务",
+            k::BtnKind::Primary,
+            "btn-new-task",
+            move || {
+                st_plus.open_composer();
+            },
+        ));
 
     let search_box = view().px(px(12.0)).pb(px(8.0)).child(k::text_field(
         st.task_search,
@@ -53,40 +58,35 @@ pub fn task_sidebar(st: Store) -> View {
     let st_each = st.clone();
     let st_row = st.clone();
     let st_hint = st.clone();
-    let list = scroll()
-        .flex_1()
-        .w_full()
-        .child(
-            view()
-                .flex_col()
-                .gap(px(4.0))
-                .p(px(8.0))
-                .child(each(
-                    move || filter_missions(&st_each),
-                    |m: &TaskSummary| m.id.clone(),
-                    move |item: ReadSignal<TaskSummary>, _idx: ReadSignal<usize>| -> AnyElement {
-                        task_row(st_row.clone(), item).into_element()
-                    },
-                ))
-                .child(
-                    when(
-                        move || filter_missions(&st_hint).is_empty(),
-                        move || {
-                            view()
-                                .py(px(18.0))
-                                .px(px(10.0))
-                                .items_center()
-                                .child(
-                                    text("暂无匹配任务 · 点击「新建任务」派发自主任务")
-                                        .text_size(px(11.2))
-                                        .text_color(t::text_muted())
-                                        .text_center(),
-                                )
-                                .into_element()
-                        },
-                    ),
-                ),
-        );
+    let list = scroll().flex_1().w_full().child(
+        view()
+            .flex_col()
+            .gap(px(4.0))
+            .p(px(8.0))
+            .child(each(
+                move || filter_missions(&st_each),
+                |m: &TaskSummary| m.id.clone(),
+                move |item: ReadSignal<TaskSummary>, _idx: ReadSignal<usize>| -> AnyElement {
+                    task_row(st_row.clone(), item).into_element()
+                },
+            ))
+            .child(when(
+                move || filter_missions(&st_hint).is_empty(),
+                move || {
+                    view()
+                        .py(px(18.0))
+                        .px(px(10.0))
+                        .items_center()
+                        .child(
+                            text("暂无匹配任务 · 点击「新建任务」派发自主任务")
+                                .text_size(px(11.2))
+                                .text_color(t::text_muted())
+                                .text_center(),
+                        )
+                        .into_element()
+                },
+            )),
+    );
 
     view()
         .w(px(272.0))
@@ -99,6 +99,7 @@ pub fn task_sidebar(st: Store) -> View {
         .child(header)
         .child(search_box)
         .child(filter_row)
+        .child(gate_focus_banner(st.clone()))
         .child(list)
         .child(utility_section(st))
 }
@@ -107,7 +108,8 @@ fn filter_missions(st: &Store) -> Vec<TaskSummary> {
     let ov = st.overview.get();
     let q = st.task_search.get().trim().to_lowercase();
     let f = st.task_filter.get();
-    ov.missions
+    let filtered: Vec<TaskSummary> = ov
+        .missions
         .into_iter()
         .filter(|m| {
             let ok_q = q.is_empty()
@@ -124,7 +126,8 @@ fn filter_missions(st: &Store) -> Vec<TaskSummary> {
             };
             ok_q && ok_f
         })
-        .collect()
+        .collect();
+    crate::store_logic::sort_missions_for_sidebar(filtered)
 }
 
 fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
@@ -195,7 +198,10 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
             text(move || {
                 let m = st_phase.get();
                 let lbl = status_label_zh(&m.status);
-                let p = if !m.phase_text.is_empty() && m.phase_text != lbl && m.phase_text.chars().count() > 6 {
+                let p = if !m.phase_text.is_empty()
+                    && m.phase_text != lbl
+                    && m.phase_text.chars().count() > 6
+                {
                     m.phase_text.clone()
                 } else {
                     m.objective
@@ -212,10 +218,12 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
                 .items_center()
                 .justify_between()
                 .child(
-                    text(move || k::sh(crate::timeline::driver_label(&st_driver.get().driver_kind)))
-                        .text_size(px(10.5))
-                        .font_family("Menlo, monospace")
-                        .text_color(t::accent_soft()),
+                    text(move || {
+                        k::sh(crate::timeline::driver_label(&st_driver.get().driver_kind))
+                    })
+                    .text_size(px(10.5))
+                    .font_family("Menlo, monospace")
+                    .text_color(t::accent_soft()),
                 )
                 .child(
                     text(move || {
@@ -253,10 +261,7 @@ fn utility_section(st: Store) -> View {
     ];
     let mut kids: Vec<AnyElement> = Vec::new();
     for (id, icon, label) in items {
-        kids.push(
-            button_row(st.clone(), id, icon, label)
-                .into_element(),
-        );
+        kids.push(button_row(st.clone(), id, icon, label).into_element());
     }
 
     let st_d = st.clone();
@@ -273,12 +278,22 @@ fn utility_section(st: Store) -> View {
             view()
                 .flex_row()
                 .gap(px(4.0))
-                .child(k::btn_small("Diff", k::BtnKind::Ghost, "btn-open-diff-window", move || {
-                    st_d.diff_window_open.set(true);
-                }))
-                .child(k::btn_small("终端", k::BtnKind::Ghost, "btn-open-term-window", move || {
-                    st_t.term_window_open.set(true);
-                })),
+                .child(k::btn_small(
+                    "Diff",
+                    k::BtnKind::Ghost,
+                    "btn-open-diff-window",
+                    move || {
+                        st_d.diff_window_open.set(true);
+                    },
+                ))
+                .child(k::btn_small(
+                    "终端",
+                    k::BtnKind::Ghost,
+                    "btn-open-term-window",
+                    move || {
+                        st_t.term_window_open.set(true);
+                    },
+                )),
         );
 
     view()
@@ -338,4 +353,54 @@ pub fn time_ago_cn(ts_ms: i64) -> String {
     } else {
         format!("{} 天前", diff / 86400)
     }
+}
+
+fn gate_focus_banner(st: Store) -> AnyElement {
+    let st_cond = st.clone();
+    when(
+        move || st_cond.overview.get().stats.open_gates > 0,
+        move || {
+            let st_press = st.clone();
+            let st_txt = st.clone();
+            let st_sub = st.clone();
+            view()
+                .mx(px(10.0))
+                .mt(px(8.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(9.0))
+                .bg(t::warn().opacity(0.10))
+                .border(px(1.0))
+                .border_color(t::warn().opacity(0.32))
+                .cursor_pointer()
+                .hover(|s| s.bg(t::warn().opacity(0.16)))
+                .transition_colors()
+                .duration(150.0)
+                .on_press(move || {
+                    let next = if st_press.task_filter.get() == "gates" {
+                        "all"
+                    } else {
+                        "gates"
+                    };
+                    st_press.task_filter.set(next.to_string());
+                })
+                .test_id("btn-focus-gates")
+                .child(
+                    text(move || {
+                        let n = st_txt.overview.get().stats.open_gates;
+                        let action = if st_sub.task_filter.get() == "gates" {
+                            "显示全部"
+                        } else {
+                            "一键聚焦"
+                        };
+                        k::sh(format!("◆ {n} 个门禁待你裁决 · {action}"))
+                    })
+                    .text_size(px(11.2))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t::warn()),
+                )
+                .into_element()
+        },
+    )
+    .into_element()
 }

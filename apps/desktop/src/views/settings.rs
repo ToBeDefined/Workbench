@@ -5,25 +5,19 @@ use crate::ui_kit::card;
 use nsh_core::prelude::*;
 
 pub fn settings_view(st: Store) -> View {
-    view()
-        .flex_1()
-        .h_full()
-        .child(
-            scroll()
-                .w_full()
-                .h_full()
-                .child(
-                    view()
-                        .flex_col()
-                        .gap(px(12.0))
-                        .pb(px(20.0))
-                        .child(k::heading("连接与设置", 16.0))
-                        .child(connection_card(st.clone()))
-                        .child(dpop_card(st.clone()))
-                        .child(gitlab_card(st.clone()))
-                        .child(appearance_card()),
-                ),
-        )
+    view().flex_1().h_full().child(
+        scroll().w_full().h_full().child(
+            view()
+                .flex_col()
+                .gap(px(12.0))
+                .pb(px(20.0))
+                .child(k::heading("连接与设置", 16.0))
+                .child(connection_card(st.clone()))
+                .child(dpop_card(st.clone()))
+                .child(gitlab_card(st.clone()))
+                .child(appearance_card()),
+        ),
+    )
 }
 
 fn connection_card(st: Store) -> View {
@@ -36,6 +30,7 @@ fn connection_card(st: Store) -> View {
     let st_cur = st.clone();
     let st_sc = st.clone();
     let st_insec_bg = st.clone();
+    let st_insec_lbl = st.clone();
     let st_insec_set = st.clone();
     let st_insec_warn = st.clone();
 
@@ -54,44 +49,120 @@ fn connection_card(st: Store) -> View {
                         .px(px(9.0))
                         .py(px(2.5))
                         .rounded_full()
-                        .bg(move || if st_cb_bg.connected.get() { t::ok().opacity(0.13) } else { t::bad().opacity(0.14) })
+                        .bg(move || {
+                            if st_cb_bg.connected.get() {
+                                t::ok().opacity(0.13)
+                            } else {
+                                t::bad().opacity(0.14)
+                            }
+                        })
                         .child(
-                            text(move || k::sh(if st_cb_txt.connected.get() { "已连接".to_string() } else { "未连接".to_string() }))
-                                .text_size(px(11.0))
-                                .text_color(move || if st_cb_col.connected.get() { t::ok() } else { t::bad() }),
+                            text(move || {
+                                k::sh(if st_cb_txt.connected.get() {
+                                    "已连接".to_string()
+                                } else {
+                                    "未连接".to_string()
+                                })
+                            })
+                            .text_size(px(11.0))
+                            .text_color(move || {
+                                if st_cb_col.connected.get() {
+                                    t::ok()
+                                } else {
+                                    t::bad()
+                                }
+                            }),
                         ),
                 ),
         )
         .child(k::kv_row("当前通道", move || {
-            k::sh(format!("{} · {}", st_cur.conn_mode.get().to_uppercase(), st_cur.conn_endpoint.get()))
+            k::sh(format!(
+                "{} · {}",
+                st_cur.conn_mode.get().to_uppercase(),
+                st_cur.conn_endpoint.get()
+            ))
         }))
-        .child(k::kv_row("有效权限 Scopes", move || k::sh(st_sc.active_scopes.get())))
+        .child(k::kv_row("有效权限 Scopes", move || {
+            k::sh(st_sc.active_scopes.get())
+        }))
         .child(divider())
-        .child(k::text_label("本地 Unix Domain Socket（全权、零网络暴露）", 12.0, t::text_sec()))
+        .child(k::text_label(
+            "本地 Unix Domain Socket（全权、零网络暴露）",
+            12.0,
+            t::text_sec(),
+        ))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::text_field(st.local_socket_input, "~/.workbench/wb.sock", "input-local-socket", false, 34.0).flex_1())
-                .child(k::btn("切换到本地 UDS", k::BtnKind::Primary, "btn-connect-local", move || {
-                    let sock = st_local.local_socket_input.get();
-                    st_local.connect_local(&sock);
-                    st_local.set_notice("已切换到本地 UDS 连接", "ok");
-                })),
+                .child(
+                    k::text_field(
+                        st.local_socket_input,
+                        "~/.workbench/wb.sock",
+                        "input-local-socket",
+                        false,
+                        34.0,
+                    )
+                    .flex_1(),
+                )
+                .child(k::btn(
+                    "切换到本地 UDS",
+                    k::BtnKind::Primary,
+                    "btn-connect-local",
+                    move || {
+                        let sock = st_local.local_socket_input.get();
+                        st_local.connect_local(&sock);
+                        st_local.set_notice("已切换到本地 UDS 连接", "ok");
+                    },
+                )),
         )
         .child(divider())
-        .child(k::text_label("远程安全 WSS 连接（TLS + Bearer Token + DPoP 设备公钥绑定）", 12.0, t::text_sec()))
-        .child(k::text_field(st.remote_url, "wss://your-host.example.com/ws（仅填域名也可，自动补 /ws）", "input-remote-url", false, 34.0))
-        .child(k::text_field(st.remote_token, "远程访问 Token（可点击下方一键签发）", "input-remote-token", false, 34.0).masked(true))
+        .child(k::text_label(
+            "远程安全 WSS 连接（TLS + Bearer Token + DPoP 设备公钥绑定）",
+            12.0,
+            t::text_sec(),
+        ))
+        .child(k::text_field(
+            st.remote_url,
+            "wss://your-host.example.com/ws（仅填域名也可，自动补 /ws）",
+            "input-remote-url",
+            false,
+            34.0,
+        ))
+        .child(
+            k::text_field(
+                st.remote_token,
+                "远程访问 Token（可点击下方一键签发）",
+                "input-remote-token",
+                false,
+                34.0,
+            )
+            .masked(true),
+        )
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::text_field(st.remote_ca_path, "自定义根 CA 证书 PEM 路径（留空使用系统/webpki 根证书）", "input-remote-ca", false, 34.0).flex_1())
+                .child(
+                    k::text_field(
+                        st.remote_ca_path,
+                        "自定义根 CA 证书 PEM 路径（留空使用系统/webpki 根证书）",
+                        "input-remote-ca",
+                        false,
+                        34.0,
+                    )
+                    .flex_1(),
+                )
                 .child(k::toggle_btn(
-                    "跳过 TLS 校验（仅自签开发）",
+                    move || {
+                        if st_insec_lbl.remote_insecure.get() {
+                            "已开启跳过 TLS 校验（危险）".to_string()
+                        } else {
+                            "跳过 TLS 校验（仅自签开发）".to_string()
+                        }
+                    },
                     move || st_insec_bg.remote_insecure.get(),
                     "btn-remote-insecure",
                     move || {
@@ -102,20 +173,37 @@ fn connection_card(st: Store) -> View {
         )
         .child(when(
             move || st_insec_warn.remote_insecure.get(),
-            || k::text_label("警告：跳过 TLS 证书校验仅用于临时自签联调，生产远程请配置 CA 证书路径。", 11.0, t::warn()).into_element(),
+            || {
+                k::text_label(
+                    "警告：跳过 TLS 证书校验仅用于临时自签联调，生产远程请配置 CA 证书路径。",
+                    11.0,
+                    t::warn(),
+                )
+                .into_element()
+            },
         ))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::btn("连接远程服务器 (DPoP)", k::BtnKind::Primary, "btn-connect-remote", move || {
-                    st_remote.connect_remote();
-                }))
-                .child(k::btn_small("断开回本地", k::BtnKind::Secondary, "btn-remote-back-local", move || {
-                    let p = st_remote2.local_socket_path();
-                    st_remote2.connect_local(&p);
-                })),
+                .child(k::btn(
+                    "连接远程服务器 (DPoP)",
+                    k::BtnKind::Primary,
+                    "btn-connect-remote",
+                    move || {
+                        st_remote.connect_remote();
+                    },
+                ))
+                .child(k::btn_small(
+                    "断开回本地",
+                    k::BtnKind::Secondary,
+                    "btn-remote-back-local",
+                    move || {
+                        let p = st_remote2.local_socket_path();
+                        st_remote2.connect_local(&p);
+                    },
+                )),
         )
 }
 
@@ -226,7 +314,7 @@ fn appearance_card() -> View {
                     set_fps_enabled(false);
                 })),
         )
-        .child(k::text_label("快捷键：⌘K 快速派发 · ⌘B 收展任务侧栏 · ⌘N 新建任务 · Esc 关闭弹窗", 11.5, t::text_sec()))
+        .child(k::text_label("快捷键：⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务 · ⌘↵ 发送/发起 · Esc 关闭弹窗", 11.5, t::text_sec()))
         .child(k::text_label("动效与材质：NSH UI 线程原生动画（弹簧/曲线过渡、Motion 预设）· squircle 连续圆角 · 流式增量 Markdown", 11.2, t::text_muted()))
 }
 
@@ -245,15 +333,29 @@ pub fn step_up_modal(st: Store) -> AnyElement {
         let st_e = st_err.clone();
         view()
             .flex_col()
-            .child(k::modal_header("安全二次提权 (TOTP)", "高危门禁需要 6 位动态验证码换取 5 分钟提权凭证", move || {
-                st_c1.step_up_open.set(false);
-            }, "btn-close-step-up"))
+            .child(k::modal_header(
+                "安全二次提权 (TOTP)",
+                "高危门禁需要 6 位动态验证码换取 5 分钟提权凭证",
+                move || {
+                    st_c1.step_up_open.set(false);
+                },
+                "btn-close-step-up",
+            ))
             .child(
                 view()
                     .flex_col()
                     .gap(px(12.0))
                     .p(px(20.0))
-                    .child(k::text_field(st_cd.step_up_code, "输入 6 位 TOTP 验证码", "input-step-up-code", false, 40.0).auto_focus(true))
+                    .child(
+                        k::text_field(
+                            st_cd.step_up_code,
+                            "输入 6 位 TOTP 验证码",
+                            "input-step-up-code",
+                            false,
+                            40.0,
+                        )
+                        .auto_focus(true),
+                    )
                     .child(
                         text(move || k::sh(st_e.step_up_error.get()))
                             .text_size(px(11.5))
@@ -264,12 +366,22 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                             .flex_row()
                             .justify_end()
                             .gap(px(8.0))
-                            .child(k::btn_small("取消", k::BtnKind::Secondary, "btn-cancel-step-up", move || {
-                                st_c2.step_up_open.set(false);
-                            }))
-                            .child(k::btn("提权并继续审批", k::BtnKind::Primary, "btn-submit-step-up", move || {
-                                st_s.submit_step_up();
-                            })),
+                            .child(k::btn_small(
+                                "取消",
+                                k::BtnKind::Secondary,
+                                "btn-cancel-step-up",
+                                move || {
+                                    st_c2.step_up_open.set(false);
+                                },
+                            ))
+                            .child(k::btn(
+                                "提权并继续审批",
+                                k::BtnKind::Primary,
+                                "btn-submit-step-up",
+                                move || {
+                                    st_s.submit_step_up();
+                                },
+                            )),
                     ),
             )
             .into_element()

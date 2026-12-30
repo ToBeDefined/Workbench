@@ -63,10 +63,20 @@ pub fn board_view(st: Store) -> View {
 
 fn stat_cards_row(st: Store) -> View {
     let cards: [(&str, &str, fn(&crate::types::OverviewStats) -> i64, u32); 4] = [
-        ("进行中任务", "activeTasks", |s| s.active_tasks, t::HEX_ACCENT_SOFT),
+        (
+            "进行中任务",
+            "activeTasks",
+            |s| s.active_tasks,
+            t::HEX_ACCENT_SOFT,
+        ),
         ("待裁决门禁", "openGates", |s| s.open_gates, t::HEX_WARN),
         ("已完成交付", "doneTasks", |s| s.done_tasks, t::HEX_OK),
-        ("失败/需关注", "failedTasks", |s| s.failed_tasks.max(s.attention_count), t::HEX_BAD),
+        (
+            "失败/需关注",
+            "failedTasks",
+            |s| s.failed_tasks.max(s.attention_count),
+            t::HEX_BAD,
+        ),
     ];
     let mut row = view().flex_row().gap(px(10.0));
     let mut kids: Vec<AnyElement> = Vec::new();
@@ -111,11 +121,20 @@ fn attention_section(st: Store) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(k::text_label("需要你的注意（Attention Inbox）", 13.0, t::warn()))
+                        .child(k::text_label(
+                            "需要你的注意（Attention Inbox）",
+                            13.0,
+                            t::warn(),
+                        ))
                         .child(
-                            text(move || k::sh(format!("{} 项待处理", st_cnt_inner.overview.get().attention.items.len())))
-                                .text_size(px(11.0))
-                                .text_color(t::text_muted()),
+                            text(move || {
+                                k::sh(format!(
+                                    "{} 项待处理",
+                                    st_cnt_inner.overview.get().attention.items.len()
+                                ))
+                            })
+                            .text_size(px(11.0))
+                            .text_color(t::text_muted()),
                         ),
                 )
                 .child(each(
@@ -159,19 +178,34 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
     if !item.gate_id.is_empty() {
         let mut choices = item.choices.clone();
         if choices.is_empty() {
-            choices = vec![crate::types::GateChoice { id: "allow".into(), label: "批准".into() }];
+            choices = vec![crate::types::GateChoice {
+                id: "allow".into(),
+                label: "批准".into(),
+            }];
         }
         for (i, ch) in choices.iter().take(3).enumerate() {
             let cid = ch.id.clone();
-            let lbl = if ch.label.is_empty() { ch.id.clone() } else { ch.label.clone() };
-            let kind = if lbl.contains('拒') { k::BtnKind::Danger } else if i == 0 { k::BtnKind::Ok } else { k::BtnKind::Secondary };
+            let lbl = if ch.label.is_empty() {
+                ch.id.clone()
+            } else {
+                ch.label.clone()
+            };
+            let kind = if lbl.contains('拒') {
+                k::BtnKind::Danger
+            } else if i == 0 {
+                k::BtnKind::Ok
+            } else {
+                k::BtnKind::Secondary
+            };
             let st_g = st.clone();
             let gid = item.gate_id.clone();
             let digest = item.action_digest.clone();
             let rev = item.revision;
             right.push(
-                k::btn_small(lbl, kind, "", move || st_g.resolve_gate(&gid, &cid, &digest, rev))
-                    .into_element(),
+                k::btn_small(lbl, kind, "", move || {
+                    st_g.resolve_gate(&gid, &cid, &digest, rev)
+                })
+                .into_element(),
             );
         }
     }
@@ -183,7 +217,13 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
             .into_element(),
         );
     }
-    row.child(view().flex_row().items_center().gap(px(6.0)).children(right))
+    row.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .children(right),
+    )
 }
 
 fn board_task_list(st: Store) -> View {
@@ -196,19 +236,13 @@ fn board_task_list(st: Store) -> View {
             scroll()
                 .w_full()
                 .h_full()
-                .child(
-                    view()
-                        .flex_col()
-                        .gap(px(7.0))
-                        .p(px(12.0))
-                        .child(each(
-                            move || filter_board_tasks(&st_items),
-                            |m: &TaskSummary| m.id.clone(),
-                            move |item: ReadSignal<TaskSummary>, _| -> AnyElement {
-                                board_task_row(st_row.clone(), &item.get()).into_element()
-                            },
-                        )),
-                ),
+                .child(view().flex_col().gap(px(7.0)).p(px(12.0)).child(each(
+                    move || filter_board_tasks(&st_items),
+                    |m: &TaskSummary| m.id.clone(),
+                    move |item: ReadSignal<TaskSummary>, _| -> AnyElement {
+                        board_task_row(st_row.clone(), &item.get()).into_element()
+                    },
+                ))),
         )
 }
 
@@ -219,7 +253,10 @@ fn filter_board_tasks(st: &Store) -> Vec<TaskSummary> {
         .missions
         .into_iter()
         .filter(|m| match f.as_str() {
-            "active" => matches!(m.status.as_str(), "running" | "repairing" | "verifying" | "ready"),
+            "active" => matches!(
+                m.status.as_str(),
+                "running" | "repairing" | "verifying" | "ready"
+            ),
             "gates" => m.status == "waiting_gate",
             "done" => matches!(m.status.as_str(), "done" | "succeeded" | "completed"),
             "failed" => matches!(m.status.as_str(), "failed" | "cancelled" | "canceled"),
@@ -234,11 +271,12 @@ fn board_task_row(st: Store, m: &TaskSummary) -> View {
     let status_text = status_label_zh(&m.status);
     let driver = crate::timeline::driver_label(&m.driver_kind);
     let st_lbl = status_label_zh(&m.status);
-    let phase = if !m.phase_text.is_empty() && m.phase_text != st_lbl && m.phase_text.chars().count() > 6 {
-        m.phase_text.clone()
-    } else {
-        m.objective.clone()
-    };
+    let phase =
+        if !m.phase_text.is_empty() && m.phase_text != st_lbl && m.phase_text.chars().count() > 6 {
+            m.phase_text.clone()
+        } else {
+            m.objective.clone()
+        };
 
     view()
         .p(px(12.0))

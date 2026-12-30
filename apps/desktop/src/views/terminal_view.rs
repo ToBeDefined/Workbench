@@ -19,11 +19,16 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
     let st_title_cwd = cwd_override.clone();
 
     let mut tools: Vec<AnyElement> = vec![
-        k::btn_small("中断 Ctrl-C", k::BtnKind::Secondary, "btn-term-ctrlc", move || {
-            if let Some(p) = slot_ctrlc.get() {
-                p.write(b"\x03");
-            }
-        })
+        k::btn_small(
+            "中断 Ctrl-C",
+            k::BtnKind::Secondary,
+            "btn-term-ctrlc",
+            move || {
+                if let Some(p) = slot_ctrlc.get() {
+                    p.write(b"\x03");
+                }
+            },
+        )
         .into_element(),
         k::btn_small("清屏", k::BtnKind::Ghost, "btn-term-clear", move || {
             if let Some(p) = slot_clear.get() {
@@ -31,21 +36,31 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
             }
         })
         .into_element(),
-        k::btn_small("重启 Shell", k::BtnKind::Secondary, "btn-term-restart", move || {
-            slot_restart.with(|s| {
-                if let Some(p) = s.take() {
-                    p.stop();
-                }
-            });
-            st_restart.terminal_session.update(|n| *n += 1);
-        })
+        k::btn_small(
+            "重启 Shell",
+            k::BtnKind::Secondary,
+            "btn-term-restart",
+            move || {
+                slot_restart.with(|s| {
+                    if let Some(p) = s.take() {
+                        p.stop();
+                    }
+                });
+                st_restart.terminal_session.update(|n| *n += 1);
+            },
+        )
         .into_element(),
     ];
     if !popout {
         tools.push(
-            k::btn_small("独立窗口 ↗", k::BtnKind::Ghost, "btn-term-popout", move || {
-                st_pop.term_window_open.set(true);
-            })
+            k::btn_small(
+                "独立窗口 ↗",
+                k::BtnKind::Ghost,
+                "btn-term-popout",
+                move || {
+                    st_pop.term_window_open.set(true);
+                },
+            )
             .into_element(),
         );
     }
@@ -72,7 +87,11 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         .items_center()
                         .gap(px(8.0))
                         .child(k::dot(0x34D399, 7.0))
-                        .child(k::text_label("交互式终端（真 PTY · 原生 ANSI 渲染）", 12.0, t::text()))
+                        .child(k::text_label(
+                            "交互式终端（真 PTY · 原生 ANSI 渲染）",
+                            12.0,
+                            t::text(),
+                        ))
                         .child(
                             text(move || {
                                 if let Some(o) = &st_title_cwd {

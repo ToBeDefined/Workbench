@@ -215,15 +215,64 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 - 编译耗时（debug）：首次编译 NSH 核心依赖并链接可执行文件 **~33s**；改 UI 代码后增量 `cargo check` **~0.4–1.8s**。
 - 编译耗时（release，含 `lto = "thin"`）：首次全量 **2m08s**（产物可执行文件约 **27 MB**）。
 - 测试执行耗时：
-  - 纯 Rust `cargo test` 全套（5 单元测试 + 2 `Headless` UI 交互测试 + 1 真 PTY 测试 + 1 UDS 断线重连测试 + 1 真实 TLS WSS 安全测试）合计 **约 7–10s**（其中 `Headless` UI 测试本身 **0.08s**、TLS WSS 安全测试 **~2.7s**）。
+  - 纯 Rust `cargo test` 全套（11 单元测试 + 2 `Headless` UI 交互测试 + 2 实时推送/流式订阅集成测试 + 1 真 PTY 测试 + 1 UDS 断线重连测试 + 1 真实 TLS WSS 安全测试）合计 **约 15–25s**（其中 `Headless` UI 测试本身 **0.08s**、实时同步集成测试含真实 `wb-server` 与流式 fake-omp **~4s**、TLS WSS 安全测试 **~2.7s**）。
   - `verify-e2e.sh` 端到端流程（含隔离 Server 预置自修复与门禁任务、离屏 AppKit 测试宿主增量构建、8 个 `.test.tsx` 用例及 17 张像素截图产出）全程 **约 60s**（其中 7 个核心 E2E 场景约 **48s**）。
 
 ## 8. 实测验收结论汇总（全部 AI 自行跑通，零人工参与）
 
-- `cargo test`（`apps/desktop`）：**11 项测试全部通过**（5 单元 + 2 纯 Rust `Headless` UI 交互 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
+- `cargo test`（`apps/desktop`）：**18 项测试全部通过**（11 单元 + 2 纯 Rust `Headless` UI 交互 + 2 实时推送/流式订阅集成 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
 - `bash apps/desktop/scripts/verify-e2e.sh`：输出 **`ALL_NSH_VERIFICATION_PASSED`**；`App.test.tsx` 1/1 + 离屏 AppKit E2E **7/7 全过**，产出 **17 张像素截图**（全部保存在 `docs/screenshots/nsh/`）。
-- 打包与签名：`apps/desktop/scripts/build-app.sh` 产出 **`dist/desktop/Workbench.app`**（标准 Bundle ID `dev.workbench.superagent`（沿用本机原安装身份），二进制 **27 MB**，ad-hoc `codesign --verify` 通过，`.app` 二进制 `--self-test` 对临时真实 `wb-server` 返回 `{"ok":true,"engine":"rust-wb-server",...}`）。
+- 打包与签名：`apps/desktop/scripts/build-app.sh` 用 `workbench-desktop` release 二进制产出 **`dist/desktop/Workbench.app`**（包内可执行文件 `Contents/MacOS/Workbench`，标准 Bundle ID `dev.workbench.superagent`（沿用本机原安装身份），二进制约 **27 MB**，ad-hoc `codesign --verify` 通过，`.app` 二进制 `--self-test` 对临时真实 `wb-server` 返回 `{"ok":true,"engine":"rust-wb-server",...}`）。
 - `.app` 真实事件循环浸泡测试：以 `--background`（不抢键盘焦点）连接演示 `wb-server` 连续运行 **10 秒**存活正常，常驻 RSS **约 114 MB**，stderr **零 panic / 零 fatal**，`SIGTERM` 正常退出。
-- 仓库原有全量回归 `bash scripts/verify.sh`：输出 **`ALL_OFFLINE_VERIFICATION_PASSED`**（native Rust 全 workspace 测试、MyGo `uivet` 0 问题 + `go test -race` 全绿、MyGo `Workbench.app` 打包签名与自测、CLI、Tern Luau 单测/冒烟/类型检查全部通过）。
+- 仓库全量回归 `bash scripts/verify.sh`：输出 **`ALL_OFFLINE_VERIFICATION_PASSED`**（native Rust 全 workspace 测试、NSH 纯度与测试、NSH `Workbench.app` 打包签名/依赖断言/自测、CLI、Tern Luau 单测/冒烟/类型检查全部通过）。
 - 已合入 `main` 并成为仓库唯一桌面客户端，旧 MyGo Go 客户端与 `tools/uivet` 已删除。
+
+---
+
+## 9. 持续 Review 与打磨记录（第二轮，2026-12-30）
+
+本轮对客户端代码、协议对接与交互细节做了一轮深入 Review，修掉了数个影响「实时同步、长期运行稳定性与切换正确性」的实质问题，并完成状态层模块化拆分与体验打磨。
+
+### 9.1 核心漏项补齐：接入实时推送订阅（此前只靠自己拉取）
+
+- **Review 发现**：此前客户端只调 RPC 请求-响应，**从未调用 `bridge.subscribe` / `live.subscribe`**。后果：① Agent 流式输出不经过 `text_delta` 实时气泡；② 外部客户端（CLI / Tern / 另一个 App 窗口）改动任务后，本窗口不会立即刷新，只能等手动点击或重开。
+- **协议核实**（对照 `wb-server/src/server.rs`）：
+  - `bridge.subscribe` `afterSeq: 0` 会全量回放历史；catch-up 帧只有 `type` 字段，实时帧同时带 `type` 与 `kind`，载荷含 `taskId` 与 `seq`。
+  - `live.subscribe` 每次调用服务端都会生成新 `sub_id`（忽略客户端传入的 `subscriptionId`，重复订阅会重复推流）；`data` 不注入 `_topic`，`text_delta` 载荷只有 `{kind, text}` 不带 `taskId`。
+- **修复方案**：
+  - 域事件订阅按连接代次 `conn_epoch` 去重：先查 `context.events {taskId, limit:1, tail:true}` 取最新 `seq` 作为 `afterSeq` 游标（零历史回放，服务端补齐间隙增量），再 `bridge.subscribe`。
+  - 流式订阅按选中任务使用独立通道名 `wb_stream:<taskId>` 订阅 `topic = task_stream:<taskId>`，以 `stream_sub_keys`（`"{epoch}:{taskId}"`）去重；断线重连时递增 `conn_epoch` 自动重订；远端 scope 禁止订阅时静默降级。
+  - 原 70ms + 150ms 两个 `set_interval` 合并为单个 **110ms `engine_tick`**，统一驱动推送队列消费（`tick_pushes`）、刷新合并器（`tick_refresh_coalescer`）与 **3 秒兜底轮询**（远端禁订阅时仍能跨客户端同步）。
+- **实测**：新增 `tests/live_sync_test.rs`（真实 `wb-server` + 流式 Python `fake-omp`）验证两条链路：
+  1. 外部第二个客户端发起新任务，NSH UI 自动出现该任务，实测延迟 **408ms**（远早于 3s 兜底轮询）；
+  2. 运行中实时出现 `text_delta` 流式气泡（`"Agent 正在输出…"`），完成后正式消息上屏且流式气泡正确消失。
+
+### 9.2 连接生命周期、资源泄漏与异步乱序竞态修复
+
+- **UDS 连接代数（`conn_gen`）**：旧 socket 读线程迟到的断开回调不再误杀新连接的 writer 或把 `connected` 置回 `false`（有专门单测覆盖）。
+- **线程与 fd 泄漏治理**：
+  - UDS 生命周期管理线程改持 `Weak<UdsInner>`，打破 `Arc` 自引用导致的线程永不退出；实现 `Drop for UdsClient` -> 幂等 `close_inner()`（关闭写端唤醒阻塞读、立即 fail 全部 `pending` 请求、`on_status(false)` 只回调一次）。
+  - WSS 新增 `WsCmd::Close` 与幂等 `close_transport()` / `Drop for WsClient`：切换回 UDS 或关闭客户端时立即发送 WS `Close` 帧退出，不再挂在 Server 上白等最长 25s 心跳超时。
+- **异步响应乱序守卫**：为 Diff 加载、胶囊预览、代码文件选择、移动端运行记录与截图选择、MR 列表/详情/Diff 加载统一加上「响应返回时校验当前选中目标仍是发起时的目标」，快速连续点击时旧响应不再覆盖新界面；截图请求用 `last_shot_req` 单调令牌保证只应用最新一次。
+- **剔除冗余请求与跨任务串数据**：
+  - 删除所有视图都不读取的 `gates` Signal 与 `refresh_gates*` / `gate.list` 冗余轮询。
+  - `select_task` 切换任务时立即清空 `diff_files` / `diff_patch` / `stream_text` / `capsule_md` / `mobile_shot_uri` 等任务私有缓存，杜绝切换瞬间闪现上一任务内容。
+
+### 9.3 状态层模块化与纯逻辑抽离
+
+原 1,686 行的单文件 `src/state.rs` 已删除并拆分为：
+
+- `src/state/mod.rs`：`Store` / `StoreInfra` 核心结构、连接管理、推送订阅与 `engine_tick`、通用 RPC helper。
+- `src/state/{task,gates,launch,diff_code,mobile_pool,gitlab,settings}.rs`：按领域划分的 `impl Store` 方法（72 个原有公开方法签名逐一核对无丢失），跨模块内部 helper 以 `pub(super)` 收敛可见性。
+- `src/store_logic.rs`：纯函数逻辑（推送批次归并 `reduce_push_batch`、侧栏任务优先级排序 `sort_missions_for_sidebar`、全局 `⌘↵` 动作裁决 `resolve_mod_enter_action`），不依赖 UI 类型，全部配单元测试。
+- `src/types.rs`：抽出 `deserialize_with = "nd"` 别名消除重复注解噪音；全 crate 统一 `cargo fmt`，`cargo check --all-targets` 0 warning。
+
+### 9.4 交互与视觉细节打磨
+
+- **待审批优先与一键聚焦**：侧栏按 `waiting_gate → 执行中 → 就绪 → 失败 → 完成` 排序（同级按 `updated_at` 降序）；有待审批门禁时侧栏顶部出现琥珀色横幅「`◆ N 个门禁待你裁决 · 一键聚焦`」（`btn-focus-gates`），一键切换门禁筛选。
+- **时间线自动跟随**：`task_workspace` 时间线通过 `element_ref` + `effect` 监听消息数变化，新内容到达时平滑滚动到底部（用非响应式 `stored` 记录上次 `(task_id, len)`，不写 Signal，无 effect 自触发告警）。
+- **键盘与焦点体验**：
+  - 全局 `mod+enter`（`When::Always`）按「Omni 输入 > 新建任务弹窗 > 当前任务插话」优先级智能提交，输入框 placeholder 与快捷键提示同步标注 `⌘↵`。
+  - 输入框补 `.focus` 发光描边 ring，按钮补 `.focus_visible` 键盘焦点环；`toggle_btn` 支持响应式 label，开关按钮统一显示 `✓ 已开启…` / `＋ 未开启…`。
+- **上下文胶囊自动预览**：首次切到「跨 Harness 胶囊」子标签自动触发 `preview_capsule()`，无需再手动点一次预览。
 

@@ -1,10 +1,10 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::ui_kit::card;
 use crate::types::{MobileDevice, MobileRun, PoolSlot, status_label_zh, status_tone};
 use crate::ui_kit as k;
-use nsh_core::prelude::*;
+use crate::ui_kit::card;
 use nsh_core::element::ImageSrc;
+use nsh_core::prelude::*;
 
 pub fn task_verify_tab(st: Store) -> View {
     let st_ios = st.clone();
@@ -37,17 +37,32 @@ pub fn task_verify_tab(st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(k::btn_small("iOS 验证", k::BtnKind::Secondary, "btn-verify-ios", move || {
-                            st_ios.mobile_platform_filter.set("ios".to_string());
-                            st_ios.run_mobile_for_task();
-                        }))
-                        .child(k::btn_small("Android 验证", k::BtnKind::Secondary, "btn-verify-android", move || {
-                            st_and.mobile_platform_filter.set("android".to_string());
-                            st_and.run_mobile_for_task();
-                        }))
-                        .child(k::btn_small("刷新记录", k::BtnKind::Ghost, "btn-refresh-task-mobile", move || {
-                            st_ref.load_mobile_runs_task();
-                        })),
+                        .child(k::btn_small(
+                            "iOS 验证",
+                            k::BtnKind::Secondary,
+                            "btn-verify-ios",
+                            move || {
+                                st_ios.mobile_platform_filter.set("ios".to_string());
+                                st_ios.run_mobile_for_task();
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "Android 验证",
+                            k::BtnKind::Secondary,
+                            "btn-verify-android",
+                            move || {
+                                st_and.mobile_platform_filter.set("android".to_string());
+                                st_and.run_mobile_for_task();
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "刷新记录",
+                            k::BtnKind::Ghost,
+                            "btn-refresh-task-mobile",
+                            move || {
+                                st_ref.load_mobile_runs_task();
+                            },
+                        )),
                 ),
         )
         .child(mobile_runs_split(st, false))
@@ -67,7 +82,10 @@ pub fn pool_view(st: Store) -> View {
                 .justify_between()
                 .child(k::heading("资源池 · 多工程并行互斥与移动设备", 15.0))
                 .child(k::select_pills(
-                    &[("pool", "并行目录池与工作区"), ("devices", "移动模拟器与验证")],
+                    &[
+                        ("pool", "并行目录池与工作区"),
+                        ("devices", "移动模拟器与验证"),
+                    ],
                     st.pool_subtab,
                     move |v| st_sub.pool_subtab.set(v),
                     "pool-sub-",
@@ -179,12 +197,20 @@ fn pool_slot_row(slot: &PoolSlot) -> View {
                         .items_center()
                         .gap(px(8.0))
                         .child(k::text_label(
-                            if s.label.is_empty() { s.id.clone() } else { s.label.clone() },
+                            if s.label.is_empty() {
+                                s.id.clone()
+                            } else {
+                                s.label.clone()
+                            },
                             12.8,
                             t::text(),
                         ))
                         .child(k::pill(
-                            if s.project_mode.is_empty() { "目录".to_string() } else { s.project_mode.clone() },
+                            if s.project_mode.is_empty() {
+                                "目录".to_string()
+                            } else {
+                                s.project_mode.clone()
+                            },
                             "accent",
                         )),
                 )
@@ -223,13 +249,23 @@ fn devices_section(st: Store) -> View {
                             move |v| st_pf.set_mobile_platform_filter(&v),
                             "mob-pf-",
                         ))
-                        .child(k::btn_small("刷新设备", k::BtnKind::Secondary, "btn-refresh-devices", move || {
-                            st_ref_dev.load_mobile_devices();
-                        })),
+                        .child(k::btn_small(
+                            "刷新设备",
+                            k::BtnKind::Secondary,
+                            "btn-refresh-devices",
+                            move || {
+                                st_ref_dev.load_mobile_devices();
+                            },
+                        )),
                 )
-                .child(k::btn_small("刷新验证记录", k::BtnKind::Ghost, "btn-refresh-mobile-runs", move || {
-                    st_ref_runs.load_recent_mobile_runs();
-                })),
+                .child(k::btn_small(
+                    "刷新验证记录",
+                    k::BtnKind::Ghost,
+                    "btn-refresh-mobile-runs",
+                    move || {
+                        st_ref_runs.load_recent_mobile_runs();
+                    },
+                )),
         )
         .child(
             card()
@@ -239,29 +275,19 @@ fn devices_section(st: Store) -> View {
                     scroll()
                         .w_full()
                         .h_full()
-                        .child(
-                            view()
-                                .flex_col()
-                                .gap(px(6.0))
-                                .child(each(
-                                    move || st_dev_ref.mobile_devices.get(),
-                                    |d: &MobileDevice| device_key(d),
-                                    {
-                                        let st_row = st.clone();
-                                        move |item: ReadSignal<MobileDevice>, _| -> AnyElement {
-                                            device_row(&item.get(), st_row.clone()).into_element()
-                                        }
-                                    },
-                                )),
-                        ),
+                        .child(view().flex_col().gap(px(6.0)).child(each(
+                            move || st_dev_ref.mobile_devices.get(),
+                            |d: &MobileDevice| device_key(d),
+                            {
+                                let st_row = st.clone();
+                                move |item: ReadSignal<MobileDevice>, _| -> AnyElement {
+                                    device_row(&item.get(), st_row.clone()).into_element()
+                                }
+                            },
+                        ))),
                 ),
         )
-        .child(
-            view()
-                .flex_1()
-                .h_full()
-                .child(mobile_runs_split(st, true)),
-        )
+        .child(view().flex_1().h_full().child(mobile_runs_split(st, true)))
 }
 
 fn device_key(d: &MobileDevice) -> String {
@@ -302,8 +328,15 @@ fn device_row(d: &MobileDevice, st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(k::btn_small("无头启动", k::BtnKind::Ok, "", move || st_b.boot_mobile(&key_boot)))
-                .child(k::btn_small("关闭", k::BtnKind::Ghost, "", move || st_s.shutdown_mobile(&key_down)))
+                .child(k::btn_small(
+                    "无头启动",
+                    k::BtnKind::Ok,
+                    "",
+                    move || st_b.boot_mobile(&key_boot),
+                ))
+                .child(k::btn_small("关闭", k::BtnKind::Ghost, "", move || {
+                    st_s.shutdown_mobile(&key_down)
+                }))
                 .child(k::pill(status_label_zh(&s.state), status_tone(&s.state))),
         )
 }
@@ -327,65 +360,64 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                 .min_w(px(330.0))
                 .h_full()
                 .overflow_hidden()
-                .child(
-                    scroll()
-                        .w_full()
-                        .h_full()
-                        .child(
+                .child(scroll().w_full().h_full().child(
+                    view().flex_col().gap(px(6.0)).p(px(8.0)).child(each(
+                        move || {
+                            if from_all {
+                                st_runs.mobile_all_runs.get()
+                            } else {
+                                st_runs.mobile_runs.get()
+                            }
+                        },
+                        |r: &MobileRun| r.id.clone(),
+                        move |item: ReadSignal<MobileRun>, idx: ReadSignal<usize>| -> AnyElement {
+                            let st_bg = st_rows.clone();
+                            let st_r = st_rows.clone();
+                            let r = item.get();
+                            let idx_v = idx.get();
+                            let idx_bg = idx_v;
+                            let tone = if r.passed {
+                                "ok"
+                            } else {
+                                status_tone(&r.status)
+                            };
+                            let title = format!(
+                                "{} · {}",
+                                r.platform.to_uppercase(),
+                                if r.passed {
+                                    "通过".to_string()
+                                } else {
+                                    status_label_zh(&r.status)
+                                }
+                            );
+                            let dur = format!("{} ms", r.duration_ms);
+                            let summary = crate::timeline::truncate_chars(&r.summary, 56);
                             view()
+                                .p(px(10.0))
+                                .rounded(px(10.0))
+                                .cursor_pointer()
+                                .bg(move || {
+                                    if st_bg.mobile_sel_run.get() == idx_bg {
+                                        t::ac(0x202B46)
+                                    } else {
+                                        t::card_alt()
+                                    }
+                                })
+                                .on_press(move || st_r.select_mobile_run(idx_v, from_all))
                                 .flex_col()
-                                .gap(px(6.0))
-                                .p(px(8.0))
-                                .child(each(
-                                    move || {
-                                        if from_all {
-                                            st_runs.mobile_all_runs.get()
-                                        } else {
-                                            st_runs.mobile_runs.get()
-                                        }
-                                    },
-                                    |r: &MobileRun| r.id.clone(),
-                                    move |item: ReadSignal<MobileRun>, idx: ReadSignal<usize>| -> AnyElement {
-                                        let st_bg = st_rows.clone();
-                                        let st_r = st_rows.clone();
-                                        let r = item.get();
-                                        let idx_v = idx.get();
-                                        let idx_bg = idx_v;
-                                        let tone = if r.passed { "ok" } else { status_tone(&r.status) };
-                                        let title = format!(
-                                            "{} · {}",
-                                            r.platform.to_uppercase(),
-                                            if r.passed { "通过".to_string() } else { status_label_zh(&r.status) }
-                                        );
-                                        let dur = format!("{} ms", r.duration_ms);
-                                        let summary = crate::timeline::truncate_chars(&r.summary, 56);
-                                        view()
-                                            .p(px(10.0))
-                                            .rounded(px(10.0))
-                                            .cursor_pointer()
-                                            .bg(move || {
-                                                if st_bg.mobile_sel_run.get() == idx_bg {
-                                                    t::ac(0x202B46)
-                                                } else {
-                                                    t::card_alt()
-                                                }
-                                            })
-                                            .on_press(move || st_r.select_mobile_run(idx_v, from_all))
-                                            .flex_col()
-                                            .gap(px(4.0))
-                                            .child(
-                                                view()
-                                                    .flex_row()
-                                                    .justify_between()
-                                                    .child(k::text_label(title, 12.0, t::tone_color(tone)))
-                                                    .child(k::text_label(dur, 10.5, t::text_muted())),
-                                            )
-                                            .child(k::text_label(summary, 11.0, t::text_sec()))
-                                            .into_element()
-                                    },
-                                )),
-                        ),
-                ),
+                                .gap(px(4.0))
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .justify_between()
+                                        .child(k::text_label(title, 12.0, t::tone_color(tone)))
+                                        .child(k::text_label(dur, 10.5, t::text_muted())),
+                                )
+                                .child(k::text_label(summary, 11.0, t::text_sec()))
+                                .into_element()
+                        },
+                    )),
+                )),
         )
         .child(
             card()
@@ -400,11 +432,16 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                         .items_center()
                         .justify_between()
                         .child(k::heading("验证截图证据", 12.5))
-                        .child(k::btn_small("放大查看", k::BtnKind::Secondary, "btn-zoom-shot", move || {
-                            if !st_zoom.mobile_shot_uri.get().is_empty() {
-                                st_zoom.shot_zoom_open.set(true);
-                            }
-                        })),
+                        .child(k::btn_small(
+                            "放大查看",
+                            k::BtnKind::Secondary,
+                            "btn-zoom-shot",
+                            move || {
+                                if !st_zoom.mobile_shot_uri.get().is_empty() {
+                                    st_zoom.shot_zoom_open.set(true);
+                                }
+                            },
+                        )),
                 )
                 .child(
                     view()
@@ -417,8 +454,12 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                         .child(when(
                             move || st_shot_cond.mobile_shot_uri.get().is_empty(),
                             move || {
-                                k::text_label("暂无截图证据（运行移动验证后自动加载）", 12.0, t::text_muted())
-                                    .into_element()
+                                k::text_label(
+                                    "暂无截图证据（运行移动验证后自动加载）",
+                                    12.0,
+                                    t::text_muted(),
+                                )
+                                .into_element()
                             },
                         ))
                         .child(when(
@@ -442,44 +483,42 @@ fn screenshot_strip(st: Store) -> View {
     view()
         .flex_row()
         .gap(px(6.0))
-        .child(text("步骤截图：").text_size(px(10.5)).text_color(t::text_muted()).self_center())
         .child(
-            scroll()
-                .horizontal()
-                .h(px(30.0))
-                .flex_1()
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(5.0))
-                        .child(each(
-                            move || {
-                                let runs = st_list.mobile_runs.get();
-                                let idx = st_list.mobile_sel_run.get();
-                                runs.get(idx).map(|r| r.screenshots.clone()).unwrap_or_default()
-                            },
-                            |p: &String| p.clone(),
-                            move |p: ReadSignal<String>, idx: ReadSignal<usize>| -> AnyElement {
-                                let st_c = st_row.clone();
-                                let i = idx.get();
-                                let label = format!("截图 {}", i + 1);
-                                view()
-                                    .px(px(8.0))
-                                    .py(px(4.0))
-                                    .rounded(px(7.0))
-                                    .bg(t::card_alt())
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(t::muted()))
-                                    .on_press(move || {
-                                        let path = p.get();
-                                        st_c.select_mobile_shot(&path);
-                                    })
-                                    .child(k::text_label(label, 10.5, t::text_sec()))
-                                    .into_element()
-                            },
-                        )),
-                ),
+            text("步骤截图：")
+                .text_size(px(10.5))
+                .text_color(t::text_muted())
+                .self_center(),
         )
+        .child(scroll().horizontal().h(px(30.0)).flex_1().child(
+            view().flex_row().gap(px(5.0)).child(each(
+                move || {
+                    let runs = st_list.mobile_runs.get();
+                    let idx = st_list.mobile_sel_run.get();
+                    runs.get(idx)
+                        .map(|r| r.screenshots.clone())
+                        .unwrap_or_default()
+                },
+                |p: &String| p.clone(),
+                move |p: ReadSignal<String>, idx: ReadSignal<usize>| -> AnyElement {
+                    let st_c = st_row.clone();
+                    let i = idx.get();
+                    let label = format!("截图 {}", i + 1);
+                    view()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(7.0))
+                        .bg(t::card_alt())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t::muted()))
+                        .on_press(move || {
+                            let path = p.get();
+                            st_c.select_mobile_shot(&path);
+                        })
+                        .child(k::text_label(label, 10.5, t::text_sec()))
+                        .into_element()
+                },
+            )),
+        ))
 }
 
 pub fn shot_zoom_modal(st: Store) -> AnyElement {

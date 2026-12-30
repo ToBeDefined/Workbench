@@ -10,6 +10,11 @@ test("01 task workspace loads live missions and pins Gate banner across tabs", a
   const app = await open("..", { width: 1480, height: 940, colorScheme: "dark" });
   await app.waitFor("id:btn-new-task", { timeout: 20_000 });
   await app.waitFor("text:/修复支付重试与金额幂等/", { timeout: 20_000 });
+  await app.waitFor("id:btn-focus-gates", { timeout: 10_000 });
+  await app.press("id:btn-focus-gates");
+  await app.wait(300);
+  await app.press("id:btn-focus-gates");
+  await app.wait(300);
 
   // Select the task that is waiting on a permission gate.
   await app.press("text:/发布 v2.4 支付网关分支/");

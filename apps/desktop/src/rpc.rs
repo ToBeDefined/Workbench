@@ -36,21 +36,35 @@ impl RpcError {
 
     pub fn from_wire(v: &Value) -> Self {
         Self {
-            code: v.get("code").and_then(Value::as_str).unwrap_or("REMOTE_ERROR").to_string(),
-            domain_code: v.get("domainCode").and_then(Value::as_str).unwrap_or("").to_string(),
+            code: v
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("REMOTE_ERROR")
+                .to_string(),
+            domain_code: v
+                .get("domainCode")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             message: v
                 .get("message")
                 .and_then(Value::as_str)
                 .unwrap_or_else(|| v.get("code").and_then(Value::as_str).unwrap_or("未知错误"))
                 .to_string(),
-            reason_code: v.get("reasonCode").and_then(Value::as_str).unwrap_or("").to_string(),
+            reason_code: v
+                .get("reasonCode")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             retryable: v.get("retryable").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 
     pub fn is_step_up_required(&self) -> bool {
         let m = format!("{} {}", self.message, self.code).to_lowercase();
-        m.contains("step_up") || m.contains("step-up") || self.code == "FORBIDDEN" && m.contains("elevated")
+        m.contains("step_up")
+            || m.contains("step-up")
+            || self.code == "FORBIDDEN" && m.contains("elevated")
     }
 }
 
@@ -88,7 +102,8 @@ pub fn call_typed<T: DeserializeOwned>(
     timeout: Duration,
 ) -> Result<T, RpcError> {
     let v = transport.call(method, params, timeout)?;
-    serde_json::from_value(v).map_err(|e| RpcError::new("DECODE_ERROR", format!("{method} 响应解析失败: {e}")))
+    serde_json::from_value(v)
+        .map_err(|e| RpcError::new("DECODE_ERROR", format!("{method} 响应解析失败: {e}")))
 }
 
 struct UdsInner {
@@ -96,6 +111,7 @@ struct UdsInner {
     writer: Mutex<Option<UnixStream>>,
     pending: Mutex<HashMap<String, mpsc::SyncSender<Result<Value, RpcError>>>>,
     seq: AtomicU64,
+    conn_gen: AtomicU64,
     connected: AtomicBool,
     closed: AtomicBool,
     on_status: StatusCallback,
@@ -119,6 +135,7 @@ impl UdsClient {
             writer: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(1),
+            conn_gen: AtomicU64::new(0),
             connected: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             on_status,
@@ -134,43 +151,68 @@ impl UdsClient {
         &self.inner.socket_path
     }
 
-
     fn start_lifecycle(self: &Arc<Self>) {
-        let me = Arc::clone(self);
+        let weak = Arc::downgrade(&self.inner);
         std::thread::Builder::new()
             .name("wb-uds-lifecycle".into())
             .spawn(move || {
                 let mut backoff = Duration::from_millis(200);
-                while !me.inner.closed.load(Ordering::SeqCst) {
-                    if me.inner.connected.load(Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(300));
+                loop {
+                    let Some(inner) = weak.upgrade() else { break };
+                    if inner.closed.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if inner.connected.load(Ordering::SeqCst) {
+                        drop(inner);
+                        std::thread::sleep(Duration::from_millis(200));
                         continue;
                     }
-                    match UnixStream::connect(&me.inner.socket_path) {
-                        Ok(stream) => {
-                            backoff = Duration::from_millis(200);
-                            me.attach_stream(stream);
+                    drop(inner);
+                    if let Some(inner) = weak.upgrade() {
+                        match UnixStream::connect(&inner.socket_path) {
+                            Ok(stream) => {
+                                backoff = Duration::from_millis(200);
+                                inner.attach_stream(stream);
+                                continue;
+                            }
+                            Err(_) => {
+                                drop(inner);
+                            }
                         }
-                        Err(_) => {
-                            std::thread::sleep(backoff);
-                            backoff = (backoff * 2).min(Duration::from_secs(3));
-                        }
+                    } else {
+                        break;
                     }
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_secs(3));
                 }
             })
             .ok();
     }
+}
 
-    fn attach_stream(&self, stream: UnixStream) {
-        self.inner.attach_stream(stream);
+impl Drop for UdsClient {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
 impl UdsInner {
-    fn handle_disconnect(&self) {
+    fn handle_disconnect(self: &Arc<Self>, generation: u64) {
+        if self.closed.load(Ordering::SeqCst) || self.conn_gen.load(Ordering::SeqCst) != generation
+        {
+            return;
+        }
         self.connected.store(false, Ordering::SeqCst);
-        *self.writer.lock().unwrap() = None;
-        let pend: Vec<_> = self.pending.lock().unwrap().drain().map(|(_, ch)| ch).collect();
+        if let Some(w) = self.writer.lock().unwrap().take() {
+            let _ = w.shutdown(std::net::Shutdown::Both);
+        }
+        let pend: Vec<_> = self
+            .pending
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, ch)| ch)
+            .collect();
         (self.on_status)(false);
         for ch in pend {
             let _ = ch.send(Err(RpcError::new("BRIDGE_EXIT", "连接已断开")));
@@ -181,12 +223,15 @@ impl UdsInner {
         if self.closed.load(Ordering::SeqCst) {
             return;
         }
+        let generation = self.conn_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let read_stream = match stream.try_clone() {
             Ok(s) => s,
             Err(_) => return,
         };
         let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
-        *self.writer.lock().unwrap() = Some(stream);
+        if let Some(old_w) = self.writer.lock().unwrap().replace(stream) {
+            let _ = old_w.shutdown(std::net::Shutdown::Both);
+        }
         self.connected.store(true, Ordering::SeqCst);
         (self.on_status)(true);
 
@@ -203,21 +248,18 @@ impl UdsInner {
                             if line.len() > MAX_LINE_BYTES {
                                 break;
                             }
-                            let trimmed: &[u8] = {
-                                let mut s = &line[..];
-                                while let Some((first, rest)) = s.split_first() {
-                                    if first.is_ascii_whitespace() {
-                                        s = rest;
-                                    } else {
-                                        break;
-                                    }
+                            let mut s = &line[..];
+                            while let Some((first, rest)) = s.split_first() {
+                                if first.is_ascii_whitespace() {
+                                    s = rest;
+                                } else {
+                                    break;
                                 }
-                                s
-                            };
-                            if trimmed.is_empty() {
+                            }
+                            if s.is_empty() {
                                 continue;
                             }
-                            let raw: Value = match serde_json::from_slice(trimmed) {
+                            let raw: Value = match serde_json::from_slice(s) {
                                 Ok(v) => v,
                                 Err(_) => continue,
                             };
@@ -225,7 +267,7 @@ impl UdsInner {
                         }
                     }
                 }
-                me.handle_disconnect();
+                me.handle_disconnect(generation);
             })
             .ok();
 
@@ -255,7 +297,11 @@ impl UdsInner {
                     return;
                 }
             }
-            let channel = obj.get("channel").and_then(Value::as_str).unwrap_or("").to_string();
+            let channel = obj
+                .get("channel")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             if !channel.is_empty() || obj.get("type").and_then(Value::as_str) == Some("push") {
                 let data = obj.get("data").cloned().unwrap_or(json!({}));
                 (self.on_push)(channel, data);
@@ -263,7 +309,12 @@ impl UdsInner {
         }
     }
 
-    fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
+    fn call(
+        self: &Arc<Self>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(RpcError::new("CLOSED", "客户端已关闭"));
         }
@@ -281,8 +332,9 @@ impl UdsInner {
         let mut writer_guard = self.writer.lock().unwrap();
         if let Some(w) = writer_guard.as_mut() {
             if let Err(e) = w.write_all(frame.as_bytes()).and_then(|_| w.flush()) {
+                let g = self.conn_gen.load(Ordering::SeqCst);
                 drop(writer_guard);
-                self.handle_disconnect();
+                self.handle_disconnect(g);
                 return Err(RpcError::new("BRIDGE_WRITE_FAILED", e.to_string()));
             }
         } else {
@@ -299,6 +351,37 @@ impl UdsInner {
                 Err(RpcError::new("TIMEOUT", format!("请求 {method} 超时")))
             }
             Err(_) => Err(RpcError::new("BRIDGE_EXIT", "连接已断开")),
+        }
+    }
+}
+
+impl UdsClient {
+    pub fn close(&self) {
+        self.close_inner();
+    }
+
+    fn close_inner(&self) {
+        if self.inner.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.inner.conn_gen.fetch_add(1, Ordering::SeqCst);
+        let was_conn = self.inner.connected.swap(false, Ordering::SeqCst);
+        if let Some(w) = self.inner.writer.lock().unwrap().take() {
+            let _ = w.shutdown(std::net::Shutdown::Both);
+        }
+        let pend: Vec<_> = self
+            .inner
+            .pending
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, ch)| ch)
+            .collect();
+        for ch in pend {
+            let _ = ch.send(Err(RpcError::new("CLOSED", "客户端已关闭")));
+        }
+        if was_conn {
+            (self.inner.on_status)(false);
         }
     }
 }
@@ -321,9 +404,7 @@ impl RpcTransport for UdsClient {
     }
 
     fn close(&self) {
-        self.inner.closed.store(true, Ordering::SeqCst);
-        self.inner.connected.store(false, Ordering::SeqCst);
-        *self.inner.writer.lock().unwrap() = None;
+        self.close_inner();
     }
 }
 
@@ -335,6 +416,7 @@ enum WsCmd {
         timeout: Duration,
         reply: mpsc::Sender<Result<Value, RpcError>>,
     },
+    Close,
 }
 
 struct WsShared {
@@ -371,7 +453,10 @@ impl WsClient {
         on_open: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Arc<Self>, RpcError> {
         if !(raw_url.starts_with("wss://") || raw_url.starts_with("ws://")) {
-            return Err(RpcError::new("INVALID_URL", "地址必须以 wss:// 或 ws:// 开头"));
+            return Err(RpcError::new(
+                "INVALID_URL",
+                "地址必须以 wss:// 或 ws:// 开头",
+            ));
         }
         let mut url = raw_url.trim_end_matches('/').to_string();
         if url.matches('/').count() == 2 {
@@ -417,7 +502,11 @@ impl WsClient {
             json!({ "totpCode": totp_code, "jwk": jwk }),
             Duration::from_secs(15),
         )?;
-        let token = res.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+        let token = res
+            .get("token")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         if token.is_empty() {
             return Err(RpcError::new("STEP_UP_FAILED", "auth.stepUp 返回空 token"));
         }
@@ -435,12 +524,36 @@ impl WsClient {
         let scopes: Vec<String> = v
             .get("scopes")
             .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
         *self.shared.scopes.lock().unwrap() = scopes.clone();
         Ok(scopes)
     }
+}
 
+impl WsClient {
+    pub fn close(&self) {
+        self.close_transport();
+    }
+
+    fn close_transport(&self) {
+        if self.shared.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.shared.connected.store(false, Ordering::SeqCst);
+        let _ = self.shared.cmd_tx.send(WsCmd::Close);
+    }
+}
+
+impl Drop for WsClient {
+    fn drop(&mut self) {
+        self.close_transport();
+    }
 }
 
 impl RpcTransport for WsClient {
@@ -460,9 +573,13 @@ impl RpcTransport for WsClient {
                 reply: tx,
             })
             .map_err(|_| RpcError::new("CLOSED", "WSS 工作线程已退出"))?;
-        rx.recv_timeout(timeout + Duration::from_secs(2)).unwrap_or_else(|_| {
-            Err(RpcError::new("TIMEOUT", format!("{method} 请求超时或未连接")))
-        })
+        rx.recv_timeout(timeout + Duration::from_secs(2))
+            .unwrap_or_else(|_| {
+                Err(RpcError::new(
+                    "TIMEOUT",
+                    format!("{method} 请求超时或未连接"),
+                ))
+            })
     }
 
     fn is_connected(&self) -> bool {
@@ -490,8 +607,7 @@ impl RpcTransport for WsClient {
     }
 
     fn close(&self) {
-        self.shared.closed.store(true, Ordering::SeqCst);
-        self.shared.connected.store(false, Ordering::SeqCst);
+        self.close_transport();
     }
 }
 
@@ -538,21 +654,23 @@ async fn wait_closed(shared: &WsShared) {
     }
 }
 
-fn drain_cmd_fast(
-    cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
-    shared: &WsShared,
-) {
+fn drain_cmd_fast(cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>, shared: &WsShared) {
     while let Ok(cmd) = cmd_rx.try_recv() {
         match cmd {
             WsCmd::Call { reply, method, .. } => {
-                let _ = reply.send(Err(RpcError::new(
-                    "BRIDGE_UNAVAILABLE",
-                    format!("{method}: WSS 尚未连接或未完成鉴权"),
-                )));
-                if shared.closed.load(Ordering::SeqCst) {
-                    return;
-                }
+                let code = if shared.closed.load(Ordering::SeqCst) {
+                    "CLOSED"
+                } else {
+                    "BRIDGE_UNAVAILABLE"
+                };
+                let msg = if shared.closed.load(Ordering::SeqCst) {
+                    "客户端已关闭"
+                } else {
+                    "WSS 尚未连接或未完成鉴权"
+                };
+                let _ = reply.send(Err(RpcError::new(code, format!("{method}: {msg}"))));
             }
+            WsCmd::Close => return,
         }
     }
 }
@@ -563,7 +681,8 @@ impl WsShared {
     }
 }
 
-type WsSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type WsSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn run_ws_session(
     shared: &Arc<WsShared>,
@@ -641,7 +760,10 @@ async fn run_authenticated_session(
                     Some(WsCmd::Call { reply, method, .. }) => {
                         let _ = reply.send(Err(RpcError::new("BRIDGE_UNAVAILABLE", format!("{method}: WSS 鉴权中"))));
                     }
-                    None => return Err("command channel closed".to_string()),
+                    Some(WsCmd::Close) | None => {
+                        let _ = sink.send(Message::Close(None)).await;
+                        return Err("client closed during auth".to_string());
+                    }
                 }
             }
         }
@@ -703,6 +825,10 @@ async fn run_authenticated_session(
                             break Err("WSS write failed".to_string());
                         }
                     }
+                    WsCmd::Close => {
+                        let _ = reply_close_frame(&mut sink).await;
+                        break Err("client closed".to_string());
+                    }
                 }
             }
             _ = ping_interval.tick() => {
@@ -727,7 +853,8 @@ async fn run_authenticated_session(
     };
 
     for (_, p) in pending.drain() {
-        let _ = p.tx.send(Err(RpcError::new("DISCONNECTED", "WSS 连接已断开")));
+        let _ =
+            p.tx.send(Err(RpcError::new("DISCONNECTED", "WSS 连接已断开")));
     }
     result
 }
@@ -736,13 +863,18 @@ fn parse_ws_text(text: &str) -> Option<Value> {
     serde_json::from_str::<Value>(text).ok()
 }
 
-fn handle_ws_value(
-    shared: &Arc<WsShared>,
-    v: &Value,
-    pending: &mut HashMap<String, PendingEntry>,
-) {
+async fn reply_close_frame(
+    sink: &mut futures_util::stream::SplitSink<WsSocket, tokio_tungstenite::tungstenite::Message>,
+) -> bool {
+    use tokio_tungstenite::tungstenite::Message;
+    sink.send(Message::Close(None)).await.is_ok()
+}
+
+fn handle_ws_value(shared: &Arc<WsShared>, v: &Value, pending: &mut HashMap<String, PendingEntry>) {
     let id_opt = v.get("id").and_then(|id| {
-        id.as_str().map(str::to_string).or_else(|| id.as_i64().map(|n| n.to_string()))
+        id.as_str()
+            .map(str::to_string)
+            .or_else(|| id.as_i64().map(|n| n.to_string()))
     });
     if let Some(id) = id_opt {
         if v.get("result").is_some() || v.get("error").map(|e| !e.is_null()).unwrap_or(false) {
@@ -750,14 +882,19 @@ fn handle_ws_value(
                 if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
                     let _ = p.tx.send(Err(RpcError::from_wire(err)));
                 } else {
-                    let _ = p.tx.send(Ok(v.get("result").cloned().unwrap_or(Value::Null)));
+                    let _ =
+                        p.tx.send(Ok(v.get("result").cloned().unwrap_or(Value::Null)));
                 }
                 return;
             }
         }
     }
     if let Some(obj) = v.as_object() {
-        let channel = obj.get("channel").and_then(Value::as_str).unwrap_or("").to_string();
+        let channel = obj
+            .get("channel")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         if !channel.is_empty() || obj.get("type").and_then(Value::as_str) == Some("push") {
             let data = obj.get("data").cloned().unwrap_or_else(|| v.clone());
             (shared.on_push)(channel, data);
@@ -773,9 +910,9 @@ fn build_tls_connector(shared: &WsShared) -> Result<Option<tokio_tungstenite::Co
     if !shared.insecure && shared.ca_pem.as_ref().map(|c| c.is_empty()).unwrap_or(true) {
         return Ok(None);
     }
-    let builder = rustls::ClientConfig::builder_with_provider(
-        std::sync::Arc::new(rustls::crypto::ring::default_provider()),
-    )
+    let builder = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
     .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
     .map_err(|e| e.to_string())?;
 
@@ -795,7 +932,9 @@ fn build_tls_connector(shared: &WsShared) -> Result<Option<tokio_tungstenite::Co
         }
         builder.with_root_certificates(roots).with_no_client_auth()
     };
-    Ok(Some(tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(config))))
+    Ok(Some(tokio_tungstenite::Connector::Rustls(
+        std::sync::Arc::new(config),
+    )))
 }
 
 #[derive(Debug)]
@@ -845,5 +984,107 @@ impl rustls::client::danger::ServerCertVerifier for InsecureVerifier {
             RSA_PKCS1_SHA384,
             RSA_PKCS1_SHA512,
         ]
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use std::os::unix::net::UnixStream as StdUnixStream;
+    use std::sync::atomic::AtomicUsize;
+
+    fn make_test_inner() -> (Arc<UdsInner>, Arc<AtomicUsize>) {
+        let status_count = Arc::new(AtomicUsize::new(0));
+        let sc = status_count.clone();
+        let inner = Arc::new(UdsInner {
+            socket_path: "/tmp/unused-test.sock".to_string(),
+            writer: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            seq: AtomicU64::new(1),
+            conn_gen: AtomicU64::new(0),
+            connected: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            on_status: Arc::new(move |_| {
+                sc.fetch_add(1, Ordering::SeqCst);
+            }),
+            on_push: Arc::new(|_, _| {}),
+            on_open: Arc::new(|| {}),
+        });
+        (inner, status_count)
+    }
+
+    #[test]
+    fn stale_disconnect_from_old_generation_cannot_kill_new_connection() {
+        let (inner, _sc) = make_test_inner();
+        let (c1, _p1) = StdUnixStream::pair().unwrap();
+        let (c2, _p2) = StdUnixStream::pair().unwrap();
+
+        inner.attach_stream(c1);
+        assert_eq!(inner.conn_gen.load(Ordering::SeqCst), 1);
+        assert!(inner.connected.load(Ordering::SeqCst));
+
+        inner.attach_stream(c2);
+        assert_eq!(inner.conn_gen.load(Ordering::SeqCst), 2);
+
+        // Late EOF from connection #1's reader thread must be ignored.
+        inner.handle_disconnect(1);
+        assert!(
+            inner.connected.load(Ordering::SeqCst),
+            "stale disconnect must not drop new conn"
+        );
+        assert!(
+            inner.writer.lock().unwrap().is_some(),
+            "writer for new conn preserved"
+        );
+
+        // Disconnect for current generation (2) must clean up.
+        inner.handle_disconnect(2);
+        assert!(!inner.connected.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn close_shuts_down_socket_and_fails_pending_requests_immediately() {
+        let (inner, sc) = make_test_inner();
+        let (c1, _p1) = StdUnixStream::pair().unwrap();
+        inner.attach_stream(c1);
+        let before = sc.load(Ordering::SeqCst);
+
+        // Simulate a pending request hanging on a reader thread.
+        let (tx, rx) = mpsc::sync_channel(1);
+        inner
+            .pending
+            .lock()
+            .unwrap()
+            .insert("nsh-pend-1".to_string(), tx);
+
+        let client = UdsClient {
+            inner: inner.clone(),
+        };
+        client.close_inner();
+        assert!(client.is_closed_flag());
+        assert!(!inner.connected.load(Ordering::SeqCst));
+        assert_eq!(
+            sc.load(Ordering::SeqCst),
+            before + 1,
+            "on_status(false) fired once"
+        );
+        client.close_inner();
+        assert_eq!(
+            sc.load(Ordering::SeqCst),
+            before + 1,
+            "idempotent close does not double-fire"
+        );
+
+        let res = rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("pending failed promptly");
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err().code, "CLOSED");
+    }
+
+    impl UdsClient {
+        fn is_closed_flag(&self) -> bool {
+            self.inner.closed.load(Ordering::SeqCst)
+        }
     }
 }

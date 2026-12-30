@@ -35,7 +35,16 @@ fn mr_header(st: Store) -> View {
                 .child(k::text_label_dyn(
                     move || {
                         let c = st_cfg.gitlab_config.get();
-                        k::sh(format!("{} · Token: {}（{}）", c.base_url, if c.has_token { "已配置" } else { "未配置" }, c.token_source))
+                        k::sh(format!(
+                            "{} · Token: {}（{}）",
+                            c.base_url,
+                            if c.has_token {
+                                "已配置"
+                            } else {
+                                "未配置"
+                            },
+                            c.token_source
+                        ))
                     },
                     11.2,
                     t::text_muted(),
@@ -46,15 +55,39 @@ fn mr_header(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::text_field(st.mr_project_id, "GitLab 项目 ID 或 group/name", "input-mr-project", false, 34.0).w(px(210.0)))
+                .child(
+                    k::text_field(
+                        st.mr_project_id,
+                        "GitLab 项目 ID 或 group/name",
+                        "input-mr-project",
+                        false,
+                        34.0,
+                    )
+                    .w(px(210.0)),
+                )
                 .child(k::select_pills(
-                    &[("opened", "进行中"), ("merged", "已合并"), ("closed", "已关闭"), ("all", "全部")],
+                    &[
+                        ("opened", "进行中"),
+                        ("merged", "已合并"),
+                        ("closed", "已关闭"),
+                        ("all", "全部"),
+                    ],
                     st.mr_state_filter,
                     move |v| st_state.mr_state_filter.set(v),
                     "mr-state-",
                 ))
-                .child(k::btn("加载 MR", k::BtnKind::Primary, "btn-load-mrs", move || st_load.load_gitlab_mrs()))
-                .child(k::btn_small("创建 Draft MR", k::BtnKind::Secondary, "btn-open-draft-mr", move || st_draft.open_draft_mr())),
+                .child(k::btn(
+                    "加载 MR",
+                    k::BtnKind::Primary,
+                    "btn-load-mrs",
+                    move || st_load.load_gitlab_mrs(),
+                ))
+                .child(k::btn_small(
+                    "创建 Draft MR",
+                    k::BtnKind::Secondary,
+                    "btn-open-draft-mr",
+                    move || st_draft.open_draft_mr(),
+                )),
         )
 }
 
@@ -65,10 +98,24 @@ fn mr_search_projects_row(st: Store) -> View {
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .child(k::text_field(st.mr_search, "搜索 GitLab 项目名（可选，用于查找项目 ID）", "input-mr-search", false, 32.0).w(px(280.0)))
-        .child(k::btn_small("搜索项目", k::BtnKind::Secondary, "btn-search-projects", move || {
-            st_search.search_gitlab_projects();
-        }))
+        .child(
+            k::text_field(
+                st.mr_search,
+                "搜索 GitLab 项目名（可选，用于查找项目 ID）",
+                "input-mr-search",
+                false,
+                32.0,
+            )
+            .w(px(280.0)),
+        )
+        .child(k::btn_small(
+            "搜索项目",
+            k::BtnKind::Secondary,
+            "btn-search-projects",
+            move || {
+                st_search.search_gitlab_projects();
+            },
+        ))
         .child(each_project_chips(st_chips))
 }
 
@@ -113,24 +160,15 @@ fn mr_body(st: Store) -> View {
                 .w(px(310.0))
                 .min_w(px(310.0))
                 .h_full()
-                .child(
-                    scroll()
-                        .w_full()
-                        .h_full()
-                        .child(
-                            view()
-                                .flex_col()
-                                .gap(px(6.0))
-                                .p(px(8.0))
-                                .child(each(
-                                    move || st_list.mr_list.get(),
-                                    |m: &MRItem| m.iid.to_string(),
-                                    move |item: ReadSignal<MRItem>, _| -> AnyElement {
-                                        mr_list_row(st_rows.clone(), &item.get()).into_element()
-                                    },
-                                )),
-                        ),
-                ),
+                .child(scroll().w_full().h_full().child(
+                    view().flex_col().gap(px(6.0)).p(px(8.0)).child(each(
+                        move || st_list.mr_list.get(),
+                        |m: &MRItem| m.iid.to_string(),
+                        move |item: ReadSignal<MRItem>, _| -> AnyElement {
+                            mr_list_row(st_rows.clone(), &item.get()).into_element()
+                        },
+                    )),
+                )),
         )
         .child(mr_detail_diff(st))
 }
@@ -163,7 +201,11 @@ fn mr_list_row(st: Store, m: &MRItem) -> View {
                 .child(k::text_label(m.state.clone(), 10.5, t::text_muted())),
         )
         .child(k::text_label(m.title.clone(), 12.2, t::text()))
-        .child(k::mono_label(format!("{} → {}", m.source_branch, m.target_branch), 10.2, t::text_muted()))
+        .child(k::mono_label(
+            format!("{} → {}", m.source_branch, m.target_branch),
+            10.2,
+            t::text_muted(),
+        ))
 }
 
 fn mr_detail_diff(st: Store) -> View {
@@ -193,22 +235,29 @@ fn mr_detail_diff(st: Store) -> View {
                         .flex_1()
                         .number_of_lines(1),
                 )
-                .child(k::btn_small("在浏览器打开", k::BtnKind::Secondary, "btn-open-mr-url", move || {
-                    let u = st_open_url.mr_detail.get().web_url;
-                    if !u.is_empty() {
-                        let _ = open_url(u);
-                    }
-                })),
+                .child(k::btn_small(
+                    "在浏览器打开",
+                    k::BtnKind::Secondary,
+                    "btn-open-mr-url",
+                    move || {
+                        let u = st_open_url.mr_detail.get().web_url;
+                        if !u.is_empty() {
+                            let _ = open_url(u);
+                        }
+                    },
+                )),
         )
         .child(
-            scroll()
-                .max_h(px(90.0))
-                .child(
-                    text_view()
-                        .w_full()
-                        .markdown(move || k::some_sh(st_desc.mr_detail.get().description))
-                        .options(MarkdownOptions { streaming: false, math: false, ..Default::default() }),
-                ),
+            scroll().max_h(px(90.0)).child(
+                text_view()
+                    .w_full()
+                    .markdown(move || k::some_sh(st_desc.mr_detail.get().description))
+                    .options(MarkdownOptions {
+                        streaming: false,
+                        math: false,
+                        ..Default::default()
+                    }),
+            ),
         );
 
     let summary_s = signal(String::new());
@@ -252,21 +301,43 @@ pub fn code_view(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::heading("代码浏览（语法高亮编辑器 · LSP 只读视图）", 15.0))
-                .child(k::btn_small("打开当前任务目录", k::BtnKind::Secondary, "btn-code-task-cwd", move || {
-                    st_default.open_code_root("");
-                })),
+                .child(k::heading(
+                    "代码浏览（语法高亮编辑器 · LSP 只读视图）",
+                    15.0,
+                ))
+                .child(k::btn_small(
+                    "打开当前任务目录",
+                    k::BtnKind::Secondary,
+                    "btn-code-task-cwd",
+                    move || {
+                        st_default.open_code_root("");
+                    },
+                )),
         )
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::text_field(st.code_root_input, "输入工程根目录绝对路径", "input-code-root", false, 34.0).flex_1())
-                .child(k::btn("打开工程", k::BtnKind::Primary, "btn-code-open-root", move || {
-                    let p = st_open.code_root_input.get();
-                    st_open.open_code_root(&p);
-                })),
+                .child(
+                    k::text_field(
+                        st.code_root_input,
+                        "输入工程根目录绝对路径",
+                        "input-code-root",
+                        false,
+                        34.0,
+                    )
+                    .flex_1(),
+                )
+                .child(k::btn(
+                    "打开工程",
+                    k::BtnKind::Primary,
+                    "btn-code-open-root",
+                    move || {
+                        let p = st_open.code_root_input.get();
+                        st_open.open_code_root(&p);
+                    },
+                )),
         )
         .child(code_breadcrumb(st.clone()))
         .child(
@@ -287,18 +358,30 @@ fn code_breadcrumb(st: Store) -> View {
         .flex_row()
         .items_center()
         .gap(px(10.0))
-        .child(k::btn_small("↑ 上一级", k::BtnKind::Secondary, "btn-code-up", move || {
-            let sub = st_up.code_subdir.get();
-            if sub.is_empty() {
-                return;
-            }
-            let parent = sub.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
-            st_up.load_code_tree(&parent);
-        }))
+        .child(k::btn_small(
+            "↑ 上一级",
+            k::BtnKind::Secondary,
+            "btn-code-up",
+            move || {
+                let sub = st_up.code_subdir.get();
+                if sub.is_empty() {
+                    return;
+                }
+                let parent = sub
+                    .rsplit_once('/')
+                    .map(|(p, _)| p.to_string())
+                    .unwrap_or_default();
+                st_up.load_code_tree(&parent);
+            },
+        ))
         .child(
             text(move || {
                 let sub = st_crumb.code_subdir.get();
-                k::sh(if sub.is_empty() { "/ (仓库根目录)".to_string() } else { format!("/ {sub}") })
+                k::sh(if sub.is_empty() {
+                    "/ (仓库根目录)".to_string()
+                } else {
+                    format!("/ {sub}")
+                })
             })
             .text_size(px(12.0))
             .font_family("Menlo, monospace")
@@ -316,40 +399,46 @@ fn code_tree_pane(st: Store) -> View {
             scroll()
                 .w_full()
                 .h_full()
-                .child(
-                    view()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .p(px(8.0))
-                        .child(each(
-                            move || st_list.code_entries.get(),
-                            |e: &RepoEntry| e.path.clone(),
-                            {
-                                let st_row = st.clone();
-                                move |item: ReadSignal<RepoEntry>, _| -> AnyElement {
-                                    let e = item.get();
-                                    let icon = if e.is_dir { "▸" } else { "≡" };
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(7.0))
-                                        .px(px(8.0))
-                                        .py(px(5.0))
-                                        .rounded(px(7.0))
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.05)))
-                                        .on_press({
-                                            let st_c = st_row.clone();
-                                            let e_cl = e.clone();
-                                            move || st_c.enter_code_entry(&e_cl)
-                                        })
-                                        .child(k::text_label(icon.to_string(), 11.0, if e.is_dir { t::accent_soft() } else { t::text_muted() }))
-                                        .child(k::text_label(e.name.clone(), 12.0, if e.is_dir { t::text() } else { t::text_sec() }))
-                                        .into_element()
-                                }
-                            },
-                        )),
-                ),
+                .child(view().flex_col().gap(px(2.0)).p(px(8.0)).child(each(
+                    move || st_list.code_entries.get(),
+                    |e: &RepoEntry| e.path.clone(),
+                    {
+                        let st_row = st.clone();
+                        move |item: ReadSignal<RepoEntry>, _| -> AnyElement {
+                            let e = item.get();
+                            let icon = if e.is_dir { "▸" } else { "≡" };
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(7.0))
+                                .px(px(8.0))
+                                .py(px(5.0))
+                                .rounded(px(7.0))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.05)))
+                                .on_press({
+                                    let st_c = st_row.clone();
+                                    let e_cl = e.clone();
+                                    move || st_c.enter_code_entry(&e_cl)
+                                })
+                                .child(k::text_label(
+                                    icon.to_string(),
+                                    11.0,
+                                    if e.is_dir {
+                                        t::accent_soft()
+                                    } else {
+                                        t::text_muted()
+                                    },
+                                ))
+                                .child(k::text_label(
+                                    e.name.clone(),
+                                    12.0,
+                                    if e.is_dir { t::text() } else { t::text_sec() },
+                                ))
+                                .into_element()
+                        }
+                    },
+                ))),
         )
 }
 
@@ -376,7 +465,11 @@ fn code_file_pane(st: Store) -> View {
                 .child(
                     text(move || {
                         let p = st_path.get();
-                        k::sh(if p.is_empty() { "从左侧选择文件查看代码".to_string() } else { p })
+                        k::sh(if p.is_empty() {
+                            "从左侧选择文件查看代码".to_string()
+                        } else {
+                            p
+                        })
                     })
                     .text_size(px(12.0))
                     .font_family("Menlo, monospace")
@@ -395,14 +488,19 @@ fn code_file_pane(st: Store) -> View {
                 .overflow_hidden()
                 .child(when(
                     move || !st_err.get().is_empty(),
-                    move || k::text_label_dyn(move || k::sh(st_err_txt.get()), 12.0, t::bad()).into_element(),
+                    move || {
+                        k::text_label_dyn(move || k::sh(st_err_txt.get()), 12.0, t::bad())
+                            .into_element()
+                    },
                 ))
                 .child(
                     editor()
                         .w_full()
                         .h_full()
                         .value(move || k::some_sh(st_content.get()))
-                        .language(move || k::some_sh(super::diff_panel::language_for_path(&st_lang.get())))
+                        .language(move || {
+                            k::some_sh(super::diff_panel::language_for_path(&st_lang.get()))
+                        })
                         .read_only(true)
                         .line_numbers(true)
                         .soft_wrap(false)
@@ -412,4 +510,3 @@ fn code_file_pane(st: Store) -> View {
                 ),
         )
 }
-

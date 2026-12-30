@@ -19,7 +19,10 @@ fn shared_calls() -> &'static Mutex<Vec<(String, Value)>> {
 
 impl RpcTransport for MockTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        shared_calls().lock().unwrap().push((method.to_string(), params));
+        shared_calls()
+            .lock()
+            .unwrap()
+            .push((method.to_string(), params));
         match method {
             "workbench.overview" => Ok(json!({
                 "attention": {"total": 1, "items": []},
@@ -85,7 +88,9 @@ impl RpcTransport for MockTransport {
             "context.events" => Ok(json!({"events": [
                 {"type": "agent_message", "seq": 1, "ts": 1000, "payload": {"text": "无头时间线 Markdown 回复"}}
             ]})),
-            "repo.diff" => Ok(json!({"files": [], "patch": "", "summary": {"additions": 0, "deletions": 0, "files": 0, "isGitRepo": true, "cwd": "/tmp"}})),
+            "repo.diff" => Ok(
+                json!({"files": [], "patch": "", "summary": {"additions": 0, "deletions": 0, "files": 0, "isGitRepo": true, "cwd": "/tmp"}}),
+            ),
             "gate.list" => Ok(json!({"gates": []})),
             "gate.resolve" => Ok(json!({"ok": true, "status": "resolved"})),
             "prompt.submit" => Ok(json!({"status": "accepted"})),
@@ -93,9 +98,15 @@ impl RpcTransport for MockTransport {
         }
     }
 
-    fn is_connected(&self) -> bool { true }
-    fn kind_label(&self) -> String { "mock".to_string() }
-    fn endpoint_label(&self) -> String { "mock://local".to_string() }
+    fn is_connected(&self) -> bool {
+        true
+    }
+    fn kind_label(&self) -> String {
+        "mock".to_string()
+    }
+    fn endpoint_label(&self) -> String {
+        "mock://local".to_string()
+    }
     fn close(&self) {}
 }
 
@@ -109,6 +120,16 @@ fn MockRoot() -> impl IntoElement {
     app_shell(st)
 }
 
+fn pump_until_banner(app: &mut Headless, needle: &str) -> bool {
+    for _ in 0..40 {
+        advance(app, 100);
+        if app.shows(needle) {
+            return true;
+        }
+    }
+    false
+}
+
 fn advance(app: &mut Headless, ms: u64) {
     app.run_for(Duration::from_millis(ms)).ok();
     app.settle();
@@ -117,7 +138,13 @@ fn advance(app: &mut Headless, ms: u64) {
 #[test]
 fn headless_offline_shell_modal_and_sidebar() {
     unsafe {
-        std::env::set_var("WORKBENCH_CORE_SOCKET", format!("/tmp/wb-nsh-offline-nonexistent-{}.sock", std::process::id()));
+        std::env::set_var(
+            "WORKBENCH_CORE_SOCKET",
+            format!(
+                "/tmp/wb-nsh-offline-nonexistent-{}.sock",
+                std::process::id()
+            ),
+        );
     }
     let mut config = EngineConfig::new(Root::of::<workbench_desktop::App>());
     config.viewport = Size::new(px(1440.0), px(900.0));
@@ -127,27 +154,44 @@ fn headless_offline_shell_modal_and_sidebar() {
     advance(&mut app, 300);
 
     assert!(app.shows("Workbench"), "titlebar brand rendered");
-    app.press("id:btn-new-task").expect("press sidebar new task");
+    app.press("id:btn-new-task")
+        .expect("press sidebar new task");
     advance(&mut app, 400);
     assert!(app.shows("新建 Super-agent 任务"), "composer title visible");
-    app.type_text("id:input-goal", "Headless 中文输入法目标测试").expect("type Chinese into goal input");
-    app.press("id:btn-cancel-composer").expect("cancel composer");
+    app.type_text("id:input-goal", "Headless 中文输入法目标测试")
+        .expect("type Chinese into goal input");
+    app.press("id:btn-cancel-composer")
+        .expect("cancel composer");
     advance(&mut app, 500);
     assert!(!app.shows("新建 Super-agent 任务"), "composer closed");
 
-    app.press("id:btn-toggle-sidebar").expect("toggle sidebar off");
+    app.press("id:btn-toggle-sidebar")
+        .expect("toggle sidebar off");
     advance(&mut app, 200);
-    assert!(!app.shows("暂无匹配任务 · 点击「新建任务」派发自主任务"), "sidebar hidden");
-    app.press("id:btn-toggle-sidebar").expect("toggle sidebar on");
+    assert!(
+        !app.shows("暂无匹配任务 · 点击「新建任务」派发自主任务"),
+        "sidebar hidden"
+    );
+    app.press("id:btn-toggle-sidebar")
+        .expect("toggle sidebar on");
     advance(&mut app, 200);
-    assert!(app.shows("暂无匹配任务 · 点击「新建任务」派发自主任务"), "sidebar restored");
+    assert!(
+        app.shows("暂无匹配任务 · 点击「新建任务」派发自主任务"),
+        "sidebar restored"
+    );
 
     app.press("id:btn-omni").expect("open omni");
     advance(&mut app, 400);
-    assert!(app.shows("一句话交给 Super-agent，自动进入自主验收闭环"), "omni modal visible");
+    assert!(
+        app.shows("一句话交给 Super-agent，自动进入自主验收闭环"),
+        "omni modal visible"
+    );
     app.press("id:btn-cancel-omni").expect("close omni");
     advance(&mut app, 500);
-    assert!(!app.shows("一句话交给 Super-agent，自动进入自主验收闭环"), "omni modal closed");
+    assert!(
+        !app.shows("一句话交给 Super-agent，自动进入自主验收闭环"),
+        "omni modal closed"
+    );
 }
 
 #[test]
@@ -167,13 +211,35 @@ fn headless_mock_gate_button_invokes_resolve_rpc() {
             break;
         }
     }
-    assert!(gate_visible, "Gate banner rendered; screen: {:?}", app.screen().texts());
+    assert!(
+        gate_visible,
+        "Gate banner rendered; screen: {:?}",
+        app.screen().texts()
+    );
 
-    app.press("role:button[批准一次]").expect("press approve button in Gate banner");
+    assert!(
+        pump_until_banner(&mut app, "◆ 1 个门禁待你裁决 · 一键聚焦"),
+        "gate focus banner rendered with pending gate count"
+    );
+    app.press("id:btn-focus-gates")
+        .expect("press gate focus banner");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("◆ 1 个门禁待你裁决 · 显示全部"),
+        "banner toggles to show-all hint when filtered to gates"
+    );
+
+    app.press("role:button[批准一次]")
+        .expect("press approve button in Gate banner");
     let mut issued = false;
     for _ in 0..40 {
         advance(&mut app, 80);
-        if shared_calls().lock().unwrap().iter().any(|(m, _)| m == "gate.resolve") {
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "gate.resolve")
+        {
             issued = true;
             break;
         }

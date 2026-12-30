@@ -129,23 +129,22 @@ mod tests {
         let proof = key.proof("WS", "/ws");
         let parts: Vec<&str> = proof.split('.').collect();
         assert_eq!(parts.len(), 3);
-        let hdr: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+        let hdr: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
         assert_eq!(hdr["alg"], "EdDSA");
         assert_eq!(hdr["typ"], "dpop+jwt");
-        let pay: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+        let pay: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
         assert_eq!(pay["htm"], "WS");
         assert_eq!(pay["htu"], "/ws");
 
-        let pub_bytes: [u8; 32] = key
-            .signing
-            .verifying_key()
-            .to_bytes()
-            .into();
+        let pub_bytes: [u8; 32] = key.signing.verifying_key().to_bytes().into();
         let vk = VerifyingKey::from_bytes(&pub_bytes).unwrap();
         let sig_bytes = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
         let sig = Signature::from_slice(&sig_bytes).unwrap();
         let msg = format!("{}.{}", parts[0], parts[1]);
-        vk.verify(msg.as_bytes(), &sig).expect("valid ed25519 signature");
+        vk.verify(msg.as_bytes(), &sig)
+            .expect("valid ed25519 signature");
     }
 
     #[test]

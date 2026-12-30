@@ -24,11 +24,20 @@ impl PtySession {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        let cwd_c = CString::new(if cwd.trim().is_empty() { "/".to_string() } else { cwd.to_string() })
-            .unwrap_or_else(|_| CString::new("/").unwrap());
+        let cwd_c = CString::new(if cwd.trim().is_empty() {
+            "/".to_string()
+        } else {
+            cwd.to_string()
+        })
+        .unwrap_or_else(|_| CString::new("/").unwrap());
 
         unsafe {
-            let pid = libc::forkpty(&mut master, std::ptr::null_mut(), std::ptr::null_mut(), &mut ws);
+            let pid = libc::forkpty(
+                &mut master,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut ws,
+            );
             if pid < 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -95,13 +104,8 @@ impl PtySession {
         }
         let mut written = 0usize;
         while written < bytes.len() {
-            let n = unsafe {
-                libc::write(
-                    fd,
-                    bytes[written..].as_ptr().cast(),
-                    bytes.len() - written,
-                )
-            };
+            let n =
+                unsafe { libc::write(fd, bytes[written..].as_ptr().cast(), bytes.len() - written) };
             if n > 0 {
                 written += n as usize;
             } else {

@@ -16,7 +16,9 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
     if args.iter().any(|a| a == "--version") {
-        println!("workbench-desktop 1.0.0 (Native Shell 0.11.1 pure Rust native UI, zero WebView, zero QuickJS)");
+        println!(
+            "workbench-desktop 1.0.0 (Native Shell 0.11.1 pure Rust native UI, zero WebView, zero QuickJS)"
+        );
         return std::process::ExitCode::SUCCESS;
     }
 

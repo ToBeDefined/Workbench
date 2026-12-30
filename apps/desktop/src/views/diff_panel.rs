@@ -1,8 +1,8 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::ui_kit::card;
 use crate::types::DiffFile;
 use crate::ui_kit as k;
+use crate::ui_kit::card;
 use nsh_base::{DiffLayout, DiffView, DiffViewApi, diff_view};
 use nsh_core::prelude::*;
 
@@ -54,35 +54,55 @@ pub fn diff_panel(
             move || layout_sig.set("unified".to_string()),
         )
         .into_element(),
-        k::btn_small("展开全部", k::BtnKind::Ghost, &format!("{prefix}diff-expand-all"), move || {
-            if let Some(api) = cref_exp.api::<DiffViewApi>() {
-                api.expand_all();
-            }
-        })
+        k::btn_small(
+            "展开全部",
+            k::BtnKind::Ghost,
+            &format!("{prefix}diff-expand-all"),
+            move || {
+                if let Some(api) = cref_exp.api::<DiffViewApi>() {
+                    api.expand_all();
+                }
+            },
+        )
         .into_element(),
-        k::btn_small("折叠全部", k::BtnKind::Ghost, &format!("{prefix}diff-collapse-all"), move || {
-            if let Some(api) = cref_col.api::<DiffViewApi>() {
-                api.collapse_all();
-            }
-        })
+        k::btn_small(
+            "折叠全部",
+            k::BtnKind::Ghost,
+            &format!("{prefix}diff-collapse-all"),
+            move || {
+                if let Some(api) = cref_col.api::<DiffViewApi>() {
+                    api.collapse_all();
+                }
+            },
+        )
         .into_element(),
     ];
 
     {
         let cb = on_refresh.clone();
         right_tools.push(
-            k::btn_small("刷新", k::BtnKind::Secondary, &format!("{prefix}btn-refresh-diff"), move || {
-                cb();
-            })
+            k::btn_small(
+                "刷新",
+                k::BtnKind::Secondary,
+                &format!("{prefix}btn-refresh-diff"),
+                move || {
+                    cb();
+                },
+            )
             .into_element(),
         );
     }
     if let Some(win_fn) = on_open_window {
         let st_w = st.clone();
         right_tools.push(
-            k::btn_small("独立窗口 ↗", k::BtnKind::Secondary, &format!("{prefix}btn-diff-window"), move || {
-                win_fn(st_w.clone());
-            })
+            k::btn_small(
+                "独立窗口 ↗",
+                k::BtnKind::Secondary,
+                &format!("{prefix}btn-diff-window"),
+                move || {
+                    win_fn(st_w.clone());
+                },
+            )
             .into_element(),
         );
     }
@@ -123,38 +143,35 @@ pub fn diff_panel(
                 .children(right_tools),
         );
 
-    let file_list = scroll()
-        .w_full()
-        .h_full()
-        .child(
-            view()
-                .flex_col()
-                .gap(px(3.0))
-                .p(px(6.0))
-                .child(
-                    view()
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(8.0))
-                        .cursor_pointer()
-                        .bg(move || {
-                            if all_sig.get() {
-                                t::ac(0x233054)
-                            } else {
-                                t::ac(0xFFFFFF).opacity(0.0)
-                            }
-                        })
-                        .on_press(move || all_sig.set(true))
-                        .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
-                )
-                .child(each(
-                    move || files_sig.get(),
-                    |f: &DiffFile| f.path.clone(),
-                    move |item: ReadSignal<DiffFile>, idx: ReadSignal<usize>| -> AnyElement {
-                        file_row(item, idx, sel_sig, all_sig).into_element()
-                    },
-                )),
-        );
+    let file_list = scroll().w_full().h_full().child(
+        view()
+            .flex_col()
+            .gap(px(3.0))
+            .p(px(6.0))
+            .child(
+                view()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .bg(move || {
+                        if all_sig.get() {
+                            t::ac(0x233054)
+                        } else {
+                            t::ac(0xFFFFFF).opacity(0.0)
+                        }
+                    })
+                    .on_press(move || all_sig.set(true))
+                    .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
+            )
+            .child(each(
+                move || files_sig.get(),
+                |f: &DiffFile| f.path.clone(),
+                move |item: ReadSignal<DiffFile>, idx: ReadSignal<usize>| -> AnyElement {
+                    file_row(item, idx, sel_sig, all_sig).into_element()
+                },
+            )),
+    );
 
     let old_c = move || -> Option<SharedString> {
         if all_sig.get() {
@@ -226,13 +243,7 @@ pub fn diff_panel(
                         .overflow_hidden()
                         .child(file_list),
                 )
-                .child(
-                    card()
-                        .flex_1()
-                        .h_full()
-                        .overflow_hidden()
-                        .child(dv),
-                ),
+                .child(card().flex_1().h_full().overflow_hidden().child(dv)),
         )
 }
 
@@ -310,7 +321,13 @@ fn file_row(
 }
 
 pub fn language_for_path(path: &str) -> String {
-    match path.rsplit('.').next().unwrap_or("").to_lowercase().as_str() {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_lowercase()
+        .as_str()
+    {
         "rs" => "rust",
         "go" => "go",
         "ts" | "tsx" => "typescript",

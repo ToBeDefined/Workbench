@@ -1,8 +1,8 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::ui_kit::card;
 use crate::types::{Gate, GateChoice, TimelineItem};
 use crate::ui_kit as k;
+use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
 use nsh_core::prelude::*;
 
@@ -99,7 +99,11 @@ fn workspace_header(st: Store) -> View {
                                 .child(
                                     text(move || {
                                         let l = st_mpill.ledger.get();
-                                        let mode: &str = if l.task.mode.is_empty() { l.mode.as_str() } else { l.task.mode.as_str() };
+                                        let mode: &str = if l.task.mode.is_empty() {
+                                            l.mode.as_str()
+                                        } else {
+                                            l.task.mode.as_str()
+                                        };
                                         let label = match mode {
                                             "autonomy" => "自主闭环",
                                             "workflow" => "工作流 DAG",
@@ -163,17 +167,32 @@ fn workspace_header(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(k::btn_small("改动 Diff ↗", k::BtnKind::Secondary, "btn-task-diff-window", move || {
-                    st_diff_win.diff_window_open.set(true);
-                }))
-                .child(k::btn_small("移动验证", k::BtnKind::Secondary, "btn-task-run-mobile", move || {
-                    st_mob.set_detail_tab("verify");
-                    st_mob.run_mobile_for_task();
-                }))
-                .child(k::btn_small("取消任务", k::BtnKind::Danger, "btn-cancel-task", move || {
-                    let tid = st_cancel.selected_id.get();
-                    st_cancel.cancel_task(&tid);
-                })),
+                .child(k::btn_small(
+                    "改动 Diff ↗",
+                    k::BtnKind::Secondary,
+                    "btn-task-diff-window",
+                    move || {
+                        st_diff_win.diff_window_open.set(true);
+                    },
+                ))
+                .child(k::btn_small(
+                    "移动验证",
+                    k::BtnKind::Secondary,
+                    "btn-task-run-mobile",
+                    move || {
+                        st_mob.set_detail_tab("verify");
+                        st_mob.run_mobile_for_task();
+                    },
+                ))
+                .child(k::btn_small(
+                    "取消任务",
+                    k::BtnKind::Danger,
+                    "btn-cancel-task",
+                    move || {
+                        let tid = st_cancel.selected_id.get();
+                        st_cancel.cancel_task(&tid);
+                    },
+                )),
         )
 }
 
@@ -221,12 +240,22 @@ fn sub_tabs_bar(st: Store) -> View {
                     .text_size(px(11.0))
                     .text_color(t::text_muted()),
                 )
-                .child(k::btn_small("切回 omp", k::BtnKind::Ghost, "btn-switch-omp", move || {
-                    st_switch_omp.switch_harness("omp-rpc");
-                }))
-                .child(k::btn_small("交给 ACP 续跑", k::BtnKind::Ghost, "btn-switch-acp", move || {
-                    st_switch_acp.switch_harness("acp");
-                })),
+                .child(k::btn_small(
+                    "切回 omp",
+                    k::BtnKind::Ghost,
+                    "btn-switch-omp",
+                    move || {
+                        st_switch_omp.switch_harness("omp-rpc");
+                    },
+                ))
+                .child(k::btn_small(
+                    "交给 ACP 续跑",
+                    k::BtnKind::Ghost,
+                    "btn-switch-acp",
+                    move || {
+                        st_switch_acp.switch_harness("acp");
+                    },
+                )),
         )
 }
 
@@ -298,7 +327,9 @@ fn detail_router(st: Store) -> AnyElement {
         ))
         .child(when(
             move || st_term.detail_tab.get() == "terminal",
-            move || super::terminal_view::terminal_panel(st_term.clone(), None, false).into_element(),
+            move || {
+                super::terminal_view::terminal_panel(st_term.clone(), None, false).into_element()
+            },
         ))
         .into_element()
 }
@@ -332,8 +363,24 @@ fn session_tab(st: Store) -> View {
 fn timeline_scroll(st: Store) -> View {
     let st_items = st.clone();
     let st_hint_cond = st.clone();
-    let st_hint_body = st.clone();
     let st_live = st.clone();
+    let scroll_ref = element_ref();
+    let scroll_ref_eff = scroll_ref;
+    let last_state = stored((String::new(), 0_usize));
+    let st_eff = st.clone();
+
+    effect(move || {
+        let tid = st_eff.selected_id.get();
+        let n = st_eff.timeline.get().len();
+        let should_scroll = last_state.with(|cur| {
+            let changed = cur.0 != tid || n > cur.1;
+            *cur = (tid.clone(), n);
+            changed
+        });
+        if should_scroll && n > 0 {
+            scroll_ref_eff.scroll_to_end(true);
+        }
+    });
 
     card()
         .flex_1()
@@ -343,6 +390,7 @@ fn timeline_scroll(st: Store) -> View {
         .overflow_hidden()
         .child(
             scroll()
+                .element_ref(&scroll_ref)
                 .w_full()
                 .h_full()
                 .child(
@@ -360,7 +408,7 @@ fn timeline_scroll(st: Store) -> View {
                         .child(live_stream_bubble(st_live))
                         .child(when(
                             move || st_hint_cond.timeline.get().is_empty() && st_hint_cond.stream_text.get().is_empty(),
-                            move || { let _ = &st_hint_body;
+                            move || {
                                 view()
                                     .py(px(30.0))
                                     .items_center()
@@ -491,7 +539,11 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
             .into_element(),
         "tool" | "tool_err" => tool_card(it, m).into_element(),
         "verify" | "done" | "error" | "gate" => {
-            let tone = if it.kind == "gate" { "warn" } else { it.tone.as_str() };
+            let tone = if it.kind == "gate" {
+                "warn"
+            } else {
+                it.tone.as_str()
+            };
             let tone_s = tone.to_string();
             let tone_t = tone_s.clone();
             let glyph = match it.kind.as_str() {
@@ -563,7 +615,11 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
     card()
         .w_full()
         .overflow_hidden()
-        .border_color(if failed { t::bad().opacity(0.4) } else { t::border() })
+        .border_color(if failed {
+            t::bad().opacity(0.4)
+        } else {
+            t::border()
+        })
         .bind_motion(&m)
         .child(
             view()
@@ -605,8 +661,20 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                                 .flex_1(),
                         )
                         .child(k::pill(
-                            if failed { "失败".to_string() } else if running { "运行中".to_string() } else { "完成".to_string() },
-                            if failed { "bad" } else if running { "accent" } else { "ok" },
+                            if failed {
+                                "失败".to_string()
+                            } else if running {
+                                "运行中".to_string()
+                            } else {
+                                "完成".to_string()
+                            },
+                            if failed {
+                                "bad"
+                            } else if running {
+                                "accent"
+                            } else {
+                                "ok"
+                            },
                         )),
                 )
                 .child(when(
@@ -687,8 +755,14 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
     let mut choices = g.choices.clone();
     if choices.is_empty() {
         choices = vec![
-            GateChoice { id: "allow".into(), label: "允许一次".into() },
-            GateChoice { id: "deny".into(), label: "拒绝".into() },
+            GateChoice {
+                id: "allow".into(),
+                label: "允许一次".into(),
+            },
+            GateChoice {
+                id: "deny".into(),
+                label: "拒绝".into(),
+            },
         ];
     }
     if let Some(rec) = &g.recommended {
@@ -701,9 +775,17 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
     let mut btns: Vec<AnyElement> = Vec::new();
     for (i, ch) in choices.iter().enumerate() {
         let choice_id = ch.id.clone();
-        let label = if ch.label.is_empty() { ch.id.clone() } else { ch.label.clone() };
+        let label = if ch.label.is_empty() {
+            ch.id.clone()
+        } else {
+            ch.label.clone()
+        };
         let low = format!("{}{}", ch.id, label).to_lowercase();
-        let kind = if low.contains('拒') || low.contains("deny") || low.contains("reject") || low.contains("no") {
+        let kind = if low.contains('拒')
+            || low.contains("deny")
+            || low.contains("reject")
+            || low.contains("no")
+        {
             k::BtnKind::Danger
         } else if i == 0 {
             k::BtnKind::Ok
@@ -735,7 +817,11 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
     let st_badge = st.clone();
     let gid_badge = g.id.clone();
     let summary = g.summary.clone();
-    let title = if g.title.is_empty() { "门禁审批请求".to_string() } else { g.title.clone() };
+    let title = if g.title.is_empty() {
+        "门禁审批请求".to_string()
+    } else {
+        g.title.clone()
+    };
 
     card()
         .w_full()
@@ -783,13 +869,7 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .children(btns),
-                )
+                .child(view().flex_row().items_center().gap(px(8.0)).children(btns))
                 .child(when(
                     move || st_badge.busy_gate.get() == gid_badge,
                     || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
@@ -851,19 +931,20 @@ fn steer_composer(st: Store) -> View {
                 .flex_row()
                 .items_end()
                 .gap(px(8.0))
-                .child(
-                    view()
-                        .flex_1()
-                        .child(k::text_field(
-                            st_i.steer_text,
-                            "给 Agent 输入补充指令或纠偏（原生中文输入法组字安全）…",
-                            "input-steer",
-                            true,
-                            56.0,
-                        )),
-                )
-                .child(k::btn("发送指令", k::BtnKind::Primary, "btn-send-steer", move || {
-                    st_send.submit_steer();
-                })),
+                .child(view().flex_1().child(k::text_field(
+                    st_i.steer_text,
+                    "给 Agent 输入补充指令或纠偏（中文组字安全，⌘↵ 发送）…",
+                    "input-steer",
+                    true,
+                    56.0,
+                )))
+                .child(k::btn(
+                    "发送指令",
+                    k::BtnKind::Primary,
+                    "btn-send-steer",
+                    move || {
+                        st_send.submit_steer();
+                    },
+                )),
         )
 }

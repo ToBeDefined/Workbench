@@ -1,0 +1,859 @@
+use crate::dpop::{DPoPKey, default_dpop_dir};
+use crate::pty::PtySession;
+use crate::rpc::{
+    PushCallback, RpcError, RpcTransport, StatusCallback, UdsClient, WsClient, call_typed,
+};
+use crate::timeline::{build_mobile_steps_from_text, build_timeline, split_verify_commands};
+use crate::types::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use nsh_core::prelude::*;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod diff_code;
+mod gates;
+mod gitlab;
+mod launch;
+mod mobile_pool;
+mod settings;
+mod task;
+
+pub struct PendingGate {
+    pub gate_id: String,
+    pub choice: String,
+    pub digest: String,
+    pub revision: i64,
+}
+
+pub struct StoreInfra {
+    pub transport: Mutex<Option<Arc<dyn RpcTransport>>>,
+    pub local_client: Mutex<Option<Arc<UdsClient>>>,
+    pub local_socket: Mutex<String>,
+    pub dpop: Arc<DPoPKey>,
+    pub push_tx: mpsc::Sender<(String, Value)>,
+    pub push_rx: Mutex<mpsc::Receiver<(String, Value)>>,
+    pub dirty_overview: AtomicBool,
+    pub dirty_mission: AtomicBool,
+    pub last_dirty_ms: AtomicU64,
+    pub toast_expire_ms: AtomicU64,
+    pub pending_gate: Mutex<Option<PendingGate>>,
+    pub started: AtomicBool,
+    pub intervals_started: AtomicBool,
+    pub conn_epoch: AtomicU64,
+    pub domain_sub_epoch: AtomicU64,
+    pub stream_sub_keys: Mutex<std::collections::HashSet<String>>,
+    pub last_poll_ms: AtomicU64,
+    pub last_shot_req: Mutex<String>,
+    pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
+}
+
+#[derive(Clone)]
+pub struct Store {
+    pub infra: Arc<StoreInfra>,
+
+    pub connected: Signal<bool>,
+    pub conn_mode: Signal<String>,
+    pub conn_endpoint: Signal<String>,
+    pub active_scopes: Signal<String>,
+    pub notice: Signal<String>,
+    pub notice_tone: Signal<String>,
+    pub notice_seq: Signal<u64>,
+    pub toast_visible: Signal<bool>,
+
+    pub active_tab: Signal<String>,
+    pub sidebar_open: Signal<bool>,
+    pub selected_id: Signal<String>,
+    pub overview: Signal<Overview>,
+    pub task_search: Signal<String>,
+    pub task_filter: Signal<String>,
+    pub board_filter: Signal<String>,
+    pub utility_open: Signal<bool>,
+
+    pub ledger: Signal<Mission>,
+    pub detail_tab: Signal<String>,
+    pub timeline: Signal<Vec<TimelineItem>>,
+    pub stream_text: Signal<String>,
+    pub steer_text: Signal<String>,
+    pub steer_mode: Signal<String>,
+
+    pub busy_gate: Signal<String>,
+
+    pub diff_files: Signal<Vec<DiffFile>>,
+    pub diff_patch: Signal<String>,
+    pub diff_summary: Signal<String>,
+    pub diff_sel: Signal<usize>,
+    pub diff_all_files: Signal<bool>,
+    pub diff_layout: Signal<String>,
+    pub diff_loading: Signal<bool>,
+
+    pub resources: Signal<Resources>,
+    pub pool_path: Signal<String>,
+    pub pool_subtab: Signal<String>,
+
+    pub mobile_devices: Signal<Vec<MobileDevice>>,
+    pub mobile_platform_filter: Signal<String>,
+    pub mobile_runs: Signal<Vec<MobileRun>>,
+    pub mobile_all_runs: Signal<Vec<MobileRun>>,
+    pub mobile_sel_run: Signal<usize>,
+    pub mobile_shot_uri: Signal<String>,
+    pub shot_zoom_open: Signal<bool>,
+    pub mobile_adhoc_cwd: Signal<String>,
+    pub mobile_adhoc_assert: Signal<String>,
+    pub mobile_adhoc_steps: Signal<String>,
+    pub mobile_busy: Signal<bool>,
+
+    pub ctx_subtab: Signal<String>,
+    pub capsule_driver: Signal<String>,
+    pub capsule_md: Signal<String>,
+    pub capsule_meta: Signal<String>,
+    pub capsule_loading: Signal<bool>,
+
+    pub composer_open: Signal<bool>,
+    pub launch_goal: Signal<String>,
+    pub launch_cwd: Signal<String>,
+    pub launch_verify: Signal<String>,
+    pub launch_protected: Signal<String>,
+    pub launch_mode: Signal<String>,
+    pub launch_iso: Signal<String>,
+    pub launch_auto: Signal<String>,
+    pub launch_driver: Signal<String>,
+    pub launch_acp_cmd: Signal<String>,
+    pub launch_max_attempts: Signal<String>,
+    pub launch_budget: Signal<String>,
+    pub launch_mobile_on: Signal<bool>,
+    pub launch_mobile_plat: Signal<String>,
+    pub launch_mobile_assert: Signal<String>,
+    pub launch_busy: Signal<bool>,
+
+    pub omni_open: Signal<bool>,
+    pub omni_goal: Signal<String>,
+    pub omni_mode: Signal<String>,
+    pub omni_warroom: Signal<bool>,
+
+    pub mr_project_id: Signal<String>,
+    pub mr_state_filter: Signal<String>,
+    pub mr_search: Signal<String>,
+    pub mr_list: Signal<Vec<MRItem>>,
+    pub mr_projects: Signal<Vec<GitLabProject>>,
+    pub mr_sel: Signal<i64>,
+    pub mr_detail: Signal<MRItem>,
+    pub mr_files: Signal<Vec<DiffFile>>,
+    pub mr_diff_sel: Signal<usize>,
+    pub mr_diff_layout: Signal<String>,
+    pub mr_loading: Signal<bool>,
+    pub gitlab_config: Signal<GitLabConfig>,
+    pub mr_draft_open: Signal<bool>,
+    pub mr_draft_source: Signal<String>,
+    pub mr_draft_target: Signal<String>,
+    pub mr_draft_title: Signal<String>,
+    pub mr_draft_desc: Signal<String>,
+    pub mr_draft_busy: Signal<bool>,
+    pub mr_draft_result: Signal<String>,
+
+    pub code_root: Signal<String>,
+    pub code_root_input: Signal<String>,
+    pub code_subdir: Signal<String>,
+    pub code_parent: Signal<String>,
+    pub code_entries: Signal<Vec<RepoEntry>>,
+    pub code_sel_path: Signal<String>,
+    pub code_file_content: Signal<String>,
+    pub code_file_info: Signal<String>,
+    pub code_err: Signal<String>,
+    pub code_loading: Signal<bool>,
+
+    pub local_socket_input: Signal<String>,
+    pub remote_url: Signal<String>,
+    pub remote_token: Signal<String>,
+    pub remote_ca_path: Signal<String>,
+    pub remote_insecure: Signal<bool>,
+    pub dpop_jwk: Signal<String>,
+    pub dpop_jkt: Signal<String>,
+    pub mint_preset: Signal<String>,
+    pub minted_token: Signal<String>,
+    pub mint_status: Signal<String>,
+    pub mint_busy: Signal<bool>,
+    pub gl_base_url: Signal<String>,
+    pub gl_token: Signal<String>,
+    pub gl_status: Signal<String>,
+    pub gl_busy: Signal<bool>,
+    pub step_up_open: Signal<bool>,
+    pub step_up_code: Signal<String>,
+    pub step_up_error: Signal<String>,
+    pub step_up_busy: Signal<bool>,
+
+    pub diff_window_open: Signal<bool>,
+    pub board_window_open: Signal<bool>,
+    pub term_window_open: Signal<bool>,
+    pub terminal_cwd: Signal<String>,
+    pub terminal_session: Signal<u64>,
+}
+
+impl Store {
+    pub fn new(default_socket: String) -> Self {
+        Self::build(Some(default_socket), None)
+    }
+
+    pub fn with_transport(transport: Arc<dyn RpcTransport>) -> Self {
+        Self::build(None, Some(transport))
+    }
+
+    fn build(socket: Option<String>, preset_transport: Option<Arc<dyn RpcTransport>>) -> Self {
+        let (push_tx, push_rx) = mpsc::channel();
+        let dpop = Arc::new(
+            DPoPKey::load_or_create(&default_dpop_dir())
+                .unwrap_or_else(|_| DPoPKey::from_seed([9u8; 32])),
+        );
+        let local_socket = socket.unwrap_or_else(default_local_socket);
+        let dpop_jwk = dpop.public_jwk_json();
+        let dpop_jkt = dpop.thumbprint();
+        let infra = Arc::new(StoreInfra {
+            transport: Mutex::new(preset_transport),
+            local_client: Mutex::new(None),
+            local_socket: Mutex::new(local_socket.clone()),
+            dpop,
+            push_tx,
+            push_rx: Mutex::new(push_rx),
+            dirty_overview: AtomicBool::new(true),
+            dirty_mission: AtomicBool::new(true),
+            last_dirty_ms: AtomicU64::new(now_ms()),
+            toast_expire_ms: AtomicU64::new(0),
+            pending_gate: Mutex::new(None),
+            started: AtomicBool::new(false),
+            intervals_started: AtomicBool::new(false),
+            conn_epoch: AtomicU64::new(1),
+            domain_sub_epoch: AtomicU64::new(0),
+            stream_sub_keys: Mutex::new(std::collections::HashSet::new()),
+            last_poll_ms: AtomicU64::new(0),
+            last_shot_req: Mutex::new(String::new()),
+            last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
+        });
+        Self {
+            infra,
+            connected: signal(false),
+            conn_mode: signal("uds".to_string()),
+            conn_endpoint: signal(local_socket.clone()),
+            active_scopes: signal("本机全权 (local UDS)".to_string()),
+            notice: signal(String::new()),
+            notice_tone: signal("info".to_string()),
+            notice_seq: signal(0_u64),
+            toast_visible: signal(false),
+
+            active_tab: signal("task".to_string()),
+            sidebar_open: signal(true),
+            selected_id: signal(String::new()),
+            overview: signal(Overview::default()),
+            task_search: signal(String::new()),
+            task_filter: signal("all".to_string()),
+            board_filter: signal("all".to_string()),
+            utility_open: signal(false),
+
+            ledger: signal(Mission::default()),
+            detail_tab: signal("session".to_string()),
+            timeline: signal(Vec::<TimelineItem>::new()),
+            stream_text: signal(String::new()),
+            steer_text: signal(String::new()),
+            steer_mode: signal("auto".to_string()),
+
+            busy_gate: signal(String::new()),
+
+            diff_files: signal(Vec::<DiffFile>::new()),
+            diff_patch: signal(String::new()),
+            diff_summary: signal(String::new()),
+            diff_sel: signal(0_usize),
+            diff_all_files: signal(false),
+            diff_layout: signal("split".to_string()),
+            diff_loading: signal(false),
+
+            resources: signal(Resources::default()),
+            pool_path: signal(String::new()),
+            pool_subtab: signal("pool".to_string()),
+
+            mobile_devices: signal(Vec::<MobileDevice>::new()),
+            mobile_platform_filter: signal("ios".to_string()),
+            mobile_runs: signal(Vec::<MobileRun>::new()),
+            mobile_all_runs: signal(Vec::<MobileRun>::new()),
+            mobile_sel_run: signal(0_usize),
+            mobile_shot_uri: signal(String::new()),
+            shot_zoom_open: signal(false),
+            mobile_adhoc_cwd: signal(String::new()),
+            mobile_adhoc_assert: signal(String::new()),
+            mobile_adhoc_steps: signal(String::new()),
+            mobile_busy: signal(false),
+
+            ctx_subtab: signal("plan".to_string()),
+            capsule_driver: signal("omp-rpc".to_string()),
+            capsule_md: signal(String::new()),
+            capsule_meta: signal(String::new()),
+            capsule_loading: signal(false),
+
+            composer_open: signal(false),
+            launch_goal: signal(String::new()),
+            launch_cwd: signal(String::new()),
+            launch_verify: signal(String::new()),
+            launch_protected: signal(String::new()),
+            launch_mode: signal("autonomy".to_string()),
+            launch_iso: signal("auto".to_string()),
+            launch_auto: signal("A2".to_string()),
+            launch_driver: signal("omp-rpc".to_string()),
+            launch_acp_cmd: signal(String::new()),
+            launch_max_attempts: signal("4".to_string()),
+            launch_budget: signal(String::new()),
+            launch_mobile_on: signal(false),
+            launch_mobile_plat: signal("ios".to_string()),
+            launch_mobile_assert: signal(String::new()),
+            launch_busy: signal(false),
+
+            omni_open: signal(false),
+            omni_goal: signal(String::new()),
+            omni_mode: signal("autonomy".to_string()),
+            omni_warroom: signal(false),
+
+            mr_project_id: signal(String::new()),
+            mr_state_filter: signal("opened".to_string()),
+            mr_search: signal(String::new()),
+            mr_list: signal(Vec::<MRItem>::new()),
+            mr_projects: signal(Vec::<GitLabProject>::new()),
+            mr_sel: signal(0_i64),
+            mr_detail: signal(MRItem::default()),
+            mr_files: signal(Vec::<DiffFile>::new()),
+            mr_diff_sel: signal(0_usize),
+            mr_diff_layout: signal("split".to_string()),
+            mr_loading: signal(false),
+            gitlab_config: signal(GitLabConfig::default()),
+            mr_draft_open: signal(false),
+            mr_draft_source: signal(String::new()),
+            mr_draft_target: signal("main".to_string()),
+            mr_draft_title: signal(String::new()),
+            mr_draft_desc: signal(String::new()),
+            mr_draft_busy: signal(false),
+            mr_draft_result: signal(String::new()),
+
+            code_root: signal(String::new()),
+            code_root_input: signal(String::new()),
+            code_subdir: signal(String::new()),
+            code_parent: signal(String::new()),
+            code_entries: signal(Vec::<RepoEntry>::new()),
+            code_sel_path: signal(String::new()),
+            code_file_content: signal(String::new()),
+            code_file_info: signal(String::new()),
+            code_err: signal(String::new()),
+            code_loading: signal(false),
+
+            local_socket_input: signal(local_socket),
+            remote_url: signal(String::new()),
+            remote_token: signal(String::new()),
+            remote_ca_path: signal(String::new()),
+            remote_insecure: signal(false),
+            dpop_jwk: signal(dpop_jwk),
+            dpop_jkt: signal(dpop_jkt),
+            mint_preset: signal("operator".to_string()),
+            minted_token: signal(String::new()),
+            mint_status: signal(String::new()),
+            mint_busy: signal(false),
+            gl_base_url: signal(String::new()),
+            gl_token: signal(String::new()),
+            gl_status: signal(String::new()),
+            gl_busy: signal(false),
+            step_up_open: signal(false),
+            step_up_code: signal(String::new()),
+            step_up_error: signal(String::new()),
+            step_up_busy: signal(false),
+
+            diff_window_open: signal(false),
+            board_window_open: signal(false),
+            term_window_open: signal(false),
+            terminal_cwd: signal(String::new()),
+            terminal_session: signal(0_u64),
+        }
+    }
+
+    pub fn transport(&self) -> Option<Arc<dyn RpcTransport>> {
+        self.infra.transport.lock().unwrap().clone()
+    }
+
+    pub fn set_notice(&self, msg: impl Into<String>, tone: &str) {
+        self.notice.set(msg.into());
+        self.notice_tone.set(tone.to_string());
+        self.notice_seq.update(|n| *n += 1);
+        let ttl = if tone == "bad" { 4600 } else { 3400 };
+        self.infra
+            .toast_expire_ms
+            .store(now_ms() + ttl, Ordering::SeqCst);
+        self.toast_visible.set(true);
+    }
+
+    pub fn dismiss_toast(&self) {
+        self.infra.toast_expire_ms.store(0, Ordering::SeqCst);
+        self.toast_visible.set(false);
+    }
+
+    pub(super) fn mark_dirty(&self, mission: bool) {
+        self.infra.dirty_overview.store(true, Ordering::SeqCst);
+        if mission {
+            self.infra.dirty_mission.store(true, Ordering::SeqCst);
+        }
+        self.infra.last_dirty_ms.store(now_ms(), Ordering::SeqCst);
+    }
+
+    pub fn start_engine_loops(&self) {
+        self.start_intervals_only();
+        self.connect_local(&self.local_socket_path());
+    }
+
+    pub fn start_engine_loops_with(&self, transport: Arc<dyn RpcTransport>) {
+        self.start_intervals_only();
+        self.infra.transport.lock().unwrap().replace(transport);
+        self.connected.set(true);
+        self.infra
+            .last_dirty_ms
+            .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
+        self.subscribe_streams_if_needed();
+        self.refresh_all();
+    }
+
+    fn start_intervals_only(&self) {
+        if self.infra.intervals_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let st = self.clone();
+        set_interval(Duration::from_millis(110), move || {
+            st.engine_tick();
+        });
+    }
+
+    fn engine_tick(&self) {
+        self.tick_pushes();
+        self.tick_refresh_coalescer();
+        self.tick_poll_fallback();
+    }
+
+    fn tick_pushes(&self) {
+        let events: Vec<(String, Value)> = {
+            let rx = self.infra.push_rx.lock().unwrap();
+            rx.try_iter().take(1000).collect()
+        };
+        if events.is_empty() {
+            return;
+        }
+        let sel = self.selected_id.get();
+        let out = {
+            let mut seq_guard = self.infra.last_seen_seq.lock().unwrap();
+            crate::store_logic::reduce_push_batch(events, &sel, &mut seq_guard)
+        };
+
+        if let Some(conn) = out.status_conn {
+            self.connected.set(conn);
+        }
+        if !out.text_delta.is_empty() {
+            self.stream_text.update(|s| s.push_str(&out.text_delta));
+        }
+        if out.clear_stream {
+            self.stream_text.set(String::new());
+        }
+        if out.opened {
+            self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst);
+            self.infra.stream_sub_keys.lock().unwrap().clear();
+            self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);
+            self.subscribe_streams_if_needed();
+        }
+        if out.dirty_overview || out.dirty_mission {
+            if out.dirty_overview {
+                self.infra.dirty_overview.store(true, Ordering::SeqCst);
+            }
+            if out.dirty_mission {
+                self.infra.dirty_mission.store(true, Ordering::SeqCst);
+            }
+            self.infra.last_dirty_ms.store(now_ms(), Ordering::SeqCst);
+        }
+    }
+
+    fn tick_refresh_coalescer(&self) {
+        if self.toast_visible.get() && now_ms() >= self.infra.toast_expire_ms.load(Ordering::SeqCst)
+        {
+            self.toast_visible.set(false);
+        }
+        let dirty_o = self.infra.dirty_overview.load(Ordering::SeqCst);
+        let dirty_m = self.infra.dirty_mission.load(Ordering::SeqCst);
+        if !(dirty_o || dirty_m) {
+            return;
+        }
+        let last = self.infra.last_dirty_ms.load(Ordering::SeqCst);
+        if now_ms().saturating_sub(last) < 180 {
+            return;
+        }
+        if dirty_o {
+            self.infra.dirty_overview.store(false, Ordering::SeqCst);
+            self.refresh_overview();
+        }
+        if dirty_m {
+            self.infra.dirty_mission.store(false, Ordering::SeqCst);
+            if !self.selected_id.get().is_empty() {
+                self.refresh_ledger();
+                self.load_timeline();
+            }
+            if self.active_tab.get() == "pool" {
+                self.load_mobile_runs_task();
+            }
+        }
+    }
+
+    fn tick_poll_fallback(&self) {
+        if !self.connected.get() {
+            return;
+        }
+        let now = now_ms();
+        let last_poll = self.infra.last_poll_ms.load(Ordering::SeqCst);
+        if now.saturating_sub(last_poll) < 3000 {
+            return;
+        }
+        if self.infra.dirty_overview.load(Ordering::SeqCst)
+            || self.infra.dirty_mission.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        self.infra.last_poll_ms.store(now, Ordering::SeqCst);
+        self.refresh_overview();
+        if self.active_tab.get() == "task" && !self.selected_id.get().is_empty() {
+            self.refresh_ledger();
+        }
+    }
+
+    pub fn subscribe_streams_if_needed(&self) {
+        let Some(_tr) = self.transport() else { return };
+        if !self.connected.get() {
+            return;
+        }
+        let epoch = self.infra.conn_epoch.load(Ordering::SeqCst);
+
+        if self.infra.domain_sub_epoch.load(Ordering::SeqCst) != epoch {
+            self.infra.domain_sub_epoch.store(epoch, Ordering::SeqCst);
+            let after_seq = *self.infra.last_seen_seq.lock().unwrap();
+            let seed_tid = {
+                let s = self.selected_id.get();
+                if !s.is_empty() {
+                    s
+                } else {
+                    self.overview
+                        .get()
+                        .missions
+                        .first()
+                        .map(|m| m.id.clone())
+                        .unwrap_or_default()
+                }
+            };
+            self.rpc_silent::<Value, _>(
+                "context.events",
+                json!({"taskId": seed_tid, "limit": 1, "tail": true}),
+                10,
+                move |st, res| {
+                    let mut cursor = after_seq;
+                    if let Ok(v) = res {
+                        if let Some(evs) = v.get("events").and_then(Value::as_array) {
+                            if let Some(last_ev) = evs.last() {
+                                if let Some(sq) = last_ev.get("seq").and_then(Value::as_i64) {
+                                    cursor = cursor.max(sq);
+                                }
+                            }
+                        }
+                    }
+                    *st.infra.last_seen_seq.lock().unwrap() = cursor;
+                    let params = json!({
+                        "channel": "wb_domain_events",
+                        "subscriptionId": format!("wb_domain_events_{epoch}"),
+                        "method": "events.subscribe",
+                        "params": {"channel": "wb_domain_events"},
+                        "afterSeq": cursor,
+                    });
+                    if let Some(tr_b) = st.transport() {
+                        spawn(async move {
+                            let _ = blocking(move || {
+                                tr_b.call("bridge.subscribe", params, Duration::from_secs(10))
+                            })
+                            .await;
+                        });
+                    }
+                },
+            );
+        }
+
+        let tid = self.selected_id.get();
+        if tid.is_empty() {
+            return;
+        }
+        let key = format!("{epoch}:{tid}");
+        let already = {
+            let mut set = self.infra.stream_sub_keys.lock().unwrap();
+            if set.contains(&key) {
+                true
+            } else {
+                set.insert(key);
+                false
+            }
+        };
+        if already {
+            return;
+        }
+        let ch_name = format!("wb_stream:{tid}");
+        let topic = format!("task_stream:{tid}");
+        self.rpc_silent::<Value, _>(
+            "live.subscribe",
+            json!({"channel": ch_name, "topic": topic}),
+            10,
+            |_st, _res| {},
+        );
+    }
+
+    pub fn local_socket_path(&self) -> String {
+        self.infra.local_socket.lock().unwrap().clone()
+    }
+
+    pub fn connect_local(&self, socket_path: &str) {
+        let path = if socket_path.trim().is_empty() {
+            default_local_socket()
+        } else {
+            socket_path.trim().to_string()
+        };
+        *self.infra.local_socket.lock().unwrap() = path.clone();
+        self.local_socket_input.set(path.clone());
+
+        let tx = self.infra.push_tx.clone();
+        let tx_status = self.infra.push_tx.clone();
+        let tx_open = self.infra.push_tx.clone();
+        let push_cb: PushCallback = Arc::new(move |channel, data| {
+            let _ = tx.send((channel, data));
+        });
+        let status_cb: StatusCallback = Arc::new(move |connected| {
+            let _ = tx_status.send(("wb_nsh_status".to_string(), json!({"connected": connected})));
+        });
+        let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx_open.send(("wb_nsh_open".to_string(), json!({})));
+        });
+        let client = UdsClient::new(path.clone(), status_cb, push_cb, open_cb);
+        let tr: Arc<dyn RpcTransport> = client.clone();
+        self.infra.local_client.lock().unwrap().replace(client);
+        self.infra.transport.lock().unwrap().replace(tr);
+        self.conn_mode.set("uds".to_string());
+        self.conn_endpoint.set(path);
+        self.active_scopes.set("本机全权 (local UDS)".to_string());
+        self.infra
+            .last_dirty_ms
+            .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
+        self.mark_dirty(true);
+        self.refresh_all();
+    }
+
+    pub fn connect_remote(&self) {
+        let raw_url = self.remote_url.get().trim().to_string();
+        let token = self.remote_token.get().trim().to_string();
+        if raw_url.is_empty() || token.is_empty() {
+            self.set_notice(
+                "远程连接需要填写 wss:// 地址与 Token（可点下方一键签发 Token）",
+                "warn",
+            );
+            return;
+        }
+        let ca_path = self.remote_ca_path.get().trim().to_string();
+        let ca_pem = if ca_path.is_empty() {
+            None
+        } else {
+            match std::fs::read(&ca_path) {
+                Ok(b) => Some(b),
+                Err(e) => {
+                    self.set_notice(format!("读取 CA 证书失败: {e}"), "bad");
+                    return;
+                }
+            }
+        };
+        let tx = self.infra.push_tx.clone();
+        let tx_status = self.infra.push_tx.clone();
+        let tx_open = self.infra.push_tx.clone();
+        let push_cb: PushCallback = Arc::new(move |channel, data| {
+            let _ = tx.send((channel, data));
+        });
+        let status_cb: StatusCallback = Arc::new(move |connected| {
+            let _ = tx_status.send(("wb_nsh_status".to_string(), json!({"connected": connected})));
+        });
+        let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx_open.send(("wb_nsh_open".to_string(), json!({})));
+        });
+        match WsClient::new(
+            &raw_url,
+            &token,
+            self.infra.dpop.clone(),
+            ca_pem,
+            self.remote_insecure.get(),
+            status_cb,
+            push_cb,
+            open_cb,
+        ) {
+            Ok(ws) => {
+                self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
+                let tr: Arc<dyn RpcTransport> = ws;
+                self.infra.transport.lock().unwrap().replace(tr);
+                self.conn_mode.set("wss".to_string());
+                self.conn_endpoint.set(raw_url);
+                self.set_notice("正在连接远程服务器并完成 DPoP 设备绑定鉴权…", "info");
+                self.mark_dirty(true);
+                self.refresh_remote_scopes_later();
+            }
+            Err(e) => self.set_notice(format!("创建远程连接失败: {e}"), "bad"),
+        }
+    }
+
+    fn refresh_remote_scopes_later(&self) {
+        let st = self.clone();
+        spawn(async move {
+            for _ in 0..32 {
+                timer(Duration::from_millis(250)).await;
+                if let Some(tr) = st.transport() {
+                    if tr.is_connected() {
+                        st.connected.set(true);
+                        let sc = tr.scopes();
+                        st.active_scopes.set(if sc.is_empty() {
+                            "已鉴权（服务器未返回 scope 列表）".to_string()
+                        } else {
+                            sc.join(", ")
+                        });
+                        st.set_notice("远程 WSS 已连接并完成 DPoP 设备绑定鉴权", "ok");
+                        st.refresh_all();
+                        return;
+                    }
+                }
+            }
+            st.set_notice(
+                "远程连接尚未完成鉴权（检查地址、CA 证书与 Token 是否匹配设备公钥）",
+                "warn",
+            );
+        });
+    }
+
+    pub fn rpc_do<T, F>(&self, method: &str, params: Value, timeout_secs: u64, apply: F)
+    where
+        T: DeserializeOwned + 'static,
+        F: FnOnce(Store, T) + 'static,
+    {
+        let Some(tr) = self.transport() else {
+            self.set_notice("尚未配置 Server 连接", "bad");
+            return;
+        };
+        let method_s = method.to_string();
+        let method_err = method.to_string();
+        let st = self.clone();
+        spawn(async move {
+            let join =
+                blocking(move || tr.call(&method_s, params, Duration::from_secs(timeout_secs)))
+                    .await;
+            match join {
+                Ok(Ok(v)) => match serde_json::from_value::<T>(v) {
+                    Ok(val) => apply(st, val),
+                    Err(e) => {
+                        st.connected.set(true);
+                        st.set_notice(format!("{method_err} 响应解析失败: {e}"), "bad");
+                    }
+                },
+                Ok(Err(e)) => st.set_notice(format!("{method_err}: {e}"), "bad"),
+                Err(e) => st.set_notice(format!("后台任务异常: {e}"), "bad"),
+            }
+        });
+    }
+
+    pub fn rpc_silent<T, F>(&self, method: &str, params: Value, timeout_secs: u64, apply: F)
+    where
+        T: DeserializeOwned + 'static,
+        F: FnOnce(Store, Result<T, RpcError>) + 'static,
+    {
+        let Some(tr) = self.transport() else {
+            apply(
+                self.clone(),
+                Err(RpcError::new("BRIDGE_UNAVAILABLE", "未连接")),
+            );
+            return;
+        };
+        let method_s = method.to_string();
+        let st = self.clone();
+        spawn(async move {
+            let join =
+                blocking(move || tr.call(&method_s, params, Duration::from_secs(timeout_secs)))
+                    .await;
+            let out = match join {
+                Ok(Ok(v)) => serde_json::from_value::<T>(v)
+                    .map_err(|e| RpcError::new("DECODE_ERROR", e.to_string())),
+                Ok(Err(e)) => Err(e),
+                Err(e) => Err(RpcError::new("JOIN_ERROR", e.to_string())),
+            };
+            apply(st, out);
+        });
+    }
+
+    pub fn run_self_test_rpc(socket_path: &str) -> Result<Value, RpcError> {
+        let client = UdsClient::new(
+            socket_path,
+            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
+            Arc::new(|| {}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !client.is_connected() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let health: Value =
+            call_typed(&*client, "system.health", json!({}), Duration::from_secs(5))?;
+        let engine = health.get("engine").and_then(Value::as_str).unwrap_or("");
+        if engine != "rust-wb-server" {
+            return Err(RpcError::new(
+                "ENGINE_MISMATCH",
+                format!("expected rust-wb-server, got {engine}"),
+            ));
+        }
+        let ov: Overview = call_typed(
+            &*client,
+            "workbench.overview",
+            json!({"limit": 10}),
+            Duration::from_secs(5),
+        )?;
+        let res: Resources = call_typed(
+            &*client,
+            "workbench.resources",
+            json!({}),
+            Duration::from_secs(10),
+        )?;
+        let out = json!({
+            "ok": true,
+            "engine": engine,
+            "pid": std::process::id(),
+            "tasks": ov.missions.len(),
+            "attention": ov.attention.total,
+            "poolSlots": res.pool_slots.len(),
+            "ui": "NSH (Native Shell) pure Rust, zero WebView, zero QuickJS",
+        });
+        client.close();
+        Ok(out)
+    }
+}
+
+pub fn default_local_socket() -> String {
+    for key in ["WORKBENCH_CORE_SOCKET", "WB_CORE_SOCKET"] {
+        if let Ok(v) = std::env::var(key) {
+            if !v.is_empty() {
+                return v;
+            }
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    format!("{home}/.workbench/wb.sock")
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn pty_spawn(cwd: &str) -> Option<Arc<PtySession>> {
+    PtySession::spawn_shell(cwd, 100, 30).ok()
+}

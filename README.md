@@ -9,7 +9,7 @@
 - **一个常驻大脑，多种平级界面**：任务闭环在后台 Rust 进程 `wb-server` 中运行。关闭桌面 App 或 Tern，任务照常推进；重新打开任意客户端立即恢复现场并实时同步。
 - **100% Rust 纯原生桌面 App（零 WebView / 零 QuickJS）**：`apps/desktop` 使用 [Native Shell (NSH)](https://github.com/longbridge/nsh)（精确锁定 `=0.11.1`，`default-features = false` 按需裁剪）原生 AppKit/CoreText 渲染。生产依赖树零 `quickjs`/`nsh-js`，二进制不链接 `WebKit` / `JavaScriptCore`（`verify.sh` 自动强制断言）。
 - **原生标题栏与物理动效**：`TitleBarStyle::Hidden` 保留 macOS 原生红绿灯并由 `title_bar()` 自动测量避让、全屏切换平滑跟随；按钮/卡片过渡曲线与 `Motion` 预设（如 `FadeInUp`/`ZoomIn`）在 UI 线程原生播放，引擎繁忙也不卡顿；自动遵循系统减少动态效果设置。
-- **任务第一维度（Task-First）界面**：左栏为可搜索/筛选的任务列表（状态胶囊实时着色）；右栏为选中任务工作台——**Gate 审批横幅在全部 5 个子标签之上置顶可直接批准**（支持 `actionDigest`/`expectedRevision` 防重放与远程 TOTP 提权重试）；子标签聚合「会话与执行流（流式 `TextView` Markdown + 工具折叠卡 + 常驻插话栏）」「代码改动 Diff（原生 `DiffView`）」「移动端验证」「计划与上下文（Plan / 假设与决策 / DAG / 验收记录 / 跨 Harness 胶囊）」以及「内嵌终端」。
+- **任务第一维度（Task-First）界面**：左栏为可搜索/筛选的任务列表（待审批门禁优先排序 + 一键聚焦横幅、状态胶囊实时着色，接入 `bridge.subscribe`/`live.subscribe` 实时推送，跨客户端改动毫秒级同步）；右栏为选中任务工作台——**Gate 审批横幅在全部 5 个子标签之上置顶可直接批准**（支持 `actionDigest`/`expectedRevision` 防重放与远程 TOTP 提权重试）；子标签聚合「会话与执行流（流式 `TextView` Markdown + 工具折叠卡 + 常驻插话栏）」「代码改动 Diff（原生 `DiffView`）」「移动端验证」「计划与上下文（Plan / 假设与决策 / DAG / 验收记录 / 跨 Harness 胶囊）」以及「内嵌终端」。
 - **原生重型组件与独立多窗口**：内置 `DiffView`（Split/Unified 与单文件/全量 Patch 原地切换不 remount、`DiffViewApi` 展开/折叠）、原生 `Editor`（50+ 语言语法高亮代码浏览）、`Terminal` + 真 `forkpty` 交互式 Shell（支持 Ctrl-C / 清屏 / 重启 Shell），并支持声明式多窗口弹出独立 Diff 审阅窗、独立终端窗、任务看板窗。新建任务 / `⌘K` 快速派发 / Draft MR / 截图放大为窗口内覆盖层，ESC 快捷关闭。
 - **扩展面板齐全**：目录池导入与互斥租约（适配 `FutuClient1..N` 多目录并行模式）、iOS/Android 模拟器无头启停与移动验证截图查看/放大、GitLab MR 列表/搜索/Diff/强制 Draft MR、连接与设置面板（本机 UDS 与远程 WSS+TLS+DPoP 切换、一键签发绑定本机公钥的 Token、自定义 CA 路径、显式 TLS 跳过开关、FPS 性能面板）。
 - **Super-agent 自主闭环（默认 `autonomy` + `A2`）**：发送目标后自动探测/执行验收命令，独立验证 agent 产出（不信任 agent 自报），失败证据自修复回投，受保护测试/验收脚本被篡改时字节级还原并判违规，语义停滞自动熔断开 Gate 请求人工换方向。
@@ -55,7 +55,7 @@ make verify
 通过时最后一行输出：`ALL_OFFLINE_VERIFICATION_PASSED`。它会自动跑完：
 
 1. Rust `wb-server`、`wb`、`wb-stdio-bridge` 构建与全 workspace 测试（含真实 SQLite WAL、git worktree、假 omp RPC v2、假 ACP stdio 集成测试与 UTF-8 边界回归单测）。
-2. NSH 桌面客户端纯度门禁（`cargo tree` 零 `quickjs`/`nsh-js`、源码零 `web_view(` 调用）与全部 `cargo test`（单元测试、纯 Rust `Headless` UI 交互测试、真 PTY 终端测试、UDS 断线重连测试、真实 TLS WSS+DPoP+Scope+TOTP 提权安全集成测试）。
+2. NSH 桌面客户端纯度门禁（`cargo tree` 零 `quickjs`/`nsh-js`、源码零 `web_view(` 调用）与全部 `cargo test`（单元测试、纯 Rust `Headless` UI 交互测试、实时推送订阅与流式增量集成测试、真 PTY 终端测试、UDS 断线重连测试、真实 TLS WSS+DPoP+Scope+TOTP 提权安全集成测试）。
 3. `dist/desktop/Workbench.app` 打包、`codesign --verify`、`otool -L` 确认无 `WebKit`/`JavaScriptCore` 链接，以及 `.app` 二进制 `--self-test`（不弹窗自检连 Server）。
 4. `wb` CLI 通过 UDS 做 `doctor` / `launch` / `overview` 冒烟测试，并刷新 `contracts/wb-server-schemas.json`。
 5. Tern Luau 插件 7 个单测、`smoke` 与 `typecheck`。
