@@ -62,25 +62,23 @@ pub fn board_view(st: Store) -> View {
 }
 
 fn stat_cards_row(st: Store) -> View {
-    let cards: [(&str, &str, fn(&crate::types::OverviewStats) -> i64, u32); 4] = [
-        (
-            "进行中任务",
-            "activeTasks",
-            |s| s.active_tasks,
-            t::HEX_ACCENT_SOFT,
-        ),
-        ("待裁决门禁", "openGates", |s| s.open_gates, t::HEX_WARN),
-        ("已完成交付", "doneTasks", |s| s.done_tasks, t::HEX_OK),
+    let cards: [(
+        &str,
+        fn(&crate::types::OverviewStats) -> i64,
+        fn(&crate::theme::Palette) -> u32,
+    ); 4] = [
+        ("进行中任务", |s| s.active_tasks, |p| p.accent_soft),
+        ("待裁决门禁", |s| s.open_gates, |p| p.warn),
+        ("已完成交付", |s| s.done_tasks, |p| p.ok_soft),
         (
             "失败/需关注",
-            "failedTasks",
             |s| s.failed_tasks.max(s.attention_count),
-            t::HEX_BAD,
+            |p| p.bad_soft,
         ),
     ];
     let mut row = view().flex_row().gap(px(10.0));
     let mut kids: Vec<AnyElement> = Vec::new();
-    for (title, _key, getter, hex) in cards {
+    for (title, getter, col_sel) in cards {
         let st_s = st.clone();
         kids.push(
             card()
@@ -93,7 +91,7 @@ fn stat_cards_row(st: Store) -> View {
                     text(move || k::sh(getter(&st_s.overview.get().stats).to_string()))
                         .text_size(px(24.0))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(t::ac(hex)),
+                        .text_color(t::ac(col_sel(&t::current()))),
                 )
                 .into_element(),
         );
@@ -113,7 +111,7 @@ fn attention_section(st: Store) -> AnyElement {
             card()
                 .p(px(13.0))
                 .border_color(t::warn().opacity(0.4))
-                .bg(t::ac(0x241E14))
+                .bg(t::tone_bg("warn"))
                 .flex_col()
                 .gap(px(9.0))
                 .child(
@@ -159,7 +157,7 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
     let mut row = view()
         .p(px(10.0))
         .rounded(px(10.0))
-        .bg(t::ac(0x1D1C19))
+        .bg(t::card())
         .flex_row()
         .items_center()
         .justify_between()
@@ -285,7 +283,7 @@ fn board_task_row(st: Store, m: &TaskSummary) -> View {
         .border(px(1.0))
         .border_color(t::border())
         .cursor_pointer()
-        .hover(|s| s.bg(t::ac(0x2E2A23)))
+        .hover(|s| s.bg(t::btn_sec_hover()))
         .transition_all()
         .duration(160.0)
         .on_press(move || st.select_task(&id_jump))

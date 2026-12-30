@@ -12,10 +12,10 @@ pub fn settings_view(st: Store) -> View {
                 .gap(px(12.0))
                 .pb(px(20.0))
                 .child(k::heading("连接与设置", 16.0))
+                .child(appearance_card(st.clone()))
                 .child(connection_card(st.clone()))
                 .child(dpop_card(st.clone()))
-                .child(gitlab_card(st.clone()))
-                .child(appearance_card()),
+                .child(gitlab_card(st.clone())),
         ),
     )
 }
@@ -296,12 +296,31 @@ fn gitlab_card(st: Store) -> View {
         .child(k::text_label_dyn(move || k::sh(st_glstat.gl_status.get()), 11.3, t::text_sec()))
 }
 
-fn appearance_card() -> View {
+fn appearance_card(st: Store) -> View {
+    let st_cur_t = st.clone();
     card()
         .p(px(16.0))
         .flex_col()
         .gap(px(10.0))
-        .child(k::heading("外观、性能与快捷键", 14.0))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(k::heading("外观主题与性能", 14.0))
+                .child(
+                    text(move || {
+                        let tid = st_cur_t.theme_id.get();
+                        let name = t::palette_by_id(&tid).map(|p| p.name).unwrap_or("冰川青蓝");
+                        k::sh(format!("当前主题：{name}"))
+                    })
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t::accent_soft()),
+                ),
+        )
+        .child(k::text_label("主题色预设（点击立即切换并写入 ~/.workbench/desktop-theme 自动记忆；语义琥珀门禁色保持不变）", 11.5, t::text_sec()))
+        .child(crate::views::theme_picker::theme_picker_list(st, false))
         .child(
             view()
                 .flex_row()

@@ -215,12 +215,12 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 - 编译耗时（debug）：首次编译 NSH 核心依赖并链接可执行文件 **~33s**；改 UI 代码后增量 `cargo check` **~0.4–1.8s**。
 - 编译耗时（release，含 `lto = "thin"`）：首次全量 **2m08s**（产物可执行文件约 **27 MB**）。
 - 测试执行耗时：
-  - 纯 Rust `cargo test` 全套（15 单元测试 + 2 `Headless` UI 交互测试 + 2 实时推送/流式订阅集成测试 + 1 真 PTY 测试 + 1 UDS 断线重连测试 + 1 真实 TLS WSS 安全测试）共 **22 项**，合计 **约 15–25s**（其中 `Headless` UI 测试本身 **0.08s**、实时同步集成测试含真实 `wb-server` 与流式 fake-omp **~4s**、TLS WSS 安全测试 **~2.7s**）。
+  - 纯 Rust `cargo test` 全套（16 单元测试 + 2 `Headless` UI 交互测试 + 2 实时推送/流式订阅集成测试 + 1 真 PTY 测试 + 1 UDS 断线重连测试 + 1 真实 TLS WSS 安全测试）共 **23 项**，合计 **约 15–25s**（其中 `Headless` UI 测试本身 **0.08s**、实时同步集成测试含真实 `wb-server` 与流式 fake-omp **~4s**、TLS WSS 安全测试 **~2.7s**）。
   - `verify-e2e.sh` 端到端流程（含隔离 Server 预置自修复与门禁任务、离屏 AppKit 测试宿主增量构建、8 个 `.test.tsx` 用例及 17 张像素截图产出）全程 **约 60s**（其中 7 个核心 E2E 场景约 **48s**）。
 
 ## 8. 实测验收结论汇总（全部 AI 自行跑通，零人工参与）
 
-- `cargo test`（`apps/desktop`）：**22 项测试全部通过**（15 单元（含 4 组 Pipeline 轨道映射测试）+ 2 纯 Rust `Headless` UI 交互 + 2 实时推送/流式订阅集成 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
+- `cargo test`（`apps/desktop`）：**23 项测试全部通过**（16 单元（含 4 组 Pipeline 轨道映射 + 1 组四套色板 WCAG 对比度/零撞色测试）+ 2 纯 Rust `Headless` UI 交互 + 2 实时推送/流式订阅集成 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
 - `bash apps/desktop/scripts/verify-e2e.sh`：输出 **`ALL_NSH_VERIFICATION_PASSED`**；`App.test.tsx` 1/1 + 离屏 AppKit E2E **7/7 全过**，产出 **17 张像素截图**（全部保存在 `docs/screenshots/nsh/`）。
 - 打包与签名：`apps/desktop/scripts/build-app.sh` 用 `workbench-desktop` release 二进制产出 **`dist/desktop/Workbench.app`**（包内可执行文件 `Contents/MacOS/Workbench`，标准 Bundle ID `dev.workbench.superagent`（沿用本机原安装身份），二进制约 **27 MB**，ad-hoc `codesign --verify` 通过，`.app` 二进制 `--self-test` 对临时真实 `wb-server` 返回 `{"ok":true,"engine":"rust-wb-server",...}`）。
 - `.app` 真实事件循环浸泡测试：以 `--background`（不抢键盘焦点）连接演示 `wb-server` 连续运行 **10 秒**存活正常，常驻 RSS **约 114 MB**，stderr **零 panic / 零 fatal**，`SIGTERM` 正常退出。
@@ -293,3 +293,33 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
   - 高保真 UI 设计稿 HTML：[`../../docs/design/workbench-v2-ui-design.html`](../../docs/design/workbench-v2-ui-design.html)（7 张 1480×940 像素稿已导出至 `docs/design/ui-previews-v2/`）。
   - 可点击交互稿 HTML：[`../../docs/design/workbench-v2-interactive.html`](../../docs/design/workbench-v2-interactive.html)（内嵌状态机模拟、一键自动闭环演示、TOTP/目录池互斥/胶囊/终端/多窗口交互；内嵌 `?selftest=1` 浏览器自测 8 组 24 条断言已全部通过）。
   - 规范文档：[`../../docs/design/workbench-v2-design-system.md`](../../docs/design/workbench-v2-design-system.md)。
+
+
+---
+
+## 11. 主题色系统设计（Theme System v3：Glacier 默认 + 四套可切换色板）与持久化（第四轮，2026-12-30）
+
+用户反馈「主题色调整下，设计下主题色」后，我们重新审视了上一版 Graphite & Ember 的色板，发现一个关键语义缺陷：**主行动琥珀色 `#F2A33B` 与门禁警告色 `#F2B44A` 色相几乎相同**，使主按钮看起来像警示灯。为此设计并实装了完整的主题色系统：
+
+### 11.1 四套色板与恒定语义规则
+
+- **恒定语义**：无论选哪套主题，**琥珀金 `#F2B44A` 只代表门禁/人工裁决**，青玉绿只代表独立验收通过，珊瑚红只代表失败/高危/拒绝。
+- **四套预设**（`theme::PALETTES`）：
+  - `glacier` **冰川青蓝（新默认）**：画布 `#10151C`、侧栏 `#161D27`、主色 `#38BDF8`（配深海墨字 `#06202E`）；
+  - `monochrome` **曜石月白**：纯中性灰 `#131416` + 月白主按钮 `#F0F4FA`（纯墨字 `#111317`），极简黑白灰；
+  - `copper` **熔岩暖铜**：暖色进阶，主色改为赤铜橘 `#EE734A`（不再用黄琥珀），金黄 `#F2B44A` 仍归门禁；
+  - `violet` **星云紫晶**：明亮薰衣草紫 `#9B8AFB` 配紫岩灰 `#13131A`（区别于旧版深靛蓝 `#6366F1`）。
+- **数学级可访问性门禁**：单元测试 `theme::palette_tests::all_four_palettes_meet_wcag_contrast_and_zero_gate_color_collision` 对四套色板断言：主按钮文字对比度 ≥4.5、正文对画布 ≥7.0（AAA）、辅助文字/主色文字/验收文字 ≥4.5，且强制 `accent != warn` 且 `accent != ok`。
+
+### 11.2 运行时架构与持久化
+
+- **`theme.rs` 动态色板**：`Palette` 结构体封装全部 29 个颜色字段（另有 id/name/tagline/desc 四个元数据字段），`ACTIVE_IDX: AtomicUsize` 记录当前索引，`current()` 供 `bg()`/`accent()`/`tone_color()` 等全部访问函数读取；`theme_json()` 用当前色板动态生成 JSON 并 `set_tokens`，原生 Markdown/DiffView/Editor 同步换肤。原先散落在各视图里的暖褐色硬编码 hex（如 `0x2F2A22`、`0x262420`、`0x11100E`）已替换为 `track_bg()`/`seg_active()`/`btn_sec()`/`sub_card()`/`chip_bg()`/`modal_bg()` 等色板访问函数，因此换主题没有局部残留旧底色。
+- **即时整树刷新**：`Store` 新增 `theme_epoch: Signal<u64>`、`theme_id: Signal<String>`、`theme_modal_open: Signal<bool>`。`set_theme_preset(id)` 写入色板与持久化文件后递增 `theme_epoch`；`lib.rs` 根节点用 `each` 以 epoch 字符串为 key 渲染 `app_shell`——epoch 改变触发 `app_shell` 整棵子树卸载并按新色板重新挂载，静态颜色与响应式颜色 100% 同步刷新。
+- **持久化**：写入 `~/.workbench/desktop-theme`；`App()` 启动先调 `theme::init_from_storage()` 再 `apply_dark_theme()`。测试隔离环境变量 `WB_THEME_FILE`（已加入 `nsh.json` 的 `process.env` 白名单）可指定其它路径，`verify-e2e.sh` 为所有测试传入隔离目录文件，绝不改动用户真实主题配置。
+- **UI 入口**：`views/theme_picker.rs` 复用组件——① 标题栏 `btn-theme-picker` 按钮弹出 `modal-theme`（4 行带原生 UI 原语绘制的迷你工作台预览卡，点行立即换肤并关闭）；② 设置页第一张卡 `外观主题与性能` 内嵌列表（点击不换页不关闭列表，可连续对比，实时显示 `当前主题：...` 与 `使用中` 徽标）。
+
+### 11.3 验证结果（本轮实跑）
+
+- `cargo test`（`apps/desktop`，`--test-threads=1`）：**23 项全部通过**，`cargo check --all-targets` 0 警告。
+- `bash apps/desktop/scripts/verify-e2e.sh`：新增 `e2e/theme_presets.test.tsx` 2 个平台测试（在真实 AppKit 离屏宿主上连切 4 套主题截图、再开一个全新 App 实例验证读到上一实例持久化的 `星云紫晶` 后重置回 `glacier`），连同原有 `App.test.tsx` 与主 E2E 共 **10/10 平台场景通过**；脚本额外断言 `desktop-theme` 最终内容为 `glacier` 以及 7 张主题截图存在，输出 `ALL_NSH_VERIFICATION_PASSED`。主画廊 17 张截图已全部更新为默认「冰川青蓝」主题，4 套主题原图归档在 `docs/screenshots/nsh/themes/`。
+- HTML 交互稿自测扩为 **9 组 27 条断言**（新增主题 CSS 变量切换断言），无头 Chrome 实测 `SELFTEST_PASS`。设计稿 HTML 与交互稿 HTML 均已默认使用冰川青蓝并支持 4 套主题切换。

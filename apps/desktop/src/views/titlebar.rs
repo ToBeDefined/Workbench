@@ -10,6 +10,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
     let st_conn = st.clone();
     let st_dot = st.clone();
     let st_mode = st.clone();
+    let st_theme = st.clone();
 
     let inner = view()
         .flex_1()
@@ -97,6 +98,28 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .test_id("badge-connection"),
                 )
                 .child(omni_trigger(st_omni))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .px(px(9.0))
+                        .py(px(5.5))
+                        .rounded(px(9.0))
+                        .bg(t::chip_bg())
+                        .border(px(1.0))
+                        .border_color(t::hairline())
+                        .cursor_pointer()
+                        .transition_all()
+                        .duration(150.0)
+                        .hover(|s| s.bg(t::btn_sec_hover()))
+                        .on_press(move || st_theme.open_theme_modal())
+                        .test_id("btn-theme-picker")
+                        .child(view().size(px(7.0)).rounded_full().bg(t::accent()))
+                        .child(view().size(px(7.0)).rounded_full().bg(t::warn()))
+                        .child(view().size(px(7.0)).rounded_full().bg(t::ok()))
+                        .child(text("主题").text_size(px(11.5)).text_color(t::text_sec())),
+                )
                 .child(k::btn(
                     "+ 新建任务",
                     k::BtnKind::Primary,

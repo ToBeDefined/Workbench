@@ -10,6 +10,8 @@
 | --- | --- | --- |
 | **高保真 UI 设计稿（HTML）** | [`workbench-v2-ui-design.html`](./workbench-v2-ui-design.html) | Logo 几何规范与留白、色彩/字体/圆角/动效令牌、按钮/状态/输入/Gate/轨道组件状态矩阵、7 张 1480×940 像素级界面设计稿（支持单张切换、全部展开、`#capture=N` 纯净导出模式） |
 | **可点击交互稿（HTML 原型）** | [`workbench-v2-interactive.html`](./workbench-v2-interactive.html) | 状态机驱动原型：一键自动演示完整闭环、门禁批准/拒绝、远程 WSS 的 TOTP 提权弹窗（错误抖动反馈）、插话仲裁、跨 Harness 胶囊预览与交接、移动验证步骤与手机截图放大、真可输入终端、目录池并发互斥争抢演示、可拖拽独立多窗口、实时状态机标注抽屉 |
+> 四套主题色可在交互稿顶部一键切换，或用 `?theme=glacier` / `monochrome` / `copper` / `violet` 参数直接打开；设计稿支持在「2 · 主题色设计系统」章节一键给 7 张设计稿换主题预览。
+
 | **设计规范与交互规格文档** | [`workbench-v2-design-system.md`](./workbench-v2-design-system.md) | 品牌比稿取舍与几何参数、图标生成脚本用法、完整 Hex/Rust 令牌对照表、Pipeline 四阶段状态映射表、各组件解剖规范、6 大核心交互流程、键盘地图与无障碍规范、自检命令 |
 
 ### 图片与资产目录
@@ -20,6 +22,7 @@
   - `logo-mark-mono-light.svg` / `logo-mark-mono-dark.svg`（单色版）
   - `logo-lockup.svg`（横向组合标）/ `app-icon.svg`（1024 图标母版）
 - **设计稿与交互稿 PNG 预览**：[`./ui-previews-v2/`](./ui-previews-v2/)（7 张静态像素稿 + 3 张交互状态预览，GitHub 上直接点开就能看）。
+- **原生四套主题色实像素画廊**：[`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html)（四套主题在 NSH 真机宿主上的切换实拍与重开持久化截图；4 套对比拼图在 `ui-previews-v2/theme-comparison.png`）。
 - **原生 Rust 客户端真实像素截图（17 张）**：[`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) — 由 NSH 离屏 AppKit 测试器对真实 `wb-server` 渲染，用于核对「设计稿 = 实现」。
 - **运行时图标（打进 `.app` 的资源）**：位于 [`../../apps/desktop/assets/`](../../apps/desktop/assets/)（`AppIcon.icns`、`AppIcon.png`、`AppIcon-512.png`、NSH 专用实色 SVG）。重生成命令：`swift apps/desktop/scripts/render-brand-icons.swift`。
 

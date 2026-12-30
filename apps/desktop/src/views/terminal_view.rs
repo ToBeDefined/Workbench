@@ -86,7 +86,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(k::dot(0x3CC98A, 7.0))
+                        .child(k::dot_tone("ok", 7.0))
                         .child(k::text_label(
                             "交互式终端（真 PTY · 原生 ANSI 渲染）",
                             12.0,
@@ -117,7 +117,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 .flex_1()
                 .h_full()
                 .overflow_hidden()
-                .bg(t::ac(0x0F0E0C))
+                .bg(t::well())
                 .p(px(4.0))
                 .child(each(
                     move || {

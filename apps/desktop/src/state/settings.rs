@@ -124,3 +124,21 @@ impl Store {
         });
     }
 }
+
+impl Store {
+    pub fn set_theme_preset(&self, id: &str) {
+        if crate::theme::set_active_by_id(id) {
+            self.theme_id.set(id.to_string());
+            self.theme_epoch.update(|n| *n += 1);
+            self.theme_modal_open.set(false);
+            self.set_notice(
+                format!("主题色已切换为「{}」", crate::theme::current().name),
+                "ok",
+            );
+        }
+    }
+
+    pub fn open_theme_modal(&self) {
+        self.theme_modal_open.set(true);
+    }
+}

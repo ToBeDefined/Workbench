@@ -156,7 +156,7 @@ pub fn diff_panel(
                     .cursor_pointer()
                     .bg(move || {
                         if all_sig.get() {
-                            t::ac(0x2F2A22)
+                            t::seg_active()
                         } else {
                             t::ac(0xFFFFFF).opacity(0.0)
                         }
@@ -262,7 +262,7 @@ fn file_row(
         .cursor_pointer()
         .bg(move || {
             if !all_sig.get() && sel_sig.get() == idx.get() {
-                t::ac(0x2F2A22)
+                t::seg_active()
             } else {
                 t::ac(0xFFFFFF).opacity(0.0)
             }

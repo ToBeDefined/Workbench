@@ -14,7 +14,7 @@
 - **一个常驻大脑，多种平级界面**：任务闭环在后台 Rust 进程 `wb-server` 中运行。关闭桌面 App 或 Tern，任务照常推进；重新打开任意客户端立即恢复现场并实时同步。
 - **100% Rust 纯原生桌面 App（零 WebView / 零 QuickJS）**：`apps/desktop` 使用 [Native Shell (NSH)](https://github.com/longbridge/nsh)（精确锁定 `=0.11.1`，`default-features = false` 按需裁剪）原生 AppKit/CoreText 渲染。生产依赖树零 `quickjs`/`nsh-js`，二进制不链接 `WebKit` / `JavaScriptCore`（`verify.sh` 自动强制断言）。
 - **原生标题栏与物理动效**：`TitleBarStyle::Hidden` 保留 macOS 原生红绿灯并由 `title_bar()` 自动测量避让、全屏切换平滑跟随；按钮/卡片过渡曲线与 `Motion` 预设（如 `FadeInUp`/`ZoomIn`）在 UI 线程原生播放，引擎繁忙也不卡顿；自动遵循系统减少动态效果设置。
-- **Graphite & Ember 视觉与「经纬织梭 W」品牌（含专属 App 图标）**：全新暖墨岩底 + 琥珀金单一主行动色（琥珀底配深墨字，青玉绿专用于独立验收通过），自绘 `.icns` 图标同时接入 `.app` 包与运行时 Dock。工作台头部带**四阶段自主闭环轨道**（方案设计 → 编码实现 → 独立验证 → 交付发布实时着色）。
+- **「经纬织梭 W」品牌与四套主题色系统（默认冰川青蓝）**：全新自绘 `.icns` 图标同时接入 `.app` 包与运行时 Dock。主题色上**主行动色与门禁色严格解耦**——默认冰川青蓝主色（`#38BDF8` 配深海墨字）负责操作，琥珀金专职门禁拍板，青玉绿专职独立验收；另内置**曜石月白 / 熔岩暖铜 / 星云紫晶**三套完整色板，点标题栏「●●● 主题」按钮或设置页即可实时切换并自动记忆（`~/.workbench/desktop-theme`）。工作台头部带**四阶段自主闭环轨道**（方案设计 → 编码实现 → 独立验证 → 交付发布实时着色）。
 - **任务第一维度（Task-First）界面**：左栏为可搜索/筛选的任务列表（待审批门禁优先排序 + 一键聚焦横幅、等宽通栏分段筛选，接入 `bridge.subscribe`/`live.subscribe` 实时推送，跨客户端改动毫秒级同步）；右栏为选中任务工作台——**Gate 审批横幅在全部 5 个子标签之上置顶可直接批准**（支持 `actionDigest`/`expectedRevision` 防重放与远程 TOTP 提权重试）；子标签聚合「会话与执行流（流式 `TextView` Markdown + 工具折叠卡 + 常驻插话栏）」「代码改动 Diff（原生 `DiffView`）」「移动端验证」「计划与上下文（Plan / 假设与决策 / DAG / 验收记录 / 跨 Harness 胶囊）」以及「内嵌终端」。
 - **原生重型组件与独立多窗口**：内置 `DiffView`（Split/Unified 与单文件/全量 Patch 原地切换不 remount、`DiffViewApi` 展开/折叠）、原生 `Editor`（50+ 语言语法高亮代码浏览）、`Terminal` + 真 `forkpty` 交互式 Shell（支持 Ctrl-C / 清屏 / 重启 Shell），并支持声明式多窗口弹出独立 Diff 审阅窗、独立终端窗、任务看板窗。新建任务 / `⌘K` 快速派发 / Draft MR / 截图放大为窗口内覆盖层，ESC 快捷关闭。
 - **扩展面板齐全**：目录池导入与互斥租约（适配 `FutuClient1..N` 多目录并行模式）、iOS/Android 模拟器无头启停与移动验证截图查看/放大、GitLab MR 列表/搜索/Diff/强制 Draft MR、连接与设置面板（本机 UDS 与远程 WSS+TLS+DPoP 切换、一键签发绑定本机公钥的 Token、自定义 CA 路径、显式 TLS 跳过开关、FPS 性能面板）。
@@ -112,7 +112,7 @@ bash scripts/run-demo.sh
 
 - **现行桌面实现文档（NSH 纯 Rust 客户端）**：[nsh-desktop-client-implementation.md](docs/architecture/nsh-desktop-client-implementation.md)
 - **移动流水线与 DAG 工作流**：[mobile-and-workflow-pipeline.md](docs/architecture/mobile-and-workflow-pipeline.md)
-- **NSH 真实运行截图画廊**：[docs/screenshots/nsh/gallery.html](docs/screenshots/nsh/gallery.html)
+- **NSH 真实运行截图画廊**：[docs/screenshots/nsh/gallery.html](docs/screenshots/nsh/gallery.html) · [四套主题色原生实像素画廊](docs/screenshots/nsh/themes/index.html)
 - **现行品牌 / UI / 交互设计交付（v2）**：[高保真 UI 设计稿 HTML](docs/design/workbench-v2-ui-design.html) · [可点击交互稿 HTML](docs/design/workbench-v2-interactive.html) · [设计与交互规范](docs/design/workbench-v2-design-system.md) · [设计稿 PNG 预览](docs/design/ui-previews-v2/)
 - **协议与 RPC 契约**：[protocol-and-rpc-contract.md](docs/architecture/protocol-and-rpc-contract.md)
 - **数据模型与防巨表**：[data-model-and-storage-bloat-guard.md](docs/architecture/data-model-and-storage-bloat-guard.md)

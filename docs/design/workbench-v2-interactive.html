@@ -6,27 +6,37 @@
 <title>Workbench · 高保真可点击交互稿（自主闭环原型）</title>
 <style>
 :root {
-  --bg: #131210;
-  --bg-side: #191815;
-  --card: #1D1C19;
-  --card-alt: #24221E;
-  --well: #0F0E0C;
-  --border: #2B2822;
-  --hairline: rgba(255, 248, 235, 0.055);
-  --text: #F2EFE9;
-  --text-sec: #B7B1A6;
-  --text-muted: #8C8579;
-  --accent: #F2A33B;
-  --accent-hover: #F8B557;
-  --accent-soft: #F6BD68;
-  --accent-ink: #1B1307;
-  --stone: #A99B85;
-  --ok: #3CC98A;
-  --ok-soft: #4AD897;
+  --bg: #10151C;
+  --bg-side: #161D27;
+  --card: #1C2530;
+  --card-alt: #253140;
+  --well: #0B1017;
+  --border: #2E3B4C;
+  --hairline: rgba(125,170,215,0.10);
+  --text: #EDF3FA;
+  --text-sec: #B0BECD;
+  --text-muted: #8696A8;
+  --accent: #38BDF8;
+  --accent-hover: #5CCBFC;
+  --accent-soft: #6DD4FF;
+  --accent-ink: #06202E;
+  --ok: #34D399;
+  --ok-soft: #4FE0AB;
   --warn: #F2B44A;
-  --bad: #EF6461;
-  --bad-soft: #F57B78;
-  --cyan: #5AB0E8;
+  --bad: #F26D6D;
+  --bad-soft: #FA8585;
+  --cyan: #7DD3FC;
+  --driver: #D8B273;
+  --track-bg: #0E141C;
+  --seg-active: #17384E;
+  --chip-bg: #1E2C3B;
+  --sub-card: #17202B;
+  --btn-sec: #232F3D;
+  --btn-sec-hover: #2E3C4D;
+  --modal-bg: #18212C;
+  --modal-border: #364557;
+  --gate-bg: #211D14;
+  --code-fg: #EAE0CE;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
   --mono: "SF Mono", Menlo, "JetBrains Mono", monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -48,18 +58,18 @@ button, input, textarea, select { font-family: inherit; color: inherit; }
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 7px 13px; border-radius: 9px; font-size: 12.5px; font-weight: 500;
   border: 1px solid transparent; background: transparent; cursor: pointer;
-  transition: background .16s var(--ease-out), border-color .16s var(--ease-out), color .16s var(--ease-out), transform .14s var(--ease-out), box-shadow .16s var(--ease-out);
+  transition: background .2s var(--ease-out), border-color .16s var(--ease-out), color .16s var(--ease-out), transform .14s var(--ease-out), box-shadow .16s var(--ease-out);
   white-space: nowrap; user-select: none; line-height: 1.2;
 }
 .btn:active { transform: scale(0.97); }
-.btn:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(246, 189, 104, 0.65); }
+.btn:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-soft) 65%, transparent); }
 .btn-primary {
   background: var(--accent); color: var(--accent-ink); font-weight: 600;
-  border-color: rgba(255, 216, 138, 0.5);
+  border-color: color-mix(in srgb, var(--accent-soft) 48%, transparent);
 }
 .btn-primary:hover { background: var(--accent-hover); }
-.btn-secondary { background: #262420; color: var(--text); border-color: rgba(255,255,255,0.085); }
-.btn-secondary:hover { background: #333029; }
+.btn-secondary { background: var(--btn-sec); color: var(--text); border-color: var(--hairline); }
+.btn-secondary:hover { background: var(--btn-sec-hover); }
 .btn-ghost { color: var(--text-sec); }
 .btn-ghost:hover { background: rgba(255,255,255,0.065); color: var(--text); }
 .btn-danger { background: rgba(239,100,97,0.10); color: var(--bad-soft); border-color: rgba(239,100,97,0.25); }
@@ -78,16 +88,16 @@ button, input, textarea, select { font-family: inherit; color: inherit; }
 }
 .pill::before { content: ""; width: 5.5px; height: 5.5px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .pill-nodot::before { display: none; }
-.pill-accent { color: var(--accent-soft); background: rgba(242,163,59,0.13); border-color: rgba(246,189,104,0.2); }
-.pill-warn { color: var(--warn); background: rgba(242,180,74,0.12); border-color: rgba(242,180,74,0.24); }
-.pill-ok { color: var(--ok-soft); background: rgba(60,201,138,0.12); border-color: rgba(74,216,151,0.22); }
-.pill-bad { color: var(--bad-soft); background: rgba(239,100,97,0.12); border-color: rgba(245,123,120,0.24); }
+.pill-accent { color: var(--accent-soft); background: color-mix(in srgb, var(--accent) 13%, transparent); border-color: color-mix(in srgb, var(--accent-soft) 22%, transparent); }
+.pill-warn { color: var(--warn); background: rgba(242,180,74,0.12); border-color: rgba(242,180,74,0.26); }
+.pill-ok { color: var(--ok-soft); background: color-mix(in srgb, var(--ok) 12%, transparent); border-color: color-mix(in srgb, var(--ok-soft) 22%, transparent); }
+.pill-bad { color: var(--bad-soft); background: rgba(239,100,97,0.12); border-color: rgba(245,123,120,0.26); }
 .pill-muted { color: var(--text-muted); background: rgba(255,255,255,0.05); }
 .pill-cyan { color: var(--cyan); background: rgba(90,176,232,0.12); border-color: rgba(90,176,232,0.24); }
 
 .chip {
   display: inline-flex; align-items: center; padding: 2.5px 8px; border-radius: 6px;
-  background: #25221C; color: var(--accent-soft); font-family: var(--mono); font-size: 10.5px;
+  background: var(--chip-bg); color: var(--accent-soft); font-family: var(--mono); font-size: 10.5px;
 }
 .kbd {
   display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 5px;
@@ -99,7 +109,7 @@ button, input, textarea, select { font-family: inherit; color: inherit; }
 /* Segmented */
 .seg {
   display: inline-flex; align-items: center; gap: 3px; padding: 3px;
-  border-radius: 10px; background: #11100E; border: 1px solid var(--hairline);
+  border-radius: 10px; background: var(--track-bg); border: 1px solid var(--hairline);
 }
 .seg-item {
   padding: 4px 10px; border-radius: 7.5px; font-size: 11.5px; font-weight: 500;
@@ -107,23 +117,23 @@ button, input, textarea, select { font-family: inherit; color: inherit; }
   transition: background .15s var(--ease-out), color .15s var(--ease-out);
 }
 .seg-item:hover { color: var(--text-sec); }
-.seg-item.on { background: #2F2A22; color: var(--accent-soft); }
+.seg-item.on { background: var(--seg-active); color: var(--accent-soft); }
 
 /* Inputs */
 .input {
   width: 100%; background: var(--well); color: var(--text);
-  border: 1px solid #322E28; border-radius: 9px; padding: 8px 11px;
+  border: 1px solid var(--border); border-radius: 9px; padding: 8px 11px;
   font-size: 13px; line-height: 1.4; outline: none;
   transition: border-color .16s, box-shadow .16s, background .16s;
 }
 .input::placeholder { color: #8C8579; }
 .input:hover { border-color: #4C453A; }
-.input:focus { border-color: var(--accent); box-shadow: 0 0 0 2.5px rgba(242,163,59,0.22); }
+.input:focus { border-color: var(--accent); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 22%, transparent); }
 textarea.input { resize: vertical; min-height: 52px; }
 
 /* Cards */
 .card { background: var(--card); border: 1px solid var(--hairline); border-radius: 12px; }
-.well-box { background: var(--well); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px 11px; font-family: var(--mono); font-size: 12px; color: #E8DCC6; user-select: text; overflow-x: auto; }
+.well-box { background: var(--well); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px 11px; font-family: var(--mono); font-size: 12px; color: var(--code-fg); user-select: text; overflow-x: auto; }
 
 /* App frame (1480x940 exact) */
 .app-frame {
@@ -153,8 +163,8 @@ textarea.input { resize: vertical; min-height: 52px; }
 .conn-dot.off { background: var(--bad); }
 .omni-trigger {
   width: 196px; display: flex; align-items: center; gap: 7px;
-  padding: 5.5px 10px; border-radius: 9px; background: #11100E;
-  border: 1px solid #322E28; cursor: pointer; transition: all .15s;
+  padding: 5.5px 10px; border-radius: 9px; background: var(--track-bg);
+  border: 1px solid var(--border); cursor: pointer; transition: all .15s;
 }
 .omni-trigger:hover { background: #1B1915; border-color: rgba(242,163,59,0.4); }
 .omni-trigger .ph { font-size: 11.5px; color: var(--text-muted); flex: 1; text-align: left; }
@@ -166,7 +176,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 }
 .sb-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 10px; }
 .sb-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; }
-.count-badge { padding: 1px 7px; border-radius: 999px; background: #27241E; font-family: var(--mono); font-size: 10.5px; color: var(--text-sec); font-weight: 400; }
+.count-badge { padding: 1px 7px; border-radius: 999px; background: var(--chip-bg); font-family: var(--mono); font-size: 10.5px; color: var(--text-sec); font-weight: 400; }
 .sb-pad { padding: 0 12px 8px; }
 .sb-search { height: 32px; font-size: 12px; padding: 6px 10px; }
 .sb-seg { display: flex; width: 100%; }
@@ -185,7 +195,7 @@ textarea.input { resize: vertical; min-height: 52px; }
   transition: background .16s, border-color .16s;
 }
 .task-item:hover { background: rgba(255,255,255,0.035); }
-.task-item.sel { background: rgba(242,163,59,0.11); border-color: rgba(242,163,59,0.26); }
+.task-item.sel { background: color-mix(in srgb, var(--accent) 11%, transparent); border-color: color-mix(in srgb, var(--accent) 26%, transparent); }
 .ti-dot-col { width: 14px; padding-top: 4px; display: flex; justify-content: center; flex-shrink: 0; }
 .ti-dot { width: 7.5px; height: 7.5px; border-radius: 50%; background: var(--text-muted); }
 .ti-diamond { color: var(--warn); font-size: 10.5px; line-height: 1; }
@@ -196,7 +206,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .ti-time { font-size: 10px; color: var(--text-muted); flex-shrink: 0; }
 .ti-phase { font-size: 11.2px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ti-meta { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
-.ti-driver { color: #C9A56B; }
+.ti-driver { color: var(--driver); }
 
 .sb-tools { border-top: 1px solid var(--hairline); padding: 8px; display: flex; flex-direction: column; gap: 1px; }
 .sb-tools-label { padding: 8px 4px 4px; font-size: 10.5px; color: var(--text-muted); }
@@ -207,7 +217,7 @@ textarea.input { resize: vertical; min-height: 52px; }
   transition: background .15s, color .15s;
 }
 .tool-row:hover { background: rgba(255,255,255,0.04); }
-.tool-row.on { background: rgba(242,163,59,0.10); color: var(--accent-soft); }
+.tool-row.on { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent-soft); }
 .tool-row .ic { color: #B3A48C; width: 15px; height: 15px; }
 .win-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 2px 2px; font-size: 10.5px; color: var(--text-muted); }
 
@@ -227,7 +237,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .pl-stage { display: flex; align-items: center; gap: 6px; }
 .pl-node {
   width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  font-size: 9.5px; font-weight: 700; border: 1px solid #3A352C; background: #1E1C18; color: var(--text-muted);
+  font-size: 9.5px; font-weight: 700; border: 1px solid var(--border); background: var(--sub-card); color: var(--text-muted);
   flex-shrink: 0; transition: all .25s var(--ease-out);
 }
 .pl-label { font-size: 11.5px; font-weight: 500; color: var(--text-muted); white-space: nowrap; }
@@ -258,7 +268,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 
 .gate-strip { padding: 10px 20px 0; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 .gate-card {
-  background: #1F1B14; border: 1px solid rgba(242,180,74,0.36); border-radius: 12px;
+  background: var(--gate-bg); border: 1px solid rgba(242,180,74,0.36); border-radius: 12px;
   padding: 14px; display: flex; flex-direction: column; gap: 10px;
   box-shadow: 0 2px 8px rgba(0,0,0,0.25);
   animation: gateDrop .38s var(--ease-spring) both;
@@ -275,8 +285,8 @@ textarea.input { resize: vertical; min-height: 52px; }
 .session-wrap { flex: 1; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .timeline { flex: 1; overflow-y: auto; padding: 2px; display: flex; flex-direction: column; gap: 10px; }
 .tl-user {
-  align-self: flex-end; max-width: 680px; background: rgba(242,163,59,0.12);
-  border: 1px solid rgba(242,163,59,0.24); border-radius: 14px; padding: 10px 14px;
+  align-self: flex-end; max-width: 680px; background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent); border-radius: 14px; padding: 10px 14px;
   display: flex; flex-direction: column; gap: 5px; animation: fadeUp .35s var(--ease-spring) both;
 }
 .tl-user-lbl { font-size: 11px; color: var(--accent-soft); }
@@ -296,7 +306,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .md-table td code { background: transparent; padding: 0; color: #E8DCC6; }
 
 .tool-card {
-  background: #191815; border: 1px solid var(--hairline); border-radius: 10px;
+  background: var(--sub-card); border: 1px solid var(--hairline); border-radius: 10px;
   overflow: hidden; animation: fadeUp .3s var(--ease-out) both;
 }
 .tool-card.fail { border-color: rgba(239,100,97,0.35); }
@@ -334,7 +344,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .stream-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: breathe 1.2s infinite; }
 
 .composer {
-  background: #1C1B18; border: 1px solid #3B362D; border-radius: 14px; padding: 11px;
+  background: var(--modal-bg); border: 1px solid var(--modal-border); border-radius: 14px; padding: 11px;
   display: flex; flex-direction: column; gap: 8px; box-shadow: 0 10px 28px rgba(0,0,0,0.28); flex-shrink: 0;
 }
 .composer-top { display: flex; align-items: center; justify-content: space-between; }
@@ -349,7 +359,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .diff-body { flex: 1; display: flex; gap: 10px; min-height: 0; }
 .diff-files { width: 220px; flex-shrink: 0; background: #181714; border: 1px solid var(--hairline); border-radius: 10px; padding: 10px; overflow-y: auto; }
 .diff-file { padding: 8px 10px; border-radius: 8px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; margin-bottom: 4px; }
-.diff-file.on { background: #2F2A22; }
+.diff-file.on { background: var(--seg-active); }
 .diff-file:hover { background: rgba(255,255,255,0.04); }
 .diff-file-name { font-family: var(--mono); font-size: 11.5px; color: var(--text); font-weight: 600; }
 .diff-file-path { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
@@ -383,7 +393,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 .modal {
-  background: #1C1B18; border: 1px solid #453F35; border-radius: 14px;
+  background: var(--modal-bg); border: 1px solid var(--modal-border); border-radius: 14px;
   box-shadow: 0 28px 80px rgba(0,0,0,0.6); overflow: hidden;
   display: flex; flex-direction: column; max-height: 88%;
   animation: modalZoom .32s var(--ease-spring) both;
@@ -401,7 +411,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .toast-stack { position: absolute; right: 20px; bottom: 38px; z-index: 3500; display: flex; flex-direction: column; gap: 8px; max-width: 560px; pointer-events: none; }
 .toast {
   display: flex; align-items: center; gap: 10px; padding: 10px 14px;
-  background: #24211B; border: 1px solid rgba(242,163,59,0.4); border-radius: 12px;
+  background: var(--modal-bg); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 12px;
   box-shadow: 0 12px 32px rgba(0,0,0,0.45); font-size: 12px; color: var(--text);
   animation: toastIn .35s var(--ease-spring) both; pointer-events: auto;
 }
@@ -415,7 +425,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 @keyframes shakeX { 0%,100%{transform:translateX(0)} 15%{transform:translateX(-8px)} 35%{transform:translateX(8px)} 55%{transform:translateX(-6px)} 75%{transform:translateX(5px)} }
 
 /* Terminal mock */
-.term-box { flex: 1; min-height: 0; background: #0F0E0C; border: 1px solid var(--hairline); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
+.term-box { flex: 1; min-height: 0; background: var(--well); border: 1px solid var(--hairline); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
 .term-scroll { flex: 1; overflow-y: auto; padding: 14px 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #D8D1C4; white-space: pre-wrap; }
 .term-input-row { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-family: var(--mono); font-size: 12.5px; }
 .term-input { flex: 1; background: transparent; border: none; outline: none; color: var(--text); font-family: var(--mono); font-size: 12.5px; }
@@ -494,9 +504,16 @@ body { background: #0B0A09; }
   <button class="btn btn-secondary btn-sm" data-act="stop-demo">⏸ 停止</button>
   <button class="btn btn-ghost btn-sm" data-act="reset-demo">↺ 重置演示数据</button>
   <button class="btn btn-secondary btn-sm" data-act="toggle-drawer">交互标注 / 状态机（?）</button>
+  <div class="seg" style="margin-left:2px">
+    <button class="seg-item proto-theme-btn on" data-theme-preset="glacier">冰川青蓝</button>
+    <button class="seg-item proto-theme-btn" data-theme-preset="monochrome">曜石月白</button>
+    <button class="seg-item proto-theme-btn" data-theme-preset="copper">熔岩暖铜</button>
+    <button class="seg-item proto-theme-btn" data-theme-preset="violet">星云紫晶</button>
+  </div>
   <span style="flex:1"></span>
   <a class="nav-a" href="./workbench-v2-ui-design.html">← 视觉设计稿</a>
-  <a class="nav-a" href="../screenshots/nsh/gallery.html">原生实拍截图 ↗</a>
+  <a class="nav-a" href="../screenshots/nsh/themes/index.html">原生主题实拍 ↗</a>
+  <a class="nav-a" href="../screenshots/nsh/gallery.html">17 张画廊 ↗</a>
 </div>
 
 <div class="proto-stage">
@@ -674,9 +691,9 @@ const CODE_FILES = {
 
 function initialTermLines() {
   return [
-    { t: "Workbench Embedded Shell · zsh 5.9 · PTY (/dev/ttys004)", c: "#8C8579" },
-    { t: "目录：/Users/tbd/Git/FutuClient2", c: "#8C8579" },
-    { t: "输入 help 查看支持的演示命令，输入 ./verify.sh 运行验收。", c: "#C9A56B" },
+    { t: "Workbench Embedded Shell · zsh 5.9 · PTY (/dev/ttys004)", c: "var(--text-muted)" },
+    { t: "目录：/Users/tbd/Git/FutuClient2", c: "var(--text-muted)" },
+    { t: "输入 help 查看支持的演示命令，输入 ./verify.sh 运行验收。", c: "var(--driver)" },
   ];
 }
 
@@ -787,6 +804,7 @@ function initialTasks() {
 }
 
 const state = {
+  themeId: "glacier",
   activeTab: "task",
   selectedId: "t_gate",
   detailTab: "session",
@@ -938,6 +956,180 @@ function mdLite(md) {
 }
 
 
+const PROTO_THEMES = {
+  "glacier": {
+    "id": "glacier",
+    "name": "冰川青蓝",
+    "tag": "默认推荐 · 冰川蓝主行动 + 琥珀专属门禁",
+    "desc": "冷岩青灰底配冰川蓝主按钮（深海墨字），清爽通透、工程感强，彻底消除主色与门禁警示色撞车。",
+    "vars": {
+      "--bg": "#10151C",
+      "--bg-side": "#161D27",
+      "--card": "#1C2530",
+      "--card-alt": "#253140",
+      "--well": "#0B1017",
+      "--border": "#2E3B4C",
+      "--hairline": "rgba(125,170,215,0.10)",
+      "--text": "#EDF3FA",
+      "--text-sec": "#B0BECD",
+      "--text-muted": "#8696A8",
+      "--accent": "#38BDF8",
+      "--accent-hover": "#5CCBFC",
+      "--accent-soft": "#6DD4FF",
+      "--accent-ink": "#06202E",
+      "--ok": "#34D399",
+      "--ok-soft": "#4FE0AB",
+      "--warn": "#F2B44A",
+      "--bad": "#F26D6D",
+      "--bad-soft": "#FA8585",
+      "--cyan": "#7DD3FC",
+      "--driver": "#D8B273",
+      "--track-bg": "#0E141C",
+      "--seg-active": "#17384E",
+      "--chip-bg": "#1E2C3B",
+      "--sub-card": "#17202B",
+      "--btn-sec": "#232F3D",
+      "--btn-sec-hover": "#2E3C4D",
+      "--modal-bg": "#18212C",
+      "--modal-border": "#364557",
+      "--gate-bg": "#211D14",
+      "--code-fg": "#EAE0CE"
+    }
+  },
+  "monochrome": {
+    "id": "monochrome",
+    "name": "曜石月白",
+    "tag": "极简黑白灰 · 月白实心按钮",
+    "desc": "纯中性深灰底配月白实心按钮与纯白高亮，颜色只在验收、门禁、错误等语义状态出现，极致克制。",
+    "vars": {
+      "--bg": "#131416",
+      "--bg-side": "#191A1D",
+      "--card": "#202125",
+      "--card-alt": "#282A2F",
+      "--well": "#0D0E10",
+      "--border": "#32353C",
+      "--hairline": "rgba(255,255,255,0.055)",
+      "--text": "#F3F5F8",
+      "--text-sec": "#B7BBC4",
+      "--text-muted": "#8E939F",
+      "--accent": "#F0F4FA",
+      "--accent-hover": "#FFFFFF",
+      "--accent-soft": "#FFFFFF",
+      "--accent-ink": "#111317",
+      "--ok": "#34D399",
+      "--ok-soft": "#4AD897",
+      "--warn": "#F2B44A",
+      "--bad": "#EF6461",
+      "--bad-soft": "#F57B78",
+      "--cyan": "#7CC4FA",
+      "--driver": "#B8C4D6",
+      "--track-bg": "#0F1013",
+      "--seg-active": "#2C2F37",
+      "--chip-bg": "#26282E",
+      "--sub-card": "#1A1B1F",
+      "--btn-sec": "#282A30",
+      "--btn-sec-hover": "#34373F",
+      "--modal-bg": "#1C1D22",
+      "--modal-border": "#3C3F48",
+      "--gate-bg": "#211D14",
+      "--code-fg": "#EAE0CE"
+    }
+  },
+  "copper": {
+    "id": "copper",
+    "name": "熔岩暖铜",
+    "tag": "暖色进阶 · 赤铜橘替代黄琥珀",
+    "desc": "赤铜橘（#EE734A，偏橘而非黄琥珀）替代旧版琥珀主色，保留手作工坊的温度，同时与金黄门禁色拉开层次。",
+    "vars": {
+      "--bg": "#141312",
+      "--bg-side": "#1A1817",
+      "--card": "#211E1C",
+      "--card-alt": "#2A2623",
+      "--well": "#0D0C0B",
+      "--border": "#353029",
+      "--hairline": "rgba(255,240,220,0.06)",
+      "--text": "#F5F1EB",
+      "--text-sec": "#C0B8AE",
+      "--text-muted": "#968D81",
+      "--accent": "#EE734A",
+      "--accent-hover": "#FB8660",
+      "--accent-soft": "#FFA07E",
+      "--accent-ink": "#221007",
+      "--ok": "#3CC98A",
+      "--ok-soft": "#4AD897",
+      "--warn": "#F2B44A",
+      "--bad": "#EF5350",
+      "--bad-soft": "#FF7A76",
+      "--cyan": "#5AB0E8",
+      "--driver": "#D8B273",
+      "--track-bg": "#100F0E",
+      "--seg-active": "#352720",
+      "--chip-bg": "#2A2521",
+      "--sub-card": "#1B1917",
+      "--btn-sec": "#2A2521",
+      "--btn-sec-hover": "#37302A",
+      "--modal-bg": "#1E1B19",
+      "--modal-border": "#423A32",
+      "--gate-bg": "#211D14",
+      "--code-fg": "#EAE0CE"
+    }
+  },
+  "violet": {
+    "id": "violet",
+    "name": "星云紫晶",
+    "tag": "薰衣草紫 · 明亮通透冷紫",
+    "desc": "更明亮通透的紫晶色（#9B8AFB）配深紫岩灰底，告别旧版深靛蓝的沉闷，适合偏爱冷紫色的开发者。",
+    "vars": {
+      "--bg": "#13131A",
+      "--bg-side": "#191922",
+      "--card": "#20202C",
+      "--card-alt": "#292938",
+      "--well": "#0C0C12",
+      "--border": "#333246",
+      "--hairline": "rgba(180,175,255,0.07)",
+      "--text": "#F2F2FA",
+      "--text-sec": "#BDBDD4",
+      "--text-muted": "#9292AE",
+      "--accent": "#9B8AFB",
+      "--accent-hover": "#B0A2FF",
+      "--accent-soft": "#C4B8FF",
+      "--accent-ink": "#1A1238",
+      "--ok": "#34D399",
+      "--ok-soft": "#4AD897",
+      "--warn": "#F2B44A",
+      "--bad": "#F26D6D",
+      "--bad-soft": "#FA8585",
+      "--cyan": "#5AB0E8",
+      "--driver": "#9CC8F5",
+      "--track-bg": "#0E0E15",
+      "--seg-active": "#2D2849",
+      "--chip-bg": "#262438",
+      "--sub-card": "#1B1B26",
+      "--btn-sec": "#262535",
+      "--btn-sec-hover": "#323047",
+      "--modal-bg": "#1C1B28",
+      "--modal-border": "#3E3B58",
+      "--gate-bg": "#211D14",
+      "--code-fg": "#EAE0CE"
+    }
+  }
+};
+
+function applyProtoTheme(id) {
+  if (!PROTO_THEMES[id]) id = "glacier";
+  const vars = PROTO_THEMES[id].vars;
+  for (const [k, v] of Object.entries(vars)) {
+    document.documentElement.style.setProperty(k, v);
+  }
+  state.themeId = id;
+  document.querySelectorAll("[data-theme-preset]").forEach(el => {
+    if (el.classList.contains("proto-theme-btn")) {
+      el.classList.toggle("on", el.dataset.themePreset === id);
+    }
+  });
+}
+
+
 function pipelineHTML(states) {
   let out = '<div class="pipeline">';
   for (let i = 0; i < 4; i++) {
@@ -986,7 +1178,7 @@ function updateSidebar() {
   document.getElementById("sb-gate-holder").innerHTML = openGates > 0
     ? `<button class="gate-banner" data-act="focus-gates" style="width:calc(100% - 20px)">◆ ${openGates} 个门禁待你裁决 · ${state.taskFilter === "gates" ? "显示全部" : "一键聚焦"}</button>`
     : "";
-  const dotColor = s => ({ running: "#F2A33B", verifying: "#F2A33B", repairing: "#F2A33B", done: "#3CC98A", failed: "#EF6461", paused: "#F2B44A" }[s] || "#8C8579");
+  const dotColor = s => ({ running: "var(--accent)", verifying: "var(--accent)", repairing: "var(--accent)", done: "#3CC98A", failed: "#EF6461", paused: "#F2B44A" }[s] || "#8C8579");
   const list = filteredTasks();
   document.getElementById("sb-tasks").innerHTML = list.length ? list.map(t => {
     const sel = state.activeTab === "task" && t.id === state.selectedId;
@@ -1165,7 +1357,7 @@ function detailSkeleton(dt) {
   }
   if (dt === "terminal") {
     return `<div class="term-box">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-bottom:1px solid var(--hairline);background:#161512;font-size:11.5px">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-bottom:1px solid var(--hairline);background:var(--sub-card);font-size:11.5px">
         <span class="mono sec">zsh · 真 PTY 交互会话（演示沙箱模拟）</span>
         <button class="btn btn-ghost btn-xs" data-act="open-float" data-kind="term">弹出独立窗口 ↗</button>
       </div>
@@ -1265,9 +1457,9 @@ function diffRowsHTML(fileName, layout) {
 
 function diffCodeHTML(fileName, layout, isFull) {
   if (isFull) {
-    return DIFF_FILES.map(f => `<div style="padding:7px 14px;background:#1B1A17;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);font-size:11.5px;font-weight:600">${f.path}</div><div class="diff-hunk">@@ src/${f.name} @@</div>${diffRowsHTML(f.name, layout)}`).join("");
+    return DIFF_FILES.map(f => `<div style="padding:7px 14px;background:var(--sub-card);border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);font-size:11.5px;font-weight:600">${f.path}</div><div class="diff-hunk">@@ src/${f.name} @@</div>${diffRowsHTML(f.name, layout)}`).join("");
   }
-  return `<div style="padding:8px 14px;border-bottom:1px solid var(--hairline);display:flex;justify-content:space-between;background:#181714"><span class="mono" style="font-size:11.5px">${fileName.startsWith("src/") || fileName === "result.txt" ? "" : "src/"}${fileName}</span><span class="muted mono" style="font-size:10.5px">${layout === "split" ? "Split 并排审阅" : "Unified 统一视图"}</span></div><div class="diff-hunk">@@ -12,9 +12,16 @@ ${fileName}</div>${diffRowsHTML(fileName, layout)}`;
+  return `<div style="padding:8px 14px;border-bottom:1px solid var(--hairline);display:flex;justify-content:space-between;background:var(--sub-card)"><span class="mono" style="font-size:11.5px">${fileName.startsWith("src/") || fileName === "result.txt" ? "" : "src/"}${fileName}</span><span class="muted mono" style="font-size:10.5px">${layout === "split" ? "Split 并排审阅" : "Unified 统一视图"}</span></div><div class="diff-hunk">@@ -12,9 +12,16 @@ ${fileName}</div>${diffRowsHTML(fileName, layout)}`;
 }
 
 function renderDiffDynamic(t) {
@@ -1346,7 +1538,7 @@ function renderVerifyDynamic(t) {
         <div><div style="font-size:14px;font-weight:700">${state.mobileOs === "ios" ? "iOS 27 · iPhone 17 Pro" : "Android 35 · Pixel 9"} 验证证据</div><div class="muted" style="font-size:11.5px;margin-top:3px">租约互斥保护 · 无窗口启动 · 原始截图自动挂接证据链</div></div>
         <span class="pill ${state.mobileRunning ? "pill-accent" : "pill-ok"}">${state.mobileRunning ? "验证执行中" : (state.mobileHasRun ? "独立验收通过" : "待运行")}</span>
       </div>
-      <div class="card" style="padding:4px 12px;background:#181714">${stepHtml}</div>
+      <div class="card" style="padding:4px 12px;background:var(--sub-card)">${stepHtml}</div>
       <div style="display:flex;gap:24px;justify-content:center;align-items:flex-start">
         ${state.mobileHasRun || state.mobileRunning ? phoneMockHTML(state.mobileOs, state.mobileStepIdx >= 5) : ""}
       </div>
@@ -1374,9 +1566,9 @@ function renderContextDynamic(t) {
     h.innerHTML = `<div class="g3" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
       <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px">
         <div style="font-size:13.5px;font-weight:600">假设与证据账本</div>
-        <div class="card" style="padding:11px 12px;background:#191815"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:600;font-size:12px">重试必须使用订单级稳定幂等键</span><span class="pill pill-ok">已证实</span></div><div class="mono" style="font-size:10.5px;color:var(--text-muted);margin-top:6px">证据: PaymentGateway.swift:L14 · verify.sh case#3</div></div>
-        <div class="card" style="padding:11px 12px;background:#191815"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:600;font-size:12px">退避无上限会造成弱网长尾堆积</span><span class="pill pill-ok">已证实</span></div><div class="mono" style="font-size:10.5px;color:var(--text-muted);margin-top:6px">证据: RetryPolicy.kt · p99 延迟 1.92s</div></div>
-        <div class="card" style="padding:11px 12px;background:#191815"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:600;font-size:12px">3D Secure 回跳页面刷新率低于阈值</span><span class="pill pill-accent">待验证</span></div><div class="mono" style="font-size:10.5px;color:var(--text-muted);margin-top:6px">验证计划: 下次模拟器弱网场景验证</div></div>
+        <div class="card" style="padding:11px 12px;background:var(--sub-card)"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:600;font-size:12px">重试必须使用订单级稳定幂等键</span><span class="pill pill-ok">已证实</span></div><div class="mono" style="font-size:10.5px;color:var(--text-muted);margin-top:6px">证据: PaymentGateway.swift:L14 · verify.sh case#3</div></div>
+        <div class="card" style="padding:11px 12px;background:var(--sub-card)"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:600;font-size:12px">退避无上限会造成弱网长尾堆积</span><span class="pill pill-ok">已证实</span></div><div class="mono" style="font-size:10.5px;color:var(--text-muted);margin-top:6px">证据: RetryPolicy.kt · p99 延迟 1.92s</div></div>
+        <div class="card" style="padding:11px 12px;background:var(--sub-card)"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:600;font-size:12px">3D Secure 回跳页面刷新率低于阈值</span><span class="pill pill-accent">待验证</span></div><div class="mono" style="font-size:10.5px;color:var(--text-muted);margin-top:6px">验证计划: 下次模拟器弱网场景验证</div></div>
       </div>
       <div class="card" style="padding:16px"><div style="font-size:13.5px;font-weight:600;margin-bottom:10px">决策记录（已持久化跨会话共享）</div>
         <div class="kv-line"><span class="mono sec">D-01</span><span style="flex:1;margin-left:12px">幂等键前缀统一 pay-&lt;orderId&gt;，禁止每次重试随机生成</span></div>
@@ -1389,7 +1581,7 @@ function renderContextDynamic(t) {
       <div style="font-size:14px;font-weight:700">本轮执行计划与 DAG</div>
       ${["梳理扣款与重试并发路径、确定幂等键契约", "实现 PaymentGateway / RetryPolicy 幂等与退避保护", "独立运行 ./verify.sh 验收，失败自动自修复", "经门禁批准后进行分支交付与移动端验证"].map((s, i) => {
         const done = t.stages[i] === "done";
-        return `<div class="card" style="padding:10px 12px;background:#191815;display:flex;justify-content:space-between;align-items:center"><span style="font-size:12.5px">${done ? "✓" : "○"} ${s}</span>${statusPill(done ? "done" : (t.stages[i] === "active" ? "running" : (t.stages[i] === "blocked" ? "waiting_gate" : "ready")))}</div>`;
+        return `<div class="card" style="padding:10px 12px;background:var(--sub-card);display:flex;justify-content:space-between;align-items:center"><span style="font-size:12.5px">${done ? "✓" : "○"} ${s}</span>${statusPill(done ? "done" : (t.stages[i] === "active" ? "running" : (t.stages[i] === "blocked" ? "waiting_gate" : "ready")))}</div>`;
       }).join("")}
     </div>`;
   } else {
@@ -1398,7 +1590,7 @@ function renderContextDynamic(t) {
       <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px">
         <div style="font-size:13.5px;font-weight:600">假设与交接上下文</div>
         <p class="muted" style="font-size:12px;line-height:1.7">Super-agent 的核心是多 Harness 接力：omp 擅长主力编码闭环，ACP 协议可接入 Claude Code、Codex 等外部 Agent 做专项审查或特定语言开发。交接不是「重新复述一遍」，而是把已持久化的假设、决策与验证证据注入下一端。</p>
-        <div class="card" style="padding:12px;background:#191815;font-size:12px;line-height:1.8;color:var(--text-sec)">
+        <div class="card" style="padding:12px;background:var(--sub-card);font-size:12px;line-height:1.8;color:var(--text-sec)">
           <div>✓ 目标契约与验收命令（含防篡改保护清单）</div>
           <div>✓ 已证实 / 已证伪假设账本与决策记录</div>
           <div>✓ 当前工作区 Diff 文件清单与未提交改动摘要</div>
@@ -1452,7 +1644,7 @@ function boardHTML() {
     </div>
     <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
       <div style="font-size:13px;font-weight:600;margin-bottom:4px">全部任务</div>
-      ${state.tasks.map(t => `<div class="card" style="padding:12px 14px;background:#191815;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px" data-act="board-open-task" data-tid="${t.id}">
+      ${state.tasks.map(t => `<div class="card" style="padding:12px 14px;background:var(--sub-card);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px" data-act="board-open-task" data-tid="${t.id}">
         <div style="min-width:0;flex:1"><div style="font-size:13px;font-weight:600">${esc(t.title)}</div><div class="muted" style="font-size:11.5px;margin-top:4px">${esc(t.objective)}</div></div>
         <div class="mono" style="font-size:11px;color:var(--text-sec)">${esc(driverLabel(t.driver))} · #${t.attempt}/${t.maxAttempts}</div>
         ${statusPill(t.status)}
@@ -1505,7 +1697,7 @@ function mrHTML() {
     </div>
     <div style="display:grid;grid-template-columns:380px 1fr;gap:14px;flex:1;min-height:0">
       <div class="card" style="padding:10px;overflow:auto;display:flex;flex-direction:column;gap:6px">
-        ${state.mrs.map(m => `<div class="card" style="padding:11px 12px;cursor:pointer;background:${m.id === sel.id ? "rgba(242,163,59,.11)" : "#191815"};border-color:${m.id === sel.id ? "rgba(242,163,59,.3)" : "var(--hairline)"}" data-act="select-mr" data-mrid="${m.id}">
+        ${state.mrs.map(m => `<div class="card" style="padding:11px 12px;cursor:pointer;background:${m.id === sel.id ? "rgba(242,163,59,.11)" : "var(--sub-card)"};border-color:${m.id === sel.id ? "rgba(242,163,59,.3)" : "var(--hairline)"}" data-act="select-mr" data-mrid="${m.id}">
           <div style="display:flex;justify-content:space-between;gap:6px"><span style="font-size:12.5px;font-weight:600;line-height:1.4">${esc(m.title)}</span>${m.draft ? '<span class="pill pill-warn">Draft</span>' : '<span class="pill pill-ok">Ready</span>'}</div>
           <div class="mono" style="font-size:10.5px;color:var(--text-muted);margin-top:5px">!${m.id} · ${esc(m.branch)} · ${m.updated}</div>
         </div>`).join("")}
@@ -1526,7 +1718,7 @@ function codeHTML() {
   const colorLine = l => {
     const e = esc(l);
     if (/^\s*(\/\/|#|\/\/\/)/.test(l)) return `<span style="color:#7D766B">${e}</span>`;
-    return e.replace(/\b(public|final|class|struct|func|let|var|return|for|in|try|await|private|suspend|async|package|import|throw|if)\b/g, '<span style="color:#F6BD68">$1</span>');
+    return e.replace(/\b(public|final|class|struct|func|let|var|return|for|in|try|await|private|suspend|async|package|import|throw|if)\b/g, '<span style="color:var(--accent-soft)">$1</span>');
   };
   return `<div class="page-scroll" style="overflow:hidden">
     <div><div class="page-title">代码浏览</div><div class="page-sub">NSH 原生 Editor 语法高亮（此处为 HTML 交互稿预览），只读查看工程文件</div></div>
@@ -1546,6 +1738,13 @@ function settingsHTML() {
   const isWss = state.connMode === "wss";
   return `<div class="page-scroll">
     <div class="page-title">连接与设置</div>
+    <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">主题色外观</span><span class="accent-txt mono" style="font-size:12px">当前主题：${PROTO_THEMES[state.themeId].name}</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${Object.values(PROTO_THEMES).map(pt => `<button class="btn btn-sm ${pt.id === state.themeId ? "btn-primary" : "btn-secondary"}" data-theme-preset="${pt.id}"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${pt.vars["--accent"]};margin-right:5px"></span>${pt.name}</button>`).join("")}
+      </div>
+      <div class="muted" style="font-size:11.5px">所有主题共享「琥珀金 = 门禁待裁决」语义，与原生 Rust App 主题选择器一致。</div>
+    </div>
     <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px">
       <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">Server 连接与作用域</span>${statusPill("done")}</div>
       <div class="kv-line"><span class="muted">当前通道</span><span class="mono">${isWss ? "WSS · wss://workbench.example.local:8443/ws" : "UDS · ~/.workbench/wb.sock"}</span></div>
@@ -1576,9 +1775,9 @@ function omniModalHTML() {
         </div>
         <textarea class="input" id="input-omni-goal" placeholder="例如：给 iOS 结算确认页补上 3D Secure 回跳处理，并在模拟器跑通验收…" style="min-height:86px;font-size:14px;line-height:1.55"></textarea>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button class="btn btn-ghost btn-xs" style="background:#23211C" data-act="omni-preset" data-goal="优化 Android Compose 账单列表滑动帧率至 120fps">优化 Android 列表帧率</button>
-          <button class="btn btn-ghost btn-xs" style="background:#23211C" data-act="omni-preset" data-goal="修复支付超时重试导致的重复扣款并跑通幂等验收">修复支付重试幂等</button>
-          <button class="btn btn-ghost btn-xs" style="background:#23211C" data-act="omni-preset" data-goal="为结算确认页补充 VoiceOver 无障碍并在 iOS 模拟器验证">iOS 无障碍与验证</button>
+          <button class="btn btn-ghost btn-xs" style="background:var(--chip-bg)" data-act="omni-preset" data-goal="优化 Android Compose 账单列表滑动帧率至 120fps">优化 Android 列表帧率</button>
+          <button class="btn btn-ghost btn-xs" style="background:var(--chip-bg)" data-act="omni-preset" data-goal="修复支付超时重试导致的重复扣款并跑通幂等验收">修复支付重试幂等</button>
+          <button class="btn btn-ghost btn-xs" style="background:var(--chip-bg)" data-act="omni-preset" data-goal="为结算确认页补充 VoiceOver 无障碍并在 iOS 模拟器验证">iOS 无障碍与验证</button>
         </div>
         <div class="well-box" style="display:flex;flex-direction:column;gap:6px;font-family:var(--sans);font-size:11.5px;color:var(--text-sec);padding:10px 12px">
           <div style="display:flex;justify-content:space-between"><span class="muted">默认工程</span><span class="mono">/Users/tbd/Git/FutuClient2</span></div>
@@ -1658,7 +1857,7 @@ function shotZoomModalHTML() {
   return `<div class="overlay" data-overlay="shot">
     <div class="modal" style="width:620px;max-height:92%" data-modal-box="shot">
       <div class="modal-head"><div><div class="modal-title">移动端验证证据原图</div><div class="modal-sub">无头模拟器真实截图 · 已计入任务证据链</div></div><button class="btn btn-ghost btn-sm" data-act="close-shot">✕</button></div>
-      <div class="modal-body" style="align-items:center;background:#0F0E0C">${phoneMockHTML(state.mobileOs, true)}</div>
+      <div class="modal-body" style="align-items:center;background:var(--well)">${phoneMockHTML(state.mobileOs, true)}</div>
     </div>
   </div>`;
 }
@@ -1709,9 +1908,9 @@ function renderFloatWins() {
     const body = w.kind === "diff"
       ? `<div style="padding:8px 12px;border-bottom:1px solid var(--hairline);display:flex;gap:6px;align-items:center"><span class="muted" style="font-size:11px">共享选中任务 Diff：</span><span class="accent-txt" style="font-size:11.5px">${esc(selTask() ? selTask().title.slice(0, 22) : "")}</span></div><div class="diff-view" style="flex:1;border:none;border-radius:0">${diffCodeHTML("PaymentGateway.swift", state.diffLayout, false)}</div>`
       : `<div class="term-scroll" style="flex:1">${(selTask() ? selTask().termLines : []).map(l => `<div style="color:${l.c || "#D8D1C4"}">${esc(l.t)}</div>`).join("")}</div><div class="term-input-row"><span class="accent-txt">% </span><input class="term-input" data-float-term="${w.id}" placeholder="输入命令回车…" autocomplete="off"></div>`;
-    return `<div class="card" style="position:absolute;left:${w.x}px;top:${w.y}px;width:${w.w}px;height:${w.h}px;z-index:${w.z};box-shadow:0 28px 70px rgba(0,0,0,.6);background:#191815;border-color:#4A4337;display:flex;flex-direction:column;overflow:hidden;resize:both;min-width:420px;min-height:260px" data-float-win="${w.id}">
+    return `<div class="card" style="position:absolute;left:${w.x}px;top:${w.y}px;width:${w.w}px;height:${w.h}px;z-index:${w.z};box-shadow:0 28px 70px rgba(0,0,0,.6);background:var(--sub-card);border-color:#4A4337;display:flex;flex-direction:column;overflow:hidden;resize:both;min-width:420px;min-height:260px" data-float-win="${w.id}">
       <div class="float-drag" data-win-drag="${w.id}" style="height:34px;flex-shrink:0;background:#211F1B;border-bottom:1px solid var(--hairline);display:flex;align-items:center;justify-content:space-between;padding:0 12px;cursor:move;user-select:none">
-        <div style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600">${icon(w.kind === "diff" ? "code" : "terminal", 14, "#F6BD68")}<span>Workbench · ${w.kind === "diff" ? "独立 Diff 审阅" : "交互式终端"}</span></div>
+        <div style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600">${icon(w.kind === "diff" ? "code" : "terminal", 14, "var(--accent-soft)")}<span>Workbench · ${w.kind === "diff" ? "独立 Diff 审阅" : "交互式终端"}</span></div>
         <button class="btn btn-ghost btn-xs" data-act="close-float" data-wid="${w.id}">✕</button>
       </div>
       <div style="flex:1;min-height:0;display:flex;flex-direction:column">${body}</div>
@@ -1746,7 +1945,7 @@ function fsmSvg(t) {
     if (n === cur) {
       if (n === "done") return { fill: "rgba(60,201,138,0.16)", stroke: "#3CC98A", text: "#4AD897" };
       if (n === "pause" || n === "fail") return { fill: "rgba(239,100,97,0.14)", stroke: "#EF6461", text: "#F57B78" };
-      return { fill: "rgba(242,163,59,0.2)", stroke: "#F2A33B", text: "#F6BD68" };
+      return { fill: "rgba(242,163,59,0.2)", stroke: "#F2A33B", text: "var(--accent-soft)" };
     }
     if (n === "done" && cur === "done") return { fill: "rgba(60,201,138,0.12)", stroke: "#3CC98A", text: "#4AD897" };
     return { fill: "#1E1C18", stroke: "#343029", text: "#B7B1A6" };
@@ -1997,7 +2196,7 @@ async function runMissionLoop(t, opts = {}) {
 
   setStatus(t, "verifying", `第 1 轮独立验收：${vc}`, ["done", "done", "active", "pending"]);
   const okCmd = t.cwd;
-  t.termLines.push({ t: `$ cd ${okCmd} && ${vc}`, c: "#F6BD68" });
+  t.termLines.push({ t: `$ cd ${okCmd} && ${vc}`, c: "var(--accent-soft)" });
   const v1 = { kind: "tool", title: "bash", text: vc, state: "running", expanded: true };
   pushTl(t, v1);
   refreshAll();
@@ -2005,7 +2204,7 @@ async function runMissionLoop(t, opts = {}) {
   if (!flowAlive(t, runId)) return;
   v1.state = "fail";
   v1.text = `${vc}\nAssertionError: 首次超时重试后重复扣款（expected 1 charge, got 2）\n  at tests/idempotency_suite.py:118\nexit status 1`;
-  t.termLines.push({ t: "AssertionError: expected 1 charge, got 2\nexit status 1", c: "#F57B78" });
+  t.termLines.push({ t: "AssertionError: expected 1 charge, got 2\nexit status 1", c: "var(--bad-soft)" });
   pushTl(t, { kind: "verify", tone: "bad", title: "独立验收未通过（第 1 轮）", text: "独立验证进程判定 exit 1（不信 agent 自报），失败日志已回投触发第 2 轮自修复。" });
   refreshAll();
 
@@ -2024,7 +2223,7 @@ async function runMissionLoop(t, opts = {}) {
   if (!flowAlive(t, runId)) return;
   v2.state = "ok";
   v2.text = `${vc}\nOK: result=42 (all 14 assertions passed)\nexit 0`;
-  t.termLines.push({ t: "OK: result=42 (all 14 assertions passed)", c: "#4AD897" });
+  t.termLines.push({ t: "OK: result=42 (all 14 assertions passed)", c: "var(--ok-soft)" });
   pushTl(t, { kind: "verify", tone: "ok", title: "独立验收通过", text: "1 条独立验收命令全部通过 · 验证脚本哈希未变（未被篡改）" });
   t.spent = 0.34;
   refreshAll();
@@ -2251,7 +2450,7 @@ function runMobileVerifyFlow() {
 function runTermCommand(cmd, t) {
   if (!t) return;
   const c = cmd.trim();
-  t.termLines.push({ t: `tbd@Mac Workbench % ${cmd}`, c: "#F6BD68" });
+  t.termLines.push({ t: `tbd@Mac Workbench % ${cmd}`, c: "var(--accent-soft)" });
   const push = (txt, col) => t.termLines.push({ t: txt, c: col || "#D8D1C4" });
   if (c === "help") {
     push("支持命令：ls · pwd · git status · git diff --stat · ./verify.sh · clear");
@@ -2264,11 +2463,11 @@ function runTermCommand(cmd, t) {
   } else if (c === "git diff --stat") {
     push(" src/PaymentGateway.swift | 41 +++++++++++++++++++++++----\n src/RetryPolicy.kt       | 32 +++++++++++++++-----\n 2 files changed, 60 insertions(+), 13 deletions(-)");
   } else if (c === "./verify.sh" || c === "bash ./verify.sh") {
-    push("OK: result=42 (all 14 assertions passed)", "#4AD897");
+    push("OK: result=42 (all 14 assertions passed)", "var(--ok-soft)");
   } else if (c === "clear") {
     t.termLines = [];
   } else {
-    push(`zsh: command not found: ${c}（输入 help 查看支持的命令）`, "#8C8579");
+    push(`zsh: command not found: ${c}（输入 help 查看支持的命令）`, "var(--text-muted)");
   }
 }
 
@@ -2367,6 +2566,12 @@ function applyHarnessSwitch(t, target) {
 }
 
 document.addEventListener("click", e => {
+  const themeBtn = e.target.closest("[data-theme-preset]");
+  if (themeBtn) {
+    applyProtoTheme(themeBtn.dataset.themePreset);
+    if (state.activeTab === "settings") renderMain(true);
+    return;
+  }
   const toolNav = e.target.closest("[data-tool-nav]");
   if (toolNav) {
     state.activeTab = toolNav.dataset.toolNav;
@@ -2804,6 +3009,7 @@ window.addEventListener("resize", fitPrototype);
 
 function applyUrlPreset() {
   const q = new URLSearchParams(location.search);
+  applyProtoTheme(q.get("theme") || "glacier");
   if (q.get("still") === "1") state.runningStreams = false;
   const st = q.get("state");
   if (st === "diff") { state.selectedId = "t_gate"; state.detailTab = "changes"; }
@@ -2918,8 +3124,16 @@ async function runSelfTest() {
     state.floatWins = []; renderFloatWins();
     assert(document.querySelectorAll("[data-float-win]").length === 0, "floating windows closed cleanly");
 
-    out.textContent = "SELFTEST_PASS — 全部 8 组交互流程断言通过（共 " + checks.length + " 条断言）";
-    window.__SELFTEST_DONE__ = "PASS";
+    // Group 9: theme preset live CSS variable switching
+    document.querySelector('.proto-theme-btn[data-theme-preset="violet"]').click();
+    assert(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().toLowerCase() === "#9b8afb", "violet preset updates --accent live");
+    document.querySelector('.proto-theme-btn[data-theme-preset="monochrome"]').click();
+    assert(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().toLowerCase() === "#f0f4fa", "monochrome preset updates --accent to moonlight white");
+    document.querySelector('.proto-theme-btn[data-theme-preset="glacier"]').click();
+    assert(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().toLowerCase() === "#38bdf8", "glacier preset restores default cyan-blue accent");
+
+    out.textContent = "SELFTEST_PASS — 全部 9 组交互流程断言通过（共 " + checks.length + " 条断言）";
+    state.themeId = "glacier"; window.__SELFTEST_DONE__ = "PASS";
   } catch (err) {
     out.style.color = "#FF8A8A"; out.style.borderColor = "#FF8A8A";
     out.textContent = "SELFTEST_FAIL: " + (err && err.message ? err.message : String(err)) + "\nPassed before failure:\n- " + checks.join("\n- ");

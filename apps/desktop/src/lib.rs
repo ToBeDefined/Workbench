@@ -22,6 +22,7 @@ fn native(registry: &mut Registry) {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    theme::init_from_storage();
     theme::apply_dark_theme();
     let st = Store::new(default_local_socket());
     if st.launch_cwd.get().is_empty() {
@@ -35,8 +36,16 @@ pub fn App() -> impl IntoElement {
     let mut wa = WindowAttributes::default();
     wa.title_bar = Some(tb);
 
-    app_window()
-        .id("main")
-        .attributes(wa)
-        .content(move || app_shell(st.clone()))
+    app_window().id("main").attributes(wa).content(move || {
+        let st_for_shell = st.clone();
+        let st_for_epoch = st.clone();
+        view().w_full().h_full().child(each(
+            move || vec![st_for_epoch.theme_epoch.get()],
+            |e: &u64| e.to_string(),
+            move |_e: ReadSignal<u64>, _i: ReadSignal<usize>| -> AnyElement {
+                let st_app = st_for_shell.clone();
+                app_shell(st_app).into_element()
+            },
+        ))
+    })
 }

@@ -9,4 +9,5 @@ pub mod shell;
 pub mod task_nav;
 pub mod task_workspace;
 pub mod terminal_view;
+pub mod theme_picker;
 pub mod titlebar;

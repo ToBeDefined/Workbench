@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workbench 四套主题色 · NSH 原生实像素截图画廊</title>
+<style>
+  body { margin: 0; background: #0E1116; color: #EDF3FA; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; padding: 28px 32px 60px; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  .sub { color: #8696A8; font-size: 13.5px; margin-bottom: 22px; line-height: 1.6; }
+  .links { margin-bottom: 24px; display: flex; gap: 14px; font-size: 13px; }
+  .links a { color: #67D4FF; text-decoration: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(680px, 1fr)); gap: 22px; }
+  .card { background: #151B24; border: 1px solid rgba(255,255,255,.08); border-radius: 14px; overflow: hidden; }
+  .cap { padding: 12px 16px; font-weight: 600; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+  .cap span:last-child { font-weight: 400; font-size: 12px; color: #8C96A6; font-family: Menlo, monospace; }
+  img { width: 100%; display: block; }
+</style>
+</head>
+<body>
+  <h1>Workbench 四套主题色 · NSH 原生实像素截图</h1>
+  <div class="sub">以下全部为纯 Rust NSH（AppKit 离屏宿主）对真实 <code>wb-server</code> 渲染后的实像素截图，非 HTML 仿制。所有主题统一遵循「琥珀金 = 门禁待裁决」语义，仅替换品牌主行动色与基底冷暖。切换方式：桌面 App 标题栏「●●● 主题」按钮，或「连接与设置 → 外观主题与性能」。</div>
+  <div class="links">
+    <a href="../../design/workbench-v2-ui-design.html">← 高保真 UI 设计稿</a>
+    <a href="../../design/workbench-v2-interactive.html">可点击交互稿 ↗</a>
+    <a href="../gallery.html">默认主题完整 17 张画廊 ↗</a>
+  </div>
+  <div class="grid">
+    <div class="card"><div class="cap"><span>主题选择器弹窗（标题栏「主题」按钮唤起）</span><span>modal-theme</span></div><img src="theme-00-picker-modal.png" alt="主题选择器"></div>
+    <div class="card"><div class="cap"><span>01 · 冰川青蓝（默认推荐）</span><span>#38BDF8 on #10151C</span></div><img src="theme-01-glacier.png" alt="冰川青蓝"></div>
+    <div class="card"><div class="cap"><span>02 · 曜石月白（极简黑白灰）</span><span>#F0F4FA on #131416</span></div><img src="theme-02-monochrome.png" alt="曜石月白"></div>
+    <div class="card"><div class="cap"><span>03 · 熔岩暖铜（赤铜橘暖色）</span><span>#EE734A on #141312</span></div><img src="theme-03-copper.png" alt="熔岩暖铜"></div>
+    <div class="card"><div class="cap"><span>04 · 星云紫晶（薰衣草紫）</span><span>#9B8AFB on #13131A</span></div><img src="theme-04-violet.png" alt="星云紫晶"></div>
+    <div class="card"><div class="cap"><span>跨实例持久化验证（重开 App 自动恢复星云紫晶）</span><span>~/.workbench/desktop-theme</span></div><img src="theme-05-persisted-violet-relaunch.png" alt="持久化验证"></div>
+    <div class="card"><div class="cap"><span>设置页内嵌主题选择（可连续切换对比）</span><span>Settings → 外观主题与性能</span></div><img src="theme-06-settings-glacier.png" alt="设置页主题选择"></div>
+  </div>
+</body>
+</html>

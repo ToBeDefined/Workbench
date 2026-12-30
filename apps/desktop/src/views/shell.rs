@@ -50,7 +50,9 @@ pub fn app_shell(st: Store) -> AnyElement {
         st_n.open_composer();
     });
     on_key("escape", move |_| {
-        if st_esc.omni_open.get() {
+        if st_esc.theme_modal_open.get() {
+            st_esc.theme_modal_open.set(false);
+        } else if st_esc.omni_open.get() {
             st_esc.omni_open.set(false);
         } else if st_esc.composer_open.get() {
             st_esc.composer_open.set(false);
@@ -296,7 +298,7 @@ fn toast_overlay(st: Store) -> AnyElement {
                         .gap(px(10.0))
                         .px(px(14.0))
                         .py(px(10.0))
-                        .bg(t::ac(0x24211B))
+                        .bg(t::modal_bg())
                         .border_color(move || t::tone_color(&st_d.notice_tone.get()).opacity(0.45))
                         .shadow_lg()
                         .child(

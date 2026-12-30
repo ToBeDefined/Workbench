@@ -23,7 +23,7 @@ pub fn task_sidebar(st: Store) -> View {
                         .px(px(7.0))
                         .py(px(1.0))
                         .rounded_full()
-                        .bg(t::ac(0x27241E))
+                        .bg(t::chip_bg())
                         .child(
                             text(move || k::sh(st.overview.get().missions.len().to_string()))
                                 .text_size(px(10.5))
@@ -195,7 +195,7 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
                                     if st_title_col.selected_id.get() == item.get().id {
                                         t::text()
                                     } else {
-                                        t::ac(0xE4DFD5)
+                                        t::text()
                                     }
                                 })
                                 .number_of_lines(1)
@@ -232,7 +232,7 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
                             })
                             .text_size(px(10.5))
                             .font_family("SF Mono, Menlo, monospace")
-                            .text_color(t::ac(0xC9A56B)),
+                            .text_color(t::driver_color()),
                         )
                         .child(
                             text(move || {
@@ -478,7 +478,7 @@ fn filter_segmented(selected: Signal<String>) -> View {
         .gap(px(3.0))
         .p(px(3.0))
         .rounded(px(10.0))
-        .bg(t::ac(0x11100E))
+        .bg(t::track_bg())
         .border(px(1.0))
         .border_color(t::hairline());
     for (v, l) in [("all", "全部"), ("gates", "待审批"), ("active", "进行中")] {
@@ -497,7 +497,7 @@ fn filter_segmented(selected: Signal<String>) -> View {
                 .cursor_pointer()
                 .bg(move || {
                     if sel_bg.get() == v_bg {
-                        t::ac(0x2F2A22)
+                        t::seg_active()
                     } else {
                         t::ac(0xFFFFFF).opacity(0.0)
                     }

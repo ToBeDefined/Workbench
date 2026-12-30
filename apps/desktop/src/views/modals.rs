@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 
 pub fn all_modals(st: Store) -> Vec<AnyElement> {
     vec![
+        super::theme_picker::theme_modal(st.clone()),
         new_task_composer(st.clone()),
         omni_modal(st.clone()),
         draft_mr_modal(st.clone()),

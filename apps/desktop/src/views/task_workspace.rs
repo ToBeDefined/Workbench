@@ -99,7 +99,7 @@ fn workspace_header(st: Store) -> View {
                                         .px(px(8.0))
                                         .py(px(2.5))
                                         .rounded(px(6.0))
-                                        .bg(t::ac(0x25221C))
+                                        .bg(t::chip_bg())
                                         .child(
                                             text(move || {
                                                 let l = st_mpill.ledger.get();
@@ -275,14 +275,14 @@ fn node_colors(
         Done => (
             t::ok().opacity(0.14),
             t::ok().opacity(0.5),
-            t::ac(0x4AD897),
+            t::tone_color("ok"),
             "✓".to_string(),
         ),
         Active => (t::accent(), t::accent(), t::accent_ink(), String::new()),
         Failed => (
             t::bad().opacity(0.14),
             t::bad().opacity(0.5),
-            t::ac(0xF57B78),
+            t::tone_color("bad"),
             "!".to_string(),
         ),
         Blocked => (
@@ -291,12 +291,7 @@ fn node_colors(
             t::warn(),
             "◆".to_string(),
         ),
-        Pending => (
-            t::ac(0x1E1C18),
-            t::ac(0x3A352C),
-            t::text_muted(),
-            String::new(),
-        ),
+        Pending => (t::sub_card(), t::border(), t::text_muted(), String::new()),
     }
 }
 
@@ -311,7 +306,7 @@ fn pipeline_rail(st: Store) -> View {
                     if pipeline_now(&st_conn)[i - 1] == StageState::Done {
                         t::ok().opacity(0.55)
                     } else {
-                        t::ac(0x343029)
+                        t::border()
                     }
                 },
             ));
@@ -356,7 +351,7 @@ fn pipeline_rail(st: Store) -> View {
                             StageState::Active => t::accent_soft(),
                             StageState::Done => t::text_sec(),
                             StageState::Blocked => t::warn(),
-                            StageState::Failed => t::ac(0xF57B78),
+                            StageState::Failed => t::tone_color("bad"),
                             StageState::Pending => t::text_muted(),
                         }),
                 ),
@@ -766,7 +761,7 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
     k::flat_card()
         .w_full()
         .overflow_hidden()
-        .bg(t::ac(0x191815))
+        .bg(t::sub_card())
         .border_color(if failed {
             t::bad().opacity(0.35)
         } else {
@@ -840,7 +835,7 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                                 text(k::sh(full_text.as_str()))
                                     .text_size(px(11.5))
                                     .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::ac(0xD8D1C4))
+                                    .text_color(t::text_sec())
                                     .select_text(),
                             )
                             .into_element()
@@ -970,7 +965,7 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
 
     card()
         .w_full()
-        .bg(t::ac(0x1F1B14))
+        .bg(t::gate_card_bg())
         .border_color(t::warn().opacity(0.36))
         .p(px(14.0))
         .flex_col()
@@ -1007,7 +1002,7 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                     text(k::sh(summary))
                         .text_size(px(12.0))
                         .font_family("SF Mono, Menlo, monospace")
-                        .text_color(t::ac(0xE8DCC6))
+                        .text_color(t::ac(0xEAE0CE))
                         .select_text(),
                 ),
             )
@@ -1041,8 +1036,8 @@ fn steer_composer(st: Store) -> View {
     card()
         .w_full()
         .p(px(11.0))
-        .bg(t::ac(0x1C1B18))
-        .border_color(t::ac(0x3B362D))
+        .bg(t::modal_bg())
+        .border_color(t::modal_border())
         .rounded(px(14.0))
         .shadow_lg()
         .flex_col()

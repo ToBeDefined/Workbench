@@ -24,7 +24,9 @@
         "WORKBENCH_CORE_SOCKET",
         "WB_CORE_SOCKET",
         "WB_NSH_E2E_REPO",
-        "WB_NSH_SHOTS"
+        "WB_NSH_SHOTS",
+        "WB_THEME_FILE",
+        "WB_NSH_THEME_SHOTS"
       ]
     }
   }

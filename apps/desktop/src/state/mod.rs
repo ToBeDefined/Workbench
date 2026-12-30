@@ -63,6 +63,9 @@ pub struct Store {
     pub notice_tone: Signal<String>,
     pub notice_seq: Signal<u64>,
     pub toast_visible: Signal<bool>,
+    pub theme_epoch: Signal<u64>,
+    pub theme_modal_open: Signal<bool>,
+    pub theme_id: Signal<String>,
 
     pub active_tab: Signal<String>,
     pub sidebar_open: Signal<bool>,
@@ -241,6 +244,9 @@ impl Store {
             notice_tone: signal("info".to_string()),
             notice_seq: signal(0_u64),
             toast_visible: signal(false),
+            theme_epoch: signal(0_u64),
+            theme_modal_open: signal(false),
+            theme_id: signal(crate::theme::active_id().to_string()),
 
             active_tab: signal("task".to_string()),
             sidebar_open: signal(true),

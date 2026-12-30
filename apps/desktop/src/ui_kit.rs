@@ -175,14 +175,14 @@ where
     let label_s: SharedString = label.into();
     let base_bg = match kind {
         BtnKind::Primary => t::accent(),
-        BtnKind::Secondary => t::ac(0x262420),
+        BtnKind::Secondary => t::btn_sec(),
         BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.0),
         BtnKind::Danger => t::bad().opacity(0.10),
         BtnKind::Ok => t::ok().opacity(0.12),
     };
     let hover_bg = match kind {
         BtnKind::Primary => t::accent_hover(),
-        BtnKind::Secondary => t::ac(0x333029),
+        BtnKind::Secondary => t::btn_sec_hover(),
         BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.065),
         BtnKind::Danger => t::bad().opacity(0.19),
         BtnKind::Ok => t::ok().opacity(0.21),
@@ -191,11 +191,11 @@ where
         BtnKind::Primary => t::accent_ink(),
         BtnKind::Secondary => t::text(),
         BtnKind::Ghost => t::text_sec(),
-        BtnKind::Danger => t::ac(0xF57B78),
-        BtnKind::Ok => t::ac(0x4AD897),
+        BtnKind::Danger => t::tone_color("bad"),
+        BtnKind::Ok => t::tone_color("ok"),
     };
     let border_c = match kind {
-        BtnKind::Primary => t::ac(0xFFD88A).opacity(0.5),
+        BtnKind::Primary => t::primary_border(),
         BtnKind::Secondary => t::ac(0xFFFFFF).opacity(0.085),
         BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.0),
         BtnKind::Danger => t::bad().opacity(0.25),
@@ -258,20 +258,20 @@ pub fn text_field(
         .py(px(8.0))
         .bg(t::well())
         .text_color(t::text())
-        .placeholder_color(t::hsla(0x8C8579))
-        .caret_color(t::hsla(0xF2A33B))
-        .selection_color(t::hsla_op(0xF2A33B, 0.28))
+        .placeholder_color(t::hsla(t::current().text_muted))
+        .caret_color(t::hsla(t::current().accent))
+        .selection_color(t::hsla_op(t::current().accent, 0.28))
         .text_size(px(13.0))
         .rounded(px(9.0))
         .border(px(1.0))
         .border_color(t::border())
         .transition_all()
         .duration(160.0)
-        .hover(|s| s.border_color(t::ac(0x4C453A)))
+        .hover(|s| s.border_color(t::accent().opacity(0.5)))
         .focus(|s| {
             s.border_color(t::accent())
                 .ring(px(2.5))
-                .ring_color(t::ac(0xF2A33B).opacity(0.22))
+                .ring_color(t::accent().opacity(0.24))
         })
         .test_id(test_id)
 }
@@ -293,7 +293,7 @@ pub fn select_pills(
         .gap(px(3.0))
         .p(px(3.0))
         .rounded(px(10.0))
-        .bg(t::ac(0x11100E))
+        .bg(t::track_bg())
         .border(px(1.0))
         .border_color(t::hairline());
 
@@ -315,7 +315,7 @@ pub fn select_pills(
             .cursor_pointer()
             .bg(move || {
                 if selected.get() == v_bg {
-                    t::ac(0x2F2A22)
+                    t::seg_active()
                 } else {
                     t::ac(0xFFFFFF).opacity(0.0)
                 }
@@ -409,7 +409,7 @@ pub fn modal_card(
                     .inset(px(0.0))
                     .w_full()
                     .h_full()
-                    .bg(t::ac(0x060504).opacity(0.66)),
+                    .bg(t::ac(0x000000).opacity(0.62)),
             )
             .child(
                 card()
@@ -417,8 +417,8 @@ pub fn modal_card(
                     .max_w(px(width))
                     .max_h(px(max_height))
                     .z_index(1)
-                    .bg(t::ac(0x1C1B18))
-                    .border_color(t::ac(0x453F35))
+                    .bg(t::modal_bg())
+                    .border_color(t::modal_border())
                     .rounded(px(14.0))
                     .shadow_2xl()
                     .overflow_hidden()
@@ -481,9 +481,9 @@ pub fn toggle_btn(
         .cursor_pointer()
         .bg(move || {
             if active_bg() {
-                t::ac(0x2F291F)
+                t::seg_active()
             } else {
-                t::ac(0x22201C)
+                t::btn_sec()
             }
         })
         .border(px(1.0))
@@ -576,6 +576,9 @@ pub fn icon_paths(name: &str, color_hex: &str) -> String {
         }
         "sidebar" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>"#,
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        "palette" => {
+            r#"<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><circle cx="17.5" cy="17.5" r="3.5"/>"#
+        }
         "search" => r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>"#,
         "window" => {
             r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M14 10l6-6M15 4h5v5"/>"#

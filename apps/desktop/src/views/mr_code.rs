@@ -182,7 +182,7 @@ fn mr_list_row(st: Store, m: &MRItem) -> View {
         .cursor_pointer()
         .bg(move || {
             if st_bg.mr_sel.get() == iid {
-                t::ac(0x2F2A22)
+                t::seg_active()
             } else {
                 t::ac(0xFFFFFF).opacity(0.0)
             }

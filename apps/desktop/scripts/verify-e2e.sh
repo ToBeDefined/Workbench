@@ -42,11 +42,18 @@ rm -rf "$SHOTS_OUT"
 mkdir -p "$SHOTS_OUT"
 
 echo "==> [4/5] Pure Rust cargo Headless smoke + platform AppKit headless E2E (offscreen PNG capture)"
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" \
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test App.test.tsx --target macos --headless)
 
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" \
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/workbench_e2e.test.tsx --target macos --headless)
+
+echo "==> [4b/5] Theme presets live switching, pixel screenshots and cross-instance persistence"
+mkdir -p "$SHOTS_OUT/themes"
+THEME_FILE="$DEMO_DIR/desktop-theme"
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_THEME_SHOTS="$SHOTS_OUT/themes" WB_THEME_FILE="$THEME_FILE" \
+  "$NSH_BIN" test e2e/theme_presets.test.tsx --target macos --headless)
+test "$(cat "$THEME_FILE")" = "glacier"
 
 echo "==> [5/5] Assert expected gallery screenshots were produced"
 for f in \
@@ -60,6 +67,17 @@ for f in \
   12-code-browser-editor.png \
   13-settings-remote-security.png   16-detached-diff-window.png   17-detached-terminal-window.png; do
   test -s "$SHOTS_OUT/$f" || { echo "missing screenshot $f" >&2; exit 1; }
+done
+
+for tf in \
+  theme-01-glacier.png \
+  theme-02-monochrome.png \
+  theme-03-copper.png \
+  theme-04-violet.png \
+  theme-00-picker-modal.png \
+  theme-05-persisted-violet-relaunch.png \
+  theme-06-settings-glacier.png; do
+  test -s "$SHOTS_OUT/themes/$tf" || { echo "missing theme screenshot $tf" >&2; exit 1; }
 done
 
 COUNT="$(ls -1 "$SHOTS_OUT"/*.png | wc -l | tr -d ' ')"

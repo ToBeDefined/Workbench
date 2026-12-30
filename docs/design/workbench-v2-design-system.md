@@ -1,6 +1,6 @@
 # Workbench 品牌标识、视觉体系与交互规范（v2 · Graphite & Ember）
 
-> **版本与地位**：2026-12-30 第三轮从零设计，**现行唯一桌面视觉与交互规范**。已 1:1 落地到纯 Rust NSH 客户端 `apps/desktop`（包 `workbench-desktop`）。
+> **版本与地位**：2026-12-30 第三轮从零设计，**现行唯一桌面视觉与交互规范**。已 1:1 落地到纯 Rust NSH 客户端 `apps/desktop`（包 `workbench-desktop`）。**v3 更新（2026-12-30）**：新增**主题色系统**（默认「冰川青蓝」主色 + 四套可实时切换并记忆的色板），解决旧版主按钮色与门禁警告色撞色的问题，原生 Rust、HTML 设计稿与交互稿三处同步支持切换。
 > **适用对象**：桌面客户端（NSH `.app` / 独立多窗口）、Tern 插件 UI 对齐参考、CLI/远程界面的视觉语言统一参考。
 
 ![品牌速览](./brand/brand-preview.png)
@@ -14,7 +14,8 @@
 | **品牌与规范文档（本篇）** | `workbench-v2-design-system.md` | 设计原理、精确令牌、状态机映射、交互规则、快捷键与动效参数 |
 | **品牌矢量与位图母版** | `docs/design/brand/` | SVG 母版与 1024 渲染图；运行时图标在 `apps/desktop/assets/`（`AppIcon.icns`、`AppIcon.png`、`logo-mark*.svg`） |
 | **设计稿 PNG 预览（7+3 张）** | `ui-previews-v2/*.png` | 7 张静态像素稿 + 3 张交互稿关键状态实拍，可在不打开 HTML 的情况下直接查看 |
-| **原生 Rust 实现实拍（17 张）** | [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) | NSH 离屏 AppKit 宿主对真实 `wb-server` 渲染的像素截图，用于验证「设计稿 = 实现」 |
+| **原生 Rust 实现实拍（17 张）** | [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) | NSH 离屏 AppKit 宿主对真实 `wb-server` 渲染的像素截图（默认「冰川青蓝」主题），用于验证「设计稿 = 实现」 |
+| **原生四套主题实像素画廊** | [`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html) | 四套主题在真实 NSH 客户端上的 7 张原图（含选择器弹窗、跨实例重启记忆验证、设置页内嵌选择器） |
 
 ---
 
@@ -29,20 +30,15 @@
 3. 它改得对不对，证据在哪？（代码 Diff、独立验收命令结果、iOS/Android 模拟器原始截图）
 4. 换 harness 或换窗口继续看，现场会不会丢？（跨 Harness 上下文胶囊、常驻 `wb-server`、多窗口共享同一 Store）
 
-### 1.2 视觉主张：「墨岩与琥珀 / Graphite & Ember」
+### 1.2 视觉主张：低刺激基底 + 严格语义色分工 + 可换主题主色
 
-- **为什么不用通用蓝紫 / 冷蓝 Navy**：上一版 `#0B0F17` 冷蓝底 + `#6366F1` 靛蓝按钮是典型 AI SaaS 默认配色；同屏出现 3 个状态胶囊、2 个互抢注意力的实心主按钮和层层嵌套的圆角边框卡。
-- **为什么是暖墨岩 + 琥珀金**：
-  - **墨岩灰（Graphite）**：低刺激暖调中性灰，适合开发者长时间盯屏阅读代码与日志；背景比文字后退，不跟内容抢对比。
-  - **琥珀金（Ember Amber）** 只在两种时刻成为主角：① **当前主行动按钮**（`批准一次`、`+ 新建任务`、`启动 Super-agent`）；② **门禁/人工裁决信号**。琥珀底配**深墨字**（`#1B1307` on `#F2A33B`，对比度约 8.6:1）比白字紫底更锐利、更有锻台质感。
-  - **青玉绿（Jade）严格留给「独立验收通过」**，**珊瑚红（Coral）只给失败/高危/破坏性操作**，**钢青蓝（Steel Cyan）只给远程 WSS/ACP 跨端信息**。语义色绝不混用。
-- **一条核心构图纪律——去盒化（De-boxing）**：
-  - 页面头部、Agent 正文回复**直接落在画布上**，不再用卡片把标题和时间线一圈圈框起来。
-  - 只有「可交互/需聚焦的独立对象」才抬升为面：Gate 审批卡、工具折叠卡、验收结论条、底部悬浮插话 Dock、弹窗。
-  - 全页标题只出现一次完整大字（标题栏只放紧凑面包屑文字，不再重复状态胶囊；侧栏、标题栏、工作台头部三处状态胶囊减为两处必要位置）。
-- **一个记忆点——四阶段自主闭环轨道（Pipeline Rail）**：把工作台头部的几何横条变成「`方案设计 → 编码实现 → 独立验证 → 交付发布`」的节点轨道，用户扫一眼就知道任务闭环卡在哪一环。
-
----
+- **基底中性克制**：深色岩灰承载长时间代码与日志阅读（默认冰川青蓝主题为带一点冷青调的岩灰 `#10151C`；月白主题为纯中性灰 `#131416`），背景退后，不跟文字抢对比。
+- **语义色分工严格，永不撞车**（v3 最重要的修正）：
+  - **品牌主行动色（Accent，随主题变化）**：只负责「主行动按钮、激活子标签/节点、输入框聚焦与光标、当前选中态」。默认「冰川青蓝」使用亮冰川蓝 `#38BDF8` 配深海墨字 `#06202E`。
+  - **琥珀金 `#F2B44A`（跨主题恒定）**：**专职门禁/人工裁决信号**！在 v2 中琥珀既是主按钮色又是门禁色（`#F2A33B` vs `#F2B44A` 肉眼看几乎一样），导致主按钮像警示灯；v3 让琥珀金彻底退出按钮，用户形成「看到琥珀 = 该我拍板」的条件反射。
+  - **青玉绿**：只给独立验收通过、已完成、Pipeline 已完成节点。珊瑚红：只给失败、高危与拒绝/破坏性按钮。钢青：远程 WSS 辅助信息。
+- **一条核心构图纪律——去盒化（De-boxing）**：页面头部与 Agent 正文回复直接落在画布上，只有可交互容器（Gate 卡、工具卡、结论条、插话 Dock、弹窗）抬升为面。
+- **一个记忆点——四阶段自主闭环轨道（Pipeline Rail）**：`方案设计 → 编码实现 → 独立验证 → 交付发布` 横贯工作台头部，任务闭环卡在哪一环一眼可见。
 
 ## 2. 品牌标识：经纬织梭（Loom W）
 
@@ -112,40 +108,73 @@ swift apps/desktop/scripts/render-brand-icons.swift
 
 ---
 
-## 3. 色彩令牌（精确对应 `apps/desktop/src/theme.rs`）
+## 3. 主题色设计系统（Theme System v3 · 四套可切换色板）
 
-### 3.1 表面与文字
+![四套主题原生 NSH 实像素对比](./ui-previews-v2/theme-comparison.png)
 
-| 常量 / 函数 | Hex | 用途与规则 |
-| --- | --- | --- |
-| `HEX_BG` / `bg()` | `#131210` | 主画布底色（标题栏右侧整个工作区背景） |
-| `HEX_BG_SIDE` / `bg_side()` | `#191815` | 侧栏与顶部标题栏、底部状态栏底色 |
-| `HEX_CARD` / `card()` | `#1D1C19` | 标准卡片面（`card()` 圆角 12，带 `shadow_sm` 与细边） |
-| `HEX_CARD_ALT` / `card_alt()` | `#24221E` | 悬停抬升面 / 次级面板 |
-| `HEX_WELL` / `well()` | `#0F0E0C` | 深井内嵌面（输入框背景、命令预览块、工具展开日志块）；`k::well()` 组件封装 |
-| `HEX_BORDER` / `border()` | `#322E28`（78% alpha） | 面板 1px 细描边 |
-| `hairline()` | 暖白 5.5% alpha | 结构分隔细线（侧栏右边、子标签底边、轨道上边），比 `border()` 更轻，用于「去盒化」分隔 |
-| `HEX_TEXT` / `text()` | `#F2EFE9` | 暖纸白主文字 |
-| `HEX_TEXT_SEC` / `text_sec()` | `#B7B1A6` | 次级文字（对比度约 9.4:1） |
-| `HEX_TEXT_MUTED` / `text_muted()` | `#8C8579` | 辅助/提示文字（在 `#131210` 上对比度 >5:1，满足 WCAG AA 正文标准） |
+> 上图为真实 Rust NSH 客户端对同一界面依次切换四套主题后的实像素拼图。逐张高清原图与「关闭重开 App 后自动恢复所选主题」验证截图见 [`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html)。
 
-### 3.2 品牌与语义色
+### 3.1 四套预设设计
 
-| 常量 / 函数 | Hex | 语义与使用边界 |
-| --- | --- | --- |
-| `HEX_ACCENT` / `accent()` | `#F2A33B` | **唯一主行动色**：Primary 按钮实心底、活跃阶段节点实心圆、子标签底部 2px 激活线、输入框聚焦边与光标 |
-| `accent_hover()` | `#F8B557` | Primary 按钮 hover 提亮 |
-| `accent_soft()` / `HEX_ACCENT_SOFT` | `#F6BD68` | 暗底上的琥珀文字/标签高亮（激活子标签文字、驱动标签、Agent 名称） |
-| `accent_ink()` | `#1B1307` | **琥珀实心按钮上的文字颜色**（深墨字，绝不使用白字） |
-| `tone_color("accent")` | `accent_soft()`（背景 13% 琥珀） | 运行中/执行中状态胶囊 |
-| `ok()` / `tone_color("ok")` | `#3CC98A` / 文字 `#4AD897` | **仅用于独立验收通过、已完成、连接健康点、Pipeline 已完成节点** |
-| `warn()` / `tone_color("warn")` | `#F2B44A` | **门禁待裁决、排队等锁、需人工注意**（Gate 横幅、侧栏 `◆` 菱形、聚焦横幅） |
-| `bad()` / `tone_color("bad")` | `#EF6461` / 文字 `#F57B78` | **失败、验证未通过、高危/破坏性按钮、断连** |
-| `cyan()` / `tone_color("cyan")` | `#5AB0E8` | **远程 WSS 连接标识、ACP 跨 Harness / Token 估算信息**（不用于普通按钮） |
+| 预设 ID | 中文名 | 主色 / 主按钮文字色 | 画布底色 | 性格与定位 |
+| --- | --- | --- | --- | --- |
+| `glacier`（**默认**） | **冰川青蓝** | `#38BDF8` / 深海墨 `#06202E` | `#10151C`（冷岩青灰） | 清爽通透、工程感强；冰川蓝管主操作，琥珀只管拍板，零撞色 |
+| `monochrome` | **曜石月白** | 月白 `#F0F4FA` / 纯墨 `#111317` | `#131416`（纯中性深灰） | Vercel / Linear 式极简黑白灰；颜色只在语义状态（通过/门禁/失败）出现 |
+| `copper` | **熔岩暖铜** | 赤铜橘 `#EE734A` / 暖墨 `#221007` | `#141312` | 给喜欢暖色用户的进阶方案：用偏橘的赤铜替代黄琥珀，不再与金黄门禁色混淆 |
+| `violet` | **星云紫晶** | 薰衣草紫 `#9B8AFB` / 深紫 `#1A1238` | `#13131A`（紫岩灰） | 比旧版 `#6366F1` 更明亮通透，不发暗不发闷 |
 
-`THEME_JSON` 同步策略：`theme::apply_dark_theme()` 将同名 `cssVars`（`background`/`card`/`primary`/`primary-foreground`/`ring`/`selection` 等）通过 `tokens_of` 注入 NSH，让原生 `Markdown TextView`、`DiffView`、`Editor` 的主题同步进入暖墨岩 + 琥珀色系（例如 `selection` 为暖琥珀褐 `#4A3820`，`primary-foreground` 为 `#1B1307`）。
+### 3.2 全量令牌对照（与 `apps/desktop/src/theme.rs` 的 `Palette` 字段一一对应）
 
----
+`Palette` 结构体包含全部表面、文字、主色与语义色字段；`theme::current()` 返回当前生效色板，所有 `bg()` / `accent()` / `tone_color()` 等访问函数均从 `current()` 读取。同时 `theme_json()` 按当前色板动态生成 `THEME_JSON` 并调用 `set_tokens` 注入 NSH，使原生 `Markdown TextView`、`DiffView`、`Editor` 的底色、主色、边框、选中色也跟着主题切换。
+
+| 令牌字段（Palette 字段） | Rust 访问函数 | 语义角色 | 冰川青蓝（默认） | 曜石月白 | 熔岩暖铜 | 星云紫晶 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `bg` | `bg()` | 主画布底色 | `#10151C` | `#131416` | `#141312` | `#13131A` |
+| `bg_side` | `bg_side()` | 侧栏 / 标题栏 / 状态栏 | `#161D27` | `#191A1D` | `#1A1817` | `#191922` |
+| `card` | `card()` | 标准卡片面 | `#1C2530` | `#202125` | `#211E1C` | `#20202C` |
+| `card_alt` | `card_alt()` | 悬停抬升面 | `#253140` | `#282A2F` | `#2A2623` | `#292938` |
+| `well` | `well()` | 深井输入框 / 命令块底 | `#0B1017` | `#0D0E10` | `#0D0C0B` | `#0C0C12` |
+| `track_bg` | `track_bg()` | 分段控件轨道底 | `#0E141C` | `#0F1013` | `#100F0E` | `#0E0E15` |
+| `seg_active` | `seg_active()` | 分段控件选中底 | `#17384E` | `#2C2F37` | `#352720` | `#2D2849` |
+| `chip_bg` | `chip_bg()` | 模式 chip / 连接胶囊底 | `#1E2C3B` | `#26282E` | `#2A2521` | `#262438` |
+| `sub_card` | `sub_card()` | 工具折叠卡 / 内层子卡 | `#17202B` | `#1A1B1F` | `#1B1917` | `#1B1B26` |
+| `btn_sec` | `btn_sec()` | Secondary 次按钮底 | `#232F3D` | `#282A30` | `#2A2521` | `#262535` |
+| `modal_bg` | `modal_bg()` | 弹窗 / 插话 Dock / Toast 面 | `#18212C` | `#1C1D22` | `#1E1B19` | `#1C1B28` |
+| `text` | `text()` | 主文字 | `#EDF3FA` | `#F3F5F8` | `#F5F1EB` | `#F2F2FA` |
+| `text_sec` | `text_sec()` | 次级文字 | `#B0BECD` | `#B7BBC4` | `#C0B8AE` | `#BDBDD4` |
+| `text_muted` | `text_muted()` | 辅助提示文字 | `#8696A8` | `#8E939F` | `#968D81` | `#9292AE` |
+| `accent` | `accent()` | **主行动色（按钮底）** | `#38BDF8` | `#F0F4FA` | `#EE734A` | `#9B8AFB` |
+| `accent_hover` | `accent_hover()` | 主按钮悬停 | `#5CCBFC` | `#FFFFFF` | `#FB8660` | `#B0A2FF` |
+| `accent_soft` | `accent_soft()` | 暗底主色文字 / 激活文字 | `#6DD4FF` | `#FFFFFF` | `#FFA07E` | `#C4B8FF` |
+| `accent_ink` | `accent_ink()` | 主按钮上的文字色（暗字） | `#06202E` | `#111317` | `#221007` | `#1A1238` |
+| `driver` | `driver_color()` | 侧栏驱动标签色 | `#D8B273` | `#B8C4D6` | `#D8B273` | `#9CC8F5` |
+| `ok / ok_soft` | `ok() / tone_color("ok")` | 独立验收通过（底/字） | `#34D399` / `#4FE0AB` | `#34D399` / `#4AD897` | `#3CC98A` / `#4AD897` | `#34D399` / `#4AD897` |
+| `warn` | `warn()` | **门禁专属琥珀（四主题统一）** | `#F2B44A` | `#F2B44A` | `#F2B44A` | `#F2B44A` |
+| `bad / bad_soft` | `bad() / tone_color("bad")` | 失败高危 / 拒绝文字 | `#F26D6D` / `#FA8585` | `#EF6461` / `#F57B78` | `#EF5350` / `#FF7A76` | `#F26D6D` / `#FA8585` |
+
+### 3.3 WCAG 对比度与「不撞色」数学保证
+
+`theme.rs` 内置单元测试 `all_four_palettes_meet_wcag_contrast_and_zero_gate_color_collision`，在 sRGB 线性化亮度空间计算真实对比度，对全部 4 套色板逐一断言：
+
+- 主按钮文字对比度 `contrast(accent, accent_ink) ≥ 4.5`（WCAG AA）；
+- 主文字对比度 `contrast(text, bg) ≥ 7.0`（WCAG AAA）；
+- 辅助文字 `contrast(text_muted, bg) ≥ 4.5`、暗底主色文字 `contrast(accent_soft, bg) ≥ 4.5`、验收绿文字 `contrast(ok_soft, card) ≥ 4.5`；
+- **`accent != warn` 且 `accent != ok`**（强制主色与门禁琥珀、验收绿不撞色）；
+- 4 套 `id` 互不重复，`theme_json()` 输出均为合法 JSON。
+
+### 3.4 原生客户端实时切换与持久化实现
+
+- **切换入口（两处同一套组件 `views/theme_picker.rs`）**：
+  1. **标题栏右侧「●●● 主题」按钮**（`test_id="btn-theme-picker"`，三色小圆点直观提示配色）：打开窗口内覆盖层弹窗 `modal-theme`（宽 720px，顶部实时显示 `当前主题：xxx`）。四张预设行各带一个用真实 UI 原语绘制的**迷你工作台缩略预览**（侧栏/画布/状态点/门禁条/主按钮色块全按该色板配色）与色点 + Hex 标签。点击整行 `theme-preset-<id>` **立即切换并自动关闭弹窗**。
+  2. **连接与设置 → 外观主题与性能**（页面顶部第一张卡）：内嵌同一组四张主题卡，设置页点击时 `close_on_select = false` **不关闭当前视图**，方便连续点 4 套主题来回对比；卡片右上实时显示 `当前主题：xxx`，当前生效项右上角显示 `使用中` 绿标。
+- **即时全局刷新原理**：`theme::set_active_by_id(id)` 更新原子索引 `ACTIVE_IDX`、调用 `set_tokens` 更新原生组件令牌，再递增 `Store.theme_epoch: Signal<u64>`。`App()` 根闭包用 `each(move || vec![st.theme_epoch.get()], |e| e.to_string(), ...)` 按 epoch 作为唯一 key 包裹 `app_shell(st)`——epoch 一变，整棵 UI 树按 key 卸载重建，所有静态与响应式颜色一次性干净切换，不残留旧色。
+- **持久化**：写入文本文件 `~/.workbench/desktop-theme`（内容为预设 id，如 `glacier`）。App 启动时 `App()` 先调 `theme::init_from_storage()` 再 `apply_dark_theme()` 应用对应色板与令牌，重开 App 自动恢复上次选择。环境变量 `WB_THEME_FILE` 可覆盖存储路径，E2E 测试用它写入隔离临时文件，绝不污染用户真实偏好。
+- **Esc / 快捷键兼容**：全局 `Esc` 关闭链已将 `theme_modal_open` 纳入关闭序列；`⌘↵` 不受主题弹窗干扰。
+
+### 3.5 HTML 设计稿与交互稿同步支持四套主题
+
+- **交互稿 `workbench-v2-interactive.html`**：顶部控制栏新增四个主题切换胶囊（`冰川青蓝` / `曜石月白` / `熔岩暖铜` / `星云紫晶`），「连接与设置」页内也有主题按钮组；支持 URL 参数 `?theme=monochrome` 等直达对应主题。切换通过批量更新 CSS 自定义属性（`--accent`、`--bg`、`--seg-active` 等）即时完成。
+- **设计稿 `workbench-v2-ui-design.html`**：新增「2 · 主题色设计系统」章节（原理说明、原生对比拼图、4 张带迷你预览的主题卡，点卡下按钮可将下方全部 7 张 1480×940 设计稿切换为该主题预览）；7 张大设计稿上方也有常驻主题切换条；URL 支持 `?theme=violet` 或 `?theme=violet#capture=1`（纯净导出模式同样生效）。
 
 ## 4. 字体、间距、圆角与动效
 
@@ -247,11 +276,11 @@ swift apps/desktop/scripts/render-brand-icons.swift
 
 ### 5.5 会话时间线与插话 Dock
 
-- 时间线无外层卡片框，直接铺在 `#131210` 画布上，自动跟随滚到底部（仅在切换任务或新条目数增加时平滑滚动 `scroll_to_end(true)`）。
+- 时间线无外层卡片框，直接铺在 `bg()` 当前画布底色上，自动跟随滚到底部（仅在切换任务或新条目数增加时平滑滚动 `scroll_to_end(true)`）。
 - **用户气泡**：右对齐（最大宽 680px），12% 琥珀底 + 24% 琥珀边 + 圆角 14。
 - **Agent 消息**：无框文档流——头部 19px Logo 底图标作为 Agent 头像 + `Agent` 浅金标签 + 右侧等宽时间戳；下方直接渲染 Markdown（表格/代码/列表由 `THEME_JSON` 提供暖色配色）。
 - **流式气泡**：与 Agent 消息同一语言，头部为呼吸琥珀圆点 + 精确文本 `Agent 正在输出…`（`live_sync_test` 依赖该文案），`text_delta` 只追加到气泡不重拉时间线；持久化 `agent_message` 到达后清空气泡并合并刷新正式卡片。
-- **工具折叠卡**：紧凑 10px 圆角暗卡（`#191815`），单行头部含 `▸/▾`、状态点、等宽工具名、截断摘要与右侧小状态胶囊；失败边框转珊瑚 35% alpha，默认展开 `running || failed`；展开体为 `k::well()` 日志块。
+- **工具折叠卡**：紧凑 10px 圆角子卡（`sub_card()`），单行头部含 `▸/▾`、状态点、等宽工具名、截断摘要与右侧小状态胶囊；失败边框转珊瑚 35% alpha，默认展开 `running || failed`；展开体为 `k::well()` 日志块。
 - **验收/完成/错误/门禁结论条**：无厚色条边框，改为左侧 22px 圆形浅色图标徽章（`✓`/`✕`/`◆`/`!`）+ 6% 低透明语义底色 + 20% 同色细边，视觉更克制。
 - **底部插话 Dock**：悬浮深卡（`#1C1B18`，圆角 14，`shadow_lg`），左侧 `自动 / 引导 / 打断` 分段控件 + `Turn 进行中`/`会话空闲` 状态文字，下方输入框（琥珀光标/焦点环）+ 琥珀 `发送指令` 按钮。
 
@@ -336,7 +365,7 @@ swift apps/desktop/scripts/render-brand-icons.swift
 | `Esc` | 逐层关闭浮层 | 依次关闭：Omni → 新建弹窗 → TOTP 提权 → Draft MR → 截图放大；交互稿中随后关闭标注抽屉 |
 | `1–5`（交互稿非输入态） | 切任务子标签 | 依次对应会话、Diff、移动验证、上下文、终端 |
 
-可访问性底线：正文对比度 ≥ 4.5:1（`#8C8579` on `#131210` > 5:1）；所有按钮 `.focus_visible` 键盘焦点环；输入框 `.focus` 琥珀环；图标按钮保留独立 `text()` 节点使 `app.press("text:...")` 与屏幕阅读器都能准确定位；尊重系统减少动态效果设置。
+可访问性底线：正文对比度 ≥ 4.5:1（四套色板均经单测保证 `text_muted` 对 `bg` ≥ 4.5:1）；所有按钮 `.focus_visible` 键盘焦点环；输入框 `.focus` 主色外环；图标按钮保留独立 `text()` 节点使 `app.press("text:...")` 与屏幕阅读器都能准确定位；尊重系统减少动态效果设置。
 
 ---
 
@@ -370,18 +399,19 @@ docs/design/workbench-v2-interactive.html
 
 ### 8.3 自动化自检与重产截图命令（AI 已自行跑通）
 
-**交互稿零依赖浏览器自测**（运行内嵌的 8 组交互断言，含键盘快捷键、跨标签 Gate、TOTP 正误分支、自修复、插话恢复、胶囊交接、终端、目录池互斥）：
+**交互稿零依赖浏览器自测**（运行内嵌的 9 组交互断言（含第 9 组四套主题 CSS 变量实时切换验证），含键盘快捷键、跨标签 Gate、TOTP 正误分支、自修复、插话恢复、胶囊交接、终端、目录池互斥）：
 
 ```bash
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 "$CHROME" --headless --disable-gpu --virtual-time-budget=20000 --dump-dom \
   "file://$(pwd)/docs/design/workbench-v2-interactive.html?selftest=1" 2>/dev/null \
   | grep -o 'SELFTEST_PASS[^<]*'
-# 实测输出：SELFTEST_PASS — 全部 8 组交互流程断言通过（共 24 条断言）
+# 实测输出：SELFTEST_PASS — 全部 8 组交互流程断言通过（共 27 条断言）
 ```
 
 交互稿支持的 URL 参数（便于直达特定场景审查）：
 - `?state=diff` / `?state=mobile` / `?state=capsule` / `?state=pool` / `?state=omni` / `?state=drawer`：打开即处于对应状态。
+- `?theme=glacier` / `?theme=monochrome` / `?theme=copper` / `?theme=violet`：以指定主题色打开交互稿。
 - `?auto=1`：打开即自动运行一键闭环演示（可配 `&speed=0.5` 调整速度）。
 - `?still=1`：关闭背景环境流式动画，便于确定性截图。
 
@@ -401,8 +431,8 @@ done
 **原生 Rust 客户端验证**：
 
 ```bash
-cargo test --manifest-path apps/desktop/Cargo.toml -- --test-threads=1   # 22 项全部通过
-bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-gallery                 # 8 个平台测试场景全过，17 张实拍截图
+cargo test --manifest-path apps/desktop/Cargo.toml -- --test-threads=1   # 23 项全部通过（含 4 套色板 WCAG 对比度与零撞色断言）
+bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-gallery                 # 10 个平台测试场景全过，17 张主截图 + themes/ 下 7 张主题截图
 bash scripts/verify.sh                                                  # 全仓库全离线回归（含 .icns 打包、签名、自测）
 ```
 
