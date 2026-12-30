@@ -8,8 +8,8 @@ pub fn theme_modal(st: Store) -> AnyElement {
     k::modal_card(
         st.theme_modal_open,
         "modal-theme",
-        720.0,
-        760.0,
+        780.0,
+        880.0,
         move || {
             let st_c = st_close.clone();
             let st_list = st_close.clone();
@@ -39,11 +39,16 @@ pub fn theme_modal(st: Store) -> AnyElement {
                 )
                 .child(
                     view()
-                        .p(px(16.0))
+                        .px(px(16.0))
                         .pt(px(10.0))
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(theme_picker_list(st_list, true)),
+                        .pb(px(16.0))
+                        .h(px(590.0))
+                        .child(
+                            scroll()
+                                .w_full()
+                                .h_full()
+                                .child(theme_picker_list(st_list, true)),
+                        ),
                 )
                 .into_element()
         },
@@ -52,10 +57,31 @@ pub fn theme_modal(st: Store) -> AnyElement {
 
 pub fn theme_picker_list(st: Store, close_on_select: bool) -> View {
     let mut col = view().flex_col().gap(px(9.0)).w_full();
-    for p in t::palettes() {
+
+    col = col.child(group_header("白肤 · 浅色皮肤（清爽纸感，3 款）"));
+    for p in t::palettes().iter().filter(|p| p.is_light) {
         col = col.child(preset_row(st.clone(), *p, close_on_select).into_element());
     }
+
+    col = col.child(
+        view()
+            .pt(px(8.0))
+            .child(group_header("暗肤 · 深色皮肤（沉浸低刺激，4 款）")),
+    );
+    for p in t::palettes().iter().filter(|p| !p.is_light) {
+        col = col.child(preset_row(st.clone(), *p, close_on_select).into_element());
+    }
+
     col
+}
+
+fn group_header(label: &str) -> View {
+    view().px(px(2.0)).pt(px(2.0)).pb(px(2.0)).child(
+        text(label.to_string())
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t::text_sec()),
+    )
 }
 
 fn mini_preview(p: &t::Palette) -> View {
@@ -142,7 +168,7 @@ fn mini_preview(p: &t::Palette) -> View {
                     view()
                         .w_full()
                         .rounded(px(4.0))
-                        .bg(t::gate_card_bg())
+                        .bg(t::ac(p.gate_bg))
                         .border(px(1.0))
                         .border_color(t::ac(p.warn).opacity(0.4))
                         .px(px(4.0))
@@ -185,9 +211,9 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> View {
         .duration(160.0)
         .bg(move || {
             if st_active_bg_id(&st_bg_c, &pid_bg) {
-                t::accent_tint(0.10)
+                t::accent_tint(0.12)
             } else {
-                t::sub_card()
+                t::bg()
             }
         })
         .border_color(move || {

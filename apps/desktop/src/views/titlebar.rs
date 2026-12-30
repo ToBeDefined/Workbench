@@ -33,7 +33,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .py(px(5.0))
                         .rounded(px(7.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.06)))
+                        .hover(|s| s.bg(t::hover_tint(0.06)))
                         .on_press(move || {
                             let open = !st_sb.sidebar_open.get();
                             st_sb.sidebar_open.set(open);
@@ -70,11 +70,11 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .px(px(9.0))
                         .py(px(4.5))
                         .rounded_full()
-                        .bg(t::ac(0x23201B))
+                        .bg(t::chip_bg())
                         .border(px(1.0))
                         .border_color(t::hairline())
                         .cursor_pointer()
-                        .hover(|s| s.bg(t::ac(0x2E2921)))
+                        .hover(|s| s.bg(t::btn_sec_hover()))
                         .on_press(move || st_conn.set_tab("settings"))
                         .child(view().size(px(6.5)).rounded_full().bg(move || {
                             if !st_dot.connected.get() {
@@ -151,13 +151,13 @@ fn omni_trigger(st: Store) -> View {
         .px(px(10.0))
         .py(px(5.5))
         .rounded(px(9.0))
-        .bg(t::ac(0x11100E))
+        .bg(t::track_bg())
         .border(px(1.0))
         .border_color(t::border())
         .cursor_pointer()
         .transition_all()
         .duration(150.0)
-        .hover(|s| s.bg(t::ac(0x1B1915)).border_color(t::accent().opacity(0.4)))
+        .hover(|s| s.bg(t::btn_sec()).border_color(t::accent().opacity(0.4)))
         .on_press(move || {
             st_press.omni_goal.set(String::new());
             st_press.omni_open.set(true);

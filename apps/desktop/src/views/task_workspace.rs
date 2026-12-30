@@ -416,7 +416,7 @@ fn sub_tab_btn(label: &str, id: &str, tid: &str, st: Store) -> View {
             if st_bd.detail_tab.get() == id_bd {
                 t::accent()
             } else {
-                t::ac(0xFFFFFF).opacity(0.0)
+                t::hover_tint(0.0)
             }
         })
         .transition_all()
@@ -779,7 +779,7 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                         .px(px(12.0))
                         .py(px(8.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.025)))
+                        .hover(|s| s.bg(t::hover_tint(0.025)))
                         .on_press(move || {
                             let e = !expanded.get();
                             expanded.set(e);
@@ -1002,7 +1002,7 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                     text(k::sh(summary))
                         .text_size(px(12.0))
                         .font_family("SF Mono, Menlo, monospace")
-                        .text_color(t::ac(0xEAE0CE))
+                        .text_color(t::code_fg())
                         .select_text(),
                 ),
             )

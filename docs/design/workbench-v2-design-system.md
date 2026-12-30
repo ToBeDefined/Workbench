@@ -1,6 +1,6 @@
 # Workbench 品牌标识、视觉体系与交互规范（v2 · Graphite & Ember）
 
-> **版本与地位**：2026-12-30 第三轮从零设计，**现行唯一桌面视觉与交互规范**。已 1:1 落地到纯 Rust NSH 客户端 `apps/desktop`（包 `workbench-desktop`）。**v3 更新（2026-12-30）**：新增**主题色系统**（默认「冰川青蓝」主色 + 四套可实时切换并记忆的色板），解决旧版主按钮色与门禁警告色撞色的问题，原生 Rust、HTML 设计稿与交互稿三处同步支持切换。
+> **版本与地位**：2026-12-30 第三轮从零设计，**现行唯一桌面视觉与交互规范**。已 1:1 落地到纯 Rust NSH 客户端 `apps/desktop`（包 `workbench-desktop`）。**主题色系统（Theme System v3+白肤）**：主行动色与门禁色严格解耦（默认「冰川青蓝」暗肤），并内置 **3 款白肤浅色皮肤 + 4 款暗肤深色皮肤共 7 套色板**，全部支持在原生客户端实时切换、跨重启记忆，原生 `Appearance::Light/Dark` 联动；HTML 设计稿与交互稿同步支持。
 > **适用对象**：桌面客户端（NSH `.app` / 独立多窗口）、Tern 插件 UI 对齐参考、CLI/远程界面的视觉语言统一参考。
 
 ![品牌速览](./brand/brand-preview.png)
@@ -15,7 +15,8 @@
 | **品牌矢量与位图母版** | `docs/design/brand/` | SVG 母版与 1024 渲染图；运行时图标在 `apps/desktop/assets/`（`AppIcon.icns`、`AppIcon.png`、`logo-mark*.svg`） |
 | **设计稿 PNG 预览（7+3 张）** | `ui-previews-v2/*.png` | 7 张静态像素稿 + 3 张交互稿关键状态实拍，可在不打开 HTML 的情况下直接查看 |
 | **原生 Rust 实现实拍（17 张）** | [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) | NSH 离屏 AppKit 宿主对真实 `wb-server` 渲染的像素截图（默认「冰川青蓝」主题），用于验证「设计稿 = 实现」 |
-| **原生四套主题实像素画廊** | [`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html) | 四套主题在真实 NSH 客户端上的 7 张原图（含选择器弹窗、跨实例重启记忆验证、设置页内嵌选择器） |
+| **原生七套主题实像素画廊** | [`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html) | 7 套主题在真实 NSH 客户端上的 12 张原图（含白肤原生浅色 Diff、浅色选择器弹窗、暗肤选择器、跨实例重启记忆验证、设置页） |
+| **白肤设计稿 PNG 预览** | `./ui-previews-v2/01-light-porcelain.png`（白肤）、`./ui-previews-v2/theme-light-comparison.png`（白肤+浅色 Diff 原生拼图） | 快速直看白肤效果，不用先开 HTML |
 
 ---
 
@@ -108,73 +109,110 @@ swift apps/desktop/scripts/render-brand-icons.swift
 
 ---
 
-## 3. 主题色设计系统（Theme System v3 · 四套可切换色板）
+## 3. 主题色设计系统（Theme System v3 · 3 款白肤 + 4 款暗肤）
 
-![四套主题原生 NSH 实像素对比](./ui-previews-v2/theme-comparison.png)
+> 所有主题共享一条最高语义铁律：**「琥珀金 = 门禁待裁决」恒定不变**。变化的是品牌主行动色（Accent）与基底明暗冷暖。
 
-> 上图为真实 Rust NSH 客户端对同一界面依次切换四套主题后的实像素拼图。逐张高清原图与「关闭重开 App 后自动恢复所选主题」验证截图见 [`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html)。
+### 3.1 七套色板总览
 
-### 3.1 四套预设设计
+| 分组 | 预设 ID | 中文名 | 主色 / 主按钮文字色 | 画布底色 | 性格与定位 |
+| --- | --- | --- | --- | --- | --- |
+| ☀ 白肤 | `porcelain`（**白肤推荐**） | **瓷白冰川蓝** | 冰川蓝 `#1C74D4` / 纯白 `#FFFFFF` | 冷瓷白 `#F5F8FC` | 柔和冷白画布托纯白卡片，蓝按钮白字，白天办公与审阅最清爽 |
+| ☀ 白肤 | `ivory` | **暖玉青碧** | 青碧 `#0E7C6B` / 纯白 `#FFFFFF` | 纸感暖白 `#F8F5EF` | 温润米纸白配翡翠青碧，像高级纸品手账，长时阅读不刺眼 |
+| ☀ 白肤 | `frost` | **霜白曜石** | 炭黑 `#1D222B` / 纯白 `#FFFFFF` | 霜白 `#F7F8FA` | 黑白极简浅色版（与暗肤「曜石月白」互为镜像），炭黑按钮配白字 |
+| 🌙 暗肤 | `glacier`（**全局默认**） | **冰川青蓝** | 冰川蓝 `#38BDF8` / 深海墨 `#06202E` | 冷岩青灰 `#10151C` | 默认暗肤：冰川蓝管主操作，琥珀金专职门禁拍板，零撞色 |
+| 🌙 暗肤 | `monochrome` | **曜石月白** | 月白 `#F0F4FA` / 纯墨 `#111317` | 纯中性灰 `#131416` | 极简黑白灰暗肤：颜色只在语义状态出现 |
+| 🌙 暗肤 | `copper` | **熔岩暖铜** | 赤铜橘 `#EE734A` / 暖墨 `#221007` | 暖炭 `#141312` | 暖色进阶：赤铜橘替代黄琥珀，不再与金黄门禁混淆 |
+| 🌙 暗肤 | `violet` | **星云紫晶** | 薰衣草紫 `#9B8AFB` / 深紫 `#1A1238` | 紫岩灰 `#13131A` | 明亮通透的薰衣草紫，区别于旧版深靛蓝 |
 
-| 预设 ID | 中文名 | 主色 / 主按钮文字色 | 画布底色 | 性格与定位 |
-| --- | --- | --- | --- | --- |
-| `glacier`（**默认**） | **冰川青蓝** | `#38BDF8` / 深海墨 `#06202E` | `#10151C`（冷岩青灰） | 清爽通透、工程感强；冰川蓝管主操作，琥珀只管拍板，零撞色 |
-| `monochrome` | **曜石月白** | 月白 `#F0F4FA` / 纯墨 `#111317` | `#131416`（纯中性深灰） | Vercel / Linear 式极简黑白灰；颜色只在语义状态（通过/门禁/失败）出现 |
-| `copper` | **熔岩暖铜** | 赤铜橘 `#EE734A` / 暖墨 `#221007` | `#141312` | 给喜欢暖色用户的进阶方案：用偏橘的赤铜替代黄琥珀，不再与金黄门禁色混淆 |
-| `violet` | **星云紫晶** | 薰衣草紫 `#9B8AFB` / 深紫 `#1A1238` | `#13131A`（紫岩灰） | 比旧版 `#6366F1` 更明亮通透，不发暗不发闷 |
+![白肤与原生浅色 Diff 实像素对比](./ui-previews-v2/theme-light-comparison.png)
 
-### 3.2 全量令牌对照（与 `apps/desktop/src/theme.rs` 的 `Palette` 字段一一对应）
+> 上图左 3 格是三款白肤的原生实像素会话界面，第 4 格是白肤「瓷白冰川蓝」下的**原生 `DiffView`**（通过 `set_color_scheme(Appearance::Light)` 呈现原生浅绿/浅红 Diff 行与浅色语法高亮）。全部 12 张单图见 [`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html)。暗肤 4 套拼图见 `./ui-previews-v2/theme-comparison.png`。HTML 白肤设计稿预览见 `./ui-previews-v2/01-light-porcelain.png`。
 
-`Palette` 结构体包含全部表面、文字、主色与语义色字段；`theme::current()` 返回当前生效色板，所有 `bg()` / `accent()` / `tone_color()` 等访问函数均从 `current()` 读取。同时 `theme_json()` 按当前色板动态生成 `THEME_JSON` 并调用 `set_tokens` 注入 NSH，使原生 `Markdown TextView`、`DiffView`、`Editor` 的底色、主色、边框、选中色也跟着主题切换。
+### 3.2 白肤设计要点（不是把黑底涂白，而是重建浅底层级）
 
-| 令牌字段（Palette 字段） | Rust 访问函数 | 语义角色 | 冰川青蓝（默认） | 曜石月白 | 熔岩暖铜 | 星云紫晶 |
+1. **基底不刺眼、纯白卡片浮起**：画布用 `#F5F8FC` / `#F8F5EF` / `#F7F8FA`，纯白 `#FFFFFF` 卡片配柔和 `shadow_sm` 与浅灰蓝细描边抬升；浅色下 `hairline()` 自动用更高 alpha（0.85 vs 暗色 0.55）保证工具卡和分隔线清晰。分段控件与文件选中用 `seg_active`（浅蓝 `#DCEBFD` / 浅青 `#D3ECE6` / 浅灰 `#E3E7EE`），与各自文字色对比均 >5:1。
+2. **三个主色字段角色互换（`accent` / `accent_soft` / `accent_ink`）**：
+   - 暗肤主按钮是「亮底深字」：`accent` 亮（如 `#38BDF8`），`accent_ink` 深（`#06202E`）；暗底高亮文字用 `accent_soft`（`#6DD4FF`）。
+   - 白肤主按钮是「深底白字」：`accent` 加深为饱和主色（`#1C74D4` / `#0E7C6B` / `#1D222B`），`accent_ink` 变为纯白 `#FFFFFF`；而 `accent_soft` 作为「主色文字」语义在白肤下变为**深主色文字**（如 `#125EC2`）。视图层只调 `accent()` / `accent_soft()` / `accent_ink()` 角色函数，无需为白肤写分支。
+3. **门禁琥珀的浅底适配**：白肤 `warn` 加深为深金铜 `#9C5B00`（在画布和奶油门禁底上对比度均 >4.9:1），`gate_bg` 用温暖奶油色 `#FFF7E4` / `#FFF6DF`（暗肤仍为 `#211D14`），命令块文字通过 `code_fg()` 适配（暗肤浅米 `#EAE0CE`，白肤深墨 `#334155`）。
+4. **Hover 雾面统一走 `hover_tint()`**：原先视图里散落的 `t::ac(0xFFFFFF).opacity(0.04)` 白色 hover 雾在白底上看不见，已统一替换为 `t::hover_tint(alpha)`（暗肤白色雾、白肤墨色雾），键帽底、次按钮 hover 同步适配。同时补齐了 `titlebar.rs` 的标题栏胶囊与 Omni 搜索框色板化（原先遗漏的深色硬编码已清除）。
+5. **原生外观同步（`Appearance::Light`）**：`Palette` 新增 `is_light: bool`，`apply_active_theme()` 调用 `set_color_scheme(Appearance::Light)`（白肤）或 `Dark`（暗肤）。NSH 会将原生 `NSWindow.appearance` 切为 `NSAppearanceNameAqua`（左上角红绿灯按钮自动变为浅色外观），`DiffView`、Markdown、滚动条等原生组件按 `light` 令牌分支渲染。`main.rs` 启动时先 `init_from_storage()` 按已存主题设置初始 `AppOptions.appearance`，避免保存了白肤却首帧闪黑。
+
+### 3.3 全量令牌对照（与 `apps/desktop/src/theme.rs` 一致）
+
+**白肤 3 款（`is_light = true`）**：
+
+| 令牌字段（Palette 字段） | Rust 函数 | 语义角色 | 瓷白冰川蓝 | 暖玉青碧 | 霜白曜石 |
+| --- | --- | --- | --- | --- | --- |
+| `bg` | `bg()` | 画布主底色 | `#F5F8FC` | `#F8F5EF` | `#F7F8FA` |
+| `bg_side` | `bg_side()` | 侧栏 / 标题栏 | `#ECF1F8` | `#F0ECE4` | `#EFF1F5` |
+| `card` | `card()` | 纯白/卡片抬升面 | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` |
+| `well` | `well()` | 输入框/深井底 | `#F1F5FA` | `#F3EFE7` | `#F2F4F8` |
+| `seg_active` | `seg_active()` | 分段选中 / 文件选中 | `#DCEBFD` | `#D3ECE6` | `#E3E7EE` |
+| `sub_card` | `sub_card()` | 子卡 / 代码块底 | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` |
+| `btn_sec` | `btn_sec()` | 次按钮底 | `#EAEFF7` | `#EFECE5` | `#ECF0F5` |
+| `modal_bg` | `modal_bg()` | 弹窗 / Dock / Toast 面 | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` |
+| `text` | `text()` | 主文字 | `#162235` | `#25211B` | `#14181F` |
+| `text_sec` | `text_sec()` | 次级文字 | `#43536A` | `#564F44` | `#444D5C` |
+| `text_muted` | `text_muted()` | 辅助文字 | `#5E6E85` | `#746A5C` | `#627080` |
+| `accent` | `accent()` | **主行动按钮底色** | `#1C74D4` | `#0E7C6B` | `#1D222B` |
+| `accent_hover` | `accent_hover()` | 主按钮悬停 | `#1663B8` | `#0B6657` | `#333B49` |
+| `accent_soft` | `accent_soft()` | **主色文字（暗底浅字/白肤深字）** | `#125EC2` | `#0A6B5B` | `#1D222B` |
+| `accent_ink` | `accent_ink()` | **主按钮文字色（暗底深字/白肤白字）** | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` |
+| `driver` | `driver_color()` | 侧栏驱动标签 | `#8A5B12` | `#8C5A17` | `#6E5B3A` |
+| `warn` | `warn()` | **门禁专属琥珀（白肤加深）** | `#9C5B00` | `#9C5B00` | `#9C5B00` |
+| `ok / ok_soft` | `ok() / tone_color("ok")` | 独立验收（点/文字） | `#12805C` / `#0D6E4E` | `#127A56` / `#0C6947` | `#12805C` / `#0E704F` |
+| `gate_bg` | `gate_card_bg()` | Gate 审批卡底色 | `#FFF7E4` | `#FFF6DF` | `#FFF7E4` |
+| `code_fg` | `code_fg()` | 命令块等宽文字 | `#334155` | `#3E382E` | `#333E4D` |
+
+**暗肤 4 款（`is_light = false`）**：
+
+| 令牌字段（Palette 字段） | Rust 函数 | 语义角色 | 冰川青蓝 | 曜石月白 | 熔岩暖铜 | 星云紫晶 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `bg` | `bg()` | 主画布底色 | `#10151C` | `#131416` | `#141312` | `#13131A` |
-| `bg_side` | `bg_side()` | 侧栏 / 标题栏 / 状态栏 | `#161D27` | `#191A1D` | `#1A1817` | `#191922` |
-| `card` | `card()` | 标准卡片面 | `#1C2530` | `#202125` | `#211E1C` | `#20202C` |
-| `card_alt` | `card_alt()` | 悬停抬升面 | `#253140` | `#282A2F` | `#2A2623` | `#292938` |
-| `well` | `well()` | 深井输入框 / 命令块底 | `#0B1017` | `#0D0E10` | `#0D0C0B` | `#0C0C12` |
-| `track_bg` | `track_bg()` | 分段控件轨道底 | `#0E141C` | `#0F1013` | `#100F0E` | `#0E0E15` |
-| `seg_active` | `seg_active()` | 分段控件选中底 | `#17384E` | `#2C2F37` | `#352720` | `#2D2849` |
-| `chip_bg` | `chip_bg()` | 模式 chip / 连接胶囊底 | `#1E2C3B` | `#26282E` | `#2A2521` | `#262438` |
-| `sub_card` | `sub_card()` | 工具折叠卡 / 内层子卡 | `#17202B` | `#1A1B1F` | `#1B1917` | `#1B1B26` |
-| `btn_sec` | `btn_sec()` | Secondary 次按钮底 | `#232F3D` | `#282A30` | `#2A2521` | `#262535` |
-| `modal_bg` | `modal_bg()` | 弹窗 / 插话 Dock / Toast 面 | `#18212C` | `#1C1D22` | `#1E1B19` | `#1C1B28` |
+| `bg` | `bg()` | 画布主底色 | `#10151C` | `#131416` | `#141312` | `#13131A` |
+| `bg_side` | `bg_side()` | 侧栏 / 标题栏 | `#161D27` | `#191A1D` | `#1A1817` | `#191922` |
+| `card` | `card()` | 纯白/卡片抬升面 | `#1C2530` | `#202125` | `#211E1C` | `#20202C` |
+| `well` | `well()` | 输入框/深井底 | `#0B1017` | `#0D0E10` | `#0D0C0B` | `#0C0C12` |
+| `seg_active` | `seg_active()` | 分段选中 / 文件选中 | `#17384E` | `#2C2F37` | `#352720` | `#2D2849` |
+| `sub_card` | `sub_card()` | 子卡 / 代码块底 | `#17202B` | `#1A1B1F` | `#1B1917` | `#1B1B26` |
+| `btn_sec` | `btn_sec()` | 次按钮底 | `#232F3D` | `#282A30` | `#2A2521` | `#262535` |
+| `modal_bg` | `modal_bg()` | 弹窗 / Dock / Toast 面 | `#18212C` | `#1C1D22` | `#1E1B19` | `#1C1B28` |
 | `text` | `text()` | 主文字 | `#EDF3FA` | `#F3F5F8` | `#F5F1EB` | `#F2F2FA` |
 | `text_sec` | `text_sec()` | 次级文字 | `#B0BECD` | `#B7BBC4` | `#C0B8AE` | `#BDBDD4` |
-| `text_muted` | `text_muted()` | 辅助提示文字 | `#8696A8` | `#8E939F` | `#968D81` | `#9292AE` |
-| `accent` | `accent()` | **主行动色（按钮底）** | `#38BDF8` | `#F0F4FA` | `#EE734A` | `#9B8AFB` |
+| `text_muted` | `text_muted()` | 辅助文字 | `#8696A8` | `#8E939F` | `#968D81` | `#9292AE` |
+| `accent` | `accent()` | **主行动按钮底色** | `#38BDF8` | `#F0F4FA` | `#EE734A` | `#9B8AFB` |
 | `accent_hover` | `accent_hover()` | 主按钮悬停 | `#5CCBFC` | `#FFFFFF` | `#FB8660` | `#B0A2FF` |
-| `accent_soft` | `accent_soft()` | 暗底主色文字 / 激活文字 | `#6DD4FF` | `#FFFFFF` | `#FFA07E` | `#C4B8FF` |
-| `accent_ink` | `accent_ink()` | 主按钮上的文字色（暗字） | `#06202E` | `#111317` | `#221007` | `#1A1238` |
-| `driver` | `driver_color()` | 侧栏驱动标签色 | `#D8B273` | `#B8C4D6` | `#D8B273` | `#9CC8F5` |
-| `ok / ok_soft` | `ok() / tone_color("ok")` | 独立验收通过（底/字） | `#34D399` / `#4FE0AB` | `#34D399` / `#4AD897` | `#3CC98A` / `#4AD897` | `#34D399` / `#4AD897` |
-| `warn` | `warn()` | **门禁专属琥珀（四主题统一）** | `#F2B44A` | `#F2B44A` | `#F2B44A` | `#F2B44A` |
-| `bad / bad_soft` | `bad() / tone_color("bad")` | 失败高危 / 拒绝文字 | `#F26D6D` / `#FA8585` | `#EF6461` / `#F57B78` | `#EF5350` / `#FF7A76` | `#F26D6D` / `#FA8585` |
+| `accent_soft` | `accent_soft()` | **主色文字（暗底浅字/白肤深字）** | `#6DD4FF` | `#FFFFFF` | `#FFA07E` | `#C4B8FF` |
+| `accent_ink` | `accent_ink()` | **主按钮文字色（暗底深字/白肤白字）** | `#06202E` | `#111317` | `#221007` | `#1A1238` |
+| `driver` | `driver_color()` | 侧栏驱动标签 | `#D8B273` | `#B8C4D6` | `#D8B273` | `#9CC8F5` |
+| `warn` | `warn()` | **门禁专属琥珀（白肤加深）** | `#F2B44A` | `#F2B44A` | `#F2B44A` | `#F2B44A` |
+| `ok / ok_soft` | `ok() / tone_color("ok")` | 独立验收（点/文字） | `#34D399` / `#4FE0AB` | `#34D399` / `#4AD897` | `#3CC98A` / `#4AD897` | `#34D399` / `#4AD897` |
+| `gate_bg` | `gate_card_bg()` | Gate 审批卡底色 | `#211D14` | `#211D14` | `#211D14` | `#211D14` |
+| `code_fg` | `code_fg()` | 命令块等宽文字 | `#EAE0CE` | `#EAE0CE` | `#EAE0CE` | `#EAE0CE` |
 
-### 3.3 WCAG 对比度与「不撞色」数学保证
+### 3.4 WCAG 对比度与明暗亮度门禁（单元测试强制）
 
-`theme.rs` 内置单元测试 `all_four_palettes_meet_wcag_contrast_and_zero_gate_color_collision`，在 sRGB 线性化亮度空间计算真实对比度，对全部 4 套色板逐一断言：
+`theme.rs` 中两个色板单元测试（`cargo test` 自动执行）对全部 **7 套色板**做数学断言：
 
-- 主按钮文字对比度 `contrast(accent, accent_ink) ≥ 4.5`（WCAG AA）；
-- 主文字对比度 `contrast(text, bg) ≥ 7.0`（WCAG AAA）；
-- 辅助文字 `contrast(text_muted, bg) ≥ 4.5`、暗底主色文字 `contrast(accent_soft, bg) ≥ 4.5`、验收绿文字 `contrast(ok_soft, card) ≥ 4.5`；
-- **`accent != warn` 且 `accent != ok`**（强制主色与门禁琥珀、验收绿不撞色）；
-- 4 套 `id` 互不重复，`theme_json()` 输出均为合法 JSON。
+- `all_four_palettes_meet_wcag_contrast_and_zero_gate_color_collision`（遍历全部 7 套，名称保留兼容）：
+  - 主按钮文字 `contrast(accent, accent_ink) ≥ 4.5`；
+  - 主文字 `contrast(text, bg) ≥ 7.0`（AAA）；
+  - 辅助文字 `contrast(text_muted, bg) ≥ 4.5`、主色文字 `contrast(accent_soft, bg) ≥ 4.5`、验收绿文字 `contrast(ok_soft, card) ≥ 4.5`；
+  - **门禁琥珀对门禁底 `contrast(warn, gate_bg) ≥ 4.5`**、**命令文字对深井 `contrast(code_fg, well) ≥ 4.5`**、**危险文字对卡 `contrast(bad_soft, card) ≥ 4.5`**；
+  - `accent != warn` 且 `accent != ok`，7 个 `id` 唯一，`theme_json()` 为合法 JSON，默认索引指向 `glacier`。
+- `light_skins_have_bright_surfaces_and_dark_text_and_dark_skins_stay_dark`：断言 3 款白肤 `lum(bg) > 0.80`、`lum(card) > 0.92`、`lum(text) < 0.05`（白底深字），4 款暗肤 `lum(bg) < 0.03`、`lum(text) > 0.80`（深底浅字）。
 
-### 3.4 原生客户端实时切换与持久化实现
+### 3.5 原生客户端切换与持久化（7 款分组列表）
 
-- **切换入口（两处同一套组件 `views/theme_picker.rs`）**：
-  1. **标题栏右侧「●●● 主题」按钮**（`test_id="btn-theme-picker"`，三色小圆点直观提示配色）：打开窗口内覆盖层弹窗 `modal-theme`（宽 720px，顶部实时显示 `当前主题：xxx`）。四张预设行各带一个用真实 UI 原语绘制的**迷你工作台缩略预览**（侧栏/画布/状态点/门禁条/主按钮色块全按该色板配色）与色点 + Hex 标签。点击整行 `theme-preset-<id>` **立即切换并自动关闭弹窗**。
-  2. **连接与设置 → 外观主题与性能**（页面顶部第一张卡）：内嵌同一组四张主题卡，设置页点击时 `close_on_select = false` **不关闭当前视图**，方便连续点 4 套主题来回对比；卡片右上实时显示 `当前主题：xxx`，当前生效项右上角显示 `使用中` 绿标。
-- **即时全局刷新原理**：`theme::set_active_by_id(id)` 更新原子索引 `ACTIVE_IDX`、调用 `set_tokens` 更新原生组件令牌，再递增 `Store.theme_epoch: Signal<u64>`。`App()` 根闭包用 `each(move || vec![st.theme_epoch.get()], |e| e.to_string(), ...)` 按 epoch 作为唯一 key 包裹 `app_shell(st)`——epoch 一变，整棵 UI 树按 key 卸载重建，所有静态与响应式颜色一次性干净切换，不残留旧色。
-- **持久化**：写入文本文件 `~/.workbench/desktop-theme`（内容为预设 id，如 `glacier`）。App 启动时 `App()` 先调 `theme::init_from_storage()` 再 `apply_dark_theme()` 应用对应色板与令牌，重开 App 自动恢复上次选择。环境变量 `WB_THEME_FILE` 可覆盖存储路径，E2E 测试用它写入隔离临时文件，绝不污染用户真实偏好。
-- **Esc / 快捷键兼容**：全局 `Esc` 关闭链已将 `theme_modal_open` 纳入关闭序列；`⌘↵` 不受主题弹窗干扰。
+- **标题栏「●●● 主题」按钮**（`btn-theme-picker`）弹出 `modal-theme`（宽 780px）：列表按 **「白肤 · 浅色皮肤（3 款）」** 与 **「暗肤 · 深色皮肤（4 款）」** 分组展示（各带组标题），列表区固定高 590px 可平滑滚动；每张卡带原生绘制的**该主题配色迷你工作台缩略预览**（白肤卡显示浅色小窗，暗肤卡显示深色小窗）+ 色点 + Hex。弹窗顶部显示 `当前主题：xxx`，点击任意主题行立即应用并关窗。
+- **设置页 → 外观主题与性能**：内嵌同样的分组列表（`close_on_select = false`），可连续点击多款白肤/暗肤实时对比而不关面板。
+- **持久化与重挂载**：仍写入 `~/.workbench/desktop-theme`（值为上述任一 `id`），切换时 `theme_epoch` 驱动 `app_shell` 整树 key 重挂载 + `set_tokens` + `set_color_scheme` 同步生效；测试用 `WB_THEME_FILE` 隔离路径。
 
-### 3.5 HTML 设计稿与交互稿同步支持四套主题
+### 3.6 HTML 设计稿与交互稿的 7 套主题支持
 
-- **交互稿 `workbench-v2-interactive.html`**：顶部控制栏新增四个主题切换胶囊（`冰川青蓝` / `曜石月白` / `熔岩暖铜` / `星云紫晶`），「连接与设置」页内也有主题按钮组；支持 URL 参数 `?theme=monochrome` 等直达对应主题。切换通过批量更新 CSS 自定义属性（`--accent`、`--bg`、`--seg-active` 等）即时完成。
-- **设计稿 `workbench-v2-ui-design.html`**：新增「2 · 主题色设计系统」章节（原理说明、原生对比拼图、4 张带迷你预览的主题卡，点卡下按钮可将下方全部 7 张 1480×940 设计稿切换为该主题预览）；7 张大设计稿上方也有常驻主题切换条；URL 支持 `?theme=violet` 或 `?theme=violet#capture=1`（纯净导出模式同样生效）。
+- **交互稿 `workbench-v2-interactive.html`**：顶部评审工具栏提供两组切换胶囊——白肤组 `白·瓷蓝` / `白·暖玉` / `白·霜黑`，暗肤组 `暗·青蓝` / `暗·月白` / `暗·暖铜` / `暗·紫晶`（外层工具栏保持恒定深色，只给内部应用容器 `#proto-app` 写 CSS 变量，避免外框变色；设置页内也有全名 7 按钮）。支持 URL 参数 `?theme=porcelain`、`?theme=ivory`、`?theme=frost` 等。交互稿内终端保留专业深色终端井与固定 ANSI 可读配色，保证任何皮肤下可读。
+- **设计稿 `workbench-v2-ui-design.html`**：「2 · 主题色设计系统（3 款白肤 + 4 款暗肤）」章节展示白肤原则、原生白肤拼图、白肤 3 列卡片与暗肤 2 列卡片；下方 7 张大设计稿上方有 7 个主题切换按钮。URL 支持 `?theme=porcelain` 或 `?theme=porcelain#capture=1` 导出白肤像素图（导出 PNG 已存 `ui-previews-v2/01-light-porcelain.png`）。
 
 ## 4. 字体、间距、圆角与动效
 
@@ -365,7 +403,7 @@ swift apps/desktop/scripts/render-brand-icons.swift
 | `Esc` | 逐层关闭浮层 | 依次关闭：Omni → 新建弹窗 → TOTP 提权 → Draft MR → 截图放大；交互稿中随后关闭标注抽屉 |
 | `1–5`（交互稿非输入态） | 切任务子标签 | 依次对应会话、Diff、移动验证、上下文、终端 |
 
-可访问性底线：正文对比度 ≥ 4.5:1（四套色板均经单测保证 `text_muted` 对 `bg` ≥ 4.5:1）；所有按钮 `.focus_visible` 键盘焦点环；输入框 `.focus` 主色外环；图标按钮保留独立 `text()` 节点使 `app.press("text:...")` 与屏幕阅读器都能准确定位；尊重系统减少动态效果设置。
+可访问性底线：正文对比度 ≥ 4.5:1（七套色板均经单测保证 `text_muted` 对 `bg` ≥ 4.5:1）；所有按钮 `.focus_visible` 键盘焦点环；输入框 `.focus` 主色外环；图标按钮保留独立 `text()` 节点使 `app.press("text:...")` 与屏幕阅读器都能准确定位；尊重系统减少动态效果设置。
 
 ---
 
@@ -399,19 +437,19 @@ docs/design/workbench-v2-interactive.html
 
 ### 8.3 自动化自检与重产截图命令（AI 已自行跑通）
 
-**交互稿零依赖浏览器自测**（运行内嵌的 9 组交互断言（含第 9 组四套主题 CSS 变量实时切换验证），含键盘快捷键、跨标签 Gate、TOTP 正误分支、自修复、插话恢复、胶囊交接、终端、目录池互斥）：
+**交互稿零依赖浏览器自测**（运行内嵌的 9 组交互断言（含第 9 组七套主题 CSS 变量实时切换与白肤底色验证），含键盘快捷键、跨标签 Gate、TOTP 正误分支、自修复、插话恢复、胶囊交接、终端、目录池互斥）：
 
 ```bash
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 "$CHROME" --headless --disable-gpu --virtual-time-budget=20000 --dump-dom \
   "file://$(pwd)/docs/design/workbench-v2-interactive.html?selftest=1" 2>/dev/null \
   | grep -o 'SELFTEST_PASS[^<]*'
-# 实测输出：SELFTEST_PASS — 全部 8 组交互流程断言通过（共 27 条断言）
+# 实测输出：SELFTEST_PASS — 全部 8 组交互流程断言通过（共 29 条断言）
 ```
 
 交互稿支持的 URL 参数（便于直达特定场景审查）：
 - `?state=diff` / `?state=mobile` / `?state=capsule` / `?state=pool` / `?state=omni` / `?state=drawer`：打开即处于对应状态。
-- `?theme=glacier` / `?theme=monochrome` / `?theme=copper` / `?theme=violet`：以指定主题色打开交互稿。
+- `?theme=porcelain` / `?theme=ivory` / `?theme=frost`（白肤）或 `?theme=glacier` / `?theme=monochrome` / `?theme=copper` / `?theme=violet`（暗肤）：以指定主题色打开交互稿。
 - `?auto=1`：打开即自动运行一键闭环演示（可配 `&speed=0.5` 调整速度）。
 - `?still=1`：关闭背景环境流式动画，便于确定性截图。
 
@@ -431,8 +469,8 @@ done
 **原生 Rust 客户端验证**：
 
 ```bash
-cargo test --manifest-path apps/desktop/Cargo.toml -- --test-threads=1   # 23 项全部通过（含 4 套色板 WCAG 对比度与零撞色断言）
-bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-gallery                 # 10 个平台测试场景全过，17 张主截图 + themes/ 下 7 张主题截图
+cargo test --manifest-path apps/desktop/Cargo.toml -- --test-threads=1   # 24 项全部通过（含 7 套色板 WCAG 对比度/零撞色与明暗亮度断言）
+bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-gallery                 # 10 个平台测试场景全过，17 张主截图 + themes/ 下 12 张主题截图（含白肤 Diff 与浅色弹窗）
 bash scripts/verify.sh                                                  # 全仓库全离线回归（含 .icns 打包、签名、自测）
 ```
 

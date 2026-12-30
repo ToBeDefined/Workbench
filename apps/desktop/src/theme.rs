@@ -40,6 +40,9 @@ pub struct Palette {
     pub bad: u32,
     pub bad_soft: u32,
     pub cyan: u32,
+    pub is_light: bool,
+    pub gate_bg: u32,
+    pub code_fg: u32,
 }
 
 pub const PALETTE_GLACIER: Palette = Palette {
@@ -76,6 +79,9 @@ pub const PALETTE_GLACIER: Palette = Palette {
     bad: 0xF26D6D,
     bad_soft: 0xFA8585,
     cyan: 0x7DD3FC,
+    is_light: false,
+    gate_bg: 0x211D14,
+    code_fg: 0xEAE0CE,
 };
 
 pub const PALETTE_MONOCHROME: Palette = Palette {
@@ -112,6 +118,9 @@ pub const PALETTE_MONOCHROME: Palette = Palette {
     bad: 0xEF6461,
     bad_soft: 0xF57B78,
     cyan: 0x7CC4FA,
+    is_light: false,
+    gate_bg: 0x211D14,
+    code_fg: 0xEAE0CE,
 };
 
 pub const PALETTE_COPPER: Palette = Palette {
@@ -148,6 +157,9 @@ pub const PALETTE_COPPER: Palette = Palette {
     bad: 0xEF5350,
     bad_soft: 0xFF7A76,
     cyan: 0x5AB0E8,
+    is_light: false,
+    gate_bg: 0x211D14,
+    code_fg: 0xEAE0CE,
 };
 
 pub const PALETTE_VIOLET: Palette = Palette {
@@ -184,17 +196,141 @@ pub const PALETTE_VIOLET: Palette = Palette {
     bad: 0xF26D6D,
     bad_soft: 0xFA8585,
     cyan: 0x5AB0E8,
+    is_light: false,
+    gate_bg: 0x211D14,
+    code_fg: 0xEAE0CE,
+};
+
+pub const PALETTE_PORCELAIN: Palette = Palette {
+    id: "porcelain",
+    name: "瓷白冰川蓝",
+    tagline: "白肤 · 冷瓷白 + 冰川蓝白字按钮",
+    desc: "柔和冷瓷白画布托纯白卡片，冰川蓝主按钮配白字；清爽明亮，最适合白天办公与代码审阅。",
+    bg: 0xF5F8FC,
+    bg_side: 0xECF1F8,
+    card: 0xFFFFFF,
+    card_alt: 0xE8EFF8,
+    well: 0xF1F5FA,
+    muted: 0xE6EEF8,
+    border: 0xD4DFEE,
+    track_bg: 0xE7EEF7,
+    seg_active: 0xDCEBFD,
+    chip_bg: 0xE4EFFC,
+    sub_card: 0xFFFFFF,
+    btn_sec: 0xEAEFF7,
+    btn_sec_hover: 0xDEE7F3,
+    modal_bg: 0xFFFFFF,
+    modal_border: 0xCFDCEC,
+    text: 0x162235,
+    text_sec: 0x43536A,
+    text_muted: 0x5E6E85,
+    accent: 0x1C74D4,
+    accent_hover: 0x1663B8,
+    accent_soft: 0x125EC2,
+    accent_ink: 0xFFFFFF,
+    driver: 0x8A5B12,
+    ok: 0x12805C,
+    ok_soft: 0x0D6E4E,
+    warn: 0x9C5B00,
+    bad: 0xD9383A,
+    bad_soft: 0xC42528,
+    cyan: 0x0E7490,
+    is_light: true,
+    gate_bg: 0xFFF7E4,
+    code_fg: 0x334155,
+};
+
+pub const PALETTE_IVORY: Palette = Palette {
+    id: "ivory",
+    name: "暖玉青碧",
+    tagline: "白肤 · 纸感暖白 + 翡翠青碧",
+    desc: "温润米纸白配青碧色主按钮（白字），像高级纸品手账一样温润不刺眼，适合长时阅读。",
+    bg: 0xF8F5EF,
+    bg_side: 0xF0ECE4,
+    card: 0xFFFFFF,
+    card_alt: 0xEFEAE0,
+    well: 0xF3EFE7,
+    muted: 0xEFE9DE,
+    border: 0xDED6C7,
+    track_bg: 0xECE6DC,
+    seg_active: 0xD3ECE6,
+    chip_bg: 0xE5F2EE,
+    sub_card: 0xFFFFFF,
+    btn_sec: 0xEFECE5,
+    btn_sec_hover: 0xE4DFD4,
+    modal_bg: 0xFFFFFF,
+    modal_border: 0xD8CFC0,
+    text: 0x25211B,
+    text_sec: 0x564F44,
+    text_muted: 0x746A5C,
+    accent: 0x0E7C6B,
+    accent_hover: 0x0B6657,
+    accent_soft: 0x0A6B5B,
+    accent_ink: 0xFFFFFF,
+    driver: 0x8C5A17,
+    ok: 0x127A56,
+    ok_soft: 0x0C6947,
+    warn: 0x9C5B00,
+    bad: 0xD43636,
+    bad_soft: 0xBC2626,
+    cyan: 0x0E7490,
+    is_light: true,
+    gate_bg: 0xFFF6DF,
+    code_fg: 0x3E382E,
+};
+
+pub const PALETTE_FROST: Palette = Palette {
+    id: "frost",
+    name: "霜白曜石",
+    tagline: "白肤 · 霜白底 + 炭黑主按钮",
+    desc: "黑白极简浅色版（与暗肤「曜石月白」互为镜像），炭黑主按钮配纯白字，利落专业。",
+    bg: 0xF7F8FA,
+    bg_side: 0xEFF1F5,
+    card: 0xFFFFFF,
+    card_alt: 0xECEFF4,
+    well: 0xF2F4F8,
+    muted: 0xE7EBF2,
+    border: 0xD8DEE8,
+    track_bg: 0xE8ECF2,
+    seg_active: 0xE3E7EE,
+    chip_bg: 0xE8ECF2,
+    sub_card: 0xFFFFFF,
+    btn_sec: 0xECF0F5,
+    btn_sec_hover: 0xE1E7EF,
+    modal_bg: 0xFFFFFF,
+    modal_border: 0xD4DCE8,
+    text: 0x14181F,
+    text_sec: 0x444D5C,
+    text_muted: 0x627080,
+    accent: 0x1D222B,
+    accent_hover: 0x333B49,
+    accent_soft: 0x1D222B,
+    accent_ink: 0xFFFFFF,
+    driver: 0x6E5B3A,
+    ok: 0x12805C,
+    ok_soft: 0x0E704F,
+    warn: 0x9C5B00,
+    bad: 0xD43838,
+    bad_soft: 0xC02626,
+    cyan: 0x0E7490,
+    is_light: true,
+    gate_bg: 0xFFF7E4,
+    code_fg: 0x333E4D,
 };
 
 pub const DEFAULT_PALETTE_ID: &str = "glacier";
-pub const PALETTES: [Palette; 4] = [
+pub const PALETTES: [Palette; 7] = [
+    PALETTE_PORCELAIN,
+    PALETTE_IVORY,
+    PALETTE_FROST,
     PALETTE_GLACIER,
     PALETTE_MONOCHROME,
     PALETTE_COPPER,
     PALETTE_VIOLET,
 ];
 
-static ACTIVE_IDX: AtomicUsize = AtomicUsize::new(0);
+const DEFAULT_IDX: usize = 3;
+static ACTIVE_IDX: AtomicUsize = AtomicUsize::new(DEFAULT_IDX);
 
 pub fn palettes() -> &'static [Palette] {
     &PALETTES
@@ -218,7 +354,7 @@ pub fn set_active_by_id(id: &str) -> bool {
         return false;
     };
     ACTIVE_IDX.store(idx, Ordering::Relaxed);
-    apply_palette_tokens();
+    apply_active_theme();
     let _ = persist_theme_id(id);
     true
 }
@@ -290,10 +426,18 @@ pub fn well() -> AdaptiveColor {
     ac(current().well)
 }
 pub fn border() -> AdaptiveColor {
-    ac(current().border).opacity(0.82)
+    if current().is_light {
+        ac(current().border)
+    } else {
+        ac(current().border).opacity(0.82)
+    }
 }
 pub fn hairline() -> AdaptiveColor {
-    ac(current().border).opacity(0.55)
+    if current().is_light {
+        ac(current().border).opacity(0.85)
+    } else {
+        ac(current().border).opacity(0.55)
+    }
 }
 pub fn track_bg() -> AdaptiveColor {
     ac(current().track_bg)
@@ -340,6 +484,13 @@ pub fn accent_soft() -> AdaptiveColor {
 pub fn accent_ink() -> AdaptiveColor {
     ac(current().accent_ink)
 }
+pub fn hover_tint(opacity: f32) -> AdaptiveColor {
+    if current().is_light {
+        ac(0x162235).opacity(opacity)
+    } else {
+        ac(0xFFFFFF).opacity(opacity)
+    }
+}
 pub fn accent_tint(opacity: f32) -> AdaptiveColor {
     ac(current().accent).opacity(opacity)
 }
@@ -362,7 +513,10 @@ pub fn bad() -> AdaptiveColor {
     ac(current().bad)
 }
 pub fn gate_card_bg() -> AdaptiveColor {
-    ac(0x211D14)
+    ac(current().gate_bg)
+}
+pub fn code_fg() -> AdaptiveColor {
+    ac(current().code_fg)
 }
 
 pub fn tone_color(tone: &str) -> AdaptiveColor {
@@ -385,7 +539,7 @@ pub fn tone_bg(tone: &str) -> AdaptiveColor {
         "warn" => ac(p.warn).opacity(0.12),
         "bad" => ac(p.bad).opacity(0.12),
         "cyan" => ac(p.cyan).opacity(0.12),
-        _ => ac(0xFFFFFF).opacity(0.05),
+        _ => hover_tint(0.06),
     }
 }
 
@@ -463,8 +617,13 @@ pub fn apply_palette_tokens() {
     }
 }
 
-pub fn apply_dark_theme() {
-    set_color_scheme(Appearance::Dark);
+pub fn apply_active_theme() {
+    let p = current();
+    set_color_scheme(if p.is_light {
+        Appearance::Light
+    } else {
+        Appearance::Dark
+    });
     apply_palette_tokens();
 }
 
@@ -497,8 +656,9 @@ mod palette_tests {
 
     #[test]
     fn all_four_palettes_meet_wcag_contrast_and_zero_gate_color_collision() {
-        assert_eq!(PALETTES.len(), 4);
+        assert_eq!(PALETTES.len(), 7);
         assert_eq!(DEFAULT_PALETTE_ID, "glacier");
+        assert_eq!(PALETTES[DEFAULT_IDX].id, DEFAULT_PALETTE_ID);
         for (i, p) in PALETTES.iter().enumerate() {
             for q in &PALETTES[i + 1..] {
                 assert_ne!(p.id, q.id, "palette ids must be unique");
@@ -545,6 +705,26 @@ mod palette_tests {
             );
             let j = theme_json();
             assert!(serde_json::from_str::<serde_json::Value>(&j).is_ok());
+        }
+    }
+
+    #[test]
+    fn light_skins_have_bright_surfaces_and_dark_text_and_dark_skins_stay_dark() {
+        let lights: Vec<&Palette> = PALETTES.iter().filter(|p| p.is_light).collect();
+        let darks: Vec<&Palette> = PALETTES.iter().filter(|p| !p.is_light).collect();
+        assert_eq!(lights.len(), 3, "three white-skin presets");
+        assert_eq!(darks.len(), 4, "four dark-skin presets");
+        assert!(lights.iter().any(|p| p.id == "porcelain"));
+        assert!(lights.iter().any(|p| p.id == "ivory"));
+        assert!(lights.iter().any(|p| p.id == "frost"));
+        for p in lights {
+            assert!(lum(p.bg) > 0.80, "{} canvas not light enough", p.id);
+            assert!(lum(p.card) > 0.92, "{} card should be near white", p.id);
+            assert!(lum(p.text) < 0.05, "{} primary text should be dark", p.id);
+        }
+        for p in darks {
+            assert!(lum(p.bg) < 0.03, "{} canvas not dark enough", p.id);
+            assert!(lum(p.text) > 0.80, "{} primary text should be light", p.id);
         }
     }
 }

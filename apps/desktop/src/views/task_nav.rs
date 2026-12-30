@@ -146,14 +146,14 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
             if st_bg.selected_id.get() == item.get().id {
                 t::accent_tint(0.11)
             } else {
-                t::ac(0xFFFFFF).opacity(0.0)
+                t::hover_tint(0.0)
             }
         })
         .border_color(move || {
             if st_bd.selected_id.get() == item.get().id {
                 t::accent().opacity(0.26)
             } else {
-                t::ac(0xFFFFFF).opacity(0.0)
+                t::hover_tint(0.0)
             }
         })
         .transition_all()
@@ -161,7 +161,7 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
         .hover(move |s| {
             if st_hover.selected_id.get() != item.get().id {
-                s.bg(t::ac(0xFFFFFF).opacity(0.035))
+                s.bg(t::hover_tint(0.035))
             } else {
                 s
             }
@@ -393,10 +393,10 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> View {
             if st_bg.active_tab.get() == id_bg {
                 t::accent_tint(0.10)
             } else {
-                t::ac(0xFFFFFF).opacity(0.0)
+                t::hover_tint(0.0)
             }
         })
-        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.04)))
+        .hover(|s| s.bg(t::hover_tint(0.04)))
         .transition_colors()
         .duration(150.0)
         .on_press(move || st_press.set_tab(&id_press))
@@ -499,7 +499,7 @@ fn filter_segmented(selected: Signal<String>) -> View {
                     if sel_bg.get() == v_bg {
                         t::seg_active()
                     } else {
-                        t::ac(0xFFFFFF).opacity(0.0)
+                        t::hover_tint(0.0)
                     }
                 })
                 .transition_all()

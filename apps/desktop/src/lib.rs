@@ -23,7 +23,7 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     theme::init_from_storage();
-    theme::apply_dark_theme();
+    theme::apply_active_theme();
     let st = Store::new(default_local_socket());
     if st.launch_cwd.get().is_empty() {
         st.launch_cwd.set(std::env::var("HOME").unwrap_or_default());

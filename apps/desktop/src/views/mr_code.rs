@@ -184,10 +184,10 @@ fn mr_list_row(st: Store, m: &MRItem) -> View {
             if st_bg.mr_sel.get() == iid {
                 t::seg_active()
             } else {
-                t::ac(0xFFFFFF).opacity(0.0)
+                t::hover_tint(0.0)
             }
         })
-        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.04)))
+        .hover(|s| s.bg(t::hover_tint(0.04)))
         .on_press(move || st.select_mr(iid))
         .flex_col()
         .gap(px(4.0))
@@ -415,7 +415,7 @@ fn code_tree_pane(st: Store) -> View {
                                 .py(px(5.0))
                                 .rounded(px(7.0))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.05)))
+                                .hover(|s| s.bg(t::hover_tint(0.05)))
                                 .on_press({
                                     let st_c = st_row.clone();
                                     let e_cl = e.clone();

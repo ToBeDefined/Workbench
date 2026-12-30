@@ -38,6 +38,7 @@ fn main() -> std::process::ExitCode {
         };
     }
 
+    workbench_desktop::theme::init_from_storage();
     unsafe { std::env::set_var("WORKBENCH_CORE_SOCKET", &socket) };
 
     let fps = args.iter().any(|a| a == "--fps") || std::env::var("NSH_FPS").as_deref() == Ok("1");
@@ -52,7 +53,11 @@ fn main() -> std::process::ExitCode {
             size: (1480, 940),
             fps,
             background,
-            appearance: platform::Appearance::Dark,
+            appearance: if workbench_desktop::theme::current().is_light {
+                platform::Appearance::Light
+            } else {
+                platform::Appearance::Dark
+            },
             ..Default::default()
         },
     )

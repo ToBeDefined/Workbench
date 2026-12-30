@@ -111,7 +111,7 @@ pub fn kbd_hint(label: &str) -> View {
         .px(px(5.0))
         .py(px(1.0))
         .rounded(px(5.0))
-        .bg(t::ac(0xFFFFFF).opacity(0.05))
+        .bg(t::hover_tint(0.05))
         .border(px(1.0))
         .border_color(t::hairline())
         .flex_none()
@@ -176,14 +176,14 @@ where
     let base_bg = match kind {
         BtnKind::Primary => t::accent(),
         BtnKind::Secondary => t::btn_sec(),
-        BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.0),
+        BtnKind::Ghost => t::hover_tint(0.0),
         BtnKind::Danger => t::bad().opacity(0.10),
         BtnKind::Ok => t::ok().opacity(0.12),
     };
     let hover_bg = match kind {
         BtnKind::Primary => t::accent_hover(),
         BtnKind::Secondary => t::btn_sec_hover(),
-        BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.065),
+        BtnKind::Ghost => t::hover_tint(0.065),
         BtnKind::Danger => t::bad().opacity(0.19),
         BtnKind::Ok => t::ok().opacity(0.21),
     };
@@ -196,8 +196,8 @@ where
     };
     let border_c = match kind {
         BtnKind::Primary => t::primary_border(),
-        BtnKind::Secondary => t::ac(0xFFFFFF).opacity(0.085),
-        BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.0),
+        BtnKind::Secondary => t::border(),
+        BtnKind::Ghost => t::hover_tint(0.0),
         BtnKind::Danger => t::bad().opacity(0.25),
         BtnKind::Ok => t::ok().opacity(0.28),
     };
@@ -317,7 +317,7 @@ pub fn select_pills(
                 if selected.get() == v_bg {
                     t::seg_active()
                 } else {
-                    t::ac(0xFFFFFF).opacity(0.0)
+                    t::hover_tint(0.0)
                 }
             })
             .transition_all()

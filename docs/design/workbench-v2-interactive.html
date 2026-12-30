@@ -37,6 +37,14 @@
   --modal-border: #364557;
   --gate-bg: #211D14;
   --code-fg: #EAE0CE;
+  --diff-bg: #141A22;
+  --diff-hunk-bg: #1A222D;
+  --diff-ctx-fg: #D5DFEC;
+  --diff-ln-fg: #6C7E94;
+  --diff-add-bg: rgba(52,211,153,0.14);
+  --diff-add-fg: #B8F5DA;
+  --diff-del-bg: rgba(242,109,109,0.14);
+  --diff-del-fg: #FBD5D5;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
   --mono: "SF Mono", Menlo, "JetBrains Mono", monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -156,7 +164,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .tb-crumb { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 380px; }
 .conn-pill {
   display: flex; align-items: center; gap: 6px; padding: 4.5px 9px; border-radius: 999px;
-  background: #23201B; border: 1px solid var(--hairline); cursor: pointer; font-size: 11px; color: var(--text-sec);
+  background: var(--chip-bg); border: 1px solid var(--hairline); cursor: pointer; font-size: 11px; color: var(--text-sec);
 }
 .conn-dot { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--ok); }
 .conn-dot.wss { background: var(--cyan); }
@@ -201,7 +209,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .ti-diamond { color: var(--warn); font-size: 10.5px; line-height: 1; }
 .ti-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ti-row1 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.ti-title { font-size: 12.8px; font-weight: 500; color: #E4DFD5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ti-title { font-size: 12.8px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-item.sel .ti-title { color: var(--text); }
 .ti-time { font-size: 10px; color: var(--text-muted); flex-shrink: 0; }
 .ti-phase { font-size: 11.2px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -295,15 +303,15 @@ textarea.input { resize: vertical; min-height: 52px; }
 .tl-agent-head { display: flex; align-items: center; justify-content: space-between; }
 .tl-agent-id { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--accent-soft); font-weight: 500; }
 .tl-time { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
-.agent-md { font-size: 13px; line-height: 1.65; color: #E6E1D7; }
+.agent-md { font-size: 13px; line-height: 1.65; color: var(--text); }
 .agent-md h3 { font-size: 15px; font-weight: 700; margin-bottom: 6px; color: var(--text); }
 .agent-md p { margin-bottom: 6px; }
-.agent-md code { font-family: var(--mono); font-size: 12px; background: #211F1B; color: #F2C27E; padding: 1px 5px; border-radius: 4px; }
+.agent-md code { font-family: var(--mono); font-size: 12px; background: var(--sub-card); color: var(--accent-soft); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--hairline); }
 .md-table { width: 100%; border-collapse: collapse; margin: 6px 0 8px; font-size: 12.5px; }
-.md-table th, .md-table td { text-align: left; padding: 8px 12px; border: 1px solid rgba(255,248,235,0.08); }
-.md-table th { background: #1C1B18; color: var(--text-muted); font-weight: 500; }
-.md-table td { color: #E6E1D7; }
-.md-table td code { background: transparent; padding: 0; color: #E8DCC6; }
+.md-table th, .md-table td { text-align: left; padding: 8px 12px; border: 1px solid var(--hairline); }
+.md-table th { background: var(--sub-card); color: var(--text-muted); font-weight: 600; }
+.md-table td { color: var(--text); }
+.md-table td code { background: transparent; padding: 0; color: var(--accent-soft); }
 
 .tool-card {
   background: var(--sub-card); border: 1px solid var(--hairline); border-radius: 10px;
@@ -364,16 +372,16 @@ textarea.input { resize: vertical; min-height: 52px; }
 .diff-file-name { font-family: var(--mono); font-size: 11.5px; color: var(--text); font-weight: 600; }
 .diff-file-path { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
 .diff-file-ch { font-family: var(--mono); font-size: 10.5px; }
-.diff-view { flex: 1; background: #141311; border: 1px solid var(--hairline); border-radius: 10px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.65; }
+.diff-view { flex: 1; background: var(--diff-bg); border: 1px solid var(--hairline); border-radius: 10px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.65; }
 .diff-line { display: flex; white-space: pre; padding-right: 14px; }
-.diff-ln { width: 42px; text-align: right; padding-right: 12px; color: #6E685E; user-select: none; flex-shrink: 0; }
-.diff-sign { width: 16px; color: var(--text-muted); flex-shrink: 0; text-align: center; }
-.diff-line.add { background: rgba(46,125,82,0.24); color: #D6F5E3; }
-.diff-line.add .diff-sign { color: var(--ok-soft); }
-.diff-line.del { background: rgba(160,58,58,0.22); color: #F8D7D5; }
-.diff-line.del .diff-sign { color: var(--bad-soft); }
-.diff-line.ctx { color: #CFC8BC; }
-.diff-hunk { background: #1E1C18; color: #9A9387; padding: 4px 12px; font-size: 11px; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+.diff-ln { width: 42px; text-align: right; padding-right: 12px; color: var(--diff-ln-fg); user-select: none; flex-shrink: 0; }
+.diff-sign { width: 16px; color: var(--diff-ln-fg); flex-shrink: 0; text-align: center; }
+.diff-line.add { background: var(--diff-add-bg); color: var(--diff-add-fg); }
+.diff-line.add .diff-sign { color: var(--diff-add-fg); }
+.diff-line.del { background: var(--diff-del-bg); color: var(--diff-del-fg); }
+.diff-line.del .diff-sign { color: var(--diff-del-fg); }
+.diff-line.ctx { color: var(--diff-ctx-fg); }
+.diff-hunk { background: var(--diff-hunk-bg); color: var(--text-muted); padding: 4px 12px; font-size: 11px; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
 
 /* Status bar */
 .statusbar {
@@ -425,10 +433,10 @@ textarea.input { resize: vertical; min-height: 52px; }
 @keyframes shakeX { 0%,100%{transform:translateX(0)} 15%{transform:translateX(-8px)} 35%{transform:translateX(8px)} 55%{transform:translateX(-6px)} 75%{transform:translateX(5px)} }
 
 /* Terminal mock */
-.term-box { flex: 1; min-height: 0; background: var(--well); border: 1px solid var(--hairline); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
-.term-scroll { flex: 1; overflow-y: auto; padding: 14px 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #D8D1C4; white-space: pre-wrap; }
+.term-box { flex: 1; min-height: 0; background: #0E131A; border: 1px solid var(--hairline); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
+.term-scroll { flex: 1; overflow-y: auto; padding: 14px 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #DCE5EF; white-space: pre-wrap; }
 .term-input-row { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-family: var(--mono); font-size: 12.5px; }
-.term-input { flex: 1; background: transparent; border: none; outline: none; color: var(--text); font-family: var(--mono); font-size: 12.5px; }
+.term-input { flex: 1; background: transparent; border: none; outline: none; color: #DCE5EF; font-family: var(--mono); font-size: 12.5px; }
 
 /* Generic page view cards */
 .page-scroll { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }
@@ -448,20 +456,28 @@ textarea.input { resize: vertical; min-height: 52px; }
 
 
 body { background: #0B0A09; }
+.still-capture *, .still-capture *::before, .still-capture *::after { animation: none !important; transition: none !important; }
+.still-capture .proto-top { backdrop-filter: none !important; }
 .proto-top {
   position: sticky; top: 0; z-index: 900; background: rgba(20,19,16,0.94); backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--hairline); padding: 9px 16px;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  color: #EDF3FA;
 }
+.proto-top .seg { background: #0F0E0C; border-color: rgba(255,255,255,.08); }
+.proto-top .seg-item { color: #A8B0BC; }
+.proto-top .seg-item.on { background: #2B3340; color: #7DD3FC; }
+.proto-top .btn-secondary { background: #262B33; color: #E6ECF2; border-color: rgba(255,255,255,.1); }
+.proto-top .btn-ghost { color: #B8C2CE; }
 .proto-top .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 13px; margin-right: 8px; }
 .proto-top a.nav-a { color: var(--text-sec); text-decoration: none; font-size: 12px; padding: 6px 10px; border-radius: 8px; }
-.proto-top a.nav-a:hover { color: var(--accent-soft); background: rgba(255,255,255,0.04); }
+.proto-top a.nav-a:hover { color: #67D4FF; background: rgba(255,255,255,0.06); }
 .proto-stage { display: flex; justify-content: center; align-items: flex-start; padding: 12px 0 28px; }
 #proto-scale-wrap { position: relative; }
 #proto-app { transform-origin: top left; box-shadow: 0 0 0 1px rgba(255,236,200,0.14), 0 30px 90px rgba(0,0,0,0.6); }
 #drawer {
   position: absolute; right: 0; top: 0; bottom: 26px; width: 400px; z-index: 1600;
-  background: #171613; border-left: 1px solid rgba(255,248,235,0.09);
+  background: var(--bg-side); border-left: 1px solid var(--hairline);
   box-shadow: -18px 0 44px rgba(0,0,0,0.42); display: flex; flex-direction: column;
   transform: translateX(104%); transition: transform .28s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -504,11 +520,16 @@ body { background: #0B0A09; }
   <button class="btn btn-secondary btn-sm" data-act="stop-demo">⏸ 停止</button>
   <button class="btn btn-ghost btn-sm" data-act="reset-demo">↺ 重置演示数据</button>
   <button class="btn btn-secondary btn-sm" data-act="toggle-drawer">交互标注 / 状态机（?）</button>
-  <div class="seg" style="margin-left:2px">
-    <button class="seg-item proto-theme-btn on" data-theme-preset="glacier">冰川青蓝</button>
-    <button class="seg-item proto-theme-btn" data-theme-preset="monochrome">曜石月白</button>
-    <button class="seg-item proto-theme-btn" data-theme-preset="copper">熔岩暖铜</button>
-    <button class="seg-item proto-theme-btn" data-theme-preset="violet">星云紫晶</button>
+  <div class="seg" style="margin-left:2px" title="白肤（浅色皮肤）">
+    <button class="seg-item proto-theme-btn" data-theme-preset="porcelain" title="瓷白冰川蓝（白肤）">白·瓷蓝</button>
+    <button class="seg-item proto-theme-btn" data-theme-preset="ivory" title="暖玉青碧（白肤）">白·暖玉</button>
+    <button class="seg-item proto-theme-btn" data-theme-preset="frost" title="霜白曜石（白肤）">白·霜黑</button>
+  </div>
+  <div class="seg" style="margin-left:2px" title="暗肤（深色皮肤）">
+    <button class="seg-item proto-theme-btn on" data-theme-preset="glacier" title="冰川青蓝（暗肤）">暗·青蓝</button>
+    <button class="seg-item proto-theme-btn" data-theme-preset="monochrome" title="曜石月白（暗肤）">暗·月白</button>
+    <button class="seg-item proto-theme-btn" data-theme-preset="copper" title="熔岩暖铜（暗肤）">暗·暖铜</button>
+    <button class="seg-item proto-theme-btn" data-theme-preset="violet" title="星云紫晶（暗肤）">暗·紫晶</button>
   </div>
   <span style="flex:1"></span>
   <a class="nav-a" href="./workbench-v2-ui-design.html">← 视觉设计稿</a>
@@ -554,7 +575,7 @@ body { background: #0B0A09; }
       </div>
       <div id="float-win-root"></div>
       <div id="drawer">
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:13px 16px;border-bottom:1px solid var(--hairline);background:#1B1A17">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:13px 16px;border-bottom:1px solid var(--hairline);background:var(--bg-side);color:var(--text)">
           <div style="font-size:13px;font-weight:700">交互标注 · 流程与状态机</div>
           <button class="btn btn-ghost btn-xs" data-act="toggle-drawer">✕</button>
         </div>
@@ -691,9 +712,9 @@ const CODE_FILES = {
 
 function initialTermLines() {
   return [
-    { t: "Workbench Embedded Shell · zsh 5.9 · PTY (/dev/ttys004)", c: "var(--text-muted)" },
-    { t: "目录：/Users/tbd/Git/FutuClient2", c: "var(--text-muted)" },
-    { t: "输入 help 查看支持的演示命令，输入 ./verify.sh 运行验收。", c: "var(--driver)" },
+    { t: "Workbench Embedded Shell · zsh 5.9 · PTY (/dev/ttys004)", c: "#8C9AAE" },
+    { t: "目录：/Users/tbd/Git/FutuClient2", c: "#8C9AAE" },
+    { t: "输入 help 查看支持的演示命令，输入 ./verify.sh 运行验收。", c: "#67D4FF" },
   ];
 }
 
@@ -957,10 +978,151 @@ function mdLite(md) {
 
 
 const PROTO_THEMES = {
+  "porcelain": {
+    "id": "porcelain",
+    "name": "瓷白冰川蓝",
+    "tag": "白肤 · 冷瓷白 + 冰川蓝白字按钮",
+    "desc": "柔和冷瓷白画布托纯白卡片，冰川蓝主按钮配白字；清爽明亮，最适合白天办公与代码审阅。",
+    "vars": {
+      "--bg": "#F5F8FC",
+      "--bg-side": "#ECF1F8",
+      "--card": "#FFFFFF",
+      "--card-alt": "#E8EFF8",
+      "--well": "#F1F5FA",
+      "--border": "#D4DFEE",
+      "--hairline": "rgba(22,34,53,0.08)",
+      "--text": "#162235",
+      "--text-sec": "#43536A",
+      "--text-muted": "#5E6E85",
+      "--accent": "#1C74D4",
+      "--accent-hover": "#1663B8",
+      "--accent-soft": "#125EC2",
+      "--accent-ink": "#FFFFFF",
+      "--ok": "#12805C",
+      "--ok-soft": "#0D6E4E",
+      "--warn": "#9C5B00",
+      "--bad": "#D9383A",
+      "--bad-soft": "#C42528",
+      "--cyan": "#0E7490",
+      "--driver": "#8A5B12",
+      "--track-bg": "#E7EEF7",
+      "--seg-active": "#DCEBFD",
+      "--chip-bg": "#E4EFFC",
+      "--sub-card": "#FFFFFF",
+      "--btn-sec": "#EAEFF7",
+      "--btn-sec-hover": "#DEE7F3",
+      "--modal-bg": "#FFFFFF",
+      "--modal-border": "#CFDCEC",
+      "--gate-bg": "#FFF7E4",
+      "--code-fg": "#334155",
+      "--diff-bg": "#FFFFFF",
+      "--diff-hunk-bg": "#F0F4FA",
+      "--diff-ctx-fg": "#273548",
+      "--diff-ln-fg": "#7C8B9F",
+      "--diff-add-bg": "#DFF4E7",
+      "--diff-add-fg": "#146C43",
+      "--diff-del-bg": "#FBE4E4",
+      "--diff-del-fg": "#B4232D"
+    }
+  },
+  "ivory": {
+    "id": "ivory",
+    "name": "暖玉青碧",
+    "tag": "白肤 · 纸感暖白 + 翡翠青碧",
+    "desc": "温润米纸白配青碧色主按钮（白字），像高级纸品手账一样温润不刺眼，适合长时阅读。",
+    "vars": {
+      "--bg": "#F8F5EF",
+      "--bg-side": "#F0ECE4",
+      "--card": "#FFFFFF",
+      "--card-alt": "#EFEAE0",
+      "--well": "#F3EFE7",
+      "--border": "#DED6C7",
+      "--hairline": "rgba(37,33,27,0.09)",
+      "--text": "#25211B",
+      "--text-sec": "#564F44",
+      "--text-muted": "#746A5C",
+      "--accent": "#0E7C6B",
+      "--accent-hover": "#0B6657",
+      "--accent-soft": "#0A6B5B",
+      "--accent-ink": "#FFFFFF",
+      "--ok": "#127A56",
+      "--ok-soft": "#0C6947",
+      "--warn": "#9C5B00",
+      "--bad": "#D43636",
+      "--bad-soft": "#BC2626",
+      "--cyan": "#0E7490",
+      "--driver": "#8C5A17",
+      "--track-bg": "#ECE6DC",
+      "--seg-active": "#D3ECE6",
+      "--chip-bg": "#E5F2EE",
+      "--sub-card": "#FFFFFF",
+      "--btn-sec": "#EFECE5",
+      "--btn-sec-hover": "#E4DFD4",
+      "--modal-bg": "#FFFFFF",
+      "--modal-border": "#D8CFC0",
+      "--gate-bg": "#FFF6DF",
+      "--code-fg": "#3E382E",
+      "--diff-bg": "#FFFFFF",
+      "--diff-hunk-bg": "#F5F1E8",
+      "--diff-ctx-fg": "#3B342B",
+      "--diff-ln-fg": "#8A7F70",
+      "--diff-add-bg": "#E0F2E8",
+      "--diff-add-fg": "#116A48",
+      "--diff-del-bg": "#FAE5E3",
+      "--diff-del-fg": "#B4232D"
+    }
+  },
+  "frost": {
+    "id": "frost",
+    "name": "霜白曜石",
+    "tag": "白肤 · 霜白底 + 炭黑主按钮",
+    "desc": "黑白极简浅色版（与暗肤「曜石月白」互为镜像），炭黑主按钮配纯白字，利落专业。",
+    "vars": {
+      "--bg": "#F7F8FA",
+      "--bg-side": "#EFF1F5",
+      "--card": "#FFFFFF",
+      "--card-alt": "#ECEFF4",
+      "--well": "#F2F4F8",
+      "--border": "#D8DEE8",
+      "--hairline": "rgba(20,24,31,0.08)",
+      "--text": "#14181F",
+      "--text-sec": "#444D5C",
+      "--text-muted": "#627080",
+      "--accent": "#1D222B",
+      "--accent-hover": "#333B49",
+      "--accent-soft": "#1D222B",
+      "--accent-ink": "#FFFFFF",
+      "--ok": "#12805C",
+      "--ok-soft": "#0E704F",
+      "--warn": "#9C5B00",
+      "--bad": "#D43838",
+      "--bad-soft": "#C02626",
+      "--cyan": "#0E7490",
+      "--driver": "#6E5B3A",
+      "--track-bg": "#E8ECF2",
+      "--seg-active": "#E3E7EE",
+      "--chip-bg": "#E8ECF2",
+      "--sub-card": "#FFFFFF",
+      "--btn-sec": "#ECF0F5",
+      "--btn-sec-hover": "#E1E7EF",
+      "--modal-bg": "#FFFFFF",
+      "--modal-border": "#D4DCE8",
+      "--gate-bg": "#FFF7E4",
+      "--code-fg": "#333E4D",
+      "--diff-bg": "#FFFFFF",
+      "--diff-hunk-bg": "#F0F2F6",
+      "--diff-ctx-fg": "#232A36",
+      "--diff-ln-fg": "#7A8697",
+      "--diff-add-bg": "#E1F3E9",
+      "--diff-add-fg": "#146C43",
+      "--diff-del-bg": "#FBE5E5",
+      "--diff-del-fg": "#B4232D"
+    }
+  },
   "glacier": {
     "id": "glacier",
     "name": "冰川青蓝",
-    "tag": "默认推荐 · 冰川蓝主行动 + 琥珀专属门禁",
+    "tag": "暗肤默认 · 冰川蓝主行动 + 琥珀专属门禁",
     "desc": "冷岩青灰底配冰川蓝主按钮（深海墨字），清爽通透、工程感强，彻底消除主色与门禁警示色撞车。",
     "vars": {
       "--bg": "#10151C",
@@ -993,13 +1155,21 @@ const PROTO_THEMES = {
       "--modal-bg": "#18212C",
       "--modal-border": "#364557",
       "--gate-bg": "#211D14",
-      "--code-fg": "#EAE0CE"
+      "--code-fg": "#EAE0CE",
+      "--diff-bg": "#141A22",
+      "--diff-hunk-bg": "#1A222D",
+      "--diff-ctx-fg": "#D5DFEC",
+      "--diff-ln-fg": "#6C7E94",
+      "--diff-add-bg": "rgba(52,211,153,0.14)",
+      "--diff-add-fg": "#B8F5DA",
+      "--diff-del-bg": "rgba(242,109,109,0.14)",
+      "--diff-del-fg": "#FBD5D5"
     }
   },
   "monochrome": {
     "id": "monochrome",
     "name": "曜石月白",
-    "tag": "极简黑白灰 · 月白实心按钮",
+    "tag": "暗肤 · 极简黑白灰 · 月白实心按钮",
     "desc": "纯中性深灰底配月白实心按钮与纯白高亮，颜色只在验收、门禁、错误等语义状态出现，极致克制。",
     "vars": {
       "--bg": "#131416",
@@ -1032,13 +1202,21 @@ const PROTO_THEMES = {
       "--modal-bg": "#1C1D22",
       "--modal-border": "#3C3F48",
       "--gate-bg": "#211D14",
-      "--code-fg": "#EAE0CE"
+      "--code-fg": "#EAE0CE",
+      "--diff-bg": "#141518",
+      "--diff-hunk-bg": "#1D1F24",
+      "--diff-ctx-fg": "#D5D8DF",
+      "--diff-ln-fg": "#737884",
+      "--diff-add-bg": "rgba(52,211,153,0.14)",
+      "--diff-add-fg": "#B8F5DA",
+      "--diff-del-bg": "rgba(239,100,97,0.15)",
+      "--diff-del-fg": "#FBD5D5"
     }
   },
   "copper": {
     "id": "copper",
     "name": "熔岩暖铜",
-    "tag": "暖色进阶 · 赤铜橘替代黄琥珀",
+    "tag": "暗肤 · 赤铜橘替代黄琥珀",
     "desc": "赤铜橘（#EE734A，偏橘而非黄琥珀）替代旧版琥珀主色，保留手作工坊的温度，同时与金黄门禁色拉开层次。",
     "vars": {
       "--bg": "#141312",
@@ -1071,13 +1249,21 @@ const PROTO_THEMES = {
       "--modal-bg": "#1E1B19",
       "--modal-border": "#423A32",
       "--gate-bg": "#211D14",
-      "--code-fg": "#EAE0CE"
+      "--code-fg": "#EAE0CE",
+      "--diff-bg": "#171412",
+      "--diff-hunk-bg": "#221D19",
+      "--diff-ctx-fg": "#E3DCD2",
+      "--diff-ln-fg": "#847A6E",
+      "--diff-add-bg": "rgba(60,201,138,0.14)",
+      "--diff-add-fg": "#C5F5DF",
+      "--diff-del-bg": "rgba(239,83,80,0.15)",
+      "--diff-del-fg": "#FBD5D5"
     }
   },
   "violet": {
     "id": "violet",
     "name": "星云紫晶",
-    "tag": "薰衣草紫 · 明亮通透冷紫",
+    "tag": "暗肤 · 薰衣草紫 · 明亮通透冷紫",
     "desc": "更明亮通透的紫晶色（#9B8AFB）配深紫岩灰底，告别旧版深靛蓝的沉闷，适合偏爱冷紫色的开发者。",
     "vars": {
       "--bg": "#13131A",
@@ -1110,7 +1296,15 @@ const PROTO_THEMES = {
       "--modal-bg": "#1C1B28",
       "--modal-border": "#3E3B58",
       "--gate-bg": "#211D14",
-      "--code-fg": "#EAE0CE"
+      "--code-fg": "#EAE0CE",
+      "--diff-bg": "#16161F",
+      "--diff-hunk-bg": "#1E1D2B",
+      "--diff-ctx-fg": "#DBDBEC",
+      "--diff-ln-fg": "#76758E",
+      "--diff-add-bg": "rgba(52,211,153,0.14)",
+      "--diff-add-fg": "#B8F5DA",
+      "--diff-del-bg": "rgba(242,109,109,0.15)",
+      "--diff-del-fg": "#FBD5D5"
     }
   }
 };
@@ -1119,7 +1313,7 @@ function applyProtoTheme(id) {
   if (!PROTO_THEMES[id]) id = "glacier";
   const vars = PROTO_THEMES[id].vars;
   for (const [k, v] of Object.entries(vars)) {
-    document.documentElement.style.setProperty(k, v);
+    document.getElementById('proto-app').style.setProperty(k, v);
   }
   state.themeId = id;
   document.querySelectorAll("[data-theme-preset]").forEach(el => {
@@ -1728,7 +1922,7 @@ function codeHTML() {
         ${files.map(f => `<div class="diff-file ${f === state.codeSel ? "on" : ""}" data-act="code-file" data-file="${f}"><div class="diff-file-name">${f.split("/").pop()}</div><div class="diff-file-path">${f}</div></div>`).join("")}
       </div>
       <div class="diff-view" style="padding:12px 0" id="code-file-editor">
-        ${code.map((l, i) => `<div class="diff-line" style="padding-right:20px"><span class="diff-ln">${i + 1}</span><span style="color:#E8E2D6">${colorLine(l) || " "}</span></div>`).join("")}
+        ${code.map((l, i) => `<div class="diff-line" style="padding-right:20px"><span class="diff-ln">${i + 1}</span><span style="color:var(--diff-ctx-fg)">${colorLine(l) || " "}</span></div>`).join("")}
       </div>
     </div>
   </div>`;
@@ -1948,26 +2142,26 @@ function fsmSvg(t) {
       return { fill: "rgba(242,163,59,0.2)", stroke: "#F2A33B", text: "var(--accent-soft)" };
     }
     if (n === "done" && cur === "done") return { fill: "rgba(60,201,138,0.12)", stroke: "#3CC98A", text: "#4AD897" };
-    return { fill: "#1E1C18", stroke: "#343029", text: "#B7B1A6" };
+    return { fill: "var(--sub-card)", stroke: "var(--border)", text: "var(--text-sec)" };
   };
   const rect = n => {
     const c = activeColor(n.id);
     const sw = n.id === cur ? 2 : 1;
-    return `<rect x="${n.x}" y="${n.y}" width="${n.w}" height="42" rx="10" fill="${c.fill}" stroke="${c.stroke}" stroke-width="${sw}"/><text x="${n.x + n.w / 2}" y="${n.y + 26}" text-anchor="middle" fill="${c.text}" font-size="12" font-weight="${n.id === cur ? 700 : 500}" font-family="-apple-system,PingFang SC,sans-serif">${n.label}</text>`;
+    return `<rect x="${n.x}" y="${n.y}" width="${n.w}" height="42" rx="10" style="fill:${c.fill};stroke:${c.stroke}" stroke-width="${sw}"/><text x="${n.x + n.w / 2}" y="${n.y + 26}" text-anchor="middle" style="fill:${c.text}" font-size="12" font-weight="${n.id === cur ? 700 : 500}" font-family="-apple-system,PingFang SC,sans-serif">${n.label}</text>`;
   };
   const arrow = (x1, y1, x2, y2, color = "#575046") => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="1.5" marker-end="url(#arr)" />`;
-  return `<svg width="100%" viewBox="0 0 390 286" style="background:#131210;border-radius:12px;border:1px solid var(--hairline)">
-    <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" fill="#8C8579"/></marker></defs>
+  return `<svg width="100%" viewBox="0 0 390 286" style="background:var(--bg);border-radius:12px;border:1px solid var(--hairline)">
+    <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" style="fill:var(--text-muted)"/></marker></defs>
     ${arrow(110, 45, 138, 45)}${arrow(236, 45, 264, 45)}
-    <path d="M318 66 C318 96, 188 84, 188 116" fill="none" stroke="#8C8579" stroke-width="1.5" marker-end="url(#arr)"/>
+    <path d="M318 66 C318 96, 188 84, 188 116" fill="none" style="stroke:var(--text-muted)" stroke-width="1.5" marker-end="url(#arr)"/>
     ${arrow(236, 139, 264, 139)}
     ${arrow(318, 160, 318, 210, cur === "gate" ? "#F2A33B" : "#575046")}
     <path d="M258 118 C236 88, 262 90, 292 68" fill="none" stroke="${cur === "code" && t.status === "repairing" ? "#EF6461" : "#6E665B"}" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)"/>
     <text x="228" y="100" text-anchor="middle" fill="#F57B78" font-size="10" font-family="-apple-system,PingFang SC,sans-serif">失败自修复</text>
     <path d="M266 146 C150 190, 90 190, 62 214" fill="none" stroke="${cur === "pause" ? "#EF6461" : "#575046"}" stroke-width="1.5" marker-end="url(#arr)"/>
-    <text x="112" y="196" text-anchor="middle" fill="#8C8579" font-size="10" font-family="-apple-system,PingFang SC,sans-serif">拒绝门禁 → 暂停</text>
+    <text x="112" y="196" text-anchor="middle" style="fill:var(--text-muted)" font-size="10" font-family="-apple-system,PingFang SC,sans-serif">拒绝门禁 → 暂停</text>
     ${nodes.map(rect).join("")}
-    <text x="196" y="276" text-anchor="middle" fill="#6E685E" font-size="10" font-family="Menlo">底部插话可从暂停态重新唤醒 Agent 开启新轮次</text>
+    <text x="196" y="276" text-anchor="middle" style="fill:var(--text-muted)" font-size="10" font-family="Menlo">底部插话可从暂停态重新唤醒 Agent 开启新轮次</text>
   </svg>`;
 }
 
@@ -1989,7 +2183,7 @@ function renderDrawer() {
   document.getElementById("drawer-body").innerHTML = `
     <div style="font-size:12px;font-weight:600;color:var(--text-sec);margin-bottom:8px">Super-agent 实时状态机（当前高亮：${t ? esc(t.status) : "-"}）</div>
     ${fsmSvg(t)}
-    <div class="card" style="padding:11px 12px;margin-top:10px;background:rgba(242,163,59,0.07);border-color:rgba(242,163,59,0.25);font-size:11.5px;line-height:1.7;color:#E6DCCB">${drawerGuide(t)}</div>
+    <div class="card" style="padding:11px 12px;margin-top:10px;background:rgba(242,163,59,0.07);border-color:rgba(242,163,59,0.25);font-size:11.5px;line-height:1.7;color:var(--text)">${drawerGuide(t)}</div>
     <div style="font-size:12px;font-weight:600;color:var(--text-sec);margin:14px 0 8px">当前选中任务实时状态</div>
     <div class="well-box" style="font-size:10.5px;line-height:1.6" id="drawer-json">${t ? esc(JSON.stringify({ id: t.id, status: t.status, attempt: t.attempt, driver: t.driver, openGates: t.openGates.length, stages: t.stages }, null, 2)) : "{}"}</div>
     <div style="font-size:12px;font-weight:600;color:var(--text-sec);margin:14px 0 8px">键盘与交互速查</div>
@@ -2196,7 +2390,7 @@ async function runMissionLoop(t, opts = {}) {
 
   setStatus(t, "verifying", `第 1 轮独立验收：${vc}`, ["done", "done", "active", "pending"]);
   const okCmd = t.cwd;
-  t.termLines.push({ t: `$ cd ${okCmd} && ${vc}`, c: "var(--accent-soft)" });
+  t.termLines.push({ t: `$ cd ${okCmd} && ${vc}`, c: "#67D4FF" });
   const v1 = { kind: "tool", title: "bash", text: vc, state: "running", expanded: true };
   pushTl(t, v1);
   refreshAll();
@@ -2204,7 +2398,7 @@ async function runMissionLoop(t, opts = {}) {
   if (!flowAlive(t, runId)) return;
   v1.state = "fail";
   v1.text = `${vc}\nAssertionError: 首次超时重试后重复扣款（expected 1 charge, got 2）\n  at tests/idempotency_suite.py:118\nexit status 1`;
-  t.termLines.push({ t: "AssertionError: expected 1 charge, got 2\nexit status 1", c: "var(--bad-soft)" });
+  t.termLines.push({ t: "AssertionError: expected 1 charge, got 2\nexit status 1", c: "#FA8585" });
   pushTl(t, { kind: "verify", tone: "bad", title: "独立验收未通过（第 1 轮）", text: "独立验证进程判定 exit 1（不信 agent 自报），失败日志已回投触发第 2 轮自修复。" });
   refreshAll();
 
@@ -2223,7 +2417,7 @@ async function runMissionLoop(t, opts = {}) {
   if (!flowAlive(t, runId)) return;
   v2.state = "ok";
   v2.text = `${vc}\nOK: result=42 (all 14 assertions passed)\nexit 0`;
-  t.termLines.push({ t: "OK: result=42 (all 14 assertions passed)", c: "var(--ok-soft)" });
+  t.termLines.push({ t: "OK: result=42 (all 14 assertions passed)", c: "#4AD897" });
   pushTl(t, { kind: "verify", tone: "ok", title: "独立验收通过", text: "1 条独立验收命令全部通过 · 验证脚本哈希未变（未被篡改）" });
   t.spent = 0.34;
   refreshAll();
@@ -2450,7 +2644,7 @@ function runMobileVerifyFlow() {
 function runTermCommand(cmd, t) {
   if (!t) return;
   const c = cmd.trim();
-  t.termLines.push({ t: `tbd@Mac Workbench % ${cmd}`, c: "var(--accent-soft)" });
+  t.termLines.push({ t: `tbd@Mac Workbench % ${cmd}`, c: "#67D4FF" });
   const push = (txt, col) => t.termLines.push({ t: txt, c: col || "#D8D1C4" });
   if (c === "help") {
     push("支持命令：ls · pwd · git status · git diff --stat · ./verify.sh · clear");
@@ -3010,7 +3204,7 @@ window.addEventListener("resize", fitPrototype);
 function applyUrlPreset() {
   const q = new URLSearchParams(location.search);
   applyProtoTheme(q.get("theme") || "glacier");
-  if (q.get("still") === "1") state.runningStreams = false;
+  if (q.get("still") === "1") { state.runningStreams = false; document.documentElement.classList.add("still-capture"); }
   const st = q.get("state");
   if (st === "diff") { state.selectedId = "t_gate"; state.detailTab = "changes"; }
   else if (st === "mobile") { state.selectedId = "t_ios"; state.detailTab = "verify"; }
@@ -3126,11 +3320,14 @@ async function runSelfTest() {
 
     // Group 9: theme preset live CSS variable switching
     document.querySelector('.proto-theme-btn[data-theme-preset="violet"]').click();
-    assert(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().toLowerCase() === "#9b8afb", "violet preset updates --accent live");
+    assert(getComputedStyle(document.getElementById("proto-app")).getPropertyValue("--accent").trim().toLowerCase() === "#9b8afb", "violet preset updates --accent live");
     document.querySelector('.proto-theme-btn[data-theme-preset="monochrome"]').click();
-    assert(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().toLowerCase() === "#f0f4fa", "monochrome preset updates --accent to moonlight white");
+    assert(getComputedStyle(document.getElementById("proto-app")).getPropertyValue("--accent").trim().toLowerCase() === "#f0f4fa", "monochrome preset updates --accent to moonlight white");
+    document.querySelector('.proto-theme-btn[data-theme-preset="porcelain"]').click();
+    assert(getComputedStyle(document.getElementById("proto-app")).getPropertyValue("--accent").trim().toLowerCase() === "#1c74d4", "porcelain white-skin updates --accent to glacier blue");
+    assert(getComputedStyle(document.getElementById("proto-app")).getPropertyValue("--bg").trim().toLowerCase() === "#f5f8fc", "porcelain white-skin updates --bg to bright porcelain canvas");
     document.querySelector('.proto-theme-btn[data-theme-preset="glacier"]').click();
-    assert(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().toLowerCase() === "#38bdf8", "glacier preset restores default cyan-blue accent");
+    assert(getComputedStyle(document.getElementById("proto-app")).getPropertyValue("--accent").trim().toLowerCase() === "#38bdf8", "glacier dark preset restores cyan-blue accent");
 
     out.textContent = "SELFTEST_PASS — 全部 9 组交互流程断言通过（共 " + checks.length + " 条断言）";
     state.themeId = "glacier"; window.__SELFTEST_DONE__ = "PASS";

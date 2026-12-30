@@ -112,7 +112,7 @@ impl RpcTransport for MockTransport {
 
 #[component]
 fn MockRoot() -> impl IntoElement {
-    theme::apply_dark_theme();
+    theme::apply_active_theme();
     let mock = Arc::new(MockTransport);
     let st = Store::with_transport(mock);
     let tr = st.transport().expect("transport set");

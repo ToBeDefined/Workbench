@@ -38,6 +38,14 @@
   --modal-border: #364557;
   --gate-bg: #211D14;
   --code-fg: #EAE0CE;
+  --diff-bg: #141A22;
+  --diff-hunk-bg: #1A222D;
+  --diff-ctx-fg: #D5DFEC;
+  --diff-ln-fg: #6C7E94;
+  --diff-add-bg: rgba(52,211,153,0.14);
+  --diff-add-fg: #B8F5DA;
+  --diff-del-bg: rgba(242,109,109,0.14);
+  --diff-del-fg: #FBD5D5;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
   --mono: "SF Mono", Menlo, "JetBrains Mono", monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -157,7 +165,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .tb-crumb { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 380px; }
 .conn-pill {
   display: flex; align-items: center; gap: 6px; padding: 4.5px 9px; border-radius: 999px;
-  background: #23201B; border: 1px solid var(--hairline); cursor: pointer; font-size: 11px; color: var(--text-sec);
+  background: var(--chip-bg); border: 1px solid var(--hairline); cursor: pointer; font-size: 11px; color: var(--text-sec);
 }
 .conn-dot { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--ok); }
 .conn-dot.wss { background: var(--cyan); }
@@ -202,7 +210,7 @@ textarea.input { resize: vertical; min-height: 52px; }
 .ti-diamond { color: var(--warn); font-size: 10.5px; line-height: 1; }
 .ti-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ti-row1 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.ti-title { font-size: 12.8px; font-weight: 500; color: #E4DFD5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ti-title { font-size: 12.8px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-item.sel .ti-title { color: var(--text); }
 .ti-time { font-size: 10px; color: var(--text-muted); flex-shrink: 0; }
 .ti-phase { font-size: 11.2px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -296,15 +304,15 @@ textarea.input { resize: vertical; min-height: 52px; }
 .tl-agent-head { display: flex; align-items: center; justify-content: space-between; }
 .tl-agent-id { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--accent-soft); font-weight: 500; }
 .tl-time { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
-.agent-md { font-size: 13px; line-height: 1.65; color: #E6E1D7; }
+.agent-md { font-size: 13px; line-height: 1.65; color: var(--text); }
 .agent-md h3 { font-size: 15px; font-weight: 700; margin-bottom: 6px; color: var(--text); }
 .agent-md p { margin-bottom: 6px; }
-.agent-md code { font-family: var(--mono); font-size: 12px; background: #211F1B; color: #F2C27E; padding: 1px 5px; border-radius: 4px; }
+.agent-md code { font-family: var(--mono); font-size: 12px; background: var(--sub-card); color: var(--accent-soft); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--hairline); }
 .md-table { width: 100%; border-collapse: collapse; margin: 6px 0 8px; font-size: 12.5px; }
-.md-table th, .md-table td { text-align: left; padding: 8px 12px; border: 1px solid rgba(255,248,235,0.08); }
-.md-table th { background: #1C1B18; color: var(--text-muted); font-weight: 500; }
-.md-table td { color: #E6E1D7; }
-.md-table td code { background: transparent; padding: 0; color: #E8DCC6; }
+.md-table th, .md-table td { text-align: left; padding: 8px 12px; border: 1px solid var(--hairline); }
+.md-table th { background: var(--sub-card); color: var(--text-muted); font-weight: 600; }
+.md-table td { color: var(--text); }
+.md-table td code { background: transparent; padding: 0; color: var(--accent-soft); }
 
 .tool-card {
   background: var(--sub-card); border: 1px solid var(--hairline); border-radius: 10px;
@@ -365,16 +373,16 @@ textarea.input { resize: vertical; min-height: 52px; }
 .diff-file-name { font-family: var(--mono); font-size: 11.5px; color: var(--text); font-weight: 600; }
 .diff-file-path { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
 .diff-file-ch { font-family: var(--mono); font-size: 10.5px; }
-.diff-view { flex: 1; background: #141311; border: 1px solid var(--hairline); border-radius: 10px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.65; }
+.diff-view { flex: 1; background: var(--diff-bg); border: 1px solid var(--hairline); border-radius: 10px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.65; }
 .diff-line { display: flex; white-space: pre; padding-right: 14px; }
-.diff-ln { width: 42px; text-align: right; padding-right: 12px; color: #6E685E; user-select: none; flex-shrink: 0; }
-.diff-sign { width: 16px; color: var(--text-muted); flex-shrink: 0; text-align: center; }
-.diff-line.add { background: rgba(46,125,82,0.24); color: #D6F5E3; }
-.diff-line.add .diff-sign { color: var(--ok-soft); }
-.diff-line.del { background: rgba(160,58,58,0.22); color: #F8D7D5; }
-.diff-line.del .diff-sign { color: var(--bad-soft); }
-.diff-line.ctx { color: #CFC8BC; }
-.diff-hunk { background: #1E1C18; color: #9A9387; padding: 4px 12px; font-size: 11px; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+.diff-ln { width: 42px; text-align: right; padding-right: 12px; color: var(--diff-ln-fg); user-select: none; flex-shrink: 0; }
+.diff-sign { width: 16px; color: var(--diff-ln-fg); flex-shrink: 0; text-align: center; }
+.diff-line.add { background: var(--diff-add-bg); color: var(--diff-add-fg); }
+.diff-line.add .diff-sign { color: var(--diff-add-fg); }
+.diff-line.del { background: var(--diff-del-bg); color: var(--diff-del-fg); }
+.diff-line.del .diff-sign { color: var(--diff-del-fg); }
+.diff-line.ctx { color: var(--diff-ctx-fg); }
+.diff-hunk { background: var(--diff-hunk-bg); color: var(--text-muted); padding: 4px 12px; font-size: 11px; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
 
 /* Status bar */
 .statusbar {
@@ -426,10 +434,10 @@ textarea.input { resize: vertical; min-height: 52px; }
 @keyframes shakeX { 0%,100%{transform:translateX(0)} 15%{transform:translateX(-8px)} 35%{transform:translateX(8px)} 55%{transform:translateX(-6px)} 75%{transform:translateX(5px)} }
 
 /* Terminal mock */
-.term-box { flex: 1; min-height: 0; background: var(--well); border: 1px solid var(--hairline); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
-.term-scroll { flex: 1; overflow-y: auto; padding: 14px 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #D8D1C4; white-space: pre-wrap; }
+.term-box { flex: 1; min-height: 0; background: #0E131A; border: 1px solid var(--hairline); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
+.term-scroll { flex: 1; overflow-y: auto; padding: 14px 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #DCE5EF; white-space: pre-wrap; }
 .term-input-row { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-family: var(--mono); font-size: 12.5px; }
-.term-input { flex: 1; background: transparent; border: none; outline: none; color: var(--text); font-family: var(--mono); font-size: 12.5px; }
+.term-input { flex: 1; background: transparent; border: none; outline: none; color: #DCE5EF; font-family: var(--mono); font-size: 12.5px; }
 
 /* Generic page view cards */
 .page-scroll { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }
@@ -539,6 +547,9 @@ table.spec td.mono { color: #E8DCC6; }
 
 
 .t-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.t-cards-light { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.t-cards-dark { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.t-group-h { font-size: 14px; font-weight: 700; margin: 20px 0 12px; color: #EDF3FA; }
 .t-card { border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; overflow: hidden; background: #161514; }
 .t-card-head { padding: 16px 20px 12px; background: #161514; color: #EDF3FA; }
 .t-preview { margin: 0 20px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); overflow: hidden; font-size: 11px; }
@@ -691,233 +702,393 @@ body.capture-mode .frame-inner { transform: none !important; }
 
 
     <div id="themes-only-wrap">
-    <div class="sec-h" id="themes"><div><h2>2 · 主题色设计系统（四套可切换色板）</h2><p>核心原则：主行动色随主题更换，但「琥珀金 = 门禁待裁决」的语义全局恒定，让视觉形成稳定肌肉记忆。</p></div></div>
-    <div class="panel" style="margin-bottom:18px;border-color:rgba(242,180,74,0.3)">
+    <div class="sec-h" id="themes"><div><h2>2 · 主题色设计系统（3 款白肤 + 4 款暗肤）</h2><p>核心原则：主行动色随主题更换，但「琥珀金 = 门禁待裁决」的语义全局恒定；白肤切换原生浅色外观（红绿灯、DiffView、Markdown 同步切浅）。</p></div></div>
+    <div class="panel" style="margin-bottom:18px;border-color:rgba(28,116,212,0.35)">
       <div style="display:flex;gap:18px;align-items:flex-start">
         <div style="width:10px;align-self:stretch;border-radius:99px;background:var(--accent)"></div>
         <div>
-          <h3>为什么调整主题色：解决「主按钮与门禁警示同色」的语义撞车</h3>
-          <div class="sub" style="font-size:13px;line-height:1.8;color:#B8C4D4;max-width:1250px">
-            上一版「墨岩与琥珀」把主按钮色（<span class="mono">#F2A33B</span>）与门禁警告色（<span class="mono">#F2B44A</span>）都设为琥珀色，导致主按钮看起来像警示灯，界面整体偏黄褐。<br>
-            <b style="color:#EDF3FA">新方案：</b>默认主题改为 <b style="color:#6DD4FF">「冰川青蓝」</b>（<span class="mono">#38BDF8</span> + 深海墨字 <span class="mono">#06202E</span>），冰川蓝负责「主行动与品牌」，琥珀金（<span class="mono">#F2B44A</span>）彻底退出按钮、专职「门禁待你拍板」。青玉绿只给独立验收通过，珊瑚红只给失败与拒绝。<br>
-            <b style="color:#EDF3FA">原生客户端已支持实时切换并记忆：</b>点标题栏右侧 <b>「●●● 主题」</b>按钮（弹出带缩略预览的选择卡）或进入 <b>「连接与设置 → 外观主题与性能」</b>（内嵌列表可连续点击对比，不自动关面板），点击即时全局生效并写入 <span class="mono">~/.workbench/desktop-theme</span>，重开 App 自动恢复。
+          <h3>白肤设计要点：不是把黑底涂白，而是重建浅底层级与对比关系</h3>
+          <div class="sub" style="font-size:12.5px;line-height:1.8;color:#B8C4D4;max-width:1280px">
+            <b style="color:#EDF3FA">1. 基底不刺眼、卡片纯白浮起</b>：画布用 `#F5F8FC`（瓷白）/ `#F8F5EF`（暖纸白）/ `#F7F8FA`（霜白），纯白 `#FFFFFF` 卡片配柔和阴影与浅灰蓝 hairline 描边自然抬升；分段控件改为「浅灰轨道 + 浅主色选中块」。<br>
+            <b style="color:#EDF3FA">2. 文字色语义自动映射</b>：深底用的浅色高亮文字（`accent_soft`）在白肤下自动变为深色主色（如 `#125EC2`），主按钮底色（`accent`）加深并配纯白字（`#FFFFFF`）——同一套 Rust 代码不改一行，`accent` / `accent_soft` / `accent_ink` 三个角色各自归位。<br>
+            <b style="color:#EDF3FA">3. 门禁语义恒定但适配浅底</b>：白肤门禁卡用温暖奶油底（`#FFF7E4`）+ 深金琥珀文字（`#9C5B00`，浅底对比度 5.0:1），既保持「琥珀 = 拍板」直觉，又不会在白底上发虚。所有半透明 `0xFFFFFF` 悬停雾面统一替换为 `hover_tint()`（白肤下自动变黑雾）。<br>
+            <b style="color:#EDF3FA">4. 原生外观同步</b>：选白肤时调用 `set_color_scheme(Appearance::Light)`，原生 `NSWindow` 红绿灯变为浅色样式，`DiffView` 与 Markdown 切到浅底配色（下方第四格即原生浅色 Diff 实拍）；`main.rs` 启动即读取已存主题选择对应外观，无首帧闪黑。
           </div>
         </div>
       </div>
     </div>
     <div style="margin-bottom:18px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <span style="font-size:13px;font-weight:600;color:#C8D4E0">原生 Rust NSH 实像素渲染对比（非 HTML 仿制）</span>
-        <a href="../screenshots/nsh/themes/index.html" style="font-size:12px;color:#67D4FF;text-decoration:none">查看每套主题 1480×940 原图与重开记忆截图 ↗</a>
+        <span style="font-size:13px;font-weight:600;color:#C8D4E0">☀ 三款白肤 + 原生浅色 Diff 实像素对比（Rust NSH 实拍）</span>
+        <a href="../screenshots/nsh/themes/index.html" style="font-size:12px;color:#67D4FF;text-decoration:none">进入完整主题实像素画廊 ↗</a>
       </div>
-      <img src="./ui-previews-v2/theme-comparison.png" alt="四套主题原生实像素对比" style="width:100%;display:block;border-radius:14px;border:1px solid var(--hairline)">
+      <img src="./ui-previews-v2/theme-light-comparison.png" alt="白肤与原生浅色 Diff 实像素对比" style="width:100%;display:block;border-radius:14px;border:1px solid var(--hairline)">
     </div>
-    <div class="t-cards">
+    <div class="t-group-h">白肤 · 浅色皮肤（点击「预览到 7 张设计稿」可直接看整套界面效果）</div>
+    <div class="t-cards-light">
         <div class="t-card">
           <div class="t-card-head">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <div style="font-size:16px;font-weight:700">冰川青蓝 <span style="font-size:11px;color:#4AD897;margin-left:6px">★ 默认推荐</span></div>
-              <span class="muted mono" style="font-size:11px">默认推荐 · 冰川蓝主行动 + 琥珀专属门禁</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-size:15.5px;font-weight:700">瓷白冰川蓝 <span style="font-size:11px;color:#125EC2;margin-left:6px">☀ 白肤推荐</span></div>
             </div>
-            <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.55">冷岩青灰底配冰川蓝主按钮（深海墨字），清爽通透、工程感强，彻底消除主色与门禁警示色撞车。</div>
+            <div class="muted" style="font-size:11px;margin-top:4px">白肤 · 冷瓷白 + 冰川蓝白字按钮</div>
+            <div class="muted" style="font-size:11.5px;margin-top:5px;line-height:1.5">柔和冷瓷白画布托纯白卡片，冰川蓝主按钮配白字；清爽明亮，最适合白天办公与代码审阅。</div>
           </div>
-          <div style="padding:0 20px;background:#161514">
-            <div class="t-preview" style="--bg:#10151C; --bg-side:#161D27; --card:#1C2530; --card-alt:#253140; --well:#0B1017; --border:#2E3B4C; --hairline:rgba(125,170,215,0.10); --text:#EDF3FA; --text-sec:#B0BECD; --text-muted:#8696A8; --accent:#38BDF8; --accent-hover:#5CCBFC; --accent-soft:#6DD4FF; --accent-ink:#06202E; --ok:#34D399; --ok-soft:#4FE0AB; --warn:#F2B44A; --bad:#F26D6D; --bad-soft:#FA8585; --cyan:#7DD3FC; --driver:#D8B273; --track-bg:#0E141C; --seg-active:#17384E; --chip-bg:#1E2C3B; --sub-card:#17202B; --btn-sec:#232F3D; --btn-sec-hover:#2E3C4D; --modal-bg:#18212C; --modal-border:#364557; --gate-bg:#211D14; --code-fg:#EAE0CE">
-              <div style="display:flex;background:var(--bg-side);padding:5px 10px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
-                <span style="font-weight:700;font-size:10.5px">Workbench</span><span class="muted" style="font-size:9.5px">› 支付网关幂等交付</span>
+          <div style="padding:0 16px;background:#161514">
+            <div class="t-preview" style="--bg:#F5F8FC; --bg-side:#ECF1F8; --card:#FFFFFF; --card-alt:#E8EFF8; --well:#F1F5FA; --border:#D4DFEE; --hairline:rgba(22,34,53,0.08); --text:#162235; --text-sec:#43536A; --text-muted:#5E6E85; --accent:#1C74D4; --accent-hover:#1663B8; --accent-soft:#125EC2; --accent-ink:#FFFFFF; --ok:#12805C; --ok-soft:#0D6E4E; --warn:#9C5B00; --bad:#D9383A; --bad-soft:#C42528; --cyan:#0E7490; --driver:#8A5B12; --track-bg:#E7EEF7; --seg-active:#DCEBFD; --chip-bg:#E4EFFC; --sub-card:#FFFFFF; --btn-sec:#EAEFF7; --btn-sec-hover:#DEE7F3; --modal-bg:#FFFFFF; --modal-border:#CFDCEC; --gate-bg:#FFF7E4; --code-fg:#334155; --diff-bg:#FFFFFF; --diff-hunk-bg:#F0F4FA; --diff-ctx-fg:#273548; --diff-ln-fg:#7C8B9F; --diff-add-bg:#DFF4E7; --diff-add-fg:#146C43; --diff-del-bg:#FBE4E4; --diff-del-fg:#B4232D">
+              <div style="display:flex;background:var(--bg-side);padding:5px 9px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
+                <span style="font-weight:700;font-size:10.5px">Workbench</span>
                 <span style="flex:1"></span><span style="padding:2px 7px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:9.5px">+ 新建任务</span>
               </div>
               <div style="display:flex">
-                <div class="mini-sb">
-                  <div style="height:14px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
-                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div><div class="mini-bar" style="width:84%"></div>
-                  <div style="height:14px;border-radius:4px;background:rgba(242,180,74,.14);margin-top:4px"></div>
+                <div class="mini-sb" style="width:96px">
+                  <div style="height:13px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
+                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div>
+                  <div style="height:12px;border-radius:4px;background:rgba(242,180,74,.16);margin-top:3px"></div>
                 </div>
-                <div style="flex:1;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--bg)">
+                <div style="flex:1;padding:7px 9px;display:flex;flex-direction:column;gap:5px;background:var(--bg)">
                   <div style="display:flex;align-items:center;gap:5px">
-                    <span style="font-weight:700;font-size:11px;color:var(--text)">发布 v2.4 支付网关分支</span>
-                    <span style="font-size:9px;padding:1px 5px;border-radius:99px;background:rgba(242,180,74,.15);color:var(--warn)">待审批</span>
+                    <span style="font-weight:700;font-size:10.5px;color:var(--text)">支付网关发布</span>
+                    <span style="font-size:8.5px;padding:1px 5px;border-radius:99px;background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--warn)">待审批</span>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;font-size:9px;color:var(--text-muted)">
-                    <span style="color:var(--ok-soft)">✓ 方案设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码实现</span><span>—</span><span style="color:var(--ok-soft)">✓ 独立验证</span><span>—</span><span style="color:var(--warn)">◆ 交付发布</span>
+                  <div style="display:flex;gap:4px;align-items:center;font-size:8.5px;color:var(--text-muted)">
+                    <span style="color:var(--ok-soft)">✓ 设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码</span><span>—</span><span style="color:var(--ok-soft)">✓ 验证</span><span>—</span><span style="color:var(--warn)">◆ 交付</span>
                   </div>
-                  <div class="mini-gate">
-                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:600;color:var(--text)"><span>允许推送 release/v2.4 分支？</span><span style="font-size:8.5px;color:var(--text-muted);font-weight:400" class="mono">rev 3</span></div>
-                    <div style="display:flex;gap:5px;margin-top:6px;align-items:center">
-                      <span class="btn btn-primary" style="padding:3px 8px;font-size:9.5px;border-radius:6px">批准一次</span>
-                      <span class="btn btn-secondary" style="padding:3px 8px;font-size:9.5px;border-radius:6px">本任务内同类许可</span>
-                      <span class="btn btn-danger" style="padding:3px 7px;font-size:9.5px;border-radius:6px">拒绝</span>
+                  <div class="mini-gate" style="margin:4px 0;padding:7px">
+                    <div style="font-size:9.5px;font-weight:600;color:var(--text)">允许推送 release/v2.4 分支？</div>
+                    <div style="display:flex;gap:5px;margin-top:5px;align-items:center">
+                      <span class="btn btn-primary" style="padding:3px 7px;font-size:9px;border-radius:5px">批准一次</span>
+                      <span class="btn btn-secondary" style="padding:3px 7px;font-size:9px;border-radius:5px">同类许可</span>
+                      <span class="btn btn-danger" style="padding:3px 6px;font-size:9px;border-radius:5px">拒绝</span>
                     </div>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;font-size:9.5px">
-                    <span style="color:var(--accent-soft)">● 会话与执行流</span><span class="muted">代码改动 Diff</span><span class="muted">移动端验证</span>
-                    <span style="flex:1"></span><span style="padding:2px 7px;border-radius:5px;background:var(--seg-active);color:var(--accent-soft);font-size:9px">自动</span>
+                  <div style="display:flex;gap:6px;align-items:center;font-size:9px">
+                    <span style="color:var(--accent-soft);font-weight:600">● 会话</span><span class="muted">Diff</span><span class="muted">验证</span>
+                    <span style="flex:1"></span><span style="padding:2px 6px;border-radius:4px;background:var(--seg-active);color:var(--accent-soft);font-size:8.5px">自动</span>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-          <div style="padding:14px 20px 18px;background:#161514;display:flex;flex-direction:column;gap:10px">
-            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #10151C</span><span class="theme-var-chip" style="color:#38BDF8;border-color:#38BDF844">主色 #38BDF8</span><span class="theme-var-chip" style="color:#F2B44A">门禁 #F2B44A</span><span class="theme-var-chip" style="color:#4FE0AB">通过 #34D399</span></div>
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <button class="btn btn-secondary btn-sm" onclick="setBoardTheme('glacier', true)">将下方 7 张设计稿预览为此主题</button>
-              <a class="btn btn-primary btn-sm" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=glacier">在交互稿中体验 ↗</a>
+          <div style="padding:12px 16px 15px;background:#161514;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #F5F8FC</span><span class="theme-var-chip" style="color:#1C74D4;border-color:#1C74D444">主色 #1C74D4</span><span class="theme-var-chip" style="color:#9C5B00">门禁 #9C5B00</span></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <button class="btn btn-secondary btn-xs" onclick="setBoardTheme('porcelain', true)">预览到 7 张设计稿</button>
+              <a class="btn btn-primary btn-xs" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=porcelain">交互稿体验 ↗</a>
             </div>
           </div>
         </div>
         <div class="t-card">
           <div class="t-card-head">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <div style="font-size:16px;font-weight:700">曜石月白</div>
-              <span class="muted mono" style="font-size:11px">极简黑白灰 · 月白实心按钮</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-size:15.5px;font-weight:700">暖玉青碧</div>
             </div>
-            <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.55">纯中性深灰底配月白实心按钮与纯白高亮，颜色只在验收、门禁、错误等语义状态出现，极致克制。</div>
+            <div class="muted" style="font-size:11px;margin-top:4px">白肤 · 纸感暖白 + 翡翠青碧</div>
+            <div class="muted" style="font-size:11.5px;margin-top:5px;line-height:1.5">温润米纸白配青碧色主按钮（白字），像高级纸品手账一样温润不刺眼，适合长时阅读。</div>
           </div>
-          <div style="padding:0 20px;background:#161514">
-            <div class="t-preview" style="--bg:#131416; --bg-side:#191A1D; --card:#202125; --card-alt:#282A2F; --well:#0D0E10; --border:#32353C; --hairline:rgba(255,255,255,0.055); --text:#F3F5F8; --text-sec:#B7BBC4; --text-muted:#8E939F; --accent:#F0F4FA; --accent-hover:#FFFFFF; --accent-soft:#FFFFFF; --accent-ink:#111317; --ok:#34D399; --ok-soft:#4AD897; --warn:#F2B44A; --bad:#EF6461; --bad-soft:#F57B78; --cyan:#7CC4FA; --driver:#B8C4D6; --track-bg:#0F1013; --seg-active:#2C2F37; --chip-bg:#26282E; --sub-card:#1A1B1F; --btn-sec:#282A30; --btn-sec-hover:#34373F; --modal-bg:#1C1D22; --modal-border:#3C3F48; --gate-bg:#211D14; --code-fg:#EAE0CE">
-              <div style="display:flex;background:var(--bg-side);padding:5px 10px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
-                <span style="font-weight:700;font-size:10.5px">Workbench</span><span class="muted" style="font-size:9.5px">› 支付网关幂等交付</span>
+          <div style="padding:0 16px;background:#161514">
+            <div class="t-preview" style="--bg:#F8F5EF; --bg-side:#F0ECE4; --card:#FFFFFF; --card-alt:#EFEAE0; --well:#F3EFE7; --border:#DED6C7; --hairline:rgba(37,33,27,0.09); --text:#25211B; --text-sec:#564F44; --text-muted:#746A5C; --accent:#0E7C6B; --accent-hover:#0B6657; --accent-soft:#0A6B5B; --accent-ink:#FFFFFF; --ok:#127A56; --ok-soft:#0C6947; --warn:#9C5B00; --bad:#D43636; --bad-soft:#BC2626; --cyan:#0E7490; --driver:#8C5A17; --track-bg:#ECE6DC; --seg-active:#D3ECE6; --chip-bg:#E5F2EE; --sub-card:#FFFFFF; --btn-sec:#EFECE5; --btn-sec-hover:#E4DFD4; --modal-bg:#FFFFFF; --modal-border:#D8CFC0; --gate-bg:#FFF6DF; --code-fg:#3E382E; --diff-bg:#FFFFFF; --diff-hunk-bg:#F5F1E8; --diff-ctx-fg:#3B342B; --diff-ln-fg:#8A7F70; --diff-add-bg:#E0F2E8; --diff-add-fg:#116A48; --diff-del-bg:#FAE5E3; --diff-del-fg:#B4232D">
+              <div style="display:flex;background:var(--bg-side);padding:5px 9px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
+                <span style="font-weight:700;font-size:10.5px">Workbench</span>
                 <span style="flex:1"></span><span style="padding:2px 7px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:9.5px">+ 新建任务</span>
               </div>
               <div style="display:flex">
-                <div class="mini-sb">
-                  <div style="height:14px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
-                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div><div class="mini-bar" style="width:84%"></div>
-                  <div style="height:14px;border-radius:4px;background:rgba(242,180,74,.14);margin-top:4px"></div>
+                <div class="mini-sb" style="width:96px">
+                  <div style="height:13px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
+                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div>
+                  <div style="height:12px;border-radius:4px;background:rgba(242,180,74,.16);margin-top:3px"></div>
                 </div>
-                <div style="flex:1;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--bg)">
+                <div style="flex:1;padding:7px 9px;display:flex;flex-direction:column;gap:5px;background:var(--bg)">
                   <div style="display:flex;align-items:center;gap:5px">
-                    <span style="font-weight:700;font-size:11px;color:var(--text)">发布 v2.4 支付网关分支</span>
-                    <span style="font-size:9px;padding:1px 5px;border-radius:99px;background:rgba(242,180,74,.15);color:var(--warn)">待审批</span>
+                    <span style="font-weight:700;font-size:10.5px;color:var(--text)">支付网关发布</span>
+                    <span style="font-size:8.5px;padding:1px 5px;border-radius:99px;background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--warn)">待审批</span>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;font-size:9px;color:var(--text-muted)">
-                    <span style="color:var(--ok-soft)">✓ 方案设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码实现</span><span>—</span><span style="color:var(--ok-soft)">✓ 独立验证</span><span>—</span><span style="color:var(--warn)">◆ 交付发布</span>
+                  <div style="display:flex;gap:4px;align-items:center;font-size:8.5px;color:var(--text-muted)">
+                    <span style="color:var(--ok-soft)">✓ 设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码</span><span>—</span><span style="color:var(--ok-soft)">✓ 验证</span><span>—</span><span style="color:var(--warn)">◆ 交付</span>
                   </div>
-                  <div class="mini-gate">
-                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:600;color:var(--text)"><span>允许推送 release/v2.4 分支？</span><span style="font-size:8.5px;color:var(--text-muted);font-weight:400" class="mono">rev 3</span></div>
-                    <div style="display:flex;gap:5px;margin-top:6px;align-items:center">
-                      <span class="btn btn-primary" style="padding:3px 8px;font-size:9.5px;border-radius:6px">批准一次</span>
-                      <span class="btn btn-secondary" style="padding:3px 8px;font-size:9.5px;border-radius:6px">本任务内同类许可</span>
-                      <span class="btn btn-danger" style="padding:3px 7px;font-size:9.5px;border-radius:6px">拒绝</span>
+                  <div class="mini-gate" style="margin:4px 0;padding:7px">
+                    <div style="font-size:9.5px;font-weight:600;color:var(--text)">允许推送 release/v2.4 分支？</div>
+                    <div style="display:flex;gap:5px;margin-top:5px;align-items:center">
+                      <span class="btn btn-primary" style="padding:3px 7px;font-size:9px;border-radius:5px">批准一次</span>
+                      <span class="btn btn-secondary" style="padding:3px 7px;font-size:9px;border-radius:5px">同类许可</span>
+                      <span class="btn btn-danger" style="padding:3px 6px;font-size:9px;border-radius:5px">拒绝</span>
                     </div>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;font-size:9.5px">
-                    <span style="color:var(--accent-soft)">● 会话与执行流</span><span class="muted">代码改动 Diff</span><span class="muted">移动端验证</span>
-                    <span style="flex:1"></span><span style="padding:2px 7px;border-radius:5px;background:var(--seg-active);color:var(--accent-soft);font-size:9px">自动</span>
+                  <div style="display:flex;gap:6px;align-items:center;font-size:9px">
+                    <span style="color:var(--accent-soft);font-weight:600">● 会话</span><span class="muted">Diff</span><span class="muted">验证</span>
+                    <span style="flex:1"></span><span style="padding:2px 6px;border-radius:4px;background:var(--seg-active);color:var(--accent-soft);font-size:8.5px">自动</span>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-          <div style="padding:14px 20px 18px;background:#161514;display:flex;flex-direction:column;gap:10px">
-            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #131416</span><span class="theme-var-chip" style="color:#F0F4FA;border-color:#F0F4FA44">主色 #F0F4FA</span><span class="theme-var-chip" style="color:#F2B44A">门禁 #F2B44A</span><span class="theme-var-chip" style="color:#4AD897">通过 #34D399</span></div>
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <button class="btn btn-secondary btn-sm" onclick="setBoardTheme('monochrome', true)">将下方 7 张设计稿预览为此主题</button>
-              <a class="btn btn-primary btn-sm" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=monochrome">在交互稿中体验 ↗</a>
+          <div style="padding:12px 16px 15px;background:#161514;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #F8F5EF</span><span class="theme-var-chip" style="color:#0E7C6B;border-color:#0E7C6B44">主色 #0E7C6B</span><span class="theme-var-chip" style="color:#9C5B00">门禁 #9C5B00</span></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <button class="btn btn-secondary btn-xs" onclick="setBoardTheme('ivory', true)">预览到 7 张设计稿</button>
+              <a class="btn btn-primary btn-xs" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=ivory">交互稿体验 ↗</a>
             </div>
           </div>
         </div>
         <div class="t-card">
           <div class="t-card-head">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <div style="font-size:16px;font-weight:700">熔岩暖铜</div>
-              <span class="muted mono" style="font-size:11px">暖色进阶 · 赤铜橘替代黄琥珀</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-size:15.5px;font-weight:700">霜白曜石</div>
             </div>
-            <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.55">赤铜橘（#EE734A，偏橘而非黄琥珀）替代旧版琥珀主色，保留手作工坊的温度，同时与金黄门禁色拉开层次。</div>
+            <div class="muted" style="font-size:11px;margin-top:4px">白肤 · 霜白底 + 炭黑主按钮</div>
+            <div class="muted" style="font-size:11.5px;margin-top:5px;line-height:1.5">黑白极简浅色版（与暗肤「曜石月白」互为镜像），炭黑主按钮配纯白字，利落专业。</div>
           </div>
-          <div style="padding:0 20px;background:#161514">
-            <div class="t-preview" style="--bg:#141312; --bg-side:#1A1817; --card:#211E1C; --card-alt:#2A2623; --well:#0D0C0B; --border:#353029; --hairline:rgba(255,240,220,0.06); --text:#F5F1EB; --text-sec:#C0B8AE; --text-muted:#968D81; --accent:#EE734A; --accent-hover:#FB8660; --accent-soft:#FFA07E; --accent-ink:#221007; --ok:#3CC98A; --ok-soft:#4AD897; --warn:#F2B44A; --bad:#EF5350; --bad-soft:#FF7A76; --cyan:#5AB0E8; --driver:#D8B273; --track-bg:#100F0E; --seg-active:#352720; --chip-bg:#2A2521; --sub-card:#1B1917; --btn-sec:#2A2521; --btn-sec-hover:#37302A; --modal-bg:#1E1B19; --modal-border:#423A32; --gate-bg:#211D14; --code-fg:#EAE0CE">
-              <div style="display:flex;background:var(--bg-side);padding:5px 10px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
-                <span style="font-weight:700;font-size:10.5px">Workbench</span><span class="muted" style="font-size:9.5px">› 支付网关幂等交付</span>
+          <div style="padding:0 16px;background:#161514">
+            <div class="t-preview" style="--bg:#F7F8FA; --bg-side:#EFF1F5; --card:#FFFFFF; --card-alt:#ECEFF4; --well:#F2F4F8; --border:#D8DEE8; --hairline:rgba(20,24,31,0.08); --text:#14181F; --text-sec:#444D5C; --text-muted:#627080; --accent:#1D222B; --accent-hover:#333B49; --accent-soft:#1D222B; --accent-ink:#FFFFFF; --ok:#12805C; --ok-soft:#0E704F; --warn:#9C5B00; --bad:#D43838; --bad-soft:#C02626; --cyan:#0E7490; --driver:#6E5B3A; --track-bg:#E8ECF2; --seg-active:#E3E7EE; --chip-bg:#E8ECF2; --sub-card:#FFFFFF; --btn-sec:#ECF0F5; --btn-sec-hover:#E1E7EF; --modal-bg:#FFFFFF; --modal-border:#D4DCE8; --gate-bg:#FFF7E4; --code-fg:#333E4D; --diff-bg:#FFFFFF; --diff-hunk-bg:#F0F2F6; --diff-ctx-fg:#232A36; --diff-ln-fg:#7A8697; --diff-add-bg:#E1F3E9; --diff-add-fg:#146C43; --diff-del-bg:#FBE5E5; --diff-del-fg:#B4232D">
+              <div style="display:flex;background:var(--bg-side);padding:5px 9px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
+                <span style="font-weight:700;font-size:10.5px">Workbench</span>
                 <span style="flex:1"></span><span style="padding:2px 7px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:9.5px">+ 新建任务</span>
               </div>
               <div style="display:flex">
-                <div class="mini-sb">
-                  <div style="height:14px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
-                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div><div class="mini-bar" style="width:84%"></div>
-                  <div style="height:14px;border-radius:4px;background:rgba(242,180,74,.14);margin-top:4px"></div>
+                <div class="mini-sb" style="width:96px">
+                  <div style="height:13px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
+                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div>
+                  <div style="height:12px;border-radius:4px;background:rgba(242,180,74,.16);margin-top:3px"></div>
                 </div>
-                <div style="flex:1;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--bg)">
+                <div style="flex:1;padding:7px 9px;display:flex;flex-direction:column;gap:5px;background:var(--bg)">
                   <div style="display:flex;align-items:center;gap:5px">
-                    <span style="font-weight:700;font-size:11px;color:var(--text)">发布 v2.4 支付网关分支</span>
-                    <span style="font-size:9px;padding:1px 5px;border-radius:99px;background:rgba(242,180,74,.15);color:var(--warn)">待审批</span>
+                    <span style="font-weight:700;font-size:10.5px;color:var(--text)">支付网关发布</span>
+                    <span style="font-size:8.5px;padding:1px 5px;border-radius:99px;background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--warn)">待审批</span>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;font-size:9px;color:var(--text-muted)">
-                    <span style="color:var(--ok-soft)">✓ 方案设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码实现</span><span>—</span><span style="color:var(--ok-soft)">✓ 独立验证</span><span>—</span><span style="color:var(--warn)">◆ 交付发布</span>
+                  <div style="display:flex;gap:4px;align-items:center;font-size:8.5px;color:var(--text-muted)">
+                    <span style="color:var(--ok-soft)">✓ 设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码</span><span>—</span><span style="color:var(--ok-soft)">✓ 验证</span><span>—</span><span style="color:var(--warn)">◆ 交付</span>
                   </div>
-                  <div class="mini-gate">
-                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:600;color:var(--text)"><span>允许推送 release/v2.4 分支？</span><span style="font-size:8.5px;color:var(--text-muted);font-weight:400" class="mono">rev 3</span></div>
-                    <div style="display:flex;gap:5px;margin-top:6px;align-items:center">
-                      <span class="btn btn-primary" style="padding:3px 8px;font-size:9.5px;border-radius:6px">批准一次</span>
-                      <span class="btn btn-secondary" style="padding:3px 8px;font-size:9.5px;border-radius:6px">本任务内同类许可</span>
-                      <span class="btn btn-danger" style="padding:3px 7px;font-size:9.5px;border-radius:6px">拒绝</span>
+                  <div class="mini-gate" style="margin:4px 0;padding:7px">
+                    <div style="font-size:9.5px;font-weight:600;color:var(--text)">允许推送 release/v2.4 分支？</div>
+                    <div style="display:flex;gap:5px;margin-top:5px;align-items:center">
+                      <span class="btn btn-primary" style="padding:3px 7px;font-size:9px;border-radius:5px">批准一次</span>
+                      <span class="btn btn-secondary" style="padding:3px 7px;font-size:9px;border-radius:5px">同类许可</span>
+                      <span class="btn btn-danger" style="padding:3px 6px;font-size:9px;border-radius:5px">拒绝</span>
                     </div>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;font-size:9.5px">
-                    <span style="color:var(--accent-soft)">● 会话与执行流</span><span class="muted">代码改动 Diff</span><span class="muted">移动端验证</span>
-                    <span style="flex:1"></span><span style="padding:2px 7px;border-radius:5px;background:var(--seg-active);color:var(--accent-soft);font-size:9px">自动</span>
+                  <div style="display:flex;gap:6px;align-items:center;font-size:9px">
+                    <span style="color:var(--accent-soft);font-weight:600">● 会话</span><span class="muted">Diff</span><span class="muted">验证</span>
+                    <span style="flex:1"></span><span style="padding:2px 6px;border-radius:4px;background:var(--seg-active);color:var(--accent-soft);font-size:8.5px">自动</span>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-          <div style="padding:14px 20px 18px;background:#161514;display:flex;flex-direction:column;gap:10px">
-            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #141312</span><span class="theme-var-chip" style="color:#EE734A;border-color:#EE734A44">主色 #EE734A</span><span class="theme-var-chip" style="color:#F2B44A">门禁 #F2B44A</span><span class="theme-var-chip" style="color:#4AD897">通过 #3CC98A</span></div>
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <button class="btn btn-secondary btn-sm" onclick="setBoardTheme('copper', true)">将下方 7 张设计稿预览为此主题</button>
-              <a class="btn btn-primary btn-sm" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=copper">在交互稿中体验 ↗</a>
+          <div style="padding:12px 16px 15px;background:#161514;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #F7F8FA</span><span class="theme-var-chip" style="color:#1D222B;border-color:#1D222B44">主色 #1D222B</span><span class="theme-var-chip" style="color:#9C5B00">门禁 #9C5B00</span></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <button class="btn btn-secondary btn-xs" onclick="setBoardTheme('frost', true)">预览到 7 张设计稿</button>
+              <a class="btn btn-primary btn-xs" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=frost">交互稿体验 ↗</a>
+            </div>
+          </div>
+        </div></div>
+    <div class="t-group-h" style="margin-top:26px">暗肤 · 深色皮肤（4 款，主色各异、琥珀门禁恒定）</div>
+    <div class="t-cards-dark">
+        <div class="t-card">
+          <div class="t-card-head">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-size:15.5px;font-weight:700">冰川青蓝 <span style="font-size:11px;color:#4AD897;margin-left:6px">★ 暗肤默认</span></div>
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:4px">暗肤默认 · 冰川蓝主行动 + 琥珀专属门禁</div>
+            <div class="muted" style="font-size:11.5px;margin-top:5px;line-height:1.5">冷岩青灰底配冰川蓝主按钮（深海墨字），清爽通透、工程感强，彻底消除主色与门禁警示色撞车。</div>
+          </div>
+          <div style="padding:0 16px;background:#161514">
+            <div class="t-preview" style="--bg:#10151C; --bg-side:#161D27; --card:#1C2530; --card-alt:#253140; --well:#0B1017; --border:#2E3B4C; --hairline:rgba(125,170,215,0.10); --text:#EDF3FA; --text-sec:#B0BECD; --text-muted:#8696A8; --accent:#38BDF8; --accent-hover:#5CCBFC; --accent-soft:#6DD4FF; --accent-ink:#06202E; --ok:#34D399; --ok-soft:#4FE0AB; --warn:#F2B44A; --bad:#F26D6D; --bad-soft:#FA8585; --cyan:#7DD3FC; --driver:#D8B273; --track-bg:#0E141C; --seg-active:#17384E; --chip-bg:#1E2C3B; --sub-card:#17202B; --btn-sec:#232F3D; --btn-sec-hover:#2E3C4D; --modal-bg:#18212C; --modal-border:#364557; --gate-bg:#211D14; --code-fg:#EAE0CE; --diff-bg:#141A22; --diff-hunk-bg:#1A222D; --diff-ctx-fg:#D5DFEC; --diff-ln-fg:#6C7E94; --diff-add-bg:rgba(52,211,153,0.14); --diff-add-fg:#B8F5DA; --diff-del-bg:rgba(242,109,109,0.14); --diff-del-fg:#FBD5D5">
+              <div style="display:flex;background:var(--bg-side);padding:5px 9px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
+                <span style="font-weight:700;font-size:10.5px">Workbench</span>
+                <span style="flex:1"></span><span style="padding:2px 7px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:9.5px">+ 新建任务</span>
+              </div>
+              <div style="display:flex">
+                <div class="mini-sb" style="width:96px">
+                  <div style="height:13px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
+                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div>
+                  <div style="height:12px;border-radius:4px;background:rgba(242,180,74,.16);margin-top:3px"></div>
+                </div>
+                <div style="flex:1;padding:7px 9px;display:flex;flex-direction:column;gap:5px;background:var(--bg)">
+                  <div style="display:flex;align-items:center;gap:5px">
+                    <span style="font-weight:700;font-size:10.5px;color:var(--text)">支付网关发布</span>
+                    <span style="font-size:8.5px;padding:1px 5px;border-radius:99px;background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--warn)">待审批</span>
+                  </div>
+                  <div style="display:flex;gap:4px;align-items:center;font-size:8.5px;color:var(--text-muted)">
+                    <span style="color:var(--ok-soft)">✓ 设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码</span><span>—</span><span style="color:var(--ok-soft)">✓ 验证</span><span>—</span><span style="color:var(--warn)">◆ 交付</span>
+                  </div>
+                  <div class="mini-gate" style="margin:4px 0;padding:7px">
+                    <div style="font-size:9.5px;font-weight:600;color:var(--text)">允许推送 release/v2.4 分支？</div>
+                    <div style="display:flex;gap:5px;margin-top:5px;align-items:center">
+                      <span class="btn btn-primary" style="padding:3px 7px;font-size:9px;border-radius:5px">批准一次</span>
+                      <span class="btn btn-secondary" style="padding:3px 7px;font-size:9px;border-radius:5px">同类许可</span>
+                      <span class="btn btn-danger" style="padding:3px 6px;font-size:9px;border-radius:5px">拒绝</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;font-size:9px">
+                    <span style="color:var(--accent-soft);font-weight:600">● 会话</span><span class="muted">Diff</span><span class="muted">验证</span>
+                    <span style="flex:1"></span><span style="padding:2px 6px;border-radius:4px;background:var(--seg-active);color:var(--accent-soft);font-size:8.5px">自动</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="padding:12px 16px 15px;background:#161514;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #10151C</span><span class="theme-var-chip" style="color:#38BDF8;border-color:#38BDF844">主色 #38BDF8</span><span class="theme-var-chip" style="color:#F2B44A">门禁 #F2B44A</span></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <button class="btn btn-secondary btn-xs" onclick="setBoardTheme('glacier', true)">预览到 7 张设计稿</button>
+              <a class="btn btn-primary btn-xs" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=glacier">交互稿体验 ↗</a>
             </div>
           </div>
         </div>
         <div class="t-card">
           <div class="t-card-head">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <div style="font-size:16px;font-weight:700">星云紫晶</div>
-              <span class="muted mono" style="font-size:11px">薰衣草紫 · 明亮通透冷紫</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-size:15.5px;font-weight:700">曜石月白</div>
             </div>
-            <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.55">更明亮通透的紫晶色（#9B8AFB）配深紫岩灰底，告别旧版深靛蓝的沉闷，适合偏爱冷紫色的开发者。</div>
+            <div class="muted" style="font-size:11px;margin-top:4px">暗肤 · 极简黑白灰 · 月白实心按钮</div>
+            <div class="muted" style="font-size:11.5px;margin-top:5px;line-height:1.5">纯中性深灰底配月白实心按钮与纯白高亮，颜色只在验收、门禁、错误等语义状态出现，极致克制。</div>
           </div>
-          <div style="padding:0 20px;background:#161514">
-            <div class="t-preview" style="--bg:#13131A; --bg-side:#191922; --card:#20202C; --card-alt:#292938; --well:#0C0C12; --border:#333246; --hairline:rgba(180,175,255,0.07); --text:#F2F2FA; --text-sec:#BDBDD4; --text-muted:#9292AE; --accent:#9B8AFB; --accent-hover:#B0A2FF; --accent-soft:#C4B8FF; --accent-ink:#1A1238; --ok:#34D399; --ok-soft:#4AD897; --warn:#F2B44A; --bad:#F26D6D; --bad-soft:#FA8585; --cyan:#5AB0E8; --driver:#9CC8F5; --track-bg:#0E0E15; --seg-active:#2D2849; --chip-bg:#262438; --sub-card:#1B1B26; --btn-sec:#262535; --btn-sec-hover:#323047; --modal-bg:#1C1B28; --modal-border:#3E3B58; --gate-bg:#211D14; --code-fg:#EAE0CE">
-              <div style="display:flex;background:var(--bg-side);padding:5px 10px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
-                <span style="font-weight:700;font-size:10.5px">Workbench</span><span class="muted" style="font-size:9.5px">› 支付网关幂等交付</span>
+          <div style="padding:0 16px;background:#161514">
+            <div class="t-preview" style="--bg:#131416; --bg-side:#191A1D; --card:#202125; --card-alt:#282A2F; --well:#0D0E10; --border:#32353C; --hairline:rgba(255,255,255,0.055); --text:#F3F5F8; --text-sec:#B7BBC4; --text-muted:#8E939F; --accent:#F0F4FA; --accent-hover:#FFFFFF; --accent-soft:#FFFFFF; --accent-ink:#111317; --ok:#34D399; --ok-soft:#4AD897; --warn:#F2B44A; --bad:#EF6461; --bad-soft:#F57B78; --cyan:#7CC4FA; --driver:#B8C4D6; --track-bg:#0F1013; --seg-active:#2C2F37; --chip-bg:#26282E; --sub-card:#1A1B1F; --btn-sec:#282A30; --btn-sec-hover:#34373F; --modal-bg:#1C1D22; --modal-border:#3C3F48; --gate-bg:#211D14; --code-fg:#EAE0CE; --diff-bg:#141518; --diff-hunk-bg:#1D1F24; --diff-ctx-fg:#D5D8DF; --diff-ln-fg:#737884; --diff-add-bg:rgba(52,211,153,0.14); --diff-add-fg:#B8F5DA; --diff-del-bg:rgba(239,100,97,0.15); --diff-del-fg:#FBD5D5">
+              <div style="display:flex;background:var(--bg-side);padding:5px 9px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
+                <span style="font-weight:700;font-size:10.5px">Workbench</span>
                 <span style="flex:1"></span><span style="padding:2px 7px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:9.5px">+ 新建任务</span>
               </div>
               <div style="display:flex">
-                <div class="mini-sb">
-                  <div style="height:14px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
-                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div><div class="mini-bar" style="width:84%"></div>
-                  <div style="height:14px;border-radius:4px;background:rgba(242,180,74,.14);margin-top:4px"></div>
+                <div class="mini-sb" style="width:96px">
+                  <div style="height:13px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
+                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div>
+                  <div style="height:12px;border-radius:4px;background:rgba(242,180,74,.16);margin-top:3px"></div>
                 </div>
-                <div style="flex:1;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--bg)">
+                <div style="flex:1;padding:7px 9px;display:flex;flex-direction:column;gap:5px;background:var(--bg)">
                   <div style="display:flex;align-items:center;gap:5px">
-                    <span style="font-weight:700;font-size:11px;color:var(--text)">发布 v2.4 支付网关分支</span>
-                    <span style="font-size:9px;padding:1px 5px;border-radius:99px;background:rgba(242,180,74,.15);color:var(--warn)">待审批</span>
+                    <span style="font-weight:700;font-size:10.5px;color:var(--text)">支付网关发布</span>
+                    <span style="font-size:8.5px;padding:1px 5px;border-radius:99px;background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--warn)">待审批</span>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;font-size:9px;color:var(--text-muted)">
-                    <span style="color:var(--ok-soft)">✓ 方案设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码实现</span><span>—</span><span style="color:var(--ok-soft)">✓ 独立验证</span><span>—</span><span style="color:var(--warn)">◆ 交付发布</span>
+                  <div style="display:flex;gap:4px;align-items:center;font-size:8.5px;color:var(--text-muted)">
+                    <span style="color:var(--ok-soft)">✓ 设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码</span><span>—</span><span style="color:var(--ok-soft)">✓ 验证</span><span>—</span><span style="color:var(--warn)">◆ 交付</span>
                   </div>
-                  <div class="mini-gate">
-                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:600;color:var(--text)"><span>允许推送 release/v2.4 分支？</span><span style="font-size:8.5px;color:var(--text-muted);font-weight:400" class="mono">rev 3</span></div>
-                    <div style="display:flex;gap:5px;margin-top:6px;align-items:center">
-                      <span class="btn btn-primary" style="padding:3px 8px;font-size:9.5px;border-radius:6px">批准一次</span>
-                      <span class="btn btn-secondary" style="padding:3px 8px;font-size:9.5px;border-radius:6px">本任务内同类许可</span>
-                      <span class="btn btn-danger" style="padding:3px 7px;font-size:9.5px;border-radius:6px">拒绝</span>
+                  <div class="mini-gate" style="margin:4px 0;padding:7px">
+                    <div style="font-size:9.5px;font-weight:600;color:var(--text)">允许推送 release/v2.4 分支？</div>
+                    <div style="display:flex;gap:5px;margin-top:5px;align-items:center">
+                      <span class="btn btn-primary" style="padding:3px 7px;font-size:9px;border-radius:5px">批准一次</span>
+                      <span class="btn btn-secondary" style="padding:3px 7px;font-size:9px;border-radius:5px">同类许可</span>
+                      <span class="btn btn-danger" style="padding:3px 6px;font-size:9px;border-radius:5px">拒绝</span>
                     </div>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;font-size:9.5px">
-                    <span style="color:var(--accent-soft)">● 会话与执行流</span><span class="muted">代码改动 Diff</span><span class="muted">移动端验证</span>
-                    <span style="flex:1"></span><span style="padding:2px 7px;border-radius:5px;background:var(--seg-active);color:var(--accent-soft);font-size:9px">自动</span>
+                  <div style="display:flex;gap:6px;align-items:center;font-size:9px">
+                    <span style="color:var(--accent-soft);font-weight:600">● 会话</span><span class="muted">Diff</span><span class="muted">验证</span>
+                    <span style="flex:1"></span><span style="padding:2px 6px;border-radius:4px;background:var(--seg-active);color:var(--accent-soft);font-size:8.5px">自动</span>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-          <div style="padding:14px 20px 18px;background:#161514;display:flex;flex-direction:column;gap:10px">
-            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #13131A</span><span class="theme-var-chip" style="color:#9B8AFB;border-color:#9B8AFB44">主色 #9B8AFB</span><span class="theme-var-chip" style="color:#F2B44A">门禁 #F2B44A</span><span class="theme-var-chip" style="color:#4AD897">通过 #34D399</span></div>
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <button class="btn btn-secondary btn-sm" onclick="setBoardTheme('violet', true)">将下方 7 张设计稿预览为此主题</button>
-              <a class="btn btn-primary btn-sm" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=violet">在交互稿中体验 ↗</a>
+          <div style="padding:12px 16px 15px;background:#161514;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #131416</span><span class="theme-var-chip" style="color:#F0F4FA;border-color:#F0F4FA44">主色 #F0F4FA</span><span class="theme-var-chip" style="color:#F2B44A">门禁 #F2B44A</span></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <button class="btn btn-secondary btn-xs" onclick="setBoardTheme('monochrome', true)">预览到 7 张设计稿</button>
+              <a class="btn btn-primary btn-xs" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=monochrome">交互稿体验 ↗</a>
+            </div>
+          </div>
+        </div>
+        <div class="t-card">
+          <div class="t-card-head">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-size:15.5px;font-weight:700">熔岩暖铜</div>
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:4px">暗肤 · 赤铜橘替代黄琥珀</div>
+            <div class="muted" style="font-size:11.5px;margin-top:5px;line-height:1.5">赤铜橘（#EE734A，偏橘而非黄琥珀）替代旧版琥珀主色，保留手作工坊的温度，同时与金黄门禁色拉开层次。</div>
+          </div>
+          <div style="padding:0 16px;background:#161514">
+            <div class="t-preview" style="--bg:#141312; --bg-side:#1A1817; --card:#211E1C; --card-alt:#2A2623; --well:#0D0C0B; --border:#353029; --hairline:rgba(255,240,220,0.06); --text:#F5F1EB; --text-sec:#C0B8AE; --text-muted:#968D81; --accent:#EE734A; --accent-hover:#FB8660; --accent-soft:#FFA07E; --accent-ink:#221007; --ok:#3CC98A; --ok-soft:#4AD897; --warn:#F2B44A; --bad:#EF5350; --bad-soft:#FF7A76; --cyan:#5AB0E8; --driver:#D8B273; --track-bg:#100F0E; --seg-active:#352720; --chip-bg:#2A2521; --sub-card:#1B1917; --btn-sec:#2A2521; --btn-sec-hover:#37302A; --modal-bg:#1E1B19; --modal-border:#423A32; --gate-bg:#211D14; --code-fg:#EAE0CE; --diff-bg:#171412; --diff-hunk-bg:#221D19; --diff-ctx-fg:#E3DCD2; --diff-ln-fg:#847A6E; --diff-add-bg:rgba(60,201,138,0.14); --diff-add-fg:#C5F5DF; --diff-del-bg:rgba(239,83,80,0.15); --diff-del-fg:#FBD5D5">
+              <div style="display:flex;background:var(--bg-side);padding:5px 9px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
+                <span style="font-weight:700;font-size:10.5px">Workbench</span>
+                <span style="flex:1"></span><span style="padding:2px 7px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:9.5px">+ 新建任务</span>
+              </div>
+              <div style="display:flex">
+                <div class="mini-sb" style="width:96px">
+                  <div style="height:13px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
+                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div>
+                  <div style="height:12px;border-radius:4px;background:rgba(242,180,74,.16);margin-top:3px"></div>
+                </div>
+                <div style="flex:1;padding:7px 9px;display:flex;flex-direction:column;gap:5px;background:var(--bg)">
+                  <div style="display:flex;align-items:center;gap:5px">
+                    <span style="font-weight:700;font-size:10.5px;color:var(--text)">支付网关发布</span>
+                    <span style="font-size:8.5px;padding:1px 5px;border-radius:99px;background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--warn)">待审批</span>
+                  </div>
+                  <div style="display:flex;gap:4px;align-items:center;font-size:8.5px;color:var(--text-muted)">
+                    <span style="color:var(--ok-soft)">✓ 设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码</span><span>—</span><span style="color:var(--ok-soft)">✓ 验证</span><span>—</span><span style="color:var(--warn)">◆ 交付</span>
+                  </div>
+                  <div class="mini-gate" style="margin:4px 0;padding:7px">
+                    <div style="font-size:9.5px;font-weight:600;color:var(--text)">允许推送 release/v2.4 分支？</div>
+                    <div style="display:flex;gap:5px;margin-top:5px;align-items:center">
+                      <span class="btn btn-primary" style="padding:3px 7px;font-size:9px;border-radius:5px">批准一次</span>
+                      <span class="btn btn-secondary" style="padding:3px 7px;font-size:9px;border-radius:5px">同类许可</span>
+                      <span class="btn btn-danger" style="padding:3px 6px;font-size:9px;border-radius:5px">拒绝</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;font-size:9px">
+                    <span style="color:var(--accent-soft);font-weight:600">● 会话</span><span class="muted">Diff</span><span class="muted">验证</span>
+                    <span style="flex:1"></span><span style="padding:2px 6px;border-radius:4px;background:var(--seg-active);color:var(--accent-soft);font-size:8.5px">自动</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="padding:12px 16px 15px;background:#161514;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #141312</span><span class="theme-var-chip" style="color:#EE734A;border-color:#EE734A44">主色 #EE734A</span><span class="theme-var-chip" style="color:#F2B44A">门禁 #F2B44A</span></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <button class="btn btn-secondary btn-xs" onclick="setBoardTheme('copper', true)">预览到 7 张设计稿</button>
+              <a class="btn btn-primary btn-xs" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=copper">交互稿体验 ↗</a>
+            </div>
+          </div>
+        </div>
+        <div class="t-card">
+          <div class="t-card-head">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-size:15.5px;font-weight:700">星云紫晶</div>
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:4px">暗肤 · 薰衣草紫 · 明亮通透冷紫</div>
+            <div class="muted" style="font-size:11.5px;margin-top:5px;line-height:1.5">更明亮通透的紫晶色（#9B8AFB）配深紫岩灰底，告别旧版深靛蓝的沉闷，适合偏爱冷紫色的开发者。</div>
+          </div>
+          <div style="padding:0 16px;background:#161514">
+            <div class="t-preview" style="--bg:#13131A; --bg-side:#191922; --card:#20202C; --card-alt:#292938; --well:#0C0C12; --border:#333246; --hairline:rgba(180,175,255,0.07); --text:#F2F2FA; --text-sec:#BDBDD4; --text-muted:#9292AE; --accent:#9B8AFB; --accent-hover:#B0A2FF; --accent-soft:#C4B8FF; --accent-ink:#1A1238; --ok:#34D399; --ok-soft:#4AD897; --warn:#F2B44A; --bad:#F26D6D; --bad-soft:#FA8585; --cyan:#5AB0E8; --driver:#9CC8F5; --track-bg:#0E0E15; --seg-active:#2D2849; --chip-bg:#262438; --sub-card:#1B1B26; --btn-sec:#262535; --btn-sec-hover:#323047; --modal-bg:#1C1B28; --modal-border:#3E3B58; --gate-bg:#211D14; --code-fg:#EAE0CE; --diff-bg:#16161F; --diff-hunk-bg:#1E1D2B; --diff-ctx-fg:#DBDBEC; --diff-ln-fg:#76758E; --diff-add-bg:rgba(52,211,153,0.14); --diff-add-fg:#B8F5DA; --diff-del-bg:rgba(242,109,109,0.15); --diff-del-fg:#FBD5D5">
+              <div style="display:flex;background:var(--bg-side);padding:5px 9px;align-items:center;gap:6px;border-bottom:1px solid var(--hairline)">
+                <span style="font-weight:700;font-size:10.5px">Workbench</span>
+                <span style="flex:1"></span><span style="padding:2px 7px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:9.5px">+ 新建任务</span>
+              </div>
+              <div style="display:flex">
+                <div class="mini-sb" style="width:96px">
+                  <div style="height:13px;border-radius:4px;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:2px solid var(--accent)"></div>
+                  <div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:78%"></div>
+                  <div style="height:12px;border-radius:4px;background:rgba(242,180,74,.16);margin-top:3px"></div>
+                </div>
+                <div style="flex:1;padding:7px 9px;display:flex;flex-direction:column;gap:5px;background:var(--bg)">
+                  <div style="display:flex;align-items:center;gap:5px">
+                    <span style="font-weight:700;font-size:10.5px;color:var(--text)">支付网关发布</span>
+                    <span style="font-size:8.5px;padding:1px 5px;border-radius:99px;background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--warn)">待审批</span>
+                  </div>
+                  <div style="display:flex;gap:4px;align-items:center;font-size:8.5px;color:var(--text-muted)">
+                    <span style="color:var(--ok-soft)">✓ 设计</span><span>—</span><span style="color:var(--ok-soft)">✓ 编码</span><span>—</span><span style="color:var(--ok-soft)">✓ 验证</span><span>—</span><span style="color:var(--warn)">◆ 交付</span>
+                  </div>
+                  <div class="mini-gate" style="margin:4px 0;padding:7px">
+                    <div style="font-size:9.5px;font-weight:600;color:var(--text)">允许推送 release/v2.4 分支？</div>
+                    <div style="display:flex;gap:5px;margin-top:5px;align-items:center">
+                      <span class="btn btn-primary" style="padding:3px 7px;font-size:9px;border-radius:5px">批准一次</span>
+                      <span class="btn btn-secondary" style="padding:3px 7px;font-size:9px;border-radius:5px">同类许可</span>
+                      <span class="btn btn-danger" style="padding:3px 6px;font-size:9px;border-radius:5px">拒绝</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;font-size:9px">
+                    <span style="color:var(--accent-soft);font-weight:600">● 会话</span><span class="muted">Diff</span><span class="muted">验证</span>
+                    <span style="flex:1"></span><span style="padding:2px 6px;border-radius:4px;background:var(--seg-active);color:var(--accent-soft);font-size:8.5px">自动</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="padding:12px 16px 15px;background:#161514;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="theme-var-chip" style="color:#C8D4E0">bg #13131A</span><span class="theme-var-chip" style="color:#9B8AFB;border-color:#9B8AFB44">主色 #9B8AFB</span><span class="theme-var-chip" style="color:#F2B44A">门禁 #F2B44A</span></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <button class="btn btn-secondary btn-xs" onclick="setBoardTheme('violet', true)">预览到 7 张设计稿</button>
+              <a class="btn btn-primary btn-xs" style="text-decoration:none" href="./workbench-v2-interactive.html?theme=violet">交互稿体验 ↗</a>
             </div>
           </div>
         </div></div>
@@ -1039,14 +1210,17 @@ body.capture-mode .frame-inner { transform: none !important; }
 
   <div class="no-capture" style="display:flex;align-items:center;gap:10px;padding:10px 0 0;flex-wrap:wrap">
     <span style="font-size:12.5px;font-weight:600;color:#C8D4E0">下方设计稿主题预览：</span>
-    <div class="seg" id="board-theme-seg">
-      <button class="seg-item on" data-board-tid="glacier" onclick="setBoardTheme('glacier', false)">冰川青蓝（默认）</button>
-      <button class="seg-item" data-board-tid="monochrome" onclick="setBoardTheme('monochrome', false)">曜石月白</button>
-      <button class="seg-item" data-board-tid="copper" onclick="setBoardTheme('copper', false)">熔岩暖铜</button>
-      <button class="seg-item" data-board-tid="violet" onclick="setBoardTheme('violet', false)">星云紫晶</button>
+    <div class="seg" id="board-theme-seg" style="flex-wrap:wrap">
+      <button class="seg-item" data-board-tid="porcelain" onclick="setBoardTheme('porcelain', false)">白肤·瓷蓝</button>
+      <button class="seg-item" data-board-tid="ivory" onclick="setBoardTheme('ivory', false)">白肤·暖玉</button>
+      <button class="seg-item" data-board-tid="frost" onclick="setBoardTheme('frost', false)">白肤·霜黑</button>
+      <button class="seg-item on" data-board-tid="glacier" onclick="setBoardTheme('glacier', false)">暗肤·青蓝（默认）</button>
+      <button class="seg-item" data-board-tid="monochrome" onclick="setBoardTheme('monochrome', false)">暗肤·月白</button>
+      <button class="seg-item" data-board-tid="copper" onclick="setBoardTheme('copper', false)">暗肤·暖铜</button>
+      <button class="seg-item" data-board-tid="violet" onclick="setBoardTheme('violet', false)">暗肤·紫晶</button>
     </div>
   </div>
-  <div id="screens-wrap">
+<div id="screens-wrap">
     <div class="screen-tabs no-capture"><button class="screen-tab on" data-stab="1" onclick="showScreen(1)">01 门禁审批与阶段轨道</button><button class="screen-tab" data-stab="2" onclick="showScreen(2)">02 代码 Diff · Gate 跨标签置顶</button><button class="screen-tab" data-stab="3" onclick="showScreen(3)">03 移动端验证 · iOS / Android 一体化证据</button><button class="screen-tab" data-stab="4" onclick="showScreen(4)">04 计划与上下文 · 跨 Harness 胶囊交接</button><button class="screen-tab" data-stab="5" onclick="showScreen(5)">05 资源与并行目录池 · FutuClient1..N 互斥</button><button class="screen-tab" data-stab="6" onclick="showScreen(6)">06 ⌘K Omni 快速派发弹窗</button><button class="screen-tab" data-stab="7" onclick="showScreen(7)">07 远程安全 · TOTP 提权与 DPoP 设备绑定</button></div>
     
         <section class="screen-block" id="screen-1" style="display:block">
@@ -2051,7 +2225,7 @@ body.capture-mode .frame-inner { transform: none !important; }
 </div>
 
 <script>
-const BOARD_THEMES = {"glacier": {"--bg": "#10151C", "--bg-side": "#161D27", "--card": "#1C2530", "--card-alt": "#253140", "--well": "#0B1017", "--border": "#2E3B4C", "--hairline": "rgba(125,170,215,0.10)", "--text": "#EDF3FA", "--text-sec": "#B0BECD", "--text-muted": "#8696A8", "--accent": "#38BDF8", "--accent-hover": "#5CCBFC", "--accent-soft": "#6DD4FF", "--accent-ink": "#06202E", "--ok": "#34D399", "--ok-soft": "#4FE0AB", "--warn": "#F2B44A", "--bad": "#F26D6D", "--bad-soft": "#FA8585", "--cyan": "#7DD3FC", "--driver": "#D8B273", "--track-bg": "#0E141C", "--seg-active": "#17384E", "--chip-bg": "#1E2C3B", "--sub-card": "#17202B", "--btn-sec": "#232F3D", "--btn-sec-hover": "#2E3C4D", "--modal-bg": "#18212C", "--modal-border": "#364557", "--gate-bg": "#211D14", "--code-fg": "#EAE0CE"}, "monochrome": {"--bg": "#131416", "--bg-side": "#191A1D", "--card": "#202125", "--card-alt": "#282A2F", "--well": "#0D0E10", "--border": "#32353C", "--hairline": "rgba(255,255,255,0.055)", "--text": "#F3F5F8", "--text-sec": "#B7BBC4", "--text-muted": "#8E939F", "--accent": "#F0F4FA", "--accent-hover": "#FFFFFF", "--accent-soft": "#FFFFFF", "--accent-ink": "#111317", "--ok": "#34D399", "--ok-soft": "#4AD897", "--warn": "#F2B44A", "--bad": "#EF6461", "--bad-soft": "#F57B78", "--cyan": "#7CC4FA", "--driver": "#B8C4D6", "--track-bg": "#0F1013", "--seg-active": "#2C2F37", "--chip-bg": "#26282E", "--sub-card": "#1A1B1F", "--btn-sec": "#282A30", "--btn-sec-hover": "#34373F", "--modal-bg": "#1C1D22", "--modal-border": "#3C3F48", "--gate-bg": "#211D14", "--code-fg": "#EAE0CE"}, "copper": {"--bg": "#141312", "--bg-side": "#1A1817", "--card": "#211E1C", "--card-alt": "#2A2623", "--well": "#0D0C0B", "--border": "#353029", "--hairline": "rgba(255,240,220,0.06)", "--text": "#F5F1EB", "--text-sec": "#C0B8AE", "--text-muted": "#968D81", "--accent": "#EE734A", "--accent-hover": "#FB8660", "--accent-soft": "#FFA07E", "--accent-ink": "#221007", "--ok": "#3CC98A", "--ok-soft": "#4AD897", "--warn": "#F2B44A", "--bad": "#EF5350", "--bad-soft": "#FF7A76", "--cyan": "#5AB0E8", "--driver": "#D8B273", "--track-bg": "#100F0E", "--seg-active": "#352720", "--chip-bg": "#2A2521", "--sub-card": "#1B1917", "--btn-sec": "#2A2521", "--btn-sec-hover": "#37302A", "--modal-bg": "#1E1B19", "--modal-border": "#423A32", "--gate-bg": "#211D14", "--code-fg": "#EAE0CE"}, "violet": {"--bg": "#13131A", "--bg-side": "#191922", "--card": "#20202C", "--card-alt": "#292938", "--well": "#0C0C12", "--border": "#333246", "--hairline": "rgba(180,175,255,0.07)", "--text": "#F2F2FA", "--text-sec": "#BDBDD4", "--text-muted": "#9292AE", "--accent": "#9B8AFB", "--accent-hover": "#B0A2FF", "--accent-soft": "#C4B8FF", "--accent-ink": "#1A1238", "--ok": "#34D399", "--ok-soft": "#4AD897", "--warn": "#F2B44A", "--bad": "#F26D6D", "--bad-soft": "#FA8585", "--cyan": "#5AB0E8", "--driver": "#9CC8F5", "--track-bg": "#0E0E15", "--seg-active": "#2D2849", "--chip-bg": "#262438", "--sub-card": "#1B1B26", "--btn-sec": "#262535", "--btn-sec-hover": "#323047", "--modal-bg": "#1C1B28", "--modal-border": "#3E3B58", "--gate-bg": "#211D14", "--code-fg": "#EAE0CE"}};
+const BOARD_THEMES = {"porcelain": {"--bg": "#F5F8FC", "--bg-side": "#ECF1F8", "--card": "#FFFFFF", "--card-alt": "#E8EFF8", "--well": "#F1F5FA", "--border": "#D4DFEE", "--hairline": "rgba(22,34,53,0.08)", "--text": "#162235", "--text-sec": "#43536A", "--text-muted": "#5E6E85", "--accent": "#1C74D4", "--accent-hover": "#1663B8", "--accent-soft": "#125EC2", "--accent-ink": "#FFFFFF", "--ok": "#12805C", "--ok-soft": "#0D6E4E", "--warn": "#9C5B00", "--bad": "#D9383A", "--bad-soft": "#C42528", "--cyan": "#0E7490", "--driver": "#8A5B12", "--track-bg": "#E7EEF7", "--seg-active": "#DCEBFD", "--chip-bg": "#E4EFFC", "--sub-card": "#FFFFFF", "--btn-sec": "#EAEFF7", "--btn-sec-hover": "#DEE7F3", "--modal-bg": "#FFFFFF", "--modal-border": "#CFDCEC", "--gate-bg": "#FFF7E4", "--code-fg": "#334155", "--diff-bg": "#FFFFFF", "--diff-hunk-bg": "#F0F4FA", "--diff-ctx-fg": "#273548", "--diff-ln-fg": "#7C8B9F", "--diff-add-bg": "#DFF4E7", "--diff-add-fg": "#146C43", "--diff-del-bg": "#FBE4E4", "--diff-del-fg": "#B4232D"}, "ivory": {"--bg": "#F8F5EF", "--bg-side": "#F0ECE4", "--card": "#FFFFFF", "--card-alt": "#EFEAE0", "--well": "#F3EFE7", "--border": "#DED6C7", "--hairline": "rgba(37,33,27,0.09)", "--text": "#25211B", "--text-sec": "#564F44", "--text-muted": "#746A5C", "--accent": "#0E7C6B", "--accent-hover": "#0B6657", "--accent-soft": "#0A6B5B", "--accent-ink": "#FFFFFF", "--ok": "#127A56", "--ok-soft": "#0C6947", "--warn": "#9C5B00", "--bad": "#D43636", "--bad-soft": "#BC2626", "--cyan": "#0E7490", "--driver": "#8C5A17", "--track-bg": "#ECE6DC", "--seg-active": "#D3ECE6", "--chip-bg": "#E5F2EE", "--sub-card": "#FFFFFF", "--btn-sec": "#EFECE5", "--btn-sec-hover": "#E4DFD4", "--modal-bg": "#FFFFFF", "--modal-border": "#D8CFC0", "--gate-bg": "#FFF6DF", "--code-fg": "#3E382E", "--diff-bg": "#FFFFFF", "--diff-hunk-bg": "#F5F1E8", "--diff-ctx-fg": "#3B342B", "--diff-ln-fg": "#8A7F70", "--diff-add-bg": "#E0F2E8", "--diff-add-fg": "#116A48", "--diff-del-bg": "#FAE5E3", "--diff-del-fg": "#B4232D"}, "frost": {"--bg": "#F7F8FA", "--bg-side": "#EFF1F5", "--card": "#FFFFFF", "--card-alt": "#ECEFF4", "--well": "#F2F4F8", "--border": "#D8DEE8", "--hairline": "rgba(20,24,31,0.08)", "--text": "#14181F", "--text-sec": "#444D5C", "--text-muted": "#627080", "--accent": "#1D222B", "--accent-hover": "#333B49", "--accent-soft": "#1D222B", "--accent-ink": "#FFFFFF", "--ok": "#12805C", "--ok-soft": "#0E704F", "--warn": "#9C5B00", "--bad": "#D43838", "--bad-soft": "#C02626", "--cyan": "#0E7490", "--driver": "#6E5B3A", "--track-bg": "#E8ECF2", "--seg-active": "#E3E7EE", "--chip-bg": "#E8ECF2", "--sub-card": "#FFFFFF", "--btn-sec": "#ECF0F5", "--btn-sec-hover": "#E1E7EF", "--modal-bg": "#FFFFFF", "--modal-border": "#D4DCE8", "--gate-bg": "#FFF7E4", "--code-fg": "#333E4D", "--diff-bg": "#FFFFFF", "--diff-hunk-bg": "#F0F2F6", "--diff-ctx-fg": "#232A36", "--diff-ln-fg": "#7A8697", "--diff-add-bg": "#E1F3E9", "--diff-add-fg": "#146C43", "--diff-del-bg": "#FBE5E5", "--diff-del-fg": "#B4232D"}, "glacier": {"--bg": "#10151C", "--bg-side": "#161D27", "--card": "#1C2530", "--card-alt": "#253140", "--well": "#0B1017", "--border": "#2E3B4C", "--hairline": "rgba(125,170,215,0.10)", "--text": "#EDF3FA", "--text-sec": "#B0BECD", "--text-muted": "#8696A8", "--accent": "#38BDF8", "--accent-hover": "#5CCBFC", "--accent-soft": "#6DD4FF", "--accent-ink": "#06202E", "--ok": "#34D399", "--ok-soft": "#4FE0AB", "--warn": "#F2B44A", "--bad": "#F26D6D", "--bad-soft": "#FA8585", "--cyan": "#7DD3FC", "--driver": "#D8B273", "--track-bg": "#0E141C", "--seg-active": "#17384E", "--chip-bg": "#1E2C3B", "--sub-card": "#17202B", "--btn-sec": "#232F3D", "--btn-sec-hover": "#2E3C4D", "--modal-bg": "#18212C", "--modal-border": "#364557", "--gate-bg": "#211D14", "--code-fg": "#EAE0CE", "--diff-bg": "#141A22", "--diff-hunk-bg": "#1A222D", "--diff-ctx-fg": "#D5DFEC", "--diff-ln-fg": "#6C7E94", "--diff-add-bg": "rgba(52,211,153,0.14)", "--diff-add-fg": "#B8F5DA", "--diff-del-bg": "rgba(242,109,109,0.14)", "--diff-del-fg": "#FBD5D5"}, "monochrome": {"--bg": "#131416", "--bg-side": "#191A1D", "--card": "#202125", "--card-alt": "#282A2F", "--well": "#0D0E10", "--border": "#32353C", "--hairline": "rgba(255,255,255,0.055)", "--text": "#F3F5F8", "--text-sec": "#B7BBC4", "--text-muted": "#8E939F", "--accent": "#F0F4FA", "--accent-hover": "#FFFFFF", "--accent-soft": "#FFFFFF", "--accent-ink": "#111317", "--ok": "#34D399", "--ok-soft": "#4AD897", "--warn": "#F2B44A", "--bad": "#EF6461", "--bad-soft": "#F57B78", "--cyan": "#7CC4FA", "--driver": "#B8C4D6", "--track-bg": "#0F1013", "--seg-active": "#2C2F37", "--chip-bg": "#26282E", "--sub-card": "#1A1B1F", "--btn-sec": "#282A30", "--btn-sec-hover": "#34373F", "--modal-bg": "#1C1D22", "--modal-border": "#3C3F48", "--gate-bg": "#211D14", "--code-fg": "#EAE0CE", "--diff-bg": "#141518", "--diff-hunk-bg": "#1D1F24", "--diff-ctx-fg": "#D5D8DF", "--diff-ln-fg": "#737884", "--diff-add-bg": "rgba(52,211,153,0.14)", "--diff-add-fg": "#B8F5DA", "--diff-del-bg": "rgba(239,100,97,0.15)", "--diff-del-fg": "#FBD5D5"}, "copper": {"--bg": "#141312", "--bg-side": "#1A1817", "--card": "#211E1C", "--card-alt": "#2A2623", "--well": "#0D0C0B", "--border": "#353029", "--hairline": "rgba(255,240,220,0.06)", "--text": "#F5F1EB", "--text-sec": "#C0B8AE", "--text-muted": "#968D81", "--accent": "#EE734A", "--accent-hover": "#FB8660", "--accent-soft": "#FFA07E", "--accent-ink": "#221007", "--ok": "#3CC98A", "--ok-soft": "#4AD897", "--warn": "#F2B44A", "--bad": "#EF5350", "--bad-soft": "#FF7A76", "--cyan": "#5AB0E8", "--driver": "#D8B273", "--track-bg": "#100F0E", "--seg-active": "#352720", "--chip-bg": "#2A2521", "--sub-card": "#1B1917", "--btn-sec": "#2A2521", "--btn-sec-hover": "#37302A", "--modal-bg": "#1E1B19", "--modal-border": "#423A32", "--gate-bg": "#211D14", "--code-fg": "#EAE0CE", "--diff-bg": "#171412", "--diff-hunk-bg": "#221D19", "--diff-ctx-fg": "#E3DCD2", "--diff-ln-fg": "#847A6E", "--diff-add-bg": "rgba(60,201,138,0.14)", "--diff-add-fg": "#C5F5DF", "--diff-del-bg": "rgba(239,83,80,0.15)", "--diff-del-fg": "#FBD5D5"}, "violet": {"--bg": "#13131A", "--bg-side": "#191922", "--card": "#20202C", "--card-alt": "#292938", "--well": "#0C0C12", "--border": "#333246", "--hairline": "rgba(180,175,255,0.07)", "--text": "#F2F2FA", "--text-sec": "#BDBDD4", "--text-muted": "#9292AE", "--accent": "#9B8AFB", "--accent-hover": "#B0A2FF", "--accent-soft": "#C4B8FF", "--accent-ink": "#1A1238", "--ok": "#34D399", "--ok-soft": "#4AD897", "--warn": "#F2B44A", "--bad": "#F26D6D", "--bad-soft": "#FA8585", "--cyan": "#5AB0E8", "--driver": "#9CC8F5", "--track-bg": "#0E0E15", "--seg-active": "#2D2849", "--chip-bg": "#262438", "--sub-card": "#1B1B26", "--btn-sec": "#262535", "--btn-sec-hover": "#323047", "--modal-bg": "#1C1B28", "--modal-border": "#3E3B58", "--gate-bg": "#211D14", "--code-fg": "#EAE0CE", "--diff-bg": "#16161F", "--diff-hunk-bg": "#1E1D2B", "--diff-ctx-fg": "#DBDBEC", "--diff-ln-fg": "#76758E", "--diff-add-bg": "rgba(52,211,153,0.14)", "--diff-add-fg": "#B8F5DA", "--diff-del-bg": "rgba(242,109,109,0.15)", "--diff-del-fg": "#FBD5D5"}};
 let currentBoardTheme = 'glacier';
 function setBoardTheme(tid, scroll) {
   if (!BOARD_THEMES[tid]) tid = 'glacier';

@@ -319,7 +319,7 @@ fn appearance_card(st: Store) -> View {
                     .text_color(t::accent_soft()),
                 ),
         )
-        .child(k::text_label("主题色预设（点击立即切换并写入 ~/.workbench/desktop-theme 自动记忆；语义琥珀门禁色保持不变）", 11.5, t::text_sec()))
+        .child(k::text_label("白肤 3 款 + 暗肤 4 款（点击立即换肤并自动记忆 ~/.workbench/desktop-theme；浅/深色原生外观同步切换）", 11.5, t::text_sec()))
         .child(crate::views::theme_picker::theme_picker_list(st, false))
         .child(
             view()

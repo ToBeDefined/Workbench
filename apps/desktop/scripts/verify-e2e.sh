@@ -74,6 +74,11 @@ for tf in \
   theme-02-monochrome.png \
   theme-03-copper.png \
   theme-04-violet.png \
+  theme-07-porcelain.png \
+  theme-08-porcelain-diff.png \
+  theme-09-ivory.png \
+  theme-10-frost.png \
+  theme-11-picker-light-modal.png \
   theme-00-picker-modal.png \
   theme-05-persisted-violet-relaunch.png \
   theme-06-settings-glacier.png; do

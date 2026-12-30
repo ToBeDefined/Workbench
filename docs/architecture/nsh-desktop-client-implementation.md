@@ -215,12 +215,12 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 - 编译耗时（debug）：首次编译 NSH 核心依赖并链接可执行文件 **~33s**；改 UI 代码后增量 `cargo check` **~0.4–1.8s**。
 - 编译耗时（release，含 `lto = "thin"`）：首次全量 **2m08s**（产物可执行文件约 **27 MB**）。
 - 测试执行耗时：
-  - 纯 Rust `cargo test` 全套（16 单元测试 + 2 `Headless` UI 交互测试 + 2 实时推送/流式订阅集成测试 + 1 真 PTY 测试 + 1 UDS 断线重连测试 + 1 真实 TLS WSS 安全测试）共 **23 项**，合计 **约 15–25s**（其中 `Headless` UI 测试本身 **0.08s**、实时同步集成测试含真实 `wb-server` 与流式 fake-omp **~4s**、TLS WSS 安全测试 **~2.7s**）。
+  - 纯 Rust `cargo test` 全套（17 单元测试 + 2 `Headless` UI 交互测试 + 2 实时推送/流式订阅集成测试 + 1 真 PTY 测试 + 1 UDS 断线重连测试 + 1 真实 TLS WSS 安全测试）共 **24 项**，合计 **约 15–25s**（其中 `Headless` UI 测试本身 **0.08s**、实时同步集成测试含真实 `wb-server` 与流式 fake-omp **~4s**、TLS WSS 安全测试 **~2.7s**）。
   - `verify-e2e.sh` 端到端流程（含隔离 Server 预置自修复与门禁任务、离屏 AppKit 测试宿主增量构建、8 个 `.test.tsx` 用例及 17 张像素截图产出）全程 **约 60s**（其中 7 个核心 E2E 场景约 **48s**）。
 
 ## 8. 实测验收结论汇总（全部 AI 自行跑通，零人工参与）
 
-- `cargo test`（`apps/desktop`）：**23 项测试全部通过**（16 单元（含 4 组 Pipeline 轨道映射 + 1 组四套色板 WCAG 对比度/零撞色测试）+ 2 纯 Rust `Headless` UI 交互 + 2 实时推送/流式订阅集成 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
+- `cargo test`（`apps/desktop`）：**24 项测试全部通过**（17 单元（含 4 组 Pipeline 轨道映射 + 2 组七套色板 WCAG/零撞色与明暗亮度测试）+ 2 纯 Rust `Headless` UI 交互 + 2 实时推送/流式订阅集成 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
 - `bash apps/desktop/scripts/verify-e2e.sh`：输出 **`ALL_NSH_VERIFICATION_PASSED`**；`App.test.tsx` 1/1 + 离屏 AppKit E2E **7/7 全过**，产出 **17 张像素截图**（全部保存在 `docs/screenshots/nsh/`）。
 - 打包与签名：`apps/desktop/scripts/build-app.sh` 用 `workbench-desktop` release 二进制产出 **`dist/desktop/Workbench.app`**（包内可执行文件 `Contents/MacOS/Workbench`，标准 Bundle ID `dev.workbench.superagent`（沿用本机原安装身份），二进制约 **27 MB**，ad-hoc `codesign --verify` 通过，`.app` 二进制 `--self-test` 对临时真实 `wb-server` 返回 `{"ok":true,"engine":"rust-wb-server",...}`）。
 - `.app` 真实事件循环浸泡测试：以 `--background`（不抢键盘焦点）连接演示 `wb-server` 连续运行 **10 秒**存活正常，常驻 RSS **约 114 MB**，stderr **零 panic / 零 fatal**，`SIGTERM` 正常退出。
@@ -301,6 +301,8 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 
 用户反馈「主题色调整下，设计下主题色」后，我们重新审视了上一版 Graphite & Ember 的色板，发现一个关键语义缺陷：**主行动琥珀色 `#F2A33B` 与门禁警告色 `#F2B44A` 色相几乎相同**，使主按钮看起来像警示灯。为此设计并实装了完整的主题色系统：
 
+> **注**：第 11 节记录的是第四轮（仅 4 套暗肤）的实现快照；现行已扩展为 **3 款白肤 + 4 款暗肤共 7 套**，最新设计与计数请以第 12 节为准。
+
 ### 11.1 四套色板与恒定语义规则
 
 - **恒定语义**：无论选哪套主题，**琥珀金 `#F2B44A` 只代表门禁/人工裁决**，青玉绿只代表独立验收通过，珊瑚红只代表失败/高危/拒绝。
@@ -320,6 +322,31 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 
 ### 11.3 验证结果（本轮实跑）
 
-- `cargo test`（`apps/desktop`，`--test-threads=1`）：**23 项全部通过**，`cargo check --all-targets` 0 警告。
+- `cargo test`（`apps/desktop`，`--test-threads=1`）：**24 项全部通过**，`cargo check --all-targets` 0 警告。
 - `bash apps/desktop/scripts/verify-e2e.sh`：新增 `e2e/theme_presets.test.tsx` 2 个平台测试（在真实 AppKit 离屏宿主上连切 4 套主题截图、再开一个全新 App 实例验证读到上一实例持久化的 `星云紫晶` 后重置回 `glacier`），连同原有 `App.test.tsx` 与主 E2E 共 **10/10 平台场景通过**；脚本额外断言 `desktop-theme` 最终内容为 `glacier` 以及 7 张主题截图存在，输出 `ALL_NSH_VERIFICATION_PASSED`。主画廊 17 张截图已全部更新为默认「冰川青蓝」主题，4 套主题原图归档在 `docs/screenshots/nsh/themes/`。
 - HTML 交互稿自测扩为 **9 组 27 条断言**（新增主题 CSS 变量切换断言），无头 Chrome 实测 `SELFTEST_PASS`。设计稿 HTML 与交互稿 HTML 均已默认使用冰川青蓝并支持 4 套主题切换。
+
+
+---
+
+## 12. 白肤浅色皮肤（3 款）与原生 `Appearance::Light` 落地（第五轮，2026-12-30）
+
+在 4 套暗肤基础上，新增 3 款完整白肤（浅色皮肤），主题选择器改为「白肤 · 浅色皮肤」+「暗肤 · 深色皮肤」分组列表：
+
+- **三款白肤色板**（`PALETTES` 扩充至 7 款，`DEFAULT_IDX` 显式指向 `glacier` 保持默认暗肤不变）：
+  - `porcelain` **瓷白冰川蓝**（白肤推荐）：画布 `#F5F8FC` 冷瓷白、卡片 `#FFFFFF`、主色 `#1C74D4` 冰川蓝配纯白字；
+  - `ivory` **暖玉青碧**：纸感暖白 `#F8F5EF`、主色 `#0E7C6B` 青碧配纯白字；
+  - `frost` **霜白曜石**：霜白 `#F7F8FA`、炭黑 `#1D222B` 主按钮配白字（与暗肤 `monochrome` 互为镜像）。
+- **浅底层级与语义映射**：
+  - `Palette` 新增 `is_light: bool`、`gate_bg: u32`、`code_fg: u32` 三个字段；`gate_card_bg()` 改为读取色板 `gate_bg`（白肤奶油底 `#FFF7E4`/`#FFF6DF`，暗肤 `#211D14`），Gate 命令文字读取 `code_fg()`（替代原硬编码浅米色 `0xEAE0CE`）。
+  - `accent` / `accent_soft` / `accent_ink` 角色在白肤下分别映射为「深主色按钮底 / 深主色文字 / 纯白按钮字」，视图代码无需按明暗分支改写法；`warn` 在白肤加深为 `#9C5B00` 深金铜保证浅底对比。
+  - 新增 `hover_tint(alpha)`：白肤下输出深色墨雾、暗肤输出白色雾，替换了全部视图里的 `t::ac(0xFFFFFF).opacity(...)` 固定白雾；`border()` / `hairline()` 在白肤提高 alpha 使浅底分隔线清晰；Pipeline Pending 节点底色改 `chip_bg()`。
+- **原生 `Appearance::Light` 联动**：
+  - `theme::apply_dark_theme()` 更名 `apply_active_theme()`（同步更新 `lib.rs` 与 `headless_ui_test.rs`），根据 `current().is_light` 调用 `set_color_scheme(Appearance::Light / Dark)` 并 `set_tokens`。`set_active_by_id` 改调 `apply_active_theme()`，保证切换白肤时原生窗口 `NSWindow.appearance` 切为 Aqua（红绿灯按钮原生浅色样式）、`DiffView` 与 Markdown 渲染浅底配色。
+  - `main.rs` 启动在 `run_app` 前调 `init_from_storage()` 并按 `current().is_light` 选择初始 `AppOptions.appearance`，防止保存白肤的用户启动瞬间闪黑。
+  - 顺带修掉 `titlebar.rs` 在上轮清理中遗漏的 4 处硬编码深色 hex（连接胶囊 `0x23201B`、Omni 搜索框 `0x11100E` 等，首轮白肤实拍时曾显示为黑底胶囊），现全部读取 `chip_bg()` / `track_bg()` / `btn_sec()`。
+- **选择器与设置页分组**：`views/theme_picker.rs` 列表按 `p.is_light` 分成两组并加分组标题，弹窗加宽至 780px、列表区 590px 固定高度 + `scroll()` 支持平滑滚动；迷你预览缩略图使用各自色板的 `p.gate_bg` 与配色；弹窗在浅肤下本身也呈白色原生外观（有专门实拍验证）。
+- **测试与实像素验证**：
+  - `theme.rs` 色板测试扩充为对全部 7 套断言对比度（新增 `warn/gate_bg`、`code_fg/well`、`bad_soft/card` 三组 ≥4.5 断言）并新增 `light_skins_have_bright_surfaces_and_dark_text_and_dark_skins_stay_dark` 亮度极性测试；`cargo test` **24 项全部通过**。
+  - `e2e/theme_presets.test.tsx` 扩展为连切 7 套主题截图，包含白肤下的会话 Markdown、白肤下的原生 `DiffView`（`theme-08-porcelain-diff.png`）、白肤激活时的浅色选择器弹窗（`theme-11-picker-light-modal.png`），外加跨实例持久化测试——平台测试仍为 **10 个场景全部通过**，`verify-e2e.sh` 输出 `ALL_NSH_VERIFICATION_PASSED` 并断言 12 张主题截图全部存在。原生主题画廊 `docs/screenshots/nsh/themes/index.html` 已更新为白肤优先的 12 图结构。
+  - HTML 设计稿与交互稿均同步内置 7 套色板（交互稿主题变量只写到 `#proto-app` 作用域，不污染外层评审工具栏；`still=1` 禁用过渡与 `backdrop-filter` 保证确定性截图），交互稿浏览器自测保持 9 组、断言增至 **29 条全部通过**。

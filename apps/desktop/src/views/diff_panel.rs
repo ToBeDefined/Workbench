@@ -158,7 +158,7 @@ pub fn diff_panel(
                         if all_sig.get() {
                             t::seg_active()
                         } else {
-                            t::ac(0xFFFFFF).opacity(0.0)
+                            t::hover_tint(0.0)
                         }
                     })
                     .on_press(move || all_sig.set(true))
@@ -264,10 +264,10 @@ fn file_row(
             if !all_sig.get() && sel_sig.get() == idx.get() {
                 t::seg_active()
             } else {
-                t::ac(0xFFFFFF).opacity(0.0)
+                t::hover_tint(0.0)
             }
         })
-        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.04)))
+        .hover(|s| s.bg(t::hover_tint(0.04)))
         .transition_colors()
         .duration(150.0)
         .on_press(move || {
