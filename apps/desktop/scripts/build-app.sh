@@ -1,19 +1,36 @@
 #!/usr/bin/env bash
-# Build the pure-native MyGo Workbench desktop .app bundle (zero WebView) and ad-hoc sign it locally.
+# Build the pure-Rust Native Shell (NSH) Workbench.app bundle (zero WebView, zero QuickJS).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$ROOT/../.." && pwd)"
-OUT="${1:-$REPO/dist/mygo-desktop}"
+OUT="${1:-$REPO/dist/desktop}"
 APP_DIR="$OUT/Workbench.app"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
 
+cd "$ROOT"
+
+if [ "${NSH_SKIP_BUILD:-0}" != "1" ]; then
+  cargo build --release
+fi
+
+BIN="$ROOT/target/release/workbench-desktop"
+test -x "$BIN"
+
+if otool -L "$BIN" | grep -E 'WebKit|JavaScriptCore'; then
+  echo "FAIL: binary links WebKit or JavaScriptCore" >&2
+  exit 1
+fi
+if cargo tree --edges normal | grep -qiE 'quickjs|nsh-js'; then
+  echo "FAIL: QuickJS found in normal dependency tree" >&2
+  exit 1
+fi
+
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS" "$CONTENTS/Resources"
-
-cd "$ROOT"
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$MACOS/Workbench" ./cmd/desktop
+cp "$BIN" "$MACOS/Workbench"
+chmod 755 "$MACOS/Workbench"
 
 cat > "$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -28,7 +45,9 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>Workbench</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -41,7 +60,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign - --timestamp=none "$APP_DIR" 2>/dev/null || true
-codesign --verify --verbose=1 "$APP_DIR" 2>/dev/null || true
+codesign --force --sign - --timestamp=none "$APP_DIR"
+codesign --verify --verbose=1 "$APP_DIR"
 
-echo "APP_BUNDLE_BUILT $APP_DIR"
+SIZE="$(du -h "$MACOS/Workbench" | awk '{print $1}')"
+echo "APP_BUNDLE_BUILT $APP_DIR (binary: $SIZE, pure Rust NSH 0.11.1, zero WebView, zero QuickJS)"

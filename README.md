@@ -1,22 +1,17 @@
 # Workbench — 个人 AI Super-agent 开发工作台
 
-> **架构形态（2026-12-30 起生效）**：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄插件共用同一后端**。
-> 旧的 TypeScript `workbenchd` / `packages` / Web 前端代码已直接移除；历史 TS 基线封存在本地 git tag `archive/pre-rust-rewrite` 中。
-> 现行架构总纲：[`docs/architecture/rust-server-mygo-native-architecture.md`](docs/architecture/rust-server-mygo-native-architecture.md)。
-
-> **当前分支 `feat/nsh-desktop` 专用说明**：本分支在保留 `apps/desktop`（MyGo 版，未改动其 UI）的同时，新增了 **`apps/desktop-nsh` —— 纯 Rust Native Shell（NSH `0.11.1`）原生桌面工作台**（零 WebView、零 QuickJS），用于与 MyGo 版并排对比。两版可打包为独立 `.app` 同时运行并连同一个 `wb-server`：
->
-> - 一键并排对比（连你的真实任务或隔离演示数据）：`./scripts/compare-clients.sh`（真实 `~/.workbench/wb.sock`）或 `./scripts/compare-clients.sh --demo`（自修复+门禁+Swift/Kotlin Diff 演示环境）
-> - NSH 版一键全量自验（含真实 TLS WSS+DPoP+TOTP 安全测试、Headless UI 测试与离屏像素 E2E）：`bash apps/desktop-nsh/scripts/verify-e2e.sh`
-> - 打包 NSH 版 App：`bash apps/desktop-nsh/scripts/build-app.sh`（输出 `dist/nsh-desktop/Workbench-NSH.app`）
-> - 实现细节、踩坑记录与对比评分表：[`docs/architecture/nsh-desktop-client-implementation.md`](docs/architecture/nsh-desktop-client-implementation.md)，真实像素截图画廊：[`docs/screenshots/nsh/`](docs/screenshots/nsh/)
+> **架构形态（2026-12-30 起生效）**：**纯 Rust 常驻 `wb-server` + 纯 Rust Native Shell（NSH）原生桌面 App（零 WebView / 零 QuickJS）+ Tern 薄插件共用同一后端**。
+> 桌面客户端已由 MyGo（Go）替换为纯 Rust NSH（`0.11.1`）并清理全部 Go/MyGo 客户端与 `uivet` 旧代码；更早的 TypeScript `workbenchd` / `packages` / Web 前端已移除（历史 TS 基线封存在本地 git tag `archive/pre-rust-rewrite`）。
+> 现行桌面实现文档：[`docs/architecture/nsh-desktop-client-implementation.md`](docs/architecture/nsh-desktop-client-implementation.md)。
 
 ## 核心特性
 
 - **一个常驻大脑，多种平级界面**：任务闭环在后台 Rust 进程 `wb-server` 中运行。关闭桌面 App 或 Tern，任务照常推进；重新打开任意客户端立即恢复现场并实时同步。
-- **零 WebView 原生桌面体验**：`apps/desktop` 使用 [MyGo](https://github.com/egoist/mygo)（锁定 `v1.0.0-beta.18`）GPU 原生 `ui`、`ui/markdown` 流式渲染与官方 `ui/editor` `DiffView` 代码差异查看；原生 `.app` 单二进制约 15MB。静态扫描测试强制保证无 `WebView` 代码。
-- **原生一体化标题栏与丝滑动效（零 WebView）**：窗口使用 `TitleBarHiddenInset` 隐藏系统标题白条但保留 macOS 原生红绿灯、窗口阴影/圆角/缩放边；自绘 46px 顶栏支持拖动、双击缩放、任务面包屑与状态徽章、`⌘K` 快速发起、`⌘B` 弹簧收展侧栏。动效参数提取自 magpie 的 CSS 曲线（`cubic-bezier(.23,1,.32,1)` / `(.22,1,.36,1)`），用 MyGo 原生 `ui.Transition`（只重绘不重跑组件绑定）、弹簧物理与 `Match` 几何滑动实现：下划线/分段滑块滑行、弹窗弹簧出入场、子标签交叉淡入、时间线新消息增量入场、按钮按压回弹、官方深色 `ToastViewport` 通知。接入经实测兼容 `mygo v1.0.0-beta.18` 的 **CrychicUI**（`agent.ToolCall` 弹簧折叠卡、`agent.Plan` 轨道动画等），统一经 `internal/components` 适配层隔离并全局静音音效。
-- **任务第一维度（Task-First）界面**：左栏只放按「需要你处理 / 进行中 / 已完成 / 未通过」分组的任务列表（支持搜索与过滤），右栏是选中任务的专属工作台——**内联 Gate 审批横幅**在所有子标签之上置顶可直接批准；任务内 4 个子标签聚合「对话与插话（实时事件时间线 + 常驻底部插话栏）」「代码变更（工作区 / MR Diff 与创建 Draft MR）」「验证与截图（独立验收 + 模拟器原生截图）」「计划与上下文（假设账本 / 工作流 DAG / Harness 胶囊预览与交接）」。新建任务为模态弹窗；目录池、全局 MR、代码浏览、设置收在侧栏底部工具坞。详见 [`docs/design/task-first-ui-design.md`](docs/design/task-first-ui-design.md) 与真实渲染画廊 [`docs/design/ui-gallery.html`](docs/design/ui-gallery.html)。
+- **100% Rust 纯原生桌面 App（零 WebView / 零 QuickJS）**：`apps/desktop` 使用 [Native Shell (NSH)](https://github.com/longbridge/nsh)（精确锁定 `=0.11.1`，`default-features = false` 按需裁剪）原生 AppKit/CoreText 渲染。生产依赖树零 `quickjs`/`nsh-js`，二进制不链接 `WebKit` / `JavaScriptCore`（`verify.sh` 自动强制断言）。
+- **原生标题栏与物理动效**：`TitleBarStyle::Hidden` 保留 macOS 原生红绿灯并由 `title_bar()` 自动测量避让、全屏切换平滑跟随；按钮/卡片过渡曲线与 `Motion` 预设（如 `FadeInUp`/`ZoomIn`）在 UI 线程原生播放，引擎繁忙也不卡顿；自动遵循系统减少动态效果设置。
+- **任务第一维度（Task-First）界面**：左栏为可搜索/筛选的任务列表（状态胶囊实时着色）；右栏为选中任务工作台——**Gate 审批横幅在全部 5 个子标签之上置顶可直接批准**（支持 `actionDigest`/`expectedRevision` 防重放与远程 TOTP 提权重试）；子标签聚合「会话与执行流（流式 `TextView` Markdown + 工具折叠卡 + 常驻插话栏）」「代码改动 Diff（原生 `DiffView`）」「移动端验证」「计划与上下文（Plan / 假设与决策 / DAG / 验收记录 / 跨 Harness 胶囊）」以及「内嵌终端」。
+- **原生重型组件与独立多窗口**：内置 `DiffView`（Split/Unified 与单文件/全量 Patch 原地切换不 remount、`DiffViewApi` 展开/折叠）、原生 `Editor`（50+ 语言语法高亮代码浏览）、`Terminal` + 真 `forkpty` 交互式 Shell（支持 Ctrl-C / 清屏 / 重启 Shell），并支持声明式多窗口弹出独立 Diff 审阅窗、独立终端窗、任务看板窗。新建任务 / `⌘K` 快速派发 / Draft MR / 截图放大为窗口内覆盖层，ESC 快捷关闭。
+- **扩展面板齐全**：目录池导入与互斥租约（适配 `FutuClient1..N` 多目录并行模式）、iOS/Android 模拟器无头启停与移动验证截图查看/放大、GitLab MR 列表/搜索/Diff/强制 Draft MR、连接与设置面板（本机 UDS 与远程 WSS+TLS+DPoP 切换、一键签发绑定本机公钥的 Token、自定义 CA 路径、显式 TLS 跳过开关、FPS 性能面板）。
 - **Super-agent 自主闭环（默认 `autonomy` + `A2`）**：发送目标后自动探测/执行验收命令，独立验证 agent 产出（不信任 agent 自报），失败证据自修复回投，受保护测试/验收脚本被篡改时字节级还原并判违规，语义停滞自动熔断开 Gate 请求人工换方向。
 - **iOS / Android 一体化移动验证（已在真机模拟器验证）**：`mobile.rs` 自动租用未启动模拟器并无头启动（绝不干扰你正在用的设备、绝不弹 Simulator 窗口），执行 xcodebuild/gradlew 构建、安装、启动与点击/输入/文本断言，截图落盘为原生证据，失败自动带证据回投自修复。也支持 `mode: "workflow"` 多节点 DAG 工作流引擎（有界并行子任务、上游摘要注入、失败节点 Gate）。
 - **扩展面板齐全**：原生语法高亮代码浏览器、本地工作区 Diff（原生 `editor.DiffView`）、GitLab MR 面板（项目搜索、MR 列表、原生 DiffView 看 MR Diff、创建强制 `Draft:` MR 且绝不自动合并）、设备与移动截图证据查看器、连接与设置面板（App 端 WSS+TLS+DPoP 远程客户端、一键签发绑定本机公钥的 Token、TOTP 提权弹窗自动重试、GitLab Token 0600 文件安全存储）。
@@ -37,10 +32,12 @@ native/                  Rust workspace
   crates/cmd-guard/      Shell 命令风险静态分析内核（进程内库调用）
   crates/tree-hash/      Git tree OID 计算（与 git write-tree 对齐）
   crates/log-digest/     流式大日志根因签名与上下文压缩
-apps/desktop/            MyGo 纯原生桌面 App（Go，零 WebView）
+apps/desktop/            NSH 纯 Rust 原生桌面 App（NSH 0.11.1，零 WebView / 零 QuickJS）
+  scripts/               build-app.sh（打包 dist/desktop/Workbench.app）、verify-e2e.sh（离屏像素 E2E）、demo_fixture.py（演示/测试数据）
 clients/tern-plugin/     Tern Luau 薄插件（经原生 wb-stdio-bridge 连 wb-server，保留原生 UI 与窗口联动）
 contracts/               wb-server schema 导出的 JSON Schema 契约
 scripts/verify.sh        6 阶段全离线一键自验（不碰屏幕、不调付费模型、不改用户配置）
+scripts/run-demo.sh      一键启动带丰富演示任务的隔离 Server + NSH Workbench.app（--stop 清理）
 scripts/verify-live-mobile.sh 真机无头移动流水线验证（真实编译 iOS .app 与 Android APK 并在无窗口设备跑点击断言截图）
 scripts/install-local.sh 用户手动安装脚本（装 release 二进制、.app、launchd 常驻、Tern 配置）
 docs/                    全部设计与实施文档（现行文档见下）
@@ -48,7 +45,7 @@ docs/                    全部设计与实施文档（现行文档见下）
 
 ## 快速自验（离线、安全、零外部副作用）
 
-需要本机装有：Rust toolchain（cargo/rustc）、Go（1.27+）、`python3`（仅用于 Luau 测试包装器与 Schema JSON 校验，**构建与测试均不需要 Node/npm**）；插件测试需要 macOS 上的 Tern 二进制（默认 `/Applications/Tern.app/Contents/MacOS/tern` 或 `tern` 在 PATH），可选 `luau-lsp`（放入 `.workbench-local/tools/luau-lsp/luau-lsp` 或 PATH）。
+需要本机装有：Rust toolchain（cargo/rustc，1.99+）、`python3`（仅用于 Luau 测试包装器与 Schema JSON 校验，**构建与测试均不需要 Node/npm**）；插件测试需要 macOS 上的 Tern 二进制（默认 `/Applications/Tern.app/Contents/MacOS/tern` 或 `tern` 在 PATH），可选 `luau-lsp`（放入 `.workbench-local/tools/luau-lsp/luau-lsp` 或 PATH）。
 
 ```bash
 make verify
@@ -57,11 +54,13 @@ make verify
 
 通过时最后一行输出：`ALL_OFFLINE_VERIFICATION_PASSED`。它会自动跑完：
 
-1. Rust `wb-server`、`wb`、`wb-stdio-bridge` 构建与全 workspace 测试（含真实 SQLite WAL、git worktree、假 omp RPC v2 与假 ACP stdio 集成测试）。
-2. MyGo 官方 `uivet` 静态检查（0 问题）+ Go `go vet` + `go test -race` 全量测试（单元测试 + `ui.NewTester` **无窗口**端到端测试，挂载与正式 App 共用的 `app.Mount` 连接真实 `wb-server`：跑通模态发起、两轮自修复、最近事件时间线、跨子标签置顶 Gate 横幅批准、任务内插话、代码 Diff、上下文胶囊预览，以及「高频流式推送风暴中连续打字、切标签、开关弹窗」零数据竞争压力测试，以及逐帧像素差验证动画真实多帧插值与收敛的测试）。
-3. `Workbench.app` 打包、`codesign --verify`、以及 `.app` 二进制 `--self-test`（不弹窗自检连 Server）。
+1. Rust `wb-server`、`wb`、`wb-stdio-bridge` 构建与全 workspace 测试（含真实 SQLite WAL、git worktree、假 omp RPC v2、假 ACP stdio 集成测试与 UTF-8 边界回归单测）。
+2. NSH 桌面客户端纯度门禁（`cargo tree` 零 `quickjs`/`nsh-js`、源码零 `web_view(` 调用）与全部 `cargo test`（单元测试、纯 Rust `Headless` UI 交互测试、真 PTY 终端测试、UDS 断线重连测试、真实 TLS WSS+DPoP+Scope+TOTP 提权安全集成测试）。
+3. `dist/desktop/Workbench.app` 打包、`codesign --verify`、`otool -L` 确认无 `WebKit`/`JavaScriptCore` 链接，以及 `.app` 二进制 `--self-test`（不弹窗自检连 Server）。
 4. `wb` CLI 通过 UDS 做 `doctor` / `launch` / `overview` 冒烟测试，并刷新 `contracts/wb-server-schemas.json`。
 5. Tern Luau 插件 7 个单测、`smoke` 与 `typecheck`。
+
+此外，`bash apps/desktop/scripts/verify-e2e.sh` 会在真实 AppKit 离屏宿主上跑 7 个端到端交互场景并产出 17 张像素截图（首次需用 `apps/desktop/scripts/setup-nsh-cli.sh` 准备隔离的 NSH 0.11.1 CLI，不覆盖全局 `nsh`）。
 
 ## 如何运行工作台
 
@@ -83,7 +82,7 @@ mkdir -p /tmp/wb-demo-home
 ./native/target/debug/wb-server serve --home /tmp/wb-demo-home --socket /tmp/wb-demo-home/wb.sock &
 # 等 stderr 出现 WB_SERVER_READY 后，构建并打开 App 指向该 socket：
 bash apps/desktop/scripts/build-app.sh
-./dist/mygo-desktop/Workbench.app/Contents/MacOS/Workbench --server-socket /tmp/wb-demo-home/wb.sock
+./dist/desktop/Workbench.app/Contents/MacOS/Workbench --server-socket /tmp/wb-demo-home/wb.sock
 ```
 
 ### 3. 命令行操作（Rust `wb` CLI）
@@ -97,28 +96,29 @@ cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/
 
 ```bash
 make verify-live-mobile
-# 仅在指定目录输出离屏 UI PNG（全程 ui.Tester 无窗口 CPU 渲染）：
-(cd apps/desktop && WB_UI_PREVIEW_DIR=/tmp/wb-ui-shots go test -count=1 ./internal/e2e -run TestRenderOffscreenPreviews)
+# 生成真实 AppKit 离屏像素截图画廊（7 个交互场景 + 17 张 PNG，输出目录可指定）：
+bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
+# 或直接打开带丰富演示任务的 App 体验：
+bash scripts/run-demo.sh
 ```
 
 ## 文档索引
 
-- **现行总纲**：[Rust wb-server + MyGo 原生架构](docs/architecture/rust-server-mygo-native-architecture.md)
+- **现行桌面实现文档（NSH 纯 Rust 客户端）**：[nsh-desktop-client-implementation.md](docs/architecture/nsh-desktop-client-implementation.md)
 - **移动流水线与 DAG 工作流**：[mobile-and-workflow-pipeline.md](docs/architecture/mobile-and-workflow-pipeline.md)
-- **任务第一维度 UI 规范与真实截图画廊**：[task-first-ui-design.md](docs/design/task-first-ui-design.md) · [ui-gallery.html](docs/design/ui-gallery.html)
+- **NSH 真实运行截图画廊**：[docs/screenshots/nsh/gallery.html](docs/screenshots/nsh/gallery.html)
 - **协议与 RPC 契约**：[protocol-and-rpc-contract.md](docs/architecture/protocol-and-rpc-contract.md)
 - **数据模型与防巨表**：[data-model-and-storage-bloat-guard.md](docs/architecture/data-model-and-storage-bloat-guard.md)
 - **GPUI 与 NSH 桌面 UI 选型评估（含本机编译与测试实测数据）**：[ui-framework-gpui-nsh-evaluation.md](docs/architecture/ui-framework-gpui-nsh-evaluation.md)
-- **MyGo 与 NSH 长期路线深度对比（含 NSH UI 效果、动画与离屏自验专题）**：[mygo-vs-nsh-longterm-analysis.md](docs/architecture/mygo-vs-nsh-longterm-analysis.md)
-- **NSH 桌面工作台完整实现与对比手册（`feat/nsh-desktop`）**：[nsh-desktop-client-implementation.md](docs/architecture/nsh-desktop-client-implementation.md)
 - **Super-agent 自主闭环**：[superagent-loop-in-rust.md](docs/architecture/superagent-loop-in-rust.md)
 - **远程安全与本机安装手册**：[remote-security-and-macos-setup.md](docs/architecture/remote-security-and-macos-setup.md)
-- **直接替换实施记录与 backlog**：[docs/plan/rust-mygo-direct-replacement-plan.md](docs/plan/rust-mygo-direct-replacement-plan.md)
+- **历史方案归档（MyGo 已替换为 NSH）**：[rust-server-mygo-native-architecture.md](docs/architecture/rust-server-mygo-native-architecture.md) · [mygo-vs-nsh-longterm-analysis.md](docs/architecture/mygo-vs-nsh-longterm-analysis.md) · [GPUI 评估](docs/architecture/ui-framework-gpui-nsh-evaluation.md)
 
 ## 关于语言与仓库中残留的少量 JS 文件说明
 
-- **产品代码语言**：后端 `native/` 100% Rust，独立桌面 App `apps/desktop` 100% Go；`clients/tern-plugin` 是 Tern 插件沙箱的 Luau 薄客户端（Tern 只支持 Luau 插件）。**没有任何 TypeScript（`.ts`/`.tsx` 为 0）**。
+- **产品代码语言**：后端 `native/` 与桌面 App `apps/desktop` **均为 100% Rust**；`clients/tern-plugin` 是 Tern 插件沙箱的 Luau 薄客户端（Tern 只支持 Luau 插件）。仓库内没有任何 Go 代码，也没有 Web 前端。
+- **仅有的两个 `.test.tsx` 是什么？** `apps/desktop/App.test.tsx` 与 `apps/desktop/e2e/workbench_e2e.test.tsx` 是 NSH 官方测试器（`nsh test --target macos --headless`）的**测试驱动脚本**（写几步模拟点击/输入/截图命令），只被测试 CLI 在测试时读取，**不会被打进 `.app`，也不会在产品进程运行**；产品二进制零 JavaScript 引擎、零 JS 代码。
 - **仓库里为什么还有少量 `.js` / `.mjs`？** 全部只剩两类非产品资产，已在 `.gitattributes` 标记 `linguist-vendored`：
   1. `evals/`：Super-agent 评测基准数据集里故意带 bug 的 JS 被测小工程（`src/index.js`）与评测判分脚本（`hidden-checks/*.mjs`），相当于测试语料（详见 `evals/README.md`），不编译也不进入运行时。
-  2. `docs/design/assets/js/`：早期 HTML 流程图与静态设计稿页面用的浏览器脚本（详见 `docs/design/README.md`），属于本地静态文档，不参与任何产品功能。现行 UI 效果请看 `docs/design/ui-gallery.html`。
+  2. `docs/design/assets/js/`：早期 HTML 流程图与静态设计稿页面用的浏览器脚本（详见 `docs/design/README.md`），属于本地静态文档，不参与任何产品功能。现行 NSH 桌面 UI 实拍请看 `docs/screenshots/nsh/gallery.html`。
 - 原 `scripts/` 下早期 TS 计划的 `.mjs` 生成/审计脚本已删除；`plan/` 历史任务 JSON 数据保持原样只读归档。

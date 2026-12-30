@@ -1,5 +1,7 @@
 # Workbench 现行架构总纲：纯 Rust wb-server + MyGo 原生桌面 App（零 WebView）
 
+> **历史归档（2026-12-30 起已被替换）**：本文记录的 MyGo（Go）桌面方案已由纯 Rust NSH（Native Shell `0.11.1`）桌面客户端替换并删除旧代码。现行实现请阅读 [`nsh-desktop-client-implementation.md`](nsh-desktop-client-implementation.md)。
+
 > **生效日期**：2026-12-30  
 > **地位**：**当前唯一生效的架构总纲**。此前基于 TypeScript `workbenchd` / `packages/*` / `clients/web` / TSP 插件内重编排的文档均作为历史演进记录保留（各篇顶部已加替代说明），不再代表实现。  
 > **历史代码基线**：旧 TS 全量代码封存于本地 git tag `archive/pre-rust-rewrite`（基线提交 `f5c5b41`），工作区中已**直接物理删除**，无任何 TS 过渡桥接层。

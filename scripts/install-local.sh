@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Workbench Rust Server + MyGo native App + Tern plugin bridge for daily use.
+# Install Workbench Rust Server + NSH native App + Tern plugin bridge for daily use.
 # Usage: bash scripts/install-local.sh
 # Sandbox/testing overrides (all optional):
 #   WB_REAL_HOME          override HOME used for install paths (default: $HOME)
@@ -28,7 +28,7 @@ install -m 755 "$REPO/native/target/release/wb-server" "$BIN_DIR/wb-server"
 install -m 755 "$REPO/native/target/release/wb" "$BIN_DIR/wb"
 install -m 755 "$REPO/native/target/release/wb-stdio-bridge" "$BIN_DIR/wb-stdio-bridge"
 
-echo "==> [2/5] Building pure-native MyGo desktop App (zero WebView) -> $APP_PARENT/Workbench.app"
+echo "==> [2/5] Building pure-native NSH desktop App (zero WebView, zero QuickJS) -> $APP_PARENT/Workbench.app"
 APP_STAGE="$WB_HOME_DIR/app-build"
 bash "$REPO/apps/desktop/scripts/build-app.sh" "$APP_STAGE"
 rm -rf "$APP_PARENT/Workbench.app"
@@ -223,7 +223,7 @@ cat <<DONE
 
 Workbench 安装完成：
 - 后台常驻 Rust Server: $BIN_DIR/wb-server (launchd label dev.workbench.server, socket $SOCK)
-- MyGo 原生桌面 App (零 WebView): $APP_PARENT/Workbench.app （双击打开）
+- NSH 原生桌面 App (零 WebView / 零 QuickJS): $APP_PARENT/Workbench.app （双击打开）
 - Rust CLI: $BIN_DIR/wb --socket $SOCK doctor
 - Tern: 插件已 link 指向本仓库并热重载；原生 ACP 聊天可用 'tern acp wb-omp'（agent id: wb-omp）
 DONE

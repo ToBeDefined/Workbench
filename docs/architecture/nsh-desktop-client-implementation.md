@@ -1,14 +1,14 @@
-# NSH 桌面工作台客户端实现与对比指南（`feat/nsh-desktop` 分支）
+# NSH 桌面工作台客户端实现文档（现行唯一桌面客户端）
 
-> 状态日期：2026-12-30 · 分支：`feat/nsh-desktop`（从 `main` `d30a606` 切出）
+> 状态日期：2026-12-30 · 已合入 `main` 并成为唯一桌面客户端
 >
-> 目标：在**不改动 `main` 分支 MyGo 桌面客户端**的前提下，用 **Native Shell（NSH `0.11.1`）+ 纯 Rust** 完整实现 Workbench 桌面工作台，连接同一个常驻 Rust `wb-server`，作为独立应用 `Workbench-NSH.app` 与 MyGo 版 `Workbench.app` **同时运行、并排对比**。
+> 桌面客户端已从 MyGo（Go）替换为 **Native Shell（NSH `0.11.1`）+ 纯 Rust**，MyGo 客户端代码与 `tools/uivet` 已全部移除。本文记录现行 `apps/desktop` 的架构、验证方式与实测结论。
 
 ---
 
 ## 1. 一句话结论
 
-- 新客户端位于 `apps/desktop-nsh/`，**100% Rust 实现 UI 与客户端逻辑**（`nsh-core` / `nsh-base` / `nsh-platform-macos` 精确锁定 `=0.11.1`，`default-features = false` 按需开启 `editor`/`highlight`/`term`/`svg`）。
+- 新客户端位于 `apps/desktop/`，**100% Rust 实现 UI 与客户端逻辑**（`nsh-core` / `nsh-base` / `nsh-platform-macos` 精确锁定 `=0.11.1`，`default-features = false` 按需开启 `editor`/`highlight`/`term`/`svg`）。
 - **零 WebView、零 QuickJS / JavaScript 虚拟机**（不靠 Web 页面渲染）：
   - `cargo tree --edges normal` 检查无任何 `quickjs` / `nsh-js` 依赖；
   - `otool -L` 检查最终二进制只链接 `AppKit`、`QuartzCore`、`CoreText`、`CoreGraphics`、`Foundation`、`Security`、`IOSurface`、`Network` 等系统原生框架，**不链接 `WebKit` 与 `JavaScriptCore`**。
@@ -19,10 +19,10 @@
 
 ## 2. 工程结构与 Clean 分层
 
-`apps/desktop-nsh` 是独立的 Cargo 包（自带空 `[workspace]`、`Cargo.lock` 已锁定，不污染 `native/Cargo.toml` 工作区，也不改变现有 `scripts/verify.sh` 默认行为）。
+`apps/desktop` 是独立的 Cargo 包（自带空 `[workspace]`、`Cargo.lock` 已锁定，不污染 `native/Cargo.toml` 工作区，也不改变现有 `scripts/verify.sh` 默认行为）。
 
 ```
-apps/desktop-nsh/
+apps/desktop/
 ├── Cargo.toml / Cargo.lock     # nsh-* =0.11.1 精确锁定；default-features=false；零 QuickJS
 ├── nsh.json                    # 纯 Rust 根声明："rust": ".", "root": "App" + capabilities（windows / process.env / openUrl）
 ├── src/
@@ -54,7 +54,7 @@ apps/desktop-nsh/
 └── scripts/
     ├── demo_fixture.py         # 隔离演示/对比数据环境（真实 wb-server + fake-omp，自修复任务 + 待审批高危门禁 + Swift/Kotlin Diff）
     ├── verify-e2e.sh           # 一键可重复全量验证（零 WebView/QuickJS 断言 → cargo test → 隔离 Server → 离屏 E2E → 截图检查）
-    └── build-app.sh            # 打包 dist/nsh-desktop/Workbench-NSH.app（独立 Bundle ID、ad-hoc 签名、二进制级安全检查）
+    └── build-app.sh            # 打包 dist/desktop/Workbench.app（独立 Bundle ID、ad-hoc 签名、二进制级安全检查）
 ```
 
 ### 2.1 线程与状态纪律（规避此前 Go 客户端踩过的坑）
@@ -66,9 +66,11 @@ apps/desktop-nsh/
 
 ---
 
-## 3. 功能对照：NSH 版 vs MyGo 版
+## 3. 功能对照记录：NSH 版 vs 已移除的 MyGo 版
 
-| 能力域 | MyGo 版（`apps/desktop`） | NSH 版（`apps/desktop-nsh`，本分支） | 备注 |
+> 下表为替换前的对照记录（MyGo 列仅供历史参考，当前仓库已删除 MyGo 客户端代码）。
+
+| 能力域 | MyGo 版（`apps/desktop`） | NSH 版（`apps/desktop`，本分支） | 备注 |
 |---|---|---|---|
 | 任务优先侧栏（搜索/筛选/状态徽标/折叠） | ✅ | ✅（SVG 矢量图标 + 状态色动态胶囊 + 弹簧/曲线过渡） | `⌘B` 切换，收起后内容区自动铺满 |
 | 原生隐藏式标题栏 + 红绿灯避让 | ✅ 手写避让坐标 | ✅ `TitleBarStyle::Hidden` + `nsh_base::title_bar()` 自动测量避让 | 全屏切换系统控件收起/展开自动平滑跟随 |
@@ -104,64 +106,32 @@ apps/desktop-nsh/
 
 ---
 
-## 5. 如何运行对比（给决策者看的操作手册）
+## 5. 如何运行桌面客户端
 
-### 5.1 零分支切换：两个 `.app` 并排同时运行
-
-本分支已构建出两个互相独立的原生应用包（不同 Bundle ID，可同时存在于 Dock）：
-
-- MyGo 版：`dist/mygo-desktop/Workbench.app`（展示名 **Workbench**，来自现有 `apps/desktop` Go/MyGo 代码）
-- NSH 版：`dist/nsh-desktop/Workbench-NSH.app`（展示名 **Workbench NSH**，纯 Rust NSH，独立 `workbench-nsh://` URL scheme，避免抢占 MyGo 的 `workbench://` 深链）
-
-> 运行时**不需要** `nsh` CLI，也不依赖任何 Node/WebView。`nsh` 0.11.1 CLI 只是开发期跑离屏测试用，我们将其隔离安装在 `.workbench-local/tools/nsh-0.11.1/`（已 gitignore），**没有覆盖你全局的 `nsh 0.5.0`**。
-
-### 5.2 方式一：连你自己的真实 `wb-server` 实时任务对比
-
-两个客户端同时连默认 `~/.workbench/wb.sock`（同一份真实任务与状态，门禁在一边批准另一边实时同步变化）：
+### 5.1 日常使用（安装到本机）
 
 ```bash
-./scripts/compare-clients.sh
+bash scripts/install-local.sh
 ```
+安装内容包括 release Rust Server 二进制与 launchd 常驻服务、NSH `~/Applications/Workbench.app`（双击即可连上本机 `~/.workbench/wb.sock`）、Tern 插件桥接与 ACP `wb-omp` 配置。安装完成后双击 `~/Applications/Workbench.app` 即可使用。
 
-或手动打开：
+### 5.2 仅打包不碰系统配置
 
 ```bash
-open -n dist/mygo-desktop/Workbench.app
-open -n dist/nsh-desktop/Workbench-NSH.app
+bash apps/desktop/scripts/build-app.sh          # 产出 dist/desktop/Workbench.app（签名、零 QuickJS 断言）
+open dist/desktop/Workbench.app                 # 默认连 ~/.workbench/wb.sock
+# 或指定 socket：
+./dist/desktop/Workbench.app/Contents/MacOS/Workbench --server-socket /path/to/wb.sock
 ```
 
-### 5.3 方式二：用丰富演示任务对比（不花模型钱、不动你真实任务，强烈推荐先跑这个）
+### 5.3 用丰富演示数据体验（不花模型钱、不动真实任务）
 
 ```bash
-# 自动启动隔离 wb-server + fake-omp，预置：
-#  - 一个已跑完「首轮自报失败 -> 独立验收不通过 -> 自修复 -> 验收通过」的任务
-#  - 一个正处于「高危推送命令待审批」的任务（可直接在两边 UI 里点批准）
-#  - 两个 iOS / Android 就绪任务 + 多文件 Swift/Kotlin Diff
-# 然后同时打开 MyGo 版和 NSH 版并都连上这个演示 Server
-./scripts/compare-clients.sh --demo
-
-# 对比结束后清理演示 Server：
-./scripts/compare-clients.sh --stop-demo
+bash scripts/run-demo.sh            # 起隔离演示 wb-server + 预置自修复/门禁/Diff 任务，并打开 Workbench.app
+bash scripts/run-demo.sh --stop     # 关闭演示 App 并清理演示 Server
 ```
 
-### 5.4 建议重点对比的 10 个体验维度
-
-| # | 对比动作 | MyGo 版看什么 | NSH 版看什么 |
-|---|---|---|---|
-| 1 | 侧栏点击不同任务切换 | `when` 切换与动画曲线感 | 卡片/状态胶囊过渡、`Motion` 入场曲线 |
-| 2 | Gate 横幅点击「批准一次」 | 裁决响应、toast、时间线刷新速度 | 原生按钮按压回弹、Gate 消失后布局补位、服务端推进反馈 |
-| 3 | 切到 `代码改动 Diff` 并切换 Split/Unified、单文件/全量 Patch | Diff 渲染质感与切换是否 remount 闪动 | 原生 `DiffView` prop 热切换无 remount、`DiffViewApi` 展开/折叠 |
-| 4 | 中文输入法在输入框打字组字，按 Return 上屏、按 Esc | 自绘 IME 组字候选窗与快捷键让路 | 系统原生 `NSTextInputClient`（组字时快捷键自动让路） |
-| 5 | `内嵌终端`（NSH 独有）跑 `ls`、`top`、按 Ctrl-C、点重启/独立窗口 | MyGo 需外部终端 | 原生 `Terminal` + 真 PTY 的流畅度与 ANSI 颜色表现 |
-| 6 | 点侧栏底部 `独立窗口` 区的 Diff / 终端 | — | 独立原生窗口弹出，关闭后按钮态同步还原 |
-| 7 | `⌘K` 弹窗与 `+ 新建任务` 弹窗出入场 | magpie 曲线弹簧感 | 窗口内覆盖层 + `MotionPreset::ZoomIn` 原生弹簧入场 + 半透明遮罩 |
-| 8 | `代码浏览` 打开工程、点 Swift/Kotlin 文件 | MyGo 编辑器高亮与 minimap | NSH `Editor` 50+ 语言高亮、缩进参考线、系统选区手感 |
-| 9 | 流式输出时滚动时间线/复制长文本 | 重排与滚动流畅度 | 引擎线程增量排版（`TextViewStream`）与系统文本选择 |
-| 10 | 内存/包体/后台 CPU | `Activity Monitor` 观察 | 对比两进程 Footprint 与空闲 CPU（NSH 空闲不跑帧时 CPU≈0–2%） |
-
----
-
-## 6. 分支内附带修复：`wb-server` 中文输出 UTF-8 切片 panic
+## 6. 附带修复：`wb-server` 中文输出 UTF-8 切片 panic
 
 在搭建演示环境时，我们的 fake-omp 输出中文助手消息触发了 Server 的 tokio worker panic：
 
@@ -172,7 +142,7 @@ end byte index 80 is not a char boundary; it is inside '独' (bytes 78..81 of st
 
 这会导致 Super-agent 循环卡死在 `running`，并持续占用工作区租约，使后续任务永远停在 `queued_lease`（排队等锁）。这同时影响 MyGo 和 NSH 客户端——真实中文模型回复稍长就会命中。
 
-本分支在 `native/crates/wb-server/src/supervisor.rs` 做了最小且安全的修复（外加单测 `supervisor::utf8_boundary_tests`）：
+已在 `native/crates/wb-server/src/supervisor.rs` 做了最小且安全的修复（外加单测 `supervisor::utf8_boundary_tests`）：
 
 1. 助手消息去重前缀 `text[..text.len().min(80)]` 改为按字符边界向下取整的安全切片 `char_prefix_bytes(&text, 80)`；
 2. `last_text` 超 32KB 时的 `drain(..keep)` 对 `keep` 同样做字符边界向下取整（`floor_char_boundary`）；
@@ -185,22 +155,23 @@ end byte index 80 is not a char boundary; it is inside '独' (bytes 78..81 of st
 ### 7.1 NSH 客户端专属一键全量验证（零人工参与）
 
 ```bash
-bash apps/desktop-nsh/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
+bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 ```
 
 包含 5 步，任一失败即非零退出：
 1. `cargo tree` 断言生产依赖树零 `quickjs`/`nsh-js`；
-2. 构建 `wb-server` 并运行 `apps/desktop-nsh` 全部 `cargo test`（单元测试 + `nsh-testing` 纯 Rust `Headless` UI 交互测试 + PTY 终端测试 + UDS 断线重连集成测试 + 真实 TLS WSS+DPoP+TOTP 安全集成测试）；
+2. 构建 `wb-server` 并运行 `apps/desktop` 全部 `cargo test`（单元测试 + `nsh-testing` 纯 Rust `Headless` UI 交互测试 + PTY 终端测试 + UDS 断线重连集成测试 + 真实 TLS WSS+DPoP+TOTP 安全集成测试）；
 3. 启动全新隔离演示 `wb-server` 并预置自修复任务与待审批门禁（全程只跑 fake-omp，不调付费模型）；
 4. 在真实 AppKit 离屏宿主上跑 `App.test.tsx` 与 `e2e/workbench_e2e.test.tsx`（7 个场景，覆盖跨标签 Gate 置顶、UI 批准 Gate 并完成任务、中文插话、弹窗真实发起任务、内嵌 PTY 终端、胶囊/看板/代码编辑器/设置、独立多窗口开启与关闭）；
 5. 校验关键 PNG 截图均已产出。
 
-### 7.2 仓库原有全量离线验证（确认未破坏 MyGo、Server、Tern 插件）
+### 7.2 全仓库一键离线验证
 
 ```bash
 ./scripts/verify.sh
+# 或 make verify
 ```
-（覆盖 `native` 全 workspace Rust 测试、MyGo `uivet` + `go vet` + `go test -race`、MyGo `.app` 打包与 `--self-test`、Tern Luau 插件全部单元与冒烟测试。）
+覆盖 6 个阶段：① `wb-server` 构建；② `native` 全 workspace Rust 测试；③ NSH 客户端纯度检查（零 QuickJS / 零 `web_view(`）+ 全部 `cargo test`；④ 打包 `dist/desktop/Workbench.app`、签名校验、`otool -L` 原生框架断言与 `--self-test`；⑤ `wb` CLI 冒烟与 Schema 导出；⑥ Tern Luau 插件单元/冒烟/类型检查。通过时输出 `ALL_OFFLINE_VERIFICATION_PASSED`。
 
 ### 7.3 精选真实像素截图（运行实拍，非设计稿）
 
@@ -249,10 +220,10 @@ bash apps/desktop-nsh/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 
 ## 8. 实测验收结论汇总（全部 AI 自行跑通，零人工参与）
 
-- `cargo test`（`apps/desktop-nsh`）：**11 项测试全部通过**（5 单元 + 2 纯 Rust `Headless` UI 交互 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
-- `bash apps/desktop-nsh/scripts/verify-e2e.sh`：输出 **`ALL_NSH_VERIFICATION_PASSED`**；`App.test.tsx` 1/1 + 离屏 AppKit E2E **7/7 全过**，产出 **17 张像素截图**（全部保存在 `docs/screenshots/nsh/`）。
-- 打包与签名：`apps/desktop-nsh/scripts/build-app.sh` 产出 **`dist/nsh-desktop/Workbench-NSH.app`**（独立 Bundle ID `dev.workbench.superagent.nsh`，二进制 **27 MB**，ad-hoc `codesign --verify` 通过，`.app` 二进制 `--self-test` 对临时真实 `wb-server` 返回 `{"ok":true,"engine":"rust-wb-server",...}`）。
+- `cargo test`（`apps/desktop`）：**11 项测试全部通过**（5 单元 + 2 纯 Rust `Headless` UI 交互 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
+- `bash apps/desktop/scripts/verify-e2e.sh`：输出 **`ALL_NSH_VERIFICATION_PASSED`**；`App.test.tsx` 1/1 + 离屏 AppKit E2E **7/7 全过**，产出 **17 张像素截图**（全部保存在 `docs/screenshots/nsh/`）。
+- 打包与签名：`apps/desktop/scripts/build-app.sh` 产出 **`dist/desktop/Workbench.app`**（标准 Bundle ID `dev.workbench.superagent`（沿用本机原安装身份），二进制 **27 MB**，ad-hoc `codesign --verify` 通过，`.app` 二进制 `--self-test` 对临时真实 `wb-server` 返回 `{"ok":true,"engine":"rust-wb-server",...}`）。
 - `.app` 真实事件循环浸泡测试：以 `--background`（不抢键盘焦点）连接演示 `wb-server` 连续运行 **10 秒**存活正常，常驻 RSS **约 114 MB**，stderr **零 panic / 零 fatal**，`SIGTERM` 正常退出。
 - 仓库原有全量回归 `bash scripts/verify.sh`：输出 **`ALL_OFFLINE_VERIFICATION_PASSED`**（native Rust 全 workspace 测试、MyGo `uivet` 0 问题 + `go test -race` 全绿、MyGo `Workbench.app` 打包签名与自测、CLI、Tern Luau 单测/冒烟/类型检查全部通过）。
-- `main` 分支保持原样未动（本分支所有提交都在 `feat/nsh-desktop` 上）。
+- 已合入 `main` 并成为仓库唯一桌面客户端，旧 MyGo Go 客户端与 `tools/uivet` 已删除。
 

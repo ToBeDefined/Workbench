@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Repeatable, self-contained verification for the NSH desktop client.
+# Never touches ~/.workbench tasks, never calls a paid model, cleans up its processes.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+NSH_BIN="${NSH_BIN:-$REPO/.workbench-local/tools/nsh-0.11.1/nsh/bin/nsh}"
+DEMO_DIR="${DEMO_DIR:-/tmp/wb-nsh-e2e-verify}"
+SHOTS_OUT="${1:-/tmp/wb-nsh-gallery}"
+
+cleanup() {
+  python3 "$HERE/scripts/demo_fixture.py" stop --dir "$DEMO_DIR" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+if [ ! -x "$NSH_BIN" ]; then
+  echo "Pinned NSH 0.11.1 CLI not found at $NSH_BIN. Install via:" >&2
+  echo "  NSH_VERSION=v0.11.1 NSH_INSTALL_DIR=/tmp/nsh-cli curl -fsSL https://nsh.dev/install.sh | sh" >&2
+  echo "Or set NSH_BIN to a working nsh 0.11.1 binary." >&2
+  exit 1
+fi
+
+echo "==> [1/5] Verify zero QuickJS / nsh-js in normal dependency tree"
+if (cd "$HERE" && cargo tree --edges normal | grep -qiE 'quickjs|nsh-js'); then
+  echo "FAIL: QuickJS found in production dependency tree" >&2
+  exit 1
+fi
+echo "  OK: pure Rust NSH dependency tree has no QuickJS"
+
+echo "==> [2/5] Build wb-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
+cargo build --manifest-path "$REPO/native/Cargo.toml" -p wb-server
+(cd "$HERE" && cargo test -- --test-threads=1)
+
+echo "==> [3/5] Set up fresh isolated wb-server demo fixture (self-heal + open permission gate)"
+python3 "$HERE/scripts/demo_fixture.py" setup --dir "$DEMO_DIR" --fresh > /tmp/wb-nsh-e2e-manifest.json
+SOCK="$(python3 -c "import json; print(json.load(open('$DEMO_DIR/demo.json'))['socketPath'])")"
+REPO_PATH="$(python3 -c "import json; print(json.load(open('$DEMO_DIR/demo.json'))['repoPath'])")"
+echo "  demo socket: $SOCK"
+
+rm -rf "$SHOTS_OUT"
+mkdir -p "$SHOTS_OUT"
+
+echo "==> [4/5] Pure Rust cargo Headless smoke + platform AppKit headless E2E (offscreen PNG capture)"
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" \
+  "$NSH_BIN" test App.test.tsx --target macos --headless)
+
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" \
+  "$NSH_BIN" test e2e/workbench_e2e.test.tsx --target macos --headless)
+
+echo "==> [5/5] Assert expected gallery screenshots were produced"
+for f in \
+  01-task-session-gate.png \
+  02-diff-with-pinned-gate.png \
+  05-selfheal-timeline.png \
+  07-composer-modal-filled.png \
+  09-embedded-pty-terminal.png \
+  10-context-capsule.png \
+  11-board.png \
+  12-code-browser-editor.png \
+  13-settings-remote-security.png   16-detached-diff-window.png   17-detached-terminal-window.png; do
+  test -s "$SHOTS_OUT/$f" || { echo "missing screenshot $f" >&2; exit 1; }
+done
+
+COUNT="$(ls -1 "$SHOTS_OUT"/*.png | wc -l | tr -d ' ')"
+echo "ALL_NSH_VERIFICATION_PASSED (screenshots: $COUNT in $SHOTS_OUT)"

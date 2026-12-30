@@ -1,0 +1,392 @@
+use crate::state::Store;
+use crate::theme as t;
+use crate::ui_kit as k;
+use crate::ui_kit::card;
+use nsh_core::element::desktop::window as app_window;
+use nsh_core::prelude::*;
+
+pub fn app_shell(st: Store) -> AnyElement {
+    let st_k = st.clone();
+    let st_b = st.clone();
+    let st_n = st.clone();
+    let st_esc = st.clone();
+
+    on_key("mod+k", move |_| {
+        let open = !st_k.omni_open.get();
+        st_k.omni_open.set(open);
+        if open {
+            st_k.composer_open.set(false);
+        }
+    });
+    on_key("mod+b", move |_| {
+        let open = !st_b.sidebar_open.get();
+        st_b.sidebar_open.set(open);
+    });
+    on_key("mod+n", move |_| {
+        st_n.open_composer();
+    });
+    on_key("escape", move |_| {
+        if st_esc.omni_open.get() {
+            st_esc.omni_open.set(false);
+        } else if st_esc.composer_open.get() {
+            st_esc.composer_open.set(false);
+        } else if st_esc.step_up_open.get() {
+            st_esc.step_up_open.set(false);
+        } else if st_esc.mr_draft_open.get() {
+            st_esc.mr_draft_open.set(false);
+        } else if st_esc.shot_zoom_open.get() {
+            st_esc.shot_zoom_open.set(false);
+        }
+    });
+
+    let st_sb_cond = st.clone();
+    let st_sb_body = st.clone();
+
+    let main_col = view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .bg(t::bg())
+        .child(view().w_full().flex_none().child(super::titlebar::unified_titlebar(st.clone())))
+        .child(
+            view()
+                .flex_1()
+                .w_full()
+                .flex_row()
+                .overflow_hidden()
+                .child(when(
+                    move || st_sb_cond.sidebar_open.get(),
+                    move || {
+                        let m = motion().entering(MotionPreset::FadeInLeft);
+                        view()
+                            .h_full()
+                            .bind_motion(&m)
+                            .child(super::task_nav::task_sidebar(st_sb_body.clone()))
+                            .into_element()
+                    },
+                ))
+                .child(
+                    view()
+                        .flex_1()
+                        .h_full()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(main_router(st.clone())),
+                ),
+        )
+        .child(status_strip(st.clone()));
+
+    let mut root = view()
+        .relative()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .overflow_hidden()
+        .bg(t::bg())
+        .child(main_col);
+
+    for m in super::modals::all_modals(st.clone()) {
+        root = root.child(m);
+    }
+    root = root.child(toast_overlay(st.clone()));
+    root = root.child(detached_windows(st));
+    root.into_element()
+}
+
+fn main_router(st: Store) -> AnyElement {
+    let st_task_cond = st.clone();
+    let st_task_body = st.clone();
+    let st_board_cond = st.clone();
+    let st_board_body = st.clone();
+    let st_pool = st.clone();
+    let st_mr = st.clone();
+    let st_code = st.clone();
+    let st_settings = st.clone();
+
+    view()
+        .flex_1()
+        .h_full()
+        .w_full()
+        .child(
+            when(
+                move || st_task_cond.active_tab.get() == "task" && !st_task_cond.selected_id.get().is_empty(),
+                move || super::task_workspace::task_workspace(st_task_body.clone()).into_element(),
+            ),
+        )
+        .child(
+            when(
+                move || {
+                    let t = st_board_cond.active_tab.get();
+                    t == "board" || (t == "task" && st_board_sel(&st_board_cond))
+                },
+                move || {
+                    view()
+                        .flex_1()
+                        .h_full()
+                        .p(px(14.0))
+                        .child(super::board::board_view(st_board_body.clone()))
+                        .into_element()
+                },
+            ),
+        )
+        .child(
+            when(
+                move || st_pool.active_tab.get() == "pool",
+                move || {
+                    view()
+                        .flex_1()
+                        .h_full()
+                        .p(px(14.0))
+                        .child(super::pool_mobile::pool_view(st_pool.clone()))
+                        .into_element()
+                },
+            ),
+        )
+        .child(
+            when(
+                move || st_mr.active_tab.get() == "mr",
+                move || {
+                    view()
+                        .flex_1()
+                        .h_full()
+                        .p(px(14.0))
+                        .child(super::mr_code::mr_view(st_mr.clone()))
+                        .into_element()
+                },
+            ),
+        )
+        .child(
+            when(
+                move || st_code.active_tab.get() == "code",
+                move || {
+                    view()
+                        .flex_1()
+                        .h_full()
+                        .p(px(14.0))
+                        .child(super::mr_code::code_view(st_code.clone()))
+                        .into_element()
+                },
+            ),
+        )
+        .child(
+            when(
+                move || st_settings.active_tab.get() == "settings",
+                move || {
+                    view()
+                        .flex_1()
+                        .h_full()
+                        .p(px(14.0))
+                        .child(super::settings::settings_view(st_settings.clone()))
+                        .into_element()
+                },
+            ),
+        )
+        .into_element()
+}
+
+fn st_board_sel(st: &Store) -> bool {
+    st.selected_id.get().is_empty()
+}
+
+fn status_strip(st: Store) -> View {
+    let st_txt = st.clone();
+    let st_col = st.clone();
+    view()
+        .w_full()
+        .h(px(26.0))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .px(px(14.0))
+        .bg(t::bg_side())
+        .border_t(px(1.0))
+        .border_color(t::border())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    text(move || {
+                        if st_txt.connected.get() {
+                            k::sh(format!("● 已连接 wb-server · {}", st_txt.conn_endpoint.get()))
+                        } else {
+                            k::sh("○ 正在连接 wb-server…".to_string())
+                        }
+                    })
+                    .text_size(px(10.8))
+                    .text_color(move || if st_col.connected.get() { t::ok() } else { t::warn() }),
+                )
+                .child(k::text_label("⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务", 10.5, t::text_muted())),
+        )
+        .child(
+            text("Rust wb-server  ·  NSH 原生桌面  ·  零 WebView / 零 QuickJS")
+                .text_size(px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t::accent_soft()),
+        )
+}
+
+fn toast_overlay(st: Store) -> AnyElement {
+    let st_cond = st.clone();
+    let st_txt = st.clone();
+    let st_close = st.clone();
+    let st_col = st.clone();
+    when(
+        move || st_cond.toast_visible.get(),
+        move || {
+            let st_t = st_txt.clone();
+            let st_c = st_close.clone();
+            let st_d = st_col.clone();
+            let m = motion().entering(MotionPreset::SlideInUp);
+            view()
+                .absolute()
+                .right(px(20.0))
+                .bottom(px(38.0))
+                .z_index(3000)
+                .max_w(px(600.0))
+                .bind_motion(&m)
+                .child(
+                    card()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .px(px(14.0))
+                        .py(px(10.0))
+                        .bg(t::ac(0x1A2336))
+                        .border_color(move || t::tone_color(&st_d.notice_tone.get()).opacity(0.45))
+                        .shadow_lg()
+                        .child(
+                            view()
+                                .size(px(8.0))
+                                .rounded_full()
+                                .bg(move || t::tone_color(&st_col.notice_tone.get()))
+                                .flex_none(),
+                        )
+                        .child(
+                            text(move || k::sh(st_t.notice.get()))
+                                .text_size(px(12.0))
+                                .text_color(t::text())
+                                .max_w(px(480.0)),
+                        )
+                        .child(k::btn_small("×", k::BtnKind::Ghost, "btn-dismiss-toast", move || {
+                            st_c.dismiss_toast();
+                        })),
+                )
+                .into_element()
+        },
+    )
+    .into_element()
+}
+
+fn detached_windows(st: Store) -> AnyElement {
+    let st_d_c = st.clone();
+    let st_d_b = st.clone();
+    let st_d_sync = st.clone();
+    let st_d_ref = st.clone();
+
+    let st_t_c = st.clone();
+    let st_t_b = st.clone();
+    let st_t_sync = st.clone();
+
+    let st_b_c = st.clone();
+    let st_b_b = st.clone();
+    let st_b_sync = st.clone();
+
+    view()
+        .child(when(
+            move || st_d_c.diff_window_open.get(),
+            move || {
+                app_window()
+                    .id("nsh-detached-diff")
+                    .title("Workbench · 独立 Diff 审阅")
+                    .default_size(size(px(1240.0), px(840.0)))
+                    .open(true)
+                    .on_open_change({
+                        let s = st_d_sync.clone();
+                        move |e| s.diff_window_open.set(e.open)
+                    })
+                    .content({
+                        let st_ref_cb = st_d_ref.clone();
+                        let st_d_body_local = st_d_b.clone();
+                        move || {
+                            let st_cb = st_ref_cb.clone();
+                            let st_arg = st_ref_cb.clone();
+                            let st_s = st_d_body_local.clone();
+                            view()
+                                .flex_1()
+                                .bg(t::bg())
+                                .p(px(12.0))
+                                .child(super::diff_panel::diff_panel(
+                                    st_s.diff_files,
+                                    st_s.diff_patch,
+                                    st_s.diff_summary,
+                                    st_s.diff_sel,
+                                    st_s.diff_all_files,
+                                    st_s.diff_layout,
+                                    move || st_cb.load_diff(),
+                                    None,
+                                    st_arg,
+                                    "win-",
+                                ))
+                                .into_element()
+                        }
+                    })
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_t_c.term_window_open.get(),
+            move || {
+                app_window()
+                    .id("nsh-detached-term")
+                    .title("Workbench · 交互式终端")
+                    .default_size(size(px(1000.0), px(680.0)))
+                    .open(true)
+                    .on_open_change({
+                        let s = st_t_sync.clone();
+                        move |e| s.term_window_open.set(e.open)
+                    })
+                    .content({
+                        let st_b = st_t_b.clone();
+                        move || {
+                            view()
+                                .flex_1()
+                                .bg(t::bg())
+                                .p(px(10.0))
+                                .child(super::terminal_view::terminal_panel(st_b.clone(), None, true))
+                                .into_element()
+                        }
+                    })
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_b_c.board_window_open.get(),
+            move || {
+                app_window()
+                    .id("nsh-detached-board")
+                    .title("Workbench · 任务看板")
+                    .default_size(size(px(1080.0), px(780.0)))
+                    .open(true)
+                    .on_open_change({
+                        let s = st_b_sync.clone();
+                        move |e| s.board_window_open.set(e.open)
+                    })
+                    .content({
+                        let st_bb = st_b_b.clone();
+                        move || {
+                            view()
+                                .flex_1()
+                                .bg(t::bg())
+                                .p(px(14.0))
+                                .child(super::board::board_view(st_bb.clone()))
+                                .into_element()
+                        }
+                    })
+                    .into_element()
+            },
+        ))
+        .into_element()
+}

@@ -1,0 +1,61 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+#[cfg(target_os = "macos")]
+use nsh_platform_macos as platform;
+
+#[cfg(target_os = "macos")]
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1).cloned())
+}
+
+#[cfg(target_os = "macos")]
+fn main() -> std::process::ExitCode {
+    env_logger::init();
+    let args: Vec<String> = std::env::args().collect();
+
+    if args.iter().any(|a| a == "--version") {
+        println!("workbench-desktop 1.0.0 (Native Shell 0.11.1 pure Rust native UI, zero WebView, zero QuickJS)");
+        return std::process::ExitCode::SUCCESS;
+    }
+
+    let socket = arg_value(&args, "--server-socket")
+        .unwrap_or_else(workbench_desktop::state::default_local_socket);
+
+    if args.iter().any(|a| a == "--self-test") {
+        return match workbench_desktop::state::Store::run_self_test_rpc(&socket) {
+            Ok(v) => {
+                println!("{v}");
+                std::process::ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("self-test failed: {e}");
+                std::process::ExitCode::from(1)
+            }
+        };
+    }
+
+    unsafe { std::env::set_var("WORKBENCH_CORE_SOCKET", &socket) };
+
+    let fps = args.iter().any(|a| a == "--fps") || std::env::var("NSH_FPS").as_deref() == Ok("1");
+    let background = args.iter().any(|a| a == "--background");
+
+    platform::run_app(
+        platform::AppSource::Rust(platform::Root::of::<workbench_desktop::App>()),
+        platform::AppOptions {
+            app_id: "dev.workbench.superagent".to_owned(),
+            title: "Workbench".to_owned(),
+            size: (1480, 940),
+            fps,
+            background,
+            appearance: platform::Appearance::Dark,
+            ..Default::default()
+        },
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("Workbench NSH desktop 当前在 macOS 上构建与验证；其它目标平台可经 nsh run 构建。");
+}

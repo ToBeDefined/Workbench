@@ -125,7 +125,7 @@ bash scripts/install-local.sh
    - `wb-server`（常驻内核与 Server）
    - `wb`（Rust CLI）
    - `wb-stdio-bridge`（Tern Luau 插件用的原生 UDS 管道）
-2. **构建纯原生 MyGo 桌面 App**并复制到 `~/Applications/Workbench.app`（`CGO_ENABLED=0` 单二进制，做 ad-hoc codesign；内含 `Info.plist` 声明 `workbench://` URL Scheme）。
+2. **构建纯原生 NSH（Native Shell 纯 Rust）桌面 App**并复制到 `~/Applications/Workbench.app`（单 Rust 原生可执行文件，零 WebView/零 QuickJS，做 ad-hoc codesign；内含 `Info.plist` 声明 `workbench://` URL Scheme）。
 3. **配置 Tern 插件连接（先自动备份/保留原配置）**：
    - 写入 `~/Library/Application Support/Tern/plugin-data/workbench/kv.json` 的 `localBridge` 字段（原有 JSON 字段保留）：指向 `~/.workbench/wb.sock` 和 `~/.workbench/bin/wb-stdio-bridge`（文件权限 `0600`）。
 4. **配置 Tern 原生 ACP 聊天 agent（先备份 `settings.json` 到 `~/.workbench/backups/`）**：
@@ -173,11 +173,11 @@ bash scripts/install-local.sh
 2. 另开一个终端构建并启动原生 App 指向这个临时 socket：
    ```bash
    bash apps/desktop/scripts/build-app.sh
-   open -na ./dist/mygo-desktop/Workbench.app --args --server-socket /tmp/wb-demo-home/wb.sock
+   open -na ./dist/desktop/Workbench.app --args --server-socket /tmp/wb-demo-home/wb.sock
    ```
    或者直接用编译好的原生可执行文件（不传 `--self-test` 即为正常打开窗口）：
    ```bash
-   ./dist/mygo-desktop/Workbench.app/Contents/MacOS/Workbench --server-socket /tmp/wb-demo-home/wb.sock
+   ./dist/desktop/Workbench.app/Contents/MacOS/Workbench --server-socket /tmp/wb-demo-home/wb.sock
    ```
 3. 不用安装 `wb-omp` 也可以在命令行用 `wb` 发起任务验证：
    ```bash
@@ -214,7 +214,7 @@ bash scripts/install-local.sh
 
 - **进程退出与孤儿清理**：Server 收到关闭信号时触发 `AppState::shutdown()`：广播关闭、置所有任务 `cancel_requested`、关闭所有活动 driver（`close` 发送 abort/session/cancel 并向进程组发 `SIGTERM`）、checkpoint WAL 后关闭 SQLite。验收命令超时按进程组 `SIGKILL`，避免孙进程泄漏。
 - **背压与慢客户端隔离**：每个客户端连接的写队列由独立 writer task 消费；实时事件 forwarder 对慢连接使用 `try_send`（队列满时丢弃瞬时易失性帧而不阻塞全局广播总线），持久化事件靠客户端 `seq` 游标在重连/重同步时恢复，绝不让一个卡死的远程客户端拖慢 Agent 执行或其他客户端。
-- **编译与运行资源**：MyGo App 为单静态二进制（约 14.8 MiB，`CGO_ENABLED=0`），无 JVM、无 Chromium 运行时；`wb-server` release 二进制同为单静态可执行文件，SQLite 页缓存固定 32 MiB 上限。
+- **编译与运行资源**：NSH 桌面 App 为单 Rust 原生可执行文件（约 27 MiB），无 JVM、无 Chromium/WebView、无 QuickJS，仅链接 AppKit/CoreText 等系统框架；`wb-server` release 二进制同为单 Rust 可执行文件，SQLite 页缓存固定 32 MiB 上限。
 
 
 ### 远程 TLS 加密链路的实测补充

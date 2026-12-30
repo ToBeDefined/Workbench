@@ -14,20 +14,18 @@ jobs:
       - name: Build and test native crates and wb-server
         run: cargo test --manifest-path native/Cargo.toml --workspace
 
-  mygo-desktop-app:
+  nsh-desktop-app:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
-      - name: Setup Go 1.27
-        run: |
-          brew install go
-          go version
-      - name: Build wb-server for Go E2E tests
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Build wb-server for client integration tests
         run: cargo build --manifest-path native/Cargo.toml -p wb-server --bins
-      - name: Vet and test MyGo App (headless ui.NewTester, zero GUI window)
+      - name: Test NSH pure-Rust desktop client (zero window) and check zero QuickJS
         run: |
           cd apps/desktop
-          go vet ./...
-          WB_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/wb-server" go test ./...
-      - name: Build .app bundle
+          cargo tree --edges normal | (! grep -qiE 'quickjs|nsh-js')
+          WB_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/wb-server" cargo test -- --test-threads=1
+      - name: Build Workbench.app bundle
         run: bash apps/desktop/scripts/build-app.sh

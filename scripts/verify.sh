@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Full offline verification of Rust wb-server, MyGo native desktop App, and Tern Luau plugin (zero Node).
-# Never touches the user's screen, never calls a paid model, always cleans up temp processes.
+# Full offline verification of Rust wb-server, NSH native desktop App, and Tern Luau plugin.
+# Zero Node, zero Go, zero WebView, zero QuickJS. Never touches the user's screen or paid models.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,20 +26,28 @@ cargo build --manifest-path native/Cargo.toml -p wb-server --bins
 echo "==> [2/6] cargo test native workspace (native crates unit tests + wb-server integration suites)"
 cargo test --manifest-path native/Cargo.toml --workspace -- --test-threads=4
 
-echo "==> [3/6] MyGo uivet static checks + go vet + race-enabled unit & headless E2E vs real Rust wb-server"
-(
-  cd "$REPO/tools/uivet"
-  go run . "$REPO/apps/desktop"
-)
+echo "==> [3/6] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
+if cargo tree --manifest-path apps/desktop/Cargo.toml --edges normal | grep -qiE 'quickjs|nsh-js'; then
+  echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
+  exit 1
+fi
+if grep -rn "web_view(" apps/desktop/src; then
+  echo "FAIL: WebView element constructed in desktop src" >&2
+  exit 1
+fi
 (
   cd apps/desktop
-  go vet ./...
-  WB_SERVER_BIN="$BINS/wb-server" go test -race -count=1 ./...
+  WB_SERVER_BIN="$BINS/wb-server" cargo test -- --test-threads=1
 )
 
-echo "==> [4/6] Build Workbench.app (zero WebView) + codesign verify + .app binary --self-test"
-bash apps/desktop/scripts/build-app.sh "$REPO/dist/mygo-desktop"
-codesign --verify --verbose=1 "$REPO/dist/mygo-desktop/Workbench.app"
+echo "==> [4/6] Build Workbench.app (pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
+bash apps/desktop/scripts/build-app.sh "$REPO/dist/desktop"
+APP_DIR="$REPO/dist/desktop/Workbench.app"
+codesign --verify --verbose=1 "$APP_DIR"
+if otool -L "$APP_DIR/Contents/MacOS/Workbench" | grep -E 'WebKit|JavaScriptCore'; then
+  echo "FAIL: packaged Workbench binary links WebKit or JavaScriptCore" >&2
+  exit 1
+fi
 
 SOCK="$TMP/wb.sock"
 mkdir -p "$TMP/home"
@@ -51,9 +59,9 @@ for i in $(seq 1 50); do
 done
 grep -q "WB_SERVER_READY" "$TMP/server.stderr"
 
-SELF_OUT="$("$REPO/dist/mygo-desktop/Workbench.app/Contents/MacOS/Workbench" --self-test --server-socket "$SOCK")"
+SELF_OUT="$("$APP_DIR/Contents/MacOS/Workbench" --self-test --server-socket "$SOCK")"
 echo "  .app --self-test output: $SELF_OUT"
-echo "$SELF_OUT" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['ok'] and d['engine']=='rust-wb-server' and d['zeroWebView']"
+echo "$SELF_OUT" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['ok'] and d['engine']=='rust-wb-server' and 'NSH' in d.get('ui','')"
 
 echo "==> [5/6] Rust wb CLI over UDS + schema export check + cross-client sync via CLI"
 "$BINS/wb" --socket "$SOCK" doctor | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'checks' in d"
