@@ -48,6 +48,7 @@ fn main() -> std::process::ExitCode {
         platform::AppOptions {
             app_id: "dev.workbench.superagent".to_owned(),
             title: "Workbench".to_owned(),
+            icon: resolve_app_icon(),
             size: (1480, 940),
             fps,
             background,
@@ -55,6 +56,22 @@ fn main() -> std::process::ExitCode {
             ..Default::default()
         },
     )
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_app_icon() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = std::env::var("WB_APP_ICON") {
+        candidates.push(PathBuf::from(p));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(macos_dir) = exe.parent() {
+            candidates.push(macos_dir.join("../Resources/AppIcon.png"));
+        }
+    }
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/AppIcon.png"));
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 #[cfg(not(target_os = "macos"))]

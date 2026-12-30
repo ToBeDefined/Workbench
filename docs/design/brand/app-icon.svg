@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="aiBg" x1="200" y1="144" x2="840" y2="874" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#322C24"/>
+      <stop offset="0.55" stop-color="#1E1A15"/>
+      <stop offset="1" stop-color="#13110E"/>
+    </linearGradient>
+    <radialGradient id="aiGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(520 534) rotate(90) scale(430)">
+      <stop offset="0" stop-color="#F0A843" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#F0A843" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="aiOuterShadow" x="0" y="0" width="1024" height="1050" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+    <filter id="aiMarkShadow" x="150" y="200" width="740" height="600" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="192" fill="#1A1713" filter="url(#aiOuterShadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="192" fill="url(#aiBg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="192" fill="url(#aiGlow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="192" stroke="#FFE2AE" stroke-opacity="0.14" stroke-width="4.5"/>
+  <g filter="url(#aiMarkShadow)">
+    <path d="M293.5 389 L402.75 665" stroke="#A99B85" stroke-width="80.5" stroke-linecap="round"/>
+    <path d="M402.75 665 L512 343 L621.25 665 L730.5 389" stroke="#F2A33B" stroke-width="80.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

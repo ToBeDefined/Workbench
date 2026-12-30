@@ -398,7 +398,7 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                                 .cursor_pointer()
                                 .bg(move || {
                                     if st_bg.mobile_sel_run.get() == idx_bg {
-                                        t::ac(0x202B46)
+                                        t::ac(0x2E281E)
                                     } else {
                                         t::card_alt()
                                     }
@@ -449,7 +449,7 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                         .items_center()
                         .justify_center()
                         .rounded(px(10.0))
-                        .bg(t::ac(0x090D16))
+                        .bg(t::ac(0x0F0E0C))
                         .overflow_hidden()
                         .child(when(
                             move || st_shot_cond.mobile_shot_uri.get().is_empty(),

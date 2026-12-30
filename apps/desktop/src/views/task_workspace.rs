@@ -20,8 +20,8 @@ pub fn task_workspace(st: Store) -> View {
                 .flex_1()
                 .h_full()
                 .w_full()
-                .px(px(14.0))
-                .pb(px(12.0))
+                .px(px(20.0))
+                .pb(px(14.0))
                 .child(detail_router(st)),
         )
 }
@@ -50,150 +50,319 @@ fn workspace_header(st: Store) -> View {
     let st_meta = st.clone();
     let st_spill = st.clone();
     let st_mpill = st.clone();
+    let st_sw_omp = st.clone();
+    let st_sw_acp = st.clone();
 
-    card()
-        .mx(px(14.0))
-        .mt(px(10.0))
-        .mb(px(8.0))
-        .px(px(16.0))
-        .py(px(12.0))
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(14.0))
+    view()
+        .w_full()
+        .flex_col()
+        .px(px(20.0))
+        .pt(px(14.0))
+        .pb(px(0.0))
         .child(
             view()
-                .flex_1()
-                .flex_col()
-                .gap(px(5.0))
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(14.0))
                 .child(
                     view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            text(move || k::sh(display_title(&st_title)))
-                                .text_size(px(15.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(t::text())
-                                .number_of_lines(1)
-                                .flex_shrink(1.0),
-                        )
-                        .child(k::status_pill_dynamic(move || {
-                            let sel = st_spill.selected_id.get();
-                            st_spill
-                                .overview
-                                .get()
-                                .missions
-                                .into_iter()
-                                .find(|m| m.id == sel)
-                                .map(|m| m.status)
-                                .unwrap_or_else(|| st_spill.ledger.get().task.status)
-                        }))
+                        .flex_1()
+                        .flex_col()
+                        .gap(px(6.0))
                         .child(
                             view()
-                                .px(px(8.0))
-                                .py(px(2.0))
-                                .rounded_full()
-                                .bg(t::ac(0x1E2A44))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(9.0))
+                                .child(
+                                    text(move || k::sh(display_title(&st_title)))
+                                        .text_size(px(17.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(t::text())
+                                        .number_of_lines(1)
+                                        .flex_shrink(1.0),
+                                )
+                                .child(k::status_pill_dynamic(move || {
+                                    let sel = st_spill.selected_id.get();
+                                    st_spill
+                                        .overview
+                                        .get()
+                                        .missions
+                                        .into_iter()
+                                        .find(|m| m.id == sel)
+                                        .map(|m| m.status)
+                                        .unwrap_or_else(|| st_spill.ledger.get().task.status)
+                                }))
+                                .child(
+                                    view()
+                                        .px(px(8.0))
+                                        .py(px(2.5))
+                                        .rounded(px(6.0))
+                                        .bg(t::ac(0x25221C))
+                                        .child(
+                                            text(move || {
+                                                let l = st_mpill.ledger.get();
+                                                let mode: &str = if l.task.mode.is_empty() {
+                                                    l.mode.as_str()
+                                                } else {
+                                                    l.task.mode.as_str()
+                                                };
+                                                let label = match mode {
+                                                    "autonomy" => "自主闭环",
+                                                    "workflow" => "工作流 DAG",
+                                                    "session" => "会话模式",
+                                                    other => other,
+                                                };
+                                                k::sh(format!(
+                                                    "{} · {}",
+                                                    label,
+                                                    crate::timeline::driver_label(
+                                                        &l.task.driver_kind
+                                                    )
+                                                ))
+                                            })
+                                            .text_size(px(10.5))
+                                            .font_family("SF Mono, Menlo, monospace")
+                                            .text_color(t::accent_soft()),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(12.0))
                                 .child(
                                     text(move || {
-                                        let l = st_mpill.ledger.get();
-                                        let mode: &str = if l.task.mode.is_empty() {
-                                            l.mode.as_str()
-                                        } else {
-                                            l.task.mode.as_str()
-                                        };
-                                        let label = match mode {
-                                            "autonomy" => "自主闭环",
-                                            "workflow" => "工作流 DAG",
-                                            "session" => "会话模式",
-                                            other => other,
-                                        };
-                                        k::sh(format!(
-                                            "{} · {}",
-                                            label,
-                                            crate::timeline::driver_label(&l.task.driver_kind)
+                                        let tsk = st_cwd.ledger.get().task;
+                                        k::sh(crate::timeline::truncate_chars(
+                                            &tsk.effective_cwd,
+                                            52,
                                         ))
                                     })
-                                    .text_size(px(10.5))
-                                    .text_color(t::accent_soft()),
+                                    .text_size(px(11.0))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::text_muted())
+                                    .number_of_lines(1),
+                                )
+                                .child(
+                                    text(move || {
+                                        let l = st_meta.ledger.get();
+                                        let tsk = &l.task;
+                                        let budget = l
+                                            .budget
+                                            .budget_usd
+                                            .or(tsk.budget_usd)
+                                            .map(|b| format!(" / ${b:.2}"))
+                                            .unwrap_or_default();
+                                        k::sh(format!(
+                                            "尝试 {}/{} · ${:.3}{} · 隔离 {} · 队列 {}",
+                                            l.budget.attempt.max(tsk.attempt),
+                                            l.budget.max_attempts.max(tsk.max_attempts),
+                                            l.budget.spent_usd.max(tsk.spent_usd),
+                                            budget,
+                                            tsk.isolation_mode,
+                                            l.steer_queue.queued_count
+                                        ))
+                                    })
+                                    .text_size(px(11.0))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::text_sec())
+                                    .number_of_lines(1),
                                 ),
                         ),
                 )
                 .child(
                     view()
+                        .flex_none()
                         .flex_row()
                         .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            text(move || {
-                                let tsk = st_cwd.ledger.get().task;
-                                k::sh(crate::timeline::truncate_chars(&tsk.effective_cwd, 52))
-                            })
-                            .text_size(px(11.0))
-                            .font_family("Menlo, monospace")
-                            .text_color(t::text_muted())
-                            .number_of_lines(1),
-                        )
-                        .child(
-                            text(move || {
-                                let l = st_meta.ledger.get();
-                                let tsk = &l.task;
-                                let budget = l
-                                    .budget
-                                    .budget_usd
-                                    .or(tsk.budget_usd)
-                                    .map(|b| format!(" / ${b:.2}"))
-                                    .unwrap_or_default();
-                                k::sh(format!(
-                                    "尝试 #{}/{} · ${:.3}{} · 隔离 {} · 队列 {}",
-                                    l.budget.attempt.max(tsk.attempt),
-                                    l.budget.max_attempts.max(tsk.max_attempts),
-                                    l.budget.spent_usd.max(tsk.spent_usd),
-                                    budget,
-                                    tsk.isolation_mode,
-                                    l.steer_queue.queued_count
-                                ))
-                            })
-                            .text_size(px(11.0))
-                            .text_color(t::text_sec())
-                            .number_of_lines(1),
-                        ),
+                        .gap(px(7.0))
+                        .child(k::btn_small(
+                            "改动 Diff ↗",
+                            k::BtnKind::Secondary,
+                            "btn-task-diff-window",
+                            move || {
+                                st_diff_win.diff_window_open.set(true);
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "移动验证",
+                            k::BtnKind::Secondary,
+                            "btn-task-run-mobile",
+                            move || {
+                                st_mob.set_detail_tab("verify");
+                                st_mob.run_mobile_for_task();
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "取消任务",
+                            k::BtnKind::Danger,
+                            "btn-cancel-task",
+                            move || {
+                                let tid = st_cancel.selected_id.get();
+                                st_cancel.cancel_task(&tid);
+                            },
+                        )),
                 ),
         )
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
-                .child(k::btn_small(
-                    "改动 Diff ↗",
-                    k::BtnKind::Secondary,
-                    "btn-task-diff-window",
-                    move || {
-                        st_diff_win.diff_window_open.set(true);
-                    },
-                ))
-                .child(k::btn_small(
-                    "移动验证",
-                    k::BtnKind::Secondary,
-                    "btn-task-run-mobile",
-                    move || {
-                        st_mob.set_detail_tab("verify");
-                        st_mob.run_mobile_for_task();
-                    },
-                ))
-                .child(k::btn_small(
-                    "取消任务",
-                    k::BtnKind::Danger,
-                    "btn-cancel-task",
-                    move || {
-                        let tid = st_cancel.selected_id.get();
-                        st_cancel.cancel_task(&tid);
-                    },
-                )),
+                .justify_between()
+                .mt(px(12.0))
+                .py(px(10.0))
+                .border_t(px(1.0))
+                .border_color(t::hairline())
+                .child(pipeline_rail(st.clone()))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(k::text_label("跨 Harness", 10.5, t::text_muted()))
+                        .child(k::btn_small(
+                            "切回 omp",
+                            k::BtnKind::Ghost,
+                            "btn-switch-omp",
+                            move || {
+                                st_sw_omp.switch_harness("omp-rpc");
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "交给 ACP 续跑",
+                            k::BtnKind::Ghost,
+                            "btn-switch-acp",
+                            move || {
+                                st_sw_acp.switch_harness("acp");
+                            },
+                        )),
+                ),
         )
+}
+
+fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
+    let l = st.ledger.get();
+    let sel = st.selected_id.get();
+    let status = if !l.task.status.is_empty() {
+        l.task.status.clone()
+    } else {
+        st.overview
+            .get()
+            .missions
+            .into_iter()
+            .find(|m| m.id == sel)
+            .map(|m| m.status)
+            .unwrap_or_default()
+    };
+    let mut hint = l.phase_text.clone();
+    if let Some(g) = l.open_gates.first() {
+        hint.push(' ');
+        hint.push_str(&g.title);
+        hint.push(' ');
+        hint.push_str(&g.summary);
+    }
+    crate::store_logic::mission_pipeline(&status, &hint)
+}
+
+fn node_colors(
+    s: crate::store_logic::StageState,
+) -> (AdaptiveColor, AdaptiveColor, AdaptiveColor, String) {
+    use crate::store_logic::StageState::*;
+    match s {
+        Done => (
+            t::ok().opacity(0.14),
+            t::ok().opacity(0.5),
+            t::ac(0x4AD897),
+            "✓".to_string(),
+        ),
+        Active => (t::accent(), t::accent(), t::accent_ink(), String::new()),
+        Failed => (
+            t::bad().opacity(0.14),
+            t::bad().opacity(0.5),
+            t::ac(0xF57B78),
+            "!".to_string(),
+        ),
+        Blocked => (
+            t::warn().opacity(0.14),
+            t::warn().opacity(0.6),
+            t::warn(),
+            "◆".to_string(),
+        ),
+        Pending => (
+            t::ac(0x1E1C18),
+            t::ac(0x3A352C),
+            t::text_muted(),
+            String::new(),
+        ),
+    }
+}
+
+fn pipeline_rail(st: Store) -> View {
+    use crate::store_logic::{PIPELINE_STAGE_LABELS, StageState};
+    let mut row = view().flex_row().items_center();
+    for i in 0..4 {
+        if i > 0 {
+            let st_conn = st.clone();
+            row = row.child(view().w(px(26.0)).h(px(2.0)).rounded_full().mx(px(8.0)).bg(
+                move || {
+                    if pipeline_now(&st_conn)[i - 1] == StageState::Done {
+                        t::ok().opacity(0.55)
+                    } else {
+                        t::ac(0x343029)
+                    }
+                },
+            ));
+        }
+        let st_nb = st.clone();
+        let st_nbg = st.clone();
+        let st_nt = st.clone();
+        let st_ntc = st.clone();
+        let st_lbl = st.clone();
+        row = row.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    view()
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .bg(move || node_colors(pipeline_now(&st_nbg)[i]).0)
+                        .border(px(1.0))
+                        .border_color(move || node_colors(pipeline_now(&st_nb)[i]).1)
+                        .child(
+                            text(move || match pipeline_now(&st_nt)[i] {
+                                StageState::Done => k::sh("✓"),
+                                StageState::Failed => k::sh("!"),
+                                StageState::Blocked => k::sh("◆"),
+                                _ => k::sh(format!("{}", i + 1)),
+                            })
+                            .text_size(px(9.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(move || node_colors(pipeline_now(&st_ntc)[i]).2),
+                        ),
+                )
+                .child(
+                    text(PIPELINE_STAGE_LABELS[i].to_string())
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || match pipeline_now(&st_lbl)[i] {
+                            StageState::Active => t::accent_soft(),
+                            StageState::Done => t::text_sec(),
+                            StageState::Blocked => t::warn(),
+                            StageState::Failed => t::ac(0xF57B78),
+                            StageState::Pending => t::text_muted(),
+                        }),
+                ),
+        );
+    }
+    row
 }
 
 fn sub_tabs_bar(st: Store) -> View {
@@ -202,16 +371,15 @@ fn sub_tabs_bar(st: Store) -> View {
     let st_v = st.clone();
     let st_x = st.clone();
     let st_term = st.clone();
-    let st_switch_omp = st.clone();
-    let st_switch_acp = st.clone();
     let st_q = st.clone();
 
     view()
         .flex_row()
         .items_center()
         .justify_between()
-        .px(px(16.0))
-        .pb(px(10.0))
+        .px(px(20.0))
+        .border_b(px(1.0))
+        .border_color(t::hairline())
         .child(
             view()
                 .flex_row()
@@ -224,78 +392,54 @@ fn sub_tabs_bar(st: Store) -> View {
                 .child(sub_tab_btn("内嵌终端", "terminal", "tab-terminal", st_term)),
         )
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    text(move || {
-                        let n = st_q.ledger.get().open_gates.len();
-                        if n > 0 {
-                            k::sh(format!("{n} 个门禁待裁决"))
-                        } else {
-                            k::sh("跨 Harness 上下文胶囊就绪".to_string())
-                        }
-                    })
-                    .text_size(px(11.0))
-                    .text_color(t::text_muted()),
-                )
-                .child(k::btn_small(
-                    "切回 omp",
-                    k::BtnKind::Ghost,
-                    "btn-switch-omp",
-                    move || {
-                        st_switch_omp.switch_harness("omp-rpc");
-                    },
-                ))
-                .child(k::btn_small(
-                    "交给 ACP 续跑",
-                    k::BtnKind::Ghost,
-                    "btn-switch-acp",
-                    move || {
-                        st_switch_acp.switch_harness("acp");
-                    },
-                )),
+            text(move || {
+                let n = st_q.ledger.get().open_gates.len();
+                if n > 0 {
+                    k::sh(format!("◆ {n} 个门禁待裁决 · 跨标签置顶"))
+                } else {
+                    k::sh("跨 Harness 上下文胶囊就绪".to_string())
+                }
+            })
+            .text_size(px(11.0))
+            .text_color(t::text_muted()),
         )
 }
 
 fn sub_tab_btn(label: &str, id: &str, tid: &str, st: Store) -> View {
-    let st_bg = st.clone();
     let st_bd = st.clone();
+    let st_tx = st.clone();
     let st_press = st.clone();
     let id_press = id.to_string();
-    let id_bg = id.to_string();
     let id_bd = id.to_string();
+    let id_tx = id.to_string();
     view()
-        .px(px(12.0))
-        .py(px(6.0))
-        .rounded(px(9.0))
+        .px(px(10.0))
+        .py(px(9.0))
         .cursor_pointer()
-        .bg(move || {
-            if st_bg.detail_tab.get() == id_bg {
-                t::ac(0x243156)
-            } else {
-                t::ac(0xFFFFFF).opacity(0.0)
-            }
-        })
-        .border(px(1.0))
+        .border_b(px(2.0))
         .border_color(move || {
             if st_bd.detail_tab.get() == id_bd {
-                t::ac(0x4E5FA6)
+                t::accent()
             } else {
                 t::ac(0xFFFFFF).opacity(0.0)
             }
         })
         .transition_all()
         .duration(160.0)
-        .hover(|s| s.opacity(0.88))
+        .hover(|s| s.opacity(0.86))
         .on_press(move || st_press.set_detail_tab(&id_press))
         .test_id(tid)
         .child(
             text(label.to_string())
-                .text_size(px(12.0))
+                .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(t::text_sec()),
+                .text_color(move || {
+                    if st_tx.detail_tab.get() == id_tx {
+                        t::accent_soft()
+                    } else {
+                        t::text_sec()
+                    }
+                }),
         )
 }
 
@@ -309,6 +453,7 @@ fn detail_router(st: Store) -> AnyElement {
     view()
         .flex_1()
         .h_full()
+        .pt(px(12.0))
         .child(when(
             move || st_session.detail_tab.get() == "session",
             move || session_tab(st_session.clone()).into_element(),
@@ -382,11 +527,10 @@ fn timeline_scroll(st: Store) -> View {
         }
     });
 
-    card()
+    view()
         .flex_1()
         .h_full()
         .w_full()
-        .bg(t::ac(0x0D131E))
         .overflow_hidden()
         .child(
             scroll()
@@ -397,7 +541,8 @@ fn timeline_scroll(st: Store) -> View {
                     view()
                         .flex_col()
                         .gap(px(10.0))
-                        .p(px(16.0))
+                        .px(px(2.0))
+                        .py(px(2.0))
                         .child(each(
                             move || st_items.timeline.get(),
                             |it: &TimelineItem| format!("{}-{}", it.seq, it.ts),
@@ -413,7 +558,7 @@ fn timeline_scroll(st: Store) -> View {
                                     .py(px(30.0))
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(k::text_label("◌", 28.0, t::accent_soft()))
+                                    .child(k::brand_tile(44.0))
                                     .child(k::text_label("Super-agent 尚未产生执行事件", 13.0, t::text_sec()))
                                     .child(k::text_label("发起任务后，Agent 输出、工具调用、独立验收与自修复过程会实时呈现在这里", 11.5, t::text_muted()))
                                     .into_element()
@@ -428,33 +573,30 @@ fn live_stream_bubble(st: Store) -> AnyElement {
     when(
         move || !st.stream_text.get().is_empty(),
         move || {
-            card()
-                .p(px(13.0))
-                .border_color(t::accent().opacity(0.4))
+            view()
+                .w_full()
+                .flex_col()
+                .gap(px(8.0))
+                .p(px(4.0))
                 .child(
                     view()
-                        .flex_col()
+                        .flex_row()
+                        .items_center()
                         .gap(px(8.0))
                         .child(
                             view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    view()
-                                        .size(px(8.0))
-                                        .rounded_full()
-                                        .bg(t::accent_soft())
-                                        .animate_pulse(),
-                                )
-                                .child(k::text_label("Agent 正在输出…", 11.5, t::accent_soft())),
+                                .size(px(7.0))
+                                .rounded_full()
+                                .bg(t::accent())
+                                .animate_pulse(),
                         )
-                        .child(
-                            text_view()
-                                .w_full()
-                                .markdown(move || k::some_sh(st_md.stream_text.get()))
-                                .options(streaming_md_opts()),
-                        ),
+                        .child(k::text_label("Agent 正在输出…", 11.5, t::accent_soft())),
+                )
+                .child(
+                    text_view()
+                        .w_full()
+                        .markdown(move || k::some_sh(st_md.stream_text.get()))
+                        .options(streaming_md_opts()),
                 )
                 .into_element()
         },
@@ -489,10 +631,10 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
             .bind_motion(&m)
             .child(
                 view()
-                    .max_w(px(760.0))
-                    .bg(t::ac(0x1D2A4A))
+                    .max_w(px(680.0))
+                    .bg(t::accent_tint(0.12))
                     .border(px(1.0))
-                    .border_color(t::ac(0x3B5296).opacity(0.55))
+                    .border_color(t::accent().opacity(0.24))
                     .rounded(px(14.0))
                     .border_curve(BorderCurve::Continuous)
                     .px(px(14.0))
@@ -503,38 +645,42 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
                     .child(
                         text(k::sh(it.text))
                             .text_size(px(13.0))
+                            .line_height(px(20.0))
                             .text_color(t::text())
                             .select_text(),
                     ),
             )
             .into_element(),
-        "agent" => card()
+        "agent" => view()
             .w_full()
-            .p(px(14.0))
-            .border_color(t::ac(0x2B3A5E))
+            .flex_col()
+            .gap(px(8.0))
+            .py(px(4.0))
             .bind_motion(&m)
             .child(
                 view()
-                    .flex_col()
-                    .gap(px(8.0))
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
                     .child(
                         view()
                             .flex_row()
                             .items_center()
-                            .justify_between()
-                            .child(k::text_label("✦ Agent", 12.0, t::accent_soft()))
-                            .child(k::mono_label(
-                                crate::timeline::format_time_hms(it.ts),
-                                10.5,
-                                t::text_muted(),
-                            )),
+                            .gap(px(7.0))
+                            .child(k::brand_tile(19.0))
+                            .child(k::text_label("Agent", 11.5, t::accent_soft())),
                     )
-                    .child(
-                        text_view()
-                            .w_full()
-                            .markdown(k::some_sh(it.text))
-                            .options(static_md_opts()),
-                    ),
+                    .child(k::mono_label(
+                        crate::timeline::format_time_hms(it.ts),
+                        10.5,
+                        t::text_muted(),
+                    )),
+            )
+            .child(
+                text_view()
+                    .w_full()
+                    .markdown(k::some_sh(it.text))
+                    .options(static_md_opts()),
             )
             .into_element(),
         "tool" | "tool_err" => tool_card(it, m).into_element(),
@@ -546,6 +692,7 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
             };
             let tone_s = tone.to_string();
             let tone_t = tone_s.clone();
+            let tone_b = tone_s.clone();
             let glyph = match it.kind.as_str() {
                 "done" => "✓",
                 "verify" if tone == "ok" => "✓",
@@ -554,22 +701,32 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
                 "gate" => "◆",
                 _ => "•",
             };
-            card()
+            view()
                 .w_full()
                 .flex_row()
                 .items_start()
                 .gap(px(11.0))
-                .p(px(12.0))
-                .bg(t::tone_bg(&tone_s))
-                .border_color(t::tone_color(&tone_t).opacity(0.3))
+                .p(px(11.0))
+                .rounded(px(10.0))
+                .bg(move || t::tone_color(&tone_b).opacity(0.06))
+                .border(px(1.0))
+                .border_color(t::tone_color(&tone_t).opacity(0.20))
                 .bind_motion(&m)
                 .child(
                     view()
-                        .w(px(4.0))
-                        .min_h(px(30.0))
+                        .w(px(22.0))
+                        .h(px(22.0))
                         .rounded_full()
-                        .bg(t::tone_color(&tone_s))
-                        .flex_none(),
+                        .bg(t::tone_color(&tone_s).opacity(0.16))
+                        .items_center()
+                        .justify_center()
+                        .flex_none()
+                        .child(
+                            text(glyph.to_string())
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(t::tone_color(&tone_s)),
+                        ),
                 )
                 .child(
                     view()
@@ -577,22 +734,16 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
                         .flex_col()
                         .gap(px(4.0))
                         .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(7.0))
-                                .child(k::text_label(glyph, 12.5, t::tone_color(&tone_s)))
-                                .child(
-                                    text(k::sh(it.title))
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(t::tone_color(&tone_s)),
-                                ),
+                            text(k::sh(it.title))
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t::tone_color(&tone_s)),
                         )
                         .when(!it.text.is_empty(), |v| {
                             v.child(
                                 text(k::sh(it.text))
                                     .text_size(px(12.0))
+                                    .line_height(px(18.0))
                                     .text_color(t::text_sec())
                                     .select_text(),
                             )
@@ -612,13 +763,14 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
     let full_text = it.text.clone();
     let title = it.title.clone();
 
-    card()
+    k::flat_card()
         .w_full()
         .overflow_hidden()
+        .bg(t::ac(0x191815))
         .border_color(if failed {
-            t::bad().opacity(0.4)
+            t::bad().opacity(0.35)
         } else {
-            t::border()
+            t::hairline()
         })
         .bind_motion(&m)
         .child(
@@ -630,32 +782,32 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                         .items_center()
                         .gap(px(9.0))
                         .px(px(12.0))
-                        .py(px(9.0))
+                        .py(px(8.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.03)))
+                        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.025)))
                         .on_press(move || {
                             let e = !expanded.get();
                             expanded.set(e);
                         })
                         .child(
                             text(move || if expanded.get() { "▾" } else { "▸" })
-                                .text_size(px(12.0))
+                                .text_size(px(11.5))
                                 .text_color(t::text_muted())
-                                .w(px(14.0)),
+                                .w(px(12.0)),
                         )
                         .child(tool_state_dot(running, failed))
                         .child(
                             text(k::sh(title))
                                 .text_size(px(12.0))
-                                .font_family("Menlo, monospace")
+                                .font_family("SF Mono, Menlo, monospace")
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t::text())
                                 .flex_none(),
                         )
                         .child(
-                            text(k::sh(crate::timeline::truncate_chars(&st_summary, 95)))
+                            text(k::sh(crate::timeline::truncate_chars(&st_summary, 100)))
                                 .text_size(px(11.5))
-                                .font_family("Menlo, monospace")
+                                .font_family("SF Mono, Menlo, monospace")
                                 .text_color(t::text_muted())
                                 .number_of_lines(1)
                                 .flex_1(),
@@ -680,19 +832,15 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                 .child(when(
                     move || expanded.get(),
                     move || {
-                        view()
+                        k::well()
                             .mx(px(12.0))
                             .mb(px(10.0))
                             .p(px(11.0))
-                            .rounded(px(8.0))
-                            .bg(t::ac(0x080C14))
-                            .border(px(1.0))
-                            .border_color(t::border())
                             .child(
                                 text(k::sh(full_text.as_str()))
                                     .text_size(px(11.5))
-                                    .font_family("Menlo, SF Mono, monospace")
-                                    .text_color(t::ac(0xC8D6F2))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::ac(0xD8D1C4))
                                     .select_text(),
                             )
                             .into_element()
@@ -702,11 +850,11 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
 }
 
 fn tool_state_dot(running: bool, failed: bool) -> View {
-    let d = view().size(px(8.0)).rounded_full().flex_none();
+    let d = view().size(px(7.0)).rounded_full().flex_none();
     if failed {
         d.bg(t::bad())
     } else if running {
-        d.bg(t::accent_soft()).animate_pulse()
+        d.bg(t::accent()).animate_pulse()
     } else {
         d.bg(t::ok())
     }
@@ -720,8 +868,8 @@ fn gate_strip(st: Store) -> AnyElement {
             let st_items = st.clone();
             let st_rows = st.clone();
             view()
-                .px(px(16.0))
-                .pb(px(8.0))
+                .px(px(20.0))
+                .pt(px(10.0))
                 .flex_col()
                 .gap(px(8.0))
                 .child(each(
@@ -781,16 +929,13 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
             ch.label.clone()
         };
         let low = format!("{}{}", ch.id, label).to_lowercase();
-        let kind = if low.contains('拒')
-            || low.contains("deny")
-            || low.contains("reject")
-            || low.contains("no")
-        {
+        let is_deny = low.contains('拒') || low.contains("deny") || low.contains("reject");
+        let kind = if is_deny {
             k::BtnKind::Danger
         } else if i == 0 {
-            k::BtnKind::Ok
-        } else {
             k::BtnKind::Primary
+        } else {
+            k::BtnKind::Secondary
         };
         let st_b = st.clone();
         let g_id = g.id.clone();
@@ -825,17 +970,18 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
 
     card()
         .w_full()
-        .bg(t::ac(0x241E10))
-        .border_color(t::warn().opacity(0.45))
+        .bg(t::ac(0x1F1B14))
+        .border_color(t::warn().opacity(0.36))
         .p(px(14.0))
         .flex_col()
-        .gap(px(9.0))
+        .gap(px(10.0))
         .bind_motion(&m)
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(10.0))
                 .child(
                     view()
                         .flex_row()
@@ -851,17 +997,19 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                 )
                 .child(k::mono_label(
                     format!("rev {} · {}", g.revision, short_digest(&g.action_digest)),
-                    10.5,
+                    10.0,
                     t::text_muted(),
                 )),
         )
         .when(!summary.is_empty(), |v| {
             v.child(
-                text(k::sh(summary))
-                    .text_size(px(12.0))
-                    .font_family("Menlo, monospace")
-                    .text_color(t::text_sec())
-                    .select_text(),
+                k::well().w_full().px(px(11.0)).py(px(8.0)).child(
+                    text(k::sh(summary))
+                        .text_size(px(12.0))
+                        .font_family("SF Mono, Menlo, monospace")
+                        .text_color(t::ac(0xE8DCC6))
+                        .select_text(),
+                ),
             )
         })
         .child(
@@ -893,6 +1041,10 @@ fn steer_composer(st: Store) -> View {
     card()
         .w_full()
         .p(px(11.0))
+        .bg(t::ac(0x1C1B18))
+        .border_color(t::ac(0x3B362D))
+        .rounded(px(14.0))
+        .shadow_lg()
         .flex_col()
         .gap(px(8.0))
         .child(
@@ -904,7 +1056,7 @@ fn steer_composer(st: Store) -> View {
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
                         .child(k::text_label("插话纠偏 / 追加需求", 11.5, t::text_sec()))
                         .child(k::select_pills(
                             &[("auto", "自动"), ("steer", "引导"), ("interrupt", "打断")],
@@ -923,6 +1075,7 @@ fn steer_composer(st: Store) -> View {
                         }
                     })
                     .text_size(px(10.5))
+                    .font_family("SF Mono, Menlo, monospace")
                     .text_color(t::text_muted()),
                 ),
         )
@@ -936,7 +1089,7 @@ fn steer_composer(st: Store) -> View {
                     "给 Agent 输入补充指令或纠偏（中文组字安全，⌘↵ 发送）…",
                     "input-steer",
                     true,
-                    56.0,
+                    52.0,
                 )))
                 .child(k::btn(
                     "发送指令",

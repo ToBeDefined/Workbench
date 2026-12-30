@@ -1,8 +1,10 @@
 # Workbench 任务第一维度 UI 重设计（Task-First Master–Detail）
 
+> **【历史归档 · 已失效】** 本篇为早期 MyGo（Go）客户端阶段的设计稿；MyGo 已被纯 Rust NSH 客户端取代并删除。现行品牌、UI 与交互规范请以 **[`workbench-v2-design-system.md`](./workbench-v2-design-system.md)**、[`workbench-v2-ui-design.html`](./workbench-v2-ui-design.html)、[`workbench-v2-interactive.html`](./workbench-v2-interactive.html) 和 [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) 为准。
+
 > **日期**：2026-12-30  
 > **触发反馈**：上一版「按功能模块分侧边栏（Diff 一页、MR 一页、移动一页、门禁一页）」像后台管理系统，不像以任务为核心的研发工作台，且视觉上偏素、盒子边框过重。  
-> **本篇地位**：**现行桌面 App UI 设计规范**（替代早期 `mygo-native-ui-design-system.md` 的十页导航结构）。
+> **本篇地位**：**历史方案归档（MyGo 时期）**，已被 v2 规范取代。MyGo 客户端已删除，现行设计请见 [`workbench-v2-design-system.md`](./workbench-v2-design-system.md)。
 
 ---
 

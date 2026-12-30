@@ -1,7 +1,7 @@
 use crate::theme as t;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub fn sh(s: impl Into<String>) -> SharedString {
     s.into().into()
@@ -11,14 +11,14 @@ pub fn text_label(s: impl Into<SharedString>, size: f32, color: AdaptiveColor) -
     text(s.into())
         .text_size(px(size))
         .text_color(color)
-        .line_height(px(size * 1.35))
+        .line_height(px(size * 1.38))
 }
 
 pub fn mono_label(s: impl Into<SharedString>, size: f32, color: AdaptiveColor) -> Text {
     text(s.into())
         .text_size(px(size))
         .text_color(color)
-        .font_family("Menlo, SF Mono, monospace")
+        .font_family("SF Mono, Menlo, monospace")
 }
 
 pub fn heading(s: impl Into<SharedString>, size: f32) -> Text {
@@ -26,7 +26,7 @@ pub fn heading(s: impl Into<SharedString>, size: f32) -> Text {
         .text_size(px(size))
         .text_color(t::text())
         .font_weight(FontWeight::SEMIBOLD)
-        .line_height(px(size * 1.25))
+        .line_height(px(size * 1.28))
 }
 
 pub fn dot(hex: u32, size: f32) -> View {
@@ -56,19 +56,27 @@ pub fn text_label_dyn(
         .text_size(px(size))
         .text_color(color)
         .font_weight(FontWeight::MEDIUM)
-        .line_height(px(size * 1.25))
+        .line_height(px(size * 1.3))
 }
 
 pub fn pill(label: impl IntoReactive<SharedString>, tone: &str) -> View {
+    let tone_s = tone.to_string();
+    let tone_c = tone_s.clone();
     view()
         .flex_row()
         .items_center()
-        .px(px(9.0))
-        .py(px(2.5))
+        .px(px(8.0))
+        .py(px(2.0))
         .rounded_full()
-        .bg(t::tone_bg(tone))
+        .bg(move || t::tone_bg(&tone_s))
         .flex_none()
-        .child(text_label_dyn(label, 11.0, t::tone_color(tone)))
+        .child(
+            text(label)
+                .text_size(px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || t::tone_color(&tone_c))
+                .number_of_lines(1),
+        )
 }
 
 pub fn card() -> View {
@@ -76,9 +84,38 @@ pub fn card() -> View {
         .bg(t::card())
         .border(px(1.0))
         .border_color(t::border())
-        .rounded(px(14.0))
+        .rounded(px(12.0))
         .border_curve(BorderCurve::Continuous)
         .shadow_sm()
+}
+
+pub fn flat_card() -> View {
+    view()
+        .bg(t::card())
+        .border(px(1.0))
+        .border_color(t::hairline())
+        .rounded(px(10.0))
+        .border_curve(BorderCurve::Continuous)
+}
+
+pub fn well() -> View {
+    view()
+        .bg(t::well())
+        .border(px(1.0))
+        .border_color(t::hairline())
+        .rounded(px(8.0))
+}
+
+pub fn kbd_hint(label: &str) -> View {
+    view()
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded(px(5.0))
+        .bg(t::ac(0xFFFFFF).opacity(0.05))
+        .border(px(1.0))
+        .border_color(t::hairline())
+        .flex_none()
+        .child(mono_label(label.to_string(), 10.0, t::text_muted()))
 }
 
 pub fn icon_glyph(glyph: &str, color: AdaptiveColor, size: f32) -> Text {
@@ -120,7 +157,7 @@ pub fn btn_small<F>(
 where
     F: Fn() + 'static,
 {
-    btn_sized(label, kind, test_id, 11.5, px(10.0), px(4.5), on_press)
+    btn_sized(label, kind, test_id, 11.5, px(10.0), px(5.0), on_press)
 }
 
 fn btn_sized<F>(
@@ -138,31 +175,35 @@ where
     let label_s: SharedString = label.into();
     let base_bg = match kind {
         BtnKind::Primary => t::accent(),
-        BtnKind::Secondary => t::ac(0x1C2538),
+        BtnKind::Secondary => t::ac(0x262420),
         BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.0),
-        BtnKind::Danger => t::bad().opacity(0.12),
-        BtnKind::Ok => t::ok().opacity(0.13),
+        BtnKind::Danger => t::bad().opacity(0.10),
+        BtnKind::Ok => t::ok().opacity(0.12),
     };
     let hover_bg = match kind {
-        BtnKind::Primary => t::ac(0x5558EB),
-        BtnKind::Secondary => t::ac(0x26324A),
-        BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.07),
-        BtnKind::Danger => t::bad().opacity(0.2),
-        BtnKind::Ok => t::ok().opacity(0.22),
+        BtnKind::Primary => t::accent_hover(),
+        BtnKind::Secondary => t::ac(0x333029),
+        BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.065),
+        BtnKind::Danger => t::bad().opacity(0.19),
+        BtnKind::Ok => t::ok().opacity(0.21),
     };
     let fg = match kind {
-        BtnKind::Primary => t::ac(0xFFFFFF),
+        BtnKind::Primary => t::accent_ink(),
         BtnKind::Secondary => t::text(),
         BtnKind::Ghost => t::text_sec(),
-        BtnKind::Danger => t::bad(),
-        BtnKind::Ok => t::ok(),
+        BtnKind::Danger => t::ac(0xF57B78),
+        BtnKind::Ok => t::ac(0x4AD897),
     };
     let border_c = match kind {
-        BtnKind::Primary => t::ac(0x818CF8).opacity(0.35),
-        BtnKind::Secondary => t::border(),
+        BtnKind::Primary => t::ac(0xFFD88A).opacity(0.5),
+        BtnKind::Secondary => t::ac(0xFFFFFF).opacity(0.085),
         BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.0),
-        BtnKind::Danger => t::bad().opacity(0.28),
-        BtnKind::Ok => t::ok().opacity(0.3),
+        BtnKind::Danger => t::bad().opacity(0.25),
+        BtnKind::Ok => t::ok().opacity(0.28),
+    };
+    let weight = match kind {
+        BtnKind::Primary => FontWeight::SEMIBOLD,
+        _ => FontWeight::MEDIUM,
     };
 
     let b = nsh_base::button()
@@ -172,23 +213,23 @@ where
         .gap(px(6.0))
         .px(pad_x)
         .py(pad_y)
-        .rounded(px(10.0))
+        .rounded(px(9.0))
         .border_curve(BorderCurve::Continuous)
         .bg(base_bg)
         .border(px(1.0))
         .border_color(border_c)
         .cursor_pointer()
         .transition_all()
-        .duration(180.0)
+        .duration(160.0)
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
         .hover(move |s| s.bg(hover_bg))
-        .focus_visible(|s| s.ring(px(2.0)).ring_color(t::ac(0x6366F1).opacity(0.55)))
-        .active(|s| s.scale(0.965).opacity(0.88))
+        .focus_visible(|s| s.ring(px(2.0)).ring_color(t::accent_soft().opacity(0.7)))
+        .active(|s| s.scale(0.97).opacity(0.92))
         .on_press(move || on_press())
         .child(
             text(label_s)
                 .text_size(px(font_size))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(weight)
                 .text_color(fg)
                 .number_of_lines(1),
         );
@@ -215,22 +256,22 @@ pub fn text_field(
         .h(px(height))
         .px(px(11.0))
         .py(px(8.0))
-        .bg(t::ac(0x0D1320))
+        .bg(t::well())
         .text_color(t::text())
-        .placeholder_color(t::hsla(0x6E7C96))
-        .caret_color(t::hsla(0x818CF8))
-        .selection_color(t::hsla_op(0x6366F1, 0.32))
+        .placeholder_color(t::hsla(0x8C8579))
+        .caret_color(t::hsla(0xF2A33B))
+        .selection_color(t::hsla_op(0xF2A33B, 0.28))
         .text_size(px(13.0))
-        .rounded(px(10.0))
+        .rounded(px(9.0))
         .border(px(1.0))
         .border_color(t::border())
         .transition_all()
         .duration(160.0)
-        .hover(|s| s.border_color(t::ac(0x3B4C73)))
+        .hover(|s| s.border_color(t::ac(0x4C453A)))
         .focus(|s| {
-            s.border_color(t::accent_soft())
-                .ring(px(2.0))
-                .ring_color(t::ac(0x6366F1).opacity(0.28))
+            s.border_color(t::accent())
+                .ring(px(2.5))
+                .ring_color(t::ac(0xF2A33B).opacity(0.22))
         })
         .test_id(test_id)
 }
@@ -249,12 +290,12 @@ pub fn select_pills(
     let mut row = view()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(3.0))
         .p(px(3.0))
-        .rounded(px(11.0))
-        .bg(t::ac(0x0E1421))
+        .rounded(px(10.0))
+        .bg(t::ac(0x11100E))
         .border(px(1.0))
-        .border_color(t::border());
+        .border_color(t::hairline());
 
     let mut kids: Vec<AnyElement> = Vec::new();
     for (v, l) in opts {
@@ -269,28 +310,28 @@ pub fn select_pills(
         };
         let item = nsh_base::button()
             .px(px(10.0))
-            .py(px(4.5))
-            .rounded(px(8.0))
+            .py(px(4.0))
+            .rounded(px(7.5))
             .cursor_pointer()
             .bg(move || {
                 if selected.get() == v_bg {
-                    t::ac(0x2A3762)
+                    t::ac(0x2F2A22)
                 } else {
                     t::ac(0xFFFFFF).opacity(0.0)
                 }
             })
             .transition_all()
-            .duration(160.0)
+            .duration(150.0)
             .ease_bezier(0.23, 1.0, 0.32, 1.0)
-            .active(|s| s.scale(0.96))
+            .active(|s| s.scale(0.97))
             .on_press(move || cb(v.clone()))
             .child(
                 text(l2)
-                    .text_size(px(12.0))
+                    .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
                         if selected.get() == v2 {
-                            t::ac(0xC7D2FE)
+                            t::accent_soft()
                         } else {
                             t::text_muted()
                         }
@@ -328,15 +369,15 @@ pub fn kv_row(label: &str, value: impl IntoReactive<SharedString>) -> View {
         )
 }
 
-pub fn empty_state(icon: &str, title: &str, subtitle: &str) -> View {
+pub fn empty_state(_icon: &str, title: &str, subtitle: &str) -> View {
     view()
         .flex_1()
         .min_h(px(220.0))
         .items_center()
         .justify_center()
-        .gap(px(8.0))
+        .gap(px(10.0))
         .py(px(30.0))
-        .child(text_label(icon.to_string(), 26.0, t::accent_soft()))
+        .child(brand_tile(46.0))
         .child(heading(title.to_string(), 15.0))
         .child(text_label(subtitle.to_string(), 12.0, t::text_muted()).text_center())
 }
@@ -368,7 +409,7 @@ pub fn modal_card(
                     .inset(px(0.0))
                     .w_full()
                     .h_full()
-                    .bg(t::ac(0x04070E).opacity(0.62)),
+                    .bg(t::ac(0x060504).opacity(0.66)),
             )
             .child(
                 card()
@@ -376,8 +417,9 @@ pub fn modal_card(
                     .max_w(px(width))
                     .max_h(px(max_height))
                     .z_index(1)
-                    .bg(t::ac(0x121927))
-                    .border_color(t::ac(0x334266))
+                    .bg(t::ac(0x1C1B18))
+                    .border_color(t::ac(0x453F35))
+                    .rounded(px(14.0))
                     .shadow_2xl()
                     .overflow_hidden()
                     .bind_motion(&m)
@@ -402,7 +444,7 @@ pub fn modal_header(
         .px(px(22.0))
         .py(px(16.0))
         .border_b(px(1.0))
-        .border_color(t::border())
+        .border_color(t::hairline())
         .child(
             view()
                 .flex_col()
@@ -428,6 +470,7 @@ pub fn toggle_btn(
     let active = std::rc::Rc::new(active);
     let active_bg = active.clone();
     let active_bd = active.clone();
+    let active_tx = active.clone();
     view()
         .flex_row()
         .items_center()
@@ -438,15 +481,15 @@ pub fn toggle_btn(
         .cursor_pointer()
         .bg(move || {
             if active_bg() {
-                t::ac(0x2A3762)
+                t::ac(0x2F291F)
             } else {
-                t::ac(0x1A2334)
+                t::ac(0x22201C)
             }
         })
         .border(px(1.0))
         .border_color(move || {
             if active_bd() {
-                t::ac(0x5B6BB8)
+                t::accent().opacity(0.45)
             } else {
                 t::border()
             }
@@ -459,7 +502,13 @@ pub fn toggle_btn(
             text(label)
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(t::text()),
+                .text_color(move || {
+                    if active_tx() {
+                        t::accent_soft()
+                    } else {
+                        t::text_sec()
+                    }
+                }),
         )
         .test_id(test_id)
 }
@@ -473,11 +522,45 @@ pub fn svg_icon(svg_markup: &str, size: f32) -> Svg {
     svg(ImageSrc::from(uri)).w(px(size)).h(px(size)).flex_none()
 }
 
+fn cached_svg_uri(svg_markup: &'static str) -> &'static str {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    static MARK_URI: OnceLock<String> = OnceLock::new();
+    static TILE_URI: OnceLock<String> = OnceLock::new();
+    let cell = if svg_markup.contains("wbTileBg") {
+        &TILE_URI
+    } else {
+        &MARK_URI
+    };
+    cell.get_or_init(|| {
+        format!(
+            "data:image/svg+xml;base64,{}",
+            STANDARD.encode(svg_markup.as_bytes())
+        )
+    })
+    .as_str()
+}
+
+pub fn brand_mark(size: f32) -> Svg {
+    svg(ImageSrc::from(cached_svg_uri(include_str!(
+        "../assets/logo-mark.svg"
+    ))))
+    .w(px(size))
+    .h(px(size))
+    .flex_none()
+}
+
+pub fn brand_tile(size: f32) -> Svg {
+    svg(ImageSrc::from(cached_svg_uri(include_str!(
+        "../assets/logo-mark-on-tile.svg"
+    ))))
+    .w(px(size))
+    .h(px(size))
+    .flex_none()
+}
+
 pub fn icon_paths(name: &str, color_hex: &str) -> String {
     let inner = match name {
-        "brand" => {
-            r#"<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>"#
-        }
+        "brand" => r#"<path d="M5 7l3.2 10L12 4l3.8 13L19 7" stroke-width="2.4"/>"#,
         "board" => {
             r#"<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="12" rx="1.5"/><rect x="17" y="4" width="4" height="8" rx="1.5"/>"#
         }
@@ -493,28 +576,51 @@ pub fn icon_paths(name: &str, color_hex: &str) -> String {
         }
         "sidebar" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>"#,
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        "search" => r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>"#,
+        "window" => {
+            r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M14 10l6-6M15 4h5v5"/>"#
+        }
+        "shield" => {
+            r#"<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/>"#
+        }
+        "terminal" => {
+            r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/>"#
+        }
+        "gate" => r#"<path d="M12 3l8 9-8 9-8-9 8-9z"/>"#,
         _ => r#"<circle cx="12" cy="12" r="8"/>"#,
     };
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{color_hex}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{color_hex}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"#
     )
 }
 
 pub fn status_pill_dynamic(status_fn: impl Fn() -> String + 'static) -> View {
     let sf = std::rc::Rc::new(status_fn);
     let sf_bg = sf.clone();
+    let sf_bd = sf.clone();
     let sf_txt = sf.clone();
     let sf_col = sf.clone();
+    let sf_dot = sf.clone();
     view()
         .flex_row()
         .items_center()
+        .gap(px(5.0))
         .px(px(8.0))
-        .py(px(2.0))
+        .py(px(2.5))
         .rounded_full()
         .bg(move || t::tone_bg(crate::types::status_tone(&sf_bg())))
+        .border(px(1.0))
+        .border_color(move || t::tone_color(crate::types::status_tone(&sf_bd())).opacity(0.22))
         .flex_none()
         .transition_colors()
         .duration(180.0)
+        .child(
+            view()
+                .size(px(5.5))
+                .rounded_full()
+                .bg(move || t::tone_color(crate::types::status_tone(&sf_dot())))
+                .flex_none(),
+        )
         .child(
             text(move || SharedString::from(crate::types::status_label_zh(&sf_txt())))
                 .text_size(px(10.5))

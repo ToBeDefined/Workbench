@@ -1,5 +1,7 @@
 # Workbench MyGo 原生桌面 UI 设计系统（零 WebView）
 
+> **【历史归档 · 已失效】** 本篇为早期 MyGo（Go）客户端阶段的设计稿；MyGo 已被纯 Rust NSH 客户端取代并删除。现行品牌、UI 与交互规范请以 **[`workbench-v2-design-system.md`](./workbench-v2-design-system.md)**、[`workbench-v2-ui-design.html`](./workbench-v2-ui-design.html)、[`workbench-v2-interactive.html`](./workbench-v2-interactive.html) 和 [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) 为准。
+
 > **2026-12-30 更新提示（重要）**：布局信息架构与主强调色已升级为**任务第一维度（Task-First）+ 墨蓝 `#0E131A` / 主蓝 `#3B7EF6` 色板**，现行规范与真实截图以 [`./task-first-ui-design.md`](./task-first-ui-design.md) 和 [`./ui-gallery.html`](./ui-gallery.html) 为准。本篇保留为早期「信号青绿 + 功能模块侧栏」版设计记录，其中全局 `ui.Theme` / `editor.Theme` / `DiffView` 尺寸与原生位图渲染等技术实践仍然有效。
 
 > **日期**：2026-12-30  

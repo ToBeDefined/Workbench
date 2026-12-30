@@ -215,12 +215,12 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 - 编译耗时（debug）：首次编译 NSH 核心依赖并链接可执行文件 **~33s**；改 UI 代码后增量 `cargo check` **~0.4–1.8s**。
 - 编译耗时（release，含 `lto = "thin"`）：首次全量 **2m08s**（产物可执行文件约 **27 MB**）。
 - 测试执行耗时：
-  - 纯 Rust `cargo test` 全套（11 单元测试 + 2 `Headless` UI 交互测试 + 2 实时推送/流式订阅集成测试 + 1 真 PTY 测试 + 1 UDS 断线重连测试 + 1 真实 TLS WSS 安全测试）合计 **约 15–25s**（其中 `Headless` UI 测试本身 **0.08s**、实时同步集成测试含真实 `wb-server` 与流式 fake-omp **~4s**、TLS WSS 安全测试 **~2.7s**）。
+  - 纯 Rust `cargo test` 全套（15 单元测试 + 2 `Headless` UI 交互测试 + 2 实时推送/流式订阅集成测试 + 1 真 PTY 测试 + 1 UDS 断线重连测试 + 1 真实 TLS WSS 安全测试）共 **22 项**，合计 **约 15–25s**（其中 `Headless` UI 测试本身 **0.08s**、实时同步集成测试含真实 `wb-server` 与流式 fake-omp **~4s**、TLS WSS 安全测试 **~2.7s**）。
   - `verify-e2e.sh` 端到端流程（含隔离 Server 预置自修复与门禁任务、离屏 AppKit 测试宿主增量构建、8 个 `.test.tsx` 用例及 17 张像素截图产出）全程 **约 60s**（其中 7 个核心 E2E 场景约 **48s**）。
 
 ## 8. 实测验收结论汇总（全部 AI 自行跑通，零人工参与）
 
-- `cargo test`（`apps/desktop`）：**18 项测试全部通过**（11 单元 + 2 纯 Rust `Headless` UI 交互 + 2 实时推送/流式订阅集成 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
+- `cargo test`（`apps/desktop`）：**22 项测试全部通过**（15 单元（含 4 组 Pipeline 轨道映射测试）+ 2 纯 Rust `Headless` UI 交互 + 2 实时推送/流式订阅集成 + 1 真 PTY + 1 UDS 断线重连 + 1 TLS WSS+DPoP+Scope+TOTP 安全集成；另 `wb-server` 内新增 UTF-8 边界单测通过）。
 - `bash apps/desktop/scripts/verify-e2e.sh`：输出 **`ALL_NSH_VERIFICATION_PASSED`**；`App.test.tsx` 1/1 + 离屏 AppKit E2E **7/7 全过**，产出 **17 张像素截图**（全部保存在 `docs/screenshots/nsh/`）。
 - 打包与签名：`apps/desktop/scripts/build-app.sh` 用 `workbench-desktop` release 二进制产出 **`dist/desktop/Workbench.app`**（包内可执行文件 `Contents/MacOS/Workbench`，标准 Bundle ID `dev.workbench.superagent`（沿用本机原安装身份），二进制约 **27 MB**，ad-hoc `codesign --verify` 通过，`.app` 二进制 `--self-test` 对临时真实 `wb-server` 返回 `{"ok":true,"engine":"rust-wb-server",...}`）。
 - `.app` 真实事件循环浸泡测试：以 `--background`（不抢键盘焦点）连接演示 `wb-server` 连续运行 **10 秒**存活正常，常驻 RSS **约 114 MB**，stderr **零 panic / 零 fatal**，`SIGTERM` 正常退出。
@@ -276,3 +276,20 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
   - 输入框补 `.focus` 发光描边 ring，按钮补 `.focus_visible` 键盘焦点环；`toggle_btn` 支持响应式 label，开关按钮统一显示 `✓ 已开启…` / `＋ 未开启…`。
 - **上下文胶囊自动预览**：首次切到「跨 Harness 胶囊」子标签自动触发 `preview_capsule()`，无需再手动点一次预览。
 
+
+
+---
+
+## 10. 品牌标识、Graphite & Ember 视觉重设计与设计交付物（第三轮，2026-12-30）
+
+本轮在 NSH 客户端上从零设计了品牌 Logo、视觉体系、UI 设计稿与可点击交互稿，并已全部落地到 `apps/desktop`：
+
+- **Logo「经纬织梭 Loom W」**：左经线暖岩灰 `#A99B85` + 右纬线琥珀金 `#F2A33B` 连续三折 W，中峰高于两翼。使用可复现的 CoreGraphics 脚本 `apps/desktop/scripts/render-brand-icons.swift` 生成 `AppIcon.icns` 与 PNG；SVG 母版在 `docs/design/brand/`。
+- **图标接入**：`build-app.sh` 将 `AppIcon.icns` / `AppIcon.png` 打入 `Contents/Resources` 并写 `CFBundleIconFile = AppIcon`（不设置 `CFBundleIconName`），每次打包自动 ad-hoc 重签；`main.rs` `resolve_app_icon()` 通过 `AppOptions.icon` 保证运行时 Dock 立即显示新图标；`nsh.json` 配置 `"icon"` 覆盖 `nsh run` / `nsh test` 开发宿主。应用内通过 `ui_kit::brand_tile()` / `brand_mark()` 用 `svg()` 渲染实色矢量 Logo（SVG 内不依赖 `<linearGradient>`，保证 NSH SVG 渲染一致）。
+- **主题与组件**：`theme.rs` 切换为「墨岩与琥珀 Graphite & Ember」色板（画布 `#131210`、侧栏 `#191815`、卡片 `#1D1C19`、深井 `#0F0E0C`、琥珀主色 `#F2A33B` 配深墨暗字 `#1B1307`、验收青玉 `#3CC98A`、风险珊瑚 `#EF6461`），`THEME_JSON` 同步给 Markdown/DiffView/Editor。`ui_kit.rs` 重构按钮 5 种语义、输入框琥珀焦点环、分段控件、状态胶囊（带小圆点）与卡片/深井样式；替换各视图残留冷蓝硬编码色为暖灰系。
+- **界面重构**：标题栏去重复状态胶囊与后缀，Omni 改为搜索框外观触发器，`+ 新建任务` 只保留顶部主按钮；侧栏改为等宽通栏分段筛选、任务行按优先级排序并仅对 `waiting_gate` 显示琥珀胶囊（其余显示相对时间）；工作台头部去卡片盒化，新增**四阶段 Pipeline 轨道**（`store_logic::mission_pipeline` 纯函数 + 4 组单元测试），子标签改为下划线激活样式；Gate 审批卡改为单一琥珀主按钮 + 暖灰次选项 + 珊瑚拒绝与深井命令块；时间线 Agent 消息去框、验收结论改为圆形图标徽章、底部插话 Dock 悬浮化。
+- **测试断言兼容**：保留了全部 E2E 与 Headless 测试依赖的 `test_id` 与精确文本（如 `Workbench`、`批准一次`、`◆ N 个门禁待你裁决 · 一键聚焦` / `显示全部`）；顺带修复 `workbench_e2e.test.tsx` 截图目录原先硬编码 `/tmp/wb-nsh-gallery` 的问题（现读 `WB_NSH_SHOTS` 环境变量，已在 `nsh.json` 白名单声明，`verify-e2e.sh` 任意输出目录均可完整通过）。
+- **交付物索引**：
+  - 高保真 UI 设计稿 HTML：[`../../docs/design/workbench-v2-ui-design.html`](../../docs/design/workbench-v2-ui-design.html)（7 张 1480×940 像素稿已导出至 `docs/design/ui-previews-v2/`）。
+  - 可点击交互稿 HTML：[`../../docs/design/workbench-v2-interactive.html`](../../docs/design/workbench-v2-interactive.html)（内嵌状态机模拟、一键自动闭环演示、TOTP/目录池互斥/胶囊/终端/多窗口交互；内嵌 `?selftest=1` 浏览器自测 8 组 24 条断言已全部通过）。
+  - 规范文档：[`../../docs/design/workbench-v2-design-system.md`](../../docs/design/workbench-v2-design-system.md)。

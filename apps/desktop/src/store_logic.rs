@@ -226,3 +226,193 @@ mod tests {
         );
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageState {
+    Pending,
+    Active,
+    Done,
+    Blocked,
+    Failed,
+}
+
+pub const PIPELINE_STAGE_LABELS: [&str; 4] = ["方案设计", "编码实现", "独立验证", "交付发布"];
+
+fn pipeline_hint_stage(h: &str) -> Option<usize> {
+    if [
+        "验证",
+        "测试",
+        "验收",
+        "verify",
+        "xcodebuild",
+        "gradlew",
+        "test -",
+    ]
+    .iter()
+    .any(|k| h.contains(k))
+    {
+        return Some(2);
+    }
+    if [
+        "git push",
+        "推送",
+        "门禁",
+        "merge",
+        "合并到",
+        "交付",
+        "draft mr",
+    ]
+    .iter()
+    .any(|k| h.contains(k))
+    {
+        return Some(3);
+    }
+    if [
+        "设计", "方案", "规划", "分析", "调研", "拆解", "plan", "design",
+    ]
+    .iter()
+    .any(|k| h.contains(k))
+    {
+        return Some(0);
+    }
+    if [
+        "实现",
+        "编码",
+        "重构",
+        "自修复",
+        "implement",
+        "self-heal",
+        "repair",
+    ]
+    .iter()
+    .any(|k| h.contains(k))
+    {
+        return Some(1);
+    }
+    None
+}
+
+pub fn mission_pipeline(status: &str, hint: &str) -> [StageState; 4] {
+    use StageState::*;
+    let h = hint.to_lowercase();
+    let idx = pipeline_hint_stage(&h);
+    match status {
+        "done" | "succeeded" | "completed" => [Done, Done, Done, Done],
+        "verifying" => [Done, Done, Active, Pending],
+        "repairing" => [Done, Active, Pending, Pending],
+        "ready" => [Active, Pending, Pending, Pending],
+        "queued" | "queued_lease" | "pending" | "" => [Pending, Pending, Pending, Pending],
+        "failed" | "error" => {
+            let i = idx.unwrap_or(1);
+            std::array::from_fn(|s| {
+                if s < i {
+                    Done
+                } else if s == i {
+                    Failed
+                } else {
+                    Pending
+                }
+            })
+        }
+        "waiting_gate" | "paused" | "stagnated" => {
+            let i = idx.unwrap_or(1);
+            std::array::from_fn(|s| {
+                if s < i {
+                    Done
+                } else if s == i {
+                    Blocked
+                } else {
+                    Pending
+                }
+            })
+        }
+        _ => {
+            let i = idx.unwrap_or(1);
+            std::array::from_fn(|s| {
+                if s < i {
+                    Done
+                } else if s == i {
+                    Active
+                } else {
+                    Pending
+                }
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod pipeline_tests {
+    use super::*;
+
+    #[test]
+    fn pipeline_done_completes_all_stages() {
+        assert_eq!(
+            mission_pipeline("done", ""),
+            [
+                StageState::Done,
+                StageState::Done,
+                StageState::Done,
+                StageState::Done
+            ]
+        );
+    }
+
+    #[test]
+    fn pipeline_running_and_repair_and_verify_stages() {
+        assert_eq!(
+            mission_pipeline("running", "正在编码实现 SwiftUI 页面"),
+            [
+                StageState::Done,
+                StageState::Active,
+                StageState::Pending,
+                StageState::Pending
+            ]
+        );
+        assert_eq!(
+            mission_pipeline("verifying", "运行独立验收"),
+            [
+                StageState::Done,
+                StageState::Done,
+                StageState::Active,
+                StageState::Pending
+            ]
+        );
+        assert_eq!(
+            mission_pipeline("repairing", "自修复第 2 轮"),
+            [
+                StageState::Done,
+                StageState::Active,
+                StageState::Pending,
+                StageState::Pending
+            ]
+        );
+    }
+
+    #[test]
+    fn pipeline_gate_delivery_and_verify_block_at_right_node() {
+        let push_gate = mission_pipeline("waiting_gate", "允许推送 git push origin release/v2.4");
+        assert_eq!(push_gate[3], StageState::Blocked);
+        assert_eq!(push_gate[2], StageState::Done);
+
+        let test_gate = mission_pipeline("waiting_gate", "xcodebuild test -scheme Pay");
+        assert_eq!(test_gate[2], StageState::Blocked);
+        assert_eq!(test_gate[1], StageState::Done);
+    }
+
+    #[test]
+    fn pipeline_failed_marks_failed_node_and_queued_all_pending() {
+        let failed = mission_pipeline("failed", "独立验证未通过 ./verify.sh");
+        assert_eq!(failed[2], StageState::Failed);
+        assert_eq!(failed[1], StageState::Done);
+        assert_eq!(
+            mission_pipeline("queued", ""),
+            [
+                StageState::Pending,
+                StageState::Pending,
+                StageState::Pending,
+                StageState::Pending
+            ]
+        );
+    }
+}

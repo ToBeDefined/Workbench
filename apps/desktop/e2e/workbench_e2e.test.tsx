@@ -4,7 +4,7 @@
 
 import { expect, open, test } from "nsh/test";
 
-const SHOTS = "/tmp/wb-nsh-gallery";
+const SHOTS = (process.env as Record<string, string>).WB_NSH_SHOTS || "/tmp/wb-nsh-gallery";
 
 test("01 task workspace loads live missions and pins Gate banner across tabs", async () => {
   const app = await open("..", { width: 1480, height: 940, colorScheme: "dark" });

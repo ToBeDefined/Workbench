@@ -45,7 +45,7 @@ echo "==> [4/5] Pure Rust cargo Headless smoke + platform AppKit headless E2E (o
 (cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" \
   "$NSH_BIN" test App.test.tsx --target macos --headless)
 
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" \
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" \
   "$NSH_BIN" test e2e/workbench_e2e.test.tsx --target macos --headless)
 
 echo "==> [5/5] Assert expected gallery screenshots were produced"

@@ -31,6 +31,8 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS" "$CONTENTS/Resources"
 cp "$BIN" "$MACOS/Workbench"
 chmod 755 "$MACOS/Workbench"
+cp "$ROOT/assets/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+cp "$ROOT/assets/AppIcon.png" "$CONTENTS/Resources/AppIcon.png"
 
 cat > "$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -44,6 +46,7 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundleShortVersionString</key><string>1.0.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>Workbench</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>

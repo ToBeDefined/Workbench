@@ -421,7 +421,7 @@ fn capsule_view(st: Store) -> View {
             .child(
                 view()
                     .flex_1()
-                    .bg(t::ac(0x0B111C))
+                    .bg(t::ac(0x0F0E0C))
                     .rounded(px(10.0))
                     .p(px(12.0))
                     .overflow_hidden()

@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "build": 1,
   "appearance": "dark",
+  "icon": "assets/AppIcon.png",
   "rust": ".",
   "root": "App",
   "capabilities": {
@@ -22,7 +23,8 @@
       "env": [
         "WORKBENCH_CORE_SOCKET",
         "WB_CORE_SOCKET",
-        "WB_NSH_E2E_REPO"
+        "WB_NSH_E2E_REPO",
+        "WB_NSH_SHOTS"
       ]
     }
   }

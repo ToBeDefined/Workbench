@@ -1,12 +1,10 @@
 use crate::state::{Store, now_ms};
 use crate::theme as t;
-use crate::types::{TaskSummary, status_label_zh, status_tone};
+use crate::types::{TaskSummary, status_label_zh};
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
 
 pub fn task_sidebar(st: Store) -> View {
-    let st_plus = st.clone();
-    let st_badge = st.clone();
     let header = view()
         .flex_row()
         .items_center()
@@ -19,41 +17,35 @@ pub fn task_sidebar(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::heading("任务", 14.0))
-                .child(k::pill(
-                    move || k::sh(st_badge.overview.get().missions.len().to_string()),
-                    "accent",
-                )),
+                .child(k::heading("任务", 13.5))
+                .child(
+                    view()
+                        .px(px(7.0))
+                        .py(px(1.0))
+                        .rounded_full()
+                        .bg(t::ac(0x27241E))
+                        .child(
+                            text(move || k::sh(st.overview.get().missions.len().to_string()))
+                                .text_size(px(10.5))
+                                .font_family("SF Mono, Menlo, monospace")
+                                .text_color(t::text_sec()),
+                        ),
+                ),
         )
-        .child(k::btn_small(
-            "+ 新建任务",
-            k::BtnKind::Primary,
-            "btn-new-task",
-            move || {
-                st_plus.open_composer();
-            },
-        ));
+        .child(k::kbd_hint("⌘N"));
 
     let search_box = view().px(px(12.0)).pb(px(8.0)).child(k::text_field(
         st.task_search,
-        "搜索任务标题 / 目标 / 目录…",
+        "搜索任务、目标或目录…",
         "input-task-search",
         false,
-        34.0,
+        32.0,
     ));
 
-    let st_filter = st.clone();
     let filter_row = view()
         .px(px(12.0))
-        .pb(px(10.0))
-        .border_b(px(1.0))
-        .border_color(t::border())
-        .child(k::select_pills(
-            &[("all", "全部"), ("gates", "待审批"), ("active", "进行中")],
-            st_filter.task_filter,
-            move |v| st_filter.task_filter.set(v),
-            "filter-task-",
-        ));
+        .pb(px(8.0))
+        .child(filter_segmented(st.task_filter));
 
     let st_each = st.clone();
     let st_row = st.clone();
@@ -61,8 +53,9 @@ pub fn task_sidebar(st: Store) -> View {
     let list = scroll().flex_1().w_full().child(
         view()
             .flex_col()
-            .gap(px(4.0))
-            .p(px(8.0))
+            .gap(px(3.0))
+            .px(px(8.0))
+            .py(px(4.0))
             .child(each(
                 move || filter_missions(&st_each),
                 |m: &TaskSummary| m.id.clone(),
@@ -74,7 +67,7 @@ pub fn task_sidebar(st: Store) -> View {
                 move || filter_missions(&st_hint).is_empty(),
                 move || {
                     view()
-                        .py(px(18.0))
+                        .py(px(20.0))
                         .px(px(10.0))
                         .items_center()
                         .child(
@@ -89,13 +82,13 @@ pub fn task_sidebar(st: Store) -> View {
     );
 
     view()
-        .w(px(272.0))
-        .min_w(px(272.0))
+        .w(px(276.0))
+        .min_w(px(276.0))
         .h_full()
         .flex_col()
         .bg(t::bg_side())
         .border_r(px(1.0))
-        .border_color(t::border())
+        .border_color(t::hairline())
         .child(header)
         .child(search_box)
         .child(filter_row)
@@ -132,123 +125,181 @@ fn filter_missions(st: &Store) -> Vec<TaskSummary> {
 
 fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
     let id_for_press = item.get().id;
-    let st_sel = st.clone();
-    let st_bg = st.clone();
-    let st_border = st.clone();
+    let st_press = st.clone();
     let st_hover = st.clone();
-    let st_dot = item;
-    let st_title = item;
-    let st_status = item;
-    let st_phase = item;
-    let st_driver = item;
-    let st_meta = item;
+    let st_title_col = st.clone();
+    let st_bg = st.clone();
+    let st_bd = st.clone();
 
     view()
         .w_full()
-        .flex_col()
-        .gap(px(5.0))
-        .px(px(11.0))
-        .py(px(10.0))
-        .rounded(px(11.0))
+        .flex_row()
+        .items_start()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .py(px(9.5))
+        .rounded(px(10.0))
         .border_curve(BorderCurve::Continuous)
+        .border(px(1.0))
         .cursor_pointer()
         .bg(move || {
-            if st_bg.selected_id.get() == st_dot.get().id {
-                t::ac(0x1E2A47)
+            if st_bg.selected_id.get() == item.get().id {
+                t::accent_tint(0.11)
             } else {
                 t::ac(0xFFFFFF).opacity(0.0)
             }
         })
-        .border(px(1.0))
         .border_color(move || {
-            if st_border.selected_id.get() == st_dot.get().id {
-                t::ac(0x4F5D99).opacity(0.65)
+            if st_bd.selected_id.get() == item.get().id {
+                t::accent().opacity(0.26)
             } else {
                 t::ac(0xFFFFFF).opacity(0.0)
             }
         })
         .transition_all()
-        .duration(170.0)
+        .duration(160.0)
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
         .hover(move |s| {
-            if st_hover.selected_id.get() != st_dot.get().id {
-                s.bg(t::ac(0xFFFFFF).opacity(0.04))
+            if st_hover.selected_id.get() != item.get().id {
+                s.bg(t::ac(0xFFFFFF).opacity(0.035))
             } else {
                 s
             }
         })
-        .on_press(move || st_sel.select_task(&id_for_press))
+        .on_press(move || st_press.select_task(&id_for_press))
         .child(
             view()
+                .w(px(14.0))
+                .pt(px(3.0))
                 .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(status_dot(move || status_tone(&st_dot.get().status)))
-                .child(
-                    text(move || k::sh(st_title.get().title))
-                        .text_size(px(12.8))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t::text())
-                        .number_of_lines(1)
-                        .flex_1(),
-                )
-                .child(k::status_pill_dynamic(move || st_status.get().status)),
-        )
-        .child(
-            text(move || {
-                let m = st_phase.get();
-                let lbl = status_label_zh(&m.status);
-                let p = if !m.phase_text.is_empty()
-                    && m.phase_text != lbl
-                    && m.phase_text.chars().count() > 6
-                {
-                    m.phase_text.clone()
-                } else {
-                    m.objective
-                };
-                k::sh(crate::timeline::truncate_chars(&p, 58))
-            })
-            .text_size(px(11.2))
-            .text_color(t::text_muted())
-            .number_of_lines(1),
+                .justify_center()
+                .flex_none()
+                .child(status_indicator(item)),
         )
         .child(
             view()
-                .flex_row()
-                .items_center()
-                .justify_between()
+                .flex_1()
+                .flex_col()
+                .gap(px(4.0))
                 .child(
-                    text(move || {
-                        k::sh(crate::timeline::driver_label(&st_driver.get().driver_kind))
-                    })
-                    .text_size(px(10.5))
-                    .font_family("Menlo, monospace")
-                    .text_color(t::accent_soft()),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.0))
+                        .child(
+                            text(move || k::sh(item.get().title))
+                                .text_size(px(12.8))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || {
+                                    if st_title_col.selected_id.get() == item.get().id {
+                                        t::text()
+                                    } else {
+                                        t::ac(0xE4DFD5)
+                                    }
+                                })
+                                .number_of_lines(1)
+                                .flex_1(),
+                        )
+                        .child(row_right_meta(item)),
                 )
                 .child(
                     text(move || {
-                        let m = st_meta.get();
-                        k::sh(format!(
-                            "#{}/{} · ${:.2}",
-                            m.attempt, m.max_attempts, m.spent_usd
-                        ))
+                        let m = item.get();
+                        let lbl = status_label_zh(&m.status);
+                        let p = if !m.phase_text.is_empty()
+                            && m.phase_text != lbl
+                            && m.phase_text.chars().count() > 4
+                        {
+                            m.phase_text.clone()
+                        } else {
+                            m.objective.clone()
+                        };
+                        k::sh(crate::timeline::truncate_chars(&p, 48))
                     })
-                    .text_size(px(10.5))
-                    .text_color(t::text_muted()),
+                    .text_size(px(11.2))
+                    .text_color(t::text_muted())
+                    .number_of_lines(1),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            text(move || {
+                                k::sh(crate::timeline::driver_label(&item.get().driver_kind))
+                            })
+                            .text_size(px(10.5))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::ac(0xC9A56B)),
+                        )
+                        .child(
+                            text(move || {
+                                let m = item.get();
+                                k::sh(format!(
+                                    "#{}/{} · ${:.2}",
+                                    m.attempt, m.max_attempts, m.spent_usd
+                                ))
+                            })
+                            .text_size(px(10.5))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::text_muted()),
+                        ),
                 ),
         )
 }
 
-fn status_dot(tone_fn: impl Fn() -> &'static str + 'static) -> View {
-    let tone_fn = std::rc::Rc::new(tone_fn);
-    let tone_bg = tone_fn.clone();
+fn status_indicator(item: ReadSignal<TaskSummary>) -> AnyElement {
+    let is_gate = item.get().status == "waiting_gate";
+    if is_gate {
+        return view()
+            .w_full()
+            .items_center()
+            .justify_center()
+            .child(text("◆").text_size(px(10.5)).text_color(t::warn()))
+            .into_element();
+    }
     view()
-        .size(px(8.0))
-        .rounded_full()
-        .bg(move || t::tone_color(tone_bg()))
+        .pt(px(2.0))
+        .w_full()
+        .flex_row()
+        .justify_center()
+        .child(view().size(px(7.5)).rounded_full().bg(move || {
+            match crate::types::status_tone(&item.get().status) {
+                "accent" => t::accent(),
+                "ok" => t::ok(),
+                "bad" => t::bad(),
+                "warn" => t::warn(),
+                _ => t::text_muted(),
+            }
+        }))
+        .into_element()
+}
+
+fn row_right_meta(item: ReadSignal<TaskSummary>) -> AnyElement {
+    if item.get().status == "waiting_gate" {
+        return k::pill("待审批", "warn").into_element();
+    }
+    text(move || k::sh(time_ago_cn(item.get().updated_at)))
+        .text_size(px(10.0))
+        .text_color(t::text_muted())
         .flex_none()
-        .transition_colors()
-        .duration(200.0)
+        .into_element()
+}
+
+pub fn time_ago_cn(ts_ms: i64) -> String {
+    let now = now_ms() as i64;
+    let diff = ((now - ts_ms).max(0)) / 1000;
+    if diff < 60 {
+        "刚刚".to_string()
+    } else if diff < 3600 {
+        format!("{} 分钟前", diff / 60)
+    } else if diff < 86400 {
+        format!("{} 小时前", diff / 3600)
+    } else {
+        format!("{} 天前", diff / 86400)
+    }
 }
 
 fn utility_section(st: Store) -> View {
@@ -260,6 +311,14 @@ fn utility_section(st: Store) -> View {
         ("settings", "settings", "连接与设置"),
     ];
     let mut kids: Vec<AnyElement> = Vec::new();
+    kids.push(
+        view()
+            .px(px(12.0))
+            .pt(px(8.0))
+            .pb(px(4.0))
+            .child(k::text_label("工具与资源", 10.5, t::text_muted()))
+            .into_element(),
+    );
     for (id, icon, label) in items {
         kids.push(button_row(st.clone(), id, icon, label).into_element());
     }
@@ -270,10 +329,17 @@ fn utility_section(st: Store) -> View {
         .flex_row()
         .items_center()
         .justify_between()
-        .px(px(8.0))
+        .px(px(10.0))
         .pt(px(6.0))
-        .pb(px(2.0))
-        .child(k::text_label("独立窗口", 10.5, t::text_muted()))
+        .pb(px(3.0))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(k::svg_icon(&k::icon_paths("window", "#8C8579"), 12.0))
+                .child(k::text_label("独立窗口", 10.5, t::text_muted())),
+        )
         .child(
             view()
                 .flex_row()
@@ -298,37 +364,39 @@ fn utility_section(st: Store) -> View {
 
     view()
         .flex_col()
-        .gap(px(2.0))
+        .gap(px(1.0))
         .p(px(8.0))
         .border_t(px(1.0))
-        .border_color(t::border())
+        .border_color(t::hairline())
         .children(kids)
         .child(win_row)
 }
 
 fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> View {
     let st_bg = st.clone();
+    let st_tx = st.clone();
     let st_press = st.clone();
     let id_press = id.to_string();
     let id_bg = id.to_string();
-    let icon_svg = k::icon_paths(icon_name, "#818CF8");
+    let id_tx = id.to_string();
+    let icon_svg = k::icon_paths(icon_name, "#B3A48C");
     let label_s = label.to_string();
     view()
         .flex_row()
         .items_center()
         .gap(px(10.0))
         .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(9.0))
+        .py(px(6.5))
+        .rounded(px(8.0))
         .cursor_pointer()
         .bg(move || {
             if st_bg.active_tab.get() == id_bg {
-                t::ac(0x222D48)
+                t::accent_tint(0.10)
             } else {
                 t::ac(0xFFFFFF).opacity(0.0)
             }
         })
-        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.05)))
+        .hover(|s| s.bg(t::ac(0xFFFFFF).opacity(0.04)))
         .transition_colors()
         .duration(150.0)
         .on_press(move || st_press.set_tab(&id_press))
@@ -336,23 +404,16 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> View {
         .child(
             text(label_s)
                 .text_size(px(12.2))
-                .text_color(t::text_sec())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if st_tx.active_tab.get() == id_tx {
+                        t::accent_soft()
+                    } else {
+                        t::text_sec()
+                    }
+                })
                 .flex_1(),
         )
-}
-
-pub fn time_ago_cn(ts_ms: i64) -> String {
-    let now = now_ms() as i64;
-    let diff = ((now - ts_ms).max(0)) / 1000;
-    if diff < 60 {
-        "刚刚".to_string()
-    } else if diff < 3600 {
-        format!("{} 分钟前", diff / 60)
-    } else if diff < 86400 {
-        format!("{} 小时前", diff / 3600)
-    } else {
-        format!("{} 天前", diff / 86400)
-    }
 }
 
 fn gate_focus_banner(st: Store) -> AnyElement {
@@ -365,15 +426,19 @@ fn gate_focus_banner(st: Store) -> AnyElement {
             let st_sub = st.clone();
             view()
                 .mx(px(10.0))
-                .mt(px(8.0))
+                .mt(px(2.0))
+                .mb(px(6.0))
                 .px(px(10.0))
-                .py(px(6.0))
+                .py(px(7.0))
                 .rounded(px(9.0))
                 .bg(t::warn().opacity(0.10))
                 .border(px(1.0))
-                .border_color(t::warn().opacity(0.32))
+                .border_color(t::warn().opacity(0.28))
                 .cursor_pointer()
-                .hover(|s| s.bg(t::warn().opacity(0.16)))
+                .hover(|s| {
+                    s.bg(t::warn().opacity(0.17))
+                        .border_color(t::warn().opacity(0.45))
+                })
                 .transition_colors()
                 .duration(150.0)
                 .on_press(move || {
@@ -396,11 +461,64 @@ fn gate_focus_banner(st: Store) -> AnyElement {
                         k::sh(format!("◆ {n} 个门禁待你裁决 · {action}"))
                     })
                     .text_size(px(11.2))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t::warn()),
                 )
                 .into_element()
         },
     )
     .into_element()
+}
+
+fn filter_segmented(selected: Signal<String>) -> View {
+    let mut row = view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .p(px(3.0))
+        .rounded(px(10.0))
+        .bg(t::ac(0x11100E))
+        .border(px(1.0))
+        .border_color(t::hairline());
+    for (v, l) in [("all", "全部"), ("gates", "待审批"), ("active", "进行中")] {
+        let v_bg = v.to_string();
+        let v_tx = v.to_string();
+        let v_cb = v.to_string();
+        let sel_bg = selected;
+        let sel_tx = selected;
+        row = row.child(
+            nsh_base::button()
+                .flex_1()
+                .justify_center()
+                .items_center()
+                .py(px(5.0))
+                .rounded(px(7.5))
+                .cursor_pointer()
+                .bg(move || {
+                    if sel_bg.get() == v_bg {
+                        t::ac(0x2F2A22)
+                    } else {
+                        t::ac(0xFFFFFF).opacity(0.0)
+                    }
+                })
+                .transition_all()
+                .duration(150.0)
+                .on_press(move || selected.set(v_cb.to_string()))
+                .test_id(&format!("filter-task-{v}"))
+                .child(
+                    text(l.to_string())
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || {
+                            if sel_tx.get() == v_tx {
+                                t::accent_soft()
+                            } else {
+                                t::text_muted()
+                            }
+                        }),
+                ),
+        );
+    }
+    row
 }

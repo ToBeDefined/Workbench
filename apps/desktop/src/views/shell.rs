@@ -221,43 +221,52 @@ fn status_strip(st: Store) -> View {
         .px(px(14.0))
         .bg(t::bg_side())
         .border_t(px(1.0))
-        .border_color(t::border())
+        .border_color(t::hairline())
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(14.0))
                 .child(
-                    text(move || {
-                        if st_txt.connected.get() {
-                            k::sh(format!(
-                                "● 已连接 wb-server · {}",
-                                st_txt.conn_endpoint.get()
-                            ))
-                        } else {
-                            k::sh("○ 正在连接 wb-server…".to_string())
-                        }
-                    })
-                    .text_size(px(10.8))
-                    .text_color(move || {
-                        if st_col.connected.get() {
-                            t::ok()
-                        } else {
-                            t::warn()
-                        }
-                    }),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(view().size(px(6.0)).rounded_full().bg(move || {
+                            if st_col.connected.get() {
+                                t::ok()
+                            } else {
+                                t::warn()
+                            }
+                        }))
+                        .child(
+                            text(move || {
+                                if st_txt.connected.get() {
+                                    k::sh("wb-server 已连接".to_string())
+                                } else {
+                                    k::sh("正在连接 wb-server…".to_string())
+                                }
+                            })
+                            .text_size(px(10.8))
+                            .text_color(move || {
+                                if st_col.connected.get() {
+                                    t::text_sec()
+                                } else {
+                                    t::warn()
+                                }
+                            }),
+                        ),
                 )
                 .child(k::text_label(
-                    "⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务",
+                    "⌘K 派发 · ⌘B 侧栏 · ⌘N 新建 · ⌘↵ 执行",
                     10.5,
                     t::text_muted(),
                 )),
         )
         .child(
-            text("Rust wb-server  ·  NSH 原生桌面  ·  零 WebView / 零 QuickJS")
+            text("任务第一维度 · 自主闭环工作台")
                 .text_size(px(10.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t::accent_soft()),
+                .text_color(t::text_muted()),
         )
 }
 
@@ -287,7 +296,7 @@ fn toast_overlay(st: Store) -> AnyElement {
                         .gap(px(10.0))
                         .px(px(14.0))
                         .py(px(10.0))
-                        .bg(t::ac(0x1A2336))
+                        .bg(t::ac(0x24211B))
                         .border_color(move || t::tone_color(&st_d.notice_tone.get()).opacity(0.45))
                         .shadow_lg()
                         .child(
