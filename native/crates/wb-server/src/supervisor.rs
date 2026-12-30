@@ -28,6 +28,7 @@ pub struct TaskRuntime {
     pub allowed_signatures: parking_lot::Mutex<HashSet<String>>,
     pub cancel_signal: Arc<AtomicBool>,
     pub wf_notify: tokio::sync::Notify,
+    pub node_cancels: parking_lot::Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 struct LoopGuard {
@@ -86,6 +87,7 @@ impl Supervisor {
             allowed_signatures: parking_lot::Mutex::new(HashSet::new()),
             cancel_signal: Arc::new(AtomicBool::new(false)),
             wf_notify: tokio::sync::Notify::new(),
+            node_cancels: parking_lot::Mutex::new(HashMap::new()),
         });
         map.insert(task_id.to_string(), rt.clone());
         rt
@@ -1184,7 +1186,16 @@ impl Supervisor {
             "budget" => {
                 let ctx = state.store.get_gate_context(&gate.id).await;
                 if ctx.get("workflowBudget").and_then(Value::as_bool).unwrap_or(false) {
-                    self.get_or_create_rt(tid).await.wf_notify.notify_waiters();
+                    let rt = self.get_or_create_rt(tid).await;
+                    rt.wf_notify.notify_waiters();
+                    if !rt.flags.loop_running.load(Ordering::SeqCst) {
+                        if choice == "abort" {
+                            self.cancel_task(state, tid).await.ok();
+                        } else {
+                            state.store.patch_task(tid, json!({ "status": "ready" })).await.ok();
+                            self.spawn_loop(state.clone(), tid, None).await.ok();
+                        }
+                    }
                     return;
                 }
                 if choice == "continue_more" {
@@ -1262,16 +1273,28 @@ impl Supervisor {
                 let rt = self.get_or_create_rt(tid).await;
                 rt.wf_notify.notify_waiters();
                 if choice == "abort" {
+                    state.store.mark_gates_consumed(&[gate.id.clone()]).await.ok();
                     rt.flags.cancel_requested.store(true, Ordering::SeqCst);
                     rt.cancel_signal.store(true, Ordering::SeqCst);
                     if !rt.flags.loop_running.load(Ordering::SeqCst) {
                         self.cancel_task(state, tid).await.ok();
                     }
                 } else {
-                    state.store.patch_task(tid, json!({ "status": "running" })).await.ok();
+                    if cur_status != "failed" {
+                        state.store.patch_task(tid, json!({ "status": "running" })).await.ok();
+                    }
                     if !rt.flags.loop_running.load(Ordering::SeqCst) {
+                        state.store.patch_task(tid, json!({ "status": "ready" })).await.ok();
                         self.spawn_loop(state.clone(), tid, None).await.ok();
                     }
+                }
+            }
+            "workflow_approval" => {
+                let rt = self.get_or_create_rt(tid).await;
+                rt.wf_notify.notify_waiters();
+                if !rt.flags.loop_running.load(Ordering::SeqCst) && !matches!(cur_status.as_str(), "done" | "cancelled" | "failed") {
+                    state.store.patch_task(tid, json!({ "status": "ready" })).await.ok();
+                    self.spawn_loop(state.clone(), tid, None).await.ok();
                 }
             }
             "infra_paused" | "pool_exhausted" | "device_busy" => {
@@ -1359,6 +1382,20 @@ impl Supervisor {
         Ok(json!({ "ok": true, "taskId": task_id, "targetDriverKind": target_driver_kind, "driverKind": new_driver_kind, "mode": task.mode, "estimatedTokens": cap.estimated_tokens }))
     }
 
+    pub async fn cancel_running_workflow_nodes(&self, task_id: &str, node_ids: &[String]) {
+        if node_ids.is_empty() { return; }
+        let rt = self.get_or_create_rt(task_id).await;
+        {
+            let map = rt.node_cancels.lock();
+            for nid in node_ids {
+                if let Some(flag) = map.get(nid) {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        rt.wf_notify.notify_waiters();
+    }
+
     pub async fn apply_workflow_mutation(
         self: &Arc<Self>,
         state: &Arc<AppState>,
@@ -1373,6 +1410,9 @@ impl Supervisor {
             task_id, expected_graph_version, idempotency_key, actor, reason, ops,
         ).await?;
 
+        let cancel_node_ids: Vec<String> = res.get("cancelRunningNodeIds").and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect()).unwrap_or_default();
+        self.cancel_running_workflow_nodes(task_id, &cancel_node_ids).await;
         for cid in &cancel_child_task_ids {
             self.cancel_task(state, cid).await.ok();
         }
@@ -1390,10 +1430,82 @@ impl Supervisor {
             }
         }
         let runtime_rows = state.store.list_workflow_nodes(task_id).await;
+        let child_map = state.store.child_runtime_map(task_id).await;
         let merged_nodes = res.get("spec").cloned().and_then(|sv| serde_json::from_value::<crate::workflow::WorkflowSpec>(sv).ok())
-            .map(|sp| crate::workflow::merge_workflow_nodes(&sp, &runtime_rows)).unwrap_or(runtime_rows);
+            .map(|sp| crate::workflow::merge_workflow_nodes_with_children(&sp, &runtime_rows, &child_map)).unwrap_or(runtime_rows);
         if let Some(obj) = res.as_object_mut() {
             obj.insert("nodes".into(), Value::Array(merged_nodes));
+        }
+        state.hub.publish_push("overview", json!({ "reason": "workflow_graph_mutated", "taskId": task_id, "graphVersion": res.get("graphVersion") }));
+        Ok(res)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn apply_workflow_spec(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        task_id: &str,
+        expected_graph_version: Option<i64>,
+        idempotency_key: Option<String>,
+        actor: &str,
+        reason: &str,
+        target_spec: crate::workflow::WorkflowSpec,
+        layout: Option<Value>,
+        opts: crate::workflow_edit::ApplySpecOptions,
+        start: bool,
+    ) -> RpcResult<Value> {
+        let target_for_closure = target_spec.clone();
+        let (mut res, cancel_child_task_ids, should_start_loop) = state.store.transact_workflow_graph(
+            task_id, expected_graph_version, idempotency_key, actor, reason, start,
+            move |cur_spec, cur_rows, _cur_gv| {
+                let (plan, diff) = crate::workflow_edit::plan_apply_spec(cur_spec, cur_rows, &target_for_closure, &opts)?;
+                let diff_summary = diff.get("summary").cloned().unwrap_or(Value::Null);
+                let ops_json = json!([{ "op": "applySpec", "summary": diff_summary }]);
+                let extra = json!({ "diff": diff, "applied": true });
+                Ok(crate::store::PlannedTxOutput {
+                    plan, ops_json, layout, extra_result: Some(extra),
+                })
+            },
+        ).await?;
+
+        let cancel_node_ids: Vec<String> = res.get("cancelRunningNodeIds").and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect()).unwrap_or_default();
+        self.cancel_running_workflow_nodes(task_id, &cancel_node_ids).await;
+        for cid in &cancel_child_task_ids {
+            self.cancel_task(state, cid).await.ok();
+        }
+
+        let rt = self.get_or_create_rt(task_id).await;
+        rt.wf_notify.notify_waiters();
+
+        let task_now = state.store.get_task(task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+        let detected = crate::verify::detect_verify_commands(std::path::Path::new(&task_now.effective_cwd));
+        let preflight_spec = res.get("spec").cloned().and_then(|v| serde_json::from_value::<crate::workflow::WorkflowSpec>(v).ok()).unwrap_or(target_spec);
+        let preflight = crate::workflow_validate::validate_workflow_spec(&preflight_spec, &crate::workflow_validate::ValidateContext {
+            mode: "instance".into(),
+            base_cwd: Some(task_now.effective_cwd.clone()),
+            verify_commands: task_now.verify_commands.clone(),
+            detected_commands: detected,
+            has_parent_mobile: task_now.mode == "workflow" && state.store.get_task_mobile_spec(task_id).await.is_some(),
+        });
+
+        if start && !rt.flags.loop_running.load(Ordering::SeqCst) {
+            let has_pending = state.store.list_workflow_nodes(task_id).await.iter().any(|r| r.get("status").and_then(Value::as_str) == Some("pending"));
+            if should_start_loop || has_pending {
+                if !matches!(task_now.status.as_str(), "running" | "verifying" | "repairing") {
+                    state.store.patch_task(task_id, json!({ "status": "ready" })).await.ok();
+                }
+                self.spawn_loop(state.clone(), task_id, None).await.ok();
+            }
+        }
+
+        let runtime_rows = state.store.list_workflow_nodes(task_id).await;
+        let child_map = state.store.child_runtime_map(task_id).await;
+        let merged_nodes = res.get("spec").cloned().and_then(|sv| serde_json::from_value::<crate::workflow::WorkflowSpec>(sv).ok())
+            .map(|sp| crate::workflow::merge_workflow_nodes_with_children(&sp, &runtime_rows, &child_map)).unwrap_or(runtime_rows);
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("nodes".into(), Value::Array(merged_nodes));
+            obj.insert("preflight".into(), serde_json::to_value(&preflight).unwrap_or(Value::Null));
         }
         state.hub.publish_push("overview", json!({ "reason": "workflow_graph_mutated", "taskId": task_id, "graphVersion": res.get("graphVersion") }));
         Ok(res)

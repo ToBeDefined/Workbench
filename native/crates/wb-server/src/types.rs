@@ -280,6 +280,12 @@ pub struct LaunchRequest {
     pub mobile: Option<crate::mobile::MobileVerifySpec>,
     #[serde(default)]
     pub workflow_spec: Option<serde_json::Value>,
+    #[serde(default)]
+    pub template_id: Option<String>,
+    #[serde(default)]
+    pub template_version: Option<i64>,
+    #[serde(default)]
+    pub workflow_layout: Option<serde_json::Value>,
 }
 
 fn default_true() -> bool {
@@ -415,5 +421,8 @@ pub fn export_json_schemas() -> Value {
         "workflowNodeSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowNodeSpec)).unwrap_or(Value::Null),
         "workflowSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowSpec)).unwrap_or(Value::Null),
         "workflowGraphOp": serde_json::to_value(schemars::schema_for!(crate::workflow_edit::GraphOp)).unwrap_or(Value::Null),
+        "workflowValidation": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::WorkflowValidation)).unwrap_or(Value::Null),
+        "validationIssue": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::ValidationIssue)).unwrap_or(Value::Null),
+        "workflowStats": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::WorkflowStats)).unwrap_or(Value::Null),
     })
 }

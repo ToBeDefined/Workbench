@@ -53,6 +53,7 @@ impl Store {
     pub fn open_composer(&self) {
         self.launch_busy.set(false);
         self.composer_open.set(true);
+        self.refresh_studio_templates();
         if self.launch_cwd.get().is_empty() {
             let cwd = self.ledger.get().task.effective_cwd;
             if !cwd.is_empty() {
@@ -109,6 +110,10 @@ impl Store {
             if budget > 0.0 {
                 p["budgetUsd"] = json!(budget);
             }
+        }
+        if m == "workflow" {
+            let tpl = self.launch_tpl_choice.get().trim().to_string();
+            if !tpl.is_empty() { p["templateId"] = json!(tpl); }
         }
         if self.launch_mobile_on.get() {
             let plat = self.launch_mobile_plat.get();

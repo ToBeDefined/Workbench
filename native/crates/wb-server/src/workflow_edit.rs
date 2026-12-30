@@ -6,7 +6,7 @@ use crate::workflow::{downstream_closure, validate_dag, WorkflowNodeSpec, Workfl
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op")]
@@ -82,6 +82,7 @@ pub struct PlannedMutation {
     pub node_writes: Vec<NodeRowWrite>,
     pub cancel_gate_node_ids: Vec<String>,
     pub cancel_child_task_ids: Vec<String>,
+    pub cancel_running_node_ids: Vec<String>,
     pub rewired_edges: Vec<String>,
     pub warnings: Vec<String>,
     pub parent_should_run: bool,
@@ -103,6 +104,9 @@ struct NodePatch {
     autonomy_profile: Option<String>,
     protected_paths: Option<Vec<String>>,
     locked: Option<bool>,
+    notes: Option<String>,
+    auto_retry: Option<u32>,
+    on_failure: Option<String>,
 }
 
 fn invalid(msg: impl Into<String>) -> anyhow::Error {
@@ -151,6 +155,7 @@ pub fn plan_graph_mutation(
     let mut write_order: Vec<String> = Vec::new();
     let mut cancel_gate_node_ids: Vec<String> = Vec::new();
     let mut cancel_child_task_ids: Vec<String> = Vec::new();
+    let mut cancel_running_node_ids: Vec<String> = Vec::new();
     let mut rewired_edges: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut parent_should_run = false;
@@ -164,7 +169,7 @@ pub fn plan_graph_mutation(
         let res = apply_one_op(
             &mut next_spec, &mut states, op,
             &mut writes, &mut write_order, &record_write,
-            &mut cancel_gate_node_ids, &mut cancel_child_task_ids,
+            &mut cancel_gate_node_ids, &mut cancel_child_task_ids, &mut cancel_running_node_ids,
             &mut rewired_edges, &mut warnings, &mut parent_should_run,
         );
         if let Err(e) = res {
@@ -189,6 +194,7 @@ pub fn plan_graph_mutation(
         node_writes,
         cancel_gate_node_ids,
         cancel_child_task_ids,
+        cancel_running_node_ids,
         rewired_edges,
         warnings,
         parent_should_run,
@@ -205,6 +211,7 @@ fn apply_one_op<F>(
     record_write: &F,
     cancel_gate_node_ids: &mut Vec<String>,
     cancel_child_task_ids: &mut Vec<String>,
+    cancel_running_node_ids: &mut Vec<String>,
     rewired_edges: &mut Vec<String>,
     warnings: &mut Vec<String>,
     parent_should_run: &mut bool,
@@ -310,6 +317,7 @@ where
             let pos = pos_of(next_spec, node_id).ok_or_else(|| invalid(format!("节点不存在或已移除: {}", node_id)))?;
             let st = status_of(states, node_id);
             if st == "running" {
+                if !cancel_running_node_ids.contains(node_id) { cancel_running_node_ids.push(node_id.clone()); }
                 if let Some(cid) = states.get(node_id).and_then(|s| s.child_task_id.clone()) {
                     if !cancel_child_task_ids.contains(&cid) { cancel_child_task_ids.push(cid); }
                 }
@@ -344,20 +352,23 @@ where
                 return Err(invalid(format!("修改节点 {} 依赖请使用 setDependencies 操作", node_id)));
             }
             let p: NodePatch = serde_json::from_value(patch.clone()).map_err(|e| invalid(format!("updateNode.patch 格式错误: {}", e)))?;
+            let has_mobile_change = patch.get("mobile").is_some();
             let has_param_change = p.title.is_some() || p.kind.is_some() || p.goal.is_some() || p.cwd.is_some()
                 || p.driver_kind.is_some() || p.isolation_mode.is_some() || p.verify_commands.is_some()
                 || p.command.is_some() || p.optional.is_some() || p.timeout_sec.is_some()
-                || p.autonomy_profile.is_some() || p.protected_paths.is_some();
+                || p.autonomy_profile.is_some() || p.protected_paths.is_some()
+                || p.notes.is_some() || p.auto_retry.is_some() || p.on_failure.is_some() || has_mobile_change;
 
             let is_done_like = matches!(st.as_str(), "done" | "skipped");
             if is_done_like && has_param_change && !reset_to_pending.unwrap_or(false) {
                 return Err(invalid(format!("节点 {} 已完成（{}），修改参数需显式传 resetToPending=true 或改用 retryNode", node_id, st)));
             }
 
+            let mobile_val = patch.get("mobile").cloned();
             let n = &mut next_spec.nodes[pos];
             if let Some(v) = p.title { n.title = v; }
             if let Some(v) = p.kind {
-                if !matches!(v.as_str(), "agent" | "command" | "mobile") { return Err(invalid(format!("kind 必须是 agent/command/mobile，收到 {}", v))); }
+                if !matches!(v.as_str(), "agent" | "command" | "mobile" | "gate") { return Err(invalid(format!("kind 必须是 agent/command/mobile/gate，收到 {}", v))); }
                 n.kind = v;
             }
             if let Some(v) = p.goal { n.goal = if v.trim().is_empty() { None } else { Some(v) }; }
@@ -367,10 +378,25 @@ where
             if let Some(v) = p.verify_commands { n.verify_commands = v; }
             if let Some(v) = p.command { n.command = if v.trim().is_empty() { None } else { Some(v) }; }
             if let Some(v) = p.optional { n.optional = Some(v); }
-            if let Some(v) = p.timeout_sec { n.timeout_sec = Some(v.clamp(10, 3 * 60 * 60)); }
+            if let Some(v) = p.timeout_sec { n.timeout_sec = Some(v.clamp(10, 4 * 60 * 60)); }
             if let Some(v) = p.autonomy_profile { n.autonomy_profile = if v.trim().is_empty() { None } else { Some(v) }; }
             if let Some(v) = p.protected_paths { n.protected_paths = v; }
             if let Some(v) = p.locked { n.locked = Some(v); }
+            if let Some(v) = p.notes { n.notes = if v.trim().is_empty() { None } else { Some(v) }; }
+            if let Some(v) = p.auto_retry { n.auto_retry = Some(v.min(5)); }
+            if let Some(v) = p.on_failure {
+                n.on_failure = if v.trim().is_empty() { None } else {
+                    if !matches!(v.as_str(), "gate" | "skip" | "fail") { return Err(invalid(format!("onFailure 必须是 gate/skip/fail，收到 {}", v))); }
+                    Some(v)
+                };
+            }
+            if let Some(mv) = mobile_val {
+                if mv.is_null() {
+                    n.mobile = None;
+                } else {
+                    n.mobile = Some(serde_json::from_value(mv).map_err(|e| invalid(format!("mobile 参数格式错误: {}", e)))?);
+                }
+            }
 
             if (is_done_like && reset_to_pending.unwrap_or(false)) || (has_param_change && matches!(st.as_str(), "failed" | "cancelled") && reset_to_pending.unwrap_or(false)) {
                 states.get_mut(node_id).map(|s| s.status = "pending".into());
@@ -527,6 +553,359 @@ where
         return Err(invalid("工作流至少需要保留 1 个节点；如需整体结束请取消任务"));
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ApplySpecOptions {
+    pub reset_done_ids: Vec<String>,
+    pub reset_changed_done: bool,
+    pub force_locked: bool,
+    pub cancel_node_ids: Vec<String>,
+    pub detach_removed: bool,
+}
+
+fn norm_opt(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|v| !v.is_empty())
+}
+
+pub fn changed_node_fields(a: &WorkflowNodeSpec, b: &WorkflowNodeSpec) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |name: &str, changed: bool| { if changed { out.push(name.to_string()); } };
+    push("title", a.title != b.title);
+    push("kind", a.kind != b.kind);
+    push("goal", norm_opt(&a.goal) != norm_opt(&b.goal));
+    push("cwd", norm_opt(&a.cwd) != norm_opt(&b.cwd));
+    push("driverKind", norm_opt(&a.driver_kind) != norm_opt(&b.driver_kind));
+    push("isolationMode", norm_opt(&a.isolation_mode) != norm_opt(&b.isolation_mode));
+    push("verifyCommands", a.verify_commands != b.verify_commands);
+    push("command", norm_opt(&a.command) != norm_opt(&b.command));
+    push("mobile", serde_json::to_value(&a.mobile).ok() != serde_json::to_value(&b.mobile).ok());
+    push("optional", a.optional.unwrap_or(false) != b.optional.unwrap_or(false));
+    push("timeoutSec", a.timeout_sec != b.timeout_sec);
+    push("autonomyProfile", norm_opt(&a.autonomy_profile) != norm_opt(&b.autonomy_profile));
+    push("protectedPaths", a.protected_paths != b.protected_paths);
+    push("locked", a.locked.unwrap_or(false) != b.locked.unwrap_or(false));
+    push("notes", norm_opt(&a.notes) != norm_opt(&b.notes));
+    push("autoRetry", a.auto_retry.unwrap_or(0) != b.auto_retry.unwrap_or(0));
+    let ea = a.on_failure.as_deref().unwrap_or(if a.optional.unwrap_or(false) { "skip" } else { "gate" });
+    let eb = b.on_failure.as_deref().unwrap_or(if b.optional.unwrap_or(false) { "skip" } else { "gate" });
+    push("onFailure", ea != eb);
+    let sa: HashSet<&str> = a.depends_on.iter().map(|s| s.as_str()).collect();
+    let sb: HashSet<&str> = b.depends_on.iter().map(|s| s.as_str()).collect();
+    push("dependsOn", sa != sb);
+    out
+}
+
+fn exec_params_changed(a: &WorkflowNodeSpec, b: &WorkflowNodeSpec) -> bool {
+    changed_node_fields(a, b).into_iter().any(|f| f != "dependsOn" && f != "locked")
+}
+
+fn deps_changed(a: &WorkflowNodeSpec, b: &WorkflowNodeSpec) -> bool {
+    let sa: HashSet<&str> = a.depends_on.iter().map(|s| s.as_str()).collect();
+    let sb: HashSet<&str> = b.depends_on.iter().map(|s| s.as_str()).collect();
+    sa != sb
+}
+
+pub fn diff_workflow_specs(base: &WorkflowSpec, target: &WorkflowSpec) -> Value {
+    let base_ids: HashSet<&str> = base.nodes.iter().map(|n| n.id.as_str()).collect();
+    let target_ids: HashSet<&str> = target.nodes.iter().map(|n| n.id.as_str()).collect();
+    let base_map: HashMap<&str, &WorkflowNodeSpec> = base.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+
+    let added: Vec<String> = target.nodes.iter().filter(|n| !base_ids.contains(n.id.as_str())).map(|n| n.id.clone()).collect();
+    let removed: Vec<String> = base.nodes.iter().filter(|n| !target_ids.contains(n.id.as_str())).map(|n| n.id.clone()).collect();
+    let mut modified = Vec::new();
+    let mut unchanged = 0usize;
+    for n in &target.nodes {
+        if let Some(b) = base_map.get(n.id.as_str()) {
+            let fields = changed_node_fields(b, n);
+            if fields.is_empty() {
+                unchanged += 1;
+            } else {
+                modified.push(serde_json::json!({ "id": n.id, "title": n.title, "fields": fields }));
+            }
+        }
+    }
+    let mut base_edges: HashSet<(String, String)> = HashSet::new();
+    for n in &base.nodes {
+        for d in &n.depends_on { base_edges.insert((d.clone(), n.id.clone())); }
+    }
+    let mut target_edges: HashSet<(String, String)> = HashSet::new();
+    for n in &target.nodes {
+        for d in &n.depends_on { target_edges.insert((d.clone(), n.id.clone())); }
+    }
+    let mut added_edges: Vec<String> = target_edges.difference(&base_edges).map(|(f, t)| format!("{}->{}", f, t)).collect();
+    let mut removed_edges: Vec<String> = base_edges.difference(&target_edges).map(|(f, t)| format!("{}->{}", f, t)).collect();
+    added_edges.sort();
+    removed_edges.sort();
+
+    let mut parts = Vec::new();
+    if !added.is_empty() { parts.push(format!("新增 {} 个节点", added.len())); }
+    if !removed.is_empty() { parts.push(format!("移除 {} 个节点", removed.len())); }
+    if !modified.is_empty() { parts.push(format!("修改 {} 个节点参数", modified.len())); }
+    if !added_edges.is_empty() || !removed_edges.is_empty() {
+        parts.push(format!("连线 +{}/-{}", added_edges.len(), removed_edges.len()));
+    }
+    let text = if parts.is_empty() { "拓扑与节点参数无变化".to_string() } else { parts.join("，") };
+    serde_json::json!({
+        "addedNodes": added, "removedNodes": removed, "modifiedNodes": modified,
+        "addedEdges": added_edges, "removedEdges": removed_edges, "unchangedCount": unchanged,
+        "summary": {
+            "added": added.len(), "removed": removed.len(), "modified": modified.len(),
+            "addedEdges": added_edges.len(), "removedEdges": removed_edges.len(), "text": text,
+        }
+    })
+}
+
+/// Collect bypass upstreams of a removed node through chains of removed nodes, stopping at retained nodes.
+fn bypass_upstreams(removed_id: &str, cur_by_id: &HashMap<&str, &WorkflowNodeSpec>, target_ids: &HashSet<String>, removed_set: &HashSet<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut visited: HashSet<&str> = HashSet::new();
+    let mut queue: VecDeque<&str> = VecDeque::new();
+    if let Some(n) = cur_by_id.get(removed_id) {
+        for d in &n.depends_on { queue.push_back(d.as_str()); }
+    }
+    while let Some(u) = queue.pop_front() {
+        if u == removed_id || !visited.insert(u) { continue; }
+        if target_ids.contains(u) {
+            if !out.iter().any(|x| x == u) { out.push(u.to_string()); }
+        } else if removed_set.contains(u) {
+            if let Some(un) = cur_by_id.get(u) {
+                for d in &un.depends_on { queue.push_back(d.as_str()); }
+            }
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn plan_apply_spec(
+    cur_spec: &WorkflowSpec,
+    cur_rows: &HashMap<String, NodeRuntimeInfo>,
+    target_spec: &WorkflowSpec,
+    opts: &ApplySpecOptions,
+) -> anyhow::Result<(PlannedMutation, Value)> {
+    let mut clean_target = target_spec.clone();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    for n in &mut clean_target.nodes {
+        n.id = n.id.trim().to_string();
+        if n.id.is_empty() || !seen_ids.insert(n.id.clone()) {
+            return Err(invalid(format!("节点 id 为空或重复: 「{}」", n.id)));
+        }
+        n.depends_on = dedup(n.depends_on.clone());
+        if n.title.trim().is_empty() { n.title = n.id.clone(); }
+    }
+
+    let mut next_spec = clean_target.clone();
+    next_spec.max_parallel = clean_target.max_parallel.or(cur_spec.max_parallel);
+    next_spec.name = clean_target.name.clone().or_else(|| cur_spec.name.clone());
+
+    let cur_by_id: HashMap<&str, &WorkflowNodeSpec> = cur_spec.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let target_ids: HashSet<String> = next_spec.nodes.iter().map(|n| n.id.clone()).collect();
+    let removed_ids: Vec<String> = cur_spec.nodes.iter().filter(|n| !target_ids.contains(&n.id)).map(|n| n.id.clone()).collect();
+    let removed_set: HashSet<&str> = removed_ids.iter().map(|s| s.as_str()).collect();
+
+    let mut writes: HashMap<String, NodeRowWrite> = HashMap::new();
+    let mut write_order: Vec<String> = Vec::new();
+    let record_write = |writes: &mut HashMap<String, NodeRowWrite>, order: &mut Vec<String>, w: NodeRowWrite| {
+        if !writes.contains_key(&w.node_id) { order.push(w.node_id.clone()); }
+        writes.insert(w.node_id.clone(), w);
+    };
+    let mut cancel_gate_node_ids: Vec<String> = Vec::new();
+    let mut cancel_child_task_ids: Vec<String> = Vec::new();
+    let mut cancel_running_node_ids: Vec<String> = Vec::new();
+    let mut rewired_edges: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut parent_should_run = false;
+
+    for rid in &removed_ids {
+        let cur_n = cur_by_id[rid.as_str()];
+        if cur_n.locked.unwrap_or(false) && !opts.force_locked {
+            return Err(invalid(format!("节点 {} 标记为 locked 关键锚点，移除需确认 forceLocked=true", rid)));
+        }
+        let st = status_of(cur_rows, rid);
+        if st == "running" {
+            if !opts.cancel_node_ids.iter().any(|x| x == rid) {
+                return Err(invalid(format!("节点 {} 正在运行，不能直接移除；如需移除请在确认中传入 cancelNodeIds", rid)));
+            }
+            if !cancel_running_node_ids.contains(rid) { cancel_running_node_ids.push(rid.clone()); }
+            if let Some(cid) = cur_rows.get(rid).and_then(|r| r.child_task_id.clone()) {
+                if !cancel_child_task_ids.contains(&cid) { cancel_child_task_ids.push(cid); }
+            }
+        }
+        if st == "waiting_gate" && !cancel_gate_node_ids.contains(rid) {
+            cancel_gate_node_ids.push(rid.clone());
+        }
+        record_write(&mut writes, &mut write_order, NodeRowWrite {
+            node_id: rid.clone(), title: cur_n.title.clone(), kind: cur_n.kind.clone(),
+            status: "removed".into(), summary: "已从工作流移除（自动接线，历史运行记录保留）".into(),
+            attempt: None, mark_removed: true,
+        });
+    }
+
+    if !removed_set.is_empty() {
+        for n in &mut next_spec.nodes {
+            if !n.depends_on.iter().any(|d| removed_set.contains(d.as_str())) { continue; }
+            let mut nd: Vec<String> = Vec::new();
+            for d in &n.depends_on {
+                if !removed_set.contains(d.as_str()) {
+                    if !nd.contains(d) { nd.push(d.clone()); }
+                } else {
+                    if opts.detach_removed {
+                        rewired_edges.push(format!("{} 断开对已移除节点 {} 的依赖", n.id, d));
+                    } else {
+                        let ups = bypass_upstreams(d, &cur_by_id, &target_ids, &removed_set);
+                        if ups.is_empty() {
+                            rewired_edges.push(format!("{} 解除对已移除节点 {} 的依赖（无保留上游）", n.id, d));
+                        } else {
+                            for u in ups {
+                                if u != n.id && !nd.contains(&u) {
+                                    nd.push(u.clone());
+                                    rewired_edges.push(format!("{} → {}（绕过已移除的 {}）", u, n.id, d));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            n.depends_on = nd;
+        }
+    }
+
+    validate_dag(&next_spec).map_err(|e| invalid(format!("整图接线后拓扑非法: {}", e)))?;
+
+    let cur_ids: HashSet<&str> = cur_spec.nodes.iter().map(|n| n.id.as_str()).collect();
+    for n in &mut next_spec.nodes {
+        if !cur_ids.contains(n.id.as_str()) && n.origin.is_none() {
+            n.origin = Some("user".into());
+        }
+        if n.kind == "gate" {
+            n.auto_retry = Some(0);
+        }
+    }
+
+    for tn in &next_spec.nodes {
+        let id = &tn.id;
+        if !cur_ids.contains(id.as_str()) {
+            record_write(&mut writes, &mut write_order, NodeRowWrite {
+                node_id: id.clone(), title: tn.title.clone(), kind: tn.kind.clone(),
+                status: "pending".into(), summary: String::new(), attempt: Some(0), mark_removed: false,
+            });
+            parent_should_run = true;
+            continue;
+        }
+
+        let cn = cur_by_id[id.as_str()];
+        let st = status_of(cur_rows, id);
+        let p_changed = exec_params_changed(cn, tn);
+        let d_changed = deps_changed(cn, tn);
+        let mut cn_norm = cn.clone();
+        cn_norm.title = tn.title.clone();
+        cn_norm.kind = tn.kind.clone();
+        let real_exec_changed = exec_params_changed(&cn_norm, tn);
+        let reset_req = opts.reset_done_ids.iter().any(|x| x == id);
+        let cancel_allowed = opts.cancel_node_ids.iter().any(|x| x == id);
+
+        if st == "running" && (p_changed || d_changed) {
+            if !cancel_allowed {
+                return Err(invalid(format!("节点 {} 正在运行，不能修改参数或依赖；如需修改请确认同时取消该节点（cancelNodeIds）", id)));
+            }
+            if !cancel_running_node_ids.contains(id) { cancel_running_node_ids.push(id.clone()); }
+            if let Some(cid) = cur_rows.get(id).and_then(|r| r.child_task_id.clone()) {
+                if !cancel_child_task_ids.contains(&cid) { cancel_child_task_ids.push(cid); }
+            }
+            record_write(&mut writes, &mut write_order, NodeRowWrite {
+                node_id: id.clone(), title: tn.title.clone(), kind: tn.kind.clone(),
+                status: "pending".into(), summary: "运行中节点已按确认取消并应用新参数，等待重新执行".into(),
+                attempt: None, mark_removed: false,
+            });
+            parent_should_run = true;
+            continue;
+        }
+        if st == "waiting_gate" && (p_changed || d_changed || reset_req) {
+            if !cancel_allowed {
+                return Err(invalid(format!("节点 {} 正在等待门禁裁决，请先裁决或在确认中传入 cancelNodeIds 取消其门禁", id)));
+            }
+            if !cancel_gate_node_ids.contains(id) { cancel_gate_node_ids.push(id.clone()); }
+            record_write(&mut writes, &mut write_order, NodeRowWrite {
+                node_id: id.clone(), title: tn.title.clone(), kind: tn.kind.clone(),
+                status: "pending".into(), summary: "已取消门禁裁决并应用新参数，等待重新执行".into(),
+                attempt: None, mark_removed: false,
+            });
+            parent_should_run = true;
+            continue;
+        }
+
+        match st.as_str() {
+            "done" | "skipped" => {
+                if reset_req || (real_exec_changed && opts.reset_changed_done) {
+                    record_write(&mut writes, &mut write_order, NodeRowWrite {
+                        node_id: id.clone(), title: tn.title.clone(), kind: tn.kind.clone(),
+                        status: "pending".into(), summary: "参数已更新或人工指定，等待重新执行".into(),
+                        attempt: None, mark_removed: false,
+                    });
+                    parent_should_run = true;
+                    for d in downstream_closure(&next_spec, id) {
+                        if status_of(cur_rows, &d) == "done" && !opts.reset_done_ids.iter().any(|x| x == &d) {
+                            warnings.push(format!("下游节点 {} 已完成且不在本次重跑列表中，不会自动重跑", d));
+                        }
+                    }
+                } else {
+                    if real_exec_changed {
+                        warnings.push(format!("节点 {} 已完成且执行参数有更新，本次保留已完成结果未重跑（可勾选重跑或使用节点重跑）", id));
+                        let prev_summary = cur_rows.get(id).map(|r| r.summary.clone()).unwrap_or_default();
+                        record_write(&mut writes, &mut write_order, NodeRowWrite {
+                            node_id: id.clone(), title: tn.title.clone(), kind: tn.kind.clone(),
+                            status: st.clone(), summary: prev_summary, attempt: None, mark_removed: false,
+                        });
+                    } else if cn.title != tn.title || cn.kind != tn.kind {
+                        let prev_summary = cur_rows.get(id).map(|r| r.summary.clone()).unwrap_or_default();
+                        record_write(&mut writes, &mut write_order, NodeRowWrite {
+                            node_id: id.clone(), title: tn.title.clone(), kind: tn.kind.clone(),
+                            status: st.clone(), summary: prev_summary, attempt: None, mark_removed: false,
+                        });
+                    }
+                }
+            }
+            "failed" | "cancelled" => {
+                if p_changed || d_changed || reset_req {
+                    record_write(&mut writes, &mut write_order, NodeRowWrite {
+                        node_id: id.clone(), title: tn.title.clone(), kind: tn.kind.clone(),
+                        status: "pending".into(), summary: "失败/取消节点参数或依赖已调整，等待重新执行".into(),
+                        attempt: None, mark_removed: false,
+                    });
+                    parent_should_run = true;
+                }
+            }
+            "running" | "waiting_gate" => {
+                // Unchanged running/waiting_gate node (or only locked flag changed) keeps runtime row intact.
+            }
+            _ => {
+                // pending or row missing in DB: ensure a pending row exists so workflow_nodes matches spec.
+                if !cur_rows.contains_key(id) || p_changed || d_changed {
+                    record_write(&mut writes, &mut write_order, NodeRowWrite {
+                        node_id: id.clone(), title: tn.title.clone(), kind: tn.kind.clone(),
+                        status: "pending".into(), summary: cur_rows.get(id).map(|r| r.summary.clone()).unwrap_or_default(),
+                        attempt: None, mark_removed: false,
+                    });
+                }
+            }
+        }
+    }
+
+    let next_gv = cur_spec.graph_version.max(1) + 1;
+    next_spec.graph_version = next_gv;
+    let diff = diff_workflow_specs(cur_spec, &next_spec);
+    let node_writes = write_order.into_iter().filter_map(|id| writes.remove(&id)).collect();
+    Ok((PlannedMutation {
+        next_spec,
+        node_writes,
+        cancel_gate_node_ids,
+        cancel_child_task_ids,
+        cancel_running_node_ids,
+        rewired_edges,
+        warnings,
+        parent_should_run,
+    }, diff))
 }
 
 #[cfg(test)]
@@ -824,5 +1203,120 @@ mod tests {
     fn plan_is_removed(p: &PlannedMutation, id: &str) -> bool {
         !p.next_spec.nodes.iter().any(|n| n.id == id)
             && p.node_writes.iter().any(|w| w.node_id == id && w.mark_removed && w.status == "removed")
+    }
+}
+
+#[cfg(test)]
+mod apply_spec_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn n(id: &str, kind: &str, deps: &[&str]) -> WorkflowNodeSpec {
+        let mut v = json!({ "id": id, "title": format!("T-{}", id), "kind": kind, "dependsOn": deps });
+        if kind == "command" { v["command"] = json!(format!("echo {}", id)); }
+        if kind == "agent" { v["goal"] = json!(format!("goal {}", id)); }
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn spec(nodes: Vec<WorkflowNodeSpec>) -> WorkflowSpec {
+        WorkflowSpec { name: Some("S".into()), max_parallel: Some(3), graph_version: 4, nodes }
+    }
+
+    fn rows(map: &[(&str, &str)]) -> HashMap<String, NodeRuntimeInfo> {
+        map.iter().map(|(k, s)| (k.to_string(), NodeRuntimeInfo {
+            status: s.to_string(), attempt: 1, summary: format!("sum-{}", k), child_task_id: Some(format!("child-{}", k)),
+        })).collect()
+    }
+
+    #[test]
+    fn apply_spec_add_update_remove_bypass_in_one_atomic_plan() {
+        let cur = spec(vec![n("a", "command", &[]), n("b", "command", &["a"]), n("c", "command", &["b"])]);
+        let mut t_b = n("b_new", "command", &["a"]);
+        t_b.command = Some("echo new_b".into());
+        let target = spec(vec![n("a", "command", &[]), t_b, n("c", "command", &["b"])]);
+        let (p, diff) = plan_apply_spec(&cur, &rows(&[("a", "done"), ("b", "pending"), ("c", "pending")]), &target, &ApplySpecOptions::default()).unwrap();
+        assert_eq!(p.next_spec.graph_version, 5);
+        let c_node = p.next_spec.nodes.iter().find(|x| x.id == "c").unwrap();
+        assert_eq!(c_node.depends_on, vec!["a".to_string()], "c still references removed b -> bypass wires c to b's upstream a; unconnected b_new is not force-inserted");
+        assert_eq!(p.next_spec.nodes.iter().find(|x| x.id == "b_new").unwrap().depends_on, vec!["a".to_string()]);
+        assert_eq!(diff["summary"]["added"].as_i64().unwrap(), 1);
+        assert_eq!(diff["summary"]["removed"].as_i64().unwrap(), 1);
+    }
+
+    #[test]
+    fn apply_spec_bypasses_chained_removed_nodes_through_removed_only() {
+        let cur = spec(vec![
+            n("root", "command", &[]),
+            n("m1", "command", &["root"]),
+            n("m2", "command", &["m1"]),
+            n("leaf", "command", &["m2"]),
+        ]);
+        let mut target = spec(vec![n("root", "command", &[]), n("leaf", "command", &["m2"])]);
+        // leaf still references removed m2 -> should bypass through m2 -> m1 -> root (stop at retained root).
+        target.nodes[1].depends_on = vec!["m2".into()];
+        let (p, _) = plan_apply_spec(&cur, &rows(&[]), &target, &ApplySpecOptions::default()).unwrap();
+        assert_eq!(p.next_spec.nodes.iter().find(|x| x.id == "leaf").unwrap().depends_on, vec!["root".to_string()]);
+        assert!(p.rewired_edges.iter().any(|e| e.contains("m2")));
+    }
+
+    #[test]
+    fn apply_spec_respects_manual_edge_removal_without_resurrecting() {
+        let cur = spec(vec![n("a", "command", &[]), n("b", "command", &["a"]), n("c", "command", &["a", "b"])]);
+        // User removed edge a->c manually AND deleted b: c now depends on nothing.
+        let target = spec(vec![n("a", "command", &[]), n("c", "command", &[])]);
+        let (p, _) = plan_apply_spec(&cur, &rows(&[("c", "pending")]), &target, &ApplySpecOptions::default()).unwrap();
+        assert!(p.next_spec.nodes.iter().find(|x| x.id == "c").unwrap().depends_on.is_empty(), "manual edge removal must not be re-wired");
+    }
+
+    #[test]
+    fn apply_spec_running_and_locked_and_done_guards() {
+        let cur = spec(vec![n("run", "command", &[]), n("lock", "command", &["run"]), n("done", "command", &[])]);
+        let mut lock_nodes: Vec<WorkflowNodeSpec> = Vec::new();
+        let lock_target = spec(vec![n("run", "command", &[]), n("done", "command", &[])]);
+        lock_target.nodes.iter().for_each(|x| lock_nodes.push(x.clone()));
+        let mut cur_locked = cur.clone();
+        cur_locked.nodes[1].locked = Some(true);
+        let err = plan_apply_spec(&cur_locked, &rows(&[("run", "pending"), ("lock", "pending"), ("done", "pending")]), &lock_target, &ApplySpecOptions::default());
+        assert!(err.is_err(), "locked removal must require forceLocked");
+
+        let remove_run = spec(vec![n("lock", "command", &[]), n("done", "command", &[])]);
+        let err2 = plan_apply_spec(&cur_locked, &rows(&[("run", "running"), ("lock", "pending"), ("done", "pending")]), &remove_run, &ApplySpecOptions { force_locked: true, ..Default::default() });
+        assert!(err2.is_err(), "running removal must require cancelNodeIds");
+        let ok2 = plan_apply_spec(&cur_locked, &rows(&[("run", "running"), ("lock", "pending"), ("done", "pending")]), &remove_run, &ApplySpecOptions { force_locked: true, cancel_node_ids: vec!["run".into()], ..Default::default() });
+        assert!(ok2.is_ok());
+        assert_eq!(ok2.unwrap().0.cancel_child_task_ids, vec!["child-run".to_string()]);
+
+        // Done node command changed without reset -> warning & done preserved.
+        let mut t_done = n("done", "command", &[]);
+        t_done.command = Some("echo CHANGED".into());
+        let t_done_spec = spec(vec![n("run", "command", &[]), { let mut l = n("lock", "command", &["run"]); l.locked = Some(true); l }, t_done]);
+        let (p_done, _) = plan_apply_spec(&cur_locked, &rows(&[("run", "done"), ("lock", "pending"), ("done", "done")]), &t_done_spec, &ApplySpecOptions::default()).unwrap();
+        assert!(p_done.warnings.iter().any(|w| w.contains("保留已完成结果")));
+        assert!(!p_done.node_writes.iter().any(|w| w.node_id == "done" && w.status == "pending"));
+
+        // Failed node param change auto-resets to pending.
+        let mut t_fail = n("done", "command", &[]);
+        t_fail.command = Some("echo FIXED".into());
+        let t_fail_spec = spec(vec![n("run", "command", &[]), { let mut l = n("lock", "command", &["run"]); l.locked = Some(true); l }, t_fail]);
+        let (p_fail, _) = plan_apply_spec(&cur_locked, &rows(&[("run", "pending"), ("lock", "pending"), ("done", "failed")]), &t_fail_spec, &ApplySpecOptions::default()).unwrap();
+        assert!(p_fail.node_writes.iter().any(|w| w.node_id == "done" && w.status == "pending"));
+        assert!(p_fail.parent_should_run);
+    }
+
+    #[test]
+    fn diff_specs_reports_fields_and_edges() {
+        let base = spec(vec![n("a", "command", &[]), n("b", "command", &["a"])]);
+        let mut bn = n("b", "command", &["a"]);
+        bn.command = Some("echo b2".into());
+        bn.locked = Some(true);
+        let target = spec(vec![n("a", "command", &[]), bn, n("c", "gate", &["b"])]);
+        let d = diff_workflow_specs(&base, &target);
+        assert_eq!(d["addedNodes"], json!(["c"]));
+        assert_eq!(d["removedNodes"], json!([]));
+        let mods = d["modifiedNodes"].as_array().unwrap();
+        assert_eq!(mods.len(), 1);
+        assert!(mods[0]["fields"].as_array().unwrap().contains(&json!("command")));
+        assert!(mods[0]["fields"].as_array().unwrap().contains(&json!("locked")));
+        assert_eq!(d["addedEdges"], json!(["b->c"]));
     }
 }

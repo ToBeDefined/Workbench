@@ -694,6 +694,21 @@
         },
         "type": "array"
       },
+      "templateId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "templateVersion": {
+        "default": null,
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "title": {
         "default": null,
         "type": [
@@ -707,6 +722,9 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "workflowLayout": {
+        "default": null
       },
       "workflowSpec": {
         "default": null
@@ -1418,6 +1436,29 @@
     "title": "TaskRecord",
     "type": "object"
   },
+  "validationIssue": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "code": {
+        "type": "string"
+      },
+      "message": {
+        "type": "string"
+      },
+      "nodeId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "code",
+      "message"
+    ],
+    "title": "ValidationIssue",
+    "type": "object"
+  },
   "verificationRecord": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "properties": {
@@ -1734,6 +1775,15 @@
       },
       "WorkflowNodeSpec": {
         "properties": {
+          "autoRetry": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "autonomyProfile": {
             "default": null,
             "type": [
@@ -1806,6 +1856,20 @@
               }
             ],
             "default": null
+          },
+          "notes": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "onFailure": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "optional": {
             "default": null,
@@ -2265,6 +2329,15 @@
       }
     },
     "properties": {
+      "autoRetry": {
+        "default": null,
+        "format": "uint32",
+        "minimum": 0.0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "autonomyProfile": {
         "default": null,
         "type": [
@@ -2337,6 +2410,20 @@
           }
         ],
         "default": null
+      },
+      "notes": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "onFailure": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "optional": {
         "default": null,
@@ -2606,6 +2693,15 @@
       },
       "WorkflowNodeSpec": {
         "properties": {
+          "autoRetry": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "autonomyProfile": {
             "default": null,
             "type": [
@@ -2678,6 +2774,20 @@
               }
             ],
             "default": null
+          },
+          "notes": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "onFailure": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "optional": {
             "default": null,
@@ -2761,6 +2871,167 @@
       "nodes"
     ],
     "title": "WorkflowSpec",
+    "type": "object"
+  },
+  "workflowStats": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "components": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "criticalPathLength": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "edgeCount": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "estimatedTimeoutSec": {
+        "format": "uint64",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "layerCount": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "maxParallel": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "nodeCount": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "components",
+      "criticalPathLength",
+      "edgeCount",
+      "estimatedTimeoutSec",
+      "layerCount",
+      "maxParallel",
+      "nodeCount"
+    ],
+    "title": "WorkflowStats",
+    "type": "object"
+  },
+  "workflowValidation": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "definitions": {
+      "ValidationIssue": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "WorkflowStats": {
+        "properties": {
+          "components": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "criticalPathLength": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "edgeCount": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "estimatedTimeoutSec": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "layerCount": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "maxParallel": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "nodeCount": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "components",
+          "criticalPathLength",
+          "edgeCount",
+          "estimatedTimeoutSec",
+          "layerCount",
+          "maxParallel",
+          "nodeCount"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "errors": {
+        "items": {
+          "$ref": "#/definitions/ValidationIssue"
+        },
+        "type": "array"
+      },
+      "hints": {
+        "items": {
+          "$ref": "#/definitions/ValidationIssue"
+        },
+        "type": "array"
+      },
+      "ok": {
+        "type": "boolean"
+      },
+      "stats": {
+        "$ref": "#/definitions/WorkflowStats"
+      },
+      "warnings": {
+        "items": {
+          "$ref": "#/definitions/ValidationIssue"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "errors",
+      "hints",
+      "ok",
+      "stats",
+      "warnings"
+    ],
+    "title": "WorkflowValidation",
     "type": "object"
   }
 }

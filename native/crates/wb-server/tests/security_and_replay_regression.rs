@@ -204,7 +204,7 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
         driver_kind: None, isolation_mode: Some("in-place".into()), autonomy_profile: None,
         verify_commands: vec![], protected_paths: vec![], acceptance_contract: None,
         budget_usd: None, max_attempts: Some(1), idempotency_key: None, auto_start: false,
-        parent_task_id: None, pool_slot_id: None, driver_command: None, mobile: None, workflow_spec: None,
+        parent_task_id: None, pool_slot_id: None, driver_command: None, mobile: None, workflow_spec: None, template_id: None, template_version: None, workflow_layout: None,
     };
     let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
     let tid = t.id.clone();

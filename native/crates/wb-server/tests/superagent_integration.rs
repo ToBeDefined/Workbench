@@ -650,7 +650,7 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
             goal: format!("load task {}", i), title: None, mode: None, cwd: Some(env.repo.to_string_lossy().into_owned()),
             driver_kind: None, isolation_mode: Some("in-place".into()), autonomy_profile: None,
             verify_commands: vec![], protected_paths: vec![], acceptance_contract: None, budget_usd: None,
-            max_attempts: None, idempotency_key: None, auto_start: false, parent_task_id: None, pool_slot_id: None, driver_command: None, mobile: None, workflow_spec: None,
+            max_attempts: None, idempotency_key: None, auto_start: false, parent_task_id: None, pool_slot_id: None, driver_command: None, mobile: None, workflow_spec: None, template_id: None, template_version: None, workflow_layout: None,
         };
         let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
         if i < 5 {

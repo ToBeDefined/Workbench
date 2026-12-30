@@ -59,6 +59,11 @@ echo "==> [4c/5] Dynamic workflow DAG online add/remove/retry E2E (real server m
 (cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/workflow_dynamic_e2e.test.tsx --target macos --headless)
 
+echo "==> [4d/5] Workflow Studio template versioning + canvas orchestration + instance apply E2E (real server)"
+mkdir -p "$DEMO_DIR/studio-ws"
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_STUDIO_WORK="$DEMO_DIR/studio-ws" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
+  "$NSH_BIN" test e2e/workflow_studio_e2e.test.tsx --target macos --headless)
+
 echo "==> [5/5] Assert expected gallery screenshots were produced"
 for f in \
   01-task-session-gate.png \
@@ -73,7 +78,21 @@ for f in \
   18-dynamic-wf-add-modal.png \
   19-dynamic-wf-after-add-done.png \
   20-dynamic-wf-remove-preview.png \
-  21-dynamic-wf-after-remove-and-retry.png; do
+  21-dynamic-wf-after-remove-and-retry.png \
+  22-studio-template-library.png \
+  23-studio-ios-template-canvas.png \
+  24-studio-cycle-rejected-toast.png \
+  25-studio-custom-blueprint-editing.png \
+  26-studio-save-as-modal.png \
+  27-studio-published-v1.png \
+  28-studio-publish-v2-modal.png \
+  29-studio-history-version-diff.png \
+  30-studio-after-rollback-v3.png \
+  31-studio-launch-modal.png \
+  32-studio-launched-dag-done.png \
+  33-studio-instance-canvas-done.png \
+  34-studio-instance-continue-after-done.png \
+  35-studio-preflight-check-tab.png; do
   test -s "$SHOTS_OUT/$f" || { echo "missing screenshot $f" >&2; exit 1; }
 done
 

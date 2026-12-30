@@ -101,6 +101,11 @@ cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/
 cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow show --task <taskId>
 cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow add --task <taskId> --node sec_scan --kind command --command "./scripts/sec-scan.sh" --after impl
 cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow retry --task <taskId> --node verify --downstream
+# 模板库与整图原子应用（Workflow Studio 对应能力）：
+cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow templates
+cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock launch --goal "实现导出功能" --mode workflow --tpl wft-builtin-delivery
+cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow apply --task <taskId> --file graph.json
+cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow validate --file graph.json --cwd /path/to/repo
 ```
 
 ### 3.5 动态工作流 DAG（在线增删改、重跑与子门禁裁决）
@@ -113,11 +118,32 @@ cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/
 2. **CLI**：使用上面的 `wb workflow show / add / remove / retry / parallel`（支持 `--ver <expectedGraphVersion>` 做 CAS）。
 3. **RPC**：`workflow.getGraph`（`local:read`，返回合并拓扑与运行态的 `nodes`、`graphVersion`、`layers`、`maxParallel`）与 `workflow.mutate`（`task:submit`，批量 `ops` 单事务提交、幂等键去重、版本 CAS，返回 `rewiredEdges`/`warnings`/`parentShouldRun`）。
 
+
+### 3.6 工作流编排工坊（Workflow Studio：可视化画布、模板库、草稿与不可变版本）
+
+在原有 DAG 在线增删改之上，提供完整的「设计蓝图 → 自动保存草稿 → 预检 → 发布版本 → 实例化运行 → 在线改图继续跑 → 版本回溯」闭环。
+
+1. **入口（NSH 纯 Rust 桌面客户端）**：
+   - 左侧底部「工具与资源 → **工作流编排**」打开全宽 **Workflow Studio**（自动收起全局任务侧栏腾出画布宽度，也可一键切回任务）；
+   - 任务「计划与上下文 → 工作流 DAG」页新增 **「打开编排画布」**（载入当前任务图到实例编排模式）与 **「存为模板」**（把当前任务图另存为可复用模板）；
+   - 新建任务弹窗选 **「工作流 DAG」** 模式时可直接选择模板蓝图，或点击 **「在编排工坊设计 DAG →」**；
+   - Studio 工具栏 **「独立窗口」** 或侧栏「独立窗口 → 编排」可把编排面板开成独立原生窗口（与主窗口共享同一 Store 实时同步）。
+2. **三栏画布编辑面板**：
+   - **左栏**：快速添加四类节点（智能体 / 命令验证 / 移动端验收 / 审批门禁），模板库（搜索、分类筛选、6 个内置只读基准模板、另存副本、归档）与「积木片段」（故障修复闭环、并行双路扇出、交付确认放行组，一键插入预连线子图）。支持点击添加或拖拽组件入画布。
+   - **中间原生画布**：CoreGraphics 原生绘制的点阵网格、贝塞尔状态色连线（已完成路径绿线、门禁依赖琥珀虚线）与箭头、连接预览虚线；卡片可拖动（12px 网格吸附、Shift 自由移动、防重叠落点与自动平移露出）、跨层连线自动绕行走廊不穿过中间卡片；点击右侧圆点发起连线（**自动防自环/防循环依赖/防重复**并提示原因）、点击连线选中后删除（按钮或 Delete/Backspace 键）；支持滚轮平移、⌘/Ctrl+滚轮缩放、自动排版、适应画布、MiniMap 跳转与 **撤销/重做（`⌘Z` / `⌘⇧Z`，50 步）**。
+   - **右栏 Inspector**：`属性`（按类型展示 goal/command/移动端参数/审批说明、自动重试 `autoRetry`、失败策略 `onFailure`、超时、cwd、依赖 chips、保护路径、实例运行态与子门禁提示及立即重跑/取消）、`预检`（errors/warnings/hints 分级报告 + 拓扑与关键路径统计 + 点击定位问题节点）、`历史`（本地与线上/已发布 Diff、历史版本对比/载入/回滚）。
+3. **保存数据与版本模型（防巨表）**：
+   - **草稿 Draft**：已有用户模板编辑后约 1.2s 自动防抖调 `workflow.saveDraft`（`expectedUpdatedAt` CAS 防多窗口互踩，严格单调时间戳），只改 `draft_json` 不动已发布版本，也不影响运行任务；重开自动恢复草稿。内置模板只读，修改后保存自动走「另存为我的模板」。
+   - **发布版本 Release**：显式「发布版本」通过预检后生成不可变 `v(N+1)` 快照，清空草稿，`expectedHeadVersion` CAS 防重复发版；每模板**最多保留最近 50 版**。「回滚」永远以历史拓扑生成新版本，历史只追加不改写。
+   - **实例图版本**：实例每次有效变更在 `workflow_graph_versions` 写快照（**每任务最多 100 版**）并支持幂等键去重（幂等命中先于 CAS 检查直接回放）；**画布布局/拖动单独走 `workflow.saveLayout`**，不递增 `graph_version`、不重排任务列表；完全无变化的 no-op `applySpec` 也不增版本。
+4. **节点执行语义升级**：`kind` 支持 `agent` / `command` / `mobile` / `gate`（审批门禁，批准/知情跳过/驳回，不阻塞无关并行分支）；`autoRetry` 失败先自动重试免人工；`onFailure` 支持 `gate`（默认）/`skip`/`fail`（硬失败直接落 `failed` + `task_failed`）；`{{goal}}` 等模板变量运行时插值；子 Agent 自动继承父工作流总目标上下文。
+5. **CLI 对应命令**：`wb workflow templates`、`template-get`、`template-create`、`template-publish`、`apply --task T --file spec.json [--no-start]`、`validate --file spec.json [--template]`、`history`、`rollback --task T --version N`（`launch` 支持 `--tpl <templateId>` 与 `--version` 模板版本号）。
+
 ### 4. 重跑真机移动验证 / 生成 UI 审查截图
 
 ```bash
 make verify-live-mobile
-# 生成真实 AppKit 离屏像素截图画廊（11 个平台测试场景 + 21 张主 PNG + 12 张主题 PNG，输出目录可指定）：
+# 生成真实 AppKit 离屏像素截图画廊（11 个平台测试场景 + 35 张主 PNG + 12 张主题 PNG，输出目录可指定）：
 bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 # 或直接打开带丰富演示任务的 App 体验：
 bash scripts/run-demo.sh
@@ -128,6 +154,7 @@ bash scripts/run-demo.sh
 - **现行桌面实现文档（NSH 纯 Rust 客户端）**：[nsh-desktop-client-implementation.md](docs/architecture/nsh-desktop-client-implementation.md)
 - **移动流水线与 DAG 工作流**：[mobile-and-workflow-pipeline.md](docs/architecture/mobile-and-workflow-pipeline.md)
 - **动态工作流 DAG 与核心链路审查核销**：[dynamic-workflow-design.md](docs/architecture/dynamic-workflow-design.md) · [core-chain-and-workflow-audit.md（含逐项修复核销表）](docs/qa/core-chain-and-workflow-audit.md)
+- **工作流编排工坊（Workflow Studio）**：[架构与存储/防巨表/RPC/UX 设计文档](docs/architecture/workflow-orchestration-studio-design.md) · [HTML 设计稿与可交互画布原型](docs/design/workflow-studio-design.html)（`?selftest=1` 自检） · [原型预览 PNG](docs/design/workflow-studio-prototype-preview.png)
 - **NSH 真实运行截图画廊**：[docs/screenshots/nsh/gallery.html](docs/screenshots/nsh/gallery.html) · [七套主题色原生实像素画廊（含 3 款白肤）](docs/screenshots/nsh/themes/index.html)
 - **现行品牌 / UI / 交互设计交付（v2）**：[高保真 UI 设计稿 HTML](docs/design/workbench-v2-ui-design.html) · [可点击交互稿 HTML](docs/design/workbench-v2-interactive.html) · [设计与交互规范](docs/design/workbench-v2-design-system.md) · [设计稿 PNG 预览](docs/design/ui-previews-v2/)
 - **协议与 RPC 契约**：[protocol-and-rpc-contract.md](docs/architecture/protocol-and-rpc-contract.md)
@@ -140,7 +167,7 @@ bash scripts/run-demo.sh
 ## 关于语言与仓库中残留的少量 JS 文件说明
 
 - **产品代码语言**：后端 `native/` 与桌面 App `apps/desktop` **均为 100% Rust**；`clients/tern-plugin` 是 Tern 插件沙箱的 Luau 薄客户端（Tern 只支持 Luau 插件）。仓库内没有任何 Go 代码，也没有 Web 前端。
-- **仓库里的少量 `.test.tsx` 是什么？** 共 4 个测试驱动脚本：`apps/desktop/App.test.tsx` 以及 `apps/desktop/e2e/` 下的 `workbench_e2e.test.tsx`、`theme_presets.test.tsx`、`workflow_dynamic_e2e.test.tsx`。它们是 NSH 官方测试器（`nsh test --target macos --headless`）的**测试驱动脚本**（只写模拟点击/输入/截图步骤），只被测试 CLI 在测试时读取，**不会被打进 `.app`，也不会在产品进程运行**；产品二进制零 JavaScript 引擎、零 JS 代码。
+- **仓库里的少量 `.test.tsx` 是什么？** 共 5 个测试驱动脚本：`apps/desktop/App.test.tsx` 以及 `apps/desktop/e2e/` 下的 `workbench_e2e.test.tsx`、`theme_presets.test.tsx`、`workflow_dynamic_e2e.test.tsx`、`workflow_studio_e2e.test.tsx`。它们是 NSH 官方测试器（`nsh test --target macos --headless`）的**测试驱动脚本**（只写模拟点击/输入/截图步骤），只被测试 CLI 在测试时读取，**不会被打进 `.app`，也不会在产品进程运行**；产品二进制零 JavaScript 引擎、零 JS 代码。
 - **仓库里为什么还有少量 `.js` / `.mjs`？** 全部只剩两类非产品资产，已在 `.gitattributes` 标记 `linguist-vendored`：
   1. `evals/`：Super-agent 评测基准数据集里故意带 bug 的 JS 被测小工程（`src/index.js`）与评测判分脚本（`hidden-checks/*.mjs`），相当于测试语料（详见 `evals/README.md`），不编译也不进入运行时。
   2. `docs/design/assets/js/`：早期 HTML 流程图与静态设计稿页面用的浏览器脚本（详见 `docs/design/README.md`），属于本地静态文档，不参与任何产品功能。现行 NSH 桌面 UI 实拍请看 `docs/screenshots/nsh/gallery.html`。

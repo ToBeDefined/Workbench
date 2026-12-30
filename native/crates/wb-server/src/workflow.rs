@@ -51,6 +51,12 @@ pub struct WorkflowNodeSpec {
     pub locked: Option<bool>,
     #[serde(default)]
     pub origin: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub auto_retry: Option<u32>,
+    #[serde(default)]
+    pub on_failure: Option<String>,
 }
 
 pub fn default_graph_version() -> i64 { 1 }
@@ -71,6 +77,16 @@ pub fn builtin_workflow(goal: &str, _cwd: &str, mobile: Option<MobileVerifySpec>
     builtin_workflow_with_verify(goal, mobile, &[])
 }
 
+pub fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
+    serde_json::from_value(v).unwrap_or_else(|_| WorkflowNodeSpec {
+        id: "n".into(), title: "节点".into(), kind: "command".into(),
+        goal: None, cwd: None, driver_kind: None, isolation_mode: None, verify_commands: Vec::new(),
+        command: None, mobile: None, depends_on: Vec::new(), optional: None, timeout_sec: None,
+        autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: None,
+        notes: None, auto_retry: None, on_failure: None,
+    })
+}
+
 pub fn builtin_workflow_with_verify(goal: &str, mobile: Option<MobileVerifySpec>, verify_commands: &[String]) -> WorkflowSpec {
     let mut nodes = vec![WorkflowNodeSpec {
         id: "impl".into(),
@@ -81,6 +97,7 @@ pub fn builtin_workflow_with_verify(goal: &str, mobile: Option<MobileVerifySpec>
         driver_kind: None, isolation_mode: None, verify_commands: Vec::new(),
         command: None, mobile: None, depends_on: Vec::new(), optional: None, timeout_sec: Some(45 * 60),
         autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
+        notes: None, auto_retry: None, on_failure: None,
     }];
     if let Some(mut ms) = mobile {
         if ms.platform.trim().is_empty() { ms.platform = "ios".into(); }
@@ -92,6 +109,7 @@ pub fn builtin_workflow_with_verify(goal: &str, mobile: Option<MobileVerifySpec>
             driver_kind: None, isolation_mode: None, verify_commands: verify_commands.to_vec(),
             command: None, mobile: Some(ms), depends_on: vec!["impl".into()], optional: None, timeout_sec: Some(30 * 60),
             autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
+            notes: None, auto_retry: Some(1), on_failure: None,
         });
     } else {
         nodes.push(WorkflowNodeSpec {
@@ -102,19 +120,33 @@ pub fn builtin_workflow_with_verify(goal: &str, mobile: Option<MobileVerifySpec>
             driver_kind: None, isolation_mode: None, verify_commands: verify_commands.to_vec(),
             command: None, mobile: None, depends_on: vec!["impl".into()], optional: None, timeout_sec: Some(15 * 60),
             autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
+            notes: None, auto_retry: None, on_failure: None,
         });
     }
     WorkflowSpec { name: Some("内置双阶段交付工作流".into()), max_parallel: Some(3), graph_version: 1, nodes }
 }
 
 pub fn validate_dag(spec: &WorkflowSpec) -> Result<(), String> {
+    use crate::workflow_validate::{valid_node_id, valid_node_kind};
     if spec.nodes.is_empty() { return Err("workflowSpec.nodes 不能为空".into()); }
     if spec.nodes.len() > 64 { return Err("单个工作流最多 64 个节点".into()); }
+    if let Some(mp) = spec.max_parallel {
+        if !(1..=16).contains(&mp) { return Err(format!("maxParallel 必须在 1..=16 之间（当前 {}）", mp)); }
+    }
     let mut ids = HashSet::new();
     for n in &spec.nodes {
-        if n.id.trim().is_empty() { return Err("节点 id 不能为空".into()); }
+        if !valid_node_id(&n.id) { return Err(format!("节点 id 非法（仅允许 1..=64 位字母、数字与 _. - 且不含空格）: 「{}」", n.id)); }
         if !ids.insert(n.id.clone()) { return Err(format!("重复节点 id: {}", n.id)); }
-        if !matches!(n.kind.as_str(), "agent" | "command" | "mobile") { return Err(format!("节点 {} kind 必须是 agent/command/mobile", n.id)); }
+        if !valid_node_kind(&n.kind) { return Err(format!("节点 {} kind 必须是 agent/command/mobile/gate", n.id)); }
+        if let Some(t) = n.timeout_sec {
+            if !(10..=14_400).contains(&t) { return Err(format!("节点 {} timeoutSec 必须在 10..=14400 秒之间", n.id)); }
+        }
+        if let Some(r) = n.auto_retry {
+            if r > 5 { return Err(format!("节点 {} autoRetry 必须在 0..=5 之间", n.id)); }
+        }
+        if let Some(of) = n.on_failure.as_deref() {
+            if !matches!(of, "gate" | "skip" | "fail") { return Err(format!("节点 {} onFailure 必须是 gate/skip/fail", n.id)); }
+        }
     }
     for n in &spec.nodes {
         for d in &n.depends_on {
@@ -163,23 +195,50 @@ pub fn topo_layers(spec: &WorkflowSpec) -> Vec<Vec<String>> {
 }
 
 pub fn merge_workflow_nodes(spec: &WorkflowSpec, runtime_rows: &[Value]) -> Vec<Value> {
+    merge_workflow_nodes_with_children(spec, runtime_rows, &HashMap::new())
+}
+
+pub fn merge_workflow_nodes_with_children(
+    spec: &WorkflowSpec,
+    runtime_rows: &[Value],
+    child_map: &HashMap<String, (String, i64)>,
+) -> Vec<Value> {
     let mut merged = Vec::new();
     for n in &spec.nodes {
         let row = runtime_rows.iter().find(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()));
-        let kind_label = match n.kind.as_str() { "agent" => "智能体实现", "command" => "命令验证", "mobile" => "移动端验收", _ => "节点" };
+        let status = row.and_then(|r| r.get("status").and_then(Value::as_str)).unwrap_or("pending").to_string();
+        let child_tid = row.and_then(|r| r.get("childTaskId").cloned()).unwrap_or(Value::Null);
+        let child_info = child_tid.as_str().and_then(|cid| child_map.get(cid));
+        let child_status = child_info.map(|c| c.0.clone());
+        let child_open_gates = child_info.map(|c| c.1).unwrap_or(0);
+        let blocked_by_child_gate = status == "running" && (child_status.as_deref() == Some("waiting_gate") || child_open_gates > 0);
         merged.push(json!({
-            "nodeId": n.id, "id": n.id, "title": n.title, "kind": n.kind, "kindLabel": kind_label,
-            "status": row.and_then(|r| r.get("status").and_then(Value::as_str)).unwrap_or("pending"),
-            "childTaskId": row.and_then(|r| r.get("childTaskId").cloned()).unwrap_or(Value::Null),
+            "nodeId": n.id, "id": n.id, "title": n.title, "kind": n.kind, "kindLabel": node_kind_label(&n.kind),
+            "status": status,
+            "childTaskId": child_tid,
+            "childStatus": child_status,
+            "childOpenGates": child_open_gates,
+            "blockedByChildGate": blocked_by_child_gate,
             "attempt": row.and_then(|r| r.get("attempt").and_then(Value::as_i64)).unwrap_or(0),
             "summary": row.and_then(|r| r.get("summary").and_then(Value::as_str)).unwrap_or(""),
             "updatedAt": row.and_then(|r| r.get("updatedAt").and_then(Value::as_i64)).unwrap_or(0),
             "dependsOn": n.depends_on, "goal": n.goal, "command": n.command, "cwd": n.cwd,
             "verifyCommands": n.verify_commands, "optional": n.optional.unwrap_or(false),
             "timeoutSec": n.timeout_sec, "locked": n.locked.unwrap_or(false), "origin": n.origin,
+            "driverKind": n.driver_kind, "isolationMode": n.isolation_mode,
+            "autonomyProfile": n.autonomy_profile, "protectedPaths": n.protected_paths,
+            "mobile": n.mobile, "notes": n.notes, "autoRetry": n.auto_retry, "onFailure": n.on_failure,
         }));
     }
     merged
+}
+
+pub fn interpolate_text(text: &str, goal: &str, cwd: &str, node_id: &str, node_title: &str) -> String {
+    text.replace("{{goal}}", goal)
+        .replace("{{task.goal}}", goal)
+        .replace("{{task.cwd}}", cwd)
+        .replace("{{node.id}}", node_id)
+        .replace("{{node.title}}", node_title)
 }
 
 pub fn downstream_closure(spec: &WorkflowSpec, start: &str) -> Vec<String> {
@@ -222,10 +281,12 @@ struct ParentContext {
     driver_kind: String,
     max_attempts: i64,
     mobile: Option<MobileVerifySpec>,
+    objective: String,
+    base_cwd: String,
 }
 
-fn node_kind_label(kind: &str) -> &'static str {
-    match kind { "agent" => "智能体实现", "command" => "命令验证", "mobile" => "移动端验收", _ => "节点" }
+pub fn node_kind_label(kind: &str) -> &'static str {
+    match kind { "agent" => "智能体实现", "command" => "命令验证", "mobile" => "移动端验收", "gate" => "人工审批门禁", _ => "节点" }
 }
 
 fn resolve_node_cwd(node_cwd: Option<&str>, base_cwd: &str) -> PathBuf {
@@ -295,11 +356,19 @@ async fn execute_node_inner(
             for sp in verify::extract_script_protected_paths(&verify_commands, &cwd_pb) {
                 if !protected_paths.contains(&sp) { protected_paths.push(sp); }
             }
-            let mut base_goal = if node.goal.as_deref().unwrap_or("").trim().is_empty() {
+            let raw_goal = if node.goal.as_deref().unwrap_or("").trim().is_empty() {
                 format!("完成工作流节点「{}」\n\n请基于当前工作区最新代码状态推进实现并完成交付。", node.title)
             } else {
                 node.goal.clone().unwrap()
             };
+            let mut base_goal = interpolate_text(&raw_goal, &pctx.objective, &pctx.base_cwd, &node.id, &node.title);
+            if !pctx.objective.trim().is_empty() && !base_goal.contains(pctx.objective.trim()) {
+                base_goal.push_str(&format!("\n\n## 父工作流总目标（本节点是其组成部分，交付需服务于整体目标）\n{}", truncate_chars(&pctx.objective, 1500)));
+            }
+            if let Some(notes) = node.notes.as_deref().filter(|s| !s.trim().is_empty()) {
+                let interpolated_notes = interpolate_text(notes, &pctx.objective, &pctx.base_cwd, &node.id, &node.title);
+                base_goal.push_str(&format!("\n\n## 本节点编排备注与验收要点\n{}", truncate_chars(&interpolated_notes, 2000)));
+            }
             if attempt > 1 && !prev_summary.trim().is_empty() {
                 base_goal.push_str(&format!("\n\n## 上一轮本节点尝试未通过原因（请务必分析并避免重蹈覆辙）\n{}", truncate_chars(&prev_summary, 2500)));
             }
@@ -329,6 +398,7 @@ async fn execute_node_inner(
                 idempotency_key: Some(format!("wf:{}:{}:a{}", parent_task_id, node.id, attempt)),
                 auto_start: false, parent_task_id: Some(parent_task_id.clone()), pool_slot_id: None,
                 driver_command: None, mobile: None, workflow_spec: None,
+                template_id: None, template_version: None, workflow_layout: None,
             };
             let (child, _) = match state.store.create_task(&req, "autonomy").await {
                 Ok(v) => v,
@@ -456,12 +526,13 @@ pub async fn run_workflow_loop(
     let rows_sync = state.store.list_workflow_nodes(task_id).await;
     sync_plan(&state.store, task_id, &initial_spec, &rows_sync).await;
     state.store.patch_task(task_id, json!({ "status": "running" })).await.ok();
-    state.store.append_event(Some(task_id.to_string()), None, "workflow_started", json!({ "name": initial_spec.name, "nodeCount": initial_spec.nodes.len(), "graphVersion": initial_spec.graph_version, "integrationCwd": base_cwd })).await.ok();
+    state.store.append_event(Some(task_id.to_string()), None, "workflow_started", json!({ "name": initial_spec.name, "nodeCount": initial_spec.nodes.len(), "graphVersion": state.store.get_workflow_graph_version(task_id).await, "integrationCwd": base_cwd })).await.ok();
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<NodeOutcome>();
     let mut running: HashMap<String, RunningNode> = HashMap::new();
+    rt.node_cancels.lock().clear();
 
-    loop {
+    'wf_loop: loop {
         if rt.flags.cancel_requested.load(Ordering::SeqCst) || rt.cancel_signal.load(Ordering::SeqCst) {
             for r in state.store.list_workflow_nodes(task_id).await.iter() {
                 if r.get("status").and_then(Value::as_str) == Some("running") {
@@ -476,7 +547,9 @@ pub async fn run_workflow_loop(
                     }
                 }
             }
+            state.store.cancel_open_workflow_gates(task_id, "工作流已取消").await.ok();
             state.store.update_task_status(task_id, "cancelled", Some("task_cancelled")).await.ok();
+            state.hub.publish_push("overview", json!({ "reason": "task_cancelled", "taskId": task_id }));
             return Ok(());
         }
 
@@ -503,6 +576,7 @@ pub async fn run_workflow_loop(
         // Drain node outcomes; ignore stale outcomes (node retried, cancelled or removed meanwhile).
         while let Ok(out) = out_rx.try_recv() {
             running.remove(&out.node_id);
+            rt.node_cancels.lock().remove(&out.node_id);
             let Some(node) = spec_by_id.get(&out.node_id) else { continue };
             let cur_row = state.store.list_workflow_nodes(task_id).await.into_iter().find(|r| r.get("nodeId").and_then(Value::as_str) == Some(out.node_id.as_str()));
             let (cur_st, cur_att) = cur_row.as_ref().map(|r| (
@@ -521,25 +595,15 @@ pub async fn run_workflow_loop(
                 state.store.upsert_workflow_node(task_id, &out.node_id, &node.title, &node.kind, "done", out.child_task_id.as_deref(), &out.summary, None).await.ok();
                 state.store.upsert_hypothesis(task_id, &format!("wf_{}", out.node_id), &format!("工作流节点「{}」达成目标", node.title), "supported", &out.summary).await.ok();
                 state.store.append_event(Some(task_id.to_string()), None, "workflow_node_done", json!({ "nodeId": out.node_id, "kind": node.kind, "attempt": out.attempt, "summary": out.summary })).await.ok();
-            } else if node.optional.unwrap_or(false) {
-                state.store.upsert_workflow_node(task_id, &out.node_id, &node.title, &node.kind, "skipped", out.child_task_id.as_deref(), &format!("可选节点未通过已跳过: {}", out.summary), None).await.ok();
-                state.store.upsert_hypothesis(task_id, &format!("wf_{}", out.node_id), &format!("可选工作流节点「{}」本轮未达成（已跳过）", node.title), "rejected", &out.summary).await.ok();
             } else {
                 state.store.upsert_hypothesis(task_id, &format!("wf_{}", out.node_id), &format!("工作流节点「{}」本轮尝试可达成", node.title), "rejected", &out.summary).await.ok();
                 state.store.append_event(Some(task_id.to_string()), None, "workflow_node_failed", json!({ "nodeId": out.node_id, "infraBusy": out.infra_busy, "attempt": out.attempt, "summary": out.summary })).await.ok();
-                let title = if out.infra_busy { format!("节点「{}」因资源占用暂停", node.title) } else { format!("节点「{}」执行失败", node.title) };
-                let choices = vec![
-                    GateChoice { id: "retry_node".into(), label: "重试此节点".into() },
-                    GateChoice { id: "skip_node".into(), label: "人工跳过并继续下游".into() },
-                    GateChoice { id: "abort".into(), label: "终止整个工作流".into() },
-                ];
-                let created = state.store.create_gate(Some(task_id.to_string()), "workflow_node_failed", &title, &out.summary, if out.infra_busy { "medium" } else { "high" },
-                    &json!({ "kind": "workflow_node_failed", "nodeId": out.node_id, "attempt": out.attempt }),
-                    choices, Some("retry_node".into()), json!({ "nodeId": out.node_id, "nodeAttempt": out.attempt }),
-                    Some(format!("wfnf:{}:{}:a{}", task_id, out.node_id, out.attempt))).await;
-                state.store.upsert_workflow_node(task_id, &out.node_id, &node.title, &node.kind, "waiting_gate", out.child_task_id.as_deref(), &out.summary, None).await.ok();
-                if let Ok((g, _)) = created {
-                    state.hub.publish_push("overview", json!({ "reason": "workflow_node_failed", "gateId": g.id, "taskId": task_id }));
+                match apply_node_failure_policy(state, task_id, node, out.attempt, out.child_task_id.as_deref(), &out.summary, out.infra_busy).await {
+                    FailureOutcome::Handled => {}
+                    FailureOutcome::TerminateWorkflow(reason) => {
+                        finalize_workflow_failed(state, task_id, &spec, &node.id, &reason, rt).await;
+                        return Ok(());
+                    }
                 }
             }
             let rows = state.store.list_workflow_nodes(task_id).await;
@@ -547,58 +611,109 @@ pub async fn run_workflow_loop(
             state.hub.publish_push("overview", json!({ "reason": "workflow_progress", "taskId": task_id }));
         }
 
-        // Consume resolved workflow_node_failed gates durably via node state transition (no in-memory set).
-        if let Ok(resolved) = state.store.list_gates(Some("resolved".into()), Some(task_id.to_string()), 100).await {
-            for g in resolved.iter().filter(|g| g.kind == "workflow_node_failed") {
-                let ctx = state.store.get_gate_context(&g.id).await;
-                let nid = ctx.get("nodeId").and_then(Value::as_str).unwrap_or("").to_string();
-                if nid.is_empty() || !spec_by_id.contains_key(&nid) { continue; }
-                let rows = state.store.list_workflow_nodes(task_id).await;
-                let Some(row) = rows.iter().find(|r| r.get("nodeId").and_then(Value::as_str) == Some(nid.as_str())) else { continue };
-                if row.get("status").and_then(Value::as_str) != Some("waiting_gate") { continue; }
-                let row_att = row.get("attempt").and_then(Value::as_i64).unwrap_or(0);
-                let ctx_att = ctx.get("nodeAttempt").and_then(Value::as_i64).unwrap_or(row_att);
-                if ctx_att != row_att { continue; }
+        // Consume resolved unconsumed gates via SQL consumed_at IS NULL (no meta keys, no history scans).
+        let resolved_gates = state.store.list_unconsumed_resolved_gates(task_id, &["workflow_node_failed", "workflow_approval", "budget"]).await;
+        for (g, ctx) in resolved_gates {
+            if rt.flags.cancel_requested.load(Ordering::SeqCst) || rt.cancel_signal.load(Ordering::SeqCst) { break; }
+            match g.kind.as_str() {
+                "workflow_node_failed" | "workflow_approval" => {
+                    let nid = ctx.get("nodeId").and_then(Value::as_str).unwrap_or("").to_string();
+                    let Some(n) = spec_by_id.get(&nid).cloned() else {
+                        state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                        continue;
+                    };
+                    let rows = state.store.list_workflow_nodes(task_id).await;
+                    let Some(row) = rows.iter().find(|r| r.get("nodeId").and_then(Value::as_str) == Some(nid.as_str())) else {
+                        state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                        continue;
+                    };
+                    if row.get("status").and_then(Value::as_str) != Some("waiting_gate") {
+                        state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                        continue;
+                    }
+                    let row_att = row.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                    let ctx_att = ctx.get("nodeAttempt").and_then(Value::as_i64).unwrap_or(row_att);
+                    if ctx_att != row_att {
+                        state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                        continue;
+                    }
 
-                let n = &spec_by_id[&nid];
-                match g.choice.as_deref().unwrap_or("") {
-                    "retry_node" => {
-                        state.store.upsert_workflow_node(task_id, &nid, &n.title, &n.kind, "pending", None, "人工批准重试此节点", None).await.ok();
-                        state.store.append_event(Some(task_id.to_string()), None, "workflow_gate_consumed", json!({ "gateId": g.id, "nodeId": nid, "action": "retry_node" })).await.ok();
+                    if g.kind == "workflow_approval" {
+                        match g.choice.as_deref().unwrap_or("") {
+                            "approve" => {
+                                state.store.upsert_workflow_node(task_id, &nid, &n.title, &n.kind, "done", None, "人工审批门禁已通过，继续下游", None).await.ok();
+                                state.store.upsert_hypothesis(task_id, &format!("wf_{}", nid), &format!("人工审批节点「{}」已获批准", n.title), "supported", "人工审批通过").await.ok();
+                                state.store.append_event(Some(task_id.to_string()), None, "workflow_node_done", json!({ "nodeId": nid, "kind": n.kind, "attempt": row_att, "approval": true, "summary": "人工审批门禁已通过" })).await.ok();
+                                state.store.append_event(Some(task_id.to_string()), None, "workflow_gate_consumed", json!({ "gateId": g.id, "nodeId": nid, "action": "approve" })).await.ok();
+                                state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                            }
+                            "skip_node" => {
+                                state.store.upsert_workflow_node(task_id, &nid, &n.title, &n.kind, "skipped", None, "人工知情跳过此审批门禁", None).await.ok();
+                                state.store.append_event(Some(task_id.to_string()), None, "workflow_gate_consumed", json!({ "gateId": g.id, "nodeId": nid, "action": "skip_node" })).await.ok();
+                                state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                            }
+                            "reject" => {
+                                state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                                let prev = row.get("summary").and_then(Value::as_str).unwrap_or("");
+                                state.store.upsert_workflow_node(task_id, &nid, &n.title, &n.kind, "failed", None, &format!("审批被驳回（原说明：{}）", truncate_chars(prev, 200)), None).await.ok();
+                                let reason = format!("审批门禁「{}」被人工驳回", n.title);
+                                finalize_workflow_failed(state, task_id, &spec, &nid, &reason, rt).await;
+                                return Ok(());
+                            }
+                            _ => continue,
+                        }
+                    } else {
+                        match g.choice.as_deref().unwrap_or("") {
+                            "retry_node" => {
+                                state.store.upsert_workflow_node(task_id, &nid, &n.title, &n.kind, "pending", None, "人工批准重试此节点", None).await.ok();
+                                state.store.append_event(Some(task_id.to_string()), None, "workflow_gate_consumed", json!({ "gateId": g.id, "nodeId": nid, "action": "retry_node" })).await.ok();
+                                state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                            }
+                            "skip_node" => {
+                                state.store.upsert_workflow_node(task_id, &nid, &n.title, &n.kind, "skipped", None, "人工批准跳过此节点继续下游", None).await.ok();
+                                state.store.append_event(Some(task_id.to_string()), None, "workflow_gate_consumed", json!({ "gateId": g.id, "nodeId": nid, "action": "skip_node" })).await.ok();
+                                state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                            }
+                            "fail_workflow" => {
+                                state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                                state.store.upsert_workflow_node(task_id, &nid, &n.title, &n.kind, "failed", None, "人工裁决标记失败并终止工作流", None).await.ok();
+                                let reason = format!("节点「{}」未通过，人工选择标记失败并终止工作流", n.title);
+                                finalize_workflow_failed(state, task_id, &spec, &nid, &reason, rt).await;
+                                return Ok(());
+                            }
+                            "abort" => {
+                                state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                                state.store.append_event(Some(task_id.to_string()), None, "workflow_gate_consumed", json!({ "gateId": g.id, "nodeId": nid, "action": "abort" })).await.ok();
+                                rt.flags.cancel_requested.store(true, Ordering::SeqCst);
+                                rt.cancel_signal.store(true, Ordering::SeqCst);
+                                continue 'wf_loop;
+                            }
+                            _ => continue,
+                        }
                     }
-                    "skip_node" => {
-                        state.store.upsert_workflow_node(task_id, &nid, &n.title, &n.kind, "skipped", None, "人工批准跳过此节点继续下游", None).await.ok();
-                        state.store.append_event(Some(task_id.to_string()), None, "workflow_gate_consumed", json!({ "gateId": g.id, "nodeId": nid, "action": "skip_node" })).await.ok();
-                    }
-                    "abort" => {
-                        rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                        rt.cancel_signal.store(true, Ordering::SeqCst);
-                    }
-                    _ => {}
                 }
-            }
-        }
-
-        // Consume resolved workflow budget gates (dedup persisted in meta).
-        if let Ok(resolved_b) = state.store.list_gates(Some("resolved".into()), Some(task_id.to_string()), 50).await {
-            for g in resolved_b.iter().filter(|g| g.kind == "budget") {
-                let done_key = format!("wf_budget_done:{}", g.id);
-                if state.store.meta_get(&done_key).await.is_some() { continue; }
-                let ctx = state.store.get_gate_context(&g.id).await;
-                if !ctx.get("workflowBudget").and_then(Value::as_bool).unwrap_or(false) { continue; }
-                match g.choice.as_deref().unwrap_or("") {
-                    "continue_more" => {
-                        let b = state.store.get_task(task_id).await.ok().flatten().and_then(|t| t.budget_usd).unwrap_or(0.0);
-                        let next_b = (b + if b > 0.0 { b } else { 5.0 }).max(1.0);
-                        state.store.patch_task(task_id, json!({ "budgetUsd": next_b })).await.ok();
+                "budget" => {
+                    if !ctx.get("workflowBudget").and_then(Value::as_bool).unwrap_or(false) {
+                        state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                        continue;
                     }
-                    "abort" => {
-                        rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                        rt.cancel_signal.store(true, Ordering::SeqCst);
+                    match g.choice.as_deref().unwrap_or("") {
+                        "continue_more" => {
+                            let b = state.store.get_task(task_id).await.ok().flatten().and_then(|t| t.budget_usd).unwrap_or(0.0);
+                            let next_b = (b + if b > 0.0 { b } else { 5.0 }).max(1.0);
+                            state.store.patch_task(task_id, json!({ "budgetUsd": next_b })).await.ok();
+                            state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                        }
+                        "abort" => {
+                            state.store.mark_gates_consumed(std::slice::from_ref(&g.id)).await.ok();
+                            rt.flags.cancel_requested.store(true, Ordering::SeqCst);
+                            rt.cancel_signal.store(true, Ordering::SeqCst);
+                            continue 'wf_loop;
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
-                state.store.meta_set(&done_key, "1").await.ok();
+                _ => {}
             }
         }
 
@@ -620,22 +735,29 @@ pub async fn run_workflow_loop(
             status_map.insert(id, (st, att));
         }
 
-        let open_parent_gates = state.store.list_gates(Some("open".into()), Some(task_id.to_string()), 100).await.unwrap_or_default();
-        if let Some(pt) = state.store.get_task(task_id).await.ok().flatten() {
-            if !open_parent_gates.is_empty() && pt.status != "waiting_gate" && pt.status != "cancelled" {
+        let open_parent_gates = state.store.list_gates(Some("open".into()), Some(task_id.to_string()), 200).await.unwrap_or_default();
+        if let Some(pt) = &parent_task_now {
+            if !open_parent_gates.is_empty() && pt.status != "waiting_gate" && !matches!(pt.status.as_str(), "cancelled" | "done" | "failed") {
                 state.store.patch_task(task_id, json!({ "status": "waiting_gate" })).await.ok();
             } else if open_parent_gates.is_empty() && pt.status == "waiting_gate" {
                 state.store.patch_task(task_id, json!({ "status": "running" })).await.ok();
             }
         }
 
-        let max_parallel = spec.max_parallel.unwrap_or(3).clamp(1, 16);
+        let max_parallel = match spec.max_parallel {
+            Some(mp) => mp.clamp(1, 16),
+            None => state.store.meta_get("workflow.maxParallel").await
+                .and_then(|s| s.trim().trim_matches('"').parse::<usize>().ok())
+                .unwrap_or(3)
+                .clamp(1, 16),
+        };
         let budget_exceeded = parent_task_now.as_ref().and_then(|t| t.budget_usd).map(|b| child_spent >= b).unwrap_or(false);
         let has_open_budget_gate = open_parent_gates.iter().any(|g| g.kind == "budget");
         if budget_exceeded && !has_open_budget_gate {
             let b = parent_task_now.as_ref().and_then(|t| t.budget_usd).unwrap_or(0.0);
-            let last_key = format!("wf_budget_last:{}", task_id);
-            if state.store.meta_get(&last_key).await.as_deref() != Some(format!("{}", b).as_str()) {
+            let last_base = state.store.last_workflow_budget_gate_base(task_id).await;
+            let already_asked_for_b = last_base.map(|lb| (lb - b).abs() < 1e-9).unwrap_or(false);
+            if !already_asked_for_b {
                 let g_res = state.store.create_gate(
                     Some(task_id.to_string()), "budget", "工作流累计成本已达预算上限",
                     &format!("当前子任务累计花费 ${:.4}，父工作流预算上限 ${:.4}。已暂停调度新的待执行节点（执行中节点不受影响）。可选择追加预算或终止工作流。", child_spent, b),
@@ -648,21 +770,24 @@ pub async fn run_workflow_loop(
                     Some(format!("wf-budget:{}:{:x}", task_id, b.to_bits())),
                 ).await;
                 if let Ok((g, _)) = g_res {
-                    state.store.meta_set(&last_key, &format!("{}", b)).await.ok();
                     state.hub.publish_push("overview", json!({ "reason": "workflow_budget_gate", "gateId": g.id, "taskId": task_id }));
                 }
             }
         }
 
-        // Drain user directives queued while no child agent was immediately steerable.
-        let mut directives: Vec<String> = Vec::new();
-        if let Ok(items) = state.store.drain_queued_steer(task_id, 20).await {
-            for (_, txt) in items {
-                if !txt.trim().is_empty() { directives.push(txt); }
+        // Peek queued directives WITHOUT consuming them in DB. Only mark consumed once an agent node
+        // is actually spawned with the directive text embedded in its prompt.
+        let queued_steer = state.store.peek_queued_steer(task_id, 20).await;
+        let mut directives_lines: Vec<String> = Vec::new();
+        let mut queued_steer_ids: Vec<String> = Vec::new();
+        for (sid, txt) in &queued_steer {
+            if !txt.trim().is_empty() {
+                directives_lines.push(txt.trim().to_string());
+                queued_steer_ids.push(sid.clone());
             }
         }
-        let directives_md = directives.join("\n\n");
-        let directives_consumed = !directives_md.is_empty();
+        let directives_md = directives_lines.join("\n\n");
+        let mut delivered_steer_ids: Vec<String> = Vec::new();
 
         let pctx = ParentContext {
             verify_commands: parent_task_now.as_ref().map(|t| t.verify_commands.clone()).unwrap_or_default(),
@@ -671,17 +796,53 @@ pub async fn run_workflow_loop(
             driver_kind: parent_task_now.as_ref().map(|t| t.driver_kind.clone()).unwrap_or_else(|| "omp-rpc".into()),
             max_attempts: parent_task_now.as_ref().map(|t| t.max_attempts).unwrap_or(4),
             mobile: parent_mobile.clone(),
+            objective: parent_task_now.as_ref().map(|t| t.objective.clone()).unwrap_or_else(|| task.objective.clone()),
+            base_cwd: base_cwd.clone(),
         };
 
         if !budget_exceeded {
             for n in &spec.nodes {
-                if running.len() >= max_parallel { break; }
                 if running.contains_key(&n.id) { continue; }
                 let (cur_st, att) = status_map.get(&n.id).cloned().unwrap_or(("pending".into(), 0));
                 if cur_st != "pending" { continue; }
                 let deps_ok = n.depends_on.iter().all(|d| matches!(status_map.get(d).map(|x| x.0.as_str()), Some("done") | Some("skipped")));
                 if !deps_ok { continue; }
 
+                if n.kind == "gate" {
+                    let new_attempt = att + 1;
+                    let goal_txt = n.goal.clone().unwrap_or_default();
+                    let summary_txt = if goal_txt.trim().is_empty() {
+                        format!("请审阅「{}」前置成果后决定是否放行下游。批准后本节点完成并继续；知情跳过将记录审计；驳回将终止工作流并标记失败。", n.title)
+                    } else {
+                        interpolate_text(&goal_txt, &pctx.objective, &base_cwd, &n.id, &n.title)
+                    };
+                    let created = state.store.create_gate(
+                        Some(task_id.to_string()), "workflow_approval", &format!("审批门禁：{}", n.title),
+                        &summary_txt, "medium",
+                        &json!({ "kind": "workflow_approval", "nodeId": n.id }),
+                        vec![
+                            GateChoice { id: "approve".into(), label: "批准通过，继续下游".into() },
+                            GateChoice { id: "skip_node".into(), label: "知情跳过此审批并继续".into() },
+                            GateChoice { id: "reject".into(), label: "驳回并终止工作流（标记失败）".into() },
+                        ], Some("approve".into()),
+                        json!({ "nodeId": n.id, "nodeAttempt": new_attempt, "workflowApproval": true }),
+                        Some(format!("wfap:{}:{}:a{}", task_id, n.id, new_attempt)),
+                    ).await;
+                    match created {
+                        Ok((g, _)) => {
+                            state.store.upsert_workflow_node(task_id, &n.id, &n.title, &n.kind, "waiting_gate", None, "等待人工审批门禁裁决", Some(new_attempt)).await.ok();
+                            status_map.insert(n.id.clone(), ("waiting_gate".into(), new_attempt));
+                            state.store.append_event(Some(task_id.to_string()), None, "workflow_approval_requested", json!({ "nodeId": n.id, "gateId": g.id, "attempt": new_attempt })).await.ok();
+                            state.hub.publish_push("overview", json!({ "reason": "workflow_approval_gate", "gateId": g.id, "taskId": task_id, "nodeId": n.id }));
+                        }
+                        Err(e) => {
+                            eprintln!("workflow approval gate create failed: {}", e.message);
+                        }
+                    }
+                    continue;
+                }
+
+                if running.len() >= max_parallel { continue; }
                 let target_cwd_s = resolve_node_cwd(n.cwd.as_deref(), &base_cwd).to_string_lossy().into_owned();
                 if running.values().any(|r| r.target_cwd == target_cwd_s) {
                     // Conflict domain: two concurrently executing nodes must not mutate the same target directory.
@@ -708,25 +869,53 @@ pub async fn run_workflow_loop(
                 let n_clone = n.clone();
                 let bcwd = base_cwd.clone();
                 let pctx_c = pctx.clone();
-                let dirs_c = if n.kind == "agent" && directives_consumed { directives_md.clone() } else { String::new() };
+                let dirs_c = if n.kind == "agent" && !directives_md.is_empty() {
+                    if delivered_steer_ids.is_empty() { delivered_steer_ids = queued_steer_ids.clone(); }
+                    directives_md.clone()
+                } else { String::new() };
                 let tx_c = out_tx.clone();
                 let tid_c = task_id.to_string();
-                let cancel_c = rt.cancel_signal.clone();
+                let parent_cancel_c = rt.cancel_signal.clone();
+                let node_cancel_c = std::sync::Arc::new(AtomicBool::new(false));
+                rt.node_cancels.lock().insert(n.id.clone(), node_cancel_c.clone());
+                let eff_cancel = std::sync::Arc::new(AtomicBool::new(false));
+                let eff_c_rel = eff_cancel.clone();
+                let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
                 tokio::spawn(async move {
-                    let out = execute_node(&st_c, &tid_c, &n_clone, new_attempt, &bcwd, &upstream_md, &prev_summary, &dirs_c, &pctx_c, cancel_c).await;
+                    loop {
+                        tokio::select! {
+                            _ = &mut done_rx => break,
+                            _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                                if parent_cancel_c.load(Ordering::SeqCst) || node_cancel_c.load(Ordering::SeqCst) {
+                                    eff_c_rel.store(true, Ordering::SeqCst);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+                tokio::spawn(async move {
+                    let out = execute_node(&st_c, &tid_c, &n_clone, new_attempt, &bcwd, &upstream_md, &prev_summary, &dirs_c, &pctx_c, eff_cancel).await;
+                    let _ = done_tx.send(());
                     let _ = tx_c.send(out);
                 });
             }
         }
 
+        if !delivered_steer_ids.is_empty() {
+            state.store.consume_steer_ids(&delivered_steer_ids).await.ok();
+        }
+
         // Completion check over current active spec and runtime rows.
         let rows_now = state.store.list_workflow_nodes(task_id).await;
         let all_nodes_terminal = !spec.nodes.is_empty() && spec.nodes.iter().all(|n| row_is_terminal(&rows_now, &n.id));
-        if all_nodes_terminal && running.is_empty() {
+        let has_open_now = state.store.has_open_gates(task_id).await;
+        if all_nodes_terminal && running.is_empty() && !has_open_now {
+            sync_plan(&state.store, task_id, &spec, &rows_now).await;
             let done_cnt = rows_now.iter().filter(|r| r.get("status").and_then(Value::as_str) == Some("done")).count();
             state.store.upsert_work_unit(task_id, &format!("wf_{}", task_id), "工作流编排完成", "done").await.ok();
             state.store.patch_task(task_id, json!({ "status": "done", "activeRunId": Value::Null })).await.ok();
-            let summary = format!("工作流「{}」（图 v{}）已完成：{} 个节点完成，{} 个跳过", spec.name.clone().unwrap_or_default(), spec.graph_version, done_cnt, rows_now.len().saturating_sub(done_cnt));
+            let summary = format!("工作流「{}」（图 v{}）已完成：{} 个节点完成，{} 个跳过", spec.name.clone().unwrap_or_default(), spec.graph_version, done_cnt, spec.nodes.len().saturating_sub(done_cnt));
             state.store.append_event(Some(task_id.to_string()), None, "task_done", json!({ "summary": summary, "graphVersion": spec.graph_version })).await.ok();
             state.hub.publish_push("overview", json!({ "reason": "task_done", "taskId": task_id }));
             return Ok(());
@@ -737,6 +926,102 @@ pub async fn run_workflow_loop(
             _ = rt.wf_notify.notified() => {}
         }
     }
+}
+
+enum FailureOutcome {
+    Handled,
+    TerminateWorkflow(String),
+}
+
+async fn apply_node_failure_policy(
+    state: &Arc<AppState>,
+    task_id: &str,
+    node: &WorkflowNodeSpec,
+    attempt: i64,
+    child_task_id: Option<&str>,
+    summary: &str,
+    infra_busy: bool,
+) -> FailureOutcome {
+    let auto_retry = node.auto_retry.unwrap_or(0).min(5) as i64;
+    if auto_retry > 0 && attempt <= auto_retry {
+        let msg = format!("自动重试 {}/{}（上次未通过）：{}", attempt, auto_retry, truncate_chars(summary, 700));
+        state.store.upsert_workflow_node(task_id, &node.id, &node.title, &node.kind, "pending", child_task_id, &msg, None).await.ok();
+        state.store.append_event(Some(task_id.to_string()), None, "workflow_node_auto_retry", json!({
+            "nodeId": node.id, "failedAttempt": attempt, "autoRetryIndex": attempt, "maxAutoRetry": auto_retry, "summary": summary,
+        })).await.ok();
+        return FailureOutcome::Handled;
+    }
+
+    let policy = node.on_failure.as_deref().unwrap_or(if node.optional.unwrap_or(false) { "skip" } else { "gate" });
+    match policy {
+        "skip" => {
+            let label = if node.optional.unwrap_or(false) && node.on_failure.is_none() {
+                format!("可选节点未通过已跳过: {}", summary)
+            } else {
+                format!("按失败策略跳过未通过节点: {}", summary)
+            };
+            state.store.upsert_workflow_node(task_id, &node.id, &node.title, &node.kind, "skipped", child_task_id, &truncate_chars(&label, 1400), None).await.ok();
+            state.store.append_event(Some(task_id.to_string()), None, "workflow_node_skipped_by_policy", json!({ "nodeId": node.id, "attempt": attempt, "optional": node.optional.unwrap_or(false) })).await.ok();
+            FailureOutcome::Handled
+        }
+        "fail" => {
+            FailureOutcome::TerminateWorkflow(format!("节点「{}」未通过（onFailure=fail）：{}", node.title, truncate_chars(summary, 800)))
+        }
+        _ => {
+            let title = if infra_busy { format!("节点「{}」因资源占用暂停", node.title) } else { format!("节点「{}」执行失败", node.title) };
+            let choices = vec![
+                GateChoice { id: "retry_node".into(), label: "重试此节点".into() },
+                GateChoice { id: "skip_node".into(), label: "人工跳过并继续下游".into() },
+                GateChoice { id: "fail_workflow".into(), label: "标记失败并终止工作流".into() },
+                GateChoice { id: "abort".into(), label: "取消整个工作流".into() },
+            ];
+            let created = state.store.create_gate(Some(task_id.to_string()), "workflow_node_failed", &title, summary, if infra_busy { "medium" } else { "high" },
+                &json!({ "kind": "workflow_node_failed", "nodeId": node.id, "attempt": attempt }),
+                choices, Some("retry_node".into()), json!({ "nodeId": node.id, "nodeAttempt": attempt }),
+                Some(format!("wfnf:{}:{}:a{}", task_id, node.id, attempt))).await;
+            state.store.upsert_workflow_node(task_id, &node.id, &node.title, &node.kind, "waiting_gate", child_task_id, summary, None).await.ok();
+            if let Ok((g, _)) = created {
+                state.hub.publish_push("overview", json!({ "reason": "workflow_node_failed", "gateId": g.id, "taskId": task_id }));
+            }
+            FailureOutcome::Handled
+        }
+    }
+}
+
+async fn finalize_workflow_failed(
+    state: &Arc<AppState>,
+    task_id: &str,
+    spec: &WorkflowSpec,
+    failed_node_id: &str,
+    reason: &str,
+    rt: &Arc<crate::supervisor::TaskRuntime>,
+) {
+    rt.cancel_signal.store(true, Ordering::SeqCst);
+    let rows = state.store.list_workflow_nodes(task_id).await;
+    for r in &rows {
+        let nid = r.get("nodeId").and_then(Value::as_str).unwrap_or("");
+        let st = r.get("status").and_then(Value::as_str).unwrap_or("");
+        if nid.is_empty() || matches!(st, "done" | "skipped" | "removed") { continue; }
+        let title = r.get("title").and_then(Value::as_str).unwrap_or(nid);
+        let kind = r.get("kind").and_then(Value::as_str).unwrap_or("command");
+        if nid == failed_node_id {
+            state.store.upsert_workflow_node(task_id, nid, title, kind, "failed", None, &truncate_chars(reason, 1400), None).await.ok();
+        } else {
+            if st == "running" {
+                if let Some(cid) = r.get("childTaskId").and_then(Value::as_str) {
+                    state.supervisor.cancel_task(state, cid).await.ok();
+                }
+            }
+            state.store.upsert_workflow_node(task_id, nid, title, kind, "skipped", None, &format!("因工作流失败终止而未执行：{}", truncate_chars(reason, 200)), None).await.ok();
+        }
+    }
+    state.store.cancel_open_workflow_gates(task_id, "工作流已失败终止").await.ok();
+    let summary = format!("工作流未通过终止：{}", reason);
+    state.store.patch_task(task_id, json!({ "status": "failed", "activeRunId": Value::Null })).await.ok();
+    state.store.append_event(Some(task_id.to_string()), None, "task_failed", json!({
+        "summary": summary, "failedNodeId": failed_node_id, "graphVersion": spec.graph_version,
+    })).await.ok();
+    state.hub.publish_push("overview", json!({ "reason": "task_failed", "taskId": task_id }));
 }
 
 fn row_is_terminal(rows: &[Value], node_id: &str) -> bool {

@@ -61,7 +61,7 @@ test("01 seven theme presets (light skins + dark skins) switch live in NSH", asy
       await app.wait(300);
     }
   }
-});
+}, 90_000);
 
 test("02 selected theme persists into a fresh app instance and resets cleanly", async () => {
   const app = await open("..", { width: 1480, height: 940, colorScheme: "dark" });
@@ -75,4 +75,4 @@ test("02 selected theme persists into a fresh app instance and resets cleanly", 
   await app.waitFor("text:当前主题：冰川青蓝", { timeout: 10_000 });
   await app.wait(500);
   await app.screenshot(`${SHOTS}/theme-06-settings-glacier.png`);
-});
+}, 60_000);

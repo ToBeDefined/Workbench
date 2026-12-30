@@ -473,6 +473,38 @@ pub struct WorkflowNode {
     pub command: Option<String>,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub optional: bool,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub driver_kind: Option<String>,
+    #[serde(default)]
+    pub isolation_mode: Option<String>,
+    #[serde(default)]
+    pub autonomy_profile: Option<String>,
+    #[serde(default)]
+    pub verify_commands: Vec<String>,
+    #[serde(default)]
+    pub protected_paths: Vec<String>,
+    #[serde(default)]
+    pub timeout_sec: Option<u64>,
+    #[serde(default)]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub auto_retry: Option<u32>,
+    #[serde(default)]
+    pub on_failure: Option<String>,
+    #[serde(default)]
+    pub mobile: Option<Value>,
+    #[serde(default, deserialize_with = "nd")]
+    pub child_status: String,
+    #[serde(default)]
+    pub child_open_gates: i64,
+    #[serde(default)]
+    pub blocked_by_child_gate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -488,10 +520,209 @@ pub struct WfGraphResp {
     pub graph_version: i64,
     #[serde(default)]
     pub max_parallel: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub name: String,
     #[serde(default)]
     pub nodes: Vec<WorkflowNode>,
     #[serde(default)]
     pub layers: Vec<Vec<String>>,
+    #[serde(default)]
+    pub layout: Value,
+    #[serde(default)]
+    pub source_template_id: Option<String>,
+    #[serde(default)]
+    pub source_template_version: Option<i64>,
+    #[serde(default)]
+    pub verify_commands: Vec<String>,
+    #[serde(default, deserialize_with = "nd")]
+    pub cwd: String,
+    #[serde(default)]
+    pub has_parent_mobile: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowTemplateSummary {
+    #[serde(default, deserialize_with = "nd")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub name: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub description: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub builtin: bool,
+    #[serde(default)]
+    pub head_version: i64,
+    #[serde(default)]
+    pub node_count: i64,
+    #[serde(default)]
+    pub has_draft: bool,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub use_count: i64,
+    #[serde(default)]
+    pub last_used_at: i64,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateListResp {
+    #[serde(default)]
+    pub templates: Vec<WorkflowTemplateSummary>,
+    #[serde(default)]
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowTemplateDetail {
+    #[serde(default, deserialize_with = "nd")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub name: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub description: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub builtin: bool,
+    #[serde(default)]
+    pub head_version: i64,
+    #[serde(default)]
+    pub published_spec: Option<Value>,
+    #[serde(default)]
+    pub layout: Value,
+    #[serde(default)]
+    pub draft: Option<Value>,
+    #[serde(default)]
+    pub has_draft: bool,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub use_count: i64,
+    #[serde(default)]
+    pub last_used_at: i64,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowTemplateVersionMeta {
+    #[serde(default)]
+    pub version: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub note: String,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub node_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateDetailResp {
+    #[serde(default)]
+    pub template: WorkflowTemplateDetail,
+    #[serde(default)]
+    pub versions: Vec<WorkflowTemplateVersionMeta>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateVersionsResp {
+    #[serde(default)]
+    pub versions: Vec<WorkflowTemplateVersionMeta>,
+    #[serde(default)]
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ValidationIssue {
+    #[serde(default, deserialize_with = "nd")]
+    pub code: String,
+    #[serde(default)]
+    pub node_id: Option<String>,
+    #[serde(default, deserialize_with = "nd")]
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowStats {
+    #[serde(default)]
+    pub node_count: usize,
+    #[serde(default)]
+    pub edge_count: usize,
+    #[serde(default)]
+    pub layer_count: usize,
+    #[serde(default)]
+    pub critical_path_length: usize,
+    #[serde(default)]
+    pub components: usize,
+    #[serde(default)]
+    pub max_parallel: usize,
+    #[serde(default)]
+    pub estimated_timeout_sec: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowValidation {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub errors: Vec<ValidationIssue>,
+    #[serde(default)]
+    pub warnings: Vec<ValidationIssue>,
+    #[serde(default)]
+    pub hints: Vec<ValidationIssue>,
+    #[serde(default)]
+    pub stats: WorkflowStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryVersionItem {
+    #[serde(default)]
+    pub graph_version: i64,
+    #[serde(default)]
+    pub previous_version: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub actor: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub reason: String,
+    #[serde(default)]
+    pub ops_count: i64,
+    #[serde(default)]
+    pub node_count: i64,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub has_snapshot: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphHistoryResp {
+    #[serde(default)]
+    pub current_graph_version: i64,
+    #[serde(default)]
+    pub versions: Vec<HistoryVersionItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

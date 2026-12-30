@@ -166,6 +166,7 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
                 s
             }
         })
+        .test_id(&format!("task-row-{}", id_for_press))
         .on_press(move || st_press.select_task(&id_for_press))
         .child(
             view()
@@ -303,7 +304,8 @@ pub fn time_ago_cn(ts_ms: i64) -> String {
 }
 
 fn utility_section(st: Store) -> View {
-    let items: [(&str, &str, &str); 5] = [
+    let items: [(&str, &str, &str); 6] = [
+        ("workflow_studio", "workflow", "工作流编排"),
         ("board", "board", "任务看板"),
         ("pool", "pool", "资源与设备"),
         ("mr", "mr", "GitLab MR"),
@@ -359,7 +361,14 @@ fn utility_section(st: Store) -> View {
                     move || {
                         st_t.term_window_open.set(true);
                     },
-                )),
+                ))
+                .child(k::btn_small("编排", k::BtnKind::Ghost, "btn-open-studio-window", {
+                    let st_ws = st.clone();
+                    move || {
+                        st_ws.set_tab("workflow_studio");
+                        st_ws.wf_studio.window_open.set(true);
+                    }
+                })),
         );
 
     view()
@@ -414,6 +423,7 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> View {
                 })
                 .flex_1(),
         )
+        .test_id(&format!("nav-util-{}", id))
 }
 
 fn gate_focus_banner(st: Store) -> AnyElement {

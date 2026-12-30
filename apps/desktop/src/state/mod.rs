@@ -22,6 +22,7 @@ mod mobile_pool;
 mod settings;
 mod task;
 mod workflow_edit;
+pub mod workflow_studio;
 
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
 
@@ -54,6 +55,20 @@ pub struct StoreInfra {
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
+    pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
+    pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
+    pub studio_coalesce: Mutex<(String, u64)>,
+    pub studio_autosave_due_ms: AtomicU64,
+    pub studio_layout_due_ms: AtomicU64,
+    pub studio_last_poll_ms: AtomicU64,
+    pub studio_last_val_edit_ms: AtomicU64,
+    pub studio_last_val_req_ms: AtomicU64,
+    pub studio_val_inflight: AtomicBool,
+    pub studio_val_dirty: AtomicBool,
+    pub studio_doc_epoch: AtomicU64,
+    pub studio_req_seq: AtomicU64,
+    pub studio_tpl_seq: AtomicU64,
+    pub studio_rt_seq: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -108,6 +123,7 @@ pub struct Store {
     pub wf_remove_target_id: Signal<String>,
     pub wf_remove_preview: Signal<String>,
     pub wf_busy: Signal<bool>,
+    pub wf_studio: workflow_studio::WorkflowStudioState,
 
     pub diff_files: Signal<Vec<DiffFile>>,
     pub diff_patch: Signal<String>,
@@ -145,6 +161,7 @@ pub struct Store {
     pub launch_verify: Signal<String>,
     pub launch_protected: Signal<String>,
     pub launch_mode: Signal<String>,
+    pub launch_tpl_choice: Signal<String>,
     pub launch_iso: Signal<String>,
     pub launch_auto: Signal<String>,
     pub launch_driver: Signal<String>,
@@ -259,6 +276,20 @@ impl Store {
             last_poll_ms: AtomicU64::new(0),
             last_shot_req: Mutex::new(String::new()),
             last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
+            studio_history: Mutex::new(workflow_studio::StudioUndoHistory::default()),
+            studio_drag: Mutex::new(None),
+            studio_coalesce: Mutex::new((String::new(), 0)),
+            studio_autosave_due_ms: AtomicU64::new(0),
+            studio_layout_due_ms: AtomicU64::new(0),
+            studio_last_poll_ms: AtomicU64::new(0),
+            studio_last_val_edit_ms: AtomicU64::new(0),
+            studio_last_val_req_ms: AtomicU64::new(0),
+            studio_val_inflight: AtomicBool::new(false),
+            studio_val_dirty: AtomicBool::new(false),
+            studio_doc_epoch: AtomicU64::new(0),
+            studio_req_seq: AtomicU64::new(0),
+            studio_tpl_seq: AtomicU64::new(0),
+            studio_rt_seq: AtomicU64::new(0),
         });
         Self {
             infra,
@@ -310,6 +341,7 @@ impl Store {
             wf_remove_target_id: signal(String::new()),
             wf_remove_preview: signal(String::new()),
             wf_busy: signal(false),
+            wf_studio: workflow_studio::WorkflowStudioState::new(),
 
             diff_files: signal(Vec::<DiffFile>::new()),
             diff_patch: signal(String::new()),
@@ -347,6 +379,7 @@ impl Store {
             launch_verify: signal(String::new()),
             launch_protected: signal(String::new()),
             launch_mode: signal("autonomy".to_string()),
+            launch_tpl_choice: signal(String::new()),
             launch_iso: signal("auto".to_string()),
             launch_auto: signal("A2".to_string()),
             launch_driver: signal("omp-rpc".to_string()),
@@ -480,6 +513,7 @@ impl Store {
         self.tick_pushes();
         self.tick_refresh_coalescer();
         self.tick_poll_fallback();
+        self.tick_workflow_studio();
     }
 
     fn tick_pushes(&self) {

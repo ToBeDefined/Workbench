@@ -62,8 +62,41 @@ pub fn app_shell(st: Store) -> AnyElement {
             st_esc.mr_draft_open.set(false);
         } else if st_esc.shot_zoom_open.get() {
             st_esc.shot_zoom_open.set(false);
+        } else if st_esc.active_tab.get() == "workflow_studio" || st_esc.wf_studio.window_open.get() {
+            st_esc.studio_escape_action();
         }
     });
+
+    {
+        let key_opts_ne = || nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::NotEditing,
+            ..Default::default()
+        };
+        let st_k = st.clone();
+        on_key_with("mod+z", key_opts_ne(), move |_| {
+            if st_k.active_tab.get() == "workflow_studio" && !st_k.studio_has_blocking_modal() {
+                st_k.studio_undo();
+            }
+        });
+        let st_k = st.clone();
+        on_key_with("mod+shift+z", key_opts_ne(), move |_| {
+            if st_k.active_tab.get() == "workflow_studio" && !st_k.studio_has_blocking_modal() {
+                st_k.studio_redo();
+            }
+        });
+        let st_k = st.clone();
+        on_key_with("backspace", key_opts_ne(), move |_| {
+            if st_k.active_tab.get() == "workflow_studio" || st_k.wf_studio.window_open.get() {
+                st_k.studio_shortcut_delete();
+            }
+        });
+        let st_k = st.clone();
+        on_key_with("delete", key_opts_ne(), move |_| {
+            if st_k.active_tab.get() == "workflow_studio" || st_k.wf_studio.window_open.get() {
+                st_k.studio_shortcut_delete();
+            }
+        });
+    }
 
     let st_sb_cond = st.clone();
     let st_sb_body = st.clone();
@@ -87,7 +120,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                 .flex_row()
                 .overflow_hidden()
                 .child(when(
-                    move || st_sb_cond.sidebar_open.get(),
+                    move || st_sb_cond.sidebar_open.get() && st_sb_cond.active_tab.get() != "workflow_studio",
                     move || {
                         let m = motion().entering(MotionPreset::FadeInLeft);
                         view()
@@ -134,6 +167,8 @@ fn main_router(st: Store) -> AnyElement {
     let st_mr = st.clone();
     let st_code = st.clone();
     let st_settings = st.clone();
+    let st_studio_c = st.clone();
+    let st_studio_b = st.clone();
 
     view()
         .flex_1()
@@ -203,6 +238,10 @@ fn main_router(st: Store) -> AnyElement {
                     .child(super::settings::settings_view(st_settings.clone()))
                     .into_element()
             },
+        ))
+        .child(when(
+            move || st_studio_c.active_tab.get() == "workflow_studio",
+            move || super::workflow_studio::studio_root(st_studio_b.clone()).into_element(),
         ))
         .into_element()
 }
@@ -343,6 +382,10 @@ fn detached_windows(st: Store) -> AnyElement {
     let st_b_b = st.clone();
     let st_b_sync = st.clone();
 
+    let st_ws_c = st.clone();
+    let st_ws_sync = st.clone();
+    let st_ws_b = st.clone();
+
     view()
         .child(when(
             move || st_d_c.diff_window_open.get(),
@@ -439,6 +482,40 @@ fn detached_windows(st: Store) -> AnyElement {
                         }
                     })
                     .into_element()
+            },
+        ))
+        .child(when(
+            {
+                let c = st_ws_c.clone();
+                move || c.wf_studio.window_open.get()
+            },
+            {
+                let c_sync = st_ws_sync.clone();
+                let c_b = st_ws_b.clone();
+                move || {
+                    app_window()
+                        .id("nsh-detached-studio")
+                        .title("Workbench · 工作流编排工坊")
+                        .default_size(size(px(1460.0), px(920.0)))
+                        .open(true)
+                        .on_open_change({
+                            let s = c_sync.clone();
+                            move |e| s.wf_studio.window_open.set(e.open)
+                        })
+                        .content({
+                            let sb = c_b.clone();
+                            move || {
+                                view()
+                                    .flex_1()
+                                    .w_full()
+                                    .h_full()
+                                    .bg(t::bg())
+                                    .child(super::workflow_studio::studio_root(sb.clone()))
+                                    .into_element()
+                            }
+                        })
+                        .into_element()
+                }
             },
         ))
         .into_element()

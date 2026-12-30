@@ -4,7 +4,7 @@ use crate::ui_kit as k;
 use nsh_core::prelude::*;
 
 pub fn all_modals(st: Store) -> Vec<AnyElement> {
-    vec![
+    let mut out = vec![
         super::theme_picker::theme_modal(st.clone()),
         new_task_composer(st.clone()),
         omni_modal(st.clone()),
@@ -12,8 +12,10 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
         super::settings::step_up_modal(st.clone()),
         super::pool_mobile::shot_zoom_modal(st.clone()),
         wf_node_modal(st.clone()),
-        wf_remove_modal(st),
-    ]
+        wf_remove_modal(st.clone()),
+    ];
+    out.extend(super::studio_modals::studio_modals(st));
+    out
 }
 
 fn new_task_composer(st: Store) -> AnyElement {
@@ -87,6 +89,16 @@ fn new_task_composer(st: Store) -> AnyElement {
                         move |v| st_mode.launch_mode.set(v),
                         "launch-mode-",
                     ),
+                ))
+                .child(when(
+                    {
+                        let sig = st.launch_mode;
+                        move || sig.get() == "workflow"
+                    },
+                    {
+                        let cb = st.clone();
+                        move || super::studio_modals::composer_workflow_tpl_picker(cb.clone()).into_element()
+                    },
                 ))
                 .child(option_row(
                     "工作区隔离",

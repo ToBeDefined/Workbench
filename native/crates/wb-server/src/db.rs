@@ -365,6 +365,54 @@ CREATE TABLE IF NOT EXISTS workflow_nodes (
 CREATE INDEX IF NOT EXISTS idx_wfn_parent ON workflow_nodes(parent_task_id, status);
 CREATE INDEX IF NOT EXISTS idx_wfn_active ON workflow_nodes(parent_task_id) WHERE status IN ('running', 'waiting_gate');
 
+CREATE TABLE IF NOT EXISTS workflow_templates (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'custom',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    builtin INTEGER NOT NULL DEFAULT 0,
+    head_version INTEGER NOT NULL DEFAULT 0,
+    published_spec_json TEXT,
+    layout_json TEXT NOT NULL DEFAULT '{}',
+    draft_json TEXT,
+    archived INTEGER NOT NULL DEFAULT 0,
+    use_count INTEGER NOT NULL DEFAULT 0,
+    last_used_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wft_list ON workflow_templates(archived, category, updated_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS workflow_template_versions (
+    template_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    spec_json TEXT NOT NULL,
+    layout_json TEXT NOT NULL DEFAULT '{}',
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (template_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_wftv_time ON workflow_template_versions(template_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS workflow_graph_versions (
+    task_id TEXT NOT NULL,
+    graph_version INTEGER NOT NULL,
+    previous_version INTEGER NOT NULL DEFAULT 1,
+    spec_json TEXT NOT NULL,
+    ops_json TEXT NOT NULL DEFAULT '[]',
+    actor TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    idempotency_key TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (task_id, graph_version)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wfgv_idem
+    ON workflow_graph_versions(task_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_wfgv_task_time
+    ON workflow_graph_versions(task_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS mobile_runs (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,
@@ -377,11 +425,22 @@ CREATE TABLE IF NOT EXISTS mobile_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_mobile_runs_task ON mobile_runs(task_id, created_at DESC, id DESC);
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 COMMIT;
 ",
     )?;
     ensure_column(conn, "tasks", "workflow_graph_version", "INTEGER NOT NULL DEFAULT 1")?;
+    ensure_column(conn, "task_specs", "source_template_id", "TEXT")?;
+    ensure_column(conn, "task_specs", "source_template_version", "INTEGER")?;
+    ensure_column(conn, "task_specs", "layout_json", "TEXT NOT NULL DEFAULT '{}'")?;
+    ensure_column(conn, "gates", "consumed_at", "INTEGER")?;
+    conn.execute("UPDATE gates SET consumed_at=COALESCE(resolved_at, 0) WHERE consumed_at IS NULL AND status != 'open'", [])?;
+    conn.execute_batch(
+        "
+CREATE INDEX IF NOT EXISTS idx_gates_unconsumed ON gates(task_id, status, kind) WHERE consumed_at IS NULL;
+DELETE FROM meta WHERE key LIKE 'wf_mut:%' OR key LIKE 'wf_budget_done:%' OR key LIKE 'wf_budget_last:%';
+",
+    )?;
     Ok(())
 }
 

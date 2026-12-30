@@ -11,3 +11,5 @@ pub mod task_workspace;
 pub mod terminal_view;
 pub mod theme_picker;
 pub mod titlebar;
+pub mod studio_modals;
+pub mod workflow_studio;

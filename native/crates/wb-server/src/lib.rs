@@ -19,6 +19,8 @@ pub mod supervisor;
 pub mod types;
 pub mod verify;
 pub mod workflow_edit;
+pub mod workflow_templates;
+pub mod workflow_validate;
 pub mod workspace;
 
 use std::path::PathBuf;

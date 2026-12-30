@@ -148,6 +148,10 @@ impl Store {
     }
 
     pub fn set_tab(&self, tab: &str) {
+        if tab == "workflow_studio" {
+            self.studio_open_template_mode();
+            return;
+        }
         self.active_tab.set(tab.to_string());
         match tab {
             "task" => {

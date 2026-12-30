@@ -27,7 +27,8 @@ async fn main() {
             let takes_val = matches!(a.as_str(),
                 "--socket" | "--goal" | "--cwd" | "--mode" | "--verify" | "--text" | "--task" | "--id" | "--choice" | "--digest" | "--rev" | "--title"
                 | "--autonomy" | "--isolation" | "--driver" | "--driver-command" | "--budget" | "--max-attempts" | "--workflow-spec" | "--protected"
-                | "--limit" | "--status" | "--note" | "--node" | "--kind" | "--command" | "--after" | "--before" | "--deps" | "--rewire" | "--max" | "--ver" | "--idem" | "--reason");
+                | "--limit" | "--status" | "--note" | "--node" | "--kind" | "--command" | "--after" | "--before" | "--deps" | "--rewire" | "--max" | "--ver" | "--idem" | "--reason"
+                | "--category" | "--query" | "--file" | "--version" | "--tpl");
             if takes_val && raw.get(i + 1).is_some() {
                 i += 2;
                 continue;
@@ -70,7 +71,8 @@ async fn main() {
                 "budgetUsd": arg_val(&raw, "--budget").and_then(|s| s.parse::<f64>().ok()),
                 "maxAttempts": arg_val(&raw, "--max-attempts").and_then(|s| s.parse::<i64>().ok()),
                 "protectedPaths": protected, "title": arg_val(&raw, "--title"),
-                "workflowSpec": wf_spec,
+                "workflowSpec": wf_spec, "templateId": arg_val(&raw, "--tpl"),
+                "templateVersion": arg_val(&raw, "--version").and_then(|s| s.parse::<i64>().ok()),
             } })
         }
         "workflow" => {
@@ -102,8 +104,59 @@ async fn main() {
                         "idempotencyKey": arg_val(&raw, "--idem"), "reason": arg_val(&raw, "--reason").unwrap_or_else(|| format!("wb workflow {}", sub)), "actor": "wb-cli",
                     } })
                 }
+                "templates" => {
+                    json!({ "method": "workflow.listTemplates", "params": {
+                        "category": arg_val(&raw, "--category"), "query": arg_val(&raw, "--query"),
+                        "limit": arg_val(&raw, "--limit").and_then(|s| s.parse::<i64>().ok()).unwrap_or(50),
+                    } })
+                }
+                "template-get" => {
+                    let id = arg_val(&raw, "--id").or(arg_val(&raw, "--tpl")).or_else(|| positional.get(2).cloned()).unwrap_or_default();
+                    json!({ "method": "workflow.getTemplate", "params": { "id": id } })
+                }
+                "template-create" | "template-publish" => {
+                    let f = arg_val(&raw, "--file").or(arg_val(&raw, "--workflow-spec")).unwrap_or_else(|| { eprintln!("--file SPEC.json required"); std::process::exit(2); });
+                    let txt = if f.trim_start().starts_with('{') { f } else { std::fs::read_to_string(&f).unwrap_or_else(|e| { eprintln!("cannot read {}: {}", f, e); std::process::exit(2); }) };
+                    let spec: Value = serde_json::from_str(&txt).unwrap_or_else(|e| { eprintln!("invalid spec JSON: {}", e); std::process::exit(2); });
+                    if sub == "template-create" {
+                        json!({ "method": "workflow.createTemplate", "params": {
+                            "id": arg_val(&raw, "--id").or(arg_val(&raw, "--tpl")), "name": arg_val(&raw, "--name").or(arg_val(&raw, "--title")).unwrap_or_else(|| "自定义工作流模板".into()),
+                            "category": arg_val(&raw, "--category"), "note": arg_val(&raw, "--note"), "spec": spec, "publish": true,
+                        } })
+                    } else {
+                        json!({ "method": "workflow.publishTemplate", "params": {
+                            "id": arg_val(&raw, "--id").or(arg_val(&raw, "--tpl")).unwrap_or_default(),
+                            "note": arg_val(&raw, "--note"), "spec": spec,
+                            "expectedHeadVersion": arg_val(&raw, "--ver").and_then(|s| s.parse::<i64>().ok()),
+                        } })
+                    }
+                }
+                "apply" => {
+                    let f = arg_val(&raw, "--file").or(arg_val(&raw, "--workflow-spec")).unwrap_or_else(|| { eprintln!("--file SPEC.json required"); std::process::exit(2); });
+                    let txt = if f.trim_start().starts_with('{') { f } else { std::fs::read_to_string(&f).unwrap_or_else(|e| { eprintln!("cannot read {}: {}", f, e); std::process::exit(2); }) };
+                    let spec: Value = serde_json::from_str(&txt).unwrap_or_else(|e| { eprintln!("invalid spec JSON: {}", e); std::process::exit(2); });
+                    json!({ "method": "workflow.applySpec", "params": {
+                        "taskId": tid, "spec": spec, "start": !raw.iter().any(|a| a == "--no-start"),
+                        "expectedGraphVersion": arg_val(&raw, "--ver").and_then(|s| s.parse::<i64>().ok()),
+                        "actor": "wb-cli", "reason": arg_val(&raw, "--reason").unwrap_or_else(|| "wb workflow apply".into()),
+                    } })
+                }
+                "validate" => {
+                    let f = arg_val(&raw, "--file").or(arg_val(&raw, "--workflow-spec")).unwrap_or_else(|| { eprintln!("--file SPEC.json required"); std::process::exit(2); });
+                    let txt = if f.trim_start().starts_with('{') { f } else { std::fs::read_to_string(&f).unwrap_or_else(|e| { eprintln!("cannot read {}: {}", f, e); std::process::exit(2); }) };
+                    let spec: Value = serde_json::from_str(&txt).unwrap_or_else(|e| { eprintln!("invalid spec JSON: {}", e); std::process::exit(2); });
+                    json!({ "method": "workflow.validate", "params": {
+                        "spec": spec, "cwd": arg_val(&raw, "--cwd"), "mode": if raw.iter().any(|a| a == "--template") { "template" } else { "instance" },
+                    } })
+                }
+                "history" => json!({ "method": "workflow.history", "params": { "taskId": tid, "limit": arg_val(&raw, "--limit").and_then(|s| s.parse::<i64>().ok()).unwrap_or(30) } }),
+                "rollback" => json!({ "method": "workflow.rollback", "params": {
+                    "taskId": tid,
+                    "targetGraphVersion": arg_val(&raw, "--version").or(arg_val(&raw, "--ver")).and_then(|s| s.parse::<i64>().ok()),
+                    "expectedGraphVersion": arg_val(&raw, "--ver").and_then(|s| s.parse::<i64>().ok()),
+                } }),
                 _ => {
-                    println!("{}", json!({ "usage": "wb workflow show --task T | add --task T --node ID --kind command|agent --command C --after A --before B | remove --task T --node N [--rewire bypass] | retry --task T --node N [--downstream] | parallel --task T --max 4" }));
+                    println!("{}", json!({ "usage": "wb workflow show|add|remove|retry|parallel ... | templates [--category C] [--query Q] | template-get --id ID | template-create --name N --file S.json [--id ID] | template-publish --id ID --file S.json [--note N] | apply --task T --file S.json [--no-start] | validate --file S.json [--cwd D] [--template] | history --task T | rollback --task T --version N" }));
                     return;
                 }
             }

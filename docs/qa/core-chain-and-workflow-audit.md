@@ -370,3 +370,20 @@ test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 另外两条边界提醒（非缺陷，使用方式相关）：
 - 节点显式指定 `isolationMode="worktree"` 时产物留在各自游离 worktree，不会自动合并回父集成工作区；默认（未指定 `cwd`/`isolationMode` 的子节点）走共享父集成目录，无此孤岛问题。
 - 桌面 App 已更新到新版后，需执行一次 `make install-local` 重启常驻 launchd `wb-server` 才能在个人常驻任务上启用 `workflow.mutate`/`workflow.getGraph` 与启动恢复；未重启前 App 自动只读降级并提示，不会崩溃。
+
+---
+
+## 9. 动态工作流二次深度复查与 Workflow Studio 核销（2026-12-31）
+
+在「动态工作流编辑面板 + 模板/版本/草稿持久化」需求启动前，对现有 `workflow.rs` / `workflow_edit.rs` / `store.rs` / `supervisor.rs` / `db.rs` 做了第二轮逐行复查。新增发现并修复了 **1 个 P0 进程泄漏/互斥卡死缺陷** 与多项 P1 数据膨胀、指令丢失和失败归因缺陷，并全部配真实回归测试核销：
+
+| 编号 | 根因（证据位置） | 修复方案 | 核销测试 |
+| --- | --- | --- | --- |
+| **W2-P0-1** | `cancelNode`（非 remove）对 `running` 的 `command`/`mobile` 节点只在 `child_task_id` 非空时取消子任务，而这两类节点 `child_task_id == NULL`，执行器只监听整流共享的 `rt.cancel_signal` → 节点行已标 `cancelled`/`removed`，但 shell 子进程继续跑满命令（如 `sleep 6 && touch slow_done.txt` 照写文件），且 loop 内存 `running` map 一直占着 `target_cwd` 互斥锁阻塞下游直到进程自然结束 | `TaskRuntime.node_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>` 节点级取消令牌；每个节点 spawn 时建立独立 `eff_cancel` 并用 relay 任务合并 `rt.cancel_signal` 与节点令牌；`PlannedMutation.cancel_running_node_ids` 经事务结果带出，`supervisor` 在事务后立即置位取消节点并 `wf_notify` 唤醒 | `workflow_studio_test::apply_spec_cas_running_guards_and_graph_version_retention_and_tombstones`（删除 `sleep 6 && touch slow_done.txt` 后约 1s 内收尾到 done，`slow_done.txt` 未生成） |
+| **W2-P1-1** | `drain_queued_steer` 每 tick 无条件把 steer 行标 `consumed`，文本却只在同 tick 新启动 agent 时拼入 prompt；纯 command 运行期或并发满时指令永久丢失 | `peek_queued_steer`（只读）+ 仅在至少一个 agent 携带该指令启动后 `consume_steer_ids` | `steer_directives_not_dropped_while_command_nodes_running_then_consumed_by_next_agent` |
+| **W2-P1-2** | 幂等结果 JSON 写入 `meta`（`wf_mut:*`）与预算去重键（`wf_budget_done/last`）永久不清理，`meta` 无界膨胀；每 tick 扫 100 条 resolved gates 再内存过滤 | 快照表 `workflow_graph_versions` 存幂等键（唯一部分索引）+ 每任务 100 版裁剪；`gates.consumed_at` 部分索引增量消费与预算 `budgetBase` 去重；Schema v3 迁移清理历史键并回填历史非 open 门禁 `consumed_at`；no-op `applySpec` 不写版本 | `apply_spec_atomic_diff_history_rollback_layout_and_idempotency_no_meta`、`apply_spec_cas_running_guards...`（SQL 直接断言 `meta` 垃圾键为 0、快照 ≤100、墓碑 ≤100） |
+| **W2-P1-3** | 失败终止（`onFailure=fail`、门禁「标记失败」、审批驳回）之前只能借用 `abort` 落为 `cancelled` 且从不发 `task_failed`；而 `abort` 既有测试契约是 `cancelled` 不可改 | 新增 `fail_workflow` 门禁选项（保留 `abort` 兼容取消语义）与 `onFailure`（`gate/skip/fail`）与 `autoRetry`；`finalize_workflow_failed` 统一级联收尾、取消并行运行分支、关闭残留门禁并落 `failed` + `task_failed` | `engine_on_failure_skip_and_fail_and_fail_workflow_gate_choice`、`engine_approval_gate_node_approve_reject_and_parallel_nonblocking`；旧 `abort` 测试保持通过 |
+| **W2-P1-4** | 节点首次失败即停摆等人工裁决，缺少节点级自动重试 | `autoRetry`（0..=5）自动重试并把上轮失败摘要注入 agent prompt，事件 `workflow_node_auto_retry` | `engine_auto_retry_recovers_flaky_command_without_human_gate`（3 次尝试自愈 done、0 门禁） |
+| **W2-P1-5** | 模板/草稿/版本/图历史/整图原子应用/画布布局持久化/预检整体缺失，桌面 `launch` 不支持自定义 spec 与模板 | 完整 Workflow Studio（表/RPC/CLI/NSH 三栏画布面板/内置 6 模板/模板血缘） | `workflow_studio_test.rs` 10 个集成测试、`workflow_studio_ui_test.rs` 2 个 Headless 测试、`workflow_studio_e2e.test.tsx` 真实 AppKit E2E |
+
+> 已明确保留并验证的既有语义：`cancelNode` 显式人工暂停保留节点 `cancelled` 与父 `running`（供用户随后 `retryNode`/编辑恢复），`abort` 门禁选项继续映射 `cancelled`；两者均有原有测试锁定，未做任何破坏性变更。

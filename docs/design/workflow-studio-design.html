@@ -1,0 +1,2078 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="glacier">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Workbench · 工作流编排工坊（Workflow Studio）设计与交互稿</title>
+<style>
+  :root {
+    --bg: #10151C; --side: #161D27; --card: #1C2530; --card2: #253140; --well: #0B1017;
+    --border: #2E3B4C; --hair: #222D3B; --text: #EDF3FA; --text2: #B4C2D8; --muted: #8292A9;
+    --accent: #38BDF8; --accent-soft: #7DD3FC; --accent-ink: #062032; --ok: #22C55E; --warn: #F59E0B; --bad: #EF4444; --cyan: #22D3EE;
+    --mono: "SF Mono", Menlo, monospace;
+  }
+  html[data-theme="porcelain"] {
+    --bg: #F3F6FA; --side: #FFFFFF; --card: #FFFFFF; --card2: #F1F5FA; --well: #F5F8FC;
+    --border: #D7E0EC; --hair: #E6ECF4; --text: #152233; --text2: #33465E; --muted: #64748B;
+    --accent: #1C74D4; --accent-soft: #1D64B8; --accent-ink: #FFFFFF; --ok: #16A34A; --warn: #D97706; --bad: #DC2626; --cyan: #0891B2;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 13px; line-height: 1.55; }
+  code, .mono { font-family: var(--mono); }
+  code { background: var(--well); border: 1px solid var(--hair); border-radius: 5px; padding: 1px 5px; font-size: 11.5px; color: var(--accent-soft); }
+  a { color: var(--accent-soft); text-decoration: none; }
+  header.top { position: sticky; top: 0; z-index: 50; background: color-mix(in srgb, var(--side) 94%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--hair); padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, #38BDF8, #0EA5E9); display: flex; align-items: center; justify-content: center; color: #062032; font-weight: 800; font-size: 15px; }
+  .brand h1 { font-size: 17px; margin: 0; font-weight: 700; letter-spacing: .2px; }
+  .brand .sub { font-size: 11.5px; color: var(--muted); }
+  .nav { display: flex; gap: 6px; flex-wrap: wrap; }
+  .nav button, .btn { background: var(--card); color: var(--text2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; font-size: 12px; cursor: pointer; font-family: inherit; transition: background .15s, border-color .15s, transform .12s; }
+  .nav button:hover, .btn:hover { border-color: var(--accent); color: var(--text); }
+  .nav button.active { background: color-mix(in srgb, var(--accent) 20%, var(--card)); color: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .btn.danger { background: color-mix(in srgb, var(--bad) 14%, var(--card)); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+  .btn.ok { background: color-mix(in srgb, var(--ok) 14%, var(--card)); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
+  .btn.sm { padding: 4px 8px; font-size: 11px; border-radius: 7px; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  main { max-width: 1600px; margin: 0 auto; padding: 22px 24px 60px; }
+  section.doc-sec { margin-bottom: 34px; scroll-margin-top: 72px; }
+  .sec-title { font-size: 19px; font-weight: 700; margin: 6px 0 4px; display: flex; align-items: center; gap: 10px; }
+  .sec-desc { color: var(--muted); font-size: 12.5px; margin: 0 0 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-soft); white-space: nowrap; }
+  .pill.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .pill.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .pill.bad { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+  .pill.muted { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: var(--side); position: sticky; top: 0; }
+  .kpi { background: var(--side); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .kpi .num { font-size: 22px; font-weight: 700; color: var(--accent-soft); font-family: var(--mono); }
+  .kpi .lbl { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+  /* Interactive Studio mockup */
+  .studio-frame { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--bg); box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+  .st-toolbar { height: 56px; background: var(--side); border-bottom: 1px solid var(--hair); display: flex; align-items: center; justify-content: space-between; padding: 0 14px; gap: 10px; flex-wrap: wrap; }
+  .st-toolbar .grp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .st-body { display: flex; height: 690px; }
+  .st-left { width: 248px; flex: none; background: var(--side); border-right: 1px solid var(--hair); display: flex; flex-direction: column; }
+  .st-canvas-wrap { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+  .st-canvas { flex: 1; position: relative; overflow: hidden; cursor: grab; }
+  .st-canvas.dragging { cursor: grabbing; }
+  .st-canvas svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .st-canvas svg.edges path.hit { pointer-events: stroke; cursor: pointer; }
+  .st-node { position: absolute; width: 228px; height: 112px; border-radius: 11px; background: var(--card); border: 1.5px solid var(--border); cursor: pointer; user-select: none; transition: box-shadow .15s; box-shadow: 0 4px 14px rgba(0,0,0,.22); overflow: hidden; }
+  .st-node.selected { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), 0 8px 22px rgba(0,0,0,.3); }
+  .st-node.connect-src { border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
+  .st-node .bar { position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 4px; }
+  .st-node .inner { padding: 9px 10px 8px 14px; display: flex; flex-direction: column; gap: 4px; height: 100%; }
+  .st-node .row { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+  .st-node .title { font-size: 12.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-node .sub { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-node .sub.cmd { font-family: var(--mono); font-size: 10px; }
+  .st-node .meta { font-size: 10px; color: var(--muted); }
+  .port { position: absolute; top: 50%; width: 20px; height: 20px; margin-top: -10px; border-radius: 50%; background: transparent; border: none; cursor: crosshair; display: flex; align-items: center; justify-content: center; padding: 0; z-index: 4; }
+  .port::after { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); display: block; }
+  .port.in { left: -10px; }
+  .port.in::after { background: var(--accent); }
+  .port.out { right: -10px; }
+  .port.out:hover::after { width: 14px; height: 14px; background: var(--ok); }
+  .st-strip { height: 35px; background: var(--side); border-top: 1px solid var(--hair); display: flex; align-items: center; justify-content: space-between; padding: 0 12px; font-size: 11px; color: var(--muted); font-family: var(--mono); gap: 8px; }
+  .st-right { width: 320px; flex: none; background: var(--side); border-left: 1px solid var(--hair); display: flex; flex-direction: column; }
+  .st-panel-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .fld { display: flex; flex-direction: column; gap: 5px; margin-bottom: 9px; }
+  .fld label { font-size: 11px; color: var(--text2); font-weight: 500; }
+  .fld input, .fld textarea { width: 100%; background: var(--well); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font-size: 12px; font-family: inherit; outline: none; resize: vertical; }
+  .fld input:focus, .fld textarea:focus { border-color: var(--accent); }
+  .fld textarea { font-family: inherit; min-height: 56px; }
+  .seg { display: inline-flex; background: var(--well); border: 1px solid var(--hair); border-radius: 9px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+  .seg button { border: none; background: transparent; color: var(--muted); font-size: 11px; padding: 4px 9px; border-radius: 6px; cursor: pointer; font-family: inherit; }
+  .seg button.active { background: color-mix(in srgb, var(--accent) 22%, var(--well)); color: var(--accent-soft); font-weight: 600; }
+  .mini-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+  .tpl-item { border: 1px solid var(--border); background: var(--card); border-radius: 10px; padding: 9px 10px; cursor: pointer; margin-bottom: 6px; }
+  .tpl-item:hover { border-color: var(--accent); }
+  .tpl-item.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+  .toast { position: fixed; right: 24px; bottom: 24px; z-index: 100; background: var(--card); color: var(--text); border: 1px solid var(--accent); border-radius: 11px; padding: 11px 15px; font-size: 12.5px; box-shadow: 0 12px 34px rgba(0,0,0,.35); max-width: 440px; opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity .2s, transform .2s; }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.bad { border-color: var(--bad); }
+  .toast.ok { border-color: var(--ok); }
+  .palette-item { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 8px 9px; cursor: pointer; margin-bottom: 6px; }
+  .palette-item:hover { border-color: var(--accent); }
+  .flow-box { font-family: var(--mono); }
+  pre#selftest-result { margin: 16px 0 0; padding: 12px 14px; background: var(--well); border: 1px solid var(--border); border-radius: 10px; font-size: 12px; color: var(--ok); white-space: pre-wrap; }
+  details.card summary { cursor: pointer; font-weight: 600; color: var(--text); }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="brand-mark">W</div>
+    <div>
+      <h1>Workbench · 工作流编排工坊（Workflow Studio）</h1>
+      <div class="sub">设计与交互稿 · 动态工作流复查修复 + 模板/版本/草稿持久化 + NSH 原生可视化画布 · 2026-12-31</div>
+    </div>
+    <span class="pill ok" style="margin-left:8px">✓ 已实现并通过真实验证</span>
+  </div>
+  <div class="nav" id="top-nav">
+    <button data-go="overview">设计总览</button>
+    <button data-go="arch">架构分层</button>
+    <button data-go="data">数据与防巨表</button>
+    <button data-go="fsm">状态机与活性</button>
+    <button data-go="studio" class="active">交互画布设计稿</button>
+    <button data-go="flows">流程图</button>
+    <button data-go="rpc">RPC 契约</button>
+    <button data-go="audit">复查修复核销</button>
+    <button id="btn-theme-toggle" style="margin-left:8px">切换白肤/暗肤</button>
+  </div>
+</header>
+
+<main>
+  <section id="overview" class="doc-sec">
+    <div class="sec-title">1. 设计总览：从「临时改图」升级为「可保存、可复用、可版本化的编排体系」</div>
+    <p class="sec-desc">目标：发送一个任务即可自我设计、自我分析、自我修复并完成最终交付，同时让人在关键节点保留轻量、可控的编排能力。编排工坊把「模板蓝图」与「运行中实例图」彻底分离，支持先设计后启动、运行中安全改图与继续跑（Continue-after-Done）。</p>
+    <div class="grid-4">
+      <div class="kpi"><div class="num">4 类</div><div class="lbl">节点类型：Agent · Command · Mobile · Gate 审批门禁</div></div>
+      <div class="kpi"><div class="num">2 层</div><div class="lbl">持久化分离：Draft 草稿自动保存 vs 不可变发布版本</div></div>
+      <div class="kpi"><div class="num">0 次</div><div class="lbl">布局微调 / 画布拖动产生的 GraphVersion 版本噪音</div></div>
+      <div class="kpi"><div class="num">≤100</div><div class="lbl">单任务图快照硬上限；每模板版本硬上限 50</div></div>
+    </div>
+    <div class="grid-3" style="margin-top:12px">
+      <div class="card">
+        <span class="pill">节点执行扩展</span>
+        <h3 style="margin:8px 0 6px;font-size:14px">少等人、敢自治的失败处理</h3>
+        <div style="color:var(--text2);font-size:12px">
+          • <code>autoRetry</code>（0..=5 次）：失败后不立即弹人工门禁，先自动重跑，携带上一轮失败摘要供 Agent 自修复；<br/>
+          • <code>onFailure</code>：<code>gate</code>（人工门禁，默认）/ <code>skip</code>（容错跳过）/ <code>fail</code>（直接终止工作流并标记 failed，无人值守硬卡口）；<br/>
+          • <code>gate</code> 审批节点：到达即发起 <code>workflow_approval</code> 门禁，支持「批准通过 / 知情跳过 / 驳回终止」，等待期间<b>不阻塞无依赖并行分支</b>。
+        </div>
+      </div>
+      <div class="card">
+        <span class="pill ok">模板变量与上下文</span>
+        <h3 style="margin:8px 0 6px;font-size:14px">一次设计，处处复用</h3>
+        <div style="color:var(--text2);font-size:12px">
+          • 支持变量占位：<code>{{goal}}</code> / <code>{{task.goal}}</code>（父任务总目标）、<code>{{task.cwd}}</code>（集成目录）、<code>{{node.id}}</code> / <code>{{node.title}}</code>；<br/>
+          • 运行时插值，实例 spec 保留模板原文，模板 Diff 不误报参数变化；<br/>
+          • 子 Agent prompt 自动注入精简「父工作流总目标」与 <code>notes</code> 验收要点，多节点共享同一使命背景。
+        </div>
+      </div>
+      <div class="card">
+        <span class="pill warn">安全边界</span>
+        <h3 style="margin:8px 0 6px;font-size:14px">人可掌控，版本可追溯</h3>
+        <div style="color:var(--text2);font-size:12px">
+          • 实例画布先本地自由编辑（运行中引擎不受打扰），通过预检后「仅保存图」或「保存并运行」一次原子提交；<br/>
+          • 全部实例图变更走 <code>expectedGraphVersion</code> CAS；冲突时<b>本地草稿绝不丢失</b>，可一键对齐线上新版本后重试；<br/>
+          • 回滚 = 以历史拓扑生成新版本（版本号不倒退，历史只追加）。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="arch" class="doc-sec">
+    <div class="sec-title">2. Clean 架构与语言分工（Rust 服务端 + Rust NSH 原生 UI，零 WebView / 零 QuickJS）</div>
+    <p class="sec-desc">逻辑、数据、UI 三层严格分离；所有图编辑与预检核心规则为纯函数（零 I/O、零异步），UI 只做渲染与事件转发。</p>
+    <svg viewBox="0 0 1200 310" style="width:100%;background:var(--side);border:1px solid var(--border);border-radius:12px">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#38BDF8"/></marker>
+      </defs>
+      <g font-family="-apple-system, PingFang SC, sans-serif">
+        <rect x="20" y="22" width="360" height="110" rx="12" fill="#1C2530" stroke="#2E3B4C"/>
+        <text x="38" y="48" fill="#7DD3FC" font-size="14" font-weight="700">表现层 · NSH 桌面客户端（纯 Rust）</text>
+        <text x="38" y="72" fill="#B4C2D8" font-size="11.5">views/workflow_studio.rs · studio_modals.rs</text>
+        <text x="38" y="92" fill="#8292A9" font-size="11">三栏 Inspector + Painter 贝塞尔画布 + 节点卡 + MiniMap</text>
+        <text x="38" y="112" fill="#8292A9" font-size="11">仅读 signals 调 Store 方法，颜色只用 t::* 主题变量</text>
+
+        <rect x="420" y="22" width="360" height="110" rx="12" fill="#1C2530" stroke="#2E3B4C"/>
+        <text x="438" y="48" fill="#7DD3FC" font-size="14" font-weight="700">桌面状态层 · Store.wf_studio</text>
+        <text x="438" y="72" fill="#B4C2D8" font-size="11.5">state/workflow_studio.rs + studio_model.rs（纯模型）</text>
+        <text x="438" y="92" fill="#8292A9" font-size="11">undo/redo 栈 · 草稿防抖自动保存 · 布局独立保存</text>
+        <text x="438" y="112" fill="#8292A9" font-size="11">序号守卫防旧响应覆盖 · 运行态 overlay 不碰本地拓扑</text>
+
+        <rect x="820" y="22" width="360" height="110" rx="12" fill="#1C2530" stroke="#38BDF8"/>
+        <text x="838" y="48" fill="#7DD3FC" font-size="14" font-weight="700">RPC 边界 · wb-server server.rs</text>
+        <text x="838" y="72" fill="#B4C2D8" font-size="11.5">UDS / TLS WSS + Scope 权限（local:read / task:submit）</text>
+        <text x="838" y="92" fill="#8292A9" font-size="11">workflow.* 30+ RPC · workbench.launch 模板血缘</text>
+        <text x="838" y="112" fill="#8292A9" font-size="11">薄适配层：参数解析 + scope 校验 + 调领域层</text>
+
+        <rect x="20" y="176" width="360" height="112" rx="12" fill="#1C2530" stroke="#2E3B4C"/>
+        <text x="38" y="202" fill="#22C55E" font-size="13.5" font-weight="700">领域纯函数层（wb-server 纯 Rust）</text>
+        <text x="38" y="225" fill="#B4C2D8" font-size="11.5">workflow_edit.rs · workflow_validate.rs</text>
+        <text x="38" y="246" fill="#8292A9" font-size="11">plan_graph_mutation / plan_apply_spec / diff</text>
+        <text x="38" y="266" fill="#8292A9" font-size="11">validate_workflow_spec（context 显式注入零 I/O）</text>
+
+        <rect x="420" y="176" width="360" height="112" rx="12" fill="#1C2530" stroke="#2E3B4C"/>
+        <text x="438" y="202" fill="#22C55E" font-size="13.5" font-weight="700">引擎与编排调度 · workflow.rs / supervisor.rs</text>
+        <text x="438" y="225" fill="#B4C2D8" font-size="11.5">节点级取消令牌 node_cancels · 失败策略与自动重试</text>
+        <text x="438" y="246" fill="#8292A9" font-size="11">workflow_approval 门禁消费（consumed_at 增量查询）</text>
+        <text x="438" y="266" fill="#8292A9" font-size="11">steer 先 peek 后按实际投递消费 · 插值与父目标注入</text>
+
+        <rect x="820" y="176" width="360" height="112" rx="12" fill="#1C2530" stroke="#2E3B4C"/>
+        <text x="838" y="202" fill="#22C55E" font-size="13.5" font-weight="700">持久化层 · SQLite（单写线程事务）</text>
+        <text x="838" y="225" fill="#B4C2D8" font-size="11.5">store.rs transact_workflow_graph 统一事务</text>
+        <text x="838" y="246" fill="#8292A9" font-size="11">workflow_templates(+versions) · workflow_graph_versions</text>
+        <text x="838" y="266" fill="#8292A9" font-size="11">task_specs(+layout/source) · gates.consumed_at · meta 零污染</text>
+
+        <line x1="380" y1="77" x2="420" y2="77" stroke="#38BDF8" stroke-width="2" marker-end="url(#arr)"/>
+        <line x1="780" y1="77" x2="820" y2="77" stroke="#38BDF8" stroke-width="2" marker-end="url(#arr)"/>
+        <line x1="1000" y1="132" x2="260" y2="176" stroke="#38BDF8" stroke-width="1.8" marker-end="url(#arr)"/>
+        <line x1="1000" y1="132" x2="600" y2="176" stroke="#38BDF8" stroke-width="1.8" marker-end="url(#arr)"/>
+        <line x1="1000" y1="132" x2="1000" y2="176" stroke="#38BDF8" stroke-width="1.8" marker-end="url(#arr)"/>
+      </g>
+    </svg>
+  </section>
+
+  <section id="data" class="doc-sec">
+    <div class="sec-title">3. 数据模型、Schema v3 与防巨型表设计</div>
+    <p class="sec-desc">所有大表都具备明确的「单主键行数上界」与「有索引的分页/点查路径」；<code>meta</code> 表彻底退出幂等与门禁去重，回归纯配置 KV。</p>
+    <div class="card" style="overflow-x:auto">
+      <table>
+        <thead><tr><th>表 / 列</th><th>存什么</th><th>单键容量硬上界</th><th>清理与保留策略（同事务执行）</th><th>索引与访问路径</th></tr></thead>
+        <tbody>
+          <tr><td><code>workflow_templates</code></td><td>模板元数据 + <code>published_spec_json</code> + <code>layout_json</code> + 草稿 <code>draft_json</code> + <code>head_version</code> + <code>builtin</code> + <code>archived</code></td><td>用户模板量级（几十~几百行）；列表不 SELECT 大字段</td><td><code>archived=1</code> 软归档；分页 <code>limit</code>（默认 50 最大 200）+ <code>offset</code></td><td><code>idx_wft_list(archived, category, updated_at DESC, id DESC)</code>；列表只 SELECT 摘要列 + <code>json_array_length</code></td></tr>
+          <tr><td><code>workflow_template_versions</code></td><td>每次发布的不可变 <code>spec_json</code> + <code>layout_json</code> + <code>note</code> + <code>created_at</code></td><td><b>每模板硬上限 50 行</b></td><td>发布事务内 <code>DELETE ... WHERE version &lt;= new_v - 50</code></td><td>主键 <code>(template_id, version)</code> 精确点查；列表按版本倒序 LIMIT</td></tr>
+          <tr><td><code>workflow_graph_versions</code></td><td>实例图每次有效变更快照 + <code>previous_version</code> + <code>ops_json</code> + <code>actor/reason</code> + <code>idempotency_key</code></td><td><b>每任务硬上限 100 行</b>（幂等记录合一）</td><td>同事务删除 <code>graph_version &lt;= next_gv - 100</code>；no-op applySpec 不写新行</td><td>主键 <code>(task_id, graph_version)</code>；部分唯一索引 <code>(task_id, idempotency_key) WHERE idempotency_key IS NOT NULL</code></td></tr>
+          <tr><td><code>workflow_nodes</code></td><td>节点运行行（status/attempt/child_task_id/summary）</td><td>有效节点 ≤64；<code>removed</code> 墓碑每任务 ≤100</td><td>每次事务清理 30 天前或超出最近 100 条的 <code>removed</code> 行</td><td>主键 <code>(parent_task_id, node_id)</code> + <code>idx_wfn_parent</code></td></tr>
+          <tr><td><code>task_specs</code> 增列</td><td><code>source_template_id</code>、<code>source_template_version</code>、<code>layout_json</code></td><td>与任务 1:1（每任务 1 行）</td><td>随任务生命周期；布局独立 <code>workflow.saveLayout</code> 更新</td><td>主键 <code>task_id</code> 点查；布局保存不碰 <code>tasks.updated_at</code> 与 <code>graph_version</code></td></tr>
+          <tr><td><code>gates</code> 增列</td><td><code>consumed_at INTEGER</code>（迁移时回填历史非 open 门禁防重放）</td><td>既有门禁表结构</td><td>裁决消费即写 <code>consumed_at</code></td><td>部分索引 <code>idx_gates_unconsumed(task_id, status, kind) WHERE consumed_at IS NULL</code>：稳态扫描行数趋近 0</td></tr>
+          <tr><td><code>meta</code></td><td>纯系统配置 KV</td><td><b>工作流写入 = 0 行</b></td><td>Schema v3 迁移一次性 <code>DELETE</code> 清理 <code>wf_mut:*</code> / <code>wf_budget_*</code> 历史垃圾键</td><td>主键点查</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="fsm" class="doc-sec">
+    <div class="sec-title">4. 节点运行态状态机与无死循环（Liveness）保证</div>
+    <p class="sec-desc">严格区分两种「取消」：显式 <code>cancelNode</code> 是用户有意的人工接管暂停（节点保留 <code>cancelled</code>、父保持 <code>running</code> 等重跑，既有测试契约）；失败终止走 <code>failed</code> + <code>task_failed</code>。运行中的 command/mobile 节点通过节点级取消令牌（<code>node_cancels</code>）真正杀掉子进程进程组。</p>
+    <svg viewBox="0 0 1200 360" style="width:100%;background:var(--side);border:1px solid var(--border);border-radius:12px">
+      <defs><marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7DD3FC"/></marker></defs>
+      <g font-family="-apple-system, PingFang SC, sans-serif" font-size="12">
+        <rect x="30" y="145" width="130" height="52" rx="10" fill="#1C2530" stroke="#38BDF8"/><text x="95" y="176" text-anchor="middle" fill="#EDF3FA" font-weight="700">pending 待执行</text>
+        <rect x="255" y="145" width="130" height="52" rx="10" fill="#1C2530" stroke="#22C55E"/><text x="320" y="176" text-anchor="middle" fill="#EDF3FA" font-weight="700">running 执行中</text>
+        <rect x="980" y="40" width="170" height="52" rx="10" fill="#1C2530" stroke="#22C55E"/><text x="1065" y="70" text-anchor="middle" fill="#22C55E" font-weight="700">done 已完成</text>
+        <rect x="980" y="145" width="170" height="52" rx="10" fill="#1C2530" stroke="#8292A9"/><text x="1065" y="175" text-anchor="middle" fill="#B4C2D8" font-weight="700">skipped 已跳过</text>
+        <rect x="700" y="30" width="200" height="56" rx="10" fill="#1C2530" stroke="#F59E0B"/><text x="800" y="62" text-anchor="middle" fill="#F59E0B" font-weight="700">waiting_gate 门禁挂起</text>
+        <rect x="700" y="245" width="200" height="58" rx="10" fill="#1C2530" stroke="#EF4444"/><text x="800" y="268" text-anchor="middle" fill="#EF4444" font-weight="700">failed 失败节点</text><text x="800" y="288" text-anchor="middle" fill="#B4C2D8" font-size="10.5">（仅失败终止路径瞬时写入）</text>
+        <rect x="445" y="275" width="170" height="54" rx="10" fill="#1C2530" stroke="#8292A9"/><text x="530" y="298" text-anchor="middle" fill="#B4C2D8" font-weight="700">cancelled 人工暂停</text><text x="530" y="317" text-anchor="middle" fill="#8292A9" font-size="10">显式 cancelNode 保留等待重跑</text>
+
+        <path d="M160 171 L255 171" stroke="#7DD3FC" stroke-width="2" fill="none" marker-end="url(#arr2)"/><text x="207" y="163" text-anchor="middle" fill="#B4C2D8" font-size="10.5">依赖 done/skip + 槽位 + cwd 互斥</text>
+        <path d="M385 158 C560 110, 820 66, 980 66" stroke="#22C55E" stroke-width="2" fill="none" marker-end="url(#arr2)"/><text x="600" y="72" text-anchor="middle" fill="#22C55E" font-size="11">执行通过（exit 0 且保护文件未篡改 / 子任务验收过）</text>
+        <path d="M385 178 C520 200, 560 58, 700 52" stroke="#F59E0B" stroke-width="1.8" fill="none" marker-end="url(#arr2)"/><text x="545" y="105" text-anchor="middle" fill="#F59E0B" font-size="10.5">onFailure=gate 失败开 Gate / gate 审批节点 / 子门禁</text>
+        <path d="M700 66 C480 30, 280 70, 172 145" stroke="#F59E0B" stroke-width="1.6" fill="none" marker-end="url(#arr2)"/><text x="430" y="34" text-anchor="middle" fill="#F59E0B" font-size="10.5">retry_node → pending（attempt+1 重跑）/ approve → done / skip_node → skipped</text>
+        <path d="M385 192 L980 158" stroke="#22C55E" stroke-width="1.6" stroke-dasharray="6 4" fill="none" marker-end="url(#arr2)"/><text x="560" y="192" text-anchor="middle" fill="#22C55E" font-size="11">onFailure=skip 或 optional 失败自动跳过</text>
+        <path d="M385 195 C520 300, 620 280, 700 274" stroke="#EF4444" stroke-width="1.8" fill="none" marker-end="url(#arr2)"/><text x="535" y="282" text-anchor="middle" fill="#EF4444" font-size="10.5">onFailure=fail / fail_workflow / 审批驳回</text>
+        <path d="M900 274 L1010 197" stroke="#EF4444" stroke-width="1.8" fill="none" marker-end="url(#arr2)"/><text x="965" y="252" text-anchor="middle" fill="#EF4444" font-size="10">级联终止</text>
+        <path d="M290 197 C270 250, 360 302, 445 302" stroke="#8292A9" stroke-width="1.6" fill="none" marker-end="url(#arr2)"/><text x="350" y="268" text-anchor="middle" fill="#B4C2D8" font-size="10">cancelNode（节点令牌杀进程组）</text>
+        <path d="M445 290 C330 270, 180 250, 120 197" stroke="#38BDF8" stroke-width="1.6" fill="none" marker-end="url(#arr2)"/><text x="255" y="316" text-anchor="middle" fill="#38BDF8" font-size="10.5">用户点「重跑」retryNode / applySpec 改参</text>
+      </g>
+    </svg>
+    <div class="card" style="margin-top:12px;font-size:12.5px;color:var(--text2)">
+      <b>Liveness 不变量（引擎每 tick 保证）：</b>所有非 <code>done/skipped</code> 的有效节点，必然处于以下之一：① 内存 <code>running</code> 集合（正在执行，受有效执行超时与 cancel 令牌约束，挂起门禁时暂停计时）；② 有对应 open Gate 的 <code>waiting_gate</code>（裁决后 SQL <code>consumed_at</code> 增量消费，loop 死了也会被 followup 重新拉起）；③ 可调度 <code>pending</code>（满足并发与目录互斥后调度；同目录互斥因占用者真实运行且受超时约束而必然解除）；④ 用户显式 <code>cancelNode</code> 产生的 <code>cancelled</code>（UI 卡片提供「重跑」，摘要注明「可使用重跑恢复」，不静默消失）。<code>fail</code> 策略与驳回直接级联收尾非完成分支并退出循环，父任务落 <code>failed</code> + <code>task_failed</code>。
+    </div>
+  </section>
+
+  <style>
+    body.embed-studio header.top, body.embed-studio section.doc-sec:not(#studio) { display: none !important; }
+    body.embed-studio main { max-width: none; padding: 0; margin: 0; }
+    body.embed-studio #studio { margin: 0; }
+    body.embed-studio #studio .sec-title, body.embed-studio #studio .sec-desc { display: none; }
+    body.embed-studio .st-body { height: 720px; }
+  </style>
+  <section id="studio" class="doc-sec">
+    <div class="sec-title">5. 交互画布设计稿（可直接操作的三栏编排原型）</div>
+    <p class="sec-desc">下面是纯 HTML/SVG/JS 实现的可交互原型，交互与 NSH 真实客户端一致：点击组件添加节点、点击右圆点后点目标节点连线（防环）、拖动卡片移动、点击边中点标签选中连线后删除、右侧属性实时编辑、撤销/重做、草稿自动保存（localStorage）、发布不可变版本与版本回滚、预检报告点击定位节点。</p>
+
+    <div class="studio-frame" id="studio-widget">
+      <div class="st-toolbar">
+        <div class="grp">
+          <div class="seg" id="mock-mode-seg">
+            <button data-mode="template" class="active">模板工坊</button>
+            <button data-mode="instance">实例编排</button>
+          </div>
+          <strong id="mock-title" style="font-size:13px">标准双阶段交付</strong>
+          <span class="pill accent" id="mock-ver-pill">内置模板基准（只读）</span>
+          <span class="pill warn" id="mock-dirty-pill" style="display:none">● 未发布更改</span>
+        </div>
+        <div class="grp">
+          <button class="btn sm" id="mock-undo">↶ 撤销</button>
+          <button class="btn sm" id="mock-redo">↷ 重做</button>
+          <button class="btn sm" id="mock-layout">自动排版</button>
+          <button class="btn sm" id="mock-zout">-</button>
+          <button class="btn sm" id="mock-zreset" style="min-width:52px">100%</button>
+          <button class="btn sm" id="mock-zin">+</button>
+          <button class="btn sm" id="mock-fit">适应</button>
+        </div>
+        <div class="grp">
+          <button class="btn sm ok" id="mock-check-jump">预检通过</button>
+          <button class="btn sm" id="mock-draft-btn">保存草稿</button>
+          <button class="btn primary sm" id="mock-publish-btn">发布 / 另存模板</button>
+          <button class="btn sm" id="mock-apply-btn" style="display:none">保存并运行</button>
+          <button class="btn sm" id="mock-launch-btn">以此图新建任务</button>
+          <button class="btn sm" id="mock-reset">重置演示</button>
+        </div>
+      </div>
+      <div class="st-body">
+        <div class="st-left">
+          <div style="padding:10px 10px 6px;border-bottom:1px solid var(--hair)">
+            <div style="font-size:11.5px;font-weight:600;margin-bottom:6px">快速添加节点 <span style="color:var(--muted);font-weight:400;font-size:10px">（点击加到选中后）</span></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+              <button class="btn sm" data-add-kind="agent">+ 智能体</button>
+              <button class="btn sm" data-add-kind="command">+ 命令验证</button>
+              <button class="btn sm" data-add-kind="mobile">+ 移动端</button>
+              <button class="btn sm" data-add-kind="gate">+ 审批门禁</button>
+            </div>
+          </div>
+          <div style="padding:8px 10px 4px;display:flex;gap:6px">
+            <button class="btn sm" id="mock-left-tpl-btn" style="flex:1;border-color:var(--accent)">模板库</button>
+            <button class="btn sm" id="mock-left-pat-btn" style="flex:1">积木片段</button>
+          </div>
+          <div id="mock-left-list" style="flex:1;overflow-y:auto;padding:8px 9px"></div>
+        </div>
+        <div class="st-canvas-wrap">
+          <div class="st-canvas" id="mock-canvas">
+            <svg class="edges" id="mock-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+            <div id="mock-nodes-layer" style="position:absolute;inset:0;pointer-events:none"></div>
+            <div id="mock-empty-hint" style="position:absolute;left:18px;top:14px;color:var(--muted);font-size:11px;pointer-events:none;background:color-mix(in srgb, var(--side) 85%, transparent);padding:4px 9px;border-radius:7px">滚轮平移 · ⌘/Ctrl+滚轮缩放 · 拖动卡片移动（12px 网格吸附）· 点击右侧圆点连线</div>
+          </div>
+          <div class="st-strip">
+            <span id="mock-stats">3 节点 · 2 连线</span>
+            <span id="mock-action-strip">就绪</span>
+            <span id="mock-autosave">—</span>
+          </div>
+        </div>
+        <div class="st-right">
+          <div style="padding:9px 10px;border-bottom:1px solid var(--hair)">
+            <div class="seg" id="mock-right-seg" style="width:100%">
+              <button data-rtab="props" class="active" style="flex:1">属性</button>
+              <button data-rtab="check" style="flex:1">预检</button>
+              <button data-rtab="history" style="flex:1">历史</button>
+            </div>
+          </div>
+          <div class="st-panel-body" id="mock-right-body"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="flows" class="doc-sec">
+    <div class="sec-title">6. 核心工作流流程图（设计态与运行态全链路）</div>
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:14px">6.1 模板设计 → 保存草稿 → 预检 → 发布 → 实例化</h3>
+        <svg viewBox="0 0 560 360" style="width:100%;background:var(--side);border-radius:10px">
+          <g font-family="-apple-system, PingFang SC, sans-serif" font-size="11.5">
+            <rect x="20" y="20" width="230" height="46" rx="9" fill="#1C2530" stroke="#38BDF8"/><text x="135" y="47" text-anchor="middle" fill="#EDF3FA">画布本地编辑（纯函数 + 防环）</text>
+            <rect x="310" y="20" width="230" height="46" rx="9" fill="#1C2530" stroke="#F59E0B"/><text x="425" y="39" text-anchor="middle" fill="#EDF3FA">1.2s 防抖自动保存草稿</text><text x="425" y="56" text-anchor="middle" fill="#8292A9" font-size="10">saveDraft + expectedUpdatedAt CAS</text>
+            <rect x="20" y="105" width="230" height="46" rx="9" fill="#1C2530" stroke="#2E3B4C"/><text x="135" y="132" text-anchor="middle" fill="#EDF3FA">本地即时预检 + 服务端交叉预检</text>
+            <rect x="310" y="105" width="230" height="46" rx="9" fill="#1C2530" stroke="#22C55E"/><text x="425" y="132" text-anchor="middle" fill="#22C55E">errors 为空才允许发布/运行</text>
+            <rect x="310" y="192" width="230" height="50" rx="9" fill="#1C2530" stroke="#38BDF8"/><text x="425" y="212" text-anchor="middle" fill="#EDF3FA">publishTemplate（expectedHeadVersion）</text><text x="425" y="230" text-anchor="middle" fill="#8292A9" font-size="10">单事务 v+1 快照、清空草稿、裁剪 50 版</text>
+            <rect x="20" y="192" width="230" height="50" rx="9" fill="#1C2530" stroke="#38BDF8"/><text x="135" y="212" text-anchor="middle" fill="#EDF3FA">以此图新建任务 workbench.launch</text><text x="135" y="230" text-anchor="middle" fill="#8292A9" font-size="10">传 templateId/Version 或当前 workflowSpec</text>
+            <rect x="135" y="292" width="290" height="48" rx="9" fill="#1C2530" stroke="#22C55E"/><text x="280" y="314" text-anchor="middle" fill="#22C55E">实例 graph_version=1 + 初始布局与血缘落库</text><text x="280" y="331" text-anchor="middle" fill="#8292A9" font-size="10">写 v1 GraphVersion 快照 + useCount+1 + {{goal}} 运行时插值</text>
+            <path d="M250 43 L310 43" stroke="#7DD3FC" stroke-width="2"/><path d="M135 66 L135 105" stroke="#7DD3FC" stroke-width="2"/>
+            <path d="M250 128 L310 128" stroke="#7DD3FC" stroke-width="2"/><path d="M425 151 L425 192" stroke="#22C55E" stroke-width="2"/>
+            <path d="M310 217 L250 217" stroke="#38BDF8" stroke-width="2" stroke-dasharray="4 3"/><text x="280" y="210" text-anchor="middle" fill="#7DD3FC" font-size="9.5">或直接用草稿预览</text>
+            <path d="M135 242 L135 268 L215 268 L215 292" stroke="#22C55E" stroke-width="2" fill="none"/><path d="M425 242 L425 268 L345 268 L345 292" stroke="#22C55E" stroke-width="2" fill="none"/>
+          </g>
+        </svg>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:14px">6.2 实例画布原子应用与冲突保护（Continue-after-Done）</h3>
+        <svg viewBox="0 0 560 360" style="width:100%;background:var(--side);border-radius:10px">
+          <g font-family="-apple-system, PingFang SC, sans-serif" font-size="11.5">
+            <rect x="20" y="18" width="240" height="44" rx="9" fill="#1C2530" stroke="#38BDF8"/><text x="140" y="37" text-anchor="middle" fill="#EDF3FA">加载实例 getGraph（图 vN + layout）</text><text x="140" y="53" text-anchor="middle" fill="#8292A9" font-size="10">记录 base_graph_version = N</text>
+            <rect x="300" y="18" width="240" height="44" rx="9" fill="#1C2530" stroke="#2E3B4C"/><text x="420" y="37" text-anchor="middle" fill="#EDF3FA">后台每 2.5s 轮询运行态</text><text x="420" y="53" text-anchor="middle" fill="#8292A9" font-size="10">只更新 runtime_map 状态灯，不碰本地编辑拓扑</text>
+            <rect x="20" y="95" width="240" height="44" rx="9" fill="#1C2530" stroke="#F59E0B"/><text x="140" y="115" text-anchor="middle" fill="#EDF3FA">点击「仅保存图」或「保存并运行」</text><text x="140" y="131" text-anchor="middle" fill="#8292A9" font-size="10">删除/运行中/锁定/Done 变更先弹确认摘要</text>
+            <rect x="300" y="95" width="240" height="44" rx="9" fill="#1C2530" stroke="#38BDF8"/><text x="420" y="115" text-anchor="middle" fill="#EDF3FA">applySpec（expectedGraphVersion=N）</text><text x="420" y="131" text-anchor="middle" fill="#8292A9" font-size="10">plan_apply_spec 纯函数规划 + bypass 展开</text>
+            <rect x="20" y="176" width="240" height="50" rx="9" fill="#1C2530" stroke="#EF4444"/><text x="140" y="196" text-anchor="middle" fill="#EF4444">版本冲突 VERSION_CONFLICT</text><text x="140" y="214" text-anchor="middle" fill="#B4C2D8" font-size="10">本地画布完整保留 + 横幅提示「对齐线上新版本」</text>
+            <rect x="300" y="176" width="240" height="50" rx="9" fill="#1C2530" stroke="#22C55E"/><text x="420" y="196" text-anchor="middle" fill="#22C55E">事务提交：写 v(N+1) 快照 + 行更新</text><text x="420" y="214" text-anchor="middle" fill="#B4C2D8" font-size="10">取消受影响节点（节点令牌杀进程）+ 关闭孤儿 Gate</text>
+            <rect x="165" y="278" width="230" height="54" rx="9" fill="#1C2530" stroke="#22C55E"/><text x="280" y="299" text-anchor="middle" fill="#22C55E">start=true 拉起 loop 只跑受影响 pending 节点</text><text x="280" y="318" text-anchor="middle" fill="#B4C2D8" font-size="10">既有 done 节点成果保留，父任务自动 done</text>
+            <path d="M260 40 L300 40" stroke="#7DD3FC" stroke-width="2"/><path d="M140 62 L140 95" stroke="#7DD3FC" stroke-width="2"/>
+            <path d="M260 117 L300 117" stroke="#7DD3FC" stroke-width="2"/>
+            <path d="M360 139 C250 160, 140 150, 140 176" stroke="#EF4444" stroke-width="2" fill="none"/><path d="M440 139 L440 176" stroke="#22C55E" stroke-width="2"/>
+            <path d="M140 226 L140 305 L165 305" stroke="#22C55E" stroke-width="1.8" fill="none"/><path d="M380 226 L330 278" stroke="#22C55E" stroke-width="2"/>
+            <text x="60" y="296" fill="#B4C2D8" font-size="10">重试后合流</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <section id="rpc" class="doc-sec">
+    <div class="sec-title">7. RPC 与 CLI 契约速查</div>
+    <div class="card" style="overflow-x:auto">
+      <table>
+        <thead><tr><th>分组</th><th>RPC 方法</th><th>Scope</th><th>核心语义与保护</th></tr></thead>
+        <tbody>
+          <tr><td>模板库</td><td><code>workflow.listTemplates</code> · <code>workflow.getTemplate</code></td><td><code>local:read</code></td><td>分类/搜索/分页；详情含 <code>publishedSpec</code>、<code>layout</code>、<code>draft</code> 与最近 20 版元数据</td></tr>
+          <tr><td>草稿与发布</td><td><code>workflow.createTemplate</code> · <code>workflow.saveDraft</code> · <code>workflow.publishTemplate</code></td><td><code>task:submit</code></td><td><code>expectedUpdatedAt</code> 草稿 CAS；<code>expectedHeadVersion</code> 发布 CAS；内置模板只读拒绝直改；发布时间戳严格单调递增</td></tr>
+          <tr><td>模板版本</td><td><code>workflow.listTemplateVersions</code> · <code>workflow.getTemplateVersion</code> · <code>workflow.rollbackTemplate</code> · <code>workflow.duplicateTemplate</code> · <code>workflow.archiveTemplate</code></td><td>读 <code>local:read</code> / 写 <code>task:submit</code></td><td>历史不可变；回滚生成新版本；内置模板可另存副本不可归档</td></tr>
+          <tr><td>实例画布</td><td><code>workflow.getGraph</code> · <code>workflow.applySpec</code> · <code>workflow.mutate</code></td><td>读 <code>local:read</code> / 写 <code>task:submit</code></td><td><code>applySpec</code> 一次原子整图提交（bypass 展开、running 需 <code>cancelNodeIds</code>、locked 需 <code>forceLocked</code>、<code>start</code> 控制是否拉起）；no-op 不增版本号</td></tr>
+          <tr><td>历史与回滚</td><td><code>workflow.history</code> · <code>workflow.getVersion</code> · <code>workflow.diff</code> · <code>workflow.rollback</code></td><td>读 <code>local:read</code> / 写 <code>task:submit</code></td><td>快照对比 <code>diffWithCurrent</code>；回滚生成新 <code>graph_version</code></td></tr>
+          <tr><td>布局与预检</td><td><code>workflow.saveLayout</code> · <code>workflow.validate</code></td><td><code>task:submit</code> / <code>local:read</code></td><td><code>saveLayout</code> 不增 <code>graph_version</code>、不改 <code>tasks.updated_at</code>；<code>validate</code> 返回 errors/warnings/hints + stats + <code>detectedCommands</code></td></tr>
+          <tr><td>启动与 CLI</td><td><code>workbench.launch</code>（增 <code>templateId</code>/<code>templateVersion</code>/<code>workflowLayout</code>）<br/><code>wb workflow templates|template-get|template-create|template-publish|apply|validate|history|rollback</code></td><td><code>task:submit</code></td><td>优先显式 <code>workflowSpec</code>，其次模板发布版，最后默认双阶段；实例 <code>graph_version</code> 恒从 1 起并记录模板血缘与初始快照</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="audit" class="doc-sec">
+    <div class="sec-title">8. 本轮动态工作流复查修复核销清单</div>
+    <div class="card" style="overflow-x:auto">
+      <table>
+        <thead><tr><th>项</th><th>发现的问题</th><th>处置结果</th><th>验证证据</th></tr></thead>
+        <tbody>
+          <tr><td><span class="pill bad">P0 新发现</span></td><td><code>cancelNode</code> 对运行中的 <b>command / mobile</b> 节点没有任何停止机制（它们没有 child_task_id，只共享整流 cancel_signal），删了/取消了进程仍继续跑满时长、写文件，并占着 <code>running</code> map 的 cwd 互斥锁阻塞下游</td><td>新增 <code>TaskRuntime.node_cancels</code> 节点级取消令牌 + linked relay 到节点执行器；规划器输出 <code>cancel_running_node_ids</code>，supervisor 事务后立即置位取消命令进程组并释放 cwd 互斥</td><td>集成测试 <code>apply_spec_cas_running_guards...</code>：删除 running 的 <code>sleep 6 &amp;&amp; touch slow_done.txt</code> 后 1 秒内完成，进程被中止且文件未生成</td></tr>
+          <tr><td><span class="pill warn">D-01 澄清</span></td><td>显式 <code>cancelNode</code> 后节点为 <code>cancelled</code>、父保持 <code>running</code> 是既有测试明确断言的「人工接管等待重跑」契约（非无出口死锁）；但 UI 之前缺少明显恢复提示</td><td>保留契约不改语义；运行卡片保留重跑/插话/打开子任务，Inspector 提供立即重跑与取消运行；文档明确状态语义</td><td>原测试 <code>running_node_guards_cancel_node_and_batch_edit_retry_recovery</code> 全绿</td></tr>
+          <tr><td><span class="pill bad">D-02</span></td><td>失败门禁选 abort 落 cancelled 且从不发 <code>task_failed</code>，失败归因失真</td><td>兼容保留 <code>abort</code> → cancelled（旧测试契约），新增 <code>fail_workflow</code> 选项 + <code>onFailure="fail"</code> + 审批驳回 → 父 <code>failed</code> + <code>task_failed</code> 事件 + 取消未跑分支</td><td>集成测试 <code>engine_on_failure_skip_and_fail_and_fail_workflow_gate_choice</code>、<code>engine_approval_gate_node...</code></td></tr>
+          <tr><td><span class="pill bad">D-03</span></td><td>steer 指令每个 tick 先 <code>drain</code> 标 consumed，但只有本 tick 恰好启动 agent 才拼进 prompt，否则永久丢失</td><td>改为 <code>peek_queued_steer</code> 只读预览 + 确认拼入本批 agent prompt 后 <code>consume_steer_ids</code>；未启动 agent 时保持 queued</td><td>集成测试 <code>steer_directives_not_dropped...</code>（command 运行 2.2s 跨多个 tick 后指令仍 queued，随后送达 agent prompt）</td></tr>
+          <tr><td><span class="pill warn">D-04</span></td><td>节点失败一次即停摆等人点门禁</td><td><code>autoRetry</code> 自动重试（带上一轮失败摘要）+ <code>onFailure</code>（gate/skip/fail）</td><td>集成测试 <code>engine_auto_retry_recovers_flaky_command_without_human_gate</code>：3 次尝试自愈到 done，0 人工门禁，2 条 auto_retry 事件</td></tr>
+          <tr><td><span class="pill bad">D-05</span></td><td>每次 mutate 把完整结果 JSON 写入 <code>meta</code>（<code>wf_mut:*</code>）且永不清理；预算去重写 <code>wf_budget_*</code>；每 tick 扫 100 条 resolved gates</td><td><code>meta</code> 零工作流写入并迁移清理历史键；幂等统一走 <code>workflow_graph_versions</code> 唯一部分索引（且 no-op 不写）；预算去重查最近 <code>budgetBase</code>；门禁消费改 <code>consumed_at</code> 部分索引增量查询</td><td>集成测试断言 100+ 次变更后 <code>meta</code> 中 <code>wf_mut/wf_budget</code> 键计数 == 0；快照行数 ≤100；墓碑 ≤100</td></tr>
+          <tr><td><span class="pill accent">D-06~D-08</span></td><td>无历史快照/回滚、无模板持久化与复用、桌面新建工作流不能传自定义图、缺少预检</td><td>模板 2 表 + 实例快照表 + Draft/Release 双 CAS + 6 个内置模板 + <code>workflow.applySpec</code>/<code>validate</code>/<code>diff</code> + composer 模板选择 + Studio 模板/实例双模式</td><td>10 个服务端 UDS 集成测试 + 2 个 Headless UI 测试 + 1 个 14 截图 AppKit E2E 全部通过</td></tr>
+          <tr><td><span class="pill accent">D-09~D-10</span></td><td>节点完整参数未回传、子门禁状态节点卡看不出、超时 clamp 不一致、<code>workflow.maxParallel</code> 设置被忽略、launch 复用硬编码 graphVersion=1</td><td>补全 <code>merge_workflow_nodes</code> 全字段与 <code>childStatus/childOpenGates/blockedByChildGate</code>；超时统一 <code>10..=14400</code>；maxParallel 读 settings 回退；launch 复用返回真实 graphVersion</td><td>原生工作区全量测试 + 桌面全量测试通过</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <pre id="selftest-result">尚未运行自检（访问 ?selftest=1 运行全部交互原型断言）</pre>
+  </section>
+</main>
+
+<div class="toast" id="mock-toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  const PARAMS = new URLSearchParams(location.search);
+  const SELFTEST = PARAMS.get("selftest") === "1";
+  const NODE_W = 228, NODE_H = 112, LAYER_GAP_X = 284, ROW_GAP_Y = 150, GRID = 12;
+
+  function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function dedup(list) {
+    const out = [];
+    (list || []).forEach(x => { const t = String(x).trim(); if (t && !out.includes(t)) out.push(t); });
+    return out;
+  }
+  function validId(id) { return /^[A-Za-z0-9_.-]{1,64}$/.test(String(id || "").trim()); }
+  function validKind(k) { return k === "agent" || k === "command" || k === "mobile" || k === "gate"; }
+  function kindLabel(k) { return k === "agent" ? "智能体实现" : k === "command" ? "命令验证" : k === "mobile" ? "移动端验收" : "审批门禁"; }
+  function kindColor(k) { return k === "agent" ? "var(--accent)" : k === "command" ? "var(--ok)" : k === "mobile" ? "var(--cyan)" : "var(--warn)"; }
+  function kindTone(k) { return k === "agent" ? "" : k === "command" ? "ok" : k === "mobile" ? "" : "warn"; }
+
+  function makeNode(id, kind, title, extra) {
+    const base = { id, title: title || kindLabel(kind), kind, goal: null, command: null, dependsOn: [], timeoutSec: kind === "agent" ? 2700 : kind === "gate" ? 3600 : 900, autoRetry: kind === "command" || kind === "mobile" ? 1 : 0, onFailure: "gate", optional: false, locked: false };
+    if (kind === "agent") base.goal = "{{goal}}";
+    if (kind === "gate") base.goal = "请确认前置成果满足放行标准后继续下游";
+    if (kind === "mobile") base.mobile = { platform: "ios", steps: [] };
+    return Object.assign(base, extra || {});
+  }
+
+  function nodeExists(nodes, id) { return nodes.some(n => n.id === id); }
+  function posOf(nodes, id) { return nodes.findIndex(n => n.id === id); }
+
+  function reachableUpstream(nodes, start, target) {
+    const seen = new Set(), q = [];
+    const st = nodes.find(n => n.id === start);
+    if (st) st.dependsOn.forEach(d => q.push(d));
+    while (q.length) {
+      const cur = q.shift();
+      if (cur === target) return true;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const n = nodes.find(x => x.id === cur);
+      if (n) n.dependsOn.forEach(d => { if (!seen.has(d)) q.push(d); });
+    }
+    return false;
+  }
+
+  function connect(nodes, from, to) {
+    from = String(from).trim(); to = String(to).trim();
+    if (from === to) return { ok: false, error: "不能连接节点自身（禁止自环）" };
+    if (!nodeExists(nodes, from) || !nodeExists(nodes, to)) return { ok: false, error: "连线端点节点不存在" };
+    const tn = nodes.find(n => n.id === to);
+    if (tn.dependsOn.includes(from)) return { ok: false, error: `连线 ${from} → ${to} 已存在` };
+    if (reachableUpstream(nodes, from, to)) return { ok: false, error: `该连线会形成循环依赖（${to} 的上游链可达 ${from}），已阻止成环` };
+    tn.dependsOn.push(from);
+    tn.dependsOn = dedup(tn.dependsOn);
+    return { ok: true };
+  }
+
+  function disconnect(nodes, from, to) {
+    const n = nodes.find(x => x.id === to);
+    if (!n) return false;
+    const before = n.dependsOn.length;
+    n.dependsOn = n.dependsOn.filter(d => d !== from);
+    return n.dependsOn.length !== before;
+  }
+
+  function removeBypass(nodes, id, force) {
+    const idx = posOf(nodes, id);
+    if (idx < 0) return { ok: false, error: "节点不存在" };
+    if (nodes.length <= 1) return { ok: false, error: "至少保留 1 个节点" };
+    if (nodes[idx].locked && !force) return { ok: false, error: "locked 关键锚点需 force 才能移除" };
+    const removed = nodes.splice(idx, 1)[0];
+    const ups = removed.dependsOn.filter(d => nodeExists(nodes, d));
+    nodes.forEach(n => {
+      if (!n.dependsOn.includes(id)) return;
+      const nd = [];
+      n.dependsOn.forEach(d => {
+        if (d === id) { ups.forEach(u => { if (u !== n.id && !nd.includes(u)) nd.push(u); }); }
+        else if (d !== n.id && !nd.includes(d)) nd.push(d);
+      });
+      n.dependsOn = nd;
+    });
+    return { ok: true, upstreams: ups };
+  }
+
+  function renameNode(nodes, oldId, newId) {
+    newId = String(newId).trim();
+    if (newId === oldId) return { ok: true };
+    if (!validId(newId)) return { ok: false, error: "节点 ID 非法" };
+    if (nodeExists(nodes, newId)) return { ok: false, error: "节点 ID 已被占用" };
+    const n = nodes.find(x => x.id === oldId);
+    if (!n) return { ok: false, error: "节点不存在" };
+    n.id = newId;
+    nodes.forEach(m => { m.dependsOn = dedup(m.dependsOn.map(d => d === oldId ? newId : d)); });
+    return { ok: true };
+  }
+
+  function topoLayers(nodes) {
+    const known = new Set(nodes.map(n => n.id));
+    const done = new Set();
+    let rem = nodes.slice();
+    const layers = [];
+    while (rem.length) {
+      const ready = rem.filter(n => n.dependsOn.filter(d => known.has(d)).every(d => done.has(d)));
+      if (!ready.length) break;
+      layers.push(ready.map(n => n.id));
+      ready.forEach(n => done.add(n.id));
+      const rids = new Set(ready.map(n => n.id));
+      rem = rem.filter(n => !rids.has(n.id));
+    }
+    return layers;
+  }
+
+  function autoLayout(nodes) {
+    const layers = topoLayers(nodes);
+    const maxRows = Math.max(1, ...layers.map(l => l.length));
+    const pos = {};
+    layers.forEach((ids, li) => {
+      const x = 48 + li * LAYER_GAP_X;
+      const y0 = 56 + (maxRows - ids.length) * (ROW_GAP_Y / 2);
+      ids.forEach((id, ii) => { pos[id] = { x, y: y0 + ii * ROW_GAP_Y }; });
+    });
+    return pos;
+  }
+
+  function rectsOverlap(a, b, m) {
+    return a.x < b.x + NODE_W + m && a.x + NODE_W + m > b.x && a.y < b.y + NODE_H + m && a.y + NODE_H + m > b.y;
+  }
+
+  function findFreePos(posMap, desired) {
+    let cand = { x: Math.round(desired.x / GRID) * GRID, y: Math.round(desired.y / GRID) * GRID };
+    const vals = Object.values(posMap);
+    for (let i = 0; i < 80; i++) {
+      if (!vals.some(o => rectsOverlap(cand, o, 18))) return cand;
+      cand = { x: cand.x, y: Math.round((cand.y + ROW_GAP_Y) / GRID) * GRID };
+    }
+    const maxX = vals.reduce((m, p) => Math.max(m, p.x), 0);
+    return { x: maxX + LAYER_GAP_X, y: cand.y };
+  }
+
+  function bezierControls(x1, y1, x2, y2) {
+    const span = Math.abs(x2 - x1);
+    if (span > LAYER_GAP_X * 0.72) {
+      const baseTop = Math.min(y1, y2) - NODE_H * 0.5;
+      const cy = baseTop - 44.0;
+      const dx = x2 - x1;
+      return [{ x: x1 + dx * 0.28, y: cy }, { x: x2 - dx * 0.28, y: cy }];
+    }
+    const dx = Math.max(span, 56) * 0.6;
+    return [{ x: x1 + dx, y: y1 }, { x: x2 - dx, y: y2 }];
+  }
+
+  function cubicPoint(p0, c1, c2, p3, t) {
+    const u = 1 - t, b0 = u * u * u, b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;
+    return { x: b0 * p0.x + b1 * c1.x + b2 * c2.x + b3 * p3.x, y: b0 * p0.y + b1 * c1.y + b2 * c2.y + b3 * p3.y };
+  }
+
+  function localValidate(nodes, maxParallel, mode) {
+    const errors = [], warnings = [], hints = [];
+    const iss = (code, nodeId, message) => ({ code, nodeId, message });
+    if (!nodes.length) errors.push(iss("empty_graph", null, "工作流至少需要一个节点"));
+    if (nodes.length > 64) errors.push(iss("too_many_nodes", null, "节点数超过 64 上限"));
+    if (!(maxParallel >= 1 && maxParallel <= 16)) errors.push(iss("invalid_max_parallel", null, "maxParallel 必须在 1..=16"));
+    const seen = new Set();
+    nodes.forEach(n => {
+      if (!validId(n.id)) errors.push(iss("invalid_node_id", n.id, `节点 id 非法：${n.id}`));
+      if (seen.has(n.id)) errors.push(iss("duplicate_node_id", n.id, `节点 id 重复：${n.id}`));
+      seen.add(n.id);
+      if (!validKind(n.kind)) errors.push(iss("invalid_kind", n.id, `节点类型非法：${n.kind}`));
+      if (n.timeoutSec != null && (n.timeoutSec < 10 || n.timeoutSec > 14400)) errors.push(iss("invalid_timeout", n.id, `「${n.title}」超时需在 10..=14400 秒之间`));
+      if ((n.autoRetry || 0) > 5) errors.push(iss("invalid_auto_retry", n.id, `「${n.title}」自动重试需在 0..=5`));
+      const uniq = new Set(n.dependsOn);
+      if (uniq.size !== n.dependsOn.length) hints.push(iss("dup_dep", n.id, `「${n.title}」重复依赖已自动去重`));
+    });
+    const known = new Set(nodes.map(n => n.id));
+    let edges = 0;
+    nodes.forEach(n => {
+      dedup(n.dependsOn).forEach(d => {
+        if (d === n.id) errors.push(iss("self_dependency", n.id, `「${n.title}」不能依赖自身`));
+        else if (!known.has(d)) errors.push(iss("dangling_dependency", n.id, `「${n.title}」依赖了不存在的节点 ${d}`));
+        else edges++;
+      });
+    });
+    const layers = topoLayers(nodes);
+    if (layers.reduce((s, l) => s + l.length, 0) < nodes.length) errors.push(iss("cycle_dependency", null, "工作流 DAG 存在循环依赖"));
+
+    nodes.forEach(n => {
+      if (n.kind === "command") {
+        const direct = !!(n.command && n.command.trim()) || (n.verifyCommands && n.verifyCommands.length);
+        if (!direct) {
+          if (mode === "template") hints.push(iss("command_inherits_verify", n.id, `命令节点「${n.title}」未写死命令：运行时继承父任务验收命令或自动探测`));
+          else errors.push(iss("command_missing_command", n.id, `命令节点「${n.title}」未配置命令且当前无父级验收命令，执行会失败`));
+        }
+      }
+      if (n.kind === "agent" && !(n.goal && n.goal.trim())) hints.push(iss("agent_goal_default", n.id, `Agent 节点「${n.title}」goal 为空`));
+      if (n.kind === "mobile" && (!n.mobile || !(n.mobile.steps || []).length)) hints.push(iss("mobile_no_steps", n.id, `移动端「${n.title}」未配置 steps 断言`));
+    });
+
+    const anchors = nodes.filter(n => (n.kind === "command" || n.kind === "mobile") && !n.optional).length;
+    if (nodes.length && !anchors) warnings.push(iss("no_independent_verify", null, "缺少非可选 command/mobile 独立验收锚点，交付主要依赖 Agent 自报"));
+
+    // components
+    const uf = nodes.map((_, i) => i);
+    const find = i => { while (uf[i] !== i) { uf[i] = uf[uf[i]]; i = uf[i]; } return i; };
+    nodes.forEach(n => {
+      const i = nodes.indexOf(n);
+      n.dependsOn.forEach(d => {
+        const j = nodes.findIndex(x => x.id === d);
+        if (j >= 0) { const a = find(i), b = find(j); if (a !== b) uf[a] = b; }
+      });
+    });
+    const roots = new Set(nodes.map((_, i) => find(i)));
+    if (roots.size > 1) warnings.push(iss("disconnected_graph", null, `存在 ${roots.size} 个互不相连的子图`));
+
+    const critical = layers.length;
+    return {
+      ok: errors.length === 0, errors, warnings, hints,
+      stats: { nodeCount: nodes.length, edgeCount: edges, layerCount: layers.length, criticalPathLength: critical, maxParallel }
+    };
+  }
+
+  function interpolateText(text, goal, cwd, id, title) {
+    return String(text || "")
+      .replace(/\{\{goal\}\}|\{\{task\.goal\}\}/g, goal)
+      .replace(/\{\{task\.cwd\}\}/g, cwd)
+      .replace(/\{\{node\.id\}\}/g, id)
+      .replace(/\{\{node\.title\}\}/g, title);
+  }
+
+  function computeDiff(baseNodes, targetNodes) {
+    const baseMap = new Map(baseNodes.map(n => [n.id, n]));
+    const targetIds = new Set(targetNodes.map(n => n.id));
+    const baseIds = new Set(baseNodes.map(n => n.id));
+    const added = targetNodes.filter(n => !baseIds.has(n.id)).map(n => n.id);
+    const removed = baseNodes.filter(n => !targetIds.has(n.id)).map(n => n.id);
+    const modified = [];
+    const fieldsZh = { title: "标题", kind: "类型", command: "执行命令", goal: "目标", dependsOn: "前置依赖", timeoutSec: "超时", autoRetry: "自动重试", onFailure: "失败策略", optional: "可选标记", locked: "锚点锁定" };
+    targetNodes.forEach(t => {
+      const b = baseMap.get(t.id);
+      if (!b) return;
+      const keys = ["title", "kind", "command", "goal", "timeoutSec", "autoRetry", "onFailure", "optional", "locked"];
+      const fields = keys.filter(k => (b[k] == null ? null : b[k]) !== (t[k] == null ? null : t[k])).map(k => fieldsZh[k] || k);
+      const bDeps = dedup(b.dependsOn).slice().sort().join(","), tDeps = dedup(t.dependsOn).slice().sort().join(",");
+      if (bDeps !== tDeps) fields.push("前置依赖");
+      if (fields.length) modified.push({ id: t.id, title: t.title, fields });
+    });
+    return { added, removed, modified, summaryText() {
+      if (!added.length && !removed.length && !modified.length) return "与基准图一致（无变化）";
+      const parts = [];
+      if (added.length) parts.push(`新增 ${added.length} 节点`);
+      if (removed.length) parts.push(`移除 ${removed.length} 节点`);
+      if (modified.length) parts.push(`修改 ${modified.length} 节点`);
+      return parts.join(" · ");
+    } };
+  }
+
+  // Mock persistent template DB and simulated online instances.
+  function makeSampleSeeds() {
+    const s1 = { id: "wft-builtin-delivery", name: "标准双阶段交付", description: "Agent 实现需求 + 独立命令复验锚点（自动继承父级验收命令）。", category: "delivery", builtin: true, headVersion: 1, updatedAt: 105 };
+    s1.spec = { name: "标准双阶段交付", maxParallel: 3, nodes: [
+      makeNode("impl", "agent", "理解与代码实现", { goal: "完成以下需求：\n{{goal}}" }),
+      makeNode("verify", "command", "独立命令复验", { dependsOn: ["impl"], locked: true, command: null, autoRetry: 1 })
+    ] };
+    const s2 = { id: "wft-builtin-ios-feature", name: "iOS 特性全链路交付", description: "实现 → 并行单测与代码审查 → iOS 模拟器构建安装与 UI 验收。", category: "ios", builtin: true, headVersion: 1, updatedAt: 104 };
+    s2.spec = { name: "iOS 特性全链路交付", maxParallel: 3, nodes: [
+      makeNode("impl", "agent", "iOS 特性代码实现", { goal: "实现 {{goal}}" }),
+      makeNode("unit_test", "command", "单元测试独立复验", { dependsOn: ["impl"], command: null }),
+      makeNode("code_review", "agent", "独立代码审查", { dependsOn: ["impl"], optional: true, goal: "只读审查改动（{{goal}}）" }),
+      makeNode("ios_ui_verify", "mobile", "iOS 构建安装与 UI 验收", { dependsOn: ["unit_test", "code_review"], locked: true })
+    ] };
+    const s3 = { id: "wft-builtin-diagnose-fix", name: "故障诊断与自愈闭环", description: "根因诊断 → 修复 → 回归与补测 → 交付前人工审批门禁。", category: "delivery", builtin: true, headVersion: 1, updatedAt: 103 };
+    s3.spec = { name: "故障诊断与自愈闭环", maxParallel: 3, nodes: [
+      makeNode("diagnose", "agent", "复现与根因诊断", { goal: "诊断 {{goal}}" }),
+      makeNode("fix", "agent", "根因修复实现", { dependsOn: ["diagnose"] }),
+      makeNode("regression", "command", "独立回归复验", { dependsOn: ["fix"], command: "cargo test", autoRetry: 2, locked: true }),
+      makeNode("release_gate", "gate", "交付前人工确认", { dependsOn: ["regression"], goal: "确认根因修复与回归通过，是否放行交付？" })
+    ] };
+    [s1, s2, s3].forEach(t => {
+      t.layout = { nodes: autoLayout(t.spec.nodes), panX: 30, panY: 30, zoom: 1 };
+      t.draft = null;
+    });
+    return { s1, s2, s3, all: [s1, s2, s3] };
+  }
+
+  function createTemplateInDb(db, input) {
+    const id = input.id || ("wft_user_" + (db.counter++));
+    if (db.templates.some(t => t.id === id)) return { ok: false, code: "VERSION_CONFLICT", error: "模板 id 已存在" };
+    if (!input.name || !input.name.trim()) return { ok: false, code: "INVALID_INPUT", error: "模板名称不能为空" };
+    const spec = clone(input.spec);
+    if (!spec.nodes.length) return { ok: false, code: "INVALID_INPUT", error: "节点不能为空" };
+    if (input.publish !== false) {
+      const v = localValidate(spec.nodes, spec.maxParallel || 3, "template");
+      if (!v.ok) return { ok: false, code: "INVALID_INPUT", error: "模板预检未通过：" + v.errors[0].message };
+    }
+    const now = (db.clock = (db.clock || 1000) + 13);
+    const layout = input.layout && input.layout.nodes ? clone(input.layout) : { nodes: autoLayout(spec.nodes), panX: 24, panY: 24, zoom: 1 };
+    const row = { id, name: input.name.trim(), description: input.description || "", category: input.category || "custom", builtin: false, headVersion: input.publish === false ? 0 : 1, spec: input.publish === false ? null : spec, layout, draft: input.publish === false ? { spec, layout, savedAt: now } : null, updatedAt: now };
+    db.templates.push(row);
+    db.versions[id] = row.headVersion === 1 ? [{ version: 1, spec: clone(spec), layout: clone(layout), note: "初始版本 v1", createdAt: now }] : [];
+    return { ok: true, template: row };
+  }
+
+  function saveDraftInDb(db, id, spec, layout, expectedUpdatedAt, force) {
+    const row = db.templates.find(t => t.id === id);
+    if (!row) return { ok: false, code: "NOT_FOUND", error: "模板不存在" };
+    if (row.builtin) return { ok: false, code: "INVALID_INPUT", error: "内置模板为只读基准，请另存为我的模板" };
+    if (!force && expectedUpdatedAt != null && expectedUpdatedAt !== row.updatedAt) {
+      return { ok: false, code: "VERSION_CONFLICT", error: "模板草稿已被其他窗口修改（草稿 CAS 冲突）" };
+    }
+    const now = (db.clock = (db.clock || 1000) + 13);
+    row.draft = { spec: clone(spec), layout: clone(layout), savedAt: now };
+    row.updatedAt = now;
+    return { ok: true, updatedAt: now };
+  }
+
+  function publishTemplateInDb(db, id, spec, layout, note, expectedHeadVersion, force) {
+    const row = db.templates.find(t => t.id === id);
+    if (!row) return { ok: false, code: "NOT_FOUND", error: "模板不存在" };
+    if (row.builtin) return { ok: false, code: "INVALID_INPUT", error: "内置模板只读，请另存副本" };
+    if (!force && expectedHeadVersion != null && expectedHeadVersion !== row.headVersion) {
+      return { ok: false, code: "VERSION_CONFLICT", error: "模板已发布更新版本（expectedHeadVersion 冲突）" };
+    }
+    const targetSpec = clone(spec || (row.draft && row.draft.spec));
+    if (!targetSpec) return { ok: false, code: "INVALID_INPUT", error: "无可发布图" };
+    const v = localValidate(targetSpec.nodes, targetSpec.maxParallel || 3, "template");
+    if (!v.ok) return { ok: false, code: "INVALID_INPUT", error: "预检未通过：" + v.errors[0].message };
+    const nextV = row.headVersion + 1;
+    const now = (db.clock = (db.clock || 1000) + 13);
+    row.headVersion = nextV;
+    row.spec = clone(targetSpec);
+    row.layout = clone(layout || row.layout);
+    row.draft = null;
+    row.updatedAt = now;
+    if (!db.versions[id]) db.versions[id] = [];
+    db.versions[id].push({ version: nextV, spec: clone(targetSpec), layout: clone(row.layout), note: note || ("发布版本 v" + nextV), createdAt: now });
+    if (db.versions[id].length > 50) db.versions[id] = db.versions[id].slice(db.versions[id].length - 50);
+    return { ok: true, version: nextV, spec: clone(targetSpec), layout: clone(row.layout) };
+  }
+
+  function rollbackTemplateInDb(db, id, version) {
+    const hist = (db.versions[id] || []).find(v => v.version === version);
+    if (!hist) return { ok: false, code: "NOT_FOUND", error: "历史版本不存在" };
+    return publishTemplateInDb(db, id, hist.spec, hist.layout, "回滚自 v" + version, null, false);
+  }
+
+  function newMockDb() {
+    const seeds = makeSampleSeeds();
+    return { counter: 1, clock: 2000, templates: seeds.all.map(t => Object.assign(clone(t), { spec: clone(t.spec) })), versions: { s1: [] } };
+  }
+  function freshDb() {
+    const seeds = makeSampleSeeds();
+    const versions = {};
+    seeds.all.forEach(s => { versions[s.id] = [{ version: 1, spec: clone(s.spec), layout: clone(s.layout), note: "内置初始版本", createdAt: 100 }]; });
+    return { counter: 1, clock: 3000, templates: seeds.all.map(s => clone(s)), versions };
+  }
+
+  // State for interactive widget.
+  const LS_KEY = "wb_workflow_studio_proto_v1";
+  let DB = freshDb();
+  if (!SELFTEST) {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) { const parsed = JSON.parse(raw); if (parsed && parsed.templates && parsed.versions) DB = parsed; }
+    } catch (e) {}
+  }
+  function persistDb() {
+    if (SELFTEST) return;
+    try { localStorage.setItem(LS_KEY, JSON.stringify(DB)); } catch (e) {}
+  }
+
+  const S = {
+    mode: "template", tplId: "wft-builtin-delivery", tplName: "标准双阶段交付", builtin: true, headVersion: 1, tplUpdatedAt: 105,
+    instanceTaskId: "", instanceTaskTitle: "", instanceServerSpec: null, instanceGv: 1, instanceServerGv: 1,
+    nodes: [], pos: {}, graphName: "标准双阶段交付", maxParallel: 3,
+    baselineSpecStr: "", publishedNodes: [],
+    selectedId: "", selectedEdge: null, connectFrom: "", mouseG: { x: 0, y: 0 },
+    panX: 30, panY: 30, zoom: 1,
+    leftTab: "templates", rightTab: "props",
+    undo: [], redo: [],
+    draftDirty: false, lastAutosaveText: "", historyDiff: null,
+    runningSimTimers: [],
+  };
+
+  const canvasEl = document.getElementById("mock-canvas");
+  const svgEl = document.getElementById("mock-svg");
+  const toastEl = document.getElementById("mock-toast");
+  let toastTimer = null;
+  function toast(msg, tone) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.className = "toast show " + (tone || "");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.className = "toast"; }, 3600);
+  }
+
+  function buildSpecFromState() {
+    return {
+      name: S.graphName || S.tplName || "工作流",
+      maxParallel: S.maxParallel || 3,
+      graphVersion: 1,
+      nodes: S.nodes.map(n => clone(n)),
+    };
+  }
+
+  function currentDirty() {
+    return JSON.stringify(buildSpecFromState()) !== S.baselineSpecStr;
+  }
+
+  function pushUndo() {
+    S.undo.push({ spec: buildSpecFromState(), pos: clone(S.pos) });
+    if (S.undo.length > 50) S.undo.shift();
+    S.redo = [];
+  }
+
+  function restoreSnap(snap) {
+    S.nodes = clone(snap.spec.nodes);
+    S.pos = clone(snap.pos);
+    S.graphName = snap.spec.name;
+    S.maxParallel = snap.spec.maxParallel || 3;
+    if (S.selectedId && !nodeExists(S.nodes, S.selectedId)) S.selectedId = "";
+    renderAll();
+    scheduleAutosave();
+  }
+
+  function undo() {
+    if (!S.undo.length) return;
+    S.redo.push({ spec: buildSpecFromState(), pos: clone(S.pos) });
+    restoreSnap(S.undo.pop());
+  }
+  function redo() {
+    if (!S.redo.length) return;
+    S.undo.push({ spec: buildSpecFromState(), pos: clone(S.pos) });
+    restoreSnap(S.redo.pop());
+  }
+
+  let autosaveTimer = null;
+  function scheduleAutosave() {
+    S.draftDirty = true;
+    if (S.mode === "template" && !S.builtin && S.tplId) {
+      if (autosaveTimer) clearTimeout(autosaveTimer);
+      S.lastAutosaveText = "编辑中…1.2s 后自动保存草稿";
+      if (!SELFTEST) autosaveTimer = setTimeout(() => doSaveDraft(true), 1200);
+    }
+    renderToolbar();
+  }
+
+  function loadDoc(nodes, posMap, name, maxParallel, baselineStr) {
+    S.nodes = clone(nodes);
+    S.pos = clone(posMap);
+    S.graphName = name;
+    S.maxParallel = maxParallel || 3;
+    S.baselineSpecStr = baselineStr || JSON.stringify({ name, maxParallel: S.maxParallel, graphVersion: 1, nodes: clone(nodes).map(cleanNodeOrder) });
+    S.selectedId = ""; S.selectedEdge = null; S.connectFrom = "";
+    S.undo = []; S.redo = []; S.draftDirty = false; S.historyDiff = null;
+    fitView(false);
+    renderAll();
+  }
+
+  function cleanNodeOrder(n) {
+    const keys = Object.keys(n).sort();
+    const o = {};
+    keys.forEach(k => { o[k] = n[k]; });
+    return o;
+  }
+  function canonicalSpecString(spec) {
+    const s = clone(spec);
+    s.nodes = s.nodes.map(cleanNodeOrder);
+    return JSON.stringify(s);
+  }
+  function docMatchesBaseline() {
+    return canonicalSpecString(buildSpecFromState()) === S.baselineSpecStr;
+  }
+
+  function loadTemplateToCanvas(id) {
+    const row = DB.templates.find(t => t.id === id);
+    if (!row) return;
+    S.mode = "template";
+    S.tplId = row.id; S.tplName = row.name; S.builtin = row.builtin; S.headVersion = row.headVersion; S.tplUpdatedAt = row.updatedAt;
+    let spec, layout, label;
+    if (row.draft && row.draft.spec) {
+      spec = row.draft.spec; layout = row.draft.layout;
+      label = "已恢复未发布草稿（基于 v" + row.headVersion + "）";
+    } else {
+      spec = row.spec; layout = row.layout;
+      label = row.builtin ? "内置模板只读基准" : "";
+    }
+    if (!spec) { toast("该模板尚未发布版本且无草稿", "bad"); return; }
+    const baseSpec = { name: spec.name || row.name, maxParallel: spec.maxParallel || 3, graphVersion: 1, nodes: spec.nodes };
+    S.publishedNodes = clone(row.spec ? row.spec.nodes : []);
+    const pos = layout && layout.nodes ? Object.assign(autoLayout(spec.nodes), clone(layout.nodes)) : autoLayout(spec.nodes);
+    loadDoc(spec.nodes, pos, spec.name || row.name, spec.maxParallel || 3, canonicalSpecString(baseSpec));
+    S.draftDirty = false;
+    S.lastAutosaveText = label;
+    renderAll();
+  }
+
+  function newTemplateCanvas() {
+    S.mode = "template";
+    S.tplId = ""; S.tplName = "未命名工作流模板"; S.builtin = false; S.headVersion = 0; S.tplUpdatedAt = 0;
+    S.publishedNodes = [];
+    const nodes = [makeNode("impl", "agent", "理解与代码实现"), makeNode("verify", "command", "独立命令复验", { dependsOn: ["impl"], command: null, locked: true })];
+    const pos = autoLayout(nodes);
+    const cleanSpec = { name: "未命名工作流模板", maxParallel: 3, graphVersion: 1, nodes: clone(nodes) };
+    loadDoc(nodes, pos, "未命名工作流模板", 3, canonicalSpecString(cleanSpec));
+    S.draftDirty = false;
+    renderAll();
+  }
+
+  function doSaveDraft(silent) {
+    if (S.mode !== "template" || S.builtin || !S.tplId) {
+      if (!silent) openSaveAsModal();
+      return;
+    }
+    const spec = buildSpecFromState();
+    const r = saveDraftInDb(DB, S.tplId, spec, currentLayoutObj(), S.tplUpdatedAt, false);
+    if (!r.ok) {
+      if (r.code === "VERSION_CONFLICT") toast(r.error + "（可强制覆盖或重载）", "bad");
+      else toast(r.error, "bad");
+      return;
+    }
+    S.tplUpdatedAt = r.updatedAt;
+    S.draftDirty = false;
+    S.lastAutosaveText = "草稿已自动保存（不影响已发布版本）";
+    persistDb();
+    renderAll();
+    if (!silent) toast("模板草稿已保存到存储层（已发布版本不变）", "ok");
+  }
+
+  function currentLayoutObj() {
+    const pn = {};
+    S.nodes.forEach(n => { if (S.pos[n.id]) pn[n.id] = clone(S.pos[n.id]); });
+    return { nodes: pn, panX: S.panX, panY: S.panY, zoom: S.zoom };
+  }
+
+  function renderToolbar() {
+    const modeBtns = document.querySelectorAll("#mock-mode-seg button");
+    modeBtns.forEach(b => b.classList.toggle("active", b.dataset.mode === S.mode));
+    document.getElementById("mock-title").textContent = S.mode === "instance" ? (S.instanceTaskTitle || "未选择实例") : (S.tplName || S.graphName || "未命名模板");
+    const vp = document.getElementById("mock-ver-pill");
+    if (S.mode === "instance") {
+      vp.textContent = `实例在线图 v${S.instanceGv}`;
+      vp.className = "pill accent";
+    } else if (S.builtin) { vp.textContent = "内置模板基准（只读）"; vp.className = "pill accent"; }
+    else if (!S.tplId) { vp.textContent = "未保存的新蓝图"; vp.className = "pill muted"; }
+    else { vp.textContent = "已发布 v" + S.headVersion; vp.className = "pill ok"; }
+    const dp = document.getElementById("mock-dirty-pill");
+    const dirty = !docMatchesBaseline();
+    dp.style.display = dirty ? "" : "none";
+    dp.textContent = S.mode === "instance" ? "● 未应用更改" : "● 未发布更改";
+    document.getElementById("mock-undo").disabled = !S.undo.length;
+    document.getElementById("mock-redo").disabled = !S.redo.length;
+    document.getElementById("mock-zreset").textContent = Math.round(S.zoom * 100) + "%";
+    const v = localValidate(S.nodes, S.maxParallel, S.mode);
+    const cb = document.getElementById("mock-check-jump");
+    cb.textContent = !v.ok ? `预检 · ${v.errors.length} 错误` : v.warnings.length ? `预检 · ${v.warnings.length} 警告` : "预检通过";
+    cb.className = "btn sm " + (!v.ok ? "danger" : v.warnings.length ? "" : "ok");
+    const draftBtn = document.getElementById("mock-draft-btn");
+    draftBtn.style.display = S.mode === "template" ? "" : "none";
+    document.getElementById("mock-publish-btn").style.display = S.mode === "template" ? "" : "none";
+    document.getElementById("mock-apply-btn").style.display = S.mode === "instance" ? "" : "none";
+  }
+
+  function renderLeft() {
+    const list = document.getElementById("mock-left-list");
+    document.getElementById("mock-left-tpl-btn").style.borderColor = S.leftTab === "templates" ? "var(--accent)" : "var(--border)";
+    document.getElementById("mock-left-pat-btn").style.borderColor = S.leftTab === "patterns" ? "var(--accent)" : "var(--border)";
+    if (S.leftTab === "patterns") {
+      const items = [
+        { k: "agent", t: "智能体实现 Agent", d: "自主闭环子任务：实现 + 自修复" },
+        { k: "command", t: "命令验证 Command", d: "独立命令验收 + 自动重试" },
+        { k: "mobile", t: "移动端验收 Mobile", d: "iOS / Android 构建与 UI 断言" },
+        { k: "gate", t: "人工审批门禁 Gate", d: "批准 / 知情跳过 / 驳回" },
+      ];
+      list.innerHTML = `<div style="font-size:11px;color:var(--muted);margin-bottom:6px">点击组件添加（也可拖到画布）</div>` +
+        items.map(i => `<div class="palette-item" draggable="true" data-pal-kind="${i.k}"><span style="width:9px;height:9px;border-radius:50%;background:${kindColor(i.k)}"></span><div><div style="font-weight:600;font-size:12px">${i.t}</div><div style="font-size:10.5px;color:var(--muted)">${i.d}</div></div></div>`).join("") +
+        `<div style="font-size:11.5px;font-weight:600;margin:12px 0 6px">快捷编排积木</div>
+         <div class="palette-item" data-pattern="repair"><div><div style="font-weight:600;font-size:12px">故障修复闭环组</div><div style="font-size:10.5px;color:var(--muted)">诊断 → 修复 → 回归复验</div></div></div>
+         <div class="palette-item" data-pattern="fanout"><div><div style="font-weight:600;font-size:12px">并行双路验证扇出</div><div style="font-size:10.5px;color:var(--muted)">单测 ∥ 审查 → 汇合验收</div></div></div>`;
+      list.querySelectorAll("[data-pal-kind]").forEach(el => {
+        el.addEventListener("click", () => addNodeOfKind(el.dataset.palKind));
+        el.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", el.dataset.palKind); });
+      });
+      list.querySelectorAll("[data-pattern]").forEach(el => el.addEventListener("click", () => insertPattern(el.dataset.pattern)));
+      return;
+    }
+
+    const rows = DB.templates.filter(t => !t.draft || true).slice().sort((a, b) => b.updatedAt - a.updatedAt);
+    list.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><span style="font-size:11px;color:var(--muted)">共 ${rows.length} 个模板</span><button class="btn primary sm" id="mock-new-tpl-in-list">+ 新建</button></div>` +
+      rows.map(t => {
+        const nodes = t.draft && t.draft.spec ? t.draft.spec.nodes : (t.spec ? t.spec.nodes : []);
+        const badge = t.builtin ? `<span class="pill">内置</span>` : t.draft ? `<span class="pill warn">草稿</span>` : `<span class="pill ok">v${t.headVersion}</span>`;
+        return `<div class="tpl-item ${t.id === S.tplId && S.mode === "template" ? "active" : ""}" data-tpl-id="${esc(t.id)}" id="proto-tpl-${esc(t.id)}">
+          <div style="display:flex;justify-content:space-between;gap:4px;align-items:center"><strong style="font-size:12px">${esc(t.name)}</strong>${badge}</div>
+          <div style="font-size:10.5px;color:var(--muted);margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(t.description)}</div>
+          <div style="font-size:10px;color:var(--muted);margin-top:5px">${nodes.length} 节点 · ${esc(t.category)}</div>
+        </div>`;
+      }).join("");
+    list.querySelector("#mock-new-tpl-in-list").addEventListener("click", () => guardSwitch(() => newTemplateCanvas()));
+    list.querySelectorAll("[data-tpl-id]").forEach(el => el.addEventListener("click", () => {
+      const id = el.dataset.tplId;
+      guardSwitch(() => loadTemplateToCanvas(id));
+    }));
+  }
+
+  function guardSwitch(fn) {
+    if (!docMatchesBaseline() || S.draftDirty) {
+      // Auto-save non-builtin drafts silently; for builtin/instance prompt via confirm bar using custom modal.
+      if (S.mode === "template" && !S.builtin && S.tplId) { doSaveDraft(true); fn(); return; }
+      openSimpleModal("放弃未保存的画布更改？", "当前画布有未保存/未应用的修改。继续将丢弃这些本地修改（不影响任何已保存模板或线上任务）。", [
+        { label: "取消", kind: "", cb: () => {} },
+        { label: "放弃更改并继续", kind: "danger", cb: () => { S.draftDirty = false; fn(); } },
+      ]);
+      return;
+    }
+    fn();
+  }
+
+  function drawCanvas() {
+    const z = S.zoom;
+    const dotColor = document.documentElement.dataset.theme === "porcelain" ? "#CBD5E1" : "#283547";
+    canvasEl.style.backgroundImage = `radial-gradient(circle, ${dotColor} 1.3px, transparent 1.5px)`;
+    canvasEl.style.backgroundSize = `${28 * z}px ${28 * z}px`;
+    canvasEl.style.backgroundPosition = `${S.panX}px ${S.panY}px`;
+
+    canvasEl.querySelectorAll(".st-node").forEach(n => n.remove());
+    const rtActive = S.mode === "instance";
+
+    S.nodes.forEach(n => {
+      const p = S.pos[n.id] || { x: 40, y: 40 };
+      const sx = S.panX + p.x * z, sy = S.panY + p.y * z;
+      const card = document.createElement("div");
+      card.className = "st-node" + (S.selectedId === n.id ? " selected" : "") + (S.connectFrom === n.id ? " connect-src" : "");
+      card.id = "proto-node-" + n.id;
+      card.dataset.nodeId = n.id;
+      card.style.left = sx + "px";
+      card.style.top = sy + "px";
+      card.style.width = (NODE_W * z) + "px";
+      card.style.height = (NODE_H * z) + "px";
+      card.style.pointerEvents = "auto";
+      card.style.zIndex = "3";
+      const sub = n.kind === "command"
+        ? (n.command ? "$ " + n.command : "继承父任务验收命令")
+        : n.kind === "mobile"
+          ? ((n.mobile && n.mobile.platform === "android" ? "Android" : "iOS") + " · " + ((n.mobile && n.mobile.steps) || []).length + " 步断言")
+          : (n.goal || kindLabel(n.kind));
+      const meta = `${Math.round((n.timeoutSec || 900) / 60)}m` + (n.autoRetry ? ` · ↻${n.autoRetry}` : "") + (n.optional ? " · 可选" : "") + (n.locked ? " · 锁定" : "");
+      const statusBadge = rtActive ? `<span class="pill ${n.status === "done" ? "ok" : n.status === "running" ? "" : "muted"}" style="font-size:9px;padding:1px 6px">${n.status === "done" ? "已完成" : n.status === "running" ? "执行中" : n.status === "waiting_gate" ? "待门禁" : "待执行"}</span>` : "";
+      card.innerHTML = `<div class="bar" style="background:${kindColor(n.kind)}"></div><div class="inner">
+        <div class="row"><span class="pill ${kindTone(n.kind)}" style="font-size:9.5px">${kindLabel(n.kind)}</span><span class="row" style="gap:4px">${statusBadge}</span></div>
+        <div class="title">${esc(n.title || n.id)}</div>
+        <div class="sub ${n.kind === "command" ? "cmd" : ""}">${esc(sub)}</div>
+        <div class="row"><span class="meta">${meta}</span><span class="meta">${n.dependsOn.length ? "依赖 " + n.dependsOn.length : "起点"}</span></div>
+      </div>
+      <button class="port in" data-port-in="${esc(n.id)}" title="输入端口（连线目标）"></button>
+      <button class="port out" data-port-out="${esc(n.id)}" title="输出端口（点击发起连线）"></button>`;
+
+      card.addEventListener("pointerdown", e => {
+        if (e.target.closest(".port")) return;
+        e.preventDefault();
+        const startX = e.clientX, startY = e.clientY;
+        const orig = { x: p.x, y: p.y };
+        const snapBefore = { spec: buildSpecFromState(), pos: clone(S.pos) };
+        let moved = false;
+        const move = ev => {
+          const dx = (ev.clientX - startX) / S.zoom, dy = (ev.clientY - startY) / S.zoom;
+          if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+          if (!moved) return;
+          const nx = ev.shiftKey ? orig.x + dx : Math.round((orig.x + dx) / GRID) * GRID;
+          const ny = ev.shiftKey ? orig.y + dy : Math.round((orig.y + dy) / GRID) * GRID;
+          S.pos[n.id] = { x: nx, y: ny };
+          card.style.left = (S.panX + nx * S.zoom) + "px";
+          card.style.top = (S.panY + ny * S.zoom) + "px";
+          drawEdges();
+        };
+        const up = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          if (moved) {
+            S.undo.push(snapBefore);
+            if (S.undo.length > 50) S.undo.shift();
+            S.redo = [];
+            S.lastDragAt = Date.now();
+            scheduleAutosave();
+          }
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+      });
+
+      card.addEventListener("click", e => {
+        if (e.target.closest(".port")) return;
+        if (S.lastDragAt && Date.now() - S.lastDragAt < 180) return;
+        handleNodeActivate(n.id);
+      });
+      card.querySelector("[data-port-out]").addEventListener("click", e => {
+        e.stopPropagation();
+        if (S.connectFrom === n.id) S.connectFrom = "";
+        else { S.connectFrom = n.id; toast(`连线起点：「${n.title}」→ 点击目标节点或左圆点完成（Esc 取消）`); }
+        renderCanvasAndStrip();
+      });
+      card.querySelector("[data-port-in]").addEventListener("click", e => {
+        e.stopPropagation();
+        if (S.connectFrom && S.connectFrom !== n.id) doConnect(S.connectFrom, n.id);
+        else { S.selectedId = n.id; S.selectedEdge = null; renderAll(); }
+      });
+      canvasEl.appendChild(card);
+    });
+    drawEdges();
+    renderStrip();
+  }
+
+  function drawEdges() {
+    const z = S.zoom;
+    let defs = `<defs><marker id="edge-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>`;
+    let body = "";
+    S.nodes.forEach(n => {
+      n.dependsOn.forEach(d => {
+        const p1 = S.pos[d], p2 = S.pos[n.id];
+        if (!p1 || !p2) return;
+        const x1 = p1.x + NODE_W, y1 = p1.y + NODE_H * 0.5, x2 = p2.x, y2 = p2.y + NODE_H * 0.5;
+        const cs = bezierControls(x1, y1, x2, y2);
+        const dd = `M ${x1} ${y1} C ${cs[0].x} ${cs[0].y} ${cs[1].x} ${cs[1].y} ${x2} ${y2}`;
+        const isSel = S.selectedEdge && S.selectedEdge.from === d && S.selectedEdge.to === n.id;
+        const srcN = S.nodes.find(x => x.id === d);
+        const color = isSel ? "var(--accent)" : (S.mode === "instance" && srcN && srcN.status === "done") ? "var(--ok)" : "color-mix(in srgb, var(--accent) 58%, var(--border))";
+        if (isSel) body += `<path d="${dd}" fill="none" stroke="var(--accent)" stroke-opacity="0.2" stroke-width="10" vector-effect="non-scaling-stroke"/>`;
+        body += `<path d="${dd}" fill="none" stroke="${color}" stroke-width="${isSel ? 2.6 : 1.8}" vector-effect="non-scaling-stroke" stroke-dasharray="${srcN && srcN.kind === "gate" ? "6 4" : "none"}"/>`;
+        // Arrowhead triangle
+        const dx = x2 - cs[1].x, dy = y2 - cs[1].y, len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len, uy = dy / len;
+        const tipX = x2 - ux * 9, tipY = y2 - uy * 9, bx = tipX - ux * 11, by = tipY - uy * 11;
+        body += `<polygon points="${tipX},${tipY} ${bx - uy * 5},${by + ux * 5} ${bx + uy * 5},${by - ux * 5}" fill="${isSel ? "var(--accent)" : "var(--accent-soft)"}" opacity="0.9"/>`;
+        body += `<path d="${dd}" class="hit" data-edge-from="${esc(d)}" data-edge-to="${esc(n.id)}" fill="none" stroke="transparent" stroke-width="14" vector-effect="non-scaling-stroke"/>`;
+      });
+    });
+    // Click target circles at target ports for reliable hit target and crispness
+    svgEl.innerHTML = `<g transform="translate(${S.panX} ${S.panY}) scale(${z})">${defs}${body}</g>`;
+    svgEl.querySelectorAll("path.hit").forEach(p => {
+      p.style.pointerEvents = "stroke";
+      p.addEventListener("click", e => {
+        e.stopPropagation();
+        S.selectedEdge = { from: p.dataset.edgeFrom, to: p.dataset.edgeTo };
+        S.selectedId = "";
+        S.rightTab = "props";
+        renderAll();
+      });
+    });
+    renderPreviewLine();
+  }
+
+  function renderPreviewLine() {
+    let old = document.getElementById("proto-preview-path");
+    if (old) old.remove();
+    if (!S.connectFrom || !S.pos[S.connectFrom]) return;
+    const p1 = S.pos[S.connectFrom];
+    const x1 = p1.x + NODE_W, y1 = p1.y + NODE_H * 0.5, x2 = S.mouseG.x, y2 = S.mouseG.y;
+    const cs = bezierControls(x1, y1, x2, y2);
+    const ns = "http://www.w3.org/2000/svg";
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("id", "proto-preview-path");
+    path.setAttribute("d", `M ${x1} ${y1} C ${cs[0].x} ${cs[0].y} ${cs[1].x} ${cs[1].y} ${x2} ${y2}`);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "var(--accent)");
+    path.setAttribute("stroke-width", "2");
+    path.setAttribute("stroke-dasharray", "6 4");
+    path.setAttribute("vector-effect", "non-scaling-stroke");
+    svgEl.lastChild.appendChild(path);
+  }
+
+  function handleNodeActivate(id) {
+    if (S.connectFrom && S.connectFrom !== id) { doConnect(S.connectFrom, id); return; }
+    if (S.connectFrom && S.connectFrom === id) { S.connectFrom = ""; renderAll(); return; }
+    S.selectedId = id; S.selectedEdge = null; S.rightTab = "props";
+    renderAll();
+  }
+
+  function doConnect(from, to) {
+    pushUndo();
+    const snapshot = clone(S.nodes);
+    const r = connect(S.nodes, from, to);
+    if (!r.ok) {
+      S.nodes = snapshot;
+      S.undo.pop();
+      toast(r.error, "bad");
+      renderAll();
+      return false;
+    }
+    S.connectFrom = ""; S.selectedId = to; S.selectedEdge = null; S.rightTab = "props";
+    afterDocEdit();
+    toast(`已连线 ${from} → ${to}（保存/发布后生效）`, "ok");
+    return true;
+  }
+
+  function afterDocEdit() {
+    renderAll();
+    scheduleAutosave();
+  }
+
+  function renderStrip() {
+    const v = localValidate(S.nodes, S.maxParallel, S.mode);
+    document.getElementById("mock-stats").textContent = `${v.stats.nodeCount} 节点 · ${v.stats.edgeCount} 连线 · ${v.stats.layerCount} 层 · 关键路径 ${v.stats.criticalPathLength}`;
+    const act = document.getElementById("mock-action-strip");
+    if (S.connectFrom) {
+      const from = S.nodes.find(n => n.id === S.connectFrom);
+      act.innerHTML = `<span class="pill">连线模式</span> <span style="color:var(--accent-soft);font-family:inherit">从「${esc(from ? from.title : S.connectFrom)}」→ 点击目标完成</span> <button class="btn sm" id="strip-cancel-connect">取消 (Esc)</button>`;
+      act.querySelector("#strip-cancel-connect").addEventListener("click", () => { S.connectFrom = ""; renderCanvasAndStrip(); });
+    } else if (S.selectedEdge) {
+      act.innerHTML = `<span class="pill">已选连线</span> <span style="font-family:inherit">${esc(S.selectedEdge.from)} → ${esc(S.selectedEdge.to)}</span> <button class="btn danger sm" id="strip-del-edge">删除连线</button>`;
+      act.querySelector("#strip-del-edge").addEventListener("click", deleteSelectedEdge);
+    } else {
+      act.innerHTML = `<span style="font-family:inherit">滚轮平移 · ⌘/Ctrl+滚轮缩放 · 右圆点连线 · 点边可选中删除 · ⌘Z 撤销</span>`;
+    }
+    document.getElementById("mock-autosave").textContent = S.lastAutosaveText || "";
+  }
+
+  function deleteSelectedEdge() {
+    if (!S.selectedEdge) return;
+    pushUndo();
+    disconnect(S.nodes, S.selectedEdge.from, S.selectedEdge.to);
+    S.selectedEdge = null;
+    afterDocEdit();
+    toast("已删除连线", "ok");
+  }
+
+  function uniqueIdForKind(kind) {
+    const base = kind === "agent" ? "agent" : kind === "mobile" ? "mobile" : kind === "gate" ? "approval" : "cmd";
+    if (!nodeExists(S.nodes, base)) return base;
+    for (let i = 2; i < 500; i++) if (!nodeExists(S.nodes, base + "_" + i)) return base + "_" + i;
+    return base + "_" + Date.now();
+  }
+
+  function leafIds() {
+    const dep = new Set(S.nodes.flatMap(n => n.dependsOn));
+    return S.nodes.filter(n => !dep.has(n.id)).map(n => n.id);
+  }
+
+  function addNodeOfKind(kind) {
+    if (S.nodes.length >= 64) { toast("最多 64 个节点", "warn"); return; }
+    pushUndo();
+    const id = uniqueIdForKind(kind);
+    const n = makeNode(id, kind);
+    const anchorIds = S.selectedId && nodeExists(S.nodes, S.selectedId) ? [S.selectedId] : leafIds();
+    n.dependsOn = anchorIds.filter(a => a !== id);
+    S.nodes.push(n);
+    const anchorPts = anchorIds.map(a => S.pos[a]).filter(Boolean);
+    let desired;
+    if (anchorPts.length) {
+      desired = { x: Math.max(...anchorPts.map(p => p.x)) + LAYER_GAP_X, y: anchorPts.reduce((s, p) => s + p.y, 0) / anchorPts.length };
+    } else {
+      desired = { x: (S.viewportCenterX ? S.viewportCenterX : 260), y: 120 };
+    }
+    S.pos[id] = findFreePos(S.pos, desired);
+    S.selectedId = id; S.selectedEdge = null; S.rightTab = "props"; S.connectFrom = "";
+    revealPos(S.pos[id]);
+    afterDocEdit();
+  }
+
+  function revealPos(p) {
+    const vw = canvasEl.clientWidth || 800, vh = canvasEl.clientHeight || 560, z = S.zoom;
+    let npx = S.panX, npy = S.panY;
+    if (S.panX + (p.x + NODE_W) * z > vw - 28) npx = vw - (p.x + NODE_W) * z - 36;
+    if (S.panX + p.x * z < 24) npx = 24 - p.x * z;
+    if (S.panY + (p.y + NODE_H) * z > vh - 24) npy = vh - (p.y + NODE_H) * z - 32;
+    if (S.panY + p.y * z < 16) npy = 16 - p.y * z;
+    S.panX = npx; S.panY = npy;
+  }
+
+  function insertPattern(pid) {
+    pushUndo();
+    const anchorIds = S.selectedId && nodeExists(S.nodes, S.selectedId) ? [S.selectedId] : leafIds();
+    const anchorPts = anchorIds.map(a => S.pos[a]).filter(Boolean);
+    const bx = anchorPts.length ? Math.max(...anchorPts.map(p => p.x)) + LAYER_GAP_X : 300;
+    const by = anchorPts.length ? anchorPts[0].y : 80;
+    let last = "";
+    if (pid === "repair") {
+      const a = makeNode(uniqueIdForKind("agent"), "agent", "复现与根因诊断", { goal: "诊断 {{goal}}", dependsOn: anchorIds });
+      S.nodes.push(a); S.pos[a.id] = findFreePos(S.pos, { x: bx, y: by });
+      const b = makeNode(uniqueIdForKind("agent"), "agent", "根因修复实现", { dependsOn: [a.id] });
+      S.nodes.push(b); S.pos[b.id] = findFreePos(S.pos, { x: bx + LAYER_GAP_X, y: by });
+      const c = makeNode(uniqueIdForKind("command"), "command", "独立回归复验", { dependsOn: [b.id], command: "cargo test" });
+      S.nodes.push(c); S.pos[c.id] = findFreePos(S.pos, { x: bx + 2 * LAYER_GAP_X, y: by });
+      last = c.id;
+    } else {
+      const a = makeNode(uniqueIdForKind("command"), "command", "并行单测复验", { dependsOn: anchorIds, command: "cargo test" });
+      const b = makeNode(uniqueIdForKind("agent"), "agent", "并行代码审查", { dependsOn: anchorIds, optional: true });
+      S.nodes.push(a, b);
+      S.pos[a.id] = findFreePos(S.pos, { x: bx, y: by - 40 });
+      S.pos[b.id] = findFreePos(S.pos, { x: bx, y: by + 110 });
+      const c = makeNode(uniqueIdForKind("command"), "command", "汇合总验收", { dependsOn: [a.id, b.id], command: "./verify.sh" });
+      S.nodes.push(c); S.pos[c.id] = findFreePos(S.pos, { x: bx + LAYER_GAP_X, y: by + 35 });
+      last = c.id;
+    }
+    S.selectedId = last; S.selectedEdge = null; S.rightTab = "props";
+    afterDocEdit();
+    toast("已插入编排积木（自动防环接线）", "ok");
+  }
+
+  function renderCanvasAndStrip() { drawCanvas(); renderStrip(); renderToolbar(); }
+
+  function fitView(render) {
+    const vw = canvasEl.clientWidth || 820, vh = canvasEl.clientHeight || 560;
+    const vals = S.nodes.map(n => S.pos[n.id]).filter(Boolean);
+    if (!vals.length) { S.panX = 24; S.panY = 24; S.zoom = 1; }
+    else {
+      const minX = Math.min(...vals.map(p => p.x)), minY = Math.min(...vals.map(p => p.y));
+      const maxX = Math.max(...vals.map(p => p.x + NODE_W)), maxY = Math.max(...vals.map(p => p.y + NODE_H));
+      const bw = Math.max(NODE_W, maxX - minX), bh = Math.max(NODE_H, maxY - minY);
+      const z = Math.max(0.6, Math.min(1, (vw - 90) / bw, (vh - 90) / bh));
+      S.zoom = z;
+      S.panX = (vw - bw * z) / 2 - minX * z;
+      S.panY = (vh - bh * z) / 2 - minY * z;
+    }
+    if (render !== false) renderCanvasAndStrip();
+  }
+
+  function autoLayoutCanvas() {
+    pushUndo();
+    S.pos = autoLayout(S.nodes);
+    fitView(false);
+    afterDocEdit();
+    toast("已按依赖层级自动排版（连线拓扑不变）", "ok");
+  }
+
+  // Right Inspector rendering
+  function renderRight() {
+    const body = document.getElementById("mock-right-body");
+    document.querySelectorAll("#mock-right-seg button").forEach(b => b.classList.toggle("active", b.dataset.rtab === S.rightTab));
+    if (S.rightTab === "check") { renderCheckTab(body); return; }
+    if (S.rightTab === "history") { renderHistoryTab(body); return; }
+    if (S.selectedEdge) {
+      const e = S.selectedEdge;
+      body.innerHTML = `<div style="font-weight:700;font-size:13px">连线依赖详情</div>
+        <div class="mini-card"><div class="mono" style="color:var(--accent-soft);margin-bottom:6px">${esc(e.from)} → ${esc(e.to)}</div><div style="font-size:11.5px;color:var(--text2)">源节点完成或跳过后，目标节点进入可调度集合。</div></div>
+        <button class="btn danger" id="right-del-edge">删除此连线</button>
+        <button class="btn sm" id="right-deselect-edge">取消选中</button>`;
+      body.querySelector("#right-del-edge").addEventListener("click", deleteSelectedEdge);
+      body.querySelector("#right-deselect-edge").addEventListener("click", () => { S.selectedEdge = null; renderAll(); });
+      return;
+    }
+    const n = S.nodes.find(x => x.id === S.selectedId);
+    if (!n) {
+      body.innerHTML = `<div style="font-weight:700;font-size:13px">工作流全局设置</div>
+        <div class="fld"><label>工作流名称（spec.name）</label><input id="gf-name" value="${esc(S.graphName)}"/></div>
+        <div class="fld"><label>最大并发 maxParallel</label><div class="seg" id="gf-mp">${[1, 2, 3, 4, 6, 8].map(v => `<button data-mp="${v}" class="${v === S.maxParallel ? "active" : ""}">${v} 路</button>`).join("")}</div></div>
+        <div class="mini-card"><div style="font-size:11px;font-weight:600;margin-bottom:4px">模板变量（运行时替换）</div>
+          <div class="mono" style="font-size:11px;color:var(--text2)">{{goal}} / {{task.goal}} → 父任务总目标<br/>{{task.cwd}} → 父集成工作区目录<br/>{{node.id}} / {{node.title}} → 当前节点</div></div>
+        <div class="mini-card" style="font-size:11.5px;color:var(--text2)">点击画布节点编辑属性；点击右侧圆点发起连线后点目标节点完成（自动防环）。实例模式画布先本地编辑，应用后才作用于线上任务。</div>`;
+      body.querySelector("#gf-name").addEventListener("input", e => { S.graphName = e.target.value; scheduleAutosave(); renderToolbar(); });
+      body.querySelectorAll("#gf-mp button").forEach(b => b.addEventListener("click", () => { pushUndo(); S.maxParallel = parseInt(b.dataset.mp, 10); afterDocEdit(); }));
+      return;
+    }
+
+    body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:13px">节点属性</strong><button class="btn sm" id="np-close">取消选中</button></div>
+      <div style="display:flex;gap:5px;align-items:end"><div class="fld" style="flex:1;margin-bottom:0"><label>节点 ID（改名同步引用）</label><input id="np-id" value="${esc(n.id)}"/></div><button class="btn sm" id="np-rename">改名</button></div>
+      <div class="fld"><label>节点标题</label><input id="np-title" value="${esc(n.title)}"/></div>
+      <div class="fld"><label>类型 kind</label><div class="seg" id="np-kind">${["agent", "command", "mobile", "gate"].map(k => `<button data-kind="${k}" class="${k === n.kind ? "active" : ""}">${k === "agent" ? "智能体" : k === "command" ? "命令" : k === "mobile" ? "移动端" : "门禁"}</button>`).join("")}</div></div>
+      <div id="np-specific"></div>
+      <div id="np-policy"></div>
+      <div class="mini-card"><div style="font-size:11px;font-weight:600;margin-bottom:6px">前置依赖（点击切换，自动防环）</div><div id="np-deps" style="display:flex;flex-wrap:wrap;gap:4px"></div></div>
+      <div class="fld"><label>工作目录 cwd（留空共享父集成目录）</label><input id="np-cwd" value="${esc(n.cwd || "")}"/></div>
+      <div class="fld"><label>超时秒数 timeoutSec（10..=14400）</label><input id="np-timeout" value="${esc(n.timeoutSec == null ? "" : n.timeoutSec)}"/></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" id="np-connect">从此连线 →</button><button class="btn danger sm" id="np-del">删除节点</button></div>`;
+
+    body.querySelector("#np-close").addEventListener("click", () => { S.selectedId = ""; renderAll(); });
+    body.querySelector("#np-title").addEventListener("input", e => { n.title = e.target.value; afterDocEditKeepRight("node:" + n.id); });
+    body.querySelector("#np-rename").addEventListener("click", () => {
+      pushUndo();
+      const r = renameNode(S.nodes, n.id, body.querySelector("#np-id").value);
+      if (!r.ok) { S.undo.pop(); toast(r.error, "bad"); renderAll(); return; }
+      const nid = body.querySelector("#np-id").value.trim();
+      S.pos[nid] = S.pos[n.id]; delete S.pos[n.id];
+      S.selectedId = nid;
+      afterDocEdit();
+      toast("节点 ID 已重命名，依赖引用同步更新", "ok");
+    });
+    body.querySelectorAll("#np-kind button").forEach(b => b.addEventListener("click", () => {
+      pushUndo(); n.kind = b.dataset.kind;
+      if (n.kind === "mobile" && !n.mobile) n.mobile = { platform: "ios", steps: [] };
+      if (n.kind === "gate") n.autoRetry = 0;
+      afterDocEdit();
+    }));
+    renderNodeSpecific(n);
+    renderNodePolicy(n);
+    renderNodeDeps(n);
+    body.querySelector("#np-cwd").addEventListener("input", e => { n.cwd = e.target.value || null; afterDocEditKeepRight(); });
+    body.querySelector("#np-timeout").addEventListener("input", e => { const v = parseInt(e.target.value, 10); n.timeoutSec = isNaN(v) ? null : v; afterDocEditKeepRight(); });
+    body.querySelector("#np-connect").addEventListener("click", () => { S.connectFrom = n.id; renderAll(); });
+    body.querySelector("#np-del").addEventListener("click", () => confirmRemoveNode(n.id));
+  }
+
+  function afterDocEditKeepRight(nodeId) {
+    drawCanvas();
+    renderToolbar();
+    if (nodeId) {
+      // Update only the card title text in place to keep input focus/caret intact.
+      const card = document.querySelector(`.st-node[data-node-id="${CSS.escape(nodeId)}"]`);
+      if (card) { const t = card.querySelector(".title"); const n = S.nodes.find(x => x.id === nodeId); if (t && n) t.textContent = n.title || n.id; }
+    }
+    S.draftDirty = true;
+    if (S.mode === "template" && !S.builtin && S.tplId) {
+      if (autosaveTimer) clearTimeout(autosaveTimer);
+      S.lastAutosaveText = "编辑中…1.2s 后自动保存草稿";
+      if (!SELFTEST) autosaveTimer = setTimeout(() => doSaveDraft(true), 1200);
+    }
+    renderStrip();
+  }
+
+  function renderNodeSpecific(n) {
+    const box = document.getElementById("np-specific");
+    if (!box) return;
+    if (n.kind === "agent" || n.kind === "gate") {
+      box.innerHTML = `<div class="fld"><label>${n.kind === "gate" ? "审批说明 goal" : "节点目标 goal（支持 {{goal}}）"}</label><textarea id="ns-goal">${esc(n.goal || "")}</textarea></div>`;
+      box.querySelector("#ns-goal").addEventListener("input", e => { n.goal = e.target.value || null; afterDocEditKeepRight(n.id); });
+    } else if (n.kind === "command") {
+      box.innerHTML = `<div class="fld"><label>执行命令 command（留空继承父级验收命令）</label><textarea id="ns-cmd" style="font-family:var(--mono)" placeholder="cargo test">${esc(n.command || "")}</textarea></div>`;
+      box.querySelector("#ns-cmd").addEventListener("input", e => { n.command = e.target.value || null; afterDocEditKeepRight(n.id); });
+    } else {
+      box.innerHTML = `<div class="fld"><label>移动端平台</label><div class="seg" id="ns-plat"><button data-p="ios" class="${n.mobile && n.mobile.platform !== "android" ? "active" : ""}">iOS</button><button data-p="android" class="${n.mobile && n.mobile.platform === "android" ? "active" : ""}">Android</button></div></div>
+        <div style="font-size:10.5px;color:var(--muted);margin-bottom:8px">默认构建安装启动与父级 mobile 配置，可在 NSH 客户端 Inspector 配置 scheme / bundleId 与断言步骤。</div>`;
+      box.querySelectorAll("#ns-plat button").forEach(b => b.addEventListener("click", () => {
+        pushUndo(); n.mobile = n.mobile || {}; n.mobile.platform = b.dataset.p; afterDocEdit();
+      }));
+    }
+  }
+
+  function renderNodePolicy(n) {
+    const box = document.getElementById("np-policy");
+    if (!box) return;
+    if (n.kind === "gate") { box.innerHTML = `<div class="mini-card" style="font-size:11px;color:var(--text2)">审批节点发起 workflow_approval 门禁：批准→放行下游；知情跳过→记审计放行；驳回→工作流标记 failed 终止。</div>`; return; }
+    box.innerHTML = `<div class="mini-card">
+      <div class="fld" style="margin-bottom:6px"><label>失败后自动重试次数（autoRetry）</label><div class="seg" id="np-ar">${[0, 1, 2, 3].map(v => `<button data-ar="${v}" class="${(n.autoRetry || 0) === v ? "active" : ""}">${v} 次</button>`).join("")}</div></div>
+      <div class="fld" style="margin-bottom:6px"><label>最终失败策略（onFailure）</label><div class="seg" id="np-of">${[["gate", "人工门禁"], ["skip", "跳过"], ["fail", "终止失败"]].map(([v, l]) => `<button data-of="${v}" class="${(n.onFailure || "gate") === v ? "active" : ""}">${l}</button>`).join("")}</div></div>
+      <div style="display:flex;gap:6px"><button class="btn sm ${n.optional ? "primary" : ""}" id="np-opt">${n.optional ? "✓ 可选节点" : "设为可选"}</button><button class="btn sm ${n.locked ? "primary" : ""}" id="np-lk">${n.locked ? "🔒 已锁锚点" : "锁定锚点"}</button></div>
+    </div>`;
+    box.querySelectorAll("#np-ar button").forEach(b => b.addEventListener("click", () => { pushUndo(); n.autoRetry = parseInt(b.dataset.ar, 10); afterDocEdit(); }));
+    box.querySelectorAll("#np-of button").forEach(b => b.addEventListener("click", () => { pushUndo(); n.onFailure = b.dataset.of; afterDocEdit(); }));
+    box.querySelector("#np-opt").addEventListener("click", () => { pushUndo(); n.optional = !n.optional; afterDocEdit(); });
+    box.querySelector("#np-lk").addEventListener("click", () => { pushUndo(); n.locked = !n.locked; afterDocEdit(); });
+  }
+
+  function renderNodeDeps(n) {
+    const box = document.getElementById("np-deps");
+    if (!box) return;
+    const others = S.nodes.filter(x => x.id !== n.id);
+    box.innerHTML = others.map(o => `<button class="btn sm ${n.dependsOn.includes(o.id) ? "primary" : ""}" data-dep="${esc(o.id)}">${esc(o.title)}</button>`).join("") || `<span style="font-size:10.5px;color:var(--muted)">当前无其它节点可作为依赖</span>`;
+    box.querySelectorAll("[data-dep]").forEach(b => b.addEventListener("click", () => {
+      const dep = b.dataset.dep;
+      if (n.dependsOn.includes(dep)) {
+        pushUndo(); disconnect(S.nodes, dep, n.id); afterDocEdit();
+      } else {
+        doConnect(dep, n.id);
+      }
+    }));
+  }
+
+  function confirmRemoveNode(id) {
+    const node = S.nodes.find(n => n.id === id);
+    if (!node) return;
+    openSimpleModal(`确认从画布移除节点「${node.title}」？`, `移除后本地画布立即生效（实例模式需点「保存并运行/仅保存图」、模板模式需「发布」后才影响外部）。下游若仍引用它会自动按 bypass 绕过接线。`, [
+      { label: "取消", kind: "", cb: () => {} },
+      { label: "确认移除", kind: "danger", cb: () => {
+        pushUndo();
+        const r = removeBypass(S.nodes, id, true);
+        if (!r.ok) { S.undo.pop(); toast(r.error, "bad"); return; }
+        delete S.pos[id];
+        if (S.selectedId === id) S.selectedId = "";
+        afterDocEdit();
+        toast("节点已移除，下游已 bypass 接线", "ok");
+      } },
+    ]);
+  }
+
+  function renderCheckTab(body) {
+    const v = localValidate(S.nodes, S.maxParallel, S.mode);
+    const row = (x, isErr, i) => `<div class="mini-card" style="border-color:${isErr ? "color-mix(in srgb, var(--bad) 40%, var(--border))" : "var(--border)"}">
+      <span class="pill ${isErr ? "bad" : "warn"}">${isErr ? "错误" : "警告"}</span> <span style="font-size:11px;color:var(--muted)">${esc(x.code)}</span>
+      <div style="margin:5px 0;font-size:11.5px">${esc(x.message)}</div>
+      ${x.nodeId ? `<button class="btn sm" data-locate="${esc(x.nodeId)}">在画布定位节点</button>` : ""}
+    </div>`;
+    body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>工作流预检报告</strong><button class="btn sm" id="ck-refresh">重新预检</button></div>
+      <div class="mini-card" style="background:${!v.ok ? "color-mix(in srgb, var(--bad) 12%, var(--card))" : v.warnings.length ? "color-mix(in srgb, var(--warn) 12%, var(--card))" : "color-mix(in srgb, var(--ok) 12%, var(--card))"};font-weight:600;color:${!v.ok ? "var(--bad)" : v.warnings.length ? "var(--warn)" : "var(--ok)"}">
+        ${!v.ok ? `预检未通过：${v.errors.length} 个错误 · ${v.warnings.length} 条警告` : v.warnings.length ? `预检通过 · ${v.warnings.length} 条警告 · ${v.hints.length} 条提示` : `预检通过 · 0 错误 0 警告 · ${v.hints.length} 条提示`}
+      </div>
+      ${!v.ok ? `<div style="font-size:11px;font-weight:600;color:var(--bad)">阻断错误</div>` + v.errors.map((x, i) => row(x, true, i)).join("") : `<div style="color:var(--ok);font-size:11.5px">无阻断错误，可安全发布/运行</div>`}
+      ${v.warnings.length ? `<div style="font-size:11px;font-weight:600;color:var(--warn)">警告建议</div>` + v.warnings.map((x, i) => row(x, false, i)).join("") : ""}
+      <div class="mini-card" style="font-size:11px;color:var(--text2)">节点 ${v.stats.nodeCount} · 连线 ${v.stats.edgeCount} · 层数 ${v.stats.layerCount} · 关键路径 ${v.stats.criticalPathLength} 层 · maxParallel ${v.stats.maxParallel}</div>`;
+    body.querySelector("#ck-refresh").addEventListener("click", () => renderCheckTab(body));
+    body.querySelectorAll("[data-locate]").forEach(b => b.addEventListener("click", () => {
+      const id = b.dataset.locate;
+      S.selectedId = id; S.selectedEdge = null;
+      const p = S.pos[id];
+      if (p) { const vw = canvasEl.clientWidth || 800, vh = canvasEl.clientHeight || 560; S.panX = vw / 2 - (p.x + NODE_W / 2) * S.zoom; S.panY = vh / 2 - (p.y + NODE_H / 2) * S.zoom; }
+      drawCanvas();
+    }));
+  }
+
+  function renderHistoryTab(body) {
+    if (S.mode === "template") {
+      const vers = (DB.versions[S.tplId] || []).slice().reverse();
+      const pubNodes = (DB.templates.find(t => t.id === S.tplId) || { spec: { nodes: [] } }).spec?.nodes || [];
+      const diff = computeDiff(pubNodes, S.nodes);
+      body.innerHTML = `<strong>模板版本历史（不可变快照）</strong>
+        <div class="mini-card"><div style="font-size:11px;color:var(--muted)">当前画布 vs 已发布版本</div><div style="color:var(--accent-soft);font-weight:600;margin-top:3px">${esc(diff.summaryText())}</div></div>
+        ${vers.length ? vers.map(v => `<div class="mini-card">
+          <div style="display:flex;justify-content:space-between"><strong>v${v.version} · ${v.spec.nodes.length} 节点</strong>${v.version === S.headVersion ? '<span class="pill ok">最新发布</span>' : '<span class="pill muted">历史版本</span>'}</div>
+          <div style="font-size:11px;color:var(--text2);margin:4px 0">${esc(v.note)}</div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn sm" data-vdiff="${v.version}">对比</button><button class="btn sm" data-vload="${v.version}">载入画布</button><button class="btn sm" data-vrb="${v.version}">回滚发布</button></div>
+        </div>`).join("") : `<div class="mini-card" style="color:var(--muted);font-size:11px">尚未发布版本，点击工具栏「发布 / 另存模板」创建 v1。</div>`}
+        ${S.historyDiff ? `<div class="mini-card"><div style="font-weight:600;color:var(--accent-soft);font-size:11.5px">${esc(S.historyDiff.title)}</div>${S.historyDiff.lines.map(l => `<div class="mono" style="font-size:10.5px;color:var(--text2)">${esc(l)}</div>`).join("")}</div>` : ""}`;
+      body.querySelectorAll("[data-vdiff]").forEach(b => b.addEventListener("click", () => {
+        const v = (DB.versions[S.tplId] || []).find(x => x.version === parseInt(b.dataset.vdiff, 10));
+        if (!v) return;
+        const d = computeDiff(v.spec.nodes, S.nodes);
+        const lines = [];
+        d.added.forEach(id => lines.push("+ 新增节点 " + id));
+        d.removed.forEach(id => lines.push("− 移除节点 " + id));
+        d.modified.forEach(m => lines.push(`~ ${m.title}（${m.id}）：${m.fields.join("、")}`));
+        S.historyDiff = { title: `v${v.version} → 当前画布差异（${d.summaryText()}）`, lines: lines.length ? lines : ["无差异"] };
+        renderRight();
+      }));
+      body.querySelectorAll("[data-vload]").forEach(b => b.addEventListener("click", () => {
+        const v = (DB.versions[S.tplId] || []).find(x => x.version === parseInt(b.dataset.vload, 10));
+        if (!v) return;
+        const keepBase = S.baselineSpecStr;
+        const pos = Object.assign(autoLayout(v.spec.nodes), clone(v.layout.nodes || {}));
+        loadDoc(v.spec.nodes, pos, v.spec.name || S.tplName, v.spec.maxParallel || 3, keepBase);
+        S.publishedNodes = clone(v.spec.nodes);
+        toast(`已将 v${v.version} 载入画布预览，确认后可点「发布版本」`, "ok");
+      }));
+      body.querySelectorAll("[data-vrb]").forEach(b => b.addEventListener("click", () => {
+        if (S.builtin) { toast("内置模板只读，请另存副本后回滚", "bad"); return; }
+        const r = rollbackTemplateInDb(DB, S.tplId, parseInt(b.dataset.vrb, 10));
+        if (!r.ok) { toast(r.error, "bad"); return; }
+        persistDb();
+        loadTemplateToCanvas(S.tplId);
+        toast(`已回滚：生成新版本 v${r.version}（历史未篡改）`, "ok");
+      }));
+      return;
+    }
+
+    // Instance history
+    const serverNodes = S.instanceServerSpec ? S.instanceServerSpec.nodes : [];
+    const diff = computeDiff(serverNodes, S.nodes);
+    body.innerHTML = `<strong>实例图变更与回滚</strong>
+      <div class="mini-card"><div style="font-size:11px;color:var(--muted)">本地画布 vs 线上实例图</div><div style="color:var(--accent-soft);font-weight:600;margin-top:3px">${esc(diff.summaryText())}（基于图 v${S.instanceGv}）</div></div>
+      <div class="mini-card" style="font-size:11.5px;color:var(--text2)">实例回滚：在 NSH 客户端历史列表点击「回滚到此版本」会调用 workflow.rollback 生成新的 graph_version（不删除历史）。此处可体验「放弃本地更改重载线上图」。</div>
+      <button class="btn sm" id="ih-reload-server">放弃本地未应用更改，重载线上图</button>`;
+    body.querySelector("#ih-reload-server").addEventListener("click", () => { if (S.instanceServerSpec) loadInstanceToCanvas(S.instanceTaskId); });
+  }
+
+  // Simple custom modal overlay (replaces prompt/confirm)
+  function ensureModalRoot() {
+    let m = document.getElementById("proto-modal-backdrop");
+    if (!m) {
+      m = document.createElement("div");
+      m.id = "proto-modal-backdrop";
+      m.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;display:none;align-items:center;justify-content:center;";
+      document.body.appendChild(m);
+    }
+    return m;
+  }
+
+  function openSimpleModal(title, desc, buttons) {
+    const m = ensureModalRoot();
+    m.style.display = "flex";
+    m.innerHTML = `<div class="card" style="width:500px;background:var(--card);border-color:var(--border);box-shadow:0 24px 70px rgba(0,0,0,.5)">
+      <div style="font-size:15px;font-weight:700;margin-bottom:8px">${esc(title)}</div>
+      <div style="font-size:12.5px;color:var(--text2);line-height:1.6">${esc(desc)}</div>
+      <div id="proto-modal-fields" style="margin-top:12px"></div>
+      <div id="proto-modal-actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px"></div>
+    </div>`;
+    const act = m.querySelector("#proto-modal-actions");
+    buttons.forEach(b => {
+      const btn = document.createElement("button");
+      btn.className = "btn " + (b.kind || "");
+      btn.textContent = b.label;
+      btn.id = b.id || ("proto-btn-" + b.label);
+      btn.addEventListener("click", () => { m.style.display = "none"; b.cb(); });
+      act.appendChild(btn);
+    });
+    return m;
+  }
+
+  function openSaveAsModal() {
+    const m = openSimpleModal("保存为工作流模板", "模板与任务解耦，可跨任务复用。内置模板会自动另存为您的专属副本。", [
+      { label: "取消", kind: "" },
+      { label: "确认保存", kind: "primary", cb: () => {
+        const name = document.getElementById("sa-name").value.trim();
+        const publish = document.getElementById("sa-publish").checked;
+        const r = createTemplateInDb(DB, { name, description: document.getElementById("sa-desc").value, category: "custom", spec: buildSpecFromState(), layout: currentLayoutObj(), publish });
+        if (!r.ok) { toast(r.error, "bad"); return; }
+        persistDb();
+        loadTemplateToCanvas(r.template.id);
+        toast(publish ? `已保存并发布模板 v1（${name}）` : "已保存模板草稿", "ok");
+      } },
+    ]);
+    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label>模板名称 *</label><input id="sa-name" value="${esc((S.tplName || S.graphName || "我的工作流") + (S.builtin ? " 我的版本" : ""))}"/></div>
+      <div class="fld"><label>描述</label><textarea id="sa-desc">${esc("由交互设计稿保存的自定义工作流模板")}</textarea></div>
+      <label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="sa-publish" checked/> 立即发布为不可变 v1（需预检无错误）</label>`;
+  }
+
+  function openPublishModal() {
+    if (S.mode !== "template") return;
+    if (!S.tplId || S.builtin) { openSaveAsModal(); return; }
+    const v = localValidate(S.nodes, S.maxParallel, "template");
+    if (!v.ok) { S.rightTab = "check"; renderAll(); toast("请先修复预检错误后再发布版本", "bad"); return; }
+    const m = openSimpleModal(`发布模板新版本 v${S.headVersion + 1}`, "生成不可变版本快照（最多保留最近 50 版），不影响运行中的任务。", [
+      { label: "取消", kind: "" },
+      { label: "确认发布", kind: "primary", cb: () => {
+        const note = document.getElementById("pb-note").value;
+        const r = publishTemplateInDb(DB, S.tplId, buildSpecFromState(), currentLayoutObj(), note, S.headVersion, false);
+        if (!r.ok) { toast(r.error, "bad"); return; }
+        persistDb();
+        S.headVersion = r.version; S.publishedNodes = clone(r.spec.nodes);
+        S.baselineSpecStr = canonicalSpecString(buildSpecFromState());
+        S.draftDirty = false; S.lastAutosaveText = "已发布 v" + r.version;
+        renderAll();
+        toast(`已发布模板版本 v${r.version}`, "ok");
+      } },
+    ]);
+    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label>版本备注 note</label><textarea id="pb-note">更新编排节点与策略</textarea></div>`;
+  }
+
+  // Simulated server instances for instance mode demo & selftest.
+  const SERVER_INSTANCES = {};
+  function createMockInstance(goal, spec) {
+    const id = "task_sim_" + (Object.keys(SERVER_INSTANCES).length + 1);
+    SERVER_INSTANCES[id] = { id, title: goal.slice(0, 30), objective: goal, spec: clone(spec), graphVersion: 1, sourceTemplateId: S.mode === "template" ? S.tplId : "" };
+    return id;
+  }
+  function runInstanceSimulation(id, immediate, onUpdate) {
+    const inst = SERVER_INSTANCES[id];
+    if (!inst) return;
+    const nodes = inst.spec.nodes;
+    if (inst.nodeState === undefined || SELFTEST || immediate) {
+      // Synchronous topological pass: done nodes stay done unless explicitly pending.
+    }
+    nodes.forEach(n => { n.status = n.status || "pending"; });
+    const runPass = () => {
+      let progressed = false;
+      const doneSet = new Set(nodes.filter(n => n.status === "done" || n.status === "skipped").map(n => n.id));
+      nodes.forEach(n => {
+        if (n.status !== "pending") return;
+        if (n.dependsOn.every(d => doneSet.has(d))) {
+          n.status = n.kind === "gate" && !n.approved ? "waiting_gate" : "done";
+          if (n.status === "done") doneSet.add(n.id);
+          progressed = true;
+        }
+      });
+      return progressed;
+    };
+    // Resolve any waiting_gate as approved in auto demo pass after first visual pause? Keep gate as waiting_gate for realism in UI, auto-run in selftest.
+    if (SELFTEST || immediate) {
+      for (let k = 0; k < 10; k++) { const p = runPass(); if (!p) break; }
+      nodes.forEach(n => { if (n.status === "waiting_gate") { n.status = "done"; n.approved = true; } });
+      runPass();
+      if (onUpdate) onUpdate();
+      return;
+    }
+    const step = () => {
+      const p = runPass();
+      // Auto-approve mock gates after one visual beat so demo continues to done.
+      nodes.forEach(n => { if (n.status === "waiting_gate" && n.shownGate) { n.status = "done"; } });
+      nodes.forEach(n => { if (n.status === "waiting_gate") n.shownGate = true; });
+      if (S.mode === "instance" && S.instanceTaskId === id) {
+        S.instanceServerSpec = clone(inst.spec);
+        if (!docMatchesBaseline()) { /* keep local nodes */ }
+        else { S.nodes = clone(inst.spec.nodes); S.baselineSpecStr = canonicalSpecString(buildSpecFromState()); }
+        renderAll();
+      }
+      if (p) S.runningSimTimers.push(setTimeout(step, 850));
+    };
+    S.runningSimTimers.push(setTimeout(step, 500));
+  }
+
+  function loadInstanceToCanvas(id) {
+    const inst = SERVER_INSTANCES[id];
+    if (!inst) return;
+    S.mode = "instance";
+    S.instanceTaskId = id; S.instanceTaskTitle = inst.title;
+    S.instanceGv = inst.graphVersion; S.instanceServerGv = inst.graphVersion;
+    S.instanceServerSpec = clone(inst.spec);
+    const layout = inst.layout || {};
+    const pos = layout.nodes ? Object.assign(autoLayout(inst.spec.nodes), clone(layout.nodes)) : autoLayout(inst.spec.nodes);
+    S.pos = pos;
+    loadDoc(inst.spec.nodes, pos, inst.spec.name || inst.title, inst.spec.maxParallel || 3, canonicalSpecString({ name: inst.spec.name || inst.title, maxParallel: inst.spec.maxParallel || 3, graphVersion: 1, nodes: inst.spec.nodes }));
+    S.instanceServerSpec = clone(inst.spec);
+    S.publishedNodes = clone(inst.spec.nodes);
+    S.baselineSpecStr = canonicalSpecString(buildSpecFromState());
+    S.leftTab = "patterns";
+    renderAll();
+  }
+
+  function applyInstanceSpecToServer(id, targetSpec, expectedGv, start) {
+    const inst = SERVER_INSTANCES[id];
+    if (!inst) return { ok: false, code: "NOT_FOUND", error: "实例不存在" };
+    if (expectedGv != null && inst.graphVersion !== expectedGv) {
+      return { ok: false, code: "VERSION_CONFLICT", error: `线上图已变化（期望 v${expectedGv}，当前 v${inst.graphVersion}）` };
+    }
+    const prevNodes = inst.spec.nodes;
+    const prevDone = new Map(prevNodes.filter(n => n.status === "done" || n.status === "skipped").map(n => [n.id, clone(n)]));
+    const targetIds = new Set(targetSpec.nodes.map(n => n.id));
+    // Bypass expand removed ids in target dependsOn.
+    const removedIds = prevNodes.filter(n => !targetIds.has(n.id)).map(n => n.id);
+    const nextNodes = clone(targetSpec.nodes);
+    nextNodes.forEach(n => {
+      const nd = [];
+      n.dependsOn.forEach(d => {
+        if (!removedIds.includes(d)) { if (!nd.includes(d)) nd.push(d); }
+        else {
+          const rn = prevNodes.find(x => x.id === d);
+          (rn ? rn.dependsOn : []).forEach(u => { if (targetIds.has(u) && !nd.includes(u)) nd.push(u); });
+        }
+      });
+      n.dependsOn = nd;
+      const old = prevDone.get(n.id);
+      if (old && !old._changed) { n.status = old.status; n.attempt = old.attempt; }
+      else { n.status = "pending"; }
+    });
+    const nextSpec = clone(targetSpec);
+    nextSpec.nodes = nextNodes;
+    const stripRt = obj => { const c = clone(obj); c.nodes = c.nodes.map(n => { const o = clone(n); delete o.status; delete o.attempt; delete o.summary; return cleanNodeOrder(o); }); return canonicalSpecString(c); };
+    const noop = stripRt(inst.spec) === stripRt(nextSpec);
+    inst.spec = nextSpec;
+    if (!noop) inst.graphVersion += 1;
+    if (start) runInstanceSimulation(id, SELFTEST, null);
+    return { ok: true, graphVersion: inst.graphVersion, noop };
+  }
+
+  function renderAll() {
+    renderToolbar();
+    renderLeft();
+    drawCanvas();
+    renderRight();
+  }
+
+  // Wiring top-level widget controls.
+  function wireControls() {
+    document.querySelectorAll("#top-nav [data-go]").forEach(b => b.addEventListener("click", () => {
+      document.querySelectorAll("#top-nav [data-go]").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      const t = document.getElementById(b.dataset.go);
+      if (t) t.scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+    const themeBtn = document.getElementById("btn-theme-toggle");
+    if (themeBtn) themeBtn.addEventListener("click", () => {
+      document.documentElement.dataset.theme = document.documentElement.dataset.theme === "porcelain" ? "glacier" : "porcelain";
+      drawCanvas();
+    });
+
+    document.querySelectorAll("#mock-mode-seg button").forEach(b => b.addEventListener("click", () => {
+      const m = b.dataset.mode;
+      if (m === S.mode) return;
+      guardSwitch(() => {
+        if (m === "instance") {
+          const firstId = Object.keys(SERVER_INSTANCES)[0];
+          if (firstId) loadInstanceToCanvas(firstId);
+          else {
+            const id = createMockInstance("示例：登录页交互改造", buildSpecFromState());
+            runInstanceSimulation(id, true, null);
+            loadInstanceToCanvas(id);
+            toast("已基于当前画布创建一个模拟实例任务（可在实例模式编辑后「保存并运行」）", "ok");
+          }
+        } else { S.mode = "template"; loadTemplateToCanvas(S.tplId || "wft-builtin-delivery"); }
+      });
+    }));
+
+    document.querySelectorAll("[data-add-kind]").forEach(b => b.addEventListener("click", () => addNodeOfKind(b.dataset.addKind)));
+    document.getElementById("mock-left-tpl-btn").addEventListener("click", () => { S.leftTab = "templates"; renderLeft(); });
+    document.getElementById("mock-left-pat-btn").addEventListener("click", () => { S.leftTab = "patterns"; renderLeft(); });
+    document.getElementById("mock-undo").addEventListener("click", undo);
+    document.getElementById("mock-redo").addEventListener("click", redo);
+    document.getElementById("mock-layout").addEventListener("click", autoLayoutCanvas);
+    document.getElementById("mock-zin").addEventListener("click", () => zoomBy(1.15));
+    document.getElementById("mock-zout").addEventListener("click", () => zoomBy(0.88));
+    document.getElementById("mock-zreset").addEventListener("click", () => { S.panX = 30; S.panY = 30; S.zoom = 1; renderCanvasAndStrip(); });
+    document.getElementById("mock-fit").addEventListener("click", () => fitView(true));
+    document.getElementById("mock-check-jump").addEventListener("click", () => { S.rightTab = "check"; renderRight(); });
+    document.getElementById("mock-draft-btn").addEventListener("click", () => doSaveDraft(false));
+    document.getElementById("mock-publish-btn").addEventListener("click", openPublishModal);
+    document.getElementById("mock-apply-btn").addEventListener("click", applyInstanceUi);
+    document.getElementById("mock-launch-btn").addEventListener("click", openLaunchModal);
+    document.getElementById("mock-reset").addEventListener("click", () => {
+      if (SELFTEST) return;
+      try { localStorage.removeItem(LS_KEY); } catch (e) {}
+      DB = freshDb();
+      S.runningSimTimers.forEach(t => clearTimeout(t)); S.runningSimTimers = [];
+      loadTemplateToCanvas("wft-builtin-delivery");
+      toast("演示数据已重置为初始状态", "ok");
+    });
+
+    document.querySelectorAll("#mock-right-seg button").forEach(b => b.addEventListener("click", () => { S.rightTab = b.dataset.rtab; renderRight(); }));
+
+    canvasEl.addEventListener("click", e => {
+      if (e.target === canvasEl || e.target === svgEl || e.target.closest("g")) {
+        if (e.target.closest(".st-node")) return;
+        S.selectedId = "";
+        if (!S.connectFrom) S.selectedEdge = null;
+        else { S.connectFrom = ""; }
+        renderAll();
+      }
+    });
+    canvasEl.addEventListener("dragover", e => { e.preventDefault(); });
+    canvasEl.addEventListener("drop", e => {
+      e.preventDefault();
+      const kind = e.dataTransfer.getData("text/plain");
+      if (!validKind(kind)) return;
+      pushUndo();
+      const rect = canvasEl.getBoundingClientRect();
+      const gx = (e.clientX - rect.left - S.panX) / S.zoom - NODE_W / 2;
+      const gy = (e.clientY - rect.top - S.panY) / S.zoom - NODE_H / 2;
+      const id = uniqueIdForKind(kind);
+      const n = makeNode(id, kind, null, { dependsOn: S.selectedId ? [S.selectedId] : [] });
+      S.nodes.push(n);
+      S.pos[id] = findFreePos(S.pos, { x: gx, y: gy });
+      S.selectedId = id;
+      afterDocEdit();
+    });
+    canvasEl.addEventListener("wheel", e => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const rect = canvasEl.getBoundingClientRect();
+        zoomBy(Math.exp(-e.deltaY * 0.004), e.clientX - rect.left, e.clientY - rect.top);
+      } else {
+        S.panX -= e.deltaX; S.panY -= e.deltaY;
+        drawCanvas();
+      }
+    }, { passive: false });
+    canvasEl.addEventListener("pointermove", e => {
+      if (!S.connectFrom) return;
+      const rect = canvasEl.getBoundingClientRect();
+      S.mouseG = { x: (e.clientX - rect.left - S.panX) / S.zoom, y: (e.clientY - rect.top - S.panY) / S.zoom };
+      renderPreviewLine();
+    });
+
+    window.addEventListener("keydown", e => {
+      const inInput = /INPUT|TEXTAREA/.test((document.activeElement && document.activeElement.tagName) || "");
+      if (e.key === "Escape") { S.connectFrom = ""; S.selectedEdge = null; ensureModalRoot().style.display = "none"; renderAll(); }
+      if (inInput) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && e.shiftKey) { e.preventDefault(); redo(); }
+      if ((e.key === "Backspace" || e.key === "Delete") && S.selectedEdge) { e.preventDefault(); deleteSelectedEdge(); }
+    });
+  }
+
+  function zoomBy(factor, ax, ay) {
+    const z0 = S.zoom;
+    const z1 = Math.max(0.6, Math.min(1.6, z0 * factor));
+    const x = ax == null ? (canvasEl.clientWidth || 800) / 2 : ax;
+    const y = ay == null ? (canvasEl.clientHeight || 560) / 2 : ay;
+    const gx = (x - S.panX) / z0, gy = (y - S.panY) / z0;
+    S.panX = x - gx * z1; S.panY = y - gy * z1; S.zoom = z1;
+    renderCanvasAndStrip();
+  }
+
+  function applyInstanceUi() {
+    if (S.mode !== "instance" || !S.instanceTaskId) return;
+    const v = localValidate(S.nodes, S.maxParallel, "instance");
+    if (!v.ok) { S.rightTab = "check"; renderAll(); toast("实例预检未通过，请先修复错误", "bad"); return; }
+    const spec = buildSpecFromState();
+    const r = applyInstanceSpecToServer(S.instanceTaskId, spec, S.instanceGv, true);
+    if (!r.ok) {
+      toast(r.error + " — 本地编辑已保留", "bad");
+      return;
+    }
+    const inst = SERVER_INSTANCES[S.instanceTaskId];
+    S.instanceGv = inst.graphVersion;
+    S.instanceServerSpec = clone(inst.spec);
+    S.nodes = clone(inst.spec.nodes);
+    S.baselineSpecStr = canonicalSpecString(buildSpecFromState());
+    S.draftDirty = false;
+    renderAll();
+    toast(r.noop ? "图无变更" : `已原子应用到实例（图 v${r.version || r.graphVersion}），待执行节点进入调度`, "ok");
+    setTimeout(() => { if (S.mode === "instance") { S.nodes = clone(inst.spec.nodes); renderAll(); } }, 1000);
+  }
+
+  function openLaunchModal() {
+    const v = localValidate(S.nodes, S.maxParallel, "template");
+    if (!v.ok) { toast("预检存在错误，请先修复", "bad"); return; }
+    const m = openSimpleModal("以此图新建工作流任务", "使用当前画布 DAG 创建新任务；agent goal 中的 {{goal}} 将替换为下方总目标。", [
+      { label: "取消", kind: "" },
+      { label: "创建并启动", kind: "primary", cb: () => {
+        const goal = document.getElementById("lk-goal").value.trim();
+        if (!goal) { toast("请填写任务总目标", "bad"); return; }
+        const spec = buildSpecFromState();
+        // Fill explicit placeholder default command for simulation demo if inherited:
+        spec.nodes.forEach(n => { if (n.kind === "command" && !n.command) n.command = "echo verify-ok"; });
+        const id = createMockInstance(goal, spec);
+        runInstanceSimulation(id, false, null);
+        loadInstanceToCanvas(id);
+        toast("已用当前图创建工作流实例，正在画布上演示节点执行过程", "ok");
+      } },
+    ]);
+    m.querySelector("#proto-modal-fields").innerHTML = `<div class="fld"><label>任务总目标 Goal（注入 {{goal}}）</label><textarea id="lk-goal">实现用户订单导出功能并通过独立验收</textarea></div>`;
+  }
+
+  // ---------- Selftest suite ----------
+  function runSelftest() {
+    const results = [];
+    function assert(cond, label) {
+      results.push({ ok: !!cond, label });
+      if (!cond) console.error("SELFTEST FAIL ASSERT:", label);
+    }
+
+    // 1. Graph connect & cycle rules
+    const ns = [makeNode("a", "command"), makeNode("b", "command", "B", { dependsOn: ["a"] }), makeNode("c", "command", "C", { dependsOn: ["b"] })];
+    assert(!connect(ns, "c", "a").ok, "cycle c->a rejected");
+    assert(!connect(ns, "a", "a").ok, "self loop rejected");
+    assert(!connect(ns, "a", "b").ok, "duplicate edge rejected");
+    assert(connect(ns, "a", "c").ok, "acyclic transitive shortcut a->c allowed");
+    assert(disconnect(ns, "a", "c") && !disconnect(ns, "a", "c"), "disconnect removes once then no-op");
+
+    // 2. Bypass remove & locked protection
+    const ns2 = [makeNode("r", "command"), makeNode("m", "command", "M", { dependsOn: ["r"] }), makeNode("l", "command", "L", { dependsOn: ["m"] })];
+    assert(removeBypass(ns2, "m", false).ok && ns2.find(n => n.id === "l").dependsOn.join() === "r", "bypass m rewires l to r");
+    const ns3 = [makeNode("a", "command"), makeNode("lk", "command", "L", { locked: true })];
+    assert(!removeBypass(ns3, "lk", false).ok && removeBypass(ns3, "lk", true).ok, "locked node requires force");
+
+    // 3. Rename syncs references
+    const ns4 = [makeNode("x", "command"), makeNode("y", "command", "Y", { dependsOn: ["x"] })];
+    assert(renameNode(ns4, "x", "core").ok && ns4[1].dependsOn[0] === "core", "rename updates dependents");
+    assert(!renameNode(ns4, "core", "y").ok, "rename collision rejected");
+
+    // 4. Topo & auto layout & collision avoidance
+    const nsLay = [makeNode("r", "command"), makeNode("m", "command", "M", { dependsOn: ["r"] }), makeNode("l", "command", "L", { dependsOn: ["m"] })];
+    const lay = autoLayout(nsLay);
+    assert(lay.r.x < lay.m.x && lay.m.x < lay.l.x, "auto layout orders layers left to right");
+    const diamond = [makeNode("a", "agent"), makeNode("b", "command", "B", { dependsOn: ["a"] }), makeNode("c", "command", "C", { dependsOn: ["a"] }), makeNode("d", "command", "D", { dependsOn: ["b", "c"] })];
+    const dpos = autoLayout(diamond);
+    assert(!rectsOverlap(dpos.b, dpos.c, 0), "parallel layer nodes do not overlap");
+    const freeP = findFreePos({ a: { x: 332, y: 56 }, b: { x: 332, y: 206 } }, { x: 332, y: 56 });
+    assert(freeP.x !== 332 || freeP.y !== 56, "findFreePos avoids occupied slot");
+
+    // 5. Bezier channel arch & adjacent straight
+    const _cs = bezierControls(276, 112, 616, 112); const c1 = _cs[0], c2 = _cs[1];
+    const mid = cubicPoint({ x: 276, y: 112 }, c1, c2, { x: 616, y: 112 }, 0.5);
+    assert(Math.abs(mid.y - 37) < 1.5, "skip-layer arch midpoint lands in channel center y=37");
+    const adj = bezierControls(276, 112, 332, 112);
+    assert(adj[0].y === 112, "adjacent edge stays straight S curve");
+
+    // 6. Preflight validation rules
+    assert(!localValidate([], 3, "template").ok, "empty graph invalid");
+    const cmdBare = [makeNode("c", "command", "C", { command: null })];
+    assert(localValidate(cmdBare, 3, "template").ok && !localValidate(cmdBare, 3, "instance").ok, "command inheritance allowed in template but error in instance without parent verify");
+    assert(localValidate(cmdBare, 3, "instance").errors.some(e => e.code === "command_missing_command"), "command_missing_command error code");
+    assert(localValidate([makeNode("a", "agent")], 3, "instance").warnings.some(w => w.code === "no_independent_verify"), "agent-only graph warns missing independent verify");
+
+    // 7. Diff
+    const nsBase = [makeNode("a", "command"), makeNode("b", "command", "B", { dependsOn: ["a"], command: "echo a" })];
+    const tNodes = clone(nsBase);
+    tNodes[1].command = "npm test";
+    const d = computeDiff(nsBase, tNodes);
+    assert(d.modified.length === 1 && d.summaryText().includes("修改 1 节点"), "diff reports modified node");
+
+    // 8. Template persistence: draft CAS, publish CAS, retention 50, rollback, builtin readonly
+    const tdb = freshDb();
+    assert(!saveDraftInDb(tdb, "wft-builtin-delivery", tdb.templates[0].spec, null, null, false).ok, "builtin draft rejected");
+    const cr = createTemplateInDb(tdb, { name: "测试流水线", spec: { name: "测试流水线", maxParallel: 2, nodes: clone(ns2) }, publish: true });
+    assert(cr.ok && cr.template.headVersion === 1, "createTemplate publishes v1");
+    const tid = cr.template.id;
+    const upd0 = tdb.templates.find(t => t.id === tid).updatedAt;
+    const sd1 = saveDraftInDb(tdb, tid, { name: "测试流水线", maxParallel: 3, nodes: clone(ns2) }, null, upd0, false);
+    assert(sd1.ok && sd1.updatedAt > upd0, "draft save increments monotonic updatedAt");
+    assert(saveDraftInDb(tdb, tid, { name: "测试流水线", maxParallel: 3, nodes: clone(ns2) }, null, upd0, false).code === "VERSION_CONFLICT", "stale expectedUpdatedAt rejected by CAS");
+    const pub2 = publishTemplateInDb(tdb, tid, null, null, "发布 v2", 1, false);
+    assert(pub2.ok && pub2.version === 2 && tdb.templates.find(t => t.id === tid).draft === null, "publish uses draft, bumps to v2 and clears draft");
+    assert(publishTemplateInDb(tdb, tid, tdb.templates[0].spec, null, "dup", 1, false).code === "VERSION_CONFLICT", "stale expectedHeadVersion double publish rejected");
+    for (let i = 0; i < 52; i++) publishTemplateInDb(tdb, tid, clone(cr.template.spec), null, "b" + i, null, true);
+    assert(tdb.versions[tid].length === 50, "template versions pruned to 50");
+    const rb = rollbackTemplateInDb(tdb, tid, tdb.versions[tid][tdb.versions[tid].length - 1].version);
+    assert(rb.ok && tdb.versions[tid].length === 50, "rollback publishes new version within retention");
+
+    // 9. Instance apply & Continue-after-Done
+    const instId = createMockInstance("测试实例", { name: "I", maxParallel: 2, nodes: [makeNode("a", "command", "A", { command: "true", status: "done" }), makeNode("b", "command", "B", { command: "true", dependsOn: ["a"], status: "done" })] });
+    runInstanceSimulation(instId, true, null);
+    const targetSpec = clone(SERVER_INSTANCES[instId].spec);
+    targetSpec.nodes.push(makeNode("c", "command", "追加节点C", { command: "true", dependsOn: ["b"] }));
+    const ap1 = applyInstanceSpecToServer(instId, targetSpec, 1, true);
+    const stA = SERVER_INSTANCES[instId].spec.nodes.find(n => n.id === "a");
+    const stC = SERVER_INSTANCES[instId].spec.nodes.find(n => n.id === "c");
+    assert(ap1.ok && ap1.graphVersion === 2 && stA.status === "done" && stC.status === "done", "Continue-after-Done applies and completes new node");
+    const conflict = applyInstanceSpecToServer(instId, targetSpec, 1, true);
+    assert(!conflict.ok && conflict.code === "VERSION_CONFLICT", "stale expectedGraphVersion rejected");
+
+    // 10. Interpolation & no-op
+    assert(interpolateText("目标={{goal}} 目录={{task.cwd}}", "导出", "/repo", "n", "t") === "目标=导出 目录=/repo", "placeholder interpolation exact");
+    assert(localValidate(S.nodes, S.maxParallel, S.mode).stats.nodeCount === S.nodes.length, "widget live validation stats consistent");
+
+    const passed = results.filter(r => r.ok).length;
+    const failed = results.length - passed;
+    const el = document.getElementById("selftest-result");
+    if (el) {
+      el.textContent = failed === 0
+        ? `SELFTEST_PASS — 全部 ${results.length} 组交互与领域断言通过（共 ${passed} 通过 / 0 失败）`
+        : `SELFTEST_FAIL — ${failed} 条断言失败：` + results.filter(r => !r.ok).map(r => r.label).join("；");
+      el.style.color = failed === 0 ? "var(--ok)" : "var(--bad)";
+    }
+    document.title = failed === 0 ? "SELFTEST_PASS · Workbench Studio" : "SELFTEST_FAIL · Workbench Studio";
+  }
+
+  // Boot interactive widget.
+  if (PARAMS.get("embed") === "studio") document.body.classList.add("embed-studio");
+  if (document.getElementById("studio-widget")) {
+    wireControls();
+    loadTemplateToCanvas("wft-builtin-delivery");
+    // Provide one demo instance so instance mode can be explored immediately.
+    const demoInst = createMockInstance("示例实例：结算页交付流水线", {
+      name: "示例实例图", maxParallel: 3,
+      nodes: [
+        makeNode("impl", "agent", "功能实现", { goal: "实现 {{goal}}", status: "done" }),
+        makeNode("test", "command", "命令验收", { command: "npm test", dependsOn: ["impl"], status: "done" }),
+        makeNode("ui", "mobile", "iOS UI 验收", { dependsOn: ["test"], status: "pending" }),
+      ],
+    });
+    SERVER_INSTANCES[demoInst].spec.nodes.forEach(n => { if (!n.status) n.status = "pending"; });
+    S.runningSimTimers.forEach(() => {});
+
+    if (SELFTEST) {
+      runSelftest();
+    } else {
+      setTimeout(() => {
+        fitView(true);
+        if (PARAMS.get("view") === "studio" || location.hash === "#studio") {
+          const sec = document.getElementById("studio");
+          if (sec) sec.scrollIntoView({ behavior: "instant", block: "start" });
+        }
+      }, 60);
+    }
+  }
+})();
+</script>
+</body>
+</html>

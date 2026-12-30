@@ -254,10 +254,27 @@ fn dag_view(st: Store) -> View {
                                     .text_color(t::accent_soft()),
                                 )
                                 .child(when(
+                                    {
+                                        let sc = st.clone();
+                                        move || sc.wf_graph_supported.get() || sc.ledger.get().mode == "workflow"
+                                    },
+                                    {
+                                        let cb = st.clone();
+                                        move || view().flex_row().items_center().gap(px(6.0))
+                                            .child(k::btn_small("打开编排画布", k::BtnKind::Primary, "btn-dag-open-studio", {
+                                                let a = cb.clone(); move || a.studio_open_instance_current()
+                                            }))
+                                            .child(k::btn_small("存为模板", k::BtnKind::Secondary, "btn-dag-save-as-tpl", {
+                                                let a = cb.clone(); move || a.studio_save_instance_as_template()
+                                            }))
+                                            .into_element()
+                                    },
+                                ))
+                                .child(when(
                                     move || st_add_cond.wf_graph_supported.get(),
                                     move || {
                                         let st_ap = st_add_press.clone();
-                                        k::btn_small("+ 添加节点", k::BtnKind::Primary, "btn-wf-add-node", move || {
+                                        k::btn_small("+ 添加节点", k::BtnKind::Secondary, "btn-wf-add-node", move || {
                                             st_ap.open_wf_add_node("tail");
                                         })
                                         .into_element()
@@ -272,7 +289,7 @@ fn dag_view(st: Store) -> View {
                     move || st_hint_cond.wf_graph_supported.get(),
                     || {
                         k::text_label(
-                            "支持在线增删改节点、改依赖、重跑与移除自动接线；已完成节点成果保留，版本冲突自动保护。",
+                            "支持可视化画布拖拽编排、连线与自动防环、节点级自动重试与失败策略、模板保存与版本回滚；点击「打开编排画布」进入完整编辑面板。",
                             11.5,
                             t::text_muted(),
                         )

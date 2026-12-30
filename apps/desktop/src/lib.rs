@@ -2,6 +2,7 @@ pub mod dpop;
 pub mod pty;
 pub mod rpc;
 pub mod state;
+pub mod studio_model;
 pub mod store_logic;
 pub mod theme;
 pub mod timeline;

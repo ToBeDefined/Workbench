@@ -3,6 +3,7 @@
 > **日期**：2026-12-30  
 > **状态**：可行性与架构设计提案（待用户确认后进入实现）  
 > **关联文档**：  
+> - 后续演进（已实现）：[`workflow-orchestration-studio-design.md`](./workflow-orchestration-studio-design.md)（模板库/版本/草稿持久化 + NSH 可视化编排面板 + 二次复查修复）及 [`HTML 交互稿`](../design/workflow-studio-design.html)  
 > - 前置问题审查：[`../qa/core-chain-and-workflow-audit.md`](../qa/core-chain-and-workflow-audit.md)（本设计的 P0 前置修复来源）  
 > - 现有工作流引擎：`native/crates/wb-server/src/workflow.rs`（403 行）  
 > - 现有存储：`task_specs.workflow_spec_json`（拓扑 JSON）+ `workflow_nodes` 表（运行态行，`db.rs:351-364`）+ `workflow.nodes` 只读 RPC（`server.rs:991`）
