@@ -1,0 +1,849 @@
+use crate::dpop::DPoPKey;
+use futures_util::{SinkExt, StreamExt};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+pub const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
+
+pub type StatusCallback = Arc<dyn Fn(bool) + Send + Sync>;
+pub type PushCallback = Arc<dyn Fn(String, Value) + Send + Sync>;
+
+#[derive(Debug, Clone)]
+pub struct RpcError {
+    pub code: String,
+    pub domain_code: String,
+    pub message: String,
+    pub reason_code: String,
+    pub retryable: bool,
+}
+
+impl RpcError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            domain_code: String::new(),
+            message: message.into(),
+            reason_code: String::new(),
+            retryable: false,
+        }
+    }
+
+    pub fn from_wire(v: &Value) -> Self {
+        Self {
+            code: v.get("code").and_then(Value::as_str).unwrap_or("REMOTE_ERROR").to_string(),
+            domain_code: v.get("domainCode").and_then(Value::as_str).unwrap_or("").to_string(),
+            message: v
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| v.get("code").and_then(Value::as_str).unwrap_or("未知错误"))
+                .to_string(),
+            reason_code: v.get("reasonCode").and_then(Value::as_str).unwrap_or("").to_string(),
+            retryable: v.get("retryable").and_then(Value::as_bool).unwrap_or(false),
+        }
+    }
+
+    pub fn is_step_up_required(&self) -> bool {
+        let m = format!("{} {}", self.message, self.code).to_lowercase();
+        m.contains("step_up") || m.contains("step-up") || self.code == "FORBIDDEN" && m.contains("elevated")
+    }
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.message.is_empty() {
+            write!(f, "{}", self.code)
+        } else {
+            write!(f, "{}", self.message)
+        }
+    }
+}
+
+impl std::error::Error for RpcError {}
+
+pub trait RpcTransport: Send + Sync {
+    fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError>;
+    fn is_connected(&self) -> bool;
+    fn kind_label(&self) -> String;
+    fn endpoint_label(&self) -> String;
+    fn scopes(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn set_token(&self, _token: &str) {}
+    fn step_up(&self, _totp_code: &str, _jwk: Value) -> Result<Vec<String>, RpcError> {
+        Ok(Vec::new())
+    }
+    fn close(&self);
+}
+
+pub fn call_typed<T: DeserializeOwned>(
+    transport: &dyn RpcTransport,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<T, RpcError> {
+    let v = transport.call(method, params, timeout)?;
+    serde_json::from_value(v).map_err(|e| RpcError::new("DECODE_ERROR", format!("{method} 响应解析失败: {e}")))
+}
+
+struct UdsInner {
+    socket_path: String,
+    writer: Mutex<Option<UnixStream>>,
+    pending: Mutex<HashMap<String, mpsc::SyncSender<Result<Value, RpcError>>>>,
+    seq: AtomicU64,
+    connected: AtomicBool,
+    closed: AtomicBool,
+    on_status: StatusCallback,
+    on_push: PushCallback,
+    on_open: Arc<dyn Fn() + Send + Sync>,
+}
+
+pub struct UdsClient {
+    inner: Arc<UdsInner>,
+}
+
+impl UdsClient {
+    pub fn new(
+        socket_path: impl Into<String>,
+        on_status: StatusCallback,
+        on_push: PushCallback,
+        on_open: Arc<dyn Fn() + Send + Sync>,
+    ) -> Arc<Self> {
+        let inner = Arc::new(UdsInner {
+            socket_path: socket_path.into(),
+            writer: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            seq: AtomicU64::new(1),
+            connected: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            on_status,
+            on_push,
+            on_open,
+        });
+        let client = Arc::new(Self { inner });
+        client.start_lifecycle();
+        client
+    }
+
+    pub fn socket_path(&self) -> &str {
+        &self.inner.socket_path
+    }
+
+
+    fn start_lifecycle(self: &Arc<Self>) {
+        let me = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("wb-uds-lifecycle".into())
+            .spawn(move || {
+                let mut backoff = Duration::from_millis(200);
+                while !me.inner.closed.load(Ordering::SeqCst) {
+                    if me.inner.connected.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(300));
+                        continue;
+                    }
+                    match UnixStream::connect(&me.inner.socket_path) {
+                        Ok(stream) => {
+                            backoff = Duration::from_millis(200);
+                            me.attach_stream(stream);
+                        }
+                        Err(_) => {
+                            std::thread::sleep(backoff);
+                            backoff = (backoff * 2).min(Duration::from_secs(3));
+                        }
+                    }
+                }
+            })
+            .ok();
+    }
+
+    fn attach_stream(&self, stream: UnixStream) {
+        self.inner.attach_stream(stream);
+    }
+}
+
+impl UdsInner {
+    fn handle_disconnect(&self) {
+        self.connected.store(false, Ordering::SeqCst);
+        *self.writer.lock().unwrap() = None;
+        let pend: Vec<_> = self.pending.lock().unwrap().drain().map(|(_, ch)| ch).collect();
+        (self.on_status)(false);
+        for ch in pend {
+            let _ = ch.send(Err(RpcError::new("BRIDGE_EXIT", "连接已断开")));
+        }
+    }
+
+    fn attach_stream(self: &Arc<Self>, stream: UnixStream) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        let read_stream = match stream.try_clone() {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+        *self.writer.lock().unwrap() = Some(stream);
+        self.connected.store(true, Ordering::SeqCst);
+        (self.on_status)(true);
+
+        let me = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("wb-uds-reader".into())
+            .spawn(move || {
+                let mut reader = BufReader::with_capacity(64 * 1024, read_stream);
+                loop {
+                    let mut line = Vec::with_capacity(4096);
+                    match reader.read_until(b'\n', &mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            if line.len() > MAX_LINE_BYTES {
+                                break;
+                            }
+                            let trimmed: &[u8] = {
+                                let mut s = &line[..];
+                                while let Some((first, rest)) = s.split_first() {
+                                    if first.is_ascii_whitespace() {
+                                        s = rest;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                s
+                            };
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            let raw: Value = match serde_json::from_slice(trimmed) {
+                                Ok(v) => v,
+                                Err(_) => continue,
+                            };
+                            me.dispatch_value(raw);
+                        }
+                    }
+                }
+                me.handle_disconnect();
+            })
+            .ok();
+
+        let open_cb = Arc::clone(&self.on_open);
+        std::thread::spawn(move || {
+            open_cb();
+        });
+    }
+
+    fn dispatch_value(&self, raw: Value) {
+        if let Some(obj) = raw.as_object() {
+            let id_opt = obj.get("id").and_then(|id| {
+                id.as_str()
+                    .map(str::to_string)
+                    .or_else(|| id.as_i64().map(|n| n.to_string()))
+            });
+            if let Some(id) = id_opt {
+                if obj.contains_key("result") || obj.contains_key("error") {
+                    let ch = self.pending.lock().unwrap().remove(&id);
+                    if let Some(ch) = ch {
+                        if let Some(err_v) = obj.get("error").filter(|v| !v.is_null()) {
+                            let _ = ch.send(Err(RpcError::from_wire(err_v)));
+                        } else {
+                            let _ = ch.send(Ok(obj.get("result").cloned().unwrap_or(Value::Null)));
+                        }
+                    }
+                    return;
+                }
+            }
+            let channel = obj.get("channel").and_then(Value::as_str).unwrap_or("").to_string();
+            if !channel.is_empty() || obj.get("type").and_then(Value::as_str) == Some("push") {
+                let data = obj.get("data").cloned().unwrap_or(json!({}));
+                (self.on_push)(channel, data);
+            }
+        }
+    }
+
+    fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RpcError::new("CLOSED", "客户端已关闭"));
+        }
+        if !self.connected.load(Ordering::SeqCst) {
+            return Err(RpcError::new(
+                "BRIDGE_UNAVAILABLE",
+                format!("无法连接 Core Server ({})", self.socket_path),
+            ));
+        }
+        let id = format!("nsh-{}", self.seq.fetch_add(1, Ordering::SeqCst));
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.pending.lock().unwrap().insert(id.clone(), tx);
+
+        let frame = json!({ "id": id, "method": method, "params": params }).to_string() + "\n";
+        let mut writer_guard = self.writer.lock().unwrap();
+        if let Some(w) = writer_guard.as_mut() {
+            if let Err(e) = w.write_all(frame.as_bytes()).and_then(|_| w.flush()) {
+                drop(writer_guard);
+                self.handle_disconnect();
+                return Err(RpcError::new("BRIDGE_WRITE_FAILED", e.to_string()));
+            }
+        } else {
+            drop(writer_guard);
+            self.pending.lock().unwrap().remove(&id);
+            return Err(RpcError::new("BRIDGE_UNAVAILABLE", "未连接到 Server"));
+        }
+        drop(writer_guard);
+
+        match rx.recv_timeout(timeout) {
+            Ok(res) => res,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.pending.lock().unwrap().remove(&id);
+                Err(RpcError::new("TIMEOUT", format!("请求 {method} 超时")))
+            }
+            Err(_) => Err(RpcError::new("BRIDGE_EXIT", "连接已断开")),
+        }
+    }
+}
+
+impl RpcTransport for UdsClient {
+    fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
+        self.inner.call(method, params, timeout)
+    }
+
+    fn is_connected(&self) -> bool {
+        self.inner.connected.load(Ordering::SeqCst)
+    }
+
+    fn kind_label(&self) -> String {
+        "本地 UDS".to_string()
+    }
+
+    fn endpoint_label(&self) -> String {
+        self.inner.socket_path.clone()
+    }
+
+    fn close(&self) {
+        self.inner.closed.store(true, Ordering::SeqCst);
+        self.inner.connected.store(false, Ordering::SeqCst);
+        *self.inner.writer.lock().unwrap() = None;
+    }
+}
+
+enum WsCmd {
+    Call {
+        id: String,
+        method: String,
+        params: Value,
+        timeout: Duration,
+        reply: mpsc::Sender<Result<Value, RpcError>>,
+    },
+}
+
+struct WsShared {
+    url: String,
+    htu: String,
+    ca_pem: Option<Vec<u8>>,
+    insecure: bool,
+    token: Mutex<String>,
+    dpop: Arc<DPoPKey>,
+    seq: AtomicU64,
+    connected: AtomicBool,
+    closed: AtomicBool,
+    scopes: Mutex<Vec<String>>,
+    cmd_tx: tokio::sync::mpsc::UnboundedSender<WsCmd>,
+    on_status: StatusCallback,
+    on_push: PushCallback,
+    on_open: Arc<dyn Fn() + Send + Sync>,
+}
+
+pub struct WsClient {
+    shared: Arc<WsShared>,
+}
+
+impl WsClient {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        raw_url: &str,
+        token: &str,
+        dpop: Arc<DPoPKey>,
+        ca_pem: Option<Vec<u8>>,
+        insecure: bool,
+        on_status: StatusCallback,
+        on_push: PushCallback,
+        on_open: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Arc<Self>, RpcError> {
+        if !(raw_url.starts_with("wss://") || raw_url.starts_with("ws://")) {
+            return Err(RpcError::new("INVALID_URL", "地址必须以 wss:// 或 ws:// 开头"));
+        }
+        let mut url = raw_url.trim_end_matches('/').to_string();
+        if url.matches('/').count() == 2 {
+            url.push_str("/ws");
+        }
+        let htu = "/ws".to_string();
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let shared = Arc::new(WsShared {
+            url,
+            htu,
+            ca_pem,
+            insecure,
+            token: Mutex::new(token.to_string()),
+            dpop,
+            seq: AtomicU64::new(1),
+            connected: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            scopes: Mutex::new(Vec::new()),
+            cmd_tx,
+            on_status,
+            on_push,
+            on_open,
+        });
+
+        let thread_shared = Arc::clone(&shared);
+        std::thread::Builder::new()
+            .name("wb-wss-actor".into())
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build wss tokio runtime");
+                rt.block_on(run_ws_lifecycle(thread_shared, cmd_rx));
+            })
+            .map_err(|e| RpcError::new("THREAD_SPAWN", e.to_string()))?;
+
+        Ok(Arc::new(Self { shared }))
+    }
+
+    fn step_up_impl(&self, totp_code: &str, jwk: Value) -> Result<Vec<String>, RpcError> {
+        let res = self.call(
+            "auth.stepUp",
+            json!({ "totpCode": totp_code, "jwk": jwk }),
+            Duration::from_secs(15),
+        )?;
+        let token = res.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+        if token.is_empty() {
+            return Err(RpcError::new("STEP_UP_FAILED", "auth.stepUp 返回空 token"));
+        }
+        self.set_token(&token);
+        self.relogin_with_token(&token)
+    }
+
+    fn relogin_with_token(&self, token: &str) -> Result<Vec<String>, RpcError> {
+        let proof = self.shared.dpop.proof("WS", &self.shared.htu);
+        let v = self.call(
+            "auth.login",
+            json!({ "token": token, "dpop": proof, "htu": self.shared.htu }),
+            Duration::from_secs(10),
+        )?;
+        let scopes: Vec<String> = v
+            .get("scopes")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        *self.shared.scopes.lock().unwrap() = scopes.clone();
+        Ok(scopes)
+    }
+
+}
+
+impl RpcTransport for WsClient {
+    fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
+        if self.shared.closed.load(Ordering::SeqCst) {
+            return Err(RpcError::new("CLOSED", "客户端已关闭"));
+        }
+        let id = format!("wss-{}", self.shared.seq.fetch_add(1, Ordering::SeqCst));
+        let (tx, rx) = mpsc::channel();
+        self.shared
+            .cmd_tx
+            .send(WsCmd::Call {
+                id,
+                method: method.to_string(),
+                params,
+                timeout,
+                reply: tx,
+            })
+            .map_err(|_| RpcError::new("CLOSED", "WSS 工作线程已退出"))?;
+        rx.recv_timeout(timeout + Duration::from_secs(2)).unwrap_or_else(|_| {
+            Err(RpcError::new("TIMEOUT", format!("{method} 请求超时或未连接")))
+        })
+    }
+
+    fn is_connected(&self) -> bool {
+        self.shared.connected.load(Ordering::SeqCst)
+    }
+
+    fn kind_label(&self) -> String {
+        "远程 WSS".to_string()
+    }
+
+    fn endpoint_label(&self) -> String {
+        self.shared.url.clone()
+    }
+
+    fn scopes(&self) -> Vec<String> {
+        self.shared.scopes.lock().unwrap().clone()
+    }
+
+    fn set_token(&self, token: &str) {
+        *self.shared.token.lock().unwrap() = token.to_string();
+    }
+
+    fn step_up(&self, totp_code: &str, jwk: Value) -> Result<Vec<String>, RpcError> {
+        self.step_up_impl(totp_code, jwk)
+    }
+
+    fn close(&self) {
+        self.shared.closed.store(true, Ordering::SeqCst);
+        self.shared.connected.store(false, Ordering::SeqCst);
+    }
+}
+
+struct PendingEntry {
+    tx: tokio::sync::oneshot::Sender<Result<Value, RpcError>>,
+    deadline: Instant,
+    method: String,
+}
+
+async fn run_ws_lifecycle(
+    shared: Arc<WsShared>,
+    mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
+) {
+    let mut backoff = Duration::from_secs(1);
+    while !shared.closed.load(Ordering::SeqCst) {
+        if shared.is_connected_flag() {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            continue;
+        }
+        drain_cmd_fast(&mut cmd_rx, &shared);
+        let r = run_ws_session(&shared, &mut cmd_rx).await;
+        if r.is_ok() {
+            backoff = Duration::from_secs(1);
+        } else {
+            backoff = (backoff * 2).min(Duration::from_secs(10));
+        }
+        if shared.connected.swap(false, Ordering::SeqCst) {
+            (shared.on_status)(false);
+        }
+        if shared.closed.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(backoff) => {}
+            _ = wait_closed(&shared) => break,
+        }
+    }
+    drain_cmd_fast(&mut cmd_rx, &shared);
+}
+
+async fn wait_closed(shared: &WsShared) {
+    while !shared.closed.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+fn drain_cmd_fast(
+    cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
+    shared: &WsShared,
+) {
+    while let Ok(cmd) = cmd_rx.try_recv() {
+        match cmd {
+            WsCmd::Call { reply, method, .. } => {
+                let _ = reply.send(Err(RpcError::new(
+                    "BRIDGE_UNAVAILABLE",
+                    format!("{method}: WSS 尚未连接或未完成鉴权"),
+                )));
+                if shared.closed.load(Ordering::SeqCst) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl WsShared {
+    fn is_connected_flag(&self) -> bool {
+        self.connected.load(Ordering::SeqCst)
+    }
+}
+
+type WsSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn run_ws_session(
+    shared: &Arc<WsShared>,
+    cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
+) -> Result<(), String> {
+    let connector = build_tls_connector(shared)?;
+    let (ws, _resp) = tokio_tungstenite::connect_async_tls_with_config(
+        shared.url.clone(),
+        None,
+        false,
+        connector,
+    )
+    .await
+    .map_err(|e| format!("WSS dial failed: {e}"))?;
+
+    run_authenticated_session(shared, ws, cmd_rx).await
+}
+
+async fn run_authenticated_session(
+    shared: &Arc<WsShared>,
+    ws: WsSocket,
+    cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
+) -> Result<(), String> {
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (mut sink, mut stream) = ws.split();
+    let mut pending: HashMap<String, PendingEntry> = HashMap::new();
+
+    let token = shared.token.lock().unwrap().clone();
+    let login_id = "nsh-auth-initial".to_string();
+    let login_frame = json!({
+        "id": login_id,
+        "method": "auth.login",
+        "params": { "token": token, "dpop": shared.dpop.proof("WS", &shared.htu), "htu": shared.htu },
+    })
+    .to_string();
+    sink.send(Message::Text(login_frame.into()))
+        .await
+        .map_err(|e| format!("auth.login send failed: {e}"))?;
+
+    let auth_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let authed = loop {
+        tokio::select! {
+            msg = stream.next() => {
+                let msg = msg.ok_or_else(|| "WSS closed during auth".to_string())?.map_err(|e| e.to_string())?;
+                match msg {
+                    Message::Text(text) => {
+                        if let Some(v) = parse_ws_text(&text) {
+                            if v.get("id").and_then(Value::as_str) == Some(login_id.as_str()) {
+                                if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+                                    return Err(format!("WSS auth.login failed: {err}"));
+                                }
+                                let result = v.get("result").cloned().unwrap_or(json!({}));
+                                let scopes: Vec<String> = result
+                                    .get("scopes")
+                                    .and_then(Value::as_array)
+                                    .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                                    .unwrap_or_default();
+                                *shared.scopes.lock().unwrap() = scopes;
+                                break true;
+                            }
+                        }
+                    }
+                    Message::Ping(p) => {
+                        sink.send(Message::Pong(p)).await.ok();
+                    }
+                    _ => {}
+                }
+            }
+            _ = tokio::time::sleep_until(auth_deadline) => {
+                return Err("WSS auth.login timeout".to_string());
+            }
+            cmd = cmd_rx.recv() => {
+                match cmd {
+                    Some(WsCmd::Call { reply, method, .. }) => {
+                        let _ = reply.send(Err(RpcError::new("BRIDGE_UNAVAILABLE", format!("{method}: WSS 鉴权中"))));
+                    }
+                    None => return Err("command channel closed".to_string()),
+                }
+            }
+        }
+    };
+    let _ = authed;
+
+    shared.connected.store(true, Ordering::SeqCst);
+    (shared.on_status)(true);
+    (shared.on_open)();
+
+    let mut ping_interval = tokio::time::interval(Duration::from_secs(25));
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut sweep_interval = tokio::time::interval(Duration::from_millis(500));
+
+    let result: Result<(), String> = loop {
+        tokio::select! {
+            msg = stream.next() => {
+                let Some(msg) = msg else { break Err("WSS EOF".to_string()); };
+                let msg = match msg { Ok(m) => m, Err(e) => break Err(e.to_string()) };
+                match msg {
+                    Message::Text(text) => {
+                        if let Some(v) = parse_ws_text(&text) {
+                            handle_ws_value(shared, &v, &mut pending);
+                        }
+                    }
+                    Message::Ping(p) => {
+                        if sink.send(Message::Pong(p)).await.is_err() {
+                            break Err("WSS pong write failed".to_string());
+                        }
+                    }
+                    Message::Close(_) => break Err("WSS close frame".to_string()),
+                    _ => {}
+                }
+            }
+            cmd = cmd_rx.recv() => {
+                let Some(cmd) = cmd else { break Err("command channel closed".to_string()); };
+                match cmd {
+                    WsCmd::Call { id, method, params, timeout, reply } => {
+                        if shared.closed.load(Ordering::SeqCst) {
+                            let _ = reply.send(Err(RpcError::new("CLOSED", "客户端已关闭")));
+                            break Err("client closed".to_string());
+                        }
+                        let (otx, orx) = tokio::sync::oneshot::channel();
+                        pending.insert(id.clone(), PendingEntry {
+                            tx: otx,
+                            deadline: Instant::now() + timeout,
+                            method: method.clone(),
+                        });
+                        tokio::spawn(async move {
+                            if let Ok(res) = orx.await {
+                                let _ = reply.send(res);
+                            }
+                        });
+                        let frame = json!({ "id": id, "method": method, "params": params }).to_string();
+                        if sink.send(Message::Text(frame.into())).await.is_err() {
+                            if let Some(p) = pending.remove(&id) {
+                                let _ = p.tx.send(Err(RpcError::new("BRIDGE_WRITE_FAILED", "WSS 发送失败")));
+                            }
+                            break Err("WSS write failed".to_string());
+                        }
+                    }
+                }
+            }
+            _ = ping_interval.tick() => {
+                if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break Err("WSS ping failed".to_string());
+                }
+            }
+            _ = sweep_interval.tick() => {
+                let now = Instant::now();
+                let expired: Vec<String> = pending
+                    .iter()
+                    .filter(|(_, p)| now >= p.deadline)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for id in expired {
+                    if let Some(p) = pending.remove(&id) {
+                        let _ = p.tx.send(Err(RpcError::new("TIMEOUT", format!("请求 {} 超时", p.method))));
+                    }
+                }
+            }
+        }
+    };
+
+    for (_, p) in pending.drain() {
+        let _ = p.tx.send(Err(RpcError::new("DISCONNECTED", "WSS 连接已断开")));
+    }
+    result
+}
+
+fn parse_ws_text(text: &str) -> Option<Value> {
+    serde_json::from_str::<Value>(text).ok()
+}
+
+fn handle_ws_value(
+    shared: &Arc<WsShared>,
+    v: &Value,
+    pending: &mut HashMap<String, PendingEntry>,
+) {
+    let id_opt = v.get("id").and_then(|id| {
+        id.as_str().map(str::to_string).or_else(|| id.as_i64().map(|n| n.to_string()))
+    });
+    if let Some(id) = id_opt {
+        if v.get("result").is_some() || v.get("error").map(|e| !e.is_null()).unwrap_or(false) {
+            if let Some(p) = pending.remove(&id) {
+                if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+                    let _ = p.tx.send(Err(RpcError::from_wire(err)));
+                } else {
+                    let _ = p.tx.send(Ok(v.get("result").cloned().unwrap_or(Value::Null)));
+                }
+                return;
+            }
+        }
+    }
+    if let Some(obj) = v.as_object() {
+        let channel = obj.get("channel").and_then(Value::as_str).unwrap_or("").to_string();
+        if !channel.is_empty() || obj.get("type").and_then(Value::as_str) == Some("push") {
+            let data = obj.get("data").cloned().unwrap_or_else(|| v.clone());
+            (shared.on_push)(channel, data);
+        }
+    }
+}
+
+#[allow(deprecated)]
+fn build_tls_connector(shared: &WsShared) -> Result<Option<tokio_tungstenite::Connector>, String> {
+    if shared.url.starts_with("ws://") {
+        return Ok(None);
+    }
+    if !shared.insecure && shared.ca_pem.as_ref().map(|c| c.is_empty()).unwrap_or(true) {
+        return Ok(None);
+    }
+    let builder = rustls::ClientConfig::builder_with_provider(
+        std::sync::Arc::new(rustls::crypto::ring::default_provider()),
+    )
+    .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+    .map_err(|e| e.to_string())?;
+
+    let config = if shared.insecure {
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(std::sync::Arc::new(InsecureVerifier))
+            .with_no_client_auth()
+    } else {
+        let mut roots = rustls::RootCertStore::empty();
+        if let Some(pem) = &shared.ca_pem {
+            let mut reader = std::io::BufReader::new(&pem[..]);
+            for cert in rustls_pemfile::certs(&mut reader) {
+                let cert = cert.map_err(|e| format!("解析 CA PEM 失败: {e}"))?;
+                roots.add(cert).map_err(|e| format!("无效 CA 证书: {e}"))?;
+            }
+        }
+        builder.with_root_certificates(roots).with_no_client_auth()
+    };
+    Ok(Some(tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(config))))
+}
+
+#[derive(Debug)]
+struct InsecureVerifier;
+
+impl rustls::client::danger::ServerCertVerifier for InsecureVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        use rustls::SignatureScheme::*;
+        vec![
+            ECDSA_NISTP256_SHA256,
+            ECDSA_NISTP384_SHA384,
+            ECDSA_NISTP521_SHA512,
+            ED25519,
+            RSA_PSS_SHA256,
+            RSA_PSS_SHA384,
+            RSA_PSS_SHA512,
+            RSA_PKCS1_SHA256,
+            RSA_PKCS1_SHA384,
+            RSA_PKCS1_SHA512,
+        ]
+    }
+}

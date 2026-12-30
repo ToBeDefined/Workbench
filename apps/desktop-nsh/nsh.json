@@ -1,0 +1,29 @@
+{
+  "name": "Workbench NSH",
+  "id": "dev.workbench.superagent.nsh",
+  "version": "1.0.0",
+  "build": 1,
+  "appearance": "dark",
+  "rust": ".",
+  "root": "App",
+  "capabilities": {
+    "windows": {
+      "kinds": [
+        "normal",
+        "dialog",
+        "panel",
+        "popup",
+        "overlay"
+      ],
+      "overlay": true
+    },
+    "openUrl": true,
+    "process": {
+      "env": [
+        "WORKBENCH_CORE_SOCKET",
+        "WB_CORE_SOCKET",
+        "WB_NSH_E2E_REPO"
+      ]
+    }
+  }
+}

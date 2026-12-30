@@ -4,6 +4,13 @@
 > 旧的 TypeScript `workbenchd` / `packages` / Web 前端代码已直接移除；历史 TS 基线封存在本地 git tag `archive/pre-rust-rewrite` 中。
 > 现行架构总纲：[`docs/architecture/rust-server-mygo-native-architecture.md`](docs/architecture/rust-server-mygo-native-architecture.md)。
 
+> **当前分支 `feat/nsh-desktop` 专用说明**：本分支在保留 `apps/desktop`（MyGo 版，未改动其 UI）的同时，新增了 **`apps/desktop-nsh` —— 纯 Rust Native Shell（NSH `0.11.1`）原生桌面工作台**（零 WebView、零 QuickJS），用于与 MyGo 版并排对比。两版可打包为独立 `.app` 同时运行并连同一个 `wb-server`：
+>
+> - 一键并排对比（连你的真实任务或隔离演示数据）：`./scripts/compare-clients.sh`（真实 `~/.workbench/wb.sock`）或 `./scripts/compare-clients.sh --demo`（自修复+门禁+Swift/Kotlin Diff 演示环境）
+> - NSH 版一键全量自验（含真实 TLS WSS+DPoP+TOTP 安全测试、Headless UI 测试与离屏像素 E2E）：`bash apps/desktop-nsh/scripts/verify-e2e.sh`
+> - 打包 NSH 版 App：`bash apps/desktop-nsh/scripts/build-app.sh`（输出 `dist/nsh-desktop/Workbench-NSH.app`）
+> - 实现细节、踩坑记录与对比评分表：[`docs/architecture/nsh-desktop-client-implementation.md`](docs/architecture/nsh-desktop-client-implementation.md)，真实像素截图画廊：[`docs/screenshots/nsh/`](docs/screenshots/nsh/)
+
 ## 核心特性
 
 - **一个常驻大脑，多种平级界面**：任务闭环在后台 Rust 进程 `wb-server` 中运行。关闭桌面 App 或 Tern，任务照常推进；重新打开任意客户端立即恢复现场并实时同步。
@@ -103,6 +110,7 @@ make verify-live-mobile
 - **数据模型与防巨表**：[data-model-and-storage-bloat-guard.md](docs/architecture/data-model-and-storage-bloat-guard.md)
 - **GPUI 与 NSH 桌面 UI 选型评估（含本机编译与测试实测数据）**：[ui-framework-gpui-nsh-evaluation.md](docs/architecture/ui-framework-gpui-nsh-evaluation.md)
 - **MyGo 与 NSH 长期路线深度对比（含 NSH UI 效果、动画与离屏自验专题）**：[mygo-vs-nsh-longterm-analysis.md](docs/architecture/mygo-vs-nsh-longterm-analysis.md)
+- **NSH 桌面工作台完整实现与对比手册（`feat/nsh-desktop`）**：[nsh-desktop-client-implementation.md](docs/architecture/nsh-desktop-client-implementation.md)
 - **Super-agent 自主闭环**：[superagent-loop-in-rust.md](docs/architecture/superagent-loop-in-rust.md)
 - **远程安全与本机安装手册**：[remote-security-and-macos-setup.md](docs/architecture/remote-security-and-macos-setup.md)
 - **直接替换实施记录与 backlog**：[docs/plan/rust-mygo-direct-replacement-plan.md](docs/plan/rust-mygo-direct-replacement-plan.md)

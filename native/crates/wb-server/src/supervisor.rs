@@ -558,7 +558,7 @@ impl Supervisor {
                     match ev {
                         AgentEvent::TextDelta(d) => {
                             out.last_text.push_str(&d);
-                            if out.last_text.len() > 32 * 1024 { let keep = out.last_text.len() - 32 * 1024; out.last_text.drain(..keep); }
+                            if out.last_text.len() > 32 * 1024 { let keep = floor_char_boundary(&out.last_text, out.last_text.len() - 32 * 1024); out.last_text.drain(..keep); }
                             state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "text_delta", "text": d }));
                         }
                         AgentEvent::ThoughtDelta(d) => {
@@ -566,7 +566,7 @@ impl Supervisor {
                         }
                         AgentEvent::AssistantMessage { text, tokens, cost_usd } => {
                             if out.last_text.is_empty() || out.last_text.ends_with(&text) || text.len() > out.last_text.len() / 2 {
-                                if !out.last_text.contains(&text[..text.len().min(80)]) { out.last_text.push_str(&text); }
+                                let pfx = char_prefix_bytes(&text, 80); if pfx.is_empty() || !out.last_text.contains(pfx) { out.last_text.push_str(&text); }
                             }
                             out.tokens += tokens;
                             out.cost_usd += cost_usd;
@@ -702,7 +702,7 @@ impl Supervisor {
                 choice_map.get(c.id.as_str()).and_then(|v| v.get("isAllow")).and_then(Value::as_bool) == Some(true)
             }).map(|c| c.id.clone());
             let action = json!({ "kind": "acp_permission", "toolCallId": tool.get("toolCallId"), "command": command, "title": title, "riskClass": decide.risk_class });
-            if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "permission", title, &format!("风险等级 {} · {} · digest {}", decide.risk_class, decide.reason, &decide.action_digest[..14]), &decide.risk_class, &action, g_choices, rec, json!({ "acpOptions": options, "choiceMap": choice_map }), None).await {
+            if let Ok((g, _)) = state.store.create_gate(Some(task_id.to_string()), "permission", title, &format!("风险等级 {} · {} · digest {}", decide.risk_class, decide.reason, decide.action_digest.get(..14).unwrap_or(&decide.action_digest)), &decide.risk_class, &action, g_choices, rec, json!({ "acpOptions": options, "choiceMap": choice_map }), None).await {
                 state.hub.publish_push("overview", json!({ "reason": "gate_opened", "gateId": g.id }));
                 if let Some(res) = wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
                     let ctx = state.store.get_gate_context(&g.id).await;
@@ -1341,4 +1341,37 @@ fn tracing_eprintln(msg: &str) {
     eprintln!("[wb-supervisor] {}", msg);
 }
 
+fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+    if idx >= s.len() {
+        return s.len();
+    }
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
 
+fn char_prefix_bytes(s: &str, max_bytes: usize) -> &str {
+    &s[..floor_char_boundary(s, max_bytes.min(s.len()))]
+}
+
+#[cfg(test)]
+mod utf8_boundary_tests {
+    use super::{char_prefix_bytes, floor_char_boundary};
+
+    #[test]
+    fn multibyte_chinese_prefix_and_drain_never_panic() {
+        let text = "已完成首轮实现：独立验证未通过，开始自修复";
+        let p = char_prefix_bytes(text, 80);
+        assert!(text.starts_with(p));
+        assert!(p.len() <= 80);
+        let mut buf = text.to_string();
+        while buf.len() <= 32 * 1024 {
+            buf.push_str(text);
+        }
+        let keep = floor_char_boundary(&buf, buf.len() - 32 * 1024);
+        buf.drain(..keep);
+        assert!(buf.len() >= 32 * 1024 && buf.len() <= 32 * 1024 + 4);
+        assert!(std::str::from_utf8(buf.as_bytes()).is_ok());
+    }
+}

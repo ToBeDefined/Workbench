@@ -1,0 +1,333 @@
+use crate::types::TimelineItem;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+
+pub fn truncate_chars(s: &str, max: usize) -> String {
+    let mut chars = s.chars();
+    let mut out: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
+fn value_text(v: &Value, max: usize) -> String {
+    if let Some(s) = v.as_str() {
+        let t = s.trim();
+        return truncate_chars(t, max);
+    }
+    if v.is_null() {
+        return String::new();
+    }
+    truncate_chars(&serde_json::to_string(v).unwrap_or_default(), max)
+}
+
+pub fn summarize_args(v: &Value, max: usize) -> String {
+    if let Some(m) = v.as_object() {
+        for k in ["command", "path", "file_path", "filePath", "pattern", "query", "url"] {
+            if let Some(s) = m.get(k).and_then(Value::as_str) {
+                if !s.trim().is_empty() {
+                    return truncate_chars(s.trim(), max);
+                }
+            }
+        }
+    }
+    value_text(v, max)
+}
+
+fn first_non_empty(vals: &[&str]) -> String {
+    for v in vals {
+        if !v.trim().is_empty() {
+            return (*v).to_string();
+        }
+    }
+    String::new()
+}
+
+pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
+    let mut items: Vec<TimelineItem> = Vec::new();
+    let mut fallback_seq: i64 = 0;
+    let mut tool_pos: HashMap<String, usize> = HashMap::new();
+
+    for ev in events {
+        let kind = ev.get("type").or_else(|| ev.get("kind")).and_then(Value::as_str).unwrap_or("");
+        let ts = ev.get("ts").and_then(Value::as_i64).unwrap_or(0);
+        fallback_seq -= 1;
+        let seq_raw = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
+        let seq = if seq_raw != 0 { seq_raw } else { fallback_seq };
+        let empty = Map::new();
+        let pl = ev.get("payload").and_then(Value::as_object).unwrap_or(&empty);
+        let str_of = |k: &str| pl.get(k).and_then(Value::as_str).unwrap_or("");
+
+        macro_rules! emit {
+            ($kind_s:expr, $title:expr, $text:expr, $tone:expr, $icon:expr, $state:expr $(,)?) => {
+                items.push(TimelineItem {
+                    kind: $kind_s.to_string(),
+                    title: $title,
+                    text: $text,
+                    tone: $tone.to_string(),
+                    icon: $icon.to_string(),
+                    ts,
+                    seq,
+                    state: $state.to_string(),
+                })
+            };
+        }
+
+        match kind {
+            "prompt_submitted" => {
+                let t = str_of("text");
+                if !t.trim().is_empty() {
+                    emit!("user", "你发送的指令".into(), t.to_string(), "accent", "message", "");
+                }
+            }
+            "prompt_sent" => {
+                if pl.get("steered").and_then(Value::as_bool).unwrap_or(false) {
+                    let t = first_non_empty(&[str_of("preview"), str_of("text")]);
+                    if !t.is_empty() {
+                        emit!("user", "插话已送达".into(), t, "accent", "send", "");
+                    }
+                }
+            }
+            "prompt_queued" => {
+                let t = first_non_empty(&[str_of("preview"), str_of("text")]);
+                if !t.is_empty() {
+                    emit!(
+                        "user",
+                        format!("指令已排队（{}）", str_of("mode")),
+                        t,
+                        "muted",
+                        "clock",
+                        "",
+                    );
+                }
+            }
+            "agent_message" => {
+                let t = str_of("text");
+                if !t.trim().is_empty() {
+                    emit!("agent", "Agent".into(), t.to_string(), "", "sparkles", "");
+                }
+            }
+            "tool_started" => {
+                let tn = if str_of("toolName").is_empty() { "工具" } else { str_of("toolName") };
+                let id = {
+                    let a = str_of("id");
+                    if a.is_empty() { str_of("toolCallId") } else { a }
+                };
+                if !id.is_empty() {
+                    tool_pos.insert(id.to_string(), items.len());
+                }
+                emit!("tool", tn.to_string(), summarize_args(pl.get("args").unwrap_or(&Value::Null), 180), "muted", "terminal", "running");
+            }
+            "tool_finished" => {
+                let is_err = pl.get("isError").and_then(Value::as_bool).unwrap_or(false);
+                let id = {
+                    let a = str_of("id");
+                    if a.is_empty() { str_of("toolCallId") } else { a }
+                };
+                let preview = value_text(pl.get("preview").or_else(|| pl.get("result")).unwrap_or(&Value::Null), 220);
+                if !id.is_empty() {
+                    if let Some(idx) = tool_pos.remove(id) {
+                        if let Some(item) = items.get_mut(idx) {
+                            item.state = if is_err { "failed".into() } else { "done".into() };
+                            if is_err && !preview.is_empty() {
+                                item.text = format!("{}\n{}", item.text, preview);
+                            }
+                        }
+                        continue;
+                    }
+                }
+                if is_err {
+                    let tn = if str_of("toolName").is_empty() { "工具" } else { str_of("toolName") };
+                    emit!("tool_err", format!("{tn} 报错"), truncate_chars(&preview, 200), "bad", "alert", "failed");
+                }
+            }
+            "verification_completed" => {
+                let ver = pl.get("verification").and_then(Value::as_object);
+                let summary = ver.and_then(|v| v.get("summary")).and_then(Value::as_str).unwrap_or_else(|| str_of("summary"));
+                let mut vstatus = str_of("status");
+                if vstatus.is_empty() {
+                    if let Some(v) = ver {
+                        vstatus = v.get("status").and_then(Value::as_str).unwrap_or("");
+                    }
+                }
+                let passed = vstatus == "passed" || vstatus == "succeeded";
+                emit!(
+                    "verify",
+                    if passed { "独立验收通过".into() } else { "独立验收未通过".into() },
+                    summary.to_string(),
+                    if passed { "ok" } else { "bad" },
+                    if passed { "check-circle" } else { "alert" },
+                    if passed { "done" } else { "failed" },
+                );
+            }
+            "workspace_failed" => {
+                emit!("error", "工作区准备失败".into(), str_of("error").into(), "bad", "alert", "failed");
+            }
+            "mobile_verify_started" => {
+                emit!(
+                    "verify",
+                    "开始移动端验证".into(),
+                    format!("{} 构建安装与 UI 步骤", str_of("platform").to_uppercase()),
+                    "accent",
+                    "phone",
+                    "running",
+                );
+            }
+            "mobile_verify_completed" => {
+                let passed = pl.get("passed").and_then(Value::as_bool).unwrap_or(false);
+                emit!(
+                    "verify",
+                    "移动端验证结果".into(),
+                    str_of("summary").into(),
+                    if passed { "ok" } else { "bad" },
+                    "phone",
+                    if passed { "done" } else { "failed" },
+                );
+            }
+            "task_done" => {
+                emit!("done", "任务通过独立验收".into(), str_of("summary").into(), "ok", "check-circle", "done");
+            }
+            "gate_opened" => {
+                let title = pl
+                    .get("gate")
+                    .and_then(|g| g.get("title"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(|t| format!("待审批：{t}"))
+                    .unwrap_or_else(|| "需要人工审批".to_string());
+                emit!("gate", title, "审批横幅已置顶，可直接在上方裁决".into(), "warn", "alert", "open");
+            }
+            "gate_resolved" => {
+                emit!(
+                    "gate",
+                    "门禁已裁决".into(),
+                    format!("选择：{}", str_of("choice")),
+                    "ok",
+                    "check-circle",
+                    "done",
+                );
+            }
+            _ => {}
+        }
+    }
+
+    if items.len() > 120 {
+        items = items.split_off(items.len() - 120);
+    }
+    items
+}
+
+pub fn split_verify_commands(text: &str) -> Vec<String> {
+    text.split(|c: char| c == '\n' || c == ';' || c == '\r')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+pub fn build_mobile_steps_from_text(assert_text: &str, steps_text: &str) -> Vec<Value> {
+    let mut steps = Vec::new();
+    for raw in steps_text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('{') {
+            if let Ok(v) = serde_json::from_str::<Value>(line) {
+                steps.push(v);
+                continue;
+            }
+        }
+        if let Some((verb, arg)) = line.split_once(':') {
+            let verb = verb.trim();
+            let arg = arg.trim();
+            match verb {
+                "assert_text" | "断言" | "断言文本" => steps.push(json!({"action": "assert_text", "text": arg, "timeoutMs": 8000})),
+                "assert_not_text" => steps.push(json!({"action": "assert_not_text", "text": arg})),
+                "tap_text" | "点击" | "点按" => steps.push(json!({"action": "tap_text", "text": arg})),
+                "type_text" | "输入" => steps.push(json!({"action": "type_text", "text": arg})),
+                "screenshot" | "截图" => steps.push(json!({"action": "screenshot", "label": arg})),
+                "wait" | "等待" => steps.push(json!({"action": "wait", "ms": 1000})),
+                "launch" | "启动" => steps.push(json!({"action": "wait", "ms": 1200})),
+                _ => {}
+            }
+        }
+    }
+    let at = assert_text.trim();
+    if !at.is_empty() {
+        steps.push(json!({"action": "assert_text", "text": at, "timeoutMs": 10000}));
+        steps.push(json!({"action": "screenshot", "label": "verified_screen"}));
+    }
+    if steps.is_empty() {
+        steps.push(json!({"action": "screenshot", "label": "screen"}));
+    }
+    steps
+}
+
+pub fn format_time_hms(ms: i64) -> String {
+    if ms <= 0 {
+        return "--:--:--".to_string();
+    }
+    let secs = ms / 1000;
+    let s = secs % 60;
+    let m = (secs / 60) % 60;
+    let h = (secs / 3600) % 24;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
+pub fn driver_label(driver: &str) -> String {
+    if let Some(cmd) = driver.strip_prefix("acp:") {
+        format!("ACP · {cmd}")
+    } else {
+        match driver {
+            "omp-rpc" => "omp-rpc".to_string(),
+            "acp" => "ACP".to_string(),
+            other if other.is_empty() => "默认 Harness".to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn timeline_pairs_tool_calls_and_marks_failures() {
+        let evs = vec![
+            json!({"type": "prompt_submitted", "seq": 1, "ts": 1000, "payload": {"text": "修复登录"}}),
+            json!({"type": "tool_started", "seq": 2, "ts": 1100, "payload": {"id": "t1", "toolName": "bash", "args": {"command": "cargo test"}}}),
+            json!({"type": "tool_finished", "seq": 3, "ts": 1200, "payload": {"id": "t1", "toolName": "bash", "isError": true, "preview": "assertion failed"}}),
+            json!({"type": "agent_message", "seq": 4, "ts": 1300, "payload": {"text": "## 分析\n发现问题"}}),
+            json!({"type": "verification_completed", "seq": 5, "ts": 1400, "payload": {"status": "passed", "verification": {"summary": "全部通过"}}}),
+        ];
+        let items = build_timeline(&evs);
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0].kind, "user");
+        assert_eq!(items[1].kind, "tool");
+        assert_eq!(items[1].state, "failed");
+        assert!(items[1].text.contains("cargo test"));
+        assert!(items[1].text.contains("assertion failed"));
+        assert_eq!(items[2].title, "Agent");
+        assert_eq!(items[3].tone, "ok");
+    }
+
+    #[test]
+    fn mobile_steps_parse_chinese_dsl_and_json() {
+        let steps = build_mobile_steps_from_text("欢迎", "点击:登录\n输入: hello\n# 注释\n{\"action\":\"wait\",\"ms\":500}");
+        assert_eq!(steps.len(), 5);
+        assert_eq!(steps[0]["action"], "tap_text");
+        assert_eq!(steps[2]["ms"], 500);
+        assert_eq!(steps[3]["text"], "欢迎");
+        assert_eq!(steps[4]["action"], "screenshot");
+    }
+
+    #[test]
+    fn truncate_chars_handles_utf8_boundaries() {
+        let s = "中文测试abc";
+        assert_eq!(truncate_chars(s, 4), "中文测试…");
+        assert_eq!(truncate_chars(s, 20), s);
+    }
+}
