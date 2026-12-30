@@ -158,12 +158,14 @@ CREATE TABLE IF NOT EXISTS tasks (
     updated_at INTEGER NOT NULL,
     failure_sig TEXT NOT NULL DEFAULT '',
     repeat_fail_count INTEGER NOT NULL DEFAULT 0,
-    idempotency_key TEXT
+    idempotency_key TEXT,
+    workflow_graph_version INTEGER NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idem ON tasks(idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status_updated ON tasks(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_updated_keyset ON tasks(updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_thread ON tasks(thread_id) WHERE thread_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id, status) WHERE parent_task_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY,
@@ -375,9 +377,19 @@ CREATE TABLE IF NOT EXISTS mobile_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_mobile_runs_task ON mobile_runs(task_id, created_at DESC, id DESC);
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 COMMIT;
 ",
     )?;
+    ensure_column(conn, "tasks", "workflow_graph_version", "INTEGER NOT NULL DEFAULT 1")?;
+    Ok(())
+}
+
+fn ensure_column(conn: &Connection, table: &str, col: &str, decl: &str) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", table))?;
+    let names: Vec<String> = stmt.query_map([], |r| r.get::<_, String>(1))?.flatten().collect();
+    if !names.iter().any(|n| n == col) {
+        conn.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} {}", table, col, decl))?;
+    }
     Ok(())
 }

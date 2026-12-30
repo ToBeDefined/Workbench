@@ -23,7 +23,7 @@
   - `logo-lockup.svg`（横向组合标）/ `app-icon.svg`（1024 图标母版）
 - **设计稿与交互稿 PNG 预览**：[`./ui-previews-v2/`](./ui-previews-v2/)（7 张静态像素稿 + 3 张交互状态预览，GitHub 上直接点开就能看）。
 - **原生七套主题色实像素画廊（含白肤）**：[`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html)（3 款白肤 + 4 款暗肤共 12 张原生实拍，含白肤原生浅色 Diff 与浅色选择器弹窗；对比拼图在 `ui-previews-v2/theme-light-comparison.png` 与 `theme-comparison.png`）。
-- **原生 Rust 客户端真实像素截图（17 张）**：[`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) — 由 NSH 离屏 AppKit 测试器对真实 `wb-server` 渲染，用于核对「设计稿 = 实现」。
+- **原生 Rust 客户端真实像素截图（21 张，含动态 DAG 在线增删与重跑实拍）**：[`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) — 由 NSH 离屏 AppKit 测试器对真实 `wb-server` 渲染，用于核对「设计稿 = 实现」。
 - **运行时图标（打进 `.app` 的资源）**：位于 [`../../apps/desktop/assets/`](../../apps/desktop/assets/)（`AppIcon.icns`、`AppIcon.png`、`AppIcon-512.png`、NSH 专用实色 SVG）。重生成命令：`swift apps/desktop/scripts/render-brand-icons.swift`。
 
 ### HTML 内的 `<script>` 说明

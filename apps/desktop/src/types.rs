@@ -314,6 +314,8 @@ pub struct Mission {
     #[serde(default)]
     pub open_gates: Vec<Gate>,
     #[serde(default)]
+    pub child_open_gates: Vec<Gate>,
+    #[serde(default)]
     pub hypotheses: Vec<Hypothesis>,
     #[serde(default)]
     pub decisions: Vec<Decision>,
@@ -463,6 +465,33 @@ pub struct WorkflowNode {
     pub summary: String,
     #[serde(default)]
     pub updated_at: i64,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WfGraphResp {
+    #[serde(default, deserialize_with = "nd")]
+    pub task_id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub mode: String,
+    #[serde(default)]
+    pub supported: bool,
+    #[serde(default)]
+    pub graph_version: i64,
+    #[serde(default)]
+    pub max_parallel: i64,
+    #[serde(default)]
+    pub nodes: Vec<WorkflowNode>,
+    #[serde(default)]
+    pub layers: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -693,6 +722,7 @@ pub fn status_label_zh(status: &str) -> String {
         "cancelled" | "canceled" => "已取消",
         "paused" => "已暂停",
         "queued" | "pending" => "排队中",
+        "skipped" => "已跳过",
         "queued_lease" => "排队等锁",
         "stagnated" => "已停滞",
         "busy" | "leased" => "占用中",
@@ -709,6 +739,7 @@ pub fn status_tone(status: &str) -> &'static str {
         "waiting_gate" | "queued" | "pending" | "queued_lease" | "paused" | "stagnated" => "warn",
         "done" | "succeeded" | "passed" | "completed" | "idle" | "free" => "ok",
         "failed" | "error" | "cancelled" | "canceled" => "bad",
+        "skipped" => "muted",
         _ => "muted",
     }
 }

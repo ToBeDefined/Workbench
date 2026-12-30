@@ -3,6 +3,7 @@
 > 状态日期：2026-12-30 · 已合入 `main` 并成为唯一桌面客户端
 >
 > 桌面客户端已从 MyGo（Go）替换为 **Native Shell（NSH `0.11.1`）+ 纯 Rust**，MyGo 客户端代码与 `tools/uivet` 已全部移除。本文记录现行 `apps/desktop` 的架构、验证方式与实测结论。
+> **最新一轮（动态 DAG 在线编辑、子门禁父级裁决、核心链路修复）见文末第 13 节**；正文第 7–12 节保留各历史轮次当时的实测记录。
 
 ---
 
@@ -50,7 +51,9 @@ apps/desktop/
 │       └── modals.rs           # 新建任务弹窗（完整参数/隔离/模式/ACP/移动验证选项）、⌘K Omni 快速派发、Draft MR 弹窗
 ├── tests/                      # 纯 Rust cargo test：单元、Headless UI、PTY、UDS 断线重连、TLS WSS+DPoP+TOTP 安全集成
 ├── App.test.tsx                # NSH 平台测试宿主冒烟用例
-├── e2e/workbench_e2e.test.tsx  # 7 个真实 AppKit 离屏 E2E 场景，产出 17 张像素截图
+├── e2e/workbench_e2e.test.tsx  # 7 个真实 AppKit 离屏 E2E 场景
+├── e2e/theme_presets.test.tsx  # 7 套主题实时切换与跨实例持久化 E2E（2 个场景，12 张主题截图）
+├── e2e/workflow_dynamic_e2e.test.tsx  # 动态 DAG 在线添加/自动执行/移除预览/重跑 E2E（1 个场景，截图 18–21）
 └── scripts/
     ├── demo_fixture.py         # 隔离演示/对比数据环境（真实 wb-server + fake-omp，自修复任务 + 待审批高危门禁 + Swift/Kotlin Diff）
     ├── verify-e2e.sh           # 一键可重复全量验证（零 WebView/QuickJS 断言 → cargo test → 隔离 Server → 离屏 E2E → 截图检查）
@@ -350,3 +353,51 @@ bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
   - `theme.rs` 色板测试扩充为对全部 7 套断言对比度（新增 `warn/gate_bg`、`code_fg/well`、`bad_soft/card` 三组 ≥4.5 断言）并新增 `light_skins_have_bright_surfaces_and_dark_text_and_dark_skins_stay_dark` 亮度极性测试；`cargo test` **24 项全部通过**。
   - `e2e/theme_presets.test.tsx` 扩展为连切 7 套主题截图，包含白肤下的会话 Markdown、白肤下的原生 `DiffView`（`theme-08-porcelain-diff.png`）、白肤激活时的浅色选择器弹窗（`theme-11-picker-light-modal.png`），外加跨实例持久化测试——平台测试仍为 **10 个场景全部通过**，`verify-e2e.sh` 输出 `ALL_NSH_VERIFICATION_PASSED` 并断言 12 张主题截图全部存在。原生主题画廊 `docs/screenshots/nsh/themes/index.html` 已更新为白肤优先的 12 图结构。
   - HTML 设计稿与交互稿均同步内置 7 套色板（交互稿主题变量只写到 `#proto-app` 作用域，不污染外层评审工具栏；`still=1` 禁用过渡与 `backdrop-filter` 保证确定性截图），交互稿浏览器自测保持 9 组、断言增至 **29 条全部通过**。
+
+
+---
+
+## 13. 动态工作流 DAG 与核心链路治理落地（2026-12-30 最新一轮）
+
+本轮把工作流从「固定内置两节点、启动一次跑完」升级为 **人在回路可持续演进的动态 DAG（L1）**，并修复了核心链路审查（`docs/qa/core-chain-and-workflow-audit.md`）中的一批 P0/P1/P2 问题（逐项核销与明确未修清单见该报告第 8 节）。
+
+### 13.1 桌面端新增能力（100% Rust + NSH 原生控件，主题色全部走 `t::*` 色板）
+
+1. **「工作流 DAG」子页升级（`src/views/context_panel.rs`）**：
+   - 顶栏展示实时图版本 `图 vN`、并发上限胶囊（`1/2/3/4/6/8 路`，对应 `wf-mp-1` 等 test_id）、`+ 添加节点`（`btn-wf-add-node`）与 `刷新`（`btn-wf-refresh`）。
+   - 每张节点卡展示类型胶囊、标题、`尝试 N` 状态胶囊、依赖 chips、mono 命令块或 Goal 摘要、验收/执行摘要，以及按节点状态矩阵展示的动作按钮：
+     - `打开子任务 →` / `wf-open-child-<nodeId>`（保留子任务跳转）；
+     - 运行中子任务 `插话纠偏`（`wf-steer-<nodeId>`，跳转子任务会话直接 steer）；
+     - `编辑`（`wf-edit-<nodeId>`，`pending`/`failed`/`done`/`skipped`/`cancelled` 可见）；
+     - `重跑`（`wf-retry-<nodeId>`，`done`/`failed`/`skipped`/`waiting_gate`/`cancelled` 可见）；
+     - `移除`（`wf-remove-<nodeId>`，非 `running` 可见）。
+   - 非工作流任务显示空态说明与 `以工作流模式新建任务`（`btn-wf-new-workflow`，自动打开 Composer 并选中 `workflow` 模式）；若任务有运行时 `workflowNodes` 仍照常展示。
+   - **旧后台降级兼容**：若连接的常驻 `wb-server` 尚未升级到含新 RPC 的版本（返回 `METHOD_NOT_FOUND`），DAG 页显示琥珀色提示条，自动降级为基于 `workbench.mission.workflowNodes` 的只读节点卡片视图，不报错、不闪退。运行 `make install-local` 重启后台服务后即解锁完整编辑。
+2. **两个新弹窗（`src/views/modals.rs`）**：
+   - 节点编辑弹窗 `modal-wf-node`：节点 ID（新建可填可空自动生成，编辑态只读展示）、标题（`input-wf-node-title`）、类型 `wf-kind-command`/`wf-kind-agent`、命令 `input-wf-node-command`、Goal `input-wf-node-goal`、依赖 chips（`wf-dep-chip-<id>`，点选切换且过滤当前编辑节点防自依赖）+「接在末端之后」（`wf-deps-tail`）/「并行起点」（`wf-deps-root`）快捷按钮、编辑态「保存后立即重跑」开关（`wf-toggle-rerun`）、保存按钮 `btn-wf-save-node`（`btn-cancel-wf-node` 取消）。保存失败时弹窗保持打开、草稿不丢。
+   - 移除确认弹窗 `modal-wf-remove`：展示被删节点 ID 与本地计算的 `bypass` 下游接线影响预览文本，底部 `取消`（`btn-cancel-wf-remove`）与 `确认移除并接线`（`btn-wf-confirm-remove`）。
+3. **门禁备注输入与子门禁父工作台直接裁决（`src/views/task_workspace.rs`、`src/state/gates.rs`）**：
+   - `workbench.mission` 新增 `childOpenGates`：当子任务弹出预算/权限/输入门禁时，父工作台顶部置顶区在父门禁下方显示 `子任务门禁 · 可直接在此裁决，无需进入子任务`（test_id `child-gates-banner`）并列出每张可交互 `gate_card`。门禁数量提示也合并计算 `open_gates + child_open_gates`。
+   - 门禁卡对 `input_request` 与 `verify_required` 类型自动渲染备注输入框（test_id `input-gate-note-<gateId>`），点击选项按钮时通过 `resolve_gate_with_note` 把文本作为 `note` 一并传给 `gate.resolve`。这同时补齐了此前桌面端 `input_request` 无法输入自定义文本的问题，以及新 `verify_required`「补充命令后重验」的命令输入入口。
+4. **状态管理（`src/state/workflow_edit.rs` 新增，`src/types.rs` 扩展）**：
+   - `WorkflowNode` 扩展可选字段 `dependsOn`/`goal`/`command`/`locked`；新增 `WfGraphResp`（对应 `workflow.getGraph`）与 `Mission.childOpenGates`。
+   - `refresh_workflow_graph` 拉取合并后的图节点（拓扑字段 + 运行态字段合并，启动前尚未生成运行时行的节点也能立即显示为 `pending`）。`refresh_ledger` 在工作流任务下自动触发图刷新（DAG 子标签打开或首次加载时），切任务时清空旧图缓存，避免串台。
+
+### 13.2 实现过程中发现并修复的两个真实并发缺陷（重要架构经验）
+
+1. **关闭弹窗连带取消后续刷新 RPC（NSH `Owner` 生命周期陷阱）**：
+   - 症状：在节点编辑弹窗点保存后，toast 已显示「已保存（图 v2）」、弹窗已关闭，但 DAG 列表仍停留在旧节点与 `图 v1`；`Headless` 测试稳定复现。
+   - 根因：NSH `spawn` 创建的 future 绑定在 `Owner::current()` 上（`removable_cleanup` 挂在该 owner 上）。保存回调先执行 `wf_node_modal_open.set(false)` 关闭了弹窗，随后回调内再调用 `rpc_silent` 嵌套 `spawn` 发起后续 `workflow.getGraph`，这些嵌套任务被挂在了正在销毁/随外层结束的弹窗组件 owner 下，在首次 poll 前就被取消。
+   - 修复：`src/state/mod.rs` 新增 `rpc_spawn`（`Owner::detached().run(|| spawn(future))`），把 `state/` 下全部 8 处 Store 级 RPC 网络任务（`rpc_do`、`rpc_silent`、`resolve_gate`、`submit_step_up`、设置/资源页请求等）统一放到 detached Owner 下运行——网络请求的生命周期属于 Store，不应随某个按钮或弹窗的销毁而被取消。这一改动同时根治了「新建任务弹窗关闭后首次刷新偶发不触发」「TOTP 提权弹窗关闭后自动重试门禁偶发丢失」等同类潜在问题。
+2. **乱序返回的旧图快照覆盖新图**：
+   - 为防慢请求或并发轮询中较早发出的 `workflow.getGraph` 响应后到达而覆盖刚完成 mutation 的新图，`StoreInfra` 新增 `wf_graph_req_seq: AtomicU64`：每次发起 `refresh_workflow_graph` 递增序号，回调里仅当 `my_seq == current_seq` 且 `selected_id` 未变时才写入信号。
+
+### 13.3 桌面端测试与实像素验证结果（本轮实跑）
+
+- **Rust 测试（`cargo test --manifest-path apps/desktop/Cargo.toml -- --test-threads=1`）**：**28/28 全部通过**，`cargo check --all-targets` **0 警告**。
+  - 单元测试 **20** 项：原 17 项（含 7 套色板对比度/亮度等）+ 新增 `state::workflow_edit` 3 项（依赖列表 toggle 去重、bypass 移除接线预览文案、节点状态中文标签）。
+  - 集成测试 **8** 项：原 7 项（2 纯 Rust Headless、2 实时推送同步、1 PTY、1 UDS 重连、1 TLS WSS+DPoP+TOTP 安全）+ 新增 `tests/workflow_dynamic_ui_test.rs` 1 项全链路 Headless 测试（带状态 MockTransport 模拟真实 `workflow.getGraph`/`workflow.mutate`，验证：父 `verify_required` 门禁备注透传 `note`、子预算门禁在父工作台直接裁决、打开 DAG 页新增节点并收到 `addNode` payload、注入一次 `VERSION_CONFLICT` 后弹窗不关闭且提示「草稿已保留」、第二次保存成功且提交 payload 中 `node.title` 保留原输入、移除确认后卡片消失且 `ops[0]` 为 `bypass`）。
+- **真实 AppKit 离屏 E2E（`bash apps/desktop/scripts/verify-e2e.sh`）**：输出 **`ALL_NSH_VERIFICATION_PASSED (screenshots: 21 ...)`**。
+  - 平台测试 **11/11 通过**：`App.test.tsx` 1/1 + `workbench_e2e.test.tsx` 7/7 + `theme_presets.test.tsx` 2/2 + 新增 `workflow_dynamic_e2e.test.tsx` 1/1（在真实 `wb-server` 与真实 AppKit 窗口上：选中预置 `autoStart:false` 的三态工作流 → 弹窗添加 `dyn_check` 节点 → 自动启动并共享集成目录跑完全部 3 个节点到 `done` → 打开移除预览弹窗确认 `bypass` 移除 → 点击卡片 `重跑` 使 `impl` 进入 `尝试 2`）。
+  - 截图：**21 张主截图**（新增 `18-dynamic-wf-add-modal.png`、`19-dynamic-wf-after-add-done.png`、`20-dynamic-wf-remove-preview.png`、`21-dynamic-wf-after-remove-and-retry.png`）+ `themes/` 下 **12 张主题截图**，全部归档在 `docs/screenshots/nsh/`。新增截图已逐张肉眼复核（无遮挡、主题色一致、绿色状态胶囊正常）。
+- **HTML 交互稿同步**：`docs/design/workbench-v2-interactive.html` 在「计划与上下文」下新增「动态 DAG 工作流」子页（本地模拟增删改、依赖 chip 切换、`bypass` 接线预览、循环依赖整批拒绝且原图不变、`done` 追加只跑新节点、重跑目标节点、并发上限调整），浏览器自测扩为 **10 组 40 条断言**，无头 Chrome 实测输出 `SELFTEST_PASS — 全部 10 组交互流程断言通过（共 40 条断言）`；支持直达参数 `?state=dag&still=1`。

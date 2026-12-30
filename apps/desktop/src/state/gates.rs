@@ -1,7 +1,21 @@
 use super::*;
 
 impl Store {
+    pub fn gate_note_signal(&self, gate_id: &str) -> Signal<String> {
+        let mut map = self.infra.gate_note_signals.lock().unwrap();
+        if let Some(s) = map.get(gate_id) {
+            return *s;
+        }
+        let s = signal(String::new());
+        map.insert(gate_id.to_string(), s);
+        s
+    }
+
     pub fn resolve_gate(&self, gate_id: &str, choice: &str, digest: &str, revision: i64) {
+        self.resolve_gate_with_note(gate_id, choice, digest, revision, "");
+    }
+
+    pub fn resolve_gate_with_note(&self, gate_id: &str, choice: &str, digest: &str, revision: i64, note: &str) {
         self.busy_gate.set(gate_id.to_string());
         let mut p = json!({ "gateId": gate_id, "choice": choice });
         if !digest.is_empty() {
@@ -9,6 +23,9 @@ impl Store {
         }
         if revision > 0 {
             p["expectedRevision"] = json!(revision);
+        }
+        if !note.trim().is_empty() {
+            p["note"] = json!(note);
         }
         let gate_key = gate_id.to_string();
         let choice_owned = choice.to_string();
@@ -18,11 +35,12 @@ impl Store {
             self.busy_gate.set(String::new());
             return;
         };
-        spawn(async move {
+        rpc_spawn(async move {
             let res = blocking(move || tr.call("gate.resolve", p, Duration::from_secs(20))).await;
             st.busy_gate.set(String::new());
             match res {
                 Ok(Ok(_)) => {
+                    st.gate_note_signal(&gate_key).set(String::new());
                     st.set_notice(format!("门禁已裁决（{choice_owned}）"), "ok");
                     st.refresh_overview();
                     st.refresh_ledger();
@@ -71,7 +89,7 @@ impl Store {
         self.step_up_error.set(String::new());
         let jwk = self.infra.dpop.public_jwk_value();
         let st = self.clone();
-        spawn(async move {
+        rpc_spawn(async move {
             let res = blocking(move || tr.step_up(&code, jwk)).await;
             st.step_up_busy.set(false);
             match res {

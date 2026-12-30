@@ -18,26 +18,30 @@
 </head>
 <body>
 <h1>Workbench NSH（Native Shell 0.11.1 纯 Rust 原生桌面客户端）· 真实运行截图</h1>
-<p class="sub">分支 <code>main</code>（现行唯一桌面客户端） · 零 WebView / 零 QuickJS · 由 <code>nsh test --target macos --headless</code> 离屏 AppKit 渲染真实截取（点击任意图在新标签打开原尺寸 PNG）。共 17 张。</p>
-<p class="sub" style="margin-top:-10px"><a href="themes/index.html" style="color:#67D4FF;text-decoration:none">→ 查看四套可切换主题色的原生实像素画廊（含选择器与持久化截图）</a> · <a href="../../design/workbench-v2-interactive.html" style="color:#67D4FF;text-decoration:none">可点击交互稿 ↗</a></p>
+<p class="sub">分支 <code>main</code>（现行唯一桌面客户端） · 零 WebView / 零 QuickJS · 由 <code>nsh test --target macos --headless</code> 离屏 AppKit 渲染真实截取（点击任意图在新标签打开原尺寸 PNG）。共 21 张（含动态工作流 DAG 在线增删改与重跑实拍 18–21）。</p>
+<p class="sub" style="margin-top:-10px"><a href="themes/index.html" style="color:#67D4FF;text-decoration:none">→ 查看七套可切换主题色（含 3 款白肤）的原生实像素画廊（12 张，含选择器与持久化截图）</a> · <a href="../../design/workbench-v2-interactive.html" style="color:#67D4FF;text-decoration:none">可点击交互稿 ↗</a></p>
 <div class="grid">
-    <figure class="card"><a href="01-task-session-gate.png" target="_blank"><img src="01-task-session-gate.png" alt="01-task-session-gate" loading="lazy"/></a><figcaption>01-task-session-gate</figcaption></figure>
-    <figure class="card"><a href="02-diff-with-pinned-gate.png" target="_blank"><img src="02-diff-with-pinned-gate.png" alt="02-diff-with-pinned-gate" loading="lazy"/></a><figcaption>02-diff-with-pinned-gate</figcaption></figure>
-    <figure class="card"><a href="03-diff-unified-all-patch.png" target="_blank"><img src="03-diff-unified-all-patch.png" alt="03-diff-unified-all-patch" loading="lazy"/></a><figcaption>03-diff-unified-all-patch</figcaption></figure>
-    <figure class="card"><a href="04-gate-resolved-and-resumed.png" target="_blank"><img src="04-gate-resolved-and-resumed.png" alt="04-gate-resolved-and-resumed" loading="lazy"/></a><figcaption>04-gate-resolved-and-resumed</figcaption></figure>
-    <figure class="card"><a href="05-selfheal-timeline.png" target="_blank"><img src="05-selfheal-timeline.png" alt="05-selfheal-timeline" loading="lazy"/></a><figcaption>05-selfheal-timeline</figcaption></figure>
-    <figure class="card"><a href="06-steer-sent.png" target="_blank"><img src="06-steer-sent.png" alt="06-steer-sent" loading="lazy"/></a><figcaption>06-steer-sent</figcaption></figure>
-    <figure class="card"><a href="07-composer-modal-filled.png" target="_blank"><img src="07-composer-modal-filled.png" alt="07-composer-modal-filled" loading="lazy"/></a><figcaption>07-composer-modal-filled</figcaption></figure>
-    <figure class="card"><a href="08-after-composer-launch.png" target="_blank"><img src="08-after-composer-launch.png" alt="08-after-composer-launch" loading="lazy"/></a><figcaption>08-after-composer-launch</figcaption></figure>
-    <figure class="card"><a href="09-embedded-pty-terminal.png" target="_blank"><img src="09-embedded-pty-terminal.png" alt="09-embedded-pty-terminal" loading="lazy"/></a><figcaption>09-embedded-pty-terminal</figcaption></figure>
-    <figure class="card"><a href="10-context-capsule.png" target="_blank"><img src="10-context-capsule.png" alt="10-context-capsule" loading="lazy"/></a><figcaption>10-context-capsule</figcaption></figure>
-    <figure class="card"><a href="11-board.png" target="_blank"><img src="11-board.png" alt="11-board" loading="lazy"/></a><figcaption>11-board</figcaption></figure>
-    <figure class="card"><a href="12-code-browser-editor.png" target="_blank"><img src="12-code-browser-editor.png" alt="12-code-browser-editor" loading="lazy"/></a><figcaption>12-code-browser-editor</figcaption></figure>
-    <figure class="card"><a href="13-settings-remote-security.png" target="_blank"><img src="13-settings-remote-security.png" alt="13-settings-remote-security" loading="lazy"/></a><figcaption>13-settings-remote-security</figcaption></figure>
-    <figure class="card"><a href="14-sidebar-collapsed.png" target="_blank"><img src="14-sidebar-collapsed.png" alt="14-sidebar-collapsed" loading="lazy"/></a><figcaption>14-sidebar-collapsed</figcaption></figure>
-    <figure class="card"><a href="15-omni-launcher-modal.png" target="_blank"><img src="15-omni-launcher-modal.png" alt="15-omni-launcher-modal" loading="lazy"/></a><figcaption>15-omni-launcher-modal</figcaption></figure>
-    <figure class="card"><a href="16-detached-diff-window.png" target="_blank"><img src="16-detached-diff-window.png" alt="16-detached-diff-window" loading="lazy"/></a><figcaption>16-detached-diff-window</figcaption></figure>
-    <figure class="card"><a href="17-detached-terminal-window.png" target="_blank"><img src="17-detached-terminal-window.png" alt="17-detached-terminal-window" loading="lazy"/></a><figcaption>17-detached-terminal-window</figcaption></figure>
+    <figure class="card"><a href="01-task-session-gate.png" target="_blank"><img src="01-task-session-gate.png" alt="01-task-session-gate.png" loading="lazy"/></a><figcaption>01-task-session-gate</figcaption></figure>
+    <figure class="card"><a href="02-diff-with-pinned-gate.png" target="_blank"><img src="02-diff-with-pinned-gate.png" alt="02-diff-with-pinned-gate.png" loading="lazy"/></a><figcaption>02-diff-with-pinned-gate</figcaption></figure>
+    <figure class="card"><a href="03-diff-unified-all-patch.png" target="_blank"><img src="03-diff-unified-all-patch.png" alt="03-diff-unified-all-patch.png" loading="lazy"/></a><figcaption>03-diff-unified-all-patch</figcaption></figure>
+    <figure class="card"><a href="04-gate-resolved-and-resumed.png" target="_blank"><img src="04-gate-resolved-and-resumed.png" alt="04-gate-resolved-and-resumed.png" loading="lazy"/></a><figcaption>04-gate-resolved-and-resumed</figcaption></figure>
+    <figure class="card"><a href="05-selfheal-timeline.png" target="_blank"><img src="05-selfheal-timeline.png" alt="05-selfheal-timeline.png" loading="lazy"/></a><figcaption>05-selfheal-timeline</figcaption></figure>
+    <figure class="card"><a href="06-steer-sent.png" target="_blank"><img src="06-steer-sent.png" alt="06-steer-sent.png" loading="lazy"/></a><figcaption>06-steer-sent</figcaption></figure>
+    <figure class="card"><a href="07-composer-modal-filled.png" target="_blank"><img src="07-composer-modal-filled.png" alt="07-composer-modal-filled.png" loading="lazy"/></a><figcaption>07-composer-modal-filled</figcaption></figure>
+    <figure class="card"><a href="08-after-composer-launch.png" target="_blank"><img src="08-after-composer-launch.png" alt="08-after-composer-launch.png" loading="lazy"/></a><figcaption>08-after-composer-launch</figcaption></figure>
+    <figure class="card"><a href="09-embedded-pty-terminal.png" target="_blank"><img src="09-embedded-pty-terminal.png" alt="09-embedded-pty-terminal.png" loading="lazy"/></a><figcaption>09-embedded-pty-terminal</figcaption></figure>
+    <figure class="card"><a href="10-context-capsule.png" target="_blank"><img src="10-context-capsule.png" alt="10-context-capsule.png" loading="lazy"/></a><figcaption>10-context-capsule</figcaption></figure>
+    <figure class="card"><a href="11-board.png" target="_blank"><img src="11-board.png" alt="11-board.png" loading="lazy"/></a><figcaption>11-board</figcaption></figure>
+    <figure class="card"><a href="12-code-browser-editor.png" target="_blank"><img src="12-code-browser-editor.png" alt="12-code-browser-editor.png" loading="lazy"/></a><figcaption>12-code-browser-editor</figcaption></figure>
+    <figure class="card"><a href="13-settings-remote-security.png" target="_blank"><img src="13-settings-remote-security.png" alt="13-settings-remote-security.png" loading="lazy"/></a><figcaption>13-settings-remote-security</figcaption></figure>
+    <figure class="card"><a href="14-sidebar-collapsed.png" target="_blank"><img src="14-sidebar-collapsed.png" alt="14-sidebar-collapsed.png" loading="lazy"/></a><figcaption>14-sidebar-collapsed</figcaption></figure>
+    <figure class="card"><a href="15-omni-launcher-modal.png" target="_blank"><img src="15-omni-launcher-modal.png" alt="15-omni-launcher-modal.png" loading="lazy"/></a><figcaption>15-omni-launcher-modal</figcaption></figure>
+    <figure class="card"><a href="16-detached-diff-window.png" target="_blank"><img src="16-detached-diff-window.png" alt="16-detached-diff-window.png" loading="lazy"/></a><figcaption>16-detached-diff-window</figcaption></figure>
+    <figure class="card"><a href="17-detached-terminal-window.png" target="_blank"><img src="17-detached-terminal-window.png" alt="17-detached-terminal-window.png" loading="lazy"/></a><figcaption>17-detached-terminal-window</figcaption></figure>
+    <figure class="card"><a href="18-dynamic-wf-add-modal.png" target="_blank"><img src="18-dynamic-wf-add-modal.png" alt="18-dynamic-wf-add-modal.png" loading="lazy"/></a><figcaption>18-dynamic-wf-add-modal · 动态 DAG 在线添加节点弹窗（依赖 chips 多选）</figcaption></figure>
+    <figure class="card"><a href="19-dynamic-wf-after-add-done.png" target="_blank"><img src="19-dynamic-wf-after-add-done.png" alt="19-dynamic-wf-after-add-done.png" loading="lazy"/></a><figcaption>19-dynamic-wf-after-add-done · 追加节点后自动执行至全部 done（图 v2）</figcaption></figure>
+    <figure class="card"><a href="20-dynamic-wf-remove-preview.png" target="_blank"><img src="20-dynamic-wf-remove-preview.png" alt="20-dynamic-wf-remove-preview.png" loading="lazy"/></a><figcaption>20-dynamic-wf-remove-preview · 移除节点 bypass 接线影响预览弹窗</figcaption></figure>
+    <figure class="card"><a href="21-dynamic-wf-after-remove-and-retry.png" target="_blank"><img src="21-dynamic-wf-after-remove-and-retry.png" alt="21-dynamic-wf-after-remove-and-retry.png" loading="lazy"/></a><figcaption>21-dynamic-wf-after-remove-and-retry · bypass 移除后重跑目标节点（尝试 2）</figcaption></figure>
 </div>
 </body>
 </html>

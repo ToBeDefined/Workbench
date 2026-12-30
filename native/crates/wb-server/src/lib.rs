@@ -18,6 +18,7 @@ pub mod store;
 pub mod supervisor;
 pub mod types;
 pub mod verify;
+pub mod workflow_edit;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -101,6 +102,7 @@ impl AppState {
         if let Ok(map) = self.supervisor.runtimes.try_lock() {
             for rt in map.values() {
                 rt.flags.cancel_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                rt.cancel_signal.store(true, std::sync::atomic::Ordering::SeqCst);
                 if let Ok(mut g) = rt.driver.try_lock() {
                     if let Some(h) = g.take() { h.close(); }
                 }

@@ -373,6 +373,27 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
             })
             manifest["tasks"][key] = r["taskId"]
 
+        # 5. Dynamic DAG workflow task (autoStart=False, seeded pending nodes; E2E adds/removes/retries live)
+        wf_dir = demo_dir / "wf-workspace"
+        wf_dir.mkdir(parents=True, exist_ok=True)
+        rw = rpc_call(str(sock), "workbench.launch", {
+            "goal": "动态工作流编排演示：基础实现与在线节点增删",
+            "title": "动态 DAG 编排演示（可增删改节点）",
+            "mode": "workflow",
+            "cwd": str(wf_dir),
+            "isolationMode": "in-place",
+            "autoStart": False,
+            "workflowSpec": {
+                "name": "动态编排演示",
+                "maxParallel": 3,
+                "nodes": [
+                    {"id": "impl", "title": "基础模块实现", "kind": "command", "command": "echo base > base.txt"},
+                    {"id": "verify", "title": "独立产物验收", "kind": "command", "command": "test -f base.txt", "dependsOn": ["impl"]},
+                ],
+            },
+        })
+        manifest["tasks"]["dynamicWf"] = rw["taskId"]
+
     ov_final = rpc_call(str(sock), "workbench.overview", {"limit": 50})
     manifest["statuses"] = {m["title"]: m["status"] for m in ov_final.get("missions", [])}
     (demo_dir / "demo.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))

@@ -388,7 +388,8 @@ fn sub_tabs_bar(st: Store) -> View {
         )
         .child(
             text(move || {
-                let n = st_q.ledger.get().open_gates.len();
+                let l = st_q.ledger.get();
+                let n = l.open_gates.len() + l.child_open_gates.len();
                 if n > 0 {
                     k::sh(format!("◆ {n} 个门禁待裁决 · 跨标签置顶"))
                 } else {
@@ -858,10 +859,16 @@ fn tool_state_dot(running: bool, failed: bool) -> View {
 fn gate_strip(st: Store) -> AnyElement {
     let st_cond = st.clone();
     when(
-        move || !st_cond.ledger.get().open_gates.is_empty(),
+        move || {
+            let l = st_cond.ledger.get();
+            !l.open_gates.is_empty() || !l.child_open_gates.is_empty()
+        },
         move || {
             let st_items = st.clone();
             let st_rows = st.clone();
+            let st_child_cond = st.clone();
+            let st_child_items = st.clone();
+            let st_child_rows = st.clone();
             view()
                 .px(px(20.0))
                 .pt(px(10.0))
@@ -872,6 +879,33 @@ fn gate_strip(st: Store) -> AnyElement {
                     |g: &Gate| g.id.clone(),
                     move |g: ReadSignal<Gate>, _| -> AnyElement {
                         gate_card(st_rows.clone(), &g.get()).into_element()
+                    },
+                ))
+                .child(when(
+                    move || !st_child_cond.ledger.get().child_open_gates.is_empty(),
+                    move || {
+                        let st_ci = st_child_items.clone();
+                        let st_cr = st_child_rows.clone();
+                        view()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .pt(px(4.0))
+                            .child(
+                                k::text_label(
+                                    "子任务门禁 · 可直接在此裁决，无需进入子任务",
+                                    11.5,
+                                    t::warn(),
+                                )
+                                .test_id("child-gates-banner"),
+                            )
+                            .child(each(
+                                move || st_ci.ledger.get().child_open_gates,
+                                |g: &Gate| g.id.clone(),
+                                move |g: ReadSignal<Gate>, _| -> AnyElement {
+                                    gate_card(st_cr.clone(), &g.get()).into_element()
+                                },
+                            ))
+                            .into_element()
                     },
                 ))
         },
@@ -947,7 +981,8 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                     if st_b.busy_gate.get() == g_id {
                         return;
                     }
-                    st_b.resolve_gate(&g_id, &choice_id, &digest, rev);
+                    let note = st_b.gate_note_signal(&g_id).get();
+                    st_b.resolve_gate_with_note(&g_id, &choice_id, &digest, rev, &note);
                 },
             )
             .into_element(),
@@ -957,6 +992,13 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
     let st_badge = st.clone();
     let gid_badge = g.id.clone();
     let summary = g.summary.clone();
+    let show_note_input = matches!(g.kind.as_str(), "input_request" | "verify_required");
+    let note_sig_field = st.gate_note_signal(&g.id);
+    let note_placeholder = if g.kind == "verify_required" {
+        "在此输入验收命令（每行一条，如 cargo test 或 ./verify.sh），然后点击「补充命令后重验」"
+    } else {
+        "在此输入回复文本后点击「提交输入」（留空则使用预填内容）"
+    };
     let title = if g.title.is_empty() {
         "门禁审批请求".to_string()
     } else {
@@ -1006,6 +1048,15 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                         .select_text(),
                 ),
             )
+        })
+        .when(show_note_input, move |v| {
+            v.child(k::text_field(
+                note_sig_field,
+                note_placeholder,
+                &format!("input-gate-note-{}", g.id),
+                true,
+                54.0,
+            ))
         })
         .child(
             view()

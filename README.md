@@ -60,13 +60,13 @@ make verify
 
 通过时最后一行输出：`ALL_OFFLINE_VERIFICATION_PASSED`。它会自动跑完：
 
-1. Rust `wb-server`、`wb`、`wb-stdio-bridge` 构建与全 workspace 测试（含真实 SQLite WAL、git worktree、假 omp RPC v2、假 ACP stdio 集成测试与 UTF-8 边界回归单测）。
+1. Rust `wb-server`、`wb`、`wb-stdio-bridge` 构建与全 workspace 测试（含真实 SQLite WAL、git worktree、假 omp RPC v2、假 ACP stdio 集成测试、动态 DAG 规划器与 `workflow.mutate` 原子/CAS/幂等测试、真实二进制 `SIGKILL` 崩溃恢复测试与 UTF-8 边界回归单测）。
 2. NSH 桌面客户端纯度门禁（`cargo tree` 零 `quickjs`/`nsh-js`、源码零 `web_view(` 调用）与全部 `cargo test`（单元测试、纯 Rust `Headless` UI 交互测试、实时推送订阅与流式增量集成测试、真 PTY 终端测试、UDS 断线重连测试、真实 TLS WSS+DPoP+Scope+TOTP 提权安全集成测试）。
 3. `dist/desktop/Workbench.app` 打包、`codesign --verify`、`otool -L` 确认无 `WebKit`/`JavaScriptCore` 链接，以及 `.app` 二进制 `--self-test`（不弹窗自检连 Server）。
 4. `wb` CLI 通过 UDS 做 `doctor` / `launch` / `overview` 冒烟测试，并刷新 `contracts/wb-server-schemas.json`。
 5. Tern Luau 插件 7 个单测、`smoke` 与 `typecheck`。
 
-此外，`bash apps/desktop/scripts/verify-e2e.sh` 会在真实 AppKit 离屏宿主上跑 7 个端到端交互场景并产出 17 张像素截图（首次需用 `apps/desktop/scripts/setup-nsh-cli.sh` 准备隔离的 NSH 0.11.1 CLI，不覆盖全局 `nsh`）。
+此外，`bash apps/desktop/scripts/verify-e2e.sh` 会在真实 AppKit 离屏宿主上跑 **11 个平台测试场景**（`App.test.tsx` 1 + 主 E2E 7 + 主题预设 2 + 动态工作流 DAG 1）并产出 **21 张主像素截图 + 12 张主题截图**（首次需用 `apps/desktop/scripts/setup-nsh-cli.sh` 准备隔离的 NSH 0.11.1 CLI，不覆盖全局 `nsh`）。
 
 ## 如何运行工作台
 
@@ -74,6 +74,7 @@ make verify
 
 当前机器已按推荐的方式 A 安装完成；如需重装或升级二进制，重新运行 `bash scripts/install-local.sh` 即可。当前已就绪的组件：
 - 后台常驻 Rust Server（launchd 服务 `dev.workbench.server`）：`~/.workbench/bin/wb-server`，socket 位于 `~/.workbench/wb.sock`（开机自启、崩溃自动拉起）。
+- **升级生效提示**：本仓库代码更新后，需运行一次 `make install-local`（会重装二进制、重启后台 launchd `wb-server` 并同步 `.app`）让新 RPC（如 `workflow.mutate` / `workflow.getGraph`）与启动恢复逻辑在常驻后台进程生效。未重启旧后台前，桌面 App 的 DAG 页会自动降级为只读展示并给出明确提示，不会报错或崩溃。
 - 原生桌面 App：`~/Applications/Workbench.app`（**双击即可打开**并连上后台）。
 - Tern 插件已热重载并 `ready`：在 Tern 命令面板执行 `Workbench: Open Attention Inbox`（打开 Mission Control）或 `Workbench: Open Cockpit in New Tern Window`（新开独立窗口），快捷键 `ctrl+alt+space` 打开 Omni。
 - Tern 原生 ACP 聊天：运行 `/Applications/Tern.app/Contents/MacOS/tern acp wb-omp`，或在 Tern 的 agent 选择器中选择 `Workbench (Rust Server native bridge)`。
@@ -95,14 +96,28 @@ bash apps/desktop/scripts/build-app.sh
 
 ```bash
 cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock doctor
-cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock launch --goal "修复 result 使其等于 42 并通过验收" --cwd /path/to/repo
+cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock launch --goal "修复 result 使其等于 42 并通过验收" --cwd /path/to/repo --isolation worktree --autonomy A3
+# 动态工作流 DAG 在线编辑（先查看图版本与节点，再增/删/重跑）：
+cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow show --task <taskId>
+cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow add --task <taskId> --node sec_scan --kind command --command "./scripts/sec-scan.sh" --after impl
+cargo run --manifest-path native/Cargo.toml -p wb-server --bin wb -- --socket ~/.workbench/wb.sock workflow retry --task <taskId> --node verify --downstream
 ```
+
+### 3.5 动态工作流 DAG（在线增删改、重跑与子门禁裁决）
+
+1. **桌面端（NSH 原生）**：选中任意工作流任务 → 顶部「计划与上下文」→「工作流 DAG」子标签：
+   - 右上角 `+ 添加节点`：填写标题、类型（命令验证 / 智能体实现）、命令或 Goal，点击依赖 chip 选择前置节点（或一键「接在末端之后」「并行起点」），保存后单事务写入并立即唤醒调度。
+   - 每张节点卡支持 `编辑`（`pending`/`failed`/`done` 等可编辑态，已完成节点修改需勾选「保存后立即重跑」）、`重跑`（仅重跑该节点，保留其它已完成节点）、`移除`（弹窗实时预览 `bypass` 下游接线影响后确认，软删除保留历史审计）、运行中节点的 `插话纠偏`。
+   - 顶部「并发上限」可在线调整 `maxParallel`；图版本号 `图 vN` 实时显示。若两个窗口同时编辑同一工作流，`expectedGraphVersion` 乐观锁（CAS）会拒绝后到的过期写并提示版本冲突、保留你的草稿，确认后再次保存即可。
+   - 子任务预算/权限门禁会直接出现在父任务顶部 `子任务门禁` 区域，无需跳进子任务即可裁决；`verify_required`（无验收命令）门禁可在卡片备注框填入验收命令后点「补充命令后重验」，或显式确认「接受未验证交付」。
+2. **CLI**：使用上面的 `wb workflow show / add / remove / retry / parallel`（支持 `--ver <expectedGraphVersion>` 做 CAS）。
+3. **RPC**：`workflow.getGraph`（`local:read`，返回合并拓扑与运行态的 `nodes`、`graphVersion`、`layers`、`maxParallel`）与 `workflow.mutate`（`task:submit`，批量 `ops` 单事务提交、幂等键去重、版本 CAS，返回 `rewiredEdges`/`warnings`/`parentShouldRun`）。
 
 ### 4. 重跑真机移动验证 / 生成 UI 审查截图
 
 ```bash
 make verify-live-mobile
-# 生成真实 AppKit 离屏像素截图画廊（7 个交互场景 + 17 张 PNG，输出目录可指定）：
+# 生成真实 AppKit 离屏像素截图画廊（11 个平台测试场景 + 21 张主 PNG + 12 张主题 PNG，输出目录可指定）：
 bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-nsh-gallery
 # 或直接打开带丰富演示任务的 App 体验：
 bash scripts/run-demo.sh
@@ -112,6 +127,7 @@ bash scripts/run-demo.sh
 
 - **现行桌面实现文档（NSH 纯 Rust 客户端）**：[nsh-desktop-client-implementation.md](docs/architecture/nsh-desktop-client-implementation.md)
 - **移动流水线与 DAG 工作流**：[mobile-and-workflow-pipeline.md](docs/architecture/mobile-and-workflow-pipeline.md)
+- **动态工作流 DAG 与核心链路审查核销**：[dynamic-workflow-design.md](docs/architecture/dynamic-workflow-design.md) · [core-chain-and-workflow-audit.md（含逐项修复核销表）](docs/qa/core-chain-and-workflow-audit.md)
 - **NSH 真实运行截图画廊**：[docs/screenshots/nsh/gallery.html](docs/screenshots/nsh/gallery.html) · [七套主题色原生实像素画廊（含 3 款白肤）](docs/screenshots/nsh/themes/index.html)
 - **现行品牌 / UI / 交互设计交付（v2）**：[高保真 UI 设计稿 HTML](docs/design/workbench-v2-ui-design.html) · [可点击交互稿 HTML](docs/design/workbench-v2-interactive.html) · [设计与交互规范](docs/design/workbench-v2-design-system.md) · [设计稿 PNG 预览](docs/design/ui-previews-v2/)
 - **协议与 RPC 契约**：[protocol-and-rpc-contract.md](docs/architecture/protocol-and-rpc-contract.md)
@@ -124,7 +140,7 @@ bash scripts/run-demo.sh
 ## 关于语言与仓库中残留的少量 JS 文件说明
 
 - **产品代码语言**：后端 `native/` 与桌面 App `apps/desktop` **均为 100% Rust**；`clients/tern-plugin` 是 Tern 插件沙箱的 Luau 薄客户端（Tern 只支持 Luau 插件）。仓库内没有任何 Go 代码，也没有 Web 前端。
-- **仅有的两个 `.test.tsx` 是什么？** `apps/desktop/App.test.tsx` 与 `apps/desktop/e2e/workbench_e2e.test.tsx` 是 NSH 官方测试器（`nsh test --target macos --headless`）的**测试驱动脚本**（写几步模拟点击/输入/截图命令），只被测试 CLI 在测试时读取，**不会被打进 `.app`，也不会在产品进程运行**；产品二进制零 JavaScript 引擎、零 JS 代码。
+- **仓库里的少量 `.test.tsx` 是什么？** 共 4 个测试驱动脚本：`apps/desktop/App.test.tsx` 以及 `apps/desktop/e2e/` 下的 `workbench_e2e.test.tsx`、`theme_presets.test.tsx`、`workflow_dynamic_e2e.test.tsx`。它们是 NSH 官方测试器（`nsh test --target macos --headless`）的**测试驱动脚本**（只写模拟点击/输入/截图步骤），只被测试 CLI 在测试时读取，**不会被打进 `.app`，也不会在产品进程运行**；产品二进制零 JavaScript 引擎、零 JS 代码。
 - **仓库里为什么还有少量 `.js` / `.mjs`？** 全部只剩两类非产品资产，已在 `.gitattributes` 标记 `linguist-vendored`：
   1. `evals/`：Super-agent 评测基准数据集里故意带 bug 的 JS 被测小工程（`src/index.js`）与评测判分脚本（`hidden-checks/*.mjs`），相当于测试语料（详见 `evals/README.md`），不编译也不进入运行时。
   2. `docs/design/assets/js/`：早期 HTML 流程图与静态设计稿页面用的浏览器脚本（详见 `docs/design/README.md`），属于本地静态文档，不参与任何产品功能。现行 NSH 桌面 UI 实拍请看 `docs/screenshots/nsh/gallery.html`。

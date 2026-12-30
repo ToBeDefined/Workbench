@@ -414,5 +414,6 @@ pub fn export_json_schemas() -> Value {
         "mobileRunResult": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileRunResult)).unwrap_or(Value::Null),
         "workflowNodeSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowNodeSpec)).unwrap_or(Value::Null),
         "workflowSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowSpec)).unwrap_or(Value::Null),
+        "workflowGraphOp": serde_json::to_value(schemars::schema_for!(crate::workflow_edit::GraphOp)).unwrap_or(Value::Null),
     })
 }

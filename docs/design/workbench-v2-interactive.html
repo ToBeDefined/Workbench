@@ -534,7 +534,7 @@ body { background: #0B0A09; }
   <span style="flex:1"></span>
   <a class="nav-a" href="./workbench-v2-ui-design.html">← 视觉设计稿</a>
   <a class="nav-a" href="../screenshots/nsh/themes/index.html">原生主题实拍 ↗</a>
-  <a class="nav-a" href="../screenshots/nsh/gallery.html">17 张画廊 ↗</a>
+  <a class="nav-a" href="../screenshots/nsh/gallery.html">21 张画廊 ↗</a>
 </div>
 
 <div class="proto-stage">
@@ -838,6 +838,8 @@ const state = {
   diffAll: false,
   diffLayout: "split",
   ctxSub: "capsule",
+  wfDraft: { open: false, mode: "add", id: "", origId: "", title: "", kind: "command", command: "", goal: "", deps: [], rerun: false },
+  wfRemove: { open: false, id: "" },
   capsuleTarget: "acp-claude",
   capsulePreview: null,
   mobileOs: "ios",
@@ -930,7 +932,9 @@ function logoTile(size = 24) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 128 128" style="flex-shrink:0;border-radius:${Math.max(4, Math.round(size * 0.23))}px"><use href="#i-logo-tile"/></svg>`;
 }
 function selTask() {
-  return state.tasks.find(t => t.id === state.selectedId) || null;
+  const t = state.tasks.find(t => t.id === state.selectedId) || null;
+  if (t) ensureWfGraph(t);
+  return t;
 }
 function setStageAll(t, states) { t.stages = states.slice(0, 4); }
 
@@ -1543,7 +1547,8 @@ function detailSkeleton(dt) {
     return `<div style="display:flex;flex-direction:column;flex:1;min-height:0;gap:10px">
       <div><div class="seg" id="ctx-sub-seg">
         <button class="seg-item" data-ctx-sub="hyp">假设账本</button>
-        <button class="seg-item" data-ctx-sub="plan">计划与 DAG</button>
+        <button class="seg-item" data-ctx-sub="plan">执行计划</button>
+        <button class="seg-item" data-ctx-sub="dag">动态 DAG 工作流</button>
         <button class="seg-item" data-ctx-sub="capsule">跨 Harness 胶囊</button>
       </div></div>
       <div id="ctx-content-holder" style="flex:1;min-height:0;overflow:auto"></div>
@@ -1778,6 +1783,8 @@ function renderContextDynamic(t) {
         return `<div class="card" style="padding:10px 12px;background:var(--sub-card);display:flex;justify-content:space-between;align-items:center"><span style="font-size:12.5px">${done ? "✓" : "○"} ${s}</span>${statusPill(done ? "done" : (t.stages[i] === "active" ? "running" : (t.stages[i] === "blocked" ? "waiting_gate" : "ready")))}</div>`;
       }).join("")}
     </div>`;
+  } else if (state.ctxSub === "dag") {
+    h.innerHTML = renderWfDagHTML(t);
   } else {
     const preview = state.capsulePreview || capsuleMarkdown(t);
     h.innerHTML = `<div style="display:grid;grid-template-columns:1fr 1.15fr;gap:14px;min-height:100%">
@@ -2058,7 +2065,7 @@ function shotZoomModalHTML() {
 
 let lastModalKey = "";
 function renderModals(force = false) {
-  const key = [state.omniOpen, state.composerOpen, state.stepUpOpen, state.draftMrOpen, state.shotZoom, state.compIso, state.compMode, state.compProfile, state.compDriver].join("|");
+  const key = [state.omniOpen, state.composerOpen, state.stepUpOpen, state.draftMrOpen, state.shotZoom, state.compIso, state.compMode, state.compProfile, state.compDriver, state.wfDraft.open, state.wfRemove.open, state.wfRemove.id].join("|");
   if (!force && key === lastModalKey) return;
   lastModalKey = key;
   const root = document.getElementById("modal-root");
@@ -2068,6 +2075,8 @@ function renderModals(force = false) {
   if (state.stepUpOpen) html += stepUpModalHTML();
   if (state.draftMrOpen) html += draftMrModalHTML();
   if (state.shotZoom) html += shotZoomModalHTML();
+  if (state.wfDraft.open) html += wfNodeModalHTML();
+  if (state.wfRemove.open) html += wfRemoveModalHTML();
   root.innerHTML = html;
   if (state.omniOpen) {
     const el = document.getElementById("input-omni-goal");
@@ -2813,6 +2822,8 @@ document.addEventListener("click", e => {
     else if (k === "stepup") state.stepUpOpen = false;
     else if (k === "mr") state.draftMrOpen = false;
     else if (k === "shot") state.shotZoom = false;
+    else if (k === "wfnode") state.wfDraft.open = false;
+    else if (k === "wfremove") state.wfRemove.open = false;
     renderModals(true);
     return;
   }
@@ -2820,6 +2831,7 @@ document.addEventListener("click", e => {
   const btn = e.target.closest("[data-act]");
   if (!btn) return;
   const act = btn.dataset.act;
+  if (handleWfAction(act, btn.dataset)) return;
 
   switch (act) {
     case "select-task":
@@ -3072,6 +3084,10 @@ document.addEventListener("input", e => {
   else if (id === "comp-goal") { state.compGoal = e.target.value; }
   else if (id === "comp-cwd") { state.compCwd = e.target.value; }
   else if (id === "comp-verify") { state.compVerify = e.target.value; }
+  else if (id === "wf-draft-id") { state.wfDraft.id = e.target.value; }
+  else if (id === "wf-draft-title") { state.wfDraft.title = e.target.value; }
+  else if (id === "wf-draft-command") { state.wfDraft.command = e.target.value; }
+  else if (id === "wf-draft-goal") { state.wfDraft.goal = e.target.value; }
   else if (id === "stepup-input") {
     state.stepUpCode = e.target.value.replace(/\D/g, "").slice(0, 6);
     e.target.value = state.stepUpCode;
@@ -3209,6 +3225,7 @@ function applyUrlPreset() {
   if (st === "diff") { state.selectedId = "t_gate"; state.detailTab = "changes"; }
   else if (st === "mobile") { state.selectedId = "t_ios"; state.detailTab = "verify"; }
   else if (st === "capsule") { state.selectedId = "t_selfheal"; state.detailTab = "context"; state.ctxSub = "capsule"; state.capsulePreview = capsuleMarkdown(selTask()); }
+  else if (st === "dag") { state.selectedId = "t_selfheal"; state.detailTab = "context"; state.ctxSub = "dag"; }
   else if (st === "pool") { state.activeTab = "pool"; }
   else if (st === "omni") { state.omniOpen = true; state.omniGoal = "给结算确认页补上 3D Secure 验证回跳处理，防止重复扣款，并在 iOS 模拟器跑通点击验收"; }
   else if (st === "drawer") { state.showDrawer = true; }
@@ -3329,7 +3346,47 @@ async function runSelfTest() {
     document.querySelector('.proto-theme-btn[data-theme-preset="glacier"]').click();
     assert(getComputedStyle(document.getElementById("proto-app")).getPropertyValue("--accent").trim().toLowerCase() === "#38bdf8", "glacier dark preset restores cyan-blue accent");
 
-    out.textContent = "SELFTEST_PASS — 全部 9 组交互流程断言通过（共 " + checks.length + " 条断言）";
+    // Group 10: dynamic DAG editing (add -> run only new node -> cycle guard -> bypass remove -> retry)
+    state.selectedId = "t_selfheal"; state.activeTab = "task"; state.detailTab = "context"; state.ctxSub = "dag";
+    renderMain(true); refreshAll();
+    const tWf = selTask();
+    ensureWfGraph(tWf);
+    assert(document.querySelector('[data-ctx-sub="dag"]') && document.querySelector('[data-ctx-sub="dag"]').classList.contains("on"), "dynamic DAG subtab selected and rendered");
+    assert(tWf.wfNodes.length === 3 && tWf.wfGraphVersion === 1, "initial 3-node workflow DAG at v1");
+    document.querySelector('[data-act="wf-add"]').click();
+    assert(state.wfDraft.open && !!document.getElementById("wf-draft-title"), "add node modal opened from DAG header");
+    document.getElementById("wf-draft-id").value = "sec_scan_ui"; document.getElementById("wf-draft-id").dispatchEvent(new Event("input", { bubbles: true }));
+    document.getElementById("wf-draft-title").value = "安全依赖扫描"; document.getElementById("wf-draft-title").dispatchEvent(new Event("input", { bubbles: true }));
+    document.getElementById("wf-draft-command").value = "./scan.sh --ci"; document.getElementById("wf-draft-command").dispatchEvent(new Event("input", { bubbles: true }));
+    document.getElementById("btn-wf-save-node").click();
+    assert(!state.wfDraft.open && tWf.wfGraphVersion === 2 && tWf.wfNodes.some(n => n.id === "sec_scan_ui"), "addNode persisted locally and bumped graph to v2");
+    const newNode = tWf.wfNodes.find(n => n.id === "sec_scan_ui");
+    await waitFor(() => newNode.status === "done", 5000, "appended node auto-runs to done");
+    assert(tWf.wfNodes.filter(n => n.id !== "sec_scan_ui").every(n => n.attempt === 1 && n.status === "done"), "pre-existing done nodes NOT re-run when appending a node");
+
+    // Cycle rejection: make impl depend on verify (verify depends on sec_check depends on impl)
+    document.getElementById("wf-edit-impl").click();
+    document.getElementById("wf-dep-chip-verify").click();
+    document.getElementById("btn-wf-save-node").click();
+    assert(state.wfDraft.open === true && tWf.wfGraphVersion === 2, "cycle-inducing edit rejected with modal kept open and version unchanged");
+    assert(tWf.wfNodes.find(n => n.id === "impl").dependsOn.length === 0, "original graph untouched after rejected cycle op");
+    state.wfDraft.open = false; renderModals(true);
+
+    // Remove middle node sec_check with bypass: verify.dependsOn should become ['impl'] and stay done
+    document.getElementById("wf-rm-sec_check").click();
+    assert(state.wfRemove.open && document.getElementById("wf-rm-preview").textContent.includes("独立命令复验"), "remove modal shows bypass preview mentioning downstream node");
+    document.getElementById("btn-wf-confirm-remove").click();
+    const verNode = tWf.wfNodes.find(n => n.id === "verify");
+    assert(!tWf.wfNodes.some(n => n.id === "sec_check") && verNode.dependsOn.join(",") === "impl", "bypass remove rewired verify dependency from sec_check to impl");
+    assert(verNode.status === "done" && verNode.attempt === 1, "downstream done node status preserved after upstream removal");
+
+    // Retry only impl -> attempt becomes 2 while verify attempt stays 1
+    document.getElementById("wf-retry-impl").click();
+    const implNode = tWf.wfNodes.find(n => n.id === "impl");
+    await waitFor(() => implNode.attempt === 2 && implNode.status === "done", 5000, "retried impl node finishes attempt 2");
+    assert(implNode.status === "done" && verNode.attempt === 1, "retryNode ran only target node and left downstream done node attempt at 1");
+
+    out.textContent = "SELFTEST_PASS — 全部 10 组交互流程断言通过（共 " + checks.length + " 条断言）";
     state.themeId = "glacier"; window.__SELFTEST_DONE__ = "PASS";
   } catch (err) {
     out.style.color = "#FF8A8A"; out.style.borderColor = "#FF8A8A";
@@ -3344,6 +3401,350 @@ async function runSelfTest() {
     setTimeout(runSelfTest, 50);
   }
 })();
+
+
+// Dynamic DAG workflow prototype module (mirrors wb-server workflow.mutate semantics in local state).
+
+function ensureWfGraph(t) {
+  if (!t) return;
+  if (typeof t.wfGraphVersion !== "number") t.wfGraphVersion = 1;
+  if (typeof t.wfMaxParallel !== "number") t.wfMaxParallel = 3;
+  if (!Array.isArray(t.wfNodes)) {
+    const baseDone = t.status === "done";
+    t.wfNodes = [
+      { id: "impl", title: "理解与代码实现", kind: "agent", status: baseDone ? "done" : "pending", attempt: baseDone ? 1 : 0, dependsOn: [], command: "", goal: "修复支付网关重试幂等", summary: baseDone ? "PaymentGateway 幂等与退避已写入集成工作区" : "等待调度" },
+      { id: "sec_check", title: "契约与防篡改检查", kind: "command", status: baseDone ? "done" : "pending", attempt: baseDone ? 1 : 0, dependsOn: ["impl"], command: "git diff --check && test -f guard.spec", goal: "", summary: baseDone ? "受保护脚本未篡改，diff 检查通过" : "" },
+      { id: "verify", title: "独立命令复验", kind: "command", status: baseDone ? "done" : "pending", attempt: baseDone ? 1 : 0, dependsOn: ["sec_check"], command: "./verify.sh", goal: "", summary: baseDone ? "result=42 · 14 assertions passed" : "" },
+    ];
+  }
+}
+
+function wfNodeStatusPill(st) {
+  const map = { done: ["已完成", "pill-ok"], running: ["运行中", "pill-accent"], pending: ["待执行", "pill"], failed: ["失败", "pill-bad"], skipped: ["已跳过", "pill"], waiting_gate: ["待门禁裁决", "pill-warn"] };
+  const it = map[st] || ["待执行", "pill"];
+  return `<span class="pill ${it[1]}" style="${it[1] === "pill" ? "background:var(--sub-card);color:var(--text-sec);border-color:var(--hairline)" : ""}">${it[0]}</span>`;
+}
+
+function wfHasCycle(nodes) {
+  const indeg = {};
+  const ids = new Set(nodes.map(n => n.id));
+  nodes.forEach(n => { indeg[n.id] = (n.dependsOn || []).filter(d => ids.has(d)).length; });
+  const q = nodes.filter(n => indeg[n.id] === 0).map(n => n.id);
+  let seen = 0;
+  while (q.length) {
+    const cur = q.shift(); seen++;
+    nodes.forEach(n => {
+      if ((n.dependsOn || []).includes(cur)) {
+        indeg[n.id]--;
+        if (indeg[n.id] === 0) q.push(n.id);
+      }
+    });
+  }
+  return seen !== nodes.length;
+}
+
+function wfLeafIds(nodes, excludeId = "") {
+  const active = nodes.filter(n => n.id !== excludeId);
+  const depSet = new Set(active.flatMap(n => (n.dependsOn || []).filter(d => d !== excludeId)));
+  return active.filter(n => !depSet.has(n.id)).map(n => n.id);
+}
+
+function wfBypassRewirePreview(nodes, removeId) {
+  const target = nodes.find(n => n.id === removeId);
+  if (!target) return ["目标节点已不在当前图中"];
+  const ups = (target.dependsOn || []).filter(u => nodes.some(n => n.id === u && u !== removeId));
+  const lines = [`• 移除「${target.title}」（${target.id}）`];
+  let affected = 0;
+  for (const n of nodes) {
+    if (n.id === removeId || !(n.dependsOn || []).includes(removeId)) continue;
+    affected++;
+    const nd = [];
+    for (const d of n.dependsOn) {
+      if (d === removeId) { for (const u of ups) if (!nd.includes(u) && u !== n.id) nd.push(u); }
+      else if (!nd.includes(d)) nd.push(d);
+    }
+    lines.push(`• ${n.title} 的新依赖将变为：${nd.length ? nd.join("、") : "无（转为并行起点）"}`);
+  }
+  if (!affected) lines.push("• 当前没有其他节点依赖它，移除后不影响下游接线。");
+  lines.push("• 采用 bypass 自动接线；已完成下游节点不会被自动重置（软删除保留审计）。");
+  return lines;
+}
+
+function renderWfDagHTML(t) {
+  ensureWfGraph(t);
+  const mpOpts = [1, 2, 3, 4, 6, 8];
+  return `<div class="card" style="padding:18px;display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+      <div style="font-size:14px;font-weight:700">工作流 DAG · 动态编排</div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="pill pill-cyan" id="wf-ver-pill">图 v${t.wfGraphVersion}</span>
+        <button class="btn btn-primary btn-sm" data-act="wf-add">+ 添加节点</button>
+        <button class="btn btn-ghost btn-sm" data-act="wf-add-root">并行起点添加</button>
+      </div>
+    </div>
+    <div class="muted" style="font-size:11.5px">集成工作区 <span class="mono">${esc(t.cwd)}</span>（跨节点共享成果与父级写租约） · 支持 insertAfter/before 接线预览、bypass 移除接线、done 后追加只跑新节点</div>
+    <div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--text-sec)">
+      <span>并发上限</span>
+      <div class="seg">${mpOpts.map(v => `<button class="seg-item ${t.wfMaxParallel === v ? "on" : ""}" data-act="wf-mp" data-v="${v}" id="wf-mp-${v}">${v} 路</button>`).join("")}</div>
+      <span class="muted" style="margin-left:8px;font-size:11px">已完成 ${t.wfNodes.filter(n => n.status === "done").length}/${t.wfNodes.length} 节点 · 已完成节点不自动重跑</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px" id="wf-node-list">
+      ${t.wfNodes.map(n => `<div class="card" data-wf-card="${esc(n.id)}" style="padding:13px 14px;background:var(--sub-card);display:flex;flex-direction:column;gap:7px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="pill pill-accent">${n.kind === "agent" ? "智能体实现" : "命令验证"}</span>
+            <span style="font-weight:600;font-size:12.5px;color:var(--text)">${esc(n.title)}</span>
+            <span class="mono muted" style="font-size:10.5px">尝试 ${n.attempt}</span>
+          </div>
+          ${wfNodeStatusPill(n.status)}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted)">
+          <span>依赖</span>
+          ${n.dependsOn.length ? n.dependsOn.map(d => `<span class="chip" style="font-size:10.5px">${esc(d)}</span>`).join("") : '<span class="muted" style="font-size:10.8px">并行起点（无前置依赖）</span>'}
+        </div>
+        ${n.command ? `<div class="well-box mono" style="padding:7px 10px;font-size:11px">$ ${esc(n.command)}</div>` : ""}
+        ${n.summary ? `<div style="font-size:11.5px;color:var(--text-sec)">${esc(n.summary)}</div>` : ""}
+        <div style="display:flex;align-items:center;gap:6px">
+          ${n.status !== "running" ? `<button class="btn btn-secondary btn-xs" data-act="wf-edit" data-nid="${esc(n.id)}" id="wf-edit-${esc(n.id)}">编辑</button>` : ""}
+          ${n.status !== "running" ? `<button class="btn btn-primary btn-xs" data-act="wf-retry" data-nid="${esc(n.id)}" id="wf-retry-${esc(n.id)}">重跑</button>` : ""}
+          ${n.status !== "running" ? `<button class="btn btn-ghost btn-xs" data-act="wf-rm" data-nid="${esc(n.id)}" id="wf-rm-${esc(n.id)}">移除</button>` : `<span class="muted" style="font-size:11px">执行中可去子任务插话或先取消节点</span>`}
+        </div>
+      </div>`).join("")}
+    </div>
+  </div>`;
+}
+
+function wfNodeModalHTML() {
+  const d = state.wfDraft;
+  const allNodes = (selTask() && selTask().wfNodes) || [];
+  const candDeps = allNodes.filter(n => n.id !== (d.origId || ""));
+  const segKind = [["command", "命令验证"], ["agent", "智能体实现"]].map(([v, l]) =>
+    `<button class="seg-item ${d.kind === v ? "on" : ""}" data-act="wf-draft-kind" data-v="${v}">${l}</button>`).join("");
+  return `<div class="overlay" data-overlay="wfnode">
+    <div class="modal" style="width:660px" data-modal-box="wfnode">
+      <div class="modal-head"><div><div class="modal-title">动态工作流节点编辑</div><div class="modal-sub">版本 CAS 冲突保护 · 批量 ops 单事务原子生效 · 已完成节点保留</div></div><button class="btn btn-ghost btn-sm" data-act="wf-node-close" id="btn-close-wf-node">✕</button></div>
+      <div class="modal-body" style="max-height:560px;overflow:auto;gap:12px">
+        ${d.mode === "add" ? `<div class="field"><div class="field-label">节点 ID（留空自动生成）</div><input class="input mono" id="wf-draft-id" value="${esc(d.id)}" placeholder="例如 sec_scan"></div>` : `<div class="chip">正在编辑节点：${esc(d.origId)}</div>`}
+        <div class="field"><div class="field-label">节点标题 *</div><input class="input" id="wf-draft-title" value="${esc(d.title)}" placeholder="例如 安全依赖扫描"></div>
+        <div class="field-row"><span class="field-label">节点类型</span><div class="seg">${segKind}</div></div>
+        <div class="field"><div class="field-label">执行命令（command 类型；留空继承父级验收命令）</div><input class="input mono" id="wf-draft-command" value="${esc(d.command)}" placeholder="例如 ./verify.sh 或 cargo test"></div>
+        <div class="field"><div class="field-label">节点目标 Goal（agent 类型职责说明）</div><textarea class="input" id="wf-draft-goal" style="min-height:56px" placeholder="说明此节点要完成什么、交付什么证据">${esc(d.goal)}</textarea></div>
+        <div class="field" style="gap:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <span class="field-label">依赖前置节点（点击切换）</span>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-ghost btn-xs" data-act="wf-deps-tail">接在末端之后</button>
+              <button class="btn btn-ghost btn-xs" data-act="wf-deps-root" id="wf-deps-root">并行起点</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${candDeps.map(n => `<button class="chip" data-act="wf-draft-dep" data-dep="${esc(n.id)}" id="wf-dep-chip-${esc(n.id)}" style="cursor:pointer;${d.deps.includes(n.id) ? "border-color:var(--accent);background:rgba(56,189,248,.16);color:var(--accent-soft)" : "background:var(--sub-card);color:var(--text-sec)"}">${esc(n.title)} (${esc(n.id)})</button>`).join("")}
+          </div>
+        </div>
+        ${d.mode === "edit" ? `<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;color:var(--text)" id="wf-toggle-rerun"><input type="checkbox" id="wf-draft-rerun" ${d.rerun ? "checked" : ""} style="accent-color:var(--accent)"> 保存后立即重跑此节点（已完成的下游默认保留不重跑）</label>` : ""}
+      </div>
+      <div class="modal-foot" style="justify-content:space-between">
+        <span class="muted" style="font-size:11px">循环依赖与非法依赖会在服务端校验并整批拒绝</span>
+        <div style="display:flex;gap:8px"><button class="btn btn-secondary" data-act="wf-node-close">取消</button><button class="btn btn-primary" data-act="wf-node-save" id="btn-wf-save-node">保存并生效</button></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function wfRemoveModalHTML() {
+  const t = selTask();
+  ensureWfGraph(t);
+  const preview = wfBypassRewirePreview(t.wfNodes, state.wfRemove.id);
+  return `<div class="overlay" data-overlay="wfremove">
+    <div class="modal" style="width:560px" data-modal-box="wfremove">
+      <div class="modal-head"><div><div class="modal-title">确认移除工作流节点</div><div class="modal-sub">bypass 自动接线预览 · 软删除保留历史审计</div></div><button class="btn btn-ghost btn-sm" data-act="wf-remove-close" id="btn-cancel-wf-remove-x">✕</button></div>
+      <div class="modal-body" style="gap:12px">
+        <div style="font-size:13px;font-weight:700" id="wf-rm-target-text">目标节点：${esc(state.wfRemove.id)}</div>
+        <div class="well-box" id="wf-rm-preview" style="font-family:var(--sans);font-size:12px;line-height:1.75">${preview.map(esc).join("<br>")}</div>
+      </div>
+      <div class="modal-foot" style="justify-content:flex-end">
+        <div style="display:flex;gap:8px"><button class="btn btn-secondary" data-act="wf-remove-close" id="btn-cancel-wf-remove">取消</button><button class="btn btn-danger" data-act="wf-remove-confirm" id="btn-wf-confirm-remove">确认移除并接线</button></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function syncWfDraftFromDOM() {
+  const d = state.wfDraft;
+  const g = id => document.getElementById(id);
+  if (g("wf-draft-id")) d.id = g("wf-draft-id").value;
+  if (g("wf-draft-title")) d.title = g("wf-draft-title").value;
+  if (g("wf-draft-command")) d.command = g("wf-draft-command").value;
+  if (g("wf-draft-goal")) d.goal = g("wf-draft-goal").value;
+  if (g("wf-draft-rerun")) d.rerun = g("wf-draft-rerun").checked;
+}
+
+async function wfSimulateNodes(t, nodeIds, label) {
+  ensureWfGraph(t);
+  const runSet = new Set(nodeIds);
+  const ordered = [];
+  const doneSet = new Set(t.wfNodes.filter(n => !runSet.has(n.id)).map(n => n.id));
+  const remaining = t.wfNodes.filter(n => runSet.has(n.id)).map(n => n.id);
+  let guard = 0;
+  while (remaining.length && guard++ < 100) {
+    const ready = remaining.filter(id => {
+      const n = t.wfNodes.find(x => x.id === id);
+      return (n.dependsOn || []).every(d => doneSet.has(d) || !t.wfNodes.some(x => x.id === d));
+    });
+    if (!ready.length) { ordered.push(...remaining); break; }
+    for (const id of ready) { ordered.push(id); doneSet.add(id); remaining.splice(remaining.indexOf(id), 1); }
+  }
+
+  for (const nid of ordered) {
+    const n = t.wfNodes.find(x => x.id === nid);
+    if (!n) continue;
+    n.status = "running";
+    n.attempt = (n.attempt || 0) + 1;
+    n.summary = "正在共享集成工作区执行…";
+    if (state.activeTab === "task" && state.detailTab === "context") refreshAll();
+    await sleep(520);
+    if (!state.tasks.includes(t)) return;
+    n.status = "done";
+    n.summary = n.kind === "agent" ? "实现完成并写入共享集成工作区（下游可直接读取成果）" : "验收命令执行通过（exit 0）";
+    if (state.activeTab === "task" && state.detailTab === "context") refreshAll();
+  }
+  toast(label || `图 v${t.wfGraphVersion} 执行完成：仅调度了 ${ordered.length} 个目标节点`, "ok");
+}
+
+function handleWfAction(act, ds) {
+  if (!act || !act.startsWith("wf-")) return false;
+  const t = selTask();
+  const d = state.wfDraft;
+
+  if (act === "wf-add" || act === "wf-add-root") {
+    ensureWfGraph(t);
+    const deps = act === "wf-add-root" ? [] : wfLeafIds(t.wfNodes);
+    state.wfDraft = { open: true, mode: "add", id: "", origId: "", title: "", kind: "command", command: "", goal: "", deps, rerun: false };
+    renderModals(true);
+    return true;
+  }
+  if (act === "wf-edit") {
+    ensureWfGraph(t);
+    const n = t.wfNodes.find(x => x.id === ds.nid);
+    if (!n) return true;
+    state.wfDraft = { open: true, mode: "edit", id: n.id, origId: n.id, title: n.title, kind: n.kind, command: n.command || "", goal: n.goal || "", deps: (n.dependsOn || []).slice(), rerun: n.status === "failed" || n.status === "cancelled" };
+    renderModals(true);
+    return true;
+  }
+  if (act === "wf-draft-kind") { syncWfDraftFromDOM(); d.kind = ds.v || "command"; renderModals(true); return true; }
+  if (act === "wf-draft-dep") {
+    syncWfDraftFromDOM();
+    const dep = ds.dep;
+    if (d.deps.includes(dep)) d.deps = d.deps.filter(x => x !== dep);
+    else d.deps.push(dep);
+    renderModals(true);
+    return true;
+  }
+  if (act === "wf-deps-root") { syncWfDraftFromDOM(); d.deps = []; renderModals(true); return true; }
+  if (act === "wf-deps-tail") { syncWfDraftFromDOM(); d.deps = wfLeafIds(t.wfNodes, d.origId); renderModals(true); return true; }
+  if (act === "wf-node-close") { state.wfDraft.open = false; renderModals(true); return true; }
+
+  if (act === "wf-node-save") {
+    syncWfDraftFromDOM();
+    ensureWfGraph(t);
+    const title = (d.title || "").trim();
+    if (!title) { toast("请填写节点标题", "warn"); return true; }
+    const deps = Array.from(new Set((d.deps || []).map(x => x.trim()).filter(Boolean)));
+    const nextNodes = t.wfNodes.map(n => ({ ...n, dependsOn: (n.dependsOn || []).slice() }));
+    let runIds = [];
+    let verText = "";
+
+    if (d.mode === "add") {
+      let id = (d.id || "").trim() || `node_${nextNodes.length + 1}`;
+      if (nextNodes.some(n => n.id === id)) { toast(`节点 id 已存在：${id}`, "bad"); return true; }
+      nextNodes.push({ id, title, kind: d.kind || "command", status: "pending", attempt: 0, dependsOn: deps.filter(x => nextNodes.some(n => n.id === x && x !== id)), command: d.command || "", goal: d.goal || "", summary: "已添加，等待调度" });
+      runIds = [id];
+      verText = "添加节点已提交事务";
+    } else {
+      const target = nextNodes.find(n => n.id === d.origId);
+      if (!target) { toast("目标节点不存在", "bad"); return true; }
+      if (target.status === "running") { toast("节点正在运行，请先取消或插话", "bad"); return true; }
+      const isDoneLike = target.status === "done" || target.status === "skipped";
+      if (isDoneLike && !d.rerun) { toast("已完成节点修改参数需勾选「保存后立即重跑」", "warn"); return true; }
+      target.title = title; target.kind = d.kind || "command"; target.command = d.command || ""; target.goal = d.goal || "";
+      target.dependsOn = deps.filter(x => nextNodes.some(n => n.id === x && x !== target.id));
+      if (d.rerun || isDoneLike || target.status === "failed" || target.status === "cancelled") {
+        if (target.status !== "pending") runIds = [target.id];
+        target.status = "pending";
+      }
+      verText = "节点修改已原子生效";
+    }
+
+    if (wfHasCycle(nextNodes)) {
+      toast("拓扑校验失败：DAG 存在循环依赖，整批已拒绝且原图不变", "bad");
+      const box = document.querySelector('[data-modal-box="wfnode"]');
+      if (box) { box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake"); }
+      return true;
+    }
+    t.wfNodes = nextNodes;
+    t.wfGraphVersion += 1;
+    state.wfDraft.open = false;
+    renderModals(true);
+    refreshAll();
+    toast(`${verText}（图 v${t.wfGraphVersion}）`, "ok");
+    if (runIds.length) wfSimulateNodes(t, runIds);
+    return true;
+  }
+
+  if (act === "wf-retry") {
+    ensureWfGraph(t);
+    const n = t.wfNodes.find(x => x.id === ds.nid);
+    if (!n || n.status === "running") return true;
+    n.status = "pending";
+    t.wfGraphVersion += 1;
+    refreshAll();
+    toast(`已提交节点重跑（图 v${t.wfGraphVersion}），其余已完成节点保留不重跑`, "ok");
+    wfSimulateNodes(t, [n.id]);
+    return true;
+  }
+
+  if (act === "wf-mp") {
+    const v = Number(ds.v || 3);
+    t.wfMaxParallel = v;
+    t.wfGraphVersion += 1;
+    refreshAll();
+    toast(`并发上限已调整为 ${v} 路（图 v${t.wfGraphVersion}）`, "ok");
+    return true;
+  }
+
+  if (act === "wf-rm") {
+    state.wfRemove = { open: true, id: ds.nid };
+    renderModals(true);
+    return true;
+  }
+  if (act === "wf-remove-close") { state.wfRemove.open = false; renderModals(true); return true; }
+  if (act === "wf-remove-confirm") {
+    ensureWfGraph(t);
+    const rid = state.wfRemove.id;
+    const target = t.wfNodes.find(n => n.id === rid);
+    if (!target) { state.wfRemove.open = false; renderModals(true); return true; }
+    if (target.status === "running") { toast("节点正在运行，不能直接移除", "bad"); return true; }
+    const ups = (target.dependsOn || []).filter(u => u !== rid);
+    const next = [];
+    for (const n of t.wfNodes) {
+      if (n.id === rid) continue;
+      const nd = [];
+      for (const dep of (n.dependsOn || [])) {
+        if (dep === rid) { for (const u of ups) if (!nd.includes(u) && u !== n.id) nd.push(u); }
+        else if (!nd.includes(dep)) nd.push(dep);
+      }
+      next.push({ ...n, dependsOn: nd });
+    }
+    t.wfNodes = next;
+    t.wfGraphVersion += 1;
+    state.wfRemove.open = false;
+    renderModals(true);
+    refreshAll();
+    toast(`节点已移除，下游按 bypass 自动接线（图 v${t.wfGraphVersion}），其余已完成节点保留`, "ok");
+    return true;
+  }
+  return true;
+}
 
 </script>
 </body>

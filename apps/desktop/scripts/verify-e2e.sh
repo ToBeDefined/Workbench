@@ -55,6 +55,10 @@ THEME_FILE="$DEMO_DIR/desktop-theme"
   "$NSH_BIN" test e2e/theme_presets.test.tsx --target macos --headless)
 test "$(cat "$THEME_FILE")" = "glacier"
 
+echo "==> [4c/5] Dynamic workflow DAG online add/remove/retry E2E (real server mutation + auto-run)"
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
+  "$NSH_BIN" test e2e/workflow_dynamic_e2e.test.tsx --target macos --headless)
+
 echo "==> [5/5] Assert expected gallery screenshots were produced"
 for f in \
   01-task-session-gate.png \
@@ -65,7 +69,11 @@ for f in \
   10-context-capsule.png \
   11-board.png \
   12-code-browser-editor.png \
-  13-settings-remote-security.png   16-detached-diff-window.png   17-detached-terminal-window.png; do
+  13-settings-remote-security.png   16-detached-diff-window.png   17-detached-terminal-window.png \
+  18-dynamic-wf-add-modal.png \
+  19-dynamic-wf-after-add-done.png \
+  20-dynamic-wf-remove-preview.png \
+  21-dynamic-wf-after-remove-and-retry.png; do
   test -s "$SHOTS_OUT/$f" || { echo "missing screenshot $f" >&2; exit 1; }
 done
 

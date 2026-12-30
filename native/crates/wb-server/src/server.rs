@@ -178,11 +178,17 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         let _ = std::fs::set_permissions(&config.home, std::fs::Permissions::from_mode(0o700));
     }
     if let Some(sock_parent) = config.socket_path.parent() { std::fs::create_dir_all(sock_parent).ok(); }
+    if config.socket_path.exists() && UnixStream::connect(&config.socket_path).await.is_ok() {
+        return Err(anyhow::anyhow!("another server is already listening at {}", config.socket_path.display()));
+    }
 
     let hub = Arc::new(Hub::new());
     let db = crate::db::Db::open(&config.home.join("wb-server.db")).await?;
     let store = Store::new(db, hub.clone());
     store.reconcile_leases().await.ok();
+    if let Err(e) = store.recover_after_restart().await {
+        eprintln!("[wb-server] recover_after_restart warning: {}", e.message);
+    }
 
     let supervisor = Arc::new(Supervisor::new(config.home.clone(), config.omp_bin.clone()));
     let gitlab = GitlabClient::from_env().with_runtime(store.clone(), config.home.clone());
@@ -554,26 +560,34 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                     if !detected.is_empty() { req.verify_commands = detected; }
                 }
             }
-            // Protect explicit script files referenced in verify commands by default (anti-cheat on verification scripts)
-            for cmd in &req.verify_commands {
-                for token in cmd.split_whitespace() {
-                    let t = token.trim_start_matches("./");
-                    if t.ends_with(".sh") && !t.contains('/') == false {
-                        let clean = t.trim_start_matches("./").to_string();
-                        if !req.protected_paths.contains(&clean) { req.protected_paths.push(clean); }
-                    }
-                }
+            // Protect script files referenced in verify commands (root verify.sh, scripts/*.py, Makefile, etc.)
+            let cwd_for_prot = req.cwd.as_deref().unwrap_or(".");
+            for sp in crate::verify::extract_script_protected_paths(&req.verify_commands, Path::new(cwd_for_prot)) {
+                if !req.protected_paths.contains(&sp) { req.protected_paths.push(sp); }
             }
 
             if mode == "workflow" {
-                let ws: crate::workflow::WorkflowSpec = match &req.workflow_spec {
+                let mut ws: crate::workflow::WorkflowSpec = match &req.workflow_spec {
                     Some(v) => serde_json::from_value(v.clone()).map_err(|e| RpcError::invalid(format!("workflowSpec 格式错误: {}", e)))?,
-                    None => crate::workflow::builtin_workflow(&req.goal, req.cwd.as_deref().unwrap_or(""), req.mobile.clone()),
+                    None => crate::workflow::builtin_workflow_with_verify(&req.goal, req.mobile.clone(), &req.verify_commands),
                 };
+                if ws.graph_version < 1 { ws.graph_version = 1; }
                 if let Err(e) = crate::workflow::validate_dag(&ws) { return Err(RpcError::invalid(e)); }
                 req.workflow_spec = Some(serde_json::to_value(&ws).unwrap_or(Value::Null));
             }
             let (task, reused) = state.store.create_task(&req, &mode).await?;
+            if reused {
+                let in_flight = state.supervisor.is_turn_in_flight(&task.id).await;
+                let mut started = false;
+                if req.auto_start && !in_flight && !matches!(task.status.as_str(), "done" | "cancelled") {
+                    started = state.supervisor.spawn_loop(state.clone(), &task.id, Some(task.objective.clone())).await?;
+                }
+                return Ok(json!({
+                    "taskId": task.id, "mode": task.mode, "status": task.status, "reused": true,
+                    "started": started || in_flight, "threadId": task.thread_id,
+                    "verifyCommands": task.verify_commands, "graphVersion": 1,
+                }));
+            }
             if let Some(ms) = &req.mobile {
                 let js = serde_json::to_string(ms).unwrap_or_default();
                 state.store.set_task_mobile_spec(&task.id, &js).await?;
@@ -582,7 +596,8 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                 state.store.set_task_workflow_spec(&task.id, &ws.to_string()).await?;
             }
             if let Some(cmd) = &req.driver_command {
-                state.supervisor.driver_env_extra.lock().unwrap().insert(format!("__task_driver:{}", task.id), cmd.clone());
+                let key = if task.driver_kind.starts_with("acp") { format!("__task_acp:{}", task.id) } else { format!("__task_driver:{}", task.id) };
+                state.supervisor.driver_env_extra.lock().unwrap().insert(key, cmd.clone());
             }
             if mode != "session" {
                 // Seed plan work units from acceptance criteria criteria items
@@ -709,8 +724,12 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                     return Err(RpcError::forbidden("high-risk remote gate requires step-up elevation (auth.stepUp)").with_reason("step_up_required"));
                 }
             }
-            let updated = state.store.resolve_gate(&req).await?;
-            state.supervisor.handle_gate_resolved_followup(state, &updated).await;
+            let (updated, transitioned) = state.store.resolve_gate_with_transition(&req).await?;
+            if transitioned {
+                state.supervisor.handle_gate_resolved_followup(state, &updated).await;
+            } else {
+                state.supervisor.notify_gate_resolved(updated.clone());
+            }
             state.hub.publish_push("overview", json!({ "reason": "gate_resolved", "gateId": updated.id }));
             Ok(json!({ "gateId": updated.id, "status": updated.status, "choice": updated.choice, "revision": updated.revision, "resolution": updated }))
         }
@@ -991,7 +1010,42 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "workflow.nodes" => {
             need_scope(auth, "local:read")?;
             let tid = params.get("taskId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
-            Ok(json!({ "nodes": state.store.list_workflow_nodes(tid).await, "spec": state.store.get_workflow_spec(tid).await }))
+            let gv = state.store.get_workflow_graph_version(tid).await;
+            Ok(json!({ "nodes": state.store.list_workflow_nodes(tid).await, "spec": state.store.get_workflow_spec(tid).await, "graphVersion": gv }))
+        }
+
+        "workflow.getGraph" => {
+            need_scope(auth, "local:read")?;
+            let tid = params.get("taskId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            let task = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+            let gv = state.store.get_workflow_graph_version(tid).await;
+            if task.mode != "workflow" {
+                return Ok(json!({ "taskId": tid, "mode": task.mode, "supported": false, "graphVersion": gv, "spec": Value::Null, "nodes": [], "layers": [], "maxParallel": 0 }));
+            }
+            let spec_val = state.store.get_workflow_spec(tid).await.unwrap_or_else(|| serde_json::to_value(crate::workflow::builtin_workflow_with_verify(&task.objective, None, &task.verify_commands)).unwrap_or(Value::Null));
+            let mut spec: crate::workflow::WorkflowSpec = serde_json::from_value(spec_val).map_err(|e| RpcError::internal(format!("workflowSpec parse failed: {}", e)))?;
+            spec.graph_version = gv;
+            let runtime_rows = state.store.list_workflow_nodes(tid).await;
+            let merged = crate::workflow::merge_workflow_nodes(&spec, &runtime_rows);
+            Ok(json!({
+                "taskId": tid, "mode": task.mode, "supported": true,
+                "graphVersion": gv, "maxParallel": spec.max_parallel.unwrap_or(3),
+                "spec": serde_json::to_value(&spec).unwrap_or(Value::Null),
+                "layers": crate::workflow::topo_layers(&spec),
+                "nodes": merged,
+            }))
+        }
+
+        "workflow.mutate" => {
+            need_scope(auth, "task:submit")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            let ops_val = params.get("ops").cloned().unwrap_or_else(|| json!([]));
+            let ops: Vec<crate::workflow_edit::GraphOp> = serde_json::from_value(ops_val).map_err(|e| RpcError::invalid(format!("workflow.mutate ops 参数格式错误: {}", e)))?;
+            let exp_gv = params.get("expectedGraphVersion").and_then(Value::as_i64);
+            let idem = params.get("idempotencyKey").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| s.to_string());
+            let actor = params.get("actor").and_then(Value::as_str).unwrap_or("local-user");
+            let reason = params.get("reason").and_then(Value::as_str).unwrap_or("");
+            state.supervisor.apply_workflow_mutation(state, tid, exp_gv, idem, actor, reason, ops).await
         }
         "settings.get" => {
             need_scope(auth, "local:read")?;

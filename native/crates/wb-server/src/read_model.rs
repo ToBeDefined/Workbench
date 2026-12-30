@@ -19,6 +19,8 @@ pub fn phase_text_cn(status: &str) -> &'static str {
         "done" => "已完成",
         "failed" => "失败",
         "cancelled" => "已取消",
+        "paused" => "已暂停",
+        "interrupted" => "已中断",
         _ => "未知",
     }
 }
@@ -130,6 +132,7 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         "mode": task.mode,
         "phaseText": phase_text_cn(&task.status),
         "openGates": open_gates_arr,
+        "childOpenGates": state.store.list_child_open_gates(task_id).await,
         "hypotheses": hyps,
         "decisions": decs,
         "workUnits": wus,

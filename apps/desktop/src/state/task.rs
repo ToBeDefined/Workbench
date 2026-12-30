@@ -74,8 +74,16 @@ impl Store {
             move |st, res| {
                 if let Ok(m) = res {
                     if st.selected_id.get() == tid_check {
+                        let is_wf = m.mode == "workflow";
                         st.ledger.set(m);
                         st.infra.dirty_mission.store(false, Ordering::SeqCst);
+                        if is_wf {
+                            if st.ctx_subtab.get() == "dag" || st.wf_graph_supported.get() || st.wf_graph_nodes.get().is_empty() {
+                                st.refresh_workflow_graph();
+                            }
+                        } else {
+                            st.wf_graph_supported.set(false);
+                        }
                     }
                 }
             },
@@ -127,6 +135,10 @@ impl Store {
             self.ledger.set(Mission::default());
         }
         self.timeline.set(Vec::new());
+        self.wf_graph_nodes.set(Vec::new());
+        self.wf_graph_version.set(0);
+        self.wf_graph_error.set(String::new());
+        self.wf_graph_supported.set(false);
         self.subscribe_streams_if_needed();
         self.refresh_ledger();
         self.load_timeline();

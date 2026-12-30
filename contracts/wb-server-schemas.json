@@ -1515,6 +1515,537 @@
     "title": "WorkUnitRecord",
     "type": "object"
   },
+  "workflowGraphOp": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "definitions": {
+      "MobileStep": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "endX": {
+            "default": null,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "endY": {
+            "default": null,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "label": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ms": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "optional": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "text": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeoutMs": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "x": {
+            "default": null,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "y": {
+            "default": null,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "MobileVerifySpec": {
+        "properties": {
+          "activity": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "apkPath": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appPath": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avdName": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildCommand": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bundleId": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deviceId": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leaseWaitMs": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "packageName": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": "string"
+          },
+          "project": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scheme": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shutdownAfter": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "skipBuild": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "skipInstall": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "skipLaunch": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/definitions/MobileStep"
+            },
+            "type": "array"
+          },
+          "workspace": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "platform"
+        ],
+        "type": "object"
+      },
+      "WorkflowNodeSpec": {
+        "properties": {
+          "autonomyProfile": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cwd": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dependsOn": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "driverKind": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "goal": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "isolationMode": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "locked": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mobile": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/MobileVerifySpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "optional": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "origin": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protectedPaths": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeoutSec": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "verifyCommands": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title"
+        ],
+        "type": "object"
+      }
+    },
+    "oneOf": [
+      {
+        "properties": {
+          "before": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "insertAfter": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "node": {
+            "$ref": "#/definitions/WorkflowNodeSpec"
+          },
+          "op": {
+            "enum": [
+              "addNode"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "force": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "removeNode"
+            ],
+            "type": "string"
+          },
+          "rewire": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "nodeId",
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "updateNode"
+            ],
+            "type": "string"
+          },
+          "patch": true,
+          "resetToPending": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "nodeId",
+          "op",
+          "patch"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "dependsOn": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "setDependencies"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "dependsOn",
+          "nodeId",
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "includeDownstream": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "retryNode"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeId",
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "cancelNode"
+            ],
+            "type": "string"
+          },
+          "remove": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "nodeId",
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "maxParallel": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "op": {
+            "enum": [
+              "setMaxParallel"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "maxParallel",
+          "op"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "GraphOp"
+  },
   "workflowNodeSpec": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "definitions": {
@@ -1734,6 +2265,13 @@
       }
     },
     "properties": {
+      "autonomyProfile": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "command": {
         "default": null,
         "type": [
@@ -1782,6 +2320,13 @@
       "kind": {
         "type": "string"
       },
+      "locked": {
+        "default": null,
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
       "mobile": {
         "anyOf": [
           {
@@ -1799,6 +2344,20 @@
           "boolean",
           "null"
         ]
+      },
+      "origin": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "protectedPaths": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "timeoutSec": {
         "default": null,
@@ -2047,6 +2606,13 @@
       },
       "WorkflowNodeSpec": {
         "properties": {
+          "autonomyProfile": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "command": {
             "default": null,
             "type": [
@@ -2095,6 +2661,13 @@
           "kind": {
             "type": "string"
           },
+          "locked": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "mobile": {
             "anyOf": [
               {
@@ -2112,6 +2685,20 @@
               "boolean",
               "null"
             ]
+          },
+          "origin": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protectedPaths": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "timeoutSec": {
             "default": null,
@@ -2142,6 +2729,11 @@
       }
     },
     "properties": {
+      "graphVersion": {
+        "default": 1,
+        "format": "int64",
+        "type": "integer"
+      },
       "maxParallel": {
         "default": null,
         "format": "uint",

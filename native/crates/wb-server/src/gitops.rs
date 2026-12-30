@@ -64,12 +64,11 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         i += 1;
         if entry.len() < 4 { continue; }
         let xy = &entry[..2];
-        let mut path = entry[3..].to_string();
+        let path = entry[3..].to_string();
         let mut old_path = None;
         if xy.starts_with('R') || xy.starts_with('C') {
             if i < parts.len() {
-                old_path = Some(path.clone());
-                path = parts[i].to_string();
+                old_path = Some(parts[i].to_string());
                 i += 1;
             }
         }
@@ -87,11 +86,19 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         };
         let status_label = if xy == "??" { "added" } else if xy.contains('D') { "deleted" } else if xy.contains('R') { "renamed" } else { "modified" };
         let (adds, dels) = count_line_delta(&old_content, &new_content);
-        let (_, patch_txt, _) = run_git(cwd, &["diff", "--no-ext-diff", "HEAD", "--", &path], 10_000).await;
+        let (_, patch_txt, _) = run_git(cwd, &["diff", "--no-ext-diff", "-M", "HEAD", "--", &path], 10_000).await;
         if xy == "??" {
-            patches.push_str(&format!("--- /dev/null\n+++ b/{}\n", path));
-        } else {
+            let lines: Vec<&str> = new_content.lines().take(2000).collect();
+            let mut hunk = String::new();
+            for l in &lines {
+                hunk.push('+');
+                hunk.push_str(l);
+                hunk.push('\n');
+            }
+            patches.push_str(&format!("diff --git a/{} b/{}\nnew file mode 100644\n--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n{}", path, path, path, lines.len(), hunk));
+        } else if !patch_txt.is_empty() {
             patches.push_str(&patch_txt);
+            if !patch_txt.ends_with('\n') { patches.push('\n'); }
         }
         files.push(DiffFileEntry {
             path, old_path, status: status_label.to_string(),
@@ -105,6 +112,7 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         "files": files.len(),
         "additions": files.iter().map(|f| f.additions).sum::<i64>(),
         "deletions": files.iter().map(|f| f.deletions).sum::<i64>(),
+        "truncated": patches.len() > 4 * 1024 * 1024 || parts.len() > 200,
     });
     Ok((files, truncate_bytes(&patches, 4 * 1024 * 1024), summary))
 }

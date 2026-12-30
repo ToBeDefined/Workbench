@@ -12,6 +12,8 @@ pub struct PreparedWorkspace {
     pub worktree_repo_root: Option<String>,
     pub worktree_path: Option<String>,
     pub writer_scope: String,
+    pub lease_holder: String,
+    pub family_shared: bool,
 }
 
 pub fn is_git_repo_sync(path: &Path) -> bool {
@@ -46,6 +48,8 @@ pub async fn prepare_workspace(store: &Store, task: &TaskRecord, home: &Path) ->
                 worktree_repo_root: None,
                 worktree_path: None,
                 writer_scope: format!("slot:{}", slot.id),
+                lease_holder: task.id.clone(),
+                family_shared: false,
             })
         }
         "worktree" => {
@@ -63,6 +67,8 @@ pub async fn prepare_workspace(store: &Store, task: &TaskRecord, home: &Path) ->
                     worktree_repo_root: Some(repo_root_path.to_string_lossy().into_owned()),
                     worktree_path: Some(wt_dir.to_string_lossy().into_owned()),
                     writer_scope: format!("wt:{}", task.id),
+                    lease_holder: task.id.clone(),
+                    family_shared: false,
                 });
             }
             let t = gitops::create_worktree(&repo_root_path, &wt_dir).await?;
@@ -73,12 +79,15 @@ pub async fn prepare_workspace(store: &Store, task: &TaskRecord, home: &Path) ->
                 worktree_repo_root: Some(repo_root_path.to_string_lossy().into_owned()),
                 worktree_path: Some(t.clone()),
                 writer_scope: format!("wt:{}", task.id),
+                lease_holder: task.id.clone(),
+                family_shared: false,
             })
         }
         _ => {
             let canon = std::fs::canonicalize(&cwd).unwrap_or(cwd);
             let scope = format!("repo:{}", canon.to_string_lossy());
-            store.acquire_writer_lease(&scope, &task.id, 30 * 60_000).await?;
+            let holder = task.parent_task_id.clone().unwrap_or_else(|| task.id.clone());
+            store.acquire_writer_lease(&scope, &holder, 30 * 60_000).await?;
             Ok(PreparedWorkspace {
                 effective_cwd: canon.to_string_lossy().into_owned(),
                 workspace_mode: "in-place".into(),
@@ -86,6 +95,8 @@ pub async fn prepare_workspace(store: &Store, task: &TaskRecord, home: &Path) ->
                 worktree_repo_root: None,
                 worktree_path: None,
                 writer_scope: scope,
+                lease_holder: holder,
+                family_shared: task.parent_task_id.is_some(),
             })
         }
     }
@@ -106,35 +117,36 @@ fn has_nested_git(cwd: &Path) -> bool {
     false
 }
 
-pub async fn release_workspace(store: &Store, ws: &PreparedWorkspace, task_id: &str, success: bool) {
+pub async fn release_workspace(store: &Store, ws: &PreparedWorkspace, _task_id: &str, _success: bool) {
     match ws.workspace_mode.as_str() {
         "pool" => {
             if let Some(sid) = &ws.pool_slot_id {
-                let _ = store.release_pool_slot(sid, task_id, false).await;
+                let _ = store.release_pool_slot(sid, &ws.lease_holder, false).await;
             }
         }
         "in-place" => {
-            let _ = store.release_writer_lease(&ws.writer_scope, task_id).await;
+            if !ws.family_shared {
+                let _ = store.release_writer_lease(&ws.writer_scope, &ws.lease_holder).await;
+            }
         }
         "worktree" => {
-            // Keep worktree directory around for inspection by default (non-destructive); release slot lease only.
-            let _ = store.release_writer_lease(&ws.writer_scope, task_id).await;
+            let _ = store.release_writer_lease(&ws.writer_scope, &ws.lease_holder).await;
         }
         _ => {}
     }
-    let _ = success;
 }
 
 pub async fn renew_workspace_lease(store: &Store, ws: &PreparedWorkspace, task_id: &str) {
     let exp = now_ms() + 30 * 60_000;
     let scope = ws.writer_scope.clone();
+    let holder = ws.lease_holder.clone();
     let tid = task_id.to_string();
     let sid = ws.pool_slot_id.clone();
-    let tid2 = tid.clone();
     let _ = store.db.run(move |conn| -> anyhow::Result<()> {
-        conn.execute("UPDATE writer_leases SET expires_at=? WHERE scope=? AND holder_task_id=?", rusqlite::params![exp, scope, tid])?;
+        conn.execute("UPDATE writer_leases SET expires_at=?1 WHERE scope=?2 AND holder_task_id=?3", rusqlite::params![exp, scope, holder])?;
+        conn.execute("UPDATE writer_leases SET expires_at=?1 WHERE scope=?2 AND holder_task_id=?3", rusqlite::params![exp, scope, tid])?;
         if let Some(s) = sid {
-            conn.execute("UPDATE pool_slots SET lease_expires_at=? WHERE id=? AND holder_task_id=?", rusqlite::params![exp, s, tid2])?;
+            conn.execute("UPDATE pool_slots SET lease_expires_at=? WHERE id=? AND holder_task_id=?", rusqlite::params![exp, s, holder])?;
         }
         Ok(())
     }).await;

@@ -79,7 +79,7 @@ impl Store {
         self.mint_status
             .set("正在通过本机 UDS 签发绑定设备公钥的远程 Token…".to_string());
         let st = self.clone();
-        spawn(async move {
+        rpc_spawn(async move {
             let res = blocking(move || -> Result<Value, RpcError> {
                 let one =
                     UdsClient::new(sock, Arc::new(|_| {}), Arc::new(|_, _| {}), Arc::new(|| {}));

@@ -192,7 +192,7 @@ impl Store {
         let ek = emit_kind.map(|s| s.to_string());
         self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
             let tx = conn.transaction()?;
-            tx.execute("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?", params![st, now_ms(), id])?;
+            tx.execute("UPDATE tasks SET status = ?1, active_run_id = CASE WHEN ?1 IN ('cancelled','done','failed','paused','stagnated','budget_exhausted') THEN NULL ELSE active_run_id END, updated_at = ?2 WHERE id = ?3", params![st, now_ms(), id])?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             let mut emitted = None;
             if let Some(kind) = ek {
@@ -223,9 +223,26 @@ impl Store {
             let failure_sig = patch.get("failureSig").and_then(Value::as_str).unwrap_or(&cur.failure_sig).to_string();
             let repeat = patch.get("repeatFailCount").and_then(Value::as_i64).unwrap_or(cur.repeat_fail_count);
             let max_attempts = patch.get("maxAttempts").and_then(Value::as_i64).unwrap_or(cur.max_attempts).clamp(1, 50);
+            let title = patch.get("title").and_then(Value::as_str).map(|s| truncate_chars(s, 300)).unwrap_or(cur.title);
+            let verify_json = patch.get("verifyCommands").and_then(Value::as_array).map(|arr| {
+                serde_json::to_string(&arr.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into())
+            }).unwrap_or_else(|| serde_json::to_string(&cur.verify_commands).unwrap_or_else(|_| "[]".into()));
+            let prot_json = patch.get("protectedPaths").and_then(Value::as_array).map(|arr| {
+                serde_json::to_string(&arr.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into())
+            }).unwrap_or_else(|| serde_json::to_string(&cur.protected_paths).unwrap_or_else(|_| "[]".into()));
+            let budget_usd: Option<f64> = match patch.get("budgetUsd") {
+                Some(Value::Null) => None,
+                Some(v) => v.as_f64().or(cur.budget_usd),
+                None => cur.budget_usd,
+            };
+            let pool_slot_id = match patch.get("poolSlotId") {
+                Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => pool_slot_id,
+            };
             tx.execute(
-                "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=? WHERE id=?",
-                params![status, eff, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), id],
+                "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=? WHERE id=?",
+                params![status, eff, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, id],
             )?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             tx.commit()?;
@@ -450,8 +467,12 @@ impl Store {
     }
 
     pub async fn resolve_gate(&self, req: &GateResolveRequest) -> RpcResult<GateRecord> {
+        self.resolve_gate_with_transition(req).await.map(|(g, _)| g)
+    }
+
+    pub async fn resolve_gate_with_transition(&self, req: &GateResolveRequest) -> RpcResult<(GateRecord, bool)> {
         let r = req.clone();
-        self.tx(move |conn, _hub| -> anyhow::Result<GateRecord> {
+        self.tx(move |conn, _hub| -> anyhow::Result<(GateRecord, bool)> {
             let tx = conn.transaction()?;
             let g: Option<GateRecord> = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![r.gate_id], gate_from_row).optional()?;
             let Some(g) = g else {
@@ -460,7 +481,7 @@ impl Store {
             if g.status != "open" {
                 if g.choice.as_deref() == Some(r.choice.as_str()) {
                     tx.commit()?;
-                    return Ok(g);
+                    return Ok((g, false));
                 }
                 return Err(anyhow::anyhow!("GATE_ALREADY_RESOLVED:gate {} already {}", g.id, g.status));
             }
@@ -474,9 +495,16 @@ impl Store {
                     return Err(anyhow::anyhow!("VERSION_CONFLICT:gate actionDigest mismatch"));
                 }
             }
+            if !g.choices.is_empty() && !g.choices.iter().any(|c| c.id == r.choice) {
+                let allowed: Vec<&str> = g.choices.iter().map(|c| c.id.as_str()).collect();
+                return Err(anyhow::anyhow!("INVALID_INPUT:choice '{}' 不在该门禁允许的选项内（可选: {}）", r.choice, allowed.join(", ")));
+            }
             let now = now_ms();
-            tx.execute("UPDATE gates SET status='resolved', choice=?, revision=revision+1, resolved_at=? WHERE id=? AND status='open'",
+            let changed = tx.execute("UPDATE gates SET status='resolved', choice=?, revision=revision+1, resolved_at=? WHERE id=? AND status='open'",
                 params![r.choice, now, r.gate_id])?;
+            if changed == 0 {
+                return Err(anyhow::anyhow!("GATE_ALREADY_RESOLVED:gate {} already resolved", g.id));
+            }
             if let Some(note) = &r.note {
                 tx.execute("INSERT INTO gate_notes(gate_id,note) VALUES (?,?) ON CONFLICT(gate_id) DO UPDATE SET note=excluded.note", params![r.gate_id, note])?;
             }
@@ -484,7 +512,7 @@ impl Store {
             let ev_tx = emit_event_tx(&tx, updated.task_id.as_deref(), None, "gate_resolved", json!({ "gateId": updated.id, "choice": updated.choice, "revision": updated.revision }))?;
             tx.commit()?;
             _hub.publish_event(ev_tx.clone());
-            Ok(updated)
+            Ok((updated, true))
         }).await
     }
 
@@ -600,7 +628,7 @@ impl Store {
                 if p.trim().is_empty() { continue; }
                 let label = labels.get(i).cloned().unwrap_or_else(|| format!("slot-{}", i + 1));
                 let id = format!("slot_{}", &sha256_hex(p.as_bytes())[..10]);
-                tx.execute("INSERT INTO pool_slots(id,root_path,label,state,project_mode,reset_cmd) VALUES (?,?,?, 'idle', 'directory-pool', ?) ON CONFLICT(root_path) DO UPDATE SET label=excluded.label",
+                tx.execute("INSERT INTO pool_slots(id,root_path,label,state,project_mode,reset_cmd) VALUES (?,?,?, 'idle', 'directory-pool', ?) ON CONFLICT(root_path) DO UPDATE SET label=excluded.label, reset_cmd=COALESCE(excluded.reset_cmd, pool_slots.reset_cmd)",
                     params![id, p, label, reset_cmd])?;
             }
             let mut out = Vec::new();
@@ -653,20 +681,44 @@ impl Store {
 
     pub async fn release_pool_slot(&self, slot_id: &str, task_id: &str, quarantine: bool) -> RpcResult<()> {
         let sid = slot_id.to_string();
+        let sid_inner = sid.clone();
         let tid = task_id.to_string();
         let ok = self.db.run(move |conn| -> anyhow::Result<bool> {
             let tx = conn.transaction()?;
-            let holder: Option<Option<String>> = tx.query_row("SELECT holder_task_id FROM pool_slots WHERE id=?", params![sid], |r| r.get(0)).optional()?;
+            let holder: Option<Option<String>> = tx.query_row("SELECT holder_task_id FROM pool_slots WHERE id=?", params![sid_inner], |r| r.get(0)).optional()?;
             if let Some(h) = holder.flatten() {
                 if h != tid { return Ok(false); }
             }
-            let st = if quarantine { "quarantined" } else { "idle" };
-            tx.execute("UPDATE pool_slots SET state=?, holder_task_id=NULL, lease_expires_at=NULL WHERE id=?", params![st, sid])?;
-            tx.execute("DELETE FROM writer_leases WHERE scope=? AND holder_task_id=?", params![format!("slot:{}", sid), tid])?;
+            let _ = quarantine;
+            tx.execute("UPDATE pool_slots SET state='releasing', holder_task_id=NULL, lease_expires_at=NULL WHERE id=?", params![sid_inner])?;
+            tx.execute("DELETE FROM writer_leases WHERE scope=? AND holder_task_id=?", params![format!("slot:{}", sid_inner), tid])?;
             tx.commit()?;
             Ok(true)
         }).await.map_err(RpcError::internal)?;
-        if ok { Ok(()) } else { Err(RpcError::forbidden("不能释放由其他任务持有的目录槽位")) }
+        if !ok { return Err(RpcError::forbidden("不能释放由其他任务持有的目录槽位")); }
+
+        let (root_path, reset_cmd): (String, Option<String>) = self.db.run({
+            let sid = sid.clone();
+            move |conn| -> anyhow::Result<(String, Option<String>)> {
+                Ok(conn.query_row("SELECT root_path, reset_cmd FROM pool_slots WHERE id=?", params![sid], |r| Ok((r.get(0)?, r.get(1)?)))?)
+            }
+        }).await.map_err(RpcError::internal)?;
+
+        let mut final_state = if quarantine { "quarantined" } else { "idle" };
+        if !quarantine {
+            if let Some(cmd) = reset_cmd.filter(|s| !s.trim().is_empty()) {
+                let r = crate::verify::run_shell_capture(&cmd, &std::path::PathBuf::from(&root_path), 60_000).await;
+                if r.exit_code != 0 || r.timed_out {
+                    final_state = "quarantined";
+                }
+            }
+        }
+        let st = final_state.to_string();
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute("UPDATE pool_slots SET state=? WHERE id=? AND state='releasing'", params![st, sid])?;
+            Ok(())
+        }).await.map_err(RpcError::internal)?;
+        Ok(())
     }
 
     pub async fn acquire_writer_lease(&self, scope: &str, task_id: &str, ttl_ms: i64) -> RpcResult<()> {
@@ -931,21 +983,244 @@ impl Store {
     pub async fn list_workflow_nodes(&self, parent_id: &str) -> Vec<Value> {
         let p = parent_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<Vec<Value>> {
-            let mut stmt = conn.prepare("SELECT node_id, title, kind, status, child_task_id, attempt, summary, updated_at FROM workflow_nodes WHERE parent_task_id=?1 ORDER BY rowid ASC LIMIT 100")?;
-            let rows = stmt.query_map(params![p], |r| {
-                let kind: String = r.get(2)?;
-                let kl = match kind.as_str() { "agent" => "智能体实现", "command" => "命令验证", "mobile" => "移动端验收", _ => "节点" };
-                Ok(json!({
-                    "nodeId": r.get::<_, String>(0)?, "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?,
-                    "kind": kind, "kindLabel": kl, "status": r.get::<_, String>(3)?,
-                    "childTaskId": r.get::<_, Option<String>>(4)?, "attempt": r.get::<_, i64>(5)?,
-                    "summary": r.get::<_, String>(6)?, "updatedAt": r.get::<_, i64>(7)?,
-                }))
-            })?;
+            Ok(list_wfn_conn(conn, &p))
+        }).await.unwrap_or_default()
+    }
+
+    pub async fn list_child_open_gates(&self, parent_id: &str) -> Vec<GateRecord> {
+        let p = parent_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Vec<GateRecord>> {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {} FROM gates WHERE status='open' AND task_id IN (SELECT id FROM tasks WHERE parent_task_id=?1) ORDER BY created_at ASC, id ASC LIMIT 200",
+                GATE_COLS
+            ))?;
+            let rows = stmt.query_map(params![p], gate_from_row)?;
             let mut out = Vec::new();
             for r in rows.flatten() { out.push(r); }
             Ok(out)
         }).await.unwrap_or_default()
+    }
+
+    pub async fn sum_child_spent(&self, parent_id: &str) -> f64 {
+        let p = parent_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<f64> {
+            Ok(conn.query_row("SELECT COALESCE(SUM(spent_usd), 0) FROM tasks WHERE parent_task_id=?1", params![p], |r| r.get(0)).unwrap_or(0.0))
+        }).await.unwrap_or(0.0)
+    }
+
+    pub async fn list_child_paused_tasks(&self, parent_id: &str) -> Vec<String> {
+        let p = parent_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Vec<String>> {
+            let mut stmt = conn.prepare("SELECT id FROM tasks WHERE parent_task_id=?1 AND status IN ('paused','waiting_gate') LIMIT 100")?;
+            let rs = stmt.query_map(params![p], |r| r.get::<_, String>(0))?;
+            Ok(rs.flatten().collect())
+        }).await.unwrap_or_default()
+    }
+
+    pub async fn get_workflow_graph_version(&self, task_id: &str) -> i64 {
+        let tid = task_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<i64> {
+            Ok(conn.query_row("SELECT workflow_graph_version FROM tasks WHERE id=?", params![tid], |r| r.get(0)).unwrap_or(1))
+        }).await.unwrap_or(1)
+    }
+
+    pub async fn apply_workflow_mutation(
+        &self,
+        task_id: &str,
+        expected_graph_version: Option<i64>,
+        idempotency_key: Option<String>,
+        actor: &str,
+        reason: &str,
+        ops: Vec<crate::workflow_edit::GraphOp>,
+    ) -> RpcResult<(Value, Vec<String>, bool)> {
+        let tid = task_id.to_string();
+        let actor_s = truncate_chars(actor, 120).to_string();
+        let reason_s = truncate_chars(reason, 500).to_string();
+        self.tx(move |conn, hub| -> anyhow::Result<(Value, Vec<String>, bool)> {
+            let tx = conn.transaction()?;
+            let meta_key = idempotency_key.as_ref().map(|k| format!("wf_mut:{}:{}", tid, k));
+            if let Some(mk) = &meta_key {
+                let prev: Option<String> = tx.query_row("SELECT value FROM meta WHERE key=?1", params![mk], |r| r.get(0)).optional()?;
+                if let Some(js) = prev {
+                    if let Ok(v) = serde_json::from_str::<Value>(&js) {
+                        let mut vv = v;
+                        if let Some(obj) = vv.as_object_mut() {
+                            obj.insert("idempotentReplay".into(), Value::Bool(true));
+                            obj.insert("nodes".into(), Value::Array(list_wfn_conn(&tx, &tid)));
+                            obj.insert("spec".into(), tx.query_row("SELECT workflow_spec_json FROM task_specs WHERE task_id=?1", params![tid], |r| r.get::<_, Option<String>>(0)).optional()?.flatten()
+                                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null));
+                        }
+                        tx.commit()?;
+                        return Ok((vv, Vec::new(), false));
+                    }
+                }
+            }
+
+            let (mode, cur_gv): (String, i64) = tx.query_row("SELECT mode, workflow_graph_version FROM tasks WHERE id=?1", params![tid], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|_| anyhow::anyhow!("NOT_FOUND:task not found"))?;
+            if mode != "workflow" {
+                return Err(anyhow::anyhow!("INVALID_INPUT:只有 mode=workflow 的任务支持动态图编辑（当前 mode={}）", mode));
+            }
+            if let Some(exp) = expected_graph_version {
+                if exp != cur_gv {
+                    return Err(anyhow::anyhow!("VERSION_CONFLICT:工作流图版本已变化（期望 v{}，当前 v{}），请刷新后重试", exp, cur_gv));
+                }
+            }
+
+            let spec_js: Option<String> = tx.query_row("SELECT workflow_spec_json FROM task_specs WHERE task_id=?1", params![tid], |r| r.get(0)).optional()?.flatten();
+            let mut cur_spec: crate::workflow::WorkflowSpec = match spec_js {
+                Some(s) => serde_json::from_str(&s).map_err(|e| anyhow::anyhow!("INTERNAL:stored workflowSpec 解析失败: {}", e))?,
+                None => crate::workflow::builtin_workflow_with_verify("", None, &[]),
+            };
+            cur_spec.graph_version = cur_gv;
+
+            let mut cur_rows: std::collections::HashMap<String, crate::workflow_edit::NodeRuntimeInfo> = std::collections::HashMap::new();
+            {
+                let mut stmt = tx.prepare("SELECT node_id, status, attempt, summary, child_task_id FROM workflow_nodes WHERE parent_task_id=?1 LIMIT 200")?;
+                let rows = stmt.query_map(params![tid], |r| Ok((r.get::<_, String>(0)?, crate::workflow_edit::NodeRuntimeInfo {
+                    status: r.get(1)?, attempt: r.get(2)?, summary: r.get(3)?, child_task_id: r.get(4)?,
+                })))?;
+                for r in rows.flatten() { cur_rows.insert(r.0, r.1); }
+            }
+
+            let plan = crate::workflow_edit::plan_graph_mutation(&cur_spec, &cur_rows, &ops)?;
+            let now = now_ms();
+            let spec_json = serde_json::to_string(&plan.next_spec)?;
+            tx.execute(
+                "INSERT INTO task_specs(task_id, workflow_spec_json, updated_at) VALUES(?1,?2,?3) ON CONFLICT(task_id) DO UPDATE SET workflow_spec_json=excluded.workflow_spec_json, updated_at=excluded.updated_at",
+                params![tid, spec_json, now],
+            )?;
+            tx.execute("UPDATE tasks SET workflow_graph_version=?1, updated_at=?2 WHERE id=?3", params![plan.next_spec.graph_version, now, tid])?;
+
+            for w in &plan.node_writes {
+                tx.execute(
+                    "INSERT INTO workflow_nodes(parent_task_id,node_id,title,kind,status,child_task_id,attempt,summary,updated_at) VALUES(?1,?2,?3,?4,?5,NULL,COALESCE(?6,0),?7,?8) \
+                     ON CONFLICT(parent_task_id,node_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, status=excluded.status, attempt=COALESCE(?6, attempt), summary=excluded.summary, updated_at=excluded.updated_at",
+                    params![tid, w.node_id, truncate_chars(&w.title, 300), w.kind, w.status, w.attempt, truncate_chars(&w.summary, 4000), now],
+                )?;
+            }
+
+            let mut emitted = Vec::new();
+            if !plan.cancel_gate_node_ids.is_empty() {
+                let open_g: Vec<(String, String)> = {
+                    let mut stmt = tx.prepare("SELECT id, context_json FROM gates WHERE task_id=?1 AND kind='workflow_node_failed' AND status='open'")?;
+                    let rs = stmt.query_map(params![tid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                    rs.flatten().collect()
+                };
+                for (gid, cx) in open_g {
+                    let cv: Value = serde_json::from_str(&cx).unwrap_or(Value::Null);
+                    let nid = cv.get("nodeId").and_then(Value::as_str).unwrap_or("");
+                    if plan.cancel_gate_node_ids.iter().any(|x| x == nid) {
+                        let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=? WHERE id=? AND status='open'", params![now, gid])?;
+                        if changed > 0 {
+                            if let Ok(ev) = emit_event_tx(&tx, Some(&tid), None, "gate_cancelled", json!({ "gateId": gid, "reason": "workflow_graph_mutation" })) {
+                                emitted.push(ev);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if plan.parent_should_run {
+                tx.execute("UPDATE tasks SET status='ready' WHERE id=?1 AND status NOT IN ('running','verifying','repairing')", params![tid])?;
+            } else {
+                let open_cnt: i64 = tx.query_row("SELECT COUNT(*) FROM gates WHERE task_id=?1 AND status='open'", params![tid], |r| r.get(0)).unwrap_or(0);
+                if open_cnt == 0 {
+                    tx.execute("UPDATE tasks SET status='running' WHERE id=?1 AND status='waiting_gate'", params![tid])?;
+                }
+            }
+
+            let ops_summary: Vec<Value> = ops.iter().map(|o| serde_json::to_value(o).unwrap_or(Value::Null)).collect();
+            let payload = json!({
+                "graphVersion": plan.next_spec.graph_version, "previousVersion": cur_gv,
+                "actor": actor_s, "reason": reason_s, "ops": ops_summary,
+                "rewiredEdges": plan.rewired_edges, "warnings": plan.warnings,
+            });
+            emitted.push(emit_event_tx(&tx, Some(&tid), None, "workflow_graph_mutated", payload.clone())?);
+
+            let result = json!({
+                "taskId": tid, "graphVersion": plan.next_spec.graph_version, "previousVersion": cur_gv,
+                "spec": serde_json::to_value(&plan.next_spec).unwrap_or(Value::Null),
+                "rewiredEdges": plan.rewired_edges, "warnings": plan.warnings,
+                "parentShouldRun": plan.parent_should_run, "idempotentReplay": false,
+                "mutation": payload,
+            });
+            if let Some(mk) = &meta_key {
+                tx.execute("INSERT INTO meta(key, value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![mk, result.to_string()])?;
+            }
+            tx.commit()?;
+            for ev in emitted { hub.publish_event(ev); }
+            Ok((result, plan.cancel_child_task_ids, plan.parent_should_run))
+        }).await
+    }
+
+    pub async fn recover_after_restart(&self) -> RpcResult<Value> {
+        let now = now_ms();
+        let interrupted: Vec<(String, String, bool)> = self.tx(move |conn, _hub| -> anyhow::Result<Vec<(String, String, bool)>> {
+            let tx = conn.transaction()?;
+            tx.execute("UPDATE pool_slots SET state='idle', holder_task_id=NULL, lease_expires_at=NULL WHERE state IN ('leased','releasing')", [])?;
+            tx.execute("DELETE FROM writer_leases", [])?;
+            tx.execute("UPDATE device_leases SET state='idle', holder_task_id=NULL, lease_expires_at=NULL WHERE state='leased'", [])?;
+
+            let mut evs = Vec::new();
+            let orphan_driver_gates: Vec<String> = {
+                let mut stmt = tx.prepare("SELECT id FROM gates WHERE status='open' AND kind IN ('permission','input_request','select_request')")?;
+                let rs = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                rs.flatten().collect()
+            };
+            for gid in orphan_driver_gates {
+                let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=? WHERE id=? AND status='open'", params![now, gid])?;
+                if changed > 0 {
+                    if let Ok(ev) = emit_event_tx(&tx, None, None, "gate_cancelled", json!({ "gateId": gid, "reason": "server_restart_orphan_dialog" })) { evs.push(ev); }
+                }
+            }
+
+            let wf_reset = tx.execute("UPDATE workflow_nodes SET status='pending', summary='服务重启：中断节点已重置为待执行（已完成节点保留）', updated_at=? WHERE status='running'", params![now])?;
+            let _ = wf_reset;
+
+            let candidates: Vec<(String, String, String)> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id, mode, status FROM tasks WHERE status IN ('running','verifying','repairing','queued_lease') \
+                     OR (status='waiting_gate' AND id NOT IN (SELECT task_id FROM gates WHERE status='open' AND task_id IS NOT NULL))"
+                )?;
+                let rs = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+                rs.flatten().collect()
+            };
+            let mut interrupted = Vec::new();
+            for (tid, mode, old_st) in candidates {
+                tx.execute("UPDATE tasks SET status='paused', active_run_id=NULL, updated_at=? WHERE id=?", params![now, tid])?;
+                if let Ok(ev) = emit_event_tx(&tx, Some(&tid), None, "task_interrupted", json!({ "reason": "server_restart", "previousStatus": old_st, "mode": mode })) { evs.push(ev); }
+                let open_cnt: i64 = tx.query_row("SELECT COUNT(*) FROM gates WHERE task_id=? AND status='open'", params![tid], |r| r.get(0)).unwrap_or(0);
+                interrupted.push((tid, mode, open_cnt == 0));
+            }
+            tx.commit()?;
+            for ev in evs { _hub.publish_event(ev); }
+            Ok(interrupted)
+        }).await?;
+
+        let mut gates_created = 0usize;
+        for (tid, _mode, needs_gate) in &interrupted {
+            if *needs_gate {
+                if let Ok((g, created)) = self.create_gate(
+                    Some(tid.clone()), "interrupted", "服务重启导致任务中断",
+                    "后台服务进程重启，正在执行的轮次已安全停止；已完成的工作流节点与代码改动均已保留。",
+                    "medium", &json!({ "kind": "interrupted", "reason": "server_restart" }),
+                    vec![
+                        GateChoice { id: "resume_interrupted".into(), label: "恢复继续执行".into() },
+                        GateChoice { id: "abort".into(), label: "终止任务".into() },
+                    ], Some("resume_interrupted".into()), json!({ "reason": "server_restart" }),
+                    None,
+                ).await {
+                    if created {
+                        gates_created += 1;
+                        self.patch_task(tid, json!({ "status": "waiting_gate" })).await.ok();
+                        self.hub.publish_push("overview", json!({ "reason": "recovery_gate_opened", "taskId": tid, "gateId": g.id }));
+                    }
+                }
+            }
+        }
+        Ok(json!({ "interruptedTasks": interrupted.len(), "recoveryGatesCreated": gates_created }))
     }
 
     pub async fn recent_events(&self, task_id: &str, limit: i64) -> Vec<EventEnvelope> {
@@ -993,11 +1268,33 @@ impl Store {
 }
 
 
+fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
+    let mut stmt = match conn.prepare("SELECT node_id, title, kind, status, child_task_id, attempt, summary, updated_at FROM workflow_nodes WHERE parent_task_id=?1 AND status != 'removed' ORDER BY rowid ASC LIMIT 200") {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let rows = stmt.query_map(params![parent_id], |r| {
+        let kind: String = r.get(2)?;
+        let kl = match kind.as_str() { "agent" => "智能体实现", "command" => "命令验证", "mobile" => "移动端验收", _ => "节点" };
+        Ok(json!({
+            "nodeId": r.get::<_, String>(0)?, "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?,
+            "kind": kind, "kindLabel": kl, "status": r.get::<_, String>(3)?,
+            "childTaskId": r.get::<_, Option<String>>(4)?, "attempt": r.get::<_, i64>(5)?,
+            "summary": r.get::<_, String>(6)?, "updatedAt": r.get::<_, i64>(7)?,
+        }))
+    });
+    match rows {
+        Ok(rs) => rs.flatten().collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 fn map_anyhow_err(e: anyhow::Error) -> RpcError {
     let s = e.to_string();
     if let Some((code, msg)) = s.split_once(':') {
         match code {
             "INVALID_INPUT" => return RpcError::invalid(msg),
+            "NOT_FOUND" => return RpcError::not_found(msg),
             "GATE_NOT_FOUND" => return RpcError::not_found(msg).with_reason("gate_not_found"),
             "GATE_ALREADY_RESOLVED" => return RpcError::conflict("GATE_ALREADY_RESOLVED", msg),
             "VERSION_CONFLICT" => return RpcError::conflict("VERSION_CONFLICT", msg),

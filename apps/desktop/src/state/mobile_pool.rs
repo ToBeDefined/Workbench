@@ -222,7 +222,7 @@ impl Store {
 
     pub(super) fn schedule_mobile_refresh(&self) {
         let st = self.clone();
-        spawn(async move {
+        rpc_spawn(async move {
             for _ in 0..4 {
                 timer(Duration::from_secs(4)).await;
                 st.load_mobile_runs_task();

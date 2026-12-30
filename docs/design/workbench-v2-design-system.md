@@ -14,7 +14,7 @@
 | **品牌与规范文档（本篇）** | `workbench-v2-design-system.md` | 设计原理、精确令牌、状态机映射、交互规则、快捷键与动效参数 |
 | **品牌矢量与位图母版** | `docs/design/brand/` | SVG 母版与 1024 渲染图；运行时图标在 `apps/desktop/assets/`（`AppIcon.icns`、`AppIcon.png`、`logo-mark*.svg`） |
 | **设计稿 PNG 预览（7+3 张）** | `ui-previews-v2/*.png` | 7 张静态像素稿 + 3 张交互稿关键状态实拍，可在不打开 HTML 的情况下直接查看 |
-| **原生 Rust 实现实拍（17 张）** | [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) | NSH 离屏 AppKit 宿主对真实 `wb-server` 渲染的像素截图（默认「冰川青蓝」主题），用于验证「设计稿 = 实现」 |
+| **原生 Rust 实现实拍（21 张）** | [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) | NSH 离屏 AppKit 宿主对真实 `wb-server` 渲染的像素截图（默认「冰川青蓝」主题），用于验证「设计稿 = 实现」 |
 | **原生七套主题实像素画廊** | [`../screenshots/nsh/themes/index.html`](../screenshots/nsh/themes/index.html) | 7 套主题在真实 NSH 客户端上的 12 张原图（含白肤原生浅色 Diff、浅色选择器弹窗、暗肤选择器、跨实例重启记忆验证、设置页） |
 | **白肤设计稿 PNG 预览** | `./ui-previews-v2/01-light-porcelain.png`（白肤）、`./ui-previews-v2/theme-light-comparison.png`（白肤+浅色 Diff 原生拼图） | 快速直看白肤效果，不用先开 HTML |
 
@@ -437,18 +437,18 @@ docs/design/workbench-v2-interactive.html
 
 ### 8.3 自动化自检与重产截图命令（AI 已自行跑通）
 
-**交互稿零依赖浏览器自测**（运行内嵌的 9 组交互断言（含第 9 组七套主题 CSS 变量实时切换与白肤底色验证），含键盘快捷键、跨标签 Gate、TOTP 正误分支、自修复、插话恢复、胶囊交接、终端、目录池互斥）：
+**交互稿零依赖浏览器自测**（运行内嵌的 10 组交互断言，共 40 条：含七套主题 CSS 变量实时切换与白肤底色验证，以及第 10 组动态 DAG 工作流在线添加、追加不重跑旧节点、循环依赖拒绝且原图不变、remove bypass 自动接线、选择性重跑目标节点；另含键盘快捷键、跨标签 Gate、TOTP 正误分支、自修复、插话恢复、胶囊交接、终端、目录池互斥）：
 
 ```bash
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 "$CHROME" --headless --disable-gpu --virtual-time-budget=20000 --dump-dom \
   "file://$(pwd)/docs/design/workbench-v2-interactive.html?selftest=1" 2>/dev/null \
   | grep -o 'SELFTEST_PASS[^<]*'
-# 实测输出：SELFTEST_PASS — 全部 8 组交互流程断言通过（共 29 条断言）
+# 实测输出：SELFTEST_PASS — 全部 10 组交互流程断言通过（共 40 条断言）
 ```
 
 交互稿支持的 URL 参数（便于直达特定场景审查）：
-- `?state=diff` / `?state=mobile` / `?state=capsule` / `?state=pool` / `?state=omni` / `?state=drawer`：打开即处于对应状态。
+- `?state=diff` / `?state=mobile` / `?state=capsule` / `?state=dag`（动态 DAG 工作流在线编排页，推荐搭配 `&still=1`）/ `?state=pool` / `?state=omni` / `?state=drawer`：打开即处于对应状态。
 - `?theme=porcelain` / `?theme=ivory` / `?theme=frost`（白肤）或 `?theme=glacier` / `?theme=monochrome` / `?theme=copper` / `?theme=violet`（暗肤）：以指定主题色打开交互稿。
 - `?auto=1`：打开即自动运行一键闭环演示（可配 `&speed=0.5` 调整速度）。
 - `?still=1`：关闭背景环境流式动画，便于确定性截图。
@@ -469,8 +469,8 @@ done
 **原生 Rust 客户端验证**：
 
 ```bash
-cargo test --manifest-path apps/desktop/Cargo.toml -- --test-threads=1   # 24 项全部通过（含 7 套色板 WCAG 对比度/零撞色与明暗亮度断言）
-bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-gallery                 # 10 个平台测试场景全过，17 张主截图 + themes/ 下 12 张主题截图（含白肤 Diff 与浅色弹窗）
+cargo test --manifest-path apps/desktop/Cargo.toml -- --test-threads=1   # 28 项全部通过（20 单测 + 8 集成，含动态 DAG 纯函数与全链路 Headless 测试）
+bash apps/desktop/scripts/verify-e2e.sh /tmp/wb-gallery                 # 11 个平台测试场景全过，21 张主截图 + themes/ 下 12 张主题截图
 bash scripts/verify.sh                                                  # 全仓库全离线回归（含 .icns 打包、签名、自测）
 ```
 

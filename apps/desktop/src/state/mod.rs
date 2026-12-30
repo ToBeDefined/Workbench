@@ -21,6 +21,9 @@ mod launch;
 mod mobile_pool;
 mod settings;
 mod task;
+mod workflow_edit;
+
+pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
 
 pub struct PendingGate {
     pub gate_id: String,
@@ -41,6 +44,8 @@ pub struct StoreInfra {
     pub last_dirty_ms: AtomicU64,
     pub toast_expire_ms: AtomicU64,
     pub pending_gate: Mutex<Option<PendingGate>>,
+    pub gate_note_signals: Mutex<std::collections::HashMap<String, Signal<String>>>,
+    pub wf_graph_req_seq: AtomicU64,
     pub started: AtomicBool,
     pub intervals_started: AtomicBool,
     pub conn_epoch: AtomicU64,
@@ -84,6 +89,25 @@ pub struct Store {
     pub steer_mode: Signal<String>,
 
     pub busy_gate: Signal<String>,
+
+    pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
+    pub wf_graph_version: Signal<i64>,
+    pub wf_max_parallel: Signal<String>,
+    pub wf_graph_supported: Signal<bool>,
+    pub wf_graph_error: Signal<String>,
+    pub wf_node_modal_open: Signal<bool>,
+    pub wf_edit_target_id: Signal<String>,
+    pub wf_node_id: Signal<String>,
+    pub wf_node_title: Signal<String>,
+    pub wf_node_kind: Signal<String>,
+    pub wf_node_goal: Signal<String>,
+    pub wf_node_command: Signal<String>,
+    pub wf_node_deps: Signal<String>,
+    pub wf_node_reset_rerun: Signal<bool>,
+    pub wf_remove_open: Signal<bool>,
+    pub wf_remove_target_id: Signal<String>,
+    pub wf_remove_preview: Signal<String>,
+    pub wf_busy: Signal<bool>,
 
     pub diff_files: Signal<Vec<DiffFile>>,
     pub diff_patch: Signal<String>,
@@ -225,6 +249,8 @@ impl Store {
             last_dirty_ms: AtomicU64::new(now_ms()),
             toast_expire_ms: AtomicU64::new(0),
             pending_gate: Mutex::new(None),
+            gate_note_signals: Mutex::new(std::collections::HashMap::new()),
+            wf_graph_req_seq: AtomicU64::new(0),
             started: AtomicBool::new(false),
             intervals_started: AtomicBool::new(false),
             conn_epoch: AtomicU64::new(1),
@@ -265,6 +291,25 @@ impl Store {
             steer_mode: signal("auto".to_string()),
 
             busy_gate: signal(String::new()),
+
+            wf_graph_nodes: signal(Vec::new()),
+            wf_graph_version: signal(0),
+            wf_max_parallel: signal("3".to_string()),
+            wf_graph_supported: signal(false),
+            wf_graph_error: signal(String::new()),
+            wf_node_modal_open: signal(false),
+            wf_edit_target_id: signal(String::new()),
+            wf_node_id: signal(String::new()),
+            wf_node_title: signal(String::new()),
+            wf_node_kind: signal("command".to_string()),
+            wf_node_goal: signal(String::new()),
+            wf_node_command: signal(String::new()),
+            wf_node_deps: signal(String::new()),
+            wf_node_reset_rerun: signal(false),
+            wf_remove_open: signal(false),
+            wf_remove_target_id: signal(String::new()),
+            wf_remove_preview: signal(String::new()),
+            wf_busy: signal(false),
 
             diff_files: signal(Vec::<DiffFile>::new()),
             diff_patch: signal(String::new()),
@@ -575,7 +620,7 @@ impl Store {
                         "afterSeq": cursor,
                     });
                     if let Some(tr_b) = st.transport() {
-                        spawn(async move {
+                        rpc_spawn(async move {
                             let _ = blocking(move || {
                                 tr_b.call("bridge.subscribe", params, Duration::from_secs(10))
                             })
@@ -712,7 +757,7 @@ impl Store {
 
     fn refresh_remote_scopes_later(&self) {
         let st = self.clone();
-        spawn(async move {
+        rpc_spawn(async move {
             for _ in 0..32 {
                 timer(Duration::from_millis(250)).await;
                 if let Some(tr) = st.transport() {
@@ -749,7 +794,7 @@ impl Store {
         let method_s = method.to_string();
         let method_err = method.to_string();
         let st = self.clone();
-        spawn(async move {
+        rpc_spawn(async move {
             let join =
                 blocking(move || tr.call(&method_s, params, Duration::from_secs(timeout_secs)))
                     .await;
@@ -781,7 +826,7 @@ impl Store {
         };
         let method_s = method.to_string();
         let st = self.clone();
-        spawn(async move {
+        rpc_spawn(async move {
             let join =
                 blocking(move || tr.call(&method_s, params, Duration::from_secs(timeout_secs)))
                     .await;
@@ -851,6 +896,13 @@ pub fn default_local_socket() -> String {
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     format!("{home}/.workbench/wb.sock")
+}
+
+pub(crate) fn rpc_spawn<F>(future: F) -> Spawned<F::Output>
+where
+    F: std::future::Future<Output = ()> + 'static,
+{
+    Owner::detached().run(|| spawn(future))
 }
 
 pub fn now_ms() -> u64 {

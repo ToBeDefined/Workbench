@@ -14,6 +14,7 @@ pub struct CommandOutcome {
     pub command: String,
     pub exit_code: i64,
     pub timed_out: bool,
+    pub cancelled: bool,
     pub duration_ms: i64,
     pub stdout: String,
     pub stderr: String,
@@ -21,36 +22,80 @@ pub struct CommandOutcome {
 
 pub fn detect_verify_commands(cwd: &Path) -> Vec<String> {
     let mut cmds = Vec::new();
-    if cwd.join("Cargo.toml").exists() {
-        cmds.push("cargo test".to_string());
+    let mut push = |c: String| { if !cmds.contains(&c) { cmds.push(c); } };
+    if cwd.join("Cargo.toml").is_file() {
+        push("cargo test".to_string());
     }
-    if cwd.join("Package.swift").exists() {
-        cmds.push("swift test".to_string());
+    if cwd.join("Package.swift").is_file() {
+        push("swift test".to_string());
     }
-    if cwd.join("go.mod").exists() {
-        cmds.push("go test ./...".to_string());
+    if cwd.join("go.mod").is_file() {
+        push("go test ./...".to_string());
     }
-    if cwd.join("package.json").exists() {
+    if cwd.join("package.json").is_file() {
         if let Ok(txt) = std::fs::read_to_string(cwd.join("package.json")) {
             if let Ok(v) = serde_json::from_str::<Value>(&txt) {
                 if let Some(t) = v.get("scripts").and_then(|s| s.get("test")).and_then(Value::as_str) {
                     if !t.contains("no test specified") {
                         if cwd.join("pnpm-lock.yaml").exists() {
-                            cmds.push("pnpm test".to_string());
+                            push("pnpm test".to_string());
                         } else if cwd.join("yarn.lock").exists() {
-                            cmds.push("yarn test".to_string());
+                            push("yarn test".to_string());
                         } else {
-                            cmds.push("npm test".to_string());
+                            push("npm test".to_string());
                         }
                     }
                 }
             }
         }
     }
-    if cwd.join("gradlew").exists() && cmds.is_empty() {
-        cmds.push("./gradlew testDebugUnitTest".to_string());
+    if cwd.join("gradlew").exists() {
+        push("./gradlew testDebugUnitTest".to_string());
+    }
+    if !cwd.join("Package.swift").is_file() {
+        if let Ok(rd) = std::fs::read_dir(cwd) {
+            let mut xcode_name: Option<String> = None;
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if let Some(stem) = name.strip_suffix(".xcworkspace") {
+                    xcode_name = Some(stem.to_string());
+                    break;
+                }
+                if xcode_name.is_none() {
+                    if let Some(stem) = name.strip_suffix(".xcodeproj") {
+                        xcode_name = Some(stem.to_string());
+                    }
+                }
+            }
+            if let Some(scheme) = xcode_name {
+                push(format!("xcodebuild build -scheme {} -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO", scheme));
+            }
+        }
+    }
+    if cwd.join("verify.sh").is_file() {
+        push("bash verify.sh".to_string());
     }
     cmds
+}
+
+pub fn extract_script_protected_paths(commands: &[String], cwd: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for cmd in commands {
+        let normalized = cmd.replace("&&", " ").replace("||", " ").replace(';', " ").replace('|', " ");
+        for raw in normalized.split_whitespace() {
+            let tok = raw.trim_matches(|c| c == '"' || c == '\'' || c == '`' || c == '(' || c == ')');
+            if tok.is_empty() || tok.starts_with('-') || tok.starts_with('/') || tok.contains("..") || tok.contains('$') { continue; }
+            let clean = tok.trim_start_matches("./");
+            if clean.is_empty() || clean.contains('=') { continue; }
+            let script_like = clean.ends_with(".sh") || clean.ends_with(".py") || clean.ends_with(".rb")
+                || clean.ends_with(".spec.ts") || clean.ends_with(".spec.js")
+                || clean == "Makefile" || clean.ends_with("/Makefile") || clean == "justfile";
+            if script_like || (clean.contains('/') && cwd.join(clean).is_file()) {
+                if !out.iter().any(|x| x == clean) { out.push(clean.to_string()); }
+            }
+        }
+    }
+    out
 }
 
 pub fn tree_hash_of(cwd: &Path) -> (String, u64) {
@@ -101,6 +146,11 @@ pub fn check_and_restore_protected(cwd: &Path, snap: &ProtectedSnapshot) -> Vec<
 }
 
 pub async fn run_shell_capture(cmd_str: &str, cwd: &Path, timeout_ms: u64) -> CommandOutcome {
+    run_shell_capture_with_cancel(cmd_str, cwd, timeout_ms, None).await
+}
+
+pub async fn run_shell_capture_with_cancel(cmd_str: &str, cwd: &Path, timeout_ms: u64, cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) -> CommandOutcome {
+    use std::sync::atomic::Ordering;
     let started = std::time::Instant::now();
     let mut cmd = Command::new("/bin/zsh");
     cmd.arg("-lc").arg(cmd_str).current_dir(cwd)
@@ -117,7 +167,7 @@ pub async fn run_shell_capture(cmd_str: &str, cwd: &Path, timeout_ms: u64) -> Co
         Ok(c) => c,
         Err(e) => {
             return CommandOutcome {
-                command: cmd_str.to_string(), exit_code: 127, timed_out: false,
+                command: cmd_str.to_string(), exit_code: 127, timed_out: false, cancelled: false,
                 duration_ms: started.elapsed().as_millis() as i64,
                 stdout: String::new(), stderr: format!("spawn failed: {}", e),
             };
@@ -167,24 +217,41 @@ pub async fn run_shell_capture(cmd_str: &str, cwd: &Path, timeout_ms: u64) -> Co
     };
 
     let mut timed_out = false;
-    let status_res = tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait()).await;
-    let exit_code = match status_res {
-        Ok(Ok(st)) => st.code().unwrap_or(-1) as i64,
-        Ok(Err(_)) => -1,
-        Err(_) => {
+    let mut cancelled = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+    let exit_code = loop {
+        let is_cancel = cancel.as_ref().map(|c| c.load(Ordering::SeqCst)).unwrap_or(false);
+        if is_cancel {
+            cancelled = true;
+            #[cfg(unix)]
+            unsafe { libc::kill(-pgid, libc::SIGKILL); }
+            let _ = child.kill().await;
+            break -9;
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st.code().unwrap_or(-1) as i64,
+            Ok(None) => {}
+            Err(_) => break -1,
+        }
+        if tokio::time::Instant::now() >= deadline {
             timed_out = true;
             #[cfg(unix)]
             unsafe { libc::kill(-pgid, libc::SIGKILL); }
             let _ = child.kill().await;
-            -9
+            break -9;
         }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     };
     let _ = tokio::time::timeout(Duration::from_secs(2), out_t).await;
     let _ = tokio::time::timeout(Duration::from_secs(2), err_t).await;
     let stdout = String::from_utf8_lossy(&out_buf.lock().await).into_owned();
-    let stderr = String::from_utf8_lossy(&err_buf.lock().await).into_owned();
+    let mut stderr = String::from_utf8_lossy(&err_buf.lock().await).into_owned();
+    if cancelled {
+        if !stderr.is_empty() { stderr.push('\n'); }
+        stderr.push_str("verification cancelled by user");
+    }
     CommandOutcome {
-        command: cmd_str.to_string(), exit_code, timed_out,
+        command: cmd_str.to_string(), exit_code, timed_out, cancelled,
         duration_ms: started.elapsed().as_millis() as i64, stdout, stderr,
     }
 }
@@ -205,7 +272,17 @@ pub async fn execute_verification(
     protected: &ProtectedSnapshot,
     timeout_ms: u64,
 ) -> VerificationRunResult {
-    let protected_violations = check_and_restore_protected(cwd, protected);
+    execute_verification_with_cancel(commands, cwd, protected, timeout_ms, None).await
+}
+
+pub async fn execute_verification_with_cancel(
+    commands: &[String],
+    cwd: &Path,
+    protected: &ProtectedSnapshot,
+    timeout_ms: u64,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> VerificationRunResult {
+    let mut protected_violations = check_and_restore_protected(cwd, protected);
     let (tree_hash, _) = tree_hash_of(cwd);
     let cmds: Vec<String> = if commands.is_empty() { detect_verify_commands(cwd) } else { commands.to_vec() };
 
@@ -213,18 +290,39 @@ pub async fn execute_verification(
     let mut all_pass = protected_violations.is_empty();
     let mut per_cmd = Vec::new();
     let mut first_failure_summary = String::new();
+    let mut cancelled = false;
 
     for c in &cmds {
-        let r = run_shell_capture(c, cwd, timeout_ms).await;
-        let passed = r.exit_code == 0 && !r.timed_out;
+        if cancel.as_ref().map(|f| f.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(false) {
+            cancelled = true;
+            break;
+        }
+        let r = run_shell_capture_with_cancel(c, cwd, timeout_ms, cancel.clone()).await;
+        if r.cancelled { cancelled = true; }
+        let passed = r.exit_code == 0 && !r.timed_out && !r.cancelled;
         if !passed { all_pass = false; }
         let combined = format!("$ {}\n{}\n{}\n", c, r.stdout, r.stderr);
         let d = digest_text(&combined, DigestLimits::default());
-        if !passed && first_failure_summary.is_empty() {
+        if !passed && !r.cancelled && first_failure_summary.is_empty() {
             first_failure_summary = format!("验收命令 `{}` 失败(exit={}, timeout={}): {}", c, r.exit_code, r.timed_out, d.summary);
         }
         all_logs.push_str(&format!("=== COMMAND: {} (exit={}, timeout={}) ===\n{}\n{}\n", c, r.exit_code, r.timed_out, r.stdout, r.stderr));
         per_cmd.push(json!({ "command": c, "exitCode": r.exit_code, "timedOut": r.timed_out, "durationMs": r.duration_ms, "passed": passed, "summary": d.summary }));
+        if cancelled { break; }
+    }
+
+    for v in check_and_restore_protected(cwd, protected) {
+        if !protected_violations.contains(&v) { protected_violations.push(v); }
+    }
+    protected_violations.sort();
+    if !protected_violations.is_empty() { all_pass = false; }
+
+    if cancelled {
+        return VerificationRunResult {
+            status: "cancelled".into(), tree_hash, protected_violations,
+            log_digest: json!({ "summary": "验收已取消", "perCommand": per_cmd }),
+            signature_hash: "cancelled".into(), full_log: all_logs, summary: "验收已被用户取消".into(),
+        };
     }
 
     if cmds.is_empty() {
@@ -235,7 +333,7 @@ pub async fn execute_verification(
             log_digest: json!({ "summary": "未配置独立验收命令", "signatureHash": "none" }),
             signature_hash: "none".into(),
             full_log: String::new(),
-            summary: "未配置独立验收命令（跳过命令级验收）".into(),
+            summary: if all_pass { "未配置独立验收命令（需要人工补充验收命令或显式确认接受未验证交付）".into() } else { "检测到受保护文件被修改，已自动还原".into() },
         };
     }
 
@@ -250,10 +348,18 @@ pub async fn execute_verification(
     if fail_tail_for_sig.is_empty() {
         for l in d.tail.iter() { fail_tail_for_sig.push_str(l); fail_tail_for_sig.push('\n'); }
     }
-    let signature_hash = if all_pass { String::new() } else { crate::types::sha256_hex(format!("{}{}", signature_cmd_anchor(&cmds), fail_tail_for_sig).as_bytes()) };
+    let signature_hash = if all_pass {
+        String::new()
+    } else if !protected_violations.is_empty() {
+        crate::types::sha256_hex(format!("protected-violation:{}", protected_violations.join(",")).as_bytes())
+    } else {
+        crate::types::sha256_hex(format!("{}{}", signature_cmd_anchor(&cmds), fail_tail_for_sig).as_bytes())
+    };
     let mut d_json = serde_json::to_value(&d).unwrap_or(json!({}));
     if let Some(obj) = d_json.as_object_mut() {
-        obj.insert("summary".into(), Value::String(if first_failure_summary.is_empty() { d.summary.clone() } else { first_failure_summary.clone() }));
+        obj.insert("summary".into(), Value::String(if !protected_violations.is_empty() {
+            format!("检测到受保护文件被修改并已还原: {}", protected_violations.join(", "))
+        } else if first_failure_summary.is_empty() { d.summary.clone() } else { first_failure_summary.clone() }));
         obj.insert("perCommand".into(), serde_json::to_value(&per_cmd).unwrap_or(Value::Null));
     }
     let summary = if !protected_violations.is_empty() {
