@@ -1,0 +1,487 @@
+use crate::theme as t;
+use nsh_core::prelude::*;
+use nsh_core::element::ImageSrc;
+use std::sync::Arc;
+
+pub fn sh(s: impl Into<String>) -> SharedString {
+    s.into().into()
+}
+
+pub fn text_label(s: impl Into<SharedString>, size: f32, color: AdaptiveColor) -> Text {
+    text(s.into())
+        .text_size(px(size))
+        .text_color(color)
+        .line_height(px(size * 1.35))
+}
+
+pub fn mono_label(s: impl Into<SharedString>, size: f32, color: AdaptiveColor) -> Text {
+    text(s.into())
+        .text_size(px(size))
+        .text_color(color)
+        .font_family("Menlo, SF Mono, monospace")
+}
+
+pub fn heading(s: impl Into<SharedString>, size: f32) -> Text {
+    text(s.into())
+        .text_size(px(size))
+        .text_color(t::text())
+        .font_weight(FontWeight::SEMIBOLD)
+        .line_height(px(size * 1.25))
+}
+
+pub fn dot(hex: u32, size: f32) -> View {
+    view()
+        .size(px(size))
+        .rounded_full()
+        .bg(t::ac(hex))
+        .flex_none()
+}
+
+pub fn dot_tone(tone: &str, size: f32) -> View {
+    view()
+        .size(px(size))
+        .rounded_full()
+        .bg(t::tone_color(tone))
+        .flex_none()
+        .transition_colors()
+        .duration(200.0)
+}
+
+pub fn text_label_dyn(label: impl IntoReactive<SharedString>, size: f32, color: AdaptiveColor) -> Text {
+    text(label)
+        .text_size(px(size))
+        .text_color(color)
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(size * 1.25))
+}
+
+pub fn pill(label: impl IntoReactive<SharedString>, tone: &str) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .px(px(9.0))
+        .py(px(2.5))
+        .rounded_full()
+        .bg(t::tone_bg(tone))
+        .flex_none()
+        .child(text_label_dyn(label, 11.0, t::tone_color(tone)))
+}
+
+pub fn card() -> View {
+    view()
+        .bg(t::card())
+        .border(px(1.0))
+        .border_color(t::border())
+        .rounded(px(14.0))
+        .border_curve(BorderCurve::Continuous)
+        .shadow_sm()
+}
+
+pub fn icon_glyph(glyph: &str, color: AdaptiveColor, size: f32) -> Text {
+    text(glyph.to_string())
+        .text_size(px(size))
+        .text_color(color)
+        .w(px(size + 4.0))
+        .text_center()
+        .flex_none()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BtnKind {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+    Ok,
+}
+
+pub fn btn<F>(
+    label: impl Into<SharedString>,
+    kind: BtnKind,
+    test_id: &str,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    btn_sized(label, kind, test_id, 12.5, px(13.0), px(7.0), on_press)
+}
+
+pub fn btn_small<F>(
+    label: impl Into<SharedString>,
+    kind: BtnKind,
+    test_id: &str,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    btn_sized(label, kind, test_id, 11.5, px(10.0), px(4.5), on_press)
+}
+
+fn btn_sized<F>(
+    label: impl Into<SharedString>,
+    kind: BtnKind,
+    test_id: &str,
+    font_size: f32,
+    pad_x: Points,
+    pad_y: Points,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    let label_s: SharedString = label.into();
+    let base_bg = match kind {
+        BtnKind::Primary => t::accent(),
+        BtnKind::Secondary => t::ac(0x1C2538),
+        BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.0),
+        BtnKind::Danger => t::bad().opacity(0.12),
+        BtnKind::Ok => t::ok().opacity(0.13),
+    };
+    let hover_bg = match kind {
+        BtnKind::Primary => t::ac(0x5558EB),
+        BtnKind::Secondary => t::ac(0x26324A),
+        BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.07),
+        BtnKind::Danger => t::bad().opacity(0.2),
+        BtnKind::Ok => t::ok().opacity(0.22),
+    };
+    let fg = match kind {
+        BtnKind::Primary => t::ac(0xFFFFFF),
+        BtnKind::Secondary => t::text(),
+        BtnKind::Ghost => t::text_sec(),
+        BtnKind::Danger => t::bad(),
+        BtnKind::Ok => t::ok(),
+    };
+    let border_c = match kind {
+        BtnKind::Primary => t::ac(0x818CF8).opacity(0.35),
+        BtnKind::Secondary => t::border(),
+        BtnKind::Ghost => t::ac(0xFFFFFF).opacity(0.0),
+        BtnKind::Danger => t::bad().opacity(0.28),
+        BtnKind::Ok => t::ok().opacity(0.3),
+    };
+
+    let b = nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(pad_x)
+        .py(pad_y)
+        .rounded(px(10.0))
+        .border_curve(BorderCurve::Continuous)
+        .bg(base_bg)
+        .border(px(1.0))
+        .border_color(border_c)
+        .cursor_pointer()
+        .transition_all()
+        .duration(180.0)
+        .ease_bezier(0.23, 1.0, 0.32, 1.0)
+        .hover(move |s| s.bg(hover_bg))
+        .active(|s| s.scale(0.965).opacity(0.88))
+        .on_press(move || on_press())
+        .child(
+            text(label_s)
+                .text_size(px(font_size))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(fg)
+                .number_of_lines(1),
+        );
+    if test_id.is_empty() {
+        b
+    } else {
+        b.test_id(test_id)
+    }
+}
+
+pub fn text_field(
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    multiline: bool,
+    height: f32,
+) -> Input {
+    nsh_base::input()
+        .value(value)
+        .placeholder(placeholder.to_string())
+        .on_change(move |s: &str| value.set(s.to_string()))
+        .multiline(multiline)
+        .w_full()
+        .h(px(height))
+        .px(px(11.0))
+        .py(px(8.0))
+        .bg(t::ac(0x0D1320))
+        .text_color(t::text())
+        .placeholder_color(t::hsla(0x6E7C96))
+        .caret_color(t::hsla(0x818CF8))
+        .selection_color(t::hsla_op(0x6366F1, 0.32))
+        .text_size(px(13.0))
+        .rounded(px(10.0))
+        .border(px(1.0))
+        .border_color(t::border())
+        .transition_colors()
+        .duration(160.0)
+        .hover(|s| s.border_color(t::ac(0x3B4C73)))
+        .test_id(test_id)
+}
+
+pub fn select_pills(
+    options: &[(&str, &str)],
+    selected: Signal<String>,
+    on_change: impl Fn(String) + 'static,
+    test_prefix: &str,
+) -> View {
+    let opts: Vec<(String, String)> = options
+        .iter()
+        .map(|(v, l)| (v.to_string(), l.to_string()))
+        .collect();
+    let on_change = Arc::new(on_change);
+    let mut row = view()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .p(px(3.0))
+        .rounded(px(11.0))
+        .bg(t::ac(0x0E1421))
+        .border(px(1.0))
+        .border_color(t::border());
+
+    let mut kids: Vec<AnyElement> = Vec::new();
+    for (v, l) in opts {
+        let v2 = v.clone();
+        let v_bg = v.clone();
+        let l2 = l.clone();
+        let cb = on_change.clone();
+        let tid = if test_prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{test_prefix}{v}")
+        };
+        let item = nsh_base::button()
+            .px(px(10.0))
+            .py(px(4.5))
+            .rounded(px(8.0))
+            .cursor_pointer()
+            .bg(move || if selected.get() == v_bg { t::ac(0x2A3762) } else { t::ac(0xFFFFFF).opacity(0.0) })
+            .transition_all()
+            .duration(160.0)
+            .ease_bezier(0.23, 1.0, 0.32, 1.0)
+            .active(|s| s.scale(0.96))
+            .on_press(move || cb(v.clone()))
+            .child(
+                text(l2)
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || {
+                        if selected.get() == v2 {
+                            t::ac(0xC7D2FE)
+                        } else {
+                            t::text_muted()
+                        }
+                    }),
+            );
+        let item = if tid.is_empty() { item } else { item.test_id(&tid) };
+        kids.push(item.into_element());
+    }
+    row = row.children(kids);
+    row
+}
+
+pub fn kv_row(label: &str, value: impl IntoReactive<SharedString>) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .py(px(4.0))
+        .gap(px(12.0))
+        .child(
+            text_label(label.to_string(), 12.0, t::text_muted())
+                .w(px(110.0))
+                .flex_none(),
+        )
+        .child(
+            text(value)
+                .text_size(px(12.0))
+                .text_color(t::text())
+                .flex_1()
+                .select_text(),
+        )
+}
+
+pub fn empty_state(icon: &str, title: &str, subtitle: &str) -> View {
+    view()
+        .flex_1()
+        .min_h(px(220.0))
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .py(px(30.0))
+        .child(text_label(icon.to_string(), 26.0, t::accent_soft()))
+        .child(heading(title.to_string(), 15.0))
+        .child(
+            text_label(subtitle.to_string(), 12.0, t::text_muted())
+                .text_center(),
+        )
+}
+
+pub fn modal_card(
+    open: Signal<bool>,
+    test_id: &str,
+    width: f32,
+    max_height: f32,
+    body: impl Fn() -> AnyElement + 'static,
+) -> AnyElement {
+    let body = Arc::new(body);
+    let test_id_s = test_id.to_string();
+    when(open, move || {
+        let body = body.clone();
+        let m = motion().entering(MotionPreset::ZoomIn);
+        view()
+            .absolute()
+            .inset(px(0.0))
+            .w_full()
+            .h_full()
+            .z_index(2000)
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .child(
+                view()
+                    .absolute()
+                    .inset(px(0.0))
+                    .w_full()
+                    .h_full()
+                    .bg(t::ac(0x04070E).opacity(0.62)),
+            )
+            .child(
+                card()
+                    .w(px(width))
+                    .max_w(px(width))
+                    .max_h(px(max_height))
+                    .z_index(1)
+                    .bg(t::ac(0x121927))
+                    .border_color(t::ac(0x334266))
+                    .shadow_2xl()
+                    .overflow_hidden()
+                    .bind_motion(&m)
+                    .child(body()),
+            )
+            .test_id(&test_id_s)
+            .into_element()
+    })
+    .into_element()
+}
+
+pub fn modal_header(
+    title: &str,
+    subtitle: &str,
+    close: impl Fn() + 'static,
+    test_id: &str,
+) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .px(px(22.0))
+        .py(px(16.0))
+        .border_b(px(1.0))
+        .border_color(t::border())
+        .child(
+            view()
+                .flex_col()
+                .gap(px(3.0))
+                .child(heading(title.to_string(), 16.0))
+                .when(!subtitle.is_empty(), |v| {
+                    v.child(text_label(subtitle.to_string(), 12.0, t::text_muted()))
+                }),
+        )
+        .child(btn("✕", BtnKind::Ghost, test_id, close))
+}
+
+pub fn some_sh(s: impl Into<String>) -> Option<SharedString> {
+    Some(SharedString::from(s.into()))
+}
+
+pub fn toggle_btn(
+    label: impl Into<SharedString>,
+    active: impl Fn() -> bool + 'static,
+    test_id: &str,
+    on_press: impl Fn() + 'static,
+) -> View {
+    let label_s: SharedString = label.into();
+    let active = std::rc::Rc::new(active);
+    let active_bg = active.clone();
+    let active_bd = active.clone();
+    view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .px(px(11.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
+        .cursor_pointer()
+        .bg(move || if active_bg() { t::ac(0x2A3762) } else { t::ac(0x1A2334) })
+        .border(px(1.0))
+        .border_color(move || if active_bd() { t::ac(0x5B6BB8) } else { t::border() })
+        .transition_all()
+        .duration(150.0)
+        .hover(|s| s.opacity(0.88))
+        .on_press(move || on_press())
+        .child(
+            text(label_s)
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t::text()),
+        )
+        .test_id(test_id)
+}
+
+pub fn svg_icon(svg_markup: &str, size: f32) -> Svg {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let uri = format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg_markup.as_bytes()));
+    svg(ImageSrc::from(uri))
+        .w(px(size))
+        .h(px(size))
+        .flex_none()
+}
+
+pub fn icon_paths(name: &str, color_hex: &str) -> String {
+    let inner = match name {
+        "brand" => r#"<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>"#,
+        "board" => r#"<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="12" rx="1.5"/><rect x="17" y="4" width="4" height="8" rx="1.5"/>"#,
+        "pool" => r#"<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/>"#,
+        "mr" => r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7M18 8.5v3a3 3 0 0 1-3 3H8.5"/>"#,
+        "code" => r#"<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>"#,
+        "settings" => r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>"#,
+        "sidebar" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>"#,
+        "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        _ => r#"<circle cx="12" cy="12" r="8"/>"#,
+    };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{color_hex}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"#
+    )
+}
+
+pub fn status_pill_dynamic(status_fn: impl Fn() -> String + 'static) -> View {
+    let sf = std::rc::Rc::new(status_fn);
+    let sf_bg = sf.clone();
+    let sf_txt = sf.clone();
+    let sf_col = sf.clone();
+    view()
+        .flex_row()
+        .items_center()
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded_full()
+        .bg(move || t::tone_bg(crate::types::status_tone(&sf_bg())))
+        .flex_none()
+        .transition_colors()
+        .duration(180.0)
+        .child(
+            text(move || SharedString::from(crate::types::status_label_zh(&sf_txt())))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || t::tone_color(crate::types::status_tone(&sf_col())))
+                .number_of_lines(1),
+        )
+}

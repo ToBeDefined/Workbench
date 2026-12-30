@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Workbench NSH 桌面客户端 · 真实运行截图画廊</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 28px 32px; background: #0b0f17; color: #edf2fc; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  p.sub { color: #8a98b2; font-size: 13px; margin: 0 0 22px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 18px; }
+  .card { margin: 0; background: #141b28; border: 1px solid #243047; border-radius: 12px; overflow: hidden; }
+  .card img { width: 100%; display: block; background: #0b0f17; transition: transform .2s ease; }
+  .card img:hover { transform: scale(1.01); }
+  figcaption { padding: 9px 12px; font-size: 12px; color: #a8b4ca; font-family: Menlo, monospace; }
+</style>
+</head>
+<body>
+<h1>Workbench NSH（Native Shell 0.11.1 纯 Rust 原生桌面客户端）· 真实运行截图</h1>
+<p class="sub">分支 <code>feat/nsh-desktop</code> · 零 WebView / 零 QuickJS · 由 <code>nsh test --target macos --headless</code> 离屏 AppKit 渲染真实截取（点击任意图在新标签打开原尺寸 PNG）。共 17 张。</p>
+<div class="grid">
+    <figure class="card"><a href="01-task-session-gate.png" target="_blank"><img src="01-task-session-gate.png" alt="01-task-session-gate" loading="lazy"/></a><figcaption>01-task-session-gate</figcaption></figure>
+    <figure class="card"><a href="02-diff-with-pinned-gate.png" target="_blank"><img src="02-diff-with-pinned-gate.png" alt="02-diff-with-pinned-gate" loading="lazy"/></a><figcaption>02-diff-with-pinned-gate</figcaption></figure>
+    <figure class="card"><a href="03-diff-unified-all-patch.png" target="_blank"><img src="03-diff-unified-all-patch.png" alt="03-diff-unified-all-patch" loading="lazy"/></a><figcaption>03-diff-unified-all-patch</figcaption></figure>
+    <figure class="card"><a href="04-gate-resolved-and-resumed.png" target="_blank"><img src="04-gate-resolved-and-resumed.png" alt="04-gate-resolved-and-resumed" loading="lazy"/></a><figcaption>04-gate-resolved-and-resumed</figcaption></figure>
+    <figure class="card"><a href="05-selfheal-timeline.png" target="_blank"><img src="05-selfheal-timeline.png" alt="05-selfheal-timeline" loading="lazy"/></a><figcaption>05-selfheal-timeline</figcaption></figure>
+    <figure class="card"><a href="06-steer-sent.png" target="_blank"><img src="06-steer-sent.png" alt="06-steer-sent" loading="lazy"/></a><figcaption>06-steer-sent</figcaption></figure>
+    <figure class="card"><a href="07-composer-modal-filled.png" target="_blank"><img src="07-composer-modal-filled.png" alt="07-composer-modal-filled" loading="lazy"/></a><figcaption>07-composer-modal-filled</figcaption></figure>
+    <figure class="card"><a href="08-after-composer-launch.png" target="_blank"><img src="08-after-composer-launch.png" alt="08-after-composer-launch" loading="lazy"/></a><figcaption>08-after-composer-launch</figcaption></figure>
+    <figure class="card"><a href="09-embedded-pty-terminal.png" target="_blank"><img src="09-embedded-pty-terminal.png" alt="09-embedded-pty-terminal" loading="lazy"/></a><figcaption>09-embedded-pty-terminal</figcaption></figure>
+    <figure class="card"><a href="10-context-capsule.png" target="_blank"><img src="10-context-capsule.png" alt="10-context-capsule" loading="lazy"/></a><figcaption>10-context-capsule</figcaption></figure>
+    <figure class="card"><a href="11-board.png" target="_blank"><img src="11-board.png" alt="11-board" loading="lazy"/></a><figcaption>11-board</figcaption></figure>
+    <figure class="card"><a href="12-code-browser-editor.png" target="_blank"><img src="12-code-browser-editor.png" alt="12-code-browser-editor" loading="lazy"/></a><figcaption>12-code-browser-editor</figcaption></figure>
+    <figure class="card"><a href="13-settings-remote-security.png" target="_blank"><img src="13-settings-remote-security.png" alt="13-settings-remote-security" loading="lazy"/></a><figcaption>13-settings-remote-security</figcaption></figure>
+    <figure class="card"><a href="14-sidebar-collapsed.png" target="_blank"><img src="14-sidebar-collapsed.png" alt="14-sidebar-collapsed" loading="lazy"/></a><figcaption>14-sidebar-collapsed</figcaption></figure>
+    <figure class="card"><a href="15-omni-launcher-modal.png" target="_blank"><img src="15-omni-launcher-modal.png" alt="15-omni-launcher-modal" loading="lazy"/></a><figcaption>15-omni-launcher-modal</figcaption></figure>
+    <figure class="card"><a href="16-detached-diff-window.png" target="_blank"><img src="16-detached-diff-window.png" alt="16-detached-diff-window" loading="lazy"/></a><figcaption>16-detached-diff-window</figcaption></figure>
+    <figure class="card"><a href="17-detached-terminal-window.png" target="_blank"><img src="17-detached-terminal-window.png" alt="17-detached-terminal-window" loading="lazy"/></a><figcaption>17-detached-terminal-window</figcaption></figure>
+</div>
+</body>
+</html>
