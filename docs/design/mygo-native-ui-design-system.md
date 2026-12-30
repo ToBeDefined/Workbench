@@ -1,5 +1,7 @@
 # Workbench MyGo 原生桌面 UI 设计系统（零 WebView）
 
+> **2026-12-30 更新提示（重要）**：布局信息架构与主强调色已升级为**任务第一维度（Task-First）+ 墨蓝 `#0E131A` / 主蓝 `#3B7EF6` 色板**，现行规范与真实截图以 [`./task-first-ui-design.md`](./task-first-ui-design.md) 和 [`./ui-gallery.html`](./ui-gallery.html) 为准。本篇保留为早期「信号青绿 + 功能模块侧栏」版设计记录，其中全局 `ui.Theme` / `editor.Theme` / `DiffView` 尺寸与原生位图渲染等技术实践仍然有效。
+
 > **日期**：2026-12-30  
 > **适用范围**：`apps/desktop`（MyGo `v1.0.0-beta.18` 官方 `ui` / `ui/editor` / `ui/markdown` / `style` 绘制，100% 原生 GPU，零 WebView）。  
 > **视觉验收方式**：全部页面通过 `ui.Tester` 无窗口挂载后调用 `tst.Image()`（CPU 光栅化当前帧）导出 PNG 截图逐张审查迭代，不在用户桌面弹窗。  

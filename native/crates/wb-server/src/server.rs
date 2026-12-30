@@ -748,7 +748,11 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             }
             let after = params.get("afterSeq").or_else(|| params.get("after_seq")).and_then(Value::as_i64).unwrap_or(0);
             let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(200);
-            let evs = state.store.events_after(tid, after, limit).await?;
+            let evs = if params.get("tail").and_then(Value::as_bool).unwrap_or(false) && tid.is_some() {
+                state.store.recent_events(tid.as_deref().unwrap_or(""), limit).await
+            } else {
+                state.store.events_after(tid, after, limit).await?
+            };
             let arr: Vec<Value> = evs.into_iter().map(|e| {
                 let mut v = serde_json::to_value(&e).unwrap_or_else(|_| json!({}));
                 if let Some(m) = v.as_object_mut() { m.insert("type".into(), Value::String(e.kind.clone())); }

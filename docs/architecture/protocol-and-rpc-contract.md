@@ -159,7 +159,7 @@
 | `gate.list` | 门禁列表（可按 `status` / `taskId` 过滤） | `local:read` | 返回 `{ gates: [...] }` |
 | `gate.resolve` | 处理门禁（批准/拒绝等） | `gate:resolve` | **远程连接（非 `full`）若 Gate 的 `riskClass` 为 `high` 或 `critical`，还必须持有 `gate:resolve:elevated`**，否则返回 `reasonCode: step_up_required`；支持 `actionDigest` + `expectedRevision` 做 TOCTOU 防并发双批校验；`input`/`editor` 弹窗的文本内容放在 `note`（也接受别名 `inputText`/`value`/`text`）传入 |
 | `context.preview` | 预览跨 Harness 交接胶囊（含已证伪假设段、估算 token 数、省略条数） | `local:read` | 参数 `taskId`/`threadId` + `targetDriverKind` |
-| `context.events` / `events.history` | 查询任务上下文事件 | `local:read` | 支持 `threadId` / `taskId` 过滤与 `type` 字段 |
+| `context.events` / `events.history` | 查询任务上下文事件 | `local:read` | 支持 `threadId` / `taskId` 过滤与 `type` 字段；`tail: true` 且带 `taskId` 时按 `seq DESC LIMIT limit` 取最近事件后正序返回（供任务会话时间线） |
 | `thread.switchDriver` | 切换任务 Harness（生成胶囊并切换驱动续跑） | `local:control` | 参数 `taskId`、`targetDriverKind`、`driverCommand` 可选 |
 | `pool.list` | 目录池槽位列表（返回 `{ slots: [...] }`） | `local:read` | — |
 | `pool.import` | 导入本地目录池槽位（如 `FutuClient1..N` 路径） | `local:control` | 参数 `paths: string[]`、`labels?: string[]`、`resetCommand?` |

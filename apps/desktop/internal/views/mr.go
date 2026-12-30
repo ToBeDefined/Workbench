@@ -8,180 +8,152 @@ import (
 	"wb/desktop/internal/theme"
 )
 
-func MRView(st *store.Store) {
-	ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
-		ui.Row().Style(s.Gap(14), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
-			// Left: project picker + MR list
-			ui.Column().Style(s.Width(360), s.Gap(12)).Children(func() {
-				theme.Panel(func() {
-					theme.SectionTitle("项目与合并请求")
-					ui.Dynamic(func() {
-						cfg := st.MR.Config.Get()
-						if cfg.HasToken {
-							theme.Badge("GitLab Token 已配置", "ok")
-						} else {
-							theme.Badge("未配置 GitLab Token", "warn")
-						}
-					})
-					ui.Column().Style(s.Gap(5)).Children(func() {
-						theme.Dim("GitLab 项目 ID（数字）")
-						ui.TextInput(st.MR.ProjectID).Placeholder("例如 12345").Style(theme.InputBox, s.Width(s.Fill), s.Height(32))
-					})
-					ui.Column().Style(s.Gap(5)).Children(func() {
-						theme.Dim("按名称搜索你有权限的项目")
-						ui.Row().Style(s.Gap(6)).Children(func() {
-							ui.TextInput(st.MR.Search).Placeholder("输入项目名关键字").Style(theme.InputBox, s.Grow(1), s.Height(32))
-							theme.BtnSmall("搜索项目", false, func() { st.LoadGitLabProjects() })
-						})
-					})
-					ui.Dynamic(func() {
-						projs := st.MR.Projects.Get()
-						for i := 0; i < minInt(len(projs), 6); i++ {
-							p := projs[i]
-							idStr := itoa64(p.ID)
-							theme.BtnSmall(p.PathWithNamespace+"  (#"+idStr+")", false, func() {
-								st.MR.ProjectID.Set(idStr)
-								st.MR.Projects.Set(nil)
-								st.LoadGitLabMrs()
-							})
-						}
-					})
-					ui.Dynamic(func() {
-						sf := st.MR.StateFilter.Get()
-						ui.Row().Style(s.Gap(4)).Children(func() {
-							theme.Pill("开启中", sf == "opened", func() { st.MR.StateFilter.Set("opened") })
-							theme.Pill("已合并", sf == "merged", func() { st.MR.StateFilter.Set("merged") })
-							theme.Pill("已关闭", sf == "closed", func() { st.MR.StateFilter.Set("closed") })
-							theme.Pill("全部", sf == "all", func() { st.MR.StateFilter.Set("all") })
-						})
-					})
-					ui.Dynamic(func() {
-						lbl := "加载 MR 列表"
-						if st.MR.Loading.Get() {
-							lbl = "正在加载…"
-						}
-						theme.Btn(lbl, true, func() { st.LoadGitLabMrs() })
+// CreateDraftMRDialog creates a Draft MR from inside a task's Changes tab (or globally).
+func CreateDraftMRDialog(st *store.Store) {
+	theme.Modal(st.TV.DraftMROpen, 600, func() {
+		ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				theme.Icon("pr", 16, theme.AccentFg)
+				theme.Title("创建 Draft MR")
+			})
+			theme.BtnGhost("x", "", func() { st.TV.DraftMROpen.Set(false) })
+		})
+		theme.Muted("仅创建 Draft 草稿评审，绝不自动合并")
+		ui.Column().Style(s.Gap(5)).Children(func() {
+			theme.Dim("GitLab 项目 ID")
+			ui.TextInput(st.MR.ProjectID).Placeholder("例如 12345").Style(theme.InputBox, s.Width(s.Fill), s.Height(33), s.FontSize(12))
+		})
+		ui.Row().Style(s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Gap(5)).Children(func() {
+				theme.Dim("源分支")
+				ui.TextInput(st.MR.DraftSource).Placeholder("feature/...").Style(theme.InputBox, s.Width(s.Fill), s.Height(33), s.FontSize(12))
+			})
+			ui.Column().Style(s.Grow(1), s.Gap(5)).Children(func() {
+				theme.Dim("目标分支")
+				ui.TextInput(st.MR.DraftTarget).Placeholder("main").Style(theme.InputBox, s.Width(s.Fill), s.Height(33), s.FontSize(12))
+			})
+		})
+		ui.Column().Style(s.Gap(5)).Children(func() {
+			theme.Dim("标题")
+			ui.TextInput(st.MR.DraftTitle).Placeholder("MR 标题").Style(theme.InputBox, s.Width(s.Fill), s.Height(33), s.FontSize(12))
+		})
+		ui.TextArea(st.MR.DraftDesc).Placeholder("变更说明与测试证据（可选）").Style(theme.InputBox, s.Width(s.Fill), s.Height(84), s.FontSize(12))
+		ui.Dynamic(func() {
+			if r := st.MR.DraftResult.Get(); r != "" {
+				theme.TextLabel(r, 12, theme.AccentFg)
+			}
+		})
+		theme.Divider()
+		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+			theme.Btn("取消", false, func() { st.TV.DraftMROpen.Set(false) })
+			lbl := "创建 Draft MR"
+			if st.MR.DraftBusy.Get() {
+				lbl = "正在创建…"
+			}
+			theme.BtnIcon("pr", lbl, true, func() { st.CreateDraftMR() })
+		})
+	})
+}
+
+// MRGlobalView is the global MR browser utility (linked tasks also show MR Diff inside their Changes tab).
+func MRGlobalView(st *store.Store) {
+	ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
+		theme.Panel(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.TextInput(st.MR.ProjectID).Placeholder("项目 ID").Style(theme.InputBox, s.Width(110), s.Height(32))
+				ui.TextInput(st.MR.Search).Placeholder("按名称搜索项目…").Style(theme.InputBox, s.Width(200), s.Height(32))
+				theme.BtnSmall("搜索项目", false, func() { st.LoadGitLabProjects() })
+				ui.Dynamic(func() {
+					sf := st.MR.StateFilter.Get()
+					ui.Row().Style(s.Gap(4)).Children(func() {
+						theme.Pill("开启", sf == "opened", func() { st.MR.StateFilter.Set("opened") }).Style(s.PaddingY(4))
+						theme.Pill("合并", sf == "merged", func() { st.MR.StateFilter.Set("merged") }).Style(s.PaddingY(4))
+						theme.Pill("全部", sf == "all", func() { st.MR.StateFilter.Set("all") }).Style(s.PaddingY(4))
 					})
 				})
+				theme.Btn("加载 MR", true, func() { st.LoadGitLabMrs() }).Style(s.PaddingY(5))
+			})
+			ui.Dynamic(func() {
+				for i := 0; i < minInt(len(st.MR.Projects.Get()), 6); i++ {
+					p := st.MR.Projects.Get()[i]
+					idStr := itoa64(p.ID)
+					theme.BtnSmall(p.PathWithNamespace, false, func() {
+						st.MR.ProjectID.Set(idStr)
+						st.MR.Projects.Set(nil)
+						st.LoadGitLabMrs()
+					})
+				}
+			})
+		})
 
-				theme.Panel(func() {
+		ui.Row().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+			theme.Panel(func() {
+				ui.Column().Style(s.Width(310)).Children(func() {
+					theme.SectionTitle("MR 列表")
 					ui.Dynamic(func() {
 						list := st.MR.List.Get()
-						theme.SectionTitle("MR 列表 (" + itoa(len(list)) + ")")
-						if len(list) == 0 {
-							theme.Muted("输入项目 ID 后点「加载 MR 列表」，或先在「连接与设置」里确认 GitLab 地址与 Token 可用。")
-						}
-						for i := 0; i < minInt(len(list), 25); i++ {
+						for i := 0; i < minInt(len(list), 30); i++ {
 							m := list[i]
 							idx := i
 							sel := idx == st.MR.SelIdx.Get()
 							bg := theme.Card
 							if sel {
-								bg = theme.AccentBg
+								bg = theme.AccentSoft
 							}
-							ui.Column().Style(s.Background(bg), s.Padding(8), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.BorderSoft), s.Width(s.Fill)).Children(func() {
-								ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Column().Style(s.Background(bg), s.Padding(8), s.Gap(3), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.BorderSoft), s.Width(s.Fill), s.Hover(s.Background(theme.HoverBg))).Children(func() {
+								ui.Row().Style(s.Gap(5)).Children(func() {
 									theme.CodeChip("!" + itoa64(m.IID))
 									if m.Draft {
 										theme.Badge("Draft", "warn")
 									}
 								})
-								theme.TextLabel(trunc(m.Title, 38), 12, theme.Text)
-								theme.MonoText(trunc(m.SourceBranch, 30), 11, theme.TextMute)
+								theme.TextLabel(trunc(m.Title, 32), 12, theme.Text)
 							}).OnClick(func() { st.SelectMR(idx) })
 						}
 					})
 				})
 			})
 
-			// Right: selected MR details + diff + create draft MR
-			ui.Column().Style(s.Grow(1), s.Gap(12)).Children(func() {
-				theme.Panel(func() {
-					ui.Dynamic(func() {
-						title := st.MR.DetailTitle.Get()
-						if title == "" {
-							theme.Muted("从左侧选择一个 MR 查看原生 Diff。创建 Draft MR 请见下方表单。")
-						} else {
-							theme.SectionTitle(trunc(title, 70))
-							theme.TextLabel(trunc(st.MR.DetailDesc.Get(), 260), 12, theme.TextSub)
-							theme.MonoText(st.MR.WebURL.Get(), 11, theme.AccentFg)
-						}
-					})
-				})
-
-				theme.Panel(func() {
-					ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-						theme.SectionTitle("MR 文件 Diff")
-						ui.Dynamic(func() {
-							l := st.MR.DiffLayout.Get()
-							ui.Row().Style(s.Gap(6)).Children(func() {
-								theme.Pill("并排", l == "split", func() { st.MR.DiffLayout.Set("split") })
-								theme.Pill("统一", l == "unified", func() { st.MR.DiffLayout.Set("unified") })
-							})
+			ui.Column().Style(s.Grow(1), s.Gap(8)).Children(func() {
+				ui.Dynamic(func() {
+					if t := st.MR.DetailTitle.Get(); t != "" {
+						ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+							theme.SectionTitle(trunc(t, 50))
+							theme.BtnSmall("打开创建 Draft MR", false, func() { st.TV.DraftMROpen.Set(true) })
 						})
-					})
-					ui.Dynamic(func() {
-						files := st.MR.Files.Get()
-						if len(files) == 0 {
-							theme.Muted("选择 MR 后自动拉取变更文件并展开为原生 DiffView。")
-							return
-						}
-						ui.Row().Style(s.Gap(8)).Children(func() {
+					}
+				})
+				ui.Dynamic(func() {
+					files := st.MR.Files.Get()
+					if len(files) == 0 {
+						theme.Muted("选择左侧 MR 查看变更 Diff。")
+						return
+					}
+					ui.Column().Style(s.Gap(8)).Children(func() {
+						ui.Row().Style(s.Gap(4)).Children(func() {
 							for fi := range files {
-								if fi >= 12 {
+								if fi >= 10 {
 									break
 								}
-								f := files[fi]
 								iCopy := fi
-								shortName := f.Path
-								if len(shortName) > 20 {
-									shortName = "…" + shortName[len(shortName)-19:]
-								}
-								theme.Pill(shortName, iCopy == st.MR.DiffSelIdx.Get(), func() { st.MR.DiffSelIdx.Set(iCopy) })
+								theme.Pill(baseName(files[fi].Path), fi == st.MR.DiffSelIdx.Get(), func() { st.MR.DiffSelIdx.Set(iCopy) }).Style(s.PaddingX(7), s.PaddingY(3))
 							}
 						})
-						ui.Dynamic(func() {
-							files := st.MR.Files.Get()
-							idx := st.MR.DiffSelIdx.Get()
-							if idx < 0 || idx >= len(files) {
-								idx = 0
-							}
-							f := files[idx]
-							ds := &editor.DiffState{
-								Old:          editor.NewBuffer(f.OldContent),
-								New:          editor.NewBuffer(f.NewContent),
-								Layout:       diffLayoutOf(st.MR.DiffLayout.Get()),
-								ContextLines: 4,
-								Theme:        theme.EditorTheme,
-							}
-							ui.Column().Style(s.Background(theme.CodeWell), s.BorderWidth(1), s.BorderColor(theme.Border), s.Radius(8), s.Height(420), s.Width(s.Fill)).Children(func() {
-								editor.DiffView(ds).Style(s.Width(s.Fill), s.Height(s.Fill))
-								ds.Refresh()
-							})
-						})
-					})
-				})
-
-				theme.Panel(func() {
-					theme.SectionTitle("创建 GitLab Draft MR（绝不自动合并）")
-					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.TextInput(st.MR.DraftSource).Placeholder("源分支 feature/...").Style(theme.InputBox, s.Grow(1), s.Height(32))
-						ui.TextInput(st.MR.DraftTarget).Placeholder("目标分支（默认 main）").Style(theme.InputBox, s.Grow(1), s.Height(32))
-					})
-					ui.TextInput(st.MR.DraftTitle).Placeholder("MR 标题（会自动加 Draft: 前缀）").Style(theme.InputBox, s.Width(s.Fill), s.Height(32))
-					ui.TextArea(st.MR.DraftDesc).Placeholder("变更说明、测试证据与风险点（可选）").Style(theme.InputBox, s.Width(s.Fill), s.Height(64))
-					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-						ui.Dynamic(func() {
-							lbl := "创建 Draft MR"
-							if st.MR.DraftBusy.Get() {
-								lbl = "正在创建…"
-							}
-							theme.Btn(lbl, true, func() { st.CreateDraftMR() })
-						})
-						ui.Dynamic(func() {
-							if r := st.MR.DraftResult.Get(); r != "" {
-								theme.TextLabel(r, 12, theme.AccentFg)
-							}
+						idx := st.MR.DiffSelIdx.Get()
+						if idx < 0 || idx >= len(files) {
+							idx = 0
+						}
+						f := files[idx]
+						ds := &editor.DiffState{
+							Old:          editor.NewBuffer(f.OldContent),
+							New:          editor.NewBuffer(f.NewContent),
+							Layout:       diffLayoutOf(st.MR.DiffLayout.Get()),
+							ContextLines: 4,
+							Theme:        theme.EditorTheme,
+						}
+						ui.Column().Style(s.Background(theme.CodeWell), s.BorderWidth(1), s.BorderColor(theme.Border), s.Radius(8), s.Height(540)).Children(func() {
+							editor.DiffView(ds).Style(s.Width(s.Fill), s.Height(s.Fill))
+							ds.Refresh()
 						})
 					})
 				})

@@ -3,21 +3,24 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Workbench · MyGo 原生桌面 UI 设计评审画廊</title>
+<title>Workbench · 任务第一维度（Task-First）原生桌面 UI 设计评审画廊</title>
 <style>
   :root {
-    --bg: #10141b;
-    --rail: #0b0f16;
-    --card: #161c26;
-    --raised: #1d2531;
-    --border: #283241;
-    --text: #ebf0f7;
-    --sub: #98a5b8;
-    --mute: #68758b;
-    --accent: #4fd1b5;
-    --accent-bg: #162e29;
-    --warn: #e2ae52;
-    --ok: #4cc38a;
+    --bg: #0E131A;
+    --rail: #0B0F15;
+    --card: #141B24;
+    --raised: #1B2430;
+    --well: #0F151D;
+    --border: #202A37;
+    --border-soft: #19212D;
+    --text: #ECEFF5;
+    --sub: #97A4B8;
+    --mute: #5E6B80;
+    --accent: #3B7EF6;
+    --accent-fg: #8BB8FF;
+    --accent-soft: rgba(59, 126, 246, 0.14);
+    --warn: #E6B35A;
+    --ok: #3BC48D;
   }
   * { box-sizing: border-box; }
   body {
@@ -26,41 +29,44 @@
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
     line-height: 1.6;
   }
-  header { max-width: 1320px; margin: 0 auto 32px; }
+  header, .swatches, .changes, .section-head, .cards, footer { max-width: 1360px; margin-left: auto; margin-right: auto; }
   .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
   .logo {
-    width: 36px; height: 36px; border-radius: 8px; background: var(--accent);
-    color: #081e17; font-weight: 800; display: flex; align-items: center; justify-content: center;
+    width: 38px; height: 38px; border-radius: 8px; background: var(--accent);
+    color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center;
     font-family: Menlo, monospace; font-size: 19px;
   }
-  h1 { font-size: 26px; font-weight: 700; margin: 0; letter-spacing: -0.2px; }
-  .subtitle { color: var(--sub); font-size: 14px; margin: 4px 0 0; max-width: 920px; }
+  h1 { font-size: 25px; font-weight: 650; margin: 0; letter-spacing: -0.2px; }
+  .subtitle { color: var(--sub); font-size: 14px; margin: 4px 0 0; max-width: 980px; }
   .meta-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
-  .mpill { font-size: 12px; padding: 4px 10px; border-radius: 5px; background: var(--accent-bg); color: var(--accent); border: 1px solid #245046; }
-  .mpill.dim { background: var(--card); color: var(--sub); border-color: var(--border); }
-  .swatches {
-    max-width: 1320px; margin: 0 auto 36px; display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px;
-  }
-  .swatch { background: var(--card); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-  .swatch-color { height: 44px; }
-  .swatch-meta { padding: 8px 10px; font-size: 12px; }
+  .mpill { font-size: 12px; padding: 3px 10px; border-radius: 5px; background: var(--accent-soft); color: var(--accent-fg); }
+  .mpill.dim { background: rgba(255,255,255,0.04); color: var(--sub); }
+  .changes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 26px; }
+  .chg { background: var(--card); border: 1px solid var(--border-soft); border-radius: 10px; padding: 14px 16px; }
+  .chg h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; color: var(--accent-fg); }
+  .chg p { margin: 0; font-size: 12.5px; color: var(--sub); line-height: 1.65; }
+  .chg code { color: var(--text); font-family: Menlo, monospace; font-size: 11.5px; }
+  .swatches { margin-top: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .swatch { background: var(--card); border: 1px solid var(--border-soft); border-radius: 8px; overflow: hidden; }
+  .swatch-color { height: 36px; border-bottom: 1px solid var(--border-soft); }
+  .swatch-meta { padding: 7px 10px; font-size: 12px; }
   .swatch-meta code { color: var(--sub); font-family: Menlo, monospace; font-size: 11px; display: block; }
-  .section-head { max-width: 1320px; margin: 36px auto 16px; display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
-  .section-head h2 { font-size: 17px; margin: 0; font-weight: 600; }
-  .section-head span { color: var(--mute); font-size: 13px; }
-  .cards { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 26px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-  .card-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: #141a24; }
-  .card-title { font-size: 15px; font-weight: 600; }
-  .card-tag { font-size: 12px; color: var(--accent); font-family: Menlo, monospace; }
-  .shot-wrap { background: #0d1117; padding: 12px; }
-  .shot-wrap img { width: 100%; height: auto; display: block; border-radius: 4px; border: 1px solid #1e2633; cursor: zoom-in; transition: transform .15s ease; }
-  .notes { padding: 12px 18px; color: var(--sub); font-size: 13px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 24px; }
+  .section-head { margin-top: 36px; margin-bottom: 16px; display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--border-soft); padding-bottom: 10px; }
+  .section-head h2 { font-size: 16px; margin: 0; font-weight: 600; }
+  .section-head span { color: var(--mute); font-size: 12.5px; }
+  .cards { display: flex; flex-direction: column; gap: 26px; }
+  .card { background: var(--card); border: 1px solid var(--border-soft); border-radius: 12px; overflow: hidden; }
+  .card-head { padding: 13px 18px; border-bottom: 1px solid var(--border-soft); display: flex; justify-content: space-between; align-items: center; background: #111822; }
+  .card-title { font-size: 14.5px; font-weight: 600; }
+  .card-tag { font-size: 12px; color: var(--accent-fg); font-family: Menlo, monospace; }
+  .shot-wrap { background: var(--rail); padding: 12px; }
+  .shot-wrap img { width: 100%; height: auto; display: block; border-radius: 6px; border: 1px solid var(--border-soft); cursor: zoom-in; }
+  .notes { padding: 11px 18px; color: var(--sub); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 6px 22px; }
   .notes b { color: var(--text); font-weight: 600; }
-  footer { max-width: 1320px; margin: 40px auto 0; color: var(--mute); font-size: 12px; border-top: 1px solid var(--border); padding-top: 16px; }
-  #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; z-index: 999; cursor: zoom-out; }
-  #lightbox img { max-width: 96vw; max-height: 96vh; border-radius: 8px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  footer { margin-top: 36px; color: var(--mute); font-size: 12px; border-top: 1px solid var(--border-soft); padding-top: 16px; }
+  footer code { color: var(--sub); font-family: Menlo, monospace; }
+  #lightbox { position: fixed; inset: 0; background: rgba(4,7,12,.88); display: none; align-items: center; justify-content: center; z-index: 999; cursor: zoom-out; }
+  #lightbox img { max-width: 96vw; max-height: 96vh; border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.6); }
 </style>
 </head>
 <body>
@@ -68,146 +74,169 @@
   <div class="brand">
     <div class="logo">W</div>
     <div>
-      <h1>Workbench · MyGo 原生 GPU 桌面 UI</h1>
-      <p class="subtitle">冷调墨蓝底色 + 信号青绿主强调色，面向个人 Super-agent 研发场景的控制台设计。以下所有截图均由 MyGo 官方 ui.Tester 在无窗口环境下 CPU 光栅化渲染生成（100% 原生组件，零 WebView），所见即客户端真实像素效果。</p>
+      <h1>Workbench · 任务第一维度（Task-First）原生桌面 UI</h1>
+      <p class="subtitle">左侧只放任务，右侧就是选中任务的完整工作台：内联审批横幅、会话插话、代码 Diff 与 Draft MR、验收与移动截图、假设账本与跨 Harness 胶囊全部收在任务内部。以下 10 张均为 MyGo 官方 <code>ui.Tester</code> 无窗口 CPU 光栅化输出的真实客户端像素（零 WebView）。</p>
     </div>
   </div>
   <div class="meta-pills">
-    <span class="mpill">100% 原生 GPU 组件</span>
-    <span class="mpill">零 WebView</span>
-    <span class="mpill dim">原生 editor.DiffView（代码 Diff）</span>
-    <span class="mpill dim">原生 editor.View（语法高亮代码）</span>
-    <span class="mpill dim">原生位图模拟器截图</span>
-    <span class="mpill dim">点击图片可放大查看</span>
+    <span class="mpill">任务是唯一第一维度</span>
+    <span class="mpill">100% 原生 GPU · 零 WebView</span>
+    <span class="mpill dim">全局深色 ui.Theme（Palette Token 已对齐）</span>
+    <span class="mpill dim">37 枚原生矢量 SVG 线性图标</span>
+    <span class="mpill dim">原生 editor.DiffView / 位图截图</span>
+  </div>
+
+  <div class="changes">
+    <div class="chg">
+      <h3>1 · 从「功能模块分区」改为「任务容器」</h3>
+      <p>删掉侧栏里的 Diff / MR / 移动 / 门禁一级入口。左侧按「需要你处理 / 进行中 / 已完成 / 未通过」分组列任务；点选后所有细节都在任务的 4 个子标签里。目录池、全局 MR、代码浏览、设置沉到侧栏底部工具坞。</p>
+    </div>
+    <div class="chg">
+      <h3>2 · 根治浅色 Token 串色（白边、黑字、套娃）</h3>
+      <p>之前窗口未注入深色 <code>ui.Theme</code>，导致 <code>style.Palette.Border</code> 解析成浅色边框、Markdown 正文 <code>Palette.Text</code> 变成黑字、<code>ui.Dialog</code> 默认浅色面板与内层卡片叠成双框。现由 <code>theme.EnsureWindowTheme()</code> 统一注入墨蓝深色调色板。</p>
+    </div>
+    <div class="chg">
+      <h3>3 · 弹窗单卡片 + 选项分行带标签</h3>
+      <p>全部 5 个弹窗改用 <code>ui.DialogBase</code> 直接给 <code>panel</code> 上样式，配半透明压暗遮罩，不再套两层卡片。新建任务里的模式 / 隔离 / 档位 / 驱动 / 移动验证分行并标明左侧小标签，去掉大段解释文案。</p>
+    </div>
+    <div class="chg">
+      <h3>4 · 安静的工具栏与克制的强调色</h3>
+      <p>头栏按钮改为无边框 Ghost 按钮（不再随当前子标签随机变蓝），选项胶囊改为无边框扁平 chip；主蓝 <code>#3B7EF6</code> 只留给「新建任务」「发送插话」「批准」这类真正的主行动。</p>
+    </div>
+  </div>
+
+  <div class="swatches">
+    <div class="swatch"><div class="swatch-color" style="background:#0E131A"></div><div class="swatch-meta">画布 Bg<code>#0E131A</code></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#0B0F15"></div><div class="swatch-meta">侧栏 BgSide<code>#0B0F15</code></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#141B24"></div><div class="swatch-meta">卡片 Card<code>#141B24</code></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#1B2430"></div><div class="swatch-meta">抬升 CardAlt<code>#1B2430</code></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#3B7EF6"></div><div class="swatch-meta">主强调 Accent<code>#3B7EF6</code></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#6FA6FF"></div><div class="swatch-meta">强调文字 AccentFg<code>#6FA6FF</code></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#3BC48D"></div><div class="swatch-meta">通过 Ok<code>#3BC48D</code></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#E6B35A"></div><div class="swatch-meta">待批 Warn<code>#E6B35A</code></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#F06C75"></div><div class="swatch-meta">失败 Bad<code>#F06C75</code></div></div>
+  </div>
+
+  <div class="section-head">
+    <h2>真实像素评审图（点击任意图片放大，Esc 关闭）</h2>
+    <span>重生成命令：cd apps/desktop &amp;&amp; WB_UI_PREVIEW_DIR=/tmp/wb-shots go test ./internal/e2e -run TestRenderOffscreenPreviews</span>
   </div>
 </header>
 
-<section class="swatches">
-  <div class="swatch"><div class="swatch-color" style="background:#10141b;border-bottom:1px solid #283241"></div><div class="swatch-meta">主画布 Ink Base<code>#10141B</code></div></div>
-  <div class="swatch"><div class="swatch-color" style="background:#0b0f16"></div><div class="swatch-meta">导航锚定层 Rail<code>#0B0F16</code></div></div>
-  <div class="swatch"><div class="swatch-color" style="background:#161c26"></div><div class="swatch-meta">面板 Surface<code>#161C26</code></div></div>
-  <div class="swatch"><div class="swatch-color" style="background:#4fd1b5"></div><div class="swatch-meta">主强调 Signal Mint<code>#4FD1B5</code></div></div>
-  <div class="swatch"><div class="swatch-color" style="background:#4cc38a"></div><div class="swatch-meta">通过 / 已验证<code>#4CC38A</code></div></div>
-  <div class="swatch"><div class="swatch-color" style="background:#e2ae52"></div><div class="swatch-meta">待审批 / 自修复<code>#E2AE52</code></div></div>
-  <div class="swatch"><div class="swatch-color" style="background:#e56b70"></div><div class="swatch-meta">失败 / 已证伪<code>#E56B70</code></div></div>
-</section>
-
-<div class="section-head"><h2>01–04 核心闭环与驾驶舱</h2><span>任务发起、注意力裁决、矩阵总览与四阶段流水线</span></div>
 <div class="cards">
   <div class="card">
-    <div class="card-head"><div class="card-title">注意力收件箱（只推送必须人拍板的事）</div><div class="card-tag">01_attention.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/01_attention.png" alt="注意力收件箱" /></div>
+    <div class="card-head"><span class="card-title">1. 任务工作区 · 对话与插话（默认视图）</span><span class="card-tag">task / session</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/01_task_session.png" alt="任务会话与插话" /></div>
     <div class="notes">
-      <div><b>风险分级色条：</b>左侧细色条 + 右上风险徽章，高风险 Coral、中风险 Amber。</div>
-      <div><b>内联动作按钮：</b>直接显示后端返回的真实审批选项，主按钮青绿高对比，拒绝项低调暗色。</div>
-      <div><b>防重放指纹：</b>右下角等宽 sha256 digest 摘要，凸显 TOCTOU 安全细节。</div>
+      <span><b>左侧任务树</b>：分组 + 状态图标 + 项目目录 + 轮次，选中行蓝底细条。</span>
+      <span><b>时间线</b>：任务目标卡、Markdown 回复（高对比正文 + 蓝色行内代码）、终端单行工具条、红色报错卡、蓝色插话气泡。</span>
+      <span><b>底部固定插话栏</b>：auto / steer / interrupt 三档常驻不滚走。</span>
+      <span><b>右侧检查器</b>：本轮计划、环境参数、最近独立验收。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><div class="card-title">任务矩阵（真实队列 KPI + 状态筛选 + 发丝线行表）</div><div class="card-tag">02_overview.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/02_overview.png" alt="任务矩阵" /></div>
+    <div class="card-head"><span class="card-title">2. 任务内联 Gate 横幅（任何子标签下直接拍板）</span><span class="card-tag">waiting_gate · inline banner</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/02_task_gate.png" alt="任务内联门禁横幅" /></div>
     <div class="notes">
-      <div><b>真实业务 KPI：</b>进行中 / 待审批 / 已完成 / 失败异常四个数字，不做装饰性假统计。</div>
-      <div><b>列表而非卡片墙：</b>表头固定列宽对齐，发丝分隔线行，目录等宽字体弱化。</div>
-      <div><b>状态点徽章：</b>圆点 + 低饱和底色，多状态同时存在也一目了然不刺眼。</div>
+      <span><b>置顶位置</b>：头栏之下、子标签之上——切到代码变更或验证截图也照样能看到并批准。</span>
+      <span><b>信息聚焦</b>：风险等级徽章 + 操作摘要 + 策略选项按钮（主批准项蓝底白字）。</span>
+      <span><b>E2E 实证</b>：测试在「代码变更」子标签内点批准，真实 omp 收到回复并跑通验收至 done。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><div class="card-title">新建任务表单（左主表单 + 右执行契约）</div><div class="card-tag">03_launch.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/03_launch.png" alt="新建任务" /></div>
+    <div class="card-head"><span class="card-title">3. 任务代码变更（工作区 / 关联 MR Diff）</span><span class="card-tag">task / changes</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/03_task_changes.png" alt="任务代码 Diff" /></div>
     <div class="notes">
-      <div><b>左侧目标输入区：</b>大文本目标框、工程目录、独立验收命令、保护文件防篡改配置。</div>
-      <div><b>右侧执行契约：</b>执行方式（自主 / DAG 工作流 / 会话）、隔离方式、A1–A4 自主档位实时解释。</div>
-      <div><b>底部明确提示：</b>明确告知点击前不调用模型、不产生费用，Harness 驱动与移动验收开关独立成组。</div>
+      <span><b>无外层滚动</b>：原生 <code>editor.DiffView</code> 填满右侧全高，并排 / 统一一键切换。</span>
+      <span><b>就近交付</b>：左文件列表带 +/- 计数，工具条可直接「关联 MR Diff」或弹窗「创建 Draft MR」。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><div class="card-title">单任务驾驶舱 · 计划与假设（四阶段步条 + 常驻插话栏）</div><div class="card-tag">04_detail_plan.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/04_detail_plan.png" alt="单任务驾驶舱" /></div>
+    <div class="card-head"><span class="card-title">4. 任务验证与移动截图证据</span><span class="card-tag">task / verify</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/04_task_verify.png" alt="任务验证与模拟器截图" /></div>
     <div class="notes">
-      <div><b>4 阶段流水线步条：</b>理解与设计 → 代码实现 → 独立验证 → 交付完成，真实顺序节点与连接线。</div>
-      <div><b>假设账本：</b>已证实绿、已证伪红、提议中琥珀——清楚显示哪些死路不能重走。</div>
-      <div><b>底部常驻插话栏：</b>无论切到哪个子标签都能随时发插话（自动排队 / steer / interrupt）。</div>
-    </div>
-  </div>
-</div>
-
-<div class="section-head"><h2>05–08 移动证据、原生代码 Diff、代码浏览器与 MR</h2><span>全部使用 MyGo 官方原生渲染组件</span></div>
-<div class="cards">
-  <div class="card">
-    <div class="card-head"><div class="card-title">驾驶舱 · 验收与移动证据（Core 验收记录 + 原生位图截图框）</div><div class="card-tag">05_detail_verify.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/05_detail_verify.png" alt="移动证据" /></div>
-    <div class="notes">
-      <div><b>双层证据：</b>上方显示 shell 独立验收轮次与 tree-hash，下方显示移动端构建装机与 UI 断言运行记录。</div>
-      <div><b>原生位图查看：</b>模拟器截图解码为 MyGo 原生 Bitmap，在手机比例框内居中 Contain 显示，可切多张。</div>
+      <span><b>左列</b>：Core 独立验收轮次结果 + 移动端运行卡片（左对齐、选中态清晰）。</span>
+      <span><b>右列</b>：步骤逐项断言状态 + 原生手机框位图预览 + 多图切换 + 放大原图弹窗。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><div class="card-title">原生 GPU 代码 Diff（并排 / 统一视图切换，词级高亮）</div><div class="card-tag">06_diff.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/06_diff.png" alt="代码 Diff" /></div>
+    <div class="card-head"><span class="card-title">5. 计划与上下文 · 假设账本</span><span class="card-tag">task / context · hypotheses</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/05_task_context.png" alt="假设账本与决策记录" /></div>
     <div class="notes">
-      <div><b>官方 editor.DiffView：</b>真实并排对比、行号、红绿行底色、词级高亮、空块斜纹占位与分隔连接线。</div>
-      <div><b>文件清单：</b>左侧显示相对路径（等宽）、+增 -删 计数与文件状态中文徽章，点击即切换。</div>
+      <span><b>三子分段</b>：假设账本 / 工作流 DAG / Harness 胶囊交接。</span>
+      <span><b>已证伪防重走</b>：每条假设配证实绿 / 证伪红 / 提议琥珀状态徽章与验收证据。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><div class="card-title">代码浏览（原生语法高亮只读编辑器 + 工程文件目录）</div><div class="card-tag">07_code.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/07_code.png" alt="代码浏览" /></div>
+    <div class="card-head"><span class="card-title">6. 跨 Harness 上下文胶囊预览与交接</span><span class="card-tag">task / context · capsule</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/06_capsule_preview.png" alt="上下文胶囊预览" /></div>
     <div class="notes">
-      <div><b>官方 editor.View：</b>按文件后缀自动识别语言进行语法高亮，带行号、缩进参考线与活动行底色。</div>
-      <div><b>沙箱只读：</b>只读查看不改工程文件，服务端限制路径在工作区内、拒绝 .git 与敏感凭据目录。</div>
+      <span><b>先预览再交接</b>：预览胶囊调用 <code>context.preview</code> 显示 token 估算、省略条数与打包后的 Markdown 全文。</span>
+      <span><b>一键续跑</b>：确认后执行 <code>SwitchHarness</code> 把任务交给 omp-rpc 或 ACP Agent 继续跑。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><div class="card-title">GitLab MR 评审（项目搜索 + MR 列表 + 原生 Diff + Draft MR 创建）</div><div class="card-tag">08_mr.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/08_mr.png" alt="GitLab MR" /></div>
+    <div class="card-head"><span class="card-title">7. 新建任务模态弹窗（不离开当前上下文）</span><span class="card-tag">composer modal</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/07_composer_modal.png" alt="新建任务模态弹窗" /></div>
     <div class="notes">
-      <div><b>左选右看：</b>左侧 MR 列表（Draft 徽章 + !编号 + 源分支），右侧详情与原生 DiffView 文件切换。</div>
-      <div><b>安全克制：</b>创建 MR 强制 Draft: 前缀，页面明确写明合并永远由人工在 GitLab 完成。</div>
-    </div>
-  </div>
-</div>
-
-<div class="section-head"><h2>09–10 设备与远程连接</h2><span>无头移动验证控制台与 DPoP 远程身份</span></div>
-<div class="cards">
-  <div class="card">
-    <div class="card-head"><div class="card-title">设备与移动证据（模拟器/AVD 列表 + 步骤 DSL 发起 + 运行证据）</div><div class="card-tag">09_mobile.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/09_mobile.png" alt="设备与移动证据" /></div>
-    <div class="notes">
-      <div><b>设备状态与租约：</b>同时显示 boot 状态（已启动/未启动）与租约状态（可租用/占用中），只给空闲设备显示操作按钮。</div>
-      <div><b>行式步骤 DSL：</b>支持「点击:登录 / 断言:欢迎 / 截图:首页」直观输入，自动翻译成后端结构化步骤。</div>
+      <span><b>单卡片无套娃</b>：基于 <code>ui.DialogBase</code> 直接给 panel 上深色样式与阴影，半透明遮罩压暗背景。</span>
+      <span><b>选项有标签</b>：模式 / 隔离 / 档位 / 驱动 / 移动验证逐行排列，支持中文 IME 与 Cmd+Enter 发起。</span>
     </div>
   </div>
 
   <div class="card">
-    <div class="card-head"><div class="card-title">连接与设置（UDS / 远程 WSS + 本机 DPoP 公钥签发 + GitLab Token）</div><div class="card-tag">10_settings.png</div></div>
-    <div class="shot-wrap"><img src="ui-previews/10_settings.png" alt="连接与设置" /></div>
+    <div class="card-head"><span class="card-title">8. 全部任务看板（宏观总览，单一标题头）</span><span class="card-tag">board</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/08_board.png" alt="全部任务看板" /></div>
     <div class="notes">
-      <div><b>设备公钥身份：</b>展示本机 Ed25519 JWK 与 RFC 7638 指纹（jkt），一键在本机签发绑定公钥的远程 Token。</div>
-      <div><b>凭证不回显：</b>GitLab Token 使用密码遮罩输入，只写入服务端 0600 文件，任何 RPC 不回传明文。</div>
+      <span><b>入口</b>：侧栏顶部「全部任务看板」。未选任务时默认展示。</span>
+      <span><b>跳转</b>：点「打开」或点左侧任意任务行，立即进入该任务的专属工作台。</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><span class="card-title">9. 底部工具坞 · 资源与目录池槽位</span><span class="card-tag">utility / pool</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/09_resources.png" alt="资源与目录池" /></div>
+    <div class="notes">
+      <span><b>辅助工具沉底</b>：目录池槽位（FutuClient1..N 互斥）与模拟器/移动手动验证放在同一页内两个分段。</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><span class="card-title">10. 底部工具坞 · 连接与安全设置</span><span class="card-tag">utility / settings</span></div>
+    <div class="shot-wrap"><img src="./ui-previews/10_settings.png" alt="连接与安全设置" /></div>
+    <div class="notes">
+      <span><b>远程安全</b>：本地 UDS / 远程 WSS（DPoP 绑定鉴权）切换、一键签发绑定本机公钥 Token、GitLab 0600 Token 配置。</span>
+      <span><b>文案精简</b>：去掉大段说明段落，仅保留字段标签与一行安全提示。</span>
     </div>
   </div>
 </div>
 
 <footer>
-  本页面与截图均为 Workbench 仓库内离线静态文件，不访问任何外部网络资源。生成命令：<code>WB_UI_PREVIEW_DIR=docs/design/ui-previews go test ./apps/desktop/internal/e2e -run TestRenderOffscreenPreviews</code>（不弹窗口）。设计规范全文见 <code>docs/design/mygo-native-ui-design-system.md</code>。
+  本画廊全部图片来自真实 Go 代码（<code>apps/desktop/internal/e2e/ui_preview_test.go</code>）的离屏渲染，不使用 HTML/CSS 仿制 App 界面；历史流程图 HTML（<code>index.html</code>）仅作早期方案存档。现行布局规范见 <code>docs/design/task-first-ui-design.md</code>。
 </footer>
 
-<div id="lightbox" onclick="this.style.display='none'"><img id="lbImg" src="" alt="" /></div>
+<div id="lightbox"><img src="" alt="放大预览" /></div>
 <script>
-  document.querySelectorAll('.shot-wrap img').forEach(img => {
-    img.addEventListener('click', () => {
-      document.getElementById('lbImg').src = img.src;
-      document.getElementById('lightbox').style.display = 'flex';
+  (function () {
+    var lb = document.getElementById('lightbox');
+    var img = lb.querySelector('img');
+    document.querySelectorAll('.shot-wrap img').forEach(function (el) {
+      el.addEventListener('click', function () {
+        img.src = el.src;
+        lb.style.display = 'flex';
+      });
     });
-  });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('lightbox').style.display = 'none'; });
+    lb.addEventListener('click', function () { lb.style.display = 'none'; });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') lb.style.display = 'none';
+    });
+  })();
 </script>
 </body>
 </html>

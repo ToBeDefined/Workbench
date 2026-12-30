@@ -32,6 +32,7 @@ type Store struct {
 	MR                 *MRUIState
 	Code               *CodeUIState
 	Settings           *SettingsUIState
+	TV                 *TaskViewUI
 	DetailTab          *ui.Signal[string]
 	OverviewFilter     *ui.Signal[string]
 	LaunchMobileOn     *ui.Signal[bool]
@@ -139,6 +140,7 @@ func New(caller rpc.Caller) *Store {
 	s.MR = newMRUIState()
 	s.Code = newCodeUIState()
 	s.Settings = newSettingsUIState()
+	s.TV = newTaskViewUI()
 	if uc, ok := caller.(*rpc.Client); ok {
 		s.LocalSocket = uc.SocketPath()
 	}
@@ -319,25 +321,28 @@ func (s *Store) scheduleRefresh(taskID string) {
 }
 
 func (s *Store) SetTab(tab string) {
+	switch tab {
+	case "detail":
+		tab = "task"
+	case "overview", "attention":
+		tab = "board"
+	}
 	s.onUI(func() { s.ActiveTab.Set(tab) })
 	switch tab {
-	case "attention", "overview":
+	case "task":
+		s.RefreshOverview()
+		if s.SelectedID.Get() != "" {
+			s.RefreshLedger()
+			s.LoadDiffFor(s.SelectedID.Get())
+			s.LoadMobileRunsFor(s.SelectedID.Get())
+		}
+	case "board":
 		s.RefreshOverview()
 	case "pool":
 		s.RefreshResources()
+		s.RefreshMobileDevices()
 	case "gates":
 		s.RefreshGates()
-	case "diff":
-		s.LoadDiff()
-	case "detail":
-		s.RefreshLedger()
-		tid := s.SelectedID.Get()
-		if tid != "" {
-			s.LoadMobileRunsFor(tid)
-		}
-	case "mobile":
-		s.RefreshMobileDevices()
-		s.LoadRecentMobileRuns()
 	case "mr":
 		s.InitMRDefaults()
 	case "code":
@@ -362,6 +367,16 @@ func (s *Store) RefreshOverview() {
 		s.onUI(func() {
 			s.Overview.Set(ov)
 			s.Connected.Set(true)
+			if s.SelectedID.Get() == "" && s.ActiveTab.Get() == "task" && len(ov.Missions) > 0 {
+				pick := ov.Missions[0].ID
+				for _, m := range ov.Missions {
+					if m.Status == "waiting_gate" || m.Status == "running" || m.Status == "repairing" || m.Status == "verifying" {
+						pick = m.ID
+						break
+					}
+				}
+				s.SelectTask(pick)
+			}
 		})
 	}()
 }
@@ -391,6 +406,7 @@ func (s *Store) RefreshLedger() {
 			return
 		}
 		s.onUI(func() { s.Ledger.Set(m) })
+		s.LoadTaskTimeline(tid)
 	}()
 }
 
@@ -406,12 +422,15 @@ func (s *Store) RefreshResources() {
 func (s *Store) SelectTask(taskID string) {
 	s.onUI(func() {
 		s.SelectedID.Set(taskID)
-		s.ActiveTab.Set("detail")
+		s.ActiveTab.Set("task")
+		s.DetailTab.Set("session")
 		s.StreamText.Set("")
 	})
 	s.RefreshLedger()
+	s.LoadTaskTimeline(taskID)
 	s.LoadDiffFor(taskID)
 	s.LoadMobileRunsFor(taskID)
+	s.RefreshGates()
 }
 
 func splitVerify(text string) []string {
@@ -498,7 +517,11 @@ func (s *Store) LaunchFromForm() {
 		}
 		s.onUI(func() {
 			s.SelectedID.Set(res.TaskID)
-			s.ActiveTab.Set("detail")
+			s.ActiveTab.Set("task")
+			s.DetailTab.Set("session")
+			if s.TV != nil {
+				s.TV.ComposerOpen.Set(false)
+			}
 			s.LaunchGoal.Set("")
 			s.Notice.Set("任务已启动：" + res.TaskID + "（进入 Super-agent 自主验收闭环）")
 			s.NoticeTone.Set("ok")
@@ -536,7 +559,7 @@ func (s *Store) LaunchOmni() {
 			s.OmniOpen.Set(false)
 			s.OmniGoal.Set("")
 			s.SelectedID.Set(res.TaskID)
-			s.ActiveTab.Set("detail")
+			s.ActiveTab.Set("task")
 			s.Notice.Set("Omni 已派发 Super-agent 任务 " + res.TaskID)
 			s.NoticeTone.Set("ok")
 			if wantWarroom {

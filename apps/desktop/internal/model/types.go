@@ -308,3 +308,12 @@ type GitLabConfig struct {
 	HasToken    bool   `json:"hasToken"`
 	TokenSource string `json:"tokenSource"`
 }
+
+type TimelineItem struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	Tone  string `json:"tone"`
+	Icon  string `json:"icon"`
+	Ts    int64  `json:"ts"`
+}

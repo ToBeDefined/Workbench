@@ -116,7 +116,8 @@
     - Markdown 渲染：官方 `ui/markdown`（`markdown.View` / `markdown.Stream` 流式渲染）。
     - 代码 Diff 查看：官方 `ui/editor` 的 **`editor.DiffView`**（`editor.DiffState{Old: editor.NewBuffer(...), New: editor.NewBuffer(...), Layout: editor.DiffSplit | editor.DiffUnified}`）。`repo.diff` 与 `gitlab.getMrDiff` 直接返回每个文件的 `oldContent`/`newContent` 文本，原生 DiffView 直接消费，无需 HTML 渲染 diff。
     - 样式系统：官方 `style` 包（`s.Of`、`s.Background`、`s.TextColor`、`s.Radius`、`s.PaddingX` 等原子样式组合）。
-    - 浮层/弹窗：官方 `ui.Dialog(s.OmniOpen, ...)`（用于 Omni 快速发起任务模态框）。
+    - 浮层/弹窗：统一封装在 `internal/theme/theme.go` 的 `Modal(open, width, build)`（基于官方 `ui.DialogBase`，直接给 `panel` 设置深色 `Card` 背景、14px 圆角、细边框与阴影，配合半透明压暗遮罩），避免默认面板与内层卡片嵌套成双框。
+    - 全局深色主题：`theme.EnsureWindowTheme()` 在渲染根节点把 `ctx.SetTheme(...)` 设为与工作台一致的深色 `ui.Theme`（`Background=#0E131A`、`Surface=#141B24`、`Border=#202A37`、`Text=#ECEFF5`、`Accent=#3B7EF6`、`Dark=true`）。**这一步不可省略**：MyGo 的 `style.Palette.*` 令牌（默认按钮边框、Markdown `Text`、代码块 `LightDark` 语法色等）按窗口 Theme 解析，不设置会回退浅色主题导致白边框与 Markdown 黑字。
 - **响应式与主线程模型**：
   - 状态容器在 `internal/store/store.go`：泛型信号 `Sig[T]` 基于 `ui.NewSignalFunc` 实现，用 `reflect.DeepEqual` 做相等性判断（解决 Go 切片 `[]T` 不可比较、默认 `Signal[T comparable]` 无法直接实例化的问题）。
   - 所有 RPC 调用（UDS JSON-RPC）在后台 goroutine 执行，结果通过 MyGo 官方 `ctx.Post`（测试中为 `capturedCtx.Post`）投递回 UI 主线程更新 Signal，**绝不在后台 goroutine 直接改 UI Signal 触发绘制**。
@@ -127,15 +128,15 @@
 - **无窗口测试纪律**：
   - 使用 MyGo 官方 `ui.NewTester` 在**完全不创建 OS 窗口**的前提下挂载 `views.Shell` 执行真实点击、聚焦输入框、键盘输入中文文本、断言界面文本。
   - 绝不通过脚本操作用户的鼠标、键盘、窗口焦点或主动弹窗打扰用户。
-- **导航与页面**（7 个主 Tab，见 `internal/views/shell.go` `NavTabs`）：
-  - `attention`（待办注意力收件箱：待批 Gate、失败/停滞提醒）
-  - `overview`（任务总览）
-  - `launch`（新建任务表单：目标、目录、模式 `autonomy/workflow/session`、隔离模式 `auto/worktree/pool/in-place`、自主档位 `A1–A4`、验收命令、保护路径）
-  - `detail`（任务详情：工作单元计划、假设账本（含已证伪方案）、验收记录、实时流式文本、插话输入支持 `auto/steer/interrupt` 模式、切换 Harness、开启 Diff 视图）
-  - `diff`（原生 `editor.DiffView` 代码差异查看）
-  - `pool`（本地目录池槽位列表、导入目录池、释放槽位；设备租约概览）
-  - `gates`（门禁审批列表与一键批准/拒绝）
-  - 另有 Omni 全局快速发起模态框（`omni.go`）和「Tern Mission Control」联动入口（通过 Tern 插件命令或 Deep Link `workbench://`）。
+- **导航与布局（任务第一维度主从工作台，`internal/views/`）**：
+  - **左栏 `TaskSidebar`（`task_nav.go`，272px）**：品牌行与连接状态点、蓝色全宽「新建任务」按钮（打开模态 `NewTaskComposerDialog`，不占一级页面）、「全部任务看板」扁平入口、任务搜索框与 `全部/待批/活跃` 过滤 chips、按 `需要你处理 / 进行中 / 已完成 / 未通过` 分组的任务列表（行内显示状态图标、状态文案、项目目录名、活跃轮次，选中行左侧 2.5px 蓝色指示条）、底部一行 4 等分无边框工具坞（`资源`、`MR`、`代码`、`设置`）。
+  - **右侧主区（`shell.go`）**：
+    - `ActiveTab=="task"` 且有 `SelectedID` → **`TaskWorkspace`**（不包外层 ScrollView，各子页内部滚动）：任务头栏（标题、`StatusBadge`、Ghost 头栏操作按钮、meta chips、`SlimProgress` 四阶段细步条）→ **内联 Gate 审批横幅 `renderInlineGateBanner`**（读 `m.OpenGates`，位于子标签栏**之上**，在任何子标签下都能直接批准）→ 4 个 `UnderlineTab`：
+      - `对话与插话`（`session.go`）：`context.events {taskId, limit:160, tail:true}` 拉取的最近事件时间线（目标卡、agent Markdown、工具单行、报错红卡、用户插话气泡、`task_done` 等）+ 常驻底部插话栏（`auto/steer/interrupt`）+ 右侧计划/契约/最近验收检查器；
+      - `代码变更`（`task_tabs.go`）：工作区 Diff / 关联 MR Diff 切换、并排 / 统一、创建 Draft MR 弹窗，左文件列表 + 右侧全高原生 `editor.DiffView`；
+      - `验证与截图`（`task_tabs.go`）：Core 独立验收记录 + 移动运行卡片 + 步骤断言 + 原生手机框位图预览 + 放大原图弹窗；
+      - `计划与上下文`（`context_tab.go`）：假设账本与决策、工作流 DAG（可跳子任务）、Harness 胶囊预览（`context.preview`）与执行交接。
+    - 其余 `ActiveTab`（`board` 任务看板、`pool` 资源与设备、`mr` 全局 GitLab MR、`code` 代码浏览、`settings` 连接与设置）→ 统一单标题头工具脚手架 + 内部 `ScrollView`（无双重标题）。
 
 ---
 
@@ -214,3 +215,20 @@
 3. **清理后仍然保留的 `.js` / `.mjs` 只有两类非产品资产**（已用 `.gitattributes` 标记 `linguist-vendored`，避免 GitHub 语言占比把测试语料和设计稿脚本算作产品代码）：
    - `evals/`：Super-agent 评测基准测试集——其中 `.js` 是故意注入 bug 的被测小 JS 工程（评测任务就是修这些 JS 工程），`.mjs`（`evals/v1/hidden-checks/`）是评测时调 Node 跑断言判题的脚本。它们是测试语料（testdata），绝不能改成 Rust（改了就不是测「修 JS 题」了），详见 `evals/README.md`。
    - `docs/design/assets/js/`：早期用户要求制作的 HTML 流程图与交互设计稿页面的浏览器本地脚本（10,779 行），属于离线静态设计文档，不进入任何产品进程，详见 `docs/design/README.md`。现行真实 UI 效果请以 `docs/design/ui-gallery.html` 为准。
+
+---
+
+## 11. 任务第一维度 UI 重塑与审查记录（2026-12-30 第二轮）
+
+- **触发**：用户反馈上一版「按后端功能模块分侧栏（门禁列表、Diff、MR、移动…）像后台管理系统、偏丑」，要求以任务为第一维度、提升视觉精致度。
+- **Rust 存储/RPC 支撑**：`store.rs` 新增 `recent_events(task_id, limit)`（`WHERE task_id=?1 ORDER BY seq DESC LIMIT ?2` 后反转正序）；`context.events` / `events.history` 支持 `tail: true`（配合 `taskId`）返回最近 N 条事件，供会话时间线一打开就是最新现场而不是最早 160 条。
+- **Go 状态层**：新增 `internal/store/task_view.go`（`Store.TV`：搜索/过滤/时间线/`ChangesSource`/弹窗开关/`CtxSubTab`/`Capsule*` 信号与 `OpenComposer`、`SetDetailTab`、`LoadTaskTimeline`、`PreviewCapsule`）；`Store.SetTab` 支持 `task/board/pool/mr/code/settings`（兼容旧 `detail/overview/attention` 重定向），`SelectTask` / 发起成功统一进入 `task + session`。
+- **视觉根因与像素级修复**（全部经 `ui.Tester` 离屏 PNG 逐张审查确认）：
+  1. **浅色 Palette 串色**：修复前未调用 `SetTheme`，导致 `Palette.Border` 渲染出白色按钮描边、`markdown.DefaultTheme` 的 `Palette.Text` 把正文渲染成近黑不可见、`ui.Dialog` 默认面板与内层固定宽 Column 叠成白底套娃。修复后 `EnsureWindowTheme` 注入深色 `ui.Theme`，并在 `buildMarkdownTheme` 显式写死 `Text/Strong/Muted/Code` 等颜色。
+  2. **按钮样式收敛**：头栏操作改用无边框 `BtnGhost`（去掉原先 `查看 Diff`/`切 Harness` 随当前子标签轮流变蓝的干扰），新增 `BtnGhostDanger` 仅用于「取消」；`Pill` / `SmallIconBtn` 改无边框 chip；选中任务行用 `#18253A` 蓝调底 + 左侧 2.5px Accent 竖条。
+  3. **模态框统一**：5 个弹窗全部改用 `theme.Modal`（`ui.DialogBase` + 深色 `panel` 直样式），新建任务选项按「模式 / 隔离 / 档位 / 驱动 / 移动验证」带标签分行。
+  4. **语义准确的时间线**：对齐 `supervisor.rs` 真实事件类型（`agent_message`、`tool_started`、`tool_finished`、`verification_completed`、`gate_opened`、`prompt_submitted`、`prompt_sent`、`task_done` 等）；工具参数优先提取 `command`/`path` 等字段而非裸 JSON，错误事件渲染红色警示卡。
+- **无窗口自动化验证（零付费模型调用）**：
+  - `TestMyGoAppEndToEndAgainstRealRustServer`：假 omp `lie_then_fix` 两轮自修复至 `done` → `tail=true` 拉到含 `42` 的真实 `agent_message` → 任务内 `假设账本` 与真实 `context.preview` 胶囊预览 → 切 `代码变更` 加载真实 Diff 文件 → 底部插话 `steer` 送达 → 底部工具坞 `资源` 与侧栏任务行往返导航 → 零 WebView 静态扫描。
+  - `TestTaskInlineGateBannerEndToEnd`：假 omp `git push origin main` 权限请求在 A2 下开 Gate 并阻塞 → 会话页显示内联横幅 → 切到 `代码变更` 子标签横幅仍置顶可见 → 在 `代码变更` 页直接点击批准 → omp 收到 `extension_ui_response` 并完成任务到 `done`。
+  - 全量 `bash scripts/verify.sh` 输出 `ALL_OFFLINE_VERIFICATION_PASSED`。

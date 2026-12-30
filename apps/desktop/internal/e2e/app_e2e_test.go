@@ -26,6 +26,8 @@ cfg_p = os.path.join(cwd, ".fake-plan.json")
 cfg = json.load(open(cfg_p)) if os.path.exists(cfg_p) else {"mode": "ok"}
 mode = cfg.get("mode", "ok")
 calls_p = os.path.join(cwd, ".fake-calls")
+awaiting_ui = None
+prompt_pid = None
 def get_n():
     try: return int(open(calls_p).read().strip())
     except Exception: return 0
@@ -36,8 +38,16 @@ def inc():
 def send(o):
     sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
     sys.stdout.flush()
-send({"type":"ready"})
-awaiting = None
+def write_result(v):
+    open(os.path.join(cwd, "result.txt"), "w").write(v)
+def finish_turn(pid, status="completed"):
+    send({"type":"prompt_result","id":pid,"status":status,"sessionSettled":True})
+def after_permission(pid):
+    write_result("42\n")
+    send({"type":"agent_start"})
+    send({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"已按许可完成实现，result=42"}],"usage":{"totalTokens":60}}})
+    finish_turn(pid)
+send({"type":"ready","sessionId":"fake-native-session"})
 for raw in sys.stdin:
     try: m = json.loads(raw)
     except Exception: continue
@@ -46,23 +56,41 @@ for raw in sys.stdin:
         send({"type":"response","id":mid,"success":True,"data":{"protocolVersion":2}})
     elif t == "get_state":
         send({"type":"response","id":mid,"success":True,"data":{"isSettled":True,"isStreaming":False,"hasPendingAsyncWork":False,"queuedMessageCount":0}})
+    elif t == "extension_ui_response":
+        if awaiting_ui is not None:
+            open(os.path.join(cwd, ".perm-response.json"), "w").write(json.dumps(m))
+            pid = awaiting_ui
+            awaiting_ui = None
+            after_permission(pid)
     elif t == "steer":
         send({"type":"response","id":mid,"success":True})
         open(os.path.join(cwd, ".steered.txt"), "w").write(str(m.get("message","")))
     elif t == "prompt":
+        prompt_pid = mid
         send({"type":"response","id":mid,"success":True})
         n = inc()
         if mode == "lie_then_fix" and n == 1:
-            open(os.path.join(cwd, "result.txt"), "w").write("21\n")
+            write_result("21\n")
             txt = "首轮自报已完成（结果错误）"
+            send({"type":"agent_start"})
+            send({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":txt}],"usage":{"totalTokens":50}}})
+            finish_turn(mid)
+        elif mode == "permission":
+            ptitle = cfg.get("permissionTitle", "允许执行 git push origin main？")
+            pcmd = cfg.get("permissionCommand", "git push origin main")
+            awaiting_ui = mid
+            send({"type":"agent_start"})
+            send({"type":"extension_ui_request", "id": f"uireq_{n}", "method": "select", "title": ptitle, "message": pcmd, "command": pcmd, "options": ["允许一次", "本任务允许", "拒绝"]})
         else:
-            open(os.path.join(cwd, "result.txt"), "w").write("42\n")
+            write_result("42\n")
             txt = "已修复 result=42"
-        send({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":txt}],"usage":{"totalTokens":50}}})
-        send({"type":"prompt_result","id":mid,"status":"completed","sessionSettled":True})
+            send({"type":"agent_start"})
+            send({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":txt}],"usage":{"totalTokens":50}}})
+            finish_turn(mid)
     elif t == "abort":
         send({"type":"response","id":mid,"success":True})
-        send({"type":"prompt_result","id":"ab","status":"aborted","sessionSettled":True})
+        awaiting_ui = None
+        send({"type":"prompt_result","id":prompt_pid or "ab","status":"aborted","sessionSettled":True})
 `
 
 func startRustServer(t *testing.T) (socketPath string, repoDir string) {
@@ -70,12 +98,20 @@ func startRustServer(t *testing.T) (socketPath string, repoDir string) {
 	absBin := os.Getenv("WB_SERVER_BIN")
 	if absBin == "" {
 		cwd, _ := os.Getwd()
-		// cwd is apps/desktop/internal/e2e -> repo root is 3 levels up
-		absBin = filepath.Join(cwd, "..", "..", "..", ".workbench-local", "rust-target", "debug", "wb-server")
+		root := filepath.Clean(filepath.Join(cwd, "..", "..", ".."))
+		for _, cand := range []string{
+			filepath.Join(root, "native", "target", "debug", "wb-server"),
+			filepath.Join(root, ".workbench-local", "rust-target", "debug", "wb-server"),
+		} {
+			if _, err := os.Stat(cand); err == nil {
+				absBin = cand
+				break
+			}
+		}
 	}
 	absBin, _ = filepath.Abs(absBin)
 	if _, err := os.Stat(absBin); err != nil {
-		t.Fatalf("wb-server binary not found at %s (run scripts/verify.sh which builds Rust first): %v", absBin, err)
+		t.Fatalf("wb-server binary not found at %s (set WB_SERVER_BIN or build Rust first): %v", absBin, err)
 	}
 
 	tmp := t.TempDir()
@@ -129,16 +165,12 @@ func startRustServer(t *testing.T) (socketPath string, repoDir string) {
 		}
 		errLines <- lines
 	}()
-	ready := false
 	select {
-	case ready = <-readyCh:
+	case <-readyCh:
 	case lines := <-errLines:
 		t.Fatalf("wb-server exited before ready; stderr: %v", lines)
 	case <-time.After(15 * time.Second):
 		t.Fatal("wb-server did not emit WB_SERVER_READY within 15s")
-	}
-	if !ready {
-		t.Fatal("wb-server not ready")
 	}
 	return socketPath, repoDir
 }
@@ -166,109 +198,173 @@ func advanceUntil(tst *ui.Tester, timeout time.Duration, cond func() bool) bool 
 	return cond()
 }
 
-func TestMyGoAppEndToEndAgainstRealRustServer(t *testing.T) {
-	socketPath, repoDir := startRustServer(t)
-	// Give the initial git commit clean; then agent modifies result.txt -> real repo.diff non-empty
-
+func mountTaskFirstApp(t *testing.T, socketPath string) (*store.Store, *ui.Tester) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 
 	client := rpc.NewClient(socketPath)
+	t.Cleanup(func() { client.Close() })
 	st := store.New(client)
 
 	var capturedCtx *ui.Context
-	origView := func() {
+	tst := ui.NewTester(func() {
 		if capturedCtx == nil {
 			capturedCtx = ui.Current()
 		}
 		views.Shell(st)()
-	}
-
-	tst := ui.NewTester(origView, 1440, 960)
-	defer tst.Close()
+	}, 1440, 960)
+	t.Cleanup(func() { tst.Close() })
 	if capturedCtx == nil {
 		t.Fatal("ui.Current context not captured during mount")
 	}
 	st.SetPoster(func(f func()) { capturedCtx.Post(f) })
 	st.BindClient(ctx, client)
-	ok := advanceUntil(tst, 8*time.Second, func() bool { return st.Connected.Get() })
-	if !ok {
+	if !advanceUntil(tst, 8*time.Second, func() bool { return st.Connected.Get() }) {
 		t.Fatal("store did not become connected")
 	}
-
-	// Initial view is Attention Inbox
 	tst.Advance(50 * time.Millisecond)
-	if _, found := tst.Find("待你处理"); !found {
-		t.Fatal("Attention title not found on initial render")
-	}
+	tst.Frame()
+	return st, tst
+}
 
-	// Navigate to Launch via real button click on nav label
+func openComposerAndLaunch(t *testing.T, tst *ui.Tester, st *store.Store, repoDir, goal string) string {
+	t.Helper()
 	if err := tst.Click("新建任务"); err != nil {
-		t.Fatalf("click 新建任务 failed: %v", err)
+		t.Fatalf("click sidebar 新建任务 failed: %v", err)
 	}
-	if !advanceUntil(tst, 2*time.Second, func() bool { return st.ActiveTab.Get() == "launch" }) {
-		t.Fatal("ActiveTab did not become launch after nav click")
-	}
-	tst.Advance(50 * time.Millisecond)
-
-	// Type Chinese goal into real TextArea and verify command into verify area
-	goalPlaceholder := "输入任务目标：背景、约束、验收标准…（支持中文输入法与 Cmd+Enter 发起）"
-	if err := tst.Focus(goalPlaceholder); err != nil {
-		t.Fatalf("focus goal input failed: %v", err)
-	}
-	tst.Type("把 result 修复为 42 并通过独立验收")
-	tst.Advance(30 * time.Millisecond)
-	if !strings.Contains(st.LaunchGoal.Get(), "42") {
-		t.Fatalf("goal input did not update signal: %q", st.LaunchGoal.Get())
-	}
-	// Configure fake agent scenario: turn 1 lies (writes 21), turn 2 repairs (writes 42)
-	if err := os.WriteFile(filepath.Join(repoDir, ".fake-plan.json"), []byte(`{"mode":"lie_then_fix"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Set verify command through poster (same as typing)
-	st.LaunchVerify.Set("./verify.sh")
-	st.LaunchCwd.Set(repoDir)
-	st.LaunchIso.Set("in-place")
-
-	if err := tst.Click("开始执行任务"); err != nil {
-		t.Fatalf("click launch failed: %v", err)
-	}
-	// Agent turn 1 will self-report lie ("自报已完成") while result=21 -> verification rejects -> turn 2 repairs -> done
-	ok = advanceUntil(tst, 25*time.Second, func() bool {
-		return st.Ledger.Get().Task.Status == "done"
-	})
-	if !ok {
-		t.Fatalf("Super-agent closed loop did not reach done in App ledger: status=%s hypotheses=%+v",
-			st.Ledger.Get().Task.Status, st.Ledger.Get().Hypotheses)
+	if !advanceUntil(tst, 3*time.Second, func() bool { return st.TV.ComposerOpen.Get() }) {
+		t.Fatal("composer modal did not open")
 	}
 	tst.Advance(50 * time.Millisecond)
 	tst.Frame()
 
+	goalPlaceholder := "输入任务目标：背景、约束、验收标准…（支持中文输入法与 Cmd+Enter 发起）"
+	if err := tst.Focus(goalPlaceholder); err != nil {
+		t.Fatalf("focus goal input failed: %v", err)
+	}
+	tst.Type(goal)
+	tst.Advance(30 * time.Millisecond)
+	if !strings.Contains(st.LaunchGoal.Get(), goal) {
+		t.Fatalf("goal input did not update signal: %q", st.LaunchGoal.Get())
+	}
+	st.LaunchVerify.Set("./verify.sh")
+	st.LaunchCwd.Set(repoDir)
+	st.LaunchIso.Set("in-place")
+	st.LaunchAuto.Set("A2")
+	st.LaunchMode.Set("autonomy")
+
+	if err := tst.Click("开始执行任务"); err != nil {
+		t.Fatalf("click 开始执行任务 failed: %v", err)
+	}
+	if !advanceUntil(tst, 8*time.Second, func() bool {
+		return !st.TV.ComposerOpen.Get() && st.SelectedID.Get() != "" && st.ActiveTab.Get() == "task"
+	}) {
+		t.Fatalf("did not enter task workspace after launch (open=%v selected=%q tab=%s)",
+			st.TV.ComposerOpen.Get(), st.SelectedID.Get(), st.ActiveTab.Get())
+	}
+	tid := st.SelectedID.Get()
+	if st.DetailTab.Get() != "session" {
+		t.Fatalf("expected DetailTab=session after launch, got %s", st.DetailTab.Get())
+	}
+	return tid
+}
+
+func TestMyGoAppEndToEndAgainstRealRustServer(t *testing.T) {
+	socketPath, repoDir := startRustServer(t)
+	st, tst := mountTaskFirstApp(t, socketPath)
+
+	// 1. Initial view is the task board (task-first sidebar + single board header).
+	if _, found := tst.Find("任务看板"); !found {
+		t.Fatal("任务看板 not found on initial render")
+	}
+	if _, found := tst.Find("全部任务看板"); !found {
+		t.Fatal("sidebar 全部任务看板 nav item not found")
+	}
+
+	// 2. Launch lie_then_fix task from modal composer -> lands inside TaskWorkspace (session tab).
+	if err := os.WriteFile(filepath.Join(repoDir, ".fake-plan.json"), []byte(`{"mode":"lie_then_fix"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tid := openComposerAndLaunch(t, tst, st, repoDir, "把 result 修复为 42 并通过独立验收")
+
+	ok := advanceUntil(tst, 25*time.Second, func() bool {
+		return st.Ledger.Get().Task.Status == "done" && st.Ledger.Get().Task.ID == tid
+	})
+	if !ok {
+		t.Fatalf("Super-agent closed loop did not reach done: status=%s hypotheses=%+v",
+			st.Ledger.Get().Task.Status, st.Ledger.Get().Hypotheses)
+	}
 	if st.Ledger.Get().Task.Attempt < 2 {
 		t.Fatalf("expected >=2 attempts (lie then self repair), got %d", st.Ledger.Get().Task.Attempt)
 	}
-	// UI must show done badge text & hypothesis ledger section
+
+	// 3. Session tab shows real tail timeline events (agent replies + verification/done events).
+	if !advanceUntil(tst, 8*time.Second, func() bool {
+		st.LoadTaskTimeline(tid)
+		for _, it := range st.TV.Timeline.Get() {
+			if it.Kind == "agent" && strings.Contains(it.Text, "42") {
+				return true
+			}
+		}
+		return false
+	}) {
+		t.Fatalf("timeline did not load real agent messages via tail=true: %+v", st.TV.Timeline.Get())
+	}
 	if _, found := tst.Find("已完成"); !found {
 		t.Fatal("UI did not render 已完成 status badge after verified completion")
 	}
-	if _, found := tst.Find("假设账本（防重走死路）· " + itoaTest(len(st.Ledger.Get().Hypotheses)) + " 条"); !found {
-		// fallback find partial via AccessAll labels
-		foundAny := false
-		for _, a := range tst.AccessAll() {
-			if strings.Contains(a.Name, "假设账本") {
-				foundAny = true
-			}
-		}
-		if !foundAny {
-			t.Fatal("UI did not render hypothesis ledger section")
-		}
+	if _, found := tst.Find("发送插话"); !found {
+		t.Fatal("pinned steer bar 发送插话 not rendered on session tab")
 	}
 
-	// Steer interaction: click steer pill then type & send
+	// 4. Hypothesis ledger lives inside the task's 计划与上下文 tab (not a global page).
+	st.SetDetailTab("context")
+	st.TV.CtxSubTab.Set("hypotheses")
+	tst.Advance(60 * time.Millisecond)
+	tst.Frame()
+	if _, found := tst.Find("假设账本"); !found {
+		t.Fatal("假设账本 not found inside task context tab")
+	}
+	// Capsule preview works from inside task context tab via real RPC.
+	if err := tst.Click("Harness 胶囊交接"); err != nil {
+		t.Fatalf("click Harness 胶囊交接 pill: %v", err)
+	}
+	if err := tst.Click("预览胶囊"); err != nil {
+		t.Fatalf("click 预览胶囊: %v", err)
+	}
+	if !advanceUntil(tst, 8*time.Second, func() bool { return st.TV.CapsuleMD.Get() != "" }) {
+		t.Fatalf("capsule preview RPC did not populate CapsuleMD (notice=%s)", st.Notice.Get())
+	}
+
+	// 5. Diff lives inside task's 代码变更 tab; switching away from context via real tab click.
+	if err := tst.Click("代码变更"); err != nil {
+		t.Fatalf("click 代码变更 underline tab: %v", err)
+	}
+	if !advanceUntil(tst, 8*time.Second, func() bool {
+		return st.DetailTab.Get() == "changes" && len(st.DiffFiles.Get()) > 0
+	}) {
+		t.Fatalf("task changes tab did not load diff files: tab=%s n=%d", st.DetailTab.Get(), len(st.DiffFiles.Get()))
+	}
+	tst.Advance(60 * time.Millisecond)
+	tst.Frame()
+	foundFile := false
+	for _, a := range tst.AccessAll() {
+		if strings.Contains(a.Name, "result.txt") {
+			foundFile = true
+		}
+	}
+	if !foundFile {
+		t.Fatal("task ChangesTab did not render changed file result.txt")
+	}
+
+	// 6. Steer back on 对话与插话 (bar is pinned inside task, no global page jump).
+	st.SetDetailTab("session")
+	tst.Advance(60 * time.Millisecond)
+	tst.Frame()
 	if err := tst.Click("立即插话 steer"); err != nil {
 		t.Fatalf("click steer pill: %v", err)
 	}
-	tst.Advance(30 * time.Millisecond)
 	if st.SteerMode.Get() != "steer" {
 		t.Fatal("steer pill click did not set mode")
 	}
@@ -280,52 +376,112 @@ func TestMyGoAppEndToEndAgainstRealRustServer(t *testing.T) {
 		t.Fatalf("steer notice not received: %q", st.Notice.Get())
 	}
 
-	// Diff view renders native DiffView with real git diff from repo
-	if err := tst.Click("查看代码 Diff"); err != nil {
-		t.Fatalf("click 查看代码 Diff: %v", err)
+	// 7. Bottom utility dock opens tools (资源); sidebar task row brings you straight back to that task.
+	if err := tst.Click("资源"); err != nil {
+		t.Fatalf("click dock 资源: %v", err)
 	}
-	if !advanceUntil(tst, 8*time.Second, func() bool { return len(st.DiffFiles.Get()) > 0 && st.ActiveTab.Get() == "diff" }) {
-		t.Fatalf("diff files not loaded: %d", len(st.DiffFiles.Get()))
+	if !advanceUntil(tst, 3*time.Second, func() bool { return st.ActiveTab.Get() == "pool" }) {
+		t.Fatal("bottom dock 资源 did not switch ActiveTab to pool")
 	}
+	// Task row label is truncated title; click via sidebar row label.
+	rowLabel := ""
+	for _, sum := range st.Overview.Get().Missions {
+		if sum.ID == tid {
+			rowLabel = truncRunes(sum.Title, 40)
+		}
+	}
+	if rowLabel == "" {
+		t.Fatal("launched task not found in sidebar overview missions")
+	}
+	if err := tst.Click(rowLabel); err != nil {
+		t.Fatalf("click sidebar task row %q: %v", rowLabel, err)
+	}
+	if !advanceUntil(tst, 3*time.Second, func() bool {
+		return st.ActiveTab.Get() == "task" && st.SelectedID.Get() == tid && st.DetailTab.Get() == "session"
+	}) {
+		t.Fatal("clicking sidebar task row did not return to that task's session workspace")
+	}
+
+	assertNoWebViewSymbols(t)
+}
+
+func TestTaskInlineGateBannerEndToEnd(t *testing.T) {
+	socketPath, repoDir := startRustServer(t)
+	st, tst := mountTaskFirstApp(t, socketPath)
+
+	if err := os.WriteFile(filepath.Join(repoDir, ".fake-plan.json"),
+		[]byte(`{"mode":"permission","permissionTitle":"允许执行 git push origin main？","permissionCommand":"git push origin main"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tid := openComposerAndLaunch(t, tst, st, repoDir, "推送结算分支到远端并完成任务")
+
+	if !advanceUntil(tst, 20*time.Second, func() bool {
+		m := st.Ledger.Get()
+		return m.Task.ID == tid && len(m.OpenGates) > 0 && m.Task.Status == "waiting_gate"
+	}) {
+		t.Fatalf("expected open gate & waiting_gate status, got status=%s openGates=%d",
+			st.Ledger.Get().Task.Status, len(st.Ledger.Get().OpenGates))
+	}
+	approveLabel := ""
+	approveID := ""
+	for _, ch := range st.Ledger.Get().OpenGates[0].Choices {
+		if ch.ID != "reject_once" && ch.ID != "reject" && ch.ID != "abort" && ch.ID != "cancel" {
+			approveLabel = ch.Label
+			approveID = ch.ID
+			break
+		}
+	}
+	if approveLabel == "" {
+		t.Fatalf("gate has no approve choice: %+v", st.Ledger.Get().OpenGates[0].Choices)
+	}
+
+	// Inline banner renders on default session tab.
 	tst.Advance(60 * time.Millisecond)
 	tst.Frame()
-	if _, found := tst.Find("result.txt  (+1 / -1)"); !found {
-		// check any label containing result.txt
-		foundAny := false
-		for _, a := range tst.AccessAll() {
-			if strings.Contains(a.Name, "result.txt") {
-				foundAny = true
-			}
-		}
-		if !foundAny {
-			t.Fatal("Diff view did not render changed file result.txt")
-		}
+	if _, found := tst.Find(approveLabel); !found {
+		t.Fatalf("inline gate banner approve button %q not visible on session tab", approveLabel)
 	}
 
-	// Omni modal opens via topbar click and dispatches new task
-	if err := tst.Click("Omni 快速发起"); err != nil {
-		t.Fatalf("click Omni: %v", err)
+	// Switch to 代码变更 sub-tab: Gate banner MUST stay pinned above the sub-tab content.
+	if err := tst.Click("代码变更"); err != nil {
+		t.Fatalf("click 代码变更 tab while gated: %v", err)
 	}
-	if !advanceUntil(tst, 3*time.Second, func() bool { return st.OmniOpen.Get() }) {
-		t.Fatal("OmniOpen did not become true")
+	tst.Advance(80 * time.Millisecond)
+	tst.Frame()
+	if st.DetailTab.Get() != "changes" {
+		t.Fatalf("DetailTab did not switch to changes, got %s", st.DetailTab.Get())
 	}
-	tst.Advance(60 * time.Millisecond)
-	st.OmniGoal.Set("第二个 Omni 派发的任务目标")
-	tst.Advance(30 * time.Millisecond)
-	if err := tst.Click("开始执行"); err != nil {
-		t.Fatalf("click Omni 开始执行: %v", err)
-	}
-	if !advanceUntil(tst, 8*time.Second, func() bool { return !st.OmniOpen.Get() && st.SelectedID.Get() != "" }) {
-		t.Fatal("Omni modal did not close after launch")
+	if _, found := tst.Find(approveLabel); !found {
+		t.Fatal("inline gate banner disappeared when switching to 代码变更 tab — must stay pinned above tabs")
 	}
 
-	// Verify zero WebView references across all Go source files in apps/desktop
+	// Approve directly from inside the changes tab; fake omp then finishes turn with result=42.
+	if err := tst.Click(approveLabel); err != nil {
+		t.Fatalf("click %q on changes tab: %v", approveLabel, err)
+	}
+	t.Logf("approved gate via inline banner choice id=%s label=%q", approveID, approveLabel)
+	if !advanceUntil(tst, 20*time.Second, func() bool {
+		return st.Ledger.Get().Task.Status == "done" && len(st.Ledger.Get().OpenGates) == 0
+	}) {
+		t.Fatalf("task did not reach done after inline gate approval: status=%s openGates=%d notice=%s",
+			st.Ledger.Get().Task.Status, len(st.Ledger.Get().OpenGates), st.Notice.Get())
+	}
+	if _, err := os.Stat(filepath.Join(repoDir, ".perm-response.json")); err != nil {
+		t.Fatalf("fake omp never received extension_ui_response after gate approval: %v", err)
+	}
 	assertNoWebViewSymbols(t)
+}
+
+func truncRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }
 
 func assertNoWebViewSymbols(t *testing.T) {
 	root, _ := os.Getwd()
-	// e2e package dir is internal/e2e -> module root ../..
 	moduleRoot := filepath.Join(root, "..", "..")
 	_ = filepath.WalkDir(moduleRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

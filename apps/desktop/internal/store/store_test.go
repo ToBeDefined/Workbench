@@ -91,7 +91,9 @@ func TestLaunchDefaultsToAutonomyAndSplitsVerifyCommands(t *testing.T) {
 	s.LaunchCwd.Set("/tmp/repo")
 
 	s.LaunchFromForm()
-	waitUntil(t, 2*time.Second, func() bool { return s.ActiveTab.Get() == "detail" && s.SelectedID.Get() == "task_mock_1" })
+	waitUntil(t, 2*time.Second, func() bool {
+		return s.ActiveTab.Get() == "task" && s.DetailTab.Get() == "session" && s.SelectedID.Get() == "task_mock_1" && !s.TV.ComposerOpen.Get()
+	})
 
 	c := mc.find("workbench.launch")
 	if c == nil {

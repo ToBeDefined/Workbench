@@ -948,6 +948,19 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
+    pub async fn recent_events(&self, task_id: &str, limit: i64) -> Vec<EventEnvelope> {
+        let tid = task_id.to_string();
+        let lim = limit.clamp(1, 500);
+        self.db.run(move |conn| -> anyhow::Result<Vec<EventEnvelope>> {
+            let mut stmt = conn.prepare("SELECT seq,task_id,task_seq,run_id,kind,ts,payload_json FROM events WHERE task_id=?1 ORDER BY seq DESC LIMIT ?2")?;
+            let rows = stmt.query_map(params![tid, lim], event_from_row)?;
+            let mut out = Vec::new();
+            for r in rows { out.push(r?); }
+            out.reverse(); // chronological ascending after backward keyset fetch
+            Ok(out)
+        }).await.unwrap_or_default()
+    }
+
     pub async fn last_agent_message(&self, task_id: &str) -> Option<String> {
         let tid = task_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<Option<String>> {

@@ -10,56 +10,92 @@ import (
 )
 
 var (
-	Bg         = s.Hex("#10141B")
-	BgSide     = s.Hex("#0B0F16")
-	BgTop      = s.Hex("#131924")
-	Card       = s.Hex("#161C26")
-	CardAlt    = s.Hex("#1D2531")
-	CodeWell   = s.Hex("#121722")
-	HoverBg    = s.Hex("#1B232F")
-	Border     = s.Hex("#283241")
-	BorderSoft = s.Hex("#202834")
+	Bg         = s.Hex("#0E131A")
+	BgSide     = s.Hex("#0B0F15")
+	BgTop      = s.Hex("#111822")
+	Card       = s.Hex("#141B24")
+	CardAlt    = s.Hex("#1B2430")
+	CodeWell   = s.Hex("#0F151D")
+	HoverBg    = s.Hex("#17202B")
+	Border     = s.Hex("#202A37")
+	BorderSoft = s.Hex("#19212D")
 
-	Text     = s.Hex("#EBF0F7")
-	TextSub  = s.Hex("#98A5B8")
-	TextMute = s.Hex("#68758B")
+	Text     = s.Hex("#ECEFF5")
+	TextSub  = s.Hex("#97A4B8")
+	TextMute = s.Hex("#5E6B80")
 
-	Accent      = s.Hex("#4FD1B5")
-	AccentHover = s.Hex("#66DEC4")
-	AccentFg    = s.Hex("#5CE0C5")
-	AccentBg    = s.Hex("#162E29")
-	OnAccent    = s.Hex("#081E17")
+	Accent      = s.Hex("#3B7EF6")
+	AccentHover = s.Hex("#5591FF")
+	AccentFg    = s.Hex("#6FA6FF")
+	AccentBg    = s.Hex("#182842")
+	AccentSoft  = s.RGBA(59, 126, 246, 0.13)
 
-	Ok       = s.Hex("#4CC38A")
-	OkBg     = s.Hex("#152A21")
-	Warn     = s.Hex("#E2AE52")
-	WarnBg   = s.Hex("#2E2413")
-	Bad      = s.Hex("#E56B70")
-	BadBg    = s.Hex("#311B1F")
-	Violet   = s.Hex("#A28EFF")
-	VioletBg = s.Hex("#242038")
+	Ok       = s.Hex("#3BC48D")
+	OkBg     = s.Hex("#132A22")
+	Warn     = s.Hex("#E6B35A")
+	WarnBg   = s.Hex("#2C2313")
+	Bad      = s.Hex("#F06C75")
+	BadBg    = s.Hex("#2F1A20")
+	Violet   = s.Hex("#9D92FF")
+	VioletBg = s.Hex("#231F38")
 
 	MonoFont = "Menlo"
 )
 
 var EditorTheme = buildEditorTheme()
 var MarkdownTheme = buildMarkdownTheme()
+var windowTheme = buildWindowTheme()
+
+// EnsureWindowTheme installs our dark palette on the MyGo window context so
+// style.Palette tokens (buttons, dialogs, markdown, inputs) never fall back to light.
+func EnsureWindowTheme() {
+	c := ui.Current()
+	if c.Theme() != windowTheme {
+		c.SetTheme(windowTheme)
+	}
+}
+
+func buildWindowTheme() *ui.Theme {
+	t := ui.DarkTheme()
+	t.Background = Bg
+	t.Surface = Card
+	t.SurfaceHover = CardAlt
+	t.SurfacePressed = HoverBg
+	t.Border = Border
+	t.Text = Text
+	t.TextMuted = TextSub
+	t.Accent = Accent
+	t.AccentHover = AccentHover
+	t.AccentPressed = s.Hex("#2B6CE0")
+	t.AccentText = s.Hex("#FFFFFF")
+	t.Danger = Bad
+	t.Warning = Warn
+	t.Success = Ok
+	t.Selection = s.RGBA(59, 126, 246, 0.28)
+	t.Focus = s.RGBA(59, 126, 246, 0.4)
+	t.FocusRingWidth = 1
+	t.FocusRingOffset = 1
+	t.Scrollbar = s.RGBA(151, 164, 184, 0.22)
+	t.Radius = 6
+	t.FontSize = 12.5
+	return t
+}
 
 var (
-	RootStyle = s.Of(s.Background(Bg), s.TextColor(Text), s.FontSize(13), s.Width(s.Fill), s.Height(s.Fill))
-	CardBox   = s.Of(s.Background(Card), s.BorderWidth(1), s.BorderColor(Border), s.Radius(8), s.Padding(16), s.Gap(10))
-	PanelBox  = s.Of(s.Background(Card), s.BorderWidth(1), s.BorderColor(Border), s.Radius(8))
-	InputBox  = s.Of(s.Background(Bg), s.BorderWidth(1), s.BorderColor(Border), s.Radius(6), s.TextColor(Text), s.PlaceholderColor(TextMute), s.Padding(8), s.Hover(s.BorderColor(s.Hex("#354256"))), s.Focused(s.BorderColor(Accent)))
+	RootStyle = s.Of(s.Background(Bg), s.TextColor(Text), s.FontSize(12.5), s.Width(s.Fill), s.Height(s.Fill))
+	CardBox   = s.Of(s.Background(Card), s.BorderWidth(1), s.BorderColor(BorderSoft), s.Radius(10), s.Padding(14), s.Gap(10))
+	PanelBox  = s.Of(s.Background(Card), s.BorderWidth(1), s.BorderColor(BorderSoft), s.Radius(10))
+	InputBox  = s.Of(s.Background(s.Hex("#0D1219")), s.BorderWidth(1), s.BorderColor(Border), s.Radius(7), s.TextColor(Text), s.FontWeight(400), s.PlaceholderColor(TextMute), s.PaddingX(10), s.PaddingY(7), s.Hover(s.BorderColor(s.Hex("#2C394B"))), s.Focused(s.BorderColor(Accent)))
 )
 
 func buildEditorTheme() *editor.Theme {
 	ct := editor.DefaultTheme(ui.DarkTheme())
 	ct.Background = CodeWell
-	ct.Text = Text
-	ct.LineNumber = TextMute
+	ct.Text = s.Hex("#DCE3EE")
+	ct.LineNumber = s.Hex("#556378")
 	ct.ActiveLineNumber = TextSub
 	ct.ActiveLine = s.RGBA(255, 255, 255, 0.03)
-	ct.Selection = s.Hex("#243B4A")
+	ct.Selection = s.Hex("#203A5E")
 	ct.Added = Ok
 	ct.Deleted = Bad
 	ct.Modified = AccentFg
@@ -70,16 +106,50 @@ func buildEditorTheme() *editor.Theme {
 
 func buildMarkdownTheme() *markdown.Theme {
 	mt := markdown.DefaultTheme(ui.DarkTheme())
+	mt.FontSize = 12.5
+	mt.LineHeight = 1.62
+	mt.BlockSpacing = 0.7
+	mt.ItemSpacing = 0.3
+	mt.Text = Text
+	mt.Muted = TextSub
+	mt.Strong = s.Hex("#FFFFFF")
+	mt.Link = AccentFg
+	mt.Code = s.Hex("#9CCBFF")
+	mt.CodeBackground = s.Hex("#1B2635")
+	mt.QuoteBar = Accent
+	mt.QuoteText = TextSub
+	mt.Rule = Border
 	mt.CodeBlockBackground = CodeWell
-	mt.CodeBackground = CodeWell
+	mt.CodeBlockBorder = Border
+	mt.CodeBlockRadius = 6
+	mt.TableBorder = Border
+	mt.TableHeader = CardAlt
+	mt.CodeColors.Text = Text
 	return mt
+}
+
+// Modal shows a single clean dark card on a dimmed backdrop, without nested default panel chrome.
+func Modal(open *ui.Signal[bool], width float32, build func()) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Style(
+			s.Background(s.RGBA(4, 7, 12, 0.68)),
+			s.Align(s.Center), s.Justify(s.Center), s.Padding(24),
+		)
+		panel.Style(
+			s.Width(width), s.MaxWidth(width),
+			s.Background(Card), s.BorderWidth(1), s.BorderColor(s.Hex("#2B384A")),
+			s.Radius(14), s.Padding(22), s.Gap(14),
+			s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.55)}),
+		)
+		build()
+	})
 }
 
 func ToneColors(tone string) (fg, bg s.Color) {
 	switch strings.ToLower(tone) {
-	case "ok", "passed", "done", "supported", "ready", "open_ok":
+	case "ok", "passed", "done", "supported", "ready", "booted":
 		return Ok, OkBg
-	case "warn", "medium", "high", "verifying", "repairing", "queued", "waiting_gate", "proposed", "queued_lease", "budget_exhausted", "open", "working":
+	case "warn", "medium", "high", "verifying", "repairing", "queued", "waiting_gate", "proposed", "queued_lease", "budget_exhausted", "open", "working", "leased":
 		return Warn, WarnBg
 	case "bad", "failed", "rejected", "critical", "stagnated", "error", "blocked", "abandoned":
 		return Bad, BadBg
@@ -96,12 +166,12 @@ func StatusTone(status string) string {
 	switch status {
 	case "done", "passed", "supported", "resolved", "merged":
 		return "ok"
-	case "failed", "stagnated", "rejected", "critical", "high", "abandoned":
+	case "failed", "stagnated", "rejected", "critical", "high", "abandoned", "cancelled":
 		return "bad"
 	case "running", "implementing":
 		return "accent"
 	case "verifying", "repairing":
-		return "warn"
+		return "accent"
 	case "waiting_gate", "open", "queued", "budget_exhausted", "device_busy", "leased":
 		return "warn"
 	default:
@@ -118,7 +188,7 @@ func StatusCN(status string) string {
 	case "repairing":
 		return "自修复中"
 	case "verifying":
-		return "验收中"
+		return "验证中"
 	case "waiting_gate":
 		return "待审批"
 	case "queued_lease":
@@ -178,6 +248,25 @@ func StatusCN(status string) string {
 	}
 }
 
+func StatusIcon(status string) string {
+	switch status {
+	case "done", "passed", "supported", "resolved":
+		return "check-circle"
+	case "failed", "rejected":
+		return "x"
+	case "stagnated", "waiting_gate", "budget_exhausted":
+		return "alert"
+	case "cancelled":
+		return "x"
+	case "running", "repairing", "verifying":
+		return "zap"
+	case "proposed":
+		return "clock"
+	default:
+		return "clock"
+	}
+}
+
 func TextLabel(txt string, size float32, color s.Color) ui.Element {
 	return ui.Text(txt).Style(s.TextColor(color), s.FontSize(size))
 }
@@ -187,11 +276,11 @@ func MonoText(txt string, size float32, color s.Color) ui.Element {
 }
 
 func Title(txt string) ui.Element {
-	return ui.Text(txt).Style(s.TextColor(Text), s.FontSize(21), s.FontWeight(650))
+	return ui.Text(txt).Style(s.TextColor(Text), s.FontSize(17), s.FontWeight(600))
 }
 
 func SectionTitle(txt string) ui.Element {
-	return ui.Text(txt).Style(s.TextColor(Text), s.FontSize(14), s.FontWeight(600))
+	return ui.Text(txt).Style(s.TextColor(Text), s.FontSize(12.5), s.FontWeight(600))
 }
 
 func Muted(txt string) ui.Element {
@@ -204,101 +293,192 @@ func Dim(txt string) ui.Element {
 
 func Badge(label, tone string) ui.Element {
 	fg, bg := ToneColors(tone)
-	return ui.Row().Style(s.Background(bg), s.Radius(4), s.PaddingX(7), s.PaddingY(2), s.Align(s.Center), s.AlignSelf(s.Start)).Children(func() {
-		ui.Text(label).Style(s.TextColor(fg), s.FontSize(11), s.FontWeight(600))
+	return ui.Row().Style(s.Background(bg), s.Radius(4), s.PaddingX(6), s.PaddingY(1.5), s.Align(s.Center), s.AlignSelf(s.Start)).Children(func() {
+		ui.Text(label).Style(s.TextColor(fg), s.FontSize(10.5), s.FontWeight(600))
 	})
 }
 
 func StatusBadge(status string) ui.Element {
 	fg, bg := ToneColors(StatusTone(status))
-	return ui.Row().Style(s.Background(bg), s.Radius(4), s.PaddingX(7), s.PaddingY(2), s.Align(s.Center), s.Gap(5), s.AlignSelf(s.Start)).Children(func() {
-		ui.Column().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(fg)).Children(func() {})
-		ui.Text(StatusCN(status)).Style(s.TextColor(fg), s.FontSize(11), s.FontWeight(600))
+	return ui.Row().Style(s.Background(bg), s.Radius(4), s.PaddingX(7), s.PaddingY(2), s.Align(s.Center), s.Gap(4), s.AlignSelf(s.Start)).Children(func() {
+		Icon(StatusIcon(status), 11, fg)
+		ui.Text(StatusCN(status)).Style(s.TextColor(fg), s.FontSize(11), s.FontWeight(500))
 	})
 }
 
 func CodeChip(txt string) ui.Element {
-	return ui.Row().Style(s.Background(Bg), s.BorderWidth(1), s.BorderColor(BorderSoft), s.Radius(4), s.PaddingX(6), s.PaddingY(2), s.Align(s.Center), s.AlignSelf(s.Start)).Children(func() {
-		ui.Text(txt).Style(s.Font(MonoFont), s.TextColor(TextSub), s.FontSize(11))
+	return ui.Row().Style(s.Background(BgSide), s.BorderWidth(1), s.BorderColor(BorderSoft), s.Radius(4), s.PaddingX(6), s.PaddingY(2), s.Align(s.Center), s.AlignSelf(s.Start)).Children(func() {
+		ui.Text(txt).Style(s.Font(MonoFont), s.TextColor(TextSub), s.FontSize(10.5))
+	})
+}
+
+// BtnIcon builds a native accessible button with optional SVG icon + text.
+func BtnIcon(iconName, label string, primary bool, onClick func()) ui.Element {
+	return BtnIconStyle(iconName, label, primary, false, onClick)
+}
+
+func BtnIconStyle(iconName, label string, primary bool, danger bool, onClick func()) ui.Element {
+	var bg, fg, bd s.Color
+	padY := float32(5.5)
+	fsize := float32(12)
+	if primary {
+		bg = Accent
+		fg = s.Hex("#FFFFFF")
+		bd = Accent
+	} else if danger {
+		bg = BadBg
+		fg = Bad
+		bd = s.Hex("#4A262D")
+	} else {
+		bg = CardAlt
+		fg = Text
+		bd = Border
+	}
+	bw := float32(1)
+	if primary {
+		bw = 0
+	}
+	b := ui.Button("").Label(label).OnClick(onClick).Style(
+		s.Background(bg), s.BorderWidth(bw), s.BorderColor(bd), s.Radius(6),
+		s.PaddingX(11), s.PaddingY(padY), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
+	)
+	b = b.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+			if iconName != "" {
+				Icon(iconName, 13.5, fg)
+			}
+			if label != "" {
+				ui.Text(label).Style(s.TextColor(fg), s.FontSize(fsize), s.FontWeight(500), s.NoWrap(true))
+			}
+		})
+	})
+	if primary {
+		return b.Style(s.Hover(s.Background(AccentHover)))
+	}
+	if danger {
+		return b.Style(s.Hover(s.Background(s.Hex("#3D222A"))))
+	}
+	return b.Style(s.Hover(s.Background(HoverBg), s.BorderColor(s.Hex("#2E3B4D"))))
+}
+
+// BtnGhost is a quiet borderless toolbar button (used for header actions and icon-only close buttons).
+func BtnGhost(iconName, label string, onClick func()) ui.Element {
+	return BtnGhostToggle(iconName, label, false, onClick)
+}
+
+func BtnGhostToggle(iconName, label string, active bool, onClick func()) ui.Element {
+	bg := s.RGBA(0, 0, 0, 0)
+	fg := TextSub
+	if active {
+		bg = AccentSoft
+		fg = AccentFg
+	}
+	return ui.Button("").Label(label).OnClick(onClick).Style(
+		s.Background(bg), s.BorderWidth(0), s.Radius(6),
+		s.PaddingX(8), s.PaddingY(5), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(HoverBg)),
+	).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+			if iconName != "" {
+				Icon(iconName, 14, fg)
+			}
+			if label != "" {
+				ui.Text(label).Style(s.TextColor(fg), s.FontSize(12), s.FontWeight(500), s.NoWrap(true))
+			}
+		})
+	})
+}
+
+func BtnGhostDanger(iconName, label string, onClick func()) ui.Element {
+	return ui.Button("").Label(label).OnClick(onClick).Style(
+		s.Background(s.RGBA(0, 0, 0, 0)), s.BorderWidth(0), s.Radius(6),
+		s.PaddingX(8), s.PaddingY(5), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(BadBg)),
+	).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(5)).Children(func() {
+			if iconName != "" {
+				Icon(iconName, 13.5, Bad)
+			}
+			if label != "" {
+				ui.Text(label).Style(s.TextColor(Bad), s.FontSize(12), s.FontWeight(500), s.NoWrap(true))
+			}
+		})
 	})
 }
 
 func Btn(label string, primary bool, onClick func()) ui.Element {
-	if primary {
-		return ui.Button(label).OnClick(onClick).Style(
-			s.Background(Accent), s.TextColor(OnAccent), s.Radius(6),
-			s.PaddingX(14), s.PaddingY(7), s.BorderWidth(0), s.FontSize(12), s.FontWeight(600),
-			s.Hover(s.Background(AccentHover)), s.AlignSelf(s.Start),
-		)
-	}
-	return ui.Button(label).OnClick(onClick).Style(
-		s.Background(CardAlt), s.TextColor(Text), s.Radius(6),
-		s.PaddingX(12), s.PaddingY(6), s.BorderWidth(1), s.BorderColor(Border), s.FontSize(12),
-		s.Hover(s.Background(HoverBg), s.BorderColor(s.Hex("#384559"))), s.AlignSelf(s.Start),
-	)
+	return BtnIcon("", label, primary, onClick)
 }
 
 func BtnSmall(label string, primary bool, onClick func()) ui.Element {
-	if primary {
-		return ui.Button(label).OnClick(onClick).Style(
-			s.Background(Accent), s.TextColor(OnAccent), s.Radius(5),
-			s.PaddingX(10), s.PaddingY(4), s.BorderWidth(0), s.FontSize(11), s.FontWeight(600),
-			s.Hover(s.Background(AccentHover)), s.AlignSelf(s.Start),
-		)
-	}
-	return ui.Button(label).OnClick(onClick).Style(
-		s.Background(Card), s.TextColor(TextSub), s.Radius(5),
-		s.PaddingX(9), s.PaddingY(4), s.BorderWidth(1), s.BorderColor(Border), s.FontSize(11),
-		s.Hover(s.Background(HoverBg), s.TextColor(Text)), s.AlignSelf(s.Start),
-	)
+	return BtnIcon("", label, primary, onClick).Style(s.PaddingX(8), s.PaddingY(3.5), s.FontSize(11))
 }
 
-func DangerBtn(label string, onClick func()) ui.Element {
-	return ui.Button(label).OnClick(onClick).Style(
-		s.Background(BadBg), s.TextColor(Bad), s.Radius(6),
-		s.PaddingX(11), s.PaddingY(6), s.BorderWidth(1), s.BorderColor(s.Hex("#542A31")), s.FontSize(12),
-		s.Hover(s.Background(s.Hex("#3E2228"))), s.AlignSelf(s.Start),
-	)
+func SmallIconBtn(iconName, label string, active bool, onClick func()) ui.Element {
+	bg := s.RGBA(255, 255, 255, 0.035)
+	fg := TextSub
+	if active {
+		bg = AccentSoft
+		fg = AccentFg
+	}
+	return ui.Button("").Label(label).OnClick(onClick).Style(
+		s.Background(bg), s.BorderWidth(0), s.Radius(5),
+		s.PaddingX(8), s.PaddingY(4), s.AlignSelf(s.Start), s.Align(s.Center),
+		s.Hover(s.Background(HoverBg)),
+	).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(5)).Children(func() {
+			if iconName != "" {
+				Icon(iconName, 12.5, fg)
+			}
+			if label != "" {
+				ui.Text(label).Style(s.TextColor(fg), s.FontSize(11), s.FontWeight(500), s.NoWrap(true))
+			}
+		})
+	})
 }
 
 func Pill(label string, active bool, onClick func()) ui.Element {
-	bg := Bg
+	bg := s.RGBA(255, 255, 255, 0.04)
 	fg := TextSub
-	bd := Border
 	if active {
-		bg = AccentBg
-		fg = AccentFg
-		bd = s.Hex("#2E5E53")
+		bg = s.RGBA(59, 126, 246, 0.18)
+		fg = s.Hex("#8BB8FF")
 	}
-	return ui.Button(label).OnClick(onClick).Style(
-		s.Background(bg), s.TextColor(fg), s.BorderColor(bd), s.BorderWidth(1),
-		s.Radius(6), s.PaddingX(10), s.PaddingY(5), s.FontSize(12), s.AlignSelf(s.Start),
-		s.Hover(s.BorderColor(s.Hex("#3D5E58"))),
-	)
+	return ui.Button("").Label(label).OnClick(onClick).Style(
+		s.Background(bg), s.BorderWidth(0), s.Radius(5),
+		s.PaddingX(9), s.PaddingY(4), s.AlignSelf(s.Start), s.Hover(s.Background(CardAlt)),
+	).Children(func() {
+		ui.Text(label).Style(s.TextColor(fg), s.FontSize(11.5), s.FontWeight(500), s.NoWrap(true))
+	})
 }
 
-func NavItem(label string, active bool, onClick func()) ui.Element {
-	return NavRow(label, active, onClick)
-}
-
-func NavRow(label string, active bool, onClick func()) ui.Element {
+// UnderlineTab is a task-scoped tab with a crisp bottom indicator.
+func UnderlineTab(iconName, label string, active bool, onClick func()) ui.Element {
+	fg := TextMute
+	bar := s.RGBA(0, 0, 0, 0)
+	bw := 0.0
 	if active {
-		return ui.Button(label).OnClick(onClick).Style(
-			s.Width(s.Fill), s.Background(AccentBg), s.TextColor(Text), s.Radius(0),
-			s.BorderWidth(0, 0, 0, 3), s.BorderColor(Accent),
-			s.PaddingX(15), s.PaddingY(8), s.FontSize(12), s.FontWeight(600), s.Justify(s.Start), s.Align(s.Center),
-		)
+		fg = Text
+		bar = Accent
+		bw = 2
 	}
-	return ui.Button(label).OnClick(onClick).Style(
-		s.Width(s.Fill), s.Background(BgSide), s.TextColor(TextSub), s.Radius(0),
-		s.BorderWidth(0, 0, 0, 3), s.BorderColor(BgSide),
-		s.PaddingX(15), s.PaddingY(8), s.FontSize(12), s.Justify(s.Start), s.Align(s.Center),
-		s.Hover(s.Background(s.Hex("#111821")), s.TextColor(Text)),
-	)
+	_ = bw
+	return ui.Button("").Label(label).OnClick(onClick).Style(
+		s.Background(s.RGBA(0, 0, 0, 0)), s.BorderWidth(0, 0, 2, 0), s.BorderColor(bar),
+		s.Radius(0), s.PaddingX(12), s.PaddingY(9), s.AlignSelf(s.Start),
+		s.Hover(s.Background(HoverBg)),
+	).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+			if iconName != "" {
+				Icon(iconName, 14, fg)
+			}
+			ui.Text(label).Style(s.TextColor(fg), s.FontSize(12.5), s.FontWeight(map[bool]int{true: 600, false: 500}[active]), s.NoWrap(true))
+		})
+	})
 }
 
 func GroupLabel(txt string) ui.Element {
-	return ui.Text(txt).Style(s.TextColor(TextMute), s.FontSize(11), s.PaddingX(14), s.PaddingY(4), s.AlignSelf(s.Start))
+	return ui.Text(txt).Style(s.TextColor(TextMute), s.FontSize(11), s.FontWeight(500), s.PaddingX(12), s.PaddingY(4), s.AlignSelf(s.Start))
 }
 
 func Panel(build func()) ui.Element {
@@ -312,7 +492,7 @@ func Divider() ui.Element {
 func ListRow(selected bool, onClick func(), build func()) ui.Element {
 	bg := s.RGBA(0, 0, 0, 0)
 	if selected {
-		bg = s.Hex("#1A2A29")
+		bg = AccentSoft
 	}
 	col := ui.Column().Style(s.Width(s.Fill), s.Background(bg), s.BorderWidth(0, 0, 1, 0), s.BorderColor(BorderSoft), s.Hover(s.Background(HoverBg))).Children(build)
 	return col.OnClick(onClick)
@@ -320,14 +500,14 @@ func ListRow(selected bool, onClick func(), build func()) ui.Element {
 
 func KV(label, val string) ui.Element {
 	return ui.Row().Style(s.Gap(10), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
-		ui.Column().Style(s.Width(84)).Children(func() { Muted(label) })
+		ui.Column().Style(s.Width(72)).Children(func() { Dim(label) })
 		ui.Column().Style(s.Grow(1)).Children(func() { TextLabel(val, 12, Text) })
 	})
 }
 
 func KVMono(label, val string) ui.Element {
 	return ui.Row().Style(s.Gap(10), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
-		ui.Column().Style(s.Width(84)).Children(func() { Muted(label) })
+		ui.Column().Style(s.Width(72)).Children(func() { Dim(label) })
 		ui.Column().Style(s.Grow(1)).Children(func() { MonoText(val, 11, TextSub) })
 	})
 }
@@ -339,7 +519,7 @@ func KpiTile(label string, val int, caption string, tone string) ui.Element {
 	}
 	return ui.Column().Style(s.Background(Card), s.BorderWidth(1), s.BorderColor(Border), s.Radius(8), s.Padding(14), s.Gap(4), s.Grow(1)).Children(func() {
 		ui.Text(label).Style(s.TextColor(TextSub), s.FontSize(12))
-		ui.Text(intStr(val)).Style(s.TextColor(fg), s.FontSize(26), s.FontWeight(650))
+		ui.Text(intStr(val)).Style(s.TextColor(fg), s.FontSize(24), s.FontWeight(650))
 		ui.Text(caption).Style(s.TextColor(TextMute), s.FontSize(11))
 	})
 }
@@ -366,90 +546,80 @@ func intStr(n int) string {
 	return string(b[i:])
 }
 
-func EmptyState(title, body, actionLabel string, action func()) ui.Element {
-	return ui.Column().Style(CardBox, s.Padding(28), s.Gap(10), s.Align(s.Start)).Children(func() {
+func EmptyState(iconName, title, body, actionLabel string, action func()) ui.Element {
+	return ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Padding(32), s.Gap(12), s.Width(s.Fill), s.MinHeight(260)).Children(func() {
+		ui.Column().Style(s.Width(46), s.Height(46), s.Radius(12), s.Background(CardAlt), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			Icon(iconName, 24, AccentFg)
+		})
 		ui.Text(title).Style(s.TextColor(Text), s.FontSize(15), s.FontWeight(600))
 		ui.Text(body).Style(s.TextColor(TextSub), s.FontSize(12))
 		if actionLabel != "" && action != nil {
 			ui.Column().Style(s.PaddingY(6)).Children(func() {
-				Btn(actionLabel, true, action)
+				BtnIcon("plus", actionLabel, true, action)
 			})
 		}
 	})
 }
 
-// StageBar renders the real 4-stage Super-agent delivery sequence.
-func StageBar(status string, attempt int64) ui.Element {
-	stages := [4]string{"理解与设计", "代码实现", "独立验证", "交付完成"}
-	kinds := stageKinds(status, attempt)
-	return ui.Column().Style(s.Background(Card), s.BorderWidth(1), s.BorderColor(Border), s.Radius(8), s.PaddingX(18), s.PaddingY(12), s.Width(s.Fill)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			for i := 0; i < 4; i++ {
-				idx := i
-				fg, _ := ToneColors(kinds[idx])
-				dotBg := CardAlt
-				dotFg := TextMute
-				if kinds[idx] == "ok" {
-					dotBg = Ok
-					dotFg = s.Hex("#081E17")
-				} else if kinds[idx] == "accent" || kinds[idx] == "warn" {
-					dotBg = Accent
-					dotFg = OnAccent
-				} else if kinds[idx] == "bad" {
-					dotBg = Bad
-					dotFg = s.Hex("#FFFFFF")
-				}
-				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Column().Style(s.Width(24), s.Height(24), s.Radius(12), s.Background(dotBg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Text(stepSymbol(kinds[idx])).Style(s.TextColor(dotFg), s.FontSize(12), s.FontWeight(700))
-					})
-					ui.Text(stages[idx]).Style(s.TextColor(fg), s.FontSize(12), s.FontWeight(600))
-				})
-				if i < 3 {
-					lineCol := Border
-					if kinds[idx] == "ok" {
-						lineCol = s.Hex("#2B6B54")
-					}
-					ui.Column().Style(s.Grow(1), s.Height(1), s.Background(lineCol), s.MarginX(12)).Children(func() {})
-				}
-			}
-		})
-	})
-}
-
-func stepSymbol(k string) string {
-	switch k {
-	case "ok":
-		return "✓"
-	case "bad":
-		return "!"
-	case "accent", "warn":
-		return "●"
-	default:
-		return "·"
-	}
-}
-
-func stageKinds(status string, attempt int64) [4]string {
+// SlimProgress renders a thin 4-stage pipeline progress strip (not bulky boxes).
+func SlimProgress(status string, attempt int64) ui.Element {
+	labels := [4]string{"理解设计", "实现", "独立验证", "交付"}
+	done := [4]bool{}
+	cur := 1
 	switch status {
 	case "done":
-		return [4]string{"ok", "ok", "ok", "ok"}
+		cur = 4
 	case "verifying":
-		return [4]string{"ok", "ok", "accent", "pending"}
-	case "repairing":
-		return [4]string{"ok", "warn", "pending", "pending"}
-	case "waiting_gate":
-		return [4]string{"ok", "warn", "pending", "pending"}
-	case "failed":
-		return [4]string{"ok", "bad", "pending", "pending"}
-	case "stagnated", "budget_exhausted":
-		return [4]string{"ok", "bad", "pending", "pending"}
+		cur = 2
+	case "repairing", "waiting_gate":
+		cur = 1
+	case "failed", "stagnated", "budget_exhausted":
+		cur = 1
 	case "cancelled":
-		return [4]string{"ok", "muted", "muted", "muted"}
+		cur = 0
 	default:
-		if attempt > 1 {
-			return [4]string{"ok", "accent", "pending", "pending"}
-		}
-		return [4]string{"ok", "accent", "pending", "pending"}
+		cur = 0
 	}
+	for i := 0; i < 4; i++ {
+		done[i] = i < cur || cur == 4
+	}
+	isBad := status == "failed" || status == "stagnated"
+
+	return ui.Row().Style(s.Align(s.Center), s.Gap(0), s.Width(s.Fill)).Children(func() {
+		for i := 0; i < 4; i++ {
+			idx := i
+			isCur := idx == cur && cur < 4
+			dotC := s.Hex("#2A3646")
+			lblC := TextMute
+			lineC := s.Hex("#222D3C")
+			if done[i] {
+				dotC = Ok
+				lblC = TextSub
+				lineC = s.Hex("#285849")
+			} else if isCur {
+				dotC = Accent
+				lblC = AccentFg
+			}
+			if isCur && isBad {
+				dotC = Bad
+				lblC = Bad
+			}
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				icName := "clock"
+				if done[i] {
+					icName = "check"
+				} else if isCur {
+					icName = "zap"
+					if isBad {
+						icName = "alert"
+					}
+				}
+				Icon(icName, 13, dotC)
+				ui.Text(labels[idx]).Style(s.TextColor(lblC), s.FontSize(11.5), s.FontWeight(500))
+			})
+			if i < 3 {
+				ui.Column().Style(s.Width(28), s.Height(1.5), s.Background(lineC), s.MarginX(10)).Children(func() {})
+			}
+		}
+	})
 }

@@ -14,8 +14,7 @@ func SettingsView(st *store.Store) {
 	ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
 		// Connection section
 		theme.Panel(func() {
-			theme.SectionTitle("服务器连接（本地 UDS 或远程加密 WSS）")
-			theme.Muted("所有任务状态、记忆和门禁都由后端常驻进程持有。你可以随时切换连接方式，当前默认连接本机常驻后台。")
+			theme.SectionTitle("服务器连接")
 			ui.Dynamic(func() {
 				cm := st.Settings.ConnMode.Get()
 				ui.Row().Style(s.Gap(8)).Children(func() {
@@ -70,10 +69,10 @@ func SettingsView(st *store.Store) {
 
 		// DPoP device identity + token minting
 		theme.Panel(func() {
-			theme.SectionTitle("本机 DPoP 设备身份与远程 Token 签发")
-			theme.Muted("远程 Token 绑定这台电脑的 Ed25519 公钥指纹（jkt）。即使 Token 被复制到其他电脑，没有本机私钥完成 DPoP 签名也无法登录。Token 7 天有效，高危远程审批还需 TOTP 二次提权。")
+			theme.SectionTitle("设备身份与 Token 签发")
+			theme.Dim("Ed25519 DPoP 绑定本机公钥 · Token 7 天有效")
 			ui.Dynamic(func() {
-				theme.KV("JWK 指纹 (jkt)", st.Settings.DPoPThumbprint.Get())
+				theme.KV("公钥指纹", st.Settings.DPoPThumbprint.Get())
 			})
 			ui.Column().Style(s.Background(theme.Bg), s.BorderWidth(1), s.BorderColor(theme.BorderSoft), s.Radius(6), s.Padding(10)).Children(func() {
 				ui.Dynamic(func() { theme.MonoText(st.Settings.DPoPJWK.Get(), 11, theme.TextSub) })
@@ -94,7 +93,6 @@ func SettingsView(st *store.Store) {
 					}
 					theme.Btn(lbl, true, func() { st.MintRemoteTokenForThisDevice() })
 				})
-				theme.Muted("通过本机 UDS 安全签发并自动填入上方远程 Token 输入框（不影响当前已建立的连接）。")
 			})
 			ui.Dynamic(func() {
 				if m := st.Settings.MintStatus.Get(); m != "" {
@@ -113,8 +111,8 @@ func SettingsView(st *store.Store) {
 
 		// GitLab integration
 		theme.Panel(func() {
-			theme.SectionTitle("GitLab 集成（只创建 Draft MR，绝不自动合并）")
-			theme.Muted("Token 保存在服务端私有目录的 0600 权限文件中，绝不写入 SQLite、也不会被任何查询 RPC 回显。仅允许本机 UDS 连接写入。")
+			theme.SectionTitle("GitLab")
+			theme.Dim("仅创建 Draft MR · Token 0600 文件存储只写不回显")
 			ui.Column().Style(s.Gap(6)).Children(func() {
 				theme.Dim("GitLab 实例地址")
 				ui.TextInput(st.Settings.GitLabBaseURL).Placeholder("https://gitlab.example.com").Style(theme.InputBox, s.Width(s.Fill), s.Height(34))
@@ -137,27 +135,26 @@ func SettingsView(st *store.Store) {
 }
 
 func renderStepUpDialog(st *store.Store) {
-	ui.Dialog(st.Settings.StepUpOpen, func(panel ui.Element) {
-		_ = panel
-		ui.Column().Style(s.Background(theme.Card), s.BorderWidth(1), s.BorderColor(theme.Warn), s.Radius(10), s.Width(480), s.Padding(22), s.Gap(12)).Children(func() {
-			theme.Title("远程高危门禁二次提权")
-			theme.Muted("你正在远程连接下批准一个 high / critical 风险操作。请输入认证器上的 6 位 TOTP 动态口令换取 5 分钟提权凭证，验证通过后会自动重试刚才的门禁操作。")
-			ui.TextInput(st.Settings.StepUpCode).Placeholder("输入 6 位数字 TOTP 验证码").Style(theme.InputBox, s.Width(s.Fill), s.Height(40))
-			ui.Dynamic(func() {
-				if e := st.Settings.StepUpError.Get(); e != "" {
-					theme.TextLabel(e, 12, theme.Bad)
-				}
-			})
-			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-				theme.Btn("取消", false, func() { st.CloseStepUp() })
-				ui.Dynamic(func() {
-					lbl := "验证并重试审批"
-					if st.Settings.StepUpBusy.Get() {
-						lbl = "正在验证…"
-					}
-					theme.Btn(lbl, true, func() { st.SubmitStepUp() })
-				})
-			})
+	theme.Modal(st.Settings.StepUpOpen, 480, func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			theme.Icon("alert", 17, theme.Warn)
+			theme.Title("远程高危操作二次提权")
+		})
+		theme.Muted("输入认证器 6 位 TOTP 口令，验证后自动重试刚才的审批（5 分钟有效）。")
+		ui.TextInput(st.Settings.StepUpCode).Placeholder("6 位数字验证码").Style(theme.InputBox, s.Width(s.Fill), s.Height(38), s.FontSize(14), s.Font(theme.MonoFont))
+		ui.Dynamic(func() {
+			if e := st.Settings.StepUpError.Get(); e != "" {
+				theme.TextLabel(e, 12, theme.Bad)
+			}
+		})
+		theme.Divider()
+		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+			theme.Btn("取消", false, func() { st.CloseStepUp() })
+			lbl := "验证并重试审批"
+			if st.Settings.StepUpBusy.Get() {
+				lbl = "正在验证…"
+			}
+			theme.BtnIcon("check", lbl, true, func() { st.SubmitStepUp() })
 		})
 	})
 }
