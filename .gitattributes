@@ -1,0 +1,10 @@
+# Benchmark evaluation corpus & historical HTML design mockup scripts are test/doc assets,
+# not Workbench product source code (Rust wb-server + Go MyGo desktop App).
+evals/** linguist-vendored
+docs/design/assets/** linguist-vendored
+docs/design/*.html linguist-vendored
+
+# Explicit language mapping for product source
+native/**/*.rs linguist-language=Rust
+apps/**/*.go linguist-language=Go
+clients/tern-plugin/**/*.luau linguist-language=Luau

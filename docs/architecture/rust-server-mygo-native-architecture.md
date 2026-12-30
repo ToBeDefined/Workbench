@@ -8,7 +8,7 @@
 
 ## 1. 三条硬约束（用户拍板，不可妥协）
 
-1. **不用过渡，直接改，直接移除旧代码**：Server 核心直接以 Rust 从零实现为 `wb-server`，删除 `apps/workbenchd`、`apps/workbench-runner`、`apps/wb`（TS 版）、`packages/`（36 个 TS 包）、`clients/web`、`test-e2e/`、根 `package.json`/`pnpm-lock.yaml`/`tsconfig.base.json`/`vitest.config.ts` 及旧 Node 构建/同步脚本。仓库运行时**零 TypeScript 依赖、零 Node 进程**。
+1. **不用过渡，直接改，直接移除旧代码**：Server 核心直接以 Rust 从零实现为 `wb-server`，删除 `apps/workbenchd`、`apps/workbench-runner`、`apps/wb`（TS 版）、`packages/`（36 个 TS 包）、`clients/web`、`test-e2e/`、根 `package.json`/`pnpm-lock.yaml`/`tsconfig.base.json`/`vitest.config.ts` 及旧 Node 构建/同步脚本。仓库运行时**零 TypeScript 依赖、零 Node 进程**，连仓库离线自验脚本也已改为 Python3（`clients/tern-plugin/scripts/verify.py`），构建与测试全流程同样**不需要 Node/npm**（已移除 `verify.mjs`、`package.json` 及旧 TS 期 `.mjs` 脚本）。
 2. **Server 主力使用 Rust，UI 只负责调度与展示**：一个常驻后台 `wb-server` 进程持有全部状态、任务闭环、Agent 子进程、数据库、锁与远程连接。**关掉任何 UI，后台任务照常执行**；重新打开 UI 即从 Server 恢复现场并实时同步。
 3. **不允许嵌入 WebView**：桌面 App 100% 由 MyGo 原生 GPU `ui` 绘制（Metal/CoreAnimation 原生窗口与自绘控件），不内嵌 `WebView` / `WKWebView` / Chromium。代码中有静态扫描测试强制保证非测试 `.go` 文件不出现 `WebView`/`WKWebView` 符号。
 
@@ -199,3 +199,18 @@
 - **MyGo App 远程客户端**：`internal/rpc/wsclient.go` 基于纯 Go `coder/websocket` + `crypto/tls`（默认严格系统根证书校验、支持自定义 PEM CA）实现 WebSocket 长连接、`auth.login`（Ed25519 DPoP 证明，`jti` 每次随机，`htu` 绑定）鉴权后再置为在线、自动重连、心跳与 `StepUpAndRelogin`（TOTP 换 5 分钟提权 token 并在原连接重登更新 scope）。设备私钥存放在 `~/.workbench/desktop-dpop.key`（`0600`）。「连接与设置」页支持一键通过本机 UDS 临时连接签发绑定本机公钥的远程 Token、一键切换 UDS/WSS；远程审批高危 Gate 遇到 `step_up_required` 时自动弹出 TOTP 输入对话框并在提权后自动重试原操作。已用 Go 端到端测试连接真实 TLS `wb-server` 验证通过。
 - **UI 全面重塑与离屏像素审查**：按 `docs/design/mygo-native-ui-design-system.md` 建立设计系统（冷调墨蓝石板底色 + 唯一信号青绿强调色、发丝边框与层级圆角梯度、左对齐侧栏分组导航、KPI 指标条、驾驶舱四阶段步条 + 子标签 + 常驻插话栏；原生 `DiffView` 与 `editor.View` 应用自定义深色 `Theme` 及 `Width(Fill)/Height(Fill)` 尺寸）。使用 `ui.Tester.Image()`（纯 CPU 光栅化，不开窗口）渲染 10 张界面截图逐张审查并修复了非激活按钮回退白底、导航文字居中、徽章横向拉伸、编辑器尺寸塌缩等问题；`WB_UI_PREVIEW_DIR` 环境变量可随时重生成审查图。
 - **Schema 契约**：`wb-server schema` / `contracts/wb-server-schemas.json` 现导出 **20 个**核心类型（新增 `mobileStep`、`mobileVerifySpec`、`mobileRunResult`、`workflowNodeSpec`、`workflowSpec`）。
+
+
+---
+
+## 10. 关于仓库中少量 `.js` / `.mjs` 文件的精确说明与统计（2026-12-30 清理后）
+
+为回应「代码量还是非常多的 JS」疑问做过一次全磁盘与全 Git 索引核查，发现并清理了两处非源码残留：
+
+1. **磁盘未跟踪残留（已彻底清除）**：`packages/<子包>/node_modules/`（之前 `git rm` 删了跟踪源码但磁盘上留了 13MB 的 `node_modules` 目录）已物理删除；`.workbench-local/` 里 2.3GB 旧构建缓存与 `start-workbench.mjs` / `preview-ui.mjs` 等临时脚本已清理（仅保留 `luau-lsp` 工具二进制）。
+2. **Git 跟踪的 `.mjs` 大幅减少**：
+   - 将 Tern 插件离线测试器从 `verify.mjs`（688 行 Node 脚本）1:1 改写为纯 Python3 标准库的 `verify.py`，删除 `clients/tern-plugin/package.json` 与 `verify.mjs`。日常 `make test` / `scripts/verify.sh` **完全不调用 Node**。
+   - 删除已不再使用、管理旧 TS 任务/设计稿/旧评测的 `scripts/plan/*.mjs`、`scripts/design/*.mjs`、`scripts/eval/*.mjs`（共 7 个 `.mjs` 文件、约 5,000 行）。`plan/` 历史基线 JSON、`docs/design` 静态 HTML 产物与 `evals/` 数据集内容字节未改。
+3. **清理后仍然保留的 `.js` / `.mjs` 只有两类非产品资产**（已用 `.gitattributes` 标记 `linguist-vendored`，避免 GitHub 语言占比把测试语料和设计稿脚本算作产品代码）：
+   - `evals/`：Super-agent 评测基准测试集——其中 `.js` 是故意注入 bug 的被测小 JS 工程（评测任务就是修这些 JS 工程），`.mjs`（`evals/v1/hidden-checks/`）是评测时调 Node 跑断言判题的脚本。它们是测试语料（testdata），绝不能改成 Rust（改了就不是测「修 JS 题」了），详见 `evals/README.md`。
+   - `docs/design/assets/js/`：早期用户要求制作的 HTML 流程图与交互设计稿页面的浏览器本地脚本（10,779 行），属于离线静态设计文档，不进入任何产品进程，详见 `docs/design/README.md`。现行真实 UI 效果请以 `docs/design/ui-gallery.html` 为准。

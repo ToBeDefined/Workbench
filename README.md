@@ -39,7 +39,7 @@ docs/                    全部设计与实施文档（现行文档见下）
 
 ## 快速自验（离线、安全、零外部副作用）
 
-需要本机装有：Rust toolchain（cargo/rustc）、Go（1.27+）、`python3`、`node`（仅用于仓库自带的 Luau 验证脚本运行器，运行时不需要 Node）。
+需要本机装有：Rust toolchain（cargo/rustc）、Go（1.27+）、`python3`（仅用于 Luau 测试包装器与 Schema JSON 校验，**构建与测试均不需要 Node/npm**）；插件测试需要 macOS 上的 Tern 二进制（默认 `/Applications/Tern.app/Contents/MacOS/tern` 或 `tern` 在 PATH），可选 `luau-lsp`（放入 `.workbench-local/tools/luau-lsp/luau-lsp` 或 PATH）。
 
 ```bash
 make verify
@@ -102,3 +102,11 @@ WB_UI_PREVIEW_DIR=/tmp/wb-ui-shots go test -count=1 ./apps/desktop/internal/e2e 
 - **Super-agent 自主闭环**：[superagent-loop-in-rust.md](docs/architecture/superagent-loop-in-rust.md)
 - **远程安全与本机安装手册**：[remote-security-and-macos-setup.md](docs/architecture/remote-security-and-macos-setup.md)
 - **直接替换实施记录与 backlog**：[docs/plan/rust-mygo-direct-replacement-plan.md](docs/plan/rust-mygo-direct-replacement-plan.md)
+
+## 关于语言与仓库中残留的少量 JS 文件说明
+
+- **产品代码语言**：后端 `native/` 100% Rust，独立桌面 App `apps/desktop` 100% Go；`clients/tern-plugin` 是 Tern 插件沙箱的 Luau 薄客户端（Tern 只支持 Luau 插件）。**没有任何 TypeScript（`.ts`/`.tsx` 为 0）**。
+- **仓库里为什么还有少量 `.js` / `.mjs`？** 全部只剩两类非产品资产，已在 `.gitattributes` 标记 `linguist-vendored`：
+  1. `evals/`：Super-agent 评测基准数据集里故意带 bug 的 JS 被测小工程（`src/index.js`）与评测判分脚本（`hidden-checks/*.mjs`），相当于测试语料（详见 `evals/README.md`），不编译也不进入运行时。
+  2. `docs/design/assets/js/`：早期 HTML 流程图与静态设计稿页面用的浏览器脚本（详见 `docs/design/README.md`），属于本地静态文档，不参与任何产品功能。现行 UI 效果请看 `docs/design/ui-gallery.html`。
+- 原 `scripts/` 下早期 TS 计划的 `.mjs` 生成/审计脚本已删除；`plan/` 历史任务 JSON 数据保持原样只读归档。

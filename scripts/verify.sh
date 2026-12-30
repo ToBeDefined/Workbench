@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full offline verification of Rust wb-server, MyGo native desktop App, and Tern Luau plugin.
+# Full offline verification of Rust wb-server, MyGo native desktop App, and Tern Luau plugin (zero Node).
 # Never touches the user's screen, never calls a paid model, always cleans up temp processes.
 set -euo pipefail
 
@@ -60,11 +60,11 @@ python3 -c "import json; s=json.load(open('contracts/wb-server-schemas.json')); 
 
 echo "==> [6/6] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
 for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec; do
-  node clients/tern-plugin/scripts/verify.mjs --unit "tests/${spec}.luau" 2>&1 | grep -E "^unit OK"
+  python3 clients/tern-plugin/scripts/verify.py --unit "tests/${spec}.luau" 2>&1 | grep -E "^unit OK"
 done
-node clients/tern-plugin/scripts/verify.mjs --mode smoke 2>&1 | grep -E "^smoke OK"
+python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
 if [ -x "$REPO/.workbench-local/tools/luau-lsp/luau-lsp" ] || command -v luau-lsp >/dev/null 2>&1; then
-  node clients/tern-plugin/scripts/verify.mjs --mode typecheck 2>&1 | grep -E "typecheck OK"
+  python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
 fi
 
 echo "ALL_OFFLINE_VERIFICATION_PASSED"
