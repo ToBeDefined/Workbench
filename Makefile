@@ -28,10 +28,16 @@ lint: fmt-check
 		done; \
 		pycache_dir="$$(mktemp -d)"; \
 		trap "rm -rf \"$$pycache_dir\"" EXIT; \
+		py_files=(); \
 		while IFS= read -r -d "" f; do \
+			py_files+=("$$f"); \
 			PYTHONPYCACHEPREFIX="$$pycache_dir" python3 -m py_compile "$$f"; \
-		done < <(git ls-files -z "*.py") \
+		done < <(git ls-files -z "*.py"); \
+		if [ "$${#py_files[@]}" -gt 0 ] && command -v ruff >/dev/null 2>&1; then \
+			ruff check "$${py_files[@]}"; \
+		fi \
 	'
+	bash scripts/lint-workflows.sh
 
 install-hooks:
 	chmod +x .githooks/pre-commit
@@ -62,6 +68,7 @@ test: build
 	'
 
 preflight: fmt-check
+	bash scripts/lint-workflows.sh
 	bash scripts/architecture-guard.sh
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core -p workstation-ui-kit --all-targets --locked -- -D warnings
