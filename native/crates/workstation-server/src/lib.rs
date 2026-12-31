@@ -134,8 +134,8 @@ impl AppState {
                 rt.flags
                     .cancel_requested
                     .store(true, std::sync::atomic::Ordering::SeqCst);
-                rt.cancel_signal
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                rt.set_cancel(true);
+                rt.wf_notify.notify_waiters();
                 if let Ok(mut g) = rt.driver.try_lock()
                     && let Some(h) = g.take()
                 {

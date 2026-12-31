@@ -81,6 +81,14 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
     }
 
     let supervisor = Arc::new(Supervisor::new(config.home.clone(), config.omp_bin.clone()));
+    {
+        let sup_weak = Arc::downgrade(&supervisor);
+        store.set_status_hook(Arc::new(move |task_id, status| {
+            if let Some(sup) = sup_weak.upgrade() {
+                sup.publish_task_status(task_id, status);
+            }
+        }));
+    }
     for tid in store.list_local_trusted_task_ids().await {
         supervisor.authorize_local_task(&tid);
     }

@@ -136,6 +136,7 @@ impl RpcCapabilityModule for MobileCapability {
                     } else {
                         return Err(RpcError::invalid("either taskId or spec is required"));
                     };
+                    crate::mobile::validate_mobile_spec(&m_spec).map_err(RpcError::invalid)?;
                     if inline_spec {
                         reject_remote_mobile_build_override(auth, &m_spec)?;
                     }
