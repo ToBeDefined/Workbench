@@ -378,7 +378,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
     }
 
     // Verify build_mission snapshot matches individual queries + SQL open-gate filter.
-    let mission = build_mission(&state, &task.id).await.unwrap();
+    let mission = build_mission(&state, &task.id, true).await.unwrap();
     assert_eq!(mission["task"]["id"], task.id);
     assert_eq!(mission["hypotheses"].as_array().unwrap().len(), 2);
     assert_eq!(mission["decisions"].as_array().unwrap().len(), 1);
@@ -393,7 +393,7 @@ async fn batched_snapshots_match_individual_queries_and_filter_open_gates_in_sql
     assert_eq!(open_gates[0]["id"], open_gate.id);
 
     // Verify build_overview snapshot returns task and open gate.
-    let overview = build_overview(&state, 50).await;
+    let overview = build_overview(&state, 50, true).await;
     assert_eq!(overview["missions"].as_array().unwrap().len(), 1);
     assert_eq!(overview["openGates"].as_array().unwrap().len(), 1);
     assert_eq!(overview["openGates"][0]["id"], open_gate.id);

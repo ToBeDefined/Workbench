@@ -914,7 +914,8 @@ async fn handle_generic_subscribe(
         );
         // Immediate initial snapshot push
         if topic == "overview" {
-            let snap = read_model::build_overview(state, 100).await;
+            let include_gates = has_scope(&auth.scopes, auth.full, "gate:read");
+            let snap = read_model::build_overview(state, 100, include_gates).await;
             let _ = out_tx
                 .send(crate::ndjson::notification(&channel, snap))
                 .await;

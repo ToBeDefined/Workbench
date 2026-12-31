@@ -8,6 +8,7 @@ use super::security::{
 };
 use crate::AppState;
 use crate::drivers;
+use crate::hub::has_scope;
 use crate::read_model;
 use crate::types::*;
 use serde_json::{Value, json};
@@ -119,7 +120,14 @@ impl RpcCapabilityModule for SystemCapability {
                     need_scope(auth, "task:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
                     let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
-                    Ok(read_model::build_overview_with_filter(state, limit, archive_filter).await)
+                    let include_gates = has_scope(&auth.scopes, auth.full, "gate:read");
+                    Ok(read_model::build_overview_with_filter(
+                        state,
+                        limit,
+                        archive_filter,
+                        include_gates,
+                    )
+                    .await)
                 }
 
                 "workstation.mission" => {
@@ -128,7 +136,8 @@ impl RpcCapabilityModule for SystemCapability {
                         .get("taskId")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    read_model::build_mission(state, tid).await
+                    let include_gates = has_scope(&auth.scopes, auth.full, "gate:read");
+                    read_model::build_mission(state, tid, include_gates).await
                 }
 
                 "workstation.resources" => {

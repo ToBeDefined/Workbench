@@ -86,11 +86,15 @@ impl RpcCapabilityModule for TaskCapability {
                     let next = tasks
                         .last()
                         .map(|t| json!({ "cursorUpdatedAt": t.updated_at, "cursorId": t.id }));
-                    let open_g = state
-                        .store
-                        .list_gates(Some("open".into()), None, 200)
-                        .await
-                        .unwrap_or_default();
+                    let open_g = if has_scope(&auth.scopes, auth.full, "gate:read") {
+                        state
+                            .store
+                            .list_gates(Some("open".into()), None, 200)
+                            .await
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
                     let seq_max = tasks.iter().map(|t| t.last_seq).max().unwrap_or(0);
                     Ok(
                         json!({ "tasks": tasks, "gates": open_g, "nextCursor": next, "seq": seq_max, "version": seq_max }),
@@ -132,7 +136,8 @@ impl RpcCapabilityModule for TaskCapability {
                         .or_else(|| params.get("id"))
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    read_model::build_mission(state, tid).await
+                    let include_gates = has_scope(&auth.scopes, auth.full, "gate:read");
+                    read_model::build_mission(state, tid, include_gates).await
                 }
 
                 "turn.interrupt" => {

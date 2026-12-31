@@ -27,21 +27,35 @@ pub fn phase_text_cn(status: &str) -> &'static str {
     }
 }
 
-pub async fn build_overview(state: &AppState, limit: i64) -> Value {
-    build_overview_with_filter(state, limit, crate::store::ArchiveFilter::ActiveOnly).await
+pub async fn build_overview(state: &AppState, limit: i64, include_gates: bool) -> Value {
+    build_overview_with_filter(
+        state,
+        limit,
+        crate::store::ArchiveFilter::ActiveOnly,
+        include_gates,
+    )
+    .await
 }
 
 pub async fn build_overview_with_filter(
     state: &AppState,
     limit: i64,
     archive_filter: crate::store::ArchiveFilter,
+    include_gates: bool,
 ) -> Value {
     let (tasks, open_gates) = match state
         .store
         .get_overview_snapshot_with_filter(limit, archive_filter)
         .await
     {
-        Ok(snap) => (snap.tasks, snap.open_gates),
+        Ok(snap) => (
+            snap.tasks,
+            if include_gates {
+                snap.open_gates
+            } else {
+                Vec::new()
+            },
+        ),
         Err(_) => (Vec::new(), Vec::new()),
     };
 
@@ -121,7 +135,11 @@ pub async fn build_overview_with_filter(
     })
 }
 
-pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> {
+pub async fn build_mission(
+    state: &AppState,
+    task_id: &str,
+    include_gates: bool,
+) -> RpcResult<Value> {
     let snap = state
         .store
         .get_mission_snapshot(task_id)
@@ -133,11 +151,19 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
     let wus = snap.work_units;
     let vers = snap.verifications;
     let mut runs = snap.runs;
-    let open_gates_arr: Vec<Value> = snap
-        .open_gates
-        .iter()
-        .map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
-        .collect();
+    let open_gates_arr: Vec<Value> = if include_gates {
+        snap.open_gates
+            .iter()
+            .map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let child_open_gates = if include_gates {
+        snap.child_open_gates
+    } else {
+        Vec::new()
+    };
 
     let vers_json: Vec<Value> = vers.iter().map(|v| {
         json!({
@@ -180,7 +206,7 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         "isGitRepo": is_git_repo,
         "checkpoints": checkpoints,
         "openGates": open_gates_arr,
-        "childOpenGates": snap.child_open_gates,
+        "childOpenGates": child_open_gates,
         "hypotheses": hyps,
         "decisions": decs,
         "workUnits": wus,

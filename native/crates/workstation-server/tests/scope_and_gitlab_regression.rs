@@ -620,3 +620,405 @@ async fn settings_set_blocks_gitlab_base_url_and_gitlab_client_blocks_cross_orig
     handle_a.join().ok();
     handle_b.join().ok();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn task_read_models_require_gate_read_for_open_gate_metadata() {
+    use workstation_server::read_model::{build_mission, build_overview};
+    use workstation_server::types::{GateChoice, LaunchRequest};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let repo_dir = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let sock = std::env::temp_dir().join(format!("ws-gate-scope-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: home.clone(),
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        allowed_workspace_roots: vec![repo_dir.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let store = &handle.state.store;
+    let cwd_str = repo_dir.to_string_lossy().to_string();
+
+    let (parent_task, _) = store
+        .create_task(
+            &serde_json::from_value::<LaunchRequest>(json!({
+                "goal": "Parent task with open gate",
+                "cwd": cwd_str,
+            }))
+            .unwrap(),
+            "task",
+        )
+        .await
+        .unwrap();
+
+    let (child_task, _) = store
+        .create_task(
+            &serde_json::from_value::<LaunchRequest>(json!({
+                "goal": "Child task with open gate",
+                "cwd": cwd_str,
+            }))
+            .unwrap(),
+            "task",
+        )
+        .await
+        .unwrap();
+
+    let (stagnated_task, _) = store
+        .create_task(
+            &serde_json::from_value::<LaunchRequest>(json!({
+                "goal": "Stagnated task without gate",
+                "cwd": cwd_str,
+            }))
+            .unwrap(),
+            "task",
+        )
+        .await
+        .unwrap();
+
+    // Link child_task -> parent_task and mark stagnated_task as stagnated.
+    let parent_id_c = parent_task.id.clone();
+    let child_id_c = child_task.id.clone();
+    let stagnated_id_c = stagnated_task.id.clone();
+    store
+        .db
+        .run(move |conn| {
+            conn.execute(
+                "UPDATE tasks SET parent_task_id = ?1 WHERE id = ?2",
+                rusqlite::params![parent_id_c, child_id_c],
+            )?;
+            conn.execute(
+                "UPDATE tasks SET status = 'stagnated' WHERE id = ?1",
+                rusqlite::params![stagnated_id_c],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let (parent_gate, _) = store
+        .create_gate(
+            Some(parent_task.id.clone()),
+            "permission",
+            "Approve sensitive shell command",
+            "rm -rf /secret/path",
+            "critical",
+            &json!({ "cmd": "rm -rf /secret/path" }),
+            vec![
+                GateChoice {
+                    id: "approve".into(),
+                    label: "Approve".into(),
+                },
+                GateChoice {
+                    id: "deny".into(),
+                    label: "Deny".into(),
+                },
+            ],
+            Some("deny".into()),
+            json!({ "command": "rm -rf /secret/path" }),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let (child_gate, _) = store
+        .create_gate(
+            Some(child_task.id.clone()),
+            "permission",
+            "Approve child command",
+            "cat ~/.ssh/id_ed25519",
+            "high",
+            &json!({ "cmd": "cat ~/.ssh/id_ed25519" }),
+            vec![GateChoice {
+                id: "approve".into(),
+                label: "Approve".into(),
+            }],
+            Some("approve".into()),
+            json!({ "command": "cat ~/.ssh/id_ed25519" }),
+            None,
+        )
+        .await
+        .unwrap();
+
+    // Direct read_model unit assertions
+    let ov_no_gates = build_overview(&handle.state, 50, false).await;
+    assert_eq!(ov_no_gates["openGates"].as_array().unwrap().len(), 0);
+    assert_eq!(ov_no_gates["stats"]["openGates"], 0);
+    assert_eq!(ov_no_gates["stats"]["attentionCount"], 0);
+    let att_no_gates = ov_no_gates["attention"]["items"].as_array().unwrap();
+    assert_eq!(att_no_gates.len(), 1);
+    assert_eq!(ov_no_gates["attention"]["total"], 1);
+    assert_eq!(att_no_gates[0]["kind"], "stagnation");
+    assert_eq!(att_no_gates[0]["taskId"], stagnated_task.id);
+
+    let ov_with_gates = build_overview(&handle.state, 50, true).await;
+    assert_eq!(ov_with_gates["openGates"].as_array().unwrap().len(), 2);
+    assert_eq!(ov_with_gates["stats"]["openGates"], 2);
+    assert_eq!(ov_with_gates["stats"]["attentionCount"], 2);
+    assert_eq!(ov_with_gates["attention"]["total"], 3);
+
+    let m_no_gates = build_mission(&handle.state, &parent_task.id, false)
+        .await
+        .unwrap();
+    assert_eq!(m_no_gates["openGates"].as_array().unwrap().len(), 0);
+    assert_eq!(m_no_gates["childOpenGates"].as_array().unwrap().len(), 0);
+
+    let m_with_gates = build_mission(&handle.state, &parent_task.id, true)
+        .await
+        .unwrap();
+    assert_eq!(m_with_gates["openGates"].as_array().unwrap().len(), 1);
+    assert_eq!(m_with_gates["openGates"][0]["id"], parent_gate.id);
+    assert_eq!(m_with_gates["childOpenGates"].as_array().unwrap().len(), 1);
+    assert_eq!(m_with_gates["childOpenGates"][0]["id"], child_gate.id);
+
+    // RPC & subscription regression checks
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    let sk = SigningKey::from_bytes(&[42u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+
+    let task_only_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "task-only-viewer",
+                "scopes": ["task:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk,
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let task_and_gate_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "task-and-gate-viewer",
+                "scopes": ["task:read", "gate:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk,
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 1) Remote caller with ONLY ["task:read"] must never see open gate metadata.
+    let mut ws_task_only =
+        connect_and_login_ws(&ws_url, &task_only_token, &sk, "jti_task_only_1").await;
+
+    let list_resp = ws_call(&mut ws_task_only, "tl-1", "task.list", json!({})).await;
+    assert_eq!(list_resp["result"]["tasks"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        list_resp["result"]["gates"].as_array().unwrap().len(),
+        0,
+        "task.list must return empty gates without gate:read: {}",
+        list_resp
+    );
+
+    let get_resp = ws_call(
+        &mut ws_task_only,
+        "tg-1",
+        "task.get",
+        json!({ "taskId": parent_task.id }),
+    )
+    .await;
+    assert_eq!(
+        get_resp["result"]["openGates"].as_array().unwrap().len(),
+        0,
+        "task.get must return empty openGates without gate:read: {}",
+        get_resp
+    );
+    assert_eq!(
+        get_resp["result"]["childOpenGates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "task.get must return empty childOpenGates without gate:read: {}",
+        get_resp
+    );
+
+    let ov_resp = ws_call(&mut ws_task_only, "ov-1", "workstation.overview", json!({})).await;
+    assert_eq!(
+        ov_resp["result"]["openGates"].as_array().unwrap().len(),
+        0,
+        "workstation.overview must return empty openGates without gate:read: {}",
+        ov_resp
+    );
+    assert_eq!(ov_resp["result"]["stats"]["openGates"], 0);
+    assert_eq!(ov_resp["result"]["stats"]["attentionCount"], 0);
+    assert_eq!(ov_resp["result"]["attention"]["total"], 1);
+    assert_eq!(
+        ov_resp["result"]["attention"]["items"][0]["kind"],
+        "stagnation"
+    );
+
+    let mission_resp = ws_call(
+        &mut ws_task_only,
+        "wm-1",
+        "workstation.mission",
+        json!({ "taskId": parent_task.id }),
+    )
+    .await;
+    assert_eq!(
+        mission_resp["result"]["openGates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        mission_resp["result"]["childOpenGates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // overview.subscribe initial snapshot must omit gate data
+    ws_task_only
+        .send(WsMsg::Text(
+            json!({ "id": "sub-ov-1", "method": "overview.subscribe", "params": { "channel": "ov_ch" } })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let sub_frames = drain_ws_messages(&mut ws_task_only).await;
+    let ov_push = sub_frames
+        .iter()
+        .find(|v| v.get("channel").and_then(Value::as_str) == Some("ov_ch"))
+        .expect("overview.subscribe must push initial overview snapshot");
+    assert_eq!(
+        ov_push["data"]["openGates"].as_array().unwrap().len(),
+        0,
+        "overview.subscribe snapshot must omit openGates without gate:read: {}",
+        ov_push
+    );
+    assert_eq!(ov_push["data"]["stats"]["openGates"], 0);
+    assert_eq!(ov_push["data"]["stats"]["attentionCount"], 0);
+    assert_eq!(ov_push["data"]["attention"]["total"], 1);
+    assert_eq!(
+        ov_push["data"]["attention"]["items"][0]["kind"],
+        "stagnation"
+    );
+
+    // live.subscribe with topic=overview must also omit gate data
+    ws_task_only
+        .send(WsMsg::Text(
+            json!({ "id": "sub-live-1", "method": "live.subscribe", "params": { "topic": "overview", "channel": "live_ov_ch" } })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let live_frames = drain_ws_messages(&mut ws_task_only).await;
+    let live_push = live_frames
+        .iter()
+        .find(|v| v.get("channel").and_then(Value::as_str) == Some("live_ov_ch"))
+        .expect("live.subscribe must push initial overview snapshot");
+    assert_eq!(live_push["data"]["openGates"].as_array().unwrap().len(), 0);
+    assert_eq!(live_push["data"]["stats"]["openGates"], 0);
+    assert_eq!(live_push["data"]["stats"]["attentionCount"], 0);
+
+    // 2) Remote caller with ["task:read", "gate:read"] receives full gate records.
+    let mut ws_with_gate =
+        connect_and_login_ws(&ws_url, &task_and_gate_token, &sk, "jti_task_and_gate_1").await;
+
+    let list_ok = ws_call(&mut ws_with_gate, "tl-2", "task.list", json!({})).await;
+    assert_eq!(list_ok["result"]["gates"].as_array().unwrap().len(), 2);
+
+    let get_ok = ws_call(
+        &mut ws_with_gate,
+        "tg-2",
+        "task.get",
+        json!({ "taskId": parent_task.id }),
+    )
+    .await;
+    assert_eq!(get_ok["result"]["openGates"].as_array().unwrap().len(), 1);
+    assert_eq!(get_ok["result"]["openGates"][0]["id"], parent_gate.id);
+    assert_eq!(
+        get_ok["result"]["childOpenGates"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(get_ok["result"]["childOpenGates"][0]["id"], child_gate.id);
+
+    let ov_ok = ws_call(&mut ws_with_gate, "ov-2", "workstation.overview", json!({})).await;
+    assert_eq!(ov_ok["result"]["openGates"].as_array().unwrap().len(), 2);
+    assert_eq!(ov_ok["result"]["stats"]["openGates"], 2);
+    assert_eq!(ov_ok["result"]["stats"]["attentionCount"], 2);
+    assert_eq!(ov_ok["result"]["attention"]["total"], 3);
+
+    let mission_ok = ws_call(
+        &mut ws_with_gate,
+        "wm-2",
+        "workstation.mission",
+        json!({ "taskId": parent_task.id }),
+    )
+    .await;
+    assert_eq!(
+        mission_ok["result"]["openGates"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        mission_ok["result"]["childOpenGates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    ws_with_gate
+        .send(WsMsg::Text(
+            json!({ "id": "sub-ov-2", "method": "overview.subscribe", "params": { "channel": "ov_ch_ok" } })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let sub_ok_frames = drain_ws_messages(&mut ws_with_gate).await;
+    let ov_ok_push = sub_ok_frames
+        .iter()
+        .find(|v| v.get("channel").and_then(Value::as_str) == Some("ov_ch_ok"))
+        .expect("overview.subscribe must push initial overview snapshot");
+    assert_eq!(ov_ok_push["data"]["openGates"].as_array().unwrap().len(), 2);
+    assert_eq!(ov_ok_push["data"]["stats"]["openGates"], 2);
+    assert_eq!(ov_ok_push["data"]["attention"]["total"], 3);
+
+    // 3) Local UDS (full: true) receives full gate records.
+    let local_list = local.request("task.list", json!({}), 5_000).await.unwrap();
+    assert_eq!(local_list["gates"].as_array().unwrap().len(), 2);
+    let local_mission = local
+        .request(
+            "workstation.mission",
+            json!({ "taskId": parent_task.id }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(local_mission["openGates"].as_array().unwrap().len(), 1);
+    assert_eq!(local_mission["childOpenGates"].as_array().unwrap().len(), 1);
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
