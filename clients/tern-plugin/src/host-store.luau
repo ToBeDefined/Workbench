@@ -8,6 +8,7 @@ local channelSliceMod = require("./store/channel-slice")
 local taskSliceMod = require("./store/task-slice")
 local gateSliceMod = require("./store/gate-slice")
 local evidenceSliceMod = require("./store/evidence-slice")
+local capabilitiesSliceMod = require("./store/capabilities-slice")
 
 local M = {}
 
@@ -49,6 +50,11 @@ function M.create(opts)
 		rpcSeq = 0,
 		bridgeConnected = false,
 		closed = false,
+		capabilities = {},
+		availableDrivers = {},
+		capabilitiesLoaded = false,
+		capabilityManifest = nil,
+		capabilitiesError = nil,
 	}
 
 	local function safeToast(inst, level, title, sub)
@@ -129,15 +135,23 @@ function M.create(opts)
 	local evidenceSlice = evidenceSliceMod.create(ctx)
 	ctx.refreshEvidenceData = evidenceSlice.refreshEvidenceData
 
+	local capabilitiesSlice = capabilitiesSliceMod.create(ctx)
+	ctx.refreshCapabilities = capabilitiesSlice.refreshCapabilities
+
 	local taskSlice = taskSliceMod.create(ctx)
 	ctx.onReconnectRefresh = function(st, inst)
 		taskSlice.refreshOverviewAggregate(st, inst, true)
+		capabilitiesSlice.refreshCapabilities(st, inst, true)
 	end
 
 	local gateSlice = gateSliceMod.create(ctx)
 
 	function store:requestSnapshot(state, cb)
 		channelSlice.requestSnapshot(state, cb)
+	end
+
+	function store:refreshCapabilities(state, force)
+		capabilitiesSlice.refreshCapabilities(state, store.byState[state], force ~= false)
 	end
 
 	function store:initBlock(state, cx, args, saved)
@@ -175,7 +189,9 @@ function M.create(opts)
 			existing.lastActiveTab = tab
 			existing.lastSelectedTaskId = selectedTaskId
 
+			capabilitiesSlice.syncToState(state)
 			store:requestSnapshot(state, nil)
+			capabilitiesSlice.refreshCapabilities(state, existing, true)
 			if state.selectedTaskId ~= nil then
 				taskSlice.refreshMissionLedger(state, existing, true)
 			end
@@ -222,8 +238,10 @@ function M.create(opts)
 		state.bridgeConnected = store.bridgeConnected and state.offline ~= true
 		state.offline = state.bridgeConnected == false
 
+		capabilitiesSlice.syncToState(state)
 		channelSlice.initScopeChannels(inst, state, saved)
 		store:requestSnapshot(state, nil)
+		capabilitiesSlice.refreshCapabilities(state, inst, true)
 		taskSlice.refreshOverviewAggregate(state, inst, true)
 		if state.selectedTaskId ~= nil then
 			taskSlice.refreshMissionLedger(state, inst, true)

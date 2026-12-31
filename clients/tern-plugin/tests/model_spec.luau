@@ -174,4 +174,56 @@ local recOff = shared.createFakeUi()
 overview.render(recOff.ui, sOffline, deps)
 truthy(recOff.nodes["ov-offline"] ~= nil, "overview renders offline banner when offline")
 
+-- 5. Dynamic capability discovery: hasCapability, supportsMethod, resolveDrivers, findDriver, graceful fallback.
+do
+	local sCap0 = vm.init({ activeTab = "overview" })
+	eq(sCap0.capabilitiesLoaded, false, "capabilitiesLoaded defaults to false")
+	eq(vm.hasCapability(sCap0, "gitops"), true, "graceful fallback allows gitops before manifest loads")
+	eq(vm.isTabEnabled(sCap0, "mr"), true, "mr tab enabled before manifest loads")
+	local defaultDrivers = vm.resolveDrivers(sCap0)
+	truthy(#defaultDrivers >= 2, "resolveDrivers falls back to DEFAULT_DRIVERS")
+	eq(defaultDrivers[1].id, "omp-rpc", "first fallback driver is omp-rpc")
+
+	local sLoaded = vm.applyEvent(sCap0, {
+		type = "capabilities_loaded",
+		manifest = {
+			schemaVersion = 1,
+			engine = "rust-workstation-server",
+			capabilities = {
+				{ id = "system", methods = { "system.health", "system.capabilities" } },
+				{ id = "task", methods = { "task.list" } },
+			},
+			drivers = {
+				{ id = "omp-rpc", label = "omp RPC", available = true, capabilities = { "streaming" }, supportsCustomCommand = true },
+				{ id = "acp", label = "ACP Agent", aliases = { "acp-v1" }, available = false, capabilities = { "stdio" }, supportsCustomCommand = true },
+			},
+		},
+	})
+	eq(sLoaded.capabilitiesLoaded, true, "capabilities_loaded sets capabilitiesLoaded")
+	eq(vm.hasCapability(sLoaded, "system"), true, "hasCapability true for present capability")
+	eq(vm.hasCapability(sLoaded, "gitops"), false, "hasCapability false for absent capability when loaded")
+	eq(vm.isTabEnabled(sLoaded, "mr"), false, "mr tab disabled when gitops absent from loaded manifest")
+	eq(vm.supportsMethod(sLoaded, "system.capabilities"), true, "supportsMethod true for registered method")
+	eq(vm.supportsMethod(sLoaded, "gitlab.listMrs"), false, "supportsMethod false for unregistered method")
+
+	local foundAlias = vm.findDriver(sLoaded, "acp-v1")
+	truthy(foundAlias ~= nil, "findDriver resolves driver alias")
+	eq(foundAlias.id, "acp", "alias resolves to canonical driver id")
+	local foundCustom = vm.findDriver(sLoaded, "acp:my-agent")
+	truthy(foundCustom ~= nil, "findDriver resolves custom command prefix")
+	eq(foundCustom.id, "acp", "custom command resolves to acp driver")
+
+	-- Offline fallback re-enables capability checks gracefully.
+	local sLoadedOffline = vm.applyEvent(sLoaded, { type = "bridge_disconnected" })
+	eq(vm.hasCapability(sLoadedOffline, "gitops"), true, "offline preserves graceful capability fallback")
+	eq(vm.isTabEnabled(sLoadedOffline, "mr"), true, "mr tab remains accessible offline")
+
+	-- launch-driver-opt click decodes into launch_choice driverKind intent.
+	local drvIntent = vm.decodeIntent("launch-driver-opt:acp", "click", "")
+	truthy(drvIntent ~= nil, "launch-driver-opt click decoded")
+	eq(drvIntent.kind, "launch_choice", "launch-driver-opt intent kind")
+	eq(drvIntent.field, "driverKind", "launch-driver-opt intent field")
+	eq(drvIntent.value, "acp", "launch-driver-opt intent value")
+end
+
 return { ok = true }
