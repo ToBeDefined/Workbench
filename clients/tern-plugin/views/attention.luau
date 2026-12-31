@@ -37,26 +37,35 @@ function M.render(ui: any, model: any, deps: any)
 	ui.classes("att-sub", "workstation-page-sub")
 	ui.text("att-sub", "只呈现需要你判断的事项：其余任务由 Super-agent 自主验收、分诊与自修复推进。")
 
+	local isOffline = m.offline == true or m.bridgeConnected == false
+	local errDetail = (type(m.lastError) == "string" and m.lastError ~= "") and ("（" .. m.lastError .. "）") or ""
+
 	ui.el("att-right", "att-head", "div")
 	ui.classes("att-right", "workstation-btn-row")
 	ui.el("att-count-badge", "att-right", "span")
-	ui.classes("att-count-badge", #items > 0 and "workstation-badge tone-warn" or "workstation-badge tone-ok")
-	ui.text("att-count-badge", tostring(#items) .. " 项待办")
+	if isOffline and #items == 0 then
+		ui.classes("att-count-badge", "workstation-badge tone-warn")
+		ui.text("att-count-badge", "离线")
+	else
+		ui.classes("att-count-badge", #items > 0 and "workstation-badge tone-warn" or "workstation-badge tone-ok")
+		ui.text("att-count-badge", tostring(#items) .. " 项待办")
+	end
 	ui.el("workstation-refresh", "att-right", "button")
 	ui.attr("workstation-refresh", "type", "button")
 	ui.classes("workstation-refresh", "workstation-btn workstation-btn-quiet")
-	ui.text("workstation-refresh", "刷新")
+	ui.text("workstation-refresh", isOffline and "重连" or "刷新")
 	ui.bind("workstation-refresh", "click")
 
-	if m.offline == true or m.bridgeConnected == false then
+	if isOffline then
 		local sh = type(deps) == "table" and deps.shared or nil
+		local offlineMsg = "Core 当前未连接，以下可能是上一次同步的缓存结果。" .. errDetail
 		if sh and sh.liveBanner then
-			sh.liveBanner(ui, "att-offline", "att-root", "Core 当前未连接，以下可能是上一次同步的缓存结果。", "status", "workstation-alert workstation-alert-warn")
+			sh.liveBanner(ui, "att-offline", "att-root", offlineMsg, "status", "workstation-alert workstation-alert-warn")
 		else
 			ui.el("att-offline", "att-root", "p")
 			ui.classes("att-offline", "workstation-alert workstation-alert-warn")
 			ui.attr("att-offline", "role", "status")
-			ui.text("att-offline", "Core 当前未连接，以下可能是上一次同步的缓存结果。")
+			ui.text("att-offline", offlineMsg)
 		end
 	end
 
@@ -65,15 +74,28 @@ function M.render(ui: any, model: any, deps: any)
 		ui.classes("att-empty", "workstation-empty-box")
 		ui.el("att-empty-title", "att-empty", "div")
 		ui.classes("att-empty-title", "workstation-empty-title")
-		ui.text("att-empty-title", "一切顺利，当前没有需要你介入的事项")
+		if isOffline then
+			ui.text("att-empty-title", "Core 未连接，无法获取待办事项")
+		else
+			ui.text("att-empty-title", "一切顺利，当前没有需要你介入的事项")
+		end
 		ui.el("att-empty-desc", "att-empty", "p")
 		ui.classes("att-empty-desc", "workstation-empty-desc")
-		ui.text("att-empty-desc", "下达一个目标后，Super-agent 会自动完成分析与实现；只有遇到风险门禁或需要你决策的情况才会出现在这里。")
-		ui.el("att-go-new", "att-empty", "button")
-		ui.attr("att-go-new", "type", "button")
-		ui.classes("att-go-new", "workstation-btn workstation-btn-primary")
-		ui.text("att-go-new", "下达新任务")
-		ui.bind("att-go-new", "click")
+		if isOffline then
+			ui.text("att-empty-desc", "当前与 workstation-server 断开，可能存在未同步的待审批门禁或运行中任务。请确认 workstation-server 已启动后重试。" .. errDetail)
+			ui.el("att-empty-retry", "att-empty", "button")
+			ui.attr("att-empty-retry", "type", "button")
+			ui.classes("att-empty-retry", "workstation-btn workstation-btn-primary")
+			ui.text("att-empty-retry", "重试连接")
+			ui.bind("att-empty-retry", "click")
+		else
+			ui.text("att-empty-desc", "下达一个目标后，Super-agent 会自动完成分析与实现；只有遇到风险门禁或需要你决策的情况才会出现在这里。")
+			ui.el("att-go-new", "att-empty", "button")
+			ui.attr("att-go-new", "type", "button")
+			ui.classes("att-go-new", "workstation-btn workstation-btn-primary")
+			ui.text("att-go-new", "下达新任务")
+			ui.bind("att-go-new", "click")
+		end
 		return
 	end
 

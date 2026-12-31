@@ -255,7 +255,9 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
 
     // Unauthenticated call rejected over TLS too
     ws.send(WsMsg::Text(
-        json!({ "id": "pre", "method": "workstation.overview", "params": {} }).to_string(),
+        json!({ "id": "pre", "method": "workstation.overview", "params": {} })
+            .to_string()
+            .into(),
     ))
     .await
     .unwrap();
@@ -273,7 +275,7 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     let token = minted["token"].as_str().unwrap().to_string();
 
     let proof = make_dpop(&sk, "WS", "/workstation", "jti_tls_login_1");
-    ws.send(WsMsg::Text(json!({ "id": "login", "method": "auth.login", "params": { "token": token, "dpop": proof, "htu": "/workstation" } }).to_string())).await.unwrap();
+    ws.send(WsMsg::Text(json!({ "id": "login", "method": "auth.login", "params": { "token": token, "dpop": proof, "htu": "/workstation" } }).to_string().into())).await.unwrap();
     let lr = ws_recv_id(&mut ws, "login").await;
     assert_eq!(
         lr["result"]["ok"], true,
@@ -282,7 +284,9 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     );
 
     ws.send(WsMsg::Text(
-        json!({ "id": "ov", "method": "workstation.overview", "params": {} }).to_string(),
+        json!({ "id": "ov", "method": "workstation.overview", "params": {} })
+            .to_string()
+            .into(),
     ))
     .await
     .unwrap();
@@ -290,7 +294,8 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
 
     ws.send(WsMsg::Text(
         json!({ "id": "ln", "method": "workstation.launch", "params": { "goal": "x" } })
-            .to_string(),
+            .to_string()
+            .into(),
     ))
     .await
     .unwrap();
@@ -301,7 +306,8 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
 
     ws.send(WsMsg::Text(
         json!({ "id": "mint", "method": "auth.createToken", "params": { "scopes": ["*"] } })
-            .to_string(),
+            .to_string()
+            .into(),
     ))
     .await
     .unwrap();
@@ -331,7 +337,7 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
         )
         .await
         .unwrap();
-    ws.send(WsMsg::Text(json!({ "id": "gr", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string())).await.unwrap();
+    ws.send(WsMsg::Text(json!({ "id": "gr", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string().into())).await.unwrap();
     assert_eq!(
         ws_recv_id(&mut ws, "gr").await["error"]["reasonCode"],
         "step_up_required"

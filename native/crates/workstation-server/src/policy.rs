@@ -19,10 +19,19 @@ pub fn autonomy_rank(profile: &str) -> u8 {
     }
 }
 
-pub fn evaluate_shell(command: &str, cwd: &str, autonomy_profile: &str) -> PolicyDecision {
+pub fn evaluate_shell_with_analysis(
+    command: &str,
+    cwd: &str,
+    autonomy_profile: &str,
+) -> (PolicyDecision, ShellAnalysis) {
     let analysis = workstation_cmd_guard::analyze(command);
     let action = json!({ "kind": "shell", "command": command, "cwd": cwd });
-    classify_analysis(command, cwd, autonomy_profile, &analysis, action)
+    let decision = classify_analysis(command, cwd, autonomy_profile, &analysis, action);
+    (decision, analysis)
+}
+
+pub fn evaluate_shell(command: &str, cwd: &str, autonomy_profile: &str) -> PolicyDecision {
+    evaluate_shell_with_analysis(command, cwd, autonomy_profile).0
 }
 
 fn is_safe_readonly_git_signal(sig: &str) -> bool {
@@ -62,9 +71,28 @@ pub fn classify_analysis(
     let mut reason = "常规本地命令".to_string();
 
     if !analysis.parse_ok {
-        risk = "medium";
-        required_rank = 3;
-        reason = "命令语法解析不完整，需人工确认".into();
+        let hard_parse_err = analysis
+            .reason
+            .as_deref()
+            .map(|r| {
+                r.contains("syntax error")
+                    || r.contains("failed to parse")
+                    || r.contains("empty command")
+                    || r.contains("complexity limit")
+            })
+            .unwrap_or(false);
+        if hard_parse_err {
+            risk = "high";
+            required_rank = 4;
+            reason = format!(
+                "命令语法无法安全解析，默认拒绝执行: {}",
+                analysis.reason.as_deref().unwrap_or("parse failed")
+            );
+        } else {
+            risk = "medium";
+            required_rank = 3;
+            reason = "命令语法解析不完整，需人工确认".into();
+        }
     }
 
     for sig in &analysis.risk_signals {
@@ -90,6 +118,19 @@ pub fn classify_analysis(
             required_rank = required_rank.max(4);
         } else if is_safe_readonly_git_signal(s) {
             continue;
+        } else if matches!(
+            s,
+            "pipe_to_shell"
+                | "eval_usage"
+                | "process_substitution"
+                | "dynamic_program_name"
+                | "complexity_limit_exceeded"
+        ) {
+            if risk != "critical" {
+                risk = "high";
+                reason = format!("高风险 Shell 执行信号: {}", sig);
+            }
+            required_rank = required_rank.max(4);
         } else if risk != "critical" && risk != "high" {
             if required_rank < 3 {
                 required_rank = 3;

@@ -351,7 +351,15 @@ async fn execute_node_inner(
             };
             let child_id = child.id.clone();
 
-            // Propagate per-task driver command override (e.g. fake omp in tests or custom binary) from parent to child.
+            // Propagate per-task driver command override and local trust (e.g. fake omp in tests or custom binary) from parent to child.
+            if state.supervisor.is_local_trusted(&parent_task_id) {
+                state.supervisor.authorize_local_task(&child_id);
+                state
+                    .store
+                    .meta_set(&format!("task_origin:{}", child_id), "local")
+                    .await
+                    .ok();
+            }
             {
                 let mut extra = state.supervisor.driver_env_extra.lock().unwrap();
                 if let Some(dc) = extra
@@ -525,12 +533,16 @@ async fn execute_node_inner(
                 }
             }
             let snap = verify::snapshot_protected(&cwd_pb, &prot);
-            let res = verify::execute_verification_with_cancel(
+            let policy_profile = state
+                .supervisor
+                .effective_verify_policy_profile(&parent_task_id, &pctx.autonomy_profile);
+            let res = verify::execute_verification_with_policy(
                 &cmds,
                 &cwd_pb,
                 &snap,
                 timeout_ms,
                 Some(cancel),
+                policy_profile,
             )
             .await;
             let ok = res.status == "passed";
@@ -555,9 +567,18 @@ async fn execute_node_inner(
                 ms.platform = "ios".into();
             }
             let tools = mobile::MobileToolBins::from(&state.config);
-            let res =
-                mobile::run_mobile_verify(&state.store, &parent_task_id, &cwd_pb, &ms, &tools)
-                    .await;
+            let policy_profile = state
+                .supervisor
+                .effective_verify_policy_profile(&parent_task_id, &pctx.autonomy_profile);
+            let res = mobile::run_mobile_verify_with_policy(
+                &state.store,
+                &parent_task_id,
+                &cwd_pb,
+                &ms,
+                &tools,
+                policy_profile,
+            )
+            .await;
             NodeOutcome {
                 node_id: node.id.clone(),
                 attempt,

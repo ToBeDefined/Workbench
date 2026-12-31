@@ -216,8 +216,36 @@ pub async fn run_shell_capture_with_cancel(
     timeout_ms: u64,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> CommandOutcome {
+    run_shell_capture_with_policy(cmd_str, cwd, timeout_ms, cancel, "A3").await
+}
+
+pub async fn run_shell_capture_with_policy(
+    cmd_str: &str,
+    cwd: &Path,
+    timeout_ms: u64,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    autonomy_profile: &str,
+) -> CommandOutcome {
     use std::sync::atomic::Ordering;
     let started = std::time::Instant::now();
+    let cwd_str = cwd.to_string_lossy();
+    let (decision, analysis) =
+        crate::policy::evaluate_shell_with_analysis(cmd_str, &cwd_str, autonomy_profile);
+    let parse_blocked = !analysis.parse_ok && crate::policy::autonomy_rank(autonomy_profile) < 3;
+    if !decision.allowed_without_gate || parse_blocked {
+        return CommandOutcome {
+            command: cmd_str.to_string(),
+            exit_code: 126,
+            timed_out: false,
+            cancelled: false,
+            duration_ms: started.elapsed().as_millis() as i64,
+            stdout: String::new(),
+            stderr: format!(
+                "blocked by shell policy (risk={}, profile={}, parse_ok={}): {}",
+                decision.risk_class, autonomy_profile, analysis.parse_ok, decision.reason
+            ),
+        };
+    }
     let (shell, flag) = resolve_shell();
     let mut cmd = Command::new(shell);
     cmd.arg(flag)
@@ -361,7 +389,7 @@ pub async fn execute_verification(
     protected: &ProtectedSnapshot,
     timeout_ms: u64,
 ) -> VerificationRunResult {
-    execute_verification_with_cancel(commands, cwd, protected, timeout_ms, None).await
+    execute_verification_with_policy(commands, cwd, protected, timeout_ms, None, "A3").await
 }
 
 pub async fn execute_verification_with_cancel(
@@ -370,6 +398,17 @@ pub async fn execute_verification_with_cancel(
     protected: &ProtectedSnapshot,
     timeout_ms: u64,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> VerificationRunResult {
+    execute_verification_with_policy(commands, cwd, protected, timeout_ms, cancel, "A3").await
+}
+
+pub async fn execute_verification_with_policy(
+    commands: &[String],
+    cwd: &Path,
+    protected: &ProtectedSnapshot,
+    timeout_ms: u64,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    autonomy_profile: &str,
 ) -> VerificationRunResult {
     let mut protected_violations = check_and_restore_protected(cwd, protected);
     let (tree_hash, _) = tree_hash_of(cwd);
@@ -394,7 +433,8 @@ pub async fn execute_verification_with_cancel(
             cancelled = true;
             break;
         }
-        let r = run_shell_capture_with_cancel(c, cwd, timeout_ms, cancel.clone()).await;
+        let r = run_shell_capture_with_policy(c, cwd, timeout_ms, cancel.clone(), autonomy_profile)
+            .await;
         if r.cancelled {
             cancelled = true;
         }
@@ -601,5 +641,41 @@ mod tests {
         assert!(!fail.timed_out);
         assert!(!fail.cancelled);
         assert!(fail.stderr.contains("err-msg"));
+    }
+
+    #[tokio::test]
+    async fn run_shell_capture_with_policy_blocks_high_risk_and_unparseable_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("must_not_exist.txt");
+
+        let rm = run_shell_capture_with_policy(
+            "rm -rf /tmp/never-run-this",
+            dir.path(),
+            5_000,
+            None,
+            "A3",
+        )
+        .await;
+        assert_eq!(rm.exit_code, 126);
+        assert!(rm.stderr.contains("blocked by shell policy"));
+
+        let redir_a2 = run_shell_capture_with_policy(
+            &format!("echo pwn > {}", marker.to_string_lossy()),
+            dir.path(),
+            5_000,
+            None,
+            "A2",
+        )
+        .await;
+        assert_eq!(redir_a2.exit_code, 126);
+        assert!(
+            !marker.exists(),
+            "blocked command must not spawn shell or create files"
+        );
+
+        let bad_syntax =
+            run_shell_capture_with_policy("echo 'unterminated", dir.path(), 5_000, None, "A3")
+                .await;
+        assert_eq!(bad_syntax.exit_code, 126);
     }
 }
