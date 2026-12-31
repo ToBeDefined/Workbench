@@ -6,6 +6,7 @@ mod ui_gates;
 mod workflow_ops;
 
 pub use driver_registry::{AgentDriver, AgentDriverRegistry};
+pub(crate) use helpers::floor_char_boundary;
 
 use crate::drivers::DriverHandle;
 use crate::policy;
