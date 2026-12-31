@@ -1,12 +1,69 @@
 use crate::AppState;
+use crate::store::{MissionSnapshot, OverviewSnapshot};
 use crate::types::*;
 use serde_json::{Value, json};
+use std::future::Future;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-type DeviceCache = Mutex<Option<(Instant, Vec<DeviceLease>)>>;
+pub const DEFAULT_DEVICE_CACHE_TTL: Duration = Duration::from_secs(15);
 
-static DEV_CACHE: std::sync::OnceLock<DeviceCache> = std::sync::OnceLock::new();
+pub struct DeviceCache {
+    ttl: Duration,
+    entry: Mutex<Option<(Instant, Vec<DeviceLease>)>>,
+}
+
+impl Default for DeviceCache {
+    fn default() -> Self {
+        Self::new(DEFAULT_DEVICE_CACHE_TTL)
+    }
+}
+
+impl DeviceCache {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            entry: Mutex::new(None),
+        }
+    }
+
+    pub async fn get_or_refresh<F, Fut>(&self, probe: F) -> Vec<DeviceLease>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Vec<DeviceLease>>,
+    {
+        self.get_or_refresh_with(Instant::now, probe).await
+    }
+
+    pub async fn get_or_refresh_with<C, F, Fut>(&self, clock: C, probe: F) -> Vec<DeviceLease>
+    where
+        C: Fn() -> Instant,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Vec<DeviceLease>>,
+    {
+        let now = clock();
+        let cached = self.entry.lock().ok().and_then(|g| {
+            g.as_ref().and_then(|(at, d)| {
+                if now.saturating_duration_since(*at) < self.ttl {
+                    Some(d.clone())
+                } else {
+                    None
+                }
+            })
+        });
+        match cached {
+            Some(d) => d,
+            None => {
+                let d = probe().await;
+                let stamped_at = clock();
+                if let Ok(mut g) = self.entry.lock() {
+                    *g = Some((stamped_at, d.clone()));
+                }
+                d
+            }
+        }
+    }
+}
 
 pub fn phase_text_cn(status: &str) -> &'static str {
     match status {
@@ -36,17 +93,23 @@ pub async fn build_overview_with_filter(
     limit: i64,
     archive_filter: crate::store::ArchiveFilter,
 ) -> Value {
-    let (tasks, open_gates) = match state
+    let snap = state
         .store
         .get_overview_snapshot_with_filter(limit, archive_filter)
         .await
-    {
-        Ok(snap) => (snap.tasks, snap.open_gates),
-        Err(_) => (Vec::new(), Vec::new()),
-    };
+        .unwrap_or_else(|_| OverviewSnapshot {
+            tasks: Vec::new(),
+            open_gates: Vec::new(),
+        });
+    build_overview_from_snapshot(&snap, now_ms())
+}
+
+pub fn build_overview_from_snapshot(snap: &OverviewSnapshot, ts: i64) -> Value {
+    let tasks = &snap.tasks;
+    let open_gates = &snap.open_gates;
 
     let mut attention = Vec::new();
-    for g in &open_gates {
+    for g in open_gates {
         let sev = match g.risk_class.as_str() {
             "critical" => "critical",
             "high" => "high",
@@ -69,7 +132,7 @@ pub async fn build_overview_with_filter(
         .iter()
         .filter_map(|g| g.task_id.as_deref())
         .collect();
-    for t in &tasks {
+    for t in tasks {
         if t.archived_at.is_none()
             && matches!(t.status.as_str(), "stagnated" | "budget_exhausted")
             && !open_gate_task_ids.contains(&t.id.as_str())
@@ -117,7 +180,7 @@ pub async fn build_overview_with_filter(
             "failedTasks": failed,
             "attentionCount": open_gates.len(),
         },
-        "ts": now_ms(),
+        "ts": ts,
     })
 }
 
@@ -127,6 +190,23 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         .get_mission_snapshot(task_id)
         .await?
         .ok_or_else(|| RpcError::not_found("task not found"))?;
+    let in_flight = state.supervisor.is_turn_in_flight(task_id).await;
+    let is_git_repo =
+        crate::gitops::is_git_repo(std::path::Path::new(&snap.task.effective_cwd)).await;
+    Ok(build_mission_from_snapshot(
+        snap,
+        in_flight,
+        is_git_repo,
+        now_ms(),
+    ))
+}
+
+pub fn build_mission_from_snapshot(
+    snap: MissionSnapshot,
+    in_flight: bool,
+    is_git_repo: bool,
+    ts: i64,
+) -> Value {
     let task = snap.task;
     let hyps = snap.hypotheses;
     let decs = snap.decisions;
@@ -168,12 +248,10 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         .rev()
         .map(|w| json!({ "id": w.id, "title": w.title, "status": w.status }))
         .collect();
-    let in_flight = state.supervisor.is_turn_in_flight(task_id).await;
     let queued_count = snap.queued_steer_count;
     let checkpoints = snap.checkpoints;
-    let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd)).await;
 
-    Ok(json!({
+    json!({
         "task": task,
         "mode": task.mode,
         "phaseText": phase_text_cn(&task.status),
@@ -194,40 +272,347 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         "steerQueue": { "queuedCount": queued_count, "turnInFlight": in_flight },
         "workflowNodes": snap.workflow_nodes,
         "mobileRuns": snap.mobile_runs,
-        "ts": now_ms(),
-    }))
+        "ts": ts,
+    })
+}
+
+pub async fn build_workflow_graph(state: &AppState, task_id: &str) -> RpcResult<Value> {
+    let snap = state
+        .store
+        .get_workflow_graph_snapshot(task_id)
+        .await?
+        .ok_or_else(|| RpcError::not_found("task not found"))?;
+    let task = snap.task;
+    let gv = snap.graph_version;
+    if task.mode != "workflow" {
+        let resp = workstation_protocol::GetGraphResp {
+            task_id: task_id.to_string(),
+            mode: task.mode,
+            supported: false,
+            graph_version: gv,
+            max_parallel: 0,
+            name: String::new(),
+            verify_commands: vec![],
+            cwd: String::new(),
+            has_parent_mobile: false,
+            spec: None,
+            layout: json!({}),
+            source_template_id: None,
+            source_template_version: None,
+            layers: vec![],
+            nodes: vec![],
+        };
+        return serde_json::to_value(resp)
+            .map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)));
+    }
+    let spec_val = snap.workflow_spec.unwrap_or_else(|| {
+        serde_json::to_value(crate::workflow::builtin_workflow_with_verify(
+            &task.objective,
+            None,
+            &task.verify_commands,
+        ))
+        .unwrap_or(Value::Null)
+    });
+    let mut spec: crate::workflow::WorkflowSpec = serde_json::from_value(spec_val)
+        .map_err(|e| RpcError::internal(format!("workflowSpec parse failed: {}", e)))?;
+    spec.graph_version = gv;
+    let dto_nodes = crate::workflow::merge_workflow_nodes_dtos(
+        &spec,
+        &snap.runtime_nodes,
+        &snap.child_runtime_map,
+    );
+    let has_layout_nodes = snap
+        .raw_layout
+        .get("nodes")
+        .and_then(Value::as_object)
+        .map(|m| !m.is_empty())
+        .unwrap_or(false);
+    let layout = if has_layout_nodes {
+        crate::workflow_templates::complete_layout(Some(&snap.raw_layout), &spec)
+    } else {
+        crate::workflow_templates::complete_layout(None, &spec)
+    };
+    let layers = crate::workflow::topo_layers(&spec);
+    let max_parallel = spec.max_parallel.unwrap_or(3);
+    let name = spec.name.clone().unwrap_or_default();
+    let resp = workstation_protocol::GetGraphResp {
+        task_id: task_id.to_string(),
+        mode: task.mode,
+        supported: true,
+        graph_version: gv,
+        max_parallel,
+        name,
+        verify_commands: task.verify_commands,
+        cwd: task.effective_cwd,
+        has_parent_mobile: snap.has_parent_mobile,
+        spec: Some(spec),
+        layout,
+        source_template_id: snap.source_template_id,
+        source_template_version: snap.source_template_version,
+        layers,
+        nodes: dto_nodes,
+    };
+    serde_json::to_value(resp)
+        .map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)))
 }
 
 pub async fn build_resources(state: &AppState) -> Value {
     let pool = state.store.list_pool_slots().await;
-    let devices = {
-        let lock = DEV_CACHE.get_or_init(|| Mutex::new(None));
-        let cached = lock.lock().ok().and_then(|g| {
-            g.as_ref().and_then(|(at, d)| {
-                if at.elapsed().as_secs() < 15 {
-                    Some(d.clone())
-                } else {
-                    None
-                }
-            })
-        });
-        match cached {
-            Some(d) => d,
-            None => {
-                let tools = crate::mobile::MobileToolBins::from(&state.config);
-                let d = crate::workspace::discover_devices_with_tools(
-                    &state.store,
-                    &tools,
-                    crate::workspace::DEVICE_PROBE_TIMEOUT_MS,
-                )
-                .await;
-                if let Ok(mut g) = lock.lock() {
-                    *g = Some((Instant::now(), d.clone()));
-                }
-                d
-            }
-        }
-    };
+    let devices = state
+        .hub
+        .device_cache
+        .get_or_refresh(|| async {
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            crate::workspace::discover_devices_with_tools(
+                &state.store,
+                &tools,
+                crate::workspace::DEVICE_PROBE_TIMEOUT_MS,
+            )
+            .await
+        })
+        .await;
     let leased_slots = pool.iter().filter(|s| s.state == "leased").count();
     json!({ "poolSlots": pool, "devices": devices, "summary": { "poolTotal": pool.len(), "poolLeased": leased_slots, "devicesTotal": devices.len() } })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    fn sample_task(id: &str, status: &str, archived_at: Option<i64>) -> TaskRecord {
+        TaskRecord {
+            id: id.into(),
+            title: format!("Task {id}"),
+            objective: format!("Goal for {id}"),
+            status: status.into(),
+            mode: "autonomy".into(),
+            driver_kind: "omp-rpc".into(),
+            cwd: "/tmp/repo".into(),
+            effective_cwd: "/tmp/repo".into(),
+            workspace_mode: "auto".into(),
+            isolation_mode: "auto".into(),
+            autonomy_profile: "A2".into(),
+            verify_commands: vec![],
+            protected_paths: vec![],
+            budget_usd: Some(5.0),
+            spent_usd: 1.0,
+            attempt: 2,
+            max_attempts: 4,
+            thread_id: Some(format!("th-{id}")),
+            active_run_id: None,
+            pool_slot_id: None,
+            parent_task_id: None,
+            last_seq: 1,
+            created_at: 1000,
+            updated_at: 2000,
+            failure_sig: String::new(),
+            repeat_fail_count: 0,
+            archived_at,
+        }
+    }
+
+    fn sample_gate(id: &str, task_id: Option<&str>, kind: &str, risk: &str) -> GateRecord {
+        GateRecord {
+            id: id.into(),
+            task_id: task_id.map(str::to_string),
+            kind: kind.into(),
+            status: "open".into(),
+            title: format!("Gate {id}"),
+            summary: "Needs review".into(),
+            risk_class: risk.into(),
+            action_digest: "digest-1".into(),
+            choices: vec![],
+            recommended: None,
+            revision: 1,
+            choice: None,
+            created_at: 1500,
+            resolved_at: None,
+            is_secret: None,
+            prefill: None,
+            multiline: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn device_cache_hits_within_ttl_and_refreshes_after_expiry() {
+        let cache = DeviceCache::new(Duration::from_secs(15));
+        let base = Instant::now();
+        let offset_secs = Arc::new(AtomicU64::new(0));
+        let probes = Arc::new(AtomicUsize::new(0));
+
+        let clock = {
+            let offset_secs = offset_secs.clone();
+            move || base + Duration::from_secs(offset_secs.load(Ordering::SeqCst))
+        };
+
+        let make_dev = |name: &str| {
+            vec![DeviceLease {
+                device_id: format!("dev-{name}"),
+                platform: "ios".into(),
+                name: name.into(),
+                state: "idle".into(),
+                holder_task_id: None,
+                lease_expires_at: None,
+            }]
+        };
+
+        // Initial miss calls probe
+        let d1 = cache
+            .get_or_refresh_with(&clock, || {
+                let probes = probes.clone();
+                let res = make_dev("first");
+                async move {
+                    probes.fetch_add(1, Ordering::SeqCst);
+                    res
+                }
+            })
+            .await;
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+        assert_eq!(d1[0].name, "first");
+
+        // At +10s (< 15s TTL), returns cached value without invoking probe
+        offset_secs.store(10, Ordering::SeqCst);
+        let d2 = cache
+            .get_or_refresh_with(&clock, || {
+                let probes = probes.clone();
+                let res = make_dev("should-not-run");
+                async move {
+                    probes.fetch_add(1, Ordering::SeqCst);
+                    res
+                }
+            })
+            .await;
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+        assert_eq!(d2[0].name, "first");
+
+        // At +15s (>= 15s TTL), cache expires and probe refreshes
+        offset_secs.store(15, Ordering::SeqCst);
+        let d3 = cache
+            .get_or_refresh_with(&clock, || {
+                let probes = probes.clone();
+                let res = make_dev("refreshed");
+                async move {
+                    probes.fetch_add(1, Ordering::SeqCst);
+                    res
+                }
+            })
+            .await;
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+        assert_eq!(d3[0].name, "refreshed");
+    }
+
+    #[test]
+    fn build_overview_from_snapshot_classifies_attention_and_computes_stats() {
+        let snap = OverviewSnapshot {
+            tasks: vec![
+                sample_task("t-run", "running", None),
+                sample_task("t-done", "done", None),
+                sample_task("t-fail", "failed", None),
+                sample_task("t-stag", "stagnated", None),
+                sample_task("t-budget", "budget_exhausted", None),
+                // Stagnated task that already has an open gate should not duplicate attention
+                sample_task("t-gated", "stagnated", None),
+                // Archived task should not be counted in stats or attention
+                sample_task("t-arch", "stagnated", Some(1900)),
+            ],
+            open_gates: vec![
+                sample_gate("g1", Some("t-gated"), "permission", "critical"),
+                sample_gate("g2", None, "workflow_approval", "low"),
+            ],
+        };
+
+        let ov = build_overview_from_snapshot(&snap, 9999);
+        assert_eq!(ov["ts"], 9999);
+        assert_eq!(ov["stats"]["activeTasks"], 1);
+        assert_eq!(ov["stats"]["doneTasks"], 1);
+        assert_eq!(ov["stats"]["failedTasks"], 1);
+        assert_eq!(ov["stats"]["openGates"], 2);
+
+        let items = ov["attention"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0]["kind"], "gate");
+        assert_eq!(items[0]["severity"], "critical");
+        assert_eq!(items[1]["kind"], "workflow_approval");
+        assert_eq!(items[1]["severity"], "medium");
+        assert_eq!(items[2]["kind"], "stagnation");
+        assert_eq!(items[2]["taskId"], "t-stag");
+        assert_eq!(items[3]["kind"], "budget");
+        assert_eq!(items[3]["taskId"], "t-budget");
+    }
+
+    #[test]
+    fn build_mission_from_snapshot_projects_plan_runs_verification_and_bindings() {
+        let task = sample_task("t-m1", "verifying", None);
+        let snap = MissionSnapshot {
+            task: task.clone(),
+            hypotheses: vec![],
+            decisions: vec![],
+            work_units: vec![
+                WorkUnitRecord {
+                    id: "wu-2".into(),
+                    task_id: task.id.clone(),
+                    title: "Step 2".into(),
+                    status: "pending".into(),
+                    updated_at: 2,
+                },
+                WorkUnitRecord {
+                    id: "wu-1".into(),
+                    task_id: task.id.clone(),
+                    title: "Step 1".into(),
+                    status: "done".into(),
+                    updated_at: 1,
+                },
+            ],
+            verifications: vec![VerificationRecord {
+                id: "v1".into(),
+                task_id: task.id.clone(),
+                run_id: Some("r1".into()),
+                attempt: 2,
+                status: "passed".into(),
+                commands: vec!["cargo test".into()],
+                tree_hash: "tree-abc".into(),
+                baseline_tree_hash: "tree-000".into(),
+                protected_violations: vec![],
+                log_digest: json!({ "summary": "all green" }),
+                log_artifact_id: None,
+                created_at: 10,
+            }],
+            runs: vec![RunRecord {
+                id: "r1".into(),
+                task_id: task.id.clone(),
+                attempt: 2,
+                kind: "agent".into(),
+                status: "done".into(),
+                started_at: 1,
+                ended_at: Some(2),
+                exit_code: Some(0),
+                failure_sig: String::new(),
+                verify_status: Some("passed".into()),
+                tree_hash: "tree-abc".into(),
+                cost_usd: 0.2,
+                tokens: 50,
+                summary: "ok".into(),
+                verification: None,
+            }],
+            open_gates: vec![],
+            queued_steer_count: 3,
+            checkpoints: vec![],
+            child_open_gates: vec![],
+            workflow_nodes: vec![],
+            mobile_runs: vec![],
+        };
+
+        let m = build_mission_from_snapshot(snap, true, true, 12345);
+        assert_eq!(m["ts"], 12345);
+        assert_eq!(m["phaseText"], "独立验收中");
+        assert_eq!(m["isGitRepo"], true);
+        assert_eq!(m["steerQueue"]["queuedCount"], 3);
+        assert_eq!(m["steerQueue"]["turnInFlight"], true);
+        assert_eq!(m["plan"][0]["id"], "wu-1");
+        assert_eq!(m["plan"][1]["id"], "wu-2");
+        assert_eq!(m["runs"][0]["verification"]["treeHash"], "tree-abc");
+        assert_eq!(m["bindings"][0]["threadId"], "th-t-m1");
+    }
 }

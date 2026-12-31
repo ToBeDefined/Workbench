@@ -195,20 +195,26 @@ impl AgentDriver for AcpDriver {
     }
 }
 
-static OMP_DRIVER: OmpRpcDriver = OmpRpcDriver;
-static ACP_DRIVER: AcpDriver = AcpDriver;
-
 /// Registry of available `AgentDriver` implementations.
 pub struct AgentDriverRegistry {
-    drivers: Vec<&'static dyn AgentDriver>,
-    fallback: &'static dyn AgentDriver,
+    drivers: Vec<Arc<dyn AgentDriver>>,
+    fallback: Arc<dyn AgentDriver>,
 }
 
 impl AgentDriverRegistry {
-    pub fn with_builtins() -> Self {
+    pub fn new(fallback: Arc<dyn AgentDriver>) -> Self {
         Self {
-            drivers: vec![&OMP_DRIVER, &ACP_DRIVER],
-            fallback: &OMP_DRIVER,
+            drivers: vec![fallback.clone()],
+            fallback,
+        }
+    }
+
+    pub fn with_builtins() -> Self {
+        let omp: Arc<dyn AgentDriver> = Arc::new(OmpRpcDriver);
+        let acp: Arc<dyn AgentDriver> = Arc::new(AcpDriver);
+        Self {
+            drivers: vec![omp.clone(), acp],
+            fallback: omp,
         }
     }
 
@@ -217,7 +223,7 @@ impl AgentDriverRegistry {
         REGISTRY.get_or_init(Self::with_builtins)
     }
 
-    pub fn register(&mut self, driver: &'static dyn AgentDriver) {
+    pub fn register(&mut self, driver: Arc<dyn AgentDriver>) {
         if !self
             .drivers
             .iter()
@@ -227,12 +233,12 @@ impl AgentDriverRegistry {
         }
     }
 
-    pub fn resolve(&self, requested_kind: &str) -> &'static dyn AgentDriver {
+    pub fn resolve(&self, requested_kind: &str) -> Arc<dyn AgentDriver> {
         self.drivers
             .iter()
-            .copied()
             .find(|d| d.matches_kind(requested_kind))
-            .unwrap_or(self.fallback)
+            .cloned()
+            .unwrap_or_else(|| self.fallback.clone())
     }
 
     pub fn registered_kinds(&self) -> Vec<&'static str> {
@@ -275,7 +281,7 @@ impl Supervisor {
             ))
             .with_reason("driver_kind_not_allowed"));
         }
-        let driver = AgentDriverRegistry::default_registry().resolve(&task.driver_kind);
+        let driver = self.driver_registry.resolve(&task.driver_kind);
         let driver_cmd = driver.resolve_command(self, task, allow_custom);
         let env_extra: HashMap<String, String> = {
             let guard = self.driver_env_extra.lock().unwrap();
@@ -400,18 +406,18 @@ impl Supervisor {
             || rt.flags.turn_in_flight.load(Ordering::SeqCst)
         {
             rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-            rt.cancel_signal.store(true, Ordering::SeqCst);
+            rt.set_cancel(true);
             rt.wf_notify.notify_waiters();
             {
                 if let Some(h) = rt.driver.lock().await.as_ref() {
                     let _ = h.interrupt().await;
                 }
             }
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline_ms = self.clock.monotonic_ms().saturating_add(10_000);
             while rt.flags.loop_running.load(Ordering::SeqCst)
-                && tokio::time::Instant::now() < deadline
+                && self.clock.monotonic_ms() < deadline_ms
             {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                self.clock.sleep(std::time::Duration::from_millis(50)).await;
             }
             if rt.flags.loop_running.load(Ordering::SeqCst) {
                 return Err(RpcError::conflict(
@@ -556,5 +562,60 @@ mod tests {
         assert!(acp.aliases.iter().any(|a| a == "acp-v1"));
         assert!(acp.supports_custom_command);
         assert!(acp.capabilities.iter().any(|c| c == "stdio"));
+    }
+
+    #[tokio::test]
+    async fn ensure_driver_resolves_from_injected_registry() {
+        use crate::supervisor::clock::test_support::FakeClock;
+        use crate::supervisor::test_support::{
+            FakeAgentDriver, create_test_task, make_test_state_with,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let fake = Arc::new(FakeAgentDriver::new("omp-rpc", |_spec, _cmd_rx, _ev_tx| {}));
+        let registry = Arc::new(AgentDriverRegistry::new(fake.clone()));
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor = Arc::new(Supervisor::with_registry_and_clock(
+            dir.path().to_path_buf(),
+            None,
+            registry,
+            clock,
+        ));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+
+        let handle = supervisor.ensure_driver(&task, &rt).await.unwrap();
+        assert_eq!(handle.driver_kind, "omp-rpc");
+        assert_eq!(handle.thread_id, "fake_thread_1");
+        assert_eq!(fake.spawn_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn switch_driver_times_out_fast_with_fake_clock() {
+        use crate::supervisor::clock::test_support::FakeClock;
+        use crate::supervisor::test_support::{create_test_task, make_test_state_with};
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let clock = Arc::new(FakeClock::auto_advance(1_000));
+        let supervisor =
+            Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        rt.flags.loop_running.store(true, Ordering::SeqCst);
+
+        let err = supervisor
+            .switch_driver(&state, &task.id, "omp-rpc", Some("/bin/sh".into()), true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "SWITCH_BUSY");
+        assert!(!clock.recorded_sleeps().is_empty());
     }
 }

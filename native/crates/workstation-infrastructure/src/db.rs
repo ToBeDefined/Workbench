@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 const READ_POOL_SIZE: usize = 4;
@@ -20,6 +20,7 @@ struct DbInner {
     read_sem: Arc<Semaphore>,
     read_pool_size: usize,
     read_closed: AtomicBool,
+    read_count: AtomicU64,
     is_in_memory: bool,
     pub path: PathBuf,
 }
@@ -152,6 +153,7 @@ impl Db {
                         read_sem: Arc::new(Semaphore::new(read_pool_size)),
                         read_pool_size,
                         read_closed: AtomicBool::new(false),
+                        read_count: AtomicU64::new(0),
                         is_in_memory,
                         path: db_path,
                     }),
@@ -163,6 +165,14 @@ impl Db {
 
     pub fn path(&self) -> &Path {
         &self.inner.path
+    }
+
+    pub fn read_count(&self) -> u64 {
+        self.inner.read_count.load(Ordering::Relaxed)
+    }
+
+    pub fn reset_read_count(&self) {
+        self.inner.read_count.store(0, Ordering::Relaxed);
     }
 
     pub async fn run<F, T>(&self, f: F) -> anyhow::Result<T>
@@ -190,6 +200,7 @@ impl Db {
         if self.inner.read_closed.load(Ordering::Acquire) {
             return Err(anyhow::anyhow!("sqlite read pool is closed"));
         }
+        self.inner.read_count.fetch_add(1, Ordering::Relaxed);
         if self.inner.is_in_memory {
             return self.run(f).await;
         }
