@@ -410,21 +410,21 @@ fn ModalLifecycleRoot() -> impl IntoElement {
                 .flex_row()
                 .gap(px(6.0))
                 .p(px(4.0))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Draft MR",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-draft-mr",
                     move || st_mr.mr_draft_open.set(true),
                 ))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Step Up",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-step-up",
                     move || st_su.step_up_open.set(true),
                 ))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Shot Zoom",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-shot-zoom",
                     move || st_sz.shot_zoom_open.set(true),
                 )),
