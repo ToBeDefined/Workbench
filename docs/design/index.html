@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="assets/css/mockups.css" />
 </head>
 <body class="sf-region sf-sans">
+<a class="dl-skip-link" href="#dlMain">跳转到主内容</a>
 <div style="position:sticky;top:0;z-index:9999;background:#F2A33B;color:#1B1307;font:600 13px/1.5 -apple-system,BlinkMacSystemFont,PingFang SC,sans-serif;padding:10px 18px;border-bottom:2px solid #1B1307">【历史方案归档】本页是早期阶段（TS/Tern 或 MyGo）的旧设计稿，现行 v2 设计请打开 <a href="./workstation-v2-ui-design.html" style="color:#1B1307;text-decoration:underline">高保真 UI 设计稿</a>、<a href="./workstation-v2-interactive.html" style="color:#1B1307;text-decoration:underline">可点击交互稿</a> 或 <a href="../screenshots/nsh/gallery.html" style="color:#1B1307;text-decoration:underline">NSH 原生实拍画廊</a>。</div>
 <div style="position:sticky;top:0;z-index:9999;background:#2e2413;color:#e2ae52;border-bottom:1px solid #5b4820;padding:10px 18px;font:13px/1.5 -apple-system,sans-serif;">
   <b>历史方案设计稿说明</b>：本页是早期 TypeScript / Tern 方案阶段的静态流程图与交互设计稿（保留作历史对照，脚本不属产品代码）。现行 Rust workstation-server + MyGo 原生 UI 的真实渲染画廊请打开同目录 <a href="ui-gallery.html" style="color:#4fd1b5;text-decoration:underline;font-weight:600">ui-gallery.html</a>。
@@ -40,20 +41,20 @@
         <span class="dl-brand-sub">流程图与原生界面设计稿 · 零 Electron</span>
       </div>
 
-      <nav class="dl-mode-tabs" aria-label="视图模式">
-        <button type="button" class="dl-mode-tab" data-mode="flow" aria-selected="true">流程图 <span class="dl-count-pill" id="dlFlowCountPill">11</span></button>
-        <button type="button" class="dl-mode-tab" data-mode="mock" aria-selected="false">界面设计稿 <span class="dl-count-pill" id="dlMockCountPill">5</span></button>
-        <button type="button" class="dl-mode-tab" data-mode="roadmap" aria-selected="false">实施路线 <span class="dl-count-pill" id="dlPlanCountPill">154</span></button>
+      <nav class="dl-mode-tabs" role="tablist" aria-label="视图模式">
+        <button type="button" class="dl-mode-tab" role="tab" data-mode="flow" aria-selected="true">流程图 <span class="dl-count-pill" id="dlFlowCountPill">11</span></button>
+        <button type="button" class="dl-mode-tab" role="tab" data-mode="mock" aria-selected="false">界面设计稿 <span class="dl-count-pill" id="dlMockCountPill">5</span></button>
+        <button type="button" class="dl-mode-tab" role="tab" data-mode="roadmap" aria-selected="false">实施路线 <span class="dl-count-pill" id="dlPlanCountPill">154</span></button>
       </nav>
 
       <div class="dl-topbar-right">
         <button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-top="guide"><span class="sf-btn-label">规范与映射</span></button>
         <button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-top="export" hidden><span class="sf-btn-label">导出 SVG</span></button>
         <button type="button" class="dl-icon-btn" data-top="theme" title="切换亮 / 暗主题" aria-label="切换亮暗主题">
-          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22" /></svg>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22" /></svg>
         </button>
-        <button type="button" class="dl-icon-btn" data-top="pop" title="在新窗口打开当前图纸">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+        <button type="button" class="dl-icon-btn" data-top="pop" title="在新窗口打开当前图纸" aria-label="在新窗口打开当前图纸">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
         </button>
       </div>
     </header>
@@ -61,7 +62,7 @@
     <div class="dl-shell">
       <aside id="dlSidebar" class="dl-sidebar" aria-label="图纸目录"></aside>
 
-      <main id="dlMain" class="dl-main">
+      <main id="dlMain" class="dl-main" tabindex="-1">
         <div class="dl-head">
           <div class="dl-head-main">
             <div class="dl-head-title-row">
@@ -79,9 +80,9 @@
         <!-- Flow viewer -->
         <section id="view-flow" class="dl-flow-wrap" hidden>
           <div class="dl-flow-toolbar">
-            <button type="button" class="sf-button" data-size="sm" data-variant="quiet" id="dlZoomOutBtn" title="缩小">−</button>
+            <button type="button" class="sf-button" data-size="sm" data-variant="quiet" id="dlZoomOutBtn" title="缩小" aria-label="缩小">−</button>
             <span id="dlZoomLabel" class="dl-zoom-label">100%</span>
-            <button type="button" class="sf-button" data-size="sm" data-variant="quiet" id="dlZoomInBtn" title="放大">＋</button>
+            <button type="button" class="sf-button" data-size="sm" data-variant="quiet" id="dlZoomInBtn" title="放大" aria-label="放大">＋</button>
             <button type="button" class="sf-button" data-size="sm" data-variant="" id="dlFitBtn"><span class="sf-btn-label">整图概览</span></button>
             <button type="button" class="sf-button" data-size="sm" data-variant="quiet" id="dlReadFitBtn" title="缩放到清晰可读字号并聚焦流程起点"><span class="sf-btn-label">阅读视图</span></button>
             <button type="button" class="sf-button" data-size="sm" data-variant="quiet" id="dlToggleInspBtn" title="显示 / 隐藏右侧详情面板"><span class="sf-btn-label">详情面板</span></button>

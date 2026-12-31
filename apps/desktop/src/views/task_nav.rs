@@ -48,7 +48,7 @@ pub fn task_sidebar(st: Store) -> View {
     let filter_row = view()
         .px(px(12.0))
         .pb(px(8.0))
-        .child(filter_segmented(st.task_filter));
+        .child(filter_segmented(st.task_filter, st.overview));
 
     let st_each = st.clone();
     let st_row = st.clone();
@@ -480,7 +480,7 @@ fn gate_focus_banner(st: Store) -> AnyElement {
     .into_element()
 }
 
-fn filter_segmented(selected: Signal<String>) -> View {
+fn filter_segmented(selected: Signal<String>, overview: Signal<crate::types::Overview>) -> View {
     let mut row = view()
         .w_full()
         .flex_row()
@@ -499,44 +499,66 @@ fn filter_segmented(selected: Signal<String>) -> View {
         let sel_bg = selected;
         let sel_tx = selected;
         let sel_a11y = selected;
-        row = row.child(
-            nsh_base::button()
-                .flex_1()
-                .justify_center()
-                .items_center()
-                .py(px(5.0))
-                .rounded(px(7.5))
-                .cursor_pointer()
-                .selected(move || sel_a11y.get() == v_sel)
-                .bg(move || {
-                    if sel_bg.get() == v_bg {
-                        t::seg_active()
-                    } else {
-                        t::hover_tint(0.0)
-                    }
-                })
-                .transition_all()
-                .duration(150.0)
-                .focus_visible(|s| {
-                    s.ring(px(2.0))
-                        .ring_color(t::focus_ring())
-                        .border_color(t::focus_ring())
-                })
-                .on_press(move || selected.set(v_cb.to_string()))
-                .test_id(&format!("filter-task-{v}"))
-                .child(
-                    text(l.to_string())
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || {
-                            if sel_tx.get() == v_tx {
-                                t::accent_soft()
-                            } else {
-                                t::text_muted()
-                            }
-                        }),
-                ),
-        );
+        let mut btn = nsh_base::button()
+            .flex_1()
+            .flex_row()
+            .justify_center()
+            .items_center()
+            .gap(px(4.0))
+            .py(px(5.0))
+            .rounded(px(7.5))
+            .cursor_pointer()
+            .selected(move || sel_a11y.get() == v_sel)
+            .bg(move || {
+                if sel_bg.get() == v_bg {
+                    t::seg_active()
+                } else {
+                    t::hover_tint(0.0)
+                }
+            })
+            .transition_all()
+            .duration(150.0)
+            .focus_visible(|s| {
+                s.ring(px(2.0))
+                    .ring_color(t::focus_ring())
+                    .border_color(t::focus_ring())
+            })
+            .on_press(move || selected.set(v_cb.to_string()))
+            .test_id(&format!("filter-task-{v}"))
+            .child(
+                text(l.to_string())
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || {
+                        if sel_tx.get() == v_tx {
+                            t::accent_soft()
+                        } else {
+                            t::text_muted()
+                        }
+                    }),
+            );
+        if v == "gates" {
+            btn = btn.child(when(
+                move || overview.get().stats.open_gates > 0,
+                move || {
+                    view()
+                        .test_id("badge-filter-gates")
+                        .px(px(5.0))
+                        .py(px(0.5))
+                        .rounded_full()
+                        .bg(t::warn().opacity(0.18))
+                        .child(
+                            text(move || k::sh(overview.get().stats.open_gates.to_string()))
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_family("SF Mono, Menlo, monospace")
+                                .text_color(t::warn()),
+                        )
+                        .into_element()
+                },
+            ));
+        }
+        row = row.child(btn);
     }
     row
 }

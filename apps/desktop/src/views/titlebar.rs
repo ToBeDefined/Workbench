@@ -9,6 +9,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
     let st_omni = st.clone();
     let st_new = st.clone();
     let st_conn = st.clone();
+    let st_dot_sym = st.clone();
     let st_dot = st.clone();
     let st_mode = st.clone();
     let st_theme = st.clone();
@@ -63,10 +64,13 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(9.0))
+                .child(pending_gates_pill(st.clone()))
                 .child(
                     k::interactive_row("badge-connection", move || st_conn.set_tab("settings"))
                         .flex_row()
                         .items_center()
+                        .min_h(px(k::MIN_POINTER_TARGET_PX))
+                        .min_w(px(k::MIN_POINTER_TARGET_PX))
                         .gap(px(6.0))
                         .px(px(9.0))
                         .py(px(4.5))
@@ -75,24 +79,42 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .border(px(1.0))
                         .border_color(t::hairline())
                         .hover(|s| s.bg(t::btn_sec_hover()))
-                        .child(view().size(px(6.5)).rounded_full().bg(move || {
-                            if !st_dot.connected.get() {
-                                t::bad()
-                            } else if st_dot.conn_mode.get() == "wss" {
-                                t::cyan()
-                            } else {
-                                t::ok()
-                            }
-                        }))
                         .child(
                             text(move || {
-                                k::sh(match st_mode.conn_mode.get().as_str() {
-                                    "wss" => "远程 WSS".to_string(),
-                                    _ => "本地 UDS".to_string(),
+                                k::sh(if st_dot_sym.connected.get() {
+                                    "●"
+                                } else {
+                                    "○"
                                 })
                             })
+                            .text_size(px(10.0))
+                            .text_color(move || {
+                                if !st_dot.connected.get() {
+                                    t::bad()
+                                } else if st_dot.conn_mode.get() == "wss" {
+                                    t::cyan()
+                                } else {
+                                    t::ok()
+                                }
+                            })
+                            .flex_none(),
+                        )
+                        .child(
+                            text(move || {
+                                let mode = match st_mode.conn_mode.get().as_str() {
+                                    "wss" => "远程 WSS",
+                                    _ => "本地 UDS",
+                                };
+                                let status = if st_mode.connected.get() {
+                                    "已连接"
+                                } else {
+                                    "未连接"
+                                };
+                                k::sh(format!("{mode} · {status}"))
+                            })
                             .text_size(px(11.0))
-                            .text_color(t::text_sec()),
+                            .text_color(t::text_sec())
+                            .number_of_lines(1),
                         ),
                 )
                 .child(omni_trigger(st_omni))
@@ -134,6 +156,47 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
         .border_b(px(1.0))
         .border_color(t::hairline())
         .child(inner)
+}
+
+fn pending_gates_pill(st: Store) -> AnyElement {
+    let st_cond = st.clone();
+    when(
+        move || st_cond.overview.get().stats.open_gates > 0,
+        move || {
+            let st_press = st.clone();
+            let st_cnt = st.clone();
+            k::interactive_row("badge-pending-gates", move || {
+                st_press.jump_to_first_pending_gate();
+            })
+            .flex_row()
+            .items_center()
+            .gap(px(5.0))
+            .px(px(9.5))
+            .py(px(4.5))
+            .rounded_full()
+            .bg(t::warn().opacity(0.14))
+            .border(px(1.0))
+            .border_color(t::warn().opacity(0.36))
+            .transition_colors()
+            .duration(150.0)
+            .hover(|s| {
+                s.bg(t::warn().opacity(0.22))
+                    .border_color(t::warn().opacity(0.55))
+            })
+            .child(
+                text(move || {
+                    let n = st_cnt.overview.get().stats.open_gates;
+                    k::sh(format!("◆ {n} 待审批"))
+                })
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t::warn())
+                .number_of_lines(1),
+            )
+            .into_element()
+        },
+    )
+    .into_element()
 }
 
 fn omni_trigger(st: Store) -> nsh_base::ButtonElement {

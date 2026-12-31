@@ -13,6 +13,7 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
         super::pool_mobile::shot_zoom_modal(st.clone()),
         wf_node_modal(st.clone()),
         wf_remove_modal(st.clone()),
+        rewind_confirm_modal(st.clone()),
     ];
     out.extend(super::studio_modals::studio_modals_for_window(st.clone(), "main"));
     out
@@ -877,6 +878,83 @@ fn wf_remove_modal(st: Store) -> AnyElement {
                             }))
                             .child(k::btn("确认移除并接线", k::BtnKind::Danger, "btn-wf-confirm-remove", move || {
                                 st_c3.confirm_wf_remove();
+                            })),
+                    ),
+            )
+            .into_element()
+    })
+}
+
+fn rewind_confirm_modal(st: Store) -> AnyElement {
+    k::modal_card(st.rewind_modal_open, "modal-rewind-confirm", 520.0, 380.0, move || {
+        let st_x = st.clone();
+        let st_cancel = st.clone();
+        let st_confirm = st.clone();
+        let st_info = st.clone();
+        let st_busy = st.clone();
+        view()
+            .flex_col()
+            .child(k::modal_header(
+                "确认回退工作区快照",
+                "仅还原工作区文件 · 保留现有 Agent 对话历史以便继续纠偏",
+                move || st_x.cancel_rewind(),
+                "btn-cancel-rewind-x",
+            ))
+            .child(
+                view()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .p(px(20.0))
+                    .child(
+                        text(move || {
+                            let Some(cp) = st_info.rewind_target_checkpoint.get() else {
+                                return k::sh("未选择快照");
+                            };
+                            let short_th: String = cp.tree_hash.chars().take(12).collect();
+                            k::sh(format!(
+                                "目标：第 {} 轮前快照（{} · treeHash {}）",
+                                cp.attempt,
+                                cp.id,
+                                if short_th.is_empty() { "—" } else { &short_th }
+                            ))
+                        })
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t::text()),
+                    )
+                    .child(k::text_label(
+                        "执行回退时：如果当前有轮次正在运行，将先中断该轮次；随后还原快照中的文件并清理该快照之后新建的未忽略文件，但不会修改 HEAD、分支、stash 或 Git 暂存区。",
+                        12.0,
+                        t::text_sec(),
+                    ))
+                    .child(k::text_label(
+                        "Agent 对话上下文保持不变，回退后可直接发送新指令引导修复。",
+                        11.5,
+                        t::text_muted(),
+                    )),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(px(20.0))
+                    .py(px(14.0))
+                    .border_t(px(1.0))
+                    .border_color(t::border())
+                    .child(when(
+                        move || st_busy.rewind_busy.get(),
+                        || k::text_label("正在中断活跃轮次并还原工作区…", 11.5, t::accent_soft()).into_element(),
+                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(k::btn("取消", k::BtnKind::Secondary, "btn-cancel-rewind", move || {
+                                st_cancel.cancel_rewind();
+                            }))
+                            .child(k::btn("确认回退", k::BtnKind::Danger, "btn-confirm-rewind", move || {
+                                st_confirm.confirm_rewind();
                             })),
                     ),
             )

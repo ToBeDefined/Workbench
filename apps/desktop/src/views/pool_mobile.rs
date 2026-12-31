@@ -587,6 +587,7 @@ fn screenshot_strip(st: Store, from_all: bool) -> View {
     let st_row = st.clone();
     view()
         .flex_row()
+        .items_center()
         .gap(px(6.0))
         .child(
             text("步骤截图：")
@@ -595,7 +596,7 @@ fn screenshot_strip(st: Store, from_all: bool) -> View {
                 .self_center(),
         )
         .child(scroll().horizontal().h(px(30.0)).flex_1().child(
-            view().flex_row().gap(px(5.0)).child(each(
+            view().h_full().flex_row().items_center().gap(px(5.0)).child(each(
                 move || {
                     let runs = if from_all {
                         st_list.mobile_all_runs.get()
@@ -616,6 +617,10 @@ fn screenshot_strip(st: Store, from_all: bool) -> View {
                         let path = p.get();
                         st_c.select_mobile_shot_at(i, &path);
                     })
+                    .flex_row()
+                    .items_center()
+                    .min_h(px(k::MIN_POINTER_TARGET_PX))
+                    .min_w(px(k::MIN_POINTER_TARGET_PX))
                     .px(px(8.0))
                     .py(px(4.0))
                     .rounded(px(7.0))

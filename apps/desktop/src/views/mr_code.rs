@@ -133,6 +133,10 @@ fn each_project_chips(st: Store) -> AnyElement {
                 st_press.mr_project_id.set(pid.clone());
                 st_press.load_gitlab_mrs();
             })
+            .flex_row()
+            .items_center()
+            .min_h(px(k::MIN_POINTER_TARGET_PX))
+            .min_w(px(k::MIN_POINTER_TARGET_PX))
             .px(px(9.0))
             .py(px(4.0))
             .rounded_full()

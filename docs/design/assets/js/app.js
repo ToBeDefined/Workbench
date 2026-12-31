@@ -180,14 +180,21 @@
     setTxt('dlFlowCountPill', sortedFlows.length);
     setTxt('dlMockCountPill', mocks.length);
     setTxt('dlPlanCountPill', globalThis.WORKSTATION_PLAN_DATA.totals.tasks);
-    document.querySelectorAll('.dl-mode-tab').forEach((b) => {
+    const tabs = Array.from(document.querySelectorAll('.dl-mode-tab'));
+    let anyActive = false;
+    tabs.forEach((b) => {
       const m = b.getAttribute('data-mode');
       const active =
         (m === 'flow' && (state.route === 'flow' || state.route === 'overview')) ||
         (m === 'mock' && state.route === 'mock') ||
         (m === 'roadmap' && state.route === 'roadmap');
+      if (active) anyActive = true;
       b.setAttribute('aria-selected', active ? 'true' : 'false');
+      b.setAttribute('tabindex', active ? '0' : '-1');
     });
+    if (!anyActive && tabs[0]) {
+      tabs[0].setAttribute('tabindex', '0');
+    }
     if (els.exportBtn) els.exportBtn.hidden = state.route !== 'flow';
   }
 
@@ -280,7 +287,7 @@
             <p style="margin:10px 0 16px;font-size:14px;line-height:22px;color:var(--t2);max-width:60ch">界面直接用 Tern 这套 Rust UI 框架画像素，主 harness 是 omp，跨 harness 共享同一份上下文账本；移动验证只碰自建模拟器，默认交付到 GitLab Draft MR + CI 绿后停下交给你合并。</p>
             <div class="mk-composer" style="max-width:640px;padding:10px 12px">
               <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--t3)"><span class="mk-tabular">$ ws task run</span><span class="mk-badge-soft accent">交互体验</span></div>
-              <textarea data-ov-cmd style="min-height:44px;font-size:14px">给 Feed 列表加下拉刷新与骨架屏，在 iOS 和 Android 模拟器验证通过，最后提 Draft MR 跟到 CI 绿</textarea>
+              <textarea data-ov-cmd aria-label="输入任务指令以推演自主闭环流程" style="min-height:44px;font-size:14px">给 Feed 列表加下拉刷新与骨架屏，在 iOS 和 Android 模拟器验证通过，最后提 Draft MR 跟到 CI 绿</textarea>
               <div class="mk-composer-bar">
                 <span class="mk-muted" style="font-size:11.5px">点击下方按钮，立即在自主闭环流程图上逐步播放系统如何执行</span>
                 <span style="flex:1"></span>
@@ -432,7 +439,7 @@ if (session) {
       if (!flow) return;
       state.param = flow.id;
       const actionsHtml = flow.scenarios && flow.scenarios.length
-        ? `<select class="dl-select" id="dlScenarioSelect">${flow.scenarios.map((sc) => `<option value="${esc(sc.id)}"${r.params.scenario === sc.id ? ' selected' : ''}>${esc(sc.title)}</option>`).join('')}</select><button type="button" class="sf-button" data-size="sm" data-variant="primary" id="dlPlayBtn">${icon('play', 'ico sm')}<span class="sf-btn-label">播放流程</span></button>`
+        ? `<select class="dl-select" id="dlScenarioSelect" aria-label="选择演示场景">${flow.scenarios.map((sc) => `<option value="${esc(sc.id)}"${r.params.scenario === sc.id ? ' selected' : ''}>${esc(sc.title)}</option>`).join('')}</select><button type="button" class="sf-button" data-size="sm" data-variant="primary" id="dlPlayBtn">${icon('play', 'ico sm')}<span class="sf-btn-label">播放流程</span></button>`
         : '';
       setHeader(flow.title, flow.lead, flow.badges || [], actionsHtml);
       showOnlyView('flow');
@@ -467,6 +474,35 @@ if (session) {
   }
 
   // ---------------- Global event wiring ----------------
+  const skipLink = document.querySelector('.dl-skip-link');
+  if (skipLink && els.main) {
+    skipLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      els.main.focus();
+    });
+  }
+
+  const modeTablist = document.querySelector('.dl-mode-tabs');
+  if (modeTablist) {
+    modeTablist.addEventListener('keydown', (e) => {
+      const tab = e.target.closest('.dl-mode-tab');
+      if (!tab) return;
+      const tabs = Array.from(modeTablist.querySelectorAll('.dl-mode-tab'));
+      const idx = tabs.indexOf(tab);
+      if (idx === -1) return;
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+      if (nextIdx !== -1) {
+        e.preventDefault();
+        tabs[nextIdx].focus();
+        tabs[nextIdx].click();
+      }
+    });
+  }
+
   document.addEventListener('click', (e) => {
     const navBtn = e.target.closest('[data-nav-href]');
     if (navBtn) {
