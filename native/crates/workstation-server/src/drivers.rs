@@ -874,7 +874,7 @@ pub fn has_sensitive_dir_component(p: &std::path::Path) -> bool {
     p.components().any(|c| {
         if let std::path::Component::Normal(os) = c {
             let s = os.to_string_lossy();
-            s == ".ssh" || s == ".gnupg" || s == ".aws" || s == ".kube" || s == ".docker"
+            matches!(s.as_ref(), ".git" | ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker")
         } else {
             false
         }
