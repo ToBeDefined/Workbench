@@ -48,10 +48,12 @@ function M.render(ui: any, model: any, deps: any)
 	ui.el("ov-root", "", "section")
 	ui.classes("ov-root", "wb-view wb-overview")
 
-	if m.offline == true or m.bridgeConnected == false then
+	local isOffline = m.offline == true or m.bridgeConnected == false
+	local errDetail = (type(m.lastError) == "string" and m.lastError ~= "") and ("（" .. m.lastError .. "）") or ""
+	if isOffline then
 		ui.el("ov-offline", "ov-root", "p")
 		ui.classes("ov-offline", "wb-alert wb-alert-warn")
-		ui.text("ov-offline", "Core 当前未连接：显示的是最近一次同步结果，恢复连接后会自动刷新。")
+		ui.text("ov-offline", "Core 当前未连接：显示的是最近一次同步结果，恢复连接后会自动刷新。" .. errDetail)
 	end
 
 	ui.el("ov-head", "ov-root", "div")
@@ -241,16 +243,29 @@ function M.render(ui: any, model: any, deps: any)
 		ui.classes("ov-empty", "wb-empty-box")
 		ui.el("ov-empty-title", "ov-empty", "div")
 		ui.classes("ov-empty-title", "wb-empty-title")
-		ui.text("ov-empty-title", totalMatched == 0 and "还没有开发任务" or "没有匹配筛选条件的任务")
+		if isOffline and totalMatched == 0 then
+			ui.text("ov-empty-title", "Core 未连接，无法加载任务列表")
+		else
+			ui.text("ov-empty-title", totalMatched == 0 and "还没有开发任务" or "没有匹配筛选条件的任务")
+		end
 		ui.el("ov-empty-desc", "ov-empty", "p")
 		ui.classes("ov-empty-desc", "wb-empty-desc")
-		ui.text("ov-empty-desc", totalMatched == 0 and "从「新建任务」发起一个目标，Core 将按所选模式自动完成设计与实现。" or "试着清空上方搜索关键词，或切换到其他状态分组查看。")
-		if totalMatched == 0 then
-			ui.el("ov-empty-cta", "ov-empty", "button")
-			ui.attr("ov-empty-cta", "type", "button")
-			ui.classes("ov-empty-cta", "wb-btn wb-btn-primary")
-			ui.text("ov-empty-cta", "新建任务")
-			ui.bind("ov-empty-cta", "click")
+		if isOffline and totalMatched == 0 then
+			ui.text("ov-empty-desc", "正在等待 wb-server 恢复连接；连接恢复后将自动同步任务。" .. errDetail)
+			ui.el("ov-empty-retry", "ov-empty", "button")
+			ui.attr("ov-empty-retry", "type", "button")
+			ui.classes("ov-empty-retry", "wb-btn wb-btn-primary")
+			ui.text("ov-empty-retry", "重试连接")
+			ui.bind("ov-empty-retry", "click")
+		else
+			ui.text("ov-empty-desc", totalMatched == 0 and "从「新建任务」发起一个目标，Core 将按所选模式自动完成设计与实现。" or "试着清空上方搜索关键词，或切换到其他状态分组查看。")
+			if totalMatched == 0 then
+				ui.el("ov-empty-cta", "ov-empty", "button")
+				ui.attr("ov-empty-cta", "type", "button")
+				ui.classes("ov-empty-cta", "wb-btn wb-btn-primary")
+				ui.text("ov-empty-cta", "新建任务")
+				ui.bind("ov-empty-cta", "click")
+			end
 		end
 	end
 end

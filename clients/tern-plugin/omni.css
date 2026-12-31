@@ -44,6 +44,10 @@
     border-radius: 999px;
     padding: 2px 9px;
   }
+  .wb-omni-conn.is-offline {
+    color: var(--bad-ink);
+    background: var(--bad-tint);
+  }
   .wb-omni-chips {
     display: flex;
     flex-direction: row;

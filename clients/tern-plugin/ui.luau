@@ -131,6 +131,9 @@ local function drawTopbar(rec, m)
 
 	rec.el("wb-conn-pill", "wb-topbar-right", "div")
 	rec.classes("wb-conn-pill", offline and "wb-conn-pill is-offline" or "wb-conn-pill")
+	if offline and type(m.lastError) == "string" and m.lastError ~= "" then
+		rec.attr("wb-conn-pill", "title", m.lastError)
+	end
 	rec.el("wb-conn-dot", "wb-conn-pill", "span")
 	rec.classes("wb-conn-dot", "wb-conn-dot")
 	rec.el("wb-conn-text", "wb-conn-pill", "span")
@@ -140,7 +143,7 @@ local function drawTopbar(rec, m)
 	rec.el("wb-refresh", "wb-topbar-right", "button")
 	rec.attr("wb-refresh", "type", "button")
 	rec.classes("wb-refresh", "wb-btn wb-btn-quiet")
-	rec.text("wb-refresh", "刷新")
+	rec.text("wb-refresh", offline and "重连" or "刷新")
 	rec.bind("wb-refresh", "click")
 end
 
@@ -256,10 +259,11 @@ local function drawSidebar(rec, m)
 		end
 	end
 
+	local offline = m.offline == true or m.bridgeConnected == false
 	local gatesPending = tonumber(m.pendingGateCount) or 0
 	rec.el("wb-sb-foot", "wb-sidebar-root", "p")
 	rec.classes("wb-sb-foot", "wb-sb-foot")
-	rec.text("wb-sb-foot", "待审批 " .. tostring(gatesPending) .. " 项")
+	rec.text("wb-sb-foot", offline and "Core 未连接 · 离线" or ("待审批 " .. tostring(gatesPending) .. " 项"))
 end
 
 local function renderInstance(ui, model)

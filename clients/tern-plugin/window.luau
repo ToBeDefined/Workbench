@@ -14,7 +14,12 @@ local urlRoute = require("./src/url-route")
 
 local tasksCache = {}
 local gatesCache = {}
+local hostBridgeConnected = false
+local hostLastError: string? = nil
 local summaryModel = windowBridge.buildSummaryModel({}, {})
+summaryModel.bridgeConnected = false
+summaryModel.offline = true
+local omniStateRef = { model = nil }
 
 local SIDEBAR_MOUNT_ID = "wb-mission-sidebar"
 local STATUS_MOUNT_ID = "wb-mission-status"
@@ -89,9 +94,30 @@ local function refreshSummaryMounts()
 	pcall(tern.ui.update, STATUS_MOUNT_ID, statusbarModelWithKind())
 end
 
+local function updateOpenOmniConnection()
+	if type(omniStateRef.model) == "table" then
+		omniStateRef.model.bridgeConnected = hostBridgeConnected
+		omniStateRef.model.offline = not hostBridgeConnected
+		omniStateRef.model.lastError = hostLastError
+		pcall(tern.ui.update, "wb-omni-modal", omniStateRef.model)
+	end
+end
+
 local function refreshSummaryFromHost(cx)
 	windowBridge.sendToHost(cx, { op = "wb.mission_summary" }, function(answer, err)
-		if err ~= nil or type(answer) ~= "table" then
+		if err ~= nil or type(answer) ~= "table" or answer.error ~= nil then
+			hostBridgeConnected = false
+			local errObj = (type(answer) == "table" and answer.error) or err
+			if type(errObj) == "table" then
+				hostLastError = tostring(errObj.message or errObj.code or "Core bridge unavailable")
+			elseif errObj ~= nil then
+				hostLastError = tostring(errObj)
+			end
+			summaryModel = windowBridge.buildSummaryModel(tasksCache, gatesCache, nil)
+			summaryModel.bridgeConnected = false
+			summaryModel.offline = true
+			refreshSummaryMounts()
+			updateOpenOmniConnection()
 			return
 		end
 		if type(answer.tasks) == "table" then
@@ -100,8 +126,13 @@ local function refreshSummaryFromHost(cx)
 		if type(answer.gates) == "table" then
 			gatesCache = answer.gates
 		end
+		hostBridgeConnected = answer.bridgeConnected == true
+		hostLastError = (type(answer.lastError) == "string" and answer.lastError ~= "") and answer.lastError or nil
 		summaryModel = windowBridge.buildSummaryModel(tasksCache, gatesCache, nil)
+		summaryModel.bridgeConnected = hostBridgeConnected
+		summaryModel.offline = not hostBridgeConnected
 		refreshSummaryMounts()
+		updateOpenOmniConnection()
 	end, 3000)
 end
 
@@ -207,8 +238,6 @@ if not regOk then
 	tern.log.debug("workbench window: command registration skipped")
 end
 
-local omniStateRef = { model = nil }
-
 local function openChatWindowAction(cx: any, o: any): ()
 	local opts = type(o) == "table" and o or {}
 	local cwd = (type(opts.cwd) == "string" and opts.cwd ~= "") and opts.cwd or safeGetCwd(cx) or "."
@@ -253,6 +282,9 @@ local function openOmniModal(cx: any, prefillGoal: string?, cwdOverride: string?
 		goal = prefillGoal or "",
 		cwd = cwd,
 		chips = chips,
+		bridgeConnected = hostBridgeConnected,
+		offline = not hostBridgeConnected,
+		lastError = hostLastError,
 	}, {
 		stateRef = omniStateRef,
 		requestCoreRpc = windowBridge.requestCoreRpc,
@@ -260,6 +292,7 @@ local function openOmniModal(cx: any, prefillGoal: string?, cwdOverride: string?
 			launcher.executeWindowAction(wcx, "open_warroom", { taskId = taskId, cwd = warCwd }, launcherDeps)
 		end,
 	})
+	pcall(refreshSummaryFromHost, cx)
 end
 
 statusbarModelWithKind = function()
@@ -402,7 +435,7 @@ end)
 pcall(tern.ui.mount, SIDEBAR_MOUNT_ID, {
 	ui = "main",
 	slot = "sidebar.panel",
-	model = { mountKind = "sidebar", activeTab = "overview", tasks = summaryModel.activeTasks, gates = {}, pendingGateCount = summaryModel.pendingGateCount },
+	model = { mountKind = "sidebar", activeTab = "overview", tasks = summaryModel.activeTasks, gates = {}, pendingGateCount = summaryModel.pendingGateCount, bridgeConnected = hostBridgeConnected, offline = not hostBridgeConnected },
 	event = function(ev, cx)
 		local actionEv = type(ev) == "table" and ev or {}
 		local rowTaskId = string.match(tostring(actionEv.key or ""), "^task%-row%-(.+)$")

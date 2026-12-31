@@ -155,7 +155,7 @@ function M.create(opts)
 		channelParams = {},
 		channelFilter = {},
 		rpcSeq = 0,
-		bridgeConnected = true,
+		bridgeConnected = false,
 		closed = false,
 	}
 
@@ -300,9 +300,11 @@ function M.create(opts)
 				if err and err.message then
 					state.lastError = tostring(err.message)
 				end
-				if store.bridgeConnected == false or (err and (err.code == "BRIDGE_UNAVAILABLE" or err.code == "BRIDGE_EXIT")) then
+				if store.bridgeConnected == false or (err and (err.code == "BRIDGE_UNAVAILABLE" or err.code == "BRIDGE_EXIT" or err.code == "TIMEOUT" or err.code == "BRIDGE_DISCONNECTED")) then
+					store.bridgeConnected = false
 					state.offline = true
 					state.bridgeConnected = false
+					state.loading = false
 				end
 				if inst then
 					scheduleRender(inst)
@@ -341,6 +343,7 @@ function M.create(opts)
 			if type(snapPayload.cost) == "table" then
 				state.cost = snapPayload.cost
 			end
+			store.bridgeConnected = true
 			state.offline = false
 			state.bridgeConnected = true
 			state.lastError = nil
@@ -467,15 +470,21 @@ function M.create(opts)
 		return state
 	end
 
-	function store:setBridgeConnected(connected, _info)
+	function store:setBridgeConnected(connected, info)
 		local wasConnected = store.bridgeConnected
 		store.bridgeConnected = connected == true
+		local infoErr = if type(info) == "table" and (info.error ~= nil or info.message ~= nil) then tostring(info.error or info.message) else nil
 		for _, inst in store.instances do
 			if not inst.closed then
 				inst.state.bridgeConnected = store.bridgeConnected
 				inst.state.offline = not store.bridgeConnected
 				if connected then
 					inst.state.lastError = nil
+				else
+					inst.state.loading = false
+					if infoErr ~= nil and infoErr ~= "" then
+						inst.state.lastError = infoErr
+					end
 				end
 				scheduleRender(inst)
 			end
@@ -500,6 +509,7 @@ function M.create(opts)
 			for _, inst in store.instances do
 				if not inst.closed then
 					store:requestSnapshot(inst.state, nil)
+					refreshOverviewAggregate(inst.state, inst, true)
 				end
 			end
 		end
@@ -518,6 +528,7 @@ function M.create(opts)
 		for _, inst in store.instances do
 			if not inst.closed and inst.channels[channel] then
 				if data.kind == "snapshot" then
+					store.bridgeConnected = true
 					inst.state.loading = false
 					inst.state.offline = false
 					inst.state.bridgeConnected = true
@@ -573,6 +584,7 @@ function M.create(opts)
 						if type(data.seq) == "number" and data.seq > (tonumber(inst.state.lastSeq) or 0) then
 							inst.state.lastSeq = data.seq
 						end
+						store.bridgeConnected = true
 						inst.state.offline = false
 						inst.state.bridgeConnected = true
 						scheduleRender(inst)
@@ -1084,6 +1096,7 @@ function M.create(opts)
 
 		if intent.kind == "refresh" then
 			store:requestSnapshot(state, nil)
+			refreshOverviewAggregate(state, inst, true)
 			return
 		end
 
@@ -1178,7 +1191,8 @@ function M.create(opts)
 						end
 					end
 					state.lastError = tostring(err.message or "gate resolve failed")
-					if err.code == "BRIDGE_UNAVAILABLE" or err.code == "BRIDGE_EXIT" then
+					if err.code == "BRIDGE_UNAVAILABLE" or err.code == "BRIDGE_EXIT" or err.code == "TIMEOUT" or err.code == "BRIDGE_DISCONNECTED" then
+						store.bridgeConnected = false
 						state.offline = true
 						state.bridgeConnected = false
 					end

@@ -615,4 +615,266 @@ do
 	st4:unmountBlock(gs4, mcx4)
 end
 
+-- Initial outage, TIMEOUT / BRIDGE_DISCONNECTED snapshot failures, mid-session disconnect,
+-- reconnect re-subscription with afterSeq, bridge-client status pushes, and offline UI/Omni rendering.
+do
+	-- A. Initial outage: store starts offline/disconnected and stays offline on BRIDGE_DISCONNECTED and TIMEOUT.
+	local timers5 = makeFakeTimers()
+	local mb5 = makeMockBridge()
+	mb5.responder = function(method, _params, cb)
+		if method == "task.list" then
+			cb(nil, { message = "wb-server socket is disconnected", code = "BRIDGE_DISCONNECTED" })
+			return true
+		end
+		if method == "bridge.subscribe" then
+			cb(nil, { message = "wb-server socket is disconnected", code = "BRIDGE_DISCONNECTED" })
+			return true
+		end
+		if method == "workbench.overview" then
+			cb(nil, { message = "wb-server socket is disconnected", code = "BRIDGE_DISCONNECTED" })
+			return true
+		end
+		return false
+	end
+	local st5 = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timers5.setTimer,
+		cancelTimer = timers5.cancelTimer,
+		now = function() return timers5.now end,
+		bridge = mb5,
+	})
+	eq(st5.bridgeConnected, false, "host-store initializes bridgeConnected = false until verified")
+
+	local cx5 = makeCx(801)
+	local s5 = {
+		activeTab = "overview", selectedTab = "overview", selectedTaskId = nil,
+		tasks = {}, gates = {}, attentionItems = {}, gateNotes = {}, pendingGateIds = {},
+		lastSeq = 0, snapshotVersion = 0, offline = true, bridgeConnected = false, loading = true,
+	}
+	st5:initBlock(s5, cx5, {}, nil)
+	eq(s5.offline, true, "initial outage keeps state.offline = true")
+	eq(s5.bridgeConnected, false, "initial outage keeps state.bridgeConnected = false")
+	eq(s5.loading, false, "initial outage clears loading flag")
+	eq(s5.lastError, "wb-server socket is disconnected", "initial outage surfaces lastError")
+
+	-- Connect and receive live events to advance lastSeq.
+	mb5.responder = function(method, _params, cb)
+		if method == "task.list" then
+			cb({ tasks = { { id = "t-live", title = "Live task", status = "running" } } }, nil)
+			return true
+		end
+		return false
+	end
+	st5:handlePush("bridge", { kind = "status", state = "connected" })
+	eq(st5.bridgeConnected, true, "status push connected sets store.bridgeConnected = true")
+	eq(s5.offline, false, "status push connected clears state.offline")
+	eq(s5.lastError, nil, "status push connected clears lastError")
+
+	st5:handlePush("mission", { seq = 42, type = "task.upsert", task = { id = "t-live", title = "Live task", status = "running" } })
+	eq(s5.lastSeq, 42, "lastSeq advanced to 42")
+
+	-- TIMEOUT error on requestSnapshot must mark store and state offline and preserve lastError.
+	mb5.responder = function(method, _params, cb)
+		if method == "task.list" then
+			cb(nil, { message = "request timed out: task.list", code = "TIMEOUT" })
+			return true
+		end
+		return false
+	end
+	st5:requestSnapshot(s5, nil)
+	eq(s5.offline, true, "TIMEOUT error from requestSnapshot marks state.offline = true")
+	eq(s5.bridgeConnected, false, "TIMEOUT error marks state.bridgeConnected = false")
+	eq(st5.bridgeConnected, false, "TIMEOUT error marks store.bridgeConnected = false")
+	eq(s5.lastError, "request timed out: task.list", "TIMEOUT error sets state.lastError")
+
+	-- Reconnect push must re-subscribe active channels with afterSeq = 42 and refresh snapshots.
+	local resubCalls = {}
+	local snapCount = 0
+	mb5.responder = function(method, params, cb)
+		if method == "bridge.subscribe" then
+			table.insert(resubCalls, params)
+			cb({ ok = true, subscribed = true }, nil)
+			return true
+		end
+		if method == "task.list" then
+			snapCount += 1
+			cb({ tasks = { { id = "t-live", title = "Live task", status = "running" } } }, nil)
+			return true
+		end
+		return false
+	end
+	st5:handlePush("bridge", { kind = "status", state = "reconnected" })
+	truthy(#resubCalls >= 1, "reconnected push re-subscribes active channels")
+	eq(resubCalls[1].channel, "mission", "re-subscribed mission channel")
+	eq(resubCalls[1].params.afterSeq, 42, "re-subscription carries afterSeq = lastSeq (42)")
+	truthy(snapCount >= 1, "reconnected push refreshes snapshot")
+	eq(s5.offline, false, "state returns online after reconnect")
+	eq(s5.bridgeConnected, true, "bridgeConnected returns true after reconnect")
+	st5:unmountBlock(s5, cx5)
+
+	-- B. bridge-client.luau: starts disconnected on spawn, intercepts status pushes, fails pending on disconnect,
+	-- and preserves backward compatibility on first valid RPC response.
+	local bridgeClient = require("../src/bridge-client")
+	local origProcess = tern.process
+	local origTimer = tern.timer
+	local origNow = tern.now
+	local origLog = tern.log
+	local spawnedOpts = nil
+	local writtenLines = {}
+	local fakeNow = 100
+	tern.now = function()
+		fakeNow += 1
+		return fakeNow
+	end
+	tern.log = { debug = function() end }
+	tern.timer = function(_ms, _fn)
+		return { cancel = function() end }
+	end
+	tern.process = {
+		spawn = function(_argv, opts)
+			spawnedOpts = opts
+			return {
+				pid = 4242,
+				write = function(_self, s)
+					table.insert(writtenLines, s)
+				end,
+				close_stdin = function() end,
+				kill = function() end,
+			}
+		end,
+	}
+
+	local statusEvents = {}
+	local pushedEvents = {}
+	local bc = bridgeClient.create({
+		argv = { "wb-stdio-bridge", "--socket", "/tmp/fake.sock" },
+		onStatus = function(connected, info)
+			table.insert(statusEvents, { connected = connected, info = info })
+		end,
+		onPush = function(ch, data)
+			table.insert(pushedEvents, { channel = ch, data = data })
+		end,
+	})
+	bc:connect()
+	eq(bc:isConnected(), false, "bridge-client stays disconnected immediately after spawnProcess")
+	truthy(#statusEvents >= 1 and statusEvents[#statusEvents].connected == false, "spawnProcess notifies disconnected/connecting status")
+
+	-- Queue an RPC and simulate a disconnected status push -> must fail pending immediately with BRIDGE_DISCONNECTED.
+	local pendingErr = nil
+	local reqId1 = bc:request("task.list", { limit = 5 }, function(_res, err)
+		pendingErr = err
+	end)
+	truthy(type(reqId1) == "string", "request returns id")
+	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected", reason = "socket_eof" } }))
+	truthy(pendingErr ~= nil and pendingErr.code == "BRIDGE_DISCONNECTED", "disconnected status push fails pending RPCs with BRIDGE_DISCONNECTED")
+	eq(bc:isConnected(), false, "isConnected remains false after disconnected push")
+	eq(#pushedEvents, 0, "status push intercepted and not forwarded to generic onPush")
+
+	-- Connected status push flips isConnected() to true and notifies listeners.
+	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "connected" } }))
+	eq(bc:isConnected(), true, "connected status push sets isConnected() = true")
+	eq(statusEvents[#statusEvents].connected, true, "onStatus notified true on connected push")
+
+	-- Reconnected status push after disconnect flips isConnected() back to true.
+	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected" } }))
+	eq(bc:isConnected(), false, "disconnected status push sets isConnected() = false")
+	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "reconnected" } }))
+	eq(bc:isConnected(), true, "reconnected status push sets isConnected() = true")
+
+	-- Backward compatibility: older bridge without status push flips connected=true on first valid RPC response,
+	-- while BRIDGE_DISCONNECTED error response keeps connected=false.
+	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected" } }))
+	local reqIdDown = bc:request("task.list", {}, function() end)
+	spawnedOpts.stdout(tern.json.encode({ id = reqIdDown, error = { code = "BRIDGE_DISCONNECTED", message = "down" } }))
+	eq(bc:isConnected(), false, "BRIDGE_DISCONNECTED error response does not mark bridge connected")
+
+	local gotCompatRes = nil
+	local reqIdCompat = bc:request("task.list", {}, function(res, _err)
+		gotCompatRes = res
+	end)
+	spawnedOpts.stdout(tern.json.encode({ id = reqIdCompat, result = { tasks = {} } }))
+	truthy(gotCompatRes ~= nil, "compat RPC response delivered")
+	eq(bc:isConnected(), true, "first valid RPC response flips isConnected() = true for legacy bridge compatibility")
+
+	bc:stop()
+	tern.process = origProcess
+	tern.timer = origTimer
+	tern.now = origNow
+	tern.log = origLog
+
+	-- C. Offline UI rendering for overview, attention, and Omni modal.
+	local attentionView = require("../views/attention")
+	local omniController = require("../window/omni-controller")
+	local omniUi = require("../omni")
+
+	local ovOffline = shared.createFakeUi()
+	overview.render(ovOffline.ui, {
+		activeTab = "overview",
+		tasks = {},
+		gates = {},
+		offline = true,
+		bridgeConnected = false,
+		lastError = "request timed out: task.list",
+	}, { shared = shared })
+	truthy(ovOffline.nodes["ov-offline"] ~= nil, "overview renders offline banner")
+	truthy(string.find(ovOffline.nodes["ov-offline"].text or "", "request timed out", 1, true) ~= nil, "overview offline banner surfaces lastError")
+	truthy(string.find(ovOffline.nodes["ov-empty-title"].text or "", "未连接", 1, true) ~= nil, "overview empty state shows offline copy instead of zero-task copy")
+	truthy(ovOffline.nodes["ov-empty-retry"] ~= nil, "overview offline empty state offers manual retry button")
+	eq(ovOffline.nodes["ov-empty-cta"], nil, "overview offline empty state hides new-task CTA")
+	eq(ovOffline.nodes["ov-stat-4-v"].text, "离线", "overview telemetry strip shows 离线")
+
+	local attOffline = shared.createFakeUi()
+	attentionView.render(attOffline.ui, {
+		activeTab = "attention",
+		attentionItems = {},
+		offline = true,
+		bridgeConnected = false,
+		lastError = "wb-server socket is disconnected",
+	}, { shared = shared })
+	truthy(attOffline.nodes["att-offline"] ~= nil, "attention renders offline banner")
+	truthy(string.find(attOffline.nodes["att-offline"].text or "", "socket is disconnected", 1, true) ~= nil, "attention offline banner surfaces lastError")
+	truthy(string.find(attOffline.nodes["att-empty-title"].text or "", "未连接", 1, true) ~= nil, "attention empty state replaces reassuring copy when offline")
+	truthy(attOffline.nodes["att-empty-retry"] ~= nil, "attention offline empty state offers manual retry button")
+	eq(attOffline.nodes["att-go-new"], nil, "attention offline empty state hides go-new button")
+	eq(attOffline.nodes["att-count-badge"].text, "离线", "attention count badge shows 离线 when offline and empty")
+
+	-- Retry buttons decode to refresh intent.
+	eq(vm.decodeIntent("ov-empty-retry", "click", "").kind, "refresh", "ov-empty-retry decodes to refresh")
+	eq(vm.decodeIntent("att-empty-retry", "click", "").kind, "refresh", "att-empty-retry decodes to refresh")
+
+	-- Omni controller blocks submission while offline; Omni UI renders offline header and disables submit.
+	local omniOffModel = omniController.newModel({
+		goal = "修复线上崩溃",
+		cwd = "/tmp/repo",
+		bridgeConnected = false,
+		offline = true,
+		lastError = "wb-server socket is disconnected",
+	})
+	eq(omniOffModel.offline, true, "omni model carries offline = true")
+	eq(omniOffModel.bridgeConnected, false, "omni model carries bridgeConnected = false")
+	local omniNext, omniAct = omniController.reduce(omniOffModel, { key = "omni-submit", ev = "click", value = "" })
+	eq(omniAct, "update", "omni submit blocked while offline")
+	truthy(omniNext.error ~= nil and string.find(omniNext.error, "未连接", 1, true) ~= nil, "omni offline submit sets offline error")
+
+	local omniFake = shared.createFakeUi()
+	omniUi.mount(omniFake.ui, omniOffModel)
+	truthy(string.find(omniFake.nodes["omni-conn"].text or "", "未连接", 1, true) ~= nil, "omni header renders offline copy when disconnected")
+	truthy(string.find(omniFake.nodes["omni-conn"].classes or "", "is-offline", 1, true) ~= nil, "omni header has is-offline class when disconnected")
+	eq(omniFake.nodes["omni-submit"].attrs.disabled, "true", "omni submit button disabled while offline")
+	eq(omniFake.nodes["omni-submit-warroom"].attrs.disabled, "true", "omni warroom submit button disabled while offline")
+
+	local omniOnModel = omniController.newModel({
+		goal = "修复线上崩溃",
+		cwd = "/tmp/repo",
+		bridgeConnected = true,
+		offline = false,
+	})
+	omniUi.update(omniFake.ui, omniOnModel)
+	eq(omniFake.nodes["omni-conn"].text, "Core 在线 · 自主闭环", "omni header renders online copy when connected")
+	truthy(omniFake.nodes["omni-submit"].attrs.disabled ~= "true", "omni submit button enabled when online")
+	truthy(string.find(omniFake.nodes["omni-submit"].classes or "", "is-disabled", 1, true) == nil, "omni submit button clears is-disabled when online")
+	eq(omniFake.nodes["omni-submit"].binds.click, true, "omni submit button binds click when online")
+end
+
 return { ok = true }

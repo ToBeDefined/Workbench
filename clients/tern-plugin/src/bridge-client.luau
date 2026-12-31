@@ -96,6 +96,23 @@ handleLine = function(self: any, line: string)
 		return
 	end
 	if msg.type == "push" then
+		if type(msg.data) == "table" and msg.data.kind == "status" then
+			local st = msg.data.state
+			if st == "disconnected" then
+				self.connected = false
+				failAllPending(self, {
+					message = tostring(msg.data.error or msg.data.message or "bridge socket disconnected"),
+					code = "BRIDGE_DISCONNECTED",
+					reasonCode = tostring(msg.data.reason or "bridge_disconnected"),
+				})
+				notifyStatus(self, false, msg.data)
+				return
+			elseif st == "connected" or st == "reconnected" then
+				self.connected = true
+				notifyStatus(self, true, msg.data)
+				return
+			end
+		end
 		if self.opts.onPush then
 			local pushOk, pushErr = pcall(self.opts.onPush, tostring(msg.channel or ""), msg.data)
 			if not pushOk then
@@ -105,6 +122,17 @@ handleLine = function(self: any, line: string)
 		return
 	end
 	if msg.id ~= nil then
+		local isBridgeDisconnected = type(msg.error) == "table" and msg.error.code == "BRIDGE_DISCONNECTED"
+		if isBridgeDisconnected then
+			if self.connected then
+				self.connected = false
+				notifyStatus(self, false, msg.error)
+			end
+		elseif not self.connected then
+			-- Backward compatibility with older wb-stdio-bridge binaries that do not emit status pushes.
+			self.connected = true
+			notifyStatus(self, true, { reason = "rpc_response" })
+		end
 		local key = tostring(msg.id)
 		local entry = self.pending[key]
 		if entry then
@@ -182,9 +210,9 @@ local function spawnProcess(self: any)
 		return
 	end
 	self.child = child
-	self.connected = true
+	self.connected = false
 	self.restartAttempt = 0
-	notifyStatus(self, true, { pid = child.pid })
+	notifyStatus(self, false, { reason = "connecting", pid = child.pid })
 	flushOutbox(self)
 end
 

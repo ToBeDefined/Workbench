@@ -386,7 +386,7 @@ function M.encodeUiEvent(ev)
 			return triple("evidence:" .. id, "open_report", id)
 		end
 
-		if key == "wb-refresh" or key == "refresh" then
+		if key == "wb-refresh" or key == "refresh" or key == "ov-empty-retry" or key == "att-empty-retry" then
 			return triple("wb-refresh", "refresh", "")
 		end
 		if key == "ov-new-task-btn" or key == "ov-empty-cta" then
@@ -555,6 +555,9 @@ function M.decodeIntent(key, evName, value)
 		return { kind = "select_tab", tab = "launch" }
 	end
 
+	if (key == "ov-empty-retry" or key == "att-empty-retry" or key == "wb-refresh") and name == "click" then
+		return { kind = "refresh" }
+	end
 	if name == "refresh" then
 		return { kind = "refresh" }
 	end

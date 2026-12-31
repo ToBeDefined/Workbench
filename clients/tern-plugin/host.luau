@@ -135,8 +135,8 @@ local function freshState(): MissionState
 		treeHashStatus = "",
 		mobile = { ios = {}, android = {} },
 		filter = "",
-		offline = false,
-		bridgeConnected = true,
+		offline = true,
+		bridgeConnected = false,
 		pendingGateIds = {},
 		gateNotes = {},
 		loading = true,
@@ -433,7 +433,7 @@ local def: BlockDef<MissionState> = {
 			mobile = state.mobile or { ios = {}, android = {} },
 			filter = tostring(state.filter or ""),
 			offline = state.offline == true,
-			bridgeConnected = state.bridgeConnected ~= false,
+			bridgeConnected = state.bridgeConnected == true,
 			pendingGateIds = state.pendingGateIds or {},
 			gateNotes = state.gateNotes or {},
 			loading = state.loading == true,
@@ -567,22 +567,34 @@ pcall(tern.on, "message", function(ev: any, _cx: any)
 		local replyState = { done = false }
 		local tasksOut: { [string]: any } = {}
 		local gatesOut: { [string]: any } = {}
+		local lastErrOut: string? = nil
 		local remaining = 2
 		local function finishOne()
 			remaining -= 1
 			if remaining == 0 then
-				safeReplyOnce(ev, replyState, { tasks = tasksOut, gates = gatesOut, bridgeConnected = sharedBridge ~= nil and sharedBridge:isConnected() })
+				local connected = sharedBridge ~= nil and sharedBridge:isConnected()
+				safeReplyOnce(ev, replyState, {
+					tasks = tasksOut,
+					gates = gatesOut,
+					bridgeConnected = connected,
+					offline = not connected,
+					lastError = lastErrOut,
+				})
 			end
 		end
-		requestBridgeRpc("task.list", { limit = 50 }, function(res: any, _err: any)
+		requestBridgeRpc("task.list", { limit = 50 }, function(res: any, err: any)
 			if type(res) == "table" and type(res.tasks) == "table" then
 				tasksOut = res.tasks
+			elseif err ~= nil and lastErrOut == nil then
+				lastErrOut = tostring(type(err) == "table" and (err.message or err.code) or err)
 			end
 			finishOne()
 		end)
-		requestBridgeRpc("gate.list", { limit = 100 }, function(res: any, _err: any)
+		requestBridgeRpc("gate.list", { limit = 100 }, function(res: any, err: any)
 			if type(res) == "table" and type(res.gates) == "table" then
 				gatesOut = res.gates
+			elseif err ~= nil and lastErrOut == nil then
+				lastErrOut = tostring(type(err) == "table" and (err.message or err.code) or err)
 			end
 			finishOne()
 		end)

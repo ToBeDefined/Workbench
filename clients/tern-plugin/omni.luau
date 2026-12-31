@@ -1,7 +1,8 @@
 --!nonstrict
 -- Restricted UI bundle for the Omni modal ([ui.omni]). Reuses shared beginTree/applyTree keyed reconciler.
 
-local shared = require("shared")
+local okShared, sharedMod = pcall(require, "shared")
+local shared = if okShared then sharedMod else require("./views/shared")
 
 local prevState = nil
 
@@ -26,9 +27,10 @@ local function draw(ui: any, model: any)
 	rec.el("omni-title", "omni-head", "h3")
 	rec.classes("omni-title", "wb-omni-title")
 	rec.text("omni-title", "下达给 Super-agent 的任务")
+	local offline = m.offline == true or m.bridgeConnected == false
 	rec.el("omni-conn", "omni-head", "span")
-	rec.classes("omni-conn", "wb-omni-conn")
-	rec.text("omni-conn", "Core 在线 · 自主闭环")
+	rec.classes("omni-conn", offline and "wb-omni-conn is-offline" or "wb-omni-conn")
+	rec.text("omni-conn", offline and "Core 未连接 · 离线" or "Core 在线 · 自主闭环")
 
 	local chips = type(m.chips) == "table" and m.chips or {}
 	if #chips > 0 then
@@ -94,33 +96,51 @@ local function draw(ui: any, model: any)
 	pill(rec, "omni-auto:A3", "omni-iso-row", "A3", au == "A3")
 	pill(rec, "omni-auto:A4", "omni-iso-row", "A4", au == "A4")
 
+	local errText = nil
 	if m.error ~= nil and tostring(m.error) ~= "" then
+		errText = tostring(m.error)
+	elseif offline then
+		local detail = (type(m.lastError) == "string" and m.lastError ~= "") and ("（" .. m.lastError .. "）") or ""
+		errText = "Core 当前未连接，恢复连接后即可发起任务" .. detail
+	end
+	if errText ~= nil then
 		rec.el("omni-error", "wb-omni-root", "p")
 		rec.classes("omni-error", "wb-omni-error")
-		rec.text("omni-error", tostring(m.error))
+		rec.text("omni-error", errText)
 	end
 
 	rec.el("omni-foot", "wb-omni-root", "div")
 	rec.classes("omni-foot", "wb-omni-foot")
 	rec.el("omni-hint", "omni-foot", "span")
 	rec.classes("omni-hint", "wb-omni-hint")
-	rec.text("omni-hint", "点击开始执行将调用模型 · Esc 关闭")
+	rec.text("omni-hint", offline and "Core 离线，暂时无法提交任务 · Esc 关闭" or "点击开始执行将调用模型 · Esc 关闭")
 	rec.el("omni-btns", "omni-foot", "div")
 	rec.classes("omni-btns", "wb-omni-btn-group")
 
 	pill(rec, "omni-cancel", "omni-btns", "取消", false)
 	local busy = m.busy == true
+	local disabled = busy or offline
 	rec.el("omni-submit", "omni-btns", "button")
 	rec.attr("omni-submit", "type", "button")
-	rec.classes("omni-submit", busy and "wb-omni-primary is-disabled" or "wb-omni-primary")
-	rec.text("omni-submit", busy and "正在启动…" or "开始执行")
-	rec.bind("omni-submit", "click")
+	if disabled then
+		rec.attr("omni-submit", "disabled", "true")
+	end
+	rec.classes("omni-submit", disabled and "wb-omni-primary is-disabled" or "wb-omni-primary")
+	rec.text("omni-submit", busy and "正在启动…" or (offline and "Core 离线" or "开始执行"))
+	if not disabled then
+		rec.bind("omni-submit", "click")
+	end
 
 	rec.el("omni-submit-warroom", "omni-btns", "button")
 	rec.attr("omni-submit-warroom", "type", "button")
-	rec.classes("omni-submit-warroom", busy and "wb-omni-secondary is-disabled" or "wb-omni-secondary")
+	if disabled then
+		rec.attr("omni-submit-warroom", "disabled", "true")
+	end
+	rec.classes("omni-submit-warroom", disabled and "wb-omni-secondary is-disabled" or "wb-omni-secondary")
 	rec.text("omni-submit-warroom", "执行并开作战室")
-	rec.bind("omni-submit-warroom", "click")
+	if not disabled then
+		rec.bind("omni-submit-warroom", "click")
+	end
 
 	prevState = shared.applyTree(ui, prevState, ctx)
 end
