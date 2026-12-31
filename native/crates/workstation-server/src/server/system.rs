@@ -2,7 +2,7 @@ use super::ConnAuth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use super::security::{
-    check_remote_verify_commands, is_readable_setting_key, is_writable_setting_key,
+    check_remote_verify_commands, check_writable_setting_key, is_readable_setting_key,
     reject_remote_driver_overrides, reject_remote_mobile_build_override,
     reject_remote_pool_reset_cmd, reject_remote_workflow_spec_overrides,
 };
@@ -499,9 +499,7 @@ impl RpcCapabilityModule for SystemCapability {
                 "settings.set" => {
                     need_scope(auth, "local:control")?;
                     let key = params.get("key").and_then(Value::as_str).unwrap_or("");
-                    if !is_writable_setting_key(key) {
-                        return Err(RpcError::forbidden("setting key not in allowlist"));
-                    }
+                    check_writable_setting_key(auth, key)?;
                     let val = params.get("value").and_then(Value::as_str).unwrap_or("");
                     state.store.meta_set(key, val).await?;
                     Ok(json!({ "ok": true }))
@@ -918,69 +916,101 @@ async fn resolve_pool_import_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ServerConfig;
-    use crate::db::Db;
-    use crate::gitlab::GitlabClient;
-    use crate::hub::Hub;
-    use crate::store::Store;
-    use crate::supervisor::Supervisor;
-    use tokio::sync::watch;
+    use crate::server::registry::{local_test_auth, remote_test_auth};
 
-    async fn make_test_state(home: std::path::PathBuf) -> Arc<AppState> {
-        std::fs::create_dir_all(&home).unwrap();
-        let hub = Arc::new(Hub::new());
-        let db = Db::open(&home.join("test.db")).await.unwrap();
-        let store = Store::new(db, hub.clone());
-        let supervisor = Arc::new(Supervisor::new(home.clone(), None));
-        let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
-        let auth = crate::auth::AuthManager::load_or_init(store.clone(), &home);
-        let (shutdown_tx, _) = watch::channel(false);
-        let config = ServerConfig {
-            home: home.clone(),
-            socket_path: home.join("workstation.sock"),
-            ..Default::default()
+    #[tokio::test]
+    async fn system_health_enforces_scope_and_redacts_paths_on_remote() {
+        let (_dir, state) = AppState::for_test().await;
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
         };
-        Arc::new(AppState {
-            config,
-            store,
-            hub,
-            supervisor,
-            gitlab,
-            auth,
-            started_at: now_ms(),
-            shutdown_tx,
-        })
+        let local_resp = SYSTEM_CAPABILITY
+            .dispatch(&local_ctx, "system.health", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(local_resp["ok"], true);
+        assert!(local_resp.get("socketPath").is_some());
+        assert!(local_resp.get("home").is_some());
+
+        let remote_read = remote_test_auth(&["local:read"]);
+        let remote_ctx = RpcContext {
+            state: &state,
+            auth: &remote_read,
+        };
+        let remote_resp = SYSTEM_CAPABILITY
+            .dispatch(&remote_ctx, "system.health", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(remote_resp["ok"], true);
+        assert!(remote_resp.get("socketPath").is_none());
+        assert!(remote_resp.get("home").is_none());
+
+        let no_scope = remote_test_auth(&["task:read"]);
+        let denied_ctx = RpcContext {
+            state: &state,
+            auth: &no_scope,
+        };
+        let err = SYSTEM_CAPABILITY
+            .dispatch(&denied_ctx, "system.health", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
     }
 
-    fn remote_control_auth() -> ConnAuth {
-        ConnAuth {
-            scopes: vec!["local:control".into(), "local:read".into()],
-            full: false,
-            principal: "remote-tester".into(),
-            peer: "ws:127.0.0.1".into(),
-        }
-    }
+    #[tokio::test]
+    async fn settings_get_and_set_enforce_key_allowlists() {
+        let (_dir, state) = AppState::for_test().await;
+        let auth = local_test_auth();
+        let ctx = RpcContext {
+            state: &state,
+            auth: &auth,
+        };
 
-    fn local_full_auth() -> ConnAuth {
-        ConnAuth {
-            scopes: vec!["*".into()],
-            full: true,
-            principal: "local".into(),
-            peer: "uds".into(),
-        }
+        SYSTEM_CAPABILITY
+            .dispatch(
+                &ctx,
+                "settings.set",
+                json!({ "key": "ui.defaultTab", "value": "missions" }),
+            )
+            .await
+            .unwrap();
+        let got = SYSTEM_CAPABILITY
+            .dispatch(&ctx, "settings.get", json!({ "key": "ui.defaultTab" }))
+            .await
+            .unwrap();
+        assert_eq!(got["value"], "missions");
+
+        let bad_write = SYSTEM_CAPABILITY
+            .dispatch(
+                &ctx,
+                "settings.set",
+                json!({ "key": "gitlab.baseUrl", "value": "https://evil.example" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_write.code, "POLICY_DENIED");
+
+        let bad_read = SYSTEM_CAPABILITY
+            .dispatch(&ctx, "settings.get", json!({ "key": "auth.secret" }))
+            .await
+            .unwrap_err();
+        assert_eq!(bad_read.code, "POLICY_DENIED");
     }
 
     #[tokio::test]
     async fn remote_pool_import_rejects_reset_cmd_and_unregistered_paths() {
+        let (_dir, state) = AppState::for_test().await;
         let tmp = tempfile::tempdir().unwrap();
-        let state = make_test_state(tmp.path().join("home")).await;
         let registered = tmp.path().join("registered_ws");
         let unregistered = tmp.path().join("unregistered_ws");
         std::fs::create_dir_all(&registered).unwrap();
         std::fs::create_dir_all(&unregistered).unwrap();
 
-        let local_auth = local_full_auth();
-        let remote_auth = remote_control_auth();
+        let local_auth = local_test_auth();
+        let remote_auth = remote_test_auth(&["local:control", "local:read"]);
 
         // Seed a registered workspace root locally with a safe resetCmd.
         let local_ctx = RpcContext {
@@ -1101,8 +1131,8 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn remote_pool_import_reuses_existing_slot_through_symlinked_root() {
+        let (_dir, state) = AppState::for_test().await;
         let tmp = tempfile::tempdir().unwrap();
-        let state = make_test_state(tmp.path().join("home")).await;
         // Mirror macOS /var -> /private/var by placing the workspace behind a symlinked parent.
         let real_root = tmp.path().join("private_root");
         let link_root = tmp.path().join("alias_root");
@@ -1111,8 +1141,8 @@ mod tests {
         std::os::unix::fs::symlink(&real_root, &link_root).unwrap();
         let aliased_ws = link_root.join("registered_ws");
 
-        let local_auth = local_full_auth();
-        let remote_auth = remote_control_auth();
+        let local_auth = local_test_auth();
+        let remote_auth = remote_test_auth(&["local:control", "local:read"]);
         let local_ctx = RpcContext {
             state: &state,
             auth: &local_auth,

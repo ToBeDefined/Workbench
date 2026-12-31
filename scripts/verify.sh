@@ -108,14 +108,8 @@ echo "==> [4/8] cargo test native workspace (native crates unit tests + workstat
 cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=4
 
 echo "==> [5/8] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
-if grep -qiE 'quickjs|nsh-js' < <(cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} --edges normal); then
-  echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
-  exit 1
-fi
-if grep -rn "web_view(" apps/desktop/src apps/desktop/crates/workstation-ui-kit/src; then
-  echo "FAIL: WebView element constructed in desktop or ui-kit src" >&2
-  exit 1
-fi
+bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$REPO/apps/desktop/Cargo.toml" ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"}
+bash "$REPO/scripts/desktop-purity-check.sh" source
 (
   cd apps/desktop
   WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=1
@@ -125,10 +119,35 @@ echo "==> [6/8] Build Workstation.app (profile: $APP_PROFILE, pure Rust NSH, zer
 bash apps/desktop/scripts/build-app.sh "--$APP_PROFILE" "$REPO/dist/desktop"
 APP_DIR="$REPO/dist/desktop/Workstation.app"
 codesign --verify --verbose=1 "$APP_DIR"
-if otool -L "$APP_DIR/Contents/MacOS/Workstation" | grep -E 'WebKit|JavaScriptCore'; then
-  echo "FAIL: packaged Workstation binary links WebKit or JavaScriptCore" >&2
+bash "$REPO/scripts/desktop-purity-check.sh" binary "$APP_DIR/Contents/MacOS/Workstation"
+
+EXPECTED_DESKTOP_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO/apps/desktop/Cargo.toml" <<'PY'
+import pathlib, sys, tomllib
+data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(data["package"]["version"])
+PY
+)"
+PLIST_SHORT_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$APP_DIR/Contents/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    plist = plistlib.load(f)
+assert plist.get("CFBundleVersion"), "CFBundleVersion must be non-empty"
+print(plist.get("CFBundleShortVersionString", ""))
+PY
+)"
+if [ "$PLIST_SHORT_VERSION" != "$EXPECTED_DESKTOP_VERSION" ]; then
+  echo "FAIL: Info.plist CFBundleShortVersionString ('$PLIST_SHORT_VERSION') != apps/desktop/Cargo.toml ('$EXPECTED_DESKTOP_VERSION')" >&2
   exit 1
 fi
+VERSION_OUT="$("$APP_DIR/Contents/MacOS/Workstation" --version)"
+echo "  .app --version output: $VERSION_OUT"
+case "$VERSION_OUT" in
+  "workstation-desktop $EXPECTED_DESKTOP_VERSION "*) ;;
+  *)
+    echo "FAIL: .app --version output ('$VERSION_OUT') does not match expected version '$EXPECTED_DESKTOP_VERSION'" >&2
+    exit 1
+    ;;
+esac
 
 SOCK="$TMP/workstation.sock"
 mkdir -p "$TMP/home"
