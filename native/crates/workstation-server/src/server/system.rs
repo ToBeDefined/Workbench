@@ -2,8 +2,9 @@ use super::ConnAuth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use super::security::{
-    check_remote_verify_commands, is_allowed_setting_key, reject_remote_driver_overrides,
-    reject_remote_mobile_build_override, reject_remote_workflow_spec_overrides,
+    check_remote_verify_commands, is_readable_setting_key, is_writable_setting_key,
+    reject_remote_driver_overrides, reject_remote_mobile_build_override,
+    reject_remote_workflow_spec_overrides,
 };
 use crate::AppState;
 use crate::drivers;
@@ -87,13 +88,13 @@ impl RpcCapabilityModule for SystemCapability {
                 }
 
                 "workstation.overview" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
                     Ok(read_model::build_overview(state, limit).await)
                 }
 
                 "workstation.mission" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("taskId")
                         .and_then(Value::as_str)
@@ -107,7 +108,7 @@ impl RpcCapabilityModule for SystemCapability {
                 }
 
                 "events.subscribe" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let sub_id = new_id("sub");
                     Ok(json!({ "subscriptionId": sub_id, "subscribed": true, "ack": true }))
                 }
@@ -338,46 +339,12 @@ impl RpcCapabilityModule for SystemCapability {
                         .await
                 }
 
-                "auth.stepUp" => {
-                    if auth.peer == "uds" {
-                        // Local step-up returns elevated token bound to optional jwk
-                        return state
-                            .auth
-                            .create_token(
-                                "stepup",
-                                vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
-                                Some(5 * 60_000),
-                                params.get("jwk").cloned(),
-                                "step_up",
-                            )
-                            .await;
-                    }
-                    let code = params.get("totpCode").and_then(Value::as_str).unwrap_or("");
-                    let secret = state.config.totp_secret_hex.as_deref().ok_or_else(|| {
-                        RpcError::new(
-                            "STEP_UP_UNAVAILABLE",
-                            "TOTP step-up secret not configured on server",
-                        )
-                    })?;
-                    if !state.auth.verify_totp(secret, code) {
-                        return Err(RpcError::forbidden("invalid TOTP code"));
-                    }
-                    state
-                        .auth
-                        .create_token(
-                            &format!("stepup:{}", auth.principal),
-                            vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
-                            Some(5 * 60_000),
-                            params.get("jwk").cloned(),
-                            "step_up",
-                        )
-                        .await
-                }
+                "auth.stepUp" => handle_auth_step_up(state, &params, auth).await,
 
                 "settings.get" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "settings:read")?;
                     let key = params.get("key").and_then(Value::as_str).unwrap_or("");
-                    if !is_allowed_setting_key(key) {
+                    if !is_readable_setting_key(key) {
                         return Err(RpcError::forbidden("setting key not in allowlist"));
                     }
                     Ok(json!({ "key": key, "value": state.store.meta_get(key).await }))
@@ -385,7 +352,7 @@ impl RpcCapabilityModule for SystemCapability {
                 "settings.set" => {
                     need_scope(auth, "local:control")?;
                     let key = params.get("key").and_then(Value::as_str).unwrap_or("");
-                    if !is_allowed_setting_key(key) {
+                    if !is_writable_setting_key(key) {
                         return Err(RpcError::forbidden("setting key not in allowlist"));
                     }
                     let val = params.get("value").and_then(Value::as_str).unwrap_or("");
@@ -399,6 +366,58 @@ impl RpcCapabilityModule for SystemCapability {
             }
         })
     }
+}
+
+async fn handle_auth_step_up(
+    state: &Arc<AppState>,
+    params: &Value,
+    auth: &ConnAuth,
+) -> RpcResult<Value> {
+    if auth.peer == "uds" {
+        // Local step-up returns elevated token bound to optional jwk
+        return state
+            .auth
+            .create_token(
+                "stepup",
+                vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
+                Some(5 * 60_000),
+                params.get("jwk").cloned(),
+                "step_up",
+            )
+            .await;
+    }
+    need_scope(auth, "gate:resolve")?;
+    let ip_key = auth.peer.strip_prefix("ws:").unwrap_or(&auth.peer);
+    let principal_key = format!("stepup:{}", auth.principal);
+    if state.auth.is_ip_locked(ip_key) || state.auth.is_ip_locked(&principal_key) {
+        return Err(
+            RpcError::new("RATE_LIMITED", "too many failed step-up attempts").with_reason("locked"),
+        );
+    }
+    let code = params.get("totpCode").and_then(Value::as_str).unwrap_or("");
+    let secret = state.config.totp_secret_hex.as_deref().ok_or_else(|| {
+        RpcError::new(
+            "STEP_UP_UNAVAILABLE",
+            "TOTP step-up secret not configured on server",
+        )
+    })?;
+    if !state.auth.verify_totp(secret, code) {
+        state.auth.record_auth_failure(ip_key);
+        state.auth.record_auth_failure(&principal_key);
+        return Err(RpcError::forbidden("invalid or replayed TOTP code"));
+    }
+    state.auth.record_auth_success(ip_key);
+    state.auth.record_auth_success(&principal_key);
+    state
+        .auth
+        .create_token(
+            &format!("stepup:{}", auth.principal),
+            vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
+            Some(5 * 60_000),
+            params.get("jwk").cloned(),
+            "step_up",
+        )
+        .await
 }
 
 async fn handle_workstation_launch(
@@ -454,7 +473,14 @@ async fn handle_workstation_launch(
     for sp in
         crate::verify::extract_script_protected_paths(&req.verify_commands, Path::new(cwd_for_prot))
     {
-        if !req.protected_paths.contains(&sp) {
+        let already = req.protected_paths.iter().any(|existing| {
+            let mut norm = existing.as_str();
+            while let Some(rest) = norm.strip_prefix("./") {
+                norm = rest;
+            }
+            norm == sp
+        });
+        if !already {
             req.protected_paths.push(sp);
         }
     }

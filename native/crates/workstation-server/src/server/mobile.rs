@@ -37,7 +37,7 @@ impl RpcCapabilityModule for MobileCapability {
             let auth = ctx.auth;
             match method {
                 "mobile.devices" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "evidence:read")?;
                     let tools = crate::mobile::MobileToolBins::from(&state.config);
                     Ok(crate::mobile::list_mobile_devices(
                         &state.store,
@@ -47,7 +47,7 @@ impl RpcCapabilityModule for MobileCapability {
                     .await)
                 }
                 "mobile.runs" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "evidence:read")?;
                     let tid = params
                         .get("taskId")
                         .and_then(Value::as_str)
@@ -56,7 +56,7 @@ impl RpcCapabilityModule for MobileCapability {
                     Ok(json!({ "runs": state.store.list_mobile_runs(tid, lim).await }))
                 }
                 "mobile.artifact" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "evidence:read")?;
                     let pstr = params
                         .get("path")
                         .and_then(Value::as_str)

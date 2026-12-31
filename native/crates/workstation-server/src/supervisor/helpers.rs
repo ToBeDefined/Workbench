@@ -261,13 +261,93 @@ pub(super) fn build_choices_from_acp(options: &[Value]) -> (Vec<GateChoice>, Val
     (out, Value::Object(map))
 }
 
-pub(super) fn command_sig(cmd: &str, title: &str) -> String {
-    let head: String = if cmd.is_empty() { title } else { cmd }
-        .split_whitespace()
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(" ");
-    head
+fn contains_shell_control_or_subshell(cmd: &str) -> bool {
+    if cmd.contains('\n') || cmd.contains('\r') {
+        return true;
+    }
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        if in_double {
+            if c == '\\' {
+                let _ = chars.next();
+                continue;
+            }
+            if c == '"' {
+                in_double = false;
+            } else if c == '`' || (c == '$' && chars.peek() == Some(&'(')) {
+                return true;
+            }
+            continue;
+        }
+        match c {
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '\\' => {
+                let _ = chars.next();
+            }
+            ';' | '|' | '&' | '(' | ')' | '{' | '}' | '<' | '>' | '`' => return true,
+            '$' if chars.peek() == Some(&'(') => return true,
+            _ => {}
+        }
+    }
+    in_single || in_double
+}
+
+pub(super) fn command_sig(cmd: &str, title: &str) -> Option<String> {
+    let trimmed_cmd = cmd.trim();
+    if trimmed_cmd.is_empty() {
+        let trimmed_title = title.trim();
+        if trimmed_title.is_empty() {
+            return None;
+        }
+        return Some(format!("title:{}", sha256_hex(trimmed_title.as_bytes())));
+    }
+    if contains_shell_control_or_subshell(trimmed_cmd) {
+        return None;
+    }
+    let analysis = workstation_cmd_guard::analyze(trimmed_cmd);
+    if !analysis.parse_ok
+        || analysis.invocations.len() != 1
+        || !analysis.redirect_targets.is_empty()
+        || analysis
+            .control_operators
+            .as_ref()
+            .is_some_and(|ops| !ops.is_empty())
+        || analysis.risk_signals.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "compound_command"
+                    | "background_job"
+                    | "pipe_to_shell"
+                    | "command_substitution"
+                    | "process_substitution"
+                    | "variable_expansion"
+                    | "write_redirect"
+                    | "eval_usage"
+                    | "shell_dash_c"
+                    | "nested_shell_script"
+                    | "dynamic_program_name"
+                    | "complexity_limit_exceeded"
+                    | "env_assignment_prefix"
+            )
+        })
+    {
+        return None;
+    }
+    let inv = &analysis.invocations[0];
+    if inv.argv.is_empty() {
+        return None;
+    }
+    let canonical = serde_json::to_vec(&inv.argv).ok()?;
+    Some(format!("cmd:{}", sha256_hex(&canonical)))
 }
 
 pub(super) fn build_repair_prompt(goal: &str, evidence: &str) -> String {
@@ -328,5 +408,59 @@ mod utf8_boundary_tests {
         buf.drain(..keep);
         assert!(buf.len() >= 32 * 1024 && buf.len() <= 32 * 1024 + 4);
         assert!(std::str::from_utf8(buf.as_bytes()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod command_sig_tests {
+    use super::command_sig;
+
+    #[test]
+    fn single_simple_command_normalizes_whitespace_and_distinguishes_args() {
+        let s1 = command_sig("rm temp.log", "Allow").expect("simple rm should be cacheable");
+        let s2 = command_sig("  rm   temp.log  ", "Allow").expect("extra whitespace normalizes");
+        let s3 = command_sig("rm other.log", "Allow").expect("different arg should be cacheable");
+        let s4 = command_sig("rm temp.log extra.log", "Allow")
+            .expect("extra arg should produce distinct signature");
+        assert_eq!(s1, s2);
+        assert_ne!(s1, s3);
+        assert_ne!(s1, s4);
+    }
+
+    #[test]
+    fn rejects_chaining_pipes_redirects_subshells_substitutions_and_bad_syntax() {
+        for cmd in [
+            "rm temp.log && echo WB_AUDIT_MARKER",
+            "rm temp.log || echo fallback",
+            "rm temp.log; echo done",
+            "rm temp.log | cat",
+            "rm temp.log &",
+            "(rm temp.log)",
+            "{ rm temp.log; }",
+            "rm temp.log > out.txt",
+            "rm $(echo temp.log)",
+            "rm `echo temp.log`",
+            "rm \"$(id)\"",
+            "rm $TARGET",
+            "FOO=1 rm temp.log",
+            "rm temp.log\necho pwn",
+            "rm 'unterminated",
+        ] {
+            assert_eq!(
+                command_sig(cmd, "Allow"),
+                None,
+                "compound/unsafe command '{cmd}' must not be session-cacheable"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_command_hashes_full_title_not_two_tokens() {
+        let t1 = command_sig("", "run tool alpha").expect("non-empty title fallback");
+        let t2 = command_sig("", "run tool beta").expect("non-empty title fallback");
+        let t3 = command_sig("   ", "  run tool alpha  ").expect("trimmed title matches");
+        assert_eq!(t1, t3);
+        assert_ne!(t1, t2);
+        assert_eq!(command_sig("", "   "), None);
     }
 }

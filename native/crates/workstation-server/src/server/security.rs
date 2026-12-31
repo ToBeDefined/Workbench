@@ -3,10 +3,17 @@ use crate::drivers;
 use crate::types::{RpcError, RpcResult};
 use serde_json::Value;
 
-pub(super) fn is_allowed_setting_key(k: &str) -> bool {
+pub(super) fn is_readable_setting_key(k: &str) -> bool {
     matches!(
         k,
         "gitlab.baseUrl" | "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel"
+    )
+}
+
+pub(super) fn is_writable_setting_key(k: &str) -> bool {
+    matches!(
+        k,
+        "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel"
     )
 }
 

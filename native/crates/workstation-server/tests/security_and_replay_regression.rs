@@ -183,9 +183,10 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
     // A2: read-only token attempts escalation through bridge.subscribe & snapshotMethod
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        let expected_htu = format!("http://{}/", addr);
         ws.send(WsMsg::Text(json!({
             "id": "login", "method": "auth.login",
-            "params": { "token": tok_a, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_esc_a"), "htu": "/workstation" }
+            "params": { "token": tok_a, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_esc_a"), "htu": expected_htu }
         }).to_string().into())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
@@ -254,9 +255,10 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
     // A3: token without read scope cannot subscribe to events via bridge
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        let expected_htu = format!("http://{}/", addr);
         ws.send(WsMsg::Text(json!({
             "id": "loginB", "method": "auth.login",
-            "params": { "token": tok_b, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_esc_b"), "htu": "/workstation" }
+            "params": { "token": tok_b, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_esc_b"), "htu": expected_htu }
         }).to_string().into())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
         ws.send(WsMsg::Text(json!({
@@ -852,9 +854,10 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
     // 2) Authenticated remote token without read scope must be rejected with POLICY_DENIED.
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        let expected_htu = format!("http://{}/", addr);
         ws.send(WsMsg::Text(json!({
             "id": "login-g", "method": "auth.login",
-            "params": { "token": tok_gate_only, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_g"), "htu": "/workstation" }
+            "params": { "token": tok_gate_only, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_live_g"), "htu": expected_htu }
         }).to_string().into())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
@@ -873,9 +876,10 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
     //    and forwarded hub push frames include `_topic`.
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        let expected_htu = format!("http://{}/", addr);
         ws.send(WsMsg::Text(json!({
             "id": "login-r", "method": "auth.login",
-            "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_r"), "htu": "/workstation" }
+            "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_live_r"), "htu": expected_htu }
         }).to_string().into())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
@@ -1008,14 +1012,15 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
 
     // Connect over remote WS and authenticate.
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    let expected_htu = format!("http://{}/", addr);
     ws.send(WsMsg::Text(
         json!({
             "id": "login",
             "method": "auth.login",
             "params": {
                 "token": tok,
-                "dpop": make_dpop(&sk, "WS", "/workstation", "jti_remote_cmd_guard_1"),
-                "htu": "/workstation"
+                "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_remote_cmd_guard_1"),
+                "htu": expected_htu
             }
         })
         .to_string()
@@ -1631,19 +1636,20 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
         .is_err()
     );
 
-    // Mint a remote read-only token (task:read)
+    // Mint a remote read-only token (local:read, which implies repo:read + system.health)
     let sk = SigningKey::from_bytes(&[19u8; 32]);
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let jwk =
         json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
     let tok_read = local.request("auth.createToken", json!({
-        "principalId": "remote-reader", "scopes": ["task:read"], "ttlMs": 600_000, "jwk": jwk
+        "principalId": "remote-reader", "scopes": ["local:read"], "ttlMs": 600_000, "jwk": jwk
     }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
 
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    let expected_htu = format!("http://{}/", addr);
     ws.send(WsMsg::Text(json!({
         "id": "login", "method": "auth.login",
-        "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_repo_confine"), "htu": "/workstation" }
+        "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_repo_confine"), "htu": expected_htu }
     }).to_string().into())).await.unwrap();
     assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 

@@ -53,7 +53,7 @@ impl RpcCapabilityModule for TaskCapability {
             let auth = ctx.auth;
             match method {
                 "task.list" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
                     let status = params
                         .get("status")
@@ -83,7 +83,7 @@ impl RpcCapabilityModule for TaskCapability {
                 }
 
                 "thread.list" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params.get("taskId").and_then(Value::as_str);
                     let mut threads = Vec::new();
                     if let Some(tid) = tid {
@@ -111,7 +111,7 @@ impl RpcCapabilityModule for TaskCapability {
                 }
 
                 "task.get" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("taskId")
                         .or_else(|| params.get("id"))
@@ -160,7 +160,7 @@ impl RpcCapabilityModule for TaskCapability {
                 }
 
                 "task.checkpoints" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("taskId")
                         .or_else(|| params.get("id"))
@@ -221,7 +221,7 @@ impl RpcCapabilityModule for TaskCapability {
                 }
 
                 "gate.list" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "gate:read")?;
                     let status = params
                         .get("status")
                         .and_then(Value::as_str)
@@ -277,7 +277,7 @@ impl RpcCapabilityModule for TaskCapability {
                 }
 
                 "context.preview" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let target = params
                         .get("targetDriverKind")
                         .or_else(|| params.get("targetDriver"))
@@ -295,7 +295,7 @@ impl RpcCapabilityModule for TaskCapability {
                 }
 
                 "context.events" | "events.history" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let mut tid = params
                         .get("taskId")
                         .and_then(Value::as_str)

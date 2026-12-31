@@ -649,9 +649,10 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         .to_string();
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", "jti_cp_1");
+        let expected_htu = format!("http://{}/", addr);
+        let proof = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_cp_1");
         ws.send(WsMsg::Text(
-            json!({ "id": "l1", "method": "auth.login", "params": { "token": t_read_only, "dpop": proof, "htu": "/workstation" } })
+            json!({ "id": "l1", "method": "auth.login", "params": { "token": t_read_only, "dpop": proof, "htu": expected_htu } })
                 .to_string().into(),
         ))
         .await
@@ -701,9 +702,10 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         .to_string();
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", "jti_cp_2");
+        let expected_htu = format!("http://{}/", addr);
+        let proof = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_cp_2");
         ws.send(WsMsg::Text(
-            json!({ "id": "l2", "method": "auth.login", "params": { "token": t_local_read, "dpop": proof, "htu": "/workstation" } })
+            json!({ "id": "l2", "method": "auth.login", "params": { "token": t_local_read, "dpop": proof, "htu": expected_htu } })
                 .to_string().into(),
         ))
         .await

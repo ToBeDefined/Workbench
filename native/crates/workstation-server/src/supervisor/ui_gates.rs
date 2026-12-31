@@ -177,7 +177,9 @@ impl Supervisor {
 
             let session_ok = decide.risk_class != "critical"
                 && decide.risk_class != "high"
-                && rt.allowed_signatures.lock().contains(&sig);
+                && sig
+                    .as_ref()
+                    .is_some_and(|s| rt.allowed_signatures.lock().contains(s));
             if (decide.allowed_without_gate || session_ok)
                 && let Some(opt_id) = pick_acp_option(&options, true)
             {
@@ -242,11 +244,14 @@ impl Supervisor {
                             .unwrap_or("")
                             .to_lowercase();
                         if is_allow
+                            && decide.risk_class != "high"
+                            && decide.risk_class != "critical"
                             && (choice_id == "allow_session"
                                 || kind_l.contains("always")
                                 || kind_l.contains("session"))
+                            && let Some(ref s) = sig
                         {
-                            rt.allowed_signatures.lock().insert(sig);
+                            rt.allowed_signatures.lock().insert(s.clone());
                         }
                         if let Some(opt) = ent.get("optionId").and_then(Value::as_str) {
                             responder.reply_acp(
@@ -436,7 +441,9 @@ impl Supervisor {
             let sig = command_sig(&best_cmd, &title);
             if dec.risk_class != "critical"
                 && dec.risk_class != "high"
-                && rt.allowed_signatures.lock().contains(&sig)
+                && sig
+                    .as_ref()
+                    .is_some_and(|s| rt.allowed_signatures.lock().contains(s))
             {
                 self.reply_omp_allow(responder, &id, method, &options);
                 return;
@@ -521,8 +528,9 @@ impl Supervisor {
                                 if res.choice.as_deref() == Some("allow_session")
                                     && dec.risk_class != "high"
                                     && dec.risk_class != "critical"
+                                    && let Some(ref s) = sig
                                 {
-                                    rt.allowed_signatures.lock().insert(sig);
+                                    rt.allowed_signatures.lock().insert(s.clone());
                                 }
                                 self.reply_omp_allow(responder, &id, method, &options);
                             } else {

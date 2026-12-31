@@ -54,7 +54,7 @@ impl RpcCapabilityModule for WorkflowCapability {
             let auth = ctx.auth;
             match method {
                 "workflow.nodes" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("taskId")
                         .and_then(Value::as_str)
@@ -66,7 +66,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.getGraph" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("taskId")
                         .and_then(Value::as_str)
@@ -167,7 +167,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.listTemplates" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let q: workstation_protocol::TemplateListQuery =
                         serde_json::from_value(params.clone()).map_err(|e| {
                             RpcError::invalid(format!("listTemplates 参数格式错误: {}", e))
@@ -179,7 +179,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.getTemplate" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let id = params
                         .get("id")
                         .or_else(|| params.get("templateId"))
@@ -251,7 +251,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.listTemplateVersions" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("templateId")
                         .or_else(|| params.get("id"))
@@ -263,7 +263,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.getTemplateVersion" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("templateId")
                         .or_else(|| params.get("id"))
@@ -339,7 +339,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.validate" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let req: workstation_protocol::WorkflowValidateRequest =
                         serde_json::from_value(params.clone())
                             .map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
@@ -369,7 +369,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.diff" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let req: workstation_protocol::WorkflowDiffRequest =
                         serde_json::from_value(params.clone())
                             .map_err(|e| RpcError::invalid(format!("diff 参数格式错误: {}", e)))?;
@@ -416,7 +416,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.history" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("taskId")
                         .and_then(Value::as_str)
@@ -426,7 +426,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                 }
 
                 "workflow.getVersion" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "task:read")?;
                     let tid = params
                         .get("taskId")
                         .and_then(Value::as_str)

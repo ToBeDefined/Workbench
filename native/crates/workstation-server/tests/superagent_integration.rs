@@ -872,11 +872,12 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     }
 
     // 2. Valid DPoP login -> allowed read scope, denied launch control scope
+    let expected_htu = format!("http://{}/", addr);
     let jti1 = "jti_unique_001";
-    let proof1 = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", jti1);
+    let proof1 = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, jti1);
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        ws.send(WsMsg::Text(json!({ "id": "a1", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": "/workstation" } }).to_string().into())).await.unwrap();
+        ws.send(WsMsg::Text(json!({ "id": "a1", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": expected_htu } }).to_string().into())).await.unwrap();
         let login_resp = recv_text(&mut ws).await;
         assert!(
             login_resp.contains("\"ok\":true"),
@@ -917,7 +918,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     // 3. Replay same jti rejected
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        ws.send(WsMsg::Text(json!({ "id": "a2", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": "/workstation" } }).to_string().into())).await.unwrap();
+        ws.send(WsMsg::Text(json!({ "id": "a2", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": expected_htu } }).to_string().into())).await.unwrap();
         let r = recv_text(&mut ws).await;
         assert!(
             r.contains("UNAUTHENTICATED"),
@@ -953,8 +954,8 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         let _ = sk2;
         // Use original token/jwk session
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        let proof_new = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", "jti_unique_login_002");
-        ws.send(WsMsg::Text(json!({ "id": "a3", "method": "auth.login", "params": { "token": token, "dpop": proof_new, "htu": "/workstation" } }).to_string().into())).await.unwrap();
+        let proof_new = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_unique_login_002");
+        ws.send(WsMsg::Text(json!({ "id": "a3", "method": "auth.login", "params": { "token": token, "dpop": proof_new, "htu": expected_htu } }).to_string().into())).await.unwrap();
         let _ = recv_text(&mut ws).await;
 
         // Token has gate:resolve scope but risk=high requires elevated step-up scope
@@ -969,7 +970,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         // Compute real RFC 6238 TOTP from configured hex secret
         let totp_code = compute_totp_hex(totp_hex, (now_ms() / 1000 / 30) as u64);
         ws.send(WsMsg::Text(
-            json!({ "id": "s1", "method": "auth.stepUp", "params": { "totpCode": totp_code } })
+            json!({ "id": "s1", "method": "auth.stepUp", "params": { "totpCode": totp_code, "jwk": jwk } })
                 .to_string()
                 .into(),
         ))
@@ -993,10 +994,10 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
             &sk,
             &jwk,
             "WS",
-            "/workstation",
+            &expected_htu,
             "jti_unique_stepup_login_003",
         );
-        ws2.send(WsMsg::Text(json!({ "id": "al", "method": "auth.login", "params": { "token": elevated_token, "dpop": proof_up, "htu": "/workstation" } }).to_string().into())).await.unwrap();
+        ws2.send(WsMsg::Text(json!({ "id": "al", "method": "auth.login", "params": { "token": elevated_token, "dpop": proof_up, "htu": expected_htu } }).to_string().into())).await.unwrap();
         let lr = recv_text(&mut ws2).await;
         assert!(
             lr.contains("\"ok\":true"),

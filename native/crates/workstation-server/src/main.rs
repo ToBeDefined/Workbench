@@ -47,6 +47,10 @@ struct ServeArgs {
     #[arg(long)]
     tls_key: Option<PathBuf>,
 
+    /// Optional public base URL for reverse-proxy deployments (used to derive expected DPoP htu; also reads WORKSTATION_PUBLIC_BASE_URL)
+    #[arg(long)]
+    public_base_url: Option<String>,
+
     /// Override TOTP secret (hex) for step-up authentication
     #[arg(long)]
     totp_secret_hex: Option<String>,
@@ -129,6 +133,12 @@ fn build_server_config(home: PathBuf, socket: PathBuf, args: &ServeArgs) -> Serv
         tls_cert: args.tls_cert.clone(),
         tls_key: args.tls_key.clone(),
         remote_enabled: remote,
+        public_base_url: args
+            .public_base_url
+            .clone()
+            .or_else(|| std::env::var("WORKSTATION_PUBLIC_BASE_URL").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
         totp_secret_hex: args.totp_secret_hex.clone(),
         allowed_workspace_roots: resolve_allowed_workspace_roots(&args.allowed_workspace_roots),
         ..Default::default()

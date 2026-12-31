@@ -46,7 +46,7 @@ impl RpcCapabilityModule for GitopsCapability {
             let auth = ctx.auth;
             match method {
                 "repo.diff" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "repo:read")?;
                     let cwd_str = params
                         .get("cwd")
                         .or_else(|| params.get("repoPath"))
@@ -158,7 +158,7 @@ impl RpcCapabilityModule for GitopsCapability {
                 }
 
                 "repo.tree" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "repo:read")?;
                     let cwd = params
                         .get("cwd")
                         .or_else(|| params.get("repoPath"))
@@ -171,7 +171,7 @@ impl RpcCapabilityModule for GitopsCapability {
                     crate::gitops::repo_tree(&canon_cwd, sub, lim, &state.config.home).await
                 }
                 "repo.file" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "repo:read")?;
                     let cwd = params
                         .get("cwd")
                         .or_else(|| params.get("repoPath"))
@@ -186,7 +186,7 @@ impl RpcCapabilityModule for GitopsCapability {
                     crate::gitops::repo_read_file(&canon_cwd, rel, &state.config.home).await
                 }
                 "gitlab.listMrs" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "gitlab:read")?;
                     let pid = params
                         .get("projectId")
                         .or_else(|| params.get("project"))
@@ -199,7 +199,7 @@ impl RpcCapabilityModule for GitopsCapability {
                 }
 
                 "gitlab.getMrDiff" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "gitlab:read")?;
                     let pid = params
                         .get("projectId")
                         .and_then(Value::as_str)
@@ -240,7 +240,7 @@ impl RpcCapabilityModule for GitopsCapability {
                 }
 
                 "gitlab.getConfig" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "gitlab:read")?;
                     Ok(state.gitlab.public_config().await)
                 }
                 "gitlab.setConfig" => {
@@ -264,18 +264,18 @@ impl RpcCapabilityModule for GitopsCapability {
                     Ok(state.gitlab.public_config().await)
                 }
                 "gitlab.testConnection" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "gitlab:read")?;
                     state.gitlab.test_connection().await
                 }
                 "gitlab.listProjects" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "gitlab:read")?;
                     state
                         .gitlab
                         .list_projects(params.get("search").and_then(Value::as_str))
                         .await
                 }
                 "gitlab.getMr" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "gitlab:read")?;
                     let pid = params
                         .get("projectId")
                         .and_then(Value::as_str)
@@ -288,7 +288,7 @@ impl RpcCapabilityModule for GitopsCapability {
                 }
 
                 "mr.list" => {
-                    need_scope(auth, "local:read")?;
+                    need_scope(auth, "gitlab:read")?;
                     if let Some(pid) = params.get("projectId").and_then(Value::as_str) {
                         return state
                             .gitlab

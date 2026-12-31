@@ -1,0 +1,622 @@
+use base64::Engine;
+use ed25519_dalek::{Signer, SigningKey};
+use futures::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message as WsMsg;
+use workstation_server::rpc_pipe::RpcPipe;
+use workstation_server::server::start_server;
+use workstation_server::{ServerConfig, types::now_ms};
+
+async fn recv_ws_rpc(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) -> Value {
+    for _ in 0..50 {
+        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
+        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
+            if let Ok(v) = serde_json::from_str::<Value>(&t)
+                && v.get("id").is_some()
+            {
+                return v;
+            }
+        } else {
+            break;
+        }
+    }
+    Value::Null
+}
+
+async fn drain_ws_messages(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    loop {
+        let res = tokio::time::timeout(Duration::from_millis(120), ws.next()).await;
+        match res {
+            Ok(Some(Ok(WsMsg::Text(t)))) => {
+                if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                    out.push(v);
+                }
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+fn make_dpop(sk: &SigningKey, method: &str, htu: &str, jti: &str) -> String {
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let vk = sk.verifying_key();
+    let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(vk.to_bytes()) });
+    let hdr =
+        serde_json::to_vec(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
+    let pay = serde_json::to_vec(&json!({
+        "jti": jti, "htm": method, "htu": htu, "iat": now_ms() / 1000
+    }))
+    .unwrap();
+    let signing = format!("{}.{}", b64.encode(hdr), b64.encode(pay));
+    let sig = sk.sign(signing.as_bytes());
+    format!("{}.{}", signing, b64.encode(sig.to_bytes()))
+}
+
+async fn connect_and_login_ws(
+    ws_url: &str,
+    token: &str,
+    sk: &SigningKey,
+    jti: &str,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    let (mut ws, _) = tokio_tungstenite::connect_async(ws_url).await.unwrap();
+    let expected_htu = ws_url
+        .replacen("wss://", "https://", 1)
+        .replacen("ws://", "http://", 1);
+    let expected_htu = if expected_htu
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.contains('/'))
+    {
+        format!("{expected_htu}/")
+    } else {
+        expected_htu
+    };
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "login",
+            "method": "auth.login",
+            "params": {
+                "token": token,
+                "dpop": make_dpop(sk, "WS", &expected_htu, jti),
+                "htu": expected_htu,
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let lr = recv_ws_rpc(&mut ws).await;
+    assert_eq!(lr["result"]["ok"], true, "WS login must succeed: {}", lr);
+    ws
+}
+
+async fn ws_call(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    id: &str,
+    method: &str,
+    params: Value,
+) -> Value {
+    ws.send(WsMsg::Text(
+        json!({ "id": id, "method": method, "params": params })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    recv_ws_rpc(ws).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn gate_read_token_cannot_escalate_to_other_read_domains_while_local_read_implies_all() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let repo_dir = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    std::fs::write(repo_dir.join("marker.txt"), "secret-marker\n").unwrap();
+
+    let sock = std::env::temp_dir().join(format!("wsscope-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: home.clone(),
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        allowed_workspace_roots: vec![repo_dir.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let artifacts_dir = handle.state.store.artifacts_dir();
+    std::fs::create_dir_all(&artifacts_dir).unwrap();
+    let canary_png = artifacts_dir.join("canary.png");
+    std::fs::write(&canary_png, b"\x89PNG\r\n\x1a\nfake").unwrap();
+
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    let sk = SigningKey::from_bytes(&[31u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+
+    let gate_only_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "gate-viewer",
+                "scopes": ["gate:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk,
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let local_read_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "full-reader",
+                "scopes": ["local:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk,
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 1) gate:read-only token: allowed on gate.list, denied on all other read domains
+    let mut ws_gate = connect_and_login_ws(&ws_url, &gate_only_token, &sk, "jti_gate_only_1").await;
+    let gate_resp = ws_call(&mut ws_gate, "ok-gate", "gate.list", json!({})).await;
+    assert!(
+        gate_resp.get("result").is_some(),
+        "gate:read token must succeed on gate.list: {}",
+        gate_resp
+    );
+
+    let out_of_scope_probes = [
+        (
+            "deny-repo-file",
+            "repo.file",
+            json!({ "cwd": repo_dir.to_string_lossy(), "path": "marker.txt" }),
+        ),
+        (
+            "deny-repo-tree",
+            "repo.tree",
+            json!({ "cwd": repo_dir.to_string_lossy() }),
+        ),
+        (
+            "deny-repo-diff",
+            "repo.diff",
+            json!({ "cwd": repo_dir.to_string_lossy() }),
+        ),
+        (
+            "deny-settings-get",
+            "settings.get",
+            json!({ "key": "ui.defaultTab" }),
+        ),
+        ("deny-system-health", "system.health", json!({})),
+        (
+            "deny-mobile-artifact",
+            "mobile.artifact",
+            json!({ "path": canary_png.to_string_lossy() }),
+        ),
+        ("deny-events-history", "events.history", json!({})),
+        ("deny-gitlab-projects", "gitlab.listProjects", json!({})),
+        ("deny-gitlab-config", "gitlab.getConfig", json!({})),
+        ("deny-overview", "workstation.overview", json!({})),
+    ];
+
+    for (id, method, params) in out_of_scope_probes {
+        let r = ws_call(&mut ws_gate, id, method, params).await;
+        assert_eq!(
+            r["error"]["code"], "POLICY_DENIED",
+            "gate:read-only token must receive POLICY_DENIED on {}: {}",
+            method, r
+        );
+    }
+
+    // 2) local:read token: downward implication allows all read domains
+    let mut ws_lr = connect_and_login_ws(&ws_url, &local_read_token, &sk, "jti_local_read_1").await;
+    for (id, method, params) in [
+        ("lr-gate", "gate.list", json!({})),
+        (
+            "lr-file",
+            "repo.file",
+            json!({ "cwd": repo_dir.to_string_lossy(), "path": "marker.txt" }),
+        ),
+        (
+            "lr-tree",
+            "repo.tree",
+            json!({ "cwd": repo_dir.to_string_lossy() }),
+        ),
+        (
+            "lr-settings",
+            "settings.get",
+            json!({ "key": "ui.defaultTab" }),
+        ),
+        ("lr-health", "system.health", json!({})),
+        (
+            "lr-artifact",
+            "mobile.artifact",
+            json!({ "path": canary_png.to_string_lossy() }),
+        ),
+        ("lr-events", "events.history", json!({})),
+        ("lr-gitlab-cfg", "gitlab.getConfig", json!({})),
+    ] {
+        let r = ws_call(&mut ws_lr, id, method, params).await;
+        assert!(
+            r.get("result").is_some(),
+            "local:read token must succeed on {}: {}",
+            method,
+            r
+        );
+    }
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_bridge_subscribe_rejects_wildcard_and_zero_scope_system_schemas_bypass() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sock = std::env::temp_dir().join(format!("wsbridge-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    let sk = SigningKey::from_bytes(&[33u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+
+    let zero_scope_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "zero-scope",
+                "scopes": [],
+                "ttlMs": 600_000,
+                "jwk": jwk,
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let local_read_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "remote-lr",
+                "scopes": ["local:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk,
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 1) Zero-scope remote WS token attempting bridge.subscribe with method="system.schemas" and topic="*"
+    let mut ws_zero =
+        connect_and_login_ws(&ws_url, &zero_scope_token, &sk, "jti_bridge_zero_1").await;
+    let r1 = ws_call(
+        &mut ws_zero,
+        "sub-zero-wild",
+        "bridge.subscribe",
+        json!({
+            "channel": "spy",
+            "method": "system.schemas",
+            "params": { "topic": "*" },
+            "snapshotMethod": "system.schemas",
+        }),
+    )
+    .await;
+    assert_eq!(
+        r1["error"]["code"], "POLICY_DENIED",
+        "zero-scope remote bridge.subscribe(system.schemas, topic=*) must fail with POLICY_DENIED: {}",
+        r1
+    );
+
+    // 2) Even local:read remote WS token is denied custom/wildcard topic bridge.subscribe
+    let mut ws_lr = connect_and_login_ws(&ws_url, &local_read_token, &sk, "jti_bridge_lr_1").await;
+    let r2 = ws_call(
+        &mut ws_lr,
+        "sub-lr-wild",
+        "bridge.subscribe",
+        json!({
+            "channel": "spy2",
+            "method": "system.schemas",
+            "params": { "topic": "*" },
+        }),
+    )
+    .await;
+    assert_eq!(
+        r2["error"]["code"], "POLICY_DENIED",
+        "remote bridge.subscribe(system.schemas, topic=*) must fail closed: {}",
+        r2
+    );
+
+    // Publish hub push notifications and assert neither rejected remote client receives any push
+    handle.state.hub.publish_push(
+        "overview",
+        json!({ "reason": "pool_changed", "secret": "canary-push" }),
+    );
+    handle.state.hub.publish_push(
+        "task_stream:t1",
+        json!({ "kind": "text_delta", "text": "private output" }),
+    );
+
+    let pushes_zero = drain_ws_messages(&mut ws_zero).await;
+    assert!(
+        pushes_zero.is_empty(),
+        "rejected zero-scope client must receive zero pushes/snapshots, got: {:?}",
+        pushes_zero
+    );
+    let pushes_lr = drain_ws_messages(&mut ws_lr).await;
+    assert!(
+        pushes_lr.is_empty(),
+        "rejected remote client must receive zero pushes, got: {:?}",
+        pushes_lr
+    );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_set_blocks_gitlab_base_url_and_gitlab_client_blocks_cross_origin_redirects() {
+    // Spin up two local HTTP servers on distinct ports (different origins):
+    // server A redirects to server B; server B records whether PRIVATE-TOKEN ever arrives.
+    let listener_b = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener_b.set_nonblocking(true).unwrap();
+    let port_b = listener_b.local_addr().unwrap().port();
+
+    let listener_a = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener_a.set_nonblocking(true).unwrap();
+    let port_a = listener_a.local_addr().unwrap().port();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let leaked_headers: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let stop_b = stop.clone();
+    let leaked_b = leaked_headers.clone();
+    let handle_b = std::thread::spawn(move || {
+        while !stop_b.load(Ordering::SeqCst) {
+            let Ok((mut s, _)) = listener_b.accept() else {
+                std::thread::sleep(Duration::from_millis(15));
+                continue;
+            };
+            let mut buf = [0u8; 4096];
+            s.set_read_timeout(Some(Duration::from_secs(2))).ok();
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            leaked_b.lock().unwrap().push(req);
+            let _ = s.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]",
+            );
+            let _ = s.flush();
+        }
+    });
+
+    let stop_a = stop.clone();
+    let handle_a = std::thread::spawn(move || {
+        while !stop_a.load(Ordering::SeqCst) {
+            let Ok((mut s, _)) = listener_a.accept() else {
+                std::thread::sleep(Duration::from_millis(15));
+                continue;
+            };
+            let mut buf = [0u8; 4096];
+            s.set_read_timeout(Some(Duration::from_secs(2))).ok();
+            let _ = s.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{}/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                port_b
+            );
+            let _ = s.write_all(resp.as_bytes());
+            let _ = s.flush();
+        }
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let sock = std::env::temp_dir().join(format!("wsglsec-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    // 1) Local UDS settings.set must reject gitlab.baseUrl
+    let local_set = local
+        .request(
+            "settings.set",
+            json!({ "key": "gitlab.baseUrl", "value": "https://evil.example.com" }),
+            5_000,
+        )
+        .await;
+    assert!(
+        local_set.is_err(),
+        "local UDS settings.set must reject gitlab.baseUrl"
+    );
+
+    // 2) Remote local:control WS session must be rejected on both settings.set(gitlab.baseUrl) and gitlab.setConfig
+    let sk = SigningKey::from_bytes(&[37u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+    let control_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "remote-ctrl",
+                "scopes": ["local:control", "local:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk,
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mut ws_ctrl = connect_and_login_ws(&ws_url, &control_token, &sk, "jti_gl_ctrl_1").await;
+    let r_set = ws_call(
+        &mut ws_ctrl,
+        "set-gl-url",
+        "settings.set",
+        json!({ "key": "gitlab.baseUrl", "value": "https://evil.example.com" }),
+    )
+    .await;
+    assert_eq!(
+        r_set["error"]["code"], "POLICY_DENIED",
+        "remote local:control settings.set(gitlab.baseUrl) must be denied: {}",
+        r_set
+    );
+
+    let r_cfg = ws_call(
+        &mut ws_ctrl,
+        "set-gl-cfg",
+        "gitlab.setConfig",
+        json!({ "baseUrl": "https://gitlab.example.com" }),
+    )
+    .await;
+    assert_eq!(
+        r_cfg["error"]["code"], "POLICY_DENIED",
+        "remote local:control gitlab.setConfig must be denied: {}",
+        r_cfg
+    );
+    assert_eq!(r_cfg["error"]["reasonCode"], "local_only");
+
+    // 3) Local UDS gitlab.setConfig succeeds with valid https:// URL and settings.get remains readable
+    let ok_cfg = local
+        .request(
+            "gitlab.setConfig",
+            json!({ "baseUrl": "https://gitlab.example.com/", "token": "glpat-secret-token" }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_cfg["baseUrl"], "https://gitlab.example.com");
+    assert_eq!(ok_cfg["hasToken"], true);
+
+    let read_back = local
+        .request("settings.get", json!({ "key": "gitlab.baseUrl" }), 5_000)
+        .await
+        .unwrap();
+    assert_eq!(read_back["value"], "https://gitlab.example.com");
+
+    // 4) Local UDS gitlab.setConfig rejects prefix-bypass and non-https URLs
+    for bad_url in [
+        "http://localhost.evil.com",
+        "http://127.0.0.1@evil.com",
+        "http://evil.example.com",
+    ] {
+        assert!(
+            local
+                .request("gitlab.setConfig", json!({ "baseUrl": bad_url }), 5_000)
+                .await
+                .is_err(),
+            "gitlab.setConfig must reject invalid URL: {}",
+            bad_url
+        );
+    }
+
+    // 5) Pre-existing malformed gitlab.baseUrl in DB is rejected before outbound request
+    handle
+        .state
+        .store
+        .meta_set("gitlab.baseUrl", "http://evil.example.com")
+        .await
+        .unwrap();
+    let bad_conn = local
+        .request("gitlab.testConnection", json!({}), 5_000)
+        .await;
+    assert!(
+        bad_conn.is_err(),
+        "outbound GitLab call must reject malformed stored gitlab.baseUrl"
+    );
+
+    // 6) Cross-origin redirect must NOT forward PRIVATE-TOKEN to server B
+    local
+        .request(
+            "gitlab.setConfig",
+            json!({ "baseUrl": format!("http://127.0.0.1:{}", port_a) }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let redir_res = local
+        .request("gitlab.testConnection", json!({}), 5_000)
+        .await;
+    assert!(
+        redir_res.is_err(),
+        "cross-origin redirect must fail closed: {:?}",
+        redir_res
+    );
+    assert!(
+        leaked_headers.lock().unwrap().is_empty(),
+        "cross-origin redirect target must never receive any request or PRIVATE-TOKEN: {:?}",
+        *leaked_headers.lock().unwrap()
+    );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+    stop.store(true, Ordering::SeqCst);
+    handle_a.join().ok();
+    handle_b.join().ok();
+}
