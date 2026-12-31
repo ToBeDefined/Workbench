@@ -8,6 +8,7 @@ pub struct PushBatchOutcome {
     pub dirty_overview: bool,
     pub dirty_mission: bool,
     pub status_conn: Option<bool>,
+    pub conn_error: Option<String>,
     pub opened: bool,
     pub any_events: bool,
 }
@@ -29,8 +30,14 @@ pub fn reduce_push_batch(
                     .and_then(Value::as_bool)
                     .or(out.status_conn);
             }
+            "workstation_nsh_error" => {
+                if let Some(err) = data.get("error").and_then(Value::as_str) {
+                    out.conn_error = Some(err.to_string());
+                }
+            }
             "workstation_nsh_open" => {
                 out.opened = true;
+                out.conn_error = Some(String::new());
                 out.dirty_overview = true;
                 out.dirty_mission = true;
             }
