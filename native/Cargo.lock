@@ -2201,6 +2201,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "workstation-application",
  "workstation-domain",

@@ -229,6 +229,177 @@ where
     )
 }
 
+pub fn btn_loading<F>(
+    label: impl Into<SharedString>,
+    busy_label: impl Into<SharedString>,
+    busy: Signal<bool>,
+    kind: BtnKind,
+    test_id: &str,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    btn_sized_loading(
+        label,
+        busy_label,
+        busy,
+        kind,
+        test_id,
+        t::typography::SIZE_CONTROL,
+        px(13.0),
+        px(7.0),
+        on_press,
+    )
+}
+
+pub fn btn_small_loading<F>(
+    label: impl Into<SharedString>,
+    busy_label: impl Into<SharedString>,
+    busy: Signal<bool>,
+    kind: BtnKind,
+    test_id: &str,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    btn_sized_loading(
+        label,
+        busy_label,
+        busy,
+        kind,
+        test_id,
+        t::typography::SIZE_SM,
+        px(10.0),
+        px(5.0),
+        on_press,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn btn_sized_loading<F>(
+    label: impl Into<SharedString>,
+    busy_label: impl Into<SharedString>,
+    busy: Signal<bool>,
+    kind: BtnKind,
+    test_id: &str,
+    font_size: f32,
+    pad_x: Points,
+    pad_y: Points,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    let label_s: SharedString = label.into();
+    let busy_s: SharedString = busy_label.into();
+    let base_bg = match kind {
+        BtnKind::Primary => t::accent(),
+        BtnKind::Secondary => t::btn_sec(),
+        BtnKind::Ghost => t::hover_tint(0.0),
+        BtnKind::Danger => t::bad().opacity(0.10),
+        BtnKind::Ok => t::ok().opacity(0.12),
+    };
+    let hover_bg = match kind {
+        BtnKind::Primary => t::accent_hover(),
+        BtnKind::Secondary => t::btn_sec_hover(),
+        BtnKind::Ghost => t::hover_tint(0.065),
+        BtnKind::Danger => t::bad().opacity(0.19),
+        BtnKind::Ok => t::ok().opacity(0.21),
+    };
+    let fg = match kind {
+        BtnKind::Primary => t::accent_ink(),
+        BtnKind::Secondary => t::text(),
+        BtnKind::Ghost => t::text_sec(),
+        BtnKind::Danger => t::tone_color("bad"),
+        BtnKind::Ok => t::tone_color("ok"),
+    };
+    let border_c = match kind {
+        BtnKind::Primary => t::primary_border(),
+        BtnKind::Secondary => t::border(),
+        BtnKind::Ghost => t::hover_tint(0.0),
+        BtnKind::Danger => t::bad().opacity(0.25),
+        BtnKind::Ok => t::ok().opacity(0.28),
+    };
+    let weight = match kind {
+        BtnKind::Primary => FontWeight::SEMIBOLD,
+        _ => FontWeight::MEDIUM,
+    };
+
+    let b = nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(t::spacing::SM))
+        .px(pad_x)
+        .py(pad_y)
+        .rounded(px(t::radii::INPUT))
+        .border_curve(BorderCurve::Continuous)
+        .bg(base_bg)
+        .border(px(1.0))
+        .border_color(border_c)
+        .cursor_pointer()
+        .disabled(move || busy.get())
+        .opacity(move || if busy.get() { 0.60_f32 } else { 1.0_f32 })
+        .accessibility_state(move || AccessibilityState {
+            busy: busy.get(),
+            disabled: busy.get(),
+            ..Default::default()
+        })
+        .transition_all()
+        .duration(160.0)
+        .ease_bezier(0.23, 1.0, 0.32, 1.0)
+        .hover(move |s| if busy.get() { s } else { s.bg(hover_bg) })
+        .focus_visible(|s| {
+            s.ring(px(t::FOCUS_RING_WIDTH_PX))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .active(move |s| {
+            if busy.get() {
+                s
+            } else {
+                s.scale(0.97).opacity(0.92)
+            }
+        })
+        .on_press(move || {
+            if !busy.get() {
+                on_press();
+            }
+        })
+        .child(when(
+            move || busy.get(),
+            move || {
+                view()
+                    .size(px(6.0))
+                    .rounded_full()
+                    .bg(fg)
+                    .animate_pulse()
+                    .flex_none()
+                    .into_element()
+            },
+        ))
+        .child(
+            text(move || {
+                if busy.get() {
+                    busy_s.clone()
+                } else {
+                    label_s.clone()
+                }
+            })
+            .text_size(px(font_size))
+            .font_weight(weight)
+            .text_color(fg)
+            .number_of_lines(1),
+        );
+    if test_id.is_empty() {
+        b
+    } else {
+        b.test_id(test_id)
+    }
+}
+
 fn btn_sized<F>(
     label: impl Into<SharedString>,
     kind: BtnKind,
