@@ -1258,7 +1258,7 @@ async fn detect_default_target_branch(cwd: &Path, remote: &str) -> String {
 }
 
 pub async fn repo_branch_info(cwd: &Path, task_hint: Option<&str>) -> RpcResult<RepoBranchInfo> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Ok(RepoBranchInfo {
             is_git_repo: false,
             branch: None,
@@ -1431,7 +1431,7 @@ fn parse_ahead_behind(out: &str) -> (i64, i64) {
 }
 
 pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoCommitResponse> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
         );
@@ -1588,7 +1588,7 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
 }
 
 pub async fn repo_push(cwd: &Path, req: &RepoPushRequest) -> RpcResult<RepoPushResponse> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
         );
@@ -1692,7 +1692,7 @@ pub async fn github_create_draft_pr(
     cwd: &Path,
     req: &GithubCreateDraftPrRequest,
 ) -> RpcResult<GithubCreateDraftPrResponse> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
         );
