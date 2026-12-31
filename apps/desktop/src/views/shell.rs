@@ -567,8 +567,10 @@ fn toast_overlay(st: Store) -> AnyElement {
                                 .text_color(t::text())
                                 .max_w(px(440.0)),
                         )
-                        .child(k::btn_small(
-                            "×",
+                        .child(k::icon_button(
+                            Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
+                            "关闭",
+                            "关闭提示",
                             k::BtnKind::Ghost,
                             "btn-dismiss-toast",
                             move || {

@@ -256,7 +256,15 @@ where
     }
 }
 
-pub fn text_field(
+pub fn field_label(label: impl Into<SharedString>) -> Text {
+    text(label.into())
+        .text_size(px(11.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t::text_sec())
+}
+
+fn text_field_inner(
+    label: &str,
     value: Signal<String>,
     placeholder: &str,
     test_id: &str,
@@ -264,6 +272,7 @@ pub fn text_field(
     height: f32,
 ) -> Input {
     nsh_base::input()
+        .label(label.to_string())
         .value(value)
         .placeholder(placeholder.to_string())
         .on_change(move |s: &str| value.set(s.to_string()))
@@ -290,6 +299,60 @@ pub fn text_field(
                 .ring_color(t::focus_ring())
         })
         .test_id(test_id)
+}
+
+pub fn labeled_text_field(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    multiline: bool,
+    height: f32,
+) -> View {
+    labeled_text_field_with(label, value, placeholder, test_id, multiline, height, |i| i)
+}
+
+pub fn labeled_text_field_with(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    multiline: bool,
+    height: f32,
+    configure: impl FnOnce(Input) -> Input,
+) -> View {
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(5.0))
+        .child(field_label(label.to_string()))
+        .child(configure(text_field_inner(
+            label,
+            value,
+            placeholder,
+            test_id,
+            multiline,
+            height,
+        )))
+}
+
+pub fn labeled_text_field_inline(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    test_id: &str,
+    height: f32,
+) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(field_label(label.to_string()).flex_none())
+        .child(
+            text_field_inner(label, value, placeholder, test_id, false, height)
+                .flex_1()
+                .min_w(px(0.0)),
+        )
 }
 
 pub fn select_pills(
@@ -483,10 +546,14 @@ pub fn modal_header(
                     v.child(text_label(subtitle.to_string(), 12.0, t::text_muted()))
                 }),
         )
-        .child(
-            btn("✕", BtnKind::Ghost, test_id, close)
-                .accessibility_label(Some(SharedString::from(close_label))),
-        )
+        .child(icon_button(
+            Some(icon_glyph("✕", t::text_sec(), 12.0).into_element()),
+            "关闭",
+            close_label,
+            BtnKind::Ghost,
+            test_id,
+            close,
+        ))
 }
 
 pub fn some_sh(s: impl Into<String>) -> Option<SharedString> {
@@ -502,6 +569,89 @@ pub fn interactive_row(test_id: &str, on_press: impl Fn() + 'static) -> nsh_base
                 .border_color(t::focus_ring())
         })
         .on_press(on_press);
+    if test_id.is_empty() {
+        b
+    } else {
+        b.test_id(test_id)
+    }
+}
+
+pub fn icon_button<F>(
+    icon: Option<AnyElement>,
+    visible_label: &str,
+    accessible_label: impl Into<SharedString>,
+    kind: BtnKind,
+    test_id: &str,
+    on_press: F,
+) -> nsh_base::ButtonElement
+where
+    F: Fn() + 'static,
+{
+    let base_bg = match kind {
+        BtnKind::Primary => t::accent(),
+        BtnKind::Secondary => t::btn_sec(),
+        BtnKind::Ghost => t::hover_tint(0.0),
+        BtnKind::Danger => t::bad().opacity(0.10),
+        BtnKind::Ok => t::ok().opacity(0.12),
+    };
+    let hover_bg = match kind {
+        BtnKind::Primary => t::accent_hover(),
+        BtnKind::Secondary => t::btn_sec_hover(),
+        BtnKind::Ghost => t::hover_tint(0.065),
+        BtnKind::Danger => t::bad().opacity(0.19),
+        BtnKind::Ok => t::ok().opacity(0.21),
+    };
+    let fg = match kind {
+        BtnKind::Primary => t::accent_ink(),
+        BtnKind::Secondary => t::text(),
+        BtnKind::Ghost => t::text_sec(),
+        BtnKind::Danger => t::tone_color("bad"),
+        BtnKind::Ok => t::tone_color("ok"),
+    };
+    let border_c = match kind {
+        BtnKind::Primary => t::primary_border(),
+        BtnKind::Secondary => t::border(),
+        BtnKind::Ghost => t::hover_tint(0.0),
+        BtnKind::Danger => t::bad().opacity(0.25),
+        BtnKind::Ok => t::ok().opacity(0.28),
+    };
+    let mut b = nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(5.0))
+        .px(px(8.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
+        .border_curve(BorderCurve::Continuous)
+        .bg(base_bg)
+        .border(px(1.0))
+        .border_color(border_c)
+        .cursor_pointer()
+        .accessibility_label(Some(accessible_label.into()))
+        .transition_all()
+        .duration(150.0)
+        .ease_bezier(0.23, 1.0, 0.32, 1.0)
+        .hover(move |s| s.bg(hover_bg))
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .active(|s| s.scale(0.97).opacity(0.92))
+        .on_press(on_press);
+    if let Some(ic) = icon {
+        b = b.child(ic);
+    }
+    if !visible_label.is_empty() {
+        b = b.child(
+            text(visible_label.to_string())
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(fg)
+                .number_of_lines(1),
+        );
+    }
     if test_id.is_empty() {
         b
     } else {
