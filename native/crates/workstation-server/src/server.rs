@@ -1,7 +1,7 @@
 use crate::gitlab::GitlabClient;
 use crate::drivers;
 use crate::hub::{has_scope, Hub};
-use crate::ndjson::{response_err, response_err_rpc, response_ok};
+use crate::ndjson::{response_err, response_err_rpc, response_ok, write_json_line, NdjsonReader};
 use crate::read_model;
 use crate::store::Store;
 use crate::supervisor::Supervisor;
@@ -17,12 +17,10 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
-
-const MAX_IN_LINE: usize = 32 * 1024 * 1024;
 
 pub struct ServerHandle {
     pub state: Arc<AppState>,
@@ -83,42 +81,18 @@ trait WireWrite: Send {
     fn send_value(&mut self, v: Value) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + '_>>;
 }
 
-struct NdjsonR<R> { r: tokio::io::ReadHalf<R>, pending: Vec<u8> }
+struct NdjsonR<R> { r: NdjsonReader<tokio::io::ReadHalf<R>> }
 struct NdjsonW<W> { w: tokio::io::WriteHalf<W> }
 
 impl<R: AsyncRead + Unpin + Send> WireRead for NdjsonR<R> {
     fn recv_value(&mut self) -> Pin<Box<dyn Future<Output = anyhow::Result<Option<Value>>> + Send + '_>> {
-        Box::pin(async move {
-            loop {
-                self.pending.clear();
-                loop {
-                    let mut b = [0u8; 1];
-                    let n = self.r.read(&mut b).await?;
-                    if n == 0 {
-                        if self.pending.is_empty() { return Ok(None); }
-                        break;
-                    }
-                    if b[0] == b'\n' { break; }
-                    if self.pending.len() >= MAX_IN_LINE { return Err(anyhow::anyhow!("line exceeds max")); }
-                    self.pending.push(b[0]);
-                }
-                if self.pending.iter().all(|x| x.is_ascii_whitespace()) { continue; }
-                let v: Value = serde_json::from_slice(&self.pending)?;
-                return Ok(Some(v));
-            }
-        })
+        Box::pin(async move { self.r.next_value().await })
     }
 }
 
 impl<W: AsyncWrite + Unpin + Send> WireWrite for NdjsonW<W> {
     fn send_value(&mut self, v: Value) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + '_>> {
-        Box::pin(async move {
-            let mut b = serde_json::to_vec(&v)?;
-            b.push(b'\n');
-            self.w.write_all(&b).await?;
-            self.w.flush().await?;
-            Ok(())
-        })
+        Box::pin(async move { write_json_line(&mut self.w, &v).await })
     }
 }
 
@@ -254,7 +228,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
                                 let st_c = st.clone();
                                 tokio::spawn(async move {
                                     let (r, w) = tokio::io::split(stream);
-                                    run_session(st_c, NdjsonR { r, pending: Vec::new() }, NdjsonW { w },
+                                    run_session(st_c, NdjsonR { r: NdjsonReader::new(r) }, NdjsonW { w },
                                         vec!["local:all".into(), "local:control".into()], true, "principal-local-uds".into(), "uds".into()).await;
                                 });
                             }
@@ -807,6 +781,48 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             Ok(json!({ "files": files, "patch": patch, "summary": summary }))
         }
 
+        "repo.stage" => {
+            need_scope(auth, "local:control")?;
+            let path = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
+            let cwd = if let Some(tid) = params.get("taskId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let t = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+                t.effective_cwd
+            } else if let Some(c) = params.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                c.to_string()
+            } else {
+                return Err(RpcError::invalid("taskId or cwd required"));
+            };
+            crate::gitops::repo_stage(Path::new(&cwd), path).await
+        }
+
+        "repo.unstage" => {
+            need_scope(auth, "local:control")?;
+            let path = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
+            let cwd = if let Some(tid) = params.get("taskId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let t = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+                t.effective_cwd
+            } else if let Some(c) = params.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                c.to_string()
+            } else {
+                return Err(RpcError::invalid("taskId or cwd required"));
+            };
+            crate::gitops::repo_unstage(Path::new(&cwd), path).await
+        }
+
+        "repo.discard" => {
+            need_scope(auth, "local:control")?;
+            let path = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
+            let (cwd, protected_paths) = if let Some(tid) = params.get("taskId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let t = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+                (t.effective_cwd, t.protected_paths)
+            } else if let Some(c) = params.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                (c.to_string(), Vec::new())
+            } else {
+                return Err(RpcError::invalid("taskId or cwd required"));
+            };
+            crate::gitops::repo_discard(Path::new(&cwd), path, &protected_paths).await
+        }
+
         "gitlab.listMrs" => {
             need_scope(auth, "local:read")?;
             let pid = params.get("projectId").or_else(|| params.get("project")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("projectId required"))?;
@@ -817,8 +833,8 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             need_scope(auth, "local:read")?;
             let pid = params.get("projectId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("projectId required"))?;
             let iid = params.get("iid").and_then(Value::as_i64).ok_or_else(|| RpcError::invalid("iid required"))?;
-            let files = state.gitlab.get_mr_diff_files(pid, iid).await?;
-            Ok(json!({ "files": files, "count": files.len() }))
+            let (files, patch, summary) = state.gitlab.get_mr_diff(pid, iid).await?;
+            Ok(json!({ "files": files, "count": files.len(), "patch": patch, "summary": summary }))
         }
 
         "gitlab.createDraftMr" => {

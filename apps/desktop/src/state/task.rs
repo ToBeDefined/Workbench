@@ -176,6 +176,11 @@ impl Store {
         self.diff_files.set(Vec::new());
         self.diff_patch.set(String::new());
         self.diff_summary.set(String::new());
+        self.diff_discard_target.set(String::new());
+        self.diff_discard_untracked.set(false);
+        self.diff_review_line_range.set(String::new());
+        self.diff_review_input.set(String::new());
+        self.diff_review_queue.set(Vec::new());
         self.mobile_sel_run.set(0);
         self.mobile_shot_uri.set(String::new());
         let m = self.ledger.get();

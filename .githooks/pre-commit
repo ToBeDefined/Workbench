@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Pre-commit hook for Workstation.
+# Inspects only staged files and fails fast on Rust formatting/clippy or shell/Python syntax errors.
+# Zero-Node, offline-ready, compatible with macOS bash 3.2+ and Linux bash.
+set -euo pipefail
+
+REPO="$(git rev-parse --show-toplevel)"
+cd "$REPO"
+
+check_native_rs=0
+check_desktop_rs=0
+staged_sh=()
+staged_py=()
+
+while IFS= read -r -d '' file; do
+  case "$file" in
+    native/*.rs)
+      check_native_rs=1
+      ;;
+    apps/desktop/*.rs)
+      check_desktop_rs=1
+      ;;
+    .githooks/pre-commit|*.sh)
+      staged_sh+=("$file")
+      ;;
+    *.py)
+      staged_py+=("$file")
+      ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+if [ "$check_native_rs" -eq 1 ]; then
+  echo "pre-commit: checking Rust formatting in native/Cargo.toml..."
+  if ! cargo fmt --manifest-path native/Cargo.toml --all -- --check; then
+    echo "pre-commit: Rust formatting check failed for native/Cargo.toml. Run 'make fmt' to fix." >&2
+    exit 1
+  fi
+
+  echo "pre-commit: running cargo clippy in native/Cargo.toml..."
+  if ! cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings; then
+    echo "pre-commit: cargo clippy failed for native/Cargo.toml." >&2
+    exit 1
+  fi
+fi
+
+if [ "$check_desktop_rs" -eq 1 ]; then
+  echo "pre-commit: checking Rust formatting in apps/desktop/Cargo.toml..."
+  if ! cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check; then
+    echo "pre-commit: Rust formatting check failed for apps/desktop/Cargo.toml. Run 'make fmt' to fix." >&2
+    exit 1
+  fi
+
+  echo "pre-commit: running cargo clippy in apps/desktop/Cargo.toml..."
+  if ! cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings; then
+    echo "pre-commit: cargo clippy failed for apps/desktop/Cargo.toml." >&2
+    exit 1
+  fi
+fi
+
+if [ "${#staged_sh[@]}" -gt 0 ]; then
+  has_shellcheck=0
+  if command -v shellcheck >/dev/null 2>&1; then
+    has_shellcheck=1
+  fi
+
+  for script in "${staged_sh[@]}"; do
+    echo "pre-commit: checking shell syntax ($script)..."
+    if ! bash -n "$script"; then
+      echo "pre-commit: bash syntax check failed for $script." >&2
+      exit 1
+    fi
+    if [ "$has_shellcheck" -eq 1 ]; then
+      echo "pre-commit: running shellcheck ($script)..."
+      if ! shellcheck "$script"; then
+        echo "pre-commit: shellcheck failed for $script." >&2
+        exit 1
+      fi
+    fi
+  done
+fi
+
+if [ "${#staged_py[@]}" -gt 0 ]; then
+  pycache_dir="$(mktemp -d)"
+  trap 'rm -rf "$pycache_dir"' EXIT
+
+  for script in "${staged_py[@]}"; do
+    echo "pre-commit: checking Python syntax ($script)..."
+    if ! PYTHONPYCACHEPREFIX="$pycache_dir" python3 -m py_compile "$script"; then
+      echo "pre-commit: python3 py_compile failed for $script." >&2
+      exit 1
+    fi
+  done
+fi

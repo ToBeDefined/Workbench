@@ -9,6 +9,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
     let st_omni = st.clone();
     let st_new = st.clone();
     let st_conn = st.clone();
+    let st_dot_sym = st.clone();
     let st_dot = st.clone();
     let st_mode = st.clone();
     let st_theme = st.clone();
@@ -66,6 +67,8 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                     k::interactive_row("badge-connection", move || st_conn.set_tab("settings"))
                         .flex_row()
                         .items_center()
+                        .min_h(px(k::MIN_POINTER_TARGET_PX))
+                        .min_w(px(k::MIN_POINTER_TARGET_PX))
                         .gap(px(6.0))
                         .px(px(9.0))
                         .py(px(4.5))
@@ -74,24 +77,42 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .border(px(1.0))
                         .border_color(t::hairline())
                         .hover(|s| s.bg(t::btn_sec_hover()))
-                        .child(view().size(px(6.5)).rounded_full().bg(move || {
-                            if !st_dot.connected.get() {
-                                t::bad()
-                            } else if st_dot.conn_mode.get() == "wss" {
-                                t::cyan()
-                            } else {
-                                t::ok()
-                            }
-                        }))
                         .child(
                             text(move || {
-                                k::sh(match st_mode.conn_mode.get().as_str() {
-                                    "wss" => "远程 WSS".to_string(),
-                                    _ => "本地 UDS".to_string(),
+                                k::sh(if st_dot_sym.connected.get() {
+                                    "●"
+                                } else {
+                                    "○"
                                 })
                             })
+                            .text_size(px(10.0))
+                            .text_color(move || {
+                                if !st_dot.connected.get() {
+                                    t::bad()
+                                } else if st_dot.conn_mode.get() == "wss" {
+                                    t::cyan()
+                                } else {
+                                    t::ok()
+                                }
+                            })
+                            .flex_none(),
+                        )
+                        .child(
+                            text(move || {
+                                let mode = match st_mode.conn_mode.get().as_str() {
+                                    "wss" => "远程 WSS",
+                                    _ => "本地 UDS",
+                                };
+                                let status = if st_mode.connected.get() {
+                                    "已连接"
+                                } else {
+                                    "未连接"
+                                };
+                                k::sh(format!("{mode} · {status}"))
+                            })
                             .text_size(px(11.0))
-                            .text_color(t::text_sec()),
+                            .text_color(t::text_sec())
+                            .number_of_lines(1),
                         ),
                 )
                 .child(omni_trigger(st_omni))

@@ -3748,7 +3748,6 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac",
- "http",
  "libc",
  "log",
  "nsh-base",

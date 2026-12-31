@@ -4,6 +4,17 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use std::sync::{Arc, OnceLock};
 
+pub const MIN_POINTER_TARGET_PX: f32 = 24.0;
+
+pub fn notice_tone_prefix(tone: &str) -> &'static str {
+    match tone {
+        "ok" => "✓ 成功",
+        "warn" => "! 警告",
+        "bad" => "× 错误",
+        _ => "i 提示",
+    }
+}
+
 pub fn sh(s: impl Into<String>) -> SharedString {
     s.into().into()
 }
@@ -128,7 +139,7 @@ pub fn icon_glyph(glyph: &str, color: AdaptiveColor, size: f32) -> Text {
         .flex_none()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BtnKind {
     Primary,
     Secondary,
@@ -763,4 +774,27 @@ pub fn status_pill_dynamic(status_fn: impl Fn() -> String + 'static) -> View {
                 .text_color(move || t::tone_color(crate::types::status_tone(&sf_col())))
                 .number_of_lines(1),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn min_pointer_target_meets_wcag_24px_floor() {
+        assert_eq!(MIN_POINTER_TARGET_PX, 24.0);
+        assert!(MIN_POINTER_TARGET_PX >= 24.0);
+    }
+
+    #[test]
+    fn notice_tone_prefix_maps_known_and_unknown_tones() {
+        assert_eq!(notice_tone_prefix("ok"), "✓ 成功");
+        assert_eq!(notice_tone_prefix("warn"), "! 警告");
+        assert_eq!(notice_tone_prefix("bad"), "× 错误");
+        assert_eq!(notice_tone_prefix("info"), "i 提示");
+        assert_eq!(notice_tone_prefix("accent"), "i 提示");
+        assert_eq!(notice_tone_prefix("cyan"), "i 提示");
+        assert_eq!(notice_tone_prefix(""), "i 提示");
+        assert_eq!(notice_tone_prefix("unknown-tone"), "i 提示");
+    }
 }
