@@ -114,6 +114,43 @@ make preflight
 bash scripts/verify.sh --ci
 ```
 
+## macOS Signing & Release Notarization
+
+`apps/desktop/scripts/build-app.sh` defaults to offline ad-hoc signing (`--sign - --timestamp=none`) so local installs (`scripts/install-local.sh`) and pull request CI (`scripts/verify.sh --ci`) work without Apple credentials or network access.
+
+Optional signing environment variables for `apps/desktop/scripts/build-app.sh`:
+
+- `CODESIGN_IDENTITY` — Signing identity. When unset or `-`, uses ad-hoc signing (`--force --sign - --timestamp=none`) and verifies with `codesign --verify --verbose=1`. When set to a Developer ID Application identity, signs with `--force --options runtime --timestamp`, applies entitlements, and verifies with `codesign --verify --deep --strict --verbose=2`.
+- `CODESIGN_ENTITLEMENTS` — Path to the entitlements plist. Defaults to `apps/desktop/assets/entitlements.plist` when `CODESIGN_IDENTITY` is set; set to `""` to omit `--entitlements`.
+- `CODESIGN_KEYCHAIN` — Optional keychain path passed to `codesign --keychain`.
+
+Required GitHub Actions secrets for `.github/workflows/release.yml` (`build-desktop` job):
+
+- `APPLE_CERTIFICATE_P12_BASE64` — Base64-encoded Developer ID Application `.p12` certificate.
+- `APPLE_CERTIFICATE_PASSWORD` — Password protecting the `.p12` certificate.
+- `APPLE_SIGNING_IDENTITY` — Developer ID Application identity string (for example, `Developer ID Application: Example Corp (TEAMID1234)`).
+- `APPLE_ID` — Apple ID email used with `xcrun notarytool submit`.
+- `APPLE_APP_SPECIFIC_PASSWORD` — App-specific password for `APPLE_ID`.
+- `APPLE_TEAM_ID` — 10-character Apple Developer Team ID.
+
+Tagged releases (`refs/tags/v*`) fail fast in `build-desktop` if any of these secrets are missing. Manual `workflow_dispatch` runs without secrets emit a warning and fall back to ad-hoc signing.
+
+Local signing and verification commands (macOS):
+
+```bash
+# Validate the minimal Hardened Runtime entitlements plist
+plutil -lint apps/desktop/assets/entitlements.plist
+
+# Build and sign Workstation.app with a local Developer ID identity
+CODESIGN_IDENTITY="Developer ID Application: Example Corp (TEAMID1234)" \
+  bash apps/desktop/scripts/build-app.sh --release
+
+# Verify code signature, Gatekeeper assessment, and stapled notarization ticket
+codesign --verify --deep --strict --verbose=2 dist/desktop/Workstation.app
+spctl --assess --type execute --verbose=4 dist/desktop/Workstation.app
+xcrun stapler validate dist/desktop/Workstation.app
+```
+
 ## Guardrails for Coding Agents
 
 - Run `make fmt` and `make lint` before pushing changes, and run the CI parity commands above for every workspace you touch.
