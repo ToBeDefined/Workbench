@@ -14,18 +14,23 @@ pub async fn build_capsule(
     task: &TaskRecord,
     target_driver_kind: &str,
 ) -> CapsuleBuild {
-    let hyps = store.list_hypotheses(&task.id).await.unwrap_or_default();
-    let decs = store.list_decisions(&task.id).await.unwrap_or_default();
-    let wus = store.list_work_units(&task.id).await.unwrap_or_default();
-    let vers = store
-        .list_verifications(&task.id, 10)
+    let inputs = store
+        .get_capsule_inputs(&task.id)
         .await
-        .unwrap_or_default();
-    let runs = store.recent_runs(&task.id, 12).await.unwrap_or_default();
-    let evs = store
-        .events_after(Some(task.id.clone()), 0, 500)
-        .await
-        .unwrap_or_default();
+        .unwrap_or_else(|_| crate::store::CapsuleInputs {
+            hypotheses: Vec::new(),
+            decisions: Vec::new(),
+            work_units: Vec::new(),
+            verifications: Vec::new(),
+            runs: Vec::new(),
+            event_count: 0,
+        });
+    let hyps = inputs.hypotheses;
+    let decs = inputs.decisions;
+    let wus = inputs.work_units;
+    let vers = inputs.verifications;
+    let runs = inputs.runs;
+    let event_count = inputs.event_count;
 
     let mut lines = Vec::new();
     lines.push(format!(
@@ -119,8 +124,8 @@ pub async fn build_capsule(
         ));
     }
 
-    let kept_count = 40i64.min(evs.len() as i64);
-    let omitted_count = ((evs.len() as i64) - kept_count).max(0);
+    let kept_count = 40i64.min(event_count);
+    let omitted_count = (event_count - kept_count).max(0);
     let summary_markdown = truncate_chars(&lines.join("\n"), 28_000);
     let estimated_tokens = estimate_tokens(&summary_markdown);
 
