@@ -1628,6 +1628,22 @@ pub async fn run_workflow_loop(
                     } else {
                         interpolate_text(&goal_txt, &pctx.objective, &base_cwd, &n.id, &n.title)
                     };
+                    // Persist waiting_gate before creating the open gate so concurrent readers
+                    // never observe an open workflow_approval gate while the node is still pending.
+                    state
+                        .store
+                        .upsert_workflow_node(
+                            task_id,
+                            &n.id,
+                            &n.title,
+                            &n.kind,
+                            "waiting_gate",
+                            None,
+                            "等待人工审批门禁裁决",
+                            Some(new_attempt),
+                        )
+                        .await
+                        .ok();
                     let created = state.store.create_gate(
                         Some(task_id.to_string()), "workflow_approval", &format!("审批门禁：{}", n.title),
                         &summary_txt, "medium",
@@ -1644,6 +1660,11 @@ pub async fn run_workflow_loop(
                         Ok((g, _)) => {
                             created_open_gate = true;
                             rows_dirty = true;
+                            status_map.insert(n.id.clone(), ("waiting_gate".into(), new_attempt));
+                            state.store.append_event(Some(task_id.to_string()), None, "workflow_approval_requested", json!({ "nodeId": n.id, "gateId": g.id, "attempt": new_attempt })).await.ok();
+                            state.hub.publish_push("overview", json!({ "reason": "workflow_approval_gate", "gateId": g.id, "taskId": task_id, "nodeId": n.id }));
+                        }
+                        Err(e) => {
                             state
                                 .store
                                 .upsert_workflow_node(
@@ -1651,18 +1672,13 @@ pub async fn run_workflow_loop(
                                     &n.id,
                                     &n.title,
                                     &n.kind,
-                                    "waiting_gate",
+                                    "pending",
                                     None,
-                                    "等待人工审批门禁裁决",
-                                    Some(new_attempt),
+                                    "",
+                                    Some(att),
                                 )
                                 .await
                                 .ok();
-                            status_map.insert(n.id.clone(), ("waiting_gate".into(), new_attempt));
-                            state.store.append_event(Some(task_id.to_string()), None, "workflow_approval_requested", json!({ "nodeId": n.id, "gateId": g.id, "attempt": new_attempt })).await.ok();
-                            state.hub.publish_push("overview", json!({ "reason": "workflow_approval_gate", "gateId": g.id, "taskId": task_id, "nodeId": n.id }));
-                        }
-                        Err(e) => {
                             eprintln!("workflow approval gate create failed: {}", e.message);
                         }
                     }
@@ -2017,6 +2033,8 @@ async fn apply_node_failure_policy(
                     label: "取消整个工作流".into(),
                 },
             ];
+            // Persist waiting_gate before creating the open gate so any concurrent reader
+            // observing the gate immediately sees the node in waiting_gate status.
             state
                 .store
                 .upsert_workflow_node(
@@ -2173,7 +2191,6 @@ async fn sync_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::supervisor::clock::test_support::FakeClock;
     use crate::supervisor::test_support::{create_test_task, make_test_state_with};
 
     #[test]
@@ -2270,9 +2287,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ws_dir = dir.path().join("ws");
         std::fs::create_dir_all(&ws_dir).unwrap();
-        let clock = Arc::new(FakeClock::instant_sleep(1_000));
-        let supervisor =
-            Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock));
+        let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
         let state = make_test_state_with(dir.path(), supervisor.clone()).await;
         let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
 
@@ -2448,11 +2463,39 @@ mod tests {
         assert_eq!(task.status, "failed");
     }
 
+    async fn wait_for_overview_reason(
+        push_rx: &mut tokio::sync::broadcast::Receiver<(String, Value)>,
+        task_id: &str,
+        reason: &str,
+    ) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                match push_rx.recv().await {
+                    Ok((ch, data))
+                        if ch == "overview"
+                            && data.get("reason").and_then(Value::as_str) == Some(reason)
+                            && data.get("taskId").and_then(Value::as_str) == Some(task_id) =>
+                    {
+                        return;
+                    }
+                    Ok(_) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        panic!("hub push channel closed while waiting for {reason}");
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for overview push reason={reason}"));
+    }
+
     #[tokio::test]
     async fn run_workflow_loop_on_failure_gate_opens_gate_and_waits() {
         let mut a = make_node("a", vec![]);
         a.on_failure = Some("gate".into());
         let (_dir, state, task_id, rt, ws) = setup_workflow(vec![a]).await;
+        let mut push_rx = state.hub.push_tx.subscribe();
 
         let exec = FakeNodeExecutor::new(move |req| {
             Box::pin(async move {
@@ -2476,18 +2519,18 @@ mod tests {
             run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
         });
 
-        // Wait until the workflow_node_failed gate is created.
-        let gate = loop {
-            let gates = state
-                .store
-                .list_gates(Some("open".into()), Some(task_id.clone()), 10)
-                .await
-                .unwrap();
-            if let Some(g) = gates.into_iter().find(|g| g.kind == "workflow_node_failed") {
-                break g;
-            }
-            tokio::task::yield_now().await;
-        };
+        // Wait for the event-driven overview push emitted once the gate is opened.
+        wait_for_overview_reason(&mut push_rx, &task_id, "workflow_node_failed").await;
+
+        let gates = state
+            .store
+            .list_gates(Some("open".into()), Some(task_id.clone()), 10)
+            .await
+            .unwrap();
+        let gate = gates
+            .into_iter()
+            .find(|g| g.kind == "workflow_node_failed")
+            .expect("expected open workflow_node_failed gate");
         assert_eq!(gate.kind, "workflow_node_failed");
 
         let rows = state.store.list_workflow_nodes(&task_id).await;
@@ -2498,11 +2541,70 @@ mod tests {
             .unwrap_or("");
         assert_eq!(a_status, "waiting_gate");
 
-        // Cancel workflow so the loop exits cleanly.
+        // Cancel workflow so the loop exits cleanly via event-driven wakeup.
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.set_cancel(true);
         rt.wf_notify.notify_waiters();
-        loop_handle.await.unwrap().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), loop_handle)
+            .await
+            .expect("timed out waiting for workflow loop to exit after cancel")
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn run_workflow_loop_approval_gate_sets_waiting_gate_before_gate_visible() {
+        let mut ap = make_node("ap", vec![]);
+        ap.kind = "gate".into();
+        ap.command = None;
+        let (_dir, state, task_id, rt, ws) = setup_workflow(vec![ap]).await;
+        let mut push_rx = state.hub.push_tx.subscribe();
+
+        let exec = FakeNodeExecutor::new(move |req| {
+            Box::pin(async move {
+                panic!(
+                    "approval gate node {} should not invoke executor",
+                    req.node.id
+                );
+            })
+        });
+
+        let st_c = state.clone();
+        let tid_c = task_id.clone();
+        let rt_c = rt.clone();
+        let ws_c = ws.clone();
+        let loop_handle = tokio::spawn(async move {
+            run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
+        });
+
+        wait_for_overview_reason(&mut push_rx, &task_id, "workflow_approval_gate").await;
+
+        let gates = state
+            .store
+            .list_gates(Some("open".into()), Some(task_id.clone()), 10)
+            .await
+            .unwrap();
+        assert!(
+            gates.iter().any(|g| g.kind == "workflow_approval"),
+            "expected open workflow_approval gate"
+        );
+
+        let rows = state.store.list_workflow_nodes(&task_id).await;
+        let ap_status = rows
+            .iter()
+            .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("ap"))
+            .and_then(|r| r.get("status").and_then(Value::as_str))
+            .unwrap_or("");
+        assert_eq!(ap_status, "waiting_gate");
+
+        rt.flags.cancel_requested.store(true, Ordering::SeqCst);
+        rt.set_cancel(true);
+        rt.wf_notify.notify_waiters();
+        tokio::time::timeout(std::time::Duration::from_secs(10), loop_handle)
+            .await
+            .expect("timed out waiting for workflow loop to exit after cancel")
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
@@ -2512,20 +2614,24 @@ mod tests {
 
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let started_slot = Arc::new(parking_lot::Mutex::new(Some(started_tx)));
+        let (cancelled_tx, cancelled_rx) = tokio::sync::oneshot::channel::<()>();
+        let cancelled_slot = Arc::new(parking_lot::Mutex::new(Some(cancelled_tx)));
         let observed_cancel = Arc::new(AtomicBool::new(false));
         let observed_cancel_c = observed_cancel.clone();
 
-        let exec = FakeNodeExecutor::new(move |req| {
+        let exec = FakeNodeExecutor::new(move |mut req| {
             let slot = started_slot.clone();
+            let cancel_done_slot = cancelled_slot.clone();
             let observed = observed_cancel_c.clone();
             Box::pin(async move {
                 if let Some(tx) = slot.lock().take() {
                     let _ = tx.send(());
                 }
-                while !req.cancel.load(Ordering::SeqCst) {
-                    tokio::task::yield_now().await;
+                crate::wait_for_true(&mut req.cancel_rx).await;
+                observed.store(req.cancel.load(Ordering::SeqCst), Ordering::SeqCst);
+                if let Some(tx) = cancel_done_slot.lock().take() {
+                    let _ = tx.send(());
                 }
-                observed.store(true, Ordering::SeqCst);
                 NodeOutcome {
                     node_id: req.node.id,
                     attempt: req.attempt,
@@ -2546,12 +2652,23 @@ mod tests {
             run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
         });
 
-        started_rx.await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), started_rx)
+            .await
+            .expect("timed out waiting for node executor to start")
+            .unwrap();
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.set_cancel(true);
         rt.wf_notify.notify_waiters();
 
-        loop_handle.await.unwrap().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), loop_handle)
+            .await
+            .expect("timed out waiting for workflow loop to cancel")
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), cancelled_rx)
+            .await
+            .expect("timed out waiting for executor to observe cancellation")
+            .unwrap();
         assert!(observed_cancel.load(Ordering::SeqCst));
         let task = state.store.get_task(&task_id).await.unwrap().unwrap();
         assert_eq!(task.status, "cancelled");
