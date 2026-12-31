@@ -1,6 +1,101 @@
 use crate::types::TimelineItem;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+#[derive(Debug, Default, Clone)]
+pub struct TimelineRawStore {
+    sequenced: BTreeMap<i64, Value>,
+    unsequenced: Vec<Value>,
+}
+
+impl TimelineRawStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.sequenced.clear();
+        self.unsequenced.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.sequenced.len() + self.unsequenced.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sequenced.is_empty() && self.unsequenced.is_empty()
+    }
+
+    pub fn insert_batch<I>(&mut self, incoming: I)
+    where
+        I: IntoIterator<Item = Value>,
+    {
+        for ev in incoming {
+            let seq = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
+            if seq > 0 {
+                self.sequenced.insert(seq, ev);
+            } else {
+                self.unsequenced.push(ev);
+            }
+        }
+    }
+
+    pub fn min_seq(&self) -> Option<i64> {
+        self.sequenced.keys().next().copied()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Value> {
+        self.sequenced.values().chain(self.unsequenced.iter())
+    }
+}
+
+trait TimelineSink {
+    fn len(&self) -> usize;
+    fn push_item(&mut self, item: TimelineItem);
+    fn mutate_item(&mut self, idx: usize, f: impl FnOnce(&mut TimelineItem));
+    fn drain_prefix(&mut self, count: usize);
+}
+
+impl TimelineSink for Vec<TimelineItem> {
+    fn len(&self) -> usize {
+        self.len()
+    }
+
+    fn push_item(&mut self, item: TimelineItem) {
+        self.push(item);
+    }
+
+    fn mutate_item(&mut self, idx: usize, f: impl FnOnce(&mut TimelineItem)) {
+        if let Some(item) = self.get_mut(idx) {
+            f(item);
+        }
+    }
+
+    fn drain_prefix(&mut self, count: usize) {
+        self.drain(0..count);
+    }
+}
+
+impl TimelineSink for Vec<Arc<TimelineItem>> {
+    fn len(&self) -> usize {
+        self.len()
+    }
+
+    fn push_item(&mut self, item: TimelineItem) {
+        self.push(Arc::new(item));
+    }
+
+    fn mutate_item(&mut self, idx: usize, f: impl FnOnce(&mut TimelineItem)) {
+        if let Some(item_arc) = self.get_mut(idx) {
+            f(Arc::make_mut(item_arc));
+        }
+    }
+
+    fn drain_prefix(&mut self, count: usize) {
+        self.drain(0..count);
+    }
+}
 
 pub fn truncate_chars(s: &str, max: usize) -> String {
     let mut chars = s.chars();
@@ -65,6 +160,19 @@ pub fn build_timeline_with_open_tools(
     (items, tool_pos)
 }
 
+pub fn build_timeline_arc_with_open_tools<'a, I>(
+    events: I,
+) -> (Vec<Arc<TimelineItem>>, HashMap<String, usize>, i64)
+where
+    I: IntoIterator<Item = &'a Value>,
+{
+    let mut items: Vec<Arc<TimelineItem>> = Vec::new();
+    let mut tool_pos: HashMap<String, usize> = HashMap::new();
+    let mut fallback_seq: i64 = 0;
+    append_timeline_events_arc(&mut items, &mut tool_pos, &mut fallback_seq, events, None);
+    (items, tool_pos, fallback_seq)
+}
+
 pub fn append_timeline_events(
     items: &mut Vec<TimelineItem>,
     tool_pos: &mut HashMap<String, usize>,
@@ -77,6 +185,33 @@ pub fn append_timeline_events(
         .filter(|&s| s < 0)
         .min()
         .unwrap_or(0);
+    append_timeline_events_into(items, tool_pos, &mut fallback_seq, events.iter(), max_items)
+}
+
+pub fn append_timeline_events_arc<'a, I>(
+    items: &mut Vec<Arc<TimelineItem>>,
+    tool_pos: &mut HashMap<String, usize>,
+    fallback_seq: &mut i64,
+    events: I,
+    max_items: Option<usize>,
+) -> usize
+where
+    I: IntoIterator<Item = &'a Value>,
+{
+    append_timeline_events_into(items, tool_pos, fallback_seq, events, max_items)
+}
+
+fn append_timeline_events_into<'a, S, I>(
+    items: &mut S,
+    tool_pos: &mut HashMap<String, usize>,
+    fallback_seq: &mut i64,
+    events: I,
+    max_items: Option<usize>,
+) -> usize
+where
+    S: TimelineSink,
+    I: IntoIterator<Item = &'a Value>,
+{
     let mut applied = 0usize;
 
     for ev in events {
@@ -87,9 +222,9 @@ pub fn append_timeline_events(
             .and_then(Value::as_str)
             .unwrap_or("");
         let ts = ev.get("ts").and_then(Value::as_i64).unwrap_or(0);
-        fallback_seq -= 1;
+        *fallback_seq -= 1;
         let seq_raw = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
-        let seq = if seq_raw != 0 { seq_raw } else { fallback_seq };
+        let seq = if seq_raw != 0 { seq_raw } else { *fallback_seq };
         let empty = Map::new();
         let pl = ev
             .get("payload")
@@ -99,7 +234,7 @@ pub fn append_timeline_events(
 
         macro_rules! emit {
             ($kind_s:expr, $title:expr, $text:expr, $tone:expr, $icon:expr, $state:expr $(,)?) => {
-                items.push(TimelineItem {
+                items.push_item(TimelineItem {
                     kind: $kind_s.to_string(),
                     title: $title,
                     text: $text,
@@ -201,7 +336,7 @@ pub fn append_timeline_events(
                 if !id.is_empty()
                     && let Some(idx) = tool_pos.remove(id)
                 {
-                    if let Some(item) = items.get_mut(idx) {
+                    items.mutate_item(idx, |item| {
                         item.state = if is_err {
                             "failed".into()
                         } else {
@@ -210,7 +345,7 @@ pub fn append_timeline_events(
                         if is_err && !preview.is_empty() {
                             item.text = format!("{}\n{}", item.text, preview);
                         }
-                    }
+                    });
                     continue;
                 }
                 if is_err {
@@ -333,7 +468,7 @@ pub fn append_timeline_events(
                 let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
                 let th = str_of("treeHash").to_string();
                 let short_th: String = th.chars().take(12).collect();
-                items.push(TimelineItem {
+                items.push_item(TimelineItem {
                     kind: "checkpoint".to_string(),
                     title: format!("第 {} 轮快照检查点", attempt),
                     text: if short_th.is_empty() {
@@ -385,7 +520,7 @@ pub fn append_timeline_events(
         && items.len() > cap
     {
         let excess = items.len() - cap;
-        items.drain(0..excess);
+        items.drain_prefix(excess);
         tool_pos.retain(|_, idx| {
             if *idx >= excess {
                 *idx -= excess;
@@ -779,5 +914,266 @@ mod tests {
         );
         assert_eq!(items.len(), 120);
         assert_eq!(items.last().unwrap().state, "done");
+    }
+
+    #[test]
+    fn indexed_raw_store_and_arc_append_match_full_build_across_edge_cases() {
+        // 1. Out-of-order pages + duplicate seq + cross-page tool pairing + unsequenced events
+        let newer_page = vec![
+            json!({"type": "tool_finished", "seq": 102, "ts": 2200, "payload": {"id": "t_cross", "toolName": "bash", "isError": true, "preview": "exit 1"}}),
+            json!({"type": "agent_message", "seq": 103, "ts": 2300, "payload": {"text": "after-v1"}}),
+            json!({"type": "agent_message", "seq": 0, "ts": 2400, "payload": {"text": "unseq-1"}}),
+        ];
+        let older_page = vec![
+            json!({"type": "prompt_submitted", "seq": 99, "ts": 1900, "payload": {"text": "start"}}),
+            json!({"type": "tool_started", "seq": 100, "ts": 2000, "payload": {"id": "t_cross", "toolName": "bash", "args": {"command": "cargo test"}}}),
+            json!({"type": "tool_started", "seq": 101, "ts": 2100, "payload": {"id": "t_open", "toolName": "read", "args": {"path": "src/lib.rs"}}}),
+            // Duplicate seq 103 with updated text
+            json!({"type": "agent_message", "seq": 103, "ts": 2300, "payload": {"text": "after-v2"}}),
+        ];
+
+        let mut legacy_raw = newer_page.clone();
+        merge_timeline_events(&mut legacy_raw, older_page.clone());
+        let expected_after_pages = build_timeline(&legacy_raw);
+
+        let mut raw_store = TimelineRawStore::new();
+        raw_store.insert_batch(newer_page);
+        assert_eq!(raw_store.min_seq(), Some(102));
+        raw_store.insert_batch(older_page);
+        assert_eq!(raw_store.min_seq(), Some(99));
+        assert_eq!(raw_store.len(), legacy_raw.len());
+
+        let (arc_items, mut open_tools, mut fallback_seq) =
+            build_timeline_arc_with_open_tools(raw_store.iter());
+        let actual_after_pages: Vec<TimelineItem> =
+            arc_items.iter().map(|it| (**it).clone()).collect();
+        assert_eq!(actual_after_pages, expected_after_pages);
+
+        // 2. Incremental tail append with tool_finished + new sequenced + unsequenced event
+        let incremental_batch = vec![
+            json!({"type": "tool_finished", "seq": 104, "ts": 2500, "payload": {"id": "t_open", "toolName": "read", "isError": false, "preview": "ok"}}),
+            json!({"type": "agent_message", "seq": 105, "ts": 2600, "payload": {"text": "done reading"}}),
+            json!({"type": "agent_message", "seq": 0, "ts": 2700, "payload": {"text": "unseq-2"}}),
+        ];
+        let mut items_arc = Arc::new(arc_items);
+        let prev_ptrs: Vec<*const TimelineItem> = items_arc.iter().map(Arc::as_ptr).collect();
+
+        {
+            let vec_mut = Arc::make_mut(&mut items_arc);
+            append_timeline_events_arc(
+                vec_mut,
+                &mut open_tools,
+                &mut fallback_seq,
+                incremental_batch.iter(),
+                None,
+            );
+        }
+        raw_store.insert_batch(incremental_batch.clone());
+
+        // Unchanged items keep exact same Arc pointer (zero String clones)
+        assert_eq!(Arc::as_ptr(&items_arc[0]), prev_ptrs[0]); // prompt_submitted
+        assert_eq!(Arc::as_ptr(&items_arc[1]), prev_ptrs[1]); // t_cross
+        // t_open at index 2 was updated by tool_finished
+        assert_eq!(items_arc[2].state, "done");
+        assert_eq!(Arc::as_ptr(&items_arc[3]), prev_ptrs[3]); // after-v2
+        assert_eq!(Arc::as_ptr(&items_arc[4]), prev_ptrs[4]); // unseq-1
+        assert!(open_tools.is_empty());
+
+        // Verify full rebuild from raw_store matches content and ordering of sequenced items
+        let rebuilt = build_timeline(&raw_store.iter().cloned().collect::<Vec<_>>());
+        assert_eq!(rebuilt.len(), items_arc.len());
+        assert_eq!(rebuilt[0], *items_arc[0]);
+        assert_eq!(rebuilt[1], *items_arc[1]);
+        assert_eq!(rebuilt[2], *items_arc[2]);
+        assert_eq!(rebuilt[3], *items_arc[3]);
+    }
+
+    #[test]
+    fn incremental_arc_append_and_snapshot_read_scale_allocations_with_batch_size() {
+        fn make_events(start_seq: i64, count: usize) -> Vec<Value> {
+            (0..count)
+                .map(|i| {
+                    let seq = start_seq + i as i64;
+                    json!({
+                        "type": "agent_message",
+                        "seq": seq,
+                        "ts": 1_000_000 + seq,
+                        "payload": {"text": format!("Agent output message #{seq} with enough payload to allocate heap strings")}
+                    })
+                })
+                .collect()
+        }
+
+        let mut allocs_by_n = Vec::new();
+        for n in [1_000usize, 5_000, 10_000] {
+            let initial = make_events(1, n);
+            let mut raw = TimelineRawStore::new();
+            raw.insert_batch(initial);
+            let (built, mut open_tools, mut fallback_seq) =
+                build_timeline_arc_with_open_tools(raw.iter());
+            let mut timeline = Arc::new(built);
+            let batch = make_events(n as i64 + 1, 10);
+
+            let (snapshot_len, alloc_calls, _alloc_bytes) =
+                crate::test_alloc::measure_allocs(|| {
+                    {
+                        let items = Arc::make_mut(&mut timeline);
+                        append_timeline_events_arc(
+                            items,
+                            &mut open_tools,
+                            &mut fallback_seq,
+                            batch.iter(),
+                            None,
+                        );
+                    }
+                    raw.insert_batch(batch);
+                    // Simulate reactive `each` snapshot read: `timeline.get().as_ref().clone()`
+                    let snap = Arc::clone(&timeline);
+                    let cloned_ptrs: Vec<Arc<TimelineItem>> = snap.as_ref().clone();
+                    cloned_ptrs.len()
+                });
+            assert_eq!(snapshot_len, n + 10);
+            allocs_by_n.push((n, alloc_calls));
+        }
+
+        // Allocation count must stay nearly constant regardless of N (O(k) allocations, not O(N))
+        let allocs_1k = allocs_by_n[0].1;
+        let allocs_10k = allocs_by_n[2].1;
+        assert!(
+            allocs_10k <= allocs_1k * 2 + 50,
+            "expected O(k) allocation calls independent of N, got N=1000: {allocs_1k}, N=10000: {allocs_10k}"
+        );
+    }
+
+    #[test]
+    fn benchmark_timeline_incremental_append_before_and_after() {
+        use std::time::Instant;
+
+        fn make_event(seq: i64) -> Value {
+            if seq % 5 == 0 {
+                json!({
+                    "type": "tool_started",
+                    "seq": seq,
+                    "ts": 1_000_000 + seq,
+                    "payload": {"id": format!("tool_{seq}"), "toolName": "bash", "args": {"command": format!("cargo test --test suite_{seq}")}}
+                })
+            } else if seq % 5 == 1 && seq > 1 {
+                json!({
+                    "type": "tool_finished",
+                    "seq": seq,
+                    "ts": 1_000_000 + seq,
+                    "payload": {"id": format!("tool_{}", seq - 1), "toolName": "bash", "isError": false, "preview": "test result: ok"}
+                })
+            } else {
+                json!({
+                    "type": "agent_message",
+                    "seq": seq,
+                    "ts": 1_000_000 + seq,
+                    "payload": {"text": format!("Streaming step #{seq}: inspecting module and updating implementation details.")}
+                })
+            }
+        }
+
+        fn percentile_us(samples: &mut [u128], pct: usize) -> f64 {
+            samples.sort_unstable();
+            let idx = ((samples.len() - 1) * pct) / 100;
+            samples[idx] as f64 / 1000.0
+        }
+
+        const BATCH_SIZE: usize = 10;
+        const ITERS: usize = 25;
+
+        for &n in &[1_000usize, 5_000, 10_000] {
+            let initial: Vec<Value> = (1..=n as i64).map(make_event).collect();
+            let batches: Vec<Vec<Value>> = (0..ITERS)
+                .map(|b| {
+                    let base = n as i64 + (b * BATCH_SIZE) as i64 + 1;
+                    (0..BATCH_SIZE as i64)
+                        .map(|j| make_event(base + j))
+                        .collect()
+                })
+                .collect();
+
+            // BEFORE (legacy): Vec<Value> + merge_timeline_events + Vec<TimelineItem> clone + append_timeline_events + simulated each clone
+            let mut legacy_raw = initial.clone();
+            let (mut legacy_items, mut legacy_tools) = build_timeline_with_open_tools(&legacy_raw);
+            let mut legacy_ns = Vec::with_capacity(ITERS);
+            let mut legacy_alloc_calls_total = 0usize;
+            let mut legacy_alloc_bytes_total = 0usize;
+
+            for batch in batches.clone() {
+                let t0 = Instant::now();
+                let (_, calls, bytes) = crate::test_alloc::measure_allocs(|| {
+                    merge_timeline_events(&mut legacy_raw, batch.clone());
+                    let mut cloned = legacy_items.clone();
+                    append_timeline_events(&mut cloned, &mut legacy_tools, &batch, None);
+                    legacy_items = cloned;
+                    // Simulated `each` snapshot read: `st.timeline.get()`
+                    let snapshot = legacy_items.clone();
+                    std::hint::black_box(snapshot.len());
+                });
+                legacy_ns.push(t0.elapsed().as_nanos());
+                legacy_alloc_calls_total += calls;
+                legacy_alloc_bytes_total += bytes;
+            }
+
+            // AFTER (indexed + Arc): TimelineRawStore::insert_batch + Arc::make_mut + append_timeline_events_arc + simulated each snapshot read
+            let mut indexed_raw = TimelineRawStore::new();
+            indexed_raw.insert_batch(initial);
+            let (built_arc, mut arc_tools, mut fallback_seq) =
+                build_timeline_arc_with_open_tools(indexed_raw.iter());
+            let mut arc_timeline = Arc::new(built_arc);
+            let mut arc_ns = Vec::with_capacity(ITERS);
+            let mut arc_alloc_calls_total = 0usize;
+            let mut arc_alloc_bytes_total = 0usize;
+
+            for batch in batches {
+                let t0 = Instant::now();
+                let (_, calls, bytes) = crate::test_alloc::measure_allocs(|| {
+                    {
+                        let items = Arc::make_mut(&mut arc_timeline);
+                        append_timeline_events_arc(
+                            items,
+                            &mut arc_tools,
+                            &mut fallback_seq,
+                            batch.iter(),
+                            None,
+                        );
+                    }
+                    indexed_raw.insert_batch(batch);
+                    // Simulated `each` snapshot read: `st.timeline.get().as_ref().clone()`
+                    let snap_arc = Arc::clone(&arc_timeline);
+                    let snapshot: Vec<Arc<TimelineItem>> = snap_arc.as_ref().clone();
+                    std::hint::black_box(snapshot.len());
+                });
+                arc_ns.push(t0.elapsed().as_nanos());
+                arc_alloc_calls_total += calls;
+                arc_alloc_bytes_total += bytes;
+            }
+
+            assert_eq!(arc_timeline.len(), legacy_items.len());
+            assert_eq!(
+                *arc_timeline.last().unwrap().as_ref(),
+                *legacy_items.last().unwrap()
+            );
+
+            let legacy_p50 = percentile_us(&mut legacy_ns, 50);
+            let legacy_p95 = percentile_us(&mut legacy_ns, 95);
+            let arc_p50 = percentile_us(&mut arc_ns, 50);
+            let arc_p95 = percentile_us(&mut arc_ns, 95);
+            let legacy_avg_calls = legacy_alloc_calls_total / ITERS;
+            let legacy_avg_bytes = legacy_alloc_bytes_total / ITERS;
+            let arc_avg_calls = arc_alloc_calls_total / ITERS;
+            let arc_avg_bytes = arc_alloc_bytes_total / ITERS;
+
+            println!(
+                "[timeline bench N={n} k={BATCH_SIZE}] BEFORE: p50={legacy_p50:.1}us p95={legacy_p95:.1}us allocs={legacy_avg_calls}/batch bytes={legacy_avg_bytes}/batch | AFTER: p50={arc_p50:.1}us p95={arc_p95:.1}us allocs={arc_avg_calls}/batch bytes={arc_avg_bytes}/batch"
+            );
+
+            assert!(
+                arc_avg_calls < legacy_avg_calls / 10,
+                "expected >=10x fewer allocations at N={n}: before={legacy_avg_calls}, after={arc_avg_calls}"
+            );
+        }
     }
 }

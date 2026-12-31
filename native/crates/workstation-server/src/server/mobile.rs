@@ -136,6 +136,10 @@ impl RpcCapabilityModule for MobileCapability {
                     } else {
                         return Err(RpcError::invalid("either taskId or spec is required"));
                     };
+                    crate::mobile::validate_mobile_spec(&m_spec).map_err(RpcError::invalid)?;
+                    if inline_spec {
+                        reject_remote_mobile_build_override(auth, &m_spec)?;
+                    }
                     let explicit_cwd = params
                         .get("cwd")
                         .and_then(Value::as_str)
@@ -164,12 +168,11 @@ impl RpcCapabilityModule for MobileCapability {
                         .as_ref()
                         .map(|t| t.autonomy_profile.as_str())
                         .unwrap_or("A2");
-                    if inline_spec {
-                        reject_remote_mobile_build_override(auth, &m_spec)?;
-                    } else if let Some(bc) = m_spec
-                        .build_command
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
+                    if !inline_spec
+                        && let Some(bc) = m_spec
+                            .build_command
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
                     {
                         check_remote_verify_commands(
                             auth,
@@ -257,9 +260,15 @@ mod tests {
     #[tokio::test]
     async fn mobile_runs_artifact_confinement_and_remote_verify_guard_work() {
         let (dir, state) = AppState::for_test().await;
+        let ws = tempfile::tempdir().unwrap();
+        state
+            .store
+            .import_pool_slots(vec![ws.path().to_string_lossy().into_owned()], vec![], None)
+            .await
+            .unwrap();
         let (task, _) = state
             .store
-            .create_task(&test_launch_req("mobile rpc test", dir.path()), "autonomy")
+            .create_task(&test_launch_req("mobile rpc test", ws.path()), "autonomy")
             .await
             .unwrap();
         state
