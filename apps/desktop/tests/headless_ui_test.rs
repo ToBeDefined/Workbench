@@ -786,15 +786,15 @@ impl RpcTransport for DynamicGateTransport {
     fn close(&self) {}
 }
 
-type NotifyHarness = (
+type NotifyHarnessState = (
     Arc<DynamicGateTransport>,
     Arc<RecordingNotifier>,
     std::sync::mpsc::Sender<(String, Value)>,
     Signal<String>,
 );
 
-fn shared_notify_harness() -> &'static Mutex<Option<NotifyHarness>> {
-    static HARNESS: OnceLock<Mutex<Option<NotifyHarness>>> = OnceLock::new();
+fn shared_notify_harness() -> &'static Mutex<Option<NotifyHarnessState>> {
+    static HARNESS: OnceLock<Mutex<Option<NotifyHarnessState>>> = OnceLock::new();
     HARNESS.get_or_init(|| Mutex::new(None))
 }
 

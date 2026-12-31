@@ -1,4 +1,4 @@
-.PHONY: build test fmt fmt-check lint install-hooks verify app release-bins install-local clean verify-live-mobile demo
+.PHONY: build test fmt fmt-check lint verify app release-bins install-local clean verify-live-mobile demo install-hooks
 
 CARGO ?= cargo
 
@@ -16,7 +16,7 @@ fmt-check:
 
 lint: fmt-check
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
-	cd apps/desktop && $(CARGO) clippy --workspace --all-targets -- -D warnings
+	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings
 	@bash -euo pipefail -c ' \
 		sh_files=(".githooks/pre-commit"); \
 		while IFS= read -r -d "" f; do sh_files+=("$$f"); done < <(git ls-files -z "*.sh"); \

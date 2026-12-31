@@ -836,14 +836,9 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
     // 1) Unauthenticated remote live.subscribe must be rejected.
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        ws.send(WsMsg::Text(
-            json!({
-                "id": "u-live", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
-            })
-            .to_string(),
-        ))
-        .await
-        .unwrap();
+        ws.send(WsMsg::Text(json!({
+            "id": "u-live", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
+        }).to_string())).await.unwrap();
         let r = recv_ws(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "UNAUTHENTICATED",
@@ -855,25 +850,15 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
     // 2) Authenticated remote token without read scope must be rejected with POLICY_DENIED.
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        ws.send(WsMsg::Text(
-            json!({
-                "id": "login-g", "method": "auth.login",
-                "params": { "token": tok_gate_only, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_g"), "htu": "/workstation" }
-            })
-            .to_string(),
-        ))
-        .await
-        .unwrap();
+        ws.send(WsMsg::Text(json!({
+            "id": "login-g", "method": "auth.login",
+            "params": { "token": tok_gate_only, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_g"), "htu": "/workstation" }
+        }).to_string())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
-        ws.send(WsMsg::Text(
-            json!({
-                "id": "sub-g", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
-            })
-            .to_string(),
-        ))
-        .await
-        .unwrap();
+        ws.send(WsMsg::Text(json!({
+            "id": "sub-g", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
+        }).to_string())).await.unwrap();
         let r = recv_ws(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "POLICY_DENIED",
@@ -886,15 +871,10 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
     //    and forwarded hub push frames include `_topic`.
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        ws.send(WsMsg::Text(
-            json!({
-                "id": "login-r", "method": "auth.login",
-                "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_r"), "htu": "/workstation" }
-            })
-            .to_string(),
-        ))
-        .await
-        .unwrap();
+        ws.send(WsMsg::Text(json!({
+            "id": "login-r", "method": "auth.login",
+            "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_r"), "htu": "/workstation" }
+        }).to_string())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
         ws.send(WsMsg::Text(
@@ -913,15 +893,10 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
             r_hub
         );
 
-        ws.send(WsMsg::Text(
-            json!({
-                "id": "sub-ev", "method": "bridge.subscribe",
-                "params": { "channel": "workstation_domain_events", "method": "events.subscribe", "afterSeq": 0 }
-            })
-            .to_string(),
-        ))
-        .await
-        .unwrap();
+        ws.send(WsMsg::Text(json!({
+            "id": "sub-ev", "method": "bridge.subscribe",
+            "params": { "channel": "workstation_domain_events", "method": "events.subscribe", "afterSeq": 0 }
+        }).to_string())).await.unwrap();
         let r_ev = recv_ws(&mut ws).await;
         assert_eq!(
             r_ev["result"]["subscribed"], true,

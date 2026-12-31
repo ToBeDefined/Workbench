@@ -1590,8 +1590,8 @@ impl Supervisor {
             let is_prot_or_out = task_opt
                 .as_ref()
                 .map(|t| {
-                    crate::drivers::resolve_write_path_in_workspace(&t.effective_cwd, &p_abs_str)
-                        .is_err()
+                    !crate::drivers::resolve_write_path_in_workspace(&t.effective_cwd, &p_abs_str)
+                        .is_ok()
                 })
                 .unwrap_or(true);
             let summary_txt = if is_prot_or_out {

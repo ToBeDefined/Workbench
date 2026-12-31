@@ -613,16 +613,16 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
         let neg_ok = tokio::time::timeout(std::time::Duration::from_secs(20), neg_fut).await;
         match neg_ok {
             Ok(Ok(true)) => {
-                start_omp_tasks(OmpTaskConfig {
+                start_omp_tasks(
                     reader,
                     child,
                     stdin_shared,
                     pending,
                     stderr_tail,
                     early,
-                    thread_id: session_id.clone(),
+                    session_id.clone(),
                     pgid,
-                })
+                )
                 .await
             }
             Ok(Ok(false)) => {
@@ -647,28 +647,17 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
     }
 }
 
-struct OmpTaskConfig {
-    reader: tokio::io::BufReader<tokio::process::ChildStdout>,
-    child: Child,
+#[allow(clippy::too_many_arguments)]
+async fn start_omp_tasks(
+    mut reader: tokio::io::BufReader<tokio::process::ChildStdout>,
+    mut child: Child,
     stdin_shared: StdinShared,
     pending: PendingMap,
     stderr_tail: Arc<Mutex<String>>,
     early: Vec<Value>,
     thread_id: String,
     pgid: i32,
-}
-
-async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
-    let OmpTaskConfig {
-        mut reader,
-        mut child,
-        stdin_shared,
-        pending,
-        stderr_tail,
-        early,
-        thread_id,
-        pgid,
-    } = cfg;
+) -> RpcResult<DriverHandle> {
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<DriverCmd>();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
 

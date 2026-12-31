@@ -364,9 +364,6 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
             old_path = Some(parts[i].to_string());
             i += 1;
         }
-        if path.starts_with(".git/") {
-            continue;
-        }
         if crate::drivers::has_sensitive_dir_component(Path::new(&path)) {
             continue;
         }
@@ -395,15 +392,6 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
             } else {
                 String::new()
             }
-        };
-        let _status_label = if xy == "??" {
-            "added"
-        } else if xy.contains('D') {
-            "deleted"
-        } else if xy.contains('R') {
-            "renamed"
-        } else {
-            "modified"
         };
         let xy_bytes = xy.as_bytes();
         let x_ch = xy_bytes.first().copied().unwrap_or(b' ') as char;
