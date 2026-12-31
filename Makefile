@@ -43,6 +43,18 @@ test: build
 	bash scripts/architecture-guard.sh
 	$(CARGO) test --manifest-path native/Cargo.toml --workspace
 	cd apps/desktop && WORKSTATION_SERVER_BIN="$(CURDIR)/native/target/debug/workstation-server" $(CARGO) test --workspace -- --test-threads=1
+	@bash -euo pipefail -c ' \
+		shopt -s nullglob; \
+		specs=(clients/tern-plugin/tests/*_spec.luau); \
+		if [ "$${#specs[@]}" -eq 0 ]; then \
+			echo "FAIL: no Tern Luau unit specs found matching clients/tern-plugin/tests/*_spec.luau" >&2; \
+			exit 1; \
+		fi; \
+		while IFS= read -r spec_path; do \
+			spec_rel="$${spec_path#clients/tern-plugin/}"; \
+			python3 clients/tern-plugin/scripts/verify.py --unit "$$spec_rel"; \
+		done < <(printf "%s\n" "$${specs[@]}" | LC_ALL=C sort) \
+	'
 	python3 clients/tern-plugin/scripts/verify.py --mode smoke
 
 preflight: fmt-check
