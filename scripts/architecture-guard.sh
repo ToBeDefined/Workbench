@@ -316,6 +316,7 @@ thin_rpc_arms = (
     "gate.list",
     # workflow.rs
     "workflow.nodes",
+    "workflow.getGraph",
     "workflow.history",
     "workflow.listTemplates",
     "workflow.getTemplate",

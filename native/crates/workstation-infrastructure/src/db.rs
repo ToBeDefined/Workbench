@@ -189,10 +189,10 @@ impl Db {
         F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
         T: Send + 'static,
     {
-        self.inner.read_count.fetch_add(1, Ordering::Relaxed);
         if self.inner.read_closed.load(Ordering::Acquire) {
             return Err(anyhow::anyhow!("sqlite read pool is closed"));
         }
+        self.inner.read_count.fetch_add(1, Ordering::Relaxed);
         if self.inner.is_in_memory {
             return self.run(f).await;
         }

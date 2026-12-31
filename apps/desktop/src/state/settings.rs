@@ -1,4 +1,5 @@
 use super::*;
+use workstation_desktop_core::{build_mint_remote_token_payload, reduce_mint_remote_token_result};
 
 impl Store {
     pub fn run_doctor(&self) {
@@ -102,25 +103,22 @@ impl Store {
     }
 
     pub fn mint_remote_token(&self) {
+        let transport = if self.conn_mode.get() != "wss" {
+            self.transport().filter(|t| t.is_connected())
+        } else {
+            None
+        };
+        self.mint_remote_token_with_transport(transport);
+    }
+
+    pub fn mint_remote_token_with_transport(&self, transport: Option<Arc<dyn RpcTransport>>) {
         if self.mint_busy.get() {
             return;
         }
         let preset = self.mint_preset.get();
-        let scopes: Vec<&str> = if preset == "readonly" {
-            vec!["task:read", "gate:read", "evidence:read"]
-        } else {
-            vec![
-                "task:read",
-                "gate:read",
-                "evidence:read",
-                "repo:read",
-                "gitlab:read",
-                "task:submit",
-                "gate:resolve",
-            ]
-        };
         let jwk = self.infra.dpop.public_jwk_value();
         let jkt = self.infra.dpop.thumbprint();
+        let payload = build_mint_remote_token_payload(&preset, &jkt, jwk);
         let sock = self.local_socket_path();
         self.mint_busy.set(true);
         self.mint_status
@@ -128,46 +126,32 @@ impl Store {
         let st = self.clone();
         rpc_spawn(async move {
             let res = blocking(move || -> Result<Value, RpcError> {
+                if let Some(tr) = transport {
+                    return tr.call("auth.createToken", payload, Duration::from_secs(8));
+                }
                 let one =
                     UdsClient::new(sock, Arc::new(|_| {}), Arc::new(|_, _| {}), Arc::new(|| {}));
                 let deadline = std::time::Instant::now() + Duration::from_secs(3);
                 while !one.is_connected() && std::time::Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                let r = one.call(
-                    "auth.createToken",
-                    json!({
-                        "principalId": format!("desktop-{}", &jkt[..8.min(jkt.len())]),
-                        "scopes": scopes,
-                        "ttlMs": 7 * 24 * 3600 * 1000i64,
-                        "jwk": jwk,
-                    }),
-                    Duration::from_secs(8),
-                );
+                let r = one.call("auth.createToken", payload, Duration::from_secs(8));
                 one.close();
                 r
             })
             .await;
+            let mapped = match res {
+                Ok(Ok(v)) => Ok(Ok(v)),
+                Ok(Err(e)) => Ok(Err(e.to_string())),
+                Err(e) => Err(e.to_string()),
+            };
+            let outcome = reduce_mint_remote_token_result(mapped);
             st.mint_busy.set(false);
-            match res {
-                Ok(Ok(v)) => {
-                    let token = v
-                        .get("token")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    st.minted_token.set(token.clone());
-                    st.remote_token.set(token);
-                    st.mint_status.set(
-                        "已生成 7 天有效、绑定本机公钥的 Token（已自动填入远程 Token 输入框）"
-                            .to_string(),
-                    );
-                }
-                Ok(Err(e)) => st.mint_status.set(format!(
-                    "签发失败（需在本机且 workstation-server 运行中）: {e}"
-                )),
-                Err(e) => st.mint_status.set(format!("签发异常: {e}")),
+            if let Some(token) = outcome.token {
+                st.minted_token.set(token.clone());
+                st.remote_token.set(token);
             }
+            st.mint_status.set(outcome.status);
         });
     }
 }
@@ -287,5 +271,196 @@ impl Store {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::Points;
+    use nsh_core::element::Size;
+    use nsh_engine::{Clock, EngineConfig, Root};
+    use nsh_testing::Headless;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::SystemTime;
+    use workstation_desktop_core::REMOTE_TOKEN_TTL_MS;
+
+    struct MockMintTransport {
+        calls: Mutex<Vec<(String, Value)>>,
+        response: Mutex<Result<Value, RpcError>>,
+    }
+
+    impl MockMintTransport {
+        fn new(response: Result<Value, RpcError>) -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                response: Mutex::new(response),
+            }
+        }
+    }
+
+    impl RpcTransport for MockMintTransport {
+        fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((method.to_string(), params));
+            self.response.lock().unwrap().clone()
+        }
+
+        fn is_connected(&self) -> bool {
+            true
+        }
+
+        fn kind_label(&self) -> String {
+            "mock".to_string()
+        }
+
+        fn endpoint_label(&self) -> String {
+            "mock://local".to_string()
+        }
+
+        fn close(&self) {}
+    }
+
+    struct MintScenarioConfig {
+        preset: String,
+        transport: Arc<MockMintTransport>,
+    }
+
+    #[derive(Default, Clone)]
+    struct MintSnapshot {
+        busy: bool,
+        minted_token: String,
+        remote_token: String,
+        status: String,
+        jkt: String,
+        jwk: Value,
+    }
+
+    fn scenario_cfg() -> &'static Mutex<Option<MintScenarioConfig>> {
+        static CFG: OnceLock<Mutex<Option<MintScenarioConfig>>> = OnceLock::new();
+        CFG.get_or_init(|| Mutex::new(None))
+    }
+
+    fn scenario_snap() -> &'static Mutex<MintSnapshot> {
+        static SNAP: OnceLock<Mutex<MintSnapshot>> = OnceLock::new();
+        SNAP.get_or_init(|| Mutex::new(MintSnapshot::default()))
+    }
+
+    #[component]
+    fn MockMintRoot() -> impl IntoElement {
+        let cfg = scenario_cfg()
+            .lock()
+            .unwrap()
+            .take()
+            .expect("scenario config must be set");
+        let store = Store::with_transport(cfg.transport);
+        store.mint_preset.set(cfg.preset);
+        let jkt = store.infra.dpop.thumbprint();
+        let jwk = store.infra.dpop.public_jwk_value();
+        store.mint_remote_token();
+
+        let st_eff = store.clone();
+        effect(move || {
+            let mut snap = scenario_snap().lock().unwrap();
+            snap.busy = st_eff.mint_busy.get();
+            snap.minted_token = st_eff.minted_token.get();
+            snap.remote_token = st_eff.remote_token.get();
+            snap.status = st_eff.mint_status.get();
+            snap.jkt = jkt.clone();
+            snap.jwk = jwk.clone();
+        });
+
+        view()
+    }
+
+    fn run_mint_scenario(
+        preset: &str,
+        response: Result<Value, RpcError>,
+    ) -> (MintSnapshot, Vec<(String, Value)>) {
+        let transport = Arc::new(MockMintTransport::new(response));
+        *scenario_snap().lock().unwrap() = MintSnapshot {
+            busy: true,
+            ..Default::default()
+        };
+        *scenario_cfg().lock().unwrap() = Some(MintScenarioConfig {
+            preset: preset.to_string(),
+            transport: transport.clone(),
+        });
+
+        let mut config = EngineConfig::new(Root::of::<MockMintRoot>());
+        config.viewport = Size::new(Points(640.0), Points(480.0));
+        config.clock = Clock::manual(SystemTime::UNIX_EPOCH);
+        let mut app = Headless::start(config).expect("headless engine should start");
+        app.first_render().expect("first render");
+
+        for _ in 0..80 {
+            app.run_for(Duration::from_millis(20)).ok();
+            app.settle();
+            if !scenario_snap().lock().unwrap().busy {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let snap = scenario_snap().lock().unwrap().clone();
+        assert!(
+            !snap.busy,
+            "mint_remote_token did not complete within timeout"
+        );
+        let calls = transport.calls.lock().unwrap().clone();
+        (snap, calls)
+    }
+
+    #[test]
+    fn mint_remote_token_uses_mock_transport_for_readonly_success_and_operator_error() {
+        // 1. Readonly preset success path
+        let (ok_snap, ok_calls) =
+            run_mint_scenario("readonly", Ok(json!({ "token": "tok_readonly_abc" })));
+        assert_eq!(ok_snap.minted_token, "tok_readonly_abc");
+        assert_eq!(ok_snap.remote_token, "tok_readonly_abc");
+        assert_eq!(
+            ok_snap.status,
+            "已生成 7 天有效、绑定本机公钥的 Token（已自动填入远程 Token 输入框）"
+        );
+        assert_eq!(ok_calls.len(), 1);
+        assert_eq!(ok_calls[0].0, "auth.createToken");
+        let params = &ok_calls[0].1;
+        assert_eq!(
+            params["principalId"],
+            format!("desktop-{}", &ok_snap.jkt[..8.min(ok_snap.jkt.len())])
+        );
+        assert_eq!(
+            params["scopes"],
+            json!(["task:read", "gate:read", "evidence:read"])
+        );
+        assert_eq!(params["ttlMs"], REMOTE_TOKEN_TTL_MS);
+        assert_eq!(params["jwk"], ok_snap.jwk);
+
+        // 2. Operator preset RPC error path
+        let (err_snap, err_calls) = run_mint_scenario(
+            "operator",
+            Err(RpcError::new("SERVER_UNAVAILABLE", "local daemon offline")),
+        );
+        assert!(err_snap.minted_token.is_empty());
+        assert!(err_snap.remote_token.is_empty());
+        assert_eq!(
+            err_snap.status,
+            "签发失败（需在本机且 workstation-server 运行中）: local daemon offline"
+        );
+        assert_eq!(err_calls.len(), 1);
+        assert_eq!(err_calls[0].0, "auth.createToken");
+        assert_eq!(
+            err_calls[0].1["scopes"],
+            json!([
+                "task:read",
+                "gate:read",
+                "evidence:read",
+                "repo:read",
+                "gitlab:read",
+                "task:submit",
+                "gate:resolve"
+            ])
+        );
     }
 }

@@ -37,6 +37,24 @@ pub struct MissionSnapshot {
     pub mobile_runs: Vec<Value>,
 }
 
+pub struct WorkflowGraphSnapshot {
+    pub task: TaskRecord,
+    pub graph_version: i64,
+    pub workflow_spec: Option<Value>,
+    pub runtime_nodes: Vec<Value>,
+    pub child_runtime_map: std::collections::HashMap<String, (String, i64)>,
+    pub raw_layout: Value,
+    pub source_template_id: Option<String>,
+    pub source_template_version: Option<i64>,
+    pub has_parent_mobile: bool,
+}
+
+pub struct WorkflowNodesSnapshot {
+    pub nodes: Vec<Value>,
+    pub spec: Option<Value>,
+    pub graph_version: i64,
+}
+
 pub struct CapsuleInputs {
     pub hypotheses: Vec<HypothesisRecord>,
     pub decisions: Vec<DecisionRecord>,
@@ -280,6 +298,78 @@ impl Store {
                     workflow_nodes,
                     mobile_runs,
                 }))
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
+
+    pub async fn get_workflow_graph_snapshot(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<Option<WorkflowGraphSnapshot>> {
+        let tid = task_id.to_string();
+        self.db
+            .read(
+                move |conn| -> anyhow::Result<Option<WorkflowGraphSnapshot>> {
+                    let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+                    let Some((task, graph_version)) =
+                        tasks::get_task_with_graph_version_conn(&tx, &tid)?
+                    else {
+                        tx.commit()?;
+                        return Ok(None);
+                    };
+                    if task.mode != "workflow" {
+                        tx.commit()?;
+                        return Ok(Some(WorkflowGraphSnapshot {
+                            task,
+                            graph_version,
+                            workflow_spec: None,
+                            runtime_nodes: Vec::new(),
+                            child_runtime_map: std::collections::HashMap::new(),
+                            raw_layout: json!({}),
+                            source_template_id: None,
+                            source_template_version: None,
+                            has_parent_mobile: false,
+                        }));
+                    }
+                    let specs = workflows::get_workflow_task_specs_conn(&tx, &tid)?;
+                    let runtime_nodes = workflows::list_wfn_conn(&tx, &tid);
+                    let child_runtime_map = workflows::child_runtime_map_conn(&tx, &tid)?;
+                    tx.commit()?;
+                    Ok(Some(WorkflowGraphSnapshot {
+                        task,
+                        graph_version,
+                        workflow_spec: specs.workflow_spec,
+                        runtime_nodes,
+                        child_runtime_map,
+                        raw_layout: specs.raw_layout,
+                        source_template_id: specs.source_template_id,
+                        source_template_version: specs.source_template_version,
+                        has_parent_mobile: specs.has_parent_mobile,
+                    }))
+                },
+            )
+            .await
+            .map_err(RpcError::internal)
+    }
+
+    pub async fn get_workflow_nodes_snapshot(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<WorkflowNodesSnapshot> {
+        let tid = task_id.to_string();
+        self.db
+            .read(move |conn| -> anyhow::Result<WorkflowNodesSnapshot> {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+                let graph_version = workflows::get_workflow_graph_version_conn(&tx, &tid)?;
+                let nodes = workflows::list_wfn_conn(&tx, &tid);
+                let spec = workflows::get_workflow_spec_conn(&tx, &tid)?;
+                tx.commit()?;
+                Ok(WorkflowNodesSnapshot {
+                    nodes,
+                    spec,
+                    graph_version,
+                })
             })
             .await
             .map_err(RpcError::internal)
