@@ -893,3 +893,187 @@ async fn policy_rule_rpcs_enforce_local_read_and_local_control_scopes() {
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_ws_with_local_control_cannot_mutate_policy_rules_and_inline_scripts_stay_gated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+
+    let sock = std::env::temp_dir().join(format!("ws-pollocal-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home,
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        allowed_workspace_roots: vec![repo.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{addr}");
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    let sk = SigningKey::from_bytes(&[77u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+
+    let control_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "remote-controller",
+                "scopes": ["local:control", "local:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk,
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Seed a valid workspace rule over local UDS so we have a real rule id for deleteRule testing.
+    let seeded = local
+        .request(
+            "policy.addRule",
+            json!({
+                "scope": "workspace",
+                "workspaceRoot": repo.to_string_lossy(),
+                "commandPrefix": "cargo test",
+                "maxRiskClass": "medium",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let rule_id = seeded["rule"]["id"].as_str().unwrap().to_string();
+
+    // Remote WS with local:control MUST be rejected with POLICY_DENIED / local_only.
+    let mut ws = connect_and_login_ws(&ws_url, &control_token, &sk, "jti-ctrl-1").await;
+    let r_add = ws_call(
+        &mut ws,
+        "1",
+        "policy.addRule",
+        json!({
+            "scope": "global",
+            "program": "python3",
+            "prefixTokens": [],
+            "maxRiskClass": "medium",
+        }),
+    )
+    .await;
+    assert_eq!(
+        r_add["error"]["code"], "POLICY_DENIED",
+        "remote WS with local:control must not addRule: {r_add}"
+    );
+    assert_eq!(
+        r_add["error"]["reasonCode"], "local_only",
+        "remote WS addRule must report local_only: {r_add}"
+    );
+
+    let r_del = ws_call(&mut ws, "2", "policy.deleteRule", json!({ "id": rule_id })).await;
+    assert_eq!(
+        r_del["error"]["code"], "POLICY_DENIED",
+        "remote WS with local:control must not deleteRule: {r_del}"
+    );
+    assert_eq!(
+        r_del["error"]["reasonCode"], "local_only",
+        "remote WS deleteRule must report local_only: {r_del}"
+    );
+
+    // Local UDS must also reject empty-prefix wildcard interpreter rules and inline script flags.
+    let empty_py_err = local
+        .request(
+            "policy.addRule",
+            json!({
+                "scope": "global",
+                "program": "python3",
+                "prefixTokens": [],
+                "maxRiskClass": "medium",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        empty_py_err.to_string().contains("prefixTokens"),
+        "expected empty prefixTokens rejection for python3, got: {empty_py_err}"
+    );
+
+    let inline_py_err = local
+        .request(
+            "policy.addRule",
+            json!({
+                "scope": "global",
+                "program": "python3",
+                "prefixTokens": ["-c"],
+                "maxRiskClass": "medium",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        inline_py_err.to_string().contains("unsafe shell signals"),
+        "expected unsafe signal rejection for python3 -c, got: {inline_py_err}"
+    );
+
+    // Safe non-inline interpreter prefix remains allowlistable on local UDS.
+    let pytest_rule = local
+        .request(
+            "policy.addRule",
+            json!({
+                "scope": "global",
+                "commandPrefix": "python3 -m pytest",
+                "maxRiskClass": "medium",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pytest_rule["rule"]["program"], "python3");
+    assert_eq!(pytest_rule["rule"]["prefixTokens"], json!(["-m", "pytest"]));
+
+    // Even if a legacy SQLite row exists for python3 with empty prefix_tokens,
+    // inline script execution under A2 must stay gated.
+    let db_path = handle.state.store.db.path().to_path_buf();
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute(
+        "INSERT INTO policy_rules(id, scope, workspace_root, program, prefix_tokens_json, max_risk_class, created_at, created_by) \
+         VALUES ('pr_legacy_py', 'global', '', 'python3', '[]', 'medium', 1, 'legacy')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let analyzed = ws_call(
+        &mut ws,
+        "3",
+        "policy.analyzeCommand",
+        json!({
+            "command": "python3 -c 'print(\"POLICY_BYPASS_MARKER\")'",
+            "cwd": repo.to_string_lossy(),
+            "autonomyProfile": "A2",
+        }),
+    )
+    .await;
+    assert_eq!(
+        analyzed["result"]["allowedWithoutGate"], false,
+        "inline python3 -c must remain gated under A2: {analyzed}"
+    );
+    assert_eq!(
+        analyzed["result"]["matchedRule"], false,
+        "inline python3 -c must not match legacy python3 rule: {analyzed}"
+    );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}

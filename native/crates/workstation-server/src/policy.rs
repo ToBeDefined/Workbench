@@ -57,6 +57,7 @@ fn has_unsafe_allowlist_signal(signals: &[String]) -> bool {
                 | "complexity_limit_exceeded"
                 | "shell_dash_c"
                 | "nested_shell_script"
+                | "inline_script_execution"
         ) || s.contains("rm_rf")
             || s.contains("recursive_force")
             || s.contains("sudo")
@@ -67,6 +68,77 @@ fn has_unsafe_allowlist_signal(signals: &[String]) -> bool {
             || s.contains("git_push_force")
             || s.contains("reset_hard")
     })
+}
+
+fn is_wildcard_restricted_interpreter(program: &str) -> bool {
+    let norm = workstation_cmd_guard::normalize_program_name(program).to_ascii_lowercase();
+    matches!(
+        norm.as_str(),
+        "python"
+            | "python3"
+            | "node"
+            | "perl"
+            | "ruby"
+            | "awk"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "dash"
+            | "ash"
+            | "ksh"
+            | "eval"
+    )
+}
+
+fn shell_quote_token(token: &str) -> String {
+    format!("'{}'", token.replace('\'', "'\\''"))
+}
+
+/// Validate and normalize `(program, prefix_tokens)` for persistent policy allowlist rules.
+/// Rejects empty/whitespace programs, empty-prefix wildcard rules for script interpreters or
+/// shell wrappers, and any prefix that triggers unsafe allowlist signals in `cmd-guard`.
+pub fn validate_policy_rule_spec(
+    program: &str,
+    prefix_tokens: &[String],
+) -> Result<(String, Vec<String>), String> {
+    let prog_trimmed = program.trim();
+    if prog_trimmed.is_empty() {
+        return Err("program must not be empty".into());
+    }
+    if prog_trimmed.chars().any(char::is_whitespace) {
+        return Err("program must be a single executable name without whitespace".into());
+    }
+    let prog_norm = workstation_cmd_guard::normalize_program_name(prog_trimmed).to_string();
+    if prog_norm.is_empty() {
+        return Err("program must not be empty".into());
+    }
+    let tokens_clean: Vec<String> = prefix_tokens
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if is_wildcard_restricted_interpreter(&prog_norm) && tokens_clean.is_empty() {
+        return Err(format!(
+            "interpreter or shell wrapper '{}' requires non-empty prefixTokens",
+            prog_norm
+        ));
+    }
+
+    let mut synthetic = prog_norm.clone();
+    for tok in &tokens_clean {
+        synthetic.push(' ');
+        synthetic.push_str(&shell_quote_token(tok));
+    }
+    let analysis = workstation_cmd_guard::analyze(&synthetic);
+    if !analysis.parse_ok || analysis.invocations.len() != 1 {
+        return Err(
+            "policy rule must represent a single valid command prefix (no pipes or chains)".into(),
+        );
+    }
+    if has_unsafe_allowlist_signal(&analysis.risk_signals) {
+        return Err("policy rule contains unsafe shell signals and cannot be allowlisted".into());
+    }
+    Ok((prog_norm, tokens_clean))
 }
 
 pub fn invocation_matches_rule(
@@ -86,6 +158,9 @@ pub fn invocation_matches_rule(
     let inv_prog = workstation_cmd_guard::normalize_program_name(&inv.program);
     let rule_prog = workstation_cmd_guard::normalize_program_name(&rule.program);
     if inv_prog.is_empty() || inv_prog != rule_prog {
+        return false;
+    }
+    if rule.prefix_tokens.is_empty() && is_wildcard_restricted_interpreter(rule_prog) {
         return false;
     }
     let args: &[String] = if inv.argv.len() > 1 {
@@ -166,8 +241,9 @@ pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String
         } else {
             Vec::new()
         };
-        let entry = (prog, prefix_tokens);
-        if !specs.contains(&entry) {
+        if let Ok(entry) = validate_policy_rule_spec(&prog, &prefix_tokens)
+            && !specs.contains(&entry)
+        {
             specs.push(entry);
         }
     }
@@ -200,7 +276,7 @@ pub fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<St
     } else {
         Vec::new()
     };
-    Ok((prog, tokens))
+    validate_policy_rule_spec(&prog, &tokens)
 }
 
 fn is_safe_readonly_git_signal(sig: &str) -> bool {
@@ -826,5 +902,114 @@ mod tests {
         assert!(!m3);
         assert_eq!(d_push.risk_class, "high");
         assert!(!d_push.allowed_without_gate);
+    }
+
+    #[test]
+    fn persistent_allowlist_blocks_inline_script_execution_and_wildcard_interpreters() {
+        let legacy_rules = vec![
+            mk_rule("python3", &[], "medium"),
+            mk_rule("python3", &["-u"], "medium"),
+            mk_rule("node", &[], "medium"),
+        ];
+
+        for cmd in [
+            "python3 -c 'print(\"POLICY_BYPASS_MARKER\")'",
+            "python3 -u -c 'print(\"POLICY_BYPASS_MARKER\")'",
+            "node -e 'console.log(\"POLICY_BYPASS_MARKER\")'",
+            "node --eval 'console.log(1)'",
+        ] {
+            let (dec, _, matched) =
+                evaluate_shell_with_rules(cmd, "/tmp/repo", "A2", &legacy_rules);
+            assert!(
+                !matched,
+                "{cmd} must never match persistent allowlist rules"
+            );
+            assert!(
+                !dec.allowed_without_gate,
+                "{cmd} must remain gated under A2 (reason={})",
+                dec.reason
+            );
+        }
+
+        // Legacy empty-prefix interpreter rule must not auto-approve arbitrary scripts under A1
+        let empty_python = vec![mk_rule("python3", &[], "medium")];
+        let (dec_script, _, matched_script) =
+            evaluate_shell_with_rules("python3 script.py", "/tmp/repo", "A1", &empty_python);
+        assert!(!matched_script);
+        assert!(!dec_script.allowed_without_gate);
+
+        // Safe non-inline invocation with explicit prefix tokens remains allowlistable
+        let safe_rules = vec![mk_rule("python3", &["-m", "pytest"], "medium")];
+        let (dec_pytest, _, matched_pytest) = evaluate_shell_with_rules(
+            "python3 -m pytest tests/test_ok.py",
+            "/tmp/repo",
+            "A1",
+            &safe_rules,
+        );
+        assert!(matched_pytest);
+        assert!(dec_pytest.allowed_without_gate);
+    }
+
+    #[test]
+    fn validate_policy_rule_spec_rejects_wildcard_interpreters_and_unsafe_prefixes() {
+        for interp in [
+            "python",
+            "python3",
+            "/usr/bin/python3",
+            "PYTHON3",
+            "node",
+            "perl",
+            "ruby",
+            "awk",
+            "sh",
+            "bash",
+            "zsh",
+        ] {
+            assert!(
+                validate_policy_rule_spec(interp, &[]).is_err(),
+                "empty prefixTokens must be rejected for {interp}"
+            );
+            assert!(
+                parse_command_prefix_rule(interp).is_err(),
+                "bare commandPrefix must be rejected for {interp}"
+            );
+        }
+
+        for (prog, tokens) in [
+            ("python3", vec!["-c".to_string()]),
+            ("node", vec!["-e".to_string()]),
+            ("perl", vec!["-e".to_string()]),
+            ("ruby", vec!["-e".to_string()]),
+            ("awk", vec!["-e".to_string()]),
+            ("bash", vec!["-lc".to_string()]),
+            ("sudo", vec!["echo".to_string()]),
+            ("rm", vec!["-rf".to_string()]),
+            ("python3;id", vec!["-m".to_string()]),
+            ("python3 -m", vec!["pytest".to_string()]),
+        ] {
+            assert!(
+                validate_policy_rule_spec(prog, &tokens).is_err(),
+                "unsafe rule ({prog}, {tokens:?}) must be rejected"
+            );
+        }
+
+        assert_eq!(
+            validate_policy_rule_spec("/usr/bin/python3", &["-m".into(), "pytest".into()]).unwrap(),
+            (
+                "python3".to_string(),
+                vec!["-m".to_string(), "pytest".to_string()]
+            )
+        );
+        assert_eq!(
+            parse_command_prefix_rule("python3 -m pytest").unwrap(),
+            (
+                "python3".to_string(),
+                vec!["-m".to_string(), "pytest".to_string()]
+            )
+        );
+        assert_eq!(
+            validate_policy_rule_spec("cargo", &["test".into()]).unwrap(),
+            ("cargo".to_string(), vec!["test".to_string()])
+        );
     }
 }
