@@ -27,6 +27,9 @@ impl Store {
     }
 
     pub fn refresh_overview(&self) {
+        if self.overview.get().missions.is_empty() && !self.overview_state.get().is_loading() {
+            self.overview_state.set(LoadState::Loading);
+        }
         let params = if self.task_filter.get() == "archived" {
             json!({"limit": 100, "includeArchived": true})
         } else {
@@ -35,12 +38,19 @@ impl Store {
         self.rpc_silent::<Overview, _>("workstation.overview", params, 15, |st, res| match res {
             Ok(ov) => {
                 st.connected.set(true);
+                st.last_conn_error.set(String::new());
                 st.infra.dirty_overview.store(false, Ordering::SeqCst);
                 let has_sel = !st.selected_id.get().is_empty();
                 let sel_exists =
                     has_sel && ov.missions.iter().any(|m| m.id == st.selected_id.get());
                 let open_gates = ov.stats.open_gates.max(0) as usize;
+                let is_empty = ov.missions.is_empty();
                 st.overview.set(ov);
+                st.overview_state.set(if is_empty {
+                    LoadState::Empty
+                } else {
+                    LoadState::Ready(())
+                });
                 st.set_dock_badge(open_gates);
                 if !has_sel || (!sel_exists && st.active_tab.get() == "task") {
                     let show_archived = st.task_filter.get() == "archived";
@@ -69,10 +79,10 @@ impl Store {
             Err(e) => {
                 st.connected.set(false);
                 st.set_dock_badge(0);
-                if st.last_conn_error.get().is_empty() {
-                    st.last_conn_error.set(e.to_string());
-                }
+                let err_s = e.to_string();
+                st.last_conn_error.set(err_s.clone());
                 if st.overview.get().missions.is_empty() {
+                    st.overview_state.set(LoadState::Error(err_s));
                     st.set_notice(format!("连接 Server 失败: {e}"), "bad");
                 }
             }
@@ -89,6 +99,9 @@ impl Store {
         if tid.is_empty() {
             return;
         }
+        if self.ledger.get().task.id != tid {
+            self.ledger_state.set(LoadState::Loading);
+        }
         let tid_check = tid.clone();
         let req_seq = self.infra.mission_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.rpc_silent::<Mission, _>(
@@ -96,45 +109,59 @@ impl Store {
             json!({"taskId": tid}),
             15,
             move |st, res| {
-                if let Ok(m) = res
-                    && st.selected_id.get() == tid_check
-                    && st.infra.mission_req_seq.load(Ordering::SeqCst) == req_seq
+                if st.selected_id.get() != tid_check
+                    || st.infra.mission_req_seq.load(Ordering::SeqCst) != req_seq
                 {
-                    let is_wf = m.mode == "workflow";
-                    let is_terminal = matches!(
-                        m.task.status.as_str(),
-                        "done"
-                            | "succeeded"
-                            | "completed"
-                            | "failed"
-                            | "cancelled"
-                            | "canceled"
-                            | "paused"
-                            | "stagnated"
-                    );
-                    let is_non_streaming = !m.task.status.is_empty()
-                        && !matches!(
+                    return;
+                }
+                match res {
+                    Ok(m) => {
+                        let is_wf = m.mode == "workflow";
+                        let is_terminal = matches!(
                             m.task.status.as_str(),
-                            "running" | "repairing" | "verifying"
-                        )
-                        && !m.steer_queue.turn_in_flight;
-                    if (is_terminal || is_non_streaming) && !st.stream_text.get().is_empty() {
-                        st.stream_text.set(String::new());
-                    }
-                    let mobile_runs = m.mobile_runs.clone();
-                    st.ledger.set(m);
-                    st.mobile_runs.set(mobile_runs.clone());
-                    st.pick_first_screenshot(&mobile_runs);
-                    st.infra.dirty_mission.store(false, Ordering::SeqCst);
-                    if is_wf {
-                        if st.ctx_subtab.get() == "dag"
-                            || st.wf_graph_supported.get()
-                            || st.wf_graph_nodes.get().is_empty()
-                        {
-                            st.refresh_workflow_graph();
+                            "done"
+                                | "succeeded"
+                                | "completed"
+                                | "failed"
+                                | "cancelled"
+                                | "canceled"
+                                | "paused"
+                                | "stagnated"
+                        );
+                        let is_non_streaming = !m.task.status.is_empty()
+                            && !matches!(
+                                m.task.status.as_str(),
+                                "running" | "repairing" | "verifying"
+                            )
+                            && !m.steer_queue.turn_in_flight;
+                        if (is_terminal || is_non_streaming) && !st.stream_text.get().is_empty() {
+                            st.stream_text.set(String::new());
                         }
-                    } else {
-                        st.wf_graph_supported.set(false);
+                        let mobile_runs = m.mobile_runs.clone();
+                        let mobile_empty = mobile_runs.is_empty();
+                        st.ledger.set(m);
+                        st.ledger_state.set(LoadState::Ready(()));
+                        st.mobile_runs.set(mobile_runs.clone());
+                        st.mobile_runs_state.set(if mobile_empty {
+                            LoadState::Empty
+                        } else {
+                            LoadState::Ready(())
+                        });
+                        st.pick_first_screenshot(&mobile_runs);
+                        st.infra.dirty_mission.store(false, Ordering::SeqCst);
+                        if is_wf {
+                            if st.ctx_subtab.get() == "dag"
+                                || st.wf_graph_supported.get()
+                                || st.wf_graph_nodes.get().is_empty()
+                            {
+                                st.refresh_workflow_graph();
+                            }
+                        } else {
+                            st.wf_graph_supported.set(false);
+                        }
+                    }
+                    Err(e) => {
+                        st.ledger_state.set(LoadState::Error(e.to_string()));
                     }
                 }
             },
@@ -146,6 +173,9 @@ impl Store {
         if tid.is_empty() {
             return;
         }
+        if self.timeline.get().is_empty() {
+            self.timeline_state.set(LoadState::Loading);
+        }
         let tid_check = tid.clone();
         let after_seq = self.infra.timeline_latest_seq.load(Ordering::SeqCst);
         let is_incremental = after_seq > 0;
@@ -156,70 +186,98 @@ impl Store {
         };
         let req_seq = self.infra.timeline_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.rpc_silent::<Value, _>("context.events", params, 15, move |st, res| {
-            if let Ok(v) = res {
-                if st.selected_id.get() != tid_check
-                    || st.infra.timeline_req_seq.load(Ordering::SeqCst) != req_seq
-                {
-                    return;
-                }
-                let events: Vec<Value> =
-                    serde_json::from_value(v.get("events").cloned().unwrap_or(json!([])))
-                        .unwrap_or_default();
-                let has_more = v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
-                let prev_latest = st.infra.timeline_latest_seq.load(Ordering::SeqCst);
-                let (should_clear, new_latest) =
-                    check_newer_stream_terminal_event(&events, prev_latest);
-                if new_latest > prev_latest {
-                    st.infra
-                        .timeline_latest_seq
-                        .store(new_latest, Ordering::SeqCst);
-                }
-                if should_clear && !st.stream_text.get().is_empty() {
-                    st.stream_text.set(String::new());
-                }
+            if st.selected_id.get() != tid_check
+                || st.infra.timeline_req_seq.load(Ordering::SeqCst) != req_seq
+            {
+                return;
+            }
+            match res {
+                Ok(v) => {
+                    let events: Vec<Value> =
+                        serde_json::from_value(v.get("events").cloned().unwrap_or(json!([])))
+                            .unwrap_or_default();
+                    let has_more = v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+                    let prev_latest = st.infra.timeline_latest_seq.load(Ordering::SeqCst);
+                    let (should_clear, new_latest) =
+                        check_newer_stream_terminal_event(&events, prev_latest);
+                    if new_latest > prev_latest {
+                        st.infra
+                            .timeline_latest_seq
+                            .store(new_latest, Ordering::SeqCst);
+                    }
+                    if should_clear && !st.stream_text.get().is_empty() {
+                        st.stream_text.set(String::new());
+                    }
 
-                if is_incremental {
-                    let fresh_events: Vec<Value> = events
-                        .into_iter()
-                        .filter(|ev| {
-                            let sq = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
-                            sq == 0 || sq > prev_latest
-                        })
-                        .collect();
-                    if fresh_events.is_empty() {
-                        return;
-                    }
-                    {
-                        let mut raw = st.infra.timeline_raw_events.lock().unwrap();
-                        merge_timeline_events(&mut raw, fresh_events.clone());
-                    }
-                    let mut items = st.timeline.get();
-                    {
-                        let mut open_tools = st.infra.timeline_open_tools.lock().unwrap();
-                        append_timeline_events(&mut items, &mut open_tools, &fresh_events, None);
-                    }
-                    st.timeline.set(items);
-                } else {
-                    let incoming_min = min_event_seq(&events);
-                    let (built, open_tools, oldest_seq, update_has_more) = {
-                        let mut raw = st.infra.timeline_raw_events.lock().unwrap();
-                        let prev_min = min_event_seq(&raw);
-                        merge_timeline_events(&mut raw, events);
-                        let merged_min = min_event_seq(&raw).unwrap_or(0);
-                        let should_update_has_more = match (prev_min, incoming_min) {
-                            (None, _) => true,
-                            (Some(pm), Some(im)) => im <= pm,
-                            (Some(_), None) => false,
+                    if is_incremental {
+                        let fresh_events: Vec<Value> = events
+                            .into_iter()
+                            .filter(|ev| {
+                                let sq = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
+                                sq == 0 || sq > prev_latest
+                            })
+                            .collect();
+                        if fresh_events.is_empty() {
+                            let is_empty = st.timeline.get().is_empty();
+                            st.timeline_state.set(if is_empty {
+                                LoadState::Empty
+                            } else {
+                                LoadState::Ready(())
+                            });
+                            return;
+                        }
+                        {
+                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            merge_timeline_events(&mut raw, fresh_events.clone());
+                        }
+                        let mut items = st.timeline.get();
+                        {
+                            let mut open_tools = st.infra.timeline_open_tools.lock().unwrap();
+                            append_timeline_events(
+                                &mut items,
+                                &mut open_tools,
+                                &fresh_events,
+                                None,
+                            );
+                        }
+                        let is_empty = items.is_empty();
+                        st.timeline.set(items);
+                        st.timeline_state.set(if is_empty {
+                            LoadState::Empty
+                        } else {
+                            LoadState::Ready(())
+                        });
+                    } else {
+                        let incoming_min = min_event_seq(&events);
+                        let (built, open_tools, oldest_seq, update_has_more) = {
+                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            let prev_min = min_event_seq(&raw);
+                            merge_timeline_events(&mut raw, events);
+                            let merged_min = min_event_seq(&raw).unwrap_or(0);
+                            let should_update_has_more = match (prev_min, incoming_min) {
+                                (None, _) => true,
+                                (Some(pm), Some(im)) => im <= pm,
+                                (Some(_), None) => false,
+                            };
+                            let (items, tools) = build_timeline_with_open_tools(&raw);
+                            (items, tools, merged_min, should_update_has_more)
                         };
-                        let (items, tools) = build_timeline_with_open_tools(&raw);
-                        (items, tools, merged_min, should_update_has_more)
-                    };
-                    *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
-                    st.timeline_oldest_seq.set(oldest_seq);
-                    if update_has_more {
-                        st.timeline_has_more.set(has_more);
+                        *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        st.timeline_oldest_seq.set(oldest_seq);
+                        if update_has_more {
+                            st.timeline_has_more.set(has_more);
+                        }
+                        let is_empty = built.is_empty();
+                        st.timeline.set(built);
+                        st.timeline_state.set(if is_empty {
+                            LoadState::Empty
+                        } else {
+                            LoadState::Ready(())
+                        });
                     }
-                    st.timeline.set(built);
+                }
+                Err(e) => {
+                    st.timeline_state.set(LoadState::Error(e.to_string()));
                 }
             }
         });
@@ -321,13 +379,16 @@ impl Store {
         self.selected_id.set(task_id.to_string());
         self.active_tab.set("task".to_string());
         self.detail_tab.set("session".to_string());
+        self.cancel_confirm_task_id.set(String::new());
         self.stream_text.set(String::new());
         self.capsule_md.set(String::new());
         self.capsule_meta.set(String::new());
+        self.capsule_state.set(LoadState::Idle);
         self.diff_sel.set(0);
         self.diff_files.set(Arc::new(Vec::new()));
         self.diff_patch.set(Arc::new(String::new()));
         self.diff_summary.set(String::new());
+        self.diff_state.set(LoadState::Idle);
         self.infra.diff_loaded_task_id.lock().unwrap().clear();
         self.diff_discard_target.set(String::new());
         self.diff_discard_untracked.set(false);
@@ -336,10 +397,12 @@ impl Store {
         self.diff_review_queue.set(Vec::new());
         self.mobile_sel_run.set(0);
         self.mobile_shot_uri.set(String::new());
+        self.mobile_runs_state.set(LoadState::Loading);
         let m = self.ledger.get();
         if m.task.id != task_id {
             self.ledger.set(Mission::default());
         }
+        self.ledger_state.set(LoadState::Loading);
         self.infra.timeline_raw_events.lock().unwrap().clear();
         self.infra.timeline_open_tools.lock().unwrap().clear();
         self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
@@ -347,6 +410,7 @@ impl Store {
         self.timeline_oldest_seq.set(0);
         self.timeline_loading_older.set(false);
         self.timeline.set(Vec::new());
+        self.timeline_state.set(LoadState::Loading);
         self.wf_graph_nodes.set(Vec::new());
         self.wf_graph_version.set(0);
         self.wf_graph_error.set(String::new());
@@ -360,6 +424,9 @@ impl Store {
     }
 
     pub fn set_tab(&self, tab: &str) {
+        if self.active_tab.get() != tab {
+            self.dismiss_toast();
+        }
         if tab == "workflow_studio" {
             self.studio_open_template_mode();
             return;
@@ -446,7 +513,26 @@ impl Store {
     }
 
     pub fn cancel_task(&self, task_id: &str) {
+        self.cancel_confirm_task_id.set(String::new());
         if task_id.is_empty() {
+            return;
+        }
+        let known_status = {
+            let m = self.ledger.get();
+            if m.task.id == task_id && !m.task.status.is_empty() {
+                Some(m.task.status)
+            } else {
+                self.overview
+                    .get()
+                    .missions
+                    .into_iter()
+                    .find(|x| x.id == task_id)
+                    .map(|x| x.status)
+            }
+        };
+        if let Some(st_str) = known_status
+            && is_terminal_task_status(&st_str)
+        {
             return;
         }
         let tid = task_id.to_string();
@@ -670,6 +756,9 @@ impl Store {
     }
 
     pub fn preview_capsule(&self) {
+        if self.capsule_loading.get() {
+            return;
+        }
         let tid = self.selected_id.get();
         if tid.is_empty() {
             return;
@@ -682,6 +771,7 @@ impl Store {
             driver
         };
         self.capsule_loading.set(true);
+        self.capsule_state.set(LoadState::Loading);
         self.rpc_silent::<Value, _>(
             "context.preview",
             json!({"taskId": tid, "targetDriverKind": driver}),
@@ -703,11 +793,20 @@ impl Store {
                             .and_then(Value::as_i64)
                             .unwrap_or(0);
                         let omit = v.get("omittedCount").and_then(Value::as_i64).unwrap_or(0);
+                        let is_empty = md.trim().is_empty();
                         st.capsule_md.set(md);
                         st.capsule_meta
                             .set(format!("估算 {est} tokens · 省略 {omit} 条早期历史"));
+                        st.capsule_state.set(if is_empty {
+                            LoadState::Empty
+                        } else {
+                            LoadState::Ready(())
+                        });
                     }
-                    Err(e) => st.set_notice(format!("胶囊预览失败: {e}"), "bad"),
+                    Err(e) => {
+                        st.capsule_state.set(LoadState::Error(e.to_string()));
+                        st.set_notice(format!("胶囊预览失败: {e}"), "bad");
+                    }
                 }
             },
         );

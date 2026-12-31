@@ -232,12 +232,9 @@ fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
 
 fn current_crumb(st: Store) -> Text {
     text(move || {
-        let tab = st.active_tab.get();
+        let tab = st.effective_tab();
         if tab == "task" {
             let sel = st.selected_id.get();
-            if sel.is_empty() {
-                return k::sh("任务工作台".to_string());
-            }
             let title = st
                 .overview
                 .get()
@@ -254,6 +251,7 @@ fn current_crumb(st: Store) -> Text {
                 "mr" => "GitLab MR",
                 "code" => "代码浏览",
                 "settings" => "连接与设置",
+                "workflow_studio" => "工作流编排",
                 _ => "任务工作台",
             };
             k::sh(name.to_string())
