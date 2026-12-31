@@ -55,6 +55,7 @@ impl RpcCapabilityModule for MobileCapability {
                         &state.store,
                         params.get("platform").and_then(Value::as_str),
                         &tools,
+                        auth.full,
                     )
                     .await)
                 }
