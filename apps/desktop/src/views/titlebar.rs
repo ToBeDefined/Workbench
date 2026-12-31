@@ -62,6 +62,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(9.0))
+                .child(pending_gates_pill(st.clone()))
                 .child(
                     k::interactive_row("badge-connection", move || st_conn.set_tab("settings"))
                         .flex_row()
@@ -153,6 +154,47 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
         .border_b(px(1.0))
         .border_color(t::hairline())
         .child(inner)
+}
+
+fn pending_gates_pill(st: Store) -> AnyElement {
+    let st_cond = st.clone();
+    when(
+        move || st_cond.overview.get().stats.open_gates > 0,
+        move || {
+            let st_press = st.clone();
+            let st_cnt = st.clone();
+            k::interactive_row("badge-pending-gates", move || {
+                st_press.jump_to_first_pending_gate();
+            })
+            .flex_row()
+            .items_center()
+            .gap(px(5.0))
+            .px(px(9.5))
+            .py(px(4.5))
+            .rounded_full()
+            .bg(t::warn().opacity(0.14))
+            .border(px(1.0))
+            .border_color(t::warn().opacity(0.36))
+            .transition_colors()
+            .duration(150.0)
+            .hover(|s| {
+                s.bg(t::warn().opacity(0.22))
+                    .border_color(t::warn().opacity(0.55))
+            })
+            .child(
+                text(move || {
+                    let n = st_cnt.overview.get().stats.open_gates;
+                    k::sh(format!("◆ {n} 待审批"))
+                })
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t::warn())
+                .number_of_lines(1),
+            )
+            .into_element()
+        },
+    )
+    .into_element()
 }
 
 fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
