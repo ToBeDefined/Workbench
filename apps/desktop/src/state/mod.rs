@@ -1306,6 +1306,6 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-pub fn pty_spawn(cwd: &str) -> Option<Arc<PtySession>> {
-    PtySession::spawn_shell(cwd, 100, 30).ok()
+pub fn pty_spawn(cwd: &str, cols: u16, rows: u16) -> std::io::Result<Arc<PtySession>> {
+    PtySession::spawn_shell(cwd, cols, rows)
 }
