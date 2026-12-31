@@ -75,14 +75,25 @@ async fn connect_and_login_ws(
     jti: &str,
 ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
     let (mut ws, _) = tokio_tungstenite::connect_async(ws_url).await.unwrap();
+    let expected_htu = ws_url
+        .replacen("wss://", "https://", 1)
+        .replacen("ws://", "http://", 1);
+    let expected_htu = if expected_htu
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.contains('/'))
+    {
+        format!("{expected_htu}/")
+    } else {
+        expected_htu
+    };
     ws.send(WsMsg::Text(
         json!({
             "id": "login",
             "method": "auth.login",
             "params": {
                 "token": token,
-                "dpop": make_dpop(sk, "WS", "/workstation", jti),
-                "htu": "/workstation",
+                "dpop": make_dpop(sk, "WS", &expected_htu, jti),
+                "htu": expected_htu,
             }
         })
         .to_string()

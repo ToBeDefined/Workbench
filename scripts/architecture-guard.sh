@@ -182,35 +182,68 @@ PY
 
 echo "==> [guard 4/5] Core transport thinness, unified task_done source, Reducer save/merge state machine wiring"
 python3 - "$REPO" <<'PY'
-import pathlib, sys
+import pathlib, re, sys
 repo = pathlib.Path(sys.argv[1])
 srv = repo / "native/crates/workstation-server/src"
 
-for rel in ("server.rs", "workflow.rs", "supervisor.rs", "store.rs"):
-    txt = (srv / rel).read_text(encoding="utf-8")
-    if '"task_done"' in txt:
-        raise SystemExit(f"ARCH_GUARD_FAIL: {rel} hardcodes literal \"task_done\"; all task_done events must use Store::append_task_done(TaskDonePayload)")
+def rs_files(path: pathlib.Path) -> list[pathlib.Path]:
+    if path.is_dir():
+        files = sorted(path.rglob("*.rs"))
+        assert files, f"no .rs files found in {path}"
+        return files
+    assert path.is_file(), f"missing guarded source {path}"
+    return [path]
 
-server_txt = (srv / "server.rs").read_text(encoding="utf-8")
-if "append_event(" in server_txt:
-    raise SystemExit("ARCH_GUARD_FAIL: server.rs must not call append_event directly (route via Store/AppService domain helpers)")
+for rel in ("server", "workflow.rs", "supervisor", "store"):
+    for f in rs_files(srv / rel):
+        txt = f.read_text(encoding="utf-8")
+        if '"task_done"' in txt:
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {f.relative_to(srv)} hardcodes literal \"task_done\"; all task_done events must use Store::append_task_done(TaskDonePayload)"
+            )
 
-def arm_body(txt, name):
-    start = txt.index(f'        "{name}" => {{\n')
-    end = txt.index("\n        }\n", start)
-    return txt[start:end]
+server_files = rs_files(srv / "server")
+for f in server_files:
+    txt = f.read_text(encoding="utf-8")
+    if "append_event(" in txt:
+        raise SystemExit(
+            f"ARCH_GUARD_FAIL: {f.relative_to(srv)} must not call append_event directly (route via Store/AppService domain helpers)"
+        )
+
+def find_arm_body(files: list[pathlib.Path], name: str) -> tuple[pathlib.Path, str]:
+    pattern = re.compile(rf'^(?P<indent>[ \t]*)"{re.escape(name)}"\s*=>\s*\{{\n', re.M)
+    matches = []
+    for f in files:
+        txt = f.read_text(encoding="utf-8")
+        for m in pattern.finditer(txt):
+            indent = m.group("indent")
+            start = m.start()
+            end_marker = f"\n{indent}}}\n"
+            end = txt.index(end_marker, m.end())
+            matches.append((f, txt[start:end]))
+    if len(matches) != 1:
+        raise SystemExit(
+            f"ARCH_GUARD_FAIL: expected exactly 1 RPC arm for '{name}' under server/, found {len(matches)}"
+        )
+    return matches[0]
 
 for arm in ("workflow.applySpec", "workflow.mutate", "workflow.diff", "workstation.launch"):
-    body = arm_body(server_txt, arm)
+    arm_file, body = find_arm_body(server_files, arm)
     lines = [l for l in body.splitlines() if l.strip()]
     if len(lines) > 18:
-        raise SystemExit(f"ARCH_GUARD_FAIL: server.rs RPC arm '{arm}' grew back to {len(lines)} lines (limit 18)")
+        raise SystemExit(
+            f"ARCH_GUARD_FAIL: {arm_file.relative_to(srv)} RPC arm '{arm}' grew back to {len(lines)} lines (limit 18)"
+        )
     if "app_runtime" not in body and "state.supervisor." not in body and "handle_workstation_launch" not in body:
-        raise SystemExit(f"ARCH_GUARD_FAIL: server.rs RPC arm '{arm}' does not delegate to Supervisor/Application service")
+        raise SystemExit(
+            f"ARCH_GUARD_FAIL: {arm_file.relative_to(srv)} RPC arm '{arm}' does not delegate to Supervisor/Application service"
+        )
 
-store_txt = (srv / "store.rs").read_text(encoding="utf-8")
+store_mod = srv / "store/mod.rs"
+assert store_mod.is_file(), f"missing {store_mod}"
+store_txt = store_mod.read_text(encoding="utf-8")
 if "pub(crate) fn map_anyhow_err" not in store_txt:
-    raise SystemExit("ARCH_GUARD_FAIL: map_anyhow_err unexpectedly moved")
+    raise SystemExit("ARCH_GUARD_FAIL: map_anyhow_err unexpectedly moved from store/mod.rs")
 if "downcast_ref::<workstation_domain::DomainError>()" not in store_txt:
     raise SystemExit("ARCH_GUARD_FAIL: map_anyhow_err must downcast typed DomainError before legacy string fallback")
 

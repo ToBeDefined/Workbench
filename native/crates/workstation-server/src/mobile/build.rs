@@ -1,0 +1,324 @@
+use super::MobileVerifySpec;
+use super::tools::{MobileToolBins, android_home, run_tool, shell_quote, svec};
+use crate::verify;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+pub(super) fn read_ios_bundle_id(app: &Path) -> Option<String> {
+    let info = app.join("Info.plist");
+    if !info.is_file() {
+        return None;
+    }
+    let out = std::process::Command::new("/usr/bin/plutil")
+        .args([
+            "-extract",
+            "CFBundleIdentifier",
+            "raw",
+            "-o",
+            "-",
+            info.to_str()?,
+        ])
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !s.is_empty() { Some(s) } else { None }
+}
+
+fn find_files_ext(dir: &Path, ext: &str, max_depth: usize, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > max_depth {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if name.starts_with('.') {
+            continue;
+        }
+        if p.is_dir() {
+            if name == "Pods" || name == "node_modules" || name == "DerivedData" {
+                continue;
+            }
+            find_files_ext(&p, ext, max_depth, depth + 1, out);
+        } else if name.ends_with(ext) {
+            out.push(p);
+        }
+    }
+}
+
+fn find_dirs_named_suffix(
+    dir: &Path,
+    suffix: &str,
+    depth: usize,
+    max_depth: usize,
+    out: &mut Vec<PathBuf>,
+) {
+    if depth > max_depth {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        if name.ends_with(suffix) {
+            out.push(p.clone());
+            continue;
+        }
+        find_dirs_named_suffix(&p, suffix, depth + 1, max_depth, out);
+    }
+}
+
+pub(super) async fn build_ios_app(
+    cwd: &Path,
+    udid: &str,
+    spec: &MobileVerifySpec,
+    art_dir: &Path,
+    tools: &MobileToolBins,
+) -> Result<(String, String), String> {
+    let mut ws = Vec::new();
+    find_dirs_named_suffix(cwd, ".xcworkspace", 0, 3, &mut ws);
+    ws.retain(|p| !p.to_string_lossy().contains("Pods/Pods.xcworkspace"));
+    let mut proj = Vec::new();
+    find_dirs_named_suffix(cwd, ".xcodeproj", 0, 3, &mut proj);
+
+    let container_flag = if let Some(w) = spec.workspace.as_deref().filter(|s| !s.is_empty()) {
+        let p = if Path::new(w).is_absolute() {
+            PathBuf::from(w)
+        } else {
+            cwd.join(w)
+        };
+        Some(("-workspace", p))
+    } else if !ws.is_empty() {
+        ws.sort();
+        Some(("-workspace", ws[0].clone()))
+    } else if let Some(pr) = spec.project.as_deref().filter(|s| !s.is_empty()) {
+        let p = if Path::new(pr).is_absolute() {
+            PathBuf::from(pr)
+        } else {
+            cwd.join(pr)
+        };
+        Some(("-project", p))
+    } else if !proj.is_empty() {
+        proj.sort();
+        Some(("-project", proj[0].clone()))
+    } else {
+        None
+    };
+    let Some((cflag, cpath)) = container_flag else {
+        return Err(format!(
+            "在 {} 下未找到 .xcworkspace 或 .xcodeproj（可配置 build_command 或 appPath）",
+            cwd.display()
+        ));
+    };
+
+    let mut scheme = spec.scheme.clone().unwrap_or_default();
+    if scheme.is_empty() {
+        let cstr = cpath.to_string_lossy().into_owned();
+        let args = vec![cflag.to_string(), cstr, "-list".into(), "-json".into()];
+        let (c, out, _, _) = run_tool(&tools.xcrun_bin(), &args, 60_000).await;
+        if c == 0
+            && let Ok(v) = serde_json::from_str::<Value>(&out)
+            && let Some(sc) = v
+                .get("workspace")
+                .and_then(|w| w.get("schemes"))
+                .or_else(|| v.get("project").and_then(|p| p.get("schemes")))
+                .and_then(Value::as_array)
+        {
+            let names: Vec<&str> = sc.iter().filter_map(Value::as_str).collect();
+            // Prefer scheme matching project name if available
+            let proj_stem = cpath
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            scheme = names
+                .iter()
+                .find(|n| **n == proj_stem)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| names.first().map(|s| s.to_string()).unwrap_or_default());
+        }
+        if scheme.is_empty() {
+            scheme = cpath
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+        }
+    }
+
+    let dd = art_dir.join("derived-data");
+    let dd_s = dd.to_string_lossy().into_owned();
+    let cstr = cpath.to_string_lossy().into_owned();
+    let args = vec![
+        cflag.to_string(),
+        cstr,
+        "-scheme".into(),
+        scheme,
+        "-sdk".into(),
+        "iphonesimulator".into(),
+        "-destination".into(),
+        format!("platform=iOS Simulator,id={}", udid),
+        "-derivedDataPath".into(),
+        dd_s.clone(),
+        "CODE_SIGNING_ALLOWED=NO".into(),
+        "build".into(),
+    ];
+    let (code, stdout, stderr, to) = run_tool(&tools.xcrun_bin(), &args, 15 * 60_000).await;
+    let combined = format!("{}\n{}", stderr, stdout);
+    let log_path = art_dir.join("xcodebuild.log");
+    let _ = std::fs::write(&log_path, combined.as_bytes());
+    if code != 0 || to {
+        let d = workstation_log_digest::digest_text(
+            &combined,
+            workstation_log_digest::DigestLimits::default(),
+        );
+        return Err(format!(
+            "xcodebuild exit={} timeout={}，日志: {}\n摘要: {}",
+            code,
+            to,
+            log_path.display(),
+            d.summary
+        ));
+    }
+
+    let mut apps = Vec::new();
+    find_dirs_named_suffix(&dd.join("Build/Products"), ".app", 0, 3, &mut apps);
+    apps.retain(|p| {
+        !p.file_name()
+            .map(|n| n.to_string_lossy().contains("UITests-Runner"))
+            .unwrap_or(false)
+    });
+    if apps.is_empty() {
+        return Err(format!("构建成功但未在 {} 找到 .app 产物", dd.display()));
+    }
+    apps.sort();
+    let ap = apps[0].clone();
+    let bid = read_ios_bundle_id(&ap).unwrap_or_default();
+    Ok((ap.to_string_lossy().into_owned(), bid))
+}
+
+fn find_apk_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 7 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if name == "androidTest" {
+            continue;
+        }
+        if name == "outputs" {
+            let apkdir = p.join("apk");
+            let mut direct = Vec::new();
+            find_files_ext(&apkdir, ".apk", 4, 0, &mut direct);
+            out.extend(direct);
+        } else {
+            find_apk_files(&p, depth + 1, out);
+        }
+    }
+}
+
+pub(super) async fn build_android_apk(
+    cwd: &Path,
+) -> Result<(String, String, Option<String>), String> {
+    let gradlew = if cwd.join("gradlew").is_file() {
+        cwd.join("gradlew")
+    } else {
+        PathBuf::from("gradle")
+    };
+    let t = verify::run_shell_capture_with_policy(
+        &format!(
+            "{} :app:assembleDebug",
+            shell_quote(&gradlew.to_string_lossy())
+        ),
+        cwd,
+        15 * 60_000,
+        None,
+        "A2",
+    )
+    .await;
+    if t.exit_code != 0 || t.timed_out {
+        let d = workstation_log_digest::digest_text(
+            &(t.stderr.clone() + "\n" + &t.stdout),
+            workstation_log_digest::DigestLimits::default(),
+        );
+        return Err(format!(
+            "gradlew assembleDebug 失败 (exit={}, timeout={}): {}",
+            t.exit_code, t.timed_out, d.summary
+        ));
+    }
+    let mut apks = Vec::new();
+    find_apk_files(cwd, 0, &mut apks);
+    if apks.is_empty() {
+        return Err("Gradle 构建完成但未找到 .apk 文件".into());
+    }
+    apks.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    let apk = apks.last().unwrap().clone();
+
+    let mut pkg = String::new();
+    let mut act = None;
+    if let Some(ah) = android_home() {
+        let bt = ah.join("build-tools");
+        let mut aapt2 = None;
+        if let Ok(rd) = std::fs::read_dir(&bt) {
+            let mut vers: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            vers.sort();
+            for v in vers.iter().rev() {
+                let c = v.join("aapt2");
+                if c.is_file() {
+                    aapt2 = Some(c);
+                    break;
+                }
+            }
+        }
+        if let Some(bin) = aapt2 {
+            let (c, out, _, _) = run_tool(
+                &bin.to_string_lossy(),
+                &svec(&["dump", "badging", &apk.to_string_lossy()]),
+                20_000,
+            )
+            .await;
+            if c == 0 {
+                for l in out.lines() {
+                    if l.starts_with("package: name='") {
+                        if let Some(s) = l.split('\'').nth(1) {
+                            pkg = s.to_string();
+                        }
+                    } else if l.starts_with("launchable-activity: name='")
+                        && let Some(s) = l.split('\'').nth(1)
+                    {
+                        act = Some(s.to_string());
+                    }
+                }
+            }
+        }
+    }
+    Ok((apk.to_string_lossy().into_owned(), pkg, act))
+}

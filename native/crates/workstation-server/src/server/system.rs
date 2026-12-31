@@ -1,0 +1,687 @@
+use super::ConnAuth;
+use super::need_scope;
+use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
+use super::security::{
+    check_remote_verify_commands, is_readable_setting_key, is_writable_setting_key,
+    reject_remote_driver_overrides, reject_remote_mobile_build_override,
+    reject_remote_workflow_spec_overrides,
+};
+use crate::AppState;
+use crate::drivers;
+use crate::read_model;
+use crate::types::*;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+
+pub(super) struct SystemCapability;
+
+pub(super) static SYSTEM_CAPABILITY: SystemCapability = SystemCapability;
+
+const METHODS: &[&str] = &[
+    "system.health",
+    "server.info",
+    "system.schemas",
+    "workstation.launch",
+    "workstation.overview",
+    "workstation.mission",
+    "workstation.resources",
+    "events.subscribe",
+    "pool.list",
+    "pool.import",
+    "pool.release",
+    "device.list",
+    "device.acquire",
+    "device.release",
+    "verify.run",
+    "tools.exec",
+    "policy.analyzeCommand",
+    "driver.list",
+    "doctor",
+    "auth.createToken",
+    "auth.createInvite",
+    "auth.stepUp",
+    "settings.get",
+    "settings.set",
+];
+
+impl RpcCapabilityModule for SystemCapability {
+    fn id(&self) -> &'static str {
+        "system"
+    }
+
+    fn methods(&self) -> &'static [&'static str] {
+        METHODS
+    }
+
+    fn dispatch<'a>(
+        &'a self,
+        ctx: &'a RpcContext<'a>,
+        method: &'a str,
+        params: Value,
+    ) -> RpcFuture<'a> {
+        Box::pin(async move {
+            let state = ctx.state;
+            let auth = ctx.auth;
+            match method {
+                "system.health" | "server.info" => {
+                    need_scope(auth, "local:read")?;
+                    let db_stats = state.store.db_stats().await;
+                    let mut resp = json!({
+                        "ok": true, "engine": "rust-workstation-server", "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(),
+                        "protocolVersion": 1, "uptimeMs": now_ms() - state.started_at, "connectedClients": state.hub.client_count(),
+                        "db": db_stats,
+                    });
+                    if auth.full
+                        && let Some(obj) = resp.as_object_mut()
+                    {
+                        obj.insert("socketPath".into(), json!(state.config.socket_path));
+                        obj.insert("home".into(), json!(state.config.home));
+                    }
+                    Ok(resp)
+                }
+                "system.schemas" => Ok(crate::types::export_json_schemas()),
+
+                "workstation.launch" => {
+                    need_scope(auth, "task:submit")?;
+                    handle_workstation_launch(state, &params, auth).await
+                }
+
+                "workstation.overview" => {
+                    need_scope(auth, "task:read")?;
+                    let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
+                    Ok(read_model::build_overview(state, limit).await)
+                }
+
+                "workstation.mission" => {
+                    need_scope(auth, "task:read")?;
+                    let tid = params
+                        .get("taskId")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    read_model::build_mission(state, tid).await
+                }
+
+                "workstation.resources" => {
+                    need_scope(auth, "local:read")?;
+                    Ok(read_model::build_resources(state).await)
+                }
+
+                "events.subscribe" => {
+                    need_scope(auth, "task:read")?;
+                    let sub_id = new_id("sub");
+                    Ok(json!({ "subscriptionId": sub_id, "subscribed": true, "ack": true }))
+                }
+
+                "pool.list" => {
+                    need_scope(auth, "local:read")?;
+                    Ok(json!({ "slots": state.store.list_pool_slots().await }))
+                }
+
+                "pool.import" => {
+                    need_scope(auth, "local:control")?;
+                    let paths: Vec<String> = params
+                        .get("paths")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if paths.is_empty() {
+                        return Err(RpcError::invalid("paths must be non-empty"));
+                    }
+                    let labels: Vec<String> = params
+                        .get("labels")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let reset_cmd = params
+                        .get("resetCmd")
+                        .and_then(Value::as_str)
+                        .map(|s| s.to_string());
+                    let slots = state
+                        .store
+                        .import_pool_slots(paths, labels, reset_cmd)
+                        .await?;
+                    state
+                        .hub
+                        .publish_push("overview", json!({ "reason": "pool_changed" }));
+                    Ok(json!({ "slots": slots }))
+                }
+
+                "pool.release" => {
+                    need_scope(auth, "local:control")?;
+                    let slot_id = params
+                        .get("slotId")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("slotId required"))?;
+                    let task_id = params.get("taskId").and_then(Value::as_str).unwrap_or("");
+                    if task_id.is_empty() {
+                        return Err(RpcError::invalid("taskId required to release a held slot"));
+                    }
+                    state
+                        .store
+                        .release_pool_slot(
+                            slot_id,
+                            task_id,
+                            params
+                                .get("quarantine")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false),
+                        )
+                        .await?;
+                    Ok(json!({ "ok": true }))
+                }
+
+                "device.list" => {
+                    need_scope(auth, "local:read")?;
+                    Ok(
+                        json!({ "devices": read_model::build_resources(state).await.get("devices").cloned().unwrap_or_else(|| json!([])) }),
+                    )
+                }
+
+                "device.acquire" => {
+                    need_scope(auth, "local:control")?;
+                    let did = params
+                        .get("deviceId")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("deviceId required"))?;
+                    let tid = params
+                        .get("taskId")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let lease = state
+                        .store
+                        .acquire_device(
+                            did,
+                            tid,
+                            params
+                                .get("ttlMs")
+                                .and_then(Value::as_i64)
+                                .unwrap_or(30 * 60_000),
+                        )
+                        .await?;
+                    Ok(json!({ "lease": lease }))
+                }
+
+                "device.release" => {
+                    need_scope(auth, "local:control")?;
+                    let did = params
+                        .get("deviceId")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("deviceId required"))?;
+                    let tid = params
+                        .get("taskId")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    state.store.release_device(did, tid).await?;
+                    Ok(json!({ "ok": true }))
+                }
+
+                "verify.run" => {
+                    need_scope(auth, "task:submit")?;
+                    let tid = params
+                        .get("taskId")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let t = state
+                        .store
+                        .get_task(tid)
+                        .await?
+                        .ok_or_else(|| RpcError::not_found("task not found"))?;
+                    check_remote_verify_commands(
+                        auth,
+                        &t.verify_commands,
+                        &t.effective_cwd,
+                        &t.autonomy_profile,
+                    )?;
+                    let policy_profile = if auth.full {
+                        state
+                            .supervisor
+                            .effective_verify_policy_profile(&t.id, &t.autonomy_profile)
+                    } else {
+                        &t.autonomy_profile
+                    };
+                    let snap = crate::verify::snapshot_protected(
+                        Path::new(&t.effective_cwd),
+                        &t.protected_paths,
+                    );
+                    let res = crate::verify::execute_verification_with_policy(
+                        &t.verify_commands,
+                        Path::new(&t.effective_cwd),
+                        &snap,
+                        crate::verify::VERIFY_TIMEOUT_MS,
+                        None,
+                        policy_profile,
+                    )
+                    .await;
+                    Ok(
+                        json!({ "status": res.status, "summary": res.summary, "treeHash": res.tree_hash, "signatureHash": res.signature_hash, "protectedViolations": res.protected_violations }),
+                    )
+                }
+
+                "tools.exec" | "policy.analyzeCommand" => {
+                    need_scope(auth, "local:read")?;
+                    let cmd = params.get("command").and_then(Value::as_str).unwrap_or("");
+                    let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or(".");
+                    let prof = params
+                        .get("autonomyProfile")
+                        .and_then(Value::as_str)
+                        .unwrap_or("A2");
+                    let dec = crate::policy::evaluate_shell(cmd, cwd, prof);
+                    Ok(
+                        json!({ "allowedWithoutGate": dec.allowed_without_gate, "riskClass": dec.risk_class, "reason": dec.reason, "actionDigest": dec.action_digest }),
+                    )
+                }
+
+                "driver.list" => {
+                    need_scope(auth, "local:read")?;
+                    let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
+                    Ok(json!({ "drivers": [
+                { "kind": "omp-rpc", "label": "omp RPC (主力)", "available": omp.is_ok(), "binaryPath": omp.ok() },
+                { "kind": "acp-v1", "label": "通用 ACP stdio Agent", "available": true }
+            ] }))
+                }
+
+                "doctor" => {
+                    need_scope(auth, "local:read")?;
+                    let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
+                    let git_ok = Path::new("/usr/bin/git").exists()
+                        || std::process::Command::new("git")
+                            .arg("--version")
+                            .output()
+                            .map(|o| o.status.success())
+                            .unwrap_or(false);
+                    Ok(json!({
+                        "ok": omp.is_ok() && git_ok, "checks": [
+                            { "name": "sqlite_wal", "ok": true },
+                            { "name": "git", "ok": git_ok },
+                            { "name": "omp_binary", "ok": omp.is_ok(), "path": omp.unwrap_or_default() },
+                            { "name": "socket", "ok": true, "path": state.config.socket_path }
+                        ]
+                    }))
+                }
+
+                "auth.createToken" | "auth.createInvite" => {
+                    if !auth.full {
+                        return Err(RpcError::forbidden(
+                            "token minting is only allowed on local UDS",
+                        )
+                        .with_reason("local_only"));
+                    }
+                    let scopes: Vec<String> = params
+                        .get("scopes")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_else(|| vec!["task:read".into(), "gate:read".into()]);
+                    let pid = params
+                        .get("principalId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("remote-user");
+                    let ttl = params
+                        .get("ttlMs")
+                        .and_then(Value::as_i64)
+                        .or(Some(7 * 24 * 3_600_000));
+                    let jwk = params.get("jwk").cloned();
+                    state
+                        .auth
+                        .create_token(pid, scopes, ttl, jwk, "access")
+                        .await
+                }
+
+                "auth.stepUp" => handle_auth_step_up(state, &params, auth).await,
+
+                "settings.get" => {
+                    need_scope(auth, "settings:read")?;
+                    let key = params.get("key").and_then(Value::as_str).unwrap_or("");
+                    if !is_readable_setting_key(key) {
+                        return Err(RpcError::forbidden("setting key not in allowlist"));
+                    }
+                    Ok(json!({ "key": key, "value": state.store.meta_get(key).await }))
+                }
+                "settings.set" => {
+                    need_scope(auth, "local:control")?;
+                    let key = params.get("key").and_then(Value::as_str).unwrap_or("");
+                    if !is_writable_setting_key(key) {
+                        return Err(RpcError::forbidden("setting key not in allowlist"));
+                    }
+                    let val = params.get("value").and_then(Value::as_str).unwrap_or("");
+                    state.store.meta_set(key, val).await?;
+                    Ok(json!({ "ok": true }))
+                }
+                _ => Err(
+                    RpcError::new("METHOD_NOT_FOUND", format!("unknown method '{}'", method))
+                        .with_reason("method_not_found"),
+                ),
+            }
+        })
+    }
+}
+
+async fn handle_auth_step_up(
+    state: &Arc<AppState>,
+    params: &Value,
+    auth: &ConnAuth,
+) -> RpcResult<Value> {
+    if auth.peer == "uds" {
+        // Local step-up returns elevated token bound to optional jwk
+        return state
+            .auth
+            .create_token(
+                "stepup",
+                vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
+                Some(5 * 60_000),
+                params.get("jwk").cloned(),
+                "step_up",
+            )
+            .await;
+    }
+    need_scope(auth, "gate:resolve")?;
+    let ip_key = auth.peer.strip_prefix("ws:").unwrap_or(&auth.peer);
+    let principal_key = format!("stepup:{}", auth.principal);
+    if state.auth.is_ip_locked(ip_key) || state.auth.is_ip_locked(&principal_key) {
+        return Err(
+            RpcError::new("RATE_LIMITED", "too many failed step-up attempts").with_reason("locked"),
+        );
+    }
+    let code = params.get("totpCode").and_then(Value::as_str).unwrap_or("");
+    let secret = state.config.totp_secret_hex.as_deref().ok_or_else(|| {
+        RpcError::new(
+            "STEP_UP_UNAVAILABLE",
+            "TOTP step-up secret not configured on server",
+        )
+    })?;
+    if !state.auth.verify_totp(secret, code) {
+        state.auth.record_auth_failure(ip_key);
+        state.auth.record_auth_failure(&principal_key);
+        return Err(RpcError::forbidden("invalid or replayed TOTP code"));
+    }
+    state.auth.record_auth_success(ip_key);
+    state.auth.record_auth_success(&principal_key);
+    state
+        .auth
+        .create_token(
+            &format!("stepup:{}", auth.principal),
+            vec!["gate:resolve".into(), "gate:resolve:elevated".into()],
+            Some(5 * 60_000),
+            params.get("jwk").cloned(),
+            "step_up",
+        )
+        .await
+}
+
+async fn handle_workstation_launch(
+    state: &Arc<AppState>,
+    params: &Value,
+    auth: &ConnAuth,
+) -> RpcResult<Value> {
+    let mut req: LaunchRequest = serde_json::from_value(params.clone())
+        .map_err(|e| RpcError::invalid(format!("invalid launch params: {}", e)))?;
+    if req.goal.trim().is_empty() {
+        return Err(RpcError::invalid("goal must not be empty"));
+    }
+    let mode = req.mode.clone().unwrap_or_else(|| "autonomy".into());
+    if !matches!(mode.as_str(), "autonomy" | "workflow" | "session") {
+        return Err(RpcError::invalid(format!("unknown launch mode '{}'", mode)));
+    }
+    reject_remote_driver_overrides(
+        auth,
+        req.driver_kind.as_deref(),
+        req.driver_command.as_deref(),
+    )?;
+    if !auth.full && !req.verify_commands.is_empty() {
+        return Err(RpcError::forbidden(
+            "custom verifyCommands are not allowed on remote sessions (requires local UDS auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    if let Some(ms) = &req.mobile {
+        reject_remote_mobile_build_override(auth, ms)?;
+    }
+    if req.isolation_mode.is_none() {
+        req.isolation_mode = Some("auto".into());
+    }
+    if req.autonomy_profile.is_none() {
+        req.autonomy_profile = Some("A2".into());
+    }
+    if req.driver_kind.is_none() {
+        req.driver_kind = Some("omp-rpc".into());
+    }
+
+    // Auto-detect verify commands if empty for autonomy mode
+    if req.verify_commands.is_empty()
+        && mode != "session"
+        && let Some(cwd) = &req.cwd
+    {
+        let detected = crate::verify::detect_verify_commands(Path::new(cwd));
+        if !detected.is_empty() {
+            req.verify_commands = detected;
+        }
+    }
+    // Protect script files referenced in verify commands (root verify.sh, scripts/*.py, Makefile, etc.)
+    let cwd_for_prot = req.cwd.as_deref().unwrap_or(".");
+    for sp in
+        crate::verify::extract_script_protected_paths(&req.verify_commands, Path::new(cwd_for_prot))
+    {
+        let already = req.protected_paths.iter().any(|existing| {
+            let mut norm = existing.as_str();
+            while let Some(rest) = norm.strip_prefix("./") {
+                norm = rest;
+            }
+            norm == sp
+        });
+        if !already {
+            req.protected_paths.push(sp);
+        }
+    }
+
+    let mut src_tpl_id: Option<String> = None;
+    let mut src_tpl_ver: Option<i64> = None;
+    if mode == "workflow" {
+        let mut ws: crate::workflow::WorkflowSpec = if let Some(v) = &req.workflow_spec {
+            src_tpl_id = req
+                .template_id
+                .clone()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            src_tpl_ver = req.template_version;
+            serde_json::from_value(v.clone())
+                .map_err(|e| RpcError::invalid(format!("workflowSpec 格式错误: {}", e)))?
+        } else if let Some(tid) = req
+            .template_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let (sp, ver) = state
+                .store
+                .resolve_workflow_template_spec(tid, req.template_version)
+                .await?;
+            src_tpl_id = Some(tid.to_string());
+            src_tpl_ver = Some(ver);
+            sp
+        } else {
+            crate::workflow::builtin_workflow_with_verify(
+                &req.goal,
+                req.mobile.clone(),
+                &req.verify_commands,
+            )
+        };
+        if req.workflow_spec.is_some() {
+            reject_remote_workflow_spec_overrides(auth, &ws)?;
+        }
+        ws.graph_version = 1;
+        if let Err(e) = crate::workflow::validate_dag(&ws) {
+            return Err(RpcError::invalid(e));
+        }
+        req.workflow_spec = Some(serde_json::to_value(&ws).unwrap_or(Value::Null));
+    }
+    let (task, reused) = state.store.create_task(&req, &mode).await?;
+    if reused {
+        let in_flight = state.supervisor.is_turn_in_flight(&task.id).await;
+        let mut started = false;
+        if req.auto_start && !in_flight && !matches!(task.status.as_str(), "done" | "cancelled") {
+            started = state
+                .supervisor
+                .spawn_loop(state.clone(), &task.id, Some(task.objective.clone()))
+                .await?;
+        }
+        let real_gv = state.store.get_workflow_graph_version(&task.id).await;
+        return Ok(json!({
+            "taskId": task.id, "mode": task.mode, "status": task.status, "reused": true,
+            "started": started || in_flight, "threadId": task.thread_id,
+            "verifyCommands": task.verify_commands, "graphVersion": real_gv,
+        }));
+    }
+    if let Some(ms) = &req.mobile {
+        let js = serde_json::to_string(ms).unwrap_or_default();
+        state.store.set_task_mobile_spec(&task.id, &js).await?;
+    }
+    if let Some(ws) = &req.workflow_spec {
+        state
+            .store
+            .set_task_workflow_spec(&task.id, &ws.to_string())
+            .await?;
+    }
+    let mut launch_preflight = Value::Null;
+    if mode == "workflow" {
+        if let Some(ws_val) = &req.workflow_spec
+            && let Ok(wspec) =
+                serde_json::from_value::<crate::workflow::WorkflowSpec>(ws_val.clone())
+        {
+            let init_layout = match &req.workflow_layout {
+                Some(l) => crate::workflow_templates::complete_layout(Some(l), &wspec),
+                None => crate::workflow_templates::complete_layout(None, &wspec),
+            };
+            state
+                .store
+                .set_task_workflow_origin_and_layout(
+                    &task.id,
+                    src_tpl_id.as_deref(),
+                    src_tpl_ver,
+                    Some(&init_layout),
+                )
+                .await?;
+            for n in &wspec.nodes {
+                state
+                    .store
+                    .upsert_workflow_node(
+                        &task.id,
+                        &n.id,
+                        &n.title,
+                        &n.kind,
+                        "pending",
+                        None,
+                        "",
+                        Some(0),
+                    )
+                    .await
+                    .ok();
+            }
+            state
+                .store
+                .record_initial_workflow_graph_version(
+                    &task.id,
+                    &wspec,
+                    "launch",
+                    if src_tpl_id.is_some() {
+                        "从模板/蓝图实例化初始图"
+                    } else {
+                        "初始工作流拓扑"
+                    },
+                )
+                .await?;
+            let detected = req
+                .cwd
+                .as_deref()
+                .map(|c| crate::verify::detect_verify_commands(Path::new(c)))
+                .unwrap_or_default();
+            launch_preflight =
+                serde_json::to_value(crate::workflow_validate::validate_workflow_spec(
+                    &wspec,
+                    &crate::workflow_validate::ValidateContext {
+                        mode: "instance".into(),
+                        base_cwd: req.cwd.clone(),
+                        verify_commands: req.verify_commands.clone(),
+                        detected_commands: detected,
+                        has_parent_mobile: req.mobile.is_some()
+                            || wspec.nodes.iter().any(|n| n.mobile.is_some()),
+                    },
+                ))
+                .unwrap_or(Value::Null);
+        }
+        if let Some(tid) = &src_tpl_id {
+            state.store.touch_template_used(tid).await;
+        }
+    }
+    let origin = if auth.full { "local" } else { "remote" };
+    state
+        .store
+        .meta_set(&format!("task_origin:{}", task.id), origin)
+        .await
+        .ok();
+    if auth.full {
+        state.supervisor.authorize_local_task(&task.id);
+        if let Some(cmd) = &req.driver_command {
+            let key = if task.driver_kind.starts_with("acp") {
+                format!("__task_acp:{}", task.id)
+            } else {
+                format!("__task_driver:{}", task.id)
+            };
+            state
+                .supervisor
+                .driver_env_extra
+                .lock()
+                .unwrap()
+                .insert(key, cmd.clone());
+        }
+    }
+    if mode != "session" {
+        // Seed plan work units from acceptance criteria criteria items
+        if let Some(crit) = req
+            .acceptance_contract
+            .as_ref()
+            .and_then(|c| c.get("criteria"))
+            .and_then(Value::as_array)
+        {
+            for (i, c) in crit.iter().take(10).enumerate() {
+                let title = c
+                    .get("description")
+                    .or_else(|| c.get("title"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("验收标准");
+                state
+                    .store
+                    .upsert_work_unit(&task.id, &format!("wu_crit_{}", i), title, "pending")
+                    .await
+                    .ok();
+            }
+        }
+    }
+    let mut started = false;
+    if req.auto_start {
+        let launched = state
+            .supervisor
+            .spawn_loop(state.clone(), &task.id, Some(req.goal.clone()))
+            .await?;
+        started = launched || state.supervisor.is_turn_in_flight(&task.id).await;
+    }
+    Ok(json!({
+        "taskId": task.id, "mode": mode, "status": if req.auto_start { "running" } else { task.status.as_str() },
+        "reused": reused, "started": started, "threadId": task.thread_id,
+        "verifyCommands": req.verify_commands,
+        "graphVersion": if mode == "workflow" { 1 } else { state.store.get_workflow_graph_version(&task.id).await },
+        "sourceTemplateId": src_tpl_id, "sourceTemplateVersion": src_tpl_ver,
+        "preflight": launch_preflight,
+    }))
+}
