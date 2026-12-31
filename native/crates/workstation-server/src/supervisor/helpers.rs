@@ -38,7 +38,7 @@ pub(super) fn executable_available(exe: &str) -> bool {
 pub(super) fn is_allow_choice(c: &str) -> bool {
     matches!(
         c.to_lowercase().as_str(),
-        "allow_once" | "allow_session" | "allow_always"
+        "allow_once" | "allow_session" | "allow_workspace" | "allow_always"
     )
 }
 
@@ -95,27 +95,51 @@ pub(super) fn extract_command_candidates(
     out
 }
 
-pub(super) fn worst_policy_decision(
+pub(super) fn worst_policy_decision_with_rules(
     explicit_cmd: &str,
     title: &str,
     summary: &str,
     cwd: &str,
     prof: &str,
-) -> (policy::PolicyDecision, String) {
+    rules: &[PolicyRuleRecord],
+) -> (policy::PolicyDecision, String, bool) {
     let cands = extract_command_candidates(explicit_cmd, title, summary);
-    let mut best: Option<(policy::PolicyDecision, String, (u8, u8))> = None;
+    let mut best: Option<(policy::PolicyDecision, String, bool, (u8, u8))> = None;
+    let mut explicit_matched: Option<(policy::PolicyDecision, String, u8)> = None;
+    let mut max_risk_sev = 0u8;
+    let trimmed_explicit = explicit_cmd.trim();
+
     for c in cands {
-        let d = policy::evaluate_shell(&c, cwd, prof);
-        let score = (
-            risk_severity(&d.risk_class),
-            if !d.allowed_without_gate { 1u8 } else { 0u8 },
-        );
-        if best.as_ref().map(|(_, _, s)| score > *s).unwrap_or(true) {
-            best = Some((d, c, score));
+        let (d, _, matched) = policy::evaluate_shell_with_rules(&c, cwd, prof, rules);
+        let sev = risk_severity(&d.risk_class);
+        if sev > max_risk_sev {
+            max_risk_sev = sev;
+        }
+        if !trimmed_explicit.is_empty()
+            && c == trimmed_explicit
+            && matched
+            && d.allowed_without_gate
+        {
+            explicit_matched = Some((d.clone(), c.clone(), sev));
+        }
+        let score = (sev, if !d.allowed_without_gate { 1u8 } else { 0u8 });
+        if best.as_ref().map(|(_, _, _, s)| score > *s).unwrap_or(true) {
+            best = Some((d, c, matched, score));
         }
     }
-    let (d, c, _) = best.unwrap();
-    (d, c)
+
+    // If the explicit command cleanly matched a persistent allowlist rule and no other
+    // candidate (title/summary) carries a higher risk severity, honor the rule match
+    // rather than letting prose titles (e.g. "Allow running command") defeat it.
+    if let Some((d, c, sev)) = explicit_matched
+        && max_risk_sev <= sev
+        && sev < risk_severity("high")
+    {
+        return (d, c, true);
+    }
+
+    let (d, c, matched, _) = best.unwrap();
+    (d, c, matched)
 }
 
 pub(super) fn looks_allow(o: &str) -> bool {

@@ -37,6 +37,9 @@ const METHODS: &[&str] = &[
     "verify.run",
     "tools.exec",
     "policy.analyzeCommand",
+    "policy.listRules",
+    "policy.addRule",
+    "policy.deleteRule",
     "driver.list",
     "doctor",
     "auth.createToken",
@@ -301,10 +304,110 @@ impl RpcCapabilityModule for SystemCapability {
                         .get("autonomyProfile")
                         .and_then(Value::as_str)
                         .unwrap_or("A2");
-                    let dec = crate::policy::evaluate_shell(cmd, cwd, prof);
-                    Ok(
-                        json!({ "allowedWithoutGate": dec.allowed_without_gate, "riskClass": dec.risk_class, "reason": dec.reason, "actionDigest": dec.action_digest }),
-                    )
+                    let rules = state
+                        .store
+                        .list_active_policy_rules_for_workspace(cwd)
+                        .await;
+                    let (dec, _, matched_rule) =
+                        crate::policy::evaluate_shell_with_rules(cmd, cwd, prof, &rules);
+                    Ok(json!({
+                        "allowedWithoutGate": dec.allowed_without_gate,
+                        "riskClass": dec.risk_class,
+                        "reason": dec.reason,
+                        "actionDigest": dec.action_digest,
+                        "matchedRule": matched_rule,
+                    }))
+                }
+
+                "policy.listRules" => {
+                    need_scope(auth, "local:read")?;
+                    let scope = params
+                        .get("scope")
+                        .and_then(Value::as_str)
+                        .map(|s| s.to_string());
+                    let workspace_root = params
+                        .get("workspaceRoot")
+                        .and_then(Value::as_str)
+                        .map(|s| s.to_string());
+                    let rules = state.store.list_policy_rules(scope, workspace_root).await?;
+                    Ok(json!({ "rules": rules }))
+                }
+
+                "policy.addRule" => {
+                    need_scope(auth, "local:control")?;
+                    let workspace_root = params
+                        .get("workspaceRoot")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let scope = params.get("scope").and_then(Value::as_str).unwrap_or(
+                        if workspace_root.is_some() {
+                            "workspace"
+                        } else {
+                            "global"
+                        },
+                    );
+                    let max_risk_class = params
+                        .get("maxRiskClass")
+                        .and_then(Value::as_str)
+                        .unwrap_or("medium");
+                    let (program, prefix_tokens) = if let Some(cmd_prefix) = params
+                        .get("commandPrefix")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        crate::policy::parse_command_prefix_rule(cmd_prefix)
+                            .map_err(RpcError::invalid)?
+                    } else {
+                        let prog = params
+                            .get("program")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| {
+                                RpcError::invalid("commandPrefix or program is required")
+                            })?
+                            .to_string();
+                        let tokens: Vec<String> = params
+                            .get("prefixTokens")
+                            .and_then(Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        (prog, tokens)
+                    };
+                    let created_by = if auth.principal.is_empty() {
+                        "user"
+                    } else {
+                        auth.principal.as_str()
+                    };
+                    let rule = state
+                        .store
+                        .add_policy_rule(
+                            scope,
+                            workspace_root,
+                            &program,
+                            prefix_tokens,
+                            max_risk_class,
+                            created_by,
+                        )
+                        .await?;
+                    Ok(json!({ "rule": rule }))
+                }
+
+                "policy.deleteRule" => {
+                    need_scope(auth, "local:control")?;
+                    let id = params
+                        .get("id")
+                        .or_else(|| params.get("ruleId"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("id required"))?;
+                    state.store.delete_policy_rule(id).await?;
+                    Ok(json!({ "ok": true, "id": id }))
                 }
 
                 "driver.list" => {

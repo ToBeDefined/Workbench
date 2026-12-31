@@ -48,11 +48,12 @@ impl Store {
                     self.active_scopes.set(scopes);
                 }
                 GateEffect::RetryPendingGate(pending) => {
-                    self.resolve_gate(
+                    self.resolve_gate_with_note(
                         &pending.gate_id,
                         &pending.choice,
                         &pending.digest,
                         pending.revision,
+                        pending.note.as_deref().unwrap_or(""),
                     );
                 }
             }
@@ -60,11 +61,19 @@ impl Store {
     }
 
     pub fn gate_note_signal(&self, gate_id: &str) -> Signal<String> {
+        self.gate_note_signal_with_prefill(gate_id, None)
+    }
+
+    pub fn gate_note_signal_with_prefill(
+        &self,
+        gate_id: &str,
+        prefill: Option<&str>,
+    ) -> Signal<String> {
         let mut map = self.infra.gate_note_signals.lock().unwrap();
         if let Some(s) = map.get(gate_id) {
             return *s;
         }
-        let s = signal(String::new());
+        let s = signal(prefill.unwrap_or_default().to_string());
         map.insert(gate_id.to_string(), s);
         s
     }
@@ -134,6 +143,7 @@ impl Store {
         };
 
         let rpc_value = payload.to_rpc_value();
+        let note_for_retry = payload.note.clone();
         let gate_key = gate_id.to_string();
         let choice_owned = choice.to_string();
         let choice_label = self.lookup_gate_choice_label(gate_id, choice);
@@ -159,6 +169,7 @@ impl Store {
                 choice: choice_owned,
                 digest: digest_owned,
                 revision,
+                note: note_for_retry,
                 success_notice,
                 result: mapped,
             });

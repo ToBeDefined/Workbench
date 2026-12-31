@@ -548,6 +548,18 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 );
 CREATE INDEX IF NOT EXISTS idx_checkpoints_task ON checkpoints(task_id, created_at DESC, id DESC);
 
+CREATE TABLE IF NOT EXISTS policy_rules (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    workspace_root TEXT NOT NULL DEFAULT '',
+    program TEXT NOT NULL,
+    prefix_tokens_json TEXT NOT NULL DEFAULT '[]',
+    max_risk_class TEXT NOT NULL DEFAULT 'medium',
+    created_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL DEFAULT 'user'
+);
+CREATE INDEX IF NOT EXISTS idx_policy_rules_scope_ws ON policy_rules(scope, workspace_root, program);
+
 PRAGMA user_version = 3;
 COMMIT;
 ",

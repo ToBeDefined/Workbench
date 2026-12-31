@@ -1295,8 +1295,26 @@
       "id": {
         "type": "string"
       },
+      "isSecret": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
       "kind": {
         "type": "string"
+      },
+      "multiline": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "prefill": {
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "recommended": {
         "type": [
@@ -3421,6 +3439,51 @@
       "verifyCommands"
     ],
     "title": "NodeViewDto",
+    "type": "object"
+  },
+  "policyRuleRecord": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "createdAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "createdBy": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "maxRiskClass": {
+        "type": "string"
+      },
+      "prefixTokens": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "program": {
+        "type": "string"
+      },
+      "scope": {
+        "type": "string"
+      },
+      "workspaceRoot": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "createdAt",
+      "createdBy",
+      "id",
+      "maxRiskClass",
+      "prefixTokens",
+      "program",
+      "scope",
+      "workspaceRoot"
+    ],
+    "title": "PolicyRuleRecord",
     "type": "object"
   },
   "poolSlot": {

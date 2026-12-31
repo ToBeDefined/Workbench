@@ -18,7 +18,10 @@ impl Store {
             }
             "mr" => self.load_gitlab_config_and_mrs(),
             "code" => self.ensure_code_loaded(),
-            "settings" => self.load_gitlab_settings(),
+            "settings" => {
+                self.load_gitlab_settings();
+                self.load_policy_rules();
+            }
             _ => {}
         }
     }
@@ -381,7 +384,10 @@ impl Store {
             }
             "mr" => self.load_gitlab_config_and_mrs(),
             "code" => self.ensure_code_loaded(),
-            "settings" => self.load_gitlab_settings(),
+            "settings" => {
+                self.load_gitlab_settings();
+                self.load_policy_rules();
+            }
             _ => {}
         }
     }

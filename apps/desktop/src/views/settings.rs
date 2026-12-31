@@ -14,6 +14,7 @@ pub fn settings_view(st: Store) -> View {
                 .child(k::heading("连接与设置", 16.0))
                 .child(appearance_card(st.clone()))
                 .child(connection_card(st.clone()))
+                .child(allowlist_rules_card(st.clone()))
                 .child(dpop_card(st.clone()))
                 .child(gitlab_card(st.clone()))
                 .child(developer_diagnostics_card(st.clone())),
@@ -763,4 +764,192 @@ pub fn step_up_modal(st: Store) -> AnyElement {
 
 fn divider() -> View {
     view().w_full().h(px(1.0)).bg(t::border())
+}
+
+fn allowlist_rules_card(st: Store) -> View {
+    let st_ref = st.clone();
+    let st_scope = st.clone();
+    let st_scope_ws = st.clone();
+    let st_ws_field = st.clone();
+    let st_add = st.clone();
+    let st_stat = st.clone();
+    let st_empty = st.clone();
+    let st_list = st.clone();
+    let st_del = st.clone();
+
+    card()
+        .p(px(16.0))
+        .flex_col()
+        .gap(px(10.0))
+        .test_id("policy-rules-card")
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(k::heading("命令自动放行白名单", 14.0))
+                .child(k::btn_small(
+                    "刷新规则",
+                    k::BtnKind::Ghost,
+                    "btn-refresh-policy-rules",
+                    move || st_ref.load_policy_rules(),
+                )),
+        )
+        .child(k::text_label(
+            "仅对低/中风险命令生效，高危与极危命令永不自动放行；管道或链式命令中每一段都必须命中白名单。",
+            11.3,
+            t::text_muted(),
+        ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(k::select_pills(
+                    &[("workspace", "工作区范围"), ("global", "全局范围")],
+                    st.policy_rule_scope,
+                    move |v| st_scope.policy_rule_scope.set(v),
+                    "policy-scope-",
+                )),
+        )
+        .child(when(
+            move || st_scope_ws.policy_rule_scope.get() != "global",
+            move || {
+                k::labeled_text_field(
+                    "工作区根目录",
+                    st_ws_field.policy_rule_workspace,
+                    "/path/to/workspace",
+                    "input-policy-workspace",
+                    false,
+                    34.0,
+                )
+                .into_element()
+            },
+        ))
+        .child(
+            view()
+                .flex_row()
+                .items_end()
+                .gap(px(8.0))
+                .child(
+                    k::labeled_text_field(
+                        "允许的命令前缀",
+                        st.policy_rule_command,
+                        "例如 cargo test 或 pnpm lint",
+                        "input-policy-command",
+                        false,
+                        34.0,
+                    )
+                    .flex_1(),
+                )
+                .child(k::btn(
+                    "添加规则",
+                    k::BtnKind::Primary,
+                    "btn-add-policy-rule",
+                    move || st_add.add_policy_rule(),
+                )),
+        )
+        .child(k::text_label_dyn(
+            move || k::sh(st_stat.policy_rule_status.get()),
+            11.3,
+            t::text_sec(),
+        ))
+        .child(divider())
+        .child(when(
+            move || st_empty.policy_rules.get().is_empty(),
+            || {
+                k::text_label("暂无持久化白名单规则。", 11.5, t::text_muted()).into_element()
+            },
+        ))
+        .child(
+            view()
+                .flex_col()
+                .gap(px(6.0))
+                .test_id("policy-rules-list")
+                .child(each(
+                    move || st_list.policy_rules.get(),
+                    |r: &crate::types::PolicyRule| r.id.clone(),
+                    move |item: ReadSignal<crate::types::PolicyRule>, _| -> AnyElement {
+                        let r = item.get();
+                        let rid = r.id.clone();
+                        let st_d = st_del.clone();
+                        let scope_badge = if r.scope == "global" {
+                            "全局".to_string()
+                        } else {
+                            "工作区".to_string()
+                        };
+                        let cmd_prefix = r.command_prefix_display();
+                        let ws_label = r.workspace_root.clone();
+                        let del_tid = format!("btn-delete-policy-rule-{}", r.id);
+                        let row_tid = format!("policy-rule-row-{}", r.id);
+
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(t::border().opacity(0.18))
+                            .border(px(1.0))
+                            .border_color(t::border())
+                            .test_id(&row_tid)
+                            .child(
+                                view()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                view()
+                                                    .px(px(6.0))
+                                                    .py(px(1.5))
+                                                    .rounded(px(4.0))
+                                                    .bg(t::accent().opacity(0.14))
+                                                    .child(
+                                                        text(scope_badge)
+                                                            .text_size(px(10.5))
+                                                            .text_color(t::accent()),
+                                                    ),
+                                            )
+                                            .child(
+                                                text(cmd_prefix)
+                                                    .text_size(px(12.2))
+                                                    .font_family("SF Mono, Menlo, monospace")
+                                                    .text_color(t::text()),
+                                            ),
+                                    )
+                                    .child(if ws_label.is_empty() {
+                                        k::text_label(
+                                            format!("最高放行风险: {}", r.max_risk_class),
+                                            10.8,
+                                            t::text_muted(),
+                                        )
+                                    } else {
+                                        k::text_label(
+                                            format!(
+                                                "{} · 最高放行风险: {}",
+                                                ws_label, r.max_risk_class
+                                            ),
+                                            10.8,
+                                            t::text_muted(),
+                                        )
+                                    }),
+                            )
+                            .child(k::btn_small(
+                                "删除",
+                                k::BtnKind::Danger,
+                                &del_tid,
+                                move || st_d.delete_policy_rule(&rid),
+                            ))
+                            .into_element()
+                    },
+                )),
+        )
 }

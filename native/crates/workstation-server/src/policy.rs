@@ -1,5 +1,6 @@
+use crate::types::PolicyRuleRecord;
 use serde_json::{Value, json};
-use workstation_cmd_guard::ShellAnalysis;
+use workstation_cmd_guard::{ShellAnalysis, ShellInvocation};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PolicyDecision {
@@ -32,6 +33,174 @@ pub fn evaluate_shell_with_analysis(
 
 pub fn evaluate_shell(command: &str, cwd: &str, autonomy_profile: &str) -> PolicyDecision {
     evaluate_shell_with_analysis(command, cwd, autonomy_profile).0
+}
+
+pub fn risk_rank(risk: &str) -> u8 {
+    match risk {
+        "low" => 1,
+        "medium" => 2,
+        "high" => 3,
+        "critical" => 4,
+        _ => 3,
+    }
+}
+
+fn has_unsafe_allowlist_signal(signals: &[String]) -> bool {
+    signals.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "pipe_to_shell"
+                | "eval_usage"
+                | "process_substitution"
+                | "command_substitution"
+                | "dynamic_program_name"
+                | "complexity_limit_exceeded"
+                | "shell_dash_c"
+                | "nested_shell_script"
+        ) || s.contains("rm_rf")
+            || s.contains("recursive_force")
+            || s.contains("sudo")
+            || s.contains("doas")
+            || s.contains("mkfs")
+            || s.contains("diskutil")
+            || s.contains("force_push")
+            || s.contains("git_push_force")
+            || s.contains("reset_hard")
+    })
+}
+
+pub fn invocation_matches_rule(
+    inv: &ShellInvocation,
+    rule: &PolicyRuleRecord,
+    cmd_risk: &str,
+) -> bool {
+    if matches!(cmd_risk, "high" | "critical") {
+        return false;
+    }
+    if matches!(rule.max_risk_class.as_str(), "high" | "critical") {
+        return false;
+    }
+    if risk_rank(cmd_risk) > risk_rank(&rule.max_risk_class) {
+        return false;
+    }
+    let inv_prog = workstation_cmd_guard::normalize_program_name(&inv.program);
+    let rule_prog = workstation_cmd_guard::normalize_program_name(&rule.program);
+    if inv_prog.is_empty() || inv_prog != rule_prog {
+        return false;
+    }
+    let args: &[String] = if inv.argv.len() > 1 {
+        &inv.argv[1..]
+    } else {
+        &[]
+    };
+    if args.len() < rule.prefix_tokens.len() {
+        return false;
+    }
+    rule.prefix_tokens
+        .iter()
+        .zip(args.iter())
+        .all(|(expected, actual)| expected == actual)
+}
+
+pub fn matches_persistent_allowlist(
+    analysis: &ShellAnalysis,
+    decision: &PolicyDecision,
+    rules: &[PolicyRuleRecord],
+) -> bool {
+    if rules.is_empty()
+        || !analysis.parse_ok
+        || analysis.invocations.is_empty()
+        || matches!(decision.risk_class.as_str(), "high" | "critical")
+        || has_unsafe_allowlist_signal(&analysis.risk_signals)
+    {
+        return false;
+    }
+    analysis.invocations.iter().all(|inv| {
+        rules
+            .iter()
+            .any(|rule| invocation_matches_rule(inv, rule, &decision.risk_class))
+    })
+}
+
+pub fn evaluate_shell_with_rules(
+    command: &str,
+    cwd: &str,
+    autonomy_profile: &str,
+    rules: &[PolicyRuleRecord],
+) -> (PolicyDecision, ShellAnalysis, bool) {
+    let (mut decision, analysis) = evaluate_shell_with_analysis(command, cwd, autonomy_profile);
+    if !decision.allowed_without_gate && matches_persistent_allowlist(&analysis, &decision, rules) {
+        decision.allowed_without_gate = true;
+        decision.reason = "已匹配持久化工作区/全局允许规则".into();
+        return (decision, analysis, true);
+    }
+    (decision, analysis, false)
+}
+
+/// Extract `(program, prefix_tokens)` rule specs from a command when the user approves it
+/// with `allow_workspace`. Requires clean parsing and refuses unsafe shell constructs.
+pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String>)> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let analysis = workstation_cmd_guard::analyze(trimmed);
+    if !analysis.parse_ok
+        || analysis.invocations.is_empty()
+        || has_unsafe_allowlist_signal(&analysis.risk_signals)
+    {
+        return Vec::new();
+    }
+    let mut specs = Vec::new();
+    for inv in &analysis.invocations {
+        let prog = workstation_cmd_guard::normalize_program_name(&inv.program).to_string();
+        if prog.is_empty() {
+            continue;
+        }
+        let prefix_tokens = if let Some(sub) = &inv.subcommand
+            && !sub.is_empty()
+        {
+            vec![sub.clone()]
+        } else if inv.argv.len() >= 2 && !inv.argv[1].starts_with('-') {
+            vec![inv.argv[1].clone()]
+        } else {
+            Vec::new()
+        };
+        let entry = (prog, prefix_tokens);
+        if !specs.contains(&entry) {
+            specs.push(entry);
+        }
+    }
+    specs
+}
+
+/// Parse a user-entered command prefix string (e.g. `cargo test` or `pnpm lint`) into
+/// `(program, prefix_tokens)` for `policy.addRule`. Rejects compound/unparseable commands.
+pub fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<String>), String> {
+    let trimmed = command_prefix.trim();
+    if trimmed.is_empty() {
+        return Err("commandPrefix must not be empty".into());
+    }
+    let analysis = workstation_cmd_guard::analyze(trimmed);
+    if !analysis.parse_ok || analysis.invocations.len() != 1 {
+        return Err(
+            "commandPrefix must be a single valid command prefix (no pipes or chains)".into(),
+        );
+    }
+    if has_unsafe_allowlist_signal(&analysis.risk_signals) {
+        return Err("commandPrefix contains unsafe shell signals and cannot be allowlisted".into());
+    }
+    let inv = &analysis.invocations[0];
+    let prog = workstation_cmd_guard::normalize_program_name(&inv.program).to_string();
+    if prog.is_empty() {
+        return Err("commandPrefix program must not be empty".into());
+    }
+    let tokens = if inv.argv.len() > 1 {
+        inv.argv[1..].to_vec()
+    } else {
+        Vec::new()
+    };
+    Ok((prog, tokens))
 }
 
 fn is_safe_readonly_git_signal(sig: &str) -> bool {
@@ -260,6 +429,10 @@ pub fn gate_choices_for(risk_class: &str) -> Vec<crate::types::GateChoice> {
             GateChoice {
                 id: "allow_session".into(),
                 label: "本任务内允许同类操作".into(),
+            },
+            GateChoice {
+                id: "allow_workspace".into(),
+                label: "当前工作区始终允许".into(),
             },
             GateChoice {
                 id: "reject_once".into(),
@@ -595,5 +768,63 @@ mod tests {
         let d = classify_analysis("/usr/bin/sudo id", "/tmp", "A4", &abs_sudo, json!({}));
         assert_eq!(d.risk_class, "critical");
         assert!(!d.allowed_without_gate);
+    }
+
+    fn mk_rule(program: &str, prefix_tokens: &[&str], max_risk_class: &str) -> PolicyRuleRecord {
+        PolicyRuleRecord {
+            id: "pr_test".into(),
+            scope: "workspace".into(),
+            workspace_root: "/tmp/repo".into(),
+            program: program.into(),
+            prefix_tokens: prefix_tokens.iter().map(|s| (*s).to_string()).collect(),
+            max_risk_class: max_risk_class.into(),
+            created_at: 0,
+            created_by: "test".into(),
+        }
+    }
+
+    #[test]
+    fn persistent_allowlist_auto_allows_matching_medium_command() {
+        let rules = vec![mk_rule("rm", &["/tmp/safe.log"], "medium")];
+        let (dec, _, matched) =
+            evaluate_shell_with_rules("rm /tmp/safe.log", "/tmp/repo", "A2", &rules);
+        assert!(matched);
+        assert!(dec.allowed_without_gate);
+        assert_eq!(dec.risk_class, "medium");
+
+        let (dec_other, _, matched_other) =
+            evaluate_shell_with_rules("rm /tmp/other.log", "/tmp/repo", "A2", &rules);
+        assert!(!matched_other);
+        assert!(!dec_other.allowed_without_gate);
+    }
+
+    #[test]
+    fn persistent_allowlist_rejects_chained_and_high_critical_commands() {
+        let rules = vec![
+            mk_rule("cargo", &["test"], "medium"),
+            mk_rule("git", &["push"], "medium"),
+            mk_rule("rm", &[], "medium"),
+        ];
+
+        // Chained destructive command must NEVER auto-allow
+        let (d_chain_crit, _, m1) =
+            evaluate_shell_with_rules("cargo test && rm -rf /tmp/foo", "/tmp/repo", "A2", &rules);
+        assert!(!m1);
+        assert_eq!(d_chain_crit.risk_class, "critical");
+        assert!(!d_chain_crit.allowed_without_gate);
+
+        // Chained command where second invocation is not in rules must NOT auto-allow
+        let only_cargo = vec![mk_rule("cargo", &["test"], "medium")];
+        let (d_chain_unmatched, _, m2) =
+            evaluate_shell_with_rules("cargo test && rm /tmp/foo", "/tmp/repo", "A2", &only_cargo);
+        assert!(!m2);
+        assert!(!d_chain_unmatched.allowed_without_gate);
+
+        // High-risk command (git push) must NEVER be bypassed by allowlist rules
+        let (d_push, _, m3) =
+            evaluate_shell_with_rules("git push origin main", "/tmp/repo", "A2", &rules);
+        assert!(!m3);
+        assert_eq!(d_push.risk_class, "high");
+        assert!(!d_push.allowed_without_gate);
     }
 }

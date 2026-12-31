@@ -176,6 +176,25 @@ pub struct GateRecord {
     pub choice: Option<String>,
     pub created_at: i64,
     pub resolved_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_secret: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiline: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyRuleRecord {
+    pub id: String,
+    pub scope: String,
+    pub workspace_root: String,
+    pub program: String,
+    pub prefix_tokens: Vec<String>,
+    pub max_risk_class: String,
+    pub created_at: i64,
+    pub created_by: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -602,6 +621,7 @@ pub fn export_json_schemas() -> Value {
         schemars::schema_for!(VerificationRecord),
     );
     add("gateRecord", schemars::schema_for!(GateRecord));
+    add("policyRuleRecord", schemars::schema_for!(PolicyRuleRecord));
     add("poolSlot", schemars::schema_for!(PoolSlot));
     add("deviceLease", schemars::schema_for!(DeviceLease));
     add("eventEnvelope", schemars::schema_for!(EventEnvelope));
