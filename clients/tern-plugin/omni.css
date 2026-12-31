@@ -11,15 +11,15 @@
   width: min(680px, calc(100vw - 48px));
   max-height: 84vh;
   overflow: auto;
-  padding: 20px 22px 18px;
-  gap: 12px;
-  background: var(--bg-6);
-  color: var(--t1);
-  border: 1px solid var(--l3);
-  border-radius: var(--r-panel);
+  padding: var(--ws-space-xxl, 20px) 22px 18px;
+  gap: var(--ws-space-lg, 12px);
+  background: var(--bg-6, var(--ws-surface-modal));
+  color: var(--t1, var(--ws-text));
+  border: 1px solid var(--l3, var(--ws-border-modal));
+  border-radius: var(--r-panel, var(--ws-radius-modal));
   box-shadow: 0 24px 64px rgb(0 0 0 / 42%), 0 4px 14px rgb(0 0 0 / 25%);
-  font-family: var(--sans);
-  font-size: 13px;
+  font-family: var(--sans, var(--ws-font-sans));
+  font-size: var(--ws-font-size-base, 13px);
   line-height: 20px;
 
   .workstation-omni-head {
@@ -38,15 +38,15 @@
     color: var(--t1);
   }
   .workstation-omni-conn {
-    font-size: 11.5px;
-    color: var(--ok-ink);
-    background: var(--ok-tint);
-    border-radius: 999px;
+    font-size: var(--ws-font-size-sm, 11.5px);
+    color: var(--ok-ink, var(--ws-tone-ok-fg));
+    background: var(--ok-tint, var(--ws-tone-ok-bg));
+    border-radius: var(--ws-radius-pill, 9999px);
     padding: 2px 9px;
   }
   .workstation-omni-conn.is-offline {
-    color: var(--bad-ink);
-    background: var(--bad-tint);
+    color: var(--bad-ink, var(--ws-tone-bad-fg));
+    background: var(--bad-tint, var(--ws-tone-bad-bg));
   }
   .workstation-omni-chips {
     display: flex;
@@ -158,11 +158,12 @@
   }
   .workstation-omni-error {
     margin: 0;
-    padding: 8px 12px;
-    border-radius: var(--r-ctl);
-    background: var(--bad-tint);
-    color: var(--bad-ink);
-    font-size: 12px;
+    padding: var(--ws-space-md, 8px) var(--ws-space-lg, 12px);
+    border-radius: var(--r-ctl, var(--ws-radius-control));
+    background: var(--bad-tint, var(--ws-tone-bad-bg));
+    color: var(--bad-ink, var(--ws-tone-bad-fg));
+    border: 1px solid var(--bad-border, var(--ws-tone-bad-border));
+    font-size: var(--ws-font-size-md, 12px);
   }
   .workstation-omni-foot {
     display: flex;
@@ -190,18 +191,18 @@
     width: auto;
     flex: 0 0 auto;
     margin: 0;
-    padding: 7px 16px;
-    border: 1px solid var(--accent-fill);
-    border-radius: var(--r-ctl);
-    background: var(--accent-fill);
-    color: #ffffff;
-    font-family: var(--sans);
-    font-size: 12.5px;
-    font-weight: 600;
+    padding: 7px var(--ws-space-xl, 16px);
+    border: 1px solid var(--accent-fill, var(--ws-accent));
+    border-radius: var(--r-ctl, var(--ws-radius-control));
+    background: var(--accent-fill, var(--ws-accent));
+    color: var(--ws-accent-ink, #ffffff);
+    font-family: var(--sans, var(--ws-font-sans));
+    font-size: var(--ws-font-size-control, 12.5px);
+    font-weight: var(--ws-font-weight-semibold, 600);
     cursor: pointer;
   }
   .workstation-omni-primary:hover {
-    background: var(--accent-fill-hover);
+    background: var(--accent-fill-hover, var(--ws-accent-hover));
   }
   .workstation-omni-secondary {
     display: inline-flex;
@@ -211,25 +212,25 @@
     flex: 0 0 auto;
     margin: 0;
     padding: 7px 14px;
-    border: 1px solid var(--accent-border);
-    border-radius: var(--r-ctl);
-    background: var(--accent-tint);
-    color: var(--accent-ink);
-    font-family: var(--sans);
-    font-size: 12.5px;
-    font-weight: 600;
+    border: 1px solid var(--accent-border, var(--ws-tone-info-border));
+    border-radius: var(--r-ctl, var(--ws-radius-control));
+    background: var(--accent-tint, var(--ws-tone-info-bg));
+    color: var(--accent-ink, var(--ws-tone-info-fg));
+    font-family: var(--sans, var(--ws-font-sans));
+    font-size: var(--ws-font-size-control, 12.5px);
+    font-weight: var(--ws-font-weight-semibold, 600);
     cursor: pointer;
   }
   .workstation-omni-secondary:hover {
-    background: var(--accent-tint-strong);
+    background: var(--accent-tint-strong, var(--ws-surface-selected));
   }
   .workstation-omni-chip-x:focus-visible,
   .workstation-omni-pill:focus-visible,
   .workstation-omni-primary:focus-visible,
   .workstation-omni-secondary:focus-visible {
-    outline: 2px solid var(--accent-ring);
+    outline: var(--ws-focus-ring-width, 2px) solid var(--accent-ring, var(--ws-focus-ring));
     outline-offset: 1px;
-    box-shadow: 0 0 0 3px var(--accent-tint);
+    box-shadow: 0 0 0 3px var(--accent-tint, var(--ws-tone-info-bg));
   }
   .is-disabled {
     opacity: 0.55;

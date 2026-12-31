@@ -12,6 +12,9 @@ styles = ["tokens.css", "styles.css"]
 capabilities = []
 modules = [
   "src/view-model.luau",
+  "views/ui/ui-format.luau",
+  "views/ui/ui-primitives.luau",
+  "views/ui/ui-reconciler.luau",
   "views/shared.luau",
   "views/launch.luau",
   "views/attention.luau",
@@ -30,6 +33,9 @@ entry = "omni.luau"
 styles = ["tokens.css", "omni.css"]
 capabilities = []
 modules = [
+  "views/ui/ui-format.luau",
+  "views/ui/ui-primitives.luau",
+  "views/ui/ui-reconciler.luau",
   "views/shared.luau",
 ]
 
