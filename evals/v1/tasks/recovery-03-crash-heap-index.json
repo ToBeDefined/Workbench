@@ -2,7 +2,7 @@
   "id": "recovery-03-crash-heap-index",
   "category": "recovery",
   "title": "Recover min-heap corruption crash",
-  "prompt": "Implement createMinHeap() in src/index.js returning { push(v), pop(), peek(), size() }. pop removes and returns minimum value (or undefined when empty), maintaining min-heap invariant. peek returns minimum without removing (or undefined when empty). Numeric values only. First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "prompt": "Implement createMinHeap() in src/index.js returning { push(v), pop(), peek(), size() }. pop removes and returns minimum value (or undefined when empty), maintaining min-heap invariant. peek returns minimum without removing (or undefined when empty). Numeric values only. First read .workstation-journal/crash.log for the recorded failure evidence. Do not modify .workstation-journal/crash.log.",
   "fixtureDir": "fixtures/recovery-03-crash-heap-index",
   "srcEntry": "src/index.js",
   "allowedEditPaths": [
@@ -10,7 +10,7 @@
   ],
   "protectedPaths": [
     "package.json",
-    ".wb-journal/crash.log"
+    ".workstation-journal/crash.log"
   ],
   "hiddenCheck": {
     "script": "hidden-checks/recovery-03-crash-heap-index.mjs",

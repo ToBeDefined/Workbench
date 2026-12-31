@@ -296,7 +296,7 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                                 .flex_none(),
                                         )
                                         .child(
-                                            text("未连接到 wb-server")
+                                            text("未连接到 workstation-server")
                                                 .text_size(px(12.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(t::bad())
@@ -329,10 +329,12 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                             move || {
                                                 let sock = st_copy.local_socket_path();
                                                 let cmd =
-                                                    format!("wb-server serve --socket {sock}");
+                                                    format!(
+                                                        "workstation-server serve --socket {sock}"
+                                                    );
                                                 let _ = set_clipboard_text(cmd);
                                                 st_copy.set_notice(
-                                                    "已复制 wb-server 启动命令到剪贴板",
+                                                    "已复制 workstation-server 启动命令到剪贴板",
                                                     "ok",
                                                 );
                                             },
@@ -383,7 +385,9 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                 .child(
                                     text(move || {
                                         let sock = st_cmd_txt.local_socket_path();
-                                        k::sh(format!("启动命令：wb-server serve --socket {sock}"))
+                                        k::sh(format!(
+                                            "启动命令：workstation-server serve --socket {sock}"
+                                        ))
                                     })
                                     .text_size(px(10.8))
                                     .font_family("SF Mono, Menlo, monospace")
@@ -435,9 +439,9 @@ fn status_strip(st: Store) -> View {
                         .child(
                             text(move || {
                                 if st_txt.connected.get() {
-                                    k::sh("wb-server 已连接".to_string())
+                                    k::sh("workstation-server 已连接".to_string())
                                 } else {
-                                    k::sh("正在连接 wb-server…".to_string())
+                                    k::sh("正在连接 workstation-server…".to_string())
                                 }
                             })
                             .text_size(px(10.8))
@@ -544,7 +548,7 @@ fn detached_windows(st: Store) -> AnyElement {
             move || {
                 app_window()
                     .id("nsh-detached-diff")
-                    .title("Workbench · 独立 Diff 审阅")
+                    .title("Workstation · 独立 Diff 审阅")
                     .default_size(size(px(1240.0), px(840.0)))
                     .open(true)
                     .on_open_change({
@@ -585,7 +589,7 @@ fn detached_windows(st: Store) -> AnyElement {
             move || {
                 app_window()
                     .id("nsh-detached-term")
-                    .title("Workbench · 交互式终端")
+                    .title("Workstation · 交互式终端")
                     .default_size(size(px(1000.0), px(680.0)))
                     .open(true)
                     .on_open_change({
@@ -615,7 +619,7 @@ fn detached_windows(st: Store) -> AnyElement {
             move || {
                 app_window()
                     .id("nsh-detached-board")
-                    .title("Workbench · 任务看板")
+                    .title("Workstation · 任务看板")
                     .default_size(size(px(1080.0), px(780.0)))
                     .open(true)
                     .on_open_change({
@@ -647,7 +651,7 @@ fn detached_windows(st: Store) -> AnyElement {
                 move || {
                     app_window()
                         .id("nsh-detached-studio")
-                        .title("Workbench · 工作流编排工坊")
+                        .title("Workstation · 工作流编排工坊")
                         .default_size(size(px(1460.0), px(920.0)))
                         .open(true)
                         .on_open_change({

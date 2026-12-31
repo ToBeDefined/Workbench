@@ -255,7 +255,7 @@ fn write_loose_object(common_git_dir: &Path, oid_raw: &[u8], full_obj: &[u8]) ->
     #[cfg(all(unix, target_pointer_width = "64"))]
     {
         let seq = TMP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-        let tmp = sub.join(format!(".wb-tmp-{}-{}", std::process::id(), seq));
+        let tmp = sub.join(format!(".workstation-tmp-{}-{}", std::process::id(), seq));
         fs::write(&tmp, &compressed)?;
         #[cfg(unix)]
         {
@@ -583,7 +583,7 @@ pub fn compute_tree_oid_uncached(worktree: &Path, excludes: &[String], repo_obje
 /// Runs reference `git write-tree` with an isolated temporary GIT_INDEX_FILE (never touches real .git/index).
 pub fn reference_git_write_tree(worktree: &Path, write_tree_to_repo: bool) -> io::Result<(String, usize)> {
     let nanos = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_nanos();
-    let tmp_dir = std::env::temp_dir().join(format!("wb-tree-ref-{}-{nanos}", std::process::id()));
+    let tmp_dir = std::env::temp_dir().join(format!("workstation-tree-ref-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&tmp_dir)?;
     #[cfg(unix)]
     {
@@ -630,7 +630,7 @@ pub fn reference_git_write_tree(worktree: &Path, write_tree_to_repo: bool) -> io
     })();
 
     // Clean exact temp index dir we created.
-    if tmp_dir.file_name().map(|s| s.to_string_lossy().starts_with("wb-tree-ref-")).unwrap_or(false) {
+    if tmp_dir.file_name().map(|s| s.to_string_lossy().starts_with("workstation-tree-ref-")).unwrap_or(false) {
         let _ = fs::remove_dir_all(&tmp_dir);
     }
     result
@@ -727,7 +727,7 @@ mod tests {
 
     fn make_temp_root(tag: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let p = std::env::temp_dir().join(format!("wb-treehash-{tag}-{}-{nanos}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("workstation-treehash-{tag}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&p).unwrap();
         p
     }
@@ -807,7 +807,7 @@ mod tests {
             fs::create_dir_all(repo.join("empty-dir/nested-empty")).unwrap();
 
             // Extra internal files inside .git must NEVER affect hash.
-            fs::write(repo.join(".git/wb-internal-scratch.tmp"), b"never hash me").unwrap();
+            fs::write(repo.join(".git/workstation-internal-scratch.tmp"), b"never hash me").unwrap();
 
             // Nested git repository (gitlink) in some fixtures.
             if case_idx % 10 == 0 {

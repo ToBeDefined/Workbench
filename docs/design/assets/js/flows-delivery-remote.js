@@ -1,6 +1,6 @@
 // GitLab delivery / CI state machine and remote runner fencing & sync.
-globalThis.WB_FLOWS = globalThis.WB_FLOWS || [];
-globalThis.WB_FLOWS.push(
+globalThis.WORKSTATION_FLOWS = globalThis.WORKSTATION_FLOWS || [];
+globalThis.WORKSTATION_FLOWS.push(
   {
     id: 'gitlab-delivery',
     group: 'delivery',
@@ -17,7 +17,7 @@ globalThis.WB_FLOWS.push(
     ],
     nodes: [
       { id: 'g-start', x: 50, y: 76, w: 230, h: 84, kind: 'terminal', title: '触发交付节点', sub: '验证 + Review 已通过', icon: 'play', desc: '工作流 IR 完成 commit_and_push 前置节点：本地验证证据新鲜、Review 无阻断 findings。', inputs: 'baseIr + 当前 worktree', outputs: '进入 push 阶段', invariants: ['证据 treeHash 必须与即将 commit 的代码一致'], tasks: ['M4-CIW-01'], ref: 'architecture §11' },
-      { id: 'g-push', x: 340, y: 76, w: 230, h: 84, title: 'pushTaskBranch', sub: 'git ls-remote 快进核对', icon: 'git-branch', desc: '先执行 git ls-remote 核对远端分支 SHA：若传了 expectedRemoteSha 且远端不匹配，或非快进更新则拒绝。正常 push 到 wb/<task> 分支。', inputs: 'repoRoot, branch, expectedRemoteSha?', outputs: '远端分支 head commit SHA', invariants: ['GIT_TERMINAL_PROMPT=0 防终端卡死等密码', '--force-with-lease=<ref>:<sha> 仅在策略显式允许且远端匹配期望时构造'], tasks: ['M4-GLB-04'], ref: 'interface-freeze.md §5.4' },
+      { id: 'g-push', x: 340, y: 76, w: 230, h: 84, title: 'pushTaskBranch', sub: 'git ls-remote 快进核对', icon: 'git-branch', desc: '先执行 git ls-remote 核对远端分支 SHA：若传了 expectedRemoteSha 且远端不匹配，或非快进更新则拒绝。正常 push 到 workstation/<task> 分支。', inputs: 'repoRoot, branch, expectedRemoteSha?', outputs: '远端分支 head commit SHA', invariants: ['GIT_TERMINAL_PROMPT=0 防终端卡死等密码', '--force-with-lease=<ref>:<sha> 仅在策略显式允许且远端匹配期望时构造'], tasks: ['M4-GLB-04'], ref: 'interface-freeze.md §5.4' },
       { id: 'g-mr', x: 630, y: 76, w: 230, h: 84, title: 'createOrUpdateDraftMr', sub: '先查 open MR → 有 PUT 无 POST', icon: 'git-pull-request', desc: '先 GET merge_requests?source_branch=...&state=opened 查是否已有 open MR：存在则 PUT 更新标题/描述，不存在才 POST 创建（draft:true）。', inputs: 'project, sourceBranch, targetBranch, title', outputs: 'MR iid + web_url + diff_refs', invariants: ['即使上次 POST 超时实际已建成功，重试也会查到已有 MR 从而只更新，不会重复建'], tasks: ['M4-GLB-04'], ref: 'runbook §5' },
       { id: 'g-report', x: 920, y: 76, w: 200, h: 84, title: '上传与报告 upsert', sub: '--form 上传 · marker 查重评论', icon: 'image', desc: '用 glabUpload 上传验证截图（--form file=@path），拿到 markdown 链接；按隐藏 HTML marker（含 logicalKey）查找已有评论：有则 PUT 更新，无才 POST 新建一条。', inputs: '截图路径 + 测试矩阵 + 隐藏 marker', outputs: '单条最新验证报告评论', invariants: ['--form 绝不与 --field/--raw-field/--input 混用', '不因每次重试刷屏发新评论'], tasks: ['M4-GLB-04'], ref: 'runbook §5' },
 
@@ -61,7 +61,7 @@ globalThis.WB_FLOWS.push(
         title: 'Draft MR 首次 CI 红 → 自修一轮 → 新 head 绿 → 停',
         steps: [
           { node: 'g-start', text: '前置验证与评审已通过，进入 GitLab 交付段。' },
-          { node: 'g-push', text: '先 ls-remote 检查远端 wb 分支状态，确认非快进风险后 push。' },
+          { node: 'g-push', text: '先 ls-remote 检查远端 ws 分支状态，确认非快进风险后 push。' },
           { node: 'g-mr', text: '查询该 source_branch 是否已有 open MR：没有 → 用 POST + --input - 创建 Draft MR（draft:true）。' },
           { node: 'g-report', text: '上传模拟器截图（--form file=@...），写入一条带隐藏 marker 的验证报告。' },
           { node: 'g-wait', text: '进入 waiting_ci 挂起，记录当前 commit 的精确 sha（如 8f3a…），释放模型槽位。' },
@@ -93,14 +93,14 @@ globalThis.WB_FLOWS.push(
     width: 1720,
     height: 1260,
     groups: [
-      { id: 'lr', title: 'Runner 侧（独立进程 workbench-runner）', x: 20, y: 16, w: 440, h: 1052, tone: 'accent' },
+      { id: 'lr', title: 'Runner 侧（独立进程 workstation-runner）', x: 20, y: 16, w: 440, h: 1052, tone: 'accent' },
       { id: 'ln', title: '网络 / 传输通道（WSS · TLS）', x: 484, y: 16, w: 280, h: 1052, tone: '' },
-      { id: 'lc', title: 'Control 侧（workbenchd · 调度、租约、同步与对账）', x: 788, y: 16, w: 912, h: 1052, tone: 'accent' },
+      { id: 'lc', title: 'Control 侧（workstationd · 调度、租约、同步与对账）', x: 788, y: 16, w: 912, h: 1052, tone: 'accent' },
       { id: 'lg', title: 'Auth-gateway 凭证代理（Runner 上的 omp 只拿短期 token，真实上游 API Key 不下发）', x: 20, y: 1112, w: 1680, h: 132, tone: 'warn' },
     ],
     nodes: [
       { id: 'r-key', x: 44, y: 72, w: 392, h: 68, title: '本机设备 Ed25519 密钥', sub: 'key-store 0600 · fingerprint = sha256(SPKI)', icon: 'key', desc: 'Runner 首次启动在本地 state-dir（0700）生成设备密钥对，私钥 0600 保存，绝不上传。', inputs: 'stateDir 本地文件', outputs: 'publicKey + fingerprint', invariants: ['私钥只存本机，不进日志不进 RPC 参数'], tasks: ['M5-SEC-01'], ref: 'interface-freeze.md §8.1' },
-      { id: 'r-dial', x: 44, y: 182, w: 392, h: 76, title: '出站拨号 + challenge 签名握手', sub: '首次用一次性邀请码 enroll，之后纯设备签名', icon: 'wifi', desc: 'Runner 主动向外拨号连 Control WSS 地址。握手时对服务端下发的 nonce 用域分隔串 wb-auth-v1 签名（含 role、audience、nonce、exp）。', inputs: '服务端 challenge + 本地私钥签名', outputs: '已认证 Peer（绑定 principalId）', invariants: ['role 与 audience 绑定防跨场景重放', 'challenge 有时效且一次性消费'], tasks: ['M5-SEC-01', 'M5-RUN-03'], ref: 'interface-freeze.md §8.1' },
+      { id: 'r-dial', x: 44, y: 182, w: 392, h: 76, title: '出站拨号 + challenge 签名握手', sub: '首次用一次性邀请码 enroll，之后纯设备签名', icon: 'wifi', desc: 'Runner 主动向外拨号连 Control WSS 地址。握手时对服务端下发的 nonce 用域分隔串 workstation-auth-v1 签名（含 role、audience、nonce、exp）。', inputs: '服务端 challenge + 本地私钥签名', outputs: '已认证 Peer（绑定 principalId）', invariants: ['role 与 audience 绑定防跨场景重放', 'challenge 有时效且一次性消费'], tasks: ['M5-SEC-01', 'M5-RUN-03'], ref: 'interface-freeze.md §8.1' },
       { id: 'n-wss', x: 504, y: 182, w: 240, h: 76, title: '出站 WSS 通道', sub: 'TLS CA 校验 · 无公网入站端口', icon: 'lock', desc: '底层走 ws 库 WSS（Node 侧显式传 ca 验证证书，严禁 rejectUnauthorized:false），应用层 ping/pong 保活。', inputs: '加密 WSS 连接', outputs: '双向帧传输', invariants: ['单连接慢消费者高水位直接断开该连接，不阻塞他人'], tasks: ['M5-PRO-01'], ref: 'interface-freeze.md §8.3' },
       { id: 'c-auth', x: 812, y: 182, w: 264, h: 76, title: '验签、消费邀请码与限流', sub: 'invite 哈希原子消费 · 登录限流防爆破', icon: 'shield-check', desc: 'Control 校验签名、audience 与有效期；首次 enroll 在同一事务内原子消费 invite（used_at IS NULL 条件更新）。', inputs: '握手消息 + 客户端签名', outputs: '认证通过 Principal（scopes 限定）', invariants: ['同一邀请码并发使用只有 1 次成功'], tasks: ['M5-SEC-01', 'M5-RAT-01'], ref: 'interface-freeze.md §8.1' },
       { id: 'c-reg', x: 1104, y: 182, w: 264, h: 76, title: '登记 labels 并置 reconciling', sub: 'runner_generation 上报 · 对账前不派活', icon: 'database', desc: '将 Runner 上报的能力标签（os、arch、platforms ios/android、simctl/baguette 可用性、projectKeys）写入 remote_runners，初始状态 reconciling。', inputs: 'labels + capabilities + runnerGeneration', outputs: 'Runner 注册记录（状态 reconciling）', invariants: ['旧 runnerGeneration 的迟到心跳不覆盖新数据'], tasks: ['M5-SCH-01', 'M5-RUN-03'], ref: 'interface-freeze.md §8.3' },

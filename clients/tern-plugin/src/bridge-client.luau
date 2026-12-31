@@ -51,10 +51,10 @@ local function buildArgv(self: any): { string }
 		end
 		return copy
 	end
-	local nodePath = self.opts.nodePath or tern.getenv("WB_BRIDGE_NODE") or "node"
-	local scriptPath = self.opts.bridgePath or tern.getenv("WB_STDIO_BRIDGE_PATH") or "wb-stdio-bridge"
-	local socketPath = self.opts.socketPath or tern.getenv("WORKBENCH_CORE_SOCKET") or tern.getenv("WB_CORE_SOCKET") or ""
-	local nativeBin = self.opts.bridgeBinary or tern.getenv("WB_STDIO_BRIDGE_BIN")
+	local nodePath = self.opts.nodePath or tern.getenv("WORKSTATION_BRIDGE_NODE") or "node"
+	local scriptPath = self.opts.bridgePath or tern.getenv("WORKSTATION_STDIO_BRIDGE_PATH") or "workstation-stdio-bridge"
+	local socketPath = self.opts.socketPath or tern.getenv("WORKSTATION_CORE_SOCKET") or ""
+	local nativeBin = self.opts.bridgeBinary or tern.getenv("WORKSTATION_STDIO_BRIDGE_BIN")
 	if type(nativeBin) == "string" and nativeBin ~= "" then
 		return { nativeBin, "--socket", socketPath }
 	end

@@ -9,12 +9,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
-use workbench_desktop::config::DesktopConfig;
-use workbench_desktop::dpop::DPoPKey;
-use workbench_desktop::rpc::{RpcError, RpcTransport, UdsClient};
-use workbench_desktop::state::Store;
-use workbench_desktop::theme;
-use workbench_desktop::views::shell::app_shell;
+use workstation_desktop::config::DesktopConfig;
+use workstation_desktop::dpop::DPoPKey;
+use workstation_desktop::rpc::{RpcError, RpcTransport, UdsClient};
+use workstation_desktop::state::Store;
+use workstation_desktop::theme;
+use workstation_desktop::views::shell::app_shell;
 
 struct ServerGuard {
     child: Child,
@@ -35,14 +35,14 @@ impl Drop for ServerGuard {
     }
 }
 
-fn wb_server_bin() -> PathBuf {
-    if let Ok(p) = std::env::var("WB_SERVER_BIN") {
+fn workstation_server_bin() -> PathBuf {
+    if let Ok(p) = std::env::var("WORKSTATION_SERVER_BIN") {
         let pb = PathBuf::from(p);
         if pb.exists() {
             return pb;
         }
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/target/debug/wb-server")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/target/debug/workstation-server")
 }
 
 fn advance(app: &mut Headless, ms: u64) {
@@ -71,8 +71,12 @@ fn count_threads_named(prefix: &str) -> usize {
 }
 
 fn spawn_wss_server(tag: &str) -> (ServerGuard, PathBuf, u16, PathBuf) {
-    let bin = wb_server_bin();
-    assert!(bin.exists(), "build wb-server first at {}", bin.display());
+    let bin = workstation_server_bin();
+    assert!(
+        bin.exists(),
+        "build workstation-server first at {}",
+        bin.display()
+    );
 
     let pid = std::process::id();
     let tmp = std::env::temp_dir().join(format!("wb-nsh-rec-{tag}-{pid}"));
@@ -138,7 +142,7 @@ fn spawn_wss_server(tag: &str) -> (ServerGuard, PathBuf, u16, PathBuf) {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()
-        .expect("spawn wb-server");
+        .expect("spawn workstation-server");
 
     let guard = ServerGuard {
         child,
@@ -158,7 +162,7 @@ fn spawn_wss_server(tag: &str) -> (ServerGuard, PathBuf, u16, PathBuf) {
     }
     assert!(
         probe.is_connected(),
-        "wb-server UDS not ready: {}",
+        "workstation-server UDS not ready: {}",
         std::fs::read_to_string(tmp.join("server.err")).unwrap_or_default()
     );
     probe.close();
@@ -226,20 +230,20 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
     let _ = std::fs::remove_dir_all(&tmp_home);
     std::fs::create_dir_all(&tmp_home).unwrap();
     let orig_home = std::env::var("HOME").ok();
-    let orig_sock = std::env::var("WORKBENCH_CORE_SOCKET").ok();
+    let orig_sock = std::env::var("WORKSTATION_CORE_SOCKET").ok();
     unsafe {
         std::env::set_var("HOME", &tmp_home);
         std::env::set_var(
-            "WORKBENCH_CORE_SOCKET",
-            format!("/tmp/wb-nsh-switch-none-{}.sock", std::process::id()),
+            "WORKSTATION_CORE_SOCKET",
+            format!("/tmp/workstation-nsh-switch-none-{}.sock", std::process::id()),
         );
     }
     spy_closed_counter().store(0, Ordering::SeqCst);
 
     #[cfg(target_os = "linux")]
     let (uds_before, wss_before) = (
-        count_threads_named("wb-uds-lifecyc"),
-        count_threads_named("wb-wss-actor"),
+        count_threads_named("workstation-uds"),
+        count_threads_named("workstation-wss"),
     );
 
     let mut config = EngineConfig::new(Root::of::<SwitchTestRoot>());
@@ -284,15 +288,15 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
 
     #[cfg(target_os = "linux")]
     {
-        let uds_threads = count_threads_named("wb-uds-lifecyc");
-        let wss_threads = count_threads_named("wb-wss-actor");
+        let uds_threads = count_threads_named("workstation-uds");
+        let wss_threads = count_threads_named("workstation-wss");
         assert_eq!(
             uds_threads, uds_before,
-            "all prior wb-uds-lifecycle threads must exit after close()"
+            "all prior workstation-uds-lifecycle threads must exit after close()"
         );
         assert_eq!(
             wss_threads, wss_before,
-            "all prior wb-wss-actor threads must exit after close()"
+            "all prior workstation-wss-actor threads must exit after close()"
         );
     }
 
@@ -301,8 +305,8 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
             std::env::set_var("HOME", h);
         }
         match orig_sock {
-            Some(s) => std::env::set_var("WORKBENCH_CORE_SOCKET", s),
-            None => std::env::remove_var("WORKBENCH_CORE_SOCKET"),
+            Some(s) => std::env::set_var("WORKSTATION_CORE_SOCKET", s),
+            None => std::env::remove_var("WORKSTATION_CORE_SOCKET"),
         }
     }
     let _ = std::fs::remove_dir_all(&tmp_home);
@@ -315,15 +319,15 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     let _ = std::fs::remove_dir_all(&tmp_home);
     std::fs::create_dir_all(&tmp_home).unwrap();
     let orig_home = std::env::var("HOME").ok();
-    let orig_sock = std::env::var("WORKBENCH_CORE_SOCKET").ok();
+    let orig_sock = std::env::var("WORKSTATION_CORE_SOCKET").ok();
 
-    let dead_sock = format!("/tmp/wb-nsh-stopped-{}.sock", std::process::id());
+    let dead_sock = format!("/tmp/workstation-nsh-stopped-{}.sock", std::process::id());
     unsafe {
         std::env::set_var("HOME", &tmp_home);
-        std::env::set_var("WORKBENCH_CORE_SOCKET", &dead_sock);
+        std::env::set_var("WORKSTATION_CORE_SOCKET", &dead_sock);
     }
 
-    let mut config = EngineConfig::new(Root::of::<workbench_desktop::App>());
+    let mut config = EngineConfig::new(Root::of::<workstation_desktop::App>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
     let mut app = Headless::start(config).expect("start Headless");
@@ -336,7 +340,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     }
 
     assert!(
-        screen_contains(&app, "未连接到 wb-server"),
+        screen_contains(&app, "未连接到 workstation-server"),
         "disconnected banner must remain visible after 4600ms toast expires; screen: {:?}",
         app.screen().texts()
     );
@@ -351,7 +355,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
         app.screen().texts()
     );
     assert!(
-        screen_contains(&app, "wb-server serve --socket"),
+        screen_contains(&app, "workstation-server serve --socket"),
         "disconnected banner must show copyable start command"
     );
 
@@ -412,7 +416,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
         app.screen().texts()
     );
 
-    // 3. Connect to live local wb-server via Settings and click Run Doctor.
+    // 3. Connect to live local workstation-server via Settings and click Run Doctor.
     app.clear("id:input-local-socket").ok();
     app.type_text("id:input-local-socket", &live_sock.to_string_lossy())
         .expect("type live socket path");
@@ -422,14 +426,14 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(40));
         advance(&mut app, 120);
-        if !screen_contains(&app, "未连接到 wb-server") {
+        if !screen_contains(&app, "未连接到 workstation-server") {
             connected = true;
             break;
         }
     }
     assert!(
         connected,
-        "disconnected banner hides once connected to live wb-server; screen={:?}",
+        "disconnected banner hides once connected to live workstation-server; screen={:?}",
         app.screen().texts()
     );
 
@@ -453,7 +457,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
         app.screen().texts()
     );
     assert!(
-        screen_contains(&app, "rust-wb-server"),
+        screen_contains(&app, "rust-workstation-server"),
         "Run Doctor must also display system.health engine info"
     );
 
@@ -462,8 +466,8 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
             std::env::set_var("HOME", h);
         }
         match orig_sock {
-            Some(s) => std::env::set_var("WORKBENCH_CORE_SOCKET", s),
-            None => std::env::remove_var("WORKBENCH_CORE_SOCKET"),
+            Some(s) => std::env::set_var("WORKSTATION_CORE_SOCKET", s),
+            None => std::env::remove_var("WORKSTATION_CORE_SOCKET"),
         }
     }
     let _ = std::fs::remove_dir_all(&tmp_home);
@@ -491,20 +495,19 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
     };
     cfg.record_recent_repo(repo_beta.to_str().unwrap());
     cfg.record_recent_repo(repo_alpha.to_str().unwrap());
-    cfg.save_to_dir(&tmp_home.join(".workbench")).unwrap();
+    cfg.save_to_dir(&tmp_home.join(".workstation")).unwrap();
 
     let orig_home = std::env::var("HOME").ok();
-    let orig_sock = std::env::var("WORKBENCH_CORE_SOCKET").ok();
+    let orig_sock = std::env::var("WORKSTATION_CORE_SOCKET").ok();
     unsafe {
         std::env::set_var("HOME", &tmp_home);
-        std::env::remove_var("WORKBENCH_CORE_SOCKET");
-        std::env::remove_var("WB_CORE_SOCKET");
+        std::env::remove_var("WORKSTATION_CORE_SOCKET");
     }
 
-    // Also verify DPoP key & config live side by side under ~/.workbench/.
-    let _ = DPoPKey::load_or_create(&tmp_home.join(".workbench")).unwrap();
+    // Also verify DPoP key & config live side by side under ~/.workstation/.
+    let _ = DPoPKey::load_or_create(&tmp_home.join(".workstation")).unwrap();
 
-    let mut config = EngineConfig::new(Root::of::<workbench_desktop::App>());
+    let mut config = EngineConfig::new(Root::of::<workstation_desktop::App>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
     let mut app = Headless::start(config).expect("start restarted App");
@@ -549,7 +552,8 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
     advance(&mut app, 200);
 
     // Verify saved WSS URL is restored in config file (and no bearer token was written to disk).
-    let raw_cfg = std::fs::read_to_string(tmp_home.join(".workbench/desktop-config.json")).unwrap();
+    let raw_cfg =
+        std::fs::read_to_string(tmp_home.join(".workstation/desktop-config.json")).unwrap();
     assert!(raw_cfg.contains(&saved_wss));
     assert!(!raw_cfg.contains("remoteToken"));
 
@@ -558,8 +562,8 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
             std::env::set_var("HOME", h);
         }
         match orig_sock {
-            Some(s) => std::env::set_var("WORKBENCH_CORE_SOCKET", s),
-            None => std::env::remove_var("WORKBENCH_CORE_SOCKET"),
+            Some(s) => std::env::set_var("WORKSTATION_CORE_SOCKET", s),
+            None => std::env::remove_var("WORKSTATION_CORE_SOCKET"),
         }
     }
     let _ = std::fs::remove_dir_all(&tmp_home);

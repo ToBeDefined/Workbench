@@ -262,7 +262,7 @@ impl Store {
                 .unwrap_or_else(|_| DPoPKey::from_seed([9u8; 32])),
         );
         let persisted = DesktopConfig::load_default();
-        let env_socket_override = ["WORKBENCH_CORE_SOCKET", "WB_CORE_SOCKET"]
+        let env_socket_override = ["WORKSTATION_CORE_SOCKET"]
             .iter()
             .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()));
         let local_socket = if env_socket_override.is_some() {
@@ -683,10 +683,10 @@ impl Store {
                     }
                     *st.infra.last_seen_seq.lock().unwrap() = cursor;
                     let params = json!({
-                        "channel": "wb_domain_events",
-                        "subscriptionId": format!("wb_domain_events_{epoch}"),
+                        "channel": "workstation_domain_events",
+                        "subscriptionId": format!("workstation_domain_events_{epoch}"),
                         "method": "events.subscribe",
-                        "params": {"channel": "wb_domain_events"},
+                        "params": {"channel": "workstation_domain_events"},
                         "afterSeq": cursor,
                     });
                     if let Some(tr_b) = st.transport() {
@@ -718,7 +718,7 @@ impl Store {
         if already {
             return;
         }
-        let ch_name = format!("wb_stream:{tid}");
+        let ch_name = format!("workstation_stream:{tid}");
         let topic = format!("task_stream:{tid}");
         self.rpc_silent::<Value, _>(
             "live.subscribe",
@@ -846,21 +846,24 @@ impl Store {
         });
         let status_cb: StatusCallback = Arc::new(move |connected| {
             if infra_status.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_status
-                    .push_tx
-                    .send(("wb_nsh_status".to_string(), json!({"connected": connected})));
+                let _ = infra_status.push_tx.send((
+                    "workstation_nsh_status".to_string(),
+                    json!({"connected": connected}),
+                ));
             }
         });
         let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             if infra_open.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_open.push_tx.send(("wb_nsh_open".to_string(), json!({})));
+                let _ = infra_open
+                    .push_tx
+                    .send(("workstation_nsh_open".to_string(), json!({})));
             }
         });
         let error_cb: ErrorCallback = Arc::new(move |err| {
             if infra_err.transport_gen.load(Ordering::SeqCst) == tgen {
                 let _ = infra_err
                     .push_tx
-                    .send(("wb_nsh_error".to_string(), json!({"error": err})));
+                    .send(("workstation_nsh_error".to_string(), json!({"error": err})));
             }
         });
         let client = UdsClient::new_with_error(path.clone(), status_cb, push_cb, open_cb, error_cb);
@@ -915,21 +918,24 @@ impl Store {
         });
         let status_cb: StatusCallback = Arc::new(move |connected| {
             if infra_status.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_status
-                    .push_tx
-                    .send(("wb_nsh_status".to_string(), json!({"connected": connected})));
+                let _ = infra_status.push_tx.send((
+                    "workstation_nsh_status".to_string(),
+                    json!({"connected": connected}),
+                ));
             }
         });
         let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             if infra_open.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_open.push_tx.send(("wb_nsh_open".to_string(), json!({})));
+                let _ = infra_open
+                    .push_tx
+                    .send(("workstation_nsh_open".to_string(), json!({})));
             }
         });
         let error_cb: ErrorCallback = Arc::new(move |err| {
             if infra_err.transport_gen.load(Ordering::SeqCst) == tgen {
                 let _ = infra_err
                     .push_tx
-                    .send(("wb_nsh_error".to_string(), json!({"error": err})));
+                    .send(("workstation_nsh_error".to_string(), json!({"error": err})));
             }
         });
         match WsClient::new_with_error(
@@ -1084,21 +1090,21 @@ impl Store {
         let health: Value =
             call_typed(&*client, "system.health", json!({}), Duration::from_secs(5))?;
         let engine = health.get("engine").and_then(Value::as_str).unwrap_or("");
-        if engine != "rust-wb-server" {
+        if engine != "rust-workstation-server" {
             return Err(RpcError::new(
                 "ENGINE_MISMATCH",
-                format!("expected rust-wb-server, got {engine}"),
+                format!("expected rust-workstation-server, got {engine}"),
             ));
         }
         let ov: Overview = call_typed(
             &*client,
-            "workbench.overview",
+            "workstation.overview",
             json!({"limit": 10}),
             Duration::from_secs(5),
         )?;
         let res: Resources = call_typed(
             &*client,
-            "workbench.resources",
+            "workstation.resources",
             json!({}),
             Duration::from_secs(10),
         )?;
@@ -1117,7 +1123,7 @@ impl Store {
 }
 
 pub fn default_local_socket() -> String {
-    for key in ["WORKBENCH_CORE_SOCKET", "WB_CORE_SOCKET"] {
+    for key in ["WORKSTATION_CORE_SOCKET"] {
         if let Ok(v) = std::env::var(key) {
             if !v.is_empty() {
                 return v;
@@ -1125,7 +1131,7 @@ pub fn default_local_socket() -> String {
         }
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    format!("{home}/.workbench/wb.sock")
+    format!("{home}/.workstation/workstation.sock")
 }
 
 pub(crate) fn rpc_spawn<F>(future: F) -> Spawned<F::Output>

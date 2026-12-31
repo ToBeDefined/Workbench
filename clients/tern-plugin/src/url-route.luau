@@ -1,10 +1,10 @@
 --!nonstrict
--- Pure URL route codec for host -> window action dispatch (`tern-workbench:action/<name>?...`).
+-- Pure URL route codec for host -> window action dispatch (`tern-workstation:action/<name>?...`).
 -- Pure Lua string functions only (zero `tern.*` calls), safe to require from host, window or unit specs.
 
 local M = {}
 
-local ACTION_SCHEME = "tern-workbench:action/"
+local ACTION_SCHEME = "tern-workstation:action/"
 
 local function isSafeActionName(name: any): boolean
 	return type(name) == "string" and string.match(name, "^[a-z][a-z0-9_]*$") ~= nil and #name <= 48
@@ -66,7 +66,7 @@ function M.parseRouteUrl(url: any): { action: string, params: { [string]: string
 	if string.sub(url, 1, #ACTION_SCHEME) == ACTION_SCHEME then
 		rest = string.sub(url, #ACTION_SCHEME + 1)
 	else
-		local altPrefix = "workbench://action/"
+		local altPrefix = "workstation://action/"
 		if string.sub(url, 1, #altPrefix) == altPrefix then
 			rest = string.sub(url, #altPrefix + 1)
 		end

@@ -1,7 +1,7 @@
 # 移动端一体化验证流水线与声明式 DAG 工作流设计（已实现并真机验证）
 
 > **生效日期**：2026-12-30  
-> **代码位置**：`native/crates/wb-server/src/mobile.rs`、`native/crates/wb-server/src/workflow.rs`；App 侧对应 `apps/desktop/internal/views/mobile.go` 与 `detail.go`（移动证据子标签）。  
+> **代码位置**：`native/crates/workstation-server/src/mobile.rs`、`native/crates/workstation-server/src/workflow.rs`；App 侧对应 `apps/desktop/internal/views/mobile.go` 与 `detail.go`（移动证据子标签）。  
 > **验证方式**：离线确定性假工具链集成测试 + 本机真实 iOS 模拟器与真实 `-no-window` Android 模拟器端到端验证（`scripts/verify-live-mobile.sh`）。
 
 ---
@@ -35,7 +35,7 @@ Agent 回合完成 → 运行 shell 独立验收命令（Cargo/npm/Swift/Gradle 
 
 ## 2. 移动验证规格 `MobileVerifySpec`
 
-`workbench.launch` 参数新增可选 `mobile` 字段（也持久化在 `task_specs.mobile_spec_json`，不改动原有 `tasks` 表结构，对已有数据库纯增量升级）：
+`workstation.launch` 参数新增可选 `mobile` 字段（也持久化在 `task_specs.mobile_spec_json`，不改动原有 `tasks` 表结构，对已有数据库纯增量升级）：
 
 ```json
 {
@@ -141,7 +141,7 @@ App 界面还提供一个简洁的中文/英文行式 DSL 便于快速手写步�
   - `command`：在工作目录执行指定 `command`（或 `verifyCommands` 自动探测）做确定性 shell 验收（`exit=0` 为通过，非零读日志摘要），不消耗模型 token。
   - `mobile`：调用 §1 的移动验证流水线，自动受设备租约池互斥保护。
 - **拓扑与并行调度**：
-  - 启动前做严格校验（`validate_dag`）：非空、≤64 个节点、ID 不重复、依赖存在、无自依赖、Kahn 算法检测无环。校验失败在 `workbench.launch` 阶段直接返回 `INVALID_INPUT`，**不创建垃圾任务**。
+  - 启动前做严格校验（`validate_dag`）：非空、≤64 个节点、ID 不重复、依赖存在、无自依赖、Kahn 算法检测无环。校验失败在 `workstation.launch` 阶段直接返回 `INVALID_INPUT`，**不创建垃圾任务**。
   - 父工作流任务本身不持有代码目录写者租约（它只负责编排），各个子 `agent` 任务各自申请 `worktree` / `pool` 槽位 / 子目录 `in-place` 写者租约——因此**不同目录的并行子任务真正并发执行**，同一目录的并行写者由租约互斥保护。
   - 调度循环每 500ms 按依赖就绪（`dependsOn` 全部 `done` 或 `skipped`）与并发上限 `maxParallel`（默认 3，clamp 1..8）派发就绪节点，各节点异步执行并回报 `NodeOutcome` 通道。
 - **上下文传递（上游 → 下游）**：
@@ -173,7 +173,7 @@ App 界面还提供一个简洁的中文/英文行式 DSL 便于快速手写步�
 | `gitlab.getMr` | `local:read` | 拉取单个 MR 详情（分支、作者、链接、描述摘要） |
 | `settings.get` / `settings.set` | `local:read` / `local:control` | 白名单非机密设置 KV（`gitlab.projectId` 等，**严禁**读写 Token/密钥等敏感键） |
 
-`workbench.mission` 读模型现在也额外返回 `workflowNodes`（该任务作为父工作流的 DAG 节点状态）和 `mobileRuns`（该任务最近 20 次移动验证记录），App 与 Tern 插件无需额外轮询即可同步展示。
+`workstation.mission` 读模型现在也额外返回 `workflowNodes`（该任务作为父工作流的 DAG 节点状态）和 `mobileRuns`（该任务最近 20 次移动验证记录），App 与 Tern 插件无需额外轮询即可同步展示。
 
 ---
 
@@ -182,23 +182,23 @@ App 界面还提供一个简洁的中文/英文行式 DSL 便于快速手写步�
 ### 7.1 真机无头验证（`scripts/verify-live-mobile.sh`，2026-12-30 在本机 M4 Max 实测通过）
 
 脚本只用临时目录与专用临时端口/UDID，自带 `trap` 清理：
-- **iOS**：用 `swiftc` 真编译 + ad-hoc `codesign` 一个最小 UIKit App（标签 `WB_IOS_READY_42` + 按钮 `WB_TAP_BTN`，点击后变为绿色 `WB_IOS_TAPPED_OK`）。脚本挑选一台**原本处于 `Shutdown` 状态**的 iPhone 模拟器（避开用户原本 Booted 的两台模拟器），调用 `wb-server` 的 `mobile.verify` 走完整流程：
+- **iOS**：用 `swiftc` 真编译 + ad-hoc `codesign` 一个最小 UIKit App（标签 `WORKSTATION_IOS_READY_42` + 按钮 `WORKSTATION_TAP_BTN`，点击后变为绿色 `WORKSTATION_IOS_TAPPED_OK`）。脚本挑选一台**原本处于 `Shutdown` 状态**的 iPhone 模拟器（避开用户原本 Booted 的两台模拟器），调用 `workstation-server` 的 `mobile.verify` 走完整流程：
   - 实测输出：`status: passed`，**7 个步骤全部成功，2 张截图证据**，耗时 **27.8 秒**（含模拟器无头冷启动、安装、启动与两次断言点击）。
-  - 截图审查确认初始为 `WB_IOS_READY_42` 黑字，点击后变为绿色 `WB_IOS_TAPPED_OK`。
+  - 截图审查确认初始为 `WORKSTATION_IOS_READY_42` 黑字，点击后变为绿色 `WORKSTATION_IOS_TAPPED_OK`。
   - 结束后该测试模拟器已恢复 `Shutdown`，用户原本的两台 Booted 模拟器保持 Booted 且全程未被调用安装/点击/关机，`Simulator.app` GUI 进程数始终为 0。
-- **Android**：用 `aapt2` + `javac --release 11` + `d8` + `zipalign` + `apksigner` 构建并验证签名 APK（按钮 `WB_ANDROID_BTN` 点击后文本变为 `WB_ANDROID_TAPPED_OK`）。以 `emulator -avd Pixel_10_Pro_XL -port 5588 -no-window ...` 启动**无窗口**模拟器（实测无任何模拟器窗口弹出），经 `mobile.verify`：
+- **Android**：用 `aapt2` + `javac --release 11` + `d8` + `zipalign` + `apksigner` 构建并验证签名 APK（按钮 `WORKSTATION_ANDROID_BTN` 点击后文本变为 `WORKSTATION_ANDROID_TAPPED_OK`）。以 `emulator -avd Pixel_10_Pro_XL -port 5588 -no-window ...` 启动**无窗口**模拟器（实测无任何模拟器窗口弹出），经 `mobile.verify`：
   - 实测输出：`status: passed`，**7 个步骤全部成功，2 张截图证据**，流水线本身耗时 **10.4 秒**（模拟器预启动另计）。
-  - 截图审查确认初始 `WB_ANDROID_READY` → 点击后变绿 `WB_ANDROID_TAPPED_OK`。
+  - 截图审查确认初始 `WORKSTATION_ANDROID_READY` → 点击后变绿 `WORKSTATION_ANDROID_TAPPED_OK`。
   - 结束后 `emulator-5588` 被 `emu kill` 正常回收，`adb devices` 恢复为空。
 
 ### 7.1.1 本机真机截图与结果归档
 
 真实模拟器运行前后的截图与完整 JSON 结果已归档在仓库内供直接查看（相对本文件的路径）：
 
-- iOS 初始 `WB_IOS_READY_42`：[`../design/evidence/live-mobile-2026-12-30/ios-screenshot-0.png`](../design/evidence/live-mobile-2026-12-30/ios-screenshot-0.png)
-- iOS 点击后变绿 `WB_IOS_TAPPED_OK`：[`../design/evidence/live-mobile-2026-12-30/ios-screenshot-1.png`](../design/evidence/live-mobile-2026-12-30/ios-screenshot-1.png)
-- Android 初始 `WB_ANDROID_READY`：[`../design/evidence/live-mobile-2026-12-30/android-screenshot-0.png`](../design/evidence/live-mobile-2026-12-30/android-screenshot-0.png)
-- Android 点击后变绿 `WB_ANDROID_TAPPED_OK`：[`../design/evidence/live-mobile-2026-12-30/android-screenshot-1.png`](../design/evidence/live-mobile-2026-12-30/android-screenshot-1.png)
+- iOS 初始 `WORKSTATION_IOS_READY_42`：[`../design/evidence/live-mobile-2026-12-30/ios-screenshot-0.png`](../design/evidence/live-mobile-2026-12-30/ios-screenshot-0.png)
+- iOS 点击后变绿 `WORKSTATION_IOS_TAPPED_OK`：[`../design/evidence/live-mobile-2026-12-30/ios-screenshot-1.png`](../design/evidence/live-mobile-2026-12-30/ios-screenshot-1.png)
+- Android 初始 `WORKSTATION_ANDROID_READY`：[`../design/evidence/live-mobile-2026-12-30/android-screenshot-0.png`](../design/evidence/live-mobile-2026-12-30/android-screenshot-0.png)
+- Android 点击后变绿 `WORKSTATION_ANDROID_TAPPED_OK`：[`../design/evidence/live-mobile-2026-12-30/android-screenshot-1.png`](../design/evidence/live-mobile-2026-12-30/android-screenshot-1.png)
 - JSON 原始结果：同目录下 `ios-verify-result.json` 与 `android-verify-result.json`。
 
 ### 7.2 确定性集成测试（纳入 `make verify` / `scripts/verify.sh`）

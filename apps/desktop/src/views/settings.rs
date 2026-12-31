@@ -124,7 +124,7 @@ fn connection_card(st: Store) -> View {
                 .child(
                     k::text_field(
                         st.local_socket_input,
-                        "~/.workbench/wb.sock",
+                        "~/.workstation/workstation.sock",
                         "input-local-socket",
                         false,
                         34.0,
@@ -396,7 +396,7 @@ fn dpop_card(st: Store) -> View {
         .gap(px(10.0))
         .child(k::heading("本机 DPoP 设备密钥与远程 Token 签发", 14.0))
         .child(k::text_label(
-            "Ed25519 私钥仅存本机 ~/.workbench/desktop-dpop.key（0600），远程 Token 与公钥指纹绑定（沿用既有设备密钥，已签发 Token 继续有效）。",
+            "Ed25519 私钥仅存本机 ~/.workstation/desktop-dpop.key（0600），远程 Token 与公钥指纹绑定（沿用既有设备密钥，已签发 Token 继续有效）。",
             11.3,
             t::text_muted(),
         ))
@@ -494,7 +494,7 @@ fn appearance_card(st: Store) -> View {
                     .text_color(t::accent_soft()),
                 ),
         )
-        .child(k::text_label("白肤 3 款 + 暗肤 4 款（点击立即换肤并自动记忆 ~/.workbench/desktop-theme；浅/深色原生外观同步切换）", 11.5, t::text_sec()))
+        .child(k::text_label("白肤 3 款 + 暗肤 4 款（点击立即换肤并自动记忆 ~/.workstation/desktop-theme；浅/深色原生外观同步切换）", 11.5, t::text_sec()))
         .child(crate::views::theme_picker::theme_picker_list(st, false))
         .child(
             view()

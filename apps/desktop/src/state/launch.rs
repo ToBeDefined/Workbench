@@ -145,7 +145,7 @@ impl Store {
         }
         self.launch_busy.set(true);
         let params = self.build_launch_params(&goal, &self.launch_mode.get());
-        self.rpc_silent::<LaunchResult, _>("workbench.launch", params, 30, |st, res| {
+        self.rpc_silent::<LaunchResult, _>("workstation.launch", params, 30, |st, res| {
             st.launch_busy.set(false);
             match res {
                 Ok(r) => {
@@ -175,14 +175,14 @@ impl Store {
         }
         let params = self.build_launch_params(&goal, &self.omni_mode.get());
         let warroom = self.omni_warroom.get();
-        self.rpc_do::<LaunchResult, _>("workbench.launch", params, 30, move |st, r| {
+        self.rpc_do::<LaunchResult, _>("workstation.launch", params, 30, move |st, r| {
             st.omni_open.set(false);
             st.omni_goal.set(String::new());
             st.select_task(&r.task_id);
             if warroom {
                 st.set_notice(
                     format!(
-                        "已派发 {}；可在终端执行 wb omni-warroom {} 开启 Tern 作战室",
+                        "已派发 {}；可在终端执行 workstation omni-warroom {} 开启 Tern 作战室",
                         r.task_id, r.task_id
                     ),
                     "ok",

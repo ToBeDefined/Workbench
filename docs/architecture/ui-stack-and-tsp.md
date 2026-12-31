@@ -1,18 +1,18 @@
-# Workbench UI 技术栈：基于 Tern Rust UI 框架的原生界面 vs Electron
+# Workstation UI 技术栈：基于 Tern Rust UI 框架的原生界面 vs Electron
 
-> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workstationd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `workstation-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
 
 > **日期与基准**：2026-12-28。结论基于本地 Tern 源码（`/Users/tbd/Git/Other/tern`）与本机 Tern `1.0.6 (d6485d8)` 二进制实测，不是凭框架名推测。
 > **回答的问题**：Tern 里有一套 Rust 实现的 UI 框架，能否基于它来做工作台的 UI、替代 Electron？
 > **可交互流程图与界面设计稿**：[`../design/index.html`](../design/index.html)（直接用浏览器打开，离线零依赖；含 7 张可播放流程图与 5 张使用 Tern 原生 CSS 实现的高保真交互设计稿）。
-> **最新实装状态（2026-12-29）**：Tern 插件（`New Task` 发起台 / `Overview` / `Detail` 会话活动）、生产 ACP Facade UDS runtime（`wb-omp` 原生 ACP 聊天接入 Core 托管会话）与 `workbench.launch` RPC 已实装，详见 [`./tern-plugin-desktop-integration.md`](./tern-plugin-desktop-integration.md)（含 `mlua` userdata 守卫、无头虚拟时钟与 `gate.resolve` schema 等实测排坑）。
+> **最新实装状态（2026-12-29）**：Tern 插件（`New Task` 发起台 / `Overview` / `Detail` 会话活动）、生产 ACP Facade UDS runtime（`workstation-omp` 原生 ACP 聊天接入 Core 托管会话）与 `workstation.launch` RPC 已实装，详见 [`./tern-plugin-desktop-integration.md`](./tern-plugin-desktop-integration.md)（含 `mlua` userdata 守卫、无头虚拟时钟与 `gate.resolve` schema 等实测排坑）。
 
 ## 0. 一句话结论
 
 **可以，而且我们的工作台桌面主界面本来就不采用 Electron——直接复用 Tern 原生窗口外壳，界面像素全部由 Tern 这套 Rust UI 框架（`stencil-ui` + `stencil-gfx`）绘制。**
 具体落地按界面类型分三条原生通道（ACP→`tern-acpchat` 聊天、omp 自带 TSP 会话、插件 `ui.luau`/`tern.ui` 视图与 TSP pane 程序），个别重 Web 生态的复杂面板可用 Tern 内嵌的**系统浏览器引擎**（macOS `WKWebView`，不打包 Chromium）补充，远程无 Tern 环境用轻量 Web 审批页兜底。
 
-**不建议现在做的路线**：脱离 Tern 外壳，直接 `path` 依赖 Tern 的 Rust crate（`stencil-ui` / `stencil-gfx` / `stencil-window`）用 Rust 重写一个独立 `Workbench.app`。它在技术上完全可行（MIT 许可、仓库内就有 `tern-docs`/`tern-demo` 等非终端独立应用先例），但会**同时冲击你的三条硬约束**：上游无痛合并更新（需求 #8）、快速迭代（需求 #9）、以及白嫖 Tern 已做好的 Agent 聊天/diff 批注/远程 pane 体验（需求 #1/#7）。
+**不建议现在做的路线**：脱离 Tern 外壳，直接 `path` 依赖 Tern 的 Rust crate（`stencil-ui` / `stencil-gfx` / `stencil-window`）用 Rust 重写一个独立 `Workstation.app`。它在技术上完全可行（MIT 许可、仓库内就有 `tern-docs`/`tern-demo` 等非终端独立应用先例），但会**同时冲击你的三条硬约束**：上游无痛合并更新（需求 #8）、快速迭代（需求 #9）、以及白嫖 Tern 已做好的 Agent 聊天/diff 批注/远程 pane 体验（需求 #1/#7）。
 
 ---
 
@@ -95,7 +95,7 @@ Tern 已经把这套 Rust UI 渲染器通过三种稳定 Interface 暴露给外�
 | 路线 | 做法 | 是否 Electron | 迭代速度 | 合并/更新 Tern 成本（需求 #8） | 白嫖原生 Agent 能力 | 结论 |
 | --- | --- | --- | --- | --- | --- | --- |
 | **R1. 原版 Tern 外壳 + ACP Facade + 插件 `ui.luau` + omp 原生 TSP**（当前主方案） | Tern 负责窗口/分屏/标签/聊天/diff/omp；我们写 TS Core、TS ACP Facade 与薄 Luau 插件 | 否 | **极快**：TS `tsx watch` 秒级、Luau `tern plugin link` 保存即热重载 | **极低**：零改 Tern Rust，直接用官方 release 二进制升级；CI canary 兜底 | **全部保留**（`tern-acpchat`、`omp.session` TSP、原生 Review diff 批注、Agents inbox、远程 pane） | **默认主路线（推荐）** |
-| **R2. 用官方 `@stencil-hq/tern` TSX SDK 写 TSP 原生 Pane 程序**（推荐作为重型工作台主面板） | TSX 声明式写 TSP 组件树（`<table>`/`<tool>`/`<card>`/`<stats>`），SDK 走 TSP 线协议，由 `tern-surface` 原生渲染；`wb pane open` 或 Luau `open-cockpit` 拉起 | 否 | **极快**：TSX/TS 编写、热重载，无 Luau 沙箱 32 模块/1MiB/禁网限制，直接连 Core UDS | **极低**：依赖官方公开 npm 包 `1.0.6` 与公开线协议，不改 Tern Rust | 保留（与 omp 同源组件词汇，支持远程 pane） | **强烈推荐用于完整 Mission Control / 多仓 MR 工作台 / 工作流驾驶舱**（落地任务 `M2-TSP-01..03`） |
+| **R2. 用官方 `@stencil-hq/tern` TSX SDK 写 TSP 原生 Pane 程序**（推荐作为重型工作台主面板） | TSX 声明式写 TSP 组件树（`<table>`/`<tool>`/`<card>`/`<stats>`），SDK 走 TSP 线协议，由 `tern-surface` 原生渲染；`workstation pane open` 或 Luau `open-cockpit` 拉起 | 否 | **极快**：TSX/TS 编写、热重载，无 Luau 沙箱 32 模块/1MiB/禁网限制，直接连 Core UDS | **极低**：依赖官方公开 npm 包 `1.0.6` 与公开线协议，不改 Tern Rust | 保留（与 omp 同源组件词汇，支持远程 pane） | **强烈推荐用于完整 Mission Control / 多仓 MR 工作台 / 工作流驾驶舱**（落地任务 `M2-TSP-01..03`） |
 | **R3. 脱离 Tern 壳，直接依赖 `stencil-ui`/`stencil-gfx`/`stencil-window` 用 Rust 自写独立 App** | 外部 cargo workspace 或 Tern workspace 内新 crate 链接 `stencil-*` | 否 | **慢**：UI 全用 Rust 写并增量编译链接；改 UI 状态不能热重载 | **高**：`publish=false` 内部 API 随上游任意变；绑定 `vendor/*` 补丁、`edition 2024`、自定义 cfg 与构建链 | **大量丢失**：`stencil-ui` 只是通用 UI 工具包；ACP 聊天业务在 `app/tern`/`tern-acpchat`，diff 批注/Agents 管理/SSH 远程会话编排在 `app/tern` 里，**不会随 `lib/ui` 自动得到**，需自己重造 | **现阶段不推荐**；仅未来做独立品牌 App 时作为可选 UI Adapter 评估 |
 | **R4. 局部 `web` / `web.embed`（系统 WKWebView）+ 远程轻量 Web 页** | 个别重 Web 交互面板嵌系统 WebKit；无 Tern 环境用 `clients/web` 浏览器页 | 否（用系统 WebKit，不捆绑 Chromium） | 快（局部 HTML/JS） | 低（系统 WebView API 稳定） | 与外层原生 pane 共存 | **按需局部使用**，不作为主界面框架 |
 
@@ -105,23 +105,23 @@ Tern 已经把这套 Rust UI 渲染器通过三种稳定 Interface 暴露给外�
 2. **上游耦合反而更重**：`publish = false` 的 crate 之间 API 没有兼容承诺；`lib/window` 与 `lib/platform` 和 Tern 的字体、主题（`stencil-theme-geist`）、构建 cfg（`stencil-cfg`）、`vendor/` 补丁绑定。我们的 headless 实测里，连跑 `palette`/`key` 场景都要求 `STENCIL_FIXTURE_ROOT` 指向 `app/tern`（含 `goldens` 与本地化资源）——直接链接这套栈会把这类构建期/运行期环境依赖带进我们自己的发布物。
 3. **与目标冲突**：工作台的核心竞争力是“自我设计、自我实现、跨 harness 上下文、移动验证、GitLab 交付”这套 TS 领域逻辑（Core）。把大量人力花在 Rust GUI 重写上，违背了“TS 核心快速迭代、Rust 只做热路径”的既定选型（需求 #9），还会让每次同步上游 Tern 变成 Rust UI 适配工程（冲击需求 #8）。
 
-### 未来如果仍想要独立 `Workbench.app`（演进路径）
+### 未来如果仍想要独立 `Workstation.app`（演进路径）
 
-Core 从一开始就是独立进程（`workbenchd`），所有客户端只通过 **UDS/WSS JSON-RPC + 事件订阅 + ACP** 通信，UI 天然是可替换的 Adapter（Seam）：
+Core 从一开始就是独立进程（`workstationd`），所有客户端只通过 **UDS/WSS JSON-RPC + 事件订阅 + ACP** 通信，UI 天然是可替换的 Adapter（Seam）：
 - **第一步（M2–M4）**：主界面在 Tern 里用 R1 + R2，Core 不含任何 Tern 私有逻辑（Luau 只做 view model 格式化与 RPC 转发）。
 - **第二步（未来可选）**：若业务稳定后仍希望有独立图标 App：
   - 轻量路线：Tauri 或薄原生壳（系统 WKWebView）加载 `clients/web` 增强版（本地 `127.0.0.1` 回环连接 Core UDS/WS）——改动最小；
-  - 原生路线：再评估 R3（锁定 Tern git rev 在独立 cargo workspace 写 `workbench-shell` crate，或 fork Tern 但自有 crate 全部放独立新目录、不改上游文件，配 CI 每日 merge 冲突预算门禁）。届时 Core 与既有 Tern 插件都不用推倒。
+  - 原生路线：再评估 R3（锁定 Tern git rev 在独立 cargo workspace 写 `workstation-shell` crate，或 fork Tern 但自有 crate 全部放独立新目录、不改上游文件，配 CI 每日 merge 冲突预算门禁）。届时 Core 与既有 Tern 插件都不用推倒。
 
 ---
 
-## 4. 定稿的 Workbench UI 分层矩阵（彻底不用 Electron）
+## 4. 定稿的 Workstation UI 分层矩阵（彻底不用 Electron）
 
 | 界面场景 | 通道与载体 | 像素实际绘制者 | 我们编写的语言 | 备注 |
 | --- | --- | --- | --- | --- |
 | 桌面主窗口、分屏、标签、主题、SSH/远程连接 | 原版 Tern App（或 `tern remote`） | `stencil-window` + `stencil-ui` + Metal/Vulkan | 无（官方二进制） | 直接升级官方 Tern |
 | omp 主力会话交互 | 在 Tern pane 直接运行 omp（`role:"omp.session"` TSP） | `tern-surface` → `stencil-ui` | 无（omp 自带 TSP） | omp 原生体验最优解 |
-| ACP 多 harness / Core 托管 omp 会话（含 steer、审批、fork、回放） | `wb acp-facade`（stdio ACP v1）→ `tern acp wb-omp` → `tern-acpchat` | `tern-acpchat` → TSP → `stencil-ui` | **TS**（Facade） | Facade 把 Core 事件映射成 ACP / omp 聊天词汇 |
+| ACP 多 harness / Core 托管 omp 会话（含 steer、审批、fork、回放） | `workstation acp-facade`（stdio ACP v1）→ `tern acp workstation-omp` → `tern-acpchat` | `tern-acpchat` → TSP → `stencil-ui` | **TS**（Facade） | Facade 把 Core 事件映射成 ACP / omp 聊天词汇 |
 | Mission Control（任务总览、Gates 审批、计划详情、验证证据、MR/CI 列表） | 单 `mission` block（`model` + `ui.luau` 原生 DOM 树）+ `tern.ui.mount`（sidebar/statusbar） | `stencil-ui` + `stencil-gfx` | Luau（薄 view）+ TS bridge | 一个 manifest block、多 tab 切换 |
 | 重型主工作台面板（完整 Mission Control 含多仓视图、跨仓 MR 审阅台、工作流驾驶舱） | **官方 `@stencil-hq/tern` TSX SDK 写的 TSP pane 程序**（`connect` → `session.open({ mode:"screen", font:"sans", closable:true })` → `surface.render(...)`） | `tern-surface`（`md`/`diff`/`table`/`tree`/`tool`/`questions`/`trace` 等 omp 同源原生 kind） | **TS / TSX（Node 24）** | 不用写 Rust、不受 `ui.luau` 沙箱限制；天然支持 Tern 远程 pane 与 SSH |
 | 原生 diff 内联 AI 批注与点击派修 | `window.luau` 调 `cx.git:annotate` | Tern 原生 Review / Git diff 视图 | Luau（`annotate.luau`）+ TS Core | 不自己画 diff 编辑器 |

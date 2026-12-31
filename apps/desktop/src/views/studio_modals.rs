@@ -3,8 +3,8 @@ use crate::state::Store;
 use crate::theme as t;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
-use wb_desktop_core::ModalKind;
-use wb_domain::MergeResolution;
+use workstation_desktop_core::ModalKind;
+use workstation_domain::MergeResolution;
 
 use super::workflow_studio::{dyn_btn, field_label};
 

@@ -1,5 +1,5 @@
 {
-  "name": "wb-eval-toy-general-03-redact-secrets",
+  "name": "workstation-eval-toy-general-03-redact-secrets",
   "private": true,
   "type": "module",
   "version": "1.0.0"

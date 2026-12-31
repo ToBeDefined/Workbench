@@ -1,6 +1,6 @@
 # 专项深化设计：基于 Tern 原生 UI 构建工作台 & 多仓/单仓双模式工作区
 
-> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workstationd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `workstation-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
 
 > **日期与基准**：2026-12-28。针对两条反馈的专项定稿：
 > 1. **基于 Tern / 接入 Tern 的 UI 效果**：保留 Tern 配合 omp 时的原生 UI 质感，不另造仿制界面。
@@ -36,7 +36,7 @@
 | 子代理（subagents）与 compaction（压缩）记录 | `src/transcript/subagents.rs`、`plans.rs:1` | Core 派发的只读 Reviewer 子会话可映射成原生子代理折叠卡；上下文压缩有原生标记 |
 | `_meta` 方言扩展（如 `_meta.claudeCode`、`_meta.terminal_info`）与 relays / quota 用量显示 | `src/transcript/tests.rs:223-234,505`、`relays.rs`、`quota.rs` | Facade 在 ACP `_meta` 里携带 omp/工作台扩展字段即可驱动更丰富的原生卡片与状态栏 |
 
-因此：**Core 托管的 omp / 其他 ACP harness** 走 `OmpRpcDriver`/`AcpDriver` → Core 事件账本 → `wb acp-facade`（ACP v1，补齐上述 `diff` / `terminal` / `plan_update` / `_meta` 映射）→ **官方 `tern-acpchat` 渲染**，原生聊天体验有源码级保障。
+因此：**Core 托管的 omp / 其他 ACP harness** 走 `OmpRpcDriver`/`AcpDriver` → Core 事件账本 → `workstation acp-facade`（ACP v1，补齐上述 `diff` / `terminal` / `plan_update` / `_meta` 映射）→ **官方 `tern-acpchat` 渲染**，原生聊天体验有源码级保障。
 
 ### 3. 重大增强：官方 TypeScript TSP SDK（`@stencil-hq/tern`）可直接用 TSX 写原生工作台界面
 
@@ -48,7 +48,7 @@
   ```tsx
   import { connect } from '@stencil-hq/tern';
 
-  const session = await connect({ app: 'workbench-mission' });
+  const session = await connect({ app: 'workstation-mission' });
   if (session) {
      const surface = session.open({ mode: 'screen', font: 'sans', title: 'Mission Control' });
      surface.render({
@@ -85,7 +85,7 @@
 | --- | --- | --- |
 | omp 手操主力会话 | **omp 原生 TSP pane**（在 Tern pane 直接运行 omp） | 100% omp 原生 UI（含 `omp.rewind` 等全部原生细节） |
 | Core 托管会话（自动闭环执行） | **ACP Facade → `tern-acpchat`** | 复用官方聊天 UI（diff/terminal/plan/subagent 原生卡），关掉窗口任务照跑，重开 `session/load` 回放 |
-| 侧栏/状态栏小组件、原生 diff 批注（`cx.git:annotate`）、深链路由 `workbench://`、快捷审批浮层 | **Luau 插件（`window.luau` + 精简 `ui.luau`）** | 这些能力只有 Tern 插件 API 能直接调用（如 `cx.git:annotate`、`tern.route.link`、sidebar slot） |
+| 侧栏/状态栏小组件、原生 diff 批注（`cx.git:annotate`）、深链路由 `workstation://`、快捷审批浮层 | **Luau 插件（`window.luau` + 精简 `ui.luau`）** | 这些能力只有 Tern 插件 API 能直接调用（如 `cx.git:annotate`、`tern.route.link`、sidebar slot） |
 | **重型主工作台界面**（完整 Mission Control 含多仓视图、跨仓 MR 审阅台、TSP 工作流驾驶舱、移动证据大屏） | **TSX TSP Pane 进程（`@stencil-hq/tern`，`packages/tsp-panes`）** | 直接用 TS 写、无 Luau `ui.luau` 沙箱的 32 模块/1MiB/禁网络限制，可直接连 Core UDS；原生渲染，跨 ssh / `tern remote` 也原生显示；Luau 侧通过一个轻量模块 `window/open-cockpit.luau` 调 `tern new tab -- <node argv>` 拉起它即可 |
 
 #### 设计稿与 TSX 实现几乎是 1:1 同构
@@ -99,7 +99,7 @@
   1. 要把任务面板变成 Tern 原生固定一级侧边栏面板，而不是插件 block/window mount；
   2. 要把自定义卡片直接塞进 omp 原生 TSP 会话内部（与 omp 原生组件混排在一个滚动流里）；
   3. 要修改 `tern-acpchat` 或 `app/tern` 内部渲染逻辑做深度品牌定制。
-- 若启动薄 fork：**自有代码全部放新 crate/新目录**（如 `lib/workbench-ext` 或 `app/workbench-shell`），对上游原文件的 hook 控制在每处 ≤20 行并集中标记，优先把通用改动（如新的 ACP `_meta` 卡片类型）提 PR 给上游 MIT 仓库合入，CI 每日跑 `merge upstream/main` 冲突预算与编译 canary。
+- 若启动薄 fork：**自有代码全部放新 crate/新目录**（如 `lib/workstation-ext` 或 `app/workstation-shell`），对上游原文件的 hook 控制在每处 ≤20 行并集中标记，优先把通用改动（如新的 ACP `_meta` 卡片类型）提 PR 给上游 MIT 仓库合入，CI 每日跑 `merge upstream/main` 冲突预算与编译 canary。
 
 ---
 
@@ -142,11 +142,11 @@ interface WorkspaceSet {
 ### 3. `multi-worktree` 的关键设计细节
 
 1. **布局保持（灵魂规则）**：
-   - 任务隔离根目录：`<stateDir>/tasks/<taskId>/ws/`。
+   - 任务隔离根目录：`<stateDir>/tasks/<taskId>/workstation/`。
    - 仓库 `r` 在原工程中的相对路径是 `r.relPath`（如 `modules/kmp-shared`），则它的隔离 worktree 路径必须是 `<任务ws根>/<r.relPath>`（如 `<ws>/modules/kmp-shared`）。
    - 结果：仓 A 里的 `../../modules/kmp-shared` 或 Podfile `:path => '../modules/...'` 在隔离根里指向的正是**隔离后的仓 B**，绝不会串回 `/Users/.../原工程`。
    - `relPath` 必须经严格校验（POSIX 分隔、非绝对路径、不含 `..` 段、同一 `WorkspaceSet` 内唯一——DB 有 `UNIQUE(workspace_set_id, rel_path)` 兜底）。
-2. **分支策略**：初始 `git worktree add --detach <path> <baseCommit>` 不占用分支名（避免产生一堆没提交东西的分支）；只有某仓真正要 commit 时才 `git switch -c wb/<taskSlug>`。Git 原生限制同一分支不能被两个 worktree 同时 checkout，这也是一道额外的安全网。
+2. **分支策略**：初始 `git worktree add --detach <path> <baseCommit>` 不占用分支名（避免产生一堆没提交东西的分支）；只有某仓真正要 commit 时才 `git switch -c workstation/<taskSlug>`。Git 原生限制同一分支不能被两个 worktree 同时 checkout，这也是一道额外的安全网。
 3. **冻结基线脏改动（`includeBaselineChanges`）**：
    - 默认开启：任务启动那一刻，从原仓**只读**导出 `git diff --binary HEAD`（含 staged + unstaged）与遵循 `.gitignore` 的未跟踪普通文件清单（超阈值文件如 >50MB 跳过并记入 `skippedFiles` 告知 Agent），在隔离 worktree 里 `git apply --binary` 并复制进去，形成**任务创建时刻的冻结快照**。
    - 之后用户在原目录怎么改都传不进任务，任务在隔离区怎么改也绝不会污染用户原目录。
@@ -169,14 +169,14 @@ APFS 的 `clonefile`（`cp -c` / `cp -Rc`）是**写时复制**：创建副本�
 
 ### 5. `in-place-locked`（实在搬不了时的安全兜底）
 
-当工程因写死绝对路径等原因只能在原目录跑时（必须用户在 `.workbench.yml` 显式设置 `isolationPolicy: in-place-locked` 才启用）：
+当工程因写死绝对路径等原因只能在原目录跑时（必须用户在 `.workstation.yml` 显式设置 `isolationPolicy: in-place-locked` 才启用）：
 - 在 Core SQLite 中以 `BEGIN IMMEDIATE` 同步事务检查并写入该工程 `rootDir` 的未释放占用记录（复用 `worktrees` 表记录 `mode='in-place'` 行，利用写事务串行化原子占位，**不私建未迁移小表**）；已被占用则抛 `WORKTREE_BUSY` 或排队。
-- 开始前强制备份：生成只新增的分支/标签引用 `refs/workbench/backup/<taskId>/<timestamp>` 指向当前 HEAD，并把当前完整 diff patch 存入 CAS（永不覆盖已有 ref、永不执行 `git reset --hard` 或 `git clean`）。
+- 开始前强制备份：生成只新增的分支/标签引用 `refs/workstation/backup/<taskId>/<timestamp>` 指向当前 HEAD，并把当前完整 diff patch 存入 CAS（永不覆盖已有 ref、永不执行 `git reset --hard` 或 `git clean`）。
 - 任务产出的改动最终整理成 commit 或 patch 交付给用户，绝不擅自丢弃原目录未跟踪文件。
 
-### 6. 项目配置 `.workbench.yml`（自动探测 + 用户确认）
+### 6. 项目配置 `.workstation.yml`（自动探测 + 用户确认）
 
-`wb` 自动探测工程拓扑（`RepoInventory`），可一键生成配置草案供确认：
+`workstation` 自动探测工程拓扑（`RepoInventory`），可一键生成配置草案供确认：
 
 ```yaml
 projectKey: client-suite
@@ -218,8 +218,8 @@ build:
 
 GitLab 一个 MR 只能属于一个 project。多仓工程改了一个功能往往要同时改 `kmp-shared`、`ios-client` 两个仓，因此引入 `ChangeSet`（数据库表 `changesets` + `changeset_mrs`，已在 `001_core.sql` 预置并实测）：
 
-1. **按仓独立分支与提交，但同任务同名**：每个**有代码改动**的仓分支名统一为 `wb/<branchSlug>`（例如都叫 `wb/feed-refresh-a1b2`，跨仓一眼识别是一组变更）；**无改动的仓不创建空 commit、不 push、不建空 MR**。
-2. **一个仓一个 Draft MR，互相链接成矩阵**：用既有 `ForgeProvider.createOrUpdateDraftMr` 为每个有改动的仓幂等 upsert 一个 Draft MR；然后由 `changeset-linker` 在每个 MR 描述中维护一段带隐藏 marker（`<!-- wb-changeset:<id> -->`）的 **“跨仓关联变更集”链接表**（upsert 原位替换，不重复追加、不覆盖用户手写正文）：
+1. **按仓独立分支与提交，但同任务同名**：每个**有代码改动**的仓分支名统一为 `workstation/<branchSlug>`（例如都叫 `workstation/feed-refresh-a1b2`，跨仓一眼识别是一组变更）；**无改动的仓不创建空 commit、不 push、不建空 MR**。
+2. **一个仓一个 Draft MR，互相链接成矩阵**：用既有 `ForgeProvider.createOrUpdateDraftMr` 为每个有改动的仓幂等 upsert 一个 Draft MR；然后由 `changeset-linker` 在每个 MR 描述中维护一段带隐藏 marker（`<!-- workstation-changeset:<id> -->`）的 **“跨仓关联变更集”链接表**（upsert 原位替换，不重复追加、不覆盖用户手写正文）：
    - 列出本变更集所有关联 MR 链接、各自 `headSha` 短码、CI 状态；
    - 给出**建议合并顺序**（例如先合 `kmp-shared` 再合 `ios-client`，按仓库间依赖拓扑排序）——默认交付终点仍是不自动 merge，由人工按顺序合并。
 3. **聚合 CI 门禁（精确 headSha）与定向自修**：

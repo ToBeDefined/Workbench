@@ -42,7 +42,7 @@
 
 ## 2. 实测验证记录（2026-12-29，本机 Tern 1.0.6）
 
-1. **手动临时目录探针实测**：`mkdtemp /tmp/wb-tern-probe-*`，注入 `TERN_CONFIG_DIR=<tmp>/config`、`TERN_DAEMON_SOCKET=<tmp>/daemon.sock` 启动 `tern daemon --socket ...`：
+1. **手动临时目录探针实测**：`mkdtemp /tmp/workstation-tern-probe-*`，注入 `TERN_CONFIG_DIR=<tmp>/config`、`TERN_DAEMON_SOCKET=<tmp>/daemon.sock` 启动 `tern daemon --socket ...`：
    - 无任何窗口打开，socket 与 lock 落在临时根目录，配置/状态写入临时目录。
    - `tern ls --json` → `{"sessions":[],"detached":[]}`；`new session probe --keep-open --json -- /bin/cat` → `{"session":1,"tab":2,"block":3}`；`send text` + `send keys enter` 后 `capture --json --surfaces` 返回 `{"block":3,"text":"hello-from-pty-test\nhello-from-pty-test\n"}`（证明真实 PTY 输入回显而非 synthetic）。
    - `inspect --json` `clients` 仅含 `kind: "cli"`，无窗口。
@@ -50,14 +50,14 @@
    - 前后对比 `~/Library/Application Support/Tern/settings.json` SHA-256（`62c71cb8…638`）**完全不变**；临时目录测试后已清理。
 
 2. **测试分层与开关**：
-   - 默认 `pnpm exec vitest run packages/testkit/test/tern-harness.test.ts`（不带 flag）只跑**离线 argv/env/安全拒绝/JSON 解析测试**，不 spawn 任何 Tern 进程，绝不碰用户 Tern；真实 daemon 测试以 `describe.runIf(process.env.WB_TEST_ISOLATED_TERN === '1')` 跳过。
+   - 默认 `pnpm exec vitest run packages/testkit/test/tern-harness.test.ts`（不带 flag）只跑**离线 argv/env/安全拒绝/JSON 解析测试**，不 spawn 任何 Tern 进程，绝不碰用户 Tern；真实 daemon 测试以 `describe.runIf(process.env.WORKSTATION_TEST_ISOLATED_TERN === '1')` 跳过。
    - 显式开启离线隔离集成实测命令：
      ```bash
-     WB_TEST_ISOLATED_TERN=1 pnpm exec vitest run packages/testkit/test/tern-harness.test.ts
+     WORKSTATION_TEST_ISOLATED_TERN=1 pnpm exec vitest run packages/testkit/test/tern-harness.test.ts
      ```
    - 测试结束断言：隔离 socket 与临时根目录已删除；`settings.json` 的 `sha256` / `mtimeMs` 与测试前快照完全一致（`assertDefaultTernUnchanged`）。
 
-3. **本轮实现后实测（`WB_TEST_ISOLATED_TERN=1 pnpm exec vitest run packages/testkit/test/tern-harness.test.ts`）**：
+3. **本轮实现后实测（`WORKSTATION_TEST_ISOLATED_TERN=1 pnpm exec vitest run packages/testkit/test/tern-harness.test.ts`）**：
    - 结果：**7 passed / 7**（含 2 个真实隔离 daemon 集成用例，总耗时约 6.2s，无 GUI 窗口）。
-   - 实测覆盖：`sleep 30` `--keep-open` 无窗口存活、`ls --json` 按 JSON `id` 定位 block、`sendText` + `sendKeys('enter')`、真实 `/bin/sh` PTY 子进程执行 `printf` 捕获唯一输出标记 `WB_OUT_987654`、`run` 的 `['run', block, '--', ...argv]` 分隔符形式捕获 `WB_RUN_555111`、`inspect --json` 确认 `clients` 无窗口角色、`events` 租约连接建立、`stop()` 后 socket 与 `rootDir` 均删除、`settings.json` sha256/mtime 前后不变。
+   - 实测覆盖：`sleep 30` `--keep-open` 无窗口存活、`ls --json` 按 JSON `id` 定位 block、`sendText` + `sendKeys('enter')`、真实 `/bin/sh` PTY 子进程执行 `printf` 捕获唯一输出标记 `WORKSTATION_OUT_987654`、`run` 的 `['run', block, '--', ...argv]` 分隔符形式捕获 `WORKSTATION_RUN_555111`、`inspect --json` 确认 `clients` 无窗口角色、`events` 租约连接建立、`stop()` 后 socket 与 `rootDir` 均删除、`settings.json` sha256/mtime 前后不变。
    - 默认（未设 flag）运行结果：`5 passed | 2 skipped`（真实 daemon 用例按 flag 显式跳过）。

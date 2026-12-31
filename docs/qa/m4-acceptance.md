@@ -3,8 +3,8 @@
 ## 结论概览
 
 - **离线自动化验收（默认 CI 层）：通过。** `node test-e2e/m4/run-offline.mjs` 全绿，约 8–10 秒完成，零外部网络访问、零真实 GitLab token、零付费模型调用、零模拟器点击副作用。
-- **隔离 Tern 插件验证：通过。** 使用 Tern 官方 `plugin test` 隔离环境（独立 `TERN_CONFIG_DIR` 与临时 `HOME`），typecheck 全过，3 个 Luau 单测/E2E spec 全过，MR 第 5 个 Tab 在真实 Tern bundle 中渲染出 `.wb-mr-tab` 布局。
-- **外部 GitLab 沙箱验收（`run-sandbox.mjs --execute-sandbox`）：未由后台代跑（`not_run`）。** 仅操作用户预授权测试 group 下的 `wb-sandbox/` 分支与 Draft MR，必须显式人工提供环境变量与 CLI 双重确认。离线已验证其双重拒绝守卫、root namespace 拒绝、代码级禁 merge 包装器与 `wb-sandbox/` 分支前缀。
+- **隔离 Tern 插件验证：通过。** 使用 Tern 官方 `plugin test` 隔离环境（独立 `TERN_CONFIG_DIR` 与临时 `HOME`），typecheck 全过，3 个 Luau 单测/E2E spec 全过，MR 第 5 个 Tab 在真实 Tern bundle 中渲染出 `.workstation-mr-tab` 布局。
+- **外部 GitLab 沙箱验收（`run-sandbox.mjs --execute-sandbox`）：未由后台代跑（`not_run`）。** 仅操作用户预授权测试 group 下的 `workstation-sandbox/` 分支与 Draft MR，必须显式人工提供环境变量与 CLI 双重确认。离线已验证其双重拒绝守卫、root namespace 拒绝、代码级禁 merge 包装器与 `workstation-sandbox/` 分支前缀。
 - **付费真实模型 Eval（`evals/v1` `--execute`）：未由后台代跑（`not_run`）。** 40 任务数据集的隐藏测试非空性证明与离线 14 项 `--self-test` 全过（40/40 未解失败、40/40 参考解通过）；真实模型 `Pass@NoHuman`、`False Done Rate` 等分数在报告中明确标 `not_run`，未填占位通过率。
 
 ## 1. 离线验收一键复现命令
@@ -14,7 +14,7 @@
 node test-e2e/m4/run-offline.mjs
 
 # 2) M4 单测与契约层
-pnpm exec vitest run packages/forge-gitlab packages/forge-core packages/capability-host packages/domain-client-scheme packages/domain-client-log packages/viewer-tern packages/workflow/test/multi-repo-changeset.test.ts packages/runtime-omp/test/skill-args.test.ts apps/workbenchd/test/m4-routes.test.ts
+pnpm exec vitest run packages/forge-gitlab packages/forge-core packages/capability-host packages/domain-client-scheme packages/domain-client-log packages/viewer-tern packages/workflow/test/multi-repo-changeset.test.ts packages/runtime-omp/test/skill-args.test.ts apps/workstationd/test/m4-routes.test.ts
 node clients/tern-plugin/scripts/verify.mjs --mode typecheck
 node clients/tern-plugin/scripts/verify.mjs --mode smoke
 
@@ -48,7 +48,7 @@ node scripts/eval/suite-runner.mjs --self-test
 | --- | --- |
 | 远端 MR 数量（含超时恢复 + 重复 upsert 后） | `1` |
 | 首次创建 MR 的 POST 尝试次数（客户端超时但服务端已建时） | `1`（不重试 POST，自动查 open MR 后 PUT 更新） |
-| `wb-verify-report` marker 报告评论在 5 次连续更新后条数 | `1`（更新原 note，正文为第 5 版） |
+| `workstation-verify-report` marker 报告评论在 5 次连续更新后条数 | `1`（更新原 note，正文为第 5 版） |
 | 报告 note POST 真实超时恢复（超时 kill 子进程后重查） | POST 尝试 `1` 次，最终 note `1` 条 |
 | 截图上传 multipart 二进制 PNG magic bytes | `pngMagic = true`、`bodyContainsPngMagic = true`，字节数与原 PNG 完全一致（文件名含空格亦正常） |
 | CI 第 1 轮结果（精确 `headSha = commit1`） | `ci_code_fail`，`failedJobIds` 非空，trace 中 `AssertionError: expected stock to equal 2` 被提取进失败摘要 |
@@ -59,14 +59,14 @@ node scripts/eval/suite-runner.mjs --self-test
 | 自动 merge 次数 | `0`（服务端 `mergeAttempts === 0`） |
 | PolicyEngine 外部写审批 | `mr_write` 触发 `ask_user`，有审批钩子时放行（记录 2 次审批调用）；**无审批钩子独立实例被拒绝且 HTTP 0 请求** |
 
-### 2.3 Daemon UDS 与 `wb` CLI
+### 2.3 Daemon UDS 与 `workstation` CLI
 
 - 通过 UDS RPC 调用 `mr.get`（返回新 `sha = commit2`）、`mr.listDiff`（返回符合 `ViewerModelSchema` 的 `diff` model，含 `src/stock.js`）、`mr.listPipelines`（仅返回新 head `commit2` 的 pipeline）。
-- 真实子进程执行 `apps/wb/dist/bin.js`：
-  - `wb mr view 1 --project group/proj --json` → exit 0，JSON `iid = 1`；
-  - `wb mr checks 1 --project group/proj --json` → exit 0，包含 `commit2` 且 `status = "success"`；
-  - `wb pack list --json` → exit 0，列出内建 `client-scheme` 与 `client-log` 包。
-- `M4-DMN-01` 测试套件额外覆盖了 `wb pack disable client-log` 后工具立即从 Agent 工具目录消失、`wb pack enable client-log` 后恢复。
+- 真实子进程执行 `apps/workstation/dist/bin.js`：
+  - `workstation mr view 1 --project group/proj --json` → exit 0，JSON `iid = 1`；
+  - `workstation mr checks 1 --project group/proj --json` → exit 0，包含 `commit2` 且 `status = "success"`；
+  - `workstation pack list --json` → exit 0，列出内建 `client-scheme` 与 `client-log` 包。
+- `M4-DMN-01` 测试套件额外覆盖了 `workstation pack disable client-log` 后工具立即从 Agent 工具目录消失、`workstation pack enable client-log` 后恢复。
 
 ## 3. 隔离 Tern 插件验证（已自动执行部分）
 
@@ -89,23 +89,23 @@ node scripts/eval/suite-runner.mjs --self-test
 必须同时设置：
 
 ```bash
-export WB_GITLAB_SANDBOX=1
-export WB_GITLAB_SANDBOX_HOST="<你的 GitLab 测试实例 hostname，不带 http://>"
-export WB_GITLAB_SANDBOX_NAMESPACE="<测试专用 group 路径，不能是 root/admin>"
+export WORKSTATION_GITLAB_SANDBOX=1
+export WORKSTATION_GITLAB_SANDBOX_HOST="<你的 GitLab 测试实例 hostname，不带 http://>"
+export WORKSTATION_GITLAB_SANDBOX_NAMESPACE="<测试专用 group 路径，不能是 root/admin>"
 ```
 
 并同时传入：
 
-- `--execute-sandbox` CLI flag（与 `WB_GITLAB_SANDBOX=1` 构成双重确认）；
-- `--project "<namespace>/<测试项目名>"`（强制校验必须位于 `WB_GITLAB_SANDBOX_NAMESPACE/` 前缀下）；
-- `--repo-dir "<一次性专用本地 clone 路径>"`（必须含 `.git`，脚本只在这个一次性 clone 上创建并 push `wb-sandbox/<run>` 分支，绝不使用你日常工作的主目录仓库）。
+- `--execute-sandbox` CLI flag（与 `WORKSTATION_GITLAB_SANDBOX=1` 构成双重确认）；
+- `--project "<namespace>/<测试项目名>"`（强制校验必须位于 `WORKSTATION_GITLAB_SANDBOX_NAMESPACE/` 前缀下）；
+- `--repo-dir "<一次性专用本地 clone 路径>"`（必须含 `.git`，脚本只在这个一次性 clone 上创建并 push `workstation-sandbox/<run>` 分支，绝不使用你日常工作的主目录仓库）。
 
 ### 离线可预检守卫（零网络）
 
 ```bash
-WB_GITLAB_SANDBOX=1 \
-WB_GITLAB_SANDBOX_HOST="gitlab-sandbox.invalid" \
-WB_GITLAB_SANDBOX_NAMESPACE="workbench-test-sandbox-group" \
+WORKSTATION_GITLAB_SANDBOX=1 \
+WORKSTATION_GITLAB_SANDBOX_HOST="gitlab-sandbox.invalid" \
+WORKSTATION_GITLAB_SANDBOX_NAMESPACE="workstation-test-sandbox-group" \
 node test-e2e/m4/run-sandbox.mjs --dry-run-guards --execute-sandbox
 ```
 
@@ -113,7 +113,7 @@ node test-e2e/m4/run-sandbox.mjs --dry-run-guards --execute-sandbox
 
 ### 安全保证
 
-- 分支名强制 `wb-sandbox/` 前缀（`makeSandboxBranch` 代码内断言前缀）；
+- 分支名强制 `workstation-sandbox/` 前缀（`makeSandboxBranch` 代码内断言前缀）；
 - 所有 API 请求经过 `createNoMergeTransport` 包装器：任何路径段为 `merge`、`auto_merge: true` 或 `state_event: "merge"` 的请求在触达底层 transport 之前直接抛 `SANDBOX_MERGE_FORBIDDEN`（离线已用 spy 验证 inner transport 0 次调用）；
 - Push 走 `pushBranch` 的 `ls-remote` 快进核对，`allowForceWithLease: false` 硬编码禁用 force-with-lease 与 `--force`；
 - 只创建/更新 Draft MR、写验证报告、上传指定截图并跟踪 CI，绝不 merge，结束后 MR 保持 open。
@@ -130,15 +130,15 @@ node scripts/eval/suite-runner.mjs --self-test                     # 14/14 检�
 真实模型跑分（**当前状态：`not_run`，未由后台执行**）需要显式终端授权：
 
 ```bash
-WB_RUN_LIVE_MODEL_TESTS=1 node scripts/eval/suite-runner.mjs \
+WORKSTATION_RUN_LIVE_MODEL_TESTS=1 node scripts/eval/suite-runner.mjs \
   --manifest evals/v1 \
   --execute \
   --max-total-cost 30 \
   --agent-adapter /abs/path/to/your-agent-adapter.mjs \
-  --runs-dir /tmp/wb-eval-v1-live-run1
+  --runs-dir /tmp/workstation-eval-v1-live-run1
 
 # 离线汇总报告（有真实 run 结果后）
-node scripts/eval/suite-report.mjs --runs /tmp/wb-eval-v1-live-run1 --out /tmp/eval-v1-report.html
+node scripts/eval/suite-report.mjs --runs /tmp/workstation-eval-v1-live-run1 --out /tmp/eval-v1-report.html
 ```
 
 - 预算超限时立即停止派发新任务并通过共享 `AbortSignal` 中止在跑任务（adapter 应将 `ctx.signal` 接到 agent/workflow cancel）。
