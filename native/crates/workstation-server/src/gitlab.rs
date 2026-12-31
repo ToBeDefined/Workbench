@@ -249,11 +249,11 @@ impl GitlabClient {
         }))
     }
 
-    pub async fn get_mr_diff_files(
+    pub async fn get_mr_diff(
         &self,
         project_id: &str,
         iid: i64,
-    ) -> RpcResult<Vec<DiffFileEntry>> {
+    ) -> RpcResult<(Vec<DiffFileEntry>, String, Value)> {
         let (base, tok, _) = self.effective().await;
         let url = format!(
             "{}/api/v4/projects/{}/merge_requests/{}/diffs?per_page=100",
@@ -275,6 +275,7 @@ impl GitlabClient {
         }
         let arr: Value = resp.json().await.map_err(internal_err)?;
         let mut out = Vec::new();
+        let mut full_patch = String::new();
         if let Some(list) = arr.as_array() {
             for item in list.iter().take(200) {
                 let patch = item.get("diff").and_then(Value::as_str).unwrap_or("");
@@ -287,16 +288,41 @@ impl GitlabClient {
                     .get("deleted_file")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let new_path = item
+                    .get("new_path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let old_path = item
+                    .get("old_path")
+                    .and_then(Value::as_str)
+                    .map(|s| s.to_string());
+                let old_p = old_path.as_deref().unwrap_or(&new_path);
+                if !patch.is_empty() {
+                    if !patch.starts_with("diff --git ") {
+                        full_patch.push_str(&format!("diff --git a/{} b/{}\n", old_p, new_path));
+                        if new_file {
+                            full_patch.push_str(&format!(
+                                "new file mode 100644\n--- /dev/null\n+++ b/{}\n",
+                                new_path
+                            ));
+                        } else if del_file {
+                            full_patch.push_str(&format!(
+                                "deleted file mode 100644\n--- a/{}\n+++ /dev/null\n",
+                                old_p
+                            ));
+                        } else {
+                            full_patch.push_str(&format!("--- a/{}\n+++ b/{}\n", old_p, new_path));
+                        }
+                    }
+                    full_patch.push_str(patch);
+                    if !patch.ends_with('\n') {
+                        full_patch.push('\n');
+                    }
+                }
                 out.push(DiffFileEntry {
-                    path: item
-                        .get("new_path")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    old_path: item
-                        .get("old_path")
-                        .and_then(Value::as_str)
-                        .map(|s| s.to_string()),
+                    path: new_path,
+                    old_path,
                     status: if new_file {
                         "added"
                     } else if del_file {
@@ -309,10 +335,38 @@ impl GitlabClient {
                     new_content: if del_file { String::new() } else { new_c },
                     additions: adds,
                     deletions: dels,
+                    staged: false,
+                    unstaged: false,
                 });
             }
         }
-        Ok(out)
+        let total_adds: i64 = out.iter().map(|f| f.additions).sum();
+        let total_dels: i64 = out.iter().map(|f| f.deletions).sum();
+        let max_patch_bytes = 4 * 1024 * 1024;
+        let truncated = full_patch.len() > max_patch_bytes;
+        if truncated {
+            let mut end = max_patch_bytes;
+            while !full_patch.is_char_boundary(end) && end > 0 {
+                end -= 1;
+            }
+            full_patch.truncate(end);
+        }
+        let summary = json!({
+            "files": out.len(),
+            "additions": total_adds,
+            "deletions": total_dels,
+            "truncated": truncated,
+        });
+        Ok((out, full_patch, summary))
+    }
+
+    pub async fn get_mr_diff_files(
+        &self,
+        project_id: &str,
+        iid: i64,
+    ) -> RpcResult<Vec<DiffFileEntry>> {
+        let (files, _, _) = self.get_mr_diff(project_id, iid).await?;
+        Ok(files)
     }
 
     pub async fn create_draft_mr(

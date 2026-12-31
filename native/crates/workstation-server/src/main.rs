@@ -9,6 +9,31 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
+fn arg_values(args: &[String], flag: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag
+            && let Some(v) = args.get(i + 1)
+        {
+            if !v.trim().is_empty() {
+                out.push(PathBuf::from(v.trim()));
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    if let Ok(env_roots) = std::env::var("WORKSTATION_ALLOWED_WORKSPACE_ROOTS") {
+        for p in std::env::split_paths(&env_roots) {
+            if !p.as_os_str().is_empty() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 fn default_home() -> PathBuf {
     std::env::var("WORKSTATION_HOME")
         .map(PathBuf::from)
@@ -100,6 +125,7 @@ fn main() {
         tls_key,
         remote_enabled: remote,
         totp_secret_hex: arg_value(&args, "--totp-secret-hex"),
+        allowed_workspace_roots: arg_values(&args, "--allow-workspace-root"),
         ..Default::default()
     };
 

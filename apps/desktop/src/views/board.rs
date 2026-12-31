@@ -164,46 +164,36 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
         .justify_between()
         .gap(px(12.0));
 
+    let summary = crate::display::format_gate_summary(&item.summary, &item.risk_class);
     row = row.child(
         view()
             .flex_1()
             .flex_col()
             .gap(px(3.0))
             .child(k::text_label(item.title.clone(), 12.5, t::text()))
-            .child(k::text_label(item.summary.clone(), 11.2, t::text_sec())),
+            .child(k::text_label(summary, 11.2, t::text_sec())),
     );
 
     let mut right: Vec<AnyElement> = Vec::new();
     if !item.gate_id.is_empty() {
-        let mut choices = item.choices.clone();
-        if choices.is_empty() {
-            choices = vec![crate::types::GateChoice {
-                id: "allow".into(),
-                label: "批准".into(),
-            }];
-        }
+        let choices = crate::display::normalize_gate_choices(&item.choices, None, &item.risk_class);
         for (i, ch) in choices.iter().take(3).enumerate() {
             let cid = ch.id.clone();
-            let lbl = if ch.label.is_empty() {
-                ch.id.clone()
-            } else {
-                ch.label.clone()
-            };
-            let kind = if lbl.contains('拒') {
-                k::BtnKind::Danger
-            } else if i == 0 {
-                k::BtnKind::Ok
-            } else {
-                k::BtnKind::Secondary
-            };
+            let lbl = crate::display::gate_choice_display_label(ch);
+            let kind = crate::display::gate_choice_btn_kind(ch, i, &item.risk_class);
             let st_g = st.clone();
             let gid = item.gate_id.clone();
             let digest = item.action_digest.clone();
             let rev = item.revision;
+            let gid_for_tid = item.gate_id.clone();
+            let cid_for_tid = cid.clone();
             right.push(
-                k::btn_small(lbl, kind, "", move || {
-                    st_g.resolve_gate(&gid, &cid, &digest, rev)
-                })
+                k::btn_small(
+                    lbl,
+                    kind,
+                    &format!("gate-{gid_for_tid}-{cid_for_tid}"),
+                    move || st_g.resolve_gate(&gid, &cid, &digest, rev),
+                )
                 .into_element(),
             );
         }

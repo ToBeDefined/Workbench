@@ -166,6 +166,37 @@ const DANGEROUS_PROGRAMS: [&str; 11] = [
     "sudo", "dd", "mkfs", "diskutil", "chmod", "chown", "chgrp", "rmdir", "shred", "srm", "reboot",
 ];
 
+pub fn is_rm_recursive_force(argv: &[String]) -> bool {
+    let mut recursive = false;
+    let mut force = false;
+    for arg in argv.iter().skip(1) {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--recursive" {
+            recursive = true;
+        } else if arg == "--force" {
+            force = true;
+        } else if arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 {
+            for ch in arg[1..].chars() {
+                match ch {
+                    'r' | 'R' => recursive = true,
+                    'f' => force = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    recursive && force
+}
+
+pub fn is_git_reset_hard(argv: &[String]) -> bool {
+    argv.iter()
+        .skip(1)
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--hard")
+}
+
 struct WalkBudget {
     subscripts_used: usize,
     total_sub_bytes: usize,
@@ -371,8 +402,8 @@ fn extract_command(
                 if sub == "clean" {
                     ctx.add_signal("git_clean");
                 }
-                if sub == "reset" && argv.iter().any(|a| a == "--hard") {
-                    ctx.add_signal("git_reset");
+                if sub == "reset" && is_git_reset_hard(&argv) {
+                    ctx.add_signal("git_reset_hard");
                 }
                 if sub == "rebase" {
                     ctx.add_signal("git_rebase");
@@ -383,6 +414,9 @@ fn extract_command(
 
     if program == "rm" || DANGEROUS_PROGRAMS.contains(&program.as_str()) {
         ctx.add_signal(format!("dangerous_program:{program}"));
+    }
+    if program == "rm" && is_rm_recursive_force(&argv) {
+        ctx.add_signal("rm_rf");
     }
 
     if matches!(program.as_str(), "sh" | "bash" | "zsh") {
@@ -737,6 +771,91 @@ mod tests {
             "nested bash -c script analyzed recursively: {:?}",
             b.risk_signals
         );
+        assert!(
+            has_signal(&b, "rm_rf"),
+            "nested bash -c rm -rf should emit rm_rf: {:?}",
+            b.risk_signals
+        );
+    }
+
+    #[test]
+    fn rm_recursive_force_variants_and_non_destructive_rm() {
+        for cmd in [
+            "rm -rf /tmp/a",
+            "rm -r -f /tmp/a",
+            "rm -Rf /tmp/a",
+            "rm -fr /tmp/a",
+            "rm -rvf /tmp/a",
+            "rm --recursive --force /tmp/a",
+            "rm --recursive -f /tmp/a",
+            "rm -R --force /tmp/a",
+            "rm -rf -- /tmp/a",
+            "r''m -rf /tmp/sandbox",
+            "sh -c 'rm -rf /tmp/a'",
+        ] {
+            let a = analyze(cmd);
+            assert!(
+                has_signal(&a, "dangerous_program:rm"),
+                "{cmd} should emit dangerous_program:rm"
+            );
+            assert!(
+                has_signal(&a, "rm_rf"),
+                "{cmd} should emit rm_rf, got {:?}",
+                a.risk_signals
+            );
+        }
+
+        for cmd in [
+            "rm -f /tmp/a",
+            "rm -r /tmp/a",
+            "rm /tmp/a",
+            "rm -- -rf",
+            "rm -r -- -f",
+            "rm -f -- -r",
+        ] {
+            let a = analyze(cmd);
+            assert!(
+                has_signal(&a, "dangerous_program:rm"),
+                "{cmd} should emit dangerous_program:rm"
+            );
+            assert!(
+                !has_signal(&a, "rm_rf"),
+                "{cmd} must NOT emit rm_rf, got {:?}",
+                a.risk_signals
+            );
+        }
+    }
+
+    #[test]
+    fn git_reset_hard_emits_distinct_signal() {
+        for cmd in [
+            "git reset --hard",
+            "git reset --hard HEAD",
+            "git reset --hard HEAD~1",
+            "sh -c 'git reset --hard HEAD'",
+        ] {
+            let a = analyze(cmd);
+            assert!(has_signal(&a, "git:reset"), "{cmd} should emit git:reset");
+            assert!(
+                has_signal(&a, "git_reset_hard"),
+                "{cmd} should emit git_reset_hard, got {:?}",
+                a.risk_signals
+            );
+        }
+
+        for cmd in [
+            "git reset --soft HEAD",
+            "git reset HEAD~1",
+            "git reset -- --hard",
+        ] {
+            let a = analyze(cmd);
+            assert!(has_signal(&a, "git:reset"), "{cmd} should emit git:reset");
+            assert!(
+                !has_signal(&a, "git_reset_hard"),
+                "{cmd} must NOT emit git_reset_hard, got {:?}",
+                a.risk_signals
+            );
+        }
     }
 
     #[test]

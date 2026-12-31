@@ -1,5 +1,6 @@
 use crate::config::DesktopConfig;
 use crate::dpop::{DPoPKey, default_dpop_dir};
+use crate::notify::{Notifier, default_notifier};
 use crate::pty::PtySession;
 use crate::rpc::{
     ErrorCallback, PushCallback, RpcError, RpcTransport, StatusCallback, UdsClient, WsClient,
@@ -36,11 +37,38 @@ pub struct PendingGate {
     pub revision: i64,
 }
 
+const MAX_NOTIFIED_EVENTS: usize = 512;
+
+#[derive(Default)]
+pub struct EventDedup {
+    seen: std::collections::HashSet<String>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl EventDedup {
+    pub fn insert_if_new(&mut self, key: &str) -> bool {
+        if key.is_empty() || self.seen.contains(key) {
+            return false;
+        }
+        let owned = key.to_string();
+        self.seen.insert(owned.clone());
+        self.order.push_back(owned);
+        while self.order.len() > MAX_NOTIFIED_EVENTS {
+            if let Some(old) = self.order.pop_front() {
+                self.seen.remove(&old);
+            }
+        }
+        true
+    }
+}
+
 pub struct StoreInfra {
     pub transport: Mutex<Option<Arc<dyn RpcTransport>>>,
     pub local_client: Mutex<Option<Arc<UdsClient>>>,
     pub local_socket: Mutex<String>,
     pub dpop: Arc<DPoPKey>,
+    pub notifier: Arc<dyn Notifier>,
+    pub notified_events: Mutex<EventDedup>,
     pub push_tx: mpsc::Sender<(String, Value)>,
     pub push_rx: Mutex<mpsc::Receiver<(String, Value)>>,
     pub dirty_overview: AtomicBool,
@@ -109,6 +137,9 @@ pub struct Store {
     pub steer_mode: Signal<String>,
 
     pub busy_gate: Signal<String>,
+    pub rewind_modal_open: Signal<bool>,
+    pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
+    pub rewind_busy: Signal<bool>,
 
     pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
     pub wf_graph_version: Signal<i64>,
@@ -137,6 +168,14 @@ pub struct Store {
     pub diff_all_files: Signal<bool>,
     pub diff_layout: Signal<String>,
     pub diff_loading: Signal<bool>,
+    pub diff_mutating: Signal<bool>,
+    pub diff_discard_target: Signal<String>,
+    pub diff_discard_untracked: Signal<bool>,
+    pub diff_review_open: Signal<bool>,
+    pub diff_review_line_range: Signal<String>,
+    pub diff_review_input: Signal<String>,
+    pub diff_review_queue: Signal<Vec<DiffReviewComment>>,
+    pub diff_review_sending: Signal<bool>,
 
     pub resources: Signal<Resources>,
     pub pool_path: Signal<String>,
@@ -192,6 +231,9 @@ pub struct Store {
     pub mr_sel: Signal<i64>,
     pub mr_detail: Signal<MRItem>,
     pub mr_files: Signal<Vec<DiffFile>>,
+    pub mr_patch: Signal<String>,
+    pub mr_summary: Signal<String>,
+    pub mr_all_files: Signal<bool>,
     pub mr_diff_sel: Signal<usize>,
     pub mr_diff_layout: Signal<String>,
     pub mr_loading: Signal<bool>,
@@ -248,14 +290,25 @@ pub struct Store {
 
 impl Store {
     pub fn new(default_socket: String) -> Self {
-        Self::build(Some(default_socket), None)
+        Self::build(Some(default_socket), None, default_notifier())
     }
 
     pub fn with_transport(transport: Arc<dyn RpcTransport>) -> Self {
-        Self::build(None, Some(transport))
+        Self::build(None, Some(transport), default_notifier())
     }
 
-    fn build(socket: Option<String>, preset_transport: Option<Arc<dyn RpcTransport>>) -> Self {
+    pub fn with_transport_and_notifier(
+        transport: Arc<dyn RpcTransport>,
+        notifier: Arc<dyn Notifier>,
+    ) -> Self {
+        Self::build(None, Some(transport), notifier)
+    }
+
+    fn build(
+        socket: Option<String>,
+        preset_transport: Option<Arc<dyn RpcTransport>>,
+        notifier: Arc<dyn Notifier>,
+    ) -> Self {
         let (push_tx, push_rx) = mpsc::channel();
         let dpop = Arc::new(
             DPoPKey::load_or_create(&default_dpop_dir())
@@ -279,6 +332,8 @@ impl Store {
             local_client: Mutex::new(None),
             local_socket: Mutex::new(local_socket.clone()),
             dpop,
+            notifier,
+            notified_events: Mutex::new(EventDedup::default()),
             push_tx,
             push_rx: Mutex::new(push_rx),
             dirty_overview: AtomicBool::new(true),
@@ -344,6 +399,9 @@ impl Store {
             steer_mode: signal("auto".to_string()),
 
             busy_gate: signal(String::new()),
+            rewind_modal_open: signal(false),
+            rewind_target_checkpoint: signal(None),
+            rewind_busy: signal(false),
 
             wf_graph_nodes: signal(Vec::new()),
             wf_graph_version: signal(0),
@@ -372,6 +430,14 @@ impl Store {
             diff_all_files: signal(false),
             diff_layout: signal("split".to_string()),
             diff_loading: signal(false),
+            diff_mutating: signal(false),
+            diff_discard_target: signal(String::new()),
+            diff_discard_untracked: signal(false),
+            diff_review_open: signal(false),
+            diff_review_line_range: signal(String::new()),
+            diff_review_input: signal(String::new()),
+            diff_review_queue: signal(Vec::<DiffReviewComment>::new()),
+            diff_review_sending: signal(false),
 
             resources: signal(Resources::default()),
             pool_path: signal(String::new()),
@@ -427,6 +493,9 @@ impl Store {
             mr_sel: signal(0_i64),
             mr_detail: signal(MRItem::default()),
             mr_files: signal(Vec::<DiffFile>::new()),
+            mr_patch: signal(String::new()),
+            mr_summary: signal(String::new()),
+            mr_all_files: signal(false),
             mr_diff_sel: signal(0_usize),
             mr_diff_layout: signal("split".to_string()),
             mr_loading: signal(false),
@@ -567,6 +636,25 @@ impl Store {
             self.connected.set(conn);
             if conn {
                 self.last_conn_error.set(String::new());
+            } else {
+                self.set_dock_badge(0);
+            }
+        }
+        if !out.notifications.is_empty() {
+            let ov = self.overview.get();
+            for ev in out.notifications {
+                let should_send = self
+                    .infra
+                    .notified_events
+                    .lock()
+                    .unwrap()
+                    .insert_if_new(&ev.dedup_key);
+                if should_send {
+                    let body = Self::enrich_notification_body(&ov, &ev);
+                    self.infra
+                        .notifier
+                        .notify(&ev.title, &body, ev.sound.as_deref());
+                }
             }
         }
         if !out.text_delta.is_empty() {
@@ -876,6 +964,7 @@ impl Store {
         let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.close_active_transports();
         self.connected.set(false);
+        self.set_dock_badge(0);
         self.last_conn_error.set(String::new());
 
         let infra_push = Arc::clone(&self.infra);
@@ -995,6 +1084,7 @@ impl Store {
             Ok(ws) => {
                 self.close_active_transports();
                 self.connected.set(false);
+                self.set_dock_badge(0);
                 self.last_conn_error.set(String::new());
                 self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
                 *self.infra.last_seen_seq.lock().unwrap() = 0;

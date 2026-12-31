@@ -66,8 +66,12 @@ impl Store {
                 Ok(cfg) => {
                     st.gl_token.set(String::new());
                     st.gl_status.set(format!(
-                        "已保存（Token 写入 0600 文件，不进 SQLite）。当前 hasToken={}",
-                        cfg.has_token
+                        "GitLab 配置已安全保存（凭证状态：{}）",
+                        if cfg.has_token {
+                            "已配置"
+                        } else {
+                            "未配置"
+                        }
                     ));
                     st.gitlab_config.set(cfg);
                 }
