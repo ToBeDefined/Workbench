@@ -29,15 +29,15 @@ pub fn task_workspace(st: Store) -> View {
 fn display_title(st: &Store) -> String {
     let l = st.ledger.get();
     if !l.task.title.is_empty() {
-        return l.task.title;
+        return l.task.title.clone();
     }
     let sel = st.selected_id.get();
     st.overview
         .get()
         .missions
-        .into_iter()
+        .iter()
         .find(|m| m.id == sel)
-        .map(|m| m.title)
+        .map(|m| m.title.clone())
         .unwrap_or_else(|| "选择或新建一个任务".to_string())
 }
 
@@ -45,32 +45,36 @@ fn current_task_driver(st: &Store) -> String {
     let sel = st.selected_id.get();
     let l = st.ledger.get();
     if l.task.id == sel && !l.task.driver_kind.is_empty() {
-        return l.task.driver_kind;
+        return l.task.driver_kind.clone();
     }
     st.overview
         .get()
         .missions
-        .into_iter()
+        .iter()
         .find(|m| m.id == sel)
-        .map(|m| m.driver_kind)
+        .map(|m| m.driver_kind.clone())
         .unwrap_or_default()
 }
 
-fn current_task_lifecycle_state(st: &Store) -> (String, bool, bool) {
+pub(crate) fn current_task_lifecycle_state(st: &Store) -> (String, bool, bool) {
     let sel = st.selected_id.get();
     let l = st.ledger.get();
-    let ov_item = st.overview.get().missions.into_iter().find(|m| m.id == sel);
-    let status = if l.task.id == sel && !l.task.status.is_empty() {
-        l.task.status.clone()
-    } else if let Some(ref m) = ov_item {
-        m.status.clone()
-    } else {
-        l.task.status.clone()
-    };
+    if l.task.id == sel && !l.task.status.is_empty() {
+        return (
+            l.task.status.clone(),
+            l.task.archived_at.is_some(),
+            l.steer_queue.turn_in_flight,
+        );
+    }
+    let ov = st.overview.get();
+    let ov_item = ov.missions.iter().find(|m| m.id == sel);
+    let status = ov_item
+        .map(|m| m.status.clone())
+        .unwrap_or_else(|| l.task.status.clone());
     let archived = if l.task.id == sel {
         l.task.archived_at.is_some()
     } else {
-        ov_item.as_ref().and_then(|m| m.archived_at).is_some()
+        ov_item.and_then(|m| m.archived_at).is_some()
     };
     let in_flight = l.task.id == sel && l.steer_queue.turn_in_flight;
     (status, archived, in_flight)
@@ -154,10 +158,12 @@ fn workspace_header(st: Store) -> View {
                                         .overview
                                         .get()
                                         .missions
-                                        .into_iter()
+                                        .iter()
                                         .find(|m| m.id == sel)
-                                        .map(|m| m.status)
-                                        .unwrap_or_else(|| st_spill.ledger.get().task.status)
+                                        .map(|m| m.status.clone())
+                                        .unwrap_or_else(|| {
+                                            st_spill.ledger.get().task.status.clone()
+                                        })
                                 }))
                                 .child(
                                     view()
@@ -200,9 +206,9 @@ fn workspace_header(st: Store) -> View {
                                 .gap(px(12.0))
                                 .child(
                                     text(move || {
-                                        let tsk = st_cwd.ledger.get().task;
+                                        let l = st_cwd.ledger.get();
                                         k::sh(crate::timeline::truncate_chars(
-                                            &tsk.effective_cwd,
+                                            &l.task.effective_cwd,
                                             52,
                                         ))
                                     })
@@ -486,28 +492,34 @@ fn lifecycle_action_controls(st: Store) -> View {
         ))
 }
 
-fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
+pub(crate) fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
     let l = st.ledger.get();
     let sel = st.selected_id.get();
-    let status = if !l.task.status.is_empty() {
-        l.task.status.clone()
+    let status_owned;
+    let status: &str = if !l.task.status.is_empty() {
+        &l.task.status
     } else {
-        st.overview
-            .get()
+        let ov = st.overview.get();
+        status_owned = ov
             .missions
-            .into_iter()
+            .iter()
             .find(|m| m.id == sel)
-            .map(|m| m.status)
-            .unwrap_or_default()
+            .map(|m| m.status.clone())
+            .unwrap_or_default();
+        &status_owned
     };
-    let mut hint = l.phase_text.clone();
     if let Some(g) = l.open_gates.first() {
+        let mut hint =
+            String::with_capacity(l.phase_text.len() + g.title.len() + g.summary.len() + 2);
+        hint.push_str(&l.phase_text);
         hint.push(' ');
         hint.push_str(&g.title);
         hint.push(' ');
         hint.push_str(&g.summary);
+        crate::store_logic::mission_pipeline(status, &hint)
+    } else {
+        crate::store_logic::mission_pipeline(status, &l.phase_text)
     }
-    crate::store_logic::mission_pipeline(&status, &hint)
 }
 
 fn node_colors(
@@ -883,7 +895,7 @@ fn timeline_scroll(st: Store) -> View {
                             },
                         ))
                         .child(each(
-                            move || st_items.timeline.get(),
+                            move || st_items.timeline.get().as_ref().clone(),
                             |it: &TimelineItem| format!("{}-{}", it.seq, it.ts),
                             move |item: ReadSignal<TimelineItem>, _idx: ReadSignal<usize>| -> AnyElement {
                                 timeline_row(st_row.clone(), item).into_element()
@@ -1412,7 +1424,7 @@ fn gate_strip(st: Store) -> AnyElement {
                 .flex_col()
                 .gap(px(8.0))
                 .child(each(
-                    move || st_items.ledger.get().open_gates,
+                    move || st_items.ledger.get().open_gates.clone(),
                     |g: &Gate| g.id.clone(),
                     move |g: ReadSignal<Gate>, _| -> AnyElement {
                         gate_card(st_rows.clone(), g).into_element()
@@ -1436,7 +1448,7 @@ fn gate_strip(st: Store) -> AnyElement {
                                 .test_id("child-gates-banner"),
                             )
                             .child(each(
-                                move || st_ci.ledger.get().child_open_gates,
+                                move || st_ci.ledger.get().child_open_gates.clone(),
                                 |g: &Gate| g.id.clone(),
                                 move |g: ReadSignal<Gate>, _| -> AnyElement {
                                     gate_card(st_cr.clone(), g).into_element()
@@ -1894,7 +1906,8 @@ fn steer_composer(st: Store) -> View {
                 )
                 .child(
                     text(move || {
-                        let q = st_s.ledger.get().steer_queue;
+                        let l = st_s.ledger.get();
+                        let q = &l.steer_queue;
                         if q.turn_in_flight {
                             k::sh(format!("Turn 进行中 · 队列 {} 条", q.queued_count))
                         } else {
