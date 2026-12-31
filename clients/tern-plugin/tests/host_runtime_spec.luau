@@ -148,6 +148,9 @@ do
 	eq(model1.mountKind, "block", "model sets mountKind=block")
 	eq(model1.activeTab, "detail", "model exposes activeTab")
 	eq(model1.bridgeConnected, true, "model reflects connected bridge")
+	truthy(type(model1.capabilities) == "table", "model exposes capabilities table")
+	truthy(type(model1.availableDrivers) == "table", "model exposes availableDrivers table")
+	eq(model1.capabilitiesLoaded, false, "model exposes capabilitiesLoaded boolean")
 
 	state1.gates = {
 		{ id = "g1", status = "open" },

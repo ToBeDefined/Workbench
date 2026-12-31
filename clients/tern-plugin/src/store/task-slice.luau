@@ -267,7 +267,16 @@ function M.create(ctx)
 		end
 
 		if intent.kind == "launch_reset" then
-			state.launchForm = { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" }
+			local defaultDriver = "omp-rpc"
+			if type(state.availableDrivers) == "table" then
+				for _, drv in state.availableDrivers do
+					if type(drv) == "table" and drv.available == true and type(drv.id) == "string" and drv.id ~= "" then
+						defaultDriver = drv.id
+						break
+					end
+				end
+			end
+			state.launchForm = { goal = "", cwd = "", mode = "workflow", driverKind = defaultDriver, isolationMode = "auto", autonomyProfile = "A2", verifyText = "" }
 			state.launchResult = nil
 			state.lastError = nil
 			ctx.scheduleRender(inst)
@@ -427,6 +436,9 @@ function M.create(ctx)
 
 		if intent.kind == "refresh" then
 			store:requestSnapshot(state, nil)
+			if ctx.refreshCapabilities then
+				ctx.refreshCapabilities(state, inst, true)
+			end
 			if state.activeTab == "evidence" then
 				if ctx.refreshEvidenceData then
 					ctx.refreshEvidenceData(state, inst, true)

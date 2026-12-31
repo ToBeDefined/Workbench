@@ -190,6 +190,11 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 			gateNotes = {},
 			loading = true,
 			lastError = nil,
+			capabilities = {},
+			availableDrivers = {},
+			capabilitiesLoaded = false,
+			capabilityManifest = nil,
+			capabilitiesError = nil,
 			mrPanel = mrModel.init({}),
 			mrData = { projects = {}, config = nil, mrs = {}, files = {}, nativeLeaves = {}, ciJobs = {}, discussions = {}, findings = {} },
 			mrNotice = "",
@@ -257,7 +262,7 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 				state.mrPanel.selectedProjectId = tostring(saved.selectedProjectId)
 			end
 			store:initBlock(state, cx, args, saved)
-			if state.activeTab == "mr" then
+			if state.activeTab == "mr" and (type(viewModel.hasCapability) ~= "function" or viewModel.hasCapability(state, "gitops")) then
 				refreshMrFromCore(state, cx)
 			end
 			return state
@@ -312,6 +317,11 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 				gateNotes = state.gateNotes or {},
 				loading = state.loading == true,
 				lastError = state.lastError,
+				capabilities = state.capabilities or {},
+				availableDrivers = state.availableDrivers or {},
+				capabilitiesLoaded = state.capabilitiesLoaded == true,
+				capabilityManifest = state.capabilityManifest,
+				capabilitiesError = state.capabilitiesError,
 				summary = summary,
 				launchForm = state.launchForm or { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" },
 				launchResult = state.launchResult,
@@ -343,7 +353,7 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 			if store ~= nil then
 				store:event(state, ev, cx)
 			end
-			if state.activeTab == "mr" and (prevTab ~= "mr" or name == "refresh") then
+			if state.activeTab == "mr" and (prevTab ~= "mr" or name == "refresh") and (type(viewModel.hasCapability) ~= "function" or viewModel.hasCapability(state, "gitops")) then
 				refreshMrFromCore(state, cx)
 			end
 		end,
