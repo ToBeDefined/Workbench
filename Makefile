@@ -1,4 +1,4 @@
-.PHONY: build test verify app release-bins install-local clean verify-live-mobile demo fmt lint install-hooks
+.PHONY: build test verify update-schemas app release-bins install-local clean verify-live-mobile demo fmt lint install-hooks
 
 CARGO ?= cargo
 
@@ -44,6 +44,9 @@ test: build
 
 verify:
 	bash scripts/verify.sh
+
+update-schemas:
+	bash scripts/verify.sh --update-schemas
 
 verify-live-mobile:
 	bash scripts/verify-live-mobile.sh

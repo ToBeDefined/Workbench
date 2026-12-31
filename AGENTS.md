@@ -53,8 +53,19 @@ Run these before committing or opening a pull request:
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
 make test           # Build + architecture guards + workspace tests + Tern plugin smoke
-make verify         # Run full 7-stage offline verification suite (scripts/verify.sh)
+make verify         # Run full 7-stage offline verification suite (scripts/verify.sh; check-only schema diff)
+make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
 ```
+
+Additional verification flags on `scripts/verify.sh`:
+
+```bash
+bash scripts/verify.sh --ci              # Headless CI parity (stages 1-6; skips Stage 7 Tern verification)
+bash scripts/verify.sh --skip-tern       # Run stages 1-6 locally when Tern is not installed
+bash scripts/verify.sh --update-schemas  # Write updated RPC schemas to contracts/workstation-server-schemas.json
+```
+
+By default, `scripts/verify.sh` verifies `contracts/workstation-server-schemas.json` in read-only mode (exporting to a temporary file and failing on `diff -u` if drifted) without mutating the tracked schema file. Run `make update-schemas` (or `bash scripts/verify.sh --update-schemas`, optionally with `--skip-tern` / `--ci`) after intentional `workstation-server` RPC schema changes, then re-verify with `make verify` or `bash scripts/verify.sh --ci`.
 
 Other useful targets:
 
@@ -77,21 +88,12 @@ cargo test --manifest-path native/Cargo.toml --workspace
 ### Job 2: `nsh-desktop-app`
 
 ```bash
-# 1. Build workstation-server binaries for client integration tests
-cargo build --manifest-path native/Cargo.toml -p workstation-server --bins
+# 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
+cargo fetch --manifest-path native/Cargo.toml
+cargo fetch --manifest-path apps/desktop/Cargo.toml
 
-# 2. Check zero QuickJS / nsh-js in normal dependencies and run desktop workspace tests
-(
-  cd apps/desktop
-  cargo tree --edges normal | (! grep -qiE 'quickjs|nsh-js')
-  WORKSTATION_SERVER_BIN="$PWD/../../native/target/debug/workstation-server" cargo test --workspace -- --test-threads=1
-)
-
-# 3. Run architecture & layering guards
-bash scripts/architecture-guard.sh
-
-# 4. Build Workstation.app bundle (macOS)
-bash apps/desktop/scripts/build-app.sh
+# 2. Run headless offline CI verification (stages 1-6; skips Stage 7 Tern verification)
+bash scripts/verify.sh --ci
 ```
 
 ## Guardrails for Coding Agents
