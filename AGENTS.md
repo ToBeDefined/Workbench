@@ -18,7 +18,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `scripts/` — `build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
 - `contracts/` — Exported RPC JSON schemas (`workstation-server-schemas.json`).
-- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
+- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), shared shell/Python linter (`lint-scripts.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
@@ -28,7 +28,7 @@ The repository root and both Rust workspaces pin `channel = "stable"`, `profile 
 
 - Production builds, hooks, and verification require **no Node.js, npm, or third-party hook managers**.
 - Required tools: Rust toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`), `bash`, `python3`, `git`, `make`.
-- Optional tools: `shellcheck` (automatically used by `make lint` and `.githooks/pre-commit` when present in `PATH`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
+- Optional tools: `shellcheck` (automatically used by `scripts/lint-scripts.sh` via `make lint-scripts`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`, with a `stderr` warning if absent locally; required in CI via `--strict`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
 
 ## First-Time Setup: Git Hooks
 
@@ -46,8 +46,7 @@ On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails
 - Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
 - Staged `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
 - Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
-- Staged `*.sh` (and `.githooks/pre-commit`) -> `bash -n` and `shellcheck` (when present in `PATH`)
-- Staged `*.py` -> `python3 -m py_compile`
+- Staged `*.sh` (and `.githooks/pre-commit`) and `*.py` -> `bash scripts/lint-scripts.sh` (`bash -n`, `shellcheck` when present in `PATH` with a `stderr` warning if absent, and `python3 -m py_compile`)
 
 ## Fast Local Checks & Common Make Targets
 
@@ -56,8 +55,9 @@ Run these before committing or opening a pull request:
 ```bash
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
-make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
-make preflight      # Fast local preflight (fmt-check, architecture guards, platform-independent crate tests)
+make lint-scripts   # Check .githooks/pre-commit and all tracked/untracked .sh/.py scripts via scripts/lint-scripts.sh
+make lint           # Check formatting, lint scripts (make lint-scripts), and run clippy (-D warnings)
+make preflight      # Fast local preflight (fmt-check, lint-scripts, architecture guards, platform-independent crate tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -94,7 +94,7 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 cargo fetch --manifest-path native/Cargo.toml --locked
 cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-# 2. Fast pre-flight checks (matches Linux preflight job)
+# 2. Fast pre-flight checks (matches Linux preflight job; CI runs scripts/lint-scripts.sh --strict)
 make preflight
 
 # 3. Full headless offline CI verification (stages 1-8: architecture guards,

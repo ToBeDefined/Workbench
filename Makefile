@@ -1,4 +1,4 @@
-.PHONY: build test fmt fmt-check lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage demo install-hooks
+.PHONY: build test fmt fmt-check lint-scripts lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage demo install-hooks
 
 CARGO ?= cargo
 
@@ -14,24 +14,12 @@ fmt-check:
 	$(CARGO) fmt --manifest-path native/Cargo.toml --all -- --check
 	$(CARGO) fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
 
-lint: fmt-check
+lint-scripts:
+	bash scripts/lint-scripts.sh
+
+lint: fmt-check lint-scripts
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings
-	@bash -euo pipefail -c ' \
-		sh_files=(".githooks/pre-commit"); \
-		while IFS= read -r -d "" f; do sh_files+=("$$f"); done < <(git ls-files -z "*.sh"); \
-		for f in "$${sh_files[@]}"; do \
-			bash -n "$$f"; \
-			if command -v shellcheck >/dev/null 2>&1; then \
-				shellcheck "$$f"; \
-			fi; \
-		done; \
-		pycache_dir="$$(mktemp -d)"; \
-		trap "rm -rf \"$$pycache_dir\"" EXIT; \
-		while IFS= read -r -d "" f; do \
-			PYTHONPYCACHEPREFIX="$$pycache_dir" python3 -m py_compile "$$f"; \
-		done < <(git ls-files -z "*.py") \
-	'
 
 install-hooks:
 	chmod +x .githooks/pre-commit
@@ -44,7 +32,7 @@ test: build
 	cd apps/desktop && WORKSTATION_SERVER_BIN="$(CURDIR)/native/target/debug/workstation-server" $(CARGO) test --workspace -- --test-threads=1
 	python3 clients/tern-plugin/scripts/verify.py --mode smoke
 
-preflight: fmt-check
+preflight: fmt-check lint-scripts
 	bash scripts/architecture-guard.sh
 	$(CARGO) test --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --locked
 	$(CARGO) test --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core --locked
