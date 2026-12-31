@@ -571,7 +571,7 @@ async fn handle_auth_step_up(
             "TOTP step-up secret not configured on server",
         )
     })?;
-    if !state.auth.verify_totp(secret, code) {
+    if !state.auth.verify_totp(secret, code).await {
         state.auth.record_auth_failure(ip_key);
         state.auth.record_auth_failure(&principal_key);
         return Err(RpcError::forbidden("invalid or replayed TOTP code"));
