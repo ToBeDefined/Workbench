@@ -23,18 +23,26 @@ fi
 
 bash "$REPO/scripts/architecture-guard.sh"
 
-echo "==> [1/5] Verify zero QuickJS / nsh-js in normal dependency tree"
+echo "==> [1/6] Verify zero QuickJS / nsh-js in normal dependency tree"
 if (cd "$HERE" && grep -qiE 'quickjs|nsh-js' < <(cargo tree --edges normal)); then
   echo "FAIL: QuickJS found in production dependency tree" >&2
   exit 1
 fi
 echo "  OK: pure Rust NSH dependency tree has no QuickJS"
 
-echo "==> [2/5] Build workstation-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
+echo "==> [2/6] Build workstation-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
 cargo build --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
 (cd "$HERE" && cargo test --workspace -- --test-threads=1)
 
-echo "==> [3/5] Set up fresh isolated workstation-server demo fixture (self-heal + open permission gate)"
+echo "==> [3/6] Pre-build macOS NSH dev host and run offline desktop shell smoke test"
+# Run App.test.tsx BEFORE starting demo_fixture.py so cold-runner macOS dev-host
+# compilation (~14m) cannot eat into workstation-server's 15-minute gate_timeout_ms
+# before e2e/workstation_e2e.test.tsx inspects the seeded pending permission gate.
+mkdir -p "$DEMO_DIR"
+(cd "$HERE" && WORKSTATION_CORE_SOCKET="$DEMO_DIR/offline-smoke.sock" WORKSTATION_THEME_FILE="$DEMO_DIR/offline-smoke-theme" \
+  "$NSH_BIN" test App.test.tsx --target macos --headless)
+
+echo "==> [4/6] Set up fresh isolated workstation-server demo fixture (self-heal + open permission gate)"
 python3 "$HERE/scripts/demo_fixture.py" setup --dir "$DEMO_DIR" --fresh > /tmp/workstation-nsh-e2e-manifest.json
 SOCK="$(python3 -c "import json; print(json.load(open('$DEMO_DIR/demo.json'))['socketPath'])")"
 REPO_PATH="$(python3 -c "import json; print(json.load(open('$DEMO_DIR/demo.json'))['repoPath'])")"
@@ -43,34 +51,31 @@ echo "  demo socket: $SOCK"
 rm -rf "$SHOTS_OUT"
 mkdir -p "$SHOTS_OUT"
 
-echo "==> [4/5] Pure Rust cargo Headless smoke + platform AppKit headless E2E (offscreen PNG capture)"
-(cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
-  "$NSH_BIN" test App.test.tsx --target macos --headless)
-
+echo "==> [5/6] Platform AppKit headless E2E against live demo fixture (offscreen PNG capture)"
 (cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_SHOTS="$SHOTS_OUT" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/workstation_e2e.test.tsx --target macos --headless)
 
-echo "==> [4b/5] Theme presets live switching, pixel screenshots and cross-instance persistence"
+echo "==> [5b/6] Theme presets live switching, pixel screenshots and cross-instance persistence"
 mkdir -p "$SHOTS_OUT/themes"
 THEME_FILE="$DEMO_DIR/desktop-theme"
 (cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_THEME_SHOTS="$SHOTS_OUT/themes" WORKSTATION_THEME_FILE="$THEME_FILE" \
   "$NSH_BIN" test e2e/theme_presets.test.tsx --target macos --headless)
 test "$(cat "$THEME_FILE")" = "glacier"
 
-echo "==> [4c/5] Dynamic workflow DAG online add/remove/retry E2E (real server mutation + auto-run)"
+echo "==> [5c/6] Dynamic workflow DAG online add/remove/retry E2E (real server mutation + auto-run)"
 (cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_SHOTS="$SHOTS_OUT" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/workflow_dynamic_e2e.test.tsx --target macos --headless)
 
-echo "==> [4d/5] Workflow Studio template versioning + canvas orchestration + instance apply E2E (real server)"
+echo "==> [5d/6] Workflow Studio template versioning + canvas orchestration + instance apply E2E (real server)"
 mkdir -p "$DEMO_DIR/studio-ws"
 (cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_STUDIO_WORK="$DEMO_DIR/studio-ws" WORKSTATION_NSH_SHOTS="$SHOTS_OUT" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/workflow_studio_e2e.test.tsx --target macos --headless)
 
-echo "==> [4e/5] Multi-window Studio modal owner isolation + detached modal host E2E"
+echo "==> [5e/6] Multi-window Studio modal owner isolation + detached modal host E2E"
 (cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_SHOTS="$SHOTS_OUT" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/studio_multiwindow_e2e.test.tsx --target macos --headless)
 
-echo "==> [5/5] Assert expected gallery screenshots were produced"
+echo "==> [6/6] Assert expected gallery screenshots were produced"
 for f in \
   01-task-session-gate.png \
   02-diff-with-pinned-gate.png \

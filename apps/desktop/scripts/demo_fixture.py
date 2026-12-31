@@ -56,6 +56,8 @@ cfg = json.load(open(cfg_p)) if os.path.exists(cfg_p) else {"mode": "ok"}
 mode = cfg.get("mode", "ok")
 calls_p = os.path.join(cwd, ".fake-calls")
 awaiting_ui = None
+awaiting_ui_meta = None
+ui_retry = 0
 prompt_pid = None
 
 def get_n():
@@ -184,9 +186,22 @@ for raw in sys.stdin:
         send({"type": "response", "id": mid, "success": True, "data": {"isSettled": True, "isStreaming": False, "hasPendingAsyncWork": False, "queuedMessageCount": 0}})
     elif t == "extension_ui_response":
         if awaiting_ui is not None:
+            if m.get("timedOut"):
+                if awaiting_ui_meta is not None:
+                    ptitle, pcmd, orig_n = awaiting_ui_meta
+                    ui_retry += 1
+                    send({"type": "extension_ui_request", "id": f"uireq_{orig_n}_r{ui_retry}", "method": "select", "title": ptitle, "message": pcmd, "command": pcmd, "options": ["允许一次", "本任务允许", "拒绝"]})
+                continue
+            if m.get("cancelled"):
+                pid = awaiting_ui
+                awaiting_ui = None
+                awaiting_ui_meta = None
+                send({"type": "prompt_result", "id": pid, "status": "aborted", "sessionSettled": True})
+                continue
             open(os.path.join(cwd, ".perm-response.json"), "w").write(json.dumps(m))
             pid = awaiting_ui
             awaiting_ui = None
+            awaiting_ui_meta = None
             write_impl("42")
             emit_tools(True)
             txt = "### 权限已获批，发布准备完成\n\n- 已复用幂等键并校验发布包签名\n- 独立验证命令 `./verify.sh` 返回通过\n- `result = 42`"
@@ -211,6 +226,8 @@ for raw in sys.stdin:
             ptitle = cfg_now.get("permissionTitle", "允许执行发布推送命令？")
             pcmd = cfg_now.get("permissionCommand", "git push origin release/v2.4")
             awaiting_ui = mid
+            awaiting_ui_meta = (ptitle, pcmd, n)
+            ui_retry = 0
             emit_message(f"发布分支代码与幂等重试已实现完毕，准备执行高风险命令，正在申请门禁授权：\n\n```bash\n{pcmd}\n```")
             send({"type": "extension_ui_request", "id": f"uireq_{n}", "method": "select", "title": ptitle, "message": pcmd, "command": pcmd, "options": ["允许一次", "本任务允许", "拒绝"]})
         else:
@@ -222,6 +239,7 @@ for raw in sys.stdin:
     elif t == "abort":
         send({"type": "response", "id": mid, "success": True})
         awaiting_ui = None
+        awaiting_ui_meta = None
         send({"type": "prompt_result", "id": prompt_pid or "ab", "status": "aborted", "sessionSettled": True})
 '''
 
@@ -344,12 +362,19 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
         })
         t2 = r2["taskId"]
         deadline = time.time() + 35
+        perm_ready = False
+        last_perm_status = None
         while time.time() < deadline:
             ov = rpc_call(str(sock), "workstation.overview", {"limit": 50})
             found = next((m for m in ov.get("missions", []) if m["id"] == t2), None)
-            if found and found["status"] == "waiting_gate":
-                break
+            if found:
+                last_perm_status = found["status"]
+                if found["status"] == "waiting_gate":
+                    perm_ready = True
+                    break
             time.sleep(0.3)
+        if not perm_ready:
+            raise RuntimeError(f"permission gate task {t2} did not reach waiting_gate (last status: {last_perm_status})")
         manifest["tasks"]["permission"] = t2
 
         # Restore fake plan to ok so later interactive launches work smoothly
