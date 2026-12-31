@@ -275,11 +275,82 @@ pub async fn restore_checkpoint_snapshot(
     Ok(removed)
 }
 
-pub async fn delete_checkpoint_ref(cwd: &Path, ref_name: &str) {
-    if ref_name.is_empty() || !is_git_repo(cwd).await {
+const CHECKPOINT_REF_DELETE_BATCH_SIZE: usize = 500;
+const CHECKPOINT_REF_DELETE_TIMEOUT_MS: u64 = 30_000;
+
+async fn batch_delete_refs_stdin(cwd: &Path, refs: &[&str], timeout_ms: u64) -> bool {
+    use tokio::io::AsyncWriteExt;
+
+    if refs.is_empty() {
+        return true;
+    }
+    if refs
+        .iter()
+        .any(|r| r.contains('\n') || r.contains('\r') || r.contains('\0'))
+    {
+        return false;
+    }
+
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(cwd)
+        .args(["update-ref", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
+
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        return false;
+    };
+
+    let mut input = Vec::with_capacity(refs.iter().map(|r| r.len() + 8).sum());
+    for ref_name in refs {
+        input.extend_from_slice(b"delete ");
+        input.extend_from_slice(ref_name.as_bytes());
+        input.push(b'\n');
+    }
+
+    let fut = async move {
+        let write_ok = stdin.write_all(&input).await.is_ok();
+        let _ = stdin.shutdown().await;
+        drop(stdin);
+        let status_ok = child.wait().await.map(|s| s.success()).unwrap_or(false);
+        write_ok && status_ok
+    };
+
+    tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), fut)
+        .await
+        .unwrap_or(false)
+}
+
+pub async fn delete_checkpoint_refs(cwd: &Path, ref_names: &[&str]) {
+    let mut seen = std::collections::HashSet::with_capacity(ref_names.len());
+    let mut unique_refs = Vec::with_capacity(ref_names.len());
+    for &ref_name in ref_names {
+        if !ref_name.is_empty() && seen.insert(ref_name) {
+            unique_refs.push(ref_name);
+        }
+    }
+    if unique_refs.is_empty() || !is_git_repo(cwd).await {
         return;
     }
-    let _ = run_git(cwd, &["update-ref", "-d", ref_name], 10_000).await;
+
+    for chunk in unique_refs.chunks(CHECKPOINT_REF_DELETE_BATCH_SIZE) {
+        if !batch_delete_refs_stdin(cwd, chunk, CHECKPOINT_REF_DELETE_TIMEOUT_MS).await {
+            for &ref_name in chunk {
+                let _ = run_git(cwd, &["update-ref", "-d", ref_name], 10_000).await;
+            }
+        }
+    }
+}
+
+pub async fn delete_checkpoint_ref(cwd: &Path, ref_name: &str) {
+    delete_checkpoint_refs(cwd, &[ref_name]).await;
 }
 
 pub fn cleanup_checkpoint_dir(home: &Path, task_id: &str) {
@@ -2044,5 +2115,151 @@ mod tests {
         );
         assert_eq!(url, "https://github.com/org/repo/pull/412");
         assert_eq!(num, Some(412));
+    }
+
+    async fn seed_commit_for_checkpoint_tests(repo: &Path) -> String {
+        init_git_repo(repo).await;
+        std::fs::write(repo.join("file.txt"), "hello\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "file.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "init"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, tree_oid, e) = run_git(repo, &["rev-parse", "HEAD^{tree}"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        tree_oid.trim().to_string()
+    }
+
+    async fn create_refs_batch(repo: &Path, ref_names: &[String], oid: &str) {
+        use tokio::io::AsyncWriteExt;
+
+        let mut cmd = Command::new("git");
+        cmd.arg("-C")
+            .arg(repo)
+            .args(["update-ref", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().expect("spawn git update-ref --stdin");
+        let mut stdin = child.stdin.take().unwrap();
+        let mut payload = String::new();
+        for r in ref_names {
+            payload.push_str(&format!("update {r} {oid}\n"));
+        }
+        stdin.write_all(payload.as_bytes()).await.unwrap();
+        stdin.shutdown().await.unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().await.unwrap();
+        assert!(
+            out.status.success(),
+            "create_refs_batch failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_checkpoint_refs_removes_50_refs_in_batch() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        let tree_oid = seed_commit_for_checkpoint_tests(repo).await;
+
+        let ref_names: Vec<String> = (0..50)
+            .map(|i| checkpoint_ref_name("task_batch", &format!("run_{i:03}")))
+            .collect();
+        create_refs_batch(repo, &ref_names, &tree_oid).await;
+
+        for r in &ref_names {
+            let (c, _, _) = run_git(repo, &["rev-parse", "--verify", r], 10_000).await;
+            assert_eq!(c, 0, "expected ref {r} to exist before deletion");
+        }
+
+        let ref_slices: Vec<&str> = ref_names.iter().map(String::as_str).collect();
+        delete_checkpoint_refs(repo, &ref_slices).await;
+
+        for r in &ref_names {
+            let (c, _, _) = run_git(repo, &["rev-parse", "--verify", r], 10_000).await;
+            assert_ne!(c, 0, "expected ref {r} to be deleted");
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_checkpoint_refs_handles_missing_empty_and_duplicate_refs() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        let tree_oid = seed_commit_for_checkpoint_tests(repo).await;
+
+        let existing: Vec<String> = (0..5)
+            .map(|i| checkpoint_ref_name("task_mix", &format!("run_{i}")))
+            .collect();
+        create_refs_batch(repo, &existing, &tree_oid).await;
+
+        let missing_a = checkpoint_ref_name("task_mix", "missing_a");
+        let missing_b = checkpoint_ref_name("task_mix", "missing_b");
+        let input: Vec<&str> = vec![
+            "",
+            existing[0].as_str(),
+            existing[0].as_str(),
+            missing_a.as_str(),
+            existing[1].as_str(),
+            "",
+            existing[2].as_str(),
+            existing[2].as_str(),
+            missing_b.as_str(),
+            existing[3].as_str(),
+            existing[4].as_str(),
+        ];
+
+        delete_checkpoint_refs(repo, &input).await;
+
+        for r in &existing {
+            let (c, _, _) = run_git(repo, &["rev-parse", "--verify", r], 10_000).await;
+            assert_ne!(c, 0, "expected existing ref {r} to be deleted");
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_checkpoint_refs_handles_non_git_dir_and_empty_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let some_ref = checkpoint_ref_name("task_ng", "run_1");
+
+        // Non-Git directory returns cleanly without error
+        delete_checkpoint_refs(dir.path(), &[some_ref.as_str()]).await;
+
+        // Empty and all-empty ref lists return cleanly without invoking Git
+        let missing_dir = dir.path().join("does_not_exist");
+        delete_checkpoint_refs(&missing_dir, &[]).await;
+        delete_checkpoint_refs(&missing_dir, &["", ""]).await;
+    }
+
+    #[tokio::test]
+    async fn delete_checkpoint_refs_falls_back_per_ref_on_batch_failure() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        let tree_oid = seed_commit_for_checkpoint_tests(repo).await;
+
+        let valid_refs: Vec<String> = (0..5)
+            .map(|i| checkpoint_ref_name("task_fallback", &format!("run_{i}")))
+            .collect();
+        create_refs_batch(repo, &valid_refs, &tree_oid).await;
+
+        // Mix an invalid ref name ("..") that causes `git update-ref --stdin` to fail the batch
+        let mixed: Vec<&str> = vec![
+            valid_refs[0].as_str(),
+            valid_refs[1].as_str(),
+            "refs/workbench/checkpoints/task_fallback/bad..ref",
+            valid_refs[2].as_str(),
+            valid_refs[3].as_str(),
+            valid_refs[4].as_str(),
+        ];
+
+        delete_checkpoint_refs(repo, &mixed).await;
+
+        for r in &valid_refs {
+            let (c, _, _) = run_git(repo, &["rev-parse", "--verify", r], 10_000).await;
+            assert_ne!(
+                c, 0,
+                "expected valid ref {r} to be deleted via per-ref fallback"
+            );
+        }
     }
 }

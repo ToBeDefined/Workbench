@@ -482,13 +482,13 @@ impl Supervisor {
                             .max(1);
                         if let Ok(pruned) = state.store.prune_old_checkpoints(&task_id, keep).await
                         {
-                            for old in pruned {
-                                crate::gitops::delete_checkpoint_ref(
-                                    std::path::Path::new(&eff_cwd),
-                                    &old.ref_name,
-                                )
-                                .await;
-                            }
+                            let refs: Vec<&str> =
+                                pruned.iter().map(|old| old.ref_name.as_str()).collect();
+                            crate::gitops::delete_checkpoint_refs(
+                                std::path::Path::new(&eff_cwd),
+                                &refs,
+                            )
+                            .await;
                         }
                     }
                 }
