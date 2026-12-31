@@ -481,7 +481,20 @@ async fn execute_node_inner(
                 template_version: None,
                 workflow_layout: None,
             };
-            let (child, _) = match state.store.create_task(&req, "autonomy").await {
+            let is_local_trusted = state.supervisor.is_local_trusted(&parent_task_id);
+            let (child, _) = match state
+                .store
+                .create_workflow_child_task(
+                    &req,
+                    &parent_task_id,
+                    &node.id,
+                    &node.title,
+                    &node.kind,
+                    attempt,
+                    is_local_trusted,
+                )
+                .await
+            {
                 Ok(v) => v,
                 Err(e) => {
                     return NodeOutcome {
@@ -498,13 +511,8 @@ async fn execute_node_inner(
             let child_id = child.id.clone();
 
             // Propagate per-task driver command override and local trust (e.g. fake omp in tests or custom binary) from parent to child.
-            if state.supervisor.is_local_trusted(&parent_task_id) {
+            if is_local_trusted {
                 state.supervisor.authorize_local_task(&child_id);
-                state
-                    .store
-                    .meta_set(&format!("task_origin:{}", child_id), "local")
-                    .await
-                    .ok();
             }
             {
                 let mut extra = state.supervisor.driver_env_extra.lock().unwrap();
@@ -522,20 +530,6 @@ async fn execute_node_inner(
                 }
             }
 
-            state
-                .store
-                .upsert_workflow_node(
-                    &parent_task_id,
-                    &node.id,
-                    &node.title,
-                    &node.kind,
-                    "running",
-                    Some(&child_id),
-                    "子任务已启动",
-                    Some(attempt),
-                )
-                .await
-                .ok();
             state.hub.publish_push("overview", json!({ "reason": "workflow_child_started", "taskId": parent_task_id, "childTaskId": child_id, "nodeId": node.id }));
 
             let child_rt = state.supervisor.get_or_create_rt(&child_id).await;
@@ -1064,6 +1058,7 @@ pub async fn run_workflow_loop(
                 continue;
             }
 
+            let mut updated_rows: Option<Vec<Value>> = None;
             if out.cancelled {
                 state
                     .store
@@ -1090,32 +1085,21 @@ pub async fn run_workflow_loop(
                     .await
                     .ok();
             } else if out.ok {
-                state
+                if let Ok(r) = state
                     .store
-                    .upsert_workflow_node(
+                    .complete_workflow_node_ok(
                         task_id,
                         &out.node_id,
                         &node.title,
                         &node.kind,
-                        "done",
                         out.child_task_id.as_deref(),
                         &out.summary,
-                        None,
+                        out.attempt,
                     )
                     .await
-                    .ok();
-                state
-                    .store
-                    .upsert_hypothesis(
-                        task_id,
-                        &format!("wf_{}", out.node_id),
-                        &format!("工作流节点「{}」达成目标", node.title),
-                        "supported",
-                        &out.summary,
-                    )
-                    .await
-                    .ok();
-                state.store.append_event(Some(task_id.to_string()), None, "workflow_node_done", json!({ "nodeId": out.node_id, "kind": node.kind, "attempt": out.attempt, "summary": out.summary })).await.ok();
+                {
+                    updated_rows = Some(r);
+                }
             } else {
                 state
                     .store
@@ -1147,7 +1131,10 @@ pub async fn run_workflow_loop(
                     }
                 }
             }
-            rows = state.store.list_workflow_nodes(task_id).await;
+            rows = match updated_rows {
+                Some(r) => r,
+                None => state.store.list_workflow_nodes(task_id).await,
+            };
             rows_dirty = false;
             sync_plan(&state.store, task_id, spec, &rows).await;
             state.hub.publish_push(
@@ -2177,27 +2164,28 @@ async fn sync_plan(
     spec: &WorkflowSpec,
     rows: &[Value],
 ) {
-    for n in &spec.nodes {
-        let st = rows
-            .iter()
-            .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()))
-            .and_then(|r| r.get("status").and_then(Value::as_str))
-            .unwrap_or("pending");
-        let mapped = match st {
-            "done" | "skipped" => "done",
-            "running" | "waiting_gate" => "running",
-            _ => "pending",
-        };
-        store
-            .upsert_work_unit(
-                parent_id,
-                &format!("wfnode_{}", n.id),
-                &format!("{} [{}]", n.title, node_kind_label(&n.kind)),
-                mapped,
+    let units: Vec<(String, String, String)> = spec
+        .nodes
+        .iter()
+        .map(|n| {
+            let st = rows
+                .iter()
+                .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()))
+                .and_then(|r| r.get("status").and_then(Value::as_str))
+                .unwrap_or("pending");
+            let mapped = match st {
+                "done" | "skipped" => "done",
+                "running" | "waiting_gate" => "running",
+                _ => "pending",
+            };
+            (
+                format!("wfnode_{}", n.id),
+                format!("{} [{}]", n.title, node_kind_label(&n.kind)),
+                mapped.to_string(),
             )
-            .await
-            .ok();
-    }
+        })
+        .collect();
+    store.upsert_work_units_batch(parent_id, units).await.ok();
 }
 
 #[cfg(test)]

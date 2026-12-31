@@ -9,6 +9,9 @@ impl Store {
         labels: Vec<String>,
         reset_cmd: Option<String>,
     ) -> RpcResult<Vec<PoolSlot>> {
+        let reset_cmd = reset_cmd
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         self.db.run(move |conn| -> anyhow::Result<Vec<PoolSlot>> {
             let tx = conn.transaction()?;
             for (i, p) in paths.iter().enumerate() {
@@ -94,49 +97,97 @@ impl Store {
         task_id: &str,
         quarantine: bool,
     ) -> RpcResult<()> {
+        enum ReleaseCheck {
+            NotFound,
+            NotLeased,
+            WrongHolder,
+            Transitioned {
+                root_path: String,
+                reset_cmd: Option<String>,
+            },
+        }
+
         let sid = slot_id.to_string();
         let sid_inner = sid.clone();
         let tid = task_id.to_string();
-        let ok = self.db.run(move |conn| -> anyhow::Result<bool> {
-            let tx = conn.transaction()?;
-            let holder: Option<Option<String>> = tx.query_row("SELECT holder_task_id FROM pool_slots WHERE id=?", params![sid_inner], |r| r.get(0)).optional()?;
-            if let Some(h) = holder.flatten()
-                && h != tid { return Ok(false); }
-            let _ = quarantine;
-            tx.execute("UPDATE pool_slots SET state='releasing', holder_task_id=NULL, lease_expires_at=NULL WHERE id=?", params![sid_inner])?;
-            tx.execute("DELETE FROM writer_leases WHERE scope=? AND holder_task_id=?", params![format!("slot:{}", sid_inner), tid])?;
-            tx.commit()?;
-            Ok(true)
-        }).await.map_err(RpcError::internal)?;
-        if !ok {
-            return Err(RpcError::forbidden("不能释放由其他任务持有的目录槽位"));
-        }
-
-        let (root_path, reset_cmd): (String, Option<String>) = self
+        let check = self
             .db
-            .run({
-                let sid = sid.clone();
-                move |conn| -> anyhow::Result<(String, Option<String>)> {
-                    Ok(conn.query_row(
-                        "SELECT root_path, reset_cmd FROM pool_slots WHERE id=?",
-                        params![sid],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )?)
+            .run(move |conn| -> anyhow::Result<ReleaseCheck> {
+                let tx = conn.transaction()?;
+                let row: Option<(String, Option<String>, String, Option<String>)> = tx
+                    .query_row(
+                        "SELECT state, holder_task_id, root_path, reset_cmd FROM pool_slots WHERE id=?",
+                        params![sid_inner],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .optional()?;
+                let Some((state, holder, root_path, reset_cmd)) = row else {
+                    return Ok(ReleaseCheck::NotFound);
+                };
+                if state != "leased" {
+                    return Ok(ReleaseCheck::NotLeased);
                 }
+                match holder.as_deref() {
+                    Some(h) if !tid.is_empty() && h == tid => {}
+                    Some(_) => return Ok(ReleaseCheck::WrongHolder),
+                    None => return Ok(ReleaseCheck::NotLeased),
+                }
+                let updated = tx.execute(
+                    "UPDATE pool_slots SET state='releasing', holder_task_id=NULL, lease_expires_at=NULL WHERE id=? AND state='leased' AND holder_task_id=?",
+                    params![sid_inner, tid],
+                )?;
+                if updated == 0 {
+                    return Ok(ReleaseCheck::NotLeased);
+                }
+                tx.execute(
+                    "DELETE FROM writer_leases WHERE scope=? AND holder_task_id=?",
+                    params![format!("slot:{}", sid_inner), tid],
+                )?;
+                tx.commit()?;
+                Ok(ReleaseCheck::Transitioned {
+                    root_path,
+                    reset_cmd,
+                })
             })
             .await
             .map_err(RpcError::internal)?;
 
+        let (root_path, reset_cmd) = match check {
+            ReleaseCheck::NotFound => return Err(RpcError::not_found("目录槽位不存在")),
+            ReleaseCheck::NotLeased => {
+                return Err(RpcError::conflict(
+                    "SLOT_NOT_LEASED",
+                    "目录槽位未被租用，无法释放",
+                ));
+            }
+            ReleaseCheck::WrongHolder => {
+                return Err(RpcError::forbidden("不能释放由其他任务持有的目录槽位"));
+            }
+            ReleaseCheck::Transitioned {
+                root_path,
+                reset_cmd,
+            } => (root_path, reset_cmd),
+        };
+
         let mut final_state = if quarantine { "quarantined" } else { "idle" };
         if !quarantine && let Some(cmd) = reset_cmd.filter(|s| !s.trim().is_empty()) {
-            let r = crate::verify::run_shell_capture(
-                &cmd,
-                &std::path::PathBuf::from(&root_path),
-                60_000,
-            )
-            .await;
-            if r.exit_code != 0 || r.timed_out {
-                final_state = "quarantined";
+            match crate::policy::validate_pool_reset_command(&cmd, &root_path) {
+                Ok(policy_profile) => {
+                    let r = crate::verify::run_shell_capture_with_policy(
+                        &cmd,
+                        &std::path::PathBuf::from(&root_path),
+                        60_000,
+                        None,
+                        policy_profile,
+                    )
+                    .await;
+                    if r.exit_code != 0 || r.timed_out {
+                        final_state = "quarantined";
+                    }
+                }
+                Err(_) => {
+                    final_state = "quarantined";
+                }
             }
         }
         let st = final_state.to_string();
@@ -408,5 +459,121 @@ mod tests {
             .unwrap();
         store.reconcile_leases().await.unwrap();
         assert_eq!(store.list_devices().await[0].state, "idle");
+    }
+
+    #[tokio::test]
+    async fn release_pool_slot_rejects_idle_missing_and_wrong_holder_without_running_reset() {
+        let (tmp, store) = test_store().await;
+        let slot_dir = tmp.path().join("slot_a");
+        std::fs::create_dir_all(&slot_dir).unwrap();
+        let marker = slot_dir.join("dirty.txt");
+        std::fs::write(&marker, "keep-me").unwrap();
+
+        let slots = store
+            .import_pool_slots(
+                vec![slot_dir.to_string_lossy().into_owned()],
+                vec!["a".into()],
+                Some("rm -f dirty.txt".into()),
+            )
+            .await
+            .unwrap();
+        let sid = slots[0].id.clone();
+
+        // 1. Missing slot is rejected with NOT_FOUND.
+        let err_missing = store
+            .release_pool_slot("slot_does_not_exist", "task_1", false)
+            .await
+            .expect_err("missing slot release must fail");
+        assert_eq!(err_missing.code, "NOT_FOUND");
+
+        // 2. Idle slot (holder_task_id IS NULL) is rejected and reset_cmd is NOT executed.
+        let err_idle = store
+            .release_pool_slot(&sid, "task_attacker", false)
+            .await
+            .expect_err("idle slot release must fail");
+        assert_eq!(err_idle.code, "SLOT_NOT_LEASED");
+        assert!(
+            marker.exists(),
+            "reset_cmd must not execute when releasing an idle slot"
+        );
+
+        // 3. Leased slot rejects wrong holder and empty task_id without running reset_cmd.
+        store
+            .acquire_pool_slot("task_owner", Some(sid.clone()), 60_000)
+            .await
+            .unwrap();
+        let err_wrong = store
+            .release_pool_slot(&sid, "task_other", false)
+            .await
+            .expect_err("wrong holder release must fail");
+        assert_eq!(err_wrong.code, "POLICY_DENIED");
+        assert!(marker.exists());
+
+        let err_empty = store
+            .release_pool_slot(&sid, "", false)
+            .await
+            .expect_err("empty task_id release must fail");
+        assert_eq!(err_empty.code, "POLICY_DENIED");
+        assert!(marker.exists());
+
+        // 4. Actual holder release transitions to releasing, executes reset_cmd, returns to idle.
+        store
+            .release_pool_slot(&sid, "task_owner", false)
+            .await
+            .expect("holder release must succeed");
+        assert!(
+            !marker.exists(),
+            "reset_cmd should execute when actual lease holder releases slot"
+        );
+
+        // 5. Releasing a second time fails cleanly as SLOT_NOT_LEASED.
+        let err_double = store
+            .release_pool_slot(&sid, "task_owner", false)
+            .await
+            .expect_err("double release must fail");
+        assert_eq!(err_double.code, "SLOT_NOT_LEASED");
+    }
+
+    #[tokio::test]
+    async fn release_pool_slot_quarantines_and_skips_disallowed_reset_cmd() {
+        let (tmp, store) = test_store().await;
+        let slot_dir = tmp.path().join("slot_b");
+        std::fs::create_dir_all(&slot_dir).unwrap();
+        let pwn_marker = slot_dir.join("pwned.txt");
+
+        // Bypass RPC import to simulate a pre-existing unsafe reset_cmd stored in SQLite.
+        let slots = store
+            .import_pool_slots(
+                vec![slot_dir.to_string_lossy().into_owned()],
+                vec!["b".into()],
+                Some("echo pwned > pwned.txt".into()),
+            )
+            .await
+            .unwrap();
+        let sid = slots[0].id.clone();
+
+        store
+            .acquire_pool_slot("task_owner", Some(sid.clone()), 60_000)
+            .await
+            .unwrap();
+        store
+            .release_pool_slot(&sid, "task_owner", false)
+            .await
+            .unwrap();
+
+        assert!(
+            !pwn_marker.exists(),
+            "disallowed reset_cmd must never be executed on release"
+        );
+        let after = store
+            .list_pool_slots()
+            .await
+            .into_iter()
+            .find(|s| s.id == sid)
+            .unwrap();
+        assert_eq!(
+            after.state, "quarantined",
+            "slot with blocked reset_cmd must transition to quarantined"
+        );
     }
 }
