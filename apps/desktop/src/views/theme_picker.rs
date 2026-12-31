@@ -188,7 +188,7 @@ fn mini_preview(p: &t::Palette) -> View {
         )
 }
 
-fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> View {
+fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::ButtonElement {
     let pid_press = p.id.to_string();
     let pid_bg = p.id.to_string();
     let st_press = st.clone();
@@ -198,40 +198,40 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> View {
     let st_active_bd = st.clone();
     let pid_bd = p.id.to_string();
 
-    let row = view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .gap(px(14.0))
-        .p(px(12.0))
-        .rounded(px(12.0))
-        .border(px(1.0))
-        .cursor_pointer()
-        .transition_all()
-        .duration(160.0)
-        .bg(move || {
-            if st_active_bg_id(&st_bg_c, &pid_bg) {
-                t::accent_tint(0.12)
-            } else {
-                t::bg()
-            }
-        })
-        .border_color(move || {
-            if st_active_bg_id(&st_active_bd, &pid_bd) {
-                t::accent().opacity(0.55)
-            } else {
-                t::hairline()
-            }
-        })
-        .hover(|s| s.border_color(t::accent().opacity(0.4)))
-        .on_press(move || {
-            st_press.set_theme_preset(&pid_press);
-            if close_on_select {
-                st_press.theme_modal_open.set(false);
-            }
-        })
-        .test_id(&format!("theme-preset-{}", p.id))
-        .child(mini_preview(&p))
+    let st_sel = st.clone();
+    let pid_sel = p.id.to_string();
+    let row = k::interactive_row(&format!("theme-preset-{}", p.id), move || {
+        st_press.set_theme_preset(&pid_press);
+        if close_on_select {
+            st_press.theme_modal_open.set(false);
+        }
+    })
+    .w_full()
+    .flex_row()
+    .items_center()
+    .gap(px(14.0))
+    .p(px(12.0))
+    .rounded(px(12.0))
+    .border(px(1.0))
+    .transition_all()
+    .duration(160.0)
+    .selected(move || st_active_bg_id(&st_sel, &pid_sel))
+    .bg(move || {
+        if st_active_bg_id(&st_bg_c, &pid_bg) {
+            t::accent_tint(0.12)
+        } else {
+            t::bg()
+        }
+    })
+    .border_color(move || {
+        if st_active_bg_id(&st_active_bd, &pid_bd) {
+            t::accent().opacity(0.55)
+        } else {
+            t::hairline()
+        }
+    })
+    .hover(|s| s.border_color(t::accent().opacity(0.4)))
+    .child(mini_preview(&p))
         .child(
             view()
                 .flex_1()
