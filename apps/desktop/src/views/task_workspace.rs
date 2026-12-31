@@ -463,6 +463,7 @@ fn changes_tab(st: Store) -> View {
         Some(|s: Store| s.diff_window_open.set(true)),
         st,
         "local-",
+        true,
     )
 }
 

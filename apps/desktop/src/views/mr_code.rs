@@ -216,9 +216,6 @@ fn mr_detail_diff(st: Store) -> View {
     let st_desc = st.clone();
     let st_open_url = st.clone();
     let st_ref = st.clone();
-    let patch_sig = signal(String::new());
-    let summary_sig = signal(String::new());
-    let all_sig = signal(false);
 
     let detail_card = card()
         .max_h(px(160.0))
@@ -263,8 +260,6 @@ fn mr_detail_diff(st: Store) -> View {
             ),
         );
 
-    let summary_s = signal(String::new());
-    let _ = summary_sig;
     view()
         .flex_1()
         .h_full()
@@ -277,15 +272,16 @@ fn mr_detail_diff(st: Store) -> View {
                 .h_full()
                 .child(super::diff_panel::diff_panel(
                     st.mr_files,
-                    patch_sig,
-                    summary_s,
+                    st.mr_patch,
+                    st.mr_summary,
                     st.mr_diff_sel,
-                    all_sig,
+                    st.mr_all_files,
                     st.mr_diff_layout,
                     move || st_ref.load_gitlab_mrs(),
                     None,
                     st,
                     "mr-",
+                    false,
                 )),
         )
 }
