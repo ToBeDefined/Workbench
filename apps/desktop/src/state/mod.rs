@@ -109,6 +109,9 @@ pub struct Store {
     pub steer_mode: Signal<String>,
 
     pub busy_gate: Signal<String>,
+    pub rewind_modal_open: Signal<bool>,
+    pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
+    pub rewind_busy: Signal<bool>,
 
     pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
     pub wf_graph_version: Signal<i64>,
@@ -355,6 +358,9 @@ impl Store {
             steer_mode: signal("auto".to_string()),
 
             busy_gate: signal(String::new()),
+            rewind_modal_open: signal(false),
+            rewind_target_checkpoint: signal(None),
+            rewind_busy: signal(false),
 
             wf_graph_nodes: signal(Vec::new()),
             wf_graph_version: signal(0),

@@ -644,6 +644,35 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             Ok(json!({ "task": t }))
         }
 
+        "task.checkpoints" => {
+            need_scope(auth, "local:read")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            let task = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+            let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
+            let checkpoints = state.store.list_checkpoints(&task.id, limit).await?;
+            let is_git = crate::gitops::is_git_repo(Path::new(&task.effective_cwd));
+            Ok(json!({ "taskId": task.id, "isGitRepo": is_git, "checkpoints": checkpoints }))
+        }
+
+        "task.rewind" => {
+            need_scope(auth, "task:submit")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            let cid = params.get("checkpointId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("checkpointId required"))?;
+            state.supervisor.rewind_task(state, tid, cid).await
+        }
+
+        "task.archive" => {
+            need_scope(auth, "task:submit")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            state.supervisor.archive_task(state, tid).await
+        }
+
+        "task.delete" => {
+            need_scope(auth, "task:submit")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            state.supervisor.delete_task(state, tid).await
+        }
+
         "prompt.submit" => {
             need_scope(auth, "task:submit")?;
             let req: PromptSubmitRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("invalid prompt.submit: {}", e)))?;
