@@ -67,6 +67,32 @@ pub(super) fn reject_remote_driver_overrides(
     Ok(())
 }
 
+fn reject_remote_relative_subpath(raw: &str, label: &str) -> RpcResult<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let path = std::path::Path::new(trimmed);
+    if path.is_absolute()
+        || path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+        || drivers::has_sensitive_dir_component(path)
+    {
+        return Err(RpcError::forbidden(format!(
+            "{} '{}' must stay within the workspace root",
+            label, trimmed
+        ))
+        .with_reason("workspace_root_forbidden"));
+    }
+    Ok(())
+}
+
 pub(super) fn reject_remote_mobile_build_override(
     auth: &ConnAuth,
     spec: &crate::mobile::MobileVerifySpec,
@@ -85,6 +111,12 @@ pub(super) fn reject_remote_mobile_build_override(
         )
         .with_reason("local_only"));
     }
+    if let Some(ws) = spec.workspace.as_deref() {
+        reject_remote_relative_subpath(ws, "mobile.workspace")?;
+    }
+    if let Some(pr) = spec.project.as_deref() {
+        reject_remote_relative_subpath(pr, "mobile.project")?;
+    }
     Ok(())
 }
 
@@ -94,6 +126,9 @@ pub(super) fn reject_remote_workflow_node_overrides(
 ) -> RpcResult<()> {
     if auth.full {
         return Ok(());
+    }
+    if let Some(cwd) = node.cwd.as_deref() {
+        reject_remote_relative_subpath(cwd, "workflow node cwd")?;
     }
     if let Some(dk) = node
         .driver_kind
@@ -161,6 +196,9 @@ pub(super) fn reject_remote_workflow_mutate_overrides(
                     serde_json::from_value(patch.clone()).map_err(|e| {
                         RpcError::invalid(format!("updateNode.patch 格式错误: {}", e))
                     })?;
+                if let Some(cwd) = node_patch.cwd.as_deref() {
+                    reject_remote_relative_subpath(cwd, "workflow node cwd")?;
+                }
                 if node_patch
                     .command
                     .as_deref()

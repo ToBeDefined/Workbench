@@ -292,7 +292,15 @@ impl RpcCapabilityModule for WorkflowCapability {
                             .map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
                     let mode = req.mode.unwrap_or_else(|| "instance".to_string());
                     let verify_commands = req.verify_commands.unwrap_or_default();
-                    let cwd = req.cwd;
+                    let cwd = match req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(c) => {
+                            let canon =
+                                crate::workspace::resolve_allowed_workspace_root(state, auth, c)
+                                    .await?;
+                            Some(canon.to_string_lossy().into_owned())
+                        }
+                        None => None,
+                    };
                     let detected = match cwd.as_deref() {
                         Some(c) => crate::verify::detect_verify_commands_async(Path::new(c)).await,
                         None => Vec::new(),
