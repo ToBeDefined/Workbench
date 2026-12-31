@@ -1,0 +1,449 @@
+use super::helpers::{executable_available, first_command_token};
+use super::{Supervisor, TaskRuntime};
+use crate::AppState;
+use crate::capsule;
+use crate::drivers::{self, DriverHandle, SpawnDriverSpec};
+use crate::types::*;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
+
+pub type DriverFuture<'a> = Pin<Box<dyn Future<Output = RpcResult<DriverHandle>> + Send + 'a>>;
+
+/// Extensible backend agent driver descriptor and spawner.
+/// New agent runtimes can be registered in `AgentDriverRegistry` without modifying `Supervisor`.
+pub trait AgentDriver: Send + Sync {
+    /// Canonical driver kind written into `SpawnDriverSpec` (e.g. `"omp-rpc"`, `"acp"`).
+    fn canonical_kind(&self) -> &'static str;
+
+    /// Returns true if this driver handles the requested `driver_kind` string.
+    fn matches_kind(&self, requested_kind: &str) -> bool;
+
+    /// Resolves the command binary override for this driver given task trust and config.
+    fn resolve_command(
+        &self,
+        supervisor: &Supervisor,
+        task: &TaskRecord,
+        allow_custom: bool,
+    ) -> Option<String>;
+
+    /// Spawns a driver process using the prepared `SpawnDriverSpec`.
+    fn spawn<'a>(&'a self, spec: &'a SpawnDriverSpec, home: &'a Path) -> DriverFuture<'a>;
+}
+
+struct OmpRpcDriver;
+
+impl AgentDriver for OmpRpcDriver {
+    fn canonical_kind(&self) -> &'static str {
+        "omp-rpc"
+    }
+
+    fn matches_kind(&self, requested_kind: &str) -> bool {
+        requested_kind == "omp-rpc"
+    }
+
+    fn resolve_command(
+        &self,
+        supervisor: &Supervisor,
+        task: &TaskRecord,
+        allow_custom: bool,
+    ) -> Option<String> {
+        if allow_custom {
+            let override_cmd = supervisor
+                .driver_env_extra
+                .lock()
+                .unwrap()
+                .get(&format!("__task_driver:{}", task.id))
+                .cloned();
+            if override_cmd.is_some() {
+                return override_cmd;
+            }
+        }
+        supervisor.default_omp_bin.clone()
+    }
+
+    fn spawn<'a>(&'a self, spec: &'a SpawnDriverSpec, home: &'a Path) -> DriverFuture<'a> {
+        Box::pin(async move { drivers::spawn_driver(spec, home).await })
+    }
+}
+
+struct AcpDriver;
+
+impl AgentDriver for AcpDriver {
+    fn canonical_kind(&self) -> &'static str {
+        "acp"
+    }
+
+    fn matches_kind(&self, requested_kind: &str) -> bool {
+        requested_kind.starts_with("acp")
+    }
+
+    fn resolve_command(
+        &self,
+        supervisor: &Supervisor,
+        task: &TaskRecord,
+        allow_custom: bool,
+    ) -> Option<String> {
+        if allow_custom {
+            let task_acp = supervisor
+                .driver_env_extra
+                .lock()
+                .unwrap()
+                .get(&format!("__task_acp:{}", task.id))
+                .cloned();
+            let suffix = task
+                .driver_kind
+                .strip_prefix("acp:")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && s != "acp" && s != "acp-v1");
+            task_acp
+                .or(suffix)
+                .or_else(|| Some("claude-code-acp".into()))
+        } else {
+            Some("claude-code-acp".into())
+        }
+    }
+
+    fn spawn<'a>(&'a self, spec: &'a SpawnDriverSpec, home: &'a Path) -> DriverFuture<'a> {
+        Box::pin(async move { drivers::spawn_driver(spec, home).await })
+    }
+}
+
+static OMP_DRIVER: OmpRpcDriver = OmpRpcDriver;
+static ACP_DRIVER: AcpDriver = AcpDriver;
+
+/// Registry of available `AgentDriver` implementations.
+pub struct AgentDriverRegistry {
+    drivers: Vec<&'static dyn AgentDriver>,
+    fallback: &'static dyn AgentDriver,
+}
+
+impl AgentDriverRegistry {
+    pub fn with_builtins() -> Self {
+        Self {
+            drivers: vec![&OMP_DRIVER, &ACP_DRIVER],
+            fallback: &OMP_DRIVER,
+        }
+    }
+
+    pub fn default_registry() -> &'static Self {
+        static REGISTRY: OnceLock<AgentDriverRegistry> = OnceLock::new();
+        REGISTRY.get_or_init(Self::with_builtins)
+    }
+
+    pub fn register(&mut self, driver: &'static dyn AgentDriver) {
+        if !self
+            .drivers
+            .iter()
+            .any(|d| d.canonical_kind() == driver.canonical_kind())
+        {
+            self.drivers.push(driver);
+        }
+    }
+
+    pub fn resolve(&self, requested_kind: &str) -> &'static dyn AgentDriver {
+        self.drivers
+            .iter()
+            .copied()
+            .find(|d| d.matches_kind(requested_kind))
+            .unwrap_or(self.fallback)
+    }
+
+    pub fn registered_kinds(&self) -> Vec<&'static str> {
+        self.drivers.iter().map(|d| d.canonical_kind()).collect()
+    }
+}
+
+impl Supervisor {
+    pub(super) async fn ensure_driver(
+        &self,
+        task: &TaskRecord,
+        rt: &TaskRuntime,
+    ) -> RpcResult<DriverHandle> {
+        let mut slot = rt.driver.lock().await;
+        if slot.is_some() {
+            return Ok(slot.take().unwrap());
+        }
+        drop(slot);
+
+        let resume_id = if task.thread_id.is_some() && task.attempt == 0 {
+            None
+        } else {
+            task.thread_id.clone()
+        };
+        let allow_custom = self.is_local_trusted(&task.id);
+        if !allow_custom && !drivers::is_allowlisted_driver_kind(&task.driver_kind) {
+            return Err(RpcError::forbidden(format!(
+                "driverKind '{}' is not permitted for non-local tasks (requires auth.full)",
+                task.driver_kind
+            ))
+            .with_reason("driver_kind_not_allowed"));
+        }
+        let driver = AgentDriverRegistry::default_registry().resolve(&task.driver_kind);
+        let driver_cmd = driver.resolve_command(self, task, allow_custom);
+        let env_extra: HashMap<String, String> = {
+            let guard = self.driver_env_extra.lock().unwrap();
+            guard
+                .iter()
+                .filter(|(k, _)| {
+                    k.starts_with("WORKSTATION_FAKE_")
+                        || k.starts_with("WORKSTATION_TEST_")
+                        || !k.starts_with("__")
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        let spec = SpawnDriverSpec {
+            driver_kind: driver.canonical_kind().into(),
+            cwd: task.effective_cwd.clone(),
+            session_dir: self
+                .home
+                .join("omp-sessions")
+                .to_string_lossy()
+                .into_owned(),
+            resume_thread_id: resume_id,
+            model: None,
+            autonomy_profile: task.autonomy_profile.clone(),
+            budget_usd: task.budget_usd,
+            max_time: None,
+            driver_command: driver_cmd,
+            env_extra,
+            allow_custom_binary: allow_custom,
+            server_default_omp: self.default_omp_bin.clone(),
+        };
+        driver.spawn(&spec, &self.home).await
+    }
+
+    pub async fn switch_driver(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        task_id: &str,
+        target_driver_kind: &str,
+        driver_command: Option<String>,
+        allow_custom_override: bool,
+    ) -> RpcResult<Value> {
+        if !allow_custom_override {
+            if driver_command
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            {
+                return Err(RpcError::forbidden(
+                    "custom driverCommand requires local UDS (auth.full)",
+                )
+                .with_reason("local_only"));
+            }
+            if !drivers::is_allowlisted_driver_kind(target_driver_kind) {
+                return Err(RpcError::forbidden(format!(
+                    "custom driverKind '{}' requires local UDS (auth.full)",
+                    target_driver_kind
+                ))
+                .with_reason("local_only"));
+            }
+        }
+        let task = state
+            .store
+            .get_task(task_id)
+            .await?
+            .ok_or_else(|| RpcError::not_found("task not found"))?;
+        let is_acp = target_driver_kind.starts_with("acp");
+
+        let resolved_cmd: Option<String> = if is_acp {
+            if allow_custom_override {
+                driver_command
+                    .clone()
+                    .or_else(|| {
+                        self.driver_env_extra
+                            .lock()
+                            .unwrap()
+                            .get(&format!("__task_acp:{}", task_id))
+                            .cloned()
+                    })
+                    .or_else(|| {
+                        target_driver_kind
+                            .strip_prefix("acp:")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty() && s != "acp" && s != "acp-v1")
+                    })
+                    .or_else(|| Some("claude-code-acp".into()))
+            } else {
+                Some("claude-code-acp".into())
+            }
+        } else if allow_custom_override {
+            driver_command
+                .clone()
+                .or_else(|| {
+                    self.driver_env_extra
+                        .lock()
+                        .unwrap()
+                        .get(&format!("__task_driver:{}", task_id))
+                        .cloned()
+                })
+                .or_else(|| self.default_omp_bin.clone())
+        } else {
+            self.default_omp_bin.clone()
+        };
+
+        drivers::validate_driver_binary(
+            target_driver_kind,
+            resolved_cmd.as_deref(),
+            self.default_omp_bin.as_deref(),
+            allow_custom_override,
+        )?;
+
+        if let Some(c) = &resolved_cmd {
+            let exe = first_command_token(c);
+            if !executable_available(&exe) {
+                return Err(RpcError::new("DRIVER_NOT_FOUND", format!("目标 Harness 可执行程序未找到：'{}'。请先安装该 Harness 或在 driverCommand 中指定正确的可执行命令；本次切换未修改原任务。", exe)).with_reason("driver_executable_not_found"));
+            }
+        }
+
+        let cap = capsule::build_capsule(&state.store, &task, target_driver_kind).await;
+        let rt = self.get_or_create_rt(task_id).await;
+        if rt.flags.loop_running.load(Ordering::SeqCst)
+            || rt.flags.turn_in_flight.load(Ordering::SeqCst)
+        {
+            rt.flags.cancel_requested.store(true, Ordering::SeqCst);
+            rt.cancel_signal.store(true, Ordering::SeqCst);
+            rt.wf_notify.notify_waiters();
+            {
+                if let Some(h) = rt.driver.lock().await.as_ref() {
+                    let _ = h.interrupt().await;
+                }
+            }
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            while rt.flags.loop_running.load(Ordering::SeqCst)
+                && tokio::time::Instant::now() < deadline
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            if rt.flags.loop_running.load(Ordering::SeqCst) {
+                return Err(RpcError::conflict(
+                    "SWITCH_BUSY",
+                    "旧执行循环未能在 10 秒内停止，已放弃切换以避免两个循环并发执行；请稍候重试",
+                ));
+            }
+        }
+        if let Some(h) = rt.driver.lock().await.take() {
+            h.close();
+        }
+
+        state
+            .store
+            .save_capsule(
+                task_id,
+                &task.driver_kind,
+                target_driver_kind,
+                &cap.summary_markdown,
+                cap.estimated_tokens,
+                cap.omitted_count,
+                &cap.capsule,
+            )
+            .await
+            .ok();
+        state
+            .store
+            .add_decision(
+                task_id,
+                &format!("跨 Harness 切换到 {}", target_driver_kind),
+                &format!(
+                    "上下文胶囊估算 {} tokens，省略 {} 条历史事件",
+                    cap.estimated_tokens, cap.omitted_count
+                ),
+            )
+            .await
+            .ok();
+
+        if allow_custom_override {
+            self.authorize_local_task(task_id);
+            if let Some(cmd) = &driver_command {
+                let key = if is_acp {
+                    format!("__task_acp:{}", task_id)
+                } else {
+                    format!("__task_driver:{}", task_id)
+                };
+                self.driver_env_extra
+                    .lock()
+                    .unwrap()
+                    .insert(key, cmd.clone());
+            }
+        }
+
+        let new_driver_kind = if is_acp {
+            if !allow_custom_override {
+                "acp-v1".into()
+            } else if target_driver_kind == "acp" || target_driver_kind == "acp-v1" {
+                format!(
+                    "acp:{}",
+                    resolved_cmd
+                        .clone()
+                        .unwrap_or_else(|| "claude-code-acp".into())
+                )
+            } else {
+                target_driver_kind.to_string()
+            }
+        } else {
+            "omp-rpc".into()
+        };
+        state
+            .store
+            .patch_task(
+                task_id,
+                json!({ "threadId": Value::Null, "status": "ready", "activeRunId": Value::Null }),
+            )
+            .await
+            .ok();
+        let dk = new_driver_kind.clone();
+        let tid = task_id.to_string();
+        state
+            .store
+            .db
+            .run(move |conn| -> anyhow::Result<()> {
+                conn.execute(
+                    "UPDATE tasks SET driver_kind=? WHERE id=?",
+                    rusqlite::params![dk, tid],
+                )?;
+                Ok(())
+            })
+            .await
+            .map_err(internal_err)?;
+
+        let first_prompt = if task.mode == "workflow" {
+            None
+        } else {
+            Some(format!(
+                "你刚通过上下文胶囊接手此任务（跨 Harness 交接）。以下是完整交接上下文，请直接接着推进剩余实现直至通过独立验收：\n\n{}",
+                cap.summary_markdown
+            ))
+        };
+        self.spawn_loop(state.clone(), task_id, first_prompt)
+            .await
+            .ok();
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "driver_switched", "taskId": task_id }),
+        );
+        Ok(
+            json!({ "ok": true, "taskId": task_id, "targetDriverKind": target_driver_kind, "driverKind": new_driver_kind, "mode": task.mode, "estimatedTokens": cap.estimated_tokens }),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_registry_resolves_omp_and_acp_variants() {
+        let reg = AgentDriverRegistry::default_registry();
+        assert_eq!(reg.registered_kinds(), vec!["omp-rpc", "acp"]);
+        assert_eq!(reg.resolve("omp-rpc").canonical_kind(), "omp-rpc");
+        assert_eq!(reg.resolve("acp").canonical_kind(), "acp");
+        assert_eq!(reg.resolve("acp:claude-code-acp").canonical_kind(), "acp");
+        assert_eq!(reg.resolve("unknown-fallback").canonical_kind(), "omp-rpc");
+    }
+}

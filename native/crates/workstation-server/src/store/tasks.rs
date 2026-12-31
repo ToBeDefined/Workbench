@@ -1,0 +1,454 @@
+use super::{Store, TASK_COLS, emit_event_tx, task_from_row};
+use crate::types::*;
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+
+impl Store {
+    pub async fn create_task(
+        &self,
+        req: &LaunchRequest,
+        mode: &str,
+    ) -> RpcResult<(TaskRecord, bool)> {
+        let req_c = req.clone();
+        let mode_c = mode.to_string();
+        self.tx(move |conn, _hub| -> anyhow::Result<(TaskRecord, bool)> {
+            let tx = conn.transaction()?;
+            if let Some(k) = &req_c.idempotency_key {
+                let existing: Option<TaskRecord> = tx.query_row(&format!("SELECT {} FROM tasks WHERE idempotency_key = ?", TASK_COLS), params![k], task_from_row).optional()?;
+                if let Some(t) = existing {
+                    tx.commit()?;
+                    return Ok((t, true));
+                }
+            }
+            let goal = truncate_chars(req_c.goal.trim(), 32 * 1024);
+            if goal.is_empty() {
+                return Err(anyhow::anyhow!("INVALID_INPUT:goal must not be empty"));
+            }
+            let id = new_id("task");
+            let now = now_ms();
+            let title = req_c.title.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| truncate_chars(&goal, 60));
+            let cwd = req_c.cwd.clone().unwrap_or_else(|| ".".into());
+            let iso = req_c.isolation_mode.clone().unwrap_or_else(|| "auto".into());
+            let autonomy = req_c.autonomy_profile.clone().unwrap_or_else(|| "A2".into());
+            let driver = req_c.driver_kind.clone().unwrap_or_else(|| "omp-rpc".into());
+            let max_attempts = req_c.max_attempts.unwrap_or(4).clamp(1, 20);
+            let vj = serde_json::to_string(&req_c.verify_commands).unwrap_or_default();
+            let pj = serde_json::to_string(&req_c.protected_paths).unwrap_or_default();
+            tx.execute(
+                "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                params![id, title, goal, "ready", mode_c, driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key],
+            )?;
+            let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
+            let ev_tx = emit_event_tx(&tx, Some(&t.id), None, "task_created", serde_json::to_value(&t).unwrap_or(Value::Null))?;
+            tx.commit()?;
+            _hub.publish_event(ev_tx.clone());
+            Ok((t, false))
+        }).await
+    }
+
+    pub async fn get_task(&self, id: &str) -> RpcResult<Option<TaskRecord>> {
+        let id = id.to_string();
+        self.db
+            .run(move |conn| -> anyhow::Result<Option<TaskRecord>> {
+                Ok(conn
+                    .query_row(
+                        &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                        params![id],
+                        task_from_row,
+                    )
+                    .optional()?)
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
+
+    pub async fn get_task_by_thread(&self, thread_id: &str) -> RpcResult<Option<TaskRecord>> {
+        let tid = thread_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Option<TaskRecord>> {
+            Ok(conn.query_row(&format!("SELECT {} FROM tasks WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1", TASK_COLS), params![tid], task_from_row).optional()?)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn list_tasks(
+        &self,
+        status: Option<String>,
+        limit: i64,
+        cursor_updated_at: Option<i64>,
+        cursor_id: Option<String>,
+    ) -> RpcResult<Vec<TaskRecord>> {
+        let lim = limit.clamp(1, 200);
+        self.db
+            .run(move |conn| -> anyhow::Result<Vec<TaskRecord>> {
+                let mut sql = format!("SELECT {} FROM tasks", TASK_COLS);
+                let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+                let mut conds = Vec::new();
+                if let Some(st) = status.filter(|s| !s.is_empty() && s != "all") {
+                    conds.push("status = ?");
+                    binds.push(Box::new(st));
+                }
+                if let (Some(ts), Some(id)) =
+                    (cursor_updated_at, cursor_id.filter(|s| !s.is_empty()))
+                {
+                    conds.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
+                    binds.push(Box::new(ts));
+                    binds.push(Box::new(ts));
+                    binds.push(Box::new(id));
+                }
+                if !conds.is_empty() {
+                    sql.push_str(" WHERE ");
+                    sql.push_str(&conds.join(" AND "));
+                }
+                sql.push_str(" ORDER BY updated_at DESC, id DESC LIMIT ?");
+                binds.push(Box::new(lim));
+                let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt.query_map(refs.as_slice(), task_from_row)?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r?);
+                }
+                Ok(out)
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
+
+    pub async fn update_task_status(
+        &self,
+        id: &str,
+        status: &str,
+        emit_kind: Option<&str>,
+    ) -> RpcResult<TaskRecord> {
+        let id = id.to_string();
+        let st = status.to_string();
+        let ek = emit_kind.map(|s| s.to_string());
+        self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
+            let tx = conn.transaction()?;
+            tx.execute("UPDATE tasks SET status = ?1, active_run_id = CASE WHEN ?1 IN ('cancelled','done','failed','paused','stagnated','budget_exhausted') THEN NULL ELSE active_run_id END, updated_at = ?2 WHERE id = ?3", params![st, now_ms(), id])?;
+            let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
+            let mut emitted = None;
+            if let Some(kind) = ek {
+                emitted = Some(emit_event_tx(&tx, Some(&id), t.active_run_id.as_deref(), &kind, serde_json::to_value(&t).unwrap_or(Value::Null))?);
+            }
+            tx.commit()?;
+            if let Some(e) = emitted { _hub.publish_event(e); }
+            Ok(t)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn append_task_done(
+        &self,
+        task_id: &str,
+        run_id: Option<String>,
+        payload: workstation_protocol::TaskDonePayload,
+    ) -> RpcResult<EventEnvelope> {
+        self.append_event(
+            Some(task_id.to_string()),
+            run_id,
+            workstation_protocol::event::TASK_DONE_KIND,
+            payload.to_value(),
+        )
+        .await
+    }
+
+    pub async fn record_mobile_adhoc_done(
+        &self,
+        task_id: &str,
+        passed: bool,
+    ) -> RpcResult<EventEnvelope> {
+        self.append_event(
+            Some(task_id.to_string()),
+            None,
+            "mobile_adhoc_done",
+            json!({ "passed": passed }),
+        )
+        .await
+    }
+
+    pub async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
+        let id = id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<TaskRecord> {
+            let tx = conn.transaction()?;
+            let cur: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
+            let eff = patch.get("effectiveCwd").and_then(Value::as_str).unwrap_or(&cur.effective_cwd).to_string();
+            let status = patch.get("status").and_then(Value::as_str).unwrap_or(&cur.status).to_string();
+            let attempt = patch.get("attempt").and_then(Value::as_i64).unwrap_or(cur.attempt);
+            let spent = patch.get("spentUsd").and_then(Value::as_f64).unwrap_or(cur.spent_usd);
+            let thread_id = match patch.get("threadId") { Some(Value::Null) => None, Some(Value::String(s)) => Some(s.clone()), _ => cur.thread_id.clone() };
+            let active_run_id = match patch.get("activeRunId") {
+                Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => cur.active_run_id.clone(),
+            };
+            let pool_slot_id = patch.get("poolSlotId").and_then(Value::as_str).map(|s| s.to_string()).or(cur.pool_slot_id.clone());
+            let failure_sig = patch.get("failureSig").and_then(Value::as_str).unwrap_or(&cur.failure_sig).to_string();
+            let repeat = patch.get("repeatFailCount").and_then(Value::as_i64).unwrap_or(cur.repeat_fail_count);
+            let max_attempts = patch.get("maxAttempts").and_then(Value::as_i64).unwrap_or(cur.max_attempts).clamp(1, 50);
+            let title = patch.get("title").and_then(Value::as_str).map(|s| truncate_chars(s, 300)).unwrap_or(cur.title);
+            let verify_json = patch.get("verifyCommands").and_then(Value::as_array).map(|arr| {
+                serde_json::to_string(&arr.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into())
+            }).unwrap_or_else(|| serde_json::to_string(&cur.verify_commands).unwrap_or_else(|_| "[]".into()));
+            let prot_json = patch.get("protectedPaths").and_then(Value::as_array).map(|arr| {
+                serde_json::to_string(&arr.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into())
+            }).unwrap_or_else(|| serde_json::to_string(&cur.protected_paths).unwrap_or_else(|_| "[]".into()));
+            let budget_usd: Option<f64> = match patch.get("budgetUsd") {
+                Some(Value::Null) => None,
+                Some(v) => v.as_f64().or(cur.budget_usd),
+                None => cur.budget_usd,
+            };
+            let pool_slot_id = match patch.get("poolSlotId") {
+                Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => pool_slot_id,
+            };
+            tx.execute(
+                "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=? WHERE id=?",
+                params![status, eff, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, id],
+            )?;
+            let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
+            tx.commit()?;
+            Ok(t)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn insert_run(
+        &self,
+        id: &str,
+        task_id: &str,
+        attempt: i64,
+        kind: &str,
+        status: &str,
+    ) -> RpcResult<RunRecord> {
+        let id = id.to_string();
+        let tid = task_id.to_string();
+        let k = kind.to_string();
+        let st = status.to_string();
+        self.db.run(move |conn| -> anyhow::Result<RunRecord> {
+            let now = now_ms();
+            conn.execute("INSERT INTO runs(id, task_id, attempt, kind, status, started_at) VALUES (?,?,?,?,?,?)", params![id, tid, attempt, k, st, now])?;
+            Ok(RunRecord { id, task_id: tid, attempt, kind: k, status: st, started_at: now, ended_at: None, exit_code: None, failure_sig: String::new(), verify_status: None, tree_hash: String::new(), cost_usd: 0.0, tokens: 0, summary: String::new(), verification: None })
+        }).await.map_err(RpcError::internal)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn finish_run(
+        &self,
+        run_id: &str,
+        status: &str,
+        exit_code: Option<i64>,
+        summary: &str,
+        tree_hash: &str,
+        failure_sig: &str,
+        verify_status: Option<&str>,
+        cost_usd: f64,
+    ) -> RpcResult<()> {
+        let rid = run_id.to_string();
+        let st = status.to_string();
+        let sm = truncate_chars(summary, 4096);
+        let th = tree_hash.to_string();
+        let fs = failure_sig.to_string();
+        let vs = verify_status.map(|s| s.to_string());
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute("UPDATE runs SET status=?, ended_at=?, exit_code=?, summary=?, tree_hash=?, failure_sig=?, verify_status=?, cost_usd=? WHERE id=?",
+                params![st, now_ms(), exit_code, sm, th, fs, vs, cost_usd, rid])?;
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
+        let tid = task_id.to_string();
+        let lim = limit.clamp(1, 100);
+        self.db.run(move |conn| -> anyhow::Result<Vec<RunRecord>> {
+            let mut stmt = conn.prepare("SELECT id,task_id,attempt,kind,status,started_at,ended_at,exit_code,failure_sig,verify_status,tree_hash,cost_usd,tokens,summary FROM runs WHERE task_id=? ORDER BY started_at DESC, id DESC LIMIT ?")?;
+            let rows = stmt.query_map(params![tid, lim], |r| Ok(RunRecord {
+                id: r.get(0)?, task_id: r.get(1)?, attempt: r.get(2)?, kind: r.get(3)?, status: r.get(4)?,
+                started_at: r.get(5)?, ended_at: r.get(6)?, exit_code: r.get(7)?, failure_sig: r.get(8)?,
+                verify_status: r.get(9)?, tree_hash: r.get(10)?, cost_usd: r.get(11)?, tokens: r.get(12)?, summary: r.get(13)?,
+                verification: None,
+            }))?;
+            let mut out = Vec::new();
+            for r in rows { out.push(r?); }
+            Ok(out)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn upsert_hypothesis(
+        &self,
+        task_id: &str,
+        id: &str,
+        statement: &str,
+        status: &str,
+        evidence: &str,
+    ) -> RpcResult<()> {
+        let tid = task_id.to_string();
+        let hid = id.to_string();
+        let st = truncate_chars(statement, 2048);
+        let sta = status.to_string();
+        let ev = truncate_chars(evidence, 8192);
+        self.tx(move |conn, _hub| -> anyhow::Result<()> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            tx.execute("INSERT INTO hypotheses(id,task_id,statement,status,evidence,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, evidence=excluded.evidence, updated_at=excluded.updated_at",
+                params![hid, tid, st, sta, ev, now, now])?;
+            tx.execute("DELETE FROM hypotheses WHERE task_id=? AND id NOT IN (SELECT id FROM hypotheses WHERE task_id=? ORDER BY updated_at DESC LIMIT 200)", params![tid, tid])?;
+            let ev_tx = emit_event_tx(&tx, Some(&tid), None, "hypothesis_recorded", json!({ "id": hid, "statement": st, "status": sta, "evidence": ev }))?;
+            tx.commit()?;
+            _hub.publish_event(ev_tx.clone());
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn add_decision(&self, task_id: &str, title: &str, rationale: &str) -> RpcResult<()> {
+        let tid = task_id.to_string();
+        let t = truncate_chars(title, 512);
+        let r = truncate_chars(rationale, 4096);
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            let id = new_id("dec");
+            conn.execute("INSERT INTO decisions(id,task_id,title,rationale,created_at) VALUES (?,?,?,?,?)", params![id, tid, t, r, now_ms()])?;
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn upsert_work_unit(
+        &self,
+        task_id: &str,
+        id: &str,
+        title: &str,
+        status: &str,
+    ) -> RpcResult<()> {
+        let tid = task_id.to_string();
+        let wid = id.to_string();
+        let t = truncate_chars(title, 512);
+        let st = status.to_string();
+        self.db.run(move |conn| -> anyhow::Result<()> {
+            conn.execute("INSERT INTO work_units(id,task_id,title,status,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, status=excluded.status, updated_at=excluded.updated_at",
+                params![wid, tid, t, st, now_ms()])?;
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn save_verification(&self, v: &VerificationRecord) -> RpcResult<()> {
+        let v = v.clone();
+        self.tx(move |conn, _hub| -> anyhow::Result<()> {
+            let tx = conn.transaction()?;
+            tx.execute("INSERT INTO verifications(id,task_id,run_id,attempt,status,commands_json,tree_hash,baseline_tree_hash,protected_violations_json,log_digest_json,log_artifact_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                params![v.id, v.task_id, v.run_id, v.attempt, v.status, serde_json::to_string(&v.commands)?, v.tree_hash, v.baseline_tree_hash, serde_json::to_string(&v.protected_violations)?, serde_json::to_string(&v.log_digest)?, v.log_artifact_id, v.created_at])?;
+            let ev_tx = emit_event_tx(&tx, Some(&v.task_id), v.run_id.as_deref(), "verification_completed", serde_json::to_value(&v).unwrap_or(Value::Null))?;
+            tx.commit()?;
+            _hub.publish_event(ev_tx.clone());
+            Ok(())
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn list_verifications(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<Vec<VerificationRecord>> {
+        let tid = task_id.to_string();
+        let lim = limit.clamp(1, 100);
+        self.db.run(move |conn| -> anyhow::Result<Vec<VerificationRecord>> {
+            let mut stmt = conn.prepare("SELECT id,task_id,run_id,attempt,status,commands_json,tree_hash,baseline_tree_hash,protected_violations_json,log_digest_json,log_artifact_id,created_at FROM verifications WHERE task_id=? ORDER BY created_at DESC, id DESC LIMIT ?")?;
+            let rows = stmt.query_map(params![tid, lim], |r| {
+                let cj: String = r.get(5)?;
+                let pvj: String = r.get(8)?;
+                let ldj: String = r.get(9)?;
+                Ok(VerificationRecord {
+                    id: r.get(0)?, task_id: r.get(1)?, run_id: r.get(2)?, attempt: r.get(3)?, status: r.get(4)?,
+                    commands: serde_json::from_str(&cj).unwrap_or_default(), tree_hash: r.get(6)?, baseline_tree_hash: r.get(7)?,
+                    protected_violations: serde_json::from_str(&pvj).unwrap_or_default(),
+                    log_digest: serde_json::from_str(&ldj).unwrap_or(Value::Null), log_artifact_id: r.get(10)?, created_at: r.get(11)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for r in rows { out.push(r?); }
+            Ok(out)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn archive_or_delete_task(&self, task_id: &str, delete: bool) -> RpcResult<()> {
+        let tid = task_id.to_string();
+        self.tx(move |conn, _hub| -> anyhow::Result<()> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            if delete {
+                tx.execute("DELETE FROM checkpoints WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM runs WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM verifications WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM hypotheses WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM decisions WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM work_units WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM steer_items WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM gates WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM events WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM tasks WHERE id=?", params![tid])?;
+                tx.commit()?;
+            } else {
+                tx.execute("UPDATE tasks SET status='archived', active_run_id=NULL, updated_at=?1 WHERE id=?2", params![now, tid])?;
+                let ev_tx = emit_event_tx(&tx, Some(&tid), None, "task_archived", json!({ "taskId": tid }))?;
+                tx.commit()?;
+                _hub.publish_event(ev_tx);
+            }
+            Ok(())
+        }).await
+    }
+
+    pub async fn list_hypotheses(&self, task_id: &str) -> RpcResult<Vec<HypothesisRecord>> {
+        let tid = task_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Vec<HypothesisRecord>> {
+            let mut stmt = conn.prepare("SELECT id,task_id,statement,status,evidence,created_at,updated_at FROM hypotheses WHERE task_id=? ORDER BY updated_at DESC LIMIT 200")?;
+            let rows = stmt.query_map(params![tid], |r| Ok(HypothesisRecord {
+                id: r.get(0)?, task_id: r.get(1)?, statement: r.get(2)?, status: r.get(3)?, evidence: r.get(4)?, created_at: r.get(5)?, updated_at: r.get(6)?,
+            }))?;
+            let mut out = Vec::new();
+            for r in rows { out.push(r?); }
+            Ok(out)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn list_decisions(&self, task_id: &str) -> RpcResult<Vec<DecisionRecord>> {
+        let tid = task_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Vec<DecisionRecord>> {
+            let mut stmt = conn.prepare("SELECT id,task_id,title,rationale,created_at FROM decisions WHERE task_id=? ORDER BY created_at DESC LIMIT 100")?;
+            let rows = stmt.query_map(params![tid], |r| Ok(DecisionRecord { id: r.get(0)?, task_id: r.get(1)?, title: r.get(2)?, rationale: r.get(3)?, created_at: r.get(4)? }))?;
+            let mut out = Vec::new();
+            for r in rows { out.push(r?); }
+            Ok(out)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn list_work_units(&self, task_id: &str) -> RpcResult<Vec<WorkUnitRecord>> {
+        let tid = task_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Vec<WorkUnitRecord>> {
+            let mut stmt = conn.prepare("SELECT id,task_id,title,status,updated_at FROM work_units WHERE task_id=? ORDER BY updated_at DESC LIMIT 100")?;
+            let rows = stmt.query_map(params![tid], |r| Ok(WorkUnitRecord { id: r.get(0)?, task_id: r.get(1)?, title: r.get(2)?, status: r.get(3)?, updated_at: r.get(4)? }))?;
+            let mut out = Vec::new();
+            for r in rows { out.push(r?); }
+            Ok(out)
+        }).await.map_err(RpcError::internal)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_capsule(
+        &self,
+        task_id: &str,
+        from_driver: &str,
+        to_driver: &str,
+        summary_md: &str,
+        est_tokens: i64,
+        omitted: i64,
+        capsule: &Value,
+    ) -> RpcResult<String> {
+        let tid = task_id.to_string();
+        let fd = from_driver.to_string();
+        let td = to_driver.to_string();
+        let sm = summary_md.to_string();
+        let cj = serde_json::to_string(capsule).unwrap_or_else(|_| "{}".into());
+        self.db.run(move |conn| -> anyhow::Result<String> {
+            let id = new_id("cap");
+            conn.execute("INSERT INTO capsules(id,task_id,from_driver,to_driver,summary_md,estimated_tokens,omitted_count,capsule_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                params![id, tid, fd, td, sm, est_tokens, omitted, cj, now_ms()])?;
+            Ok(id)
+        }).await.map_err(RpcError::internal)
+    }
+}

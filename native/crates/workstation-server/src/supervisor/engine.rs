@@ -1,0 +1,1379 @@
+use super::helpers::{
+    build_repair_prompt, char_prefix_bytes, floor_char_boundary, short6, tracing_eprintln,
+    truncate_json,
+};
+use super::{LoopGuard, Supervisor, TaskRuntime};
+use crate::AppState;
+use crate::drivers::{AgentEvent, DriverHandle};
+use crate::types::*;
+use crate::verify;
+use crate::workspace;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+impl Supervisor {
+    pub async fn spawn_loop(
+        self: &Arc<Self>,
+        state: Arc<AppState>,
+        task_id: &str,
+        first_prompt: Option<String>,
+    ) -> RpcResult<bool> {
+        let rt = self.get_or_create_rt(task_id).await;
+        if rt
+            .flags
+            .loop_running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Ok(false);
+        }
+        rt.flags.cancel_requested.store(false, Ordering::SeqCst);
+        rt.cancel_signal.store(false, Ordering::SeqCst);
+        rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+        rt.flags.rewind_requested.store(false, Ordering::SeqCst);
+        let s = self.clone();
+        let tid = task_id.to_string();
+        let rt_c = rt.clone();
+        tokio::spawn(async move {
+            let _guard = LoopGuard {
+                flag: rt.flags.clone(),
+            };
+            if let Err(e) = s
+                .run_loop(state.clone(), tid.clone(), rt_c.clone(), first_prompt)
+                .await
+            {
+                let msg = e.to_string();
+                tracing_eprintln(&format!("task loop error: {}", msg));
+                if let Ok(Some(cur)) = state.store.get_task(&tid).await
+                    && !matches!(cur.status.as_str(), "done" | "cancelled")
+                {
+                    state
+                        .store
+                        .patch_task(
+                            &tid,
+                            json!({ "status": "failed", "activeRunId": Value::Null }),
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .append_event(
+                            Some(tid.clone()),
+                            None,
+                            "task_failed",
+                            json!({ "error": msg }),
+                        )
+                        .await
+                        .ok();
+                    state.hub.publish_push(
+                        "overview",
+                        json!({ "reason": "task_failed", "taskId": tid }),
+                    );
+                }
+                let ws_opt = {
+                    let mut g = rt_c.workspace.lock();
+                    g.take()
+                };
+                if let Some(ws) = ws_opt {
+                    workspace::release_workspace(&state.store, &ws, &tid, false).await;
+                }
+            }
+        });
+        Ok(true)
+    }
+
+    async fn run_loop(
+        &self,
+        state: Arc<AppState>,
+        task_id: String,
+        rt: Arc<TaskRuntime>,
+        first_prompt: Option<String>,
+    ) -> anyhow::Result<()> {
+        let mut task = self.store_task(&state.store, &task_id).await?;
+        let mut ws = rt.workspace.lock().clone();
+
+        if ws.is_none() {
+            // Workspace acquisition with polite lease queueing for in-place mutual exclusion
+            let deadline = now_ms() + 10 * 60_000;
+            let mut attempt_wait = 0;
+            let prepared = loop {
+                if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                match workspace::prepare_workspace(&state.store, &task, &self.home).await {
+                    Ok(p) => break p,
+                    Err(e) if e.code == "WORKSPACE_BUSY" && task.isolation_mode != "pool" => {
+                        if now_ms() > deadline {
+                            return Err(anyhow::anyhow!("workspace lease wait timed out"));
+                        }
+                        attempt_wait += 1;
+                        if attempt_wait == 1 {
+                            state
+                                .store
+                                .patch_task(&task_id, json!({ "status": "queued_lease" }))
+                                .await
+                                .ok();
+                            state
+                                .store
+                                .append_event(
+                                    Some(task_id.clone()),
+                                    None,
+                                    "workspace_lease_queued",
+                                    json!({ "reason": e.message }),
+                                )
+                                .await
+                                .ok();
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                        task = self.store_task(&state.store, &task_id).await?;
+                    }
+                    Err(e) if e.code == "WORKSPACE_BUSY" => {
+                        // pool mode also queues briefly then opens pool_exhausted gate if still unavailable
+                        if now_ms() > deadline.min(now_ms() + 10_000) && attempt_wait > 0 {
+                            state
+                                .store
+                                .patch_task(&task_id, json!({ "status": "stagnated" }))
+                                .await
+                                .ok();
+                            let (g, _) = state
+                                .store
+                                .create_gate(
+                                    Some(task_id.clone()),
+                                    "pool_exhausted",
+                                    "目录池槽位已全部占用",
+                                    &e.message,
+                                    "medium",
+                                    &json!({ "kind": "pool_exhausted" }),
+                                    vec![
+                                        GateChoice {
+                                            id: "retry_pool".into(),
+                                            label: "重试分配槽位".into(),
+                                        },
+                                        GateChoice {
+                                            id: "abort".into(),
+                                            label: "终止任务".into(),
+                                        },
+                                    ],
+                                    Some("retry_pool".into()),
+                                    json!({}),
+                                    None,
+                                )
+                                .await?;
+                            let _ = g;
+                            state
+                                .hub
+                                .publish_push("overview", json!({ "reason": "pool_exhausted" }));
+                            return Ok(());
+                        }
+                        attempt_wait += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    }
+                    Err(e) => {
+                        state
+                            .store
+                            .patch_task(&task_id, json!({ "status": "failed" }))
+                            .await
+                            .ok();
+                        state
+                            .store
+                            .append_event(
+                                Some(task_id.clone()),
+                                None,
+                                "workspace_failed",
+                                json!({ "error": e.message }),
+                            )
+                            .await
+                            .ok();
+                        return Ok(());
+                    }
+                }
+            };
+            state
+                .store
+                .patch_task(
+                    &task_id,
+                    json!({ "effectiveCwd": prepared.effective_cwd, "status": "ready" }),
+                )
+                .await
+                .ok();
+            state.store.append_event(Some(task_id.clone()), None, "workspace_prepared", json!({ "mode": prepared.workspace_mode, "effectiveCwd": prepared.effective_cwd, "poolSlotId": prepared.pool_slot_id })).await.ok();
+            *rt.workspace.lock() = Some(prepared);
+            ws = rt.workspace.lock().clone();
+        }
+        let ws_ref = ws.clone().unwrap();
+
+        // Lease renewal heartbeat while loop active
+        let hb_stop = Arc::new(AtomicBool::new(false));
+        {
+            let hb_s = state.store.clone();
+            let hb_ws = ws_ref.clone();
+            let hb_tid = task_id.clone();
+            let hb_flag = hb_stop.clone();
+            tokio::spawn(async move {
+                while !hb_flag.load(Ordering::SeqCst) {
+                    workspace::renew_workspace_lease(&hb_s, &hb_ws, &hb_tid).await;
+                    for _ in 0..60 {
+                        if hb_flag.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    }
+                }
+            });
+        }
+
+        if task.mode == "workflow" {
+            let wf_res = crate::workflow::run_workflow_loop(
+                self,
+                &state,
+                &task_id,
+                &rt,
+                &ws_ref,
+                first_prompt,
+            )
+            .await;
+            hb_stop.store(true, Ordering::SeqCst);
+            let final_st = state
+                .store
+                .get_task(&task_id)
+                .await
+                .ok()
+                .flatten()
+                .map(|t| t.status)
+                .unwrap_or_default();
+            if matches!(final_st.as_str(), "done" | "cancelled" | "failed") {
+                workspace::release_workspace(&state.store, &ws_ref, &task_id, final_st == "done")
+                    .await;
+                *rt.workspace.lock() = None;
+            }
+            return wf_res;
+        }
+
+        // Seed initial plan work units from acceptance criteria if none exist
+        let existing_wus = state
+            .store
+            .list_work_units(&task_id)
+            .await
+            .unwrap_or_default();
+        if existing_wus.is_empty() {
+            let criteria = state.acceptance_criteria(&task_id).await;
+            if !criteria.is_empty() {
+                for (i, c) in criteria.iter().take(10).enumerate() {
+                    state
+                        .store
+                        .upsert_work_unit(
+                            &task_id,
+                            &format!("wu_{}_{}", short6(&task_id), i),
+                            c,
+                            "pending",
+                        )
+                        .await
+                        .ok();
+                }
+            } else {
+                for (i, title) in ["理解与设计", "代码实现", "独立验证与交付"]
+                    .iter()
+                    .enumerate()
+                {
+                    state
+                        .store
+                        .upsert_work_unit(
+                            &task_id,
+                            &format!("wu_{}_{}", short6(&task_id), i),
+                            title,
+                            if i == 0 { "running" } else { "pending" },
+                        )
+                        .await
+                        .ok();
+                }
+            }
+        }
+
+        let mut next_prompt = first_prompt.unwrap_or_else(|| task.objective.clone());
+        let mut repair_evidence: Option<String> = None;
+        let mut prev_failed_tree = String::new();
+        let mut last_failed_sig = task.failure_sig.clone();
+        let mut repeat_fail = task.repeat_fail_count;
+        let mut attempt = task.attempt;
+
+        'outer: loop {
+            if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                state
+                    .store
+                    .update_task_status(&task_id, "cancelled", Some("task_cancelled"))
+                    .await
+                    .ok();
+                break 'outer;
+            }
+            if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                break 'outer;
+            }
+
+            'turn: loop {
+                if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                    state
+                        .store
+                        .update_task_status(&task_id, "cancelled", Some("task_cancelled"))
+                        .await
+                        .ok();
+                    break 'outer;
+                }
+                if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                    break 'outer;
+                }
+
+                let steers = state
+                    .store
+                    .drain_queued_steer(&task_id, 30)
+                    .await
+                    .unwrap_or_default();
+                let (non_interrupt, interrupt_items): (Vec<_>, Vec<_>) = steers
+                    .into_iter()
+                    .partition(|(_, txt)| !txt.starts_with("__INTERRUPT__"));
+                let interrupt_texts: Vec<String> = interrupt_items
+                    .into_iter()
+                    .map(|(id, txt)| {
+                        let _ = id;
+                        txt.trim_start_matches("__INTERRUPT__").to_string()
+                    })
+                    .collect();
+                let normal_texts: Vec<String> = non_interrupt.into_iter().map(|(_, t)| t).collect();
+
+                if attempt > 0
+                    && normal_texts.is_empty()
+                    && let Some(max_a) = state.max_attempts(&state.store, &task_id).await
+                    && attempt >= max_a
+                {
+                    state
+                        .store
+                        .patch_task(&task_id, json!({ "status": "budget_exhausted" }))
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .create_gate(
+                            Some(task_id.clone()),
+                            "budget",
+                            "自动修复轮次已达上限",
+                            &format!(
+                                "已连续尝试 {} 轮仍未通过验收，是否追加预算轮次或终止？",
+                                attempt
+                            ),
+                            "medium",
+                            &json!({ "kind": "max_attempts", "attempt": attempt }),
+                            vec![
+                                GateChoice {
+                                    id: "continue_more".into(),
+                                    label: "追加轮次继续自修复".into(),
+                                },
+                                GateChoice {
+                                    id: "abort".into(),
+                                    label: "终止任务".into(),
+                                },
+                            ],
+                            Some("abort".into()),
+                            json!({}),
+                            None,
+                        )
+                        .await
+                        .ok();
+                    state
+                        .hub
+                        .publish_push("overview", json!({ "reason": "budget" }));
+                    break 'outer;
+                }
+
+                attempt += 1;
+                state.store.patch_task(&task_id, json!({ "status": if attempt > 1 { "repairing" } else { "running" }, "attempt": attempt, "activeRunId": Value::Null })).await.ok();
+
+                // Build prompt for this turn
+                let prompt_text = if !interrupt_texts.is_empty() {
+                    format!(
+                        "用户要求打断重来。请立即按以下最新指令调整实现（不要继续旧方向）：\n{}",
+                        interrupt_texts.join("\n")
+                    )
+                } else if !normal_texts.is_empty() {
+                    if let Some(ev) = &repair_evidence {
+                        format!(
+                            "用户插话指令（优先遵守）：\n{}\n\n当前仍有待通过的独立验收信息供参考：\n{}",
+                            normal_texts.join("\n\n"),
+                            truncate_chars(ev, 2000)
+                        )
+                    } else {
+                        normal_texts.join("\n\n")
+                    }
+                } else if let Some(ev) = &repair_evidence {
+                    build_repair_prompt(&task.objective, ev)
+                } else {
+                    next_prompt.clone()
+                };
+
+                let eff_cwd = state
+                    .store
+                    .get_task(&task_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|t| t.effective_cwd)
+                    .unwrap_or_else(|| ws_ref.effective_cwd.clone());
+                let (base_tree, _) = verify::tree_hash_of(std::path::Path::new(&eff_cwd));
+                let cur_prot = self
+                    .store_task(&state.store, &task_id)
+                    .await
+                    .map(|t| t.protected_paths)
+                    .unwrap_or_else(|_| task.protected_paths.clone());
+                let prot_snap =
+                    verify::snapshot_protected(std::path::Path::new(&eff_cwd), &cur_prot);
+
+                let run_id = new_id("run");
+                state
+                    .store
+                    .insert_run(&run_id, &task_id, attempt, "agent_turn", "running")
+                    .await
+                    .ok();
+                if let Ok(Some((tree_oid, ref_name))) = crate::gitops::create_checkpoint_snapshot(
+                    std::path::Path::new(&eff_cwd),
+                    &self.home,
+                    &task_id,
+                    &run_id,
+                )
+                .await
+                {
+                    let cp = CheckpointRecord {
+                        id: new_id("chk"),
+                        task_id: task_id.clone(),
+                        run_id: run_id.clone(),
+                        attempt,
+                        tree_oid,
+                        tree_hash: base_tree.clone(),
+                        ref_name,
+                        created_at: now_ms(),
+                    };
+                    if state.store.insert_checkpoint(&cp).await.is_ok() {
+                        let keep = self
+                            .checkpoint_retention_limit
+                            .load(Ordering::SeqCst)
+                            .max(1);
+                        if let Ok(pruned) = state.store.prune_old_checkpoints(&task_id, keep).await
+                        {
+                            for old in pruned {
+                                crate::gitops::delete_checkpoint_ref(
+                                    std::path::Path::new(&eff_cwd),
+                                    &old.ref_name,
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+                state.store.patch_task(&task_id, json!({ "activeRunId": run_id, "status": if attempt > 1 { "repairing" } else { "running" } })).await.ok();
+                state.hub.publish_push(
+                    "overview",
+                    json!({ "reason": "turn_started", "taskId": task_id }),
+                );
+
+                // Ensure live driver
+                let mut handle = match self
+                    .ensure_driver(&self.store_task(&state.store, &task_id).await?, &rt)
+                    .await
+                {
+                    Ok(h) => h,
+                    Err(e) => {
+                        state
+                            .store
+                            .finish_run(
+                                &run_id,
+                                "failed",
+                                Some(1),
+                                &e.message,
+                                &base_tree,
+                                "driver_spawn_failed",
+                                None,
+                                0.0,
+                            )
+                            .await
+                            .ok();
+                        state
+                            .store
+                            .create_gate(
+                                Some(task_id.clone()),
+                                "infra_paused",
+                                "Agent 进程启动失败",
+                                &e.message,
+                                "high",
+                                &json!({ "kind": "infra", "error": e.message }),
+                                vec![
+                                    GateChoice {
+                                        id: "retry_launch".into(),
+                                        label: "重试启动".into(),
+                                    },
+                                    GateChoice {
+                                        id: "abort".into(),
+                                        label: "终止任务".into(),
+                                    },
+                                ],
+                                Some("retry_launch".into()),
+                                json!({}),
+                                None,
+                            )
+                            .await
+                            .ok();
+                        state
+                            .hub
+                            .publish_push("overview", json!({ "reason": "infra_paused" }));
+                        break 'outer;
+                    }
+                };
+
+                if !handle.thread_id.is_empty()
+                    && task.thread_id.as_deref() != Some(handle.thread_id.as_str())
+                {
+                    state
+                        .store
+                        .patch_task(&task_id, json!({ "threadId": handle.thread_id }))
+                        .await
+                        .ok();
+                }
+
+                let native_pid = new_id("omp_p");
+                if let Err(e) = handle.prompt(&native_pid, &prompt_text).await {
+                    rt.driver.lock().await.take();
+                    state
+                        .store
+                        .finish_run(
+                            &run_id,
+                            "failed",
+                            Some(1),
+                            &e.message,
+                            &base_tree,
+                            "prompt_rejected",
+                            None,
+                            0.0,
+                        )
+                        .await
+                        .ok();
+                    repair_evidence = Some(format!(
+                        "上一轮 prompt 发送失败：{}，请检查环境后重试。",
+                        e.message
+                    ));
+                    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    continue 'turn;
+                }
+
+                rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
+                state
+                    .store
+                    .upsert_work_unit(
+                        &task_id,
+                        &format!("wu_{}_0", short6(&task_id)),
+                        "理解与设计",
+                        "done",
+                    )
+                    .await
+                    .ok();
+                state
+                    .store
+                    .upsert_work_unit(
+                        &task_id,
+                        &format!("wu_{}_1", short6(&task_id)),
+                        "代码实现",
+                        "running",
+                    )
+                    .await
+                    .ok();
+
+                let pump_res = self
+                    .pump_turn(&state, &task_id, &run_id, &mut handle, &rt)
+                    .await;
+                rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
+                if rt.flags.cancel_requested.load(Ordering::SeqCst)
+                    && !matches!(pump_res.outcome, PumpOutcome::Cancelled)
+                {
+                    handle.close();
+                    state
+                        .store
+                        .finish_run(
+                            &run_id,
+                            "cancelled",
+                            None,
+                            "cancelled by user",
+                            &base_tree,
+                            "",
+                            None,
+                            0.0,
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .update_task_status(&task_id, "cancelled", Some("task_cancelled"))
+                        .await
+                        .ok();
+                    self.cancel_task_open_gates(&state, &task_id).await;
+                    workspace::release_workspace(&state.store, &ws_ref, &task_id, false).await;
+                    *rt.workspace.lock() = None;
+                    *rt.driver.lock().await = None;
+                    hb_stop.store(true, Ordering::SeqCst);
+                    return Ok(());
+                }
+
+                match &pump_res.outcome {
+                    PumpOutcome::DriverDied { reason } => {
+                        rt.driver.lock().await.take();
+                        state
+                            .store
+                            .finish_run(
+                                &run_id,
+                                "failed",
+                                Some(1),
+                                reason,
+                                &base_tree,
+                                "driver_exited",
+                                None,
+                                0.0,
+                            )
+                            .await
+                            .ok();
+                        repair_evidence = Some(format!(
+                            "Agent 进程异常退出（将自动重建会话并附带交接胶囊重试）：{}",
+                            reason
+                        ));
+                        attempt = attempt.max(1);
+                        next_prompt = build_repair_prompt(
+                            &task.objective,
+                            repair_evidence.as_deref().unwrap_or(""),
+                        );
+                        continue 'turn;
+                    }
+                    PumpOutcome::Cancelled => {
+                        handle.close();
+                        state
+                            .store
+                            .finish_run(
+                                &run_id,
+                                "cancelled",
+                                None,
+                                "cancelled by user",
+                                &base_tree,
+                                "",
+                                None,
+                                0.0,
+                            )
+                            .await
+                            .ok();
+                        state
+                            .store
+                            .update_task_status(&task_id, "cancelled", Some("task_cancelled"))
+                            .await
+                            .ok();
+                        *rt.driver.lock().await = None;
+                        workspace::release_workspace(&state.store, &ws_ref, &task_id, false).await;
+                        *rt.workspace.lock() = None;
+                        hb_stop.store(true, Ordering::SeqCst);
+                        return Ok(());
+                    }
+                    PumpOutcome::Interrupted => {
+                        state
+                            .store
+                            .finish_run(
+                                &run_id,
+                                "cancelled",
+                                None,
+                                "interrupted for new steer",
+                                &base_tree,
+                                "",
+                                None,
+                                0.0,
+                            )
+                            .await
+                            .ok();
+                        rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                        if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                            *rt.driver.lock().await = Some(handle);
+                            break 'outer;
+                        }
+                        next_prompt = pump_res.last_text.clone();
+                        // loop immediately into next turn with interrupt prompt from queue
+                        continue 'turn;
+                    }
+                    PumpOutcome::Settled { status, error } => {
+                        state
+                            .store
+                            .append_event(
+                                Some(task_id.clone()),
+                                Some(run_id.clone()),
+                                "turn_completed",
+                                json!({ "status": status, "error": error }),
+                            )
+                            .await
+                            .ok();
+                        let summary = if pump_res.last_text.is_empty() {
+                            format!("turn {}", status)
+                        } else {
+                            truncate_chars(&pump_res.last_text, 2000)
+                        };
+                        state
+                            .store
+                            .finish_run(
+                                &run_id,
+                                if error.is_some() {
+                                    "failed"
+                                } else {
+                                    "completed"
+                                },
+                                Some(if error.is_some() { 1 } else { 0 }),
+                                &summary,
+                                &base_tree,
+                                "",
+                                None,
+                                pump_res.cost_usd,
+                            )
+                            .await
+                            .ok();
+                        if pump_res.tokens > 0 {
+                            state.store.append_event(Some(task_id.clone()), Some(run_id.clone()), "turn_usage", json!({ "tokens": pump_res.tokens, "costUsd": pump_res.cost_usd })).await.ok();
+                        }
+                        if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                            *rt.driver.lock().await = Some(handle);
+                            break 'outer;
+                        }
+                    }
+                }
+
+                if task.mode == "session" {
+                    state
+                        .store
+                        .patch_task(
+                            &task_id,
+                            json!({ "status": "ready", "activeRunId": Value::Null }),
+                        )
+                        .await
+                        .ok();
+                    state.hub.publish_push(
+                        "overview",
+                        json!({ "reason": "session_idle", "taskId": task_id }),
+                    );
+                    *rt.driver.lock().await = Some(handle);
+                    break 'outer;
+                }
+
+                // Mark implementation WU done, verification WU running
+                state
+                    .store
+                    .upsert_work_unit(
+                        &task_id,
+                        &format!("wu_{}_1", short6(&task_id)),
+                        "代码实现",
+                        "done",
+                    )
+                    .await
+                    .ok();
+                state
+                    .store
+                    .upsert_work_unit(
+                        &task_id,
+                        &format!("wu_{}_2", short6(&task_id)),
+                        "独立验证与交付",
+                        "running",
+                    )
+                    .await
+                    .ok();
+                state
+                    .store
+                    .patch_task(&task_id, json!({ "status": "verifying" }))
+                    .await
+                    .ok();
+                state.hub.publish_push(
+                    "overview",
+                    json!({ "reason": "verifying", "taskId": task_id }),
+                );
+
+                // Hypothesis proposed before verification verdict
+                let hyp_id = new_id("hyp");
+                state
+                    .store
+                    .upsert_hypothesis(
+                        &task_id,
+                        &hyp_id,
+                        &format!("第 {} 轮实现方案可满足目标并通过独立验收", attempt),
+                        "proposed",
+                        &truncate_chars(&pump_res.last_text, 600),
+                    )
+                    .await
+                    .ok();
+
+                let cmds = self
+                    .store_task(&state.store, &task_id)
+                    .await
+                    .map(|t| t.verify_commands)
+                    .unwrap_or_else(|_| task.verify_commands.clone());
+                let verify_profile =
+                    self.effective_verify_policy_profile(&task_id, &task.autonomy_profile);
+
+                let mut ver = verify::execute_verification_with_policy(
+                    &cmds,
+                    std::path::Path::new(&eff_cwd),
+                    &prot_snap,
+                    verify::VERIFY_TIMEOUT_MS,
+                    Some(rt.cancel_signal.clone()),
+                    verify_profile,
+                )
+                .await;
+                if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                    state
+                        .store
+                        .finish_run(
+                            &run_id,
+                            "cancelled",
+                            None,
+                            "interrupted for workspace rewind",
+                            &base_tree,
+                            "",
+                            Some("cancelled"),
+                            0.0,
+                        )
+                        .await
+                        .ok();
+                    *rt.driver.lock().await = Some(handle);
+                    break 'outer;
+                }
+                if rt.flags.cancel_requested.load(Ordering::SeqCst) || ver.status == "cancelled" {
+                    handle.close();
+                    state
+                        .store
+                        .finish_run(
+                            &run_id,
+                            "cancelled",
+                            None,
+                            "cancelled during verification",
+                            &base_tree,
+                            "",
+                            Some("cancelled"),
+                            0.0,
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .update_task_status(&task_id, "cancelled", Some("task_cancelled"))
+                        .await
+                        .ok();
+                    self.cancel_task_open_gates(&state, &task_id).await;
+                    workspace::release_workspace(&state.store, &ws_ref, &task_id, false).await;
+                    *rt.workspace.lock() = None;
+                    *rt.driver.lock().await = None;
+                    hb_stop.store(true, Ordering::SeqCst);
+                    return Ok(());
+                }
+                let artifact_name = format!("verify-attempt-{}.log", attempt);
+                let log_path = verify::write_artifact(
+                    &state.store.artifacts_dir(),
+                    &task_id,
+                    &artifact_name,
+                    &ver.full_log,
+                );
+
+                if (ver.status == "passed" || ver.status == "none_configured")
+                    && task.mode != "session"
+                    && let Some(m_spec) = state.store.get_task_mobile_spec(&task_id).await
+                {
+                    state
+                        .store
+                        .append_event(
+                            Some(task_id.clone()),
+                            None,
+                            "mobile_verify_started",
+                            json!({ "platform": m_spec.platform, "attempt": attempt }),
+                        )
+                        .await
+                        .ok();
+                    let tools = crate::mobile::MobileToolBins::from(&state.config);
+                    let m_res = crate::mobile::run_mobile_verify(
+                        &state.store,
+                        &task_id,
+                        std::path::Path::new(&eff_cwd),
+                        &m_spec,
+                        &tools,
+                    )
+                    .await;
+                    if m_res.status == "infra_busy" {
+                        state
+                            .store
+                            .create_gate(
+                                Some(task_id.clone()),
+                                "device_busy",
+                                "移动设备/模拟器正被占用",
+                                &m_res.summary,
+                                "medium",
+                                &json!({ "kind": "device_busy" }),
+                                vec![
+                                    GateChoice {
+                                        id: "retry_pool".into(),
+                                        label: "重试验证".into(),
+                                    },
+                                    GateChoice {
+                                        id: "abort".into(),
+                                        label: "终止任务".into(),
+                                    },
+                                ],
+                                Some("retry_pool".into()),
+                                json!({}),
+                                None,
+                            )
+                            .await
+                            .ok();
+                        state
+                            .store
+                            .patch_task(
+                                &task_id,
+                                json!({ "status": "stagnated", "activeRunId": Value::Null }),
+                            )
+                            .await
+                            .ok();
+                        state.hub.publish_push(
+                            "overview",
+                            json!({ "reason": "device_busy", "taskId": task_id }),
+                        );
+                        *rt.driver.lock().await = Some(handle);
+                        hb_stop.store(true, Ordering::SeqCst);
+                        return Ok(());
+                    }
+                    ver.summary = format!("{}\n\n[移动端验证] {}", ver.summary, m_res.summary);
+                    if let Some(obj) = ver.log_digest.as_object_mut() {
+                        obj.insert("mobile".into(), crate::mobile::to_value(&m_res));
+                        if !m_res.screenshots.is_empty() {
+                            obj.insert("mobileScreenshots".into(), json!(m_res.screenshots));
+                        }
+                    }
+                    if m_res.passed {
+                        ver.status = "passed".into();
+                    } else {
+                        ver.status = "failed".into();
+                        ver.signature_hash = sha256_hex(
+                            format!("mobile:{}:{}", m_res.platform, m_res.summary).as_bytes(),
+                        );
+                    }
+                }
+
+                let ver_rec = VerificationRecord {
+                    id: new_id("ver"),
+                    task_id: task_id.clone(),
+                    run_id: Some(run_id.clone()),
+                    attempt,
+                    status: ver.status.clone(),
+                    commands: if cmds.is_empty() {
+                        verify::detect_verify_commands(std::path::Path::new(&eff_cwd))
+                    } else {
+                        cmds.clone()
+                    },
+                    tree_hash: ver.tree_hash.clone(),
+                    baseline_tree_hash: base_tree.clone(),
+                    protected_violations: ver.protected_violations.clone(),
+                    log_digest: ver.log_digest.clone(),
+                    log_artifact_id: log_path.clone(),
+                    created_at: now_ms(),
+                };
+                state.store.save_verification(&ver_rec).await.ok();
+                let run_status = match ver.status.as_str() {
+                    "passed" => "passed",
+                    "none_configured" => "unverified",
+                    _ => "failed",
+                };
+                state
+                    .store
+                    .finish_run(
+                        &run_id,
+                        run_status,
+                        Some(if ver.status == "passed" { 0 } else { 1 }),
+                        &ver.summary,
+                        &ver.tree_hash,
+                        &ver.signature_hash,
+                        Some(&ver.status),
+                        pump_res.cost_usd,
+                    )
+                    .await
+                    .ok();
+                if pump_res.tokens > 0 || pump_res.cost_usd > 0.0 {
+                    let cur_spent = state
+                        .store
+                        .get_task(&task_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|t| t.spent_usd)
+                        .unwrap_or(0.0);
+                    state
+                        .store
+                        .patch_task(
+                            &task_id,
+                            json!({ "spentUsd": cur_spent + pump_res.cost_usd }),
+                        )
+                        .await
+                        .ok();
+                }
+
+                if ver.status == "none_configured" {
+                    state
+                        .store
+                        .upsert_work_unit(
+                            &task_id,
+                            &format!("wu_{}_2", short6(&task_id)),
+                            "独立验证与交付",
+                            "pending",
+                        )
+                        .await
+                        .ok();
+                    let _ = state.store.create_gate(Some(task_id.clone()), "verify_required", "缺少独立验收命令，暂不标记完成",
+                        &format!("未检测到可运行的验收命令（仓库无 Cargo/Package.swift/go.mod/package.json/verify.sh，且未手动指定 verifyCommands）。Agent 自报完成不可直接采信。\n可在备注中按行填写验收命令后选择「补充命令后重验」，或审阅代码后显式选择「接受未验证交付」。\nAgent 说明：{}", truncate_chars(&pump_res.last_text, 600)),
+                        "high", &json!({ "kind": "verify_required", "attempt": attempt }),
+                        vec![
+                            GateChoice { id: "provide_and_retry".into(), label: "补充命令后重验（备注填写命令）".into() },
+                            GateChoice { id: "accept_unverified".into(), label: "接受未验证交付（明确知情确认）".into() },
+                            GateChoice { id: "abort".into(), label: "终止任务".into() },
+                        ], Some("provide_and_retry".into()), json!({ "attempt": attempt }), Some(format!("verify-required:{}:a{}", task_id, attempt))).await.ok();
+                    state.hub.publish_push(
+                        "overview",
+                        json!({ "reason": "verify_required", "taskId": task_id }),
+                    );
+                    *rt.driver.lock().await = Some(handle);
+                    hb_stop.store(true, Ordering::SeqCst);
+                    return Ok(());
+                }
+
+                if ver.status == "passed" {
+                    state
+                        .store
+                        .upsert_hypothesis(
+                            &task_id,
+                            &hyp_id,
+                            &format!("第 {} 轮实现方案可满足目标并通过独立验收", attempt),
+                            "supported",
+                            &ver.summary,
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .upsert_work_unit(
+                            &task_id,
+                            &format!("wu_{}_2", short6(&task_id)),
+                            "独立验证与交付",
+                            "done",
+                        )
+                        .await
+                        .ok();
+                    state.store.patch_task(&task_id, json!({ "status": "done", "activeRunId": Value::Null, "failureSig": "", "repeatFailCount": 0 })).await.ok();
+                    state
+                        .store
+                        .append_task_done(
+                            &task_id,
+                            Some(run_id.clone()),
+                            workstation_protocol::TaskDonePayload::new(ver.summary.clone())
+                                .with_tree_hash(ver.tree_hash.clone()),
+                        )
+                        .await
+                        .ok();
+                    state.hub.publish_push("overview", json!({ "reason": workstation_protocol::event::TASK_DONE_KIND, "taskId": task_id }));
+                    // Release pool / in-place writer leases; keep worktree dir for review.
+                    workspace::release_workspace(&state.store, &ws_ref, &task_id, true).await;
+                    *rt.workspace.lock() = None;
+                    *rt.driver.lock().await = Some(handle);
+                    hb_stop.store(true, Ordering::SeqCst);
+                    return Ok(());
+                }
+
+                // Failed verification -> rejected hypothesis + evidence ledger
+                let fail_sig = if !ver.signature_hash.is_empty() {
+                    ver.signature_hash.clone()
+                } else {
+                    sha256_hex(ver.summary.as_bytes())
+                };
+                if fail_sig == last_failed_sig && !fail_sig.is_empty() {
+                    repeat_fail += 1;
+                } else {
+                    repeat_fail = 1;
+                    last_failed_sig = fail_sig.clone();
+                }
+                state
+                    .store
+                    .upsert_hypothesis(
+                        &task_id,
+                        &hyp_id,
+                        &format!("第 {} 轮方案可达成目标", attempt),
+                        "rejected",
+                        &ver.summary,
+                    )
+                    .await
+                    .ok();
+
+                let tree_same = !prev_failed_tree.is_empty() && prev_failed_tree == ver.tree_hash;
+                prev_failed_tree = ver.tree_hash.clone();
+                state
+                    .store
+                    .patch_task(
+                        &task_id,
+                        json!({ "failureSig": fail_sig, "repeatFailCount": repeat_fail }),
+                    )
+                    .await
+                    .ok();
+                state
+                    .store
+                    .add_decision(
+                        &task_id,
+                        &format!("第 {} 轮验收未过，转向下一轮修复", attempt),
+                        &truncate_chars(&ver.summary, 800),
+                    )
+                    .await
+                    .ok();
+
+                if repeat_fail >= 3 || (tree_same && repeat_fail >= 2) {
+                    state
+                        .store
+                        .patch_task(
+                            &task_id,
+                            json!({ "status": "stagnated", "activeRunId": Value::Null }),
+                        )
+                        .await
+                        .ok();
+                    let rej = state
+                        .store
+                        .list_hypotheses(&task_id)
+                        .await
+                        .unwrap_or_default();
+                    let dead_list: Vec<String> = rej
+                        .iter()
+                        .filter(|h| h.status == "rejected")
+                        .take(5)
+                        .map(|h| h.evidence.clone())
+                        .collect();
+                    state.store.create_gate(Some(task_id.clone()), "stagnation", "自动修复陷入语义停滞", &format!("连续多轮出现相同失败特征（{}），已暂停自动重试以免空耗 token。\n最近证伪原因：{}", repeat_fail, truncate_chars(&ver.summary, 600)), "high",
+                        &json!({ "kind": "stagnation", "failureSig": fail_sig, "attempts": attempt, "deadEnds": dead_list }),
+                        vec![
+                            GateChoice { id: "retry_new_direction".into(), label: "换方向继续自修复".into() },
+                            GateChoice { id: "abort".into(), label: "终止任务".into() },
+                        ], Some("retry_new_direction".into()), json!({}), None).await.ok();
+                    state.hub.publish_push(
+                        "overview",
+                        json!({ "reason": "stagnation", "taskId": task_id }),
+                    );
+                    *rt.driver.lock().await = Some(handle);
+                    hb_stop.store(true, Ordering::SeqCst);
+                    return Ok(());
+                }
+
+                repair_evidence = Some(format!(
+                    "{}\n\n失败签名: {}\n日志摘要: {}",
+                    ver.summary,
+                    fail_sig,
+                    truncate_chars(
+                        ver.log_digest
+                            .get("summary")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        1500
+                    )
+                ));
+                *rt.driver.lock().await = Some(handle);
+                // Continue outer to drain steers and run next repair turn:
+                break 'turn;
+            }
+        }
+
+        // Loop paused for human gate (stagnated / budget / pool_exhausted) or session idle:
+        // keep workspace & slot binding in rt.workspace so resume continues on the same files.
+        hb_stop.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub(super) async fn cancel_task_open_gates(&self, state: &Arc<AppState>, task_id: &str) {
+        let open = state
+            .store
+            .list_gates(Some("open".into()), Some(task_id.to_string()), 200)
+            .await
+            .unwrap_or_default();
+        for g in open {
+            if let Ok(Some(cg)) = state.store.cancel_gate_from_driver(&g.id).await {
+                self.notify_gate_resolved(cg);
+            }
+        }
+    }
+
+    async fn pump_turn(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+        _run_id: &str,
+        handle: &mut DriverHandle,
+        rt: &Arc<TaskRuntime>,
+    ) -> PumpResult {
+        let mut out = PumpResult {
+            outcome: PumpOutcome::Settled {
+                status: "completed".into(),
+                error: None,
+            },
+            last_text: String::new(),
+            tokens: 0,
+            cost_usd: 0.0,
+        };
+        let responder = handle.ui_responder();
+        let turn_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
+        let mut interrupt_sent_at: Option<tokio::time::Instant> = None;
+
+        // Active Gate-blocking dialog runs as a cancellable future so `pump_turn` stays responsive to:
+        // omp `method:"cancel"`, stream events, driver exit, user cancel/interrupt and turn timeout.
+        type DialogFut<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
+        let mut dialog_fut: Option<DialogFut<'_>> = None;
+        let mut pending_ui: std::collections::VecDeque<(String, String, Value)> =
+            std::collections::VecDeque::new();
+
+        let emit_stream_end = |reason: &str| {
+            state.hub.publish_push(
+                &format!("task_stream:{}", task_id),
+                json!({ "kind": "stream_end", "reason": reason }),
+            );
+        };
+
+        loop {
+            if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                self.cancel_task_open_gates(state, task_id).await;
+                emit_stream_end("cancelled");
+                out.outcome = PumpOutcome::Cancelled;
+                return out;
+            }
+            if rt.flags.interrupt_requested.load(Ordering::SeqCst) {
+                if interrupt_sent_at.is_none() {
+                    self.cancel_task_open_gates(state, task_id).await;
+                    handle.interrupt().await.ok();
+                    interrupt_sent_at = Some(tokio::time::Instant::now());
+                } else if interrupt_sent_at
+                    .map(|t| t.elapsed().as_secs() > 8)
+                    .unwrap_or(false)
+                {
+                    rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                    emit_stream_end("interrupted");
+                    out.outcome = PumpOutcome::Interrupted;
+                    return out;
+                }
+            }
+
+            let remaining = turn_deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                emit_stream_end("timeout");
+                out.outcome = PumpOutcome::DriverDied {
+                    reason: "turn timed out after 30 minutes".into(),
+                };
+                handle.interrupt().await.ok();
+                return out;
+            }
+
+            if dialog_fut.is_none()
+                && let Some((id, method, params)) = pending_ui.pop_front()
+            {
+                let st_c = state.clone();
+                let rt_c = rt.clone();
+                let resp_c = responder.clone();
+                let tid_c = task_id.to_string();
+                dialog_fut = Some(Box::pin(async move {
+                    self.handle_ui_request(&st_c, &tid_c, &resp_c, &rt_c, id, &method, params)
+                        .await;
+                }));
+            }
+
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+                _ = async { if let Some(f) = dialog_fut.as_mut() { f.as_mut().await; } }, if dialog_fut.is_some() => {
+                    drop(dialog_fut.take());
+                }
+                maybe_ev = handle.events.recv() => {
+                    let Some(ev) = maybe_ev else {
+                        drop(dialog_fut.take());
+                        emit_stream_end("driver_closed");
+                        out.outcome = PumpOutcome::DriverDied { reason: "driver event stream closed".into() };
+                        return out;
+                    };
+                    match ev {
+                        AgentEvent::TextDelta(d) => {
+                            out.last_text.push_str(&d);
+                            if out.last_text.len() > 32 * 1024 { let keep = floor_char_boundary(&out.last_text, out.last_text.len() - 32 * 1024); out.last_text.drain(..keep); }
+                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "text_delta", "text": d }));
+                        }
+                        AgentEvent::ThoughtDelta(d) => {
+                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "thought_delta", "text": d }));
+                        }
+                        AgentEvent::AssistantMessage { text, tokens, cost_usd } => {
+                            if out.last_text.is_empty() || out.last_text.ends_with(&text) || text.len() > out.last_text.len() / 2 {
+                                let pfx = char_prefix_bytes(&text, 80); if pfx.is_empty() || !out.last_text.contains(pfx) { out.last_text.push_str(&text); }
+                            }
+                            out.tokens += tokens;
+                            out.cost_usd += cost_usd;
+                            state.store.append_event(Some(task_id.to_string()), None, "agent_message", json!({ "text": truncate_chars(&text, 4000) })).await.ok();
+                            emit_stream_end("assistant_message");
+                        }
+                        AgentEvent::ToolStart { id, name, args } => {
+                            let short_args = truncate_json(&args, 800);
+                            state.store.append_event(Some(task_id.to_string()), None, "tool_started", json!({ "id": id, "toolName": name, "args": short_args })).await.ok();
+                        }
+                        AgentEvent::ToolEnd { id, name, is_error, preview } => {
+                            state.store.append_event(Some(task_id.to_string()), None, "tool_finished", json!({ "id": id, "toolName": name, "isError": is_error, "preview": preview })).await.ok();
+                        }
+                        AgentEvent::PlanUpdated { items } => {
+                            if let Some(arr) = items.as_array() {
+                                for (i, it) in arr.iter().take(20).enumerate() {
+                                    let title = it.get("title").or_else(|| it.get("content")).and_then(Value::as_str).unwrap_or("步骤");
+                                    let st_raw = it.get("status").and_then(Value::as_str).unwrap_or("pending");
+                                    let st = if st_raw.contains("completed") || st_raw == "done" { "done" } else if st_raw.contains("progress") || st_raw == "running" { "running" } else { "pending" };
+                                    state.store.upsert_work_unit(task_id, &format!("wu_{}_{}", short6(task_id), i), title, st).await.ok();
+                                }
+                            }
+                            state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "plan", "items": items }));
+                        }
+                        AgentEvent::UiRequest { id, method, params } => {
+                            match method.as_str() {
+                                // Fast / non-blocking UI notifications & auto-cancelled dialogs are handled inline (never wait on a Gate).
+                                "cancel" | "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text" | "open_url" | "form" | "ask" => {
+                                    self.handle_ui_request(state, task_id, &responder, rt, id, &method, params).await;
+                                }
+                                // Gate-blocking dialogs are queued into the async dialog future slot so pump_turn never blocks on them.
+                                _ => {
+                                    pending_ui.push_back((id, method, params));
+                                }
+                            }
+                        }
+                        AgentEvent::TurnSettled { status, error, .. } => {
+                            drop(dialog_fut.take());
+                            emit_stream_end("turn_settled");
+                            out.outcome = PumpOutcome::Settled { status, error };
+                            return out;
+                        }
+                        AgentEvent::Exited { code, stderr_tail } => {
+                            drop(dialog_fut.take());
+                            emit_stream_end("driver_exited");
+                            out.outcome = PumpOutcome::DriverDied { reason: format!("exit code {}, stderr: {}", code, truncate_chars(&stderr_tail, 1000)) };
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct PumpResult {
+    outcome: PumpOutcome,
+    last_text: String,
+    tokens: i64,
+    cost_usd: f64,
+}
+
+enum PumpOutcome {
+    Settled {
+        status: String,
+        error: Option<String>,
+    },
+    DriverDied {
+        reason: String,
+    },
+    Cancelled,
+    Interrupted,
+}

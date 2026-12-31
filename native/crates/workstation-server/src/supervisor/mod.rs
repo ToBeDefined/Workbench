@@ -1,0 +1,153 @@
+mod driver_registry;
+mod engine;
+mod helpers;
+mod lifecycle;
+mod ui_gates;
+mod workflow_ops;
+
+pub use driver_registry::{AgentDriver, AgentDriverRegistry};
+
+use crate::drivers::DriverHandle;
+use crate::policy;
+use crate::store::Store;
+use crate::types::*;
+use crate::workspace::PreparedWorkspace;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tokio::sync::{Mutex, broadcast};
+
+pub struct RuntimeFlags {
+    pub turn_in_flight: AtomicBool,
+    pub loop_running: AtomicBool,
+    pub cancel_requested: AtomicBool,
+    pub interrupt_requested: AtomicBool,
+    pub rewind_requested: AtomicBool,
+}
+
+pub struct TaskRuntime {
+    pub task_id: String,
+    pub flags: Arc<RuntimeFlags>,
+    pub driver: Mutex<Option<DriverHandle>>,
+    pub workspace: parking_lot::Mutex<Option<PreparedWorkspace>>,
+    pub allowed_signatures: parking_lot::Mutex<HashSet<String>>,
+    pub cancel_signal: Arc<AtomicBool>,
+    pub wf_notify: tokio::sync::Notify,
+    pub node_cancels: parking_lot::Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+pub(super) struct LoopGuard {
+    pub(super) flag: Arc<RuntimeFlags>,
+}
+impl Drop for LoopGuard {
+    fn drop(&mut self) {
+        self.flag.loop_running.store(false, Ordering::SeqCst);
+    }
+}
+
+pub struct Supervisor {
+    pub runtimes: Mutex<HashMap<String, Arc<TaskRuntime>>>,
+    pub gate_tx: broadcast::Sender<GateRecord>,
+    pub home: PathBuf,
+    pub default_omp_bin: Option<String>,
+    pub driver_env_extra: std::sync::Mutex<HashMap<String, String>>,
+    pub local_trusted_tasks: std::sync::Mutex<std::collections::HashSet<String>>,
+    pub gate_timeout_ms: u64,
+    pub checkpoint_retention_limit: AtomicUsize,
+}
+
+impl Supervisor {
+    pub fn new(home: PathBuf, default_omp_bin: Option<String>) -> Self {
+        let (gate_tx, _) = broadcast::channel(4096);
+        let default_retention = std::env::var("WORKSTATION_CHECKPOINT_RETENTION")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(50);
+        Self {
+            runtimes: Mutex::new(HashMap::new()),
+            gate_tx,
+            home,
+            default_omp_bin,
+            driver_env_extra: std::sync::Mutex::new(HashMap::new()),
+            local_trusted_tasks: std::sync::Mutex::new(std::collections::HashSet::new()),
+            gate_timeout_ms: 15 * 60_000,
+            checkpoint_retention_limit: AtomicUsize::new(default_retention),
+        }
+    }
+
+    pub fn authorize_local_task(&self, task_id: &str) {
+        self.local_trusted_tasks
+            .lock()
+            .unwrap()
+            .insert(task_id.to_string());
+    }
+
+    pub fn is_local_trusted(&self, task_id: &str) -> bool {
+        self.local_trusted_tasks.lock().unwrap().contains(task_id)
+    }
+
+    pub fn effective_verify_policy_profile<'a>(
+        &self,
+        task_id: &str,
+        task_profile: &'a str,
+    ) -> &'a str {
+        if self.is_local_trusted(task_id) && policy::autonomy_rank(task_profile) < 3 {
+            "A3"
+        } else {
+            task_profile
+        }
+    }
+
+    pub fn set_checkpoint_retention_limit(&self, limit: usize) {
+        self.checkpoint_retention_limit
+            .store(limit.max(1), Ordering::SeqCst);
+    }
+
+    pub fn notify_gate_resolved(&self, gate: GateRecord) {
+        let _ = self.gate_tx.send(gate);
+    }
+
+    pub async fn is_turn_in_flight(&self, task_id: &str) -> bool {
+        let map = self.runtimes.lock().await;
+        map.get(task_id)
+            .map(|r| {
+                r.flags.turn_in_flight.load(Ordering::SeqCst)
+                    || r.flags.loop_running.load(Ordering::SeqCst)
+            })
+            .unwrap_or(false)
+    }
+
+    pub async fn get_or_create_rt(&self, task_id: &str) -> Arc<TaskRuntime> {
+        let mut map = self.runtimes.lock().await;
+        if let Some(r) = map.get(task_id) {
+            return r.clone();
+        }
+        let rt = Arc::new(TaskRuntime {
+            task_id: task_id.to_string(),
+            flags: Arc::new(RuntimeFlags {
+                turn_in_flight: AtomicBool::new(false),
+                loop_running: AtomicBool::new(false),
+                cancel_requested: AtomicBool::new(false),
+                interrupt_requested: AtomicBool::new(false),
+                rewind_requested: AtomicBool::new(false),
+            }),
+            driver: Mutex::new(None),
+            workspace: parking_lot::Mutex::new(None),
+            allowed_signatures: parking_lot::Mutex::new(HashSet::new()),
+            cancel_signal: Arc::new(AtomicBool::new(false)),
+            wf_notify: tokio::sync::Notify::new(),
+            node_cancels: parking_lot::Mutex::new(HashMap::new()),
+        });
+        map.insert(task_id.to_string(), rt.clone());
+        rt
+    }
+
+    pub(super) async fn store_task(&self, store: &Store, task_id: &str) -> RpcResult<TaskRecord> {
+        store
+            .get_task(task_id)
+            .await?
+            .ok_or_else(|| RpcError::not_found("task not found"))
+    }
+}
