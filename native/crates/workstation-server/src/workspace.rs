@@ -268,17 +268,18 @@ pub async fn renew_workspace_lease(store: &Store, ws: &PreparedWorkspace, task_i
         .await;
 }
 
-pub async fn discover_devices(store: &Store) -> Vec<DeviceLease> {
+/// Bounded timeout for device discovery probes (`xcrun simctl`, `adb`) used by
+/// `workstation.resources` / `device.list`. Kept well below the 10s desktop
+/// `--self-test` RPC timeout so cold simulator daemons degrade gracefully
+/// instead of timing out the RPC.
+pub const DEVICE_PROBE_TIMEOUT_MS: u64 = 3_000;
+
+fn parse_ios_simulators(stdout: &str) -> Vec<DeviceLease> {
     let mut devices = Vec::new();
-    // iOS simulators via simctl
-    let sim = crate::verify::run_shell_capture(
-        "xcrun simctl list devices available -j 2>/dev/null || true",
-        Path::new("/tmp"),
-        15_000,
-    )
-    .await;
-    if !sim.stdout.trim().is_empty()
-        && let Ok(v) = serde_json::from_str::<Value>(&sim.stdout)
+    if stdout.trim().is_empty() {
+        return devices;
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(stdout)
         && let Some(map) = v.get("devices").and_then(Value::as_object)
     {
         for (runtime, list) in map {
@@ -312,14 +313,12 @@ pub async fn discover_devices(store: &Store) -> Vec<DeviceLease> {
             }
         }
     }
-    // Android via adb
-    let adb = crate::verify::run_shell_capture(
-        "adb devices 2>/dev/null || true",
-        Path::new("/tmp"),
-        10_000,
-    )
-    .await;
-    for line in adb.stdout.lines().skip(1) {
+    devices
+}
+
+fn parse_adb_devices(stdout: &str) -> Vec<DeviceLease> {
+    let mut devices = Vec::new();
+    for line in stdout.lines().skip(1) {
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() >= 2 && parts[1] == "device" {
             devices.push(DeviceLease {
@@ -332,8 +331,224 @@ pub async fn discover_devices(store: &Store) -> Vec<DeviceLease> {
             });
         }
     }
+    devices
+}
+
+pub async fn discover_devices_with_tools(
+    store: &Store,
+    tools: &crate::mobile::MobileToolBins,
+    timeout_ms: u64,
+) -> Vec<DeviceLease> {
+    let xcrun_bin = tools.xcrun_bin();
+    let adb_bin = tools.adb_bin();
+    let sim_args: Vec<String> = ["simctl", "list", "devices", "available", "-j"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let adb_args = vec!["devices".to_string()];
+
+    let (
+        (sim_code, sim_out, _sim_err, sim_timed_out),
+        (adb_code, adb_out, _adb_err, adb_timed_out),
+    ) = tokio::join!(
+        crate::mobile::run_tool(&xcrun_bin, &sim_args, timeout_ms),
+        crate::mobile::run_tool(&adb_bin, &adb_args, timeout_ms),
+    );
+
+    let mut devices = Vec::new();
+    if sim_timed_out {
+        eprintln!(
+            "workstation: iOS simulator probe ({xcrun_bin} simctl) timed out after {timeout_ms}ms; degrading gracefully"
+        );
+    } else if sim_code == 0 {
+        devices.extend(parse_ios_simulators(&sim_out));
+    }
+
+    if adb_timed_out {
+        eprintln!(
+            "workstation: Android device probe ({adb_bin} devices) timed out after {timeout_ms}ms; degrading gracefully"
+        );
+    } else if adb_code == 0 {
+        devices.extend(parse_adb_devices(&adb_out));
+    }
+
     if devices.is_empty() {
         return store.list_devices().await;
     }
     store.upsert_devices(devices).await.unwrap_or_default()
+}
+
+pub async fn discover_devices(store: &Store) -> Vec<DeviceLease> {
+    let tools = crate::mobile::MobileToolBins {
+        baguette: None,
+        xcrun: None,
+        adb: None,
+    };
+    discover_devices_with_tools(store, &tools, DEVICE_PROBE_TIMEOUT_MS).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+    use crate::hub::Hub;
+    use crate::mobile::MobileToolBins;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    #[cfg(unix)]
+    fn write_exec_script(path: &Path, content: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, content).unwrap();
+        let mut perms = std::fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms).unwrap();
+    }
+
+    async fn test_store(dir: &Path) -> Store {
+        let db = Db::open(&dir.join("test.db")).await.unwrap();
+        Store::new(db, Arc::new(Hub::new()))
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn discover_devices_times_out_concurrently_and_kills_child_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = test_store(dir.path()).await;
+        let child_pid_file = dir.path().join("child.pid");
+
+        // Fake xcrun that spawns a grandchild (`sleep 60`, simulating `simctl`),
+        // records its PID, and hangs forever.
+        let fake_xcrun = dir.path().join("fake-xcrun");
+        write_exec_script(
+            &fake_xcrun,
+            &format!(
+                "#!/bin/sh\nsleep 60 &\necho $! > \"{}\"\nwait\n",
+                child_pid_file.display()
+            ),
+        );
+
+        // Fake adb that also hangs forever.
+        let fake_adb = dir.path().join("fake-adb");
+        write_exec_script(&fake_adb, "#!/bin/sh\nsleep 60\n");
+
+        let tools = MobileToolBins {
+            baguette: None,
+            xcrun: Some(fake_xcrun.to_string_lossy().into_owned()),
+            adb: Some(fake_adb.to_string_lossy().into_owned()),
+        };
+
+        let started = Instant::now();
+        let devices = discover_devices_with_tools(&store, &tools, 300).await;
+        let elapsed = started.elapsed();
+
+        assert!(
+            devices.is_empty(),
+            "timed out probes should degrade cleanly"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "probes should run concurrently with bounded timeout, took {elapsed:?}"
+        );
+
+        // Verify the grandchild process in xcrun's process group was killed and not orphaned.
+        if let Ok(pid_txt) = std::fs::read_to_string(&child_pid_file)
+            && let Ok(pid) = pid_txt.trim().parse::<i32>()
+            && pid > 0
+        {
+            // Give the kernel a brief moment to finalize SIGKILL delivery.
+            let mut alive = true;
+            for _ in 0..20 {
+                let rc = unsafe { libc::kill(pid, 0) };
+                if rc != 0 {
+                    alive = false;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            assert!(
+                !alive,
+                "grandchild process {pid} should have been killed with process group on timeout"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn discover_devices_degrades_gracefully_when_one_probe_times_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = test_store(dir.path()).await;
+
+        let fake_xcrun = dir.path().join("fake-xcrun");
+        write_exec_script(&fake_xcrun, "#!/bin/sh\nsleep 60\n");
+
+        let fake_adb = dir.path().join("fake-adb");
+        write_exec_script(
+            &fake_adb,
+            "#!/bin/sh\nprintf 'List of devices attached\\nemulator-5554\\tdevice\\n'\n",
+        );
+
+        let tools = MobileToolBins {
+            baguette: None,
+            xcrun: Some(fake_xcrun.to_string_lossy().into_owned()),
+            adb: Some(fake_adb.to_string_lossy().into_owned()),
+        };
+
+        let devices = discover_devices_with_tools(&store, &tools, 300).await;
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].device_id, "adb:emulator-5554");
+        assert_eq!(devices[0].platform, "android");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn discover_devices_parses_ios_and_android_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = test_store(dir.path()).await;
+
+        let fake_xcrun = dir.path().join("fake-xcrun");
+        write_exec_script(
+            &fake_xcrun,
+            r#"#!/bin/sh
+cat <<'JSON'
+{
+  "devices": {
+    "com.apple.CoreSimulator.SimRuntime.iOS-18-0": [
+      { "udid": "UDID-1", "name": "iPhone 16", "isAvailable": true },
+      { "udid": "UDID-2", "name": "iPhone Old", "isAvailable": false }
+    ],
+    "com.apple.CoreSimulator.SimRuntime.watchOS-11-0": [
+      { "udid": "WATCH-1", "name": "Apple Watch", "isAvailable": true }
+    ]
+  }
+}
+JSON
+"#,
+        );
+
+        let fake_adb = dir.path().join("fake-adb");
+        write_exec_script(
+            &fake_adb,
+            "#!/bin/sh\nprintf 'List of devices attached\\npixel-9\\tdevice\\noffline-1\\toffline\\n'\n",
+        );
+
+        let tools = MobileToolBins {
+            baguette: None,
+            xcrun: Some(fake_xcrun.to_string_lossy().into_owned()),
+            adb: Some(fake_adb.to_string_lossy().into_owned()),
+        };
+
+        let devices = discover_devices_with_tools(&store, &tools, 2_000).await;
+        assert_eq!(devices.len(), 2);
+        assert!(
+            devices
+                .iter()
+                .any(|d| d.device_id == "UDID-1" && d.platform == "ios")
+        );
+        assert!(
+            devices
+                .iter()
+                .any(|d| d.device_id == "adb:pixel-9" && d.platform == "android")
+        );
+    }
 }

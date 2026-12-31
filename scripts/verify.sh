@@ -65,7 +65,7 @@ if [ "$CI_MODE" -eq 1 ]; then
   CARGO_LOCKED="--locked"
 fi
 
-echo "==> [1/8] Architecture & layering guards (Cargo tree purity, View/Signal boundary, thin RPC arms, unified events)"
+echo "==> [1/8] Architecture & layering guards (Cargo tree purity, UI-kit purity, design-token sync, View/Signal boundary, thin RPC arms)"
 bash "$REPO/scripts/architecture-guard.sh"
 
 echo "==> [2/8] Rust formatting & Clippy lint gates (native/ and apps/desktop/)"
@@ -89,8 +89,8 @@ if cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED:+$CARGO_LOC
   echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
   exit 1
 fi
-if grep -rn "web_view(" apps/desktop/src; then
-  echo "FAIL: WebView element constructed in desktop src" >&2
+if grep -rn "web_view(" apps/desktop/src apps/desktop/crates/workstation-ui-kit/src; then
+  echo "FAIL: WebView element constructed in desktop or ui-kit src" >&2
   exit 1
 fi
 (

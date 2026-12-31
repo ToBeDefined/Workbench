@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,36 +14,10 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  rust-server-and-native:
-    runs-on: macos-15
+  native-and-desktop:
+    runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-      - name: Check native Rust formatting
-        run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
-      - name: Lint native workspace with Clippy
-        run: cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
-      - name: Build and test native crates and workstation-server
-        run: cargo test --manifest-path native/Cargo.toml --workspace --locked
-      - name: Build workstation-server binary for desktop integration tests
-        run: cargo build --manifest-path native/Cargo.toml -p workstation-server --bins --locked
-      - name: Upload workstation-server binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: workstation-server-bin
-          path: native/target/debug/workstation-server
-          retention-days: 1
-          if-no-files-found: error
-
-  nsh-desktop-app:
-    needs: rust-server-and-native
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: Swatinem/rust-cache@v2
@@ -50,21 +25,6 @@ jobs:
           workspaces: |
             native
             apps/desktop
-      - name: Check desktop Rust formatting
-        run: |
-          cd apps/desktop
-          cargo fmt --all -- --check
-      - name: Lint desktop workspace with Clippy
-        run: |
-          cd apps/desktop
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Download workstation-server binary
-        uses: actions/download-artifact@v4
-        with:
-          name: workstation-server-bin
-          path: native/target/debug
-      - name: Mark workstation-server binary executable
-        run: chmod +x native/target/debug/workstation-server
       - name: Fetch Cargo dependencies for offline guards
         run: |
           cargo fetch --manifest-path native/Cargo.toml --locked

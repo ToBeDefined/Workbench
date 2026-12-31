@@ -3,40 +3,9 @@
 //! commands, parent mobile presence) so the same function is deterministic and unit-testable.
 
 use crate::workflow::{WorkflowSpec, topo_layers};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ValidationIssue {
-    pub code: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<String>,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowStats {
-    pub node_count: usize,
-    pub edge_count: usize,
-    pub layer_count: usize,
-    pub critical_path_length: usize,
-    pub components: usize,
-    pub max_parallel: usize,
-    pub estimated_timeout_sec: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowValidation {
-    pub ok: bool,
-    pub errors: Vec<ValidationIssue>,
-    pub warnings: Vec<ValidationIssue>,
-    pub hints: Vec<ValidationIssue>,
-    pub stats: WorkflowStats,
-}
+pub use workstation_protocol::{ValidationIssue, WorkflowStats, WorkflowValidation};
 
 #[derive(Debug, Clone)]
 pub struct ValidateContext {
