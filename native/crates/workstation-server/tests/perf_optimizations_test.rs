@@ -1,7 +1,28 @@
 use serde_json::json;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use workstation_server::{gitops, verify};
+
+/// Serializes tests in this binary that mutate process-global `PATH` or observe
+/// the process-global `verify::tree_hash_semaphore()` / timer responsiveness.
+fn perf_test_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+#[cfg(unix)]
+struct PathRestoreGuard(std::ffi::OsString);
+
+#[cfg(unix)]
+impl Drop for PathRestoreGuard {
+    fn drop(&mut self) {
+        // Safety: guarded by `perf_test_lock()` so no other test in this binary runs concurrently.
+        unsafe {
+            std::env::set_var("PATH", &self.0);
+        }
+    }
+}
 
 async fn init_git_repo(dir: &Path) {
     let (c, _, e) = gitops::run_git(dir, &["init", "-q"], 10_000).await;
@@ -20,6 +41,7 @@ async fn init_git_repo(dir: &Path) {
 #[tokio::test]
 async fn repo_diff_batched_handles_modified_staged_untracked_deleted_renamed_binary_and_unborn_head()
  {
+    let _serial = perf_test_lock().lock().await;
     let work = tempfile::tempdir().unwrap();
     let repo = work.path();
     init_git_repo(repo).await;
@@ -125,6 +147,7 @@ async fn repo_diff_batched_handles_modified_staged_untracked_deleted_renamed_bin
 async fn repo_diff_uses_constant_git_subprocesses_for_25_plus_changed_files() {
     use std::os::unix::fs::PermissionsExt;
 
+    let _serial = perf_test_lock().lock().await;
     let work = tempfile::tempdir().unwrap();
     let repo = work.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -189,14 +212,15 @@ async fn repo_diff_uses_constant_git_subprocesses_for_25_plus_changed_files() {
     let mut new_path = std::ffi::OsString::from(shim_dir.as_os_str());
     new_path.push(":");
     new_path.push(&orig_path);
-    // Safety: isolated integration test binary; restored immediately after `repo_diff`.
-    unsafe {
-        std::env::set_var("PATH", &new_path);
-    }
-    let diff_res = gitops::repo_diff(&repo).await;
-    unsafe {
-        std::env::set_var("PATH", &orig_path);
-    }
+    // Safety: serialized via `perf_test_lock()`; `PathRestoreGuard` restores `PATH`
+    // before `work` (and `shim_dir`) is dropped even on unwind.
+    let diff_res = {
+        let _restore_path = PathRestoreGuard(orig_path);
+        unsafe {
+            std::env::set_var("PATH", &new_path);
+        }
+        gitops::repo_diff(&repo).await
+    };
 
     let (files, patch, summary) = diff_res.unwrap();
     assert_eq!(files.len(), 30);
@@ -212,8 +236,8 @@ async fn repo_diff_uses_constant_git_subprocesses_for_25_plus_changed_files() {
         .filter(|l| !l.is_empty() && l.contains(repo_marker.as_ref()))
         .collect();
     assert!(
-        git_invocations.len() <= 4,
-        "expected O(1) <= 4 git invocations for 30 changed files, got {}: {:?}",
+        !git_invocations.is_empty() && git_invocations.len() <= 4,
+        "expected O(1) 1..=4 git invocations for 30 changed files, got {}: {:?}",
         git_invocations.len(),
         git_invocations
     );
@@ -221,6 +245,7 @@ async fn repo_diff_uses_constant_git_subprocesses_for_25_plus_changed_files() {
 
 #[tokio::test]
 async fn tree_hash_semaphore_bounds_concurrency_and_releases_permits() {
+    let _serial = perf_test_lock().lock().await;
     let dir = tempfile::tempdir().unwrap();
     for i in 0..40 {
         std::fs::write(
@@ -266,6 +291,7 @@ fn constrained_tokio_runtime_stays_responsive_during_concurrent_tree_hashing() {
         .unwrap();
 
     rt.block_on(async {
+        let _serial = perf_test_lock().lock().await;
         let dir = tempfile::tempdir().unwrap();
         for i in 0..300 {
             let sub = dir.path().join(format!("pkg_{}", i % 10));
@@ -322,6 +348,7 @@ fn constrained_tokio_runtime_stays_responsive_during_concurrent_tree_hashing() {
 
 #[tokio::test]
 async fn execute_verification_multi_command_merges_digests_without_rescanning() {
+    let _serial = perf_test_lock().lock().await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("warn.log"),
