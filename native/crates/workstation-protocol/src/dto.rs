@@ -51,7 +51,11 @@ pub struct NodeViewDto {
     pub on_failure: Option<String>,
 }
 
-pub fn build_node_view_dto(n: &WorkflowNodeSpec, kind_label: &str, rt: NodeViewRuntime) -> NodeViewDto {
+pub fn build_node_view_dto(
+    n: &WorkflowNodeSpec,
+    kind_label: &str,
+    rt: NodeViewRuntime,
+) -> NodeViewDto {
     NodeViewDto {
         node_id: n.id.clone(),
         id: n.id.clone(),
@@ -242,7 +246,11 @@ pub struct TemplateInput {
 
 impl TemplateInput {
     pub fn resolved_id(&self) -> Option<String> {
-        self.id.clone().or_else(|| self.template_id.clone()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        self.id
+            .clone()
+            .or_else(|| self.template_id.clone())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
 }
 

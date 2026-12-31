@@ -200,7 +200,7 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
 
     let st_sel = st.clone();
     let pid_sel = p.id.to_string();
-    let row = k::interactive_row(&format!("theme-preset-{}", p.id), move || {
+    k::interactive_row(&format!("theme-preset-{}", p.id), move || {
         st_press.set_theme_preset(&pid_press);
         if close_on_select {
             st_press.theme_modal_open.set(false);
@@ -232,43 +232,41 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> nsh_base::Butt
     })
     .hover(|s| s.border_color(t::accent().opacity(0.4)))
     .child(mini_preview(&p))
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(k::heading(p.name.to_string(), 14.0))
-                        .child(k::text_label(p.tagline.to_string(), 11.0, t::text_muted())),
-                )
-                .child(k::text_label(p.desc.to_string(), 11.5, t::text_sec()))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(swatch_dot(p.accent))
-                        .child(swatch_dot(p.accent_soft))
-                        .child(swatch_dot(p.ok))
-                        .child(swatch_dot(p.warn))
-                        .child(swatch_dot(p.bad))
-                        .child(view().ml(px(4.0)).child(k::mono_label(
-                            format!("#{:06X}", p.accent),
-                            10.0,
-                            t::text_muted(),
-                        ))),
-                ),
-        )
-        .child(when(
-            move || st_active_txt.theme_id.get() == pid_txt,
-            move || k::pill("使用中", "ok").into_element(),
-        ));
-
-    row
+    .child(
+        view()
+            .flex_1()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(k::heading(p.name.to_string(), 14.0))
+                    .child(k::text_label(p.tagline.to_string(), 11.0, t::text_muted())),
+            )
+            .child(k::text_label(p.desc.to_string(), 11.5, t::text_sec()))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(swatch_dot(p.accent))
+                    .child(swatch_dot(p.accent_soft))
+                    .child(swatch_dot(p.ok))
+                    .child(swatch_dot(p.warn))
+                    .child(swatch_dot(p.bad))
+                    .child(view().ml(px(4.0)).child(k::mono_label(
+                        format!("#{:06X}", p.accent),
+                        10.0,
+                        t::text_muted(),
+                    ))),
+            ),
+    )
+    .child(when(
+        move || st_active_txt.theme_id.get() == pid_txt,
+        move || k::pill("使用中", "ok").into_element(),
+    ))
 }
 
 fn st_active_bg_id(st: &Store, pid: &str) -> bool {

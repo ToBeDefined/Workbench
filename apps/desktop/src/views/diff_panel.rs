@@ -6,7 +6,10 @@ use crate::ui_kit::card;
 use nsh_base::{DiffLayout, DiffView, DiffViewApi, diff_view};
 use nsh_core::prelude::*;
 
-fn selected_diff_file(files_sig: Signal<Vec<DiffFile>>, sel_sig: Signal<usize>) -> Option<DiffFile> {
+fn selected_diff_file(
+    files_sig: Signal<Vec<DiffFile>>,
+    sel_sig: Signal<usize>,
+) -> Option<DiffFile> {
     let files = files_sig.get();
     if files.is_empty() {
         return None;
@@ -61,7 +64,13 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || if st_op.diff_mutating.get() { 0.45_f32 } else { 1.0_f32 })
+                    .opacity(move || {
+                        if st_op.diff_mutating.get() {
+                            0.45_f32
+                        } else {
+                            1.0_f32
+                        }
+                    })
                     .into_element()
                 },
             )
@@ -91,7 +100,13 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || if st_op.diff_mutating.get() { 0.45_f32 } else { 1.0_f32 })
+                    .opacity(move || {
+                        if st_op.diff_mutating.get() {
+                            0.45_f32
+                        } else {
+                            1.0_f32
+                        }
+                    })
                     .into_element()
                 },
             )
@@ -118,7 +133,13 @@ pub fn diff_panel(
                             }
                         },
                     )
-                    .opacity(move || if st_op.diff_mutating.get() { 0.45_f32 } else { 1.0_f32 })
+                    .opacity(move || {
+                        if st_op.diff_mutating.get() {
+                            0.45_f32
+                        } else {
+                            1.0_f32
+                        }
+                    })
                     .into_element()
                 },
             )
@@ -380,13 +401,8 @@ pub fn diff_panel(
                     v.child(when(
                         move || st_drawer_open.diff_review_open.get(),
                         move || {
-                            review_drawer(
-                                st_drawer.clone(),
-                                files_sig,
-                                sel_sig,
-                                &prefix_drawer,
-                            )
-                            .into_element()
+                            review_drawer(st_drawer.clone(), files_sig, sel_sig, &prefix_drawer)
+                                .into_element()
                         },
                     ))
                 }),
@@ -424,85 +440,89 @@ fn file_row(
     .gap(px(3.0))
     .rounded(px(6.0))
     .selected(move || !all_sig.get() && sel_sig.get() == idx.get())
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(4.0))
-                .child(
-                    text(move || {
-                        let p = item.get().path;
-                        k::sh(p.rsplit('/').next().unwrap_or(&p).to_string())
-                    })
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t::text())
-                    .flex_1()
-                    .number_of_lines(1),
-                )
-                .when(interactive, move |v| {
-                    v.child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(3.0))
-                            .flex_none()
-                            .child(when(
-                                move || item.get().staged,
-                                move || mini_badge("已暂存", "ok").into_element(),
-                            ))
-                            .child(when(
-                                move || item.get().unstaged,
-                                move || {
-                                    let is_untracked = {
-                                        let f = item.get();
-                                        f.status == "added" && !f.staged
-                                    };
-                                    mini_badge(
-                                        if is_untracked { "未跟踪" } else { "未暂存" },
-                                        "warn",
-                                    )
-                                    .into_element()
-                                },
-                            )),
-                    )
-                }),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    text(move || {
-                        let p = item.get().path;
-                        let dir = p.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-                        k::sh(crate::timeline::truncate_chars(dir, 24))
-                    })
-                    .text_size(px(10.0))
-                    .text_color(t::text_muted())
-                    .number_of_lines(1),
-                )
-                .child(
+    .child(
+        view()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(4.0))
+            .child(
+                text(move || {
+                    let p = item.get().path;
+                    k::sh(p.rsplit('/').next().unwrap_or(&p).to_string())
+                })
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t::text())
+                .flex_1()
+                .number_of_lines(1),
+            )
+            .when(interactive, move |v| {
+                v.child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            text(move || k::sh(format!("+{}", item.get().additions)))
-                                .text_size(px(10.0))
-                                .font_family("Menlo, monospace")
-                                .text_color(t::ok()),
-                        )
-                        .child(
-                            text(move || k::sh(format!("-{}", item.get().deletions)))
-                                .text_size(px(10.0))
-                                .font_family("Menlo, monospace")
-                                .text_color(t::bad()),
-                        ),
-                ),
-        );
+                        .gap(px(3.0))
+                        .flex_none()
+                        .child(when(
+                            move || item.get().staged,
+                            move || mini_badge("已暂存", "ok").into_element(),
+                        ))
+                        .child(when(
+                            move || item.get().unstaged,
+                            move || {
+                                let is_untracked = {
+                                    let f = item.get();
+                                    f.status == "added" && !f.staged
+                                };
+                                mini_badge(
+                                    if is_untracked {
+                                        "未跟踪"
+                                    } else {
+                                        "未暂存"
+                                    },
+                                    "warn",
+                                )
+                                .into_element()
+                            },
+                        )),
+                )
+            }),
+    )
+    .child(
+        view()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+                text(move || {
+                    let p = item.get().path;
+                    let dir = p.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                    k::sh(crate::timeline::truncate_chars(dir, 24))
+                })
+                .text_size(px(10.0))
+                .text_color(t::text_muted())
+                .number_of_lines(1),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || k::sh(format!("+{}", item.get().additions)))
+                            .text_size(px(10.0))
+                            .font_family("Menlo, monospace")
+                            .text_color(t::ok()),
+                    )
+                    .child(
+                        text(move || k::sh(format!("-{}", item.get().deletions)))
+                            .text_size(px(10.0))
+                            .font_family("Menlo, monospace")
+                            .text_color(t::bad()),
+                    ),
+            ),
+    );
 
     let mut row = view()
         .flex_col()
@@ -543,7 +563,13 @@ fn file_row(
                         row_action_btn("暂存", "ok", &tid, move || {
                             st_c.stage_diff_file(&item.get().path);
                         })
-                        .opacity(move || if st_op.diff_mutating.get() { 0.45_f32 } else { 1.0_f32 })
+                        .opacity(move || {
+                            if st_op.diff_mutating.get() {
+                                0.45_f32
+                            } else {
+                                1.0_f32
+                            }
+                        })
                         .into_element()
                     },
                 ))
@@ -556,7 +582,13 @@ fn file_row(
                         row_action_btn("撤暂存", "muted", &tid, move || {
                             st_c.unstage_diff_file(&item.get().path);
                         })
-                        .opacity(move || if st_op.diff_mutating.get() { 0.45_f32 } else { 1.0_f32 })
+                        .opacity(move || {
+                            if st_op.diff_mutating.get() {
+                                0.45_f32
+                            } else {
+                                1.0_f32
+                            }
+                        })
                         .into_element()
                     },
                 ))
@@ -569,7 +601,13 @@ fn file_row(
                         let untracked = f.status == "added" && !f.staged;
                         st_c.request_discard_diff_file(&f.path, untracked);
                     })
-                    .opacity(move || if st_op.diff_mutating.get() { 0.45_f32 } else { 1.0_f32 })
+                    .opacity(move || {
+                        if st_op.diff_mutating.get() {
+                            0.45_f32
+                        } else {
+                            1.0_f32
+                        }
+                    })
                 }),
         );
     }
@@ -840,11 +878,15 @@ fn review_drawer(
                 ),
         )
         .child(
-            scroll().flex_1().w_full().child(
-                view().flex_col().gap(px(6.0)).child(each(
+            scroll()
+                .flex_1()
+                .w_full()
+                .child(view().flex_col().gap(px(6.0)).child(each(
                     move || st_list.diff_review_queue.get(),
                     |c: &DiffReviewComment| c.id.clone(),
-                    move |item: ReadSignal<DiffReviewComment>, idx: ReadSignal<usize>| -> AnyElement {
+                    move |item: ReadSignal<DiffReviewComment>,
+                          idx: ReadSignal<usize>|
+                          -> AnyElement {
                         let st_r = st_rem.clone();
                         let cid = item.get().id;
                         let rem_tid = format!("{p_rem}btn-remove-review-{}", idx.get());
@@ -887,8 +929,7 @@ fn review_drawer(
                             )
                             .into_element()
                     },
-                )),
-            ),
+                ))),
         )
 }
 

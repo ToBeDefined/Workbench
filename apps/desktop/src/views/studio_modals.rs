@@ -1,5 +1,5 @@
-use crate::state::studio_bridge::{StudioTextInput};
 use crate::state::Store;
+use crate::state::studio_bridge::StudioTextInput;
 use crate::theme as t;
 use crate::ui_kit as k;
 use nsh_core::prelude::*;
@@ -41,11 +41,17 @@ fn footer_row(children: Vec<AnyElement>) -> View {
 fn save_as_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
-    k::modal_card(move || st_open.studio_is_modal_open_for(ModalKind::SaveAs, &win_for_open), "modal-studio-save-as", 600.0, 760.0, {
-        let cb = st.clone();
-        let win_b = win.clone();
-        move || save_as_body(cb.clone(), win_b.clone()).into_element()
-    })
+    k::modal_card(
+        move || st_open.studio_is_modal_open_for(ModalKind::SaveAs, &win_for_open),
+        "modal-studio-save-as",
+        600.0,
+        760.0,
+        {
+            let cb = st.clone();
+            let win_b = win.clone();
+            move || save_as_body(cb.clone(), win_b.clone()).into_element()
+        },
+    )
 }
 
 fn save_as_body(st: Store, win: String) -> View {
@@ -129,11 +135,17 @@ fn save_as_body(st: Store, win: String) -> View {
 fn publish_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
-    k::modal_card(move || st_open.studio_is_modal_open_for(ModalKind::Publish, &win_for_open), "modal-studio-publish", 580.0, 720.0, {
-        let cb = st.clone();
-        let win_b = win.clone();
-        move || publish_body(cb.clone(), win_b.clone()).into_element()
-    })
+    k::modal_card(
+        move || st_open.studio_is_modal_open_for(ModalKind::Publish, &win_for_open),
+        "modal-studio-publish",
+        580.0,
+        720.0,
+        {
+            let cb = st.clone();
+            let win_b = win.clone();
+            move || publish_body(cb.clone(), win_b.clone()).into_element()
+        },
+    )
 }
 
 fn publish_body(st: Store, win: String) -> View {
@@ -142,9 +154,15 @@ fn publish_body(st: Store, win: String) -> View {
     let cancel_win = win.clone();
     view()
         .flex_col()
-        .child(k::modal_header("发布模板新版本", "生成不可变版本快照（每模板保留最近 50 版）；已运行任务不会被改动", {
-            let c = st.clone(); move || c.studio_close_modal_in_window(ModalKind::Publish, &close_win)
-        }, "studio-publish-close"))
+        .child(k::modal_header(
+            "发布模板新版本",
+            "生成不可变版本快照（每模板保留最近 50 版）；已运行任务不会被改动",
+            {
+                let c = st.clone();
+                move || c.studio_close_modal_in_window(ModalKind::Publish, &close_win)
+            },
+            "studio-publish-close",
+        ))
         .child(
             view()
                 .flex_col()
@@ -153,7 +171,13 @@ fn publish_body(st: Store, win: String) -> View {
                 .child(
                     text({
                         let s = s.clone();
-                        move || k::sh(format!("即将发布版本：v{}（当前已发布 headVersion = v{}）", s.current_tpl_head_version.get() + 1, s.current_tpl_head_version.get()))
+                        move || {
+                            k::sh(format!(
+                                "即将发布版本：v{}（当前已发布 headVersion = v{}）",
+                                s.current_tpl_head_version.get() + 1,
+                                s.current_tpl_head_version.get()
+                            ))
+                        }
                     })
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -174,34 +198,60 @@ fn publish_body(st: Store, win: String) -> View {
                             },
                             |l: &String| l.clone(),
                             |item: ReadSignal<String>, _| -> AnyElement {
-                                text(move || k::sh(item.get())).text_size(px(11.2)).text_color(t::text_sec()).into_element()
+                                text(move || k::sh(item.get()))
+                                    .text_size(px(11.2))
+                                    .text_color(t::text_sec())
+                                    .into_element()
                             },
                         )),
                 )
                 .child(
-                    view().flex_col().gap(px(5.0))
+                    view()
+                        .flex_col()
+                        .gap(px(5.0))
                         .child(field_label("版本备注 note（记录本次改了什么、为什么改）"))
-                        .child(k::text_field(s.publish_note, "例如：增加安全扫描并行分支，调整验收自动重试为 2 次", "studio-input-publish-note", true, 64.0)),
+                        .child(k::text_field(
+                            s.publish_note,
+                            "例如：增加安全扫描并行分支，调整验收自动重试为 2 次",
+                            "studio-input-publish-note",
+                            true,
+                            64.0,
+                        )),
                 ),
         )
         .child(footer_row(vec![
             k::btn_small("取消", k::BtnKind::Secondary, "studio-publish-cancel", {
-                let c = st.clone(); move || c.studio_close_modal_in_window(ModalKind::Publish, &cancel_win)
-            }).into_element(),
-            k::btn_small("确认发布版本", k::BtnKind::Primary, "studio-confirm-publish", {
-                let c = st.clone(); move || c.studio_confirm_publish()
-            }).into_element(),
+                let c = st.clone();
+                move || c.studio_close_modal_in_window(ModalKind::Publish, &cancel_win)
+            })
+            .into_element(),
+            k::btn_small(
+                "确认发布版本",
+                k::BtnKind::Primary,
+                "studio-confirm-publish",
+                {
+                    let c = st.clone();
+                    move || c.studio_confirm_publish()
+                },
+            )
+            .into_element(),
         ]))
 }
 
 fn launch_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
-    k::modal_card(move || st_open.studio_is_modal_open_for(ModalKind::Launch, &win_for_open), "modal-studio-launch", 660.0, 850.0, {
-        let cb = st.clone();
-        let win_b = win.clone();
-        move || launch_body(cb.clone(), win_b.clone()).into_element()
-    })
+    k::modal_card(
+        move || st_open.studio_is_modal_open_for(ModalKind::Launch, &win_for_open),
+        "modal-studio-launch",
+        660.0,
+        850.0,
+        {
+            let cb = st.clone();
+            let win_b = win.clone();
+            move || launch_body(cb.clone(), win_b.clone()).into_element()
+        },
+    )
 }
 
 fn launch_body(st: Store, win: String) -> View {
@@ -292,11 +342,17 @@ fn launch_body(st: Store, win: String) -> View {
 fn apply_confirm_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
-    k::modal_card(move || st_open.studio_is_modal_open_for(ModalKind::ApplyConfirm, &win_for_open), "modal-studio-apply", 640.0, 780.0, {
-        let cb = st.clone();
-        let win_b = win.clone();
-        move || apply_body(cb.clone(), win_b.clone()).into_element()
-    })
+    k::modal_card(
+        move || st_open.studio_is_modal_open_for(ModalKind::ApplyConfirm, &win_for_open),
+        "modal-studio-apply",
+        640.0,
+        780.0,
+        {
+            let cb = st.clone();
+            let win_b = win.clone();
+            move || apply_body(cb.clone(), win_b.clone()).into_element()
+        },
+    )
 }
 
 fn apply_body(st: Store, win: String) -> View {
@@ -353,11 +409,17 @@ fn apply_body(st: Store, win: String) -> View {
 fn remove_node_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
-    k::modal_card(move || st_open.studio_is_modal_open_for(ModalKind::RemoveNode, &win_for_open), "modal-studio-remove-node", 600.0, 700.0, {
-        let cb = st.clone();
-        let win_b = win.clone();
-        move || remove_body(cb.clone(), win_b.clone()).into_element()
-    })
+    k::modal_card(
+        move || st_open.studio_is_modal_open_for(ModalKind::RemoveNode, &win_for_open),
+        "modal-studio-remove-node",
+        600.0,
+        700.0,
+        {
+            let cb = st.clone();
+            let win_b = win.clone();
+            move || remove_body(cb.clone(), win_b.clone()).into_element()
+        },
+    )
 }
 
 fn remove_body(st: Store, win: String) -> View {
@@ -396,11 +458,17 @@ fn remove_body(st: Store, win: String) -> View {
 fn discard_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
-    k::modal_card(move || st_open.studio_is_modal_open_for(ModalKind::Discard, &win_for_open), "modal-studio-discard", 560.0, 520.0, {
-        let cb = st.clone();
-        let win_b = win.clone();
-        move || discard_body(cb.clone(), win_b.clone()).into_element()
-    })
+    k::modal_card(
+        move || st_open.studio_is_modal_open_for(ModalKind::Discard, &win_for_open),
+        "modal-studio-discard",
+        560.0,
+        520.0,
+        {
+            let cb = st.clone();
+            let win_b = win.clone();
+            move || discard_body(cb.clone(), win_b.clone()).into_element()
+        },
+    )
 }
 
 fn discard_body(st: Store, win: String) -> View {
@@ -453,7 +521,9 @@ fn merge_conflict_body(st: Store) -> View {
         |r: &crate::state::studio_bridge::StudioMergeRowVm| r.key.clone(),
         {
             let c = st.clone();
-            move |item: ReadSignal<crate::state::studio_bridge::StudioMergeRowVm>, _| -> AnyElement {
+            move |item: ReadSignal<crate::state::studio_bridge::StudioMergeRowVm>,
+                  _|
+                  -> AnyElement {
                 let r = item.get();
                 let key_l = r.key.clone();
                 let key_r = r.key.clone();
@@ -471,35 +541,93 @@ fn merge_conflict_body(st: Store) -> View {
                     .flex_col()
                     .gap(px(6.0))
                     .child(
-                        view().flex_row().items_center().justify_between()
-                            .child(text(k::sh(r.title.clone())).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t::text()))
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                text(k::sh(r.title.clone()))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t::text()),
+                            )
                             .child(k::text_label(r.kind_label.clone(), 10.5, t::warn())),
                     )
-                    .child(text(k::sh(r.detail_text.clone())).text_size(px(11.2)).text_color(t::text_sec()).w_full());
+                    .child(
+                        text(k::sh(r.detail_text.clone()))
+                            .text_size(px(11.2))
+                            .text_color(t::text_sec())
+                            .w_full(),
+                    );
                 let buttons = if is_field {
-                    view().flex_row().gap(px(8.0)).mt(px(4.0))
-                        .child(k::btn_small("采用本地", k::BtnKind::Primary, &format!("studio-merge-local-{}", safe_key(&key_l)), {
-                            let c = c.clone(); move || c.studio_resolve_merge(&key_l, MergeResolution::UseLocal)
-                        }))
-                        .child(k::btn_small("采用线上", k::BtnKind::Secondary, &format!("studio-merge-remote-{}", safe_key(&key_r)), {
-                            let c = c.clone(); move || c.studio_resolve_merge(&key_r, MergeResolution::UseRemote)
-                        }))
+                    view()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .mt(px(4.0))
+                        .child(k::btn_small(
+                            "采用本地",
+                            k::BtnKind::Primary,
+                            &format!("studio-merge-local-{}", safe_key(&key_l)),
+                            {
+                                let c = c.clone();
+                                move || c.studio_resolve_merge(&key_l, MergeResolution::UseLocal)
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "采用线上",
+                            k::BtnKind::Secondary,
+                            &format!("studio-merge-remote-{}", safe_key(&key_r)),
+                            {
+                                let c = c.clone();
+                                move || c.studio_resolve_merge(&key_r, MergeResolution::UseRemote)
+                            },
+                        ))
                 } else if is_del {
-                    view().flex_row().gap(px(8.0)).mt(px(4.0))
-                        .child(k::btn_small("保留节点（不删）", k::BtnKind::Ok, &format!("studio-merge-keep-{}", safe_key(&key_k)), {
-                            let c = c.clone(); move || c.studio_resolve_merge(&key_k, MergeResolution::KeepNode)
-                        }))
-                        .child(k::btn_small("确认删除", k::BtnKind::Danger, &format!("studio-merge-del-{}", safe_key(&key_d)), {
-                            let c = c.clone(); move || c.studio_resolve_merge(&key_d, MergeResolution::DeleteNode)
-                        }))
+                    view()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .mt(px(4.0))
+                        .child(k::btn_small(
+                            "保留节点（不删）",
+                            k::BtnKind::Ok,
+                            &format!("studio-merge-keep-{}", safe_key(&key_k)),
+                            {
+                                let c = c.clone();
+                                move || c.studio_resolve_merge(&key_k, MergeResolution::KeepNode)
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "确认删除",
+                            k::BtnKind::Danger,
+                            &format!("studio-merge-del-{}", safe_key(&key_d)),
+                            {
+                                let c = c.clone();
+                                move || c.studio_resolve_merge(&key_d, MergeResolution::DeleteNode)
+                            },
+                        ))
                 } else {
-                    view().flex_row().gap(px(8.0)).mt(px(4.0))
-                        .child(k::btn_small("采用本地连线", k::BtnKind::Primary, &format!("studio-merge-deps-local-{}", safe_key(&key_l)), {
-                            let c = c.clone(); move || c.studio_resolve_merge(&key_l, MergeResolution::UseLocal)
-                        }))
-                        .child(k::btn_small("采用线上连线", k::BtnKind::Secondary, &format!("studio-merge-deps-remote-{}", safe_key(&key_r)), {
-                            let c = c.clone(); move || c.studio_resolve_merge(&key_r, MergeResolution::UseRemote)
-                        }))
+                    view()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .mt(px(4.0))
+                        .child(k::btn_small(
+                            "采用本地连线",
+                            k::BtnKind::Primary,
+                            &format!("studio-merge-deps-local-{}", safe_key(&key_l)),
+                            {
+                                let c = c.clone();
+                                move || c.studio_resolve_merge(&key_l, MergeResolution::UseLocal)
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "采用线上连线",
+                            k::BtnKind::Secondary,
+                            &format!("studio-merge-deps-remote-{}", safe_key(&key_r)),
+                            {
+                                let c = c.clone();
+                                move || c.studio_resolve_merge(&key_r, MergeResolution::UseRemote)
+                            },
+                        ))
                 };
                 card_body.child(buttons).into_element()
             }
@@ -508,21 +636,41 @@ fn merge_conflict_body(st: Store) -> View {
 
     view()
         .flex_col()
-        .child(k::modal_header("三方合并冲突裁决", "双方修改已做字段级 merge3 合并；剩余分歧绝不静默丢弃，请逐项选择保留哪一侧", {
-            let c = st.clone(); move || c.studio_close_modal_core(ModalKind::MergeConflict)
-        }, "studio-merge-close"))
+        .child(k::modal_header(
+            "三方合并冲突裁决",
+            "双方修改已做字段级 merge3 合并；剩余分歧绝不静默丢弃，请逐项选择保留哪一侧",
+            {
+                let c = st.clone();
+                move || c.studio_close_modal_core(ModalKind::MergeConflict)
+            },
+            "studio-merge-close",
+        ))
         .child(
-            view().flex_1().w_full().p(px(18.0)).child(scroll().max_h(px(540.0)).w_full().child(view().flex_col().gap(px(10.0)).w_full().child(rows))),
+            view().flex_1().w_full().p(px(18.0)).child(
+                scroll()
+                    .max_h(px(540.0))
+                    .w_full()
+                    .child(view().flex_col().gap(px(10.0)).w_full().child(rows)),
+            ),
         )
         .child(footer_row(vec![
-            k::btn_small("暂不合并，保留本地画布", k::BtnKind::Secondary, "studio-merge-cancel", {
-                let c = st.clone(); move || c.studio_close_modal_core(ModalKind::MergeConflict)
-            }).into_element(),
+            k::btn_small(
+                "暂不合并，保留本地画布",
+                k::BtnKind::Secondary,
+                "studio-merge-cancel",
+                {
+                    let c = st.clone();
+                    move || c.studio_close_modal_core(ModalKind::MergeConflict)
+                },
+            )
+            .into_element(),
         ]))
 }
 
 fn safe_key(k: &str) -> String {
-    k.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+    k.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
 }
 
 pub fn composer_workflow_tpl_picker(st: Store) -> View {
@@ -541,7 +689,9 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
                 let tid_cmp = t.id.clone();
                 let name = if t.name.chars().count() > 8 {
                     format!("{}…", t.name.chars().take(8).collect::<String>())
-                } else { t.name.clone() };
+                } else {
+                    t.name.clone()
+                };
                 let sig_choice = cb.launch_tpl_choice;
                 let tid_sel = t.id.clone();
                 let tid_press = tid.clone();
@@ -554,9 +704,26 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
                 .rounded(px(7.0))
                 .border(px(1.0))
                 .selected(move || sig_choice.get() == tid_sel)
-                .bg(move || if sig_choice.get() == tid_cmp { t::accent().opacity(0.2) } else { t::card() })
-                .border_color(move || if sig_choice.get() == t.id { t::accent() } else { t::border() })
-                .child(text(name).text_size(px(10.8)).text_color(t::text_sec()).number_of_lines(1))
+                .bg(move || {
+                    if sig_choice.get() == tid_cmp {
+                        t::accent().opacity(0.2)
+                    } else {
+                        t::card()
+                    }
+                })
+                .border_color(move || {
+                    if sig_choice.get() == t.id {
+                        t::accent()
+                    } else {
+                        t::border()
+                    }
+                })
+                .child(
+                    text(name)
+                        .text_size(px(10.8))
+                        .text_color(t::text_sec())
+                        .number_of_lines(1),
+                )
                 .into_element()
             }
         },
@@ -571,19 +738,39 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
         .border(px(1.0))
         .border_color(t::border())
         .child(
-            view().flex_row().items_center().justify_between()
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
                 .child(field_label("工作流蓝图（选择模板或在编排工坊自定义 DAG）"))
-                .child(k::btn_small("在编排工坊设计 DAG →", k::BtnKind::Secondary, "btn-composer-open-studio-design", {
-                    let c = st.clone(); move || c.studio_design_from_composer()
-                })),
+                .child(k::btn_small(
+                    "在编排工坊设计 DAG →",
+                    k::BtnKind::Secondary,
+                    "btn-composer-open-studio-design",
+                    {
+                        let c = st.clone();
+                        move || c.studio_design_from_composer()
+                    },
+                )),
         )
         .child(
-            view().flex_row().flex_wrap().gap(px(5.0)).items_center()
-                .child(k::toggle_btn("标准双阶段默认", {
-                    let sig = st.launch_tpl_choice; move || sig.get().is_empty()
-                }, "studio-composer-tpl-default", {
-                    let c = st.clone(); move || c.studio_clear_launch_tpl_choice()
-                }))
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(5.0))
+                .items_center()
+                .child(k::toggle_btn(
+                    "标准双阶段默认",
+                    {
+                        let sig = st.launch_tpl_choice;
+                        move || sig.get().is_empty()
+                    },
+                    "studio-composer-tpl-default",
+                    {
+                        let c = st.clone();
+                        move || c.studio_clear_launch_tpl_choice()
+                    },
+                ))
                 .child(chips),
         )
 }

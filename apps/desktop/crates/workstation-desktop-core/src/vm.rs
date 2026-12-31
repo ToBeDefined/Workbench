@@ -35,7 +35,12 @@ pub fn diff_summary_and_lines(base: &DocSnapshot, local: &DocSnapshot) -> (Strin
 }
 
 pub fn summary_lines_from_diff_value(v: &Value) -> (String, Vec<String>) {
-    let text = v.get("summary").and_then(|s| s.get("text")).and_then(Value::as_str).unwrap_or("拓扑与节点参数无变化").to_string();
+    let text = v
+        .get("summary")
+        .and_then(|s| s.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or("拓扑与节点参数无变化")
+        .to_string();
     let mut lines = Vec::new();
     if let Some(arr) = v.get("addedNodes").and_then(Value::as_array) {
         for id in arr.iter().filter_map(Value::as_str) {
@@ -50,8 +55,11 @@ pub fn summary_lines_from_diff_value(v: &Value) -> (String, Vec<String>) {
     if let Some(arr) = v.get("modifiedNodes").and_then(Value::as_array) {
         for m in arr {
             let id = m.get("id").and_then(Value::as_str).unwrap_or("");
-            let fields: Vec<&str> = m.get("fields").and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            let fields: Vec<&str> = m
+                .get("fields")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
             lines.push(format!("~ 修改 {}（{}）", id, fields.join(", ")));
         }
     }
@@ -74,7 +82,9 @@ pub fn summary_lines_from_diff_value(v: &Value) -> (String, Vec<String>) {
 pub fn to_view_model(state: &StudioSessionState) -> StudioViewModel {
     let banner = state.banner.as_ref().map(|b| {
         let (rebase, force_draft, sync_head) = match &b.kind {
-            BannerKind::InstanceConflict { .. } | BannerKind::InstanceRemoteAhead { .. } => (true, false, false),
+            BannerKind::InstanceConflict { .. } | BannerKind::InstanceRemoteAhead { .. } => {
+                (true, false, false)
+            }
             BannerKind::DraftConflict { .. } => (false, true, false),
             BannerKind::TemplateHeadConflict { .. } => (false, false, true),
             _ => (false, false, false),
