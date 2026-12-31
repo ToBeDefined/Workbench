@@ -136,12 +136,30 @@ impl RpcCapabilityModule for MobileCapability {
                     } else {
                         return Err(RpcError::invalid("either taskId or spec is required"));
                     };
-                    let cwd_str = params
+                    let explicit_cwd = params
                         .get("cwd")
                         .and_then(Value::as_str)
-                        .map(|s| s.to_string())
-                        .or_else(|| task_rec.as_ref().map(|t| t.effective_cwd.clone()))
-                        .unwrap_or_else(|| ".".into());
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let cwd_p = if let Some(c) = explicit_cwd {
+                        crate::workspace::resolve_allowed_workspace_root(state, auth, c).await?
+                    } else if let Some(t) = task_rec.as_ref() {
+                        let eff = t.effective_cwd.trim();
+                        let wt_root = state.config.home.join("worktrees");
+                        if let (Ok(canon_eff), Ok(canon_wt)) =
+                            (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
+                            && canon_eff.starts_with(&canon_wt)
+                            && !crate::drivers::has_sensitive_dir_component(&canon_eff)
+                        {
+                            canon_eff
+                        } else {
+                            crate::workspace::resolve_allowed_workspace_root(state, auth, eff)
+                                .await?
+                        }
+                    } else {
+                        crate::workspace::resolve_allowed_workspace_root(state, auth, ".").await?
+                    };
+                    let cwd_str = cwd_p.to_string_lossy().into_owned();
                     let task_profile = task_rec
                         .as_ref()
                         .map(|t| t.autonomy_profile.as_str())
@@ -170,7 +188,6 @@ impl RpcCapabilityModule for MobileCapability {
                         tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
                     let st_c = state.store.clone();
                     let tools = crate::mobile::MobileToolBins::from(&state.config);
-                    let cwd_p = std::path::PathBuf::from(cwd_str);
                     if params
                         .get("background")
                         .and_then(Value::as_bool)
