@@ -165,6 +165,17 @@ pub fn diff_panel(
             )
             .into_element(),
         );
+
+        let st_deliver = st.clone();
+        right_tools.push(
+            k::btn_small(
+                "提交 & Draft PR/MR",
+                k::BtnKind::Primary,
+                &format!("{prefix}btn-open-deliver-modal"),
+                move || st_deliver.open_draft_pr_modal_from_local(),
+            )
+            .into_element(),
+        );
     }
 
     right_tools.extend([

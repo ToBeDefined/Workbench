@@ -994,6 +994,39 @@ pub struct SystemHealth {
     pub socket_path: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoBranchInfo {
+    #[serde(default)]
+    pub is_git_repo: bool,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub detached: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub default_target_branch: String,
+    #[serde(default)]
+    pub dirty_count: i64,
+    #[serde(default)]
+    pub staged_count: i64,
+    #[serde(default)]
+    pub unstaged_count: i64,
+    #[serde(default)]
+    pub ahead: i64,
+    #[serde(default)]
+    pub behind: i64,
+    #[serde(default)]
+    pub remote_name: Option<String>,
+    #[serde(default)]
+    pub remote_url: Option<String>,
+    #[serde(default, deserialize_with = "nd")]
+    pub provider: String,
+    #[serde(default)]
+    pub repo_slug: Option<String>,
+    #[serde(default)]
+    pub suggested_branch: Option<String>,
+}
+
 pub fn status_label_zh(status: &str) -> String {
     match status {
         "running" => "运行中",

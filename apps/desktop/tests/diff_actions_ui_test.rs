@@ -15,6 +15,7 @@ struct DiffMockState {
     lib_staged: bool,
     lib_unstaged: bool,
     untracked_present: bool,
+    github_pr_error: Option<String>,
 }
 
 fn mock_state() -> &'static Mutex<DiffMockState> {
@@ -25,6 +26,7 @@ fn mock_state() -> &'static Mutex<DiffMockState> {
             lib_staged: false,
             lib_unstaged: true,
             untracked_present: true,
+            github_pr_error: None,
         })
     })
 }
@@ -35,6 +37,7 @@ fn reset_mock_state() {
     s.lib_staged = false;
     s.lib_unstaged = true;
     s.untracked_present = true;
+    s.github_pr_error = None;
 }
 
 struct DiffMockTransport;
@@ -153,6 +156,55 @@ impl RpcTransport for DiffMockTransport {
                 }
                 Ok(json!({"ok": true, "action": "discard"}))
             }
+            "repo.branchInfo" => Ok(json!({
+                "isGitRepo": true,
+                "branch": Value::Null,
+                "detached": true,
+                "defaultTargetBranch": "main",
+                "dirtyCount": 2,
+                "stagedCount": 0,
+                "unstagedCount": 2,
+                "ahead": 0,
+                "behind": 0,
+                "remoteName": "origin",
+                "remoteUrl": "https://github.com/ToBeDefined/Workstation.git",
+                "provider": "github",
+                "repoSlug": "ToBeDefined/Workstation",
+                "suggestedBranch": "workstation/task_diff_1"
+            })),
+            "repo.commit" => Ok(json!({
+                "ok": true,
+                "branch": params["createBranch"].as_str().unwrap_or("workstation/task_diff_1"),
+                "commitSha": "def5678",
+                "createdBranch": true,
+                "filesCommitted": 2
+            })),
+            "repo.push" => Ok(json!({
+                "ok": true,
+                "remote": params["remote"].as_str().unwrap_or("origin"),
+                "branch": params["branch"].as_str().unwrap_or("workstation/task_diff_1"),
+                "upstreamSet": true,
+                "summary": "Everything pushed"
+            })),
+            "github.createDraftPr" => {
+                if let Some(err) = s.github_pr_error.clone() {
+                    return Err(RpcError::new("GH_NOT_AUTHENTICATED", err));
+                }
+                Ok(json!({
+                    "ok": true,
+                    "draft": true,
+                    "url": "https://github.com/ToBeDefined/Workstation/pull/123",
+                    "number": 123,
+                    "head": params["head"].as_str().unwrap_or("workstation/task_diff_1"),
+                    "base": params["base"].as_str().unwrap_or("main"),
+                    "title": params["title"].as_str().unwrap_or("Draft: Diff 审阅测试任务")
+                }))
+            }
+            "gitlab.createDraftMr" => Ok(json!({
+                "iid": 99,
+                "webUrl": "https://gitlab.example.com/p/r/-/merge_requests/99",
+                "draft": true
+            })),
             "prompt.submit" => Ok(json!({"status": "steered"})),
             "gitlab.getConfig" => Ok(
                 json!({"baseUrl": "https://gitlab.example.com", "hasToken": true, "tokenSource": "env"}),
@@ -419,4 +471,180 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         app.press("id:mr-btn-toggle-review").is_err(),
         "review drawer toggle must be hidden in read-only GitLab MR diff"
     );
+}
+
+#[test]
+fn unified_draft_pr_modal_commits_pushes_and_creates_github_and_gitlab_drafts() {
+    reset_mock_state();
+    let mut config = EngineConfig::new(Root::of::<DiffMockRoot>());
+    config.viewport = Size::new(px(1440.0), px(900.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).expect("start DiffMockRoot");
+    app.first_render().expect("first render");
+    for _ in 0..20 {
+        advance(&mut app, 100);
+        if app.shows("Diff 审阅测试任务") {
+            break;
+        }
+    }
+
+    // Open Changes tab and click "提交 & Draft PR/MR"
+    app.press("id:tab-changes").expect("open changes tab");
+    for _ in 0..20 {
+        advance(&mut app, 100);
+        if app.shows("lib.rs") {
+            break;
+        }
+    }
+    app.press("id:local-btn-open-deliver-modal")
+        .expect("open unified draft PR/MR modal");
+    for _ in 0..20 {
+        advance(&mut app, 100);
+        if app.shows("创建 GitHub Draft PR") {
+            break;
+        }
+    }
+    assert!(
+        app.shows("交付变更 · 创建 Draft PR / MR"),
+        "unified modal title must be visible; texts: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.shows("创建 GitHub Draft PR"),
+        "GitHub provider should be auto-selected from repo.branchInfo"
+    );
+    {
+        let s = mock_state().lock().unwrap();
+        assert!(
+            s.calls
+                .iter()
+                .any(|(m, p)| m == "repo.branchInfo" && p["taskId"] == "task_diff_1"),
+            "repo.branchInfo must be called with taskId"
+        );
+    }
+
+    // Submit GitHub Commit -> Push -> Draft PR flow
+    app.press("id:btn-create-draft-mr")
+        .expect("submit GitHub draft PR");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app
+            .screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("https://github.com/ToBeDefined/Workstation/pull/123"))
+        {
+            break;
+        }
+    }
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("https://github.com/ToBeDefined/Workstation/pull/123")),
+        "created GitHub Draft PR URL must be shown; texts: {:?}",
+        app.screen().texts()
+    );
+    {
+        let s = mock_state().lock().unwrap();
+        let seq: Vec<&str> = s
+            .calls
+            .iter()
+            .map(|(m, _)| m.as_str())
+            .filter(|m| {
+                matches!(
+                    *m,
+                    "repo.commit" | "repo.push" | "github.createDraftPr" | "gitlab.createDraftMr"
+                )
+            })
+            .collect();
+        assert_eq!(
+            seq,
+            vec!["repo.commit", "repo.push", "github.createDraftPr"],
+            "pipeline must execute commit -> push -> github.createDraftPr in order"
+        );
+        let commit_call = s
+            .calls
+            .iter()
+            .find(|(m, _)| m == "repo.commit")
+            .expect("repo.commit called");
+        assert_eq!(commit_call.1["branch"], "workstation/task_diff_1");
+        let pr_call = s
+            .calls
+            .iter()
+            .find(|(m, _)| m == "github.createDraftPr")
+            .expect("github.createDraftPr called");
+        assert_eq!(pr_call.1["targetBranch"], "main");
+        assert_eq!(pr_call.1["sourceBranch"], "workstation/task_diff_1");
+    }
+
+    // Verify gh auth error is surfaced cleanly
+    {
+        let mut s = mock_state().lock().unwrap();
+        s.github_pr_error = Some("gh CLI 未登录，请先在终端运行 `gh auth login`".to_string());
+    }
+    app.press("id:btn-create-draft-mr")
+        .expect("submit GitHub draft PR with auth error");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app
+            .screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("gh auth login"))
+        {
+            break;
+        }
+    }
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("gh auth login")),
+        "gh auth login guidance must be displayed on failure; texts: {:?}",
+        app.screen().texts()
+    );
+
+    // Switch to GitLab provider, enter project ID, and create Draft MR
+    app.press("id:draft-provider-gitlab")
+        .expect("switch to GitLab provider");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("创建 Draft MR"),
+        "submit button should switch to GitLab Draft MR label"
+    );
+    app.type_text("id:input-mr-project-modal", "42")
+        .expect("type GitLab project ID");
+    app.press("id:btn-create-draft-mr")
+        .expect("submit GitLab draft MR");
+    for _ in 0..25 {
+        advance(&mut app, 100);
+        if app
+            .screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("https://gitlab.example.com/p/r/-/merge_requests/99"))
+        {
+            break;
+        }
+    }
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("https://gitlab.example.com/p/r/-/merge_requests/99")),
+        "created GitLab Draft MR URL must be shown; texts: {:?}",
+        app.screen().texts()
+    );
+    {
+        let s = mock_state().lock().unwrap();
+        let mr_call = s
+            .calls
+            .iter()
+            .find(|(m, _)| m == "gitlab.createDraftMr")
+            .expect("gitlab.createDraftMr called");
+        assert_eq!(mr_call.1["projectId"], "42");
+        assert_eq!(mr_call.1["sourceBranch"], "workstation/task_diff_1");
+        assert_eq!(mr_call.1["targetBranch"], "main");
+    }
 }
