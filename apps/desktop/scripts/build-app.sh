@@ -48,6 +48,43 @@ APP_DIR="$OUT/Workstation.app"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
 
+if [ "${WORKSTATION_VERSION+x}" = "x" ]; then
+  BUNDLE_SHORT_VERSION="$WORKSTATION_VERSION"
+else
+  BUNDLE_SHORT_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT/Cargo.toml" <<'PY'
+import pathlib, sys, tomllib
+
+data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+version = data.get("package", {}).get("version", "")
+if not isinstance(version, str):
+    sys.exit("FAIL: [package].version in Cargo.toml must be a string")
+print(version.strip())
+PY
+)"
+fi
+
+if [ "${WORKSTATION_BUILD_NUMBER+x}" = "x" ]; then
+  BUNDLE_VERSION="$WORKSTATION_BUILD_NUMBER"
+else
+  BUNDLE_VERSION="$(git -C "$REPO" rev-list --count HEAD 2>/dev/null || true)"
+  if ! [[ "$BUNDLE_VERSION" =~ ^[1-9][0-9]*$ ]]; then
+    BUNDLE_VERSION="1"
+  fi
+fi
+
+SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+BUILD_NUMBER_RE='^[1-9][0-9]*(\.[0-9]+)*$'
+
+if [ -z "$BUNDLE_SHORT_VERSION" ] || ! [[ "$BUNDLE_SHORT_VERSION" =~ $SEMVER_RE ]]; then
+  echo "FAIL: invalid CFBundleShortVersionString '$BUNDLE_SHORT_VERSION' (expected semantic version such as 0.1.0)" >&2
+  exit 1
+fi
+
+if [ -z "$BUNDLE_VERSION" ] || ! [[ "$BUNDLE_VERSION" =~ $BUILD_NUMBER_RE ]]; then
+  echo "FAIL: invalid CFBundleVersion '$BUNDLE_VERSION' (expected positive numeric build version such as 1)" >&2
+  exit 1
+fi
+
 cd "$ROOT"
 
 if [ "${NSH_SKIP_BUILD:-0}" != "1" ]; then
@@ -78,7 +115,7 @@ chmod 755 "$MACOS/Workstation"
 cp "$ROOT/assets/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 cp "$ROOT/assets/AppIcon.png" "$CONTENTS/Resources/AppIcon.png"
 
-cat > "$CONTENTS/Info.plist" <<'PLIST'
+cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -86,8 +123,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Workstation</string>
   <key>CFBundleDisplayName</key><string>Workstation</string>
   <key>CFBundleIdentifier</key><string>dev.workstation.superagent</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>${BUNDLE_VERSION}</string>
+  <key>CFBundleShortVersionString</key><string>${BUNDLE_SHORT_VERSION}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>Workstation</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -106,6 +143,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+plutil -lint "$CONTENTS/Info.plist"
 
 codesign --force --sign - --timestamp=none "$APP_DIR"
 codesign --verify --verbose=1 "$APP_DIR"
