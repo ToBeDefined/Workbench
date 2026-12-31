@@ -78,22 +78,7 @@ impl RpcCapabilityModule for TaskCapability {
                         .get("cursorId")
                         .and_then(Value::as_str)
                         .map(|s| s.to_string());
-                    let archive_filter = if params
-                        .get("archivedOnly")
-                        .or_else(|| params.get("archived"))
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        crate::store::ArchiveFilter::ArchivedOnly
-                    } else if params
-                        .get("includeArchived")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        crate::store::ArchiveFilter::IncludeAll
-                    } else {
-                        crate::store::ArchiveFilter::ActiveOnly
-                    };
+                    let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
                     let tasks = state
                         .store
                         .list_tasks_with_archive(status, archive_filter, limit, cur_ts, cur_id)

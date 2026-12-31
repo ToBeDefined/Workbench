@@ -115,22 +115,7 @@ impl RpcCapabilityModule for SystemCapability {
                 "workstation.overview" => {
                     need_scope(auth, "task:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
-                    let archive_filter = if params
-                        .get("archivedOnly")
-                        .or_else(|| params.get("archived"))
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        crate::store::ArchiveFilter::ArchivedOnly
-                    } else if params
-                        .get("includeArchived")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        crate::store::ArchiveFilter::IncludeAll
-                    } else {
-                        crate::store::ArchiveFilter::ActiveOnly
-                    };
+                    let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
                     Ok(read_model::build_overview_with_filter(state, limit, archive_filter).await)
                 }
 
@@ -323,34 +308,7 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "driver.list" => {
                     need_scope(auth, "local:read")?;
-                    let drivers: Vec<Value> =
-                        crate::supervisor::AgentDriverRegistry::default_registry()
-                            .describe_drivers(state.config.omp_bin.as_deref())
-                            .into_iter()
-                            .map(|d| {
-                                let kind = if d.id == "acp" {
-                                    d.aliases.first().cloned().unwrap_or_else(|| d.id.clone())
-                                } else {
-                                    d.id.clone()
-                                };
-                                let mut obj = json!({
-                                    "kind": kind,
-                                    "id": d.id,
-                                    "label": d.label,
-                                    "available": d.available,
-                                    "capabilities": d.capabilities,
-                                    "supportsCustomCommand": d.supports_custom_command,
-                                });
-                                if auth.full
-                                    && let Some(path) = d.binary_path
-                                    && let Some(map) = obj.as_object_mut()
-                                {
-                                    map.insert("binaryPath".into(), json!(path));
-                                }
-                                obj
-                            })
-                            .collect();
-                    Ok(json!({ "drivers": drivers }))
+                    Ok(handle_driver_list(state, auth))
                 }
 
                 "doctor" => {
@@ -430,6 +388,36 @@ impl RpcCapabilityModule for SystemCapability {
             }
         })
     }
+}
+
+fn handle_driver_list(state: &Arc<AppState>, auth: &ConnAuth) -> Value {
+    let drivers: Vec<Value> = crate::supervisor::AgentDriverRegistry::default_registry()
+        .describe_drivers(state.config.omp_bin.as_deref())
+        .into_iter()
+        .map(|d| {
+            let kind = if d.id == "acp" {
+                d.aliases.first().cloned().unwrap_or_else(|| d.id.clone())
+            } else {
+                d.id.clone()
+            };
+            let mut obj = json!({
+                "kind": kind,
+                "id": d.id,
+                "label": d.label,
+                "available": d.available,
+                "capabilities": d.capabilities,
+                "supportsCustomCommand": d.supports_custom_command,
+            });
+            if auth.full
+                && let Some(path) = d.binary_path
+                && let Some(map) = obj.as_object_mut()
+            {
+                map.insert("binaryPath".into(), json!(path));
+            }
+            obj
+        })
+        .collect();
+    json!({ "drivers": drivers })
 }
 
 pub(crate) fn build_capability_manifest(

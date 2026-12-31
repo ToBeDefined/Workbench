@@ -10,6 +10,27 @@ pub enum ArchiveFilter {
     ArchivedOnly,
 }
 
+impl ArchiveFilter {
+    pub fn from_rpc_params(params: &Value) -> Self {
+        if params
+            .get("archivedOnly")
+            .or_else(|| params.get("archived"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            Self::ArchivedOnly
+        } else if params
+            .get("includeArchived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            Self::IncludeAll
+        } else {
+            Self::ActiveOnly
+        }
+    }
+}
+
 pub(super) fn get_task_conn(conn: &Connection, id: &str) -> rusqlite::Result<Option<TaskRecord>> {
     conn.query_row(
         &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
