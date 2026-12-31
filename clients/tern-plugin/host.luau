@@ -140,6 +140,11 @@ local function freshState(): MissionState
 		gateNotes = {},
 		loading = true,
 		lastError = nil,
+		capabilities = {},
+		availableDrivers = {},
+		capabilitiesLoaded = false,
+		capabilityManifest = nil,
+		capabilitiesError = nil,
 		mrPanel = mrModel.init({}),
 		mrData = { projects = {}, config = nil, mrs = {}, files = {}, nativeLeaves = {}, ciJobs = {}, discussions = {}, findings = {} },
 		mrNotice = "",
@@ -201,7 +206,7 @@ local def: BlockDef<MissionState> = {
 			state.mrPanel.selectedProjectId = tostring(saved.selectedProjectId)
 		end
 		store:initBlock(state, cx, args, saved)
-		if state.activeTab == "mr" then
+		if state.activeTab == "mr" and viewModel.hasCapability(state, "gitops") then
 			refreshMrFromCore(state, cx)
 		end
 		return state
@@ -256,6 +261,11 @@ local def: BlockDef<MissionState> = {
 			gateNotes = state.gateNotes or {},
 			loading = state.loading == true,
 			lastError = state.lastError,
+			capabilities = state.capabilities or {},
+			availableDrivers = state.availableDrivers or {},
+			capabilitiesLoaded = state.capabilitiesLoaded == true,
+			capabilityManifest = state.capabilityManifest,
+			capabilitiesError = state.capabilitiesError,
 			summary = summary,
 			launchForm = state.launchForm or { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" },
 			launchResult = state.launchResult,
@@ -287,7 +297,7 @@ local def: BlockDef<MissionState> = {
 		if store ~= nil then
 			store:event(state, ev, cx)
 		end
-		if state.activeTab == "mr" and (prevTab ~= "mr" or name == "refresh") then
+		if state.activeTab == "mr" and (prevTab ~= "mr" or name == "refresh") and viewModel.hasCapability(state, "gitops") then
 			refreshMrFromCore(state, cx)
 		end
 	end,

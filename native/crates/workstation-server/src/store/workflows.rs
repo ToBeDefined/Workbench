@@ -9,15 +9,14 @@ impl Store {
         parent_id: &str,
     ) -> std::collections::HashMap<String, (String, i64)> {
         let p = parent_id.to_string();
-        self.db.read(move |conn| -> anyhow::Result<std::collections::HashMap<String, (String, i64)>> {
-            let mut stmt = conn.prepare(
-                "SELECT t.id, t.status, (SELECT COUNT(*) FROM gates g WHERE g.task_id=t.id AND g.status='open') FROM tasks t WHERE t.parent_task_id=?1 LIMIT 500"
-            )?;
-            let rows = stmt.query_map(params![p], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, i64>(2)?))))?;
-            let mut out = std::collections::HashMap::new();
-            for r in rows.flatten() { out.insert(r.0, r.1); }
-            Ok(out)
-        }).await.unwrap_or_default()
+        self.db
+            .read(
+                move |conn| -> anyhow::Result<std::collections::HashMap<String, (String, i64)>> {
+                    Ok(child_runtime_map_conn(conn, &p)?)
+                },
+            )
+            .await
+            .unwrap_or_default()
     }
 
     pub async fn set_task_mobile_spec(&self, task_id: &str, spec_json: &str) -> RpcResult<()> {
@@ -300,6 +299,101 @@ pub(super) fn list_child_open_gates_conn(
     let mut out = Vec::new();
     for r in rows.flatten() {
         out.push(r);
+    }
+    Ok(out)
+}
+
+pub(super) struct WorkflowTaskSpecsRow {
+    pub workflow_spec: Option<Value>,
+    pub raw_layout: Value,
+    pub source_template_id: Option<String>,
+    pub source_template_version: Option<i64>,
+    pub has_parent_mobile: bool,
+}
+
+pub(super) fn get_workflow_task_specs_conn(
+    conn: &Connection,
+    task_id: &str,
+) -> rusqlite::Result<WorkflowTaskSpecsRow> {
+    let row = conn
+        .query_row(
+            "SELECT workflow_spec_json, layout_json, source_template_id, source_template_version, mobile_spec_json FROM task_specs WHERE task_id=?1",
+            params![task_id],
+            |r| {
+                let wj: Option<String> = r.get(0)?;
+                let lj: Option<String> = r.get(1)?;
+                let source_template_id: Option<String> = r.get(2)?;
+                let source_template_version: Option<i64> = r.get(3)?;
+                let mj: Option<String> = r.get(4)?;
+                Ok(WorkflowTaskSpecsRow {
+                    workflow_spec: wj.and_then(|s| serde_json::from_str(&s).ok()),
+                    raw_layout: lj
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_else(|| json!({})),
+                    source_template_id,
+                    source_template_version,
+                    has_parent_mobile: mj
+                        .and_then(|s| {
+                            serde_json::from_str::<crate::mobile::MobileVerifySpec>(&s).ok()
+                        })
+                        .is_some(),
+                })
+            },
+        )
+        .optional()?;
+    Ok(row.unwrap_or_else(|| WorkflowTaskSpecsRow {
+        workflow_spec: None,
+        raw_layout: json!({}),
+        source_template_id: None,
+        source_template_version: None,
+        has_parent_mobile: false,
+    }))
+}
+
+pub(super) fn get_workflow_spec_conn(
+    conn: &Connection,
+    task_id: &str,
+) -> rusqlite::Result<Option<Value>> {
+    let row: Option<Option<String>> = conn
+        .query_row(
+            "SELECT workflow_spec_json FROM task_specs WHERE task_id=?1",
+            params![task_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(row.flatten().and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+pub(super) fn get_workflow_graph_version_conn(
+    conn: &Connection,
+    task_id: &str,
+) -> rusqlite::Result<i64> {
+    let row: Option<Option<i64>> = conn
+        .query_row(
+            "SELECT workflow_graph_version FROM tasks WHERE id=?1",
+            params![task_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(row.flatten().unwrap_or(1))
+}
+
+pub(super) fn child_runtime_map_conn(
+    conn: &Connection,
+    parent_id: &str,
+) -> rusqlite::Result<std::collections::HashMap<String, (String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.status, (SELECT COUNT(*) FROM gates g WHERE g.task_id=t.id AND g.status='open') FROM tasks t WHERE t.parent_task_id=?1 LIMIT 500",
+    )?;
+    let rows = stmt.query_map(params![parent_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            (r.get::<_, String>(1)?, r.get::<_, i64>(2)?),
+        ))
+    })?;
+    let mut out = std::collections::HashMap::new();
+    for r in rows.flatten() {
+        out.insert(r.0, r.1);
     }
     Ok(out)
 }

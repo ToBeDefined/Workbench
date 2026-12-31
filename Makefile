@@ -47,6 +47,8 @@ test: build
 preflight: fmt-check
 	bash scripts/architecture-guard.sh
 	$(CARGO) test --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --locked
+	$(CARGO) check --manifest-path native/Cargo.toml -p workstation-server --all-targets --locked
+	$(CARGO) test --manifest-path native/Cargo.toml -p workstation-server --lib gitops --locked
 	$(CARGO) test --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core --locked
 
 verify:

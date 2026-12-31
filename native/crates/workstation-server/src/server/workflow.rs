@@ -71,10 +71,12 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .get("taskId")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    let gv = state.store.get_workflow_graph_version(tid).await;
-                    Ok(
-                        json!({ "nodes": state.store.list_workflow_nodes(tid).await, "spec": state.store.get_workflow_spec(tid).await, "graphVersion": gv }),
-                    )
+                    let snap = state.store.get_workflow_nodes_snapshot(tid).await?;
+                    Ok(json!({
+                        "nodes": snap.nodes,
+                        "spec": snap.spec,
+                        "graphVersion": snap.graph_version,
+                    }))
                 }
 
                 "workflow.getGraph" => {
@@ -83,89 +85,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .get("taskId")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    let task = state
-                        .store
-                        .get_task(tid)
-                        .await?
-                        .ok_or_else(|| RpcError::not_found("task not found"))?;
-                    let gv = state.store.get_workflow_graph_version(tid).await;
-                    if task.mode != "workflow" {
-                        let resp = workstation_protocol::GetGraphResp {
-                            task_id: tid.to_string(),
-                            mode: task.mode,
-                            supported: false,
-                            graph_version: gv,
-                            max_parallel: 0,
-                            name: String::new(),
-                            verify_commands: vec![],
-                            cwd: String::new(),
-                            has_parent_mobile: false,
-                            spec: None,
-                            layout: json!({}),
-                            source_template_id: None,
-                            source_template_version: None,
-                            layers: vec![],
-                            nodes: vec![],
-                        };
-                        return serde_json::to_value(resp).map_err(|e| {
-                            RpcError::internal(format!("getGraph 序列化失败: {}", e))
-                        });
-                    }
-                    let spec_val = state.store.get_workflow_spec(tid).await.unwrap_or_else(|| {
-                        serde_json::to_value(crate::workflow::builtin_workflow_with_verify(
-                            &task.objective,
-                            None,
-                            &task.verify_commands,
-                        ))
-                        .unwrap_or(Value::Null)
-                    });
-                    let mut spec: crate::workflow::WorkflowSpec = serde_json::from_value(spec_val)
-                        .map_err(|e| {
-                            RpcError::internal(format!("workflowSpec parse failed: {}", e))
-                        })?;
-                    spec.graph_version = gv;
-                    let runtime_rows = state.store.list_workflow_nodes(tid).await;
-                    let child_map = state.store.child_runtime_map(tid).await;
-                    let dto_nodes = crate::workflow::merge_workflow_nodes_dtos(
-                        &spec,
-                        &runtime_rows,
-                        &child_map,
-                    );
-                    let (raw_layout, src_tpl_id, src_tpl_ver) =
-                        state.store.get_workflow_layout_and_origin(tid).await;
-                    let has_layout_nodes = raw_layout
-                        .get("nodes")
-                        .and_then(Value::as_object)
-                        .map(|m| !m.is_empty())
-                        .unwrap_or(false);
-                    let layout = if has_layout_nodes {
-                        crate::workflow_templates::complete_layout(Some(&raw_layout), &spec)
-                    } else {
-                        crate::workflow_templates::complete_layout(None, &spec)
-                    };
-                    let layers = crate::workflow::topo_layers(&spec);
-                    let max_parallel = spec.max_parallel.unwrap_or(3);
-                    let name = spec.name.clone().unwrap_or_default();
-                    let has_mobile = state.store.get_task_mobile_spec(tid).await.is_some();
-                    let resp = workstation_protocol::GetGraphResp {
-                        task_id: tid.to_string(),
-                        mode: task.mode,
-                        supported: true,
-                        graph_version: gv,
-                        max_parallel,
-                        name,
-                        verify_commands: task.verify_commands,
-                        cwd: task.effective_cwd,
-                        has_parent_mobile: has_mobile,
-                        spec: Some(spec),
-                        layout,
-                        source_template_id: src_tpl_id,
-                        source_template_version: src_tpl_ver,
-                        layers,
-                        nodes: dto_nodes,
-                    };
-                    serde_json::to_value(resp)
-                        .map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)))
+                    crate::read_model::build_workflow_graph(state, tid).await
                 }
 
                 "workflow.mutate" => {

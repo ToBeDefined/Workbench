@@ -89,6 +89,17 @@ jobs:
             -p workstation-desktop-core \
             --locked
 
+      - name: Check workstation-server and run gitops unit tests on Linux
+        run: |
+          cargo check --manifest-path native/Cargo.toml \
+            -p workstation-server \
+            --all-targets \
+            --locked
+          cargo test --manifest-path native/Cargo.toml \
+            -p workstation-server \
+            --lib gitops \
+            --locked
+
   native-and-desktop:
     name: Full macOS verification
     needs: preflight
