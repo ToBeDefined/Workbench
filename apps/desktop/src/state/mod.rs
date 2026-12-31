@@ -74,6 +74,8 @@ impl<T> LoadState<T> {
 pub type PendingGate = workstation_desktop_core::GatePendingAction;
 
 const MAX_NOTIFIED_EVENTS: usize = 512;
+pub const FALLBACK_POLL_INTERVAL_MS: u64 = 3_000;
+pub const HEALTHY_PUSH_POLL_INTERVAL_MS: u64 = 20_000;
 
 #[derive(Default)]
 pub struct EventDedup {
@@ -125,6 +127,8 @@ pub struct StoreInfra {
     pub conn_epoch: AtomicU64,
     pub transport_gen: AtomicU64,
     pub domain_sub_epoch: AtomicU64,
+    pub domain_push_active_epoch: AtomicU64,
+    pub hub_push_active_epoch: AtomicU64,
     pub stream_sub_keys: Mutex<std::collections::HashSet<String>>,
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
@@ -173,14 +177,14 @@ pub struct Store {
     pub active_tab: Signal<String>,
     pub sidebar_open: Signal<bool>,
     pub selected_id: Signal<String>,
-    pub overview: Signal<Overview>,
+    pub overview: Signal<Arc<Overview>>,
     pub overview_state: Signal<LoadState<()>>,
     pub task_search: Signal<String>,
     pub task_filter: Signal<String>,
     pub board_filter: Signal<String>,
     pub utility_open: Signal<bool>,
 
-    pub ledger: Signal<Mission>,
+    pub ledger: Signal<Arc<Mission>>,
     pub ledger_state: Signal<LoadState<()>>,
     pub detail_tab: Signal<String>,
     pub timeline: Signal<Arc<Vec<Arc<TimelineItem>>>>,
@@ -455,6 +459,8 @@ impl Store {
             conn_epoch: AtomicU64::new(1),
             transport_gen: AtomicU64::new(1),
             domain_sub_epoch: AtomicU64::new(0),
+            domain_push_active_epoch: AtomicU64::new(0),
+            hub_push_active_epoch: AtomicU64::new(0),
             stream_sub_keys: Mutex::new(std::collections::HashSet::new()),
             last_poll_ms: AtomicU64::new(0),
             last_shot_req: Mutex::new(String::new()),
@@ -500,14 +506,14 @@ impl Store {
             active_tab: signal("task".to_string()),
             sidebar_open: signal(true),
             selected_id: signal(String::new()),
-            overview: signal(Overview::default()),
+            overview: signal(Arc::new(Overview::default())),
             overview_state: signal(LoadState::Idle),
             task_search: signal(String::new()),
             task_filter: signal("all".to_string()),
             board_filter: signal("all".to_string()),
             utility_open: signal(false),
 
-            ledger: signal(Mission::default()),
+            ledger: signal(Arc::new(Mission::default())),
             ledger_state: signal(LoadState::Idle),
             detail_tab: signal("session".to_string()),
             timeline: signal(Arc::new(Vec::<Arc<TimelineItem>>::new())),
@@ -779,6 +785,7 @@ impl Store {
     pub fn start_engine_loops_with(&self, transport: Arc<dyn RpcTransport>) {
         self.start_intervals_only();
         self.infra.transport_gen.fetch_add(1, Ordering::SeqCst);
+        self.reset_push_health();
         self.close_active_transports();
         self.infra.transport.lock().unwrap().replace(transport);
         self.connected.set(true);
@@ -918,6 +925,7 @@ impl Store {
                     }
                 }
                 ConnectionEvent::Failed { error } => {
+                    self.reset_push_health();
                     let prev_err = self.last_conn_error.get();
                     self.last_conn_error.set(error.clone());
                     let mode = self.conn_mode.get();
@@ -937,6 +945,7 @@ impl Store {
                     }
                 }
                 ConnectionEvent::Disconnected { reason } => {
+                    self.reset_push_health();
                     self.connected.set(false);
                     self.set_dock_badge(0);
                     if let Some(r) = reason
@@ -957,6 +966,7 @@ impl Store {
             if conn {
                 self.last_conn_error.set(String::new());
             } else {
+                self.reset_push_health();
                 self.set_dock_badge(0);
             }
         }
@@ -986,6 +996,7 @@ impl Store {
         if out.opened {
             self.connected.set(true);
             let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            self.reset_push_health();
             self.capabilities.update(|cap| {
                 workstation_desktop_core::reduce_capabilities(
                     cap,
@@ -1059,13 +1070,51 @@ impl Store {
         }
     }
 
-    fn tick_poll_fallback(&self) {
-        if !self.connected.get() {
+    pub(crate) fn reset_push_health(&self) {
+        self.infra
+            .domain_push_active_epoch
+            .store(0, Ordering::SeqCst);
+        self.infra.hub_push_active_epoch.store(0, Ordering::SeqCst);
+    }
+
+    pub fn push_streams_healthy(&self) -> bool {
+        let epoch = self.infra.conn_epoch.load(Ordering::SeqCst);
+        epoch > 0
+            && self.infra.domain_push_active_epoch.load(Ordering::SeqCst) == epoch
+            && self.infra.hub_push_active_epoch.load(Ordering::SeqCst) == epoch
+    }
+
+    pub fn poll_fallback_interval_ms(&self) -> u64 {
+        if self.push_streams_healthy() {
+            HEALTHY_PUSH_POLL_INTERVAL_MS
+        } else {
+            FALLBACK_POLL_INTERVAL_MS
+        }
+    }
+
+    pub fn should_skip_fallback_ledger_poll(&self, selected_id: &str) -> bool {
+        if selected_id.is_empty() {
+            return true;
+        }
+        let ledger = self.ledger.get_untracked();
+        if ledger.task.id == selected_id && !ledger.task.status.is_empty() {
+            let terminal = is_terminal_task_status(&ledger.task.status)
+                || matches!(
+                    ledger.task.status.as_str(),
+                    "stagnated" | "budget_exhausted"
+                );
+            return terminal && !ledger.steer_queue.turn_in_flight;
+        }
+        false
+    }
+
+    pub fn tick_poll_fallback(&self) {
+        if !self.connected.get_untracked() {
             return;
         }
         let now = now_ms();
         let last_poll = self.infra.last_poll_ms.load(Ordering::SeqCst);
-        if now.saturating_sub(last_poll) < 3000 {
+        if now.saturating_sub(last_poll) < self.poll_fallback_interval_ms() {
             return;
         }
         if self.infra.dirty_overview.load(Ordering::SeqCst)
@@ -1076,7 +1125,11 @@ impl Store {
         }
         self.infra.last_poll_ms.store(now, Ordering::SeqCst);
         self.refresh_overview();
-        if self.active_tab.get() == "task" && !self.selected_id.get().is_empty() {
+        let sel = self.selected_id.get_untracked();
+        if self.active_tab.get_untracked() == "task"
+            && !sel.is_empty()
+            && !self.should_skip_fallback_ledger_poll(&sel)
+        {
             self.refresh_ledger();
         }
     }
@@ -1133,7 +1186,14 @@ impl Store {
                             })
                             .await
                             {
-                                Ok(Ok(_)) => {}
+                                Ok(Ok(_)) => {
+                                    if st_err.infra.conn_epoch.load(Ordering::SeqCst) == epoch {
+                                        st_err
+                                            .infra
+                                            .domain_push_active_epoch
+                                            .store(epoch, Ordering::SeqCst);
+                                    }
+                                }
                                 Ok(Err(e)) => {
                                     log::warn!(
                                         "bridge.subscribe failed (will retry on reconnect): {e}"
@@ -1144,10 +1204,22 @@ impl Store {
                                         Ordering::SeqCst,
                                         Ordering::SeqCst,
                                     );
+                                    let _ = st_err.infra.domain_push_active_epoch.compare_exchange(
+                                        epoch,
+                                        0,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    );
                                 }
                                 Err(e) => {
                                     log::warn!("bridge.subscribe task error: {e}");
                                     let _ = st_err.infra.domain_sub_epoch.compare_exchange(
+                                        epoch,
+                                        0,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    );
+                                    let _ = st_err.infra.domain_push_active_epoch.compare_exchange(
                                         epoch,
                                         0,
                                         Ordering::SeqCst,
@@ -1163,10 +1235,23 @@ impl Store {
                 "live.subscribe",
                 json!({"channel": "workstation_hub_push", "topic": "overview"}),
                 10,
-                |_st, res| {
-                    if let Err(e) = res {
+                move |st, res| match res {
+                    Ok(_) => {
+                        if st.infra.conn_epoch.load(Ordering::SeqCst) == epoch {
+                            st.infra
+                                .hub_push_active_epoch
+                                .store(epoch, Ordering::SeqCst);
+                        }
+                    }
+                    Err(e) => {
                         log::warn!(
                             "live.subscribe(overview) failed (will retry on reconnect): {e}"
+                        );
+                        let _ = st.infra.hub_push_active_epoch.compare_exchange(
+                            epoch,
+                            0,
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
                         );
                     }
                 },
@@ -1282,7 +1367,7 @@ impl Store {
                 out.push(t.to_string());
             }
         }
-        for m in self.overview.get().missions {
+        for m in &self.overview.get().missions {
             let dir = if !m.effective_cwd.trim().is_empty() {
                 m.effective_cwd.trim()
             } else {
@@ -1350,6 +1435,7 @@ impl Store {
         self.local_socket_input.set(path.clone());
         *self.infra.last_seen_seq.lock().unwrap() = 0;
         self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+        self.reset_push_health();
         self.infra.stream_sub_keys.lock().unwrap().clear();
 
         let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1430,6 +1516,7 @@ impl Store {
         self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
         *self.infra.last_seen_seq.lock().unwrap() = 0;
         self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+        self.reset_push_health();
         self.infra.stream_sub_keys.lock().unwrap().clear();
         self.infra
             .pending_connect_notice
@@ -1592,4 +1679,338 @@ pub fn now_ms() -> u64 {
 
 pub fn pty_spawn(cwd: &str, cols: u16, rows: u16) -> std::io::Result<Arc<PtySession>> {
     PtySession::spawn_shell(cwd, cols, rows)
+}
+
+#[cfg(test)]
+mod signal_perf_tests {
+    use super::*;
+    use crate::views::task_nav::{filter_missions, has_matching_mission};
+    use crate::views::task_workspace::{current_task_lifecycle_state, pipeline_now};
+    use nsh_core::element::Size;
+    use nsh_engine::{Clock, EngineConfig, Root};
+    use nsh_testing::Headless;
+    use std::sync::OnceLock;
+    use std::sync::atomic::AtomicUsize;
+
+    fn make_large_overview(mission_count: usize) -> Overview {
+        let missions = (0..mission_count)
+            .map(|i| TaskSummary {
+                id: format!("task_{i:03}"),
+                title: format!("Autonomous mission #{i}"),
+                objective: format!("Refactor subsystem {i} with full verification"),
+                status: if i % 5 == 0 {
+                    "waiting_gate".to_string()
+                } else if i % 3 == 0 {
+                    "running".to_string()
+                } else {
+                    "done".to_string()
+                },
+                mode: "autonomy".to_string(),
+                driver_kind: "omp-rpc".to_string(),
+                autonomy_profile: "A2".to_string(),
+                spent_usd: 0.05 * (i as f64),
+                attempt: 1,
+                max_attempts: 4,
+                updated_at: 10_000 + i as i64,
+                cwd: format!("/workspace/repo_{i}"),
+                effective_cwd: format!("/workspace/repo_{i}"),
+                phase_text: "running checks".to_string(),
+                archived_at: if i >= mission_count.saturating_sub(5) {
+                    Some(12_000)
+                } else {
+                    None
+                },
+                ..TaskSummary::default()
+            })
+            .collect();
+        Overview {
+            attention: AttentionBlock::default(),
+            missions,
+            open_gates: Vec::new(),
+            stats: OverviewStats {
+                active_tasks: 30,
+                open_gates: 20,
+                done_tasks: 50,
+                failed_tasks: 0,
+                attention_count: 20,
+            },
+        }
+    }
+
+    fn make_large_mission(task_id: &str, checkpoint_count: usize) -> Mission {
+        let checkpoints = (0..checkpoint_count)
+            .map(|i| Checkpoint {
+                id: format!("cp_{i:03}"),
+                task_id: task_id.to_string(),
+                run_id: format!("run_{i:03}"),
+                attempt: (i + 1) as i64,
+                tree_oid: format!("oid_{i:03}"),
+                tree_hash: format!("hash_{i:03}"),
+                ref_name: format!("refs/workstation/{i}"),
+                created_at: 20_000 + i as i64,
+            })
+            .collect();
+        Mission {
+            task: TaskRecord {
+                id: task_id.to_string(),
+                title: "Large 50-checkpoint mission".to_string(),
+                objective: "Benchmark Arc signal sharing".to_string(),
+                status: "running".to_string(),
+                mode: "autonomy".to_string(),
+                driver_kind: "omp-rpc".to_string(),
+                cwd: "/workspace/repo_0".to_string(),
+                effective_cwd: "/workspace/repo_0".to_string(),
+                isolation_mode: "in-place".to_string(),
+                autonomy_profile: "A2".to_string(),
+                attempt: 2,
+                max_attempts: 4,
+                ..TaskRecord::default()
+            },
+            mode: "autonomy".to_string(),
+            phase_text: "Executing verification".to_string(),
+            is_git_repo: true,
+            checkpoints,
+            mobile_runs: vec![MobileRun {
+                id: "mrun_1".to_string(),
+                task_id: task_id.to_string(),
+                platform: "ios".to_string(),
+                status: "passed".to_string(),
+                passed: true,
+                summary: "iOS smoke passed".to_string(),
+                ..MobileRun::default()
+            }],
+            ..Mission::default()
+        }
+    }
+
+    struct StaticFixtureTransport {
+        overview_json: Value,
+        mission_json: Value,
+    }
+
+    impl RpcTransport for StaticFixtureTransport {
+        fn call(
+            &self,
+            method: &str,
+            _params: Value,
+            _timeout: Duration,
+        ) -> Result<Value, RpcError> {
+            match method {
+                "workstation.overview" => Ok(self.overview_json.clone()),
+                "workstation.mission" => Ok(self.mission_json.clone()),
+                "context.events" => Ok(json!({"events": []})),
+                "bridge.subscribe" | "live.subscribe" => Ok(json!({"ok": true})),
+                _ => Ok(json!({})),
+            }
+        }
+        fn is_connected(&self) -> bool {
+            true
+        }
+        fn kind_label(&self) -> String {
+            "static-fixture".to_string()
+        }
+        fn endpoint_label(&self) -> String {
+            "mock://static-fixture".to_string()
+        }
+        fn close(&self) {}
+    }
+
+    #[derive(Default)]
+    struct PerfCounters {
+        ov_writes: AtomicUsize,
+        ov_state_writes: AtomicUsize,
+        ledger_writes: AtomicUsize,
+        ledger_state_writes: AtomicUsize,
+        mobile_writes: AtomicUsize,
+        lifecycle_fires: AtomicUsize,
+    }
+
+    type StoreAction = Box<dyn FnOnce(&Store) + Send + 'static>;
+
+    fn perf_counters() -> &'static PerfCounters {
+        static COUNTERS: OnceLock<PerfCounters> = OnceLock::new();
+        COUNTERS.get_or_init(PerfCounters::default)
+    }
+
+    fn perf_action_slot() -> &'static Mutex<Option<StoreAction>> {
+        static SLOT: OnceLock<Mutex<Option<StoreAction>>> = OnceLock::new();
+        SLOT.get_or_init(|| Mutex::new(None))
+    }
+
+    #[component]
+    fn PerfRoot() -> impl IntoElement {
+        let ov_fixture = make_large_overview(100);
+        let mission_fixture = make_large_mission("task_000", 50);
+        let transport = Arc::new(StaticFixtureTransport {
+            overview_json: serde_json::to_value(&ov_fixture).unwrap(),
+            mission_json: serde_json::to_value(&mission_fixture).unwrap(),
+        });
+        let st = Store::with_transport(transport);
+        let c = perf_counters();
+
+        let st_ov = st.clone();
+        effect(move || {
+            let _ = st_ov.overview.get();
+            c.ov_writes.fetch_add(1, Ordering::SeqCst);
+        });
+        let st_ovs = st.clone();
+        effect(move || {
+            let _ = st_ovs.overview_state.get();
+            c.ov_state_writes.fetch_add(1, Ordering::SeqCst);
+        });
+        let st_l = st.clone();
+        effect(move || {
+            let _ = st_l.ledger.get();
+            c.ledger_writes.fetch_add(1, Ordering::SeqCst);
+        });
+        let st_ls = st.clone();
+        effect(move || {
+            let _ = st_ls.ledger_state.get();
+            c.ledger_state_writes.fetch_add(1, Ordering::SeqCst);
+        });
+        let st_m = st.clone();
+        effect(move || {
+            let _ = st_m.mobile_runs.get();
+            c.mobile_writes.fetch_add(1, Ordering::SeqCst);
+        });
+        let st_lc = st.clone();
+        effect(move || {
+            let _ = current_task_lifecycle_state(&st_lc);
+            c.lifecycle_fires.fetch_add(1, Ordering::SeqCst);
+        });
+
+        let st_act = st.clone();
+        view().w_full().h_full().child(
+            nsh_base::button()
+                .test_id("btn-perf-action")
+                .on_press(move || {
+                    if let Some(act) = perf_action_slot().lock().unwrap().take() {
+                        act(&st_act);
+                    }
+                })
+                .child(text("run")),
+        )
+    }
+
+    fn run_on_perf(app: &mut Headless, f: impl FnOnce(&Store) + Send + 'static) {
+        *perf_action_slot().lock().unwrap() = Some(Box::new(f));
+        app.press("id:btn-perf-action")
+            .expect("press perf action button");
+        app.settle();
+    }
+
+    fn pump_perf(app: &mut Headless) {
+        for _ in 0..8 {
+            app.run_for(Duration::from_millis(40)).ok();
+            app.settle();
+            std::thread::sleep(Duration::from_millis(12));
+        }
+    }
+
+    #[test]
+    fn arc_signals_eq_guards_and_view_helpers_avoid_clone_churn() {
+        let mut cfg = EngineConfig::new(Root::of::<PerfRoot>());
+        cfg.viewport = Size::new(px(800.0), px(600.0));
+        cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+        let mut app = Headless::start(cfg).expect("start headless instrumentation harness");
+        app.first_render().expect("first render");
+
+        // Initial load transitions Idle -> Loading -> Ready and populates Arc snapshots.
+        run_on_perf(&mut app, |st| {
+            st.selected_id.set("task_000".to_string());
+            st.refresh_overview();
+            st.refresh_ledger();
+        });
+        pump_perf(&mut app);
+
+        let ov_arc_slot: Arc<Mutex<Option<Arc<Overview>>>> = Arc::new(Mutex::new(None));
+        let ledger_arc_slot: Arc<Mutex<Option<Arc<Mission>>>> = Arc::new(Mutex::new(None));
+        let ov_s = ov_arc_slot.clone();
+        let l_s = ledger_arc_slot.clone();
+        run_on_perf(&mut app, move |st| {
+            assert_eq!(st.overview.get_untracked().missions.len(), 100);
+            assert_eq!(st.ledger.get_untracked().checkpoints.len(), 50);
+            assert_eq!(st.overview_state.get_untracked(), LoadState::Ready(()));
+            assert_eq!(st.ledger_state.get_untracked(), LoadState::Ready(()));
+            *ov_s.lock().unwrap() = Some(st.overview.get_untracked());
+            *l_s.lock().unwrap() = Some(st.ledger.get_untracked());
+        });
+
+        let c = perf_counters();
+        let base_ov_writes = c.ov_writes.load(Ordering::SeqCst);
+        let base_ov_state_writes = c.ov_state_writes.load(Ordering::SeqCst);
+        let base_ledger_writes = c.ledger_writes.load(Ordering::SeqCst);
+        let base_ledger_state_writes = c.ledger_state_writes.load(Ordering::SeqCst);
+        let base_mobile_writes = c.mobile_writes.load(Ordering::SeqCst);
+
+        // Repeat 5 identical polls: zero signal writes and identical Arc allocations.
+        for _ in 0..5 {
+            run_on_perf(&mut app, |st| {
+                st.refresh_overview();
+                st.refresh_ledger();
+            });
+            pump_perf(&mut app);
+        }
+
+        let ov_before = ov_arc_slot.lock().unwrap().clone().unwrap();
+        let ledger_before = ledger_arc_slot.lock().unwrap().clone().unwrap();
+
+        let ov_chk = ov_before.clone();
+        let l_chk = ledger_before.clone();
+        run_on_perf(&mut app, move |st| {
+            assert!(Arc::ptr_eq(&st.overview.get_untracked(), &ov_chk));
+            assert!(Arc::ptr_eq(&st.ledger.get_untracked(), &l_chk));
+
+            // Verify O(1) Arc handle sharing across repeated reads and helpers.
+            for _ in 0..25 {
+                let ov_read = st.overview.get_untracked();
+                let ledger_read = st.ledger.get_untracked();
+                assert!(Arc::ptr_eq(&ov_read, &ov_chk));
+                assert!(Arc::ptr_eq(&ledger_read, &l_chk));
+                let stages = pipeline_now(st);
+                assert_eq!(stages[0], crate::store_logic::StageState::Done);
+                assert!(st.checkpoint_by_id("cp_049").is_some());
+            }
+
+            // Verify has_matching_mission matches !filter_missions().is_empty() across filters and search queries.
+            for filter in ["all", "active", "gates", "archived"] {
+                st.task_filter.set(filter.to_string());
+                for query in ["", "mission #42", "nonexistent-xyz-query"] {
+                    st.task_search.set(query.to_string());
+                    assert_eq!(
+                        has_matching_mission(st),
+                        !filter_missions(st).is_empty(),
+                        "has_matching_mission mismatch for filter={filter} query={query}"
+                    );
+                }
+            }
+        });
+
+        assert_eq!(c.ov_writes.load(Ordering::SeqCst), base_ov_writes);
+        assert_eq!(
+            c.ov_state_writes.load(Ordering::SeqCst),
+            base_ov_state_writes
+        );
+        assert_eq!(c.ledger_writes.load(Ordering::SeqCst), base_ledger_writes);
+        assert_eq!(
+            c.ledger_state_writes.load(Ordering::SeqCst),
+            base_ledger_state_writes
+        );
+        assert_eq!(c.mobile_writes.load(Ordering::SeqCst), base_mobile_writes);
+
+        // Verify current_task_lifecycle_state does NOT subscribe to st.overview when ledger matches selected_id.
+        let lc_before_unrelated_ov = c.lifecycle_fires.load(Ordering::SeqCst);
+        let ov_clone_base = ov_before.clone();
+        run_on_perf(&mut app, move |st| {
+            let mut modified_ov = (*ov_clone_base).clone();
+            modified_ov.stats.active_tasks += 1;
+            st.overview.set(Arc::new(modified_ov));
+        });
+        app.settle();
+        assert_eq!(
+            c.lifecycle_fires.load(Ordering::SeqCst),
+            lc_before_unrelated_ov,
+            "current_task_lifecycle_state should not re-run on unrelated overview updates when ledger has selected task"
+        );
+    }
 }

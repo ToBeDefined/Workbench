@@ -761,6 +761,8 @@ async fn start_omp_tasks(
     let stdin_w = stdin_shared.clone();
     let turn_epoch = Arc::new(AtomicU64::new(0));
     let turn_epoch_w = turn_epoch.clone();
+    let closing = Arc::new(AtomicBool::new(false));
+    let closing_w = closing.clone();
 
     // Writer loop
     let ev_tx_w = ev_tx.clone();
@@ -828,6 +830,8 @@ async fn start_omp_tasks(
                 }
                 DriverCmd::ReplyAcp { .. } | DriverCmd::ReplyAcpError { .. } => {}
                 DriverCmd::Close => {
+                    closing_w.store(true, Ordering::SeqCst);
+                    turn_epoch_w.fetch_add(1, Ordering::SeqCst);
                     let _ = call_rpc(&stdin_w, &pending_w, json!({ "type": "abort" }), 1500).await;
                     break;
                 }
@@ -1004,6 +1008,7 @@ async fn start_omp_tasks(
                     if f.get("sessionSettled")
                         .and_then(Value::as_bool)
                         .unwrap_or(false)
+                        && !closing.load(Ordering::SeqCst)
                     {
                         let pid = f.get("id").and_then(Value::as_str).map(|s| s.to_string());
                         let _ = ev_tx.send(AgentEvent::TurnSettled {
@@ -1014,9 +1019,10 @@ async fn start_omp_tasks(
                     }
                 }
                 "session_settled"
-                    if settle_check_in_flight
-                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_ok() =>
+                    if !closing.load(Ordering::SeqCst)
+                        && settle_check_in_flight
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok() =>
                 {
                     let stdin_c = stdin_shared.clone();
                     let pending_c = pending.clone();
@@ -1024,6 +1030,7 @@ async fn start_omp_tasks(
                     let outcome_c = last_prompt_outcome.clone();
                     let flag_c = settle_check_in_flight.clone();
                     let epoch_c = turn_epoch.clone();
+                    let closing_c = closing.clone();
                     let expected_epoch = turn_epoch.load(Ordering::SeqCst);
                     tokio::spawn(async move {
                         struct ResetFlag(Arc<AtomicBool>);
@@ -1056,9 +1063,12 @@ async fn start_omp_tasks(
                                         && q == 0
                                 }
                             }
-                            Err(_) => true,
+                            Err(e) => e.code == "TIMEOUT",
                         };
-                        if confirmed && epoch_c.load(Ordering::SeqCst) == expected_epoch {
+                        if confirmed
+                            && !closing_c.load(Ordering::SeqCst)
+                            && epoch_c.load(Ordering::SeqCst) == expected_epoch
+                        {
                             let (st, err) = outcome_c.lock().await.clone();
                             let _ = ev_tx_c.send(AgentEvent::TurnSettled {
                                 status: st,

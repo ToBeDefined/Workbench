@@ -152,15 +152,24 @@ impl SystemCommandRunner {
         }
         #[cfg(unix)]
         cmd.process_group(0);
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                return (
-                    -1,
-                    Vec::new(),
-                    format!("spawn {} failed: {}", program, e),
-                    false,
-                );
+        let mut child = {
+            let mut attempt = 0u8;
+            loop {
+                match cmd.spawn() {
+                    Ok(c) => break c,
+                    Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 5 => {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(5 * u64::from(attempt))).await;
+                    }
+                    Err(e) => {
+                        return (
+                            -1,
+                            Vec::new(),
+                            format!("spawn {} failed: {}", program, e),
+                            false,
+                        );
+                    }
+                }
             }
         };
         #[cfg(unix)]
