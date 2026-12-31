@@ -136,12 +136,30 @@ impl RpcCapabilityModule for MobileCapability {
                     } else {
                         return Err(RpcError::invalid("either taskId or spec is required"));
                     };
-                    let cwd_str = params
+                    let explicit_cwd = params
                         .get("cwd")
                         .and_then(Value::as_str)
-                        .map(|s| s.to_string())
-                        .or_else(|| task_rec.as_ref().map(|t| t.effective_cwd.clone()))
-                        .unwrap_or_else(|| ".".into());
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let cwd_p = if let Some(c) = explicit_cwd {
+                        crate::workspace::resolve_allowed_workspace_root(state, auth, c).await?
+                    } else if let Some(t) = task_rec.as_ref() {
+                        let eff = t.effective_cwd.trim();
+                        let wt_root = state.config.home.join("worktrees");
+                        if let (Ok(canon_eff), Ok(canon_wt)) =
+                            (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
+                            && canon_eff.starts_with(&canon_wt)
+                            && !crate::drivers::has_sensitive_dir_component(&canon_eff)
+                        {
+                            canon_eff
+                        } else {
+                            crate::workspace::resolve_allowed_workspace_root(state, auth, eff)
+                                .await?
+                        }
+                    } else {
+                        crate::workspace::resolve_allowed_workspace_root(state, auth, ".").await?
+                    };
+                    let cwd_str = cwd_p.to_string_lossy().into_owned();
                     let task_profile = task_rec
                         .as_ref()
                         .map(|t| t.autonomy_profile.as_str())
@@ -170,7 +188,6 @@ impl RpcCapabilityModule for MobileCapability {
                         tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
                     let st_c = state.store.clone();
                     let tools = crate::mobile::MobileToolBins::from(&state.config);
-                    let cwd_p = std::path::PathBuf::from(cwd_str);
                     if params
                         .get("background")
                         .and_then(Value::as_bool)
@@ -227,5 +244,101 @@ impl RpcCapabilityModule for MobileCapability {
                 ),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AppState;
+    use crate::server::registry::{local_test_auth, remote_test_auth};
+    use crate::store::test_launch_req;
+
+    #[tokio::test]
+    async fn mobile_runs_artifact_confinement_and_remote_verify_guard_work() {
+        let (dir, state) = AppState::for_test().await;
+        let (task, _) = state
+            .store
+            .create_task(&test_launch_req("mobile rpc test", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        state
+            .store
+            .insert_mobile_run(
+                "mr-1",
+                &task.id,
+                "ios",
+                "sim-1",
+                "passed",
+                "all checks passed",
+                &json!({ "id": "mr-1", "screenshots": [] }),
+            )
+            .await
+            .unwrap();
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+
+        let runs = MOBILE_CAPABILITY
+            .dispatch(&local_ctx, "mobile.runs", json!({ "taskId": task.id }))
+            .await
+            .unwrap();
+        assert_eq!(runs["runs"].as_array().unwrap().len(), 1);
+        assert_eq!(runs["runs"][0]["id"], "mr-1");
+
+        // Artifact serving enforces artifacts_dir confinement and .png extension.
+        let artifacts_dir = state.store.artifacts_dir();
+        std::fs::create_dir_all(&artifacts_dir).unwrap();
+        let png_path = artifacts_dir.join("shot.png");
+        std::fs::write(&png_path, b"fakepng").unwrap();
+
+        let served = MOBILE_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "mobile.artifact",
+                json!({ "path": png_path.to_string_lossy() }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(served["bytes"], 7);
+
+        let outside = dir.path().join("outside.png");
+        std::fs::write(&outside, b"nope").unwrap();
+        let escaped = MOBILE_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "mobile.artifact",
+                json!({ "path": outside.to_string_lossy() }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(escaped.code, "POLICY_DENIED");
+
+        // Remote mobile.verify rejects inline buildCommand override.
+        let remote_auth = remote_test_auth(&["task:submit"]);
+        let remote_ctx = RpcContext {
+            state: &state,
+            auth: &remote_auth,
+        };
+        let blocked = MOBILE_CAPABILITY
+            .dispatch(
+                &remote_ctx,
+                "mobile.verify",
+                json!({
+                    "taskId": task.id,
+                    "spec": {
+                        "platform": "ios",
+                        "appBundleId": "com.example.app",
+                        "buildCommand": "xcodebuild test"
+                    }
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(blocked.code, "POLICY_DENIED");
+        assert_eq!(blocked.reason_code.as_deref(), Some("local_only"));
     }
 }

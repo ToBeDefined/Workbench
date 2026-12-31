@@ -88,7 +88,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify Rust toolchain
         run: |
@@ -97,7 +97,7 @@ jobs:
           cargo fmt --version
           cargo clippy --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             native
@@ -124,7 +124,7 @@ jobs:
           - os: macos-26
             arch: arm64
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify runner architecture
         env:
@@ -141,7 +141,7 @@ jobs:
           rustc --version
           cargo --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native
 
@@ -213,7 +213,7 @@ jobs:
           ls -lh "$ARCHIVE"
 
       - name: Upload workstation-server artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: workstation-server-macos-${{ matrix.arch }}
           path: release-artifacts/workstation-server-macos-${{ matrix.arch }}.tar.gz
@@ -231,7 +231,7 @@ jobs:
           - os: macos-26
             arch: arm64
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify runner architecture
         env:
@@ -248,19 +248,141 @@ jobs:
           rustc --version
           cargo --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop
+
+      - name: Check Apple signing and notarization configuration
+        id: signing-config
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for var in \
+            APPLE_CERTIFICATE_P12_BASE64 \
+            APPLE_CERTIFICATE_PASSWORD \
+            APPLE_SIGNING_IDENTITY \
+            APPLE_ID \
+            APPLE_APP_SPECIFIC_PASSWORD \
+            APPLE_TEAM_ID; do
+            if [ -z "${!var:-}" ]; then
+              missing+=("$var")
+            fi
+          done
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "Apple Developer ID signing and notarization secrets are configured."
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::Missing required Apple signing/notarization secrets for tagged release (${GITHUB_REF}): ${missing[*]}" >&2
+            exit 1
+          else
+            echo "::warning::Missing Apple signing/notarization secrets (${missing[*]}) for ${GITHUB_EVENT_NAME} (${GITHUB_REF}); falling back to ad-hoc signing without notarization."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build locked workstation-desktop release binary
         run: cargo build --release --locked --manifest-path apps/desktop/Cargo.toml
 
-      - name: Assemble and verify Workstation.app bundle
+      - name: Import Developer ID certificate into ephemeral keychain
+        id: import-cert
+        if: steps.signing-config.outputs.enabled == 'true'
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SIGNING_DIR="${RUNNER_TEMP}/workstation-signing"
+          mkdir -p "$SIGNING_DIR"
+          chmod 700 "$SIGNING_DIR"
+
+          CERT_PATH="$SIGNING_DIR/certificate.p12"
+          KEYCHAIN_PATH="$SIGNING_DIR/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | tr -d '\r\n' | base64 --decode > "$CERT_PATH"
+          chmod 600 "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" \
+            "$KEYCHAIN_PATH"
+
+          existing_keychains=()
+          while IFS= read -r kc; do
+            kc="${kc#"${kc%%[![:space:]]*}"}"
+            kc="${kc%"${kc##*[![:space:]]}"}"
+            kc="${kc#\"}"
+            kc="${kc%\"}"
+            if [ -n "$kc" ]; then
+              existing_keychains+=("$kc")
+            fi
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" ${existing_keychains[@]+"${existing_keychains[@]}"}
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+          echo "keychain_path=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
+          echo "signing_dir=$SIGNING_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble and sign Workstation.app bundle
         env:
           NSH_SKIP_BUILD: "1"
           WORKSTATION_VERSION: ${{ needs.validate-version.outputs.version }}
           WORKSTATION_BUILD_NUMBER: ${{ github.run_number }}
-        run: bash apps/desktop/scripts/build-app.sh --release
+          SIGNING_ENABLED: ${{ steps.signing-config.outputs.enabled }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          SIGNING_KEYCHAIN: ${{ steps.import-cert.outputs.keychain_path }}
+        run: |
+          set -euo pipefail
+          if [ "$SIGNING_ENABLED" = "true" ]; then
+            CODESIGN_IDENTITY="$APPLE_SIGNING_IDENTITY" \
+            CODESIGN_ENTITLEMENTS="apps/desktop/assets/entitlements.plist" \
+            CODESIGN_KEYCHAIN="$SIGNING_KEYCHAIN" \
+              bash apps/desktop/scripts/build-app.sh --release
+          else
+            bash apps/desktop/scripts/build-app.sh --release
+          fi
+
+      - name: Notarize, staple, and assess Workstation.app
+        if: steps.signing-config.outputs.enabled == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGNING_DIR: ${{ steps.import-cert.outputs.signing_dir }}
+        run: |
+          set -euo pipefail
+          APP_PATH="dist/desktop/Workstation.app"
+          test -d "$APP_PATH"
+          NOTARY_ZIP="${SIGNING_DIR}/Workstation-notary.zip"
+          ditto -c -k --keepParent "$APP_PATH" "$NOTARY_ZIP"
+          xcrun notarytool submit "$NOTARY_ZIP" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          rm -f "$NOTARY_ZIP"
+          xcrun stapler staple "$APP_PATH"
+          xcrun stapler validate "$APP_PATH"
+          spctl --assess --type execute --verbose=4 "$APP_PATH"
 
       - name: Smoke-test Workstation.app binary
         run: |
@@ -280,11 +402,28 @@ jobs:
           ls -lh "$ARCHIVE"
 
       - name: Upload Workstation.app artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Workstation-macos-${{ matrix.arch }}
           path: release-artifacts/Workstation-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
+
+      - name: Clean up temporary signing keychain and certificate files
+        if: always()
+        env:
+          KEYCHAIN_PATH: ${{ steps.import-cert.outputs.keychain_path }}
+          SIGNING_DIR: ${{ steps.import-cert.outputs.signing_dir }}
+        run: |
+          set -euo pipefail
+          FALLBACK_DIR="${RUNNER_TEMP}/workstation-signing"
+          TARGET_KEYCHAIN="${KEYCHAIN_PATH:-$FALLBACK_DIR/signing.keychain-db}"
+          if [ -f "$TARGET_KEYCHAIN" ]; then
+            security delete-keychain "$TARGET_KEYCHAIN" || true
+          fi
+          if [ -n "${SIGNING_DIR:-}" ] && [ -d "$SIGNING_DIR" ]; then
+            rm -rf "$SIGNING_DIR"
+          fi
+          rm -rf "$FALLBACK_DIR"
 
   smoke-test-release:
     name: Smoke-test packaged release archives (macos-26 / arm64)
@@ -295,7 +434,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify runner architecture
         run: |
@@ -306,13 +445,13 @@ jobs:
           fi
 
       - name: Download workstation-server release archive
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: workstation-server-macos-arm64
           path: release-assets
 
       - name: Download Workstation.app release archive
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Workstation-macos-arm64
           path: release-assets
@@ -392,7 +531,7 @@ jobs:
       attestations: write
     steps:
       - name: Download release archives
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: release-assets
           merge-multiple: true
@@ -406,7 +545,7 @@ jobs:
           shasum -a 256 -c SHA256SUMS.txt
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             release-assets/*.tar.gz

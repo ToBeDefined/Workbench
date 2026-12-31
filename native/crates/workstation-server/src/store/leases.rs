@@ -42,13 +42,7 @@ impl Store {
     pub async fn list_registered_workspace_roots(&self) -> Vec<String> {
         self.db.read(move |conn| -> anyhow::Result<Vec<String>> {
             let mut stmt = conn.prepare(
-                "SELECT DISTINCT path FROM (
-                    SELECT cwd AS path FROM tasks WHERE cwd IS NOT NULL AND TRIM(cwd) != ''
-                    UNION
-                    SELECT effective_cwd AS path FROM tasks WHERE effective_cwd IS NOT NULL AND TRIM(effective_cwd) != ''
-                    UNION
-                    SELECT root_path AS path FROM pool_slots WHERE root_path IS NOT NULL AND TRIM(root_path) != ''
-                )"
+                "SELECT DISTINCT root_path FROM pool_slots WHERE root_path IS NOT NULL AND TRIM(root_path) != ''"
             )?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             let mut out = Vec::new();
@@ -285,5 +279,134 @@ impl Store {
             tx.commit()?;
             Ok(n as i64)
         }).await.map_err(RpcError::internal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{test_launch_req, test_store};
+
+    #[tokio::test]
+    async fn pool_slots_import_acquire_conflict_and_release_lifecycle() {
+        let (dir, store) = test_store().await;
+        let slot_a = dir.path().join("slot-a");
+        std::fs::create_dir_all(&slot_a).unwrap();
+        let slot_a_str = slot_a.to_string_lossy().to_string();
+
+        let slots = store
+            .import_pool_slots(vec![slot_a_str.clone()], vec!["alpha".into()], None)
+            .await
+            .unwrap();
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].label, "alpha");
+        assert_eq!(slots[0].state, "idle");
+
+        let (t1, _) = store
+            .create_task(&test_launch_req("holder 1", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        let (t2, _) = store
+            .create_task(&test_launch_req("holder 2", dir.path()), "autonomy")
+            .await
+            .unwrap();
+
+        let leased = store
+            .acquire_pool_slot(&t1.id, Some(slots[0].id.clone()), 60_000)
+            .await
+            .unwrap();
+        assert_eq!(leased.state, "leased");
+        assert_eq!(leased.holder_task_id.as_deref(), Some(t1.id.as_str()));
+
+        // Second task cannot acquire the same busy slot
+        let busy = store
+            .acquire_pool_slot(&t2.id, None, 60_000)
+            .await
+            .unwrap_err();
+        assert_eq!(busy.code, "WORKSPACE_BUSY");
+
+        // Wrong holder cannot release
+        let forbidden = store
+            .release_pool_slot(&leased.id, &t2.id, false)
+            .await
+            .unwrap_err();
+        assert_eq!(forbidden.code, "POLICY_DENIED");
+
+        // Quarantine release sets state to quarantined
+        store
+            .release_pool_slot(&leased.id, &t1.id, true)
+            .await
+            .unwrap();
+        let after_q = store.list_pool_slots().await;
+        assert_eq!(after_q[0].state, "quarantined");
+
+        let roots = store.list_registered_workspace_roots().await;
+        assert!(roots.contains(&slot_a_str));
+    }
+
+    #[tokio::test]
+    async fn writer_and_device_leases_enforce_exclusivity_and_reconcile() {
+        let (_dir, store) = test_store().await;
+
+        store
+            .acquire_writer_lease("repo:/tmp/a", "task-1", 60_000)
+            .await
+            .unwrap();
+        // Same task is allowed
+        store
+            .acquire_writer_lease("repo:/tmp/a", "task-1", 60_000)
+            .await
+            .unwrap();
+        // Different task is blocked
+        let conflict = store
+            .acquire_writer_lease("repo:/tmp/a", "task-2", 60_000)
+            .await
+            .unwrap_err();
+        assert_eq!(conflict.code, "WORKSPACE_BUSY");
+
+        store
+            .release_writer_lease("repo:/tmp/a", "task-1")
+            .await
+            .unwrap();
+        store
+            .acquire_writer_lease("repo:/tmp/a", "task-2", 60_000)
+            .await
+            .unwrap();
+
+        let devices = store
+            .upsert_devices(vec![DeviceLease {
+                device_id: "ios-sim-1".into(),
+                platform: "ios".into(),
+                name: "iPhone 16".into(),
+                state: "idle".into(),
+                holder_task_id: None,
+                lease_expires_at: None,
+            }])
+            .await
+            .unwrap();
+        assert_eq!(devices.len(), 1);
+
+        let dev_lease = store
+            .acquire_device("ios-sim-1", "task-1", 60_000)
+            .await
+            .unwrap();
+        assert_eq!(dev_lease.state, "leased");
+
+        let dev_busy = store
+            .acquire_device("ios-sim-1", "task-2", 60_000)
+            .await
+            .unwrap_err();
+        assert_eq!(dev_busy.code, "WORKSPACE_BUSY");
+
+        store.release_device("ios-sim-1", "task-1").await.unwrap();
+        assert_eq!(store.list_devices().await[0].state, "idle");
+
+        // Expired device lease is reclaimed by reconcile_leases
+        store
+            .acquire_device("ios-sim-1", "task-1", -1_000)
+            .await
+            .unwrap();
+        store.reconcile_leases().await.unwrap();
+        assert_eq!(store.list_devices().await[0].state, "idle");
     }
 }
