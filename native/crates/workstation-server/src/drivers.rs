@@ -1066,7 +1066,7 @@ async fn start_omp_tasks(
                                         && q == 0
                                 }
                             }
-                            Err(_) => true,
+                            Err(e) => e.code == "TIMEOUT",
                         };
                         if confirmed
                             && !closing_c.load(Ordering::SeqCst)

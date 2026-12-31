@@ -28,7 +28,7 @@ The repository root and both Rust workspaces pin `channel = "1.99.1"`, `profile 
 
 - Production builds, hooks, and verification require **no Node.js, npm, or third-party hook managers**.
 - Required tools: Rust toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`), `bash`, `python3`, `git`, `make`.
-- Optional tools: `shellcheck` (automatically used by `make lint`, `.githooks/pre-commit`, and `actionlint` when present in `PATH`), `actionlint` (automatically used by `scripts/lint-workflows.sh`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
+- Optional tools: `shellcheck` (automatically used by `make lint`, `.githooks/pre-commit`, and `actionlint` when present in `PATH`), `ruff` (automatically used by `make lint` and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `actionlint` (automatically used by `scripts/lint-workflows.sh`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
 
 ## First-Time Setup: Git Hooks
 
@@ -42,12 +42,14 @@ This ensures `.githooks/pre-commit` is executable and configures `git config cor
 
 On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails fast on any error:
 
-- Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `rust-toolchain.toml` / `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
-- Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
+- Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings`, and `bash scripts/architecture-guard.sh`
+- Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets --locked -- -D warnings`, `bash scripts/architecture-guard.sh`, and `bash scripts/desktop-purity-check.sh source`
+- Staged `rust-toolchain.toml` / `native/rust-toolchain.toml` / `apps/desktop/rust-toolchain.toml` / `native/**/Cargo.toml` / `native/Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
+- Staged `apps/desktop/**/Cargo.toml` / `apps/desktop/Cargo.lock` -> `bash scripts/architecture-guard.sh` and `bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked`
+- Staged `scripts/desktop-purity-check.sh` -> `bash scripts/desktop-purity-check.sh source`, `bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked`, `bash -n`, and `shellcheck` (when present in `PATH`)
+- Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check` and `python3 -m unittest discover -s design-system -p "test_*.py"`
 - Staged `*.sh` (and `.githooks/pre-commit`) -> `bash -n` and `shellcheck` (when present in `PATH`)
-- Staged `*.py` -> `python3 -m py_compile`
+- Staged `*.py` -> `python3 -m py_compile` and `ruff check` (when present in `PATH`)
 - Staged `.github/workflows/*.yml`, `.github/workflows/*.yaml`, or `scripts/lint-workflows.sh` -> `bash scripts/lint-workflows.sh` (offline 40-char commit SHA-pinning check + `actionlint` when present in `PATH`)
 
 ## Fast Local Checks & Common Make Targets
@@ -57,7 +59,7 @@ Run these before committing or opening a pull request:
 ```bash
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
-make lint           # Check formatting, run clippy (-D warnings), syntax-check all .sh/.py scripts, and lint .github/workflows/ (SHA-pinning + optional actionlint)
+make lint           # Check formatting, run clippy (-D warnings), lint/syntax-check all .sh/.py scripts (shellcheck/ruff when in PATH), and lint .github/workflows/ (SHA-pinning + optional actionlint)
 make preflight      # Fast local preflight (fmt-check, workflow linting, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
