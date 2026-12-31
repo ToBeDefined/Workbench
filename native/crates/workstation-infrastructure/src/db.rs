@@ -163,6 +163,10 @@ impl Db {
         self.inner.read_count.load(Ordering::Relaxed)
     }
 
+    pub fn reset_read_count(&self) {
+        self.inner.read_count.store(0, Ordering::Relaxed);
+    }
+
     pub async fn run<F, T>(&self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,

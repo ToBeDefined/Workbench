@@ -980,6 +980,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
         socket_path: sock.clone(),
         wss_bind: Some("127.0.0.1:0".into()),
         wss_plain_loopback: true,
+        allowed_workspace_roots: vec![repo.clone()],
         ..Default::default()
     })
     .await
@@ -1542,7 +1543,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
         socket_path: sock.clone(),
         wss_bind: Some("127.0.0.1:0".into()),
         wss_plain_loopback: true,
-        allowed_workspace_roots: vec![allow_ws.clone()],
+        allowed_workspace_roots: vec![allow_ws.clone(), task_ws.clone()],
         ..Default::default()
     })
     .await
@@ -1836,16 +1837,13 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
         );
     }
 
-    // 4) Even if a task workspace is an ancestor of state.config.home, reading/listing into home is still forbidden
+    // 4) Even if a registered pool slot is an ancestor of state.config.home, reading/listing into home is still forbidden
     local
         .request(
-            "workstation.launch",
+            "pool.import",
             json!({
-                "goal": "ancestor of home",
-                "mode": "session",
-                "cwd": tmp.path().to_string_lossy(),
-                "isolationMode": "in-place",
-                "autoStart": false
+                "paths": [tmp.path().to_string_lossy()],
+                "labels": ["ancestor-home"]
             }),
             5_000,
         )
@@ -1887,6 +1885,418 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
         "ancestor task repo.tree must omit server home dir: {:?}",
         names
     );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_workspace_root_confinement_blocks_poisoning_and_all_bypass_handlers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home_dir = tmp.path().join("home");
+    let allowed_repo = tmp.path().join("allowed_repo");
+    let outside_repo = tmp.path().join("outside_repo");
+    let local_only_ws = tmp.path().join("local_only_ws");
+    std::fs::create_dir_all(allowed_repo.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside_repo).unwrap();
+    std::fs::create_dir_all(&local_only_ws).unwrap();
+
+    // Initialize git repos for both allowed_repo and outside_repo so gitops handlers can run.
+    for repo in [&allowed_repo, &outside_repo] {
+        let st = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        std::process::Command::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(repo)
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["config", "user.name", "Test"])
+            .current_dir(repo)
+            .status()
+            .unwrap();
+        std::fs::write(repo.join("tracked.txt"), "initial\n").unwrap();
+        std::process::Command::new("git")
+            .args(["add", "tracked.txt"])
+            .current_dir(repo)
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["commit", "-q", "-m", "init"])
+            .current_dir(repo)
+            .status()
+            .unwrap();
+        std::fs::write(repo.join("tracked.txt"), "modified\n").unwrap();
+        std::fs::write(repo.join("untracked.txt"), "keep-me\n").unwrap();
+    }
+
+    let sock = std::env::temp_dir().join(format!("ws-root-confine-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: home_dir.clone(),
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        allowed_workspace_roots: vec![allowed_repo.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    // Local UDS launching a task outside allowed_workspace_roots must NOT expose that directory to remote sessions.
+    local
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "local only task",
+                "mode": "session",
+                "cwd": local_only_ws.to_string_lossy(),
+                "isolationMode": "in-place",
+                "autoStart": false
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+
+    // Even if legacy SQLite rows contain `/` or `$HOME` in pool_slots, remote sessions must never trust them.
+    let mut legacy_paths = vec!["/".to_string()];
+    if let Ok(user_home) = std::env::var("HOME")
+        && !user_home.trim().is_empty()
+    {
+        legacy_paths.push(user_home);
+    }
+    local
+        .request(
+            "pool.import",
+            json!({ "paths": legacy_paths, "labels": ["legacy-root", "legacy-home"] }),
+            5_000,
+        )
+        .await
+        .unwrap();
+
+    // Create a workflow task inside allowed_repo for testing remote workflow node.cwd escapes.
+    let wf_task = local
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "workflow confinement target",
+                "mode": "workflow",
+                "cwd": allowed_repo.to_string_lossy(),
+                "isolationMode": "in-place",
+                "workflowSpec": {
+                    "nodes": [
+                        { "id": "a", "title": "Safe", "kind": "agent", "goal": "work" }
+                    ]
+                },
+                "autoStart": false
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let wf_tid = wf_task["taskId"].as_str().unwrap().to_string();
+
+    // Mint remote token with broad scopes (auth.full == false).
+    let sk = SigningKey::from_bytes(&[23u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+    let tok = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "remote-attacker",
+                "scopes": ["local:read", "local:control", "task:read", "task:submit", "repo:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    let expected_htu = format!("http://{}/", addr);
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "login",
+            "method": "auth.login",
+            "params": {
+                "token": tok,
+                "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_root_confine_1"),
+                "htu": expected_htu
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+
+    // 1) Root-poisoning sequence: workstation.launch with `/` followed by repo.diff on `/` and outside_repo.
+    let poisoning_probes = vec![
+        (
+            "poison-launch-root",
+            "workstation.launch",
+            json!({ "goal": "poison root", "cwd": "/", "autoStart": false }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "poison-launch-outside",
+            "workstation.launch",
+            json!({ "goal": "poison outside", "cwd": outside_repo.to_string_lossy(), "autoStart": false }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "poison-diff-root",
+            "repo.diff",
+            json!({ "cwd": "/" }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "poison-diff-local-task",
+            "repo.diff",
+            json!({ "cwd": local_only_ws.to_string_lossy() }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "pool-import-remote",
+            "pool.import",
+            json!({ "paths": [outside_repo.to_string_lossy()], "labels": ["evil"] }),
+            "local_only",
+        ),
+        (
+            "gitops-stage-outside",
+            "repo.stage",
+            json!({ "cwd": outside_repo.to_string_lossy(), "path": "tracked.txt" }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "gitops-unstage-outside",
+            "repo.unstage",
+            json!({ "cwd": outside_repo.to_string_lossy(), "path": "tracked.txt" }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "gitops-discard-outside",
+            "repo.discard",
+            json!({ "cwd": outside_repo.to_string_lossy(), "path": "untracked.txt" }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "mobile-verify-outside",
+            "mobile.verify",
+            json!({
+                "cwd": outside_repo.to_string_lossy(),
+                "background": false,
+                "spec": { "platform": "ios", "skipBuild": true }
+            }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "mobile-verify-ws-escape",
+            "mobile.verify",
+            json!({
+                "cwd": allowed_repo.to_string_lossy(),
+                "background": false,
+                "spec": { "platform": "ios", "workspace": "../outside_repo/App.xcworkspace" }
+            }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "mobile-verify-proj-abs",
+            "mobile.verify",
+            json!({
+                "cwd": allowed_repo.to_string_lossy(),
+                "background": false,
+                "spec": { "platform": "ios", "project": outside_repo.join("App.xcodeproj").to_string_lossy() }
+            }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "wf-validate-outside",
+            "workflow.validate",
+            json!({
+                "cwd": outside_repo.to_string_lossy(),
+                "spec": {
+                    "nodes": [
+                        { "id": "a", "title": "A", "kind": "agent", "goal": "g" }
+                    ]
+                }
+            }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "wf-launch-node-cwd-escape",
+            "workstation.launch",
+            json!({
+                "goal": "escape via node cwd",
+                "mode": "workflow",
+                "cwd": allowed_repo.to_string_lossy(),
+                "workflowSpec": {
+                    "nodes": [
+                        { "id": "n1", "title": "Escape", "kind": "agent", "goal": "g", "cwd": "../outside_repo" }
+                    ]
+                },
+                "autoStart": false
+            }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "wf-mutate-add-node-cwd-abs",
+            "workflow.mutate",
+            json!({
+                "taskId": wf_tid,
+                "ops": [
+                    { "op": "addNode", "node": { "id": "esc", "title": "Esc", "kind": "agent", "goal": "g", "cwd": outside_repo.to_string_lossy() } }
+                ]
+            }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "wf-mutate-update-node-cwd",
+            "workflow.mutate",
+            json!({
+                "taskId": wf_tid,
+                "ops": [
+                    { "op": "updateNode", "nodeId": "a", "patch": { "cwd": "../../etc" } }
+                ]
+            }),
+            "workspace_root_forbidden",
+        ),
+        (
+            "wf-apply-spec-node-cwd",
+            "workflow.applySpec",
+            json!({
+                "taskId": wf_tid,
+                "spec": {
+                    "nodes": [
+                        { "id": "a", "title": "Esc", "kind": "agent", "goal": "g", "cwd": "/etc" }
+                    ]
+                }
+            }),
+            "workspace_root_forbidden",
+        ),
+    ];
+
+    for (id, method, params, expected_reason) in poisoning_probes {
+        ws.send(WsMsg::Text(
+            json!({ "id": id, "method": method, "params": params })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let r = recv_ws(&mut ws).await;
+        assert_eq!(
+            r["error"]["code"], "POLICY_DENIED",
+            "probe {} ({}) must return POLICY_DENIED, got {}",
+            id, method, r
+        );
+        assert_eq!(
+            r["error"]["reasonCode"], expected_reason,
+            "probe {} ({}) must return reasonCode={}, got {}",
+            id, method, expected_reason, r
+        );
+    }
+
+    // Verify outside_repo/untracked.txt was untouched by the rejected repo.discard.
+    assert!(
+        outside_repo.join("untracked.txt").exists(),
+        "outside_repo/untracked.txt must not be deleted by rejected remote repo.discard"
+    );
+
+    // 2) Approved remote paths inside allowed_workspace_roots succeed.
+    let allowed_calls = vec![
+        (
+            "ok-remote-launch",
+            "workstation.launch",
+            json!({
+                "goal": "valid remote launch",
+                "cwd": allowed_repo.to_string_lossy(),
+                "isolationMode": "in-place",
+                "autoStart": false
+            }),
+        ),
+        (
+            "ok-remote-stage",
+            "repo.stage",
+            json!({ "cwd": allowed_repo.to_string_lossy(), "path": "tracked.txt" }),
+        ),
+        (
+            "ok-remote-unstage",
+            "repo.unstage",
+            json!({ "cwd": allowed_repo.to_string_lossy(), "path": "tracked.txt" }),
+        ),
+        (
+            "ok-remote-discard",
+            "repo.discard",
+            json!({ "cwd": allowed_repo.to_string_lossy(), "path": "untracked.txt" }),
+        ),
+        (
+            "ok-remote-wf-validate",
+            "workflow.validate",
+            json!({
+                "cwd": allowed_repo.to_string_lossy(),
+                "spec": {
+                    "nodes": [
+                        { "id": "a", "title": "A", "kind": "agent", "goal": "g", "cwd": "sub" }
+                    ]
+                }
+            }),
+        ),
+    ];
+
+    for (id, method, params) in allowed_calls {
+        ws.send(WsMsg::Text(
+            json!({ "id": id, "method": method, "params": params })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let r = recv_ws(&mut ws).await;
+        assert!(
+            r.get("error").is_none(),
+            "approved remote call {} ({}) must succeed, got {}",
+            id,
+            method,
+            r
+        );
+    }
+
+    // 3) Local UDS (auth.full == true) remains unaffected for paths outside allowed_workspace_roots.
+    local
+        .request(
+            "repo.stage",
+            json!({ "cwd": outside_repo.to_string_lossy(), "path": "tracked.txt" }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    local
+        .request(
+            "workflow.validate",
+            json!({
+                "cwd": outside_repo.to_string_lossy(),
+                "spec": { "nodes": [{ "id": "a", "title": "A", "kind": "agent", "goal": "g" }] }
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
 
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);

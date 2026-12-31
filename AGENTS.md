@@ -58,7 +58,7 @@ make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
 make preflight      # Fast local preflight (fmt-check, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
-make test           # Build + architecture guards + workspace tests + Tern plugin smoke
+make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
 make e2e            # Run macOS AppKit headless E2E gallery suite (requires pinned nsh CLI)
@@ -68,7 +68,7 @@ make coverage       # Run cargo-llvm-cov summary on pure core crates (requires c
 Additional verification flags on `scripts/verify.sh`:
 
 ```bash
-bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7 + CI-safe Stage 8 Tern static check; debug .app bundle)
+bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7 + Stage 8 Tern static check, plus unit suites/smoke/optional typecheck when tern is available; debug .app bundle)
 bash scripts/verify.sh --ci --release-app # Headless CI parity with full release .app bundle (used on main pushes)
 bash scripts/verify.sh --debug-app       # Fast Stage 6 debug .app bundle + --self-test
 bash scripts/verify.sh --skip-tern       # Skip Stage 8 Tern verification completely
@@ -87,7 +87,14 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 
 ## Local CI Parity (`.github/workflows/ci.yml`)
 
-`.github/workflows/ci.yml` (`native-ci`) runs a fast-fail Linux `preflight` job (`ubuntu-latest`) followed by `native-and-desktop` (`macos-26`), mapping directly to the local commands below:
+`.github/workflows/ci.yml` (`native-ci`) runs four jobs:
+
+- `changes` (`ubuntu-latest`): inspects changed paths on `pull_request` via `git diff --name-only` (and outputs `code=true` on `push` and `workflow_dispatch`). Pull requests touching only `docs/**`, `plan/**`, or `**/*.md` take the docs-only fast path (`code=false`), skipping `preflight` and `native-and-desktop`.
+- `preflight` (`ubuntu-latest`): fast-fail Linux pre-flight checks (runs only when `changes.outputs.code == 'true'`).
+- `native-and-desktop` (`macos-26`): full macOS verification (runs after `preflight` only when `changes.outputs.code == 'true'`).
+- `ci-gate` (`ubuntu-latest`, displayed as **`CI gate`**): always-run gate job (`if: always()`) that reports `success` on docs-only pull requests and requires both `preflight` and `native-and-desktop` to succeed on code changes. Configure **`CI gate`** as the required status check in GitHub branch protection rules or rulesets on `main`.
+
+The `preflight` and `native-and-desktop` jobs map directly to the local commands below:
 
 ```bash
 # 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
@@ -103,8 +110,46 @@ make preflight
 # 3. Full headless offline CI verification (stages 1-8: architecture guards,
 #    native + desktop fmt/clippy --all-targets --locked -D warnings, native build/tests,
 #    desktop purity gates/tests, Workstation.app bundle + --self-test, CLI smoke + schema diff,
-#    and CI-safe Tern manifest/script static checks)
+#    and Stage 8 Tern manifest/script static checks plus Luau unit suites, smoke, and optional
+#    typecheck whenever a tern binary is available)
 bash scripts/verify.sh --ci
+```
+
+## macOS Signing & Release Notarization
+
+`apps/desktop/scripts/build-app.sh` defaults to offline ad-hoc signing (`--sign - --timestamp=none`) so local installs (`scripts/install-local.sh`) and pull request CI (`scripts/verify.sh --ci`) work without Apple credentials or network access.
+
+Optional signing environment variables for `apps/desktop/scripts/build-app.sh`:
+
+- `CODESIGN_IDENTITY` — Signing identity. When unset or `-`, uses ad-hoc signing (`--force --sign - --timestamp=none`) and verifies with `codesign --verify --verbose=1`. When set to a Developer ID Application identity, signs with `--force --options runtime --timestamp`, applies entitlements, and verifies with `codesign --verify --deep --strict --verbose=2`.
+- `CODESIGN_ENTITLEMENTS` — Path to the entitlements plist. Defaults to `apps/desktop/assets/entitlements.plist` when `CODESIGN_IDENTITY` is set; set to `""` to omit `--entitlements`.
+- `CODESIGN_KEYCHAIN` — Optional keychain path passed to `codesign --keychain`.
+
+Required GitHub Actions secrets for `.github/workflows/release.yml` (`build-desktop` job):
+
+- `APPLE_CERTIFICATE_P12_BASE64` — Base64-encoded Developer ID Application `.p12` certificate.
+- `APPLE_CERTIFICATE_PASSWORD` — Password protecting the `.p12` certificate.
+- `APPLE_SIGNING_IDENTITY` — Developer ID Application identity string (for example, `Developer ID Application: Example Corp (TEAMID1234)`).
+- `APPLE_ID` — Apple ID email used with `xcrun notarytool submit`.
+- `APPLE_APP_SPECIFIC_PASSWORD` — App-specific password for `APPLE_ID`.
+- `APPLE_TEAM_ID` — 10-character Apple Developer Team ID.
+
+Tagged releases (`refs/tags/v*`) fail fast in `build-desktop` if any of these secrets are missing. Manual `workflow_dispatch` runs without secrets emit a warning and fall back to ad-hoc signing.
+
+Local signing and verification commands (macOS):
+
+```bash
+# Validate the minimal Hardened Runtime entitlements plist
+plutil -lint apps/desktop/assets/entitlements.plist
+
+# Build and sign Workstation.app with a local Developer ID identity
+CODESIGN_IDENTITY="Developer ID Application: Example Corp (TEAMID1234)" \
+  bash apps/desktop/scripts/build-app.sh --release
+
+# Verify code signature, Gatekeeper assessment, and stapled notarization ticket
+codesign --verify --deep --strict --verbose=2 dist/desktop/Workstation.app
+spctl --assess --type execute --verbose=4 dist/desktop/Workstation.app
+xcrun stapler validate dist/desktop/Workstation.app
 ```
 
 ## Guardrails for Coding Agents
