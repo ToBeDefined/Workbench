@@ -7,12 +7,20 @@ export type BridgeOptions = {
 	argv: { string }?,
 	nodePath: string?,
 	bridgePath: string?,
+	bridgeBinary: string?,
 	socketPath: string?,
 	cwd: string?,
 	baseBackoffMs: number?,
 	maxBackoffMs: number?,
 	requestTimeoutMs: number?,
 	maxQueue: number?,
+	autoStart: boolean?,
+	getenv: ((name: string) -> string?)?,
+	timer: ((delayMs: number, cb: (cx: WindowCx?) -> ()) -> TimerHandle)?,
+	now: (() -> number)?,
+	json: { encode: (value: any) -> string, decode: (raw: string) -> any }?,
+	log: { debug: (msg: string, ...any) -> () }?,
+	process: { spawn: ((argv: { string }, opts: any) -> any)? }?,
 	processSpawn: ((argv: { string }, opts: any) -> any)?,
 	onPush: ((channel: string, data: any) -> ())?,
 	onStatus: ((connected: boolean, info: { [string]: any }?) -> ())?,
@@ -25,6 +33,57 @@ local DEFAULT_MAX_QUEUE = 256
 
 local methods = {}
 methods.__index = methods
+
+local function resolveGetenv(self: any): (string) -> string?
+	if type(self.opts.getenv) == "function" then
+		return self.opts.getenv
+	end
+	return function(name: string): string?
+		if tern ~= nil and type(tern.getenv) == "function" then
+			return tern.getenv(name)
+		end
+		return nil
+	end
+end
+
+local function resolveTimer(self: any): (number, (WindowCx?) -> ()) -> any
+	if type(self.opts.timer) == "function" then
+		return self.opts.timer
+	end
+	return tern.timer
+end
+
+local function resolveNow(self: any): () -> number
+	if type(self.opts.now) == "function" then
+		return self.opts.now
+	end
+	return tern.now
+end
+
+local function resolveJson(self: any): { encode: (any) -> string, decode: (string) -> any }
+	if type(self.opts.json) == "table" then
+		return self.opts.json
+	end
+	return tern.json
+end
+
+local function logDebug(self: any, msg: string)
+	if type(self.opts.log) == "table" and type(self.opts.log.debug) == "function" then
+		self.opts.log.debug(msg)
+	elseif tern ~= nil and tern.log ~= nil and type(tern.log.debug) == "function" then
+		tern.log.debug(msg)
+	end
+end
+
+local function resolveProcessSpawn(self: any): (({ string }, any) -> any)
+	if type(self.opts.processSpawn) == "function" then
+		return self.opts.processSpawn
+	end
+	if type(self.opts.process) == "table" and type(self.opts.process.spawn) == "function" then
+		return self.opts.process.spawn
+	end
+	return tern.process.spawn
+end
 
 local function notifyStatus(self: any, connected: boolean, info: { [string]: any }?)
 	if self.opts.onStatus then
@@ -52,10 +111,11 @@ local function buildArgv(self: any): { string }
 		end
 		return copy
 	end
-	local nodePath = self.opts.nodePath or tern.getenv("WORKSTATION_BRIDGE_NODE") or "node"
-	local scriptPath = self.opts.bridgePath or tern.getenv("WORKSTATION_STDIO_BRIDGE_PATH") or "workstation-stdio-bridge"
-	local socketPath = self.opts.socketPath or tern.getenv("WORKSTATION_CORE_SOCKET") or ""
-	local nativeBin = self.opts.bridgeBinary or tern.getenv("WORKSTATION_STDIO_BRIDGE_BIN")
+	local getenv = resolveGetenv(self)
+	local nodePath = self.opts.nodePath or getenv("WORKSTATION_BRIDGE_NODE") or "node"
+	local scriptPath = self.opts.bridgePath or getenv("WORKSTATION_STDIO_BRIDGE_PATH") or "workstation-stdio-bridge"
+	local socketPath = self.opts.socketPath or getenv("WORKSTATION_CORE_SOCKET") or ""
+	local nativeBin = self.opts.bridgeBinary or getenv("WORKSTATION_STDIO_BRIDGE_BIN")
 	if type(nativeBin) == "string" and nativeBin ~= "" then
 		return { nativeBin, "--socket", socketPath }
 	end
@@ -79,7 +139,8 @@ local function scheduleRestart(self: any)
 	local base = self.opts.baseBackoffMs or DEFAULT_BASE_BACKOFF_MS
 	local cap = self.opts.maxBackoffMs or DEFAULT_MAX_BACKOFF_MS
 	local delayMs = math.min(cap, base * 2 ^ math.min(self.restartAttempt - 1, 8))
-	self.restartTimer = tern.timer(delayMs, function(_cx: WindowCx?)
+	local timerFn = resolveTimer(self)
+	self.restartTimer = timerFn(delayMs, function(_cx: WindowCx?)
 		self.restartTimer = nil
 		if not self.stopped then
 			self:connect()
@@ -91,9 +152,10 @@ handleLine = function(self: any, line: string)
 	if line == "" then
 		return
 	end
-	local ok, msg = pcall(tern.json.decode, line)
+	local json = resolveJson(self)
+	local ok, msg = pcall(json.decode, line)
 	if not ok or type(msg) ~= "table" then
-		tern.log.debug("bridge-client: ignoring non-JSON stdout line")
+		logDebug(self, "bridge-client: ignoring non-JSON stdout line")
 		return
 	end
 	if msg.type == "push" then
@@ -117,7 +179,7 @@ handleLine = function(self: any, line: string)
 		if self.opts.onPush then
 			local pushOk, pushErr = pcall(self.opts.onPush, tostring(msg.channel or ""), msg.data)
 			if not pushOk then
-				tern.log.debug("bridge-client onPush handler failed: " .. tostring(pushErr))
+				logDebug(self, "bridge-client onPush handler failed: " .. tostring(pushErr))
 			end
 		end
 		return
@@ -145,7 +207,7 @@ handleLine = function(self: any, line: string)
 			end
 			local cbOk, cbErr = pcall(entry.cb, msg.result, msg.error)
 			if not cbOk then
-				tern.log.debug("bridge-client response callback failed: " .. tostring(cbErr))
+				logDebug(self, "bridge-client response callback failed: " .. tostring(cbErr))
 			end
 		end
 	end
@@ -203,7 +265,7 @@ local function spawnProcess(self: any)
 		opts.cwd = self.opts.cwd
 	end
 
-	local spawnFn = self.opts.processSpawn or tern.process.spawn
+	local spawnFn = resolveProcessSpawn(self)
 	local ok, child = pcall(spawnFn, argv, opts)
 	if not ok then
 		self.connected = false
@@ -242,17 +304,20 @@ end
 
 function methods.request(self: any, method: string, params: any, cb: BridgeCallback, timeoutMs: number?): string
 	self.seq += 1
-	local id = "bc-" .. tostring(self.seq) .. "-" .. tostring(math.floor(tern.now() * 1000))
+	local nowFn = resolveNow(self)
+	local id = "bc-" .. tostring(self.seq) .. "-" .. tostring(math.floor(nowFn() * 1000))
 	local paramsValue = params
 	if paramsValue == nil then
 		paramsValue = {}
 	end
 	local payload = { id = id, method = method, params = paramsValue }
-	local encoded = tern.json.encode(payload)
+	local json = resolveJson(self)
+	local encoded = json.encode(payload)
 
 	local timeout = timeoutMs or self.opts.requestTimeoutMs or DEFAULT_REQUEST_TIMEOUT_MS
 	local entry: { [string]: any } = { cb = cb, timer = nil }
-	entry.timer = tern.timer(timeout, function(_cx: WindowCx?)
+	local timerFn = resolveTimer(self)
+	entry.timer = timerFn(timeout, function(_cx: WindowCx?)
 		local pendingEntry = self.pending[id]
 		if pendingEntry then
 			self.pending[id] = nil
