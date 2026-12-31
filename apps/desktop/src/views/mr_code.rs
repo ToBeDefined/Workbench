@@ -133,6 +133,10 @@ fn each_project_chips(st: Store) -> AnyElement {
                 st_press.mr_project_id.set(pid.clone());
                 st_press.load_gitlab_mrs();
             })
+            .flex_row()
+            .items_center()
+            .min_h(px(k::MIN_POINTER_TARGET_PX))
+            .min_w(px(k::MIN_POINTER_TARGET_PX))
             .px(px(9.0))
             .py(px(4.0))
             .rounded_full()
@@ -197,7 +201,11 @@ fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
                 .gap(px(6.0))
                 .child(k::pill(format!("!{}", m.iid), "accent"))
                 .when(m.draft, |v| v.child(k::pill("Draft", "warn")))
-                .child(k::text_label(m.state.clone(), 10.5, t::text_muted())),
+                .child(k::text_label(
+                    crate::display::mr_state_label(&m.state),
+                    10.5,
+                    t::text_muted(),
+                )),
         )
         .child(k::text_label(m.title.clone(), 12.2, t::text()))
         .child(k::mono_label(
@@ -212,9 +220,6 @@ fn mr_detail_diff(st: Store) -> View {
     let st_desc = st.clone();
     let st_open_url = st.clone();
     let st_ref = st.clone();
-    let patch_sig = signal(String::new());
-    let summary_sig = signal(String::new());
-    let all_sig = signal(false);
 
     let detail_card = card()
         .max_h(px(160.0))
@@ -261,8 +266,6 @@ fn mr_detail_diff(st: Store) -> View {
             ),
         );
 
-    let summary_s = signal(String::new());
-    let _ = summary_sig;
     view()
         .flex_1()
         .h_full()
@@ -275,15 +278,16 @@ fn mr_detail_diff(st: Store) -> View {
                 .h_full()
                 .child(super::diff_panel::diff_panel(
                     st.mr_files,
-                    patch_sig,
-                    summary_s,
+                    st.mr_patch,
+                    st.mr_summary,
                     st.mr_diff_sel,
-                    all_sig,
+                    st.mr_all_files,
                     st.mr_diff_layout,
                     move || st_ref.load_gitlab_mrs(),
                     None,
                     st,
                     "mr-",
+                    false,
                 )),
         )
 }

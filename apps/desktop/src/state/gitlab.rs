@@ -57,6 +57,8 @@ impl Store {
                         } else {
                             st.mr_sel.set(0);
                             st.mr_files.set(Vec::new());
+                            st.mr_patch.set(String::new());
+                            st.mr_summary.set(String::new());
                             st.mr_detail.set(MRItem::default());
                         }
                     }
@@ -95,6 +97,8 @@ impl Store {
         let pid = self.mr_project_id.get().trim().to_string();
         self.mr_sel.set(iid);
         self.mr_diff_sel.set(0);
+        self.mr_patch.set(String::new());
+        self.mr_summary.set(String::new());
         let pid_for_detail = pid.clone();
         self.rpc_silent::<MRItem, _>(
             "gitlab.getMr",
@@ -121,7 +125,29 @@ impl Store {
                     let files: Vec<DiffFile> =
                         serde_json::from_value(v.get("files").cloned().unwrap_or(json!([])))
                             .unwrap_or_default();
+                    let patch = v
+                        .get("patch")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let adds = v
+                        .get("summary")
+                        .and_then(|s| s.get("additions"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or_else(|| files.iter().map(|f| f.additions).sum());
+                    let dels = v
+                        .get("summary")
+                        .and_then(|s| s.get("deletions"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or_else(|| files.iter().map(|f| f.deletions).sum());
+                    let summary_txt = if files.is_empty() {
+                        "无文件差异".to_string()
+                    } else {
+                        format!("+{adds}   -{dels}")
+                    };
                     st.mr_files.set(files);
+                    st.mr_patch.set(patch);
+                    st.mr_summary.set(summary_txt);
                     st.mr_diff_sel.set(0);
                 }
             },

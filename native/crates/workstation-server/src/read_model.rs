@@ -186,11 +186,19 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         .collect();
     let in_flight = state.supervisor.is_turn_in_flight(task_id).await;
     let queued_count = state.store.queued_steer_count(task_id).await;
+    let checkpoints = state
+        .store
+        .list_checkpoints(task_id, 50)
+        .await
+        .unwrap_or_default();
+    let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd));
 
     Ok(json!({
         "task": task,
         "mode": task.mode,
         "phaseText": phase_text_cn(&task.status),
+        "isGitRepo": is_git_repo,
+        "checkpoints": checkpoints,
         "openGates": open_gates_arr,
         "childOpenGates": state.store.list_child_open_gates(task_id).await,
         "hypotheses": hyps,

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::{Mutex, broadcast};
 
 pub struct RuntimeFlags {
@@ -18,6 +18,7 @@ pub struct RuntimeFlags {
     pub loop_running: AtomicBool,
     pub cancel_requested: AtomicBool,
     pub interrupt_requested: AtomicBool,
+    pub rewind_requested: AtomicBool,
 }
 
 pub struct TaskRuntime {
@@ -47,11 +48,17 @@ pub struct Supervisor {
     pub default_omp_bin: Option<String>,
     pub driver_env_extra: std::sync::Mutex<HashMap<String, String>>,
     pub gate_timeout_ms: u64,
+    pub checkpoint_retention_limit: AtomicUsize,
 }
 
 impl Supervisor {
     pub fn new(home: PathBuf, default_omp_bin: Option<String>) -> Self {
         let (gate_tx, _) = broadcast::channel(4096);
+        let default_retention = std::env::var("WORKSTATION_CHECKPOINT_RETENTION")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(50);
         Self {
             runtimes: Mutex::new(HashMap::new()),
             gate_tx,
@@ -59,7 +66,13 @@ impl Supervisor {
             default_omp_bin,
             driver_env_extra: std::sync::Mutex::new(HashMap::new()),
             gate_timeout_ms: 15 * 60_000,
+            checkpoint_retention_limit: AtomicUsize::new(default_retention),
         }
+    }
+
+    pub fn set_checkpoint_retention_limit(&self, limit: usize) {
+        self.checkpoint_retention_limit
+            .store(limit.max(1), Ordering::SeqCst);
     }
 
     pub fn notify_gate_resolved(&self, gate: GateRecord) {
@@ -88,6 +101,7 @@ impl Supervisor {
                 loop_running: AtomicBool::new(false),
                 cancel_requested: AtomicBool::new(false),
                 interrupt_requested: AtomicBool::new(false),
+                rewind_requested: AtomicBool::new(false),
             }),
             driver: Mutex::new(None),
             workspace: parking_lot::Mutex::new(None),
@@ -118,6 +132,7 @@ impl Supervisor {
         rt.flags.cancel_requested.store(false, Ordering::SeqCst);
         rt.cancel_signal.store(false, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+        rt.flags.rewind_requested.store(false, Ordering::SeqCst);
         let s = self.clone();
         let tid = task_id.to_string();
         let rt_c = rt.clone();
@@ -472,6 +487,9 @@ impl Supervisor {
                     .ok();
                 break 'outer;
             }
+            if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                break 'outer;
+            }
 
             'turn: loop {
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) {
@@ -480,6 +498,9 @@ impl Supervisor {
                         .update_task_status(&task_id, "cancelled", Some("task_cancelled"))
                         .await
                         .ok();
+                    break 'outer;
+                }
+                if rt.flags.rewind_requested.load(Ordering::SeqCst) {
                     break 'outer;
                 }
 
@@ -592,6 +613,41 @@ impl Supervisor {
                     .insert_run(&run_id, &task_id, attempt, "agent_turn", "running")
                     .await
                     .ok();
+                if let Ok(Some((tree_oid, ref_name))) = crate::gitops::create_checkpoint_snapshot(
+                    std::path::Path::new(&eff_cwd),
+                    &self.home,
+                    &task_id,
+                    &run_id,
+                )
+                .await
+                {
+                    let cp = CheckpointRecord {
+                        id: new_id("chk"),
+                        task_id: task_id.clone(),
+                        run_id: run_id.clone(),
+                        attempt,
+                        tree_oid,
+                        tree_hash: base_tree.clone(),
+                        ref_name,
+                        created_at: now_ms(),
+                    };
+                    if state.store.insert_checkpoint(&cp).await.is_ok() {
+                        let keep = self
+                            .checkpoint_retention_limit
+                            .load(Ordering::SeqCst)
+                            .max(1);
+                        if let Ok(pruned) = state.store.prune_old_checkpoints(&task_id, keep).await
+                        {
+                            for old in pruned {
+                                crate::gitops::delete_checkpoint_ref(
+                                    std::path::Path::new(&eff_cwd),
+                                    &old.ref_name,
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
                 state.store.patch_task(&task_id, json!({ "activeRunId": run_id, "status": if attempt > 1 { "repairing" } else { "running" } })).await.ok();
                 state.hub.publish_push(
                     "overview",
@@ -814,6 +870,10 @@ impl Supervisor {
                             .await
                             .ok();
                         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                        if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                            *rt.driver.lock().await = Some(handle);
+                            break 'outer;
+                        }
                         next_prompt = pump_res.last_text.clone();
                         // loop immediately into next turn with interrupt prompt from queue
                         continue 'turn;
@@ -854,6 +914,10 @@ impl Supervisor {
                             .ok();
                         if pump_res.tokens > 0 {
                             state.store.append_event(Some(task_id.clone()), Some(run_id.clone()), "turn_usage", json!({ "tokens": pump_res.tokens, "costUsd": pump_res.cost_usd })).await.ok();
+                        }
+                        if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                            *rt.driver.lock().await = Some(handle);
+                            break 'outer;
                         }
                     }
                 }
@@ -934,6 +998,24 @@ impl Supervisor {
                     Some(rt.cancel_signal.clone()),
                 )
                 .await;
+                if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                    state
+                        .store
+                        .finish_run(
+                            &run_id,
+                            "cancelled",
+                            None,
+                            "interrupted for workspace rewind",
+                            &base_tree,
+                            "",
+                            Some("cancelled"),
+                            0.0,
+                        )
+                        .await
+                        .ok();
+                    *rt.driver.lock().await = Some(handle);
+                    break 'outer;
+                }
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) || ver.status == "cancelled" {
                     handle.close();
                     state
@@ -1508,8 +1590,8 @@ impl Supervisor {
             let is_prot_or_out = task_opt
                 .as_ref()
                 .map(|t| {
-                    crate::drivers::resolve_write_path_in_workspace(&t.effective_cwd, &p_abs_str)
-                        .is_err()
+                    !crate::drivers::resolve_write_path_in_workspace(&t.effective_cwd, &p_abs_str)
+                        .is_ok()
                 })
                 .unwrap_or(true);
             let summary_txt = if is_prot_or_out {
@@ -2349,6 +2431,152 @@ impl Supervisor {
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))
+    }
+
+    pub async fn rewind_task(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+        checkpoint_id: &str,
+    ) -> RpcResult<Value> {
+        let task = state
+            .store
+            .get_task(task_id)
+            .await?
+            .ok_or_else(|| RpcError::not_found("task not found"))?;
+        let cp = state
+            .store
+            .get_checkpoint(checkpoint_id)
+            .await?
+            .ok_or_else(|| RpcError::not_found("checkpoint not found"))?;
+        if cp.task_id != task_id {
+            return Err(
+                RpcError::invalid("checkpoint does not belong to the requested task")
+                    .with_reason("checkpoint_task_mismatch"),
+            );
+        }
+        let eff_cwd = std::path::PathBuf::from(&task.effective_cwd);
+        if !crate::gitops::is_git_repo(&eff_cwd) {
+            return Err(
+                RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
+            );
+        }
+
+        let rt = self.get_or_create_rt(task_id).await;
+        if rt.flags.turn_in_flight.load(Ordering::SeqCst)
+            || rt.flags.loop_running.load(Ordering::SeqCst)
+        {
+            rt.flags.rewind_requested.store(true, Ordering::SeqCst);
+            rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
+            rt.cancel_signal.store(true, Ordering::SeqCst);
+            rt.wf_notify.notify_waiters();
+            {
+                let guard = rt.driver.lock().await;
+                if let Some(h) = guard.as_ref() {
+                    let _ = h.interrupt().await;
+                }
+            }
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+            while (rt.flags.turn_in_flight.load(Ordering::SeqCst)
+                || rt.flags.loop_running.load(Ordering::SeqCst))
+                && tokio::time::Instant::now() < deadline
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            if rt.flags.turn_in_flight.load(Ordering::SeqCst)
+                || rt.flags.loop_running.load(Ordering::SeqCst)
+            {
+                rt.flags.rewind_requested.store(false, Ordering::SeqCst);
+                rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                rt.cancel_signal.store(false, Ordering::SeqCst);
+                return Err(RpcError::conflict(
+                    "REWIND_BUSY",
+                    "active turn did not stop before rewind timeout",
+                ));
+            }
+        }
+        rt.flags.rewind_requested.store(false, Ordering::SeqCst);
+        rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+        rt.cancel_signal.store(false, Ordering::SeqCst);
+
+        let removed =
+            crate::gitops::restore_checkpoint_snapshot(&eff_cwd, &self.home, task_id, &cp.tree_oid)
+                .await?;
+        let (restored_tree_hash, _) = verify::tree_hash_of(&eff_cwd);
+        let updated_task = state
+            .store
+            .record_workspace_rewound(task_id, &cp, &restored_tree_hash, &removed)
+            .await?;
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "workspace_rewound", "taskId": task_id, "checkpointId": cp.id }),
+        );
+        Ok(json!({
+            "ok": true,
+            "taskId": task_id,
+            "checkpoint": cp,
+            "treeHash": restored_tree_hash,
+            "removedFiles": removed,
+            "task": updated_task,
+        }))
+    }
+
+    pub async fn cleanup_task_checkpoints(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+        cwd_hint: Option<&str>,
+    ) {
+        let deleted = state
+            .store
+            .delete_task_checkpoints(task_id)
+            .await
+            .unwrap_or_default();
+        if let Some(cwd) = cwd_hint {
+            let p = std::path::Path::new(cwd);
+            for cp in &deleted {
+                crate::gitops::delete_checkpoint_ref(p, &cp.ref_name).await;
+            }
+        }
+        crate::gitops::cleanup_checkpoint_dir(&self.home, task_id);
+    }
+
+    pub async fn archive_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<Value> {
+        let task = state
+            .store
+            .get_task(task_id)
+            .await?
+            .ok_or_else(|| RpcError::not_found("task not found"))?;
+        if self.is_turn_in_flight(task_id).await {
+            self.cancel_task(state, task_id).await.ok();
+        }
+        self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
+            .await;
+        state.store.archive_or_delete_task(task_id, false).await?;
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "task_archived", "taskId": task_id }),
+        );
+        Ok(json!({ "ok": true, "taskId": task_id, "status": "archived" }))
+    }
+
+    pub async fn delete_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<Value> {
+        let task = state
+            .store
+            .get_task(task_id)
+            .await?
+            .ok_or_else(|| RpcError::not_found("task not found"))?;
+        if self.is_turn_in_flight(task_id).await {
+            self.cancel_task(state, task_id).await.ok();
+        }
+        self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
+            .await;
+        state.store.archive_or_delete_task(task_id, true).await?;
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "task_deleted", "taskId": task_id }),
+        );
+        Ok(json!({ "ok": true, "taskId": task_id, "deleted": true }))
     }
 
     pub async fn handle_gate_resolved_followup(

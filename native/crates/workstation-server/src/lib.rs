@@ -42,6 +42,7 @@ pub struct ServerConfig {
     pub tls_key: Option<PathBuf>,
     pub remote_enabled: bool,
     pub totp_secret_hex: Option<String>,
+    pub allowed_workspace_roots: Vec<PathBuf>,
 }
 
 impl Default for ServerConfig {
@@ -59,6 +60,7 @@ impl Default for ServerConfig {
             tls_key: None,
             remote_enabled: false,
             totp_secret_hex: None,
+            allowed_workspace_roots: Vec::new(),
         }
     }
 }

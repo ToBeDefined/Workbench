@@ -5,6 +5,7 @@ use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
+use workstation_desktop::notify::RecordingNotifier;
 use workstation_desktop::rpc::{RpcError, RpcTransport};
 use workstation_desktop::state::Store;
 use workstation_desktop::theme;
@@ -164,6 +165,11 @@ fn headless_offline_shell_modal_and_sidebar() {
     advance(&mut app, 300);
 
     assert!(app.shows("Workstation"), "titlebar brand rendered");
+    assert!(
+        app.shows("○") && app.shows("本地 UDS · 未连接"),
+        "offline badge-connection shows non-color symbol and explicit disconnected text; texts: {:?}",
+        app.screen().texts()
+    );
     app.press("id:btn-new-task")
         .expect("press sidebar new task");
     advance(&mut app, 400);
@@ -226,6 +232,11 @@ fn headless_mock_gate_button_invokes_resolve_rpc() {
         "Gate banner rendered; screen: {:?}",
         app.screen().texts()
     );
+    assert!(
+        app.shows("●") && app.shows("本地 UDS · 已连接"),
+        "connected badge-connection shows non-color symbol and explicit connected text; texts: {:?}",
+        app.screen().texts()
+    );
 
     assert!(
         pump_until_banner(&mut app, "◆ 1 个门禁待你裁决 · 一键聚焦"),
@@ -262,6 +273,24 @@ fn headless_mock_gate_button_invokes_resolve_rpc() {
     assert_eq!(params["choice"], "allow_once");
     assert_eq!(params["actionDigest"], "sha256:abcdef1234567890");
     assert_eq!(params["expectedRevision"], 3);
+
+    assert!(
+        pump_until_banner(&mut app, "门禁已裁决（批准一次）"),
+        "resolved gate toast displays localized Chinese label; screen: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        !app.shows("allow_once"),
+        "raw protocol enum allow_once should not appear in UI"
+    );
+    assert!(
+        app.shows("本地服务已连接"),
+        "status strip renders concise local service status"
+    );
+    assert!(
+        !app.shows("零 WebView"),
+        "status strip should not show internal engine slogans"
+    );
 }
 
 fn desktop_config<C: nsh_core::prelude::Component>() -> EngineConfig
@@ -618,4 +647,460 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
     );
     app.press_key("escape").expect("close shot-zoom");
     advance(&mut app, 300);
+}
+
+struct DynamicGateTransport {
+    open_gates: std::sync::atomic::AtomicI64,
+}
+
+impl RpcTransport for DynamicGateTransport {
+    fn call(&self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+        let gates = self.open_gates.load(std::sync::atomic::Ordering::SeqCst);
+        match method {
+            "workstation.overview" => {
+                let missions = if gates > 0 {
+                    json!([
+                        {
+                            "id": "task_running_1",
+                            "title": "常规运行任务",
+                            "objective": "持续执行中",
+                            "status": "running",
+                            "mode": "autonomy",
+                            "driverKind": "omp-rpc",
+                            "autonomyProfile": "A2",
+                            "spentUsd": 0.05,
+                            "attempt": 1,
+                            "maxAttempts": 4,
+                            "updatedAt": 2000,
+                            "cwd": "/tmp",
+                            "effectiveCwd": "/tmp",
+                            "phaseText": "编码中"
+                        },
+                        {
+                            "id": "task_gate_1",
+                            "title": "等待门禁审批任务",
+                            "objective": "等待人工审批",
+                            "status": "waiting_gate",
+                            "mode": "autonomy",
+                            "driverKind": "omp-rpc",
+                            "autonomyProfile": "A2",
+                            "spentUsd": 0.12,
+                            "attempt": 1,
+                            "maxAttempts": 4,
+                            "updatedAt": 1000,
+                            "cwd": "/tmp",
+                            "effectiveCwd": "/tmp",
+                            "phaseText": "等待审批"
+                        }
+                    ])
+                } else {
+                    json!([
+                        {
+                            "id": "task_running_1",
+                            "title": "常规运行任务",
+                            "objective": "持续执行中",
+                            "status": "running",
+                            "mode": "autonomy",
+                            "driverKind": "omp-rpc",
+                            "autonomyProfile": "A2",
+                            "spentUsd": 0.05,
+                            "attempt": 1,
+                            "maxAttempts": 4,
+                            "updatedAt": 2000,
+                            "cwd": "/tmp",
+                            "effectiveCwd": "/tmp",
+                            "phaseText": "编码中"
+                        }
+                    ])
+                };
+                Ok(json!({
+                    "attention": {"total": gates, "items": []},
+                    "missions": missions,
+                    "openGates": if gates > 0 {
+                        json!([{
+                            "id": "gate_push_1",
+                            "taskId": "task_gate_1",
+                            "kind": "permission",
+                            "status": "open",
+                            "title": "允许执行 cargo publish？",
+                            "summary": "cargo publish --dry-run",
+                            "riskClass": "high",
+                            "actionDigest": "sha256:1234",
+                            "choices": [{"id": "allow_once", "label": "批准一次"}],
+                            "revision": 1,
+                            "createdAt": 1000
+                        }])
+                    } else {
+                        json!([])
+                    },
+                    "stats": {
+                        "activeTasks": 1,
+                        "openGates": gates,
+                        "doneTasks": 0,
+                        "failedTasks": 0,
+                        "attentionCount": gates
+                    }
+                }))
+            }
+            "workstation.mission" => Ok(json!({
+                "task": {
+                    "id": "task_gate_1",
+                    "title": "等待门禁审批任务",
+                    "objective": "等待人工审批",
+                    "status": "waiting_gate",
+                    "mode": "autonomy",
+                    "driverKind": "omp-rpc",
+                    "autonomyProfile": "A2",
+                    "cwd": "/tmp",
+                    "effectiveCwd": "/tmp",
+                    "isolationMode": "in-place",
+                    "verifyCommands": [],
+                    "spentUsd": 0.12,
+                    "attempt": 1,
+                    "maxAttempts": 4,
+                    "createdAt": 900,
+                    "updatedAt": 1000
+                },
+                "mode": "autonomy",
+                "phaseText": "等待审批",
+                "openGates": [],
+                "plan": [], "workUnits": [], "hypotheses": [], "decisions": [], "verifications": [], "workflowNodes": [], "mobileRuns": []
+            })),
+            "context.events" => Ok(json!({"events": []})),
+            "repo.diff" => Ok(
+                json!({"files": [], "patch": "", "summary": {"additions": 0, "deletions": 0, "files": 0, "isGitRepo": true, "cwd": "/tmp"}}),
+            ),
+            _ => Ok(json!({})),
+        }
+    }
+
+    fn is_connected(&self) -> bool {
+        true
+    }
+    fn kind_label(&self) -> String {
+        "mock".to_string()
+    }
+    fn endpoint_label(&self) -> String {
+        "mock://dynamic".to_string()
+    }
+    fn close(&self) {}
+}
+
+type NotifyHarnessState = (
+    Arc<DynamicGateTransport>,
+    Arc<RecordingNotifier>,
+    std::sync::mpsc::Sender<(String, Value)>,
+    Signal<String>,
+);
+
+fn shared_notify_harness() -> &'static Mutex<Option<NotifyHarnessState>> {
+    static HARNESS: OnceLock<Mutex<Option<NotifyHarnessState>>> = OnceLock::new();
+    HARNESS.get_or_init(|| Mutex::new(None))
+}
+
+#[component]
+fn NotifyHarnessRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let transport = Arc::new(DynamicGateTransport {
+        open_gates: std::sync::atomic::AtomicI64::new(2),
+    });
+    let notifier = RecordingNotifier::new();
+    let st = Store::with_transport_and_notifier(transport.clone(), notifier.clone());
+    let push_tx = st.infra.push_tx.clone();
+    let selected_id = st.selected_id;
+    *shared_notify_harness().lock().unwrap() = Some((transport, notifier, push_tx, selected_id));
+    let tr = st.transport().expect("transport set");
+    st.start_engine_loops_with(tr);
+    app_shell(st)
+}
+
+#[test]
+fn headless_notifications_dedup_dock_badges_and_gate_pills() {
+    *shared_notify_harness().lock().unwrap() = None;
+    let mut config = EngineConfig::new(Root::of::<NotifyHarnessRoot>());
+    config.viewport = Size::new(px(1440.0), px(900.0));
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).expect("start NotifyHarnessRoot");
+    app.first_render().expect("first render");
+
+    // Wait for initial overview refresh with open_gates == 2.
+    assert!(
+        pump_until_banner(&mut app, "◆ 2 待审批"),
+        "titlebar pending gate pill should render when open_gates > 0; texts: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.screen()
+            .matches("id:badge-pending-gates")
+            .expect("query badge-pending-gates"),
+        "badge-pending-gates test_id should be present"
+    );
+    assert!(
+        app.screen()
+            .matches("id:badge-filter-gates")
+            .expect("query badge-filter-gates"),
+        "sidebar 待审批 filter pill should show pending gate count"
+    );
+
+    let (transport, notifier, push_tx, _selected_id) = shared_notify_harness()
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("harness initialized");
+
+    // Dock badge should have been updated to 2 on overview refresh.
+    assert_eq!(notifier.last_badge(), Some(2));
+
+    // Switch to a different task, then click titlebar badge-pending-gates to jump to task_gate_1.
+    app.press("id:task-row-task_running_1")
+        .expect("select running task");
+    advance(&mut app, 200);
+    app.press("id:badge-pending-gates")
+        .expect("click pending gates pill in titlebar");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("等待门禁审批任务"),
+        "clicking badge-pending-gates should jump to first waiting_gate task"
+    );
+
+    // Emit push events for all 4 notification reasons + duplicates across hub_push and domain_events.
+    notifier.clear();
+    let _ = push_tx.send((
+        "workstation_hub_push".to_string(),
+        json!({"_topic": "overview", "reason": "gate_opened", "gateId": "gate_push_1"}),
+    ));
+    // Duplicate of same gate via domain_events must be suppressed.
+    let _ = push_tx.send((
+        "workstation_domain_events".to_string(),
+        json!({
+            "seq": 10,
+            "type": "gate_opened",
+            "taskId": "task_gate_1",
+            "payload": {"gate": {"id": "gate_push_1", "title": "允许执行 cargo publish？"}}
+        }),
+    ));
+    // Duplicate of same gate via hub_push must also be suppressed.
+    let _ = push_tx.send((
+        "workstation_hub_push".to_string(),
+        json!({"_topic": "overview", "reason": "gate_opened", "gateId": "gate_push_1"}),
+    ));
+    let _ = push_tx.send((
+        "workstation_hub_push".to_string(),
+        json!({"_topic": "overview", "reason": "task_done", "taskId": "task_running_1"}),
+    ));
+    // Duplicate task_done via domain_events must be suppressed.
+    let _ = push_tx.send((
+        "workstation_domain_events".to_string(),
+        json!({"seq": 11, "type": "task_done", "taskId": "task_running_1"}),
+    ));
+    let _ = push_tx.send((
+        "workstation_hub_push".to_string(),
+        json!({"_topic": "overview", "reason": "stagnation", "taskId": "task_stalled_1"}),
+    ));
+    let _ = push_tx.send((
+        "workstation_hub_push".to_string(),
+        json!({"_topic": "overview", "reason": "budget", "taskId": "task_budget_1"}),
+    ));
+    // Non-notifying reason must not trigger a notification.
+    let _ = push_tx.send((
+        "workstation_hub_push".to_string(),
+        json!({"_topic": "overview", "reason": "verifying", "taskId": "task_running_1"}),
+    ));
+
+    advance(&mut app, 300);
+
+    let sent = notifier.notifications();
+    assert_eq!(
+        sent.len(),
+        4,
+        "expected exactly 4 deduplicated notifications, got: {sent:?}"
+    );
+    assert_eq!(sent[0].title, "Workstation · 待审批门禁");
+    assert_eq!(sent[0].body, "允许执行 cargo publish？");
+    assert_eq!(sent[1].title, "Workstation · 任务已完成");
+    assert_eq!(sent[2].title, "Workstation · 自动修复停滞");
+    assert_eq!(sent[3].title, "Workstation · 预算或轮次达上限");
+
+    // Now drop open_gates to 0 and trigger an overview refresh via hub push -> Dock badge clears to 0 and pills hide.
+    transport
+        .open_gates
+        .store(0, std::sync::atomic::Ordering::SeqCst);
+    let _ = push_tx.send((
+        "workstation_hub_push".to_string(),
+        json!({"_topic": "overview", "reason": "gate_resolved"}),
+    ));
+    for _ in 0..40 {
+        advance(&mut app, 150);
+        if notifier.last_badge() == Some(0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(
+        notifier.last_badge(),
+        Some(0),
+        "Dock badge must clear to 0 when open_gates reaches 0"
+    );
+    assert!(
+        !app.screen()
+            .matches("id:badge-pending-gates")
+            .expect("query hidden badge-pending-gates"),
+        "badge-pending-gates should hide when open_gates == 0"
+    );
+    assert!(
+        !app.screen()
+            .matches("id:badge-filter-gates")
+            .expect("query hidden badge-filter-gates"),
+        "badge-filter-gates should hide when open_gates == 0"
+    );
+
+    // Restore open_gates to 1, refresh, then simulate disconnect -> Dock badge clears to 0.
+    transport
+        .open_gates
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let _ = push_tx.send((
+        "workstation_hub_push".to_string(),
+        json!({"_topic": "overview", "reason": "gate_opened", "gateId": "gate_push_2"}),
+    ));
+    for _ in 0..40 {
+        advance(&mut app, 150);
+        if notifier.last_badge() == Some(1) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(notifier.last_badge(), Some(1));
+
+    let _ = push_tx.send((
+        "workstation_nsh_status".to_string(),
+        json!({"connected": false}),
+    ));
+    advance(&mut app, 250);
+    assert_eq!(
+        notifier.last_badge(),
+        Some(0),
+        "Dock badge must clear to 0 when client disconnects"
+    );
+}
+
+#[component]
+fn StatusCuesRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let mock = Arc::new(MockTransport);
+    let st = Store::with_transport(mock);
+    let tr = st.transport().expect("transport set");
+    st.start_engine_loops_with(tr);
+    let st_ok = st.clone();
+    let st_warn = st.clone();
+    let st_bad = st.clone();
+    let st_unknown = st.clone();
+    let st_wss_off = st.clone();
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .child(
+            view()
+                .flex_row()
+                .gap(px(6.0))
+                .p(px(4.0))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Toast OK",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-toast-ok",
+                    move || st_ok.set_notice("保存成功", "ok"),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Toast Warn",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-toast-warn",
+                    move || st_warn.set_notice("存在未保存改动", "warn"),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Toast Bad",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-toast-bad",
+                    move || st_bad.set_notice("连接失败", "bad"),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Toast Unknown",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-toast-unknown",
+                    move || st_unknown.set_notice("普通通知", "custom-unknown"),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Set WSS Offline",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-wss-offline",
+                    move || {
+                        st_wss_off.conn_mode.set("wss".to_string());
+                        st_wss_off.connected.set(false);
+                    },
+                )),
+        )
+        .child(app_shell(st))
+}
+
+#[test]
+fn headless_status_cues_and_toast_severity_badges() {
+    let mut app =
+        Headless::start(desktop_config::<StatusCuesRoot>()).expect("start StatusCuesRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 250);
+
+    assert!(
+        app.shows("●") && app.shows("本地 UDS · 已连接"),
+        "connected UDS badge shows filled symbol and connected text; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-wss-offline")
+        .expect("switch to offline WSS");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("○") && app.shows("远程 WSS · 未连接"),
+        "offline WSS badge shows hollow symbol and disconnected text; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-toast-ok").expect("trigger ok toast");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("✓ 成功") && app.shows("保存成功"),
+        "ok toast shows ✓ 成功 prefix; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-toast-warn").expect("trigger warn toast");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("! 警告") && app.shows("存在未保存改动"),
+        "warn toast shows ! 警告 prefix; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-toast-bad").expect("trigger bad toast");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("× 错误") && app.shows("连接失败"),
+        "bad toast shows × 错误 prefix; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-toast-unknown")
+        .expect("trigger unknown tone toast");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("i 提示") && app.shows("普通通知"),
+        "unknown toast tone falls back to i 提示 prefix; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:btn-dismiss-toast").expect("dismiss toast");
+    advance(&mut app, 150);
+    assert!(
+        !app.shows("普通通知"),
+        "toast dismissed via btn-dismiss-toast"
+    );
 }

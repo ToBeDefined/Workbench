@@ -527,6 +527,215 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
+    pub async fn insert_checkpoint(&self, cp: &CheckpointRecord) -> RpcResult<CheckpointRecord> {
+        let cp = cp.clone();
+        self.tx(move |conn, _hub| -> anyhow::Result<CheckpointRecord> {
+            let tx = conn.transaction()?;
+            tx.execute(
+                "INSERT INTO checkpoints(id,task_id,run_id,attempt,tree_oid,tree_hash,ref_name,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                params![cp.id, cp.task_id, cp.run_id, cp.attempt, cp.tree_oid, cp.tree_hash, cp.ref_name, cp.created_at],
+            )?;
+            let ev_tx = emit_event_tx(
+                &tx,
+                Some(&cp.task_id),
+                Some(&cp.run_id),
+                "checkpoint_created",
+                serde_json::to_value(&cp).unwrap_or(Value::Null),
+            )?;
+            tx.commit()?;
+            _hub.publish_event(ev_tx);
+            Ok(cp)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn list_checkpoints(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<Vec<CheckpointRecord>> {
+        let tid = task_id.to_string();
+        let lim = limit.clamp(1, 200);
+        self.db.run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
+            let mut stmt = conn.prepare(
+                "SELECT id,task_id,run_id,attempt,tree_oid,tree_hash,ref_name,created_at FROM checkpoints WHERE task_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
+            )?;
+            let rows = stmt.query_map(params![tid, lim], |r| {
+                Ok(CheckpointRecord {
+                    id: r.get(0)?,
+                    task_id: r.get(1)?,
+                    run_id: r.get(2)?,
+                    attempt: r.get(3)?,
+                    tree_oid: r.get(4)?,
+                    tree_hash: r.get(5)?,
+                    ref_name: r.get(6)?,
+                    created_at: r.get(7)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for r in rows { out.push(r?); }
+            Ok(out)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn get_checkpoint(&self, checkpoint_id: &str) -> RpcResult<Option<CheckpointRecord>> {
+        let cid = checkpoint_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Option<CheckpointRecord>> {
+            Ok(conn.query_row(
+                "SELECT id,task_id,run_id,attempt,tree_oid,tree_hash,ref_name,created_at FROM checkpoints WHERE id=?",
+                params![cid],
+                |r| {
+                    Ok(CheckpointRecord {
+                        id: r.get(0)?,
+                        task_id: r.get(1)?,
+                        run_id: r.get(2)?,
+                        attempt: r.get(3)?,
+                        tree_oid: r.get(4)?,
+                        tree_hash: r.get(5)?,
+                        ref_name: r.get(6)?,
+                        created_at: r.get(7)?,
+                    })
+                },
+            ).optional()?)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn prune_old_checkpoints(
+        &self,
+        task_id: &str,
+        keep: usize,
+    ) -> RpcResult<Vec<CheckpointRecord>> {
+        let tid = task_id.to_string();
+        let keep_i64 = keep as i64;
+        self.db.run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
+            let tx = conn.transaction()?;
+            let to_delete: Vec<CheckpointRecord> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id,task_id,run_id,attempt,tree_oid,tree_hash,ref_name,created_at FROM checkpoints \
+                     WHERE task_id=?1 AND id NOT IN (SELECT id FROM checkpoints WHERE task_id=?1 ORDER BY created_at DESC, id DESC LIMIT ?2)",
+                )?;
+                let rows = stmt.query_map(params![tid, keep_i64], |r| {
+                    Ok(CheckpointRecord {
+                        id: r.get(0)?,
+                        task_id: r.get(1)?,
+                        run_id: r.get(2)?,
+                        attempt: r.get(3)?,
+                        tree_oid: r.get(4)?,
+                        tree_hash: r.get(5)?,
+                        ref_name: r.get(6)?,
+                        created_at: r.get(7)?,
+                    })
+                })?;
+                let mut out = Vec::new();
+                for r in rows { out.push(r?); }
+                out
+            };
+            for cp in &to_delete {
+                tx.execute("DELETE FROM checkpoints WHERE id=?", params![cp.id])?;
+            }
+            tx.commit()?;
+            Ok(to_delete)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn delete_task_checkpoints(&self, task_id: &str) -> RpcResult<Vec<CheckpointRecord>> {
+        let tid = task_id.to_string();
+        self.db.run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
+            let tx = conn.transaction()?;
+            let existing: Vec<CheckpointRecord> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id,task_id,run_id,attempt,tree_oid,tree_hash,ref_name,created_at FROM checkpoints WHERE task_id=?",
+                )?;
+                let rows = stmt.query_map(params![tid], |r| {
+                    Ok(CheckpointRecord {
+                        id: r.get(0)?,
+                        task_id: r.get(1)?,
+                        run_id: r.get(2)?,
+                        attempt: r.get(3)?,
+                        tree_oid: r.get(4)?,
+                        tree_hash: r.get(5)?,
+                        ref_name: r.get(6)?,
+                        created_at: r.get(7)?,
+                    })
+                })?;
+                let mut out = Vec::new();
+                for r in rows { out.push(r?); }
+                out
+            };
+            tx.execute("DELETE FROM checkpoints WHERE task_id=?", params![tid])?;
+            tx.commit()?;
+            Ok(existing)
+        }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn record_workspace_rewound(
+        &self,
+        task_id: &str,
+        cp: &CheckpointRecord,
+        restored_tree_hash: &str,
+        removed_files: &[String],
+    ) -> RpcResult<TaskRecord> {
+        let tid = task_id.to_string();
+        let cp = cp.clone();
+        let rth = restored_tree_hash.to_string();
+        let removed = removed_files.to_vec();
+        self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            tx.execute(
+                "UPDATE tasks SET repeat_fail_count=0, failure_sig='', active_run_id=NULL, \
+                 status=CASE WHEN status IN ('running','repairing','verifying','stagnated','failed','budget_exhausted','paused') THEN 'ready' ELSE status END, \
+                 updated_at=?1 WHERE id=?2",
+                params![now, tid],
+            )?;
+            let task: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![tid], task_from_row)?;
+            let ev_tx = emit_event_tx(
+                &tx,
+                Some(&tid),
+                Some(&cp.run_id),
+                "workspace_rewound",
+                json!({
+                    "checkpointId": cp.id,
+                    "runId": cp.run_id,
+                    "attempt": cp.attempt,
+                    "treeOid": cp.tree_oid,
+                    "treeHash": cp.tree_hash,
+                    "restoredTreeHash": rth,
+                    "removedFiles": removed,
+                }),
+            )?;
+            tx.commit()?;
+            _hub.publish_event(ev_tx);
+            Ok(task)
+        }).await
+    }
+
+    pub async fn archive_or_delete_task(&self, task_id: &str, delete: bool) -> RpcResult<()> {
+        let tid = task_id.to_string();
+        self.tx(move |conn, _hub| -> anyhow::Result<()> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            if delete {
+                tx.execute("DELETE FROM checkpoints WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM runs WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM verifications WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM hypotheses WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM decisions WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM work_units WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM steer_items WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM gates WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM events WHERE task_id=?", params![tid])?;
+                tx.execute("DELETE FROM tasks WHERE id=?", params![tid])?;
+                tx.commit()?;
+            } else {
+                tx.execute("UPDATE tasks SET status='archived', active_run_id=NULL, updated_at=?1 WHERE id=?2", params![now, tid])?;
+                let ev_tx = emit_event_tx(&tx, Some(&tid), None, "task_archived", json!({ "taskId": tid }))?;
+                tx.commit()?;
+                _hub.publish_event(ev_tx);
+            }
+            Ok(())
+        }).await
+    }
+
     pub async fn list_hypotheses(&self, task_id: &str) -> RpcResult<Vec<HypothesisRecord>> {
         let tid = task_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<Vec<HypothesisRecord>> {
@@ -1022,6 +1231,29 @@ impl Store {
             let rows = stmt.query_map([], pool_from_row)?;
             let mut out = Vec::new();
             for r in rows { out.push(r?); }
+            Ok(out)
+        }).await.unwrap_or_default()
+    }
+
+    pub async fn list_registered_workspace_roots(&self) -> Vec<String> {
+        self.db.run(move |conn| -> anyhow::Result<Vec<String>> {
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT path FROM (
+                    SELECT cwd AS path FROM tasks WHERE cwd IS NOT NULL AND TRIM(cwd) != ''
+                    UNION
+                    SELECT effective_cwd AS path FROM tasks WHERE effective_cwd IS NOT NULL AND TRIM(effective_cwd) != ''
+                    UNION
+                    SELECT root_path AS path FROM pool_slots WHERE root_path IS NOT NULL AND TRIM(root_path) != ''
+                )"
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            let mut out = Vec::new();
+            for r in rows {
+                if let Ok(p) = r
+                    && !p.trim().is_empty() {
+                        out.push(p);
+                    }
+            }
             Ok(out)
         }).await.unwrap_or_default()
     }

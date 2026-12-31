@@ -454,9 +454,9 @@ fn status_strip(st: Store) -> View {
                         .child(
                             text(move || {
                                 if st_txt.connected.get() {
-                                    k::sh("workstation-server 已连接".to_string())
+                                    k::sh("本地服务已连接".to_string())
                                 } else {
-                                    k::sh("正在连接 workstation-server…".to_string())
+                                    k::sh("正在连接本地服务…".to_string())
                                 }
                             })
                             .text_size(px(10.8))
@@ -470,15 +470,10 @@ fn status_strip(st: Store) -> View {
                         ),
                 )
                 .child(k::text_label(
-                    "⌘K 派发 · ⌘B 侧栏 · ⌘N 新建 · ⌘↵ 执行",
+                    "⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务",
                     10.5,
                     t::text_muted(),
                 )),
-        )
-        .child(
-            text("任务第一维度 · 自主闭环工作台")
-                .text_size(px(10.5))
-                .text_color(t::text_muted()),
         )
 }
 
@@ -493,6 +488,10 @@ fn toast_overlay(st: Store) -> AnyElement {
             let st_t = st_txt.clone();
             let st_c = st_close.clone();
             let st_d = st_col.clone();
+            let st_badge_bg = st_col.clone();
+            let st_badge_bd = st_col.clone();
+            let st_badge_txt = st_col.clone();
+            let st_badge_col = st_col.clone();
             let m = motion().entering(MotionPreset::SlideInUp);
             view()
                 .absolute()
@@ -513,16 +512,36 @@ fn toast_overlay(st: Store) -> AnyElement {
                         .shadow_lg()
                         .child(
                             view()
-                                .size(px(8.0))
+                                .flex_row()
+                                .items_center()
+                                .px(px(7.0))
+                                .py(px(2.0))
                                 .rounded_full()
-                                .bg(move || t::tone_color(&st_col.notice_tone.get()))
-                                .flex_none(),
+                                .bg(move || t::tone_bg(&st_badge_bg.notice_tone.get()))
+                                .border(px(1.0))
+                                .border_color(move || {
+                                    t::tone_color(&st_badge_bd.notice_tone.get()).opacity(0.28)
+                                })
+                                .flex_none()
+                                .child(
+                                    text(move || {
+                                        k::sh(k::notice_tone_prefix(
+                                            &st_badge_txt.notice_tone.get(),
+                                        ))
+                                    })
+                                    .text_size(px(10.8))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || {
+                                        t::tone_color(&st_badge_col.notice_tone.get())
+                                    })
+                                    .number_of_lines(1),
+                                ),
                         )
                         .child(
                             text(move || k::sh(st_t.notice.get()))
                                 .text_size(px(12.0))
                                 .text_color(t::text())
-                                .max_w(px(480.0)),
+                                .max_w(px(440.0)),
                         )
                         .child(k::btn_small(
                             "×",
@@ -592,6 +611,7 @@ fn detached_windows(st: Store) -> AnyElement {
                                     None,
                                     st_arg,
                                     "win-",
+                                    true,
                                 ))
                                 .into_element()
                         }

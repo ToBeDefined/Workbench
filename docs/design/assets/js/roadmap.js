@@ -137,8 +137,8 @@
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
             <div style="font-size:14px;font-weight:600">任务 × 里程碑内波次矩阵（每个小格 = 一个真实任务）</div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-              <input class="mk-touch-input" data-rm-query placeholder="搜索任务 ID 或标题…" value="${esc(this.state.query)}" style="height:28px;min-height:28px;padding:0 10px;font-size:12px;width:210px"/>
-              <select class="dl-select" data-rm-gate>${gateOptions}</select>
+              <input class="mk-touch-input" data-rm-query aria-label="搜索任务 ID 或标题" placeholder="搜索任务 ID 或标题…" value="${esc(this.state.query)}" style="height:28px;min-height:28px;padding:0 10px;font-size:12px;width:210px"/>
+              <select class="dl-select" data-rm-gate aria-label="按测试层筛选">${gateOptions}</select>
               <button type="button" class="sf-button" data-size="sm" data-variant="${this.state.onlyCritical ? 'primary' : ''}" data-rm-act="toggle-crit"><span class="sf-btn-label">仅高亮关键路径</span></button>
             </div>
           </div>

@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -299,18 +300,16 @@ type PendingMap = Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>;
 type StdinShared = Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>;
 
 async fn write_line_stdin(stdin: &StdinShared, v: &Value) -> RpcResult<()> {
-    let mut s = serde_json::to_vec(v).map_err(internal_err)?;
-    s.push(b'\n');
     let mut guard = stdin.lock().await;
-    guard
-        .write_all(&s)
+    crate::ndjson::write_json_line(&mut *guard, v)
         .await
-        .map_err(|e| RpcError::new("DRIVER_EXITED", format!("stdin write failed: {}", e)))?;
-    guard
-        .flush()
-        .await
-        .map_err(|e| RpcError::new("DRIVER_EXITED", format!("stdin flush failed: {}", e)))?;
-    Ok(())
+        .map_err(|e| {
+            if e.is::<serde_json::Error>() {
+                internal_err(e)
+            } else {
+                RpcError::new("DRIVER_EXITED", format!("stdin write failed: {}", e))
+            }
+        })
 }
 
 async fn call_rpc(
@@ -614,16 +613,16 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
         let neg_ok = tokio::time::timeout(std::time::Duration::from_secs(20), neg_fut).await;
         match neg_ok {
             Ok(Ok(true)) => {
-                start_omp_tasks(OmpTaskConfig {
+                start_omp_tasks(
                     reader,
                     child,
                     stdin_shared,
                     pending,
                     stderr_tail,
                     early,
-                    thread_id: session_id.clone(),
+                    session_id.clone(),
                     pgid,
-                })
+                )
                 .await
             }
             Ok(Ok(false)) => {
@@ -648,33 +647,24 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
     }
 }
 
-struct OmpTaskConfig {
-    reader: tokio::io::BufReader<tokio::process::ChildStdout>,
-    child: Child,
+#[allow(clippy::too_many_arguments)]
+async fn start_omp_tasks(
+    mut reader: tokio::io::BufReader<tokio::process::ChildStdout>,
+    mut child: Child,
     stdin_shared: StdinShared,
     pending: PendingMap,
     stderr_tail: Arc<Mutex<String>>,
     early: Vec<Value>,
     thread_id: String,
     pgid: i32,
-}
-
-async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
-    let OmpTaskConfig {
-        mut reader,
-        mut child,
-        stdin_shared,
-        pending,
-        stderr_tail,
-        early,
-        thread_id,
-        pgid,
-    } = cfg;
+) -> RpcResult<DriverHandle> {
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<DriverCmd>();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
 
     let pending_w = pending.clone();
     let stdin_w = stdin_shared.clone();
+    let turn_epoch = Arc::new(AtomicU64::new(0));
+    let turn_epoch_w = turn_epoch.clone();
 
     // Writer loop
     let ev_tx_w = ev_tx.clone();
@@ -682,6 +672,7 @@ async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
         while let Some(cmd) = cmd_rx.recv().await {
             match cmd {
                 DriverCmd::Prompt { id, text, reply } => {
+                    turn_epoch_w.fetch_add(1, Ordering::SeqCst);
                     let f = json!({ "type": "prompt", "id": id, "message": text });
                     let r = call_rpc(&stdin_w, &pending_w, f, 30_000).await;
                     match r {
@@ -755,6 +746,7 @@ async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
     // Reader loop
     let last_prompt_outcome: Arc<Mutex<(String, Option<String>)>> =
         Arc::new(Mutex::new(("completed".to_string(), None)));
+    let settle_check_in_flight = Arc::new(AtomicBool::new(false));
     tokio::spawn(async move {
         let mut reasm = ChunkReassembler::new();
         let mut queue: std::collections::VecDeque<Value> = early.into();
@@ -892,6 +884,7 @@ async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
                     });
                 }
                 "prompt_result" => {
+                    turn_epoch.fetch_add(1, Ordering::SeqCst);
                     let st = f
                         .get("status")
                         .and_then(Value::as_str)
@@ -924,43 +917,66 @@ async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
                         });
                     }
                 }
-                "session_settled" => {
-                    let st = call_rpc(
-                        &stdin_shared,
-                        &pending,
-                        json!({ "type": "get_state" }),
-                        8000,
-                    )
-                    .await;
-                    let confirmed = match st {
-                        Ok(v) => {
-                            let d = v.get("data").cloned().unwrap_or(v);
-                            let flag = |k: &str| d.get(k).and_then(Value::as_bool).unwrap_or(false);
-                            let q = d
-                                .get("queuedMessageCount")
-                                .and_then(Value::as_i64)
-                                .unwrap_or(0);
-                            d.get("isSettled").and_then(Value::as_bool).unwrap_or(true)
-                                && !flag("hasPendingAsyncWork")
-                                && !flag("isStreaming")
-                                && !flag("isCompacting")
-                                && q == 0
+                "session_settled"
+                    if settle_check_in_flight
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok() =>
+                {
+                    let stdin_c = stdin_shared.clone();
+                    let pending_c = pending.clone();
+                    let ev_tx_c = ev_tx.clone();
+                    let outcome_c = last_prompt_outcome.clone();
+                    let flag_c = settle_check_in_flight.clone();
+                    let epoch_c = turn_epoch.clone();
+                    let expected_epoch = turn_epoch.load(Ordering::SeqCst);
+                    tokio::spawn(async move {
+                        struct ResetFlag(Arc<AtomicBool>);
+                        impl Drop for ResetFlag {
+                            fn drop(&mut self) {
+                                self.0.store(false, Ordering::SeqCst);
+                            }
                         }
-                        Err(_) => true,
-                    };
-                    if confirmed {
-                        let (st, err) = last_prompt_outcome.lock().await.clone();
-                        let _ = ev_tx.send(AgentEvent::TurnSettled {
-                            status: st,
-                            error: err,
-                            prompt_id: None,
-                        });
-                    }
+                        let _reset_guard = ResetFlag(flag_c);
+                        let st =
+                            call_rpc(&stdin_c, &pending_c, json!({ "type": "get_state" }), 8000)
+                                .await;
+                        let confirmed = match st {
+                            Ok(v) => {
+                                if v.get("success").and_then(Value::as_bool) == Some(false) {
+                                    false
+                                } else {
+                                    let d = v.get("data").cloned().unwrap_or(v);
+                                    let flag = |k: &str| {
+                                        d.get(k).and_then(Value::as_bool).unwrap_or(false)
+                                    };
+                                    let q = d
+                                        .get("queuedMessageCount")
+                                        .and_then(Value::as_i64)
+                                        .unwrap_or(0);
+                                    d.get("isSettled").and_then(Value::as_bool).unwrap_or(true)
+                                        && !flag("hasPendingAsyncWork")
+                                        && !flag("isStreaming")
+                                        && !flag("isCompacting")
+                                        && q == 0
+                                }
+                            }
+                            Err(_) => true,
+                        };
+                        if confirmed && epoch_c.load(Ordering::SeqCst) == expected_epoch {
+                            let (st, err) = outcome_c.lock().await.clone();
+                            let _ = ev_tx_c.send(AgentEvent::TurnSettled {
+                                status: st,
+                                error: err,
+                                prompt_id: None,
+                            });
+                        }
+                    });
                 }
                 _ => {}
             }
         }
         // Child exited or stdout EOF
+        turn_epoch.fetch_add(1, Ordering::SeqCst);
         let code = match tokio::time::timeout(std::time::Duration::from_secs(3), child.wait()).await
         {
             Ok(Ok(st)) => st.code().unwrap_or(-1) as i64,
@@ -1353,7 +1369,10 @@ pub fn has_sensitive_dir_component(p: &std::path::Path) -> bool {
     p.components().any(|c| {
         if let std::path::Component::Normal(os) = c {
             let s = os.to_string_lossy();
-            s == ".ssh" || s == ".gnupg" || s == ".aws" || s == ".kube" || s == ".docker"
+            matches!(
+                s.as_ref(),
+                ".git" | ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker"
+            )
         } else {
             false
         }

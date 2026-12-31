@@ -85,6 +85,9 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     ts,
                     seq,
                     state: $state.to_string(),
+                    checkpoint_id: String::new(),
+                    attempt: 0,
+                    tree_hash: String::new(),
                 })
             };
         }
@@ -288,12 +291,62 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                 );
             }
             "gate_resolved" => {
+                let choice_label = crate::display::gate_choice_label(str_of("choice"));
                 emit!(
                     "gate",
                     "门禁已裁决".into(),
-                    format!("选择：{}", str_of("choice")),
+                    format!("选择：{choice_label}"),
                     "ok",
                     "check-circle",
+                    "done",
+                );
+            }
+            "checkpoint_created" => {
+                let cp_id = str_of("id").to_string();
+                let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let th = str_of("treeHash").to_string();
+                let short_th: String = th.chars().take(12).collect();
+                items.push(TimelineItem {
+                    kind: "checkpoint".to_string(),
+                    title: format!("第 {} 轮快照检查点", attempt),
+                    text: if short_th.is_empty() {
+                        cp_id.clone()
+                    } else {
+                        format!("treeHash {} · {}", short_th, cp_id)
+                    },
+                    tone: "accent".to_string(),
+                    icon: "history".to_string(),
+                    ts,
+                    seq,
+                    state: "ready".to_string(),
+                    checkpoint_id: cp_id,
+                    attempt,
+                    tree_hash: th,
+                });
+            }
+            "workspace_rewound" => {
+                let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let th = first_non_empty(&[str_of("restoredTreeHash"), str_of("treeHash")]);
+                let short_th: String = th.chars().take(12).collect();
+                let removed_n = pl
+                    .get("removedFiles")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let summary = if removed_n > 0 {
+                    format!(
+                        "已恢复至第 {} 轮前快照（treeHash {}，清理 {} 个新增文件）",
+                        attempt, short_th, removed_n
+                    )
+                } else {
+                    format!("已恢复至第 {} 轮前快照（treeHash {}）", attempt, short_th)
+                };
+                emit!(
+                    "rewind",
+                    format!("工作区已回退（第 {} 轮）", attempt),
+                    summary,
+                    "ok",
+                    "history",
                     "done",
                 );
             }
@@ -427,5 +480,19 @@ mod tests {
         let s = "中文测试abc";
         assert_eq!(truncate_chars(s, 4), "中文测试…");
         assert_eq!(truncate_chars(s, 20), s);
+    }
+
+    #[test]
+    fn gate_resolved_maps_choice_enum_to_chinese_label() {
+        let evs = vec![
+            json!({"type": "gate_resolved", "seq": 1, "ts": 1000, "payload": {"choice": "allow_once"}}),
+            json!({"type": "gate_resolved", "seq": 2, "ts": 1100, "payload": {"choice": "reject_once"}}),
+            json!({"type": "gate_resolved", "seq": 3, "ts": 1200, "payload": {"choice": "future_custom"}}),
+        ];
+        let items = build_timeline(&evs);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].text, "选择：批准一次");
+        assert_eq!(items[1].text, "选择：拒绝");
+        assert_eq!(items[2].text, "选择：future_custom");
     }
 }

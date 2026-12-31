@@ -20,6 +20,77 @@ pub fn is_git_repo_sync(path: &Path) -> bool {
     gitops::is_git_repo(path)
 }
 
+pub fn is_inside_server_home(canon_path: &Path, server_home: &Path) -> bool {
+    let canon_home =
+        std::fs::canonicalize(server_home).unwrap_or_else(|_| server_home.to_path_buf());
+    canon_path.starts_with(&canon_home)
+}
+
+pub async fn resolve_allowed_workspace_root(
+    state: &crate::AppState,
+    auth: &crate::server::ConnAuth,
+    requested_cwd: &str,
+) -> RpcResult<PathBuf> {
+    let trimmed = requested_cwd.trim();
+    if trimmed.is_empty() {
+        return Err(RpcError::invalid("cwd required"));
+    }
+    let canon_cwd = match std::fs::canonicalize(trimmed) {
+        Ok(p) => p,
+        Err(e) => {
+            if auth.full {
+                return Err(RpcError::not_found(format!("工程目录不存在: {}", e)));
+            }
+            return Err(RpcError::forbidden("workspace root is not allowed")
+                .with_reason("workspace_root_forbidden"));
+        }
+    };
+
+    if is_inside_server_home(&canon_cwd, &state.config.home) {
+        return Err(
+            RpcError::forbidden("access to server home directory is forbidden")
+                .with_reason("server_home_forbidden"),
+        );
+    }
+    if crate::drivers::has_sensitive_dir_component(&canon_cwd) {
+        return Err(
+            RpcError::forbidden("access to sensitive or .git directory is forbidden")
+                .with_reason("sensitive_path_forbidden"),
+        );
+    }
+
+    if auth.full {
+        return Ok(canon_cwd);
+    }
+
+    let mut allowed_roots: Vec<PathBuf> = Vec::new();
+    for raw in state.store.list_registered_workspace_roots().await {
+        if let Ok(canon_root) = std::fs::canonicalize(&raw)
+            && !is_inside_server_home(&canon_root, &state.config.home)
+            && !crate::drivers::has_sensitive_dir_component(&canon_root)
+        {
+            allowed_roots.push(canon_root);
+        }
+    }
+    for cfg_root in &state.config.allowed_workspace_roots {
+        if let Ok(canon_root) = std::fs::canonicalize(cfg_root)
+            && !is_inside_server_home(&canon_root, &state.config.home)
+            && !crate::drivers::has_sensitive_dir_component(&canon_root)
+        {
+            allowed_roots.push(canon_root);
+        }
+    }
+
+    if allowed_roots.iter().any(|root| canon_cwd.starts_with(root)) {
+        Ok(canon_cwd)
+    } else {
+        Err(
+            RpcError::forbidden("cwd is outside registered workspace roots")
+                .with_reason("workspace_root_forbidden"),
+        )
+    }
+}
+
 pub async fn prepare_workspace(
     store: &Store,
     task: &TaskRecord,

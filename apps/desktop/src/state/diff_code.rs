@@ -63,6 +63,197 @@ impl Store {
         self.load_diff_for(&self.selected_id.get());
     }
 
+    fn diff_target_params(&self, path: &str) -> Option<Value> {
+        let mut p = json!({ "path": path });
+        let tid = self.selected_id.get();
+        if !tid.is_empty() {
+            p["taskId"] = json!(tid);
+            Some(p)
+        } else {
+            let cwd = self.launch_cwd.get();
+            if cwd.trim().is_empty() {
+                None
+            } else {
+                p["cwd"] = json!(cwd);
+                Some(p)
+            }
+        }
+    }
+
+    pub fn stage_diff_file(&self, path: &str) {
+        if self.diff_mutating.get() || path.trim().is_empty() {
+            return;
+        }
+        let Some(params) = self.diff_target_params(path) else {
+            self.set_notice("请先选择任务或设置工程目录", "warn");
+            return;
+        };
+        let p_owned = path.to_string();
+        self.diff_mutating.set(true);
+        self.rpc_silent::<Value, _>("repo.stage", params, 20, move |st, res| {
+            st.diff_mutating.set(false);
+            match res {
+                Ok(_) => st.set_notice(format!("已暂存: {p_owned}"), "ok"),
+                Err(e) => st.set_notice(format!("暂存失败: {e}"), "bad"),
+            }
+            st.load_diff();
+        });
+    }
+
+    pub fn unstage_diff_file(&self, path: &str) {
+        if self.diff_mutating.get() || path.trim().is_empty() {
+            return;
+        }
+        let Some(params) = self.diff_target_params(path) else {
+            self.set_notice("请先选择任务或设置工程目录", "warn");
+            return;
+        };
+        let p_owned = path.to_string();
+        self.diff_mutating.set(true);
+        self.rpc_silent::<Value, _>("repo.unstage", params, 20, move |st, res| {
+            st.diff_mutating.set(false);
+            match res {
+                Ok(_) => st.set_notice(format!("已取消暂存: {p_owned}"), "info"),
+                Err(e) => st.set_notice(format!("取消暂存失败: {e}"), "bad"),
+            }
+            st.load_diff();
+        });
+    }
+
+    pub fn request_discard_diff_file(&self, path: &str, untracked: bool) {
+        if self.diff_mutating.get() || path.trim().is_empty() {
+            return;
+        }
+        self.diff_discard_target.set(path.to_string());
+        self.diff_discard_untracked.set(untracked);
+    }
+
+    pub fn cancel_discard_diff_file(&self) {
+        self.diff_discard_target.set(String::new());
+        self.diff_discard_untracked.set(false);
+    }
+
+    pub fn confirm_discard_diff_file(&self) {
+        if self.diff_mutating.get() {
+            return;
+        }
+        let path = self.diff_discard_target.get();
+        if path.trim().is_empty() {
+            return;
+        }
+        self.diff_discard_target.set(String::new());
+        self.diff_discard_untracked.set(false);
+        let Some(params) = self.diff_target_params(&path) else {
+            self.set_notice("请先选择任务或设置工程目录", "warn");
+            return;
+        };
+        let p_owned = path.clone();
+        self.diff_mutating.set(true);
+        self.rpc_silent::<Value, _>("repo.discard", params, 20, move |st, res| {
+            st.diff_mutating.set(false);
+            match res {
+                Ok(_) => st.set_notice(format!("已丢弃改动: {p_owned}"), "ok"),
+                Err(e) => st.set_notice(format!("丢弃失败: {e}"), "bad"),
+            }
+            st.load_diff();
+        });
+    }
+
+    pub fn toggle_diff_review(&self) {
+        self.diff_review_open.set(!self.diff_review_open.get());
+    }
+
+    pub fn add_diff_review_comment(&self, path: &str) {
+        let p = path.trim();
+        let body = self.diff_review_input.get().trim().to_string();
+        if p.is_empty() {
+            self.set_notice("请先在左侧选择要批注的文件", "warn");
+            return;
+        }
+        if body.is_empty() {
+            self.set_notice("请输入评审意见后再加入队列", "warn");
+            return;
+        }
+        let line_range = self.diff_review_line_range.get().trim().to_string();
+        let mut q = self.diff_review_queue.get();
+        let id = format!("rc-{}-{}", now_ms(), q.len());
+        q.push(DiffReviewComment {
+            id,
+            path: p.to_string(),
+            line_range,
+            body,
+        });
+        self.diff_review_queue.set(q);
+        self.diff_review_input.set(String::new());
+        self.diff_review_line_range.set(String::new());
+    }
+
+    pub fn remove_diff_review_comment(&self, id: &str) {
+        let mut q = self.diff_review_queue.get();
+        q.retain(|c| c.id != id);
+        self.diff_review_queue.set(q);
+    }
+
+    pub fn clear_diff_review_comments(&self) {
+        self.diff_review_queue.set(Vec::new());
+    }
+
+    pub fn submit_diff_review_comments(&self, active_path: &str) {
+        if self.diff_review_sending.get() {
+            return;
+        }
+        let tid = self.selected_id.get();
+        if tid.is_empty() {
+            self.set_notice("发送评审前请先选择一个任务", "warn");
+            return;
+        }
+        let mut notes = self.diff_review_queue.get();
+        let draft_body = self.diff_review_input.get().trim().to_string();
+        let draft_lines = self.diff_review_line_range.get().trim().to_string();
+        let mut used_draft = false;
+        if !draft_body.is_empty() && !active_path.trim().is_empty() {
+            notes.push(DiffReviewComment {
+                id: format!("rc-draft-{}", now_ms()),
+                path: active_path.trim().to_string(),
+                line_range: draft_lines,
+                body: draft_body,
+            });
+            used_draft = true;
+        }
+        if notes.is_empty() {
+            self.set_notice("请先添加至少一条评审批注", "warn");
+            return;
+        }
+        let prompt_text = format_review_comments_prompt(&notes);
+        let note_count = notes.len();
+        self.diff_review_sending.set(true);
+        self.rpc_silent::<Value, _>(
+            "prompt.submit",
+            json!({ "taskId": tid, "text": prompt_text, "mode": "auto" }),
+            20,
+            move |st, res| {
+                st.diff_review_sending.set(false);
+                match res {
+                    Ok(v) => {
+                        let status = v.get("status").and_then(Value::as_str).unwrap_or("ok");
+                        st.diff_review_queue.set(Vec::new());
+                        if used_draft {
+                            st.diff_review_input.set(String::new());
+                            st.diff_review_line_range.set(String::new());
+                        }
+                        st.set_notice(
+                            format!("已发送 {note_count} 条 Diff 评审意见到任务（{status}）"),
+                            "ok",
+                        );
+                        st.refresh_ledger();
+                        st.load_timeline();
+                    }
+                    Err(e) => st.set_notice(format!("发送评审失败: {e}"), "bad"),
+                }
+            },
+        );
+    }
+
     pub fn ensure_code_loaded(&self) {
         if self.code_root.get().is_empty() {
             self.open_code_root("");
@@ -159,4 +350,19 @@ impl Store {
             },
         );
     }
+}
+
+pub fn format_review_comments_prompt(comments: &[DiffReviewComment]) -> String {
+    let mut out = String::from(
+        "[Diff Code Review Feedback]\nPlease address the following review comments:\n",
+    );
+    for (idx, c) in comments.iter().enumerate() {
+        let loc = if c.line_range.trim().is_empty() {
+            format!("`{}`", c.path)
+        } else {
+            format!("`{}` (lines {})", c.path, c.line_range.trim())
+        };
+        out.push_str(&format!("\n{}. {}:\n   {}\n", idx + 1, loc, c.body.trim()));
+    }
+    out
 }

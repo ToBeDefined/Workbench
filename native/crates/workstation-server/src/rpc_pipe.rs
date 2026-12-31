@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -52,12 +52,10 @@ impl RpcPipe {
         let mut writer = w;
         tokio::spawn(async move {
             while let Some(v) = rx.recv().await {
-                let mut b = match serde_json::to_vec(&v) {
-                    Ok(b) => b,
-                    Err(_) => continue,
-                };
-                b.push(b'\n');
-                if writer.write_all(&b).await.is_err() || writer.flush().await.is_err() {
+                if let Err(e) = crate::ndjson::write_json_line(&mut writer, &v).await {
+                    if e.is::<serde_json::Error>() {
+                        continue;
+                    }
                     break;
                 }
             }

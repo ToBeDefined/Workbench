@@ -2733,7 +2733,7 @@ fn mobile_fields(st: Store) -> View {
             {
                 let cb = st.clone();
                 let sig = s.sel_mobile_scheme;
-                move || labeled_input("Xcode Scheme", sig, "例如 FutuClient / MyApp", "studio-ins-mscheme", false, 32.0, {
+                move || labeled_input("Xcode Scheme", sig, "例如 MyApp", "studio-ins-mscheme", false, 32.0, {
                     let c = cb.clone(); move |v| c.studio_set_sel_mobile_scheme(v)
                 }).into_element()
             },
