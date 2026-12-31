@@ -37,6 +37,7 @@ lint: fmt-check
 			ruff check "$${py_files[@]}"; \
 		fi \
 	'
+	bash scripts/lint-workflows.sh
 
 install-hooks:
 	chmod +x .githooks/pre-commit
@@ -67,6 +68,7 @@ test: build
 	'
 
 preflight: fmt-check
+	bash scripts/lint-workflows.sh
 	bash scripts/architecture-guard.sh
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core -p workstation-ui-kit --all-targets --locked -- -D warnings
