@@ -1891,6 +1891,465 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_local_only_override_checks_enforced_across_workflow_and_gate_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws_dir = tmp.path().join("workspace");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    let sock = std::env::temp_dir().join(format!("wssr-lo-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        allowed_workspace_roots: vec![ws_dir.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    let sk = SigningKey::from_bytes(&[42u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+
+    let remote_token = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "remote-operator",
+                "scopes": ["task:read", "task:submit", "gate:read", "gate:resolve", "gate:resolve:elevated"],
+                "ttlMs": 600_000,
+                "jwk": jwk
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    let expected_htu = format!("http://{}/", addr);
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "login",
+            "method": "auth.login",
+            "params": {
+                "token": remote_token,
+                "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_local_only_1"),
+                "htu": expected_htu
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+
+    let privileged_spec = json!({
+        "name": "Privileged WF",
+        "nodes": [
+            {
+                "id": "n1",
+                "title": "Run custom command",
+                "kind": "command",
+                "command": "echo audit-marker"
+            }
+        ]
+    });
+    let safe_spec = json!({
+        "name": "Safe WF",
+        "nodes": [
+            {
+                "id": "n1",
+                "title": "Safe mobile node",
+                "kind": "mobile",
+                "mobile": { "platform": "ios" }
+            }
+        ]
+    });
+
+    // 1) Local creates a workflow with privileged_spec (v1), then updates to safe_spec (v2)
+    let launch_resp = local
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "test workflow rollback and mutate",
+                "mode": "workflow",
+                "cwd": ws_dir.to_string_lossy(),
+                "isolationMode": "in-place",
+                "autoStart": false,
+                "workflowSpec": privileged_spec
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let task_id = launch_resp["taskId"].as_str().unwrap().to_string();
+
+    local
+        .request(
+            "workflow.applySpec",
+            json!({
+                "taskId": task_id,
+                "expectedGraphVersion": 1,
+                "start": false,
+                "spec": safe_spec
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+
+    // 1a) Remote workflow.mutate with tagged FieldPatch mobile.buildCommand must fail with local_only
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "mut-tagged-mobile",
+            "method": "workflow.mutate",
+            "params": {
+                "taskId": task_id,
+                "ops": [{
+                    "op": "updateNode",
+                    "nodeId": "n1",
+                    "patch": {
+                        "mobile": {
+                            "op": "set",
+                            "value": { "platform": "ios", "buildCommand": "echo audit-marker" }
+                        }
+                    }
+                }]
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let r = recv_ws(&mut ws).await;
+    assert_eq!(
+        r["error"]["code"], "POLICY_DENIED",
+        "expected POLICY_DENIED: {}",
+        r
+    );
+    assert_eq!(
+        r["error"]["reasonCode"], "local_only",
+        "tagged mobile.buildCommand must fail with local_only: {}",
+        r
+    );
+
+    // 1b) Remote workflow.rollback to v1 (containing custom command) must fail with local_only
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "wf-rollback-remote",
+            "method": "workflow.rollback",
+            "params": {
+                "taskId": task_id,
+                "targetGraphVersion": 1,
+                "start": false
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let r = recv_ws(&mut ws).await;
+    assert_eq!(
+        r["error"]["code"], "POLICY_DENIED",
+        "expected POLICY_DENIED: {}",
+        r
+    );
+    assert_eq!(
+        r["error"]["reasonCode"], "local_only",
+        "remote workflow.rollback to privileged spec must fail with local_only: {}",
+        r
+    );
+
+    // 1c) Local UDS workflow.mutate with tagged FieldPatch mobile.buildCommand succeeds
+    let local_mut = local
+        .request(
+            "workflow.mutate",
+            json!({
+                "taskId": task_id,
+                "ops": [{
+                    "op": "updateNode",
+                    "nodeId": "n1",
+                    "patch": {
+                        "mobile": {
+                            "op": "set",
+                            "value": { "platform": "ios", "buildCommand": "echo local-ok" }
+                        }
+                    }
+                }]
+            }),
+            5_000,
+        )
+        .await;
+    assert!(
+        local_mut.is_ok(),
+        "local UDS workflow.mutate must succeed: {:?}",
+        local_mut
+    );
+
+    // 1d) Local UDS workflow.rollback to v1 succeeds
+    let local_rb = local
+        .request(
+            "workflow.rollback",
+            json!({
+                "taskId": task_id,
+                "targetGraphVersion": 1,
+                "start": false
+            }),
+            5_000,
+        )
+        .await;
+    assert!(
+        local_rb.is_ok(),
+        "local UDS workflow.rollback must succeed: {:?}",
+        local_rb
+    );
+
+    // 2) Local creates a workflow template with privileged_spec (v1), then publishes safe_spec (v2)
+    let tpl_resp = local
+        .request(
+            "workflow.createTemplate",
+            json!({
+                "name": "Privileged Template",
+                "publish": true,
+                "spec": privileged_spec
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let tpl_id = tpl_resp["template"]["id"].as_str().unwrap().to_string();
+
+    // 2a) Remote workstation.launch with templateId referencing privileged v1 must fail with local_only
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "launch-tpl-remote",
+            "method": "workstation.launch",
+            "params": {
+                "goal": "launch privileged template remotely",
+                "mode": "workflow",
+                "cwd": ws_dir.to_string_lossy(),
+                "isolationMode": "in-place",
+                "autoStart": false,
+                "templateId": tpl_id
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let r = recv_ws(&mut ws).await;
+    assert_eq!(
+        r["error"]["code"], "POLICY_DENIED",
+        "expected POLICY_DENIED: {}",
+        r
+    );
+    assert_eq!(
+        r["error"]["reasonCode"], "local_only",
+        "remote workstation.launch(templateId) with local-only overrides must fail with local_only: {}",
+        r
+    );
+
+    // 2b) Local UDS workstation.launch with templateId succeeds
+    let local_tpl_launch = local
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "launch privileged template locally",
+                "mode": "workflow",
+                "cwd": ws_dir.to_string_lossy(),
+                "isolationMode": "in-place",
+                "autoStart": false,
+                "templateId": tpl_id
+            }),
+            5_000,
+        )
+        .await;
+    assert!(
+        local_tpl_launch.is_ok(),
+        "local UDS workstation.launch(templateId) must succeed: {:?}",
+        local_tpl_launch
+    );
+
+    // Publish safe v2 on the template
+    local
+        .request(
+            "workflow.publishTemplate",
+            json!({
+                "id": tpl_id,
+                "spec": safe_spec,
+                "expectedHeadVersion": 1
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+
+    // 2c) Remote workflow.rollbackTemplate to v1 (privileged) must fail with local_only
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "tpl-rollback-remote",
+            "method": "workflow.rollbackTemplate",
+            "params": {
+                "templateId": tpl_id,
+                "version": 1
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let r = recv_ws(&mut ws).await;
+    assert_eq!(
+        r["error"]["code"], "POLICY_DENIED",
+        "expected POLICY_DENIED: {}",
+        r
+    );
+    assert_eq!(
+        r["error"]["reasonCode"], "local_only",
+        "remote workflow.rollbackTemplate to privileged version must fail with local_only: {}",
+        r
+    );
+
+    // 2d) Local UDS workflow.rollbackTemplate to v1 succeeds
+    let local_tpl_rb = local
+        .request(
+            "workflow.rollbackTemplate",
+            json!({
+                "templateId": tpl_id,
+                "version": 1
+            }),
+            5_000,
+        )
+        .await;
+    assert!(
+        local_tpl_rb.is_ok(),
+        "local UDS workflow.rollbackTemplate must succeed: {:?}",
+        local_tpl_rb
+    );
+
+    // 3) verify_required gate: remote provide_and_retry must fail with local_only and not mutate task.verify_commands
+    let gate_task = local
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "verify_required gate task",
+                "mode": "autonomy",
+                "cwd": ws_dir.to_string_lossy(),
+                "isolationMode": "in-place",
+                "autoStart": false
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let gate_task_id = gate_task["taskId"].as_str().unwrap().to_string();
+    let (gate, _) = handle
+        .state
+        .store
+        .create_gate(
+            Some(gate_task_id.clone()),
+            "verify_required",
+            "缺少独立验收命令",
+            "请补充验收命令",
+            "high",
+            &json!({ "kind": "verify_required" }),
+            vec![
+                GateChoice {
+                    id: "provide_and_retry".into(),
+                    label: "补充命令后重验".into(),
+                },
+                GateChoice {
+                    id: "accept_unverified".into(),
+                    label: "接受未验证交付".into(),
+                },
+                GateChoice {
+                    id: "abort".into(),
+                    label: "终止任务".into(),
+                },
+            ],
+            Some("provide_and_retry".into()),
+            json!({}),
+            None,
+        )
+        .await
+        .unwrap();
+
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "gate-resolve-remote",
+            "method": "gate.resolve",
+            "params": {
+                "gateId": gate.id,
+                "choice": "provide_and_retry",
+                "note": "echo audit-marker"
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let r = recv_ws(&mut ws).await;
+    assert_eq!(
+        r["error"]["code"], "POLICY_DENIED",
+        "expected POLICY_DENIED: {}",
+        r
+    );
+    assert_eq!(
+        r["error"]["reasonCode"], "local_only",
+        "remote verify_required provide_and_retry must fail with local_only: {}",
+        r
+    );
+
+    let task_after_remote = handle
+        .state
+        .store
+        .get_task(&gate_task_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        task_after_remote.verify_commands.is_empty(),
+        "remote gate.resolve must not write verify_commands: {:?}",
+        task_after_remote.verify_commands
+    );
+
+    // Local UDS gate.resolve with provide_and_retry succeeds
+    let local_gate_res = local
+        .request(
+            "gate.resolve",
+            json!({
+                "gateId": gate.id,
+                "choice": "provide_and_retry",
+                "note": "true"
+            }),
+            5_000,
+        )
+        .await;
+    assert!(
+        local_gate_res.is_ok(),
+        "local UDS gate.resolve provide_and_retry must succeed: {:?}",
+        local_gate_res
+    );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn remote_workspace_root_confinement_blocks_poisoning_and_all_bypass_handlers() {
     let tmp = tempfile::tempdir().unwrap();
     let home_dir = tmp.path().join("home");

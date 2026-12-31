@@ -1,3 +1,4 @@
+use crate::tail_buffer::TailBuffer;
 use crate::types::{RpcError, RpcResult, new_id, now_ms};
 use base64::Engine;
 use serde_json::{Value, json};
@@ -433,19 +434,11 @@ fn internal_err<E: std::fmt::Display>(e: E) -> RpcError {
 
 const STDERR_TAIL_MAX_BYTES: usize = 16 * 1024;
 
-fn append_stderr_tail(buf: &mut String, line: &str, max_bytes: usize) {
-    buf.push_str(line);
-    if buf.len() > max_bytes {
-        let keep = crate::supervisor::floor_char_boundary(buf, buf.len() - max_bytes);
-        buf.drain(..keep);
-    }
-}
-
-fn spawn_stderr_tail_reader<R>(stderr: R) -> Arc<Mutex<String>>
+fn spawn_stderr_tail_reader<R>(stderr: R) -> Arc<Mutex<TailBuffer>>
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
-    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(STDERR_TAIL_MAX_BYTES)));
     let st = stderr_tail.clone();
     tokio::spawn(async move {
         let mut reader = BufReader::new(stderr);
@@ -456,7 +449,7 @@ where
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
                     let mut s = st.lock().await;
-                    append_stderr_tail(&mut s, &line, STDERR_TAIL_MAX_BYTES);
+                    s.push_str(&line);
                 }
             }
         }
@@ -822,7 +815,7 @@ where
 async fn start_omp_on_streams<R, W, F>(
     mut reader: R,
     stdin: W,
-    stderr_tail: Arc<Mutex<String>>,
+    stderr_tail: Arc<Mutex<TailBuffer>>,
     thread_id: String,
     pgid: i32,
     wait_exit: F,
@@ -854,7 +847,7 @@ async fn start_omp_tasks<R, W, F>(
     wait_exit: F,
     stdin_shared: StdinShared<W>,
     pending: PendingMap,
-    stderr_tail: Arc<Mutex<String>>,
+    stderr_tail: Arc<Mutex<TailBuffer>>,
     early: Vec<Value>,
     thread_id: String,
     pgid: i32,
@@ -1195,7 +1188,7 @@ where
         // Child exited or stdout EOF
         turn_epoch.fetch_add(1, Ordering::SeqCst);
         let code = wait_exit.await;
-        let tail = stderr_tail.lock().await.clone();
+        let tail = stderr_tail.lock().await.to_tail_string();
         let _ = ev_tx.send(AgentEvent::Exited {
             code,
             stderr_tail: tail,
@@ -1280,7 +1273,7 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
 async fn start_acp_on_streams<R, W>(
     mut reader: R,
     stdin: W,
-    stderr_tail: Arc<Mutex<String>>,
+    stderr_tail: Arc<Mutex<TailBuffer>>,
     cwd: String,
     resume_thread_id: Option<String>,
     driver_kind: String,
@@ -1492,7 +1485,7 @@ where
             }
         }
         *active_prompt_r.lock().await = None;
-        let tail = stderr_for_r.lock().await.clone();
+        let tail = stderr_for_r.lock().await.to_tail_string();
         let _ = ev_tx.send(AgentEvent::Exited {
             code: -1,
             stderr_tail: tail,
@@ -1994,17 +1987,18 @@ mod tests {
     }
 
     #[test]
-    fn append_stderr_tail_multibyte_utf8_over_16kib_never_panics() {
-        let mut buf = String::new();
+    fn stderr_tail_buffer_multibyte_utf8_over_16kib_never_panics() {
+        let mut buf = TailBuffer::new(STDERR_TAIL_MAX_BYTES);
         let cjk_line = "错误诊断信息：工具执行失败，正在重试🚀🔥\n";
         let repeats = (STDERR_TAIL_MAX_BYTES * 2 / cjk_line.len()) + 5;
         for _ in 0..repeats {
-            append_stderr_tail(&mut buf, cjk_line, STDERR_TAIL_MAX_BYTES);
+            buf.push_str(cjk_line);
         }
-        assert!(buf.len() >= STDERR_TAIL_MAX_BYTES);
-        assert!(buf.len() <= STDERR_TAIL_MAX_BYTES + 4);
-        assert!(std::str::from_utf8(buf.as_bytes()).is_ok());
-        assert!(buf.ends_with(cjk_line));
+        let tail = buf.to_tail_string();
+        assert!(tail.len() >= STDERR_TAIL_MAX_BYTES);
+        assert!(tail.len() <= STDERR_TAIL_MAX_BYTES + 4);
+        assert!(std::str::from_utf8(tail.as_bytes()).is_ok());
+        assert!(tail.ends_with(cjk_line));
     }
 
     #[tokio::test]
@@ -2026,7 +2020,12 @@ mod tests {
 
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if tail.lock().await.ends_with("FINAL_TAIL_MARKER✅\n") {
+                if tail
+                    .lock()
+                    .await
+                    .as_tail()
+                    .ends_with("FINAL_TAIL_MARKER✅\n")
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2035,7 +2034,7 @@ mod tests {
         .await
         .expect("stderr tail reader did not finish");
 
-        let captured = tail.lock().await.clone();
+        let captured = tail.lock().await.to_tail_string();
         assert!(captured.len() >= STDERR_TAIL_MAX_BYTES);
         assert!(captured.len() <= STDERR_TAIL_MAX_BYTES + 4);
         assert!(captured.ends_with("FINAL_TAIL_MARKER✅\n"));
@@ -2046,7 +2045,9 @@ mod tests {
         let (client_to_agent, agent_in) = duplex(64 * 1024);
         let (mut agent_out, agent_to_client) = duplex(64 * 1024);
 
-        let stderr_tail = Arc::new(Mutex::new("omp diagnostic tail".to_string()));
+        let mut stderr_buf = TailBuffer::new(STDERR_TAIL_MAX_BYTES);
+        stderr_buf.push_str("omp diagnostic tail");
+        let stderr_tail = Arc::new(Mutex::new(stderr_buf));
         let (exit_tx, exit_rx) = oneshot::channel::<i64>();
         let (close_tx, close_rx) = oneshot::channel::<()>();
 
@@ -2245,7 +2246,7 @@ mod tests {
         let err = match start_omp_on_streams(
             BufReader::new(agent_to_client),
             client_to_agent,
-            Arc::new(Mutex::new(String::new())),
+            Arc::new(Mutex::new(TailBuffer::new(STDERR_TAIL_MAX_BYTES))),
             "omp-thread-bad".into(),
             0,
             async { 0 },
@@ -2279,7 +2280,9 @@ mod tests {
 
         let (client_to_agent, agent_in) = duplex(64 * 1024);
         let (mut agent_out, agent_to_client) = duplex(64 * 1024);
-        let stderr_tail = Arc::new(Mutex::new("acp stderr".to_string()));
+        let mut stderr_buf = TailBuffer::new(STDERR_TAIL_MAX_BYTES);
+        stderr_buf.push_str("acp stderr");
+        let stderr_tail = Arc::new(Mutex::new(stderr_buf));
 
         let agent_task = tokio::spawn(async move {
             let mut in_reader = BufReader::new(agent_in);

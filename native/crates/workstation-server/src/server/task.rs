@@ -283,6 +283,15 @@ impl RpcCapabilityModule for TaskCapability {
                         .await?
                         .ok_or_else(|| RpcError::not_found("gate not found"))?;
                     if !auth.full
+                        && existing.kind == "verify_required"
+                        && req.choice == "provide_and_retry"
+                    {
+                        return Err(RpcError::forbidden(
+                            "custom verifyCommands via verify_required gate are not allowed on remote sessions (requires local UDS auth.full)",
+                        )
+                        .with_reason("local_only"));
+                    }
+                    if !auth.full
                         && matches!(existing.risk_class.as_str(), "high" | "critical")
                         && !has_scope(&auth.scopes, false, "gate:resolve:elevated")
                     {

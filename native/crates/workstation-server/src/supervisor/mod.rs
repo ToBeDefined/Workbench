@@ -1,14 +1,13 @@
 pub(crate) mod clock;
 mod driver_registry;
 mod engine;
-mod helpers;
+pub(crate) mod helpers;
 mod lifecycle;
 mod ui_gates;
 mod workflow_ops;
 
 pub use clock::{Clock, SleepFuture, SystemClock};
 pub use driver_registry::{AgentDriver, AgentDriverRegistry};
-pub(crate) use helpers::floor_char_boundary;
 
 use crate::drivers::DriverHandle;
 use crate::policy;
