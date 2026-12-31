@@ -155,25 +155,7 @@ pub struct VerificationRecord {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct CheckpointRecord {
-    pub id: String,
-    pub task_id: String,
-    pub run_id: String,
-    pub attempt: i64,
-    pub tree_oid: String,
-    pub tree_hash: String,
-    pub ref_name: String,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GateChoice {
-    pub id: String,
-    pub label: String,
-}
+pub use workstation_protocol::{CheckpointRecord, GateChoice};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

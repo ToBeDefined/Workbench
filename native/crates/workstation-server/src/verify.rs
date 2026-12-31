@@ -496,7 +496,7 @@ pub async fn run_shell_capture_with_policy(
     let out_buf = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
     let err_buf = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
 
-    let out_t = {
+    let mut out_t = {
         let ob = out_buf.clone();
         tokio::spawn(async move {
             let mut tmp = [0u8; 16384];
@@ -514,7 +514,7 @@ pub async fn run_shell_capture_with_policy(
             }
         })
     };
-    let err_t = {
+    let mut err_t = {
         let eb = err_buf.clone();
         tokio::spawn(async move {
             let mut tmp = [0u8; 16384];
@@ -544,8 +544,10 @@ pub async fn run_shell_capture_with_policy(
         if is_cancel {
             cancelled = true;
             #[cfg(unix)]
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
+            if pgid > 0 {
+                unsafe {
+                    libc::kill(-pgid, libc::SIGKILL);
+                }
             }
             let _ = child.kill().await;
             break -9;
@@ -558,16 +560,33 @@ pub async fn run_shell_capture_with_policy(
         if tokio::time::Instant::now() >= deadline {
             timed_out = true;
             #[cfg(unix)]
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
+            if pgid > 0 {
+                unsafe {
+                    libc::kill(-pgid, libc::SIGKILL);
+                }
             }
             let _ = child.kill().await;
             break -9;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    let _ = tokio::time::timeout(Duration::from_secs(2), out_t).await;
-    let _ = tokio::time::timeout(Duration::from_secs(2), err_t).await;
+    let drain_timeout = if timed_out || cancelled {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_secs(2)
+    };
+    if tokio::time::timeout(drain_timeout, &mut out_t)
+        .await
+        .is_err()
+    {
+        out_t.abort();
+    }
+    if tokio::time::timeout(drain_timeout, &mut err_t)
+        .await
+        .is_err()
+    {
+        err_t.abort();
+    }
     let stdout = String::from_utf8_lossy(&out_buf.lock().await).into_owned();
     let mut stderr = String::from_utf8_lossy(&err_buf.lock().await).into_owned();
     if cancelled {

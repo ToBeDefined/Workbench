@@ -1,6 +1,7 @@
 /* Workstation native Luau UI design system.
  * Every rule is scoped inside .workstation-mission-root, .workstation-sidebar-root or .workstation-statusbar-widget.
- * Colors, radii and font stacks come from Tern theme tokens so light/dark/custom themes all apply.
+ * Colors, radii and font stacks come from Tern theme tokens with generated Workstation design tokens
+ * (./tokens.css, synced from design-system/tokens.json) as cross-platform fallbacks.
  */
 
 .workstation-mission-root.workstation-shell {
@@ -11,11 +12,11 @@
   min-height: 560px;
   min-width: 0;
   box-sizing: border-box;
-  font-family: var(--sans);
-  font-size: 13px;
+  font-family: var(--sans, var(--ws-font-sans));
+  font-size: var(--ws-font-size-base, 13px);
   line-height: 20px;
-  color: var(--t1);
-  background: var(--bg-3);
+  color: var(--t1, var(--ws-text));
+  background: var(--bg-3, var(--ws-bg));
 
   .workstation-topbar {
     display: flex;

@@ -8,7 +8,7 @@ window = "window.luau"
 
 [ui.main]
 entry = "ui.luau"
-styles = ["styles.css"]
+styles = ["tokens.css", "styles.css"]
 capabilities = []
 modules = [
   "src/view-model.luau",
@@ -27,7 +27,7 @@ modules = [
 
 [ui.omni]
 entry = "omni.luau"
-styles = ["omni.css"]
+styles = ["tokens.css", "omni.css"]
 capabilities = []
 modules = [
   "views/shared.luau",
