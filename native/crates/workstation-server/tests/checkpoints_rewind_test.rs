@@ -331,7 +331,7 @@ async fn multi_turn_checkpoints_and_rewind_restores_workspace_and_resets_failure
     // Add an ignored log file that must survive rewind, and record HEAD before launch
     std::fs::write(env.repo.join("ignored.log"), "keep ignored\n").unwrap();
     let head_before = run_git(&env.repo, &["rev-parse", "HEAD"]);
-    let tree_before_turn1 = verify::tree_hash_of(&env.repo).0;
+    let tree_before_turn1 = verify::tree_hash_of(&env.repo).await.0;
 
     let launched = env
         .launch(json!({ "verifyCommands": ["./verify.sh"] }))
@@ -433,7 +433,7 @@ async fn multi_turn_checkpoints_and_rewind_restores_workspace_and_resets_failure
         "keep ignored\n",
         "ignored files must survive rewind"
     );
-    assert_eq!(verify::tree_hash_of(&env.repo).0, tree_before_turn1);
+    assert_eq!(verify::tree_hash_of(&env.repo).await.0, tree_before_turn1);
     assert_eq!(run_git(&env.repo, &["rev-parse", "HEAD"]), head_before);
 
     // Verify workspace_rewound event and reset of repeat_fail_count & failure_sig

@@ -1321,7 +1321,14 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
                         .and_then(|p| p.get("path"))
                         .and_then(Value::as_str)
                         .unwrap_or("");
-                    let resp = match read_workspace_file(&cwd_for_fs, path) {
+                    let cwd_owned = cwd_for_fs.clone();
+                    let path_owned = path.to_string();
+                    let read_res = tokio::task::spawn_blocking(move || {
+                        read_workspace_file(&cwd_owned, &path_owned)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(format!("read task failed: {}", e)));
+                    let resp = match read_res {
                         Ok(s) => json!({ "jsonrpc": "2.0", "id": id, "result": { "content": s } }),
                         Err(e) => {
                             json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32001, "message": e } })

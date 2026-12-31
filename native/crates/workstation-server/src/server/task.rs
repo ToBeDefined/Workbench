@@ -173,7 +173,7 @@ impl RpcCapabilityModule for TaskCapability {
                         .ok_or_else(|| RpcError::not_found("task not found"))?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
                     let checkpoints = state.store.list_checkpoints(&task.id, limit).await?;
-                    let is_git = crate::gitops::is_git_repo(Path::new(&task.effective_cwd));
+                    let is_git = crate::gitops::is_git_repo(Path::new(&task.effective_cwd)).await;
                     Ok(
                         json!({ "taskId": task.id, "isGitRepo": is_git, "checkpoints": checkpoints }),
                     )

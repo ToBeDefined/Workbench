@@ -1,0 +1,376 @@
+use serde_json::json;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use workstation_server::{gitops, verify};
+
+async fn init_git_repo(dir: &Path) {
+    let (c, _, e) = gitops::run_git(dir, &["init", "-q"], 10_000).await;
+    assert_eq!(c, 0, "git init failed: {e}");
+    let (c, _, _) = gitops::run_git(
+        dir,
+        &["config", "user.email", "perf-test@workstation.local"],
+        10_000,
+    )
+    .await;
+    assert_eq!(c, 0);
+    let (c, _, _) = gitops::run_git(dir, &["config", "user.name", "Perf Test"], 10_000).await;
+    assert_eq!(c, 0);
+}
+
+#[tokio::test]
+async fn repo_diff_batched_handles_modified_staged_untracked_deleted_renamed_binary_and_unborn_head()
+ {
+    let work = tempfile::tempdir().unwrap();
+    let repo = work.path();
+    init_git_repo(repo).await;
+
+    // 1. Unborn HEAD with staged file + untracked file
+    std::fs::write(repo.join("staged_unborn.txt"), "hello unborn\n").unwrap();
+    std::fs::write(repo.join("untracked_unborn.txt"), "hello untracked\n").unwrap();
+    let (c, _, e) = gitops::run_git(repo, &["add", "staged_unborn.txt"], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+    let (files, patch, summary) = gitops::repo_diff(repo).await.unwrap();
+    assert_eq!(summary["isGitRepo"], json!(true));
+    assert_eq!(files.len(), 2);
+    let staged_entry = files
+        .iter()
+        .find(|f| f.path == "staged_unborn.txt")
+        .expect("staged_unborn.txt present");
+    assert_eq!(staged_entry.status, "added");
+    assert!(staged_entry.staged);
+    assert_eq!(staged_entry.old_content, "");
+    assert_eq!(staged_entry.new_content, "hello unborn\n");
+    assert!(patch.contains("staged_unborn.txt"));
+    assert!(patch.contains("--- /dev/null\n+++ b/untracked_unborn.txt\n"));
+
+    // Clean up unborn test files and create initial commit
+    let _ = gitops::run_git(repo, &["rm", "--cached", "staged_unborn.txt"], 10_000).await;
+    std::fs::remove_file(repo.join("staged_unborn.txt")).unwrap();
+    std::fs::remove_file(repo.join("untracked_unborn.txt")).unwrap();
+
+    std::fs::write(repo.join("modified.txt"), "line1\nline2\n").unwrap();
+    std::fs::write(repo.join("deleted.txt"), "remove me\n").unwrap();
+    std::fs::write(repo.join("rename_old.txt"), "same content\nline two\n").unwrap();
+    let (c, _, e) = gitops::run_git(
+        repo,
+        &["add", "modified.txt", "deleted.txt", "rename_old.txt"],
+        10_000,
+    )
+    .await;
+    assert_eq!(c, 0, "{e}");
+    let (c, _, e) = gitops::run_git(repo, &["commit", "-q", "-m", "init"], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+
+    // 2. Only untracked file (zero tracked changes)
+    std::fs::write(repo.join("only_untracked.txt"), "fresh\n").unwrap();
+    let (files, patch, summary) = gitops::repo_diff(repo).await.unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "only_untracked.txt");
+    assert_eq!(files[0].status, "added");
+    assert!(!files[0].staged);
+    assert!(files[0].unstaged);
+    assert_eq!(summary["files"], json!(1));
+    assert!(patch.contains("--- /dev/null\n+++ b/only_untracked.txt\n"));
+
+    // 3. Mixed tracked + untracked + renamed + deleted + staged added + binary
+    std::fs::write(repo.join("modified.txt"), "line1\nline2-edited\nline3\n").unwrap();
+    std::fs::remove_file(repo.join("deleted.txt")).unwrap();
+    let (c, _, e) =
+        gitops::run_git(repo, &["mv", "rename_old.txt", "rename_new.txt"], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+    std::fs::write(repo.join("staged_new.txt"), "brand new\n").unwrap();
+    let (c, _, e) = gitops::run_git(repo, &["add", "staged_new.txt"], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+    std::fs::write(repo.join("binary.bin"), [0u8, 1, 2, 3, 255, 0]).unwrap();
+
+    let (files, patch, summary) = gitops::repo_diff(repo).await.unwrap();
+    assert_eq!(summary["isGitRepo"], json!(true));
+    assert_eq!(files.len(), 6);
+
+    let mod_f = files.iter().find(|f| f.path == "modified.txt").unwrap();
+    assert_eq!(mod_f.status, "modified");
+    assert_eq!(mod_f.old_content, "line1\nline2\n");
+    assert_eq!(mod_f.new_content, "line1\nline2-edited\nline3\n");
+    assert_eq!(mod_f.additions, 2);
+    assert_eq!(mod_f.deletions, 1);
+
+    let del_f = files.iter().find(|f| f.path == "deleted.txt").unwrap();
+    assert_eq!(del_f.status, "deleted");
+    assert_eq!(del_f.old_content, "remove me\n");
+    assert_eq!(del_f.new_content, "");
+    assert_eq!(del_f.deletions, 1);
+
+    let ren_f = files.iter().find(|f| f.path == "rename_new.txt").unwrap();
+    assert_eq!(ren_f.status, "renamed");
+    assert_eq!(ren_f.old_path.as_deref(), Some("rename_old.txt"));
+    assert_eq!(ren_f.old_content, "same content\nline two\n");
+    assert_eq!(ren_f.new_content, "same content\nline two\n");
+
+    let staged_f = files.iter().find(|f| f.path == "staged_new.txt").unwrap();
+    assert_eq!(staged_f.status, "added");
+    assert!(staged_f.staged);
+    assert_eq!(staged_f.old_content, "");
+    assert_eq!(staged_f.new_content, "brand new\n");
+
+    let bin_f = files.iter().find(|f| f.path == "binary.bin").unwrap();
+    assert_eq!(bin_f.status, "added");
+    assert!(patch.contains("Binary files /dev/null and b/binary.bin differ"));
+    assert!(patch.contains("modified.txt"));
+    assert!(patch.contains("deleted.txt"));
+    assert!(patch.contains("staged_new.txt"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn repo_diff_uses_constant_git_subprocesses_for_25_plus_changed_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = tempfile::tempdir().unwrap();
+    let repo = work.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo).await;
+
+    for i in 0..25 {
+        std::fs::write(
+            repo.join(format!("file_{i:02}.txt")),
+            format!("v1 line {i}\n"),
+        )
+        .unwrap();
+    }
+    let (c, _, e) = gitops::run_git(&repo, &["add", "."], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+    let (c, _, e) = gitops::run_git(&repo, &["commit", "-q", "-m", "seed 25 files"], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+
+    // Modify all 25 tracked files and add 5 untracked files (30 changed files total)
+    for i in 0..25 {
+        std::fs::write(
+            repo.join(format!("file_{i:02}.txt")),
+            format!("v2 line {i}\nextra line {i}\n"),
+        )
+        .unwrap();
+    }
+    for i in 0..5 {
+        std::fs::write(
+            repo.join(format!("untracked_{i}.txt")),
+            format!("new {i}\n"),
+        )
+        .unwrap();
+    }
+
+    // Wrap `git` with a counting shim in a temporary bin dir prepended to PATH
+    let real_git = std::process::Command::new("which")
+        .arg("git")
+        .output()
+        .ok()
+        .and_then(|o| {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if s.is_empty() { None } else { Some(s) }
+        })
+        .unwrap_or_else(|| "/usr/bin/git".to_string());
+    let shim_dir = work.path().join("shim");
+    std::fs::create_dir_all(&shim_dir).unwrap();
+    let count_log = work.path().join("git_calls.log");
+    let shim_git = shim_dir.join("git");
+    std::fs::write(
+        &shim_git,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> \"{}\"\nexec \"{}\" \"$@\"\n",
+            count_log.display(),
+            real_git
+        ),
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&shim_git).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&shim_git, perms).unwrap();
+
+    let orig_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut new_path = std::ffi::OsString::from(shim_dir.as_os_str());
+    new_path.push(":");
+    new_path.push(&orig_path);
+    // Safety: isolated integration test binary; restored immediately after `repo_diff`.
+    unsafe {
+        std::env::set_var("PATH", &new_path);
+    }
+    let diff_res = gitops::repo_diff(&repo).await;
+    unsafe {
+        std::env::set_var("PATH", &orig_path);
+    }
+
+    let (files, patch, summary) = diff_res.unwrap();
+    assert_eq!(files.len(), 30);
+    assert_eq!(summary["files"], json!(30));
+    assert!(patch.contains("file_00.txt"));
+    assert!(patch.contains("file_24.txt"));
+    assert!(patch.contains("untracked_4.txt"));
+
+    let repo_marker = repo.to_string_lossy();
+    let calls_raw = std::fs::read_to_string(&count_log).unwrap_or_default();
+    let git_invocations: Vec<&str> = calls_raw
+        .lines()
+        .filter(|l| !l.is_empty() && l.contains(repo_marker.as_ref()))
+        .collect();
+    assert!(
+        git_invocations.len() <= 4,
+        "expected O(1) <= 4 git invocations for 30 changed files, got {}: {:?}",
+        git_invocations.len(),
+        git_invocations
+    );
+}
+
+#[tokio::test]
+async fn tree_hash_semaphore_bounds_concurrency_and_releases_permits() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        std::fs::write(
+            dir.path().join(format!("f_{i}.txt")),
+            format!("payload {i}\n"),
+        )
+        .unwrap();
+    }
+
+    let sem = verify::tree_hash_semaphore();
+    assert_eq!(sem.available_permits(), verify::TREE_HASH_MAX_CONCURRENCY);
+
+    // Hold all permits except one, verify tree_hash_of still completes and releases its permit
+    let held = sem
+        .clone()
+        .acquire_many_owned((verify::TREE_HASH_MAX_CONCURRENCY - 1) as u32)
+        .await
+        .unwrap();
+    assert_eq!(sem.available_permits(), 1);
+
+    let (oid1, count1) = verify::tree_hash_of(dir.path()).await;
+    assert!(!oid1.is_empty());
+    assert_eq!(count1, 40);
+    assert_eq!(sem.available_permits(), 1);
+
+    // Calling on a nonexistent directory must also release its permit cleanly
+    let (oid_missing, count_missing) =
+        verify::tree_hash_of(&dir.path().join("does_not_exist")).await;
+    assert!(oid_missing.is_empty());
+    assert_eq!(count_missing, 0);
+    assert_eq!(sem.available_permits(), 1);
+
+    drop(held);
+    assert_eq!(sem.available_permits(), verify::TREE_HASH_MAX_CONCURRENCY);
+}
+
+#[test]
+fn constrained_tokio_runtime_stays_responsive_during_concurrent_tree_hashing() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    rt.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..300 {
+            let sub = dir.path().join(format!("pkg_{}", i % 10));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(
+                sub.join(format!("file_{i}.rs")),
+                format!("pub fn f_{i}() -> usize {{ {i} }}\n").repeat(20),
+            )
+            .unwrap();
+        }
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_c = stop.clone();
+        let max_tick_gap = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let gap_c = max_tick_gap.clone();
+
+        let ticker = tokio::spawn(async move {
+            let mut last = Instant::now();
+            while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let now = Instant::now();
+                let gap_ms = now.duration_since(last).as_millis() as u64;
+                gap_c.fetch_max(gap_ms, std::sync::atomic::Ordering::Relaxed);
+                last = now;
+            }
+        });
+
+        let mut handles = Vec::new();
+        for _ in 0..6 {
+            let p = dir.path().to_path_buf();
+            handles.push(tokio::spawn(async move { verify::tree_hash_of(&p).await }));
+        }
+        let mut expected_oid = None;
+        for h in handles {
+            let (oid, count) = h.await.unwrap();
+            assert!(!oid.is_empty());
+            assert_eq!(count, 300);
+            if let Some(prev) = &expected_oid {
+                assert_eq!(prev, &oid);
+            } else {
+                expected_oid = Some(oid);
+            }
+        }
+
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = ticker.await;
+        let worst_gap_ms = max_tick_gap.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            worst_gap_ms < 500,
+            "async timer task stalled for {worst_gap_ms}ms during concurrent tree hashing"
+        );
+    });
+}
+
+#[tokio::test]
+async fn execute_verification_multi_command_merges_digests_without_rescanning() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("warn.log"),
+        "src/a.rs:10:1: warning: unused item\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("err1.log"),
+        "src/b.rs:20:5: error: type mismatch TS1234\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("err2.log"),
+        "src/c.rs:30:1: error: type mismatch TS1234\n",
+    )
+    .unwrap();
+    let snap = verify::snapshot_protected_async(dir.path(), &[]).await;
+    let cmds = vec![
+        "cat warn.log".to_string(),
+        "cat err1.log >&2; exit 1".to_string(),
+        "cat err2.log >&2; exit 1".to_string(),
+    ];
+
+    let res = verify::execute_verification(&cmds, dir.path(), &snap, 10_000).await;
+    let reference = workstation_log_digest::digest_text(
+        &res.full_log,
+        workstation_log_digest::DigestLimits::default(),
+    );
+    assert_eq!(res.status, "failed");
+    assert_eq!(res.log_digest["errorCount"].as_u64(), Some(2));
+    assert_eq!(res.log_digest["warningCount"].as_u64(), Some(1));
+    assert_eq!(
+        res.log_digest["errorCount"].as_u64(),
+        Some(reference.error_count)
+    );
+    assert_eq!(
+        res.log_digest["warningCount"].as_u64(),
+        Some(reference.warning_count)
+    );
+    assert_eq!(
+        res.log_digest["signatureHash"].as_str(),
+        Some(reference.signature_hash.as_str())
+    );
+    assert_eq!(
+        res.log_digest["perCommand"].as_array().map(|a| a.len()),
+        Some(3)
+    );
+    assert!(!res.signature_hash.is_empty());
+    assert!(res.full_log.contains("src/a.rs:10:1: warning"));
+    assert!(res.full_log.contains("src/b.rs:20:5: error"));
+    assert!(res.full_log.contains("src/c.rs:30:1: error"));
+}

@@ -346,10 +346,10 @@ impl RpcCapabilityModule for WorkflowCapability {
                     let mode = req.mode.unwrap_or_else(|| "instance".to_string());
                     let verify_commands = req.verify_commands.unwrap_or_default();
                     let cwd = req.cwd;
-                    let detected = cwd
-                        .as_deref()
-                        .map(|c| crate::verify::detect_verify_commands(Path::new(c)))
-                        .unwrap_or_default();
+                    let detected = match cwd.as_deref() {
+                        Some(c) => crate::verify::detect_verify_commands_async(Path::new(c)).await,
+                        None => Vec::new(),
+                    };
                     let has_parent_mobile = req.has_parent_mobile.unwrap_or(false);
                     let v = crate::workflow_validate::validate_workflow_spec(
                         &req.spec,

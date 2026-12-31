@@ -191,7 +191,7 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         .list_checkpoints(task_id, 50)
         .await
         .unwrap_or_default();
-    let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd));
+    let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd)).await;
 
     Ok(json!({
         "task": task,
