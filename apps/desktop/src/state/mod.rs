@@ -7,9 +7,9 @@ use crate::rpc::{
     call_typed,
 };
 use crate::timeline::{
-    append_timeline_events, build_mobile_steps_from_text, build_timeline_with_open_tools,
-    check_newer_stream_terminal_event, merge_timeline_events, min_event_seq, split_protected_paths,
-    split_verify_commands,
+    TimelineRawStore, append_timeline_events_arc, build_mobile_steps_from_text,
+    build_timeline_arc_with_open_tools, check_newer_stream_terminal_event, min_event_seq,
+    split_protected_paths, split_verify_commands,
 };
 use crate::types::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -129,9 +129,10 @@ pub struct StoreInfra {
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
-    pub timeline_raw_events: Mutex<Vec<Value>>,
+    pub timeline_raw_events: Mutex<TimelineRawStore>,
     pub timeline_open_tools: Mutex<std::collections::HashMap<String, usize>>,
     pub timeline_latest_seq: AtomicI64,
+    pub timeline_fallback_seq: AtomicI64,
     pub timeline_req_seq: AtomicU64,
     pub mission_req_seq: AtomicU64,
     pub diff_loaded_task_id: Mutex<String>,
@@ -182,7 +183,7 @@ pub struct Store {
     pub ledger: Signal<Mission>,
     pub ledger_state: Signal<LoadState<()>>,
     pub detail_tab: Signal<String>,
-    pub timeline: Signal<Vec<TimelineItem>>,
+    pub timeline: Signal<Arc<Vec<Arc<TimelineItem>>>>,
     pub timeline_state: Signal<LoadState<()>>,
     pub timeline_has_more: Signal<bool>,
     pub timeline_oldest_seq: Signal<i64>,
@@ -458,9 +459,10 @@ impl Store {
             last_poll_ms: AtomicU64::new(0),
             last_shot_req: Mutex::new(String::new()),
             last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
-            timeline_raw_events: Mutex::new(Vec::new()),
+            timeline_raw_events: Mutex::new(TimelineRawStore::new()),
             timeline_open_tools: Mutex::new(std::collections::HashMap::new()),
             timeline_latest_seq: AtomicI64::new(0),
+            timeline_fallback_seq: AtomicI64::new(0),
             timeline_req_seq: AtomicU64::new(0),
             mission_req_seq: AtomicU64::new(0),
             diff_loaded_task_id: Mutex::new(String::new()),
@@ -508,7 +510,7 @@ impl Store {
             ledger: signal(Mission::default()),
             ledger_state: signal(LoadState::Idle),
             detail_tab: signal("session".to_string()),
-            timeline: signal(Vec::<TimelineItem>::new()),
+            timeline: signal(Arc::new(Vec::<Arc<TimelineItem>>::new())),
             timeline_state: signal(LoadState::Idle),
             timeline_has_more: signal(false),
             timeline_oldest_seq: signal(0_i64),
@@ -993,6 +995,7 @@ impl Store {
             self.infra.stream_sub_keys.lock().unwrap().clear();
             // Reset incremental timeline cursor on connection open/reconnect so next refresh does a full tail snapshot.
             self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
+            self.infra.timeline_fallback_seq.store(0, Ordering::SeqCst);
             self.infra.timeline_raw_events.lock().unwrap().clear();
             self.infra.timeline_open_tools.lock().unwrap().clear();
             self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);
