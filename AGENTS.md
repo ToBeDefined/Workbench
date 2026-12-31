@@ -22,13 +22,13 @@ Guidance for contributors and coding agents working in the **Workstation** repos
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
-The repository root and both Rust workspaces pin `channel = "stable"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in `rust-toolchain.toml`, `native/rust-toolchain.toml`, and `apps/desktop/rust-toolchain.toml`.
+The repository root and both Rust workspaces pin `channel = "1.99.1"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in `rust-toolchain.toml`, `native/rust-toolchain.toml`, and `apps/desktop/rust-toolchain.toml`, and enforce `rust-version = "1.99.1"` (MSRV) across `native/` (`[workspace.package]` inherited by all member crates) and `apps/desktop/` (`workstation-desktop`, `workstation-desktop-core`, `workstation-ui-kit`). To upgrade the toolchain manually, update `channel` in all three `rust-toolchain.toml` files (and bump `rust-version` in `native/Cargo.toml` and the three `apps/desktop` manifests if raising the MSRV), then run `bash scripts/architecture-guard.sh`, `make preflight`, and `make lint` to verify no new formatting or `-D warnings` Clippy regressions before committing.
 
 ## Prerequisites & Zero-Node Rule
 
 - Production builds, hooks, and verification require **no Node.js, npm, or third-party hook managers**.
 - Required tools: Rust toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`), `bash`, `python3`, `git`, `make`.
-- Optional tools: `shellcheck` (automatically used by `make lint`, `.githooks/pre-commit`, and `actionlint` when present in `PATH`), `actionlint` (automatically used by `scripts/lint-workflows.sh`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
+- Optional tools: `shellcheck` (automatically used by `make lint`, `.githooks/pre-commit`, and `actionlint` when present in `PATH`), `ruff` (automatically used by `make lint` and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `actionlint` (automatically used by `scripts/lint-workflows.sh`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
 
 ## First-Time Setup: Git Hooks
 
@@ -44,10 +44,10 @@ On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails
 
 - Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
 - Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
+- Staged `rust-toolchain.toml` / `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
 - Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
 - Staged `*.sh` (and `.githooks/pre-commit`) -> `bash -n` and `shellcheck` (when present in `PATH`)
-- Staged `*.py` -> `python3 -m py_compile`
+- Staged `*.py` -> `python3 -m py_compile` and `ruff check` (when present in `PATH`)
 - Staged `.github/workflows/*.yml`, `.github/workflows/*.yaml`, or `scripts/lint-workflows.sh` -> `bash scripts/lint-workflows.sh` (offline 40-char commit SHA-pinning check + `actionlint` when present in `PATH`)
 
 ## Fast Local Checks & Common Make Targets
@@ -57,7 +57,7 @@ Run these before committing or opening a pull request:
 ```bash
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
-make lint           # Check formatting, run clippy (-D warnings), syntax-check all .sh/.py scripts, and lint .github/workflows/ (SHA-pinning + optional actionlint)
+make lint           # Check formatting, run clippy (-D warnings), lint/syntax-check all .sh/.py scripts (shellcheck/ruff when in PATH), and lint .github/workflows/ (SHA-pinning + optional actionlint)
 make preflight      # Fast local preflight (fmt-check, workflow linting, architecture guards, desktop purity checks, Tern manifest check, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
@@ -118,6 +118,37 @@ make preflight
 bash scripts/verify.sh --ci
 ```
 
+## Local Release Verification Parity (`.github/workflows/release.yml`)
+
+`.github/workflows/release.yml` (`release`) runs on `v*` tag pushes and `workflow_dispatch` dry runs. Before `publish` can run on a `v*` tag, it requires `verify`, `build-server`, `build-desktop`, and `smoke-test-release` to pass on `macos-26`. To run the matching verification and release binary smoke checks locally:
+
+```bash
+# 1. Full offline verification with a release Workstation.app bundle (matches release `verify` job)
+bash scripts/verify.sh --ci --release-app
+
+# 2. Build locked release server binaries and release Workstation.app bundle
+cargo build --release --locked --manifest-path native/Cargo.toml -p workstation-server --bins
+cargo build --release --locked --manifest-path apps/desktop/Cargo.toml
+NSH_SKIP_BUILD=1 bash apps/desktop/scripts/build-app.sh --release
+
+# 3. Smoke-test release binaries (--version, UDS doctor, RPC schema diff, and Workstation.app --self-test)
+#    Note: workstation-stdio-bridge does not implement --version; verify executable permissions with `test -x`.
+test -x native/target/release/workstation-stdio-bridge
+native/target/release/workstation-server --version
+native/target/release/workstation --version
+dist/desktop/Workstation.app/Contents/MacOS/Workstation --version
+
+TMP="$(mktemp -d /tmp/workstation-smoke-XXXXXX)"
+trap 'kill "${SRV_PID:-}" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/home"
+native/target/release/workstation-server serve --home "$TMP/home" --socket "$TMP/workstation.sock" 2>"$TMP/server.stderr" &
+SRV_PID=$!
+for _ in $(seq 1 50); do grep -q "WORKSTATION_SERVER_READY" "$TMP/server.stderr" && break; sleep 0.1; done
+native/target/release/workstation --socket "$TMP/workstation.sock" doctor
+diff -u contracts/workstation-server-schemas.json <(native/target/release/workstation-server schema)
+dist/desktop/Workstation.app/Contents/MacOS/Workstation --self-test --server-socket "$TMP/workstation.sock"
+```
+
 ## macOS Signing & Release Notarization
 
 `apps/desktop/scripts/build-app.sh` defaults to offline ad-hoc signing (`--sign - --timestamp=none`) so local installs (`scripts/install-local.sh`) and pull request CI (`scripts/verify.sh --ci`) work without Apple credentials or network access.
@@ -159,6 +190,6 @@ xcrun stapler validate dist/desktop/Workstation.app
 
 - Run `make fmt` and `make lint` before pushing changes, and run the CI parity commands above for every workspace you touch.
 - Do **not** silence real Clippy defects (such as `clippy::never_loop` or `clippy::await_holding_lock`) with `#[allow(...)]` attributes or global lint disables.
-- Do **not** skip hooks (`--no-verify`) or weaken checks in `.githooks/pre-commit`, `scripts/verify.sh`, `scripts/architecture-guard.sh`, or `.github/workflows/ci.yml`.
+- Do **not** skip hooks (`--no-verify`) or weaken checks in `.githooks/pre-commit`, `scripts/verify.sh`, `scripts/architecture-guard.sh`, `.github/workflows/ci.yml`, or `.github/workflows/release.yml`.
 - Preserve clean-architecture boundaries enforced by `scripts/architecture-guard.sh` (pure domain/application/desktop-core crates, thin RPC arms, zero WebView/QuickJS in desktop).
 - Follow the `Workstation` naming convention documented at the top of `README.md`.

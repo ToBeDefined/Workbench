@@ -151,10 +151,10 @@ def read_manifest_modules(pkg_dir: Path) -> list[str]:
         data = tomllib.loads(text)
         mods = data["ui"]["main"]["modules"]
         return list(mods)
-    except Exception:
-        m = re.search(r"\[ui\.main\][\s\S]*?^\s*modules\s*=\s*\[([\s\S]*?)\]", text, re.M)
+    except (ImportError, KeyError, TypeError, ValueError) as err:
+        m = re.search(r"\[ui\.main\][\s\S]*?^\s*modules\s*=\s*\[([\s\S]*?)\]", text, re.MULTILINE)
         if not m:
-            raise RuntimeError("plugin.toml [ui.main] must declare a modules array")
+            raise RuntimeError("plugin.toml [ui.main] must declare a modules array") from err
         return re.findall(r'["\']([^"\']+\.luau)["\']', m.group(1))
 
 
@@ -179,7 +179,7 @@ def evaluate_triple_check(rc: int, stdout: str, stderr: str, out_dir: Path) -> t
     for f in layout_files:
         try:
             parsed.append(json.loads(f.read_text(encoding="utf-8")))
-        except Exception as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             parse_errs.append(f"{f}: {e}")
     if not layout_files:
         reasons.append(f"no *.layout.json found under {out_dir}")
@@ -208,7 +208,7 @@ def run_scenario_internal(tern_bin: Path, pkg_dir: Path, scenario_text: str, sce
         try:
             r = subprocess.run(
                 [str(tern_bin), "plugin", "test", str(tmp_pkg), str(sc_path), "--out", str(out_dir)],
-                env=isolated_env(tmp_root), capture_output=True, text=True, timeout=120,
+                check=False, env=isolated_env(tmp_root), capture_output=True, text=True, timeout=120,
             )
             rc, so, se = r.returncode, r.stdout or "", r.stderr or ""
         except subprocess.TimeoutExpired as e:
@@ -238,9 +238,13 @@ def run_smoke(args, pkg_dir: Path, tern_bin: Path) -> int:
         scenario_text = Path(args.scenario).read_text(encoding="utf-8")
         default_sc = False
     else:
-        scenario_text = '\n'.join([
-            'palette "Workstation: Open Mission Control"', "wait 200", "key Enter", "wait 500", "shot smoke",
-        ])
+        scenario_text = (
+            'palette "Workstation: Open Mission Control"\n'
+            "wait 200\n"
+            "key Enter\n"
+            "wait 500\n"
+            "shot smoke"
+        )
         default_sc = True
 
     ok, r_reasons, parsed, files, so, se = run_scenario_internal(tern_bin, pkg_dir, scenario_text, "smoke.txt")
@@ -328,7 +332,7 @@ def run_unit(args, pkg_dir: Path, tern_bin: Path) -> int:
         try:
             r = subprocess.run(
                 [str(tern_bin), "plugin", "test", str(tmp_pkg), str(sc_path), "--out", str(out_dir)],
-                env=isolated_env(tmp_root), capture_output=True, text=True, timeout=120,
+                check=False, env=isolated_env(tmp_root), capture_output=True, text=True, timeout=120,
             )
             rc, so, se = r.returncode, r.stdout or "", r.stderr or ""
         except subprocess.TimeoutExpired as e:
@@ -597,6 +601,7 @@ def run_unit_headless(args, pkg_dir: Path) -> int:
         try:
             r = subprocess.run(
                 cmd,
+                check=False,
                 cwd=str(tmp_pkg),
                 env=isolated_env(tmp_root),
                 capture_output=True,
@@ -623,7 +628,7 @@ def run_unit_headless(args, pkg_dir: Path) -> int:
 def run_typecheck(args, pkg_dir: Path) -> int:
     try:
         lsp_bin = find_luau_lsp(args.luau_lsp)
-    except Exception as e:
+    except (RuntimeError, OSError) as e:
         print(str(e), file=sys.stderr)
         return 2
     if not lsp_bin:
@@ -633,7 +638,7 @@ def run_typecheck(args, pkg_dir: Path) -> int:
     tern_bin: Path | None = None
     try:
         tern_bin = resolve_tern_bin(args.tern)
-    except Exception:
+    except (RuntimeError, OSError):
         tern_bin = None
 
     checked_in_defs = pkg_dir / "types" / "tern.d.luau"
@@ -645,7 +650,7 @@ def run_typecheck(args, pkg_dir: Path) -> int:
             types_dir.mkdir(parents=True, exist_ok=True)
             try:
                 t_res = subprocess.run([str(tern_bin), "plugin", "types", str(types_dir)],
-                                       env=isolated_env(tmp_root), capture_output=True, text=True, timeout=30)
+                                       check=False, env=isolated_env(tmp_root), capture_output=True, text=True, timeout=30)
             except subprocess.TimeoutExpired:
                 print("tern plugin types timed out", file=sys.stderr)
                 return 1
@@ -709,7 +714,7 @@ def run_typecheck(args, pkg_dir: Path) -> int:
 
         cmd = [str(lsp_bin), "analyze", "--platform=standard", f"--definitions={tern_d}"] + rel_files
         try:
-            r = subprocess.run(cmd, cwd=str(mirror_dir), env=isolated_env(tmp_root),
+            r = subprocess.run(cmd, check=False, cwd=str(mirror_dir), env=isolated_env(tmp_root),
                                capture_output=True, text=True, timeout=120)
             rc, so, se = r.returncode, r.stdout or "", r.stderr or ""
         except subprocess.TimeoutExpired as e:
@@ -781,7 +786,7 @@ def main() -> int:
             return run_custom_scenario(args, pkg_dir, resolve_tern_bin(args.tern))
         ap.error("--mode is required (or pass --unit / --unit-headless)")
         return 2
-    except Exception as e:
+    except (RuntimeError, OSError, ValueError) as e:
         print(f"verify.py error: {e}", file=sys.stderr)
         return 1
 
