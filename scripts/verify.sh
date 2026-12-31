@@ -16,7 +16,7 @@ usage() {
 Usage: bash scripts/verify.sh [OPTIONS]
 
 Options:
-  --ci              Run headless CI verification (stages 1-7 + CI-safe Stage 8 Tern static manifest/syntax check; uses debug .app bundle unless --release-app is passed)
+  --ci              Run headless CI verification (stages 1-7 + Stage 8 Tern static manifest/syntax check, plus all Luau unit suites, smoke, and optional typecheck when tern is available; uses debug .app bundle unless --release-app is passed)
   --debug-app       Build Workstation.app in Stage 6 using the debug profile (fast self-test; default under --ci)
   --release-app     Build Workstation.app in Stage 6 using the release profile (default outside --ci)
   --skip-tern       Skip Stage 8 Tern Luau plugin verification completely
@@ -185,27 +185,77 @@ else
   fi
 fi
 
+has_tern_bin() {
+  if [ -n "${WORKSTATION_TERN_BIN:-}" ]; then
+    [ -x "${WORKSTATION_TERN_BIN}" ]
+    return
+  fi
+  [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1
+}
+
+has_luau_lsp() {
+  if [ -n "${LUAU_LSP_PATH:-}" ]; then
+    [ -x "${LUAU_LSP_PATH}" ]
+    return
+  fi
+  if [ -n "${LUAU_LSP:-}" ]; then
+    [ -x "${LUAU_LSP}" ]
+    return
+  fi
+  [ -x "$REPO/.workbench-local/tools/luau-lsp/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/tools/luau-lsp/bin/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/tools/luau-lsp/current/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/bin/luau-lsp" ] \
+    || command -v luau-lsp >/dev/null 2>&1
+}
+
+run_tern_runtime_checks() {
+  local specs=()
+  local spec_path
+  local spec_rel
+  local prev_nullglob=0
+
+  if shopt -q nullglob; then
+    prev_nullglob=1
+  else
+    shopt -s nullglob
+  fi
+  specs=(clients/tern-plugin/tests/*_spec.luau)
+  if [ "$prev_nullglob" -eq 0 ]; then
+    shopt -u nullglob
+  fi
+
+  if [ "${#specs[@]}" -eq 0 ]; then
+    echo "FAIL: no Tern Luau unit specs found matching clients/tern-plugin/tests/*_spec.luau" >&2
+    return 1
+  fi
+
+  while IFS= read -r spec_path; do
+    spec_rel="${spec_path#clients/tern-plugin/}"
+    python3 clients/tern-plugin/scripts/verify.py --unit "$spec_rel" 2>&1 | grep -E "^unit OK"
+  done < <(printf '%s\n' "${specs[@]}" | LC_ALL=C sort)
+
+  python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
+  if has_luau_lsp; then
+    python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
+  fi
+}
+
 if [ "$SKIP_TERN" -eq 1 ]; then
   echo "==> [8/8] Skipping Tern Luau plugin verification (--skip-tern)"
 elif [ "$CI_MODE" -eq 1 ]; then
   echo "==> [8/8] CI-safe Tern Luau plugin verification (manifest & script static checks)"
   PYTHONPYCACHEPREFIX="$TMP/pycache" python3 -m py_compile "$REPO/clients/tern-plugin/scripts/verify.py"
   PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/scripts/tern-manifest-check.py" "$REPO/clients/tern-plugin"
-  if [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then
-    echo "  Tern binary detected in CI; running smoke check"
-    python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
+  if has_tern_bin; then
+    echo "  Tern binary detected in CI; running Luau unit suites + smoke (+ typecheck when luau-lsp is available)"
+    run_tern_runtime_checks
   else
     echo "  Note: Tern binary not installed in CI; skipped runtime Luau specs (static manifest + script checks passed)"
   fi
 else
   echo "==> [8/8] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
-  for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec a11y_spec; do
-    python3 clients/tern-plugin/scripts/verify.py --unit "tests/${spec}.luau" 2>&1 | grep -E "^unit OK"
-  done
-  python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
-  if [ -x "$REPO/.workbench-local/tools/luau-lsp/luau-lsp" ] || command -v luau-lsp >/dev/null 2>&1; then
-    python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
-  fi
+  run_tern_runtime_checks
 fi
 
 echo "ALL_OFFLINE_VERIFICATION_PASSED"

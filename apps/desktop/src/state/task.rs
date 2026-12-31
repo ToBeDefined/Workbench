@@ -205,22 +205,28 @@ impl Store {
                             });
                             return;
                         }
-                        {
-                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
-                            merge_timeline_events(&mut raw, fresh_events.clone());
-                        }
-                        let mut items = st.timeline.get();
-                        {
+                        let mut is_empty = false;
+                        st.timeline.update(|arc_items| {
+                            let items = Arc::make_mut(arc_items);
                             let mut open_tools = st.infra.timeline_open_tools.lock().unwrap();
-                            append_timeline_events(
-                                &mut items,
+                            let mut fallback_seq =
+                                st.infra.timeline_fallback_seq.load(Ordering::SeqCst);
+                            append_timeline_events_arc(
+                                items,
                                 &mut open_tools,
-                                &fresh_events,
+                                &mut fallback_seq,
+                                fresh_events.iter(),
                                 None,
                             );
+                            st.infra
+                                .timeline_fallback_seq
+                                .store(fallback_seq, Ordering::SeqCst);
+                            is_empty = items.is_empty();
+                        });
+                        {
+                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            raw.insert_batch(fresh_events);
                         }
-                        let is_empty = items.is_empty();
-                        st.timeline.set(items);
                         st.timeline_state.set(if is_empty {
                             LoadState::Empty
                         } else {
@@ -228,26 +234,30 @@ impl Store {
                         });
                     } else {
                         let incoming_min = min_event_seq(&events);
-                        let (built, open_tools, oldest_seq, update_has_more) = {
+                        let (built, open_tools, fallback_seq, oldest_seq, update_has_more) = {
                             let mut raw = st.infra.timeline_raw_events.lock().unwrap();
-                            let prev_min = min_event_seq(&raw);
-                            merge_timeline_events(&mut raw, events);
-                            let merged_min = min_event_seq(&raw).unwrap_or(0);
+                            let prev_min = raw.min_seq();
+                            raw.insert_batch(events);
+                            let merged_min = raw.min_seq().unwrap_or(0);
                             let should_update_has_more = match (prev_min, incoming_min) {
                                 (None, _) => true,
                                 (Some(pm), Some(im)) => im <= pm,
                                 (Some(_), None) => false,
                             };
-                            let (items, tools) = build_timeline_with_open_tools(&raw);
-                            (items, tools, merged_min, should_update_has_more)
+                            let (items, tools, fb_seq) =
+                                build_timeline_arc_with_open_tools(raw.iter());
+                            (items, tools, fb_seq, merged_min, should_update_has_more)
                         };
                         *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        st.infra
+                            .timeline_fallback_seq
+                            .store(fallback_seq, Ordering::SeqCst);
                         st.timeline_oldest_seq.set(oldest_seq);
                         if update_has_more {
                             st.timeline_has_more.set(has_more);
                         }
                         let is_empty = built.is_empty();
-                        st.timeline.set(built);
+                        st.timeline.set(Arc::new(built));
                         st.timeline_state.set(if is_empty {
                             LoadState::Empty
                         } else {
@@ -290,17 +300,21 @@ impl Store {
                                 .unwrap_or_default();
                         let has_more = !older_events.is_empty()
                             && v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
-                        let (built, open_tools, oldest_seq) = {
+                        let (built, open_tools, fallback_seq, oldest_seq) = {
                             let mut raw = st.infra.timeline_raw_events.lock().unwrap();
-                            merge_timeline_events(&mut raw, older_events);
-                            let merged_min = min_event_seq(&raw).unwrap_or(0);
-                            let (items, tools) = build_timeline_with_open_tools(&raw);
-                            (items, tools, merged_min)
+                            raw.insert_batch(older_events);
+                            let merged_min = raw.min_seq().unwrap_or(0);
+                            let (items, tools, fb_seq) =
+                                build_timeline_arc_with_open_tools(raw.iter());
+                            (items, tools, fb_seq, merged_min)
                         };
                         *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        st.infra
+                            .timeline_fallback_seq
+                            .store(fallback_seq, Ordering::SeqCst);
                         st.timeline_oldest_seq.set(oldest_seq);
                         st.timeline_has_more.set(has_more);
-                        st.timeline.set(built);
+                        st.timeline.set(Arc::new(built));
                     }
                     Err(e) => {
                         st.set_notice(format!("加载更早事件失败: {e}"), "bad");
@@ -386,10 +400,11 @@ impl Store {
         self.infra.timeline_raw_events.lock().unwrap().clear();
         self.infra.timeline_open_tools.lock().unwrap().clear();
         self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
+        self.infra.timeline_fallback_seq.store(0, Ordering::SeqCst);
         self.timeline_has_more.set(false);
         self.timeline_oldest_seq.set(0);
         self.timeline_loading_older.set(false);
-        self.timeline.set(Vec::new());
+        self.timeline.set(Arc::new(Vec::new()));
         self.timeline_state.set(LoadState::Loading);
         self.wf_graph_nodes.set(Vec::new());
         self.wf_graph_version.set(0);
