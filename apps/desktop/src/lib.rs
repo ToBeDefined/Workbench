@@ -1,3 +1,4 @@
+pub mod display;
 pub mod dpop;
 pub mod pty;
 pub mod rpc;

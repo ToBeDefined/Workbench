@@ -283,9 +283,9 @@ fn status_strip(st: Store) -> View {
                         .child(
                             text(move || {
                                 if st_txt.connected.get() {
-                                    k::sh("wb-server 已连接".to_string())
+                                    k::sh("本地服务已连接".to_string())
                                 } else {
-                                    k::sh("正在连接 wb-server…".to_string())
+                                    k::sh("正在连接本地服务…".to_string())
                                 }
                             })
                             .text_size(px(10.8))
@@ -299,15 +299,10 @@ fn status_strip(st: Store) -> View {
                         ),
                 )
                 .child(k::text_label(
-                    "⌘K 派发 · ⌘B 侧栏 · ⌘N 新建 · ⌘↵ 执行",
+                    "⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务",
                     10.5,
                     t::text_muted(),
                 )),
-        )
-        .child(
-            text("任务第一维度 · 自主闭环工作台")
-                .text_size(px(10.5))
-                .text_color(t::text_muted()),
         )
 }
 

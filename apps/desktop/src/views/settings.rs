@@ -15,7 +15,8 @@ pub fn settings_view(st: Store) -> View {
                 .child(appearance_card(st.clone()))
                 .child(connection_card(st.clone()))
                 .child(dpop_card(st.clone()))
-                .child(gitlab_card(st.clone())),
+                .child(gitlab_card(st.clone()))
+                .child(diagnostics_card()),
         ),
     )
 }
@@ -221,7 +222,7 @@ fn dpop_card(st: Store) -> View {
         .gap(px(10.0))
         .child(k::heading("本机 DPoP 设备密钥与远程 Token 签发", 14.0))
         .child(k::text_label(
-            "Ed25519 私钥仅存本机 ~/.workbench/desktop-dpop.key（0600），远程 Token 与公钥指纹绑定（沿用既有设备密钥，已签发 Token 继续有效）。",
+            "设备私钥仅保存在本机受保护的密钥文件中，远程访问令牌与本机公钥指纹绑定，重新连接时已签发令牌继续有效。",
             11.3,
             t::text_muted(),
         ))
@@ -282,7 +283,11 @@ fn gitlab_card(st: Store) -> View {
         .flex_col()
         .gap(px(10.0))
         .child(k::heading("GitLab 凭证与 Diff 集成", 14.0))
-        .child(k::text_label("Token 由 Server 存入 0700 secrets 目录（0600 文件），不落 SQLite；仅允许本机 UDS 修改凭证。", 11.2, t::text_muted()))
+        .child(k::text_label(
+            "访问令牌仅加密保存在本机受限凭据目录中，不会写入任务数据库；为保障安全，仅支持通过本机连接修改凭证。",
+            11.2,
+            t::text_muted(),
+        ))
         .child(k::text_field(st.gl_base_url, "GitLab 地址，如 https://gitlab.example.com", "input-gl-base", false, 34.0))
         .child(k::text_field(st.gl_token, "Personal Access Token（输入后点保存，不回显）", "input-gl-token", false, 34.0).masked(true))
         .child(
@@ -307,7 +312,7 @@ fn appearance_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::heading("外观主题与性能", 14.0))
+                .child(k::heading("外观主题", 14.0))
                 .child(
                     text(move || {
                         let tid = st_cur_t.theme_id.get();
@@ -319,22 +324,96 @@ fn appearance_card(st: Store) -> View {
                     .text_color(t::accent_soft()),
                 ),
         )
-        .child(k::text_label("白肤 3 款 + 暗肤 4 款（点击立即换肤并自动记忆 ~/.workbench/desktop-theme；浅/深色原生外观同步切换）", 11.5, t::text_sec()))
+        .child(k::text_label(
+            "提供 3 款浅色主题与 4 款深色主题，点击立即生效并自动保存偏好设置。",
+            11.5,
+            t::text_sec(),
+        ))
         .child(crate::views::theme_picker::theme_picker_list(st, false))
+        .child(k::text_label(
+            "快捷键：⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务 · ⌘↵ 发送/发起 · Esc 关闭弹窗",
+            11.5,
+            t::text_sec(),
+        ))
+}
+
+fn diagnostics_card() -> View {
+    let expanded = signal(false);
+    card()
+        .p(px(16.0))
+        .flex_col()
+        .gap(px(10.0))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
-                .child(k::btn_small("开启 FPS 性能面板", k::BtnKind::Secondary, "btn-fps-on", || {
-                    set_fps_enabled(true);
-                }))
-                .child(k::btn_small("关闭 FPS 面板", k::BtnKind::Ghost, "btn-fps-off", || {
-                    set_fps_enabled(false);
-                })),
+                .justify_between()
+                .cursor_pointer()
+                .test_id("btn-toggle-diagnostics")
+                .on_press(move || {
+                    let cur = expanded.get();
+                    expanded.set(!cur);
+                })
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            text(move || if expanded.get() { "▾" } else { "▸" })
+                                .text_size(px(12.0))
+                                .text_color(t::text_muted()),
+                        )
+                        .child(k::heading("诊断与调试", 14.0)),
+                )
+                .child(
+                    text(move || {
+                        k::sh(if expanded.get() {
+                            "收起".to_string()
+                        } else {
+                            "展开".to_string()
+                        })
+                    })
+                    .text_size(px(11.5))
+                    .text_color(t::text_muted()),
+                ),
         )
-        .child(k::text_label("快捷键：⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务 · ⌘↵ 发送/发起 · Esc 关闭弹窗", 11.5, t::text_sec()))
-        .child(k::text_label("动效与材质：NSH UI 线程原生动画（弹簧/曲线过渡、Motion 预设）· squircle 连续圆角 · 流式增量 Markdown", 11.2, t::text_muted()))
+        .child(when(
+            move || expanded.get(),
+            || {
+                view()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(k::text_label(
+                        "仅在排查渲染性能时使用，日常使用建议保持关闭。",
+                        11.3,
+                        t::text_muted(),
+                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(k::btn_small(
+                                "开启 FPS 性能面板",
+                                k::BtnKind::Secondary,
+                                "btn-fps-on",
+                                || {
+                                    set_fps_enabled(true);
+                                },
+                            ))
+                            .child(k::btn_small(
+                                "关闭 FPS 面板",
+                                k::BtnKind::Ghost,
+                                "btn-fps-off",
+                                || {
+                                    set_fps_enabled(false);
+                                },
+                            )),
+                    )
+                    .into_element()
+            },
+        ))
 }
 
 pub fn step_up_modal(st: Store) -> AnyElement {

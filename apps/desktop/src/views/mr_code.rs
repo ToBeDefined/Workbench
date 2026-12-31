@@ -198,7 +198,11 @@ fn mr_list_row(st: Store, m: &MRItem) -> View {
                 .gap(px(6.0))
                 .child(k::pill(format!("!{}", m.iid), "accent"))
                 .when(m.draft, |v| v.child(k::pill("Draft", "warn")))
-                .child(k::text_label(m.state.clone(), 10.5, t::text_muted())),
+                .child(k::text_label(
+                    crate::display::mr_state_label(&m.state),
+                    10.5,
+                    t::text_muted(),
+                )),
         )
         .child(k::text_label(m.title.clone(), 12.2, t::text()))
         .child(k::mono_label(

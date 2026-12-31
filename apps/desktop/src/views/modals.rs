@@ -46,7 +46,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                 .child(
                     k::text_field(
                         st_m.launch_goal,
-                        "输入任务目标：背景、约束、验收标准…（原生中文输入法组字安全，⌘↵ 发起）",
+                        "输入任务目标：背景、约束、验收标准…（⌘↵ 发起）",
                         "input-goal",
                         true,
                         90.0,
