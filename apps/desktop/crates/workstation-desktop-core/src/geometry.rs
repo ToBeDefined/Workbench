@@ -2,14 +2,14 @@ use std::collections::HashMap;
 
 pub fn minimap_jump_pan(
     positions: &HashMap<String, (f64, f64)>,
-    node_w: f64,
-    node_h: f64,
-    local_x: f64,
-    local_y: f64,
-    vw: f64,
-    vh: f64,
+    node_size: (f64, f64),
+    local: (f64, f64),
+    viewport: (f64, f64),
     zoom: f64,
 ) -> (f64, f64) {
+    let (node_w, node_h) = node_size;
+    let (local_x, local_y) = local;
+    let (vw, vh) = viewport;
     if positions.is_empty() {
         return (vw * 0.5, vh * 0.5);
     }

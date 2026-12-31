@@ -96,8 +96,8 @@ pub fn derive_workflow_status(f: &WorkflowFacts) -> TaskStatus {
     if f.open_gate_count > 0 {
         return TaskStatus::WaitingGate;
     }
-    let all_success_terminal = !f.node_states.is_empty()
-        && f.node_states.values().all(|s| s.is_success_terminal());
+    let all_success_terminal =
+        !f.node_states.is_empty() && f.node_states.values().all(|s| s.is_success_terminal());
     if all_success_terminal && f.active_executing_nodes == 0 {
         return TaskStatus::Done;
     }

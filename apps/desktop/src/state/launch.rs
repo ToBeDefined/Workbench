@@ -101,19 +101,21 @@ impl Store {
         if !pp.is_empty() {
             p["protectedPaths"] = json!(pp);
         }
-        if let Ok(ma) = self.launch_max_attempts.get().trim().parse::<i64>() {
-            if ma > 0 {
-                p["maxAttempts"] = json!(ma.clamp(1, 20));
-            }
+        if let Ok(ma) = self.launch_max_attempts.get().trim().parse::<i64>()
+            && ma > 0
+        {
+            p["maxAttempts"] = json!(ma.clamp(1, 20));
         }
-        if let Ok(budget) = self.launch_budget.get().trim().parse::<f64>() {
-            if budget > 0.0 {
-                p["budgetUsd"] = json!(budget);
-            }
+        if let Ok(budget) = self.launch_budget.get().trim().parse::<f64>()
+            && budget > 0.0
+        {
+            p["budgetUsd"] = json!(budget);
         }
         if m == "workflow" {
             let tpl = self.launch_tpl_choice.get().trim().to_string();
-            if !tpl.is_empty() { p["templateId"] = json!(tpl); }
+            if !tpl.is_empty() {
+                p["templateId"] = json!(tpl);
+            }
         }
         if self.launch_mobile_on.get() {
             let plat = self.launch_mobile_plat.get();

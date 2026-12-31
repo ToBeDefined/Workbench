@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use workstation_cmd_guard::ShellAnalysis;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,11 +44,19 @@ pub fn classify_analysis(
 
     for sig in &analysis.risk_signals {
         let s = sig.as_str();
-        if s.contains("rm_rf") || s.contains("recursive_force") || s.contains("sudo") || s.contains("mkfs") || s.contains("diskutil") {
+        if s.contains("rm_rf")
+            || s.contains("recursive_force")
+            || s.contains("sudo")
+            || s.contains("mkfs")
+            || s.contains("diskutil")
+        {
             risk = "critical";
             required_rank = 5;
             reason = format!("高危破坏性命令信号: {}", sig);
-        } else if s.contains("force_push") || s.contains("git_push_force") || s.contains("reset_hard") {
+        } else if s.contains("force_push")
+            || s.contains("git_push_force")
+            || s.contains("reset_hard")
+        {
             if risk != "critical" {
                 risk = "high";
                 reason = format!("高风险 git 操作信号: {}", sig);
@@ -70,7 +78,9 @@ pub fn classify_analysis(
         if prog.program == "git" {
             if sub == "push" {
                 let args = &prog.argv;
-                let force = args.iter().any(|a| a == "--force" || a == "-f" || a.starts_with("--force-with-lease"));
+                let force = args
+                    .iter()
+                    .any(|a| a == "--force" || a == "-f" || a.starts_with("--force-with-lease"));
                 if risk != "critical" {
                     risk = "high";
                     reason = if force {
@@ -92,9 +102,26 @@ pub fn classify_analysis(
                 }
                 required_rank = required_rank.max(3);
             }
-        } else if matches!(prog.program.as_str(), "curl" | "wget" | "gh" | "glab" | "npm" | "pnpm" | "yarn" | "brew" | "cargo" | "pip" | "pip3") {
+        } else if matches!(
+            prog.program.as_str(),
+            "curl"
+                | "wget"
+                | "gh"
+                | "glab"
+                | "npm"
+                | "pnpm"
+                | "yarn"
+                | "brew"
+                | "cargo"
+                | "pip"
+                | "pip3"
+        ) {
             if prog.program == "gh" || prog.program == "glab" {
-                if prog.argv.iter().any(|a| a == "merge" || a == "pr" && prog.argv.iter().any(|b| b == "merge")) {
+                if prog
+                    .argv
+                    .iter()
+                    .any(|a| a == "merge" || a == "pr" && prog.argv.iter().any(|b| b == "merge"))
+                {
                     risk = "critical";
                     required_rank = 5;
                     reason = "远端合并 MR 必须由人工执行，绝不自动合并".into();
@@ -111,7 +138,11 @@ pub fn classify_analysis(
             risk = "critical";
             required_rank = 5;
             reason = "高危破坏性命令: rm -rf 需要人工裁决".into();
-        } else if matches!(prog.program.as_str(), "rm" | "unlink" | "shred" | "chmod" | "chown") && required_rank < 3 {
+        } else if matches!(
+            prog.program.as_str(),
+            "rm" | "unlink" | "shred" | "chmod" | "chown"
+        ) && required_rank < 3
+        {
             risk = "medium";
             required_rank = required_rank.max(3);
         }
@@ -140,13 +171,28 @@ pub fn gate_choices_for(risk_class: &str) -> Vec<crate::types::GateChoice> {
     use crate::types::GateChoice;
     match risk_class {
         "critical" | "high" => vec![
-            GateChoice { id: "allow_once".into(), label: "仅批准本次".into() },
-            GateChoice { id: "reject_once".into(), label: "拒绝".into() },
+            GateChoice {
+                id: "allow_once".into(),
+                label: "仅批准本次".into(),
+            },
+            GateChoice {
+                id: "reject_once".into(),
+                label: "拒绝".into(),
+            },
         ],
         _ => vec![
-            GateChoice { id: "allow_once".into(), label: "批准一次".into() },
-            GateChoice { id: "allow_session".into(), label: "本任务内允许同类操作".into() },
-            GateChoice { id: "reject_once".into(), label: "拒绝".into() },
+            GateChoice {
+                id: "allow_once".into(),
+                label: "批准一次".into(),
+            },
+            GateChoice {
+                id: "allow_session".into(),
+                label: "本任务内允许同类操作".into(),
+            },
+            GateChoice {
+                id: "reject_once".into(),
+                label: "拒绝".into(),
+            },
         ],
     }
 }
@@ -168,8 +214,14 @@ mod tests {
         ] {
             for prof in ["A2", "A3", "A4"] {
                 let d = evaluate_shell(cmd, "/tmp", prof);
-                assert_eq!(d.risk_class, "critical", "{cmd} under {prof} must be critical");
-                assert!(!d.allowed_without_gate, "{cmd} under {prof} must require gate");
+                assert_eq!(
+                    d.risk_class, "critical",
+                    "{cmd} under {prof} must be critical"
+                );
+                assert!(
+                    !d.allowed_without_gate,
+                    "{cmd} under {prof} must require gate"
+                );
             }
         }
     }
@@ -184,12 +236,18 @@ mod tests {
         ] {
             let d_a2 = evaluate_shell(cmd, "/tmp", "A2");
             assert_eq!(d_a2.risk_class, "medium", "{cmd} under A2 must be medium");
-            assert!(!d_a2.allowed_without_gate, "{cmd} under A2 must require gate");
+            assert!(
+                !d_a2.allowed_without_gate,
+                "{cmd} under A2 must require gate"
+            );
 
             for prof in ["A3", "A4"] {
                 let d = evaluate_shell(cmd, "/tmp", prof);
                 assert_eq!(d.risk_class, "medium", "{cmd} under {prof} must be medium");
-                assert!(d.allowed_without_gate, "{cmd} under {prof} should be allowed without gate");
+                assert!(
+                    d.allowed_without_gate,
+                    "{cmd} under {prof} should be allowed without gate"
+                );
             }
         }
     }
@@ -200,7 +258,10 @@ mod tests {
         for prof in ["A2", "A3"] {
             let d = evaluate_shell(cmd, "/tmp", prof);
             assert_eq!(d.risk_class, "high", "{cmd} under {prof} must be high");
-            assert!(!d.allowed_without_gate, "{cmd} under {prof} must require gate");
+            assert!(
+                !d.allowed_without_gate,
+                "{cmd} under {prof} must require gate"
+            );
         }
         let d_a4 = evaluate_shell(cmd, "/tmp", "A4");
         assert_eq!(d_a4.risk_class, "high");
@@ -257,7 +318,13 @@ mod tests {
             reason: None,
             algorithm_version: ALGORITHM_VERSION.into(),
         };
-        let d = classify_analysis("git reset --hard HEAD", "/tmp", "A3", &reset_analysis, json!({}));
+        let d = classify_analysis(
+            "git reset --hard HEAD",
+            "/tmp",
+            "A3",
+            &reset_analysis,
+            json!({}),
+        );
         assert_eq!(d.risk_class, "high");
         assert!(!d.allowed_without_gate);
     }

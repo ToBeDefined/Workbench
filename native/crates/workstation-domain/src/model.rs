@@ -128,7 +128,7 @@ pub struct WorkflowSpec {
 pub enum GraphOp {
     #[serde(rename = "addNode", rename_all = "camelCase")]
     AddNode {
-        node: WorkflowNodeSpec,
+        node: Box<WorkflowNodeSpec>,
         #[serde(default)]
         insert_after: Vec<String>,
         #[serde(default)]
@@ -182,41 +182,87 @@ pub fn builtin_workflow(goal: &str, _cwd: &str, mobile: Option<MobileVerifySpec>
     builtin_workflow_with_verify(goal, mobile, &[])
 }
 
-pub fn builtin_workflow_with_verify(goal: &str, mobile: Option<MobileVerifySpec>, verify_commands: &[String]) -> WorkflowSpec {
+pub fn builtin_workflow_with_verify(
+    goal: &str,
+    mobile: Option<MobileVerifySpec>,
+    verify_commands: &[String],
+) -> WorkflowSpec {
     let mut nodes = vec![WorkflowNodeSpec {
         id: "impl".into(),
         title: "理解与代码实现（含单元自修复）".into(),
         kind: "agent".into(),
         goal: Some(goal.to_string()),
         cwd: None,
-        driver_kind: None, isolation_mode: None, verify_commands: Vec::new(),
-        command: None, mobile: None, depends_on: Vec::new(), optional: None, timeout_sec: Some(45 * 60),
-        autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
-        notes: None, auto_retry: None, on_failure: None,
+        driver_kind: None,
+        isolation_mode: None,
+        verify_commands: Vec::new(),
+        command: None,
+        mobile: None,
+        depends_on: Vec::new(),
+        optional: None,
+        timeout_sec: Some(45 * 60),
+        autonomy_profile: None,
+        protected_paths: Vec::new(),
+        locked: None,
+        origin: Some("builtin".into()),
+        notes: None,
+        auto_retry: None,
+        on_failure: None,
     }];
     if let Some(mut ms) = mobile {
-        if ms.platform.trim().is_empty() { ms.platform = "ios".into(); }
+        if ms.platform.trim().is_empty() {
+            ms.platform = "ios".into();
+        }
         nodes.push(WorkflowNodeSpec {
             id: "mobile_verify".into(),
             title: "移动端构建安装与 UI 自动化验收".into(),
             kind: "mobile".into(),
-            goal: None, cwd: None,
-            driver_kind: None, isolation_mode: None, verify_commands: verify_commands.to_vec(),
-            command: None, mobile: Some(ms), depends_on: vec!["impl".into()], optional: None, timeout_sec: Some(30 * 60),
-            autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
-            notes: None, auto_retry: Some(1), on_failure: None,
+            goal: None,
+            cwd: None,
+            driver_kind: None,
+            isolation_mode: None,
+            verify_commands: verify_commands.to_vec(),
+            command: None,
+            mobile: Some(ms),
+            depends_on: vec!["impl".into()],
+            optional: None,
+            timeout_sec: Some(30 * 60),
+            autonomy_profile: None,
+            protected_paths: Vec::new(),
+            locked: None,
+            origin: Some("builtin".into()),
+            notes: None,
+            auto_retry: Some(1),
+            on_failure: None,
         });
     } else {
         nodes.push(WorkflowNodeSpec {
             id: "check".into(),
             title: "独立命令复验".into(),
             kind: "command".into(),
-            goal: None, cwd: None,
-            driver_kind: None, isolation_mode: None, verify_commands: verify_commands.to_vec(),
-            command: None, mobile: None, depends_on: vec!["impl".into()], optional: None, timeout_sec: Some(15 * 60),
-            autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
-            notes: None, auto_retry: None, on_failure: None,
+            goal: None,
+            cwd: None,
+            driver_kind: None,
+            isolation_mode: None,
+            verify_commands: verify_commands.to_vec(),
+            command: None,
+            mobile: None,
+            depends_on: vec!["impl".into()],
+            optional: None,
+            timeout_sec: Some(15 * 60),
+            autonomy_profile: None,
+            protected_paths: Vec::new(),
+            locked: None,
+            origin: Some("builtin".into()),
+            notes: None,
+            auto_retry: None,
+            on_failure: None,
         });
     }
-    WorkflowSpec { name: Some("内置双阶段交付工作流".into()), max_parallel: Some(3), graph_version: 1, nodes }
+    WorkflowSpec {
+        name: Some("内置双阶段交付工作流".into()),
+        max_parallel: Some(3),
+        graph_version: 1,
+        nodes,
+    }
 }

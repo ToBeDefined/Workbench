@@ -1,9 +1,11 @@
 use crate::error::AppError;
 use crate::policy::{ActorContext, GraphMutationPolicy};
 use crate::ports::{Clock, OutboxEvent, TemplateGateway, UnitOfWork};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
-use workstation_domain::planner::{diff_workflow_specs, plan_apply_spec, plan_graph_mutation, ApplySpecOptions, PlannedMutation};
+use workstation_domain::planner::{
+    ApplySpecOptions, PlannedMutation, diff_workflow_specs, plan_apply_spec, plan_graph_mutation,
+};
 use workstation_domain::{DomainError, WorkflowSpec};
 use workstation_protocol::{ApplyGraphRequest, TemplateInput, WorkflowMutateRequest};
 
@@ -41,12 +43,17 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         Self { uow, clock }
     }
 
-    pub async fn apply_spec(&self, req: ApplyGraphRequest, actor: &ActorContext) -> Result<ApplyGraphOutcome, AppError> {
+    pub async fn apply_spec(
+        &self,
+        req: ApplyGraphRequest,
+        actor: &ActorContext,
+    ) -> Result<ApplyGraphOutcome, AppError> {
         let policy = GraphMutationPolicy::for_actor(actor);
         if req.force_locked && !policy.allow_force_locked {
             return Err(DomainError::PolicyDenied {
                 rule: "当前调用方无权使用 forceLocked 绕过 locked 关键锚点保护".to_string(),
-            }.into());
+            }
+            .into());
         }
         let opts = ApplySpecOptions {
             reset_done_ids: req.reset_done_node_ids.clone(),
@@ -57,7 +64,10 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         };
         let target = req.spec.clone();
         let layout = req.layout.clone();
-        let reason = req.reason.clone().unwrap_or_else(|| "在线编排画布应用".to_string());
+        let reason = req
+            .reason
+            .clone()
+            .unwrap_or_else(|| "在线编排画布应用".to_string());
         let actor_id = req.actor.clone().unwrap_or_else(|| actor.actor_id.clone());
         self.run_graph_tx(GraphTxArgs {
             task_id: req.task_id,
@@ -78,10 +88,15 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                     extra_result: Some(json!({ "diff": diff, "applied": true })),
                 })
             }),
-        }).await
+        })
+        .await
     }
 
-    pub async fn mutate(&self, req: WorkflowMutateRequest, actor: &ActorContext) -> Result<ApplyGraphOutcome, AppError> {
+    pub async fn mutate(
+        &self,
+        req: WorkflowMutateRequest,
+        actor: &ActorContext,
+    ) -> Result<ApplyGraphOutcome, AppError> {
         if req.ops.is_empty() {
             return Err(DomainError::invalid("workflow.mutate ops 不能为空").into());
         }
@@ -98,10 +113,19 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
             default_reason: "".to_string(),
             plan_fn: Box::new(move |cur_spec, cur_rows, _cur_gv| {
                 let plan = plan_graph_mutation(cur_spec, cur_rows, &ops_for_plan)?;
-                let ops_summary: Vec<Value> = ops_for_plan.iter().map(|o| serde_json::to_value(o).unwrap_or(Value::Null)).collect();
-                Ok(PlannedTx { plan, ops_json: Value::Array(ops_summary), layout: None, extra_result: None })
+                let ops_summary: Vec<Value> = ops_for_plan
+                    .iter()
+                    .map(|o| serde_json::to_value(o).unwrap_or(Value::Null))
+                    .collect();
+                Ok(PlannedTx {
+                    plan,
+                    ops_json: Value::Array(ops_summary),
+                    layout: None,
+                    extra_result: None,
+                })
             }),
-        }).await
+        })
+        .await
     }
 
     async fn run_graph_tx(&self, args: GraphTxArgs) -> Result<ApplyGraphOutcome, AppError> {
@@ -109,7 +133,11 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         let scope = GRAPH_IDEM_SCOPE.to_string();
         let idem_key = args.idem_key.filter(|s| !s.trim().is_empty());
         let task_id = args.task_id.clone();
-        let default_reason = if args.reason.is_empty() { args.default_reason.clone() } else { args.reason.clone() };
+        let default_reason = if args.reason.is_empty() {
+            args.default_reason.clone()
+        } else {
+            args.reason.clone()
+        };
         let actor_s = truncate_str(&args.actor, 120);
         let reason_s = truncate_str(&default_reason, 500);
         let plan_fn = args.plan_fn;
@@ -117,8 +145,8 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         let revive = args.revive;
 
         let (result, cancel_child_ids, should_spawn, replayed) = self.uow.run(Box::new(move |tx, events| {
-            if let Some(key) = &idem_key {
-                if let Some(stored) = tx.idempotency_lookup(&scope, &task_id, key)? {
+            if let Some(key) = &idem_key
+                && let Some(stored) = tx.idempotency_lookup(&scope, &task_id, key)? {
                     let mut res: Value = serde_json::from_str(&stored).map_err(|e| AppError::infra("INTERNAL_ERROR", format!("幂等快照反序列化失败: {}", e), false))?;
                     if !res.get("spec").map(|v| !v.is_null()).unwrap_or(false) {
                         let (spec_js, lay_js) = tx.load_spec_and_layout(&task_id)?;
@@ -139,18 +167,16 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                     }
                     return Ok((res, Vec::new(), false, true));
                 }
-            }
 
             let header = tx.task_header(&task_id)?.ok_or_else(|| DomainError::not_found("任务", &task_id))?;
             if header.mode != "workflow" {
                 return Err(DomainError::invalid(format!("只有 mode=workflow 的任务支持动态图编辑（当前 mode={}）", header.mode)).into());
             }
             let cur_gv = header.graph_version;
-            if let Some(exp) = expected_gv {
-                if exp != cur_gv {
+            if let Some(exp) = expected_gv
+                && exp != cur_gv {
                     return Err(DomainError::VersionConflict { expected: exp, actual: cur_gv }.into());
                 }
-            }
 
             let (spec_js, layout_js) = tx.load_spec_and_layout(&task_id)?;
             let mut cur_spec: WorkflowSpec = match spec_js.as_deref() {
@@ -185,11 +211,10 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                     "layout": cur_lay, "rewiredEdges": [], "warnings": out.plan.warnings,
                     "parentShouldRun": false, "shouldStartLoop": false, "idempotentReplay": false, "noop": true, "cancelRunningNodeIds": [],
                 });
-                if let Some(Value::Object(map)) = &out.extra_result {
-                    if let Some(obj) = res.as_object_mut() {
+                if let Some(Value::Object(map)) = &out.extra_result
+                    && let Some(obj) = res.as_object_mut() {
                         for (k, v) in map { obj.insert(k.clone(), v.clone()); }
                     }
-                }
                 return Ok((res, Vec::new(), false, false));
             }
 
@@ -210,10 +235,17 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
             }
 
             tx.prune_graph_history(&task_id, next_gv - 100, now_ms)?;
-            tx.insert_graph_version(
-                &task_id, next_gv, cur_gv, &spec_json,
-                &out.ops_json.to_string(), &actor_s, &reason_s, idem_key.as_deref(), now_ms,
-            )?;
+            tx.insert_graph_version(crate::ports::GraphVersionInsert {
+                task_id: &task_id,
+                graph_version: next_gv,
+                previous_version: cur_gv,
+                spec_json: &spec_json,
+                ops_json: &out.ops_json.to_string(),
+                actor: &actor_s,
+                reason: &reason_s,
+                idem_key: idem_key.as_deref(),
+                now_ms,
+            })?;
 
             let should_spawn = out.plan.parent_should_run && revive;
             if should_spawn {
@@ -248,11 +280,10 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                 "parentShouldRun": out.plan.parent_should_run, "shouldStartLoop": should_spawn,
                 "idempotentReplay": false, "mutation": payload, "cancelRunningNodeIds": out.plan.cancel_running_node_ids,
             });
-            if let Some(Value::Object(map)) = out.extra_result {
-                if let Some(obj) = result.as_object_mut() {
+            if let Some(Value::Object(map)) = out.extra_result
+                && let Some(obj) = result.as_object_mut() {
                     for (k, v) in map { obj.insert(k, v); }
                 }
-            }
             if let Some(key) = &idem_key {
                 tx.idempotency_record(&scope, &task_id, key, &result.to_string(), now_ms)?;
             }
@@ -271,19 +302,55 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         if let (Some(b), Some(t)) = (q.base_spec.clone(), q.target_spec.clone()) {
             return Ok(diff_workflow_specs(&b, &t));
         }
-        let task_id = q.task_id.clone().ok_or_else(|| DomainError::invalid("taskId or (baseSpec,targetSpec) required"))?;
-        self.uow.run(Box::new(move |tx, _events| {
-            let cur_gv = tx.task_header(&task_id)?.map(|h| h.graph_version).unwrap_or(1);
-            let target_gv = q.target_graph_version.unwrap_or(cur_gv);
-            let base_gv = q.base_graph_version.unwrap_or_else(|| if target_gv < cur_gv { target_gv } else { (target_gv - 1).max(1) });
-            let base_v = tx.graph_version_spec(&task_id, base_gv, cur_gv)?.ok_or_else(|| DomainError::SnapshotNotFound { task_id: task_id.clone(), graph_version: base_gv })?;
-            let target_v = tx.graph_version_spec(&task_id, target_gv, cur_gv)?.ok_or_else(|| DomainError::SnapshotNotFound { task_id: task_id.clone(), graph_version: target_gv })?;
-            let b: WorkflowSpec = serde_json::from_value(base_v).map_err(|e| DomainError::invalid(format!("baseSpec 格式错误: {}", e)))?;
-            let t: WorkflowSpec = serde_json::from_value(target_v).map_err(|e| DomainError::invalid(format!("targetSpec 格式错误: {}", e)))?;
-            Ok(diff_workflow_specs(&b, &t))
-        })).await
+        let task_id = q
+            .task_id
+            .clone()
+            .ok_or_else(|| DomainError::invalid("taskId or (baseSpec,targetSpec) required"))?;
+        self.uow
+            .run(Box::new(move |tx, _events| {
+                let cur_gv = tx
+                    .task_header(&task_id)?
+                    .map(|h| h.graph_version)
+                    .unwrap_or(1);
+                let target_gv = q.target_graph_version.unwrap_or(cur_gv);
+                let base_gv = q.base_graph_version.unwrap_or_else(|| {
+                    if target_gv < cur_gv {
+                        target_gv
+                    } else {
+                        (target_gv - 1).max(1)
+                    }
+                });
+                let base_v = tx
+                    .graph_version_spec(&task_id, base_gv, cur_gv)?
+                    .ok_or_else(|| DomainError::SnapshotNotFound {
+                        task_id: task_id.clone(),
+                        graph_version: base_gv,
+                    })?;
+                let target_v = tx
+                    .graph_version_spec(&task_id, target_gv, cur_gv)?
+                    .ok_or_else(|| DomainError::SnapshotNotFound {
+                        task_id: task_id.clone(),
+                        graph_version: target_gv,
+                    })?;
+                let b: WorkflowSpec = serde_json::from_value(base_v)
+                    .map_err(|e| DomainError::invalid(format!("baseSpec 格式错误: {}", e)))?;
+                let t: WorkflowSpec = serde_json::from_value(target_v)
+                    .map_err(|e| DomainError::invalid(format!("targetSpec 格式错误: {}", e)))?;
+                Ok(diff_workflow_specs(&b, &t))
+            }))
+            .await
     }
 }
+
+type PlanGraphFn = Box<
+    dyn FnOnce(
+            &WorkflowSpec,
+            &std::collections::HashMap<String, workstation_domain::planner::NodeRuntimeInfo>,
+            i64,
+        ) -> Result<PlannedTx, AppError>
+        + Send
+        + 'static,
+>;
 
 struct GraphTxArgs {
     task_id: String,
@@ -293,7 +360,7 @@ struct GraphTxArgs {
     reason: String,
     revive: bool,
     default_reason: String,
-    plan_fn: Box<dyn FnOnce(&WorkflowSpec, &std::collections::HashMap<String, workstation_domain::planner::NodeRuntimeInfo>, i64) -> Result<PlannedTx, AppError> + Send + 'static>,
+    plan_fn: PlanGraphFn,
 }
 
 fn truncate_str(s: &str, max: usize) -> String {
@@ -309,14 +376,21 @@ pub struct TemplateAppService {
 }
 
 impl TemplateAppService {
-    pub fn new(gateway: Arc<dyn TemplateGateway>) -> Self { Self { gateway } }
+    pub fn new(gateway: Arc<dyn TemplateGateway>) -> Self {
+        Self { gateway }
+    }
 
     pub async fn create_template(&self, input: TemplateInput) -> Result<Value, AppError> {
         self.gateway.create_template(input).await
     }
 
-    pub async fn save_draft(&self, input: TemplateInput, actor: &ActorContext) -> Result<Value, AppError> {
-        if input.force.unwrap_or(false) && !GraphMutationPolicy::for_actor(actor).allow_force_locked {
+    pub async fn save_draft(
+        &self,
+        input: TemplateInput,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        if input.force.unwrap_or(false) && !GraphMutationPolicy::for_actor(actor).allow_force_locked
+        {
             return Err(DomainError::PolicyDenied {
                 rule: "Agent/远程调用方不允许 force=true 强写覆盖他人模板草稿，请携带 expectedUpdatedAt 做 CAS 保存".to_string(),
             }.into());
@@ -324,11 +398,18 @@ impl TemplateAppService {
         self.gateway.save_draft(input).await
     }
 
-    pub async fn publish_template(&self, input: TemplateInput, actor: &ActorContext) -> Result<Value, AppError> {
-        if input.force.unwrap_or(false) && !GraphMutationPolicy::for_actor(actor).allow_force_locked {
+    pub async fn publish_template(
+        &self,
+        input: TemplateInput,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        if input.force.unwrap_or(false) && !GraphMutationPolicy::for_actor(actor).allow_force_locked
+        {
             return Err(DomainError::PolicyDenied {
-                rule: "Agent/远程调用方不允许 force=true 跳过 headVersion CAS 强发新版本".to_string(),
-            }.into());
+                rule: "Agent/远程调用方不允许 force=true 跳过 headVersion CAS 强发新版本"
+                    .to_string(),
+            }
+            .into());
         }
         self.gateway.publish_template(input).await
     }

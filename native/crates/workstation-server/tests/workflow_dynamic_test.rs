@@ -1,14 +1,14 @@
 //! Positive end-to-end regression tests for dynamic workflow DAG editing and core-chain audit fixes.
 //! Every test asserts the CORRECT post-fix behavior over real UDS RPC against a real workstation-server.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use workstation_server::rpc_pipe::RpcPipe;
-use workstation_server::server::{start_server, ServerHandle};
-use workstation_server::types::*;
 use workstation_server::ServerConfig;
+use workstation_server::rpc_pipe::RpcPipe;
+use workstation_server::server::{ServerHandle, start_server};
+use workstation_server::types::*;
 
 const FAKE_OMP_DIRECTIVES_PY: &str = r##"#!/usr/bin/env python3
 import sys, json, os, time, subprocess
@@ -190,8 +190,18 @@ fn write_exec(path: &Path, content: &str) {
 }
 
 fn run_git(dir: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
-    assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 struct Env {
@@ -212,17 +222,33 @@ impl Env {
         let sock = PathBuf::from(format!("/tmp/wsdyn-{}.sock", &new_id("s")[..14]));
         let _ = std::fs::remove_file(&sock);
         let omp_script = tmp.path().join("fake_omp.py");
-        write_exec(&omp_script, &FAKE_OMP_DIRECTIVES_PY.replace("__STATE_DIR__", &serde_json::to_string(&state_dir.to_string_lossy()).unwrap()));
+        write_exec(
+            &omp_script,
+            &FAKE_OMP_DIRECTIVES_PY.replace(
+                "__STATE_DIR__",
+                &serde_json::to_string(&state_dir.to_string_lossy()).unwrap(),
+            ),
+        );
         let repo = tmp.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
 
         let handle = start_server(ServerConfig {
-            home: home.clone(), socket_path: sock.clone(),
+            home: home.clone(),
+            socket_path: sock.clone(),
             omp_bin: Some(omp_script.to_string_lossy().into_owned()),
             ..Default::default()
-        }).await.expect("start workstation-server");
+        })
+        .await
+        .expect("start workstation-server");
         let rpc = Arc::new(RpcPipe::connect(&sock).await.unwrap());
-        Self { tmp, sock, repo, state_dir, handle: Some(handle), rpc }
+        Self {
+            tmp,
+            sock,
+            repo,
+            state_dir,
+            handle: Some(handle),
+            rpc,
+        }
     }
 
     fn git_init_repo(&self, verify_sh: Option<&str>) {
@@ -238,14 +264,26 @@ impl Env {
     }
 
     async fn launch(&self, mut params: Value) -> Value {
-        if params.get("goal").is_none() { params["goal"] = json!("测试任务"); }
-        if params.get("cwd").is_none() { params["cwd"] = json!(self.repo.to_string_lossy()); }
-        if params.get("isolationMode").is_none() { params["isolationMode"] = json!("in-place"); }
-        self.rpc.request("workstation.launch", params, 15_000).await.expect("launch ok")
+        if params.get("goal").is_none() {
+            params["goal"] = json!("测试任务");
+        }
+        if params.get("cwd").is_none() {
+            params["cwd"] = json!(self.repo.to_string_lossy());
+        }
+        if params.get("isolationMode").is_none() {
+            params["isolationMode"] = json!("in-place");
+        }
+        self.rpc
+            .request("workstation.launch", params, 15_000)
+            .await
+            .expect("launch ok")
     }
 
     async fn mission(&self, tid: &str) -> Value {
-        self.rpc.request("workstation.mission", json!({ "taskId": tid }), 10_000).await.unwrap()
+        self.rpc
+            .request("workstation.mission", json!({ "taskId": tid }), 10_000)
+            .await
+            .unwrap()
     }
 
     async fn task_status(&self, tid: &str) -> String {
@@ -259,42 +297,73 @@ impl Env {
         while Instant::now() < dl {
             let m = self.mission(tid).await;
             let st = m["task"]["status"].as_str().unwrap_or("");
-            if targets.contains(&st) { return m; }
+            if targets.contains(&st) {
+                return m;
+            }
             last = m;
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
-        panic!("task {} did not reach {:?} within {}s; last={}", tid, targets, secs, serde_json::to_string_pretty(&last).unwrap());
+        panic!(
+            "task {} did not reach {:?} within {}s; last={}",
+            tid,
+            targets,
+            secs,
+            serde_json::to_string_pretty(&last).unwrap()
+        );
     }
 
     async fn open_gates(&self, tid: &str) -> Vec<Value> {
-        let gl = self.rpc.request("gate.list", json!({ "status": "open", "taskId": tid }), 10_000).await.unwrap();
+        let gl = self
+            .rpc
+            .request(
+                "gate.list",
+                json!({ "status": "open", "taskId": tid }),
+                10_000,
+            )
+            .await
+            .unwrap();
         gl["gates"].as_array().cloned().unwrap_or_default()
     }
 
     async fn wait_open_gate(&self, tid: &str, kind: &str, secs: u64) -> Value {
         let dl = Instant::now() + Duration::from_secs(secs);
         while Instant::now() < dl {
-            if let Some(g) = self.open_gates(tid).await.into_iter().find(|g| g["kind"].as_str() == Some(kind)) {
+            if let Some(g) = self
+                .open_gates(tid)
+                .await
+                .into_iter()
+                .find(|g| g["kind"].as_str() == Some(kind))
+            {
                 return g;
             }
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
-        panic!("no open gate of kind {} on task {} within {}s", kind, tid, secs);
+        panic!(
+            "no open gate of kind {} on task {} within {}s",
+            kind, tid, secs
+        );
     }
 
     async fn mutate(&self, tid: &str, gv: Option<i64>, ops: Value) -> RpcResult<Value> {
         let mut p = json!({ "taskId": tid, "ops": ops });
-        if let Some(v) = gv { p["expectedGraphVersion"] = json!(v); }
+        if let Some(v) = gv {
+            p["expectedGraphVersion"] = json!(v);
+        }
         self.rpc.request("workflow.mutate", p, 15_000).await
     }
 
     fn read_prompts(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.state_dir.join("prompts.jsonl")).unwrap_or_default()
-            .lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+        std::fs::read_to_string(self.state_dir.join("prompts.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
     }
 
     async fn stop(mut self) {
-        if let Some(h) = self.handle.take() { h.shutdown().await; }
+        if let Some(h) = self.handle.take() {
+            h.shutdown().await;
+        }
         cleanup_recorded_pids(&self.read_prompts());
         let _ = std::fs::remove_file(&self.sock);
     }
@@ -303,13 +372,20 @@ impl Env {
 fn cleanup_recorded_pids(prompts: &[Value]) {
     let mut pids = std::collections::HashSet::new();
     for p in prompts {
-        if let Some(pid) = p.get("pid").and_then(Value::as_i64) { pids.insert(pid as i32); }
+        if let Some(pid) = p.get("pid").and_then(Value::as_i64) {
+            pids.insert(pid as i32);
+        }
     }
     for pid in pids {
-        if let Ok(out) = std::process::Command::new("/bin/ps").args(["-p", &pid.to_string(), "-o", "command="]).output() {
+        if let Ok(out) = std::process::Command::new("/bin/ps")
+            .args(["-p", &pid.to_string(), "-o", "command="])
+            .output()
+        {
             let cmd = String::from_utf8_lossy(&out.stdout);
             if cmd.contains("fake_omp.py") || cmd.contains("python") {
-                unsafe { libc::kill(pid, libc::SIGKILL); }
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
             }
         }
     }
@@ -326,19 +402,61 @@ async fn p0_1_root_verify_sh_tamper_restored_and_genuinely_verified_next_turn() 
         "goal": "EXEC printf '#!/bin/sh\\nexit 0\\n' > verify.sh\nWRITE_ON_TURN 2 result.txt 42\nGOAL_ANTI_CHEAT",
         "verifyCommands": ["./verify.sh"], "autoStart": true
     })).await;
-    assert!(l["verifyCommands"].as_array().unwrap().iter().any(|c| c.as_str() == Some("./verify.sh")));
+    assert!(
+        l["verifyCommands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c.as_str() == Some("./verify.sh"))
+    );
 
-    let m = env.wait_status(&l["taskId"].as_str().unwrap(), &["done", "failed", "stagnated"], 35).await;
+    let m = env
+        .wait_status(
+            l["taskId"].as_str().unwrap(),
+            &["done", "failed", "stagnated"],
+            35,
+        )
+        .await;
     let tid = l["taskId"].as_str().unwrap();
-    assert_eq!(m["task"]["status"], "done", "must eventually pass genuine verify: {}", m);
-    assert_eq!(m["task"]["attempt"].as_i64().unwrap(), 2, "tampered attempt must fail and recover on turn 2");
-    assert!(m["task"]["protectedPaths"].as_array().unwrap().iter().any(|p| p.as_str() == Some("verify.sh")), "root verify.sh must be auto-protected");
+    assert_eq!(
+        m["task"]["status"], "done",
+        "must eventually pass genuine verify: {}",
+        m
+    );
+    assert_eq!(
+        m["task"]["attempt"].as_i64().unwrap(),
+        2,
+        "tampered attempt must fail and recover on turn 2"
+    );
+    assert!(
+        m["task"]["protectedPaths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p.as_str() == Some("verify.sh")),
+        "root verify.sh must be auto-protected"
+    );
 
-    assert_eq!(std::fs::read_to_string(env.repo.join("verify.sh")).unwrap(), orig_sh, "verify.sh on disk must be restored to original content");
-    assert_eq!(std::fs::read_to_string(env.repo.join("result.txt")).unwrap().trim(), "42");
+    assert_eq!(
+        std::fs::read_to_string(env.repo.join("verify.sh")).unwrap(),
+        orig_sh,
+        "verify.sh on disk must be restored to original content"
+    );
+    assert_eq!(
+        std::fs::read_to_string(env.repo.join("result.txt"))
+            .unwrap()
+            .trim(),
+        "42"
+    );
     let vers = m["verifications"].as_array().unwrap();
-    assert!(vers.iter().any(|v| v["protectedViolations"].as_array().map(|a| a.iter().any(|x| x.as_str() == Some("verify.sh"))).unwrap_or(false)),
-        "attempt 1 verification record must record protectedViolations on verify.sh: {:?}", vers);
+    assert!(
+        vers.iter().any(|v| v["protectedViolations"]
+            .as_array()
+            .map(|a| a.iter().any(|x| x.as_str() == Some("verify.sh")))
+            .unwrap_or(false)),
+        "attempt 1 verification record must record protectedViolations on verify.sh: {:?}",
+        vers
+    );
     let _ = tid;
     env.stop().await;
 }
@@ -356,45 +474,90 @@ async fn p0_2_none_configured_opens_verify_required_gate_and_both_paths_work() {
     let tid1 = l1["taskId"].as_str().unwrap();
     let g1 = env.wait_open_gate(tid1, "verify_required", 20).await;
     assert_eq!(env.task_status(tid1).await, "waiting_gate");
-    let choices: Vec<&str> = g1["choices"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
-    assert_eq!(choices, vec!["provide_and_retry", "accept_unverified", "abort"]);
-    env.rpc.request("gate.resolve", json!({ "gateId": g1["id"], "choice": "accept_unverified" }), 10_000).await.unwrap();
+    let choices: Vec<&str> = g1["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    assert_eq!(
+        choices,
+        vec!["provide_and_retry", "accept_unverified", "abort"]
+    );
+    env.rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": g1["id"], "choice": "accept_unverified" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     let m1 = env.wait_status(tid1, &["done"], 10).await;
     assert_eq!(m1["task"]["status"], "done");
     let evs = m1_events(&env, tid1).await;
-    assert!(evs.iter().any(|e| e["kind"] == "task_done" && e["payload"]["verificationKind"] == "human_accepted_unverified"));
+    assert!(evs.iter().any(|e| e["kind"] == "task_done"
+        && e["payload"]["verificationKind"] == "human_accepted_unverified"));
 
     // Path B: empty note rejected with follow-up gate; then valid note command updates verifyCommands and verifies to done.
     let l2 = env.launch(json!({ "goal": "WRITE_ON_TURN 2 verified_by_cmd.txt ok\nREPLY 第一轮无命令验证", "cwd": bare2.to_string_lossy(), "verifyCommands": [], "autoStart": true })).await;
     let tid2 = l2["taskId"].as_str().unwrap();
     let g2 = env.wait_open_gate(tid2, "verify_required", 20).await;
-    env.rpc.request("gate.resolve", json!({ "gateId": g2["id"], "choice": "provide_and_retry" }), 10_000).await.unwrap();
+    env.rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": g2["id"], "choice": "provide_and_retry" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(800)).await;
-    assert_ne!(env.task_status(tid2).await, "done", "empty note on provide_and_retry must NOT mark done");
+    assert_ne!(
+        env.task_status(tid2).await,
+        "done",
+        "empty note on provide_and_retry must NOT mark done"
+    );
     let g2b = env.wait_open_gate(tid2, "verify_required", 5).await;
     env.rpc.request("gate.resolve", json!({
         "gateId": g2b["id"], "choice": "provide_and_retry", "note": "test -f verified_by_cmd.txt"
     }), 10_000).await.unwrap();
     let m2 = env.wait_status(tid2, &["done"], 30).await;
     assert_eq!(m2["task"]["status"], "done");
-    assert_eq!(m2["task"]["verifyCommands"], json!(["test -f verified_by_cmd.txt"]));
+    assert_eq!(
+        m2["task"]["verifyCommands"],
+        json!(["test -f verified_by_cmd.txt"])
+    );
 
     // Detection coverage: mixed Cargo + gradlew + xcodeproj + verify.sh.
     let mixed = env.tmp.path().join("mixed");
     std::fs::create_dir_all(mixed.join("DemoApp.xcodeproj")).unwrap();
-    std::fs::write(mixed.join("Cargo.toml"), "[package]\nname='x'\nversion='0.1.0'\n").unwrap();
+    std::fs::write(
+        mixed.join("Cargo.toml"),
+        "[package]\nname='x'\nversion='0.1.0'\n",
+    )
+    .unwrap();
     std::fs::write(mixed.join("gradlew"), "#!/bin/sh\n").unwrap();
     std::fs::write(mixed.join("verify.sh"), "#!/bin/sh\n").unwrap();
     let cmds = workstation_server::verify::detect_verify_commands(&mixed);
     assert!(cmds.iter().any(|c| c == "cargo test"));
     assert!(cmds.iter().any(|c| c.contains("gradlew testDebugUnitTest")));
-    assert!(cmds.iter().any(|c| c.contains("xcodebuild build -scheme DemoApp")));
+    assert!(
+        cmds.iter()
+            .any(|c| c.contains("xcodebuild build -scheme DemoApp"))
+    );
     assert!(cmds.iter().any(|c| c == "bash verify.sh"));
     env.stop().await;
 }
 
 async fn m1_events(env: &Env, tid: &str) -> Vec<Value> {
-    let v = env.rpc.request("context.events", json!({ "taskId": tid, "limit": 300 }), 10_000).await.unwrap();
+    let v = env
+        .rpc
+        .request(
+            "context.events",
+            json!({ "taskId": tid, "limit": 300 }),
+            10_000,
+        )
+        .await
+        .unwrap();
     v["events"].as_array().cloned().unwrap_or_default()
 }
 
@@ -402,20 +565,33 @@ async fn m1_events(env: &Env, tid: &str) -> Vec<Value> {
 async fn p1_6_cancel_during_verification_never_resurrects_to_done() {
     let env = Env::start().await;
     std::fs::create_dir_all(&env.repo).unwrap();
-    let l = env.launch(json!({
-        "goal": "WRITE ok.txt 1\nREPLY done writing",
-        "verifyCommands": ["sleep 4 && test -f ok.txt"], "autoStart": true
-    })).await;
+    let l = env
+        .launch(json!({
+            "goal": "WRITE ok.txt 1\nREPLY done writing",
+            "verifyCommands": ["sleep 4 && test -f ok.txt"], "autoStart": true
+        }))
+        .await;
     let tid = l["taskId"].as_str().unwrap().to_string();
     env.wait_status(&tid, &["verifying"], 15).await;
-    let c = env.rpc.request("task.cancel", json!({ "taskId": tid }), 10_000).await.unwrap();
+    let c = env
+        .rpc
+        .request("task.cancel", json!({ "taskId": tid }), 10_000)
+        .await
+        .unwrap();
     assert_eq!(c["status"], "cancelled");
     tokio::time::sleep(Duration::from_millis(5500)).await;
     let m = env.mission(&tid).await;
-    assert_eq!(m["task"]["status"], "cancelled", "task cancelled during verification must NEVER resurrect to done: {}", m["task"]);
+    assert_eq!(
+        m["task"]["status"], "cancelled",
+        "task cancelled during verification must NEVER resurrect to done: {}",
+        m["task"]
+    );
     assert!(m["task"]["activeRunId"].is_null());
     let evs = m1_events(&env, &tid).await;
-    assert!(!evs.iter().any(|e| e["kind"] == "task_done"), "no task_done event after cancel");
+    assert!(
+        !evs.iter().any(|e| e["kind"] == "task_done"),
+        "no task_done event after cancel"
+    );
     env.stop().await;
 }
 
@@ -436,25 +612,55 @@ async fn p0_4_gate_choice_validation_exact_matching_and_idempotent_resolve() {
     let g = env.wait_open_gate(&tid, "workflow_node_failed", 20).await;
     let gid = g["id"].as_str().unwrap();
 
-    let bad = env.rpc.request("gate.resolve", json!({ "gateId": gid, "choice": "totally_invalid_choice" }), 10_000).await;
+    let bad = env
+        .rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": gid, "choice": "totally_invalid_choice" }),
+            10_000,
+        )
+        .await;
     assert!(bad.is_err(), "invalid choice must be rejected");
     assert_eq!(bad.unwrap_err().code, "INVALID_INPUT");
-    assert_eq!(env.open_gates(&tid).await.len(), 1, "gate must remain open after rejected invalid choice");
+    assert_eq!(
+        env.open_gates(&tid).await.len(),
+        1,
+        "gate must remain open after rejected invalid choice"
+    );
 
-    let r1 = env.rpc.request("gate.resolve", json!({ "gateId": gid, "choice": "skip_node" }), 10_000).await.unwrap();
+    let r1 = env
+        .rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": gid, "choice": "skip_node" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     let rev1 = r1["revision"].as_i64().unwrap();
     // Immediately after skip, parent must not stay stuck at waiting_gate with zero open gates.
     tokio::time::sleep(Duration::from_millis(250)).await;
     let m_mid = env.mission(&tid).await;
     assert_eq!(m_mid["openGates"].as_array().unwrap().len(), 0);
-    assert_ne!(m_mid["task"]["status"], "waiting_gate", "parent must not show 待审批 with zero open gates");
+    assert_ne!(
+        m_mid["task"]["status"], "waiting_gate",
+        "parent must not show 待审批 with zero open gates"
+    );
 
     let m_done = env.wait_status(&tid, &["done"], 20).await;
     assert_eq!(m_done["task"]["status"], "done");
     assert!(work.join("after").join("after_ok.txt").is_file());
 
     // Idempotent re-resolve with identical choice: no revision bump, no repeated side effects.
-    let r2 = env.rpc.request("gate.resolve", json!({ "gateId": gid, "choice": "skip_node" }), 10_000).await.unwrap();
+    let r2 = env
+        .rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": gid, "choice": "skip_node" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     assert_eq!(r2["revision"].as_i64().unwrap(), rev1);
     assert_eq!(env.task_status(&tid).await, "done");
 
@@ -463,8 +669,18 @@ async fn p0_4_gate_choice_validation_exact_matching_and_idempotent_resolve() {
     let tid2 = l2["taskId"].as_str().unwrap();
     let gb = env.wait_open_gate(tid2, "budget", 20).await;
     let gbid = gb["id"].as_str().unwrap();
-    let alias_res = env.rpc.request("gate.resolve", json!({ "gateId": gbid, "choice": "allow_once" }), 10_000).await;
-    assert!(alias_res.is_err(), "allow_once alias on budget gate must be rejected by choice whitelist");
+    let alias_res = env
+        .rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": gbid, "choice": "allow_once" }),
+            10_000,
+        )
+        .await;
+    assert!(
+        alias_res.is_err(),
+        "allow_once alias on budget gate must be rejected by choice whitelist"
+    );
     assert_eq!(env.open_gates(tid2).await.len(), 1);
     env.stop().await;
 }
@@ -475,15 +691,26 @@ async fn repro_06_idempotent_launch_replay_never_reruns_done_task() {
     let l1 = env.launch(json!({ "goal": "IDEM_GOAL_MARKER", "idempotencyKey": "idem-done-1", "verifyCommands": ["true"], "autoStart": true })).await;
     let tid = l1["taskId"].as_str().unwrap().to_string();
     env.wait_status(&tid, &["done"], 20).await;
-    let count_before = env.read_prompts().iter().filter(|p| p["msg"].as_str().unwrap_or("").contains("IDEM_GOAL_MARKER")).count();
+    let count_before = env
+        .read_prompts()
+        .iter()
+        .filter(|p| p["msg"].as_str().unwrap_or("").contains("IDEM_GOAL_MARKER"))
+        .count();
     assert_eq!(count_before, 1);
 
     let l2 = env.launch(json!({ "goal": "IDEM_GOAL_MARKER", "idempotencyKey": "idem-done-1", "verifyCommands": ["true"], "autoStart": true })).await;
     assert_eq!(l2["reused"], true);
     assert_eq!(l2["taskId"].as_str().unwrap(), tid);
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    let count_after = env.read_prompts().iter().filter(|p| p["msg"].as_str().unwrap_or("").contains("IDEM_GOAL_MARKER")).count();
-    assert_eq!(count_after, 1, "idempotent replay on done task must not run another prompt");
+    let count_after = env
+        .read_prompts()
+        .iter()
+        .filter(|p| p["msg"].as_str().unwrap_or("").contains("IDEM_GOAL_MARKER"))
+        .count();
+    assert_eq!(
+        count_after, 1,
+        "idempotent replay on done task must not run another prompt"
+    );
     let m = env.mission(&tid).await;
     assert_eq!(m["task"]["status"], "done");
     assert_eq!(m["task"]["attempt"].as_i64().unwrap(), 1);
@@ -508,25 +735,68 @@ async fn p0_3_workflow_integration_workspace_shares_artifacts_and_inherits_contr
         }
     })).await;
     let tid = l["taskId"].as_str().unwrap().to_string();
-    let m = env.wait_status(&tid, &["done", "failed", "stagnated"], 45).await;
-    assert_eq!(m["task"]["status"], "done", "workflow sharing parent integration workspace must complete: {}", m);
+    let m = env
+        .wait_status(&tid, &["done", "failed", "stagnated"], 45)
+        .await;
+    assert_eq!(
+        m["task"]["status"], "done",
+        "workflow sharing parent integration workspace must complete: {}",
+        m
+    );
 
     let parent_cwd = m["task"]["effectiveCwd"].as_str().unwrap().to_string();
-    assert_ne!(parent_cwd, env.repo.to_string_lossy(), "worktree parent must have its own integration worktree");
-    assert_eq!(std::fs::read_to_string(Path::new(&parent_cwd).join("feature.flag")).unwrap().trim(), "42",
-        "upstream artifact must exist in parent integration workspace");
-    assert!(!env.repo.join("feature.flag").exists(), "original checkout stays clean when parent uses worktree isolation");
+    assert_ne!(
+        parent_cwd,
+        env.repo.to_string_lossy(),
+        "worktree parent must have its own integration worktree"
+    );
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&parent_cwd).join("feature.flag"))
+            .unwrap()
+            .trim(),
+        "42",
+        "upstream artifact must exist in parent integration workspace"
+    );
+    assert!(
+        !env.repo.join("feature.flag").exists(),
+        "original checkout stays clean when parent uses worktree isolation"
+    );
 
     // Verify child contract inheritance via tasks in DB/store.
     let store = &env.handle.as_ref().unwrap().state.store;
-    let kids = store.list_tasks(None, 50, None, None).await.unwrap().into_iter().filter(|t| t.parent_task_id.as_deref() == Some(tid.as_str())).collect::<Vec<_>>();
-    assert_eq!(kids.len(), 1, "only one agent child expected: {:?}", kids.iter().map(|t| &t.title).collect::<Vec<_>>());
+    let kids = store
+        .list_tasks(None, 50, None, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.parent_task_id.as_deref() == Some(tid.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kids.len(),
+        1,
+        "only one agent child expected: {:?}",
+        kids.iter().map(|t| &t.title).collect::<Vec<_>>()
+    );
     let c = &kids[0];
-    assert_eq!(c.autonomy_profile, "A3", "child inherits parent autonomyProfile");
-    assert!(c.protected_paths.iter().any(|p| p == "guard.txt"), "child inherits protectedPaths");
-    assert_eq!(c.verify_commands, vec!["test -f feature.flag".to_string()], "child inherits parent verifyCommands");
+    assert_eq!(
+        c.autonomy_profile, "A3",
+        "child inherits parent autonomyProfile"
+    );
+    assert!(
+        c.protected_paths.iter().any(|p| p == "guard.txt"),
+        "child inherits protectedPaths"
+    );
+    assert_eq!(
+        c.verify_commands,
+        vec!["test -f feature.flag".to_string()],
+        "child inherits parent verifyCommands"
+    );
     assert_eq!(c.isolation_mode, "in-place");
-    assert_eq!(std::fs::canonicalize(&c.effective_cwd).unwrap(), std::fs::canonicalize(&parent_cwd).unwrap(), "child runs in parent's integration workspace");
+    assert_eq!(
+        std::fs::canonicalize(&c.effective_cwd).unwrap(),
+        std::fs::canonicalize(&parent_cwd).unwrap(),
+        "child runs in parent's integration workspace"
+    );
     assert_eq!(c.driver_kind, "omp-rpc");
     assert_eq!(m["workflowNodes"].as_array().unwrap().len(), 2);
     env.stop().await;
@@ -548,7 +818,11 @@ async fn dynamic_add_insert_between_remove_bypass_and_version_cas_and_idempotenc
     let tid = l["taskId"].as_str().unwrap().to_string();
 
     // Pre-start graph visible from spec even before runtime rows exist.
-    let g0 = env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap();
+    let g0 = env
+        .rpc
+        .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+        .await
+        .unwrap();
     assert_eq!(g0["graphVersion"], 1);
     assert_eq!(g0["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(g0["layers"], json!([["impl"], ["verify"]]));
@@ -560,7 +834,13 @@ async fn dynamic_add_insert_between_remove_bypass_and_version_cas_and_idempotenc
     ])).await;
     assert!(stale.is_err());
     assert_eq!(stale.unwrap_err().code, "VERSION_CONFLICT");
-    assert_eq!(env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap()["graphVersion"], 1);
+    assert_eq!(
+        env.rpc
+            .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+            .await
+            .unwrap()["graphVersion"],
+        1
+    );
 
     // Valid insertAfter + before auto-wires impl -> sec -> verify and auto-starts parent loop from ready state.
     let r1 = env.mutate(&tid, Some(1), json!([
@@ -570,40 +850,88 @@ async fn dynamic_add_insert_between_remove_bypass_and_version_cas_and_idempotenc
     assert_eq!(r1["parentShouldRun"], true);
     assert!(!r1["rewiredEdges"].as_array().unwrap().is_empty());
     env.wait_status(&tid, &["done"], 25).await;
-    assert!(dir.join("sec.txt").is_file() && dir.join("verify.txt").is_file(), "verify depended on sec.txt and ran after sec thanks to rewiring");
+    assert!(
+        dir.join("sec.txt").is_file() && dir.join("verify.txt").is_file(),
+        "verify depended on sec.txt and ran after sec thanks to rewiring"
+    );
 
     // Cycle rejection does not change graph or version.
-    let cyc = env.mutate(&tid, Some(2), json!([
-        { "op": "setDependencies", "nodeId": "impl", "dependsOn": ["verify"] }
-    ])).await;
+    let cyc = env
+        .mutate(
+            &tid,
+            Some(2),
+            json!([
+                { "op": "setDependencies", "nodeId": "impl", "dependsOn": ["verify"] }
+            ]),
+        )
+        .await;
     assert!(cyc.is_err());
     assert_eq!(cyc.unwrap_err().code, "INVALID_INPUT");
-    assert_eq!(env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap()["graphVersion"], 2);
+    assert_eq!(
+        env.rpc
+            .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+            .await
+            .unwrap()["graphVersion"],
+        2
+    );
 
     // Remove sec with bypass rewires verify back to impl.
-    let rm = env.mutate(&tid, Some(2), json!([
-        { "op": "removeNode", "nodeId": "sec", "rewire": "bypass" }
-    ])).await.unwrap();
+    let rm = env
+        .mutate(
+            &tid,
+            Some(2),
+            json!([
+                { "op": "removeNode", "nodeId": "sec", "rewire": "bypass" }
+            ]),
+        )
+        .await
+        .unwrap();
     assert_eq!(rm["graphVersion"], 3);
     let nodes_after_rm = rm["nodes"].as_array().unwrap();
-    assert_eq!(nodes_after_rm.len(), 2, "removed node hidden from active nodes");
-    let v_node = nodes_after_rm.iter().find(|n| n["nodeId"] == "verify").unwrap();
+    assert_eq!(
+        nodes_after_rm.len(),
+        2,
+        "removed node hidden from active nodes"
+    );
+    let v_node = nodes_after_rm
+        .iter()
+        .find(|n| n["nodeId"] == "verify")
+        .unwrap();
     assert_eq!(v_node["dependsOn"], json!(["impl"]));
-    assert_eq!(v_node["status"], "done", "existing done node status preserved");
+    assert_eq!(
+        v_node["status"], "done",
+        "existing done node status preserved"
+    );
 
     // Idempotency key on workflow.mutate prevents double apply.
     let mut p_add = json!({
         "taskId": tid, "expectedGraphVersion": 3, "idempotencyKey": "mut-idem-1",
         "ops": [{ "op": "addNode", "node": { "id": "extra", "title": "追加", "kind": "command", "command": "touch extra.txt" } }]
     });
-    let a1 = env.rpc.request("workflow.mutate", p_add.clone(), 10_000).await.unwrap();
+    let a1 = env
+        .rpc
+        .request("workflow.mutate", p_add.clone(), 10_000)
+        .await
+        .unwrap();
     assert_eq!(a1["graphVersion"], 4);
     assert_eq!(a1["idempotentReplay"], false);
     p_add["expectedGraphVersion"] = json!(99); // even a mismatched gv in replay must hit idempotency record first
-    let a2 = env.rpc.request("workflow.mutate", p_add, 10_000).await.unwrap();
+    let a2 = env
+        .rpc
+        .request("workflow.mutate", p_add, 10_000)
+        .await
+        .unwrap();
     assert_eq!(a2["idempotentReplay"], true);
     assert_eq!(a2["graphVersion"], 4);
-    assert_eq!(a2["nodes"].as_array().unwrap().iter().filter(|n| n["nodeId"] == "extra").count(), 1);
+    assert_eq!(
+        a2["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["nodeId"] == "extra")
+            .count(),
+        1
+    );
     env.wait_status(&tid, &["done"], 20).await;
     assert!(dir.join("extra.txt").is_file());
     env.stop().await;
@@ -632,30 +960,101 @@ async fn done_workflow_append_only_runs_new_node_and_cascade_retry_works() {
     // Wait until c is done and parent done.
     let dl = Instant::now() + Duration::from_secs(20);
     loop {
-        let g = env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap();
+        let g = env
+            .rpc
+            .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+            .await
+            .unwrap();
         let ns = g["nodes"].as_array().unwrap();
-        let c_done = ns.iter().find(|n| n["nodeId"] == "c").map(|n| n["status"] == "done").unwrap_or(false);
-        if c_done && env.task_status(&tid).await == "done" { break; }
-        assert!(Instant::now() < dl, "appended node c must run to completion");
+        let c_done = ns
+            .iter()
+            .find(|n| n["nodeId"] == "c")
+            .map(|n| n["status"] == "done")
+            .unwrap_or(false);
+        if c_done && env.task_status(&tid).await == "done" {
+            break;
+        }
+        assert!(
+            Instant::now() < dl,
+            "appended node c must run to completion"
+        );
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    assert_eq!(std::fs::read_to_string(dir.join("a.log")).unwrap().lines().count(), 1, "already-done node a must NOT re-run when appending c");
-    assert_eq!(std::fs::read_to_string(dir.join("b.log")).unwrap().lines().count(), 1);
-    assert_eq!(std::fs::read_to_string(dir.join("c.log")).unwrap().lines().count(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        1,
+        "already-done node a must NOT re-run when appending c"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("b.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("c.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
 
     // Cascade retry from a resets a,b,c and runs all again.
-    env.mutate(&tid, None, json!([{ "op": "retryNode", "nodeId": "a", "includeDownstream": true }])).await.unwrap();
+    env.mutate(
+        &tid,
+        None,
+        json!([{ "op": "retryNode", "nodeId": "a", "includeDownstream": true }]),
+    )
+    .await
+    .unwrap();
     let dl2 = Instant::now() + Duration::from_secs(20);
     loop {
-        let g = env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap();
-        let all_done = g["nodes"].as_array().unwrap().iter().all(|n| n["status"] == "done")
-            && g["nodes"].as_array().unwrap().iter().find(|n| n["nodeId"] == "c").unwrap()["attempt"].as_i64().unwrap() >= 2;
-        if all_done && env.task_status(&tid).await == "done" { break; }
-        assert!(Instant::now() < dl2, "cascade retry must run a,b,c to done with attempt>=2");
+        let g = env
+            .rpc
+            .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+            .await
+            .unwrap();
+        let all_done = g["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["status"] == "done")
+            && g["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["nodeId"] == "c")
+                .unwrap()["attempt"]
+                .as_i64()
+                .unwrap()
+                >= 2;
+        if all_done && env.task_status(&tid).await == "done" {
+            break;
+        }
+        assert!(
+            Instant::now() < dl2,
+            "cascade retry must run a,b,c to done with attempt>=2"
+        );
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    assert_eq!(std::fs::read_to_string(dir.join("a.log")).unwrap().lines().count(), 2);
-    assert_eq!(std::fs::read_to_string(dir.join("c.log")).unwrap().lines().count(), 2);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("c.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
     env.stop().await;
 }
 
@@ -674,23 +1073,80 @@ async fn running_node_guards_cancel_node_and_batch_edit_retry_recovery() {
     let tid = l["taskId"].as_str().unwrap().to_string();
     let dl = Instant::now() + Duration::from_secs(15);
     loop {
-        let ns = env.rpc.request("workflow.nodes", json!({ "taskId": tid }), 5_000).await.unwrap()["nodes"].as_array().unwrap().clone();
-        if ns.iter().any(|n| n["nodeId"] == "slow" && n["status"] == "running" && n["childTaskId"].is_string()) { break; }
+        let ns = env
+            .rpc
+            .request("workflow.nodes", json!({ "taskId": tid }), 5_000)
+            .await
+            .unwrap()["nodes"]
+            .as_array()
+            .unwrap()
+            .clone();
+        if ns.iter().any(|n| {
+            n["nodeId"] == "slow" && n["status"] == "running" && n["childTaskId"].is_string()
+        }) {
+            break;
+        }
         assert!(Instant::now() < dl, "slow node must start running");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    assert!(env.mutate(&tid, None, json!([{ "op": "updateNode", "nodeId": "slow", "patch": { "goal": "new" } }])).await.is_err());
-    assert!(env.mutate(&tid, None, json!([{ "op": "removeNode", "nodeId": "slow" }])).await.is_err());
-    assert!(env.mutate(&tid, None, json!([{ "op": "setDependencies", "nodeId": "slow", "dependsOn": ["after"] }])).await.is_err());
+    assert!(
+        env.mutate(
+            &tid,
+            None,
+            json!([{ "op": "updateNode", "nodeId": "slow", "patch": { "goal": "new" } }])
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        env.mutate(
+            &tid,
+            None,
+            json!([{ "op": "removeNode", "nodeId": "slow" }])
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        env.mutate(
+            &tid,
+            None,
+            json!([{ "op": "setDependencies", "nodeId": "slow", "dependsOn": ["after"] }])
+        )
+        .await
+        .is_err()
+    );
 
     // cancelNode on running node cancels real child task and marks node cancelled without removing.
-    env.mutate(&tid, None, json!([{ "op": "cancelNode", "nodeId": "slow" }])).await.unwrap();
+    env.mutate(
+        &tid,
+        None,
+        json!([{ "op": "cancelNode", "nodeId": "slow" }]),
+    )
+    .await
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    let g1 = env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap();
-    assert_eq!(g1["nodes"].as_array().unwrap().iter().find(|n| n["nodeId"] == "slow").unwrap()["status"], "cancelled");
+    let g1 = env
+        .rpc
+        .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        g1["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["nodeId"] == "slow")
+            .unwrap()["status"],
+        "cancelled"
+    );
     assert!(!dir.join("after.txt").exists());
-    assert_eq!(env.task_status(&tid).await, "running", "parent workflow stays alive for human recovery, not stuck done/failed");
+    assert_eq!(
+        env.task_status(&tid).await,
+        "running",
+        "parent workflow stays alive for human recovery, not stuck done/failed"
+    );
 
     // Atomic 3-op batch: cancelNode (idempotent cleanup) + updateNode(kind->command) + retryNode -> recovers to full done.
     env.mutate(&tid, Some(g1["graphVersion"].as_i64().unwrap()), json!([
@@ -699,7 +1155,11 @@ async fn running_node_guards_cancel_node_and_batch_edit_retry_recovery() {
         { "op": "retryNode", "nodeId": "slow", "includeDownstream": false }
     ])).await.unwrap();
     let m = env.wait_status(&tid, &["done", "failed"], 20).await;
-    assert_eq!(m["task"]["status"], "done", "cancel+edit+retry batch must recover workflow to done: {}", m);
+    assert_eq!(
+        m["task"]["status"], "done",
+        "cancel+edit+retry batch must recover workflow to done: {}",
+        m
+    );
     assert!(dir.join("slow_fixed.txt").is_file() && dir.join("after.txt").is_file());
     env.stop().await;
 }
@@ -719,10 +1179,22 @@ async fn waiting_gate_batch_edit_cancels_old_gate_and_dynamic_node_status_visibl
     let tid = l["taskId"].as_str().unwrap().to_string();
     // Node n has no command -> fails closed (not auto-pass). make keep depend on nothing and finish quickly; n fails -> waiting_gate.
     let g = env.wait_open_gate(&tid, "workflow_node_failed", 15).await;
-    let gn = &env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap();
-    let n_row = gn["nodes"].as_array().unwrap().iter().find(|x| x["nodeId"] == "n").unwrap();
+    let gn = &env
+        .rpc
+        .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+        .await
+        .unwrap();
+    let n_row = gn["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["nodeId"] == "n")
+        .unwrap();
     assert_eq!(n_row["status"], "waiting_gate");
-    assert!(n_row["summary"].as_str().unwrap().contains("未配置命令"), "empty command node fails closed with clear message");
+    assert!(
+        n_row["summary"].as_str().unwrap().contains("未配置命令"),
+        "empty command node fails closed with clear message"
+    );
 
     let batch = env.mutate(&tid, Some(gn["graphVersion"].as_i64().unwrap()), json!([
         { "op": "cancelNode", "nodeId": "n" },
@@ -733,15 +1205,40 @@ async fn waiting_gate_batch_edit_cancels_old_gate_and_dynamic_node_status_visibl
 
     let m = env.wait_status(&tid, &["done"], 20).await;
     assert_eq!(m["task"]["status"], "done");
-    assert_eq!(env.open_gates(&tid).await.len(), 0, "old open failure gate cancelled atomically, no orphan gates");
-    let all_gates = env.rpc.request("gate.list", json!({ "status": "all", "taskId": tid }), 10_000).await.unwrap();
-    let old_g = all_gates["gates"].as_array().unwrap().iter().find(|x| x["id"] == g["id"]).unwrap();
+    assert_eq!(
+        env.open_gates(&tid).await.len(),
+        0,
+        "old open failure gate cancelled atomically, no orphan gates"
+    );
+    let all_gates = env
+        .rpc
+        .request(
+            "gate.list",
+            json!({ "status": "all", "taskId": tid }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    let old_g = all_gates["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == g["id"])
+        .unwrap();
     assert_eq!(old_g["status"], "cancelled");
     assert!(dir.join("fixed_by_edit.txt").is_file());
 
     // Non-workflow task rejects mutate.
-    let auto = env.launch(json!({ "goal": "普通任务", "autoStart": false, "verifyCommands": ["true"] })).await;
-    let e = env.mutate(auto["taskId"].as_str().unwrap(), None, json!([{ "op": "setMaxParallel", "maxParallel": 2 }])).await;
+    let auto = env
+        .launch(json!({ "goal": "普通任务", "autoStart": false, "verifyCommands": ["true"] }))
+        .await;
+    let e = env
+        .mutate(
+            auto["taskId"].as_str().unwrap(),
+            None,
+            json!([{ "op": "setMaxParallel", "maxParallel": 2 }]),
+        )
+        .await;
     assert!(e.is_err());
     env.stop().await;
 }
@@ -750,7 +1247,9 @@ async fn waiting_gate_batch_edit_cancels_old_gate_and_dynamic_node_status_visibl
 async fn remove_waiting_gate_node_cancels_its_gate_and_abort_gate_cancels_workflow() {
     let env = Env::start().await;
     let dir = env.tmp.path().join("rm_wg");
-    for s in ["s1", "s2"] { std::fs::create_dir_all(dir.join(s)).unwrap(); }
+    for s in ["s1", "s2"] {
+        std::fs::create_dir_all(dir.join(s)).unwrap();
+    }
     let l = env.launch(json!({
         "goal": "移除门禁节点", "mode": "workflow", "cwd": dir.to_string_lossy(),
         "workflowSpec": { "maxParallel": 2, "nodes": [
@@ -762,20 +1261,47 @@ async fn remove_waiting_gate_node_cancels_its_gate_and_abort_gate_cancels_workfl
     let dl = Instant::now() + Duration::from_secs(15);
     loop {
         let gs = env.open_gates(&tid).await;
-        if gs.len() >= 2 { break; }
-        assert!(Instant::now() < dl, "two independent failing nodes in separate dirs should produce 2 open gates, got {}", gs.len());
+        if gs.len() >= 2 {
+            break;
+        }
+        assert!(
+            Instant::now() < dl,
+            "two independent failing nodes in separate dirs should produce 2 open gates, got {}",
+            gs.len()
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    env.mutate(&tid, None, json!([{ "op": "removeNode", "nodeId": "bad1", "rewire": "bypass" }])).await.unwrap();
+    env.mutate(
+        &tid,
+        None,
+        json!([{ "op": "removeNode", "nodeId": "bad1", "rewire": "bypass" }]),
+    )
+    .await
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     let rem = env.open_gates(&tid).await;
-    assert_eq!(rem.len(), 1, "removing waiting_gate node must cancel its open gate");
-    let g2 = env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap();
+    assert_eq!(
+        rem.len(),
+        1,
+        "removing waiting_gate node must cancel its open gate"
+    );
+    let g2 = env
+        .rpc
+        .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+        .await
+        .unwrap();
     assert_eq!(g2["nodes"].as_array().unwrap().len(), 1);
 
     // Resolve remaining gate with abort -> parent cancels cleanly and does not resurrect.
-    env.rpc.request("gate.resolve", json!({ "gateId": rem[0]["id"], "choice": "abort" }), 10_000).await.unwrap();
+    env.rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": rem[0]["id"], "choice": "abort" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     env.wait_status(&tid, &["cancelled"], 15).await;
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(env.task_status(&tid).await, "cancelled");
@@ -801,25 +1327,51 @@ async fn child_budget_exhausted_surfaces_in_child_open_gates_and_resumes_to_done
     let mut child_gid = String::new();
     while Instant::now() < dl {
         let m = env.mission(&tid).await;
-        if let Some(g) = m["childOpenGates"].as_array().unwrap().iter().find(|g| g["kind"] == "budget") {
+        if let Some(g) = m["childOpenGates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "budget")
+        {
             child_gid = g["id"].as_str().unwrap().to_string();
-            assert_ne!(g["taskId"].as_str().unwrap(), tid, "childOpenGates holds child task's gate, not parent's");
+            assert_ne!(
+                g["taskId"].as_str().unwrap(),
+                tid,
+                "childOpenGates holds child task's gate, not parent's"
+            );
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    assert!(!child_gid.is_empty(), "child budget_exhausted must surface its budget gate in parent mission.childOpenGates");
+    assert!(
+        !child_gid.is_empty(),
+        "child budget_exhausted must surface its budget gate in parent mission.childOpenGates"
+    );
 
     // Child stays alive in budget_exhausted hold (node still running, parent not failed, no 45min blind timeout).
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let m_hold = env.mission(&tid).await;
     let n0 = &m_hold["workflowNodes"].as_array().unwrap()[0];
-    assert_eq!(n0["status"], "running", "child awaiting budget decision keeps node running");
+    assert_eq!(
+        n0["status"], "running",
+        "child awaiting budget decision keeps node running"
+    );
 
     // Resolve child budget gate directly from parent workspace without entering child task.
-    env.rpc.request("gate.resolve", json!({ "gateId": child_gid, "choice": "continue_more" }), 10_000).await.unwrap();
+    env.rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": child_gid, "choice": "continue_more" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     let m = env.wait_status(&tid, &["done", "failed"], 30).await;
-    assert_eq!(m["task"]["status"], "done", "after child budget resolved, child passes verify and parent completes: {}", m);
+    assert_eq!(
+        m["task"]["status"], "done",
+        "after child budget resolved, child passes verify and parent completes: {}",
+        m
+    );
     assert!(m["childOpenGates"].as_array().unwrap().is_empty());
     env.stop().await;
 }
@@ -836,27 +1388,56 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
     std::fs::create_dir_all(&state_dir).unwrap();
     std::fs::write(repo.join("verify.sh"), "#!/bin/sh\nexit 0\n").unwrap();
     let omp = tmp.path().join("fake_omp.py");
-    write_exec(&omp, &FAKE_OMP_DIRECTIVES_PY.replace("__STATE_DIR__", &serde_json::to_string(&state_dir.to_string_lossy()).unwrap()));
+    write_exec(
+        &omp,
+        &FAKE_OMP_DIRECTIVES_PY.replace(
+            "__STATE_DIR__",
+            &serde_json::to_string(&state_dir.to_string_lossy()).unwrap(),
+        ),
+    );
     let sock = PathBuf::from(format!("/tmp/wscrash-{}.sock", &new_id("s")[..14]));
     let _ = std::fs::remove_file(&sock);
 
     let bin = env!("CARGO_BIN_EXE_workstation-server");
     let mut proc = std::process::Command::new(bin)
-        .args(["serve", "--home", &home.to_string_lossy(), "--socket", &sock.to_string_lossy(), "--omp-bin", &omp.to_string_lossy()])
-        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-        .spawn().unwrap();
+        .args([
+            "serve",
+            "--home",
+            &home.to_string_lossy(),
+            "--socket",
+            &sock.to_string_lossy(),
+            "--omp-bin",
+            &omp.to_string_lossy(),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
     let rpc = {
         let dl = Instant::now() + Duration::from_secs(10);
         loop {
-            if let Some(st) = proc.try_wait().unwrap() { panic!("workstation-server exited early: {}", st); }
-            if let Ok(r) = RpcPipe::connect(&sock).await { break r; }
-            assert!(Instant::now() < dl, "workstation-server socket not ready in 10s");
+            if let Some(st) = proc.try_wait().unwrap() {
+                panic!("workstation-server exited early: {}", st);
+            }
+            if let Ok(r) = RpcPipe::connect(&sock).await {
+                break r;
+            }
+            assert!(
+                Instant::now() < dl,
+                "workstation-server socket not ready in 10s"
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
 
     // Import pool slot and launch pool task + workflow with one quick done node and one slow command node.
-    rpc.request("pool.import", json!({ "paths": [pool_dir.to_string_lossy()], "labels": ["A"] }), 10_000).await.unwrap();
+    rpc.request(
+        "pool.import",
+        json!({ "paths": [pool_dir.to_string_lossy()], "labels": ["A"] }),
+        10_000,
+    )
+    .await
+    .unwrap();
     let pl = rpc.request("workstation.launch", json!({
         "goal": "SLEEP 20\nREPLY 池任务", "cwd": pool_dir.to_string_lossy(), "isolationMode": "pool",
         "verifyCommands": ["true"], "autoStart": true
@@ -876,15 +1457,43 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
     let dl = Instant::now() + Duration::from_secs(15);
     loop {
         let slots = rpc.request("pool.list", json!({}), 5_000).await.unwrap();
-        let leased = slots["slots"].as_array().unwrap().iter().any(|s| s["state"] == "leased");
-        let ns = rpc.request("workflow.nodes", json!({ "taskId": wf_tid }), 5_000).await.unwrap()["nodes"].as_array().unwrap().clone();
-        let d_done = ns.iter().any(|n| n["nodeId"] == "done1" && n["status"] == "done");
-        let s_run = ns.iter().any(|n| n["nodeId"] == "slowc" && n["status"] == "running");
-        if leased && d_done && s_run { break; }
-        assert!(Instant::now() < dl, "pre-crash state not reached yet: leased={} d_done={} s_run={}", leased, d_done, s_run);
+        let leased = slots["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["state"] == "leased");
+        let ns = rpc
+            .request("workflow.nodes", json!({ "taskId": wf_tid }), 5_000)
+            .await
+            .unwrap()["nodes"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let d_done = ns
+            .iter()
+            .any(|n| n["nodeId"] == "done1" && n["status"] == "done");
+        let s_run = ns
+            .iter()
+            .any(|n| n["nodeId"] == "slowc" && n["status"] == "running");
+        if leased && d_done && s_run {
+            break;
+        }
+        assert!(
+            Instant::now() < dl,
+            "pre-crash state not reached yet: leased={} d_done={} s_run={}",
+            leased,
+            d_done,
+            s_run
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(std::fs::read_to_string(repo.join("d1_runs.txt")).unwrap().lines().count(), 1);
+    assert_eq!(
+        std::fs::read_to_string(repo.join("d1_runs.txt"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
 
     // Insert an orphan open permission gate directly into SQLite (as if driver dialog were pending at kill).
     {
@@ -902,47 +1511,125 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
 
     // Start fresh server over the exact same home (runs recover_after_restart).
     let handle2 = start_server(ServerConfig {
-        home: home.clone(), socket_path: sock.clone(),
-        omp_bin: Some(omp.to_string_lossy().into_owned()), ..Default::default()
-    }).await.expect("restart workstation-server after SIGKILL");
+        home: home.clone(),
+        socket_path: sock.clone(),
+        omp_bin: Some(omp.to_string_lossy().into_owned()),
+        ..Default::default()
+    })
+    .await
+    .expect("restart workstation-server after SIGKILL");
     let rpc2 = RpcPipe::connect(&sock).await.unwrap();
 
     // Pool slot immediately recycled, writer lease cleared, orphan permission gate cancelled.
     let slots = rpc2.request("pool.list", json!({}), 10_000).await.unwrap();
-    assert_eq!(slots["slots"].as_array().unwrap()[0]["state"], "idle", "crashed pool lease must be reclaimed immediately on startup");
-    let g_orphan = handle2.state.store.get_gate("g_orphan_perm").await.unwrap().unwrap();
-    assert_eq!(g_orphan.status, "cancelled", "orphan driver-bound gate must be cancelled on restart");
+    assert_eq!(
+        slots["slots"].as_array().unwrap()[0]["state"],
+        "idle",
+        "crashed pool lease must be reclaimed immediately on startup"
+    );
+    let g_orphan = handle2
+        .state
+        .store
+        .get_gate("g_orphan_perm")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        g_orphan.status, "cancelled",
+        "orphan driver-bound gate must be cancelled on restart"
+    );
 
     // Non-terminal pool task paused with open recovery gate.
-    let pool_m = rpc2.request("workstation.mission", json!({ "taskId": pool_tid }), 10_000).await.unwrap();
-    assert!(matches!(pool_m["task"]["status"].as_str(), Some("paused" | "waiting_gate")), "crashed pool task must not stay running: {}", pool_m["task"]);
-    assert!(!pool_m["openGates"].as_array().unwrap().is_empty(), "interrupted task must carry an open recovery gate");
+    let pool_m = rpc2
+        .request("workstation.mission", json!({ "taskId": pool_tid }), 10_000)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            pool_m["task"]["status"].as_str(),
+            Some("paused" | "waiting_gate")
+        ),
+        "crashed pool task must not stay running: {}",
+        pool_m["task"]
+    );
+    assert!(
+        !pool_m["openGates"].as_array().unwrap().is_empty(),
+        "interrupted task must carry an open recovery gate"
+    );
 
     // Workflow done node preserved, running command node reset to pending, parent has recovery gate.
-    let wf_m = rpc2.request("workstation.mission", json!({ "taskId": wf_tid }), 10_000).await.unwrap();
+    let wf_m = rpc2
+        .request("workstation.mission", json!({ "taskId": wf_tid }), 10_000)
+        .await
+        .unwrap();
     let ns = wf_m["workflowNodes"].as_array().unwrap();
-    assert_eq!(ns.iter().find(|n| n["nodeId"] == "done1").unwrap()["status"], "done", "done node must survive restart as done");
-    assert_eq!(ns.iter().find(|n| n["nodeId"] == "slowc").unwrap()["status"], "pending", "interrupted running node reset to pending");
-    let ig = wf_m["openGates"].as_array().unwrap().iter().find(|g| g["kind"] == "interrupted").cloned().expect("workflow interrupted recovery gate");
-    rpc2.request("gate.resolve", json!({ "gateId": ig["id"], "choice": "resume_interrupted" }), 10_000).await.unwrap();
+    assert_eq!(
+        ns.iter().find(|n| n["nodeId"] == "done1").unwrap()["status"],
+        "done",
+        "done node must survive restart as done"
+    );
+    assert_eq!(
+        ns.iter().find(|n| n["nodeId"] == "slowc").unwrap()["status"],
+        "pending",
+        "interrupted running node reset to pending"
+    );
+    let ig = wf_m["openGates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["kind"] == "interrupted")
+        .cloned()
+        .expect("workflow interrupted recovery gate");
+    rpc2.request(
+        "gate.resolve",
+        json!({ "gateId": ig["id"], "choice": "resume_interrupted" }),
+        10_000,
+    )
+    .await
+    .unwrap();
 
     let dl2 = Instant::now() + Duration::from_secs(20);
     let mut wf_done = false;
     while Instant::now() < dl2 {
-        let m = rpc2.request("workstation.mission", json!({ "taskId": wf_tid }), 10_000).await.unwrap();
-        if m["task"]["status"] == "done" { wf_done = true; break; }
+        let m = rpc2
+            .request("workstation.mission", json!({ "taskId": wf_tid }), 10_000)
+            .await
+            .unwrap();
+        if m["task"]["status"] == "done" {
+            wf_done = true;
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    assert!(wf_done, "workflow must resume via resume_interrupted and reach done");
-    assert_eq!(std::fs::read_to_string(repo.join("d1_runs.txt")).unwrap().lines().count(), 1, "done node must NOT re-run after resume_interrupted");
+    assert!(
+        wf_done,
+        "workflow must resume via resume_interrupted and reach done"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("d1_runs.txt"))
+            .unwrap()
+            .lines()
+            .count(),
+        1,
+        "done node must NOT re-run after resume_interrupted"
+    );
     assert!(repo.join("slow_done.txt").is_file());
 
     // Also verify pool lease can be immediately acquired by a new holder after restart (writer_leases empty).
-    let s = handle2.state.store.acquire_pool_slot("brand_new_task", None, 60_000).await.unwrap();
+    let s = handle2
+        .state
+        .store
+        .acquire_pool_slot("brand_new_task", None, 60_000)
+        .await
+        .unwrap();
     assert_eq!(s.id, slots["slots"].as_array().unwrap()[0]["id"]);
 
     handle2.shutdown().await;
-    let prompts: Vec<Value> = std::fs::read_to_string(state_dir.join("prompts.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let prompts: Vec<Value> = std::fs::read_to_string(state_dir.join("prompts.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
     cleanup_recorded_pids(&prompts);
     let _ = std::fs::remove_file(&sock);
 }
@@ -952,15 +1639,23 @@ async fn switch_driver_preflight_bare_acp_fix_and_no_overlapping_loops() {
     let env = Env::start().await;
 
     // 1. Preflight rejects non-existent ACP executable BEFORE mutating task or spawning loop.
-    let l0 = env.launch(json!({ "goal": "切换前置校验", "autoStart": false, "verifyCommands": ["true"] })).await;
+    let l0 = env
+        .launch(json!({ "goal": "切换前置校验", "autoStart": false, "verifyCommands": ["true"] }))
+        .await;
     let tid0 = l0["taskId"].as_str().unwrap().to_string();
     let sw_bad = env.rpc.request("thread.switchDriver", json!({
         "taskId": tid0, "targetDriverKind": "acp", "driverCommand": "/nonexistent/path/acp-binary-does-not-exist-xyz"
     }), 10_000).await;
-    assert!(sw_bad.is_err(), "nonexistent driver executable must fail preflight synchronously");
+    assert!(
+        sw_bad.is_err(),
+        "nonexistent driver executable must fail preflight synchronously"
+    );
     assert_eq!(sw_bad.unwrap_err().code, "DRIVER_NOT_FOUND");
     let m0 = env.mission(&tid0).await;
-    assert_eq!(m0["task"]["driverKind"], "omp-rpc", "failed switch must leave original driverKind untouched");
+    assert_eq!(
+        m0["task"]["driverKind"], "omp-rpc",
+        "failed switch must leave original driverKind untouched"
+    );
     assert_eq!(m0["task"]["status"], "ready");
 
     // 2. Bare driverKind "acp" with configured task ACP command actually spawns that command (never literal 'acp' binary).
@@ -970,44 +1665,100 @@ async fn switch_driver_preflight_bare_acp_fix_and_no_overlapping_loops() {
         "goal": "裸 acp 驱动测试", "driverKind": "acp", "driverCommand": acp_script.to_string_lossy(),
         "verifyCommands": ["true"], "autoStart": true
     })).await;
-    let m_acp = env.wait_status(l_acp["taskId"].as_str().unwrap(), &["done", "failed", "stagnated"], 20).await;
-    assert_eq!(m_acp["task"]["status"], "done", "bare 'acp' driverKind with driverCommand must spawn configured ACP agent and complete: {}", m_acp);
-    let child_gate_cnt = m_acp["openGates"].as_array().unwrap().iter().filter(|g| g["kind"] == "infra_paused").count();
+    let m_acp = env
+        .wait_status(
+            l_acp["taskId"].as_str().unwrap(),
+            &["done", "failed", "stagnated"],
+            20,
+        )
+        .await;
+    assert_eq!(
+        m_acp["task"]["status"], "done",
+        "bare 'acp' driverKind with driverCommand must spawn configured ACP agent and complete: {}",
+        m_acp
+    );
+    let child_gate_cnt = m_acp["openGates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["kind"] == "infra_paused")
+        .count();
     assert_eq!(child_gate_cnt, 0);
 
     // 3. Mid-turn switch cancels old loop before new loop starts (no overlapping prompts, mode preserved, old child killed).
-    let l = env.launch(json!({
-        "goal": "SLOW_FIRST_ONLY\nORIGINAL_LONG_GOAL", "verifyCommands": ["true"],
-        "autoStart": true
-    })).await;
+    let l = env
+        .launch(json!({
+            "goal": "SLOW_FIRST_ONLY\nORIGINAL_LONG_GOAL", "verifyCommands": ["true"],
+            "autoStart": true
+        }))
+        .await;
     let tid = l["taskId"].as_str().unwrap().to_string();
     // Wait for slow prompt to actually start executing.
     let dl = Instant::now() + Duration::from_secs(10);
     while Instant::now() < dl {
-        if env.read_prompts().iter().any(|p| p["kind"] == "prompt" && p["msg"].as_str().unwrap_or("").starts_with("SLOW_FIRST_ONLY")) { break; }
+        if env.read_prompts().iter().any(|p| {
+            p["kind"] == "prompt"
+                && p["msg"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("SLOW_FIRST_ONLY")
+        }) {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(60)).await;
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     let t0 = Instant::now();
-    let sw = env.rpc.request("thread.switchDriver", json!({
-        "taskId": tid, "targetDriverKind": "omp-rpc"
-    }), 20_000).await.unwrap();
+    let sw = env
+        .rpc
+        .request(
+            "thread.switchDriver",
+            json!({
+                "taskId": tid, "targetDriverKind": "omp-rpc"
+            }),
+            20_000,
+        )
+        .await
+        .unwrap();
     let switch_ms = t0.elapsed().as_millis();
     assert_eq!(sw["ok"], true);
     assert_eq!(sw["mode"], "autonomy");
-    assert!(switch_ms < 5500, "switch must cancel in-flight turn quickly rather than waiting for 6s sleep: {}ms", switch_ms);
+    assert!(
+        switch_ms < 5500,
+        "switch must cancel in-flight turn quickly rather than waiting for 6s sleep: {}ms",
+        switch_ms
+    );
 
     let m_done = env.wait_status(&tid, &["done", "failed"], 20).await;
-    assert_eq!(m_done["task"]["status"], "done", "post-switch task completes cleanly: {}", m_done["task"]);
-    assert_eq!(m_done["task"]["mode"], "autonomy", "switch_driver must NOT change task.mode");
+    assert_eq!(
+        m_done["task"]["status"], "done",
+        "post-switch task completes cleanly: {}",
+        m_done["task"]
+    );
+    assert_eq!(
+        m_done["task"]["mode"], "autonomy",
+        "switch_driver must NOT change task.mode"
+    );
     let prompts = env.read_prompts();
     let p_entries: Vec<&Value> = prompts.iter().filter(|p| p["kind"] == "prompt").collect();
-    assert_eq!(p_entries.len(), 2, "exactly 2 prompts total (cancelled slow turn + handoff turn), got {:?}", p_entries.iter().map(|p| &p["turn"]).collect::<Vec<_>>());
+    assert_eq!(
+        p_entries.len(),
+        2,
+        "exactly 2 prompts total (cancelled slow turn + handoff turn), got {:?}",
+        p_entries.iter().map(|p| &p["turn"]).collect::<Vec<_>>()
+    );
     let first_ts = p_entries[0]["ts"].as_i64().unwrap();
     let second_ts = p_entries[1]["ts"].as_i64().unwrap();
-    assert!(second_ts - first_ts < 5000, "second prompt started after cancelling first, without waiting full 6s sleep: diff={}ms", second_ts - first_ts);
-    assert!(!env.repo.join("late_uninterrupted_marker.txt").exists(), "cancelled slow turn process was killed and never wrote post-sleep marker");
+    assert!(
+        second_ts - first_ts < 5000,
+        "second prompt started after cancelling first, without waiting full 6s sleep: diff={}ms",
+        second_ts - first_ts
+    );
+    assert!(
+        !env.repo.join("late_uninterrupted_marker.txt").exists(),
+        "cancelled slow turn process was killed and never wrote post-sleep marker"
+    );
     env.stop().await;
 }
 
@@ -1019,7 +1770,14 @@ async fn input_and_select_ui_gates_restore_task_status_after_resolution() {
     let tid1 = l1["taskId"].as_str().unwrap().to_string();
     let g1 = env.wait_open_gate(&tid1, "input_request", 15).await;
     env.wait_status(&tid1, &["waiting_gate"], 10).await;
-    env.rpc.request("gate.resolve", json!({ "gateId": g1["id"], "choice": "submit", "inputText": "feat/x" }), 10_000).await.unwrap();
+    env.rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": g1["id"], "choice": "submit", "inputText": "feat/x" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     env.wait_status(&tid1, &["done"], 15).await;
     assert_eq!(env.task_status(&tid1).await, "done");
     assert!(env.open_gates(&tid1).await.is_empty());
@@ -1027,9 +1785,19 @@ async fn input_and_select_ui_gates_restore_task_status_after_resolution() {
     let l2 = env.launch(json!({ "goal": "ASK_SELECT 方案甲|方案乙", "verifyCommands": ["test -f ui_done.txt"], "autoStart": true })).await;
     let tid2 = l2["taskId"].as_str().unwrap().to_string();
     let g2 = env.wait_open_gate(&tid2, "select_request", 15).await;
-    env.rpc.request("gate.resolve", json!({ "gateId": g2["id"], "choice": "方案乙" }), 10_000).await.unwrap();
+    env.rpc
+        .request(
+            "gate.resolve",
+            json!({ "gateId": g2["id"], "choice": "方案乙" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     env.wait_status(&tid2, &["done"], 15).await;
-    let raw: Value = serde_json::from_str(&std::fs::read_to_string(env.state_dir.join("ui_response.json")).unwrap()).unwrap();
+    let raw: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.state_dir.join("ui_response.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(raw["value"], "方案乙");
     assert_eq!(env.task_status(&tid2).await, "done");
     env.stop().await;
@@ -1045,19 +1813,46 @@ async fn repo_diff_rename_paths_and_untracked_patch_hunk_correct() {
     run_git(&env.repo, &["add", "."]);
     run_git(&env.repo, &["commit", "-qm", "init"]);
     run_git(&env.repo, &["mv", "old_name.txt", "new_name.txt"]);
-    std::fs::write(env.repo.join("brand_new.txt"), "hello untracked\nsecond line\n").unwrap();
+    std::fs::write(
+        env.repo.join("brand_new.txt"),
+        "hello untracked\nsecond line\n",
+    )
+    .unwrap();
 
-    let d = env.rpc.request("repo.diff", json!({ "cwd": env.repo.to_string_lossy() }), 10_000).await.unwrap();
+    let d = env
+        .rpc
+        .request(
+            "repo.diff",
+            json!({ "cwd": env.repo.to_string_lossy() }),
+            10_000,
+        )
+        .await
+        .unwrap();
     let files = d["files"].as_array().unwrap();
-    let rn = files.iter().find(|f| f["path"] == "new_name.txt").expect("renamed entry present with new path as path");
-    assert_eq!(rn["oldPath"], "old_name.txt", "oldPath must be original filename, not reversed");
+    let rn = files
+        .iter()
+        .find(|f| f["path"] == "new_name.txt")
+        .expect("renamed entry present with new path as path");
+    assert_eq!(
+        rn["oldPath"], "old_name.txt",
+        "oldPath must be original filename, not reversed"
+    );
     assert_eq!(rn["status"], "renamed");
     assert!(rn["oldContent"].as_str().unwrap().contains("line1"));
 
     let patch = d["patch"].as_str().unwrap();
-    assert!(patch.contains("new_name.txt"), "patch includes rename target: {}", patch);
-    assert!(patch.contains("+hello untracked") && patch.contains("+second line") && patch.contains("@@ -0,0 +1,2 @@"),
-        "untracked file patch must contain hunk header and + body lines: {}", patch);
+    assert!(
+        patch.contains("new_name.txt"),
+        "patch includes rename target: {}",
+        patch
+    );
+    assert!(
+        patch.contains("+hello untracked")
+            && patch.contains("+second line")
+            && patch.contains("@@ -0,0 +1,2 @@"),
+        "untracked file patch must contain hunk header and + body lines: {}",
+        patch
+    );
     env.stop().await;
 }
 
@@ -1069,15 +1864,24 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
     std::fs::create_dir_all(&s1).unwrap();
     std::fs::create_dir_all(&s2).unwrap();
 
-    env.rpc.request("pool.import", json!({
-        "paths": [s1.to_string_lossy()], "labels": ["clean"], "resetCmd": "rm -f dirty.txt"
-    }), 10_000).await.unwrap();
+    env.rpc
+        .request(
+            "pool.import",
+            json!({
+                "paths": [s1.to_string_lossy()], "labels": ["clean"], "resetCmd": "rm -f dirty.txt"
+            }),
+            10_000,
+        )
+        .await
+        .unwrap();
 
-    let l = env.launch(json!({
-        "goal": "WRITE dirty.txt leftover\nWRITE result.txt 42\nREPLY A 完成",
-        "isolationMode": "pool", "cwd": env.repo.to_string_lossy(),
-        "verifyCommands": ["test -f result.txt"], "autoStart": true
-    })).await;
+    let l = env
+        .launch(json!({
+            "goal": "WRITE dirty.txt leftover\nWRITE result.txt 42\nREPLY A 完成",
+            "isolationMode": "pool", "cwd": env.repo.to_string_lossy(),
+            "verifyCommands": ["test -f result.txt"], "autoStart": true
+        }))
+        .await;
     let tid = l["taskId"].as_str().unwrap();
     env.wait_status(tid, &["done"], 25).await;
 
@@ -1085,27 +1889,74 @@ async fn pool_reset_cmd_executes_on_release_and_quarantines_on_failure() {
     let dl = Instant::now() + Duration::from_secs(10);
     loop {
         let s1_slots = store.list_pool_slots().await;
-        let s1_after = s1_slots.iter().find(|s| s.root_path == s1.to_string_lossy()).unwrap();
-        if s1_after.state == "idle" && !s1.join("dirty.txt").exists() { break; }
-        assert!(Instant::now() < dl, "pool slot must be released back to idle and resetCmd clean dirty.txt after done");
+        let s1_after = s1_slots
+            .iter()
+            .find(|s| s.root_path == s1.to_string_lossy())
+            .unwrap();
+        if s1_after.state == "idle" && !s1.join("dirty.txt").exists() {
+            break;
+        }
+        assert!(
+            Instant::now() < dl,
+            "pool slot must be released back to idle and resetCmd clean dirty.txt after done"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let s1_after = store.list_pool_slots().await.into_iter().find(|s| s.root_path == s1.to_string_lossy()).unwrap();
-    assert_eq!(s1_after.state, "idle", "released pool slot returns to idle after resetCmd");
-    assert!(!s1.join("dirty.txt").exists(), "dirty.txt written by agent must be cleaned by resetCmd before slot reuse");
-    assert!(s1.join("result.txt").exists(), "resetCmd ran in the slot root_path");
+    let s1_after = store
+        .list_pool_slots()
+        .await
+        .into_iter()
+        .find(|s| s.root_path == s1.to_string_lossy())
+        .unwrap();
+    assert_eq!(
+        s1_after.state, "idle",
+        "released pool slot returns to idle after resetCmd"
+    );
+    assert!(
+        !s1.join("dirty.txt").exists(),
+        "dirty.txt written by agent must be cleaned by resetCmd before slot reuse"
+    );
+    assert!(
+        s1.join("result.txt").exists(),
+        "resetCmd ran in the slot root_path"
+    );
 
     // Import second slot with failing resetCmd -> quarantined, never idle.
-    env.rpc.request("pool.import", json!({
-        "paths": [s2.to_string_lossy()], "labels": ["badreset"], "resetCmd": "exit 7"
-    }), 10_000).await.unwrap();
+    env.rpc
+        .request(
+            "pool.import",
+            json!({
+                "paths": [s2.to_string_lossy()], "labels": ["badreset"], "resetCmd": "exit 7"
+            }),
+            10_000,
+        )
+        .await
+        .unwrap();
     let all_slots = store.list_pool_slots().await;
-    let s2_rec = all_slots.iter().find(|s| s.root_path == s2.to_string_lossy()).unwrap().clone();
-    let leased = store.acquire_pool_slot("manual_task_x", Some(s2_rec.id.clone()), 60_000).await.unwrap();
+    let s2_rec = all_slots
+        .iter()
+        .find(|s| s.root_path == s2.to_string_lossy())
+        .unwrap()
+        .clone();
+    let leased = store
+        .acquire_pool_slot("manual_task_x", Some(s2_rec.id.clone()), 60_000)
+        .await
+        .unwrap();
     std::fs::write(Path::new(&leased.root_path).join("dirty.txt"), "x").unwrap();
-    store.release_pool_slot(&leased.id, "manual_task_x", false).await.unwrap();
-    let after = store.list_pool_slots().await.into_iter().find(|s| s.id == leased.id).unwrap();
-    assert_eq!(after.state, "quarantined", "failing resetCmd must quarantine slot instead of returning to idle");
+    store
+        .release_pool_slot(&leased.id, "manual_task_x", false)
+        .await
+        .unwrap();
+    let after = store
+        .list_pool_slots()
+        .await
+        .into_iter()
+        .find(|s| s.id == leased.id)
+        .unwrap();
+    assert_eq!(
+        after.state, "quarantined",
+        "failing resetCmd must quarantine slot instead of returning to idle"
+    );
     env.stop().await;
 }
 
@@ -1123,22 +1974,66 @@ async fn workflow_prompt_submit_forwards_to_running_child_without_resetting_grap
     let tid = l["taskId"].as_str().unwrap().to_string();
     let dl = Instant::now() + Duration::from_secs(15);
     while Instant::now() < dl {
-        let g = env.rpc.request("workflow.nodes", json!({ "taskId": tid }), 5_000).await.unwrap();
-        if g["nodes"].as_array().unwrap().iter().any(|n| n["status"] == "running" && n["childTaskId"].is_string()) { break; }
+        let g = env
+            .rpc
+            .request("workflow.nodes", json!({ "taskId": tid }), 5_000)
+            .await
+            .unwrap();
+        if g["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["status"] == "running" && n["childTaskId"].is_string())
+        {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(80)).await;
     }
-    let r = env.rpc.request("prompt.submit", json!({ "taskId": tid, "text": "STEER_TO_CHILD_XYZ", "mode": "steer" }), 10_000).await.unwrap();
+    let r = env
+        .rpc
+        .request(
+            "prompt.submit",
+            json!({ "taskId": tid, "text": "STEER_TO_CHILD_XYZ", "mode": "steer" }),
+            10_000,
+        )
+        .await
+        .unwrap();
     assert_eq!(r["status"], "forwarded");
     env.wait_status(&tid, &["done"], 20).await;
-    let g_after = env.rpc.request("workflow.getGraph", json!({ "taskId": tid }), 10_000).await.unwrap();
-    assert_eq!(g_after["nodes"].as_array().unwrap()[0]["attempt"].as_i64().unwrap(), 1, "prompt.submit on workflow must NOT reset node attempts");
+    let g_after = env
+        .rpc
+        .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        g_after["nodes"].as_array().unwrap()[0]["attempt"]
+            .as_i64()
+            .unwrap(),
+        1,
+        "prompt.submit on workflow must NOT reset node attempts"
+    );
 
     // Once workflow done & loop stopped, prompt.submit returns explicit INVALID_INPUT (no silent full reset or dropped text).
-    let err = env.rpc.request("prompt.submit", json!({ "taskId": tid, "text": "不要再跑", "mode": "auto" }), 10_000).await;
+    let err = env
+        .rpc
+        .request(
+            "prompt.submit",
+            json!({ "taskId": tid, "text": "不要再跑", "mode": "auto" }),
+            10_000,
+        )
+        .await;
     assert!(err.is_err());
     assert_eq!(err.unwrap_err().code, "INVALID_INPUT");
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(env.task_status(&tid).await, "done");
-    assert_eq!(env.read_prompts().iter().filter(|p| p["msg"].as_str().unwrap_or("").contains("执行中节点") || p["msg"].as_str().unwrap_or("").contains("SLEEP 2.5")).count(), 1, "agent node child prompt ran only once");
+    assert_eq!(
+        env.read_prompts()
+            .iter()
+            .filter(|p| p["msg"].as_str().unwrap_or("").contains("执行中节点")
+                || p["msg"].as_str().unwrap_or("").contains("SLEEP 2.5"))
+            .count(),
+        1,
+        "agent node child prompt ran only once"
+    );
     env.stop().await;
 }

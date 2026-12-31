@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -10,11 +10,7 @@ use crate::ndjson;
 fn extract_request_id(line: &[u8]) -> Option<Value> {
     let v: Value = serde_json::from_slice(line).ok()?;
     let id = v.get("id")?;
-    if id.is_null() {
-        None
-    } else {
-        Some(id.clone())
-    }
+    if id.is_null() { None } else { Some(id.clone()) }
 }
 
 async fn emit_status(
@@ -142,7 +138,14 @@ pub async fn run_stdio_bridge(socket: String) {
             Err(err) => {
                 if !disconnected_emitted {
                     let err_msg = err.to_string();
-                    if !emit_status(&mut stdout, "disconnected", Some("connect_failed"), Some(&err_msg)).await {
+                    if !emit_status(
+                        &mut stdout,
+                        "disconnected",
+                        Some("connect_failed"),
+                        Some(&err_msg),
+                    )
+                    .await
+                    {
                         return;
                     }
                     disconnected_emitted = true;
@@ -160,7 +163,11 @@ pub async fn run_stdio_bridge(socket: String) {
         };
 
         attempt = 0;
-        let conn_state = if has_connected_once { "reconnected" } else { "connected" };
+        let conn_state = if has_connected_once {
+            "reconnected"
+        } else {
+            "connected"
+        };
         has_connected_once = true;
         if !emit_status(&mut stdout, conn_state, None, None).await {
             return;
@@ -188,10 +195,10 @@ pub async fn run_stdio_bridge(socket: String) {
                             break;
                         }
                         Ok(_) => {
-                            if !in_flight.is_empty() {
-                                if let Some(id) = extract_request_id(&line) {
-                                    in_flight.remove(&id.to_string());
-                                }
+                            if !in_flight.is_empty()
+                                && let Some(id) = extract_request_id(&line)
+                            {
+                                in_flight.remove(&id.to_string());
                             }
                             if stdout.write_all(&line).await.is_err() || stdout.flush().await.is_err() {
                                 return;

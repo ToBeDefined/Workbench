@@ -1,9 +1,9 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
+use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
-use workstation_server::ServerConfig;
 
 fn git(cwd: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -25,7 +25,11 @@ fn init_repo(dir: &Path) {
     git(dir, &["init"]);
     git(dir, &["config", "user.email", "test@workstation.local"]);
     git(dir, &["config", "user.name", "Workstation Test"]);
-    std::fs::write(dir.join("tracked.rs"), "fn main() {\n    println!(\"v1\");\n}\n").unwrap();
+    std::fs::write(
+        dir.join("tracked.rs"),
+        "fn main() {\n    println!(\"v1\");\n}\n",
+    )
+    .unwrap();
     std::fs::write(dir.join("protected.sh"), "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::create_dir_all(dir.join("guard_dir")).unwrap();
     std::fs::write(dir.join("guard_dir/check.txt"), "baseline\n").unwrap();
@@ -40,13 +44,18 @@ async fn repo_diff_untracked_full_patch_and_stage_unstage_discard_lifecycle() {
     init_repo(&repo);
 
     // Modify tracked file + add untracked normal, empty, and >2000-line files
-    std::fs::write(repo.join("tracked.rs"), "fn main() {\n    println!(\"v2\");\n}\n").unwrap();
+    std::fs::write(
+        repo.join("tracked.rs"),
+        "fn main() {\n    println!(\"v2\");\n}\n",
+    )
+    .unwrap();
     std::fs::write(repo.join("notes.txt"), "line 1\nline 2\nline 3\n").unwrap();
     std::fs::write(repo.join("empty.txt"), "").unwrap();
     let big_content = (1..=2100).map(|i| format!("row {i}\n")).collect::<String>();
     std::fs::write(repo.join("large.txt"), big_content).unwrap();
 
-    let sock = std::env::temp_dir().join(format!("workstation-diff-ops-{}.sock", std::process::id()));
+    let sock =
+        std::env::temp_dir().join(format!("workstation-diff-ops-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
     let handle = start_server(ServerConfig {
         home: tmp.path().join("home"),
@@ -92,7 +101,11 @@ async fn repo_diff_untracked_full_patch_and_stage_unstage_discard_lifecycle() {
 
     // 2. Stage tracked.rs -> staged=true, unstaged=false
     let st_res = rpc
-        .request("repo.stage", json!({ "cwd": cwd_s, "path": "tracked.rs" }), 10_000)
+        .request(
+            "repo.stage",
+            json!({ "cwd": cwd_s, "path": "tracked.rs" }),
+            10_000,
+        )
         .await
         .unwrap();
     assert_eq!(st_res["ok"], true);
@@ -111,7 +124,11 @@ async fn repo_diff_untracked_full_patch_and_stage_unstage_discard_lifecycle() {
 
     // 3. Unstage tracked.rs -> staged=false, unstaged=true
     let un_res = rpc
-        .request("repo.unstage", json!({ "cwd": cwd_s, "path": "tracked.rs" }), 10_000)
+        .request(
+            "repo.unstage",
+            json!({ "cwd": cwd_s, "path": "tracked.rs" }),
+            10_000,
+        )
         .await
         .unwrap();
     assert_eq!(un_res["ok"], true);
@@ -130,7 +147,11 @@ async fn repo_diff_untracked_full_patch_and_stage_unstage_discard_lifecycle() {
 
     // 4. Discard tracked.rs -> restores HEAD content
     let disc_tracked = rpc
-        .request("repo.discard", json!({ "cwd": cwd_s, "path": "tracked.rs" }), 10_000)
+        .request(
+            "repo.discard",
+            json!({ "cwd": cwd_s, "path": "tracked.rs" }),
+            10_000,
+        )
         .await
         .unwrap();
     assert_eq!(disc_tracked["mode"], "restored_head");
@@ -141,19 +162,31 @@ async fn repo_diff_untracked_full_patch_and_stage_unstage_discard_lifecycle() {
 
     // 5. Discard untracked notes.txt -> deletes file
     let disc_untracked = rpc
-        .request("repo.discard", json!({ "cwd": cwd_s, "path": "notes.txt" }), 10_000)
+        .request(
+            "repo.discard",
+            json!({ "cwd": cwd_s, "path": "notes.txt" }),
+            10_000,
+        )
         .await
         .unwrap();
     assert_eq!(disc_untracked["mode"], "deleted_untracked");
     assert!(!repo.join("notes.txt").exists());
 
     // 6. Stage then discard newly added empty.txt -> unstaged & deleted
-    rpc.request("repo.stage", json!({ "cwd": cwd_s, "path": "empty.txt" }), 10_000)
-        .await
-        .unwrap();
-    rpc.request("repo.discard", json!({ "cwd": cwd_s, "path": "empty.txt" }), 10_000)
-        .await
-        .unwrap();
+    rpc.request(
+        "repo.stage",
+        json!({ "cwd": cwd_s, "path": "empty.txt" }),
+        10_000,
+    )
+    .await
+    .unwrap();
+    rpc.request(
+        "repo.discard",
+        json!({ "cwd": cwd_s, "path": "empty.txt" }),
+        10_000,
+    )
+    .await
+    .unwrap();
     assert!(!repo.join("empty.txt").exists());
 
     handle.shutdown().await;
@@ -168,7 +201,8 @@ async fn repo_write_security_rejects_traversal_git_dir_protected_paths_and_missi
     std::fs::write(repo.join("protected.sh"), "#!/bin/sh\necho tampered\n").unwrap();
     std::fs::write(repo.join("guard_dir/check.txt"), "tampered\n").unwrap();
 
-    let sock = std::env::temp_dir().join(format!("workstation-diff-sec-{}.sock", std::process::id()));
+    let sock =
+        std::env::temp_dir().join(format!("workstation-diff-sec-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
     let handle = start_server(ServerConfig {
         home: tmp.path().join("home"),
@@ -199,10 +233,18 @@ async fn repo_write_security_rejects_traversal_git_dir_protected_paths_and_missi
 
     // Protected paths must be blocked on repo.discard
     let err_prot = rpc
-        .request("repo.discard", json!({ "taskId": tid, "path": "protected.sh" }), 10_000)
+        .request(
+            "repo.discard",
+            json!({ "taskId": tid, "path": "protected.sh" }),
+            10_000,
+        )
         .await
         .expect_err("discarding protected.sh must be forbidden");
-    assert_eq!(err_prot.code, "POLICY_DENIED", "expected POLICY_DENIED for protected.sh, got: {:?}", err_prot);
+    assert_eq!(
+        err_prot.code, "POLICY_DENIED",
+        "expected POLICY_DENIED for protected.sh, got: {:?}",
+        err_prot
+    );
     assert_eq!(err_prot.reason_code.as_deref(), Some("protected_path"));
     assert_eq!(
         std::fs::read_to_string(repo.join("protected.sh")).unwrap(),
@@ -210,10 +252,18 @@ async fn repo_write_security_rejects_traversal_git_dir_protected_paths_and_missi
     );
 
     let err_dir = rpc
-        .request("repo.discard", json!({ "taskId": tid, "path": "guard_dir/check.txt" }), 10_000)
+        .request(
+            "repo.discard",
+            json!({ "taskId": tid, "path": "guard_dir/check.txt" }),
+            10_000,
+        )
         .await
         .expect_err("discarding file inside protected dir must be forbidden");
-    assert_eq!(err_dir.code, "POLICY_DENIED", "expected POLICY_DENIED for guard_dir/check.txt, got: {:?}", err_dir);
+    assert_eq!(
+        err_dir.code, "POLICY_DENIED",
+        "expected POLICY_DENIED for guard_dir/check.txt, got: {:?}",
+        err_dir
+    );
     assert_eq!(err_dir.reason_code.as_deref(), Some("protected_path"));
 
     // Path traversal & .git access must be rejected across stage/unstage/discard
@@ -277,7 +327,8 @@ async fn gitlab_get_mr_diff_returns_concatenated_patch_and_summary() {
     });
 
     let tmp = tempfile::tempdir().unwrap();
-    let sock = std::env::temp_dir().join(format!("workstation-gl-patch-{}.sock", std::process::id()));
+    let sock =
+        std::env::temp_dir().join(format!("workstation-gl-patch-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
     let handle = start_server(ServerConfig {
         home: tmp.path().join("home"),
@@ -296,7 +347,11 @@ async fn gitlab_get_mr_diff_returns_concatenated_patch_and_summary() {
     .unwrap();
 
     let diff: Value = rpc
-        .request("gitlab.getMrDiff", json!({ "projectId": "99", "iid": 12 }), 5_000)
+        .request(
+            "gitlab.getMrDiff",
+            json!({ "projectId": "99", "iid": 12 }),
+            5_000,
+        )
         .await
         .unwrap();
     assert_eq!(diff["count"], 2);

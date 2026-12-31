@@ -70,10 +70,10 @@ fn resolve_app_icon() -> Option<std::path::PathBuf> {
     if let Ok(p) = std::env::var("WORKSTATION_APP_ICON") {
         candidates.push(PathBuf::from(p));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(macos_dir) = exe.parent() {
-            candidates.push(macos_dir.join("../Resources/AppIcon.png"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(macos_dir) = exe.parent()
+    {
+        candidates.push(macos_dir.join("../Resources/AppIcon.png"));
     }
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/AppIcon.png"));
     candidates.into_iter().find(|p| p.is_file())
