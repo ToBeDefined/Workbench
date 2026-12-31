@@ -18,6 +18,9 @@ REPO_ROOT = PACKAGE_ROOT.parent.parent
 
 EXPECTED_UI_MODULES = [
     "src/view-model.luau",
+    "views/ui/ui-format.luau",
+    "views/ui/ui-primitives.luau",
+    "views/ui/ui-reconciler.luau",
     "views/shared.luau",
     "views/launch.luau",
     "views/attention.luau",

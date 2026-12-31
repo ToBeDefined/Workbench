@@ -132,15 +132,15 @@ fn new_task_composer(st: Store) -> AnyElement {
                         "launch-auto-",
                     ),
                 ))
-                .child(option_row(
-                    "Harness 驱动",
-                    k::select_pills(
-                        &[("omp-rpc", "omp（主力）"), ("acp", "ACP 协议 Agent")],
+                .child(option_row("Harness 驱动", {
+                    let st_drv_opts = st_drv.clone();
+                    k::select_pills_dynamic(
+                        move || st_drv_opts.driver_options(false),
                         st.launch_driver,
                         move |v| st_drv.launch_driver.set(v),
                         "launch-driver-",
-                    ),
-                ))
+                    )
+                }))
                 .child(k::labeled_text_field(
                     "自定义 ACP 命令（可选）",
                     st_a.launch_acp_cmd,

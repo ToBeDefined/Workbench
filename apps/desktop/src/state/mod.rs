@@ -111,6 +111,7 @@ pub struct Store {
     pub conn_mode: Signal<String>,
     pub conn_endpoint: Signal<String>,
     pub active_scopes: Signal<String>,
+    pub capabilities: Signal<workstation_desktop_core::CapabilityState>,
     pub last_conn_error: Signal<String>,
     pub notice: Signal<String>,
     pub notice_tone: Signal<String>,
@@ -384,6 +385,7 @@ impl Store {
             conn_mode: signal("uds".to_string()),
             conn_endpoint: signal(local_socket.clone()),
             active_scopes: signal("本机全权 (local UDS)".to_string()),
+            capabilities: signal(workstation_desktop_core::CapabilityState::default()),
             last_conn_error: signal(String::new()),
             notice: signal(String::new()),
             notice_tone: signal("info".to_string()),
@@ -615,7 +617,60 @@ impl Store {
             .last_dirty_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
         self.subscribe_streams_if_needed();
+        self.refresh_capabilities();
         self.refresh_all();
+    }
+
+    pub fn refresh_capabilities(&self) {
+        let epoch = self.infra.conn_epoch.load(Ordering::SeqCst);
+        self.capabilities.update(|cap| {
+            workstation_desktop_core::reduce_capabilities(
+                cap,
+                workstation_desktop_core::CapabilityEvent::FetchStarted { epoch },
+            );
+        });
+        self.rpc_silent::<CapabilityManifest, _>(
+            "system.capabilities",
+            json!({}),
+            8,
+            move |st, res| {
+                st.capabilities.update(|cap| match res {
+                    Ok(manifest) => {
+                        workstation_desktop_core::reduce_capabilities(
+                            cap,
+                            workstation_desktop_core::CapabilityEvent::FetchSucceeded {
+                                epoch,
+                                manifest,
+                            },
+                        );
+                    }
+                    Err(e) => {
+                        workstation_desktop_core::reduce_capabilities(
+                            cap,
+                            workstation_desktop_core::CapabilityEvent::FetchFailed {
+                                epoch,
+                                code: e.code,
+                                message: e.message,
+                            },
+                        );
+                    }
+                });
+            },
+        );
+    }
+
+    pub fn has_capability(&self, capability_id: &str) -> bool {
+        self.capabilities.get().has_capability(capability_id)
+    }
+
+    pub fn driver_options(&self, compact: bool) -> Vec<(String, String)> {
+        self.capabilities.get().driver_options(compact)
+    }
+
+    pub fn studio_driver_options(&self, include_inherit: bool) -> Vec<(String, String)> {
+        self.capabilities
+            .get()
+            .studio_driver_options(include_inherit)
     }
 
     fn start_intervals_only(&self) {
@@ -685,10 +740,17 @@ impl Store {
         }
         if out.opened {
             self.connected.set(true);
-            self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst);
+            let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            self.capabilities.update(|cap| {
+                workstation_desktop_core::reduce_capabilities(
+                    cap,
+                    workstation_desktop_core::CapabilityEvent::ConnectionReset { epoch },
+                );
+            });
             self.infra.stream_sub_keys.lock().unwrap().clear();
             self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);
             self.subscribe_streams_if_needed();
+            self.refresh_capabilities();
         }
         if out.dirty_overview || out.dirty_mission {
             if out.dirty_overview {
@@ -993,6 +1055,13 @@ impl Store {
         self.infra.stream_sub_keys.lock().unwrap().clear();
 
         let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        self.capabilities.update(|cap| {
+            workstation_desktop_core::reduce_capabilities(
+                cap,
+                workstation_desktop_core::CapabilityEvent::ConnectionReset { epoch },
+            );
+        });
         self.close_active_transports();
         self.connected.set(false);
         self.set_dock_badge(0);
@@ -1114,6 +1183,13 @@ impl Store {
         ) {
             Ok(ws) => {
                 self.close_active_transports();
+                let epoch = self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+                self.capabilities.update(|cap| {
+                    workstation_desktop_core::reduce_capabilities(
+                        cap,
+                        workstation_desktop_core::CapabilityEvent::ConnectionReset { epoch },
+                    );
+                });
                 self.connected.set(false);
                 self.set_dock_badge(0);
                 self.last_conn_error.set(String::new());
@@ -1157,6 +1233,7 @@ impl Store {
                             sc.join(", ")
                         });
                         st.set_notice("远程 WSS 已连接并完成 DPoP 设备绑定鉴权", "ok");
+                        st.refresh_capabilities();
                         st.refresh_all();
                         return;
                     }
@@ -1312,6 +1389,6 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-pub fn pty_spawn(cwd: &str) -> Option<Arc<PtySession>> {
-    PtySession::spawn_shell(cwd, 100, 30).ok()
+pub fn pty_spawn(cwd: &str, cols: u16, rows: u16) -> std::io::Result<Arc<PtySession>> {
+    PtySession::spawn_shell(cwd, cols, rows)
 }

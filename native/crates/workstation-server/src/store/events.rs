@@ -40,7 +40,7 @@ impl Store {
     ) -> RpcResult<(Vec<EventEnvelope>, bool)> {
         let lim = limit.clamp(1, 500);
         let fetch = lim + 1;
-        self.db.run(move |conn| -> anyhow::Result<(Vec<EventEnvelope>, bool)> {
+        self.db.read(move |conn| -> anyhow::Result<(Vec<EventEnvelope>, bool)> {
             let mut out = Vec::new();
             if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
                 let mut stmt = conn.prepare("SELECT seq,task_id,task_seq,run_id,kind,ts,payload_json FROM events WHERE task_id=? AND seq > ? ORDER BY seq ASC LIMIT ?")?;
@@ -74,7 +74,7 @@ impl Store {
         let lim = limit.clamp(1, 500);
         let fetch = lim + 1;
         let before = before_seq.filter(|&s| s > 0);
-        self.db.run(move |conn| -> anyhow::Result<(Vec<EventEnvelope>, bool)> {
+        self.db.read(move |conn| -> anyhow::Result<(Vec<EventEnvelope>, bool)> {
             let mut out = Vec::new();
             if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
                 if let Some(bseq) = before {
@@ -106,7 +106,7 @@ impl Store {
 
     pub async fn last_agent_message(&self, task_id: &str) -> Option<String> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<String>> {
+        self.db.read(move |conn| -> anyhow::Result<Option<String>> {
             let pj: Option<String> = conn.query_row("SELECT payload_json FROM events WHERE task_id=?1 AND kind='agent_message' ORDER BY seq DESC LIMIT 1", params![tid], |r| r.get(0)).optional()?;
             Ok(pj)
         }).await.ok().flatten().and_then(|s| {

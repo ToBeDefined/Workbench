@@ -1,6 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -474,45 +474,144 @@ pub fn internal_err<E: std::fmt::Display>(e: E) -> RpcError {
 }
 
 pub fn export_json_schemas() -> Value {
-    json!({
-        "taskRecord": serde_json::to_value(schemars::schema_for!(TaskRecord)).unwrap_or(Value::Null),
-        "runRecord": serde_json::to_value(schemars::schema_for!(RunRecord)).unwrap_or(Value::Null),
-        "hypothesisRecord": serde_json::to_value(schemars::schema_for!(HypothesisRecord)).unwrap_or(Value::Null),
-        "decisionRecord": serde_json::to_value(schemars::schema_for!(DecisionRecord)).unwrap_or(Value::Null),
-        "workUnitRecord": serde_json::to_value(schemars::schema_for!(WorkUnitRecord)).unwrap_or(Value::Null),
-        "verificationRecord": serde_json::to_value(schemars::schema_for!(VerificationRecord)).unwrap_or(Value::Null),
-        "gateRecord": serde_json::to_value(schemars::schema_for!(GateRecord)).unwrap_or(Value::Null),
-        "poolSlot": serde_json::to_value(schemars::schema_for!(PoolSlot)).unwrap_or(Value::Null),
-        "deviceLease": serde_json::to_value(schemars::schema_for!(DeviceLease)).unwrap_or(Value::Null),
-        "eventEnvelope": serde_json::to_value(schemars::schema_for!(EventEnvelope)).unwrap_or(Value::Null),
-        "diffFileEntry": serde_json::to_value(schemars::schema_for!(DiffFileEntry)).unwrap_or(Value::Null),
-        "capsulePreview": serde_json::to_value(schemars::schema_for!(CapsulePreview)).unwrap_or(Value::Null),
-        "launchRequest": serde_json::to_value(schemars::schema_for!(LaunchRequest)).unwrap_or(Value::Null),
-        "promptSubmitRequest": serde_json::to_value(schemars::schema_for!(PromptSubmitRequest)).unwrap_or(Value::Null),
-        "gateResolveRequest": serde_json::to_value(schemars::schema_for!(GateResolveRequest)).unwrap_or(Value::Null),
-        "mobileStep": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileStep)).unwrap_or(Value::Null),
-        "mobileVerifySpec": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileVerifySpec)).unwrap_or(Value::Null),
-        "mobileRunResult": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileRunResult)).unwrap_or(Value::Null),
-        "workflowNodeSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowNodeSpec)).unwrap_or(Value::Null),
-        "workflowSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowSpec)).unwrap_or(Value::Null),
-        "workflowGraphOp": serde_json::to_value(schemars::schema_for!(crate::workflow_edit::GraphOp)).unwrap_or(Value::Null),
-        "workflowValidation": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::WorkflowValidation)).unwrap_or(Value::Null),
-        "validationIssue": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::ValidationIssue)).unwrap_or(Value::Null),
-        "workflowStats": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::WorkflowStats)).unwrap_or(Value::Null),
-        "domainError": serde_json::to_value(schemars::schema_for!(workstation_domain::DomainError)).unwrap_or(Value::Null),
-        "wireErrorPayload": serde_json::to_value(schemars::schema_for!(workstation_protocol::WireErrorPayload)).unwrap_or(Value::Null),
-        "taskDonePayload": serde_json::to_value(schemars::schema_for!(workstation_protocol::TaskDonePayload)).unwrap_or(Value::Null),
-        "fieldPatchTimeoutSec": serde_json::to_value(schemars::schema_for!(workstation_protocol::FieldPatch<u64>)).unwrap_or(Value::Null),
-        "templateInput": serde_json::to_value(schemars::schema_for!(workstation_protocol::TemplateInput)).unwrap_or(Value::Null),
-        "nodeViewDto": serde_json::to_value(schemars::schema_for!(workstation_protocol::NodeViewDto)).unwrap_or(Value::Null),
-        "getGraphResp": serde_json::to_value(schemars::schema_for!(workstation_protocol::GetGraphResp)).unwrap_or(Value::Null),
-        "applyGraphRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::ApplyGraphRequest)).unwrap_or(Value::Null),
-        "workflowMutateRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::WorkflowMutateRequest)).unwrap_or(Value::Null),
-        "workflowValidateRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::WorkflowValidateRequest)).unwrap_or(Value::Null),
-        "workflowDiffRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::WorkflowDiffRequest)).unwrap_or(Value::Null),
-        "saveLayoutRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::SaveLayoutRequest)).unwrap_or(Value::Null),
-        "saveLayoutResponse": serde_json::to_value(schemars::schema_for!(workstation_protocol::SaveLayoutResponse)).unwrap_or(Value::Null),
-        "templateListQuery": serde_json::to_value(schemars::schema_for!(workstation_protocol::TemplateListQuery)).unwrap_or(Value::Null),
-        "mergeConflict": serde_json::to_value(schemars::schema_for!(workstation_domain::MergeConflict)).unwrap_or(Value::Null),
-    })
+    let mut map = serde_json::Map::new();
+    let mut add = |key: &str, schema: schemars::schema::RootSchema| {
+        map.insert(
+            key.to_string(),
+            serde_json::to_value(schema).unwrap_or(Value::Null),
+        );
+    };
+    add("taskRecord", schemars::schema_for!(TaskRecord));
+    add("runRecord", schemars::schema_for!(RunRecord));
+    add("hypothesisRecord", schemars::schema_for!(HypothesisRecord));
+    add("decisionRecord", schemars::schema_for!(DecisionRecord));
+    add("workUnitRecord", schemars::schema_for!(WorkUnitRecord));
+    add(
+        "verificationRecord",
+        schemars::schema_for!(VerificationRecord),
+    );
+    add("gateRecord", schemars::schema_for!(GateRecord));
+    add("poolSlot", schemars::schema_for!(PoolSlot));
+    add("deviceLease", schemars::schema_for!(DeviceLease));
+    add("eventEnvelope", schemars::schema_for!(EventEnvelope));
+    add("diffFileEntry", schemars::schema_for!(DiffFileEntry));
+    add("capsulePreview", schemars::schema_for!(CapsulePreview));
+    add("launchRequest", schemars::schema_for!(LaunchRequest));
+    add(
+        "promptSubmitRequest",
+        schemars::schema_for!(PromptSubmitRequest),
+    );
+    add(
+        "gateResolveRequest",
+        schemars::schema_for!(GateResolveRequest),
+    );
+    add(
+        "mobileStep",
+        schemars::schema_for!(crate::mobile::MobileStep),
+    );
+    add(
+        "mobileVerifySpec",
+        schemars::schema_for!(crate::mobile::MobileVerifySpec),
+    );
+    add(
+        "mobileRunResult",
+        schemars::schema_for!(crate::mobile::MobileRunResult),
+    );
+    add(
+        "workflowNodeSpec",
+        schemars::schema_for!(crate::workflow::WorkflowNodeSpec),
+    );
+    add(
+        "workflowSpec",
+        schemars::schema_for!(crate::workflow::WorkflowSpec),
+    );
+    add(
+        "workflowGraphOp",
+        schemars::schema_for!(crate::workflow_edit::GraphOp),
+    );
+    add(
+        "workflowValidation",
+        schemars::schema_for!(crate::workflow_validate::WorkflowValidation),
+    );
+    add(
+        "validationIssue",
+        schemars::schema_for!(crate::workflow_validate::ValidationIssue),
+    );
+    add(
+        "workflowStats",
+        schemars::schema_for!(crate::workflow_validate::WorkflowStats),
+    );
+    add(
+        "domainError",
+        schemars::schema_for!(workstation_domain::DomainError),
+    );
+    add(
+        "wireErrorPayload",
+        schemars::schema_for!(workstation_protocol::WireErrorPayload),
+    );
+    add(
+        "taskDonePayload",
+        schemars::schema_for!(workstation_protocol::TaskDonePayload),
+    );
+    add(
+        "fieldPatchTimeoutSec",
+        schemars::schema_for!(workstation_protocol::FieldPatch<u64>),
+    );
+    add(
+        "templateInput",
+        schemars::schema_for!(workstation_protocol::TemplateInput),
+    );
+    add(
+        "nodeViewDto",
+        schemars::schema_for!(workstation_protocol::NodeViewDto),
+    );
+    add(
+        "getGraphResp",
+        schemars::schema_for!(workstation_protocol::GetGraphResp),
+    );
+    add(
+        "applyGraphRequest",
+        schemars::schema_for!(workstation_protocol::ApplyGraphRequest),
+    );
+    add(
+        "workflowMutateRequest",
+        schemars::schema_for!(workstation_protocol::WorkflowMutateRequest),
+    );
+    add(
+        "workflowValidateRequest",
+        schemars::schema_for!(workstation_protocol::WorkflowValidateRequest),
+    );
+    add(
+        "workflowDiffRequest",
+        schemars::schema_for!(workstation_protocol::WorkflowDiffRequest),
+    );
+    add(
+        "saveLayoutRequest",
+        schemars::schema_for!(workstation_protocol::SaveLayoutRequest),
+    );
+    add(
+        "saveLayoutResponse",
+        schemars::schema_for!(workstation_protocol::SaveLayoutResponse),
+    );
+    add(
+        "templateListQuery",
+        schemars::schema_for!(workstation_protocol::TemplateListQuery),
+    );
+    add(
+        "mergeConflict",
+        schemars::schema_for!(workstation_domain::MergeConflict),
+    );
+    add(
+        "capabilityManifest",
+        schemars::schema_for!(workstation_protocol::CapabilityManifest),
+    );
+    add(
+        "capabilityDescriptor",
+        schemars::schema_for!(workstation_protocol::CapabilityDescriptor),
+    );
+    add(
+        "driverDescriptor",
+        schemars::schema_for!(workstation_protocol::DriverDescriptor),
+    );
+    Value::Object(map)
 }

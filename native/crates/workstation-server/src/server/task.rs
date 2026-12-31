@@ -40,6 +40,18 @@ impl RpcCapabilityModule for TaskCapability {
         "task"
     }
 
+    fn display_name(&self) -> &'static str {
+        "Task & Gate Runtime"
+    }
+
+    fn description(&self) -> &'static str {
+        "Task lifecycle, prompts, approval gates, checkpoints, and driver handoff"
+    }
+
+    fn required_scopes(&self) -> &'static [&'static str] {
+        &["task:read", "task:submit", "gate:read", "gate:resolve"]
+    }
+
     fn methods(&self) -> &'static [&'static str] {
         METHODS
     }
@@ -135,12 +147,7 @@ impl RpcCapabilityModule for TaskCapability {
                         .or_else(|| params.get("id"))
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    let t = state
-                        .store
-                        .get_task(tid)
-                        .await?
-                        .ok_or_else(|| RpcError::not_found("task not found"))?;
-                    read_model::build_mission(state, &t.id).await
+                    read_model::build_mission(state, tid).await
                 }
 
                 "turn.interrupt" => {

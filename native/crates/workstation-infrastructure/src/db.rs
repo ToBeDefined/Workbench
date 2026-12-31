@@ -1,19 +1,40 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{Semaphore, mpsc, oneshot};
+
+const READ_POOL_SIZE: usize = 4;
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
 struct DbInner {
     tx: mpsc::Sender<Job>,
     thread: parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>,
+    read_pool: parking_lot::Mutex<Vec<Connection>>,
+    read_sem: Arc<Semaphore>,
+    read_pool_size: usize,
+    read_closed: AtomicBool,
     pub path: PathBuf,
 }
 
 #[derive(Clone)]
 pub struct Db {
     inner: Arc<DbInner>,
+}
+
+fn open_read_connection(path: &Path) -> anyhow::Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.execute_batch(
+        "PRAGMA query_only=ON;
+         PRAGMA busy_timeout=5000;
+         PRAGMA cache_size=-16384;
+         PRAGMA mmap_size=67108864;",
+    )?;
+    Ok(conn)
 }
 
 impl Db {
@@ -63,13 +84,31 @@ impl Db {
             })?;
 
         match ready_rx.await? {
-            Ok(()) => Ok(Self {
-                inner: Arc::new(DbInner {
-                    tx,
-                    thread: parking_lot::Mutex::new(Some(handle)),
-                    path: db_path,
-                }),
-            }),
+            Ok(()) => {
+                let reader_path = db_path.clone();
+                let readers =
+                    tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Connection>> {
+                        let mut conns = Vec::with_capacity(READ_POOL_SIZE);
+                        for _ in 0..READ_POOL_SIZE {
+                            conns.push(open_read_connection(&reader_path)?);
+                        }
+                        Ok(conns)
+                    })
+                    .await
+                    .map_err(|e| anyhow::anyhow!("sqlite reader init task panicked: {}", e))??;
+
+                Ok(Self {
+                    inner: Arc::new(DbInner {
+                        tx,
+                        thread: parking_lot::Mutex::new(Some(handle)),
+                        read_pool: parking_lot::Mutex::new(readers),
+                        read_sem: Arc::new(Semaphore::new(READ_POOL_SIZE)),
+                        read_pool_size: READ_POOL_SIZE,
+                        read_closed: AtomicBool::new(false),
+                        path: db_path,
+                    }),
+                })
+            }
             Err(e) => Err(e),
         }
     }
@@ -95,9 +134,67 @@ impl Db {
             .map_err(|_| anyhow::anyhow!("sqlite worker dropped reply"))?
     }
 
+    pub async fn read<F, T>(&self, f: F) -> anyhow::Result<T>
+    where
+        F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let permit = self
+            .inner
+            .read_sem
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| anyhow::anyhow!("sqlite read pool is closed"))?;
+        if self.inner.read_closed.load(Ordering::Acquire) {
+            return Err(anyhow::anyhow!("sqlite read pool is closed"));
+        }
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if inner.read_closed.load(Ordering::Acquire) {
+                return Err(anyhow::anyhow!("sqlite read pool is closed"));
+            }
+            let mut conn = match inner.read_pool.lock().pop() {
+                Some(c) => c,
+                None => open_read_connection(&inner.path)?,
+            };
+            let res = f(&mut conn);
+            if inner.read_closed.load(Ordering::Acquire) {
+                let _ = conn.close();
+            } else {
+                inner.read_pool.lock().push(conn);
+            }
+            res
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("sqlite read worker panicked: {}", e))?
+    }
+
     pub async fn close(&self) {
         let handle = self.inner.thread.lock().take();
         if let Some(h) = handle {
+            // Drain all in-flight read-pool queries and close every reader connection before
+            // checkpointing the WAL so PRAGMA wal_checkpoint(TRUNCATE) does not hit SQLITE_BUSY.
+            self.inner.read_closed.store(true, Ordering::SeqCst);
+            let permits = self
+                .inner
+                .read_sem
+                .acquire_many(self.inner.read_pool_size as u32)
+                .await
+                .ok();
+            self.inner.read_sem.close();
+            let conns = std::mem::take(&mut *self.inner.read_pool.lock());
+            if !conns.is_empty() {
+                let _ = tokio::task::spawn_blocking(move || {
+                    for conn in conns {
+                        let _ = conn.close();
+                    }
+                })
+                .await;
+            }
+            drop(permits);
+
             // Clone sender held by self.inner.tx keeps channel open until replaced: send nothing, drop only when last handle drops.
             // For explicit close we use a graceful barrier job that runs checkpoint; thread exits when all Arc clones drop.
             let (tx, rx) = oneshot::channel::<()>();
@@ -202,6 +299,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_events_task_seq ON events(task_id, task_se
 CREATE INDEX IF NOT EXISTS idx_events_task_global_seq ON events(task_id, seq) WHERE task_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_events_kind_ts ON events(kind, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS idx_events_null_task_ts ON events(ts) WHERE task_id IS NULL;
 
 CREATE TABLE IF NOT EXISTS hypotheses (
     id TEXT PRIMARY KEY,
@@ -267,6 +365,7 @@ CREATE TABLE IF NOT EXISTS gates (
     idempotency_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_gates_open ON gates(created_at ASC, id ASC) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS idx_gates_closed_resolved ON gates(COALESCE(resolved_at, created_at)) WHERE status != 'open';
 CREATE INDEX IF NOT EXISTS idx_gates_task ON gates(task_id, created_at DESC) WHERE task_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gates_idem ON gates(idempotency_key) WHERE idempotency_key IS NOT NULL;
 

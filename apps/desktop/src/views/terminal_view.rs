@@ -1,21 +1,82 @@
-use crate::pty::PtySession;
+use crate::pty::{PtyExitStatus, PtySession, clamp_pty_size};
 use crate::state::{Store, pty_spawn};
 use crate::theme as t;
 use crate::ui_kit as k;
 use crate::ui_kit::card;
-use nsh_base::{Terminal, TerminalApi, terminal};
+use nsh_base::{Terminal, TerminalApi, TerminalEvent, terminal};
 use nsh_core::prelude::*;
 use std::sync::Arc;
 use std::time::Duration;
 
+const TERMINAL_FONT_FAMILY: &str =
+    "MesloLGS NF, JetBrainsMono Nerd Font, Menlo, SF Mono, monospace";
+const DEFAULT_PTY_SIZE: (u16, u16) = (100, 30);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TerminalStatus {
+    Running,
+    Exited(Option<PtyExitStatus>),
+    SpawnFailed(String),
+}
+
+impl TerminalStatus {
+    fn is_running(&self) -> bool {
+        matches!(self, Self::Running)
+    }
+
+    fn tone(&self) -> &'static str {
+        match self {
+            Self::Running => "ok",
+            Self::Exited(Some(status)) if status.is_clean_exit() => "warn",
+            Self::Exited(_) | Self::SpawnFailed(_) => "bad",
+        }
+    }
+
+    fn badge_label(&self) -> String {
+        match self {
+            Self::Running => "运行中".to_string(),
+            Self::Exited(Some(PtyExitStatus::Exited(code))) => format!("已退出 ({code})"),
+            Self::Exited(Some(PtyExitStatus::Signaled(sig))) => format!("已终止 (sig {sig})"),
+            Self::Exited(_) => "已退出".to_string(),
+            Self::SpawnFailed(_) => "启动失败".to_string(),
+        }
+    }
+
+    fn banner_message(&self) -> String {
+        match self {
+            Self::Running => String::new(),
+            Self::Exited(Some(status)) => status.summary(),
+            Self::Exited(None) => "Shell 会话已退出".to_string(),
+            Self::SpawnFailed(err) => format!("启动 Shell 失败：{err}"),
+        }
+    }
+}
+
+pub fn resolve_terminal_cwd(st: &Store, cwd_override: Option<&str>) -> String {
+    if let Some(o) = cwd_override
+        && !o.trim().is_empty()
+    {
+        return o.trim().to_string();
+    }
+    let eff = st.ledger.get().task.effective_cwd;
+    if !eff.trim().is_empty() {
+        return eff;
+    }
+    std::env::var("HOME").unwrap_or_else(|_| "/".to_string())
+}
+
 pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> View {
     let pty_slot = stored(None::<Arc<PtySession>>);
+    let local_session = signal(0_u64);
+    let viewport_size = signal(DEFAULT_PTY_SIZE);
+    let term_status = signal(TerminalStatus::Running);
 
     let slot_ctrlc = pty_slot;
     let slot_restart = pty_slot;
+    let slot_banner_restart = pty_slot;
     let slot_clear = pty_slot;
-    let st_restart = st.clone();
     let st_pop = st.clone();
+    let st_title = st.clone();
     let st_title_cwd = cwd_override.clone();
 
     let mut tools: Vec<AnyElement> = vec![
@@ -46,7 +107,8 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         p.stop();
                     }
                 });
-                st_restart.terminal_session.update(|n| *n += 1);
+                term_status.set(TerminalStatus::Running);
+                local_session.update(|n| *n += 1);
             },
         )
         .into_element(),
@@ -81,12 +143,20 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(10.0))
                 .child(
                     view()
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(k::dot_tone("ok", 7.0))
+                        .flex_shrink(1.0)
+                        .child(
+                            k::status_badge_dynamic(
+                                move || term_status.get().tone(),
+                                move || term_status.get().badge_label(),
+                            )
+                            .test_id("term-status-badge"),
+                        )
                         .child(k::text_label(
                             "交互式终端（真 PTY · 原生 ANSI 渲染）",
                             12.0,
@@ -94,14 +164,15 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         ))
                         .child(
                             text(move || {
-                                if let Some(o) = &st_title_cwd {
-                                    k::sh(crate::timeline::truncate_chars(o, 40))
-                                } else {
-                                    k::sh("当前任务工作目录 / HOME")
-                                }
+                                let resolved =
+                                    resolve_terminal_cwd(&st_title, st_title_cwd.as_deref());
+                                k::sh(crate::timeline::truncate_chars(&resolved, 56))
                             })
                             .text_size(px(10.8))
-                            .text_color(t::text_muted()),
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::text_muted())
+                            .number_of_lines(1)
+                            .test_id("term-header-cwd"),
                         ),
                 )
                 .child(
@@ -109,6 +180,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
+                        .flex_none()
                         .children(tools),
                 ),
         )
@@ -116,20 +188,73 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
             card()
                 .flex_1()
                 .h_full()
+                .flex_col()
                 .overflow_hidden()
                 .bg(t::well())
                 .p(px(4.0))
-                .child(each(
+                .child(view().flex_1().h_full().overflow_hidden().child(each(
                     move || {
                         vec![format!(
                             "{}-{}",
                             st_sess_items.selected_id.get(),
-                            st_sess_items.terminal_session.get()
+                            local_session.get()
                         )]
                     },
                     |s: &String| s.clone(),
                     move |_key: ReadSignal<String>, _| -> AnyElement {
-                        build_pty_view(pty_slot, st_sess_row.clone(), cwd_for_row.clone())
+                        build_pty_view(
+                            pty_slot,
+                            st_sess_row.clone(),
+                            cwd_for_row.clone(),
+                            viewport_size,
+                            term_status,
+                        )
+                    },
+                )))
+                .child(when(
+                    move || !term_status.get().is_running(),
+                    move || {
+                        let tone_bg = term_status;
+                        let tone_bd = term_status;
+                        let tone_fg = term_status;
+                        let msg_sig = term_status;
+                        view()
+                            .w_full()
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .mt(px(4.0))
+                            .rounded(px(8.0))
+                            .bg(move || t::tone_bg(tone_bg.get().tone()))
+                            .border(px(1.0))
+                            .border_color(move || t::tone_color(tone_bd.get().tone()).opacity(0.28))
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .test_id("term-exit-banner")
+                            .child(
+                                text(move || k::sh(msg_sig.get().banner_message()))
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || t::tone_color(tone_fg.get().tone()))
+                                    .flex_1()
+                                    .number_of_lines(2),
+                            )
+                            .child(k::btn_small(
+                                "重启 Shell",
+                                k::BtnKind::Primary,
+                                "btn-term-banner-restart",
+                                move || {
+                                    slot_banner_restart.with(|s| {
+                                        if let Some(p) = s.take() {
+                                            p.stop();
+                                        }
+                                    });
+                                    term_status.set(TerminalStatus::Running);
+                                    local_session.update(|n| *n += 1);
+                                },
+                            ))
+                            .into_element()
                     },
                 )),
         )
@@ -139,22 +264,27 @@ fn build_pty_view(
     slot: Stored<Option<Arc<PtySession>>>,
     st: Store,
     cwd_override: Option<String>,
+    viewport_size: Signal<(u16, u16)>,
+    term_status: Signal<TerminalStatus>,
 ) -> AnyElement {
-    let cwd = cwd_override.unwrap_or_else(|| {
-        let eff = st.ledger.get().task.effective_cwd;
-        if !eff.is_empty() {
-            eff
-        } else {
-            std::env::var("HOME").unwrap_or_else(|_| "/".to_string())
+    let cwd = resolve_terminal_cwd(&st, cwd_override.as_deref());
+    let (init_cols, init_rows) = viewport_size.get_untracked();
+    let pty_opt = match pty_spawn(&cwd, init_cols, init_rows) {
+        Ok(p) => {
+            slot.with(|s| *s = Some(p.clone()));
+            term_status.set(TerminalStatus::Running);
+            Some(p)
         }
-    });
-    let pty_opt = pty_spawn(&cwd);
-    if let Some(p) = &pty_opt {
-        slot.with(|s| *s = Some(p.clone()));
-    } else {
-        slot.with(|s| *s = None);
-    }
+        Err(err) => {
+            slot.with(|s| *s = None);
+            term_status.set(TerminalStatus::SpawnFailed(err.to_string()));
+            None
+        }
+    };
     let pty_owned = stored(pty_opt);
+    let pty_tick = pty_owned;
+    let pty_resize = pty_owned;
+    let pty_input = pty_owned;
     cleanup(move || {
         pty_owned.with(|o| {
             if let Some(p) = o.take() {
@@ -164,15 +294,17 @@ fn build_pty_view(
     });
 
     let cref = component_ref::<Terminal>();
-    let slot_tick = slot;
     let cref_tick = cref;
     set_interval(Duration::from_millis(40), move || {
-        if let Some(p) = slot_tick.get() {
+        if let Some(p) = pty_tick.get() {
             let bytes = p.drain_output(400);
             if !bytes.is_empty()
                 && let Some(api) = cref_tick.api::<TerminalApi>()
             {
                 api.write_bytes(&bytes);
+            }
+            if !p.is_running() && term_status.get_untracked().is_running() {
+                term_status.set(TerminalStatus::Exited(p.exit_status()));
             }
         }
     });
@@ -180,11 +312,25 @@ fn build_pty_view(
     terminal()
         .w_full()
         .h_full()
+        .font_family(TERMINAL_FONT_FAMILY)
         .font_size(px(12.0))
         .line_height(px(17.0))
         .component_ref(&cref)
+        .on_resize(move |e: &TerminalEvent| {
+            if let TerminalEvent::Resize(cols, rows) = e {
+                let c = (*cols).min(u16::MAX as u32) as u16;
+                let r = (*rows).min(u16::MAX as u32) as u16;
+                let clamped = clamp_pty_size(c, r);
+                if viewport_size.get_untracked() != clamped {
+                    viewport_size.set(clamped);
+                }
+                if let Some(p) = pty_resize.get() {
+                    p.resize(clamped.0, clamped.1);
+                }
+            }
+        })
         .on_data(move |s: &SharedString| {
-            if let Some(p) = slot.get() {
+            if let Some(p) = pty_input.get() {
                 p.write(s.as_bytes());
             }
         })

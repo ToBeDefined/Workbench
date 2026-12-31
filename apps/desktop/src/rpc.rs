@@ -113,6 +113,13 @@ pub fn call_typed<T: DeserializeOwned>(
         .map_err(|e| RpcError::new("DECODE_ERROR", format!("{method} 响应解析失败: {e}")))
 }
 
+pub fn fetch_capabilities(
+    transport: &dyn RpcTransport,
+    timeout: Duration,
+) -> Result<workstation_protocol::CapabilityManifest, RpcError> {
+    call_typed(transport, "system.capabilities", json!({}), timeout)
+}
+
 struct UdsInner {
     socket_path: String,
     writer: Mutex<Option<UnixStream>>,
