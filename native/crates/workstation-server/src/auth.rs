@@ -122,7 +122,7 @@ impl AuthManager {
 
     pub async fn verify_token(&self, token: &str) -> Option<VerifiedToken> {
         let h = sha256_hex(token.as_bytes());
-        self.store.db.run(move |conn| -> anyhow::Result<Option<VerifiedToken>> {
+        self.store.db.read(move |conn| -> anyhow::Result<Option<VerifiedToken>> {
             let res = conn.query_row("SELECT scopes_json, principal_id, expires_at, revoked, jwk_thumbprint FROM auth_tokens WHERE token_hash=?1", rusqlite::params![h], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, i64>(3)?, r.get::<_, Option<String>>(4)?))
             }).ok();

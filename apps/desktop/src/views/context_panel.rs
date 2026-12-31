@@ -744,12 +744,15 @@ fn capsule_view(st: Store) -> View {
                             .flex_row()
                             .items_center()
                             .gap(px(8.0))
-                            .child(k::select_pills(
-                                &[("omp-rpc", "omp"), ("acp", "ACP Agent")],
-                                st.capsule_driver,
-                                move |v| st_cap.capsule_driver.set(v),
-                                "capsule-driver-",
-                            ))
+                            .child({
+                                let st_cap_opts = st_cap.clone();
+                                k::select_pills_dynamic(
+                                    move || st_cap_opts.driver_options(true),
+                                    st.capsule_driver,
+                                    move |v| st_cap.capsule_driver.set(v),
+                                    "capsule-driver-",
+                                )
+                            })
                             .child(k::btn_loading(
                                 "生成胶囊预览",
                                 "生成中…",

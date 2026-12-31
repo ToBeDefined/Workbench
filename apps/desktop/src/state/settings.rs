@@ -7,6 +7,7 @@ impl Store {
         }
         self.doctor_busy.set(true);
         self.doctor_error.set(String::new());
+        self.refresh_capabilities();
         self.rpc_silent::<DoctorReport, _>("doctor", json!({}), 12, |st, res| {
             st.doctor_busy.set(false);
             match res {

@@ -503,7 +503,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> RpcResult<Value> {
-        self.db.run(move |conn| -> anyhow::Result<Value> {
+        self.db.read(move |conn| -> anyhow::Result<Value> {
             let mut conds: Vec<String> = Vec::new();
             let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
             if !include_archived {
@@ -563,7 +563,7 @@ impl Store {
     pub async fn get_template(&self, id: &str) -> RpcResult<Option<Value>> {
         let id_c = id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<Option<Value>> {
+            .read(move |conn| -> anyhow::Result<Option<Value>> {
                 Ok(read_template_detail_conn(conn, &id_c)?.map(
                     |(template, versions)| json!({ "template": template, "versions": versions }),
                 ))
@@ -764,7 +764,7 @@ impl Store {
         note: Option<String>,
         expected_head_version: Option<i64>,
     ) -> RpcResult<Value> {
-        let row: Option<(String, String)> = self.db.run({
+        let row: Option<(String, String)> = self.db.read({
             let tid = template_id.to_string();
             move |conn| -> anyhow::Result<Option<(String, String)>> {
                 Ok(conn.query_row(
@@ -807,7 +807,7 @@ impl Store {
         let lim = limit.clamp(1, 50);
         let off = offset.max(0);
         self.db
-            .run(move |conn| -> anyhow::Result<Value> {
+            .read(move |conn| -> anyhow::Result<Value> {
                 let total: i64 = conn.query_row(
                     "SELECT COUNT(*) FROM workflow_template_versions WHERE template_id=?1",
                     params![tid],
@@ -826,7 +826,7 @@ impl Store {
         version: i64,
     ) -> RpcResult<Option<Value>> {
         let tid = template_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<Value>> {
+        self.db.read(move |conn| -> anyhow::Result<Option<Value>> {
             let row: Option<(String, String, String, i64)> = conn.query_row(
                 "SELECT spec_json, layout_json, note, created_at FROM workflow_template_versions WHERE template_id=?1 AND version=?2",
                 params![tid, version], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -939,7 +939,7 @@ impl Store {
         version: Option<i64>,
     ) -> RpcResult<(WorkflowSpec, i64)> {
         let tid = template_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<(WorkflowSpec, i64)> {
+        self.db.read(move |conn| -> anyhow::Result<(WorkflowSpec, i64)> {
             let row: Option<(i64, Option<String>, Option<String>, String)> = conn.query_row(
                 "SELECT head_version, published_spec_json, draft_json, name FROM workflow_templates WHERE id=?1",
                 params![tid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -999,7 +999,7 @@ impl Store {
     pub async fn list_workflow_graph_history(&self, task_id: &str, limit: i64) -> RpcResult<Value> {
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 100);
-        self.db.run(move |conn| -> anyhow::Result<Value> {
+        self.db.read(move |conn| -> anyhow::Result<Value> {
             let cur_gv: i64 = conn.query_row("SELECT workflow_graph_version FROM tasks WHERE id=?1", params![tid], |r| r.get(0)).unwrap_or(1);
             let mut stmt = conn.prepare(
                 "SELECT graph_version, previous_version, actor, reason, COALESCE(json_array_length(ops_json), 0), COALESCE(json_array_length(json_extract(spec_json, '$.nodes')), 0), created_at \
@@ -1025,7 +1025,7 @@ impl Store {
         graph_version: i64,
     ) -> RpcResult<Option<Value>> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<Value>> {
+        self.db.read(move |conn| -> anyhow::Result<Option<Value>> {
             let row: Option<(i64, String, String, String, i64)> = conn.query_row(
                 "SELECT previous_version, spec_json, actor, reason, created_at FROM workflow_graph_versions WHERE task_id=?1 AND graph_version=?2",
                 params![tid, graph_version], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),

@@ -68,7 +68,12 @@ fn mr_header(st: Store) -> View {
                 .child(k::select_pills(
                     crate::ui_copy::MR_STATE_FILTERS,
                     st.mr_state_filter,
-                    move |v| st_state.mr_state_filter.set(v),
+                    move |v| {
+                        st_state.mr_state_filter.set(v);
+                        if !st_state.mr_project_id.get().trim().is_empty() {
+                            st_state.load_gitlab_mrs();
+                        }
+                    },
                     "mr-state-",
                 ))
                 .child(k::btn_loading(
@@ -295,7 +300,14 @@ fn mr_detail_diff(st: Store) -> View {
                     st.mr_diff_sel,
                     st.mr_all_files,
                     st.mr_diff_layout,
-                    move || st_ref.load_gitlab_mrs(),
+                    move || {
+                        let iid = st_ref.mr_sel.get();
+                        if iid != 0 {
+                            st_ref.select_mr(iid);
+                        } else {
+                            st_ref.load_gitlab_mrs();
+                        }
+                    },
                     None,
                     st,
                     "mr-",

@@ -234,6 +234,8 @@ fn doctor_section(st: Store) -> View {
     let st_err_b = st.clone();
     let st_health_c = st.clone();
     let st_health_b = st.clone();
+    let st_cap_summary = st.clone();
+    let st_cap_refresh = st.clone();
     let st_rep_c = st.clone();
     let st_rep_items = st.clone();
 
@@ -247,7 +249,7 @@ fn doctor_section(st: Store) -> View {
                 .items_center()
                 .justify_between()
                 .child(k::text_label(
-                    "连接诊断 (Run Doctor · doctor + system.health)",
+                    "连接诊断 (Run Doctor · doctor + system.health + system.capabilities)",
                     12.0,
                     t::text_sec(),
                 ))
@@ -263,6 +265,14 @@ fn doctor_section(st: Store) -> View {
                                     .into_element()
                             },
                         ))
+                        .child(k::btn_small(
+                            "刷新能力清单",
+                            k::BtnKind::Ghost,
+                            "btn-refresh-capabilities",
+                            move || {
+                                st_cap_refresh.refresh_capabilities();
+                            },
+                        ))
                         .child(k::btn_small_loading(
                             "Run Doctor",
                             "诊断中…",
@@ -273,6 +283,19 @@ fn doctor_section(st: Store) -> View {
                                 st_run.run_doctor();
                             },
                         )),
+                ),
+        )
+        .child(
+            k::well()
+                .w_full()
+                .px(px(10.0))
+                .py(px(7.0))
+                .test_id("capability-discovery-status")
+                .child(
+                    text(move || k::sh(st_cap_summary.capabilities.get().summary_line()))
+                        .text_size(px(11.2))
+                        .font_family("SF Mono, Menlo, monospace")
+                        .text_color(t::text_sec()),
                 ),
         )
         .child(when(

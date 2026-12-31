@@ -49,12 +49,17 @@ impl Store {
             40,
             move |st, res| {
                 st.mr_loading.set(false);
-                if st.mr_project_id.get() != pid_check {
+                if st.mr_project_id.get().trim() != pid_check {
                     return;
                 }
                 match res {
                     Ok(r) => {
-                        let first_iid = r.mrs.first().map(|m| m.iid);
+                        let cur_sel = st.mr_sel.get();
+                        let next_iid = if cur_sel != 0 && r.mrs.iter().any(|m| m.iid == cur_sel) {
+                            Some(cur_sel)
+                        } else {
+                            r.mrs.first().map(|m| m.iid)
+                        };
                         let is_empty = r.mrs.is_empty();
                         st.mr_list.set(r.mrs);
                         st.mr_state.set(if is_empty {
@@ -62,7 +67,7 @@ impl Store {
                         } else {
                             LoadState::Ready(())
                         });
-                        if let Some(iid) = first_iid {
+                        if let Some(iid) = next_iid {
                             st.select_mr(iid);
                         } else {
                             st.mr_sel.set(0);
