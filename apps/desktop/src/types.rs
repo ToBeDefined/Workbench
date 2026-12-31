@@ -395,6 +395,23 @@ pub struct DiffFile {
     pub additions: i64,
     #[serde(default)]
     pub deletions: i64,
+    #[serde(default)]
+    pub staged: bool,
+    #[serde(default)]
+    pub unstaged: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffReviewComment {
+    #[serde(default, deserialize_with = "nd")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub path: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub line_range: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub body: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

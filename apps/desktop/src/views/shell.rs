@@ -421,6 +421,7 @@ fn detached_windows(st: Store) -> AnyElement {
                                     None,
                                     st_arg,
                                     "win-",
+                                    true,
                                 ))
                                 .into_element()
                         }

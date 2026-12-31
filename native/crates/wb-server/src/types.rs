@@ -210,6 +210,10 @@ pub struct DiffFileEntry {
     pub new_content: String,
     pub additions: i64,
     pub deletions: i64,
+    #[serde(default)]
+    pub staged: bool,
+    #[serde(default)]
+    pub unstaged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

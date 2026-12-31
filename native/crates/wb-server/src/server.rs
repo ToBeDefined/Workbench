@@ -771,6 +771,48 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             Ok(json!({ "files": files, "patch": patch, "summary": summary }))
         }
 
+        "repo.stage" => {
+            need_scope(auth, "local:control")?;
+            let path = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
+            let cwd = if let Some(tid) = params.get("taskId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let t = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+                t.effective_cwd
+            } else if let Some(c) = params.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                c.to_string()
+            } else {
+                return Err(RpcError::invalid("taskId or cwd required"));
+            };
+            crate::gitops::repo_stage(Path::new(&cwd), path).await
+        }
+
+        "repo.unstage" => {
+            need_scope(auth, "local:control")?;
+            let path = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
+            let cwd = if let Some(tid) = params.get("taskId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let t = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+                t.effective_cwd
+            } else if let Some(c) = params.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                c.to_string()
+            } else {
+                return Err(RpcError::invalid("taskId or cwd required"));
+            };
+            crate::gitops::repo_unstage(Path::new(&cwd), path).await
+        }
+
+        "repo.discard" => {
+            need_scope(auth, "local:control")?;
+            let path = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
+            let (cwd, protected_paths) = if let Some(tid) = params.get("taskId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let t = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+                (t.effective_cwd, t.protected_paths)
+            } else if let Some(c) = params.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                (c.to_string(), Vec::new())
+            } else {
+                return Err(RpcError::invalid("taskId or cwd required"));
+            };
+            crate::gitops::repo_discard(Path::new(&cwd), path, &protected_paths).await
+        }
+
         "gitlab.listMrs" => {
             need_scope(auth, "local:read")?;
             let pid = params.get("projectId").or_else(|| params.get("project")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("projectId required"))?;
@@ -781,8 +823,8 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             need_scope(auth, "local:read")?;
             let pid = params.get("projectId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("projectId required"))?;
             let iid = params.get("iid").and_then(Value::as_i64).ok_or_else(|| RpcError::invalid("iid required"))?;
-            let files = state.gitlab.get_mr_diff_files(pid, iid).await?;
-            Ok(json!({ "files": files, "count": files.len() }))
+            let (files, patch, summary) = state.gitlab.get_mr_diff(pid, iid).await?;
+            Ok(json!({ "files": files, "count": files.len(), "patch": patch, "summary": summary }))
         }
 
         "gitlab.createDraftMr" => {
