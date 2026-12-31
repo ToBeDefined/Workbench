@@ -32,6 +32,7 @@ lint: fmt-check
 			PYTHONPYCACHEPREFIX="$$pycache_dir" python3 -m py_compile "$$f"; \
 		done < <(git ls-files -z "*.py") \
 	'
+	bash scripts/lint-workflows.sh
 
 install-hooks:
 	chmod +x .githooks/pre-commit
@@ -45,6 +46,7 @@ test: build
 	python3 clients/tern-plugin/scripts/verify.py --mode smoke
 
 preflight: fmt-check
+	bash scripts/lint-workflows.sh
 	bash scripts/architecture-guard.sh
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core -p workstation-ui-kit --all-targets --locked -- -D warnings
