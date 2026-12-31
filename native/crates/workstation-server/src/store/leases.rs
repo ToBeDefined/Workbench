@@ -42,13 +42,7 @@ impl Store {
     pub async fn list_registered_workspace_roots(&self) -> Vec<String> {
         self.db.read(move |conn| -> anyhow::Result<Vec<String>> {
             let mut stmt = conn.prepare(
-                "SELECT DISTINCT path FROM (
-                    SELECT cwd AS path FROM tasks WHERE cwd IS NOT NULL AND TRIM(cwd) != ''
-                    UNION
-                    SELECT effective_cwd AS path FROM tasks WHERE effective_cwd IS NOT NULL AND TRIM(effective_cwd) != ''
-                    UNION
-                    SELECT root_path AS path FROM pool_slots WHERE root_path IS NOT NULL AND TRIM(root_path) != ''
-                )"
+                "SELECT DISTINCT root_path FROM pool_slots WHERE root_path IS NOT NULL AND TRIM(root_path) != ''"
             )?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             let mut out = Vec::new();
