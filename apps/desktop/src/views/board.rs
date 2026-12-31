@@ -62,11 +62,12 @@ pub fn board_view(st: Store) -> View {
 }
 
 fn stat_cards_row(st: Store) -> View {
-    let cards: [(
-        &str,
+    type StatCardSpec<'a> = (
+        &'a str,
         fn(&crate::types::OverviewStats) -> i64,
         fn(&crate::theme::Palette) -> u32,
-    ); 4] = [
+    );
+    let cards: [StatCardSpec<'_>; 4] = [
         ("进行中任务", |s| s.active_tasks, |p| p.accent_soft),
         ("待裁决门禁", |s| s.open_gates, |p| p.warn),
         ("已完成交付", |s| s.done_tasks, |p| p.ok_soft),
@@ -175,8 +176,7 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
 
     let mut right: Vec<AnyElement> = Vec::new();
     if !item.gate_id.is_empty() {
-        let groups =
-            crate::ui_copy::partition_gate_choices(&item.risk_class, &item.choices, None);
+        let groups = crate::ui_copy::partition_gate_choices(&item.risk_class, &item.choices, None);
         for action in groups.immediate.into_iter().take(3) {
             let cid = action.id;
             let st_g = st.clone();

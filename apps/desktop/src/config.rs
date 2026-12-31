@@ -122,7 +122,7 @@ fn write_private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
         f.write_all(data)?;
         f.sync_all()?;
         let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(unix))]
     {

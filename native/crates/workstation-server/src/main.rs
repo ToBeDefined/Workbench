@@ -1,16 +1,46 @@
 use std::path::PathBuf;
-use workstation_server::server::start_server;
 use workstation_server::ServerConfig;
+use workstation_server::server::start_server;
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+fn arg_values(args: &[String], flag: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag
+            && let Some(v) = args.get(i + 1)
+        {
+            if !v.trim().is_empty() {
+                out.push(PathBuf::from(v.trim()));
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    if let Ok(env_roots) = std::env::var("WORKSTATION_ALLOWED_WORKSPACE_ROOTS") {
+        for p in std::env::split_paths(&env_roots) {
+            if !p.as_os_str().is_empty() {
+                out.push(p);
+            }
+        }
+    }
+    out
 }
 
 fn default_home() -> PathBuf {
-    std::env::var("WORKSTATION_HOME").map(PathBuf::from).unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-        PathBuf::from(home).join(".workstation")
-    })
+    std::env::var("WORKSTATION_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+            PathBuf::from(home).join(".workstation")
+        })
 }
 
 fn build_runtime() -> tokio::runtime::Runtime {
@@ -24,14 +54,25 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sub = args.first().map(|s| s.as_str()).unwrap_or("serve");
 
-    let home = arg_value(&args, "--home").map(PathBuf::from).unwrap_or_else(default_home);
-    let socket = arg_value(&args, "--socket").map(PathBuf::from).or_else(|| {
-        std::env::var("WORKSTATION_CORE_SOCKET").ok().map(PathBuf::from)
-    }).unwrap_or_else(|| home.join("workstation.sock"));
+    let home = arg_value(&args, "--home")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_home);
+    let socket = arg_value(&args, "--socket")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("WORKSTATION_CORE_SOCKET")
+                .ok()
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| home.join("workstation.sock"));
 
     match sub {
         "schema" => {
-            println!("{}", serde_json::to_string_pretty(&workstation_server::types::export_json_schemas()).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&workstation_server::types::export_json_schemas())
+                    .unwrap_or_default()
+            );
             return;
         }
         "acp-stdio" => {
@@ -39,9 +80,19 @@ fn main() {
             unsafe {
                 std::env::set_var("WORKSTATION_CORE_SOCKET", &socket);
             }
-            let cwd = arg_value(&args, "--cwd").or_else(|| std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned())).unwrap_or_else(|| "/tmp".into());
+            let cwd = arg_value(&args, "--cwd")
+                .or_else(|| {
+                    std::env::current_dir()
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| "/tmp".into());
             let rt = build_runtime();
-            if let Err(e) = rt.block_on(workstation_server::acp_stdio::run_acp_stdio(socket.clone(), cwd, "omp-rpc".to_string())) {
+            if let Err(e) = rt.block_on(workstation_server::acp_stdio::run_acp_stdio(
+                socket.clone(),
+                cwd,
+                "omp-rpc".to_string(),
+            )) {
                 eprintln!("acp-stdio error: {}", e);
                 std::process::exit(1);
             }
@@ -49,7 +100,9 @@ fn main() {
         }
         "stdio-bridge" => {
             let rt = build_runtime();
-            rt.block_on(workstation_server::bridge::run_stdio_bridge(socket.to_string_lossy().into_owned()));
+            rt.block_on(workstation_server::bridge::run_stdio_bridge(
+                socket.to_string_lossy().into_owned(),
+            ));
             return;
         }
         "serve" | "start" => {}
@@ -72,6 +125,7 @@ fn main() {
         tls_key,
         remote_enabled: remote,
         totp_secret_hex: arg_value(&args, "--totp-secret-hex"),
+        allowed_workspace_roots: arg_values(&args, "--allow-workspace-root"),
         ..Default::default()
     };
 

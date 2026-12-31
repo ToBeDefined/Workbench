@@ -235,10 +235,7 @@ impl Store {
                 st.diff_review_sending.set(false);
                 match res {
                     Ok(v) => {
-                        let status = v
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .unwrap_or("ok");
+                        let status = v.get("status").and_then(Value::as_str).unwrap_or("ok");
                         st.diff_review_queue.set(Vec::new());
                         if used_draft {
                             st.diff_review_input.set(String::new());

@@ -68,7 +68,11 @@ impl Store {
                     st.gl_status.set(format!(
                         "{}（Token 状态：{}）",
                         crate::ui_copy::GITLAB_SAVED_NOTICE,
-                        if cfg.has_token { "已配置" } else { "未配置" }
+                        if cfg.has_token {
+                            "已配置"
+                        } else {
+                            "未配置"
+                        }
                     ));
                     st.gitlab_config.set(cfg);
                 }
@@ -148,9 +152,9 @@ impl Store {
                             .to_string(),
                     );
                 }
-                Ok(Err(e)) => st
-                    .mint_status
-                    .set(format!("签发失败（需在本机且 workstation-server 运行中）: {e}")),
+                Ok(Err(e)) => st.mint_status.set(format!(
+                    "签发失败（需在本机且 workstation-server 运行中）: {e}"
+                )),
                 Err(e) => st.mint_status.set(format!("签发异常: {e}")),
             }
         });

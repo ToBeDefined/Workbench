@@ -20,7 +20,11 @@ pub enum AppError {
 
 impl AppError {
     pub fn infra(code: &str, message: impl Into<String>, retryable: bool) -> Self {
-        Self::Infra { code: code.to_string(), message: message.into(), retryable }
+        Self::Infra {
+            code: code.to_string(),
+            message: message.into(),
+            retryable,
+        }
     }
 
     pub fn storage_busy() -> Self {
@@ -58,7 +62,9 @@ impl AppError {
 }
 
 impl From<DomainError> for AppError {
-    fn from(d: DomainError) -> Self { Self::Domain(d) }
+    fn from(d: DomainError) -> Self {
+        Self::Domain(d)
+    }
 }
 
 impl std::fmt::Display for AppError {

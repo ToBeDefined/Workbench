@@ -14,8 +14,7 @@ pub const POOL_PATH_PLACEHOLDER: &str = "输入本地工程目录路径，例如
 pub const POOL_IMPORT_EMPTY_NOTICE: &str = "请输入要导入的本地工程目录路径";
 pub const WORKFLOW_SCHEME_PLACEHOLDER: &str = "例如 MyApp";
 
-pub const DPOP_DESCRIPTION: &str =
-    "设备私钥仅保存在本机受保护目录中，远程 Token 与设备公钥指纹绑定（沿用既有设备密钥，已签发 Token 继续有效）。";
+pub const DPOP_DESCRIPTION: &str = "设备私钥仅保存在本机受保护目录中，远程 Token 与设备公钥指纹绑定（沿用既有设备密钥，已签发 Token 继续有效）。";
 pub const GITLAB_DESCRIPTION: &str =
     "凭证仅以受保护方式保存在本机服务端，仅允许在本机连接下修改凭证。";
 pub const GITLAB_SAVED_NOTICE: &str = "GitLab 配置已保存。";
@@ -135,7 +134,9 @@ pub fn gate_choice_scope_hint(choice_id: &str) -> &'static str {
         }
         "allow_session" | "allow_for_session" => "在当前会话期间自动放行同类操作",
         "allow_workspace" | "allow_project" => "在当前工程目录下自动放行同类操作",
-        "allow_always" | "always_allow" | "always" => "后续所有任务中的同类操作均自动放行，请谨慎授权",
+        "allow_always" | "always_allow" | "always" => {
+            "后续所有任务中的同类操作均自动放行，请谨慎授权"
+        }
         _ => "扩大当前门禁的自动授权范围，请确认后选择",
     }
 }
@@ -228,16 +229,16 @@ pub fn partition_gate_choices(
     let high_risk = is_high_or_critical_risk(risk_class);
 
     // Promote recommended choice to front only if it is NOT a broad auto-allow on a high/critical gate.
-    if let Some(rec) = recommended {
-        if let Some(pos) = choices.iter().position(|c| c.id == rec || c.label == rec) {
-            let candidate = &choices[pos];
-            let candidate_label = gate_choice_label(&candidate.id, Some(&candidate.label));
-            if !(high_risk && is_broad_auto_allow(&candidate.id, &candidate_label))
-                && !is_deny_choice(&candidate.id, &candidate_label)
-            {
-                let rc = choices.remove(pos);
-                choices.insert(0, rc);
-            }
+    if let Some(rec) = recommended
+        && let Some(pos) = choices.iter().position(|c| c.id == rec || c.label == rec)
+    {
+        let candidate = &choices[pos];
+        let candidate_label = gate_choice_label(&candidate.id, Some(&candidate.label));
+        if !(high_risk && is_broad_auto_allow(&candidate.id, &candidate_label))
+            && !is_deny_choice(&candidate.id, &candidate_label)
+        {
+            let rc = choices.remove(pos);
+            choices.insert(0, rc);
         }
     }
 
@@ -311,13 +312,12 @@ pub fn partition_gate_choices(
         if let Some(pos) = choices.iter().position(|c| {
             let lbl = gate_choice_label(&c.id, Some(&c.label));
             is_single_use_allow(&c.id, &lbl)
-        }) {
-            if pos > 0 {
-                let first_lbl = gate_choice_label(&choices[0].id, Some(&choices[0].label));
-                if is_broad_auto_allow(&choices[0].id, &first_lbl) {
-                    let sa = choices.remove(pos);
-                    choices.insert(0, sa);
-                }
+        }) && pos > 0
+        {
+            let first_lbl = gate_choice_label(&choices[0].id, Some(&choices[0].label));
+            if is_broad_auto_allow(&choices[0].id, &first_lbl) {
+                let sa = choices.remove(pos);
+                choices.insert(0, sa);
             }
         }
 

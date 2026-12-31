@@ -33,10 +33,10 @@ pub fn summarize_args(v: &Value, max: usize) -> String {
             "query",
             "url",
         ] {
-            if let Some(s) = m.get(k).and_then(Value::as_str) {
-                if !s.trim().is_empty() {
-                    return truncate_chars(s.trim(), max);
-                }
+            if let Some(s) = m.get(k).and_then(Value::as_str)
+                && !s.trim().is_empty()
+            {
+                return truncate_chars(s.trim(), max);
             }
         }
     }
@@ -85,6 +85,9 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     ts,
                     seq,
                     state: $state.to_string(),
+                    checkpoint_id: String::new(),
+                    attempt: 0,
+                    tree_hash: String::new(),
                 })
             };
         }
@@ -172,20 +175,20 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                         .unwrap_or(&Value::Null),
                     220,
                 );
-                if !id.is_empty() {
-                    if let Some(idx) = tool_pos.remove(id) {
-                        if let Some(item) = items.get_mut(idx) {
-                            item.state = if is_err {
-                                "failed".into()
-                            } else {
-                                "done".into()
-                            };
-                            if is_err && !preview.is_empty() {
-                                item.text = format!("{}\n{}", item.text, preview);
-                            }
+                if !id.is_empty()
+                    && let Some(idx) = tool_pos.remove(id)
+                {
+                    if let Some(item) = items.get_mut(idx) {
+                        item.state = if is_err {
+                            "failed".into()
+                        } else {
+                            "done".into()
+                        };
+                        if is_err && !preview.is_empty() {
+                            item.text = format!("{}\n{}", item.text, preview);
                         }
-                        continue;
                     }
+                    continue;
                 }
                 if is_err {
                     let tn = if str_of("toolName").is_empty() {
@@ -210,10 +213,10 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     .and_then(Value::as_str)
                     .unwrap_or_else(|| str_of("summary"));
                 let mut vstatus = str_of("status");
-                if vstatus.is_empty() {
-                    if let Some(v) = ver {
-                        vstatus = v.get("status").and_then(Value::as_str).unwrap_or("");
-                    }
+                if vstatus.is_empty()
+                    && let Some(v) = ver
+                {
+                    vstatus = v.get("status").and_then(Value::as_str).unwrap_or("");
                 }
                 let passed = vstatus == "passed" || vstatus == "succeeded";
                 emit!(
@@ -302,6 +305,55 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     "done",
                 );
             }
+            "checkpoint_created" => {
+                let cp_id = str_of("id").to_string();
+                let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let th = str_of("treeHash").to_string();
+                let short_th: String = th.chars().take(12).collect();
+                items.push(TimelineItem {
+                    kind: "checkpoint".to_string(),
+                    title: format!("第 {} 轮快照检查点", attempt),
+                    text: if short_th.is_empty() {
+                        cp_id.clone()
+                    } else {
+                        format!("treeHash {} · {}", short_th, cp_id)
+                    },
+                    tone: "accent".to_string(),
+                    icon: "history".to_string(),
+                    ts,
+                    seq,
+                    state: "ready".to_string(),
+                    checkpoint_id: cp_id,
+                    attempt,
+                    tree_hash: th,
+                });
+            }
+            "workspace_rewound" => {
+                let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let th = first_non_empty(&[str_of("restoredTreeHash"), str_of("treeHash")]);
+                let short_th: String = th.chars().take(12).collect();
+                let removed_n = pl
+                    .get("removedFiles")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let summary = if removed_n > 0 {
+                    format!(
+                        "已恢复至第 {} 轮前快照（treeHash {}，清理 {} 个新增文件）",
+                        attempt, short_th, removed_n
+                    )
+                } else {
+                    format!("已恢复至第 {} 轮前快照（treeHash {}）", attempt, short_th)
+                };
+                emit!(
+                    "rewind",
+                    format!("工作区已回退（第 {} 轮）", attempt),
+                    summary,
+                    "ok",
+                    "history",
+                    "done",
+                );
+            }
             _ => {}
         }
     }
@@ -313,7 +365,7 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
 }
 
 pub fn split_verify_commands(text: &str) -> Vec<String> {
-    text.split(|c: char| c == '\n' || c == ';' || c == '\r')
+    text.split(['\n', ';', '\r'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
@@ -327,11 +379,11 @@ pub fn build_mobile_steps_from_text(assert_text: &str, steps_text: &str) -> Vec<
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if line.starts_with('{') {
-            if let Ok(v) = serde_json::from_str::<Value>(line) {
-                steps.push(v);
-                continue;
-            }
+        if line.starts_with('{')
+            && let Ok(v) = serde_json::from_str::<Value>(line)
+        {
+            steps.push(v);
+            continue;
         }
         if let Some((verb, arg)) = line.split_once(':') {
             let verb = verb.trim();
@@ -383,7 +435,7 @@ pub fn driver_label(driver: &str) -> String {
         match driver {
             "omp-rpc" => "omp-rpc".to_string(),
             "acp" => "ACP".to_string(),
-            other if other.is_empty() => "默认 Harness".to_string(),
+            "" => "默认 Harness".to_string(),
             other => other.to_string(),
         }
     }

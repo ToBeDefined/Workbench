@@ -22,7 +22,7 @@ pub struct RpcError {
     pub message: String,
     pub reason_code: String,
     pub retryable: bool,
-    pub details: serde_json::Value,
+    pub details: Box<serde_json::Value>,
 }
 
 impl RpcError {
@@ -33,7 +33,7 @@ impl RpcError {
             message: message.into(),
             reason_code: String::new(),
             retryable: false,
-            details: serde_json::Value::Null,
+            details: Box::new(serde_json::Value::Null),
         }
     }
 
@@ -60,7 +60,7 @@ impl RpcError {
                 .unwrap_or("")
                 .to_string(),
             retryable: v.get("retryable").and_then(Value::as_bool).unwrap_or(false),
-            details: v.get("details").cloned().unwrap_or(Value::Null),
+            details: Box::new(v.get("details").cloned().unwrap_or(Value::Null)),
         }
     }
 
@@ -139,13 +139,7 @@ impl UdsClient {
         on_push: PushCallback,
         on_open: Arc<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
-        Self::new_with_error(
-            socket_path,
-            on_status,
-            on_push,
-            on_open,
-            Arc::new(|_| {}),
-        )
+        Self::new_with_error(socket_path, on_status, on_push, on_open, Arc::new(|_| {}))
     }
 
     pub fn new_with_error(
@@ -243,7 +237,7 @@ fn sleep_until_closed(weak: &std::sync::Weak<UdsInner>, dur: Duration) -> bool {
         std::thread::sleep(rem.min(Duration::from_millis(40)));
     }
     weak.upgrade()
-        .map_or(true, |inner| inner.closed.load(Ordering::SeqCst))
+        .is_none_or(|inner| inner.closed.load(Ordering::SeqCst))
 }
 
 impl Drop for UdsClient {
@@ -341,18 +335,18 @@ impl UdsInner {
                     .map(str::to_string)
                     .or_else(|| id.as_i64().map(|n| n.to_string()))
             });
-            if let Some(id) = id_opt {
-                if obj.contains_key("result") || obj.contains_key("error") {
-                    let ch = self.pending.lock().unwrap().remove(&id);
-                    if let Some(ch) = ch {
-                        if let Some(err_v) = obj.get("error").filter(|v| !v.is_null()) {
-                            let _ = ch.send(Err(RpcError::from_wire(err_v)));
-                        } else {
-                            let _ = ch.send(Ok(obj.get("result").cloned().unwrap_or(Value::Null)));
-                        }
+            if let Some(id) = id_opt
+                && (obj.contains_key("result") || obj.contains_key("error"))
+            {
+                let ch = self.pending.lock().unwrap().remove(&id);
+                if let Some(ch) = ch {
+                    if let Some(err_v) = obj.get("error").filter(|v| !v.is_null()) {
+                        let _ = ch.send(Err(RpcError::from_wire(err_v)));
+                    } else {
+                        let _ = ch.send(Ok(obj.get("result").cloned().unwrap_or(Value::Null)));
                     }
-                    return;
                 }
+                return;
             }
             let channel = obj
                 .get("channel")
@@ -827,7 +821,7 @@ async fn run_authenticated_session(
         "params": { "token": token, "dpop": shared.dpop.proof("WS", &shared.htu), "htu": shared.htu },
     })
     .to_string();
-    sink.send(Message::Text(login_frame.into()))
+    sink.send(Message::Text(login_frame))
         .await
         .map_err(|e| format!("auth.login send failed: {e}"))?;
 
@@ -838,20 +832,25 @@ async fn run_authenticated_session(
                 let msg = msg.ok_or_else(|| "WSS closed during auth".to_string())?.map_err(|e| e.to_string())?;
                 match msg {
                     Message::Text(text) => {
-                        if let Some(v) = parse_ws_text(&text) {
-                            if v.get("id").and_then(Value::as_str) == Some(login_id.as_str()) {
-                                if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
-                                    return Err(format!("WSS auth.login failed: {err}"));
-                                }
-                                let result = v.get("result").cloned().unwrap_or(json!({}));
-                                let scopes: Vec<String> = result
-                                    .get("scopes")
-                                    .and_then(Value::as_array)
-                                    .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                                    .unwrap_or_default();
-                                *shared.scopes.lock().unwrap() = scopes;
-                                break true;
+                        if let Some(v) = parse_ws_text(&text)
+                            && v.get("id").and_then(Value::as_str) == Some(login_id.as_str())
+                        {
+                            if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+                                return Err(format!("WSS auth.login failed: {err}"));
                             }
+                            let result = v.get("result").cloned().unwrap_or(json!({}));
+                            let scopes: Vec<String> = result
+                                .get("scopes")
+                                .and_then(Value::as_array)
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(str::to_string)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            *shared.scopes.lock().unwrap() = scopes;
+                            break true;
                         }
                     }
                     Message::Ping(p) => {
@@ -927,7 +926,7 @@ async fn run_authenticated_session(
                             }
                         });
                         let frame = json!({ "id": id, "method": method, "params": params }).to_string();
-                        if sink.send(Message::Text(frame.into())).await.is_err() {
+                        if sink.send(Message::Text(frame)).await.is_err() {
                             if let Some(p) = pending.remove(&id) {
                                 let _ = p.tx.send(Err(RpcError::new("BRIDGE_WRITE_FAILED", "WSS 发送失败")));
                             }
@@ -941,7 +940,7 @@ async fn run_authenticated_session(
                 }
             }
             _ = ping_interval.tick() => {
-                if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if sink.send(Message::Ping(Vec::new())).await.is_err() {
                     break Err("WSS ping failed".to_string());
                 }
             }
@@ -985,18 +984,17 @@ fn handle_ws_value(shared: &Arc<WsShared>, v: &Value, pending: &mut HashMap<Stri
             .map(str::to_string)
             .or_else(|| id.as_i64().map(|n| n.to_string()))
     });
-    if let Some(id) = id_opt {
-        if v.get("result").is_some() || v.get("error").map(|e| !e.is_null()).unwrap_or(false) {
-            if let Some(p) = pending.remove(&id) {
-                if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
-                    let _ = p.tx.send(Err(RpcError::from_wire(err)));
-                } else {
-                    let _ =
-                        p.tx.send(Ok(v.get("result").cloned().unwrap_or(Value::Null)));
-                }
-                return;
-            }
+    if let Some(id) = id_opt
+        && (v.get("result").is_some() || v.get("error").map(|e| !e.is_null()).unwrap_or(false))
+        && let Some(p) = pending.remove(&id)
+    {
+        if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+            let _ = p.tx.send(Err(RpcError::from_wire(err)));
+        } else {
+            let _ =
+                p.tx.send(Ok(v.get("result").cloned().unwrap_or(Value::Null)));
         }
+        return;
     }
     if let Some(obj) = v.as_object() {
         let channel = obj

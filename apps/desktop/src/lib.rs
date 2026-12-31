@@ -1,11 +1,12 @@
 pub mod config;
 pub mod display;
 pub mod dpop;
+pub mod notify;
 pub mod pty;
 pub mod rpc;
 pub mod state;
-pub mod studio_model;
 pub mod store_logic;
+pub mod studio_model;
 pub mod theme;
 pub mod timeline;
 pub mod types;

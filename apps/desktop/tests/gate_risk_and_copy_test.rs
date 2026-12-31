@@ -216,11 +216,23 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
     let screen = all_screen_text(&app);
 
     // 1. High-risk gate card: immediate decision pair visible, broader auto-allow & tech details collapsed
-    assert!(screen.contains("高风险操作"), "expected risk badge; screen={screen}");
-    assert!(screen.contains("批准一次"), "expected single-use approve; screen={screen}");
+    assert!(
+        screen.contains("高风险操作"),
+        "expected risk badge; screen={screen}"
+    );
+    assert!(
+        screen.contains("批准一次"),
+        "expected single-use approve; screen={screen}"
+    );
     assert!(screen.contains("拒绝"), "expected deny; screen={screen}");
-    assert!(screen.contains("更多授权选项"), "expected disclosure toggle; screen={screen}");
-    assert!(screen.contains("技术详情"), "expected tech details toggle; screen={screen}");
+    assert!(
+        screen.contains("更多授权选项"),
+        "expected disclosure toggle; screen={screen}"
+    );
+    assert!(
+        screen.contains("技术详情"),
+        "expected tech details toggle; screen={screen}"
+    );
     assert!(
         !screen.contains("本任务内同类自动允许"),
         "broad auto-allow must be hidden behind disclosure menu; screen={screen}"
@@ -235,9 +247,18 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
     );
 
     // 2. Resolved gate timeline uses localized labels and never leaks raw allow_once
-    assert!(screen.contains("选择：批准一次"), "expected ui_copy fallback label; screen={screen}");
-    assert!(screen.contains("选择：仅本次放行"), "expected server choiceLabel; screen={screen}");
-    assert!(!screen.contains("allow_once"), "raw allow_once leaked to UI; screen={screen}");
+    assert!(
+        screen.contains("选择：批准一次"),
+        "expected ui_copy fallback label; screen={screen}"
+    );
+    assert!(
+        screen.contains("选择：仅本次放行"),
+        "expected server choiceLabel; screen={screen}"
+    );
+    assert!(
+        !screen.contains("allow_once"),
+        "raw allow_once leaked to UI; screen={screen}"
+    );
 
     // 3. Default surfaces have zero banned internal copy
     for banned in [
@@ -251,7 +272,10 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
         "0600",
         "开启 FPS 性能面板",
     ] {
-        assert!(!screen.contains(banned), "banned string {banned:?} leaked on default task screen");
+        assert!(
+            !screen.contains(banned),
+            "banned string {banned:?} leaked on default task screen"
+        );
     }
 
     // 4. Expand 技术详情 and verify rev/digest appear
@@ -259,16 +283,28 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
         .expect("press tech details toggle");
     advance(&mut app, 150);
     let screen_tech = all_screen_text(&app);
-    assert!(screen_tech.contains("修订版本：rev 1"), "expected rev 1 when expanded; screen={screen_tech}");
-    assert!(screen_tech.contains("操作摘要：sha256:abcde"), "expected digest when expanded; screen={screen_tech}");
+    assert!(
+        screen_tech.contains("修订版本：rev 1"),
+        "expected rev 1 when expanded; screen={screen_tech}"
+    );
+    assert!(
+        screen_tech.contains("操作摘要：sha256:abcde"),
+        "expected digest when expanded; screen={screen_tech}"
+    );
 
     // 5. Expand 更多授权选项 and select broader auto-allow
     app.press("id:gate-gate_push_1-more-options")
         .expect("press more options disclosure");
     advance(&mut app, 150);
     let screen_more = all_screen_text(&app);
-    assert!(screen_more.contains("本任务内同类自动允许"), "expected broad choice in menu; screen={screen_more}");
-    assert!(screen_more.contains("在当前任务结束前"), "expected scope description; screen={screen_more}");
+    assert!(
+        screen_more.contains("本任务内同类自动允许"),
+        "expected broad choice in menu; screen={screen_more}"
+    );
+    assert!(
+        screen_more.contains("在当前任务结束前"),
+        "expected scope description; screen={screen_more}"
+    );
 
     app.press("id:gate-gate_push_1-allow_for_task")
         .expect("select broad auto-allow from disclosure menu");
@@ -306,10 +342,22 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
         "MR list should load"
     );
     let screen_mr = all_screen_text(&app);
-    assert!(screen_mr.contains("进行中"), "expected localized opened MR state; screen={screen_mr}");
-    assert!(screen_mr.contains("已合并"), "expected localized merged MR state; screen={screen_mr}");
-    assert!(!screen_mr.contains("opened"), "raw MR state 'opened' leaked; screen={screen_mr}");
-    assert!(!screen_mr.contains("merged"), "raw MR state 'merged' leaked; screen={screen_mr}");
+    assert!(
+        screen_mr.contains("进行中"),
+        "expected localized opened MR state; screen={screen_mr}"
+    );
+    assert!(
+        screen_mr.contains("已合并"),
+        "expected localized merged MR state; screen={screen_mr}"
+    );
+    assert!(
+        !screen_mr.contains("opened"),
+        "raw MR state 'opened' leaked; screen={screen_mr}"
+    );
+    assert!(
+        !screen_mr.contains("merged"),
+        "raw MR state 'merged' leaked; screen={screen_mr}"
+    );
 
     // 7. Check Pool tab has zero FutuClient1 / /Users/tbd paths
     app.press("资源与设备").expect("open pool tab");
@@ -332,7 +380,16 @@ fn high_risk_gate_disclosure_technical_details_copy_and_dev_diagnostics() {
         .expect("enable developer diagnostics");
     advance(&mut app, 150);
     let screen_settings_on = all_screen_text(&app);
-    assert!(screen_settings_on.contains("开启 FPS 性能面板"), "expected FPS button when dev diagnostics enabled");
-    assert!(screen_settings_on.contains("workstation-desktop 1.0.0"), "expected engine build details when dev diagnostics enabled");
-    assert!(screen_settings_on.contains("本地 UDS 路径"), "expected UDS path row when dev diagnostics enabled");
+    assert!(
+        screen_settings_on.contains("开启 FPS 性能面板"),
+        "expected FPS button when dev diagnostics enabled"
+    );
+    assert!(
+        screen_settings_on.contains("workstation-desktop 1.0.0"),
+        "expected engine build details when dev diagnostics enabled"
+    );
+    assert!(
+        screen_settings_on.contains("本地 UDS 路径"),
+        "expected UDS path row when dev diagnostics enabled"
+    );
 }

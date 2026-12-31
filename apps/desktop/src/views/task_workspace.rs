@@ -298,7 +298,7 @@ fn node_colors(
 fn pipeline_rail(st: Store) -> View {
     use crate::store_logic::{PIPELINE_STAGE_LABELS, StageState};
     let mut row = view().flex_row().items_center();
-    for i in 0..4 {
+    for (i, label) in PIPELINE_STAGE_LABELS.iter().enumerate() {
         if i > 0 {
             let st_conn = st.clone();
             row = row.child(view().w(px(26.0)).h(px(2.0)).rounded_full().mx(px(8.0)).bg(
@@ -344,7 +344,7 @@ fn pipeline_rail(st: Store) -> View {
                         ),
                 )
                 .child(
-                    text(PIPELINE_STAGE_LABELS[i].to_string())
+                    text((*label).to_string())
                         .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || match pipeline_now(&st_lbl)[i] {
@@ -468,17 +468,42 @@ fn changes_tab(st: Store) -> View {
 }
 
 fn session_tab(st: Store) -> View {
+    let st_ng = st.clone();
     view()
         .flex_1()
         .h_full()
         .flex_col()
         .gap(px(10.0))
+        .child(when(
+            move || {
+                let l = st_ng.ledger.get();
+                !l.task.id.is_empty() && !l.is_git_repo
+            },
+            || {
+                view()
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
+                    .bg(t::warn().opacity(0.10))
+                    .border(px(1.0))
+                    .border_color(t::warn().opacity(0.32))
+                    .test_id("non-git-checkpoint-notice")
+                    .child(k::text_label(
+                        "当前工作区不是 Git 仓库，已禁用每轮快照与工作区回退功能",
+                        11.5,
+                        t::warn(),
+                    ))
+                    .into_element()
+            },
+        ))
         .child(timeline_scroll(st.clone()))
         .child(steer_composer(st))
 }
 
 fn timeline_scroll(st: Store) -> View {
     let st_items = st.clone();
+    let st_row = st.clone();
     let st_hint_cond = st.clone();
     let st_live = st.clone();
     let scroll_ref = element_ref();
@@ -519,7 +544,7 @@ fn timeline_scroll(st: Store) -> View {
                             move || st_items.timeline.get(),
                             |it: &TimelineItem| format!("{}-{}", it.seq, it.ts),
                             move |item: ReadSignal<TimelineItem>, _idx: ReadSignal<usize>| -> AnyElement {
-                                timeline_row(item.get()).into_element()
+                                timeline_row(st_row.clone(), item.get()).into_element()
                             },
                         ))
                         .child(live_stream_bubble(st_live))
@@ -592,7 +617,7 @@ fn static_md_opts() -> MarkdownOptions {
     }
 }
 
-fn timeline_row(it: TimelineItem) -> AnyElement {
+fn timeline_row(st: Store, it: TimelineItem) -> AnyElement {
     let m = motion().entering(MotionPreset::FadeInUp);
 
     match it.kind.as_str() {
@@ -656,7 +681,65 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
             )
             .into_element(),
         "tool" | "tool_err" => tool_card(it, m).into_element(),
-        "verify" | "done" | "error" | "gate" => {
+        "checkpoint" => {
+            let is_git = st.ledger.get().is_git_repo;
+            let cp_opt = st.checkpoint_by_id(&it.checkpoint_id).or_else(|| {
+                if it.checkpoint_id.is_empty() {
+                    None
+                } else {
+                    Some(crate::types::Checkpoint {
+                        id: it.checkpoint_id.clone(),
+                        task_id: st.selected_id.get(),
+                        run_id: String::new(),
+                        attempt: it.attempt,
+                        tree_oid: String::new(),
+                        tree_hash: it.tree_hash.clone(),
+                        ref_name: String::new(),
+                        created_at: it.ts,
+                    })
+                }
+            });
+            let can_rewind = is_git && cp_opt.is_some();
+            let cp_id_for_tid = it.checkpoint_id.clone();
+            let st_rw = st.clone();
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(10.0))
+                .bg(t::sub_card())
+                .border(px(1.0))
+                .border_color(t::accent().opacity(0.24))
+                .bind_motion(&m)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_1()
+                        .child(k::pill(format!("Turn {}", it.attempt), "accent"))
+                        .child(k::text_label(it.title, 12.0, t::text()))
+                        .child(k::mono_label(it.text, 10.5, t::text_muted())),
+                )
+                .child(if can_rewind {
+                    let cp_click = cp_opt.unwrap();
+                    k::btn_small(
+                        "回退到此快照",
+                        k::BtnKind::Secondary,
+                        &format!("btn-timeline-rewind-{cp_id_for_tid}"),
+                        move || st_rw.request_rewind(cp_click.clone()),
+                    )
+                    .into_element()
+                } else {
+                    k::text_label("非 Git 工作区（已禁用）", 10.5, t::text_muted()).into_element()
+                })
+                .into_element()
+        }
+        "verify" | "done" | "error" | "gate" | "rewind" => {
             let tone = if it.kind == "gate" {
                 "warn"
             } else {
@@ -667,6 +750,7 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
             let tone_b = tone_s.clone();
             let glyph = match it.kind.as_str() {
                 "done" => "✓",
+                "rewind" => "↺",
                 "verify" if tone == "ok" => "✓",
                 "verify" => "✕",
                 "error" => "!",
@@ -767,39 +851,39 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                             .text_color(t::text_muted())
                             .w(px(12.0)),
                     )
-                        .child(tool_state_dot(running, failed))
-                        .child(
-                            text(k::sh(title))
-                                .text_size(px(12.0))
-                                .font_family("SF Mono, Menlo, monospace")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t::text())
-                                .flex_none(),
-                        )
-                        .child(
-                            text(k::sh(crate::timeline::truncate_chars(&st_summary, 100)))
-                                .text_size(px(11.5))
-                                .font_family("SF Mono, Menlo, monospace")
-                                .text_color(t::text_muted())
-                                .number_of_lines(1)
-                                .flex_1(),
-                        )
-                        .child(k::pill(
-                            if failed {
-                                "失败".to_string()
-                            } else if running {
-                                "运行中".to_string()
-                            } else {
-                                "完成".to_string()
-                            },
-                            if failed {
-                                "bad"
-                            } else if running {
-                                "accent"
-                            } else {
-                                "ok"
-                            },
-                        )),
+                    .child(tool_state_dot(running, failed))
+                    .child(
+                        text(k::sh(title))
+                            .text_size(px(12.0))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t::text())
+                            .flex_none(),
+                    )
+                    .child(
+                        text(k::sh(crate::timeline::truncate_chars(&st_summary, 100)))
+                            .text_size(px(11.5))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::text_muted())
+                            .number_of_lines(1)
+                            .flex_1(),
+                    )
+                    .child(k::pill(
+                        if failed {
+                            "失败".to_string()
+                        } else if running {
+                            "运行中".to_string()
+                        } else {
+                            "完成".to_string()
+                        },
+                        if failed {
+                            "bad"
+                        } else if running {
+                            "accent"
+                        } else {
+                            "ok"
+                        },
+                    )),
                 )
                 .child(when(
                     move || expanded.get(),
@@ -895,11 +979,8 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
 
     let risk_tone = crate::ui_copy::risk_class_tone(&g.risk_class);
     let risk_label = crate::ui_copy::risk_class_label(&g.risk_class);
-    let groups = crate::ui_copy::partition_gate_choices(
-        &g.risk_class,
-        &g.choices,
-        g.recommended.as_deref(),
-    );
+    let groups =
+        crate::ui_copy::partition_gate_choices(&g.risk_class, &g.choices, g.recommended.as_deref());
 
     let tech_open = signal(false);
     let more_open = signal(false);
@@ -986,9 +1067,12 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                         ),
                 )
                 .child(
-                    k::interactive_row(&format!("gate-{gid_for_tech_tid}-tech-toggle"), move || {
-                        tech_open.set(!tech_open.get());
-                    })
+                    k::interactive_row(
+                        &format!("gate-{gid_for_tech_tid}-tech-toggle"),
+                        move || {
+                            tech_open.set(!tech_open.get());
+                        },
+                    )
                     .px(px(6.0))
                     .py(px(3.0))
                     .rounded(px(6.0))
@@ -1133,21 +1217,16 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                                         .child(k::text_label(action.label.clone(), 12.0, t::text()))
                                         .child(k::text_label(hint, 10.8, t::text_muted())),
                                 )
-                                .child(k::btn_small(
-                                    action.label,
-                                    action.kind,
-                                    &tid,
-                                    move || {
-                                        if st_m.busy_gate.get() == g_id {
-                                            return;
-                                        }
-                                        more_open.set(false);
-                                        let note = st_m.gate_note_signal(&g_id).get();
-                                        st_m.resolve_gate_with_note(
-                                            &g_id, &choice_id, &digest, rev, &note,
-                                        );
-                                    },
-                                ))
+                                .child(k::btn_small(action.label, action.kind, &tid, move || {
+                                    if st_m.busy_gate.get() == g_id {
+                                        return;
+                                    }
+                                    more_open.set(false);
+                                    let note = st_m.gate_note_signal(&g_id).get();
+                                    st_m.resolve_gate_with_note(
+                                        &g_id, &choice_id, &digest, rev, &note,
+                                    );
+                                }))
                                 .into_element(),
                         );
                     }

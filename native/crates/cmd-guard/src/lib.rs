@@ -1,5 +1,5 @@
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::time::Instant;
@@ -56,7 +56,6 @@ fn with_parser<R>(f: impl FnOnce(&mut Parser) -> R) -> Option<R> {
 fn node_slice<'a>(node: Node<'a>, source: &'a str) -> &'a str {
     node.utf8_text(source.as_bytes()).unwrap_or("")
 }
-
 
 fn unquote_shell_word(raw: &str) -> (String, bool) {
     let mut out = String::new();
@@ -117,7 +116,13 @@ fn token_text(node: Node<'_>, source: &str, depth: usize) -> (String, bool) {
         "escape_sequence" => {
             if raw.starts_with('\\') && raw.len() >= 2 {
                 let rest = &raw[1..];
-                (rest.chars().next().map(|c| c.to_string()).unwrap_or_default(), false)
+                (
+                    rest.chars()
+                        .next()
+                        .map(|c| c.to_string())
+                        .unwrap_or_default(),
+                    false,
+                )
             } else {
                 (raw.to_string(), false)
             }
@@ -151,7 +156,8 @@ fn is_assignment_token(text: &str) -> bool {
             Some(c) => c,
             None => return false,
         };
-        return (first.is_ascii_alphabetic() || first == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+        return (first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
     }
     false
 }
@@ -159,6 +165,37 @@ fn is_assignment_token(text: &str) -> bool {
 const DANGEROUS_PROGRAMS: [&str; 11] = [
     "sudo", "dd", "mkfs", "diskutil", "chmod", "chown", "chgrp", "rmdir", "shred", "srm", "reboot",
 ];
+
+pub fn is_rm_recursive_force(argv: &[String]) -> bool {
+    let mut recursive = false;
+    let mut force = false;
+    for arg in argv.iter().skip(1) {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--recursive" {
+            recursive = true;
+        } else if arg == "--force" {
+            force = true;
+        } else if arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 {
+            for ch in arg[1..].chars() {
+                match ch {
+                    'r' | 'R' => recursive = true,
+                    'f' => force = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    recursive && force
+}
+
+pub fn is_git_reset_hard(argv: &[String]) -> bool {
+    argv.iter()
+        .skip(1)
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--hard")
+}
 
 struct WalkBudget {
     subscripts_used: usize,
@@ -227,19 +264,30 @@ impl WalkerCtx {
                     while end < bytes.len() {
                         let b = bytes[end];
                         if b.is_ascii_whitespace()
-                            || matches!(b, b'\'' | b'"' | b'`' | b'\\' | b')' | b'<' | b'>' | b';' | b'|' | b'&')
+                            || matches!(
+                                b,
+                                b'\''
+                                    | b'"'
+                                    | b'`'
+                                    | b'\\'
+                                    | b')'
+                                    | b'<'
+                                    | b'>'
+                                    | b';'
+                                    | b'|'
+                                    | b'&'
+                            )
                         {
                             break;
                         }
                         end += 1;
                     }
-                    if let Ok(u) = std::str::from_utf8(&bytes[i..end]) {
-                        if u.len() > scheme.len()
-                            && self.network_urls.len() < 4_096
-                            && !self.network_urls.iter().any(|x| x == u)
-                        {
-                            self.network_urls.push(u.to_string());
-                        }
+                    if let Ok(u) = std::str::from_utf8(&bytes[i..end])
+                        && u.len() > scheme.len()
+                        && self.network_urls.len() < 4_096
+                        && !self.network_urls.iter().any(|x| x == u)
+                    {
+                        self.network_urls.push(u.to_string());
                     }
                     i = end;
                 } else {
@@ -267,15 +315,20 @@ fn extract_command(
 
     let mut cursor = node.walk();
     let children: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
-    if name_node_id.is_none() {
-        if let Some(first) = children.first() {
-            if matches!(
-                first.kind(),
-                "word" | "string" | "raw_string" | "concatenation" | "command_substitution" | "simple_expansion" | "expansion"
-            ) {
-                name_node_id = Some(first.id());
-            }
-        }
+    if name_node_id.is_none()
+        && let Some(first) = children.first()
+        && matches!(
+            first.kind(),
+            "word"
+                | "string"
+                | "raw_string"
+                | "concatenation"
+                | "command_substitution"
+                | "simple_expansion"
+                | "expansion"
+        )
+    {
+        name_node_id = Some(first.id());
     }
 
     for ch in children {
@@ -335,7 +388,12 @@ fn extract_command(
         if let Some(sub) = &subcommand {
             ctx.add_signal(format!("{program}:{sub}"));
             if program == "git" && sub == "push" {
-                let force = argv.iter().any(|a| a == "--force" || a == "-f" || a.starts_with("--force-with-lease") || a.starts_with('+'));
+                let force = argv.iter().any(|a| {
+                    a == "--force"
+                        || a == "-f"
+                        || a.starts_with("--force-with-lease")
+                        || a.starts_with('+')
+                });
                 if force {
                     ctx.add_signal("git_force_push");
                 }
@@ -344,8 +402,8 @@ fn extract_command(
                 if sub == "clean" {
                     ctx.add_signal("git_clean");
                 }
-                if sub == "reset" && argv.iter().any(|a| a == "--hard") {
-                    ctx.add_signal("git_reset");
+                if sub == "reset" && is_git_reset_hard(&argv) {
+                    ctx.add_signal("git_reset_hard");
                 }
                 if sub == "rebase" {
                     ctx.add_signal("git_rebase");
@@ -357,6 +415,9 @@ fn extract_command(
     if program == "rm" || DANGEROUS_PROGRAMS.contains(&program.as_str()) {
         ctx.add_signal(format!("dangerous_program:{program}"));
     }
+    if program == "rm" && is_rm_recursive_force(&argv) {
+        ctx.add_signal("rm_rf");
+    }
 
     if matches!(program.as_str(), "sh" | "bash" | "zsh") {
         if argv.iter().any(|a| a == "-c") {
@@ -365,12 +426,12 @@ fn extract_command(
         if node.parent().map(|p| p.kind()) == Some("pipeline") {
             ctx.add_signal("pipe_to_shell");
         }
-        if let Some(pos) = argv.iter().position(|a| a == "-c") {
-            if let Some(script) = argv.get(pos + 1) {
-                ctx.add_signal("nested_shell_script");
-                if sub_scripts.len() < 512 {
-                    sub_scripts.push(script.clone());
-                }
+        if let Some(pos) = argv.iter().position(|a| a == "-c")
+            && let Some(script) = argv.get(pos + 1)
+        {
+            ctx.add_signal("nested_shell_script");
+            if sub_scripts.len() < 512 {
+                sub_scripts.push(script.clone());
             }
         }
     }
@@ -395,13 +456,22 @@ fn extract_command(
     });
 }
 
-fn walk_into<'a>(tree: &'a tree_sitter::Tree, source: &'a str, ctx: &mut WalkerCtx, budget: &mut WalkBudget, base_sub_depth: usize) {
+fn walk_into<'a>(
+    tree: &'a tree_sitter::Tree,
+    source: &'a str,
+    ctx: &mut WalkerCtx,
+    budget: &mut WalkBudget,
+    base_sub_depth: usize,
+) {
     let mut stack: Vec<WorkItem<'_>> = vec![WorkItem::Node(tree.root_node(), 0, base_sub_depth)];
 
     while let Some(item) = stack.pop() {
         match item {
             WorkItem::SubSource(code, sub_depth) => {
-                if sub_depth > 16 || budget.subscripts_used >= 256 || budget.total_sub_bytes + code.len() > 1_000_000 {
+                if sub_depth > 16
+                    || budget.subscripts_used >= 256
+                    || budget.total_sub_bytes + code.len() > 1_000_000
+                {
                     ctx.budget_exceeded = true;
                     continue;
                 }
@@ -432,7 +502,9 @@ fn walk_into<'a>(tree: &'a tree_sitter::Tree, source: &'a str, ctx: &mut WalkerC
                 for ch in node.children(&mut ac) {
                     if !ch.is_named() {
                         let k = ch.kind();
-                        if matches!(k, ";" | "&&" | "||" | "|" | "&") && ctx.operators.len() < 16_384 {
+                        if matches!(k, ";" | "&&" | "||" | "|" | "&")
+                            && ctx.operators.len() < 16_384
+                        {
                             ctx.operators.push(k.to_string());
                         }
                     }
@@ -453,7 +525,10 @@ fn walk_into<'a>(tree: &'a tree_sitter::Tree, source: &'a str, ctx: &mut WalkerC
                         });
                         if let Some(dnode) = dest {
                             let (txt, _) = token_text(dnode, source, 0);
-                            if !txt.is_empty() && ctx.redirect_targets.len() < 4_096 && !ctx.redirect_targets.contains(&txt) {
+                            if !txt.is_empty()
+                                && ctx.redirect_targets.len() < 4_096
+                                && !ctx.redirect_targets.contains(&txt)
+                            {
                                 ctx.redirect_targets.push(txt);
                             }
                         }
@@ -466,16 +541,19 @@ fn walk_into<'a>(tree: &'a tree_sitter::Tree, source: &'a str, ctx: &mut WalkerC
                         ctx.fail_reason("here-document syntax not analyzed by TS fallback");
                     }
                     "command_substitution" => {
-                        ctx.fail_reason("command substitution ($() or backticks) requires deeper analysis");
+                        ctx.fail_reason(
+                            "command substitution ($() or backticks) requires deeper analysis",
+                        );
                         ctx.add_signal("command_substitution");
                         let raw = node_slice(node, source);
-                        let inner: Option<&str> = if raw.starts_with("$(") && raw.ends_with(')') && raw.len() >= 3 {
-                            Some(&raw[2..raw.len() - 1])
-                        } else if raw.starts_with('`') && raw.ends_with('`') && raw.len() >= 2 {
-                            Some(&raw[1..raw.len() - 1])
-                        } else {
-                            None // Unclosed/malformed substitution: never re-parse raw '$(...' as itself.
-                        };
+                        let inner: Option<&str> =
+                            if raw.starts_with("$(") && raw.ends_with(')') && raw.len() >= 3 {
+                                Some(&raw[2..raw.len() - 1])
+                            } else if raw.starts_with('`') && raw.ends_with('`') && raw.len() >= 2 {
+                                Some(&raw[1..raw.len() - 1])
+                            } else {
+                                None // Unclosed/malformed substitution: never re-parse raw '$(...' as itself.
+                            };
                         if let Some(body) = inner {
                             if body.trim().is_empty() || body == raw {
                                 // nothing further to extract
@@ -489,7 +567,10 @@ fn walk_into<'a>(tree: &'a tree_sitter::Tree, source: &'a str, ctx: &mut WalkerC
                         ctx.fail_reason("process substitution detected");
                         ctx.add_signal("process_substitution");
                         let raw = node_slice(node, source);
-                        if raw.len() >= 3 && (raw.starts_with("<(") || raw.starts_with(">(")) && raw.ends_with(')') {
+                        if raw.len() >= 3
+                            && (raw.starts_with("<(") || raw.starts_with(">("))
+                            && raw.ends_with(')')
+                        {
                             let inner = &raw[2..raw.len() - 1];
                             if !inner.trim().is_empty() && inner != raw {
                                 stack.push(WorkItem::SubSource(inner.to_string(), sub_depth + 1));
@@ -531,7 +612,10 @@ pub fn analyze(source: &str) -> ShellAnalysis {
 
     let parsed = with_parser(|p| p.parse(source, None)).flatten();
     let mut ctx = WalkerCtx::new();
-    let mut budget = WalkBudget { subscripts_used: 0, total_sub_bytes: source.len() };
+    let mut budget = WalkBudget {
+        subscripts_used: 0,
+        total_sub_bytes: source.len(),
+    };
 
     match parsed {
         Some(tree) => {
@@ -549,8 +633,17 @@ pub fn analyze(source: &str) -> ShellAnalysis {
 
     ctx.scan_urls_in_text(source);
 
-    let operators_non_pipe: Vec<String> = ctx.operators.iter().filter(|op| op.as_str() != "|").cloned().collect();
-    if ctx.operators.iter().any(|o| matches!(o.as_str(), "&&" | "||" | ";")) {
+    let operators_non_pipe: Vec<String> = ctx
+        .operators
+        .iter()
+        .filter(|op| op.as_str() != "|")
+        .cloned()
+        .collect();
+    if ctx
+        .operators
+        .iter()
+        .any(|o| matches!(o.as_str(), "&&" | "||" | ";"))
+    {
         ctx.add_signal("compound_command");
     }
     if ctx.operators.iter().any(|o| o == "&") {
@@ -563,7 +656,12 @@ pub fn analyze(source: &str) -> ShellAnalysis {
 
     let parse_ok = ctx.parse_fail_reasons.is_empty() && !ctx.budget_exceeded;
     let reason = if !parse_ok {
-        Some(ctx.parse_fail_reasons.first().cloned().unwrap_or_else(|| "AST complexity limit exceeded".to_string()))
+        Some(
+            ctx.parse_fail_reasons
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "AST complexity limit exceeded".to_string()),
+        )
     } else {
         None
     };
@@ -588,9 +686,24 @@ pub fn handle(params: &Value) -> Value {
     let source = params
         .as_str()
         .map(|s| s.to_string())
-        .or_else(|| params.get("source").and_then(Value::as_str).map(|s| s.to_string()))
-        .or_else(|| params.get("command").and_then(Value::as_str).map(|s| s.to_string()))
-        .or_else(|| params.get("cmd").and_then(Value::as_str).map(|s| s.to_string()))
+        .or_else(|| {
+            params
+                .get("source")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
+        .or_else(|| {
+            params
+                .get("command")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
+        .or_else(|| {
+            params
+                .get("cmd")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
         .unwrap_or_default();
     match serde_json::to_value(analyze(&source)) {
         Ok(v) => v,
@@ -615,7 +728,10 @@ mod tests {
     #[test]
     fn quote_obfuscation_rm_is_expanded_and_flagged() {
         let a = analyze("r''m -rf /tmp/sandbox");
-        assert!(a.parse_ok, "r''m should parse cleanly via AST concatenation");
+        assert!(
+            a.parse_ok,
+            "r''m should parse cleanly via AST concatenation"
+        );
         assert_eq!(a.invocations[0].program, "rm");
         assert_eq!(a.invocations[0].argv[0], "rm");
         assert!(has_signal(&a, "dangerous_program:rm"));
@@ -632,7 +748,11 @@ mod tests {
         assert!(!s.parse_ok);
         assert!(has_signal(&s, "command_substitution"));
         // Inner $(echo rm) command is captured recursively via AST!
-        assert!(s.invocations.iter().any(|i| i.program == "echo" && i.argv.get(1).map(|x| x.as_str()) == Some("rm")));
+        assert!(
+            s.invocations
+                .iter()
+                .any(|i| i.program == "echo" && i.argv.get(1).map(|x| x.as_str()) == Some("rm"))
+        );
     }
 
     #[test]
@@ -646,12 +766,103 @@ mod tests {
 
         let b = analyze("bash -c 'rm -rf /tmp/xyz'");
         assert!(has_signal(&b, "shell_dash_c"));
-        assert!(has_signal(&b, "dangerous_program:rm"), "nested bash -c script analyzed recursively: {:?}", b.risk_signals);
+        assert!(
+            has_signal(&b, "dangerous_program:rm"),
+            "nested bash -c script analyzed recursively: {:?}",
+            b.risk_signals
+        );
+        assert!(
+            has_signal(&b, "rm_rf"),
+            "nested bash -c rm -rf should emit rm_rf: {:?}",
+            b.risk_signals
+        );
+    }
+
+    #[test]
+    fn rm_recursive_force_variants_and_non_destructive_rm() {
+        for cmd in [
+            "rm -rf /tmp/a",
+            "rm -r -f /tmp/a",
+            "rm -Rf /tmp/a",
+            "rm -fr /tmp/a",
+            "rm -rvf /tmp/a",
+            "rm --recursive --force /tmp/a",
+            "rm --recursive -f /tmp/a",
+            "rm -R --force /tmp/a",
+            "rm -rf -- /tmp/a",
+            "r''m -rf /tmp/sandbox",
+            "sh -c 'rm -rf /tmp/a'",
+        ] {
+            let a = analyze(cmd);
+            assert!(
+                has_signal(&a, "dangerous_program:rm"),
+                "{cmd} should emit dangerous_program:rm"
+            );
+            assert!(
+                has_signal(&a, "rm_rf"),
+                "{cmd} should emit rm_rf, got {:?}",
+                a.risk_signals
+            );
+        }
+
+        for cmd in [
+            "rm -f /tmp/a",
+            "rm -r /tmp/a",
+            "rm /tmp/a",
+            "rm -- -rf",
+            "rm -r -- -f",
+            "rm -f -- -r",
+        ] {
+            let a = analyze(cmd);
+            assert!(
+                has_signal(&a, "dangerous_program:rm"),
+                "{cmd} should emit dangerous_program:rm"
+            );
+            assert!(
+                !has_signal(&a, "rm_rf"),
+                "{cmd} must NOT emit rm_rf, got {:?}",
+                a.risk_signals
+            );
+        }
+    }
+
+    #[test]
+    fn git_reset_hard_emits_distinct_signal() {
+        for cmd in [
+            "git reset --hard",
+            "git reset --hard HEAD",
+            "git reset --hard HEAD~1",
+            "sh -c 'git reset --hard HEAD'",
+        ] {
+            let a = analyze(cmd);
+            assert!(has_signal(&a, "git:reset"), "{cmd} should emit git:reset");
+            assert!(
+                has_signal(&a, "git_reset_hard"),
+                "{cmd} should emit git_reset_hard, got {:?}",
+                a.risk_signals
+            );
+        }
+
+        for cmd in [
+            "git reset --soft HEAD",
+            "git reset HEAD~1",
+            "git reset -- --hard",
+        ] {
+            let a = analyze(cmd);
+            assert!(has_signal(&a, "git:reset"), "{cmd} should emit git:reset");
+            assert!(
+                !has_signal(&a, "git_reset_hard"),
+                "{cmd} must NOT emit git_reset_hard, got {:?}",
+                a.risk_signals
+            );
+        }
     }
 
     #[test]
     fn redirects_pipelines_and_git_force_push_captured() {
-        let r = analyze("echo 'hi there' > /tmp/out.log 2>> /tmp/err.log && git push --force origin main");
+        let r = analyze(
+            "echo 'hi there' > /tmp/out.log 2>> /tmp/err.log && git push --force origin main",
+        );
         assert!(r.parse_ok, "unexpected reason: {:?}", r.reason);
         assert!(r.redirect_targets.contains(&"/tmp/out.log".to_string()));
         assert!(r.redirect_targets.contains(&"/tmp/err.log".to_string()));
@@ -680,7 +891,7 @@ mod tests {
         for _ in 0..200 {
             doubled.push_str("$(echo ");
         }
-        doubled.push_str("x");
+        doubled.push('x');
         let b = analyze(&doubled);
         assert!(!b.parse_ok);
     }
@@ -712,7 +923,10 @@ mod tests {
         let p50 = times[times.len() / 2];
         let p95 = times[(times.len() as f64 * 0.95) as usize];
         let p99 = times[(times.len() as f64 * 0.99) as usize];
-        println!("cmd-guard bench (n={}): p50={p50:.4}ms p95={p95:.4}ms p99={p99:.4}ms", times.len());
+        println!(
+            "cmd-guard bench (n={}): p50={p50:.4}ms p95={p95:.4}ms p99={p99:.4}ms",
+            times.len()
+        );
         assert!(p95 < 2.0, "p95 latency {p95:.4}ms must be < 2ms");
     }
 }

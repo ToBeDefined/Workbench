@@ -130,44 +130,36 @@ fn pool_slots_section(st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(
-                            view()
-                                .flex_1()
-                                .child(k::text_field(
-                                    st.pool_path,
-                                    crate::ui_copy::POOL_PATH_PLACEHOLDER,
-                                    "input-pool-path",
-                                    false,
-                                    34.0,
-                                )),
-                        )
-                        .child(k::btn("导入槽位", k::BtnKind::Primary, "btn-import-pool", move || {
-                            st_im.import_pool();
-                        })),
+                        .child(view().flex_1().child(k::text_field(
+                            st.pool_path,
+                            crate::ui_copy::POOL_PATH_PLACEHOLDER,
+                            "input-pool-path",
+                            false,
+                            34.0,
+                        )))
+                        .child(k::btn(
+                            "导入槽位",
+                            k::BtnKind::Primary,
+                            "btn-import-pool",
+                            move || {
+                                st_im.import_pool();
+                            },
+                        )),
                 ),
         )
         .child(
             card()
                 .flex_1()
                 .h_full()
-                .child(
-                    scroll()
-                        .w_full()
-                        .h_full()
-                        .child(
-                            view()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .p(px(12.0))
-                                .child(each(
-                                    move || st_list.resources.get().pool_slots,
-                                    |p: &PoolSlot| p.id.clone(),
-                                    |item: ReadSignal<PoolSlot>, _| -> AnyElement {
-                                        pool_slot_row(&item.get()).into_element()
-                                    },
-                                )),
-                        ),
-                ),
+                .child(scroll().w_full().h_full().child(
+                    view().flex_col().gap(px(8.0)).p(px(12.0)).child(each(
+                        move || st_list.resources.get().pool_slots,
+                        |p: &PoolSlot| p.id.clone(),
+                        |item: ReadSignal<PoolSlot>, _| -> AnyElement {
+                            pool_slot_row(&item.get()).into_element()
+                        },
+                    )),
+                )),
         )
 }
 
@@ -481,6 +473,7 @@ fn screenshot_strip(st: Store) -> View {
     let st_row = st.clone();
     view()
         .flex_row()
+        .items_center()
         .gap(px(6.0))
         .child(
             text("步骤截图：")
@@ -488,34 +481,45 @@ fn screenshot_strip(st: Store) -> View {
                 .text_color(t::text_muted())
                 .self_center(),
         )
-        .child(scroll().horizontal().h(px(30.0)).flex_1().child(
-            view().flex_row().gap(px(5.0)).child(each(
-                move || {
-                    let runs = st_list.mobile_runs.get();
-                    let idx = st_list.mobile_sel_run.get();
-                    runs.get(idx)
-                        .map(|r| r.screenshots.clone())
-                        .unwrap_or_default()
-                },
-                |p: &String| p.clone(),
-                move |p: ReadSignal<String>, idx: ReadSignal<usize>| -> AnyElement {
-                    let st_c = st_row.clone();
-                    let i = idx.get();
-                    let label = format!("截图 {}", i + 1);
-                    k::interactive_row("", move || {
-                        let path = p.get();
-                        st_c.select_mobile_shot(&path);
-                    })
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(7.0))
-                    .bg(t::card_alt())
-                    .hover(|s| s.bg(t::muted()))
-                    .child(k::text_label(label, 10.5, t::text_sec()))
-                    .into_element()
-                },
-            )),
-        ))
+        .child(
+            scroll().horizontal().h(px(30.0)).flex_1().child(
+                view()
+                    .h_full()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(each(
+                        move || {
+                            let runs = st_list.mobile_runs.get();
+                            let idx = st_list.mobile_sel_run.get();
+                            runs.get(idx)
+                                .map(|r| r.screenshots.clone())
+                                .unwrap_or_default()
+                        },
+                        |p: &String| p.clone(),
+                        move |p: ReadSignal<String>, idx: ReadSignal<usize>| -> AnyElement {
+                            let st_c = st_row.clone();
+                            let i = idx.get();
+                            let label = format!("截图 {}", i + 1);
+                            k::interactive_row("", move || {
+                                let path = p.get();
+                                st_c.select_mobile_shot(&path);
+                            })
+                            .flex_row()
+                            .items_center()
+                            .min_h(px(k::MIN_POINTER_TARGET_PX))
+                            .min_w(px(k::MIN_POINTER_TARGET_PX))
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(7.0))
+                            .bg(t::card_alt())
+                            .hover(|s| s.bg(t::muted()))
+                            .child(k::text_label(label, 10.5, t::text_sec()))
+                            .into_element()
+                        },
+                    )),
+            ),
+        )
 }
 
 pub fn shot_zoom_modal(st: Store) -> AnyElement {

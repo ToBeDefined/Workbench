@@ -1,5 +1,6 @@
 use crate::config::DesktopConfig;
 use crate::dpop::{DPoPKey, default_dpop_dir};
+use crate::notify::{Notifier, default_notifier};
 use crate::pty::PtySession;
 use crate::rpc::{
     ErrorCallback, PushCallback, RpcError, RpcTransport, StatusCallback, UdsClient, WsClient,
@@ -22,9 +23,9 @@ mod gitlab;
 mod launch;
 mod mobile_pool;
 mod settings;
+pub mod studio_bridge;
 mod task;
 mod workflow_edit;
-pub mod studio_bridge;
 pub mod workflow_studio;
 
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
@@ -36,11 +37,38 @@ pub struct PendingGate {
     pub revision: i64,
 }
 
+const MAX_NOTIFIED_EVENTS: usize = 512;
+
+#[derive(Default)]
+pub struct EventDedup {
+    seen: std::collections::HashSet<String>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl EventDedup {
+    pub fn insert_if_new(&mut self, key: &str) -> bool {
+        if key.is_empty() || self.seen.contains(key) {
+            return false;
+        }
+        let owned = key.to_string();
+        self.seen.insert(owned.clone());
+        self.order.push_back(owned);
+        while self.order.len() > MAX_NOTIFIED_EVENTS {
+            if let Some(old) = self.order.pop_front() {
+                self.seen.remove(&old);
+            }
+        }
+        true
+    }
+}
+
 pub struct StoreInfra {
     pub transport: Mutex<Option<Arc<dyn RpcTransport>>>,
     pub local_client: Mutex<Option<Arc<UdsClient>>>,
     pub local_socket: Mutex<String>,
     pub dpop: Arc<DPoPKey>,
+    pub notifier: Arc<dyn Notifier>,
+    pub notified_events: Mutex<EventDedup>,
     pub push_tx: mpsc::Sender<(String, Value)>,
     pub push_rx: Mutex<mpsc::Receiver<(String, Value)>>,
     pub dirty_overview: AtomicBool,
@@ -109,6 +137,9 @@ pub struct Store {
     pub steer_mode: Signal<String>,
 
     pub busy_gate: Signal<String>,
+    pub rewind_modal_open: Signal<bool>,
+    pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
+    pub rewind_busy: Signal<bool>,
 
     pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
     pub wf_graph_version: Signal<i64>,
@@ -260,14 +291,25 @@ pub struct Store {
 
 impl Store {
     pub fn new(default_socket: String) -> Self {
-        Self::build(Some(default_socket), None)
+        Self::build(Some(default_socket), None, default_notifier())
     }
 
     pub fn with_transport(transport: Arc<dyn RpcTransport>) -> Self {
-        Self::build(None, Some(transport))
+        Self::build(None, Some(transport), default_notifier())
     }
 
-    fn build(socket: Option<String>, preset_transport: Option<Arc<dyn RpcTransport>>) -> Self {
+    pub fn with_transport_and_notifier(
+        transport: Arc<dyn RpcTransport>,
+        notifier: Arc<dyn Notifier>,
+    ) -> Self {
+        Self::build(None, Some(transport), notifier)
+    }
+
+    fn build(
+        socket: Option<String>,
+        preset_transport: Option<Arc<dyn RpcTransport>>,
+        notifier: Arc<dyn Notifier>,
+    ) -> Self {
         let (push_tx, push_rx) = mpsc::channel();
         let dpop = Arc::new(
             DPoPKey::load_or_create(&default_dpop_dir())
@@ -291,6 +333,8 @@ impl Store {
             local_client: Mutex::new(None),
             local_socket: Mutex::new(local_socket.clone()),
             dpop,
+            notifier,
+            notified_events: Mutex::new(EventDedup::default()),
             push_tx,
             push_rx: Mutex::new(push_rx),
             dirty_overview: AtomicBool::new(true),
@@ -356,6 +400,9 @@ impl Store {
             steer_mode: signal("auto".to_string()),
 
             busy_gate: signal(String::new()),
+            rewind_modal_open: signal(false),
+            rewind_target_checkpoint: signal(None),
+            rewind_busy: signal(false),
 
             wf_graph_nodes: signal(Vec::new()),
             wf_graph_version: signal(0),
@@ -591,6 +638,25 @@ impl Store {
             self.connected.set(conn);
             if conn {
                 self.last_conn_error.set(String::new());
+            } else {
+                self.set_dock_badge(0);
+            }
+        }
+        if !out.notifications.is_empty() {
+            let ov = self.overview.get();
+            for ev in out.notifications {
+                let should_send = self
+                    .infra
+                    .notified_events
+                    .lock()
+                    .unwrap()
+                    .insert_if_new(&ev.dedup_key);
+                if should_send {
+                    let body = Self::enrich_notification_body(&ov, &ev);
+                    self.infra
+                        .notifier
+                        .notify(&ev.title, &body, ev.sound.as_deref());
+                }
             }
         }
         if !out.text_delta.is_empty() {
@@ -697,14 +763,12 @@ impl Store {
                 10,
                 move |st, res| {
                     let mut cursor = after_seq;
-                    if let Ok(v) = res {
-                        if let Some(evs) = v.get("events").and_then(Value::as_array) {
-                            if let Some(last_ev) = evs.last() {
-                                if let Some(sq) = last_ev.get("seq").and_then(Value::as_i64) {
-                                    cursor = cursor.max(sq);
-                                }
-                            }
-                        }
+                    if let Ok(v) = res
+                        && let Some(evs) = v.get("events").and_then(Value::as_array)
+                        && let Some(last_ev) = evs.last()
+                        && let Some(sq) = last_ev.get("seq").and_then(Value::as_i64)
+                    {
+                        cursor = cursor.max(sq);
                     }
                     *st.infra.last_seen_seq.lock().unwrap() = cursor;
                     let params = json!({
@@ -724,7 +788,9 @@ impl Store {
                             {
                                 Ok(Ok(_)) => {}
                                 Ok(Err(e)) => {
-                                    log::warn!("bridge.subscribe failed (will retry on reconnect): {e}");
+                                    log::warn!(
+                                        "bridge.subscribe failed (will retry on reconnect): {e}"
+                                    );
                                     let _ = st_err.infra.domain_sub_epoch.compare_exchange(
                                         epoch,
                                         0,
@@ -752,7 +818,9 @@ impl Store {
                 10,
                 |_st, res| {
                     if let Err(e) = res {
-                        log::warn!("live.subscribe(overview) failed (will retry on reconnect): {e}");
+                        log::warn!(
+                            "live.subscribe(overview) failed (will retry on reconnect): {e}"
+                        );
                     }
                 },
             );
@@ -909,6 +977,7 @@ impl Store {
         let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.close_active_transports();
         self.connected.set(false);
+        self.set_dock_badge(0);
         self.last_conn_error.set(String::new());
 
         let infra_push = Arc::clone(&self.infra);
@@ -1028,6 +1097,7 @@ impl Store {
             Ok(ws) => {
                 self.close_active_transports();
                 self.connected.set(false);
+                self.set_dock_badge(0);
                 self.last_conn_error.set(String::new());
                 self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
                 *self.infra.last_seen_seq.lock().unwrap() = 0;
@@ -1072,13 +1142,13 @@ impl Store {
                         st.refresh_all();
                         return;
                     }
-                    if let Some(err) = tr.last_error() {
-                        if !err.is_empty() {
-                            st.last_conn_error.set(err.clone());
-                            st.active_scopes.set(format!("连接失败: {err}"));
-                            st.set_notice(format!("远程连接失败: {err}"), "bad");
-                            return;
-                        }
+                    if let Some(err) = tr.last_error()
+                        && !err.is_empty()
+                    {
+                        st.last_conn_error.set(err.clone());
+                        st.active_scopes.set(format!("连接失败: {err}"));
+                        st.set_notice(format!("远程连接失败: {err}"), "bad");
+                        return;
                     }
                 }
             }
@@ -1087,8 +1157,7 @@ impl Store {
             }
             let last_err = st.last_conn_error.get();
             if last_err.is_empty() {
-                let fallback =
-                    "远程连接尚未完成鉴权（检查地址、CA 证书与 Token 是否匹配设备公钥）";
+                let fallback = "远程连接尚未完成鉴权（检查地址、CA 证书与 Token 是否匹配设备公钥）";
                 st.last_conn_error.set(fallback.to_string());
                 st.set_notice(fallback, "warn");
             } else {
@@ -1202,12 +1271,10 @@ impl Store {
 }
 
 pub fn default_local_socket() -> String {
-    for key in ["WORKSTATION_CORE_SOCKET"] {
-        if let Ok(v) = std::env::var(key) {
-            if !v.is_empty() {
-                return v;
-            }
-        }
+    if let Ok(v) = std::env::var("WORKSTATION_CORE_SOCKET")
+        && !v.is_empty()
+    {
+        return v;
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     format!("{home}/.workstation/workstation.sock")

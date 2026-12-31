@@ -110,10 +110,12 @@ fn connection_card(st: Store) -> View {
                     .border_color(t::bad().opacity(0.35))
                     .test_id("settings-conn-error")
                     .child(
-                        text(move || k::sh(format!("最近连接错误：{}", st_et.last_conn_error.get())))
-                            .text_size(px(11.5))
-                            .text_color(t::bad())
-                            .select_text(),
+                        text(move || {
+                            k::sh(format!("最近连接错误：{}", st_et.last_conn_error.get()))
+                        })
+                        .text_size(px(11.5))
+                        .text_color(t::bad())
+                        .select_text(),
                     )
                     .into_element()
             },
@@ -313,11 +315,7 @@ fn doctor_section(st: Store) -> View {
                             if let Some(h) = s.doctor_health.get() {
                                 k::sh(format!(
                                     "Server 健康：{} v{} · PID {} · 客户端 {} · {}",
-                                    h.engine,
-                                    h.version,
-                                    h.pid,
-                                    h.connected_clients,
-                                    h.socket_path
+                                    h.engine, h.version, h.pid, h.connected_clients, h.socket_path
                                 ))
                             } else {
                                 k::sh(String::new())
@@ -370,12 +368,7 @@ fn doctor_section(st: Store) -> View {
                                 .border(px(1.0))
                                 .border_color(t::tone_color(tone).opacity(0.35))
                                 .test_id(&tid)
-                                .child(
-                                    view()
-                                        .size(px(6.5))
-                                        .rounded_full()
-                                        .bg(t::tone_color(tone)),
-                                )
+                                .child(view().size(px(6.5)).rounded_full().bg(t::tone_color(tone)))
                                 .child(
                                     text(detail)
                                         .text_size(px(11.2))
@@ -408,17 +401,27 @@ fn dpop_card(st: Store) -> View {
             11.3,
             t::text_muted(),
         ))
-        .child(k::kv_row("公钥指纹 JKT", move || k::sh(st_jkt.dpop_jkt.get())))
+        .child(k::kv_row("公钥指纹 JKT", move || {
+            k::sh(st_jkt.dpop_jkt.get())
+        }))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .child(k::text_label("设备公钥 JWK", 12.0, t::text_muted()))
-                .child(k::btn_small("复制公钥 JWK", k::BtnKind::Ghost, "btn-copy-jwk", move || {
-                    let _ = set_clipboard_text(st_copy_jwk.dpop_jwk.get());
-                    st_copy_jwk.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
-                })),
+                .child(k::btn_small(
+                    "复制公钥 JWK",
+                    k::BtnKind::Ghost,
+                    "btn-copy-jwk",
+                    move || {
+                        let jwk = st_copy_jwk.dpop_jwk.get();
+                        spawn(async move {
+                            let _ = set_clipboard_text(jwk).await;
+                        });
+                        st_copy_jwk.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
+                    },
+                )),
         )
         .child(divider())
         .child(
@@ -427,17 +430,29 @@ fn dpop_card(st: Store) -> View {
                 .items_center()
                 .gap(px(10.0))
                 .child(k::select_pills(
-                    &[("operator", "操作员（读+任务+审批）"), ("readonly", "只读观察")],
+                    &[
+                        ("operator", "操作员（读+任务+审批）"),
+                        ("readonly", "只读观察"),
+                    ],
                     st.mint_preset,
                     move |v| st_mint.mint_preset.set(v),
                     "mint-preset-",
                 ))
-                .child(k::btn("一键签发 7 天远程 Token", k::BtnKind::Primary, "btn-mint-token", {
-                    let s = st.clone();
-                    move || s.mint_remote_token()
-                })),
+                .child(k::btn(
+                    "一键签发 7 天远程 Token",
+                    k::BtnKind::Primary,
+                    "btn-mint-token",
+                    {
+                        let s = st.clone();
+                        move || s.mint_remote_token()
+                    },
+                )),
         )
-        .child(k::text_label_dyn(move || k::sh(st_mstat.mint_status.get()), 11.3, t::text_sec()))
+        .child(k::text_label_dyn(
+            move || k::sh(st_mstat.mint_status.get()),
+            11.3,
+            t::text_sec(),
+        ))
         .child(when(
             move || !st_tok_cond.minted_token.get().is_empty(),
             move || {
@@ -446,11 +461,23 @@ fn dpop_card(st: Store) -> View {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(k::mono_label("Token 已生成并填入上方输入框（点击复制）", 11.0, t::ok()))
-                    .child(k::btn_small("复制 Token", k::BtnKind::Secondary, "btn-copy-minted-token", move || {
-                        let _ = set_clipboard_text(st_c.minted_token.get());
-                        st_c.set_notice("远程 Token 已复制（请妥善保存）", "ok");
-                    }))
+                    .child(k::mono_label(
+                        "Token 已生成并填入上方输入框（点击复制）",
+                        11.0,
+                        t::ok(),
+                    ))
+                    .child(k::btn_small(
+                        "复制 Token",
+                        k::BtnKind::Secondary,
+                        "btn-copy-minted-token",
+                        move || {
+                            let tok = st_c.minted_token.get();
+                            spawn(async move {
+                                let _ = set_clipboard_text(tok).await;
+                            });
+                            st_c.set_notice("远程 Token 已复制（请妥善保存）", "ok");
+                        },
+                    ))
                     .into_element()
             },
         ))
@@ -470,17 +497,46 @@ fn gitlab_card(st: Store) -> View {
             11.2,
             t::text_muted(),
         ))
-        .child(k::text_field(st.gl_base_url, "GitLab 地址，如 https://gitlab.example.com", "input-gl-base", false, 34.0))
-        .child(k::text_field(st.gl_token, "Personal Access Token（输入后点保存，不回显）", "input-gl-token", false, 34.0).masked(true))
+        .child(k::text_field(
+            st.gl_base_url,
+            "GitLab 地址，如 https://gitlab.example.com",
+            "input-gl-base",
+            false,
+            34.0,
+        ))
+        .child(
+            k::text_field(
+                st.gl_token,
+                "Personal Access Token（输入后点保存，不回显）",
+                "input-gl-token",
+                false,
+                34.0,
+            )
+            .masked(true),
+        )
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::btn("保存 GitLab 配置", k::BtnKind::Primary, "btn-save-gitlab", move || st_save.save_gitlab_settings()))
-                .child(k::btn("测试连接", k::BtnKind::Secondary, "btn-test-gitlab", move || st_test.test_gitlab_connection())),
+                .child(k::btn(
+                    "保存 GitLab 配置",
+                    k::BtnKind::Primary,
+                    "btn-save-gitlab",
+                    move || st_save.save_gitlab_settings(),
+                ))
+                .child(k::btn(
+                    "测试连接",
+                    k::BtnKind::Secondary,
+                    "btn-test-gitlab",
+                    move || st_test.test_gitlab_connection(),
+                )),
         )
-        .child(k::text_label_dyn(move || k::sh(st_glstat.gl_status.get()), 11.3, t::text_sec()))
+        .child(k::text_label_dyn(
+            move || k::sh(st_glstat.gl_status.get()),
+            11.3,
+            t::text_sec(),
+        ))
 }
 
 fn appearance_card(st: Store) -> View {

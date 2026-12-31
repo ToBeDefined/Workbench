@@ -1,0 +1,162 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-server:
+    name: Build workstation-server (${{ matrix.os }} / ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify runner architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          ACTUAL_ARCH="$(uname -m)"
+          if [ "$ACTUAL_ARCH" != "$EXPECTED_ARCH" ]; then
+            echo "ERROR: runner architecture '$ACTUAL_ARCH' does not match expected '$EXPECTED_ARCH'" >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Build locked workstation-server release binaries
+        run: cargo build --release --locked --manifest-path native/Cargo.toml -p workstation-server --bins
+
+      - name: Package workstation-server archive
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="native/target/release"
+          for bin in workstation-server workstation workstation-stdio-bridge; do
+            test -x "$BIN_DIR/$bin"
+          done
+          mkdir -p release-artifacts
+          ARCHIVE="release-artifacts/workstation-server-macos-${ARCH}.tar.gz"
+          tar -czf "$ARCHIVE" -C "$BIN_DIR" \
+            workstation-server \
+            workstation \
+            workstation-stdio-bridge
+          ls -lh "$ARCHIVE"
+
+      - name: Upload workstation-server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: workstation-server-macos-${{ matrix.arch }}
+          path: release-artifacts/workstation-server-macos-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  build-desktop:
+    name: Build Workstation.app (${{ matrix.os }} / ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify runner architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          ACTUAL_ARCH="$(uname -m)"
+          if [ "$ACTUAL_ARCH" != "$EXPECTED_ARCH" ]; then
+            echo "ERROR: runner architecture '$ACTUAL_ARCH' does not match expected '$EXPECTED_ARCH'" >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Build locked workstation-desktop release binary
+        run: cargo build --release --locked --manifest-path apps/desktop/Cargo.toml
+
+      - name: Assemble and verify Workstation.app bundle
+        env:
+          NSH_SKIP_BUILD: "1"
+        run: bash apps/desktop/scripts/build-app.sh
+
+      - name: Package Workstation.app archive
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test -d "dist/desktop/Workstation.app"
+          mkdir -p release-artifacts
+          ARCHIVE="release-artifacts/Workstation-macos-${ARCH}.zip"
+          ditto -c -k --keepParent "dist/desktop/Workstation.app" "$ARCHIVE"
+          ls -lh "$ARCHIVE"
+
+      - name: Upload Workstation.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Workstation-macos-${{ matrix.arch }}
+          path: release-artifacts/Workstation-macos-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  publish:
+    name: Attest and publish GitHub Release
+    needs:
+      - build-server
+      - build-desktop
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate and verify SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-assets
+          LC_ALL=C shasum -a 256 -- *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.tar.gz
+            release-assets/*.zip
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$RELEASE_TAG" \
+            --generate-notes \
+            release-assets/*.tar.gz \
+            release-assets/*.zip \
+            release-assets/SHA256SUMS.txt

@@ -3,7 +3,7 @@ use crate::model::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use workstation_domain::{
-    merge3_positions, merge3_specs_with_resolutions, MergeResolution, Merge3SpecOutcome,
+    merge3_positions, merge3_specs_with_resolutions, Merge3SpecOutcome, MergeResolution,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,8 +96,12 @@ impl StudioSessionState {
     }
 
     pub fn draft_dirty(&self) -> bool {
-        if !self.local.spec_eq(&self.base) { return true; }
-        if self.mode == "template" && self.local.positions != self.base.positions { return true; }
+        if !self.local.spec_eq(&self.base) {
+            return true;
+        }
+        if self.mode == "template" && self.local.positions != self.base.positions {
+            return true;
+        }
         false
     }
 
@@ -109,30 +113,44 @@ impl StudioSessionState {
         self.layout_save_requested || self.local.positions != self.base.positions
     }
 
-    pub fn draft_saving(&self) -> bool { !self.draft_inflight.is_empty() }
-    pub fn apply_saving(&self) -> bool { !self.apply_inflight.is_empty() }
-    pub fn layout_saving(&self) -> bool { !self.layout_inflight.is_empty() }
+    pub fn draft_saving(&self) -> bool {
+        !self.draft_inflight.is_empty()
+    }
+    pub fn apply_saving(&self) -> bool {
+        !self.apply_inflight.is_empty()
+    }
+    pub fn layout_saving(&self) -> bool {
+        !self.layout_inflight.is_empty()
+    }
 
     pub fn can_autosave_draft(&self) -> bool {
         self.draft_dirty() && self.draft_conflict.is_none() && self.pending_merge.is_none()
     }
 
     pub fn is_modal_open_in_window(&self, kind: ModalKind, window_id: &str) -> bool {
-        self.modals.get(&kind).map(|r| r.owner_window_id == window_id).unwrap_or(false)
+        self.modals
+            .get(&kind)
+            .map(|r| r.owner_window_id == window_id)
+            .unwrap_or(false)
     }
 
     pub fn has_blocking_modal_in_window(&self, window_id: &str) -> bool {
         self.modals.values().any(|r| r.owner_window_id == window_id)
     }
 
-    pub fn has_any_modal(&self) -> bool { !self.modals.is_empty() }
+    pub fn has_any_modal(&self) -> bool {
+        !self.modals.is_empty()
+    }
 
     pub fn banner_kind_code(&self) -> &'static str {
         self.banner.as_ref().map(|b| b.kind.code()).unwrap_or("")
     }
 
     pub fn banner_text(&self) -> String {
-        self.banner.as_ref().map(|b| b.text.clone()).unwrap_or_default()
+        self.banner
+            .as_ref()
+            .map(|b| b.text.clone())
+            .unwrap_or_default()
     }
 
     fn alloc_id(&mut self) -> u64 {
@@ -152,7 +170,13 @@ impl StudioSessionState {
     fn open_modal(&mut self, kind: ModalKind, owner_window_id: String) {
         let seq = self.modal_seq;
         self.modal_seq += 1;
-        self.modals.insert(kind, ModalRecord { owner_window_id, seq });
+        self.modals.insert(
+            kind,
+            ModalRecord {
+                owner_window_id,
+                seq,
+            },
+        );
     }
 
     fn close_modals_owned_by(&mut self, window_id: &str, all: bool) {
@@ -160,7 +184,9 @@ impl StudioSessionState {
             self.modals.retain(|_, r| r.owner_window_id != window_id);
             return;
         }
-        let top = self.modals.iter()
+        let top = self
+            .modals
+            .iter()
             .filter(|(_, r)| r.owner_window_id == window_id)
             .max_by_key(|(_, r)| r.seq)
             .map(|(k, _)| *k);
@@ -176,7 +202,11 @@ impl StudioSessionState {
 pub fn reduce(state: &mut StudioSessionState, event: StudioEvent) -> Vec<Effect> {
     match event {
         StudioEvent::Intent(i) => reduce_intent(state, i),
-        StudioEvent::DocLoaded { snapshot, doc_key, mode } => {
+        StudioEvent::DocLoaded {
+            snapshot,
+            doc_key,
+            mode,
+        } => {
             state.base = snapshot.clone();
             state.local = snapshot.clone();
             state.remote = snapshot;
@@ -202,7 +232,10 @@ pub fn reduce(state: &mut StudioSessionState, event: StudioEvent) -> Vec<Effect>
             state.redo_stack.clear();
             vec![]
         }
-        StudioEvent::LocalDocEdited { snapshot, commit_undo } => {
+        StudioEvent::LocalDocEdited {
+            snapshot,
+            commit_undo,
+        } => {
             if commit_undo && !state.local.content_eq(&snapshot) {
                 state.push_undo();
             }
@@ -214,8 +247,13 @@ pub fn reduce(state: &mut StudioSessionState, event: StudioEvent) -> Vec<Effect>
         }
         StudioEvent::DraftSaveAck { request_id, result } => on_draft_ack(state, request_id, result),
         StudioEvent::LayoutSaveAck { request_id, ok } => on_layout_ack(state, request_id, ok),
-        StudioEvent::ApplyCompleted { request_id, result } => on_apply_completed(state, request_id, result),
-        StudioEvent::RemoteGraphFetched { remote, owner_window_id } => on_remote_fetched(state, remote, owner_window_id),
+        StudioEvent::ApplyCompleted { request_id, result } => {
+            on_apply_completed(state, request_id, result)
+        }
+        StudioEvent::RemoteGraphFetched {
+            remote,
+            owner_window_id,
+        } => on_remote_fetched(state, remote, owner_window_id),
         StudioEvent::RemoteDraftSnapshot { mut snapshot } => {
             snapshot.graph_version = state.base.graph_version;
             if state.draft_inflight.is_empty() && !state.draft_dirty() {
@@ -232,7 +270,10 @@ pub fn reduce(state: &mut StudioSessionState, event: StudioEvent) -> Vec<Effect>
             vec![]
         }
         StudioEvent::RemoteGraphFetchFailed { message } => {
-            vec![Effect::ShowNotice { text: format!("读取线上最新图失败: {}", message), tone: "warn".into() }]
+            vec![Effect::ShowNotice {
+                text: format!("读取线上最新图失败: {}", message),
+                tone: "warn".into(),
+            }]
         }
         StudioEvent::BannerRaised { kind, text } => {
             if text.trim().is_empty() {
@@ -265,14 +306,21 @@ pub fn reduce(state: &mut StudioSessionState, event: StudioEvent) -> Vec<Effect>
                     text: format!("线上图已更新到 v{}（你的画布基于 v{}）。本地未应用更改已完整保留，可点击「三方合并线上新版本」合并双方改动。", remote_gv, base_gv),
                 });
             }
-            if changed_local { vec![Effect::RefreshInstanceRuntime] } else { vec![] }
+            if changed_local {
+                vec![Effect::RefreshInstanceRuntime]
+            } else {
+                vec![]
+            }
         }
     }
 }
 
 fn reduce_intent(state: &mut StudioSessionState, intent: StudioIntent) -> Vec<Effect> {
     match intent {
-        StudioIntent::SwitchRightTab(t) => { state.right_tab = t; vec![] }
+        StudioIntent::SwitchRightTab(t) => {
+            state.right_tab = t;
+            vec![]
+        }
         StudioIntent::SelectNode { node_id } => {
             state.selected_node = node_id;
             state.selected_edge = None;
@@ -285,28 +333,71 @@ fn reduce_intent(state: &mut StudioSessionState, intent: StudioIntent) -> Vec<Ef
             state.right_tab = "props".into();
             vec![]
         }
-        StudioIntent::Deselect => { state.selected_node.clear(); state.selected_edge = None; vec![] }
-        StudioIntent::DeselectEdge => { state.selected_edge = None; vec![] }
-        StudioIntent::ClearSelectedNode => { state.selected_node.clear(); vec![] }
-        StudioIntent::BeginConnect { node_id } => { state.connect_from = node_id; vec![] }
-        StudioIntent::CancelConnect => { state.connect_from.clear(); vec![] }
-        StudioIntent::ToggleMinimap => { state.minimap_open = !state.minimap_open; vec![] }
-        StudioIntent::SetPanZoom { pan_x, pan_y, zoom } => {
-            state.pan_x = pan_x; state.pan_y = pan_y; state.zoom = zoom; vec![]
-        }
-        StudioIntent::SetViewport { w, h } => { state.viewport_w = w; state.viewport_h = h; vec![] }
-        StudioIntent::MinimapJump { gx, gy, node_w, node_h } => {
-            let (px, py) = minimap_jump_pan(&state.local.positions, node_w, node_h, gx, gy, state.viewport_w, state.viewport_h, state.zoom);
-            state.pan_x = px; state.pan_y = py;
+        StudioIntent::Deselect => {
+            state.selected_node.clear();
+            state.selected_edge = None;
             vec![]
         }
-        StudioIntent::OpenModal { kind, owner_window_id } => {
+        StudioIntent::DeselectEdge => {
+            state.selected_edge = None;
+            vec![]
+        }
+        StudioIntent::ClearSelectedNode => {
+            state.selected_node.clear();
+            vec![]
+        }
+        StudioIntent::BeginConnect { node_id } => {
+            state.connect_from = node_id;
+            vec![]
+        }
+        StudioIntent::CancelConnect => {
+            state.connect_from.clear();
+            vec![]
+        }
+        StudioIntent::ToggleMinimap => {
+            state.minimap_open = !state.minimap_open;
+            vec![]
+        }
+        StudioIntent::SetPanZoom { pan_x, pan_y, zoom } => {
+            state.pan_x = pan_x;
+            state.pan_y = pan_y;
+            state.zoom = zoom;
+            vec![]
+        }
+        StudioIntent::SetViewport { w, h } => {
+            state.viewport_w = w;
+            state.viewport_h = h;
+            vec![]
+        }
+        StudioIntent::MinimapJump {
+            gx,
+            gy,
+            node_w,
+            node_h,
+        } => {
+            let (px, py) = minimap_jump_pan(
+                &state.local.positions,
+                (node_w, node_h),
+                (gx, gy),
+                (state.viewport_w, state.viewport_h),
+                state.zoom,
+            );
+            state.pan_x = px;
+            state.pan_y = py;
+            vec![]
+        }
+        StudioIntent::OpenModal {
+            kind,
+            owner_window_id,
+        } => {
             state.open_modal(kind, owner_window_id);
             vec![]
         }
         StudioIntent::CloseModal { kind } => {
             state.modals.remove(&kind);
-            if kind == ModalKind::MergeConflict { state.pending_merge = None; }
+            if kind == ModalKind::MergeConflict {
+                state.pending_merge = None;
+            }
             vec![]
         }
         StudioIntent::CloseModalsInWindow { window_id } => {
@@ -319,11 +410,20 @@ fn reduce_intent(state: &mut StudioSessionState, intent: StudioIntent) -> Vec<Ef
             if state.modals.len() != before {
                 return vec![];
             }
-            if !state.connect_from.is_empty() { state.connect_from.clear(); return vec![]; }
-            if state.selected_edge.is_some() { state.selected_edge = None; return vec![]; }
+            if !state.connect_from.is_empty() {
+                state.connect_from.clear();
+                return vec![];
+            }
+            if state.selected_edge.is_some() {
+                state.selected_edge = None;
+                return vec![];
+            }
             vec![]
         }
-        StudioIntent::DismissBanner => { state.banner = None; vec![] }
+        StudioIntent::DismissBanner => {
+            state.banner = None;
+            vec![]
+        }
         StudioIntent::MarkLayoutDirty => {
             state.layout_save_requested = true;
             vec![Effect::ScheduleLayoutSave { after_ms: 1400 }]
@@ -335,7 +435,11 @@ fn reduce_intent(state: &mut StudioSessionState, intent: StudioIntent) -> Vec<Ef
             if state.draft_conflict.is_some() && !force {
                 return vec![];
             }
-            if state.draft_inflight.iter().any(|r| r.sent.content_eq(&state.local)) {
+            if state
+                .draft_inflight
+                .iter()
+                .any(|r| r.sent.content_eq(&state.local))
+            {
                 return vec![];
             }
             if !force && !state.draft_dirty() && state.draft_inflight.is_empty() {
@@ -345,28 +449,53 @@ fn reduce_intent(state: &mut StudioSessionState, intent: StudioIntent) -> Vec<Ef
             let sent = state.local.clone();
             let rev = state.local_revision;
             state.draft_inflight.push(InFlightSave {
-                request_id: id, sent: sent.clone(), sent_local_rev: rev, silent, force, start: false, opts: None,
+                request_id: id,
+                sent: sent.clone(),
+                sent_local_rev: rev,
+                silent,
+                force,
+                start: false,
+                opts: None,
             });
             let expected_updated_at = state.base.updated_at;
             vec![Effect::SaveDraftRpc {
-                request_id: id, sent_snapshot: sent, force, silent,
-                expected_updated_at, doc_epoch: state.doc_epoch,
+                request_id: id,
+                sent_snapshot: sent,
+                force,
+                silent,
+                expected_updated_at,
+                doc_epoch: state.doc_epoch,
             }]
         }
         StudioIntent::SaveLayout => {
             if state.doc_key.is_empty() || state.mode != "instance" {
                 return vec![];
             }
-            if state.layout_inflight.last().map(|r| r.sent.positions == state.local.positions).unwrap_or(false) {
+            if state
+                .layout_inflight
+                .last()
+                .map(|r| r.sent.positions == state.local.positions)
+                .unwrap_or(false)
+            {
                 return vec![];
             }
             let id = state.alloc_id();
             let sent = state.local.clone();
             let rev = state.local_revision;
             state.layout_inflight.push(InFlightSave {
-                request_id: id, sent: sent.clone(), sent_local_rev: rev, silent: true, force: false, start: false, opts: None,
+                request_id: id,
+                sent: sent.clone(),
+                sent_local_rev: rev,
+                silent: true,
+                force: false,
+                start: false,
+                opts: None,
             });
-            vec![Effect::LayoutSaveRpc { request_id: id, sent_snapshot: sent, doc_epoch: state.doc_epoch }]
+            vec![Effect::LayoutSaveRpc {
+                request_id: id,
+                sent_snapshot: sent,
+                doc_epoch: state.doc_epoch,
+            }]
         }
         StudioIntent::Apply { start, opts } => {
             if state.mode != "instance" || state.doc_key.is_empty() || state.apply_saving() {
@@ -376,11 +505,22 @@ fn reduce_intent(state: &mut StudioSessionState, intent: StudioIntent) -> Vec<Ef
             let sent = state.local.clone();
             let rev = state.local_revision;
             state.apply_inflight.push(InFlightSave {
-                request_id: id, sent: sent.clone(), sent_local_rev: rev, silent: false, force: false, start, opts: Some(opts.clone()),
+                request_id: id,
+                sent: sent.clone(),
+                sent_local_rev: rev,
+                silent: false,
+                force: false,
+                start,
+                opts: Some(opts.clone()),
             });
             vec![Effect::ApplySpecRpc {
-                request_id: id, task_id: state.doc_key.clone(), sent_snapshot: sent, start,
-                opts, expected_graph_version: state.base.graph_version, doc_epoch: state.doc_epoch,
+                request_id: id,
+                task_id: state.doc_key.clone(),
+                sent_snapshot: sent,
+                start,
+                opts,
+                expected_graph_version: state.base.graph_version,
+                doc_epoch: state.doc_epoch,
             }]
         }
         StudioIntent::RebaseAndMerge { owner_window_id } => {
@@ -388,24 +528,32 @@ fn reduce_intent(state: &mut StudioSessionState, intent: StudioIntent) -> Vec<Ef
                 return vec![];
             }
             vec![Effect::FetchRemoteGraph {
-                task_id: state.doc_key.clone(), owner_window_id, doc_epoch: state.doc_epoch,
+                task_id: state.doc_key.clone(),
+                owner_window_id,
+                doc_epoch: state.doc_epoch,
             }]
         }
         StudioIntent::ResolveMergeConflict { key, resolution } => {
-            let Some(mut pm) = state.pending_merge.take() else { return vec![] };
+            let Some(mut pm) = state.pending_merge.take() else {
+                return vec![];
+            };
             pm.resolutions.insert(key, resolution);
             state.pending_merge = Some(pm);
             finish_pending_merge(state)
         }
         StudioIntent::Undo => {
-            let Some(prev) = state.undo_stack.pop() else { return vec![] };
+            let Some(prev) = state.undo_stack.pop() else {
+                return vec![];
+            };
             state.redo_stack.push(state.local.clone());
             state.local = prev;
             state.local_revision += 1;
             vec![]
         }
         StudioIntent::Redo => {
-            let Some(next) = state.redo_stack.pop() else { return vec![] };
+            let Some(next) = state.redo_stack.pop() else {
+                return vec![];
+            };
             state.undo_stack.push(state.local.clone());
             state.local = next;
             state.local_revision += 1;
@@ -414,8 +562,16 @@ fn reduce_intent(state: &mut StudioSessionState, intent: StudioIntent) -> Vec<Ef
     }
 }
 
-fn on_draft_ack(state: &mut StudioSessionState, request_id: u64, result: Result<DraftAckOk, WireFailure>) -> Vec<Effect> {
-    let Some(pos) = state.draft_inflight.iter().position(|r| r.request_id == request_id) else {
+fn on_draft_ack(
+    state: &mut StudioSessionState,
+    request_id: u64,
+    result: Result<DraftAckOk, WireFailure>,
+) -> Vec<Effect> {
+    let Some(pos) = state
+        .draft_inflight
+        .iter()
+        .position(|r| r.request_id == request_id)
+    else {
         return vec![]; // duplicate or stale ack for already-removed/reset request: ignore safely
     };
     let req = state.draft_inflight.remove(pos);
@@ -431,7 +587,10 @@ fn on_draft_ack(state: &mut StudioSessionState, request_id: u64, result: Result<
                 state.layout_save_requested = false;
             }
             state.draft_conflict = None;
-            if matches!(state.banner.as_ref().map(|b| b.kind.code()), Some("draft_conflict")) {
+            if matches!(
+                state.banner.as_ref().map(|b| b.kind.code()),
+                Some("draft_conflict")
+            ) {
                 state.banner = None;
             }
             let mut effects = vec![Effect::RefreshTemplates];
@@ -453,17 +612,29 @@ fn on_draft_ack(state: &mut StudioSessionState, request_id: u64, result: Result<
                 let msg = if e.message.trim().is_empty() {
                     format!("草稿冲突：其他窗口已保存该模板草稿（期望 updatedAt={}，当前 {}）。当前本地编辑未丢失。", exp, act)
                 } else {
-                    format!("草稿冲突：{}（当前本地编辑未丢失，可强制覆盖或重新加载）", e.message)
+                    format!(
+                        "草稿冲突：{}（当前本地编辑未丢失，可强制覆盖或重新加载）",
+                        e.message
+                    )
                 };
                 state.banner = Some(BannerState {
-                    kind: BannerKind::DraftConflict { expected: exp, actual: act },
+                    kind: BannerKind::DraftConflict {
+                        expected: exp,
+                        actual: act,
+                    },
                     text: msg,
                 });
                 if !req.silent {
-                    return vec![Effect::ShowNotice { text: "草稿版本冲突，请查看顶部横幅选择重新加载或强制覆盖".into(), tone: "warn".into() }];
+                    return vec![Effect::ShowNotice {
+                        text: "草稿版本冲突，请查看顶部横幅选择重新加载或强制覆盖".into(),
+                        tone: "warn".into(),
+                    }];
                 }
             } else if !req.silent {
-                return vec![Effect::ShowNotice { text: format!("保存草稿失败: {}", e.message), tone: "bad".into() }];
+                return vec![Effect::ShowNotice {
+                    text: format!("保存草稿失败: {}", e.message),
+                    tone: "bad".into(),
+                }];
             }
             vec![]
         }
@@ -471,7 +642,11 @@ fn on_draft_ack(state: &mut StudioSessionState, request_id: u64, result: Result<
 }
 
 fn on_layout_ack(state: &mut StudioSessionState, request_id: u64, ok: bool) -> Vec<Effect> {
-    let Some(pos) = state.layout_inflight.iter().position(|r| r.request_id == request_id) else {
+    let Some(pos) = state
+        .layout_inflight
+        .iter()
+        .position(|r| r.request_id == request_id)
+    else {
         return vec![];
     };
     let req = state.layout_inflight.remove(pos);
@@ -489,8 +664,16 @@ fn on_layout_ack(state: &mut StudioSessionState, request_id: u64, ok: bool) -> V
     vec![]
 }
 
-fn on_apply_completed(state: &mut StudioSessionState, request_id: u64, result: Result<ApplyAckOk, WireFailure>) -> Vec<Effect> {
-    let Some(pos) = state.apply_inflight.iter().position(|r| r.request_id == request_id) else {
+fn on_apply_completed(
+    state: &mut StudioSessionState,
+    request_id: u64,
+    result: Result<ApplyAckOk, WireFailure>,
+) -> Vec<Effect> {
+    let Some(pos) = state
+        .apply_inflight
+        .iter()
+        .position(|r| r.request_id == request_id)
+    else {
         return vec![];
     };
     let req = state.apply_inflight.remove(pos);
@@ -498,9 +681,15 @@ fn on_apply_completed(state: &mut StudioSessionState, request_id: u64, result: R
         Ok(a) => {
             let mut new_base = req.sent.clone();
             if !a.noop {
-                if !a.nodes.is_empty() { new_base.nodes = a.nodes; }
-                if !a.name.is_empty() { new_base.name = a.name; }
-                if a.max_parallel.is_some() { new_base.max_parallel = a.max_parallel; }
+                if !a.nodes.is_empty() {
+                    new_base.nodes = a.nodes;
+                }
+                if !a.name.is_empty() {
+                    new_base.name = a.name;
+                }
+                if a.max_parallel.is_some() {
+                    new_base.max_parallel = a.max_parallel;
+                }
             }
             new_base.graph_version = a.graph_version;
             state.base = new_base.clone();
@@ -517,7 +706,11 @@ fn on_apply_completed(state: &mut StudioSessionState, request_id: u64, result: R
             if state.local.positions == state.base.positions {
                 state.layout_save_requested = false;
             }
-            let mut effects = vec![Effect::RefreshInstanceAfterApply { start: req.start, graph_version: a.graph_version, noop: a.noop }];
+            let mut effects = vec![Effect::RefreshInstanceAfterApply {
+                start: req.start,
+                graph_version: a.graph_version,
+                noop: a.noop,
+            }];
             if state.layout_needs_save() && state.layout_inflight.is_empty() {
                 effects.push(Effect::ScheduleLayoutSave { after_ms: 0 });
             }
@@ -537,19 +730,39 @@ fn on_apply_completed(state: &mut StudioSessionState, request_id: u64, result: R
                         state.base.graph_version
                     ),
                 });
-                vec![Effect::ShowNotice { text: "图版本冲突：本地编辑已保留，请查看画布顶部横幅进行三方合并".into(), tone: "warn".into() }]
+                vec![Effect::ShowNotice {
+                    text: "图版本冲突：本地编辑已保留，请查看画布顶部横幅进行三方合并".into(),
+                    tone: "warn".into(),
+                }]
             } else {
-                vec![Effect::ShowNotice { text: format!("应用图变更失败: {}", e.message), tone: "bad".into() }]
+                vec![Effect::ShowNotice {
+                    text: format!("应用图变更失败: {}", e.message),
+                    tone: "bad".into(),
+                }]
             }
         }
     }
 }
 
-fn build_merge(base: &DocSnapshot, local: &DocSnapshot, remote: &DocSnapshot, resolutions: &BTreeMap<String, MergeResolution>) -> Merge3SpecOutcome {
-    merge3_specs_with_resolutions(&base.to_spec(), &local.to_spec(), &remote.to_spec(), resolutions)
+fn build_merge(
+    base: &DocSnapshot,
+    local: &DocSnapshot,
+    remote: &DocSnapshot,
+    resolutions: &BTreeMap<String, MergeResolution>,
+) -> Merge3SpecOutcome {
+    merge3_specs_with_resolutions(
+        &base.to_spec(),
+        &local.to_spec(),
+        &remote.to_spec(),
+        resolutions,
+    )
 }
 
-fn on_remote_fetched(state: &mut StudioSessionState, remote: DocSnapshot, owner_window_id: String) -> Vec<Effect> {
+fn on_remote_fetched(
+    state: &mut StudioSessionState,
+    remote: DocSnapshot,
+    owner_window_id: String,
+) -> Vec<Effect> {
     let m = build_merge(&state.base, &state.local, &remote, &BTreeMap::new());
     if m.conflicts.is_empty() && m.graph_errors.is_empty() {
         let mut merged = state.local.clone();
@@ -557,7 +770,11 @@ fn on_remote_fetched(state: &mut StudioSessionState, remote: DocSnapshot, owner_
         merged.name = m.spec.name.unwrap_or_default();
         merged.max_parallel = m.spec.max_parallel;
         merged.graph_version = remote.graph_version;
-        merged.positions = merge3_positions(&state.base.positions, &state.local.positions, &remote.positions);
+        merged.positions = merge3_positions(
+            &state.base.positions,
+            &state.local.positions,
+            &remote.positions,
+        );
         state.base = remote.clone();
         state.remote = remote.clone();
         state.local = merged;
@@ -570,7 +787,10 @@ fn on_remote_fetched(state: &mut StudioSessionState, remote: DocSnapshot, owner_
         return vec![
             Effect::PushUndoSnapshot,
             Effect::RefreshInstanceRuntime,
-            Effect::ShowNotice { text: msg, tone: "ok".into() },
+            Effect::ShowNotice {
+                text: msg,
+                tone: "ok".into(),
+            },
         ];
     }
 
@@ -582,21 +802,38 @@ fn on_remote_fetched(state: &mut StudioSessionState, remote: DocSnapshot, owner_
         owner_window_id: owner_window_id.clone(),
     };
     let count = pm.conflicts.len();
-    if !m.graph_errors.is_empty() && !pm.conflicts.iter().any(|c| c.kind == workstation_domain::MergeConflictKind::GraphValidation) {
+    if !m.graph_errors.is_empty()
+        && !pm
+            .conflicts
+            .iter()
+            .any(|c| c.kind == workstation_domain::MergeConflictKind::GraphValidation)
+    {
         pm.conflicts.push(workstation_domain::MergeConflict {
             key: "__graph__:validation".to_string(),
             kind: workstation_domain::MergeConflictKind::GraphValidation,
             node_id: "__graph__".to_string(),
-            field: None, side: None, base: Value::Null, local: Value::Null, remote: Value::Null,
+            field: None,
+            side: None,
+            base: Value::Null,
+            local: Value::Null,
+            remote: Value::Null,
         });
     }
     state.pending_merge = Some(pm);
     state.open_modal(ModalKind::MergeConflict, owner_window_id);
-    vec![Effect::ShowNotice { text: format!("线上新版本与本地存在 {} 项冲突，请在合并面板逐项裁决后应用", count.max(1)), tone: "warn".into() }]
+    vec![Effect::ShowNotice {
+        text: format!(
+            "线上新版本与本地存在 {} 项冲突，请在合并面板逐项裁决后应用",
+            count.max(1)
+        ),
+        tone: "warn".into(),
+    }]
 }
 
 fn finish_pending_merge(state: &mut StudioSessionState) -> Vec<Effect> {
-    let Some(pm) = state.pending_merge.clone() else { return vec![] };
+    let Some(pm) = state.pending_merge.clone() else {
+        return vec![];
+    };
     let m = build_merge(&state.base, &pm.local_orig, &pm.remote, &pm.resolutions);
     if !m.conflicts.is_empty() || !m.graph_errors.is_empty() {
         if let Some(cur) = state.pending_merge.as_mut() {
@@ -609,7 +846,11 @@ fn finish_pending_merge(state: &mut StudioSessionState) -> Vec<Effect> {
     merged.name = m.spec.name.unwrap_or_default();
     merged.max_parallel = m.spec.max_parallel;
     merged.graph_version = pm.remote.graph_version;
-    merged.positions = merge3_positions(&state.base.positions, &pm.local_orig.positions, &pm.remote.positions);
+    merged.positions = merge3_positions(
+        &state.base.positions,
+        &pm.local_orig.positions,
+        &pm.remote.positions,
+    );
     let remote_v = pm.remote.graph_version;
     state.base = pm.remote.clone();
     state.remote = pm.remote;
