@@ -423,3 +423,76 @@ impl RpcCapabilityModule for GitopsCapability {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AppState;
+    use crate::server::registry::{local_test_auth, remote_test_auth};
+
+    #[tokio::test]
+    async fn gitlab_config_and_mr_list_handlers_work_without_network() {
+        let (_dir, state) = AppState::for_test().await;
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+
+        let initial = GITOPS_CAPABILITY
+            .dispatch(&local_ctx, "gitlab.getConfig", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(initial["hasToken"], false);
+
+        // Rejects non-https non-loopback URL.
+        let bad_url = GITOPS_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "gitlab.setConfig",
+                json!({ "baseUrl": "http://gitlab.example.com" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_url.code, "INVALID_INPUT");
+
+        // Accepts valid https URL and persists to store meta.
+        GITOPS_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "gitlab.setConfig",
+                json!({ "baseUrl": "https://gitlab.internal.example/" }),
+            )
+            .await
+            .unwrap();
+        let updated = GITOPS_CAPABILITY
+            .dispatch(&local_ctx, "gitlab.getConfig", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(updated["baseUrl"], "https://gitlab.internal.example");
+
+        // mr.list without projectId returns empty list note without hitting network.
+        let remote_read = remote_test_auth(&["gitlab:read"]);
+        let remote_ctx = RpcContext {
+            state: &state,
+            auth: &remote_read,
+        };
+        let mrs = GITOPS_CAPABILITY
+            .dispatch(&remote_ctx, "mr.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(mrs["mrs"].as_array().unwrap().len(), 0);
+
+        // Missing gitlab:read scope is rejected.
+        let no_scope = remote_test_auth(&["task:read"]);
+        let denied_ctx = RpcContext {
+            state: &state,
+            auth: &no_scope,
+        };
+        let denied = GITOPS_CAPABILITY
+            .dispatch(&denied_ctx, "mr.list", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code, "POLICY_DENIED");
+    }
+}

@@ -869,3 +869,91 @@ fn list_drivers_payload(state: &AppState, include_binary_path: bool) -> Value {
         .collect();
     json!({ "drivers": drivers })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::registry::{local_test_auth, remote_test_auth};
+
+    #[tokio::test]
+    async fn system_health_enforces_scope_and_redacts_paths_on_remote() {
+        let (_dir, state) = AppState::for_test().await;
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        let local_resp = SYSTEM_CAPABILITY
+            .dispatch(&local_ctx, "system.health", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(local_resp["ok"], true);
+        assert!(local_resp.get("socketPath").is_some());
+        assert!(local_resp.get("home").is_some());
+
+        let remote_read = remote_test_auth(&["local:read"]);
+        let remote_ctx = RpcContext {
+            state: &state,
+            auth: &remote_read,
+        };
+        let remote_resp = SYSTEM_CAPABILITY
+            .dispatch(&remote_ctx, "system.health", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(remote_resp["ok"], true);
+        assert!(remote_resp.get("socketPath").is_none());
+        assert!(remote_resp.get("home").is_none());
+
+        let no_scope = remote_test_auth(&["task:read"]);
+        let denied_ctx = RpcContext {
+            state: &state,
+            auth: &no_scope,
+        };
+        let err = SYSTEM_CAPABILITY
+            .dispatch(&denied_ctx, "system.health", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+    }
+
+    #[tokio::test]
+    async fn settings_get_and_set_enforce_key_allowlists() {
+        let (_dir, state) = AppState::for_test().await;
+        let auth = local_test_auth();
+        let ctx = RpcContext {
+            state: &state,
+            auth: &auth,
+        };
+
+        SYSTEM_CAPABILITY
+            .dispatch(
+                &ctx,
+                "settings.set",
+                json!({ "key": "ui.defaultTab", "value": "missions" }),
+            )
+            .await
+            .unwrap();
+        let got = SYSTEM_CAPABILITY
+            .dispatch(&ctx, "settings.get", json!({ "key": "ui.defaultTab" }))
+            .await
+            .unwrap();
+        assert_eq!(got["value"], "missions");
+
+        let bad_write = SYSTEM_CAPABILITY
+            .dispatch(
+                &ctx,
+                "settings.set",
+                json!({ "key": "gitlab.baseUrl", "value": "https://evil.example" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_write.code, "POLICY_DENIED");
+
+        let bad_read = SYSTEM_CAPABILITY
+            .dispatch(&ctx, "settings.get", json!({ "key": "auth.secret" }))
+            .await
+            .unwrap_err();
+        assert_eq!(bad_read.code, "POLICY_DENIED");
+    }
+}
