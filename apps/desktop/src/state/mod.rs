@@ -33,12 +33,7 @@ pub mod workflow_studio;
 
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
 
-pub struct PendingGate {
-    pub gate_id: String,
-    pub choice: String,
-    pub digest: String,
-    pub revision: i64,
-}
+pub type PendingGate = workstation_desktop_core::GatePendingAction;
 
 const MAX_NOTIFIED_EVENTS: usize = 512;
 

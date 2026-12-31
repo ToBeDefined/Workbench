@@ -154,23 +154,30 @@ import pathlib, sys
 repo = pathlib.Path(sys.argv[1])
 views = repo / "apps/desktop/src/views"
 
-for name in ("workflow_studio.rs", "studio_modals.rs"):
-    f = views / name
+studio_view_dir = views / "workflow_studio"
+assert studio_view_dir.is_dir(), f"missing workflow_studio views dir {studio_view_dir}"
+studio_view_files = sorted(studio_view_dir.rglob("*.rs"))
+assert studio_view_files, f"no .rs files found in {studio_view_dir}"
+pure_view_files = studio_view_files + [views / "studio_modals.rs"]
+
+for f in pure_view_files:
+    rel = f.relative_to(views)
     txt = f.read_text(encoding="utf-8")
     for forbidden in (".set(", ".update(", "compute_local_diff", "local_validate", "rpc_silent(", "plan_graph_mutation", "plan_apply_spec"):
         if forbidden in txt:
-            raise SystemExit(f"ARCH_GUARD_FAIL: views/{name} contains forbidden '{forbidden}' (Views must dispatch Intent / read ViewModel only)")
+            raise SystemExit(f"ARCH_GUARD_FAIL: views/{rel} contains forbidden '{forbidden}' (Views must dispatch Intent / read ViewModel only)")
     # Banner rendering must use typed banner_kind, never Chinese message substring matching
     if 'banner.get().contains(' in txt:
-        raise SystemExit(f"ARCH_GUARD_FAIL: views/{name} branches banner visibility on banner text contains()")
+        raise SystemExit(f"ARCH_GUARD_FAIL: views/{rel} branches banner visibility on banner text contains()")
 
-for f in sorted(views.glob("*.rs")):
+for f in sorted(views.rglob("*.rs")):
+    rel = f.relative_to(views)
     txt = f.read_text(encoding="utf-8")
     for forbidden in ("compute_local_diff", "local_validate", "plan_graph_mutation", "plan_apply_spec"):
         if forbidden in txt:
-            raise SystemExit(f"ARCH_GUARD_FAIL: views/{f.name} runs domain function {forbidden} directly")
+            raise SystemExit(f"ARCH_GUARD_FAIL: views/{rel} runs domain function {forbidden} directly")
 
-print("  OK: workflow_studio.rs & studio_modals.rs have zero Signal .set()/.update() and zero domain diff/planner calls")
+print(f"  OK: workflow_studio/ ({len(studio_view_files)} files) & studio_modals.rs have zero Signal .set()/.update() and zero domain diff/planner calls")
 PY
 
 echo "==> [guard 4/5] Core transport thinness, unified task_done source, Reducer save/merge state machine wiring"
@@ -216,7 +223,11 @@ if "retryable = true" in internal_body:
     raise SystemExit("ARCH_GUARD_FAIL: RpcError::internal must default retryable=false")
 
 # Desktop Reducer state machine wiring
-ws = (repo / "apps/desktop/src/state/workflow_studio.rs").read_text(encoding="utf-8")
+ws_dir = repo / "apps/desktop/src/state/workflow_studio"
+assert ws_dir.is_dir(), f"missing desktop workflow_studio state dir {ws_dir}"
+ws_files = sorted(ws_dir.rglob("*.rs"))
+assert ws_files, f"no .rs files found in {ws_dir}"
+ws = "\n".join(f.read_text(encoding="utf-8") for f in ws_files)
 for needle in ("StudioIntent::SaveDraft", "StudioIntent::Apply", "StudioEvent::Intent(StudioIntent::SaveLayout)"):
     if needle not in ws:
         raise SystemExit(f"ARCH_GUARD_FAIL: desktop Studio state not wired through Reducer intent {needle}")
