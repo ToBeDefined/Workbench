@@ -108,7 +108,7 @@ echo "==> [4/8] cargo test native workspace (native crates unit tests + workstat
 cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=4
 
 echo "==> [5/8] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
-if cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} --edges normal | grep -qiE 'quickjs|nsh-js'; then
+if grep -qiE 'quickjs|nsh-js' < <(cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} --edges normal); then
   echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
   exit 1
 fi

@@ -307,7 +307,7 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "driver.list" => {
                     need_scope(auth, "local:read")?;
-                    Ok(handle_driver_list(state, auth))
+                    Ok(list_drivers_payload(state, auth.full))
                 }
 
                 "doctor" => {
@@ -408,36 +408,6 @@ pub(crate) fn build_capability_manifest(
         capabilities: super::registry::RpcRouter::default_router().capability_descriptors(),
         drivers,
     }
-}
-
-fn handle_driver_list(state: &AppState, auth: &ConnAuth) -> Value {
-    let drivers: Vec<Value> = crate::supervisor::AgentDriverRegistry::default_registry()
-        .describe_drivers(state.config.omp_bin.as_deref())
-        .into_iter()
-        .map(|d| {
-            let kind = if d.id == "acp" {
-                d.aliases.first().cloned().unwrap_or_else(|| d.id.clone())
-            } else {
-                d.id.clone()
-            };
-            let mut obj = json!({
-                "kind": kind,
-                "id": d.id,
-                "label": d.label,
-                "available": d.available,
-                "capabilities": d.capabilities,
-                "supportsCustomCommand": d.supports_custom_command,
-            });
-            if auth.full
-                && let Some(path) = d.binary_path
-                && let Some(map) = obj.as_object_mut()
-            {
-                map.insert("binaryPath".into(), json!(path));
-            }
-            obj
-        })
-        .collect();
-    json!({ "drivers": drivers })
 }
 
 async fn handle_auth_step_up(
@@ -756,4 +726,34 @@ async fn handle_workstation_launch(
         "sourceTemplateId": src_tpl_id, "sourceTemplateVersion": src_tpl_ver,
         "preflight": launch_preflight,
     }))
+}
+
+fn list_drivers_payload(state: &AppState, include_binary_path: bool) -> Value {
+    let drivers: Vec<Value> = crate::supervisor::AgentDriverRegistry::default_registry()
+        .describe_drivers(state.config.omp_bin.as_deref())
+        .into_iter()
+        .map(|d| {
+            let kind = if d.id == "acp" {
+                d.aliases.first().cloned().unwrap_or_else(|| d.id.clone())
+            } else {
+                d.id.clone()
+            };
+            let mut obj = json!({
+                "kind": kind,
+                "id": d.id,
+                "label": d.label,
+                "available": d.available,
+                "capabilities": d.capabilities,
+                "supportsCustomCommand": d.supports_custom_command,
+            });
+            if include_binary_path
+                && let Some(path) = d.binary_path
+                && let Some(map) = obj.as_object_mut()
+            {
+                map.insert("binaryPath".into(), json!(path));
+            }
+            obj
+        })
+        .collect();
+    json!({ "drivers": drivers })
 }
