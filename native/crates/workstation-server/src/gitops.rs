@@ -585,6 +585,7 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
     }
 
     let parts: Vec<&str> = status_out.split('\0').collect();
+    let status_truncated = parts.len() > 200;
     let mut parsed_entries = Vec::new();
     let mut i = 0usize;
     while i < parts.len() && parsed_entries.len() < 100 {
@@ -650,23 +651,22 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         }
     }
 
-    let cwd_path = cwd.to_path_buf();
-    let read_new_contents_fut = async {
-        let canon_cwd = tokio::fs::canonicalize(&cwd_path)
-            .await
-            .unwrap_or_else(|_| cwd_path.clone());
-        let mut contents = Vec::with_capacity(parsed_entries.len());
-        for entry in &parsed_entries {
-            let full = cwd_path.join(&entry.path);
-            let content = if let Ok(canon_full) = tokio::fs::canonicalize(&full).await {
+    let cwd_for_reads = cwd.to_path_buf();
+    let new_content_paths: Vec<String> = parsed_entries.iter().map(|e| e.path.clone()).collect();
+    let read_new_contents_fut = tokio::task::spawn_blocking(move || {
+        let canon_cwd =
+            std::fs::canonicalize(&cwd_for_reads).unwrap_or_else(|_| cwd_for_reads.clone());
+        let mut contents = Vec::with_capacity(new_content_paths.len());
+        for rel_path in &new_content_paths {
+            let full = cwd_for_reads.join(rel_path);
+            let content = if let Ok(canon_full) = std::fs::canonicalize(&full) {
                 if canon_full.starts_with(&canon_cwd)
                     && !crate::drivers::has_sensitive_dir_component(&canon_full)
-                    && tokio::fs::metadata(&canon_full)
-                        .await
+                    && std::fs::metadata(&canon_full)
                         .map(|m| m.is_file())
                         .unwrap_or(false)
                 {
-                    read_capped_async(&canon_full, MAX_DIFF_FILE_BYTES).await
+                    read_capped_sync(&canon_full, MAX_DIFF_FILE_BYTES)
                 } else {
                     String::new()
                 }
@@ -676,7 +676,7 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
             contents.push(content);
         }
         contents
-    };
+    });
 
     let cat_file_fut = batch_git_cat_file(cwd, &tracked_specs, MAX_DIFF_FILE_BYTES, 30_000);
 
@@ -704,64 +704,68 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         }
     };
 
-    let (new_contents, tracked_old_contents, (_diff_code, tracked_patch)) =
+    let (new_contents_res, tracked_old_contents, (_diff_code, tracked_patch)) =
         tokio::join!(read_new_contents_fut, cat_file_fut, diff_fut);
+    let new_contents = new_contents_res.map_err(RpcError::internal)?;
 
-    let mut old_contents = vec![String::new(); parsed_entries.len()];
-    for (pos, entry_idx) in tracked_indices.into_iter().enumerate() {
-        if let Some(val) = tracked_old_contents.get(pos) {
-            old_contents[entry_idx] = val.clone();
+    let cwd_for_summary = cwd.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut old_contents = vec![String::new(); parsed_entries.len()];
+        for (entry_idx, val) in tracked_indices.into_iter().zip(tracked_old_contents) {
+            old_contents[entry_idx] = val;
         }
-    }
 
-    let mut patches = String::new();
-    if !tracked_patch.is_empty() {
-        patches.push_str(&tracked_patch);
-        if !tracked_patch.ends_with('\n') {
-            patches.push('\n');
+        let mut patches = String::new();
+        if !tracked_patch.is_empty() {
+            patches.push_str(&tracked_patch);
+            if !tracked_patch.ends_with('\n') {
+                patches.push('\n');
+            }
         }
-    }
 
-    let mut files = Vec::with_capacity(parsed_entries.len());
-    for ((entry, new_content), old_content) in parsed_entries
-        .into_iter()
-        .zip(new_contents)
-        .zip(old_contents)
-    {
-        let (adds, dels) = count_line_delta(&old_content, &new_content);
-        if entry.is_untracked
-            || (tracked_patch.is_empty()
-                && entry.status_label == "added"
-                && !new_content.is_empty())
+        let mut files = Vec::with_capacity(parsed_entries.len());
+        for ((entry, new_content), old_content) in parsed_entries
+            .into_iter()
+            .zip(new_contents)
+            .zip(old_contents)
         {
-            patches.push_str(&format_untracked_patch(&entry.path, &new_content));
+            let (adds, dels) = count_line_delta(&old_content, &new_content);
+            if entry.is_untracked
+                || (tracked_patch.is_empty()
+                    && entry.status_label == "added"
+                    && !new_content.is_empty())
+            {
+                patches.push_str(&format_untracked_patch(&entry.path, &new_content));
+            }
+            files.push(DiffFileEntry {
+                path: entry.path,
+                old_path: entry.old_path,
+                status: entry.status_label.to_string(),
+                old_content,
+                new_content,
+                additions: adds,
+                deletions: dels,
+                staged: entry.staged,
+                unstaged: entry.unstaged,
+            });
         }
-        files.push(DiffFileEntry {
-            path: entry.path,
-            old_path: entry.old_path,
-            status: entry.status_label.to_string(),
-            old_content,
-            new_content,
-            additions: adds,
-            deletions: dels,
-            staged: entry.staged,
-            unstaged: entry.unstaged,
-        });
-    }
 
-    let summary = json!({
-        "cwd": cwd,
-        "isGitRepo": true,
-        "files": files.len(),
-        "additions": files.iter().map(|f| f.additions).sum::<i64>(),
-        "deletions": files.iter().map(|f| f.deletions).sum::<i64>(),
-        "truncated": patches.len() > MAX_DIFF_PATCH_BYTES || parts.len() > 200,
-    });
-    Ok((
-        files,
-        truncate_bytes(&patches, MAX_DIFF_PATCH_BYTES),
-        summary,
-    ))
+        let summary = json!({
+            "cwd": cwd_for_summary,
+            "isGitRepo": true,
+            "files": files.len(),
+            "additions": files.iter().map(|f| f.additions).sum::<i64>(),
+            "deletions": files.iter().map(|f| f.deletions).sum::<i64>(),
+            "truncated": patches.len() > MAX_DIFF_PATCH_BYTES || status_truncated,
+        });
+        (
+            files,
+            truncate_bytes(&patches, MAX_DIFF_PATCH_BYTES),
+            summary,
+        )
+    })
+    .await
+    .map_err(RpcError::internal)
 }
 
 fn format_untracked_patch(path: &str, new_content: &str) -> String {
@@ -936,16 +940,15 @@ pub async fn repo_discard(
     }
 }
 
-async fn read_capped_async(path: &Path, max: usize) -> String {
-    use tokio::io::AsyncReadExt;
-    let Ok(file) = tokio::fs::File::open(path).await else {
+fn read_capped_sync(path: &Path, max: usize) -> String {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
         return String::new();
     };
     let mut buf = Vec::new();
     if file
         .take((max.saturating_add(4)) as u64)
         .read_to_end(&mut buf)
-        .await
         .is_err()
     {
         return String::new();
@@ -2288,6 +2291,270 @@ mod tests {
         );
         assert_eq!(url, "https://github.com/org/repo/pull/412");
         assert_eq!(num, Some(412));
+    }
+
+    #[tokio::test]
+    async fn repo_diff_non_git_directory_returns_empty_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("plain.txt"), "hello\n").unwrap();
+
+        let (files, patch, summary) = repo_diff(dir.path()).await.unwrap();
+        assert!(files.is_empty());
+        assert!(patch.is_empty());
+        assert_eq!(summary["isGitRepo"], json!(false));
+        assert_eq!(summary["files"], json!(0));
+        assert_eq!(summary["cwd"], json!(dir.path()));
+    }
+
+    #[tokio::test]
+    async fn repo_diff_covers_modified_added_deleted_renamed_and_untracked_files() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join("mod.txt"), "a\nb\n").unwrap();
+        std::fs::write(repo.join("del.txt"), "bye\n").unwrap();
+        std::fs::write(repo.join("old_name.txt"), "keep\nline2\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "."], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "initial"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        std::fs::write(repo.join("mod.txt"), "a\nb2\nc\n").unwrap();
+        std::fs::remove_file(repo.join("del.txt")).unwrap();
+        let (c, _, e) = run_git(repo, &["mv", "old_name.txt", "new_name.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        std::fs::write(repo.join("staged_add.txt"), "staged\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "staged_add.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        std::fs::write(repo.join("untracked.txt"), "fresh1\nfresh2\n").unwrap();
+
+        let (files, patch, summary) = repo_diff(repo).await.unwrap();
+        assert_eq!(summary["isGitRepo"], json!(true));
+        assert_eq!(summary["files"], json!(5));
+        assert_eq!(summary["truncated"], json!(false));
+        assert_eq!(files.len(), 5);
+
+        let mod_f = files.iter().find(|f| f.path == "mod.txt").unwrap();
+        assert_eq!(mod_f.status, "modified");
+        assert_eq!(mod_f.old_content, "a\nb\n");
+        assert_eq!(mod_f.new_content, "a\nb2\nc\n");
+        assert_eq!(mod_f.additions, 2);
+        assert_eq!(mod_f.deletions, 1);
+
+        let del_f = files.iter().find(|f| f.path == "del.txt").unwrap();
+        assert_eq!(del_f.status, "deleted");
+        assert_eq!(del_f.old_content, "bye\n");
+        assert_eq!(del_f.new_content, "");
+        assert_eq!(del_f.deletions, 1);
+
+        let ren_f = files.iter().find(|f| f.path == "new_name.txt").unwrap();
+        assert_eq!(ren_f.status, "renamed");
+        assert_eq!(ren_f.old_path.as_deref(), Some("old_name.txt"));
+        assert_eq!(ren_f.old_content, "keep\nline2\n");
+        assert_eq!(ren_f.new_content, "keep\nline2\n");
+
+        let add_f = files.iter().find(|f| f.path == "staged_add.txt").unwrap();
+        assert_eq!(add_f.status, "added");
+        assert!(add_f.staged);
+        assert_eq!(add_f.old_content, "");
+        assert_eq!(add_f.new_content, "staged\n");
+        assert_eq!(add_f.additions, 1);
+
+        let untracked_f = files.iter().find(|f| f.path == "untracked.txt").unwrap();
+        assert_eq!(untracked_f.status, "added");
+        assert!(!untracked_f.staged);
+        assert!(untracked_f.unstaged);
+        assert_eq!(untracked_f.old_content, "");
+        assert_eq!(untracked_f.new_content, "fresh1\nfresh2\n");
+        assert_eq!(untracked_f.additions, 2);
+
+        assert!(patch.contains("mod.txt"));
+        assert!(patch.contains("del.txt"));
+        assert!(patch.contains("staged_add.txt"));
+        assert!(patch.contains("--- /dev/null\n+++ b/untracked.txt\n"));
+    }
+
+    #[tokio::test]
+    async fn repo_diff_unborn_head_staged_diff() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join("first_staged.txt"), "staged line\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "first_staged.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        let (files, patch, summary) = repo_diff(repo).await.unwrap();
+        assert_eq!(summary["isGitRepo"], json!(true));
+        assert_eq!(summary["files"], json!(1));
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "first_staged.txt");
+        assert_eq!(files[0].status, "added");
+        assert!(files[0].staged);
+        assert_eq!(files[0].old_content, "");
+        assert_eq!(files[0].new_content, "staged line\n");
+        assert_eq!(files[0].additions, 1);
+        assert!(patch.contains("first_staged.txt"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repo_diff_skips_escaping_symlinks_and_sensitive_components() {
+        use std::os::unix::fs::symlink;
+
+        let work = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join("base.txt"), "init\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "base.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "init"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        // Outside-root symlink must yield empty new_content.
+        let secret_outside = outside.path().join("outside_secret.txt");
+        std::fs::write(&secret_outside, "TOP SECRET OUTSIDE\n").unwrap();
+        symlink(&secret_outside, repo.join("escape_link.txt")).unwrap();
+
+        // Direct sensitive directory file must be excluded from entries.
+        std::fs::create_dir_all(repo.join(".ssh")).unwrap();
+        std::fs::write(repo.join(".ssh/id_rsa"), "PRIVATE KEY\n").unwrap();
+
+        // Symlink with benign name pointing into a sensitive directory must yield empty new_content.
+        symlink(repo.join(".ssh/id_rsa"), repo.join("benign_link.txt")).unwrap();
+
+        let (files, _patch, _summary) = repo_diff(repo).await.unwrap();
+        assert!(
+            !files.iter().any(|f| f.path.contains(".ssh")),
+            "sensitive paths must be excluded: {:?}",
+            files.iter().map(|f| &f.path).collect::<Vec<_>>()
+        );
+
+        let escape_entry = files
+            .iter()
+            .find(|f| f.path == "escape_link.txt")
+            .expect("escape_link.txt entry present");
+        assert_eq!(escape_entry.new_content, "");
+
+        let benign_link_entry = files
+            .iter()
+            .find(|f| f.path == "benign_link.txt")
+            .expect("benign_link.txt entry present");
+        assert_eq!(benign_link_entry.new_content, "");
+    }
+
+    #[tokio::test]
+    async fn repo_diff_truncates_oversized_files_on_utf8_boundary() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "seed.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "init"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        // Build >1 MiB content with a 3-byte UTF-8 character straddling MAX_DIFF_FILE_BYTES.
+        let mut oversized = "a".repeat(MAX_DIFF_FILE_BYTES - 1);
+        oversized.push_str("中extra_tail_bytes\n");
+        std::fs::write(repo.join("oversized.txt"), &oversized).unwrap();
+
+        let (files, _patch, _summary) = repo_diff(repo).await.unwrap();
+        let entry = files
+            .iter()
+            .find(|f| f.path == "oversized.txt")
+            .expect("oversized.txt present");
+        assert_eq!(entry.new_content.len(), MAX_DIFF_FILE_BYTES - 1);
+        assert!(!entry.new_content.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn repo_diff_regression_no_per_file_tokio_fs_and_no_runtime_starvation() {
+        // Guard against reintroducing per-file tokio::fs calls in repo_diff.
+        let src = include_str!("gitops.rs");
+        let start = src
+            .find("pub async fn repo_diff(")
+            .expect("repo_diff function present");
+        let end = src[start..]
+            .find("\nfn format_untracked_patch(")
+            .expect("format_untracked_patch follows repo_diff");
+        let repo_diff_body = &src[start..start + end];
+        assert!(
+            !repo_diff_body.contains("tokio::fs::"),
+            "repo_diff must not use per-file tokio::fs calls"
+        );
+        assert!(
+            !repo_diff_body.contains("read_capped_async"),
+            "repo_diff must use synchronous read_capped_sync inside spawn_blocking"
+        );
+
+        // Verify a single-threaded Tokio runtime stays responsive during a large multi-file diff.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let work = tempfile::tempdir().unwrap();
+            let repo = work.path();
+            init_git_repo(repo).await;
+
+            for i in 0..50 {
+                let content: String = (0..250)
+                    .map(|j| format!("file_{i:02} line_{j:03} baseline payload\n"))
+                    .collect();
+                std::fs::write(repo.join(format!("f_{i:02}.txt")), content).unwrap();
+            }
+            let (c, _, e) = run_git(repo, &["add", "."], 10_000).await;
+            assert_eq!(c, 0, "{e}");
+            let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "seed"], 10_000).await;
+            assert_eq!(c, 0, "{e}");
+
+            for i in 0..50 {
+                let content: String = (0..250)
+                    .map(|j| format!("file_{i:02} line_{j:03} modified_{j} payload\n"))
+                    .collect();
+                std::fs::write(repo.join(format!("f_{i:02}.txt")), content).unwrap();
+            }
+
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_c = stop.clone();
+            let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let ticks_c = ticks.clone();
+            let max_gap_ms = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let gap_c = max_gap_ms.clone();
+
+            let ticker = tokio::spawn(async move {
+                let mut last = std::time::Instant::now();
+                while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    let now = std::time::Instant::now();
+                    let gap = now.duration_since(last).as_millis() as u64;
+                    gap_c.fetch_max(gap, std::sync::atomic::Ordering::Relaxed);
+                    ticks_c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    last = now;
+                }
+            });
+
+            let (files, _patch, summary) = repo_diff(repo).await.unwrap();
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = ticker.await;
+
+            assert_eq!(files.len(), 50);
+            assert_eq!(summary["files"], json!(50));
+            assert!(
+                ticks.load(std::sync::atomic::Ordering::Relaxed) >= 1,
+                "concurrent async timer task should make progress during repo_diff"
+            );
+            let worst_gap = max_gap_ms.load(std::sync::atomic::Ordering::Relaxed);
+            assert!(
+                worst_gap < 250,
+                "single-threaded Tokio runtime stalled for {worst_gap}ms during repo_diff"
+            );
+        });
     }
 
     #[derive(Default)]

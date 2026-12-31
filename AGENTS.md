@@ -88,7 +88,14 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 
 ## Local CI Parity (`.github/workflows/ci.yml`)
 
-`.github/workflows/ci.yml` (`native-ci`) runs a fast-fail Linux `preflight` job (`ubuntu-latest`) followed by `native-and-desktop` (`macos-26`), mapping directly to the local commands below:
+`.github/workflows/ci.yml` (`native-ci`) runs four jobs:
+
+- `changes` (`ubuntu-latest`): inspects changed paths on `pull_request` via `git diff --name-only` (and outputs `code=true` on `push` and `workflow_dispatch`). Pull requests touching only `docs/**`, `plan/**`, or `**/*.md` take the docs-only fast path (`code=false`), skipping `preflight` and `native-and-desktop`.
+- `preflight` (`ubuntu-latest`): fast-fail Linux pre-flight checks (runs only when `changes.outputs.code == 'true'`).
+- `native-and-desktop` (`macos-26`): full macOS verification (runs after `preflight` only when `changes.outputs.code == 'true'`).
+- `ci-gate` (`ubuntu-latest`, displayed as **`CI gate`**): always-run gate job (`if: always()`) that reports `success` on docs-only pull requests and requires both `preflight` and `native-and-desktop` to succeed on code changes. Configure **`CI gate`** as the required status check in GitHub branch protection rules or rulesets on `main`.
+
+The `preflight` and `native-and-desktop` jobs map directly to the local commands below:
 
 ```bash
 # 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
@@ -114,6 +121,43 @@ make audit
 ```
 
 `.github/workflows/security-audit.yml` (`security-audit`) runs `cargo audit --deny yanked` on both `native/Cargo.lock` and `apps/desktop/Cargo.lock` on `ubuntu-latest` for every pull request, push to `main`, daily schedule, and manual dispatch. `.github/workflows/release.yml` runs the same Linux `audit` gate before `publish` can release tagged binaries. `scripts/verify.sh` remains strictly offline and does not invoke `cargo-audit`.
+
+## macOS Signing & Release Notarization
+
+`apps/desktop/scripts/build-app.sh` defaults to offline ad-hoc signing (`--sign - --timestamp=none`) so local installs (`scripts/install-local.sh`) and pull request CI (`scripts/verify.sh --ci`) work without Apple credentials or network access.
+
+Optional signing environment variables for `apps/desktop/scripts/build-app.sh`:
+
+- `CODESIGN_IDENTITY` — Signing identity. When unset or `-`, uses ad-hoc signing (`--force --sign - --timestamp=none`) and verifies with `codesign --verify --verbose=1`. When set to a Developer ID Application identity, signs with `--force --options runtime --timestamp`, applies entitlements, and verifies with `codesign --verify --deep --strict --verbose=2`.
+- `CODESIGN_ENTITLEMENTS` — Path to the entitlements plist. Defaults to `apps/desktop/assets/entitlements.plist` when `CODESIGN_IDENTITY` is set; set to `""` to omit `--entitlements`.
+- `CODESIGN_KEYCHAIN` — Optional keychain path passed to `codesign --keychain`.
+
+Required GitHub Actions secrets for `.github/workflows/release.yml` (`build-desktop` job):
+
+- `APPLE_CERTIFICATE_P12_BASE64` — Base64-encoded Developer ID Application `.p12` certificate.
+- `APPLE_CERTIFICATE_PASSWORD` — Password protecting the `.p12` certificate.
+- `APPLE_SIGNING_IDENTITY` — Developer ID Application identity string (for example, `Developer ID Application: Example Corp (TEAMID1234)`).
+- `APPLE_ID` — Apple ID email used with `xcrun notarytool submit`.
+- `APPLE_APP_SPECIFIC_PASSWORD` — App-specific password for `APPLE_ID`.
+- `APPLE_TEAM_ID` — 10-character Apple Developer Team ID.
+
+Tagged releases (`refs/tags/v*`) fail fast in `build-desktop` if any of these secrets are missing. Manual `workflow_dispatch` runs without secrets emit a warning and fall back to ad-hoc signing.
+
+Local signing and verification commands (macOS):
+
+```bash
+# Validate the minimal Hardened Runtime entitlements plist
+plutil -lint apps/desktop/assets/entitlements.plist
+
+# Build and sign Workstation.app with a local Developer ID identity
+CODESIGN_IDENTITY="Developer ID Application: Example Corp (TEAMID1234)" \
+  bash apps/desktop/scripts/build-app.sh --release
+
+# Verify code signature, Gatekeeper assessment, and stapled notarization ticket
+codesign --verify --deep --strict --verbose=2 dist/desktop/Workstation.app
+spctl --assess --type execute --verbose=4 dist/desktop/Workstation.app
+xcrun stapler validate dist/desktop/Workstation.app
+```
 
 ## Guardrails for Coding Agents
 
