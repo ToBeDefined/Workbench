@@ -204,10 +204,33 @@ pub(super) fn safe_name(s: &str) -> String {
     truncate_chars(&clean, 40)
 }
 
-pub(super) fn shell_quote(s: &str) -> String {
-    if s.contains(' ') {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    } else {
-        s.to_string()
+pub(super) use crate::verify::shell_quote;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_quote_wraps_shell_metacharacters_and_empty_strings() {
+        assert_eq!(shell_quote(""), "''");
+        assert_eq!(
+            shell_quote("/tmp/workspace/gradlew"),
+            "/tmp/workspace/gradlew"
+        );
+        assert_eq!(
+            shell_quote("/tmp/dir;touch_pwn/gradlew"),
+            "'/tmp/dir;touch_pwn/gradlew'"
+        );
+        assert_eq!(
+            shell_quote("/tmp/dir|cat/gradlew"),
+            "'/tmp/dir|cat/gradlew'"
+        );
+        assert_eq!(shell_quote("/tmp/$(id)/gradlew"), "'/tmp/$(id)/gradlew'");
+        assert_eq!(shell_quote("/tmp/`id`/gradlew"), "'/tmp/`id`/gradlew'");
+        assert_eq!(shell_quote("/tmp/it's/gradlew"), "'/tmp/it'\\''s/gradlew'");
+        assert_eq!(
+            shell_quote("/tmp/my \"app\"/gradlew"),
+            "'/tmp/my \"app\"/gradlew'"
+        );
     }
 }
