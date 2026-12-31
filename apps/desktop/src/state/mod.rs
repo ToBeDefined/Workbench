@@ -541,6 +541,7 @@ impl Store {
             self.stream_text.set(String::new());
         }
         if out.opened {
+            self.connected.set(true);
             self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst);
             self.infra.stream_sub_keys.lock().unwrap().clear();
             self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);
@@ -655,12 +656,44 @@ impl Store {
                         "afterSeq": cursor,
                     });
                     if let Some(tr_b) = st.transport() {
+                        let st_err = st.clone();
                         rpc_spawn(async move {
-                            let _ = blocking(move || {
+                            match blocking(move || {
                                 tr_b.call("bridge.subscribe", params, Duration::from_secs(10))
                             })
-                            .await;
+                            .await
+                            {
+                                Ok(Ok(_)) => {}
+                                Ok(Err(e)) => {
+                                    log::warn!("bridge.subscribe failed (will retry on reconnect): {e}");
+                                    let _ = st_err.infra.domain_sub_epoch.compare_exchange(
+                                        epoch,
+                                        0,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    );
+                                }
+                                Err(e) => {
+                                    log::warn!("bridge.subscribe task error: {e}");
+                                    let _ = st_err.infra.domain_sub_epoch.compare_exchange(
+                                        epoch,
+                                        0,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    );
+                                }
+                            }
                         });
+                    }
+                },
+            );
+            self.rpc_silent::<Value, _>(
+                "live.subscribe",
+                json!({"channel": "workstation_hub_push", "topic": "overview"}),
+                10,
+                |_st, res| {
+                    if let Err(e) = res {
+                        log::warn!("live.subscribe(overview) failed (will retry on reconnect): {e}");
                     }
                 },
             );
@@ -676,7 +709,7 @@ impl Store {
             if set.contains(&key) {
                 true
             } else {
-                set.insert(key);
+                set.insert(key.clone());
                 false
             }
         };
@@ -689,7 +722,12 @@ impl Store {
             "live.subscribe",
             json!({"channel": ch_name, "topic": topic}),
             10,
-            |_st, _res| {},
+            move |st, res| {
+                if let Err(e) = res {
+                    log::warn!("live.subscribe({topic}) failed: {e}");
+                    st.infra.stream_sub_keys.lock().unwrap().remove(&key);
+                }
+            },
         );
     }
 
@@ -705,6 +743,9 @@ impl Store {
         };
         *self.infra.local_socket.lock().unwrap() = path.clone();
         self.local_socket_input.set(path.clone());
+        *self.infra.last_seen_seq.lock().unwrap() = 0;
+        self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+        self.infra.stream_sub_keys.lock().unwrap().clear();
 
         let tx = self.infra.push_tx.clone();
         let tx_status = self.infra.push_tx.clone();
@@ -778,6 +819,9 @@ impl Store {
         ) {
             Ok(ws) => {
                 self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
+                *self.infra.last_seen_seq.lock().unwrap() = 0;
+                self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+                self.infra.stream_sub_keys.lock().unwrap().clear();
                 let tr: Arc<dyn RpcTransport> = ws;
                 self.infra.transport.lock().unwrap().replace(tr);
                 self.conn_mode.set("wss".to_string());

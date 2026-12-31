@@ -462,3 +462,124 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
     let _ = std::fs::remove_file(&sock);
     let _ = std::fs::remove_file(&script);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sock = std::env::temp_dir().join(format!("wblive-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        ..Default::default()
+    }).await.unwrap();
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    let sk = SigningKey::from_bytes(&[11u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+
+    let tok_read = local.request("auth.createToken", json!({
+        "principalId": "reader", "scopes": ["task:read"], "ttlMs": 600_000, "jwk": jwk
+    }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
+
+    let tok_gate_only = local.request("auth.createToken", json!({
+        "principalId": "gateonly", "scopes": ["gate:resolve"], "ttlMs": 600_000, "jwk": jwk
+    }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
+
+    // 1) Unauthenticated remote live.subscribe must be rejected.
+    {
+        let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        ws.send(WsMsg::Text(json!({
+            "id": "u-live", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
+        }).to_string().into())).await.unwrap();
+        let r = recv_ws(&mut ws).await;
+        assert_eq!(r["error"]["code"], "UNAUTHENTICATED", "unauth live.subscribe must fail: {}", r);
+    }
+
+    // 2) Authenticated remote token without read scope must be rejected with POLICY_DENIED.
+    {
+        let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        ws.send(WsMsg::Text(json!({
+            "id": "login-g", "method": "auth.login",
+            "params": { "token": tok_gate_only, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_g"), "htu": "/workstation" }
+        }).to_string().into())).await.unwrap();
+        assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+
+        ws.send(WsMsg::Text(json!({
+            "id": "sub-g", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
+        }).to_string().into())).await.unwrap();
+        let r = recv_ws(&mut ws).await;
+        assert_eq!(r["error"]["code"], "POLICY_DENIED", "gate-only token must not call live.subscribe: {}", r);
+    }
+
+    // 3) Authenticated remote token with task:read can subscribe to live.subscribe (topic: "*") and bridge.subscribe,
+    //    and forwarded hub push frames include `_topic`.
+    {
+        let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        ws.send(WsMsg::Text(json!({
+            "id": "login-r", "method": "auth.login",
+            "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_r"), "htu": "/workstation" }
+        }).to_string().into())).await.unwrap();
+        assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+
+        ws.send(WsMsg::Text(json!({
+            "id": "sub-hub", "method": "live.subscribe",
+            "params": { "channel": "workstation_hub_push", "topic": "*" }
+        }).to_string().into())).await.unwrap();
+        let r_hub = recv_ws(&mut ws).await;
+        assert_eq!(r_hub["result"]["subscribed"], true, "read-scoped remote live.subscribe must succeed: {}", r_hub);
+
+        ws.send(WsMsg::Text(json!({
+            "id": "sub-ev", "method": "bridge.subscribe",
+            "params": { "channel": "workstation_domain_events", "method": "events.subscribe", "afterSeq": 0 }
+        }).to_string().into())).await.unwrap();
+        let r_ev = recv_ws(&mut ws).await;
+        assert_eq!(r_ev["result"]["subscribed"], true, "read-scoped remote bridge.subscribe must succeed: {}", r_ev);
+
+        handle.state.hub.publish_push(
+            "task_stream:task_live_1",
+            json!({ "kind": "text_delta", "text": "hello remote" }),
+        );
+
+        let _ = local.request("workstation.launch", json!({
+            "goal": "remote live event check",
+            "mode": "session",
+            "cwd": tmp.path().to_string_lossy(),
+            "autoStart": false
+        }), 5_000).await.unwrap();
+
+        let mut saw_stream_topic = false;
+        let mut saw_domain_event = false;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !(saw_stream_topic && saw_domain_event) && std::time::Instant::now() < deadline {
+            if let Ok(Some(Ok(WsMsg::Text(t)))) = tokio::time::timeout(Duration::from_millis(250), ws.next()).await {
+                if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                    if v.get("channel") == Some(&json!("workstation_hub_push")) {
+                        let d = &v["data"];
+                        if d.get("_topic") == Some(&json!("task_stream:task_live_1"))
+                            && d.get("kind") == Some(&json!("text_delta"))
+                            && d.get("text") == Some(&json!("hello remote"))
+                        {
+                            saw_stream_topic = true;
+                        }
+                    } else if v.get("channel") == Some(&json!("workstation_domain_events")) {
+                        if v["data"].get("seq").and_then(Value::as_i64).is_some() {
+                            saw_domain_event = true;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(saw_stream_topic, "remote live.subscribe must receive task_stream push with _topic injected");
+        assert!(saw_domain_event, "remote bridge.subscribe must receive live workstation_domain_events");
+    }
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
+
