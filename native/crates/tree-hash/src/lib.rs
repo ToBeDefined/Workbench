@@ -1,3 +1,6 @@
+pub mod git_cmd;
+
+use crate::git_cmd::HardenedGitCommand;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha1::Digest;
@@ -10,7 +13,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
@@ -950,10 +953,12 @@ fn git_common_objects_root(worktree: &Path) -> Option<PathBuf> {
 }
 
 fn gitlink_head_oid(worktree: &Path, sub_dir: &Path, format: ObjectFormat) -> Option<RawOid> {
-    let out = Command::new("git")
+    let out = HardenedGitCommand::read_only(sub_dir)
         .args(["rev-parse", "--verify", "HEAD"])
-        .current_dir(sub_dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
+        .build_std()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .output()
         .ok()?;
     if out.status.success() {
@@ -1316,21 +1321,13 @@ pub fn reference_git_write_tree(
     let tmp_index = tmp_dir.join("index");
     let result = (|| -> io::Result<(String, usize)> {
         let run_git = |args: &[&str]| -> io::Result<std::process::Output> {
-            let mut cmd = Command::new("git");
-            cmd.args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "protocol.ext.allow=never",
-            ])
-            .args(args)
-            .current_dir(worktree)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_INDEX_FILE", &tmp_index)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            let mut cmd = HardenedGitCommand::read_only(worktree)
+                .args(args)
+                .env("GIT_INDEX_FILE", &tmp_index)
+                .build_std();
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
             cmd.output()
         };
 
@@ -1469,6 +1466,7 @@ pub fn handle(params: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn git_ok(dir: &Path, args: &[&str]) {
@@ -2005,6 +2003,103 @@ mod tests {
         assert!(
             len_after_second >= (MAX_CACHE_ENTRIES * 8) / 10,
             "cache was unexpectedly wiped on second pass: len={len_after_second}"
+        );
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hostile_git_config_never_executes_during_tree_hashing_or_gitlink_resolution() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = make_temp_root("hostile-config");
+        let marker = root.join("pwn_marker.txt");
+        let hooks_dir = root.join("evil-hooks");
+        fs::create_dir_all(&hooks_dir).unwrap();
+
+        let hook_script = format!("#!/bin/sh\necho hook >> \"{}\"\n", marker.display());
+        for name in ["pre-commit", "post-checkout", "post-index-change"] {
+            let p = hooks_dir.join(name);
+            fs::write(&p, &hook_script).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let fsmon_script = root.join("fsmon.sh");
+        fs::write(
+            &fsmon_script,
+            format!("#!/bin/sh\necho fsmon >> \"{}\"\n", marker.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&fsmon_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git_ok(&repo, &["init", "-q"]);
+        git_ok(&repo, &["config", "user.email", "test@workstation.local"]);
+        git_ok(&repo, &["config", "user.name", "Test"]);
+        fs::write(repo.join("hello.txt"), "hello world\n").unwrap();
+        git_ok(&repo, &["add", "hello.txt"]);
+        git_ok(&repo, &["commit", "-q", "-m", "init"]);
+
+        // Nested git repo (gitlink) with hostile fsmonitor as well.
+        let sub = repo.join("subrepo");
+        fs::create_dir_all(&sub).unwrap();
+        git_ok(&sub, &["init", "-q"]);
+        git_ok(&sub, &["config", "user.email", "test@workstation.local"]);
+        git_ok(&sub, &["config", "user.name", "Test"]);
+        fs::write(sub.join("sub.txt"), "nested\n").unwrap();
+        git_ok(&sub, &["add", "sub.txt"]);
+        git_ok(&sub, &["commit", "-q", "-m", "sub init"]);
+        git_ok(
+            &sub,
+            &["config", "core.fsmonitor", &fsmon_script.to_string_lossy()],
+        );
+
+        // Arm the main repo with hostile config and attributes.
+        fs::write(repo.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+        git_ok(
+            &repo,
+            &["config", "core.fsmonitor", &fsmon_script.to_string_lossy()],
+        );
+        git_ok(
+            &repo,
+            &["config", "core.hooksPath", &hooks_dir.to_string_lossy()],
+        );
+        git_ok(
+            &repo,
+            &[
+                "config",
+                "filter.evil.clean",
+                &format!("touch \"{}\"; cat", marker.display()),
+            ],
+        );
+        git_ok(
+            &repo,
+            &[
+                "config",
+                "filter.evil.smudge",
+                &format!("touch \"{}\"; cat", marker.display()),
+            ],
+        );
+        git_ok(&repo, &["config", "filter.evil.required", "true"]);
+
+        fs::write(repo.join("hello.txt"), "modified\n").unwrap();
+
+        let (ref_oid, ref_count) = reference_git_write_tree(&repo, false)
+            .expect("hardened git reference tree hash should succeed");
+        assert!(!ref_oid.is_empty());
+        assert!(ref_count >= 2);
+        assert!(
+            !marker.exists(),
+            "hostile config executed during reference_git_write_tree"
+        );
+
+        let fast = compute_tree_oid(&repo, &[], ObjectFormat::Sha1)
+            .expect("compute_tree_oid should succeed");
+        assert!(!fast.tree_oid.is_empty());
+        assert!(
+            !marker.exists(),
+            "hostile config executed during compute_tree_oid / gitlink_head_oid"
         );
 
         fs::remove_dir_all(&root).ok();

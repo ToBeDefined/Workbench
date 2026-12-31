@@ -1,22 +1,25 @@
 use super::MobileStep;
 use super::devices::{DeviceSession, ios_screen_size};
-use super::tools::{MobileToolBins, i_str, png_ok, run_tool, run_tool_raw, svec};
+use super::ports::{MobileContext, run_tool_with};
+use super::tools::{MobileToolBins, i_str, png_ok, svec};
 use crate::types::truncate_chars;
 use serde_json::Value;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(super) async fn take_screenshot(
     sess: &DeviceSession,
     out_path: &Path,
+    ctx: &MobileContext,
 ) -> Result<String, String> {
     if let Some(p) = out_path.parent() {
         let _ = std::fs::create_dir_all(p);
     }
     if sess.platform == "ios" {
         let pstr = out_path.to_string_lossy().into_owned();
-        let (c, _, e, _) = run_tool(
-            &sess.tools.baguette_bin(),
+        let (c, _, e, _) = run_tool_with(
+            ctx.runner.as_ref(),
+            &sess.tools.baguette_bin_with(ctx.env.as_ref()),
             &svec(&[
                 "screenshot",
                 "--udid",
@@ -32,8 +35,9 @@ pub(super) async fn take_screenshot(
         )
         .await;
         if c != 0 || !png_ok(out_path) {
-            let (c2, _, e2, _) = run_tool(
-                &sess.tools.xcrun_bin(),
+            let (c2, _, e2, _) = run_tool_with(
+                ctx.runner.as_ref(),
+                &sess.tools.xcrun_bin_with(ctx.env.as_ref()),
                 &svec(&[
                     "simctl",
                     "io",
@@ -50,13 +54,15 @@ pub(super) async fn take_screenshot(
             }
         }
     } else {
-        let (c, bytes, e, _) = run_tool_raw(
-            &sess.tools.adb_bin(),
-            &svec(&["-s", &sess.udid_or_serial, "exec-out", "screencap", "-p"]),
-            30_000,
-            None,
-        )
-        .await;
+        let (c, bytes, e, _) = ctx
+            .runner
+            .run_tool_raw(
+                &sess.tools.adb_bin_with(ctx.env.as_ref()),
+                &svec(&["-s", &sess.udid_or_serial, "exec-out", "screencap", "-p"]),
+                30_000,
+                None,
+            )
+            .await;
         if c != 0 || !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
             return Err(format!("Android screencap 失败: {}", e));
         }
@@ -69,36 +75,41 @@ pub(super) async fn take_screenshot(
     }
 }
 
-pub(super) async fn ui_text_haystack(sess: &DeviceSession) -> String {
+pub(super) fn parse_ios_describe_ui_text(out: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<Value>(out) {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(t) = v.get("text").and_then(Value::as_array) {
+            for x in t.iter().filter_map(Value::as_str) {
+                parts.push(x.to_string());
+            }
+        }
+        if let Some(names) = v
+            .get("affordances")
+            .and_then(|a| a.get("tap"))
+            .and_then(|t| t.get("names"))
+            .and_then(Value::as_array)
+        {
+            for x in names.iter().filter_map(Value::as_str) {
+                parts.push(x.to_string());
+            }
+        }
+        return parts.join("\n");
+    }
+    out.to_string()
+}
+
+pub(super) async fn ui_text_haystack(sess: &DeviceSession, ctx: &MobileContext) -> String {
     if sess.platform == "ios" {
-        let (_, out, _, _) = run_tool(
-            &sess.tools.baguette_bin(),
+        let (_, out, _, _) = run_tool_with(
+            ctx.runner.as_ref(),
+            &sess.tools.baguette_bin_with(ctx.env.as_ref()),
             &svec(&["describe-ui", "--udid", &sess.udid_or_serial, "--short"]),
             20_000,
         )
         .await;
-        if let Ok(v) = serde_json::from_str::<Value>(&out) {
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(t) = v.get("text").and_then(Value::as_array) {
-                for x in t.iter().filter_map(Value::as_str) {
-                    parts.push(x.to_string());
-                }
-            }
-            if let Some(names) = v
-                .get("affordances")
-                .and_then(|a| a.get("tap"))
-                .and_then(|t| t.get("names"))
-                .and_then(Value::as_array)
-            {
-                for x in names.iter().filter_map(Value::as_str) {
-                    parts.push(x.to_string());
-                }
-            }
-            return parts.join("\n");
-        }
-        return out;
+        return parse_ios_describe_ui_text(&out);
     }
-    android_ui_nodes(&sess.udid_or_serial, &sess.tools)
+    android_ui_nodes(&sess.udid_or_serial, &sess.tools, ctx)
         .await
         .iter()
         .map(|n| format!("{} {}", n.0, n.1))
@@ -106,7 +117,7 @@ pub(super) async fn ui_text_haystack(sess: &DeviceSession) -> String {
         .join("\n")
 }
 
-fn xml_unescape(s: &str) -> String {
+pub(super) fn xml_unescape(s: &str) -> String {
     s.replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&lt;", "<")
@@ -114,8 +125,8 @@ fn xml_unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-// Returns (text, content_desc, cx, cy)
-fn android_parse_nodes(xml: &str) -> Vec<(String, String, i64, i64)> {
+/// Returns `(text, content_desc, cx, cy)` for each Android UI node that has text or content-desc.
+pub(super) fn android_parse_nodes(xml: &str) -> Vec<(String, String, i64, i64)> {
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(start) = rest.find("<node ") {
@@ -155,9 +166,11 @@ fn android_parse_nodes(xml: &str) -> Vec<(String, String, i64, i64)> {
 pub(super) async fn android_ui_nodes(
     serial: &str,
     tools: &MobileToolBins,
+    ctx: &MobileContext,
 ) -> Vec<(String, String, i64, i64)> {
-    let adb = tools.adb_bin();
-    let (c, _out, _, _) = run_tool(
+    let adb = tools.adb_bin_with(ctx.env.as_ref());
+    let (c, _out, _, _) = run_tool_with(
+        ctx.runner.as_ref(),
         &adb,
         &svec(&[
             "-s",
@@ -173,7 +186,8 @@ pub(super) async fn android_ui_nodes(
     if c != 0 {
         return Vec::new();
     }
-    let (_, xml, _, _) = run_tool(
+    let (_, xml, _, _) = run_tool_with(
+        ctx.runner.as_ref(),
         &adb,
         &svec(&["-s", serial, "shell", "cat", "/sdcard/workstation_ui.xml"]),
         15_000,
@@ -186,9 +200,10 @@ pub(super) async fn step_result_error_screenshot(
     sess: &DeviceSession,
     dir: &Path,
     idx: usize,
+    ctx: &MobileContext,
 ) -> Option<String> {
     let p = dir.join(format!("failure-step-{}.png", idx));
-    take_screenshot(sess, &p).await.ok()
+    take_screenshot(sess, &p, ctx).await.ok()
 }
 
 pub(super) fn text_label(st: &MobileStep, def: &str) -> String {
@@ -203,10 +218,11 @@ pub(super) async fn poll_text(
     needle: &str,
     expect_present: bool,
     timeout_ms: u64,
+    ctx: &MobileContext,
 ) -> (bool, String, Option<String>) {
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let deadline = ctx.clock.deadline_after(timeout_ms);
     loop {
-        let hay = ui_text_haystack(sess).await;
+        let hay = ui_text_haystack(sess, ctx).await;
         let contains = hay.contains(needle);
         let last_excerpt = truncate_chars(&hay, 900);
         if (expect_present && contains) || (!expect_present && !contains) {
@@ -220,7 +236,7 @@ pub(super) async fn poll_text(
                 None,
             );
         }
-        if Instant::now() >= deadline {
+        if ctx.clock.is_past_deadline(deadline) {
             let why = if expect_present {
                 format!(
                     "超时未找到预期文本 '{}'，当前屏幕文本: {}",
@@ -234,7 +250,7 @@ pub(super) async fn poll_text(
             };
             return (false, why, None);
         }
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        ctx.clock.sleep(Duration::from_millis(400)).await;
     }
 }
 
@@ -242,14 +258,16 @@ pub(super) async fn ios_tap_point(
     sess: &DeviceSession,
     x: f64,
     y: f64,
+    ctx: &MobileContext,
 ) -> (bool, String, Option<String>) {
     let (w, h) = if sess.screen_w > 10.0 {
         (sess.screen_w, sess.screen_h)
     } else {
-        ios_screen_size(&sess.udid_or_serial, &sess.tools).await
+        ios_screen_size(&sess.udid_or_serial, &sess.tools, ctx).await
     };
-    let (c, _, e, _) = run_tool(
-        &sess.tools.baguette_bin(),
+    let (c, _, e, _) = run_tool_with(
+        ctx.runner.as_ref(),
+        &sess.tools.baguette_bin_with(ctx.env.as_ref()),
         &svec(&[
             "tap",
             "--udid",
@@ -266,7 +284,7 @@ pub(super) async fn ios_tap_point(
         20_000,
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    ctx.clock.sleep(Duration::from_millis(400)).await;
     (
         c == 0,
         if c == 0 {
@@ -278,7 +296,7 @@ pub(super) async fn ios_tap_point(
     )
 }
 
-fn collect_label_points(v: &Value, target: &str, out: &mut Vec<(f64, f64)>) {
+pub(super) fn collect_label_points(v: &Value, target: &str, out: &mut Vec<(f64, f64)>) {
     if let Some(obj) = v.as_object() {
         let mut matched_label = false;
         for k in ["label", "title", "name", "identifier", "text", "value"] {
@@ -317,9 +335,11 @@ pub(super) async fn ios_find_label_point(
     udid: &str,
     label: &str,
     tools: &MobileToolBins,
+    ctx: &MobileContext,
 ) -> Option<(f64, f64)> {
-    let (_, out, _, _) = run_tool(
-        &tools.baguette_bin(),
+    let (_, out, _, _) = run_tool_with(
+        ctx.runner.as_ref(),
+        &tools.baguette_bin_with(ctx.env.as_ref()),
         &svec(&["describe-ui", "--udid", udid]),
         15_000,
     )
