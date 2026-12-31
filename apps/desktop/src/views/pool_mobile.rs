@@ -37,8 +37,10 @@ pub fn task_verify_tab(st: Store) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(k::btn_small(
+                        .child(k::btn_small_loading(
                             "iOS 验证",
+                            "验证中…",
+                            st.mobile_busy,
                             k::BtnKind::Secondary,
                             "btn-verify-ios",
                             move || {
@@ -46,8 +48,10 @@ pub fn task_verify_tab(st: Store) -> View {
                                 st_ios.run_mobile_for_task();
                             },
                         ))
-                        .child(k::btn_small(
+                        .child(k::btn_small_loading(
                             "Android 验证",
+                            "验证中…",
+                            st.mobile_busy,
                             k::BtnKind::Secondary,
                             "btn-verify-android",
                             move || {
@@ -114,6 +118,7 @@ fn pool_router(st: Store) -> AnyElement {
 fn pool_slots_section(st: Store) -> View {
     let st_im = st.clone();
     let st_list = st.clone();
+    let st_empty = st.clone();
     view()
         .flex_1()
         .h_full()
@@ -152,18 +157,32 @@ fn pool_slots_section(st: Store) -> View {
                 ),
         )
         .child(
-            card()
-                .flex_1()
-                .h_full()
-                .child(scroll().w_full().h_full().child(
-                    view().flex_col().gap(px(8.0)).p(px(12.0)).child(each(
-                        move || st_list.resources.get().pool_slots,
-                        |p: &PoolSlot| p.id.clone(),
-                        |item: ReadSignal<PoolSlot>, _| -> AnyElement {
-                            pool_slot_row(&item.get()).into_element()
-                        },
-                    )),
-                )),
+            card().flex_1().h_full().child(
+                scroll().w_full().h_full().child(
+                    view()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .p(px(12.0))
+                        .child(when(
+                            move || st_empty.resources.get().pool_slots.is_empty(),
+                            || {
+                                k::empty_state(
+                                    "",
+                                    "暂无并行目录池槽位",
+                                    "在上方输入工程目录并点击「导入槽位」即可启用并行隔离池",
+                                )
+                                .into_element()
+                            },
+                        ))
+                        .child(each(
+                            move || st_list.resources.get().pool_slots,
+                            |p: &PoolSlot| p.id.clone(),
+                            |item: ReadSignal<PoolSlot>, _| -> AnyElement {
+                                pool_slot_row(&item.get()).into_element()
+                            },
+                        )),
+                ),
+            ),
         )
 }
 
@@ -218,6 +237,7 @@ fn pool_slot_row(slot: &PoolSlot) -> View {
 fn devices_section(st: Store) -> View {
     let st_pf = st.clone();
     let st_dev_ref = st.clone();
+    let st_dev_empty = st.clone();
     let st_ref_dev = st.clone();
     let st_ref_runs = st.clone();
 
@@ -268,16 +288,32 @@ fn devices_section(st: Store) -> View {
                     scroll()
                         .w_full()
                         .h_full()
-                        .child(view().flex_col().gap(px(6.0)).child(each(
-                            move || st_dev_ref.mobile_devices.get(),
-                            |d: &MobileDevice| device_key(d),
-                            {
-                                let st_row = st.clone();
-                                move |item: ReadSignal<MobileDevice>, _| -> AnyElement {
-                                    device_row(&item.get(), st_row.clone()).into_element()
-                                }
-                            },
-                        ))),
+                        .child(
+                            view()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(when(
+                                    move || st_dev_empty.mobile_devices.get().is_empty(),
+                                    || {
+                                        k::empty_state(
+                                            "",
+                                            "未检测到可用移动设备或模拟器",
+                                            "确认本机已安装 Xcode Simulator 或 Android AVD，然后点击「刷新设备」",
+                                        )
+                                        .into_element()
+                                    },
+                                ))
+                                .child(each(
+                                    move || st_dev_ref.mobile_devices.get(),
+                                    |d: &MobileDevice| device_key(d),
+                                    {
+                                        let st_row = st.clone();
+                                        move |item: ReadSignal<MobileDevice>, _| -> AnyElement {
+                                            device_row(&item.get(), st_row.clone()).into_element()
+                                        }
+                                    },
+                                )),
+                        ),
                 ),
         )
         .child(view().flex_1().h_full().child(mobile_runs_split(st, true)))
@@ -336,6 +372,7 @@ fn device_row(d: &MobileDevice, st: Store) -> View {
 
 fn mobile_runs_split(st: Store, from_all: bool) -> View {
     let st_runs = st.clone();
+    let st_runs_empty = st.clone();
     let st_rows = st.clone();
     let st_shot_cond = st.clone();
     let st_shot_uri_cond = st.clone();
@@ -353,66 +390,93 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                 .min_w(px(330.0))
                 .h_full()
                 .overflow_hidden()
-                .child(scroll().w_full().h_full().child(
-                    view().flex_col().gap(px(6.0)).p(px(8.0)).child(each(
-                        move || {
-                            if from_all {
-                                st_runs.mobile_all_runs.get()
-                            } else {
-                                st_runs.mobile_runs.get()
-                            }
-                        },
-                        |r: &MobileRun| r.id.clone(),
-                        move |item: ReadSignal<MobileRun>, idx: ReadSignal<usize>| -> AnyElement {
-                            let st_bg = st_rows.clone();
-                            let st_r = st_rows.clone();
-                            let r = item.get();
-                            let idx_v = idx.get();
-                            let idx_bg = idx_v;
-                            let tone = if r.passed {
-                                "ok"
-                            } else {
-                                status_tone(&r.status)
-                            };
-                            let title = format!(
-                                "{} · {}",
-                                r.platform.to_uppercase(),
-                                if r.passed {
-                                    "通过".to_string()
-                                } else {
-                                    status_label_zh(&r.status)
-                                }
-                            );
-                            let dur = format!("{} ms", r.duration_ms);
-                            let summary = crate::timeline::truncate_chars(&r.summary, 56);
-                            let st_sel = st_rows.clone();
-                            let idx_sel = idx_v;
-                            k::interactive_row("", move || st_r.select_mobile_run(idx_v, from_all))
-                                .w_full()
-                                .p(px(10.0))
-                                .rounded(px(10.0))
-                                .selected(move || st_sel.mobile_sel_run.get() == idx_sel)
-                                .bg(move || {
-                                    if st_bg.mobile_sel_run.get() == idx_bg {
-                                        t::chip_bg()
+                .child(
+                    scroll().w_full().h_full().child(
+                        view()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .p(px(8.0))
+                            .child(when(
+                                move || {
+                                    if from_all {
+                                        st_runs_empty.mobile_all_runs.get().is_empty()
                                     } else {
-                                        t::card_alt()
+                                        st_runs_empty.mobile_runs.get().is_empty()
                                     }
-                                })
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .justify_between()
-                                        .child(k::text_label(title, 12.0, t::tone_color(tone)))
-                                        .child(k::text_label(dur, 10.5, t::text_muted())),
-                                )
-                                .child(k::text_label(summary, 11.0, t::text_sec()))
-                                .into_element()
-                        },
-                    )),
-                )),
+                                },
+                                || {
+                                    k::empty_state(
+                                        "",
+                                        "暂无移动验证记录",
+                                        "点击上方「iOS 验证」或「Android 验证」启动真机/模拟器验证",
+                                    )
+                                    .into_element()
+                                },
+                            ))
+                            .child(each(
+                                move || {
+                                    if from_all {
+                                        st_runs.mobile_all_runs.get()
+                                    } else {
+                                        st_runs.mobile_runs.get()
+                                    }
+                                },
+                                |r: &MobileRun| r.id.clone(),
+                                move |item: ReadSignal<MobileRun>,
+                                      idx: ReadSignal<usize>|
+                                      -> AnyElement {
+                                    let st_bg = st_rows.clone();
+                                    let st_r = st_rows.clone();
+                                    let r = item.get();
+                                    let idx_v = idx.get();
+                                    let idx_bg = idx_v;
+                                    let tone = if r.passed {
+                                        "ok"
+                                    } else {
+                                        status_tone(&r.status)
+                                    };
+                                    let title = format!(
+                                        "{} · {}",
+                                        r.platform.to_uppercase(),
+                                        if r.passed {
+                                            "通过".to_string()
+                                        } else {
+                                            status_label_zh(&r.status)
+                                        }
+                                    );
+                                    let dur = format!("{} ms", r.duration_ms);
+                                    let summary = crate::timeline::truncate_chars(&r.summary, 56);
+                                    let st_sel = st_rows.clone();
+                                    let idx_sel = idx_v;
+                                    k::interactive_row("", move || {
+                                        st_r.select_mobile_run(idx_v, from_all)
+                                    })
+                                    .w_full()
+                                    .p(px(10.0))
+                                    .rounded(px(10.0))
+                                    .selected(move || st_sel.mobile_sel_run.get() == idx_sel)
+                                    .bg(move || {
+                                        if st_bg.mobile_sel_run.get() == idx_bg {
+                                            t::chip_bg()
+                                        } else {
+                                            t::card_alt()
+                                        }
+                                    })
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .justify_between()
+                                            .child(k::text_label(title, 12.0, t::tone_color(tone)))
+                                            .child(k::text_label(dur, 10.5, t::text_muted())),
+                                    )
+                                    .child(k::text_label(summary, 11.0, t::text_sec()))
+                                    .into_element()
+                                },
+                            )),
+                    ),
+                ),
         )
         .child(
             card()

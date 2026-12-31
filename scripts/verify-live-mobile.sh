@@ -61,9 +61,15 @@ fi
 echo "  selected dedicated Shutdown iOS simulator: $IOS_UDID"
 
 # Ensure target Android port is free
-if grep -q "$ANDROID_SERIAL" < <("$ADB" devices); then
+ADB_DEVICES_OUT="$("$ADB" devices)"
+ADB_GREP_RC=0
+grep -q -- "$ANDROID_SERIAL" <<< "$ADB_DEVICES_OUT" || ADB_GREP_RC=$?
+if [ "$ADB_GREP_RC" -eq 0 ]; then
   ANDROID_PORT="5592"
   ANDROID_SERIAL="emulator-$ANDROID_PORT"
+elif [ "$ADB_GREP_RC" -ne 1 ]; then
+  echo "FAIL: grep failed while checking adb devices output (exit $ADB_GREP_RC)" >&2
+  exit "$ADB_GREP_RC"
 fi
 echo "  dedicated Android emulator serial: $ANDROID_SERIAL"
 
