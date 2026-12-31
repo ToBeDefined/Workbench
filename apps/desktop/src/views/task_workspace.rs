@@ -463,6 +463,7 @@ fn changes_tab(st: Store) -> View {
         Some(|s: Store| s.diff_window_open.set(true)),
         st,
         "local-",
+        true,
     )
 }
 
@@ -1005,46 +1006,6 @@ fn gate_strip(st: Store) -> AnyElement {
     .into_element()
 }
 
-fn gate_risk_tone(risk_class: &str) -> &'static str {
-    match risk_class {
-        "high" | "critical" => "bad",
-        "medium" => "warn",
-        _ => "accent",
-    }
-}
-
-fn gate_risk_label(risk_class: &str) -> &'static str {
-    match risk_class {
-        "high" => "高风险操作",
-        "critical" => "严重风险操作",
-        "medium" => "中风险操作",
-        _ => "需要人工审批",
-    }
-}
-
-fn ordered_gate_choices(g: &Gate) -> Vec<GateChoice> {
-    let mut choices = g.choices.clone();
-    if choices.is_empty() {
-        choices = vec![
-            GateChoice {
-                id: "allow".into(),
-                label: "允许一次".into(),
-            },
-            GateChoice {
-                id: "deny".into(),
-                label: "拒绝".into(),
-            },
-        ];
-    }
-    if let Some(rec) = &g.recommended {
-        if let Some(pos) = choices.iter().position(|c| &c.id == rec || &c.label == rec) {
-            let rc = choices.remove(pos);
-            choices.insert(0, rc);
-        }
-    }
-    choices
-}
-
 pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
     let m = motion().entering(MotionPreset::FadeInDown);
     let st_badge = st.clone();
@@ -1063,60 +1024,43 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(k::pill_dynamic(
-                            move || k::sh(gate_risk_label(&gate.get().risk_class)),
-                            move || gate_risk_tone(&gate.get().risk_class),
-                        ))
-                        .child(
-                            text(move || {
-                                let t = gate.get().title;
-                                k::sh(if t.is_empty() {
-                                    "门禁审批请求".to_string()
-                                } else {
-                                    t
-                                })
-                            })
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t::text()),
-                        ),
-                )
+                .gap(px(8.0))
+                .child(k::pill_dynamic(
+                    move || k::sh(crate::display::gate_risk_label(&gate.get().risk_class)),
+                    move || crate::display::gate_risk_tone(&gate.get().risk_class),
+                ))
                 .child(
                     text(move || {
-                        let g = gate.get();
-                        k::sh(format!(
-                            "rev {} · {}",
-                            g.revision,
-                            short_digest(&g.action_digest)
-                        ))
+                        let t = gate.get().title;
+                        k::sh(if t.is_empty() {
+                            "门禁审批请求".to_string()
+                        } else {
+                            t
+                        })
                     })
-                    .text_size(px(10.0))
-                    .text_color(t::text_muted())
-                    .font_family("SF Mono, Menlo, monospace"),
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t::text()),
                 ),
         )
         .child(when(
-            move || !gate.get().summary.is_empty(),
             move || {
-                k::well()
-                    .w_full()
-                    .px(px(11.0))
-                    .py(px(8.0))
-                    .child(
-                        text(move || k::sh(gate.get().summary))
-                            .text_size(px(12.0))
-                            .font_family("SF Mono, Menlo, monospace")
-                            .text_color(t::code_fg())
-                            .select_text(),
-                    )
-                    .into_element()
+                let g = gate.get();
+                !crate::display::format_gate_summary(&g.summary, &g.risk_class).is_empty()
+            },
+            move || {
+                text(move || {
+                    let g = gate.get();
+                    k::sh(crate::display::format_gate_summary(
+                        &g.summary,
+                        &g.risk_class,
+                    ))
+                })
+                .text_size(px(12.2))
+                .line_height(px(18.0))
+                .text_color(t::text_sec())
+                .select_text()
+                .into_element()
             },
         ))
         .child(when(
@@ -1144,29 +1088,27 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(10.0))
                 .child(
                     view().flex_row().items_center().gap(px(8.0)).child(each(
-                        move || ordered_gate_choices(&gate.get()),
+                        move || {
+                            let g = gate.get();
+                            crate::display::normalize_gate_choices(
+                                &g.choices,
+                                g.recommended.as_deref(),
+                                &g.risk_class,
+                            )
+                        },
                         |ch: &GateChoice| ch.id.clone(),
                         move |ch: ReadSignal<GateChoice>, idx: ReadSignal<usize>| -> AnyElement {
                             let c0 = ch.get();
                             let g0 = gate.get();
-                            let label = if c0.label.is_empty() {
-                                c0.id.clone()
-                            } else {
-                                c0.label.clone()
-                            };
-                            let low = format!("{}{}", c0.id, label).to_lowercase();
-                            let is_deny = low.contains('拒')
-                                || low.contains("deny")
-                                || low.contains("reject");
-                            let kind = if is_deny {
-                                k::BtnKind::Danger
-                            } else if idx.get() == 0 {
-                                k::BtnKind::Primary
-                            } else {
-                                k::BtnKind::Secondary
-                            };
+                            let label = crate::display::gate_choice_display_label(&c0);
+                            let kind = crate::display::gate_choice_btn_kind(
+                                &c0,
+                                idx.get(),
+                                &g0.risk_class,
+                            );
                             let st_b = st_btns.clone();
                             let tid = format!("gate-{}-{}", g0.id, c0.id);
                             k::btn(label, kind, &tid, move || {
@@ -1188,18 +1130,37 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                         },
                     )),
                 )
-                .child(when(
-                    move || st_badge.busy_gate.get() == gate.get().id,
-                    || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
-                )),
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(when(
+                            move || {
+                                let g = gate.get();
+                                !crate::display::format_gate_meta(g.revision, &g.action_digest)
+                                    .is_empty()
+                            },
+                            move || {
+                                text(move || {
+                                    let g = gate.get();
+                                    k::sh(crate::display::format_gate_meta(
+                                        g.revision,
+                                        &g.action_digest,
+                                    ))
+                                })
+                                .text_size(px(10.0))
+                                .text_color(t::text_muted())
+                                .font_family("SF Mono, Menlo, monospace")
+                                .into_element()
+                            },
+                        ))
+                        .child(when(
+                            move || st_badge.busy_gate.get() == gate.get().id,
+                            || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
+                        )),
+                ),
         )
-}
-
-fn short_digest(d: &str) -> String {
-    if d.is_empty() {
-        return "无摘要".to_string();
-    }
-    d.chars().take(12).collect()
 }
 
 fn steer_composer(st: Store) -> View {
@@ -1256,7 +1217,7 @@ fn steer_composer(st: Store) -> View {
                 .gap(px(8.0))
                 .child(view().flex_1().child(k::text_field(
                     st_i.steer_text,
-                    "给 Agent 输入补充指令或纠偏（中文组字安全，⌘↵ 发送）…",
+                    "给 Agent 输入补充指令或纠偏（⌘↵ 发送）…",
                     "input-steer",
                     true,
                     52.0,

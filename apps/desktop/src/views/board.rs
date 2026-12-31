@@ -155,13 +155,8 @@ fn attention_choices(item: &AttentionItem) -> Vec<crate::types::GateChoice> {
     if item.gate_id.is_empty() {
         return Vec::new();
     }
-    let mut choices = item.choices.clone();
-    if choices.is_empty() {
-        choices = vec![crate::types::GateChoice {
-            id: "allow".into(),
-            label: "批准".into(),
-        }];
-    }
+    let mut choices =
+        crate::display::normalize_gate_choices(&item.choices, None, &item.risk_class);
     choices.truncate(3);
     choices
 }
@@ -189,10 +184,16 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                         .line_height(px(12.5 * 1.38)),
                 )
                 .child(
-                    text(move || k::sh(item.get().summary))
-                        .text_size(px(11.2))
-                        .text_color(t::text_sec())
-                        .line_height(px(11.2 * 1.38)),
+                    text(move || {
+                        let it = item.get();
+                        k::sh(crate::display::format_gate_summary(
+                            &it.summary,
+                            &it.risk_class,
+                        ))
+                    })
+                    .text_size(px(11.2))
+                    .text_color(t::text_sec())
+                    .line_height(px(11.2 * 1.38)),
                 ),
         )
         .child(
@@ -207,24 +208,22 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                           idx: ReadSignal<usize>|
                           -> AnyElement {
                         let c0 = ch.get();
-                        let lbl = if c0.label.is_empty() {
-                            c0.id.clone()
-                        } else {
-                            c0.label.clone()
-                        };
-                        let kind = if lbl.contains('拒') {
-                            k::BtnKind::Danger
-                        } else if idx.get() == 0 {
-                            k::BtnKind::Ok
-                        } else {
-                            k::BtnKind::Secondary
-                        };
+                        let it0 = item.get();
+                        let lbl = crate::display::gate_choice_display_label(&c0);
+                        let kind =
+                            crate::display::gate_choice_btn_kind(&c0, idx.get(), &it0.risk_class);
+                        let tid = format!("gate-{}-{}", it0.gate_id, c0.id);
                         let st_g = st_btns.clone();
-                        k::btn_small(lbl, kind, "", move || {
+                        k::btn_small(lbl, kind, &tid, move || {
                             let cur = item.get();
                             let cid = ch.get().id;
                             if !cur.gate_id.is_empty() {
-                                st_g.resolve_gate(&cur.gate_id, &cid, &cur.action_digest, cur.revision);
+                                st_g.resolve_gate(
+                                    &cur.gate_id,
+                                    &cid,
+                                    &cur.action_digest,
+                                    cur.revision,
+                                );
                             }
                         })
                         .into_element()

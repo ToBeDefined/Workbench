@@ -79,7 +79,7 @@ fn spawn_wss_server(tag: &str) -> (ServerGuard, PathBuf, u16, PathBuf) {
     );
 
     let pid = std::process::id();
-    let tmp = std::env::temp_dir().join(format!("wb-nsh-rec-{tag}-{pid}"));
+    let tmp = std::env::temp_dir().join(format!("workstation-nsh-rec-{tag}-{pid}"));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let cert = tmp.join("cert.pem");
@@ -226,7 +226,7 @@ fn SwitchTestRoot() -> impl IntoElement {
 
 #[test]
 fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
-    let tmp_home = std::env::temp_dir().join(format!("wb-nsh-switch-home-{}", std::process::id()));
+    let tmp_home = std::env::temp_dir().join(format!("workstation-nsh-switch-home-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp_home);
     std::fs::create_dir_all(&tmp_home).unwrap();
     let orig_home = std::env::var("HOME").ok();
@@ -315,7 +315,7 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
 #[test]
 fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surface_inline() {
     let (_guard, live_sock, port, cert) = spawn_wss_server("banner-doc-wss");
-    let tmp_home = std::env::temp_dir().join(format!("wb-nsh-rec-home-{}", std::process::id()));
+    let tmp_home = std::env::temp_dir().join(format!("workstation-nsh-rec-home-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp_home);
     std::fs::create_dir_all(&tmp_home).unwrap();
     let orig_home = std::env::var("HOME").ok();
@@ -475,14 +475,14 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
 
 #[test]
 fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
-    let tmp_home = std::env::temp_dir().join(format!("wb-nsh-persist-home-{}", std::process::id()));
+    let tmp_home = std::env::temp_dir().join(format!("workstation-nsh-persist-home-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp_home);
     let repo_alpha = tmp_home.join("repo-alpha");
     let repo_beta = tmp_home.join("repo-beta");
     std::fs::create_dir_all(&repo_alpha).unwrap();
     std::fs::create_dir_all(&repo_beta).unwrap();
 
-    let saved_sock = format!("/tmp/wb-nsh-saved-{}.sock", std::process::id());
+    let saved_sock = format!("/tmp/workstation-nsh-saved-{}.sock", std::process::id());
     let saved_wss = "wss://saved-host.example.com/ws".to_string();
 
     let mut cfg = DesktopConfig {
