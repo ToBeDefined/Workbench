@@ -87,7 +87,14 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 
 ## Local CI Parity (`.github/workflows/ci.yml`)
 
-`.github/workflows/ci.yml` (`native-ci`) runs a fast-fail Linux `preflight` job (`ubuntu-latest`) followed by `native-and-desktop` (`macos-26`), mapping directly to the local commands below:
+`.github/workflows/ci.yml` (`native-ci`) runs four jobs:
+
+- `changes` (`ubuntu-latest`): inspects changed paths on `pull_request` via `git diff --name-only` (and outputs `code=true` on `push` and `workflow_dispatch`). Pull requests touching only `docs/**`, `plan/**`, or `**/*.md` take the docs-only fast path (`code=false`), skipping `preflight` and `native-and-desktop`.
+- `preflight` (`ubuntu-latest`): fast-fail Linux pre-flight checks (runs only when `changes.outputs.code == 'true'`).
+- `native-and-desktop` (`macos-26`): full macOS verification (runs after `preflight` only when `changes.outputs.code == 'true'`).
+- `ci-gate` (`ubuntu-latest`, displayed as **`CI gate`**): always-run gate job (`if: always()`) that reports `success` on docs-only pull requests and requires both `preflight` and `native-and-desktop` to succeed on code changes. Configure **`CI gate`** as the required status check in GitHub branch protection rules or rulesets on `main`.
+
+The `preflight` and `native-and-desktop` jobs map directly to the local commands below:
 
 ```bash
 # 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts

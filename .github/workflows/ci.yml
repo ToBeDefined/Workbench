@@ -8,10 +8,6 @@ on:
       - 'plan/**'
       - '**/*.md'
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - 'plan/**'
-      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -22,8 +18,65 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
+            echo "Event is '${EVENT_NAME}'; running full verification pipeline."
+            echo "code=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${BASE_SHA}"
+          fi
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${HEAD_SHA}"
+          fi
+
+          diff_file="$(mktemp)"
+          trap 'rm -f "${diff_file}"' EXIT
+          git diff --name-only -z "${BASE_SHA}...${HEAD_SHA}" > "${diff_file}"
+
+          code="false"
+          while IFS= read -r -d '' path; do
+            case "${path}" in
+              docs/*|plan/*|*.md)
+                echo "docs-only path: ${path}"
+                ;;
+              *)
+                echo "non-doc path detected: ${path}"
+                code="true"
+                break
+                ;;
+            esac
+          done < "${diff_file}"
+
+          echo "code=${code}"
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+
   preflight:
     name: Fast pre-flight checks (Linux)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -91,7 +144,8 @@ jobs:
 
   native-and-desktop:
     name: Full macOS verification
-    needs: preflight
+    needs: [changes, preflight]
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -122,4 +176,51 @@ jobs:
             bash scripts/verify.sh --ci --release-app
           else
             bash scripts/verify.sh --ci
+          fi
+
+  ci-gate:
+    name: CI gate
+    needs: [changes, preflight, native-and-desktop]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate CI gate
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          NATIVE_RESULT: ${{ needs.native-and-desktop.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=${CHANGES_RESULT} (code=${CODE_CHANGED})"
+          echo "preflight=${PREFLIGHT_RESULT}"
+          echo "native-and-desktop=${NATIVE_RESULT}"
+
+          if [ "${CHANGES_RESULT}" != "success" ]; then
+            echo "::error::changes job did not succeed (${CHANGES_RESULT})"
+            exit 1
+          fi
+
+          if [ "${PREFLIGHT_RESULT}" = "failure" ] || [ "${PREFLIGHT_RESULT}" = "cancelled" ]; then
+            echo "::error::preflight job did not pass (${PREFLIGHT_RESULT})"
+            exit 1
+          fi
+
+          if [ "${NATIVE_RESULT}" = "failure" ] || [ "${NATIVE_RESULT}" = "cancelled" ]; then
+            echo "::error::native-and-desktop job did not pass (${NATIVE_RESULT})"
+            exit 1
+          fi
+
+          if [ "${CODE_CHANGED}" = "true" ]; then
+            if [ "${PREFLIGHT_RESULT}" != "success" ] || [ "${NATIVE_RESULT}" != "success" ]; then
+              echo "::error::Code changes require both preflight (${PREFLIGHT_RESULT}) and native-and-desktop (${NATIVE_RESULT}) to succeed"
+              exit 1
+            fi
+            echo "CI gate passed: all required code verification jobs succeeded."
+          elif [ "${CODE_CHANGED}" = "false" ]; then
+            echo "CI gate passed: documentation-only change, code verification jobs skipped."
+          else
+            echo "::error::Unexpected changes.outputs.code value: '${CODE_CHANGED}'"
+            exit 1
           fi
