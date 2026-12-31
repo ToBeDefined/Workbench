@@ -14,6 +14,62 @@ pub mod ui_copy;
 pub mod ui_kit;
 pub mod views;
 
+#[cfg(test)]
+pub(crate) mod test_alloc {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    pub struct CountingAllocator;
+
+    thread_local! {
+        static COUNTING: Cell<bool> = const { Cell::new(false) };
+        static ALLOC_CALLS: Cell<usize> = const { Cell::new(0) };
+        static ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let ptr = unsafe { System.alloc(layout) };
+            COUNTING.with(|c| {
+                if c.get() {
+                    ALLOC_CALLS.with(|n| n.set(n.get() + 1));
+                    ALLOC_BYTES.with(|b| b.set(b.get() + layout.size()));
+                }
+            });
+            ptr
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            let out = unsafe { System.realloc(ptr, layout, new_size) };
+            COUNTING.with(|c| {
+                if c.get() {
+                    ALLOC_CALLS.with(|n| n.set(n.get() + 1));
+                    ALLOC_BYTES.with(|b| b.set(b.get() + new_size));
+                }
+            });
+            out
+        }
+    }
+
+    #[global_allocator]
+    static GLOBAL: CountingAllocator = CountingAllocator;
+
+    pub fn measure_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize, usize) {
+        ALLOC_CALLS.with(|n| n.set(0));
+        ALLOC_BYTES.with(|b| b.set(0));
+        COUNTING.with(|c| c.set(true));
+        let res = f();
+        COUNTING.with(|c| c.set(false));
+        let calls = ALLOC_CALLS.with(|n| n.get());
+        let bytes = ALLOC_BYTES.with(|b| b.get());
+        (res, calls, bytes)
+    }
+}
+
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;

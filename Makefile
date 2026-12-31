@@ -43,12 +43,18 @@ test: build
 	$(CARGO) test --manifest-path native/Cargo.toml --workspace
 	cd apps/desktop && WORKSTATION_SERVER_BIN="$(CURDIR)/native/target/debug/workstation-server" $(CARGO) test --workspace -- --test-threads=1
 	@bash -euo pipefail -c ' \
-		for spec_path in clients/tern-plugin/tests/*_spec.luau; do \
-			spec_rel="tests/$$(basename "$$spec_path")"; \
+		shopt -s nullglob; \
+		specs=(clients/tern-plugin/tests/*_spec.luau); \
+		if [ "$${#specs[@]}" -eq 0 ]; then \
+			echo "FAIL: no Tern Luau unit specs found matching clients/tern-plugin/tests/*_spec.luau" >&2; \
+			exit 1; \
+		fi; \
+		while IFS= read -r spec_path; do \
+			spec_rel="$${spec_path#clients/tern-plugin/}"; \
 			python3 clients/tern-plugin/scripts/verify.py --unit-headless "$$spec_rel"; \
-		done; \
+		done < <(printf "%s\n" "$${specs[@]}" | LC_ALL=C sort); \
 		python3 clients/tern-plugin/scripts/verify.py --mode typecheck; \
-		if [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then \
+		if [ -n "$${WORKSTATION_TERN_BIN:-}" ] && [ -x "$${WORKSTATION_TERN_BIN}" ] || [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then \
 			python3 clients/tern-plugin/scripts/verify.py --mode smoke; \
 		else \
 			echo "Note: Tern.app not installed; skipped GUI smoke check (headless Luau specs + typecheck passed)"; \

@@ -185,6 +185,58 @@ else
   fi
 fi
 
+has_tern_bin() {
+  if [ -n "${WORKSTATION_TERN_BIN:-}" ]; then
+    [ -x "${WORKSTATION_TERN_BIN}" ]
+    return
+  fi
+  [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1
+}
+
+has_luau_lsp() {
+  if [ -n "${LUAU_LSP_PATH:-}" ]; then
+    [ -x "${LUAU_LSP_PATH}" ]
+    return
+  fi
+  if [ -n "${LUAU_LSP:-}" ]; then
+    [ -x "${LUAU_LSP}" ]
+    return
+  fi
+  [ -x "$REPO/.workbench-local/tools/luau-lsp/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/tools/luau-lsp/bin/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/tools/luau-lsp/current/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/bin/luau-lsp" ] \
+    || command -v luau-lsp >/dev/null 2>&1
+}
+
+run_tern_unit_specs() {
+  local unit_flag="$1"
+  local specs=()
+  local spec_path
+  local spec_rel
+  local prev_nullglob=0
+
+  if shopt -q nullglob; then
+    prev_nullglob=1
+  else
+    shopt -s nullglob
+  fi
+  specs=(clients/tern-plugin/tests/*_spec.luau)
+  if [ "$prev_nullglob" -eq 0 ]; then
+    shopt -u nullglob
+  fi
+
+  if [ "${#specs[@]}" -eq 0 ]; then
+    echo "FAIL: no Tern Luau unit specs found matching clients/tern-plugin/tests/*_spec.luau" >&2
+    return 1
+  fi
+
+  while IFS= read -r spec_path; do
+    spec_rel="${spec_path#clients/tern-plugin/}"
+    python3 clients/tern-plugin/scripts/verify.py "$unit_flag" "$spec_rel" 2>&1 | grep -E "^unit OK"
+  done < <(printf '%s\n' "${specs[@]}" | LC_ALL=C sort)
+}
+
 if [ "$SKIP_TERN" -eq 1 ]; then
   echo "==> [8/8] Skipping Tern Luau plugin verification (--skip-tern)"
 elif [ "$CI_MODE" -eq 1 ]; then
@@ -225,33 +277,24 @@ for target, cfg in ui.items():
 
 print(f"  OK: clients/tern-plugin/plugin.toml valid ({len(ui)} UI targets, {checked_modules} modules verified, verify.py syntax clean)")
 PY
-  for spec_path in "$REPO"/clients/tern-plugin/tests/*_spec.luau; do
-    spec_rel="tests/$(basename "$spec_path")"
-    python3 clients/tern-plugin/scripts/verify.py --unit-headless "$spec_rel" 2>&1 | grep -E "^unit OK"
-  done
+  run_tern_unit_specs --unit-headless
   python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
-  if [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then
+  if has_tern_bin; then
     echo "  Tern binary detected in CI; running GUI smoke check"
     python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
   else
     echo "  Note: Tern binary not installed in CI; skipped GUI smoke check (headless Luau unit specs + luau-lsp typecheck passed)"
   fi
 else
-  if [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then
+  if has_tern_bin; then
     echo "==> [8/8] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
-    for spec_path in "$REPO"/clients/tern-plugin/tests/*_spec.luau; do
-      spec_rel="tests/$(basename "$spec_path")"
-      python3 clients/tern-plugin/scripts/verify.py --unit "$spec_rel" 2>&1 | grep -E "^unit OK"
-    done
+    run_tern_unit_specs --unit
     python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
   else
     echo "==> [8/8] Headless Tern Luau plugin unit suites (+ typecheck when luau-lsp is available; Tern.app absent)"
-    for spec_path in "$REPO"/clients/tern-plugin/tests/*_spec.luau; do
-      spec_rel="tests/$(basename "$spec_path")"
-      python3 clients/tern-plugin/scripts/verify.py --unit-headless "$spec_rel" 2>&1 | grep -E "^unit OK"
-    done
+    run_tern_unit_specs --unit-headless
   fi
-  if [ -x "$REPO/.workbench-local/tools/luau-lsp/luau-lsp" ] || command -v luau-lsp >/dev/null 2>&1 || [ -n "${LUAU_LSP_PATH:-}" ]; then
+  if has_luau_lsp; then
     python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
   fi
 fi

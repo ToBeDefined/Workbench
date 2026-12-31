@@ -437,3 +437,51 @@ async fn resolve_task_for_context(state: &Arc<AppState>, params: &Value) -> RpcR
         "task/thread not found for context operation",
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::registry::{local_test_auth, remote_test_auth};
+    use crate::store::test_launch_req;
+
+    #[tokio::test]
+    async fn task_list_and_task_get_return_persisted_tasks_and_enforce_scope() {
+        let (dir, state) = AppState::for_test().await;
+        let (task, _) = state
+            .store
+            .create_task(&test_launch_req("rpc task test", dir.path()), "autonomy")
+            .await
+            .unwrap();
+
+        let auth = local_test_auth();
+        let ctx = RpcContext {
+            state: &state,
+            auth: &auth,
+        };
+
+        let listed = TASK_CAPABILITY
+            .dispatch(&ctx, "task.list", json!({ "limit": 10 }))
+            .await
+            .unwrap();
+        assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["tasks"][0]["id"], task.id);
+
+        let mission = TASK_CAPABILITY
+            .dispatch(&ctx, "task.get", json!({ "taskId": task.id }))
+            .await
+            .unwrap();
+        assert_eq!(mission["task"]["id"], task.id);
+        assert_eq!(mission["mode"], "autonomy");
+
+        let denied_auth = remote_test_auth(&[]);
+        let denied_ctx = RpcContext {
+            state: &state,
+            auth: &denied_auth,
+        };
+        let err = TASK_CAPABILITY
+            .dispatch(&denied_ctx, "task.list", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+    }
+}

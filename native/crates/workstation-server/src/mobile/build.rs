@@ -120,6 +120,64 @@ fn find_dirs_named_suffix(
     }
 }
 
+pub(crate) fn resolve_confined_ios_container_path(
+    cwd: &Path,
+    raw: &str,
+    field: &str,
+) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("mobile spec {} path is empty", field));
+    }
+    let canon_root = std::fs::canonicalize(cwd).map_err(|e| {
+        format!(
+            "workspace root '{}' cannot be canonicalized: {}",
+            cwd.display(),
+            e
+        )
+    })?;
+    let raw_path = Path::new(trimmed);
+    let candidate = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        if raw_path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        }) {
+            return Err(format!(
+                "mobile spec {} path '{}' escapes workspace root '{}' (workspace_root_forbidden)",
+                field,
+                trimmed,
+                canon_root.display()
+            ));
+        }
+        canon_root.join(raw_path)
+    };
+    let canon_candidate = std::fs::canonicalize(&candidate).map_err(|_| {
+        format!(
+            "mobile spec {} path '{}' does not exist or escapes workspace root '{}' (workspace_root_forbidden)",
+            field,
+            trimmed,
+            canon_root.display()
+        )
+    })?;
+    if !canon_candidate.starts_with(&canon_root)
+        || crate::drivers::has_sensitive_dir_component(&canon_candidate)
+    {
+        return Err(format!(
+            "mobile spec {} path '{}' escapes workspace root '{}' (workspace_root_forbidden)",
+            field,
+            trimmed,
+            canon_root.display()
+        ));
+    }
+    Ok(canon_candidate)
+}
+
 pub(super) async fn build_ios_app(
     cwd: &Path,
     udid: &str,
@@ -141,21 +199,13 @@ pub(super) async fn build_ios_app(
     .map_err(|e| format!("failed to scan iOS project directories: {}", e))?;
 
     let container_flag = if let Some(w) = spec.workspace.as_deref().filter(|s| !s.is_empty()) {
-        let p = if Path::new(w).is_absolute() {
-            PathBuf::from(w)
-        } else {
-            cwd.join(w)
-        };
+        let p = resolve_confined_ios_container_path(cwd, w, "workspace")?;
         Some(("-workspace", p))
     } else if !ws.is_empty() {
         ws.sort();
         Some(("-workspace", ws[0].clone()))
     } else if let Some(pr) = spec.project.as_deref().filter(|s| !s.is_empty()) {
-        let p = if Path::new(pr).is_absolute() {
-            PathBuf::from(pr)
-        } else {
-            cwd.join(pr)
-        };
+        let p = resolve_confined_ios_container_path(cwd, pr, "project")?;
         Some(("-project", p))
     } else if !proj.is_empty() {
         proj.sort();
@@ -364,4 +414,53 @@ pub(super) async fn build_android_apk(
         }
     }
     Ok((apk.to_string_lossy().into_owned(), pkg, act))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confined_ios_container_allows_inside_and_blocks_escapes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("workspace");
+        let outside = tmp.path().join("outside");
+        let inside_ws = root.join("ios/App.xcworkspace");
+        let outside_ws = outside.join("Evil.xcworkspace");
+        std::fs::create_dir_all(&inside_ws).unwrap();
+        std::fs::create_dir_all(&outside_ws).unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside_ws, root.join("ios/Escape.xcworkspace")).unwrap();
+
+        // Valid relative path inside workspace root
+        let resolved =
+            resolve_confined_ios_container_path(&root, "ios/App.xcworkspace", "workspace").unwrap();
+        assert_eq!(resolved, std::fs::canonicalize(&inside_ws).unwrap());
+
+        // Valid absolute path inside workspace root
+        let resolved_abs =
+            resolve_confined_ios_container_path(&root, inside_ws.to_str().unwrap(), "workspace")
+                .unwrap();
+        assert_eq!(resolved_abs, std::fs::canonicalize(&inside_ws).unwrap());
+
+        // Parent traversal escape rejected
+        assert!(
+            resolve_confined_ios_container_path(&root, "../outside/Evil.xcworkspace", "workspace")
+                .is_err()
+        );
+
+        // Absolute path outside workspace root rejected
+        assert!(
+            resolve_confined_ios_container_path(&root, outside_ws.to_str().unwrap(), "project")
+                .is_err()
+        );
+
+        // Symlink pointing outside workspace root rejected
+        #[cfg(unix)]
+        assert!(
+            resolve_confined_ios_container_path(&root, "ios/Escape.xcworkspace", "workspace")
+                .is_err()
+        );
+    }
 }
