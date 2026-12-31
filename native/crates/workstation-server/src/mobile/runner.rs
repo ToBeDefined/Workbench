@@ -1,7 +1,12 @@
 use super::build::{build_android_apk, build_ios_app, read_ios_bundle_id};
 use super::devices::{DeviceSession, acquire_session_with, cleanup_session};
 use super::ports::{MobileContext, run_tool_with};
-use super::tools::{MobileToolBins, i_str, safe_name, svec};
+use super::tools::{
+    MobileToolBins, format_adb_input_text, i_str, safe_name, shell_quote, svec,
+    validate_android_activity, validate_android_avd, validate_android_keyevent,
+    validate_android_package_name, validate_android_serial, validate_bundle_id,
+    validate_no_leading_dash,
+};
 use super::ui::{
     android_ui_nodes, ios_find_label_point, ios_tap_point, poll_text, step_result_error_screenshot,
     take_screenshot, text_label, ui_text_haystack,
@@ -12,6 +17,94 @@ use crate::types::{new_id, truncate_chars};
 use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
+
+fn resolve_android_keyevent(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "back" | "escape" | "esc" => "4",
+        "home" => "3",
+        "enter" | "return" => "66",
+        "backspace" | "delete" => "67",
+        "power" => "26",
+        "menu" => "82",
+        _ => trimmed,
+    }
+}
+
+pub fn validate_mobile_spec(spec: &MobileVerifySpec) -> Result<(), String> {
+    let is_android = spec.platform.to_lowercase().starts_with("android");
+
+    if let Some(ap) = spec.app_path.as_deref().filter(|s| !s.is_empty()) {
+        validate_no_leading_dash("appPath", ap)?;
+    }
+    if let Some(ap) = spec.apk_path.as_deref().filter(|s| !s.is_empty()) {
+        validate_no_leading_dash("apkPath", ap)?;
+    }
+    if let Some(bid) = spec.bundle_id.as_deref().filter(|s| !s.is_empty()) {
+        validate_bundle_id(bid)?;
+    }
+
+    if is_android {
+        if let Some(raw_dev) = spec
+            .device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Some(s) = raw_dev.strip_prefix("android:") {
+                validate_android_serial(s)?;
+            } else if let Some(a) = raw_dev.strip_prefix("avd:") {
+                validate_android_avd(a)?;
+            } else {
+                validate_android_serial(raw_dev)?;
+            }
+        }
+        if let Some(raw_avd) = spec
+            .avd_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let a = raw_avd.strip_prefix("avd:").unwrap_or(raw_avd);
+            validate_android_avd(a)?;
+        }
+        if let Some(pkg) = spec.package_name.as_deref().filter(|s| !s.is_empty()) {
+            validate_android_package_name(pkg)?;
+        }
+        if let Some(act) = spec.activity.as_deref().filter(|s| !s.is_empty()) {
+            validate_android_activity(act)?;
+        }
+        for st in &spec.steps {
+            match st.action.as_str() {
+                "type_text" | "fill" => {
+                    if let Some(t) = st.text.as_deref() {
+                        format_adb_input_text(t)?;
+                    }
+                }
+                "key" | "press_button" => {
+                    let k = st
+                        .text
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or(st.label.as_deref())
+                        .unwrap_or("back");
+                    let code = resolve_android_keyevent(k);
+                    validate_android_keyevent(code)?;
+                }
+                _ => {}
+            }
+        }
+    } else if let Some(raw_dev) = spec
+        .device_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        validate_no_leading_dash("deviceId", raw_dev)?;
+    }
+
+    Ok(())
+}
 
 pub async fn run_mobile_verify(
     store: &Store,
@@ -219,19 +312,23 @@ async fn run_install_phase(
     let t0 = ctx.clock.now_monotonic_ms();
     if state.platform == "ios" {
         if let Some(ap) = spec.app_path.as_deref().filter(|p| !p.is_empty()) {
-            if state.bundle_id.is_empty() {
-                state.bundle_id = read_ios_bundle_id(Path::new(ap), ctx)
-                    .await
-                    .unwrap_or_default();
-            }
-            let (c, _, e, _) = run_tool_with(
-                ctx.runner.as_ref(),
-                &sess.tools.xcrun_bin_with(ctx.env.as_ref()),
-                &svec(&["simctl", "install", &sess.udid_or_serial, ap]),
-                120_000,
-            )
-            .await;
-            let ok = c == 0;
+            let (ok, e) = if let Err(err) = validate_no_leading_dash("appPath", ap) {
+                (false, err)
+            } else {
+                if state.bundle_id.is_empty() {
+                    state.bundle_id = read_ios_bundle_id(Path::new(ap), ctx)
+                        .await
+                        .unwrap_or_default();
+                }
+                let (c, _, e, _) = run_tool_with(
+                    ctx.runner.as_ref(),
+                    &sess.tools.xcrun_bin_with(ctx.env.as_ref()),
+                    &svec(&["simctl", "install", &sess.udid_or_serial, ap]),
+                    120_000,
+                )
+                .await;
+                (c == 0, e)
+            };
             if !ok {
                 state.failure = Some(format!("simctl install 失败: {}", e));
             }
@@ -250,14 +347,18 @@ async fn run_install_phase(
             });
         }
     } else if let Some(ap) = spec.apk_path.as_deref().filter(|p| !p.is_empty()) {
-        let (c, o, e, _) = run_tool_with(
-            ctx.runner.as_ref(),
-            &sess.tools.adb_bin_with(ctx.env.as_ref()),
-            &svec(&["-s", &sess.udid_or_serial, "install", "-r", ap]),
-            120_000,
-        )
-        .await;
-        let ok = c == 0 && !o.contains("Failure");
+        let (ok, o, e) = if let Err(err) = validate_no_leading_dash("apkPath", ap) {
+            (false, String::new(), err)
+        } else {
+            let (c, o, e, _) = run_tool_with(
+                ctx.runner.as_ref(),
+                &sess.tools.adb_bin_with(ctx.env.as_ref()),
+                &svec(&["-s", &sess.udid_or_serial, "install", "-r", ap]),
+                120_000,
+            )
+            .await;
+            (c == 0 && !o.contains("Failure"), o, e)
+        };
         if !ok {
             state.failure = Some(format!("adb install 失败: {}{}", o, e));
         }
@@ -288,31 +389,36 @@ async fn run_launch_phase(
     }
     let t0 = ctx.clock.now_monotonic_ms();
     if state.platform == "ios" && !state.bundle_id.is_empty() {
-        let (c, _, e, _) = run_tool_with(
-            ctx.runner.as_ref(),
-            &sess.tools.baguette_bin_with(ctx.env.as_ref()),
-            &svec(&[
-                "launch",
-                "--udid",
-                &sess.udid_or_serial,
-                "--bundle-id",
-                &state.bundle_id,
-                "--relaunch",
-            ]),
-            30_000,
-        )
-        .await;
-        let mut ok = c == 0;
-        if !ok {
-            let (c2, _, _, _) = run_tool_with(
+        let (ok, e) = if let Err(err) = validate_bundle_id(&state.bundle_id) {
+            (false, err)
+        } else {
+            let (c, _, e, _) = run_tool_with(
                 ctx.runner.as_ref(),
-                &sess.tools.xcrun_bin_with(ctx.env.as_ref()),
-                &svec(&["simctl", "launch", &sess.udid_or_serial, &state.bundle_id]),
+                &sess.tools.baguette_bin_with(ctx.env.as_ref()),
+                &svec(&[
+                    "launch",
+                    "--udid",
+                    &sess.udid_or_serial,
+                    "--bundle-id",
+                    &state.bundle_id,
+                    "--relaunch",
+                ]),
                 30_000,
             )
             .await;
-            ok = c2 == 0;
-        }
+            let mut ok = c == 0;
+            if !ok {
+                let (c2, _, _, _) = run_tool_with(
+                    ctx.runner.as_ref(),
+                    &sess.tools.xcrun_bin_with(ctx.env.as_ref()),
+                    &svec(&["simctl", "launch", &sess.udid_or_serial, &state.bundle_id]),
+                    30_000,
+                )
+                .await;
+                ok = c2 == 0;
+            }
+            (ok, e)
+        };
         if !ok {
             state.failure = Some(format!(
                 "启动 iOS 应用失败 (bundleId={}): {}",
@@ -332,31 +438,43 @@ async fn run_launch_phase(
         let adb = sess.tools.adb_bin_with(ctx.env.as_ref());
         let mut ok = false;
         let mut err = String::new();
-        if let Some(act) = state.activity.as_deref().filter(|a| !a.is_empty()) {
-            let comp = if act.starts_with('.') {
-                format!("{}{}", state.pkg_name, act)
+        let mut validation_err = false;
+        if let Err(e) = validate_android_package_name(&state.pkg_name) {
+            err = e;
+            validation_err = true;
+        } else if let Some(act) = state.activity.as_deref().filter(|a| !a.is_empty()) {
+            if let Err(e) = validate_android_activity(act) {
+                err = e;
+                validation_err = true;
             } else {
-                act.to_string()
-            };
-            let (c, o, e, _) = run_tool_with(
-                ctx.runner.as_ref(),
-                &adb,
-                &svec(&[
-                    "-s",
-                    &sess.udid_or_serial,
-                    "shell",
-                    "am",
-                    "start",
-                    "-n",
-                    &format!("{}/{}", state.pkg_name, comp),
-                ]),
-                20_000,
-            )
-            .await;
-            ok = c == 0 && !o.contains("Error");
-            err = format!("{}{}", o, e);
+                let comp = if act.starts_with('.') {
+                    format!("{}{}", state.pkg_name, act)
+                } else {
+                    act.to_string()
+                };
+                let quoted_component = shell_quote(&format!("{}/{}", state.pkg_name, comp));
+                let (c, o, e, _) = run_tool_with(
+                    ctx.runner.as_ref(),
+                    &adb,
+                    &svec(&[
+                        "-s",
+                        &sess.udid_or_serial,
+                        "shell",
+                        "am",
+                        "start",
+                        "-n",
+                        &quoted_component,
+                    ]),
+                    20_000,
+                )
+                .await;
+                ok = c == 0 && !o.contains("Error");
+                err = format!("{}{}", o, e);
+            }
         }
-        if !ok {
+        if !ok && !validation_err {
+            let quoted_pkg = shell_quote(&state.pkg_name);
+            let quoted_cat = shell_quote("android.intent.category.LAUNCHER");
             let (c, o, e, _) = run_tool_with(
                 ctx.runner.as_ref(),
                 &adb,
@@ -366,9 +484,9 @@ async fn run_launch_phase(
                     "shell",
                     "monkey",
                     "-p",
-                    &state.pkg_name,
+                    &quoted_pkg,
                     "-c",
-                    "android.intent.category.LAUNCHER",
+                    &quoted_cat,
                     "1",
                 ]),
                 20_000,
@@ -769,12 +887,10 @@ async fn exec_type_text_step(
             )
         }
     } else {
-        let escaped = text
-            .replace('%', "%25")
-            .replace(' ', "%s")
-            .replace('&', "\\&")
-            .replace('\'', "\\'")
-            .replace('"', "\\\"");
+        let escaped = match format_adb_input_text(text) {
+            Ok(v) => v,
+            Err(e) => return (false, e, None),
+        };
         let (c, _, e, _) = run_tool_with(
             ctx.runner.as_ref(),
             &sess.tools.adb_bin_with(ctx.env.as_ref()),
@@ -858,7 +974,10 @@ async fn exec_fill_step(
             )
             .await;
         }
-        let escaped = text.replace(' ', "%s");
+        let escaped = match format_adb_input_text(text) {
+            Ok(v) => v,
+            Err(e) => return (false, e, None),
+        };
         let (c, _, e, _) = run_tool_with(
             ctx.runner.as_ref(),
             &adb,
@@ -1004,16 +1123,11 @@ async fn exec_key_or_button_step(
             )
         }
     } else {
-        let k_lower = k.to_lowercase();
-        let code = match k_lower.as_str() {
-            "back" | "escape" | "esc" => "4",
-            "home" => "3",
-            "enter" | "return" => "66",
-            "backspace" | "delete" => "67",
-            "power" => "26",
-            "menu" => "82",
-            other => other,
-        };
+        let code = resolve_android_keyevent(&k);
+        if let Err(e) = validate_android_keyevent(code) {
+            return (false, e, None);
+        }
+        let quoted_code = shell_quote(code);
         let (c, _, e, _) = run_tool_with(
             ctx.runner.as_ref(),
             &sess.tools.adb_bin_with(ctx.env.as_ref()),
@@ -1023,7 +1137,7 @@ async fn exec_key_or_button_step(
                 "shell",
                 "input",
                 "keyevent",
-                code,
+                &quoted_code,
             ]),
             15_000,
         )
@@ -1090,5 +1204,336 @@ pub(super) async fn exec_step(
             format!("不支持的移动端步骤 action '{}'", action),
             None,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn android_spec() -> MobileVerifySpec {
+        MobileVerifySpec {
+            platform: "android".into(),
+            device_id: Some("emulator-5554".into()),
+            package_name: Some("com.example.app".into()),
+            activity: Some(".MainActivity".into()),
+            ..Default::default()
+        }
+    }
+
+    fn step(action: &str, text: Option<&str>, label: Option<&str>) -> MobileStep {
+        MobileStep {
+            action: action.into(),
+            label: label.map(str::to_string),
+            text: text.map(str::to_string),
+            x: None,
+            y: None,
+            end_x: None,
+            end_y: None,
+            ms: None,
+            timeout_ms: None,
+            optional: None,
+        }
+    }
+
+    #[test]
+    fn validate_mobile_spec_accepts_valid_android_and_ios_specs() {
+        let mut s = android_spec();
+        s.apk_path = Some("/tmp/app-debug.apk".into());
+        s.steps = vec![
+            step("type_text", Some("hello world; $(id) 'ok'"), None),
+            step("fill", Some("50% off & more"), Some("Email")),
+            step("key", Some("enter"), None),
+            step("key", Some("KEYCODE_HOME"), None),
+            step("press_button", Some("66"), None),
+        ];
+        assert!(validate_mobile_spec(&s).is_ok());
+
+        let mut tcp = android_spec();
+        tcp.device_id = Some("android:127.0.0.1:5555".into());
+        assert!(validate_mobile_spec(&tcp).is_ok());
+
+        let ios = MobileVerifySpec {
+            platform: "ios".into(),
+            device_id: Some("Dedicated Test iPhone".into()),
+            app_path: Some("/tmp/Prebuilt.app".into()),
+            bundle_id: Some("com.example.wsmobile".into()),
+            ..Default::default()
+        };
+        assert!(validate_mobile_spec(&ios).is_ok());
+    }
+
+    #[test]
+    fn validate_mobile_spec_rejects_shell_metacharacters_and_leading_dashes() {
+        for bad_pkg in [
+            "com.example.app;id",
+            "com.example.app|cat",
+            "com.example.app&id",
+            "com.example.$(id)",
+            "com.example.`id`",
+            "com.example.app\nid",
+        ] {
+            let mut s = android_spec();
+            s.package_name = Some(bad_pkg.into());
+            assert!(validate_mobile_spec(&s).is_err(), "pkg={:?}", bad_pkg);
+        }
+
+        for bad_act in [
+            ".Main;id",
+            ".Main|cat",
+            ".Main&id",
+            ".Main$(id)",
+            ".Main`id`",
+            ".Main\nid",
+        ] {
+            let mut s = android_spec();
+            s.activity = Some(bad_act.into());
+            assert!(validate_mobile_spec(&s).is_err(), "act={:?}", bad_act);
+        }
+
+        for bad_key in ["4;id", "4|cat", "4&id", "$(id)", "`id`", "4\nid", "--help"] {
+            let mut s = android_spec();
+            s.steps = vec![step("key", Some(bad_key), None)];
+            assert!(validate_mobile_spec(&s).is_err(), "key={:?}", bad_key);
+        }
+
+        let mut newline_type = android_spec();
+        newline_type.steps = vec![step("type_text", Some("hello\nid"), None)];
+        assert!(validate_mobile_spec(&newline_type).is_err());
+
+        let mut newline_fill = android_spec();
+        newline_fill.steps = vec![step("fill", Some("hello\nid"), Some("Input"))];
+        assert!(validate_mobile_spec(&newline_fill).is_err());
+
+        for bad_id in ["-H", "--help", "android:-H", "avd:--help"] {
+            let mut s = android_spec();
+            s.device_id = Some(bad_id.into());
+            assert!(validate_mobile_spec(&s).is_err(), "device_id={:?}", bad_id);
+        }
+
+        for bad_avd in ["-H", "--help", "avd:-H"] {
+            let mut s = android_spec();
+            s.avd_name = Some(bad_avd.into());
+            assert!(validate_mobile_spec(&s).is_err(), "avd_name={:?}", bad_avd);
+        }
+
+        let mut bad_apk = android_spec();
+        bad_apk.apk_path = Some("-r".into());
+        assert!(validate_mobile_spec(&bad_apk).is_err());
+
+        let bad_ios = MobileVerifySpec {
+            platform: "ios".into(),
+            app_path: Some("--help".into()),
+            ..Default::default()
+        };
+        assert!(validate_mobile_spec(&bad_ios).is_err());
+
+        let bad_bundle = MobileVerifySpec {
+            platform: "ios".into(),
+            bundle_id: Some("-H".into()),
+            ..Default::default()
+        };
+        assert!(validate_mobile_spec(&bad_bundle).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn android_runner_quotes_adb_shell_args_and_rejects_untrusted_payloads() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let ops_log = tmp.path().join("adb_ops.jsonl");
+        let adb_path = tmp.path().join("fake-adb");
+        let adb_script = format!(
+            r#"#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+with open({ops_log:?}, "a") as f:
+    f.write(json.dumps(args) + "\n")
+if args[:1] == ["devices"]:
+    print("List of devices attached\nemulator-5554\tdevice product:sdk\n127.0.0.1:5555\tdevice product:tcp\n")
+elif "getprop" in args:
+    print("1")
+elif "wm" in args:
+    print("Physical size: 1080x2400")
+elif "uiautomator" in args:
+    print("UI hierchary dumped")
+elif "cat" in args:
+    print('<hierarchy><node text="Email" bounds="[10,10][200,50]"/></hierarchy>')
+else:
+    print("OK")
+"#,
+            ops_log = ops_log.to_str().unwrap()
+        );
+        std::fs::write(&adb_path, adb_script).unwrap();
+        std::fs::set_permissions(&adb_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let db = crate::db::Db::open(&tmp.path().join("test.db"))
+            .await
+            .unwrap();
+        let store = Store::new(db, std::sync::Arc::new(crate::hub::Hub::new()));
+        let tools = MobileToolBins {
+            adb: Some(adb_path.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+
+        // 1. Valid Android run with TCP serial, package/activity, metacharacters in type_text/fill, and keyevent
+        let spec = MobileVerifySpec {
+            platform: "android".into(),
+            device_id: Some("android:127.0.0.1:5555".into()),
+            package_name: Some("com.example.app".into()),
+            activity: Some(".MainActivity".into()),
+            skip_build: Some(true),
+            skip_install: Some(true),
+            shutdown_after: Some(false),
+            steps: vec![
+                step("type_text", Some("a;id|cat&$(whoami)`uname`'q' 50%"), None),
+                step("fill", Some("x;rm -rf / & 'test'"), Some("Email")),
+                step("key", Some("KEYCODE_HOME"), None),
+                step("press_button", Some("enter"), None),
+            ],
+            ..Default::default()
+        };
+        let res =
+            run_mobile_verify_with_policy(&store, "t1", tmp.path(), &spec, &tools, "A2").await;
+        assert!(res.passed, "expected valid android run to pass: {:?}", res);
+
+        let ops: Vec<Vec<String>> = std::fs::read_to_string(&ops_log)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+
+        assert!(
+            ops.iter().any(|a| {
+                a == &[
+                    "-s",
+                    "127.0.0.1:5555",
+                    "shell",
+                    "am",
+                    "start",
+                    "-n",
+                    "'com.example.app/com.example.app.MainActivity'",
+                ]
+            }),
+            "expected quoted am start in ops: {:?}",
+            ops
+        );
+        assert!(
+            ops.iter().any(|a| {
+                a == &[
+                    "-s",
+                    "127.0.0.1:5555",
+                    "shell",
+                    "input",
+                    "text",
+                    "'a;id|cat&$(whoami)`uname`'\\''q'\\''%s50%25'",
+                ]
+            }),
+            "expected quoted type_text in ops: {:?}",
+            ops
+        );
+        assert!(
+            ops.iter().any(|a| {
+                a == &[
+                    "-s",
+                    "127.0.0.1:5555",
+                    "shell",
+                    "input",
+                    "text",
+                    "'x;rm%s-rf%s/%s&%s'\\''test'\\'''",
+                ]
+            }),
+            "expected quoted fill text in ops: {:?}",
+            ops
+        );
+        assert!(
+            ops.iter().any(|a| {
+                a == &[
+                    "-s",
+                    "127.0.0.1:5555",
+                    "shell",
+                    "input",
+                    "keyevent",
+                    "'KEYCODE_HOME'",
+                ]
+            }),
+            "expected quoted KEYCODE_HOME in ops: {:?}",
+            ops
+        );
+        assert!(
+            ops.iter()
+                .any(|a| { a == &["-s", "127.0.0.1:5555", "shell", "input", "keyevent", "'66'",] }),
+            "expected quoted numeric keyevent in ops: {:?}",
+            ops
+        );
+
+        // 2. Reject unknown Android serial not in list_android_targets
+        let unknown_spec = MobileVerifySpec {
+            platform: "android".into(),
+            device_id: Some("android:emulator-9999".into()),
+            skip_build: Some(true),
+            skip_install: Some(true),
+            skip_launch: Some(true),
+            ..Default::default()
+        };
+        let r_unknown =
+            run_mobile_verify_with_policy(&store, "t2", tmp.path(), &unknown_spec, &tools, "A2")
+                .await;
+        assert!(!r_unknown.passed);
+        assert!(
+            r_unknown.summary.contains("找不到指定的 Android 设备"),
+            "summary={}",
+            r_unknown.summary
+        );
+
+        // 3. Reject leading-dash device_id without invoking adb -s -H
+        let dash_spec = MobileVerifySpec {
+            platform: "android".into(),
+            device_id: Some("-H".into()),
+            skip_build: Some(true),
+            skip_install: Some(true),
+            skip_launch: Some(true),
+            ..Default::default()
+        };
+        let r_dash =
+            run_mobile_verify_with_policy(&store, "t3", tmp.path(), &dash_spec, &tools, "A2").await;
+        assert!(!r_dash.passed);
+
+        // 4. Reject malicious package_name, activity, and keyevent inside runner directly
+        let bad_pkg_spec = MobileVerifySpec {
+            platform: "android".into(),
+            device_id: Some("emulator-5554".into()),
+            package_name: Some("com.example.app;id".into()),
+            skip_build: Some(true),
+            skip_install: Some(true),
+            shutdown_after: Some(false),
+            ..Default::default()
+        };
+        let r_pkg =
+            run_mobile_verify_with_policy(&store, "t4", tmp.path(), &bad_pkg_spec, &tools, "A2")
+                .await;
+        assert!(!r_pkg.passed);
+
+        let bad_key_spec = MobileVerifySpec {
+            platform: "android".into(),
+            device_id: Some("emulator-5554".into()),
+            skip_build: Some(true),
+            skip_install: Some(true),
+            skip_launch: Some(true),
+            shutdown_after: Some(false),
+            steps: vec![step("key", Some("4;id"), None)],
+            ..Default::default()
+        };
+        let r_key =
+            run_mobile_verify_with_policy(&store, "t5", tmp.path(), &bad_key_spec, &tools, "A2")
+                .await;
+        assert!(!r_key.passed);
+
+        // Ensure no poisoned args ever reached adb
+        let all_ops = std::fs::read_to_string(&ops_log).unwrap();
+        assert!(!all_ops.contains("\"-H\""), "ops={}", all_ops);
+        assert!(!all_ops.contains("com.example.app;id"), "ops={}", all_ops);
+        assert!(!all_ops.contains("4;id"), "ops={}", all_ops);
     }
 }

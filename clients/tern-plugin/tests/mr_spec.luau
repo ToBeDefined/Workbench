@@ -379,4 +379,487 @@ do
 	eq(stErr.mrLoading, false, "mrLoading cleared on error")
 end
 
+-- 6. Parallel MR tab RPC wave harness, latency measurement, reconciliation, and generation safety.
+do
+	local mrController = require("../mr/controller-mr")
+	local SIMULATED_RPC_MS = 150
+	local BASELINE_REMOTE_WAVES = 3
+	local BASELINE_LATENCY_MS = BASELINE_REMOTE_WAVES * SIMULATED_RPC_MS
+
+	local function makeMrState(initialPanel)
+		return {
+			mrPanel = mrModel.init(initialPanel or {}),
+			mrData = { projects = {}, config = nil, mrs = {}, files = {}, nativeLeaves = {}, ciJobs = {}, discussions = {}, findings = {} },
+			mrNotice = "",
+			mrError = nil,
+			mrLoading = false,
+		}
+	end
+
+	local function hasMethod(methods, target)
+		for _, m in ipairs(methods) do
+			if m == target then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function makeWaveBridge(responder)
+		local queue = {}
+		local allRequests = {}
+		local waves = {}
+		local remoteWaves = 0
+
+		local bridge = {
+			request = function(_self, method, params, cb)
+				if string.sub(method, 1, 3) == "mr." then
+					error("FORBIDDEN legacy RPC called: " .. method)
+				end
+				local entry = {
+					method = method,
+					params = params or {},
+					cb = cb,
+					delivered = false,
+				}
+				table.insert(queue, entry)
+				table.insert(allRequests, entry)
+			end,
+		}
+
+		local function deliverEntry(entry)
+			if entry.delivered then
+				return
+			end
+			entry.delivered = true
+			local res, err = responder(entry.method, entry.params)
+			entry.cb(res, err)
+		end
+
+		local function takeWave()
+			local waveEntries = queue
+			queue = {}
+			if #waveEntries == 0 then
+				return nil
+			end
+			local methods = {}
+			local isRemote = false
+			for _, e in ipairs(waveEntries) do
+				table.insert(methods, e.method)
+				if e.method ~= "gitlab.getConfig" then
+					isRemote = true
+				end
+			end
+			if isRemote then
+				remoteWaves += 1
+			end
+			local rec = { isRemote = isRemote, methods = methods, entries = waveEntries }
+			table.insert(waves, rec)
+			return rec
+		end
+
+		local function flushNextWave()
+			local rec = takeWave()
+			if rec == nil then
+				return nil
+			end
+			for _, e in ipairs(rec.entries) do
+				deliverEntry(e)
+			end
+			return rec
+		end
+
+		local function flushAll()
+			local safety = 0
+			while #queue > 0 do
+				safety += 1
+				if safety > 20 then
+					error("MR_SPEC wave bridge exceeded max waves")
+				end
+				flushNextWave()
+			end
+			return {
+				waves = waves,
+				remoteWaves = remoteWaves,
+				simulatedLatencyMs = remoteWaves * SIMULATED_RPC_MS,
+				baselineRemoteWaves = BASELINE_REMOTE_WAVES,
+				baselineLatencyMs = BASELINE_LATENCY_MS,
+				savedLatencyMs = BASELINE_LATENCY_MS - (remoteWaves * SIMULATED_RPC_MS),
+			}
+		end
+
+		return {
+			bridge = bridge,
+			queue = function() return queue end,
+			allRequests = allRequests,
+			waves = waves,
+			takeWave = takeWave,
+			deliverEntry = deliverEntry,
+			flushNextWave = flushNextWave,
+			flushAll = flushAll,
+		}
+	end
+
+	local function defaultResponder(method, params)
+		if method == "gitlab.getConfig" then
+			return { baseUrl = "https://gitlab.example.com", hasToken = true, tokenSource = "env_or_config" }, nil
+		elseif method == "gitlab.listProjects" then
+			return {
+				projects = {
+					{ id = 101, name = "app", pathWithNamespace = "org/app", webUrl = "https://gitlab.example.com/org/app" },
+					{ id = 202, name = "srv", pathWithNamespace = "org/srv", webUrl = "https://gitlab.example.com/org/srv" },
+				},
+			}, nil
+		elseif method == "gitlab.listMrs" then
+			eq(type(params.projectId), "string", "wave gitlab.listMrs projectId must be string")
+			if params.projectId == "101" then
+				return {
+					mrs = {
+						{ iid = 15, title = "重构路由", state = "opened", webUrl = "https://gitlab.example.com/org/app/-/merge_requests/15" },
+						{ iid = 16, title = "新增指标", state = "opened", webUrl = "https://gitlab.example.com/org/app/-/merge_requests/16" },
+					},
+				}, nil
+			elseif params.projectId == "202" then
+				return {
+					mrs = {
+						{ iid = 28, title = "优化缓存", state = "opened", webUrl = "https://gitlab.example.com/org/srv/-/merge_requests/28" },
+					},
+				}, nil
+			end
+			return nil, { code = "GITLAB_API_ERROR", message = "GitLab HTTP 404 Project Not Found" }
+		elseif method == "gitlab.getMr" then
+			eq(type(params.projectId), "string", "wave gitlab.getMr projectId must be string")
+			eq(type(params.iid), "number", "wave gitlab.getMr iid must be number")
+			if (params.projectId == "101" and (params.iid == 15 or params.iid == 16)) or (params.projectId == "202" and params.iid == 28) then
+				local title = if params.iid == 15 then "重构路由" elseif params.iid == 16 then "新增指标" else "优化缓存"
+				return {
+					iid = params.iid,
+					title = title,
+					state = "opened",
+					sourceBranch = "feat/mr-" .. tostring(params.iid),
+					targetBranch = "main",
+					author = "bob",
+					sha = "sha-" .. tostring(params.iid),
+					webUrl = "https://gitlab.example.com/org/app/-/merge_requests/" .. tostring(params.iid),
+				}, nil
+			end
+			return nil, { code = "GITLAB_API_ERROR", message = "GitLab HTTP 404 MR Not Found" }
+		elseif method == "gitlab.getMrDiff" then
+			eq(type(params.projectId), "string", "wave gitlab.getMrDiff projectId must be string")
+			eq(type(params.iid), "number", "wave gitlab.getMrDiff iid must be number")
+			if (params.projectId == "101" and (params.iid == 15 or params.iid == 16)) or (params.projectId == "202" and params.iid == 28) then
+				local path = if params.iid == 15 then "src/router.rs" elseif params.iid == 16 then "src/metrics.rs" else "src/cache.rs"
+				return {
+					files = {
+						{ path = path, oldPath = path, status = "modified", oldContent = "old\n", newContent = "new-" .. tostring(params.iid) .. "\n", additions = 1, deletions = 1 },
+					},
+					baseSha = "base-" .. tostring(params.iid),
+					headSha = "head-" .. tostring(params.iid),
+					count = 1,
+				}, nil
+			end
+			return nil, { code = "GITLAB_API_ERROR", message = "GitLab HTTP 404 Diff Not Found" }
+		end
+		return nil, { code = "METHOD_NOT_FOUND", message = "unknown " .. tostring(method) }
+	end
+
+	-- 6a. Before-and-after measurement harness: cold start, saved-project startup (KV & block state), and MR tab revisit.
+	-- Cold start: 3 remote waves (450 ms)
+	do
+		local wb = makeWaveBridge(defaultResponder)
+		local kv = {}
+		local st = makeMrState({})
+		mrController.refreshMrFromCore(st, {}, {
+			bridge = wb.bridge,
+			scheduleRender = function() end,
+			getKv = function(k) return kv[k] end,
+			setKv = function(k, v) kv[k] = v end,
+		})
+		local report = wb.flushAll()
+		eq(report.remoteWaves, 3, "cold start completes in 3 remote waves")
+		eq(report.simulatedLatencyMs, 450, "cold start simulated latency is 450 ms")
+		eq(st.mrLoading, false, "cold start clears mrLoading")
+		eq(st.mrError, nil, "cold start has no mrError")
+		eq(st.mrPanel.selectedProjectId, "101", "cold start selects first project")
+		eq(st.mrPanel.selectedMrIid, 15, "cold start selects first MR")
+		eq(st.mrData.files[1].newPath, "src/router.rs", "cold start loads diff file")
+	end
+
+	-- Saved-project startup (KV): 2 remote waves (300 ms); listProjects + listMrs share remote wave 1.
+	do
+		local wb = makeWaveBridge(defaultResponder)
+		local kv = { ["mr.selectedProjectId"] = "101" }
+		local st = makeMrState({})
+		mrController.refreshMrFromCore(st, {}, {
+			bridge = wb.bridge,
+			scheduleRender = function() end,
+			getKv = function(k) return kv[k] end,
+			setKv = function(k, v) kv[k] = v end,
+		})
+		local localWave = wb.flushNextWave()
+		truthy(localWave ~= nil and localWave.isRemote == false and #localWave.methods == 1 and localWave.methods[1] == "gitlab.getConfig", "saved-project KV starts with local getConfig wave")
+		local remoteWave1 = wb.flushNextWave()
+		truthy(remoteWave1 ~= nil and remoteWave1.isRemote == true, "saved-project KV has remote wave 1")
+		eq(#remoteWave1.methods, 2, "saved-project KV wave 1 dispatches 2 RPCs in parallel")
+		truthy(hasMethod(remoteWave1.methods, "gitlab.listProjects"), "saved-project KV wave 1 includes gitlab.listProjects")
+		truthy(hasMethod(remoteWave1.methods, "gitlab.listMrs"), "saved-project KV wave 1 includes gitlab.listMrs")
+		eq(st.mrLoading, true, "saved-project KV keeps mrLoading true while detail wave is pending")
+		local report = wb.flushAll()
+		eq(report.remoteWaves, 2, "saved-project KV completes in 2 remote waves")
+		eq(report.simulatedLatencyMs, 300, "saved-project KV simulated latency drops from 450 ms to 300 ms")
+		eq(report.savedLatencyMs, 150, "saved-project KV saves 150 ms vs sequential baseline")
+		eq(st.mrLoading, false, "saved-project KV clears mrLoading after wave 2")
+		eq(st.mrError, nil, "saved-project KV has no mrError")
+		eq(st.mrPanel.selectedProjectId, "101", "saved-project KV preserves selectedProjectId")
+		eq(st.mrPanel.selectedMrIid, 15, "saved-project KV selects first MR")
+		eq(st.mrData.files[1].newPath, "src/router.rs", "saved-project KV loads diff file")
+	end
+
+	-- Saved-project startup (block state): 2 remote waves (300 ms).
+	do
+		local wb = makeWaveBridge(defaultResponder)
+		local kv = {}
+		local st = makeMrState({ selectedProjectId = "202" })
+		mrController.refreshMrFromCore(st, {}, {
+			bridge = wb.bridge,
+			scheduleRender = function() end,
+			getKv = function(k) return kv[k] end,
+			setKv = function(k, v) kv[k] = v end,
+		})
+		local report = wb.flushAll()
+		eq(report.remoteWaves, 2, "saved-project block state completes in 2 remote waves")
+		eq(report.simulatedLatencyMs, 300, "saved-project block state simulated latency is 300 ms")
+		eq(st.mrPanel.selectedProjectId, "202", "saved-project block state keeps project 202")
+		eq(st.mrPanel.selectedMrIid, 28, "saved-project block state selects MR 28")
+		eq(st.mrData.files[1].newPath, "src/cache.rs", "saved-project block state loads project 202 diff")
+		eq(st.mrLoading, false, "saved-project block state clears mrLoading")
+	end
+
+	-- MR tab revisit (selectedProjectId + numeric selectedMrIid): 1 remote wave (150 ms); mrLoading stays true until all 4 finish.
+	do
+		local wb = makeWaveBridge(defaultResponder)
+		local kv = { ["mr.selectedProjectId"] = "101" }
+		local st = makeMrState({ selectedProjectId = "101", selectedMrIid = 15 })
+		mrController.refreshMrFromCore(st, {}, {
+			bridge = wb.bridge,
+			scheduleRender = function() end,
+			getKv = function(k) return kv[k] end,
+			setKv = function(k, v) kv[k] = v end,
+		})
+		local localWave = wb.flushNextWave()
+		truthy(localWave ~= nil and localWave.isRemote == false and localWave.methods[1] == "gitlab.getConfig", "revisit starts with local getConfig")
+		local remoteWave1 = wb.takeWave()
+		truthy(remoteWave1 ~= nil and remoteWave1.isRemote == true, "revisit dispatches remote wave 1")
+		eq(#remoteWave1.methods, 4, "revisit wave 1 dispatches all 4 GitLab RPCs in parallel")
+		truthy(hasMethod(remoteWave1.methods, "gitlab.listProjects"), "revisit wave 1 includes gitlab.listProjects")
+		truthy(hasMethod(remoteWave1.methods, "gitlab.listMrs"), "revisit wave 1 includes gitlab.listMrs")
+		truthy(hasMethod(remoteWave1.methods, "gitlab.getMr"), "revisit wave 1 includes gitlab.getMr")
+		truthy(hasMethod(remoteWave1.methods, "gitlab.getMrDiff"), "revisit wave 1 includes gitlab.getMrDiff")
+
+		-- Deliver callbacks one by one and confirm mrLoading stays true until the 4th finishes.
+		wb.deliverEntry(remoteWave1.entries[1])
+		eq(st.mrLoading, true, "revisit mrLoading stays true after 1/4 RPCs")
+		wb.deliverEntry(remoteWave1.entries[2])
+		eq(st.mrLoading, true, "revisit mrLoading stays true after 2/4 RPCs")
+		wb.deliverEntry(remoteWave1.entries[3])
+		eq(st.mrLoading, true, "revisit mrLoading stays true after 3/4 RPCs")
+		wb.deliverEntry(remoteWave1.entries[4])
+		eq(st.mrLoading, false, "revisit mrLoading clears after 4/4 RPCs")
+
+		local report = wb.flushAll()
+		eq(report.remoteWaves, 1, "revisit completes in exactly 1 remote wave after gitlab.getConfig")
+		eq(report.simulatedLatencyMs, 150, "revisit simulated latency drops from 450 ms to 150 ms")
+		eq(report.savedLatencyMs, 300, "revisit saves 300 ms vs sequential baseline")
+		eq(st.mrError, nil, "revisit has no mrError")
+		eq(st.mrPanel.selectedProjectId, "101", "revisit keeps project 101")
+		eq(st.mrPanel.selectedMrIid, 15, "revisit keeps MR 15")
+		eq(st.mrData.mr.title, "重构路由", "revisit populates mr detail")
+		eq(st.mrData.files[1].newPath, "src/router.rs", "revisit populates diff files")
+	end
+
+	-- 6b. Reconciliation when saved project ID is absent from gitlab.listProjects.
+	do
+		local wb = makeWaveBridge(defaultResponder)
+		local kv = { ["mr.selectedProjectId"] = "999" }
+		local st = makeMrState({ selectedProjectId = "999", selectedMrIid = 77 })
+		mrController.refreshMrFromCore(st, {}, {
+			bridge = wb.bridge,
+			scheduleRender = function() end,
+			getKv = function(k) return kv[k] end,
+			setKv = function(k, v) kv[k] = v end,
+		})
+		wb.flushNextWave() -- getConfig
+		local wave1 = wb.takeWave()
+		eq(#wave1.entries, 4, "stale-project revisit dispatches 4 speculative RPCs")
+		local byMethod = {}
+		for _, e in ipairs(wave1.entries) do
+			byMethod[e.method] = e
+		end
+
+		-- Speculative getMr returns 404 first, then listProjects reconciles and falls back to project 101.
+		local genBefore = st.mrRefreshGen
+		wb.deliverEntry(byMethod["gitlab.getMr"])
+		eq(st.mrLoading, true, "mrLoading stays true after speculative 404 getMr")
+		wb.deliverEntry(byMethod["gitlab.listProjects"])
+		truthy(st.mrRefreshGen > genBefore, "project fallback increments mrRefreshGen")
+		eq(st.mrPanel.selectedProjectId, "101", "missing saved project falls back to projects[1].id")
+		eq(kv["mr.selectedProjectId"], "101", "fallback project persisted via saveProjectId")
+		eq(st.mrLoading, true, "mrLoading stays true while fallback listMrs runs")
+
+		-- Late stale responses from project 999 must be ignored.
+		wb.deliverEntry(byMethod["gitlab.listMrs"])
+		wb.deliverEntry(byMethod["gitlab.getMrDiff"])
+		eq(st.mrError, nil, "late stale 404 callbacks from superseded project do not set mrError")
+		eq(st.mrLoading, true, "late stale callbacks do not clear mrLoading")
+
+		-- Flush fallback waves for project 101.
+		wb.flushAll()
+		eq(st.mrLoading, false, "fallback completes and clears mrLoading")
+		eq(st.mrError, nil, "fallback ends with nil mrError")
+		eq(st.mrPanel.selectedProjectId, "101", "final selectedProjectId is 101")
+		eq(st.mrPanel.selectedMrIid, 15, "final selectedMrIid is 15")
+		eq(st.mrData.mr.iid, 15, "final mr detail is iid 15")
+		eq(st.mrData.files[1].newPath, "src/router.rs", "final diff is from MR 15")
+	end
+
+	-- 6c. Reconciliation when saved MR IID is absent from gitlab.listMrs (both callback orderings).
+	-- Ordering 1: listProjects finishes before listMrs.
+	do
+		local wb = makeWaveBridge(defaultResponder)
+		local kv = { ["mr.selectedProjectId"] = "101" }
+		local st = makeMrState({ selectedProjectId = "101", selectedMrIid = 999 })
+		mrController.refreshMrFromCore(st, {}, {
+			bridge = wb.bridge,
+			scheduleRender = function() end,
+			getKv = function(k) return kv[k] end,
+			setKv = function(k, v) kv[k] = v end,
+		})
+		wb.flushNextWave() -- getConfig
+		local wave1 = wb.takeWave()
+		local byMethod = {}
+		for _, e in ipairs(wave1.entries) do
+			byMethod[e.method] = e
+		end
+
+		local genBefore = st.mrRefreshGen
+		wb.deliverEntry(byMethod["gitlab.listProjects"])
+		wb.deliverEntry(byMethod["gitlab.getMr"]) -- 404 for MR 999
+		wb.deliverEntry(byMethod["gitlab.listMrs"]) -- reconciles to MR 15
+		truthy(st.mrRefreshGen > genBefore, "MR fallback increments mrRefreshGen")
+		eq(st.mrPanel.selectedMrIid, 15, "missing MR falls back to mrs[1].iid")
+		eq(st.mrError, nil, "MR fallback clears speculative 404 error")
+
+		-- Late stale diff error from MR 999 must be ignored.
+		wb.deliverEntry(byMethod["gitlab.getMrDiff"])
+		eq(st.mrError, nil, "late stale getMrDiff from superseded MR is ignored")
+		eq(st.mrLoading, true, "mrLoading stays true until fallback detail completes")
+
+		wb.flushAll()
+		eq(st.mrLoading, false, "MR fallback clears mrLoading on completion")
+		eq(st.mrError, nil, "MR fallback ends with nil mrError")
+		eq(st.mrData.mr.iid, 15, "MR fallback loaded iid 15")
+		eq(st.mrData.files[1].newPath, "src/router.rs", "MR fallback loaded diff for iid 15")
+	end
+
+	-- Ordering 2: listMrs finishes BEFORE listProjects, and fallback detail finishes before listProjects.
+	do
+		local wb = makeWaveBridge(defaultResponder)
+		local kv = { ["mr.selectedProjectId"] = "101" }
+		local st = makeMrState({ selectedProjectId = "101", selectedMrIid = 999 })
+		mrController.refreshMrFromCore(st, {}, {
+			bridge = wb.bridge,
+			scheduleRender = function() end,
+			getKv = function(k) return kv[k] end,
+			setKv = function(k, v) kv[k] = v end,
+		})
+		wb.flushNextWave() -- getConfig
+		local wave1 = wb.takeWave()
+		local byMethod = {}
+		for _, e in ipairs(wave1.entries) do
+			byMethod[e.method] = e
+		end
+
+		wb.deliverEntry(byMethod["gitlab.listMrs"]) -- reconciles to MR 15 while listProjects is still pending
+		eq(st.mrPanel.selectedMrIid, 15, "early listMrs falls back to mrs[1].iid")
+
+		-- Late stale MR 999 callbacks ignored.
+		wb.deliverEntry(byMethod["gitlab.getMr"])
+		wb.deliverEntry(byMethod["gitlab.getMrDiff"])
+		eq(st.mrError, nil, "stale MR 999 errors ignored")
+
+		-- Flush fallback MR 15 detail while listProjects is still pending.
+		wb.flushNextWave()
+		eq(st.mrData.mr.iid, 15, "fallback MR 15 loaded before listProjects returned")
+		eq(st.mrLoading, true, "mrLoading stays true until in-flight listProjects also finishes")
+
+		-- Now deliver listProjects.
+		wb.deliverEntry(byMethod["gitlab.listProjects"])
+		eq(#st.mrData.projects, 2, "in-flight listProjects still populates projects after MR fallback")
+		eq(st.mrLoading, false, "mrLoading clears once listProjects finishes")
+		eq(st.mrError, nil, "final mrError is nil")
+	end
+
+	-- 6d. Out-of-order callbacks from superseded generations (select_project and select_mr).
+	do
+		local wb = makeWaveBridge(defaultResponder)
+		local kv = { ["mr.selectedProjectId"] = "101" }
+		local deps = {
+			bridge = wb.bridge,
+			scheduleRender = function() end,
+			getKv = function(k) return kv[k] end,
+			setKv = function(k, v) kv[k] = v end,
+		}
+		local st = makeMrState({ selectedProjectId = "101", selectedMrIid = 15 })
+
+		-- Start refresh #1 for project 101 / MR 15, pause at remote wave 1.
+		mrController.refreshMrFromCore(st, {}, deps)
+		wb.flushNextWave() -- getConfig
+		local staleWave = wb.takeWave()
+		local gen1 = st.mrRefreshGen
+
+		-- User switches project to 202 before refresh #1 finishes.
+		mrController.handleMrHostEvent(st, "mr-panel", "select_project", "202", {}, deps)
+		truthy(st.mrRefreshGen > gen1, "select_project increments mrRefreshGen")
+		wb.flushAll()
+		eq(st.mrPanel.selectedProjectId, "202", "select_project loaded project 202")
+		eq(st.mrPanel.selectedMrIid, 28, "select_project loaded MR 28")
+		eq(st.mrData.mr.iid, 28, "mr detail is MR 28")
+		eq(st.mrLoading, false, "mrLoading cleared after project 202 load")
+
+		-- Deliver ALL stale callbacks from refresh #1 (project 101 / MR 15) out of order.
+		for _, e in ipairs(staleWave.entries) do
+			wb.deliverEntry(e)
+		end
+		eq(st.mrPanel.selectedProjectId, "202", "stale refresh callbacks do not overwrite selectedProjectId")
+		eq(st.mrPanel.selectedMrIid, 28, "stale refresh callbacks do not overwrite selectedMrIid")
+		eq(st.mrData.mr.iid, 28, "stale refresh callbacks do not overwrite md.mr")
+		eq(st.mrData.files[1].newPath, "src/cache.rs", "stale refresh callbacks do not overwrite md.files")
+
+		-- Superseded select_mr: select MR 15, then immediately select MR 16 before MR 15 returns.
+		st.mrPanel.selectedProjectId = "101"
+		mrController.handleMrHostEvent(st, "mr-panel", "select_mr", 15, {}, deps)
+		local staleMr15Wave = wb.takeWave()
+		local genMr15 = st.mrRefreshGen
+		mrController.handleMrHostEvent(st, "mr-panel", "select_mr", 16, {}, deps)
+		truthy(st.mrRefreshGen > genMr15, "second select_mr increments mrRefreshGen")
+		local activeMr16Wave = wb.takeWave()
+
+		-- Stale MR 15 responses arrive first -> ignored, mrLoading remains true.
+		for _, e in ipairs(staleMr15Wave.entries) do
+			wb.deliverEntry(e)
+		end
+		eq(st.mrLoading, true, "stale select_mr callbacks do not clear mrLoading")
+		truthy(st.mrData.mr == nil or st.mrData.mr.iid ~= 15, "stale select_mr does not write MR 15 detail")
+
+		-- Active MR 16 responses arrive -> applied cleanly.
+		for _, e in ipairs(activeMr16Wave.entries) do
+			wb.deliverEntry(e)
+		end
+		eq(st.mrLoading, false, "active select_mr clears mrLoading")
+		eq(st.mrPanel.selectedMrIid, 16, "active select_mr keeps MR 16")
+		eq(st.mrData.mr.iid, 16, "active select_mr writes MR 16 detail")
+		eq(st.mrData.files[1].newPath, "src/metrics.rs", "active select_mr writes MR 16 diff")
+	end
+end
+
 return { ok = true }
