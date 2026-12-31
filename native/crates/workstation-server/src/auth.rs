@@ -17,7 +17,6 @@ pub struct AuthManager {
     pub store: Store,
     pub signing_key: SigningKey,
     fail_locks: Mutex<HashMap<String, (u32, i64)>>,
-    totp_last_counter: Mutex<HashMap<String, u64>>,
     pub invites: Mutex<HashMap<String, InviteEntry>>,
 }
 
@@ -41,7 +40,6 @@ impl AuthManager {
             store,
             signing_key: sk,
             fail_locks: Mutex::new(HashMap::new()),
-            totp_last_counter: Mutex::new(HashMap::new()),
             invites: Mutex::new(HashMap::new()),
         })
     }
@@ -241,13 +239,14 @@ impl AuthManager {
         jwk_thumbprint(jwk)
     }
 
-    pub fn verify_totp(&self, secret_hex: &str, code: &str) -> bool {
+    pub async fn verify_totp(&self, secret_hex: &str, code: &str) -> bool {
         let scope_key = sha256_hex(secret_hex.as_bytes());
         let now_counter = (now_ms() / 1000 / 30) as u64;
         self.verify_totp_at(&scope_key, secret_hex, code, now_counter)
+            .await
     }
 
-    pub fn verify_totp_at(
+    pub async fn verify_totp_at(
         &self,
         scope_key: &str,
         secret_hex: &str,
@@ -265,7 +264,7 @@ impl AuthManager {
         };
         let mut matched_counter: Option<u64> = None;
         for offset in [-1i64, 0, 1] {
-            let Ok(ctr) = u64::try_from(now_counter as i64 + offset) else {
+            let Some(ctr) = now_counter.checked_add_signed(offset) else {
                 continue;
             };
             let Ok(mut mac) = HmacSha1::new_from_slice(&secret) else {
@@ -285,14 +284,28 @@ impl AuthManager {
             }
         }
         if let Some(ctr) = matched_counter {
-            let mut last_map = self.totp_last_counter.lock();
-            if let Some(&last) = last_map.get(scope_key)
-                && ctr <= last
-            {
+            let Ok(ctr_i64) = i64::try_from(ctr) else {
                 return false;
-            }
-            last_map.insert(scope_key.to_string(), ctr);
-            return true;
+            };
+            let scope_key = scope_key.to_string();
+            let updated_at = now_ms();
+            return self
+                .store
+                .db
+                .run(move |conn| -> anyhow::Result<bool> {
+                    let n = conn.execute(
+                        "INSERT INTO totp_last_counter(scope_key, last_counter, updated_at) \
+                         VALUES (?1, ?2, ?3) \
+                         ON CONFLICT(scope_key) DO UPDATE SET \
+                             last_counter = excluded.last_counter, \
+                             updated_at = excluded.updated_at \
+                         WHERE excluded.last_counter > totp_last_counter.last_counter",
+                        rusqlite::params![scope_key, ctr_i64, updated_at],
+                    )?;
+                    Ok(n == 1)
+                })
+                .await
+                .unwrap_or(false);
         }
         false
     }
@@ -465,14 +478,138 @@ mod tests {
         let c_curr = gen_code(1000);
         let c_next = gen_code(1001);
 
-        assert!(auth.verify_totp_at("k1", secret_hex, &c_curr, 1000));
+        assert!(auth.verify_totp_at("k1", secret_hex, &c_curr, 1000).await);
         // Same-step replay rejected
-        assert!(!auth.verify_totp_at("k1", secret_hex, &c_curr, 1000));
+        assert!(!auth.verify_totp_at("k1", secret_hex, &c_curr, 1000).await);
         // Older step (-1) downgrade rejected
-        assert!(!auth.verify_totp_at("k1", secret_hex, &c_prev, 1000));
+        assert!(!auth.verify_totp_at("k1", secret_hex, &c_prev, 1000).await);
         // Next step (+1) accepted
-        assert!(auth.verify_totp_at("k1", secret_hex, &c_next, 1000));
+        assert!(auth.verify_totp_at("k1", secret_hex, &c_next, 1000).await);
         // Replay of +1 rejected
-        assert!(!auth.verify_totp_at("k1", secret_hex, &c_next, 1001));
+        assert!(!auth.verify_totp_at("k1", secret_hex, &c_next, 1001).await);
+    }
+
+    fn gen_test_totp_code(secret_hex: &str, ctr: u64) -> String {
+        use hmac::{Hmac, Mac};
+        type HmacSha1 = Hmac<sha1::Sha1>;
+
+        let secret = hex::decode(secret_hex).unwrap();
+        let mut mac = HmacSha1::new_from_slice(&secret).unwrap();
+        mac.update(&ctr.to_be_bytes());
+        let d = mac.finalize().into_bytes();
+        let o = (d[19] & 0x0f) as usize;
+        let bin = ((u32::from(d[o]) & 0x7f) << 24)
+            | (u32::from(d[o + 1]) << 16)
+            | (u32::from(d[o + 2]) << 8)
+            | u32::from(d[o + 3]);
+        format!("{:06}", bin % 1_000_000)
+    }
+
+    #[tokio::test]
+    async fn verify_totp_at_rejects_replay_after_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("auth.db");
+        let secret_hex = "3132333435363738393031323334353637383930";
+
+        let c_prev = gen_test_totp_code(secret_hex, 1999);
+        let c_curr = gen_test_totp_code(secret_hex, 2000);
+        let c_next = gen_test_totp_code(secret_hex, 2001);
+
+        {
+            let db = crate::db::Db::open(&db_path).await.unwrap();
+            let store = Store::new(db.clone(), Arc::new(crate::hub::Hub::new()));
+            let auth = AuthManager::load_or_init(store, tmp.path());
+            assert!(auth.verify_totp_at("k1", secret_hex, &c_curr, 2000).await);
+            drop(auth);
+            db.close().await;
+        }
+
+        // Simulate server restart by opening the same SQLite DB and constructing a new AuthManager.
+        let db = crate::db::Db::open(&db_path).await.unwrap();
+        let store = Store::new(db, Arc::new(crate::hub::Hub::new()));
+        let restarted_auth = AuthManager::load_or_init(store, tmp.path());
+
+        // Replaying the previously accepted code or an older step must fail.
+        assert!(
+            !restarted_auth
+                .verify_totp_at("k1", secret_hex, &c_curr, 2000)
+                .await
+        );
+        assert!(
+            !restarted_auth
+                .verify_totp_at("k1", secret_hex, &c_prev, 2000)
+                .await
+        );
+        // The next strictly greater step is still accepted.
+        assert!(
+            restarted_auth
+                .verify_totp_at("k1", secret_hex, &c_next, 2000)
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_totp_at_allows_at_most_one_concurrent_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::Db::open(&tmp.path().join("auth.db"))
+            .await
+            .unwrap();
+        let store = Store::new(db, Arc::new(crate::hub::Hub::new()));
+        let auth = AuthManager::load_or_init(store, tmp.path());
+
+        let secret_hex = "3132333435363738393031323334353637383930";
+        let code = gen_test_totp_code(secret_hex, 3000);
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let auth = Arc::clone(&auth);
+            let code = code.clone();
+            handles.push(tokio::spawn(async move {
+                auth.verify_totp_at("k1", secret_hex, &code, 3000).await
+            }));
+        }
+
+        let mut accepted = 0usize;
+        for h in handles {
+            if h.await.unwrap() {
+                accepted += 1;
+            }
+        }
+        assert_eq!(accepted, 1);
+    }
+
+    #[tokio::test]
+    async fn verify_totp_at_fails_closed_on_db_error_or_counter_overflow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::Db::open(&tmp.path().join("auth.db"))
+            .await
+            .unwrap();
+        let store = Store::new(db.clone(), Arc::new(crate::hub::Hub::new()));
+        let auth = AuthManager::load_or_init(store, tmp.path());
+
+        let secret_hex = "3132333435363738393031323334353637383930";
+
+        // Counter beyond i64::MAX must fail closed.
+        let overflow_ctr = (i64::MAX as u64) + 1;
+        let overflow_code = gen_test_totp_code(secret_hex, overflow_ctr);
+        assert!(
+            !auth
+                .verify_totp_at("k1", secret_hex, &overflow_code, overflow_ctr)
+                .await
+        );
+
+        // Database error (missing table) must fail closed.
+        db.run(|conn| -> anyhow::Result<()> {
+            conn.execute("DROP TABLE totp_last_counter", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let valid_code = gen_test_totp_code(secret_hex, 4000);
+        assert!(
+            !auth
+                .verify_totp_at("k1", secret_hex, &valid_code, 4000)
+                .await
+        );
     }
 }

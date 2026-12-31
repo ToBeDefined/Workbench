@@ -1,7 +1,7 @@
 pub(crate) mod clock;
 mod driver_registry;
 mod engine;
-mod helpers;
+pub(crate) mod helpers;
 mod lifecycle;
 mod ui_gates;
 mod workflow_ops;
@@ -321,6 +321,7 @@ pub(crate) mod test_support {
                 pgid: 0,
                 thread_id: format!("fake_thread_{}", count),
                 driver_kind: self.kind.to_string(),
+                closing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             };
             Box::pin(async move { Ok(handle) })
         }

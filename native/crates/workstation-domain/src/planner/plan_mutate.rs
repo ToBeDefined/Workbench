@@ -9,26 +9,26 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NodePatch {
-    title: Option<String>,
-    kind: Option<String>,
-    goal: Option<String>,
-    cwd: Option<String>,
-    driver_kind: Option<String>,
-    isolation_mode: Option<String>,
-    verify_commands: Option<Vec<String>>,
-    command: Option<String>,
-    optional: Option<bool>,
+pub struct NodePatch {
+    pub title: Option<String>,
+    pub kind: Option<String>,
+    pub goal: Option<String>,
+    pub cwd: Option<String>,
+    pub driver_kind: Option<String>,
+    pub isolation_mode: Option<String>,
+    pub verify_commands: Option<Vec<String>>,
+    pub command: Option<String>,
+    pub optional: Option<bool>,
     #[serde(default, deserialize_with = "de_field_patch")]
-    timeout_sec: Option<FieldPatch<u64>>,
+    pub timeout_sec: Option<FieldPatch<u64>>,
     #[serde(default, deserialize_with = "de_field_patch")]
-    mobile: Option<FieldPatch<MobileVerifySpec>>,
-    autonomy_profile: Option<String>,
-    protected_paths: Option<Vec<String>>,
-    locked: Option<bool>,
-    notes: Option<String>,
-    auto_retry: Option<u32>,
-    on_failure: Option<String>,
+    pub mobile: Option<FieldPatch<MobileVerifySpec>>,
+    pub autonomy_profile: Option<String>,
+    pub protected_paths: Option<Vec<String>>,
+    pub locked: Option<bool>,
+    pub notes: Option<String>,
+    pub auto_retry: Option<u32>,
+    pub on_failure: Option<String>,
 }
 
 fn de_field_patch<'de, D, T>(d: D) -> std::result::Result<Option<FieldPatch<T>>, D::Error>

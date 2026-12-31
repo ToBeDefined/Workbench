@@ -25,7 +25,7 @@ pub use model::{
 };
 pub use patch::{FieldPatch, double_option};
 pub use planner::{
-    ModifiedNodeDiff, WorkflowSpecDiff, changed_node_fields, diff_workflow_nodes,
+    ModifiedNodeDiff, NodePatch, WorkflowSpecDiff, changed_node_fields, diff_workflow_nodes,
     diff_workflow_specs, exec_params_changed,
 };
 pub use task_status::{
