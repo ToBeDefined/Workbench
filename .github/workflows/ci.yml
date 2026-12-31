@@ -21,6 +21,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  LUNE_VERSION: "0.11.2"
+  LUAU_LSP_VERSION: "1.71.0"
+
 jobs:
   preflight:
     name: Fast pre-flight checks (Linux)
@@ -75,6 +79,32 @@ jobs:
           cargo fmt --manifest-path native/Cargo.toml --all -- --check
           cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
 
+      - name: Install pinned Lune and luau-lsp (Linux)
+        run: |
+          set -euo pipefail
+          TOOLS_DIR="${RUNNER_TEMP}/luau-tools"
+          mkdir -p "$TOOLS_DIR"
+          curl -fsSL -o "${TOOLS_DIR}/lune.zip" \
+            "https://github.com/lune-org/lune/releases/download/v${LUNE_VERSION}/lune-${LUNE_VERSION}-linux-x86_64.zip"
+          unzip -oq "${TOOLS_DIR}/lune.zip" -d "$TOOLS_DIR"
+          chmod +x "${TOOLS_DIR}/lune"
+          curl -fsSL -o "${TOOLS_DIR}/luau-lsp.zip" \
+            "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-linux-x86_64.zip"
+          unzip -oq "${TOOLS_DIR}/luau-lsp.zip" -d "$TOOLS_DIR"
+          chmod +x "${TOOLS_DIR}/luau-lsp"
+          echo "$TOOLS_DIR" >> "$GITHUB_PATH"
+          "${TOOLS_DIR}/lune" --version
+          "${TOOLS_DIR}/luau-lsp" --version
+
+      - name: Run headless Tern Luau unit specs and luau-lsp typecheck
+        run: |
+          set -euo pipefail
+          for spec_path in clients/tern-plugin/tests/*_spec.luau; do
+            spec_rel="tests/$(basename "$spec_path")"
+            python3 clients/tern-plugin/scripts/verify.py --unit-headless "$spec_rel"
+          done
+          python3 clients/tern-plugin/scripts/verify.py --mode typecheck
+
       - name: Test platform-independent Rust crates on Linux
         run: |
           cargo test --manifest-path native/Cargo.toml \
@@ -115,6 +145,29 @@ jobs:
         run: |
           cargo fetch --manifest-path native/Cargo.toml --locked
           cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
+
+      - name: Install pinned Lune and luau-lsp (macOS)
+        run: |
+          set -euo pipefail
+          TOOLS_DIR="${RUNNER_TEMP}/luau-tools"
+          mkdir -p "$TOOLS_DIR"
+          ARCH="$(uname -m)"
+          if [ "$ARCH" = "arm64" ]; then
+            LUNE_ASSET="lune-${LUNE_VERSION}-macos-aarch64.zip"
+          else
+            LUNE_ASSET="lune-${LUNE_VERSION}-macos-x86_64.zip"
+          fi
+          curl -fsSL -o "${TOOLS_DIR}/lune.zip" \
+            "https://github.com/lune-org/lune/releases/download/v${LUNE_VERSION}/${LUNE_ASSET}"
+          unzip -oq "${TOOLS_DIR}/lune.zip" -d "$TOOLS_DIR"
+          chmod +x "${TOOLS_DIR}/lune"
+          curl -fsSL -o "${TOOLS_DIR}/luau-lsp.zip" \
+            "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-macos.zip"
+          unzip -oq "${TOOLS_DIR}/luau-lsp.zip" -d "$TOOLS_DIR"
+          chmod +x "${TOOLS_DIR}/luau-lsp"
+          echo "$TOOLS_DIR" >> "$GITHUB_PATH"
+          "${TOOLS_DIR}/lune" --version
+          "${TOOLS_DIR}/luau-lsp" --version
 
       - name: Run offline CI verification (stages 1-8)
         run: |

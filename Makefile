@@ -42,7 +42,18 @@ test: build
 	bash scripts/architecture-guard.sh
 	$(CARGO) test --manifest-path native/Cargo.toml --workspace
 	cd apps/desktop && WORKSTATION_SERVER_BIN="$(CURDIR)/native/target/debug/workstation-server" $(CARGO) test --workspace -- --test-threads=1
-	python3 clients/tern-plugin/scripts/verify.py --mode smoke
+	@bash -euo pipefail -c ' \
+		for spec_path in clients/tern-plugin/tests/*_spec.luau; do \
+			spec_rel="tests/$$(basename "$$spec_path")"; \
+			python3 clients/tern-plugin/scripts/verify.py --unit-headless "$$spec_rel"; \
+		done; \
+		python3 clients/tern-plugin/scripts/verify.py --mode typecheck; \
+		if [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then \
+			python3 clients/tern-plugin/scripts/verify.py --mode smoke; \
+		else \
+			echo "Note: Tern.app not installed; skipped GUI smoke check (headless Luau specs + typecheck passed)"; \
+		fi \
+	'
 
 preflight: fmt-check
 	bash scripts/architecture-guard.sh

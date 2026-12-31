@@ -37,6 +37,17 @@ function M.create(opts)
 	local nowFn = o.now or function()
 		return tern.now()
 	end
+	local getenvFn = o.getenv or function(name)
+		if tern ~= nil and type(tern.getenv) == "function" then
+			return tern.getenv(name)
+		end
+		return nil
+	end
+	local processRunFn = o.processRun
+		or (type(o.process) == "table" and type(o.process.run) == "function" and o.process.run)
+		or function(argv, runOpts, cb)
+			return tern.process.run(argv, runOpts, cb)
+		end
 
 	local store = {
 		bridge = o.bridge,
@@ -116,6 +127,8 @@ function M.create(opts)
 		buildRouteUrl = o.buildRouteUrl,
 		applyEventFn = applyEventFn,
 		nowFn = nowFn,
+		getenv = getenvFn,
+		processRun = processRunFn,
 		safeToast = safeToast,
 		renderNow = renderNow,
 		scheduleRender = scheduleRender,
