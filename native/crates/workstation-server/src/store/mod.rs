@@ -2,8 +2,11 @@ mod checkpoints;
 mod events;
 mod gates;
 mod leases;
+mod policy_rules;
 mod tasks;
 mod workflows;
+
+pub use policy_rules::canonical_workspace_root;
 
 use crate::db::Db;
 use crate::hub::Hub;
@@ -14,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub(super) const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count";
-pub(super) const GATE_COLS: &str = "id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,revision,choice,created_at,resolved_at";
+pub(super) const GATE_COLS: &str = "id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,revision,choice,created_at,resolved_at,context_json";
 
 pub(super) fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
@@ -49,12 +52,48 @@ pub(super) fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     })
 }
 
+pub(super) fn extract_input_gate_metadata(
+    kind: &str,
+    context_json: &str,
+) -> (Option<bool>, Option<String>, Option<bool>) {
+    if kind != "input_request" {
+        return (None, None, None);
+    }
+    let ctx: Value = serde_json::from_str(context_json).unwrap_or_else(|_| json!({}));
+    let is_secret = ctx
+        .get("isSecret")
+        .or_else(|| ctx.get("secret"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let multiline = ctx
+        .get("multiline")
+        .and_then(Value::as_bool)
+        .or_else(|| {
+            ctx.get("method")
+                .and_then(Value::as_str)
+                .map(|m| m == "editor")
+        })
+        .unwrap_or(false);
+    let prefill = if is_secret {
+        None
+    } else {
+        ctx.get("prefill")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    };
+    (Some(is_secret), prefill, Some(multiline))
+}
+
 pub(super) fn gate_from_row(r: &Row) -> rusqlite::Result<GateRecord> {
+    let kind: String = r.get(2)?;
     let cj: String = r.get(8)?;
+    let cx: String = r.get(14)?;
+    let (is_secret, prefill, multiline) = extract_input_gate_metadata(&kind, &cx);
     Ok(GateRecord {
         id: r.get(0)?,
         task_id: r.get(1)?,
-        kind: r.get(2)?,
+        kind,
         status: r.get(3)?,
         title: r.get(4)?,
         summary: r.get(5)?,
@@ -66,6 +105,9 @@ pub(super) fn gate_from_row(r: &Row) -> rusqlite::Result<GateRecord> {
         choice: r.get(11)?,
         created_at: r.get(12)?,
         resolved_at: r.get(13)?,
+        is_secret,
+        prefill,
+        multiline,
     })
 }
 

@@ -1,4 +1,4 @@
-use super::{GATE_COLS, Store, emit_event_tx, gate_from_row};
+use super::{GATE_COLS, Store, emit_event_tx, extract_input_gate_metadata, gate_from_row};
 use crate::types::*;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -90,7 +90,8 @@ impl Store {
             if changed == 0 {
                 return Err(anyhow::anyhow!("GATE_ALREADY_RESOLVED:gate {} already resolved", g.id));
             }
-            if let Some(note) = &r.note {
+            let is_secret_input = g.kind == "input_request" && g.is_secret == Some(true);
+            if !is_secret_input && let Some(note) = &r.note {
                 tx.execute("INSERT INTO gate_notes(gate_id,note) VALUES (?,?) ON CONFLICT(gate_id) DO UPDATE SET note=excluded.note", params![r.gate_id, note])?;
             }
             let updated: GateRecord = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![r.gate_id], gate_from_row)?;
@@ -331,13 +332,16 @@ impl Store {
             let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(refs.as_slice(), |r| {
+                let kind: String = r.get(2)?;
                 let cj: String = r.get(8)?;
                 let cx: String = r.get(14)?;
+                let (is_secret, prefill, multiline) = extract_input_gate_metadata(&kind, &cx);
                 Ok((GateRecord {
-                    id: r.get(0)?, task_id: r.get(1)?, kind: r.get(2)?, status: r.get(3)?, title: r.get(4)?,
+                    id: r.get(0)?, task_id: r.get(1)?, kind, status: r.get(3)?, title: r.get(4)?,
                     summary: r.get(5)?, risk_class: r.get(6)?, action_digest: r.get(7)?,
                     choices: serde_json::from_str(&cj).unwrap_or_default(), recommended: r.get(9)?,
                     revision: r.get(10)?, choice: r.get(11)?, created_at: r.get(12)?, resolved_at: r.get(13)?,
+                    is_secret, prefill, multiline,
                 }, serde_json::from_str::<Value>(&cx).unwrap_or_else(|_| json!({}))))
             })?;
             let mut out = Vec::new();

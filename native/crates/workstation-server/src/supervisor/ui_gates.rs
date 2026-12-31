@@ -1,6 +1,6 @@
 use super::helpers::{
     build_choices_from_acp, command_sig, is_allow_choice, looks_allow, looks_reject,
-    pick_acp_option, pick_omp_option, short6, worst_policy_decision,
+    pick_acp_option, pick_omp_option, short6, worst_policy_decision_with_rules,
 };
 use super::{Supervisor, TaskRuntime};
 use crate::AppState;
@@ -158,6 +158,16 @@ impl Supervisor {
                 .as_ref()
                 .map(|t| t.effective_cwd.clone())
                 .unwrap_or_default();
+            let ws_root = task_rec
+                .as_ref()
+                .map(|t| {
+                    if !t.cwd.trim().is_empty() {
+                        t.cwd.clone()
+                    } else {
+                        t.effective_cwd.clone()
+                    }
+                })
+                .unwrap_or_else(|| cwd.clone());
             let task_prof = task_rec
                 .as_ref()
                 .map(|t| t.autonomy_profile.clone())
@@ -168,11 +178,13 @@ impl Supervisor {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let decide = if command.is_empty() {
-                policy::evaluate_shell(title, &cwd, &task_prof)
-            } else {
-                policy::evaluate_shell(command, &cwd, &task_prof)
-            };
+            let active_rules = state
+                .store
+                .list_active_policy_rules_for_workspace(&ws_root)
+                .await;
+            let eval_target = if command.is_empty() { title } else { command };
+            let (decide, _, matched_rule) =
+                policy::evaluate_shell_with_rules(eval_target, &cwd, &task_prof, &active_rules);
             let sig = command_sig(command, title);
 
             let session_ok = decide.risk_class != "critical"
@@ -187,11 +199,52 @@ impl Supervisor {
                     raw_id.clone(),
                     json!({ "outcome": { "outcome": "selected", "optionId": opt_id } }),
                 );
-                state.store.append_event(Some(task_id.to_string()), None, "policy_auto_allowed", json!({ "title": title, "policy": if session_ok { "session_allowed_signature" } else { decide.reason.as_str() } })).await.ok();
+                let policy_reason = if matched_rule {
+                    "persistent_allowlist_rule"
+                } else if session_ok {
+                    "session_allowed_signature"
+                } else {
+                    decide.reason.as_str()
+                };
+                state
+                    .store
+                    .append_event(
+                        Some(task_id.to_string()),
+                        None,
+                        "policy_auto_allowed",
+                        json!({ "title": title, "policy": policy_reason }),
+                    )
+                    .await
+                    .ok();
                 return;
             }
 
-            let (g_choices, choice_map) = build_choices_from_acp(&options);
+            let (mut g_choices, mut choice_map) = build_choices_from_acp(&options);
+            if decide.risk_class != "high"
+                && decide.risk_class != "critical"
+                && !command.is_empty()
+                && !policy::extract_rule_specs_from_command(command).is_empty()
+                && let Some(allow_opt_id) = pick_acp_option(&options, true)
+                && !g_choices.iter().any(|c| c.id == "allow_workspace")
+            {
+                let insert_pos = g_choices
+                    .iter()
+                    .position(|c| c.id.starts_with("reject"))
+                    .unwrap_or(g_choices.len());
+                g_choices.insert(
+                    insert_pos,
+                    GateChoice {
+                        id: "allow_workspace".into(),
+                        label: "当前工作区始终允许".into(),
+                    },
+                );
+                if let Some(map) = choice_map.as_object_mut() {
+                    map.insert(
+                        "allow_workspace".into(),
+                        json!({ "optionId": allow_opt_id, "kind": "allow_workspace", "isAllow": true }),
+                    );
+                }
+            }
             let rec = g_choices
                 .iter()
                 .find(|c| {
@@ -246,12 +299,33 @@ impl Supervisor {
                         if is_allow
                             && decide.risk_class != "high"
                             && decide.risk_class != "critical"
-                            && (choice_id == "allow_session"
+                        {
+                            if choice_id == "allow_workspace" {
+                                for (prog, prefix_tokens) in
+                                    policy::extract_rule_specs_from_command(command)
+                                {
+                                    let _ = state
+                                        .store
+                                        .add_policy_rule(
+                                            "workspace",
+                                            Some(&ws_root),
+                                            &prog,
+                                            prefix_tokens,
+                                            "medium",
+                                            "gate_allow_workspace",
+                                        )
+                                        .await;
+                                }
+                                if let Some(ref s) = sig {
+                                    rt.allowed_signatures.lock().insert(s.clone());
+                                }
+                            } else if (choice_id == "allow_session"
                                 || kind_l.contains("always")
                                 || kind_l.contains("session"))
-                            && let Some(ref s) = sig
-                        {
-                            rt.allowed_signatures.lock().insert(s.clone());
+                                && let Some(ref s) = sig
+                            {
+                                rt.allowed_signatures.lock().insert(s.clone());
+                            }
                         }
                         if let Some(opt) = ent.get("optionId").and_then(Value::as_str) {
                             responder.reply_acp(
@@ -437,37 +511,77 @@ impl Supervisor {
         };
 
         if is_permission {
-            let (dec, best_cmd) = worst_policy_decision(command, &title, &summary, &cwd, &prof);
+            let ws_root = task
+                .as_ref()
+                .map(|t| {
+                    if !t.cwd.trim().is_empty() {
+                        t.cwd.clone()
+                    } else {
+                        t.effective_cwd.clone()
+                    }
+                })
+                .unwrap_or_else(|| cwd.clone());
+            let active_rules = state
+                .store
+                .list_active_policy_rules_for_workspace(&ws_root)
+                .await;
+            let (dec, best_cmd, matched_rule) = worst_policy_decision_with_rules(
+                command,
+                &title,
+                &summary,
+                &cwd,
+                &prof,
+                &active_rules,
+            );
             let sig = command_sig(&best_cmd, &title);
-            if dec.risk_class != "critical"
+            let session_ok = dec.risk_class != "critical"
                 && dec.risk_class != "high"
                 && sig
                     .as_ref()
-                    .is_some_and(|s| rt.allowed_signatures.lock().contains(s))
-            {
+                    .is_some_and(|s| rt.allowed_signatures.lock().contains(s));
+            if dec.allowed_without_gate || session_ok {
                 self.reply_omp_allow(responder, &id, method, &options);
-                return;
-            }
-            if dec.allowed_without_gate {
-                self.reply_omp_allow(responder, &id, method, &options);
+                let policy_reason = if matched_rule {
+                    "persistent_allowlist_rule"
+                } else if session_ok {
+                    "session_allowed_signature"
+                } else {
+                    dec.reason.as_str()
+                };
                 state
                     .store
                     .append_event(
                         Some(task_id.to_string()),
                         None,
                         "policy_auto_allowed",
-                        json!({ "title": title, "policy": dec.reason }),
+                        json!({ "title": title, "policy": policy_reason }),
                     )
                     .await
                     .ok();
                 return;
             }
 
-            let g_choices: Vec<GateChoice> = if method == "confirm" {
+            let is_high_or_critical = matches!(dec.risk_class.as_str(), "high" | "critical");
+            let g_choices: Vec<GateChoice> = if is_high_or_critical {
+                vec![
+                    GateChoice {
+                        id: "allow_once".into(),
+                        label: "仅批准本次".to_string(),
+                    },
+                    GateChoice {
+                        id: "reject_once".into(),
+                        label: "拒绝".to_string(),
+                    },
+                ]
+            } else if method == "confirm" {
                 vec![
                     GateChoice {
                         id: "allow_once".into(),
                         label: "确认".to_string(),
+                    },
+                    GateChoice {
+                        id: "allow_workspace".into(),
+                        label: "当前工作区始终允许".to_string(),
                     },
                     GateChoice {
                         id: "reject_once".into(),
@@ -483,6 +597,10 @@ impl Supervisor {
                     GateChoice {
                         id: "allow_session".into(),
                         label: "本任务内允许同类低风险操作".to_string(),
+                    },
+                    GateChoice {
+                        id: "allow_workspace".into(),
+                        label: "当前工作区始终允许".to_string(),
                     },
                     GateChoice {
                         id: "reject_once".into(),
@@ -524,13 +642,33 @@ impl Supervisor {
                 match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms).await {
                     Some(res) => {
                         if res.status == "resolved" {
-                            if is_allow_choice(res.choice.as_deref().unwrap_or("")) {
-                                if res.choice.as_deref() == Some("allow_session")
-                                    && dec.risk_class != "high"
-                                    && dec.risk_class != "critical"
-                                    && let Some(ref s) = sig
-                                {
-                                    rt.allowed_signatures.lock().insert(s.clone());
+                            let chosen = res.choice.as_deref().unwrap_or("");
+                            if is_allow_choice(chosen) {
+                                if !is_high_or_critical {
+                                    if chosen == "allow_workspace" {
+                                        for (prog, prefix_tokens) in
+                                            policy::extract_rule_specs_from_command(&best_cmd)
+                                        {
+                                            let _ = state
+                                                .store
+                                                .add_policy_rule(
+                                                    "workspace",
+                                                    Some(&ws_root),
+                                                    &prog,
+                                                    prefix_tokens,
+                                                    "medium",
+                                                    "gate_allow_workspace",
+                                                )
+                                                .await;
+                                        }
+                                        if let Some(ref s) = sig {
+                                            rt.allowed_signatures.lock().insert(s.clone());
+                                        }
+                                    } else if chosen == "allow_session"
+                                        && let Some(ref s) = sig
+                                    {
+                                        rt.allowed_signatures.lock().insert(s.clone());
+                                    }
                                 }
                                 self.reply_omp_allow(responder, &id, method, &options);
                             } else {
@@ -559,8 +697,14 @@ impl Supervisor {
             let prefill = params.get("prefill").and_then(Value::as_str).unwrap_or("");
             let is_secret = params
                 .get("secret")
+                .or_else(|| params.get("isSecret"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let is_multiline = !is_secret
+                && params
+                    .get("multiline")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(method == "editor");
             let sum = if is_secret {
                 format!("敏感输入请求（内容不回显在摘要）: {}", title)
             } else if !prefill.is_empty() {
@@ -575,6 +719,12 @@ impl Supervisor {
             let mut gctx = params.clone();
             if let Some(m) = gctx.as_object_mut() {
                 m.insert("uiRequestId".into(), json!(id));
+                m.insert("method".into(), json!(method));
+                m.insert("isSecret".into(), json!(is_secret));
+                m.insert("multiline".into(), json!(is_multiline));
+                if is_secret {
+                    m.remove("prefill");
+                }
                 m.insert(
                     "inputHint".into(),
                     json!("在 gate.resolve 的 note 或 inputText 字段传入文本内容"),
@@ -614,14 +764,21 @@ impl Supervisor {
                     Some(res) if res.status == "resolved" => {
                         let c = res.choice.as_deref().unwrap_or("cancel");
                         if c == "submit" || c == "allow_once" || c == "confirm" {
-                            let note = state.store.get_gate_note(&g.id).await.unwrap_or_default();
-                            let val = if note.is_empty() {
+                            let note = if is_secret {
+                                self.take_ephemeral_secret_input(&g.id).unwrap_or_default()
+                            } else {
+                                state.store.get_gate_note(&g.id).await.unwrap_or_default()
+                            };
+                            let val = if note.is_empty() && !is_secret {
                                 prefill.to_string()
                             } else {
                                 note
                             };
                             responder.reply_ui(&id, json!({ "value": val }));
                         } else {
+                            if is_secret {
+                                let _ = self.take_ephemeral_secret_input(&g.id);
+                            }
                             responder.reply_ui(&id, json!({ "cancelled": true }));
                         }
                         if !rt.flags.cancel_requested.load(Ordering::SeqCst) {
@@ -632,8 +789,15 @@ impl Supervisor {
                                 .ok();
                         }
                     }
-                    Some(_) => {} // driver cancelled
+                    Some(_) => {
+                        if is_secret {
+                            let _ = self.take_ephemeral_secret_input(&g.id);
+                        }
+                    } // driver cancelled
                     None => {
+                        if is_secret {
+                            let _ = self.take_ephemeral_secret_input(&g.id);
+                        }
                         let _ = state.store.cancel_gate_from_driver(&g.id).await;
                         responder.reply_ui(&id, json!({ "cancelled": true, "timedOut": true }));
                     }

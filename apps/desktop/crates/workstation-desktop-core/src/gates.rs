@@ -7,6 +7,7 @@ pub struct GatePendingAction {
     pub choice: String,
     pub digest: String,
     pub revision: i64,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +103,7 @@ pub enum GateEvent {
         choice: String,
         digest: String,
         revision: i64,
+        note: Option<String>,
         success_notice: String,
         result: Result<(), GateResolveError>,
     },
@@ -183,6 +185,7 @@ pub fn reduce_gate(state: &mut GateState, event: GateEvent) -> Vec<GateEffect> {
             choice,
             digest,
             revision,
+            note,
             success_notice,
             result,
         } => {
@@ -207,6 +210,7 @@ pub fn reduce_gate(state: &mut GateState, event: GateEvent) -> Vec<GateEffect> {
                             choice,
                             digest,
                             revision,
+                            note,
                         });
                         state.step_up_code.clear();
                         state.step_up_error.clear();
@@ -333,6 +337,7 @@ mod tests {
                 choice: "approve".into(),
                 digest: "d1".into(),
                 revision: 2,
+                note: Some("ok".into()),
                 success_notice: "已批准".into(),
                 result: Ok(()),
             },
@@ -368,6 +373,7 @@ mod tests {
                 choice: "approve".into(),
                 digest: "dig".into(),
                 revision: 7,
+                note: Some("entered-value".into()),
                 success_notice: String::new(),
                 result: Err(GateResolveError::Rpc {
                     code: "STEP_UP_REQUIRED".into(),
@@ -387,6 +393,7 @@ mod tests {
                 choice: "approve".into(),
                 digest: "dig".into(),
                 revision: 7,
+                note: Some("entered-value".into()),
             })
         );
         assert!(matches!(
@@ -447,6 +454,7 @@ mod tests {
                     choice: "approve".into(),
                     digest: "dig".into(),
                     revision: 7,
+                    note: Some("entered-value".into()),
                 }),
             ]
         );

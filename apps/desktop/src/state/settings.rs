@@ -185,4 +185,104 @@ impl Store {
     pub fn open_theme_modal(&self) {
         self.theme_modal_open.set(true);
     }
+
+    pub fn load_policy_rules(&self) {
+        if self.policy_rule_workspace.get().trim().is_empty() {
+            let default_ws = self.ledger.get().task.cwd;
+            let fallback_ws = if default_ws.trim().is_empty() {
+                self.launch_cwd.get()
+            } else {
+                default_ws
+            };
+            if !fallback_ws.trim().is_empty() {
+                self.policy_rule_workspace.set(fallback_ws);
+            }
+        }
+        self.rpc_silent::<PolicyRulesResp, _>(
+            "policy.listRules",
+            json!({}),
+            15,
+            |st, res| match res {
+                Ok(resp) => {
+                    st.policy_rules.set(resp.rules);
+                }
+                Err(e) => {
+                    st.policy_rule_status
+                        .set(format!("加载白名单规则失败: {e}"));
+                }
+            },
+        );
+    }
+
+    pub fn add_policy_rule(&self) {
+        if self.policy_rule_busy.get() {
+            return;
+        }
+        let scope = self.policy_rule_scope.get().trim().to_string();
+        let scope = if scope.is_empty() {
+            "workspace".to_string()
+        } else {
+            scope
+        };
+        let workspace_root = self.policy_rule_workspace.get().trim().to_string();
+        let command_prefix = self.policy_rule_command.get().trim().to_string();
+        if command_prefix.is_empty() {
+            self.policy_rule_status
+                .set("请输入命令前缀，例如 cargo test 或 pnpm lint".to_string());
+            return;
+        }
+        if scope == "workspace" && workspace_root.is_empty() {
+            self.policy_rule_status
+                .set("工作区规则需要填写工作区目录路径".to_string());
+            return;
+        }
+        self.policy_rule_busy.set(true);
+        self.policy_rule_status.set("正在保存规则…".to_string());
+        let mut payload = json!({
+            "scope": scope,
+            "commandPrefix": command_prefix,
+            "maxRiskClass": "medium",
+        });
+        if scope == "workspace" {
+            payload["workspaceRoot"] = json!(workspace_root);
+        }
+        self.rpc_silent::<Value, _>("policy.addRule", payload, 15, |st, res| {
+            st.policy_rule_busy.set(false);
+            match res {
+                Ok(_) => {
+                    st.policy_rule_command.set(String::new());
+                    st.policy_rule_status
+                        .set("已添加命令白名单规则".to_string());
+                    st.set_notice("已添加命令白名单规则", "ok");
+                    st.load_policy_rules();
+                }
+                Err(e) => {
+                    st.policy_rule_status.set(format!("添加规则失败: {e}"));
+                    st.set_notice(format!("添加规则失败: {e}"), "bad");
+                }
+            }
+        });
+    }
+
+    pub fn delete_policy_rule(&self, id: &str) {
+        let rid = id.trim().to_string();
+        if rid.is_empty() || self.policy_rule_busy.get() {
+            return;
+        }
+        self.policy_rule_busy.set(true);
+        self.rpc_silent::<Value, _>("policy.deleteRule", json!({ "id": rid }), 15, |st, res| {
+            st.policy_rule_busy.set(false);
+            match res {
+                Ok(_) => {
+                    st.policy_rule_status.set("已删除白名单规则".to_string());
+                    st.set_notice("已删除白名单规则", "ok");
+                    st.load_policy_rules();
+                }
+                Err(e) => {
+                    st.policy_rule_status.set(format!("删除规则失败: {e}"));
+                    st.set_notice(format!("删除规则失败: {e}"), "bad");
+                }
+            }
+        });
+    }
 }

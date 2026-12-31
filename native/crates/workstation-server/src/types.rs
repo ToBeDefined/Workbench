@@ -174,6 +174,25 @@ pub struct GateRecord {
     pub choice: Option<String>,
     pub created_at: i64,
     pub resolved_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_secret: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiline: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyRuleRecord {
+    pub id: String,
+    pub scope: String,
+    pub workspace_root: String,
+    pub program: String,
+    pub prefix_tokens: Vec<String>,
+    pub max_risk_class: String,
+    pub created_at: i64,
+    pub created_by: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -480,6 +499,7 @@ pub fn export_json_schemas() -> Value {
         "workUnitRecord": serde_json::to_value(schemars::schema_for!(WorkUnitRecord)).unwrap_or(Value::Null),
         "verificationRecord": serde_json::to_value(schemars::schema_for!(VerificationRecord)).unwrap_or(Value::Null),
         "gateRecord": serde_json::to_value(schemars::schema_for!(GateRecord)).unwrap_or(Value::Null),
+        "policyRuleRecord": serde_json::to_value(schemars::schema_for!(PolicyRuleRecord)).unwrap_or(Value::Null),
         "poolSlot": serde_json::to_value(schemars::schema_for!(PoolSlot)).unwrap_or(Value::Null),
         "deviceLease": serde_json::to_value(schemars::schema_for!(DeviceLease)).unwrap_or(Value::Null),
         "eventEnvelope": serde_json::to_value(schemars::schema_for!(EventEnvelope)).unwrap_or(Value::Null),

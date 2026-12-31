@@ -50,6 +50,50 @@ pub struct Gate {
     pub choice: Option<String>,
     #[serde(default)]
     pub created_at: i64,
+    #[serde(default)]
+    pub is_secret: Option<bool>,
+    #[serde(default)]
+    pub prefill: Option<String>,
+    #[serde(default)]
+    pub multiline: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyRule {
+    #[serde(default, deserialize_with = "nd")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub scope: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub workspace_root: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub program: String,
+    #[serde(default)]
+    pub prefix_tokens: Vec<String>,
+    #[serde(default, deserialize_with = "nd")]
+    pub max_risk_class: String,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub created_by: String,
+}
+
+impl PolicyRule {
+    pub fn command_prefix_display(&self) -> String {
+        if self.prefix_tokens.is_empty() {
+            self.program.clone()
+        } else {
+            format!("{} {}", self.program, self.prefix_tokens.join(" "))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyRulesResp {
+    #[serde(default)]
+    pub rules: Vec<PolicyRule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

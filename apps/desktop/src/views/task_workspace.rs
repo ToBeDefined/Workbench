@@ -1136,8 +1136,16 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
     let tech_open = signal(false);
     let more_open = signal(false);
 
-    let gid_init = gate.get().id;
-    let _ = st.gate_note_signal(&gid_init);
+    let g_init = gate.get();
+    let gid_init = g_init.id;
+    let _ = st.gate_note_signal_with_prefill(
+        &gid_init,
+        if g_init.is_secret == Some(true) {
+            None
+        } else {
+            g_init.prefill.as_deref()
+        },
+    );
     let gid_for_tech_tid = gid_init.clone();
     let gid_for_tech_panel = gid_init.clone();
     let gid_for_more_tid = gid_init.clone();
@@ -1285,24 +1293,55 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
             },
             move || {
                 let g = gate.get();
-                let note_sig_field = st_note.gate_note_signal(&g.id);
+                let is_secret = g.kind == "input_request" && g.is_secret == Some(true);
+                let is_multiline = if g.kind == "verify_required" {
+                    true
+                } else if is_secret {
+                    false
+                } else {
+                    g.multiline.unwrap_or(false)
+                };
+                let prefill = if is_secret {
+                    None
+                } else {
+                    g.prefill.as_deref()
+                };
+                let note_sig_field = st_note.gate_note_signal_with_prefill(&g.id, prefill);
                 let note_label = if g.kind == "verify_required" {
                     "补充验收命令"
+                } else if is_secret {
+                    "敏感输入（已掩码，不落盘）"
+                } else if is_multiline {
+                    "多行输入内容"
                 } else {
                     "门禁回复内容"
                 };
                 let note_placeholder = if g.kind == "verify_required" {
                     "每行一条，如 cargo test 或 ./verify.sh"
-                } else {
+                } else if is_secret {
+                    "输入敏感内容（不会保存到日志或数据库）"
+                } else if prefill.is_some_and(|s| !s.is_empty()) {
                     "输入回复文本（留空则使用预填内容）"
+                } else {
+                    "输入回复文本"
                 };
-                k::labeled_text_field(
+                let height = if g.kind == "verify_required" {
+                    54.0
+                } else if is_multiline {
+                    72.0
+                } else {
+                    36.0
+                };
+                k::labeled_text_field_with(
                     note_label,
                     note_sig_field,
                     note_placeholder,
                     &format!("input-gate-note-{}", g.id),
-                    true,
-                    54.0,
+                    is_multiline,
+                    height,
+                    move |i| {
+                        if is_secret { i.masked(true) } else { i }
+                    },
                 )
                 .into_element()
             },

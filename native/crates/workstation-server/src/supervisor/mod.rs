@@ -55,6 +55,7 @@ pub struct Supervisor {
     pub local_trusted_tasks: std::sync::Mutex<std::collections::HashSet<String>>,
     pub gate_timeout_ms: u64,
     pub checkpoint_retention_limit: AtomicUsize,
+    pub ephemeral_secret_inputs: parking_lot::Mutex<HashMap<String, String>>,
 }
 
 impl Supervisor {
@@ -74,7 +75,18 @@ impl Supervisor {
             local_trusted_tasks: std::sync::Mutex::new(std::collections::HashSet::new()),
             gate_timeout_ms: 15 * 60_000,
             checkpoint_retention_limit: AtomicUsize::new(default_retention),
+            ephemeral_secret_inputs: parking_lot::Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn store_ephemeral_secret_input(&self, gate_id: &str, value: String) {
+        self.ephemeral_secret_inputs
+            .lock()
+            .insert(gate_id.to_string(), value);
+    }
+
+    pub fn take_ephemeral_secret_input(&self, gate_id: &str) -> Option<String> {
+        self.ephemeral_secret_inputs.lock().remove(gate_id)
     }
 
     pub fn authorize_local_task(&self, task_id: &str) {

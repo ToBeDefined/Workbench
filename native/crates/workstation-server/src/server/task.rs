@@ -257,8 +257,24 @@ impl RpcCapabilityModule for TaskCapability {
                         )
                         .with_reason("step_up_required"));
                     }
+                    let is_secret_input =
+                        existing.kind == "input_request" && existing.is_secret == Some(true);
+                    if is_secret_input && let Some(note) = req.note.clone() {
+                        state
+                            .supervisor
+                            .store_ephemeral_secret_input(&req.gate_id, note);
+                    }
                     let (updated, transitioned) =
-                        state.store.resolve_gate_with_transition(&req).await?;
+                        match state.store.resolve_gate_with_transition(&req).await {
+                            Ok(v) => v,
+                            Err(e) => {
+                                if is_secret_input {
+                                    let _ =
+                                        state.supervisor.take_ephemeral_secret_input(&req.gate_id);
+                                }
+                                return Err(e);
+                            }
+                        };
                     if transitioned {
                         state
                             .supervisor
