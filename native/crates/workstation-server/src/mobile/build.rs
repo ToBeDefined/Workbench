@@ -1,10 +1,10 @@
 use super::MobileVerifySpec;
-use super::tools::{MobileToolBins, android_home, run_tool, shell_quote, svec};
-use crate::verify;
+use super::ports::{MobileContext, run_tool_with};
+use super::tools::{MobileToolBins, android_home_with, shell_quote, svec};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub(super) async fn read_ios_bundle_id(app: &Path) -> Option<String> {
+pub(super) async fn read_ios_bundle_id(app: &Path, ctx: &MobileContext) -> Option<String> {
     let info = app.join("Info.plist");
     if !tokio::fs::metadata(&info)
         .await
@@ -13,22 +13,51 @@ pub(super) async fn read_ios_bundle_id(app: &Path) -> Option<String> {
     {
         return None;
     }
-    let out = tokio::process::Command::new("/usr/bin/plutil")
-        .args([
-            "-extract",
-            "CFBundleIdentifier",
-            "raw",
-            "-o",
-            "-",
-            info.to_str()?,
-        ])
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let info_str = info.to_str()?;
+    let (code, out, _, timed_out) = run_tool_with(
+        ctx.runner.as_ref(),
+        "/usr/bin/plutil",
+        &svec(&["-extract", "CFBundleIdentifier", "raw", "-o", "-", info_str]),
+        10_000,
+    )
+    .await;
+    if code != 0 || timed_out {
+        return None;
+    }
+    let s = out.trim().to_string();
     if !s.is_empty() { Some(s) } else { None }
+}
+
+pub(super) fn parse_xcodebuild_schemes_json(out: &str, proj_stem: &str) -> Option<String> {
+    let v = serde_json::from_str::<Value>(out).ok()?;
+    let sc = v
+        .get("workspace")
+        .and_then(|w| w.get("schemes"))
+        .or_else(|| v.get("project").and_then(|p| p.get("schemes")))
+        .and_then(Value::as_array)?;
+    let names: Vec<&str> = sc.iter().filter_map(Value::as_str).collect();
+    names
+        .iter()
+        .find(|n| **n == proj_stem)
+        .or_else(|| names.first())
+        .map(|s| s.to_string())
+}
+
+pub(super) fn parse_aapt2_badging(out: &str) -> (String, Option<String>) {
+    let mut pkg = String::new();
+    let mut act = None;
+    for l in out.lines() {
+        if l.starts_with("package: name='") {
+            if let Some(s) = l.split('\'').nth(1) {
+                pkg = s.to_string();
+            }
+        } else if l.starts_with("launchable-activity: name='")
+            && let Some(s) = l.split('\'').nth(1)
+        {
+            act = Some(s.to_string());
+        }
+    }
+    (pkg, act)
 }
 
 fn find_files_ext(dir: &Path, ext: &str, max_depth: usize, depth: usize, out: &mut Vec<PathBuf>) {
@@ -91,12 +120,71 @@ fn find_dirs_named_suffix(
     }
 }
 
+pub(crate) fn resolve_confined_ios_container_path(
+    cwd: &Path,
+    raw: &str,
+    field: &str,
+) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("mobile spec {} path is empty", field));
+    }
+    let canon_root = std::fs::canonicalize(cwd).map_err(|e| {
+        format!(
+            "workspace root '{}' cannot be canonicalized: {}",
+            cwd.display(),
+            e
+        )
+    })?;
+    let raw_path = Path::new(trimmed);
+    let candidate = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        if raw_path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        }) {
+            return Err(format!(
+                "mobile spec {} path '{}' escapes workspace root '{}' (workspace_root_forbidden)",
+                field,
+                trimmed,
+                canon_root.display()
+            ));
+        }
+        canon_root.join(raw_path)
+    };
+    let canon_candidate = std::fs::canonicalize(&candidate).map_err(|_| {
+        format!(
+            "mobile spec {} path '{}' does not exist or escapes workspace root '{}' (workspace_root_forbidden)",
+            field,
+            trimmed,
+            canon_root.display()
+        )
+    })?;
+    if !canon_candidate.starts_with(&canon_root)
+        || crate::drivers::has_sensitive_dir_component(&canon_candidate)
+    {
+        return Err(format!(
+            "mobile spec {} path '{}' escapes workspace root '{}' (workspace_root_forbidden)",
+            field,
+            trimmed,
+            canon_root.display()
+        ));
+    }
+    Ok(canon_candidate)
+}
+
 pub(super) async fn build_ios_app(
     cwd: &Path,
     udid: &str,
     spec: &MobileVerifySpec,
     art_dir: &Path,
     tools: &MobileToolBins,
+    ctx: &MobileContext,
 ) -> Result<(String, String), String> {
     let cwd_owned = cwd.to_path_buf();
     let (mut ws, mut proj) = tokio::task::spawn_blocking(move || {
@@ -111,21 +199,13 @@ pub(super) async fn build_ios_app(
     .map_err(|e| format!("failed to scan iOS project directories: {}", e))?;
 
     let container_flag = if let Some(w) = spec.workspace.as_deref().filter(|s| !s.is_empty()) {
-        let p = if Path::new(w).is_absolute() {
-            PathBuf::from(w)
-        } else {
-            cwd.join(w)
-        };
+        let p = resolve_confined_ios_container_path(cwd, w, "workspace")?;
         Some(("-workspace", p))
     } else if !ws.is_empty() {
         ws.sort();
         Some(("-workspace", ws[0].clone()))
     } else if let Some(pr) = spec.project.as_deref().filter(|s| !s.is_empty()) {
-        let p = if Path::new(pr).is_absolute() {
-            PathBuf::from(pr)
-        } else {
-            cwd.join(pr)
-        };
+        let p = resolve_confined_ios_container_path(cwd, pr, "project")?;
         Some(("-project", p))
     } else if !proj.is_empty() {
         proj.sort();
@@ -140,36 +220,23 @@ pub(super) async fn build_ios_app(
         ));
     };
 
+    let xcrun = tools.xcrun_bin_with(ctx.env.as_ref());
     let mut scheme = spec.scheme.clone().unwrap_or_default();
     if scheme.is_empty() {
         let cstr = cpath.to_string_lossy().into_owned();
         let args = vec![cflag.to_string(), cstr, "-list".into(), "-json".into()];
-        let (c, out, _, _) = run_tool(&tools.xcrun_bin(), &args, 60_000).await;
+        let (c, out, _, _) = run_tool_with(ctx.runner.as_ref(), &xcrun, &args, 60_000).await;
+        let proj_stem = cpath
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
         if c == 0
-            && let Ok(v) = serde_json::from_str::<Value>(&out)
-            && let Some(sc) = v
-                .get("workspace")
-                .and_then(|w| w.get("schemes"))
-                .or_else(|| v.get("project").and_then(|p| p.get("schemes")))
-                .and_then(Value::as_array)
+            && let Some(found) = parse_xcodebuild_schemes_json(&out, &proj_stem)
         {
-            let names: Vec<&str> = sc.iter().filter_map(Value::as_str).collect();
-            // Prefer scheme matching project name if available
-            let proj_stem = cpath
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
-            scheme = names
-                .iter()
-                .find(|n| **n == proj_stem)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| names.first().map(|s| s.to_string()).unwrap_or_default());
+            scheme = found;
         }
         if scheme.is_empty() {
-            scheme = cpath
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
+            scheme = proj_stem;
         }
     }
 
@@ -190,7 +257,8 @@ pub(super) async fn build_ios_app(
         "CODE_SIGNING_ALLOWED=NO".into(),
         "build".into(),
     ];
-    let (code, stdout, stderr, to) = run_tool(&tools.xcrun_bin(), &args, 15 * 60_000).await;
+    let (code, stdout, stderr, to) =
+        run_tool_with(ctx.runner.as_ref(), &xcrun, &args, 15 * 60_000).await;
     let combined = format!("{}\n{}", stderr, stdout);
     let log_path = art_dir.join("xcodebuild.log");
     let _ = tokio::fs::write(&log_path, combined.as_bytes()).await;
@@ -226,7 +294,7 @@ pub(super) async fn build_ios_app(
     }
     apps.sort();
     let ap = apps[0].clone();
-    let bid = read_ios_bundle_id(&ap).await.unwrap_or_default();
+    let bid = read_ios_bundle_id(&ap, ctx).await.unwrap_or_default();
     Ok((ap.to_string_lossy().into_owned(), bid))
 }
 
@@ -262,6 +330,7 @@ fn find_apk_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 
 pub(super) async fn build_android_apk(
     cwd: &Path,
+    ctx: &MobileContext,
 ) -> Result<(String, String, Option<String>), String> {
     let gradlew_candidate = cwd.join("gradlew");
     let gradlew = if tokio::fs::metadata(&gradlew_candidate)
@@ -273,17 +342,14 @@ pub(super) async fn build_android_apk(
     } else {
         PathBuf::from("gradle")
     };
-    let t = verify::run_shell_capture_with_policy(
-        &format!(
-            "{} :app:assembleDebug",
-            shell_quote(&gradlew.to_string_lossy())
-        ),
-        cwd,
-        15 * 60_000,
-        None,
-        "A2",
-    )
-    .await;
+    let cmd = format!(
+        "{} :app:assembleDebug",
+        shell_quote(&gradlew.to_string_lossy())
+    );
+    let t = ctx
+        .runner
+        .run_shell_with_policy(&cmd, cwd, 15 * 60_000, "A2")
+        .await;
     if t.exit_code != 0 || t.timed_out {
         let d = workstation_log_digest::digest_text(
             &(t.stderr.clone() + "\n" + &t.stdout),
@@ -295,7 +361,7 @@ pub(super) async fn build_android_apk(
         ));
     }
     let cwd_owned = cwd.to_path_buf();
-    let ah = android_home();
+    let ah = android_home_with(ctx.env.as_ref());
     let (apk_opt, aapt2) = tokio::task::spawn_blocking(move || {
         let mut apks = Vec::new();
         find_apk_files(&cwd_owned, 0, &mut apks);
@@ -334,25 +400,67 @@ pub(super) async fn build_android_apk(
     let mut pkg = String::new();
     let mut act = None;
     if let Some(bin) = aapt2 {
-        let (c, out, _, _) = run_tool(
+        let (c, out, _, _) = run_tool_with(
+            ctx.runner.as_ref(),
             &bin.to_string_lossy(),
             &svec(&["dump", "badging", &apk.to_string_lossy()]),
             20_000,
         )
         .await;
         if c == 0 {
-            for l in out.lines() {
-                if l.starts_with("package: name='") {
-                    if let Some(s) = l.split('\'').nth(1) {
-                        pkg = s.to_string();
-                    }
-                } else if l.starts_with("launchable-activity: name='")
-                    && let Some(s) = l.split('\'').nth(1)
-                {
-                    act = Some(s.to_string());
-                }
-            }
+            let (parsed_pkg, parsed_act) = parse_aapt2_badging(&out);
+            pkg = parsed_pkg;
+            act = parsed_act;
         }
     }
     Ok((apk.to_string_lossy().into_owned(), pkg, act))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confined_ios_container_allows_inside_and_blocks_escapes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("workspace");
+        let outside = tmp.path().join("outside");
+        let inside_ws = root.join("ios/App.xcworkspace");
+        let outside_ws = outside.join("Evil.xcworkspace");
+        std::fs::create_dir_all(&inside_ws).unwrap();
+        std::fs::create_dir_all(&outside_ws).unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside_ws, root.join("ios/Escape.xcworkspace")).unwrap();
+
+        // Valid relative path inside workspace root
+        let resolved =
+            resolve_confined_ios_container_path(&root, "ios/App.xcworkspace", "workspace").unwrap();
+        assert_eq!(resolved, std::fs::canonicalize(&inside_ws).unwrap());
+
+        // Valid absolute path inside workspace root
+        let resolved_abs =
+            resolve_confined_ios_container_path(&root, inside_ws.to_str().unwrap(), "workspace")
+                .unwrap();
+        assert_eq!(resolved_abs, std::fs::canonicalize(&inside_ws).unwrap());
+
+        // Parent traversal escape rejected
+        assert!(
+            resolve_confined_ios_container_path(&root, "../outside/Evil.xcworkspace", "workspace")
+                .is_err()
+        );
+
+        // Absolute path outside workspace root rejected
+        assert!(
+            resolve_confined_ios_container_path(&root, outside_ws.to_str().unwrap(), "project")
+                .is_err()
+        );
+
+        // Symlink pointing outside workspace root rejected
+        #[cfg(unix)]
+        assert!(
+            resolve_confined_ios_container_path(&root, "ios/Escape.xcworkspace", "workspace")
+                .is_err()
+        );
+    }
 }

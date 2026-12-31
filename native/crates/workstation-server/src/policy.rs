@@ -57,6 +57,7 @@ fn has_unsafe_allowlist_signal(signals: &[String]) -> bool {
                 | "complexity_limit_exceeded"
                 | "shell_dash_c"
                 | "nested_shell_script"
+                | "inline_script_execution"
         ) || s.contains("rm_rf")
             || s.contains("recursive_force")
             || s.contains("sudo")
@@ -93,6 +94,9 @@ pub fn invocation_matches_rule(
     } else {
         &[]
     };
+    if rule.prefix_tokens.is_empty() {
+        return cmd_risk == "low" && args.is_empty();
+    }
     if args.len() < rule.prefix_tokens.len() {
         return false;
     }
@@ -155,16 +159,19 @@ pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String
     for inv in &analysis.invocations {
         let prog = workstation_cmd_guard::normalize_program_name(&inv.program).to_string();
         if prog.is_empty() {
-            continue;
+            return Vec::new();
         }
         let prefix_tokens = if let Some(sub) = &inv.subcommand
-            && !sub.is_empty()
+            && !sub.trim().is_empty()
         {
-            vec![sub.clone()]
-        } else if inv.argv.len() >= 2 && !inv.argv[1].starts_with('-') {
-            vec![inv.argv[1].clone()]
+            vec![sub.trim().to_string()]
+        } else if inv.argv.len() >= 2
+            && !inv.argv[1].trim().is_empty()
+            && !inv.argv[1].starts_with('-')
+        {
+            vec![inv.argv[1].trim().to_string()]
         } else {
-            Vec::new()
+            return Vec::new();
         };
         let entry = (prog, prefix_tokens);
         if !specs.contains(&entry) {
@@ -826,5 +833,66 @@ mod tests {
         assert!(!m3);
         assert_eq!(d_push.risk_class, "high");
         assert!(!d_push.allowed_without_gate);
+    }
+
+    #[test]
+    fn extract_rule_specs_rejects_inline_scripts_and_flag_first_or_empty_prefixes() {
+        for cmd in [
+            "python3 -c 'print(\"HARMLESS_MARKER\")'",
+            "node -e '1+1'",
+            "rm -f /tmp/safe.log",
+            "curl -s https://example.com",
+            "rm",
+            "cargo test && curl -s https://example.com",
+        ] {
+            assert!(
+                extract_rule_specs_from_command(cmd).is_empty(),
+                "expected no allowlist rule specs for `{cmd}`"
+            );
+        }
+
+        assert_eq!(
+            extract_rule_specs_from_command("cargo test --workspace"),
+            vec![("cargo".to_string(), vec!["test".to_string()])]
+        );
+        assert_eq!(
+            extract_rule_specs_from_command("pnpm lint"),
+            vec![("pnpm".to_string(), vec!["lint".to_string()])]
+        );
+        assert_eq!(
+            extract_rule_specs_from_command("rm /tmp/safe.log"),
+            vec![("rm".to_string(), vec!["/tmp/safe.log".to_string()])]
+        );
+    }
+
+    #[test]
+    fn parse_command_prefix_rule_rejects_inline_script_execution() {
+        assert!(parse_command_prefix_rule("python3 -c 'print(1)'").is_err());
+        assert!(parse_command_prefix_rule("node -e '1+1'").is_err());
+        assert!(parse_command_prefix_rule("cargo test").is_ok());
+    }
+
+    #[test]
+    fn legacy_empty_prefix_rules_cannot_wildcard_match_arbitrary_arguments() {
+        let legacy_rules = vec![
+            mk_rule("python3", &[], "medium"),
+            mk_rule("rm", &[], "medium"),
+            mk_rule("curl", &[], "medium"),
+        ];
+
+        for cmd in [
+            "python3 -c 'print(\"ARBITRARY_UNAPPROVED_MARKER\")'",
+            "rm -f /tmp/safe.log",
+            "rm /tmp/safe.log",
+            "curl -s https://example.com",
+        ] {
+            let (dec, _, matched) =
+                evaluate_shell_with_rules(cmd, "/tmp/repo", "A2", &legacy_rules);
+            assert!(!matched, "legacy empty-prefix rule must not match `{cmd}`");
+            assert!(
+                !dec.allowed_without_gate,
+                "legacy empty-prefix rule must not auto-allow `{cmd}`"
+            );
+        }
     }
 }

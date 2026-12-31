@@ -14,8 +14,8 @@ impl Supervisor {
         {
             let map = rt.node_cancels.lock();
             for nid in node_ids {
-                if let Some(flag) = map.get(nid) {
-                    flag.store(true, Ordering::SeqCst);
+                if let Some(tx) = map.get(nid) {
+                    let _ = tx.send(true);
                 }
             }
         }

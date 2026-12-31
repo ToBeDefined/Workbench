@@ -1,3 +1,4 @@
+pub(crate) mod clock;
 mod driver_registry;
 mod engine;
 mod helpers;
@@ -5,6 +6,7 @@ mod lifecycle;
 mod ui_gates;
 mod workflow_ops;
 
+pub use clock::{Clock, SleepFuture, SystemClock};
 pub use driver_registry::{AgentDriver, AgentDriverRegistry};
 
 use crate::drivers::DriverHandle;
@@ -14,9 +16,9 @@ use crate::types::*;
 use crate::workspace::PreparedWorkspace;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use tokio::sync::{Mutex, broadcast};
+use std::sync::{Arc, Weak};
+use tokio::sync::{Mutex, broadcast, watch};
 
 pub struct RuntimeFlags {
     pub turn_in_flight: AtomicBool,
@@ -34,24 +36,49 @@ pub struct TaskRuntime {
     pub workspace: parking_lot::Mutex<Option<PreparedWorkspace>>,
     pub allowed_signatures: parking_lot::Mutex<HashSet<String>>,
     pub cancel_signal: Arc<AtomicBool>,
+    pub cancel_tx: watch::Sender<bool>,
+    pub status_tx: watch::Sender<String>,
     pub wf_notify: tokio::sync::Notify,
-    pub node_cancels: parking_lot::Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub node_cancels: parking_lot::Mutex<HashMap<String, watch::Sender<bool>>>,
+}
+
+impl TaskRuntime {
+    pub fn set_cancel(&self, cancelled: bool) {
+        self.cancel_signal.store(cancelled, Ordering::SeqCst);
+        let _ = self.cancel_tx.send(cancelled);
+    }
+
+    pub fn publish_status(&self, status: &str) {
+        self.status_tx.send_if_modified(|cur| {
+            if cur.as_str() != status {
+                cur.clear();
+                cur.push_str(status);
+                true
+            } else {
+                false
+            }
+        });
+    }
 }
 
 pub(super) struct LoopGuard {
-    pub(super) flag: Arc<RuntimeFlags>,
+    pub(super) rt: Arc<TaskRuntime>,
 }
 impl Drop for LoopGuard {
     fn drop(&mut self) {
-        self.flag.loop_running.store(false, Ordering::SeqCst);
+        self.rt.flags.loop_running.store(false, Ordering::SeqCst);
+        self.rt.status_tx.send_modify(|_| {});
     }
 }
 
 pub struct Supervisor {
     pub runtimes: Mutex<HashMap<String, Arc<TaskRuntime>>>,
+    rt_index: parking_lot::Mutex<HashMap<String, Weak<TaskRuntime>>>,
     pub gate_tx: broadcast::Sender<GateRecord>,
     pub home: PathBuf,
     pub default_omp_bin: Option<String>,
+    pub driver_registry: Arc<AgentDriverRegistry>,
+    pub clock: Arc<dyn Clock>,
     pub driver_env_extra: std::sync::Mutex<HashMap<String, String>>,
     pub local_trusted_tasks: std::sync::Mutex<std::collections::HashSet<String>>,
     pub gate_timeout_ms: u64,
@@ -61,6 +88,32 @@ pub struct Supervisor {
 
 impl Supervisor {
     pub fn new(home: PathBuf, default_omp_bin: Option<String>) -> Self {
+        Self::with_registry(
+            home,
+            default_omp_bin,
+            Arc::new(AgentDriverRegistry::with_builtins()),
+        )
+    }
+
+    pub fn with_registry(
+        home: PathBuf,
+        default_omp_bin: Option<String>,
+        driver_registry: Arc<AgentDriverRegistry>,
+    ) -> Self {
+        Self::with_registry_and_clock(
+            home,
+            default_omp_bin,
+            driver_registry,
+            Arc::new(SystemClock),
+        )
+    }
+
+    pub fn with_registry_and_clock(
+        home: PathBuf,
+        default_omp_bin: Option<String>,
+        driver_registry: Arc<AgentDriverRegistry>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let (gate_tx, _) = broadcast::channel(4096);
         let default_retention = std::env::var("WORKSTATION_CHECKPOINT_RETENTION")
             .ok()
@@ -69,15 +122,23 @@ impl Supervisor {
             .unwrap_or(50);
         Self {
             runtimes: Mutex::new(HashMap::new()),
+            rt_index: parking_lot::Mutex::new(HashMap::new()),
             gate_tx,
             home,
             default_omp_bin,
+            driver_registry,
+            clock,
             driver_env_extra: std::sync::Mutex::new(HashMap::new()),
             local_trusted_tasks: std::sync::Mutex::new(std::collections::HashSet::new()),
             gate_timeout_ms: 15 * 60_000,
             checkpoint_retention_limit: AtomicUsize::new(default_retention),
             ephemeral_secret_inputs: parking_lot::Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     pub fn store_ephemeral_secret_input(&self, gate_id: &str, value: String) {
@@ -132,11 +193,20 @@ impl Supervisor {
             .unwrap_or(false)
     }
 
+    pub fn publish_task_status(&self, task_id: &str, status: &str) {
+        let rt_opt = self.rt_index.lock().get(task_id).and_then(|w| w.upgrade());
+        if let Some(rt) = rt_opt {
+            rt.publish_status(status);
+        }
+    }
+
     pub async fn get_or_create_rt(&self, task_id: &str) -> Arc<TaskRuntime> {
         let mut map = self.runtimes.lock().await;
         if let Some(r) = map.get(task_id) {
             return r.clone();
         }
+        let (cancel_tx, _) = watch::channel(false);
+        let (status_tx, _) = watch::channel(String::new());
         let rt = Arc::new(TaskRuntime {
             task_id: task_id.to_string(),
             flags: Arc::new(RuntimeFlags {
@@ -151,10 +221,15 @@ impl Supervisor {
             workspace: parking_lot::Mutex::new(None),
             allowed_signatures: parking_lot::Mutex::new(HashSet::new()),
             cancel_signal: Arc::new(AtomicBool::new(false)),
+            cancel_tx,
+            status_tx,
             wf_notify: tokio::sync::Notify::new(),
             node_cancels: parking_lot::Mutex::new(HashMap::new()),
         });
         map.insert(task_id.to_string(), rt.clone());
+        self.rt_index
+            .lock()
+            .insert(task_id.to_string(), Arc::downgrade(&rt));
         rt
     }
 
@@ -163,5 +238,138 @@ impl Supervisor {
             .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::driver_registry::DriverFuture;
+    use super::*;
+    use crate::AppState;
+    use crate::ServerConfig;
+    use crate::auth::AuthManager;
+    use crate::db::Db;
+    use crate::drivers::{AgentEvent, DriverCmd, DriverHandle, SpawnDriverSpec};
+    use crate::gitlab::GitlabClient;
+    use crate::hub::Hub;
+    use serde_json::json;
+    use std::path::Path;
+    use tokio::sync::mpsc;
+
+    pub(crate) type SpawnFactory = Box<
+        dyn Fn(
+                &SpawnDriverSpec,
+                mpsc::UnboundedReceiver<DriverCmd>,
+                mpsc::UnboundedSender<AgentEvent>,
+            ) + Send
+            + Sync,
+    >;
+
+    /// In-memory fake `AgentDriver` backed by `DriverHandle` mpsc channels.
+    /// Spawns zero external OS processes.
+    pub(crate) struct FakeAgentDriver {
+        pub(crate) kind: &'static str,
+        pub(crate) spawn_count: Arc<AtomicUsize>,
+        factory: SpawnFactory,
+    }
+
+    impl FakeAgentDriver {
+        pub(crate) fn new<F>(kind: &'static str, factory: F) -> Self
+        where
+            F: Fn(
+                    &SpawnDriverSpec,
+                    mpsc::UnboundedReceiver<DriverCmd>,
+                    mpsc::UnboundedSender<AgentEvent>,
+                ) + Send
+                + Sync
+                + 'static,
+        {
+            Self {
+                kind,
+                spawn_count: Arc::new(AtomicUsize::new(0)),
+                factory: Box::new(factory),
+            }
+        }
+    }
+
+    impl AgentDriver for FakeAgentDriver {
+        fn canonical_kind(&self) -> &'static str {
+            self.kind
+        }
+
+        fn matches_kind(&self, requested_kind: &str) -> bool {
+            requested_kind == self.kind
+        }
+
+        fn resolve_command(
+            &self,
+            _supervisor: &Supervisor,
+            _task: &TaskRecord,
+            _allow_custom: bool,
+        ) -> Option<String> {
+            None
+        }
+
+        fn spawn<'a>(&'a self, spec: &'a SpawnDriverSpec, _home: &'a Path) -> DriverFuture<'a> {
+            let count = self.spawn_count.fetch_add(1, Ordering::SeqCst) + 1;
+            let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+            let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+            (self.factory)(spec, cmd_rx, ev_tx);
+            let handle = DriverHandle {
+                tx: cmd_tx,
+                events: ev_rx,
+                pgid: 0,
+                thread_id: format!("fake_thread_{}", count),
+                driver_kind: self.kind.to_string(),
+            };
+            Box::pin(async move { Ok(handle) })
+        }
+    }
+
+    pub(crate) async fn make_test_state_with(
+        dir: &Path,
+        supervisor: Arc<Supervisor>,
+    ) -> Arc<AppState> {
+        let db = Db::open(&dir.join("test.db")).await.unwrap();
+        let hub = Arc::new(Hub::new());
+        let store = Store::new(db, hub.clone());
+        let auth = AuthManager::load_or_init(store.clone(), dir);
+        let cfg = ServerConfig {
+            home: dir.to_path_buf(),
+            socket_path: dir.join("workstation.sock"),
+            ..Default::default()
+        };
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        Arc::new(AppState {
+            config: cfg,
+            store,
+            hub,
+            supervisor,
+            gitlab: GitlabClient::from_env(),
+            auth,
+            started_at: now_ms(),
+            shutdown_tx,
+        })
+    }
+
+    pub(crate) async fn create_test_task(
+        state: &AppState,
+        mode: &str,
+        cwd: &Path,
+        driver_kind: &str,
+    ) -> TaskRecord {
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "unit test goal",
+            "mode": mode,
+            "cwd": cwd.to_string_lossy(),
+            "driverKind": driver_kind,
+            "isolationMode": "in_place",
+            "autonomyProfile": "A2",
+            "maxAttempts": 3,
+            "autoStart": false
+        }))
+        .unwrap();
+        let (task, _) = state.store.create_task(&req, mode).await.unwrap();
+        task
     }
 }

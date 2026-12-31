@@ -51,6 +51,8 @@ fn uds_client_reconnects_and_calls_real_ws_server() {
     let sock = sock_dir.join("workstation.sock");
     let home = tmp.join("home");
     std::fs::create_dir_all(&home).unwrap();
+    let work = tmp.join("work");
+    std::fs::create_dir_all(&work).unwrap();
 
     // Create UDS client BEFORE server starts -> exercises reconnect lifecycle.
     let statuses = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -102,7 +104,7 @@ fn uds_client_reconnects_and_calls_real_ws_server() {
         json!({
             "goal": "NSH Rust 集成测试只启动不运行任务",
             "mode": "autonomy",
-            "cwd": home.to_string_lossy(),
+            "cwd": work.to_string_lossy(),
             "isolationMode": "in-place",
             "autoStart": false,
         }),
@@ -206,6 +208,8 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
     let sock = sock_dir.join("workstation.sock");
     let home = tmp.join("home");
     std::fs::create_dir_all(&home).unwrap();
+    let work = tmp.join("work");
+    std::fs::create_dir_all(&work).unwrap();
 
     let pushes: Arc<std::sync::Mutex<Vec<(String, Value)>>> =
         Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -271,7 +275,7 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
         json!({
             "goal": "UDS live push task 1",
             "mode": "session",
-            "cwd": home.to_string_lossy(),
+            "cwd": work.to_string_lossy(),
             "autoStart": false,
         }),
         Duration::from_secs(10),
@@ -377,7 +381,7 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
         json!({
             "goal": "UDS live push task 2 after restart",
             "mode": "session",
-            "cwd": home.to_string_lossy(),
+            "cwd": work.to_string_lossy(),
             "autoStart": false,
         }),
         Duration::from_secs(10),

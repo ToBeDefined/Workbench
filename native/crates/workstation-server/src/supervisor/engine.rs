@@ -29,7 +29,7 @@ impl Supervisor {
             return Ok(false);
         }
         rt.flags.cancel_requested.store(false, Ordering::SeqCst);
-        rt.cancel_signal.store(false, Ordering::SeqCst);
+        rt.set_cancel(false);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
         rt.flags.pause_requested.store(false, Ordering::SeqCst);
         rt.flags.rewind_requested.store(false, Ordering::SeqCst);
@@ -37,9 +37,7 @@ impl Supervisor {
         let tid = task_id.to_string();
         let rt_c = rt.clone();
         tokio::spawn(async move {
-            let _guard = LoopGuard {
-                flag: rt.flags.clone(),
-            };
+            let _guard = LoopGuard { rt: rt.clone() };
             if let Err(e) = s
                 .run_loop(state.clone(), tid.clone(), rt_c.clone(), first_prompt)
                 .await
@@ -96,7 +94,7 @@ impl Supervisor {
 
         if ws.is_none() {
             // Workspace acquisition with polite lease queueing for in-place mutual exclusion
-            let deadline = now_ms() + 10 * 60_000;
+            let deadline = self.clock.now_ms() + 10 * 60_000;
             let mut attempt_wait = 0;
             let prepared = loop {
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) {
@@ -118,13 +116,13 @@ impl Supervisor {
                         .ok();
                     rt.flags.pause_requested.store(false, Ordering::SeqCst);
                     rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                    rt.cancel_signal.store(false, Ordering::SeqCst);
+                    rt.set_cancel(false);
                     return Ok(());
                 }
                 match workspace::prepare_workspace(&state.store, &task, &self.home).await {
                     Ok(p) => break p,
                     Err(e) if e.code == "WORKSPACE_BUSY" && task.isolation_mode != "pool" => {
-                        if now_ms() > deadline {
+                        if self.clock.now_ms() > deadline {
                             return Err(anyhow::anyhow!("workspace lease wait timed out"));
                         }
                         attempt_wait += 1;
@@ -145,12 +143,15 @@ impl Supervisor {
                                 .await
                                 .ok();
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                        self.clock
+                            .sleep(std::time::Duration::from_millis(1000))
+                            .await;
                         task = self.store_task(&state.store, &task_id).await?;
                     }
                     Err(e) if e.code == "WORKSPACE_BUSY" => {
                         // pool mode also queues briefly then opens pool_exhausted gate if still unavailable
-                        if now_ms() > deadline.min(now_ms() + 10_000) && attempt_wait > 0 {
+                        let now = self.clock.now_ms();
+                        if now > deadline.min(now + 10_000) && attempt_wait > 0 {
                             state
                                 .store
                                 .patch_task(&task_id, json!({ "status": "stagnated" }))
@@ -187,7 +188,9 @@ impl Supervisor {
                             return Ok(());
                         }
                         attempt_wait += 1;
-                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                        self.clock
+                            .sleep(std::time::Duration::from_millis(1000))
+                            .await;
                     }
                     Err(e) => {
                         state
@@ -230,6 +233,7 @@ impl Supervisor {
             let hb_ws = ws_ref.clone();
             let hb_tid = task_id.clone();
             let hb_flag = hb_stop.clone();
+            let hb_clock = self.clock.clone();
             tokio::spawn(async move {
                 while !hb_flag.load(Ordering::SeqCst) {
                     workspace::renew_workspace_lease(&hb_s, &hb_ws, &hb_tid).await;
@@ -237,7 +241,7 @@ impl Supervisor {
                         if hb_flag.load(Ordering::SeqCst) {
                             return;
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                        hb_clock.sleep(std::time::Duration::from_millis(1000)).await;
                     }
                 }
             });
@@ -251,6 +255,7 @@ impl Supervisor {
                 &rt,
                 &ws_ref,
                 first_prompt,
+                state.clone(),
             )
             .await;
             hb_stop.store(true, Ordering::SeqCst);
@@ -582,7 +587,9 @@ impl Supervisor {
                         "上一轮 prompt 发送失败：{}，请检查环境后重试。",
                         e.message
                     ));
-                    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    self.clock
+                        .sleep(std::time::Duration::from_millis(1000))
+                        .await;
                     continue 'turn;
                 }
 
@@ -729,7 +736,7 @@ impl Supervisor {
                         }
                         if pause_after {
                             rt.flags.pause_requested.store(false, Ordering::SeqCst);
-                            rt.cancel_signal.store(false, Ordering::SeqCst);
+                            rt.set_cancel(false);
                             let target_st = if task.mode == "session" {
                                 "ready"
                             } else {
@@ -794,7 +801,7 @@ impl Supervisor {
                         if rt.flags.pause_requested.load(Ordering::SeqCst) {
                             rt.flags.pause_requested.store(false, Ordering::SeqCst);
                             rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                            rt.cancel_signal.store(false, Ordering::SeqCst);
+                            rt.set_cancel(false);
                             let target_st = if task.mode == "session" {
                                 "ready"
                             } else {
@@ -914,7 +921,7 @@ impl Supervisor {
                 if rt.flags.pause_requested.load(Ordering::SeqCst) {
                     rt.flags.pause_requested.store(false, Ordering::SeqCst);
                     rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                    rt.cancel_signal.store(false, Ordering::SeqCst);
+                    rt.set_cancel(false);
                     state
                         .store
                         .finish_run(
@@ -1325,8 +1332,8 @@ impl Supervisor {
             cost_usd: 0.0,
         };
         let responder = handle.ui_responder();
-        let turn_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
-        let mut interrupt_sent_at: Option<tokio::time::Instant> = None;
+        let turn_deadline_ms = self.clock.monotonic_ms().saturating_add(30 * 60 * 1000);
+        let mut interrupt_sent_at_ms: Option<u64> = None;
 
         // Active Gate-blocking dialog runs as a cancellable future so `pump_turn` stays responsive to:
         // omp `method:"cancel"`, stream events, driver exit, user cancel/interrupt and turn timeout.
@@ -1352,17 +1359,17 @@ impl Supervisor {
             if rt.flags.interrupt_requested.load(Ordering::SeqCst)
                 || rt.flags.pause_requested.load(Ordering::SeqCst)
             {
-                let timeout_secs = if rt.flags.pause_requested.load(Ordering::SeqCst) {
-                    3
+                let timeout_ms = if rt.flags.pause_requested.load(Ordering::SeqCst) {
+                    3_000
                 } else {
-                    8
+                    8_000
                 };
-                if interrupt_sent_at.is_none() {
+                if interrupt_sent_at_ms.is_none() {
                     self.cancel_task_open_gates(state, task_id).await;
                     handle.interrupt().await.ok();
-                    interrupt_sent_at = Some(tokio::time::Instant::now());
-                } else if interrupt_sent_at
-                    .map(|t| t.elapsed().as_secs() >= timeout_secs)
+                    interrupt_sent_at_ms = Some(self.clock.monotonic_ms());
+                } else if interrupt_sent_at_ms
+                    .map(|t| self.clock.monotonic_ms().saturating_sub(t) >= timeout_ms)
                     .unwrap_or(false)
                 {
                     rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
@@ -1372,8 +1379,7 @@ impl Supervisor {
                 }
             }
 
-            let remaining = turn_deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
+            if self.clock.monotonic_ms() >= turn_deadline_ms {
                 emit_stream_end("timeout");
                 out.outcome = PumpOutcome::DriverDied {
                     reason: "turn timed out after 30 minutes".into(),
@@ -1396,7 +1402,7 @@ impl Supervisor {
             }
 
             tokio::select! {
-                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+                _ = self.clock.sleep(std::time::Duration::from_millis(200)) => {}
                 _ = async { if let Some(f) = dialog_fut.as_mut() { f.as_mut().await; } }, if dialog_fut.is_some() => {
                     drop(dialog_fut.take());
                 }
@@ -1498,4 +1504,190 @@ enum PumpOutcome {
     },
     Cancelled,
     Interrupted,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drivers::{AgentEvent, DriverCmd, DriverHandle};
+    use crate::supervisor::AgentDriverRegistry;
+    use crate::supervisor::clock::test_support::FakeClock;
+    use crate::supervisor::test_support::{
+        FakeAgentDriver, create_test_task, make_test_state_with,
+    };
+    use std::sync::atomic::AtomicUsize;
+    use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn run_loop_retries_after_prompt_error_and_settles() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let prompt_calls = Arc::new(AtomicUsize::new(0));
+        let prompt_calls_c = prompt_calls.clone();
+        let fake = Arc::new(FakeAgentDriver::new(
+            "omp-rpc",
+            move |_spec, mut cmd_rx, ev_tx| {
+                let calls = prompt_calls_c.clone();
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            DriverCmd::Prompt { reply, .. } => {
+                                let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                                if n == 1 {
+                                    let _ = reply.send(Err(RpcError::internal("transient error")));
+                                    break;
+                                } else {
+                                    let _ = reply.send(Ok(json!({ "ok": true })));
+                                    let _ = ev_tx.send(AgentEvent::AssistantMessage {
+                                        text: "done".into(),
+                                        tokens: 10,
+                                        cost_usd: 0.01,
+                                    });
+                                    let _ = ev_tx.send(AgentEvent::TurnSettled {
+                                        status: "completed".into(),
+                                        error: None,
+                                        prompt_id: None,
+                                    });
+                                }
+                            }
+                            DriverCmd::Close => break,
+                            _ => {}
+                        }
+                    }
+                });
+            },
+        ));
+
+        let registry = Arc::new(AgentDriverRegistry::new(fake.clone()));
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor = Arc::new(Supervisor::with_registry_and_clock(
+            dir.path().to_path_buf(),
+            None,
+            registry,
+            clock.clone(),
+        ));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+
+        supervisor
+            .run_loop(state.clone(), task.id.clone(), rt, Some("hello".into()))
+            .await
+            .unwrap();
+
+        assert_eq!(prompt_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(fake.spawn_count.load(Ordering::SeqCst), 2);
+        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(updated.status, "ready");
+        assert!(
+            clock
+                .recorded_sleeps()
+                .contains(&std::time::Duration::from_millis(1000))
+        );
+    }
+
+    #[tokio::test]
+    async fn run_loop_cancels_mid_turn_and_persists_cancelled_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let started_slot = Arc::new(parking_lot::Mutex::new(Some(started_tx)));
+        let started_slot_c = started_slot.clone();
+
+        let fake = Arc::new(FakeAgentDriver::new(
+            "omp-rpc",
+            move |_spec, mut cmd_rx, _ev_tx| {
+                let slot = started_slot_c.clone();
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            DriverCmd::Prompt { reply, .. } => {
+                                let _ = reply.send(Ok(json!({ "ok": true })));
+                                if let Some(tx) = slot.lock().take() {
+                                    let _ = tx.send(());
+                                }
+                            }
+                            DriverCmd::Interrupt { reply } => {
+                                let _ = reply.send(Ok(()));
+                            }
+                            DriverCmd::Close => break,
+                            _ => {}
+                        }
+                    }
+                });
+            },
+        ));
+
+        let registry = Arc::new(AgentDriverRegistry::new(fake));
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor = Arc::new(Supervisor::with_registry_and_clock(
+            dir.path().to_path_buf(),
+            None,
+            registry,
+            clock,
+        ));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "session", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+
+        let sup_c = supervisor.clone();
+        let st_c = state.clone();
+        let tid_c = task.id.clone();
+        let rt_c = rt.clone();
+        let loop_handle = tokio::spawn(async move {
+            sup_c
+                .run_loop(st_c, tid_c, rt_c, Some("long turn".into()))
+                .await
+        });
+
+        started_rx.await.unwrap();
+        rt.flags.cancel_requested.store(true, Ordering::SeqCst);
+
+        loop_handle.await.unwrap().unwrap();
+        let updated = state.store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(updated.status, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn pump_turn_interrupt_timeout_returns_interrupted_fast() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let clock = Arc::new(FakeClock::auto_advance(1_000));
+        let supervisor =
+            Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        rt.flags.pause_requested.store(true, Ordering::SeqCst);
+
+        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+        let (_ev_tx, ev_rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(cmd) = cmd_rx.recv().await {
+                if let DriverCmd::Interrupt { reply } = cmd {
+                    let _ = reply.send(Ok(()));
+                }
+            }
+        });
+
+        let mut handle = DriverHandle {
+            tx: cmd_tx,
+            events: ev_rx,
+            pgid: 0,
+            thread_id: "t1".into(),
+            driver_kind: "omp-rpc".into(),
+        };
+
+        let res = supervisor
+            .pump_turn(&state, &task.id, "run_1", &mut handle, &rt)
+            .await;
+        assert!(matches!(res.outcome, PumpOutcome::Interrupted));
+        assert!(!clock.recorded_sleeps().is_empty());
+    }
 }
