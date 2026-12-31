@@ -162,9 +162,453 @@ fn is_assignment_token(text: &str) -> bool {
     false
 }
 
-const DANGEROUS_PROGRAMS: [&str; 11] = [
-    "sudo", "dd", "mkfs", "diskutil", "chmod", "chown", "chgrp", "rmdir", "shred", "srm", "reboot",
+const DANGEROUS_PROGRAMS: [&str; 12] = [
+    "sudo", "doas", "dd", "mkfs", "diskutil", "chmod", "chown", "chgrp", "rmdir", "shred", "srm",
+    "reboot",
 ];
+
+pub fn normalize_program_name(raw: &str) -> &str {
+    let trimmed = raw.trim_end_matches('/');
+    match trimmed.rsplit('/').next() {
+        Some(base) if !base.is_empty() => base,
+        _ => raw,
+    }
+}
+
+fn find_git_subcommand(argv: &[String]) -> Option<(usize, String)> {
+    let mut i = 1;
+    while i < argv.len() {
+        let arg = argv[i].as_str();
+        if arg == "--" {
+            return None;
+        }
+        if matches!(
+            arg,
+            "-C" | "-c"
+                | "--git-dir"
+                | "--work-tree"
+                | "--namespace"
+                | "--super-prefix"
+                | "--config-env"
+                | "--exec-path"
+        ) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some((i, argv[i].clone()));
+    }
+    None
+}
+
+fn extract_shell_dash_c(argv: &[String]) -> (bool, Option<String>) {
+    let mut has_dash_c = false;
+    let mut i = 1;
+    while i < argv.len() {
+        let arg = argv[i].as_str();
+        if arg == "--" || arg == "-" {
+            if has_dash_c {
+                return (true, argv.get(i + 1).cloned());
+            }
+            return (false, None);
+        }
+        if matches!(arg, "-o" | "+o" | "--rcfile" | "--init-file") {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with("--") {
+            i += 1;
+            continue;
+        }
+        if arg.starts_with('-') && arg.len() > 1 {
+            let flags = &arg[1..];
+            if flags.contains('c') {
+                has_dash_c = true;
+            }
+            if flags.contains('o') {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if arg.starts_with('+') && arg.len() > 1 {
+            if arg[1..].contains('o') {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if has_dash_c {
+            return (true, Some(argv[i].clone()));
+        }
+        return (false, None);
+    }
+    (has_dash_c, None)
+}
+
+fn has_inline_interpreter_flag(program: &str, argv: &[String]) -> bool {
+    for arg in argv.iter().skip(1) {
+        let a = arg.as_str();
+        if a == "--" {
+            break;
+        }
+        let matched = match program {
+            "python" | "python3" => {
+                a == "-c"
+                    || (a.starts_with('-')
+                        && !a.starts_with("--")
+                        && a.len() > 1
+                        && a[1..].contains('c'))
+            }
+            "node" => {
+                matches!(a, "-e" | "--eval" | "-p" | "--print")
+                    || a.starts_with("--eval=")
+                    || a.starts_with("--print=")
+                    || (a.starts_with('-')
+                        && !a.starts_with("--")
+                        && a.len() > 1
+                        && a[1..].chars().any(|c| c == 'e' || c == 'p'))
+            }
+            "perl" => {
+                matches!(a, "-e" | "-E")
+                    || (a.starts_with('-')
+                        && !a.starts_with("--")
+                        && a.len() > 1
+                        && a[1..].chars().any(|c| c == 'e' || c == 'E'))
+            }
+            "ruby" => {
+                a == "-e"
+                    || (a.starts_with('-')
+                        && !a.starts_with("--")
+                        && a.len() > 1
+                        && a[1..].contains('e'))
+            }
+            "awk" => {
+                matches!(a, "-e" | "--source")
+                    || a.starts_with("--source=")
+                    || (a.starts_with('-')
+                        && !a.starts_with("--")
+                        && a.len() > 1
+                        && a[1..].contains('e'))
+            }
+            _ => false,
+        };
+        if matched {
+            return true;
+        }
+    }
+    false
+}
+
+fn unwrap_prefix_wrapper(
+    program: &str,
+    effective: &[(String, bool)],
+    sub_scripts: &mut Vec<String>,
+    ctx: &mut WalkerCtx,
+) -> Option<usize> {
+    let mut i = 1;
+    let len = effective.len();
+    match program {
+        "env" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if matches!(arg, "-u" | "--unset" | "-C" | "--chdir" | "-P" | "-a") {
+                    i += 2;
+                    continue;
+                }
+                if matches!(arg, "-S" | "--split-string") {
+                    if let Some((script, _)) = effective.get(i + 1) {
+                        ctx.add_signal("nested_shell_script");
+                        if sub_scripts.len() < 512 {
+                            sub_scripts.push(script.clone());
+                        }
+                    }
+                    i += 2;
+                    continue;
+                }
+                if let Some(script) = arg
+                    .strip_prefix("--split-string=")
+                    .or_else(|| arg.strip_prefix("-S"))
+                {
+                    if !script.is_empty() {
+                        ctx.add_signal("nested_shell_script");
+                        if sub_scripts.len() < 512 {
+                            sub_scripts.push(script.to_string());
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+                if arg == "-" || arg.starts_with('-') {
+                    i += 1;
+                    continue;
+                }
+                if is_assignment_token(arg) {
+                    ctx.add_signal("env_assignment_prefix");
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+            while i < len && is_assignment_token(&effective[i].0) {
+                ctx.add_signal("env_assignment_prefix");
+                i += 1;
+            }
+        }
+        "command" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if arg.starts_with('-') && arg.len() > 1 {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        "exec" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if arg == "-a" {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with('-') && arg.len() > 1 {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        "builtin" | "nohup" => {
+            if i < len && effective[i].0 == "--" {
+                i += 1;
+            }
+        }
+        "nice" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if matches!(arg, "-n" | "--adjustment") {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with('-')
+                    || (arg.starts_with('+') && arg[1..].chars().all(|c| c.is_ascii_digit()))
+                {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        "time" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if matches!(arg, "-f" | "-o" | "--format" | "--output") {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with('-') && arg.len() > 1 {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        "timeout" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if matches!(arg, "-k" | "--kill-after" | "-s" | "--signal") {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with('-') && arg.len() > 1 {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+            // Skip the required <duration> positional argument.
+            if i < len {
+                i += 1;
+            }
+        }
+        "stdbuf" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if matches!(arg, "-i" | "-o" | "-e" | "--input" | "--output" | "--error") {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with('-') && arg.len() > 1 {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        "sudo" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if matches!(
+                    arg,
+                    "-u" | "-g"
+                        | "-C"
+                        | "-D"
+                        | "-h"
+                        | "-p"
+                        | "-r"
+                        | "-t"
+                        | "-T"
+                        | "-U"
+                        | "-R"
+                        | "--user"
+                        | "--group"
+                        | "--close-from"
+                        | "--chdir"
+                        | "--host"
+                        | "--prompt"
+                        | "--role"
+                        | "--type"
+                        | "--command-timeout"
+                        | "--other-user"
+                        | "--chroot"
+                ) {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with('-') && arg.len() > 1 {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+            while i < len && is_assignment_token(&effective[i].0) {
+                ctx.add_signal("env_assignment_prefix");
+                i += 1;
+            }
+        }
+        "doas" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if matches!(arg, "-C" | "-u") {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with('-') && arg.len() > 1 {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        "xargs" => {
+            while i < len {
+                let arg = effective[i].0.as_str();
+                if arg == "--" {
+                    i += 1;
+                    break;
+                }
+                if matches!(
+                    arg,
+                    "-a" | "-d"
+                        | "-E"
+                        | "-e"
+                        | "-I"
+                        | "-L"
+                        | "-l"
+                        | "-n"
+                        | "-P"
+                        | "-s"
+                        | "-R"
+                        | "--arg-file"
+                        | "--delimiter"
+                        | "--eof"
+                        | "--replace"
+                        | "--max-lines"
+                        | "--max-args"
+                        | "--max-procs"
+                        | "--max-chars"
+                        | "--process-slot-var"
+                ) {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with('-') && arg.len() > 1 {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        _ => return None,
+    }
+    if i < len { Some(i) } else { None }
+}
+
+fn extract_find_exec_clauses(effective: &[(String, bool)]) -> (bool, Vec<&[(String, bool)]>) {
+    let mut found = false;
+    let mut clauses = Vec::new();
+    let mut i = 1;
+    while i < effective.len() {
+        let arg = effective[i].0.as_str();
+        if matches!(arg, "-exec" | "-execdir" | "-ok" | "-okdir") {
+            found = true;
+            let start = i + 1;
+            let mut end = start;
+            while end < effective.len() && !matches!(effective[end].0.as_str(), ";" | "+") {
+                end += 1;
+            }
+            if end > start {
+                clauses.push(&effective[start..end]);
+            }
+            i = if end < effective.len() { end + 1 } else { end };
+        } else {
+            i += 1;
+        }
+    }
+    (found, clauses)
+}
 
 pub fn is_rm_recursive_force(argv: &[String]) -> bool {
     let mut recursive = false;
@@ -303,6 +747,194 @@ enum WorkItem<'a> {
     SubSource(String, usize),
 }
 
+fn analyze_command_tokens(
+    tokens: &[(String, bool)],
+    in_pipeline: bool,
+    wrap_depth: usize,
+    ctx: &mut WalkerCtx,
+    sub_scripts: &mut Vec<String>,
+) {
+    if wrap_depth > MAX_DEPTH || ctx.visited_nodes >= MAX_NODES {
+        ctx.budget_exceeded = true;
+        return;
+    }
+    if wrap_depth > 0 {
+        ctx.visited_nodes += 1;
+    }
+
+    let mut start_idx = 0;
+    while start_idx < tokens.len() && is_assignment_token(&tokens[start_idx].0) {
+        start_idx += 1;
+    }
+
+    if start_idx > 0 {
+        ctx.add_signal("env_assignment_prefix");
+    }
+    let effective = &tokens[start_idx..];
+    if effective.is_empty() {
+        return;
+    }
+
+    let raw_program = effective[0].0.as_str();
+    let program = normalize_program_name(raw_program).to_string();
+    if raw_program.contains('/') {
+        ctx.add_signal("non_basename_program");
+    }
+
+    let argv: Vec<String> = effective.iter().map(|(s, _)| s.clone()).collect();
+    for t in &argv {
+        if t.starts_with('-') && t.len() > 1 && ctx.flags.len() < 4_096 && !ctx.flags.contains(t) {
+            ctx.flags.push(t.clone());
+        }
+        ctx.scan_urls_in_text(t);
+    }
+
+    if effective[0].1 || raw_program.contains("$(") || raw_program.contains('`') {
+        ctx.add_signal("command_substitution");
+        ctx.add_signal("dynamic_program_name");
+    }
+    for (_, has_exp) in effective.iter().skip(1) {
+        if *has_exp {
+            ctx.add_signal("variable_expansion");
+        }
+    }
+
+    let mut subcommand: Option<String> = None;
+    if matches!(program.as_str(), "git" | "npm" | "pnpm" | "glab" | "gh") {
+        let sub_with_idx = if program == "git" {
+            find_git_subcommand(&argv)
+        } else {
+            argv.iter()
+                .enumerate()
+                .skip(1)
+                .take_while(|(_, t)| t.as_str() != "--")
+                .find(|(_, t)| !t.starts_with('-'))
+                .map(|(idx, t)| (idx, t.clone()))
+        };
+        if let Some((sub_idx, sub)) = sub_with_idx {
+            ctx.add_signal(format!("{program}:{sub}"));
+            if program == "git" && sub == "push" {
+                let force = argv[sub_idx + 1..].iter().any(|a| {
+                    a == "--force"
+                        || a == "-f"
+                        || a.starts_with("--force-with-lease")
+                        || a.starts_with('+')
+                });
+                if force {
+                    ctx.add_signal("git_force_push");
+                }
+            }
+            if program == "git" {
+                if sub == "clean" {
+                    ctx.add_signal("git_clean");
+                }
+                if sub == "reset" && is_git_reset_hard(&argv[sub_idx..]) {
+                    ctx.add_signal("git_reset_hard");
+                }
+                if sub == "rebase" {
+                    ctx.add_signal("git_rebase");
+                }
+            }
+            subcommand = Some(sub);
+        }
+    }
+
+    if program == "rm" || DANGEROUS_PROGRAMS.contains(&program.as_str()) {
+        ctx.add_signal(format!("dangerous_program:{program}"));
+    }
+    if program == "rm" && is_rm_recursive_force(&argv) {
+        ctx.add_signal("rm_rf");
+    }
+
+    if matches!(
+        program.as_str(),
+        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh"
+    ) {
+        let (has_dash_c, script) = extract_shell_dash_c(&argv);
+        if has_dash_c {
+            ctx.add_signal("shell_dash_c");
+        }
+        if in_pipeline {
+            ctx.add_signal("pipe_to_shell");
+        }
+        if let Some(script) = script {
+            ctx.add_signal("nested_shell_script");
+            if sub_scripts.len() < 512 {
+                sub_scripts.push(script);
+            }
+        }
+    }
+
+    if matches!(
+        program.as_str(),
+        "python" | "python3" | "node" | "perl" | "ruby" | "awk"
+    ) && has_inline_interpreter_flag(&program, &argv)
+    {
+        ctx.add_signal("inline_script_execution");
+    }
+
+    if program == "eval" {
+        ctx.add_signal("eval_usage");
+        let joined = argv.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+        if !joined.trim().is_empty() && sub_scripts.len() < 512 {
+            ctx.add_signal("nested_shell_script");
+            sub_scripts.push(joined);
+        }
+    }
+
+    if argv.iter().any(|a| a == "--no-verify") {
+        ctx.add_signal("no_verify_flag");
+    }
+
+    let is_prefix_wrapper = matches!(
+        program.as_str(),
+        "env"
+            | "command"
+            | "exec"
+            | "builtin"
+            | "nohup"
+            | "nice"
+            | "time"
+            | "timeout"
+            | "stdbuf"
+            | "sudo"
+            | "doas"
+            | "xargs"
+    );
+    let is_find = program == "find";
+    let program_for_unwrap = program.clone();
+
+    ctx.add_invocation(ShellInvocation {
+        program,
+        argv,
+        subcommand,
+    });
+
+    if is_prefix_wrapper {
+        ctx.add_signal(format!("wrapper_program:{program_for_unwrap}"));
+        if let Some(next_idx) =
+            unwrap_prefix_wrapper(&program_for_unwrap, effective, sub_scripts, ctx)
+        {
+            let inner_in_pipeline = in_pipeline && program_for_unwrap != "xargs";
+            analyze_command_tokens(
+                &effective[next_idx..],
+                inner_in_pipeline,
+                wrap_depth + 1,
+                ctx,
+                sub_scripts,
+            );
+        }
+    } else if is_find {
+        let (has_exec, clauses) = extract_find_exec_clauses(effective);
+        if has_exec {
+            ctx.add_signal("wrapper_program:find");
+            for clause in clauses {
+                analyze_command_tokens(clause, false, wrap_depth + 1, ctx, sub_scripts);
+            }
+        }
+    }
+}
+
 fn extract_command(
     node: Node<'_>,
     source: &str,
@@ -349,111 +981,11 @@ fn extract_command(
         }
     }
 
-    let mut start_idx = 0;
-    while start_idx < tokens.len() && is_assignment_token(&tokens[start_idx].0) {
-        start_idx += 1;
-        env_prefix = true;
-    }
-
-    if env_prefix || start_idx > 0 {
+    if env_prefix {
         ctx.add_signal("env_assignment_prefix");
     }
-    let effective: Vec<(String, bool)> = tokens.into_iter().skip(start_idx).collect();
-    if effective.is_empty() {
-        return;
-    }
-
-    let program = effective[0].0.clone();
-    let argv: Vec<String> = effective.iter().map(|(s, _)| s.clone()).collect();
-    for t in &argv {
-        if t.starts_with('-') && t.len() > 1 && ctx.flags.len() < 4_096 && !ctx.flags.contains(t) {
-            ctx.flags.push(t.clone());
-        }
-        ctx.scan_urls_in_text(t);
-    }
-
-    if effective[0].1 || program.contains("$(") || program.contains('`') {
-        ctx.add_signal("command_substitution");
-        ctx.add_signal("dynamic_program_name");
-    }
-    for (_, has_exp) in effective.iter().skip(1) {
-        if *has_exp {
-            ctx.add_signal("variable_expansion");
-        }
-    }
-
-    let mut subcommand: Option<String> = None;
-    if matches!(program.as_str(), "git" | "npm" | "pnpm" | "glab" | "gh") {
-        subcommand = argv.iter().skip(1).find(|t| !t.starts_with('-')).cloned();
-        if let Some(sub) = &subcommand {
-            ctx.add_signal(format!("{program}:{sub}"));
-            if program == "git" && sub == "push" {
-                let force = argv.iter().any(|a| {
-                    a == "--force"
-                        || a == "-f"
-                        || a.starts_with("--force-with-lease")
-                        || a.starts_with('+')
-                });
-                if force {
-                    ctx.add_signal("git_force_push");
-                }
-            }
-            if program == "git" {
-                if sub == "clean" {
-                    ctx.add_signal("git_clean");
-                }
-                if sub == "reset" && is_git_reset_hard(&argv) {
-                    ctx.add_signal("git_reset_hard");
-                }
-                if sub == "rebase" {
-                    ctx.add_signal("git_rebase");
-                }
-            }
-        }
-    }
-
-    if program == "rm" || DANGEROUS_PROGRAMS.contains(&program.as_str()) {
-        ctx.add_signal(format!("dangerous_program:{program}"));
-    }
-    if program == "rm" && is_rm_recursive_force(&argv) {
-        ctx.add_signal("rm_rf");
-    }
-
-    if matches!(program.as_str(), "sh" | "bash" | "zsh") {
-        if argv.iter().any(|a| a == "-c") {
-            ctx.add_signal("shell_dash_c");
-        }
-        if node.parent().map(|p| p.kind()) == Some("pipeline") {
-            ctx.add_signal("pipe_to_shell");
-        }
-        if let Some(pos) = argv.iter().position(|a| a == "-c")
-            && let Some(script) = argv.get(pos + 1)
-        {
-            ctx.add_signal("nested_shell_script");
-            if sub_scripts.len() < 512 {
-                sub_scripts.push(script.clone());
-            }
-        }
-    }
-
-    if program == "eval" {
-        ctx.add_signal("eval_usage");
-        let joined = argv.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
-        if !joined.trim().is_empty() && sub_scripts.len() < 512 {
-            ctx.add_signal("nested_shell_script");
-            sub_scripts.push(joined);
-        }
-    }
-
-    if argv.iter().any(|a| a == "--no-verify") {
-        ctx.add_signal("no_verify_flag");
-    }
-
-    ctx.add_invocation(ShellInvocation {
-        program,
-        argv,
-        subcommand,
-    });
+    let in_pipeline = node.parent().map(|p| p.kind()) == Some("pipeline");
+    analyze_command_tokens(&tokens, in_pipeline, 0, ctx, sub_scripts);
 }
 
 fn walk_into<'a>(
@@ -928,5 +1460,252 @@ mod tests {
             times.len()
         );
         assert!(p95 < 2.0, "p95 latency {p95:.4}ms must be < 2ms");
+    }
+
+    #[test]
+    fn path_normalization_catches_absolute_and_relative_paths() {
+        let sudo = analyze("/usr/bin/sudo echo WB_AUDIT_MARKER");
+        assert_eq!(sudo.invocations[0].program, "sudo");
+        assert!(has_signal(&sudo, "dangerous_program:sudo"));
+        assert!(has_signal(&sudo, "non_basename_program"));
+
+        let git = analyze("/usr/bin/git push --force origin main");
+        assert_eq!(git.invocations[0].program, "git");
+        assert_eq!(git.invocations[0].subcommand.as_deref(), Some("push"));
+        assert!(has_signal(&git, "git:push"));
+        assert!(has_signal(&git, "git_force_push"));
+
+        let sh = analyze("/bin/sh -c 'rm -rf /tmp/x'");
+        assert_eq!(sh.invocations[0].program, "sh");
+        assert!(has_signal(&sh, "shell_dash_c"));
+        assert!(has_signal(&sh, "nested_shell_script"));
+        assert!(has_signal(&sh, "rm_rf"));
+
+        for rel in ["./rm -rf /tmp/x", "../bin/rm -rf /tmp/x"] {
+            let r = analyze(rel);
+            assert_eq!(r.invocations[0].program, "rm");
+            assert!(has_signal(&r, "dangerous_program:rm"));
+            assert!(has_signal(&r, "rm_rf"));
+        }
+    }
+
+    #[test]
+    fn launcher_wrappers_are_unwrapped_recursively() {
+        let cases = [
+            ("env rm -rf /tmp/x", "wrapper_program:env", "rm_rf"),
+            (
+                "env -i FOO=1 /usr/bin/rm -rf /tmp/x",
+                "wrapper_program:env",
+                "rm_rf",
+            ),
+            ("env -S 'rm -rf /tmp/x'", "wrapper_program:env", "rm_rf"),
+            (
+                "command git push --force origin main",
+                "wrapper_program:command",
+                "git_force_push",
+            ),
+            (
+                "exec sudo echo hi",
+                "wrapper_program:exec",
+                "dangerous_program:sudo",
+            ),
+            (
+                "builtin eval 'sudo id'",
+                "wrapper_program:builtin",
+                "dangerous_program:sudo",
+            ),
+            (
+                "nohup nice -n 10 /usr/bin/rm -rf /tmp/x",
+                "wrapper_program:nohup",
+                "rm_rf",
+            ),
+            (
+                "time -p sudo id",
+                "wrapper_program:time",
+                "dangerous_program:sudo",
+            ),
+            (
+                "timeout -s KILL 5s rm -rf /tmp/x",
+                "wrapper_program:timeout",
+                "rm_rf",
+            ),
+            (
+                "stdbuf -oL -eL sudo id",
+                "wrapper_program:stdbuf",
+                "dangerous_program:sudo",
+            ),
+            (
+                "sudo -u root FOO=1 rm -rf /tmp/x",
+                "wrapper_program:sudo",
+                "rm_rf",
+            ),
+            (
+                "doas -u root rm -rf /tmp/x",
+                "wrapper_program:doas",
+                "rm_rf",
+            ),
+            ("xargs -0 -I{} rm -rf {}", "wrapper_program:xargs", "rm_rf"),
+            (
+                "xargs -n 1 sudo rm -rf",
+                "wrapper_program:xargs",
+                "dangerous_program:sudo",
+            ),
+            (
+                "find /tmp -name '*.log' -exec rm -rf {} +",
+                "wrapper_program:find",
+                "rm_rf",
+            ),
+            (
+                "find . -type f -execdir /usr/bin/chmod 777 {} \\;",
+                "wrapper_program:find",
+                "dangerous_program:chmod",
+            ),
+            (
+                "env -i command /usr/bin/git push --force origin main",
+                "wrapper_program:command",
+                "git_force_push",
+            ),
+        ];
+
+        for (cmd, expected_wrapper, expected_inner) in cases {
+            let a = analyze(cmd);
+            assert!(
+                has_signal(&a, expected_wrapper),
+                "{cmd} should emit {expected_wrapper}, got {:?}",
+                a.risk_signals
+            );
+            assert!(
+                has_signal(&a, expected_inner),
+                "{cmd} should emit {expected_inner}, got {:?}",
+                a.risk_signals
+            );
+        }
+
+        // Safe `find` without -exec should not emit wrapper_program:find
+        let safe_find = analyze("find . -name '*.rs'");
+        assert!(!has_signal(&safe_find, "wrapper_program:find"));
+    }
+
+    #[test]
+    fn deeply_nested_wrappers_exceed_budget_and_fail_closed() {
+        let deep = format!("{}ls", "env ".repeat(MAX_DEPTH + 10));
+        let a = analyze(&deep);
+        assert!(
+            !a.parse_ok,
+            "wrapper chain exceeding MAX_DEPTH must fail closed"
+        );
+        assert!(has_signal(&a, "complexity_limit_exceeded"));
+    }
+
+    #[test]
+    fn shell_combined_short_flags_and_options_extract_nested_scripts() {
+        for cmd in [
+            "sh -lc 'sudo echo WB_AUDIT_MARKER'",
+            "bash -xc 'sudo echo WB_AUDIT_MARKER'",
+            "zsh -lc 'sudo echo WB_AUDIT_MARKER'",
+            "dash -ec 'sudo echo WB_AUDIT_MARKER'",
+            "ash -lc 'sudo echo WB_AUDIT_MARKER'",
+            "ksh -xc 'sudo echo WB_AUDIT_MARKER'",
+            "bash -euo pipefail -c 'sudo echo WB_AUDIT_MARKER'",
+            "bash --rcfile /tmp/rc -lc 'sudo echo WB_AUDIT_MARKER'",
+            "bash --init-file /tmp/init -xc 'sudo echo WB_AUDIT_MARKER'",
+            "sh -lc -- 'sudo echo WB_AUDIT_MARKER'",
+            "env /bin/sh -lc 'sudo echo WB_AUDIT_MARKER'",
+        ] {
+            let a = analyze(cmd);
+            assert!(
+                has_signal(&a, "shell_dash_c"),
+                "{cmd} should emit shell_dash_c"
+            );
+            assert!(
+                has_signal(&a, "nested_shell_script"),
+                "{cmd} should emit nested_shell_script"
+            );
+            assert!(
+                has_signal(&a, "dangerous_program:sudo"),
+                "{cmd} should recursively detect sudo, got {:?}",
+                a.risk_signals
+            );
+        }
+
+        // Missing script argument still emits shell_dash_c safely
+        let missing = analyze("sh -c");
+        assert!(has_signal(&missing, "shell_dash_c"));
+        assert!(!has_signal(&missing, "nested_shell_script"));
+
+        // Options after `--` are not treated as -c
+        let after_dd = analyze("sh -- -c 'sudo id'");
+        assert!(!has_signal(&after_dd, "shell_dash_c"));
+
+        // Normal script invocation without -c
+        let script = analyze("bash script.sh");
+        assert!(!has_signal(&script, "shell_dash_c"));
+    }
+
+    #[test]
+    fn git_global_options_are_skipped_before_subcommand() {
+        for cmd in [
+            "git -C . push --force origin main",
+            "git -C. push --force origin main",
+            "git -c user.name=audit push --force origin main",
+            "git --git-dir /tmp/r push --force origin main",
+            "git --git-dir=/tmp/r push --force origin main",
+            "git --work-tree /tmp/wt push --force origin main",
+            "git --namespace ns push --force origin main",
+            "git --super-prefix sub/ push --force origin main",
+            "git --config-env key=ENV push --force origin main",
+            "git --exec-path /usr/lib/git-core push --force origin main",
+            "command /usr/bin/git -C . push --force origin main",
+        ] {
+            let a = analyze(cmd);
+            assert!(
+                has_signal(&a, "git:push"),
+                "{cmd} should emit git:push, got {:?}",
+                a.risk_signals
+            );
+            assert!(
+                has_signal(&a, "git_force_push"),
+                "{cmd} should emit git_force_push, got {:?}",
+                a.risk_signals
+            );
+        }
+
+        let reset = analyze("git -C /tmp -c core.autocrlf=false reset --hard HEAD");
+        assert!(has_signal(&reset, "git:reset"));
+        assert!(has_signal(&reset, "git_reset_hard"));
+
+        let status = analyze("git -C . status");
+        assert_eq!(status.invocations[0].subcommand.as_deref(), Some("status"));
+        assert!(has_signal(&status, "git:status"));
+    }
+
+    #[test]
+    fn inline_interpreters_emit_inline_script_execution() {
+        for cmd in [
+            "python -c 'import os; os.system(\"id\")'",
+            "python3 -c 'print(1)'",
+            "/usr/bin/python3 -u -c 'print(1)'",
+            "node -e 'console.log(1)'",
+            "node --eval='console.log(1)'",
+            "perl -e 'system(\"id\")'",
+            "ruby -e 'system(\"id\")'",
+            "awk -e 'BEGIN { system(\"id\") }'",
+        ] {
+            let a = analyze(cmd);
+            assert!(
+                has_signal(&a, "inline_script_execution"),
+                "{cmd} should emit inline_script_execution, got {:?}",
+                a.risk_signals
+            );
+        }
+
+        for safe in ["python3 script.py", "node app.js", "perl -- -e"] {
+            let a = analyze(safe);
+            assert!(
+                !has_signal(&a, "inline_script_execution"),
+                "{safe} should NOT emit inline_script_execution, got {:?}",
+                a.risk_signals
+            );
+        }
     }
 }

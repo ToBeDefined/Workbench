@@ -8,7 +8,7 @@ use crate::rpc::{
 };
 use crate::timeline::{
     build_mobile_steps_from_text, build_timeline, check_newer_stream_terminal_event,
-    merge_timeline_events, min_event_seq, split_verify_commands,
+    merge_timeline_events, min_event_seq, split_protected_paths, split_verify_commands,
 };
 use crate::types::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -194,6 +194,8 @@ pub struct Store {
     pub mobile_runs: Signal<Vec<MobileRun>>,
     pub mobile_all_runs: Signal<Vec<MobileRun>>,
     pub mobile_sel_run: Signal<usize>,
+    pub mobile_sel_shot: Signal<usize>,
+    pub mobile_sel_from_all: Signal<bool>,
     pub mobile_shot_uri: Signal<String>,
     pub shot_zoom_open: Signal<bool>,
     pub mobile_adhoc_cwd: Signal<String>,
@@ -462,6 +464,8 @@ impl Store {
             mobile_runs: signal(Vec::<MobileRun>::new()),
             mobile_all_runs: signal(Vec::<MobileRun>::new()),
             mobile_sel_run: signal(0_usize),
+            mobile_sel_shot: signal(0_usize),
+            mobile_sel_from_all: signal(false),
             mobile_shot_uri: signal(String::new()),
             shot_zoom_open: signal(false),
             mobile_adhoc_cwd: signal(String::new()),

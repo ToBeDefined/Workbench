@@ -666,6 +666,7 @@ fn row_action_btn(
 
 fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
     let st_open = st.clone();
+    let st_dismiss = st.clone();
     let st_body = st.clone();
     let prefix_s = prefix.to_string();
     k::modal_card(
@@ -673,6 +674,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
         &format!("{prefix_s}discard-confirm-modal"),
         440.0,
         260.0,
+        move || st_dismiss.cancel_discard_diff_file(),
         move || {
             let st_path = st_body.clone();
             let st_untr = st_body.clone();
@@ -785,8 +787,10 @@ fn review_drawer(
                             "accent",
                         )),
                 )
-                .child(k::btn_small(
-                    "✕",
+                .child(k::icon_button(
+                    Some(k::icon_glyph("✕", t::text_sec(), 12.5).into_element()),
+                    "关闭",
+                    "关闭 Diff 评审批注",
                     k::BtnKind::Ghost,
                     &format!("{prefix_s}btn-close-review"),
                     move || st_close.diff_review_open.set(false),
@@ -810,14 +814,16 @@ fn review_drawer(
                 .number_of_lines(1),
             ),
         )
-        .child(k::text_field(
+        .child(k::labeled_text_field(
+            "行号或范围（可选）",
             st.diff_review_line_range,
-            "行号或范围（可选，如 42 或 42-58）",
+            "如 42 或 42-58",
             &format!("{prefix_s}input-review-lines"),
             false,
             32.0,
         ))
-        .child(k::text_field(
+        .child(k::labeled_text_field(
+            "评审意见",
             st.diff_review_input,
             "输入针对当前文件的评审意见...",
             &format!("{prefix_s}input-review-comment"),

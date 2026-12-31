@@ -427,6 +427,14 @@ pub fn split_verify_commands(text: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn split_protected_paths(text: &str) -> Vec<String> {
+    text.split([',', ';', '\n', '\r'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 pub fn build_mobile_steps_from_text(assert_text: &str, steps_text: &str) -> Vec<Value> {
     let mut steps = Vec::new();
     for raw in steps_text.lines() {
@@ -596,6 +604,36 @@ mod tests {
             json!({"type": "agent_message", "seq": 12, "ts": 1200, "payload": {"text": "turn2"}}),
         ];
         assert_eq!(check_newer_stream_terminal_event(&evs2, 11), (true, 12));
+    }
+
+    #[test]
+    fn split_protected_paths_handles_commas_semicolons_and_newlines() {
+        assert_eq!(
+            split_protected_paths("verify.sh, guard.spec"),
+            vec!["verify.sh", "guard.spec"]
+        );
+        assert_eq!(
+            split_protected_paths("verify.sh, guard.spec; tests/e2e.rs\nscripts/check.sh\r\n  "),
+            vec![
+                "verify.sh",
+                "guard.spec",
+                "tests/e2e.rs",
+                "scripts/check.sh"
+            ]
+        );
+        assert!(split_protected_paths(" , ; \n ").is_empty());
+    }
+
+    #[test]
+    fn split_verify_commands_preserves_commas_inside_shell_commands() {
+        assert_eq!(
+            split_verify_commands("cargo test --features a,b\n./verify.sh --tags x,y; echo ok"),
+            vec![
+                "cargo test --features a,b",
+                "./verify.sh --tags x,y",
+                "echo ok"
+            ]
+        );
     }
 
     #[test]

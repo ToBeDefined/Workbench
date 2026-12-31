@@ -1277,16 +1277,27 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
             },
         ))
         .child(when(
-            move || matches!(gate.get().kind.as_str(), "input_request" | "verify_required"),
+            move || {
+                matches!(
+                    gate.get().kind.as_str(),
+                    "input_request" | "verify_required"
+                )
+            },
             move || {
                 let g = gate.get();
                 let note_sig_field = st_note.gate_note_signal(&g.id);
-                let note_placeholder = if g.kind == "verify_required" {
-                    "在此输入验收命令（每行一条，如 cargo test 或 ./verify.sh），然后点击「补充命令后重验」"
+                let note_label = if g.kind == "verify_required" {
+                    "补充验收命令"
                 } else {
-                    "在此输入回复文本后点击「提交输入」（留空则使用预填内容）"
+                    "门禁回复内容"
                 };
-                k::text_field(
+                let note_placeholder = if g.kind == "verify_required" {
+                    "每行一条，如 cargo test 或 ./verify.sh"
+                } else {
+                    "输入回复文本（留空则使用预填内容）"
+                };
+                k::labeled_text_field(
+                    note_label,
                     note_sig_field,
                     note_placeholder,
                     &format!("input-gate-note-{}", g.id),
@@ -1318,7 +1329,9 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                                 .immediate
                             },
                             |act: &crate::ui_copy::GateChoiceAction| act.id.clone(),
-                            move |act: ReadSignal<crate::ui_copy::GateChoiceAction>, _| -> AnyElement {
+                            move |act: ReadSignal<crate::ui_copy::GateChoiceAction>,
+                                  _|
+                                  -> AnyElement {
                                 let a0 = act.get();
                                 let g0 = gate.get();
                                 let st_b = st_btns.clone();
@@ -1535,7 +1548,8 @@ fn steer_composer(st: Store) -> View {
                 .flex_row()
                 .items_end()
                 .gap(px(8.0))
-                .child(view().flex_1().child(k::text_field(
+                .child(view().flex_1().child(k::labeled_text_field(
+                    "补充指令或纠偏内容",
                     st_i.steer_text,
                     crate::ui_copy::STEER_INPUT_PLACEHOLDER,
                     "input-steer",

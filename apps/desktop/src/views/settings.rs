@@ -129,10 +129,11 @@ fn connection_card(st: Store) -> View {
         .child(
             view()
                 .flex_row()
-                .items_center()
+                .items_end()
                 .gap(px(8.0))
                 .child(
-                    k::text_field(
+                    k::labeled_text_field(
+                        "本地 Socket 路径",
                         st.local_socket_input,
                         "~/.workstation/workstation.sock",
                         "input-local-socket",
@@ -158,32 +159,33 @@ fn connection_card(st: Store) -> View {
             12.0,
             t::text_sec(),
         ))
-        .child(k::text_field(
+        .child(k::labeled_text_field(
+            "远程 WSS 地址",
             st.remote_url,
-            "wss://your-host.example.com/ws（仅填域名也可，自动补 /ws）",
+            "wss://your-host.example.com/ws（仅填域名自动补 /ws）",
             "input-remote-url",
             false,
             34.0,
         ))
-        .child(
-            k::text_field(
-                st.remote_token,
-                "远程访问 Token（可点击下方一键签发）",
-                "input-remote-token",
-                false,
-                34.0,
-            )
-            .masked(true),
-        )
+        .child(k::labeled_text_field_with(
+            "远程访问 Token",
+            st.remote_token,
+            "输入 Token 或点击下方一键签发",
+            "input-remote-token",
+            false,
+            34.0,
+            |i| i.masked(true),
+        ))
         .child(
             view()
                 .flex_row()
-                .items_center()
+                .items_end()
                 .gap(px(8.0))
                 .child(
-                    k::text_field(
+                    k::labeled_text_field(
+                        "自定义根 CA 证书路径（可选）",
                         st.remote_ca_path,
-                        "自定义根 CA 证书 PEM 路径（留空使用系统/webpki 根证书）",
+                        "/path/to/ca.pem（留空使用系统/webpki 根证书）",
                         "input-remote-ca",
                         false,
                         34.0,
@@ -497,23 +499,23 @@ fn gitlab_card(st: Store) -> View {
             11.2,
             t::text_muted(),
         ))
-        .child(k::text_field(
+        .child(k::labeled_text_field(
+            "GitLab 地址",
             st.gl_base_url,
-            "GitLab 地址，如 https://gitlab.example.com",
+            "https://gitlab.example.com",
             "input-gl-base",
             false,
             34.0,
         ))
-        .child(
-            k::text_field(
-                st.gl_token,
-                "Personal Access Token（输入后点保存，不回显）",
-                "input-gl-token",
-                false,
-                34.0,
-            )
-            .masked(true),
-        )
+        .child(k::labeled_text_field_with(
+            "GitLab Personal Access Token",
+            st.gl_token,
+            "glpat-…（输入后点保存，不回显）",
+            "input-gl-token",
+            false,
+            34.0,
+            |i| i.masked(true),
+        ))
         .child(
             view()
                 .flex_row()
@@ -662,72 +664,79 @@ fn developer_diagnostics_card(st: Store) -> View {
 
 pub fn step_up_modal(st: Store) -> AnyElement {
     let st_open = st.step_up_open;
+    let st_dismiss = st.clone();
     let st_close = st.clone();
     let st_close2 = st.clone();
     let st_submit = st.clone();
     let st_code = st.clone();
     let st_err = st.clone();
-    k::modal_card(st_open, "modal-step-up", 440.0, 420.0, move || {
-        let st_c1 = st_close.clone();
-        let st_c2 = st_close2.clone();
-        let st_s = st_submit.clone();
-        let st_cd = st_code.clone();
-        let st_e = st_err.clone();
-        view()
-            .flex_col()
-            .child(k::modal_header(
-                "安全二次提权 (TOTP)",
-                "高危门禁需要 6 位动态验证码换取 5 分钟提权凭证",
-                move || {
-                    st_c1.step_up_open.set(false);
-                },
-                "btn-close-step-up",
-            ))
-            .child(
-                view()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .p(px(20.0))
-                    .child(
-                        k::text_field(
+    k::modal_card(
+        st_open,
+        "modal-step-up",
+        440.0,
+        420.0,
+        move || st_dismiss.step_up_open.set(false),
+        move || {
+            let st_c1 = st_close.clone();
+            let st_c2 = st_close2.clone();
+            let st_s = st_submit.clone();
+            let st_cd = st_code.clone();
+            let st_e = st_err.clone();
+            view()
+                .flex_col()
+                .child(k::modal_header(
+                    "安全二次提权 (TOTP)",
+                    "高危门禁需要 6 位动态验证码换取 5 分钟提权凭证",
+                    move || {
+                        st_c1.step_up_open.set(false);
+                    },
+                    "btn-close-step-up",
+                ))
+                .child(
+                    view()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .p(px(20.0))
+                        .child(k::labeled_text_field_with(
+                            "6 位 TOTP 验证码",
                             st_cd.step_up_code,
-                            "输入 6 位 TOTP 验证码",
+                            "例如 123456",
                             "input-step-up-code",
                             false,
                             40.0,
+                            |i| i.auto_focus(true),
+                        ))
+                        .child(
+                            text(move || k::sh(st_e.step_up_error.get()))
+                                .text_size(px(11.5))
+                                .text_color(t::bad()),
                         )
-                        .auto_focus(true),
-                    )
-                    .child(
-                        text(move || k::sh(st_e.step_up_error.get()))
-                            .text_size(px(11.5))
-                            .text_color(t::bad()),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(k::btn_small(
-                                "取消",
-                                k::BtnKind::Secondary,
-                                "btn-cancel-step-up",
-                                move || {
-                                    st_c2.step_up_open.set(false);
-                                },
-                            ))
-                            .child(k::btn(
-                                "提权并继续审批",
-                                k::BtnKind::Primary,
-                                "btn-submit-step-up",
-                                move || {
-                                    st_s.submit_step_up();
-                                },
-                            )),
-                    ),
-            )
-            .into_element()
-    })
+                        .child(
+                            view()
+                                .flex_row()
+                                .justify_end()
+                                .gap(px(8.0))
+                                .child(k::btn_small(
+                                    "取消",
+                                    k::BtnKind::Secondary,
+                                    "btn-cancel-step-up",
+                                    move || {
+                                        st_c2.step_up_open.set(false);
+                                    },
+                                ))
+                                .child(k::btn(
+                                    "提权并继续审批",
+                                    k::BtnKind::Primary,
+                                    "btn-submit-step-up",
+                                    move || {
+                                        st_s.submit_step_up();
+                                    },
+                                )),
+                        ),
+                )
+                .into_element()
+        },
+    )
 }
 
 fn divider() -> View {

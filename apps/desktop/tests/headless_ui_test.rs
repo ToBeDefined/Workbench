@@ -23,7 +23,7 @@ impl RpcTransport for MockTransport {
         shared_calls()
             .lock()
             .unwrap()
-            .push((method.to_string(), params));
+            .push((method.to_string(), params.clone()));
         match method {
             "workstation.overview" => Ok(json!({
                 "attention": {"total": 1, "items": []},
@@ -104,6 +104,32 @@ impl RpcTransport for MockTransport {
             "gate.list" => Ok(json!({"gates": []})),
             "gate.resolve" => Ok(json!({"ok": true, "status": "resolved"})),
             "prompt.submit" => Ok(json!({"status": "accepted"})),
+            "workstation.launch" => Ok(json!({
+                "taskId": "task_launched_1",
+                "mode": "autonomy",
+                "status": "running",
+                "reused": false,
+                "started": true
+            })),
+            "mobile.runs" => Ok(json!({
+                "runs": [{
+                    "id": "mrun_a11y_1",
+                    "taskId": "task_headless_1",
+                    "platform": "ios",
+                    "deviceId": "sim-1",
+                    "status": "passed",
+                    "passed": true,
+                    "summary": "登录页断言通过",
+                    "steps": [],
+                    "screenshots": ["/tmp/shot-1.png", "/tmp/shot-2.png"],
+                    "durationMs": 1200,
+                    "createdAt": 1000
+                }]
+            })),
+            "mobile.artifact" => Ok(json!({
+                "path": params["path"].as_str().unwrap_or("/tmp/shot-1.png"),
+                "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+            })),
             _ => Ok(json!({})),
         }
     }
@@ -649,6 +675,367 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
     advance(&mut app, 300);
 }
 
+#[test]
+fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 250);
+
+    // 1. Open Quick Dispatch modal
+    app.press("id:btn-omni").expect("open omni modal");
+    advance(&mut app, 300);
+    assert!(app.shows("⌘K 快速派发"), "omni modal should be open");
+
+    // Clicking inside the modal card must NOT dismiss it
+    app.press("id:toggle-omni-warroom")
+        .expect("click inside omni modal card");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("⌘K 快速派发"),
+        "clicking inside modal card must not dismiss modal"
+    );
+
+    // Clicking the backdrop corner outside the centered card MUST dismiss it
+    app.press_at("id:modal-omni-backdrop", Point::new(px(20.0), px(20.0)))
+        .expect("click omni modal backdrop");
+    advance(&mut app, 300);
+    assert!(
+        !app.shows("⌘K 快速派发"),
+        "clicking backdrop must close omni modal"
+    );
+
+    // 2. Open Task Composer modal and verify backdrop dismiss as well
+    app.press("id:btn-new-task").expect("open composer modal");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("新建 Super-agent 任务"),
+        "composer modal should be open"
+    );
+    app.press("id:launch-auto-A3")
+        .expect("click inside composer modal card");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("新建 Super-agent 任务"),
+        "clicking inside composer card must not dismiss modal"
+    );
+    app.press_at("id:modal-new-task-backdrop", Point::new(px(20.0), px(20.0)))
+        .expect("click composer modal backdrop");
+    advance(&mut app, 300);
+    assert!(
+        !app.shows("新建 Super-agent 任务"),
+        "clicking backdrop must close composer modal"
+    );
+}
+
+#[test]
+fn headless_composer_reset_omni_isolation_and_protected_paths() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 250);
+
+    // 1. Launch from Task Composer with verify, comma-separated protected paths, and mobile checks
+    app.press("id:btn-new-task").expect("open composer");
+    advance(&mut app, 300);
+    app.type_text("id:input-goal", "Full composer task")
+        .expect("type composer goal");
+    app.type_text("id:input-verify", "cargo test --features a,b")
+        .expect("type verify command");
+    app.type_text("id:input-protected", "verify.sh, guard.spec")
+        .expect("type comma-separated protected paths");
+    app.press("id:toggle-launch-mobile")
+        .expect("enable mobile verification");
+    advance(&mut app, 150);
+
+    app.press("id:btn-launch-submit")
+        .expect("submit composer launch");
+    for _ in 0..30 {
+        advance(&mut app, 80);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "workstation.launch")
+        {
+            break;
+        }
+    }
+
+    let launch_calls: Vec<Value> = shared_calls()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "workstation.launch")
+        .map(|(_, p)| p.clone())
+        .collect();
+    assert_eq!(launch_calls.len(), 1, "expected one composer launch RPC");
+    assert_eq!(launch_calls[0]["goal"], "Full composer task");
+    assert_eq!(
+        launch_calls[0]["verifyCommands"],
+        json!(["cargo test --features a,b"])
+    );
+    assert_eq!(
+        launch_calls[0]["protectedPaths"],
+        json!(["verify.sh", "guard.spec"])
+    );
+    assert!(
+        launch_calls[0].get("mobile").is_some(),
+        "composer launch should include mobile spec"
+    );
+
+    // Reopen composer and verify advanced fields were reset to defaults
+    app.press("id:btn-new-task").expect("reopen composer");
+    advance(&mut app, 300);
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-protected")
+            .unwrap_or(None)
+            .unwrap_or(""),
+        "",
+        "protected paths must be reset after composer launch"
+    );
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-verify")
+            .unwrap_or(None)
+            .unwrap_or(""),
+        "",
+        "verify commands must be reset after composer launch"
+    );
+    assert!(
+        !app.shows("✓ 已附带移动端构建与 UI 验证"),
+        "mobile toggle must be reset after composer launch"
+    );
+
+    // Dirty composer fields WITHOUT submitting, then close composer and use Quick Dispatch
+    app.type_text("id:input-verify", "./stale-verify.sh")
+        .expect("dirty verify");
+    app.type_text("id:input-protected", "stale.spec")
+        .expect("dirty protected");
+    app.press("id:toggle-launch-mobile")
+        .expect("dirty mobile toggle");
+    advance(&mut app, 100);
+    app.press_key("escape").expect("close composer");
+    advance(&mut app, 250);
+
+    // 2. Launch via Quick Dispatch and verify it omits all hidden composer fields
+    shared_calls().lock().unwrap().clear();
+    app.press("id:btn-omni").expect("open omni");
+    advance(&mut app, 300);
+    app.type_text("id:input-omni-goal", "Simple quick dispatch task")
+        .expect("type omni goal");
+    app.press_key("mod+enter")
+        .expect("submit omni via mod+enter");
+    for _ in 0..30 {
+        advance(&mut app, 80);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "workstation.launch")
+        {
+            break;
+        }
+    }
+
+    let omni_calls: Vec<Value> = shared_calls()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "workstation.launch")
+        .map(|(_, p)| p.clone())
+        .collect();
+    assert_eq!(omni_calls.len(), 1, "expected one omni launch RPC");
+    let obj = omni_calls[0].as_object().unwrap();
+    assert_eq!(omni_calls[0]["goal"], "Simple quick dispatch task");
+    for forbidden in [
+        "verifyCommands",
+        "protectedPaths",
+        "driverKind",
+        "isolationMode",
+        "autonomyProfile",
+        "maxAttempts",
+        "budgetUsd",
+        "templateId",
+        "mobile",
+    ] {
+        assert!(
+            !obj.contains_key(forbidden),
+            "omni launch must not leak hidden composer field {forbidden}: {omni_calls:?}"
+        );
+    }
+}
+
+#[test]
+fn headless_mod_enter_submits_composer_and_non_empty_steer_only() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头门禁：允许执行 xcodebuild test？"),
+        "wait for initial task selection"
+    );
+
+    // 1. Empty steer text + mod+enter must NOT submit prompt.submit
+    shared_calls().lock().unwrap().clear();
+    app.press_key("mod+enter")
+        .expect("press mod+enter with empty steer");
+    advance(&mut app, 200);
+    assert!(
+        !shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "prompt.submit"),
+        "empty steer input must not submit on mod+enter"
+    );
+
+    // 2. Non-empty steer text + mod+enter MUST submit prompt.submit
+    app.type_text("id:input-steer", "Please also add unit tests")
+        .expect("type steer text");
+    advance(&mut app, 100);
+    app.press_key("mod+enter")
+        .expect("submit steer via mod+enter");
+    let mut steer_sent = false;
+    for _ in 0..30 {
+        advance(&mut app, 80);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "prompt.submit")
+        {
+            steer_sent = true;
+            break;
+        }
+    }
+    assert!(steer_sent, "non-empty steer text must submit on mod+enter");
+
+    // 3. Task Composer + mod+enter MUST submit workstation.launch
+    shared_calls().lock().unwrap().clear();
+    app.press("id:btn-new-task").expect("open composer");
+    advance(&mut app, 300);
+    app.type_text("id:input-goal", "Shortcut composer launch")
+        .expect("type composer goal");
+    advance(&mut app, 100);
+    app.press_key("mod+enter")
+        .expect("submit composer via mod+enter");
+    let mut composer_sent = false;
+    for _ in 0..30 {
+        advance(&mut app, 80);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "workstation.launch")
+        {
+            composer_sent = true;
+            break;
+        }
+    }
+    assert!(
+        composer_sent,
+        "Task Composer must submit workstation.launch on mod+enter"
+    );
+}
+
+fn slow_launch_calls() -> &'static Mutex<Vec<String>> {
+    static CALLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    CALLS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+struct SlowLaunchTransport;
+
+impl RpcTransport for SlowLaunchTransport {
+    fn call(&self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+        slow_launch_calls().lock().unwrap().push(method.to_string());
+        if method == "workstation.launch" {
+            std::thread::sleep(Duration::from_millis(180));
+            return Ok(json!({
+                "taskId": "task_slow_1",
+                "mode": "autonomy",
+                "status": "running",
+                "reused": false,
+                "started": true
+            }));
+        }
+        Ok(json!({}))
+    }
+
+    fn is_connected(&self) -> bool {
+        true
+    }
+    fn kind_label(&self) -> String {
+        "slow-mock".to_string()
+    }
+    fn endpoint_label(&self) -> String {
+        "mock://slow".to_string()
+    }
+    fn close(&self) {}
+}
+
+#[component]
+fn SlowLaunchRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let tr = Arc::new(SlowLaunchTransport);
+    let st = Store::with_transport(tr);
+    app_shell(st)
+}
+
+#[test]
+fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
+    slow_launch_calls().lock().unwrap().clear();
+    let mut app =
+        Headless::start(desktop_config::<SlowLaunchRoot>()).expect("start SlowLaunchRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 200);
+
+    // 1. Rapid double-click on Task Composer submit button
+    app.press("id:btn-new-task").expect("open composer");
+    advance(&mut app, 250);
+    app.type_text("id:input-goal", "Double submit composer")
+        .expect("type composer goal");
+    app.press("id:btn-launch-submit")
+        .expect("first composer submit");
+    app.press("id:btn-launch-submit")
+        .expect("second rapid composer submit");
+    std::thread::sleep(Duration::from_millis(260));
+    advance(&mut app, 200);
+    let composer_launches = slow_launch_calls()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| m.as_str() == "workstation.launch")
+        .count();
+    assert_eq!(
+        composer_launches, 1,
+        "rapid double-submit on composer must emit only one workstation.launch"
+    );
+
+    // 2. Rapid double-click on Quick Dispatch submit button
+    slow_launch_calls().lock().unwrap().clear();
+    app.press("id:btn-omni").expect("open omni");
+    advance(&mut app, 250);
+    app.type_text("id:input-omni-goal", "Double submit omni")
+        .expect("type omni goal");
+    app.press("id:btn-launch-omni").expect("first omni submit");
+    app.press("id:btn-launch-omni")
+        .expect("second rapid omni submit");
+    std::thread::sleep(Duration::from_millis(260));
+    advance(&mut app, 200);
+    let omni_launches = slow_launch_calls()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| m.as_str() == "workstation.launch")
+        .count();
+    assert_eq!(
+        omni_launches, 1,
+        "rapid double-submit on Quick Dispatch must emit only one workstation.launch"
+    );
+}
+
 struct DynamicGateTransport {
     open_gates: std::sync::atomic::AtomicI64,
 }
@@ -1103,4 +1490,171 @@ fn headless_status_cues_and_toast_severity_badges() {
         !app.shows("普通通知"),
         "toast dismissed via btn-dismiss-toast"
     );
+}
+
+#[component]
+fn A11yHelpersRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let mock = Arc::new(MockTransport);
+    let st = Store::with_transport(mock);
+    let tr = st.transport().expect("transport set");
+    st.start_engine_loops_with(tr);
+    st.set_notice("可访问性测试通知", "ok");
+    app_shell(st)
+}
+
+#[test]
+fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
+    let mut app =
+        Headless::start(desktop_config::<A11yHelpersRoot>()).expect("start A11yHelpersRoot");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
+        "mock task rendered"
+    );
+
+    // 1. Sidebar search input renders persistent visible label before and after typing.
+    assert!(app.shows("搜索任务"), "task search label visible");
+    app.type_text("id:input-task-search", "支付")
+        .expect("type into input-task-search");
+    advance(&mut app, 100);
+    assert!(
+        app.shows("搜索任务"),
+        "task search label remains visible while typing"
+    );
+
+    // 2. Titlebar sidebar toggle and toast dismiss button use icon_button with role + labels.
+    assert!(
+        app.screen()
+            .matches("role:button[切换任务侧栏]")
+            .expect("sidebar toggle role+label"),
+        "btn-toggle-sidebar exposes button role and accessible label"
+    );
+    assert!(app.shows("侧栏"), "btn-toggle-sidebar shows visible label");
+    assert!(app.shows("可访问性测试通知"), "toast visible");
+    assert!(
+        app.screen()
+            .matches("role:button[关闭提示]")
+            .expect("toast dismiss role+label"),
+        "btn-dismiss-toast exposes button role and accessible label"
+    );
+    app.press("id:btn-dismiss-toast")
+        .expect("dismiss toast via btn-dismiss-toast");
+    advance(&mut app, 200);
+    assert!(!app.shows("可访问性测试通知"), "toast dismissed");
+
+    // 3. Settings view renders visible labels for local socket, remote WSS, and GitLab inputs.
+    app.press("id:nav-util-settings")
+        .expect("switch to settings tab");
+    advance(&mut app, 200);
+    for expected_label in [
+        "本地 Socket 路径",
+        "远程 WSS 地址",
+        "远程访问 Token",
+        "自定义根 CA 证书路径（可选）",
+        "GitLab 地址",
+        "GitLab Personal Access Token",
+    ] {
+        assert!(
+            app.shows(expected_label),
+            "settings label `{expected_label}` must be visible"
+        );
+    }
+    app.type_text("id:input-remote-url", "wss://example.internal/ws")
+        .expect("type remote url");
+    app.type_text("id:input-gl-token", "glpat-secret-value")
+        .expect("type gitlab token");
+    advance(&mut app, 100);
+    assert!(
+        app.shows("GitLab Personal Access Token"),
+        "masked GitLab token label remains visible while typing"
+    );
+
+    // 4. MR and Code views render inline labels with preserved test_ids.
+    app.press("id:nav-util-mr").expect("switch to MR tab");
+    advance(&mut app, 200);
+    assert!(app.shows("项目"), "MR project inline label visible");
+    assert!(app.shows("搜索项目"), "MR search inline label visible");
+    app.type_text("id:input-mr-project", "group/repo")
+        .expect("type MR project");
+    app.type_text("id:input-mr-search", "workstation")
+        .expect("type MR search");
+    advance(&mut app, 100);
+
+    app.press("id:nav-util-code").expect("switch to Code tab");
+    advance(&mut app, 200);
+    assert!(app.shows("工程根目录"), "Code root inline label visible");
+    app.type_text("id:input-code-root", "/tmp")
+        .expect("type code root");
+    advance(&mut app, 100);
+
+    // 5. Omni modal and New Task Composer render visible labels and icon_button close control.
+    app.press("id:btn-omni").expect("open omni modal");
+    advance(&mut app, 250);
+    assert!(app.shows("任务目标"), "omni goal label visible");
+    assert!(app.shows("工程目录（可选）"), "omni cwd label visible");
+    assert!(
+        app.screen()
+            .matches("role:button[关闭 ⌘K 快速派发]")
+            .expect("omni close button role+label"),
+        "modal_header close button exposes accessible label"
+    );
+    app.press("id:btn-close-omni")
+        .expect("close omni via header icon_button");
+    advance(&mut app, 250);
+    assert!(!app.shows("⌘K 快速派发"), "omni modal closed");
+
+    app.press("id:btn-new-task")
+        .expect("open new task composer");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("自定义 ACP 命令（可选）"),
+        "composer ACP command label visible"
+    );
+    app.press("id:toggle-launch-mobile")
+        .expect("enable mobile verify in composer");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("断言文本"),
+        "composer mobile assert inline label visible"
+    );
+    app.press("id:btn-close-composer")
+        .expect("close composer via header icon_button");
+    advance(&mut app, 250);
+
+    // 6. Task workspace mobile verification inline screenshot & zoom modal both display captions.
+    app.press("id:task-row-task_headless_1")
+        .expect("select task row");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("补充指令或纠偏内容"),
+        "steer input label visible in task workspace"
+    );
+    app.press("id:tab-verify").expect("open task verify tab");
+    assert!(
+        pump_until_banner(&mut app, "IOS · 通过 · 第 1/2 张截图 · 登录页断言通过"),
+        "inline mobile screenshot caption must show platform, status, index, and summary; texts={:?}",
+        app.screen().texts()
+    );
+    app.press("role:button[截图 2]")
+        .expect("select second screenshot");
+    assert!(
+        pump_until_banner(&mut app, "IOS · 通过 · 第 2/2 张截图 · 登录页断言通过"),
+        "inline caption updates screenshot index when switching screenshots"
+    );
+    app.press("id:btn-zoom-shot").expect("open shot zoom modal");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("IOS · 通过 · 第 2/2 张截图 · 登录页断言通过"),
+        "zoomed mobile screenshot modal must display descriptive caption"
+    );
+    assert!(
+        app.screen()
+            .matches("role:button[关闭 验证截图放大]")
+            .expect("shot zoom close button role+label"),
+        "shot zoom modal close button exposes accessible label"
+    );
+    app.press("id:btn-close-shot-zoom")
+        .expect("close shot zoom modal");
+    advance(&mut app, 250);
 }

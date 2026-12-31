@@ -29,7 +29,20 @@ pub fn app_shell(st: Store) -> AnyElement {
             match action {
                 EnterAction::OmniLaunch => st_enter.launch_omni(),
                 EnterAction::ComposerLaunch => st_enter.launch_from_composer(),
-                EnterAction::SteerSubmit => st_enter.submit_steer(),
+                EnterAction::SteerSubmit => {
+                    let other_modal_open = st_enter.theme_modal_open.get()
+                        || st_enter.step_up_open.get()
+                        || st_enter.mr_draft_open.get()
+                        || st_enter.shot_zoom_open.get()
+                        || st_enter.wf_node_modal_open.get()
+                        || st_enter.wf_remove_open.get()
+                        || st_enter.rewind_modal_open.get()
+                        || !st_enter.diff_discard_target.get().is_empty()
+                        || st_enter.studio_has_blocking_modal_in_window("main");
+                    if !other_modal_open && !st_enter.steer_text.get().trim().is_empty() {
+                        st_enter.submit_steer();
+                    }
+                }
                 EnterAction::None => {}
             }
         },
@@ -567,8 +580,10 @@ fn toast_overlay(st: Store) -> AnyElement {
                                 .text_color(t::text())
                                 .max_w(px(440.0)),
                         )
-                        .child(k::btn_small(
-                            "×",
+                        .child(k::icon_button(
+                            Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),
+                            "关闭",
+                            "关闭提示",
                             k::BtnKind::Ghost,
                             "btn-dismiss-toast",
                             move || {
