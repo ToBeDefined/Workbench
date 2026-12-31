@@ -1,4 +1,4 @@
-use super::StudioSnapshot;
+use super::{StudioSnapshot, StudioViewport};
 use crate::state::*;
 use crate::studio_model as m;
 use workstation_desktop_core::ModalKind;
@@ -200,9 +200,11 @@ impl Store {
         let (px, py, z) = m::pan_zoom_from_layout(layout);
         s.nodes.set(nodes.clone());
         s.positions.set(pos);
-        s.pan_x.set(px);
-        s.pan_y.set(py);
-        s.zoom.set(z);
+        s.viewport.set(StudioViewport {
+            pan_x: px,
+            pan_y: py,
+            zoom: z,
+        });
         s.graph_name.set(name.clone());
         s.current_tpl_name.set(name.clone());
         s.max_parallel.set(max_parallel.clone());
@@ -239,9 +241,11 @@ impl Store {
         let s = &self.wf_studio;
         let (px, py, z) =
             m::fit_viewport(&s.positions.get(), s.viewport_w.get(), s.viewport_h.get());
-        s.pan_x.set(px);
-        s.pan_y.set(py);
-        s.zoom.set(z);
+        s.viewport.set(StudioViewport {
+            pan_x: px,
+            pan_y: py,
+            zoom: z,
+        });
         s.layout_dirty.set(true);
         self.schedule_studio_layout_save();
     }

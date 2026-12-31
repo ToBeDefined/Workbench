@@ -41,6 +41,23 @@ pub struct StudioUndoHistory {
     pub redo: Vec<StudioSnapshot>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StudioViewport {
+    pub pan_x: f64,
+    pub pan_y: f64,
+    pub zoom: f64,
+}
+
+impl Default for StudioViewport {
+    fn default() -> Self {
+        Self {
+            pan_x: 24.0,
+            pan_y: 24.0,
+            zoom: 1.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct StudioDragState {
     pub node_id: String,
@@ -110,9 +127,7 @@ pub struct WorkflowStudioState {
     pub selected_edge: Signal<Option<(String, String)>>,
     pub connect_from: Signal<String>,
     pub cursor_g: Signal<(f64, f64)>,
-    pub pan_x: Signal<f64>,
-    pub pan_y: Signal<f64>,
-    pub zoom: Signal<f64>,
+    pub viewport: Signal<StudioViewport>,
     pub viewport_w: Signal<f64>,
     pub viewport_h: Signal<f64>,
     pub minimap_open: Signal<bool>,
@@ -253,9 +268,7 @@ impl WorkflowStudioState {
             selected_edge: signal(None),
             connect_from: signal(String::new()),
             cursor_g: signal((0.0, 0.0)),
-            pan_x: signal(24.0),
-            pan_y: signal(24.0),
-            zoom: signal(1.0),
+            viewport: signal(StudioViewport::default()),
             viewport_w: signal(840.0),
             viewport_h: signal(600.0),
             minimap_open: signal(true),

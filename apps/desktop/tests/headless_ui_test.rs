@@ -2883,3 +2883,48 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
         "unhealthy push streams must restore 3s fallback polling cadence"
     );
 }
+
+#[test]
+fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
+    #[component]
+    fn LiveTermPanelRoot() -> impl IntoElement {
+        theme::apply_active_theme();
+        let mock = Arc::new(MockTransport);
+        let st = Store::with_transport(mock);
+        workstation_desktop::views::terminal_view::terminal_panel(
+            st,
+            Some("/tmp".to_string()),
+            false,
+        )
+    }
+
+    let cfg = EngineConfig {
+        viewport: Size::new(px(1200.0), px(720.0)),
+        clock: Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+        ..EngineConfig::new(Root::new::<LiveTermPanelRoot>(|| ()))
+    };
+
+    let mut app = Headless::start(cfg).expect("start headless live terminal panel");
+    advance(&mut app, 100);
+
+    assert!(
+        app.shows("运行中"),
+        "live terminal panel should show Running badge; texts={:?}",
+        app.screen().texts()
+    );
+
+    let restart_start = std::time::Instant::now();
+    app.press("id:btn-term-restart")
+        .expect("press restart shell button");
+    let restart_elapsed = restart_start.elapsed();
+    assert!(
+        restart_elapsed < Duration::from_millis(250),
+        "restart button handler should not stall UI thread; took {restart_elapsed:?}"
+    );
+    advance(&mut app, 100);
+    assert!(
+        app.shows("运行中"),
+        "terminal panel should remain Running after restart; texts={:?}",
+        app.screen().texts()
+    );
+}

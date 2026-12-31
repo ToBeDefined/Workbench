@@ -2,6 +2,7 @@
 name = "workstation-desktop-core"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.99.1"
 
 [lib]
 name = "workstation_desktop_core"
