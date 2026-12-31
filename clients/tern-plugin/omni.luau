@@ -34,9 +34,10 @@ local function draw(ui: any, model: any)
 	rec.attr("omni-title", "id", "omni-title")
 	rec.classes("omni-title", "workstation-omni-title")
 	rec.text("omni-title", "下达给 Super-agent 的任务")
+	local offline = m.offline == true or m.bridgeConnected == false
 	rec.el("omni-conn", "omni-head", "span")
-	rec.classes("omni-conn", "workstation-omni-conn")
-	rec.text("omni-conn", "Core 在线 · 自主闭环")
+	rec.classes("omni-conn", offline and "workstation-omni-conn is-offline" or "workstation-omni-conn")
+	rec.text("omni-conn", offline and "Core 未连接 · 离线" or "Core 在线 · 自主闭环")
 
 	local chips = type(m.chips) == "table" and m.chips or {}
 	if #chips > 0 then
@@ -117,15 +118,22 @@ local function draw(ui: any, model: any)
 	pill(rec, "omni-auto:A3", "omni-iso-row", "A3", au == "A3")
 	pill(rec, "omni-auto:A4", "omni-iso-row", "A4", au == "A4")
 
+	local errText = nil
 	if m.error ~= nil and tostring(m.error) ~= "" then
-		shared.liveBanner(rec, "omni-error", "workstation-omni-root", tostring(m.error), "alert", "workstation-omni-error")
+		errText = tostring(m.error)
+	elseif offline then
+		local detail = (type(m.lastError) == "string" and m.lastError ~= "") and ("（" .. m.lastError .. "）") or ""
+		errText = "Core 当前未连接，恢复连接后即可发起任务" .. detail
+	end
+	if errText ~= nil then
+		shared.liveBanner(rec, "omni-error", "workstation-omni-root", errText, "alert", "workstation-omni-error")
 	end
 
 	rec.el("omni-foot", "workstation-omni-root", "div")
 	rec.classes("omni-foot", "workstation-omni-foot")
 	rec.el("omni-hint", "omni-foot", "span")
 	rec.classes("omni-hint", "workstation-omni-hint")
-	rec.text("omni-hint", "点击开始执行将调用模型 · Esc 关闭")
+	rec.text("omni-hint", offline and "Core 离线，暂时无法提交任务 · Esc 关闭" or "点击开始执行将调用模型 · Esc 关闭")
 	rec.el("omni-btns", "omni-foot", "div")
 	rec.classes("omni-btns", "workstation-omni-btn-group")
 
@@ -137,11 +145,12 @@ local function draw(ui: any, model: any)
 	rec.bind("omni-cancel", "click")
 
 	local busy = m.busy == true
-	shared.busyButton(rec, "omni-submit", "omni-btns", busy and "正在启动…" or "开始执行", busy, {
+	local disabled = busy or offline
+	shared.busyButton(rec, "omni-submit", "omni-btns", busy and "正在启动…" or (offline and "Core 离线" or "开始执行"), disabled, {
 		baseClass = "workstation-omni-primary",
 	})
 
-	shared.busyButton(rec, "omni-submit-warroom", "omni-btns", "执行并开作战室", busy, {
+	shared.busyButton(rec, "omni-submit-warroom", "omni-btns", "执行并开作战室", disabled, {
 		baseClass = "workstation-omni-secondary",
 	})
 
