@@ -1,12 +1,22 @@
 pub mod capabilities;
+pub mod diff_review;
 pub mod gates;
 pub mod geometry;
 pub mod model;
 pub mod reducer;
+pub mod settings;
+pub mod studio_bridge;
+pub mod task_state;
 pub mod vm;
+pub mod workflow_apply;
 
 pub use capabilities::{
     reduce_capabilities, CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState,
+};
+pub use diff_review::{
+    add_review_comment, clear_review_comments, format_diff_summary, format_review_comments_prompt,
+    prepare_review_submission, remove_review_comment, sort_diff_items_and_select,
+    DiffReviewComment, PreparedReviewSubmission,
 };
 pub use gates::{
     build_resolve_payload, is_step_up_required_error, is_valid_totp_code, reduce_gate, GateEffect,
@@ -23,8 +33,23 @@ pub use model::{
     ModalRecord, OpKind, PendingMerge, StudioEvent, StudioIntent, WireFailure,
 };
 pub use reducer::{reduce, StudioSessionState};
+pub use settings::{
+    build_mint_remote_token_payload, reduce_mint_remote_token_result, remote_token_scopes,
+    MintTokenOutcome, REMOTE_TOKEN_TTL_MS,
+};
+pub use studio_bridge::{
+    clean_json_nulls, dedup_strings, from_domain_node, spec_value_from_snapshot, studio_nodes_vec,
+    to_domain_node, StudioNodeSpec,
+};
+pub use task_state::{
+    select_auto_task, select_first_pending_gate_task, should_clear_stream, TaskCandidate,
+};
 pub use vm::{
     diff_summary_and_lines, summary_lines_from_diff_value, to_view_model, BannerVm, StudioViewModel,
+};
+pub use workflow_apply::{
+    analyze_apply_impact, check_apply_preconditions, ApplyImpactAnalysis, ApplyImpactInput,
+    ApplyModifiedNode, ApplyPrecheckError,
 };
 
 #[cfg(test)]
