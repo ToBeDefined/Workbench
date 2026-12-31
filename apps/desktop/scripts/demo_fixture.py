@@ -14,8 +14,8 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -245,7 +245,7 @@ for raw in sys.stdin:
 
 
 def run_git(cwd: Path, args: list[str]):
-    subprocess.run(["git", *args], cwd=str(cwd), check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True)
 
 
 def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
@@ -286,24 +286,24 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
     if sock.exists():
         sock.unlink()
 
-    stdout_f = open(demo_dir / "server.stdout", "ab")
-    stderr_f = open(demo_dir / "server.stderr", "ab")
-    proc = subprocess.Popen(
-        [str(WORKSTATION_SERVER_BIN), "serve", "--home", str(home), "--socket", str(sock), "--omp-bin", str(fake_omp)],
-        stdout=stdout_f,
-        stderr=stderr_f,
-        start_new_session=True,
-    )
+    with (
+        open(demo_dir / "server.stdout", "ab") as stdout_f,
+        open(demo_dir / "server.stderr", "ab") as stderr_f,
+    ):
+        proc = subprocess.Popen(
+            [str(WORKSTATION_SERVER_BIN), "serve", "--home", str(home), "--socket", str(sock), "--omp-bin", str(fake_omp)],
+            stdout=stdout_f,
+            stderr=stderr_f,
+            start_new_session=True,
+        )
     (demo_dir / "server.pid").write_text(str(proc.pid))
 
     for _ in range(150):
         if sock.exists():
-            try:
+            with suppress(OSError, RuntimeError, json.JSONDecodeError):
                 h = rpc_call(str(sock), "system.health", {}, timeout=2.0)
                 if h.get("engine") == "rust-workstation-server":
                     break
-            except Exception:
-                pass
         if proc.poll() is not None:
             raise RuntimeError(f"workstation-server exited early: {(demo_dir / 'server.stderr').read_text()[-2000:]}")
         time.sleep(0.1)
@@ -428,17 +428,17 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
 
 def stop_demo(demo_dir: Path):
     pid_file = demo_dir / "server.pid"
-    if pid_file.exists():
-        try:
-            pid = int(pid_file.read_text().strip())
-            os.killpg(pid, signal.SIGTERM)
-        except Exception:
-            pass
-        time.sleep(0.3)
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except Exception:
-            pass
+    if not pid_file.exists():
+        return
+    try:
+        pid = int(pid_file.read_text().strip())
+    except (OSError, ValueError):
+        return
+    with suppress(OSError):
+        os.killpg(pid, signal.SIGTERM)
+    time.sleep(0.3)
+    with suppress(OSError):
+        os.killpg(pid, signal.SIGKILL)
 
 
 def main():
