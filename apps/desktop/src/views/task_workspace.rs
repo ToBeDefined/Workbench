@@ -463,6 +463,7 @@ fn changes_tab(st: Store) -> View {
         Some(|s: Store| s.diff_window_open.set(true)),
         st,
         "local-",
+        true,
     )
 }
 
@@ -928,7 +929,7 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
 
     let st_badge = st.clone();
     let gid_badge = g.id.clone();
-    let summary = g.summary.clone();
+    let summary = crate::display::format_gate_summary(&g.summary, &g.risk_class);
     let show_note_input = matches!(g.kind.as_str(), "input_request" | "verify_required");
     let note_sig_field = st.gate_note_signal(&g.id);
     let note_placeholder = if g.kind == "verify_required" {
@@ -969,7 +970,7 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .child(
                     view()
                         .flex_1()

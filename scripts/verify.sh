@@ -74,7 +74,7 @@ echo "==> [6/7] Rust workstation CLI over UDS + schema export check + cross-clie
 python3 -c "import json; s=json.load(open('contracts/workstation-server-schemas.json')); assert len(s)>=20, s.keys()"
 
 echo "==> [7/7] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
-for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec; do
+for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec a11y_spec; do
   python3 clients/tern-plugin/scripts/verify.py --unit "tests/${spec}.luau" 2>&1 | grep -E "^unit OK"
 done
 python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"

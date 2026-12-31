@@ -455,11 +455,25 @@ mod tests {
                 "ts": 3000,
                 "payload": {"gateId": "g3", "choice": "allow_for_task"}
             }),
+            json!({
+                "type": "gate_resolved",
+                "seq": 4,
+                "ts": 4000,
+                "payload": {"gateId": "g4", "choice": "reject_once"}
+            }),
+            json!({
+                "type": "gate_resolved",
+                "seq": 5,
+                "ts": 5000,
+                "payload": {"gateId": "g5", "choice": "future_custom"}
+            }),
         ];
         let items = build_timeline(&evs);
-        assert_eq!(items.len(), 3);
+        assert_eq!(items.len(), 5);
         assert_eq!(items[0].text, "选择：批准一次");
         assert_eq!(items[1].text, "选择：仅本次放行");
         assert_eq!(items[2].text, "选择：本任务内同类自动允许");
+        assert_eq!(items[3].text, "选择：拒绝");
+        assert_eq!(items[4].text, "选择：future_custom");
     }
 }

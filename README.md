@@ -50,6 +50,8 @@ scripts/verify.sh        7 阶段全离线一键自验（不碰屏幕、不调�
 scripts/run-demo.sh      一键启动带丰富演示任务的隔离 Server + NSH Workstation.app（--stop 清理）
 scripts/verify-live-mobile.sh 真机无头移动流水线验证（真实编译 iOS .app 与 Android APK 并在无窗口设备跑点击断言截图）
 scripts/install-local.sh 用户手动安装脚本（装 release 二进制、.app、launchd 常驻、Tern 配置）
+.githooks/pre-commit     版本化 Git pre-commit 钩子（仅检查暂存区的 Rust/Shell/Python 变更）
+AGENTS.md                贡献者与 Coding Agent 本地校验、钩子及 CI 对齐指南
 docs/                    全部设计与实施文档（现行文档见下）
 ```
 
@@ -58,9 +60,19 @@ docs/                    全部设计与实施文档（现行文档见下）
 需要本机装有：Rust toolchain（cargo/rustc，1.99+）、`python3`（仅用于 Luau 测试包装器与 Schema JSON 校验，**构建与测试均不需要 Node/npm**）；插件测试需要 macOS 上的 Tern 二进制（默认 `/Applications/Tern.app/Contents/MacOS/tern` 或 `tern` 在 PATH），可选 `luau-lsp`（放入 `.workbench-local/tools/luau-lsp/luau-lsp` 或 PATH）。
 
 ```bash
+# 首次克隆后安装版本化 Git pre-commit 钩子（配置 core.hooksPath=.githooks）
+make install-hooks
+
+# 快速格式化与离线静态检查（覆盖 native/、apps/desktop/ 以及全部 .sh/.py 脚本）
+make fmt
+make lint
+
+# 完整 7 阶段离线自验
 make verify
 # 等价于：bash scripts/verify.sh
 ```
+
+面向贡献者与 Coding Agent 的仓库布局、本地快捷命令及与 `.github/workflows/ci.yml` 一一对应的本地校验步骤，请参见 [`AGENTS.md`](AGENTS.md)。
 
 通过时最后一行输出：`ALL_OFFLINE_VERIFICATION_PASSED`。它会自动跑完：
 

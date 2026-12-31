@@ -494,7 +494,7 @@ fn appearance_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::heading("外观主题与性能", 14.0))
+                .child(k::heading("外观主题", 14.0))
                 .child(
                     text(move || {
                         let tid = st_cur_t.theme_id.get();

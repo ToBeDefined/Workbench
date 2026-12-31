@@ -163,13 +163,14 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
         .justify_between()
         .gap(px(12.0));
 
+    let summary = crate::display::format_gate_summary(&item.summary, &item.risk_class);
     row = row.child(
         view()
             .flex_1()
             .flex_col()
             .gap(px(3.0))
             .child(k::text_label(item.title.clone(), 12.5, t::text()))
-            .child(k::text_label(item.summary.clone(), 11.2, t::text_sec())),
+            .child(k::text_label(summary, 11.2, t::text_sec())),
     );
 
     let mut right: Vec<AnyElement> = Vec::new();
@@ -182,10 +183,15 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
             let gid = item.gate_id.clone();
             let digest = item.action_digest.clone();
             let rev = item.revision;
+            let gid_for_tid = item.gate_id.clone();
+            let cid_for_tid = cid.clone();
             right.push(
-                k::btn_small(action.label, action.kind, "", move || {
-                    st_g.resolve_gate(&gid, &cid, &digest, rev)
-                })
+                k::btn_small(
+                    action.label,
+                    action.kind,
+                    &format!("gate-{gid_for_tid}-{cid_for_tid}"),
+                    move || st_g.resolve_gate(&gid, &cid, &digest, rev),
+                )
                 .into_element(),
             );
         }
