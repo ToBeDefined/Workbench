@@ -13,7 +13,7 @@ local prevState = nil
 
 local function pill(ui, key, parent, text, active)
 	shared.toggleButton(ui, key, parent, text, active, {
-		baseClass = "wb-omni-pill",
+		baseClass = "workstation-omni-pill",
 		attrs = { ["data-pill"] = key },
 	})
 end
@@ -22,39 +22,39 @@ local function draw(ui: any, model: any)
 	local m = type(model) == "table" and model or {}
 	local rec, ctx = shared.beginTree()
 
-	rec.el("wb-omni-root", "", "section")
-	rec.classes("wb-omni-root", "wb-omni-root")
-	rec.attr("wb-omni-root", "role", "dialog")
-	rec.attr("wb-omni-root", "aria-modal", "true")
-	rec.attr("wb-omni-root", "aria-labelledby", "omni-title")
+	rec.el("workstation-omni-root", "", "section")
+	rec.classes("workstation-omni-root", "workstation-omni-root")
+	rec.attr("workstation-omni-root", "role", "dialog")
+	rec.attr("workstation-omni-root", "aria-modal", "true")
+	rec.attr("workstation-omni-root", "aria-labelledby", "omni-title")
 
-	rec.el("omni-head", "wb-omni-root", "div")
-	rec.classes("omni-head", "wb-omni-head")
+	rec.el("omni-head", "workstation-omni-root", "div")
+	rec.classes("omni-head", "workstation-omni-head")
 	rec.el("omni-title", "omni-head", "h1")
 	rec.attr("omni-title", "id", "omni-title")
-	rec.classes("omni-title", "wb-omni-title")
+	rec.classes("omni-title", "workstation-omni-title")
 	rec.text("omni-title", "下达给 Super-agent 的任务")
 	rec.el("omni-conn", "omni-head", "span")
-	rec.classes("omni-conn", "wb-omni-conn")
+	rec.classes("omni-conn", "workstation-omni-conn")
 	rec.text("omni-conn", "Core 在线 · 自主闭环")
 
 	local chips = type(m.chips) == "table" and m.chips or {}
 	if #chips > 0 then
-		rec.el("omni-chips", "wb-omni-root", "div")
-		rec.classes("omni-chips", "wb-omni-chips")
+		rec.el("omni-chips", "workstation-omni-root", "div")
+		rec.classes("omni-chips", "workstation-omni-chips")
 		for i, c in ipairs(chips) do
 			local k = "omni-chip-" .. tostring(i)
 			local chipLabel = tostring(type(c) == "table" and c.label or c)
 			rec.el(k, "omni-chips", "div")
-			rec.classes(k, "wb-omni-chip")
+			rec.classes(k, "workstation-omni-chip")
 			rec.el(k .. "-t", k, "span")
-			rec.classes(k .. "-t", "wb-omni-chip-text")
+			rec.classes(k .. "-t", "workstation-omni-chip-text")
 			rec.text(k .. "-t", chipLabel)
 			local rm = "omni-chip-remove:" .. tostring(i)
 			rec.el(rm, k, "button")
 			rec.attr(rm, "type", "button")
 			rec.attr(rm, "aria-label", "移除 " .. chipLabel)
-			rec.classes(rm, "wb-omni-chip-x")
+			rec.classes(rm, "workstation-omni-chip-x")
 			rec.text(rm, "×")
 			rec.bind(rm, "click")
 		end
@@ -62,9 +62,9 @@ local function draw(ui: any, model: any)
 
 	shared.labeledField(rec, {
 		controlKey = "omni-goal",
-		parent = "wb-omni-root",
+		parent = "workstation-omni-root",
 		tag = "textarea",
-		classes = "wb-omni-textarea",
+		classes = "workstation-omni-textarea",
 		id = "omni-goal",
 		ariaLabel = "任务目标描述",
 		attrs = {
@@ -74,17 +74,17 @@ local function draw(ui: any, model: any)
 		},
 	})
 
-	rec.el("omni-cwd-row", "wb-omni-root", "div")
-	rec.classes("omni-cwd-row", "wb-omni-cwd-row")
+	rec.el("omni-cwd-row", "workstation-omni-root", "div")
+	rec.classes("omni-cwd-row", "workstation-omni-cwd-row")
 	shared.labeledField(rec, {
 		labelKey = "omni-cwd-label",
 		labelParent = "omni-cwd-row",
-		labelClass = "wb-omni-label",
+		labelClass = "workstation-omni-label",
 		labelText = "工程目录",
 		controlKey = "omni-goal-cwd",
 		parent = "omni-cwd-row",
 		tag = "input",
-		classes = "wb-omni-input",
+		classes = "workstation-omni-input",
 		attrs = {
 			type = "text",
 			value = tostring(m.cwd or ""),
@@ -92,20 +92,20 @@ local function draw(ui: any, model: any)
 		},
 	})
 
-	rec.el("omni-mode-label", "wb-omni-root", "div")
-	rec.classes("omni-mode-label", "wb-omni-label")
+	rec.el("omni-mode-label", "workstation-omni-root", "div")
+	rec.classes("omni-mode-label", "workstation-omni-label")
 	rec.text("omni-mode-label", "执行方式")
-	rec.el("omni-modes", "wb-omni-root", "div")
-	rec.classes("omni-modes", "wb-omni-pill-row")
+	rec.el("omni-modes", "workstation-omni-root", "div")
+	rec.classes("omni-modes", "workstation-omni-pill-row")
 	pill(rec, "omni-mode:autonomy", "omni-modes", "自主闭环 (验收+自修复)", (m.mode or "autonomy") == "autonomy")
 	pill(rec, "omni-mode:workflow", "omni-modes", "阶段流水线", m.mode == "workflow")
 	pill(rec, "omni-mode:session", "omni-modes", "交互直跑", m.mode == "session")
 
-	rec.el("omni-iso-label", "wb-omni-root", "div")
-	rec.classes("omni-iso-label", "wb-omni-label")
+	rec.el("omni-iso-label", "workstation-omni-root", "div")
+	rec.classes("omni-iso-label", "workstation-omni-label")
 	rec.text("omni-iso-label", "隔离与自治")
-	rec.el("omni-iso-row", "wb-omni-root", "div")
-	rec.classes("omni-iso-row", "wb-omni-pill-row")
+	rec.el("omni-iso-row", "workstation-omni-root", "div")
+	rec.classes("omni-iso-row", "workstation-omni-pill-row")
 	local iso = m.isolationMode or "worktree"
 	pill(rec, "omni-iso:worktree", "omni-iso-row", "worktree", iso == "worktree")
 	pill(rec, "omni-iso:pool", "omni-iso-row", "目录池", iso == "pool")
@@ -118,31 +118,31 @@ local function draw(ui: any, model: any)
 	pill(rec, "omni-auto:A4", "omni-iso-row", "A4", au == "A4")
 
 	if m.error ~= nil and tostring(m.error) ~= "" then
-		shared.liveBanner(rec, "omni-error", "wb-omni-root", tostring(m.error), "alert", "wb-omni-error")
+		shared.liveBanner(rec, "omni-error", "workstation-omni-root", tostring(m.error), "alert", "workstation-omni-error")
 	end
 
-	rec.el("omni-foot", "wb-omni-root", "div")
-	rec.classes("omni-foot", "wb-omni-foot")
+	rec.el("omni-foot", "workstation-omni-root", "div")
+	rec.classes("omni-foot", "workstation-omni-foot")
 	rec.el("omni-hint", "omni-foot", "span")
-	rec.classes("omni-hint", "wb-omni-hint")
+	rec.classes("omni-hint", "workstation-omni-hint")
 	rec.text("omni-hint", "点击开始执行将调用模型 · Esc 关闭")
 	rec.el("omni-btns", "omni-foot", "div")
-	rec.classes("omni-btns", "wb-omni-btn-group")
+	rec.classes("omni-btns", "workstation-omni-btn-group")
 
 	rec.el("omni-cancel", "omni-btns", "button")
 	rec.attr("omni-cancel", "type", "button")
-	rec.classes("omni-cancel", "wb-omni-pill")
+	rec.classes("omni-cancel", "workstation-omni-pill")
 	rec.attr("omni-cancel", "data-pill", "omni-cancel")
 	rec.text("omni-cancel", "取消")
 	rec.bind("omni-cancel", "click")
 
 	local busy = m.busy == true
 	shared.busyButton(rec, "omni-submit", "omni-btns", busy and "正在启动…" or "开始执行", busy, {
-		baseClass = "wb-omni-primary",
+		baseClass = "workstation-omni-primary",
 	})
 
 	shared.busyButton(rec, "omni-submit-warroom", "omni-btns", "执行并开作战室", busy, {
-		baseClass = "wb-omni-secondary",
+		baseClass = "workstation-omni-secondary",
 	})
 
 	prevState = shared.applyTree(ui, prevState, ctx)

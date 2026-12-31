@@ -149,7 +149,7 @@ end
 
 function M.button(ui, key, parent, label, className, attrs)
 	ui.el(key, parent, "button")
-	ui.classes(key, className or "wb-btn")
+	ui.classes(key, className or "workstation-btn")
 	ui.attr(key, "type", "button")
 	if attrs then
 		for name, val in attrs do
@@ -165,7 +165,7 @@ end
 
 function M.badge(ui, key, parent, label, tone)
 	ui.el(key, parent, "span")
-	ui.classes(key, "wb-badge " .. tostring(tone or ""))
+	ui.classes(key, "workstation-badge " .. tostring(tone or ""))
 	ui.attr(key, "data-tone", tostring(tone or "muted"))
 	ui.text(key, tostring(label))
 	return key
@@ -213,7 +213,7 @@ end
 
 function M.toggleButton(ui, key, parent, label, active, opts)
 	local o = type(opts) == "table" and opts or {}
-	local baseClass = tostring(o.baseClass or "wb-seg-btn")
+	local baseClass = tostring(o.baseClass or "workstation-seg-btn")
 	local activeClass = tostring(o.activeClass or "is-active")
 	local isActive = active == true
 
@@ -235,7 +235,7 @@ end
 
 function M.busyButton(ui, key, parent, label, busy, opts)
 	local o = type(opts) == "table" and opts or {}
-	local baseClass = tostring(o.baseClass or "wb-btn")
+	local baseClass = tostring(o.baseClass or "workstation-btn")
 	local isBusy = busy == true
 
 	ui.el(key, parent, "button")
@@ -450,15 +450,15 @@ end
 local function domClasses(tag, cls)
 	local out = tostring(cls or "")
 	if tag == "button" then
-		if hasClass(out, "wb-btn-approve") then
+		if hasClass(out, "workstation-btn-approve") then
 			out = withExtraClass(out, "btn")
 			out = withExtraClass(out, "sm")
 			out = withExtraClass(out, "tint")
-		elseif hasClass(out, "wb-btn-reject") then
+		elseif hasClass(out, "workstation-btn-reject") then
 			out = withExtraClass(out, "btn")
 			out = withExtraClass(out, "sm")
 			out = withExtraClass(out, "quiet")
-		elseif hasClass(out, "wb-tab") then
+		elseif hasClass(out, "workstation-tab") then
 			out = withExtraClass(out, "btn")
 			out = withExtraClass(out, "sm")
 			if hasClass(out, "selected") then
@@ -471,7 +471,7 @@ local function domClasses(tag, cls)
 			out = withExtraClass(out, "sm")
 		end
 	end
-	if hasClass(out, "wb-badge") then
+	if hasClass(out, "workstation-badge") then
 		out = withExtraClass(out, "badge")
 	end
 	return out
@@ -812,7 +812,7 @@ function M.isStatusbarModel(model)
 	return model.activeTab == nil and type(model.text) == "string"
 end
 
--- Semantic tone and Chinese label helpers for the redesigned workbench views.
+-- Semantic tone and Chinese label helpers for the redesigned workstation views.
 function M.toneForStatus(status): string
 	local s = tostring(status or ""):lower()
 	if s == "done" or s == "completed" or s == "succeeded" or s == "passed" or s == "approved" or s == "resolved" then
@@ -871,9 +871,9 @@ end
 
 function M.kvRow(ui, key, parent, label, value, mono)
 	ui.el(key, parent, "div")
-	ui.classes(key, "wb-kv-row")
-	M.elText(ui, key .. "-k", key, "span", "wb-kv-k", label)
-	M.elText(ui, key .. "-v", key, "span", mono and "wb-kv-v wb-mono" or "wb-kv-v", value)
+	ui.classes(key, "workstation-kv-row")
+	M.elText(ui, key .. "-k", key, "span", "workstation-kv-k", label)
+	M.elText(ui, key .. "-v", key, "span", mono and "workstation-kv-v workstation-mono" or "workstation-kv-v", value)
 end
 
 return M

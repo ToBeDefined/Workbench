@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "name": "workbench-super-agent-eval-v1",
+  "name": "workstation-super-agent-eval-v1",
   "taskCount": 40,
   "categories": {
     "ios": 8,

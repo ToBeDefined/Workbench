@@ -5,11 +5,11 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::MutexGuard;
-use wb_desktop_core::{
+use workstation_desktop_core::{
     to_view_model, ApplyAckOk, BannerKind, DocSnapshot, DraftAckOk, Effect, ModalKind, StudioEvent,
     StudioIntent, StudioSessionState, WireFailure,
 };
-use wb_domain::{MergeConflictKind, MergeResolution, WorkflowNodeSpec};
+use workstation_domain::{MergeConflictKind, MergeResolution, WorkflowNodeSpec};
 
 
 #[derive(Debug, Clone, PartialEq)]
@@ -259,7 +259,7 @@ impl Store {
                     c.local = s;
                 }
             }
-            let effects = wb_desktop_core::reduce(&mut c, ev);
+            let effects = workstation_desktop_core::reduce(&mut c, ev);
             let vm = to_view_model(&c);
             let rows = build_merge_rows(&c);
             (
@@ -496,7 +496,7 @@ impl Store {
         task_id: String,
         snap: DocSnapshot,
         start: bool,
-        opts: wb_domain::planner::ApplySpecOptions,
+        opts: workstation_domain::planner::ApplySpecOptions,
         expected_graph_version: i64,
         window_id: &str,
     ) {
@@ -525,7 +525,7 @@ impl Store {
                 Ok(v) => {
                     let gv = v.get("graphVersion").and_then(Value::as_i64).unwrap_or(0);
                     let noop = v.get("noop").and_then(Value::as_bool).unwrap_or(false);
-                    let (nodes, name, mp) = match serde_json::from_value::<wb_domain::WorkflowSpec>(v.get("spec").cloned().unwrap_or(Value::Null)) {
+                    let (nodes, name, mp) = match serde_json::from_value::<workstation_domain::WorkflowSpec>(v.get("spec").cloned().unwrap_or(Value::Null)) {
                         Ok(sp) => (sp.nodes, sp.name.unwrap_or_default(), sp.max_parallel),
                         Err(_) => (snap.nodes.clone(), snap.name.clone(), snap.max_parallel),
                     };
@@ -681,7 +681,7 @@ impl Store {
         let vh = self.wf_studio.viewport_h.get();
         let positions = self.wf_studio.positions.get();
         if positions.is_empty() { return; }
-        let (px, py) = wb_desktop_core::minimap_jump_pan(&positions, m::NODE_W, m::NODE_H, local_x, local_y, vw, vh, z);
+        let (px, py) = workstation_desktop_core::minimap_jump_pan(&positions, m::NODE_W, m::NODE_H, local_x, local_y, vw, vh, z);
         self.wf_studio.pan_x.set(px);
         self.wf_studio.pan_y.set(py);
         let mut c = self.lock_studio_core();
@@ -823,28 +823,28 @@ impl Store {
         let pub_n = self.wf_studio.published_spec.get().map(|v| super::workflow_studio::spec_nodes_from_value(&Some(v))).unwrap_or_default();
         let base = snapshot_from_parts(&pub_n, &self.wf_studio.graph_name.get(), &self.wf_studio.positions.get(), &self.wf_studio.max_parallel.get());
         let local = self.studio_snapshot_from_signals();
-        wb_desktop_core::diff_summary_and_lines(&base, &local).1
+        workstation_desktop_core::diff_summary_and_lines(&base, &local).1
     }
 
     pub fn studio_publish_diff_summary(&self) -> String {
         let pub_n = self.wf_studio.published_spec.get().map(|v| super::workflow_studio::spec_nodes_from_value(&Some(v))).unwrap_or_default();
         let base = snapshot_from_parts(&pub_n, &self.wf_studio.graph_name.get(), &self.wf_studio.positions.get(), &self.wf_studio.max_parallel.get());
         let local = self.studio_snapshot_from_signals();
-        wb_desktop_core::diff_summary_and_lines(&base, &local).0
+        workstation_desktop_core::diff_summary_and_lines(&base, &local).0
     }
 
     pub fn studio_instance_diff_summary(&self) -> String {
         let s = &self.wf_studio;
         let base = snapshot_from_parts(&s.server_nodes_snapshot.get(), &s.graph_name.get(), &s.positions.get(), &s.max_parallel.get());
         let local = self.studio_snapshot_from_signals();
-        wb_desktop_core::diff_summary_and_lines(&base, &local).0
+        workstation_desktop_core::diff_summary_and_lines(&base, &local).0
     }
 
     pub fn studio_instance_diff_lines(&self) -> Vec<String> {
         let s = &self.wf_studio;
         let base = snapshot_from_parts(&s.server_nodes_snapshot.get(), &s.graph_name.get(), &s.positions.get(), &s.max_parallel.get());
         let local = self.studio_snapshot_from_signals();
-        wb_desktop_core::diff_summary_and_lines(&base, &local).1
+        workstation_desktop_core::diff_summary_and_lines(&base, &local).1
     }
 
     pub fn studio_open_workflow_composer(&self) {
@@ -902,7 +902,7 @@ impl Store {
 
     pub fn studio_sync_core_base_from_signals(&self) {
         let s = &self.wf_studio;
-        let base_nodes: Vec<wb_domain::WorkflowNodeSpec> = s.baseline_nodes.get().iter().map(to_domain_node).collect();
+        let base_nodes: Vec<workstation_domain::WorkflowNodeSpec> = s.baseline_nodes.get().iter().map(to_domain_node).collect();
         let mp = s.baseline_max_parallel.get().trim().parse::<usize>().ok().or(Some(3));
         let snap = DocSnapshot {
             nodes: base_nodes,

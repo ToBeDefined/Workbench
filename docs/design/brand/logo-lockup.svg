@@ -11,6 +11,6 @@
     <path d="M26 42 L45 90" stroke="#A99B85" stroke-width="14" stroke-linecap="round"/>
     <path d="M45 90 L64 34 L83 90 L102 42" stroke="#F2A33B" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <text x="130" y="60" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="36" font-weight="700" letter-spacing="-0.6" fill="#F2EFE9">Workbench</text>
+  <text x="130" y="60" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="36" font-weight="700" letter-spacing="-0.6" fill="#F2EFE9">Workstation</text>
   <text x="131" y="86" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="15" font-weight="400" fill="#9C9588">Super-agent 自主开发工作台</text>
 </svg>

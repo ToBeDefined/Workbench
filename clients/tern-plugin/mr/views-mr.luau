@@ -119,7 +119,7 @@ function M.renderMrTab(ui, model, deps)
 	end
 
 	ui.el("mr-root", "", "section")
-	ui.classes("mr-root", "wb-view wb-mr-tab")
+	ui.classes("mr-root", "workstation-view workstation-mr-tab")
 	ui.attr("mr-root", "data-mr-iid", selectedMrIid ~= nil and tostring(selectedMrIid) or "")
 
 	ui.el("mr-list-section", "mr-root", "section")
@@ -136,7 +136,7 @@ function M.renderMrTab(ui, model, deps)
 			local label = (tostring(item.title or "MR !" .. iid)) .. " (!" .. iid .. ")"
 			if sh and sh.toggleButton then
 				sh.toggleButton(ui, key, "mr-list-section", label, isSel, {
-					baseClass = "wb-mr-row",
+					baseClass = "workstation-mr-row",
 					activeClass = "selected",
 					attrs = {
 						["data-mr-iid"] = iid,
@@ -145,7 +145,7 @@ function M.renderMrTab(ui, model, deps)
 				})
 			else
 				ui.el(key, "mr-list-section", "button")
-				ui.classes(key, isSel and "wb-mr-row selected" or "wb-mr-row")
+				ui.classes(key, isSel and "workstation-mr-row selected" or "workstation-mr-row")
 				ui.attr(key, "type", "button")
 				ui.attr(key, "aria-pressed", isSel and "true" or "false")
 				ui.attr(key, "data-mr-iid", iid)
@@ -175,7 +175,7 @@ function M.renderMrTab(ui, model, deps)
 			local isSel = p == selectedDiffFile
 			if sh and sh.toggleButton then
 				sh.toggleButton(ui, fKey, "mr-diff-section", p, isSel, {
-					baseClass = "wb-mr-file",
+					baseClass = "workstation-mr-file",
 					activeClass = "selected",
 					attrs = {
 						["data-file-path"] = p,
@@ -186,7 +186,7 @@ function M.renderMrTab(ui, model, deps)
 				})
 			else
 				ui.el(fKey, "mr-diff-section", "button")
-				ui.classes(fKey, isSel and "wb-mr-file selected" or "wb-mr-file")
+				ui.classes(fKey, isSel and "workstation-mr-file selected" or "workstation-mr-file")
 				ui.attr(fKey, "type", "button")
 				ui.attr(fKey, "aria-pressed", isSel and "true" or "false")
 				ui.attr(fKey, "data-file-path", p)
@@ -205,7 +205,7 @@ function M.renderMrTab(ui, model, deps)
 
 	if selFile ~= nil and selectedToken ~= nil then
 		ui.el(selectedEmbedKey, "mr-diff-section", "div")
-		ui.classes(selectedEmbedKey, "wb-mr-native-embed")
+		ui.classes(selectedEmbedKey, "workstation-mr-native-embed")
 		ui.attr(selectedEmbedKey, "data-native-token", selectedToken)
 		ui.attr(selectedEmbedKey, "data-file-path", selectedDiffFile or "")
 		ui.embed(selectedEmbedKey, "native", selectedToken)
@@ -215,7 +215,7 @@ function M.renderMrTab(ui, model, deps)
 
 	local nativeBtnKey = "mr-open-native-review"
 	ui.el(nativeBtnKey, "mr-diff-section", "button")
-	ui.classes(nativeBtnKey, "wb-btn wb-mr-open-native")
+	ui.classes(nativeBtnKey, "workstation-btn workstation-mr-open-native")
 	ui.attr(nativeBtnKey, "type", "button")
 	ui.attr(nativeBtnKey, "data-action", "open_native_review")
 	ui.attr(nativeBtnKey, "data-path", selectedDiffFile or "")
@@ -229,12 +229,12 @@ function M.renderMrTab(ui, model, deps)
 	local ciToggleLabel = ciExpanded and "CI jobs (expanded)" or "CI jobs (collapsed)"
 	if sh and sh.disclosureButton then
 		sh.disclosureButton(ui, ciToggleKey, "mr-ci-section", ciToggleLabel, ciExpanded, {
-			classes = "wb-mr-ci-toggle",
+			classes = "workstation-mr-ci-toggle",
 			attrs = { ["data-action"] = "toggle_ci" },
 		})
 	else
 		ui.el(ciToggleKey, "mr-ci-section", "button")
-		ui.classes(ciToggleKey, "wb-mr-ci-toggle")
+		ui.classes(ciToggleKey, "workstation-mr-ci-toggle")
 		ui.attr(ciToggleKey, "type", "button")
 		ui.attr(ciToggleKey, "data-action", "toggle_ci")
 		ui.attr(ciToggleKey, "aria-expanded", ciExpanded and "true" or "false")
@@ -249,7 +249,7 @@ function M.renderMrTab(ui, model, deps)
 	end
 	if ciExpanded then
 		ui.el("mr-ci-table", "mr-ci-section", "div")
-		ui.classes("mr-ci-table", "wb-mr-ci-table")
+		ui.classes("mr-ci-table", "workstation-mr-ci-table")
 		for i, job in ipairs(ciJobs) do
 			if i > 200 then
 				break
@@ -258,13 +258,13 @@ function M.renderMrTab(ui, model, deps)
 				local jid = tostring(job.id or i)
 				local rowKey = "mr-ci-row:" .. jid
 				ui.el(rowKey, "mr-ci-table", "div")
-				ui.classes(rowKey, "wb-mr-ci-row")
+				ui.classes(rowKey, "workstation-mr-ci-row")
 				ui.attr(rowKey, "data-job-id", jid)
 				elText(ui, rowKey .. "-name", rowKey, "span", tostring(job.name or "job"))
 				local st = tostring(job.status or job.normalized or "unknown")
 				local badgeKey = rowKey .. "-status"
 				ui.el(badgeKey, rowKey, "span")
-				ui.classes(badgeKey, "wb-badge wb-ci-" .. st)
+				ui.classes(badgeKey, "workstation-badge workstation-ci-" .. st)
 				ui.attr(badgeKey, "data-status", st)
 				ui.text(badgeKey, st)
 			end
@@ -291,7 +291,7 @@ function M.renderMrTab(ui, model, deps)
 			local rowKey = "mr-finding:" .. fid
 			local outdated = isOutdated(f)
 			ui.el(rowKey, "mr-findings-section", "div")
-			ui.classes(rowKey, outdated and "wb-mr-finding outdated" or "wb-mr-finding")
+			ui.classes(rowKey, outdated and "workstation-mr-finding outdated" or "workstation-mr-finding")
 			ui.attr(rowKey, "data-finding-id", fid)
 			ui.attr(rowKey, "data-outdated", outdated and "true" or "false")
 			if not outdated and (f.path or f.newPath) ~= nil then
@@ -301,7 +301,7 @@ function M.renderMrTab(ui, model, deps)
 			local tone, sevLabel = severityTone(f.severity or f.tone)
 			ui.attr(rowKey, "data-tone", tone)
 			ui.el(rowKey .. "-sev", rowKey, "span")
-			ui.classes(rowKey .. "-sev", "wb-badge wb-sev-" .. tone)
+			ui.classes(rowKey .. "-sev", "workstation-badge workstation-sev-" .. tone)
 			ui.attr(rowKey .. "-sev", "data-tone", tone)
 			ui.text(rowKey .. "-sev", tostring(f.severity or sevLabel))
 
@@ -349,7 +349,7 @@ function M.renderMrTab(ui, model, deps)
 				local rowKey = "mr-discussion:" .. did
 				local outdated = isOutdated(disc)
 				ui.el(rowKey, "mr-discussions-section", "div")
-				ui.classes(rowKey, outdated and "wb-mr-discussion outdated" or "wb-mr-discussion")
+				ui.classes(rowKey, outdated and "workstation-mr-discussion outdated" or "workstation-mr-discussion")
 				ui.attr(rowKey, "data-discussion-id", did)
 				ui.attr(rowKey, "data-outdated", outdated and "true" or "false")
 				local firstBody = tostring(disc.body or (type(disc.notes) == "table" and type(disc.notes[1]) == "table" and disc.notes[1].body) or "Discussion")

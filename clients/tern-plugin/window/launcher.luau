@@ -11,7 +11,7 @@ local VALID_CORNERS = { tl = true, tr = true, bl = true, br = true }
 local VALID_HOW = {
 	default = true, beside = true, below = true, split = true, tab = true, replace = true, over = true, preview = true, glimpse = true, pip = true,
 }
-local PENDING_NEW_WINDOW_KEY = "wbPendingNewWindowLaunch"
+local PENDING_NEW_WINDOW_KEY = "workstationPendingNewWindowLaunch"
 
 local function isObj(v: any): boolean
 	return type(v) == "table" or type(v) == "userdata"
@@ -42,7 +42,7 @@ local function defaultTernExe(opts: any): string
 		return opts.ternExe
 	end
 	if tern ~= nil and type(tern.getenv) == "function" then
-		local envT = tern.getenv("WB_TERN_BIN")
+		local envT = tern.getenv("WORKSTATION_TERN_BIN")
 		if type(envT) == "string" and envT ~= "" then
 			return envT
 		end
@@ -51,7 +51,7 @@ local function defaultTernExe(opts: any): string
 end
 
 local function safeAgentId(opts: any): string
-	local agent = (type(opts) == "table" and type(opts.agentId) == "string" and opts.agentId ~= "") and opts.agentId or "wb-omp"
+	local agent = (type(opts) == "table" and type(opts.agentId) == "string" and opts.agentId ~= "") and opts.agentId or "workstation-omp"
 	if string.match(agent, "^[A-Za-z0-9_%-]+$") == nil then
 		error("launcher: unsafe agentId '" .. tostring(agent) .. "'", 2)
 	end
@@ -117,7 +117,7 @@ function M.buildWarroomTabSpec(opts: any): { [any]: any }
 	local titleShort = type(o.shortTitle) == "string" and o.shortTitle ~= "" and string.sub(o.shortTitle, 1, 18) or ("#" .. string.sub(taskId, -6))
 	local leftLeaf = {
 		cwd = cwd,
-		launch = { block = "workbench.mission", args = { taskId }, cwd = cwd },
+		launch = { block = "workstation.mission", args = { taskId }, cwd = cwd },
 	}
 	local chatLaunch: { [string]: any } = { cwd = cwd }
 	if o.openChat ~= false then
@@ -131,7 +131,7 @@ function M.buildWarroomTabSpec(opts: any): { [any]: any }
 		[2] = { cwd = cwd, launch = { cwd = cwd } },
 	}
 	return {
-		name = "WB·" .. titleShort,
+		name = "WS·" .. titleShort,
 		cwd = cwd,
 		split = "right",
 		ratio = clampRatio(o.ratio, 0.4),
@@ -172,7 +172,7 @@ local function openPluginBlock(cx: any, taskId: any, how: any, optsTable: any): 
 	end
 	local h = VALID_HOW[how] and how or "tab"
 	local ok, res = pcall(function()
-		return cx:new_block("workbench.mission", argsForTask(taskId), h, optsTable)
+		return cx:new_block("workstation.mission", argsForTask(taskId), h, optsTable)
 	end)
 	return ok and res or nil
 end

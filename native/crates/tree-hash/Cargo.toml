@@ -1,11 +1,11 @@
 [package]
-name = "wb-tree-hash"
+name = "workstation-tree-hash"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "wb_tree_hash"
+name = "workstation_tree_hash"
 path = "src/lib.rs"
 
 

@@ -1,8 +1,8 @@
-// Real AppKit pixel verification for the seven Workbench color palettes (3 light + 4 dark),
+// Real AppKit pixel verification for the seven Workstation color palettes (3 light + 4 dark),
 // plus cross-instance persistence via the isolated theme storage file.
 import { open, test } from "nsh/test";
 
-const SHOTS = (process.env as Record<string, string>).WB_NSH_THEME_SHOTS || "/tmp/wb-theme-shots";
+const SHOTS = (process.env as Record<string, string>).WORKSTATION_NSH_THEME_SHOTS || "/tmp/workstation-theme-shots";
 
 test("01 seven theme presets (light skins + dark skins) switch live in NSH", async () => {
   const app = await open("..", { width: 1480, height: 940, colorScheme: "dark" });

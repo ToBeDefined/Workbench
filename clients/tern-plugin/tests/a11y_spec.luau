@@ -1,5 +1,5 @@
 --!nonstrict
--- Automated Luau DOM accessibility test suite for Tern Workbench plugin.
+-- Automated Luau DOM accessibility test suite for Tern Workstation plugin.
 -- Renders the shell (ui.luau), all 8 tab views, sidebar mount, and Omni modal (omni.luau)
 -- through shared.createFakeUi() and asserts WCAG 2.2 Level A / AA structural invariants.
 
@@ -240,9 +240,9 @@ for _, tab in ipairs(ALL_TABS) do
 	assertOrderedHeadings(fake, "shell:" .. tab, true)
 
 	-- Shell brand h1 and nav landmark + aria-current="page"
-	eq(fake.nodes["wb-brand-title"].tag, "h1", "shell:" .. tab .. " wb-brand-title is h1")
-	eq(fake.nodes["wb-rail"].tag, "nav", "shell:" .. tab .. " wb-rail is nav")
-	truthy(fake.nodes["wb-rail"].attrs["aria-label"] ~= nil and fake.nodes["wb-rail"].attrs["aria-label"] ~= "", "shell:" .. tab .. " wb-rail has aria-label")
+	eq(fake.nodes["workstation-brand-title"].tag, "h1", "shell:" .. tab .. " workstation-brand-title is h1")
+	eq(fake.nodes["workstation-rail"].tag, "nav", "shell:" .. tab .. " workstation-rail is nav")
+	truthy(fake.nodes["workstation-rail"].attrs["aria-label"] ~= nil and fake.nodes["workstation-rail"].attrs["aria-label"] ~= "", "shell:" .. tab .. " workstation-rail has aria-label")
 	for _, otherTab in ipairs(ALL_TABS) do
 		local navNode = fake.nodes["tab-" .. otherTab]
 		truthy(navNode ~= nil, "shell:" .. tab .. " nav item exists: " .. otherTab)
@@ -367,10 +367,10 @@ do
 	assertOrderedHeadings(fakeOmni, "omni", true)
 
 	-- Dialog semantics
-	local root = fakeOmni.nodes["wb-omni-root"]
-	eq(root.attrs["role"], "dialog", "wb-omni-root role=dialog")
-	eq(root.attrs["aria-modal"], "true", "wb-omni-root aria-modal=true")
-	eq(root.attrs["aria-labelledby"], "omni-title", "wb-omni-root aria-labelledby=omni-title")
+	local root = fakeOmni.nodes["workstation-omni-root"]
+	eq(root.attrs["role"], "dialog", "workstation-omni-root role=dialog")
+	eq(root.attrs["aria-modal"], "true", "workstation-omni-root aria-modal=true")
+	eq(root.attrs["aria-labelledby"], "omni-title", "workstation-omni-root aria-labelledby=omni-title")
 	eq(fakeOmni.nodes["omni-title"].tag, "h1", "omni-title is h1")
 	eq(fakeOmni.nodes["omni-title"].attrs["id"], "omni-title", "omni-title id=omni-title")
 
