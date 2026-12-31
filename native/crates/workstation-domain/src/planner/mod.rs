@@ -13,7 +13,7 @@ pub use diff::{
     diff_workflow_specs, exec_params_changed,
 };
 pub use plan_apply::plan_apply_spec;
-pub use plan_mutate::plan_graph_mutation;
+pub use plan_mutate::{NodePatch, plan_graph_mutation};
 
 use crate::graph::dedup_strings;
 use crate::{DomainError, WorkflowSpec};
