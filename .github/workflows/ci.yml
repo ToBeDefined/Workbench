@@ -123,3 +123,110 @@ jobs:
           else
             bash scripts/verify.sh --ci
           fi
+
+  coverage:
+    name: Rust coverage gates (Linux)
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_LLVM_COV_VERSION: '0.9.4'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install llvm-tools-preview
+        run: |
+          rustup component add llvm-tools-preview
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo-llvm-cov binary
+        id: cache-llvm-cov
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: cargo-llvm-cov-${{ runner.os }}-${{ runner.arch }}-v${{ env.CARGO_LLVM_COV_VERSION }}
+
+      - name: Install cargo-llvm-cov
+        if: steps.cache-llvm-cov.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cargo/bin"
+          curl -fsSL \
+            "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xzf - -C "$HOME/.cargo/bin"
+          chmod +x "$HOME/.cargo/bin/cargo-llvm-cov"
+
+      - name: Verify cargo-llvm-cov
+        run: cargo llvm-cov --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+          workspaces: |
+            native
+            apps/desktop
+          cache-on-failure: true
+
+      - name: Run cargo-llvm-cov and enforce line-coverage floors
+        run: bash scripts/coverage.sh --ci
+
+      - name: Upload LCOV coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage-lcov
+          path: |
+            coverage/lcov.info
+            coverage/summary.md
+          if-no-files-found: ignore
+
+  desktop-e2e:
+    name: Desktop headless E2E (macOS)
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      NSH_CLI_VERSION: 'v0.11.1'
+      NSH_GALLERY_DIR: /tmp/workstation-nsh-gallery
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            apps/desktop
+          cache-on-failure: true
+
+      - name: Fetch Cargo dependencies for offline guards
+        run: |
+          cargo fetch --manifest-path native/Cargo.toml --locked
+          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
+
+      - name: Cache pinned nsh CLI binary
+        uses: actions/cache@v4
+        with:
+          path: .workbench-local/tools/nsh-0.11.1
+          key: nsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}
+
+      - name: Install pinned nsh CLI
+        run: bash apps/desktop/scripts/setup-nsh-cli.sh
+
+      - name: Run headless NSH desktop E2E suites and screenshot assertions
+        run: |
+          NSH_BIN="$PWD/.workbench-local/tools/nsh-0.11.1/nsh/bin/nsh" \
+            bash apps/desktop/scripts/verify-e2e.sh "$NSH_GALLERY_DIR"
+
+      - name: Upload desktop E2E gallery screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-e2e-gallery
+          path: ${{ env.NSH_GALLERY_DIR }}
+          if-no-files-found: ignore

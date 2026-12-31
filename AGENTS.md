@@ -62,7 +62,7 @@ make test           # Build + architecture guards + workspace tests + Tern plugi
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
 make e2e            # Run macOS AppKit headless E2E gallery suite (requires pinned nsh CLI)
-make coverage       # Run cargo-llvm-cov summary on pure core crates (requires cargo-llvm-cov)
+make coverage       # Run cargo-llvm-cov across native/ + workstation-desktop-core with CI line floors
 ```
 
 Additional verification flags on `scripts/verify.sh`:
@@ -87,7 +87,7 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 
 ## Local CI Parity (`.github/workflows/ci.yml`)
 
-`.github/workflows/ci.yml` (`native-ci`) runs a fast-fail Linux `preflight` job (`ubuntu-latest`) followed by `native-and-desktop` (`macos-26`), mapping directly to the local commands below:
+`.github/workflows/ci.yml` (`native-ci`) runs a fast-fail Linux `preflight` job (`ubuntu-latest`) followed in parallel by `native-and-desktop` (`macos-26`), `coverage` (`ubuntu-latest`), and `desktop-e2e` (`macos-26`), mapping directly to the local commands below:
 
 ```bash
 # 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
