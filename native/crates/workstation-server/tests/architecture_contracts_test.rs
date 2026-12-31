@@ -417,6 +417,9 @@ async fn app_service_agent_force_policy_and_task_done_payload_shape() {
         "applyGraphRequest",
         "workflowDiffRequest",
         "mergeConflict",
+        "capabilityManifest",
+        "capabilityDescriptor",
+        "driverDescriptor",
     ] {
         assert!(
             schemas.get(key).map(|v| !v.is_null()).unwrap_or(false),
@@ -424,4 +427,84 @@ async fn app_service_agent_force_policy_and_task_done_payload_shape() {
             key
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn system_capabilities_rpc_reports_modules_and_drivers_over_uds() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixStream;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let fake_omp = tmp.path().join("fake-omp");
+    std::fs::write(&fake_omp, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_omp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let sock = tmp.path().join("workstation.sock");
+    let cfg = workstation_server::ServerConfig {
+        home: tmp.path().to_path_buf(),
+        socket_path: sock.clone(),
+        omp_bin: Some(fake_omp.to_string_lossy().into_owned()),
+        wss_bind: None,
+        wss_plain_loopback: false,
+        remote_enabled: false,
+        tls_cert: None,
+        tls_key: None,
+        public_base_url: None,
+        totp_secret_hex: None,
+        allowed_workspace_roots: vec![],
+        xcrun_bin: None,
+        adb_bin: None,
+        baguette_bin: None,
+    };
+    let handle = workstation_server::server::start_server(cfg).await.unwrap();
+
+    let stream = UnixStream::connect(&sock).await.unwrap();
+    let (r, mut w) = tokio::io::split(stream);
+    let mut lines = BufReader::new(r).lines();
+
+    let req = json!({ "id": "cap-1", "method": "system.capabilities", "params": {} });
+    w.write_all(format!("{}\n", req).as_bytes()).await.unwrap();
+    let line = lines.next_line().await.unwrap().unwrap();
+    let resp: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(resp["id"], json!("cap-1"));
+    assert!(resp.get("error").is_none(), "unexpected error: {resp}");
+
+    let manifest: workstation_protocol::CapabilityManifest =
+        serde_json::from_value(resp["result"].clone()).expect("decode CapabilityManifest");
+    assert_eq!(manifest.schema_version, 1);
+    assert_eq!(manifest.protocol_version, 1);
+    assert_eq!(manifest.engine, "rust-workstation-server");
+    for cap in ["system", "task", "workflow", "mobile", "gitops"] {
+        assert!(manifest.has_capability(cap), "missing capability {cap}");
+    }
+    assert!(manifest.supports_method("system.capabilities"));
+    assert!(manifest.supports_method("workflow.applySpec"));
+    assert!(manifest.supports_method("driver.list"));
+
+    let omp = manifest.driver("omp-rpc").expect("omp-rpc driver");
+    assert!(omp.available);
+    assert_eq!(
+        omp.binary_path.as_deref(),
+        Some(fake_omp.to_string_lossy().as_ref())
+    );
+    let acp = manifest.driver("acp-v1").expect("acp alias lookup");
+    assert_eq!(acp.id, "acp");
+    assert!(acp.available);
+
+    // Also verify driver.list stays backwards-compatible and registry-backed
+    let req2 = json!({ "id": "drv-1", "method": "driver.list", "params": {} });
+    w.write_all(format!("{}\n", req2).as_bytes()).await.unwrap();
+    let line2 = lines.next_line().await.unwrap().unwrap();
+    let resp2: Value = serde_json::from_str(&line2).unwrap();
+    let drivers = resp2["result"]["drivers"].as_array().unwrap();
+    assert_eq!(drivers.len(), 2);
+    assert_eq!(drivers[0]["kind"], json!("omp-rpc"));
+    assert_eq!(drivers[0]["available"], json!(true));
+    assert_eq!(drivers[1]["kind"], json!("acp-v1"));
+
+    handle.shutdown().await;
 }

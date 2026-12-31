@@ -38,6 +38,18 @@ impl RpcCapabilityModule for TaskCapability {
         "task"
     }
 
+    fn display_name(&self) -> &'static str {
+        "Task & Gate Runtime"
+    }
+
+    fn description(&self) -> &'static str {
+        "Task lifecycle, prompts, approval gates, checkpoints, and driver handoff"
+    }
+
+    fn required_scopes(&self) -> &'static [&'static str] {
+        &["task:read", "task:submit", "gate:read", "gate:resolve"]
+    }
+
     fn methods(&self) -> &'static [&'static str] {
         METHODS
     }

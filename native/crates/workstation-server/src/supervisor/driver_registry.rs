@@ -20,6 +20,43 @@ pub trait AgentDriver: Send + Sync {
     /// Canonical driver kind written into `SpawnDriverSpec` (e.g. `"omp-rpc"`, `"acp"`).
     fn canonical_kind(&self) -> &'static str;
 
+    /// Human-readable label shown to clients.
+    fn display_label(&self) -> &'static str {
+        self.canonical_kind()
+    }
+
+    /// Alternate driver kind identifiers accepted by this driver (e.g. `"acp-v1"`).
+    fn aliases(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Feature/capability tags advertised by this driver.
+    fn capabilities(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Whether callers can supply a custom executable override for this driver.
+    fn supports_custom_command(&self) -> bool {
+        false
+    }
+
+    /// Builds a typed `DriverDescriptor` reflecting runtime availability on the host.
+    fn describe(&self, _default_omp_bin: Option<&str>) -> workstation_protocol::DriverDescriptor {
+        workstation_protocol::DriverDescriptor {
+            id: self.canonical_kind().to_string(),
+            label: self.display_label().to_string(),
+            aliases: self.aliases().iter().map(|s| (*s).to_string()).collect(),
+            available: true,
+            binary_path: None,
+            capabilities: self
+                .capabilities()
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            supports_custom_command: self.supports_custom_command(),
+        }
+    }
+
     /// Returns true if this driver handles the requested `driver_kind` string.
     fn matches_kind(&self, requested_kind: &str) -> bool;
 
@@ -40,6 +77,35 @@ struct OmpRpcDriver;
 impl AgentDriver for OmpRpcDriver {
     fn canonical_kind(&self) -> &'static str {
         "omp-rpc"
+    }
+
+    fn display_label(&self) -> &'static str {
+        "omp RPC (主力)"
+    }
+
+    fn capabilities(&self) -> &'static [&'static str] {
+        &["streaming", "steer", "interrupt", "workflow", "session"]
+    }
+
+    fn supports_custom_command(&self) -> bool {
+        true
+    }
+
+    fn describe(&self, default_omp_bin: Option<&str>) -> workstation_protocol::DriverDescriptor {
+        let omp = drivers::resolve_omp_bin(default_omp_bin);
+        workstation_protocol::DriverDescriptor {
+            id: self.canonical_kind().to_string(),
+            label: self.display_label().to_string(),
+            aliases: self.aliases().iter().map(|s| (*s).to_string()).collect(),
+            available: omp.is_ok(),
+            binary_path: omp.ok(),
+            capabilities: self
+                .capabilities()
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            supports_custom_command: self.supports_custom_command(),
+        }
     }
 
     fn matches_kind(&self, requested_kind: &str) -> bool {
@@ -76,6 +142,22 @@ struct AcpDriver;
 impl AgentDriver for AcpDriver {
     fn canonical_kind(&self) -> &'static str {
         "acp"
+    }
+
+    fn display_label(&self) -> &'static str {
+        "通用 ACP stdio Agent"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["acp-v1"]
+    }
+
+    fn capabilities(&self) -> &'static [&'static str] {
+        &["stdio", "custom_command", "workflow", "session"]
+    }
+
+    fn supports_custom_command(&self) -> bool {
+        true
     }
 
     fn matches_kind(&self, requested_kind: &str) -> bool {
@@ -155,6 +237,16 @@ impl AgentDriverRegistry {
 
     pub fn registered_kinds(&self) -> Vec<&'static str> {
         self.drivers.iter().map(|d| d.canonical_kind()).collect()
+    }
+
+    pub fn describe_drivers(
+        &self,
+        default_omp_bin: Option<&str>,
+    ) -> Vec<workstation_protocol::DriverDescriptor> {
+        self.drivers
+            .iter()
+            .map(|d| d.describe(default_omp_bin))
+            .collect()
     }
 }
 
@@ -445,5 +537,24 @@ mod tests {
         assert_eq!(reg.resolve("acp").canonical_kind(), "acp");
         assert_eq!(reg.resolve("acp:claude-code-acp").canonical_kind(), "acp");
         assert_eq!(reg.resolve("unknown-fallback").canonical_kind(), "omp-rpc");
+    }
+
+    #[test]
+    fn describe_drivers_reports_metadata_and_availability() {
+        let reg = AgentDriverRegistry::default_registry();
+        let descs = reg.describe_drivers(Some("/nonexistent/omp-binary-for-test"));
+        assert_eq!(descs.len(), 2);
+
+        let omp = descs.iter().find(|d| d.id == "omp-rpc").expect("omp-rpc");
+        assert!(!omp.available);
+        assert!(omp.binary_path.is_none());
+        assert!(omp.supports_custom_command);
+        assert!(omp.capabilities.iter().any(|c| c == "streaming"));
+
+        let acp = descs.iter().find(|d| d.id == "acp").expect("acp");
+        assert!(acp.available);
+        assert!(acp.aliases.iter().any(|a| a == "acp-v1"));
+        assert!(acp.supports_custom_command);
+        assert!(acp.capabilities.iter().any(|c| c == "stdio"));
     }
 }

@@ -586,13 +586,11 @@ fn agent_fields(st: Store) -> View {
                 .flex_col()
                 .gap(px(5.0))
                 .child(field_label("驱动 Harness（driverKind）"))
-                .child(k::select_pills(
-                    &[
-                        ("", "继承"),
-                        ("omp-rpc", "omp"),
-                        ("acp:claude", "Claude"),
-                        ("acp:codex", "Codex"),
-                    ],
+                .child(k::select_pills_dynamic(
+                    {
+                        let c = st.clone();
+                        move || c.studio_driver_options(true)
+                    },
                     s.sel_driver_kind,
                     {
                         let c = st.clone();

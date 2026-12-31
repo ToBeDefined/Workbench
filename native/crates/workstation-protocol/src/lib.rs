@@ -1,8 +1,10 @@
+pub mod capability;
 pub mod dto;
 pub mod error;
 pub mod event;
 pub mod patch;
 
+pub use capability::{CapabilityDescriptor, CapabilityManifest, DriverDescriptor};
 pub use dto::{
     ApplyGraphRequest, CheckpointRecord, GateChoice, GetGraphResp, NodeViewDto, NodeViewRuntime,
     SaveLayoutRequest, SaveLayoutResponse, TemplateInput, TemplateListQuery, ValidationIssue,
