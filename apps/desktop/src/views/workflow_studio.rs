@@ -11,7 +11,7 @@ pub(crate) fn dyn_btn(
     kind: k::BtnKind,
     test_id: &str,
     on_press: impl Fn() + 'static,
-) -> View {
+) -> nsh_base::ButtonElement {
     let base_bg = match kind {
         k::BtnKind::Primary => t::accent(),
         k::BtnKind::Secondary => t::btn_sec(),
@@ -40,7 +40,7 @@ pub(crate) fn dyn_btn(
         k::BtnKind::Danger => t::bad().opacity(0.25),
         k::BtnKind::Ok => t::ok().opacity(0.28),
     };
-    view()
+    k::interactive_row(test_id, on_press)
         .flex_row()
         .items_center()
         .justify_center()
@@ -52,13 +52,10 @@ pub(crate) fn dyn_btn(
         .bg(base_bg)
         .border(px(1.0))
         .border_color(bd)
-        .cursor_pointer()
         .transition_all()
         .duration(150.0)
         .hover(move |s| s.bg(hover_bg))
         .active(|s| s.scale(0.98))
-        .on_press(move || on_press())
-        .test_id_if(test_id)
         .child(
             text(label)
                 .text_size(px(11.5))
@@ -66,16 +63,6 @@ pub(crate) fn dyn_btn(
                 .text_color(fg)
                 .number_of_lines(1),
         )
-}
-
-pub(crate) trait TestIdOpt: Sized {
-    fn test_id_if(self, id: &str) -> Self;
-}
-
-impl TestIdOpt for View {
-    fn test_id_if(self, id: &str) -> Self {
-        if id.is_empty() { self } else { self.test_id(id) }
-    }
 }
 
 pub(crate) fn studio_input(
@@ -106,7 +93,7 @@ pub(crate) fn studio_input(
         .border_color(t::border())
         .transition_all()
         .duration(140.0)
-        .focus(|s| s.border_color(t::accent()).ring(px(2.0)).ring_color(t::accent().opacity(0.2)))
+        .focus(|s| s.border_color(t::focus_ring()).ring(px(2.0)).ring_color(t::focus_ring()))
         .test_id(test_id)
 }
 
@@ -308,14 +295,12 @@ fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                             let c = st.clone(); move || c.studio_zoom_step(0.9)
                         }))
                         .child(
-                            view()
-                                .px(px(6.0))
-                                .cursor_pointer()
-                                .test_id("btn-studio-zoom-reset")
-                                .on_press({
-                                    let c = st.clone(); move || c.studio_zoom_reset()
-                                })
-                                .child(
+                            k::interactive_row("btn-studio-zoom-reset", {
+                                let c = st.clone();
+                                move || c.studio_zoom_reset()
+                            })
+                            .px(px(6.0))
+                            .child(
                                     text({
                                         let sig = sw.zoom;
                                         move || k::sh(format!("{}%", (sig.get() * 100.0).round() as i32))
@@ -483,7 +468,7 @@ fn category_zh(cat: &str) -> &'static str {
 }
 
 fn left_panel(st: Store, window_id: &str) -> View {
-    let quick_btn = |label: &str, kind: &str, tid: &str, stc: Store| -> View {
+    let quick_btn = |label: &str, kind: &str, tid: &str, stc: Store| -> nsh_base::ButtonElement {
         let k_s = kind.to_string();
         dyn_btn(label.to_string(), k::BtnKind::Secondary, tid, move || stc.studio_add_node_of_kind(&k_s))
     };
@@ -560,29 +545,30 @@ fn left_panel(st: Store, window_id: &str) -> View {
         )
 }
 
-fn cat_chip(val: &str, label: &str, st: Store) -> View {
+fn cat_chip(val: &str, label: &str, st: Store) -> nsh_base::ButtonElement {
     let v = val.to_string();
     let v_bg = val.to_string();
     let v_bd = val.to_string();
     let v_tx = val.to_string();
+    let v_sel = val.to_string();
     let cat = st.wf_studio.tpl_category;
-    view()
-        .px(px(8.0))
-        .py(px(3.5))
-        .rounded(px(7.0))
-        .cursor_pointer()
-        .bg(move || if cat.get() == v_bg { t::seg_active() } else { t::hover_tint(0.0) })
-        .border(px(1.0))
-        .border_color(move || if cat.get() == v_bd { t::accent().opacity(0.5) } else { t::hairline() })
-        .test_id(&format!("studio-cat-filter-{}", val))
-        .on_press(move || st.studio_set_tpl_category(&v))
-        .child(
-            text(label.to_string())
-                .text_size(px(10.8))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || if cat.get() == v_tx { t::accent_soft() } else { t::text_muted() })
-                .number_of_lines(1),
-        )
+    k::interactive_row(&format!("studio-cat-filter-{}", val), move || {
+        st.studio_set_tpl_category(&v)
+    })
+    .px(px(8.0))
+    .py(px(3.5))
+    .rounded(px(7.0))
+    .selected(move || cat.get() == v_sel)
+    .bg(move || if cat.get() == v_bg { t::seg_active() } else { t::hover_tint(0.0) })
+    .border(px(1.0))
+    .border_color(move || if cat.get() == v_bd { t::accent().opacity(0.5) } else { t::hairline() })
+    .child(
+        text(label.to_string())
+            .text_size(px(10.8))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || if cat.get() == v_tx { t::accent_soft() } else { t::text_muted() })
+            .number_of_lines(1),
+    )
 }
 
 fn tpl_library_view(st: Store, window_id: &str) -> View {
@@ -690,17 +676,19 @@ fn tpl_card(st: Store, t: WorkflowTemplateSummary, window_id: &str) -> View {
         .transition_colors()
         .duration(140.0)
         .child(
-            view()
-                .flex_col()
-                .gap(px(5.0))
-                .p(px(10.0))
-                .cursor_pointer()
-                .test_id(&format!("studio-tpl-card-{}", tid))
-                .on_press({
-                    let c = st.clone();
-                    let w = win_for_open.clone(); move || { c.studio_set_window_hint(&w); c.studio_request_open_template(&tid_open) }
-                })
-                .child(
+            k::interactive_row(&format!("studio-tpl-card-{}", tid), {
+                let c = st.clone();
+                let w = win_for_open.clone();
+                move || {
+                    c.studio_set_window_hint(&w);
+                    c.studio_request_open_template(&tid_open)
+                }
+            })
+            .w_full()
+            .flex_col()
+            .gap(px(5.0))
+            .p(px(10.0))
+            .child(
                     view()
                         .flex_row()
                         .items_center()
@@ -773,28 +761,31 @@ fn pattern_library_view(st: Store) -> View {
     let comp_card = |title: &str, desc: &str, kind: &str, tone: &str, stc: Store| -> View {
         let ks = kind.to_string();
         view()
-            .flex_row()
-            .items_center()
-            .gap(px(9.0))
-            .p(px(10.0))
-            .rounded(px(10.0))
-            .bg(t::card())
-            .border(px(1.0))
-            .border_color(t::border())
-            .cursor_pointer()
-            .test_id(&format!("studio-palette-card-{}", kind))
             .drag_value(DragValue::new(kind.to_string()))
-            .on_press(move || stc.studio_add_node_of_kind(&ks))
-            .child(k::dot_tone(tone, 10.0))
             .child(
-                view()
-                    .flex_1()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(k::text_label(title.to_string(), 12.0, t::text()))
-                    .child(k::text_label(desc.to_string(), 10.5, t::text_muted())),
+                k::interactive_row(&format!("studio-palette-card-{}", kind), move || {
+                    stc.studio_add_node_of_kind(&ks)
+                })
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(9.0))
+                .p(px(10.0))
+                .rounded(px(10.0))
+                .bg(t::card())
+                .border(px(1.0))
+                .border_color(t::border())
+                .child(k::dot_tone(tone, 10.0))
+                .child(
+                    view()
+                        .flex_1()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(k::text_label(title.to_string(), 12.0, t::text()))
+                        .child(k::text_label(desc.to_string(), 10.5, t::text_muted())),
+                )
+                .child(k::pill("+", "accent")),
             )
-            .child(k::pill("+", "accent"))
     };
 
     let pat_card = |title: &str, desc: &str, pid: &str, tid: &str, stc: Store| -> View {
@@ -1382,9 +1373,18 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
         .left(move || px(item.get().sx))
         .top(move || px(item.get().sy))
         .w(move || px(item.get().sw))
-        .h(move || px(item.get().sh));
+        .h(move || px(item.get().sh))
+        .on_press_down({
+            let stc = st.clone();
+            let nid = id.clone();
+            move |e: &PressEvent| stc.studio_begin_node_drag(&nid, e.page_position.x.0 as f64, e.page_position.y.0 as f64)
+        });
 
-    let inner_card = view()
+    let inner_card = k::interactive_row(&format!("studio-node-{}", id), {
+        let stc = st.clone();
+        let nid = id.clone();
+        move || stc.studio_node_press(&nid)
+    })
         .relative()
         .w_full()
         .h_full()
@@ -1401,18 +1401,7 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
             else { t::border() }
         })
         .shadow_sm()
-        .cursor_pointer()
-        .test_id(&format!("studio-node-{}", id))
-        .on_press({
-            let stc = st.clone();
-            let nid = id.clone();
-            move || stc.studio_node_press(&nid)
-        })
-        .on_press_down({
-            let stc = st.clone();
-            let nid = id.clone();
-            move |e: &PressEvent| stc.studio_begin_node_drag(&nid, e.page_position.x.0 as f64, e.page_position.y.0 as f64)
-        })
+        .selected(move || item.get().selected)
         // Left kind color bar (inside rounded card, non-interactive).
         .child(
             view()
@@ -1527,19 +1516,16 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     // Ports positioned so their centers sit exactly on the card's left/right edge midpoints.
     let _ = kind_tone;
 
-    let port_in = view()
+    let port_in = k::icon_btn("输入连接端口", &format!("studio-port-in-{}", id_in), {
+        let stc = st.clone();
+        move || stc.studio_port_in_press(&id_in)
+    })
         .absolute()
         .left(px(-11.0))
         .top(move || px(item.get().sh * 0.5 - 11.0))
         .size(px(22.0))
         .items_center()
         .justify_center()
-        .cursor_pointer()
-        .test_id(&format!("studio-port-in-{}", id_in))
-        .on_press({
-            let stc = st.clone();
-            move || stc.studio_port_in_press(&id_in)
-        })
         .child(
             view()
                 .size(px(11.0))
@@ -1549,19 +1535,16 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                 .border_color(t::accent()),
         );
 
-    let port_out = view()
+    let port_out = k::icon_btn("输出连接端口", &format!("studio-port-out-{}", id_out), {
+        let stc = st.clone();
+        move || stc.studio_port_out_press(&id_out)
+    })
         .absolute()
         .right(px(-11.0))
         .top(move || px(item.get().sh * 0.5 - 11.0))
         .size(px(22.0))
         .items_center()
         .justify_center()
-        .cursor_pointer()
-        .test_id(&format!("studio-port-out-{}", id_out))
-        .on_press({
-            let stc = st.clone();
-            move || stc.studio_port_out_press(&id_out)
-        })
         .child(
             view()
                 .size(move || px(if item.get().connect_src { 14.0 } else { 11.0 }))
@@ -2122,13 +2105,14 @@ fn deps_fields(st: Store) -> View {
                 let dep_bd = dep_id.clone();
                 let dep_tx = dep_id.clone();
                 let s = st_items.wf_studio.clone();
-                view()
+                k::interactive_row(&format!("studio-dep-chip-{}", dep_id), {
+                    let stc = st_items.clone();
+                    move || stc.studio_toggle_selected_dep(&item.get().0)
+                })
                     .px(px(8.0))
                     .py(px(4.0))
                     .rounded(px(7.0))
                     .border(px(1.0))
-                    .cursor_pointer()
-                    .test_id(&format!("studio-dep-chip-{}", dep_id))
                     .bg(move || {
                         let cur = s.selected_node.get();
                         let active = s.nodes.get().iter().any(|n| n.id == cur && n.depends_on.contains(&dep_bg));
@@ -2138,10 +2122,6 @@ fn deps_fields(st: Store) -> View {
                         let cur = s.selected_node.get();
                         let active = s.nodes.get().iter().any(|n| n.id == cur && n.depends_on.contains(&dep_bd));
                         if active { t::accent() } else { t::border() }
-                    })
-                    .on_press({
-                        let stc = st_items.clone();
-                        move || stc.studio_toggle_selected_dep(&item.get().0)
                     })
                     .child(
                         text(format!("{} ({})", dep_lbl, dep_id))

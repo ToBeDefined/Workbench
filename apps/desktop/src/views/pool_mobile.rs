@@ -392,10 +392,13 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                             );
                             let dur = format!("{} ms", r.duration_ms);
                             let summary = crate::timeline::truncate_chars(&r.summary, 56);
-                            view()
+                            let st_sel = st_rows.clone();
+                            let idx_sel = idx_v;
+                            k::interactive_row("", move || st_r.select_mobile_run(idx_v, from_all))
+                                .w_full()
                                 .p(px(10.0))
                                 .rounded(px(10.0))
-                                .cursor_pointer()
+                                .selected(move || st_sel.mobile_sel_run.get() == idx_sel)
                                 .bg(move || {
                                     if st_bg.mobile_sel_run.get() == idx_bg {
                                         t::chip_bg()
@@ -403,7 +406,6 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                                         t::card_alt()
                                     }
                                 })
-                                .on_press(move || st_r.select_mobile_run(idx_v, from_all))
                                 .flex_col()
                                 .gap(px(4.0))
                                 .child(
@@ -503,19 +505,17 @@ fn screenshot_strip(st: Store) -> View {
                     let st_c = st_row.clone();
                     let i = idx.get();
                     let label = format!("截图 {}", i + 1);
-                    view()
-                        .px(px(8.0))
-                        .py(px(4.0))
-                        .rounded(px(7.0))
-                        .bg(t::card_alt())
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t::muted()))
-                        .on_press(move || {
-                            let path = p.get();
-                            st_c.select_mobile_shot(&path);
-                        })
-                        .child(k::text_label(label, 10.5, t::text_sec()))
-                        .into_element()
+                    k::interactive_row("", move || {
+                        let path = p.get();
+                        st_c.select_mobile_shot(&path);
+                    })
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(7.0))
+                    .bg(t::card_alt())
+                    .hover(|s| s.bg(t::muted()))
+                    .child(k::text_label(label, 10.5, t::text_sec()))
+                    .into_element()
                 },
             )),
         ))

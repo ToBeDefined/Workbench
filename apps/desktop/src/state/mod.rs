@@ -1,7 +1,9 @@
+use crate::config::DesktopConfig;
 use crate::dpop::{DPoPKey, default_dpop_dir};
 use crate::pty::PtySession;
 use crate::rpc::{
-    PushCallback, RpcError, RpcTransport, StatusCallback, UdsClient, WsClient, call_typed,
+    ErrorCallback, PushCallback, RpcError, RpcTransport, StatusCallback, UdsClient, WsClient,
+    call_typed,
 };
 use crate::timeline::{build_mobile_steps_from_text, build_timeline, split_verify_commands};
 use crate::types::*;
@@ -51,6 +53,7 @@ pub struct StoreInfra {
     pub started: AtomicBool,
     pub intervals_started: AtomicBool,
     pub conn_epoch: AtomicU64,
+    pub transport_gen: AtomicU64,
     pub domain_sub_epoch: AtomicU64,
     pub stream_sub_keys: Mutex<std::collections::HashSet<String>>,
     pub last_poll_ms: AtomicU64,
@@ -80,6 +83,7 @@ pub struct Store {
     pub conn_mode: Signal<String>,
     pub conn_endpoint: Signal<String>,
     pub active_scopes: Signal<String>,
+    pub last_conn_error: Signal<String>,
     pub notice: Signal<String>,
     pub notice_tone: Signal<String>,
     pub notice_seq: Signal<u64>,
@@ -159,6 +163,7 @@ pub struct Store {
     pub composer_open: Signal<bool>,
     pub launch_goal: Signal<String>,
     pub launch_cwd: Signal<String>,
+    pub recent_repos: Signal<Vec<String>>,
     pub launch_verify: Signal<String>,
     pub launch_protected: Signal<String>,
     pub launch_mode: Signal<String>,
@@ -215,6 +220,10 @@ pub struct Store {
     pub remote_token: Signal<String>,
     pub remote_ca_path: Signal<String>,
     pub remote_insecure: Signal<bool>,
+    pub doctor_report: Signal<Option<DoctorReport>>,
+    pub doctor_health: Signal<Option<SystemHealth>>,
+    pub doctor_error: Signal<String>,
+    pub doctor_busy: Signal<bool>,
     pub dpop_jwk: Signal<String>,
     pub dpop_jkt: Signal<String>,
     pub mint_preset: Signal<String>,
@@ -252,7 +261,17 @@ impl Store {
             DPoPKey::load_or_create(&default_dpop_dir())
                 .unwrap_or_else(|_| DPoPKey::from_seed([9u8; 32])),
         );
-        let local_socket = socket.unwrap_or_else(default_local_socket);
+        let persisted = DesktopConfig::load_default();
+        let env_socket_override = ["WORKSTATION_CORE_SOCKET"]
+            .iter()
+            .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()));
+        let local_socket = if env_socket_override.is_some() {
+            socket.unwrap_or_else(default_local_socket)
+        } else if !persisted.local_socket_path.trim().is_empty() {
+            persisted.local_socket_path.clone()
+        } else {
+            socket.unwrap_or_else(default_local_socket)
+        };
         let dpop_jwk = dpop.public_jwk_json();
         let dpop_jkt = dpop.thumbprint();
         let infra = Arc::new(StoreInfra {
@@ -272,6 +291,7 @@ impl Store {
             started: AtomicBool::new(false),
             intervals_started: AtomicBool::new(false),
             conn_epoch: AtomicU64::new(1),
+            transport_gen: AtomicU64::new(1),
             domain_sub_epoch: AtomicU64::new(0),
             stream_sub_keys: Mutex::new(std::collections::HashSet::new()),
             last_poll_ms: AtomicU64::new(0),
@@ -298,6 +318,7 @@ impl Store {
             conn_mode: signal("uds".to_string()),
             conn_endpoint: signal(local_socket.clone()),
             active_scopes: signal("本机全权 (local UDS)".to_string()),
+            last_conn_error: signal(String::new()),
             notice: signal(String::new()),
             notice_tone: signal("info".to_string()),
             notice_seq: signal(0_u64),
@@ -377,6 +398,7 @@ impl Store {
             composer_open: signal(false),
             launch_goal: signal(String::new()),
             launch_cwd: signal(String::new()),
+            recent_repos: signal(persisted.recent_repos.clone()),
             launch_verify: signal(String::new()),
             launch_protected: signal(String::new()),
             launch_mode: signal("autonomy".to_string()),
@@ -429,10 +451,14 @@ impl Store {
             code_loading: signal(false),
 
             local_socket_input: signal(local_socket),
-            remote_url: signal(String::new()),
+            remote_url: signal(persisted.remote_url.clone()),
             remote_token: signal(String::new()),
-            remote_ca_path: signal(String::new()),
-            remote_insecure: signal(false),
+            remote_ca_path: signal(persisted.remote_ca_path.clone()),
+            remote_insecure: signal(persisted.remote_insecure),
+            doctor_report: signal(None),
+            doctor_health: signal(None),
+            doctor_error: signal(String::new()),
+            doctor_busy: signal(false),
             dpop_jwk: signal(dpop_jwk),
             dpop_jkt: signal(dpop_jkt),
             mint_preset: signal("operator".to_string()),
@@ -486,13 +512,16 @@ impl Store {
 
     pub fn start_engine_loops(&self) {
         self.start_intervals_only();
-        self.connect_local(&self.local_socket_path());
+        self.connect_local_with_persist(&self.local_socket_path(), false);
     }
 
     pub fn start_engine_loops_with(&self, transport: Arc<dyn RpcTransport>) {
         self.start_intervals_only();
+        self.infra.transport_gen.fetch_add(1, Ordering::SeqCst);
+        self.close_active_transports();
         self.infra.transport.lock().unwrap().replace(transport);
         self.connected.set(true);
+        self.last_conn_error.set(String::new());
         self.infra
             .last_dirty_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
@@ -531,8 +560,14 @@ impl Store {
             crate::store_logic::reduce_push_batch(events, &sel, &mut seq_guard)
         };
 
+        if let Some(err) = out.conn_error {
+            self.last_conn_error.set(err);
+        }
         if let Some(conn) = out.status_conn {
             self.connected.set(conn);
+            if conn {
+                self.last_conn_error.set(String::new());
+            }
         }
         if !out.text_delta.is_empty() {
             self.stream_text.update(|s| s.push_str(&out.text_delta));
@@ -541,6 +576,7 @@ impl Store {
             self.stream_text.set(String::new());
         }
         if out.opened {
+            self.connected.set(true);
             self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst);
             self.infra.stream_sub_keys.lock().unwrap().clear();
             self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);
@@ -655,12 +691,44 @@ impl Store {
                         "afterSeq": cursor,
                     });
                     if let Some(tr_b) = st.transport() {
+                        let st_err = st.clone();
                         rpc_spawn(async move {
-                            let _ = blocking(move || {
+                            match blocking(move || {
                                 tr_b.call("bridge.subscribe", params, Duration::from_secs(10))
                             })
-                            .await;
+                            .await
+                            {
+                                Ok(Ok(_)) => {}
+                                Ok(Err(e)) => {
+                                    log::warn!("bridge.subscribe failed (will retry on reconnect): {e}");
+                                    let _ = st_err.infra.domain_sub_epoch.compare_exchange(
+                                        epoch,
+                                        0,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    );
+                                }
+                                Err(e) => {
+                                    log::warn!("bridge.subscribe task error: {e}");
+                                    let _ = st_err.infra.domain_sub_epoch.compare_exchange(
+                                        epoch,
+                                        0,
+                                        Ordering::SeqCst,
+                                        Ordering::SeqCst,
+                                    );
+                                }
+                            }
                         });
+                    }
+                },
+            );
+            self.rpc_silent::<Value, _>(
+                "live.subscribe",
+                json!({"channel": "workstation_hub_push", "topic": "overview"}),
+                10,
+                |_st, res| {
+                    if let Err(e) = res {
+                        log::warn!("live.subscribe(overview) failed (will retry on reconnect): {e}");
                     }
                 },
             );
@@ -676,7 +744,7 @@ impl Store {
             if set.contains(&key) {
                 true
             } else {
-                set.insert(key);
+                set.insert(key.clone());
                 false
             }
         };
@@ -689,7 +757,12 @@ impl Store {
             "live.subscribe",
             json!({"channel": ch_name, "topic": topic}),
             10,
-            |_st, _res| {},
+            move |st, res| {
+                if let Err(e) = res {
+                    log::warn!("live.subscribe({topic}) failed: {e}");
+                    st.infra.stream_sub_keys.lock().unwrap().remove(&key);
+                }
+            },
         );
     }
 
@@ -697,7 +770,96 @@ impl Store {
         self.infra.local_socket.lock().unwrap().clone()
     }
 
+    fn close_active_transports(&self) {
+        let prev_transport = self.infra.transport.lock().unwrap().take();
+        let prev_local = self.infra.local_client.lock().unwrap().take();
+        if let Some(prev) = prev_transport {
+            prev.close();
+        }
+        if let Some(prev) = prev_local {
+            prev.close();
+        }
+    }
+
+    pub fn persist_connection_config(&self, mode: &str) {
+        let mut cfg = DesktopConfig::load_default();
+        cfg.transport_mode = if mode == "wss" {
+            "wss".to_string()
+        } else {
+            "uds".to_string()
+        };
+        cfg.local_socket_path = self.local_socket_path();
+        cfg.remote_url = self.remote_url.get().trim().to_string();
+        cfg.remote_ca_path = self.remote_ca_path.get().trim().to_string();
+        cfg.remote_insecure = self.remote_insecure.get();
+        cfg.recent_repos = self.recent_repos.get();
+        let _ = cfg.save_default();
+    }
+
+    pub fn most_recent_valid_repo(&self) -> Option<String> {
+        self.recent_repos
+            .get()
+            .into_iter()
+            .find(|p| !p.trim().is_empty() && std::path::Path::new(p.trim()).is_dir())
+    }
+
+    pub fn record_recent_repo(&self, path: &str) {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut cfg = DesktopConfig::load_default();
+        cfg.recent_repos = self.recent_repos.get();
+        cfg.record_recent_repo(trimmed);
+        self.recent_repos.set(cfg.recent_repos.clone());
+        let _ = cfg.save_default();
+    }
+
+    pub fn select_recent_repo(&self, path: &str) {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.launch_cwd.set(trimmed.to_string());
+        self.record_recent_repo(trimmed);
+    }
+
+    pub fn recent_repo_candidates(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for p in self.recent_repos.get() {
+            let t = p.trim();
+            if !t.is_empty() && !out.iter().any(|x| x == t) {
+                out.push(t.to_string());
+            }
+        }
+        for m in self.overview.get().missions {
+            let dir = if !m.effective_cwd.trim().is_empty() {
+                m.effective_cwd.trim()
+            } else {
+                m.cwd.trim()
+            };
+            if !dir.is_empty() && !out.iter().any(|x| x == dir) {
+                out.push(dir.to_string());
+            }
+        }
+        out.truncate(8);
+        out
+    }
+
+    pub fn retry_connection(&self) {
+        if self.conn_mode.get() == "wss" {
+            self.connect_remote();
+        } else {
+            let sock = self.local_socket_input.get();
+            self.connect_local(&sock);
+        }
+    }
+
     pub fn connect_local(&self, socket_path: &str) {
+        self.connect_local_with_persist(socket_path, true);
+    }
+
+    fn connect_local_with_persist(&self, socket_path: &str, persist: bool) {
         let path = if socket_path.trim().is_empty() {
             default_local_socket()
         } else {
@@ -705,26 +867,56 @@ impl Store {
         };
         *self.infra.local_socket.lock().unwrap() = path.clone();
         self.local_socket_input.set(path.clone());
+        *self.infra.last_seen_seq.lock().unwrap() = 0;
+        self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+        self.infra.stream_sub_keys.lock().unwrap().clear();
 
-        let tx = self.infra.push_tx.clone();
-        let tx_status = self.infra.push_tx.clone();
-        let tx_open = self.infra.push_tx.clone();
+        let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.close_active_transports();
+        self.connected.set(false);
+        self.last_conn_error.set(String::new());
+
+        let infra_push = Arc::clone(&self.infra);
+        let infra_status = Arc::clone(&self.infra);
+        let infra_open = Arc::clone(&self.infra);
+        let infra_err = Arc::clone(&self.infra);
         let push_cb: PushCallback = Arc::new(move |channel, data| {
-            let _ = tx.send((channel, data));
+            if infra_push.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_push.push_tx.send((channel, data));
+            }
         });
         let status_cb: StatusCallback = Arc::new(move |connected| {
-            let _ = tx_status.send(("workstation_nsh_status".to_string(), json!({"connected": connected})));
+            if infra_status.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_status.push_tx.send((
+                    "workstation_nsh_status".to_string(),
+                    json!({"connected": connected}),
+                ));
+            }
         });
         let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let _ = tx_open.send(("workstation_nsh_open".to_string(), json!({})));
+            if infra_open.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_open
+                    .push_tx
+                    .send(("workstation_nsh_open".to_string(), json!({})));
+            }
         });
-        let client = UdsClient::new(path.clone(), status_cb, push_cb, open_cb);
+        let error_cb: ErrorCallback = Arc::new(move |err| {
+            if infra_err.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_err
+                    .push_tx
+                    .send(("workstation_nsh_error".to_string(), json!({"error": err})));
+            }
+        });
+        let client = UdsClient::new_with_error(path.clone(), status_cb, push_cb, open_cb, error_cb);
         let tr: Arc<dyn RpcTransport> = client.clone();
         self.infra.local_client.lock().unwrap().replace(client);
         self.infra.transport.lock().unwrap().replace(tr);
         self.conn_mode.set("uds".to_string());
         self.conn_endpoint.set(path);
         self.active_scopes.set("本机全权 (local UDS)".to_string());
+        if persist {
+            self.persist_connection_config("uds");
+        }
         self.infra
             .last_dirty_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
@@ -736,10 +928,9 @@ impl Store {
         let raw_url = self.remote_url.get().trim().to_string();
         let token = self.remote_token.get().trim().to_string();
         if raw_url.is_empty() || token.is_empty() {
-            self.set_notice(
-                "远程连接需要填写 wss:// 地址与 Token（可点下方一键签发 Token）",
-                "warn",
-            );
+            let msg = "远程连接需要填写 wss:// 地址与 Token（可点下方一键签发 Token）";
+            self.last_conn_error.set(msg.to_string());
+            self.set_notice(msg, "warn");
             return;
         }
         let ca_path = self.remote_ca_path.get().trim().to_string();
@@ -749,24 +940,46 @@ impl Store {
             match std::fs::read(&ca_path) {
                 Ok(b) => Some(b),
                 Err(e) => {
-                    self.set_notice(format!("读取 CA 证书失败: {e}"), "bad");
+                    let msg = format!("读取 CA 证书失败: {e}");
+                    self.last_conn_error.set(msg.clone());
+                    self.set_notice(msg, "bad");
                     return;
                 }
             }
         };
-        let tx = self.infra.push_tx.clone();
-        let tx_status = self.infra.push_tx.clone();
-        let tx_open = self.infra.push_tx.clone();
+        let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let infra_push = Arc::clone(&self.infra);
+        let infra_status = Arc::clone(&self.infra);
+        let infra_open = Arc::clone(&self.infra);
+        let infra_err = Arc::clone(&self.infra);
         let push_cb: PushCallback = Arc::new(move |channel, data| {
-            let _ = tx.send((channel, data));
+            if infra_push.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_push.push_tx.send((channel, data));
+            }
         });
         let status_cb: StatusCallback = Arc::new(move |connected| {
-            let _ = tx_status.send(("workstation_nsh_status".to_string(), json!({"connected": connected})));
+            if infra_status.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_status.push_tx.send((
+                    "workstation_nsh_status".to_string(),
+                    json!({"connected": connected}),
+                ));
+            }
         });
         let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let _ = tx_open.send(("workstation_nsh_open".to_string(), json!({})));
+            if infra_open.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_open
+                    .push_tx
+                    .send(("workstation_nsh_open".to_string(), json!({})));
+            }
         });
-        match WsClient::new(
+        let error_cb: ErrorCallback = Arc::new(move |err| {
+            if infra_err.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_err
+                    .push_tx
+                    .send(("workstation_nsh_error".to_string(), json!({"error": err})));
+            }
+        });
+        match WsClient::new_with_error(
             &raw_url,
             &token,
             self.infra.dpop.clone(),
@@ -775,29 +988,45 @@ impl Store {
             status_cb,
             push_cb,
             open_cb,
+            error_cb,
         ) {
             Ok(ws) => {
+                self.close_active_transports();
+                self.connected.set(false);
+                self.last_conn_error.set(String::new());
                 self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
+                *self.infra.last_seen_seq.lock().unwrap() = 0;
+                self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+                self.infra.stream_sub_keys.lock().unwrap().clear();
                 let tr: Arc<dyn RpcTransport> = ws;
                 self.infra.transport.lock().unwrap().replace(tr);
                 self.conn_mode.set("wss".to_string());
                 self.conn_endpoint.set(raw_url);
+                self.persist_connection_config("wss");
                 self.set_notice("正在连接远程服务器并完成 DPoP 设备绑定鉴权…", "info");
                 self.mark_dirty(true);
-                self.refresh_remote_scopes_later();
+                self.refresh_remote_scopes_later(tgen);
             }
-            Err(e) => self.set_notice(format!("创建远程连接失败: {e}"), "bad"),
+            Err(e) => {
+                let msg = format!("创建远程连接失败: {e}");
+                self.last_conn_error.set(msg.clone());
+                self.set_notice(msg, "bad");
+            }
         }
     }
 
-    fn refresh_remote_scopes_later(&self) {
+    fn refresh_remote_scopes_later(&self, tgen: u64) {
         let st = self.clone();
         rpc_spawn(async move {
             for _ in 0..32 {
                 timer(Duration::from_millis(250)).await;
+                if st.infra.transport_gen.load(Ordering::SeqCst) != tgen {
+                    return;
+                }
                 if let Some(tr) = st.transport() {
                     if tr.is_connected() {
                         st.connected.set(true);
+                        st.last_conn_error.set(String::new());
                         let sc = tr.scopes();
                         st.active_scopes.set(if sc.is_empty() {
                             "已鉴权（服务器未返回 scope 列表）".to_string()
@@ -808,12 +1037,28 @@ impl Store {
                         st.refresh_all();
                         return;
                     }
+                    if let Some(err) = tr.last_error() {
+                        if !err.is_empty() {
+                            st.last_conn_error.set(err.clone());
+                            st.active_scopes.set(format!("连接失败: {err}"));
+                            st.set_notice(format!("远程连接失败: {err}"), "bad");
+                            return;
+                        }
+                    }
                 }
             }
-            st.set_notice(
-                "远程连接尚未完成鉴权（检查地址、CA 证书与 Token 是否匹配设备公钥）",
-                "warn",
-            );
+            if st.infra.transport_gen.load(Ordering::SeqCst) != tgen {
+                return;
+            }
+            let last_err = st.last_conn_error.get();
+            if last_err.is_empty() {
+                let fallback =
+                    "远程连接尚未完成鉴权（检查地址、CA 证书与 Token 是否匹配设备公钥）";
+                st.last_conn_error.set(fallback.to_string());
+                st.set_notice(fallback, "warn");
+            } else {
+                st.set_notice(format!("远程连接失败: {last_err}"), "bad");
+            }
         });
     }
 

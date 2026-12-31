@@ -123,15 +123,17 @@ fn filter_missions(st: &Store) -> Vec<TaskSummary> {
     crate::store_logic::sort_missions_for_sidebar(filtered)
 }
 
-fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
+fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement {
     let id_for_press = item.get().id;
+    let tid = format!("task-row-{}", id_for_press);
     let st_press = st.clone();
     let st_hover = st.clone();
     let st_title_col = st.clone();
     let st_bg = st.clone();
     let st_bd = st.clone();
+    let st_sel = st.clone();
 
-    view()
+    k::interactive_row(&tid, move || st_press.select_task(&id_for_press))
         .w_full()
         .flex_row()
         .items_start()
@@ -141,7 +143,7 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
         .rounded(px(10.0))
         .border_curve(BorderCurve::Continuous)
         .border(px(1.0))
-        .cursor_pointer()
+        .selected(move || st_sel.selected_id.get() == item.get().id)
         .bg(move || {
             if st_bg.selected_id.get() == item.get().id {
                 t::accent_tint(0.11)
@@ -166,8 +168,6 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
                 s
             }
         })
-        .test_id(&format!("task-row-{}", id_for_press))
-        .on_press(move || st_press.select_task(&id_for_press))
         .child(
             view()
                 .w(px(14.0))
@@ -381,23 +381,25 @@ fn utility_section(st: Store) -> View {
         .child(win_row)
 }
 
-fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> View {
+fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> nsh_base::ButtonElement {
     let st_bg = st.clone();
     let st_tx = st.clone();
+    let st_sel = st.clone();
     let st_press = st.clone();
     let id_press = id.to_string();
     let id_bg = id.to_string();
     let id_tx = id.to_string();
+    let id_sel = id.to_string();
     let icon_svg = k::icon_paths(icon_name, "#B3A48C");
     let label_s = label.to_string();
-    view()
+    k::interactive_row(&format!("nav-util-{}", id), move || st_press.set_tab(&id_press))
         .flex_row()
         .items_center()
         .gap(px(10.0))
         .px(px(10.0))
         .py(px(6.5))
         .rounded(px(8.0))
-        .cursor_pointer()
+        .selected(move || st_sel.active_tab.get() == id_sel)
         .bg(move || {
             if st_bg.active_tab.get() == id_bg {
                 t::accent_tint(0.10)
@@ -408,7 +410,6 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> View {
         .hover(|s| s.bg(t::hover_tint(0.04)))
         .transition_colors()
         .duration(150.0)
-        .on_press(move || st_press.set_tab(&id_press))
         .child(k::svg_icon(&icon_svg, 15.0).w(px(16.0)))
         .child(
             text(label_s)
@@ -423,7 +424,6 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> View {
                 })
                 .flex_1(),
         )
-        .test_id(&format!("nav-util-{}", id))
 }
 
 fn gate_focus_banner(st: Store) -> AnyElement {
@@ -434,47 +434,44 @@ fn gate_focus_banner(st: Store) -> AnyElement {
             let st_press = st.clone();
             let st_txt = st.clone();
             let st_sub = st.clone();
-            view()
-                .mx(px(10.0))
-                .mt(px(2.0))
-                .mb(px(6.0))
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(9.0))
-                .bg(t::warn().opacity(0.10))
-                .border(px(1.0))
-                .border_color(t::warn().opacity(0.28))
-                .cursor_pointer()
-                .hover(|s| {
-                    s.bg(t::warn().opacity(0.17))
-                        .border_color(t::warn().opacity(0.45))
-                })
-                .transition_colors()
-                .duration(150.0)
-                .on_press(move || {
-                    let next = if st_press.task_filter.get() == "gates" {
-                        "all"
+            k::interactive_row("btn-focus-gates", move || {
+                let next = if st_press.task_filter.get() == "gates" {
+                    "all"
+                } else {
+                    "gates"
+                };
+                st_press.task_filter.set(next.to_string());
+            })
+            .mx(px(10.0))
+            .mt(px(2.0))
+            .mb(px(6.0))
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(9.0))
+            .bg(t::warn().opacity(0.10))
+            .border(px(1.0))
+            .border_color(t::warn().opacity(0.28))
+            .hover(|s| {
+                s.bg(t::warn().opacity(0.17))
+                    .border_color(t::warn().opacity(0.45))
+            })
+            .transition_colors()
+            .duration(150.0)
+            .child(
+                text(move || {
+                    let n = st_txt.overview.get().stats.open_gates;
+                    let action = if st_sub.task_filter.get() == "gates" {
+                        "显示全部"
                     } else {
-                        "gates"
+                        "一键聚焦"
                     };
-                    st_press.task_filter.set(next.to_string());
+                    k::sh(format!("◆ {n} 个门禁待你裁决 · {action}"))
                 })
-                .test_id("btn-focus-gates")
-                .child(
-                    text(move || {
-                        let n = st_txt.overview.get().stats.open_gates;
-                        let action = if st_sub.task_filter.get() == "gates" {
-                            "显示全部"
-                        } else {
-                            "一键聚焦"
-                        };
-                        k::sh(format!("◆ {n} 个门禁待你裁决 · {action}"))
-                    })
-                    .text_size(px(11.2))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t::warn()),
-                )
-                .into_element()
+                .text_size(px(11.2))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t::warn()),
+            )
+            .into_element()
         },
     )
     .into_element()
@@ -494,9 +491,11 @@ fn filter_segmented(selected: Signal<String>) -> View {
     for (v, l) in [("all", "全部"), ("gates", "待审批"), ("active", "进行中")] {
         let v_bg = v.to_string();
         let v_tx = v.to_string();
+        let v_sel = v.to_string();
         let v_cb = v.to_string();
         let sel_bg = selected;
         let sel_tx = selected;
+        let sel_a11y = selected;
         row = row.child(
             nsh_base::button()
                 .flex_1()
@@ -505,6 +504,7 @@ fn filter_segmented(selected: Signal<String>) -> View {
                 .py(px(5.0))
                 .rounded(px(7.5))
                 .cursor_pointer()
+                .selected(move || sel_a11y.get() == v_sel)
                 .bg(move || {
                     if sel_bg.get() == v_bg {
                         t::seg_active()
@@ -514,6 +514,11 @@ fn filter_segmented(selected: Signal<String>) -> View {
                 })
                 .transition_all()
                 .duration(150.0)
+                .focus_visible(|s| {
+                    s.ring(px(2.0))
+                        .ring_color(t::focus_ring())
+                        .border_color(t::focus_ring())
+                })
                 .on_press(move || selected.set(v_cb.to_string()))
                 .test_id(&format!("filter-task-{v}"))
                 .child(

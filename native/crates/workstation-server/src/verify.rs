@@ -145,6 +145,26 @@ pub fn check_and_restore_protected(cwd: &Path, snap: &ProtectedSnapshot) -> Vec<
     violations
 }
 
+fn resolve_shell_with<F>(exists: F) -> (&'static str, &'static str)
+where
+    F: Fn(&Path) -> bool,
+{
+    for &(shell, flag) in &[
+        ("/bin/zsh", "-lc"),
+        ("/bin/bash", "-lc"),
+        ("/bin/sh", "-c"),
+    ] {
+        if exists(Path::new(shell)) {
+            return (shell, flag);
+        }
+    }
+    ("/bin/sh", "-c")
+}
+
+pub fn resolve_shell() -> (&'static str, &'static str) {
+    resolve_shell_with(|p| p.is_file())
+}
+
 pub async fn run_shell_capture(cmd_str: &str, cwd: &Path, timeout_ms: u64) -> CommandOutcome {
     run_shell_capture_with_cancel(cmd_str, cwd, timeout_ms, None).await
 }
@@ -152,8 +172,9 @@ pub async fn run_shell_capture(cmd_str: &str, cwd: &Path, timeout_ms: u64) -> Co
 pub async fn run_shell_capture_with_cancel(cmd_str: &str, cwd: &Path, timeout_ms: u64, cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) -> CommandOutcome {
     use std::sync::atomic::Ordering;
     let started = std::time::Instant::now();
-    let mut cmd = Command::new("/bin/zsh");
-    cmd.arg("-lc").arg(cmd_str).current_dir(cwd)
+    let (shell, flag) = resolve_shell();
+    let mut cmd = Command::new(shell);
+    cmd.arg(flag).arg(cmd_str).current_dir(cwd)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(unix)]
@@ -391,4 +412,43 @@ pub fn write_artifact(artifacts_dir: &Path, task_id: &str, name: &str, content: 
 
 fn signature_cmd_anchor(cmds: &[String]) -> String {
     cmds.join(" && ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_shell_fallback_order() {
+        assert_eq!(
+            resolve_shell_with(|p| matches!(p.to_str(), Some("/bin/zsh" | "/bin/bash" | "/bin/sh"))),
+            ("/bin/zsh", "-lc")
+        );
+        assert_eq!(
+            resolve_shell_with(|p| matches!(p.to_str(), Some("/bin/bash" | "/bin/sh"))),
+            ("/bin/bash", "-lc")
+        );
+        assert_eq!(
+            resolve_shell_with(|p| p == Path::new("/bin/sh")),
+            ("/bin/sh", "-c")
+        );
+        assert_eq!(resolve_shell_with(|_| false), ("/bin/sh", "-c"));
+    }
+
+    #[tokio::test]
+    async fn run_shell_capture_executes_command_and_captures_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let ok = run_shell_capture("echo hello-workbench", dir.path(), 5_000).await;
+        assert_eq!(ok.exit_code, 0);
+        assert!(!ok.timed_out);
+        assert!(!ok.cancelled);
+        assert_eq!(ok.stdout.trim(), "hello-workbench");
+
+        let fail = run_shell_capture("echo err-msg >&2; exit 42", dir.path(), 5_000).await;
+        assert_eq!(fail.exit_code, 42);
+        assert!(!fail.timed_out);
+        assert!(!fail.cancelled);
+        assert!(fail.stderr.contains("err-msg"));
+    }
 }

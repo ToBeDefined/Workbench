@@ -8,6 +8,7 @@ pub struct PushBatchOutcome {
     pub dirty_overview: bool,
     pub dirty_mission: bool,
     pub status_conn: Option<bool>,
+    pub conn_error: Option<String>,
     pub opened: bool,
     pub any_events: bool,
 }
@@ -29,8 +30,14 @@ pub fn reduce_push_batch(
                     .and_then(Value::as_bool)
                     .or(out.status_conn);
             }
+            "workstation_nsh_error" => {
+                if let Some(err) = data.get("error").and_then(Value::as_str) {
+                    out.conn_error = Some(err.to_string());
+                }
+            }
             "workstation_nsh_open" => {
                 out.opened = true;
+                out.conn_error = Some(String::new());
                 out.dirty_overview = true;
                 out.dirty_mission = true;
             }
@@ -56,6 +63,19 @@ pub fn reduce_push_batch(
                 }
             }
             "workstation_hub_push" => {
+                if let Some(topic) = data.get("_topic").and_then(Value::as_str) {
+                    if let Some(tid) = topic.strip_prefix("task_stream:") {
+                        if tid == selected_id
+                            && !selected_id.is_empty()
+                            && data.get("kind").and_then(Value::as_str) == Some("text_delta")
+                        {
+                            if let Some(txt) = data.get("text").and_then(Value::as_str) {
+                                out.text_delta.push_str(txt);
+                            }
+                        }
+                        continue;
+                    }
+                }
                 out.dirty_overview = true;
             }
             ch if ch.starts_with("workstation_stream:") => {
@@ -152,6 +172,32 @@ mod tests {
             !out.dirty_mission,
             "streaming delta updates bubble without refetching timeline"
         );
+    }
+
+    #[test]
+    fn push_reducer_routes_hub_push_topic_task_stream_and_overview() {
+        let mut last_seq = 0;
+        let out = reduce_push_batch(
+            vec![
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "task_stream:task_B", "kind": "text_delta", "text": "IGNORE"}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "task_stream:task_A", "kind": "text_delta", "text": "chunk1"}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "overview", "reason": "gate_opened"}),
+                ),
+            ],
+            "task_A",
+            &mut last_seq,
+        );
+        assert_eq!(out.text_delta, "chunk1");
+        assert!(out.dirty_overview);
+        assert!(!out.dirty_mission);
     }
 
     #[test]

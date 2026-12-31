@@ -139,6 +139,10 @@ impl Store {
         if self.launch_busy.get() {
             return;
         }
+        let cwd = self.launch_cwd.get().trim().to_string();
+        if !cwd.is_empty() {
+            self.record_recent_repo(&cwd);
+        }
         self.launch_busy.set(true);
         let params = self.build_launch_params(&goal, &self.launch_mode.get());
         self.rpc_silent::<LaunchResult, _>("workstation.launch", params, 30, |st, res| {
@@ -164,6 +168,10 @@ impl Store {
         if goal.is_empty() {
             self.set_notice("请填写任务目标后再快速派发", "warn");
             return;
+        }
+        let cwd = self.launch_cwd.get().trim().to_string();
+        if !cwd.is_empty() {
+            self.record_recent_repo(&cwd);
         }
         let params = self.build_launch_params(&goal, &self.omni_mode.get());
         let warroom = self.omni_warroom.get();

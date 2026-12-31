@@ -129,19 +129,17 @@ fn each_project_chips(st: Store) -> AnyElement {
             let p = item.get();
             let pid = p.id.to_string();
             let label = format!("{} ({})", p.path_with_namespace, p.id);
-            view()
-                .px(px(9.0))
-                .py(px(4.0))
-                .rounded_full()
-                .bg(t::card_alt())
-                .cursor_pointer()
-                .hover(|s| s.bg(t::muted()))
-                .on_press(move || {
-                    st_press.mr_project_id.set(pid.clone());
-                    st_press.load_gitlab_mrs();
-                })
-                .child(k::text_label(label, 10.8, t::accent_soft()))
-                .into_element()
+            k::interactive_row("", move || {
+                st_press.mr_project_id.set(pid.clone());
+                st_press.load_gitlab_mrs();
+            })
+            .px(px(9.0))
+            .py(px(4.0))
+            .rounded_full()
+            .bg(t::card_alt())
+            .hover(|s| s.bg(t::muted()))
+            .child(k::text_label(label, 10.8, t::accent_soft()))
+            .into_element()
         },
     )
     .into_element()
@@ -173,13 +171,15 @@ fn mr_body(st: Store) -> View {
         .child(mr_detail_diff(st))
 }
 
-fn mr_list_row(st: Store, m: &MRItem) -> View {
+fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
     let st_bg = st.clone();
+    let st_sel = st.clone();
     let iid = m.iid;
-    view()
+    k::interactive_row("", move || st.select_mr(iid))
+        .w_full()
         .p(px(10.0))
         .rounded(px(10.0))
-        .cursor_pointer()
+        .selected(move || st_sel.mr_sel.get() == iid)
         .bg(move || {
             if st_bg.mr_sel.get() == iid {
                 t::seg_active()
@@ -188,7 +188,6 @@ fn mr_list_row(st: Store, m: &MRItem) -> View {
             }
         })
         .hover(|s| s.bg(t::hover_tint(0.04)))
-        .on_press(move || st.select_mr(iid))
         .flex_col()
         .gap(px(4.0))
         .child(
@@ -411,35 +410,34 @@ fn code_tree_pane(st: Store) -> View {
                         move |item: ReadSignal<RepoEntry>, _| -> AnyElement {
                             let e = item.get();
                             let icon = if e.is_dir { "▸" } else { "≡" };
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(7.0))
-                                .px(px(8.0))
-                                .py(px(5.0))
-                                .rounded(px(7.0))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(t::hover_tint(0.05)))
-                                .on_press({
-                                    let st_c = st_row.clone();
-                                    let e_cl = e.clone();
-                                    move || st_c.enter_code_entry(&e_cl)
-                                })
-                                .child(k::text_label(
-                                    icon.to_string(),
-                                    11.0,
-                                    if e.is_dir {
-                                        t::accent_soft()
-                                    } else {
-                                        t::text_muted()
-                                    },
-                                ))
-                                .child(k::text_label(
-                                    e.name.clone(),
-                                    12.0,
-                                    if e.is_dir { t::text() } else { t::text_sec() },
-                                ))
-                                .into_element()
+                            k::interactive_row("", {
+                                let st_c = st_row.clone();
+                                let e_cl = e.clone();
+                                move || st_c.enter_code_entry(&e_cl)
+                            })
+                            .w_full()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(7.0))
+                            .px(px(8.0))
+                            .py(px(5.0))
+                            .rounded(px(7.0))
+                            .hover(|s| s.bg(t::hover_tint(0.05)))
+                            .child(k::text_label(
+                                icon.to_string(),
+                                11.0,
+                                if e.is_dir {
+                                    t::accent_soft()
+                                } else {
+                                    t::text_muted()
+                                },
+                            ))
+                            .child(k::text_label(
+                                e.name.clone(),
+                                12.0,
+                                if e.is_dir { t::text() } else { t::text_sec() },
+                            ))
+                            .into_element()
                         }
                     },
                 ))),

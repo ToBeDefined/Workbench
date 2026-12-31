@@ -49,9 +49,14 @@ function M.render(ui: any, model: any, deps: any)
 	ui.classes("ov-root", "workstation-view workstation-overview")
 
 	if m.offline == true or m.bridgeConnected == false then
-		ui.el("ov-offline", "ov-root", "p")
-		ui.classes("ov-offline", "workstation-alert workstation-alert-warn")
-		ui.text("ov-offline", "Core 当前未连接：显示的是最近一次同步结果，恢复连接后会自动刷新。")
+		if sh and sh.liveBanner then
+			sh.liveBanner(ui, "ov-offline", "ov-root", "Core 当前未连接：显示的是最近一次同步结果，恢复连接后会自动刷新。", "status", "workstation-alert workstation-alert-warn")
+		else
+			ui.el("ov-offline", "ov-root", "p")
+			ui.classes("ov-offline", "workstation-alert workstation-alert-warn")
+			ui.attr("ov-offline", "role", "status")
+			ui.text("ov-offline", "Core 当前未连接：显示的是最近一次同步结果，恢复连接后会自动刷新。")
+		end
 	end
 
 	ui.el("ov-head", "ov-root", "div")
@@ -180,15 +185,15 @@ function M.render(ui: any, model: any, deps: any)
 				if isSelected then
 					rowCls = rowCls .. " selected"
 				end
-				ui.el(rowKey, shellKey, "div")
+				ui.el(rowKey, shellKey, "button")
+				ui.attr(rowKey, "type", "button")
 				ui.classes(rowKey, rowCls)
 				ui.attr(rowKey, "data-task-id", id)
-				ui.attr(rowKey, "role", "button")
-				ui.attr(rowKey, "tabindex", "0")
+				ui.attr(rowKey, "aria-pressed", isSelected and "true" or "false")
 				ui.bind(rowKey, "click")
 
 				local topKey = rowKey .. "-top"
-				ui.el(topKey, rowKey, "div")
+				ui.el(topKey, rowKey, "span")
 				ui.classes(topKey, "workstation-task-top")
 
 				ui.el("task-title-" .. id, topKey, "span")
@@ -202,7 +207,7 @@ function M.render(ui: any, model: any, deps: any)
 				ui.classes("task-status-" .. id, "workstation-badge tone-" .. tostring(tone))
 				ui.text("task-status-" .. id, tostring(label))
 
-				ui.el("task-meta-" .. id, rowKey, "p")
+				ui.el("task-meta-" .. id, rowKey, "span")
 				ui.classes("task-meta-" .. id, "workstation-task-meta")
 				local meta = tostring(task.objective or task.goal or "")
 				if meta == "" then
