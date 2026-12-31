@@ -11,7 +11,8 @@ use workstation_server::{ServerConfig, types::*};
 
 async fn recv_ws(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>) -> Value {
     for _ in 0..50 {
-        if let Ok(Some(Ok(WsMsg::Text(t)))) = tokio::time::timeout(Duration::from_secs(3), ws.next()).await {
+        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
+        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
             if let Ok(v) = serde_json::from_str::<Value>(&t) {
                 if v.get("id").is_some() { return v; }
             }
@@ -25,7 +26,8 @@ async fn recv_ws(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::
 async fn drain_ws_nonblocking(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>) -> Vec<Value> {
     let mut out = Vec::new();
     loop {
-        match tokio::time::timeout(Duration::from_millis(80), ws.next()).await {
+        let res = tokio::time::timeout(Duration::from_millis(80), ws.next()).await;
+        match res {
             Ok(Some(Ok(WsMsg::Text(t)))) => {
                 if let Ok(v) = serde_json::from_str::<Value>(&t) { out.push(v); }
             }

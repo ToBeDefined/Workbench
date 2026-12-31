@@ -441,7 +441,8 @@ impl Supervisor {
                 if (ver.status == "passed" || ver.status == "none_configured") && task.mode != "session" {
                     if let Some(m_spec) = state.store.get_task_mobile_spec(&task_id).await {
                         state.store.append_event(Some(task_id.clone()), None, "mobile_verify_started", json!({ "platform": m_spec.platform, "attempt": attempt })).await.ok();
-                        let m_res = crate::mobile::run_mobile_verify(&state.store, &task_id, std::path::Path::new(&eff_cwd), &m_spec).await;
+                        let tools = crate::mobile::MobileToolBins::from(&state.config);
+                        let m_res = crate::mobile::run_mobile_verify(&state.store, &task_id, std::path::Path::new(&eff_cwd), &m_spec, &tools).await;
                         if m_res.status == "infra_busy" {
                             state.store.create_gate(Some(task_id.clone()), "device_busy", "移动设备/模拟器正被占用", &m_res.summary, "medium", &json!({ "kind": "device_busy" }),
                                 vec![GateChoice { id: "retry_pool".into(), label: "重试验证".into() }, GateChoice { id: "abort".into(), label: "终止任务".into() }], Some("retry_pool".into()), json!({}), None).await.ok();
