@@ -50,6 +50,10 @@ struct ServeArgs {
     /// Override TOTP secret (hex) for step-up authentication
     #[arg(long)]
     totp_secret_hex: Option<String>,
+
+    /// Allowed workspace root directory for repository RPCs (repeatable; also reads WORKSTATION_ALLOWED_WORKSPACE_ROOTS)
+    #[arg(long = "allow-workspace-root")]
+    allowed_workspace_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -70,6 +74,25 @@ enum ServerCommand {
 
     /// Run NDJSON stdio bridge to the core socket
     StdioBridge,
+}
+
+fn resolve_allowed_workspace_roots(cli_roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for p in cli_roots {
+        let s = p.to_string_lossy();
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            out.push(PathBuf::from(trimmed));
+        }
+    }
+    if let Ok(env_roots) = std::env::var("WORKSTATION_ALLOWED_WORKSPACE_ROOTS") {
+        for p in std::env::split_paths(&env_roots) {
+            if !p.as_os_str().is_empty() {
+                out.push(p);
+            }
+        }
+    }
+    out
 }
 
 fn default_home() -> PathBuf {
@@ -103,6 +126,7 @@ fn build_server_config(home: PathBuf, socket: PathBuf, args: &ServeArgs) -> Serv
         tls_key: args.tls_key.clone(),
         remote_enabled: remote,
         totp_secret_hex: args.totp_secret_hex.clone(),
+        allowed_workspace_roots: resolve_allowed_workspace_roots(&args.allowed_workspace_roots),
         ..Default::default()
     }
 }
@@ -241,11 +265,19 @@ mod tests {
             "/tmp/direct.sock",
             "--omp-bin",
             "/usr/local/bin/omp",
+            "--allow-workspace-root",
+            "/tmp/repo-a",
+            "--allow-workspace-root",
+            "/tmp/repo-b",
         ])
         .expect("direct flags without subcommand should parse");
         assert!(direct.command.is_none());
         assert_eq!(direct.socket, Some(PathBuf::from("/tmp/direct.sock")));
         assert_eq!(direct.serve.omp_bin.as_deref(), Some("/usr/local/bin/omp"));
+        assert_eq!(
+            direct.serve.allowed_workspace_roots,
+            vec![PathBuf::from("/tmp/repo-a"), PathBuf::from("/tmp/repo-b")]
+        );
     }
 
     #[test]

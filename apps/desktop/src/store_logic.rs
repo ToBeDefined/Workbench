@@ -1,6 +1,17 @@
 use crate::types::TaskSummary;
 use serde_json::Value;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushNotificationEvent {
+    pub dedup_key: String,
+    pub reason: String,
+    pub gate_id: String,
+    pub task_id: String,
+    pub title: String,
+    pub body: String,
+    pub sound: Option<String>,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct PushBatchOutcome {
     pub text_delta: String,
@@ -11,6 +22,156 @@ pub struct PushBatchOutcome {
     pub conn_error: Option<String>,
     pub opened: bool,
     pub any_events: bool,
+    pub notifications: Vec<PushNotificationEvent>,
+}
+
+fn non_empty_str<'a>(val: Option<&'a Value>) -> &'a str {
+    val.and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+}
+
+fn extract_notification(reason: &str, data: &Value) -> Option<PushNotificationEvent> {
+    if !matches!(reason, "gate_opened" | "task_done" | "stagnation" | "budget") {
+        return None;
+    }
+    let payload = data.get("payload").unwrap_or(data);
+    let gate_obj = payload.get("gate").or_else(|| data.get("gate"));
+
+    let gate_id = [
+        non_empty_str(data.get("gateId")),
+        non_empty_str(payload.get("gateId")),
+        non_empty_str(gate_obj.and_then(|g| g.get("id"))),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or("")
+    .to_string();
+
+    let task_id = [
+        non_empty_str(data.get("taskId")),
+        non_empty_str(payload.get("taskId")),
+        non_empty_str(gate_obj.and_then(|g| g.get("taskId"))),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or("")
+    .to_string();
+
+    let detail_title = [
+        non_empty_str(gate_obj.and_then(|g| g.get("title"))),
+        non_empty_str(payload.get("title")),
+        non_empty_str(data.get("title")),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or("");
+
+    let detail_summary = [
+        non_empty_str(gate_obj.and_then(|g| g.get("summary"))),
+        non_empty_str(payload.get("summary")),
+        non_empty_str(data.get("summary")),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or("");
+
+    let dedup_key = match reason {
+        "gate_opened" => {
+            if !gate_id.is_empty() {
+                format!("gate_opened:{gate_id}")
+            } else if !task_id.is_empty() {
+                format!("gate_opened:task:{task_id}")
+            } else {
+                "gate_opened".to_string()
+            }
+        }
+        "task_done" => {
+            if !task_id.is_empty() {
+                format!("task_done:{task_id}")
+            } else {
+                "task_done".to_string()
+            }
+        }
+        "stagnation" => {
+            if !gate_id.is_empty() {
+                format!("stagnation:{gate_id}")
+            } else if !task_id.is_empty() {
+                format!("stagnation:{task_id}")
+            } else {
+                "stagnation".to_string()
+            }
+        }
+        "budget" => {
+            if !gate_id.is_empty() {
+                format!("budget:{gate_id}")
+            } else if !task_id.is_empty() {
+                format!("budget:{task_id}")
+            } else {
+                "budget".to_string()
+            }
+        }
+        _ => return None,
+    };
+
+    let (title, default_body, sound) = match reason {
+        "gate_opened" => (
+            "Workstation · 待审批门禁".to_string(),
+            if !detail_title.is_empty() {
+                detail_title.to_string()
+            } else if !detail_summary.is_empty() {
+                detail_summary.to_string()
+            } else {
+                "有新的审批门禁等待你裁决".to_string()
+            },
+            Some("Glass".to_string()),
+        ),
+        "task_done" => (
+            "Workstation · 任务已完成".to_string(),
+            if !detail_summary.is_empty() {
+                detail_summary.to_string()
+            } else if !detail_title.is_empty() {
+                detail_title.to_string()
+            } else {
+                "任务已通过独立验收".to_string()
+            },
+            Some("Hero".to_string()),
+        ),
+        "stagnation" => (
+            "Workstation · 自动修复停滞".to_string(),
+            if !detail_summary.is_empty() {
+                detail_summary.to_string()
+            } else if !detail_title.is_empty() {
+                detail_title.to_string()
+            } else {
+                "连续出现相同失败特征，已暂停等待人工介入".to_string()
+            },
+            Some("Basso".to_string()),
+        ),
+        "budget" => (
+            "Workstation · 预算或轮次达上限".to_string(),
+            if !detail_summary.is_empty() {
+                detail_summary.to_string()
+            } else if !detail_title.is_empty() {
+                detail_title.to_string()
+            } else {
+                "任务已达自动修复轮次或预算上限，等待决策".to_string()
+            },
+            Some("Basso".to_string()),
+        ),
+        _ => return None,
+    };
+
+    Some(PushNotificationEvent {
+        dedup_key,
+        reason: reason.to_string(),
+        gate_id,
+        task_id,
+        title,
+        body: default_body,
+        sound,
+    })
 }
 
 pub fn reduce_push_batch(
@@ -61,6 +222,9 @@ pub fn reduce_push_batch(
                 {
                     out.clear_stream = true;
                 }
+                if let Some(ev) = extract_notification(kind, &data) {
+                    out.notifications.push(ev);
+                }
             }
             "workstation_hub_push" => {
                 if let Some(topic) = data.get("_topic").and_then(Value::as_str) {
@@ -74,6 +238,11 @@ pub fn reduce_push_batch(
                             }
                         }
                         continue;
+                    }
+                }
+                if let Some(reason) = data.get("reason").and_then(Value::as_str) {
+                    if let Some(ev) = extract_notification(reason, &data) {
+                        out.notifications.push(ev);
                     }
                 }
                 out.dirty_overview = true;
@@ -198,6 +367,58 @@ mod tests {
         assert_eq!(out.text_delta, "chunk1");
         assert!(out.dirty_overview);
         assert!(!out.dirty_mission);
+        assert_eq!(out.notifications.len(), 1);
+        assert_eq!(out.notifications[0].reason, "gate_opened");
+    }
+
+    #[test]
+    fn push_reducer_extracts_notifications_with_matching_dedup_keys_across_channels() {
+        let mut last_seq = 0;
+        let out = reduce_push_batch(
+            vec![
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "overview", "reason": "gate_opened", "gateId": "g_42"}),
+                ),
+                (
+                    "workstation_domain_events".to_string(),
+                    json!({"seq": 5, "type": "gate_opened", "taskId": "t_1", "payload": {"gate": {"id": "g_42", "title": "Allow push"}}}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "overview", "reason": "task_done", "taskId": "t_1"}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "overview", "reason": "stagnation", "taskId": "t_2"}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "overview", "reason": "budget", "taskId": "t_3"}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "overview", "reason": "verifying", "taskId": "t_4"}),
+                ),
+            ],
+            "t_1",
+            &mut last_seq,
+        );
+        let keys: Vec<&str> = out
+            .notifications
+            .iter()
+            .map(|n| n.dedup_key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                "gate_opened:g_42",
+                "gate_opened:g_42",
+                "task_done:t_1",
+                "stagnation:t_2",
+                "budget:t_3",
+            ]
+        );
     }
 
     #[test]

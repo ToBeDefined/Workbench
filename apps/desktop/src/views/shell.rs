@@ -36,6 +36,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                         || st_enter.shot_zoom_open.get()
                         || st_enter.wf_node_modal_open.get()
                         || st_enter.wf_remove_open.get()
+                        || st_enter.rewind_modal_open.get()
                         || !st_enter.diff_discard_target.get().is_empty()
                         || st_enter.studio_has_blocking_modal_in_window("main");
                     if !other_modal_open && !st_enter.steer_text.get().trim().is_empty() {
@@ -494,6 +495,10 @@ fn toast_overlay(st: Store) -> AnyElement {
             let st_t = st_txt.clone();
             let st_c = st_close.clone();
             let st_d = st_col.clone();
+            let st_badge_bg = st_col.clone();
+            let st_badge_bd = st_col.clone();
+            let st_badge_txt = st_col.clone();
+            let st_badge_col = st_col.clone();
             let m = motion().entering(MotionPreset::SlideInUp);
             view()
                 .absolute()
@@ -514,16 +519,34 @@ fn toast_overlay(st: Store) -> AnyElement {
                         .shadow_lg()
                         .child(
                             view()
-                                .size(px(8.0))
+                                .flex_row()
+                                .items_center()
+                                .px(px(7.0))
+                                .py(px(2.0))
                                 .rounded_full()
-                                .bg(move || t::tone_color(&st_col.notice_tone.get()))
-                                .flex_none(),
+                                .bg(move || t::tone_bg(&st_badge_bg.notice_tone.get()))
+                                .border(px(1.0))
+                                .border_color(move || {
+                                    t::tone_color(&st_badge_bd.notice_tone.get()).opacity(0.28)
+                                })
+                                .flex_none()
+                                .child(
+                                    text(move || {
+                                        k::sh(k::notice_tone_prefix(&st_badge_txt.notice_tone.get()))
+                                    })
+                                    .text_size(px(10.8))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || {
+                                        t::tone_color(&st_badge_col.notice_tone.get())
+                                    })
+                                    .number_of_lines(1),
+                                ),
                         )
                         .child(
                             text(move || k::sh(st_t.notice.get()))
                                 .text_size(px(12.0))
                                 .text_color(t::text())
-                                .max_w(px(480.0)),
+                                .max_w(px(440.0)),
                         )
                         .child(k::btn_small(
                             "×",
