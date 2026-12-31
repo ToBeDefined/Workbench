@@ -1684,6 +1684,7 @@ mod tests {
             pgid: 0,
             thread_id: "t1".into(),
             driver_kind: "omp-rpc".into(),
+            closing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
         let res = supervisor
