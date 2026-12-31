@@ -40,9 +40,15 @@ function M.render(ui: any, model: any, deps: any)
 	ui.text("gt-title", tostring(#gates) .. " 项")
 
 	if m.offline == true or m.bridgeConnected == false then
-		ui.el("gt-offline", "gt-root", "p")
-		ui.classes("gt-offline", "wb-alert wb-alert-warn")
-		ui.text("gt-offline", "Core 当前离线：恢复连接后再提交审批决定。")
+		local sh = type(deps) == "table" and deps.shared or nil
+		if sh and sh.liveBanner then
+			sh.liveBanner(ui, "gt-offline", "gt-root", "Core 当前离线：恢复连接后再提交审批决定。", "status", "wb-alert wb-alert-warn")
+		else
+			ui.el("gt-offline", "gt-root", "p")
+			ui.classes("gt-offline", "wb-alert wb-alert-warn")
+			ui.attr("gt-offline", "role", "status")
+			ui.text("gt-offline", "Core 当前离线：恢复连接后再提交审批决定。")
+		end
 	end
 
 	if #gates == 0 then

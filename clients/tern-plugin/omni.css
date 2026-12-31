@@ -219,6 +219,14 @@
   .wb-omni-secondary:hover {
     background: var(--accent-tint-strong);
   }
+  .wb-omni-chip-x:focus-visible,
+  .wb-omni-pill:focus-visible,
+  .wb-omni-primary:focus-visible,
+  .wb-omni-secondary:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: 1px;
+    box-shadow: 0 0 0 3px var(--accent-tint);
+  }
   .is-disabled {
     opacity: 0.55;
   }

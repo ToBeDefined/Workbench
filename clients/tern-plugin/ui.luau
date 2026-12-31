@@ -2,16 +2,24 @@
 -- Workbench restricted UI bundle: unified native shell (topbar + left rail + content host).
 -- Runs on the window replica via stencil-ui DOM/CSS; zero process/network APIs here.
 
-local launch = require("launch")
-local attention = require("attention")
-local pool = require("pool")
-local viewModel = require("view-model")
-local shared = require("shared")
-local overview = require("overview")
-local detail = require("detail")
-local gates = require("gates")
-local evidence = require("evidence")
-local viewsMr = require("views-mr")
+local function requireOr(stemFn, relFn)
+	local ok, mod = pcall(stemFn)
+	if ok then
+		return mod
+	end
+	return relFn()
+end
+
+local launch = requireOr(function() return require("launch") end, function() return require("./views/launch") end)
+local attention = requireOr(function() return require("attention") end, function() return require("./views/attention") end)
+local pool = requireOr(function() return require("pool") end, function() return require("./views/pool") end)
+local viewModel = requireOr(function() return require("view-model") end, function() return require("./src/view-model") end)
+local shared = requireOr(function() return require("shared") end, function() return require("./views/shared") end)
+local overview = requireOr(function() return require("overview") end, function() return require("./views/overview") end)
+local detail = requireOr(function() return require("detail") end, function() return require("./views/detail") end)
+local gates = requireOr(function() return require("gates") end, function() return require("./views/gates") end)
+local evidence = requireOr(function() return require("evidence") end, function() return require("./views/evidence") end)
+local viewsMr = requireOr(function() return require("views-mr") end, function() return require("./mr/views-mr") end)
 
 local TAB_VIEWS = {
 	attention = attention,
@@ -117,7 +125,7 @@ local function drawTopbar(rec, m)
 	rec.el("wb-brand-mark", "wb-brand", "span")
 	rec.classes("wb-brand-mark", "wb-brand-mark")
 	rec.text("wb-brand-mark", "W")
-	rec.el("wb-brand-title", "wb-brand", "span")
+	rec.el("wb-brand-title", "wb-brand", "h1")
 	rec.classes("wb-brand-title", "wb-brand-title")
 	rec.text("wb-brand-title", "Workbench")
 	rec.el("wb-brand-divider", "wb-brand", "div")
@@ -151,6 +159,7 @@ local function drawRail(rec, m, tab)
 
 	rec.el("wb-rail", "wb-body", "nav")
 	rec.classes("wb-rail", "wb-rail")
+	rec.attr("wb-rail", "aria-label", "工作台导航")
 	rec.el("wb-rail-label", "wb-rail", "div")
 	rec.classes("wb-rail-label", "wb-rail-label")
 	rec.text("wb-rail-label", "工作台导航")
@@ -158,7 +167,8 @@ local function drawRail(rec, m, tab)
 	for _, item in ipairs(NAV_ITEMS) do
 		local key = "tab-" .. item.id
 		local cls = "wb-nav-item"
-		if tab == item.id then
+		local isActive = tab == item.id
+		if isActive then
 			cls = cls .. " is-active"
 		end
 		if item.isCta then
@@ -168,6 +178,9 @@ local function drawRail(rec, m, tab)
 		rec.attr(key, "type", "button")
 		rec.classes(key, cls)
 		rec.attr(key, "data-nav-tab", item.id)
+		if isActive then
+			rec.attr(key, "aria-current", "page")
+		end
 		rec.bind(key, "click")
 
 		rec.el(key .. "-label", key, "span")
@@ -238,10 +251,9 @@ local function drawSidebar(rec, m)
 			shown += 1
 			local id = tostring(task.id)
 			local key = "sb-task-" .. id
-			rec.el(key, "wb-sb-list", "div")
+			rec.el(key, "wb-sb-list", "button")
+			rec.attr(key, "type", "button")
 			rec.classes(key, "wb-sb-row")
-			rec.attr(key, "role", "button")
-			rec.attr(key, "tabindex", "0")
 
 			local tone = shared.toneForStatus(task.status)
 			local dotCls = "wb-sb-dot"

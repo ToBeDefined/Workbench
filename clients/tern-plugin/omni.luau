@@ -1,17 +1,21 @@
 --!nonstrict
 -- Restricted UI bundle for the Omni modal ([ui.omni]). Reuses shared beginTree/applyTree keyed reconciler.
 
-local shared = require("shared")
+local shared = (function()
+	local ok, mod = pcall(function() return require("shared") end)
+	if ok then
+		return mod
+	end
+	return require("./views/shared")
+end)()
 
 local prevState = nil
 
 local function pill(ui, key, parent, text, active)
-	ui.el(key, parent, "button")
-	ui.attr(key, "type", "button")
-	ui.classes(key, active and "wb-omni-pill is-active" or "wb-omni-pill")
-	ui.text(key, text)
-	ui.attr(key, "data-pill", key)
-	ui.bind(key, "click")
+	shared.toggleButton(ui, key, parent, text, active, {
+		baseClass = "wb-omni-pill",
+		attrs = { ["data-pill"] = key },
+	})
 end
 
 local function draw(ui: any, model: any)
@@ -20,10 +24,14 @@ local function draw(ui: any, model: any)
 
 	rec.el("wb-omni-root", "", "section")
 	rec.classes("wb-omni-root", "wb-omni-root")
+	rec.attr("wb-omni-root", "role", "dialog")
+	rec.attr("wb-omni-root", "aria-modal", "true")
+	rec.attr("wb-omni-root", "aria-labelledby", "omni-title")
 
 	rec.el("omni-head", "wb-omni-root", "div")
 	rec.classes("omni-head", "wb-omni-head")
-	rec.el("omni-title", "omni-head", "h3")
+	rec.el("omni-title", "omni-head", "h1")
+	rec.attr("omni-title", "id", "omni-title")
 	rec.classes("omni-title", "wb-omni-title")
 	rec.text("omni-title", "下达给 Super-agent 的任务")
 	rec.el("omni-conn", "omni-head", "span")
@@ -36,38 +44,53 @@ local function draw(ui: any, model: any)
 		rec.classes("omni-chips", "wb-omni-chips")
 		for i, c in ipairs(chips) do
 			local k = "omni-chip-" .. tostring(i)
+			local chipLabel = tostring(type(c) == "table" and c.label or c)
 			rec.el(k, "omni-chips", "div")
 			rec.classes(k, "wb-omni-chip")
 			rec.el(k .. "-t", k, "span")
 			rec.classes(k .. "-t", "wb-omni-chip-text")
-			rec.text(k .. "-t", tostring(type(c) == "table" and c.label or c))
+			rec.text(k .. "-t", chipLabel)
 			local rm = "omni-chip-remove:" .. tostring(i)
 			rec.el(rm, k, "button")
 			rec.attr(rm, "type", "button")
+			rec.attr(rm, "aria-label", "移除 " .. chipLabel)
 			rec.classes(rm, "wb-omni-chip-x")
 			rec.text(rm, "×")
 			rec.bind(rm, "click")
 		end
 	end
 
-	rec.el("omni-goal", "wb-omni-root", "textarea")
-	rec.classes("omni-goal", "wb-omni-textarea")
-	rec.attr("omni-goal", "value", tostring(m.goal or ""))
-	rec.attr("omni-goal", "placeholder", "要达成什么目标？可附验收标准、边界约束。例：修复当前文件中的空指针崩溃并补充单测验证…")
-	rec.attr("omni-goal", "rows", "4")
-	rec.bind("omni-goal", "input")
+	shared.labeledField(rec, {
+		controlKey = "omni-goal",
+		parent = "wb-omni-root",
+		tag = "textarea",
+		classes = "wb-omni-textarea",
+		id = "omni-goal",
+		ariaLabel = "任务目标描述",
+		attrs = {
+			value = tostring(m.goal or ""),
+			placeholder = "要达成什么目标？可附验收标准、边界约束。例：修复当前文件中的空指针崩溃并补充单测验证…",
+			rows = "4",
+		},
+	})
 
 	rec.el("omni-cwd-row", "wb-omni-root", "div")
 	rec.classes("omni-cwd-row", "wb-omni-cwd-row")
-	rec.el("omni-cwd-label", "omni-cwd-row", "span")
-	rec.classes("omni-cwd-label", "wb-omni-label")
-	rec.text("omni-cwd-label", "工程目录")
-	rec.el("omni-goal-cwd", "omni-cwd-row", "input")
-	rec.classes("omni-goal-cwd", "wb-omni-input")
-	rec.attr("omni-goal-cwd", "type", "text")
-	rec.attr("omni-goal-cwd", "value", tostring(m.cwd or ""))
-	rec.attr("omni-goal-cwd", "placeholder", "默认当前目录")
-	rec.bind("omni-goal-cwd", "input")
+	shared.labeledField(rec, {
+		labelKey = "omni-cwd-label",
+		labelParent = "omni-cwd-row",
+		labelClass = "wb-omni-label",
+		labelText = "工程目录",
+		controlKey = "omni-goal-cwd",
+		parent = "omni-cwd-row",
+		tag = "input",
+		classes = "wb-omni-input",
+		attrs = {
+			type = "text",
+			value = tostring(m.cwd or ""),
+			placeholder = "默认当前目录",
+		},
+	})
 
 	rec.el("omni-mode-label", "wb-omni-root", "div")
 	rec.classes("omni-mode-label", "wb-omni-label")
@@ -95,9 +118,7 @@ local function draw(ui: any, model: any)
 	pill(rec, "omni-auto:A4", "omni-iso-row", "A4", au == "A4")
 
 	if m.error ~= nil and tostring(m.error) ~= "" then
-		rec.el("omni-error", "wb-omni-root", "p")
-		rec.classes("omni-error", "wb-omni-error")
-		rec.text("omni-error", tostring(m.error))
+		shared.liveBanner(rec, "omni-error", "wb-omni-root", tostring(m.error), "alert", "wb-omni-error")
 	end
 
 	rec.el("omni-foot", "wb-omni-root", "div")
@@ -108,19 +129,21 @@ local function draw(ui: any, model: any)
 	rec.el("omni-btns", "omni-foot", "div")
 	rec.classes("omni-btns", "wb-omni-btn-group")
 
-	pill(rec, "omni-cancel", "omni-btns", "取消", false)
-	local busy = m.busy == true
-	rec.el("omni-submit", "omni-btns", "button")
-	rec.attr("omni-submit", "type", "button")
-	rec.classes("omni-submit", busy and "wb-omni-primary is-disabled" or "wb-omni-primary")
-	rec.text("omni-submit", busy and "正在启动…" or "开始执行")
-	rec.bind("omni-submit", "click")
+	rec.el("omni-cancel", "omni-btns", "button")
+	rec.attr("omni-cancel", "type", "button")
+	rec.classes("omni-cancel", "wb-omni-pill")
+	rec.attr("omni-cancel", "data-pill", "omni-cancel")
+	rec.text("omni-cancel", "取消")
+	rec.bind("omni-cancel", "click")
 
-	rec.el("omni-submit-warroom", "omni-btns", "button")
-	rec.attr("omni-submit-warroom", "type", "button")
-	rec.classes("omni-submit-warroom", busy and "wb-omni-secondary is-disabled" or "wb-omni-secondary")
-	rec.text("omni-submit-warroom", "执行并开作战室")
-	rec.bind("omni-submit-warroom", "click")
+	local busy = m.busy == true
+	shared.busyButton(rec, "omni-submit", "omni-btns", busy and "正在启动…" or "开始执行", busy, {
+		baseClass = "wb-omni-primary",
+	})
+
+	shared.busyButton(rec, "omni-submit-warroom", "omni-btns", "执行并开作战室", busy, {
+		baseClass = "wb-omni-secondary",
+	})
 
 	prevState = shared.applyTree(ui, prevState, ctx)
 end

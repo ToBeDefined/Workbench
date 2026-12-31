@@ -88,6 +88,7 @@ end
 
 function M.renderMrTab(ui, model, deps)
 	local m = type(model) == "table" and model or {}
+	local sh = type(deps) == "table" and deps.shared or nil
 	local mrViewState = type(m.mrState) == "table" and m.mrState or m
 
 	local mrs = m.mrs or m.mergeRequests or m.mrList or {}
@@ -122,7 +123,7 @@ function M.renderMrTab(ui, model, deps)
 	ui.attr("mr-root", "data-mr-iid", selectedMrIid ~= nil and tostring(selectedMrIid) or "")
 
 	ui.el("mr-list-section", "mr-root", "section")
-	elText(ui, "mr-list-title", "mr-list-section", "h3", "Merge requests (" .. tostring(#mrs) .. ")")
+	elText(ui, "mr-list-title", "mr-list-section", "h2", "Merge requests (" .. tostring(#mrs) .. ")")
 
 	for i, item in ipairs(mrs) do
 		if i > 100 then
@@ -131,19 +132,32 @@ function M.renderMrTab(ui, model, deps)
 		if type(item) == "table" and (item.iid ~= nil or item.mrIid ~= nil) then
 			local iid = tostring(item.iid or item.mrIid)
 			local key = "mr-row:" .. iid
-			ui.el(key, "mr-list-section", "button")
 			local isSel = selectedMrIid ~= nil and tostring(selectedMrIid) == iid
-			ui.classes(key, isSel and "wb-mr-row selected" or "wb-mr-row")
-			ui.attr(key, "type", "button")
-			ui.attr(key, "data-mr-iid", iid)
-			ui.attr(key, "data-action", "select_mr")
-			ui.text(key, (tostring(item.title or "MR !" .. iid)) .. " (!" .. iid .. ")")
-			ui.bind(key, "click")
+			local label = (tostring(item.title or "MR !" .. iid)) .. " (!" .. iid .. ")"
+			if sh and sh.toggleButton then
+				sh.toggleButton(ui, key, "mr-list-section", label, isSel, {
+					baseClass = "wb-mr-row",
+					activeClass = "selected",
+					attrs = {
+						["data-mr-iid"] = iid,
+						["data-action"] = "select_mr",
+					},
+				})
+			else
+				ui.el(key, "mr-list-section", "button")
+				ui.classes(key, isSel and "wb-mr-row selected" or "wb-mr-row")
+				ui.attr(key, "type", "button")
+				ui.attr(key, "aria-pressed", isSel and "true" or "false")
+				ui.attr(key, "data-mr-iid", iid)
+				ui.attr(key, "data-action", "select_mr")
+				ui.text(key, label)
+				ui.bind(key, "click")
+			end
 		end
 	end
 
 	ui.el("mr-diff-section", "mr-root", "section")
-	elText(ui, "mr-files-title", "mr-diff-section", "h3", "Changed files (" .. tostring(#files) .. ")")
+	elText(ui, "mr-files-title", "mr-diff-section", "h2", "Changed files (" .. tostring(#files) .. ")")
 
 	local tokensByFile = {}
 	local selectedToken = nil
@@ -158,16 +172,30 @@ function M.renderMrTab(ui, model, deps)
 			local token = resolveNativeToken(f, i, m)
 			tokensByFile[p] = token
 			local fKey = "mr-file:" .. tostring(i) .. ":" .. p
-			ui.el(fKey, "mr-diff-section", "button")
 			local isSel = p == selectedDiffFile
-			ui.classes(fKey, isSel and "wb-mr-file selected" or "wb-mr-file")
-			ui.attr(fKey, "type", "button")
-			ui.attr(fKey, "data-file-path", p)
-			ui.attr(fKey, "data-path", p)
-			ui.attr(fKey, "data-native-token", token)
-			ui.attr(fKey, "data-action", "select_diff_file")
-			ui.text(fKey, p)
-			ui.bind(fKey, "click")
+			if sh and sh.toggleButton then
+				sh.toggleButton(ui, fKey, "mr-diff-section", p, isSel, {
+					baseClass = "wb-mr-file",
+					activeClass = "selected",
+					attrs = {
+						["data-file-path"] = p,
+						["data-path"] = p,
+						["data-native-token"] = token,
+						["data-action"] = "select_diff_file",
+					},
+				})
+			else
+				ui.el(fKey, "mr-diff-section", "button")
+				ui.classes(fKey, isSel and "wb-mr-file selected" or "wb-mr-file")
+				ui.attr(fKey, "type", "button")
+				ui.attr(fKey, "aria-pressed", isSel and "true" or "false")
+				ui.attr(fKey, "data-file-path", p)
+				ui.attr(fKey, "data-path", p)
+				ui.attr(fKey, "data-native-token", token)
+				ui.attr(fKey, "data-action", "select_diff_file")
+				ui.text(fKey, p)
+				ui.bind(fKey, "click")
+			end
 
 			if isSel then
 				selectedToken = token
@@ -198,13 +226,22 @@ function M.renderMrTab(ui, model, deps)
 	local ciExpanded = m.ciExpanded == true or mrViewState.ciExpanded == true
 	ui.el("mr-ci-section", "mr-root", "section")
 	local ciToggleKey = "mr-ci-toggle"
-	ui.el(ciToggleKey, "mr-ci-section", "button")
-	ui.classes(ciToggleKey, "wb-mr-ci-toggle")
-	ui.attr(ciToggleKey, "type", "button")
-	ui.attr(ciToggleKey, "data-action", "toggle_ci")
-	ui.attr(ciToggleKey, "data-expanded", ciExpanded and "true" or "false")
-	ui.text(ciToggleKey, ciExpanded and "CI jobs (expanded)" or "CI jobs (collapsed)")
-	ui.bind(ciToggleKey, "click")
+	local ciToggleLabel = ciExpanded and "CI jobs (expanded)" or "CI jobs (collapsed)"
+	if sh and sh.disclosureButton then
+		sh.disclosureButton(ui, ciToggleKey, "mr-ci-section", ciToggleLabel, ciExpanded, {
+			classes = "wb-mr-ci-toggle",
+			attrs = { ["data-action"] = "toggle_ci" },
+		})
+	else
+		ui.el(ciToggleKey, "mr-ci-section", "button")
+		ui.classes(ciToggleKey, "wb-mr-ci-toggle")
+		ui.attr(ciToggleKey, "type", "button")
+		ui.attr(ciToggleKey, "data-action", "toggle_ci")
+		ui.attr(ciToggleKey, "aria-expanded", ciExpanded and "true" or "false")
+		ui.attr(ciToggleKey, "data-expanded", ciExpanded and "true" or "false")
+		ui.text(ciToggleKey, ciToggleLabel)
+		ui.bind(ciToggleKey, "click")
+	end
 
 	local ciJobs = m.ciJobs or m.jobs or (type(m.ci) == "table" and m.ci.jobs) or {}
 	if type(ciJobs) ~= "table" then
@@ -240,7 +277,7 @@ function M.renderMrTab(ui, model, deps)
 		findings = {}
 	end
 	ui.el("mr-findings-section", "mr-root", "section")
-	elText(ui, "mr-findings-title", "mr-findings-section", "h3", "Findings (" .. tostring(#findings) .. ")")
+	elText(ui, "mr-findings-title", "mr-findings-section", "h2", "Findings (" .. tostring(#findings) .. ")")
 
 	local menuFor = m.findingActionMenuFor or mrViewState.findingActionMenuFor
 	local renderedFindings = 0
@@ -302,7 +339,7 @@ function M.renderMrTab(ui, model, deps)
 	local discussions = m.discussions or {}
 	if type(discussions) == "table" and #discussions > 0 then
 		ui.el("mr-discussions-section", "mr-root", "section")
-		elText(ui, "mr-discussions-title", "mr-discussions-section", "h3", "Discussions (" .. tostring(#discussions) .. ")")
+		elText(ui, "mr-discussions-title", "mr-discussions-section", "h2", "Discussions (" .. tostring(#discussions) .. ")")
 		for i, disc in ipairs(discussions) do
 			if i > 200 then
 				break

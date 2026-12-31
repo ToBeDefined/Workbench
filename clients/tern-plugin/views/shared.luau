@@ -171,6 +171,128 @@ function M.badge(ui, key, parent, label, tone)
 	return key
 end
 
+function M.labeledField(ui, opts)
+	local o = type(opts) == "table" and opts or {}
+	local controlKey = tostring(o.controlKey or o.key or "")
+	local controlId = tostring(o.controlId or o.id or controlKey)
+	local parent = tostring(o.parent or "")
+	local tag = tostring(o.tag or "input")
+
+	if o.labelKey ~= nil then
+		local lKey = tostring(o.labelKey)
+		ui.el(lKey, tostring(o.labelParent or parent), tostring(o.labelTag or "label"))
+		if o.labelClass ~= nil and o.labelClass ~= "" then
+			ui.classes(lKey, tostring(o.labelClass))
+		end
+		ui.attr(lKey, "for", controlId)
+		ui.text(lKey, tostring(o.labelText or ""))
+	end
+
+	ui.el(controlKey, parent, tag)
+	if o.classes ~= nil and o.classes ~= "" then
+		ui.classes(controlKey, tostring(o.classes))
+	end
+	if o.labelKey ~= nil or o.id ~= nil or o.controlId ~= nil then
+		ui.attr(controlKey, "id", controlId)
+	end
+	if o.ariaLabel ~= nil and o.ariaLabel ~= "" then
+		ui.attr(controlKey, "aria-label", tostring(o.ariaLabel))
+	end
+	if type(o.attrs) == "table" then
+		for name, val in o.attrs do
+			if val ~= nil then
+				ui.attr(controlKey, tostring(name), tostring(val))
+			end
+		end
+	end
+	if o.bind ~= false then
+		ui.bind(controlKey, tostring(o.bind or "input"))
+	end
+	return controlKey
+end
+
+function M.toggleButton(ui, key, parent, label, active, opts)
+	local o = type(opts) == "table" and opts or {}
+	local baseClass = tostring(o.baseClass or "wb-seg-btn")
+	local activeClass = tostring(o.activeClass or "is-active")
+	local isActive = active == true
+
+	ui.el(key, parent, "button")
+	ui.attr(key, "type", "button")
+	ui.classes(key, isActive and (baseClass .. " " .. activeClass) or baseClass)
+	ui.attr(key, "aria-pressed", isActive and "true" or "false")
+	if type(o.attrs) == "table" then
+		for name, val in o.attrs do
+			if val ~= nil then
+				ui.attr(key, tostring(name), tostring(val))
+			end
+		end
+	end
+	ui.text(key, tostring(label or ""))
+	ui.bind(key, "click")
+	return key
+end
+
+function M.busyButton(ui, key, parent, label, busy, opts)
+	local o = type(opts) == "table" and opts or {}
+	local baseClass = tostring(o.baseClass or "wb-btn")
+	local isBusy = busy == true
+
+	ui.el(key, parent, "button")
+	ui.attr(key, "type", "button")
+	ui.classes(key, isBusy and (baseClass .. " is-disabled") or baseClass)
+	if isBusy then
+		ui.attr(key, "disabled", "true")
+		ui.attr(key, "aria-disabled", "true")
+	end
+	if type(o.attrs) == "table" then
+		for name, val in o.attrs do
+			if val ~= nil then
+				ui.attr(key, tostring(name), tostring(val))
+			end
+		end
+	end
+	ui.text(key, tostring(label or ""))
+	ui.bind(key, "click")
+	return key
+end
+
+function M.disclosureButton(ui, key, parent, label, expanded, opts)
+	local o = type(opts) == "table" and opts or {}
+	local isExpanded = expanded == true
+	local stateStr = isExpanded and "true" or "false"
+
+	ui.el(key, parent, "button")
+	if o.classes ~= nil and o.classes ~= "" then
+		ui.classes(key, tostring(o.classes))
+	end
+	ui.attr(key, "type", "button")
+	ui.attr(key, "aria-expanded", stateStr)
+	if o.dataExpanded ~= false then
+		ui.attr(key, "data-expanded", stateStr)
+	end
+	if type(o.attrs) == "table" then
+		for name, val in o.attrs do
+			if val ~= nil then
+				ui.attr(key, tostring(name), tostring(val))
+			end
+		end
+	end
+	ui.text(key, tostring(label or ""))
+	ui.bind(key, "click")
+	return key
+end
+
+function M.liveBanner(ui, key, parent, text, role, className, tag)
+	ui.el(key, parent, tostring(tag or "p"))
+	if className ~= nil and className ~= "" then
+		ui.classes(key, tostring(className))
+	end
+	ui.attr(key, "role", tostring(role or "status"))
+	ui.text(key, tostring(text or ""))
+	return key
+end
+
 -- createFakeUi builds an in-memory recorder matching the bundle `ui` API used by views.
 function M.createFakeUi()
 	local nodes = {}
@@ -234,6 +356,14 @@ function M.createFakeUi()
 			nodes[key].attrs[tostring(name)] = tostring(value)
 		end
 		table.insert(calls, { method = "attr", key = key, name = tostring(name), value = tostring(value) })
+	end
+
+	function ui.unset(key, name)
+		key = tostring(key)
+		if nodes[key] then
+			nodes[key].attrs[tostring(name)] = nil
+		end
+		table.insert(calls, { method = "unset", key = key, name = tostring(name) })
 	end
 
 	function ui.bind(key, evName)

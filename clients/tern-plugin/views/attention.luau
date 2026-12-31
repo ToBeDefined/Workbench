@@ -49,9 +49,15 @@ function M.render(ui: any, model: any, deps: any)
 	ui.bind("wb-refresh", "click")
 
 	if m.offline == true or m.bridgeConnected == false then
-		ui.el("att-offline", "att-root", "p")
-		ui.classes("att-offline", "wb-alert wb-alert-warn")
-		ui.text("att-offline", "Core 当前未连接，以下可能是上一次同步的缓存结果。")
+		local sh = type(deps) == "table" and deps.shared or nil
+		if sh and sh.liveBanner then
+			sh.liveBanner(ui, "att-offline", "att-root", "Core 当前未连接，以下可能是上一次同步的缓存结果。", "status", "wb-alert wb-alert-warn")
+		else
+			ui.el("att-offline", "att-root", "p")
+			ui.classes("att-offline", "wb-alert wb-alert-warn")
+			ui.attr("att-offline", "role", "status")
+			ui.text("att-offline", "Core 当前未连接，以下可能是上一次同步的缓存结果。")
+		end
 	end
 
 	if #items == 0 then
