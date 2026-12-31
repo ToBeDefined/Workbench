@@ -1247,15 +1247,12 @@ JSON
     #[tokio::test]
     async fn free_emulator_port_single_pass_scan_and_fallbacks() {
         let dir = tempfile::tempdir().unwrap();
-        let count_file = dir.path().join("adb.count");
-        let fake_adb = dir.path().join("fake-adb");
 
-        let run_case = |output_lines: &str, exit_code: i32| {
-            let count_file = count_file.clone();
-            let fake_adb = fake_adb.clone();
+        let run_case = |case_id: &str, output_lines: &str, exit_code: i32| {
+            let count_file = dir.path().join(format!("adb-{case_id}.count"));
+            let fake_adb = dir.path().join(format!("fake-adb-{case_id}"));
             let output_lines = output_lines.to_string();
             async move {
-                let _ = std::fs::remove_file(&count_file);
                 write_exec_script(
                     &fake_adb,
                     &format!(
@@ -1279,7 +1276,7 @@ JSON
         };
 
         // K = 0 occupied ports -> 5560, 1 adb call
-        let (port, calls) = run_case("List of devices attached", 0).await;
+        let (port, calls) = run_case("k0", "List of devices attached", 0).await;
         assert_eq!(port, 5560);
         assert_eq!(calls, 1);
 
@@ -1290,7 +1287,7 @@ JSON
             k10.push_str(&format!("\nemulator-{p}\t{state}"));
         }
         k10.push_str("\nemulator-55800\tdevice");
-        let (port, calls) = run_case(&k10, 0).await;
+        let (port, calls) = run_case("k10", &k10, 0).await;
         assert_eq!(port, 5580);
         assert_eq!(calls, 1);
 
@@ -1299,12 +1296,12 @@ JSON
         for p in (5560..5660).step_by(2) {
             k50.push_str(&format!("\nemulator-{p}\tdevice"));
         }
-        let (port, calls) = run_case(&k50, 0).await;
+        let (port, calls) = run_case("k50", &k50, 0).await;
         assert_eq!(port, 5680);
         assert_eq!(calls, 1);
 
         // Non-zero adb exit -> fallback to 5560, 1 adb call
-        let (port, calls) = run_case("adb server error", 1).await;
+        let (port, calls) = run_case("err", "adb server error", 1).await;
         assert_eq!(port, 5560);
         assert_eq!(calls, 1);
     }

@@ -2524,11 +2524,14 @@ mod tests {
 
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let started_slot = Arc::new(parking_lot::Mutex::new(Some(started_tx)));
+        let (cancelled_tx, cancelled_rx) = tokio::sync::oneshot::channel::<()>();
+        let cancelled_slot = Arc::new(parking_lot::Mutex::new(Some(cancelled_tx)));
         let observed_cancel = Arc::new(AtomicBool::new(false));
         let observed_cancel_c = observed_cancel.clone();
 
         let exec = FakeNodeExecutor::new(move |req| {
             let slot = started_slot.clone();
+            let cancelled_slot = cancelled_slot.clone();
             let observed = observed_cancel_c.clone();
             Box::pin(async move {
                 if let Some(tx) = slot.lock().take() {
@@ -2538,6 +2541,9 @@ mod tests {
                     tokio::task::yield_now().await;
                 }
                 observed.store(true, Ordering::SeqCst);
+                if let Some(tx) = cancelled_slot.lock().take() {
+                    let _ = tx.send(());
+                }
                 NodeOutcome {
                     node_id: req.node.id,
                     attempt: req.attempt,
@@ -2564,6 +2570,10 @@ mod tests {
         rt.wf_notify.notify_waiters();
 
         loop_handle.await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), cancelled_rx)
+            .await
+            .expect("executor should observe cancellation")
+            .unwrap();
         assert!(observed_cancel.load(Ordering::SeqCst));
         let task = state.store.get_task(&task_id).await.unwrap().unwrap();
         assert_eq!(task.status, "cancelled");
