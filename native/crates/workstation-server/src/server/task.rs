@@ -129,12 +129,7 @@ impl RpcCapabilityModule for TaskCapability {
                         .or_else(|| params.get("id"))
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    let t = state
-                        .store
-                        .get_task(tid)
-                        .await?
-                        .ok_or_else(|| RpcError::not_found("task not found"))?;
-                    read_model::build_mission(state, &t.id).await
+                    read_model::build_mission(state, tid).await
                 }
 
                 "turn.interrupt" => {
