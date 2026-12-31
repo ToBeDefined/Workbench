@@ -2488,26 +2488,32 @@ mod tests {
             run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
         });
 
-        // Wait until the workflow_node_failed gate is created.
-        let gate = loop {
-            let gates = state
-                .store
-                .list_gates(Some("open".into()), Some(task_id.clone()), 10)
-                .await
-                .unwrap();
-            if let Some(g) = gates.into_iter().find(|g| g.kind == "workflow_node_failed") {
-                break g;
+        // Wait until the workflow_node_failed gate is created and the node transitions to waiting_gate.
+        let (gate, a_status) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let gates = state
+                    .store
+                    .list_gates(Some("open".into()), Some(task_id.clone()), 10)
+                    .await
+                    .unwrap();
+                if let Some(g) = gates.into_iter().find(|g| g.kind == "workflow_node_failed") {
+                    let rows = state.store.list_workflow_nodes(&task_id).await;
+                    let status = rows
+                        .iter()
+                        .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("a"))
+                        .and_then(|r| r.get("status").and_then(Value::as_str))
+                        .unwrap_or("")
+                        .to_string();
+                    if status == "waiting_gate" {
+                        break (g, status);
+                    }
+                }
+                tokio::task::yield_now().await;
             }
-            tokio::task::yield_now().await;
-        };
+        })
+        .await
+        .expect("timed out waiting for workflow_node_failed gate and waiting_gate status");
         assert_eq!(gate.kind, "workflow_node_failed");
-
-        let rows = state.store.list_workflow_nodes(&task_id).await;
-        let a_status = rows
-            .iter()
-            .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("a"))
-            .and_then(|r| r.get("status").and_then(Value::as_str))
-            .unwrap_or("");
         assert_eq!(a_status, "waiting_gate");
 
         // Cancel workflow so the loop exits cleanly.
@@ -2564,6 +2570,13 @@ mod tests {
         rt.wf_notify.notify_waiters();
 
         loop_handle.await.unwrap().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !observed_cancel.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("timed out waiting for executor to observe cancellation");
         assert!(observed_cancel.load(Ordering::SeqCst));
         let task = state.store.get_task(&task_id).await.unwrap().unwrap();
         assert_eq!(task.status, "cancelled");
