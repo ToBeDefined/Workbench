@@ -82,15 +82,16 @@ Every job in `.github/workflows/ci.yml` (`native-ci`, running on `macos-15`) map
 ### Job 1: `rust-server-and-native`
 
 ```bash
-cargo test --manifest-path native/Cargo.toml --workspace
+cargo test --manifest-path native/Cargo.toml --workspace --locked
+cargo build --manifest-path native/Cargo.toml -p workstation-server --bins --locked
 ```
 
 ### Job 2: `nsh-desktop-app`
 
 ```bash
 # 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
-cargo fetch --manifest-path native/Cargo.toml
-cargo fetch --manifest-path apps/desktop/Cargo.toml
+cargo fetch --manifest-path native/Cargo.toml --locked
+cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
 # 2. Run headless offline CI verification (stages 1-6; skips Stage 7 Tern verification)
 bash scripts/verify.sh --ci

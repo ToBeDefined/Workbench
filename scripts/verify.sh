@@ -60,18 +60,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+CARGO_LOCKED=""
+if [ "$CI_MODE" -eq 1 ]; then
+  CARGO_LOCKED="--locked"
+fi
+
 echo "==> [1/7] Architecture & layering guards (Cargo tree purity, View/Signal boundary, thin RPC arms, unified events)"
 bash "$REPO/scripts/architecture-guard.sh"
 
 echo "==> [2/7] cargo build workstation-server + workstation + workstation-stdio-bridge"
-cargo build --manifest-path native/Cargo.toml -p workstation-server
-cargo build --manifest-path native/Cargo.toml -p workstation-server --bins
+cargo build --manifest-path native/Cargo.toml -p workstation-server ${CARGO_LOCKED:+$CARGO_LOCKED}
+cargo build --manifest-path native/Cargo.toml -p workstation-server --bins ${CARGO_LOCKED:+$CARGO_LOCKED}
 
 echo "==> [3/7] cargo test native workspace (native crates unit tests + workstation-server integration suites)"
-cargo test --manifest-path native/Cargo.toml --workspace -- --test-threads=4
+cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED:+$CARGO_LOCKED} -- --test-threads=4
 
 echo "==> [4/7] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
-if cargo tree --manifest-path apps/desktop/Cargo.toml --edges normal | grep -qiE 'quickjs|nsh-js'; then
+if cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED:+$CARGO_LOCKED} --edges normal | grep -qiE 'quickjs|nsh-js'; then
   echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
   exit 1
 fi
@@ -81,7 +86,7 @@ if grep -rn "web_view(" apps/desktop/src; then
 fi
 (
   cd apps/desktop
-  WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace -- --test-threads=1
+  WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace ${CARGO_LOCKED:+$CARGO_LOCKED} -- --test-threads=1
 )
 
 echo "==> [5/7] Build Workstation.app (pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
