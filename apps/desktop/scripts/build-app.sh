@@ -65,7 +65,7 @@ if otool -L "$BIN" | grep -E 'WebKit|JavaScriptCore'; then
   echo "FAIL: binary links WebKit or JavaScriptCore" >&2
   exit 1
 fi
-if cargo tree --locked --edges normal | grep -qiE 'quickjs|nsh-js'; then
+if grep -qiE 'quickjs|nsh-js' < <(cargo tree --locked --edges normal); then
   echo "FAIL: QuickJS found in normal dependency tree" >&2
   exit 1
 fi

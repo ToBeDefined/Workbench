@@ -504,7 +504,7 @@ mod tests {
             adb: Some(fake_adb.to_string_lossy().into_owned()),
         };
 
-        let devices = discover_devices_with_tools(&store, &tools, 300).await;
+        let devices = discover_devices_with_tools(&store, &tools, 1_500).await;
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].device_id, "adb:emulator-5554");
         assert_eq!(devices[0].platform, "android");

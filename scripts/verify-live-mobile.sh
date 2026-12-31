@@ -61,7 +61,7 @@ fi
 echo "  selected dedicated Shutdown iOS simulator: $IOS_UDID"
 
 # Ensure target Android port is free
-if "$ADB" devices | grep -q "$ANDROID_SERIAL"; then
+if grep -q "$ANDROID_SERIAL" < <("$ADB" devices); then
   ANDROID_PORT="5592"
   ANDROID_SERIAL="emulator-$ANDROID_PORT"
 fi
