@@ -22,7 +22,7 @@ end
 
 -- 1. url-route roundtrip & safety
 local url = urlRoute.buildRouteUrl("open_split", { taskId = "task_123_abc", dir = "right", note = "a b&c?d=中文" })
-truthy(string.sub(url, 1, #"tern-workbench:action/") == "tern-workbench:action/", "uses tern-workbench scheme")
+truthy(string.sub(url, 1, #"tern-workstation:action/") == "tern-workstation:action/", "uses tern-workstation scheme")
 truthy(string.find(url, "taskId=", 1, true) ~= nil, "contains encoded query")
 local parsed = urlRoute.parseRouteUrl(url)
 truthy(parsed ~= nil, "parseRouteUrl returns table")
@@ -31,13 +31,13 @@ eq(parsed.params.taskId, "task_123_abc", "taskId roundtrip")
 eq(parsed.params.dir, "right", "dir roundtrip")
 eq(parsed.params.note, "a b&c?d=中文", "special chars & unicode roundtrip")
 eq(urlRoute.parseRouteUrl("https://evil.example/"), nil, "non-action URL rejected")
-eq(urlRoute.parseRouteUrl("tern-workbench:action/bad-action!"), nil, "invalid action chars rejected")
+eq(urlRoute.parseRouteUrl("tern-workstation:action/bad-action!"), nil, "invalid action chars rejected")
 rejects(function() urlRoute.buildRouteUrl("BAD ACTION", {}) end, "buildRouteUrl rejects invalid action name")
 
 -- 2. shell injection & path safety on Launch builders
 local lspec = launcher.buildWarroomTabSpec({ taskId = "task_8a10b3", threadId = "thr_0d71a4", cwd = "/Users/tbd/Git/FutuClient1" })
 eq(lspec.split, "right", "warroom outer split right")
-eq(lspec[1].launch.block, "workbench.mission", "left leaf is cockpit block")
+eq(lspec[1].launch.block, "workstation.mission", "left leaf is cockpit block")
 eq(lspec[1].launch.args[1], "task_8a10b3", "left leaf carries taskId arg")
 eq(lspec[2].split, "down", "right column splits down")
 truthy(type(lspec[2][1].launch) == "table" and type(lspec[2][1].launch.command) == "string", "right top leaf has chat launch command")
@@ -89,7 +89,7 @@ eq(calls[#calls].how, "beside", "open_float uses native below split placement")
 
 launcher.executeWindowAction(fakeCx, "open_warroom", { taskId = "task_abc", cwd = "/tmp" }, {})
 eq(calls[#calls].m, "layout.tab", "open_warroom uses cx.layout:tab")
-eq(calls[#calls].spec[1].launch.block, "workbench.mission", "warroom TabSpec carries block leaf")
+eq(calls[#calls].spec[1].launch.block, "workstation.mission", "warroom TabSpec carries block leaf")
 
 -- URL-based full bridge roundtrip (same as route.link handler)
 local routeUrl = urlRoute.buildRouteUrl("open_split", { taskId = "task_rt", dir = "down" })

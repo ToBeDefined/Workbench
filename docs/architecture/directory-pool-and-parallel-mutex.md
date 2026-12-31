@@ -1,6 +1,6 @@
 # 专项深化设计：多策略工作区、目录池（DirectoryPool）与并行互斥
 
-> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workstationd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `workstation-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
 
 > **日期与基准**：2026-12-28。针对真实工作方式定稿：本机 `/Users/tbd/Git` 下存在 `FutuClient1`、`FutuClient2` … `FutuClient6` 多个长期并存的本地目录，由根壳仓 + `ftc` CLI（或项目自带脚本）拉取/挂载各子仓；不同 Project 的管理方式不同——有的适合 `git worktree`，有的必须用多本地目录池。
 > **源码核实范围**（全程只读，未修改 FutuClient 任何文件、未执行任何写状态或拉远端 ref 的 `ftc` 命令）：
@@ -12,7 +12,7 @@
 
 ## 一、先给结论：怎么管、怎么并行、怎么保证互不踩
 
-1. **一个 Project 选一种主工作区策略，不同 Project 可以完全不同**（`.workbench.yml` 的 `isolationPolicy`）：
+1. **一个 Project 选一种主工作区策略，不同 Project 可以完全不同**（`.workstation.yml` 的 `isolationPolicy`）：
    - 普通单仓 → `worktree`（默认，轻量 linked worktree）。
    - 普通多仓（平铺多个独立 git 仓）→ `multi-worktree`（每个仓按原 `relPath` 各建 worktree，保持跨仓相对路径引用）。
    - FutuClient 壳仓工程，希望每任务干净隔离、能接受子仓重新挂载 → **`ftc-worktree`**（对壳仓建 `git worktree`，在该 worktree 内用 `ftc` 挂载/切换子仓；绝不只拉壳仓不拉子仓）。
@@ -38,12 +38,12 @@
 | **`create` 重定义完整范围 + 默认远端副作用**：已有分支再次 `create` 仍按完整定义处理，未选模块可能被关闭；仅追加用 `add`；`create` 正常流程包含创建需求远端分支和发布分支配置；只有明确限定本地时才按 help 关闭（`references/workspace.md:7-10`）。`AGENTS.md` 同样写明：“再次 `create` 会重新定义完整范围，可能关闭未选模块。” | **严禁把 `ftc create` 当“补模块/重置池”命令乱用**。池内切已有需求默认走 `switch`；补模块走 `add`；`create` 只用于显式授权的新需求分支。`local-only` 时仅当运行时 help 确认支持才加 `--no-push`，否则宁可拒绝也不带远端副作用硬跑。 |
 | **`add` 会发布 `config/branch`**：`workspace.md:10` 明确“add 会发布 config/branch，不能把它当纯本机 module open”。`config/branch` 本身是 `ftc` 管理的独立仓库（`AGENTS.md`、`wrapper/ftc:1809-1814` clone `multiplatform/branch.git`）。 | `FtcAdapter.addModules` 视为**远端配置发布操作**，必须持有显式授权 `allowRemoteConfigPublish`（或确认 local-only 且 help 提供本地参数）；否则抛 `POLICY_DENIED` + `remote_publish_unauthorized`。池预热阶段按模块画像预挂载常用子仓，减少任务运行时临时 `add`。 |
 | **`switch` 恢复范围但可能移动分支指针**：根据目标分支定义选择范围并恢复本地配置、保留锁定配置；有登记模块时 `--all` 展开到登记模块（`workspace.md:14-18`）；“稳定版切换可能移动分支指针，**暂存工作文件并不保护未推送提交**”。 | 槽位切分支用 `ftc switch <branch>`（恢复登记源码范围用 `--all`，以运行时 `switch --help` 核对参数名）。**switch/merge 前必须先做 `git bundle` 备份**（`git stash` 保护不了未推送 commit 和分支指针移动）。 |
-| **`merge` 的 `config/branch` 本地提交保护**：`config/branch` 中 `ftc merge` 产生的本地提交在 `ftc push` 发布前必须保护，只有用户显式 `--force` 才可丢弃（`AGENTS.md`）；冲突恢复用 `merge --continue` 恢复原范围与固定快照，不重新带 source 发起（`workspace.md:26`）。 | 备份覆盖**所有** git 仓（含 `config/branch` 与根壳仓）的本地分支与 HEAD（对有未推送 commit 的仓生成 `HEAD --not --remotes` 增量 bundle 并 `git bundle verify`，无未推送 commit 的仓只记 sha 不打 bundle）。清理/合入前绝不默认 `--force`；`ftc push` 永不自动执行（发布只走用户显式授权 Gate 或 ChangeSet `wb/*` 分支流程）。 |
+| **`merge` 的 `config/branch` 本地提交保护**：`config/branch` 中 `ftc merge` 产生的本地提交在 `ftc push` 发布前必须保护，只有用户显式 `--force` 才可丢弃（`AGENTS.md`）；冲突恢复用 `merge --continue` 恢复原范围与固定快照，不重新带 source 发起（`workspace.md:26`）。 | 备份覆盖**所有** git 仓（含 `config/branch` 与根壳仓）的本地分支与 HEAD（对有未推送 commit 的仓生成 `HEAD --not --remotes` 增量 bundle 并 `git bundle verify`，无未推送 commit 的仓只记 sha 不打 bundle）。清理/合入前绝不默认 `--force`；`ftc push` 永不自动执行（发布只走用户显式授权 Gate 或 ChangeSet `workstation/*` 分支流程）。 |
 | **用户级 `~/.ftc` 跨所有工作区共享**：`storage.user_root()` 固定 `Path.home() / ".ftc"`（`core/storage.py:36-39`），`settings.yaml`、token、离线依赖是 USER scope，跨所有工作区共享；项目级 `.ftc` 跟随 `FTC_WORKSPACE_ROOT` 不跟随 `FTC_CLI_ROOT`（`storage.py:1-8`）。 | ① 池任务**禁止修改个人级 `ftc config` 偏好**（抛 `ftc_personal_config_write_denied`），确需修改须申领全局 `ftc-user-config` 互斥租约并在结束前恢复原值；② 不手改 `~/.ftc` 文件，让 `ftc` 自己用原生锁维护。 |
 | **全局克隆缓存加速子仓准备**：`core/repository_cache.py:1` “完整 clone 的用户级对象缓存；业务仓保持独立”，缓存根在 `storage.user("repositories")` 即 **`~/.ftc/repositories`**（`:488`），使用 `file_lock`（flock）保护并发。但 `CI`、`JENKINS_URL`、`FTC_LAB_ROOT`、`GIT_DIR` 等环境变量任一非空**会禁用缓存**（`:32-36,61-65`）。 | 子仓 clone 默认享受 `~/.ftc/repositories` 对象缓存（无论池预热还是 `ftc-worktree` 都快很多）；适配器**绝不设 `CI=true`** 来防交互，改用 `FTC_PLAIN=1` + 非 TTY stdin。不手改缓存目录，由 `ftc` 原生 flock 保证并发安全。 |
 | **工程登记表原生识别 4 类工程**：`~/.ftc/projects/registry.json`（`project_registry.py:65-68` 用 `file_lock` 写），`_PROJECT_KINDS = {"project", "worktree", "sandbox", "lab"}`（`:27`），`_is_worktree` 检查 `.git` 指针与 `commondir`（`:112-129`）。 | 池槽位（独立 clone，kind=`project`）和 `ftc-worktree`（linked worktree，kind=`worktree`）都能被 `ftc project list` 原生识别；`FutuClient1..6` 与用户其他 worktree 天然都在 ftc 视野内。 |
 | **非交互 plain 模式与 `auto_stash` 提示**：`style.py:63-85`：`stdout` 非 TTY、`stdin` 非 TTY 或 `CI=true` 触发 plain（静态文本无动画），`FTC_PLAIN=1` 可强开。`main.py:150-186` `_check_pending_auto_stash` 在 `is_silent() or is_plain() or --json` 时直接返回；否则弹 `p.select("如何处理未恢复的本地修改？")` 交互菜单（只恢复/忽略 ftc 持久化记录的 stash，不扫用户手动 stash）。 | `FtcAdapter` 统一 `env.FTC_PLAIN = "1"` 且 spawn `stdio: ["ignore","pipe","pipe"]`（stdin 关闭/非 TTY），查询类命令在 help 支持时加 `--json`，**从机制上保证永不卡在交互菜单**。同时池适配器**主动只读预检 `<slot>/.ftc/auto_stash`**：有未恢复记录默认隔离槽位并报 `pending_auto_stash` Gate，绝不静默丢弃或盲目重跑。 |
-| **`.ftc/locks/*.lock` 是长期保留的 flock inode**：`wrapper/ftc:337` 使用 `.ftc/locks/workspace-init.lock`；`features/run/run_worker.py:110` 在 `<workspace>/.ftc/locks/build-workspace.lock` 上加 flock；`file_lock.py:17` 明确注释：**“锁文件保持原位，避免出现两把锁”**（`fcntl.flock` + 不 unlink）。 | **任何清理/释放代码严禁删除 `.ftc/locks/*.lock`**——删掉锁文件后，旧进程锁着旧 inode、新进程新建 inode 加锁，两把“独占锁”同时成立！同时区分 `.git/index.lock`（`O_EXCL` 存在性锁，仅确认无活 git 进程时才处理）。`build-workspace.lock` 只锁**单个工作区**内构建，**跨槽位并发编译不会被 ftc 互斥**——所以机器级编译并发要由 Workbench 的 `build-permit` 信号量控制。 |
+| **`.ftc/locks/*.lock` 是长期保留的 flock inode**：`wrapper/ftc:337` 使用 `.ftc/locks/workspace-init.lock`；`features/run/run_worker.py:110` 在 `<workspace>/.ftc/locks/build-workspace.lock` 上加 flock；`file_lock.py:17` 明确注释：**“锁文件保持原位，避免出现两把锁”**（`fcntl.flock` + 不 unlink）。 | **任何清理/释放代码严禁删除 `.ftc/locks/*.lock`**——删掉锁文件后，旧进程锁着旧 inode、新进程新建 inode 加锁，两把“独占锁”同时成立！同时区分 `.git/index.lock`（`O_EXCL` 存在性锁，仅确认无活 git 进程时才处理）。`build-workspace.lock` 只锁**单个工作区**内构建，**跨槽位并发编译不会被 ftc 互斥**——所以机器级编译并发要由 Workstation 的 `build-permit` 信号量控制。 |
 | **wrapper 的 `-W` / `-S` / `--lab` 边界**：`-W/--worktree` **只切换 CLI 来源**（选别的 worktree 的 `cli/` 并含其未提交修改）并把选择记到 `.ftc/last-worktree`，不改变工作项目（`wrapper/ftc:49-70`）；`-L/--cli-latest` 从 `origin/master` 刷新共享 `~/.ftc/cli-latest`（`:72-75`）；`-S/--sandbox` 在工作项目 `.ftc/sandbox/<名>` 下 clone 壳仓并补齐 `config/branch`，但**“只分离工作目录，仍连接真实远端，个人配置和外部服务不会隔离”**（`:78-86`）；`--lab` 本地裸仓模拟 GitLab，但“个人配置、系统、其他构建缓存及 FTP/Maven 等外部服务不隔离”，且同一 lab 同时只允许一个活动工作流（`:87-95`）。 | 池槽位内 **`FtcAdapter` 禁用 `-W` / `--last-worktree`**（会把槽 A 的 ftc 指向槽 B 未提交 CLI 代码并持久化污染 `.ftc/last-worktree`）、**默认禁用 `-L`**（全局共享缓存写竞争 + CLI 与分支 `config/base` 错配；显式要跑须持 `ftc-cli-latest` 租约）、**禁用嵌套 `-S` 与 `--lab`**（嵌套目录与隔离语义都不符合顶层平级槽位池；要隔离个人配置不是 `-S` 能解决的）。 |
 | **`-T` 会话目录与关闭边界**：`FTC_AGENT_SESSION_ROOT` 默认 `~/.ftc/agent-sessions`（`wrapper/ftc:168-169`），恢复会话需同一目录；`--close` 关闭会话及其拥有的进程组，但“**不保证终止已脱离该组的后台程序**”（`:131-133`）。 | 设 `FTC_AGENT_SESSION_ROOT = <stateDir>/ftc-sessions/<slotId>` 按槽隔离 PTY 会话；释放时只对 `lease.meta` 记录的本租约 session ID 执行 `ftc -T=<id> --close`，再结合 `managed_processes` 与 `process_start_token` 清理本租约后台进程，确认无残留才还池。 |
 
@@ -61,7 +61,7 @@
 
 | `isolationPolicy` | 目录形态 | 互斥粒度 | 热编译缓存 | 远端副作用风险 | 适用 Project |
 | --- | --- | --- | --- | --- | --- |
-| `worktree`（或 `auto` + `single-git`） | 单仓 linked worktree（`<taskStateDir>/ws`） | Git 自身 worktree 隔离 + `git-common-meta` 短租约保护 `worktree add/remove` | 冷 checkout（共享 git objects） | 无（不碰子仓工具） | 普通单 git 仓工程 |
+| `worktree`（或 `auto` + `single-git`） | 单仓 linked worktree（`<taskStateDir>/workstation`） | Git 自身 worktree 隔离 + `git-common-meta` 短租约保护 `worktree add/remove` | 冷 checkout（共享 git objects） | 无（不碰子仓工具） | 普通单 git 仓工程 |
 | `multi-worktree`（或 `auto` + 普通 `multi-git`） | `<ws>/<repo.relPath>` 逐仓 linked worktree，相对布局与原工程一致 | 各仓独立 gitdir；原仓 HEAD/index 不动 | 冷 checkout | 无 | 平铺/嵌套多个普通 git 仓、跨仓 `../` 引用 |
 | **`ftc-worktree`** | 壳仓 linked worktree，子仓在该 worktree 内由 `ftc` clone/挂载（独立子仓 `.git` 目录） | 壳仓 worktree 隔离 + `ftc` 子仓在各自 worktree 内独立 | 子仓源码 checkout 快（`~/.ftc/repositories` 缓存），编译目录冷/中 | `switch` 本地；`create`/`add` 按授权 Gate 管控 | FutuClient 希望任务级干净隔离、可并行多 worktree、不强依赖原目录热 DerivedData 的场景 |
 | **`directory-pool`** | 预置/导入的长期本地目录槽位（如 `FutuPool/A1..A4`，或 admit 后的 `FutuClient3`） | **统一 `LeaseCoordinator` 四层互斥**（槽位独占 + realpath 祖先重叠 + 宿主锁 + 进程/资源互斥） | **热缓存**（保留 `Pods/`、`build/`、`.gradle/`、槽位 DerivedData，释放精准还原不删缓存） | 同 `ftc` / 脚本白名单约束 | `FutuClient1..N` 多目录模式、大型多仓重编译工程 |
@@ -71,7 +71,7 @@
 **`auto` 默认路由优先级**（保守不踩用户现场）：
 1. 显式配置了 `isolationPolicy`（非 `auto`）→ 严格按显式策略；显式策略所需前置不满足（例如 `directory-pool` 没配 `pool` 或池里 0 个已 admit 槽位）→ **明确报错或排队，不静默降级去 `in-place-locked` 改用户原目录**。
 2. `topology === 'single-git'` → `worktree`。
-3. 检测到 `.futuclient-root` 且 `ftc` 工程 → 若 `.workbench.yml` 配了 `pool` 且池非空 → 用 `directory-pool`；否则若声明了 `allowFtcWorktree: true`（或默认策略表允许）→ `ftc-worktree`；无 `ftc` 可用的普通壳仓兜底 `multi-worktree`（把已挂载子仓当普通多仓处理，未挂载子仓不凭空捏造）。
+3. 检测到 `.futuclient-root` 且 `ftc` 工程 → 若 `.workstation.yml` 配了 `pool` 且池非空 → 用 `directory-pool`；否则若声明了 `allowFtcWorktree: true`（或默认策略表允许）→ `ftc-worktree`；无 `ftc` 可用的普通壳仓兜底 `multi-worktree`（把已挂载子仓当普通多仓处理，未挂载子仓不凭空捏造）。
 4. 其他 `multi-git` → `multi-worktree`（单仓不可 worktree 时逐仓 fallback `reflink` 混合模式）；`repo-manifest` → `reflink-snapshot`（除非显式指定其他策略）。
 
 ### 3.2 与 `WorkspaceSet` 单一抽象的关系
@@ -89,7 +89,7 @@
 
 ---
 
-## 四、`.workbench.yml` 配置示例（四类 Project 各选各的方式）
+## 四、`.workstation.yml` 配置示例（四类 Project 各选各的方式）
 
 `M0-WSM-02` 的 `project-config.ts` 已扩展识别 `isolationPolicy` 新枚举及可选顶层键 `pool`（`PoolSelector`）与 `bootstrap`（`BootstrapSpec`），未知键仍报错防拼写错误。
 
@@ -147,12 +147,12 @@ bootstrap:
 对应命令（导入后**不会**自动接任务）：
 
 ```bash
-wb pool import --dir /Users/tbd/Git/FutuClient3 --ownership borrowed --name futu-borrowed
-# → 输出：已导入为 admission_pending（enabled=false），不会派发任何任务。请确认现场备份策略后执行 wb pool admit。
-wb pool inspect <slotId>   # 查看当前分支、未提交文件数、未推送 commit 数、build-workspace.lock 是否被占用
-wb pool admit <slotId>     # 人工确认现场备份/基线后准入
+ws pool import --dir /Users/tbd/Git/FutuClient3 --ownership borrowed --name futu-borrowed
+# → 输出：已导入为 admission_pending（enabled=false），不会派发任何任务。请确认现场备份策略后执行 ws pool admit。
+ws pool inspect <slotId>   # 查看当前分支、未提交文件数、未推送 commit 数、build-workspace.lock 是否被占用
+ws pool admit <slotId>     # 人工确认现场备份/基线后准入
 # 你想拿回 FutuClient3 自己开发时（无需等空闲后再手工改库）：
-wb pool drain <slotId>     # 若正被任务占用：不打断当前任务，只标 drain_after_release=1，任务结束直接归 disabled 归还给你
+ws pool drain <slotId>     # 若正被任务占用：不打断当前任务，只标 drain_after_release=1，任务结束直接归 disabled 归还给你
 ```
 
 ### 4.4 壳仓 worktree + ftc 挂载（`ftc-worktree`）
@@ -254,8 +254,8 @@ bootstrap:
 
 ## 六、四层并行互斥防线（LeaseCoordinator）
 
-目标：不仅要防“两个 Workbench 任务撞同一个目录”，还要防：
-- 两个不同 `--state-dir`（不同主 SQLite DB）的 `workbenchd` 实例同时操作本机同一目录；
+目标：不仅要防“两个 Workstation 任务撞同一个目录”，还要防：
+- 两个不同 `--state-dir`（不同主 SQLite DB）的 `workstationd` 实例同时操作本机同一目录；
 - 原地 `in-place-locked` 工程与目录池槽位路径包含重叠（`/Users/tbd/Git` vs `/Users/tbd/Git/FutuClient2`）；
 - symlink 别名指向同一物理目录绕过字符串比较；
 - 任务结束清理时杀掉 PID 已被复用的无关进程；
@@ -271,11 +271,11 @@ bootstrap:
 
 ### 第 2 层：宿主级互斥锁库（`host-lock.ts`，纯 `node:sqlite`，零 native 插件）
 
-问题：如果用户开了两个不同 `--state-dir` 的 workbenchd，它们的主 DB 不同，第 1 层的 `resource_leases` 唯一索引互相看不见；同时 Node 内置 `node:fs` 没有暴露 `flock` 系统调用。
+问题：如果用户开了两个不同 `--state-dir` 的 workstationd，它们的主 DB 不同，第 1 层的 `resource_leases` 唯一索引互相看不见；同时 Node 内置 `node:fs` 没有暴露 `flock` 系统调用。
 
 方案（**已在本次设计阶段用本机 Node 24 `node:sqlite` 实测验证**）：
 1. 每个 `resourceKey` 映射到共享宿主锁目录下的固定文件：`<hostLockDir>/<sha256(resourceKey)>.sqlite`。
-   - `hostLockDir` 默认 `~/.workbench/host-locks`（权限 `0700`），可通过环境变量/配置显式指定，但**必须位于本机文件系统**（APFS/HFS+/ext4），禁止放 NFS/SMB 网络挂载（网络文件系统 POSIX 锁语义不可靠）。M5 远程场景每个 Runner 用各自机器本地的 `hostLockDir`。
+   - `hostLockDir` 默认 `~/.workstation/host-locks`（权限 `0700`），可通过环境变量/配置显式指定，但**必须位于本机文件系统**（APFS/HFS+/ext4），禁止放 NFS/SMB 网络挂载（网络文件系统 POSIX 锁语义不可靠）。M5 远程场景每个 Runner 用各自机器本地的 `hostLockDir`。
    - **锁库文件终身保留、永不 unlink**（与 ftc flock 同理：unlink 后进程 A 锁旧 inode、进程 B 打开新 inode，互斥失效）。文件只有 0 业务表或 SQLite 空库头，几乎不占空间。
 2. 加锁方式：打开该 `.sqlite`（`new DatabaseSync(file)`），设 `PRAGMA busy_timeout = 0`（不阻塞事件循环），执行 **`BEGIN IMMEDIATE`** 并**保持事务不提交**（连接留在内存 `Map` 中，随租约存活）。
    - SQLite 在 rollback journal 模式下，`BEGIN IMMEDIATE` 获取数据库 RESERVED 锁（底层即 OS `fcntl` 文件锁），**同一时刻只允许一个进程持有**；第二个进程执行 `BEGIN IMMEDIATE` 立即收到 `SQLITE_BUSY`（Node 抛 `database is locked` 错误）→ `tryAcquireHostLocks` 捕获后立即返回“忙”，按策略排队重试或报 `WORKTREE_BUSY`。
@@ -288,7 +288,7 @@ bootstrap:
 
 ### 第 3 层：`canonicalRealpath` 路径祖先重叠互斥 + `git-common-meta` 短租约
 
-1. **统一用物理真实路径判互斥**（与 `projectKey` 逻辑标识区分——`workbench-architecture.md` §5.5 中 `projectKey` 可用 `path.resolve` 保持逻辑分组，但**互斥锁 key 与 `canonical_path` 列一律使用 `fs.realpathSync.native(p)`** 解析 symlink 与磁盘真实大小写；路径必须已存在，不存在抛 `INVALID_INPUT`，绝不 fallback 字符串拼接假装已解析）。
+1. **统一用物理真实路径判互斥**（与 `projectKey` 逻辑标识区分——`workstation-architecture.md` §5.5 中 `projectKey` 可用 `path.resolve` 保持逻辑分组，但**互斥锁 key 与 `canonical_path` 列一律使用 `fs.realpathSync.native(p)`** 解析 symlink 与磁盘真实大小写；路径必须已存在，不存在抛 `INVALID_INPUT`，绝不 fallback 字符串拼接假装已解析）。
 2. **按路径分量边界判重叠**（`path-guards.ts`）：
    ```ts
    function isSameOrDescendant(childReal: string, parentReal: string): boolean {
@@ -321,14 +321,14 @@ bootstrap:
 3. **`build-permit` 重型编译信号量**：
    - 因为 `build-workspace.lock` 只在单工作区内串行，N 个池槽位并行跑全量 `xcodebuild`/Gradle 会把一台 Mac 的 CPU/内存打满、互相拖慢甚至超时假失败。
    - 用 LeaseCoordinator 实现**原子计数信号量**：在 `hostLockDir`/DB 预定义 `N` 个槽位资源 `build-permit:heavy:0` … `build-permit:heavy:N-1`（N 默认 **2**，可在 stateDir 配置 `machineHeavyBuildSlots` 调整）。任务进入重型编译步骤前非阻塞尝试获取其中任意一个（按 0→N-1 顺序试，全部占满则走有界队列等待，不空烧模型 token）；编译 Job 结束（含失败/取消）在 `finally` 中释放。
-   - 每个槽位的 DerivedData 默认独立目录 `~/.workbench/derived-data/<slotId>`（或工程配置的槽位内路径），**跨任务复用以保留增量编译缓存，跨槽位互不共享**。
+   - 每个槽位的 DerivedData 默认独立目录 `~/.workstation/derived-data/<slotId>`（或工程配置的槽位内路径），**跨任务复用以保留增量编译缓存，跨槽位互不共享**。
 4. **模拟器 `DeviceBroker` 互斥与死锁顺序**：
-   - 两个池任务各自独占不同目录，但**可能选中同一台模拟器**装同一个 Bundle ID，互相覆盖对方 App！因此验证阶段必须同时持有 `DeviceBroker` 的设备租约（`M3-DEV-02`，`003_workflow_verification.sql` 的 `device_leases` 部分唯一索引与 fencing_token 已保证同设备最多一条 active/releasing 租约）且只操作 `ownedByWorkbench` 的 `WB-*` 设备池。
+   - 两个池任务各自独占不同目录，但**可能选中同一台模拟器**装同一个 Bundle ID，互相覆盖对方 App！因此验证阶段必须同时持有 `DeviceBroker` 的设备租约（`M3-DEV-02`，`003_workflow_verification.sql` 的 `device_leases` 部分唯一索引与 fencing_token 已保证同设备最多一条 active/releasing 租约）且只操作 `ownedByWorkstation` 的 `WS-*` 设备池。
    - **固定资源获取顺序防 AB-BA 死锁**：池槽位租约（申领工作区时）→ `build-permit` 重型编译许可（进入编译前）→ 模拟器设备租约（安装/运行验证前）。释放严格逆序：设备租约 → `build-permit` → 池槽位两阶段释放。任务内并行 fan-out 子任务若需要额外资源也必须走同一顺序。
 5. **`ftc` 用户级共享资源互斥**：
    - `ftc-user-config`：任何确需写 `~/.ftc/settings.yaml` 个人偏好的操作必须持有该全局租约，且执行前备份原文件、完成后恢复；默认池任务直接禁用此类写入（抛 `POLICY_DENIED` + `ftc_personal_config_write_denied`）。
    - `ftc-cli-latest`：默认禁用 `-L`；显式授权 `-L` 时须持有该全局租约（因 `~/.ftc/cli-latest` 是全局共享目录）。
-   - `~/.ftc/repositories` 克隆缓存与 `~/.ftc/projects/registry.json`：**由 `ftc` 自身的 `file_lock`（fcntl flock）保护**，Workbench 不重复加锁、不手改文件（跨槽位并发 clone 使用 ftc 原生缓存是安全的）。
+   - `~/.ftc/repositories` 克隆缓存与 `~/.ftc/projects/registry.json`：**由 `ftc` 自身的 `file_lock`（fcntl flock）保护**，Workstation 不重复加锁、不手改文件（跨槽位并发 clone 使用 ftc 原生缓存是安全的）。
    - `FTC_AGENT_SESSION_ROOT` 指向 `<stateDir>/ftc-sessions/<slotId>`，会话 ID 永不跨槽冲突；释放只 close `lease.meta` 里记录的 session ID。
 
 ---
@@ -356,7 +356,7 @@ bootstrap:
    git -C <repoDir> bundle create <tmpBundlePath> HEAD --not --remotes
    git -C <repoDir> bundle verify <tmpBundlePath>
    ```
-   把通过 verify 的 bundle 文件字节写入 CAS（`@wb/artifacts` `put`），记录 sha256 与 repoId。
+   把通过 verify 的 bundle 文件字节写入 CAS（`@workstation/artifacts` `put`），记录 sha256 与 repoId。
    - **为什么按需打增量 bundle 而不是每次全量打包**：FutuClient 多仓一次释放十几个仓，全量 bundle 包含整个仓库历史、体积几十~几百 MB 且每次二进制不同无法被 CAS 去重，释放会卡几十秒以上。改用 `git rev-list HEAD --not --remotes` 先筛选：没有未推送 commit 的仓 `needsBundle=false`（其未提交修改已由 `git diff --binary HEAD` 完整保护）；只有存在未推送 commit 的仓才生成 `HEAD --not --remotes` 增量 bundle（覆盖游离 HEAD、`config/branch` 未 push 提交与任务 commit），并在 manifest 记录 `prerequisiteShas`（从 `git bundle verify` 输出解析）。恢复前必须确认这些 prerequisite 基线对象在目标仓本地对象库存在（缺失则拒绝还原并转 quarantine，绝不带缺口覆盖）。
    - 恢复方式（写进 `pool.inspect` 输出供用户一键复制）：`git clone <bundleFile> recovered-repo` 或 `git -C <targetRepo> fetch <bundleFile> 'refs/heads/*:refs/recovery/*'`。
 2. **工作区未提交修改 patch**：`git diff --binary HEAD`（覆盖 staged + unstaged tracked 改动，含二进制；无改动则为空字节）写 CAS。另用临时 `GIT_INDEX_FILE` 计算当前 `treeHash` 记录（不碰真实 `.git/index`，复用 `M0-WSM-03` 方法）。
@@ -380,8 +380,8 @@ bootstrap:
    - 清理变空的父目录只用**非递归** `fs.rmdirSync(dir)`：`ENOTEMPTY` 即忽略（说明目录里还有别的文件，保留它！），绝不 `fs.rmSync(dir, { recursive: true })`。
 4. **对齐 index 与分支指针到槽位基线**：
    - 工作区 tracked 内容已等于 `baselineCommit` 后，执行 `git read-tree <baselineCommit>`（把 index 重置为 baseline tree；先确认无活进程持有 `.git/index.lock`，绝不删活锁）使暂存区也干净（staged 新增文件因 index 重置而变为 untracked——若它不在归档清单里，同样触发第 1 步保护而不是删除！）。
-   - 将 HEAD 切回基线：`git switch --detach <baselineSha>`（池槽位空闲基线统一用 **detached HEAD 指向固定 `baselineSha`** 或专用池基准分支，避免占用/移动用户业务分支名；若任务创建过 `wb/*` 分支，分支 ref 本身保留不删——几十个轻量 ref 几乎零成本，留着还能随时 checkout 找回，无需 `git branch -D`）。
-   - `keep-branch` 策略额外在还原前为各仓当前 HEAD 建只新增 ref `refs/workbench/pool-keep/<taskId>/<repoId>`（`git update-ref` 不覆盖已有 ref）方便用户在原 git 工具里直接看到分支引用。
+   - 将 HEAD 切回基线：`git switch --detach <baselineSha>`（池槽位空闲基线统一用 **detached HEAD 指向固定 `baselineSha`** 或专用池基准分支，避免占用/移动用户业务分支名；若任务创建过 `workstation/*` 分支，分支 ref 本身保留不删——几十个轻量 ref 几乎零成本，留着还能随时 checkout 找回，无需 `git branch -D`）。
+   - `keep-branch` 策略额外在还原前为各仓当前 HEAD 建只新增 ref `refs/workstation/pool-keep/<taskId>/<repoId>`（`git update-ref` 不覆盖已有 ref）方便用户在原 git 工具里直接看到分支引用。
    - `retain` 策略：跳过第 2–4 步文件还原，仅停本租约进程，然后把槽位直接落 `disabled`（保留完整现场，不占着可分配池名额也不丢改动），并在 `last_health_json` 记录各仓 diff 摘要与 CAS 备份引用。
 
 ### 7.4 归还前健康门禁（6 项全部通过才回 `available`）
@@ -397,12 +397,12 @@ bootstrap:
 
 ### 7.5 崩溃恢复与 `quarantined` 对账
 
-- **`reconcileOnStartup(runnerId)`（workbenchd 启动时自动执行）**：
+- **`reconcileOnStartup(runnerId)`（workstationd 启动时自动执行）**：
   - 只扫描本 `runnerId` 且 `state IN ('reserved','active','releasing')` 的槽位（先确认本进程持有该 runner 的单实例锁，避免与活着的另一个 daemon 抢恢复）。
   - **铁律：绝不因为“重启了所以直接清空置 available”**。逐槽检查：
     - 若原任务 Agent 子进程仍存活（start token 匹配）：保持槽位绑定关系，尝试恢复原租约心跳/会话附着或挂安全 Gate 交由上层决定，**不释放租约、不清理目录**。
     - 若确认原持有进程与租约持有进程均已死亡：把槽位置 `releasing`（他人不可领），走一遍“全量备份到 CAS（挂到原 taskId 或恢复专用 artifact_link）→ 尝试精准还原 baseline → 健康门禁”：成功则回 `available`；任何一步不过 → `quarantined`。
-- **`wb pool reconcile <slotId>`（人工或 Gate 触发）**：对 `quarantined` 槽位重新执行“备份（若尚未备份或现场有新变化）→ 精准还原 → 健康门禁”。通过才回 `available`；不通过返回具体失败项（哪些仓 treeHash 不等、哪些文件未归档、哪个 PID 仍在占用）。**控制台不提供“一键强制清干净”按钮**，只提供“备份后还原 / 保留现场转 disabled / 查看恢复命令”三个安全选项。
+- **`workstation pool reconcile <slotId>`（人工或 Gate 触发）**：对 `quarantined` 槽位重新执行“备份（若尚未备份或现场有新变化）→ 精准还原 → 健康门禁”。通过才回 `available`；不通过返回具体失败项（哪些仓 treeHash 不等、哪些文件未归档、哪个 PID 仍在占用）。**控制台不提供“一键强制清干净”按钮**，只提供“备份后还原 / 保留现场转 disabled / 查看恢复命令”三个安全选项。
 
 ---
 
@@ -429,7 +429,7 @@ bootstrap:
 | `addModules(modules)` | 仅追加平台/模块 | **显式授权 `allowRemoteConfigPublish`**（或任务 localOnly 且 help 确认本地开关） | 默认 `add` 会发布 `config/branch` → 未授权抛 `POLICY_DENIED` + `remote_publish_unauthorized`；授权后才执行并在完成后 `status` 核验 |
 | `createRequirement(branch, scopeArgs)` | **仅**创建全新需求分支工作区 | **显式授权创建需求** + 按 `workspace.md` 取 `branch_prefix` 补业务后缀或用户完整分支名校验 | `create` 是**完整范围定义**（未选模块可能关闭）且默认**建远端分支 + 发布分支配置**。`local-only` 时仅当 `ftc-help-cache` 确认 `supportsNoPush` 才加 `--no-push`，否则抛 `remote_publish_unauthorized` 拒绝执行（绝不假装它是纯本地命令） |
 | `mergeUpstream` / `continueMerge` | 更新上游代码 / 冲突后继续 | 备份完成；目标非 master/release 受保护目标（按 CLI 指引走对应流程） | 绝不自动 `--force` 丢 `config/branch` 本地提交；冲突返回结构化冲突仓列表并开 Gate；`merge --continue` 只提交/暂存本次已解决冲突文件后按原范围继续 |
-| `ftc push` | 发布完整 FutuClient 需求工作区 | **只能由用户显式发布 Gate 触发**（`policy` 审批） | 池自动清理/自动交付**绝不调用 `ftc push`**。AI 自动交付默认走 ChangeSet：只在有改动的仓 push `wb/<branchSlug>` 分支并建 GitLab Draft MR（不自动 merge）；若用户明确要对 ftc 需求分支走正式发布，由显式授权的发布步骤调 `ftc push` 工作流而非裸子仓 `git push` |
+| `ftc push` | 发布完整 FutuClient 需求工作区 | **只能由用户显式发布 Gate 触发**（`policy` 审批） | 池自动清理/自动交付**绝不调用 `ftc push`**。AI 自动交付默认走 ChangeSet：只在有改动的仓 push `workstation/<branchSlug>` 分支并建 GitLab Draft MR（不自动 merge）；若用户明确要对 ftc 需求分支走正式发布，由显式授权的发布步骤调 `ftc push` 工作流而非裸子仓 `git push` |
 
 > **参数名运行时核对（`ftc-help-cache.ts`）**：SKILL 明确规定“参数含义、默认值、支持的平台和查询入口以当前 `ftc --help` 为准”。所以 `FtcWorkspaceAdapter` 每次使用前用缓存的 `probeFtcCapabilities`（按 `ftc` wrapper realpath + 工作区 `cli/` commit sha 作为缓存 key）核对 `create`/`switch`/`add` 实际支持的参数（如 `--no-push`、`--all`），只拼当前版本真实存在的参数，帮助文本 sha256 变化时自动重探。
 
@@ -443,7 +443,7 @@ bootstrap:
 2. **执行环境**：
    - `cwd = path.resolve(slotCanonicalPath, scriptSpec.cwdRelPath ?? ".")` 且 realpath 后必须在槽内。
    - `spawn(argv[0], argv.slice(1), { cwd, shell: false, detached: true, stdio: ["ignore", "pipe", "pipe"], env })`。
-   - `env` 最小化：`PATH`、`HOME`、`USER`、`LANG`、`TMPDIR` 基础变量 + `scriptSpec.envAllowlist` 明确列出的变量（如 `ANDROID_HOME`、`JAVA_HOME`；只有需要 ssh clone 时才透传 `SSH_AUTH_SOCK`）+ `GIT_TERMINAL_PROMPT=0`、`FTC_PLAIN=1`、`WB_POOL_SLOT_ID`。不继承调用方全部 env（防泄露无关 token 给脚本里子命令，防意外 `CI` 变量改变工具行为）。
+   - `env` 最小化：`PATH`、`HOME`、`USER`、`LANG`、`TMPDIR` 基础变量 + `scriptSpec.envAllowlist` 明确列出的变量（如 `ANDROID_HOME`、`JAVA_HOME`；只有需要 ssh clone 时才透传 `SSH_AUTH_SOCK`）+ `GIT_TERMINAL_PROMPT=0`、`FTC_PLAIN=1`、`WORKSTATION_POOL_SLOT_ID`。不继承调用方全部 env（防泄露无关 token 给脚本里子命令，防意外 `CI` 变量改变工具行为）。
 3. **进程与超时治理**：
    - spawn 成功后立即把 `{ pid: child.pid, pgid: child.pid, process_start_token }` 写入 `managed_processes`（`kind='pool-bootstrap'`, `owner_task_id`, `owner_binding_id`）并记入 `lease.meta_json`。
    - `timeoutMs`（默认 900000）或任务取消 `AbortSignal` 触发：先核对 pgid leader 当前 `process_start_token` 与记录一致 → `process.kill(-pgid, 'SIGTERM')` → 10s 宽限后对仍存活且 start token 匹配的进程 `process.kill(-pgid, 'SIGKILL')`。
@@ -460,7 +460,7 @@ bootstrap:
 
 ```text
 /Users/tbd/Git/
-├── FutuClient1          ← 你手用（未提交 build-logic 修改原样保留）：若登记进 Workbench 也只读可见、admission_pending
+├── FutuClient1          ← 你手用（未提交 build-logic 修改原样保留）：若登记进 Workstation 也只读可见、admission_pending
 ├── FutuClient2 … 6      ← 你/团队手用：默认完全不碰；想借给 AI 时显式 import(borrowed) + admit，可用 drain 随时收回
 ├── FutuPool/            ← 建议新建的 AI 专用父目录（上方无 .futuclient-root，不嵌套在任何 FutuClient 里）
 │   ├── A1/              ← dedicated 槽位（独立完整 FutuClient 多仓 clone + 预热常用模块 + 热编译缓存）
@@ -470,7 +470,7 @@ bootstrap:
 ```
 
 - **为什么不把 `-S`（`ftc --sandbox`）当主力池**：`-S` 会把沙箱 clone 放在**外层工作区内部** `.ftc/sandbox/<名>`，且只自动 clone 壳仓和 `config/branch`（业务子仓还得进去 `create`），个人配置 `~/.ftc/settings.yaml`、远端、外部服务都不隔离；默认名 `FutuClient` 并发任务还会撞名。我们用自己的顶层平级目录池 + LeaseCoordinator 互斥，可控性、可见性和热缓存保留都更强。`-S` 仍保留给 `ftc` CLI 自身开发测试场景（见 `sandbox.md`），与工作台业务池不混用。
-- **磁盘占用预算**：每个专用 FutuClient 槽位是独立多仓工作区（有热 `Pods`/`build` 缓存，占用数 GB 到几十 GB）。`wb pool` 初始化专用槽位前必须探测磁盘可用空间（默认至少预留 `slots × 预估单槽大小` 并保留 100GB 或 20% 余量），`import` 已有目录不占额外磁盘。`~/.ftc/repositories` 克隆对象缓存让子仓重复 clone 走本地对象复用（具体克隆参数由 ftc 内部实现决定，适配器不绕过 ftc 自己拼 clone）。
+- **磁盘占用预算**：每个专用 FutuClient 槽位是独立多仓工作区（有热 `Pods`/`build` 缓存，占用数 GB 到几十 GB）。`workstation pool` 初始化专用槽位前必须探测磁盘可用空间（默认至少预留 `slots × 预估单槽大小` 并保留 100GB 或 20% 余量），`import` 已有目录不占额外磁盘。`~/.ftc/repositories` 克隆对象缓存让子仓重复 clone 走本地对象复用（具体克隆参数由 ftc 内部实现决定，适配器不绕过 ftc 自己拼 clone）。
 
 ### 9.2 典型并发踩踏场景 → 本方案的拦截点
 
@@ -478,7 +478,7 @@ bootstrap:
 | --- | --- |
 | 3 个任务同时来，池里只有 2 个 available 槽位，还有用户 `FutuClient1` | 前 2 个经条件 UPDATE CAS + 租约拿到 `A1`、`A2`；第 3 个在 `maxWaitMs` 内等不到就抛 `WORKTREE_BUSY(pool_exhausted)`，**`FutuClient1` 因为 `admission_pending` 且 `ownership=dedicated` 过滤器双重拦截绝不会被选中**。 |
 | 任务 A 释放清理到一半，任务 B 申领到同一槽位 | `releasing` 状态不在 `available` 候选集内，且 `resource_leases` 未释放（唯一索引 + 宿主锁仍持有），B 在 SQL 候选查询和 LeaseCoordinator 两层都被挡。 |
-| workbenchd 在 `releasing` 清到一半被 SIGKILL | 重启 `reconcileOnStartup` 扫到非 available 且无活跃持有者的槽位 → 不直接放回 `available`，而是重走备份 + 精准还原 + 健康门禁，过不了进 `quarantined`。 |
+| workstationd 在 `releasing` 清到一半被 SIGKILL | 重启 `reconcileOnStartup` 扫到非 available 且无活跃持有者的槽位 → 不直接放回 `available`，而是重走备份 + 精准还原 + 健康门禁，过不了进 `quarantined`。 |
 | 用户一边让 AI 跑 `in-place-locked` 于 `/Users/tbd/Git`，一边另一 Project 申领池槽位 `/Users/tbd/Git/FutuClient2` | `resource_leases` 中 `in-place` 租约 `canonical_path=/Users/tbd/Git` 与槽位 `/Users/tbd/Git/FutuClient2` 组件边界祖先重叠 → 后者 `acquire` 返回 `WORKTREE_BUSY(path_overlap)`。 |
 | 任务超时残留 `xcodebuild`/`gradle` 子进程，释放后 PID 被系统复用给别的程序 | 清理只针对 `lease.meta` / `managed_processes` 中本租约 pgid 且核对 `process_start_token` 后杀；健康门禁第 3 项发现本租约进程未退直接 `quarantined`，绝不放给下一任务。 |
 | `ftc merge` 在 `config/branch` 留了本地 commit 未 push，释放时差点被切分支覆盖 | 切分支/还原前已对含未推送 commit 的仓做增量 `git bundle`（`HEAD --not --remotes`）并通过 verify 存 CAS 且挂 `artifact_links`；stable switch 指针移动也丢不了 commit；提供 `pool.inspect` 恢复命令。 |
@@ -516,13 +516,13 @@ bootstrap:
 | 类型 | 任务 ID | 内容 | 规模 / 测试层 |
 | --- | --- | --- | --- |
 | 原地扩展 | `M0-CON-05` | `WorkspaceIsolationPolicy` 增加 `ftc-worktree`、`directory-pool`；`RepoIsolationMode` 增加 `pool` | M / unit（文件不变） |
-| 原地扩展 | `M0-WSM-02` | `.workbench.yml` 解析 `pool` / `bootstrap` 块与新 `isolationPolicy`，`dependsOn` 增加 `M0-CON-06` | M / integration（文件不变） |
+| 原地扩展 | `M0-WSM-02` | `.workstation.yml` 解析 `pool` / `bootstrap` 块与新 `isolationPolicy`，`dependsOn` 增加 `M0-CON-06` | M / integration（文件不变） |
 | 原地修正+扩展 | `M3-WSM-01` | `in-place-locked` 改走 `LeaseCoordinator` + `resource_leases`（修正原误用 `worktrees.mode`/`released_at` 不存在列的描述）并与池槽位路径祖先重叠互斥；`provider-router` 纯函数输出 `directory-pool` / `ftc-worktree` 判别计划 | M / integration（文件不变，依赖加 `M0-LPB-01`） |
 | 新增 | `M0-CON-06` | `pool.ts`：Pool / PoolSlot / ResourceLease / PoolSelector / BootstrapSpec 契约与 reasonCode 常量 | M / unit |
 | 新增 | `M0-LPB-01` | `LeaseCoordinator` + `path-guards.ts` + `host-lock.ts`（SQLite 锁库宿主互斥、realpath 重叠、fencing） | M / integration |
 | 新增 | `M1-LPB-01` | `DirectoryPoolBroker`（准入/七态机/drain）、`slot-snapshot-backup.ts`（bundle+diff+untracked CAS）、`slot-restore.ts`（精准还原保缓存）、`pool-workspace-provider.ts`（接 `WorkspaceSet`） | L / integration |
 | 新增 | `M1-LPB-02` | `FtcWorkspaceAdapter` + `ftc-help-cache.ts`（真实 help 参数探测、非交互 env、禁用 flag、范围与授权纪律）+ `script-bootstrap.ts`（脚本 sha256/pgid/start token 沙箱） | L / integration |
-| 新增 | `M3-LPB-01` | `FtcWorktreeProvider`（壳仓 worktree + ftc 子仓挂载）、`build-permit` + DeviceBroker 互斥编排、`control/pool.ts` + `routes/pool.ts`（`router.register` 挂载、specs 由 `M3-DMN-01` 合入 registry）+ `commands/pool.ts`（`wb pool` CLI）+ **池 TSX TSP 面板 `pool-pane.tsx`/`pool-view-model.ts` 与 `pane.ts --kind pool`** + local-e2e | L / local-e2e |
+| 新增 | `M3-LPB-01` | `FtcWorktreeProvider`（壳仓 worktree + ftc 子仓挂载）、`build-permit` + DeviceBroker 互斥编排、`control/pool.ts` + `routes/pool.ts`（`router.register` 挂载、specs 由 `M3-DMN-01` 合入 registry）+ `commands/pool.ts`（`workstation pool` CLI）+ **池 TSX TSP 面板 `pool-pane.tsx`/`pool-view-model.ts` 与 `pane.ts --kind pool`** + local-e2e | L / local-e2e |
 
 > 预声明包 exports：`plan/package-exports-contract.json` 经多轮扩展并将原 `/**` 包目录全部展开为显式源文件后，当前为 **37 个包 419 个子路径**，新增 `./pool`、`./control/pool` 与 `packages/workspace/src/pool/*.ts` 子路径均已预声明，后续实现任务**不需要改任何 `package.json`**。SQL 表全部预置在 `001_core.sql`，不产生 002–005 迁移序号空洞（`002` 仍归 `M1-CTX-01` 等原负责人）。
 

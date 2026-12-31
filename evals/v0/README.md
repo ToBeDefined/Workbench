@@ -22,24 +22,24 @@ Verifies all 20 hidden checks FAIL on buggy fixtures with real AssertionError an
 
 ## Live model eval (paid API; explicit opt-in only)
 
-Never run in default CI. Requires `WB_RUN_LIVE_MODEL_TESTS=1`:
+Never run in default CI. Requires `WORKSTATION_RUN_LIVE_MODEL_TESTS=1`:
 
 ```bash
-WB_RUN_LIVE_MODEL_TESTS=1 node test-e2e/m3/run-sim-suite.mjs \
-  --suite live-eval --max-cost-usd 15 --out-dir /tmp/wb-eval-v0-run1
+WORKSTATION_RUN_LIVE_MODEL_TESTS=1 node test-e2e/m3/run-sim-suite.mjs \
+  --suite live-eval --max-cost-usd 15 --out-dir /tmp/workstation-eval-v0-run1
 
 # Resume (skip tasks that already have valid result JSON):
-WB_RUN_LIVE_MODEL_TESTS=1 node test-e2e/m3/run-sim-suite.mjs \
-  --suite live-eval --max-cost-usd 15 --resume /tmp/wb-eval-v0-run1
+WORKSTATION_RUN_LIVE_MODEL_TESTS=1 node test-e2e/m3/run-sim-suite.mjs \
+  --suite live-eval --max-cost-usd 15 --resume /tmp/workstation-eval-v0-run1
 
 # Rerun failed/false-done tasks only:
-# ... --resume /tmp/wb-eval-v0-run1 --rerun-failed
+# ... --resume /tmp/workstation-eval-v0-run1 --rerun-failed
 
 # Force-rerun a single taskId:
-# ... --resume /tmp/wb-eval-v0-run1 --tasks ios-05-cache-lru --force-rerun
+# ... --resume /tmp/workstation-eval-v0-run1 --tasks ios-05-cache-lru --force-rerun
 
 # Recompute summary offline from result JSON files:
-node test-e2e/m3/eval-summary.mjs --input /tmp/wb-eval-v0-run1/results
+node test-e2e/m3/eval-summary.mjs --input /tmp/workstation-eval-v0-run1/results
 ```
 
 ### Result record (10 required fields)

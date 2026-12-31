@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use workbench_desktop::dpop::DPoPKey;
-use workbench_desktop::rpc::{RpcTransport, UdsClient, WsClient};
+use workstation_desktop::dpop::DPoPKey;
+use workstation_desktop::rpc::{RpcTransport, UdsClient, WsClient};
 
 struct Guard {
     child: Child,
@@ -28,14 +28,14 @@ impl Drop for Guard {
     }
 }
 
-fn wb_server_bin() -> PathBuf {
-    if let Ok(p) = std::env::var("WB_SERVER_BIN") {
+fn workstation_server_bin() -> PathBuf {
+    if let Ok(p) = std::env::var("WORKSTATION_SERVER_BIN") {
         let pb = PathBuf::from(p);
         if pb.exists() {
             return pb;
         }
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/target/debug/wb-server")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/target/debug/workstation-server")
 }
 
 fn compute_totp(secret_hex: &str) -> String {
@@ -91,11 +91,11 @@ fn wait_connected(tr: &dyn RpcTransport, secs: u64) -> bool {
 
 #[test]
 fn wss_tls_dpop_scopes_and_totp_step_up_security() {
-    let bin = wb_server_bin();
-    assert!(bin.exists(), "build wb-server first");
+    let bin = workstation_server_bin();
+    assert!(bin.exists(), "build workstation-server first");
 
     let pid = std::process::id();
-    let tmp = std::env::temp_dir().join(format!("wb-nsh-wss-it-{pid}"));
+    let tmp = std::env::temp_dir().join(format!("workstation-nsh-wss-it-{pid}"));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let cert = tmp.join("cert.pem");
@@ -139,7 +139,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         .local_addr()
         .unwrap()
         .port();
-    let sock = PathBuf::from(format!("/tmp/wbnws-{pid}.sock"));
+    let sock = PathBuf::from(format!("/tmp/wsnws-{pid}.sock"));
     let _ = std::fs::remove_file(&sock);
     let totp_secret_hex = "00112233445566778899aabbccddeeff00112233";
 
@@ -161,7 +161,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()
-        .expect("spawn wss wb-server");
+        .expect("spawn wss workstation-server");
 
     let _guard = Guard {
         child,
@@ -192,7 +192,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
 
     // 1. Strict TLS without custom CA must reject self-signed server cert.
     let strict_ws = WsClient::new(
-        &format!("wss://localhost:{port}/ws"),
+        &format!("wss://localhost:{port}/workstation"),
         &operator_token,
         key_a.clone(),
         None,
@@ -214,7 +214,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         Arc::new(std::sync::Mutex::new(Vec::new()));
     let ws_pushes_cb = ws_pushes.clone();
     let ws = WsClient::new(
-        &format!("wss://localhost:{port}/ws"),
+        &format!("wss://localhost:{port}/workstation"),
         &operator_token,
         key_a.clone(),
         Some(ca_pem.clone()),
@@ -230,7 +230,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     );
     let ov = ws
         .call(
-            "workbench.overview",
+            "workstation.overview",
             json!({"limit": 10}),
             Duration::from_secs(8),
         )
@@ -239,15 +239,15 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     assert!(ws.scopes().contains(&"task:read".to_string()));
 
     // 2b. Authenticated WSS client with read scope can register bridge.subscribe & live.subscribe
-    //     and receive live wb_domain_events + wb_hub_push (with _topic).
+    //     and receive live workstation_domain_events + workstation_hub_push (with _topic).
     let sub_ev = ws
         .call(
             "bridge.subscribe",
             json!({
-                "channel": "wb_domain_events",
+                "channel": "workstation_domain_events",
                 "subscriptionId": "wss_ev_1",
                 "method": "events.subscribe",
-                "params": {"channel": "wb_domain_events"},
+                "params": {"channel": "workstation_domain_events"},
                 "afterSeq": 0,
             }),
             Duration::from_secs(8),
@@ -257,7 +257,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     let sub_hub = ws
         .call(
             "live.subscribe",
-            json!({"channel": "wb_hub_push", "topic": "*"}),
+            json!({"channel": "workstation_hub_push", "topic": "*"}),
             Duration::from_secs(8),
         )
         .expect("live.subscribe over WSS");
@@ -265,7 +265,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
 
     let launched = local_uds
         .call(
-            "workbench.launch",
+            "workstation.launch",
             json!({
                 "goal": "WSS live push verification task",
                 "mode": "session",
@@ -287,10 +287,12 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         {
             let g = ws_pushes.lock().unwrap();
             for (ch, data) in g.iter() {
-                if ch == "wb_domain_events" && data.get("seq").and_then(|v| v.as_i64()).is_some() {
+                if ch == "workstation_domain_events"
+                    && data.get("seq").and_then(|v| v.as_i64()).is_some()
+                {
                     wss_saw_ev = true;
                 }
-                if ch == "wb_hub_push"
+                if ch == "workstation_hub_push"
                     && data.get("_topic") == Some(&json!("overview"))
                     && data.get("reason") == Some(&json!("task_cancelled"))
                 {
@@ -303,16 +305,19 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(wss_saw_ev, "WSS client must receive live wb_domain_events");
+    assert!(
+        wss_saw_ev,
+        "WSS client must receive live workstation_domain_events"
+    );
     assert!(
         wss_saw_hub_topic,
-        "WSS client must receive live wb_hub_push with _topic attached"
+        "WSS client must receive live workstation_hub_push with _topic attached"
     );
 
     // 2c. Remote WSS token lacking read scope (gate:resolve only) must be rejected on live.subscribe.
     let gate_only_token = mint_token(&sock.to_string_lossy(), &["gate:resolve"], &key_a);
     let gate_ws = WsClient::new(
-        &format!("wss://localhost:{port}/ws"),
+        &format!("wss://localhost:{port}/workstation"),
         &gate_only_token,
         key_a.clone(),
         Some(ca_pem.clone()),
@@ -328,7 +333,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     );
     let live_denied = gate_ws.call(
         "live.subscribe",
-        json!({"channel": "wb_hub_push", "topic": "*"}),
+        json!({"channel": "workstation_hub_push", "topic": "*"}),
         Duration::from_secs(8),
     );
     assert!(
@@ -340,7 +345,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     // 3. Stolen token replayed from another device key (wrong DPoP JWK) is rejected.
     let attacker_key = Arc::new(DPoPKey::from_seed([99u8; 32]));
     let stolen = WsClient::new(
-        &format!("wss://localhost:{port}/ws"),
+        &format!("wss://localhost:{port}/workstation"),
         &operator_token,
         attacker_key,
         Some(ca_pem.clone()),
@@ -360,7 +365,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     // 4. Read-only scope token cannot launch tasks remotely.
     let ro_token = mint_token(&sock.to_string_lossy(), &["task:read"], &key_a);
     let ro_ws = WsClient::new(
-        &format!("wss://localhost:{port}/ws"),
+        &format!("wss://localhost:{port}/workstation"),
         &ro_token,
         key_a.clone(),
         Some(ca_pem.clone()),
@@ -375,13 +380,13 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         "read-only WSS failed to connect"
     );
     let launch_err = ro_ws.call(
-        "workbench.launch",
+        "workstation.launch",
         json!({"goal": "should be denied"}),
         Duration::from_secs(8),
     );
     assert!(
         launch_err.is_err(),
-        "read-only token must be denied workbench.launch"
+        "read-only token must be denied workstation.launch"
     );
     ro_ws.close();
 

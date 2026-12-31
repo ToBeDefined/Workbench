@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "title": "个人 AI 开发工作台实施任务 Backlog",
-  "basedOn": "docs/architecture/workbench-architecture.md",
+  "basedOn": "docs/architecture/workstation-architecture.md",
   "sizeWeights": {
     "S": 1,
     "M": 2,
@@ -21,8 +21,8 @@
     "unit": "纯单元/属性测试：无网络、无模型、无模拟器、无外部子进程副作用，CI 每次必跑",
     "contract": "契约与录制回放测试：fake driver / 录制帧 / schema 兼容测试，CI 每次必跑",
     "integration": "本机集成测试：临时目录、真实 node:sqlite、临时 git 仓库、loopback/UDS socket 与 fake CLI 子进程，PR 必跑",
-    "local-e2e": "本机端到端测试：真实 workbenchd/CLI/omp RPC 协议进程（可用脚本化 fake agent），不调用付费模型",
-    "sim-e2e": "模拟器端到端：只允许操作本任务创建且 ownedByWorkbench 的 WB-* / wb_* 设备，专用 Mac Runner 执行",
+    "local-e2e": "本机端到端测试：真实 workstationd/CLI/omp RPC 协议进程（可用脚本化 fake agent），不调用付费模型",
+    "sim-e2e": "模拟器端到端：只允许操作本任务创建且 ownedByWorkstation 的 WS-* / ws_* 设备，专用 Mac Runner 执行",
     "real-model": "真实模型调用：默认关闭，必须显式环境变量开启并设置硬成本/时长上限 costGuard",
     "external-sandbox": "外部沙箱服务测试（如专用 GitLab 测试项目）：必须显式 env 开启、使用测试专用 repo/MR，提供 externalGuard",
     "manual-ux": "人工体验验收：提供可勾选步骤与预期画面/日志清单"
@@ -32,9 +32,9 @@
       "id": "M0",
       "slug": "foundation",
       "name": "M0 · 工程地基、持久状态机、omp RPC 最小闭环",
-      "goal": "建立可独立运行的 workbenchd + wb CLI（UDS JSON-RPC）+ SQLite 事件/Outbox + 纯 TaskKernel + OmpRpcDriver + 隔离 worktree/最小策略/JobRunner，并在实现大量功能前完成 omp RPC 与移动端权限/点击两个高风险 Spike。 同时预置目录池与统一资源租约表并实现 `LeaseCoordinator`（realpath 重叠互斥与 SQLite 宿主锁库）。",
-      "entryGate": "主架构文档与本实施计划已评审；本机 Node 24 与已安装 omp 19.8.15 可用；开发测试使用独立临时目录，不触碰用户 ~/.workbench（若不存在则创建 0700）以外的用户配置。",
-      "exitDemo": "1) `wb doctor` 通过；2) 在临时 git 仓库 `wb task run` 驱动 omp 写一个函数和单测并跑过；3) 中途 SIGKILL workbenchd 后重启，账本/outbox/binding 正确恢复且无第二写者；4) omp RPC 录制 fixture 覆盖 host tools/URI/ask/settled；5) 本任务自建 WB-Spike 模拟器完成 describe-ui + 无害点击且只清理自己创建的 UDID。",
+      "goal": "建立可独立运行的 workstationd + workstation CLI（UDS JSON-RPC）+ SQLite 事件/Outbox + 纯 TaskKernel + OmpRpcDriver + 隔离 worktree/最小策略/JobRunner，并在实现大量功能前完成 omp RPC 与移动端权限/点击两个高风险 Spike。 同时预置目录池与统一资源租约表并实现 `LeaseCoordinator`（realpath 重叠互斥与 SQLite 宿主锁库）。",
+      "entryGate": "主架构文档与本实施计划已评审；本机 Node 24 与已安装 omp 19.8.15 可用；开发测试使用独立临时目录，不触碰用户 ~/.workstation（若不存在则创建 0700）以外的用户配置。",
+      "exitDemo": "1) `workstation doctor` 通过；2) 在临时 git 仓库 `workstation task run` 驱动 omp 写一个函数和单测并跑过；3) 中途 SIGKILL workstationd 后重启，账本/outbox/binding 正确恢复且无第二写者；4) omp RPC 录制 fixture 覆盖 host tools/URI/ask/settled；5) 本任务自建 Workstation-Spike 模拟器完成 describe-ui + 无害点击且只清理自己创建的 UDID。",
       "dogfoodStage": "人工+交互式 coding agent 在独立 git worktree 实现；M0 后期用 `scripts/plan/validate-and-render.mjs next` 按依赖波次派单。",
       "files": [
         "docs/plan/tasks/M0-foundation.md"
@@ -44,7 +44,7 @@
       "id": "M1",
       "slug": "acp-context",
       "name": "M1 · ACP 多 harness 与跨 Harness ContextFabric",
-      "goal": "实现严格 ACP v1 Driver（含 HostTools、子代理只读约束、CommandPolicy）、ContextFabric（Capsule/预算选择/delta/投递对账/代码 treeHash 对齐）、统一 ToolGateway（omp host tools + wb:// + stdio MCP）以及多 harness SessionService 切换。 落地 `DirectoryPoolBroker`（默认不抢用户目录、CAS bundle+patch 备份与保缓存精准还原、quarantine）及 `ftc`/脚本引导适配器。",
+      "goal": "实现严格 ACP v1 Driver（含 HostTools、子代理只读约束、CommandPolicy）、ContextFabric（Capsule/预算选择/delta/投递对账/代码 treeHash 对齐）、统一 ToolGateway（omp host tools + workstation:// + stdio MCP）以及多 harness SessionService 切换。 落地 `DirectoryPoolBroker`（默认不抢用户目录、CAS bundle+patch 备份与保缓存精准还原、quarantine）及 `ftc`/脚本引导适配器。",
       "entryGate": "M0 退出门全部通过；omp RPC live fixture 已归档；storage/core schema 稳定。",
       "exitDemo": "在 omp 完成需求分析与一半实现并留下失败测试 → 切换到 Claude ACP 继续 → 再切回 omp/Codex：目标/验收/ADR 版本/已排除假设与代码 treeHash 一致；注入 handoff 投递响应丢失后不重复注入；只读观察 Tern 内手开的 omp JSONL 不抢写。",
       "dogfoodStage": "可用 M1 SessionService + Capsule 派独立 coding agent 实现 M2 互不重叠的纯 TS 包（Facade 子模块、Policy 规则、测试工具）。",
@@ -68,10 +68,10 @@
       "id": "M3",
       "slug": "mobile-workflow",
       "name": "M3 · iOS/Android 模拟器验证闭环、完整 WorkflowDirector 与首批 Rust 热路径",
-      "goal": "实现 Job/构建工具链（xcodebuild/xcresult/Gradle/JUnit）、WB 专用模拟器池与租约隔离、baguette/sim-use/maestro 三 Adapter、Evidence 绑 treeHash 与防作弊 Gate、停滞断路器与 YieldGovernor、端到端 WorkflowExecutor，并落地 Rust sidecar 首批热路径与 TS fallback 差分测试。 接入 `directory-pool` / `ftc-worktree` 策略与 `wb pool` 管理面，原地锁统一走 `resource_leases`。",
+      "goal": "实现 Job/构建工具链（xcodebuild/xcresult/Gradle/JUnit）、WS 专用模拟器池与租约隔离、baguette/sim-use/maestro 三 Adapter、Evidence 绑 treeHash 与防作弊 Gate、停滞断路器与 YieldGovernor、端到端 WorkflowExecutor，并落地 Rust sidecar 首批热路径与 TS fallback 差分测试。 接入 `directory-pool` / `ftc-worktree` 策略与 `workstation pool` 管理面，原地锁统一走 `resource_leases`。",
       "entryGate": "M2 退出门通过；M0 的移动端权限 Spike 结论已落地为 doctor/权限引导；专用模拟器池命名空间与清理安全测试就绪。",
       "exitDemo": "一句话 iOS 小功能任务与 Android 小功能任务各自在独立 worktree 和模拟器完成实现→构建→安装→UI 验证→失败自修→截图证据包；注入模拟器掉线判为 infra_error 不乱改代码；故意改验收测试被 anti-cheat 拦截；大日志/树哈希在 Rust 加速下结果与 Git/基准一致。",
-      "dogfoodStage": "用 Workbench M3 端到端工作流实现 M4 的独立 Capability Pack（domain packs、Viewer 映射模块）与测试。",
+      "dogfoodStage": "用 Workstation M3 端到端工作流实现 M4 的独立 Capability Pack（domain packs、Viewer 映射模块）与测试。",
       "files": [
         "docs/plan/tasks/M3-mobile-workflow.md"
       ]

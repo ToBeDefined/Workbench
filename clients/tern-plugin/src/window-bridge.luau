@@ -44,7 +44,7 @@ end
 function M.statusbarModel(summary)
 	local s = summary or {}
 	local pending = tonumber(s.pendingGateCount) or 0
-	local text = "WB " .. tostring(s.totalActive or 0) .. " active"
+	local text = "WS " .. tostring(s.totalActive or 0) .. " active"
 	if pending > 0 then
 		text = text .. " · " .. tostring(pending) .. " gates"
 	end
@@ -99,22 +99,22 @@ end
 function M.requestCoreRpc(cx, method, params, onAnswer, timeoutMs)
 	return M.sendToHost(
 		cx,
-		{ op = "wb.core_rpc", method = tostring(method), params = type(params) == "table" and params or {} },
+		{ op = "workstation.core_rpc", method = tostring(method), params = type(params) == "table" and params or {} },
 		onAnswer,
 		timeoutMs
 	)
 end
 
--- Pure URL router for `workbench://task/<id>` and `workbench://mr/<id>`; unknown URLs return false.
+-- Pure URL router for `workstation://task/<id>` and `workstation://mr/<id>`; unknown URLs return false.
 function M.routeDecisionForUrl(url)
 	if type(url) ~= "string" then
 		return false
 	end
-	local taskId = string.match(url, "^workbench:///*task/([^/?#]+)")
+	local taskId = string.match(url, "^workstation:///*task/([^/?#]+)")
 	if taskId and taskId ~= "" then
 		return { action = "open_task", taskId = taskId }
 	end
-	local mrId = string.match(url, "^workbench:///*mr/([^/?#]+)")
+	local mrId = string.match(url, "^workstation:///*mr/([^/?#]+)")
 	if mrId and mrId ~= "" then
 		return { action = "open_mr", mrId = mrId }
 	end
@@ -161,7 +161,7 @@ function M.handleAnnotationEvent(cx, ev, deps)
 	end
 
 	local coreMessage = {
-		op = "wb.finding_action",
+		op = "workstation.finding_action",
 		action = decoded.action or "openFinding",
 		findingId = decoded.findingId,
 		pane = ev.pane,

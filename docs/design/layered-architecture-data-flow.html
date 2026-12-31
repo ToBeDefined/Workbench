@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Workbench · 分层架构与数据交互设计稿（UI / 逻辑 / 数据分离）</title>
+<title>Workstation · 分层架构与数据交互设计稿（UI / 逻辑 / 数据分离）</title>
 <style>
   :root {
     --bg: #10151C; --side: #161D27; --card: #1C2530; --card2: #253140; --well: #0B1017;
@@ -190,7 +190,7 @@
   <div class="brand">
     <div class="brand-mark">W</div>
     <div>
-      <h1>Workbench · 分层架构与数据交互设计稿</h1>
+      <h1>Workstation · 分层架构与数据交互设计稿</h1>
       <div class="sub">Clean / Hexagonal 四层边界 · MVI 纯 Reducer · 三快照 merge3 · 强类型契约 · 多窗口 Session 隔离 · 2026-12-31</div>
     </div>
     <span class="pill ok" style="margin-left:6px">✓ Phase 0–3 已落地实施并全量验证</span>
@@ -213,8 +213,8 @@
   <!-- HERO -->
   <section class="doc-sec" id="sec-top">
     <div class="grid-4">
-      <div class="kpi"><div class="num ok">4 + 1</div><div class="lbl">四层内核 + 独立 Wire 契约层</div><div class="sub">Domain / Application / Infrastructure / Presentation，契约由 <code>wb-protocol</code> 承载，Cargo 依赖图编译期强制</div></div>
-      <div class="kpi"><div class="num">100%</div><div class="lbl">桌面业务逻辑零 NSH 依赖</div><div class="sub"><code>wb-desktop-core</code> 纯 Rust Reducer 与 Effect；NSH Signal 只在适配层驱动重绘，本地校验/拓扑/合并与 Core 共用 <code>wb-domain</code></div></div>
+      <div class="kpi"><div class="num ok">4 + 1</div><div class="lbl">四层内核 + 独立 Wire 契约层</div><div class="sub">Domain / Application / Infrastructure / Presentation，契约由 <code>workstation-protocol</code> 承载，Cargo 依赖图编译期强制</div></div>
+      <div class="kpi"><div class="num">100%</div><div class="lbl">桌面业务逻辑零 NSH 依赖</div><div class="sub"><code>workstation-desktop-core</code> 纯 Rust Reducer 与 Effect；NSH Signal 只在适配层驱动重绘，本地校验/拓扑/合并与 Core 共用 <code>workstation-domain</code></div></div>
       <div class="kpi"><div class="num ok">1 个定理</div><div class="lbl">base = sent_snapshot · Clean ⇔ local == base</div><div class="sub">根治在途打字被回调清脏（<code>workflow_studio.rs:903</code>）与 applySpec 覆盖在途编辑（<code>:2231</code>）</div></div>
       <div class="kpi"><div class="num">merge3</div><div class="lbl">base / local / remote 字段级三方合并</div><div class="sub">双方新增节点永不互删；字段冲突显式列出由用户裁决，替代「只改 base_version 就重试」的静默误删</div></div>
     </div>
@@ -261,7 +261,7 @@
             <td class="mono" style="font-size:11px">types.rs:5-11 (nd)<br/>merge_workflow_nodes → Vec&lt;Value&gt;</td>
             <td>json! 动态拼键 + 客户端 <code>null_to_default</code> 吞掉 null/缺失；三套 Node 结构手写互转</td>
             <td>拼错键名编译不报错、客户端拿到 <code>id=""</code> 卡片；<code>TemplateInput</code> 未进 <code>system.schemas</code></td>
-            <td><span class="pill violet">wb-protocol DTO</span></td>
+            <td><span class="pill violet">workstation-protocol DTO</span></td>
           </tr>
           <tr class="clickable" data-goto-layer="wire">
             <td><b class="acc-t">C-05</b> 错误弱类型</td>
@@ -303,29 +303,29 @@
         <div id="layerStack">
           <div class="layer-card" data-layer="pres">
             <div class="lc-head"><div class="lc-title"><span class="pill">L4</span> Presentation · 表现层</div><span class="pill muted">只读 VM + dispatch</span></div>
-            <div class="lc-desc">NSH View / Painter / ModalHost / 快捷键 · wb CLI 输出 · Tern 视图</div>
+            <div class="lc-desc">NSH View / Painter / ModalHost / 快捷键 · workstation CLI 输出 · Tern 视图</div>
             <div class="lc-tags"><code>views/*.rs</code><code>StudioViewModel</code><code>dispatch(Intent)</code></div>
           </div>
           <div class="layer-arrow"><span class="dep-ok">↓ 只传强类型 Intent</span><span>·</span><span class="dep-no">✕ 禁止 View .set() 业务 Signal / 跑 diff</span></div>
           <div class="layer-card" data-layer="app-desktop">
             <div class="lc-head"><div class="lc-title"><span class="pill" style="background:color-mix(in srgb,var(--cyan) 16%,transparent);color:var(--cyan)">L3 · Desktop</span> Application · 桌面用例与状态机</div><span class="pill muted">纯 Rust</span></div>
-            <div class="lc-desc"><code>wb-desktop-core</code>：StudioSession Reducer、SessionRegistry、EffectRunner、ViewModel Mapper、Port trait</div>
+            <div class="lc-desc"><code>workstation-desktop-core</code>：StudioSession Reducer、SessionRegistry、EffectRunner、ViewModel Mapper、Port trait</div>
             <div class="lc-tags"><code>reduce(state, event)</code><code>Vec&lt;Effect&gt;</code><code>RpcGateway</code><code>merge3 调用</code></div>
           </div>
           <div class="layer-card" data-layer="app-core">
             <div class="lc-head"><div class="lc-title"><span class="pill" style="background:color-mix(in srgb,var(--violet) 16%,transparent);color:var(--violet)">L3 · Core</span> Application · 服务端用例与端口</div><span class="pill muted">定义 Port</span></div>
-            <div class="lc-desc"><code>wb-application</code>：TemplateAppService、InstanceGraphAppService、Repo/UnitOfWork/Outbox/EngineControl trait</div>
+            <div class="lc-desc"><code>workstation-application</code>：TemplateAppService、InstanceGraphAppService、Repo/UnitOfWork/Outbox/EngineControl trait</div>
             <div class="lc-tags"><code>uow.run(...)</code><code>AppService</code><code>ActorContext 策略</code><code>Port traits</code></div>
           </div>
           <div class="layer-arrow"><span class="dep-ok">↓ 只调用纯函数 / 实现 Port 接口</span><span>·</span><span class="dep-no">✕ Application 不知道 SQLite / NSH 存在</span></div>
           <div class="layer-card" data-layer="domain">
-            <div class="lc-head"><div class="lc-title"><span class="pill ok">L2</span> Domain · 纯领域内核（共享 crate）</div><span class="pill ok">wb-domain</span></div>
+            <div class="lc-head"><div class="lc-title"><span class="pill ok">L2</span> Domain · 纯领域内核（共享 crate）</div><span class="pill ok">workstation-domain</span></div>
             <div class="lc-desc">聚合与值对象、DAG/预检/插值/apply 规划、<code>merge3</code>、<code>derive_workflow_status</code>、状态转移表、<code>DomainError</code></div>
             <div class="lc-tags"><code>零 tokio</code><code>零 rusqlite</code><code>零 nsh</code><code>桌面与 Core 同一份规则</code></div>
           </div>
           <div class="layer-arrow"><span class="dep-ok">↑ 依赖倒置：Infrastructure 实现 Application 定义的 Port</span></div>
           <div class="layer-card" data-layer="infra-core">
-            <div class="lc-head"><div class="lc-title"><span class="pill warn">L1 · Core</span> Infrastructure · 服务端基础设施</div><span class="pill muted">wb-infrastructure</span></div>
+            <div class="lc-head"><div class="lc-title"><span class="pill warn">L1 · Core</span> Infrastructure · 服务端基础设施</div><span class="pill muted">workstation-infrastructure</span></div>
             <div class="lc-desc">SQLite Repo 实现、<code>SqliteUnitOfWork</code>（commit 后统一广播 Outbox）、幂等表仓储、子进程/移动验证适配器</div>
             <div class="lc-tags"><code>rusqlite</code><code>tokio</code><code>Outbox 原子广播</code><code>Idempotency 表</code></div>
           </div>
@@ -335,7 +335,7 @@
             <div class="lc-tags"><code>唯一允许碰 Signal.set 的地方</code><code>UDS / WSS</code><code>set_interval</code></div>
           </div>
           <div class="io-ban" style="margin-top:12px">
-            <div style="flex:1"><b class="bad-t">横切契约边界 · 禁止把 serde_json::Value 当层间通用数据传来传去</b><br/><span class="muted">Domain Model / Wire DTO（wb-protocol）/ ViewModel 三种类型各司其职，边界显式 From/Into 转换，全部导出 JsonSchema</span></div>
+            <div style="flex:1"><b class="bad-t">横切契约边界 · 禁止把 serde_json::Value 当层间通用数据传来传去</b><br/><span class="muted">Domain Model / Wire DTO（workstation-protocol）/ ViewModel 三种类型各司其职，边界显式 From/Into 转换，全部导出 JsonSchema</span></div>
             <button type="button" class="btn sm primary" data-layer-btn="wire">查看契约层 →</button>
           </div>
         </div>
@@ -346,7 +346,7 @@
           </div>
           <div class="card mt12" style="font-size:12px;color:var(--text2)">
             <b>为什么用 Cargo crate 拆边界而不是只建文件夹？</b><br/>
-            现在 <code>wb-server</code> 与 <code>apps/desktop</code> 各自是单 crate、模块全 <code>pub</code>，<code>views</code> 能直接调 <code>store.db</code>。拆成独立 crate 后，<code>wb-domain</code> 与 <code>wb-desktop-core</code> 的 <code>Cargo.toml</code> 里根本没有 <code>nsh-core</code>、<code>rusqlite</code>、<code>tokio</code>，任何越界 import 直接<b>编译失败</b>。过渡期也可先建 <code>src/core/</code> 目录配合守护脚本静态检查。
+            现在 <code>workstation-server</code> 与 <code>apps/desktop</code> 各自是单 crate、模块全 <code>pub</code>，<code>views</code> 能直接调 <code>store.db</code>。拆成独立 crate 后，<code>workstation-domain</code> 与 <code>workstation-desktop-core</code> 的 <code>Cargo.toml</code> 里根本没有 <code>nsh-core</code>、<code>rusqlite</code>、<code>tokio</code>，任何越界 import 直接<b>编译失败</b>。过渡期也可先建 <code>src/core/</code> 目录配合守护脚本静态检查。
           </div>
         </div>
       </div>
@@ -388,7 +388,7 @@
           <text x="720" y="94" text-anchor="middle" fill="var(--text)" font-size="11.5">(&amp;StudioSessionState, StudioEvent)</text>
           <text x="720" y="113" text-anchor="middle" fill="var(--text)" font-size="11.5">  -&gt; (StudioSessionState, Vec&lt;Effect&gt;)</text>
           <text x="720" y="140" text-anchor="middle" fill="var(--ok)" font-size="11.5">✓ 唯一允许改 StudioSession 状态的函数</text>
-          <text x="720" y="161" text-anchor="middle" fill="var(--ok)" font-size="11.5">✓ 内部调用 wb-domain 纯函数（merge3 / 校验）</text>
+          <text x="720" y="161" text-anchor="middle" fill="var(--ok)" font-size="11.5">✓ 内部调用 workstation-domain 纯函数（merge3 / 校验）</text>
           <text x="720" y="186" text-anchor="middle" fill="var(--muted)" font-size="11">零 IO · 零 SystemTime::now() · 零 NSH Signal · 可穷举测试</text>
         </g>
         <g class="mvi-node" data-mvi="vm">
@@ -597,7 +597,7 @@
     <!-- DTO & Patch Rust snippet -->
     <div class="card mt12">
       <div class="code-pair" style="margin-top:0">
-        <div class="code-box ok"><div class="cb-head"><span>wb-protocol · 强类型 Wire DTO（替代 json! 与 nd）</span><span>JsonSchema 自动导出</span></div><pre>#[derive(Serialize, Deserialize, JsonSchema)]
+        <div class="code-box ok"><div class="cb-head"><span>workstation-protocol · 强类型 Wire DTO（替代 json! 与 nd）</span><span>JsonSchema 自动导出</span></div><pre>#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GetGraphResp {
     pub task_id: String,                    // 缺失即 DECODE_ERROR，禁用 nd / default 吞成 ""
@@ -673,7 +673,7 @@ pub enum FieldPatch&lt;T&gt; {
         <span class="pill" style="background:color-mix(in srgb,var(--cyan) 16%,transparent);color:var(--cyan)">Phase 1 · 2–3 天</span>
         <h3 style="margin:8px 0 6px;font-size:14.5px">桌面纯 Rust 内核抽离</h3>
         <ul class="clean">
-          <li>建 <code>wb-desktop-core</code>（零 NSH 依赖）；<b>桌面与服务端共用 <code>wb-domain</code></b> 的校验/拓扑/merge 纯函数，消除 <code>studio_model.rs</code> 与 <code>workflow_validate.rs</code> 双份规则漂移。</li>
+          <li>建 <code>workstation-desktop-core</code>（零 NSH 依赖）；<b>桌面与服务端共用 <code>workstation-domain</code></b> 的校验/拓扑/merge 纯函数，消除 <code>studio_model.rs</code> 与 <code>workflow_validate.rs</code> 双份规则漂移。</li>
           <li>实现 <code>StudioSession</code> 三快照 + <code>sent_snapshot</code> 保存状态机 + <code>merge3</code> 替换 <code>studio_rebase_to_latest_server</code>。</li>
           <li><code>SessionHost</code> + 每窗口 <code>ModalHost</code>（过滤 <code>owner_window_id</code>）+ 独立窗口 <code>KeyScope::Window</code> 快捷键。</li>
           <li><code>views/workflow_studio.rs</code> 全部 <code>.set()</code>、diff、坐标计算移入 Reducer/Mapper。</li>
@@ -684,8 +684,8 @@ pub enum FieldPatch&lt;T&gt; {
         <span class="pill violet">Phase 2 · 2–3 天</span>
         <h3 style="margin:8px 0 6px;font-size:14.5px">Core 领域与仓储/用例分层</h3>
         <ul class="clean">
-          <li>抽 <code>wb-domain</code> 与 <code>wb-application</code>（<code>TemplateAppService</code>、<code>InstanceGraphAppService</code>、Repo/UnitOfWork/EngineControl Port）。</li>
-          <li>从 <code>store.rs</code> 拆出 <code>wb-infrastructure</code> 各 Repo 与 <code>SqliteUnitOfWork</code>（commit 后统一广播 Outbox）。</li>
+          <li>抽 <code>workstation-domain</code> 与 <code>workstation-application</code>（<code>TemplateAppService</code>、<code>InstanceGraphAppService</code>、Repo/UnitOfWork/EngineControl Port）。</li>
+          <li>从 <code>store.rs</code> 拆出 <code>workstation-infrastructure</code> 各 Repo 与 <code>SqliteUnitOfWork</code>（commit 后统一广播 Outbox）。</li>
           <li>引擎状态迁移统一走 <code>transition</code> + <code>derive_workflow_status</code>，收敛 42 处手写 <code>patch_task</code>；<code>task_done</code> 等事件统一强类型 payload + <code>schemaVersion</code>。</li>
         </ul>
         <div class="verdict ok mt12" style="font-size:11.5px"><b>验收门槛</b>：父状态与图内节点状态一致性随机测试；断线重连 Outbox 补偿不丢事件。</div>
@@ -695,7 +695,7 @@ pub enum FieldPatch&lt;T&gt; {
         <h3 style="margin:8px 0 6px;font-size:14.5px">架构守护进 CI + 随机序列压测</h3>
         <ul class="clean">
           <li><code>scripts/architecture-guard.sh</code> 纳入 <code>scripts/verify.sh</code>。</li>
-          <li><code>wb-domain</code> / <code>wb-desktop-core</code> 依赖树白名单检查；View <code>.set(</code> 与领域函数调用扫描。</li>
+          <li><code>workstation-domain</code> / <code>workstation-desktop-core</code> 依赖树白名单检查；View <code>.set(</code> 与领域函数调用扫描。</li>
           <li><code>server.rs</code> match arm 函数体行数阈值（<code>syn</code> AST 统计）与禁手写 <code>"task_done"</code> json!。</li>
           <li>纯 Reducer 确定性随机模拟 10,000 组序列，毫秒级跑完。</li>
         </ul>
@@ -707,8 +707,8 @@ pub enum FieldPatch&lt;T&gt; {
       <table>
         <thead><tr><th style="width:240px">守护规则</th><th>可执行自动检查方式</th><th style="width:220px">拦截的典型回归</th></tr></thead>
         <tbody>
-          <tr><td><b>Domain 零 IO / 框架依赖</b></td><td class="mono" style="font-size:11.5px">cargo tree -p wb-domain --edges normal → 不含 rusqlite / tokio / nsh-</td><td>有人在领域纯函数里偷偷读库、开协程、调系统时钟</td></tr>
-          <tr><td><b>桌面内核零 NSH 依赖</b></td><td class="mono" style="font-size:11.5px">cargo tree -p wb-desktop-core --edges normal → 不含 nsh-core / nsh-base</td><td>Reducer 或 ViewModel Mapper 里直接 import NSH Signal</td></tr>
+          <tr><td><b>Domain 零 IO / 框架依赖</b></td><td class="mono" style="font-size:11.5px">cargo tree -p workstation-domain --edges normal → 不含 rusqlite / tokio / nsh-</td><td>有人在领域纯函数里偷偷读库、开协程、调系统时钟</td></tr>
+          <tr><td><b>桌面内核零 NSH 依赖</b></td><td class="mono" style="font-size:11.5px">cargo tree -p workstation-desktop-core --edges normal → 不含 nsh-core / nsh-base</td><td>Reducer 或 ViewModel Mapper 里直接 import NSH Signal</td></tr>
           <tr><td><b>View 不直改业务状态</b></td><td class="mono" style="font-size:11.5px">扫描 apps/desktop/src/views/*.rs：禁止 .set( / compute_local_diff / local_validate / plan_</td><td>View 绕过 Reducer 直接改字段、跑业务计算</td></tr>
           <tr><td><b>RPC 路由保持薄适配</b></td><td class="mono" style="font-size:11.5px"><code>syn</code> AST 统计 server.rs 各 match arm 行数超阈值报警；禁止 server.rs 出现 append_event(</td><td>业务编排再次堆回 server.rs handler</td></tr>
           <tr><td><b>事件 schema 唯一出口</b></td><td class="mono" style="font-size:11.5px">禁止 server.rs / store.rs / workflow.rs / supervisor.rs 手写 "task_done" json!，全走 DomainEvent 构造</td><td>同名事件再次出现多种 payload 形状</td></tr>
@@ -1242,8 +1242,8 @@ function runSelfTests(seqCount, mergeCount, onProgress) {
 const LAYER_INFO = {
   pres: {
     badge: 'L4 · Presentation', title: '表现层：只渲染只读 ViewModel，只发出 Intent', tone: 'pill',
-    subtitle: '桌面 NSH View / 画布 Painter / 弹窗宿主 · wb CLI · Tern 视图',
-    allowedDeps: 'wb-desktop-core（ViewModel 类型、StudioIntent、SessionHandle dispatch 句柄）、nsh-core/nsh-base 组件与布局原语',
+    subtitle: '桌面 NSH View / 画布 Painter / 弹窗宿主 · workstation CLI · Tern 视图',
+    allowedDeps: 'workstation-desktop-core（ViewModel 类型、StudioIntent、SessionHandle dispatch 句柄）、nsh-core/nsh-base 组件与布局原语',
     forbiddenDeps: '禁止直接调用 transport/rpc_silent；禁止调 compute_local_diff / local_validate / merge3；禁止对业务 Signal 调 .set()；禁止用 contains("中文文案") 决定分支',
     files: [
       ['views/workflow_studio.rs', '2668 行 → 目标 ≤ 600 行纯声明式组件拼装；每个回调只做 session.dispatch(Intent::...)'],
@@ -1288,8 +1288,8 @@ for action in &vm.banner.actions {
   },
   app_desktop: {
     badge: 'L3 · Application (Desktop)', title: '桌面用例与状态机层：StudioSession Reducer + SessionRegistry + EffectRunner', tone: 'pill',
-    subtitle: '落在纯 Rust crate wb-desktop-core（零 NSH、零网络实现依赖）',
-    allowedDeps: 'wb-domain（共享校验/拓扑/merge3/plan 纯函数）、wb-protocol（Wire DTO）、serde、schemars',
+    subtitle: '落在纯 Rust crate workstation-desktop-core（零 NSH、零网络实现依赖）',
+    allowedDeps: 'workstation-domain（共享校验/拓扑/merge3/plan 纯函数）、workstation-protocol（Wire DTO）、serde、schemars',
     forbiddenDeps: '禁止依赖 nsh-core / nsh-base；禁止在 reduce 内做网络/SQLite/文件 IO 或读系统时间（时间与随机 id 由参数或 Clock Port 注入）',
     files: [
       ['studio/session.rs', 'StudioSessionState（base/local/remote、undo、SyncStatus、pending_ops、modals）+ reduce(state, event) -> (state, Vec<Effect>)'],
@@ -1319,7 +1319,7 @@ rpc_silent("workflow.saveDraft", params, move |res| {
 
 // :2231 applySpec 回调直接覆盖画布节点
 sw.nodes.set(new_nodes);`,
-    after: `// wb-desktop-core/src/studio/reducer.rs
+    after: `// workstation-desktop-core/src/studio/reducer.rs
 StudioEvent::DraftSaveCompleted { sent_local_rev, result: Ok(dto), .. } => {
   state.in_flight_draft = None;
   // base 推进到「服务端确认的那份快照」，不是当前 local！
@@ -1333,8 +1333,8 @@ StudioEvent::DraftSaveCompleted { sent_local_rev, result: Ok(dto), .. } => {
   },
   app_core: {
     badge: 'L3 · Application (Core)', title: '服务端用例与端口层：AppService 编排事务与策略，Port trait 隔离 IO', tone: 'pill',
-    subtitle: '落在 wb-application crate；server.rs 退化为 6 行薄 RPC 适配',
-    allowedDeps: 'wb-domain、serde、schemars、async-trait（或对象安全同步 trait + spawn_blocking）',
+    subtitle: '落在 workstation-application crate；server.rs 退化为 6 行薄 RPC 适配',
+    allowedDeps: 'workstation-domain、serde、schemars、async-trait（或对象安全同步 trait + spawn_blocking）',
     forbiddenDeps: '禁止直接 use rusqlite / SQL 字符串 / tokio::process / nsh；不写 SQL 也不在 SQL 层做状态机判断',
     files: [
       ['services/template_app.rs', 'TemplateAppService：create / publish / save_draft / delete / history；编排 ActorContext 权限策略与幂等查询'],
@@ -1348,14 +1348,14 @@ StudioEvent::DraftSaveCompleted { sent_local_rev, result: Ok(dto), .. } => {
       'Command 强制携带 baseVersion CAS + idempotencyKey + clientMutationId；Query 纯只读无副作用（不写 last_used_at）'
     ],
     rulesNo: [
-      'server.rs:570-660 workbench.launch arm 内写模板解析、布局补全、播种运行行、写快照、useCount 等 90 行业务事务',
+      'server.rs:570-660 workstation.launch arm 内写模板解析、布局补全、播种运行行、写快照、useCount 等 90 行业务事务',
       'server.rs:1200-1213 workflow.diff arm 内决定默认 base_gv 规则与跨版本读取编排',
       'Query 接口隐式修改 DB 状态（查询必须无副作用）'
     ],
     beforeTitle: '现状：server.rs RPC arm 堆业务编排 + store.rs SQL 里做状态机',
     afterTitle: '目标：AppService 用例 + 6 行薄 RPC arm',
     before: `// server.rs match arm（现状）
-"workbench.launch" => {
+"workstation.launch" => {
   // 取 params.get("templateId") ... 手拼 json!
   // 读模板、补布局、插 instances、写 graph_versions、
   // 更新 use_count、emit event ... 90 行混在一个 arm
@@ -1371,7 +1371,7 @@ StudioEvent::DraftSaveCompleted { sent_local_rev, result: Ok(dto), .. } => {
 }`
   },
   domain: {
-    badge: 'L2 · Domain', title: '纯领域内核（wb-domain）：业务规则的唯一事实来源', tone: 'pill ok',
+    badge: 'L2 · Domain', title: '纯领域内核（workstation-domain）：业务规则的唯一事实来源', tone: 'pill ok',
     subtitle: 'Core 与桌面客户端共享同一个 crate —— 本地预检与服务端预检天然 100% 一致',
     allowedDeps: '仅 serde、serde_json（序列化辅助）、schemars；std 集合与纯数据结构；时间通过参数 now_ms 传入',
     forbiddenDeps: '禁止 tokio、rusqlite、reqwest、nsh-*、std::fs、std::env、SystemTime::now()',
@@ -1393,14 +1393,14 @@ StudioEvent::DraftSaveCompleted { sent_local_rev, result: Ok(dto), .. } => {
       '返回 serde_json::Value 或 json!({...}) 当领域对象'
     ],
     beforeTitle: '现状：两份规则平行实现 + 字符串错误 + Value 返回',
-    afterTitle: '目标：wb-domain 单一事实来源 + 强类型错误',
+    afterTitle: '目标：workstation-domain 单一事实来源 + 强类型错误',
     before: `// 桌面 studio_model.rs 一套 local_validate / compute_local_diff
 // 服务端 workflow_validate.rs / workflow_edit.rs 又写一套
 // → command_missing_command 等错误码与文案已出现漂移
 
 // store.rs:1568 错误用字符串编码再 split_once(':') 解码
 anyhow!("VERSION_CONFLICT: expected {}, got {}", exp, act)`,
-    after: `// wb-domain：桌面与 Core 依赖同一个 crate，同一份函数
+    after: `// workstation-domain：桌面与 Core 依赖同一个 crate，同一份函数
 pub fn plan_graph_replace(cur: &GraphAgg, req: &ReplaceReq, pol: &Policy)
   -> Result<PlannedGraphChange, DomainError>
 
@@ -1415,9 +1415,9 @@ pub enum DomainError {
   },
   infra_core: {
     badge: 'L1 · Infrastructure (Core)', title: '服务端基础设施层：实现 Port，只管 IO 与持久化机制，不写业务规则', tone: 'pill warn',
-    subtitle: 'wb-infrastructure crate：SQLite Repo + UnitOfWork + Outbox 统一派发',
-    allowedDeps: 'wb-domain、wb-application（实现其 Port trait）、rusqlite、tokio（进程/IO 适配器）',
-    forbiddenDeps: '不依赖 wb-server 的 RPC 路由或 UI 文案；SQL 层不决定「这个任务该不该算 done / ready」',
+    subtitle: 'workstation-infrastructure crate：SQLite Repo + UnitOfWork + Outbox 统一派发',
+    allowedDeps: 'workstation-domain、workstation-application（实现其 Port trait）、rusqlite、tokio（进程/IO 适配器）',
+    forbiddenDeps: '不依赖 workstation-server 的 RPC 路由或 UI 文案；SQL 层不决定「这个任务该不该算 done / ready」',
     files: [
       ['sqlite/graph_repo.rs / template_repo.rs', '实现 GraphRepository / TemplateRepository：load_for_update、apply_plan（纯按 plan 执行 SQL）、insert_version、prune_versions'],
       ['sqlite/uow.rs', 'SqliteUnitOfWork：开启事务 → 执行 closure → commit 成功后自动收集 events 调 hub.publish_event + 触发 overview push'],
@@ -1443,7 +1443,7 @@ tx.execute("UPDATE tasks SET status=?1 ...", ...)?;
 // 业务函数末尾各自手写（漏一处就不刷新 UI）
 tx.commit()?;
 for ev in emitted { hub.publish_event(ev); }`,
-    after: `// wb-infrastructure/src/sqlite/uow.rs
+    after: `// workstation-infrastructure/src/sqlite/uow.rs
 pub fn run<T>(&self, work: impl FnOnce(&mut TxCtx, &mut Vec<DomainEvent>) -> Result<T, AppError>) -> Result<T, AppError> {
   let tx = self.pool.begin()?;             // BEGIN IMMEDIATE
   let mut events = Vec::new();
@@ -1457,7 +1457,7 @@ pub fn run<T>(&self, work: impl FnOnce(&mut TxCtx, &mut Vec<DomainEvent>) -> Res
   infra_desktop: {
     badge: 'L1 · Infrastructure (Desktop)', title: '桌面基础设施适配层：NSH Signal 绑定、RPC 传输、时钟与防抖定时器', tone: 'pill warn',
     subtitle: 'NSH 的响应式性能完全保留，但被约束在适配层边界内',
-    allowedDeps: 'wb-desktop-core、wb-protocol、nsh-core / nsh-base、桌面现有 UDS/TLS WSS+DPoP transport',
+    allowedDeps: 'workstation-desktop-core、workstation-protocol、nsh-core / nsh-base、桌面现有 UDS/TLS WSS+DPoP transport',
     forbiddenDeps: '适配器内不写业务规则、不做 merge3、不判断 dirty——只做「把 VM 字段映射到 Signal」与「把网络字节转成 WireError/DTO」',
     files: [
       ['adapters/nsh_binding.rs', '持有 VM 各字段对应的 NSH Signal 句柄；apply(prev_vm, next_vm) 仅对值变化的字段调用 .set()'],
@@ -1492,8 +1492,8 @@ Effect::RunPreflight { sent_local_rev } => {
 if prev.preflight_badge != next.preflight_badge { self.preflight_badge.set(next.preflight_badge.clone()); }`
   },
   wire: {
-    badge: 'Cross-Cutting · Wire Contract', title: '强类型边界契约（wb-protocol）：Domain / DTO / ViewModel 三模型分离', tone: 'pill violet',
-    subtitle: 'Core、桌面、wb CLI、Tern 插件、未来远程客户端共用同一份契约与 JSON Schema',
+    badge: 'Cross-Cutting · Wire Contract', title: '强类型边界契约（workstation-protocol）：Domain / DTO / ViewModel 三模型分离', tone: 'pill violet',
+    subtitle: 'Core、桌面、workstation CLI、Tern 插件、未来远程客户端共用同一份契约与 JSON Schema',
     allowedDeps: 'serde、schemars（零业务依赖，纯数据结构 + 序列化约束）',
     forbiddenDeps: '禁止在 Wire DTO 上写领域状态机逻辑；禁止通用 serde_json::Value 字段（除明确透传的 metadata 扩展位）',
     files: [
@@ -1503,7 +1503,7 @@ if prev.preflight_badge != next.preflight_badge { self.preflight_badge.set(next.
       ['event.rs', 'EventEnvelope<T> { seq, taskSeq, taskId, runId, kind, schemaVersion, occurredAt, correlationId, actor, payload: T } 与 TaskDonePayload 等固定结构']
     ],
     rulesYes: [
-      '所有请求/响应注册进 system.schemas 与 contracts/wb-server-schemas.json，外部客户端可自发现字段类型',
+      '所有请求/响应注册进 system.schemas 与 contracts/workstation-server-schemas.json，外部客户端可自发现字段类型',
       '关键标识字段（task_id、node_id、id、kind、status）禁止 #[serde(default)] 和 nd，缺失即报 DECODE_ERROR 并记日志',
       'Command 必须携带 baseVersion + idempotencyKey；旧字段名保留兼容（camelCase rename）'
     ],
@@ -1522,7 +1522,7 @@ fn merge_workflow_nodes(...) -> Vec<Value> {
 // 桌面 types.rs:5-11
 pub fn nd<'de, D, T: Default>(d: D) -> ... // null -> T::default() 静默吞错
 pub struct Node { #[serde(default, deserialize_with="nd")] pub id: String }`,
-    after: `// wb-protocol：键名写错直接编译失败
+    after: `// workstation-protocol：键名写错直接编译失败
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeViewDto {
@@ -1538,7 +1538,7 @@ pub struct NodeViewDto {
 const MVI_INFO = {
   view: ['Presentation · View（NSH 原生组件）', '只从 StudioViewModel 读取只读快照进行渲染，回调里只做 session.dispatch(intent)。禁止业务 .set()、禁止领域计算、禁止拼 RPC。'],
   intent: ['StudioIntent（强类型用户意图枚举）', 'SelectTemplate / AddNode{kind,anchor} / ConnectPorts{from,to} / EditNodeField{node_id, field: NodeFieldEdit} / SaveDraft{force} / RebaseAndMerge / SelectTemplateTab(TemplateTab) / DismissModal。UI 切换（右栏 tab、关弹窗）也走 Intent，View 不再 sig.set。'],
-  reducer: ['纯函数 reduce(state, event)（wb-desktop-core 核心）', '唯一允许修改 StudioSession 状态的地方。内部调用 wb-domain 的 validate_dag / connect / merge3 纯函数（桌面与 Core 共用同一 crate！）。返回新的不可变 State（大字段 Arc 共享免深拷贝）与 Vec<Effect>。不读时钟、不发请求、不碰 NSH Signal。'],
+  reducer: ['纯函数 reduce(state, event)（workstation-desktop-core 核心）', '唯一允许修改 StudioSession 状态的地方。内部调用 workstation-domain 的 validate_dag / connect / merge3 纯函数（桌面与 Core 共用同一 crate！）。返回新的不可变 State（大字段 Arc 共享免深拷贝）与 Vec<Effect>。不读时钟、不发请求、不碰 NSH Signal。'],
   vm: ['ViewModel Mapper（纯函数 State -> StudioViewModel）', '把领域状态翻译成「面向展示」的结构：已格式化中文标签、tone 颜色枚举、节点 sx/sy/sw/sh 与预计算边控制点、minimap 跳转目标坐标、diff_items、right_panel 三选一强类型 enum、banner { kind: BannerKind, text, recovery_actions: Vec<RecoveryAction> }。'],
   binding: ['NshSignalBinding（桌面 Infrastructure 适配器）', '对比前后两个 StudioViewModel，仅把发生变化的字段 .set() 到对应的 NSH Signal，触发 NSH 原生细粒度局部重绘。Reducer 与 Domain 完全不知道 NSH Signal 存在，既解耦又保留丝滑动画与局部刷新性能。'],
   effect: ['Vec<Effect>（副作用的纯数据描述）', 'Reducer 不亲自执行 IO，而是返回副作用指令值：RpcCall(SaveDraftReq{...})、RunPreflight{...}、ScheduleAutosave{after_ms}、CopyToClipboard(text)、RequestConfirmDialog(...)。可用 tracing 直接打印 Effect 流调试。'],
@@ -1585,12 +1585,12 @@ function renderLayerDetail(key) {
 
 function renderCrateSvg() {
   const boxes = [
-    { x: 60, y: 36, w: 170, h: 60, t: 'wb-domain', s: '纯领域内核（零 IO/框架）', d: 'deps: serde · schemars', c: 'var(--ok)' },
-    { x: 290, y: 36, w: 170, h: 60, t: 'wb-protocol', s: 'Wire DTO + JsonSchema', d: 'deps: serde · schemars', c: 'var(--violet)' },
-    { x: 60, y: 150, w: 170, h: 60, t: 'wb-application', s: 'AppService + Port + UoW', d: 'deps: wb-domain', c: 'var(--accent)' },
-    { x: 60, y: 264, w: 170, h: 60, t: 'wb-infrastructure', s: 'SQLite Repo / Outbox / Exec', d: 'deps: app, domain', c: 'var(--warn)' },
-    { x: 290, y: 264, w: 170, h: 60, t: 'wb-server (薄壳)', s: 'RPC 路由 / auth / supervisor', d: 'deps: 上述全部（组合根）', c: 'var(--accent)' },
-    { x: 60, y: 408, w: 170, h: 64, t: 'wb-desktop-core', s: 'Reducer / Session / VM（零 NSH）', d: 'deps: wb-domain · wb-protocol', c: 'var(--cyan)' },
+    { x: 60, y: 36, w: 170, h: 60, t: 'workstation-domain', s: '纯领域内核（零 IO/框架）', d: 'deps: serde · schemars', c: 'var(--ok)' },
+    { x: 290, y: 36, w: 170, h: 60, t: 'workstation-protocol', s: 'Wire DTO + JsonSchema', d: 'deps: serde · schemars', c: 'var(--violet)' },
+    { x: 60, y: 150, w: 170, h: 60, t: 'workstation-application', s: 'AppService + Port + UoW', d: 'deps: workstation-domain', c: 'var(--accent)' },
+    { x: 60, y: 264, w: 170, h: 60, t: 'workstation-infrastructure', s: 'SQLite Repo / Outbox / Exec', d: 'deps: app, domain', c: 'var(--warn)' },
+    { x: 290, y: 264, w: 170, h: 60, t: 'workstation-server (薄壳)', s: 'RPC 路由 / auth / supervisor', d: 'deps: 上述全部（组合根）', c: 'var(--accent)' },
+    { x: 60, y: 408, w: 170, h: 64, t: 'workstation-desktop-core', s: 'Reducer / Session / VM（零 NSH）', d: 'deps: workstation-domain · workstation-protocol', c: 'var(--cyan)' },
     { x: 290, y: 408, w: 170, h: 64, t: 'apps/desktop (NSH 壳)', s: 'views + adapters（Signal 绑定）', d: 'deps: desktop-core · protocol · nsh', c: 'var(--accent-soft)' },
   ];
   let s = `<defs>
@@ -1598,7 +1598,7 @@ function renderCrateSvg() {
     <marker id="cArrOk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--ok)"/></marker>
   </defs>`;
   s += `<text x="14" y="16" fill="var(--muted)" font-size="11" font-weight="600">箭头方向：依赖方 → 被依赖方（Cargo [dependencies] 声明）</text>`;
-  s += `<text x="60" y="372" fill="var(--muted)" font-size="11" font-weight="600">Desktop workspace（下方）· 与 Core 共享 wb-domain 与 wb-protocol</text>`;
+  s += `<text x="60" y="372" fill="var(--muted)" font-size="11" font-weight="600">Desktop workspace（下方）· 与 Core 共享 workstation-domain 与 workstation-protocol</text>`;
   s += `<line x1="14" y1="350" x2="500" y2="350" stroke="var(--hair)" stroke-width="1" stroke-dasharray="3 4"/>`;
 
   const paths = [
@@ -1624,7 +1624,7 @@ function renderCrateSvg() {
   document.querySelectorAll('[data-crate-click]').forEach(el => {
     el.addEventListener('click', () => {
       const name = el.getAttribute('data-crate-click');
-      const map = { 'wb-domain': 'domain', 'wb-application': 'app_core', 'wb-server': 'app_core', 'wb-infrastructure': 'infra_core', 'wb-desktop-core': 'app_desktop', 'apps/desktop': 'pres', 'wb-protocol': 'wire' };
+      const map = { 'workstation-domain': 'domain', 'workstation-application': 'app_core', 'workstation-server': 'app_core', 'workstation-infrastructure': 'infra_core', 'workstation-desktop-core': 'app_desktop', 'apps/desktop': 'pres', 'workstation-protocol': 'wire' };
       const k = map[name] || 'domain';
       switchExplorerTab('layers');
       renderLayerDetail(k);

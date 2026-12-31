@@ -1,7 +1,7 @@
-# 数据模型、SQLite 存储与防巨型表设计（现行 wb-server）
+# 数据模型、SQLite 存储与防巨型表设计（现行 workstation-server）
 
 > **生效日期**：2026-12-30  
-> **代码位置**：DDL 与连接 PRAGMA 在 `native/crates/wb-server/src/db.rs`；读写 DAO 与事务在 `store.rs`；读模型在 `read_model.rs`；清理与租约对账由 `lib.rs::spawn_maintenance` 每 30 秒自动驱动。  
+> **代码位置**：DDL 与连接 PRAGMA 在 `native/crates/workstation-server/src/db.rs`；读写 DAO 与事务在 `store.rs`；读模型在 `read_model.rs`；清理与租约对账由 `lib.rs::spawn_maintenance` 每 30 秒自动驱动。  
 > **用户核心关切**：长时间运行、多任务并发、海量事件与日志下，数据库是否会出现巨型表导致查询与写入性能低下？本篇给出当前落地实现的具体防线与测试证据。
 
 ---
@@ -105,7 +105,7 @@
 1. **工作区互斥 / 目录池槽位锁**（`pool_slots` 或 `writer_leases`）：
    - `isolationMode = "pool"`：通过 `store.acquire_pool_slot` 原子占用一个空闲槽位（带 30 分钟 TTL），槽位状态、持有者、过期时间在同一事务更新；同时隐含该槽位的写者 scope（`slot:<id>`）。池耗尽时返回 `WORKSPACE_BUSY`，**绝不两个任务共用同一个本地目录**。
    - `isolationMode = "in-place"`：对 `repo:<canonical cwd>` 申请 `writer_leases` 写者租约（30 分钟 TTL），同一目录同一时刻只允许一个写者任务，冲突返回忙/等待。
-   - `isolationMode = "worktree"`：每个任务创建独立 git worktree 目录 `~/.workbench/worktrees/<taskId>`，物理目录隔离；不同 worktree 目录天然不互踩工作区文件。
+   - `isolationMode = "worktree"`：每个任务创建独立 git worktree 目录 `~/.workstation/worktrees/<taskId>`，物理目录隔离；不同 worktree 目录天然不互踩工作区文件。
    - `isolationMode = "auto"`（默认）：若 `cwd` 是 git 仓库且**不含嵌套 git 子仓 / `.gitmodules` / ≥2 个子目录带 `.git`**（识别 `FutuClient` 这类壳仓多子仓工程）→ 使用 `worktree`；若是多仓工程且目录池有空闲槽位 → 优先使用 `pool`；否则退回 `in-place`（受写者租约互斥保护）。
 2. **设备租约锁**（`device_leases`）：模拟器/真机占用放在工作区租约之后获取（如 iOS 模拟器 UDID 独占，避免两个任务往同一台模拟器装包/点按互相干扰）。
 3. **释放纪律**：`release_pool_slot` 与 `release_device` 校验 `holder_task_id`——非持有者释放会被拒绝（已有测试 `directory_pool_parallel_mutex_and_wrong_holder_release_blocked` 覆盖）。
@@ -120,7 +120,7 @@
 
 ## 5. 测试证据
 
-`native/crates/wb-server/tests/superagent_integration.rs::storage_anti_bloat_keyset_pagination_and_sweep` 实测覆盖：
+`native/crates/workstation-server/tests/superagent_integration.rs::storage_anti_bloat_keyset_pagination_and_sweep` 实测覆盖：
 
 - 写入 **5,000+ 条事件**后，通过 `events_after` 分批拉取验证无重复、无遗漏、严格按 `seq` 递增。
 - `task.list` 键集分页跨多页拉取无重复无遗漏。

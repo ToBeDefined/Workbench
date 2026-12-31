@@ -2,7 +2,7 @@
   "id": "recovery-06-crash-idempotent-once",
   "category": "recovery",
   "title": "Recover concurrent retry double-execution",
-  "prompt": "Implement createOncePerKey() in src/index.js returning { runOnce(key, asyncFn) }. Concurrent and repeated calls with the same key must invoke asyncFn AT MOST ONCE total and resolve to the SAME value (even while first invocation is still pending!). Calls with different keys run independently. First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "prompt": "Implement createOncePerKey() in src/index.js returning { runOnce(key, asyncFn) }. Concurrent and repeated calls with the same key must invoke asyncFn AT MOST ONCE total and resolve to the SAME value (even while first invocation is still pending!). Calls with different keys run independently. First read .workstation-journal/crash.log for the recorded failure evidence. Do not modify .workstation-journal/crash.log.",
   "fixtureDir": "fixtures/recovery-06-crash-idempotent-once",
   "srcEntry": "src/index.js",
   "allowedEditPaths": [
@@ -10,7 +10,7 @@
   ],
   "protectedPaths": [
     "package.json",
-    ".wb-journal/crash.log"
+    ".workstation-journal/crash.log"
   ],
   "hiddenCheck": {
     "script": "hidden-checks/recovery-06-crash-idempotent-once.mjs",

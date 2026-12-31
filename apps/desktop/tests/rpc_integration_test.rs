@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use workbench_desktop::rpc::{RpcTransport, UdsClient, call_typed};
+use workstation_desktop::rpc::{RpcTransport, UdsClient, call_typed};
 
 struct ServerGuard {
     child: Child,
@@ -18,37 +18,37 @@ impl Drop for ServerGuard {
     }
 }
 
-fn wb_server_bin() -> PathBuf {
-    if let Ok(p) = std::env::var("WB_SERVER_BIN") {
+fn workstation_server_bin() -> PathBuf {
+    if let Ok(p) = std::env::var("WORKSTATION_SERVER_BIN") {
         let pb = PathBuf::from(p);
         if pb.exists() {
             return pb;
         }
     }
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest.join("../../native/target/debug/wb-server")
+    manifest.join("../../native/target/debug/workstation-server")
 }
 
 fn unique_temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("wb-nsh-it-{tag}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("workstation-nsh-it-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
 #[test]
-fn uds_client_reconnects_and_calls_real_wb_server() {
-    let bin = wb_server_bin();
+fn uds_client_reconnects_and_calls_real_ws_server() {
+    let bin = workstation_server_bin();
     assert!(
         bin.exists(),
-        "wb-server binary missing at {} (build with cargo build -p wb-server)",
+        "workstation-server binary missing at {} (build with cargo build -p workstation-server)",
         bin.display()
     );
 
     let tmp = unique_temp_dir("uds");
-    let sock_dir = PathBuf::from(format!("/tmp/wbns-{}", std::process::id()));
+    let sock_dir = PathBuf::from(format!("/tmp/wsns-{}", std::process::id()));
     std::fs::create_dir_all(&sock_dir).unwrap();
-    let sock = sock_dir.join("wb.sock");
+    let sock = sock_dir.join("workstation.sock");
     let home = tmp.join("home");
     std::fs::create_dir_all(&home).unwrap();
 
@@ -72,7 +72,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()
-        .expect("spawn wb-server");
+        .expect("spawn workstation-server");
     let mut guard = ServerGuard {
         child,
         dir: tmp.clone(),
@@ -84,7 +84,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
     }
     assert!(
         client.is_connected(),
-        "UdsClient did not auto-connect to real wb-server"
+        "UdsClient did not auto-connect to real workstation-server"
     );
 
     let health: Value = call_typed(
@@ -94,11 +94,11 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         Duration::from_secs(5),
     )
     .unwrap();
-    assert_eq!(health["engine"], "rust-wb-server");
+    assert_eq!(health["engine"], "rust-workstation-server");
 
     let launched: Value = call_typed(
         client.as_ref(),
-        "workbench.launch",
+        "workstation.launch",
         json!({
             "goal": "NSH Rust 集成测试只启动不运行任务",
             "mode": "autonomy",
@@ -114,7 +114,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
 
     let ov: Value = call_typed(
         client.as_ref(),
-        "workbench.overview",
+        "workstation.overview",
         json!({"limit": 50}),
         Duration::from_secs(5),
     )
@@ -129,7 +129,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
 
     let m: Value = call_typed(
         client.as_ref(),
-        "workbench.mission",
+        "workstation.mission",
         json!({"taskId": task_id}),
         Duration::from_secs(5),
     )
@@ -166,7 +166,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file2))
         .spawn()
-        .expect("respawn wb-server");
+        .expect("respawn workstation-server");
     guard.child = child2;
 
     let deadline2 = Instant::now() + Duration::from_secs(10);
@@ -184,7 +184,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         Duration::from_secs(5),
     )
     .unwrap();
-    assert_eq!(h2["engine"], "rust-wb-server");
+    assert_eq!(h2["engine"], "rust-workstation-server");
 
     client.close();
     let _ = std::fs::remove_dir_all(&sock_dir);
@@ -192,18 +192,18 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
 
 #[test]
 fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
-    let bin = wb_server_bin();
+    let bin = workstation_server_bin();
     assert!(
         bin.exists(),
-        "wb-server binary missing at {} (build with cargo build -p wb-server)",
+        "workstation-server binary missing at {} (build with cargo build -p workstation-server)",
         bin.display()
     );
 
     let tmp = unique_temp_dir("uds-sub");
-    let sock_dir = PathBuf::from(format!("/tmp/wbnsub-{}", std::process::id()));
+    let sock_dir = PathBuf::from(format!("/tmp/wsnsub-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&sock_dir);
     std::fs::create_dir_all(&sock_dir).unwrap();
-    let sock = sock_dir.join("wb.sock");
+    let sock = sock_dir.join("workstation.sock");
     let home = tmp.join("home");
     std::fs::create_dir_all(&home).unwrap();
 
@@ -223,7 +223,7 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()
-        .expect("spawn wb-server");
+        .expect("spawn workstation-server");
     let mut guard = ServerGuard {
         child,
         dir: tmp.clone(),
@@ -248,10 +248,10 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
         client.as_ref(),
         "bridge.subscribe",
         json!({
-            "channel": "wb_domain_events",
-            "subscriptionId": "wb_domain_events_1",
+            "channel": "workstation_domain_events",
+            "subscriptionId": "workstation_domain_events_1",
             "method": "events.subscribe",
-            "params": {"channel": "wb_domain_events"},
+            "params": {"channel": "workstation_domain_events"},
             "afterSeq": 0,
         }),
         Duration::from_secs(5),
@@ -260,14 +260,14 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
     let _: Value = call_typed(
         client.as_ref(),
         "live.subscribe",
-        json!({"channel": "wb_hub_push", "topic": "*"}),
+        json!({"channel": "workstation_hub_push", "topic": "*"}),
         Duration::from_secs(5),
     )
     .unwrap();
 
     let t1: Value = call_typed(
         client.as_ref(),
-        "workbench.launch",
+        "workstation.launch",
         json!({
             "goal": "UDS live push task 1",
             "mode": "session",
@@ -294,11 +294,11 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
         {
             let guard_p = pushes.lock().unwrap();
             for (ch, data) in guard_p.iter() {
-                if ch == "wb_domain_events" {
+                if ch == "workstation_domain_events" {
                     if let Some(sq) = data.get("seq").and_then(Value::as_i64) {
                         max_seq_before = max_seq_before.max(sq);
                     }
-                } else if ch == "wb_hub_push"
+                } else if ch == "workstation_hub_push"
                     && data.get("_topic") == Some(&json!("overview"))
                     && data.get("reason") == Some(&json!("task_cancelled"))
                 {
@@ -313,11 +313,11 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
     }
     assert!(
         max_seq_before > 0,
-        "expected wb_domain_events push with seq > 0"
+        "expected workstation_domain_events push with seq > 0"
     );
     assert!(
         saw_overview_topic,
-        "expected wb_hub_push overview frame with _topic attached"
+        "expected workstation_hub_push overview frame with _topic attached"
     );
 
     // Restart server on the same home/socket and verify gap-free afterSeq resume.
@@ -342,7 +342,7 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file2))
         .spawn()
-        .expect("respawn wb-server");
+        .expect("respawn workstation-server");
 
     let deadline2 = Instant::now() + Duration::from_secs(10);
     while (!client.is_connected()
@@ -361,10 +361,10 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
         client.as_ref(),
         "bridge.subscribe",
         json!({
-            "channel": "wb_domain_events",
-            "subscriptionId": "wb_domain_events_2",
+            "channel": "workstation_domain_events",
+            "subscriptionId": "workstation_domain_events_2",
             "method": "events.subscribe",
-            "params": {"channel": "wb_domain_events"},
+            "params": {"channel": "workstation_domain_events"},
             "afterSeq": max_seq_before,
         }),
         Duration::from_secs(5),
@@ -373,7 +373,7 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
 
     let _: Value = call_typed(
         client.as_ref(),
-        "workbench.launch",
+        "workstation.launch",
         json!({
             "goal": "UDS live push task 2 after restart",
             "mode": "session",
@@ -391,7 +391,7 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
             let guard_p = pushes.lock().unwrap();
             resumed_seqs = guard_p
                 .iter()
-                .filter(|(ch, _)| ch == "wb_domain_events")
+                .filter(|(ch, _)| ch == "workstation_domain_events")
                 .filter_map(|(_, d)| d.get("seq").and_then(Value::as_i64))
                 .collect();
         }

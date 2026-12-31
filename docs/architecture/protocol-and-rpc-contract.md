@@ -1,8 +1,8 @@
-# 线协议、订阅游标与 RPC 契约（现行 wb-server）
+# 线协议、订阅游标与 RPC 契约（现行 workstation-server）
 
 > **生效日期**：2026-12-30  
-> **单一事实源**：Rust 类型定义 `native/crates/wb-server/src/types.rs` 中的 `serde` 结构体（`#[serde(rename_all = "camelCase")]`）与 `server.rs::invoke_method` 分发器。  
-> **Schema 导出**：执行 `native/target/debug/wb-server schema`（或 RPC `system.schemas`）输出由 `schemars` 从 Rust 类型自动生成的 JSON Schema，已导出至 `contracts/wb-server-schemas.json`（`scripts/verify.sh` 每次验证自动刷新并校验包含 ≥15 个 Schema）。当前导出的 15 个核心类型：`taskRecord`、`runRecord`、`hypothesisRecord`、`decisionRecord`、`workUnitRecord`、`verificationRecord`、`gateRecord`、`poolSlot`、`deviceLease`、`eventEnvelope`、`diffFileEntry`、`capsulePreview`、`launchRequest`、`promptSubmitRequest`、`gateResolveRequest`。
+> **单一事实源**：Rust 类型定义 `native/crates/workstation-server/src/types.rs` 中的 `serde` 结构体（`#[serde(rename_all = "camelCase")]`）与 `server.rs::invoke_method` 分发器。  
+> **Schema 导出**：执行 `native/target/debug/workstation-server schema`（或 RPC `system.schemas`）输出由 `schemars` 从 Rust 类型自动生成的 JSON Schema，已导出至 `contracts/workstation-server-schemas.json`（`scripts/verify.sh` 每次验证自动刷新并校验包含 ≥15 个 Schema）。当前导出的 15 个核心类型：`taskRecord`、`runRecord`、`hypothesisRecord`、`decisionRecord`、`workUnitRecord`、`verificationRecord`、`gateRecord`、`poolSlot`、`deviceLease`、`eventEnvelope`、`diffFileEntry`、`capsulePreview`、`launchRequest`、`promptSubmitRequest`、`gateResolveRequest`。
 
 ---
 
@@ -10,7 +10,7 @@
 
 ### 1.1 UDS（本地 Unix Domain Socket）
 
-- 默认路径 `~/.workbench/wb.sock`（长度受 macOS `sun_path` 104 字节限制，测试中须用 `/tmp/wbXXXX/wb.sock` 短路径）。
+- 默认路径 `~/.workstation/workstation.sock`（长度受 macOS `sun_path` 104 字节限制，测试中须用 `/tmp/workstationXXXX/workstation.sock` 短路径）。
 - 编码：**UTF-8 NDJSON**（每行一个完整 JSON 对象，`\n` 结尾；兼容行尾 `\r\n`；跳过纯空白行）。
 - 单行最大长度：**32 MiB**（`ndjson::DEFAULT_MAX_LINE = 32 * 1024 * 1024`），超限即断开该连接，防止恶意客户端发送无换行超长数据撑爆内存。
 - 本地 UDS 连接默认 `full = true`（本机完全信任），所有方法免 token 直接可用。
@@ -20,7 +20,7 @@
 - 只有启动参数 `--wss-bind <addr:port>` 显式指定时才开启 TCP 监听（默认完全关闭，仅监听 UDS）。
 - **监听 fail-closed 规则**（`server.rs` 强制检查，已有回归测试覆盖）：
   - 非 loopback 地址（非 `127.0.0.1:` / `[::1]:` / `localhost:`）：必须提供 `--tls-cert` 与 `--tls-key` **且** `remote_enabled == true`（CLI 传 `--wss-bind` 即视为显式启用远程），否则 `start_server` 直接返回错误拒绝启动。
-  - loopback 明文 WS：库调用默认 `wss_plain_loopback` 需显式开启；CLI `wb-server serve` 只有显式传 `--allow-plain-ws` 才允许 loopback 无 TLS（仅本地联调用途），生产远程必须使用 TLS（rustls + ring，TLS1.2/1.3）。
+  - loopback 明文 WS：库调用默认 `wss_plain_loopback` 需显式开启；CLI `workstation-server serve` 只有显式传 `--allow-plain-ws` 才允许 loopback 无 TLS（仅本地联调用途），生产远程必须使用 TLS（rustls + ring，TLS1.2/1.3）。
 - HTTP Upgrade 握手超时 10 秒；握手阶段不依赖自定义 Header 携带凭证（兼容标准 WS 客户端），**升级成功后必须先发送 `auth.login` 消息鉴权**：
   - 未完成 `auth.login` 前发送任何其他 RPC（包括 `bridge.*` 方法）一律返回 `UNAUTHENTICATED`（`reasonCode: "login_required"`）。
 
@@ -28,7 +28,7 @@
 
 请求（客户端 → 服务端）：
 ```json
-{ "id": "req-1", "method": "workbench.overview", "params": { "limit": 50 } }
+{ "id": "req-1", "method": "workstation.overview", "params": { "limit": 50 } }
 ```
 - 兼容字段别名：方法名也接受 `cmd`；参数也接受 `data`（默认 `{}`）。
 - `id` 由客户端生成（字符串或数字），响应原样带回；同一连接内多个 RPC 并发处理（每个请求独立 `tokio::spawn`），响应可能乱序返回，客户端须按 `id` 匹配（Go `rpc.Client`、Rust `RpcPipe` 均已实现 pending map）。
@@ -89,7 +89,7 @@
 
 ### 2.1 订阅方式
 
-**(A) `bridge.subscribe`（Tern Luau 桥与原生 `wb-stdio-bridge` 使用，远程连接也可用）**
+**(A) `bridge.subscribe`（Tern Luau 桥与原生 `workstation-stdio-bridge` 使用，远程连接也可用）**
 - 参数：
   - `channel`（必填语义名，推送帧的 `channel` 字段）
   - `subscriptionId`（可选，默认等于 `channel`）
@@ -109,24 +109,24 @@
 
 **(B) `events.subscribe` / `live.subscribe` / `overview.subscribe`（原生 RPC 订阅）**
 - 出于安全收敛，`handle_generic_subscribe` 当前仅允许本地全权连接（`full == true`）直接调用（否则返回 `POLICY_DENIED`）。远程连接请统一使用 `bridge.subscribe`。
-- `live.subscribe` / `overview.subscribe` 订阅 `"overview"` topic 并立即推送一次当前 `workbench.overview` 快照。
+- `live.subscribe` / `overview.subscribe` 订阅 `"overview"` topic 并立即推送一次当前 `workstation.overview` 快照。
 
 **(C) `bridge.unsubscribe` / `subscription.unsubscribe` / `unsubscribe`**
 - 参数 `subscriptionId`（或 `channel` / `id`），仅操作当前连接自己的订阅表，返回 `{ "ok": true, "unsubscribed": true|false }`。
 
 **(D) `bridge.ping` / `bridge.status`**
-- 返回 `{ "ok": true, "connected": true, "subscriptions": <当前连接订阅数> }`，用于 `wb-stdio-bridge` 与 Luau 插件探活。
+- 返回 `{ "ok": true, "connected": true, "subscriptions": <当前连接订阅数> }`，用于 `workstation-stdio-bridge` 与 Luau 插件探活。
 
-### 2.3 `wb-stdio-bridge` 原生管道
+### 2.3 `workstation-stdio-bridge` 原生管道
 
-- 二进制 `wb-stdio-bridge`（Rust 编写，`native/crates/wb-server/src/bin/wb-stdio-bridge.rs` + `bridge.rs`）：
-  - 参数 `--socket <path>` 或环境变量 `WB_SERVER_SOCKET` 指定 UDS 路径。
+- 二进制 `workstation-stdio-bridge`（Rust 编写，`native/crates/workstation-server/src/bin/workstation-stdio-bridge.rs` + `bridge.rs`）：
+  - 参数 `--socket <path>` 或环境变量 `WORKSTATION_SERVER_SOCKET` 指定 UDS 路径。
   - 功能是把 **stdin 收到的 NDJSON 字节原样转发到 UDS**，并把 **UDS 收到的 NDJSON 字节原样写到 stdout**（零 Node、零 JSON 重编码开销、零协议损耗）。
-  - 因此 Luau 插件发给 `wb-stdio-bridge` stdin 的 `bridge.subscribe` / `workbench.launch` / `gate.resolve` 等请求，与直接连 UDS 完全等价；返回的 `{type:"push",channel,data}` 推送原样到达 Luau。
+  - 因此 Luau 插件发给 `workstation-stdio-bridge` stdin 的 `bridge.subscribe` / `workstation.launch` / `gate.resolve` 等请求，与直接连 UDS 完全等价；返回的 `{type:"push",channel,data}` 推送原样到达 Luau。
 - Luau 插件配置（`clients/tern-plugin`）：
-  - 默认读取 `kv.json` 的 `localBridge` 字段：`{ "socketPath": "~/.workbench/wb.sock", "bridgeBinary": "/Users/<you>/.workbench/bin/wb-stdio-bridge" }`（或环境变量 `WB_STDIO_BRIDGE_BIN`）。
-  - 未显式配置 `WB_STDIO_BRIDGE_PATH`（旧脚本路径）时，一律 spawn 原生 `wb-stdio-bridge` 二进制。
-- 同时 `wb-server acp-stdio --socket <sock>` 提供 **ACP v1 stdio 服务端**：把 Tern 原生 ACP 聊天（`wb-omp`）的 `initialize` / `session/new` / `session/load`（含历史消息回放）/ `session/prompt`（流式 `session/update` 文本增量 + `stopReason`）/ `session/cancel` 桥接到同一个 `wb-server` 任务闭环。
+  - 默认读取 `kv.json` 的 `localBridge` 字段：`{ "socketPath": "~/.workstation/workstation.sock", "bridgeBinary": "/Users/<you>/.workstation/bin/workstation-stdio-bridge" }`（或环境变量 `WORKSTATION_STDIO_BRIDGE_BIN`）。
+  - 未显式配置 `WORKSTATION_STDIO_BRIDGE_PATH`（旧脚本路径）时，一律 spawn 原生 `workstation-stdio-bridge` 二进制。
+- 同时 `workstation-server acp-stdio --socket <sock>` 提供 **ACP v1 stdio 服务端**：把 Tern 原生 ACP 聊天（`workstation-omp`）的 `initialize` / `session/new` / `session/load`（含历史消息回放）/ `session/prompt`（流式 `session/update` 文本增量 + `stopReason`）/ `session/cancel` 桥接到同一个 `workstation-server` 任务闭环。
 
 ---
 
@@ -145,15 +145,15 @@
 
 | 方法名 | 功能说明 | 所需 scope | 额外约束 |
 |---|---|---|---|
-| `system.health` / `server.info` | 引擎标识（`engine: "rust-wb-server"`）、版本、PID、运行时长、连接数、DB 统计 | `local:read` | — |
+| `system.health` / `server.info` | 引擎标识（`engine: "rust-workstation-server"`）、版本、PID、运行时长、连接数、DB 统计 | `local:read` | — |
 | `system.schemas` | 导出 15 个核心类型的 JSON Schema | 无（公开只读元数据） | — |
-| `workbench.launch` | 发起任务（`goal` 必填；默认 `mode=autonomy`、`autonomyProfile=A2`、`isolationMode=auto`、`driverKind=omp-rpc`；支持 `idempotencyKey` 幂等、`autoStart` 默认 true） | `task:submit` | `mode` 取值 `autonomy` / `workflow` / `session`；空 `verifyCommands` 且非 session 时自动探测 Cargo/Swift/Go/npm 等验收命令，并自动把 `.sh` 验收脚本加入 `protectedPaths` |
-| `workbench.overview` | 任务概览 + 注意力收件箱汇总（`missions`、`attention` 等） | `local:read` | `limit` 默认 100 |
-| `workbench.mission` | 单任务完整详情读模型（`task`、`openGates`、`hypotheses`、`workUnits`、`verifications`、`runs`、`plan`、`steerQueue` 等） | `local:read` | 参数 `taskId` |
-| `workbench.resources` | 目录池槽位、设备租约、资源概览 | `local:read` | 设备信息带 15s 缓存 |
+| `workstation.launch` | 发起任务（`goal` 必填；默认 `mode=autonomy`、`autonomyProfile=A2`、`isolationMode=auto`、`driverKind=omp-rpc`；支持 `idempotencyKey` 幂等、`autoStart` 默认 true） | `task:submit` | `mode` 取值 `autonomy` / `workflow` / `session`；空 `verifyCommands` 且非 session 时自动探测 Cargo/Swift/Go/npm 等验收命令，并自动把 `.sh` 验收脚本加入 `protectedPaths` |
+| `workstation.overview` | 任务概览 + 注意力收件箱汇总（`missions`、`attention` 等） | `local:read` | `limit` 默认 100 |
+| `workstation.mission` | 单任务完整详情读模型（`task`、`openGates`、`hypotheses`、`workUnits`、`verifications`、`runs`、`plan`、`steerQueue` 等） | `local:read` | 参数 `taskId` |
+| `workstation.resources` | 目录池槽位、设备租约、资源概览 | `local:read` | 设备信息带 15s 缓存 |
 | `task.list` | 任务列表（键集分页，返回 `{ tasks, gates, nextCursor, seq, version }`） | `local:read` | 参数 `status`（默认全部）、`limit`（默认 50，服务端 clamp 1..200）、游标 `cursorUpdatedAt`（毫秒整数）+ `cursorId`（字符串）；按 `updated_at DESC, id DESC`，把响应中的 `nextCursor.cursorUpdatedAt` / `nextCursor.cursorId` 作为下一页请求参数传入即可 |
 | `thread.list` | 会话线程列表（按 `thread_id` 聚合任务） | `local:read` | — |
-| `task.get` | 单任务详情（等价 `workbench.mission` 聚合视图） | `local:read` | 参数 `taskId` 或 `id` |
+| `task.get` | 单任务详情（等价 `workstation.mission` 聚合视图） | `local:read` | 参数 `taskId` 或 `id` |
 | `task.cancel` / `task.pause` / `turn.interrupt` | 取消任务 / 暂停 / 中断当前回合 | `task:submit` | 置取消/中断标志并通知运行中的 driver |
 | `prompt.submit` | 向任务提交用户输入/插话 | `task:submit` | 参数 `text`（必填非空）、`taskId` 或 `threadId`、`mode`（`auto` / `steer` / `interrupt`） |
 | `gate.list` | 门禁列表（可按 `status` / `taskId` 过滤） | `local:read` | 返回 `{ gates: [...] }` |
@@ -187,7 +187,7 @@
 ```json
 {
   "id": "l1",
-  "method": "workbench.launch",
+  "method": "workstation.launch",
   "params": {
     "goal": "修复登录超时问题，补充单元测试并通过验证",
     "cwd": "/Users/tbd/Git/project-a",
@@ -232,13 +232,13 @@
   }
 }
 ```
-`task.list` / `workbench.mission` / `gate.list` 返回的每个 Gate 都带 `actionDigest` 与 `revision`，UI 批准时原样回传可防止两个客户端同时操作或操作内容已被更新导致误批。
+`task.list` / `workstation.mission` / `gate.list` 返回的每个 Gate 都带 `actionDigest` 与 `revision`，UI 批准时原样回传可防止两个客户端同时操作或操作内容已被更新导致误批。
 
 ---
 
 ## 5. 契约演进纪律
 
-1. 新增或修改 `types.rs` 中的请求/响应结构体时，同步运行 `wb-server schema > contracts/wb-server-schemas.json` 并提交（`scripts/verify.sh` 会校验 Schema 完整性）。
+1. 新增或修改 `types.rs` 中的请求/响应结构体时，同步运行 `workstation-server schema > contracts/workstation-server-schemas.json` 并提交（`scripts/verify.sh` 会校验 Schema 完整性）。
 2. Go 客户端模型在 `apps/desktop/internal/model/types.go` 中保持 `camelCase` JSON tag 与 Rust `types.rs` 对齐。
 3. Luau 插件只消费 JSON 动态表，通过 7 个 `tests/*_spec.luau` 单测与 `smoke` 校验桥协议字段形状。
 4. 任何新增的远程可访问 RPC 必须显式调用 `need_scope(auth, ...)`；任何内部回调 `invoke_method`（如桥接快照/订阅）必须传入**调用者的 `ConnAuth`**，严禁合成 `full: true` 身份代行。
@@ -267,6 +267,6 @@
 | `settings.get` | `local:read` | `key`（白名单：`gitlab.baseUrl`/`gitlab.projectId`/`ui.defaultTab`/`workflow.maxParallel`）→ `{key,value}` | 非白名单键拒绝 |
 | `settings.set` | `local:control` | `key`（同上白名单）+ `value` → `{ok:true}` | 防止借通用 KV 读写安全敏感 meta |
 
-`workbench.launch` 新增可选参数：
+`workstation.launch` 新增可选参数：
 - `mobile`（`MobileVerifySpec`）：持久化到 `task_specs.mobile_spec_json`，该任务每轮 shell 独立验收通过后自动追加执行移动流水线验证；失败并入自修复证据闭环。
 - `workflowSpec`（`WorkflowSpec`，配合 `mode: "workflow"`）：自定义多节点 DAG；缺省自动生成「理解实现子任务 → 移动验证节点（若提供 `mobile`）或独立命令节点」内置 DAG，发起前做严格 DAG 合法性校验。

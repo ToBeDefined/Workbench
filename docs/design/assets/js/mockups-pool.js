@@ -1,8 +1,8 @@
 // Mockup: Directory Pool & Parallel Mutex Console (FutuClient1..N + dedicated AI pool slots).
-// Uses Tern native sf-* classes via WB_MK (single-line table cells per Tern .sf-tbl-c contract).
+// Uses Tern native sf-* classes via WORKSTATION_MK (single-line table cells per Tern .sf-tbl-c contract).
 // Prototype embedded state — never touches real directories.
 (function (root) {
-  const M = () => root.WB_MK;
+  const M = () => root.WORKSTATION_MK;
 
   const INITIAL_SLOTS = [
     {
@@ -22,7 +22,7 @@
     {
       id: 'slot-a3', name: 'FutuPool/A3', path: '/Users/tbd/Git/FutuPool/A3', ownership: 'dedicated', pool: 'FutuPool 专用池',
       state: 'active', enabled: true, drainAfterRelease: false, fencing: 15, leaseId: 'lease-8f31', ownerTask: '设置页骨架屏补全', taskId: 'task-skel',
-      branch: 'wb/settings-sk-77aa', baseSha: 'b71c0e4', treeHash: '91c0d77', baseTreeHash: '4ad91f2',
+      branch: 'workstation/settings-sk-77aa', baseSha: 'b71c0e4', treeHash: '91c0d77', baseTreeHash: '4ad91f2',
       dirtyNote: '12 文件已改 · 含本地未 push commit', modules: 'kmp · ios', cache: 'Pods / build 热缓存',
       quarantineReason: '', bundleSha: '', patchSha: '',
     },
@@ -35,9 +35,9 @@
   ];
 
   const POOL_TASKS = [
-    { id: 't-feed-a', title: 'Feed 报价流刷新', slug: 'feed-refresh-a1b2', branch: 'wb/feed-refresh-a1b2', label: 'Feed 报价流刷新（甲）' },
-    { id: 't-dl-b', title: 'Android 深链修复', slug: 'dl-fix-b2c3d', branch: 'wb/dl-fix-b2c3d', label: 'Android 深链修复（乙）' },
-    { id: 't-push-c', title: '推送权限引导', slug: 'push-perm-c3d4', branch: 'wb/push-perm-c3d4', label: '推送权限引导（丙）' },
+    { id: 't-feed-a', title: 'Feed 报价流刷新', slug: 'feed-refresh-a1b2', branch: 'workstation/feed-refresh-a1b2', label: 'Feed 报价流刷新（甲）' },
+    { id: 't-dl-b', title: 'Android 深链修复', slug: 'dl-fix-b2c3d', branch: 'workstation/dl-fix-b2c3d', label: 'Android 深链修复（乙）' },
+    { id: 't-push-c', title: '推送权限引导', slug: 'push-perm-c3d4', branch: 'workstation/push-perm-c3d4', label: '推送权限引导（丙）' },
   ];
 
   function stateBadge(W, st) {
@@ -117,7 +117,7 @@
     for (const q of state.queue.slice()) {
       const target = state.slots.find((s) => canAllocate(s, state.allowBorrowed));
       if (!target) break;
-      const task = POOL_TASKS.find((t) => t.id === q.taskId) || { id: q.taskId, title: q.title, label: q.title, branch: 'wb/' + q.taskId };
+      const task = POOL_TASKS.find((t) => t.id === q.taskId) || { id: q.taskId, title: q.title, label: q.title, branch: 'workstation/' + q.taskId };
       assignSlot(state, target, task);
       state.queue = state.queue.filter((x) => x.taskId !== q.taskId);
       dispatched.push({ q, target });
@@ -347,8 +347,8 @@
       </div>`;
   }
 
-  root.WB_MOCKUPS = root.WB_MOCKUPS || [];
-  root.WB_MOCKUPS.push({
+  root.WORKSTATION_MOCKUPS = root.WORKSTATION_MOCKUPS || [];
+  root.WORKSTATION_MOCKUPS.push({
     id: 'pool-dashboard',
     title: '目录池与并行互斥控制台（DirectoryPool Console）',
     shortTitle: '目录池与互斥控制台',
@@ -360,7 +360,7 @@
     nativeHeight: 860,
     widthFitOnly: true,
     notes: [
-      ['落地代码与 CLI', 'Broker：packages/workspace/src/pool/{directory-pool-broker,slot-snapshot-backup,slot-restore,pool-workspace-provider}.ts（M1-LPB-01）；互斥：lease-coordinator.ts / host-lock.ts / path-guards.ts（M0-LPB-01）；ftc/脚本：ftc-adapter.ts / script-bootstrap.ts（M1-LPB-02）；CLI/API：wb pool（apps/wb/src/commands/pool.ts）与 pool.* RPC（apps/workbenchd/src/routes/pool.ts）（M3-LPB-01）'],
+      ['落地代码与 CLI', 'Broker：packages/workspace/src/pool/{directory-pool-broker,slot-snapshot-backup,slot-restore,pool-workspace-provider}.ts（M1-LPB-01）；互斥：lease-coordinator.ts / host-lock.ts / path-guards.ts（M0-LPB-01）；ftc/脚本：ftc-adapter.ts / script-bootstrap.ts（M1-LPB-02）；CLI/API：ws pool（apps/workstation/src/commands/pool.ts）与 pool.* RPC（apps/workstationd/src/routes/pool.ts）（M3-LPB-01）'],
       ['界面载体', '本面板既可作为 Tern Luau Mission Control 的「池与互斥」视图（views/pool.luau），也可由官方 @stencil-hq/tern TSX TSP SDK 写成原生 TSP 面板（.sf-stats/.sf-tabs/.sf-table/.sf-card 一一对应，无需 Electron）'],
       ['建议实操', '不要直接把你正在用的 FutuClient1..6 全 admit 进池。推荐用专用父目录（如 /Users/tbd/Git/FutuPool）建 A1..A3 专用槽位给 AI 并行；手用目录只在需要时临时 import + admit，想拿回自己写代码点 drain（不打断当前任务，任务结束归还 disabled 给你）'],
       ['数据诚实声明', '本原型所有目录路径、分支名、SHA 与状态均为演示数据（分支命名取自只读观察到的真实命名），点击按钮只修改页面内 JS state，绝不执行任何 shell/git/ftc 命令'],

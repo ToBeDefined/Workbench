@@ -1,10 +1,10 @@
-// Dynamic DAG workflow E2E on real AppKit host + real wb-server (no model calls).
+// Dynamic DAG workflow E2E on real AppKit host + real workstation-server (no model calls).
 // Verifies online add node modal -> server mutation + auto-run to done in shared workspace
 // -> bypass remove with preview modal -> retry node from card button.
 
 import { expect, open, test } from "nsh/test";
 
-const SHOTS = (process.env as Record<string, string>).WB_NSH_SHOTS || "/tmp/wb-nsh-gallery";
+const SHOTS = (process.env as Record<string, string>).WORKSTATION_NSH_SHOTS || "/tmp/workstation-nsh-gallery";
 
 async function waitUntil(cond: () => boolean, timeoutMs: number, label: string): Promise<void> {
   const start = Date.now();

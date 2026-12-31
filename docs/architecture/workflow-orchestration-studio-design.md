@@ -24,9 +24,9 @@
 | **D-04** | **P1** | `workflow.rs:527-540` | **一次失败立即停摆等人裁决，缺少节点级自动重试与失败策略**：任何非 optional 节点（包括偶发抖动的 command 测试、网络脚本）第一次失败就开 `workflow_node_failed` Gate 等人点「重试」，违背「减少人工参与成本」。 | `WorkflowNodeSpec` 新增 `autoRetry: Option<u32>`（0..=5，默认 0 保持旧兼容）与 `onFailure: Option<"gate"\|"skip"\|"fail">`（默认 `None`：非 optional 走 gate、optional 走 skip，完全兼容旧任务）。失败时先按 `autoRetry` 自动重跑并记录事件 `workflow_node_auto_retry`，耗尽后再按 `onFailure` 分流。 |
 | **D-05** | **P1** | `store.rs:1041-1054,1148-1151`、`workflow.rs:585-601,637-651` | **幂等键与预算去重键无界写入 `meta` 表**：每次 `workflow.mutate` 把整份 result JSON（含完整 spec）写进 `meta` 键 `wf_mut:{tid}:{key}`，永不删除；预算门禁还写 `wf_budget_done:{gateId}` / `wf_budget_last:{taskId}` 永不清理；且每 tick `list_gates(resolved, 100)` 拉历史已解决门禁再内存过滤。`meta` 本应是小型系统 KV，被当成无限增长日志表。 | `meta` 彻底退出工作流幂等与预算去重：启动迁移一次性 `DELETE FROM meta WHERE key LIKE 'wf_mut:%' OR key LIKE 'wf_budget_done:%' OR key LIKE 'wf_budget_last:%'`；幂等记录与图历史统一存新表 `workflow_graph_versions`（`UNIQUE(task_id, idempotency_key)` 部分索引 + 每任务保留最近 100 版）；`gates` 增加 `consumed_at` 列与部分索引，未消费查询走 SQL `status='resolved' AND consumed_at IS NULL`，预算去重改查最近一条 `workflowBudget` Gate 的 `budgetBase`。 |
 | **D-06** | **P1** | `store.rs:1088-1093` | **图拓扑历史覆盖丢失，无法查看旧版、Diff 或回滚**：`task_specs.workflow_spec_json` 每次原地覆盖，只递增 `graph_version` 数字，旧版拓扑无法找回；`workflow_graph_mutated` 事件有 `ops` 但无法还原完整某版快照做可靠 Diff。 | 新增 `workflow_graph_versions` 表（`(task_id, graph_version)` 主键，保存该版完整 `spec_json`、`previous_version`、`ops_json`、`actor`、`reason`、`idempotency_key`、`created_at`）；launch 时写入初始 v1；新增 `workflow.history` / `workflow.getVersion` / `workflow.diff` / `workflow.rollback`（回滚 = 以历史拓扑生成一个**新版本**，不篡改历史、版本号不倒退）。 |
-| **D-07** | **P1** | 无模板表；`launch.rs:83-125`、`server.rs:570` | **模板与持久化编排完全缺失**：桌面 `build_launch_params` 从不传 `workflowSpec` 也不传模板参数，用户即使想编排新任务，composer 选 `workflow` 也只能跑硬编码 `builtin_workflow_with_verify`（固定 impl→check 两节点）。设计好的 DAG 无法命名保存、不能跨任务复用、没有版本管理。 | 新增 `workflow_templates` + `workflow_template_versions` 两张表，支持草稿（自动保存 + CAS）与发布版本（不可变快照 + `expectedHeadVersion` CAS + 每模板最多 50 版裁剪）分离；内置 6 个开箱模板（只读基准，可另存副本）；`workbench.launch` 支持 `templateId` / `templateVersion` 或显式 `workflowSpec` 并记录 `sourceTemplateId` / `sourceTemplateVersion` 与初始 `layout`。 |
+| **D-07** | **P1** | 无模板表；`launch.rs:83-125`、`server.rs:570` | **模板与持久化编排完全缺失**：桌面 `build_launch_params` 从不传 `workflowSpec` 也不传模板参数，用户即使想编排新任务，composer 选 `workflow` 也只能跑硬编码 `builtin_workflow_with_verify`（固定 impl→check 两节点）。设计好的 DAG 无法命名保存、不能跨任务复用、没有版本管理。 | 新增 `workflow_templates` + `workflow_template_versions` 两张表，支持草稿（自动保存 + CAS）与发布版本（不可变快照 + `expectedHeadVersion` CAS + 每模板最多 50 版裁剪）分离；内置 6 个开箱模板（只读基准，可另存副本）；`workstation.launch` 支持 `templateId` / `templateVersion` 或显式 `workflowSpec` 并记录 `sourceTemplateId` / `sourceTemplateVersion` 与初始 `layout`。 |
 | **D-08** | **P1** | `workflow.rs:110` | **预检校验太弱，必败配置要跑到一半才暴露**：`validate_dag` 只查空/数量/id 唯一/kind/依赖存在/环，不查 command 节点四路命令来源全空（`workflow.rs:398` 运行时才拒绝）、缺少独立验收锚点、互不相连孤岛子图、并行节点同 cwd 互斥排队、`isolationMode=worktree` 子节点代码不回流、超时/重试范围越界。 | 新增纯函数校验模块 `workflow_validate.rs`（上下文显式注入 `verifyCommands` / `detectedCommands` / `hasParentMobile` / `mode`，不直接碰文件系统，100% 可单测），区分 `errors`（阻断发布/编辑器运行应用）/ `warnings`（风险提示，需用户知情）/ `hints`（良性继承提示，如 command 继承父级验收命令）。RPC `workflow.validate` 返回详细报告 + 拓扑统计（层数、关键路径长度、边数、预计最长链路超时）。 |
-| **D-09** | **P2** | `workflow.rs:169-182,672`、`workflow_edit.rs:370` | **节点上下文与 Inspector 信息不全**：① `merge_workflow_nodes` 只回传少数字段，漏 `driverKind` / `isolationMode` / `autonomyProfile` / `protectedPaths` / `mobile` / `notes`，桌面编辑面板拿不到完整初值；② 子任务卡在门禁时节点行仍是 `running`，DAG 卡片看不出「卡在子门禁」；③ agent 子任务 prompt 不含父工作流总目标，多节点协作缺少全局背景；④ `timeoutSec` 上限在引擎是 4h（14400s）、`UpdateNode` 却 clamp 到 3h（10800s），不一致；⑤ `spec.maxParallel` 为空时仍忽略 `settings.set` 的 `workflow.maxParallel`；⑥ `workbench.launch` 幂等复用分支硬编码 `"graphVersion": 1`。 | ① `merge_workflow_nodes` 补全全部 spec 字段；② `getGraph` / `applySpec` / `mutate` 返回中用一次 SQL（`tasks.parent_task_id` 索引）批量查子任务状态与 open Gate 数，写入 `childStatus` / `childOpenGates` / `blockedByChildGate`；③ agent prompt 注入精简「父工作流总目标」段（≤1500 字）+ `notes` 验收要点；④ 超时统一 clamp `10..=14400`；⑤ `max_parallel` 优先级 `spec.maxParallel` → `meta_get("workflow.maxParallel")` → 3，clamp `1..=16`；⑥ launch 复用分支返回真实 `get_workflow_graph_version`。 |
+| **D-09** | **P2** | `workflow.rs:169-182,672`、`workflow_edit.rs:370` | **节点上下文与 Inspector 信息不全**：① `merge_workflow_nodes` 只回传少数字段，漏 `driverKind` / `isolationMode` / `autonomyProfile` / `protectedPaths` / `mobile` / `notes`，桌面编辑面板拿不到完整初值；② 子任务卡在门禁时节点行仍是 `running`，DAG 卡片看不出「卡在子门禁」；③ agent 子任务 prompt 不含父工作流总目标，多节点协作缺少全局背景；④ `timeoutSec` 上限在引擎是 4h（14400s）、`UpdateNode` 却 clamp 到 3h（10800s），不一致；⑤ `spec.maxParallel` 为空时仍忽略 `settings.set` 的 `workflow.maxParallel`；⑥ `workstation.launch` 幂等复用分支硬编码 `"graphVersion": 1`。 | ① `merge_workflow_nodes` 补全全部 spec 字段；② `getGraph` / `applySpec` / `mutate` 返回中用一次 SQL（`tasks.parent_task_id` 索引）批量查子任务状态与 open Gate 数，写入 `childStatus` / `childOpenGates` / `blockedByChildGate`；③ agent prompt 注入精简「父工作流总目标」段（≤1500 字）+ `notes` 验收要点；④ 超时统一 clamp `10..=14400`；⑤ `max_parallel` 优先级 `spec.maxParallel` → `meta_get("workflow.maxParallel")` → 3，clamp `1..=16`；⑥ launch 复用分支返回真实 `get_workflow_graph_version`。 |
 | **D-10** | **P2** | `workflow_nodes` removed 墓碑、`list_workflow_nodes` | **运行行墓碑与上下文拼接可长期累积**：每次 add 不同 id 再 remove 会留下 `status='removed'` 软删行；长期高频改图的单任务 `workflow_nodes` 行数无上界。 | `apply_planned_mutation_tx` 同事务清理该任务超额的 `removed` 墓碑（每任务最多保留最近 100 条 `removed` 记录，且 30 天前的 `removed` 记录清理；历史拓扑与审计已在 `workflow_graph_versions` / `events` 永久可追，运行表保持精简）。 |
 
 > **实现复核修正说明（重要，覆盖上表中 D-01 / D-02 的初稿假设）**：在编写并运行真实测试时核实了两条既有测试明确锁定的契约——① 显式 `cancelNode` 后节点保留 `cancelled`、父任务保持 `running` 是**有意的人工接管等待重跑语义**（`running_node_guards_cancel_node_and_batch_edit_retry_recovery` 断言），因此不自动把 `cancelled` 节点转弹失败门禁，而是保留「重跑/编辑后重跑」恢复入口与清晰摘要；② `workflow_node_failed` 门禁的 `abort` 选项按既有测试契约继续映射到父 `cancelled`，失败终止改用新增的 `fail_workflow` 选项、`onFailure="fail"` 与审批驳回触发（落 `failed` + `task_failed`）。此外在集成测试中新抓到一个真正的 **P0 引擎缺陷**（原 `cancelNode` 对无 `child_task_id` 的 `command/mobile` 运行节点无法停止子进程、进程继续写文件且占用 cwd 互斥锁到超时），已用 **`node_cancels` 节点级取消令牌**彻底修复（详见 §10）。
@@ -247,13 +247,13 @@ CREATE INDEX IF NOT EXISTS idx_wfgv_task_time
 | `workflow.getVersion` | `local:read` | `taskId`, `graphVersion` | `{ graphVersion, spec, actor, reason, createdAt, diffWithCurrent }` |
 | `workflow.rollback` | `task:submit` | `taskId`, `targetGraphVersion`, `expectedGraphVersion?`, `resetDoneNodeIds?`, `start?` | 以历史版本拓扑为目标调用 `applySpec` 规划器，生成新 `graphVersion`（历史只追加） |
 
-`workbench.launch` 扩展（向后兼容）：
+`workstation.launch` 扩展（向后兼容）：
 
 - 新增可选字段 `templateId`、`templateVersion`、`workflowLayout`。
 - `mode="workflow"` 时拓扑来源优先级：`req.workflowSpec`（画布当前编辑结果直接启动）→ `templateId` 指定模板（指定版本 / 最新发布版 / 若该模板只有草稿则报错提示先发布或显式传 spec）→ 现有 `builtin_workflow_with_verify`。
 - 实例的 `graph_version` 一律从 `1` 开始（模板自身版本号与实例 `graph_version` 分开计）；`task_specs` 记录 `source_template_id` / `source_template_version` / 初始 `layout_json`；同事务（或紧随的初始快照写入）在 `workflow_graph_versions` 写入 `graph_version=1`（`actor="launch"`, `reason="从模板实例化"` 或 `"初始工作流拓扑"`）；首次创建（非 `reused`）且指定了 `templateId` 时 `use_count+1, last_used_at=now`。返回补充真实 `graphVersion` 与 `preflight` 报告摘要（不因良性提示阻断 launch，保持旧测试与自动化完全兼容）。
 
-`wb` CLI 扩展（`wb workflow ...`）：
+`workstation` CLI 扩展（`workstation workflow ...`）：
 
 - 既有 `show / add / remove / retry / parallel` 保持不变；
 - 新增 `templates [--category C] [--query Q]`、`template-get --id ID`、`template-save --file SPEC.json --name NAME [--id TPL] [--note N]`（有 `--id` 且模板已存在则发布新版本，否则创建并发布 v1）、`apply --task T --file SPEC.json [--no-start]`、`validate --file SPEC.json [--cwd DIR] [--template]`、`history --task T`、`rollback --task T --version N`。
@@ -383,7 +383,7 @@ CREATE INDEX IF NOT EXISTS idx_wfgv_task_time
 
 1. `studio_template_save_as_open`：**新建 / 另存为我的模板**弹窗：名称 input、分类 pills（custom/delivery/ios/android/fullstack/review）、描述多行 input、标签 input（逗号分隔）、「立即发布为 v1」开关（默认开，关掉则存为草稿）→ 调 `workflow.createTemplate`（或修改来源记录后切换 Studio 到该新用户模板）。
 2. `studio_publish_open`：**发布新版本**弹窗：显示将发布的版本号 `v{head+1}`、相对上一版的自动 Diff 摘要（纯函数 `compute_studio_diff(published_spec.nodes, current_nodes)` 实时展示在弹窗里，自动生成建议 note 如「新增 2 节点，调整 3 处连线」）、版本备注 input `studio-input-publish-note` → `workflow.publishTemplate`（带 `expectedHeadVersion`）。
-3. `studio_launch_open`：**以此图新建工作流任务**弹窗（模板模式、实例模式都可用）：任务总目标 `goal`（必填，`test_id="studio-launch-goal"`）、工作目录 `cwd`、`verifyCommands`（多行/分号）、`isolationMode`（`auto`/`in-place`/`worktree`/`pool`）、`driverKind`（继承当前默认 omp-rpc 或选择）、`autonomyProfile`（A1/A2/A3）、`budgetUsd` 预算、`autoStart` 立即运行开关（默认开）→ 调 `workbench.launch` 传 `mode="workflow"`, `workflowSpec=当前画布 spec`（若来源为未改动模板也可传 `templateId/templateVersion`，直接传当前画布 `spec` 更忠实于「所见即所得」，同时带上 `templateId/templateVersion` 记录血缘！）→ 成功后关闭弹窗并 `select_task(new_task_id)` 跳转到新任务并切到 DAG 子页或保持在 Studio 实例模式编辑新任务（跳转 `select_task` 符合用户「发任务看执行」习惯， toast 明确告知已创建并启动）。
+3. `studio_launch_open`：**以此图新建工作流任务**弹窗（模板模式、实例模式都可用）：任务总目标 `goal`（必填，`test_id="studio-launch-goal"`）、工作目录 `cwd`、`verifyCommands`（多行/分号）、`isolationMode`（`auto`/`in-place`/`worktree`/`pool`）、`driverKind`（继承当前默认 omp-rpc 或选择）、`autonomyProfile`（A1/A2/A3）、`budgetUsd` 预算、`autoStart` 立即运行开关（默认开）→ 调 `workstation.launch` 传 `mode="workflow"`, `workflowSpec=当前画布 spec`（若来源为未改动模板也可传 `templateId/templateVersion`，直接传当前画布 `spec` 更忠实于「所见即所得」，同时带上 `templateId/templateVersion` 记录血缘！）→ 成功后关闭弹窗并 `select_task(new_task_id)` 跳转到新任务并切到 DAG 子页或保持在 Studio 实例模式编辑新任务（跳转 `select_task` 符合用户「发任务看执行」习惯， toast 明确告知已创建并启动）。
 4. `studio_apply_confirm_open`：**应用到运行中实例确认**（仅当 diff 包含删除节点、重置已完成节点或运行中节点取消时弹出；纯新增/普通 pending 修改可直接应用免打扰）：列出 Diff 明细 + 复选开关：
    - `重跑被修改参数的已完成节点`（默认勾选）；
    - `连带重跑受影响下游已完成节点`（默认不勾）；
@@ -407,7 +407,7 @@ CREATE INDEX IF NOT EXISTS idx_wfgv_task_time
 
 ## 8. Clean 分层与模块职责
 
-### 8.1 `wb-server`（Rust，Native Core）
+### 8.1 `workstation-server`（Rust，Native Core）
 
 | 模块 | 职责 | 依赖边界 |
 | --- | --- | --- |
@@ -440,19 +440,19 @@ CREATE INDEX IF NOT EXISTS idx_wfgv_task_time
 
 1. `db.rs` Schema v3 + `types.rs` 请求字段与 schema 导出。
 2. 纯逻辑模块 `workflow_validate.rs` 与 `workflow_edit.rs`（`applySpec`、diff、`kind="gate"`、`notes/autoRetry/onFailure`）+ `workflow.rs` 字段扩展与引擎活性/门禁/插话/插值修复 + 全部单测。
-3. `workflow_templates.rs` 模板/版本/草稿/历史存储与内置种子、`store.rs` 统一事务与查询优化、`supervisor.rs` 编排调度与门禁 followup、`server.rs` RPC 路由、`bin/wb.rs` CLI。
-4. 服务端 `tests/workflow_studio_test.rs` 真实 UDS 集成测试（模板 CRUD/CAS/版本裁剪/另存/归档/插值、applySpec 原子与冲突、幂等与 meta 零污染、autoRetry/onFailure/gate 审批/取消恢复活性、steer 不丢、历史与回滚、布局不影响 graphVersion）→ 跑通全量 `cargo test -p wb-server`。
+3. `workflow_templates.rs` 模板/版本/草稿/历史存储与内置种子、`store.rs` 统一事务与查询优化、`supervisor.rs` 编排调度与门禁 followup、`server.rs` RPC 路由、`bin/workstation.rs` CLI。
+4. 服务端 `tests/workflow_studio_test.rs` 真实 UDS 集成测试（模板 CRUD/CAS/版本裁剪/另存/归档/插值、applySpec 原子与冲突、幂等与 meta 零污染、autoRetry/onFailure/gate 审批/取消恢复活性、steer 不丢、历史与回滚、布局不影响 graphVersion）→ 跑通全量 `cargo test -p workstation-server`。
 5. 桌面 `studio_model.rs` 纯模型与单测 → `state/workflow_studio.rs` 状态与 RPC → `views/workflow_studio.rs` 画布与三栏 UI → 接线侧栏/shell/modals/DAG 页/composer。
 6. 桌面单测 + `nsh test` Headless/AppKit E2E（新增 `e2e/workflow_studio_e2e.test.tsx`，真实服务端 + 真实 AppKit 离屏渲染截图）→ 肉眼复核截图并打磨视觉。
 7. 独立 HTML 设计稿与交互稿 `docs/design/workflow-studio-design.html`（含架构分层图、ER/容量账本、状态机、RPC 表、可交互的三栏画布设计稿模型，支持连线演示/节点选中/预检切换等原型交互与 `?selftest=1` 自检断言）。
-8. 更新 `README.md`、本设计文档实施状态、审计文档核销记录、`docs/screenshots/nsh` 与 `gallery.html`；跑通 `scripts/verify.sh` 与 `apps/desktop/scripts/verify-e2e.sh`；构建 release `Workbench.app` 更新到 `~/Applications/Workbench.app`（不重启用户常驻 launchd `dev.workbench.server`，明确告知重启生效方式）；本地 git commit（不 push）。
+8. 更新 `README.md`、本设计文档实施状态、审计文档核销记录、`docs/screenshots/nsh` 与 `gallery.html`；跑通 `scripts/verify.sh` 与 `apps/desktop/scripts/verify-e2e.sh`；构建 release `Workstation.app` 更新到 `~/Applications/Workstation.app`（不重启用户常驻 launchd `dev.workstation.server`，明确告知重启生效方式）；本地 git commit（不 push）。
 
 ### 9.2 验收标准（必须全部真实通过）
 
 - 服务端全量单测与集成测试 0 失败；新增功能有真实落库断言（不仅 mock），包括 `meta` 无 `wf_mut:*` 键、`workflow_graph_versions` 快照与幂等、`workflow_template_versions` 50 版裁剪与 CAS 冲突。
 - 引擎活性回归测试证明：取消节点、失败 `autoRetry` 自愈、`onFailure=skip/fail`、`gate` 审批通过与驳回、steer 延迟到下一 agent 节点消费，全部在有限秒数内到达预期终态，无永久空转。
 - 桌面 `cargo test -- --test-threads=1` 全过；`cargo check --all-targets` 0 警告；生产依赖树零 `quickjs`/`nsh-js`、二进制零 `WebKit`/`JavaScriptCore`。
-- AppKit 真实渲染 E2E 覆盖：从侧栏进入「工作流编排」→ 模板库加载内置模板 → 打开 iOS/自定义模板 → 点击组件添加节点 → 端口连线（含拒绝成环提示）→ 画布选中连线删除 → 右侧 Inspector 改节点命令/超时/自动重试 → 自动排版 → 本地预检报告出现与定位 → 另存为我的模板发布 v1 → 修改后自动保存草稿并发布 v2 → 历史版本查看 Diff 与回滚发布 → 用当前图新建任务（真实写入 wb-server 并以该自定义 DAG 启动执行到 done）→ 在实例模式编辑画布并「保存并运行」原子应用 → 生成 ≥5 张高分辨率真实截图并肉眼检查配色、间距、连线端口对齐、无文字溢出重叠。
+- AppKit 真实渲染 E2E 覆盖：从侧栏进入「工作流编排」→ 模板库加载内置模板 → 打开 iOS/自定义模板 → 点击组件添加节点 → 端口连线（含拒绝成环提示）→ 画布选中连线删除 → 右侧 Inspector 改节点命令/超时/自动重试 → 自动排版 → 本地预检报告出现与定位 → 另存为我的模板发布 v1 → 修改后自动保存草稿并发布 v2 → 历史版本查看 Diff 与回滚发布 → 用当前图新建任务（真实写入 workstation-server 并以该自定义 DAG 启动执行到 done）→ 在实例模式编辑画布并「保存并运行」原子应用 → 生成 ≥5 张高分辨率真实截图并肉眼检查配色、间距、连线端口对齐、无文字溢出重叠。
 
 ---
 
@@ -483,7 +483,7 @@ CREATE INDEX IF NOT EXISTS idx_wfgv_task_time
 ### 10.2 新增测试清单
 
 - 服务端单元测试：纯规划/预检/模板/种子/布局用例（含 `applySpec` bypass、locked/running 守卫、跨层拱起数学不在桌面而服务端校验在 `workflow_validate` 单测）。
-- 服务端 UDS 集成测试 `native/crates/wb-server/tests/workflow_studio_test.rs`（10 个真实 wb-server 端到端测试）：内置种子只读与另存、草稿/发布双 CAS 与严格单调时间戳与 50 版裁剪、回滚生成新版本、归档与搜索、`templateId` 启动血缘/初始快照/`useCount` 与幂等、`{{goal}}` 运行时插值进子 agent prompt、`applySpec` 原子混合编辑/bypass/Diff/历史/回滚/幂等与 `meta` 零垃圾断言、no-op `applySpec`、CAS 冲突、运行中 command 节点删除的真实进程取消与防写文件、快照与墓碑上限裁剪、`autoRetry` 无门禁自愈、`onFailure=skip/fail` 与 `fail_workflow`（含并行分支取消与 `task_failed` 断言）、`workflow_approval` 批准/驳回/删除审批清理孤儿门禁与并行不阻塞、steer 延迟投递不丢、`wb` CLI 模板与 apply/history/validate 全流程。
-- **全量验证结果（最终代码实测通过）**：`bash scripts/verify.sh` → **`ALL_OFFLINE_VERIFICATION_PASSED`**，Rust 测试 **139 通过 / 0 失败**（native workspace 93 个：含 `wb-server` 27 单测、18 动态工作流集成、10 新增编排集成测试等；桌面 46 个：含 36 lib 单测与 2 个新增 Headless Studio UI 测试）；release LTO `.app` 打包、codesign、`otool` 零 WebKit/JavaScriptCore、`.app --self-test` 全过；schema 导出刷新；Tern Luau 7 组单测 + smoke + 35 文件 typecheck 全过。`bash apps/desktop/scripts/verify-e2e.sh` → **`ALL_NSH_VERIFICATION_PASSED`**（平台 11 个测试场景、动态 DAG 与主题全过，主截图 35 张 + 主题 12 张）。HTML 设计交互稿 `?selftest=1` 31 组断言全过。
+- 服务端 UDS 集成测试 `native/crates/workstation-server/tests/workflow_studio_test.rs`（10 个真实 workstation-server 端到端测试）：内置种子只读与另存、草稿/发布双 CAS 与严格单调时间戳与 50 版裁剪、回滚生成新版本、归档与搜索、`templateId` 启动血缘/初始快照/`useCount` 与幂等、`{{goal}}` 运行时插值进子 agent prompt、`applySpec` 原子混合编辑/bypass/Diff/历史/回滚/幂等与 `meta` 零垃圾断言、no-op `applySpec`、CAS 冲突、运行中 command 节点删除的真实进程取消与防写文件、快照与墓碑上限裁剪、`autoRetry` 无门禁自愈、`onFailure=skip/fail` 与 `fail_workflow`（含并行分支取消与 `task_failed` 断言）、`workflow_approval` 批准/驳回/删除审批清理孤儿门禁与并行不阻塞、steer 延迟投递不丢、`workstation` CLI 模板与 apply/history/validate 全流程。
+- **全量验证结果（最终代码实测通过）**：`bash scripts/verify.sh` → **`ALL_OFFLINE_VERIFICATION_PASSED`**，Rust 测试 **139 通过 / 0 失败**（native workspace 93 个：含 `workstation-server` 27 单测、18 动态工作流集成、10 新增编排集成测试等；桌面 46 个：含 36 lib 单测与 2 个新增 Headless Studio UI 测试）；release LTO `.app` 打包、codesign、`otool` 零 WebKit/JavaScriptCore、`.app --self-test` 全过；schema 导出刷新；Tern Luau 7 组单测 + smoke + 35 文件 typecheck 全过。`bash apps/desktop/scripts/verify-e2e.sh` → **`ALL_NSH_VERIFICATION_PASSED`**（平台 11 个测试场景、动态 DAG 与主题全过，主截图 35 张 + 主题 12 张）。HTML 设计交互稿 `?selftest=1` 31 组断言全过。
 - 桌面测试：`studio_model.rs` 14 个纯函数单测、`state/workflow_studio.rs` 单测、`tests/workflow_studio_ui_test.rs` 2 个基于有状态 mock RPC 的真实 `nsh_engine::Headless` 全流程测试（模板编辑/防环提示/撤销重做/防抖草稿保存/发布回滚，以及实例冲突保留草稿/重定基再应用/布局保存不增版本）。
 - 真实 AppKit E2E `apps/desktop/e2e/workflow_studio_e2e.test.tsx`：14 张真实离屏像素截图（编号 22–35，已肉眼复核打磨）。`theme_presets.test.tsx` 因含 7 套换肤整树重建与 12 张截图（原就贴近默认 30s 测试超时）显式声明 `90s/60s` 超时预算。
