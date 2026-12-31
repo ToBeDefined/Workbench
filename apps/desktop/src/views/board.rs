@@ -1,6 +1,6 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::types::{AttentionItem, TaskSummary, status_label_zh, status_tone};
+use crate::types::{AttentionItem, TaskSummary, status_label_zh};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_core::prelude::*;
@@ -141,7 +141,7 @@ fn attention_section(st: Store) -> AnyElement {
                     {
                         let st_row = st.clone();
                         move |item: ReadSignal<AttentionItem>, _| -> AnyElement {
-                            attention_row(st_row.clone(), item.get()).into_element()
+                            attention_row(st_row.clone(), item).into_element()
                         }
                     },
                 ))
@@ -151,77 +151,99 @@ fn attention_section(st: Store) -> AnyElement {
     .into_element()
 }
 
-fn attention_row(st: Store, item: AttentionItem) -> View {
+fn attention_choices(item: &AttentionItem) -> Vec<crate::types::GateChoice> {
+    if item.gate_id.is_empty() {
+        return Vec::new();
+    }
+    let mut choices = item.choices.clone();
+    if choices.is_empty() {
+        choices = vec![crate::types::GateChoice {
+            id: "allow".into(),
+            label: "批准".into(),
+        }];
+    }
+    choices.truncate(3);
+    choices
+}
+
+fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
     let st_jump = st.clone();
-    let tid_jump = item.task_id.clone();
-    let mut row = view()
+    let st_btns = st.clone();
+    view()
         .p(px(10.0))
         .rounded(px(10.0))
         .bg(t::card())
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(12.0));
-
-    row = row.child(
-        view()
-            .flex_1()
-            .flex_col()
-            .gap(px(3.0))
-            .child(k::text_label(item.title.clone(), 12.5, t::text()))
-            .child(k::text_label(item.summary.clone(), 11.2, t::text_sec())),
-    );
-
-    let mut right: Vec<AnyElement> = Vec::new();
-    if !item.gate_id.is_empty() {
-        let mut choices = item.choices.clone();
-        if choices.is_empty() {
-            choices = vec![crate::types::GateChoice {
-                id: "allow".into(),
-                label: "批准".into(),
-            }];
-        }
-        for (i, ch) in choices.iter().take(3).enumerate() {
-            let cid = ch.id.clone();
-            let lbl = if ch.label.is_empty() {
-                ch.id.clone()
-            } else {
-                ch.label.clone()
-            };
-            let kind = if lbl.contains('拒') {
-                k::BtnKind::Danger
-            } else if i == 0 {
-                k::BtnKind::Ok
-            } else {
-                k::BtnKind::Secondary
-            };
-            let st_g = st.clone();
-            let gid = item.gate_id.clone();
-            let digest = item.action_digest.clone();
-            let rev = item.revision;
-            right.push(
-                k::btn_small(lbl, kind, "", move || {
-                    st_g.resolve_gate(&gid, &cid, &digest, rev)
-                })
-                .into_element(),
-            );
-        }
-    }
-    if !tid_jump.is_empty() {
-        right.push(
-            k::btn_small("查看任务 →", k::BtnKind::Secondary, "", move || {
-                st_jump.select_task(&tid_jump)
-            })
-            .into_element(),
-        );
-    }
-    row.child(
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .children(right),
-    )
+        .gap(px(12.0))
+        .child(
+            view()
+                .flex_1()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    text(move || k::sh(item.get().title))
+                        .text_size(px(12.5))
+                        .text_color(t::text())
+                        .line_height(px(12.5 * 1.38)),
+                )
+                .child(
+                    text(move || k::sh(item.get().summary))
+                        .text_size(px(11.2))
+                        .text_color(t::text_sec())
+                        .line_height(px(11.2 * 1.38)),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(each(
+                    move || attention_choices(&item.get()),
+                    |ch: &crate::types::GateChoice| ch.id.clone(),
+                    move |ch: ReadSignal<crate::types::GateChoice>,
+                          idx: ReadSignal<usize>|
+                          -> AnyElement {
+                        let c0 = ch.get();
+                        let lbl = if c0.label.is_empty() {
+                            c0.id.clone()
+                        } else {
+                            c0.label.clone()
+                        };
+                        let kind = if lbl.contains('拒') {
+                            k::BtnKind::Danger
+                        } else if idx.get() == 0 {
+                            k::BtnKind::Ok
+                        } else {
+                            k::BtnKind::Secondary
+                        };
+                        let st_g = st_btns.clone();
+                        k::btn_small(lbl, kind, "", move || {
+                            let cur = item.get();
+                            let cid = ch.get().id;
+                            if !cur.gate_id.is_empty() {
+                                st_g.resolve_gate(&cur.gate_id, &cid, &cur.action_digest, cur.revision);
+                            }
+                        })
+                        .into_element()
+                    },
+                ))
+                .child(when(
+                    move || !item.get().task_id.is_empty(),
+                    move || {
+                        let st_j = st_jump.clone();
+                        k::btn_small("查看任务 →", k::BtnKind::Secondary, "", move || {
+                            let tid = item.get().task_id;
+                            if !tid.is_empty() {
+                                st_j.select_task(&tid);
+                            }
+                        })
+                        .into_element()
+                    },
+                )),
+        )
 }
 
 fn board_task_list(st: Store) -> View {
@@ -238,7 +260,7 @@ fn board_task_list(st: Store) -> View {
                     move || filter_board_tasks(&st_items),
                     |m: &TaskSummary| m.id.clone(),
                     move |item: ReadSignal<TaskSummary>, _| -> AnyElement {
-                        board_task_row(st_row.clone(), &item.get()).into_element()
+                        board_task_row(st_row.clone(), item).into_element()
                     },
                 ))),
         )
@@ -263,20 +285,8 @@ fn filter_board_tasks(st: &Store) -> Vec<TaskSummary> {
         .collect()
 }
 
-fn board_task_row(st: Store, m: &TaskSummary) -> nsh_base::ButtonElement {
-    let id_jump = m.id.clone();
-    let tone = status_tone(&m.status);
-    let status_text = status_label_zh(&m.status);
-    let driver = crate::timeline::driver_label(&m.driver_kind);
-    let st_lbl = status_label_zh(&m.status);
-    let phase =
-        if !m.phase_text.is_empty() && m.phase_text != st_lbl && m.phase_text.chars().count() > 6 {
-            m.phase_text.clone()
-        } else {
-            m.objective.clone()
-        };
-
-    k::interactive_row("", move || st.select_task(&id_jump))
+fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement {
+    k::interactive_row("", move || st.select_task(&item.get().id))
         .w_full()
         .p(px(12.0))
         .rounded(px(11.0))
@@ -295,12 +305,29 @@ fn board_task_row(st: Store, m: &TaskSummary) -> nsh_base::ButtonElement {
                 .flex_1()
                 .flex_col()
                 .gap(px(4.0))
-                .child(k::text_label(m.title.clone(), 13.0, t::text()))
                 .child(
-                    text(k::sh(crate::timeline::truncate_chars(&phase, 110)))
-                        .text_size(px(11.2))
-                        .text_color(t::text_muted())
-                        .number_of_lines(1),
+                    text(move || k::sh(item.get().title))
+                        .text_size(px(13.0))
+                        .text_color(t::text())
+                        .line_height(px(13.0 * 1.38)),
+                )
+                .child(
+                    text(move || {
+                        let m = item.get();
+                        let st_lbl = status_label_zh(&m.status);
+                        let phase = if !m.phase_text.is_empty()
+                            && m.phase_text != st_lbl
+                            && m.phase_text.chars().count() > 6
+                        {
+                            m.phase_text
+                        } else {
+                            m.objective
+                        };
+                        k::sh(crate::timeline::truncate_chars(&phase, 110))
+                    })
+                    .text_size(px(11.2))
+                    .text_color(t::text_muted())
+                    .number_of_lines(1),
                 ),
         )
         .child(
@@ -308,12 +335,24 @@ fn board_task_row(st: Store, m: &TaskSummary) -> nsh_base::ButtonElement {
                 .flex_row()
                 .items_center()
                 .gap(px(12.0))
-                .child(k::mono_label(driver, 10.8, t::accent_soft()))
-                .child(k::mono_label(
-                    format!("#{}/{} · ${:.3}", m.attempt, m.max_attempts, m.spent_usd),
-                    10.8,
-                    t::text_muted(),
-                ))
-                .child(k::pill(status_text, tone)),
+                .child(
+                    text(move || k::sh(crate::timeline::driver_label(&item.get().driver_kind)))
+                        .text_size(px(10.8))
+                        .text_color(t::accent_soft())
+                        .font_family("SF Mono, Menlo, monospace"),
+                )
+                .child(
+                    text(move || {
+                        let m = item.get();
+                        k::sh(format!(
+                            "#{}/{} · ${:.3}",
+                            m.attempt, m.max_attempts, m.spent_usd
+                        ))
+                    })
+                    .text_size(px(10.8))
+                    .text_color(t::text_muted())
+                    .font_family("SF Mono, Menlo, monospace"),
+                )
+                .child(k::status_pill_dynamic(move || item.get().status)),
         )
 }

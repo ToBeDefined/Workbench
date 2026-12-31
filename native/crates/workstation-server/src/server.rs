@@ -731,18 +731,20 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                 }
             }
             let after = params.get("afterSeq").or_else(|| params.get("after_seq")).and_then(Value::as_i64).unwrap_or(0);
+            let before = params.get("beforeSeq").or_else(|| params.get("before_seq")).and_then(Value::as_i64).filter(|&s| s > 0);
+            let tail = params.get("tail").and_then(Value::as_bool).unwrap_or(false);
             let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(200);
-            let evs = if params.get("tail").and_then(Value::as_bool).unwrap_or(false) && tid.is_some() {
-                state.store.recent_events(tid.as_deref().unwrap_or(""), limit).await
+            let (evs, has_more) = if before.is_some() || (tail && tid.is_some()) {
+                state.store.recent_events_page(tid, before, limit).await
             } else {
-                state.store.events_after(tid, after, limit).await?
+                state.store.events_after_page(tid, after, limit).await?
             };
             let arr: Vec<Value> = evs.into_iter().map(|e| {
                 let mut v = serde_json::to_value(&e).unwrap_or_else(|_| json!({}));
                 if let Some(m) = v.as_object_mut() { m.insert("type".into(), Value::String(e.kind.clone())); }
                 v
             }).collect();
-            Ok(json!({ "events": arr }))
+            Ok(json!({ "events": arr, "hasMore": has_more }))
         }
 
         "events.subscribe" => {

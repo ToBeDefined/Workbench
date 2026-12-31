@@ -574,9 +574,17 @@ impl Supervisor {
         let mut dialog_fut: Option<DialogFut<'_>> = None;
         let mut pending_ui: std::collections::VecDeque<(String, String, Value)> = std::collections::VecDeque::new();
 
+        let emit_stream_end = |reason: &str| {
+            state.hub.publish_push(
+                &format!("task_stream:{}", task_id),
+                json!({ "kind": "stream_end", "reason": reason }),
+            );
+        };
+
         loop {
             if rt.flags.cancel_requested.load(Ordering::SeqCst) {
                 self.cancel_task_open_gates(state, task_id).await;
+                emit_stream_end("cancelled");
                 out.outcome = PumpOutcome::Cancelled;
                 return out;
             }
@@ -587,6 +595,7 @@ impl Supervisor {
                     interrupt_sent_at = Some(tokio::time::Instant::now());
                 } else if interrupt_sent_at.map(|t| t.elapsed().as_secs() > 8).unwrap_or(false) {
                     rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                    emit_stream_end("interrupted");
                     out.outcome = PumpOutcome::Interrupted;
                     return out;
                 }
@@ -594,6 +603,7 @@ impl Supervisor {
 
             let remaining = turn_deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
+                emit_stream_end("timeout");
                 out.outcome = PumpOutcome::DriverDied { reason: "turn timed out after 30 minutes".into() };
                 handle.interrupt().await.ok();
                 return out;
@@ -619,6 +629,7 @@ impl Supervisor {
                 maybe_ev = handle.events.recv() => {
                     let Some(ev) = maybe_ev else {
                         drop(dialog_fut.take());
+                        emit_stream_end("driver_closed");
                         out.outcome = PumpOutcome::DriverDied { reason: "driver event stream closed".into() };
                         return out;
                     };
@@ -638,6 +649,7 @@ impl Supervisor {
                             out.tokens += tokens;
                             out.cost_usd += cost_usd;
                             state.store.append_event(Some(task_id.to_string()), None, "agent_message", json!({ "text": truncate_chars(&text, 4000) })).await.ok();
+                            emit_stream_end("assistant_message");
                         }
                         AgentEvent::ToolStart { id, name, args } => {
                             let short_args = truncate_json(&args, 800);
@@ -671,11 +683,13 @@ impl Supervisor {
                         }
                         AgentEvent::TurnSettled { status, error, .. } => {
                             drop(dialog_fut.take());
+                            emit_stream_end("turn_settled");
                             out.outcome = PumpOutcome::Settled { status, error };
                             return out;
                         }
                         AgentEvent::Exited { code, stderr_tail } => {
                             drop(dialog_fut.take());
+                            emit_stream_end("driver_exited");
                             out.outcome = PumpOutcome::DriverDied { reason: format!("exit code {}, stderr: {}", code, truncate_chars(&stderr_tail, 1000)) };
                             return out;
                         }

@@ -480,17 +480,24 @@ fn timeline_scroll(st: Store) -> View {
     let st_items = st.clone();
     let st_hint_cond = st.clone();
     let st_live = st.clone();
+    let st_more_cond = st.clone();
+    let st_more_btn = st.clone();
     let scroll_ref = element_ref();
     let scroll_ref_eff = scroll_ref;
-    let last_state = stored((String::new(), 0_usize));
+    let last_state = stored((String::new(), 0_i64, 0_usize));
     let st_eff = st.clone();
 
     effect(move || {
         let tid = st_eff.selected_id.get();
-        let n = st_eff.timeline.get().len();
+        let items = st_eff.timeline.get();
+        let n = items.len();
+        let tail_seq = items.last().map(|it| it.seq).unwrap_or(0);
         let should_scroll = last_state.with(|cur| {
-            let changed = cur.0 != tid || n > cur.1;
-            *cur = (tid.clone(), n);
+            let task_changed = cur.0 != tid;
+            let appended_at_tail =
+                !task_changed && n > 0 && (cur.2 == 0 || (tail_seq != 0 && tail_seq > cur.1));
+            let changed = task_changed || appended_at_tail;
+            *cur = (tid.clone(), tail_seq, n);
             changed
         });
         if should_scroll && n > 0 {
@@ -514,11 +521,61 @@ fn timeline_scroll(st: Store) -> View {
                         .gap(px(10.0))
                         .px(px(2.0))
                         .py(px(2.0))
+                        .child(when(
+                            move || st_more_cond.timeline_has_more.get(),
+                            move || {
+                                let st_load = st_more_btn.clone();
+                                let st_lbl = st_more_btn.clone();
+                                view()
+                                    .w_full()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.0))
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .rounded(px(10.0))
+                                    .bg(t::sub_card())
+                                    .border(px(1.0))
+                                    .border_color(t::border())
+                                    .test_id("timeline-truncation-banner")
+                                    .child(k::text_label(
+                                        "当前仅展示最近事件，还有更早的执行历史未加载",
+                                        11.5,
+                                        t::text_sec(),
+                                    ))
+                                    .child(
+                                        k::interactive_row("btn-load-older-timeline", move || {
+                                            st_load.load_older_timeline();
+                                        })
+                                        .px(px(10.0))
+                                        .py(px(4.5))
+                                        .rounded(px(7.0))
+                                        .bg(t::btn_sec())
+                                        .border(px(1.0))
+                                        .border_color(t::border())
+                                        .hover(|s| s.bg(t::btn_sec_hover()))
+                                        .child(
+                                            text(move || {
+                                                if st_lbl.timeline_loading_older.get() {
+                                                    k::sh("正在加载更早事件…")
+                                                } else {
+                                                    k::sh("加载更早事件")
+                                                }
+                                            })
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(t::text()),
+                                        ),
+                                    )
+                                    .into_element()
+                            },
+                        ))
                         .child(each(
                             move || st_items.timeline.get(),
                             |it: &TimelineItem| format!("{}-{}", it.seq, it.ts),
                             move |item: ReadSignal<TimelineItem>, _idx: ReadSignal<usize>| -> AnyElement {
-                                timeline_row(item.get()).into_element()
+                                timeline_row(item).into_element()
                             },
                         ))
                         .child(live_stream_bubble(st_live))
@@ -591,10 +648,11 @@ fn static_md_opts() -> MarkdownOptions {
     }
 }
 
-fn timeline_row(it: TimelineItem) -> AnyElement {
+fn timeline_row(item: ReadSignal<TimelineItem>) -> AnyElement {
     let m = motion().entering(MotionPreset::FadeInUp);
+    let kind = item.get().kind;
 
-    match it.kind.as_str() {
+    match kind.as_str() {
         "user" => view()
             .w_full()
             .flex_row()
@@ -612,9 +670,14 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
                     .py(px(10.0))
                     .flex_col()
                     .gap(px(5.0))
-                    .child(k::text_label(it.title.clone(), 11.0, t::accent_soft()))
                     .child(
-                        text(k::sh(it.text))
+                        text(move || k::sh(item.get().title))
+                            .text_size(px(11.0))
+                            .text_color(t::accent_soft())
+                            .line_height(px(11.0 * 1.38)),
+                    )
+                    .child(
+                        text(move || k::sh(item.get().text))
                             .text_size(px(13.0))
                             .line_height(px(20.0))
                             .text_color(t::text())
@@ -641,36 +704,28 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
                             .child(k::brand_tile(19.0))
                             .child(k::text_label("Agent", 11.5, t::accent_soft())),
                     )
-                    .child(k::mono_label(
-                        crate::timeline::format_time_hms(it.ts),
-                        10.5,
-                        t::text_muted(),
-                    )),
+                    .child(
+                        text(move || k::sh(crate::timeline::format_time_hms(item.get().ts)))
+                            .text_size(px(10.5))
+                            .text_color(t::text_muted())
+                            .font_family("SF Mono, Menlo, monospace"),
+                    ),
             )
             .child(
                 text_view()
                     .w_full()
-                    .markdown(k::some_sh(it.text))
+                    .markdown(move || k::some_sh(item.get().text))
                     .options(static_md_opts()),
             )
             .into_element(),
-        "tool" | "tool_err" => tool_card(it, m).into_element(),
+        "tool" | "tool_err" => tool_card(item, m).into_element(),
         "verify" | "done" | "error" | "gate" => {
-            let tone = if it.kind == "gate" {
-                "warn"
-            } else {
-                it.tone.as_str()
-            };
-            let tone_s = tone.to_string();
-            let tone_t = tone_s.clone();
-            let tone_b = tone_s.clone();
-            let glyph = match it.kind.as_str() {
-                "done" => "✓",
-                "verify" if tone == "ok" => "✓",
-                "verify" => "✕",
-                "error" => "!",
-                "gate" => "◆",
-                _ => "•",
+            let tone_of = |it: &TimelineItem| -> String {
+                if it.kind == "gate" {
+                    "warn".to_string()
+                } else {
+                    it.tone.clone()
+                }
             };
             view()
                 .w_full()
@@ -679,24 +734,36 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
                 .gap(px(11.0))
                 .p(px(11.0))
                 .rounded(px(10.0))
-                .bg(move || t::tone_color(&tone_b).opacity(0.06))
+                .bg(move || t::tone_color(&tone_of(&item.get())).opacity(0.06))
                 .border(px(1.0))
-                .border_color(t::tone_color(&tone_t).opacity(0.20))
+                .border_color(move || t::tone_color(&tone_of(&item.get())).opacity(0.20))
                 .bind_motion(&m)
                 .child(
                     view()
                         .w(px(22.0))
                         .h(px(22.0))
                         .rounded_full()
-                        .bg(t::tone_color(&tone_s).opacity(0.16))
+                        .bg(move || t::tone_color(&tone_of(&item.get())).opacity(0.16))
                         .items_center()
                         .justify_center()
                         .flex_none()
                         .child(
-                            text(glyph.to_string())
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(t::tone_color(&tone_s)),
+                            text(move || {
+                                let it = item.get();
+                                let tone = tone_of(&it);
+                                let glyph = match it.kind.as_str() {
+                                    "done" => "✓",
+                                    "verify" if tone == "ok" => "✓",
+                                    "verify" => "✕",
+                                    "error" => "!",
+                                    "gate" => "◆",
+                                    _ => "•",
+                                };
+                                k::sh(glyph)
+                            })
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(move || t::tone_color(&tone_of(&item.get()))),
                         ),
                 )
                 .child(
@@ -705,20 +772,22 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
                         .flex_col()
                         .gap(px(4.0))
                         .child(
-                            text(k::sh(it.title))
+                            text(move || k::sh(item.get().title))
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t::tone_color(&tone_s)),
+                                .text_color(move || t::tone_color(&tone_of(&item.get()))),
                         )
-                        .when(!it.text.is_empty(), |v| {
-                            v.child(
-                                text(k::sh(it.text))
+                        .child(when(
+                            move || !item.get().text.is_empty(),
+                            move || {
+                                text(move || k::sh(item.get().text))
                                     .text_size(px(12.0))
                                     .line_height(px(18.0))
                                     .text_color(t::text_sec())
-                                    .select_text(),
-                            )
-                        }),
+                                    .select_text()
+                                    .into_element()
+                            },
+                        )),
                 )
                 .into_element()
         }
@@ -726,29 +795,37 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
     }
 }
 
-fn tool_card(it: TimelineItem, m: Motion) -> View {
-    let running = it.state == "running";
-    let failed = it.state == "failed" || it.kind == "tool_err";
-    let expanded = signal(running || failed);
-    let st_summary = it.text.lines().next().unwrap_or("").to_string();
-    let full_text = it.text.clone();
-    let title = it.title.clone();
+fn tool_is_running(it: &TimelineItem) -> bool {
+    it.state == "running"
+}
+
+fn tool_is_failed(it: &TimelineItem) -> bool {
+    it.state == "failed" || it.kind == "tool_err"
+}
+
+fn tool_card(item: ReadSignal<TimelineItem>, m: Motion) -> View {
+    let init = item.get();
+    let expanded = signal(tool_is_running(&init) || tool_is_failed(&init));
+    let toggle_tid = format!("tool-card-toggle-{}", init.seq);
 
     k::flat_card()
         .w_full()
         .overflow_hidden()
         .bg(t::sub_card())
-        .border_color(if failed {
-            t::bad().opacity(0.35)
-        } else {
-            t::hairline()
+        .border_color(move || {
+            let it = item.get();
+            if tool_is_failed(&it) {
+                t::bad().opacity(0.35)
+            } else {
+                t::hairline()
+            }
         })
         .bind_motion(&m)
         .child(
             view()
                 .flex_col()
                 .child(
-                    k::interactive_row("", move || {
+                    k::interactive_row(&toggle_tid, move || {
                         let e = !expanded.get();
                         expanded.set(e);
                     })
@@ -766,39 +843,49 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                             .text_color(t::text_muted())
                             .w(px(12.0)),
                     )
-                        .child(tool_state_dot(running, failed))
-                        .child(
-                            text(k::sh(title))
-                                .text_size(px(12.0))
-                                .font_family("SF Mono, Menlo, monospace")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t::text())
-                                .flex_none(),
-                        )
-                        .child(
-                            text(k::sh(crate::timeline::truncate_chars(&st_summary, 100)))
-                                .text_size(px(11.5))
-                                .font_family("SF Mono, Menlo, monospace")
-                                .text_color(t::text_muted())
-                                .number_of_lines(1)
-                                .flex_1(),
-                        )
-                        .child(k::pill(
-                            if failed {
-                                "失败".to_string()
-                            } else if running {
-                                "运行中".to_string()
+                    .child(tool_state_dot(item))
+                    .child(
+                        text(move || k::sh(item.get().title))
+                            .text_size(px(12.0))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t::text())
+                            .flex_none(),
+                    )
+                    .child(
+                        text(move || {
+                            let it = item.get();
+                            let summary = it.text.lines().next().unwrap_or("");
+                            k::sh(crate::timeline::truncate_chars(summary, 100))
+                        })
+                        .text_size(px(11.5))
+                        .font_family("SF Mono, Menlo, monospace")
+                        .text_color(t::text_muted())
+                        .number_of_lines(1)
+                        .flex_1(),
+                    )
+                    .child(k::pill_dynamic(
+                        move || {
+                            let it = item.get();
+                            if tool_is_failed(&it) {
+                                k::sh("失败")
+                            } else if tool_is_running(&it) {
+                                k::sh("运行中")
                             } else {
-                                "完成".to_string()
-                            },
-                            if failed {
+                                k::sh("完成")
+                            }
+                        },
+                        move || {
+                            let it = item.get();
+                            if tool_is_failed(&it) {
                                 "bad"
-                            } else if running {
+                            } else if tool_is_running(&it) {
                                 "accent"
                             } else {
                                 "ok"
-                            },
-                        )),
+                            }
+                        },
+                    )),
                 )
                 .child(when(
                     move || expanded.get(),
@@ -808,7 +895,7 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                             .mb(px(10.0))
                             .p(px(11.0))
                             .child(
-                                text(k::sh(full_text.as_str()))
+                                text(move || k::sh(item.get().text))
                                     .text_size(px(11.5))
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text_sec())
@@ -820,15 +907,45 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
         )
 }
 
-fn tool_state_dot(running: bool, failed: bool) -> View {
-    let d = view().size(px(7.0)).rounded_full().flex_none();
-    if failed {
-        d.bg(t::bad())
-    } else if running {
-        d.bg(t::accent()).animate_pulse()
-    } else {
-        d.bg(t::ok())
-    }
+fn tool_state_dot(item: ReadSignal<TimelineItem>) -> View {
+    view()
+        .size(px(7.0))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .child(when(
+            move || {
+                let it = item.get();
+                tool_is_running(&it) && !tool_is_failed(&it)
+            },
+            || {
+                view()
+                    .size(px(7.0))
+                    .rounded_full()
+                    .bg(t::accent())
+                    .animate_pulse()
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || {
+                let it = item.get();
+                !tool_is_running(&it) || tool_is_failed(&it)
+            },
+            move || {
+                view()
+                    .size(px(7.0))
+                    .rounded_full()
+                    .bg(move || {
+                        if tool_is_failed(&item.get()) {
+                            t::bad()
+                        } else {
+                            t::ok()
+                        }
+                    })
+                    .into_element()
+            },
+        ))
 }
 
 fn gate_strip(st: Store) -> AnyElement {
@@ -853,7 +970,7 @@ fn gate_strip(st: Store) -> AnyElement {
                     move || st_items.ledger.get().open_gates,
                     |g: &Gate| g.id.clone(),
                     move |g: ReadSignal<Gate>, _| -> AnyElement {
-                        gate_card(st_rows.clone(), &g.get()).into_element()
+                        gate_card(st_rows.clone(), g).into_element()
                     },
                 ))
                 .child(when(
@@ -877,7 +994,7 @@ fn gate_strip(st: Store) -> AnyElement {
                                 move || st_ci.ledger.get().child_open_gates,
                                 |g: &Gate| g.id.clone(),
                                 move |g: ReadSignal<Gate>, _| -> AnyElement {
-                                    gate_card(st_cr.clone(), &g.get()).into_element()
+                                    gate_card(st_cr.clone(), g).into_element()
                                 },
                             ))
                             .into_element()
@@ -888,22 +1005,24 @@ fn gate_strip(st: Store) -> AnyElement {
     .into_element()
 }
 
-pub fn gate_card(st: Store, gate: &Gate) -> View {
-    let g = gate.clone();
-    let m = motion().entering(MotionPreset::FadeInDown);
-
-    let risk_tone = match g.risk_class.as_str() {
+fn gate_risk_tone(risk_class: &str) -> &'static str {
+    match risk_class {
         "high" | "critical" => "bad",
         "medium" => "warn",
         _ => "accent",
-    };
-    let risk_label = match g.risk_class.as_str() {
+    }
+}
+
+fn gate_risk_label(risk_class: &str) -> &'static str {
+    match risk_class {
         "high" => "高风险操作",
         "critical" => "严重风险操作",
         "medium" => "中风险操作",
         _ => "需要人工审批",
-    };
+    }
+}
 
+fn ordered_gate_choices(g: &Gate) -> Vec<GateChoice> {
     let mut choices = g.choices.clone();
     if choices.is_empty() {
         choices = vec![
@@ -923,62 +1042,14 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
             choices.insert(0, rc);
         }
     }
+    choices
+}
 
-    let mut btns: Vec<AnyElement> = Vec::new();
-    for (i, ch) in choices.iter().enumerate() {
-        let choice_id = ch.id.clone();
-        let label = if ch.label.is_empty() {
-            ch.id.clone()
-        } else {
-            ch.label.clone()
-        };
-        let low = format!("{}{}", ch.id, label).to_lowercase();
-        let is_deny = low.contains('拒') || low.contains("deny") || low.contains("reject");
-        let kind = if is_deny {
-            k::BtnKind::Danger
-        } else if i == 0 {
-            k::BtnKind::Primary
-        } else {
-            k::BtnKind::Secondary
-        };
-        let st_b = st.clone();
-        let g_id = g.id.clone();
-        let digest = g.action_digest.clone();
-        let rev = g.revision;
-        let gid_for_tid = g.id.clone();
-        let chid_for_tid = choice_id.clone();
-        btns.push(
-            k::btn(
-                label,
-                kind,
-                &format!("gate-{gid_for_tid}-{chid_for_tid}"),
-                move || {
-                    if st_b.busy_gate.get() == g_id {
-                        return;
-                    }
-                    let note = st_b.gate_note_signal(&g_id).get();
-                    st_b.resolve_gate_with_note(&g_id, &choice_id, &digest, rev, &note);
-                },
-            )
-            .into_element(),
-        );
-    }
-
+pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
+    let m = motion().entering(MotionPreset::FadeInDown);
     let st_badge = st.clone();
-    let gid_badge = g.id.clone();
-    let summary = g.summary.clone();
-    let show_note_input = matches!(g.kind.as_str(), "input_request" | "verify_required");
-    let note_sig_field = st.gate_note_signal(&g.id);
-    let note_placeholder = if g.kind == "verify_required" {
-        "在此输入验收命令（每行一条，如 cargo test 或 ./verify.sh），然后点击「补充命令后重验」"
-    } else {
-        "在此输入回复文本后点击「提交输入」（留空则使用预填内容）"
-    };
-    let title = if g.title.is_empty() {
-        "门禁审批请求".to_string()
-    } else {
-        g.title.clone()
-    };
+    let st_note = st.clone();
+    let st_btns = st.clone();
 
     card()
         .w_full()
@@ -999,48 +1070,126 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(k::pill(risk_label.to_string(), risk_tone))
+                        .child(k::pill_dynamic(
+                            move || k::sh(gate_risk_label(&gate.get().risk_class)),
+                            move || gate_risk_tone(&gate.get().risk_class),
+                        ))
                         .child(
-                            text(k::sh(title))
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(t::text()),
+                            text(move || {
+                                let t = gate.get().title;
+                                k::sh(if t.is_empty() {
+                                    "门禁审批请求".to_string()
+                                } else {
+                                    t
+                                })
+                            })
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t::text()),
                         ),
                 )
-                .child(k::mono_label(
-                    format!("rev {} · {}", g.revision, short_digest(&g.action_digest)),
-                    10.0,
-                    t::text_muted(),
-                )),
-        )
-        .when(!summary.is_empty(), |v| {
-            v.child(
-                k::well().w_full().px(px(11.0)).py(px(8.0)).child(
-                    text(k::sh(summary))
-                        .text_size(px(12.0))
-                        .font_family("SF Mono, Menlo, monospace")
-                        .text_color(t::code_fg())
-                        .select_text(),
+                .child(
+                    text(move || {
+                        let g = gate.get();
+                        k::sh(format!(
+                            "rev {} · {}",
+                            g.revision,
+                            short_digest(&g.action_digest)
+                        ))
+                    })
+                    .text_size(px(10.0))
+                    .text_color(t::text_muted())
+                    .font_family("SF Mono, Menlo, monospace"),
                 ),
-            )
-        })
-        .when(show_note_input, move |v| {
-            v.child(k::text_field(
-                note_sig_field,
-                note_placeholder,
-                &format!("input-gate-note-{}", g.id),
-                true,
-                54.0,
-            ))
-        })
+        )
+        .child(when(
+            move || !gate.get().summary.is_empty(),
+            move || {
+                k::well()
+                    .w_full()
+                    .px(px(11.0))
+                    .py(px(8.0))
+                    .child(
+                        text(move || k::sh(gate.get().summary))
+                            .text_size(px(12.0))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::code_fg())
+                            .select_text(),
+                    )
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || matches!(gate.get().kind.as_str(), "input_request" | "verify_required"),
+            move || {
+                let g = gate.get();
+                let note_sig_field = st_note.gate_note_signal(&g.id);
+                let note_placeholder = if g.kind == "verify_required" {
+                    "在此输入验收命令（每行一条，如 cargo test 或 ./verify.sh），然后点击「补充命令后重验」"
+                } else {
+                    "在此输入回复文本后点击「提交输入」（留空则使用预填内容）"
+                };
+                k::text_field(
+                    note_sig_field,
+                    note_placeholder,
+                    &format!("input-gate-note-{}", g.id),
+                    true,
+                    54.0,
+                )
+                .into_element()
+            },
+        ))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(view().flex_row().items_center().gap(px(8.0)).children(btns))
+                .child(
+                    view().flex_row().items_center().gap(px(8.0)).child(each(
+                        move || ordered_gate_choices(&gate.get()),
+                        |ch: &GateChoice| ch.id.clone(),
+                        move |ch: ReadSignal<GateChoice>, idx: ReadSignal<usize>| -> AnyElement {
+                            let c0 = ch.get();
+                            let g0 = gate.get();
+                            let label = if c0.label.is_empty() {
+                                c0.id.clone()
+                            } else {
+                                c0.label.clone()
+                            };
+                            let low = format!("{}{}", c0.id, label).to_lowercase();
+                            let is_deny = low.contains('拒')
+                                || low.contains("deny")
+                                || low.contains("reject");
+                            let kind = if is_deny {
+                                k::BtnKind::Danger
+                            } else if idx.get() == 0 {
+                                k::BtnKind::Primary
+                            } else {
+                                k::BtnKind::Secondary
+                            };
+                            let st_b = st_btns.clone();
+                            let tid = format!("gate-{}-{}", g0.id, c0.id);
+                            k::btn(label, kind, &tid, move || {
+                                let g = gate.get();
+                                let cid = ch.get().id;
+                                if st_b.busy_gate.get() == g.id {
+                                    return;
+                                }
+                                let note = st_b.gate_note_signal(&g.id).get();
+                                st_b.resolve_gate_with_note(
+                                    &g.id,
+                                    &cid,
+                                    &g.action_digest,
+                                    g.revision,
+                                    &note,
+                                );
+                            })
+                            .into_element()
+                        },
+                    )),
+                )
                 .child(when(
-                    move || st_badge.busy_gate.get() == gid_badge,
+                    move || st_badge.busy_gate.get() == gate.get().id,
                     || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
                 )),
         )

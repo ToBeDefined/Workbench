@@ -57,20 +57,41 @@ pub fn reduce_push_batch(
                 let tid = data.get("taskId").and_then(Value::as_str).unwrap_or("");
                 if !selected_id.is_empty()
                     && tid == selected_id
-                    && matches!(kind, "agent_message" | "task_done" | "task_failed")
+                    && matches!(
+                        kind,
+                        "agent_message"
+                            | "task_done"
+                            | "task_failed"
+                            | "task_cancelled"
+                            | "task_canceled"
+                            | "workspace_failed"
+                    )
                 {
+                    out.text_delta.clear();
                     out.clear_stream = true;
                 }
             }
             "workstation_hub_push" => {
                 if let Some(topic) = data.get("_topic").and_then(Value::as_str) {
                     if let Some(tid) = topic.strip_prefix("task_stream:") {
-                        if tid == selected_id
-                            && !selected_id.is_empty()
-                            && data.get("kind").and_then(Value::as_str) == Some("text_delta")
-                        {
-                            if let Some(txt) = data.get("text").and_then(Value::as_str) {
-                                out.text_delta.push_str(txt);
+                        if tid == selected_id && !selected_id.is_empty() {
+                            match data.get("kind").and_then(Value::as_str) {
+                                Some("text_delta") => {
+                                    if let Some(txt) = data.get("text").and_then(Value::as_str) {
+                                        out.text_delta.push_str(txt);
+                                    }
+                                }
+                                Some(
+                                    "stream_end"
+                                    | "turn_end"
+                                    | "turn_settled"
+                                    | "turn_completed"
+                                    | "turn_error",
+                                ) => {
+                                    out.text_delta.clear();
+                                    out.clear_stream = true;
+                                }
+                                _ => {}
                             }
                         }
                         continue;
@@ -80,12 +101,24 @@ pub fn reduce_push_batch(
             }
             ch if ch.starts_with("workstation_stream:") => {
                 let ch_tid = ch.trim_start_matches("workstation_stream:");
-                if ch_tid == selected_id
-                    && !selected_id.is_empty()
-                    && data.get("kind").and_then(Value::as_str) == Some("text_delta")
-                {
-                    if let Some(txt) = data.get("text").and_then(Value::as_str) {
-                        out.text_delta.push_str(txt);
+                if ch_tid == selected_id && !selected_id.is_empty() {
+                    match data.get("kind").and_then(Value::as_str) {
+                        Some("text_delta") => {
+                            if let Some(txt) = data.get("text").and_then(Value::as_str) {
+                                out.text_delta.push_str(txt);
+                            }
+                        }
+                        Some(
+                            "stream_end"
+                            | "turn_end"
+                            | "turn_settled"
+                            | "turn_completed"
+                            | "turn_error",
+                        ) => {
+                            out.text_delta.clear();
+                            out.clear_stream = true;
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -224,6 +257,44 @@ mod tests {
             &mut seq,
         );
         assert!(!other_task.clear_stream);
+    }
+
+    #[test]
+    fn stream_end_on_task_stream_clears_stream_and_respects_batch_order() {
+        let mut seq = 0;
+        let ended = reduce_push_batch(
+            vec![
+                (
+                    "workstation_stream:task_A".to_string(),
+                    json!({"kind": "text_delta", "text": "stale chunk"}),
+                ),
+                (
+                    "workstation_stream:task_A".to_string(),
+                    json!({"kind": "stream_end", "reason": "turn_settled"}),
+                ),
+            ],
+            "task_A",
+            &mut seq,
+        );
+        assert!(ended.clear_stream);
+        assert!(ended.text_delta.is_empty());
+
+        let next_turn = reduce_push_batch(
+            vec![
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "task_stream:task_A", "kind": "stream_end", "reason": "turn_settled"}),
+                ),
+                (
+                    "workstation_hub_push".to_string(),
+                    json!({"_topic": "task_stream:task_A", "kind": "text_delta", "text": "fresh"}),
+                ),
+            ],
+            "task_A",
+            &mut seq,
+        );
+        assert!(next_turn.clear_stream);
+        assert_eq!(next_turn.text_delta, "fresh");
     }
 
     #[test]
