@@ -33,7 +33,9 @@ impl Store {
                     let has_sel = !st.selected_id.get().is_empty();
                     let sel_exists =
                         has_sel && ov.missions.iter().any(|m| m.id == st.selected_id.get());
+                    let open_gates = ov.stats.open_gates.max(0) as usize;
                     st.overview.set(ov);
+                    st.set_dock_badge(open_gates);
                     if !has_sel || (!sel_exists && st.active_tab.get() == "task") {
                         let missions = &st.overview.get().missions;
                         if let Some(pick) = missions
@@ -53,6 +55,7 @@ impl Store {
                 }
                 Err(e) => {
                     st.connected.set(false);
+                    st.set_dock_badge(0);
                     if st.last_conn_error.get().is_empty() {
                         st.last_conn_error.set(e.to_string());
                     }
@@ -115,6 +118,48 @@ impl Store {
                 }
             },
         );
+    }
+
+    pub fn set_dock_badge(&self, count: usize) {
+        self.infra.notifier.set_dock_badge(count);
+    }
+
+    pub(super) fn enrich_notification_body(
+        ov: &Overview,
+        ev: &crate::store_logic::PushNotificationEvent,
+    ) -> String {
+        if ev.reason == "gate_opened" && !ev.gate_id.is_empty() {
+            if let Some(gate) = ov.open_gates.iter().find(|g| g.id == ev.gate_id) {
+                if !gate.title.trim().is_empty() {
+                    return gate.title.clone();
+                }
+            }
+        }
+        if !ev.task_id.is_empty() {
+            if let Some(mission) = ov.missions.iter().find(|m| m.id == ev.task_id) {
+                if !mission.title.trim().is_empty() {
+                    return format!("{} · {}", mission.title, ev.body);
+                }
+            }
+        }
+        ev.body.clone()
+    }
+
+    pub fn jump_to_first_pending_gate(&self) {
+        let ov = self.overview.get();
+        let target_id = ov
+            .missions
+            .iter()
+            .find(|m| m.status == "waiting_gate")
+            .map(|m| m.id.clone())
+            .or_else(|| {
+                ov.open_gates
+                    .iter()
+                    .find_map(|g| g.task_id.clone().filter(|id| !id.is_empty()))
+            });
+        if let Some(id) = target_id {
+            self.select_task(&id);
+        }
     }
 
     pub fn select_task(&self, task_id: &str) {
