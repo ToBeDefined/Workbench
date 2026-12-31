@@ -20,7 +20,6 @@ path = "src/main.rs"
 [dependencies]
 workstation-desktop-core = { path = "crates/workstation-desktop-core" }
 workstation-domain = { path = "../../native/crates/workstation-domain" }
-workstation-protocol = { path = "../../native/crates/workstation-protocol" }
 nsh-core = { version = "=0.11.1", default-features = false, features = ["svg"] }
 nsh-base = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "term"] }
 nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "term", "svg"] }

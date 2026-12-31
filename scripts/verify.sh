@@ -15,8 +15,8 @@ usage() {
 Usage: bash scripts/verify.sh [OPTIONS]
 
 Options:
-  --ci              Run headless CI verification (stages 1-6; skips Stage 7 Tern plugin verification)
-  --skip-tern       Skip Stage 7 Tern Luau plugin verification
+  --ci              Run headless CI verification (stages 1-7; skips Stage 8 Tern plugin verification)
+  --skip-tern       Skip Stage 8 Tern Luau plugin verification
   --update-schemas  Update contracts/workstation-server-schemas.json instead of checking for drift
   -h, --help        Show this help message
 EOF
@@ -65,17 +65,26 @@ if [ "$CI_MODE" -eq 1 ]; then
   CARGO_LOCKED="--locked"
 fi
 
-echo "==> [1/7] Architecture & layering guards (Cargo tree purity, View/Signal boundary, thin RPC arms, unified events)"
+echo "==> [1/8] Architecture & layering guards (Cargo tree purity, View/Signal boundary, thin RPC arms, unified events)"
 bash "$REPO/scripts/architecture-guard.sh"
 
-echo "==> [2/7] cargo build workstation-server + workstation + workstation-stdio-bridge"
+echo "==> [2/8] Rust formatting & Clippy lint gates (native/ and apps/desktop/)"
+cargo fmt --manifest-path native/Cargo.toml --all -- --check
+cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
+cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets ${CARGO_LOCKED:+$CARGO_LOCKED} -- -D warnings
+(
+  cd apps/desktop
+  cargo clippy --workspace --all-targets ${CARGO_LOCKED:+$CARGO_LOCKED} -- -D warnings
+)
+
+echo "==> [3/8] cargo build workstation-server + workstation + workstation-stdio-bridge"
 cargo build --manifest-path native/Cargo.toml -p workstation-server ${CARGO_LOCKED:+$CARGO_LOCKED}
 cargo build --manifest-path native/Cargo.toml -p workstation-server --bins ${CARGO_LOCKED:+$CARGO_LOCKED}
 
-echo "==> [3/7] cargo test native workspace (native crates unit tests + workstation-server integration suites)"
+echo "==> [4/8] cargo test native workspace (native crates unit tests + workstation-server integration suites)"
 cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED:+$CARGO_LOCKED} -- --test-threads=4
 
-echo "==> [4/7] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
+echo "==> [5/8] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
 if cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED:+$CARGO_LOCKED} --edges normal | grep -qiE 'quickjs|nsh-js'; then
   echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
   exit 1
@@ -89,7 +98,7 @@ fi
   WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace ${CARGO_LOCKED:+$CARGO_LOCKED} -- --test-threads=1
 )
 
-echo "==> [5/7] Build Workstation.app (pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
+echo "==> [6/8] Build Workstation.app (pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
 bash apps/desktop/scripts/build-app.sh "$REPO/dist/desktop"
 APP_DIR="$REPO/dist/desktop/Workstation.app"
 codesign --verify --verbose=1 "$APP_DIR"
@@ -112,7 +121,7 @@ SELF_OUT="$("$APP_DIR/Contents/MacOS/Workstation" --self-test --server-socket "$
 echo "  .app --self-test output: $SELF_OUT"
 echo "$SELF_OUT" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['ok'] and d['engine']=='rust-workstation-server' and 'NSH' in d.get('ui','')"
 
-echo "==> [6/7] Rust workstation CLI over UDS + schema export check + cross-client sync via CLI"
+echo "==> [7/8] Rust workstation CLI over UDS + schema export check + cross-client sync via CLI"
 "$BINS/workstation" --socket "$SOCK" doctor | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'checks' in d"
 "$BINS/workstation" --socket "$SOCK" launch --goal "CLI smoke task" --no-start | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['mode']=='autonomy' and d['taskId']"
 "$BINS/workstation" --socket "$SOCK" overview | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['missions']"
@@ -136,12 +145,12 @@ fi
 
 if [ "$SKIP_TERN" -eq 1 ]; then
   if [ "$CI_MODE" -eq 1 ]; then
-    echo "==> [7/7] Skipping Tern Luau plugin verification (--ci)"
+    echo "==> [8/8] Skipping Tern Luau plugin verification (--ci)"
   else
-    echo "==> [7/7] Skipping Tern Luau plugin verification (--skip-tern)"
+    echo "==> [8/8] Skipping Tern Luau plugin verification (--skip-tern)"
   fi
 else
-  echo "==> [7/7] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
+  echo "==> [8/8] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
   for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec a11y_spec; do
     python3 clients/tern-plugin/scripts/verify.py --unit "tests/${spec}.luau" 2>&1 | grep -E "^unit OK"
   done

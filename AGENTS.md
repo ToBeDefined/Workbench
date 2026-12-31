@@ -22,6 +22,8 @@ Guidance for contributors and coding agents working in the **Workstation** repos
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
+Both Rust workspaces pin `channel = "stable"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in their respective `rust-toolchain.toml` files (`native/rust-toolchain.toml` and `apps/desktop/rust-toolchain.toml`).
+
 ## Prerequisites & Zero-Node Rule
 
 - Production builds, hooks, and verification require **no Node.js, npm, or third-party hook managers**.
@@ -51,17 +53,18 @@ Run these before committing or opening a pull request:
 
 ```bash
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
+make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
 make test           # Build + architecture guards + workspace tests + Tern plugin smoke
-make verify         # Run full 7-stage offline verification suite (scripts/verify.sh; check-only schema diff)
+make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
 ```
 
 Additional verification flags on `scripts/verify.sh`:
 
 ```bash
-bash scripts/verify.sh --ci              # Headless CI parity (stages 1-6; skips Stage 7 Tern verification)
-bash scripts/verify.sh --skip-tern       # Run stages 1-6 locally when Tern is not installed
+bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7; skips Stage 8 Tern verification)
+bash scripts/verify.sh --skip-tern       # Run stages 1-7 locally when Tern is not installed
 bash scripts/verify.sh --update-schemas  # Write updated RPC schemas to contracts/workstation-server-schemas.json
 ```
 
@@ -82,6 +85,8 @@ Every job in `.github/workflows/ci.yml` (`native-ci`, running on `macos-15`) map
 ### Job 1: `rust-server-and-native`
 
 ```bash
+cargo fmt --manifest-path native/Cargo.toml --all -- --check
+cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
 cargo test --manifest-path native/Cargo.toml --workspace --locked
 cargo build --manifest-path native/Cargo.toml -p workstation-server --bins --locked
 ```
@@ -89,17 +94,25 @@ cargo build --manifest-path native/Cargo.toml -p workstation-server --bins --loc
 ### Job 2: `nsh-desktop-app`
 
 ```bash
-# 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
+# 1. Check formatting and lint desktop workspace
+(
+  cd apps/desktop
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+)
+
+# 2. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
 cargo fetch --manifest-path native/Cargo.toml --locked
 cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-# 2. Run headless offline CI verification (stages 1-6; skips Stage 7 Tern verification)
+# 3. Run headless offline CI verification (stages 1-7; skips Stage 8 Tern verification)
 bash scripts/verify.sh --ci
 ```
 
 ## Guardrails for Coding Agents
 
 - Run `make fmt` and `make lint` before pushing changes, and run the CI parity commands above for every workspace you touch.
+- Do **not** silence real Clippy defects (such as `clippy::never_loop` or `clippy::await_holding_lock`) with `#[allow(...)]` attributes or global lint disables.
 - Do **not** skip hooks (`--no-verify`) or weaken checks in `.githooks/pre-commit`, `scripts/verify.sh`, `scripts/architecture-guard.sh`, or `.github/workflows/ci.yml`.
 - Preserve clean-architecture boundaries enforced by `scripts/architecture-guard.sh` (pure domain/application/desktop-core crates, thin RPC arms, zero WebView/QuickJS in desktop).
 - Follow the `Workstation` naming convention documented at the top of `README.md`.

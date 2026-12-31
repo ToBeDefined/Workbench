@@ -61,10 +61,10 @@ fn count_threads_named(prefix: &str) -> usize {
     };
     let mut count = 0;
     for entry in entries.flatten() {
-        if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) {
-            if comm.trim().starts_with(prefix) {
-                count += 1;
-            }
+        if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm"))
+            && comm.trim().starts_with(prefix)
+        {
+            count += 1;
         }
     }
     count
@@ -226,7 +226,10 @@ fn SwitchTestRoot() -> impl IntoElement {
 
 #[test]
 fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
-    let tmp_home = std::env::temp_dir().join(format!("workstation-nsh-switch-home-{}", std::process::id()));
+    let tmp_home = std::env::temp_dir().join(format!(
+        "workstation-nsh-switch-home-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&tmp_home);
     std::fs::create_dir_all(&tmp_home).unwrap();
     let orig_home = std::env::var("HOME").ok();
@@ -235,7 +238,10 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
         std::env::set_var("HOME", &tmp_home);
         std::env::set_var(
             "WORKSTATION_CORE_SOCKET",
-            format!("/tmp/workstation-nsh-switch-none-{}.sock", std::process::id()),
+            format!(
+                "/tmp/workstation-nsh-switch-none-{}.sock",
+                std::process::id()
+            ),
         );
     }
     spy_closed_counter().store(0, Ordering::SeqCst);
@@ -315,7 +321,8 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
 #[test]
 fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surface_inline() {
     let (_guard, live_sock, port, cert) = spawn_wss_server("banner-doc-wss");
-    let tmp_home = std::env::temp_dir().join(format!("workstation-nsh-rec-home-{}", std::process::id()));
+    let tmp_home =
+        std::env::temp_dir().join(format!("workstation-nsh-rec-home-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp_home);
     std::fs::create_dir_all(&tmp_home).unwrap();
     let orig_home = std::env::var("HOME").ok();
@@ -475,7 +482,10 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
 
 #[test]
 fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
-    let tmp_home = std::env::temp_dir().join(format!("workstation-nsh-persist-home-{}", std::process::id()));
+    let tmp_home = std::env::temp_dir().join(format!(
+        "workstation-nsh-persist-home-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&tmp_home);
     let repo_alpha = tmp_home.join("repo-alpha");
     let repo_beta = tmp_home.join("repo-beta");
@@ -536,8 +546,7 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
     app.press("id:composer-repo-1")
         .expect("select repo-beta from composer picker");
     advance(&mut app, 150);
-    app.press("id:btn-cancel-composer")
-        .expect("close composer");
+    app.press("id:btn-cancel-composer").expect("close composer");
     advance(&mut app, 300);
 
     // Omnibar also shows recent-repository picker chips.

@@ -18,10 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
+      - name: Check native Rust formatting
+        run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
+      - name: Lint native workspace with Clippy
+        run: cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
       - name: Build and test native crates and workstation-server
         run: cargo test --manifest-path native/Cargo.toml --workspace --locked
       - name: Build workstation-server binary for desktop integration tests
@@ -40,12 +44,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             native
             apps/desktop
+      - name: Check desktop Rust formatting
+        run: |
+          cd apps/desktop
+          cargo fmt --all -- --check
+      - name: Lint desktop workspace with Clippy
+        run: |
+          cd apps/desktop
+          cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Download workstation-server binary
         uses: actions/download-artifact@v4
         with:
@@ -57,5 +69,5 @@ jobs:
         run: |
           cargo fetch --manifest-path native/Cargo.toml --locked
           cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
-      - name: Run offline CI verification (stages 1-6)
+      - name: Run offline CI verification (stages 1-7)
         run: bash scripts/verify.sh --ci

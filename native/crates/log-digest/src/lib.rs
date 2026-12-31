@@ -1,7 +1,7 @@
 use aho_corasick::AhoCorasick;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -129,8 +129,22 @@ fn prefilter() -> &'static AhoCorasick {
     static AC: OnceLock<AhoCorasick> = OnceLock::new();
     AC.get_or_init(|| {
         AhoCorasick::new([
-            "error", "Error", "warning", "warning:", "FAIL", "fail", "✕", "✗", "✘", "XCTAssert", "AssertionError",
-            "Exception", "exception", "e: file://", "w: file://", "at ",
+            "error",
+            "Error",
+            "warning",
+            "warning:",
+            "FAIL",
+            "fail",
+            "✕",
+            "✗",
+            "✘",
+            "XCTAssert",
+            "AssertionError",
+            "Exception",
+            "exception",
+            "e: file://",
+            "w: file://",
+            "at ",
         ])
         .expect("aho-corasick prefilter build")
     })
@@ -143,17 +157,23 @@ fn re_m1() -> &'static Regex {
 
 fn re_mkotlin() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?i)^(e|w):\s+file://([^\s:]+):?\s*\((\d+)(?:,\s*(\d+))?\)[:\s]+(.+)").unwrap())
+    R.get_or_init(|| {
+        Regex::new(r"(?i)^(e|w):\s+file://([^\s:]+):?\s*\((\d+)(?:,\s*(\d+))?\)[:\s]+(.+)").unwrap()
+    })
 }
 
 fn re_mplain() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?:^|\s)\*{0,3}(error|fatal error|Error)\*{0,3}:\s*(.+)").unwrap())
+    R.get_or_init(|| {
+        Regex::new(r"(?:^|\s)\*{0,3}(error|fatal error|Error)\*{0,3}:\s*(.+)").unwrap()
+    })
 }
 
 fn re_f1() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?i)^\s*(?:FAIL|✕|✗|✘|FAILED)\s+(?:.*\s)?([^:]+):\s*(.+)").unwrap())
+    R.get_or_init(|| {
+        Regex::new(r"(?i)^\s*(?:FAIL|✕|✗|✘|FAILED)\s+(?:.*\s)?([^:]+):\s*(.+)").unwrap()
+    })
 }
 
 fn re_f2() -> &'static Regex {
@@ -198,7 +218,20 @@ fn norm_res() -> &'static Vec<Regex> {
 
 pub fn normalize_log_line_for_signature(line: &str) -> String {
     let mut s = line.to_string();
-    let reps = ["<TS>", "<TIME>", "<TMP>", "<TMP>", "", "<HOME>", "${1}:<LINE>", "line <LINE>", "<UUID>", "<HEX>", "<HEX>", " "];
+    let reps = [
+        "<TS>",
+        "<TIME>",
+        "<TMP>",
+        "<TMP>",
+        "",
+        "<HOME>",
+        "${1}:<LINE>",
+        "line <LINE>",
+        "<UUID>",
+        "<HEX>",
+        "<HEX>",
+        " ",
+    ];
     for (re, rep) in norm_res().iter().zip(reps.iter()) {
         s = re.replace_all(&s, *rep).into_owned();
     }
@@ -213,9 +246,14 @@ fn extract_code(message: &str) -> Option<String> {
         return Some(cleaned.to_string());
     }
     if cleaned.len() >= 4 {
-        let split = cleaned.find(|c: char| c.is_ascii_digit()).unwrap_or(cleaned.len());
+        let split = cleaned
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(cleaned.len());
         let (letters, digits) = cleaned.split_at(split);
-        if letters.len() >= 1 && letters.bytes().all(|b| b.is_ascii_uppercase()) && digits.len() >= 3 {
+        if !letters.is_empty()
+            && letters.bytes().all(|b| b.is_ascii_uppercase())
+            && digits.len() >= 3
+        {
             return Some(cleaned.to_string());
         }
     }
@@ -243,7 +281,13 @@ fn extract_top_stack_symbol(line: &str) -> Option<String> {
         }
     }
     // Swift stack frame like `3   MyApp  0x000000010...  Foo.bar() + 40`
-    if t.starts_with('#') || t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && t.contains(" 0x") {
+    if t.starts_with('#')
+        || t.chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
+            && t.contains(" 0x")
+    {
         let parts: Vec<&str> = t.split_whitespace().collect();
         for p in parts {
             if p.contains('.') && !p.starts_with("0x") {
@@ -255,7 +299,11 @@ fn extract_top_stack_symbol(line: &str) -> Option<String> {
 }
 
 /// Bounded line reader that never allocates beyond max_line_bytes even for a multi-hundred-MB single line.
-fn read_bounded_line<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>, max_bytes: usize) -> io::Result<(bool, bool, u64)> {
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> io::Result<(bool, bool, u64)> {
     buf.clear();
     let mut consumed_total: u64 = 0;
     let mut found_any = false;
@@ -276,7 +324,11 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>, max_bytes: u
         if append_len > 0 {
             buf.extend_from_slice(&available[..append_len]);
         }
-        let consume_len = if let Some(pos) = nl_pos { pos + 1 } else { available.len() };
+        let consume_len = if let Some(pos) = nl_pos {
+            pos + 1
+        } else {
+            available.len()
+        };
         consumed_total += consume_len as u64;
         found_any = true;
         ended_with_newline = nl_pos.is_some();
@@ -312,13 +364,14 @@ pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDige
     let mut line_buf: Vec<u8> = Vec::with_capacity(4096);
 
     loop {
-        let (has_data, nl, consumed) = match read_bounded_line(&mut reader, &mut line_buf, limits.max_line_bytes) {
-            Ok(r) => r,
-            Err(e) => {
-                io_error = Some(e.to_string());
-                break;
-            }
-        };
+        let (has_data, nl, consumed) =
+            match read_bounded_line(&mut reader, &mut line_buf, limits.max_line_bytes) {
+                Ok(r) => r,
+                Err(e) => {
+                    io_error = Some(e.to_string());
+                    break;
+                }
+            };
         if !has_data {
             break;
         }
@@ -353,9 +406,19 @@ pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDige
             if let Some(c) = re_m1().captures(line) {
                 skip_failure_block = true;
                 let file = c.get(1).map(|m| m.as_str()).unwrap_or("");
-                let ln = c.get(2).and_then(|m| m.as_str().parse::<u64>().ok()).unwrap_or(1);
-                let sev_raw = c.get(4).map(|m| m.as_str().to_lowercase()).unwrap_or_default();
-                let msg = c.get(5).map(|m| m.as_str().trim()).unwrap_or("").to_string();
+                let ln = c
+                    .get(2)
+                    .and_then(|m| m.as_str().parse::<u64>().ok())
+                    .unwrap_or(1);
+                let sev_raw = c
+                    .get(4)
+                    .map(|m| m.as_str().to_lowercase())
+                    .unwrap_or_default();
+                let msg = c
+                    .get(5)
+                    .map(|m| m.as_str().trim())
+                    .unwrap_or("")
+                    .to_string();
                 let sev = if sev_raw == "error" {
                     "error"
                 } else if sev_raw == "warning" {
@@ -388,42 +451,59 @@ pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDige
             }
 
             // 2) Kotlin `e: file://...` (TS mKotlin, continues to next line on match).
-            if !skip_failure_block {
-                if let Some(c) = re_mkotlin().captures(line) {
-                    skip_failure_block = true;
-                    let sev = if c.get(1).map(|m| m.as_str().eq_ignore_ascii_case("e")).unwrap_or(false) { "error" } else { "warning" };
-                    let file = c.get(2).map(|m| m.as_str()).unwrap_or("");
-                    let ln = c.get(3).and_then(|m| m.as_str().parse::<u64>().ok()).unwrap_or(1);
-                    let msg = c.get(5).map(|m| m.as_str().trim()).unwrap_or("").to_string();
-                    let code = extract_code(&msg);
-                    if sev == "error" {
-                        error_count += 1;
-                        register_root_cause(&code, &msg, file, &mut root_map, &mut root_causes);
-                        if !first_error_captured {
-                            was_first_error_line = true;
-                            first_error_captured = true;
-                            first_error_context.before = pre_error_ring.iter().cloned().collect();
-                            first_error_context.line = line.to_string();
-                        }
-                    } else {
-                        warning_count += 1;
+            if !skip_failure_block && let Some(c) = re_mkotlin().captures(line) {
+                skip_failure_block = true;
+                let sev = if c
+                    .get(1)
+                    .map(|m| m.as_str().eq_ignore_ascii_case("e"))
+                    .unwrap_or(false)
+                {
+                    "error"
+                } else {
+                    "warning"
+                };
+                let file = c.get(2).map(|m| m.as_str()).unwrap_or("");
+                let ln = c
+                    .get(3)
+                    .and_then(|m| m.as_str().parse::<u64>().ok())
+                    .unwrap_or(1);
+                let msg = c
+                    .get(5)
+                    .map(|m| m.as_str().trim())
+                    .unwrap_or("")
+                    .to_string();
+                let code = extract_code(&msg);
+                if sev == "error" {
+                    error_count += 1;
+                    register_root_cause(&code, &msg, file, &mut root_map, &mut root_causes);
+                    if !first_error_captured {
+                        was_first_error_line = true;
+                        first_error_captured = true;
+                        first_error_context.before = pre_error_ring.iter().cloned().collect();
+                        first_error_context.line = line.to_string();
                     }
-                    if diagnostics.len() < limits.max_diagnostics {
-                        diagnostics.push(LogDiagnostic {
-                            severity: sev.to_string(),
-                            file: Some(file.to_string()),
-                            line: Some(ln),
-                            message: msg,
-                            code,
-                        });
-                    }
+                } else {
+                    warning_count += 1;
+                }
+                if diagnostics.len() < limits.max_diagnostics {
+                    diagnostics.push(LogDiagnostic {
+                        severity: sev.to_string(),
+                        file: Some(file.to_string()),
+                        line: Some(ln),
+                        message: msg,
+                        code,
+                    });
                 }
             }
 
             // 3) Plain error (no continue in TS) + failure extraction (skipped only when TS continued).
             if !skip_failure_block {
                 if let Some(c) = re_mplain().captures(line) {
-                    let msg = c.get(2).map(|m| m.as_str().trim()).unwrap_or("").to_string();
+                    let msg = c
+                        .get(2)
+                        .map(|m| m.as_str().trim())
+                        .unwrap_or("")
+                        .to_string();
                     let code = extract_code(&msg);
                     error_count += 1;
                     register_root_cause(&code, &msg, "", &mut root_map, &mut root_causes);
@@ -446,31 +526,56 @@ pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDige
 
                 if failures.len() < limits.max_failures {
                     if let Some(c) = re_f1().captures(line) {
-                        let name = c.get(1).map(|m| m.as_str().trim()).unwrap_or("").to_string();
-                        let msg = c.get(2).map(|m| m.as_str().trim()).unwrap_or("").to_string();
-                        failures.push(LogFailure { name: Some(name), message: msg, file: None });
+                        let name = c
+                            .get(1)
+                            .map(|m| m.as_str().trim())
+                            .unwrap_or("")
+                            .to_string();
+                        let msg = c
+                            .get(2)
+                            .map(|m| m.as_str().trim())
+                            .unwrap_or("")
+                            .to_string();
+                        failures.push(LogFailure {
+                            name: Some(name),
+                            message: msg,
+                            file: None,
+                        });
                     } else if let Some(c) = re_f2().captures(line) {
-                        let msg = c.get(1).map(|m| m.as_str().trim()).unwrap_or("").to_string();
-                        failures.push(LogFailure { name: None, message: msg, file: None });
+                        let msg = c
+                            .get(1)
+                            .map(|m| m.as_str().trim())
+                            .unwrap_or("")
+                            .to_string();
+                        failures.push(LogFailure {
+                            name: None,
+                            message: msg,
+                            file: None,
+                        });
                     }
                 }
             }
 
-            if extra_markers.len() < 64 {
-                if line.contains("FAILURE:") || line.contains("What went wrong") || line.contains("FATAL EXCEPTION") || line.contains("Fatal exception") {
-                    extra_markers.push(line.chars().take(300).collect());
-                }
+            if extra_markers.len() < 64
+                && (line.contains("FAILURE:")
+                    || line.contains("What went wrong")
+                    || line.contains("FATAL EXCEPTION")
+                    || line.contains("Fatal exception"))
+            {
+                extra_markers.push(line.chars().take(300).collect());
             }
 
-            if exception_class.is_none() && (line.contains("Exception") || line.contains("Fatal exception") || line.contains("FATAL EXCEPTION")) {
-                if let Some(m) = re_exception_class().find(line) {
-                    exception_class = Some(m.as_str().to_string());
-                }
+            if exception_class.is_none()
+                && (line.contains("Exception")
+                    || line.contains("Fatal exception")
+                    || line.contains("FATAL EXCEPTION"))
+                && let Some(m) = re_exception_class().find(line)
+            {
+                exception_class = Some(m.as_str().to_string());
             }
             if top_stack_symbol.is_none() {
                 top_stack_symbol = extract_top_stack_symbol(line);
             }
-
         }
 
         if !was_first_error_line && !first_error_captured {
@@ -491,20 +596,30 @@ pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDige
     let sig_hash = compute_signature_hash(&diagnostics, &failures, &tail);
 
     let first_error = diagnostics.iter().find(|d| d.severity == "error");
-    let first_error_code = first_error.and_then(|d| d.code.clone()).or_else(|| root_causes.first().and_then(|r| r.code.clone()));
-    let first_error_file_relative = first_error.and_then(|d| d.file.as_ref()).map(|f| relative_tail(f, 3));
+    let first_error_code = first_error
+        .and_then(|d| d.code.clone())
+        .or_else(|| root_causes.first().and_then(|r| r.code.clone()));
+    let first_error_file_relative = first_error
+        .and_then(|d| d.file.as_ref())
+        .map(|f| relative_tail(f, 3));
 
     let summary = format!(
         "{error_count} errors, {warning_count} warnings, {} failures across {total_lines} lines{}{}",
         failures.len(),
         first_error
-            .map(|d| format!("; first: {}", d.message.chars().take(200).collect::<String>()))
+            .map(|d| format!(
+                "; first: {}",
+                d.message.chars().take(200).collect::<String>()
+            ))
             .unwrap_or_default(),
         failures
             .first()
             .map(|f| format!(
                 "; failure: {}{}",
-                f.name.as_ref().map(|n| format!("{n} - ")).unwrap_or_default(),
+                f.name
+                    .as_ref()
+                    .map(|n| format!("{n} - "))
+                    .unwrap_or_default(),
                 f.message.chars().take(160).collect::<String>()
             ))
             .unwrap_or_default(),
@@ -548,14 +663,22 @@ fn register_root_cause(
         groups.push(RootCauseGroup {
             signature: format!("E|{}|{}", code.as_deref().unwrap_or(""), norm),
             sample_message: msg.chars().take(240).collect(),
-            file: if file.is_empty() { None } else { Some(file.to_string()) },
+            file: if file.is_empty() {
+                None
+            } else {
+                Some(file.to_string())
+            },
             code: code.clone(),
             count: 1,
         });
     }
 }
 
-pub fn compute_signature_hash(diagnostics: &[LogDiagnostic], failures: &[LogFailure], tail: &[String]) -> String {
+pub fn compute_signature_hash(
+    diagnostics: &[LogDiagnostic],
+    failures: &[LogFailure],
+    tail: &[String],
+) -> String {
     let mut sig_parts: Vec<String> = Vec::new();
     for d in diagnostics.iter().filter(|d| d.severity == "error").take(8) {
         sig_parts.push(format!(
@@ -596,15 +719,20 @@ pub fn digest_text(text: &str, limits: DigestLimits) -> LogDigestResult {
     digest_reader(cursor, limits)
 }
 
-pub fn digest_file_streaming(path: &Path, max_bytes: Option<u64>, limits: DigestLimits) -> io::Result<LogDigestResult> {
+pub fn digest_file_streaming(
+    path: &Path,
+    max_bytes: Option<u64>,
+    limits: DigestLimits,
+) -> io::Result<LogDigestResult> {
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
     let mut skip_partial_first_line = false;
-    if let Some(mb) = max_bytes {
-        if mb > 0 && size > mb {
-            file.seek(SeekFrom::Start(size - mb))?;
-            skip_partial_first_line = true;
-        }
+    if let Some(mb) = max_bytes
+        && mb > 0
+        && size > mb
+    {
+        file.seek(SeekFrom::Start(size - mb))?;
+        skip_partial_first_line = true;
     }
     let mut reader = BufReader::with_capacity(64 * 1024, file);
     if skip_partial_first_line {
@@ -625,8 +753,15 @@ pub fn handle(params: &Value) -> Value {
         return serde_json::to_value(r).unwrap_or_else(|e| json!({ "error": e.to_string() }));
     }
 
-    if let Some(fp) = params.get("filePath").and_then(Value::as_str).or_else(|| params.get("file_path").and_then(Value::as_str)) {
-        let max_bytes = params.get("maxBytes").and_then(Value::as_u64).or_else(|| params.get("max_bytes").and_then(Value::as_u64));
+    if let Some(fp) = params
+        .get("filePath")
+        .and_then(Value::as_str)
+        .or_else(|| params.get("file_path").and_then(Value::as_str))
+    {
+        let max_bytes = params
+            .get("maxBytes")
+            .and_then(Value::as_u64)
+            .or_else(|| params.get("max_bytes").and_then(Value::as_u64));
         match digest_file_streaming(Path::new(fp), max_bytes, limits) {
             Ok(r) => serde_json::to_value(r).unwrap_or_else(|e| json!({ "error": e.to_string() })),
             Err(e) => json!({ "error": e.to_string(), "filePath": fp }),
@@ -658,7 +793,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(prefix: &str) -> std::path::PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let p = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", process_id()));
         fs::create_dir_all(&p).unwrap();
         p
@@ -673,7 +811,10 @@ mod tests {
             .args(["-o", "rss=", "-p", &std::process::id().to_string()])
             .output()
             .expect("ps rss query");
-        String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().unwrap_or(0)
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(0)
     }
 
     #[test]
@@ -689,30 +830,50 @@ mod tests {
         assert_eq!(r.error_count, 2);
         assert_eq!(r.warning_count, 0);
         assert_eq!(r.diagnostics.len(), 2);
-        assert_eq!(r.diagnostics[0].file.as_deref(), Some("/Users/alice/work/Sources/App/Foo.swift"));
+        assert_eq!(
+            r.diagnostics[0].file.as_deref(),
+            Some("/Users/alice/work/Sources/App/Foo.swift")
+        );
         assert_eq!(r.diagnostics[0].line, Some(12));
-        assert!(r.diagnostics.iter().any(|d| d.file.as_deref() == Some("/Users/alice/work/shared/src/Bar.kt")));
-        assert!(r.failures.iter().any(|f| f.name.as_deref() == Some("AppTests.testLogin")));
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.file.as_deref() == Some("/Users/alice/work/shared/src/Bar.kt"))
+        );
+        assert!(
+            r.failures
+                .iter()
+                .any(|f| f.name.as_deref() == Some("AppTests.testLogin"))
+        );
         assert!(r.extra_markers.iter().any(|m| m.contains("FAILURE:")));
         assert_eq!(r.signature_hash.len(), 64);
     }
 
     #[test]
     fn root_import_error_plus_500_cascades_reports_one_group_and_count_501() {
-        let mut s = String::from("/repo/Sources/App/Foo.swift:10:1: error: no such module 'CoreKit'\n");
+        let mut s =
+            String::from("/repo/Sources/App/Foo.swift:10:1: error: no such module 'CoreKit'\n");
         for i in 1..=500 {
-            s.push_str(&format!("/repo/Sources/App/File{i}.swift:{i}:3: error: cannot find 'Widget' in scope\n"));
+            s.push_str(&format!(
+                "/repo/Sources/App/File{i}.swift:{i}:3: error: cannot find 'Widget' in scope\n"
+            ));
         }
         let r = digest_text(&s, DigestLimits::default());
         assert_eq!(r.error_count, 501);
-        assert_eq!(r.root_causes.len(), 2, "one import group + one repeated cascade group");
+        assert_eq!(
+            r.root_causes.len(),
+            2,
+            "one import group + one repeated cascade group"
+        );
         assert_eq!(r.root_causes[0].count, 1);
         assert_eq!(r.root_causes[1].count, 500);
 
         // Identical repeated cascade message on different lines -> collapses to exactly ONE group with count 501.
         let mut s2 = String::new();
         for i in 1..=501 {
-            s2.push_str(&format!("/repo/Sources/App/File{i}.swift:{i}:3: error: cannot find 'Widget' in scope\n"));
+            s2.push_str(&format!(
+                "/repo/Sources/App/File{i}.swift:{i}:3: error: cannot find 'Widget' in scope\n"
+            ));
         }
         let r2 = digest_text(&s2, DigestLimits::default());
         assert_eq!(r2.root_causes.len(), 1);
@@ -765,13 +926,20 @@ mod tests {
             let mut written = 0;
             let mut idx = 0u32;
             while written < target_bytes {
-                if idx % 1000 == 0 {
-                    let l = format!("/tmp/build-{idx}/Sources/Mod{idx}.swift:{}:5: error TS1234: simulated unique error code E{:04}\n", idx + 1, idx % 9000);
+                if idx.is_multiple_of(1000) {
+                    let l = format!(
+                        "/tmp/build-{idx}/Sources/Mod{idx}.swift:{}:5: error TS1234: simulated unique error code E{:04}\n",
+                        idx + 1,
+                        idx % 9000
+                    );
                     w.write_all(l.as_bytes()).unwrap();
                     written += l.len();
                     expected_errors += 1;
-                } else if idx % 500 == 0 {
-                    let l = format!("FAIL: TestSuite.case_{}: assertion failed expected 1 got 2\n", idx % 97);
+                } else if idx.is_multiple_of(500) {
+                    let l = format!(
+                        "FAIL: TestSuite.case_{}: assertion failed expected 1 got 2\n",
+                        idx % 97
+                    );
                     w.write_all(l.as_bytes()).unwrap();
                     written += l.len();
                 } else {
@@ -783,12 +951,18 @@ mod tests {
             w.flush().unwrap();
         }
         let file_size = fs::metadata(&file_path).unwrap().len();
-        assert!(file_size >= 50 * 1024 * 1024, "file size {file_size} must be >= 50MB");
+        assert!(
+            file_size >= 50 * 1024 * 1024,
+            "file size {file_size} must be >= 50MB"
+        );
 
         let rss_before_kb = rss_kb();
         let t0 = Instant::now();
         let f = File::open(&file_path).unwrap();
-        let r = digest_reader(BufReader::with_capacity(64 * 1024, f), DigestLimits::default());
+        let r = digest_reader(
+            BufReader::with_capacity(64 * 1024, f),
+            DigestLimits::default(),
+        );
         let elapsed_ms = t0.elapsed().as_millis();
         let rss_after_kb = rss_kb();
         let delta_mb = (rss_after_kb as f64 - rss_before_kb as f64) / 1024.0;

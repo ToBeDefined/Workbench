@@ -75,7 +75,10 @@ fn scalar3<T: Serialize + DeserializeOwned + Clone>(b: &T, l: &T, r: &T) -> (T, 
     let lv = serde_json::to_value(l).unwrap_or(Value::Null);
     let rv = serde_json::to_value(r).unwrap_or(Value::Null);
     let (v, o) = scalar3_val(&bv, &lv, &rv);
-    (serde_json::from_value(v).unwrap_or_else(|_| l.clone()), o.is_none())
+    (
+        serde_json::from_value(v).unwrap_or_else(|_| l.clone()),
+        o.is_none(),
+    )
 }
 
 fn merge_dep_lists(b: &[String], l: &[String], r: &[String]) -> Vec<String> {
@@ -88,7 +91,13 @@ fn merge_dep_lists(b: &[String], l: &[String], r: &[String]) -> Vec<String> {
         let in_b = bs.contains(el);
         let in_l = ls.contains(el);
         let in_r = rs.contains(el);
-        let keep = if in_l == in_b { in_r } else if in_r == in_b { in_l } else { in_l && in_r };
+        let keep = if in_l == in_b {
+            in_r
+        } else if in_r == in_b {
+            in_l
+        } else {
+            in_l && in_r
+        };
         if keep {
             out.push(el.to_string());
         }
@@ -107,7 +116,11 @@ fn get_field(map: &Map<String, Value>, f: &str) -> Value {
     map.get(f).cloned().unwrap_or(Value::Null)
 }
 
-pub fn merge3_nodes(base: &[WorkflowNodeSpec], local: &[WorkflowNodeSpec], remote: &[WorkflowNodeSpec]) -> Merge3Outcome {
+pub fn merge3_nodes(
+    base: &[WorkflowNodeSpec],
+    local: &[WorkflowNodeSpec],
+    remote: &[WorkflowNodeSpec],
+) -> Merge3Outcome {
     merge3_nodes_inner(base, local, remote, &BTreeMap::new())
 }
 
@@ -126,9 +139,12 @@ fn merge3_nodes_inner(
     remote: &[WorkflowNodeSpec],
     resolutions: &BTreeMap<String, MergeResolution>,
 ) -> Merge3Outcome {
-    let b_map: BTreeMap<&str, &WorkflowNodeSpec> = base.iter().map(|n| (n.id.as_str(), n)).collect();
-    let l_map: BTreeMap<&str, &WorkflowNodeSpec> = local.iter().map(|n| (n.id.as_str(), n)).collect();
-    let r_map: BTreeMap<&str, &WorkflowNodeSpec> = remote.iter().map(|n| (n.id.as_str(), n)).collect();
+    let b_map: BTreeMap<&str, &WorkflowNodeSpec> =
+        base.iter().map(|n| (n.id.as_str(), n)).collect();
+    let l_map: BTreeMap<&str, &WorkflowNodeSpec> =
+        local.iter().map(|n| (n.id.as_str(), n)).collect();
+    let r_map: BTreeMap<&str, &WorkflowNodeSpec> =
+        remote.iter().map(|n| (n.id.as_str(), n)).collect();
 
     let mut order: Vec<&str> = Vec::new();
     for n in base.iter().chain(local.iter()).chain(remote.iter()) {
@@ -159,9 +175,13 @@ fn merge3_nodes_inner(
                 }
                 if !resolutions.contains_key(&key) {
                     conflicts.push(MergeConflict {
-                        key, kind: MergeConflictKind::DeleteEdit, node_id: id.to_string(),
-                        field: None, side: Some("local_deleted".into()),
-                        base: serde_json::to_value(bn).unwrap_or(Value::Null), local: Value::Null,
+                        key,
+                        kind: MergeConflictKind::DeleteEdit,
+                        node_id: id.to_string(),
+                        field: None,
+                        side: Some("local_deleted".into()),
+                        base: serde_json::to_value(bn).unwrap_or(Value::Null),
+                        local: Value::Null,
                         remote: serde_json::to_value(rn).unwrap_or(Value::Null),
                     });
                 }
@@ -181,10 +201,14 @@ fn merge3_nodes_inner(
                 }
                 if !resolutions.contains_key(&key) {
                     conflicts.push(MergeConflict {
-                        key, kind: MergeConflictKind::DeleteEdit, node_id: id.to_string(),
-                        field: None, side: Some("remote_deleted".into()),
+                        key,
+                        kind: MergeConflictKind::DeleteEdit,
+                        node_id: id.to_string(),
+                        field: None,
+                        side: Some("remote_deleted".into()),
                         base: serde_json::to_value(bn).unwrap_or(Value::Null),
-                        local: serde_json::to_value(ln).unwrap_or(Value::Null), remote: Value::Null,
+                        local: serde_json::to_value(ln).unwrap_or(Value::Null),
+                        remote: Value::Null,
                     });
                 }
                 nodes.push(ln.clone());
@@ -224,8 +248,14 @@ fn merge3_nodes_inner(
                             Some(MergeResolution::UseRemote) => (rv, "remote"),
                             _ => {
                                 conflicts.push(MergeConflict {
-                                    key, kind: MergeConflictKind::Field, node_id: id.to_string(),
-                                    field: Some(k.clone()), side: None, base: bv, local: lv, remote: rv,
+                                    key,
+                                    kind: MergeConflictKind::Field,
+                                    node_id: id.to_string(),
+                                    field: Some(k.clone()),
+                                    side: None,
+                                    base: bv,
+                                    local: lv,
+                                    remote: rv,
                                 });
                                 (v, "conflict")
                             }
@@ -241,8 +271,18 @@ fn merge3_nodes_inner(
         let ld: Vec<String> = l.map(|n| n.depends_on.clone()).unwrap_or_default();
         let rd: Vec<String> = r.map(|n| n.depends_on.clone()).unwrap_or_default();
         let merged_deps = merge_dep_lists(&bd, &ld, &rd);
-        out_map.insert("dependsOn".to_string(), serde_json::to_value(&merged_deps).unwrap_or(Value::Null));
-        node_origins.insert("dependsOn".to_string(), if merged_deps == ld { "local".into() } else { "remote".into() });
+        out_map.insert(
+            "dependsOn".to_string(),
+            serde_json::to_value(&merged_deps).unwrap_or(Value::Null),
+        );
+        node_origins.insert(
+            "dependsOn".to_string(),
+            if merged_deps == ld {
+                "local".into()
+            } else {
+                "remote".into()
+            },
+        );
 
         origins.insert(id.to_string(), node_origins);
         if let Ok(node) = serde_json::from_value::<WorkflowNodeSpec>(Value::Object(out_map)) {
@@ -250,10 +290,19 @@ fn merge3_nodes_inner(
         }
     }
 
-    Merge3Outcome { nodes, conflicts, infos, origins }
+    Merge3Outcome {
+        nodes,
+        conflicts,
+        infos,
+        origins,
+    }
 }
 
-pub fn merge3_specs(base: &WorkflowSpec, local: &WorkflowSpec, remote: &WorkflowSpec) -> Merge3SpecOutcome {
+pub fn merge3_specs(
+    base: &WorkflowSpec,
+    local: &WorkflowSpec,
+    remote: &WorkflowSpec,
+) -> Merge3SpecOutcome {
     merge3_specs_with_resolutions(base, local, remote, &BTreeMap::new())
 }
 
@@ -263,21 +312,46 @@ pub fn merge3_specs_with_resolutions(
     remote: &WorkflowSpec,
     resolutions: &BTreeMap<String, MergeResolution>,
 ) -> Merge3SpecOutcome {
-    let merged_nodes = merge3_nodes_with_resolutions(&base.nodes, &local.nodes, &remote.nodes, resolutions);
+    let merged_nodes =
+        merge3_nodes_with_resolutions(&base.nodes, &local.nodes, &remote.nodes, resolutions);
     let (name, name_conflict) = scalar3(&base.name, &local.name, &remote.name);
-    let (max_parallel, mp_conflict) = scalar3(&base.max_parallel, &local.max_parallel, &remote.max_parallel);
+    let (max_parallel, mp_conflict) = scalar3(
+        &base.max_parallel,
+        &local.max_parallel,
+        &remote.max_parallel,
+    );
 
     let mut conflicts = merged_nodes.conflicts;
     for (key, field, b, l, r, is_conflict) in [
-        ("__spec__:name", "name", serde_json::to_value(&base.name).unwrap_or(Value::Null), serde_json::to_value(&local.name).unwrap_or(Value::Null), serde_json::to_value(&remote.name).unwrap_or(Value::Null), name_conflict),
-        ("__spec__:maxParallel", "maxParallel", serde_json::to_value(&base.max_parallel).unwrap_or(Value::Null), serde_json::to_value(&local.max_parallel).unwrap_or(Value::Null), serde_json::to_value(&remote.max_parallel).unwrap_or(Value::Null), mp_conflict),
+        (
+            "__spec__:name",
+            "name",
+            serde_json::to_value(&base.name).unwrap_or(Value::Null),
+            serde_json::to_value(&local.name).unwrap_or(Value::Null),
+            serde_json::to_value(&remote.name).unwrap_or(Value::Null),
+            name_conflict,
+        ),
+        (
+            "__spec__:maxParallel",
+            "maxParallel",
+            serde_json::to_value(base.max_parallel).unwrap_or(Value::Null),
+            serde_json::to_value(local.max_parallel).unwrap_or(Value::Null),
+            serde_json::to_value(remote.max_parallel).unwrap_or(Value::Null),
+            mp_conflict,
+        ),
     ] {
         if is_conflict {
             let choice = resolutions.get(key).copied();
             if choice.is_none() {
                 conflicts.push(MergeConflict {
-                    key: key.to_string(), kind: MergeConflictKind::Field, node_id: "__spec__".into(),
-                    field: Some(field.to_string()), side: None, base: b, local: l, remote: r,
+                    key: key.to_string(),
+                    kind: MergeConflictKind::Field,
+                    node_id: "__spec__".into(),
+                    field: Some(field.to_string()),
+                    side: None,
+                    base: b,
+                    local: l,
+                    remote: r,
                 });
             }
         }
@@ -297,7 +371,10 @@ pub fn merge3_specs_with_resolutions(
     let mut spec = WorkflowSpec {
         name: name_out,
         max_parallel: mp_out,
-        graph_version: base.graph_version.max(local.graph_version).max(remote.graph_version),
+        graph_version: base
+            .graph_version
+            .max(local.graph_version)
+            .max(remote.graph_version),
         nodes: merged_nodes.nodes,
     };
 
@@ -307,7 +384,11 @@ pub fn merge3_specs_with_resolutions(
         let key = "__graph__:validation".to_string();
         match resolutions.get(&key).copied() {
             Some(choice @ (MergeResolution::UseLocal | MergeResolution::UseRemote)) => {
-                let chosen = if choice == MergeResolution::UseLocal { local } else { remote };
+                let chosen = if choice == MergeResolution::UseLocal {
+                    local
+                } else {
+                    remote
+                };
                 for n in &mut spec.nodes {
                     if let Some(cn) = chosen.nodes.iter().find(|x| x.id == n.id) {
                         n.depends_on = cn.depends_on.clone();
@@ -321,8 +402,14 @@ pub fn merge3_specs_with_resolutions(
             }
             _ => {
                 conflicts.push(MergeConflict {
-                    key, kind: MergeConflictKind::GraphValidation, node_id: "__graph__".into(),
-                    field: None, side: None, base: Value::Null, local: Value::Null, remote: Value::Null,
+                    key,
+                    kind: MergeConflictKind::GraphValidation,
+                    node_id: "__graph__".into(),
+                    field: None,
+                    side: None,
+                    base: Value::Null,
+                    local: Value::Null,
+                    remote: Value::Null,
                 });
             }
         }
@@ -356,8 +443,6 @@ pub fn merge3_positions(
             l.or(r)
         } else if l == b {
             r.or(l)
-        } else if r == b {
-            l.or(r)
         } else {
             l.or(r)
         };
@@ -375,11 +460,26 @@ mod tests {
 
     fn node(id: &str, title: &str) -> WorkflowNodeSpec {
         WorkflowNodeSpec {
-            id: id.into(), title: title.into(), kind: "command".into(),
-            goal: None, cwd: None, driver_kind: None, isolation_mode: None,
-            verify_commands: vec![], command: Some("echo ok".into()), mobile: None,
-            depends_on: vec![], optional: None, timeout_sec: Some(60), autonomy_profile: None,
-            protected_paths: vec![], locked: None, origin: None, notes: None, auto_retry: None, on_failure: None,
+            id: id.into(),
+            title: title.into(),
+            kind: "command".into(),
+            goal: None,
+            cwd: None,
+            driver_kind: None,
+            isolation_mode: None,
+            verify_commands: vec![],
+            command: Some("echo ok".into()),
+            mobile: None,
+            depends_on: vec![],
+            optional: None,
+            timeout_sec: Some(60),
+            autonomy_profile: None,
+            protected_paths: vec![],
+            locked: None,
+            origin: None,
+            notes: None,
+            auto_retry: None,
+            on_failure: None,
         }
     }
 
@@ -391,7 +491,11 @@ mod tests {
         let mut remote = base.clone();
         remote.push(node("X", "package by remote"));
         let m = merge3_nodes(&base, &local, &remote);
-        assert!(m.conflicts.is_empty(), "no conflicts expected: {:?}", m.conflicts);
+        assert!(
+            m.conflicts.is_empty(),
+            "no conflicts expected: {:?}",
+            m.conflicts
+        );
         assert!(m.nodes.iter().any(|n| n.id == "X"));
         assert!(m.nodes.iter().any(|n| n.id == "Y"));
         assert!(m.nodes.iter().any(|n| n.id == "a"));
@@ -421,7 +525,9 @@ mod tests {
         base_b.depends_on = vec!["a".to_string()];
         let base_c = node("c", "c");
         let b_spec = WorkflowSpec {
-            name: None, max_parallel: Some(3), graph_version: 1,
+            name: None,
+            max_parallel: Some(3),
+            graph_version: 1,
             nodes: vec![base_a.clone(), base_b.clone(), base_c.clone()],
         };
         // base: a <- b. local: c depends on a. remote: a depends on c -> a->c->a cycle only after merge? a<-b plus c->a plus a->c is cycle a<->c; b depends on a unchanged so valid alone.
@@ -432,9 +538,19 @@ mod tests {
         assert!(validate_dag(&l_spec).is_ok(), "local acyclic");
         assert!(validate_dag(&r_spec).is_ok(), "remote acyclic");
         let merged = merge3_specs(&b_spec, &l_spec, &r_spec);
-        assert!(merged.conflicts.iter().any(|c| c.kind == MergeConflictKind::GraphValidation), "cross-merge cycle must be gated: {:?}", merged);
+        assert!(
+            merged
+                .conflicts
+                .iter()
+                .any(|c| c.kind == MergeConflictKind::GraphValidation),
+            "cross-merge cycle must be gated: {:?}",
+            merged
+        );
         let mut res = BTreeMap::new();
-        res.insert("__graph__:validation".to_string(), MergeResolution::UseLocal);
+        res.insert(
+            "__graph__:validation".to_string(),
+            MergeResolution::UseLocal,
+        );
         let resolved = merge3_specs_with_resolutions(&b_spec, &l_spec, &r_spec, &res);
         assert!(resolved.conflicts.is_empty(), "resolved: {:?}", resolved);
         assert!(resolved.graph_errors.is_empty());
@@ -459,10 +575,15 @@ mod tests {
     impl Xor {
         fn next(&mut self) -> u64 {
             let mut x = self.0;
-            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
-            self.0 = x; x
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
         }
-        fn pick(&mut self, n: usize) -> usize { (self.next() % (n as u64)) as usize }
+        fn pick(&mut self, n: usize) -> usize {
+            (self.next() % (n as u64)) as usize
+        }
     }
 
     #[test]
@@ -478,7 +599,9 @@ mod tests {
                     base.push(n);
                 }
             }
-            if base.is_empty() { base.push(node("n1", "root")); }
+            if base.is_empty() {
+                base.push(node("n1", "root"));
+            }
             let mut local = base.clone();
             let mut remote = base.clone();
             for side in 0..2 {
@@ -486,7 +609,8 @@ mod tests {
                 for op_i in 0..4 {
                     match rng.pick(3) {
                         0 => {
-                            let nid = format!("{}{}_{}", if side == 0 { "L" } else { "R" }, iter, op_i);
+                            let nid =
+                                format!("{}{}_{}", if side == 0 { "L" } else { "R" }, iter, op_i);
                             arr.push(node(&nid, &format!("add-{}-{}", side, rng.pick(20))));
                         }
                         1 if arr.len() > 1 => {
@@ -506,25 +630,42 @@ mod tests {
             assert_eq!(m, m2, "determinism");
             for n in &local {
                 if !base.iter().any(|b| b.id == n.id) {
-                    assert!(m.nodes.iter().any(|x| &x.id == &n.id), "local added lost {}", n.id);
+                    assert!(
+                        m.nodes.iter().any(|x| x.id == n.id),
+                        "local added lost {}",
+                        n.id
+                    );
                 }
             }
             for n in &remote {
                 if !base.iter().any(|b| b.id == n.id) {
-                    assert!(m.nodes.iter().any(|x| &x.id == &n.id), "remote added lost {}", n.id);
+                    assert!(
+                        m.nodes.iter().any(|x| x.id == n.id),
+                        "remote added lost {}",
+                        n.id
+                    );
                 }
             }
             let mut res = BTreeMap::new();
             for c in &m.conflicts {
                 let r = match c.kind {
-                    MergeConflictKind::Field => if rng.pick(2) == 0 { MergeResolution::UseLocal } else { MergeResolution::UseRemote },
+                    MergeConflictKind::Field => {
+                        if rng.pick(2) == 0 {
+                            MergeResolution::UseLocal
+                        } else {
+                            MergeResolution::UseRemote
+                        }
+                    }
                     MergeConflictKind::DeleteEdit => MergeResolution::KeepNode,
                     MergeConflictKind::GraphValidation => MergeResolution::UseLocal,
                 };
                 res.insert(c.key.clone(), r);
             }
             let resolved = merge3_nodes_with_resolutions(&base, &local, &remote, &res);
-            assert!(resolved.conflicts.is_empty(), "all non-graph conflicts must resolve");
+            assert!(
+                resolved.conflicts.is_empty(),
+                "all non-graph conflicts must resolve"
+            );
         }
     }
 }
