@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
@@ -436,6 +437,8 @@ async fn start_omp_tasks(
 
     let pending_w = pending.clone();
     let stdin_w = stdin_shared.clone();
+    let turn_epoch = Arc::new(AtomicU64::new(0));
+    let turn_epoch_w = turn_epoch.clone();
 
     // Writer loop
     let ev_tx_w = ev_tx.clone();
@@ -443,6 +446,7 @@ async fn start_omp_tasks(
         while let Some(cmd) = cmd_rx.recv().await {
             match cmd {
                 DriverCmd::Prompt { id, text, reply } => {
+                    turn_epoch_w.fetch_add(1, Ordering::SeqCst);
                     let f = json!({ "type": "prompt", "id": id, "message": text });
                     let r = call_rpc(&stdin_w, &pending_w, f, 30_000).await;
                     match r {
@@ -495,6 +499,7 @@ async fn start_omp_tasks(
 
     // Reader loop
     let last_prompt_outcome: Arc<Mutex<(String, Option<String>)>> = Arc::new(Mutex::new(("completed".to_string(), None)));
+    let settle_check_in_flight = Arc::new(AtomicBool::new(false));
     tokio::spawn(async move {
         let mut reasm = ChunkReassembler::new();
         let mut queue: std::collections::VecDeque<Value> = early.into();
@@ -583,6 +588,7 @@ async fn start_omp_tasks(
                     });
                 }
                 "prompt_result" => {
+                    turn_epoch.fetch_add(1, Ordering::SeqCst);
                     let st = f.get("status").and_then(Value::as_str).unwrap_or("completed").to_string();
                     let err = f.get("error").and_then(|e| {
                         if e.is_null() { None }
@@ -596,25 +602,48 @@ async fn start_omp_tasks(
                     }
                 }
                 "session_settled" => {
-                    let st = call_rpc(&stdin_shared, &pending, json!({ "type": "get_state" }), 8000).await;
-                    let confirmed = match st {
-                        Ok(v) => {
-                            let d = v.get("data").cloned().unwrap_or(v);
-                            let flag = |k: &str| d.get(k).and_then(Value::as_bool).unwrap_or(false);
-                            let q = d.get("queuedMessageCount").and_then(Value::as_i64).unwrap_or(0);
-                            d.get("isSettled").and_then(Value::as_bool).unwrap_or(true) && !flag("hasPendingAsyncWork") && !flag("isStreaming") && !flag("isCompacting") && q == 0
-                        }
-                        Err(_) => true,
-                    };
-                    if confirmed {
-                        let (st, err) = last_prompt_outcome.lock().await.clone();
-                        let _ = ev_tx.send(AgentEvent::TurnSettled { status: st, error: err, prompt_id: None });
+                    if settle_check_in_flight.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                        let stdin_c = stdin_shared.clone();
+                        let pending_c = pending.clone();
+                        let ev_tx_c = ev_tx.clone();
+                        let outcome_c = last_prompt_outcome.clone();
+                        let flag_c = settle_check_in_flight.clone();
+                        let epoch_c = turn_epoch.clone();
+                        let expected_epoch = turn_epoch.load(Ordering::SeqCst);
+                        tokio::spawn(async move {
+                            struct ResetFlag(Arc<AtomicBool>);
+                            impl Drop for ResetFlag {
+                                fn drop(&mut self) {
+                                    self.0.store(false, Ordering::SeqCst);
+                                }
+                            }
+                            let _reset_guard = ResetFlag(flag_c);
+                            let st = call_rpc(&stdin_c, &pending_c, json!({ "type": "get_state" }), 8000).await;
+                            let confirmed = match st {
+                                Ok(v) => {
+                                    if v.get("success").and_then(Value::as_bool) == Some(false) {
+                                        false
+                                    } else {
+                                        let d = v.get("data").cloned().unwrap_or(v);
+                                        let flag = |k: &str| d.get(k).and_then(Value::as_bool).unwrap_or(false);
+                                        let q = d.get("queuedMessageCount").and_then(Value::as_i64).unwrap_or(0);
+                                        d.get("isSettled").and_then(Value::as_bool).unwrap_or(true) && !flag("hasPendingAsyncWork") && !flag("isStreaming") && !flag("isCompacting") && q == 0
+                                    }
+                                }
+                                Err(_) => true,
+                            };
+                            if confirmed && epoch_c.load(Ordering::SeqCst) == expected_epoch {
+                                let (st, err) = outcome_c.lock().await.clone();
+                                let _ = ev_tx_c.send(AgentEvent::TurnSettled { status: st, error: err, prompt_id: None });
+                            }
+                        });
                     }
                 }
                 _ => {}
             }
         }
         // Child exited or stdout EOF
+        turn_epoch.fetch_add(1, Ordering::SeqCst);
         let code = match tokio::time::timeout(std::time::Duration::from_secs(3), child.wait()).await {
             Ok(Ok(st)) => st.code().unwrap_or(-1) as i64,
             _ => { let _ = child.kill().await; -1 }
