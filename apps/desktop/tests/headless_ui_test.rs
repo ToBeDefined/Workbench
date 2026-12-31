@@ -1658,3 +1658,403 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
         .expect("close shot zoom modal");
     advance(&mut app, 250);
 }
+
+#[test]
+fn mr_diff_signals_refresh_filter_and_pool_devices_preview_reactivity() {
+    struct MrMobileTransport {
+        calls: Arc<Mutex<Vec<(String, Value)>>>,
+    }
+
+    impl RpcTransport for MrMobileTransport {
+        fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((method.to_string(), params.clone()));
+            match method {
+                "workstation.overview" => Ok(json!({
+                    "attention": {"total": 0, "items": []},
+                    "missions": [],
+                    "openGates": [],
+                    "stats": {"activeTasks": 0, "openGates": 0, "doneTasks": 0, "failedTasks": 0, "attentionCount": 0}
+                })),
+                "gitlab.getConfig" => Ok(json!({
+                    "baseUrl": "https://gitlab.example.com",
+                    "hasToken": true,
+                    "tokenSource": "env"
+                })),
+                "gitlab.listMrs" => {
+                    let state = params["state"].as_str().unwrap_or("opened");
+                    if state == "merged" {
+                        Ok(json!({
+                            "mrs": [{
+                                "iid": 201,
+                                "title": "Merged MR 201",
+                                "state": "merged",
+                                "draft": false,
+                                "sourceBranch": "feat/merged",
+                                "targetBranch": "main",
+                                "webUrl": "https://gitlab.example.com/p/-/merge_requests/201",
+                                "description": "Merged description"
+                            }]
+                        }))
+                    } else {
+                        Ok(json!({
+                            "mrs": [
+                                {
+                                    "iid": 101,
+                                    "title": "First Open MR 101",
+                                    "state": "opened",
+                                    "draft": false,
+                                    "sourceBranch": "feat/101",
+                                    "targetBranch": "main",
+                                    "webUrl": "https://gitlab.example.com/p/-/merge_requests/101",
+                                    "description": "MR 101 body"
+                                },
+                                {
+                                    "iid": 102,
+                                    "title": "Second Open MR 102",
+                                    "state": "opened",
+                                    "draft": false,
+                                    "sourceBranch": "feat/102",
+                                    "targetBranch": "main",
+                                    "webUrl": "https://gitlab.example.com/p/-/merge_requests/102",
+                                    "description": "MR 102 body"
+                                }
+                            ]
+                        }))
+                    }
+                }
+                "gitlab.getMr" => {
+                    let iid = params["iid"].as_i64().unwrap_or(101);
+                    Ok(json!({
+                        "iid": iid,
+                        "title": format!("MR Detail !{iid}"),
+                        "state": if iid == 201 { "merged" } else { "opened" },
+                        "draft": false,
+                        "sourceBranch": format!("feat/{iid}"),
+                        "targetBranch": "main",
+                        "webUrl": format!("https://gitlab.example.com/p/-/merge_requests/{iid}"),
+                        "description": format!("Detail for MR {iid}")
+                    }))
+                }
+                "gitlab.getMrDiff" => {
+                    let iid = params["iid"].as_i64().unwrap_or(101);
+                    Ok(json!({
+                        "files": [{
+                            "path": format!("src/mr_{iid}.rs"),
+                            "oldContent": "fn old() {}\n",
+                            "newContent": "fn new_a() {}\nfn new_b() {}\nfn new_c() {}\n",
+                            "additions": 3,
+                            "deletions": 1
+                        }],
+                        "count": 1,
+                        "patch": format!(
+                            "diff --git a/src/mr_{iid}.rs b/src/mr_{iid}.rs\n--- a/src/mr_{iid}.rs\n+++ b/src/mr_{iid}.rs\n@@ -1 +1,3 @@\n-fn old() {{}}\n+fn new_a() {{}}\n+fn new_b() {{}}\n+fn new_c() {{}}\n"
+                        ),
+                        "summary": {"files": 1, "additions": 3, "deletions": 1, "truncated": false}
+                    }))
+                }
+                "mobile.devices" => Ok(json!({"devices": []})),
+                "mobile.runs" => {
+                    if params.get("taskId").is_some() {
+                        Ok(json!({"runs": []}))
+                    } else {
+                        Ok(json!({
+                            "runs": [{
+                                "id": "mrun_pool_global_1",
+                                "taskId": "",
+                                "platform": "android",
+                                "deviceId": "emu-5554",
+                                "status": "passed",
+                                "passed": true,
+                                "summary": "全局池设备验证通过",
+                                "steps": [],
+                                "screenshots": ["/tmp/pool-shot-1.png", "/tmp/pool-shot-2.png"],
+                                "durationMs": 850,
+                                "createdAt": 2000
+                            }]
+                        }))
+                    }
+                }
+                "mobile.artifact" => {
+                    let path = params["path"].as_str().unwrap_or("/tmp/pool-shot-1.png");
+                    // Two distinct valid 1x1 PNG payloads so SHA-256 produces distinct URIs
+                    let b64 = if path.ends_with("pool-shot-2.png") {
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+                    } else {
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                    };
+                    Ok(json!({ "path": path, "base64": b64 }))
+                }
+                _ => Ok(json!({})),
+            }
+        }
+
+        fn is_connected(&self) -> bool {
+            true
+        }
+        fn kind_label(&self) -> String {
+            "mock".to_string()
+        }
+        fn endpoint_label(&self) -> String {
+            "mock://mr-mobile".to_string()
+        }
+        fn close(&self) {}
+    }
+
+    type CallLog = Arc<Mutex<Vec<(String, Value)>>>;
+    static MR_CALLS: OnceLock<Mutex<CallLog>> = OnceLock::new();
+
+    #[component]
+    fn MrMobileRoot() -> impl IntoElement {
+        theme::apply_active_theme();
+        let calls_tr = MR_CALLS
+            .get()
+            .expect("MR_CALLS initialized")
+            .lock()
+            .unwrap()
+            .clone();
+        let tr = Arc::new(MrMobileTransport { calls: calls_tr });
+        let st = Store::with_transport(tr);
+        let t = st.transport().expect("transport");
+        st.start_engine_loops_with(t);
+        app_shell(st)
+    }
+
+    let calls = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+    *MR_CALLS
+        .get_or_init(|| Mutex::new(calls.clone()))
+        .lock()
+        .unwrap() = calls.clone();
+
+    let cfg = EngineConfig {
+        viewport: Size::new(px(1440.0), px(900.0)),
+        clock: Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+        ..EngineConfig::new(Root::new::<MrMobileRoot>(|| ()))
+    };
+
+    let mut app = Headless::start(cfg).expect("start headless mr/mobile test");
+    advance(&mut app, 300);
+
+    app.press("id:nav-util-mr").expect("switch to MR tab");
+    advance(&mut app, 250);
+
+    // 1. Clicking state filter with empty project ID updates filter without triggering RPC or warning.
+    calls.lock().unwrap().clear();
+    app.press("id:mr-state-merged")
+        .expect("click merged state pill with empty project");
+    advance(&mut app, 200);
+    let list_calls_empty = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "gitlab.listMrs")
+        .count();
+    assert_eq!(
+        list_calls_empty, 0,
+        "state filter pill must not call gitlab.listMrs when mr_project_id is empty"
+    );
+    app.press("id:mr-state-opened")
+        .expect("switch filter back to opened");
+    advance(&mut app, 150);
+
+    // 2. Enter project ID and load MRs.
+    app.type_text("id:input-mr-project", "42")
+        .expect("type project ID");
+    advance(&mut app, 100);
+    app.press("id:btn-load-mrs").expect("load MRs");
+    assert!(
+        pump_until_banner(&mut app, "Second Open MR 102"),
+        "MR list should populate; texts={:?}",
+        app.screen().texts()
+    );
+
+    // 3. Select MR !102, verify summary & full-patch signal populated.
+    app.press("text:Second Open MR 102").expect("select MR 102");
+    assert!(
+        pump_until_banner(&mut app, "MR Detail !102"),
+        "MR !102 detail should load"
+    );
+    assert!(
+        pump_until_banner(&mut app, "+3   -1"),
+        "MR diff summary should show +3   -1; texts={:?}",
+        app.screen().texts()
+    );
+    app.press("id:mr-diff-all")
+        .expect("switch MR diff to full-patch mode");
+    advance(&mut app, 250);
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("fn new_a()") || t.contains("mr_102.rs")),
+        "full-patch MR diff mode should render unified patch content; texts={:?}",
+        app.screen().texts()
+    );
+
+    // 4. Refresh diff button refreshes active MR !102 without calling gitlab.listMrs.
+    calls.lock().unwrap().clear();
+    app.press("id:mr-btn-refresh-diff")
+        .expect("click MR diff refresh");
+    advance(&mut app, 250);
+    {
+        let logged = calls.lock().unwrap();
+        assert_eq!(
+            logged.iter().filter(|(m, _)| m == "gitlab.listMrs").count(),
+            0,
+            "MR diff refresh should call select_mr, not load_gitlab_mrs"
+        );
+        assert!(
+            logged
+                .iter()
+                .any(|(m, p)| m == "gitlab.getMrDiff" && p["iid"] == 102),
+            "MR diff refresh should re-fetch diff for active MR !102; calls={:?}",
+            *logged
+        );
+    }
+
+    // 5. Reloading MR list preserves active selection (!102) when it remains in the list.
+    calls.lock().unwrap().clear();
+    app.press("id:btn-load-mrs").expect("reload MRs");
+    advance(&mut app, 300);
+    {
+        let logged = calls.lock().unwrap();
+        assert!(
+            logged
+                .iter()
+                .any(|(m, p)| m == "gitlab.getMrDiff" && p["iid"] == 102),
+            "load_gitlab_mrs should preserve active MR !102 when still present; calls={:?}",
+            *logged
+        );
+        assert!(
+            !logged
+                .iter()
+                .any(|(m, p)| m == "gitlab.getMrDiff" && p["iid"] == 101),
+            "load_gitlab_mrs must not reset selection back to first MR !101; calls={:?}",
+            *logged
+        );
+    }
+
+    // 6. Clicking state filter pill with non-empty project ID reloads MRs with new state.
+    calls.lock().unwrap().clear();
+    app.press("id:mr-state-merged")
+        .expect("click merged state pill with project ID set");
+    assert!(
+        pump_until_banner(&mut app, "Merged MR 201"),
+        "clicking state filter pill should reload merged MRs; texts={:?}",
+        app.screen().texts()
+    );
+
+    // 7. Pool Devices tab (from_all = true) displays global run screenshot chips and updates preview reactively.
+    app.press("id:nav-util-pool").expect("switch to Pool tab");
+    advance(&mut app, 200);
+    app.press("id:pool-sub-devices")
+        .expect("switch to Pool Devices subtab");
+    assert!(
+        pump_until_banner(&mut app, "全局池设备验证通过"),
+        "Pool Devices should show global run; texts={:?}",
+        app.screen().texts()
+    );
+    calls.lock().unwrap().clear();
+    app.press("text:全局池设备验证通过")
+        .expect("select global mobile run");
+    assert!(
+        pump_until_banner(
+            &mut app,
+            "ANDROID · 通过 · 第 1/2 张截图 · 全局池设备验证通过"
+        ),
+        "Pool Devices inline caption should render for shot 1; texts={:?}",
+        app.screen().texts()
+    );
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, p)| m == "mobile.artifact" && p["path"] == "/tmp/pool-shot-1.png"),
+        "selecting global run should fetch first screenshot artifact"
+    );
+
+    app.press("role:button[截图 2]")
+        .expect("click second screenshot chip from global run");
+    assert!(
+        pump_until_banner(
+            &mut app,
+            "ANDROID · 通过 · 第 2/2 张截图 · 全局池设备验证通过"
+        ),
+        "Pool Devices inline caption should update for shot 2; texts={:?}",
+        app.screen().texts()
+    );
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, p)| m == "mobile.artifact" && p["path"] == "/tmp/pool-shot-2.png"),
+        "clicking second screenshot chip in Pool Devices must fetch second screenshot artifact"
+    );
+}
+
+#[test]
+fn terminal_panel_displays_real_cwd_and_spawn_error_recovery_banner() {
+    static MISSING_CWD: OnceLock<Mutex<String>> = OnceLock::new();
+
+    #[component]
+    fn TermPanelRoot() -> impl IntoElement {
+        theme::apply_active_theme();
+        let mock = Arc::new(MockTransport);
+        let st = Store::with_transport(mock);
+        let cwd = MISSING_CWD
+            .get()
+            .expect("MISSING_CWD initialized")
+            .lock()
+            .unwrap()
+            .clone();
+        workstation_desktop::views::terminal_view::terminal_panel(st, Some(cwd), false)
+    }
+
+    let missing_cwd = format!("/tmp/workstation-missing-term-cwd-{}", std::process::id());
+    *MISSING_CWD
+        .get_or_init(|| Mutex::new(missing_cwd.clone()))
+        .lock()
+        .unwrap() = missing_cwd.clone();
+
+    let cfg = EngineConfig {
+        viewport: Size::new(px(1200.0), px(720.0)),
+        clock: Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+        ..EngineConfig::new(Root::new::<TermPanelRoot>(|| ()))
+    };
+
+    let mut app = Headless::start(cfg).expect("start headless terminal panel");
+    advance(&mut app, 250);
+
+    assert!(
+        app.shows(&missing_cwd),
+        "terminal header must display real cwd instead of placeholder; texts={:?}",
+        app.screen().texts()
+    );
+    assert!(
+        !app.shows("当前任务工作目录 / HOME"),
+        "terminal header must not display literal placeholder string"
+    );
+    assert!(
+        app.shows("启动失败"),
+        "terminal status badge should show spawn failure state; texts={:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("启动 Shell 失败")),
+        "terminal should show inline recovery banner on spawn failure; texts={:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.screen()
+            .matches("id:btn-term-banner-restart")
+            .expect("banner restart button present"),
+        "recovery banner should expose Restart Shell button"
+    );
+}
