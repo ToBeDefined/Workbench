@@ -164,6 +164,11 @@ fn headless_offline_shell_modal_and_sidebar() {
     advance(&mut app, 300);
 
     assert!(app.shows("Workstation"), "titlebar brand rendered");
+    assert!(
+        app.shows("○") && app.shows("本地 UDS · 未连接"),
+        "offline badge-connection shows non-color symbol and explicit disconnected text; texts: {:?}",
+        app.screen().texts()
+    );
     app.press("id:btn-new-task")
         .expect("press sidebar new task");
     advance(&mut app, 400);
@@ -224,6 +229,11 @@ fn headless_mock_gate_button_invokes_resolve_rpc() {
     assert!(
         gate_visible,
         "Gate banner rendered; screen: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        app.shows("●") && app.shows("本地 UDS · 已连接"),
+        "connected badge-connection shows non-color symbol and explicit connected text; texts: {:?}",
         app.screen().texts()
     );
 
@@ -410,21 +420,21 @@ fn ModalLifecycleRoot() -> impl IntoElement {
                 .flex_row()
                 .gap(px(6.0))
                 .p(px(4.0))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Draft MR",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-draft-mr",
                     move || st_mr.mr_draft_open.set(true),
                 ))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Step Up",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-step-up",
                     move || st_su.step_up_open.set(true),
                 ))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Shot Zoom",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-shot-zoom",
                     move || st_sz.shot_zoom_open.set(true),
                 )),
@@ -613,4 +623,120 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
     );
     app.press_key("escape").expect("close shot-zoom");
     advance(&mut app, 300);
+}
+
+#[component]
+fn StatusCuesRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let mock = Arc::new(MockTransport);
+    let st = Store::with_transport(mock);
+    let tr = st.transport().expect("transport set");
+    st.start_engine_loops_with(tr);
+    let st_ok = st.clone();
+    let st_warn = st.clone();
+    let st_bad = st.clone();
+    let st_unknown = st.clone();
+    let st_wss_off = st.clone();
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .child(
+            view()
+                .flex_row()
+                .gap(px(6.0))
+                .p(px(4.0))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Toast OK",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-toast-ok",
+                    move || st_ok.set_notice("保存成功", "ok"),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Toast Warn",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-toast-warn",
+                    move || st_warn.set_notice("存在未保存改动", "warn"),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Toast Bad",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-toast-bad",
+                    move || st_bad.set_notice("连接失败", "bad"),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Toast Unknown",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-toast-unknown",
+                    move || st_unknown.set_notice("普通通知", "custom-unknown"),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Set WSS Offline",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-wss-offline",
+                    move || {
+                        st_wss_off.conn_mode.set("wss".to_string());
+                        st_wss_off.connected.set(false);
+                    },
+                )),
+        )
+        .child(app_shell(st))
+}
+
+#[test]
+fn headless_status_cues_and_toast_severity_badges() {
+    let mut app = Headless::start(desktop_config::<StatusCuesRoot>()).expect("start StatusCuesRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 250);
+
+    assert!(
+        app.shows("●") && app.shows("本地 UDS · 已连接"),
+        "connected UDS badge shows filled symbol and connected text; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-wss-offline").expect("switch to offline WSS");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("○") && app.shows("远程 WSS · 未连接"),
+        "offline WSS badge shows hollow symbol and disconnected text; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-toast-ok").expect("trigger ok toast");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("✓ 成功") && app.shows("保存成功"),
+        "ok toast shows ✓ 成功 prefix; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-toast-warn").expect("trigger warn toast");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("! 警告") && app.shows("存在未保存改动"),
+        "warn toast shows ! 警告 prefix; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-toast-bad").expect("trigger bad toast");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("× 错误") && app.shows("连接失败"),
+        "bad toast shows × 错误 prefix; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:test-toast-unknown").expect("trigger unknown tone toast");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("i 提示") && app.shows("普通通知"),
+        "unknown toast tone falls back to i 提示 prefix; texts: {:?}",
+        app.screen().texts()
+    );
+
+    app.press("id:btn-dismiss-toast").expect("dismiss toast");
+    advance(&mut app, 150);
+    assert!(!app.shows("普通通知"), "toast dismissed via btn-dismiss-toast");
 }
