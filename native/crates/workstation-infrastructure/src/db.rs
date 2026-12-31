@@ -8,8 +8,13 @@ const READ_POOL_SIZE: usize = 4;
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
+enum DbCommand {
+    Job(Job),
+    Close,
+}
+
 struct DbInner {
-    tx: mpsc::Sender<Job>,
+    tx: mpsc::Sender<DbCommand>,
     thread: parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>,
     read_pool: parking_lot::Mutex<Vec<Connection>>,
     read_sem: Arc<Semaphore>,
@@ -62,7 +67,7 @@ impl Db {
             DbMode::File(path) => path.clone(),
             DbMode::InMemory => PathBuf::from(":memory:"),
         };
-        let (tx, mut rx) = mpsc::channel::<Job>(1024);
+        let (tx, mut rx) = mpsc::channel::<DbCommand>(1024);
         let (ready_tx, ready_rx) = oneshot::channel::<anyhow::Result<()>>();
 
         let handle = std::thread::Builder::new()
@@ -73,10 +78,10 @@ impl Db {
                         DbMode::File(thread_path) => {
                             let conn = Connection::open(thread_path)?;
                             conn.execute_batch(
-                                "PRAGMA journal_mode=WAL;
+                                "PRAGMA busy_timeout=5000;
+                                 PRAGMA journal_mode=WAL;
                                  PRAGMA synchronous=NORMAL;
                                  PRAGMA foreign_keys=ON;
-                                 PRAGMA busy_timeout=5000;
                                  PRAGMA cache_size=-32768;
                                  PRAGMA temp_store=FILE;
                                  PRAGMA mmap_size=67108864;
@@ -88,8 +93,8 @@ impl Db {
                         DbMode::InMemory => {
                             let conn = Connection::open_in_memory()?;
                             conn.execute_batch(
-                                "PRAGMA foreign_keys=ON;
-                                 PRAGMA busy_timeout=5000;",
+                                "PRAGMA busy_timeout=5000;
+                                 PRAGMA foreign_keys=ON;",
                             )?;
                             conn
                         }
@@ -107,8 +112,11 @@ impl Db {
                         return;
                     }
                 };
-                while let Some(job) = rx.blocking_recv() {
-                    job(&mut conn);
+                while let Some(cmd) = rx.blocking_recv() {
+                    match cmd {
+                        DbCommand::Job(job) => job(&mut conn),
+                        DbCommand::Close => break,
+                    }
                 }
                 if !is_in_memory {
                     let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -175,9 +183,9 @@ impl Db {
         let (tx, rx) = oneshot::channel();
         self.inner
             .tx
-            .send(Box::new(move |conn| {
+            .send(DbCommand::Job(Box::new(move |conn| {
                 let _ = tx.send(f(conn));
-            }))
+            })))
             .await
             .map_err(|_| anyhow::anyhow!("sqlite worker is closed"))?;
         rx.await
@@ -255,29 +263,13 @@ impl Db {
             }
             drop(permits);
 
-            // Clone sender held by self.inner.tx keeps channel open until replaced: send nothing, drop only when last handle drops.
-            // For explicit close we use a graceful barrier job that runs checkpoint; thread exits when all Arc clones drop.
-            let is_in_memory = self.inner.is_in_memory;
-            let (tx, rx) = oneshot::channel::<()>();
-            let _ = self
-                .inner
-                .tx
-                .send(Box::new(move |conn| {
-                    if !is_in_memory {
-                        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-                    }
-                    let _ = tx.send(());
-                }))
-                .await;
-            let _ = rx.await;
-            if Arc::strong_count(&self.inner) == 1 {
-                // Temporarily drop our sender by waiting for normal drop via placeholder channel not needed;
-                // just join on blocking thread to avoid blocking tokio runtime.
-                let _ = tokio::task::spawn_blocking(move || {
-                    drop(h); // drop join handle; writer thread exits once sender Arc drops on Server drop
-                })
-                .await;
-            }
+            // Signal the writer thread to exit so it runs a single WAL checkpoint,
+            // closes the SQLite connection, and releases all file locks before close() returns.
+            let _ = self.inner.tx.send(DbCommand::Close).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = h.join();
+            })
+            .await;
         }
     }
 }
@@ -285,7 +277,7 @@ impl Db {
 fn init_schema(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(
         "
-BEGIN;
+BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -507,6 +499,12 @@ CREATE TABLE IF NOT EXISTS dpop_jti (
     seen_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_jti_time ON dpop_jti(seen_at);
+
+CREATE TABLE IF NOT EXISTS totp_last_counter (
+    scope_key TEXT PRIMARY KEY,
+    last_counter INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS task_specs (
     task_id TEXT PRIMARY KEY,
