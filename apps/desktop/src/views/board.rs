@@ -176,11 +176,9 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
 
     let mut right: Vec<AnyElement> = Vec::new();
     if !item.gate_id.is_empty() {
-        let choices = crate::display::normalize_gate_choices(&item.choices, None, &item.risk_class);
-        for (i, ch) in choices.iter().take(3).enumerate() {
-            let cid = ch.id.clone();
-            let lbl = crate::display::gate_choice_display_label(ch);
-            let kind = crate::display::gate_choice_btn_kind(ch, i, &item.risk_class);
+        let groups = crate::ui_copy::partition_gate_choices(&item.risk_class, &item.choices, None);
+        for action in groups.immediate.into_iter().take(3) {
+            let cid = action.id;
             let st_g = st.clone();
             let gid = item.gate_id.clone();
             let digest = item.action_digest.clone();
@@ -189,8 +187,8 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
             let cid_for_tid = cid.clone();
             right.push(
                 k::btn_small(
-                    lbl,
-                    kind,
+                    action.label,
+                    action.kind,
                     &format!("gate-{gid_for_tid}-{cid_for_tid}"),
                     move || st_g.resolve_gate(&gid, &cid, &digest, rev),
                 )

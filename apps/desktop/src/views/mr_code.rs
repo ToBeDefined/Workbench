@@ -66,12 +66,7 @@ fn mr_header(st: Store) -> View {
                     .w(px(210.0)),
                 )
                 .child(k::select_pills(
-                    &[
-                        ("opened", "进行中"),
-                        ("merged", "已合并"),
-                        ("closed", "已关闭"),
-                        ("all", "全部"),
-                    ],
+                    crate::ui_copy::MR_STATE_FILTERS,
                     st.mr_state_filter,
                     move |v| st_state.mr_state_filter.set(v),
                     "mr-state-",
@@ -200,11 +195,10 @@ fn mr_list_row(st: Store, m: &MRItem) -> nsh_base::ButtonElement {
                 .items_center()
                 .gap(px(6.0))
                 .child(k::pill(format!("!{}", m.iid), "accent"))
-                .when(m.draft, |v| v.child(k::pill("Draft", "warn")))
-                .child(k::text_label(
-                    crate::display::mr_state_label(&m.state),
-                    10.5,
-                    t::text_muted(),
+                .when(m.draft, |v| v.child(k::pill("草稿", "warn")))
+                .child(k::pill(
+                    crate::ui_copy::mr_state_label(&m.state),
+                    crate::ui_copy::mr_state_tone(&m.state),
                 )),
         )
         .child(k::text_label(m.title.clone(), 12.2, t::text()))
