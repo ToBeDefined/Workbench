@@ -22,6 +22,18 @@ impl RpcCapabilityModule for MobileCapability {
         "mobile"
     }
 
+    fn display_name(&self) -> &'static str {
+        "Mobile Verification"
+    }
+
+    fn description(&self) -> &'static str {
+        "Mobile device/simulator discovery, lifecycle, and visual verification runs"
+    }
+
+    fn required_scopes(&self) -> &'static [&'static str] {
+        &["evidence:read", "task:submit", "local:control"]
+    }
+
     fn methods(&self) -> &'static [&'static str] {
         METHODS
     }

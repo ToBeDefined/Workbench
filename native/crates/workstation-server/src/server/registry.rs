@@ -20,6 +20,21 @@ pub trait RpcCapabilityModule: Send + Sync {
     /// Stable identifier of this capability module (e.g. `"system"`, `"workflow"`, `"mobile"`).
     fn id(&self) -> &'static str;
 
+    /// Human-readable display name of this capability module.
+    fn display_name(&self) -> &'static str {
+        self.id()
+    }
+
+    /// Short description of this capability module.
+    fn description(&self) -> &'static str {
+        ""
+    }
+
+    /// Auth scopes required by methods within this capability module.
+    fn required_scopes(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// RPC method names handled by this capability module.
     fn methods(&self) -> &'static [&'static str];
 
@@ -83,6 +98,23 @@ impl RpcRouter {
         self.modules.iter().map(|m| m.id()).collect()
     }
 
+    pub fn capability_descriptors(&self) -> Vec<workstation_protocol::CapabilityDescriptor> {
+        self.modules
+            .iter()
+            .map(|m| workstation_protocol::CapabilityDescriptor {
+                id: m.id().to_string(),
+                name: m.display_name().to_string(),
+                description: m.description().to_string(),
+                methods: m.methods().iter().map(|s| (*s).to_string()).collect(),
+                required_scopes: m
+                    .required_scopes()
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect(),
+            })
+            .collect()
+    }
+
     pub fn supports(&self, method: &str) -> bool {
         self.routes.contains_key(method)
     }
@@ -119,6 +151,7 @@ mod tests {
         );
         for m in [
             "system.health",
+            "system.capabilities",
             "server.info",
             "workstation.launch",
             "task.list",
@@ -142,5 +175,23 @@ mod tests {
             assert!(router.supports(m), "expected router to support {m}");
         }
         assert!(!router.supports("nonexistent.method"));
+    }
+
+    #[test]
+    fn capability_descriptors_include_metadata_methods_and_scopes() {
+        let router = RpcRouter::default_router();
+        let descs = router.capability_descriptors();
+        assert_eq!(descs.len(), 5);
+
+        let sys = descs.iter().find(|c| c.id == "system").expect("system");
+        assert!(!sys.name.is_empty());
+        assert!(!sys.description.is_empty());
+        assert!(sys.methods.iter().any(|m| m == "system.capabilities"));
+        assert!(sys.methods.iter().any(|m| m == "system.schemas"));
+        assert!(sys.required_scopes.iter().any(|s| s == "local:read"));
+
+        let wf = descs.iter().find(|c| c.id == "workflow").expect("workflow");
+        assert!(wf.methods.iter().any(|m| m == "workflow.applySpec"));
+        assert!(wf.required_scopes.iter().any(|s| s == "task:submit"));
     }
 }

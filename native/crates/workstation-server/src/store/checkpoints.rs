@@ -1,7 +1,35 @@
 use super::{Store, TASK_COLS, emit_event_tx, task_from_row};
 use crate::types::*;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+
+pub(super) fn list_checkpoints_conn(
+    conn: &Connection,
+    task_id: &str,
+    limit: i64,
+) -> rusqlite::Result<Vec<CheckpointRecord>> {
+    let lim = limit.clamp(1, 200);
+    let mut stmt = conn.prepare(
+        "SELECT id,task_id,run_id,attempt,tree_oid,tree_hash,ref_name,created_at FROM checkpoints WHERE task_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
+    )?;
+    let rows = stmt.query_map(params![task_id, lim], |r| {
+        Ok(CheckpointRecord {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            run_id: r.get(2)?,
+            attempt: r.get(3)?,
+            tree_oid: r.get(4)?,
+            tree_hash: r.get(5)?,
+            ref_name: r.get(6)?,
+            created_at: r.get(7)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
 
 impl Store {
     pub async fn insert_checkpoint(&self, cp: &CheckpointRecord) -> RpcResult<CheckpointRecord> {
@@ -32,31 +60,17 @@ impl Store {
     ) -> RpcResult<Vec<CheckpointRecord>> {
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 200);
-        self.db.run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
-            let mut stmt = conn.prepare(
-                "SELECT id,task_id,run_id,attempt,tree_oid,tree_hash,ref_name,created_at FROM checkpoints WHERE task_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
-            )?;
-            let rows = stmt.query_map(params![tid, lim], |r| {
-                Ok(CheckpointRecord {
-                    id: r.get(0)?,
-                    task_id: r.get(1)?,
-                    run_id: r.get(2)?,
-                    attempt: r.get(3)?,
-                    tree_oid: r.get(4)?,
-                    tree_hash: r.get(5)?,
-                    ref_name: r.get(6)?,
-                    created_at: r.get(7)?,
-                })
-            })?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .read(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
+                Ok(list_checkpoints_conn(conn, &tid, lim)?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn get_checkpoint(&self, checkpoint_id: &str) -> RpcResult<Option<CheckpointRecord>> {
         let cid = checkpoint_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<CheckpointRecord>> {
+        self.db.read(move |conn| -> anyhow::Result<Option<CheckpointRecord>> {
             Ok(conn.query_row(
                 "SELECT id,task_id,run_id,attempt,tree_oid,tree_hash,ref_name,created_at FROM checkpoints WHERE id=?",
                 params![cid],

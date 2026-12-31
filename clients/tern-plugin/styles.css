@@ -4,6 +4,10 @@
  * (./tokens.css, synced from design-system/tokens.json) as cross-platform fallbacks.
  */
 
+/* ==========================================================================
+ * 1. Shell Chrome (Topbar, Left Navigation Rail, Main Content Host)
+ * ========================================================================== */
+
 .workstation-mission-root.workstation-shell {
   display: flex;
   flex-direction: column;
@@ -27,8 +31,8 @@
     height: 48px;
     padding: 0 18px;
     box-sizing: border-box;
-    background: var(--bg-2);
-    border-bottom: 1px solid var(--l1);
+    background: var(--bg-2, var(--ws-bg-side));
+    border-bottom: 1px solid var(--l1, var(--ws-border));
   }
   .workstation-brand {
     display: flex;
@@ -81,26 +85,26 @@
     align-items: center;
     gap: 7px;
     padding: 3px 10px;
-    border-radius: 999px;
-    background: var(--fill-2);
-    border: 1px solid var(--l1);
-    font-size: 12px;
-    color: var(--t2);
+    border-radius: var(--ws-radius-pill, 9999px);
+    background: var(--fill-2, var(--ws-surface-muted));
+    border: 1px solid var(--l1, var(--ws-border));
+    font-size: var(--ws-font-size-md, 12px);
+    color: var(--t2, var(--ws-text-sec));
   }
   .workstation-conn-dot {
     width: 6px;
     height: 6px;
-    border-radius: 999px;
-    background: var(--ok);
+    border-radius: var(--ws-radius-pill, 9999px);
+    background: var(--ok, var(--ws-ok));
     flex: none;
   }
   .workstation-conn-pill.is-offline .workstation-conn-dot {
-    background: var(--bad);
+    background: var(--bad, var(--ws-bad));
   }
   .workstation-conn-pill.is-offline {
-    background: var(--bad-tint);
-    border-color: var(--bad-border);
-    color: var(--bad-ink);
+    background: var(--bad-tint, var(--ws-tone-bad-bg));
+    border-color: var(--bad-border, var(--ws-tone-bad-border));
+    color: var(--bad-ink, var(--ws-tone-bad-fg));
   }
 
   .workstation-body {
@@ -131,18 +135,18 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--ws-space-md, 8px);
     width: 100%;
     box-sizing: border-box;
     margin: 0;
-    padding: 7px 10px;
+    padding: var(--ws-space-sm, 6px) 10px;
     border: 1px solid transparent;
-    border-radius: var(--r-ctl);
+    border-radius: var(--r-ctl, var(--ws-radius-control));
     background: transparent;
-    color: var(--t2);
-    font-family: var(--sans);
-    font-size: 12.5px;
-    font-weight: 500;
+    color: var(--t2, var(--ws-text-sec));
+    font-family: var(--sans, var(--ws-font-sans));
+    font-size: var(--ws-font-size-control, 12.5px);
+    font-weight: var(--ws-font-weight-medium, 500);
     line-height: 18px;
     text-align: left;
     cursor: pointer;
@@ -151,19 +155,19 @@
     transition-timing-function: var(--ease);
   }
   .workstation-nav-item:hover {
-    background: var(--fill-2);
-    color: var(--t1);
+    background: var(--fill-2, var(--ws-surface-muted));
+    color: var(--t1, var(--ws-text));
   }
   .workstation-nav-item:focus-visible {
-    outline: 2px solid var(--accent-ring);
+    outline: var(--ws-focus-ring-width, 2px) solid var(--accent-ring, var(--ws-focus-ring));
     outline-offset: -2px;
     box-shadow: var(--row-focus);
   }
   .workstation-nav-item.is-active {
-    background: var(--accent-tint);
-    border-color: var(--accent-border);
-    color: var(--accent-ink);
-    font-weight: 600;
+    background: var(--accent-tint, var(--ws-tone-info-bg));
+    border-color: var(--accent-border, var(--ws-tone-info-border));
+    color: var(--accent-ink, var(--ws-tone-info-fg));
+    font-weight: var(--ws-font-weight-semibold, 600);
   }
   .workstation-nav-item.workstation-nav-cta {
     color: var(--accent-ink);
@@ -233,11 +237,13 @@
     gap: 16px;
   }
 
-  /* Shared typography & primitives */
+  /* ==========================================================================
+   * 2. UI Kit Primitives (Typography, Cards, Buttons, Badges, Alerts, Empty)
+   * ========================================================================== */
   .workstation-view {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: var(--ws-space-xl, 16px);
     min-width: 0;
   }
   .workstation-page-head {
@@ -278,13 +284,13 @@
   .workstation-card {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--ws-space-lg, 12px);
     min-width: 0;
     box-sizing: border-box;
-    padding: 16px 18px;
-    background: var(--bg-4);
-    border: 1px solid var(--l1);
-    border-radius: var(--r-card);
+    padding: var(--ws-space-xl, 16px) 18px;
+    background: var(--bg-4, var(--ws-surface));
+    border: 1px solid var(--l1, var(--ws-border));
+    border-radius: var(--r-card, var(--ws-radius-card));
   }
   .workstation-card-head {
     display: flex;
@@ -321,14 +327,14 @@
     justify-content: center;
     box-sizing: border-box;
     margin: 0;
-    padding: 6px 12px;
-    border: 1px solid var(--l2);
-    border-radius: var(--r-ctl);
-    background: var(--bg-4);
-    color: var(--t1);
-    font-family: var(--sans);
-    font-size: 12px;
-    font-weight: 500;
+    padding: var(--ws-space-sm, 6px) var(--ws-space-lg, 12px);
+    border: 1px solid var(--l2, var(--ws-border));
+    border-radius: var(--r-ctl, var(--ws-radius-control));
+    background: var(--bg-4, var(--ws-surface-btn));
+    color: var(--t1, var(--ws-text));
+    font-family: var(--sans, var(--ws-font-sans));
+    font-size: var(--ws-font-size-md, 12px);
+    font-weight: var(--ws-font-weight-medium, 500);
     line-height: 18px;
     white-space: nowrap;
     cursor: pointer;
@@ -337,61 +343,62 @@
     transition-timing-function: var(--ease);
   }
   .workstation-btn:hover {
-    background: var(--fill-2);
-    border-color: var(--l3);
+    background: var(--fill-2, var(--ws-surface-btn-hover));
+    border-color: var(--l3, var(--ws-border));
   }
   .workstation-btn:active {
-    background: var(--fill-3);
+    background: var(--fill-3, var(--ws-surface-alt));
   }
   .workstation-btn:focus-visible {
-    outline: none;
+    outline: var(--ws-focus-ring-width, 2px) solid var(--accent-ring, var(--ws-focus-ring));
+    outline-offset: 1px;
     box-shadow: var(--row-focus);
   }
   .workstation-btn-quiet {
     background: transparent;
     border-color: transparent;
-    color: var(--t2);
+    color: var(--t2, var(--ws-text-sec));
   }
   .workstation-btn-quiet:hover {
-    background: var(--fill-2);
-    color: var(--t1);
+    background: var(--fill-2, var(--ws-surface-muted));
+    color: var(--t1, var(--ws-text));
   }
   .workstation-btn-primary {
-    background: var(--accent-fill);
-    border-color: var(--accent-fill);
-    color: #ffffff;
-    font-weight: 600;
+    background: var(--accent-fill, var(--ws-accent));
+    border-color: var(--accent-fill, var(--ws-accent));
+    color: var(--ws-accent-ink, #ffffff);
+    font-weight: var(--ws-font-weight-semibold, 600);
   }
   .workstation-btn-primary:hover {
-    background: var(--accent-fill-hover);
-    border-color: var(--accent-fill-hover);
+    background: var(--accent-fill-hover, var(--ws-accent-hover));
+    border-color: var(--accent-fill-hover, var(--ws-accent-hover));
   }
   .workstation-btn-primary:active {
-    background: var(--accent-fill-press);
+    background: var(--accent-fill-press, var(--ws-accent));
   }
   .workstation-btn-lg {
-    padding: 8px 20px;
-    font-size: 13px;
+    padding: var(--ws-space-md, 8px) var(--ws-space-xxl, 20px);
+    font-size: var(--ws-font-size-base, 13px);
     line-height: 20px;
   }
   .workstation-btn-ok {
-    background: var(--ok-fill);
-    border-color: var(--ok-fill);
-    color: #ffffff;
-    font-weight: 600;
+    background: var(--ok-fill, var(--ws-ok));
+    border-color: var(--ok-fill, var(--ws-ok));
+    color: var(--ws-accent-ink, #ffffff);
+    font-weight: var(--ws-font-weight-semibold, 600);
   }
   .workstation-btn-ok:hover {
-    background: var(--ok-fill-hover);
-    border-color: var(--ok-fill-hover);
+    background: var(--ok-fill-hover, var(--ws-ok-soft));
+    border-color: var(--ok-fill-hover, var(--ws-ok-soft));
   }
   .workstation-btn-danger-quiet {
     background: transparent;
-    border-color: var(--l2);
-    color: var(--bad-ink);
+    border-color: var(--l2, var(--ws-border));
+    color: var(--bad-ink, var(--ws-tone-bad-fg));
   }
   .workstation-btn-danger-quiet:hover {
-    background: var(--bad-tint);
-    border-color: var(--bad-border);
+    background: var(--bad-tint, var(--ws-tone-bad-bg));
+    border-color: var(--bad-border, var(--ws-tone-bad-border));
   }
   .workstation-btn.is-disabled {
     opacity: 0.55;
@@ -403,71 +410,85 @@
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--ws-space-md, 8px);
   }
 
-  /* Badges using hue role tokens */
+  /* Badges using semantic tone tokens */
   .workstation-badge {
     display: inline-flex;
     align-items: center;
     box-sizing: border-box;
-    padding: 1px 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
+    padding: 1px var(--ws-space-md, 8px);
+    border-radius: var(--ws-radius-pill, 9999px);
+    font-size: var(--ws-font-size-badge, 11px);
+    font-weight: var(--ws-font-weight-semibold, 600);
     line-height: 18px;
     white-space: nowrap;
     flex: none;
-    background: var(--fill-2);
-    color: var(--t2);
+    background: var(--fill-2, var(--ws-surface-muted));
+    color: var(--t2, var(--ws-text-sec));
   }
   .workstation-badge.tone-ok {
-    background: var(--ok-tint);
-    color: var(--ok-ink);
+    background: var(--ok-tint, var(--ws-tone-ok-bg));
+    color: var(--ok-ink, var(--ws-tone-ok-fg));
   }
   .workstation-badge.tone-warn {
-    background: var(--warn-tint);
-    color: var(--warn-ink);
+    background: var(--warn-tint, var(--ws-tone-warn-bg));
+    color: var(--warn-ink, var(--ws-tone-warn-fg));
   }
   .workstation-badge.tone-bad {
-    background: var(--bad-tint);
-    color: var(--bad-ink);
+    background: var(--bad-tint, var(--ws-tone-bad-bg));
+    color: var(--bad-ink, var(--ws-tone-bad-fg));
+  }
+  .workstation-badge.tone-info {
+    background: var(--accent-tint, var(--ws-tone-info-bg));
+    color: var(--accent-ink, var(--ws-tone-info-fg));
   }
   .workstation-badge.tone-accent {
-    background: var(--accent-tint);
-    color: var(--accent-ink);
+    background: var(--accent-tint, var(--ws-tone-info-bg));
+    color: var(--accent-ink, var(--ws-tone-info-fg));
   }
   .workstation-badge.tone-live {
-    background: var(--live-tint);
-    color: var(--live-ink);
+    background: var(--live-tint, var(--ws-tone-info-bg));
+    color: var(--live-ink, var(--ws-tone-info-fg));
   }
   .workstation-badge.tone-muted {
-    background: var(--fill-2);
-    color: var(--t3);
+    background: var(--fill-2, var(--ws-surface-muted));
+    color: var(--t3, var(--ws-text-muted));
   }
 
+  /* Semantic banners / alerts */
   .workstation-alert {
     margin: 0;
     padding: 10px 14px;
-    border-radius: var(--r-ctl);
-    font-size: 12.5px;
+    border-radius: var(--r-ctl, var(--ws-radius-control));
+    font-size: var(--ws-font-size-control, 12.5px);
     line-height: 18px;
   }
+  .workstation-alert-ok {
+    background: var(--ok-tint, var(--ws-tone-ok-bg));
+    color: var(--ok-ink, var(--ws-tone-ok-fg));
+    border: 1px solid var(--ok-border, var(--ws-tone-ok-border));
+  }
   .workstation-alert-warn {
-    background: var(--warn-tint);
-    color: var(--warn-ink);
-    border: 1px solid var(--warn-border);
+    background: var(--warn-tint, var(--ws-tone-warn-bg));
+    color: var(--warn-ink, var(--ws-tone-warn-fg));
+    border: 1px solid var(--warn-border, var(--ws-tone-warn-border));
   }
   .workstation-alert-bad {
-    background: var(--bad-tint);
-    color: var(--bad-ink);
-    border: 1px solid var(--bad-border);
+    background: var(--bad-tint, var(--ws-tone-bad-bg));
+    color: var(--bad-ink, var(--ws-tone-bad-fg));
+    border: 1px solid var(--bad-border, var(--ws-tone-bad-border));
   }
   .workstation-alert-info {
-    background: var(--accent-tint);
-    color: var(--accent-ink);
-    border: 1px solid var(--accent-border);
+    background: var(--accent-tint, var(--ws-tone-info-bg));
+    color: var(--accent-ink, var(--ws-tone-info-fg));
+    border: 1px solid var(--accent-border, var(--ws-tone-info-border));
   }
+
+  /* ==========================================================================
+   * 3. Layout & Domain Views (Overview, Launch, Detail, Gates, Evidence, MR)
+   * ========================================================================== */
 
   /* Overview */
   .workstation-stats-strip {
@@ -615,28 +636,28 @@
     border-color: var(--l2);
   }
   .workstation-task-row:focus-visible {
-    outline: 2px solid var(--accent-ring);
+    outline: var(--ws-focus-ring-width, 2px) solid var(--accent-ring, var(--ws-focus-ring));
     outline-offset: -2px;
     box-shadow: var(--row-focus);
   }
   .workstation-task-row.selected {
-    background: var(--bg-5);
-    border-color: var(--accent-ring);
+    background: var(--bg-5, var(--ws-surface-selected));
+    border-color: var(--accent-ring, var(--ws-focus-ring));
   }
   .workstation-task-row.st-accent {
-    box-shadow: inset 3px 0 0 var(--accent);
+    box-shadow: inset 3px 0 0 var(--accent, var(--ws-accent));
   }
   .workstation-task-row.st-warn {
-    box-shadow: inset 3px 0 0 var(--warn);
+    box-shadow: inset 3px 0 0 var(--warn, var(--ws-warn));
   }
   .workstation-task-row.st-ok {
-    box-shadow: inset 3px 0 0 var(--ok);
+    box-shadow: inset 3px 0 0 var(--ok, var(--ws-ok));
   }
   .workstation-task-row.st-bad {
-    box-shadow: inset 3px 0 0 var(--bad);
+    box-shadow: inset 3px 0 0 var(--bad, var(--ws-bad));
   }
   .workstation-task-row.st-muted {
-    box-shadow: inset 3px 0 0 var(--l3);
+    box-shadow: inset 3px 0 0 var(--l3, var(--ws-border));
   }
   .workstation-task-top {
     display: flex;
@@ -671,12 +692,12 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: var(--ws-space-md, 8px);
     box-sizing: border-box;
-    padding: 32px 24px;
-    background: var(--bg-4);
-    border: 1px dashed var(--l3);
-    border-radius: var(--r-card);
+    padding: 32px var(--ws-space-xxxl, 24px);
+    background: var(--bg-4, var(--ws-surface));
+    border: 1px dashed var(--l3, var(--ws-border));
+    border-radius: var(--r-card, var(--ws-radius-card));
     text-align: center;
   }
   .workstation-empty-title {
@@ -744,8 +765,8 @@
   }
   .workstation-input:focus-visible,
   .workstation-textarea:focus-visible {
-    border-color: var(--accent-ring);
-    box-shadow: 0 0 0 3px var(--accent-tint);
+    border-color: var(--accent-ring, var(--ws-focus-ring));
+    box-shadow: 0 0 0 3px var(--accent-tint, var(--ws-tone-info-bg));
   }
   .workstation-textarea {
     width: 100%;
@@ -818,16 +839,16 @@
     color: var(--t1);
   }
   .workstation-seg-btn:focus-visible {
-    outline: 2px solid var(--accent-ring);
+    outline: var(--ws-focus-ring-width, 2px) solid var(--accent-ring, var(--ws-focus-ring));
     outline-offset: 1px;
     box-shadow: var(--row-focus);
   }
   .workstation-seg-btn.is-active {
-    background: var(--sel-bg);
-    border-color: var(--accent-border);
-    color: var(--accent-ink);
-    font-weight: 600;
-    box-shadow: inset 0 0 0 1px var(--accent-border);
+    background: var(--sel-bg, var(--ws-surface-selected));
+    border-color: var(--accent-border, var(--ws-tone-info-border));
+    color: var(--accent-ink, var(--ws-tone-info-fg));
+    font-weight: var(--ws-font-weight-semibold, 600);
+    box-shadow: inset 0 0 0 1px var(--accent-border, var(--ws-tone-info-border));
   }
   .workstation-action-bar {
     display: flex;
@@ -1156,12 +1177,64 @@
     box-shadow: var(--row-focus);
   }
 
+  .workstation-task-shell {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    background: var(--bg-4, var(--ws-surface));
+    border: 1px solid var(--l1, var(--ws-border));
+    border-radius: var(--r-ctl, var(--ws-radius-control));
+    overflow: hidden;
+  }
+  .workstation-task-shell > .workstation-task-row {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+  .workstation-task-shell:hover {
+    border-color: var(--l2, var(--ws-border));
+  }
+  .workstation-task-acts {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--ws-space-sm, 6px);
+    padding: var(--ws-space-xs, 4px) 10px var(--ws-space-md, 8px) 14px;
+    border-top: 1px solid var(--l1, var(--ws-border));
+  }
+  .workstation-mini-btn {
+    padding: var(--ws-space-xxs, 2px) var(--ws-space-md, 8px);
+    font-size: var(--ws-font-size-badge, 11px);
+    line-height: 17px;
+  }
+  .workstation-hyp-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--l1, var(--ws-border));
+  }
+  .workstation-hyp-row:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .workstation-steer-input {
+    flex: 1 1 260px;
+    min-width: 0;
+  }
+  .workstation-verify-textarea {
+    min-height: 58px;
+  }
+
   /* Restricted ui.luau internal margin reset for headings/paragraphs inside shell */
   h2, h3, h4, p {
     margin-top: 0;
   }
 }
 
+/* ==========================================================================
+ * 4. Sidebar & Statusbar Mounts
+ * ========================================================================== */
 
 .workstation-sidebar-root {
   display: flex;
@@ -1261,66 +1334,12 @@
   display: inline-flex;
   flex-direction: row;
   align-items: center;
-  gap: 6px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--fill-2);
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--t2);
-}
-
-.workstation-mission-root.workstation-shell {
-  .workstation-task-shell {
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    background: var(--bg-4);
-    border: 1px solid var(--l1);
-    border-radius: var(--r-ctl);
-    overflow: hidden;
-  }
-  .workstation-task-shell > .workstation-task-row {
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-  }
-  .workstation-task-shell:hover {
-    border-color: var(--l2);
-  }
-  .workstation-task-acts {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 4px 10px 8px 14px;
-    border-top: 1px solid var(--l1);
-  }
-  .workstation-mini-btn {
-    padding: 2px 8px;
-    font-size: 11px;
-    line-height: 17px;
-  }
-  .workstation-hyp-row {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding-bottom: 9px;
-    border-bottom: 1px solid var(--l1);
-  }
-  .workstation-hyp-row:last-child {
-    border-bottom: 0;
-    padding-bottom: 0;
-  }
-  .workstation-steer-input {
-    flex: 1 1 260px;
-    min-width: 0;
-  }
-  .workstation-verify-textarea {
-    min-height: 58px;
-  }
-  .workstation-nav-item {
-    padding: 6px 10px;
-  }
+  gap: var(--ws-space-sm, 6px);
+  padding: 1px var(--ws-space-md, 8px);
+  border-radius: var(--ws-radius-pill, 9999px);
+  background: var(--fill-2, var(--ws-surface-muted));
+  font-family: var(--sans, var(--ws-font-sans));
+  font-size: var(--ws-font-size-badge, 11px);
+  font-weight: var(--ws-font-weight-medium, 500);
+  color: var(--t2, var(--ws-text-sec));
 }
