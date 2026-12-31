@@ -59,7 +59,7 @@ pub fn resolve_terminal_cwd(st: &Store, cwd_override: Option<&str>) -> String {
     {
         return o.trim().to_string();
     }
-    let eff = st.ledger.get().task.effective_cwd;
+    let eff = st.ledger.get().task.effective_cwd.clone();
     if !eff.trim().is_empty() {
         return eff;
     }

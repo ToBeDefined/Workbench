@@ -85,7 +85,7 @@ fn plan_view(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || st_plan_items.ledger.get().plan,
+                    move || st_plan_items.ledger.get().plan.clone(),
                     |s: &PlanStep| s.id.clone(),
                     move |item: ReadSignal<PlanStep>, idx: ReadSignal<usize>| -> AnyElement {
                         let title_sig = item;
@@ -125,7 +125,7 @@ fn plan_view(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || st_wu_items.ledger.get().work_units,
+                    move || st_wu_items.ledger.get().work_units.clone(),
                     |w: &WorkUnit| w.id.clone(),
                     move |item: ReadSignal<WorkUnit>, _| -> AnyElement {
                         view()
@@ -174,7 +174,7 @@ fn hypotheses_view(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || s_h.ledger.get().hypotheses,
+                    move || s_h.ledger.get().hypotheses.clone(),
                     |h: &Hypothesis| h.id.clone(),
                     |item: ReadSignal<Hypothesis>, _| -> AnyElement {
                         let it = item.get();
@@ -215,7 +215,7 @@ fn hypotheses_view(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || s_d.ledger.get().decisions,
+                    move || s_d.ledger.get().decisions.clone(),
                     |d: &crate::types::Decision| d.id.clone(),
                     |item: ReadSignal<crate::types::Decision>, _| -> AnyElement {
                         let it = item.get();
@@ -633,7 +633,7 @@ fn verifications_view(st: Store) -> View {
                     },
                 ))
                 .child(each(
-                    move || st_v.ledger.get().verifications,
+                    move || st_v.ledger.get().verifications.clone(),
                     |v: &crate::types::Verification| v.id.clone(),
                     move |item: ReadSignal<crate::types::Verification>, _| -> AnyElement {
                         let v = item.get();

@@ -21,7 +21,7 @@ native_manifest, desktop_manifest = sys.argv[2], sys.argv[3]
 
 def tree_names(manifest, pkg):
     out = subprocess.run(
-        ["cargo", "tree", "--offline", "--manifest-path", manifest, "-p", pkg, "--edges", "normal", "--prefix", "none"],
+        ["cargo", "tree", "--offline", "--locked", "--manifest-path", manifest, "-p", pkg, "--edges", "normal", "--prefix", "none"],
         check=True, capture_output=True, text=True,
     ).stdout
     names = set()
