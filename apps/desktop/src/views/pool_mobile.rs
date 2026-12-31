@@ -635,33 +635,41 @@ fn screenshot_strip(st: Store, from_all: bool) -> View {
 
 pub fn shot_zoom_modal(st: Store) -> AnyElement {
     let st_open = st.shot_zoom_open;
+    let st_dismiss = st.clone();
     let st_close = st.clone();
     let st_shot = st.clone();
-    k::modal_card(st_open, "modal-shot-zoom", 820.0, 780.0, move || {
-        let st_close_in = st_close.clone();
-        let st_shot_in = st_shot.clone();
-        view()
-            .flex_col()
-            .child(k::modal_header(
-                "验证截图放大",
-                "Server 原始 PNG 证据",
-                move || {
-                    st_close_in.shot_zoom_open.set(false);
-                },
-                "btn-close-shot-zoom",
-            ))
-            .child(
-                view()
-                    .h(px(620.0))
-                    .items_center()
-                    .justify_center()
-                    .p(px(10.0))
-                    .child(captioned_screenshot(
-                        st_shot_in,
-                        None,
-                        "mobile-shot-caption-zoom",
-                    )),
-            )
-            .into_element()
-    })
+    k::modal_card(
+        st_open,
+        "modal-shot-zoom",
+        820.0,
+        780.0,
+        move || st_dismiss.shot_zoom_open.set(false),
+        move || {
+            let st_close_in = st_close.clone();
+            let st_shot_in = st_shot.clone();
+            view()
+                .flex_col()
+                .child(k::modal_header(
+                    "验证截图放大",
+                    "Server 原始 PNG 证据",
+                    move || {
+                        st_close_in.shot_zoom_open.set(false);
+                    },
+                    "btn-close-shot-zoom",
+                ))
+                .child(
+                    view()
+                        .h(px(620.0))
+                        .items_center()
+                        .justify_center()
+                        .p(px(10.0))
+                        .child(captioned_screenshot(
+                            st_shot_in,
+                            None,
+                            "mobile-shot-caption-zoom",
+                        )),
+                )
+                .into_element()
+        },
+    )
 }

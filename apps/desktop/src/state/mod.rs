@@ -6,7 +6,9 @@ use crate::rpc::{
     ErrorCallback, PushCallback, RpcError, RpcTransport, StatusCallback, UdsClient, WsClient,
     call_typed,
 };
-use crate::timeline::{build_mobile_steps_from_text, build_timeline, split_verify_commands};
+use crate::timeline::{
+    build_mobile_steps_from_text, build_timeline, split_protected_paths, split_verify_commands,
+};
 use crate::types::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nsh_core::prelude::*;

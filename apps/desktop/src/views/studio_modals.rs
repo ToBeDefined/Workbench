@@ -41,11 +41,14 @@ fn footer_row(children: Vec<AnyElement>) -> View {
 fn save_as_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
+    let st_dismiss = st.clone();
+    let win_dismiss = win.clone();
     k::modal_card(
         move || st_open.studio_is_modal_open_for(ModalKind::SaveAs, &win_for_open),
         "modal-studio-save-as",
         600.0,
         760.0,
+        move || st_dismiss.studio_close_modal_in_window(ModalKind::SaveAs, &win_dismiss),
         {
             let cb = st.clone();
             let win_b = win.clone();
@@ -144,11 +147,14 @@ fn save_as_body(st: Store, win: String) -> View {
 fn publish_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
+    let st_dismiss = st.clone();
+    let win_dismiss = win.clone();
     k::modal_card(
         move || st_open.studio_is_modal_open_for(ModalKind::Publish, &win_for_open),
         "modal-studio-publish",
         580.0,
         720.0,
+        move || st_dismiss.studio_close_modal_in_window(ModalKind::Publish, &win_dismiss),
         {
             let cb = st.clone();
             let win_b = win.clone();
@@ -245,11 +251,14 @@ fn publish_body(st: Store, win: String) -> View {
 fn launch_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
+    let st_dismiss = st.clone();
+    let win_dismiss = win.clone();
     k::modal_card(
         move || st_open.studio_is_modal_open_for(ModalKind::Launch, &win_for_open),
         "modal-studio-launch",
         660.0,
         850.0,
+        move || st_dismiss.studio_close_modal_in_window(ModalKind::Launch, &win_dismiss),
         {
             let cb = st.clone();
             let win_b = win.clone();
@@ -368,11 +377,14 @@ fn launch_body(st: Store, win: String) -> View {
 fn apply_confirm_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
+    let st_dismiss = st.clone();
+    let win_dismiss = win.clone();
     k::modal_card(
         move || st_open.studio_is_modal_open_for(ModalKind::ApplyConfirm, &win_for_open),
         "modal-studio-apply",
         640.0,
         780.0,
+        move || st_dismiss.studio_close_modal_in_window(ModalKind::ApplyConfirm, &win_dismiss),
         {
             let cb = st.clone();
             let win_b = win.clone();
@@ -435,11 +447,14 @@ fn apply_body(st: Store, win: String) -> View {
 fn remove_node_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
+    let st_dismiss = st.clone();
+    let win_dismiss = win.clone();
     k::modal_card(
         move || st_open.studio_is_modal_open_for(ModalKind::RemoveNode, &win_for_open),
         "modal-studio-remove-node",
         600.0,
         700.0,
+        move || st_dismiss.studio_close_modal_in_window(ModalKind::RemoveNode, &win_dismiss),
         {
             let cb = st.clone();
             let win_b = win.clone();
@@ -484,11 +499,14 @@ fn remove_body(st: Store, win: String) -> View {
 fn discard_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_for_open = win.clone();
+    let st_dismiss = st.clone();
+    let win_dismiss = win.clone();
     k::modal_card(
         move || st_open.studio_is_modal_open_for(ModalKind::Discard, &win_for_open),
         "modal-studio-discard",
         560.0,
         520.0,
+        move || st_dismiss.studio_close_modal_in_window(ModalKind::Discard, &win_dismiss),
         {
             let cb = st.clone();
             let win_b = win.clone();
@@ -526,11 +544,13 @@ fn discard_body(st: Store, win: String) -> View {
 fn merge_conflict_modal(st: Store, win: String) -> AnyElement {
     let st_open = st.clone();
     let win_open = win.clone();
+    let st_dismiss = st.clone();
     k::modal_card(
         move || st_open.studio_is_modal_open_for(ModalKind::MergeConflict, &win_open),
         "modal-studio-merge-conflict",
         700.0,
         840.0,
+        move || st_dismiss.studio_close_modal_core(ModalKind::MergeConflict),
         {
             let cb = st.clone();
             move || merge_conflict_body(cb.clone()).into_element()

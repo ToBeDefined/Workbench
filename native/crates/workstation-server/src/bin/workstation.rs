@@ -1,85 +1,826 @@
+use clap::{CommandFactory, Parser, Subcommand};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use workstation_server::rpc_pipe::RpcPipe;
 
-fn arg_val(args: &[String], f: &str) -> Option<String> {
-    args.iter()
-        .position(|a| a == f)
-        .and_then(|i| args.get(i + 1))
-        .cloned()
+#[derive(Debug, Parser)]
+#[command(
+    name = "workstation",
+    version,
+    about = "Workstation CLI client for interacting with workstation-server"
+)]
+struct Cli {
+    /// Path to workstation-server Unix domain socket
+    #[arg(long, global = true)]
+    socket: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run health and environment diagnostics
+    Doctor,
+
+    /// Fetch workspace overview
+    Overview {
+        /// Maximum number of tasks to return
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+    },
+
+    /// List tasks
+    #[command(visible_alias = "tasks")]
+    List {
+        /// Filter tasks by status (e.g. running, done, waiting_gate)
+        #[arg(long)]
+        status: Option<String>,
+
+        /// Maximum number of tasks to return
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+    },
+
+    /// Get detailed mission state for a task
+    #[command(visible_alias = "mission")]
+    Get {
+        /// Task ID
+        #[arg(long)]
+        task: Option<String>,
+
+        /// Positional task ID
+        task_id: Option<String>,
+    },
+
+    /// Launch a new Workstation task
+    Launch {
+        /// Explicit goal text (overrides positional goal words)
+        #[arg(long)]
+        goal: Option<String>,
+
+        /// Launch mode (autonomy, workflow, session)
+        #[arg(long, default_value = "autonomy")]
+        mode: String,
+
+        /// Working directory for the task
+        #[arg(long)]
+        cwd: Option<String>,
+
+        /// Create task without starting execution immediately
+        #[arg(long)]
+        no_start: bool,
+
+        /// Verification command (repeatable)
+        #[arg(long)]
+        verify: Vec<String>,
+
+        /// Autonomy profile (A1, A2, A3)
+        #[arg(long, default_value = "A2")]
+        autonomy: String,
+
+        /// Workspace isolation mode (auto, in-place, worktree, pool)
+        #[arg(long)]
+        isolation: Option<String>,
+
+        /// Harness driver kind (e.g. omp-rpc, acp)
+        #[arg(long)]
+        driver: Option<String>,
+
+        /// Custom ACP driver command
+        #[arg(long)]
+        driver_command: Option<String>,
+
+        /// Budget cap in USD
+        #[arg(long)]
+        budget: Option<f64>,
+
+        /// Maximum self-heal attempts
+        #[arg(long)]
+        max_attempts: Option<i64>,
+
+        /// Protected paths (repeatable or comma-separated)
+        #[arg(long)]
+        protected: Vec<String>,
+
+        /// Optional task title
+        #[arg(long)]
+        title: Option<String>,
+
+        /// Workflow spec JSON string or file path
+        #[arg(long)]
+        workflow_spec: Option<String>,
+
+        /// Workflow template ID
+        #[arg(long)]
+        tpl: Option<String>,
+
+        /// Workflow template version
+        #[arg(long = "version")]
+        template_version: Option<i64>,
+
+        /// Positional goal words when --goal is not provided
+        goal_parts: Vec<String>,
+    },
+
+    /// Inspect or mutate task workflows and templates
+    Workflow {
+        /// Task ID (when invoking `workflow` directly without subcommand)
+        #[arg(long)]
+        task: Option<String>,
+
+        #[command(subcommand)]
+        sub: Option<WorkflowSubcommand>,
+    },
+
+    /// Submit a steer/follow-up prompt to a task
+    Steer {
+        /// Task ID
+        #[arg(long)]
+        task: Option<String>,
+
+        /// Prompt text
+        #[arg(long, default_value = "")]
+        text: String,
+
+        /// Steer delivery mode (auto, steer, interrupt)
+        #[arg(long, default_value = "auto")]
+        mode: String,
+    },
+
+    /// Cancel a running task
+    Cancel {
+        /// Task ID
+        #[arg(long)]
+        task: Option<String>,
+
+        /// Positional task ID
+        task_id: Option<String>,
+    },
+
+    /// List or resolve approval gates
+    #[command(visible_alias = "gates")]
+    Gate {
+        /// Filter gates by status
+        #[arg(long)]
+        status: Option<String>,
+
+        #[command(subcommand)]
+        sub: Option<GateSubcommand>,
+    },
+
+    /// Manage workspace directory pool
+    Pool {
+        #[command(subcommand)]
+        sub: Option<PoolSubcommand>,
+    },
+
+    /// List connected mobile devices/simulators
+    Devices,
+
+    /// Show repository diff for a task or directory
+    Diff {
+        /// Task ID
+        #[arg(long)]
+        task: Option<String>,
+
+        /// Working directory
+        #[arg(long)]
+        cwd: Option<String>,
+    },
+
+    /// Print JSON schemas for Workstation RPC types (works offline)
+    Schemas,
+}
+
+#[derive(Debug, Subcommand)]
+enum WorkflowSubcommand {
+    /// Show workflow DAG graph for a task
+    Show {
+        #[arg(long)]
+        task: Option<String>,
+        task_id: Option<String>,
+    },
+    /// Add a node to a task workflow
+    Add {
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        node: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, default_value = "command")]
+        kind: String,
+        #[arg(long)]
+        goal: Option<String>,
+        #[arg(long)]
+        command: Option<String>,
+        #[arg(long)]
+        deps: Option<String>,
+        #[arg(long)]
+        after: Option<String>,
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        ver: Option<i64>,
+        #[arg(long)]
+        idem: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Remove a node from a task workflow
+    Remove {
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        node: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, default_value = "bypass")]
+        rewire: String,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        ver: Option<i64>,
+        #[arg(long)]
+        idem: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Retry a workflow node
+    Retry {
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        node: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        downstream: bool,
+        #[arg(long)]
+        ver: Option<i64>,
+        #[arg(long)]
+        idem: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Set max parallel nodes for a workflow
+    Parallel {
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long, default_value_t = 3)]
+        max: usize,
+        #[arg(long)]
+        ver: Option<i64>,
+        #[arg(long)]
+        idem: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// List workflow templates
+    Templates {
+        #[arg(long)]
+        category: Option<String>,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+    },
+    /// Get a workflow template by ID
+    TemplateGet {
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        tpl: Option<String>,
+        template_id: Option<String>,
+    },
+    /// Create a workflow template
+    TemplateCreate {
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        workflow_spec: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        tpl: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        category: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Publish a new version of a workflow template
+    TemplatePublish {
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        workflow_spec: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        tpl: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        ver: Option<i64>,
+    },
+    /// Apply a workflow spec to a task
+    Apply {
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        workflow_spec: Option<String>,
+        #[arg(long)]
+        no_start: bool,
+        #[arg(long)]
+        ver: Option<i64>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Validate a workflow spec
+    Validate {
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        workflow_spec: Option<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        template: bool,
+    },
+    /// Show workflow mutation history
+    History {
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: i64,
+    },
+    /// Rollback a workflow to a previous graph version
+    Rollback {
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long = "version")]
+        target_version: Option<i64>,
+        #[arg(long)]
+        ver: Option<i64>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum GateSubcommand {
+    /// Resolve an open approval gate
+    Resolve {
+        #[arg(long, default_value = "")]
+        id: String,
+        #[arg(long)]
+        choice: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long)]
+        digest: Option<String>,
+        #[arg(long)]
+        rev: Option<i64>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PoolSubcommand {
+    /// Import directories into the workspace pool
+    Import { paths: Vec<String> },
+}
+
+fn split_csv(opt: Option<&str>) -> Vec<String> {
+    opt.map(|s| {
+        s.split(',')
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn load_spec_json(file: Option<&str>, workflow_spec: Option<&str>) -> Result<Value, String> {
+    let raw = file
+        .or(workflow_spec)
+        .ok_or_else(|| "--file SPEC.json required".to_string())?;
+    let txt = if raw.trim_start().starts_with('{') {
+        raw.to_string()
+    } else {
+        std::fs::read_to_string(raw).map_err(|e| format!("cannot read {}: {}", raw, e))?
+    };
+    serde_json::from_str::<Value>(&txt).map_err(|e| format!("invalid spec JSON: {}", e))
+}
+
+fn build_rpc_request(cmd: &Command) -> Result<Value, String> {
+    Ok(match cmd {
+        Command::Doctor => json!({ "method": "doctor", "params": {} }),
+        Command::Overview { limit } => {
+            json!({ "method": "workstation.overview", "params": { "limit": limit } })
+        }
+        Command::List { status, limit } => {
+            json!({ "method": "task.list", "params": { "limit": limit, "status": status } })
+        }
+        Command::Get { task, task_id } => json!({
+            "method": "workstation.mission",
+            "params": { "taskId": task.clone().or_else(|| task_id.clone()).unwrap_or_default() }
+        }),
+        Command::Launch {
+            goal,
+            mode,
+            cwd,
+            no_start,
+            verify,
+            autonomy,
+            isolation,
+            driver,
+            driver_command,
+            budget,
+            max_attempts,
+            protected,
+            title,
+            workflow_spec,
+            tpl,
+            template_version,
+            goal_parts,
+        } => {
+            let goal_text = goal.clone().unwrap_or_else(|| goal_parts.join(" "));
+            let protected_paths: Vec<String> = protected
+                .iter()
+                .flat_map(|s| s.split(','))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let wf_spec = match workflow_spec {
+                Some(v) => {
+                    let txt = if v.trim_start().starts_with('{') {
+                        v.clone()
+                    } else {
+                        std::fs::read_to_string(v)
+                            .map_err(|e| format!("cannot read --workflow-spec {}: {}", v, e))?
+                    };
+                    Some(
+                        serde_json::from_str::<Value>(&txt)
+                            .map_err(|e| format!("invalid workflowSpec JSON: {}", e))?,
+                    )
+                }
+                None => None,
+            };
+            json!({
+                "method": "workstation.launch",
+                "params": {
+                    "goal": goal_text,
+                    "mode": mode,
+                    "cwd": cwd,
+                    "autoStart": !no_start,
+                    "verifyCommands": verify,
+                    "autonomyProfile": autonomy,
+                    "isolationMode": isolation,
+                    "driverKind": driver,
+                    "driverCommand": driver_command,
+                    "budgetUsd": budget,
+                    "maxAttempts": max_attempts,
+                    "protectedPaths": protected_paths,
+                    "title": title,
+                    "workflowSpec": wf_spec,
+                    "templateId": tpl,
+                    "templateVersion": template_version,
+                }
+            })
+        }
+        Command::Workflow { task, sub } => match sub {
+            None => json!({ "method": "workflow.getGraph", "params": { "taskId": task } }),
+            Some(WorkflowSubcommand::Show { task: t, task_id }) => json!({
+                "method": "workflow.getGraph",
+                "params": { "taskId": t.clone().or_else(|| task.clone()).or_else(|| task_id.clone()) }
+            }),
+            Some(WorkflowSubcommand::Add {
+                task: t,
+                node,
+                title,
+                kind,
+                goal,
+                command,
+                deps,
+                after,
+                before,
+                ver,
+                idem,
+                reason,
+            }) => {
+                let node_id = node.clone().unwrap_or_default();
+                let node_title = title
+                    .clone()
+                    .or_else(|| node.clone())
+                    .unwrap_or_else(|| "新节点".into());
+                let ops = vec![json!({
+                    "op": "addNode",
+                    "node": {
+                        "id": node_id,
+                        "title": node_title,
+                        "kind": kind,
+                        "goal": goal,
+                        "command": command,
+                        "verifyCommands": [],
+                        "dependsOn": split_csv(deps.as_deref()),
+                    },
+                    "insertAfter": split_csv(after.as_deref()),
+                    "before": split_csv(before.as_deref()),
+                })];
+                json!({
+                    "method": "workflow.mutate",
+                    "params": {
+                        "taskId": t.clone().or_else(|| task.clone()),
+                        "ops": ops,
+                        "expectedGraphVersion": ver,
+                        "idempotencyKey": idem,
+                        "reason": reason.clone().unwrap_or_else(|| "workstation workflow add".into()),
+                        "actor": "workstation-cli",
+                    }
+                })
+            }
+            Some(WorkflowSubcommand::Remove {
+                task: t,
+                node,
+                id,
+                rewire,
+                force,
+                ver,
+                idem,
+                reason,
+            }) => {
+                let ops = vec![json!({
+                    "op": "removeNode",
+                    "nodeId": node.clone().or_else(|| id.clone()),
+                    "rewire": rewire,
+                    "force": force,
+                })];
+                json!({
+                    "method": "workflow.mutate",
+                    "params": {
+                        "taskId": t.clone().or_else(|| task.clone()),
+                        "ops": ops,
+                        "expectedGraphVersion": ver,
+                        "idempotencyKey": idem,
+                        "reason": reason.clone().unwrap_or_else(|| "workstation workflow remove".into()),
+                        "actor": "workstation-cli",
+                    }
+                })
+            }
+            Some(WorkflowSubcommand::Retry {
+                task: t,
+                node,
+                id,
+                downstream,
+                ver,
+                idem,
+                reason,
+            }) => {
+                let ops = vec![json!({
+                    "op": "retryNode",
+                    "nodeId": node.clone().or_else(|| id.clone()),
+                    "includeDownstream": downstream,
+                })];
+                json!({
+                    "method": "workflow.mutate",
+                    "params": {
+                        "taskId": t.clone().or_else(|| task.clone()),
+                        "ops": ops,
+                        "expectedGraphVersion": ver,
+                        "idempotencyKey": idem,
+                        "reason": reason.clone().unwrap_or_else(|| "workstation workflow retry".into()),
+                        "actor": "workstation-cli",
+                    }
+                })
+            }
+            Some(WorkflowSubcommand::Parallel {
+                task: t,
+                max,
+                ver,
+                idem,
+                reason,
+            }) => {
+                let ops = vec![json!({
+                    "op": "setMaxParallel",
+                    "maxParallel": max,
+                })];
+                json!({
+                    "method": "workflow.mutate",
+                    "params": {
+                        "taskId": t.clone().or_else(|| task.clone()),
+                        "ops": ops,
+                        "expectedGraphVersion": ver,
+                        "idempotencyKey": idem,
+                        "reason": reason.clone().unwrap_or_else(|| "workstation workflow parallel".into()),
+                        "actor": "workstation-cli",
+                    }
+                })
+            }
+            Some(WorkflowSubcommand::Templates {
+                category,
+                query,
+                limit,
+            }) => json!({
+                "method": "workflow.listTemplates",
+                "params": {
+                    "category": category,
+                    "query": query,
+                    "limit": limit,
+                }
+            }),
+            Some(WorkflowSubcommand::TemplateGet {
+                id,
+                tpl,
+                template_id,
+            }) => json!({
+                "method": "workflow.getTemplate",
+                "params": {
+                    "id": id.clone().or_else(|| tpl.clone()).or_else(|| template_id.clone()).unwrap_or_default()
+                }
+            }),
+            Some(WorkflowSubcommand::TemplateCreate {
+                file,
+                workflow_spec,
+                id,
+                tpl,
+                name,
+                title,
+                category,
+                note,
+            }) => {
+                let spec = load_spec_json(file.as_deref(), workflow_spec.as_deref())?;
+                json!({
+                    "method": "workflow.createTemplate",
+                    "params": {
+                        "id": id.clone().or_else(|| tpl.clone()),
+                        "name": name.clone().or_else(|| title.clone()).unwrap_or_else(|| "自定义工作流模板".into()),
+                        "category": category,
+                        "note": note,
+                        "spec": spec,
+                        "publish": true,
+                    }
+                })
+            }
+            Some(WorkflowSubcommand::TemplatePublish {
+                file,
+                workflow_spec,
+                id,
+                tpl,
+                note,
+                ver,
+            }) => {
+                let spec = load_spec_json(file.as_deref(), workflow_spec.as_deref())?;
+                json!({
+                    "method": "workflow.publishTemplate",
+                    "params": {
+                        "id": id.clone().or_else(|| tpl.clone()).unwrap_or_default(),
+                        "note": note,
+                        "spec": spec,
+                        "expectedHeadVersion": ver,
+                    }
+                })
+            }
+            Some(WorkflowSubcommand::Apply {
+                task: t,
+                file,
+                workflow_spec,
+                no_start,
+                ver,
+                reason,
+            }) => {
+                let spec = load_spec_json(file.as_deref(), workflow_spec.as_deref())?;
+                json!({
+                    "method": "workflow.applySpec",
+                    "params": {
+                        "taskId": t.clone().or_else(|| task.clone()),
+                        "spec": spec,
+                        "start": !no_start,
+                        "expectedGraphVersion": ver,
+                        "actor": "workstation-cli",
+                        "reason": reason.clone().unwrap_or_else(|| "workstation workflow apply".into()),
+                    }
+                })
+            }
+            Some(WorkflowSubcommand::Validate {
+                file,
+                workflow_spec,
+                cwd,
+                template,
+            }) => {
+                let spec = load_spec_json(file.as_deref(), workflow_spec.as_deref())?;
+                json!({
+                    "method": "workflow.validate",
+                    "params": {
+                        "spec": spec,
+                        "cwd": cwd,
+                        "mode": if *template { "template" } else { "instance" },
+                    }
+                })
+            }
+            Some(WorkflowSubcommand::History { task: t, limit }) => json!({
+                "method": "workflow.history",
+                "params": {
+                    "taskId": t.clone().or_else(|| task.clone()),
+                    "limit": limit,
+                }
+            }),
+            Some(WorkflowSubcommand::Rollback {
+                task: t,
+                target_version,
+                ver,
+            }) => json!({
+                "method": "workflow.rollback",
+                "params": {
+                    "taskId": t.clone().or_else(|| task.clone()),
+                    "targetGraphVersion": target_version.or(*ver),
+                    "expectedGraphVersion": ver,
+                }
+            }),
+        },
+        Command::Steer { task, text, mode } => json!({
+            "method": "prompt.submit",
+            "params": {
+                "taskId": task,
+                "text": text,
+                "mode": mode,
+            }
+        }),
+        Command::Cancel { task, task_id } => json!({
+            "method": "task.cancel",
+            "params": { "taskId": task.clone().or_else(|| task_id.clone()) }
+        }),
+        Command::Gate { status, sub: None } => json!({
+            "method": "gate.list",
+            "params": { "status": status }
+        }),
+        Command::Gate {
+            sub: Some(GateSubcommand::Resolve { .. }),
+            ..
+        } => {
+            unreachable!(
+                "gate resolve is handled asynchronously so missing --choice can query recommended choice"
+            )
+        }
+        Command::Pool { sub } => match sub {
+            Some(PoolSubcommand::Import { paths }) => {
+                let filtered: Vec<String> =
+                    paths.iter().filter(|s| !s.contains('=')).cloned().collect();
+                json!({ "method": "pool.import", "params": { "paths": filtered } })
+            }
+            None => json!({ "method": "pool.list", "params": {} }),
+        },
+        Command::Devices => json!({ "method": "device.list", "params": {} }),
+        Command::Diff { task, cwd } => {
+            json!({ "method": "repo.diff", "params": { "taskId": task, "cwd": cwd } })
+        }
+        Command::Schemas => {
+            unreachable!("schemas is handled offline before RpcPipe::connect")
+        }
+    })
+}
+
+fn resolve_socket(cli: &Cli) -> PathBuf {
+    cli.socket
+        .clone()
+        .or_else(|| {
+            std::env::var("WORKSTATION_CORE_SOCKET")
+                .ok()
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| {
+            let h = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+            PathBuf::from(h).join(".workstation/workstation.sock")
+        })
 }
 
 #[tokio::main]
 async fn main() {
-    let raw: Vec<String> = std::env::args().skip(1).collect();
-    let socket = arg_val(&raw, "--socket")
-        .or_else(|| std::env::var("WORKSTATION_CORE_SOCKET").ok())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let h = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-            PathBuf::from(h).join(".workstation/workstation.sock")
-        });
+    let cli = Cli::parse();
 
-    // Subcommands start at first non-flag arg (respecting value-taking flags so flag values never leak into positional goal)
-    let mut positional = Vec::new();
-    let mut i = 0;
-    while i < raw.len() {
-        let a = &raw[i];
-        if a.starts_with("--") {
-            let takes_val = matches!(
-                a.as_str(),
-                "--socket"
-                    | "--goal"
-                    | "--cwd"
-                    | "--mode"
-                    | "--verify"
-                    | "--text"
-                    | "--task"
-                    | "--id"
-                    | "--choice"
-                    | "--digest"
-                    | "--rev"
-                    | "--title"
-                    | "--autonomy"
-                    | "--isolation"
-                    | "--driver"
-                    | "--driver-command"
-                    | "--budget"
-                    | "--max-attempts"
-                    | "--workflow-spec"
-                    | "--protected"
-                    | "--limit"
-                    | "--status"
-                    | "--note"
-                    | "--node"
-                    | "--kind"
-                    | "--command"
-                    | "--after"
-                    | "--before"
-                    | "--deps"
-                    | "--rewire"
-                    | "--max"
-                    | "--ver"
-                    | "--idem"
-                    | "--reason"
-                    | "--category"
-                    | "--query"
-                    | "--file"
-                    | "--version"
-                    | "--tpl"
-            );
-            if takes_val && raw.get(i + 1).is_some() {
-                i += 2;
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-        positional.push(a.clone());
-        i += 1;
+    let Some(cmd) = &cli.command else {
+        let mut c = Cli::command();
+        let _ = c.print_help();
+        println!();
+        return;
+    };
+
+    if matches!(cmd, Command::Schemas) {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&workstation_server::types::export_json_schemas())
+                .unwrap_or_default()
+        );
+        return;
     }
 
-    let cmd = positional.first().map(|s| s.as_str()).unwrap_or("help");
+    let socket = resolve_socket(&cli);
     let pipe = match RpcPipe::connect(&socket).await {
         Ok(p) => p,
         Err(e) => {
@@ -92,316 +833,100 @@ async fn main() {
     };
 
     let req: Value = match cmd {
-        "doctor" => json!({ "method": "doctor", "params": {} }),
-        "overview" => {
-            json!({ "method": "workstation.overview", "params": { "limit": arg_val(&raw, "--limit").and_then(|s| s.parse::<i64>().ok()).unwrap_or(50) } })
-        }
-        "list" | "tasks" => {
-            json!({ "method": "task.list", "params": { "limit": 50, "status": arg_val(&raw, "--status") } })
-        }
-        "get" | "mission" => {
-            json!({ "method": "workstation.mission", "params": { "taskId": arg_val(&raw, "--task").or_else(|| positional.get(1).cloned()).unwrap_or_default() } })
-        }
-        "launch" => {
-            let goal = arg_val(&raw, "--goal").unwrap_or_else(|| {
-                positional
-                    .iter()
-                    .skip(1)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            });
-            let verifies: Vec<String> = raw
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| *a == "--verify")
-                .filter_map(|(i, _)| raw.get(i + 1).cloned())
-                .collect();
-            let protected: Vec<String> = raw
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| *a == "--protected")
-                .filter_map(|(i, _)| raw.get(i + 1))
-                .flat_map(|s| s.split(','))
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            let wf_spec = arg_val(&raw, "--workflow-spec").map(|v| {
-                let txt = if v.trim_start().starts_with('{') {
-                    v
-                } else {
-                    std::fs::read_to_string(&v).unwrap_or_else(|e| {
-                        eprintln!("cannot read --workflow-spec {}: {}", v, e);
-                        std::process::exit(2);
-                    })
-                };
-                serde_json::from_str::<Value>(&txt).unwrap_or_else(|e| {
-                    eprintln!("invalid workflowSpec JSON: {}", e);
-                    std::process::exit(2);
-                })
-            });
-            json!({ "method": "workstation.launch", "params": {
-                "goal": goal, "mode": arg_val(&raw, "--mode").unwrap_or_else(|| "autonomy".into()),
-                "cwd": arg_val(&raw, "--cwd"), "autoStart": !raw.iter().any(|a| a == "--no-start"),
-                "verifyCommands": verifies, "autonomyProfile": arg_val(&raw, "--autonomy").unwrap_or_else(|| "A2".into()),
-                "isolationMode": arg_val(&raw, "--isolation"), "driverKind": arg_val(&raw, "--driver"),
-                "driverCommand": arg_val(&raw, "--driver-command"),
-                "budgetUsd": arg_val(&raw, "--budget").and_then(|s| s.parse::<f64>().ok()),
-                "maxAttempts": arg_val(&raw, "--max-attempts").and_then(|s| s.parse::<i64>().ok()),
-                "protectedPaths": protected, "title": arg_val(&raw, "--title"),
-                "workflowSpec": wf_spec, "templateId": arg_val(&raw, "--tpl"),
-                "templateVersion": arg_val(&raw, "--version").and_then(|s| s.parse::<i64>().ok()),
-            } })
-        }
-        "workflow" => {
-            let sub = positional.get(1).map(|s| s.as_str()).unwrap_or("show");
-            let tid = arg_val(&raw, "--task")
-                .or_else(|| positional.get(2).filter(|_| sub == "show").cloned());
-            let mut ops: Vec<Value> = Vec::new();
-            match sub {
-                "show" => json!({ "method": "workflow.getGraph", "params": { "taskId": tid } }),
-                "add" | "remove" | "retry" | "parallel" => {
-                    match sub {
-                        "add" => {
-                            let deps: Vec<String> = arg_val(&raw, "--deps").map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
-                            let after: Vec<String> = arg_val(&raw, "--after").map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
-                            let before: Vec<String> = arg_val(&raw, "--before").map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
-                            ops.push(json!({ "op": "addNode", "node": {
-                                "id": arg_val(&raw, "--node").unwrap_or_default(),
-                                "title": arg_val(&raw, "--title").unwrap_or_else(|| arg_val(&raw, "--node").unwrap_or_else(|| "新节点".into())),
-                                "kind": arg_val(&raw, "--kind").unwrap_or_else(|| "command".into()),
-                                "goal": arg_val(&raw, "--goal"), "command": arg_val(&raw, "--command"),
-                                "verifyCommands": [], "dependsOn": deps,
-                            }, "insertAfter": after, "before": before }));
-                        }
-                        "remove" => ops.push(json!({ "op": "removeNode", "nodeId": arg_val(&raw, "--node").or(arg_val(&raw, "--id")), "rewire": arg_val(&raw, "--rewire").unwrap_or_else(|| "bypass".into()), "force": raw.iter().any(|a| a == "--force") })),
-                        "retry" => ops.push(json!({ "op": "retryNode", "nodeId": arg_val(&raw, "--node").or(arg_val(&raw, "--id")), "includeDownstream": raw.iter().any(|a| a == "--downstream") })),
-                        _ => ops.push(json!({ "op": "setMaxParallel", "maxParallel": arg_val(&raw, "--max").and_then(|s| s.parse::<usize>().ok()).unwrap_or(3) })),
-                    }
-                    json!({ "method": "workflow.mutate", "params": {
-                        "taskId": tid, "ops": ops, "expectedGraphVersion": arg_val(&raw, "--ver").and_then(|s| s.parse::<i64>().ok()),
-                        "idempotencyKey": arg_val(&raw, "--idem"), "reason": arg_val(&raw, "--reason").unwrap_or_else(|| format!("workstation workflow {}", sub)), "actor": "workstation-cli",
-                    } })
-                }
-                "templates" => {
-                    json!({ "method": "workflow.listTemplates", "params": {
-                        "category": arg_val(&raw, "--category"), "query": arg_val(&raw, "--query"),
-                        "limit": arg_val(&raw, "--limit").and_then(|s| s.parse::<i64>().ok()).unwrap_or(50),
-                    } })
-                }
-                "template-get" => {
-                    let id = arg_val(&raw, "--id")
-                        .or(arg_val(&raw, "--tpl"))
-                        .or_else(|| positional.get(2).cloned())
-                        .unwrap_or_default();
-                    json!({ "method": "workflow.getTemplate", "params": { "id": id } })
-                }
-                "template-create" | "template-publish" => {
-                    let f = arg_val(&raw, "--file")
-                        .or(arg_val(&raw, "--workflow-spec"))
-                        .unwrap_or_else(|| {
-                            eprintln!("--file SPEC.json required");
-                            std::process::exit(2);
-                        });
-                    let txt = if f.trim_start().starts_with('{') {
-                        f
-                    } else {
-                        std::fs::read_to_string(&f).unwrap_or_else(|e| {
-                            eprintln!("cannot read {}: {}", f, e);
-                            std::process::exit(2);
+        Command::Gate {
+            sub:
+                Some(GateSubcommand::Resolve {
+                    id,
+                    choice,
+                    note,
+                    text,
+                    digest,
+                    rev,
+                }),
+            ..
+        } => {
+            let resolved_choice = match choice.clone() {
+                Some(c) => c,
+                None => {
+                    let listed = pipe
+                        .request(
+                            "gate.list",
+                            json!({ "status": "all", "limit": 500 }),
+                            10_000,
+                        )
+                        .await;
+                    let found = listed.ok().and_then(|v| {
+                        v.get("gates").and_then(Value::as_array).and_then(|arr| {
+                            arr.iter()
+                                .find(|g| g.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                                .cloned()
                         })
-                    };
-                    let spec: Value = serde_json::from_str(&txt).unwrap_or_else(|e| {
-                        eprintln!("invalid spec JSON: {}", e);
-                        std::process::exit(2);
                     });
-                    if sub == "template-create" {
-                        json!({ "method": "workflow.createTemplate", "params": {
-                            "id": arg_val(&raw, "--id").or(arg_val(&raw, "--tpl")), "name": arg_val(&raw, "--name").or(arg_val(&raw, "--title")).unwrap_or_else(|| "自定义工作流模板".into()),
-                            "category": arg_val(&raw, "--category"), "note": arg_val(&raw, "--note"), "spec": spec, "publish": true,
-                        } })
-                    } else {
-                        json!({ "method": "workflow.publishTemplate", "params": {
-                            "id": arg_val(&raw, "--id").or(arg_val(&raw, "--tpl")).unwrap_or_default(),
-                            "note": arg_val(&raw, "--note"), "spec": spec,
-                            "expectedHeadVersion": arg_val(&raw, "--ver").and_then(|s| s.parse::<i64>().ok()),
-                        } })
-                    }
-                }
-                "apply" => {
-                    let f = arg_val(&raw, "--file")
-                        .or(arg_val(&raw, "--workflow-spec"))
-                        .unwrap_or_else(|| {
-                            eprintln!("--file SPEC.json required");
-                            std::process::exit(2);
-                        });
-                    let txt = if f.trim_start().starts_with('{') {
-                        f
-                    } else {
-                        std::fs::read_to_string(&f).unwrap_or_else(|e| {
-                            eprintln!("cannot read {}: {}", f, e);
-                            std::process::exit(2);
-                        })
-                    };
-                    let spec: Value = serde_json::from_str(&txt).unwrap_or_else(|e| {
-                        eprintln!("invalid spec JSON: {}", e);
-                        std::process::exit(2);
-                    });
-                    json!({ "method": "workflow.applySpec", "params": {
-                        "taskId": tid, "spec": spec, "start": !raw.iter().any(|a| a == "--no-start"),
-                        "expectedGraphVersion": arg_val(&raw, "--ver").and_then(|s| s.parse::<i64>().ok()),
-                        "actor": "workstation-cli", "reason": arg_val(&raw, "--reason").unwrap_or_else(|| "workstation workflow apply".into()),
-                    } })
-                }
-                "validate" => {
-                    let f = arg_val(&raw, "--file")
-                        .or(arg_val(&raw, "--workflow-spec"))
-                        .unwrap_or_else(|| {
-                            eprintln!("--file SPEC.json required");
-                            std::process::exit(2);
-                        });
-                    let txt = if f.trim_start().starts_with('{') {
-                        f
-                    } else {
-                        std::fs::read_to_string(&f).unwrap_or_else(|e| {
-                            eprintln!("cannot read {}: {}", f, e);
-                            std::process::exit(2);
-                        })
-                    };
-                    let spec: Value = serde_json::from_str(&txt).unwrap_or_else(|e| {
-                        eprintln!("invalid spec JSON: {}", e);
-                        std::process::exit(2);
-                    });
-                    json!({ "method": "workflow.validate", "params": {
-                        "spec": spec, "cwd": arg_val(&raw, "--cwd"), "mode": if raw.iter().any(|a| a == "--template") { "template" } else { "instance" },
-                    } })
-                }
-                "history" => {
-                    json!({ "method": "workflow.history", "params": { "taskId": tid, "limit": arg_val(&raw, "--limit").and_then(|s| s.parse::<i64>().ok()).unwrap_or(30) } })
-                }
-                "rollback" => json!({ "method": "workflow.rollback", "params": {
-                    "taskId": tid,
-                    "targetGraphVersion": arg_val(&raw, "--version").or(arg_val(&raw, "--ver")).and_then(|s| s.parse::<i64>().ok()),
-                    "expectedGraphVersion": arg_val(&raw, "--ver").and_then(|s| s.parse::<i64>().ok()),
-                } }),
-                _ => {
-                    println!(
-                        "{}",
-                        json!({ "usage": "workstation workflow show|add|remove|retry|parallel ... | templates [--category C] [--query Q] | template-get --id ID | template-create --name N --file S.json [--id ID] | template-publish --id ID --file S.json [--note N] | apply --task T --file S.json [--no-start] | validate --file S.json [--cwd D] [--template] | history --task T | rollback --task T --version N" })
-                    );
-                    return;
-                }
-            }
-        }
-        "steer" => json!({ "method": "prompt.submit", "params": {
-            "taskId": arg_val(&raw, "--task"), "text": arg_val(&raw, "--text").unwrap_or_default(),
-            "mode": arg_val(&raw, "--mode").unwrap_or_else(|| "auto".into()),
-        } }),
-        "cancel" => {
-            json!({ "method": "task.cancel", "params": { "taskId": arg_val(&raw, "--task").or_else(|| positional.get(1).cloned()) } })
-        }
-        "gates" | "gate" => {
-            if positional.get(1).map(|s| s.as_str()) == Some("resolve") {
-                let gid = arg_val(&raw, "--id").unwrap_or_default();
-                let choice = match arg_val(&raw, "--choice") {
-                    Some(c) => c,
-                    None => {
-                        let listed = pipe
-                            .request(
-                                "gate.list",
-                                json!({ "status": "all", "limit": 500 }),
-                                10_000,
-                            )
-                            .await;
-                        let found = listed.ok().and_then(|v| {
-                            v.get("gates").and_then(Value::as_array).and_then(|arr| {
-                                arr.iter()
-                                    .find(|g| {
-                                        g.get("id").and_then(Value::as_str) == Some(gid.as_str())
-                                    })
-                                    .cloned()
-                            })
-                        });
-                        match found {
-                            Some(g) => {
-                                let rec = g
-                                    .get("recommended")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.is_empty())
-                                    .map(|s| s.to_string());
-                                match rec {
-                                    Some(r) => r,
-                                    None => {
-                                        let opts: Vec<&str> = g
-                                            .get("choices")
-                                            .and_then(Value::as_array)
-                                            .map(|a| {
-                                                a.iter()
-                                                    .filter_map(|c| {
-                                                        c.get("id").and_then(Value::as_str)
-                                                    })
-                                                    .collect()
-                                            })
-                                            .unwrap_or_default();
-                                        println!(
-                                            "{}",
-                                            json!({ "error": { "code": "CHOICE_REQUIRED", "message": format!("未指定 --choice，且该门禁没有推荐选项；可选 choice: {:?}", opts) } })
-                                        );
-                                        std::process::exit(2);
-                                    }
+                    match found {
+                        Some(g) => {
+                            let rec = g
+                                .get("recommended")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.to_string());
+                            match rec {
+                                Some(r) => r,
+                                None => {
+                                    let opts: Vec<&str> = g
+                                        .get("choices")
+                                        .and_then(Value::as_array)
+                                        .map(|a| {
+                                            a.iter()
+                                                .filter_map(|c| c.get("id").and_then(Value::as_str))
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    println!(
+                                        "{}",
+                                        json!({
+                                            "error": {
+                                                "code": "CHOICE_REQUIRED",
+                                                "message": format!("未指定 --choice，且该门禁没有推荐选项；可选 choice: {:?}", opts)
+                                            }
+                                        })
+                                    );
+                                    std::process::exit(2);
                                 }
                             }
-                            None => {
-                                println!(
-                                    "{}",
-                                    json!({ "error": { "code": "CHOICE_REQUIRED", "message": "未找到该 gate，且未指定 --choice" } })
-                                );
-                                std::process::exit(2);
-                            }
+                        }
+                        None => {
+                            println!(
+                                "{}",
+                                json!({
+                                    "error": {
+                                        "code": "CHOICE_REQUIRED",
+                                        "message": "未找到该 gate，且未指定 --choice"
+                                    }
+                                })
+                            );
+                            std::process::exit(2);
                         }
                     }
-                };
-                json!({ "method": "gate.resolve", "params": {
-                    "gateId": gid, "choice": choice,
-                    "note": arg_val(&raw, "--note").or_else(|| arg_val(&raw, "--text")),
-                    "actionDigest": arg_val(&raw, "--digest"), "expectedRevision": arg_val(&raw, "--rev").and_then(|s| s.parse::<i64>().ok()),
-                } })
-            } else {
-                json!({ "method": "gate.list", "params": { "status": arg_val(&raw, "--status") } })
+                }
+            };
+            json!({
+                "method": "gate.resolve",
+                "params": {
+                    "gateId": id,
+                    "choice": resolved_choice,
+                    "note": note.clone().or_else(|| text.clone()),
+                    "actionDigest": digest,
+                    "expectedRevision": rev,
+                }
+            })
+        }
+        other => match build_rpc_request(other) {
+            Ok(v) => v,
+            Err(msg) => {
+                eprintln!("{}", msg);
+                std::process::exit(2);
             }
-        }
-        "pool" => {
-            if positional.get(1).map(|s| s.as_str()) == Some("import") {
-                let paths: Vec<String> = positional
-                    .iter()
-                    .skip(2)
-                    .filter(|s| !s.contains('='))
-                    .cloned()
-                    .collect();
-                json!({ "method": "pool.import", "params": { "paths": paths } })
-            } else {
-                json!({ "method": "pool.list", "params": {} })
-            }
-        }
-        "devices" => json!({ "method": "device.list", "params": {} }),
-        "diff" => {
-            json!({ "method": "repo.diff", "params": { "taskId": arg_val(&raw, "--task"), "cwd": arg_val(&raw, "--cwd") } })
-        }
-        "schemas" => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&workstation_server::types::export_json_schemas())
-                    .unwrap_or_default()
-            );
-            return;
-        }
-        _ => {
-            println!(
-                "{}",
-                json!({ "commands": ["doctor","overview","list","get","launch","workflow","steer","cancel","gate","pool","devices","diff","schemas"] })
-            );
-            return;
-        }
+        },
     };
 
     let method = req
@@ -419,5 +944,94 @@ async fn main() {
             );
             std::process::exit(3);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::error::ErrorKind;
+
+    #[test]
+    fn help_and_version_work_offline_via_clap() {
+        let help = Cli::try_parse_from(["workstation", "--help"]).unwrap_err();
+        assert_eq!(help.kind(), ErrorKind::DisplayHelp);
+
+        let ver = Cli::try_parse_from(["workstation", "--version"]).unwrap_err();
+        assert_eq!(ver.kind(), ErrorKind::DisplayVersion);
+
+        let schemas = Cli::try_parse_from(["workstation", "schemas"]).unwrap();
+        assert!(matches!(schemas.command, Some(Command::Schemas)));
+    }
+
+    #[test]
+    fn list_overview_and_launch_flags_bind_without_positional_leakage() {
+        let list_cli = Cli::try_parse_from(["workstation", "list", "--status", "running"]).unwrap();
+        let list_req = build_rpc_request(list_cli.command.as_ref().unwrap()).unwrap();
+        assert_eq!(list_req["method"], "task.list");
+        assert_eq!(list_req["params"]["status"], "running");
+        assert_eq!(list_req["params"]["limit"], 50);
+
+        let ov_cli = Cli::try_parse_from(["workstation", "overview", "--limit", "10"]).unwrap();
+        let ov_req = build_rpc_request(ov_cli.command.as_ref().unwrap()).unwrap();
+        assert_eq!(ov_req["method"], "workstation.overview");
+        assert_eq!(ov_req["params"]["limit"], 10);
+
+        let launch_cli = Cli::try_parse_from([
+            "workstation",
+            "launch",
+            "--autonomy",
+            "A3",
+            "--protected",
+            "verify.sh, guard.spec",
+            "--verify",
+            "cargo test",
+            "--version",
+            "2",
+            "fix bug",
+        ])
+        .unwrap();
+        let launch_req = build_rpc_request(launch_cli.command.as_ref().unwrap()).unwrap();
+        assert_eq!(launch_req["method"], "workstation.launch");
+        assert_eq!(launch_req["params"]["autonomyProfile"], "A3");
+        assert_eq!(launch_req["params"]["goal"], "fix bug");
+        assert_eq!(
+            launch_req["params"]["protectedPaths"],
+            json!(["verify.sh", "guard.spec"])
+        );
+        assert_eq!(
+            launch_req["params"]["verifyCommands"],
+            json!(["cargo test"])
+        );
+        assert_eq!(launch_req["params"]["templateVersion"], 2);
+    }
+
+    #[test]
+    fn global_socket_works_before_or_after_subcommand() {
+        let before =
+            Cli::try_parse_from(["workstation", "--socket", "/tmp/a.sock", "doctor"]).unwrap();
+        assert_eq!(before.socket, Some(PathBuf::from("/tmp/a.sock")));
+
+        let after =
+            Cli::try_parse_from(["workstation", "doctor", "--socket", "/tmp/b.sock"]).unwrap();
+        assert_eq!(after.socket, Some(PathBuf::from("/tmp/b.sock")));
+    }
+
+    #[test]
+    fn workflow_rollback_version_flag_parses_cleanly() {
+        let cli = Cli::try_parse_from([
+            "workstation",
+            "workflow",
+            "rollback",
+            "--task",
+            "t_1",
+            "--version",
+            "3",
+        ])
+        .unwrap();
+        let req = build_rpc_request(cli.command.as_ref().unwrap()).unwrap();
+        assert_eq!(req["method"], "workflow.rollback");
+        assert_eq!(req["params"]["taskId"], "t_1");
+        assert_eq!(req["params"]["targetGraphVersion"], 3);
     }
 }

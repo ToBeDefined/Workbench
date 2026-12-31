@@ -317,6 +317,7 @@ else
   echo "==> Skipping launchctl (WORKSTATION_SKIP_LAUNCHCTL=1)"
 fi
 
+TERN_SUMMARY="插件跳过（WORKSTATION_SKIP_TERN 或 WORKSTATION_SKIP_TERN_RELOAD 已设置）；原生 ACP 聊天可用 'tern acp workstation-omp'（agent id: workstation-omp）"
 if [ "${WORKSTATION_SKIP_TERN:-0}" != "1" ] && [ "${WORKSTATION_SKIP_TERN_RELOAD:-0}" != "1" ]; then
   TERN_BIN="$(command -v tern || true)"
   if [ -z "$TERN_BIN" ] && [ -x "/Applications/Tern.app/Contents/MacOS/tern" ]; then
@@ -324,10 +325,19 @@ if [ "${WORKSTATION_SKIP_TERN:-0}" != "1" ] && [ "${WORKSTATION_SKIP_TERN_RELOAD
   fi
   if [ -n "$TERN_BIN" ]; then
     echo "==> Linking & reloading Tern workstation plugin (unlinking legacy workbench id)"
-    RELOAD_LOG="$(mktemp -t workstation-tern-reload)"
+    RELOAD_LOG="$(mktemp -t workstation-tern-reload.XXXXXX)"
     "$TERN_BIN" plugin unlink workbench >>"$RELOAD_LOG" 2>&1 || true
-    "$TERN_BIN" plugin link "$REPO/clients/tern-plugin" >>"$RELOAD_LOG" 2>&1 || true
-    if ! "$TERN_BIN" plugin reload workstation >>"$RELOAD_LOG" 2>&1; then cat "$RELOAD_LOG"; fi
+    if "$TERN_BIN" plugin link "$REPO/clients/tern-plugin" >>"$RELOAD_LOG" 2>&1; then
+      if "$TERN_BIN" plugin reload workstation >>"$RELOAD_LOG" 2>&1; then
+        TERN_SUMMARY="插件已 link 指向本仓库并热重载；原生 ACP 聊天可用 'tern acp workstation-omp'（agent id: workstation-omp）"
+      else
+        cat "$RELOAD_LOG"
+        TERN_SUMMARY="插件已 link 指向本仓库，但热重载返回非零状态（请查看上方日志）；原生 ACP 聊天可用 'tern acp workstation-omp'（agent id: workstation-omp）"
+      fi
+    else
+      cat "$RELOAD_LOG"
+      TERN_SUMMARY="插件 link 失败（未指向本仓库，请查看上方日志）；原生 ACP 聊天可用 'tern acp workstation-omp'（agent id: workstation-omp）"
+    fi
     rm -f "$RELOAD_LOG"
     "$TERN_BIN" plugin list --json 2>/dev/null | python3 -c '
 import sys, json
@@ -340,6 +350,9 @@ for p in d.get("plugins", []):
         print("  Tern plugin workstation status:", p.get("status"), "| problems:", p.get("problems") or p.get("problem") or [])
         break
 ' || true
+  else
+    echo "==> Skipping Tern plugin link & reload (tern CLI not found)"
+    TERN_SUMMARY="未检测到 tern CLI，已跳过插件 link 与热重载（安装 Tern 后可执行 tern plugin link \"$REPO/clients/tern-plugin\"）"
   fi
 fi
 
@@ -349,5 +362,5 @@ Workstation 安装完成：
 - 后台常驻 Rust Server: $BIN_DIR/workstation-server (launchd label dev.workstation.server, socket $SOCK)
 - NSH 原生桌面 App (零 WebView / 零 QuickJS): $APP_PARENT/Workstation.app （双击打开）
 - Rust CLI: $BIN_DIR/workstation --socket $SOCK doctor
-- Tern: 插件已 link 指向本仓库并热重载；原生 ACP 聊天可用 'tern acp workstation-omp'（agent id: workstation-omp）
+- Tern: $TERN_SUMMARY
 DONE

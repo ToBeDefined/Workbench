@@ -666,6 +666,7 @@ fn row_action_btn(
 
 fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
     let st_open = st.clone();
+    let st_dismiss = st.clone();
     let st_body = st.clone();
     let prefix_s = prefix.to_string();
     k::modal_card(
@@ -673,6 +674,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
         &format!("{prefix_s}discard-confirm-modal"),
         440.0,
         260.0,
+        move || st_dismiss.cancel_discard_diff_file(),
         move || {
             let st_path = st_body.clone();
             let st_untr = st_body.clone();

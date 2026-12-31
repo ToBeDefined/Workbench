@@ -23,11 +23,13 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
 }
 
 fn new_task_composer(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
     k::modal_card(
         st.composer_open,
         "modal-new-task",
         720.0,
         820.0,
+        move || st_dismiss.composer_open.set(false),
         move || {
             let st_c1 = st.clone();
             let st_cancel = st.clone();
@@ -364,114 +366,124 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
 }
 
 fn omni_modal(st: Store) -> AnyElement {
-    k::modal_card(st.omni_open, "modal-omni", 580.0, 540.0, move || {
-        let st_c = st.clone();
-        let st_cancel = st.clone();
-        let st_go = st.clone();
-        let st_w_bg = st.clone();
-        let st_w_lbl = st.clone();
-        let st_w_set = st.clone();
-        let st_m = st.clone();
-        let st_repos = st.clone();
-        view()
-            .flex_col()
-            .h(px(480.0))
-            .child(k::modal_header(
-                "⌘K 快速派发",
-                "一句话交给 Super-agent，自动进入自主验收闭环",
-                move || {
-                    st_c.omni_open.set(false);
-                },
-                "btn-close-omni",
-            ))
-            .child(
-                view()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .p(px(20.0))
-                    .child(k::labeled_text_field_with(
-                        "任务目标",
-                        st.omni_goal,
-                        "例如：把结算模块超时重试逻辑修好并通过所有测试…",
-                        "input-omni-goal",
-                        true,
-                        74.0,
-                        |i| i.auto_focus(true),
-                    ))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .child(k::field_label("模式"))
-                            .child(k::select_pills(
-                                &[
-                                    ("autonomy", "自主闭环"),
-                                    ("workflow", "工作流"),
-                                    ("session", "会话"),
-                                ],
-                                st.omni_mode,
-                                move |v| st_m.omni_mode.set(v),
-                                "omni-mode-",
-                            )),
-                    )
-                    .child(k::labeled_text_field(
-                        "工程目录（可选）",
-                        st.launch_cwd,
-                        "留空继承当前任务或默认目录",
-                        "input-omni-cwd",
-                        false,
-                        34.0,
-                    ))
-                    .child(recent_repo_picker(st_repos, "omni-repo-"))
-                    .child(view().flex_row().child(k::toggle_btn(
-                        move || {
-                            if st_w_lbl.omni_warroom.get() {
-                                "✓ 同时提示 Tern 作战室命令".to_string()
-                            } else {
-                                "＋ 同时提示 Tern 作战室命令".to_string()
-                            }
-                        },
-                        move || st_w_bg.omni_warroom.get(),
-                        "toggle-omni-warroom",
-                        move || {
-                            let v = st_w_set.omni_warroom.get();
-                            st_w_set.omni_warroom.set(!v);
-                        },
-                    )))
-                    .child(
-                        view()
-                            .flex_row()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(k::btn_small(
-                                "取消",
-                                k::BtnKind::Secondary,
-                                "btn-cancel-omni",
-                                move || {
-                                    st_cancel.omni_open.set(false);
-                                },
-                            ))
-                            .child(k::btn(
-                                "立即派发",
-                                k::BtnKind::Primary,
-                                "btn-launch-omni",
-                                move || {
-                                    st_go.launch_omni();
-                                },
-                            )),
-                    ),
-            )
-            .into_element()
-    })
+    let st_dismiss = st.clone();
+    k::modal_card(
+        st.omni_open,
+        "modal-omni",
+        580.0,
+        540.0,
+        move || st_dismiss.omni_open.set(false),
+        move || {
+            let st_c = st.clone();
+            let st_cancel = st.clone();
+            let st_go = st.clone();
+            let st_w_bg = st.clone();
+            let st_w_lbl = st.clone();
+            let st_w_set = st.clone();
+            let st_m = st.clone();
+            let st_repos = st.clone();
+            view()
+                .flex_col()
+                .h(px(480.0))
+                .child(k::modal_header(
+                    "⌘K 快速派发",
+                    "一句话交给 Super-agent，自动进入自主验收闭环",
+                    move || {
+                        st_c.omni_open.set(false);
+                    },
+                    "btn-close-omni",
+                ))
+                .child(
+                    view()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .p(px(20.0))
+                        .child(k::labeled_text_field_with(
+                            "任务目标",
+                            st.omni_goal,
+                            "例如：把结算模块超时重试逻辑修好并通过所有测试…",
+                            "input-omni-goal",
+                            true,
+                            74.0,
+                            |i| i.auto_focus(true),
+                        ))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(k::field_label("模式"))
+                                .child(k::select_pills(
+                                    &[
+                                        ("autonomy", "自主闭环"),
+                                        ("workflow", "工作流"),
+                                        ("session", "会话"),
+                                    ],
+                                    st.omni_mode,
+                                    move |v| st_m.omni_mode.set(v),
+                                    "omni-mode-",
+                                )),
+                        )
+                        .child(k::labeled_text_field(
+                            "工程目录（可选）",
+                            st.launch_cwd,
+                            "留空继承当前任务或默认目录",
+                            "input-omni-cwd",
+                            false,
+                            34.0,
+                        ))
+                        .child(recent_repo_picker(st_repos, "omni-repo-"))
+                        .child(view().flex_row().child(k::toggle_btn(
+                            move || {
+                                if st_w_lbl.omni_warroom.get() {
+                                    "✓ 同时提示 Tern 作战室命令".to_string()
+                                } else {
+                                    "＋ 同时提示 Tern 作战室命令".to_string()
+                                }
+                            },
+                            move || st_w_bg.omni_warroom.get(),
+                            "toggle-omni-warroom",
+                            move || {
+                                let v = st_w_set.omni_warroom.get();
+                                st_w_set.omni_warroom.set(!v);
+                            },
+                        )))
+                        .child(
+                            view()
+                                .flex_row()
+                                .justify_end()
+                                .gap(px(8.0))
+                                .child(k::btn_small(
+                                    "取消",
+                                    k::BtnKind::Secondary,
+                                    "btn-cancel-omni",
+                                    move || {
+                                        st_cancel.omni_open.set(false);
+                                    },
+                                ))
+                                .child(k::btn(
+                                    "立即派发",
+                                    k::BtnKind::Primary,
+                                    "btn-launch-omni",
+                                    move || {
+                                        st_go.launch_omni();
+                                    },
+                                )),
+                        ),
+                )
+                .into_element()
+        },
+    )
 }
 
 fn draft_mr_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
     k::modal_card(
         st.mr_draft_open,
         "modal-draft-mr",
         580.0,
         600.0,
+        move || st_dismiss.mr_draft_open.set(false),
         move || {
             let st_c = st.clone();
             let st_cancel = st.clone();
@@ -567,11 +579,13 @@ fn draft_mr_modal(st: Store) -> AnyElement {
 }
 
 fn wf_node_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
     k::modal_card(
         st.wf_node_modal_open,
         "modal-wf-node",
         640.0,
         740.0,
+        move || st_dismiss.wf_node_modal_open.set(false),
         move || {
             let st_title_f = st.clone();
             let st_cmd_f = st.clone();
@@ -865,11 +879,13 @@ fn wf_node_modal(st: Store) -> AnyElement {
 }
 
 fn wf_remove_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
     k::modal_card(
         st.wf_remove_open,
         "modal-wf-remove",
         560.0,
         520.0,
+        move || st_dismiss.cancel_wf_remove(),
         move || {
             let st_c1 = st.clone();
             let st_c2 = st.clone();
@@ -958,11 +974,13 @@ fn wf_remove_modal(st: Store) -> AnyElement {
 }
 
 fn rewind_confirm_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
     k::modal_card(
         st.rewind_modal_open,
         "modal-rewind-confirm",
         520.0,
         380.0,
+        move || st_dismiss.cancel_rewind(),
         move || {
             let st_x = st.clone();
             let st_cancel = st.clone();

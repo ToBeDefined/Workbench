@@ -4,12 +4,14 @@ use crate::ui_kit as k;
 use nsh_core::prelude::*;
 
 pub fn theme_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
     let st_close = st.clone();
     k::modal_card(
         st.theme_modal_open,
         "modal-theme",
         780.0,
         880.0,
+        move || st_dismiss.theme_modal_open.set(false),
         move || {
             let st_c = st_close.clone();
             let st_list = st_close.clone();
