@@ -1,6 +1,6 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::types::{Gate, GateChoice, TimelineItem};
+use crate::types::{Gate, TimelineItem};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
@@ -463,21 +463,47 @@ fn changes_tab(st: Store) -> View {
         Some(|s: Store| s.diff_window_open.set(true)),
         st,
         "local-",
+        true,
     )
 }
 
 fn session_tab(st: Store) -> View {
+    let st_ng = st.clone();
     view()
         .flex_1()
         .h_full()
         .flex_col()
         .gap(px(10.0))
+        .child(when(
+            move || {
+                let l = st_ng.ledger.get();
+                !l.task.id.is_empty() && !l.is_git_repo
+            },
+            || {
+                view()
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
+                    .bg(t::warn().opacity(0.10))
+                    .border(px(1.0))
+                    .border_color(t::warn().opacity(0.32))
+                    .test_id("non-git-checkpoint-notice")
+                    .child(k::text_label(
+                        "当前工作区不是 Git 仓库，已禁用每轮快照与工作区回退功能",
+                        11.5,
+                        t::warn(),
+                    ))
+                    .into_element()
+            },
+        ))
         .child(timeline_scroll(st.clone()))
         .child(steer_composer(st))
 }
 
 fn timeline_scroll(st: Store) -> View {
     let st_items = st.clone();
+    let st_row = st.clone();
     let st_hint_cond = st.clone();
     let st_live = st.clone();
     let scroll_ref = element_ref();
@@ -518,7 +544,7 @@ fn timeline_scroll(st: Store) -> View {
                             move || st_items.timeline.get(),
                             |it: &TimelineItem| format!("{}-{}", it.seq, it.ts),
                             move |item: ReadSignal<TimelineItem>, _idx: ReadSignal<usize>| -> AnyElement {
-                                timeline_row(item.get()).into_element()
+                                timeline_row(st_row.clone(), item.get()).into_element()
                             },
                         ))
                         .child(live_stream_bubble(st_live))
@@ -591,7 +617,7 @@ fn static_md_opts() -> MarkdownOptions {
     }
 }
 
-fn timeline_row(it: TimelineItem) -> AnyElement {
+fn timeline_row(st: Store, it: TimelineItem) -> AnyElement {
     let m = motion().entering(MotionPreset::FadeInUp);
 
     match it.kind.as_str() {
@@ -655,7 +681,65 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
             )
             .into_element(),
         "tool" | "tool_err" => tool_card(it, m).into_element(),
-        "verify" | "done" | "error" | "gate" => {
+        "checkpoint" => {
+            let is_git = st.ledger.get().is_git_repo;
+            let cp_opt = st.checkpoint_by_id(&it.checkpoint_id).or_else(|| {
+                if it.checkpoint_id.is_empty() {
+                    None
+                } else {
+                    Some(crate::types::Checkpoint {
+                        id: it.checkpoint_id.clone(),
+                        task_id: st.selected_id.get(),
+                        run_id: String::new(),
+                        attempt: it.attempt,
+                        tree_oid: String::new(),
+                        tree_hash: it.tree_hash.clone(),
+                        ref_name: String::new(),
+                        created_at: it.ts,
+                    })
+                }
+            });
+            let can_rewind = is_git && cp_opt.is_some();
+            let cp_id_for_tid = it.checkpoint_id.clone();
+            let st_rw = st.clone();
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(10.0))
+                .bg(t::sub_card())
+                .border(px(1.0))
+                .border_color(t::accent().opacity(0.24))
+                .bind_motion(&m)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_1()
+                        .child(k::pill(format!("Turn {}", it.attempt), "accent"))
+                        .child(k::text_label(it.title, 12.0, t::text()))
+                        .child(k::mono_label(it.text, 10.5, t::text_muted())),
+                )
+                .child(if can_rewind {
+                    let cp_click = cp_opt.unwrap();
+                    k::btn_small(
+                        "回退到此快照",
+                        k::BtnKind::Secondary,
+                        &format!("btn-timeline-rewind-{cp_id_for_tid}"),
+                        move || st_rw.request_rewind(cp_click.clone()),
+                    )
+                    .into_element()
+                } else {
+                    k::text_label("非 Git 工作区（已禁用）", 10.5, t::text_muted()).into_element()
+                })
+                .into_element()
+        }
+        "verify" | "done" | "error" | "gate" | "rewind" => {
             let tone = if it.kind == "gate" {
                 "warn"
             } else {
@@ -666,6 +750,7 @@ fn timeline_row(it: TimelineItem) -> AnyElement {
             let tone_b = tone_s.clone();
             let glyph = match it.kind.as_str() {
                 "done" => "✓",
+                "rewind" => "↺",
                 "verify" if tone == "ok" => "✓",
                 "verify" => "✕",
                 "error" => "!",
@@ -892,55 +977,19 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
     let g = gate.clone();
     let m = motion().entering(MotionPreset::FadeInDown);
 
-    let risk_tone = match g.risk_class.as_str() {
-        "high" | "critical" => "bad",
-        "medium" => "warn",
-        _ => "accent",
-    };
-    let risk_label = match g.risk_class.as_str() {
-        "high" => "高风险操作",
-        "critical" => "严重风险操作",
-        "medium" => "中风险操作",
-        _ => "需要人工审批",
-    };
-
-    let mut choices = g.choices.clone();
-    if choices.is_empty() {
-        choices = vec![
-            GateChoice {
-                id: "allow".into(),
-                label: "允许一次".into(),
-            },
-            GateChoice {
-                id: "deny".into(),
-                label: "拒绝".into(),
-            },
-        ];
-    }
-    if let Some(rec) = &g.recommended {
-        if let Some(pos) = choices.iter().position(|c| &c.id == rec || &c.label == rec) {
-            let rc = choices.remove(pos);
-            choices.insert(0, rc);
-        }
-    }
+    let risk_tone = crate::display::gate_risk_tone(&g.risk_class);
+    let risk_label = crate::display::gate_risk_label(&g.risk_class);
+    let choices = crate::display::normalize_gate_choices(
+        &g.choices,
+        g.recommended.as_deref(),
+        &g.risk_class,
+    );
 
     let mut btns: Vec<AnyElement> = Vec::new();
     for (i, ch) in choices.iter().enumerate() {
         let choice_id = ch.id.clone();
-        let label = if ch.label.is_empty() {
-            ch.id.clone()
-        } else {
-            ch.label.clone()
-        };
-        let low = format!("{}{}", ch.id, label).to_lowercase();
-        let is_deny = low.contains('拒') || low.contains("deny") || low.contains("reject");
-        let kind = if is_deny {
-            k::BtnKind::Danger
-        } else if i == 0 {
-            k::BtnKind::Primary
-        } else {
-            k::BtnKind::Secondary
-        };
+        let label = crate::display::gate_choice_display_label(ch);
+        let kind = crate::display::gate_choice_btn_kind(ch, i, &g.risk_class);
         let st_b = st.clone();
         let g_id = g.id.clone();
         let digest = g.action_digest.clone();
@@ -966,7 +1015,8 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
 
     let st_badge = st.clone();
     let gid_badge = g.id.clone();
-    let summary = g.summary.clone();
+    let summary = crate::display::format_gate_summary(&g.summary, &g.risk_class);
+    let meta_line = crate::display::format_gate_meta(g.revision, &g.action_digest);
     let show_note_input = matches!(g.kind.as_str(), "input_request" | "verify_required");
     let note_sig_field = st.gate_note_signal(&g.id);
     let note_placeholder = if g.kind == "verify_required" {
@@ -992,36 +1042,22 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .justify_between()
-                .gap(px(10.0))
+                .gap(px(8.0))
+                .child(k::pill(risk_label.to_string(), risk_tone))
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(k::pill(risk_label.to_string(), risk_tone))
-                        .child(
-                            text(k::sh(title))
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(t::text()),
-                        ),
-                )
-                .child(k::mono_label(
-                    format!("rev {} · {}", g.revision, short_digest(&g.action_digest)),
-                    10.0,
-                    t::text_muted(),
-                )),
+                    text(k::sh(title))
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t::text()),
+                ),
         )
         .when(!summary.is_empty(), |v| {
             v.child(
-                k::well().w_full().px(px(11.0)).py(px(8.0)).child(
-                    text(k::sh(summary))
-                        .text_size(px(12.0))
-                        .font_family("SF Mono, Menlo, monospace")
-                        .text_color(t::code_fg())
-                        .select_text(),
-                ),
+                text(k::sh(summary))
+                    .text_size(px(12.2))
+                    .line_height(px(18.0))
+                    .text_color(t::text_sec())
+                    .select_text(),
             )
         })
         .when(show_note_input, move |v| {
@@ -1038,19 +1074,22 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(10.0))
                 .child(view().flex_row().items_center().gap(px(8.0)).children(btns))
-                .child(when(
-                    move || st_badge.busy_gate.get() == gid_badge,
-                    || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
-                )),
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .when(!meta_line.is_empty(), |v| {
+                            v.child(k::mono_label(meta_line, 10.0, t::text_muted()))
+                        })
+                        .child(when(
+                            move || st_badge.busy_gate.get() == gid_badge,
+                            || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
+                        )),
+                ),
         )
-}
-
-fn short_digest(d: &str) -> String {
-    if d.is_empty() {
-        return "无摘要".to_string();
-    }
-    d.chars().take(12).collect()
 }
 
 fn steer_composer(st: Store) -> View {
@@ -1107,7 +1146,7 @@ fn steer_composer(st: Store) -> View {
                 .gap(px(8.0))
                 .child(view().flex_1().child(k::text_field(
                     st_i.steer_text,
-                    "给 Agent 输入补充指令或纠偏（中文组字安全，⌘↵ 发送）…",
+                    "给 Agent 输入补充指令或纠偏（⌘↵ 发送）…",
                     "input-steer",
                     true,
                     52.0,

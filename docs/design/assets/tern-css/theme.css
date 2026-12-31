@@ -1,4 +1,9 @@
 /* ============ tokens ============ */
+/* Local accessibility patches (diverges from verbatim upstream Tern MIT stylesheet;
+   reapply when syncing upstream theme.css):
+   1. --t4 raised to light-dark(#686a72, #8e8e96) for >= 4.5:1 WCAG 2.2 AA contrast on --bg-2..--bg-6.
+   2. Focus rules preserve :focus-visible outline (for forced-colors / Windows High Contrast) and
+      box-shadow across all controls including input and textarea. */
 :root {
 	color-scheme: light;
 	/* surfaces: one opaque ladder, from the sunken field to the popover face. `--bg-3` is the
@@ -25,7 +30,7 @@
 	--t1: light-dark(#1b1c20, #ededed);
 	--t2: light-dark(#55575f, #a1a1a1);
 	--t3: light-dark(#6a6c74, #8a8a92);
-	--t4: light-dark(#b3b5bb, #55555c);
+	--t4: light-dark(#686a72, #8e8e96);
 	/* the solid grounds under a transparent picture drawn for one appearance, whatever the
 	   theme (stencil_media::Backdrop): dark content on --plate-light, light on --plate-dark */
 	--plate-light: #fff;
@@ -380,16 +385,13 @@ svg {
 ::selection {
 	background: rgb(from var(--accent) r g b/22%);
 }
-:focus {
+:focus:not(:focus-visible) {
 	outline: none;
 }
 :focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
 	box-shadow:
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);
-}
-/* text fields show focus by their frame's hairline or their caret: the ring would box the text inside its frame */
-input:focus-visible,
-textarea:focus-visible {
-	box-shadow: none;
 }

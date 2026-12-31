@@ -15,7 +15,8 @@ pub fn settings_view(st: Store) -> View {
                 .child(appearance_card(st.clone()))
                 .child(connection_card(st.clone()))
                 .child(dpop_card(st.clone()))
-                .child(gitlab_card(st.clone())),
+                .child(gitlab_card(st.clone()))
+                .child(diagnostics_card()),
         ),
     )
 }
@@ -33,6 +34,9 @@ fn connection_card(st: Store) -> View {
     let st_insec_lbl = st.clone();
     let st_insec_set = st.clone();
     let st_insec_warn = st.clone();
+    let st_err_cond = st.clone();
+    let st_err_body = st.clone();
+    let st_doc = st.clone();
 
     card()
         .p(px(16.0))
@@ -85,6 +89,28 @@ fn connection_card(st: Store) -> View {
         .child(k::kv_row("有效权限 Scopes", move || {
             k::sh(st_sc.active_scopes.get())
         }))
+        .child(when(
+            move || !st_err_cond.last_conn_error.get().is_empty(),
+            move || {
+                let st_et = st_err_body.clone();
+                view()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(t::bad().opacity(0.11))
+                    .border(px(1.0))
+                    .border_color(t::bad().opacity(0.35))
+                    .test_id("settings-conn-error")
+                    .child(
+                        text(move || k::sh(format!("最近连接错误：{}", st_et.last_conn_error.get())))
+                            .text_size(px(11.5))
+                            .text_color(t::bad())
+                            .select_text(),
+                    )
+                    .into_element()
+            },
+        ))
         .child(divider())
         .child(k::text_label(
             "本地 Unix Domain Socket（全权、零网络暴露）",
@@ -205,6 +231,156 @@ fn connection_card(st: Store) -> View {
                     },
                 )),
         )
+        .child(divider())
+        .child(doctor_section(st_doc))
+}
+
+fn doctor_section(st: Store) -> View {
+    let st_run = st.clone();
+    let st_busy = st.clone();
+    let st_err_c = st.clone();
+    let st_err_b = st.clone();
+    let st_health_c = st.clone();
+    let st_health_b = st.clone();
+    let st_rep_c = st.clone();
+    let st_rep_items = st.clone();
+
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(9.0))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(k::text_label(
+                    "连接诊断 (Run Doctor · doctor + system.health)",
+                    12.0,
+                    t::text_sec(),
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(when(
+                            move || st_busy.doctor_busy.get(),
+                            || {
+                                k::text_label("正在执行诊断…", 11.0, t::accent_soft())
+                                    .into_element()
+                            },
+                        ))
+                        .child(k::btn_small(
+                            "Run Doctor",
+                            k::BtnKind::Secondary,
+                            "btn-run-doctor",
+                            move || {
+                                st_run.run_doctor();
+                            },
+                        )),
+                ),
+        )
+        .child(when(
+            move || !st_err_c.doctor_error.get().is_empty(),
+            move || {
+                let s = st_err_b.clone();
+                text(move || k::sh(s.doctor_error.get()))
+                    .text_size(px(11.3))
+                    .text_color(t::bad())
+                    .test_id("doctor-error")
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_health_c.doctor_health.get().is_some(),
+            move || {
+                let s = st_health_b.clone();
+                k::well()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .test_id("doctor-health")
+                    .child(
+                        text(move || {
+                            if let Some(h) = s.doctor_health.get() {
+                                k::sh(format!(
+                                    "Server 健康：{} v{} · PID {} · 客户端 {} · {}",
+                                    h.engine,
+                                    h.version,
+                                    h.pid,
+                                    h.connected_clients,
+                                    h.socket_path
+                                ))
+                            } else {
+                                k::sh(String::new())
+                            }
+                        })
+                        .text_size(px(11.2))
+                        .font_family("SF Mono, Menlo, monospace")
+                        .text_color(t::text_sec()),
+                    )
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || st_rep_c.doctor_report.get().is_some(),
+            move || {
+                let s_items = st_rep_items.clone();
+                view()
+                    .w_full()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .test_id("doctor-checks")
+                    .child(each(
+                        move || {
+                            s_items
+                                .doctor_report
+                                .get()
+                                .map(|r| r.checks)
+                                .unwrap_or_default()
+                        },
+                        |c: &crate::types::DoctorCheck| c.name.clone(),
+                        move |item: ReadSignal<crate::types::DoctorCheck>, _| -> AnyElement {
+                            let c = item.get();
+                            let tid = format!("doctor-check-{}", c.name);
+                            let badge = if c.ok { "PASS" } else { "FAIL" };
+                            let tone = if c.ok { "ok" } else { "bad" };
+                            let detail = if c.path.is_empty() {
+                                format!("{} · {}", c.name, badge)
+                            } else {
+                                format!("{} · {} ({})", c.name, badge, c.path)
+                            };
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .px(px(9.0))
+                                .py(px(5.0))
+                                .rounded(px(8.0))
+                                .bg(t::tone_bg(tone))
+                                .border(px(1.0))
+                                .border_color(t::tone_color(tone).opacity(0.35))
+                                .test_id(&tid)
+                                .child(
+                                    view()
+                                        .size(px(6.5))
+                                        .rounded_full()
+                                        .bg(t::tone_color(tone)),
+                                )
+                                .child(
+                                    text(detail)
+                                        .text_size(px(11.2))
+                                        .font_family("SF Mono, Menlo, monospace")
+                                        .text_color(t::tone_color(tone)),
+                                )
+                                .into_element()
+                        },
+                    ))
+                    .into_element()
+            },
+        ))
 }
 
 fn dpop_card(st: Store) -> View {
@@ -221,7 +397,7 @@ fn dpop_card(st: Store) -> View {
         .gap(px(10.0))
         .child(k::heading("本机 DPoP 设备密钥与远程 Token 签发", 14.0))
         .child(k::text_label(
-            "Ed25519 私钥仅存本机 ~/.workstation/desktop-dpop.key（0600），远程 Token 与公钥指纹绑定（沿用既有设备密钥，已签发 Token 继续有效）。",
+            "设备私钥仅保存在本机受保护的密钥文件中，远程访问令牌与本机公钥指纹绑定，重新连接时已签发令牌继续有效。",
             11.3,
             t::text_muted(),
         ))
@@ -282,7 +458,11 @@ fn gitlab_card(st: Store) -> View {
         .flex_col()
         .gap(px(10.0))
         .child(k::heading("GitLab 凭证与 Diff 集成", 14.0))
-        .child(k::text_label("Token 由 Server 存入 0700 secrets 目录（0600 文件），不落 SQLite；仅允许本机 UDS 修改凭证。", 11.2, t::text_muted()))
+        .child(k::text_label(
+            "访问令牌仅加密保存在本机受限凭据目录中，不会写入任务数据库；为保障安全，仅支持通过本机连接修改凭证。",
+            11.2,
+            t::text_muted(),
+        ))
         .child(k::text_field(st.gl_base_url, "GitLab 地址，如 https://gitlab.example.com", "input-gl-base", false, 34.0))
         .child(k::text_field(st.gl_token, "Personal Access Token（输入后点保存，不回显）", "input-gl-token", false, 34.0).masked(true))
         .child(
@@ -307,7 +487,7 @@ fn appearance_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(k::heading("外观主题与性能", 14.0))
+                .child(k::heading("外观主题", 14.0))
                 .child(
                     text(move || {
                         let tid = st_cur_t.theme_id.get();
@@ -319,22 +499,96 @@ fn appearance_card(st: Store) -> View {
                     .text_color(t::accent_soft()),
                 ),
         )
-        .child(k::text_label("白肤 3 款 + 暗肤 4 款（点击立即换肤并自动记忆 ~/.workstation/desktop-theme；浅/深色原生外观同步切换）", 11.5, t::text_sec()))
+        .child(k::text_label(
+            "提供 3 款浅色主题与 4 款深色主题，点击立即生效并自动保存偏好设置。",
+            11.5,
+            t::text_sec(),
+        ))
         .child(crate::views::theme_picker::theme_picker_list(st, false))
+        .child(k::text_label(
+            "快捷键：⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务 · ⌘↵ 发送/发起 · Esc 关闭弹窗",
+            11.5,
+            t::text_sec(),
+        ))
+}
+
+fn diagnostics_card() -> View {
+    let expanded = signal(false);
+    card()
+        .p(px(16.0))
+        .flex_col()
+        .gap(px(10.0))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
-                .child(k::btn_small("开启 FPS 性能面板", k::BtnKind::Secondary, "btn-fps-on", || {
-                    set_fps_enabled(true);
-                }))
-                .child(k::btn_small("关闭 FPS 面板", k::BtnKind::Ghost, "btn-fps-off", || {
-                    set_fps_enabled(false);
-                })),
+                .justify_between()
+                .cursor_pointer()
+                .test_id("btn-toggle-diagnostics")
+                .on_press(move || {
+                    let cur = expanded.get();
+                    expanded.set(!cur);
+                })
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            text(move || if expanded.get() { "▾" } else { "▸" })
+                                .text_size(px(12.0))
+                                .text_color(t::text_muted()),
+                        )
+                        .child(k::heading("诊断与调试", 14.0)),
+                )
+                .child(
+                    text(move || {
+                        k::sh(if expanded.get() {
+                            "收起".to_string()
+                        } else {
+                            "展开".to_string()
+                        })
+                    })
+                    .text_size(px(11.5))
+                    .text_color(t::text_muted()),
+                ),
         )
-        .child(k::text_label("快捷键：⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务 · ⌘↵ 发送/发起 · Esc 关闭弹窗", 11.5, t::text_sec()))
-        .child(k::text_label("动效与材质：NSH UI 线程原生动画（弹簧/曲线过渡、Motion 预设）· squircle 连续圆角 · 流式增量 Markdown", 11.2, t::text_muted()))
+        .child(when(
+            move || expanded.get(),
+            || {
+                view()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(k::text_label(
+                        "仅在排查渲染性能时使用，日常使用建议保持关闭。",
+                        11.3,
+                        t::text_muted(),
+                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(k::btn_small(
+                                "开启 FPS 性能面板",
+                                k::BtnKind::Secondary,
+                                "btn-fps-on",
+                                || {
+                                    set_fps_enabled(true);
+                                },
+                            ))
+                            .child(k::btn_small(
+                                "关闭 FPS 面板",
+                                k::BtnKind::Ghost,
+                                "btn-fps-off",
+                                || {
+                                    set_fps_enabled(false);
+                                },
+                            )),
+                    )
+                    .into_element()
+            },
+        ))
 }
 
 pub fn step_up_modal(st: Store) -> AnyElement {

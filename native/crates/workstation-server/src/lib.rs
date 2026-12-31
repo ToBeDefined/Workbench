@@ -33,12 +33,16 @@ pub struct ServerConfig {
     pub home: PathBuf,
     pub socket_path: PathBuf,
     pub omp_bin: Option<String>,
+    pub baguette_bin: Option<String>,
+    pub xcrun_bin: Option<String>,
+    pub adb_bin: Option<String>,
     pub wss_bind: Option<String>,
     pub wss_plain_loopback: bool,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
     pub remote_enabled: bool,
     pub totp_secret_hex: Option<String>,
+    pub allowed_workspace_roots: Vec<PathBuf>,
 }
 
 impl Default for ServerConfig {
@@ -47,12 +51,16 @@ impl Default for ServerConfig {
             home: PathBuf::from("/tmp/workstation-home"),
             socket_path: PathBuf::from("/tmp/workstation-home/workstation.sock"),
             omp_bin: None,
+            baguette_bin: None,
+            xcrun_bin: None,
+            adb_bin: None,
             wss_bind: None,
             wss_plain_loopback: true,
             tls_cert: None,
             tls_key: None,
             remote_enabled: false,
             totp_secret_hex: None,
+            allowed_workspace_roots: Vec::new(),
         }
     }
 }

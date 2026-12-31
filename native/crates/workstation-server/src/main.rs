@@ -6,6 +6,31 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
 }
 
+fn arg_values(args: &[String], flag: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag {
+            if let Some(v) = args.get(i + 1) {
+                if !v.trim().is_empty() {
+                    out.push(PathBuf::from(v.trim()));
+                }
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if let Ok(env_roots) = std::env::var("WORKSTATION_ALLOWED_WORKSPACE_ROOTS") {
+        for p in std::env::split_paths(&env_roots) {
+            if !p.as_os_str().is_empty() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 fn default_home() -> PathBuf {
     std::env::var("WORKSTATION_HOME").map(PathBuf::from).unwrap_or_else(|_| {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
@@ -13,8 +38,14 @@ fn default_home() -> PathBuf {
     })
 }
 
-#[tokio::main]
-async fn main() {
+fn build_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build tokio runtime")
+}
+
+fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sub = args.first().map(|s| s.as_str()).unwrap_or("serve");
 
@@ -29,16 +60,21 @@ async fn main() {
             return;
         }
         "acp-stdio" => {
-            std::env::set_var("WORKSTATION_CORE_SOCKET", &socket);
+            // SAFETY: Called in single-threaded main() before constructing the Tokio runtime.
+            unsafe {
+                std::env::set_var("WORKSTATION_CORE_SOCKET", &socket);
+            }
             let cwd = arg_value(&args, "--cwd").or_else(|| std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned())).unwrap_or_else(|| "/tmp".into());
-            if let Err(e) = workstation_server::acp_stdio::run_acp_stdio(socket.clone(), cwd, "omp-rpc".to_string()).await {
+            let rt = build_runtime();
+            if let Err(e) = rt.block_on(workstation_server::acp_stdio::run_acp_stdio(socket.clone(), cwd, "omp-rpc".to_string())) {
                 eprintln!("acp-stdio error: {}", e);
                 std::process::exit(1);
             }
             return;
         }
         "stdio-bridge" => {
-            workstation_server::bridge::run_stdio_bridge(socket.to_string_lossy().into_owned()).await;
+            let rt = build_runtime();
+            rt.block_on(workstation_server::bridge::run_stdio_bridge(socket.to_string_lossy().into_owned()));
             return;
         }
         "serve" | "start" => {}
@@ -61,26 +97,31 @@ async fn main() {
         tls_key,
         remote_enabled: remote,
         totp_secret_hex: arg_value(&args, "--totp-secret-hex"),
+        allowed_workspace_roots: arg_values(&args, "--allow-workspace-root"),
+        ..Default::default()
     };
 
-    let handle = match start_server(config).await {
-        Ok(h) => h,
-        Err(e) => {
-            eprintln!("workstation-server failed to start: {}", e);
-            std::process::exit(1);
+    let rt = build_runtime();
+    rt.block_on(async move {
+        let handle = match start_server(config).await {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("workstation-server failed to start: {}", e);
+                std::process::exit(1);
+            }
+        };
+
+        let ready = serde_json::json!({
+            "engine": "rust-workstation-server", "pid": std::process::id(), "socket": socket, "home": home,
+            "wssBind": wss_bind, "wssAddr": handle.local_addr.lock().unwrap().map(|a| a.to_string()), "ready": true
+        });
+        eprintln!("WORKSTATION_SERVER_READY {}", serde_json::to_string(&ready).unwrap_or_default());
+
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+        tokio::select! {
+            _ = sigterm.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
         }
-    };
-
-    let ready = serde_json::json!({
-        "engine": "rust-workstation-server", "pid": std::process::id(), "socket": socket, "home": home,
-        "wssBind": wss_bind, "wssAddr": handle.local_addr.lock().unwrap().map(|a| a.to_string()), "ready": true
+        handle.shutdown().await;
     });
-    eprintln!("WORKSTATION_SERVER_READY {}", serde_json::to_string(&ready).unwrap_or_default());
-
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
-    tokio::select! {
-        _ = sigterm.recv() => {}
-        _ = tokio::signal::ctrl_c() => {}
-    }
-    handle.shutdown().await;
 }

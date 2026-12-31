@@ -5,13 +5,11 @@ use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
 use workstation_server::ServerConfig;
 
-static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 
 const FAKE_BAGUETTE_PY: &str = r##"#!/usr/bin/env python3
 import sys, json, os
 
-state_p = os.environ["WORKSTATION_FAKE_STATE"]
+state_p = "__STATE_P__"
 ops_p = state_p + ".ops.jsonl"
 args = sys.argv[1:]
 
@@ -81,7 +79,7 @@ else:
 const FAKE_XCRUN_PY: &str = r##"#!/usr/bin/env python3
 import sys, json, os
 
-state_p = os.environ["WORKSTATION_FAKE_STATE"]
+state_p = "__STATE_P__"
 ops_p = state_p + ".ops.jsonl"
 args = sys.argv[1:]
 with open(ops_p, "a") as f:
@@ -142,7 +140,6 @@ async fn poll_task_status(rpc: &RpcPipe, tid: &str, targets: &[&str], secs: u64)
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mobile_ios_headless_pipeline_picks_shutdown_sim_and_captures_evidence() {
-    let _guard = ENV_LOCK.lock().await;
     let tmp = tempfile::tempdir().unwrap();
     let state_p = tmp.path().join("state.json");
     std::fs::write(&state_p, json!({
@@ -154,16 +151,17 @@ async fn mobile_ios_headless_pipeline_picks_shutdown_sim_and_captures_evidence()
     }).to_string()).unwrap();
     let bag = tmp.path().join("baguette");
     let xc = tmp.path().join("xcrun");
-    write_exec(&bag, FAKE_BAGUETTE_PY);
-    write_exec(&xc, FAKE_XCRUN_PY);
-    std::env::set_var("WORKSTATION_FAKE_STATE", &state_p);
-    std::env::set_var("WORKSTATION_BAGUETTE_BIN", &bag);
-    std::env::set_var("WORKSTATION_XCRUN_BIN", &xc);
+    write_exec(&bag, &FAKE_BAGUETTE_PY.replace("__STATE_P__", state_p.to_str().unwrap()));
+    write_exec(&xc, &FAKE_XCRUN_PY.replace("__STATE_P__", state_p.to_str().unwrap()));
 
     let sock = std::env::temp_dir().join(format!("wsmob1-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
     let handle = start_server(ServerConfig {
-        home: tmp.path().join("home"), socket_path: sock.clone(), ..Default::default()
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        baguette_bin: Some(bag.to_string_lossy().into_owned()),
+        xcrun_bin: Some(xc.to_string_lossy().into_owned()),
+        ..Default::default()
     }).await.unwrap();
     let rpc = RpcPipe::connect(&sock).await.unwrap();
 
@@ -226,26 +224,23 @@ async fn mobile_ios_headless_pipeline_picks_shutdown_sim_and_captures_evidence()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mobile_failure_triggers_self_repair_until_mobile_passes_and_android_bounds_tap() {
-    let _guard = ENV_LOCK.lock().await;
     let tmp = tempfile::tempdir().unwrap();
     let state_p = tmp.path().join("state.json");
     std::fs::write(&state_p, json!({ "booted": true, "text": ["状态：未修好"] }).to_string()).unwrap();
     let bag = tmp.path().join("baguette");
     let xc = tmp.path().join("xcrun");
-    write_exec(&bag, FAKE_BAGUETTE_PY);
-    write_exec(&xc, FAKE_XCRUN_PY);
-    std::env::set_var("WORKSTATION_FAKE_STATE", &state_p);
-    std::env::set_var("WORKSTATION_BAGUETTE_BIN", &bag);
-    std::env::set_var("WORKSTATION_XCRUN_BIN", &xc);
+    let adb = tmp.path().join("adb");
+    write_exec(&bag, &FAKE_BAGUETTE_PY.replace("__STATE_P__", state_p.to_str().unwrap()));
+    write_exec(&xc, &FAKE_XCRUN_PY.replace("__STATE_P__", state_p.to_str().unwrap()));
 
     // Fake omp: round 1 leaves mobile state broken; round 2 writes good screen text (simulating real code fix)
     let omp_py = tmp.path().join("omp-repair.py");
-    write_exec(&omp_py, r#"#!/usr/bin/env python3
+    write_exec(&omp_py, &r#"#!/usr/bin/env python3
 import sys, json, os
 cwd = "."
 args = sys.argv[1:]
 if "--cwd" in args: cwd = args[args.index("--cwd") + 1]
-st_p = os.environ["WORKSTATION_FAKE_STATE"]
+st_p = "__STATE_P__"
 cnt_p = os.path.join(cwd, "calls.log")
 open(os.path.join(cwd, ".last-prompt.txt"), "w").write("")
 def send(o):
@@ -273,13 +268,18 @@ for raw in sys.stdin:
         json.dump(st, open(st_p + ".tmpo", "w"), ensure_ascii=False); os.replace(st_p + ".tmpo", st_p)
         send({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "第%d轮" % n}]}})
         send({"type": "prompt_result", "id": mid, "agentInvoked": True, "status": "completed", "sessionSettled": True})
-"#.trim_start());
+"#.trim_start().replace("__STATE_P__", state_p.to_str().unwrap()));
 
     let sock = std::env::temp_dir().join(format!("wsmob2-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
     let handle = start_server(ServerConfig {
-        home: tmp.path().join("home"), socket_path: sock.clone(),
-        omp_bin: Some(omp_py.to_string_lossy().into_owned()), ..Default::default()
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        omp_bin: Some(omp_py.to_string_lossy().into_owned()),
+        baguette_bin: Some(bag.to_string_lossy().into_owned()),
+        xcrun_bin: Some(xc.to_string_lossy().into_owned()),
+        adb_bin: Some(adb.to_string_lossy().into_owned()),
+        ..Default::default()
     }).await.unwrap();
     let rpc = RpcPipe::connect(&sock).await.unwrap();
 
@@ -322,7 +322,6 @@ for raw in sys.stdin:
     // Now Android adb fake pipeline with bounds center tap
     let png_path = tmp.path().join("shot.png");
     std::process::Command::new("python3").arg("-c").arg("import sys,struct,zlib; w,h=32,32; raw=b''.join(b'\\x00'+b'\\x2e\\xcc\\xb8\\xff'*w for _ in range(h)); c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff); open(sys.argv[1],'wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))").arg(&png_path).status().unwrap();
-    let adb = tmp.path().join("adb");
     let adb_py = r#"#!/usr/bin/env python3
 import sys, json, os
 args = sys.argv[1:]
@@ -357,7 +356,6 @@ else:
     print("")
 "#.replace("__STATE_P__", state_p.to_str().unwrap()).replace("__PNG_P__", png_path.to_str().unwrap());
     write_exec(&adb, &adb_py);
-    std::env::set_var("WORKSTATION_ADB_BIN", &adb);
 
     let ares = rpc.request("mobile.verify", json!({
         "background": false, "cwd": cwd.to_string_lossy(),
@@ -383,7 +381,7 @@ import sys, json, os, time
 
 args = sys.argv[1:]
 cwd = args[args.index("--cwd") + 1] if "--cwd" in args else "."
-state_dir = os.environ["WORKSTATION_WF_STATE_DIR"]
+state_dir = "__STATE_DIR__"
 log_p = os.path.join(state_dir, "timeline.jsonl")
 
 def append_ev(ev):
@@ -433,11 +431,10 @@ async fn workflow_dag_parallel_context_handoff_and_failure_gate_skip() {
     let tmp = tempfile::tempdir().unwrap();
     let sock = std::env::temp_dir().join(format!("wswf-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
-    let omp = tmp.path().join("omp-wf.py");
-    write_exec(&omp, FAKE_OMP_WF_PY);
     let state_dir = tmp.path().join("wfstate");
     std::fs::create_dir_all(&state_dir).unwrap();
-    std::env::set_var("WORKSTATION_WF_STATE_DIR", &state_dir);
+    let omp = tmp.path().join("omp-wf.py");
+    write_exec(&omp, &FAKE_OMP_WF_PY.replace("__STATE_DIR__", state_dir.to_str().unwrap()));
 
     let handle = start_server(ServerConfig {
         home: tmp.path().join("home"), socket_path: sock.clone(),

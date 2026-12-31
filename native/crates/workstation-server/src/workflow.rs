@@ -305,7 +305,8 @@ async fn execute_node_inner(
         "mobile" => {
             let mut ms = node.mobile.clone().or(pctx.mobile.clone()).unwrap_or_default();
             if ms.platform.trim().is_empty() { ms.platform = "ios".into(); }
-            let res = mobile::run_mobile_verify(&state.store, &parent_task_id, &cwd_pb, &ms).await;
+            let tools = mobile::MobileToolBins::from(&state.config);
+            let res = mobile::run_mobile_verify(&state.store, &parent_task_id, &cwd_pb, &ms, &tools).await;
             NodeOutcome { node_id: node.id.clone(), attempt, ok: res.passed, cancelled: false, infra_busy: res.status == "infra_busy", summary: truncate_chars(&res.summary, 1400), child_task_id: None }
         }
         _ => NodeOutcome { node_id: node.id.clone(), attempt, ok: false, cancelled: false, infra_busy: false, summary: format!("未知节点类型 {}", node.kind), child_task_id: None },
