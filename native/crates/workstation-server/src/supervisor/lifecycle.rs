@@ -157,14 +157,162 @@ impl Supervisor {
         Ok(json!({ "localPromptId": new_id("lp"), "status": "accepted", "taskId": task_id }))
     }
 
-    pub async fn interrupt_turn(&self, _state: &Arc<AppState>, task_id: &str) -> RpcResult<()> {
-        let rt = self.get_or_create_rt(task_id).await;
-        let g = rt.driver.lock().await;
-        if let Some(h) = g.as_ref() {
-            h.interrupt().await?;
+    async fn stop_loop_for_pause(&self, rt: &Arc<super::TaskRuntime>) {
+        rt.flags.pause_requested.store(true, Ordering::SeqCst);
+        rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
+        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.wf_notify.notify_waiters();
+        {
+            let guard = rt.driver.lock().await;
+            if let Some(h) = guard.as_ref() {
+                let _ = h.interrupt().await;
+            }
         }
-        drop(g);
-        Ok(())
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while (rt.flags.turn_in_flight.load(Ordering::SeqCst)
+            || rt.flags.loop_running.load(Ordering::SeqCst))
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
+        rt.flags.pause_requested.store(false, Ordering::SeqCst);
+        rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+        rt.cancel_signal.store(false, Ordering::SeqCst);
+    }
+
+    pub async fn interrupt_turn(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+    ) -> RpcResult<TaskRecord> {
+        let task = self.store_task(&state.store, task_id).await?;
+        let rt = self.get_or_create_rt(task_id).await;
+        self.stop_loop_for_pause(&rt).await;
+        let target_status = if task.mode == "session" {
+            "ready"
+        } else {
+            "paused"
+        };
+        let updated = if matches!(task.status.as_str(), "done" | "failed" | "cancelled") {
+            self.store_task(&state.store, task_id).await?
+        } else {
+            state
+                .store
+                .update_task_status(task_id, target_status, Some("turn_interrupted"))
+                .await?
+        };
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "turn_interrupted", "taskId": task_id, "status": updated.status }),
+        );
+        Ok(updated)
+    }
+
+    pub async fn pause_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
+        let task = self.store_task(&state.store, task_id).await?;
+        if matches!(task.status.as_str(), "done" | "failed" | "cancelled") {
+            return Err(RpcError::invalid(format!(
+                "task '{}' is '{}' and cannot be paused",
+                task.id, task.status
+            ))
+            .with_reason("invalid_task_state"));
+        }
+        let rt = self.get_or_create_rt(task_id).await;
+        self.stop_loop_for_pause(&rt).await;
+        let updated = state
+            .store
+            .update_task_status(task_id, "paused", Some("task_paused"))
+            .await?;
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "task_paused", "taskId": task_id }),
+        );
+        Ok(updated)
+    }
+
+    pub async fn resume_task(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        task_id: &str,
+    ) -> RpcResult<TaskRecord> {
+        let task = self.store_task(&state.store, task_id).await?;
+        if task.status != "paused" {
+            return Err(RpcError::invalid(format!(
+                "task '{}' is '{}' and cannot be resumed (must be paused)",
+                task.id, task.status
+            ))
+            .with_reason("invalid_task_state"));
+        }
+        let updated = state
+            .store
+            .update_task_status(task_id, "ready", Some("task_resumed"))
+            .await?;
+        self.spawn_loop(state.clone(), task_id, None).await?;
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "task_resumed", "taskId": task_id }),
+        );
+        Ok(updated)
+    }
+
+    pub async fn retry_task(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        task_id: &str,
+    ) -> RpcResult<TaskRecord> {
+        let task = self.store_task(&state.store, task_id).await?;
+        if !matches!(
+            task.status.as_str(),
+            "failed" | "cancelled" | "stagnated" | "budget_exhausted"
+        ) {
+            return Err(RpcError::invalid(format!(
+                "task '{}' is '{}' and cannot be retried (must be failed, cancelled, stagnated, or budget_exhausted)",
+                task.id, task.status
+            ))
+            .with_reason("invalid_task_state"));
+        }
+        let next_max_attempts = if task.attempt >= task.max_attempts {
+            (task.attempt + 1).max(task.max_attempts + 1).clamp(1, 50)
+        } else {
+            task.max_attempts
+        };
+        self.cancel_task_open_gates(state, task_id).await;
+        let updated = state
+            .store
+            .patch_task(
+                task_id,
+                json!({
+                    "status": "ready",
+                    "activeRunId": Value::Null,
+                    "failureSig": "",
+                    "repeatFailCount": 0,
+                    "maxAttempts": next_max_attempts,
+                    "archivedAt": Value::Null,
+                }),
+            )
+            .await?;
+        state
+            .store
+            .append_event(
+                Some(task_id.to_string()),
+                None,
+                "task_retried",
+                json!({
+                    "taskId": task_id,
+                    "previousStatus": task.status,
+                    "attempt": updated.attempt,
+                    "maxAttempts": updated.max_attempts,
+                }),
+            )
+            .await
+            .ok();
+        self.spawn_loop(state.clone(), task_id, None).await?;
+        state.hub.publish_push(
+            "overview",
+            json!({ "reason": "task_retried", "taskId": task_id }),
+        );
+        Ok(updated)
     }
 
     pub async fn cancel_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
@@ -307,23 +455,50 @@ impl Supervisor {
         crate::gitops::cleanup_checkpoint_dir(&self.home, task_id);
     }
 
-    pub async fn archive_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<Value> {
-        let task = state
-            .store
-            .get_task(task_id)
-            .await?
-            .ok_or_else(|| RpcError::not_found("task not found"))?;
-        if self.is_turn_in_flight(task_id).await {
-            self.cancel_task(state, task_id).await.ok();
+    pub async fn archive_task(
+        &self,
+        state: &Arc<AppState>,
+        task_id: &str,
+        archived: bool,
+    ) -> RpcResult<Value> {
+        let task = self.store_task(&state.store, task_id).await?;
+        if archived {
+            let is_active_status = matches!(
+                task.status.as_str(),
+                "running" | "repairing" | "verifying" | "queued_lease" | "waiting_gate"
+            );
+            let is_terminal_status = matches!(
+                task.status.as_str(),
+                "done" | "failed" | "cancelled" | "stagnated" | "budget_exhausted"
+            );
+            if is_active_status || (!is_terminal_status && self.is_turn_in_flight(task_id).await) {
+                return Err(RpcError::invalid(format!(
+                    "cannot archive active task '{}' in status '{}'; pause or cancel it first",
+                    task.id, task.status
+                ))
+                .with_reason("invalid_task_state"));
+            }
+            self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
+                .await;
         }
-        self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
-            .await;
-        state.store.archive_or_delete_task(task_id, false).await?;
+        let updated = state.store.set_task_archived(task_id, archived).await?;
+        let reason = if archived {
+            "task_archived"
+        } else {
+            "task_restored"
+        };
         state.hub.publish_push(
             "overview",
-            json!({ "reason": "task_archived", "taskId": task_id }),
+            json!({ "reason": reason, "taskId": task_id, "archived": archived }),
         );
-        Ok(json!({ "ok": true, "taskId": task_id, "status": "archived" }))
+        Ok(json!({
+            "ok": true,
+            "taskId": task_id,
+            "archived": archived,
+            "archivedAt": updated.archived_at,
+            "status": if archived { "archived" } else { updated.status.as_str() },
+            "task": updated,
+        }))
     }
 
     pub async fn delete_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<Value> {

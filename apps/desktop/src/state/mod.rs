@@ -140,6 +140,9 @@ pub struct Store {
     pub steer_mode: Signal<String>,
 
     pub busy_gate: Signal<String>,
+    pub cancel_modal_open: Signal<bool>,
+    pub cancel_target_id: Signal<String>,
+    pub cancel_target_title: Signal<String>,
     pub rewind_modal_open: Signal<bool>,
     pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
     pub rewind_busy: Signal<bool>,
@@ -410,6 +413,9 @@ impl Store {
             steer_mode: signal("auto".to_string()),
 
             busy_gate: signal(String::new()),
+            cancel_modal_open: signal(false),
+            cancel_target_id: signal(String::new()),
+            cancel_target_title: signal(String::new()),
             rewind_modal_open: signal(false),
             rewind_target_checkpoint: signal(None),
             rewind_busy: signal(false),

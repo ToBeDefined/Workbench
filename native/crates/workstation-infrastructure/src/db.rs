@@ -161,7 +161,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     failure_sig TEXT NOT NULL DEFAULT '',
     repeat_fail_count INTEGER NOT NULL DEFAULT 0,
     idempotency_key TEXT,
-    workflow_graph_version INTEGER NOT NULL DEFAULT 1
+    workflow_graph_version INTEGER NOT NULL DEFAULT 1,
+    archived_at INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idem ON tasks(idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status_updated ON tasks(status, updated_at DESC);
@@ -457,6 +458,10 @@ COMMIT;
         "tasks",
         "workflow_graph_version",
         "INTEGER NOT NULL DEFAULT 1",
+    )?;
+    ensure_column(conn, "tasks", "archived_at", "INTEGER")?;
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_tasks_archived_updated ON tasks(archived_at, updated_at DESC);",
     )?;
     ensure_column(conn, "task_specs", "source_template_id", "TEXT")?;
     ensure_column(conn, "task_specs", "source_template_version", "INTEGER")?;

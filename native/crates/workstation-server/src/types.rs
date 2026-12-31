@@ -83,6 +83,8 @@ pub struct TaskRecord {
     pub updated_at: i64,
     pub failure_sig: String,
     pub repeat_fail_count: i64,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

@@ -14,6 +14,7 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
         wf_node_modal(st.clone()),
         wf_remove_modal(st.clone()),
         rewind_confirm_modal(st.clone()),
+        cancel_confirm_modal(st.clone()),
     ];
     out.extend(super::studio_modals::studio_modals_for_window(
         st.clone(),
@@ -1054,6 +1055,84 @@ fn rewind_confirm_modal(st: Store) -> AnyElement {
                     ),
             )
             .into_element()
+        },
+    )
+}
+
+fn cancel_confirm_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
+    k::modal_card(
+        st.cancel_modal_open,
+        "modal-cancel-confirm",
+        480.0,
+        320.0,
+        move || st_dismiss.dismiss_cancel_modal(),
+        move || {
+            let st_x = st.clone();
+            let st_cancel = st.clone();
+            let st_confirm = st.clone();
+            let st_title = st.clone();
+            view()
+                .flex_col()
+                .child(k::modal_header(
+                    "确认取消任务",
+                    "此操作将结束当前任务运行并释放租约",
+                    move || st_x.dismiss_cancel_modal(),
+                    "btn-cancel-confirm-x",
+                ))
+                .child(
+                    view()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .p(px(20.0))
+                        .child(
+                            text(move || {
+                                let title = st_title.cancel_target_title.get();
+                                k::sh(format!("目标任务：{}", if title.is_empty() { "当前任务" } else { &title }))
+                            })
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t::text()),
+                        )
+                        .child(k::text_label(
+                            "取消任务将立即停止当前运行、关闭待审批门禁，并释放占用的工作区与设备租约。",
+                            12.0,
+                            t::text_sec(),
+                        ))
+                        .child(k::text_label(
+                            "如果只是想暂时停下或纠偏，建议优先使用「停止本轮」或「暂停」，按 Esc 可关闭此窗口。",
+                            11.5,
+                            t::text_muted(),
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .px(px(20.0))
+                        .py(px(14.0))
+                        .border_t(px(1.0))
+                        .border_color(t::border())
+                        .child(k::btn(
+                            "返回",
+                            k::BtnKind::Secondary,
+                            "btn-dismiss-cancel-task",
+                            move || {
+                                st_cancel.dismiss_cancel_modal();
+                            },
+                        ))
+                        .child(k::btn(
+                            "确认取消任务",
+                            k::BtnKind::Danger,
+                            "btn-confirm-cancel-task",
+                            move || {
+                                st_confirm.confirm_cancel_task();
+                            },
+                        )),
+                )
+                .into_element()
         },
     )
 }

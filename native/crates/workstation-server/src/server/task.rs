@@ -20,6 +20,8 @@ const METHODS: &[&str] = &[
     "turn.interrupt",
     "task.cancel",
     "task.pause",
+    "task.resume",
+    "task.retry",
     "task.checkpoints",
     "task.rewind",
     "task.archive",
@@ -64,9 +66,25 @@ impl RpcCapabilityModule for TaskCapability {
                         .get("cursorId")
                         .and_then(Value::as_str)
                         .map(|s| s.to_string());
+                    let archive_filter = if params
+                        .get("archivedOnly")
+                        .or_else(|| params.get("archived"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        crate::store::ArchiveFilter::ArchivedOnly
+                    } else if params
+                        .get("includeArchived")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        crate::store::ArchiveFilter::IncludeAll
+                    } else {
+                        crate::store::ArchiveFilter::ActiveOnly
+                    };
                     let tasks = state
                         .store
-                        .list_tasks(status, limit, cur_ts, cur_id)
+                        .list_tasks_with_archive(status, archive_filter, limit, cur_ts, cur_id)
                         .await?;
                     let next = tasks
                         .last()
@@ -129,10 +147,11 @@ impl RpcCapabilityModule for TaskCapability {
                     need_scope(auth, "task:submit")?;
                     let tid = params
                         .get("taskId")
+                        .or_else(|| params.get("id"))
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    state.supervisor.interrupt_turn(state, tid).await?;
-                    Ok(json!({ "ok": true }))
+                    let t = state.supervisor.interrupt_turn(state, tid).await?;
+                    Ok(json!({ "ok": true, "task": t, "status": t.status }))
                 }
 
                 "task.cancel" => {
@@ -149,14 +168,33 @@ impl RpcCapabilityModule for TaskCapability {
                     need_scope(auth, "task:submit")?;
                     let tid = params
                         .get("taskId")
+                        .or_else(|| params.get("id"))
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    state.supervisor.cancel_task(state, tid).await.ok();
-                    let t = state
-                        .store
-                        .update_task_status(tid, "paused", Some("task_paused"))
-                        .await?;
-                    Ok(json!({ "task": t }))
+                    let t = state.supervisor.pause_task(state, tid).await?;
+                    Ok(json!({ "task": t, "status": t.status }))
+                }
+
+                "task.resume" => {
+                    need_scope(auth, "task:submit")?;
+                    let tid = params
+                        .get("taskId")
+                        .or_else(|| params.get("id"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let t = state.supervisor.resume_task(state, tid).await?;
+                    Ok(json!({ "task": t, "status": t.status }))
+                }
+
+                "task.retry" => {
+                    need_scope(auth, "task:submit")?;
+                    let tid = params
+                        .get("taskId")
+                        .or_else(|| params.get("id"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let t = state.supervisor.retry_task(state, tid).await?;
+                    Ok(json!({ "task": t, "status": t.status }))
                 }
 
                 "task.checkpoints" => {
@@ -200,7 +238,11 @@ impl RpcCapabilityModule for TaskCapability {
                         .or_else(|| params.get("id"))
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    state.supervisor.archive_task(state, tid).await
+                    let archived = params
+                        .get("archived")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    state.supervisor.archive_task(state, tid, archived).await
                 }
 
                 "task.delete" => {

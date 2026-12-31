@@ -28,9 +28,17 @@ pub fn phase_text_cn(status: &str) -> &'static str {
 }
 
 pub async fn build_overview(state: &AppState, limit: i64) -> Value {
+    build_overview_with_filter(state, limit, crate::store::ArchiveFilter::ActiveOnly).await
+}
+
+pub async fn build_overview_with_filter(
+    state: &AppState,
+    limit: i64,
+    archive_filter: crate::store::ArchiveFilter,
+) -> Value {
     let tasks = state
         .store
-        .list_tasks(None, limit.clamp(1, 200), None, None)
+        .list_tasks_with_archive(None, archive_filter, limit.clamp(1, 200), None, None)
         .await
         .unwrap_or_default();
     let open_gates = state
@@ -64,7 +72,8 @@ pub async fn build_overview(state: &AppState, limit: i64) -> Value {
         .filter_map(|g| g.task_id.as_deref())
         .collect();
     for t in &tasks {
-        if matches!(t.status.as_str(), "stagnated" | "budget_exhausted")
+        if t.archived_at.is_none()
+            && matches!(t.status.as_str(), "stagnated" | "budget_exhausted")
             && !open_gate_task_ids.contains(&t.id.as_str())
         {
             attention.push(json!({
@@ -80,17 +89,20 @@ pub async fn build_overview(state: &AppState, limit: i64) -> Value {
     let mut done = 0i64;
     let mut failed = 0i64;
     let missions: Vec<Value> = tasks.iter().map(|t| {
-        match t.status.as_str() {
-            "running" | "repairing" | "verifying" | "queued_lease" => running += 1,
-            "done" => done += 1,
-            "failed" | "cancelled" => failed += 1,
-            _ => {}
+        if t.archived_at.is_none() {
+            match t.status.as_str() {
+                "running" | "repairing" | "verifying" | "queued_lease" => running += 1,
+                "done" => done += 1,
+                "failed" | "cancelled" => failed += 1,
+                _ => {}
+            }
         }
         json!({
             "id": t.id, "taskId": t.id, "title": t.title, "objective": truncate_chars(&t.objective, 400),
             "status": t.status, "mode": t.mode, "driverKind": t.driver_kind,
             "autonomyProfile": t.autonomy_profile, "spentUsd": t.spent_usd, "attempt": t.attempt,
             "maxAttempts": t.max_attempts, "updatedAt": t.updated_at, "createdAt": t.created_at,
+            "archivedAt": t.archived_at,
             "cwd": t.cwd, "effectiveCwd": t.effective_cwd, "poolSlotId": t.pool_slot_id,
             "threadId": t.thread_id, "phaseText": phase_text_cn(&t.status)
         })
