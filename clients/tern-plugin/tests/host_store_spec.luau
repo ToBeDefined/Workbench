@@ -830,39 +830,25 @@ do
 	-- B. bridge-client.luau: starts disconnected on spawn, intercepts status pushes, fails pending on disconnect,
 	-- and preserves backward compatibility on first valid RPC response.
 	local bridgeClient = require("../src/bridge-client")
-	local origProcess = tern.process
-	local origTimer = tern.timer
-	local origNow = tern.now
-	local origLog = tern.log
 	local spawnedOpts = nil
 	local writtenLines = {}
-	local fakeNow = 100
-	tern.now = function()
-		fakeNow += 1
-		return fakeNow
+	local spawnMock = function(_argv, opts)
+		spawnedOpts = opts
+		return {
+			pid = 4242,
+			write = function(_self, s)
+				table.insert(writtenLines, s)
+			end,
+			close_stdin = function() end,
+			kill = function() end,
+		}
 	end
-	tern.log = { debug = function() end }
-	tern.timer = function(_ms, _fn)
-		return { cancel = function() end }
-	end
-	tern.process = {
-		spawn = function(_argv, opts)
-			spawnedOpts = opts
-			return {
-				pid = 4242,
-				write = function(_self, s)
-					table.insert(writtenLines, s)
-				end,
-				close_stdin = function() end,
-				kill = function() end,
-			}
-		end,
-	}
 
 	local statusEvents = {}
 	local pushedEvents = {}
 	local bc = bridgeClient.create({
 		argv = { "workstation-stdio-bridge", "--socket", "/tmp/fake.sock" },
+		processSpawn = spawnMock,
 		onStatus = function(connected, info)
 			table.insert(statusEvents, { connected = connected, info = info })
 		end,
@@ -871,6 +857,7 @@ do
 		end,
 	})
 	bc:connect()
+	truthy(spawnedOpts ~= nil, "bridge-client invokes mocked process.spawn")
 	eq(bc:isConnected(), false, "bridge-client stays disconnected immediately after spawnProcess")
 	truthy(#statusEvents >= 1 and statusEvents[#statusEvents].connected == false, "spawnProcess notifies disconnected/connecting status")
 
@@ -912,10 +899,6 @@ do
 	eq(bc:isConnected(), true, "first valid RPC response flips isConnected() = true for legacy bridge compatibility")
 
 	bc:stop()
-	tern.process = origProcess
-	tern.timer = origTimer
-	tern.now = origNow
-	tern.log = origLog
 
 	-- C. Offline UI rendering for overview, attention, and Omni modal.
 	local attentionView = require("../views/attention")

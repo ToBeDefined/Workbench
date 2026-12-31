@@ -410,7 +410,7 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "driver.list" => {
                     need_scope(auth, "local:read")?;
-                    Ok(handle_driver_list(state, auth))
+                    Ok(list_drivers_payload(state, auth.full))
                 }
 
                 "doctor" => {
@@ -831,7 +831,7 @@ async fn handle_workstation_launch(
     }))
 }
 
-fn handle_driver_list(state: &Arc<AppState>, auth: &ConnAuth) -> Value {
+fn list_drivers_payload(state: &AppState, include_binary_path: bool) -> Value {
     let drivers: Vec<Value> = crate::supervisor::AgentDriverRegistry::default_registry()
         .describe_drivers(state.config.omp_bin.as_deref())
         .into_iter()
@@ -849,7 +849,7 @@ fn handle_driver_list(state: &Arc<AppState>, auth: &ConnAuth) -> Value {
                 "capabilities": d.capabilities,
                 "supportsCustomCommand": d.supports_custom_command,
             });
-            if auth.full
+            if include_binary_path
                 && let Some(path) = d.binary_path
                 && let Some(map) = obj.as_object_mut()
             {
