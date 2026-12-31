@@ -56,7 +56,7 @@ pub const PALETTE_GLACIER: Palette = Palette {
     card_alt: 0x253140,
     well: 0x0B1017,
     muted: 0x222D3B,
-    border: 0x2E3B4C,
+    border: 0x6E8096,
     track_bg: 0x0E141C,
     seg_active: 0x17384E,
     chip_bg: 0x1E2C3B,
@@ -64,10 +64,10 @@ pub const PALETTE_GLACIER: Palette = Palette {
     btn_sec: 0x232F3D,
     btn_sec_hover: 0x2E3C4D,
     modal_bg: 0x18212C,
-    modal_border: 0x364557,
+    modal_border: 0x76889E,
     text: 0xEDF3FA,
-    text_sec: 0xB0BECD,
-    text_muted: 0x8696A8,
+    text_sec: 0xB8C7D9,
+    text_muted: 0x99A9BC,
     accent: 0x38BDF8,
     accent_hover: 0x5CCBFC,
     accent_soft: 0x6DD4FF,
@@ -77,7 +77,7 @@ pub const PALETTE_GLACIER: Palette = Palette {
     ok_soft: 0x4FE0AB,
     warn: 0xF2B44A,
     bad: 0xF26D6D,
-    bad_soft: 0xFA8585,
+    bad_soft: 0xFF9494,
     cyan: 0x7DD3FC,
     is_light: false,
     gate_bg: 0x211D14,
@@ -95,7 +95,7 @@ pub const PALETTE_MONOCHROME: Palette = Palette {
     card_alt: 0x282A2F,
     well: 0x0D0E10,
     muted: 0x26282E,
-    border: 0x32353C,
+    border: 0x727680,
     track_bg: 0x0F1013,
     seg_active: 0x2C2F37,
     chip_bg: 0x26282E,
@@ -103,10 +103,10 @@ pub const PALETTE_MONOCHROME: Palette = Palette {
     btn_sec: 0x282A30,
     btn_sec_hover: 0x34373F,
     modal_bg: 0x1C1D22,
-    modal_border: 0x3C3F48,
+    modal_border: 0x7B7F8A,
     text: 0xF3F5F8,
-    text_sec: 0xB7BBC4,
-    text_muted: 0x8E939F,
+    text_sec: 0xBFC3CC,
+    text_muted: 0x9CA1AD,
     accent: 0xF0F4FA,
     accent_hover: 0xFFFFFF,
     accent_soft: 0xFFFFFF,
@@ -116,7 +116,7 @@ pub const PALETTE_MONOCHROME: Palette = Palette {
     ok_soft: 0x4AD897,
     warn: 0xF2B44A,
     bad: 0xEF6461,
-    bad_soft: 0xF57B78,
+    bad_soft: 0xFF918F,
     cyan: 0x7CC4FA,
     is_light: false,
     gate_bg: 0x211D14,
@@ -134,7 +134,7 @@ pub const PALETTE_COPPER: Palette = Palette {
     card_alt: 0x2A2623,
     well: 0x0D0C0B,
     muted: 0x2A2521,
-    border: 0x353029,
+    border: 0x7A7167,
     track_bg: 0x100F0E,
     seg_active: 0x352720,
     chip_bg: 0x2A2521,
@@ -142,10 +142,10 @@ pub const PALETTE_COPPER: Palette = Palette {
     btn_sec: 0x2A2521,
     btn_sec_hover: 0x37302A,
     modal_bg: 0x1E1B19,
-    modal_border: 0x423A32,
+    modal_border: 0x857B70,
     text: 0xF5F1EB,
-    text_sec: 0xC0B8AE,
-    text_muted: 0x968D81,
+    text_sec: 0xC4BCB2,
+    text_muted: 0xA69C90,
     accent: 0xEE734A,
     accent_hover: 0xFB8660,
     accent_soft: 0xFFA07E,
@@ -155,7 +155,7 @@ pub const PALETTE_COPPER: Palette = Palette {
     ok_soft: 0x4AD897,
     warn: 0xF2B44A,
     bad: 0xEF5350,
-    bad_soft: 0xFF7A76,
+    bad_soft: 0xFF8C88,
     cyan: 0x5AB0E8,
     is_light: false,
     gate_bg: 0x211D14,
@@ -173,7 +173,7 @@ pub const PALETTE_VIOLET: Palette = Palette {
     card_alt: 0x292938,
     well: 0x0C0C12,
     muted: 0x262538,
-    border: 0x333246,
+    border: 0x75748C,
     track_bg: 0x0E0E15,
     seg_active: 0x2D2849,
     chip_bg: 0x262438,
@@ -181,10 +181,10 @@ pub const PALETTE_VIOLET: Palette = Palette {
     btn_sec: 0x262535,
     btn_sec_hover: 0x323047,
     modal_bg: 0x1C1B28,
-    modal_border: 0x3E3B58,
+    modal_border: 0x7F7E99,
     text: 0xF2F2FA,
-    text_sec: 0xBDBDD4,
-    text_muted: 0x9292AE,
+    text_sec: 0xC1C1D8,
+    text_muted: 0xA0A0BC,
     accent: 0x9B8AFB,
     accent_hover: 0xB0A2FF,
     accent_soft: 0xC4B8FF,
@@ -194,7 +194,7 @@ pub const PALETTE_VIOLET: Palette = Palette {
     ok_soft: 0x4AD897,
     warn: 0xF2B44A,
     bad: 0xF26D6D,
-    bad_soft: 0xFA8585,
+    bad_soft: 0xFF9494,
     cyan: 0x5AB0E8,
     is_light: false,
     gate_bg: 0x211D14,
@@ -426,17 +426,13 @@ pub fn well() -> AdaptiveColor {
     ac(current().well)
 }
 pub fn border() -> AdaptiveColor {
-    if current().is_light {
-        ac(current().border)
-    } else {
-        ac(current().border).opacity(0.82)
-    }
+    ac(current().border)
 }
 pub fn hairline() -> AdaptiveColor {
     if current().is_light {
         ac(current().border).opacity(0.85)
     } else {
-        ac(current().border).opacity(0.55)
+        ac(current().border).opacity(0.32)
     }
 }
 pub fn track_bg() -> AdaptiveColor {
@@ -560,7 +556,10 @@ fn hx(v: u32) -> String {
 }
 
 pub fn theme_json() -> String {
-    let p = current();
+    theme_json_for(current())
+}
+
+fn theme_json_for(p: Palette) -> String {
     let dark = serde_json::json!({
         "background": hx(p.bg),
         "foreground": hx(p.text),
@@ -725,6 +724,267 @@ mod palette_tests {
         for p in darks {
             assert!(lum(p.bg) < 0.03, "{} canvas not dark enough", p.id);
             assert!(lum(p.text) > 0.80, "{} primary text should be light", p.id);
+        }
+    }
+
+    fn hex_to_rgb(hex: u32) -> (f32, f32, f32) {
+        (
+            ((hex >> 16) & 0xFF) as f32,
+            ((hex >> 8) & 0xFF) as f32,
+            (hex & 0xFF) as f32,
+        )
+    }
+
+    fn srgb_lin_f32(ch: f32) -> f32 {
+        let c = ch / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn lum_rgb((r, g, b): (f32, f32, f32)) -> f32 {
+        0.2126 * srgb_lin_f32(r) + 0.7152 * srgb_lin_f32(g) + 0.0722 * srgb_lin_f32(b)
+    }
+
+    fn composite_over(fg: u32, alpha: f32, bg: u32) -> (f32, f32, f32) {
+        let (fr, fg_c, fb) = hex_to_rgb(fg);
+        let (br, bg_c, bb) = hex_to_rgb(bg);
+        let inv = 1.0 - alpha;
+        (
+            fr * alpha + br * inv,
+            fg_c * alpha + bg_c * inv,
+            fb * alpha + bb * inv,
+        )
+    }
+
+    fn contrast_rgb(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 {
+        let la = lum_rgb(a);
+        let lb = lum_rgb(b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn dark_palettes_meet_wcag_aa_text_pills_buttons_and_ui_boundaries() {
+        let darks: Vec<&Palette> = PALETTES.iter().filter(|p| !p.is_light).collect();
+        assert_eq!(darks.len(), 4);
+
+        for p in darks {
+            // 1. Preserve visual text hierarchy: text > text_sec > text_muted
+            assert!(
+                lum(p.text) > lum(p.text_sec) && lum(p.text_sec) > lum(p.text_muted),
+                "{}: text luminance hierarchy broken ({:.3}, {:.3}, {:.3})",
+                p.id,
+                lum(p.text),
+                lum(p.text_sec),
+                lum(p.text_muted)
+            );
+
+            // 2. WCAG 2.2 SC 1.4.3 (>= 4.5:1): muted text & placeholders across dark surfaces
+            let text_surfaces = [
+                ("bg", p.bg),
+                ("bg_side", p.bg_side),
+                ("card", p.card),
+                ("card_alt", p.card_alt),
+                ("well", p.well),
+                ("sub_card", p.sub_card),
+                ("modal_bg", p.modal_bg),
+                ("track_bg", p.track_bg),
+            ];
+            for (sname, surface) in text_surfaces {
+                let c = contrast(p.text_muted, surface);
+                assert!(
+                    c >= 4.5,
+                    "{}: text_muted on {} contrast {:.2} < 4.5",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+
+            // Secondary text across primary surfaces & secondary buttons
+            for (sname, surface) in [
+                ("bg", p.bg),
+                ("bg_side", p.bg_side),
+                ("card", p.card),
+                ("card_alt", p.card_alt),
+                ("btn_sec", p.btn_sec),
+            ] {
+                let c = contrast(p.text_sec, surface);
+                assert!(
+                    c >= 4.5,
+                    "{}: text_sec on {} contrast {:.2} < 4.5",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+
+            // Primary button resting & hover states
+            for (state, bg) in [("accent", p.accent), ("accent_hover", p.accent_hover)] {
+                let c = contrast(p.accent_ink, bg);
+                assert!(
+                    c >= 4.5,
+                    "{}: primary button accent_ink on {} contrast {:.2} < 4.5",
+                    p.id,
+                    state,
+                    c
+                );
+            }
+
+            // Select pill active text
+            let seg_c = contrast(p.accent_soft, p.seg_active);
+            assert!(
+                seg_c >= 4.5,
+                "{}: accent_soft on seg_active contrast {:.2} < 4.5",
+                p.id,
+                seg_c
+            );
+
+            // 3. Alpha-composited tone pills across bg_side, card, card_alt (>= 4.5:1)
+            let pill_tones = [
+                ("accent", p.accent_soft, p.accent, 0.13_f32),
+                ("ok", p.ok_soft, p.ok, 0.12),
+                ("warn", p.warn, p.warn, 0.12),
+                ("bad", p.bad_soft, p.bad, 0.12),
+                ("cyan", p.cyan, p.cyan, 0.12),
+                ("default", p.text_muted, 0xFFFFFF, 0.06),
+            ];
+            let pill_surfaces = [
+                ("bg_side", p.bg_side),
+                ("card", p.card),
+                ("card_alt", p.card_alt),
+            ];
+            for (tname, fg, tint, alpha) in pill_tones {
+                for (sname, surface) in pill_surfaces {
+                    let eff_bg = composite_over(tint, alpha, surface);
+                    let c = contrast_rgb(hex_to_rgb(fg), eff_bg);
+                    assert!(
+                        c >= 4.5,
+                        "{}: pill({}) on {} contrast {:.2} < 4.5",
+                        p.id,
+                        tname,
+                        sname,
+                        c
+                    );
+                }
+            }
+
+            // Alpha-composited Danger & Ok button resting and hover states (>= 4.5:1)
+            let tint_buttons = [
+                ("Danger(base)", p.bad_soft, p.bad, 0.10_f32),
+                ("Danger(hover)", p.bad_soft, p.bad, 0.19),
+                ("Ok(base)", p.ok_soft, p.ok, 0.12),
+                ("Ok(hover)", p.ok_soft, p.ok, 0.21),
+            ];
+            for (bname, fg, tint, alpha) in tint_buttons {
+                for (sname, surface) in [("bg", p.bg), ("card", p.card), ("card_alt", p.card_alt)] {
+                    let eff_bg = composite_over(tint, alpha, surface);
+                    let c = contrast_rgb(hex_to_rgb(fg), eff_bg);
+                    assert!(
+                        c >= 4.5,
+                        "{}: BtnKind::{} on {} contrast {:.2} < 4.5",
+                        p.id,
+                        bname,
+                        sname,
+                        c
+                    );
+                }
+            }
+
+            // 4. WCAG 2.2 SC 1.4.11 (>= 3.0:1): UI boundaries (t::border(), modal_border, hover borders)
+            for (sname, surface) in [
+                ("bg", p.bg),
+                ("bg_side", p.bg_side),
+                ("card", p.card),
+                ("card_alt", p.card_alt),
+                ("well", p.well),
+                ("btn_sec", p.btn_sec),
+            ] {
+                let c = contrast(p.border, surface);
+                assert!(
+                    c >= 3.0,
+                    "{}: border on {} contrast {:.2} < 3.0",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+            for (sname, surface) in [("modal_bg", p.modal_bg), ("bg", p.bg)] {
+                let c = contrast(p.modal_border, surface);
+                assert!(
+                    c >= 3.0,
+                    "{}: modal_border on {} contrast {:.2} < 3.0",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+            // Input hover border (t::accent_soft()) on well and card
+            for (sname, surface) in [("well", p.well), ("card", p.card)] {
+                let c = contrast(p.accent_soft, surface);
+                assert!(
+                    c >= 3.0,
+                    "{}: input hover border (accent_soft) on {} contrast {:.2} < 3.0",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+            // Active toggle border (t::accent_soft()) on seg_active and card
+            for (sname, surface) in [("seg_active", p.seg_active), ("card", p.card)] {
+                let c = contrast(p.accent_soft, surface);
+                assert!(
+                    c >= 3.0,
+                    "{}: active toggle border (accent_soft) on {} contrast {:.2} < 3.0",
+                    p.id,
+                    sname,
+                    c
+                );
+            }
+
+            // 5. WCAG 2.2 SC 1.4.11 / Technique G207 (>= 3.0:1): icon strokes using theme tokens
+            let icon_tokens = [
+                ("text", p.text),
+                ("text_sec", p.text_sec),
+                ("text_muted", p.text_muted),
+                ("accent_soft", p.accent_soft),
+                ("ok_soft", p.ok_soft),
+                ("warn", p.warn),
+                ("bad_soft", p.bad_soft),
+                ("cyan", p.cyan),
+            ];
+            for (iname, fg) in icon_tokens {
+                for (sname, surface) in [
+                    ("bg", p.bg),
+                    ("bg_side", p.bg_side),
+                    ("card", p.card),
+                    ("card_alt", p.card_alt),
+                ] {
+                    let c = contrast(fg, surface);
+                    assert!(
+                        c >= 3.0,
+                        "{}: icon stroke {} on {} contrast {:.2} < 3.0",
+                        p.id,
+                        iname,
+                        sname,
+                        c
+                    );
+                }
+            }
+
+            // 6. theme_json() matches Rust Palette constants for muted-foreground, primary, border, input
+            let v: serde_json::Value =
+                serde_json::from_str(&theme_json_for(*p)).expect("valid theme json");
+            for mode in ["light", "dark"] {
+                let vars = &v["cssVars"][mode];
+                assert_eq!(vars["muted-foreground"], hx(p.text_muted));
+                assert_eq!(vars["primary"], hx(p.accent));
+                assert_eq!(vars["border"], hx(p.border));
+                assert_eq!(vars["input"], hx(p.border));
+            }
         }
     }
 }
