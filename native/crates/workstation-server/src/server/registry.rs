@@ -12,6 +12,26 @@ pub struct RpcContext<'a> {
     pub auth: &'a ConnAuth,
 }
 
+#[cfg(test)]
+pub(super) fn local_test_auth() -> ConnAuth {
+    ConnAuth {
+        scopes: vec!["local:all".into(), "local:control".into()],
+        full: true,
+        principal: "test-local-uds".into(),
+        peer: "uds".into(),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn remote_test_auth(scopes: &[&str]) -> ConnAuth {
+    ConnAuth {
+        scopes: scopes.iter().map(|s| (*s).to_string()).collect(),
+        full: false,
+        principal: "test-remote".into(),
+        peer: "ws:127.0.0.1".into(),
+    }
+}
+
 pub type RpcFuture<'a> = Pin<Box<dyn Future<Output = RpcResult<Value>> + Send + 'a>>;
 
 /// Extensible backend RPC capability module.
