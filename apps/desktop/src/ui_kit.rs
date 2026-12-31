@@ -267,7 +267,7 @@ pub fn text_field(
         .border_color(t::border())
         .transition_all()
         .duration(160.0)
-        .hover(|s| s.border_color(t::accent().opacity(0.5)))
+        .hover(|s| s.border_color(t::accent_soft()))
         .focus(|s| {
             s.border_color(t::accent())
                 .ring(px(2.5))
@@ -489,7 +489,7 @@ pub fn toggle_btn(
         .border(px(1.0))
         .border_color(move || {
             if active_bd() {
-                t::accent().opacity(0.45)
+                t::accent_soft()
             } else {
                 t::border()
             }
