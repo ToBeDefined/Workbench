@@ -18,7 +18,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `scripts/` — `build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
 - `contracts/` — Exported RPC JSON schemas (`workstation-server-schemas.json`).
-- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
+- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), desktop purity checks (`desktop-purity-check.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
@@ -57,7 +57,7 @@ Run these before committing or opening a pull request:
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
-make preflight      # Fast local preflight (fmt-check, architecture guards, Linux-compatible clippy -D warnings, and 9 platform-independent crate test suites)
+make preflight      # Fast local preflight (fmt-check, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -96,8 +96,8 @@ cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
 # 2. Fast pre-flight checks (matches Linux preflight job: fmt-check, architecture guards,
 #    clippy --all-targets --locked -D warnings on native/ workspace + workstation-desktop-core
-#    + workstation-ui-kit, and cargo test --locked across the 7 non-server native crates
-#    + workstation-desktop-core + workstation-ui-kit)
+#    + workstation-ui-kit, cargo test --locked across the 7 non-server native crates
+#    + workstation-desktop-core + workstation-ui-kit, and workstation-server check + gitops unit tests)
 make preflight
 
 # 3. Full headless offline CI verification (stages 1-8: architecture guards,
