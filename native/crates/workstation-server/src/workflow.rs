@@ -162,20 +162,52 @@ pub fn node_kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn resolve_node_cwd(node_cwd: Option<&str>, base_cwd: &str) -> PathBuf {
-    let raw = node_cwd.map(str::trim).filter(|s| !s.is_empty());
-    let p = match raw {
-        Some(c) => {
-            let pb = PathBuf::from(c);
-            if pb.is_absolute() {
-                pb
-            } else {
-                PathBuf::from(base_cwd).join(pb)
-            }
-        }
-        None => PathBuf::from(base_cwd),
+pub(crate) fn resolve_node_cwd(node_cwd: Option<&str>, base_cwd: &str) -> Result<PathBuf, String> {
+    let base_pb = PathBuf::from(base_cwd);
+    let canon_base = std::fs::canonicalize(&base_pb).map_err(|e| {
+        format!(
+            "base workspace cwd '{}' cannot be canonicalized: {}",
+            base_cwd, e
+        )
+    })?;
+    let Some(raw) = node_cwd.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(canon_base);
     };
-    std::fs::canonicalize(&p).unwrap_or(p)
+    let pb = PathBuf::from(raw);
+    let candidate = if pb.is_absolute() {
+        pb
+    } else {
+        if pb.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        }) {
+            return Err(format!(
+                "workflow node cwd '{}' escapes workspace root '{}' (workspace_root_forbidden)",
+                raw,
+                canon_base.display()
+            ));
+        }
+        canon_base.join(pb)
+    };
+    let canon = std::fs::canonicalize(&candidate).map_err(|_| {
+        format!(
+            "workflow node cwd '{}' does not exist or escapes workspace root '{}' (workspace_root_forbidden)",
+            raw,
+            canon_base.display()
+        )
+    })?;
+    if !canon.starts_with(&canon_base) || crate::drivers::has_sensitive_dir_component(&canon) {
+        return Err(format!(
+            "workflow node cwd '{}' escapes workspace root '{}' (workspace_root_forbidden)",
+            raw,
+            canon_base.display()
+        ));
+    }
+    Ok(canon)
 }
 
 fn union_strings(a: &[String], b: &[String]) -> Vec<String> {
@@ -227,7 +259,20 @@ async fn execute_node_inner(
     pctx: ParentContext,
     cancel: Arc<AtomicBool>,
 ) -> NodeOutcome {
-    let cwd_pb = resolve_node_cwd(node.cwd.as_deref(), &base_cwd);
+    let cwd_pb = match resolve_node_cwd(node.cwd.as_deref(), &base_cwd) {
+        Ok(p) => p,
+        Err(e) => {
+            return NodeOutcome {
+                node_id: node.id.clone(),
+                attempt,
+                ok: false,
+                cancelled: false,
+                infra_busy: false,
+                summary: e,
+                child_task_id: None,
+            };
+        }
+    };
     let effective_cwd = cwd_pb.to_string_lossy().into_owned();
     let timeout_secs = node.timeout_sec.unwrap_or(45 * 60).clamp(10, 4 * 60 * 60);
     let timeout_ms = timeout_secs * 1000;
@@ -1447,9 +1492,43 @@ pub async fn run_workflow_loop(
                 if running.len() >= max_parallel {
                     continue;
                 }
-                let target_cwd_s = resolve_node_cwd(n.cwd.as_deref(), &base_cwd)
-                    .to_string_lossy()
-                    .into_owned();
+                let target_cwd_s = match resolve_node_cwd(n.cwd.as_deref(), &base_cwd) {
+                    Ok(p) => p.to_string_lossy().into_owned(),
+                    Err(e) => {
+                        let new_attempt = att + 1;
+                        state
+                            .store
+                            .upsert_workflow_node(
+                                task_id,
+                                &n.id,
+                                &n.title,
+                                &n.kind,
+                                "failed",
+                                None,
+                                &e,
+                                Some(new_attempt),
+                            )
+                            .await
+                            .ok();
+                        status_map.insert(n.id.clone(), ("failed".into(), new_attempt));
+                        state
+                            .store
+                            .append_event(
+                                Some(task_id.to_string()),
+                                None,
+                                "workflow_node_finished",
+                                json!({
+                                    "nodeId": n.id,
+                                    "ok": false,
+                                    "summary": e,
+                                    "attempt": new_attempt
+                                }),
+                            )
+                            .await
+                            .ok();
+                        continue;
+                    }
+                };
                 if running.values().any(|r| r.target_cwd == target_cwd_s) {
                     // Conflict domain: two concurrently executing nodes must not mutate the same target directory.
                     continue;
@@ -1891,5 +1970,44 @@ async fn sync_plan(
             )
             .await
             .ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_node_cwd_confines_paths_inside_base_cwd() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("workspace");
+        let sub = base.join("packages/api");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, base.join("escape_link")).unwrap();
+
+        let base_str = base.to_string_lossy();
+        let canon_base = std::fs::canonicalize(&base).unwrap();
+        let canon_sub = std::fs::canonicalize(&sub).unwrap();
+
+        assert_eq!(resolve_node_cwd(None, &base_str).unwrap(), canon_base);
+        assert_eq!(
+            resolve_node_cwd(Some("packages/api"), &base_str).unwrap(),
+            canon_sub
+        );
+        assert_eq!(
+            resolve_node_cwd(Some(sub.to_str().unwrap()), &base_str).unwrap(),
+            canon_sub
+        );
+
+        assert!(resolve_node_cwd(Some("../outside"), &base_str).is_err());
+        assert!(resolve_node_cwd(Some("/"), &base_str).is_err());
+        assert!(resolve_node_cwd(Some(outside.to_str().unwrap()), &base_str).is_err());
+
+        #[cfg(unix)]
+        assert!(resolve_node_cwd(Some("escape_link"), &base_str).is_err());
     }
 }

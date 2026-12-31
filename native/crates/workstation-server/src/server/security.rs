@@ -46,6 +46,32 @@ pub(super) fn reject_remote_driver_overrides(
     Ok(())
 }
 
+fn reject_remote_relative_subpath(raw: &str, label: &str) -> RpcResult<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let path = std::path::Path::new(trimmed);
+    if path.is_absolute()
+        || path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+        || drivers::has_sensitive_dir_component(path)
+    {
+        return Err(RpcError::forbidden(format!(
+            "{} '{}' must stay within the workspace root",
+            label, trimmed
+        ))
+        .with_reason("workspace_root_forbidden"));
+    }
+    Ok(())
+}
+
 pub(super) fn reject_remote_mobile_build_override(
     auth: &ConnAuth,
     spec: &crate::mobile::MobileVerifySpec,
@@ -64,6 +90,12 @@ pub(super) fn reject_remote_mobile_build_override(
         )
         .with_reason("local_only"));
     }
+    if let Some(ws) = spec.workspace.as_deref() {
+        reject_remote_relative_subpath(ws, "mobile.workspace")?;
+    }
+    if let Some(pr) = spec.project.as_deref() {
+        reject_remote_relative_subpath(pr, "mobile.project")?;
+    }
     Ok(())
 }
 
@@ -73,6 +105,9 @@ pub(super) fn reject_remote_workflow_node_overrides(
 ) -> RpcResult<()> {
     if auth.full {
         return Ok(());
+    }
+    if let Some(cwd) = node.cwd.as_deref() {
+        reject_remote_relative_subpath(cwd, "workflow node cwd")?;
     }
     if let Some(dk) = node
         .driver_kind
@@ -136,6 +171,9 @@ pub(super) fn reject_remote_workflow_mutate_overrides(
                 reject_remote_workflow_node_overrides(auth, node)?;
             }
             workstation_domain::GraphOp::UpdateNode { patch, .. } => {
+                if let Some(cwd) = patch.get("cwd").and_then(Value::as_str) {
+                    reject_remote_relative_subpath(cwd, "workflow node cwd")?;
+                }
                 if patch
                     .get("command")
                     .and_then(Value::as_str)
@@ -171,17 +209,25 @@ pub(super) fn reject_remote_workflow_mutate_overrides(
                     ))
                     .with_reason("local_only"));
                 }
-                if patch
-                    .get("mobile")
-                    .and_then(|m| m.get("buildCommand").or_else(|| m.get("build_command")))
-                    .and_then(Value::as_str)
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(false)
-                {
-                    return Err(RpcError::forbidden(
-                        "custom mobile.buildCommand is not allowed on remote sessions (requires local UDS auth.full)",
-                    )
-                    .with_reason("local_only"));
+                if let Some(mob) = patch.get("mobile") {
+                    if mob
+                        .get("buildCommand")
+                        .or_else(|| mob.get("build_command"))
+                        .and_then(Value::as_str)
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false)
+                    {
+                        return Err(RpcError::forbidden(
+                            "custom mobile.buildCommand is not allowed on remote sessions (requires local UDS auth.full)",
+                        )
+                        .with_reason("local_only"));
+                    }
+                    if let Some(ws) = mob.get("workspace").and_then(Value::as_str) {
+                        reject_remote_relative_subpath(ws, "mobile.workspace")?;
+                    }
+                    if let Some(pr) = mob.get("project").and_then(Value::as_str) {
+                        reject_remote_relative_subpath(pr, "mobile.project")?;
+                    }
                 }
             }
             _ => {}

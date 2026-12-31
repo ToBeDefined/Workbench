@@ -149,6 +149,12 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "pool.import" => {
                     need_scope(auth, "local:control")?;
+                    if !auth.full {
+                        return Err(RpcError::forbidden(
+                            "pool.import is only allowed on local UDS",
+                        )
+                        .with_reason("local_only"));
+                    }
                     let paths: Vec<String> = params
                         .get("paths")
                         .and_then(Value::as_array)
@@ -605,6 +611,14 @@ async fn handle_workstation_launch(
     if let Some(ms) = &req.mobile {
         reject_remote_mobile_build_override(auth, ms)?;
     }
+    let raw_cwd = req
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(".");
+    let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, raw_cwd).await?;
+    req.cwd = Some(canon_cwd.to_string_lossy().into_owned());
     if req.isolation_mode.is_none() {
         req.isolation_mode = Some("auto".into());
     }

@@ -26,6 +26,23 @@ pub fn is_inside_server_home(canon_path: &Path, server_home: &Path) -> bool {
     canon_path.starts_with(&canon_home)
 }
 
+fn is_disallowed_workspace_root(
+    canon_root: &Path,
+    canon_home: &Path,
+    canon_user_home: Option<&Path>,
+) -> bool {
+    if canon_root.parent().is_none() {
+        return true;
+    }
+    if canon_root.starts_with(canon_home) {
+        return true;
+    }
+    if canon_user_home.is_some_and(|uh| uh.starts_with(canon_root)) {
+        return true;
+    }
+    crate::drivers::has_sensitive_dir_component(canon_root)
+}
+
 pub async fn resolve_allowed_workspace_root(
     state: &crate::AppState,
     auth: &crate::server::ConnAuth,
@@ -66,19 +83,22 @@ pub async fn resolve_allowed_workspace_root(
         return Ok(canon_cwd);
     }
 
+    let canon_user_home = match std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        Some(h) => tokio::fs::canonicalize(PathBuf::from(h)).await.ok(),
+        None => None,
+    };
+
     let mut allowed_roots: Vec<PathBuf> = Vec::new();
     for raw in state.store.list_registered_workspace_roots().await {
         if let Ok(canon_root) = tokio::fs::canonicalize(&raw).await
-            && !canon_root.starts_with(&canon_home)
-            && !crate::drivers::has_sensitive_dir_component(&canon_root)
+            && !is_disallowed_workspace_root(&canon_root, &canon_home, canon_user_home.as_deref())
         {
             allowed_roots.push(canon_root);
         }
     }
     for cfg_root in &state.config.allowed_workspace_roots {
         if let Ok(canon_root) = tokio::fs::canonicalize(cfg_root).await
-            && !canon_root.starts_with(&canon_home)
-            && !crate::drivers::has_sensitive_dir_component(&canon_root)
+            && !is_disallowed_workspace_root(&canon_root, &canon_home, canon_user_home.as_deref())
         {
             allowed_roots.push(canon_root);
         }
@@ -560,5 +580,40 @@ JSON
                 .iter()
                 .any(|d| d.device_id == "adb:pixel-9" && d.platform == "android")
         );
+    }
+
+    #[test]
+    fn disallowed_workspace_root_rejects_fs_root_home_and_server_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let server_home = dir.path().join("server_home");
+        let user_home = dir.path().join("user_home");
+        let project = user_home.join("projects/app");
+        std::fs::create_dir_all(&server_home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+
+        let canon_server_home = std::fs::canonicalize(&server_home).unwrap();
+        let canon_user_home = std::fs::canonicalize(&user_home).unwrap();
+        let canon_project = std::fs::canonicalize(&project).unwrap();
+
+        assert!(is_disallowed_workspace_root(
+            Path::new("/"),
+            &canon_server_home,
+            Some(&canon_user_home)
+        ));
+        assert!(is_disallowed_workspace_root(
+            &canon_user_home,
+            &canon_server_home,
+            Some(&canon_user_home)
+        ));
+        assert!(is_disallowed_workspace_root(
+            &canon_server_home,
+            &canon_server_home,
+            Some(&canon_user_home)
+        ));
+        assert!(!is_disallowed_workspace_root(
+            &canon_project,
+            &canon_server_home,
+            Some(&canon_user_home)
+        ));
     }
 }
