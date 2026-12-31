@@ -34,6 +34,31 @@ pub fn evaluate_shell(command: &str, cwd: &str, autonomy_profile: &str) -> Polic
     evaluate_shell_with_analysis(command, cwd, autonomy_profile).0
 }
 
+fn is_safe_readonly_git_signal(sig: &str) -> bool {
+    matches!(
+        sig,
+        "git:status"
+            | "git:diff"
+            | "git:log"
+            | "git:show"
+            | "git:rev-parse"
+            | "git:ls-files"
+            | "git:grep"
+            | "git:blame"
+            | "git:describe"
+            | "git:shortlog"
+            | "git:rev-list"
+            | "git:cat-file"
+            | "git:merge-base"
+            | "git:symbolic-ref"
+            | "git:for-each-ref"
+            | "git:ls-tree"
+            | "git:name-rev"
+            | "git:version"
+            | "git:help"
+    )
+}
+
 pub fn classify_analysis(
     _command: &str,
     _cwd: &str,
@@ -75,6 +100,7 @@ pub fn classify_analysis(
         if s.contains("rm_rf")
             || s.contains("recursive_force")
             || s.contains("sudo")
+            || s.contains("doas")
             || s.contains("mkfs")
             || s.contains("diskutil")
         {
@@ -90,6 +116,8 @@ pub fn classify_analysis(
                 reason = format!("高风险 git 操作信号: {}", sig);
             }
             required_rank = required_rank.max(4);
+        } else if is_safe_readonly_git_signal(s) {
+            continue;
         } else if matches!(
             s,
             "pipe_to_shell"
@@ -115,8 +143,9 @@ pub fn classify_analysis(
     }
 
     for (idx, prog) in analysis.invocations.iter().enumerate() {
+        let program = workstation_cmd_guard::normalize_program_name(&prog.program);
         let sub = prog.subcommand.as_deref().unwrap_or("");
-        if prog.program == "git" {
+        if program == "git" {
             if sub == "push" {
                 let args = &prog.argv;
                 let force = args
@@ -144,7 +173,7 @@ pub fn classify_analysis(
                 required_rank = required_rank.max(3);
             }
         } else if matches!(
-            prog.program.as_str(),
+            program,
             "curl"
                 | "wget"
                 | "gh"
@@ -157,7 +186,7 @@ pub fn classify_analysis(
                 | "pip"
                 | "pip3"
         ) {
-            if prog.program == "gh" || prog.program == "glab" {
+            if program == "gh" || program == "glab" {
                 if prog
                     .argv
                     .iter()
@@ -175,14 +204,16 @@ pub fn classify_analysis(
                 risk = "medium";
             }
             let _ = idx;
-        } else if prog.program == "rm" && workstation_cmd_guard::is_rm_recursive_force(&prog.argv) {
+        } else if matches!(program, "sudo" | "doas" | "mkfs" | "diskutil") {
+            risk = "critical";
+            required_rank = 5;
+            reason = format!("高危特权或破坏性命令: {} 需要人工裁决", program);
+        } else if program == "rm" && workstation_cmd_guard::is_rm_recursive_force(&prog.argv) {
             risk = "critical";
             required_rank = 5;
             reason = "高危破坏性命令: rm -rf 需要人工裁决".into();
-        } else if matches!(
-            prog.program.as_str(),
-            "rm" | "unlink" | "shred" | "chmod" | "chown"
-        ) && required_rank < 3
+        } else if matches!(program, "rm" | "unlink" | "shred" | "chmod" | "chown")
+            && required_rank < 3
         {
             risk = "medium";
             required_rank = required_rank.max(3);
@@ -383,5 +414,186 @@ mod tests {
         let d3 = evaluate_shell("rm -rf /tmp/x && git rebase main", "/tmp", "A4");
         assert_eq!(d3.risk_class, "critical");
         assert!(!d3.allowed_without_gate);
+    }
+
+    #[test]
+    fn path_and_wrapper_bypasses_are_gated_under_a2() {
+        let bypasses = [
+            "/usr/bin/sudo echo WB_AUDIT_MARKER",
+            "/usr/bin/git push --force origin main",
+            "env rm -rf /tmp/wb_nonexistent_marker",
+            "command git push --force origin main",
+            "/bin/sh -c 'echo WB_AUDIT_MARKER'",
+            "exec sudo echo WB_AUDIT_MARKER",
+            "env -i command /usr/bin/git push --force origin main",
+            "env /bin/sh -lc 'sudo echo WB_AUDIT_MARKER'",
+            "command /usr/bin/git -C . push --force origin main",
+            "xargs -0 rm -rf",
+            "find /tmp -exec rm -rf {} +",
+            "find . -execdir /usr/bin/chmod 777 {} \\;",
+            "timeout 5 sudo echo hi",
+            "stdbuf -oL rm -rf /tmp/x",
+            "nohup nice /usr/bin/rm -rf /tmp/x",
+            "python3 -c 'import os; os.system(\"id\")'",
+            "node -e 'require(\"child_process\").execSync(\"id\")'",
+            "perl -e 'system(\"id\")'",
+            "ruby -e 'system(\"id\")'",
+            "awk -e 'BEGIN { system(\"id\") }'",
+        ];
+        for cmd in bypasses {
+            let d = evaluate_shell(cmd, "/tmp", "A2");
+            assert!(
+                !d.allowed_without_gate,
+                "{cmd} must require gate under A2 (got risk={}, reason={})",
+                d.risk_class, d.reason
+            );
+        }
+    }
+
+    #[test]
+    fn shell_combined_flags_and_git_global_options_match_expected_risk() {
+        let cases = [
+            (
+                "sh -lc 'sudo echo WB_AUDIT_MARKER'",
+                "A2",
+                "critical",
+                false,
+            ),
+            (
+                "bash -xc 'sudo echo WB_AUDIT_MARKER'",
+                "A2",
+                "critical",
+                false,
+            ),
+            (
+                "env /bin/sh -lc 'sudo echo WB_AUDIT_MARKER'",
+                "A2",
+                "critical",
+                false,
+            ),
+            (
+                "git -C . push --force origin wb-audit-nonexistent",
+                "A3",
+                "high",
+                false,
+            ),
+            (
+                "git -c user.name=audit push --force origin wb-audit-nonexistent",
+                "A3",
+                "high",
+                false,
+            ),
+            (
+                "git --git-dir /tmp/r push --force origin wb-audit-nonexistent",
+                "A3",
+                "high",
+                false,
+            ),
+            (
+                "command /usr/bin/git -C . push --force origin wb-audit-nonexistent",
+                "A3",
+                "high",
+                false,
+            ),
+        ];
+        for (cmd, profile, exp_risk, exp_allow) in cases {
+            let d = evaluate_shell(cmd, "/tmp", profile);
+            assert_eq!(
+                d.risk_class, exp_risk,
+                "{cmd} under {profile} risk mismatch (reason={})",
+                d.reason
+            );
+            assert_eq!(
+                d.allowed_without_gate, exp_allow,
+                "{cmd} under {profile} allow mismatch"
+            );
+        }
+    }
+
+    #[test]
+    fn safe_local_commands_remain_allowed_under_a2() {
+        for cmd in [
+            "git status",
+            "git -C . status",
+            "git log --oneline -n 10",
+            "ls -la",
+            "cargo test",
+            "find . -name '*.rs'",
+            "bash script.sh",
+        ] {
+            let d = evaluate_shell(cmd, "/tmp", "A2");
+            assert_eq!(
+                d.risk_class, "low",
+                "{cmd} must stay low risk (reason={})",
+                d.reason
+            );
+            assert!(d.allowed_without_gate, "{cmd} must be allowed under A2");
+        }
+    }
+
+    #[test]
+    fn classify_analysis_normalizes_program_paths_defensively() {
+        let abs_rm = ShellAnalysis {
+            parse_ok: true,
+            invocations: vec![ShellInvocation {
+                program: "/bin/rm".into(),
+                argv: vec!["/bin/rm".into(), "-rf".into(), "/tmp/x".into()],
+                subcommand: None,
+            }],
+            redirect_targets: vec![],
+            network_urls: vec![],
+            flags: vec!["-rf".into()],
+            risk_signals: vec![],
+            control_operators: Some(vec![]),
+            reason: None,
+            algorithm_version: ALGORITHM_VERSION.into(),
+        };
+        let d = classify_analysis("/bin/rm -rf /tmp/x", "/tmp", "A4", &abs_rm, json!({}));
+        assert_eq!(d.risk_class, "critical");
+        assert!(!d.allowed_without_gate);
+
+        let abs_git = ShellAnalysis {
+            parse_ok: true,
+            invocations: vec![ShellInvocation {
+                program: "/usr/bin/git".into(),
+                argv: vec!["/usr/bin/git".into(), "push".into(), "--force".into()],
+                subcommand: Some("push".into()),
+            }],
+            redirect_targets: vec![],
+            network_urls: vec![],
+            flags: vec!["--force".into()],
+            risk_signals: vec![],
+            control_operators: Some(vec![]),
+            reason: None,
+            algorithm_version: ALGORITHM_VERSION.into(),
+        };
+        let d = classify_analysis(
+            "/usr/bin/git push --force",
+            "/tmp",
+            "A3",
+            &abs_git,
+            json!({}),
+        );
+        assert_eq!(d.risk_class, "high");
+        assert!(!d.allowed_without_gate);
+
+        let abs_sudo = ShellAnalysis {
+            parse_ok: true,
+            invocations: vec![ShellInvocation {
+                program: "/usr/bin/sudo".into(),
+                argv: vec!["/usr/bin/sudo".into(), "id".into()],
+                subcommand: None,
+            }],
+            redirect_targets: vec![],
+            network_urls: vec![],
+            flags: vec![],
+            risk_signals: vec![],
+            control_operators: Some(vec![]),
+            reason: None,
+            algorithm_version: ALGORITHM_VERSION.into(),
+        };
+        let d = classify_analysis("/usr/bin/sudo id", "/tmp", "A4", &abs_sudo, json!({}));
+        assert_eq!(d.risk_class, "critical");
+        assert!(!d.allowed_without_gate);
     }
 }

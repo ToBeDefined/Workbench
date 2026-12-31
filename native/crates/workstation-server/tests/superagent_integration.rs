@@ -854,7 +854,9 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         ws.send(WsMsg::Text(
-            json!({ "id": "1", "method": "workstation.overview", "params": {} }).to_string(),
+            json!({ "id": "1", "method": "workstation.overview", "params": {} })
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -874,7 +876,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     let proof1 = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", jti1);
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        ws.send(WsMsg::Text(json!({ "id": "a1", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": "/workstation" } }).to_string())).await.unwrap();
+        ws.send(WsMsg::Text(json!({ "id": "a1", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": "/workstation" } }).to_string().into())).await.unwrap();
         let login_resp = recv_text(&mut ws).await;
         assert!(
             login_resp.contains("\"ok\":true"),
@@ -883,7 +885,9 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         );
 
         ws.send(WsMsg::Text(
-            json!({ "id": "r1", "method": "workstation.overview", "params": {} }).to_string(),
+            json!({ "id": "r1", "method": "workstation.overview", "params": {} })
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -897,7 +901,8 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         // write scope denied (read-only token)
         ws.send(WsMsg::Text(
             json!({ "id": "w1", "method": "workstation.launch", "params": { "goal": "x" } })
-                .to_string(),
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -912,7 +917,7 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
     // 3. Replay same jti rejected
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
-        ws.send(WsMsg::Text(json!({ "id": "a2", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": "/workstation" } }).to_string())).await.unwrap();
+        ws.send(WsMsg::Text(json!({ "id": "a2", "method": "auth.login", "params": { "token": token, "dpop": proof1, "htu": "/workstation" } }).to_string().into())).await.unwrap();
         let r = recv_text(&mut ws).await;
         assert!(
             r.contains("UNAUTHENTICATED"),
@@ -949,11 +954,11 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         // Use original token/jwk session
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         let proof_new = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", "jti_unique_login_002");
-        ws.send(WsMsg::Text(json!({ "id": "a3", "method": "auth.login", "params": { "token": token, "dpop": proof_new, "htu": "/workstation" } }).to_string())).await.unwrap();
+        ws.send(WsMsg::Text(json!({ "id": "a3", "method": "auth.login", "params": { "token": token, "dpop": proof_new, "htu": "/workstation" } }).to_string().into())).await.unwrap();
         let _ = recv_text(&mut ws).await;
 
         // Token has gate:resolve scope but risk=high requires elevated step-up scope
-        ws.send(WsMsg::Text(json!({ "id": "g1", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string())).await.unwrap();
+        ws.send(WsMsg::Text(json!({ "id": "g1", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string().into())).await.unwrap();
         let g1 = recv_text(&mut ws).await;
         assert!(
             g1.contains("step_up_required"),
@@ -965,7 +970,8 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
         let totp_code = compute_totp_hex(totp_hex, (now_ms() / 1000 / 30) as u64);
         ws.send(WsMsg::Text(
             json!({ "id": "s1", "method": "auth.stepUp", "params": { "totpCode": totp_code } })
-                .to_string(),
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -990,14 +996,14 @@ async fn remote_ws_dpop_security_scopes_replay_and_stepup() {
             "/workstation",
             "jti_unique_stepup_login_003",
         );
-        ws2.send(WsMsg::Text(json!({ "id": "al", "method": "auth.login", "params": { "token": elevated_token, "dpop": proof_up, "htu": "/workstation" } }).to_string())).await.unwrap();
+        ws2.send(WsMsg::Text(json!({ "id": "al", "method": "auth.login", "params": { "token": elevated_token, "dpop": proof_up, "htu": "/workstation" } }).to_string().into())).await.unwrap();
         let lr = recv_text(&mut ws2).await;
         assert!(
             lr.contains("\"ok\":true"),
             "elevated token must login: {}",
             lr
         );
-        ws2.send(WsMsg::Text(json!({ "id": "gr", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string())).await.unwrap();
+        ws2.send(WsMsg::Text(json!({ "id": "gr", "method": "gate.resolve", "params": { "gateId": g.id, "choice": "allow_once" } }).to_string().into())).await.unwrap();
         let gr = recv_text(&mut ws2).await;
         assert!(
             gr.contains("\"status\":\"resolved\""),

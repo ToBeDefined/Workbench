@@ -171,7 +171,7 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         ws.send(WsMsg::Text(json!({
             "id": "u1", "method": "bridge.subscribe", "params": { "channel": "x", "method": "events.subscribe" }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         let r = recv_ws(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "UNAUTHENTICATED",
@@ -186,7 +186,7 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         ws.send(WsMsg::Text(json!({
             "id": "login", "method": "auth.login",
             "params": { "token": tok_a, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_esc_a"), "htu": "/workstation" }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
         let attacks = [
@@ -217,7 +217,9 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         ];
         for (id, params) in attacks {
             ws.send(WsMsg::Text(
-                json!({ "id": id, "method": "bridge.subscribe", "params": params }).to_string(),
+                json!({ "id": id, "method": "bridge.subscribe", "params": params })
+                    .to_string()
+                    .into(),
             ))
             .await
             .unwrap();
@@ -255,11 +257,11 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         ws.send(WsMsg::Text(json!({
             "id": "loginB", "method": "auth.login",
             "params": { "token": tok_b, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_esc_b"), "htu": "/workstation" }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
         ws.send(WsMsg::Text(json!({
             "id": "subB", "method": "bridge.subscribe", "params": { "channel": "evB", "method": "events.subscribe" }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         let r = recv_ws(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "POLICY_DENIED",
@@ -838,7 +840,7 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         ws.send(WsMsg::Text(json!({
             "id": "u-live", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         let r = recv_ws(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "UNAUTHENTICATED",
@@ -853,12 +855,12 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         ws.send(WsMsg::Text(json!({
             "id": "login-g", "method": "auth.login",
             "params": { "token": tok_gate_only, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_g"), "htu": "/workstation" }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
         ws.send(WsMsg::Text(json!({
             "id": "sub-g", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         let r = recv_ws(&mut ws).await;
         assert_eq!(
             r["error"]["code"], "POLICY_DENIED",
@@ -874,7 +876,7 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         ws.send(WsMsg::Text(json!({
             "id": "login-r", "method": "auth.login",
             "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_r"), "htu": "/workstation" }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
         ws.send(WsMsg::Text(
@@ -882,7 +884,8 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
                 "id": "sub-hub", "method": "live.subscribe",
                 "params": { "channel": "workstation_hub_push", "topic": "*" }
             })
-            .to_string(),
+            .to_string()
+            .into(),
         ))
         .await
         .unwrap();
@@ -896,7 +899,7 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         ws.send(WsMsg::Text(json!({
             "id": "sub-ev", "method": "bridge.subscribe",
             "params": { "channel": "workstation_domain_events", "method": "events.subscribe", "afterSeq": 0 }
-        }).to_string())).await.unwrap();
+        }).to_string().into())).await.unwrap();
         let r_ev = recv_ws(&mut ws).await;
         assert_eq!(
             r_ev["result"]["subscribed"], true,
@@ -1015,7 +1018,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "htu": "/workstation"
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1034,7 +1038,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "autoStart": false
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1057,7 +1062,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "autoStart": false
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1080,7 +1086,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "autoStart": false
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1108,7 +1115,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "autoStart": false
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1131,7 +1139,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "autoStart": false
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1155,7 +1164,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "autoStart": false
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1179,7 +1189,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "autoStart": false
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1201,7 +1212,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "driverCommand": "/bin/sh -c id"
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1221,7 +1233,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "targetDriverKind": "acp:/bin/sh -c id"
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1243,7 +1256,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 "spec": { "platform": "ios", "buildCommand": "id" }
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1288,7 +1302,7 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                     ]
                 }
             })
-            .to_string(),
+            .to_string().into(),
         ),
     )
     .await
@@ -1313,7 +1327,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
                 }
             }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1348,7 +1363,8 @@ async fn remote_ws_command_and_driver_overrides_rejected_and_policy_enforced() {
             "method": "verify.run",
             "params": { "taskId": risky_tid }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1628,12 +1644,14 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "login", "method": "auth.login",
         "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_repo_confine"), "htu": "/workstation" }
-    }).to_string())).await.unwrap();
+    }).to_string().into())).await.unwrap();
     assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
     // 1) Remote system.health must NOT expose home or socketPath
     ws.send(WsMsg::Text(
-        json!({ "id": "health-1", "method": "system.health", "params": {} }).to_string(),
+        json!({ "id": "health-1", "method": "system.health", "params": {} })
+            .to_string()
+            .into(),
     ))
     .await
     .unwrap();
@@ -1653,7 +1671,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     // 2) Registered task workspace, pool slot, and allowlist root succeed
     ws.send(WsMsg::Text(json!({
         "id": "ok-tree", "method": "repo.tree", "params": { "cwd": task_ws.to_string_lossy(), "subdir": "", "limit": 50 }
-    }).to_string())).await.unwrap();
+    }).to_string().into())).await.unwrap();
     let r = recv_ws(&mut ws).await;
     assert!(
         r.get("result").is_some(),
@@ -1663,7 +1681,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
 
     ws.send(WsMsg::Text(json!({
         "id": "ok-file", "method": "repo.file", "params": { "cwd": task_ws.to_string_lossy(), "path": "src/app.rs" }
-    }).to_string())).await.unwrap();
+    }).to_string().into())).await.unwrap();
     let r = recv_ws(&mut ws).await;
     assert!(
         r["result"]["content"]
@@ -1678,7 +1696,8 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
         json!({
             "id": "ok-diff", "method": "repo.diff", "params": { "taskId": task_id }
         })
-        .to_string(),
+        .to_string()
+        .into(),
     ))
     .await
     .unwrap();
@@ -1691,7 +1710,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
 
     ws.send(WsMsg::Text(json!({
         "id": "ok-pool", "method": "repo.file", "params": { "cwd": pool_ws.to_string_lossy(), "path": "pool.txt" }
-    }).to_string())).await.unwrap();
+    }).to_string().into())).await.unwrap();
     let r = recv_ws(&mut ws).await;
     assert!(
         r["result"]["content"]
@@ -1704,7 +1723,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
 
     ws.send(WsMsg::Text(json!({
         "id": "ok-allow", "method": "repo.file", "params": { "cwd": allow_ws.to_string_lossy(), "path": "allow.txt" }
-    }).to_string())).await.unwrap();
+    }).to_string().into())).await.unwrap();
     let r = recv_ws(&mut ws).await;
     assert!(
         r["result"]["content"]
@@ -1786,7 +1805,9 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
 
     for (id, method, params) in forbidden_probes {
         ws.send(WsMsg::Text(
-            json!({ "id": id, "method": method, "params": params }).to_string(),
+            json!({ "id": id, "method": method, "params": params })
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -1827,7 +1848,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
 
     ws.send(WsMsg::Text(json!({
         "id": "anc-file-home", "method": "repo.file", "params": { "cwd": tmp.path().to_string_lossy(), "path": "home/secrets/canary-token" }
-    }).to_string())).await.unwrap();
+    }).to_string().into())).await.unwrap();
     let r = recv_ws(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
@@ -1837,7 +1858,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
 
     ws.send(WsMsg::Text(json!({
         "id": "anc-tree-home", "method": "repo.tree", "params": { "cwd": tmp.path().to_string_lossy(), "subdir": "home" }
-    }).to_string())).await.unwrap();
+    }).to_string().into())).await.unwrap();
     let r = recv_ws(&mut ws).await;
     assert_eq!(
         r["error"]["code"], "POLICY_DENIED",
@@ -1847,7 +1868,7 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
 
     ws.send(WsMsg::Text(json!({
         "id": "anc-tree-root", "method": "repo.tree", "params": { "cwd": tmp.path().to_string_lossy(), "subdir": "" }
-    }).to_string())).await.unwrap();
+    }).to_string().into())).await.unwrap();
     let r = recv_ws(&mut ws).await;
     let names: Vec<&str> = r["result"]["entries"]
         .as_array()
