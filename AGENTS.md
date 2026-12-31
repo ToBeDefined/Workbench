@@ -58,7 +58,7 @@ make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
 make preflight      # Fast local preflight (fmt-check, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
-make test           # Build + architecture guards + workspace tests + Tern plugin smoke
+make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
 make e2e            # Run macOS AppKit headless E2E gallery suite (requires pinned nsh CLI)
@@ -68,7 +68,7 @@ make coverage       # Run cargo-llvm-cov summary on pure core crates (requires c
 Additional verification flags on `scripts/verify.sh`:
 
 ```bash
-bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7 + CI-safe Stage 8 Tern static check; debug .app bundle)
+bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7 + Stage 8 Tern static check, plus unit suites/smoke/optional typecheck when tern is available; debug .app bundle)
 bash scripts/verify.sh --ci --release-app # Headless CI parity with full release .app bundle (used on main pushes)
 bash scripts/verify.sh --debug-app       # Fast Stage 6 debug .app bundle + --self-test
 bash scripts/verify.sh --skip-tern       # Skip Stage 8 Tern verification completely
@@ -110,7 +110,8 @@ make preflight
 # 3. Full headless offline CI verification (stages 1-8: architecture guards,
 #    native + desktop fmt/clippy --all-targets --locked -D warnings, native build/tests,
 #    desktop purity gates/tests, Workstation.app bundle + --self-test, CLI smoke + schema diff,
-#    and CI-safe Tern manifest/script static checks)
+#    and Stage 8 Tern manifest/script static checks plus Luau unit suites, smoke, and optional
+#    typecheck whenever a tern binary is available)
 bash scripts/verify.sh --ci
 ```
 
