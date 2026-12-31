@@ -1,9 +1,13 @@
+pub mod capabilities;
 pub mod gates;
 pub mod geometry;
 pub mod model;
 pub mod reducer;
 pub mod vm;
 
+pub use capabilities::{
+    reduce_capabilities, CapabilityDiscoveryStatus, CapabilityEvent, CapabilityState,
+};
 pub use gates::{
     build_resolve_payload, is_step_up_required_error, is_valid_totp_code, reduce_gate, GateEffect,
     GateEvent, GateIntent, GateNoticeTone, GatePendingAction, GateResolveError, GateResolvePayload,

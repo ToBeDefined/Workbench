@@ -31,6 +31,18 @@ impl RpcCapabilityModule for GitopsCapability {
         "gitops"
     }
 
+    fn display_name(&self) -> &'static str {
+        "GitOps & Repository"
+    }
+
+    fn description(&self) -> &'static str {
+        "Repository diffs, staging/discard actions, file browsing, and GitLab merge requests"
+    }
+
+    fn required_scopes(&self) -> &'static [&'static str] {
+        &["repo:read", "gitlab:read", "local:control"]
+    }
+
     fn methods(&self) -> &'static [&'static str] {
         METHODS
     }

@@ -13,7 +13,7 @@ workstation-domain = { path = "../workstation-domain" }
 workstation-application = { path = "../workstation-application" }
 workstation-protocol = { path = "../workstation-protocol" }
 rusqlite = { version = "0.32", features = ["bundled"] }
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "sync"] }
 parking_lot = "0.12"
 anyhow = "1"
 serde = { workspace = true, features = ["derive"] }

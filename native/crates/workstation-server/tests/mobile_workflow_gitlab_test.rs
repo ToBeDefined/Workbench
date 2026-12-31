@@ -899,6 +899,20 @@ async fn repo_tree_file_gitlab_http_and_settings_security() {
             && df[0]["newContent"].as_str().unwrap().contains("new")
     );
     assert_eq!(df[1]["status"], "added");
+    let patch = diff["patch"]
+        .as_str()
+        .expect("gitlab.getMrDiff must include unified patch string");
+    assert!(
+        patch.contains("diff --git a/src/a.rs b/src/a.rs")
+            && patch.contains("-old")
+            && patch.contains("+new")
+            && patch.contains("diff --git a/src/new.rs b/src/new.rs")
+            && patch.contains("new file mode 100644"),
+        "expected combined unified patch headers and hunks, got:\n{patch}"
+    );
+    assert_eq!(diff["summary"]["files"], 2);
+    assert_eq!(diff["summary"]["additions"], 3);
+    assert_eq!(diff["summary"]["deletions"], 1);
 
     {
         let hdrs = seen_headers.lock().unwrap();

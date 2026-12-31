@@ -302,13 +302,18 @@ pub fn time_ago_cn(ts_ms: i64) -> String {
 }
 
 fn utility_section(st: Store) -> View {
-    let items: [(&str, &str, &str); 6] = [
-        ("workflow_studio", "workflow", "工作流编排"),
-        ("board", "board", "任务看板"),
-        ("pool", "pool", "资源与设备"),
-        ("mr", "mr", "GitLab MR"),
-        ("code", "code", "代码浏览"),
-        ("settings", "settings", "连接与设置"),
+    let items: [(&str, &str, &str, Option<&str>); 6] = [
+        (
+            "workflow_studio",
+            "workflow",
+            "工作流编排",
+            Some("workflow"),
+        ),
+        ("board", "board", "任务看板", None),
+        ("pool", "pool", "资源与设备", None),
+        ("mr", "mr", "GitLab MR", Some("gitops")),
+        ("code", "code", "代码浏览", Some("gitops")),
+        ("settings", "settings", "连接与设置", None),
     ];
     let mut kids: Vec<AnyElement> = Vec::new();
     kids.push(
@@ -319,8 +324,20 @@ fn utility_section(st: Store) -> View {
             .child(k::text_label("工具与资源", 10.5, t::text_muted()))
             .into_element(),
     );
-    for (id, icon, label) in items {
-        kids.push(button_row(st.clone(), id, icon, label).into_element());
+    for (id, icon, label, required_cap) in items {
+        if let Some(cap) = required_cap {
+            let st_cap = st.clone();
+            let st_row = st.clone();
+            kids.push(
+                when(
+                    move || st_cap.has_capability(cap),
+                    move || button_row(st_row.clone(), id, icon, label).into_element(),
+                )
+                .into_element(),
+            );
+        } else {
+            kids.push(button_row(st.clone(), id, icon, label).into_element());
+        }
     }
 
     let st_d = st.clone();
