@@ -2,6 +2,8 @@ pub mod error;
 pub mod policy;
 pub mod ports;
 pub mod services;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use error::AppError;
 pub use policy::{ActorContext, ActorKind, GraphMutationPolicy};
