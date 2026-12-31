@@ -7,7 +7,8 @@ use crate::rpc::{
     call_typed,
 };
 use crate::timeline::{
-    build_mobile_steps_from_text, build_timeline, split_protected_paths, split_verify_commands,
+    build_mobile_steps_from_text, build_timeline, check_newer_stream_terminal_event,
+    merge_timeline_events, min_event_seq, split_protected_paths, split_verify_commands,
 };
 use crate::types::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -15,7 +16,7 @@ use nsh_core::prelude::*;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -89,6 +90,8 @@ pub struct StoreInfra {
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
+    pub timeline_raw_events: Mutex<Vec<Value>>,
+    pub timeline_latest_seq: AtomicI64,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
     pub studio_coalesce: Mutex<(String, u64)>,
@@ -134,6 +137,9 @@ pub struct Store {
     pub ledger: Signal<Mission>,
     pub detail_tab: Signal<String>,
     pub timeline: Signal<Vec<TimelineItem>>,
+    pub timeline_has_more: Signal<bool>,
+    pub timeline_oldest_seq: Signal<i64>,
+    pub timeline_loading_older: Signal<bool>,
     pub stream_text: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
@@ -357,6 +363,8 @@ impl Store {
             last_poll_ms: AtomicU64::new(0),
             last_shot_req: Mutex::new(String::new()),
             last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
+            timeline_raw_events: Mutex::new(Vec::new()),
+            timeline_latest_seq: AtomicI64::new(0),
             studio_history: Mutex::new(workflow_studio::StudioUndoHistory::default()),
             studio_drag: Mutex::new(None),
             studio_coalesce: Mutex::new((String::new(), 0)),
@@ -399,6 +407,9 @@ impl Store {
             ledger: signal(Mission::default()),
             detail_tab: signal("session".to_string()),
             timeline: signal(Vec::<TimelineItem>::new()),
+            timeline_has_more: signal(false),
+            timeline_oldest_seq: signal(0_i64),
+            timeline_loading_older: signal(false),
             stream_text: signal(String::new()),
             steer_text: signal(String::new()),
             steer_mode: signal("auto".to_string()),
@@ -665,11 +676,11 @@ impl Store {
                 }
             }
         }
-        if !out.text_delta.is_empty() {
-            self.stream_text.update(|s| s.push_str(&out.text_delta));
-        }
         if out.clear_stream {
             self.stream_text.set(String::new());
+        }
+        if !out.text_delta.is_empty() {
+            self.stream_text.update(|s| s.push_str(&out.text_delta));
         }
         if out.opened {
             self.connected.set(true);

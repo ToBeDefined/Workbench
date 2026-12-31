@@ -91,6 +91,32 @@ pub fn pill(label: impl IntoReactive<SharedString>, tone: &str) -> View {
         )
 }
 
+pub fn pill_dynamic(
+    label: impl IntoReactive<SharedString>,
+    tone_fn: impl Fn() -> &'static str + 'static,
+) -> View {
+    let tf = std::rc::Rc::new(tone_fn);
+    let tf_bg = tf.clone();
+    let tf_fg = tf;
+    view()
+        .flex_row()
+        .items_center()
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded_full()
+        .bg(move || t::tone_bg(tf_bg()))
+        .flex_none()
+        .transition_colors()
+        .duration(160.0)
+        .child(
+            text(label)
+                .text_size(px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || t::tone_color(tf_fg()))
+                .number_of_lines(1),
+        )
+}
+
 pub fn card() -> View {
     view()
         .bg(t::card())
