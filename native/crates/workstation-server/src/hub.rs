@@ -90,9 +90,9 @@ pub fn has_scope(scopes: &[String], full: bool, required: &str) -> bool {
         return true;
     }
     match required {
-        "local:read" => scopes
-            .iter()
-            .any(|s| matches!(s.as_str(), "task:read" | "gate:read" | "evidence:read")),
+        "task:read" | "gate:read" | "evidence:read" | "repo:read" | "gitlab:read"
+        | "settings:read" => scopes.iter().any(|s| s == "local:read"),
+        "local:read" => false,
         "local:control" => scopes.iter().any(|s| s == "local:control"),
         "task:submit" => scopes
             .iter()
@@ -104,5 +104,78 @@ pub fn has_scope(scopes: &[String], full: bool, required: &str) -> bool {
             )
         }),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_scope;
+
+    fn scopes(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn narrow_read_scopes_do_not_imply_local_read_or_siblings() {
+        for narrow in [
+            "task:read",
+            "gate:read",
+            "evidence:read",
+            "repo:read",
+            "gitlab:read",
+            "settings:read",
+        ] {
+            let s = scopes(&[narrow]);
+            assert!(has_scope(&s, false, narrow), "{narrow} must satisfy itself");
+            assert!(
+                !has_scope(&s, false, "local:read"),
+                "{narrow} must NOT imply local:read"
+            );
+            for sibling in [
+                "task:read",
+                "gate:read",
+                "evidence:read",
+                "repo:read",
+                "gitlab:read",
+                "settings:read",
+            ] {
+                if sibling != narrow {
+                    assert!(
+                        !has_scope(&s, false, sibling),
+                        "{narrow} must NOT imply sibling scope {sibling}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn local_read_implies_all_domain_read_scopes_downward() {
+        let s = scopes(&["local:read"]);
+        for domain in [
+            "local:read",
+            "task:read",
+            "gate:read",
+            "evidence:read",
+            "repo:read",
+            "gitlab:read",
+            "settings:read",
+        ] {
+            assert!(
+                has_scope(&s, false, domain),
+                "local:read must imply {domain}"
+            );
+        }
+        assert!(!has_scope(&s, false, "task:submit"));
+        assert!(!has_scope(&s, false, "gate:resolve"));
+        assert!(!has_scope(&s, false, "local:control"));
+    }
+
+    #[test]
+    fn full_local_uds_always_authorized() {
+        assert!(has_scope(&[], true, "local:read"));
+        assert!(has_scope(&[], true, "gate:read"));
+        assert!(has_scope(&[], true, "local:control"));
+        assert!(has_scope(&[], true, "gate:resolve:elevated"));
     }
 }

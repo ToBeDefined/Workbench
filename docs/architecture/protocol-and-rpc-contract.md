@@ -99,12 +99,12 @@
   - `snapshotMethod` + `snapshotParams`（可选）：订阅时先拉取一份读模型快照
 - 行为顺序：
   1. 若指定 `snapshotMethod`：**使用调用者本人的真实 `ConnAuth`（真实 scopes 与 `full` 标志）** 调用该方法；若鉴权失败（如无权限）则**整个 `bridge.subscribe` 直接报错返回（fail-closed）**，不会推送任何越权快照，也不会建立订阅。
-  2. 若 `core_method == "events.subscribe"`：要求 `local:read` scope（`task:read`、`gate:read`、`evidence:read` 均可满足），否则返回 `POLICY_DENIED`。随后执行三段式**零断档交接**：
+  2. 若 `core_method == "events.subscribe"`：要求 `task:read` scope（`local:read` 向下蕴含 `task:read`），否则返回 `POLICY_DENIED`。随后执行三段式**零断档交接**：
      - 第一段：在注册实时订阅前，循环分页读取 `events_after(afterSeq, 500)`（每批 500 条直到不足 500 条为止，突破 500 条无截断），仅发送满足 `ev.seq > last_seq.fetch_max(ev.seq)` 的事件。
      - 第二段：把 `last_seq` 这个 `Arc<AtomicI64>` 共享给该订阅项并放入连接订阅表，实时 forwarder 立即开始转发新事件（forwarder 发送前也执行同一个原子的 `last_seq.fetch_max(ev.seq)` 去重）。
      - 第三段：再次循环追平一次 SQLite 中在第一、二段间隙提交的新事件，重复项由共享的 `fetch_max` 原子去重。
      - **结果保证**：每条 `seq > afterSeq` 的事件在断线重连从 `afterSeq` 恢复时**不丢、不重**；跨 >500 条批量与实时交接窗口均无空洞。此性质由 `bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_handoff`（1,250 条历史事件 + 重放期间并发写入 120 条 + 实时追加事件）集成测试验证。
-  3. 若 `core_method` 是其他非 `.subscribe` 的 RPC（例如 `live.subscribe` 等业务主题订阅入口）：同样以**调用者真实 `auth`** 调用 `invoke_method`，然后把 `params.topic`（默认 `channel`）映射为 `kind = "topic"` 的订阅，转发 Hub 上对应 topic 的易失性推送。不允许包装其他 `.subscribe` 方法或 `bridge.*` 方法。
+  3. 若 `core_method` 是其他非 `.subscribe` 的 RPC：要求 `local:read` 且仅允许本地 UDS（`auth.full == true`）调用，远程连接与通配符 `topic == "*"` 均返回 `POLICY_DENIED`（`local_only`）。本地连接以**调用者真实 `auth`** 调用 `invoke_method` 成功后，才把 `params.topic`（默认 `channel`）映射为 `kind = "topic"` 的订阅，转发 Hub 上对应 topic 的易失性推送。不允许包装其他 `.subscribe` 方法或 `bridge.*` 方法。
 - 权限说明：远程 `full = false` 连接也可使用 `bridge.subscribe`，但其内部每一次快照查询与业务调用都严格受该连接的 scope 约束（此前内部使用合成 `full=true` 身份的越权问题已修复并有专项回归测试）。
 
 **(B) `events.subscribe` / `live.subscribe` / `overview.subscribe`（原生 RPC 订阅）**
@@ -135,41 +135,42 @@
 `has_scope` 规则（`hub.rs`）：
 - `full == true`（本地 UDS）：全部放行。
 - `local:all` 或 `*`：放行所有 scope 检查（`gate:resolve:elevated` 检查在非 `full` 连接上传入 `has_scope(scopes, false, ...)`，因此仍需显式 `gate:resolve:elevated` scope）。
-- 便捷映射：
-  - `local:read` 可由 `task:read`、`gate:read`、`evidence:read` 任一满足。
+- 便捷映射（严格向下蕴含，窄只读 scope 绝不向上映射为 `local:read` 或跨领域互含）：
+  - `local:read` 向下蕴含领域只读 scope：`task:read`、`gate:read`、`evidence:read`、`repo:read`、`gitlab:read`、`settings:read`。
+  - 窄领域只读 scope（如 `gate:read`、`task:read`、`evidence:read`）仅访问自身领域的只读 RPC，无法访问 `local:read` 或其他领域的只读 RPC。
   - `local:control` 需显式 `local:control`。
   - `task:submit` 可由 `task:submit` 或 `local:control` 满足。
   - `gate:resolve` 可由 `gate:resolve`、`gate:resolve:elevated`（提权 scope 蕴含普通门禁审批能力）或 `local:control` 满足。
 
-> **远程授权提醒**：`task:submit` 与 `local:control` 本质上允许在本机工作区运行 agent 与验收 shell 命令，属于**高权限能力**，只应发给受信操作者。只读看板/手机查看场景只发 `["task:read"]`（可读任务/概览/事件，不能发起任务、不能批准 Gate）。
+> **远程授权提醒**：`task:submit` 与 `local:control` 本质上允许在本机工作区运行 agent 与验收 shell 命令，属于**高权限能力**，只应发给受信操作者。只读看板/手机查看场景按需签发最小领域集合（如 `["task:read", "gate:read", "evidence:read"]`，可读任务/门禁/证据截图，不能读取仓库源码、GitLab、服务端配置，也不能发起任务或批准 Gate）。
 
 | 方法名 | 功能说明 | 所需 scope | 额外约束 |
 |---|---|---|---|
 | `system.health` / `server.info` | 引擎标识（`engine: "rust-workstation-server"`）、版本、PID、运行时长、连接数、DB 统计 | `local:read` | — |
 | `system.schemas` | 导出 15 个核心类型的 JSON Schema | 无（公开只读元数据） | — |
 | `workstation.launch` | 发起任务（`goal` 必填；默认 `mode=autonomy`、`autonomyProfile=A2`、`isolationMode=auto`、`driverKind=omp-rpc`；支持 `idempotencyKey` 幂等、`autoStart` 默认 true） | `task:submit` | `mode` 取值 `autonomy` / `workflow` / `session`；空 `verifyCommands` 且非 session 时自动探测 Cargo/Swift/Go/npm 等验收命令，并自动把 `.sh` 验收脚本加入 `protectedPaths` |
-| `workstation.overview` | 任务概览 + 注意力收件箱汇总（`missions`、`attention` 等） | `local:read` | `limit` 默认 100 |
-| `workstation.mission` | 单任务完整详情读模型（`task`、`openGates`、`hypotheses`、`workUnits`、`verifications`、`runs`、`plan`、`steerQueue` 等） | `local:read` | 参数 `taskId` |
+| `workstation.overview` | 任务概览 + 注意力收件箱汇总（`missions`、`attention` 等） | `task:read` | `limit` 默认 100 |
+| `workstation.mission` | 单任务完整详情读模型（`task`、`openGates`、`hypotheses`、`workUnits`、`verifications`、`runs`、`plan`、`steerQueue` 等） | `task:read` | 参数 `taskId` |
 | `workstation.resources` | 目录池槽位、设备租约、资源概览 | `local:read` | 设备信息带 15s 缓存 |
-| `task.list` | 任务列表（键集分页，返回 `{ tasks, gates, nextCursor, seq, version }`） | `local:read` | 参数 `status`（默认全部）、`limit`（默认 50，服务端 clamp 1..200）、游标 `cursorUpdatedAt`（毫秒整数）+ `cursorId`（字符串）；按 `updated_at DESC, id DESC`，把响应中的 `nextCursor.cursorUpdatedAt` / `nextCursor.cursorId` 作为下一页请求参数传入即可 |
-| `thread.list` | 会话线程列表（按 `thread_id` 聚合任务） | `local:read` | — |
-| `task.get` | 单任务详情（等价 `workstation.mission` 聚合视图） | `local:read` | 参数 `taskId` 或 `id` |
+| `task.list` | 任务列表（键集分页，返回 `{ tasks, gates, nextCursor, seq, version }`） | `task:read` | 参数 `status`（默认全部）、`limit`（默认 50，服务端 clamp 1..200）、游标 `cursorUpdatedAt`（毫秒整数）+ `cursorId`（字符串）；按 `updated_at DESC, id DESC`，把响应中的 `nextCursor.cursorUpdatedAt` / `nextCursor.cursorId` 作为下一页请求参数传入即可 |
+| `thread.list` | 会话线程列表（按 `thread_id` 聚合任务） | `task:read` | — |
+| `task.get` | 单任务详情（等价 `workstation.mission` 聚合视图） | `task:read` | 参数 `taskId` 或 `id` |
 | `task.cancel` / `task.pause` / `turn.interrupt` | 取消任务 / 暂停 / 中断当前回合 | `task:submit` | 置取消/中断标志并通知运行中的 driver |
 | `prompt.submit` | 向任务提交用户输入/插话 | `task:submit` | 参数 `text`（必填非空）、`taskId` 或 `threadId`、`mode`（`auto` / `steer` / `interrupt`） |
-| `gate.list` | 门禁列表（可按 `status` / `taskId` 过滤） | `local:read` | 返回 `{ gates: [...] }` |
+| `gate.list` | 门禁列表（可按 `status` / `taskId` 过滤） | `gate:read` | 返回 `{ gates: [...] }` |
 | `gate.resolve` | 处理门禁（批准/拒绝等） | `gate:resolve` | **远程连接（非 `full`）若 Gate 的 `riskClass` 为 `high` 或 `critical`，还必须持有 `gate:resolve:elevated`**，否则返回 `reasonCode: step_up_required`；支持 `actionDigest` + `expectedRevision` 做 TOCTOU 防并发双批校验；`input`/`editor` 弹窗的文本内容放在 `note`（也接受别名 `inputText`/`value`/`text`）传入 |
-| `context.preview` | 预览跨 Harness 交接胶囊（含已证伪假设段、估算 token 数、省略条数） | `local:read` | 参数 `taskId`/`threadId` + `targetDriverKind` |
-| `context.events` / `events.history` | 查询任务上下文事件 | `local:read` | 支持 `threadId` / `taskId` 过滤与 `type` 字段；`tail: true` 且带 `taskId` 时按 `seq DESC LIMIT limit` 取最近事件后正序返回（供任务会话时间线） |
+| `context.preview` | 预览跨 Harness 交接胶囊（含已证伪假设段、估算 token 数、省略条数） | `task:read` | 参数 `taskId`/`threadId` + `targetDriverKind` |
+| `context.events` / `events.history` | 查询任务上下文事件 | `task:read` | 支持 `threadId` / `taskId` 过滤与 `type` 字段；`tail: true` 且带 `taskId` 时按 `seq DESC LIMIT limit` 取最近事件后正序返回（供任务会话时间线） |
 | `thread.switchDriver` | 切换任务 Harness（生成胶囊并切换驱动续跑） | `local:control` | 参数 `taskId`、`targetDriverKind`、`driverCommand` 可选 |
 | `pool.list` | 目录池槽位列表（返回 `{ slots: [...] }`） | `local:read` | — |
 | `pool.import` | 导入本地目录池槽位（如 `FutuClient1..N` 路径） | `local:control` | 参数 `paths: string[]`、`labels?: string[]`、`resetCommand?` |
 | `pool.release` | 释放目录池槽位 | `local:control` | 仅当前持有者任务或管理员可释放 |
 | `device.list` | 模拟器/设备租约列表 | `local:read` | — |
 | `device.acquire` / `device.release` | 占用 / 释放设备租约（防并发抢同一模拟器） | `local:control` | 带 TTL |
-| `repo.diff` | 获取工作区相对基准的 Diff（展开每文件 `oldContent`/`newContent` 供原生 DiffView） | `local:read` | 参数 `taskId` 或 `cwd` |
-| `gitlab.listMrs` | 查询 GitLab MR 列表 | `local:read` | 参数 `projectId`（必需）、`state` |
-| `mr.list` | MR 查询兼容入口（传 `projectId` 转发 `gitlab.listMrs`） | `local:read` | — |
-| `gitlab.getMrDiff` | 获取 MR 文件级 Diff（patch 展开为左右文本） | `local:read` | 参数 `projectId`、`iid` |
+| `repo.diff` / `repo.tree` / `repo.file` | 获取工作区 Diff、目录树、源码文件内容 | `repo:read` | 参数 `taskId` 或 `cwd`（远程受注册工作区隔离约束） |
+| `mobile.devices` / `mobile.runs` / `mobile.artifact` | 移动验证设备列表、历史记录与 PNG 截图证据 | `evidence:read` | `mobile.artifact` 严格限制在服务端 artifacts 目录内 |
+| `settings.get` / `settings.set` | 读写白名单配置键 | `settings:read` / `local:control` | `gitlab.baseUrl` 仅允许通过 `settings.get` 读取，禁止通过 `settings.set` 写入（仅限本地 UDS `gitlab.setConfig`） |
+| `gitlab.listProjects` / `gitlab.listMrs` / `gitlab.getMr` / `gitlab.getMrDiff` / `gitlab.getConfig` / `gitlab.testConnection` / `mr.list` | GitLab 项目、MR 列表、详情、Diff、只读配置与连通性测试 | `gitlab:read` | `gitlab.baseUrl` 严格校验 `https://`（仅允许本机回环 HTTP 测试），禁止跨源重定向透传 `PRIVATE-TOKEN` |
 | `gitlab.createDraftMr` | 创建 GitLab **Draft** MR（标题自动加 `Draft:` 前缀） | `local:control` | **故意不提供任何自动合并 MR 的 RPC** |
 | `policy.analyzeCommand` / `tools.exec` | **纯策略评估**（调用进程内 `cmd-guard` + 风险规则，返回 `allowedWithoutGate`、`riskClass`、`reason`、`actionDigest`） | `local:read` | **不执行任何 shell 命令**（`tools.exec` 是策略评估的历史别名） |
 | `verify.run` | 对指定任务立即执行一次独立验收（跑该任务的 `verifyCommands` 并做保护路径快照校验） | `task:submit` | 参数 `taskId`；单命令超时 10 分钟 |
