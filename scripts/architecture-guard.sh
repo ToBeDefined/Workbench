@@ -50,10 +50,10 @@ def assert_pure(manifest, pkg, banned_exact, banned_prefixes=()):
         raise SystemExit(f"ARCH_GUARD_FAIL: {pkg} has forbidden normal dependencies: {sorted(bad)}")
     print(f"  OK: {pkg} normal deps clean ({len(names)} packages in tree): {sorted(names)}")
 
-assert_pure(native_manifest, "wb-domain", {"rusqlite", "reqwest", "hyper", "nsh-core", "nsh-base", "nsh-engine"}, ("tokio", "nsh-"))
-assert_pure(native_manifest, "wb-protocol", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
-assert_pure(native_manifest, "wb-application", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
-assert_pure(desktop_manifest, "wb-desktop-core", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
+assert_pure(native_manifest, "workstation-domain", {"rusqlite", "reqwest", "hyper", "nsh-core", "nsh-base", "nsh-engine"}, ("tokio", "nsh-"))
+assert_pure(native_manifest, "workstation-protocol", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
+assert_pure(native_manifest, "workstation-application", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
+assert_pure(desktop_manifest, "workstation-desktop-core", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
 PY
 
 echo "==> [guard 2/4] Pure core source files never import NSH / SQLite / async runtime IO"
@@ -61,9 +61,9 @@ python3 - "$REPO" <<'PY'
 import pathlib, sys
 repo = pathlib.Path(sys.argv[1])
 checks = [
-    (repo / "native/crates/wb-domain/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "std::process::Command")),
-    (repo / "native/crates/wb-application/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core")),
-    (repo / "apps/desktop/crates/wb-desktop-core/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "nsh_base")),
+    (repo / "native/crates/workstation-domain/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "std::process::Command")),
+    (repo / "native/crates/workstation-application/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core")),
+    (repo / "apps/desktop/crates/workstation-desktop-core/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "nsh_base")),
 ]
 for folder, needles in checks:
     assert folder.is_dir(), f"missing core folder {folder}"
@@ -104,7 +104,7 @@ echo "==> [guard 4/4] Core transport thinness, unified task_done source, Reducer
 python3 - "$REPO" <<'PY'
 import pathlib, sys
 repo = pathlib.Path(sys.argv[1])
-srv = repo / "native/crates/wb-server/src"
+srv = repo / "native/crates/workstation-server/src"
 
 for rel in ("server.rs", "workflow.rs", "supervisor.rs", "store.rs"):
     txt = (srv / rel).read_text(encoding="utf-8")
@@ -120,18 +120,18 @@ def arm_body(txt, name):
     end = txt.index("\n        }\n", start)
     return txt[start:end]
 
-for arm in ("workflow.applySpec", "workflow.mutate", "workflow.diff", "workbench.launch"):
+for arm in ("workflow.applySpec", "workflow.mutate", "workflow.diff", "workstation.launch"):
     body = arm_body(server_txt, arm)
     lines = [l for l in body.splitlines() if l.strip()]
     if len(lines) > 18:
         raise SystemExit(f"ARCH_GUARD_FAIL: server.rs RPC arm '{arm}' grew back to {len(lines)} lines (limit 18)")
-    if "app_runtime" not in body and "state.supervisor." not in body and "handle_workbench_launch" not in body:
+    if "app_runtime" not in body and "state.supervisor." not in body and "handle_workstation_launch" not in body:
         raise SystemExit(f"ARCH_GUARD_FAIL: server.rs RPC arm '{arm}' does not delegate to Supervisor/Application service")
 
 store_txt = (srv / "store.rs").read_text(encoding="utf-8")
 if "pub(crate) fn map_anyhow_err" not in store_txt:
     raise SystemExit("ARCH_GUARD_FAIL: map_anyhow_err unexpectedly moved")
-if "downcast_ref::<wb_domain::DomainError>()" not in store_txt:
+if "downcast_ref::<workstation_domain::DomainError>()" not in store_txt:
     raise SystemExit("ARCH_GUARD_FAIL: map_anyhow_err must downcast typed DomainError before legacy string fallback")
 
 types_txt = (srv / "types.rs").read_text(encoding="utf-8")
@@ -147,9 +147,9 @@ ws = (repo / "apps/desktop/src/state/workflow_studio.rs").read_text(encoding="ut
 for needle in ("StudioIntent::SaveDraft", "StudioIntent::Apply", "StudioEvent::Intent(StudioIntent::SaveLayout)"):
     if needle not in ws:
         raise SystemExit(f"ARCH_GUARD_FAIL: desktop Studio state not wired through Reducer intent {needle}")
-core_reducer = (repo / "apps/desktop/crates/wb-desktop-core/src/reducer.rs").read_text(encoding="utf-8")
+core_reducer = (repo / "apps/desktop/crates/workstation-desktop-core/src/reducer.rs").read_text(encoding="utf-8")
 if "merge3_specs_with_resolutions" not in core_reducer or "sent_local_rev" not in core_reducer:
-    raise SystemExit("ARCH_GUARD_FAIL: wb-desktop-core reducer must perform merge3 and sent_local_rev checks")
+    raise SystemExit("ARCH_GUARD_FAIL: workstation-desktop-core reducer must perform merge3 and sent_local_rev checks")
 
 print("  OK: thin RPC arms, zero literal task_done in engine/store/router, DomainError downcast, retryable=false default, Reducer save/apply/merge wiring")
 PY

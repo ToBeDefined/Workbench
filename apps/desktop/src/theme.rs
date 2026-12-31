@@ -360,14 +360,14 @@ pub fn set_active_by_id(id: &str) -> bool {
 }
 
 fn storage_file() -> Option<std::path::PathBuf> {
-    if let Ok(p) = std::env::var("WB_THEME_FILE") {
+    if let Ok(p) = std::env::var("WORKSTATION_THEME_FILE") {
         if !p.is_empty() {
             return Some(std::path::PathBuf::from(p));
         }
     }
     std::env::var("HOME")
         .ok()
-        .map(|h| std::path::PathBuf::from(h).join(".workbench/desktop-theme"))
+        .map(|h| std::path::PathBuf::from(h).join(".workstation/desktop-theme"))
 }
 
 fn persist_theme_id(id: &str) -> std::io::Result<()> {
@@ -596,7 +596,7 @@ pub fn theme_json() -> String {
         "selection": hx(p.seg_active)
     });
     serde_json::json!({
-        "name": format!("Workbench {}", p.name),
+        "name": format!("Workstation {}", p.name),
         "cssVars": {
             "theme": {
                 "radius": "0.625rem",

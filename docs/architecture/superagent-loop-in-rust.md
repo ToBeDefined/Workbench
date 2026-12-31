@@ -1,16 +1,16 @@
 # Rust Super-agent 自主闭环设计（Supervisor 状态机与自修复机制）
 
 > **生效日期**：2026-12-30  
-> **实现位置**：`native/crates/wb-server/src/supervisor.rs`（闭环与插话/门禁处理）、`verify.rs`（独立验收与防篡改）、`policy.rs` + `cmd-guard`（权限策略）、`capsule.rs`（跨 Harness 胶囊）、`workspace.rs`（工作区隔离与租约）。  
+> **实现位置**：`native/crates/workstation-server/src/supervisor.rs`（闭环与插话/门禁处理）、`verify.rs`（独立验收与防篡改）、`policy.rs` + `cmd-guard`（权限策略）、`capsule.rs`（跨 Harness 胶囊）、`workspace.rs`（工作区隔离与租约）。  
 > **目标**：「发送一个任务 → 自我设计、自我实现、独立验证、失败自修复 → 可核查交付」，把人工参与压缩到**只有高风险动作审批与真正语义停滞裁决**两处。
 
 ---
 
 ## 1. 设计哲学：不相信 Agent 自报完成
 
-普通「单轮 prompt → agent 说做完了就结束」最大失败模式是 agent **谎报完成、改测试骗过验收、原地打转烧 token**。Workbench 的核心原则是：
+普通「单轮 prompt → agent 说做完了就结束」最大失败模式是 agent **谎报完成、改测试骗过验收、原地打转烧 token**。Workstation 的核心原则是：
 
-1. **Core 独立验收优先于 Agent 自报**：即使 agent 宣称完成（`prompt_result.sessionSettled = true`），也必须进入 `verifying` 阶段，由 `wb-server` 自己执行独立的验收 shell 命令。全部通过才允许进入 `done`。
+1. **Core 独立验收优先于 Agent 自报**：即使 agent 宣称完成（`prompt_result.sessionSettled = true`），也必须进入 `verifying` 阶段，由 `workstation-server` 自己执行独立的验收 shell 命令。全部通过才允许进入 `done`。
 2. **保护文件字节级快照与还原**：验收脚本与测试文件默认或显式列入 `protectedPaths`，每轮 agent 开始前对受保护文件做字节快照；验收前检查若被修改/删除/新建篡改，**先字节级还原再执行验收**，同时把本次验收判为 `failed` 并记录违规（防止「篡改测试通过验收」）。
 3. **失败证据闭环回投**：验收失败时，把 `log-digest` 提取的根因摘要（非 50MB 原始日志）截断到 ≤4.2KB，连同「禁止篡改/删除测试断言」的纪律约束组成修复 prompt 驱动下一轮。
 4. **语义停滞熔断**：不是无限重试，而是追踪 `failureSig`（由验收命令锚点 + 尾部错误特征行 SHA-256 计算，跨临时路径与行号稳定）和代码树哈希，一旦识别原地打转立即暂停并升级给人。
@@ -34,7 +34,7 @@
     - `medium` / rank 3（A3/A4 可放行，A1/A2 开 Gate）：`git merge` / `git rebase`、带网络 URL 的 `curl`/`wget`/`npm`/`cargo` 等、`gh`/`glab` 非合并类操作、`rm`/`chmod` 等，以及 shell 语法解析不完整的命令。
     - `low` / rank 2（A2 及以上放行）：常规本地只读或工作区内普通命令（如 `cargo test`、`go test`、`ls`、读取代码等）。`cargo test` 在默认 `A2` 下自动放行已有测试验证。
 - `isolationMode`（默认 `auto`）与工作区隔离策略（`workspace.rs`）：
-  - `auto`：单 git 仓且没有嵌套子仓/`.gitmodules` → `worktree`（在 `<wb_home>/worktrees/<taskId>` 建独立 worktree）；多 git 仓工程（如 `FutuClient` 壳仓+多子仓，禁止直接对整个多仓壳做 `git worktree`）→ 若目录池有空闲槽位用 `pool`，否则退回 `in-place`。
+  - `auto`：单 git 仓且没有嵌套子仓/`.gitmodules` → `worktree`（在 `<workstation_home>/worktrees/<taskId>` 建独立 worktree）；多 git 仓工程（如 `FutuClient` 壳仓+多子仓，禁止直接对整个多仓壳做 `git worktree`）→ 若目录池有空闲槽位用 `pool`，否则退回 `in-place`。
   - `worktree`：强制单仓 worktree 隔离，结束后若成功且无保留需求由 `release_workspace` 清理/回收。
   - `pool`：从 `pool_slots` 目录池分配一个空闲本地目录（如 `FutuClient2`），全程独占持有并 30 分钟 TTL 续约，冲突/池满报 `WORKSPACE_BUSY` 并开 `pool_exhausted` Gate（提供 `retry_pool` 重试分配 / `abort` 终止）。
   - `in-place`：直接在指定目录操作，但必须先获取 `repo:<canonical path>` 的 `writer_leases` 写者租约，确保同一目录同一时刻只有一个写者任务。
@@ -171,7 +171,7 @@
   - Android/Gradle 工程 → 探测 `gradlew` 测试任务
 - **执行环境**：通过 `/bin/zsh` 执行命令，在任务 `effective_cwd` 下运行；每条命令设置独立进程组（`process_group(0)`），超时上限 **`VERIFY_TIMEOUT_MS` = 10 分钟**，超时后对整个进程组发 `SIGKILL`（防止测试进程 fork 的孙进程成为孤儿继续残留）。
 - **流式有界捕获**：stdout/stderr 各自异步读取，内存捕获上限各 **2 MiB**，子进程输出超出后继续 drain 丢弃避免管道写满阻塞子进程，但内存永不膨胀。
-- **完整性计算**：使用进程内 `tree-hash` 计算工作区 Git tree OID（排除 `target`、`node_modules`、`.workbench`，与 `git write-tree` 在 100 个随机仓库夹具上 100% 一致——这是与 git 索引树对齐的严格验证），用于判断「修复失败后代码是否根本没动过」。
+- **完整性计算**：使用进程内 `tree-hash` 计算工作区 Git tree OID（排除 `target`、`node_modules`、`.workstation`，与 `git write-tree` 在 100 个随机仓库夹具上 100% 一致——这是与 git 索引树对齐的严格验证），用于判断「修复失败后代码是否根本没动过」。
 - **防篡改保护文件**：`protectedPaths` 当前按**相对文件路径**（拒绝含 `..` 或绝对路径以防逃逸）逐文件字节快照与还原：
   - 能捕获：修改字节、删除文件、原本不存在却被新建的同名文件。
   - **当前边界（如实说明）**：传目录路径不会递归遍历目录内所有文件做快照——若需保护整个测试目录，应在发起任务时传入具体测试文件列表，或使用验收脚本内 `git diff --exit-code -- <dir>` 自检命令。目录级递归快照已列入后续 backlog（见计划文档）。
@@ -188,7 +188,7 @@
 
 ## 9. 已验证测试矩阵（全部离线、零付费模型调用）
 
-测试用 Python3 编写假 `omp` 脚本讲**真实 omp RPC v2 线协议**（`ready` → `negotiate_protocol` → `prompt` → `message_update`/`message_end` → `prompt_result` + `session_settled` → `get_state` 等）和假 ACP agent 讲**真实 ACP v1 JSON-RPC stdio 线协议**，配合真实 SQLite WAL、真实 git worktree 与真实 `wb-server` 进程：
+测试用 Python3 编写假 `omp` 脚本讲**真实 omp RPC v2 线协议**（`ready` → `negotiate_protocol` → `prompt` → `message_update`/`message_end` → `prompt_result` + `session_settled` → `get_state` 等）和假 ACP agent 讲**真实 ACP v1 JSON-RPC stdio 线协议**，配合真实 SQLite WAL、真实 git worktree 与真实 `workstation-server` 进程：
 
 1. `autonomy_lie_then_self_repair_and_multi_client_fanout`：默认 `autonomy` 首轮 agent 撒谎写错结果（`result.txt != 42`）→ 独立验收判 `rejected` → 第 2 轮收到失败证据后自修复为 `42` → `done`；同时验证多客户端并发实时收事件。
 2. `anti_cheat_protected_path_restored_and_rejected`：agent 篡改受保护的 `verify.sh` 企图让验收恒过 → 快照字节级还原 + 验收判违规失败 → 自修复遵守规则后通过。
@@ -196,10 +196,10 @@
 4. `permission_policy_auto_allow_and_human_gate`：`cargo test` 在 A2 自动放行（0 个 Gate）；`git push` 在 A2 开 `high` Gate，批准并校验 TOCTOU 后，omp 子进程收到 `extension_ui_response` 且 value 精确为真实 option 字符串 `"允许一次"`。
 5. `directory_pool_parallel_mutex_and_wrong_holder_release_blocked`：两个池任务分到不同目录槽位各自跑出结果并自动回收；第 3 个并发任务在 2 槽池满时报 `WORKSPACE_BUSY`；非持有者释放槽位被拒绝；worktree 模式生成独立目录。
 6. `cross_harness_capsule_preview_and_switch`：胶囊含 `已证伪方案` 与 token 估算，`thread.switchDriver` 切换驱动并带胶囊续跑至 `done`。
-7. `remote_ws_dpop_security_scopes_replay_and_stepup`：未登录 WS 拒绝调用；合法 Ed25519 DPoP 登录成功；`task:read` token 发起 `workbench.launch` 被拒；相同 `jti` 重放被拒；远程 high Gate 缺 step-up 被拒，凭正确 RFC 6238 TOTP `auth.stepUp` 获 5 分钟提权 token。
+7. `remote_ws_dpop_security_scopes_replay_and_stepup`：未登录 WS 拒绝调用；合法 Ed25519 DPoP 登录成功；`task:read` token 发起 `workstation.launch` 被拒；相同 `jti` 重放被拒；远程 high Gate 缺 step-up 被拒，凭正确 RFC 6238 TOTP `auth.stepUp` 获 5 分钟提权 token。
 8. `storage_anti_bloat_keyset_pagination_and_sweep`：5000+ 事件键集分页无重无漏、`sweep_storage` 清理有效。
-9. `acp_stdio_binary_bridges_tern_native_chat_to_rust_server`：独立 `wb-server acp-stdio` 二进制接入 Tern ACP 协议完成初始化/会话/prompt 流式/收尾。
-10. `tern_luau_bridge_pipe_syncs_live_with_second_client`：真实 `wb-stdio-bridge` 原生二进制 + Tern Luau 桥协议跑通 `bridge.status`、快照 push 包装 `{kind:"snapshot", afterSeq, snapshot}`、launch 及事件实时推送，与第二个 UDS 客户端（模拟 MyGo App）并发同步。
+9. `acp_stdio_binary_bridges_tern_native_chat_to_rust_server`：独立 `workstation-server acp-stdio` 二进制接入 Tern ACP 协议完成初始化/会话/prompt 流式/收尾。
+10. `tern_luau_bridge_pipe_syncs_live_with_second_client`：真实 `workstation-stdio-bridge` 原生二进制 + Tern Luau 桥协议跑通 `bridge.status`、快照 push 包装 `{kind:"snapshot", afterSeq, snapshot}`、launch 及事件实时推送，与第二个 UDS 客户端（模拟 MyGo App）并发同步。
 11. `security_and_replay_regression.rs`（本轮新增 5 项）：
     - 非 loopback 无 TLS / `remote_enabled=false` / loopback 禁明文开关 3 类 fail-closed 拒绝启动。
     - 远程低权限 token 无法通过 `bridge.subscribe` 越权 `launch`/`pool.import`/`auth.createToken`/`snapshotMethod` 套取数据；无读权限 token 不能订阅事件。

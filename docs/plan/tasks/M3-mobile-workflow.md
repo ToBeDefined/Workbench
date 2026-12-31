@@ -2,11 +2,11 @@
 
 # M3 · iOS/Android 模拟器验证闭环、完整 WorkflowDirector 与首批 Rust 热路径
 
-> **目标**：实现 Job/构建工具链（xcodebuild/xcresult/Gradle/JUnit）、WB 专用模拟器池与租约隔离、baguette/sim-use/maestro 三 Adapter、Evidence 绑 treeHash 与防作弊 Gate、停滞断路器与 YieldGovernor、端到端 WorkflowExecutor，并落地 Rust sidecar 首批热路径与 TS fallback 差分测试。 接入 `directory-pool` / `ftc-worktree` 策略与 `wb pool` 管理面，原地锁统一走 `resource_leases`。
+> **目标**：实现 Job/构建工具链（xcodebuild/xcresult/Gradle/JUnit）、WS 专用模拟器池与租约隔离、baguette/sim-use/maestro 三 Adapter、Evidence 绑 treeHash 与防作弊 Gate、停滞断路器与 YieldGovernor、端到端 WorkflowExecutor，并落地 Rust sidecar 首批热路径与 TS fallback 差分测试。 接入 `directory-pool` / `ftc-worktree` 策略与 `workstation pool` 管理面，原地锁统一走 `resource_leases`。
 
 - **进入门禁**：M2 退出门通过；M0 的移动端权限 Spike 结论已落地为 doctor/权限引导；专用模拟器池命名空间与清理安全测试就绪。
 - **退出演示验收**：一句话 iOS 小功能任务与 Android 小功能任务各自在独立 worktree 和模拟器完成实现→构建→安装→UI 验证→失败自修→截图证据包；注入模拟器掉线判为 infra_error 不乱改代码；故意改验收测试被 anti-cheat 拦截；大日志/树哈希在 Rust 加速下结果与 Git/基准一致。
-- **Dogfooding 爬坡方式**：用 Workbench M3 端到端工作流实现 M4 的独立 Capability Pack（domain packs、Viewer 映射模块）与测试。
+- **Dogfooding 爬坡方式**：用 Workstation M3 端到端工作流实现 M4 的独立 Capability Pack（domain packs、Viewer 映射模块）与测试。
 - **规模统计**：共 **36** 个任务（S: 4 / M: 24 / L: 8），合计权重 **84 WU**；优先级 P0: 32 / P1: 4 / P2: 0
 - **测试层级分布**：`unit`: 20 · `integration`: 11 · `contract`: 3 · `sim-e2e`: 1 · `local-e2e`: 1
 - **里程碑内最长关键链**（24 WU）：`M3-CON-01` → `M3-STO-01` → `M3-WFL-01` → `M3-WFL-02` → `M3-WFL-04` → `M3-WFE-01` → `M3-DMN-01` → `M3-E2E-01`
@@ -21,14 +21,14 @@
 ### [M3-CON-01] 验证 / 设备 / Job / Workflow IR 契约与 `control/verify.ts`
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W0` · 全局最早波次 `W4`
-- **包**：`@wb/contracts`
+- **包**：`@workstation/contracts`
 - **依赖**：`M0-CON-02`, `M0-CON-03`, `M0-CON-04`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/verification.ts`, `packages/contracts/src/devices.ts`, `packages/contracts/src/jobs.ts`, `packages/contracts/src/workflow-ir.ts`, `packages/contracts/src/control/verify.ts`, `packages/contracts/test/verify-contracts.test.ts`
 
 **目标与范围**：冻结 M3 各并行模块共享的数据契约：DeviceTarget/Capabilities/Lease、JobSpec/Result、UiDriver 动作/观测、ProjectProfile、Workflow IR 和 Evidence。
 
 **Interface / 不变量**：
-- `DeviceCapabilities` 字段与架构 §10.5 对齐；`ownedByWorkbench: boolean` 必填（默认解析缺省为 false）
+- `DeviceCapabilities` 字段与架构 §10.5 对齐；`ownedByWorkstation: boolean` 必填（默认解析缺省为 false）
 - `UiAction`、`UiObservation`（含 affordances/短文本 outline/screenshotArtifactId/screenPoints/changeInfo）、`UiActionResult`（verdict 区分 confirmed/sent_no_change/not_settled/result_unknown/crash_detected）
 - `WorkflowIR`（schemaVersion、nodes: agent_task|fan_out|join|job|gate|sleep|wait_event|subgraph、edges 按 outcome 路由、limits）与 `VerifyRunSpec`
 
@@ -54,7 +54,7 @@ node scripts/check-import-boundaries.mjs
 ### [M3-JOB-01] JobRunner 生产增强：spool→CAS 流式衔接、节流 OutputHub 与 PID 重用防护
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `jobs` · 里程碑内波次 `W0` · 全局最早波次 `W6`
-- **包**：`@wb/jobs`
+- **包**：`@workstation/jobs`
 - **依赖**：`M0-JOB-01`, `M0-ART-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/jobs/src/runner.ts`, `packages/jobs/src/spool-writer.ts`, `packages/jobs/src/throttled-hub.ts`, `packages/jobs/src/tree-tracker.ts`, `packages/jobs/test/job-spool.test.ts`
 
@@ -84,14 +84,14 @@ pnpm exec vitest run packages/jobs/test/job-spool.test.ts packages/jobs/test/job
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 取消 Job 后所有 stdout/stderr 文件句柄关闭且 spool 可被 CAS 完整读取
 
-### [M3-PRF-01] `@wb/project-profile`：项目配置 Schema、被动探测与 SecretRef
+### [M3-PRF-01] `@workstation/project-profile`：项目配置 Schema、被动探测与 SecretRef
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `project` · 里程碑内波次 `W0` · 全局最早波次 `W6`
-- **包**：`@wb/project-profile`
+- **包**：`@workstation/project-profile`
 - **依赖**：`M0-CON-01`, `M0-POL-01`, `M0-WSM-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/project-profile/package.json`, `packages/project-profile/tsconfig.json`, `packages/project-profile/src/schema.ts`, `packages/project-profile/src/detect.ts`, `packages/project-profile/src/merge.ts`, `packages/project-profile/src/secrets.ts`, `packages/project-profile/test/project-profile.test.ts`
 
-**目标与范围**：实现 `workbench.yaml`（或本地私有覆盖文件）的 Zod schema、YAML 读写，以及无副作用的 Xcode/Gradle/脚本命令自动探测和缓存。
+**目标与范围**：实现 `workstation.yaml`（或本地私有覆盖文件）的 Zod schema、YAML 读写，以及无副作用的 Xcode/Gradle/脚本命令自动探测和缓存。
 
 **Non-goals（本任务不做）**：
 - 探测过程绝不执行 `xcodebuild build`、`./gradlew build` 或启动模拟器
@@ -101,36 +101,36 @@ pnpm exec vitest run packages/jobs/test/job-spool.test.ts packages/jobs/test/job
 - `ProjectProfile` schema 对应架构 §10.1（ios/android/verification/accounts/deepLinks/hooks/limits/safety 各节）
 - `detectProject({repoRoot, runner}): Promise<DetectedProject>`：跑 `xcodebuild -list -json`（仅当发现 workspace/project）与解析 settings.gradle、package.json scripts，结果缓存 key 为相关构建文件内容 hash
 - `SecretRefResolver.resolve(ref, secretBackend)` 只在 Job 真正启动环境注入时解析，返回值永不进模型上下文
-- `src/schema.ts` 导出 `ProjectProfileSchema` 与 `ProjectProfile` 类型（对应架构 §10.1 的 `ios/android/verification/accounts/deepLinks/hooks/limits/safety` 各节）；仓库配置唯一来源为 `.workbench.yml` 顶层 `profile` 段（不在仓库根另建第二个 yaml 文件）
-- `src/merge.ts` 导出 `resolveProjectConfig({ workspaceSpec, rawProfile, localOverride?, projectKeyHash }): { workspace: ProjectWorkspaceSpec, profile: ProjectProfile }`：把 M0 `ProjectWorkspaceSpec`（工作区/池/bootstrap）与校验后的 `ProjectProfile`（`profile` 段）合并为统一只读视图；本地覆盖仅读 `~/.workbench/projects/<projectKeyHash>/project.yaml`（权限 0600），合并优先级为本地私有覆盖 > 仓库 `.workbench.yml`（其中敏感 secret 只能写 `secretRef`）；**安全硬规则**：本地/仓库配置不得通过合并悄悄把显式 `worktree`/`directory-pool` 降级为 `in-place-locked`（`in-place-locked` 必须在生效层显式声明）
+- `src/schema.ts` 导出 `ProjectProfileSchema` 与 `ProjectProfile` 类型（对应架构 §10.1 的 `ios/android/verification/accounts/deepLinks/hooks/limits/safety` 各节）；仓库配置唯一来源为 `.workstation.yml` 顶层 `profile` 段（不在仓库根另建第二个 yaml 文件）
+- `src/merge.ts` 导出 `resolveProjectConfig({ workspaceSpec, rawProfile, localOverride?, projectKeyHash }): { workspace: ProjectWorkspaceSpec, profile: ProjectProfile }`：把 M0 `ProjectWorkspaceSpec`（工作区/池/bootstrap）与校验后的 `ProjectProfile`（`profile` 段）合并为统一只读视图；本地覆盖仅读 `~/.workstation/projects/<projectKeyHash>/project.yaml`（权限 0600），合并优先级为本地私有覆盖 > 仓库 `.workstation.yml`（其中敏感 secret 只能写 `secretRef`）；**安全硬规则**：本地/仓库配置不得通过合并悄悄把显式 `worktree`/`directory-pool` 降级为 `in-place-locked`（`in-place-locked` 必须在生效层显式声明）
 
 **实施步骤**：
-1. `packages/project-profile/package.json`（name 固定 `"@wb/project-profile"`，exports 预声明 `./schema`、`./detect`、`./merge`、`./secrets`，dependencies 声明 `yaml`、`zod` 与 `@wb/contracts`，本任务自持 package.json 可合法声明 yaml）与 tsconfig.json；`src/merge.ts` 实现从仓库统一配置文件 **`.workbench.yml` 的 `profile` 段**读取原始对象（复用 `M0-WSM-02` 透传的 `profile` 字段），经 `src/schema.ts` 的 ProjectProfile Zod 严格校验后与本地覆盖合并 repo `.workbench.yml` 读取 + 本地 `~/.workbench/projects/<hash>/project.yaml` 覆盖合并（敏感项只允许本地覆盖）
+1. `packages/project-profile/package.json`（name 固定 `"@workstation/project-profile"`，exports 预声明 `./schema`、`./detect`、`./merge`、`./secrets`，dependencies 声明 `yaml`、`zod` 与 `@workstation/contracts`，本任务自持 package.json 可合法声明 yaml）与 tsconfig.json；`src/merge.ts` 实现从仓库统一配置文件 **`.workstation.yml` 的 `profile` 段**读取原始对象（复用 `M0-WSM-02` 透传的 `profile` 字段），经 `src/schema.ts` 的 ProjectProfile Zod 严格校验后与本地覆盖合并 repo `.workstation.yml` 读取 + 本地 `~/.workstation/projects/<hash>/project.yaml` 覆盖合并（敏感项只允许本地覆盖）
 2. 实现 Xcode `-list -json` 解析 workspace/schemes/targets 与 Gradle `settings.gradle(.kts)` 模块解析（可选执行 `./gradlew projects --console=plain` 只读探测并缓存）
-3. 实现 `workbench project init` 草稿生成函数：只写用户指定路径并预览差异，不自动覆盖已有配置
+3. 实现 `workstation project init` 草稿生成函数：只写用户指定路径并预览差异，不自动覆盖已有配置
 
 **测试要求**：
 - 带 flavor/多 scheme 的 fixture 解析正确
 - 探测缓存命中时不重复 spawn xcodebuild
 - 配置中含 `${ENV_VAR}` 或 secretRef 不在日志中泄露
-- `.workbench.yml` 的 `profile` 段与 `~/.workbench/projects/<hash>/project.yaml` 本地覆盖合并 round-trip；非法 profile 字段被 Zod 拒绝；覆盖层试图静默引入 in-place-locked 时按安全规则拒绝或要求显式确认；不存在对 `workbench.yaml` 旧文件名的读取
+- `.workstation.yml` 的 `profile` 段与 `~/.workstation/projects/<hash>/project.yaml` 本地覆盖合并 round-trip；非法 profile 字段被 Zod 拒绝；覆盖层试图静默引入 in-place-locked 时按安全规则拒绝或要求显式确认；不存在对 `workstation.yaml` 旧文件名的读取
 
 **验证命令**：
 
 ```bash
 pnpm exec vitest run packages/project-profile
-pnpm --filter @wb/project-profile exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/project-profile exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 配置受保护路径（Fastlane、签名配置）默认进入敏感审批清单
 
-### [M3-RST-01] Rust 独立 workspace 与 `wb-native-worker` sidecar 骨架 + TS 客户端熔断
+### [M3-RST-01] Rust 独立 workspace 与 `workstation-native-worker` sidecar 骨架 + TS 客户端熔断
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `native` · 里程碑内波次 `W0` · 全局最早波次 `W4`
-- **包**：`@wb/native-bridge`
+- **包**：`@workstation/native-bridge`
 - **依赖**：`M0-NAT-01`
-- **文件所有权**（禁止越界修改未列出文件）：`native/Cargo.toml`, `native/rust-toolchain.toml`, `native/crates/wb-native-worker/Cargo.toml`, `native/crates/wb-native-worker/src/main.rs`, `packages/native-bridge/src/sidecar-client.ts`, `packages/native-bridge/test/sidecar-client.test.ts`, `scripts/build-native.mjs`
+- **文件所有权**（禁止越界修改未列出文件）：`native/Cargo.toml`, `native/rust-toolchain.toml`, `native/crates/workstation-native-worker/Cargo.toml`, `native/crates/workstation-native-worker/src/main.rs`, `packages/native-bridge/src/sidecar-client.ts`, `packages/native-bridge/test/sidecar-client.test.ts`, `scripts/build-native.mjs`
 
 **目标与范围**：搭建独立于 Tern 的 stable Rust workspace（`members = ["crates/*"]` 自动收纳后续 crate，后续 Rust 任务不改 workspace Cargo.toml）与可强杀的 sidecar 进程通道。
 
@@ -154,7 +154,7 @@ pnpm --filter @wb/project-profile exec tsc -p tsconfig.json --noEmit
 
 ```bash
 node scripts/build-native.mjs --debug
-cargo test --manifest-path native/Cargo.toml -p wb-native-worker
+cargo test --manifest-path native/Cargo.toml -p workstation-native-worker
 pnpm exec vitest run packages/native-bridge/test/sidecar-client.test.ts
 ```
 
@@ -164,7 +164,7 @@ pnpm exec vitest run packages/native-bridge/test/sidecar-client.test.ts
 ### [M3-WSM-01] 非 worktree 隔离兜底：APFS/reflink CoW 快照与原地独占模式及路由选择器
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `workspace` · 里程碑内波次 `W0` · 全局最早波次 `W7`
-- **包**：`@wb/workspace`
+- **包**：`@workstation/workspace`
 - **依赖**：`M0-WSM-03`, `M0-LPB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/multi/reflink-adapter.ts`, `packages/workspace/src/multi/in-place-adapter.ts`, `packages/workspace/src/multi/provider-router.ts`, `packages/workspace/test/workspace-adapter-router.test.ts`
 
@@ -178,7 +178,7 @@ pnpm exec vitest run packages/native-bridge/test/sidecar-client.test.ts
 - `ReflinkSnapshotAdapter`：macOS 检测 APFS（`diskutil info` 或尝试小文件 `cp -c` clone 测试）用 `cp -Rc src dst`；Linux 用 `cp -a --reflink=auto`；不支持 CoW 文件系统默认拒绝超过 `maxNonCowBytes`（默认 8GB）的目录复制（报错建议改用 worktree 或显式提高阈值）
 - `.git` 指针安全检查（硬红线）：若源目录中某仓库的 `.git` 是**文件**（worktree gitdir 指针或 submodule gitdir 指针）而非目录，禁止直接 `cp -Rc` 后两个目录共用同一外部 gitdir/index！处理：① 普通子模块（gitdir 指向父仓 `.git/modules/...`）给出明确报错或回退为对该仓执行 git worktree 克隆独立索引；② 对 linked worktree 指针文件拒绝裸复制并回退到 worktree/reflink 重建 gitdir；实现 `assertSafeToCloneGitDir(repoDir)` 并在测试中覆盖
 - 副本内清理陈旧 `.git/index.lock`（仅当目标副本内该文件存在且确认非本进程创建时删除副本内的 lock，绝不碰原目录 lock），记录 `mode: "reflink"` 到 `BoundRepo`；隔离副本内首个 commit 前不强制改分支（已有完整独立 `.git` 目录，分支操作都在副本 `.git` 内发生，不污染原仓 refs）
-- `InPlaceLockedAdapter`：仅在 `isolationPolicy === "in-place-locked"` 显式配置时启用：通过 `LeaseCoordinator`（M0-LPB-01）申领 `kind: "in-place"`、`resourceKey: "in-place:<realpath>"`、`canonicalPath = realpathSync.native(projectRoot)` 的独占租约（复用 `001_core.sql` 预置的 `resource_leases` 表与部分唯一索引，带 fencingToken；**自动与所有目录池槽位及 project-root 租约做 realpath 祖先重叠互斥**——例如原地 `/Git` 与池槽位 `/Git/FutuClient2` 互斥）。其他任务遇到冲突进入有界排队或收到 `WORKTREE_BUSY`（路径重叠时 reasonCode `path_overlap`）。开始前把各仓当前 diff patch 与 `git bundle` HEAD/本地分支写入 CAS 与只新增备份 ref（`refs/workbench/backup/<task>/<ts>`），返回 `mode: "in-place"` 绑定；释放时先确认无本租约存活进程再释放租约
+- `InPlaceLockedAdapter`：仅在 `isolationPolicy === "in-place-locked"` 显式配置时启用：通过 `LeaseCoordinator`（M0-LPB-01）申领 `kind: "in-place"`、`resourceKey: "in-place:<realpath>"`、`canonicalPath = realpathSync.native(projectRoot)` 的独占租约（复用 `001_core.sql` 预置的 `resource_leases` 表与部分唯一索引，带 fencingToken；**自动与所有目录池槽位及 project-root 租约做 realpath 祖先重叠互斥**——例如原地 `/Git` 与池槽位 `/Git/FutuClient2` 互斥）。其他任务遇到冲突进入有界排队或收到 `WORKTREE_BUSY`（路径重叠时 reasonCode `path_overlap`）。开始前把各仓当前 diff patch 与 `git bundle` HEAD/本地分支写入 CAS 与只新增备份 ref（`refs/workstation/backup/<task>/<ts>`），返回 `mode: "in-place"` 绑定；释放时先确认无本租约存活进程再释放租约
 - `resolveWorkspaceAdapter({ spec, perRepoOverride? })` 纯函数路由返回判别联合计划（不 import 池实现，只输出策略计划）：显式 `directory-pool` → `{ strategy: "directory-pool", poolSelector: spec.pool ?? {} }`（交由 M1-LPB-01 `PoolWorkspaceProvider` 申领槽位，slot 内各仓 mode="pool"）；显式 `ftc-worktree` → `{ strategy: "ftc-worktree" }`（交由 M3-LPB-01 `FtcWorktreeProvider` 建壳仓 worktree 再 ftc 挂载子仓）；`single-git` 默认 `{ strategy: "worktree" }`（reflink 备选）；`multi-git` 默认 `{ strategy: "multi-worktree", perRepo: Record<repoId, RepoIsolationMode> }`（逐仓不可用时按 override 或自动 fallback 该仓为 reflink，形成**混合模式 WorkspaceSet**）；`repo-manifest` 若含 `.repo` 强绑定建议 reflink；显式 `in-place-locked` 返回 `{ strategy: "in-place-locked" }`
 
 **实施步骤**：
@@ -192,7 +192,7 @@ pnpm exec vitest run packages/native-bridge/test/sidecar-client.test.ts
 - `.git` 为含 `gitdir: /abs/...` 的指针文件时 assertSafeToCloneGitDir 抛安全错误且未发生复制
 - 并发 20 个请求 acquire 同一 projectRoot 的 in-place 锁：恰好 1 个成功，其余收到 WORKTREE_BUSY 或排队超时
 - 混合模式路由：multi-git 下某仓禁止 worktree 时返回该仓 reflink、其余 worktree 的混合计划
-- in-place 备份后原仓 HEAD 未移动、生成 refs/workbench/backup 前缀 ref 且不删任何未跟踪文件
+- in-place 备份后原仓 HEAD 未移动、生成 refs/workstation/backup 前缀 ref 且不删任何未跟踪文件
 - isolationPolicy 为 ftc-worktree / directory-pool 时 resolveWorkspaceAdapter 分别返回对应 strategy 计划
 - in-place 租约占住 `/Git` 时 `/Git/FutuClient2` 槽位租约被拒（反之亦然），而 `/Git/FutuClient1` 与 `/Git/FutuClient10` 互不阻塞
 
@@ -212,7 +212,7 @@ node scripts/check-import-boundaries.mjs
 ### [M3-FIX-01] 金丝雀测试 App fixtures：iOS SwiftUI 与 Android Compose/View 最小工程
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `test-fixtures` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`@workbench/root`
+- **包**：`@workstation/root`
 - **依赖**：`M3-CON-01`
 - **文件所有权**（禁止越界修改未列出文件）：`test-e2e/fixtures/toy-ios-app/**`, `test-e2e/fixtures/toy-android-app/**`, `scripts/fixtures/build-toys.mjs`
 
@@ -223,7 +223,7 @@ node scripts/check-import-boundaries.mjs
 - 不在测试 fixture 中要求真实后端网络服务
 
 **Interface / 不变量**：
-- iOS App（纯本地 SwiftUI 单 target App，`WBSettingsToy`）：含 `toggle_persist` 开关（UserDefaults 持久化）、`counter_increment` 计数器、`nav_detail` 按钮跳转显示固定文本 `DETAIL_OK`；启动参数 `-InjectBug <none|toggle_not_saved|label_wrong>` 可注入两种常见缺陷
+- iOS App（纯本地 SwiftUI 单 target App，`WorkstationSettingsToy`）：含 `toggle_persist` 开关（UserDefaults 持久化）、`counter_increment` 计数器、`nav_detail` 按钮跳转显示固定文本 `DETAIL_OK`；启动参数 `-InjectBug <none|toggle_not_saved|label_wrong>` 可注入两种常见缺陷
 - Android App（最小 Gradle 工程，若网络/Gradle 环境受限提供可离线或缓存构建的简单 Views 布局 Activity）：含 `toggle_persist`（SharedPreferences）、`label_status` 文本、`btn_go_detail`；同样支持 intent extra `injectBug`
 - `build-toys.mjs --ios` 用 `xcodebuild build -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO` 仅编译不启动模拟器，并输出 `.app` 路径；`--android` 编译 debug APK 并输出路径与 sha256
 
@@ -246,10 +246,10 @@ node scripts/fixtures/build-toys.mjs --ios
 - [ ] iOS fixture 在本机 Xcode 27.3 上模拟器通用目标构建成功（无需开发者签名团队）
 - [ ] fixture 编译不修改用户主仓库或全局 Xcode 配置
 
-### [M3-MTC-00] `@wb/mobile-toolchains` 包骨架与共享执行上下文
+### [M3-MTC-00] `@workstation/mobile-toolchains` 包骨架与共享执行上下文
 
 - **元信息**：规模 `S` · 优先级 `P0` · 测试层 `unit` · 工作流 `mobile-toolchain` · 里程碑内波次 `W1` · 全局最早波次 `W7`
-- **包**：`@wb/mobile-toolchains`
+- **包**：`@workstation/mobile-toolchains`
 - **依赖**：`M3-CON-01`, `M3-PRF-01`, `M3-JOB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/mobile-toolchains/package.json`, `packages/mobile-toolchains/tsconfig.json`, `packages/mobile-toolchains/src/types.ts`, `packages/mobile-toolchains/src/errors.ts`
 
@@ -272,7 +272,7 @@ node scripts/fixtures/build-toys.mjs --ios
 
 ```bash
 pnpm exec vitest run packages/mobile-toolchains --passWithNoTests
-pnpm --filter @wb/mobile-toolchains exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/mobile-toolchains exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -281,7 +281,7 @@ pnpm --filter @wb/mobile-toolchains exec tsc -p tsconfig.json --noEmit
 ### [M3-RST-02] Rust `cmd-guard`：`tree-sitter-bash` 命令 AST 分析库与 TS 差分安全测试
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `native` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`@wb/native-bridge`
+- **包**：`@workstation/native-bridge`
 - **依赖**：`M3-RST-01`
 - **文件所有权**（禁止越界修改未列出文件）：`native/crates/cmd-guard/**`, `packages/native-bridge/src/cmd-analyzer-rust.ts`, `packages/native-bridge/test/cmd-guard-fuzz.test.ts`
 
@@ -306,7 +306,7 @@ pnpm --filter @wb/mobile-toolchains exec tsc -p tsconfig.json --noEmit
 **验证命令**：
 
 ```bash
-cargo test --manifest-path native/Cargo.toml -p wb-cmd-guard
+cargo test --manifest-path native/Cargo.toml -p workstation-cmd-guard
 pnpm exec vitest run packages/native-bridge/test/cmd-guard-fuzz.test.ts
 ```
 
@@ -316,7 +316,7 @@ pnpm exec vitest run packages/native-bridge/test/cmd-guard-fuzz.test.ts
 ### [M3-RST-03] Rust `log-digest`：构建/测试/CI 大日志流式诊断提取与失败签名
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `native` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`@wb/native-bridge`
+- **包**：`@workstation/native-bridge`
 - **依赖**：`M3-RST-01`
 - **文件所有权**（禁止越界修改未列出文件）：`native/crates/log-digest/**`, `packages/native-bridge/src/log-digester-rust.ts`, `packages/native-bridge/test/log-digester-rust.test.ts`
 
@@ -341,7 +341,7 @@ pnpm exec vitest run packages/native-bridge/test/cmd-guard-fuzz.test.ts
 **验证命令**：
 
 ```bash
-cargo test --manifest-path native/Cargo.toml -p wb-log-digest
+cargo test --manifest-path native/Cargo.toml -p workstation-log-digest
 pnpm exec vitest run packages/native-bridge/test/log-digester-rust.test.ts
 ```
 
@@ -351,7 +351,7 @@ pnpm exec vitest run packages/native-bridge/test/log-digester-rust.test.ts
 ### [M3-RST-04] Rust `tree-hash`：并行 Git tree OID 计算与 `git write-tree` 一致性校验
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `native` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`@wb/native-bridge`
+- **包**：`@workstation/native-bridge`
 - **依赖**：`M3-RST-01`, `M0-WSM-01`
 - **文件所有权**（禁止越界修改未列出文件）：`native/crates/tree-hash/**`, `packages/native-bridge/src/tree-hasher-rust.ts`, `packages/native-bridge/test/tree-hasher-rust.test.ts`
 
@@ -375,7 +375,7 @@ pnpm exec vitest run packages/native-bridge/test/log-digester-rust.test.ts
 **验证命令**：
 
 ```bash
-cargo test --manifest-path native/Cargo.toml -p wb-tree-hash
+cargo test --manifest-path native/Cargo.toml -p workstation-tree-hash
 pnpm exec vitest run packages/native-bridge/test/tree-hasher-rust.test.ts
 ```
 
@@ -385,7 +385,7 @@ pnpm exec vitest run packages/native-bridge/test/tree-hasher-rust.test.ts
 ### [M3-STO-01] M3 统一迁移 `003_workflow_verification.sql`（设备/租约/证据/评审/工作流）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `storage` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`@wb/storage`
+- **包**：`@workstation/storage`
 - **依赖**：`M3-CON-01`, `M0-STO-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/storage/migrations/003_workflow_verification.sql`, `packages/storage/test/migration-003.test.ts`
 
@@ -393,7 +393,7 @@ pnpm exec vitest run packages/native-bridge/test/tree-hasher-rust.test.ts
 
 **Interface / 不变量**：
 - 表清单：`devices`、`device_leases`（含 fencing_token、heartbeat_at、expires_at、state，带部分唯一索引同 device 最多一条 active/releasing 租约）、`verification_evidence`、`review_findings`（UNIQUE(task_id, dedupe_key)）、`workflow_runs`、`workflow_node_attempts`、`workflow_timers`、`workflow_outputs`
-- `device_leases` 记录 `owned_by_workbench_snapshot`（租约时刻归属快照，防止配置中途变化导致误擦非 WB 设备）
+- `device_leases` 记录 `owned_by_workstation_snapshot`（租约时刻归属快照，防止配置中途变化导致误擦非 WS 设备）
 
 **实施步骤**：
 1. 编写 `003_workflow_verification.sql`：全部外键指向 001/002 已存在表或使用稳定逻辑 id，索引覆盖调度热查询
@@ -414,22 +414,22 @@ pnpm exec vitest run packages/storage/test/migration-003.test.ts packages/storag
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 迁移后 `PRAGMA foreign_key_check` 与 `integrity_check` 全部通过
 
-### [M3-UID-01] `@wb/ui-driver` Seam 接口、能力预检与输出规范化
+### [M3-UID-01] `@workstation/ui-driver` Seam 接口、能力预检与输出规范化
 
 - **元信息**：规模 `S` · 优先级 `P0` · 测试层 `unit` · 工作流 `ui-driver` · 里程碑内波次 `W1` · 全局最早波次 `W7`
-- **包**：`@wb/ui-driver`
+- **包**：`@workstation/ui-driver`
 - **依赖**：`M3-CON-01`, `M3-JOB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/ui-driver/package.json`, `packages/ui-driver/tsconfig.json`, `packages/ui-driver/src/types.ts`, `packages/ui-driver/src/capability-guard.ts`, `packages/ui-driver/src/normalize.ts`, `packages/ui-driver/test/normalize.test.ts`
 
-**目标与范围**：定义包内 `UiDriver` Interface（契约类型引用 `@wb/contracts`，不依赖 `devices` 实现包），并提供能力预检、动作规范化、控制字符清理与坐标单位转换。
+**目标与范围**：定义包内 `UiDriver` Interface（契约类型引用 `@workstation/contracts`，不依赖 `devices` 实现包），并提供能力预检、动作规范化、控制字符清理与坐标单位转换。
 
 **Interface / 不变量**：
-- `UiDriver { kind; supports(target: DeviceTarget): boolean; observe(lease, opts?); act(lease, action, opts?); capture(lease, kind, opts?); setCondition?(lease, condition) }`（lease 结构含 platform/kind/nativeId/ownedByWorkbench/fencingToken）
+- `UiDriver { kind; supports(target: DeviceTarget): boolean; observe(lease, opts?); act(lease, action, opts?); capture(lease, kind, opts?); setCondition?(lease, condition) }`（lease 结构含 platform/kind/nativeId/ownedByWorkstation/fencingToken）
 - `assertActionSupported(target.capabilities, action)`：对不支持能力立即抛 `UNSUPPORTED_CAPABILITY` 结构化错误（不发任何设备命令）
 - `normalizeLabel(s)` 去零宽/控制符；`pointsFromFrame` 只使用 `describe-ui` screen width/height 的 device points，不做像素直除
 
 **实施步骤**：
-1. 写 package.json（依赖 `@wb/contracts`、zod，不依赖 `@wb/devices` 实现包）
+1. 写 package.json（依赖 `@workstation/contracts`、zod，不依赖 `@workstation/devices` 实现包）
 2. 实现 `UiDriver` 类型、lease 结构交叉校验（每个 act/observe 核对 lease 未过期/有效且 nativeId 匹配目标设备）与防误操作守卫
 3. 实现文本输出大小上限与重复空白压缩（默认 outline ≤12KB）
 
@@ -444,14 +444,14 @@ pnpm exec vitest run packages/ui-driver/test/normalize.test.ts
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] 包 `package.json` 不依赖 `@wb/devices`（只依赖 contracts），保证兄弟包并行合入互不影响
+- [ ] 包 `package.json` 不依赖 `@workstation/devices`（只依赖 contracts），保证兄弟包并行合入互不影响
 
 ## 波次 W2（本波次可并行任务数：10）
 
 ### [M3-AND-01] Android Gradle 构建/单测、APK 解析与按 PID logcat 采集器
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `mobile-toolchain` · 里程碑内波次 `W2` · 全局最早波次 `W8`
-- **包**：`@wb/mobile-toolchains`
+- **包**：`@workstation/mobile-toolchains`
 - **依赖**：`M3-MTC-00`, `M3-JOB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/mobile-toolchains/src/android/gradle.ts`, `packages/mobile-toolchains/src/android/junit.ts`, `packages/mobile-toolchains/src/android/apk-logcat.ts`, `packages/mobile-toolchains/test/android-gradle.test.ts`, `packages/mobile-toolchains/fixtures-android/**`
 
@@ -482,27 +482,27 @@ pnpm exec vitest run packages/mobile-toolchains/test/android-gradle.test.ts
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 所有 adb 命令都强制包含 `-s <serial>` 参数，不存在裸 `adb install/logcat`
 
-### [M3-DEV-01] `@wb/devices` 库存采集、能力矩阵与设备/租约仓储
+### [M3-DEV-01] `@workstation/devices` 库存采集、能力矩阵与设备/租约仓储
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `devices` · 里程碑内波次 `W2` · 全局最早波次 `W6`
-- **包**：`@wb/devices`
+- **包**：`@workstation/devices`
 - **依赖**：`M3-STO-01`, `M3-CON-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/devices/package.json`, `packages/devices/tsconfig.json`, `packages/devices/src/inventory.ts`, `packages/devices/src/capabilities.ts`, `packages/devices/src/device-repo.ts`, `packages/devices/test/inventory.test.ts`
 
-**目标与范围**：实现设备统一视图与 DB 仓储，综合 `xcrun simctl`、`baguette list --json`、`adb devices -l` 与 `emulator -list-avds` 的只读信息并保守标记 `ownedByWorkbench`。
+**目标与范围**：实现设备统一视图与 DB 仓储，综合 `xcrun simctl`、`baguette list --json`、`adb devices -l` 与 `emulator -list-avds` 的只读信息并保守标记 `ownedByWorkstation`。
 
 **Interface / 不变量**：
-- `collectInventory(ports): Promise<DeviceTarget[]>`：输出 `platform, kind, nativeId, name, osVersion, runtimeOrImage, modelIdentifier, ownedByWorkbench, poolId, capabilities`
-- `ownedByWorkbench` **仅当**设备名以受管前缀 `WB-`（iOS 模拟器）或 `wb_`（Android AVD）开头 **且** 记录在本工作台创建的 `devices` 表时才为 `true`（名字像但非本工作台创建的也 false！）
+- `collectInventory(ports): Promise<DeviceTarget[]>`：输出 `platform, kind, nativeId, name, osVersion, runtimeOrImage, modelIdentifier, ownedByWorkstation, poolId, capabilities`
+- `ownedByWorkstation` **仅当**设备名以受管前缀 `WS-`（iOS 模拟器）或 `ws_`（Android AVD）开头 **且** 记录在本工作台创建的 `devices` 表时才为 `true`（名字像但非本工作台创建的也 false！）
 - `DeviceRepo` 提供 upsertInventory、findById、markState（clean/dirty/quarantined/offline）查询，不执行任何设备命令
 
 **实施步骤**：
-1. 写 package.json（deps 仅 `@wb/contracts` 与 zod）与 tsconfig
+1. 写 package.json（deps 仅 `@workstation/contracts` 与 zod）与 tsconfig
 2. 实现四种只读探测命令的解析器（命令不存在或超时时跳过对应来源并记 partial 警告，不让整体崩溃）
 3. 实现能力矩阵计算（结合架构 §10.5 真机与模拟器限制：kind='physical' 的 iOS 默认限制 buttons/keys/lifecycle，`tapLabelMode` 标 touch fallback）
 
 **测试要求**：
-- 同名 `WB-fake` 但不在本工作台 DB 创建表中的设备 `ownedByWorkbench=false`
+- 同名 `Workstation-fake` 但不在本工作台 DB 创建表中的设备 `ownedByWorkstation=false`
 - adb 不在 PATH 时 iOS 库存仍能返回
 - 物理 iPhone 的 capabilities 不含 hardwareButtons/appDataReset
 
@@ -510,16 +510,16 @@ pnpm exec vitest run packages/mobile-toolchains/test/android-gradle.test.ts
 
 ```bash
 pnpm exec vitest run packages/devices/test/inventory.test.ts
-pnpm --filter @wb/devices exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/devices exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 库存采集只读：测试用 spy 断言发出的命令里没有 boot/erase/install/delete/pm clear
 
-### [M3-EVD-01] `@wb/verification` Evidence 仓储、`GateEvaluator` 公式与验收防作弊守卫
+### [M3-EVD-01] `@workstation/verification` Evidence 仓储、`GateEvaluator` 公式与验收防作弊守卫
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `verification` · 里程碑内波次 `W2` · 全局最早波次 `W6`
-- **包**：`@wb/verification`
+- **包**：`@workstation/verification`
 - **依赖**：`M3-STO-01`, `M3-CON-01`, `M0-WSM-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/verification/package.json`, `packages/verification/tsconfig.json`, `packages/verification/src/evidence-repo.ts`, `packages/verification/src/gate-evaluator.ts`, `packages/verification/src/anti-cheat.ts`, `packages/verification/src/failure-classify.ts`, `packages/verification/test/gate-anti-cheat.test.ts`
 
@@ -532,7 +532,7 @@ pnpm --filter @wb/devices exec tsc -p tsconfig.json --noEmit
 - `classifyFailure(facts)` 输出 `product_fail | infrastructure_error | inconclusive` 与理由码（模拟器掉线/boot 超时/XPC 连接错误→infra；测试断言/app crash→product；unknown→inconclusive）
 
 **实施步骤**：
-1. 写 verification `package.json`（只依赖 `@wb/contracts` 与 zod；`workspace` 通过结构化 port 参数传入，不写 workspace 依赖！）
+1. 写 verification `package.json`（只依赖 `@workstation/contracts` 与 zod；`workspace` 通过结构化 port 参数传入，不写 workspace 依赖！）
 2. 实现证据查询最新一条按 `(workUnit, gateId, treeHash)` 匹配与 stale 标记
 3. 实现 glob 匹配保护路径（支持 `**`）与三分类规则表（保留规则命中证据片段）
 
@@ -554,7 +554,7 @@ pnpm exec vitest run packages/verification/test/gate-anti-cheat.test.ts
 ### [M3-IOS-01] iOS `xcodebuild` 构建与测试调用构造器、独立 DerivedData 与产物指纹
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `mobile-toolchain` · 里程碑内波次 `W2` · 全局最早波次 `W8`
-- **包**：`@wb/mobile-toolchains`
+- **包**：`@workstation/mobile-toolchains`
 - **依赖**：`M3-MTC-00`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/mobile-toolchains/src/ios/build.ts`, `packages/mobile-toolchains/src/ios/test.ts`, `packages/mobile-toolchains/src/ios/artifacts.ts`, `packages/mobile-toolchains/test/ios-build.test.ts`
 
@@ -587,7 +587,7 @@ pnpm exec vitest run packages/mobile-toolchains/test/ios-build.test.ts
 ### [M3-IOS-02] `.xcresult` 解析、测试附件提取与崩溃 `.ips` 报告解析
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `mobile-toolchain` · 里程碑内波次 `W2` · 全局最早波次 `W8`
-- **包**：`@wb/mobile-toolchains`
+- **包**：`@workstation/mobile-toolchains`
 - **依赖**：`M3-MTC-00`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/mobile-toolchains/src/ios/xcresult.ts`, `packages/mobile-toolchains/src/ios/crash-ips.ts`, `packages/mobile-toolchains/test/ios-results.test.ts`, `packages/mobile-toolchains/fixtures-ios/**`
 
@@ -620,7 +620,7 @@ pnpm exec vitest run packages/mobile-toolchains/test/ios-results.test.ts
 ### [M3-UID-02] `BaguetteDriver`：iOS Simulator 深度驱动与环境条件模拟
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `contract` · 工作流 `ui-driver` · 里程碑内波次 `W2` · 全局最早波次 `W8`
-- **包**：`@wb/ui-driver`
+- **包**：`@workstation/ui-driver`
 - **依赖**：`M3-UID-01`, `M3-JOB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/ui-driver/src/baguette-driver.ts`, `packages/ui-driver/src/baguette-session.ts`, `packages/ui-driver/src/baguette-map.ts`, `packages/ui-driver/test/baguette-driver.test.ts`, `packages/ui-driver/test-fixtures/baguette/**`
 
@@ -660,7 +660,7 @@ pnpm exec vitest run packages/ui-driver/test/baguette-driver.test.ts
 ### [M3-UID-03] `SimUseDriver`：跨 iOS/Android 统一驱动、编号失效与崩溃感知
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `contract` · 工作流 `ui-driver` · 里程碑内波次 `W2` · 全局最早波次 `W8`
-- **包**：`@wb/ui-driver`
+- **包**：`@workstation/ui-driver`
 - **依赖**：`M3-UID-01`, `M3-JOB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/ui-driver/src/sim-use-driver.ts`, `packages/ui-driver/src/sim-use-outline.ts`, `packages/ui-driver/src/sim-use-session.ts`, `packages/ui-driver/test/sim-use-driver.test.ts`, `packages/ui-driver/test-fixtures/sim-use/**`
 
@@ -697,10 +697,10 @@ pnpm exec vitest run packages/ui-driver/test/sim-use-driver.test.ts
 - [ ] 动作与等待封装（tap @N/#id/--label、--expect/--expect-gone、wait --label/--absent、scroll --until、type/paste、launch/install/terminate）
 - [ ] 安全停止规则：`PROCESS DISAPPEARED`/`CRASH DIALOG DETECTED` 立即停止并返回 crash_detected；`sent, no change`/`result unknown` 后先 ui 不盲重试；录屏 SIGTERM 停止
 
-### [M3-WFL-01] `@wb/workflow` IR Schema、编译与静态安全校验器
+### [M3-WFL-01] `@workstation/workflow` IR Schema、编译与静态安全校验器
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `workflow` · 里程碑内波次 `W2` · 全局最早波次 `W6`
-- **包**：`@wb/workflow`
+- **包**：`@workstation/workflow`
 - **依赖**：`M3-CON-01`, `M3-STO-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workflow/package.json`, `packages/workflow/tsconfig.json`, `packages/workflow/src/ir.ts`, `packages/workflow/src/validate.ts`, `packages/workflow/test/ir-validate.test.ts`
 
@@ -712,7 +712,7 @@ pnpm exec vitest run packages/ui-driver/test/sim-use-driver.test.ts
 - 节点标识唯一、dependsOn/next 引用存在、subgraph 引用无递归自包含
 
 **实施步骤**：
-1. 写 package.json（deps 仅 `@wb/contracts`、zod，避免引用尚未实现的兄弟包）与 tsconfig
+1. 写 package.json（deps 仅 `@workstation/contracts`、zod，避免引用尚未实现的兄弟包）与 tsconfig
 2. 实现 IR Zod schema 与静态图遍历校验（Tarjan SCC 检测所有环，验证每个环上至少一个节点带循环上限）
 3. 实现 fan_out/join 结构配对校验（join 必须有对应的 fanOutId 或显式上游集合）
 
@@ -733,14 +733,14 @@ pnpm exec vitest run packages/workflow/test/ir-validate.test.ts
 ### [M3-RST-05] Sidecar 方法路由接线与 `native-bridge` 自动降级复合实现
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `native` · 里程碑内波次 `W2` · 全局最早波次 `W6`
-- **包**：`@wb/native-bridge`
+- **包**：`@workstation/native-bridge`
 - **依赖**：`M3-RST-02`, `M3-RST-03`, `M3-RST-04`
-- **文件所有权**（禁止越界修改未列出文件）：`native/crates/wb-native-worker/src/main.rs`, `native/crates/wb-native-worker/src/dispatch.rs`, `native/crates/wb-native-worker/Cargo.toml`, `packages/native-bridge/src/composite.ts`, `packages/native-bridge/test/composite.test.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`native/crates/workstation-native-worker/src/main.rs`, `native/crates/workstation-native-worker/src/dispatch.rs`, `native/crates/workstation-native-worker/Cargo.toml`, `packages/native-bridge/src/composite.ts`, `packages/native-bridge/test/composite.test.ts`
 
-**目标与范围**：把三个 Rust 库 crate 注册进 `wb-native-worker` 的 dispatch 表，并在 TS 侧提供统一 `NativeBridge` 自动选择 Rust 加速、故障时透明回退 TS fallback。
+**目标与范围**：把三个 Rust 库 crate 注册进 `workstation-native-worker` 的 dispatch 表，并在 TS 侧提供统一 `NativeBridge` 自动选择 Rust 加速、故障时透明回退 TS fallback。
 
 **Interface / 不变量**：
-- `WB_NATIVE_ACCELERATION` 环境变量模式：`auto`（默认：有编译好的 sidecar 就用，失败熔断回 TS）、`required`（缺 Rust 或熔断时明确报错不静默降级，用于基准验证 Rust 真在跑）、`off`（纯 TS）
+- `WORKSTATION_NATIVE_ACCELERATION` 环境变量模式：`auto`（默认：有编译好的 sidecar 就用，失败熔断回 TS）、`required`（缺 Rust 或熔断时明确报错不静默降级，用于基准验证 Rust 真在跑）、`off`（纯 TS）
 - `dispatch.rs` match 方法名：`cmd.analyze`、`log.digestFile`、`tree.compute`（+ 原有 `ping`/`version`），调用对应 crate 的 `handle`
 - 各方法响应中附 `_engine: 'rust' | 'ts-fallback'` 与耗时，便于观测加速生效率和 fallback 比例
 
@@ -757,8 +757,8 @@ pnpm exec vitest run packages/workflow/test/ir-validate.test.ts
 **验证命令**：
 
 ```bash
-cargo test --manifest-path native/Cargo.toml -p wb-native-worker
-WB_NATIVE_ACCELERATION=required pnpm exec vitest run packages/native-bridge/test/composite.test.ts
+cargo test --manifest-path native/Cargo.toml -p workstation-native-worker
+WORKSTATION_NATIVE_ACCELERATION=required pnpm exec vitest run packages/native-bridge/test/composite.test.ts
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -767,10 +767,10 @@ WB_NATIVE_ACCELERATION=required pnpm exec vitest run packages/native-bridge/test
 ### [M3-UID-04] `MaestroFlowRunner`：确定性 YAML 回归流程 Adapter（P1）
 
 - **元信息**：规模 `S` · 优先级 `P1` · 测试层 `unit` · 工作流 `ui-driver` · 里程碑内波次 `W2` · 全局最早波次 `W8`
-- **包**：`@wb/ui-driver`
+- **包**：`@workstation/ui-driver`
 - **依赖**：`M3-UID-01`, `M3-JOB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/ui-driver/src/maestro-driver.ts`, `packages/ui-driver/src/maestro-flow.ts`, `packages/ui-driver/test/maestro-driver.test.ts`
-- **Feature Flag / 回滚开关**：`WB_MAESTRO_ADAPTER=on`
+- **Feature Flag / 回滚开关**：`WORKSTATION_MAESTRO_ADAPTER=on`
 
 **目标与范围**：为固定 smoke 回归场景提供 Maestro flow 执行支持：YAML flow 静态白名单校验、通过 JobRunner 运行并收集 JUnit/截图产物。
 
@@ -801,7 +801,7 @@ pnpm exec vitest run packages/ui-driver/test/maestro-driver.test.ts
 ### [M3-DEV-02] 设备租约 Broker（原子领取、fencing、心跳与恢复隔离）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `devices` · 里程碑内波次 `W3` · 全局最早波次 `W7`
-- **包**：`@wb/devices`
+- **包**：`@workstation/devices`
 - **依赖**：`M3-DEV-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/devices/src/leases.ts`, `packages/devices/src/scheduler.ts`, `packages/devices/src/reconciler.ts`, `packages/devices/test/leases.test.ts`
 
@@ -809,7 +809,7 @@ pnpm exec vitest run packages/ui-driver/test/maestro-driver.test.ts
 
 **Interface / 不变量**：
 - `DeviceBroker` Port（供 verification 通过结构化接口依赖）：`acquire({requirement, owner, ttlMs}): Promise<DeviceLease> | 等待票据`、`heartbeat(leaseId, fencingToken)`、`release(leaseId, {finalState})`、`quarantine(deviceId, reason)`
-- 每次 acquire 在事务中递增设备级 fencing token，返回的 lease 携带 `{leaseId, deviceId, nativeId, fencingToken, ownedByWorkbench, cleanupPolicy}`
+- 每次 acquire 在事务中递增设备级 fencing token，返回的 lease 携带 `{leaseId, deviceId, nativeId, fencingToken, ownedByWorkstation, cleanupPolicy}`
 - `reconcile()` 处理心跳过期的租约：不盲目擦设备，先检查 owner 进程/活跃 Job 是否仍引用，再标 `releasing` 交清理器处理
 
 **实施步骤**：
@@ -834,7 +834,7 @@ pnpm exec vitest run packages/devices/test/leases.test.ts
 ### [M3-EVD-02] `MobileVerifier` 流水线执行器（租约→清理→条件→安装→场景→回收）
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `contract` · 工作流 `verification` · 里程碑内波次 `W3` · 全局最早波次 `W9`
-- **包**：`@wb/verification`
+- **包**：`@workstation/verification`
 - **依赖**：`M3-EVD-01`, `M3-UID-01`, `M3-DEV-01`, `M3-IOS-01`, `M3-IOS-02`, `M3-AND-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/verification/src/mobile-runner.ts`, `packages/verification/src/scenario-exec.ts`, `packages/verification/src/lease-lifecycle.ts`, `packages/verification/src/ports.ts`, `packages/verification/test/mobile-runner.test.ts`
 
@@ -842,7 +842,7 @@ pnpm exec vitest run packages/devices/test/leases.test.ts
 
 **Interface / 不变量**：
 - `runMobileVerification(spec: MobileVerifySpec, deps: MobileVerifierDeps): Promise<VerificationEvidence[]>`（`deps` 全部通过构造函数/参数传入 Port）
-- 严格顺序：`acquire lease` → 校验 `ownedByWorkbench` 与清理策略 → L1/L2 reset → `setCondition`（arm）→ `install`（核对 app/apk build hash）→ `launch`（relaunch）→ 逐场景执行 → 收集最终截图/log/crash → `release`
+- 严格顺序：`acquire lease` → 校验 `ownedByWorkstation` 与清理策略 → L1/L2 reset → `setCondition`（arm）→ `install`（核对 app/apk build hash）→ `launch`（relaunch）→ 逐场景执行 → 收集最终截图/log/crash → `release`
 - 每个 UI 场景启动前已存有书面 `successCriteria`（预期 label/值/文本或人工确认截图标准）
 
 **实施步骤**：
@@ -874,11 +874,11 @@ pnpm exec vitest run packages/verification/test/mobile-runner.test.ts
 ### [M3-WFL-02] 纯状态机 `WorkflowDirector`：迁移、fan-out/join、持久计时器与 attempt 记录
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `unit` · 工作流 `workflow` · 里程碑内波次 `W3` · 全局最早波次 `W7`
-- **包**：`@wb/workflow`
+- **包**：`@workstation/workflow`
 - **依赖**：`M3-WFL-01`, `M3-STO-01`, `M0-KRN-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workflow/src/director.ts`, `packages/workflow/src/transitions.ts`, `packages/workflow/src/timers.ts`, `packages/workflow/src/run-repo.ts`, `packages/workflow/test/director.test.ts`, `packages/workflow/test/fanout-join.test.ts`
 
-**目标与范围**：实现 Workbench 自己的单 run 内可并行 DAG 工作流状态机（与 Kernel 协作持久化，所有决策纯函数可重放）。
+**目标与范围**：实现 Workstation 自己的单 run 内可并行 DAG 工作流状态机（与 Kernel 协作持久化，所有决策纯函数可重放）。
 
 **Interface / 不变量**：
 - `WorkflowDirector` 纯核 `decideTransition(runState, input: DirectorInput, now): {nextState, effects: DirectorEffect[], timers: TimerOp[]}`
@@ -913,7 +913,7 @@ pnpm exec vitest run packages/workflow/test/director.test.ts packages/workflow/t
 ### [M3-WFL-03] `YieldGovernor`、根预算账本与无进展停滞检测（L1–L4 干预阶梯）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `workflow` · 里程碑内波次 `W3` · 全局最早波次 `W7`
-- **包**：`@wb/workflow`
+- **包**：`@workstation/workflow`
 - **依赖**：`M3-WFL-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workflow/src/yield-governor.ts`, `packages/workflow/src/budget-ledger.ts`, `packages/workflow/src/stagnation.ts`, `packages/workflow/src/repair-ladder.ts`, `packages/workflow/test/yield-stagnation.test.ts`, `packages/workflow/test/budget-ledger.test.ts`
 
@@ -947,7 +947,7 @@ pnpm exec vitest run packages/workflow/test/yield-stagnation.test.ts packages/wo
 ### [M3-EVD-04] 移动验证智能分诊：结合日志摘要与树状态识别 flaky / infra / product
 
 - **元信息**：规模 `S` · 优先级 `P1` · 测试层 `unit` · 工作流 `verification` · 里程碑内波次 `W3` · 全局最早波次 `W7`
-- **包**：`@wb/verification`
+- **包**：`@workstation/verification`
 - **依赖**：`M3-EVD-01`, `M0-NAT-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/verification/src/triage.ts`, `packages/verification/test/triage.test.ts`
 
@@ -979,10 +979,10 @@ pnpm exec vitest run packages/verification/test/triage.test.ts
 ### [M3-OMP-01] omp 原生 `goal` 阶段与显式 Plan→Approve→Execute 阶段执行器
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `runtime-omp` · 里程碑内波次 `W3` · 全局最早波次 `W7`
-- **包**：`@wb/runtime-omp`
+- **包**：`@workstation/runtime-omp`
 - **依赖**：`M0-OMP-03`, `M3-WFL-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/runtime-omp/src/goal-phase.ts`, `packages/runtime-omp/src/plan-phase.ts`, `packages/runtime-omp/test/goal-plan-phase.test.ts`
-- **Feature Flag / 回滚开关**：`WB_OMP_NATIVE_GOAL=off_by_default`
+- **Feature Flag / 回滚开关**：`WORKSTATION_OMP_NATIVE_GOAL=off_by_default`
 
 **目标与范围**：提供两个可选的高阶阶段封装供 Workflow 调用：① 单 binding 原生 `goal`（带 token_budget 和 RPC continuation overlay）② 显式 Plan mode → 产出 artifact 计划 → Approve 执行。
 
@@ -1011,27 +1011,27 @@ pnpm exec vitest run packages/runtime-omp/test/goal-plan-phase.test.ts
 
 ## 波次 W4（本波次可并行任务数：5）
 
-### [M3-DEV-03] iOS WB 专用模拟器池与 L1/L2/L3 清理策略
+### [M3-DEV-03] iOS WS 专用模拟器池与 L1/L2/L3 清理策略
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `devices` · 里程碑内波次 `W4` · 全局最早波次 `W8`
-- **包**：`@wb/devices`
+- **包**：`@workstation/devices`
 - **依赖**：`M3-DEV-01`, `M3-DEV-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/devices/src/ios-pool.ts`, `packages/devices/src/cleanup-ios.ts`, `packages/devices/test/ios-pool.test.ts`
 
-**目标与范围**：实现 `WB-*` 模拟器池的创建、克隆/快照式复位与隔离清理器，所有破坏性命令前强制双重检查 `ownedByWorkbench` 与精确 UDID。
+**目标与范围**：实现 `WS-*` 模拟器池的创建、克隆/快照式复位与隔离清理器，所有破坏性命令前强制双重检查 `ownedByWorkstation` 与精确 UDID。
 
 **Interface / 不变量**：
-- `IosPool.provision({poolSpec, count})`：用 `xcrun simctl create <WB-name> <deviceType> <runtime>` 创建并登记 DB；可选从已关机的干净模板 `simctl clone` 加速预热
-- `cleanupIosDevice({lease, mode:'L1'|'L2', targetBundleIds})`：L1 终止目标 app + 对 WB 设备卸载重装目标 bundle 或 baguette defaults 清理；L2 对 `ownedByWorkbench && 快照持有租约` 执行关机/`simctl erase`（仅显式允许时）或回滚干净克隆
-- `verifyWbDeviceForDestructiveAction(deviceRow, lease)` 三道检查：`ownedByWorkbench===true`、名字前缀 `WB-`、active 租约属于当前 leaseId 与 fencingToken
+- `IosPool.provision({poolSpec, count})`：用 `xcrun simctl create <Workstation-name> <deviceType> <runtime>` 创建并登记 DB；可选从已关机的干净模板 `simctl clone` 加速预热
+- `cleanupIosDevice({lease, mode:'L1'|'L2', targetBundleIds})`：L1 终止目标 app + 对 WS 设备卸载重装目标 bundle 或 baguette defaults 清理；L2 对 `ownedByWorkstation && 快照持有租约` 执行关机/`simctl erase`（仅显式允许时）或回滚干净克隆
+- `verifyWbDeviceForDestructiveAction(deviceRow, lease)` 三道检查：`ownedByWorkstation===true`、名字前缀 `WS-`、active 租约属于当前 leaseId 与 fencingToken
 
 **实施步骤**：
-1. 实现命令执行端口（可注入 fake command runner 做大量单测，真实集成测试只对自己创建的 WB 设备跑）
+1. 实现命令执行端口（可注入 fake command runner 做大量单测，真实集成测试只对自己创建的 WS 设备跑）
 2. 实现池容量上限与 boot 并发限制（默认同时 boot 数受限如 ≤3，防 CPU/RAM 峰值）
 3. 实现设备健康检查（boot status + baguette describe-ui 超时探测）失败时自动标记 quarantine 并异步重建替换
 
 **测试要求**：
-- 非 WB 设备或他人租约设备传入 erase 请求时在 spawn 前抛错（命令 spy 断言 0 次 erase）
+- 非 WS 设备或他人租约设备传入 erase 请求时在 spawn 前抛错（命令 spy 断言 0 次 erase）
 - L1 清理只终止/清理 `targetBundleIds` 白名单内包名
 - 池创建重名冲突自动换后缀不报错
 
@@ -1044,22 +1044,22 @@ pnpm exec vitest run packages/devices/test/ios-pool.test.ts
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 代码中所有 `simctl erase/shutdown/delete` 调用点必经 `verifyWbDeviceForDestructiveAction`（静态扫描辅助测试断言）
 
-### [M3-DEV-04] Android `wb_*` AVD 池、端口隔离与快照/清理管理
+### [M3-DEV-04] Android `ws_*` AVD 池、端口隔离与快照/清理管理
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `devices` · 里程碑内波次 `W4` · 全局最早波次 `W8`
-- **包**：`@wb/devices`
+- **包**：`@workstation/devices`
 - **依赖**：`M3-DEV-01`, `M3-DEV-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/devices/src/android-pool.ts`, `packages/devices/src/cleanup-android.ts`, `packages/devices/test/android-pool.test.ts`
 
 **目标与范围**：实现 Android AVD 池创建、独立端口与 `ANDROID_AVD_HOME`/data 隔离、干净 snapshot 复位与 quarantine。
 
 **Interface / 不变量**：
-- `AndroidPool.provision({avdSpec, indices})`：AVD 名 `wb_<pool>_<idx>`，固定端口 `basePort + idx*2`（端口校验 5554–5682 偶数 console 端口）与独立 AVD 存储路径
-- 启动参数数组含 `-port <port> -no-window?`（按 pool 配置）`-no-audio -no-boot-anim -gpu ... -no-snapshot-save` 或命名干净快照 `-snapshot wb_clean`；每个启动子进程写入 `managed_processes`
-- `cleanupAndroidDevice`：L1 `adb -s <serial> shell pm clear <targetDebugPkg>`（仅目标包白名单、仅 `ownedByWorkbench` 或显式授权）与模拟器输入初始化状态检查
+- `AndroidPool.provision({avdSpec, indices})`：AVD 名 `ws_<pool>_<idx>`，固定端口 `basePort + idx*2`（端口校验 5554–5682 偶数 console 端口）与独立 AVD 存储路径
+- 启动参数数组含 `-port <port> -no-window?`（按 pool 配置）`-no-audio -no-boot-anim -gpu ... -no-snapshot-save` 或命名干净快照 `-snapshot workstation_clean`；每个启动子进程写入 `managed_processes`
+- `cleanupAndroidDevice`：L1 `adb -s <serial> shell pm clear <targetDebugPkg>`（仅目标包白名单、仅 `ownedByWorkstation` 或显式授权）与模拟器输入初始化状态检查
 
 **实施步骤**：
-1. 实现 `avdmanager`/`sdkmanager` 只读定位与 `avdmanager create avd` argv（不交互输入时 stdin 给明确 `no` 或 `--force` 仅限 WB 命名空间新建路径）
+1. 实现 `avdmanager`/`sdkmanager` 只读定位与 `avdmanager create avd` argv（不交互输入时 stdin 给明确 `no` 或 `--force` 仅限 WS 命名空间新建路径）
 2. 实现 emulator 进程启动与 `adb -s emulator-<port> wait-for-device` + `sys.boot_completed=1` 有界轮询（用 Clock 不 sleep 死等）
 3. 实现清理与端口回收（进程退出后才释放端口池位）
 
@@ -1080,7 +1080,7 @@ pnpm exec vitest run packages/devices/test/android-pool.test.ts
 ### [M3-EVD-03] 受控移动验证 Agent 工具集、Verifier Profile 与 EvidencePack HTML 报告
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `verification` · 里程碑内波次 `W4` · 全局最早波次 `W10`
-- **包**：`@wb/verification`
+- **包**：`@workstation/verification`
 - **依赖**：`M3-EVD-02`, `M1-TGW-01`, `M3-UID-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/verification/src/ui-tools.ts`, `packages/verification/src/ui-agent-profile.ts`, `packages/verification/src/evidence-pack.ts`, `packages/verification/config/agent-profiles/ui-verifier.json`, `packages/verification/test/ui-tools-pack.test.ts`
 
@@ -1110,28 +1110,28 @@ pnpm exec vitest run packages/verification/test/ui-tools-pack.test.ts
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 报告明确区分 pass / fail / inconclusive 与 skipped 未测项
 
-### [M3-LPB-01] 目录池/ftc-worktree 接入路由、移动验证互斥与 `wb pool` 管理面（Control specs / 自动发现路由 / CLI / E2E）
+### [M3-LPB-01] 目录池/ftc-worktree 接入路由、移动验证互斥与 `workstation pool` 管理面（Control specs / 自动发现路由 / CLI / E2E）
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `local-e2e` · 工作流 `pool` · 里程碑内波次 `W4` · 全局最早波次 `W13`
-- **包**：`@wb/workspace`, `@wb/contracts`, `@wb/workbenchd`, `@wb/wb`, `@wb/tsp-panes`
+- **包**：`@workstation/workspace`, `@workstation/contracts`, `@workstation/workstationd`, `@workstation/workstation`, `@workstation/tsp-panes`
 - **依赖**：`M1-LPB-02`, `M3-WSM-01`, `M3-DEV-02`, `M2-TSP-03`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/pool/ftc-worktree-provider.ts`, `packages/workspace/test/ftc-worktree-provider.test.ts`, `packages/contracts/src/control/pool.ts`, `apps/workbenchd/src/routes/pool.ts`, `apps/wb/src/commands/pool.ts`, `apps/workbenchd/test/pool-routes.test.ts`, `packages/tsp-panes/src/pool-pane.tsx`, `packages/tsp-panes/src/pool-view-model.ts`, `packages/tsp-panes/test/pool-pane.test.ts`, `apps/wb/src/commands/pane.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/pool/ftc-worktree-provider.ts`, `packages/workspace/test/ftc-worktree-provider.test.ts`, `packages/contracts/src/control/pool.ts`, `apps/workstationd/src/routes/pool.ts`, `apps/workstation/src/commands/pool.ts`, `apps/workstationd/test/pool-routes.test.ts`, `packages/tsp-panes/src/pool-pane.tsx`, `packages/tsp-panes/src/pool-view-model.ts`, `packages/tsp-panes/test/pool-pane.test.ts`, `apps/workstation/src/commands/pane.ts`
 
-**目标与范围**：把 directory-pool 与 ftc-worktree 两种策略完整接入工作台执行链路与管理界面：ftc-worktree（壳仓 git worktree + 内部 ftc switch/mount 子仓）Provider、构建并发信号量与模拟器设备租约协同、Control API `pool.*` 与 `wb pool` CLI（列表/导入/准入/排空/隔离对账）以及多任务真实并发 local-e2e 验证。
+**目标与范围**：把 directory-pool 与 ftc-worktree 两种策略完整接入工作台执行链路与管理界面：ftc-worktree（壳仓 git worktree + 内部 ftc switch/mount 子仓）Provider、构建并发信号量与模拟器设备租约协同、Control API `pool.*` 与 `workstation pool` CLI（列表/导入/准入/排空/隔离对账）以及多任务真实并发 local-e2e 验证。
 
 **Non-goals（本任务不做）**：
 - 不修改 `control/registry.ts`、`composition.ts`、`bin.ts` 或任何 `package.json`（`pane.ts` 已在本任务 `files` 且通过 dependsOn `M2-TSP-03` 有序位于其后，合法扩展 `pool` kind；`poolControlSpecs` 由 `M3-DMN-01` 合入 `registry.ts`）
 - E2E 测试只用临时目录夹具壳仓/子仓与假 ftc 脚本，不碰真实 FutuClient1..6、不连真实远端 GitLab、不碰非自有模拟器
 
 **Interface / 不变量**：
-- `FtcWorktreeProvider`（`ftc-worktree-provider.ts`）：`create({ spec, taskId, runnerId, baseRef, auth, ftcAdapter, leaseCoordinator, db, stateDir })`：① 对 FutuClient 壳仓（含 `.futuclient-root` 的根仓）在 `<stateDir>/tasks/<taskId>/ws` 执行 `git -C <sourceRepo> worktree add --detach <dst> <baseSha>`（复用 M0-WSM-01 git 执行器与 GitLimiter；**用 `git-common-meta` 短时互斥租约包裹 `worktree add/remove` 元数据写**，普通 checkout 完成后立即释放该短租约）；② 断言 `<dst>/.futuclient-root` 为普通文件；③ 在 `<dst>` 内调用 M1-LPB-02 `FtcWorkspaceAdapter`：进入已有分支用 `prepareBaseline`（`switch` 恢复登记模块范围；子仓 clone 自动受益于 `~/.ftc/repositories` 用户级克隆缓存——保持 `FTC_REPOSITORY_CACHE` 启用、不设 CI=true）；创建全新需求分支仅在 `auth` 允许时用 `createRequirement`（local-only 时按 help 支持加 `--no-push`）；④ 用 M0-WSM-03 `computeWorkspaceSnapshot` 计算 worktree 内各仓 treeHash（此时各子仓是独立 clone 而非 linked worktree，快照遍历用 `scanGitRepos` 枚举）；⑤ 释放时先走 FtcAdapter/备份流程保护未交付改动，再同样持 `git-common-meta` 短租约执行 `git worktree remove`（只删 `<stateDir>/tasks/<taskId>` 前缀下 DB 登记的目录）
-- **构建与设备资源互斥编排**（提供 `withPooledVerificationResources` 辅助供 WorkflowExecutor 调用）：同时申领 `build-permit` 信号量（`resourceKey = "build-permit:heavy:" + i`，`i ∈ [0, machineHeavyBuildSlots)`，默认 `machineHeavyBuildSlots = 2` 可在 stateDir 配置调整，用 LeaseCoordinator 非阻塞试 N 个 permit 槽位实现原子计数信号量）+ 既有 `DeviceBroker` 模拟器 UDID 租约（**统一按 LeaseCoordinator 规范顺序先拿 build-permit 再请求设备租约，释放逆序**），避免两个并行池任务在一台模拟器上装同 Bundle ID 互踩或同时全量编译把机器 CPU/内存打满；槽位内构建目录/DerivedData 默认每槽位固定路径（`~/.workbench/derived-data/<slotId>` 或槽内既有 DerivedData，跨任务保留增量热缓存但不同槽位互不共享）
+- `FtcWorktreeProvider`（`ftc-worktree-provider.ts`）：`create({ spec, taskId, runnerId, baseRef, auth, ftcAdapter, leaseCoordinator, db, stateDir })`：① 对 FutuClient 壳仓（含 `.futuclient-root` 的根仓）在 `<stateDir>/tasks/<taskId>/workstation` 执行 `git -C <sourceRepo> worktree add --detach <dst> <baseSha>`（复用 M0-WSM-01 git 执行器与 GitLimiter；**用 `git-common-meta` 短时互斥租约包裹 `worktree add/remove` 元数据写**，普通 checkout 完成后立即释放该短租约）；② 断言 `<dst>/.futuclient-root` 为普通文件；③ 在 `<dst>` 内调用 M1-LPB-02 `FtcWorkspaceAdapter`：进入已有分支用 `prepareBaseline`（`switch` 恢复登记模块范围；子仓 clone 自动受益于 `~/.ftc/repositories` 用户级克隆缓存——保持 `FTC_REPOSITORY_CACHE` 启用、不设 CI=true）；创建全新需求分支仅在 `auth` 允许时用 `createRequirement`（local-only 时按 help 支持加 `--no-push`）；④ 用 M0-WSM-03 `computeWorkspaceSnapshot` 计算 worktree 内各仓 treeHash（此时各子仓是独立 clone 而非 linked worktree，快照遍历用 `scanGitRepos` 枚举）；⑤ 释放时先走 FtcAdapter/备份流程保护未交付改动，再同样持 `git-common-meta` 短租约执行 `git worktree remove`（只删 `<stateDir>/tasks/<taskId>` 前缀下 DB 登记的目录）
+- **构建与设备资源互斥编排**（提供 `withPooledVerificationResources` 辅助供 WorkflowExecutor 调用）：同时申领 `build-permit` 信号量（`resourceKey = "build-permit:heavy:" + i`，`i ∈ [0, machineHeavyBuildSlots)`，默认 `machineHeavyBuildSlots = 2` 可在 stateDir 配置调整，用 LeaseCoordinator 非阻塞试 N 个 permit 槽位实现原子计数信号量）+ 既有 `DeviceBroker` 模拟器 UDID 租约（**统一按 LeaseCoordinator 规范顺序先拿 build-permit 再请求设备租约，释放逆序**），避免两个并行池任务在一台模拟器上装同 Bundle ID 互踩或同时全量编译把机器 CPU/内存打满；槽位内构建目录/DerivedData 默认每槽位固定路径（`~/.workstation/derived-data/<slotId>` 或槽内既有 DerivedData，跨任务保留增量热缓存但不同槽位互不共享）
 - `control/pool.ts`：`poolControlSpecs` 遵循 `ControlMethodSpec`（`ControlMethodSpec` 类型从 `control/core.ts` 或 M0-CON-04 导出位置相对/子路径导入）：`pool.list`（query，列出池与槽位状态、ownerTaskId、分支、treeHash 摘要、fencingGeneration、cache 热标记与 quarantine reason）、`pool.import`（command，`requiredScope` 本机控制权限，导入目录默认 `admission_pending`）、`pool.admit`（command）、`pool.disable` / `pool.drain`（command，drain 支持 `drainAfterRelease`）、`pool.reconcile`（command，对 quarantined 槽位重跑备份与健康检查：通过则回 available，失败返回原因绝不强放）、`pool.inspect`（query，返回某槽位活跃租约、进程组、CAS 备份 artifact sha256 与 bundle 恢复指引命令文本）。`poolControlSpecs` 由有序后续任务 `M3-DMN-01` 合入 `control/registry.ts`（本任务不改 `registry.ts`）
-- `apps/workbenchd/src/routes/pool.ts`：导出 `export function register(router, ctx): void`（符合 `router-loader.ts` 自动发现）：**对每个 `poolControlSpecs` spec 调用 `router.register(spec, handler)`**（由统一 `ControlRouter` 执行 requiredScope 鉴权与 request/response Zod 校验，**严禁绕开 spec 直接挂裸 handler**）；handler 通过 `ctx.pool`（PoolRuntime 实例，由 `M3-DMN-01` 在 `composition.ts` 注入到 ctx；单测中用注入的 mock ctx.pool 验证，无需启动完整组合根）调用 `DirectoryPoolBroker` / `FtcWorkspaceAdapter`，不在路由文件里自行 new 全局单例绕过组合根；不在本文件改 `control/registry.ts`
-- `apps/wb/src/commands/pool.ts`：导出 `export const command = { name: "pool", summary, flags, async run(args, ctx) }`（`name` 全局唯一，符合 M0-CLI-01 `bin.ts` 自动发现；绝不修改 `bin.ts`）：子命令内部解析 `args._`：`wb pool list [--pool ID] [--all]`、`wb pool import --dir <父目录或槽位路径> --ownership dedicated|borrowed --name <名>`（打印“默认待准入 admission_pending，不会自动派发任务”提示）、`wb pool admit <slotId>`、`wb pool drain <slotId>` / `wb pool undrain <slotId>`、`wb pool disable <slotId>`、`wb pool quarantine <slotId>` / `wb pool reconcile <slotId>`、`wb pool inspect <slotId>`。`ctx.json` 为 true 时 stdout 只输出合法 JSON，人类可读表格/提示输出仅走非 json 分支（遵循既有 cli-kit 模式）
+- `apps/workstationd/src/routes/pool.ts`：导出 `export function register(router, ctx): void`（符合 `router-loader.ts` 自动发现）：**对每个 `poolControlSpecs` spec 调用 `router.register(spec, handler)`**（由统一 `ControlRouter` 执行 requiredScope 鉴权与 request/response Zod 校验，**严禁绕开 spec 直接挂裸 handler**）；handler 通过 `ctx.pool`（PoolRuntime 实例，由 `M3-DMN-01` 在 `composition.ts` 注入到 ctx；单测中用注入的 mock ctx.pool 验证，无需启动完整组合根）调用 `DirectoryPoolBroker` / `FtcWorkspaceAdapter`，不在路由文件里自行 new 全局单例绕过组合根；不在本文件改 `control/registry.ts`
+- `apps/workstation/src/commands/pool.ts`：导出 `export const command = { name: "pool", summary, flags, async run(args, ctx) }`（`name` 全局唯一，符合 M0-CLI-01 `bin.ts` 自动发现；绝不修改 `bin.ts`）：子命令内部解析 `args._`：`workstation pool list [--pool ID] [--all]`、`workstation pool import --dir <父目录或槽位路径> --ownership dedicated|borrowed --name <名>`（打印“默认待准入 admission_pending，不会自动派发任务”提示）、`workstation pool admit <slotId>`、`workstation pool drain <slotId>` / `workstation pool undrain <slotId>`、`workstation pool disable <slotId>`、`workstation pool quarantine <slotId>` / `workstation pool reconcile <slotId>`、`workstation pool inspect <slotId>`。`ctx.json` 为 true 时 stdout 只输出合法 JSON，人类可读表格/提示输出仅走非 json 分支（遵循既有 cli-kit 模式）
 - `packages/tsp-panes/src/pool-view-model.ts`（纯函数、零 Node/TTY 依赖）：`buildPoolViewModel(input: { slots, selectedSlotId?, loading, error? }): PoolPaneViewModel` 把 `pool.list`/`pool.inspect` 结果映射为面板视图模型——stats 四项（可申领专用槽位/占用中/排队任务数/受保护未准入目录）、池过滤 tabs、槽位表格行（名称、归属 dedicated/borrowed 徽章、7 种状态 badge tone 映射、fencing 与缓存标记、分支与占用任务）、选中槽位详情 KV 与 CAS 备份列表（`blobAvailable=false` 明确显示“已回收仅存审计 sha”），四态（loading/empty/error/success）齐全
 - `packages/tsp-panes/src/pool-pane.tsx`：使用官方 `@stencil-hq/tern` 1.0.6 TSX 组件（`<col>/<stats>/<tabs>/<table>/<card>/<kv>/<badge>/<button>`，通过 `M2-TSP-01` `startTspPane` runtime 与 `core-bridge-client` 连 Core UDS）渲染「目录池与互斥控制台」（对应设计册 `pool-dashboard`）：所有交互动作只调用 `pool.*` command RPC（admit/drain/reconcile 等，高风险操作走 Gate/二次确认参数）并订阅刷新，UI 进程不直连 DB/文件、不执行 shell；组件 `key` 全局唯一避免 `ViewError`
-- `apps/wb/src/commands/pane.ts`（本任务 `files` 已包含，有序在 `M2-TSP-03` 之后）：把 `buildTernPaneCommand` 的入口映射表与 `pane` 命令 `--kind` 允许值从 `mission|cockpit|changeset` 扩展加入 **`pool`**（`--kind pool` 指向 `@wb/tsp-panes/pool-pane` 构建产物入口，保持 `--print-argv` JSON argv 安全数组输出与原三种 kind 行为完全不变）
+- `apps/workstation/src/commands/pane.ts`（本任务 `files` 已包含，有序在 `M2-TSP-03` 之后）：把 `buildTernPaneCommand` 的入口映射表与 `pane` 命令 `--kind` 允许值从 `mission|cockpit|changeset` 扩展加入 **`pool`**（`--kind pool` 指向 `@workstation/tsp-panes/pool-pane` 构建产物入口，保持 `--print-argv` JSON argv 安全数组输出与原三种 kind 行为完全不变）
 
 **实施步骤**：
 1. 实现 `ftc-worktree-provider.ts` 与测试（临时壳仓含 `.futuclient-root` 与 `cli/` 目录 + 本地 bare 子仓 origin，配合假 ftc switch 在 worktree 内 clone 子仓：验证两个并发任务各自 worktree 子仓互不影响，且 `worktree add/remove` 在 git-common-meta 互斥下无 `.git/worktrees` 元数据竞争）
@@ -1141,32 +1141,32 @@ pnpm exec vitest run packages/verification/test/ui-tools-pack.test.ts
 
 **测试要求**：
 - ftc-worktree 两个并发任务在各自 worktree 内通过假 ftc 挂载同一子仓不同分支文件，两边内容与 `.git` 完全独立，释放后源壳仓 `git worktree list` 干净且源仓 HEAD/工作区不变
-- `wb pool import` 默认产生的槽位 `enabled=false` 且 `state=admission_pending`，`wb pool list --json` stdout 可被 `JSON.parse` 一次解析成功
+- `workstation pool import` 默认产生的槽位 `enabled=false` 且 `state=admission_pending`，`workstation pool list --json` stdout 可被 `JSON.parse` 一次解析成功
 - quarantined 槽位调用 `pool.reconcile`：现场仍有未归档异常时不回 available；现场可安全备份并还原到 baseline 时回 available 且 `pool.list` 状态同步
 - 同时申领 build-permit + 设备租约时严格先 permit 后 device，异常取消中途也已拿到的 permit 不泄漏（全部最终释放）
 - `pool-view-model` 纯函数离线单测覆盖 7 种槽位状态 tone 映射、`blobAvailable=false` 诚实标记与四态渲染数据；`pool-pane` 生成的组件树无重复 key（用 `@stencil-hq/tern` runtime 测试或纯 view 构建断言）
-- `wb pane open --kind pool --print-argv` 输出合法 JSON 且 argv 数组含 pool-pane 入口（无 shell 字符串拼接），`--kind mission` 原行为回归通过；`routes/pool.ts` 在 mock router 下每个方法都通过 `router.register(spec, handler)` 注册且 `ctx.pool` mock 被正确调用
+- `workstation pane open --kind pool --print-argv` 输出合法 JSON 且 argv 数组含 pool-pane 入口（无 shell 字符串拼接），`--kind mission` 原行为回归通过；`routes/pool.ts` 在 mock router 下每个方法都通过 `router.register(spec, handler)` 注册且 `ctx.pool` mock 被正确调用
 
 **验证命令**：
 
 ```bash
-pnpm exec vitest run packages/workspace/test/ftc-worktree-provider.test.ts apps/workbenchd/test/pool-routes.test.ts
+pnpm exec vitest run packages/workspace/test/ftc-worktree-provider.test.ts apps/workstationd/test/pool-routes.test.ts
 node scripts/check-import-boundaries.mjs
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] 不修改 control/registry.ts、apps/workbenchd/src/composition.ts、apps/wb/src/bin.ts 或任何 package.json（pane.ts 的有序扩展除外）
+- [ ] 不修改 control/registry.ts、apps/workstationd/src/composition.ts、apps/workstation/src/bin.ts 或任何 package.json（pane.ts 的有序扩展除外）
 - [ ] 提供的 Tern/原生面板或后续 Viewer 可直接消费 `pool.list`/`pool.inspect` 数据模型（与 HTML 设计册 `pool-dashboard` 原型字段一致）
 
 **子交付检查点（L 任务必须逐个落地验证）**：
 - [ ] FtcWorktreeProvider 与 build-permit+设备互斥编排：壳仓 worktree + ftc 子仓挂载并发隔离、permit 信号量与 UDID 租约无死锁无泄漏
-- [ ] 池后端控制面：`control/pool.ts` + `routes/pool.ts`（router.register 挂 specs）+ `wb pool` CLI 自动发现挂载，导入/准入/申领/drain/quarantine/reconcile 全流程测试通过
+- [ ] 池后端控制面：`control/pool.ts` + `routes/pool.ts`（router.register 挂 specs）+ `workstation pool` CLI 自动发现挂载，导入/准入/申领/drain/quarantine/reconcile 全流程测试通过
 - [ ] 池原生 UI 面板与集成 E2E：`pool-view-model.ts`/`pool-pane.tsx` TSX TSP 面板与 `pane.ts --kind pool` 接入，路由/CLI/面板共享数据模型 local-e2e 通过
 
 ### [M3-WFL-04] 角色 Profile、Review 收敛规则与默认端到端/并行写工作流模板
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `workflow` · 里程碑内波次 `W4` · 全局最早波次 `W8`
-- **包**：`@wb/workflow`
+- **包**：`@workstation/workflow`
 - **依赖**：`M3-WFL-02`, `M3-WFL-03`, `M0-WSM-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workflow/src/profiles.ts`, `packages/workflow/src/review-loop.ts`, `packages/workflow/src/parallel-write.ts`, `packages/workflow/src/templates/end-to-end.ts`, `packages/workflow/test/templates-review.test.ts`
 
@@ -1202,7 +1202,7 @@ pnpm exec vitest run packages/workflow/test/templates-review.test.ts
 ### [M3-WFE-01] `WorkflowExecutor` 效果执行桥、Outcome 重报与运行恢复对账
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `unit` · 工作流 `workflow` · 里程碑内波次 `W5` · 全局最早波次 `W9`
-- **包**：`@wb/workflow`
+- **包**：`@workstation/workflow`
 - **依赖**：`M3-WFL-04`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workflow/src/ports.ts`, `packages/workflow/src/executor.ts`, `packages/workflow/src/attempt-reconciler.ts`, `packages/workflow/src/outcome-retry.ts`, `packages/workflow/test/executor.test.ts`, `packages/workflow/test/attempt-recovery.test.ts`
 
@@ -1211,10 +1211,10 @@ pnpm exec vitest run packages/workflow/test/templates-review.test.ts
 **Interface / 不变量**：
 - `WorkflowExecutor` 实现调度循环：从 Director 取 effects → 持久化 attempt 意图 → 调用对应 Port → 把结果作为 `DirectorInput` 回流给 Kernel 串行推进
 - `AgentStepRunnerPort` 支持 `start(request) -> {executionId, status}`、`cancel(executionId)`、`inspect(executionId)`，请求中携带 `outcomes` 与受控 brief
-- agent 结束但长时间未报 outcome 时：先用自然语言最后回复解析为 candidate（仅当节点允许 implicit outcome 时），否则发一次紧凑追问要求调用 `wb_outcome_report`（限最多 2 次，仍不报按超时/失败路由）
+- agent 结束但长时间未报 outcome 时：先用自然语言最后回复解析为 candidate（仅当节点允许 implicit outcome 时），否则发一次紧凑追问要求调用 `workstation_outcome_report`（限最多 2 次，仍不报按超时/失败路由）
 
 **实施步骤**：
-1. 在 `ports.ts` 定义全部结构化接口（使用 `@wb/contracts` 类型），禁止 import `orchestration`/`verification`/`jobs` 包源码
+1. 在 `ports.ts` 定义全部结构化接口（使用 `@workstation/contracts` 类型），禁止 import `orchestration`/`verification`/`jobs` 包源码
 2. 实现 executor 按 `(runId, nodeId)` 并发推进（受节点级 semaphore 信号量限制）及取消传播（pause/cancel run 时取消未完成的子 attempt 并释放设备租约）
 3. 实现 outcome 收集与超时兜底（从 `ToolGateway` 回调端口接收 outcome 事件，校验 attempt 当前 generation）
 4. 实现 `attempt-reconciler.ts`：启动扫描非终态 attempt 调 `inspect` 或查询对应外部 Job/Agent 状态，区分可续跑、已完成待入账和 unknown_outcome
@@ -1235,7 +1235,7 @@ pnpm exec vitest run packages/workflow/test/executor.test.ts packages/workflow/t
 
 **子交付检查点（L 任务必须逐个落地验证）**：
 - [ ] 纯结构化 Ports（AgentStepRunnerPort、JobStepRunnerPort、MobileVerifyPort、WorkspaceStepPort、GatePort）与 Executor 推进闭环（通过依赖注入与 SessionService/MobileVerifier 解耦）
-- [ ] agent 步骤 outcome 收集（等待 `wb_outcome_report` 或受控提取）、非法 outcome 拒绝重报、turn settle 与后台 job 对账
+- [ ] agent 步骤 outcome 收集（等待 `workstation_outcome_report` 或受控提取）、非法 outcome 拒绝重报、turn settle 与后台 job 对账
 - [ ] 重启后活跃 attempt 的 inspect/恢复策略（运行中句柄重订阅、孤儿 attempt 标记 unknown/interrupted 而非盲目重跑副作用）
 
 ## 波次 W6（本波次可并行任务数：1）
@@ -1243,9 +1243,9 @@ pnpm exec vitest run packages/workflow/test/executor.test.ts packages/workflow/t
 ### [M3-DMN-01] M3 组合根、适配器注入工作流 Ports 与项目/验证/工作流 CLI
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `integration` · 工作流 `daemon` · 里程碑内波次 `W6` · 全局最早波次 `W15`
-- **包**：`@wb/workbenchd`, `@wb/wb`
+- **包**：`@workstation/workstationd`, `@workstation/workstation`
 - **依赖**：`M3-WFE-01`, `M3-EVD-03`, `M3-EVD-04`, `M3-UID-02`, `M3-UID-03`, `M3-UID-04`, `M3-DEV-03`, `M3-DEV-04`, `M3-IOS-02`, `M3-AND-01`, `M3-PRF-01`, `M3-RST-05`, `M3-FIX-01`, `M2-DMN-01`, `M1-DMN-01`, `M1-DLC-01`, `M3-LPB-01`
-- **文件所有权**（禁止越界修改未列出文件）：`apps/workbenchd/package.json`, `apps/workbenchd/src/composition.ts`, `apps/workbenchd/src/composition-m3.ts`, `apps/workbenchd/src/adapters/workflow-ports.ts`, `apps/workbenchd/src/adapters/mobile-ports.ts`, `apps/workbenchd/src/routes/verify.ts`, `packages/contracts/src/control/registry.ts`, `apps/wb/package.json`, `apps/wb/src/commands/project.ts`, `apps/wb/src/commands/verify.ts`, `apps/wb/src/commands/workflow.ts`, `apps/workbenchd/test/m3-routes.test.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`apps/workstationd/package.json`, `apps/workstationd/src/composition.ts`, `apps/workstationd/src/composition-m3.ts`, `apps/workstationd/src/adapters/workflow-ports.ts`, `apps/workstationd/src/adapters/mobile-ports.ts`, `apps/workstationd/src/routes/verify.ts`, `packages/contracts/src/control/registry.ts`, `apps/workstation/package.json`, `apps/workstation/src/commands/project.ts`, `apps/workstation/src/commands/verify.ts`, `apps/workstation/src/commands/workflow.ts`, `apps/workstationd/test/m3-routes.test.ts`
 
 **目标与范围**：完成 M3 所有模块的“最后一公里”组装；这是唯一修改 `composition.ts`/`registry.ts`/CLI 包清单的 M3 任务，并行特性任务互不冲突。 同时负责把 `poolControlSpecs`（`control/pool.ts`，M3-LPB-01）与 `dataControlSpecs`（`control/data.ts`，M1-DLC-01）汇总进 `registry.ts`，在 `composition.ts` 注入 `ctx.pool` 与 `ctx.lifecycle` 并注册生命周期周期任务，执行启动时路由表与 registry 方法集一致性自检。
 
@@ -1255,14 +1255,14 @@ pnpm exec vitest run packages/workflow/test/executor.test.ts packages/workflow/t
 - 后台 writer 在跑验证 gate 时先暂停该 writer 的新 prompt（屏障保证 treeHash 在 gate 期间稳定）
 - **registry 汇总**：在 `packages/contracts/src/control/registry.ts` 的 `composeControlSpecs` 组合中显式加入 `poolControlSpecs`（来自 `./pool.js`）与 `dataControlSpecs`（来自 `./data.js`）以及既有 `verify` 等 specs；重名抛错；`registry.ts` 仍是唯一静态方法清单 SSOT
 - **组合根服务注入**：`composition.ts`（或 `composition-m3.ts` 由 `composition.ts` 调用，遵守组合根文件所有权）创建并装配池运行时（`LeaseCoordinator` + `DirectoryPoolBroker` + `FtcWorkspaceAdapter` 单实例，供所有任务/路由共享，禁止路由内各自 new 导致多实例宿主锁/状态分裂）挂到 `ctx.pool`，生命周期管理器（`sweepRetention`、`archiveAndPruneEvents`、`assessCapacity`、`createConsistentSnapshot`、`verifyAndStageRestore` 绑定具体存储/CAS 实现）挂到 `ctx.lifecycle`；优雅停机时先停周期定时器再关资源
-- **启动自检**：`workbenchd` 启动挂载全部路由后执行 `M0-DMN-01` 冻结的“`router.methods()` 与 `registry` 方法全集相等”断言，不一致拒绝启动并打印差异方法名（测试覆盖故意漏挂/多挂场景）
+- **启动自检**：`workstationd` 启动挂载全部路由后执行 `M0-DMN-01` 冻结的“`router.methods()` 与 `registry` 方法全集相等”断言，不一致拒绝启动并打印差异方法名（测试覆盖故意漏挂/多挂场景）
 - **生命周期后台调度**：注册低频后台定时器（默认每 15min 触发一次 `sweepRetention` + CAS `collectGarbage` + 池滚动备份清理；每日低峰触发一次 `createConsistentSnapshot`；非空主库执行未应用迁移前强制快照），定时器触发用 `unref()` 或显式 close 清理不影响进程退出，任一任务异常只记告警日志不使 daemon 崩溃
 
 **实施步骤**：
-1. 在 `apps/workbenchd/package.json` 添加 M3 各新工作区包依赖并运行 `pnpm install` 更新 lockfile（本任务显式在所有 M3 包任务之后执行）
+1. 在 `apps/workstationd/package.json` 添加 M3 各新工作区包依赖并运行 `pnpm install` 更新 lockfile（本任务显式在所有 M3 包任务之后执行）
 2. 实现适配器连接 M2 的 PolicyEngine A0–A4 权限与 Gate 审批：工作流中 human gate 走 ApprovalBroker，`verify` 内置 Job 命令通过 PolicyEngine 分级放行
 3. 实现 `project init/doctor` 和 `verify` CLI 命令（输出绑定 treeHash 的证据摘要和 EvidencePack HTML 路径）
-4. 实现 `wb workflow run --template end-to-end --task <文本或文件>` 与 `workflow watch` 状态订阅
+4. 实现 `workstation workflow run --template end-to-end --task <文本或文件>` 与 `workflow watch` 状态订阅
 
 **测试要求**：
 - 通过 UDS 启动一个 fake agent + fake MobileVerifyPort 的 workflow run 能走到终点并生成证据记录
@@ -1272,7 +1272,7 @@ pnpm exec vitest run packages/workflow/test/executor.test.ts packages/workflow/t
 **验证命令**：
 
 ```bash
-pnpm exec vitest run apps/workbenchd/test/m3-routes.test.ts
+pnpm exec vitest run apps/workstationd/test/m3-routes.test.ts
 pnpm install --frozen-lockfile
 ```
 
@@ -1281,7 +1281,7 @@ pnpm install --frozen-lockfile
 
 **子交付检查点（L 任务必须逐个落地验证）**：
 - [ ] 将 SessionService（Agent 执行）、JobRunner、MobileVerifier（Baguette/SimUse/Maestro 驱动注册表 + 工具链）、DeviceBroker、WorkspaceManager 用适配器接入 `workflow` 结构化 Ports，完成依赖注入组装
-- [ ] `control/verify.ts` 注册进 registry，`routes/verify.ts` 暴露 project/detect、verify/run、evidence/query、devices/list、workflow/start/pause/resume/cancel 与 outcome 工具回调桥（把 Context `wb_outcome_report` 回调转给 WorkflowExecutor）
+- [ ] `control/verify.ts` 注册进 registry，`routes/verify.ts` 暴露 project/detect、verify/run、evidence/query、devices/list、workflow/start/pause/resume/cancel 与 outcome 工具回调桥（把 Context `workstation_outcome_report` 回调转给 WorkflowExecutor）
 - [ ] 新增 CLI `project`（detect/init/doctor）、`verify`（ios/android/run）、`workflow`（run/status/pause/resume/cancel）命令与端到端 fake-driver 集成测试
 
 ## 波次 W7（本波次可并行任务数：1）
@@ -1289,10 +1289,10 @@ pnpm install --frozen-lockfile
 ### [M3-E2E-01] 真实 iOS/Android 模拟器闭环 E2E、故障注入与首批 20 任务 Eval 基线
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `sim-e2e` · 工作流 `test-e2e` · 里程碑内波次 `W7` · 全局最早波次 `W16`
-- **包**：`@wb/wb`
+- **包**：`@workstation/workstation`
 - **依赖**：`M3-DMN-01`, `M3-RST-05`, `M3-UID-04`
 - **文件所有权**（禁止越界修改未列出文件）：`test-e2e/m3/**`, `evals/v0/**`, `docs/qa/m3-acceptance.md`
-- **Feature Flag / 回滚开关**：`WB_RUN_SIM_TESTS / WB_RUN_LIVE_MODEL_TESTS`
+- **Feature Flag / 回滚开关**：`WORKSTATION_RUN_SIM_TESTS / WORKSTATION_RUN_LIVE_MODEL_TESTS`
 
 **目标与范围**：在真实模拟器与真实模型两层验证“一句话自动开发并验证”的核心目标，同时产出可回归的量化基线。
 
@@ -1304,7 +1304,7 @@ pnpm install --frozen-lockfile
 - eval 结果 JSON schema：每任务 `{taskId, verdict, hiddenCheckPassed, falseDone, humanInterventions, verifyFixRounds, infraRetries, costUsd, durationMs, treeHash}`，汇总脚本计算 False Done Rate 与 p50 耗时/成本
 
 **实施步骤**：
-1. 编写确定性模拟器 E2E（无需付费模型）：用 MobileVerifier + Baguette/SimUse 在自创建 WB 模拟器上安装 toy app 跑预写 5 步场景，断言默认模式 pass，`-InjectBug toggle_not_saved` 模式检出 `fail` 并保存截图证据；另模拟 kill 模拟器进程测试 `infrastructure_error` 分类与换机重测
+1. 编写确定性模拟器 E2E（无需付费模型）：用 MobileVerifier + Baguette/SimUse 在自创建 WS 模拟器上安装 toy app 跑预写 5 步场景，断言默认模式 pass，`-InjectBug toggle_not_saved` 模式检出 `fail` 并保存截图证据；另模拟 kill 模拟器进程测试 `infrastructure_error` 分类与换机重测
 2. 构建 20 个 Eval 任务定义 `evals/v0/tasks/*.json`：每个任务给自然语言需求、允许编辑目录、**放在任务外部受保护目录的隐藏验收脚本**（如检查开关重启持久化断言的 XCTest/UI 脚本或 node 测试）与预算上限
 3. 编写真实模型 runner（内部使用工作台完整 `end-to-end` Workflow + reviewer + 停滞断路器），支持断点续跑和中途失败后重跑单个 taskId，原始日志与 Capsule 存 Eval 专属 Artifact 目录
 4. 写 `docs/qa/m3-acceptance.md`：记录运行命令、耗时/费用预期、本机 TCC 权限要求与验收通过标准（隐藏验收 falseDone == 0）
@@ -1322,10 +1322,10 @@ node test-e2e/m3/run-sim-suite.mjs --suite safety-self-test
 
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 离线 `verify-fixtures` 与 `safety-self-test` 不需模型和模拟器即可在 CI 跑通
-- [ ] 执行手册提供 `WB_RUN_SIM_TESTS=1` 真实模拟器命令和 `WB_RUN_LIVE_MODEL_TESTS=1` 有硬预算 Eval 命令，并给出本机实测结果记录区
+- [ ] 执行手册提供 `WORKSTATION_RUN_SIM_TESTS=1` 真实模拟器命令和 `WORKSTATION_RUN_LIVE_MODEL_TESTS=1` 有硬预算 Eval 命令，并给出本机实测结果记录区
 
 **子交付检查点（L 任务必须逐个落地验证）**：
-- [ ] 安全模拟器 E2E 守护器：测试只使用本测试通过 Pool 新创建的 `WB-E2E-*` UDID/AVD，启动前快照设备列表、退出时逐个核对只清理自有设备
+- [ ] 安全模拟器 E2E 守护器：测试只使用本测试通过 Pool 新创建的 `Workstation-E2E-*` UDID/AVD，启动前快照设备列表、退出时逐个核对只清理自有设备
 - [ ] 无模型确定性 UI 驱动 E2E：直接调 MobileVerifier 在真实 iOS/Android 模拟器上安装 toy fixture、点击断言、注入 bug 检出失败与 infra 故障分类正确（不进 CI 默认层，专机可重复跑）
-- [ ] 真实模型端到端 Eval（`WB_RUN_LIVE_MODEL_TESTS=1` 显式开启、总成本硬上限）：跑首批 20 个任务（iOS 8、Android 8、通用修复 4），统计一次通过率、虚假完成率（目标 0%）、人工介入次数、平均轮数与成本并落盘基线报告
+- [ ] 真实模型端到端 Eval（`WORKSTATION_RUN_LIVE_MODEL_TESTS=1` 显式开启、总成本硬上限）：跑首批 20 个任务（iOS 8、Android 8、通用修复 4），统计一次通过率、虚假完成率（目标 0%）、人工介入次数、平均轮数与成本并落盘基线报告
 

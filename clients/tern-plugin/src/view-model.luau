@@ -386,8 +386,8 @@ function M.encodeUiEvent(ev)
 			return triple("evidence:" .. id, "open_report", id)
 		end
 
-		if key == "wb-refresh" or key == "refresh" then
-			return triple("wb-refresh", "refresh", "")
+		if key == "workstation-refresh" or key == "refresh" then
+			return triple("workstation-refresh", "refresh", "")
 		end
 		if key == "ov-new-task-btn" or key == "ov-empty-cta" then
 			return triple("tab", "change", "launch")

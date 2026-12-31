@@ -188,7 +188,7 @@ function M.noteIdForFinding(findingId)
 	if #hex > 110 then
 		hex = string.sub(hex, 1, 110)
 	end
-	local id = "wbmr-f-" .. hex
+	local id = "workstation-mr-f-" .. hex
 	if #id > MAX_ID_BYTES then
 		id = string.sub(id, 1, MAX_ID_BYTES)
 	end
@@ -199,7 +199,7 @@ function M.findingIdFromNoteId(noteId)
 	if type(noteId) ~= "string" then
 		return nil
 	end
-	local hex = string.match(noteId, "^wbmr%-f%-([0-9a-f]+)$")
+	local hex = string.match(noteId, "^workstation%-mr%-f%-([0-9a-f]+)$")
 	if not hex then
 		return nil
 	end
@@ -211,14 +211,14 @@ function M.noteIdForDiscussion(discussionId)
 	if #hex > 106 then
 		hex = string.sub(hex, 1, 106)
 	end
-	return "wbmr-d-" .. hex
+	return "workstation-mr-d-" .. hex
 end
 
 function M.discussionIdFromNoteId(noteId)
 	if type(noteId) ~= "string" then
 		return nil
 	end
-	local hex = string.match(noteId, "^wbmr%-d%-([0-9a-f]+)$")
+	local hex = string.match(noteId, "^workstation%-mr%-d%-([0-9a-f]+)$")
 	return hex and fromHexBytes(hex) or nil
 end
 

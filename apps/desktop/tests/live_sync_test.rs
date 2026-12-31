@@ -9,8 +9,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use workbench_desktop::rpc::{RpcTransport, UdsClient, call_typed};
-use workbench_desktop::state::{Store, StoreInfra};
+use workstation_desktop::rpc::{RpcTransport, UdsClient, call_typed};
+use workstation_desktop::state::{Store, StoreInfra};
 
 const STREAM_FAKE_OMP: &str = r#"#!/usr/bin/env python3
 import sys, json, time
@@ -62,19 +62,19 @@ impl Drop for SrvGuard {
     }
 }
 
-fn wb_server_bin() -> PathBuf {
-    if let Ok(p) = std::env::var("WB_SERVER_BIN") {
+fn workstation_server_bin() -> PathBuf {
+    if let Ok(p) = std::env::var("WORKSTATION_SERVER_BIN") {
         let pb = PathBuf::from(p);
         if pb.exists() {
             return pb;
         }
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/target/debug/wb-server")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/target/debug/workstation-server")
 }
 
 fn start_server(tag: &str) -> (SrvGuard, String, String) {
     let pid = std::process::id();
-    let home = std::env::temp_dir().join(format!("wb-nsh-live-{tag}-{pid}"));
+    let home = std::env::temp_dir().join(format!("workstation-nsh-live-{tag}-{pid}"));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let work = home.join("work");
@@ -84,13 +84,13 @@ fn start_server(tag: &str) -> (SrvGuard, String, String) {
     std::fs::write(&fake, STREAM_FAKE_OMP).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let sock_dir = PathBuf::from(format!("/tmp/wbnl-{tag}-{pid}"));
+    let sock_dir = PathBuf::from(format!("/tmp/wsnl-{tag}-{pid}"));
     let _ = std::fs::remove_dir_all(&sock_dir);
     std::fs::create_dir_all(&sock_dir).unwrap();
-    let sock = sock_dir.join("wb.sock");
+    let sock = sock_dir.join("workstation.sock");
 
     let stderr_file = std::fs::File::create(home.join("server.err")).unwrap();
-    let child = Command::new(wb_server_bin())
+    let child = Command::new(workstation_server_bin())
         .arg("serve")
         .arg("--home")
         .arg(&home)
@@ -101,7 +101,7 @@ fn start_server(tag: &str) -> (SrvGuard, String, String) {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()
-        .expect("spawn wb-server");
+        .expect("spawn workstation-server");
 
     let guard = SrvGuard {
         child,
@@ -131,11 +131,11 @@ fn infra_slot() -> &'static Mutex<Option<Arc<StoreInfra>>> {
 
 #[component]
 fn LiveStoreRoot() -> impl IntoElement {
-    let sock = std::env::var("WB_NSH_LIVE_TEST_SOCK").unwrap();
+    let sock = std::env::var("WORKSTATION_NSH_LIVE_TEST_SOCK").unwrap();
     let st = Store::new(sock);
     *infra_slot().lock().unwrap() = Some(st.infra.clone());
     st.start_engine_loops();
-    workbench_desktop::views::shell::app_shell(st)
+    workstation_desktop::views::shell::app_shell(st)
 }
 
 fn pump_until(app: &mut Headless, budget: Duration, cond: impl Fn(&Headless) -> bool) -> bool {
@@ -163,7 +163,7 @@ fn launch_external(sock: &str, params: Value) -> Value {
     }
     let v = call_typed(
         c.as_ref(),
-        "workbench.launch",
+        "workstation.launch",
         params,
         Duration::from_secs(10),
     )
@@ -176,7 +176,7 @@ fn launch_external(sock: &str, params: Value) -> Value {
 fn external_client_changes_propagate_via_subscription_under_two_seconds() {
     let (_guard, sock, work) = start_server("a");
     unsafe {
-        std::env::set_var("WB_NSH_LIVE_TEST_SOCK", &sock);
+        std::env::set_var("WORKSTATION_NSH_LIVE_TEST_SOCK", &sock);
     }
 
     let mut config = EngineConfig::new(Root::of::<LiveStoreRoot>());
@@ -220,7 +220,7 @@ fn external_client_changes_propagate_via_subscription_under_two_seconds() {
 fn live_text_delta_stream_reaches_bubble_then_clears_on_persisted_message() {
     let (_guard, sock, work) = start_server("b");
     unsafe {
-        std::env::set_var("WB_NSH_LIVE_TEST_SOCK", &sock);
+        std::env::set_var("WORKSTATION_NSH_LIVE_TEST_SOCK", &sock);
     }
 
     let mut config = EngineConfig::new(Root::of::<LiveStoreRoot>());

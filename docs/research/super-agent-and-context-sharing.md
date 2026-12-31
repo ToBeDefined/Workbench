@@ -350,10 +350,10 @@ omp 侧也有必须注意的规则（【来源事实】）：
 【推论建议】既然稳定 ACP 目前只有 stdio，远程执行第一版不要自造一个公开裸 ACP-over-WS 就声称兼容标准：
 
 ```text
-Workbench UI
+Workstation UI
    │  内部版本化 WS/JSON-RPC（eventSeq + snapshot/patch + 本地认证）
    ▼
-Workbench Control Plane (host/Mac)
+Workstation Control Plane (host/Mac)
    │  Run 状态机、SQLite Journal/Outbox、Policy Engine、Context/Artifact Store、MCP 网关
    │  自有受信节点通道（Agent Node 主动 outbound WSS/gRPC，mTLS 或短期节点令牌）
    ▼

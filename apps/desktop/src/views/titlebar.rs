@@ -43,7 +43,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 )
                 .child(k::brand_tile(21.0))
                 .child(
-                    text("Workbench")
+                    text("Workstation")
                         .text_size(px(13.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(t::text()),

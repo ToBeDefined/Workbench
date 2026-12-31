@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use workbench_desktop::pty::PtySession;
+use workstation_desktop::pty::PtySession;
 
 fn read_until(session: &PtySession, needle: &str, timeout: Duration) -> String {
     let deadline = Instant::now() + timeout;
@@ -18,7 +18,7 @@ fn read_until(session: &PtySession, needle: &str, timeout: Duration) -> String {
 #[test]
 fn pty_shell_executes_commands_and_handles_ctrl_c_and_double_stop() {
     let session = PtySession::spawn_shell("/tmp", 120, 32).expect("spawn pty shell");
-    let marker = format!("WB_NSH_PTY_{}", std::process::id());
+    let marker = format!("WORKSTATION_NSH_PTY_{}", std::process::id());
     session.write(format!("echo {marker}\n").as_bytes());
     let out = read_until(&session, &marker, Duration::from_secs(6));
     assert!(
@@ -30,7 +30,7 @@ fn pty_shell_executes_commands_and_handles_ctrl_c_and_double_stop() {
     std::thread::sleep(Duration::from_millis(300));
     session.write(b"\x03");
     std::thread::sleep(Duration::from_millis(200));
-    let marker2 = format!("WB_NSH_AFTER_CTRLC_{}", std::process::id());
+    let marker2 = format!("WORKSTATION_NSH_AFTER_CTRLC_{}", std::process::id());
     session.write(format!("echo {marker2}\n").as_bytes());
     let out2 = read_until(&session, &marker2, Duration::from_secs(6));
     assert!(

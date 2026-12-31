@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal
-      - name: Build and test native crates and wb-server
+      - name: Build and test native crates and workstation-server
         run: cargo test --manifest-path native/Cargo.toml --workspace
 
   nsh-desktop-app:
@@ -20,14 +20,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal
-      - name: Build wb-server for client integration tests
-        run: cargo build --manifest-path native/Cargo.toml -p wb-server --bins
+      - name: Build workstation-server for client integration tests
+        run: cargo build --manifest-path native/Cargo.toml -p workstation-server --bins
       - name: Test NSH pure-Rust desktop client (zero window) and check zero QuickJS
         run: |
           cd apps/desktop
           cargo tree --edges normal | (! grep -qiE 'quickjs|nsh-js')
-          WB_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/wb-server" cargo test --workspace -- --test-threads=1
+          WORKSTATION_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/workstation-server" cargo test --workspace -- --test-threads=1
       - name: Architecture & layering guards
         run: bash scripts/architecture-guard.sh
-      - name: Build Workbench.app bundle
+      - name: Build Workstation.app bundle
         run: bash apps/desktop/scripts/build-app.sh

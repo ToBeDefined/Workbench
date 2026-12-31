@@ -6,17 +6,17 @@ local M = {}
 local COMMAND_DEFS = {
 	{
 		id = "open_mission",
-		title = "Workbench: Open Mission Control",
+		title = "Workstation: Open Mission Control",
 		icon = "sparkle",
 	},
 	{
 		id = "next_pending_gate",
-		title = "Workbench: Focus next approval gate",
+		title = "Workstation: Focus next approval gate",
 		icon = "bolt",
 	},
 	{
 		id = "refresh_annotations",
-		title = "Workbench: Refresh review annotations",
+		title = "Workstation: Refresh review annotations",
 		icon = "rotate-cw",
 	},
 }
@@ -59,7 +59,7 @@ function M.register(cxRegistrar, deps)
 					return d.openMission(cx)
 				end
 				if cx and type(cx.new_block) == "function" then
-					return cx:new_block("workbench.mission", nil, "tab")
+					return cx:new_block("workstation.mission", nil, "tab")
 				end
 				return nil
 			end

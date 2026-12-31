@@ -3510,35 +3510,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wb-desktop-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "wb-domain",
- "wb-protocol",
-]
-
-[[package]]
-name = "wb-domain"
-version = "0.1.0"
-dependencies = [
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "wb-protocol"
-version = "0.1.0"
-dependencies = [
- "schemars",
- "serde",
- "serde_json",
- "wb-domain",
-]
-
-[[package]]
 name = "webpki-root-certs"
 version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3768,7 +3739,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
-name = "workbench-desktop"
+name = "workstation-desktop"
 version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
@@ -3794,9 +3765,38 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-tungstenite 0.24.0",
- "wb-desktop-core",
- "wb-domain",
- "wb-protocol",
+ "workstation-desktop-core",
+ "workstation-domain",
+ "workstation-protocol",
+]
+
+[[package]]
+name = "workstation-desktop-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "workstation-domain",
+ "workstation-protocol",
+]
+
+[[package]]
+name = "workstation-domain"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "workstation-protocol"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "workstation-domain",
 ]
 
 [[package]]

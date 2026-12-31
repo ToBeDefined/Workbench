@@ -8,8 +8,8 @@
     "passed": true,
     "platform": "ios",
     "screenshots": [
-      "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
-      "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png"
+      "/tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
+      "/tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png"
     ],
     "status": "passed",
     "steps": [
@@ -18,7 +18,7 @@
         "detail": "simctl install 成功",
         "durationMs": 2502,
         "index": 0,
-        "label": "/tmp/wb-livemob-RpUv12/ios/WBMobileToy.app",
+        "label": "/tmp/workstation-livemob-RpUv12/ios/WorkstationMobileToy.app",
         "status": "passed"
       },
       {
@@ -26,49 +26,49 @@
         "detail": "应用已启动",
         "durationMs": 959,
         "index": 1,
-        "label": "com.workbench.mobileverify.ios",
+        "label": "com.workstation.mobileverify.ios",
         "status": "passed"
       },
       {
         "action": "assert_text",
-        "detail": "屏幕包含预期文本 'WB_IOS_READY_42'",
+        "detail": "屏幕包含预期文本 'WORKSTATION_IOS_READY_42'",
         "durationMs": 730,
         "index": 0,
-        "label": "WB_IOS_READY_42",
+        "label": "WORKSTATION_IOS_READY_42",
         "status": "passed"
       },
       {
         "action": "screenshot",
-        "detail": "截图已保存: /tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
+        "detail": "截图已保存: /tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
         "durationMs": 497,
         "index": 1,
         "label": "ios_initial",
-        "screenshotPath": "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
+        "screenshotPath": "/tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step02-ios_initial.png",
         "status": "passed"
       },
       {
         "action": "tap_text",
-        "detail": "已按标签点击 'WB_TAP_BTN'",
+        "detail": "已按标签点击 'WORKSTATION_TAP_BTN'",
         "durationMs": 963,
         "index": 2,
-        "label": "WB_TAP_BTN",
+        "label": "WORKSTATION_TAP_BTN",
         "status": "passed"
       },
       {
         "action": "assert_text",
-        "detail": "屏幕包含预期文本 'WB_IOS_TAPPED_OK'",
+        "detail": "屏幕包含预期文本 'WORKSTATION_IOS_TAPPED_OK'",
         "durationMs": 700,
         "index": 3,
-        "label": "WB_IOS_TAPPED_OK",
+        "label": "WORKSTATION_IOS_TAPPED_OK",
         "status": "passed"
       },
       {
         "action": "screenshot",
-        "detail": "截图已保存: /tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png",
+        "detail": "截图已保存: /tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png",
         "durationMs": 498,
         "index": 4,
         "label": "ios_after_tap",
-        "screenshotPath": "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png",
+        "screenshotPath": "/tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_d0a878/step05-ios_after_tap.png",
         "status": "passed"
       }
     ],

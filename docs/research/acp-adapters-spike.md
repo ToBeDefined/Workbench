@@ -49,7 +49,7 @@
 ### codex-acp
 - `session/prompt` 响应 stopReason 列表：["end_turn","end_turn"]；响应内是否带 `usage` 字段：**false**；场景 3 中是否收到 `usage_update` 通知：**true**。
 - 是否观察到 ACP `content: [{"type":"diff", ...}]` 内容块：**false**。
-- 权限请求 `options` 实测（optionId 与 kind 对照）：[[{"optionId":"approved","kind":"allow_once","name":"Yes, proceed"},{"optionId":"approved-execpolicy-amendment","kind":"allow_always","name":"Yes, and don't ask again for commands that start with `echo wb-codex-escalated`"},{"optionId":"abort","kind":"reject_once","name":"No, and tell Codex what to do differently"}]]
+- 权限请求 `options` 实测（optionId 与 kind 对照）：[[{"optionId":"approved","kind":"allow_once","name":"Yes, proceed"},{"optionId":"approved-execpolicy-amendment","kind":"allow_always","name":"Yes, and don't ask again for commands that start with `echo workstation-codex-escalated`"},{"optionId":"abort","kind":"reject_once","name":"No, and tell Codex what to do differently"}]]
 
 **关键兼容性差异（直接影响 `M1-ACP-03` / `M1-ACP-04`）：**
 - **`optionId` 绝不等于 `kind`**：`omp acp` 的 `allow_once` 选项 `optionId="allow_once"`；而 `claude-code-acp` 是 `optionId="allow"`、`codex-acp` 是 `optionId="approved"`（`allow_always` 为 `"approved-execpolicy-amendment"` 等）。因此自动裁决必须**按 `option.kind === "allow_once"` 找选项、回传其原始 `optionId`**，绝不能伪造 `optionId: "allow_once"` 发给所有 adapter（与 `M1-ACP-04` 约束一致，实测证实其必要性）。
@@ -101,7 +101,7 @@
 - 三家在 `session/update.sessionUpdate` 上均未发出新草案的 `"subagent_update"` 标签，子代理事件载体是**工具卡 + 厂商私有字段**：
   1. `omp acp`：`task` 工具卡（`kind: "other"`，批量入参 `rawInput: {context, tasks[]}`）的 **`tool_call_update.rawOutput.details.progress[]`** 暴露每个子代理的 `id`（子代理 ID）、`status`（实测观察到 `pending → running → completed` 状态迁移）、`recentTools` / `recentOutput` / `toolCount` / `requests` / `tokens` / `cost` / `resolvedModel` / `contextTokens`，以及 `details.async.jobId`（与 progress id 相同）。映射 child session id 时应取 `progress[i].id` / `details.async.jobId`。
   2. `claude-code-acp`：`Task` 工具卡（`kind: "think"`）的 **`_meta.claudeCode.toolName === "Task"`** 标识子代理工具，`tool_call_update._meta.claudeCode.toolResponse` 中携带 **`agentId`**（如录制中的子代理 id）、`prompt`、`content`、`totalDurationMs`、`usage`。
-  3. `codex-acp`：本次 `WB_ACP_SUBAGENT_MARKER` 探测回合只返回文本与 `usage_update`（未观察到子代理 `tool_call` 帧；工具列表里有 `multi_agent_v1` 工具/命名空间但未在本次参数下触发）——因此 `codex-acp` 的 `subagentObservation` 能力初始应保守标为 `'summary_only'` 或按后续专门多智能体 Spike 再收紧，不可凭工具名存在就声明完整 child session 观测。
+  3. `codex-acp`：本次 `WORKSTATION_ACP_SUBAGENT_MARKER` 探测回合只返回文本与 `usage_update`（未观察到子代理 `tool_call` 帧；工具列表里有 `multi_agent_v1` 工具/命名空间但未在本次参数下触发）——因此 `codex-acp` 的 `subagentObservation` 能力初始应保守标为 `'summary_only'` 或按后续专门多智能体 Spike 再收紧，不可凭工具名存在就声明完整 child session 观测。
 - `M1-ACP-03` 的 `SubagentTable` 与事件映射必须处理 announce-before-traffic，并把上述 `task`/`Task` 工具卡桥接成内部 `subagent_announced` / `subagent_state_changed` / `subagent_message`（同时保留未来标准 `subagent_update` 分支兼容）。
 
 ## 7. MCP stdio 注入与厂商行为备注
