@@ -203,7 +203,11 @@ fn start_reactive_app() -> (Headless, Store) {
         "initial tool card rendered; texts={:?}",
         app.screen().texts()
     );
-    let st = store_slot().lock().unwrap().clone().expect("store captured");
+    let st = store_slot()
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("store captured");
     (app, st)
 }
 
@@ -214,7 +218,10 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
 
     // Mounted tool_started card starts running and expanded.
     assert!(app.shows("运行中"), "tool card initially shows 运行中");
-    assert!(app.shows("版本 1 · 校验摘要 rev11111"), "gate initially shows rev 1");
+    assert!(
+        app.shows("版本 1 · 校验摘要 rev11111"),
+        "gate initially shows rev 1"
+    );
 
     // Collapse the tool card manually so we can prove local expanded state is preserved on mutation.
     app.press("id:tool-card-toggle-10")
@@ -260,7 +267,8 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
         .unwrap();
 
     assert!(
-        pump_until(&mut app, |a| a.shows("失败") && a.shows("版本 4 · 校验摘要 rev44444")),
+        pump_until(&mut app, |a| a.shows("失败")
+            && a.shows("版本 4 · 校验摘要 rev44444")),
         "mounted tool card and gate card must update in place; texts={:?}",
         app.screen().texts()
     );
@@ -297,16 +305,11 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
         .expect("press updated gate approve button");
     assert!(
         pump_until(&mut app, |_| {
-            mock_state()
-                .lock()
-                .unwrap()
-                .calls
-                .iter()
-                .any(|(m, p)| {
-                    m == "gate.resolve"
-                        && p["expectedRevision"] == 4
-                        && p["actionDigest"] == "sha256:rev444444444"
-                })
+            mock_state().lock().unwrap().calls.iter().any(|(m, p)| {
+                m == "gate.resolve"
+                    && p["expectedRevision"] == 4
+                    && p["actionDigest"] == "sha256:rev444444444"
+            })
         }),
         "gate.resolve must use updated revision 4; calls={:?}",
         mock_state().lock().unwrap().calls
@@ -382,9 +385,7 @@ fn board_task_row_and_attention_row_update_live_without_remount() {
     app.press("text:任务看板").expect("switch to board view");
     assert!(
         pump_until(&mut app, |a| {
-            a.shows("正在执行第一轮工具调用")
-                && a.shows("#1/4 · $0.050")
-                && a.shows("初始摘要 v1")
+            a.shows("正在执行第一轮工具调用") && a.shows("#1/4 · $0.050") && a.shows("初始摘要 v1")
         }),
         "board task row and attention row mounted; texts={:?}",
         app.screen().texts()

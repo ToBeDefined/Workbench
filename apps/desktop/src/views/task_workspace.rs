@@ -298,7 +298,7 @@ fn node_colors(
 fn pipeline_rail(st: Store) -> View {
     use crate::store_logic::{PIPELINE_STAGE_LABELS, StageState};
     let mut row = view().flex_row().items_center();
-    for i in 0..4 {
+    for (i, label) in PIPELINE_STAGE_LABELS.iter().enumerate() {
         if i > 0 {
             let st_conn = st.clone();
             row = row.child(view().w(px(26.0)).h(px(2.0)).rounded_full().mx(px(8.0)).bg(
@@ -344,7 +344,7 @@ fn pipeline_rail(st: Store) -> View {
                         ),
                 )
                 .child(
-                    text(PIPELINE_STAGE_LABELS[i].to_string())
+                    text((*label).to_string())
                         .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || match pipeline_now(&st_lbl)[i] {

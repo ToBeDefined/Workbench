@@ -1,12 +1,12 @@
 use ed25519_dalek::{Signer, SigningKey};
 use futures::SinkExt;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use workstation_server::rpc_pipe::RpcPipe;
-use workstation_server::server::{start_server, ServerHandle};
-use workstation_server::{types::*, verify, ServerConfig};
+use workstation_server::server::{ServerHandle, start_server};
+use workstation_server::{ServerConfig, types::*, verify};
 
 const FAKE_OMP_PY: &str = r#"#!/usr/bin/env python3
 import sys, json, os, threading
@@ -154,7 +154,11 @@ impl TestEnv {
         run_git(&repo, &["config", "user.email", "test@example.com"]);
         run_git(&repo, &["config", "user.name", "Tester"]);
         write_verify_sh(&repo);
-        std::fs::write(repo.join(".gitignore"), "*.log\n.fake-*\n.last-prompt.txt\n.turn2-started\n").unwrap();
+        std::fs::write(
+            repo.join(".gitignore"),
+            "*.log\n.fake-*\n.last-prompt.txt\n.turn2-started\n",
+        )
+        .unwrap();
         std::fs::write(repo.join("result.txt"), "0\n").unwrap();
         std::fs::write(repo.join("removable.txt"), "keep me\n").unwrap();
         run_git(&repo, &["add", "."]);
@@ -169,7 +173,11 @@ impl TestEnv {
             home: home.clone(),
             socket_path: sock.clone(),
             omp_bin: Some(fake_omp.to_string_lossy().into_owned()),
-            wss_bind: if wss { Some("127.0.0.1:0".into()) } else { None },
+            wss_bind: if wss {
+                Some("127.0.0.1:0".into())
+            } else {
+                None
+            },
             wss_plain_loopback: true,
             remote_enabled: wss,
             ..Default::default()
@@ -278,7 +286,8 @@ fn write_verify_sh(dir: &Path) {
 fn make_dpop_jwt(sk: &SigningKey, jwk: &Value, method: &str, htu: &str, jti: &str) -> String {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let hdr = serde_json::to_string(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
+    let hdr =
+        serde_json::to_string(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
     let pay = serde_json::to_string(&json!({
         "htm": method,
         "htu": htu,
@@ -286,7 +295,11 @@ fn make_dpop_jwt(sk: &SigningKey, jwk: &Value, method: &str, htu: &str, jti: &st
         "jti": jti
     }))
     .unwrap();
-    let signing = format!("{}.{}", b64.encode(hdr.as_bytes()), b64.encode(pay.as_bytes()));
+    let signing = format!(
+        "{}.{}",
+        b64.encode(hdr.as_bytes()),
+        b64.encode(pay.as_bytes())
+    );
     let sig = sk.sign(signing.as_bytes());
     format!("{}.{}", signing, b64.encode(sig.to_bytes()))
 }
@@ -336,7 +349,12 @@ async fn multi_turn_checkpoints_and_rewind_restores_workspace_and_resets_failure
         .await
         .unwrap();
     let cps = cps_rpc["checkpoints"].as_array().unwrap();
-    assert_eq!(cps.len(), 2, "expected 2 checkpoints for 2 turns: {:?}", cps);
+    assert_eq!(
+        cps.len(),
+        2,
+        "expected 2 checkpoints for 2 turns: {:?}",
+        cps
+    );
     assert_eq!(
         mission["checkpoints"].as_array().unwrap().len(),
         2,
@@ -354,10 +372,12 @@ async fn multi_turn_checkpoints_and_rewind_restores_workspace_and_resets_failure
         .expect("checkpoint for attempt 2");
 
     assert_eq!(cp1["treeHash"].as_str().unwrap(), tree_before_turn1);
-    assert!(cp1["refName"]
-        .as_str()
-        .unwrap()
-        .starts_with(&format!("refs/workbench/checkpoints/{}/", tid)));
+    assert!(
+        cp1["refName"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("refs/workbench/checkpoints/{}/", tid))
+    );
 
     // Verify Git refs exist and HEAD is completely untouched
     let refs = run_git(
@@ -375,7 +395,11 @@ async fn multi_turn_checkpoints_and_rewind_restores_workspace_and_resets_failure
     // Verify no temporary index files were left inside the task worktree
     for entry in std::fs::read_dir(&env.repo).unwrap() {
         let name = entry.unwrap().file_name().to_string_lossy().to_string();
-        assert!(!name.contains(".idx"), "temp index must never be in worktree: {}", name);
+        assert!(
+            !name.contains(".idx"),
+            "temp index must never be in worktree: {}",
+            name
+        );
     }
 
     // Rewind to checkpoint 1 (pre-turn-1 state)
@@ -424,13 +448,15 @@ async fn multi_turn_checkpoints_and_rewind_restores_workspace_and_resets_failure
         .unwrap();
     let events = events_res["events"].as_array().unwrap();
     assert!(
-        events.iter().any(|e| e["type"] == "workspace_rewound"
-            && e["payload"]["checkpointId"] == cp1_id),
+        events
+            .iter()
+            .any(|e| e["type"] == "workspace_rewound" && e["payload"]["checkpointId"] == cp1_id),
         "must emit workspace_rewound event"
     );
     assert!(
-        events.iter().any(|e| e["type"] == "checkpoint_created"
-            && e["payload"]["id"] == cp2["id"]),
+        events
+            .iter()
+            .any(|e| e["type"] == "checkpoint_created" && e["payload"]["id"] == cp2["id"]),
         "must emit checkpoint_created events"
     );
 
@@ -626,8 +652,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         let proof = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", "jti_cp_1");
         ws.send(WsMsg::Text(
             json!({ "id": "l1", "method": "auth.login", "params": { "token": t_read_only, "dpop": proof, "htu": "/workstation" } })
-                .to_string()
-                .into(),
+                .to_string(),
         ))
         .await
         .unwrap();
@@ -635,8 +660,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
 
         ws.send(WsMsg::Text(
             json!({ "id": "c1", "method": "task.checkpoints", "params": { "taskId": tid_a } })
-                .to_string()
-                .into(),
+                .to_string(),
         ))
         .await
         .unwrap();
@@ -649,8 +673,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
 
         ws.send(WsMsg::Text(
             json!({ "id": "r1", "method": "task.rewind", "params": { "taskId": tid_a, "checkpointId": cp_a_id } })
-                .to_string()
-                .into(),
+                .to_string(),
         ))
         .await
         .unwrap();
@@ -680,8 +703,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         let proof = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", "jti_cp_2");
         ws.send(WsMsg::Text(
             json!({ "id": "l2", "method": "auth.login", "params": { "token": t_local_read, "dpop": proof, "htu": "/workstation" } })
-                .to_string()
-                .into(),
+                .to_string(),
         ))
         .await
         .unwrap();
@@ -689,8 +711,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
 
         ws.send(WsMsg::Text(
             json!({ "id": "c2", "method": "task.checkpoints", "params": { "taskId": tid_a } })
-                .to_string()
-                .into(),
+                .to_string(),
         ))
         .await
         .unwrap();
@@ -703,8 +724,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
 
         ws.send(WsMsg::Text(
             json!({ "id": "r2", "method": "task.rewind", "params": { "taskId": tid_a, "checkpointId": cp_a_id } })
-                .to_string()
-                .into(),
+                .to_string(),
         ))
         .await
         .unwrap();
@@ -740,7 +760,8 @@ async fn checkpoint_retention_pruning_and_task_archive_cleanup() {
     let tid = launched["taskId"].as_str().unwrap().to_string();
 
     // Wait for stagnation / exhaustion failure after 3 attempts
-    env.wait_status(&tid, &["stagnated", "failed", "waiting_gate"], 30).await;
+    env.wait_status(&tid, &["stagnated", "failed", "waiting_gate"], 30)
+        .await;
 
     let cps_rpc = env
         .rpc

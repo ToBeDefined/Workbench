@@ -419,4 +419,3 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
     client.close();
     let _ = std::fs::remove_dir_all(&sock_dir);
 }
-
