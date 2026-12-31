@@ -1,7 +1,8 @@
 use crate::model::DocSnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use workstation_domain::WorkflowNodeSpec;
+pub use workstation_domain::dedup_strings;
+use workstation_domain::{DagNode, DagNodeMut, MobileVerifySpec, WorkflowNodeSpec};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +50,32 @@ pub struct StudioNodeSpec {
 }
 
 impl StudioNodeSpec {
+    pub fn to_domain(&self) -> WorkflowNodeSpec {
+        let mobile = self.mobile.as_ref().and_then(parse_mobile_spec);
+        WorkflowNodeSpec {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            kind: self.kind.clone(),
+            goal: self.goal.clone(),
+            cwd: self.cwd.clone(),
+            driver_kind: self.driver_kind.clone(),
+            isolation_mode: self.isolation_mode.clone(),
+            verify_commands: self.verify_commands.clone(),
+            command: self.command.clone(),
+            mobile,
+            depends_on: self.depends_on.clone(),
+            optional: self.optional,
+            timeout_sec: self.timeout_sec,
+            autonomy_profile: self.autonomy_profile.clone(),
+            protected_paths: self.protected_paths.clone(),
+            locked: self.locked,
+            origin: self.origin.clone(),
+            notes: self.notes.clone(),
+            auto_retry: self.auto_retry,
+            on_failure: self.on_failure.clone(),
+        }
+    }
+
     pub fn is_optional(&self) -> bool {
         self.optional.unwrap_or(false)
     }
@@ -73,15 +100,42 @@ impl StudioNodeSpec {
     }
 }
 
-pub fn dedup_strings(list: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for s in list {
-        let t = s.trim();
-        if !t.is_empty() && !out.iter().any(|x| x == t) {
-            out.push(t.to_string());
-        }
+fn parse_mobile_spec(v: &Value) -> Option<MobileVerifySpec> {
+    if let Ok(ms) = serde_json::from_value::<MobileVerifySpec>(v.clone()) {
+        return Some(ms);
     }
-    out
+    if let Some(obj) = v.as_object() {
+        let mut fallback = obj.clone();
+        fallback
+            .entry("platform".to_string())
+            .or_insert_with(|| json!("ios"));
+        return serde_json::from_value::<MobileVerifySpec>(Value::Object(fallback)).ok();
+    }
+    None
+}
+
+impl DagNode for StudioNodeSpec {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn depends_on(&self) -> &[String] {
+        &self.depends_on
+    }
+
+    fn is_locked(&self) -> bool {
+        self.is_locked_flag()
+    }
+}
+
+impl DagNodeMut for StudioNodeSpec {
+    fn id_mut(&mut self) -> &mut String {
+        &mut self.id
+    }
+
+    fn depends_on_mut(&mut self) -> &mut Vec<String> {
+        &mut self.depends_on
+    }
 }
 
 pub fn to_domain_node(n: &StudioNodeSpec) -> WorkflowNodeSpec {

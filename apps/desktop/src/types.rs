@@ -1095,3 +1095,62 @@ pub fn status_tone(status: &str) -> &'static str {
         _ => "muted",
     }
 }
+
+pub fn task_matches_filter(status: &str, filter: &str) -> bool {
+    match filter {
+        "active" => matches!(
+            status,
+            "running" | "repairing" | "verifying" | "waiting_gate" | "ready" | "queued_lease"
+        ),
+        "gates" | "waiting_gate" => status == "waiting_gate",
+        "done" => matches!(status, "done" | "succeeded" | "completed"),
+        "failed" => matches!(status, "failed" | "cancelled" | "canceled"),
+        _ => true,
+    }
+}
+
+pub fn is_terminal_task_status(status: &str) -> bool {
+    matches!(
+        status,
+        "done" | "succeeded" | "passed" | "completed" | "failed" | "cancelled" | "canceled"
+    )
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    #[test]
+    fn active_filter_matches_expected_statuses() {
+        for s in ["running", "repairing", "verifying", "waiting_gate", "ready"] {
+            assert!(
+                task_matches_filter(s, "active"),
+                "expected active to match {s}"
+            );
+        }
+        for s in ["done", "failed", "cancelled", "paused"] {
+            assert!(
+                !task_matches_filter(s, "active"),
+                "expected active not to match {s}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_filters_and_terminal_status() {
+        assert!(task_matches_filter("waiting_gate", "waiting_gate"));
+        assert!(!task_matches_filter("running", "waiting_gate"));
+        assert!(task_matches_filter("done", "done"));
+        assert!(task_matches_filter("failed", "failed"));
+        assert!(task_matches_filter("cancelled", "failed"));
+        assert!(task_matches_filter("canceled", "failed"));
+        assert!(task_matches_filter("anything", "all"));
+
+        assert!(is_terminal_task_status("done"));
+        assert!(is_terminal_task_status("failed"));
+        assert!(is_terminal_task_status("cancelled"));
+        assert!(!is_terminal_task_status("running"));
+        assert!(!is_terminal_task_status("paused"));
+        assert!(!is_terminal_task_status("waiting_gate"));
+    }
+}

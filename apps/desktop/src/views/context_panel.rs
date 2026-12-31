@@ -67,7 +67,9 @@ fn context_router(st: Store) -> AnyElement {
 
 fn plan_view(st: Store) -> View {
     let st_plan_items = st.clone();
+    let st_plan_empty = st.clone();
     let st_wu_items = st.clone();
+    let st_wu_empty = st.clone();
     card().flex_1().h_full().child(
         scroll().w_full().h_full().child(
             view()
@@ -75,6 +77,13 @@ fn plan_view(st: Store) -> View {
                 .gap(px(12.0))
                 .p(px(16.0))
                 .child(k::heading("执行计划 Plan", 13.5))
+                .child(when(
+                    move || st_plan_empty.ledger.get().plan.is_empty(),
+                    || {
+                        k::empty_state("", "暂无执行计划", "Agent 拆解任务步骤后将自动同步到这里")
+                            .into_element()
+                    },
+                ))
                 .child(each(
                     move || st_plan_items.ledger.get().plan,
                     |s: &PlanStep| s.id.clone(),
@@ -99,11 +108,22 @@ fn plan_view(st: Store) -> View {
                                     .text_color(t::text())
                                     .flex_1(),
                             )
-                            .child(status_pill_sig(move || status_sig.get().status))
+                            .child(k::status_pill_dynamic(move || status_sig.get().status))
                             .into_element()
                     },
                 ))
                 .child(k::heading("工作单元 Work Units", 13.5))
+                .child(when(
+                    move || st_wu_empty.ledger.get().work_units.is_empty(),
+                    || {
+                        k::empty_state(
+                            "",
+                            "暂无工作单元",
+                            "任务开始并行或分阶段执行后会展示各工作单元状态",
+                        )
+                        .into_element()
+                    },
+                ))
                 .child(each(
                     move || st_wu_items.ledger.get().work_units,
                     |w: &WorkUnit| w.id.clone(),
@@ -122,7 +142,7 @@ fn plan_view(st: Store) -> View {
                                     .text_color(t::text())
                                     .flex_1(),
                             )
-                            .child(status_pill_sig(move || item.get().status))
+                            .child(k::status_pill_dynamic(move || item.get().status))
                             .into_element()
                     },
                 )),
@@ -130,26 +150,11 @@ fn plan_view(st: Store) -> View {
     )
 }
 
-fn status_pill_sig(status_fn: impl Fn() -> String + 'static) -> View {
-    let status_fn = std::rc::Rc::new(status_fn);
-    let s1 = status_fn.clone();
-    let s2 = status_fn.clone();
-    let s3 = status_fn.clone();
-    view()
-        .px(px(8.0))
-        .py(px(2.0))
-        .rounded_full()
-        .bg(move || t::tone_bg(status_tone(&s3())))
-        .child(
-            text(move || k::sh(status_label_zh(&s1())))
-                .text_size(px(10.5))
-                .text_color(move || t::tone_color(status_tone(&s2()))),
-        )
-}
-
 fn hypotheses_view(st: Store) -> View {
     let s_h = st.clone();
+    let s_h_empty = st.clone();
     let s_d = st.clone();
+    let s_d_empty = st.clone();
     card().flex_1().h_full().child(
         scroll().w_full().h_full().child(
             view()
@@ -157,6 +162,17 @@ fn hypotheses_view(st: Store) -> View {
                 .gap(px(12.0))
                 .p(px(16.0))
                 .child(k::heading("假设 Hypotheses（Super-agent 自我建模）", 13.5))
+                .child(when(
+                    move || s_h_empty.ledger.get().hypotheses.is_empty(),
+                    || {
+                        k::empty_state(
+                            "",
+                            "暂无假设记录",
+                            "Agent 排查问题时会记录验证中的假设与证据",
+                        )
+                        .into_element()
+                    },
+                ))
                 .child(each(
                     move || s_h.ledger.get().hypotheses,
                     |h: &Hypothesis| h.id.clone(),
@@ -191,6 +207,13 @@ fn hypotheses_view(st: Store) -> View {
                     },
                 ))
                 .child(k::heading("关键决策 Decisions", 13.5))
+                .child(when(
+                    move || s_d_empty.ledger.get().decisions.is_empty(),
+                    || {
+                        k::empty_state("", "暂无关键决策", "Agent 形成架构或实现取舍后会在此沉淀")
+                            .into_element()
+                    },
+                ))
                 .child(each(
                     move || s_d.ledger.get().decisions,
                     |d: &crate::types::Decision| d.id.clone(),
@@ -730,8 +753,10 @@ fn capsule_view(st: Store) -> View {
                                     "capsule-driver-",
                                 )
                             })
-                            .child(k::btn(
+                            .child(k::btn_loading(
                                 "生成胶囊预览",
+                                "生成中…",
+                                st.capsule_loading,
                                 k::BtnKind::Primary,
                                 "btn-preview-capsule",
                                 move || st_run.preview_capsule(),

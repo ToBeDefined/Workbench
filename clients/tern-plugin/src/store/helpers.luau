@@ -39,6 +39,11 @@ M.MODEL_FIELDS = {
 	"steerDraft",
 	"steerMode",
 	"steerNotice",
+	"capabilities",
+	"availableDrivers",
+	"capabilitiesLoaded",
+	"capabilityManifest",
+	"capabilitiesError",
 }
 
 function M.shallowCopy(t)

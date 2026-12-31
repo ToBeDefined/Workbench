@@ -120,6 +120,36 @@ function M.render(ui: any, model: any, deps: any)
 		ui.text(k .. "-v", st.value)
 	end
 
+	if not isOffline and m.capabilitiesLoaded == true and type(m.capabilities) == "table" and #m.capabilities > 0 then
+		ui.el("ov-cap-strip", "ov-root", "div")
+		ui.classes("ov-cap-strip", "workstation-cap-strip")
+		ui.attr("ov-cap-strip", "data-capabilities-loaded", "true")
+		ui.el("ov-cap-label", "ov-cap-strip", "span")
+		ui.classes("ov-cap-label", "workstation-toolbar-meta")
+		ui.text("ov-cap-label", "已探测能力")
+		for _, cap in m.capabilities do
+			local capId = if type(cap) == "table" then tostring(cap.id or "") else tostring(cap or "")
+			if capId ~= "" then
+				local capKey = "ov-cap-badge-" .. capId
+				ui.el(capKey, "ov-cap-strip", "span")
+				ui.classes(capKey, "workstation-badge tone-info")
+				ui.attr(capKey, "data-capability-id", capId)
+				ui.text(capKey, capId)
+			end
+		end
+		if type(m.availableDrivers) == "table" and #m.availableDrivers > 0 then
+			local readyCount = 0
+			for _, drv in m.availableDrivers do
+				if type(drv) == "table" and drv.available == true then
+					readyCount += 1
+				end
+			end
+			ui.el("ov-cap-drivers", "ov-cap-strip", "span")
+			ui.classes("ov-cap-drivers", "workstation-badge tone-muted")
+			ui.text("ov-cap-drivers", "驱动 " .. tostring(readyCount) .. "/" .. tostring(#m.availableDrivers) .. " 就绪")
+		end
+	end
+
 	ui.el("ov-toolbar", "ov-root", "div")
 	ui.classes("ov-toolbar", "workstation-toolbar")
 	ui.el("ov-filter-wrap", "ov-toolbar", "div")
