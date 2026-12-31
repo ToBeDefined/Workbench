@@ -418,3 +418,157 @@ pub(super) fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
         Err(_) => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{test_launch_req, test_store};
+
+    #[tokio::test]
+    async fn specs_mobile_runs_workflow_nodes_and_layout_round_trip() {
+        let (dir, store) = test_store().await;
+        let (parent, _) = store
+            .create_task(&test_launch_req("workflow parent", dir.path()), "workflow")
+            .await
+            .unwrap();
+
+        let mobile_spec = json!({
+            "platform": "ios",
+            "appBundleId": "com.example.app",
+            "checks": ["launch"]
+        });
+        store
+            .set_task_mobile_spec(&parent.id, &mobile_spec.to_string())
+            .await
+            .unwrap();
+        let loaded_mobile = store.get_task_mobile_spec(&parent.id).await.unwrap();
+        assert_eq!(loaded_mobile.platform, "ios");
+
+        let wf_spec = json!({ "name": "CI", "nodes": [] });
+        store
+            .set_task_workflow_spec(&parent.id, &wf_spec.to_string())
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_workflow_spec(&parent.id).await.unwrap()["name"],
+            "CI"
+        );
+
+        store
+            .insert_mobile_run(
+                "mrun-1",
+                &parent.id,
+                "ios",
+                "sim-1",
+                "passed",
+                "verified",
+                &json!({ "id": "mrun-1", "screenshots": [] }),
+            )
+            .await
+            .unwrap();
+        let mruns = store.list_mobile_runs(Some(parent.id.clone()), 10).await;
+        assert_eq!(mruns.len(), 1);
+        assert_eq!(mruns[0]["id"], "mrun-1");
+
+        store
+            .upsert_workflow_node(
+                &parent.id,
+                "n1",
+                "Build",
+                "agent",
+                "running",
+                None,
+                "starting",
+                Some(1),
+            )
+            .await
+            .unwrap();
+        store
+            .upsert_workflow_node(
+                &parent.id,
+                "n1",
+                "Build",
+                "agent",
+                "done",
+                None,
+                "finished",
+                Some(1),
+            )
+            .await
+            .unwrap();
+        let nodes = store.list_workflow_nodes(&parent.id).await;
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["status"], "done");
+        assert_eq!(nodes[0]["summary"], "finished");
+
+        let layout = json!({ "nodes": { "n1": { "x": 10, "y": 20 } } });
+        store
+            .save_workflow_layout(&parent.id, &layout)
+            .await
+            .unwrap();
+        store
+            .set_task_workflow_origin_and_layout(&parent.id, Some("tpl-ci"), Some(2), None)
+            .await
+            .unwrap();
+        let (loaded_layout, tpl_id, tpl_ver) =
+            store.get_workflow_layout_and_origin(&parent.id).await;
+        assert_eq!(loaded_layout["nodes"]["n1"]["x"], 10);
+        assert_eq!(tpl_id.as_deref(), Some("tpl-ci"));
+        assert_eq!(tpl_ver, Some(2));
+        assert_eq!(store.get_workflow_graph_version(&parent.id).await, 1);
+    }
+
+    #[tokio::test]
+    async fn child_runtime_map_gates_spent_and_paused_queries_work() {
+        let (dir, store) = test_store().await;
+        let (parent, _) = store
+            .create_task(&test_launch_req("parent", dir.path()), "workflow")
+            .await
+            .unwrap();
+
+        let mut c1_req = test_launch_req("child 1", dir.path());
+        c1_req.parent_task_id = Some(parent.id.clone());
+        let (c1, _) = store.create_task(&c1_req, "autonomy").await.unwrap();
+        store
+            .patch_task(&c1.id, json!({ "status": "paused", "spentUsd": 1.5 }))
+            .await
+            .unwrap();
+
+        let mut c2_req = test_launch_req("child 2", dir.path());
+        c2_req.parent_task_id = Some(parent.id.clone());
+        let (c2, _) = store.create_task(&c2_req, "autonomy").await.unwrap();
+        store
+            .patch_task(&c2.id, json!({ "status": "running", "spentUsd": 2.25 }))
+            .await
+            .unwrap();
+        store
+            .create_gate(
+                Some(c2.id.clone()),
+                "permission",
+                "Child gate",
+                "Approve",
+                "low",
+                &json!({}),
+                vec![],
+                None,
+                json!({}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let map = store.child_runtime_map(&parent.id).await;
+        assert_eq!(map.get(&c1.id), Some(&("paused".to_string(), 0)));
+        assert_eq!(map.get(&c2.id), Some(&("waiting_gate".to_string(), 1)));
+
+        let child_gates = store.list_child_open_gates(&parent.id).await;
+        assert_eq!(child_gates.len(), 1);
+        assert_eq!(child_gates[0].task_id.as_deref(), Some(c2.id.as_str()));
+
+        let total_spent = store.sum_child_spent(&parent.id).await;
+        assert!((total_spent - 3.75).abs() < 1e-6);
+
+        let paused = store.list_child_paused_tasks(&parent.id).await;
+        assert_eq!(paused.len(), 2);
+    }
+}

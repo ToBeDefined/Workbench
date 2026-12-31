@@ -94,7 +94,7 @@ jobs:
           - os: macos-26
             arch: arm64
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify runner architecture
         env:
@@ -111,7 +111,7 @@ jobs:
           rustc --version
           cargo --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native
 
@@ -136,7 +136,7 @@ jobs:
           ls -lh "$ARCHIVE"
 
       - name: Upload workstation-server artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: workstation-server-macos-${{ matrix.arch }}
           path: release-artifacts/workstation-server-macos-${{ matrix.arch }}.tar.gz
@@ -154,7 +154,7 @@ jobs:
           - os: macos-26
             arch: arm64
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify runner architecture
         env:
@@ -171,7 +171,7 @@ jobs:
           rustc --version
           cargo --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop
 
@@ -197,7 +197,7 @@ jobs:
           ls -lh "$ARCHIVE"
 
       - name: Upload Workstation.app artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Workstation-macos-${{ matrix.arch }}
           path: release-artifacts/Workstation-macos-${{ matrix.arch }}.zip
@@ -217,7 +217,7 @@ jobs:
       attestations: write
     steps:
       - name: Download release archives
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: release-assets
           merge-multiple: true
@@ -231,7 +231,7 @@ jobs:
           shasum -a 256 -c SHA256SUMS.txt
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             release-assets/*.tar.gz

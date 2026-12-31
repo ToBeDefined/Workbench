@@ -5,6 +5,7 @@ use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
 use nsh_core::prelude::*;
+use std::sync::Arc;
 
 pub fn task_workspace(st: Store) -> View {
     view()
@@ -896,8 +897,8 @@ fn timeline_scroll(st: Store) -> View {
                         ))
                         .child(each(
                             move || st_items.timeline.get().as_ref().clone(),
-                            |it: &TimelineItem| format!("{}-{}", it.seq, it.ts),
-                            move |item: ReadSignal<TimelineItem>, _idx: ReadSignal<usize>| -> AnyElement {
+                            |it: &Arc<TimelineItem>| format!("{}-{}", it.seq, it.ts),
+                            move |item: ReadSignal<Arc<TimelineItem>>, _idx: ReadSignal<usize>| -> AnyElement {
                                 timeline_row(st_row.clone(), item).into_element()
                             },
                         ))
@@ -1029,11 +1030,11 @@ fn resolve_checkpoint(st: &Store, it: &TimelineItem) -> Option<crate::types::Che
     })
 }
 
-fn timeline_row(st: Store, item: ReadSignal<TimelineItem>) -> AnyElement {
+fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> AnyElement {
     let m = motion().entering(MotionPreset::FadeInUp);
-    let kind = item.get().kind;
+    let init_item = item.get();
 
-    match kind.as_str() {
+    match init_item.kind.as_str() {
         "user" => view()
             .w_full()
             .flex_row()
@@ -1052,13 +1053,13 @@ fn timeline_row(st: Store, item: ReadSignal<TimelineItem>) -> AnyElement {
                     .flex_col()
                     .gap(px(5.0))
                     .child(
-                        text(move || k::sh(item.get().title))
+                        text(move || k::sh(item.get().title.as_str()))
                             .text_size(px(11.0))
                             .text_color(t::accent_soft())
                             .line_height(px(11.0 * 1.38)),
                     )
                     .child(
-                        text(move || k::sh(item.get().text))
+                        text(move || k::sh(item.get().text.as_str()))
                             .text_size(px(13.0))
                             .line_height(px(20.0))
                             .text_color(t::text())
@@ -1095,13 +1096,13 @@ fn timeline_row(st: Store, item: ReadSignal<TimelineItem>) -> AnyElement {
             .child(
                 text_view()
                     .w_full()
-                    .markdown(move || k::some_sh(item.get().text))
+                    .markdown(move || k::some_sh(item.get().text.as_str()))
                     .options(static_md_opts()),
             )
             .into_element(),
         "tool" | "tool_err" => tool_card(item, m).into_element(),
         "checkpoint" => {
-            let cp_id_for_tid = item.get().checkpoint_id;
+            let cp_id_for_tid = init_item.checkpoint_id.clone();
             let st_can = st.clone();
             let st_click = st.clone();
             let st_no_git = st.clone();
@@ -1129,12 +1130,12 @@ fn timeline_row(st: Store, item: ReadSignal<TimelineItem>) -> AnyElement {
                             || "accent",
                         ))
                         .child(
-                            text(move || k::sh(item.get().title))
+                            text(move || k::sh(item.get().title.as_str()))
                                 .text_size(px(12.0))
                                 .text_color(t::text()),
                         )
                         .child(
-                            text(move || k::sh(item.get().text))
+                            text(move || k::sh(item.get().text.as_str()))
                                 .text_size(px(10.5))
                                 .text_color(t::text_muted())
                                 .font_family("SF Mono, Menlo, monospace"),
@@ -1229,7 +1230,7 @@ fn timeline_row(st: Store, item: ReadSignal<TimelineItem>) -> AnyElement {
                         .flex_col()
                         .gap(px(4.0))
                         .child(
-                            text(move || k::sh(item.get().title))
+                            text(move || k::sh(item.get().title.as_str()))
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(move || t::tone_color(&tone_of(&item.get()))),
@@ -1237,7 +1238,7 @@ fn timeline_row(st: Store, item: ReadSignal<TimelineItem>) -> AnyElement {
                         .child(when(
                             move || !item.get().text.is_empty(),
                             move || {
-                                text(move || k::sh(item.get().text))
+                                text(move || k::sh(item.get().text.as_str()))
                                     .text_size(px(12.0))
                                     .line_height(px(18.0))
                                     .text_color(t::text_sec())
@@ -1260,7 +1261,7 @@ fn tool_is_failed(it: &TimelineItem) -> bool {
     it.state == "failed" || it.kind == "tool_err"
 }
 
-fn tool_card(item: ReadSignal<TimelineItem>, m: Motion) -> View {
+fn tool_card(item: ReadSignal<Arc<TimelineItem>>, m: Motion) -> View {
     let init = item.get();
     let expanded = signal(tool_is_running(&init) || tool_is_failed(&init));
     let toggle_tid = format!("tool-card-toggle-{}", init.seq);
@@ -1302,7 +1303,7 @@ fn tool_card(item: ReadSignal<TimelineItem>, m: Motion) -> View {
                     )
                     .child(tool_state_dot(item))
                     .child(
-                        text(move || k::sh(item.get().title))
+                        text(move || k::sh(item.get().title.as_str()))
                             .text_size(px(12.0))
                             .font_family("SF Mono, Menlo, monospace")
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1352,7 +1353,7 @@ fn tool_card(item: ReadSignal<TimelineItem>, m: Motion) -> View {
                             .mb(px(10.0))
                             .p(px(11.0))
                             .child(
-                                text(move || k::sh(item.get().text))
+                                text(move || k::sh(item.get().text.as_str()))
                                     .text_size(px(11.5))
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text_sec())
@@ -1364,7 +1365,7 @@ fn tool_card(item: ReadSignal<TimelineItem>, m: Motion) -> View {
         )
 }
 
-fn tool_state_dot(item: ReadSignal<TimelineItem>) -> View {
+fn tool_state_dot(item: ReadSignal<Arc<TimelineItem>>) -> View {
     view()
         .size(px(7.0))
         .flex_none()
