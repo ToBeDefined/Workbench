@@ -13,7 +13,7 @@ impl Store {
         let p = self.pool_path.get().trim().to_string();
         if p.is_empty() {
             self.set_notice(
-                "请输入要导入的本地目录路径（如 /Users/you/Git/FutuClient1）",
+                "请输入要导入的本地目录路径（如 /path/to/your-project）",
                 "warn",
             );
             return;

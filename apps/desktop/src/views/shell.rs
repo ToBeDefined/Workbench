@@ -36,6 +36,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                         || st_enter.shot_zoom_open.get()
                         || st_enter.wf_node_modal_open.get()
                         || st_enter.wf_remove_open.get()
+                        || !st_enter.diff_discard_target.get().is_empty()
                         || st_enter.studio_has_blocking_modal_in_window("main");
                     if !other_modal_open && !st_enter.steer_text.get().trim().is_empty() {
                         st_enter.submit_steer();
@@ -459,9 +460,9 @@ fn status_strip(st: Store) -> View {
                         .child(
                             text(move || {
                                 if st_txt.connected.get() {
-                                    k::sh("workstation-server 已连接".to_string())
+                                    k::sh("本地服务已连接".to_string())
                                 } else {
-                                    k::sh("正在连接 workstation-server…".to_string())
+                                    k::sh("正在连接本地服务…".to_string())
                                 }
                             })
                             .text_size(px(10.8))
@@ -475,15 +476,10 @@ fn status_strip(st: Store) -> View {
                         ),
                 )
                 .child(k::text_label(
-                    "⌘K 派发 · ⌘B 侧栏 · ⌘N 新建 · ⌘↵ 执行",
+                    "⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务",
                     10.5,
                     t::text_muted(),
                 )),
-        )
-        .child(
-            text("任务第一维度 · 自主闭环工作台")
-                .text_size(px(10.5))
-                .text_color(t::text_muted()),
         )
 }
 
@@ -597,6 +593,7 @@ fn detached_windows(st: Store) -> AnyElement {
                                     None,
                                     st_arg,
                                     "win-",
+                                    true,
                                 ))
                                 .into_element()
                         }
