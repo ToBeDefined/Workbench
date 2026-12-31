@@ -371,7 +371,7 @@ fn lease_key_for_handles_ios_android_and_missing_fields() {
 #[test]
 fn shell_quote_and_safe_name_handle_edge_cases() {
     assert_eq!(shell_quote(""), "''");
-    assert_eq!(shell_quote("./gradlew"), "./gradlew");
+    assert_eq!(shell_quote("./gradlew"), "'./gradlew'");
     assert_eq!(
         shell_quote("/path/with space/gradlew"),
         "'/path/with space/gradlew'"

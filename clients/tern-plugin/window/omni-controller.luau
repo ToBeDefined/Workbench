@@ -42,7 +42,11 @@ function M.newModel(opts: any): { [string]: any }
 end
 
 -- Pure state transition; returns (nextModel, action, payload)
-function M.reduce(model: any, ev: any): ({ [string]: any }, string?, any?)
+function M.reduce(model: any, ev: any, deps: any?): ({ [string]: any }, string?, any?)
+	local d = type(deps) == "table" and deps or {}
+	local nowFn = type(d.now) == "function" and d.now or function()
+		return (type(tern) == "table" and type(tern.now) == "function") and tern.now() or 0
+	end
 	local m = model
 	if type(m) ~= "table" then
 		m = M.newModel({})
@@ -123,7 +127,7 @@ function M.reduce(model: any, ev: any): ({ [string]: any }, string?, any?)
 			mode = nextM.mode,
 			autonomyProfile = nextM.autonomyProfile or "A2",
 			isolationMode = nextM.isolationMode or "auto",
-			idempotencyKey = "omni-" .. tostring(math.floor((type(tern) == "table" and type(tern.now) == "function" and tern.now() or 0) * 1000)) .. "-" .. tostring(math.random(1000, 9999)),
+			idempotencyKey = "omni-" .. tostring(math.floor(nowFn() * 1000)) .. "-" .. tostring(math.random(1000, 9999)),
 		}
 		if type(nextM.cwd) == "string" and nextM.cwd ~= "" then
 			params.cwd = nextM.cwd
@@ -136,33 +140,34 @@ end
 
 function M.open(cx: any, opts: any, deps: any): ()
 	local d = type(deps) == "table" and deps or {}
+	local uiApi = isObj(d.ui) and d.ui or (tern ~= nil and tern.ui or nil)
 	local stateRef: { [string]: any } = (type(d.stateRef) == 'table' and d.stateRef) or { model = nil }
 	if type(stateRef) ~= "table" then
 		stateRef = { model = nil }
 	end
-	if type(tern.ui) ~= "table" and type(tern.ui) ~= "userdata" then
+	if not isObj(uiApi) then
 		return
 	end
 
 	stateRef.model = M.newModel(opts)
 
-	local eventFn = function(ev: any, ecx: any)
+	local eventFn = function(ev: any, _ecx: any)
 		if type(stateRef.model) ~= "table" then
 			return
 		end
-		local nextM, action, payload = M.reduce(stateRef.model, ev)
+		local nextM, action, payload = M.reduce(stateRef.model, ev, { now = d.now })
 		stateRef.model = nextM
-		pcall(function() tern.ui.update(MOUNT_ID, stateRef.model) end)
+		pcall(function() uiApi.update(MOUNT_ID, stateRef.model) end)
 
 		if action == "close" then
-			pcall(function() tern.ui.unmount(MOUNT_ID) end)
+			pcall(function() uiApi.unmount(MOUNT_ID) end)
 			stateRef.model = nil
 		elseif action == "submit" and type(payload) == "table" then
 			local requestRpc = d.requestCoreRpc
 			if type(requestRpc) ~= "function" then
 				stateRef.model.busy = false
 				stateRef.model.error = "Core 通信桥不可用"
-				pcall(function() tern.ui.update(MOUNT_ID, stateRef.model) end)
+				pcall(function() uiApi.update(MOUNT_ID, stateRef.model) end)
 				return
 			end
 			requestRpc(cx, "workstation.launch", payload.params, function(res: any, err: any, freshCx: any)
@@ -177,11 +182,11 @@ function M.open(cx: any, opts: any, deps: any): ()
 						stateRef.model.bridgeConnected = false
 					end
 					stateRef.model.error = tostring(type(err) == "table" and (err.message or err.code) or err or "发起失败")
-					pcall(function() tern.ui.update(MOUNT_ID, stateRef.model) end)
+					pcall(function() uiApi.update(MOUNT_ID, stateRef.model) end)
 					return
 				end
 				local taskId = res.taskId and tostring(res.taskId) or nil
-				pcall(function() tern.ui.unmount(MOUNT_ID) end)
+				pcall(function() uiApi.unmount(MOUNT_ID) end)
 				stateRef.model = nil
 				local useCx = isObj(freshCx) and freshCx or cx
 				if isObj(useCx) and type(useCx.toast) == "function" then
@@ -199,7 +204,7 @@ function M.open(cx: any, opts: any, deps: any): ()
 	end
 
 	local okM, errM = pcall(function()
-		tern.ui.mount(MOUNT_ID, {
+		uiApi.mount(MOUNT_ID, {
 			ui = "omni",
 			slot = "overlay.modal",
 			model = stateRef.model,
