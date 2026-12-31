@@ -125,7 +125,7 @@ fn pool_slots_section(st: Store) -> View {
                 .flex_col()
                 .gap(px(8.0))
                 .child(k::heading(
-                    "导入本地工程目录到并行池（FutuClient1 / FutuClient2 多目录并行模式）",
+                    "导入本地工程目录到并行池（多目录并行模式）",
                     12.5,
                 ))
                 .child(
@@ -138,7 +138,7 @@ fn pool_slots_section(st: Store) -> View {
                                 .flex_1()
                                 .child(k::text_field(
                                     st.pool_path,
-                                    "输入目录路径，例如 /Users/tbd/Git/FutuClient1（支持主仓+多子仓特殊并行布局）",
+                                    "输入目录路径，例如 /path/to/your-project（支持主仓与多子仓并行布局）",
                                     "input-pool-path",
                                     false,
                                     34.0,
@@ -484,6 +484,7 @@ fn screenshot_strip(st: Store) -> View {
     let st_row = st.clone();
     view()
         .flex_row()
+        .items_center()
         .gap(px(6.0))
         .child(
             text("步骤截图：")
@@ -492,7 +493,7 @@ fn screenshot_strip(st: Store) -> View {
                 .self_center(),
         )
         .child(scroll().horizontal().h(px(30.0)).flex_1().child(
-            view().flex_row().gap(px(5.0)).child(each(
+            view().h_full().flex_row().items_center().gap(px(5.0)).child(each(
                 move || {
                     let runs = st_list.mobile_runs.get();
                     let idx = st_list.mobile_sel_run.get();
@@ -509,6 +510,10 @@ fn screenshot_strip(st: Store) -> View {
                         let path = p.get();
                         st_c.select_mobile_shot(&path);
                     })
+                    .flex_row()
+                    .items_center()
+                    .min_h(px(k::MIN_POINTER_TARGET_PX))
+                    .min_w(px(k::MIN_POINTER_TARGET_PX))
                     .px(px(8.0))
                     .py(px(4.0))
                     .rounded(px(7.0))

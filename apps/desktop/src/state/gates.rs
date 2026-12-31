@@ -41,7 +41,8 @@ impl Store {
             match res {
                 Ok(Ok(_)) => {
                     st.gate_note_signal(&gate_key).set(String::new());
-                    st.set_notice(format!("门禁已裁决（{choice_owned}）"), "ok");
+                    let choice_label = crate::display::gate_choice_label(&choice_owned);
+                    st.set_notice(format!("门禁已裁决（{choice_label}）"), "ok");
                     st.refresh_overview();
                     st.refresh_ledger();
                     st.load_timeline();

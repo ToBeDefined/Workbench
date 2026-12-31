@@ -1,6 +1,6 @@
 --!nonstrict
 -- Unit spec for MR model reducer, views-mr native token binding and actions-mr intents.
--- Run via: node clients/tern-plugin/scripts/verify.mjs --unit tests/mr_spec.luau
+-- Run via: python3 clients/tern-plugin/scripts/verify.py --unit tests/mr_spec.luau
 
 local mrModel = require("../mr/model-mr")
 local viewsMr = require("../mr/views-mr")
@@ -208,5 +208,175 @@ eq(actionsMr.openNativeReview("src/x.swift", { mrIid = 3 }).path, "src/x.swift",
 eq(actionsMr.adoptFinding("F-9", { mrIid = 3 }).findingId, "F-9", "adoptFinding positional id")
 eq(actionsMr.replyMrDiscussion("D-9", "hello", { mrIid = 3 }).body, "hello", "replyMrDiscussion body")
 eq(actionsMr.dismissFinding("F-9").intent, "dismiss_finding", "dismissFinding helper")
+
+-- 4. Project selection reducer & Chinese UI copy without stub actions or unsupported controls.
+do
+	local ps0 = mrModel.init({})
+	local ps1 = mrModel.reduce(ps0, { type = "select_project", projectId = 42 })
+	eq(ps1.selectedProjectId, "42", "select_project stores string selectedProjectId")
+	local ps2 = mrModel.reduce(ps1, { type = "select_mr", mrIid = 7 })
+	local ps3 = mrModel.reduce(ps2, { type = "select_project", projectId = 99 })
+	eq(ps3.selectedProjectId, "99", "switching project updates selectedProjectId")
+	eq(ps3.selectedMrIid, nil, "switching project clears selectedMrIid")
+	eq(ps3.selectedDiffFile, nil, "switching project clears selectedDiffFile")
+
+	local recCn = makeRecorder()
+	viewsMr.renderMrTab(recCn.ui, {
+		projects = { { id = 42, name = "workstation", pathWithNamespace = "team/workstation", webUrl = "https://gitlab.example.com/team/workstation" } },
+		selectedProjectId = "42",
+		mrs = { { iid = 7, title = "修复登录问题", state = "opened", sourceBranch = "fix/login", targetBranch = "main", author = "alice", webUrl = "https://gitlab.example.com/team/workstation/-/merge_requests/7" } },
+		selectedMrIid = 7,
+		files = {},
+		ciJobs = {},
+		findings = {},
+		discussions = { { id = "D-1", body = "请确认边界条件", line = 10, path = "a.luau" } },
+		mrError = nil,
+		mrNotice = "",
+	}, {})
+	eq(recCn.nodes["mr-page-title"].text, "合并请求", "page title is Chinese")
+	eq(recCn.nodes["mr-projects-title"].text, "GitLab 项目 (1)", "projects heading is Chinese")
+	eq(recCn.nodes["mr-list-title"].text, "合并请求 (1)", "MR list heading is Chinese")
+	eq(recCn.nodes["mr-files-title"].text, "变更文件 (0)", "changed files heading is Chinese")
+	eq(recCn.nodes["mr-diff-empty"].text, "请选择文件以查看变更内容。", "diff empty state is Chinese")
+	eq(recCn.nodes["mr-open-browser"].text, "在浏览器中打开 MR", "browser handoff button is Chinese")
+	eq(recCn.nodes["mr-open-native-review"], nil, "stub Open native review button removed")
+	eq(recCn.nodes["mr-ci-section"], nil, "pipeline section hidden when no ciJobs")
+	eq(recCn.nodes["mr-reply:D-1"], nil, "discussion reply button hidden until workstation-server supports it")
+	recCn.assertTextLeaf()
+end
+
+-- 5. MR host controller live gitlab.* RPC wiring, error surfacing, project switching, and browser handoff.
+do
+	local mrController = require("../mr/controller-mr")
+
+	local function makeMrState()
+		return {
+			mrPanel = mrModel.init({}),
+			mrData = { projects = {}, config = nil, mrs = {}, files = {}, nativeLeaves = {}, ciJobs = {}, discussions = {}, findings = {} },
+			mrNotice = "",
+			mrError = nil,
+			mrLoading = false,
+		}
+	end
+
+	-- 5a. Happy path: getConfig -> listProjects -> listMrs -> getMr + getMrDiff (zero mr.* calls).
+	local calls = {}
+	local kvStore = {}
+	local openedUrls = {}
+	local renders = 0
+	local mockBridge = {
+		request = function(_self, method, params, cb)
+			table.insert(calls, { method = method, params = params })
+			if string.sub(method, 1, 3) == "mr." then
+				error("FORBIDDEN legacy RPC called: " .. method)
+			end
+			if method == "gitlab.getConfig" then
+				cb({ baseUrl = "https://gitlab.example.com", hasToken = true, tokenSource = "env_or_config" }, nil)
+			elseif method == "gitlab.listProjects" then
+				cb({
+					projects = {
+						{ id = 101, name = "app", pathWithNamespace = "org/app", webUrl = "https://gitlab.example.com/org/app" },
+						{ id = 202, name = "srv", pathWithNamespace = "org/srv", webUrl = "https://gitlab.example.com/org/srv" },
+					},
+				}, nil)
+			elseif method == "gitlab.listMrs" then
+				eq(type(params.projectId), "string", "gitlab.listMrs projectId must be string")
+				if params.projectId == "101" then
+					cb({ mrs = { { iid = 15, title = "重构路由", state = "opened", webUrl = "https://gitlab.example.com/org/app/-/merge_requests/15" } } }, nil)
+				else
+					cb({ mrs = { { iid = 28, title = "优化缓存", state = "opened", webUrl = "https://gitlab.example.com/org/srv/-/merge_requests/28" } } }, nil)
+				end
+			elseif method == "gitlab.getMr" then
+				eq(type(params.projectId), "string", "gitlab.getMr projectId must be string")
+				eq(type(params.iid), "number", "gitlab.getMr iid must be number")
+				cb({
+					iid = params.iid,
+					title = params.iid == 15 and "重构路由" or "优化缓存",
+					state = "opened",
+					sourceBranch = "feat/x",
+					targetBranch = "main",
+					author = "bob",
+					sha = "abc1234",
+					webUrl = "https://gitlab.example.com/org/app/-/merge_requests/" .. tostring(params.iid),
+				}, nil)
+			elseif method == "gitlab.getMrDiff" then
+				eq(type(params.projectId), "string", "gitlab.getMrDiff projectId must be string")
+				eq(type(params.iid), "number", "gitlab.getMrDiff iid must be number")
+				cb({
+					files = {
+						{ path = "src/router.rs", oldPath = "src/router.rs", status = "modified", oldContent = "old\n", newContent = "new\n", additions = 1, deletions = 1 },
+					},
+					count = 1,
+				}, nil)
+			else
+				cb(nil, { code = "METHOD_NOT_FOUND", message = "unknown " .. method })
+			end
+		end,
+	}
+	local deps = {
+		bridge = mockBridge,
+		scheduleRender = function() renders += 1 end,
+		getKv = function(k) return kvStore[k] end,
+		setKv = function(k, v) kvStore[k] = v end,
+		openUrl = function(url) table.insert(openedUrls, url) end,
+	}
+	local st = makeMrState()
+	mrController.refreshMrFromCore(st, {}, deps)
+	eq(st.mrError, nil, "happy path has no mrError")
+	eq(st.mrLoading, false, "mrLoading cleared after completion")
+	eq(st.mrPanel.selectedProjectId, "101", "first project auto-selected")
+	eq(kvStore["mr.selectedProjectId"], "101", "selectedProjectId persisted to kv")
+	eq(st.mrPanel.selectedMrIid, 15, "first MR auto-selected")
+	eq(#st.mrData.files, 1, "diff files loaded via gitlab.getMrDiff")
+	eq(st.mrData.files[1].newPath, "src/router.rs", "path normalized to newPath")
+	local tok = st.mrData.files[1].nativeToken
+	truthy(type(st.mrData.nativeLeaves[tok]) == "table" and string.find(st.mrData.nativeLeaves[tok].text, "+new", 1, true) ~= nil, "nativeLeaves populated from DiffFileEntry")
+
+	-- Switching project fetches gitlab.listMrs with new projectId.
+	local handledProj = mrController.handleMrHostEvent(st, "mr-panel", "select_project", "202", {}, deps)
+	eq(handledProj, true, "select_project handled")
+	eq(st.mrPanel.selectedProjectId, "202", "project switched to 202")
+	eq(kvStore["mr.selectedProjectId"], "202", "new projectId persisted")
+	eq(st.mrPanel.selectedMrIid, 28, "new project MR auto-selected")
+
+	-- Browser handoff opens webUrl instead of stub notice.
+	local handledOpen = mrController.handleMrHostEvent(st, "mr-panel", "open_browser", "", {}, deps)
+	eq(handledOpen, true, "open_browser handled")
+	eq(#openedUrls, 1, "openUrl invoked once")
+	eq(openedUrls[1], "https://gitlab.example.com/org/app/-/merge_requests/28", "opened MR webUrl")
+
+	-- 5b. Unconfigured GitLab (hasToken = false) surfaces Chinese setup message without calling listProjects.
+	local uncfgCalls = {}
+	local uncfgBridge = {
+		request = function(_self, method, _params, cb)
+			table.insert(uncfgCalls, method)
+			if method == "gitlab.getConfig" then
+				cb({ baseUrl = "https://gitlab.com", hasToken = false, tokenSource = "none" }, nil)
+			else
+				error("should not call " .. method .. " when hasToken=false")
+			end
+		end,
+	}
+	local stUncfg = makeMrState()
+	mrController.refreshMrFromCore(stUncfg, {}, { bridge = uncfgBridge, scheduleRender = function() end })
+	eq(#uncfgCalls, 1, "only gitlab.getConfig called when unconfigured")
+	truthy(type(stUncfg.mrError) == "string" and string.find(stUncfg.mrError, "Token", 1, true) ~= nil, "Chinese Token setup guidance surfaced")
+
+	-- 5c. RPC failure surfaces Chinese error message instead of swallowing silently.
+	local errBridge = {
+		request = function(_self, method, _params, cb)
+			if method == "gitlab.getConfig" then
+				cb({ baseUrl = "https://gitlab.com", hasToken = true, tokenSource = "env_or_config" }, nil)
+			elseif method == "gitlab.listProjects" then
+				cb(nil, { code = "GITLAB_API_ERROR", message = "GitLab HTTP 401" })
+			end
+		end,
+	}
+	local stErr = makeMrState()
+	mrController.refreshMrFromCore(stErr, {}, { bridge = errBridge, scheduleRender = function() end })
+	truthy(type(stErr.mrError) == "string" and string.find(tostring(stErr.mrError), "401", 1, true) ~= nil, "RPC 401 error surfaced on state.mrError")
+	truthy(string.find(tostring(stErr.mrError or ""), "鉴权失败", 1, true) ~= nil, "error message localized to Chinese")
+	eq(stErr.mrLoading, false, "mrLoading cleared on error")
+end
 
 return { ok = true }

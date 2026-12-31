@@ -1012,7 +1012,7 @@
     flex: none;
     font-family: var(--mono);
     font-size: 11px;
-    color: var(--t4);
+    color: var(--t3);
     min-width: 20px;
   }
   .workstation-activity-text {
@@ -1132,13 +1132,23 @@
     font-weight: 600;
     color: var(--t1);
   }
-  .workstation-mr-tab .workstation-mr-row {
+  .workstation-mr-tab .workstation-mr-row,
+  .workstation-mr-tab .workstation-mr-file {
+    justify-content: flex-start;
     text-align: left;
     padding: 8px 10px;
     border-radius: var(--r-ctl);
   }
+  .workstation-mr-tab .workstation-mr-row.selected,
+  .workstation-mr-tab .workstation-mr-file.selected {
+    background: var(--sel-bg);
+    border-color: var(--accent-border);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
   .workstation-mr-tab .workstation-mr-row:focus-visible,
   .workstation-mr-tab .workstation-mr-file:focus-visible,
+  .workstation-mr-tab .workstation-mr-project:focus-visible,
   .workstation-mr-tab .workstation-mr-ci-toggle:focus-visible {
     outline: 2px solid var(--accent-ring);
     outline-offset: 1px;

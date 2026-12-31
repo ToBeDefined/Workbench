@@ -270,7 +270,7 @@
       return `<div class="mk-inline-note warn" style="display:flex;flex-direction:column;gap:8px">
         <div style="font-weight:600">确认批准这个高风险外部写操作？</div>
         <div>将通过 HTTPS + CSRF 提交到 Core，并写入 actor 身份与审计日志。操作不可自动撤回，但可随时在 GitLab 关闭 MR。</div>
-        <input class="mk-touch-input" data-web-note="${g.id}" placeholder="审批备注（可选）" value="${W.esc(state.noteMap[g.id] || '')}" style="min-height:38px;font-size:13px"/>
+        <input class="mk-touch-input" data-web-note="${g.id}" aria-label="审批备注（可选）" placeholder="审批备注（可选）" value="${W.esc(state.noteMap[g.id] || '')}" style="min-height:38px;font-size:13px"/>
         <div style="display:flex;gap:8px;flex-wrap:wrap">${wrapBtn('确认批准', 'web-confirm-yes', true, false, `data-id="${g.id}"`)}${wrapBtn('再想想', 'web-confirm-no')}</div>
       </div>`;
     }
@@ -329,9 +329,9 @@
     } else {
       // New task form (scope-aware)
       content = `<div class="sf-card"><div class="sf-card-body" style="padding:12px;display:flex;flex-direction:column;gap:12px">
-        <div><div style="font-size:12.5px;font-weight:550;margin-bottom:6px">任务目标</div><textarea class="mk-touch-input" data-web-new="title" placeholder="例如：给订单列表加筛选并在 iOS 模拟器验证">${W.esc(state.newDraft.title)}</textarea></div>
+        <div><label for="mkWebMobTitle" style="display:block;font-size:12.5px;font-weight:550;margin-bottom:6px">任务目标</label><textarea id="mkWebMobTitle" class="mk-touch-input" data-web-new="title" placeholder="例如：给订单列表加筛选并在 iOS 模拟器验证">${W.esc(state.newDraft.title)}</textarea></div>
         <div><div style="font-size:12.5px;font-weight:550;margin-bottom:4px">目标仓库与基线分支</div><div style="font-size:14px;color:var(--t2)">demo/trade-feed · main</div><div class="mk-muted" style="font-size:11.5px;margin-top:2px">按权限预填的工作区（只读身份用静态文字展示，不用假输入框）</div></div>
-        <div><div style="font-size:12.5px;font-weight:550;margin-bottom:6px">预算硬上限（USD）</div><input class="mk-touch-input" data-web-new="budget" value="${W.esc(state.newDraft.budget)}"/></div>
+        <div><label for="mkWebMobBudget" style="display:block;font-size:12.5px;font-weight:550;margin-bottom:6px">预算硬上限（USD）</label><input id="mkWebMobBudget" class="mk-touch-input" data-web-new="budget" value="${W.esc(state.newDraft.budget)}"/></div>
         ${state.canSubmit ? `<button type="button" class="mk-touch-btn primary" data-act="web-submit-task">提交任务到 Core</button>` : `<div class="mk-inline-note">当前会话 scopes 为 <strong>gate:read, gate:resolve, task:read</strong>，不包含 <strong>task:submit</strong>。为保护任务配额与预算，此按钮保持禁用——可在设计稿工具栏开启「task:submit」预览提权后的效果。</div><button type="button" class="mk-touch-btn" data-act="web-try-deny">尝试强行提交（查看 403 响应）</button>`}
         ${state.forcedDeny ? `<div class="sf-card" style="background:var(--bad-tint)"><div class="sf-card-body" style="padding:10px 12px"><div style="font-weight:600;color:var(--bad-ink);font-size:13px">403 Forbidden · POLICY_DENIED</div><div style="font-size:12px;color:var(--t1);margin-top:4px">缺少 requiredScope: task:submit。本次尝试未创建任何任务，已写入 remote_audit_log（outcome = deny，凭证字段已脱敏）。</div></div></div>` : ''}
       </div></div>`;
@@ -339,7 +339,7 @@
 
     return `<div class="mk-phone sf-region sf-sans">
       <div class="mk-phone-screen">
-        <div class="mk-ios-status"><span>9:41</span><span class="mk-ios-island"></span><span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600"><span>5G</span><svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 9.5v1M5 7.5v3M8 5v5.5M11 2.5v8"/></svg><svg width="20" height="10" viewBox="0 0 22 11" fill="none" stroke="currentColor"><rect x="0.8" y="0.8" width="18" height="9.4" rx="2.5" stroke-width="1.2"/><rect x="2.6" y="2.6" width="12" height="5.8" rx="1.2" fill="currentColor" stroke="none"/><path d="M20 3.8v3.4" stroke-width="1.4" stroke-linecap="round"/></svg></span></div>
+        <div class="mk-ios-status"><span>9:41</span><span class="mk-ios-island"></span><span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600"><span>5G</span><svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2 9.5v1M5 7.5v3M8 5v5.5M11 2.5v8"/></svg><svg width="20" height="10" viewBox="0 0 22 11" fill="none" stroke="currentColor" aria-hidden="true"><rect x="0.8" y="0.8" width="18" height="9.4" rx="2.5" stroke-width="1.2"/><rect x="2.6" y="2.6" width="12" height="5.8" rx="1.2" fill="currentColor" stroke="none"/><path d="M20 3.8v3.4" stroke-width="1.4" stroke-linecap="round"/></svg></span></div>
         <div class="mk-web-nav">
           <div class="mk-web-title-row"><div class="mk-web-title">${state.tab === 'gates' ? '审批' : state.tab === 'tasks' ? (state.mobileTaskId ? '任务详情' : '任务') : '新建任务'}</div><span class="mk-badge-soft ${state.sseOnline ? 'ok' : 'warn'}">${state.sseOnline ? 'SSE 已连接' : 'SSE 重连中…'}</span></div>
           <div class="mk-muted" style="font-size:11.5px;margin-top:5px">fragment 配对密钥已抹除 · scopes: ${scopes.join(', ')}</div>
@@ -417,7 +417,7 @@
         <div style="max-width:560px">${W.card({
           body:
             `<div style="display:flex;flex-direction:column;gap:12px">
-              <div><div class="mk-muted" style="font-size:12px;margin-bottom:6px">任务目标</div><input class="mk-touch-input" data-web-new="title" value="${W.esc(state.newDraft.title)}" placeholder="一句话描述要交付的功能与验收期望"/></div>
+              <div><label for="mkWebDeskTitle" class="mk-muted" style="display:block;font-size:12px;margin-bottom:6px">任务目标</label><input id="mkWebDeskTitle" class="mk-touch-input" data-web-new="title" value="${W.esc(state.newDraft.title)}" placeholder="一句话描述要交付的功能与验收期望"/></div>
               <div class="sf-kv"><div class="sf-kv-item"><span class="sf-kv-k">目标仓库</span><span class="sf-kv-v">demo/trade-feed（main 基线）</span></div><div class="sf-kv-item"><span class="sf-kv-k">当前 scopes</span><span class="sf-kv-v">${scopes.join(', ')}</span></div></div>
               ${state.canSubmit ? W.btn('提交任务', 'web-submit-task', { variant: 'primary', size: '' }) : `<div class="mk-inline-note">缺少 task:submit scope（可在上方工具栏开启模拟提权）。</div>${W.btn('模拟强发请求查看 403', 'web-try-deny')}`}
               ${state.forcedDeny ? `<div class="mk-inline-note warn">403 POLICY_DENIED · 缺少 requiredScope: task:submit · 未创建任务，已写审计日志</div>` : ''}
@@ -674,14 +674,14 @@
           ${rewindPanel}
           <div class="mk-composer-wrap">
             <div class="mk-composer" style="border-radius:16px">
-              <textarea data-composer="omp" placeholder="omp 原生输入框（发送走 composer send 事件）"></textarea>
+              <textarea data-composer="omp" aria-label="omp 原生会话输入框" placeholder="omp 原生输入框（发送走 composer send 事件）"></textarea>
               <div class="mk-composer-bar">
                 <button type="button" class="mk-pill-select">${W.ico('cpu', 'ico sm')} sonnet-4.6</button>
                 <button type="button" class="mk-pill-select">effort · high</button>
                 <button type="button" class="mk-pill-select">mode · build</button>
                 <span style="flex:1"></span>
                 <span class="mk-muted" style="font-size:11.5px">treeHash e6b2d91 · $0.92</span>
-                <button type="button" class="sf-button" data-size="sm" data-variant="primary" data-act="send-chat-omp">${W.ico('send', 'ico sm')}</button>
+                <button type="button" class="sf-button" data-size="sm" data-variant="primary" data-act="send-chat-omp" title="发送消息" aria-label="发送消息">${W.ico('send', 'ico sm')}</button>
               </div>
             </div>
           </div>
@@ -786,7 +786,7 @@
 
     renderShell() {
       const d = this.def;
-      this.toolbarEl.innerHTML = `<div class="mk-toolbar">${d.renderToolbar ? d.renderToolbar(this.state) : ''}<span class="dl-tb-sep"></span><span class="lbl">缩放</span>${root.WORKSTATION_MK.btn('适应视图', '__zoom-fit', { variant: this.fitWidth ? 'primary' : 'quiet' })}<button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-act="__zoom-out">−</button><span class="dl-zoom-label" data-zoom-label>100%</span><button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-act="__zoom-in">＋</button></div>`;
+      this.toolbarEl.innerHTML = `<div class="mk-toolbar">${d.renderToolbar ? d.renderToolbar(this.state) : ''}<span class="dl-tb-sep"></span><span class="lbl">缩放</span>${root.WORKSTATION_MK.btn('适应视图', '__zoom-fit', { variant: this.fitWidth ? 'primary' : 'quiet' })}<button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-act="__zoom-out" title="缩小" aria-label="缩小">−</button><span class="dl-zoom-label" data-zoom-label>100%</span><button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-act="__zoom-in" title="放大" aria-label="放大">＋</button></div>`;
 
       this.notesEl.innerHTML = (d.notes || [])
         .map((n) => `<div class="dl-notes-item"><span class="dl-notes-k">${root.WORKSTATION_MK.esc(n[0])}</span><span>${root.WORKSTATION_MK.esc(n[1])}</span></div>`)
