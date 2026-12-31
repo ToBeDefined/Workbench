@@ -1,6 +1,37 @@
 use super::*;
 
 impl Store {
+    pub fn run_doctor(&self) {
+        if self.doctor_busy.get() {
+            return;
+        }
+        self.doctor_busy.set(true);
+        self.doctor_error.set(String::new());
+        self.rpc_silent::<DoctorReport, _>("doctor", json!({}), 12, |st, res| {
+            st.doctor_busy.set(false);
+            match res {
+                Ok(report) => {
+                    st.doctor_report.set(Some(report));
+                }
+                Err(e) => {
+                    st.doctor_report.set(None);
+                    st.doctor_error.set(format!("doctor 诊断失败: {e}"));
+                }
+            }
+        });
+        self.rpc_silent::<SystemHealth, _>("system.health", json!({}), 12, |st, res| match res {
+            Ok(health) => {
+                st.doctor_health.set(Some(health));
+            }
+            Err(e) => {
+                st.doctor_health.set(None);
+                if st.doctor_error.get().is_empty() {
+                    st.doctor_error.set(format!("system.health 检查失败: {e}"));
+                }
+            }
+        });
+    }
+
     pub fn load_gitlab_settings(&self) {
         self.rpc_silent::<GitLabConfig, _>("gitlab.getConfig", json!({}), 15, |st, res| {
             if let Ok(cfg) = res {

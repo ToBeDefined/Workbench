@@ -1,5 +1,5 @@
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::time::Instant;
@@ -251,13 +251,12 @@ impl WalkerCtx {
                         }
                         end += 1;
                     }
-                    if let Ok(u) = std::str::from_utf8(&bytes[i..end]) {
-                        if u.len() > scheme.len()
-                            && self.network_urls.len() < 4_096
-                            && !self.network_urls.iter().any(|x| x == u)
-                        {
-                            self.network_urls.push(u.to_string());
-                        }
+                    if let Ok(u) = std::str::from_utf8(&bytes[i..end])
+                        && u.len() > scheme.len()
+                        && self.network_urls.len() < 4_096
+                        && !self.network_urls.iter().any(|x| x == u)
+                    {
+                        self.network_urls.push(u.to_string());
                     }
                     i = end;
                 } else {
@@ -285,21 +284,20 @@ fn extract_command(
 
     let mut cursor = node.walk();
     let children: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
-    if name_node_id.is_none() {
-        if let Some(first) = children.first() {
-            if matches!(
-                first.kind(),
-                "word"
-                    | "string"
-                    | "raw_string"
-                    | "concatenation"
-                    | "command_substitution"
-                    | "simple_expansion"
-                    | "expansion"
-            ) {
-                name_node_id = Some(first.id());
-            }
-        }
+    if name_node_id.is_none()
+        && let Some(first) = children.first()
+        && matches!(
+            first.kind(),
+            "word"
+                | "string"
+                | "raw_string"
+                | "concatenation"
+                | "command_substitution"
+                | "simple_expansion"
+                | "expansion"
+        )
+    {
+        name_node_id = Some(first.id());
     }
 
     for ch in children {
@@ -394,12 +392,12 @@ fn extract_command(
         if node.parent().map(|p| p.kind()) == Some("pipeline") {
             ctx.add_signal("pipe_to_shell");
         }
-        if let Some(pos) = argv.iter().position(|a| a == "-c") {
-            if let Some(script) = argv.get(pos + 1) {
-                ctx.add_signal("nested_shell_script");
-                if sub_scripts.len() < 512 {
-                    sub_scripts.push(script.clone());
-                }
+        if let Some(pos) = argv.iter().position(|a| a == "-c")
+            && let Some(script) = argv.get(pos + 1)
+        {
+            ctx.add_signal("nested_shell_script");
+            if sub_scripts.len() < 512 {
+                sub_scripts.push(script.clone());
             }
         }
     }
@@ -716,10 +714,11 @@ mod tests {
         assert!(!s.parse_ok);
         assert!(has_signal(&s, "command_substitution"));
         // Inner $(echo rm) command is captured recursively via AST!
-        assert!(s
-            .invocations
-            .iter()
-            .any(|i| i.program == "echo" && i.argv.get(1).map(|x| x.as_str()) == Some("rm")));
+        assert!(
+            s.invocations
+                .iter()
+                .any(|i| i.program == "echo" && i.argv.get(1).map(|x| x.as_str()) == Some("rm"))
+        );
     }
 
     #[test]

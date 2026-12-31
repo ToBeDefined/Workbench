@@ -1,7 +1,7 @@
 use aho_corasick::AhoCorasick;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -451,50 +451,48 @@ pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDige
             }
 
             // 2) Kotlin `e: file://...` (TS mKotlin, continues to next line on match).
-            if !skip_failure_block {
-                if let Some(c) = re_mkotlin().captures(line) {
-                    skip_failure_block = true;
-                    let sev = if c
-                        .get(1)
-                        .map(|m| m.as_str().eq_ignore_ascii_case("e"))
-                        .unwrap_or(false)
-                    {
-                        "error"
-                    } else {
-                        "warning"
-                    };
-                    let file = c.get(2).map(|m| m.as_str()).unwrap_or("");
-                    let ln = c
-                        .get(3)
-                        .and_then(|m| m.as_str().parse::<u64>().ok())
-                        .unwrap_or(1);
-                    let msg = c
-                        .get(5)
-                        .map(|m| m.as_str().trim())
-                        .unwrap_or("")
-                        .to_string();
-                    let code = extract_code(&msg);
-                    if sev == "error" {
-                        error_count += 1;
-                        register_root_cause(&code, &msg, file, &mut root_map, &mut root_causes);
-                        if !first_error_captured {
-                            was_first_error_line = true;
-                            first_error_captured = true;
-                            first_error_context.before = pre_error_ring.iter().cloned().collect();
-                            first_error_context.line = line.to_string();
-                        }
-                    } else {
-                        warning_count += 1;
+            if !skip_failure_block && let Some(c) = re_mkotlin().captures(line) {
+                skip_failure_block = true;
+                let sev = if c
+                    .get(1)
+                    .map(|m| m.as_str().eq_ignore_ascii_case("e"))
+                    .unwrap_or(false)
+                {
+                    "error"
+                } else {
+                    "warning"
+                };
+                let file = c.get(2).map(|m| m.as_str()).unwrap_or("");
+                let ln = c
+                    .get(3)
+                    .and_then(|m| m.as_str().parse::<u64>().ok())
+                    .unwrap_or(1);
+                let msg = c
+                    .get(5)
+                    .map(|m| m.as_str().trim())
+                    .unwrap_or("")
+                    .to_string();
+                let code = extract_code(&msg);
+                if sev == "error" {
+                    error_count += 1;
+                    register_root_cause(&code, &msg, file, &mut root_map, &mut root_causes);
+                    if !first_error_captured {
+                        was_first_error_line = true;
+                        first_error_captured = true;
+                        first_error_context.before = pre_error_ring.iter().cloned().collect();
+                        first_error_context.line = line.to_string();
                     }
-                    if diagnostics.len() < limits.max_diagnostics {
-                        diagnostics.push(LogDiagnostic {
-                            severity: sev.to_string(),
-                            file: Some(file.to_string()),
-                            line: Some(ln),
-                            message: msg,
-                            code,
-                        });
-                    }
+                } else {
+                    warning_count += 1;
+                }
+                if diagnostics.len() < limits.max_diagnostics {
+                    diagnostics.push(LogDiagnostic {
+                        severity: sev.to_string(),
+                        file: Some(file.to_string()),
+                        line: Some(ln),
+                        message: msg,
+                        code,
+                    });
                 }
             }
 
@@ -571,10 +569,9 @@ pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDige
                 && (line.contains("Exception")
                     || line.contains("Fatal exception")
                     || line.contains("FATAL EXCEPTION"))
+                && let Some(m) = re_exception_class().find(line)
             {
-                if let Some(m) = re_exception_class().find(line) {
-                    exception_class = Some(m.as_str().to_string());
-                }
+                exception_class = Some(m.as_str().to_string());
             }
             if top_stack_symbol.is_none() {
                 top_stack_symbol = extract_top_stack_symbol(line);
@@ -610,13 +607,19 @@ pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDige
         "{error_count} errors, {warning_count} warnings, {} failures across {total_lines} lines{}{}",
         failures.len(),
         first_error
-            .map(|d| format!("; first: {}", d.message.chars().take(200).collect::<String>()))
+            .map(|d| format!(
+                "; first: {}",
+                d.message.chars().take(200).collect::<String>()
+            ))
             .unwrap_or_default(),
         failures
             .first()
             .map(|f| format!(
                 "; failure: {}{}",
-                f.name.as_ref().map(|n| format!("{n} - ")).unwrap_or_default(),
+                f.name
+                    .as_ref()
+                    .map(|n| format!("{n} - "))
+                    .unwrap_or_default(),
                 f.message.chars().take(160).collect::<String>()
             ))
             .unwrap_or_default(),
@@ -724,11 +727,12 @@ pub fn digest_file_streaming(
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
     let mut skip_partial_first_line = false;
-    if let Some(mb) = max_bytes {
-        if mb > 0 && size > mb {
-            file.seek(SeekFrom::Start(size - mb))?;
-            skip_partial_first_line = true;
-        }
+    if let Some(mb) = max_bytes
+        && mb > 0
+        && size > mb
+    {
+        file.seek(SeekFrom::Start(size - mb))?;
+        skip_partial_first_line = true;
     }
     let mut reader = BufReader::with_capacity(64 * 1024, file);
     if skip_partial_first_line {
@@ -831,14 +835,16 @@ mod tests {
             Some("/Users/alice/work/Sources/App/Foo.swift")
         );
         assert_eq!(r.diagnostics[0].line, Some(12));
-        assert!(r
-            .diagnostics
-            .iter()
-            .any(|d| d.file.as_deref() == Some("/Users/alice/work/shared/src/Bar.kt")));
-        assert!(r
-            .failures
-            .iter()
-            .any(|f| f.name.as_deref() == Some("AppTests.testLogin")));
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.file.as_deref() == Some("/Users/alice/work/shared/src/Bar.kt"))
+        );
+        assert!(
+            r.failures
+                .iter()
+                .any(|f| f.name.as_deref() == Some("AppTests.testLogin"))
+        );
         assert!(r.extra_markers.iter().any(|m| m.contains("FAILURE:")));
         assert_eq!(r.signature_hash.len(), 64);
     }
@@ -921,7 +927,11 @@ mod tests {
             let mut idx = 0u32;
             while written < target_bytes {
                 if idx.is_multiple_of(1000) {
-                    let l = format!("/tmp/build-{idx}/Sources/Mod{idx}.swift:{}:5: error TS1234: simulated unique error code E{:04}\n", idx + 1, idx % 9000);
+                    let l = format!(
+                        "/tmp/build-{idx}/Sources/Mod{idx}.swift:{}:5: error TS1234: simulated unique error code E{:04}\n",
+                        idx + 1,
+                        idx % 9000
+                    );
                     w.write_all(l.as_bytes()).unwrap();
                     written += l.len();
                     expected_errors += 1;

@@ -1,10 +1,10 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
+use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
-use workstation_server::ServerConfig;
 
 const FAKE_OK: &str = r#"#!/usr/bin/env python3
 import sys, json, os
@@ -191,10 +191,9 @@ async fn tern_luau_bridge_pipe_syncs_live_with_second_client() {
         }
         if let Ok(Some(p)) =
             tokio::time::timeout(Duration::from_millis(100), app_pipe.next_push()).await
+            && p.get("data").and_then(|d| d.get("seq")).is_some()
         {
-            if p.get("data").and_then(|d| d.get("seq")).is_some() {
-                app_got_event = true;
-            }
+            app_got_event = true;
         }
     }
     assert!(bridge_launch_ok, "launch over Tern bridge succeeded");

@@ -2,7 +2,7 @@
 //! Zero I/O: callers supply verification command context (parent verify commands, cwd auto-detected
 //! commands, parent mobile presence) so the same function is deterministic and unit-testable.
 
-use crate::workflow::{topo_layers, WorkflowSpec};
+use crate::workflow::{WorkflowSpec, topo_layers};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -182,38 +182,38 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
                 format!("节点 {} 标题超过 300 字符上限", n.id),
             ));
         }
-        if let Some(t) = n.timeout_sec {
-            if !(10..=14_400).contains(&t) {
-                errors.push(issue(
-                    "invalid_timeout",
-                    Some(&n.id),
-                    format!(
-                        "节点 {} timeoutSec 必须在 10..=14400 秒之间（当前 {}）",
-                        n.id, t
-                    ),
-                ));
-            }
+        if let Some(t) = n.timeout_sec
+            && !(10..=14_400).contains(&t)
+        {
+            errors.push(issue(
+                "invalid_timeout",
+                Some(&n.id),
+                format!(
+                    "节点 {} timeoutSec 必须在 10..=14400 秒之间（当前 {}）",
+                    n.id, t
+                ),
+            ));
         }
-        if let Some(r) = n.auto_retry {
-            if r > 5 {
-                errors.push(issue(
-                    "invalid_auto_retry",
-                    Some(&n.id),
-                    format!("节点 {} autoRetry 必须在 0..=5 之间（当前 {}）", n.id, r),
-                ));
-            }
+        if let Some(r) = n.auto_retry
+            && r > 5
+        {
+            errors.push(issue(
+                "invalid_auto_retry",
+                Some(&n.id),
+                format!("节点 {} autoRetry 必须在 0..=5 之间（当前 {}）", n.id, r),
+            ));
         }
-        if let Some(of) = n.on_failure.as_deref() {
-            if !matches!(of, "gate" | "skip" | "fail") {
-                errors.push(issue(
-                    "invalid_on_failure",
-                    Some(&n.id),
-                    format!(
-                        "节点 {} onFailure 必须是 gate/skip/fail（当前 {}）",
-                        n.id, of
-                    ),
-                ));
-            }
+        if let Some(of) = n.on_failure.as_deref()
+            && !matches!(of, "gate" | "skip" | "fail")
+        {
+            errors.push(issue(
+                "invalid_on_failure",
+                Some(&n.id),
+                format!(
+                    "节点 {} onFailure 必须是 gate/skip/fail（当前 {}）",
+                    n.id, of
+                ),
+            ));
         }
     }
 
@@ -275,14 +275,14 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
         seen_topo += 1;
         topo_order.push(cur);
         for n in &spec.nodes {
-            if n.depends_on.iter().any(|d| d == cur) {
-                if let Some(e) = indeg.get_mut(n.id.as_str()) {
-                    if *e > 0 {
-                        *e -= 1;
-                    }
-                    if *e == 0 {
-                        q.push_back(n.id.as_str());
-                    }
+            if n.depends_on.iter().any(|d| d == cur)
+                && let Some(e) = indeg.get_mut(n.id.as_str())
+            {
+                if *e > 0 {
+                    *e -= 1;
+                }
+                if *e == 0 {
+                    q.push_back(n.id.as_str());
                 }
             }
         }
@@ -420,10 +420,10 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
                 let dur = n.timeout_sec.unwrap_or(45 * 60);
                 let mut best_up = 0u64;
                 for d in dedup_nonempty(&n.depends_on) {
-                    if let Some(&w) = weight.get(d.as_str()) {
-                        if w > best_up {
-                            best_up = w;
-                        }
+                    if let Some(&w) = weight.get(d.as_str())
+                        && w > best_up
+                    {
+                        best_up = w;
                     }
                 }
                 let w = best_up.saturating_add(dur);
@@ -540,10 +540,12 @@ mod tests {
         let mut ctx = ValidateContext::default();
         let v_inst = validate_workflow_spec(&s, &ctx);
         assert!(!v_inst.ok);
-        assert!(v_inst
-            .errors
-            .iter()
-            .any(|e| e.code == "command_missing_command"));
+        assert!(
+            v_inst
+                .errors
+                .iter()
+                .any(|e| e.code == "command_missing_command")
+        );
 
         ctx.mode = "template".into();
         let v_tpl = validate_workflow_spec(&s, &ctx);
@@ -552,10 +554,12 @@ mod tests {
             "template without fixed command is allowed via inheritance hint: {:?}",
             v_tpl.errors
         );
-        assert!(v_tpl
-            .hints
-            .iter()
-            .any(|h| h.code == "command_inherits_verify"));
+        assert!(
+            v_tpl
+                .hints
+                .iter()
+                .any(|h| h.code == "command_inherits_verify")
+        );
 
         ctx.mode = "instance".into();
         ctx.detected_commands = vec!["cargo test".into()];
@@ -581,10 +585,11 @@ mod tests {
         assert!(v.ok);
         assert!(v.warnings.iter().any(|w| w.code == "no_independent_verify"));
         assert!(v.warnings.iter().any(|w| w.code == "disconnected_graph"));
-        assert!(v
-            .warnings
-            .iter()
-            .any(|w| w.code == "parallel_cwd_contention"));
+        assert!(
+            v.warnings
+                .iter()
+                .any(|w| w.code == "parallel_cwd_contention")
+        );
         assert_eq!(v.stats.components, 2);
         assert_eq!(v.stats.critical_path_length, 1);
 

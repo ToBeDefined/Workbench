@@ -21,10 +21,10 @@ pub fn validate_dag(spec: &WorkflowSpec) -> Result<(), String> {
     if spec.nodes.len() > 64 {
         return Err("单个工作流最多 64 个节点".into());
     }
-    if let Some(mp) = spec.max_parallel {
-        if !(1..=16).contains(&mp) {
-            return Err(format!("maxParallel 必须在 1..=16 之间（当前 {}）", mp));
-        }
+    if let Some(mp) = spec.max_parallel
+        && !(1..=16).contains(&mp)
+    {
+        return Err(format!("maxParallel 必须在 1..=16 之间（当前 {}）", mp));
     }
     let mut ids = HashSet::new();
     for n in &spec.nodes {
@@ -43,20 +43,20 @@ pub fn validate_dag(spec: &WorkflowSpec) -> Result<(), String> {
                 n.id
             ));
         }
-        if let Some(t) = n.timeout_sec {
-            if !(10..=14_400).contains(&t) {
-                return Err(format!("节点 {} timeoutSec 必须在 10..=14400 秒之间", n.id));
-            }
+        if let Some(t) = n.timeout_sec
+            && !(10..=14_400).contains(&t)
+        {
+            return Err(format!("节点 {} timeoutSec 必须在 10..=14400 秒之间", n.id));
         }
-        if let Some(r) = n.auto_retry {
-            if r > 5 {
-                return Err(format!("节点 {} autoRetry 必须在 0..=5 之间", n.id));
-            }
+        if let Some(r) = n.auto_retry
+            && r > 5
+        {
+            return Err(format!("节点 {} autoRetry 必须在 0..=5 之间", n.id));
         }
-        if let Some(of) = n.on_failure.as_deref() {
-            if !matches!(of, "gate" | "skip" | "fail") {
-                return Err(format!("节点 {} onFailure 必须是 gate/skip/fail", n.id));
-            }
+        if let Some(of) = n.on_failure.as_deref()
+            && !matches!(of, "gate" | "skip" | "fail")
+        {
+            return Err(format!("节点 {} onFailure 必须是 gate/skip/fail", n.id));
         }
     }
     for n in &spec.nodes {
@@ -83,12 +83,12 @@ pub fn validate_dag(spec: &WorkflowSpec) -> Result<(), String> {
     while let Some(cur) = q.pop_front() {
         seen += 1;
         for n in &spec.nodes {
-            if n.depends_on.iter().any(|d| d == cur) {
-                if let Some(e) = indeg.get_mut(n.id.as_str()) {
-                    *e -= 1;
-                    if *e == 0 {
-                        q.push_back(n.id.as_str());
-                    }
+            if n.depends_on.iter().any(|d| d == cur)
+                && let Some(e) = indeg.get_mut(n.id.as_str())
+            {
+                *e -= 1;
+                if *e == 0 {
+                    q.push_back(n.id.as_str());
                 }
             }
         }

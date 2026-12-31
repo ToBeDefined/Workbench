@@ -1,13 +1,13 @@
-use crate::types::{new_id, now_ms, RpcError, RpcResult};
+use crate::types::{RpcError, RpcResult, new_id, now_ms};
 use base64::Engine;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
@@ -242,13 +242,13 @@ pub fn resolve_omp_bin(explicit: Option<&str>) -> RpcResult<String> {
         if Path::new(p).is_file() {
             return Ok(p.to_string());
         }
-        if !p.contains('/') {
-            if let Ok(path_env) = std::env::var("PATH") {
-                for d in path_env.split(':') {
-                    let cand = Path::new(d).join(p);
-                    if cand.is_file() {
-                        return Ok(cand.to_string_lossy().into_owned());
-                    }
+        if !p.contains('/')
+            && let Ok(path_env) = std::env::var("PATH")
+        {
+            for d in path_env.split(':') {
+                let cand = Path::new(d).join(p);
+                if cand.is_file() {
+                    return Ok(cand.to_string_lossy().into_owned());
                 }
             }
         }
@@ -327,10 +327,10 @@ async fn call_rpc(
     fn new_id_fallback() -> String {
         new_id("rpc")
     }
-    if frame.get("id").and_then(Value::as_str).is_none() {
-        if let Some(obj) = frame.as_object_mut() {
-            obj.insert("id".into(), Value::String(key.clone()));
-        }
+    if frame.get("id").and_then(Value::as_str).is_none()
+        && let Some(obj) = frame.as_object_mut()
+    {
+        obj.insert("id".into(), Value::String(key.clone()));
     }
     let (tx, rx) = oneshot::channel();
     pending.lock().await.insert(key.clone(), tx);
@@ -402,10 +402,10 @@ impl ChunkReassembler {
         if self.next == self.count {
             let assembled = std::mem::take(&mut self.bytes);
             self.reset();
-            if assembled.len() == bl {
-                if let Ok(v) = serde_json::from_slice::<Value>(&assembled) {
-                    return Some(v);
-                }
+            if assembled.len() == bl
+                && let Ok(v) = serde_json::from_slice::<Value>(&assembled)
+            {
+                return Some(v);
             }
         }
         None
@@ -425,10 +425,10 @@ fn extract_assistant_text(msg: &Value) -> (String, i64) {
         Some(Value::String(s)) => out.push_str(s),
         Some(Value::Array(arr)) => {
             for b in arr {
-                if b.get("type").and_then(Value::as_str) == Some("text") {
-                    if let Some(t) = b.get("text").and_then(Value::as_str) {
-                        out.push_str(t);
-                    }
+                if b.get("type").and_then(Value::as_str) == Some("text")
+                    && let Some(t) = b.get("text").and_then(Value::as_str)
+                {
+                    out.push_str(t);
                 }
             }
         }
@@ -556,10 +556,10 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
                     "omp exited before ready",
                 ));
             }
-            if let Ok(v) = serde_json::from_str::<Value>(&ready_line) {
-                if v.get("type").and_then(Value::as_str) == Some("ready") {
-                    return Ok(v);
-                }
+            if let Ok(v) = serde_json::from_str::<Value>(&ready_line)
+                && v.get("type").and_then(Value::as_str) == Some("ready")
+            {
+                return Ok(v);
             }
         }
     })
@@ -789,11 +789,11 @@ async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
             let ftype = f.get("type").and_then(Value::as_str).unwrap_or("");
             match ftype {
                 "response" => {
-                    if let Some(id) = f.get("id").and_then(Value::as_str) {
-                        if let Some(tx) = pending.lock().await.remove(id) {
-                            let _ = tx.send(f);
-                            continue;
-                        }
+                    if let Some(id) = f.get("id").and_then(Value::as_str)
+                        && let Some(tx) = pending.lock().await.remove(id)
+                    {
+                        let _ = tx.send(f);
+                        continue;
                     }
                 }
                 "message_update" => {
@@ -809,16 +809,16 @@ async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
                     }
                 }
                 "message_end" => {
-                    if let Some(msg) = f.get("message") {
-                        if msg.get("role").and_then(Value::as_str) == Some("assistant") {
-                            let (text, tokens) = extract_assistant_text(msg);
-                            if !text.is_empty() {
-                                let _ = ev_tx.send(AgentEvent::AssistantMessage {
-                                    text,
-                                    tokens,
-                                    cost_usd: 0.0,
-                                });
-                            }
+                    if let Some(msg) = f.get("message")
+                        && msg.get("role").and_then(Value::as_str) == Some("assistant")
+                    {
+                        let (text, tokens) = extract_assistant_text(msg);
+                        if !text.is_empty() {
+                            let _ = ev_tx.send(AgentEvent::AssistantMessage {
+                                text,
+                                tokens,
+                                cost_usd: 0.0,
+                            });
                         }
                     }
                 }
@@ -857,14 +857,14 @@ async fn start_omp_tasks(cfg: OmpTaskConfig) -> RpcResult<DriverHandle> {
                     });
                 }
                 "command_output" => {
-                    if let Some(t) = f.get("text").and_then(Value::as_str) {
-                        if !t.trim().is_empty() {
-                            let _ = ev_tx.send(AgentEvent::AssistantMessage {
-                                text: t.to_string(),
-                                tokens: 0,
-                                cost_usd: 0.0,
-                            });
-                        }
+                    if let Some(t) = f.get("text").and_then(Value::as_str)
+                        && !t.trim().is_empty()
+                    {
+                        let _ = ev_tx.send(AgentEvent::AssistantMessage {
+                            text: t.to_string(),
+                            tokens: 0,
+                            cost_usd: 0.0,
+                        });
                     }
                 }
                 "todo_updated" => {
@@ -1157,26 +1157,26 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
                             });
                         }
                         "tool_call_update" => {
-                            if let Some(st) = upd.get("status").and_then(Value::as_str) {
-                                if st == "completed" || st == "failed" {
-                                    let _ = ev_tx.send(AgentEvent::ToolEnd {
-                                        id: upd
-                                            .get("toolCallId")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("")
-                                            .to_string(),
-                                        name: upd
-                                            .get("title")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("tool")
-                                            .to_string(),
-                                        is_error: st == "failed",
-                                        preview: upd
-                                            .get("content")
-                                            .map(|v| v.to_string())
-                                            .unwrap_or_default(),
-                                    });
-                                }
+                            if let Some(st) = upd.get("status").and_then(Value::as_str)
+                                && (st == "completed" || st == "failed")
+                            {
+                                let _ = ev_tx.send(AgentEvent::ToolEnd {
+                                    id: upd
+                                        .get("toolCallId")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    name: upd
+                                        .get("title")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("tool")
+                                        .to_string(),
+                                    is_error: st == "failed",
+                                    preview: upd
+                                        .get("content")
+                                        .map(|v| v.to_string())
+                                        .unwrap_or_default(),
+                                });
                             }
                         }
                         "plan" => {
@@ -1394,9 +1394,7 @@ pub fn resolve_write_path_in_workspace(root_cwd: &str, req_path: &str) -> Result
         base.join(&raw)
     };
     let resolved = if target.symlink_metadata().is_ok() {
-        let canon =
-            std::fs::canonicalize(&target).map_err(|e| format!("cannot resolve target: {}", e))?;
-        canon
+        std::fs::canonicalize(&target).map_err(|e| format!("cannot resolve target: {}", e))?
     } else {
         let fname = target
             .file_name()

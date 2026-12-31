@@ -1,6 +1,6 @@
 use crate::store::Store;
 use crate::types::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub struct CapsuleBuild {
     pub summary_markdown: String,

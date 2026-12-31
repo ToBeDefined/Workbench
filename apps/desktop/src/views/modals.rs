@@ -64,6 +64,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                     false,
                     34.0,
                 ))
+                .child(recent_repo_picker(st.clone(), "composer-repo-"))
                 .child(field_label("独立验证命令 Verify Commands（每行或 ; 分隔）"))
                 .child(k::text_field(
                     st.launch_verify,
@@ -281,8 +282,95 @@ fn option_row(label: &str, control: View) -> View {
         .child(view().flex_1().flex_row().justify_end().child(control))
 }
 
+fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
+    let st_cond = st.clone();
+    let st_body = st.clone();
+    when(
+        move || !st_cond.recent_repo_candidates().is_empty(),
+        move || {
+            let st_list = st_body.clone();
+            let st_chip = st_body.clone();
+            view()
+                .w_full()
+                .flex_col()
+                .gap(px(5.0))
+                .child(k::text_label(
+                    "最近工程目录（点击快速选择）",
+                    10.8,
+                    t::text_muted(),
+                ))
+                .child(
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(each(
+                            move || st_list.recent_repo_candidates(),
+                            |p: &String| p.clone(),
+                            move |item: ReadSignal<String>, idx: ReadSignal<usize>| -> AnyElement {
+                                let path = item.get();
+                                let label = std::path::Path::new(&path)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .map(|name| format!("{name} ({path})"))
+                                    .unwrap_or_else(|| path.clone());
+                                let tid = format!("{id_prefix}{}", idx.get());
+                                let p_bg = path.clone();
+                                let p_bd = path.clone();
+                                let p_tx = path.clone();
+                                let p_press = path.clone();
+                                let st_bg = st_chip.clone();
+                                let st_bd = st_chip.clone();
+                                let st_tx = st_chip.clone();
+                                let st_pr = st_chip.clone();
+                                view()
+                                    .px(px(9.0))
+                                    .py(px(4.0))
+                                    .rounded(px(7.0))
+                                    .border(px(1.0))
+                                    .cursor_pointer()
+                                    .test_id(&tid)
+                                    .bg(move || {
+                                        if st_bg.launch_cwd.get().trim() == p_bg {
+                                            t::accent().opacity(0.18)
+                                        } else {
+                                            t::card_alt()
+                                        }
+                                    })
+                                    .border_color(move || {
+                                        if st_bd.launch_cwd.get().trim() == p_bd {
+                                            t::accent()
+                                        } else {
+                                            t::border()
+                                        }
+                                    })
+                                    .on_press(move || st_pr.select_recent_repo(&p_press))
+                                    .child(
+                                        text(label)
+                                            .text_size(px(11.0))
+                                            .font_family("SF Mono, Menlo, monospace")
+                                            .text_color(move || {
+                                                if st_tx.launch_cwd.get().trim() == p_tx {
+                                                    t::accent_soft()
+                                                } else {
+                                                    t::text_sec()
+                                                }
+                                            })
+                                            .number_of_lines(1),
+                                    )
+                                    .into_element()
+                            },
+                        )),
+                )
+                .into_element()
+        },
+    )
+    .into_element()
+}
+
 fn omni_modal(st: Store) -> AnyElement {
-    k::modal_card(st.omni_open, "modal-omni", 580.0, 480.0, move || {
+    k::modal_card(st.omni_open, "modal-omni", 580.0, 540.0, move || {
         let st_c = st.clone();
         let st_cancel = st.clone();
         let st_go = st.clone();
@@ -290,9 +378,10 @@ fn omni_modal(st: Store) -> AnyElement {
         let st_w_lbl = st.clone();
         let st_w_set = st.clone();
         let st_m = st.clone();
+        let st_repos = st.clone();
         view()
             .flex_col()
-            .h(px(350.0))
+            .h(px(430.0))
             .child(k::modal_header(
                 "⌘K 快速派发",
                 "一句话交给 Super-agent，自动进入自主验收闭环",
@@ -340,6 +429,7 @@ fn omni_modal(st: Store) -> AnyElement {
                         false,
                         34.0,
                     ))
+                    .child(recent_repo_picker(st_repos, "omni-repo-"))
                     .child(view().flex_row().child(k::toggle_btn(
                         move || {
                             if st_w_lbl.omni_warroom.get() {

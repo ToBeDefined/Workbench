@@ -206,37 +206,36 @@ pub async fn discover_devices(store: &Store) -> Vec<DeviceLease> {
         15_000,
     )
     .await;
-    if !sim.stdout.trim().is_empty() {
-        if let Ok(v) = serde_json::from_str::<Value>(&sim.stdout) {
-            if let Some(map) = v.get("devices").and_then(Value::as_object) {
-                for (runtime, list) in map {
-                    if !runtime.contains("iOS") {
+    if !sim.stdout.trim().is_empty()
+        && let Ok(v) = serde_json::from_str::<Value>(&sim.stdout)
+        && let Some(map) = v.get("devices").and_then(Value::as_object)
+    {
+        for (runtime, list) in map {
+            if !runtime.contains("iOS") {
+                continue;
+            }
+            if let Some(arr) = list.as_array() {
+                for d in arr {
+                    let is_avail = d
+                        .get("isAvailable")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    if !is_avail {
                         continue;
                     }
-                    if let Some(arr) = list.as_array() {
-                        for d in arr {
-                            let is_avail = d
-                                .get("isAvailable")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(true);
-                            if !is_avail {
-                                continue;
-                            }
-                            if let Some(udid) = d.get("udid").and_then(Value::as_str) {
-                                devices.push(DeviceLease {
-                                    device_id: udid.to_string(),
-                                    platform: "ios".into(),
-                                    name: d
-                                        .get("name")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("iOS Simulator")
-                                        .to_string(),
-                                    state: "idle".into(),
-                                    holder_task_id: None,
-                                    lease_expires_at: None,
-                                });
-                            }
-                        }
+                    if let Some(udid) = d.get("udid").and_then(Value::as_str) {
+                        devices.push(DeviceLease {
+                            device_id: udid.to_string(),
+                            platform: "ios".into(),
+                            name: d
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("iOS Simulator")
+                                .to_string(),
+                            state: "idle".into(),
+                            holder_task_id: None,
+                            lease_expires_at: None,
+                        });
                     }
                 }
             }

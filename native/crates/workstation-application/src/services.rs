@@ -1,10 +1,10 @@
 use crate::error::AppError;
 use crate::policy::{ActorContext, GraphMutationPolicy};
 use crate::ports::{Clock, OutboxEvent, TemplateGateway, UnitOfWork};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use workstation_domain::planner::{
-    diff_workflow_specs, plan_apply_spec, plan_graph_mutation, ApplySpecOptions, PlannedMutation,
+    ApplySpecOptions, PlannedMutation, diff_workflow_specs, plan_apply_spec, plan_graph_mutation,
 };
 use workstation_domain::{DomainError, WorkflowSpec};
 use workstation_protocol::{ApplyGraphRequest, TemplateInput, WorkflowMutateRequest};
@@ -145,8 +145,8 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
         let revive = args.revive;
 
         let (result, cancel_child_ids, should_spawn, replayed) = self.uow.run(Box::new(move |tx, events| {
-            if let Some(key) = &idem_key {
-                if let Some(stored) = tx.idempotency_lookup(&scope, &task_id, key)? {
+            if let Some(key) = &idem_key
+                && let Some(stored) = tx.idempotency_lookup(&scope, &task_id, key)? {
                     let mut res: Value = serde_json::from_str(&stored).map_err(|e| AppError::infra("INTERNAL_ERROR", format!("幂等快照反序列化失败: {}", e), false))?;
                     if !res.get("spec").map(|v| !v.is_null()).unwrap_or(false) {
                         let (spec_js, lay_js) = tx.load_spec_and_layout(&task_id)?;
@@ -167,18 +167,16 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                     }
                     return Ok((res, Vec::new(), false, true));
                 }
-            }
 
             let header = tx.task_header(&task_id)?.ok_or_else(|| DomainError::not_found("任务", &task_id))?;
             if header.mode != "workflow" {
                 return Err(DomainError::invalid(format!("只有 mode=workflow 的任务支持动态图编辑（当前 mode={}）", header.mode)).into());
             }
             let cur_gv = header.graph_version;
-            if let Some(exp) = expected_gv {
-                if exp != cur_gv {
+            if let Some(exp) = expected_gv
+                && exp != cur_gv {
                     return Err(DomainError::VersionConflict { expected: exp, actual: cur_gv }.into());
                 }
-            }
 
             let (spec_js, layout_js) = tx.load_spec_and_layout(&task_id)?;
             let mut cur_spec: WorkflowSpec = match spec_js.as_deref() {
@@ -213,11 +211,10 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                     "layout": cur_lay, "rewiredEdges": [], "warnings": out.plan.warnings,
                     "parentShouldRun": false, "shouldStartLoop": false, "idempotentReplay": false, "noop": true, "cancelRunningNodeIds": [],
                 });
-                if let Some(Value::Object(map)) = &out.extra_result {
-                    if let Some(obj) = res.as_object_mut() {
+                if let Some(Value::Object(map)) = &out.extra_result
+                    && let Some(obj) = res.as_object_mut() {
                         for (k, v) in map { obj.insert(k.clone(), v.clone()); }
                     }
-                }
                 return Ok((res, Vec::new(), false, false));
             }
 
@@ -283,11 +280,10 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                 "parentShouldRun": out.plan.parent_should_run, "shouldStartLoop": should_spawn,
                 "idempotentReplay": false, "mutation": payload, "cancelRunningNodeIds": out.plan.cancel_running_node_ids,
             });
-            if let Some(Value::Object(map)) = out.extra_result {
-                if let Some(obj) = result.as_object_mut() {
+            if let Some(Value::Object(map)) = out.extra_result
+                && let Some(obj) = result.as_object_mut() {
                     for (k, v) in map { obj.insert(k, v); }
                 }
-            }
             if let Some(key) = &idem_key {
                 tx.idempotency_record(&scope, &task_id, key, &result.to_string(), now_ms)?;
             }

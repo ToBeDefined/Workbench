@@ -1,8 +1,8 @@
 use crate::db::Db;
 use crate::hub::Hub;
 use crate::types::*;
-use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde_json::{json, Value};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -630,16 +630,14 @@ impl Store {
                 }
                 return Err(anyhow::anyhow!("GATE_ALREADY_RESOLVED:gate {} already {}", g.id, g.status));
             }
-            if let Some(exp) = r.expected_revision {
-                if exp != g.revision {
+            if let Some(exp) = r.expected_revision
+                && exp != g.revision {
                     return Err(anyhow::anyhow!("VERSION_CONFLICT:gate revision mismatch"));
                 }
-            }
-            if let Some(d) = &r.action_digest {
-                if d != &g.action_digest {
+            if let Some(d) = &r.action_digest
+                && d != &g.action_digest {
                     return Err(anyhow::anyhow!("VERSION_CONFLICT:gate actionDigest mismatch"));
                 }
-            }
             if !g.choices.is_empty() && !g.choices.iter().any(|c| c.id == r.choice) {
                 let allowed: Vec<&str> = g.choices.iter().map(|c| c.id.as_str()).collect();
                 return Err(anyhow::anyhow!("INVALID_INPUT:choice '{}' 不在该门禁允许的选项内（可选: {}）", r.choice, allowed.join(", ")));
@@ -1072,9 +1070,8 @@ impl Store {
         let ok = self.db.run(move |conn| -> anyhow::Result<bool> {
             let tx = conn.transaction()?;
             let holder: Option<Option<String>> = tx.query_row("SELECT holder_task_id FROM pool_slots WHERE id=?", params![sid_inner], |r| r.get(0)).optional()?;
-            if let Some(h) = holder.flatten() {
-                if h != tid { return Ok(false); }
-            }
+            if let Some(h) = holder.flatten()
+                && h != tid { return Ok(false); }
             let _ = quarantine;
             tx.execute("UPDATE pool_slots SET state='releasing', holder_task_id=NULL, lease_expires_at=NULL WHERE id=?", params![sid_inner])?;
             tx.execute("DELETE FROM writer_leases WHERE scope=? AND holder_task_id=?", params![format!("slot:{}", sid_inner), tid])?;
@@ -1101,17 +1098,15 @@ impl Store {
             .map_err(RpcError::internal)?;
 
         let mut final_state = if quarantine { "quarantined" } else { "idle" };
-        if !quarantine {
-            if let Some(cmd) = reset_cmd.filter(|s| !s.trim().is_empty()) {
-                let r = crate::verify::run_shell_capture(
-                    &cmd,
-                    &std::path::PathBuf::from(&root_path),
-                    60_000,
-                )
-                .await;
-                if r.exit_code != 0 || r.timed_out {
-                    final_state = "quarantined";
-                }
+        if !quarantine && let Some(cmd) = reset_cmd.filter(|s| !s.trim().is_empty()) {
+            let r = crate::verify::run_shell_capture(
+                &cmd,
+                &std::path::PathBuf::from(&root_path),
+                60_000,
+            )
+            .await;
+            if r.exit_code != 0 || r.timed_out {
+                final_state = "quarantined";
             }
         }
         let st = final_state.to_string();
@@ -1320,13 +1315,12 @@ impl Store {
                     rs.flatten().collect()
                 };
                 for (rid, ej) in olds {
-                    if let Ok(v) = serde_json::from_str::<Value>(&ej) {
-                        if let Some(arr) = v.get("screenshots").and_then(Value::as_array) {
+                    if let Ok(v) = serde_json::from_str::<Value>(&ej)
+                        && let Some(arr) = v.get("screenshots").and_then(Value::as_array) {
                             for p in arr.iter().filter_map(Value::as_str) {
                                 let _ = std::fs::remove_file(p);
                             }
                         }
-                    }
                     conn.execute("DELETE FROM mobile_runs WHERE id=?", params![rid])?;
                 }
             }
@@ -1615,9 +1609,8 @@ impl Store {
             };
             for gid in orphan_driver_gates {
                 let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=? WHERE id=? AND status='open'", params![now, gid])?;
-                if changed > 0 {
-                    if let Ok(ev) = emit_event_tx(&tx, None, None, "gate_cancelled", json!({ "gateId": gid, "reason": "server_restart_orphan_dialog" })) { evs.push(ev); }
-                }
+                if changed > 0
+                    && let Ok(ev) = emit_event_tx(&tx, None, None, "gate_cancelled", json!({ "gateId": gid, "reason": "server_restart_orphan_dialog" })) { evs.push(ev); }
             }
 
             let wf_reset = tx.execute("UPDATE workflow_nodes SET status='pending', summary='服务重启：中断节点已重置为待执行（已完成节点保留）', updated_at=? WHERE status='running'", params![now])?;
@@ -1645,8 +1638,8 @@ impl Store {
 
         let mut gates_created = 0usize;
         for (tid, _mode, needs_gate) in &interrupted {
-            if *needs_gate {
-                if let Ok((g, created)) = self.create_gate(
+            if *needs_gate
+                && let Ok((g, created)) = self.create_gate(
                     Some(tid.clone()), "interrupted", "服务重启导致任务中断",
                     "后台服务进程重启，正在执行的轮次已安全停止；已完成的工作流节点与代码改动均已保留。",
                     "medium", &json!({ "kind": "interrupted", "reason": "server_restart" }),
@@ -1655,14 +1648,12 @@ impl Store {
                         GateChoice { id: "abort".into(), label: "终止任务".into() },
                     ], Some("resume_interrupted".into()), json!({ "reason": "server_restart" }),
                     None,
-                ).await {
-                    if created {
+                ).await
+                    && created {
                         gates_created += 1;
                         self.patch_task(tid, json!({ "status": "waiting_gate" })).await.ok();
                         self.hub.publish_push("overview", json!({ "reason": "recovery_gate_opened", "taskId": tid, "gateId": g.id }));
                     }
-                }
-            }
         }
         Ok(json!({ "interruptedTasks": interrupted.len(), "recoveryGatesCreated": gates_created }))
     }

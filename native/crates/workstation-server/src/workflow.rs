@@ -3,19 +3,19 @@
 //! child agent tasks (with isolated workspaces & existing self-repair loops), shell command nodes
 //! and mobile verification nodes in topological order with bounded parallelism.
 
+use crate::AppState;
 use crate::mobile::{self, MobileVerifySpec};
 use crate::supervisor::Supervisor;
-use crate::types::{truncate_chars, LaunchRequest};
+use crate::types::{LaunchRequest, truncate_chars};
 use crate::verify;
-use crate::AppState;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 
-pub use workstation_domain::{default_graph_version, WorkflowNodeSpec, WorkflowSpec};
+pub use workstation_domain::{WorkflowNodeSpec, WorkflowSpec, default_graph_version};
 
 pub use workstation_domain::{builtin_workflow, builtin_workflow_with_verify};
 
@@ -346,7 +346,7 @@ async fn execute_node_inner(
                         infra_busy: false,
                         summary: format!("创建子任务失败: {}", e.message),
                         child_task_id: None,
-                    }
+                    };
                 }
             };
             let child_id = child.id.clone();
@@ -554,7 +554,10 @@ async fn execute_node_inner(
             if ms.platform.trim().is_empty() {
                 ms.platform = "ios".into();
             }
-            let res = mobile::run_mobile_verify(&state.store, &parent_task_id, &cwd_pb, &ms).await;
+            let tools = mobile::MobileToolBins::from(&state.config);
+            let res =
+                mobile::run_mobile_verify(&state.store, &parent_task_id, &cwd_pb, &ms, &tools)
+                    .await;
             NodeOutcome {
                 node_id: node.id.clone(),
                 attempt,
@@ -1213,14 +1216,14 @@ pub async fn run_workflow_loop(
         // Aggregate child spend onto parent task cost ledger.
         let child_spent = state.store.sum_child_spent(task_id).await;
         let parent_task_now = state.store.get_task(task_id).await.ok().flatten();
-        if let Some(pt) = &parent_task_now {
-            if (pt.spent_usd - child_spent).abs() > 1e-9 {
-                state
-                    .store
-                    .patch_task(task_id, json!({ "spentUsd": child_spent }))
-                    .await
-                    .ok();
-            }
+        if let Some(pt) = &parent_task_now
+            && (pt.spent_usd - child_spent).abs() > 1e-9
+        {
+            state
+                .store
+                .patch_task(task_id, json!({ "spentUsd": child_spent }))
+                .await
+                .ok();
         }
 
         let rows = state.store.list_workflow_nodes(task_id).await;
@@ -1374,7 +1377,10 @@ pub async fn run_workflow_loop(
                     let new_attempt = att + 1;
                     let goal_txt = n.goal.clone().unwrap_or_default();
                     let summary_txt = if goal_txt.trim().is_empty() {
-                        format!("请审阅「{}」前置成果后决定是否放行下游。批准后本节点完成并继续；知情跳过将记录审计；驳回将终止工作流并标记失败。", n.title)
+                        format!(
+                            "请审阅「{}」前置成果后决定是否放行下游。批准后本节点完成并继续；知情跳过将记录审计；驳回将终止工作流并标记失败。",
+                            n.title
+                        )
                     } else {
                         interpolate_text(&goal_txt, &pctx.objective, &base_cwd, &n.id, &n.title)
                     };
@@ -1433,14 +1439,12 @@ pub async fn run_workflow_loop(
                     if let Some(r) = rows
                         .iter()
                         .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(d.as_str()))
-                    {
-                        if let Some(sm) = r
+                        && let Some(sm) = r
                             .get("summary")
                             .and_then(Value::as_str)
                             .filter(|s| !s.is_empty())
-                        {
-                            ups.push(format!("- {}: {}", d, truncate_chars(sm, 1600)));
-                        }
+                    {
+                        ups.push(format!("- {}: {}", d, truncate_chars(sm, 1600)));
                     }
                 }
                 let upstream_md = ups.join("\n");
@@ -1780,10 +1784,10 @@ async fn finalize_workflow_failed(
                 .await
                 .ok();
         } else {
-            if st == "running" {
-                if let Some(cid) = r.get("childTaskId").and_then(Value::as_str) {
-                    state.supervisor.cancel_task(state, cid).await.ok();
-                }
+            if st == "running"
+                && let Some(cid) = r.get("childTaskId").and_then(Value::as_str)
+            {
+                state.supervisor.cancel_task(state, cid).await.ok();
             }
             state
                 .store

@@ -1,11 +1,11 @@
-use crate::types::{new_id, RpcError, RpcResult};
-use serde_json::{json, Value};
+use crate::types::{RpcError, RpcResult, new_id};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 pub struct RpcPipe {
     tx: mpsc::UnboundedSender<Value>,
@@ -78,10 +78,10 @@ impl RpcPipe {
                         if v.get("id").is_some()
                             && (v.get("result").is_some() || v.get("error").is_some())
                         {
-                            if let Some(id) = v.get("id").and_then(Value::as_str) {
-                                if let Some(tx) = pending_r.lock().await.remove(id) {
-                                    let _ = tx.send(v);
-                                }
+                            if let Some(id) = v.get("id").and_then(Value::as_str)
+                                && let Some(tx) = pending_r.lock().await.remove(id)
+                            {
+                                let _ = tx.send(v);
                             }
                         } else if v.get("type").and_then(Value::as_str) == Some("push")
                             || v.get("channel").is_some()

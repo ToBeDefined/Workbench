@@ -1,11 +1,11 @@
 use crate::rpc_pipe::RpcPipe;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 
 /// Pure Rust ACP v1 stdio server for Tern native chat (`tern acp workstation-omp`).
 pub async fn run_acp_stdio(
@@ -143,25 +143,25 @@ pub async fn run_acp_stdio(
                             10_000,
                         )
                         .await;
-                    if let Ok(v) = ev_res {
-                        if let Some(evs) = v.get("events").and_then(Value::as_array) {
-                            for e in evs {
-                                let kind = e.get("type").and_then(Value::as_str).unwrap_or("");
-                                let payload = e.get("payload").cloned().unwrap_or(Value::Null);
-                                if kind == "agent_message" {
-                                    if let Some(txt) = payload.get("text").and_then(Value::as_str) {
-                                        send_update(&out_c, &sid, "agent_message_chunk", txt);
-                                    }
-                                } else if kind == "prompt_submitted" {
-                                    if let Some(txt) = payload.get("text").and_then(Value::as_str) {
-                                        send_json(
-                                            &out_c,
-                                            json!({ "jsonrpc": "2.0", "method": "session/update", "params": {
+                    if let Ok(v) = ev_res
+                        && let Some(evs) = v.get("events").and_then(Value::as_array)
+                    {
+                        for e in evs {
+                            let kind = e.get("type").and_then(Value::as_str).unwrap_or("");
+                            let payload = e.get("payload").cloned().unwrap_or(Value::Null);
+                            if kind == "agent_message" {
+                                if let Some(txt) = payload.get("text").and_then(Value::as_str) {
+                                    send_update(&out_c, &sid, "agent_message_chunk", txt);
+                                }
+                            } else if kind == "prompt_submitted"
+                                && let Some(txt) = payload.get("text").and_then(Value::as_str)
+                            {
+                                send_json(
+                                    &out_c,
+                                    json!({ "jsonrpc": "2.0", "method": "session/update", "params": {
                                             "sessionId": sid, "update": { "sessionUpdate": "user_message_chunk", "content": { "type": "text", "text": txt } }
                                         } }),
-                                        );
-                                    }
-                                }
+                                );
                             }
                         }
                     }
@@ -225,10 +225,10 @@ pub async fn run_acp_stdio(
                             15_000,
                         )
                         .await;
-                    if let Err(e) = sub_res {
-                        if let Some(idv) = id {
-                            send_rpc_err(&out_c, idv, -32603, &e.message);
-                        }
+                    if let Err(e) = sub_res
+                        && let Some(idv) = id
+                    {
+                        send_rpc_err(&out_c, idv, -32603, &e.message);
                     }
                 }
                 "session/cancel" => {
@@ -304,14 +304,13 @@ async fn watch_prompt_stream(
             10_000,
         )
         .await
+        && let Some(arr) = h.get("events").and_then(Value::as_array)
     {
-        if let Some(arr) = h.get("events").and_then(Value::as_array) {
-            for e in arr {
-                if let Some(s) = e.get("seq").and_then(Value::as_i64) {
-                    if s > baseline_seq {
-                        baseline_seq = s;
-                    }
-                }
+        for e in arr {
+            if let Some(s) = e.get("seq").and_then(Value::as_i64)
+                && s > baseline_seq
+            {
+                baseline_seq = s;
             }
         }
     }
@@ -427,11 +426,10 @@ async fn watch_prompt_stream(
                     }
                 } else if channel == ch_s
                     && data.get("kind").and_then(Value::as_str) == Some("text_delta")
+                    && let Some(txt) = data.get("text").and_then(Value::as_str)
                 {
-                    if let Some(txt) = data.get("text").and_then(Value::as_str) {
-                        streamed_live = true;
-                        send_update(&out, &acp_sid, "agent_message_chunk", txt);
-                    }
+                    streamed_live = true;
+                    send_update(&out, &acp_sid, "agent_message_chunk", txt);
                 }
             }
         }

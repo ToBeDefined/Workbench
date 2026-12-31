@@ -12,18 +12,18 @@ pub use graph::{
     validate_dag_domain,
 };
 pub use merge3::{
+    Merge3Outcome, Merge3SpecOutcome, MergeConflict, MergeConflictKind, MergeResolution,
     merge3_nodes, merge3_nodes_with_resolutions, merge3_positions, merge3_specs,
-    merge3_specs_with_resolutions, Merge3Outcome, Merge3SpecOutcome, MergeConflict,
-    MergeConflictKind, MergeResolution,
+    merge3_specs_with_resolutions,
 };
 pub use model::{
-    builtin_workflow, builtin_workflow_with_verify, default_graph_version, GraphOp, MobileStep,
-    MobileVerifySpec, WorkflowNodeSpec, WorkflowSpec,
+    GraphOp, MobileStep, MobileVerifySpec, WorkflowNodeSpec, WorkflowSpec, builtin_workflow,
+    builtin_workflow_with_verify, default_graph_version,
 };
-pub use patch::{double_option, FieldPatch};
+pub use patch::{FieldPatch, double_option};
 pub use task_status::{
-    can_mark_workflow_done, derive_workflow_status, LifecycleIntent, NodeRunState, TaskStatus,
-    WorkflowFacts,
+    LifecycleIntent, NodeRunState, TaskStatus, WorkflowFacts, can_mark_workflow_done,
+    derive_workflow_status,
 };
 
 pub use planner::diff_workflow_specs;

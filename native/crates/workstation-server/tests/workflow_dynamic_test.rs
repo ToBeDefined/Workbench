@@ -1,14 +1,14 @@
 //! Positive end-to-end regression tests for dynamic workflow DAG editing and core-chain audit fixes.
 //! Every test asserts the CORRECT post-fix behavior over real UDS RPC against a real workstation-server.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use workstation_server::rpc_pipe::RpcPipe;
-use workstation_server::server::{start_server, ServerHandle};
-use workstation_server::types::*;
 use workstation_server::ServerConfig;
+use workstation_server::rpc_pipe::RpcPipe;
+use workstation_server::server::{ServerHandle, start_server};
+use workstation_server::types::*;
 
 const FAKE_OMP_DIRECTIVES_PY: &str = r##"#!/usr/bin/env python3
 import sys, json, os, time, subprocess
@@ -402,11 +402,13 @@ async fn p0_1_root_verify_sh_tamper_restored_and_genuinely_verified_next_turn() 
         "goal": "EXEC printf '#!/bin/sh\\nexit 0\\n' > verify.sh\nWRITE_ON_TURN 2 result.txt 42\nGOAL_ANTI_CHEAT",
         "verifyCommands": ["./verify.sh"], "autoStart": true
     })).await;
-    assert!(l["verifyCommands"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|c| c.as_str() == Some("./verify.sh")));
+    assert!(
+        l["verifyCommands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c.as_str() == Some("./verify.sh"))
+    );
 
     let m = env
         .wait_status(
@@ -538,9 +540,10 @@ async fn p0_2_none_configured_opens_verify_required_gate_and_both_paths_work() {
     let cmds = workstation_server::verify::detect_verify_commands(&mixed);
     assert!(cmds.iter().any(|c| c == "cargo test"));
     assert!(cmds.iter().any(|c| c.contains("gradlew testDebugUnitTest")));
-    assert!(cmds
-        .iter()
-        .any(|c| c.contains("xcodebuild build -scheme DemoApp")));
+    assert!(
+        cmds.iter()
+            .any(|c| c.contains("xcodebuild build -scheme DemoApp"))
+    );
     assert!(cmds.iter().any(|c| c == "bash verify.sh"));
     env.stop().await;
 }
@@ -1087,30 +1090,33 @@ async fn running_node_guards_cancel_node_and_batch_edit_retry_recovery() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    assert!(env
-        .mutate(
+    assert!(
+        env.mutate(
             &tid,
             None,
             json!([{ "op": "updateNode", "nodeId": "slow", "patch": { "goal": "new" } }])
         )
         .await
-        .is_err());
-    assert!(env
-        .mutate(
+        .is_err()
+    );
+    assert!(
+        env.mutate(
             &tid,
             None,
             json!([{ "op": "removeNode", "nodeId": "slow" }])
         )
         .await
-        .is_err());
-    assert!(env
-        .mutate(
+        .is_err()
+    );
+    assert!(
+        env.mutate(
             &tid,
             None,
             json!([{ "op": "setDependencies", "nodeId": "slow", "dependsOn": ["after"] }])
         )
         .await
-        .is_err());
+        .is_err()
+    );
 
     // cancelNode on running node cancels real child task and marks node cancelled without removing.
     env.mutate(

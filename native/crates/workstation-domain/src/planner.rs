@@ -4,8 +4,8 @@
 
 use crate::patch::FieldPatch;
 use crate::{
-    downstream_closure, validate_dag, DomainError, GraphOp, MobileVerifySpec, WorkflowNodeSpec,
-    WorkflowSpec,
+    DomainError, GraphOp, MobileVerifySpec, WorkflowNodeSpec, WorkflowSpec, downstream_closure,
+    validate_dag,
 };
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
@@ -397,10 +397,10 @@ where
                 if !cancel_running_node_ids.contains(node_id) {
                     cancel_running_node_ids.push(node_id.clone());
                 }
-                if let Some(cid) = states.get(node_id).and_then(|s| s.child_task_id.clone()) {
-                    if !cancel_child_task_ids.contains(&cid) {
-                        cancel_child_task_ids.push(cid);
-                    }
+                if let Some(cid) = states.get(node_id).and_then(|s| s.child_task_id.clone())
+                    && !cancel_child_task_ids.contains(&cid)
+                {
+                    cancel_child_task_ids.push(cid);
                 }
             }
             if st == "waiting_gate" && !cancel_gate_node_ids.contains(node_id) {
@@ -620,19 +620,19 @@ where
                     return Err(invalid(format!(
                         "节点 {} 正在运行，不能修改依赖关系",
                         node_id
-                    )))
+                    )));
                 }
                 "waiting_gate" => {
                     return Err(invalid(format!(
                         "节点 {} 正在等待门禁裁决，请先裁决后再调整依赖",
                         node_id
-                    )))
+                    )));
                 }
                 "done" | "skipped" => {
                     return Err(invalid(format!(
-                    "节点 {} 已结束（{}），不能直接改依赖；请用 retryNode 重跑或 remove+add 重建",
-                    node_id, st
-                )))
+                        "节点 {} 已结束（{}），不能直接改依赖；请用 retryNode 重跑或 remove+add 重建",
+                        node_id, st
+                    )));
                 }
                 _ => {}
             }
@@ -1028,11 +1028,11 @@ fn bypass_upstreams(
             if !out.iter().any(|x| x == u) {
                 out.push(u.to_string());
             }
-        } else if removed_set.contains(u) {
-            if let Some(un) = cur_by_id.get(u) {
-                for d in &un.depends_on {
-                    queue.push_back(d.as_str());
-                }
+        } else if removed_set.contains(u)
+            && let Some(un) = cur_by_id.get(u)
+        {
+            for d in &un.depends_on {
+                queue.push_back(d.as_str());
             }
         }
     }
@@ -1109,10 +1109,10 @@ pub fn plan_apply_spec(
             if !cancel_running_node_ids.contains(rid) {
                 cancel_running_node_ids.push(rid.clone());
             }
-            if let Some(cid) = cur_rows.get(rid).and_then(|r| r.child_task_id.clone()) {
-                if !cancel_child_task_ids.contains(&cid) {
-                    cancel_child_task_ids.push(cid);
-                }
+            if let Some(cid) = cur_rows.get(rid).and_then(|r| r.child_task_id.clone())
+                && !cancel_child_task_ids.contains(&cid)
+            {
+                cancel_child_task_ids.push(cid);
             }
         }
         if st == "waiting_gate" && !cancel_gate_node_ids.contains(rid) {
@@ -1219,15 +1219,18 @@ pub fn plan_apply_spec(
 
         if st == "running" && (p_changed || d_changed) {
             if !cancel_allowed {
-                return Err(invalid(format!("节点 {} 正在运行，不能修改参数或依赖；如需修改请确认同时取消该节点（cancelNodeIds）", id)));
+                return Err(invalid(format!(
+                    "节点 {} 正在运行，不能修改参数或依赖；如需修改请确认同时取消该节点（cancelNodeIds）",
+                    id
+                )));
             }
             if !cancel_running_node_ids.contains(id) {
                 cancel_running_node_ids.push(id.clone());
             }
-            if let Some(cid) = cur_rows.get(id).and_then(|r| r.child_task_id.clone()) {
-                if !cancel_child_task_ids.contains(&cid) {
-                    cancel_child_task_ids.push(cid);
-                }
+            if let Some(cid) = cur_rows.get(id).and_then(|r| r.child_task_id.clone())
+                && !cancel_child_task_ids.contains(&cid)
+            {
+                cancel_child_task_ids.push(cid);
             }
             record_write(
                 &mut writes,
@@ -1543,14 +1546,17 @@ mod tests {
             .unwrap();
         assert_eq!(sec.depends_on, vec!["impl".to_string()]);
         assert_eq!(ver.depends_on, vec!["sec_scan".to_string()]);
-        assert!(plan
-            .rewired_edges
-            .iter()
-            .any(|e| e.contains("impl → sec_scan → verify")));
-        assert!(!plan
-            .rewired_edges
-            .iter()
-            .any(|e| e.contains("替代原边 impl → verify") && !e.contains("sec_scan")));
+        assert!(
+            plan.rewired_edges
+                .iter()
+                .any(|e| e.contains("impl → sec_scan → verify"))
+        );
+        assert!(
+            !plan
+                .rewired_edges
+                .iter()
+                .any(|e| e.contains("替代原边 impl → verify") && !e.contains("sec_scan"))
+        );
     }
 
     #[test]
@@ -1637,14 +1643,15 @@ mod tests {
             }],
         )
         .unwrap();
-        assert!(p
-            .next_spec
-            .nodes
-            .iter()
-            .find(|n| n.id == "b")
-            .unwrap()
-            .depends_on
-            .is_empty());
+        assert!(
+            p.next_spec
+                .nodes
+                .iter()
+                .find(|n| n.id == "b")
+                .unwrap()
+                .depends_on
+                .is_empty()
+        );
         assert_eq!(
             p.next_spec
                 .nodes
@@ -1779,14 +1786,15 @@ mod tests {
         .unwrap();
         assert_eq!(p.cancel_child_task_ids, vec!["task_child_a".to_string()]);
         assert!(plan_is_removed(&p, "a"));
-        assert!(p
-            .next_spec
-            .nodes
-            .iter()
-            .find(|n| n.id == "b")
-            .unwrap()
-            .depends_on
-            .is_empty());
+        assert!(
+            p.next_spec
+                .nodes
+                .iter()
+                .find(|n| n.id == "b")
+                .unwrap()
+                .depends_on
+                .is_empty()
+        );
 
         let p2 = plan_graph_mutation(
             &s,
@@ -1854,27 +1862,31 @@ mod tests {
         );
 
         let st2 = rows(&[("a", "running")]);
-        assert!(plan_graph_mutation(
-            &s,
-            &st2,
-            &[GraphOp::UpdateNode {
-                node_id: "a".into(),
-                patch: json!({ "command": "echo 2" }),
-                reset_to_pending: Some(true),
-            }]
-        )
-        .is_err());
+        assert!(
+            plan_graph_mutation(
+                &s,
+                &st2,
+                &[GraphOp::UpdateNode {
+                    node_id: "a".into(),
+                    patch: json!({ "command": "echo 2" }),
+                    reset_to_pending: Some(true),
+                }]
+            )
+            .is_err()
+        );
         let st3 = rows(&[("a", "waiting_gate")]);
-        assert!(plan_graph_mutation(
-            &s,
-            &st3,
-            &[GraphOp::UpdateNode {
-                node_id: "a".into(),
-                patch: json!({ "command": "echo 2" }),
-                reset_to_pending: None,
-            }]
-        )
-        .is_err());
+        assert!(
+            plan_graph_mutation(
+                &s,
+                &st3,
+                &[GraphOp::UpdateNode {
+                    node_id: "a".into(),
+                    patch: json!({ "command": "echo 2" }),
+                    reset_to_pending: None,
+                }]
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2052,12 +2064,14 @@ mod tests {
     #[test]
     fn set_max_parallel_and_multi_op_atomicity() {
         let s = spec(vec![node("a", "command", &[])]);
-        assert!(plan_graph_mutation(
-            &s,
-            &rows(&[]),
-            &[GraphOp::SetMaxParallel { max_parallel: 0 }]
-        )
-        .is_err());
+        assert!(
+            plan_graph_mutation(
+                &s,
+                &rows(&[]),
+                &[GraphOp::SetMaxParallel { max_parallel: 0 }]
+            )
+            .is_err()
+        );
         let ok = plan_graph_mutation(
             &s,
             &rows(&[]),
@@ -2185,7 +2199,11 @@ mod apply_spec_tests {
         .unwrap();
         assert_eq!(p.next_spec.graph_version, 5);
         let c_node = p.next_spec.nodes.iter().find(|x| x.id == "c").unwrap();
-        assert_eq!(c_node.depends_on, vec!["a".to_string()], "c still references removed b -> bypass wires c to b's upstream a; unconnected b_new is not force-inserted");
+        assert_eq!(
+            c_node.depends_on,
+            vec!["a".to_string()],
+            "c still references removed b -> bypass wires c to b's upstream a; unconnected b_new is not force-inserted"
+        );
         assert_eq!(
             p.next_spec
                 .nodes
@@ -2325,10 +2343,12 @@ mod apply_spec_tests {
         )
         .unwrap();
         assert!(p_done.warnings.iter().any(|w| w.contains("保留已完成结果")));
-        assert!(!p_done
-            .node_writes
-            .iter()
-            .any(|w| w.node_id == "done" && w.status == "pending"));
+        assert!(
+            !p_done
+                .node_writes
+                .iter()
+                .any(|w| w.node_id == "done" && w.status == "pending")
+        );
 
         // Failed node param change auto-resets to pending.
         let mut t_fail = n("done", "command", &[]);
@@ -2349,10 +2369,12 @@ mod apply_spec_tests {
             &ApplySpecOptions::default(),
         )
         .unwrap();
-        assert!(p_fail
-            .node_writes
-            .iter()
-            .any(|w| w.node_id == "done" && w.status == "pending"));
+        assert!(
+            p_fail
+                .node_writes
+                .iter()
+                .any(|w| w.node_id == "done" && w.status == "pending")
+        );
         assert!(p_fail.parent_should_run);
     }
 
@@ -2368,14 +2390,18 @@ mod apply_spec_tests {
         assert_eq!(d["removedNodes"], json!([]));
         let mods = d["modifiedNodes"].as_array().unwrap();
         assert_eq!(mods.len(), 1);
-        assert!(mods[0]["fields"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("command")));
-        assert!(mods[0]["fields"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("locked")));
+        assert!(
+            mods[0]["fields"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("command"))
+        );
+        assert!(
+            mods[0]["fields"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("locked"))
+        );
         assert_eq!(d["addedEdges"], json!(["b->c"]));
     }
 }

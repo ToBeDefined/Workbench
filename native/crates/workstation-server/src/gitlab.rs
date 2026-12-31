@@ -1,6 +1,6 @@
 use crate::store::Store;
 use crate::types::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 #[derive(Clone)]
@@ -44,14 +44,13 @@ impl GitlabClient {
         } else {
             "none".into()
         };
-        if let Some(st) = &self.store {
-            if let Some(b) = st
+        if let Some(st) = &self.store
+            && let Some(b) = st
                 .meta_get("gitlab.baseUrl")
                 .await
                 .filter(|s| !s.trim().is_empty())
-            {
-                base = b.trim_end_matches('/').to_string();
-            }
+        {
+            base = b.trim_end_matches('/').to_string();
         }
         if let Some(h) = &self.home {
             let p = h.join("secrets/gitlab-token");
@@ -136,7 +135,10 @@ impl GitlabClient {
     pub async fn list_projects(&self, search: Option<&str>) -> RpcResult<Value> {
         let (base, tok, _) = self.effective().await;
         let q = search.map(enc).unwrap_or_default();
-        let url = format!("{}/api/v4/projects?membership=true&simple=true&per_page=30&order_by=last_activity_at&search={}", base, q);
+        let url = format!(
+            "{}/api/v4/projects?membership=true&simple=true&per_page=30&order_by=last_activity_at&search={}",
+            base, q
+        );
         let resp = self
             .authed(reqwest::Method::GET, &url, &tok)
             .send()
@@ -186,7 +188,12 @@ impl GitlabClient {
     pub async fn list_mrs(&self, project_id: &str, state: Option<&str>) -> RpcResult<Value> {
         let (base, tok, _) = self.effective().await;
         let st = state.unwrap_or("opened");
-        let url = format!("{}/api/v4/projects/{}/merge_requests?state={}&per_page=50&order_by=updated_at&sort=desc", base, enc(project_id), enc(st));
+        let url = format!(
+            "{}/api/v4/projects/{}/merge_requests?state={}&per_page=50&order_by=updated_at&sort=desc",
+            base,
+            enc(project_id),
+            enc(st)
+        );
         let resp = self
             .authed(reqwest::Method::GET, &url, &tok)
             .send()

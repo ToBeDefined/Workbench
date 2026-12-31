@@ -13,6 +13,7 @@ pub const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
 pub type StatusCallback = Arc<dyn Fn(bool) + Send + Sync>;
 pub type PushCallback = Arc<dyn Fn(String, Value) + Send + Sync>;
+pub type ErrorCallback = Arc<dyn Fn(String) + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct RpcError {
@@ -95,6 +96,9 @@ pub trait RpcTransport: Send + Sync {
     fn step_up(&self, _totp_code: &str, _jwk: Value) -> Result<Vec<String>, RpcError> {
         Ok(Vec::new())
     }
+    fn last_error(&self) -> Option<String> {
+        None
+    }
     fn close(&self);
 }
 
@@ -117,9 +121,11 @@ struct UdsInner {
     conn_gen: AtomicU64,
     connected: AtomicBool,
     closed: AtomicBool,
+    last_error: Mutex<String>,
     on_status: StatusCallback,
     on_push: PushCallback,
     on_open: Arc<dyn Fn() + Send + Sync>,
+    on_error: ErrorCallback,
 }
 
 pub struct UdsClient {
@@ -133,6 +139,16 @@ impl UdsClient {
         on_push: PushCallback,
         on_open: Arc<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
+        Self::new_with_error(socket_path, on_status, on_push, on_open, Arc::new(|_| {}))
+    }
+
+    pub fn new_with_error(
+        socket_path: impl Into<String>,
+        on_status: StatusCallback,
+        on_push: PushCallback,
+        on_open: Arc<dyn Fn() + Send + Sync>,
+        on_error: ErrorCallback,
+    ) -> Arc<Self> {
         let inner = Arc::new(UdsInner {
             socket_path: socket_path.into(),
             writer: Mutex::new(None),
@@ -141,9 +157,11 @@ impl UdsClient {
             conn_gen: AtomicU64::new(0),
             connected: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            last_error: Mutex::new(String::new()),
             on_status,
             on_push,
             on_open,
+            on_error,
         });
         let client = Arc::new(Self { inner });
         client.start_lifecycle();
@@ -167,30 +185,59 @@ impl UdsClient {
                     }
                     if inner.connected.load(Ordering::SeqCst) {
                         drop(inner);
-                        std::thread::sleep(Duration::from_millis(200));
+                        if sleep_until_closed(&weak, Duration::from_millis(200)) {
+                            break;
+                        }
                         continue;
                     }
                     drop(inner);
                     if let Some(inner) = weak.upgrade() {
+                        if inner.closed.load(Ordering::SeqCst) {
+                            break;
+                        }
                         match UnixStream::connect(&inner.socket_path) {
                             Ok(stream) => {
                                 backoff = Duration::from_millis(200);
                                 inner.attach_stream(stream);
                                 continue;
                             }
-                            Err(_) => {
+                            Err(e) => {
+                                if !inner.closed.load(Ordering::SeqCst) {
+                                    let msg = format!("UDS 连接失败 ({}): {e}", inner.socket_path);
+                                    *inner.last_error.lock().unwrap() = msg.clone();
+                                    (inner.on_error)(msg);
+                                }
                                 drop(inner);
                             }
                         }
                     } else {
                         break;
                     }
-                    std::thread::sleep(backoff);
+                    if sleep_until_closed(&weak, backoff) {
+                        break;
+                    }
                     backoff = (backoff * 2).min(Duration::from_secs(3));
                 }
             })
             .ok();
     }
+}
+
+fn sleep_until_closed(weak: &std::sync::Weak<UdsInner>, dur: Duration) -> bool {
+    let deadline = Instant::now() + dur;
+    while Instant::now() < deadline {
+        let Some(inner) = weak.upgrade() else {
+            return true;
+        };
+        if inner.closed.load(Ordering::SeqCst) {
+            return true;
+        }
+        drop(inner);
+        let rem = deadline.saturating_duration_since(Instant::now());
+        std::thread::sleep(rem.min(Duration::from_millis(40)));
+    }
+    weak.upgrade()
+        .is_none_or(|inner| inner.closed.load(Ordering::SeqCst))
 }
 
 impl Drop for UdsClient {
@@ -236,6 +283,7 @@ impl UdsInner {
             let _ = old_w.shutdown(std::net::Shutdown::Both);
         }
         self.connected.store(true, Ordering::SeqCst);
+        self.last_error.lock().unwrap().clear();
         (self.on_status)(true);
 
         let me = Arc::clone(self);
@@ -406,6 +454,11 @@ impl RpcTransport for UdsClient {
         self.inner.socket_path.clone()
     }
 
+    fn last_error(&self) -> Option<String> {
+        let e = self.inner.last_error.lock().unwrap().clone();
+        if e.is_empty() { None } else { Some(e) }
+    }
+
     fn close(&self) {
         self.close_inner();
     }
@@ -432,11 +485,13 @@ struct WsShared {
     seq: AtomicU64,
     connected: AtomicBool,
     closed: AtomicBool,
+    last_error: Mutex<String>,
     scopes: Mutex<Vec<String>>,
     cmd_tx: tokio::sync::mpsc::UnboundedSender<WsCmd>,
     on_status: StatusCallback,
     on_push: PushCallback,
     on_open: Arc<dyn Fn() + Send + Sync>,
+    on_error: ErrorCallback,
 }
 
 pub struct WsClient {
@@ -454,6 +509,31 @@ impl WsClient {
         on_status: StatusCallback,
         on_push: PushCallback,
         on_open: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Arc<Self>, RpcError> {
+        Self::new_with_error(
+            raw_url,
+            token,
+            dpop,
+            ca_pem,
+            insecure,
+            on_status,
+            on_push,
+            on_open,
+            Arc::new(|_| {}),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_error(
+        raw_url: &str,
+        token: &str,
+        dpop: Arc<DPoPKey>,
+        ca_pem: Option<Vec<u8>>,
+        insecure: bool,
+        on_status: StatusCallback,
+        on_push: PushCallback,
+        on_open: Arc<dyn Fn() + Send + Sync>,
+        on_error: ErrorCallback,
     ) -> Result<Arc<Self>, RpcError> {
         if !(raw_url.starts_with("wss://") || raw_url.starts_with("ws://")) {
             return Err(RpcError::new(
@@ -477,11 +557,13 @@ impl WsClient {
             seq: AtomicU64::new(1),
             connected: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            last_error: Mutex::new(String::new()),
             scopes: Mutex::new(Vec::new()),
             cmd_tx,
             on_status,
             on_push,
             on_open,
+            on_error,
         });
 
         let thread_shared = Arc::clone(&shared);
@@ -609,6 +691,11 @@ impl RpcTransport for WsClient {
         self.step_up_impl(totp_code, jwk)
     }
 
+    fn last_error(&self) -> Option<String> {
+        let e = self.shared.last_error.lock().unwrap().clone();
+        if e.is_empty() { None } else { Some(e) }
+    }
+
     fn close(&self) {
         self.close_transport();
     }
@@ -632,10 +719,17 @@ async fn run_ws_lifecycle(
         }
         drain_cmd_fast(&mut cmd_rx, &shared);
         let r = run_ws_session(&shared, &mut cmd_rx).await;
-        if r.is_ok() {
-            backoff = Duration::from_secs(1);
-        } else {
-            backoff = (backoff * 2).min(Duration::from_secs(10));
+        match r {
+            Ok(()) => {
+                backoff = Duration::from_secs(1);
+            }
+            Err(err) => {
+                if !shared.closed.load(Ordering::SeqCst) {
+                    *shared.last_error.lock().unwrap() = err.clone();
+                    (shared.on_error)(err);
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(10));
+            }
         }
         if shared.connected.swap(false, Ordering::SeqCst) {
             (shared.on_status)(false);
@@ -653,7 +747,7 @@ async fn run_ws_lifecycle(
 
 async fn wait_closed(shared: &WsShared) {
     while !shared.closed.load(Ordering::SeqCst) {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -692,14 +786,19 @@ async fn run_ws_session(
     cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
 ) -> Result<(), String> {
     let connector = build_tls_connector(shared)?;
-    let (ws, _resp) = tokio_tungstenite::connect_async_tls_with_config(
-        shared.url.clone(),
-        None,
-        false,
-        connector,
-    )
-    .await
-    .map_err(|e| format!("WSS dial failed: {e}"))?;
+    let (ws, _resp) = tokio::select! {
+        res = tokio_tungstenite::connect_async_tls_with_config(
+            shared.url.clone(),
+            None,
+            false,
+            connector,
+        ) => {
+            res.map_err(|e| format!("WSS dial failed: {e}"))?
+        }
+        _ = wait_closed(shared) => {
+            return Err("client closed".to_string());
+        }
+    };
 
     run_authenticated_session(shared, ws, cmd_rx).await
 }
@@ -779,6 +878,7 @@ async fn run_authenticated_session(
     let _ = authed;
 
     shared.connected.store(true, Ordering::SeqCst);
+    shared.last_error.lock().unwrap().clear();
     (shared.on_status)(true);
     (shared.on_open)();
 
@@ -1011,11 +1111,13 @@ mod lifecycle_tests {
             conn_gen: AtomicU64::new(0),
             connected: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            last_error: Mutex::new(String::new()),
             on_status: Arc::new(move |_| {
                 sc.fetch_add(1, Ordering::SeqCst);
             }),
             on_push: Arc::new(|_, _| {}),
             on_open: Arc::new(|| {}),
+            on_error: Arc::new(|_| {}),
         });
         (inner, status_count)
     }

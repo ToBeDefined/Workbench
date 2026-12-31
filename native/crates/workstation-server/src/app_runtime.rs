@@ -1,6 +1,6 @@
+use crate::AppState;
 use crate::hub::Hub;
 use crate::store::Store;
-use crate::AppState;
 use std::sync::Arc;
 use workstation_application::{
     AppError, BoxFuture, EventBroadcaster, InstanceGraphAppService, TemplateAppService,

@@ -1,12 +1,12 @@
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use futures::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
-use workstation_server::{types::*, ServerConfig};
+use workstation_server::{ServerConfig, types::*};
 
 fn find_real_omp() -> Option<String> {
     if let Ok(home) = std::env::var("HOME") {
@@ -84,7 +84,11 @@ async fn real_omp_local_slash_prompt_completes_without_model_via_supervisor() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let elapsed = t0.elapsed().as_secs_f64();
-    assert_eq!(final_status, "done", "real omp /dirs task must complete via local PromptAck TurnSettled + independent verify; status={} last={}", final_status, last_m);
+    assert_eq!(
+        final_status, "done",
+        "real omp /dirs task must complete via local PromptAck TurnSettled + independent verify; status={} last={}",
+        final_status, last_m
+    );
     assert!(
         elapsed < 30.0,
         "must settle locally within seconds, not hang until prompt timeout (took {}s)",
@@ -138,13 +142,12 @@ async fn ws_recv_id(
     want_id: &str,
 ) -> Value {
     for _ in 0..50 {
-        if let Ok(Some(Ok(WsMsg::Text(t)))) =
-            tokio::time::timeout(Duration::from_secs(3), ws.next()).await
-        {
-            if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                if v.get("id").and_then(Value::as_str) == Some(want_id) {
-                    return v;
-                }
+        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
+        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
+            if let Ok(v) = serde_json::from_str::<Value>(&t)
+                && v.get("id").and_then(Value::as_str) == Some(want_id)
+            {
+                return v;
             }
         } else {
             break;

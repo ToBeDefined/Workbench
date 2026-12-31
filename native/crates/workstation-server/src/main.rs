@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use workstation_server::server::start_server;
 use workstation_server::ServerConfig;
+use workstation_server::server::start_server;
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.iter()
@@ -18,8 +18,14 @@ fn default_home() -> PathBuf {
         })
 }
 
-#[tokio::main]
-async fn main() {
+fn build_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build tokio runtime")
+}
+
+fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sub = args.first().map(|s| s.as_str()).unwrap_or("serve");
 
@@ -45,7 +51,10 @@ async fn main() {
             return;
         }
         "acp-stdio" => {
-            std::env::set_var("WORKSTATION_CORE_SOCKET", &socket);
+            // SAFETY: Called in single-threaded main() before constructing the Tokio runtime.
+            unsafe {
+                std::env::set_var("WORKSTATION_CORE_SOCKET", &socket);
+            }
             let cwd = arg_value(&args, "--cwd")
                 .or_else(|| {
                     std::env::current_dir()
@@ -53,21 +62,22 @@ async fn main() {
                         .map(|p| p.to_string_lossy().into_owned())
                 })
                 .unwrap_or_else(|| "/tmp".into());
-            if let Err(e) = workstation_server::acp_stdio::run_acp_stdio(
+            let rt = build_runtime();
+            if let Err(e) = rt.block_on(workstation_server::acp_stdio::run_acp_stdio(
                 socket.clone(),
                 cwd,
                 "omp-rpc".to_string(),
-            )
-            .await
-            {
+            )) {
                 eprintln!("acp-stdio error: {}", e);
                 std::process::exit(1);
             }
             return;
         }
         "stdio-bridge" => {
-            workstation_server::bridge::run_stdio_bridge(socket.to_string_lossy().into_owned())
-                .await;
+            let rt = build_runtime();
+            rt.block_on(workstation_server::bridge::run_stdio_bridge(
+                socket.to_string_lossy().into_owned(),
+            ));
             return;
         }
         "serve" | "start" => {}
@@ -90,30 +100,30 @@ async fn main() {
         tls_key,
         remote_enabled: remote,
         totp_secret_hex: arg_value(&args, "--totp-secret-hex"),
+        ..Default::default()
     };
 
-    let handle = match start_server(config).await {
-        Ok(h) => h,
-        Err(e) => {
-            eprintln!("workstation-server failed to start: {}", e);
-            std::process::exit(1);
+    let rt = build_runtime();
+    rt.block_on(async move {
+        let handle = match start_server(config).await {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("workstation-server failed to start: {}", e);
+                std::process::exit(1);
+            }
+        };
+
+        let ready = serde_json::json!({
+            "engine": "rust-workstation-server", "pid": std::process::id(), "socket": socket, "home": home,
+            "wssBind": wss_bind, "wssAddr": handle.local_addr.lock().unwrap().map(|a| a.to_string()), "ready": true
+        });
+        eprintln!("WORKSTATION_SERVER_READY {}", serde_json::to_string(&ready).unwrap_or_default());
+
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+        tokio::select! {
+            _ = sigterm.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
         }
-    };
-
-    let ready = serde_json::json!({
-        "engine": "rust-workstation-server", "pid": std::process::id(), "socket": socket, "home": home,
-        "wssBind": wss_bind, "wssAddr": handle.local_addr.lock().unwrap().map(|a| a.to_string()), "ready": true
+        handle.shutdown().await;
     });
-    eprintln!(
-        "WORKSTATION_SERVER_READY {}",
-        serde_json::to_string(&ready).unwrap_or_default()
-    );
-
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .expect("signal handler");
-    tokio::select! {
-        _ = sigterm.recv() => {}
-        _ = tokio::signal::ctrl_c() => {}
-    }
-    handle.shutdown().await;
 }

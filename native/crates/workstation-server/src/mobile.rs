@@ -3,11 +3,11 @@
 //! Screenshots are written to artifacts/<taskId>/ as files; SQLite stores only paths and summaries.
 
 use crate::store::Store;
-use crate::types::{new_id, now_ms, truncate_chars, DeviceLease, RpcError, RpcResult};
+use crate::types::{DeviceLease, RpcError, RpcResult, new_id, now_ms, truncate_chars};
 use crate::verify;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
@@ -56,11 +56,51 @@ fn find_on_path(name: &str) -> Option<String> {
     })
 }
 
-pub fn baguette_bin() -> String {
-    if let Ok(v) = std::env::var("WORKSTATION_BAGUETTE_BIN") {
-        if !v.trim().is_empty() {
-            return v;
+#[derive(Debug, Clone, Default)]
+pub struct MobileToolBins {
+    pub baguette: Option<String>,
+    pub xcrun: Option<String>,
+    pub adb: Option<String>,
+}
+
+impl From<&crate::ServerConfig> for MobileToolBins {
+    fn from(cfg: &crate::ServerConfig) -> Self {
+        Self {
+            baguette: cfg.baguette_bin.clone(),
+            xcrun: cfg.xcrun_bin.clone(),
+            adb: cfg.adb_bin.clone(),
         }
+    }
+}
+
+impl MobileToolBins {
+    pub fn baguette_bin(&self) -> String {
+        if let Some(v) = self.baguette.as_deref().filter(|s| !s.trim().is_empty()) {
+            return v.to_string();
+        }
+        baguette_bin()
+    }
+
+    pub fn xcrun_bin(&self) -> String {
+        if let Some(v) = self.xcrun.as_deref().filter(|s| !s.trim().is_empty()) {
+            return v.to_string();
+        }
+        xcrun_bin()
+    }
+
+    pub fn adb_bin(&self) -> String {
+        if let Some(v) = self.adb.as_deref().filter(|s| !s.trim().is_empty()) {
+            return v.to_string();
+        }
+        adb_bin()
+    }
+}
+
+pub fn baguette_bin() -> String {
+    if let Ok(v) = std::env::var("WORKSTATION_BAGUETTE_BIN")
+        && !v.trim().is_empty()
+    {
+        return v;
     }
     for p in ["/opt/homebrew/bin/baguette", "/usr/local/bin/baguette"] {
         if Path::new(p).is_file() {
@@ -71,10 +111,10 @@ pub fn baguette_bin() -> String {
 }
 
 fn xcrun_bin() -> String {
-    if let Ok(v) = std::env::var("WORKSTATION_XCRUN_BIN") {
-        if !v.trim().is_empty() {
-            return v;
-        }
+    if let Ok(v) = std::env::var("WORKSTATION_XCRUN_BIN")
+        && !v.trim().is_empty()
+    {
+        return v;
     }
     if Path::new("/usr/bin/xcrun").is_file() {
         "/usr/bin/xcrun".into()
@@ -84,10 +124,10 @@ fn xcrun_bin() -> String {
 }
 
 pub fn adb_bin() -> String {
-    if let Ok(v) = std::env::var("WORKSTATION_ADB_BIN") {
-        if !v.trim().is_empty() {
-            return v;
-        }
+    if let Ok(v) = std::env::var("WORKSTATION_ADB_BIN")
+        && !v.trim().is_empty()
+    {
+        return v;
     }
     if let Ok(ah) = std::env::var("ANDROID_HOME") {
         let p = Path::new(&ah).join("platform-tools/adb");
@@ -105,10 +145,10 @@ pub fn adb_bin() -> String {
 }
 
 fn emulator_bin() -> String {
-    if let Ok(v) = std::env::var("WORKSTATION_EMULATOR_BIN") {
-        if !v.trim().is_empty() {
-            return v;
-        }
+    if let Ok(v) = std::env::var("WORKSTATION_EMULATOR_BIN")
+        && !v.trim().is_empty()
+    {
+        return v;
     }
     if let Ok(ah) = std::env::var("ANDROID_HOME") {
         let p = Path::new(&ah).join("emulator/emulator");
@@ -126,10 +166,10 @@ fn emulator_bin() -> String {
 }
 
 fn android_home() -> Option<PathBuf> {
-    if let Ok(v) = std::env::var("ANDROID_HOME") {
-        if Path::new(&v).is_dir() {
-            return Some(PathBuf::from(v));
-        }
+    if let Ok(v) = std::env::var("ANDROID_HOME")
+        && Path::new(&v).is_dir()
+    {
+        return Some(PathBuf::from(v));
     }
     std::env::var("HOME")
         .ok()
@@ -162,7 +202,7 @@ async fn run_tool_raw(
                 Vec::new(),
                 format!("spawn {} failed: {}", program, e),
                 false,
-            )
+            );
         }
     };
     let pgid = child.id().unwrap_or(0) as i32;
@@ -247,9 +287,9 @@ fn i_str(v: f64) -> String {
     format!("{}", v.round() as i64)
 }
 
-pub async fn list_ios_simulators() -> Vec<Value> {
+pub async fn list_ios_simulators(tools: &MobileToolBins) -> Vec<Value> {
     let (code, out, _, _) = run_tool(
-        &xcrun_bin(),
+        &tools.xcrun_bin(),
         &svec(&["simctl", "list", "devices", "available", "-j"]),
         20_000,
     )
@@ -298,9 +338,9 @@ pub async fn list_ios_simulators() -> Vec<Value> {
     items
 }
 
-pub async fn list_android_targets() -> Vec<Value> {
+pub async fn list_android_targets(tools: &MobileToolBins) -> Vec<Value> {
     let mut out_items: Vec<Value> = Vec::new();
-    let adb = adb_bin();
+    let adb = tools.adb_bin();
     let (code, out, _, _) = run_tool(&adb, &svec(&["devices", "-l"]), 10_000).await;
     let mut running_serials = std::collections::HashSet::new();
     if code == 0 {
@@ -339,13 +379,17 @@ pub async fn list_android_targets() -> Vec<Value> {
     out_items
 }
 
-pub async fn list_mobile_devices(store: &Store, platform: Option<&str>) -> Value {
+pub async fn list_mobile_devices(
+    store: &Store,
+    platform: Option<&str>,
+    tools: &MobileToolBins,
+) -> Value {
     let mut items = Vec::new();
     if platform.map(|p| p != "android").unwrap_or(true) {
-        items.extend(list_ios_simulators().await);
+        items.extend(list_ios_simulators(tools).await);
     }
     if platform.map(|p| p != "ios").unwrap_or(true) {
-        items.extend(list_android_targets().await);
+        items.extend(list_android_targets(tools).await);
     }
     let leases: Vec<DeviceLease> = store.list_devices().await;
     for it in items.iter_mut() {
@@ -365,7 +409,7 @@ pub async fn list_mobile_devices(store: &Store, platform: Option<&str>) -> Value
         }
     }
     json!({ "devices": items, "tools": {
-        "baguette": baguette_bin(), "adb": adb_bin(), "xcrun": xcrun_bin(), "emulator": emulator_bin()
+        "baguette": tools.baguette_bin(), "adb": tools.adb_bin(), "xcrun": tools.xcrun_bin(), "emulator": emulator_bin()
     }})
 }
 
@@ -403,6 +447,7 @@ struct DeviceSession {
     screen_h: f64,
     booted_by_us: bool,
     child_pgid: i32,
+    tools: MobileToolBins,
 }
 
 impl Drop for DeviceSession {
@@ -416,31 +461,31 @@ impl Drop for DeviceSession {
     }
 }
 
-async fn ios_screen_size(udid: &str) -> (f64, f64) {
-    let bg = baguette_bin();
+async fn ios_screen_size(udid: &str, tools: &MobileToolBins) -> (f64, f64) {
+    let bg = tools.baguette_bin();
     let (_, out, _, _) = run_tool(&bg, &svec(&["describe-ui", "--udid", udid]), 15_000).await;
-    if let Ok(v) = serde_json::from_str::<Value>(&out) {
-        if let Some(sc) = v.get("screen") {
-            let w = sc.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-            let h = sc.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-            if w > 10.0 && h > 10.0 {
-                return (w, h);
-            }
+    if let Ok(v) = serde_json::from_str::<Value>(&out)
+        && let Some(sc) = v.get("screen")
+    {
+        let w = sc.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+        let h = sc.get("height").and_then(Value::as_f64).unwrap_or(0.0);
+        if w > 10.0 && h > 10.0 {
+            return (w, h);
         }
     }
     (402.0, 874.0)
 }
 
-async fn is_ios_booted(udid: &str) -> bool {
-    let sims = list_ios_simulators().await;
+async fn is_ios_booted(udid: &str, tools: &MobileToolBins) -> bool {
+    let sims = list_ios_simulators(tools).await;
     sims.iter().any(|d| {
         d.get("udid").and_then(Value::as_str) == Some(udid)
             && d.get("state").and_then(Value::as_str) == Some("booted")
     })
 }
 
-async fn is_android_booted(serial: &str) -> bool {
-    let adb = adb_bin();
+async fn is_android_booted(serial: &str, tools: &MobileToolBins) -> bool {
+    let adb = tools.adb_bin();
     let (c, out, _, _) = run_tool(
         &adb,
         &svec(&["-s", serial, "shell", "getprop", "sys.boot_completed"]),
@@ -450,11 +495,11 @@ async fn is_android_booted(serial: &str) -> bool {
     c == 0 && out.trim() == "1"
 }
 
-async fn free_emulator_port() -> u16 {
+async fn free_emulator_port(tools: &MobileToolBins) -> u16 {
     for port in (5560..5660).step_by(2) {
-        if !is_android_booted(&format!("emulator-{}", port)).await {
+        if !is_android_booted(&format!("emulator-{}", port), tools).await {
             // Also check serial exists in adb devices even if not fully booted
-            let (c, out, _, _) = run_tool(&adb_bin(), &svec(&["devices"]), 5_000).await;
+            let (c, out, _, _) = run_tool(&tools.adb_bin(), &svec(&["devices"]), 5_000).await;
             if c != 0 || !out.contains(&format!("emulator-{}", port)) {
                 return port as u16;
             }
@@ -467,6 +512,7 @@ async fn acquire_session(
     store: &Store,
     task_id: &str,
     spec: &MobileVerifySpec,
+    tools: &MobileToolBins,
 ) -> Result<DeviceSession, String> {
     let platform = if spec.platform.starts_with("android") {
         "android"
@@ -477,7 +523,7 @@ async fn acquire_session(
     loop {
         match platform {
             "ios" => {
-                let sims = list_ios_simulators().await;
+                let sims = list_ios_simulators(tools).await;
                 let candidate: Option<Value>;
                 if let Some(want) = spec.device_id.as_deref().filter(|s| !s.trim().is_empty()) {
                     candidate = sims
@@ -538,28 +584,34 @@ async fn acquire_session(
                             lease_expires_at: Some(now_ms() + 45 * 60_000),
                         }])
                         .await;
-                    let was_booted = is_ios_booted(&udid).await;
+                    let was_booted = is_ios_booted(&udid, tools).await;
                     if !was_booted {
-                        let (bc, _, be, _) =
-                            run_tool(&baguette_bin(), &svec(&["boot", "--udid", &udid]), 90_000)
-                                .await;
+                        let (bc, _, be, _) = run_tool(
+                            &tools.baguette_bin(),
+                            &svec(&["boot", "--udid", &udid]),
+                            90_000,
+                        )
+                        .await;
                         if bc != 0 {
-                            let (sc, _, se, _) =
-                                run_tool(&xcrun_bin(), &svec(&["simctl", "boot", &udid]), 60_000)
-                                    .await;
+                            let (sc, _, se, _) = run_tool(
+                                &tools.xcrun_bin(),
+                                &svec(&["simctl", "boot", &udid]),
+                                60_000,
+                            )
+                            .await;
                             if sc != 0 {
                                 let _ = store.release_device(&dkey, task_id).await;
                                 return Err(format!("模拟器无头启动失败: {} {}", be, se));
                             }
                         }
                         let _ = run_tool(
-                            &xcrun_bin(),
+                            &tools.xcrun_bin(),
                             &svec(&["simctl", "bootstatus", &udid, "-b"]),
                             120_000,
                         )
                         .await;
                     }
-                    let (w, h) = ios_screen_size(&udid).await;
+                    let (w, h) = ios_screen_size(&udid, tools).await;
                     return Ok(DeviceSession {
                         platform: "ios".into(),
                         device_key: dkey,
@@ -568,11 +620,12 @@ async fn acquire_session(
                         screen_h: h,
                         booted_by_us: !was_booted,
                         child_pgid: 0,
+                        tools: tools.clone(),
                     });
                 }
             }
             _ => {
-                let targets = list_android_targets().await;
+                let targets = list_android_targets(tools).await;
                 let mut chosen_serial: Option<String> = None;
                 let mut chosen_avd: Option<String> = None;
                 let leases = store.list_devices().await;
@@ -655,15 +708,15 @@ async fn acquire_session(
                                 lease_expires_at: Some(now_ms() + 45 * 60_000),
                             }])
                             .await;
-                        let was_booted = is_android_booted(&serial).await;
+                        let was_booted = is_android_booted(&serial, tools).await;
                         if !was_booted {
                             let _ = run_tool(
-                                &adb_bin(),
+                                &tools.adb_bin(),
                                 &svec(&["-s", &serial, "wait-for-device"]),
                                 60_000,
                             )
                             .await;
-                            if !wait_android_boot(&serial, 90_000).await {
+                            if !wait_android_boot(&serial, 90_000, tools).await {
                                 let _ = store.release_device(&dkey, task_id).await;
                                 return Err(format!(
                                     "Android 设备 {} 未能进入 boot_completed 状态",
@@ -671,7 +724,7 @@ async fn acquire_session(
                                 ));
                             }
                         }
-                        let (w, h) = android_screen_size(&serial).await;
+                        let (w, h) = android_screen_size(&serial, tools).await;
                         return Ok(DeviceSession {
                             platform: "android".into(),
                             device_key: dkey,
@@ -680,6 +733,7 @@ async fn acquire_session(
                             screen_h: h,
                             booted_by_us: !was_booted,
                             child_pgid: 0,
+                            tools: tools.clone(),
                         });
                     }
                 } else if let Some(avd) = chosen_avd {
@@ -699,7 +753,7 @@ async fn acquire_session(
                                 lease_expires_at: Some(now_ms() + 45 * 60_000),
                             }])
                             .await;
-                        let port = free_emulator_port().await;
+                        let port = free_emulator_port(tools).await;
                         let serial = format!("emulator-{}", port);
                         let emu = emulator_bin();
                         let mut cmd = Command::new(&emu);
@@ -724,8 +778,8 @@ async fn acquire_session(
                                 tokio::spawn(async move {
                                     let _ = child.wait().await;
                                 });
-                                if wait_android_boot(&serial, 150_000).await {
-                                    let (w, h) = android_screen_size(&serial).await;
+                                if wait_android_boot(&serial, 150_000, tools).await {
+                                    let (w, h) = android_screen_size(&serial, tools).await;
                                     return Ok(DeviceSession {
                                         platform: "android".into(),
                                         device_key: dkey,
@@ -734,6 +788,7 @@ async fn acquire_session(
                                         screen_h: h,
                                         booted_by_us: true,
                                         child_pgid: pid,
+                                        tools: tools.clone(),
                                     });
                                 } else {
                                     #[cfg(unix)]
@@ -765,8 +820,8 @@ async fn acquire_session(
     }
 }
 
-async fn wait_android_boot(serial: &str, timeout_ms: u64) -> bool {
-    let adb = adb_bin();
+async fn wait_android_boot(serial: &str, timeout_ms: u64, tools: &MobileToolBins) -> bool {
+    let adb = tools.adb_bin();
     let _ = run_tool(
         &adb,
         &svec(&["-s", serial, "wait-for-device"]),
@@ -775,7 +830,7 @@ async fn wait_android_boot(serial: &str, timeout_ms: u64) -> bool {
     .await;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     while Instant::now() < deadline {
-        if is_android_booted(serial).await {
+        if is_android_booted(serial, tools).await {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(800)).await;
@@ -783,9 +838,9 @@ async fn wait_android_boot(serial: &str, timeout_ms: u64) -> bool {
     false
 }
 
-async fn android_screen_size(serial: &str) -> (f64, f64) {
+async fn android_screen_size(serial: &str, tools: &MobileToolBins) -> (f64, f64) {
     let (_, out, _, _) = run_tool(
-        &adb_bin(),
+        &tools.adb_bin(),
         &svec(&["-s", serial, "shell", "wm", "size"]),
         8_000,
     )
@@ -822,14 +877,14 @@ async fn cleanup_session(
     if sess.booted_by_us && shutdown_after {
         if sess.platform == "ios" {
             let _ = run_tool(
-                &xcrun_bin(),
+                &sess.tools.xcrun_bin(),
                 &svec(&["simctl", "shutdown", &sess.udid_or_serial]),
                 30_000,
             )
             .await;
         } else {
             let _ = run_tool(
-                &adb_bin(),
+                &sess.tools.adb_bin(),
                 &svec(&["-s", &sess.udid_or_serial, "emu", "kill"]),
                 10_000,
             )
@@ -875,7 +930,7 @@ async fn take_screenshot(sess: &DeviceSession, out_path: &Path) -> Result<String
     if sess.platform == "ios" {
         let pstr = out_path.to_string_lossy().into_owned();
         let (c, _, e, _) = run_tool(
-            &baguette_bin(),
+            &sess.tools.baguette_bin(),
             &svec(&[
                 "screenshot",
                 "--udid",
@@ -892,7 +947,7 @@ async fn take_screenshot(sess: &DeviceSession, out_path: &Path) -> Result<String
         .await;
         if c != 0 || !png_ok(out_path) {
             let (c2, _, e2, _) = run_tool(
-                &xcrun_bin(),
+                &sess.tools.xcrun_bin(),
                 &svec(&[
                     "simctl",
                     "io",
@@ -910,7 +965,7 @@ async fn take_screenshot(sess: &DeviceSession, out_path: &Path) -> Result<String
         }
     } else {
         let (c, bytes, e, _) = run_tool_raw(
-            &adb_bin(),
+            &sess.tools.adb_bin(),
             &svec(&["-s", &sess.udid_or_serial, "exec-out", "screencap", "-p"]),
             30_000,
             None,
@@ -931,7 +986,7 @@ async fn take_screenshot(sess: &DeviceSession, out_path: &Path) -> Result<String
 async fn ui_text_haystack(sess: &DeviceSession) -> String {
     if sess.platform == "ios" {
         let (_, out, _, _) = run_tool(
-            &baguette_bin(),
+            &sess.tools.baguette_bin(),
             &svec(&["describe-ui", "--udid", &sess.udid_or_serial, "--short"]),
             20_000,
         )
@@ -957,7 +1012,7 @@ async fn ui_text_haystack(sess: &DeviceSession) -> String {
         }
         return out;
     }
-    android_ui_nodes(&sess.udid_or_serial)
+    android_ui_nodes(&sess.udid_or_serial, &sess.tools)
         .await
         .iter()
         .map(|n| format!("{} {}", n.0, n.1))
@@ -1011,8 +1066,8 @@ fn android_parse_nodes(xml: &str) -> Vec<(String, String, i64, i64)> {
     out
 }
 
-async fn android_ui_nodes(serial: &str) -> Vec<(String, String, i64, i64)> {
-    let adb = adb_bin();
+async fn android_ui_nodes(serial: &str, tools: &MobileToolBins) -> Vec<(String, String, i64, i64)> {
+    let adb = tools.adb_bin();
     let (c, _out, _, _) = run_tool(
         &adb,
         &svec(&[
@@ -1052,6 +1107,7 @@ pub async fn run_mobile_verify(
     task_id: &str,
     cwd: &Path,
     spec: &MobileVerifySpec,
+    tools: &MobileToolBins,
 ) -> MobileRunResult {
     let started = Instant::now();
     let run_id = new_id("mob");
@@ -1066,7 +1122,7 @@ pub async fn run_mobile_verify(
     let art_dir = store.artifacts_dir().join(task_id);
     let _ = std::fs::create_dir_all(&art_dir);
 
-    let mut sess = match acquire_session(store, task_id, &spec).await {
+    let mut sess = match acquire_session(store, task_id, &spec, tools).await {
         Ok(s) => s,
         Err(e) => {
             let msg = if e.contains("租约") || e.contains("占用") {
@@ -1134,7 +1190,7 @@ pub async fn run_mobile_verify(
                 failure = Some("应用构建失败（build_command 非零退出）".into());
             }
         } else if platform == "ios" && spec.app_path.as_deref().unwrap_or("").is_empty() {
-            match build_ios_app(cwd, &sess.udid_or_serial, &spec, &art_dir).await {
+            match build_ios_app(cwd, &sess.udid_or_serial, &spec, &art_dir, &sess.tools).await {
                 Ok((app_path, bid)) => {
                     spec.app_path = Some(app_path);
                     if bundle_id.is_empty() {
@@ -1214,7 +1270,7 @@ pub async fn run_mobile_verify(
                     bundle_id = read_ios_bundle_id(Path::new(ap)).unwrap_or_default();
                 }
                 let (c, _, e, _) = run_tool(
-                    &xcrun_bin(),
+                    &sess.tools.xcrun_bin(),
                     &svec(&["simctl", "install", &sess.udid_or_serial, ap]),
                     120_000,
                 )
@@ -1239,7 +1295,7 @@ pub async fn run_mobile_verify(
             }
         } else if let Some(ap) = spec.apk_path.as_deref().filter(|p| !p.is_empty()) {
             let (c, o, e, _) = run_tool(
-                &adb_bin(),
+                &sess.tools.adb_bin(),
                 &svec(&["-s", &sess.udid_or_serial, "install", "-r", ap]),
                 120_000,
             )
@@ -1269,7 +1325,7 @@ pub async fn run_mobile_verify(
         let t0 = Instant::now();
         if platform == "ios" && !bundle_id.is_empty() {
             let (c, _, e, _) = run_tool(
-                &baguette_bin(),
+                &sess.tools.baguette_bin(),
                 &svec(&[
                     "launch",
                     "--udid",
@@ -1284,7 +1340,7 @@ pub async fn run_mobile_verify(
             let mut ok = c == 0;
             if !ok {
                 let (c2, _, _, _) = run_tool(
-                    &xcrun_bin(),
+                    &sess.tools.xcrun_bin(),
                     &svec(&["simctl", "launch", &sess.udid_or_serial, &bundle_id]),
                     30_000,
                 )
@@ -1313,7 +1369,7 @@ pub async fn run_mobile_verify(
                     act.to_string()
                 };
                 let (c, o, e, _) = run_tool(
-                    &adb_bin(),
+                    &sess.tools.adb_bin(),
                     &svec(&[
                         "-s",
                         &sess.udid_or_serial,
@@ -1331,7 +1387,7 @@ pub async fn run_mobile_verify(
             }
             if !ok {
                 let (c, o, e, _) = run_tool(
-                    &adb_bin(),
+                    &sess.tools.adb_bin(),
                     &svec(&[
                         "-s",
                         &sess.udid_or_serial,
@@ -1413,12 +1469,11 @@ pub async fn run_mobile_verify(
     }
 
     // Automatic failure screenshot so evidence is never missing
-    if failure.is_some() {
-        if let Some(p) = step_result_error_screenshot(&sess, &art_dir, steps_out.len()).await {
-            if !screenshots.contains(&p) {
-                screenshots.push(p);
-            }
-        }
+    if failure.is_some()
+        && let Some(p) = step_result_error_screenshot(&sess, &art_dir, steps_out.len()).await
+        && !screenshots.contains(&p)
+    {
+        screenshots.push(p);
     }
 
     let passed = failure.is_none();
@@ -1541,7 +1596,7 @@ async fn exec_step(
             }
             if sess.platform == "ios" {
                 let (c, _, e, _) = run_tool(
-                    &baguette_bin(),
+                    &sess.tools.baguette_bin(),
                     &svec(&["tap", "--udid", &sess.udid_or_serial, "--label", &target]),
                     20_000,
                 )
@@ -1551,7 +1606,7 @@ async fn exec_step(
                     (true, format!("已按标签点击 '{}'", target), None)
                 } else {
                     // Fallback: coordinate tap from full tree matching label
-                    match ios_find_label_point(&sess.udid_or_serial, &target).await {
+                    match ios_find_label_point(&sess.udid_or_serial, &target, &sess.tools).await {
                         Some((x, y)) => ios_tap_point(sess, x, y).await,
                         None => (
                             false,
@@ -1561,7 +1616,7 @@ async fn exec_step(
                     }
                 }
             } else {
-                let nodes = android_ui_nodes(&sess.udid_or_serial).await;
+                let nodes = android_ui_nodes(&sess.udid_or_serial, &sess.tools).await;
                 let found = nodes
                     .iter()
                     .find(|n| n.0.contains(&target) || n.1.contains(&target))
@@ -1569,7 +1624,7 @@ async fn exec_step(
                 match found {
                     Some((cx, cy)) if cx >= 0 && cy >= 0 => {
                         let _ = run_tool(
-                            &adb_bin(),
+                            &sess.tools.adb_bin(),
                             &svec(&[
                                 "-s",
                                 &sess.udid_or_serial,
@@ -1600,7 +1655,7 @@ async fn exec_step(
                 ios_tap_point(sess, x, y).await
             } else {
                 let (c, _, e, _) = run_tool(
-                    &adb_bin(),
+                    &sess.tools.adb_bin(),
                     &svec(&[
                         "-s",
                         &sess.udid_or_serial,
@@ -1632,7 +1687,7 @@ async fn exec_step(
             if sess.platform == "ios" {
                 if text.is_ascii() {
                     let (c, _, e, _) = run_tool(
-                        &baguette_bin(),
+                        &sess.tools.baguette_bin(),
                         &svec(&["type", "--udid", &sess.udid_or_serial, "--text", &text]),
                         20_000,
                     )
@@ -1649,7 +1704,7 @@ async fn exec_step(
                 } else {
                     // Unicode via baguette paste (pasteboard + Cmd+V)
                     let (c, _, e, _) = run_tool(
-                        &baguette_bin(),
+                        &sess.tools.baguette_bin(),
                         &svec(&[
                             "paste",
                             "--udid",
@@ -1682,7 +1737,7 @@ async fn exec_step(
                     .replace('\'', "\\'")
                     .replace('"', "\\\"");
                 let (c, _, e, _) = run_tool(
-                    &adb_bin(),
+                    &sess.tools.adb_bin(),
                     &svec(&[
                         "-s",
                         &sess.udid_or_serial,
@@ -1709,7 +1764,7 @@ async fn exec_step(
             let label = st.label.clone().unwrap_or_default();
             if sess.platform == "ios" {
                 let (c, _, e, _) = run_tool(
-                    &baguette_bin(),
+                    &sess.tools.baguette_bin(),
                     &svec(&[
                         "fill",
                         "--udid",
@@ -1732,32 +1787,31 @@ async fn exec_step(
                     None,
                 )
             } else {
-                let nodes = android_ui_nodes(&sess.udid_or_serial).await;
+                let nodes = android_ui_nodes(&sess.udid_or_serial, &sess.tools).await;
                 if let Some((cx, cy)) = nodes
                     .iter()
                     .find(|n| n.0.contains(&label) || n.1.contains(&label))
                     .map(|n| (n.2, n.3))
+                    && cx >= 0
                 {
-                    if cx >= 0 {
-                        let _ = run_tool(
-                            &adb_bin(),
-                            &svec(&[
-                                "-s",
-                                &sess.udid_or_serial,
-                                "shell",
-                                "input",
-                                "tap",
-                                &cx.to_string(),
-                                &cy.to_string(),
-                            ]),
-                            10_000,
-                        )
-                        .await;
-                    }
+                    let _ = run_tool(
+                        &sess.tools.adb_bin(),
+                        &svec(&[
+                            "-s",
+                            &sess.udid_or_serial,
+                            "shell",
+                            "input",
+                            "tap",
+                            &cx.to_string(),
+                            &cy.to_string(),
+                        ]),
+                        10_000,
+                    )
+                    .await;
                 }
                 let escaped = text.replace(' ', "%s");
                 let (c, _, e, _) = run_tool(
-                    &adb_bin(),
+                    &sess.tools.adb_bin(),
                     &svec(&[
                         "-s",
                         &sess.udid_or_serial,
@@ -1787,7 +1841,7 @@ async fn exec_step(
             let y2 = st.end_y.unwrap_or(sess.screen_h * 0.3);
             if sess.platform == "ios" {
                 let (c, _, e, _) = run_tool(
-                    &baguette_bin(),
+                    &sess.tools.baguette_bin(),
                     &svec(&[
                         "swipe",
                         "--udid",
@@ -1811,7 +1865,7 @@ async fn exec_step(
                 (c == 0, if c == 0 { "滑动成功".into() } else { e }, None)
             } else {
                 let (c, _, e, _) = run_tool(
-                    &adb_bin(),
+                    &sess.tools.adb_bin(),
                     &svec(&[
                         "-s",
                         &sess.udid_or_serial,
@@ -1845,7 +1899,7 @@ async fn exec_step(
                 {
                     let btn = if k == "back" { "home" } else { k.as_str() };
                     let (c, _, e, _) = run_tool(
-                        &baguette_bin(),
+                        &sess.tools.baguette_bin(),
                         &svec(&["press", "--udid", &sess.udid_or_serial, "--button", btn]),
                         15_000,
                     )
@@ -1867,7 +1921,7 @@ async fn exec_step(
                         _ => k.as_str(),
                     };
                     let (c, _, e, _) = run_tool(
-                        &baguette_bin(),
+                        &sess.tools.baguette_bin(),
                         &svec(&["key", "--udid", &sess.udid_or_serial, "--code", code]),
                         15_000,
                     )
@@ -1894,7 +1948,7 @@ async fn exec_step(
                     other => other,
                 };
                 let (c, _, e, _) = run_tool(
-                    &adb_bin(),
+                    &sess.tools.adb_bin(),
                     &svec(&[
                         "-s",
                         &sess.udid_or_serial,
@@ -1976,10 +2030,10 @@ async fn ios_tap_point(sess: &DeviceSession, x: f64, y: f64) -> (bool, String, O
     let (w, h) = if sess.screen_w > 10.0 {
         (sess.screen_w, sess.screen_h)
     } else {
-        ios_screen_size(&sess.udid_or_serial).await
+        ios_screen_size(&sess.udid_or_serial, &sess.tools).await
     };
     let (c, _, e, _) = run_tool(
-        &baguette_bin(),
+        &sess.tools.baguette_bin(),
         &svec(&[
             "tap",
             "--udid",
@@ -2012,26 +2066,25 @@ fn collect_label_points(v: &Value, target: &str, out: &mut Vec<(f64, f64)>) {
     if let Some(obj) = v.as_object() {
         let mut matched_label = false;
         for k in ["label", "title", "name", "identifier", "text", "value"] {
-            if let Some(s) = obj.get(k).and_then(Value::as_str) {
-                if s == target || s.contains(target) {
-                    matched_label = true;
-                    break;
-                }
+            if let Some(s) = obj.get(k).and_then(Value::as_str)
+                && (s == target || s.contains(target))
+            {
+                matched_label = true;
+                break;
             }
         }
-        if matched_label {
-            if let Some(fr) = obj
+        if matched_label
+            && let Some(fr) = obj
                 .get("frame")
                 .or_else(|| obj.get("rect"))
                 .or_else(|| obj.get("bounds"))
-            {
-                let x = fr.get("x").and_then(Value::as_f64).unwrap_or(-1.0);
-                let y = fr.get("y").and_then(Value::as_f64).unwrap_or(-1.0);
-                let w = fr.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-                let h = fr.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-                if x >= 0.0 && w > 0.0 {
-                    out.push((x + w / 2.0, y + h / 2.0));
-                }
+        {
+            let x = fr.get("x").and_then(Value::as_f64).unwrap_or(-1.0);
+            let y = fr.get("y").and_then(Value::as_f64).unwrap_or(-1.0);
+            let w = fr.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+            let h = fr.get("height").and_then(Value::as_f64).unwrap_or(0.0);
+            if x >= 0.0 && w > 0.0 {
+                out.push((x + w / 2.0, y + h / 2.0));
             }
         }
         for (_, val) in obj {
@@ -2044,9 +2097,13 @@ fn collect_label_points(v: &Value, target: &str, out: &mut Vec<(f64, f64)>) {
     }
 }
 
-async fn ios_find_label_point(udid: &str, label: &str) -> Option<(f64, f64)> {
+async fn ios_find_label_point(
+    udid: &str,
+    label: &str,
+    tools: &MobileToolBins,
+) -> Option<(f64, f64)> {
     let (_, out, _, _) = run_tool(
-        &baguette_bin(),
+        &tools.baguette_bin(),
         &svec(&["describe-ui", "--udid", udid]),
         15_000,
     )
@@ -2074,11 +2131,7 @@ fn read_ios_bundle_id(app: &Path) -> Option<String> {
         .output()
         .ok()?;
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if !s.is_empty() {
-        Some(s)
-    } else {
-        None
-    }
+    if !s.is_empty() { Some(s) } else { None }
 }
 
 fn find_files_ext(dir: &Path, ext: &str, max_depth: usize, depth: usize, out: &mut Vec<PathBuf>) {
@@ -2146,6 +2199,7 @@ async fn build_ios_app(
     udid: &str,
     spec: &MobileVerifySpec,
     art_dir: &Path,
+    tools: &MobileToolBins,
 ) -> Result<(String, String), String> {
     let mut ws = Vec::new();
     find_dirs_named_suffix(cwd, ".xcworkspace", 0, 3, &mut ws);
@@ -2187,30 +2241,26 @@ async fn build_ios_app(
     if scheme.is_empty() {
         let cstr = cpath.to_string_lossy().into_owned();
         let args = vec![cflag.to_string(), cstr, "-list".into(), "-json".into()];
-        let (c, out, _, _) = run_tool(&xcrun_bin(), &args, 60_000).await;
-        if c == 0 {
-            if let Ok(v) = serde_json::from_str::<Value>(&out) {
-                if let Some(sc) = v
-                    .get("workspace")
-                    .and_then(|w| w.get("schemes"))
-                    .or_else(|| v.get("project").and_then(|p| p.get("schemes")))
-                    .and_then(Value::as_array)
-                {
-                    let names: Vec<&str> = sc.iter().filter_map(Value::as_str).collect();
-                    // Prefer scheme matching project name if available
-                    let proj_stem = cpath
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    scheme = names
-                        .iter()
-                        .find(|n| **n == proj_stem)
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| {
-                            names.first().map(|s| s.to_string()).unwrap_or_default()
-                        });
-                }
-            }
+        let (c, out, _, _) = run_tool(&tools.xcrun_bin(), &args, 60_000).await;
+        if c == 0
+            && let Ok(v) = serde_json::from_str::<Value>(&out)
+            && let Some(sc) = v
+                .get("workspace")
+                .and_then(|w| w.get("schemes"))
+                .or_else(|| v.get("project").and_then(|p| p.get("schemes")))
+                .and_then(Value::as_array)
+        {
+            let names: Vec<&str> = sc.iter().filter_map(Value::as_str).collect();
+            // Prefer scheme matching project name if available
+            let proj_stem = cpath
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            scheme = names
+                .iter()
+                .find(|n| **n == proj_stem)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| names.first().map(|s| s.to_string()).unwrap_or_default());
         }
         if scheme.is_empty() {
             scheme = cpath
@@ -2237,7 +2287,7 @@ async fn build_ios_app(
         "CODE_SIGNING_ALLOWED=NO".into(),
         "build".into(),
     ];
-    let (code, stdout, stderr, to) = run_tool(&xcrun_bin(), &args, 15 * 60_000).await;
+    let (code, stdout, stderr, to) = run_tool(&tools.xcrun_bin(), &args, 15 * 60_000).await;
     let combined = format!("{}\n{}", stderr, stdout);
     let log_path = art_dir.join("xcodebuild.log");
     let _ = std::fs::write(&log_path, combined.as_bytes());
@@ -2367,10 +2417,10 @@ async fn build_android_apk(cwd: &Path) -> Result<(String, String, Option<String>
                         if let Some(s) = l.split('\'').nth(1) {
                             pkg = s.to_string();
                         }
-                    } else if l.starts_with("launchable-activity: name='") {
-                        if let Some(s) = l.split('\'').nth(1) {
-                            act = Some(s.to_string());
-                        }
+                    } else if l.starts_with("launchable-activity: name='")
+                        && let Some(s) = l.split('\'').nth(1)
+                    {
+                        act = Some(s.to_string());
                     }
                 }
             }
@@ -2387,10 +2437,14 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
-pub async fn shutdown_mobile_device(device_key: &str) -> RpcResult<bool> {
+pub async fn shutdown_mobile_device(device_key: &str, tools: &MobileToolBins) -> RpcResult<bool> {
     if let Some(udid) = device_key.strip_prefix("ios:") {
-        let (c, _, e, _) =
-            run_tool(&xcrun_bin(), &svec(&["simctl", "shutdown", udid]), 30_000).await;
+        let (c, _, e, _) = run_tool(
+            &tools.xcrun_bin(),
+            &svec(&["simctl", "shutdown", udid]),
+            30_000,
+        )
+        .await;
         if c != 0 {
             return Err(RpcError::new(
                 "UPSTREAM_ERROR",
@@ -2405,10 +2459,19 @@ pub async fn shutdown_mobile_device(device_key: &str) -> RpcResult<bool> {
             "shut down Android emulator by its serial (android:emulator-XXXX)",
         ))
     } else if let Some(serial) = device_key.strip_prefix("android:") {
-        let (c, _, _e, _) =
-            run_tool(&adb_bin(), &svec(&["-s", serial, "emu", "kill"]), 15_000).await;
+        let (c, _, _e, _) = run_tool(
+            &tools.adb_bin(),
+            &svec(&["-s", serial, "emu", "kill"]),
+            15_000,
+        )
+        .await;
         if c != 0 {
-            let _ = run_tool(&adb_bin(), &svec(&["-s", serial, "reboot", "-p"]), 15_000).await;
+            let _ = run_tool(
+                &tools.adb_bin(),
+                &svec(&["-s", serial, "reboot", "-p"]),
+                15_000,
+            )
+            .await;
         }
         Ok(true)
     } else {
@@ -2418,15 +2481,19 @@ pub async fn shutdown_mobile_device(device_key: &str) -> RpcResult<bool> {
     }
 }
 
-pub async fn boot_mobile_device(device_key: &str) -> RpcResult<bool> {
+pub async fn boot_mobile_device(device_key: &str, tools: &MobileToolBins) -> RpcResult<bool> {
     if let Some(udid) = device_key.strip_prefix("ios:") {
-        let (c, _, e, _) =
-            run_tool(&baguette_bin(), &svec(&["boot", "--udid", udid]), 90_000).await;
+        let (c, _, e, _) = run_tool(
+            &tools.baguette_bin(),
+            &svec(&["boot", "--udid", udid]),
+            90_000,
+        )
+        .await;
         if c != 0 {
-            let _ = run_tool(&xcrun_bin(), &svec(&["simctl", "boot", udid]), 60_000).await;
+            let _ = run_tool(&tools.xcrun_bin(), &svec(&["simctl", "boot", udid]), 60_000).await;
         }
         let (bc, _, be, _) = run_tool(
-            &xcrun_bin(),
+            &tools.xcrun_bin(),
             &svec(&["simctl", "bootstatus", udid, "-b"]),
             120_000,
         )

@@ -3,7 +3,7 @@ use crate::types::*;
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use parking_lot::Mutex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -126,7 +126,7 @@ impl AuthManager {
             }).ok();
             if let Some((sj, pid, exp, rev, thumb)) = res {
                 if rev != 0 { return Ok(None); }
-                if let Some(e) = exp { if e < now_ms() { return Ok(None); } }
+                if let Some(e) = exp && e < now_ms() { return Ok(None); }
                 let scopes: Vec<String> = serde_json::from_str(&sj).unwrap_or_default();
                 return Ok(Some((scopes, pid, thumb)));
             }

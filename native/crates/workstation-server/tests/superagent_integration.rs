@@ -1,12 +1,12 @@
 use ed25519_dalek::{Signer, SigningKey};
 use futures::SinkExt;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use workstation_server::rpc_pipe::RpcPipe;
-use workstation_server::server::{start_server, ServerHandle};
-use workstation_server::{types::*, ServerConfig};
+use workstation_server::server::{ServerHandle, start_server};
+use workstation_server::{ServerConfig, types::*};
 
 const FAKE_OMP_PY: &str = r#"#!/usr/bin/env python3
 import sys, json, os
@@ -177,6 +177,7 @@ impl TestEnv {
             tls_key: None,
             remote_enabled: wss,
             totp_secret_hex: totp_secret,
+            ..Default::default()
         };
         let handle = start_server(cfg).await.expect("start workstation-server");
         let rpc = Arc::new(RpcPipe::connect(&sock).await.unwrap());
@@ -457,11 +458,13 @@ async fn anti_cheat_protected_path_restored_and_rejected() {
         .iter()
         .find(|v| v["status"] == "failed")
         .expect("failed verification row");
-    assert!(failed_v["protectedViolations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|v| v == "guard.spec"));
+    assert!(
+        failed_v["protectedViolations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "guard.spec")
+    );
     env.stop().await;
 }
 
@@ -1010,7 +1013,8 @@ async fn recv_text(
 ) -> String {
     use futures::StreamExt;
     for _ in 0..20 {
-        if let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), ws.next()).await {
+        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
+        if let Ok(Some(Ok(m))) = res {
             if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
                 return t.to_string();
             }
@@ -1143,6 +1147,7 @@ async fn acp_stdio_binary_bridges_tern_native_chat_to_rust_server() {
         .arg(&env.sock)
         .arg("--cwd")
         .arg(&env.repo)
+        .env("RUST_BACKTRACE", "0")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1167,7 +1172,6 @@ async fn acp_stdio_binary_bridges_tern_native_chat_to_rust_server() {
     });
 
     use std::io::Write;
-    std::env::set_var("RUST_BACKTRACE", "0");
     let send_acp = |v: Value, stdin: &mut std::process::ChildStdin| {
         let mut s = serde_json::to_vec(&v).unwrap();
         s.push(b'\n');

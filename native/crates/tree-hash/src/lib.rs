@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha1::Digest;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -226,10 +226,8 @@ fn encode_dir(
     }
 
     let (tree_oid, full_obj) = make_object(format, "tree", &body);
-    if write_objects {
-        if let Some(gcd) = git_common_dir {
-            write_loose_object(gcd, &tree_oid, &full_obj)?;
-        }
+    if write_objects && let Some(gcd) = git_common_dir {
+        write_loose_object(gcd, &tree_oid, &full_obj)?;
     }
     Ok((tree_oid, file_count))
 }
@@ -301,11 +299,7 @@ fn write_loose_object(common_git_dir: &Path, oid_raw: &[u8], full_obj: &[u8]) ->
             Ok(()) => Ok(()),
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
-                if target.exists() {
-                    Ok(())
-                } else {
-                    Err(e)
-                }
+                if target.exists() { Ok(()) } else { Err(e) }
             }
         }
     }
@@ -322,20 +316,16 @@ fn resolve_git_common_dir(worktree: &Path) -> Option<PathBuf> {
         let raw_target = line["gitdir:".len()..].trim();
         let gitdir_path = {
             let p = PathBuf::from(raw_target);
-            if p.is_absolute() {
-                p
-            } else {
-                worktree.join(p)
-            }
+            if p.is_absolute() { p } else { worktree.join(p) }
         };
         let gitdir_canon = fs::canonicalize(&gitdir_path).unwrap_or(gitdir_path.clone());
         let commondir_file = gitdir_canon.join("commondir");
-        if commondir_file.is_file() {
-            if let Ok(rel) = fs::read_to_string(&commondir_file) {
-                let cand = gitdir_canon.join(rel.trim());
-                if let Ok(c) = fs::canonicalize(&cand) {
-                    return Some(c);
-                }
+        if commondir_file.is_file()
+            && let Ok(rel) = fs::read_to_string(&commondir_file)
+        {
+            let cand = gitdir_canon.join(rel.trim());
+            if let Ok(c) = fs::canonicalize(&cand) {
+                return Some(c);
             }
         }
         return Some(gitdir_canon);
@@ -356,12 +346,11 @@ fn gitlink_head_oid(worktree: &Path, sub_dir: &Path, format: ObjectFormat) -> Op
         .ok()?;
     if out.status.success() {
         let hexs = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if let Ok(raw) = hex::decode(&hexs) {
-            if (format == ObjectFormat::Sha1 && raw.len() == 20)
-                || (format == ObjectFormat::Sha256 && raw.len() == 32)
-            {
-                return Some(raw);
-            }
+        if let Ok(raw) = hex::decode(&hexs)
+            && ((format == ObjectFormat::Sha1 && raw.len() == 20)
+                || (format == ObjectFormat::Sha256 && raw.len() == 32))
+        {
+            return Some(raw);
         }
     }
     // Unborn nested gitlink fallback: empty tree oid never equals commit; return None so caller skips/fails safe.
@@ -527,35 +516,34 @@ fn compute_internal(
         for _ in 0..worker_count {
             let next_idx_ref = &next_idx;
             let wt_ref: &Path = worktree_abs.as_path();
-            scope.spawn(move || loop {
-                let i = next_idx_ref.fetch_add(1, AtomicOrdering::Relaxed);
-                if i >= tasks_ref.len() {
-                    break;
-                }
-                let t = &tasks_ref[i];
-                let key = cache_key(wt_ref, &t.rel_path, &t.meta, t.mode_str, format);
-                if use_cache {
-                    if let Ok(g) = blob_cache().lock() {
-                        if let Some(cached_oid) = g.map.get(&key) {
-                            // Cache hit: only oid needed unless writing objects; store empty body marker for cache-hit.
-                            let _ = slots_ref[i].set((cached_oid.clone(), Vec::new()));
-                            continue;
-                        }
+            scope.spawn(move || {
+                loop {
+                    let i = next_idx_ref.fetch_add(1, AtomicOrdering::Relaxed);
+                    if i >= tasks_ref.len() {
+                        break;
                     }
-                }
-                let body: Option<Vec<u8>> = if t.is_symlink {
-                    fs::read_link(&t.abs_path)
-                        .ok()
-                        .map(|target| os_bytes(target.as_os_str()))
-                } else {
-                    fs::read(&t.abs_path).ok()
-                };
-                if let Some(b) = body {
-                    let (oid, full_obj) = make_object(format, "blob", &b);
-                    let oid_clone = oid.clone();
-                    let _ = slots_ref[i].set((oid, full_obj));
-                    if use_cache {
-                        if let Ok(mut g) = blob_cache().lock() {
+                    let t = &tasks_ref[i];
+                    let key = cache_key(wt_ref, &t.rel_path, &t.meta, t.mode_str, format);
+                    if use_cache
+                        && let Ok(g) = blob_cache().lock()
+                        && let Some(cached_oid) = g.map.get(&key)
+                    {
+                        // Cache hit: only oid needed unless writing objects; store empty body marker for cache-hit.
+                        let _ = slots_ref[i].set((cached_oid.clone(), Vec::new()));
+                        continue;
+                    }
+                    let body: Option<Vec<u8>> = if t.is_symlink {
+                        fs::read_link(&t.abs_path)
+                            .ok()
+                            .map(|target| os_bytes(target.as_os_str()))
+                    } else {
+                        fs::read(&t.abs_path).ok()
+                    };
+                    if let Some(b) = body {
+                        let (oid, full_obj) = make_object(format, "blob", &b);
+                        let oid_clone = oid.clone();
+                        let _ = slots_ref[i].set((oid, full_obj));
+                        if use_cache && let Ok(mut g) = blob_cache().lock() {
                             if g.map.len() >= MAX_CACHE_ENTRIES {
                                 g.map.clear();
                             }
@@ -584,24 +572,22 @@ fn compute_internal(
 
     for (i, t) in tasks.iter().enumerate() {
         if let Some((oid, full_obj)) = slots[i].get() {
-            if write_objects {
-                if let Some(gcd) = git_common_dir.as_ref() {
-                    if full_obj.is_empty() {
-                        // Cache-hit without retained bytes: recompute full object from disk safely.
-                        let body: Vec<u8> = if t.is_symlink {
-                            let target = fs::read_link(&t.abs_path)?;
-                            os_bytes(target.as_os_str())
-                        } else {
-                            fs::read(&t.abs_path)?
-                        };
-                        let (re_oid, re_full) = make_object(format, "blob", &body);
-                        if &re_oid != oid {
-                            return Err(io::Error::other("file changed while hashing blobs"));
-                        }
-                        write_loose_object(gcd, &re_oid, &re_full)?;
+            if write_objects && let Some(gcd) = git_common_dir.as_ref() {
+                if full_obj.is_empty() {
+                    // Cache-hit without retained bytes: recompute full object from disk safely.
+                    let body: Vec<u8> = if t.is_symlink {
+                        let target = fs::read_link(&t.abs_path)?;
+                        os_bytes(target.as_os_str())
                     } else {
-                        write_loose_object(gcd, oid, full_obj)?;
+                        fs::read(&t.abs_path)?
+                    };
+                    let (re_oid, re_full) = make_object(format, "blob", &body);
+                    if &re_oid != oid {
+                        return Err(io::Error::other("file changed while hashing blobs"));
                     }
+                    write_loose_object(gcd, &re_oid, &re_full)?;
+                } else {
+                    write_loose_object(gcd, oid, full_obj)?;
                 }
             }
             dir_root.insert(&t.components, t.mode.clone(), false, oid.clone());
@@ -787,16 +773,16 @@ pub fn handle(params: &Value) -> Value {
                             // Mismatch: recompute WITHOUT metadata cache and verify once more.
                             if let Ok(nocache) =
                                 compute_internal(&worktree, &excludes, format, write_objects, false)
+                                && nocache.tree_oid == ref_oid
+                                && nocache.file_count == ref_count
                             {
-                                if nocache.tree_oid == ref_oid && nocache.file_count == ref_count {
-                                    return json!({
-                                        "treeOid": nocache.tree_oid,
-                                        "fileCount": nocache.file_count,
-                                        "verified": true,
-                                        "recomputedWithoutCache": true,
-                                        "objectsWritten": write_objects,
-                                    });
-                                }
+                                return json!({
+                                    "treeOid": nocache.tree_oid,
+                                    "fileCount": nocache.file_count,
+                                    "verified": true,
+                                    "recomputedWithoutCache": true,
+                                    "objectsWritten": write_objects,
+                                });
                             }
                             // Still mismatched -> refuse to return wrong treeHash!
                             return json!({

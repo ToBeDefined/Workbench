@@ -1,3 +1,4 @@
+use crate::AppState;
 use crate::capsule;
 use crate::drivers::{self, AgentEvent, DriverHandle, SpawnDriverSpec, UiResponder};
 use crate::policy;
@@ -5,13 +6,12 @@ use crate::store::Store;
 use crate::types::*;
 use crate::verify;
 use crate::workspace::{self, PreparedWorkspace};
-use crate::AppState;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{broadcast, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{Mutex, broadcast};
 
 pub struct RuntimeFlags {
     pub turn_in_flight: AtomicBool,
@@ -131,31 +131,31 @@ impl Supervisor {
             {
                 let msg = e.to_string();
                 tracing_eprintln(&format!("task loop error: {}", msg));
-                if let Ok(Some(cur)) = state.store.get_task(&tid).await {
-                    if !matches!(cur.status.as_str(), "done" | "cancelled") {
-                        state
-                            .store
-                            .patch_task(
-                                &tid,
-                                json!({ "status": "failed", "activeRunId": Value::Null }),
-                            )
-                            .await
-                            .ok();
-                        state
-                            .store
-                            .append_event(
-                                Some(tid.clone()),
-                                None,
-                                "task_failed",
-                                json!({ "error": msg }),
-                            )
-                            .await
-                            .ok();
-                        state.hub.publish_push(
-                            "overview",
-                            json!({ "reason": "task_failed", "taskId": tid }),
-                        );
-                    }
+                if let Ok(Some(cur)) = state.store.get_task(&tid).await
+                    && !matches!(cur.status.as_str(), "done" | "cancelled")
+                {
+                    state
+                        .store
+                        .patch_task(
+                            &tid,
+                            json!({ "status": "failed", "activeRunId": Value::Null }),
+                        )
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .append_event(
+                            Some(tid.clone()),
+                            None,
+                            "task_failed",
+                            json!({ "error": msg }),
+                        )
+                        .await
+                        .ok();
+                    state.hub.publish_push(
+                        "overview",
+                        json!({ "reason": "task_failed", "taskId": tid }),
+                    );
                 }
                 let ws_opt = {
                     let mut g = rt_c.workspace.lock();
@@ -500,48 +500,48 @@ impl Supervisor {
                     .collect();
                 let normal_texts: Vec<String> = non_interrupt.into_iter().map(|(_, t)| t).collect();
 
-                if attempt > 0 && normal_texts.is_empty() {
-                    if let Some(max_a) = state.max_attempts(&state.store, &task_id).await {
-                        if attempt >= max_a {
-                            state
-                                .store
-                                .patch_task(&task_id, json!({ "status": "budget_exhausted" }))
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .create_gate(
-                                    Some(task_id.clone()),
-                                    "budget",
-                                    "自动修复轮次已达上限",
-                                    &format!(
-                                        "已连续尝试 {} 轮仍未通过验收，是否追加预算轮次或终止？",
-                                        attempt
-                                    ),
-                                    "medium",
-                                    &json!({ "kind": "max_attempts", "attempt": attempt }),
-                                    vec![
-                                        GateChoice {
-                                            id: "continue_more".into(),
-                                            label: "追加轮次继续自修复".into(),
-                                        },
-                                        GateChoice {
-                                            id: "abort".into(),
-                                            label: "终止任务".into(),
-                                        },
-                                    ],
-                                    Some("abort".into()),
-                                    json!({}),
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            state
-                                .hub
-                                .publish_push("overview", json!({ "reason": "budget" }));
-                            break 'outer;
-                        }
-                    }
+                if attempt > 0
+                    && normal_texts.is_empty()
+                    && let Some(max_a) = state.max_attempts(&state.store, &task_id).await
+                    && attempt >= max_a
+                {
+                    state
+                        .store
+                        .patch_task(&task_id, json!({ "status": "budget_exhausted" }))
+                        .await
+                        .ok();
+                    state
+                        .store
+                        .create_gate(
+                            Some(task_id.clone()),
+                            "budget",
+                            "自动修复轮次已达上限",
+                            &format!(
+                                "已连续尝试 {} 轮仍未通过验收，是否追加预算轮次或终止？",
+                                attempt
+                            ),
+                            "medium",
+                            &json!({ "kind": "max_attempts", "attempt": attempt }),
+                            vec![
+                                GateChoice {
+                                    id: "continue_more".into(),
+                                    label: "追加轮次继续自修复".into(),
+                                },
+                                GateChoice {
+                                    id: "abort".into(),
+                                    label: "终止任务".into(),
+                                },
+                            ],
+                            Some("abort".into()),
+                            json!({}),
+                            None,
+                        )
+                        .await
+                        .ok();
+                    state
+                        .hub
+                        .publish_push("overview", json!({ "reason": "budget" }));
+                    break 'outer;
                 }
 
                 attempt += 1;
@@ -555,7 +555,11 @@ impl Supervisor {
                     )
                 } else if !normal_texts.is_empty() {
                     if let Some(ev) = &repair_evidence {
-                        format!("用户插话指令（优先遵守）：\n{}\n\n当前仍有待通过的独立验收信息供参考：\n{}", normal_texts.join("\n\n"), truncate_chars(ev, 2000))
+                        format!(
+                            "用户插话指令（优先遵守）：\n{}\n\n当前仍有待通过的独立验收信息供参考：\n{}",
+                            normal_texts.join("\n\n"),
+                            truncate_chars(ev, 2000)
+                        )
                     } else {
                         normal_texts.join("\n\n")
                     }
@@ -968,82 +972,83 @@ impl Supervisor {
 
                 if (ver.status == "passed" || ver.status == "none_configured")
                     && task.mode != "session"
+                    && let Some(m_spec) = state.store.get_task_mobile_spec(&task_id).await
                 {
-                    if let Some(m_spec) = state.store.get_task_mobile_spec(&task_id).await {
+                    state
+                        .store
+                        .append_event(
+                            Some(task_id.clone()),
+                            None,
+                            "mobile_verify_started",
+                            json!({ "platform": m_spec.platform, "attempt": attempt }),
+                        )
+                        .await
+                        .ok();
+                    let tools = crate::mobile::MobileToolBins::from(&state.config);
+                    let m_res = crate::mobile::run_mobile_verify(
+                        &state.store,
+                        &task_id,
+                        std::path::Path::new(&eff_cwd),
+                        &m_spec,
+                        &tools,
+                    )
+                    .await;
+                    if m_res.status == "infra_busy" {
                         state
                             .store
-                            .append_event(
+                            .create_gate(
                                 Some(task_id.clone()),
+                                "device_busy",
+                                "移动设备/模拟器正被占用",
+                                &m_res.summary,
+                                "medium",
+                                &json!({ "kind": "device_busy" }),
+                                vec![
+                                    GateChoice {
+                                        id: "retry_pool".into(),
+                                        label: "重试验证".into(),
+                                    },
+                                    GateChoice {
+                                        id: "abort".into(),
+                                        label: "终止任务".into(),
+                                    },
+                                ],
+                                Some("retry_pool".into()),
+                                json!({}),
                                 None,
-                                "mobile_verify_started",
-                                json!({ "platform": m_spec.platform, "attempt": attempt }),
                             )
                             .await
                             .ok();
-                        let m_res = crate::mobile::run_mobile_verify(
-                            &state.store,
-                            &task_id,
-                            std::path::Path::new(&eff_cwd),
-                            &m_spec,
-                        )
-                        .await;
-                        if m_res.status == "infra_busy" {
-                            state
-                                .store
-                                .create_gate(
-                                    Some(task_id.clone()),
-                                    "device_busy",
-                                    "移动设备/模拟器正被占用",
-                                    &m_res.summary,
-                                    "medium",
-                                    &json!({ "kind": "device_busy" }),
-                                    vec![
-                                        GateChoice {
-                                            id: "retry_pool".into(),
-                                            label: "重试验证".into(),
-                                        },
-                                        GateChoice {
-                                            id: "abort".into(),
-                                            label: "终止任务".into(),
-                                        },
-                                    ],
-                                    Some("retry_pool".into()),
-                                    json!({}),
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            state
-                                .store
-                                .patch_task(
-                                    &task_id,
-                                    json!({ "status": "stagnated", "activeRunId": Value::Null }),
-                                )
-                                .await
-                                .ok();
-                            state.hub.publish_push(
-                                "overview",
-                                json!({ "reason": "device_busy", "taskId": task_id }),
-                            );
-                            *rt.driver.lock().await = Some(handle);
-                            hb_stop.store(true, Ordering::SeqCst);
-                            return Ok(());
+                        state
+                            .store
+                            .patch_task(
+                                &task_id,
+                                json!({ "status": "stagnated", "activeRunId": Value::Null }),
+                            )
+                            .await
+                            .ok();
+                        state.hub.publish_push(
+                            "overview",
+                            json!({ "reason": "device_busy", "taskId": task_id }),
+                        );
+                        *rt.driver.lock().await = Some(handle);
+                        hb_stop.store(true, Ordering::SeqCst);
+                        return Ok(());
+                    }
+                    ver.summary = format!("{}\n\n[移动端验证] {}", ver.summary, m_res.summary);
+                    if let Some(obj) = ver.log_digest.as_object_mut() {
+                        obj.insert("mobile".into(), crate::mobile::to_value(&m_res));
+                        if !m_res.screenshots.is_empty() {
+                            obj.insert("mobileScreenshots".into(), json!(m_res.screenshots));
                         }
-                        ver.summary = format!("{}\n\n[移动端验证] {}", ver.summary, m_res.summary);
-                        if let Some(obj) = ver.log_digest.as_object_mut() {
-                            obj.insert("mobile".into(), crate::mobile::to_value(&m_res));
-                            if !m_res.screenshots.is_empty() {
-                                obj.insert("mobileScreenshots".into(), json!(m_res.screenshots));
-                            }
-                        }
-                        if m_res.passed {
-                            ver.status = "passed".into();
-                        } else {
-                            ver.status = "failed".into();
-                            ver.signature_hash = sha256_hex(
-                                format!("mobile:{}:{}", m_res.platform, m_res.summary).as_bytes(),
-                            );
-                        }
+                    }
+                    if m_res.passed {
+                        ver.status = "passed".into();
+                    } else {
+                        ver.status = "failed".into();
+                        ver.signature_hash = sha256_hex(
+                            format!("mobile:{}:{}", m_res.platform, m_res.summary).as_bytes(),
+                        );
                     }
                 }
 
@@ -1348,17 +1353,17 @@ impl Supervisor {
                 return out;
             }
 
-            if dialog_fut.is_none() {
-                if let Some((id, method, params)) = pending_ui.pop_front() {
-                    let st_c = state.clone();
-                    let rt_c = rt.clone();
-                    let resp_c = responder.clone();
-                    let tid_c = task_id.to_string();
-                    dialog_fut = Some(Box::pin(async move {
-                        self.handle_ui_request(&st_c, &tid_c, &resp_c, &rt_c, id, &method, params)
-                            .await;
-                    }));
-                }
+            if dialog_fut.is_none()
+                && let Some((id, method, params)) = pending_ui.pop_front()
+            {
+                let st_c = state.clone();
+                let rt_c = rt.clone();
+                let resp_c = responder.clone();
+                let tid_c = task_id.to_string();
+                dialog_fut = Some(Box::pin(async move {
+                    self.handle_ui_request(&st_c, &tid_c, &resp_c, &rt_c, id, &method, params)
+                        .await;
+                }));
             }
 
             tokio::select! {
@@ -1461,39 +1466,39 @@ impl Supervisor {
                     .map(|t| PathBuf::from(&t.effective_cwd).join(p))
                     .unwrap_or_else(|| PathBuf::from(p))
             };
-            if let Some(task) = &task_opt {
-                if let Ok(resolved) = crate::drivers::resolve_write_path_in_workspace(
+            if let Some(task) = &task_opt
+                && let Ok(resolved) = crate::drivers::resolve_write_path_in_workspace(
                     &task.effective_cwd,
                     &abs_p.to_string_lossy(),
-                ) {
-                    let base = std::fs::canonicalize(&task.effective_cwd)
-                        .unwrap_or_else(|_| PathBuf::from(&task.effective_cwd));
-                    let rel_s = resolved
-                        .strip_prefix(&base)
-                        .unwrap_or(&resolved)
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    let is_prot = task.protected_paths.iter().any(|rel| {
-                        let r = rel.trim_start_matches("./").replace('\\', "/");
-                        rel_s == r || rel_s.ends_with(&format!("/{}", r))
-                    });
-                    if !is_prot {
-                        if let Some(parent) = resolved.parent() {
-                            let _ = std::fs::create_dir_all(parent);
+                )
+            {
+                let base = std::fs::canonicalize(&task.effective_cwd)
+                    .unwrap_or_else(|_| PathBuf::from(&task.effective_cwd));
+                let rel_s = resolved
+                    .strip_prefix(&base)
+                    .unwrap_or(&resolved)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let is_prot = task.protected_paths.iter().any(|rel| {
+                    let r = rel.trim_start_matches("./").replace('\\', "/");
+                    rel_s == r || rel_s.ends_with(&format!("/{}", r))
+                });
+                if !is_prot {
+                    if let Some(parent) = resolved.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    match std::fs::write(&resolved, content) {
+                        Ok(()) => {
+                            responder.reply_acp(raw_id.clone(), json!({}));
+                            return;
                         }
-                        match std::fs::write(&resolved, content) {
-                            Ok(()) => {
-                                responder.reply_acp(raw_id.clone(), json!({}));
-                                return;
-                            }
-                            Err(e) => {
-                                responder.reply_acp_error(
-                                    raw_id.clone(),
-                                    -32003,
-                                    &format!("write failed: {}", e),
-                                );
-                                return;
-                            }
+                        Err(e) => {
+                            responder.reply_acp_error(
+                                raw_id.clone(),
+                                -32003,
+                                &format!("write failed: {}", e),
+                            );
+                            return;
                         }
                     }
                 }
@@ -1598,15 +1603,15 @@ impl Supervisor {
             let session_ok = decide.risk_class != "critical"
                 && decide.risk_class != "high"
                 && rt.allowed_signatures.lock().contains(&sig);
-            if decide.allowed_without_gate || session_ok {
-                if let Some(opt_id) = pick_acp_option(&options, true) {
-                    responder.reply_acp(
-                        raw_id.clone(),
-                        json!({ "outcome": { "outcome": "selected", "optionId": opt_id } }),
-                    );
-                    state.store.append_event(Some(task_id.to_string()), None, "policy_auto_allowed", json!({ "title": title, "policy": if session_ok { "session_allowed_signature" } else { decide.reason.as_str() } })).await.ok();
-                    return;
-                }
+            if (decide.allowed_without_gate || session_ok)
+                && let Some(opt_id) = pick_acp_option(&options, true)
+            {
+                responder.reply_acp(
+                    raw_id.clone(),
+                    json!({ "outcome": { "outcome": "selected", "optionId": opt_id } }),
+                );
+                state.store.append_event(Some(task_id.to_string()), None, "policy_auto_allowed", json!({ "title": title, "policy": if session_ok { "session_allowed_signature" } else { decide.reason.as_str() } })).await.ok();
+                return;
             }
 
             let (g_choices, choice_map) = build_choices_from_acp(&options);
@@ -1773,13 +1778,12 @@ impl Supervisor {
                         .unwrap_or_default();
                     for g in open {
                         let ctx = state.store.get_gate_context(&g.id).await;
-                        if ctx.get("uiRequestId").and_then(Value::as_str) == Some(target_id) {
-                            if let Ok(Some(cancelled)) =
+                        if ctx.get("uiRequestId").and_then(Value::as_str) == Some(target_id)
+                            && let Ok(Some(cancelled)) =
                                 state.store.cancel_gate_from_driver(&g.id).await
-                            {
-                                self.notify_gate_resolved(cancelled);
-                                state.hub.publish_push("overview", json!({ "reason": "gate_cancelled", "gateId": g.id, "taskId": task_id }));
-                            }
+                        {
+                            self.notify_gate_resolved(cancelled);
+                            state.hub.publish_push("overview", json!({ "reason": "gate_cancelled", "gateId": g.id, "taskId": task_id }));
                         }
                     }
                 }
@@ -1977,7 +1981,11 @@ impl Supervisor {
             let sum = if is_secret {
                 format!("敏感输入请求（内容不回显在摘要）: {}", title)
             } else if !prefill.is_empty() {
-                format!("{}\n预填内容：{}\n（备注/输入框填写自定义内容后选「提交输入」，直接选提交则采用预填内容）", title, truncate_chars(prefill, 600))
+                format!(
+                    "{}\n预填内容：{}\n（备注/输入框填写自定义内容后选「提交输入」，直接选提交则采用预填内容）",
+                    title,
+                    truncate_chars(prefill, 600)
+                )
             } else {
                 format!("{}\n（在备注/输入框填写文本并选择「提交输入」）", title)
             };
@@ -2215,7 +2223,9 @@ impl Supervisor {
                     json!({ "localPromptId": new_id("lp"), "status": "queued_for_next_node", "taskId": task_id }),
                 );
             }
-            return Err(RpcError::invalid("工作流当前未在运行且没有正在执行的子任务可接收插话。文本已记录在任务时间线（未丢弃、未触发全量重跑）；请在 DAG 面板使用「重跑」或「添加节点」恢复执行。"));
+            return Err(RpcError::invalid(
+                "工作流当前未在运行且没有正在执行的子任务可接收插话。文本已记录在任务时间线（未丢弃、未触发全量重跑）；请在 DAG 面板使用「重跑」或「添加节点」恢复执行。",
+            ));
         }
         let rt = self.get_or_create_rt(&task_id).await;
         let loop_running = rt.flags.loop_running.load(Ordering::SeqCst);
@@ -2245,13 +2255,13 @@ impl Supervisor {
                 "steer" => {
                     if in_flight {
                         let hguard = rt.driver.lock().await;
-                        if let Some(h) = hguard.as_ref() {
-                            if let Ok(true) = h.steer(&req.text).await {
-                                state.store.append_event(Some(task_id.clone()), None, "prompt_sent", json!({ "steered": true, "preview": truncate_chars(&req.text, 120) })).await.ok();
-                                return Ok(
-                                    json!({ "localPromptId": new_id("lp"), "status": "steered", "taskId": task_id }),
-                                );
-                            }
+                        if let Some(h) = hguard.as_ref()
+                            && let Ok(true) = h.steer(&req.text).await
+                        {
+                            state.store.append_event(Some(task_id.clone()), None, "prompt_sent", json!({ "steered": true, "preview": truncate_chars(&req.text, 120) })).await.ok();
+                            return Ok(
+                                json!({ "localPromptId": new_id("lp"), "status": "steered", "taskId": task_id }),
+                            );
                         }
                     }
                     let sid = state
@@ -2769,7 +2779,10 @@ impl Supervisor {
         let first_prompt = if task.mode == "workflow" {
             None
         } else {
-            Some(format!("你刚通过上下文胶囊接手此任务（跨 Harness 交接）。以下是完整交接上下文，请直接接着推进剩余实现直至通过独立验收：\n\n{}", cap.summary_markdown))
+            Some(format!(
+                "你刚通过上下文胶囊接手此任务（跨 Harness 交接）。以下是完整交接上下文，请直接接着推进剩余实现直至通过独立验收：\n\n{}",
+                cap.summary_markdown
+            ))
         };
         self.spawn_loop(state.clone(), task_id, first_prompt)
             .await
@@ -3065,10 +3078,10 @@ async fn wait_gate_choice(
     rt: &Arc<TaskRuntime>,
     timeout_ms: u64,
 ) -> Option<GateRecord> {
-    if let Ok(Some(g)) = state.store.get_gate(gate_id).await {
-        if g.status != "open" {
-            return Some(g);
-        }
+    if let Ok(Some(g)) = state.store.get_gate(gate_id).await
+        && g.status != "open"
+    {
+        return Some(g);
     }
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     loop {
@@ -3079,18 +3092,16 @@ async fn wait_gate_choice(
         tokio::select! {
             _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) { return None; }
-                if let Ok(Some(g)) = state.store.get_gate(gate_id).await {
-                    if g.status != "open" { return Some(g); }
-                }
+                if let Ok(Some(g)) = state.store.get_gate(gate_id).await
+                    && g.status != "open" { return Some(g); }
             }
             msg = rx.recv() => {
                 match msg {
                     Ok(g) if g.id == gate_id => return Some(g),
                     Ok(_) => continue,
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        if let Ok(Some(g)) = state.store.get_gate(gate_id).await {
-                            if g.status != "open" { return Some(g); }
-                        }
+                        if let Ok(Some(g)) = state.store.get_gate(gate_id).await
+                            && g.status != "open" { return Some(g); }
                     }
                     Err(_) => return None,
                 }
@@ -3101,15 +3112,15 @@ async fn wait_gate_choice(
 
 fn first_command_token(cmd: &str) -> String {
     let t = cmd.trim();
-    if let Some(rest) = t.strip_prefix('"') {
-        if let Some(end) = rest.find('"') {
-            return rest[..end].to_string();
-        }
+    if let Some(rest) = t.strip_prefix('"')
+        && let Some(end) = rest.find('"')
+    {
+        return rest[..end].to_string();
     }
-    if let Some(rest) = t.strip_prefix('\'') {
-        if let Some(end) = rest.find('\'') {
-            return rest[..end].to_string();
-        }
+    if let Some(rest) = t.strip_prefix('\'')
+        && let Some(end) = rest.find('\'')
+    {
+        return rest[..end].to_string();
     }
     t.split_whitespace().next().unwrap_or(t).to_string()
 }
@@ -3367,7 +3378,8 @@ fn build_repair_prompt(goal: &str, evidence: &str) -> String {
     let evidence_short = truncate_chars(evidence, 4200);
     format!(
         "Core 独立验收未通过（你的自报不能替代独立验证结果）。请根据以下证据修复根因并重新验证。\n原始目标：{}\n\n独立验收证据：\n{}\n\n注意：遵守所有保护路径约束，禁止通过篡改/删除测试断言或降低验收脚本来通过测试。完成后简要说明根因与修复点。",
-        truncate_chars(goal, 1500), evidence_short
+        truncate_chars(goal, 1500),
+        evidence_short
     )
 }
 

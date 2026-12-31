@@ -3,11 +3,11 @@
 //! SQLite transaction on the Store writer thread with optimistic CAS checks.
 
 use crate::store::Store;
-use crate::types::{new_id, now_ms, truncate_chars, RpcError, RpcResult};
-use crate::workflow::{topo_layers, validate_dag, WorkflowSpec};
-use crate::workflow_validate::{validate_workflow_spec, ValidateContext};
-use rusqlite::{params, OptionalExtension};
-use serde_json::{json, Value};
+use crate::types::{RpcError, RpcResult, new_id, now_ms, truncate_chars};
+use crate::workflow::{WorkflowSpec, topo_layers, validate_dag};
+use crate::workflow_validate::{ValidateContext, validate_workflow_spec};
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone)]
 pub struct TemplateSeed {
@@ -40,18 +40,22 @@ pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
             description: "智能体实现需求 + 独立命令复验锚点（复验命令留空则自动继承父任务验收命令或目录探测命令），失败节点支持配置自动重试。",
             category: "delivery",
             tags: vec!["通用", "独立验收", "开箱即用"],
-            spec: build_spec("标准双阶段交付", 3, vec![
-                json!({
-                    "id": "impl", "title": "理解与代码实现", "kind": "agent",
-                    "goal": "理解仓库结构、现有测试与编码约定，完成以下任务目标的代码实现并自测：\n{{goal}}",
-                    "timeoutSec": 2700, "autoRetry": 0, "origin": "builtin"
-                }),
-                json!({
-                    "id": "verify", "title": "独立命令复验", "kind": "command",
-                    "command": null, "verifyCommands": [], "dependsOn": ["impl"],
-                    "timeoutSec": 900, "autoRetry": 1, "locked": true, "origin": "builtin"
-                }),
-            ]),
+            spec: build_spec(
+                "标准双阶段交付",
+                3,
+                vec![
+                    json!({
+                        "id": "impl", "title": "理解与代码实现", "kind": "agent",
+                        "goal": "理解仓库结构、现有测试与编码约定，完成以下任务目标的代码实现并自测：\n{{goal}}",
+                        "timeoutSec": 2700, "autoRetry": 0, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "verify", "title": "独立命令复验", "kind": "command",
+                        "command": null, "verifyCommands": [], "dependsOn": ["impl"],
+                        "timeoutSec": 900, "autoRetry": 1, "locked": true, "origin": "builtin"
+                    }),
+                ],
+            ),
             note: "内置标准交付基准 v1",
         },
         TemplateSeed {
@@ -60,28 +64,32 @@ pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
             description: "Agent 实现 → 并行单元测试与只读代码审查 → iOS 构建安装与 UI 自动化验收。单元测试未填固定命令时继承父级验收命令；移动端可在 Inspector 补充 scheme/bundleId 与断言步骤。",
             category: "ios",
             tags: vec!["iOS", "模拟器", "UI验收"],
-            spec: build_spec("iOS 特性全链路交付", 3, vec![
-                json!({
-                    "id": "impl", "title": "iOS 特性代码实现", "kind": "agent",
-                    "goal": "遵循该 iOS 工程既有架构（UIKit/SwiftUI/模块化）实现以下特性，补充必要单元测试并保证编译通过：\n{{goal}}",
-                    "timeoutSec": 2700, "origin": "builtin"
-                }),
-                json!({
-                    "id": "unit_test", "title": "单元测试独立复验", "kind": "command",
-                    "command": null, "verifyCommands": [], "dependsOn": ["impl"],
-                    "timeoutSec": 1800, "autoRetry": 1, "origin": "builtin"
-                }),
-                json!({
-                    "id": "code_review", "title": "独立代码审查", "kind": "agent",
-                    "goal": "只读审查针对以下需求的代码改动，重点检查内存/引用循环、线程安全、主线程 UI 调用、兼容性与边界条件。输出具体问题清单与修复建议（若无问题明确给出通过结论）。\n需求背景：{{goal}}",
-                    "dependsOn": ["impl"], "optional": true, "timeoutSec": 1200, "autoRetry": 0, "origin": "builtin"
-                }),
-                json!({
-                    "id": "ios_ui_verify", "title": "iOS 构建安装与 UI 自动化验收", "kind": "mobile",
-                    "mobile": { "platform": "ios", "steps": [] },
-                    "dependsOn": ["unit_test", "code_review"], "timeoutSec": 2400, "autoRetry": 1, "locked": true, "origin": "builtin"
-                }),
-            ]),
+            spec: build_spec(
+                "iOS 特性全链路交付",
+                3,
+                vec![
+                    json!({
+                        "id": "impl", "title": "iOS 特性代码实现", "kind": "agent",
+                        "goal": "遵循该 iOS 工程既有架构（UIKit/SwiftUI/模块化）实现以下特性，补充必要单元测试并保证编译通过：\n{{goal}}",
+                        "timeoutSec": 2700, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "unit_test", "title": "单元测试独立复验", "kind": "command",
+                        "command": null, "verifyCommands": [], "dependsOn": ["impl"],
+                        "timeoutSec": 1800, "autoRetry": 1, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "code_review", "title": "独立代码审查", "kind": "agent",
+                        "goal": "只读审查针对以下需求的代码改动，重点检查内存/引用循环、线程安全、主线程 UI 调用、兼容性与边界条件。输出具体问题清单与修复建议（若无问题明确给出通过结论）。\n需求背景：{{goal}}",
+                        "dependsOn": ["impl"], "optional": true, "timeoutSec": 1200, "autoRetry": 0, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "ios_ui_verify", "title": "iOS 构建安装与 UI 自动化验收", "kind": "mobile",
+                        "mobile": { "platform": "ios", "steps": [] },
+                        "dependsOn": ["unit_test", "code_review"], "timeoutSec": 2400, "autoRetry": 1, "locked": true, "origin": "builtin"
+                    }),
+                ],
+            ),
             note: "内置 iOS 全链路模板 v1",
         },
         TemplateSeed {
@@ -90,23 +98,27 @@ pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
             description: "Agent 实现 → Gradle/单元测试独立复验 → Android 构建安装与 UI 自动化验收（默认继承父级验收命令，移动端参数可在 Inspector 调整）。",
             category: "android",
             tags: vec!["Android", "Gradle", "模拟器"],
-            spec: build_spec("Android 特性全链路交付", 3, vec![
-                json!({
-                    "id": "impl", "title": "Android 特性代码实现", "kind": "agent",
-                    "goal": "遵循该 Android 工程既有架构与 Kotlin 编码规范实现以下特性，补充必要单元测试并保证编译通过：\n{{goal}}",
-                    "timeoutSec": 2700, "origin": "builtin"
-                }),
-                json!({
-                    "id": "unit_test", "title": "Gradle 单元测试复验", "kind": "command",
-                    "command": null, "verifyCommands": [], "dependsOn": ["impl"],
-                    "timeoutSec": 1800, "autoRetry": 1, "origin": "builtin"
-                }),
-                json!({
-                    "id": "android_ui_verify", "title": "Android 模拟器安装与 UI 验收", "kind": "mobile",
-                    "mobile": { "platform": "android", "steps": [] },
-                    "dependsOn": ["unit_test"], "timeoutSec": 2400, "autoRetry": 1, "locked": true, "origin": "builtin"
-                }),
-            ]),
+            spec: build_spec(
+                "Android 特性全链路交付",
+                3,
+                vec![
+                    json!({
+                        "id": "impl", "title": "Android 特性代码实现", "kind": "agent",
+                        "goal": "遵循该 Android 工程既有架构与 Kotlin 编码规范实现以下特性，补充必要单元测试并保证编译通过：\n{{goal}}",
+                        "timeoutSec": 2700, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "unit_test", "title": "Gradle 单元测试复验", "kind": "command",
+                        "command": null, "verifyCommands": [], "dependsOn": ["impl"],
+                        "timeoutSec": 1800, "autoRetry": 1, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "android_ui_verify", "title": "Android 模拟器安装与 UI 验收", "kind": "mobile",
+                        "mobile": { "platform": "android", "steps": [] },
+                        "dependsOn": ["unit_test"], "timeoutSec": 2400, "autoRetry": 1, "locked": true, "origin": "builtin"
+                    }),
+                ],
+            ),
             note: "内置 Android 全链路模板 v1",
         },
         TemplateSeed {
@@ -115,30 +127,34 @@ pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
             description: "两条独立模块改造与验证分支并行推进，最后汇入跨仓集成契约验收。使用前建议在 Inspector 为并行节点设置各自子仓相对目录（cwd），避免目录互斥串行。",
             category: "fullstack",
             tags: vec!["多仓", "并行分支", "契约验收"],
-            spec: build_spec("多仓并行改造与集成验收", 4, vec![
-                json!({
-                    "id": "impl_a", "title": "模块 A 并行改造", "kind": "agent",
-                    "goal": "负责模块 A 范围内的改造与自测（背景：{{goal}}）。只修改本模块职责相关代码。",
-                    "timeoutSec": 2700, "origin": "builtin"
-                }),
-                json!({
-                    "id": "impl_b", "title": "模块 B 并行改造", "kind": "agent",
-                    "goal": "负责模块 B 范围内的改造与自测（背景：{{goal}}）。只修改本模块职责相关代码。",
-                    "timeoutSec": 2700, "origin": "builtin"
-                }),
-                json!({
-                    "id": "check_a", "title": "模块 A 独立验证", "kind": "command",
-                    "command": null, "dependsOn": ["impl_a"], "timeoutSec": 1200, "autoRetry": 1, "origin": "builtin"
-                }),
-                json!({
-                    "id": "check_b", "title": "模块 B 独立验证", "kind": "command",
-                    "command": null, "dependsOn": ["impl_b"], "timeoutSec": 1200, "autoRetry": 1, "origin": "builtin"
-                }),
-                json!({
-                    "id": "integration_verify", "title": "跨仓集成契约验收", "kind": "command",
-                    "command": null, "dependsOn": ["check_a", "check_b"], "timeoutSec": 1800, "autoRetry": 1, "locked": true, "origin": "builtin"
-                }),
-            ]),
+            spec: build_spec(
+                "多仓并行改造与集成验收",
+                4,
+                vec![
+                    json!({
+                        "id": "impl_a", "title": "模块 A 并行改造", "kind": "agent",
+                        "goal": "负责模块 A 范围内的改造与自测（背景：{{goal}}）。只修改本模块职责相关代码。",
+                        "timeoutSec": 2700, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "impl_b", "title": "模块 B 并行改造", "kind": "agent",
+                        "goal": "负责模块 B 范围内的改造与自测（背景：{{goal}}）。只修改本模块职责相关代码。",
+                        "timeoutSec": 2700, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "check_a", "title": "模块 A 独立验证", "kind": "command",
+                        "command": null, "dependsOn": ["impl_a"], "timeoutSec": 1200, "autoRetry": 1, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "check_b", "title": "模块 B 独立验证", "kind": "command",
+                        "command": null, "dependsOn": ["impl_b"], "timeoutSec": 1200, "autoRetry": 1, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "integration_verify", "title": "跨仓集成契约验收", "kind": "command",
+                        "command": null, "dependsOn": ["check_a", "check_b"], "timeoutSec": 1800, "autoRetry": 1, "locked": true, "origin": "builtin"
+                    }),
+                ],
+            ),
             note: "内置多仓并行模板 v1",
         },
         TemplateSeed {
@@ -147,32 +163,36 @@ pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
             description: "先复现与根因诊断 → 最小修复 → 并行回归命令复验与边界补测 → 交付前人工确认门禁（不需要人工卡点时可删除 gate 节点）。",
             category: "delivery",
             tags: vec!["排障", "根因分析", "人工审批"],
-            spec: build_spec("故障诊断与自愈回归闭环", 3, vec![
-                json!({
-                    "id": "diagnose", "title": "复现与根因诊断", "kind": "agent",
-                    "goal": "针对以下问题现象编写最小复现或收集日志证据，定位真实根因（区分假设与已证实结论），暂不做大范围重构：\n{{goal}}",
-                    "timeoutSec": 1800, "origin": "builtin"
-                }),
-                json!({
-                    "id": "fix", "title": "根因修复实现", "kind": "agent",
-                    "goal": "基于上游根因诊断结论实施最小侵入修复，并补充防回归测试：\n背景问题：{{goal}}",
-                    "dependsOn": ["diagnose"], "timeoutSec": 2700, "origin": "builtin"
-                }),
-                json!({
-                    "id": "regression_test", "title": "独立回归命令复验", "kind": "command",
-                    "command": null, "dependsOn": ["fix"], "timeoutSec": 1200, "autoRetry": 1, "locked": true, "origin": "builtin"
-                }),
-                json!({
-                    "id": "edge_probe", "title": "边界条件与回归补测", "kind": "agent",
-                    "goal": "围绕本次修复点设计并执行边界条件/异常路径测试，发现新问题直接修复并自测（背景：{{goal}}）。",
-                    "dependsOn": ["fix"], "optional": true, "timeoutSec": 1500, "origin": "builtin"
-                }),
-                json!({
-                    "id": "release_gate", "title": "交付前人工确认", "kind": "gate",
-                    "goal": "请确认根因修复、回归测试与边界补测结果满足预期，是否批准放行本次交付？",
-                    "dependsOn": ["regression_test", "edge_probe"], "timeoutSec": 3600, "origin": "builtin"
-                }),
-            ]),
+            spec: build_spec(
+                "故障诊断与自愈回归闭环",
+                3,
+                vec![
+                    json!({
+                        "id": "diagnose", "title": "复现与根因诊断", "kind": "agent",
+                        "goal": "针对以下问题现象编写最小复现或收集日志证据，定位真实根因（区分假设与已证实结论），暂不做大范围重构：\n{{goal}}",
+                        "timeoutSec": 1800, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "fix", "title": "根因修复实现", "kind": "agent",
+                        "goal": "基于上游根因诊断结论实施最小侵入修复，并补充防回归测试：\n背景问题：{{goal}}",
+                        "dependsOn": ["diagnose"], "timeoutSec": 2700, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "regression_test", "title": "独立回归命令复验", "kind": "command",
+                        "command": null, "dependsOn": ["fix"], "timeoutSec": 1200, "autoRetry": 1, "locked": true, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "edge_probe", "title": "边界条件与回归补测", "kind": "agent",
+                        "goal": "围绕本次修复点设计并执行边界条件/异常路径测试，发现新问题直接修复并自测（背景：{{goal}}）。",
+                        "dependsOn": ["fix"], "optional": true, "timeoutSec": 1500, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "release_gate", "title": "交付前人工确认", "kind": "gate",
+                        "goal": "请确认根因修复、回归测试与边界补测结果满足预期，是否批准放行本次交付？",
+                        "dependsOn": ["regression_test", "edge_probe"], "timeoutSec": 3600, "origin": "builtin"
+                    }),
+                ],
+            ),
             note: "内置故障自愈闭环模板 v1",
         },
         TemplateSeed {
@@ -181,31 +201,35 @@ pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
             description: "威胁建模 → 并行依赖/命令安全检查与深度代码安全审查 → 漏洞修复加固 → 锁定安全回归验收锚点。",
             category: "review",
             tags: vec!["安全", "审计", "加固"],
-            spec: build_spec("安全审计与加固复验", 3, vec![
-                json!({
-                    "id": "threat_model", "title": "攻击面梳理与威胁建模", "kind": "agent",
-                    "goal": "围绕以下范围梳理攻击面与信任边界（鉴权、输入校验、密钥/令牌存储、依赖漏洞、网络安全、反序列化）：\n{{goal}}",
-                    "timeoutSec": 1800, "origin": "builtin"
-                }),
-                json!({
-                    "id": "sec_scan", "title": "命令级安全检查", "kind": "command",
-                    "command": null, "dependsOn": ["threat_model"], "timeoutSec": 1200, "autoRetry": 1, "origin": "builtin"
-                }),
-                json!({
-                    "id": "sec_audit", "title": "深度代码安全审查", "kind": "agent",
-                    "goal": "只读深入审查代码中的可利用安全缺陷，给出文件位置、触发路径与修复方案，不要修改代码（范围：{{goal}}）。",
-                    "dependsOn": ["threat_model"], "optional": true, "timeoutSec": 1500, "origin": "builtin"
-                }),
-                json!({
-                    "id": "remediate", "title": "漏洞修复与加固", "kind": "agent",
-                    "goal": "根据上游安全扫描与审查结论实施加固修复，补充安全回归测试（背景：{{goal}}）。",
-                    "dependsOn": ["sec_scan", "sec_audit"], "timeoutSec": 2700, "origin": "builtin"
-                }),
-                json!({
-                    "id": "sec_recheck", "title": "安全加固独立复验", "kind": "command",
-                    "command": null, "dependsOn": ["remediate"], "timeoutSec": 1200, "autoRetry": 1, "locked": true, "origin": "builtin"
-                }),
-            ]),
+            spec: build_spec(
+                "安全审计与加固复验",
+                3,
+                vec![
+                    json!({
+                        "id": "threat_model", "title": "攻击面梳理与威胁建模", "kind": "agent",
+                        "goal": "围绕以下范围梳理攻击面与信任边界（鉴权、输入校验、密钥/令牌存储、依赖漏洞、网络安全、反序列化）：\n{{goal}}",
+                        "timeoutSec": 1800, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "sec_scan", "title": "命令级安全检查", "kind": "command",
+                        "command": null, "dependsOn": ["threat_model"], "timeoutSec": 1200, "autoRetry": 1, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "sec_audit", "title": "深度代码安全审查", "kind": "agent",
+                        "goal": "只读深入审查代码中的可利用安全缺陷，给出文件位置、触发路径与修复方案，不要修改代码（范围：{{goal}}）。",
+                        "dependsOn": ["threat_model"], "optional": true, "timeoutSec": 1500, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "remediate", "title": "漏洞修复与加固", "kind": "agent",
+                        "goal": "根据上游安全扫描与审查结论实施加固修复，补充安全回归测试（背景：{{goal}}）。",
+                        "dependsOn": ["sec_scan", "sec_audit"], "timeoutSec": 2700, "origin": "builtin"
+                    }),
+                    json!({
+                        "id": "sec_recheck", "title": "安全加固独立复验", "kind": "command",
+                        "command": null, "dependsOn": ["remediate"], "timeoutSec": 1200, "autoRetry": 1, "locked": true, "origin": "builtin"
+                    }),
+                ],
+            ),
             note: "内置安全审计模板 v1",
         },
     ]
@@ -630,13 +654,11 @@ impl Store {
                 return Err(anyhow::anyhow!("INVALID_INPUT:内置模板为只读基准，请使用「另存为我的模板」（workflow.createTemplate）保存修改"));
             }
             let force = input.force.unwrap_or(false);
-            if !force {
-                if let Some(exp) = input.expected_updated_at {
-                    if exp != cur_updated {
+            if !force
+                && let Some(exp) = input.expected_updated_at
+                    && exp != cur_updated {
                         return Err(anyhow::Error::new(workstation_domain::DomainError::DraftVersionConflict { expected: exp, actual: cur_updated }));
                     }
-                }
-            }
             let spec = canonical_template_spec(input.spec.clone().ok_or_else(|| anyhow::anyhow!("INVALID_INPUT:草稿 spec 不能为空"))?);
             let draft_parsed: Value = cur_draft.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
             let name = input.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_chars(s, 120).to_string())
@@ -680,13 +702,11 @@ impl Store {
                 return Err(anyhow::anyhow!("INVALID_INPUT:内置模板为只读基准，不能发布新版本；请使用「另存为我的模板」"));
             }
             let force = input.force.unwrap_or(false);
-            if !force {
-                if let Some(exp) = input.expected_head_version {
-                    if exp != head_version {
+            if !force
+                && let Some(exp) = input.expected_head_version
+                    && exp != head_version {
                         return Err(anyhow::Error::new(workstation_domain::DomainError::VersionConflict { expected: exp, actual: head_version }));
                     }
-                }
-            }
             let draft_v: Value = cur_draft.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
             let spec_src = input.spec.clone()
                 .or_else(|| draft_v.get("spec").cloned().and_then(|v| serde_json::from_value(v).ok()))
@@ -874,11 +894,11 @@ impl Store {
                 .ok_or_else(|| RpcError::not_found(format!("模板版本 v{} 不存在", v)))?;
             spec_val = vv.get("spec").cloned().unwrap_or(Value::Null);
             layout_val = vv.get("layout").cloned().unwrap_or(Value::Null);
-        } else if spec_val.is_null() {
-            if let Some(d) = t.get("draft").filter(|d| !d.is_null()) {
-                spec_val = d.get("spec").cloned().unwrap_or(Value::Null);
-                layout_val = d.get("layout").cloned().unwrap_or(Value::Null);
-            }
+        } else if spec_val.is_null()
+            && let Some(d) = t.get("draft").filter(|d| !d.is_null())
+        {
+            spec_val = d.get("spec").cloned().unwrap_or(Value::Null);
+            layout_val = d.get("layout").cloned().unwrap_or(Value::Null);
         }
         let spec: WorkflowSpec = serde_json::from_value(spec_val)
             .map_err(|e| RpcError::internal(format!("源模板 spec 解析失败: {}", e)))?;
@@ -936,12 +956,11 @@ impl Store {
                 let spec: WorkflowSpec = serde_json::from_str(&sj).map_err(|e| anyhow::anyhow!("INTERNAL:模板版本 spec 解析失败: {}", e))?;
                 return Ok((spec, v));
             }
-            if head_version > 0 {
-                if let Some(sj) = pub_spec {
+            if head_version > 0
+                && let Some(sj) = pub_spec {
                     let spec: WorkflowSpec = serde_json::from_str(&sj).map_err(|e| anyhow::anyhow!("INTERNAL:模板发布 spec 解析失败: {}", e))?;
                     return Ok((spec, head_version));
                 }
-            }
             Err(anyhow::anyhow!("INVALID_INPUT:模板「{}」尚未发布任何版本，请先发布模板或在请求中显式传入 workflowSpec", name))
         }).await.map_err(crate::store::map_anyhow_err)
     }

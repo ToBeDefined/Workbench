@@ -53,6 +53,9 @@ impl Store {
                 }
                 Err(e) => {
                     st.connected.set(false);
+                    if st.last_conn_error.get().is_empty() {
+                        st.last_conn_error.set(e.to_string());
+                    }
                     if st.overview.get().missions.is_empty() {
                         st.set_notice(format!("连接 Server 失败: {e}"), "bad");
                     }

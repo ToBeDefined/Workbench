@@ -1,6 +1,6 @@
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde_json::Value;
-use workstation_protocol::event::{default_event_schema_version, EventEnvelope};
+use workstation_protocol::event::{EventEnvelope, default_event_schema_version};
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()

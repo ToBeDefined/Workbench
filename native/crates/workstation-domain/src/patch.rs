@@ -32,7 +32,7 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for FieldPatch<T> {
                         FieldPatch::Set { value: val }
                     }
                     other => {
-                        return Err(D::Error::custom(format!("未知 FieldPatch.op: {}", other)))
+                        return Err(D::Error::custom(format!("未知 FieldPatch.op: {}", other)));
                     }
                 }
             }

@@ -1,13 +1,13 @@
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use futures::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
-use workstation_server::{types::*, ServerConfig};
+use workstation_server::{ServerConfig, types::*};
 
 async fn recv_ws(
     ws: &mut tokio_tungstenite::WebSocketStream<
@@ -15,13 +15,12 @@ async fn recv_ws(
     >,
 ) -> Value {
     for _ in 0..50 {
-        if let Ok(Some(Ok(WsMsg::Text(t)))) =
-            tokio::time::timeout(Duration::from_secs(3), ws.next()).await
-        {
-            if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                if v.get("id").is_some() {
-                    return v;
-                }
+        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
+        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
+            if let Ok(v) = serde_json::from_str::<Value>(&t)
+                && v.get("id").is_some()
+            {
+                return v;
             }
         } else {
             break;
@@ -36,11 +35,15 @@ async fn drain_ws_nonblocking(
     >,
 ) -> Vec<Value> {
     let mut out = Vec::new();
-    while let Ok(Some(Ok(WsMsg::Text(t)))) =
-        tokio::time::timeout(Duration::from_millis(80), ws.next()).await
-    {
-        if let Ok(v) = serde_json::from_str::<Value>(&t) {
-            out.push(v);
+    loop {
+        let res = tokio::time::timeout(Duration::from_millis(80), ws.next()).await;
+        match res {
+            Ok(Some(Ok(WsMsg::Text(t)))) => {
+                if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                    out.push(v);
+                }
+            }
+            _ => break,
         }
     }
     out
@@ -425,18 +428,14 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     while !set.contains(&target_last) && std::time::Instant::now() < deadline2 {
         if let Ok(Some(p)) =
             tokio::time::timeout(Duration::from_millis(500), pipe.next_push()).await
+            && p.get("channel") == Some(&json!("replay-ch"))
+            && let Some(seq) = p
+                .get("data")
+                .and_then(|d| d.get("seq"))
+                .and_then(Value::as_i64)
+            && set.insert(seq)
         {
-            if p.get("channel") == Some(&json!("replay-ch")) {
-                if let Some(seq) = p
-                    .get("data")
-                    .and_then(|d| d.get("seq"))
-                    .and_then(Value::as_i64)
-                {
-                    if set.insert(seq) {
-                        received.push(seq);
-                    }
-                }
-            }
+            received.push(seq);
         }
     }
     assert!(
@@ -728,7 +727,13 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    assert_eq!(final_status, "done", "task must reach done via independent verify after gates resolved; resolved gates = {}; last mission = {}", resolved_count, serde_json::to_string_pretty(&last_mission).unwrap());
+    assert_eq!(
+        final_status,
+        "done",
+        "task must reach done via independent verify after gates resolved; resolved gates = {}; last mission = {}",
+        resolved_count,
+        serde_json::to_string_pretty(&last_mission).unwrap()
+    );
     assert_eq!(
         resolved_count, 3,
         "expected exactly 3 human gates (git push perm, protected write, outside write)"
@@ -737,7 +742,11 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
     let raw = std::fs::read_to_string(repo.join(".acp-flow-result.json"))
         .expect(".acp-flow-result.json written by fake ACP agent");
     let v: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(v["chosen"], "cancel-opt", "reject_once on ACP Gate must map to exact Cancel optionId 'cancel-opt' (not allow-opt!): {}", raw);
+    assert_eq!(
+        v["chosen"], "cancel-opt",
+        "reject_once on ACP Gate must map to exact Cancel optionId 'cancel-opt' (not allow-opt!): {}",
+        raw
+    );
     assert_eq!(
         v["readOutDenied"], true,
         "fs/read_text_file outside workspace must return JSON-RPC error: {}",
@@ -945,21 +954,20 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         while !(saw_stream_topic && saw_domain_event) && std::time::Instant::now() < deadline {
             if let Ok(Some(Ok(WsMsg::Text(t)))) =
                 tokio::time::timeout(Duration::from_millis(250), ws.next()).await
+                && let Ok(v) = serde_json::from_str::<Value>(&t)
             {
-                if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                    if v.get("channel") == Some(&json!("workstation_hub_push")) {
-                        let d = &v["data"];
-                        if d.get("_topic") == Some(&json!("task_stream:task_live_1"))
-                            && d.get("kind") == Some(&json!("text_delta"))
-                            && d.get("text") == Some(&json!("hello remote"))
-                        {
-                            saw_stream_topic = true;
-                        }
-                    } else if v.get("channel") == Some(&json!("workstation_domain_events"))
-                        && v["data"].get("seq").and_then(Value::as_i64).is_some()
+                if v.get("channel") == Some(&json!("workstation_hub_push")) {
+                    let d = &v["data"];
+                    if d.get("_topic") == Some(&json!("task_stream:task_live_1"))
+                        && d.get("kind") == Some(&json!("text_delta"))
+                        && d.get("text") == Some(&json!("hello remote"))
                     {
-                        saw_domain_event = true;
+                        saw_stream_topic = true;
                     }
+                } else if v.get("channel") == Some(&json!("workstation_domain_events"))
+                    && v["data"].get("seq").and_then(Value::as_i64).is_some()
+                {
+                    saw_domain_event = true;
                 }
             }
         }

@@ -1,6 +1,6 @@
 use crate::drivers;
 use crate::gitlab::GitlabClient;
-use crate::hub::{has_scope, Hub};
+use crate::hub::{Hub, has_scope};
 use crate::ndjson::{response_err, response_err_rpc, response_ok};
 use crate::read_model;
 use crate::store::Store;
@@ -9,13 +9,12 @@ use crate::types::*;
 use crate::{AppState, ServerConfig};
 use futures::{SinkExt, StreamExt};
 use parking_lot::Mutex as StdMutex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -212,12 +211,36 @@ impl WireWrite for WsW {
     }
 }
 
+struct EventSubState {
+    last_seq: i64,
+    /// While `Some(buf)`, initial DB catchup is still running; the live forwarder
+    /// buffers matching events here instead of advancing `last_seq` or sending out
+    /// of order. Once catchup finishes and `buf` is drained, this becomes `None`.
+    pending: Option<Vec<(i64, Value)>>,
+}
+
+impl EventSubState {
+    fn new_buffering(after_seq: i64) -> Arc<StdMutex<Self>> {
+        Arc::new(StdMutex::new(Self {
+            last_seq: after_seq,
+            pending: Some(Vec::new()),
+        }))
+    }
+
+    fn new_inactive() -> Arc<StdMutex<Self>> {
+        Arc::new(StdMutex::new(Self {
+            last_seq: 0,
+            pending: None,
+        }))
+    }
+}
+
 struct SubSpec {
     channel: String,
     kind: String, // "events" | "topic"
     topic: String,
     task_id: Option<String>,
-    last_seq: Arc<AtomicI64>,
+    ev_state: Arc<StdMutex<EventSubState>>,
 }
 
 pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> {
@@ -322,10 +345,14 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
             || bind.starts_with("localhost:");
         let has_tls = config.tls_cert.is_some() && config.tls_key.is_some();
         if !is_loopback && (!has_tls || !config.remote_enabled) {
-            return Err(anyhow::anyhow!("refusing non-loopback bind: requires both TLS cert/key and remote_enabled=true (fail-closed)"));
+            return Err(anyhow::anyhow!(
+                "refusing non-loopback bind: requires both TLS cert/key and remote_enabled=true (fail-closed)"
+            ));
         }
         if is_loopback && !has_tls && !config.wss_plain_loopback {
-            return Err(anyhow::anyhow!("refusing plain loopback WS because wss_plain_loopback=false (pass TLS or enable explicitly)"));
+            return Err(anyhow::anyhow!(
+                "refusing plain loopback WS because wss_plain_loopback=false (pass TLS or enable explicitly)"
+            ));
         }
         let listener = TcpListener::bind(bind).await?;
         let actual = listener.local_addr()?;
@@ -493,7 +520,7 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
         let mut push_rx = state.hub.push_tx.subscribe();
         let mut stop_c = stop_rx.clone();
         tokio::spawn(async move {
-            loop {
+            'fwd: loop {
                 tokio::select! {
                     _ = stop_c.changed() => { if *stop_c.borrow() { break; } }
                     ev_res = ev_rx.recv() => {
@@ -502,14 +529,27 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                             "seq": ev.seq, "taskSeq": ev.task_seq, "taskId": ev.task_id, "runId": ev.run_id,
                             "type": ev.kind, "kind": ev.kind, "eventType": ev.kind, "ts": ev.ts, "payload": ev.payload
                         });
-                        let targets: Vec<(String, Arc<AtomicI64>)> = {
+                        let targets: Vec<(String, Arc<StdMutex<EventSubState>>)> = {
                             let map = subs_c.lock();
-                            map.values().filter(|s| s.kind == "events" && s.task_id.as_ref().map(|t| t == ev.task_id.as_ref().unwrap_or(&String::new())).unwrap_or(true)).map(|s| (s.channel.clone(), s.last_seq.clone())).collect()
+                            map.values().filter(|s| s.kind == "events" && s.task_id.as_ref().map(|t| t == ev.task_id.as_ref().unwrap_or(&String::new())).unwrap_or(true)).map(|s| (s.channel.clone(), s.ev_state.clone())).collect()
                         };
-                        for (ch, last) in targets {
-                            let prev = last.fetch_max(ev.seq, Ordering::SeqCst);
-                            if ev.seq > prev {
-                                let _ = out_c.try_send(crate::ndjson::notification(&ch, data.clone()));
+                        let mut to_send: Vec<Value> = Vec::new();
+                        for (ch, st) in targets {
+                            let mut guard = st.lock();
+                            let last = guard.last_seq;
+                            if let Some(ref mut pending) = guard.pending {
+                                if ev.seq > last {
+                                    pending.push((ev.seq, data.clone()));
+                                }
+                            } else if ev.seq > last {
+                                guard.last_seq = ev.seq;
+                                to_send.push(crate::ndjson::notification(&ch, data.clone()));
+                            }
+                        }
+                        for frame in to_send {
+                            tokio::select! {
+                                _ = stop_c.changed() => { if *stop_c.borrow() { break 'fwd; } }
+                                res = out_c.send(frame) => { if res.is_err() { break 'fwd; } }
                             }
                         }
                     }
@@ -913,13 +953,13 @@ pub async fn invoke_method(
                 .get("taskId")
                 .and_then(Value::as_str)
                 .map(|s| s.to_string());
-            if tid.is_none() {
-                if let Some(th) = params.get("threadId").and_then(Value::as_str) {
-                    if let Ok(Some(t)) = state.store.get_task_by_thread(th).await {
-                        tid = Some(t.id);
-                    } else if let Ok(Some(t)) = state.store.get_task(th).await {
-                        tid = Some(t.id);
-                    }
+            if tid.is_none()
+                && let Some(th) = params.get("threadId").and_then(Value::as_str)
+            {
+                if let Ok(Some(t)) = state.store.get_task_by_thread(th).await {
+                    tid = Some(t.id);
+                } else if let Ok(Some(t)) = state.store.get_task(th).await {
+                    tid = Some(t.id);
                 }
             }
             let after = params
@@ -1301,9 +1341,11 @@ pub async fn invoke_method(
         }
         "mobile.devices" => {
             need_scope(auth, "local:read")?;
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
             Ok(crate::mobile::list_mobile_devices(
                 &state.store,
                 params.get("platform").and_then(Value::as_str),
+                &tools,
             )
             .await)
         }
@@ -1380,6 +1422,7 @@ pub async fn invoke_method(
                 .unwrap_or_else(|| ".".into());
             let run_task_id = tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
             let st_c = state.store.clone();
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
             let cwd_p = std::path::PathBuf::from(cwd_str);
             if params
                 .get("background")
@@ -1388,13 +1431,16 @@ pub async fn invoke_method(
             {
                 let bg_tid = run_task_id.clone();
                 tokio::spawn(async move {
-                    let r = crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec).await;
+                    let r =
+                        crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec, &tools)
+                            .await;
                     st_c.record_mobile_adhoc_done(&bg_tid, r.passed).await.ok();
                 });
                 Ok(json!({ "started": true, "taskId": run_task_id }))
             } else {
                 let r =
-                    crate::mobile::run_mobile_verify(&st_c, &run_task_id, &cwd_p, &m_spec).await;
+                    crate::mobile::run_mobile_verify(&st_c, &run_task_id, &cwd_p, &m_spec, &tools)
+                        .await;
                 Ok(crate::mobile::to_value(&r))
             }
         }
@@ -1404,7 +1450,8 @@ pub async fn invoke_method(
                 .get("deviceKey")
                 .and_then(Value::as_str)
                 .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-            Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk).await? }))
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk, &tools).await? }))
         }
         "mobile.shutdown" => {
             need_scope(auth, "local:control")?;
@@ -1412,7 +1459,8 @@ pub async fn invoke_method(
                 .get("deviceKey")
                 .and_then(Value::as_str)
                 .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-            Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk).await? }))
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk, &tools).await? }))
         }
         "workflow.nodes" => {
             need_scope(auth, "local:read")?;
@@ -1969,20 +2017,28 @@ async fn resolve_task_for_context(state: &Arc<AppState>, params: &Value) -> RpcR
 async fn replay_events_catchup(
     state: &Arc<AppState>,
     task_filter: &Option<String>,
-    last_seq: &Arc<AtomicI64>,
+    ev_state: &Arc<StdMutex<EventSubState>>,
     channel: &str,
     out_tx: &mpsc::Sender<Value>,
 ) -> RpcResult<()> {
     loop {
-        let from_seq = last_seq.load(Ordering::SeqCst);
+        let from_seq = ev_state.lock().last_seq;
         let batch = state
             .store
             .events_after(task_filter.clone(), from_seq, 500)
             .await?;
         let batch_len = batch.len();
         for ev in batch {
-            let prev = last_seq.fetch_max(ev.seq, Ordering::SeqCst);
-            if ev.seq > prev {
+            let should_send = {
+                let mut guard = ev_state.lock();
+                if ev.seq > guard.last_seq {
+                    guard.last_seq = ev.seq;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_send {
                 let frame = json!({ "seq": ev.seq, "taskSeq": ev.task_seq, "taskId": ev.task_id, "type": ev.kind, "ts": ev.ts, "payload": ev.payload });
                 out_tx
                     .send(crate::ndjson::notification(channel, frame))
@@ -1995,6 +2051,44 @@ async fn replay_events_catchup(
         }
     }
     Ok(())
+}
+
+async fn drain_pending_and_activate_live(
+    ev_state: &Arc<StdMutex<EventSubState>>,
+    channel: &str,
+    out_tx: &mpsc::Sender<Value>,
+) -> RpcResult<()> {
+    loop {
+        let mut drained = {
+            let mut guard = ev_state.lock();
+            match guard.pending.as_mut() {
+                Some(buf) if !buf.is_empty() => std::mem::take(buf),
+                Some(_) => {
+                    guard.pending = None;
+                    return Ok(());
+                }
+                None => return Ok(()),
+            }
+        };
+        drained.sort_by_key(|(seq, _)| *seq);
+        for (seq, data) in drained {
+            let should_send = {
+                let mut guard = ev_state.lock();
+                if seq > guard.last_seq {
+                    guard.last_seq = seq;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_send {
+                out_tx
+                    .send(crate::ndjson::notification(channel, data))
+                    .await
+                    .map_err(|_| RpcError::internal("client channel closed during live handoff"))?;
+            }
+        }
+    }
 }
 
 async fn handle_bridge_local(
@@ -2071,16 +2165,17 @@ async fn handle_bridge_local(
                     .await;
             }
 
-            let last_seq = Arc::new(AtomicI64::new(after_seq));
+            let ev_state = EventSubState::new_buffering(after_seq);
             if core_method == "events.subscribe" {
                 need_scope(auth, "local:read")?;
                 let task_filter = base_params
                     .get("taskId")
                     .and_then(Value::as_str)
                     .map(|s| s.to_string());
-                // 1) Catch up from afterSeq to present without a subscription row (no concurrent forwarder on this channel).
-                replay_events_catchup(state, &task_filter, &last_seq, &channel, out_tx).await?;
-                // 2) Register subscription sharing the same atomic last_seq cursor (forwarder dedups via fetch_max).
+                // 1) Catch up bulk historical backlog before registering in `subs`.
+                replay_events_catchup(state, &task_filter, &ev_state, &channel, out_tx).await?;
+                // 2) Register subscription in buffering mode so the live forwarder captures newly
+                //    broadcast events without advancing `last_seq` past un-replayed DB rows.
                 subs.lock().insert(
                     sub_key.clone(),
                     SubSpec {
@@ -2088,11 +2183,19 @@ async fn handle_bridge_local(
                         kind: "events".into(),
                         topic: "events".into(),
                         task_id: task_filter.clone(),
-                        last_seq: last_seq.clone(),
+                        ev_state: ev_state.clone(),
                     },
                 );
-                // 3) Drain any events committed during step 2's handoff; duplicates suppressed atomically by fetch_max.
-                replay_events_catchup(state, &task_filter, &last_seq, &channel, out_tx).await?;
+                // 3) Replay any events committed between steps 1 and 2, then drain buffered live events and switch to live mode.
+                let handoff_res = async {
+                    replay_events_catchup(state, &task_filter, &ev_state, &channel, out_tx).await?;
+                    drain_pending_and_activate_live(&ev_state, &channel, out_tx).await
+                }
+                .await;
+                if let Err(e) = handoff_res {
+                    subs.lock().remove(&sub_key);
+                    return Err(e);
+                }
             } else {
                 let topic_f = base_params
                     .get("topic")
@@ -2107,7 +2210,7 @@ async fn handle_bridge_local(
                         kind: "topic".into(),
                         topic: topic_f,
                         task_id: None,
-                        last_seq: Arc::new(AtomicI64::new(0)),
+                        ev_state: EventSubState::new_inactive(),
                     },
                 );
                 return Ok(
@@ -2181,7 +2284,7 @@ async fn handle_generic_subscribe(
                 kind: "topic".into(),
                 topic: topic.clone(),
                 task_id: None,
-                last_seq: Arc::new(AtomicI64::new(0)),
+                ev_state: EventSubState::new_inactive(),
             },
         );
         // Immediate initial snapshot push
@@ -2213,8 +2316,8 @@ async fn handle_generic_subscribe(
         .and_then(Value::as_str)
         .map(|s| s.to_string());
     let after = params.get("afterSeq").and_then(Value::as_i64).unwrap_or(0);
-    let last_seq = Arc::new(AtomicI64::new(after));
-    replay_events_catchup(state, &task_id, &last_seq, &channel, out_tx).await?;
+    let ev_state = EventSubState::new_buffering(after);
+    replay_events_catchup(state, &task_id, &ev_state, &channel, out_tx).await?;
     subs.lock().insert(
         sub_id.clone(),
         SubSpec {
@@ -2222,10 +2325,18 @@ async fn handle_generic_subscribe(
             kind: "events".into(),
             topic: "events".into(),
             task_id: task_id.clone(),
-            last_seq: last_seq.clone(),
+            ev_state: ev_state.clone(),
         },
     );
-    replay_events_catchup(state, &task_id, &last_seq, &channel, out_tx).await?;
+    let handoff_res = async {
+        replay_events_catchup(state, &task_id, &ev_state, &channel, out_tx).await?;
+        drain_pending_and_activate_live(&ev_state, &channel, out_tx).await
+    }
+    .await;
+    if let Err(e) = handoff_res {
+        subs.lock().remove(&sub_id);
+        return Err(e);
+    }
     Ok(json!({ "subscriptionId": sub_id, "subscribed": true }))
 }
 
@@ -2257,12 +2368,13 @@ async fn handle_workstation_launch(state: &Arc<AppState>, params: &Value) -> Rpc
     }
 
     // Auto-detect verify commands if empty for autonomy mode
-    if req.verify_commands.is_empty() && mode != "session" {
-        if let Some(cwd) = &req.cwd {
-            let detected = crate::verify::detect_verify_commands(Path::new(cwd));
-            if !detected.is_empty() {
-                req.verify_commands = detected;
-            }
+    if req.verify_commands.is_empty()
+        && mode != "session"
+        && let Some(cwd) = &req.cwd
+    {
+        let detected = crate::verify::detect_verify_commands(Path::new(cwd));
+        if !detected.is_empty() {
+            req.verify_commands = detected;
         }
     }
     // Protect script files referenced in verify commands (root verify.sh, scripts/*.py, Makefile, etc.)
@@ -2342,71 +2454,70 @@ async fn handle_workstation_launch(state: &Arc<AppState>, params: &Value) -> Rpc
     }
     let mut launch_preflight = Value::Null;
     if mode == "workflow" {
-        if let Some(ws_val) = &req.workflow_spec {
-            if let Ok(wspec) =
+        if let Some(ws_val) = &req.workflow_spec
+            && let Ok(wspec) =
                 serde_json::from_value::<crate::workflow::WorkflowSpec>(ws_val.clone())
-            {
-                let init_layout = match &req.workflow_layout {
-                    Some(l) => crate::workflow_templates::complete_layout(Some(l), &wspec),
-                    None => crate::workflow_templates::complete_layout(None, &wspec),
-                };
+        {
+            let init_layout = match &req.workflow_layout {
+                Some(l) => crate::workflow_templates::complete_layout(Some(l), &wspec),
+                None => crate::workflow_templates::complete_layout(None, &wspec),
+            };
+            state
+                .store
+                .set_task_workflow_origin_and_layout(
+                    &task.id,
+                    src_tpl_id.as_deref(),
+                    src_tpl_ver,
+                    Some(&init_layout),
+                )
+                .await?;
+            for n in &wspec.nodes {
                 state
                     .store
-                    .set_task_workflow_origin_and_layout(
+                    .upsert_workflow_node(
                         &task.id,
-                        src_tpl_id.as_deref(),
-                        src_tpl_ver,
-                        Some(&init_layout),
+                        &n.id,
+                        &n.title,
+                        &n.kind,
+                        "pending",
+                        None,
+                        "",
+                        Some(0),
                     )
-                    .await?;
-                for n in &wspec.nodes {
-                    state
-                        .store
-                        .upsert_workflow_node(
-                            &task.id,
-                            &n.id,
-                            &n.title,
-                            &n.kind,
-                            "pending",
-                            None,
-                            "",
-                            Some(0),
-                        )
-                        .await
-                        .ok();
-                }
-                state
-                    .store
-                    .record_initial_workflow_graph_version(
-                        &task.id,
-                        &wspec,
-                        "launch",
-                        if src_tpl_id.is_some() {
-                            "从模板/蓝图实例化初始图"
-                        } else {
-                            "初始工作流拓扑"
-                        },
-                    )
-                    .await?;
-                let detected = req
-                    .cwd
-                    .as_deref()
-                    .map(|c| crate::verify::detect_verify_commands(Path::new(c)))
-                    .unwrap_or_default();
-                launch_preflight =
-                    serde_json::to_value(crate::workflow_validate::validate_workflow_spec(
-                        &wspec,
-                        &crate::workflow_validate::ValidateContext {
-                            mode: "instance".into(),
-                            base_cwd: req.cwd.clone(),
-                            verify_commands: req.verify_commands.clone(),
-                            detected_commands: detected,
-                            has_parent_mobile: req.mobile.is_some()
-                                || wspec.nodes.iter().any(|n| n.mobile.is_some()),
-                        },
-                    ))
-                    .unwrap_or(Value::Null);
+                    .await
+                    .ok();
             }
+            state
+                .store
+                .record_initial_workflow_graph_version(
+                    &task.id,
+                    &wspec,
+                    "launch",
+                    if src_tpl_id.is_some() {
+                        "从模板/蓝图实例化初始图"
+                    } else {
+                        "初始工作流拓扑"
+                    },
+                )
+                .await?;
+            let detected = req
+                .cwd
+                .as_deref()
+                .map(|c| crate::verify::detect_verify_commands(Path::new(c)))
+                .unwrap_or_default();
+            launch_preflight =
+                serde_json::to_value(crate::workflow_validate::validate_workflow_spec(
+                    &wspec,
+                    &crate::workflow_validate::ValidateContext {
+                        mode: "instance".into(),
+                        base_cwd: req.cwd.clone(),
+                        verify_commands: req.verify_commands.clone(),
+                        detected_commands: detected,
+                        has_parent_mobile: req.mobile.is_some()
+                            || wspec.nodes.iter().any(|n| n.mobile.is_some()),
+                    },
+                ))
+                .unwrap_or(Value::Null);
         }
         if let Some(tid) = &src_tpl_id {
             state.store.touch_template_used(tid).await;

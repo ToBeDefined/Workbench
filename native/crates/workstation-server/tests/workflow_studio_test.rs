@@ -2,14 +2,14 @@
 //! applySpec atomic graph replacement, snapshots/history/idempotency, engine autoRetry/onFailure,
 //! approval gate nodes, steer directive retention, anti-bloat invariants, and workstation CLI).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use workstation_server::rpc_pipe::RpcPipe;
-use workstation_server::server::{start_server, ServerHandle};
-use workstation_server::types::*;
 use workstation_server::ServerConfig;
+use workstation_server::rpc_pipe::RpcPipe;
+use workstation_server::server::{ServerHandle, start_server};
+use workstation_server::types::*;
 
 const FAKE_OMP_PY: &str = r##"#!/usr/bin/env python3
 import sys, json, os, time
@@ -221,16 +221,15 @@ impl Env {
             h.shutdown().await;
         }
         for p in self.read_prompts() {
-            if let Some(pid) = p.get("pid").and_then(Value::as_i64) {
-                if let Ok(out) = std::process::Command::new("/bin/ps")
+            if let Some(pid) = p.get("pid").and_then(Value::as_i64)
+                && let Ok(out) = std::process::Command::new("/bin/ps")
                     .args(["-p", &pid.to_string(), "-o", "command="])
                     .output()
-                {
-                    let cmd = String::from_utf8_lossy(&out.stdout);
-                    if cmd.contains("fake_omp.py") {
-                        unsafe {
-                            libc::kill(pid as i32, libc::SIGKILL);
-                        }
+            {
+                let cmd = String::from_utf8_lossy(&out.stdout);
+                if cmd.contains("fake_omp.py") {
+                    unsafe {
+                        libc::kill(pid as i32, libc::SIGKILL);
                     }
                 }
             }
@@ -772,15 +771,16 @@ async fn apply_spec_cas_running_guards_and_graph_version_retention_and_tombstone
 
     // Unknown dangling dep that is NOT a removed node must be rejected (never silently dropped).
     let ghost_spec = json!({ "nodes": [{ "id": "only", "title": "唯一", "kind": "command", "command": "true", "dependsOn": ["ghost_xyz"] }] });
-    assert!(env
-        .rpc
-        .request(
-            "workflow.applySpec",
-            json!({ "taskId": tid, "spec": ghost_spec, "start": false }),
-            10_000
-        )
-        .await
-        .is_err());
+    assert!(
+        env.rpc
+            .request(
+                "workflow.applySpec",
+                json!({ "taskId": tid, "spec": ghost_spec, "start": false }),
+                10_000
+            )
+            .await
+            .is_err()
+    );
 
     // Start workflow via applySpec identical spec with start=true (supervisor starts loop from pending rows; no-op does NOT bump graphVersion).
     let cur_spec = env.req("workflow.getGraph", json!({ "taskId": tid })).await["spec"].clone();
@@ -1313,11 +1313,13 @@ async fn workstation_cli_template_and_workflow_apply_history_commands() {
         "--category".into(),
         "ios".into(),
     ]);
-    assert!(tpls["templates"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|t| t["id"] == "wft-builtin-ios-feature"));
+    assert!(
+        tpls["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == "wft-builtin-ios-feature")
+    );
 
     let spec_file = env.tmp.path().join("cli_spec.json");
     std::fs::write(&spec_file, serde_json::to_string(&json!({
@@ -1365,11 +1367,13 @@ async fn workstation_cli_template_and_workflow_apply_history_commands() {
         "--task".into(),
         task_id.clone(),
     ]);
-    assert!(g["versions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|v| v["graphVersion"] == 1));
+    assert!(
+        g["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["graphVersion"] == 1)
+    );
 
     std::fs::write(&spec_file, serde_json::to_string(&json!({
         "nodes": [

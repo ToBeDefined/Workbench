@@ -1,11 +1,11 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use workstation_log_digest::{digest_text, DigestLimits};
+use workstation_log_digest::{DigestLimits, digest_text};
 
 pub const VERIFY_TIMEOUT_MS: u64 = 10 * 60_000;
 const MAX_CAPTURE_BYTES: usize = 2 * 1024 * 1024;
@@ -36,48 +36,47 @@ pub fn detect_verify_commands(cwd: &Path) -> Vec<String> {
     if cwd.join("go.mod").is_file() {
         push("go test ./...".to_string());
     }
-    if cwd.join("package.json").is_file() {
-        if let Ok(txt) = std::fs::read_to_string(cwd.join("package.json")) {
-            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
-                if let Some(t) = v
-                    .get("scripts")
-                    .and_then(|s| s.get("test"))
-                    .and_then(Value::as_str)
-                {
-                    if !t.contains("no test specified") {
-                        if cwd.join("pnpm-lock.yaml").exists() {
-                            push("pnpm test".to_string());
-                        } else if cwd.join("yarn.lock").exists() {
-                            push("yarn test".to_string());
-                        } else {
-                            push("npm test".to_string());
-                        }
-                    }
-                }
-            }
+    if cwd.join("package.json").is_file()
+        && let Ok(txt) = std::fs::read_to_string(cwd.join("package.json"))
+        && let Ok(v) = serde_json::from_str::<Value>(&txt)
+        && let Some(t) = v
+            .get("scripts")
+            .and_then(|s| s.get("test"))
+            .and_then(Value::as_str)
+        && !t.contains("no test specified")
+    {
+        if cwd.join("pnpm-lock.yaml").exists() {
+            push("pnpm test".to_string());
+        } else if cwd.join("yarn.lock").exists() {
+            push("yarn test".to_string());
+        } else {
+            push("npm test".to_string());
         }
     }
     if cwd.join("gradlew").exists() {
         push("./gradlew testDebugUnitTest".to_string());
     }
-    if !cwd.join("Package.swift").is_file() {
-        if let Ok(rd) = std::fs::read_dir(cwd) {
-            let mut xcode_name: Option<String> = None;
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if let Some(stem) = name.strip_suffix(".xcworkspace") {
-                    xcode_name = Some(stem.to_string());
-                    break;
-                }
-                if xcode_name.is_none() {
-                    if let Some(stem) = name.strip_suffix(".xcodeproj") {
-                        xcode_name = Some(stem.to_string());
-                    }
-                }
+    if !cwd.join("Package.swift").is_file()
+        && let Ok(rd) = std::fs::read_dir(cwd)
+    {
+        let mut xcode_name: Option<String> = None;
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Some(stem) = name.strip_suffix(".xcworkspace") {
+                xcode_name = Some(stem.to_string());
+                break;
             }
-            if let Some(scheme) = xcode_name {
-                push(format!("xcodebuild build -scheme {} -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO", scheme));
+            if xcode_name.is_none()
+                && let Some(stem) = name.strip_suffix(".xcodeproj")
+            {
+                xcode_name = Some(stem.to_string());
             }
+        }
+        if let Some(scheme) = xcode_name {
+            push(format!(
+                "xcodebuild build -scheme {} -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO",
+                scheme
+            ));
         }
     }
     if cwd.join("verify.sh").is_file() {

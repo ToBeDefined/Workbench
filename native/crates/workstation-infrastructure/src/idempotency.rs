@@ -1,5 +1,5 @@
 use crate::db::Db;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use std::sync::Arc;
 use workstation_application::{BoxFuture, IdempotencyRepository};
 

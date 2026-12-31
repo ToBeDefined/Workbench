@@ -1,7 +1,7 @@
 use crate::db::Db;
 use crate::outbox::emit_event_tx;
-use rusqlite::{params, OptionalExtension};
-use serde_json::{json, Value};
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use workstation_application::{
@@ -28,12 +28,11 @@ pub fn map_sql_err(e: rusqlite::Error) -> AppError {
 }
 
 pub fn map_sql_err_ref(e: &rusqlite::Error) -> AppError {
-    if let rusqlite::Error::SqliteFailure(code, _) = e {
-        if code.code == rusqlite::ErrorCode::DatabaseBusy
-            || code.code == rusqlite::ErrorCode::DatabaseLocked
-        {
-            return AppError::Domain(DomainError::StorageBusy { backoff_ms: 200 });
-        }
+    if let rusqlite::Error::SqliteFailure(code, _) = e
+        && (code.code == rusqlite::ErrorCode::DatabaseBusy
+            || code.code == rusqlite::ErrorCode::DatabaseLocked)
+    {
+        return AppError::Domain(DomainError::StorageBusy { backoff_ms: 200 });
     }
     AppError::infra("INTERNAL_ERROR", "数据库读写失败", false)
 }
@@ -209,10 +208,10 @@ impl<'t> UnitOfWorkTx for SqliteTx<'t> {
         if graph_version == current_version {
             let (spec_js, _): (Option<String>, Option<String>) =
                 self.load_spec_and_layout(task_id)?;
-            if let Some(s) = spec_js {
-                if let Ok(v) = serde_json::from_str::<Value>(&s) {
-                    return Ok(Some(v));
-                }
+            if let Some(s) = spec_js
+                && let Ok(v) = serde_json::from_str::<Value>(&s)
+            {
+                return Ok(Some(v));
             }
         }
         let js: Option<String> = self.tx.query_row(

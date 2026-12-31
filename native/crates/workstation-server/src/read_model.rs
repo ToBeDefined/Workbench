@@ -1,6 +1,6 @@
-use crate::types::*;
 use crate::AppState;
-use serde_json::{json, Value};
+use crate::types::*;
+use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -169,10 +169,10 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         })
     }).collect();
 
-    if let Some(first) = runs.first_mut() {
-        if let Some(v0) = vers.first() {
-            first.verification = Some(json!({ "status": v0.status, "treeHash": v0.tree_hash }));
-        }
+    if let Some(first) = runs.first_mut()
+        && let Some(v0) = vers.first()
+    {
+        first.verification = Some(json!({ "status": v0.status, "treeHash": v0.tree_hash }));
     }
 
     let runs_json: Vec<Value> = runs
