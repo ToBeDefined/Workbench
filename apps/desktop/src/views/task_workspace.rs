@@ -233,7 +233,7 @@ fn workspace_header(st: Store) -> View {
                             k::BtnKind::Secondary,
                             "btn-task-diff-window",
                             move || {
-                                st_diff_win.diff_window_open.set(true);
+                                st_diff_win.open_diff_window();
                             },
                         ))
                         .child(k::btn_small(
@@ -668,7 +668,7 @@ fn changes_tab(st: Store) -> View {
         st.diff_all_files,
         st.diff_layout,
         move || st_refresh.load_diff(),
-        Some(|s: Store| s.diff_window_open.set(true)),
+        Some(|s: Store| s.open_diff_window()),
         st,
         "local-",
         true,

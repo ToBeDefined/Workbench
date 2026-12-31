@@ -14,6 +14,83 @@ pub const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 pub type StatusCallback = Arc<dyn Fn(bool) + Send + Sync>;
 pub type PushCallback = Arc<dyn Fn(String, Value) + Send + Sync>;
 pub type ErrorCallback = Arc<dyn Fn(String) + Send + Sync>;
+pub type LifecycleCallback = Arc<dyn Fn(ConnectionEvent) + Send + Sync>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionEvent {
+    Connecting,
+    Connected { scopes: Vec<String> },
+    Failed { error: String },
+    Disconnected { reason: Option<String> },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WsHeartbeatConfig {
+    pub ping_interval: Duration,
+    pub pong_timeout: Duration,
+}
+
+impl Default for WsHeartbeatConfig {
+    fn default() -> Self {
+        Self {
+            ping_interval: Duration::from_secs(25),
+            pong_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+/// Redact raw bearer tokens, JWT-like strings, and private key markers from UI-facing connection errors.
+pub fn sanitize_connection_error(raw: &str, token: &str) -> String {
+    let mut out = raw.to_string();
+    let trimmed_tok = token.trim();
+    if !trimmed_tok.is_empty() && out.contains(trimmed_tok) {
+        out = out.replace(trimmed_tok, "[REDACTED]");
+    }
+    if out.contains("-----BEGIN") && out.contains("PRIVATE KEY") {
+        return "TLS/DPoP 密钥配置错误（敏感内容已隐藏）".to_string();
+    }
+    // Redact `Bearer <secret>` or `"token":"<secret>"` patterns if any appear.
+    for prefix in ["Bearer ", "bearer ", "\"token\":\""] {
+        while let Some(pos) = out.find(prefix) {
+            let start = pos + prefix.len();
+            let rest = &out[start..];
+            let end_rel = rest
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}' | ')'))
+                .unwrap_or(rest.len());
+            if rest[..end_rel].starts_with("[REDACTED]") {
+                break;
+            }
+            if end_rel == 0 {
+                break;
+            }
+            out.replace_range(start..start + end_rel, "[REDACTED]");
+        }
+    }
+    out
+}
+
+fn legacy_callbacks_to_lifecycle(
+    on_status: StatusCallback,
+    on_open: Arc<dyn Fn() + Send + Sync>,
+    on_error: ErrorCallback,
+) -> LifecycleCallback {
+    Arc::new(move |ev| match ev {
+        ConnectionEvent::Connecting => {}
+        ConnectionEvent::Connected { .. } => {
+            (on_status)(true);
+            let open_cb = Arc::clone(&on_open);
+            std::thread::spawn(move || {
+                open_cb();
+            });
+        }
+        ConnectionEvent::Failed { error } => {
+            (on_error)(error);
+        }
+        ConnectionEvent::Disconnected { .. } => {
+            (on_status)(false);
+        }
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct RpcError {
@@ -129,10 +206,8 @@ struct UdsInner {
     connected: AtomicBool,
     closed: AtomicBool,
     last_error: Mutex<String>,
-    on_status: StatusCallback,
+    on_lifecycle: LifecycleCallback,
     on_push: PushCallback,
-    on_open: Arc<dyn Fn() + Send + Sync>,
-    on_error: ErrorCallback,
 }
 
 pub struct UdsClient {
@@ -156,6 +231,15 @@ impl UdsClient {
         on_open: Arc<dyn Fn() + Send + Sync>,
         on_error: ErrorCallback,
     ) -> Arc<Self> {
+        let on_lifecycle = legacy_callbacks_to_lifecycle(on_status, on_open, on_error);
+        Self::new_with_lifecycle(socket_path, on_lifecycle, on_push)
+    }
+
+    pub fn new_with_lifecycle(
+        socket_path: impl Into<String>,
+        on_lifecycle: LifecycleCallback,
+        on_push: PushCallback,
+    ) -> Arc<Self> {
         let inner = Arc::new(UdsInner {
             socket_path: socket_path.into(),
             writer: Mutex::new(None),
@@ -165,10 +249,8 @@ impl UdsClient {
             connected: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             last_error: Mutex::new(String::new()),
-            on_status,
+            on_lifecycle,
             on_push,
-            on_open,
-            on_error,
         });
         let client = Arc::new(Self { inner });
         client.start_lifecycle();
@@ -202,6 +284,7 @@ impl UdsClient {
                         if inner.closed.load(Ordering::SeqCst) {
                             break;
                         }
+                        (inner.on_lifecycle)(ConnectionEvent::Connecting);
                         match UnixStream::connect(&inner.socket_path) {
                             Ok(stream) => {
                                 backoff = Duration::from_millis(200);
@@ -210,9 +293,12 @@ impl UdsClient {
                             }
                             Err(e) => {
                                 if !inner.closed.load(Ordering::SeqCst) {
-                                    let msg = format!("UDS 连接失败 ({}): {e}", inner.socket_path);
+                                    let msg = sanitize_connection_error(
+                                        &format!("UDS 连接失败 ({}): {e}", inner.socket_path),
+                                        "",
+                                    );
                                     *inner.last_error.lock().unwrap() = msg.clone();
-                                    (inner.on_error)(msg);
+                                    (inner.on_lifecycle)(ConnectionEvent::Failed { error: msg });
                                 }
                                 drop(inner);
                             }
@@ -270,7 +356,9 @@ impl UdsInner {
             .drain()
             .map(|(_, ch)| ch)
             .collect();
-        (self.on_status)(false);
+        (self.on_lifecycle)(ConnectionEvent::Disconnected {
+            reason: Some("UDS 连接已断开".to_string()),
+        });
         for ch in pend {
             let _ = ch.send(Err(RpcError::new("BRIDGE_EXIT", "连接已断开")));
         }
@@ -291,7 +379,6 @@ impl UdsInner {
         }
         self.connected.store(true, Ordering::SeqCst);
         self.last_error.lock().unwrap().clear();
-        (self.on_status)(true);
 
         let me = Arc::clone(self);
         std::thread::Builder::new()
@@ -329,13 +416,15 @@ impl UdsInner {
             })
             .ok();
 
-        let open_cb = Arc::clone(&self.on_open);
-        std::thread::spawn(move || {
-            open_cb();
-        });
+        if !self.closed.load(Ordering::SeqCst) {
+            (self.on_lifecycle)(ConnectionEvent::Connected { scopes: Vec::new() });
+        }
     }
 
     fn dispatch_value(&self, raw: Value) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
         if let Some(obj) = raw.as_object() {
             let id_opt = obj.get("id").and_then(|id| {
                 id.as_str()
@@ -439,7 +528,9 @@ impl UdsClient {
             let _ = ch.send(Err(RpcError::new("CLOSED", "客户端已关闭")));
         }
         if was_conn {
-            (self.inner.on_status)(false);
+            (self.inner.on_lifecycle)(ConnectionEvent::Disconnected {
+                reason: Some("客户端已关闭".to_string()),
+            });
         }
     }
 }
@@ -487,6 +578,7 @@ struct WsShared {
     htu: String,
     ca_pem: Option<Vec<u8>>,
     insecure: bool,
+    heartbeat: WsHeartbeatConfig,
     token: Mutex<String>,
     dpop: Arc<DPoPKey>,
     seq: AtomicU64,
@@ -495,10 +587,8 @@ struct WsShared {
     last_error: Mutex<String>,
     scopes: Mutex<Vec<String>>,
     cmd_tx: tokio::sync::mpsc::UnboundedSender<WsCmd>,
-    on_status: StatusCallback,
+    on_lifecycle: LifecycleCallback,
     on_push: PushCallback,
-    on_open: Arc<dyn Fn() + Send + Sync>,
-    on_error: ErrorCallback,
 }
 
 pub struct WsClient {
@@ -506,6 +596,22 @@ pub struct WsClient {
 }
 
 impl WsClient {
+    pub fn validate_url(raw_url: &str) -> Result<(String, String), RpcError> {
+        if !(raw_url.starts_with("wss://") || raw_url.starts_with("ws://")) {
+            return Err(RpcError::new(
+                "INVALID_URL",
+                "地址必须以 wss:// 或 ws:// 开头",
+            ));
+        }
+        let mut url = raw_url.trim_end_matches('/').to_string();
+        if url.matches('/').count() == 2 {
+            url.push_str("/workstation");
+        }
+        let htu = derive_dpop_htu(&url)
+            .ok_or_else(|| RpcError::new("INVALID_URL", "无法从连接地址推导合法的 DPoP htu"))?;
+        Ok((url, htu))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         raw_url: &str,
@@ -542,24 +648,59 @@ impl WsClient {
         on_open: Arc<dyn Fn() + Send + Sync>,
         on_error: ErrorCallback,
     ) -> Result<Arc<Self>, RpcError> {
-        if !(raw_url.starts_with("wss://") || raw_url.starts_with("ws://")) {
-            return Err(RpcError::new(
-                "INVALID_URL",
-                "地址必须以 wss:// 或 ws:// 开头",
-            ));
-        }
-        let mut url = raw_url.trim_end_matches('/').to_string();
-        if url.matches('/').count() == 2 {
-            url.push_str("/workstation");
-        }
-        let htu = derive_dpop_htu(&url)
-            .ok_or_else(|| RpcError::new("INVALID_URL", "无法从连接地址推导合法的 DPoP htu"))?;
+        let on_lifecycle = legacy_callbacks_to_lifecycle(on_status, on_open, on_error);
+        Self::new_with_lifecycle(
+            raw_url,
+            token,
+            dpop,
+            ca_pem,
+            insecure,
+            on_lifecycle,
+            on_push,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_lifecycle(
+        raw_url: &str,
+        token: &str,
+        dpop: Arc<DPoPKey>,
+        ca_pem: Option<Vec<u8>>,
+        insecure: bool,
+        on_lifecycle: LifecycleCallback,
+        on_push: PushCallback,
+    ) -> Result<Arc<Self>, RpcError> {
+        Self::new_with_lifecycle_and_heartbeat(
+            raw_url,
+            token,
+            dpop,
+            ca_pem,
+            insecure,
+            WsHeartbeatConfig::default(),
+            on_lifecycle,
+            on_push,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_lifecycle_and_heartbeat(
+        raw_url: &str,
+        token: &str,
+        dpop: Arc<DPoPKey>,
+        ca_pem: Option<Vec<u8>>,
+        insecure: bool,
+        heartbeat: WsHeartbeatConfig,
+        on_lifecycle: LifecycleCallback,
+        on_push: PushCallback,
+    ) -> Result<Arc<Self>, RpcError> {
+        let (url, htu) = Self::validate_url(raw_url)?;
         let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
         let shared = Arc::new(WsShared {
             url,
             htu,
             ca_pem,
             insecure,
+            heartbeat,
             token: Mutex::new(token.to_string()),
             dpop,
             seq: AtomicU64::new(1),
@@ -568,10 +709,8 @@ impl WsClient {
             last_error: Mutex::new(String::new()),
             scopes: Mutex::new(Vec::new()),
             cmd_tx,
-            on_status,
+            on_lifecycle,
             on_push,
-            on_open,
-            on_error,
         });
 
         let thread_shared = Arc::clone(&shared);
@@ -782,32 +921,65 @@ async fn run_ws_lifecycle(
     let mut backoff = Duration::from_secs(1);
     while !shared.closed.load(Ordering::SeqCst) {
         if shared.is_connected_flag() {
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(300)) => {}
+                _ = wait_closed(&shared) => break,
+            }
             continue;
         }
-        drain_cmd_fast(&mut cmd_rx, &shared);
+        if drain_cmd_fast(&mut cmd_rx, &shared) {
+            break;
+        }
+        (shared.on_lifecycle)(ConnectionEvent::Connecting);
         let r = run_ws_session(&shared, &mut cmd_rx).await;
-        match r {
+        let disconnect_reason = match r {
             Ok(()) => {
                 backoff = Duration::from_secs(1);
+                None
             }
-            Err(err) => {
+            Err(raw_err) => {
+                let token = shared.token.lock().unwrap().clone();
+                let err = sanitize_connection_error(&raw_err, &token);
                 if !shared.closed.load(Ordering::SeqCst) {
                     *shared.last_error.lock().unwrap() = err.clone();
-                    (shared.on_error)(err);
+                    (shared.on_lifecycle)(ConnectionEvent::Failed { error: err.clone() });
                 }
                 backoff = (backoff * 2).min(Duration::from_secs(10));
+                Some(err)
             }
-        }
-        if shared.connected.swap(false, Ordering::SeqCst) {
-            (shared.on_status)(false);
+        };
+        if shared.connected.swap(false, Ordering::SeqCst) && !shared.closed.load(Ordering::SeqCst) {
+            (shared.on_lifecycle)(ConnectionEvent::Disconnected {
+                reason: disconnect_reason,
+            });
         }
         if shared.closed.load(Ordering::SeqCst) {
             break;
         }
-        tokio::select! {
-            _ = tokio::time::sleep(backoff) => {}
-            _ = wait_closed(&shared) => break,
+        let sleep = tokio::time::sleep(backoff);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                _ = &mut sleep => break,
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(WsCmd::Call { reply, method, .. }) => {
+                            let _ = reply.send(Err(RpcError::new(
+                                "BRIDGE_UNAVAILABLE",
+                                format!("{method}: WSS 尚未连接或正在重连"),
+                            )));
+                        }
+                        Some(WsCmd::Close) | None => {
+                            drain_cmd_fast(&mut cmd_rx, &shared);
+                            return;
+                        }
+                    }
+                }
+                _ = wait_closed(&shared) => {
+                    drain_cmd_fast(&mut cmd_rx, &shared);
+                    return;
+                }
+            }
         }
     }
     drain_cmd_fast(&mut cmd_rx, &shared);
@@ -819,7 +991,10 @@ async fn wait_closed(shared: &WsShared) {
     }
 }
 
-fn drain_cmd_fast(cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>, shared: &WsShared) {
+fn drain_cmd_fast(
+    cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>,
+    shared: &WsShared,
+) -> bool {
     while let Ok(cmd) = cmd_rx.try_recv() {
         match cmd {
             WsCmd::Call { reply, method, .. } => {
@@ -835,9 +1010,10 @@ fn drain_cmd_fast(cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<WsCmd>, shar
                 };
                 let _ = reply.send(Err(RpcError::new(code, format!("{method}: {msg}"))));
             }
-            WsCmd::Close => return,
+            WsCmd::Close => return true,
         }
     }
+    false
 }
 
 impl WsShared {
@@ -894,7 +1070,7 @@ async fn run_authenticated_session(
         .map_err(|e| format!("auth.login send failed: {e}"))?;
 
     let auth_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
-    let authed = loop {
+    let authed_scopes: Vec<String> = loop {
         tokio::select! {
             msg = stream.next() => {
                 let msg = msg.ok_or_else(|| "WSS closed during auth".to_string())?.map_err(|e| e.to_string())?;
@@ -917,8 +1093,8 @@ async fn run_authenticated_session(
                                         .collect()
                                 })
                                 .unwrap_or_default();
-                            *shared.scopes.lock().unwrap() = scopes;
-                            break true;
+                            *shared.scopes.lock().unwrap() = scopes.clone();
+                            break scopes;
                         }
                     }
                     Message::Ping(p) => {
@@ -943,16 +1119,31 @@ async fn run_authenticated_session(
             }
         }
     };
-    let _ = authed;
+
+    if shared.closed.load(Ordering::SeqCst) {
+        let _ = reply_close_frame(&mut sink).await;
+        return Err("client closed".to_string());
+    }
 
     shared.connected.store(true, Ordering::SeqCst);
     shared.last_error.lock().unwrap().clear();
-    (shared.on_status)(true);
-    (shared.on_open)();
+    (shared.on_lifecycle)(ConnectionEvent::Connected {
+        scopes: authed_scopes,
+    });
 
-    let mut ping_interval = tokio::time::interval(Duration::from_secs(25));
+    let ping_every = shared
+        .heartbeat
+        .ping_interval
+        .max(Duration::from_millis(20));
+    let pong_timeout = shared.heartbeat.pong_timeout.max(Duration::from_millis(20));
+    let mut ping_interval =
+        tokio::time::interval_at(tokio::time::Instant::now() + ping_every, ping_every);
     ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut sweep_interval = tokio::time::interval(Duration::from_millis(500));
+    let sweep_every = Duration::from_millis(500)
+        .min(pong_timeout / 2)
+        .max(Duration::from_millis(10));
+    let mut sweep_interval = tokio::time::interval(sweep_every);
+    let mut awaiting_pong_since: Option<Instant> = None;
 
     let result: Result<(), String> = loop {
         tokio::select! {
@@ -969,6 +1160,9 @@ async fn run_authenticated_session(
                         if sink.send(Message::Pong(p)).await.is_err() {
                             break Err("WSS pong write failed".to_string());
                         }
+                    }
+                    Message::Pong(_) => {
+                        awaiting_pong_since = None;
                     }
                     Message::Close(_) => break Err("WSS close frame".to_string()),
                     _ => {}
@@ -1008,11 +1202,22 @@ async fn run_authenticated_session(
                 }
             }
             _ = ping_interval.tick() => {
+                if awaiting_pong_since.is_some() {
+                    let _ = reply_close_frame(&mut sink).await;
+                    break Err("WSS heartbeat pong timeout".to_string());
+                }
                 if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
                     break Err("WSS ping failed".to_string());
                 }
+                awaiting_pong_since = Some(Instant::now());
             }
             _ = sweep_interval.tick() => {
+                if let Some(since) = awaiting_pong_since
+                    && since.elapsed() >= pong_timeout
+                {
+                    let _ = reply_close_frame(&mut sink).await;
+                    break Err("WSS heartbeat pong timeout".to_string());
+                }
                 let now = Instant::now();
                 let expired: Vec<String> = pending
                     .iter()
@@ -1180,12 +1385,15 @@ mod lifecycle_tests {
             connected: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             last_error: Mutex::new(String::new()),
-            on_status: Arc::new(move |_| {
-                sc.fetch_add(1, Ordering::SeqCst);
+            on_lifecycle: Arc::new(move |ev| {
+                if matches!(
+                    ev,
+                    ConnectionEvent::Connected { .. } | ConnectionEvent::Disconnected { .. }
+                ) {
+                    sc.fetch_add(1, Ordering::SeqCst);
+                }
             }),
             on_push: Arc::new(|_, _| {}),
-            on_open: Arc::new(|| {}),
-            on_error: Arc::new(|_| {}),
         });
         (inner, status_count)
     }
@@ -1278,6 +1486,167 @@ mod lifecycle_tests {
             Some("https://[::1]:8443/workstation")
         );
         assert_eq!(derive_dpop_htu("/workstation"), None);
+    }
+
+    #[test]
+    fn sanitize_connection_error_redacts_tokens_and_private_keys() {
+        let tok = "ws_secret_token_999";
+        let sanitized = sanitize_connection_error(
+            &format!("WSS auth.login failed with {tok} and Bearer abc.def.ghi"),
+            tok,
+        );
+        assert!(!sanitized.contains(tok));
+        assert!(!sanitized.contains("abc.def.ghi"));
+        assert!(sanitized.contains("[REDACTED]"));
+
+        let key_err = sanitize_connection_error(
+            "failed parsing -----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----",
+            "",
+        );
+        assert!(!key_err.contains("MIIE"));
+        assert!(key_err.contains("密钥配置错误"));
+    }
+
+    #[test]
+    fn ws_client_forwards_malformed_ca_pem_error_via_lifecycle() {
+        let (tx, rx) = mpsc::channel();
+        let dpop = Arc::new(DPoPKey::from_seed([7u8; 32]));
+        let ws = WsClient::new_with_lifecycle(
+            "wss://127.0.0.1:19999/workstation",
+            "secret-tok-123",
+            dpop,
+            Some(
+                b"-----BEGIN CERTIFICATE-----\nNOT_VALID_BASE64!!!\n-----END CERTIFICATE-----"
+                    .to_vec(),
+            ),
+            false,
+            Arc::new(move |ev| {
+                let _ = tx.send(ev);
+            }),
+            Arc::new(|_, _| {}),
+        )
+        .expect("construct ws client");
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_failed = None;
+        while Instant::now() < deadline {
+            if let Ok(ev) = rx.recv_timeout(Duration::from_millis(50))
+                && let ConnectionEvent::Failed { error } = ev
+            {
+                saw_failed = Some(error);
+                break;
+            }
+        }
+        ws.close();
+        let err = saw_failed.expect("expected ConnectionEvent::Failed for malformed CA PEM");
+        assert!(
+            err.contains("CA") || err.contains("PEM") || err.contains("证书"),
+            "unexpected CA error message: {err}"
+        );
+        assert!(!err.contains("secret-tok-123"));
+    }
+
+    #[test]
+    fn ws_session_disconnects_and_emits_error_on_pong_timeout() {
+        use tokio_tungstenite::tungstenite::Message;
+
+        // Bind a local plain ws:// server that approves auth.login and intentionally drops Pings (no Pong).
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind tcp");
+        let addr = listener.local_addr().expect("local addr");
+        listener.set_nonblocking(true).expect("nonblocking");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = Arc::clone(&stop);
+        let srv_handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                if let Ok((stream, _)) =
+                    tokio::time::timeout(Duration::from_secs(3), listener.accept())
+                        .await
+                        .unwrap()
+                {
+                    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    // Read auth.login and reply with scopes.
+                    if let Some(Ok(Message::Text(txt))) = ws.next().await {
+                        let req: Value = serde_json::from_str(&txt).unwrap();
+                        let id = req["id"].as_str().unwrap_or("nsh-auth-initial");
+                        let reply = json!({
+                            "id": id,
+                            "result": { "scopes": ["task:read", "gate:resolve"] }
+                        })
+                        .to_string();
+                        ws.send(Message::Text(reply.into())).await.unwrap();
+                    }
+                    // Keep socket open without reading/answering Ping frames so tungstenite won't auto-Pong.
+                    while !stop_srv.load(Ordering::SeqCst) {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }
+            });
+        });
+
+        let (tx, rx) = mpsc::channel();
+        let dpop = Arc::new(DPoPKey::from_seed([8u8; 32]));
+        let ws = WsClient::new_with_lifecycle_and_heartbeat(
+            &format!("ws://{addr}/workstation"),
+            "hb-token-xyz",
+            dpop,
+            None,
+            false,
+            WsHeartbeatConfig {
+                ping_interval: Duration::from_millis(40),
+                pong_timeout: Duration::from_millis(60),
+            },
+            Arc::new(move |ev| {
+                let _ = tx.send(ev);
+            }),
+            Arc::new(|_, _| {}),
+        )
+        .expect("construct ws client");
+
+        let mut saw_connected_scopes = None;
+        let mut saw_timeout_error = None;
+        let mut saw_disconnected = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let Ok(ev) = rx.recv_timeout(Duration::from_millis(50)) {
+                match ev {
+                    ConnectionEvent::Connected { scopes } => {
+                        saw_connected_scopes = Some(scopes);
+                    }
+                    ConnectionEvent::Failed { error } if error.contains("pong timeout") => {
+                        saw_timeout_error = Some(error);
+                    }
+                    ConnectionEvent::Disconnected { .. } => {
+                        saw_disconnected = true;
+                        if saw_timeout_error.is_some() {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ws.close();
+        stop.store(true, Ordering::SeqCst);
+        let _ = srv_handle.join();
+
+        assert_eq!(
+            saw_connected_scopes,
+            Some(vec!["task:read".to_string(), "gate:resolve".to_string()])
+        );
+        assert!(
+            saw_timeout_error.is_some(),
+            "expected heartbeat pong timeout failure event"
+        );
+        assert!(
+            saw_disconnected,
+            "expected Disconnected event after pong timeout"
+        );
     }
 
     impl UdsClient {

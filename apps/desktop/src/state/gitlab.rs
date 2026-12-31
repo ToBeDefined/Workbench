@@ -61,8 +61,8 @@ impl Store {
                             st.select_mr(iid);
                         } else {
                             st.mr_sel.set(0);
-                            st.mr_files.set(Vec::new());
-                            st.mr_patch.set(String::new());
+                            st.mr_files.set(Arc::new(Vec::new()));
+                            st.mr_patch.set(Arc::new(String::new()));
                             st.mr_summary.set(String::new());
                             st.mr_detail.set(MRItem::default());
                         }
@@ -102,7 +102,7 @@ impl Store {
         let pid = self.mr_project_id.get().trim().to_string();
         self.mr_sel.set(iid);
         self.mr_diff_sel.set(0);
-        self.mr_patch.set(String::new());
+        self.mr_patch.set(Arc::new(String::new()));
         self.mr_summary.set(String::new());
         let pid_for_detail = pid.clone();
         self.rpc_silent::<MRItem, _>(
@@ -150,8 +150,10 @@ impl Store {
                     } else {
                         format!("+{adds}   -{dels}")
                     };
-                    st.mr_files.set(files);
-                    st.mr_patch.set(patch);
+                    let arc_files: Arc<Vec<Arc<DiffFile>>> =
+                        Arc::new(files.into_iter().map(Arc::new).collect());
+                    st.mr_files.set(arc_files);
+                    st.mr_patch.set(Arc::new(patch));
                     st.mr_summary.set(summary_txt);
                     st.mr_diff_sel.set(0);
                 }

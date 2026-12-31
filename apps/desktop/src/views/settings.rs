@@ -149,7 +149,6 @@ fn connection_card(st: Store) -> View {
                     move || {
                         let sock = st_local.local_socket_input.get();
                         st_local.connect_local(&sock);
-                        st_local.set_notice("已切换到本地 UDS 连接", "ok");
                     },
                 )),
         )
