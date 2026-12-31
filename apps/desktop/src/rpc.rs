@@ -821,7 +821,7 @@ async fn run_authenticated_session(
         "params": { "token": token, "dpop": shared.dpop.proof("WS", &shared.htu), "htu": shared.htu },
     })
     .to_string();
-    sink.send(Message::Text(login_frame))
+    sink.send(Message::Text(login_frame.into()))
         .await
         .map_err(|e| format!("auth.login send failed: {e}"))?;
 
@@ -926,7 +926,7 @@ async fn run_authenticated_session(
                             }
                         });
                         let frame = json!({ "id": id, "method": method, "params": params }).to_string();
-                        if sink.send(Message::Text(frame)).await.is_err() {
+                        if sink.send(Message::Text(frame.into())).await.is_err() {
                             if let Some(p) = pending.remove(&id) {
                                 let _ = p.tx.send(Err(RpcError::new("BRIDGE_WRITE_FAILED", "WSS 发送失败")));
                             }
@@ -940,7 +940,7 @@ async fn run_authenticated_session(
                 }
             }
             _ = ping_interval.tick() => {
-                if sink.send(Message::Ping(Vec::new())).await.is_err() {
+                if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
                     break Err("WSS ping failed".to_string());
                 }
             }

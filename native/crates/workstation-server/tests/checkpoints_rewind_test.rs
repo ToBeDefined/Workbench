@@ -652,7 +652,8 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         let proof = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", "jti_cp_1");
         ws.send(WsMsg::Text(
             json!({ "id": "l1", "method": "auth.login", "params": { "token": t_read_only, "dpop": proof, "htu": "/workstation" } })
-                .to_string(),
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -660,7 +661,8 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
 
         ws.send(WsMsg::Text(
             json!({ "id": "c1", "method": "task.checkpoints", "params": { "taskId": tid_a } })
-                .to_string(),
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -673,7 +675,8 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
 
         ws.send(WsMsg::Text(
             json!({ "id": "r1", "method": "task.rewind", "params": { "taskId": tid_a, "checkpointId": cp_a_id } })
-                .to_string(),
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -703,7 +706,8 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         let proof = make_dpop_jwt(&sk, &jwk, "WS", "/workstation", "jti_cp_2");
         ws.send(WsMsg::Text(
             json!({ "id": "l2", "method": "auth.login", "params": { "token": t_local_read, "dpop": proof, "htu": "/workstation" } })
-                .to_string(),
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -711,7 +715,8 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
 
         ws.send(WsMsg::Text(
             json!({ "id": "c2", "method": "task.checkpoints", "params": { "taskId": tid_a } })
-                .to_string(),
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();
@@ -724,7 +729,8 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
 
         ws.send(WsMsg::Text(
             json!({ "id": "r2", "method": "task.rewind", "params": { "taskId": tid_a, "checkpointId": cp_a_id } })
-                .to_string(),
+                .to_string()
+                .into(),
         ))
         .await
         .unwrap();

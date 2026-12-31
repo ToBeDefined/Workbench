@@ -178,7 +178,7 @@ impl WireWrite for WsW {
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + '_>> {
         Box::pin(async move {
             let s = serde_json::to_string(&v)?;
-            self.w.send(Message::Text(s)).await?;
+            self.w.send(Message::Text(s.into())).await?;
             Ok(())
         })
     }
