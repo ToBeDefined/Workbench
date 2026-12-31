@@ -401,42 +401,17 @@ fn sub_tabs_bar(st: Store) -> View {
         )
 }
 
-fn sub_tab_btn(label: &str, id: &str, tid: &str, st: Store) -> View {
-    let st_bd = st.clone();
-    let st_tx = st.clone();
+fn sub_tab_btn(label: &str, id: &str, tid: &str, st: Store) -> nsh_base::ButtonElement {
+    let st_act = st.clone();
     let st_press = st.clone();
+    let id_act = id.to_string();
     let id_press = id.to_string();
-    let id_bd = id.to_string();
-    let id_tx = id.to_string();
-    view()
-        .px(px(10.0))
-        .py(px(9.0))
-        .cursor_pointer()
-        .border_b(px(2.0))
-        .border_color(move || {
-            if st_bd.detail_tab.get() == id_bd {
-                t::accent()
-            } else {
-                t::hover_tint(0.0)
-            }
-        })
-        .transition_all()
-        .duration(160.0)
-        .hover(|s| s.opacity(0.86))
-        .on_press(move || st_press.set_detail_tab(&id_press))
-        .test_id(tid)
-        .child(
-            text(label.to_string())
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if st_tx.detail_tab.get() == id_tx {
-                        t::accent_soft()
-                    } else {
-                        t::text_sec()
-                    }
-                }),
-        )
+    k::tab_btn(
+        label.to_string(),
+        move || st_act.detail_tab.get() == id_act,
+        tid,
+        move || st_press.set_detail_tab(&id_press),
+    )
 }
 
 fn detail_router(st: Store) -> AnyElement {
@@ -773,24 +748,24 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
             view()
                 .flex_col()
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(9.0))
-                        .px(px(12.0))
-                        .py(px(8.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t::hover_tint(0.025)))
-                        .on_press(move || {
-                            let e = !expanded.get();
-                            expanded.set(e);
-                        })
-                        .child(
-                            text(move || if expanded.get() { "▾" } else { "▸" })
-                                .text_size(px(11.5))
-                                .text_color(t::text_muted())
-                                .w(px(12.0)),
-                        )
+                    k::interactive_row("", move || {
+                        let e = !expanded.get();
+                        expanded.set(e);
+                    })
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(9.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .expanded(move || Some(expanded.get()))
+                    .hover(|s| s.bg(t::hover_tint(0.025)))
+                    .child(
+                        text(move || if expanded.get() { "▾" } else { "▸" })
+                            .text_size(px(11.5))
+                            .text_color(t::text_muted())
+                            .w(px(12.0)),
+                    )
                         .child(tool_state_dot(running, failed))
                         .child(
                             text(k::sh(title))

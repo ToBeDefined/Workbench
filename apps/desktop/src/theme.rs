@@ -511,6 +511,11 @@ pub fn bad() -> AdaptiveColor {
 pub fn gate_card_bg() -> AdaptiveColor {
     ac(current().gate_bg)
 }
+pub const FOCUS_RING: u32 = 0x818CF8;
+
+pub fn focus_ring() -> AdaptiveColor {
+    ac(FOCUS_RING)
+}
 pub fn code_fg() -> AdaptiveColor {
     ac(current().code_fg)
 }

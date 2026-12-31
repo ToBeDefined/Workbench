@@ -149,11 +149,12 @@ pub fn diff_panel(
             .gap(px(3.0))
             .p(px(6.0))
             .child(
-                view()
+                k::interactive_row("", move || all_sig.set(true))
+                    .w_full()
                     .px(px(8.0))
                     .py(px(6.0))
                     .rounded(px(8.0))
-                    .cursor_pointer()
+                    .selected(move || all_sig.get())
                     .bg(move || {
                         if all_sig.get() {
                             t::seg_active()
@@ -161,7 +162,6 @@ pub fn diff_panel(
                             t::hover_tint(0.0)
                         }
                     })
-                    .on_press(move || all_sig.set(true))
                     .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
             )
             .child(each(
@@ -252,28 +252,28 @@ fn file_row(
     idx: ReadSignal<usize>,
     sel_sig: Signal<usize>,
     all_sig: Signal<bool>,
-) -> View {
-    view()
-        .flex_col()
-        .gap(px(3.0))
-        .px(px(8.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .bg(move || {
-            if !all_sig.get() && sel_sig.get() == idx.get() {
-                t::seg_active()
-            } else {
-                t::hover_tint(0.0)
-            }
-        })
-        .hover(|s| s.bg(t::hover_tint(0.04)))
-        .transition_colors()
-        .duration(150.0)
-        .on_press(move || {
-            all_sig.set(false);
-            sel_sig.set(idx.get());
-        })
+) -> nsh_base::ButtonElement {
+    k::interactive_row("", move || {
+        all_sig.set(false);
+        sel_sig.set(idx.get());
+    })
+    .w_full()
+    .flex_col()
+    .gap(px(3.0))
+    .px(px(8.0))
+    .py(px(7.0))
+    .rounded(px(8.0))
+    .selected(move || !all_sig.get() && sel_sig.get() == idx.get())
+    .bg(move || {
+        if !all_sig.get() && sel_sig.get() == idx.get() {
+            t::seg_active()
+        } else {
+            t::hover_tint(0.0)
+        }
+    })
+    .hover(|s| s.bg(t::hover_tint(0.04)))
+    .transition_colors()
+    .duration(150.0)
         .child(
             text(move || {
                 let p = item.get().path;
