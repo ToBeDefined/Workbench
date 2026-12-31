@@ -1,6 +1,6 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::types::{Gate, GateChoice, TimelineItem};
+use crate::types::{Gate, TimelineItem};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
@@ -892,77 +892,39 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
     let g = gate.clone();
     let m = motion().entering(MotionPreset::FadeInDown);
 
-    let risk_tone = match g.risk_class.as_str() {
-        "high" | "critical" => "bad",
-        "medium" => "warn",
-        _ => "accent",
-    };
-    let risk_label = match g.risk_class.as_str() {
-        "high" => "高风险操作",
-        "critical" => "严重风险操作",
-        "medium" => "中风险操作",
-        _ => "需要人工审批",
-    };
+    let risk_tone = crate::ui_copy::risk_class_tone(&g.risk_class);
+    let risk_label = crate::ui_copy::risk_class_label(&g.risk_class);
+    let groups = crate::ui_copy::partition_gate_choices(
+        &g.risk_class,
+        &g.choices,
+        g.recommended.as_deref(),
+    );
 
-    let mut choices = g.choices.clone();
-    if choices.is_empty() {
-        choices = vec![
-            GateChoice {
-                id: "allow".into(),
-                label: "允许一次".into(),
-            },
-            GateChoice {
-                id: "deny".into(),
-                label: "拒绝".into(),
-            },
-        ];
-    }
-    if let Some(rec) = &g.recommended {
-        if let Some(pos) = choices.iter().position(|c| &c.id == rec || &c.label == rec) {
-            let rc = choices.remove(pos);
-            choices.insert(0, rc);
-        }
-    }
+    let tech_open = signal(false);
+    let more_open = signal(false);
 
-    let mut btns: Vec<AnyElement> = Vec::new();
-    for (i, ch) in choices.iter().enumerate() {
-        let choice_id = ch.id.clone();
-        let label = if ch.label.is_empty() {
-            ch.id.clone()
-        } else {
-            ch.label.clone()
-        };
-        let low = format!("{}{}", ch.id, label).to_lowercase();
-        let is_deny = low.contains('拒') || low.contains("deny") || low.contains("reject");
-        let kind = if is_deny {
-            k::BtnKind::Danger
-        } else if i == 0 {
-            k::BtnKind::Primary
-        } else {
-            k::BtnKind::Secondary
-        };
+    let mut immediate_btns: Vec<AnyElement> = Vec::new();
+    for action in groups.immediate {
+        let choice_id = action.id.clone();
         let st_b = st.clone();
         let g_id = g.id.clone();
         let digest = g.action_digest.clone();
         let rev = g.revision;
-        let gid_for_tid = g.id.clone();
-        let chid_for_tid = choice_id.clone();
-        btns.push(
-            k::btn(
-                label,
-                kind,
-                &format!("gate-{gid_for_tid}-{chid_for_tid}"),
-                move || {
-                    if st_b.busy_gate.get() == g_id {
-                        return;
-                    }
-                    let note = st_b.gate_note_signal(&g_id).get();
-                    st_b.resolve_gate_with_note(&g_id, &choice_id, &digest, rev, &note);
-                },
-            )
+        let tid = format!("gate-{}-{}", g.id, choice_id);
+        immediate_btns.push(
+            k::btn(action.label, action.kind, &tid, move || {
+                if st_b.busy_gate.get() == g_id {
+                    return;
+                }
+                let note = st_b.gate_note_signal(&g_id).get();
+                st_b.resolve_gate_with_note(&g_id, &choice_id, &digest, rev, &note);
+            })
             .into_element(),
         );
     }
+
+    let has_disclosure = !groups.disclosure.is_empty();
+    let disclosure_actions = groups.disclosure;
 
     let st_badge = st.clone();
     let gid_badge = g.id.clone();
@@ -980,6 +942,20 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
         g.title.clone()
     };
 
+    let gid_for_tech_tid = g.id.clone();
+    let gid_for_tech_panel = g.id.clone();
+    let gid_for_tech_body = g.id.clone();
+    let rev_for_tech = g.revision;
+    let digest_for_tech = g.action_digest.clone();
+    let risk_for_tech = g.risk_class.clone();
+
+    let gid_for_more_tid = g.id.clone();
+    let gid_for_more_menu = g.id.clone();
+    let gid_for_more_action = g.id.clone();
+    let digest_for_more = g.action_digest.clone();
+    let rev_for_more = g.revision;
+    let st_for_more = st.clone();
+
     card()
         .w_full()
         .bg(t::gate_card_bg())
@@ -996,6 +972,7 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                 .gap(px(10.0))
                 .child(
                     view()
+                        .flex_1()
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
@@ -1007,23 +984,63 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                                 .text_color(t::text()),
                         ),
                 )
-                .child(k::mono_label(
-                    format!("rev {} · {}", g.revision, short_digest(&g.action_digest)),
-                    10.0,
-                    t::text_muted(),
-                )),
+                .child(
+                    k::interactive_row(&format!("gate-{gid_for_tech_tid}-tech-toggle"), move || {
+                        tech_open.set(!tech_open.get());
+                    })
+                    .px(px(6.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .expanded(move || Some(tech_open.get()))
+                    .hover(|s| s.bg(t::hover_tint(0.05)))
+                    .child(
+                        text(move || {
+                            if tech_open.get() {
+                                "技术详情 ▾"
+                            } else {
+                                "技术详情 ▸"
+                            }
+                        })
+                        .text_size(px(11.0))
+                        .text_color(t::text_muted()),
+                    ),
+                ),
         )
         .when(!summary.is_empty(), |v| {
             v.child(
-                k::well().w_full().px(px(11.0)).py(px(8.0)).child(
-                    text(k::sh(summary))
-                        .text_size(px(12.0))
-                        .font_family("SF Mono, Menlo, monospace")
-                        .text_color(t::code_fg())
-                        .select_text(),
-                ),
+                text(k::sh(summary))
+                    .text_size(px(12.2))
+                    .line_height(px(18.0))
+                    .text_color(t::text_sec())
+                    .select_text(),
             )
         })
+        .child(when(
+            move || tech_open.get(),
+            move || {
+                let rev_text = format!("修订版本：rev {rev_for_tech}");
+                let digest_text = format!("操作摘要：{}", short_digest(&digest_for_tech));
+                let meta_text = format!(
+                    "门禁 ID：{gid_for_tech_body} · 风险等级：{}",
+                    if risk_for_tech.is_empty() {
+                        "default"
+                    } else {
+                        risk_for_tech.as_str()
+                    }
+                );
+                k::well()
+                    .w_full()
+                    .px(px(11.0))
+                    .py(px(8.0))
+                    .flex_col()
+                    .gap(px(4.0))
+                    .test_id(&format!("gate-{gid_for_tech_panel}-tech-panel"))
+                    .child(k::mono_label(rev_text, 10.8, t::text_muted()).select_text())
+                    .child(k::mono_label(digest_text, 10.8, t::text_muted()).select_text())
+                    .child(k::mono_label(meta_text, 10.5, t::text_muted()).select_text())
+                    .into_element()
+            },
+        ))
         .when(show_note_input, move |v| {
             v.child(k::text_field(
                 note_sig_field,
@@ -1038,12 +1055,117 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(view().flex_row().items_center().gap(px(8.0)).children(btns))
-                .child(when(
-                    move || st_badge.busy_gate.get() == gid_badge,
-                    || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
-                )),
+                .gap(px(10.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .children(immediate_btns)
+                        .child(when(
+                            move || st_badge.busy_gate.get() == gid_badge,
+                            || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
+                        )),
+                )
+                .when(has_disclosure, move |v| {
+                    v.child(
+                        k::interactive_row(
+                            &format!("gate-{gid_for_more_tid}-more-options"),
+                            move || {
+                                more_open.set(!more_open.get());
+                            },
+                        )
+                        .px(px(11.0))
+                        .py(px(6.5))
+                        .rounded(px(9.0))
+                        .bg(t::btn_sec())
+                        .border(px(1.0))
+                        .border_color(t::border())
+                        .expanded(move || Some(more_open.get()))
+                        .hover(|s| s.bg(t::btn_sec_hover()))
+                        .child(
+                            text(move || {
+                                if more_open.get() {
+                                    "更多授权选项 ▴"
+                                } else {
+                                    "更多授权选项 ▾"
+                                }
+                            })
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t::text_sec()),
+                        ),
+                    )
+                }),
         )
+        .when(has_disclosure, move |v| {
+            v.child(when(
+                move || more_open.get(),
+                move || {
+                    let mut rows: Vec<AnyElement> = Vec::new();
+                    for action in disclosure_actions.clone() {
+                        let choice_id = action.id.clone();
+                        let st_m = st_for_more.clone();
+                        let g_id = gid_for_more_action.clone();
+                        let digest = digest_for_more.clone();
+                        let rev = rev_for_more;
+                        let tid = format!("gate-{}-{}", gid_for_more_action, choice_id);
+                        let hint = action.scope_hint.unwrap_or("扩大当前门禁的自动授权范围");
+                        rows.push(
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .px(px(10.0))
+                                .py(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(t::card())
+                                .border(px(1.0))
+                                .border_color(t::hairline())
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(k::text_label(action.label.clone(), 12.0, t::text()))
+                                        .child(k::text_label(hint, 10.8, t::text_muted())),
+                                )
+                                .child(k::btn_small(
+                                    action.label,
+                                    action.kind,
+                                    &tid,
+                                    move || {
+                                        if st_m.busy_gate.get() == g_id {
+                                            return;
+                                        }
+                                        more_open.set(false);
+                                        let note = st_m.gate_note_signal(&g_id).get();
+                                        st_m.resolve_gate_with_note(
+                                            &g_id, &choice_id, &digest, rev, &note,
+                                        );
+                                    },
+                                ))
+                                .into_element(),
+                        );
+                    }
+                    k::well()
+                        .w_full()
+                        .p(px(8.0))
+                        .flex_col()
+                        .gap(px(6.0))
+                        .test_id(&format!("gate-{gid_for_more_menu}-more-menu"))
+                        .child(k::text_label(
+                            "更宽泛的自动授权选项（请确认影响范围后选择）",
+                            11.0,
+                            t::text_muted(),
+                        ))
+                        .children(rows)
+                        .into_element()
+                },
+            ))
+        })
 }
 
 fn short_digest(d: &str) -> String {
@@ -1107,7 +1229,7 @@ fn steer_composer(st: Store) -> View {
                 .gap(px(8.0))
                 .child(view().flex_1().child(k::text_field(
                     st_i.steer_text,
-                    "给 Agent 输入补充指令或纠偏（中文组字安全，⌘↵ 发送）…",
+                    crate::ui_copy::STEER_INPUT_PLACEHOLDER,
                     "input-steer",
                     true,
                     52.0,

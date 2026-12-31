@@ -174,33 +174,16 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
 
     let mut right: Vec<AnyElement> = Vec::new();
     if !item.gate_id.is_empty() {
-        let mut choices = item.choices.clone();
-        if choices.is_empty() {
-            choices = vec![crate::types::GateChoice {
-                id: "allow".into(),
-                label: "批准".into(),
-            }];
-        }
-        for (i, ch) in choices.iter().take(3).enumerate() {
-            let cid = ch.id.clone();
-            let lbl = if ch.label.is_empty() {
-                ch.id.clone()
-            } else {
-                ch.label.clone()
-            };
-            let kind = if lbl.contains('拒') {
-                k::BtnKind::Danger
-            } else if i == 0 {
-                k::BtnKind::Ok
-            } else {
-                k::BtnKind::Secondary
-            };
+        let groups =
+            crate::ui_copy::partition_gate_choices(&item.risk_class, &item.choices, None);
+        for action in groups.immediate.into_iter().take(3) {
+            let cid = action.id;
             let st_g = st.clone();
             let gid = item.gate_id.clone();
             let digest = item.action_digest.clone();
             let rev = item.revision;
             right.push(
-                k::btn_small(lbl, kind, "", move || {
+                k::btn_small(action.label, action.kind, "", move || {
                     st_g.resolve_gate(&gid, &cid, &digest, rev)
                 })
                 .into_element(),

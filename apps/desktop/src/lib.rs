@@ -8,6 +8,7 @@ pub mod store_logic;
 pub mod theme;
 pub mod timeline;
 pub mod types;
+pub mod ui_copy;
 pub mod ui_kit;
 pub mod views;
 

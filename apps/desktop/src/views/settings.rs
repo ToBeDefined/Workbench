@@ -15,7 +15,8 @@ pub fn settings_view(st: Store) -> View {
                 .child(appearance_card(st.clone()))
                 .child(connection_card(st.clone()))
                 .child(dpop_card(st.clone()))
-                .child(gitlab_card(st.clone())),
+                .child(gitlab_card(st.clone()))
+                .child(developer_diagnostics_card(st.clone())),
         ),
     )
 }
@@ -79,11 +80,18 @@ fn connection_card(st: Store) -> View {
                 ),
         )
         .child(k::kv_row("当前通道", move || {
-            k::sh(format!(
-                "{} · {}",
-                st_cur.conn_mode.get().to_uppercase(),
-                st_cur.conn_endpoint.get()
-            ))
+            let mode = st_cur.conn_mode.get();
+            if st_cur.dev_diagnostics.get() {
+                k::sh(format!(
+                    "{} · {}",
+                    mode.to_uppercase(),
+                    st_cur.conn_endpoint.get()
+                ))
+            } else if mode == "wss" {
+                k::sh("远程安全连接 (WSS)")
+            } else {
+                k::sh("本地服务连接")
+            }
         }))
         .child(k::kv_row("有效权限 Scopes", move || {
             k::sh(st_sc.active_scopes.get())
@@ -396,7 +404,7 @@ fn dpop_card(st: Store) -> View {
         .gap(px(10.0))
         .child(k::heading("本机 DPoP 设备密钥与远程 Token 签发", 14.0))
         .child(k::text_label(
-            "Ed25519 私钥仅存本机 ~/.workstation/desktop-dpop.key（0600），远程 Token 与公钥指纹绑定（沿用既有设备密钥，已签发 Token 继续有效）。",
+            crate::ui_copy::DPOP_DESCRIPTION,
             11.3,
             t::text_muted(),
         ))
@@ -457,7 +465,11 @@ fn gitlab_card(st: Store) -> View {
         .flex_col()
         .gap(px(10.0))
         .child(k::heading("GitLab 凭证与 Diff 集成", 14.0))
-        .child(k::text_label("Token 由 Server 存入 0700 secrets 目录（0600 文件），不落 SQLite；仅允许本机 UDS 修改凭证。", 11.2, t::text_muted()))
+        .child(k::text_label(
+            crate::ui_copy::GITLAB_DESCRIPTION,
+            11.2,
+            t::text_muted(),
+        ))
         .child(k::text_field(st.gl_base_url, "GitLab 地址，如 https://gitlab.example.com", "input-gl-base", false, 34.0))
         .child(k::text_field(st.gl_token, "Personal Access Token（输入后点保存，不回显）", "input-gl-token", false, 34.0).masked(true))
         .child(
@@ -494,22 +506,102 @@ fn appearance_card(st: Store) -> View {
                     .text_color(t::accent_soft()),
                 ),
         )
-        .child(k::text_label("白肤 3 款 + 暗肤 4 款（点击立即换肤并自动记忆 ~/.workstation/desktop-theme；浅/深色原生外观同步切换）", 11.5, t::text_sec()))
+        .child(k::text_label(
+            crate::ui_copy::APPEARANCE_DESCRIPTION,
+            11.5,
+            t::text_sec(),
+        ))
         .child(crate::views::theme_picker::theme_picker_list(st, false))
+        .child(k::text_label(
+            "快捷键：⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务 · ⌘↵ 发送/发起 · Esc 关闭弹窗",
+            11.5,
+            t::text_sec(),
+        ))
+}
+
+fn developer_diagnostics_card(st: Store) -> View {
+    let st_lbl = st.clone();
+    let st_bg = st.clone();
+    let st_set = st.clone();
+    let st_cond = st.clone();
+    let st_body = st.clone();
+
+    card()
+        .p(px(16.0))
+        .flex_col()
+        .gap(px(10.0))
+        .test_id("card-dev-diagnostics")
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
-                .child(k::btn_small("开启 FPS 性能面板", k::BtnKind::Secondary, "btn-fps-on", || {
-                    set_fps_enabled(true);
-                }))
-                .child(k::btn_small("关闭 FPS 面板", k::BtnKind::Ghost, "btn-fps-off", || {
-                    set_fps_enabled(false);
-                })),
+                .justify_between()
+                .gap(px(10.0))
+                .child(k::heading("开发者诊断 (Developer Diagnostics)", 14.0))
+                .child(k::toggle_btn(
+                    move || {
+                        if st_lbl.dev_diagnostics.get() {
+                            "已开启开发者诊断".to_string()
+                        } else {
+                            "开启开发者诊断".to_string()
+                        }
+                    },
+                    move || st_bg.dev_diagnostics.get(),
+                    "btn-toggle-dev-diagnostics",
+                    move || {
+                        let next = !st_set.dev_diagnostics.get();
+                        st_set.set_dev_diagnostics(next);
+                    },
+                )),
         )
-        .child(k::text_label("快捷键：⌘K 快速派发 · ⌘B 侧栏 · ⌘N 新建任务 · ⌘↵ 发送/发起 · Esc 关闭弹窗", 11.5, t::text_sec()))
-        .child(k::text_label("动效与材质：NSH UI 线程原生动画（弹簧/曲线过渡、Motion 预设）· squircle 连续圆角 · 流式增量 Markdown", 11.2, t::text_muted()))
+        .child(k::text_label(
+            crate::ui_copy::DEV_DIAGNOSTICS_DESCRIPTION,
+            11.3,
+            t::text_muted(),
+        ))
+        .child(when(
+            move || st_cond.dev_diagnostics.get(),
+            move || {
+                let st_ep = st_body.clone();
+                view()
+                    .w_full()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .test_id("dev-diagnostics-panel")
+                    .child(divider())
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(k::btn_small(
+                                "开启 FPS 性能面板",
+                                k::BtnKind::Secondary,
+                                "btn-fps-on",
+                                || {
+                                    set_fps_enabled(true);
+                                },
+                            ))
+                            .child(k::btn_small(
+                                "关闭 FPS 面板",
+                                k::BtnKind::Ghost,
+                                "btn-fps-off",
+                                || {
+                                    set_fps_enabled(false);
+                                },
+                            )),
+                    )
+                    .child(k::kv_row("本地 UDS 路径", move || {
+                        k::sh(st_ep.local_socket_path())
+                    }))
+                    .child(k::mono_label(
+                        crate::ui_copy::ENGINE_BUILD_DETAILS,
+                        11.0,
+                        t::text_muted(),
+                    ))
+                    .into_element()
+            },
+        ))
 }
 
 pub fn step_up_modal(st: Store) -> AnyElement {

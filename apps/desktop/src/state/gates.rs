@@ -11,6 +11,39 @@ impl Store {
         s
     }
 
+    pub fn lookup_gate_choice_label(&self, gate_id: &str, choice_id: &str) -> Option<String> {
+        let ledger = self.ledger.get();
+        let in_ledger = ledger
+            .open_gates
+            .iter()
+            .chain(ledger.child_open_gates.iter())
+            .find(|g| g.id == gate_id)
+            .and_then(|g| g.choices.iter().find(|c| c.id == choice_id))
+            .map(|c| c.label.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if in_ledger.is_some() {
+            return in_ledger;
+        }
+        let overview = self.overview.get();
+        overview
+            .open_gates
+            .iter()
+            .find(|g| g.id == gate_id)
+            .and_then(|g| g.choices.iter().find(|c| c.id == choice_id))
+            .map(|c| c.label.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                overview
+                    .attention
+                    .items
+                    .iter()
+                    .find(|a| a.gate_id == gate_id)
+                    .and_then(|a| a.choices.iter().find(|c| c.id == choice_id))
+                    .map(|c| c.label.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+    }
+
     pub fn resolve_gate(&self, gate_id: &str, choice: &str, digest: &str, revision: i64) {
         self.resolve_gate_with_note(gate_id, choice, digest, revision, "");
     }
@@ -29,6 +62,7 @@ impl Store {
         }
         let gate_key = gate_id.to_string();
         let choice_owned = choice.to_string();
+        let choice_label = self.lookup_gate_choice_label(gate_id, choice);
         let digest_owned = digest.to_string();
         let st = self.clone();
         let Some(tr) = self.transport() else {
@@ -41,7 +75,13 @@ impl Store {
             match res {
                 Ok(Ok(_)) => {
                     st.gate_note_signal(&gate_key).set(String::new());
-                    st.set_notice(format!("门禁已裁决（{choice_owned}）"), "ok");
+                    st.set_notice(
+                        crate::ui_copy::format_gate_resolved_toast(
+                            &choice_owned,
+                            choice_label.as_deref(),
+                        ),
+                        "ok",
+                    );
                     st.refresh_overview();
                     st.refresh_ledger();
                     st.load_timeline();

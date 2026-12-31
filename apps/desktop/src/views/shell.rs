@@ -418,6 +418,8 @@ fn st_board_sel(st: &Store) -> bool {
 fn status_strip(st: Store) -> View {
     let st_txt = st.clone();
     let st_col = st.clone();
+    let st_diag_cond = st.clone();
+    let st_diag_body = st.clone();
     view()
         .w_full()
         .h(px(26.0))
@@ -448,9 +450,13 @@ fn status_strip(st: Store) -> View {
                         .child(
                             text(move || {
                                 if st_txt.connected.get() {
-                                    k::sh("workstation-server 已连接".to_string())
+                                    if st_txt.conn_mode.get() == "wss" {
+                                        k::sh(crate::ui_copy::STATUS_REMOTE_CONNECTED)
+                                    } else {
+                                        k::sh(crate::ui_copy::STATUS_LOCAL_CONNECTED)
+                                    }
                                 } else {
-                                    k::sh("正在连接 workstation-server…".to_string())
+                                    k::sh(crate::ui_copy::STATUS_CONNECTING)
                                 }
                             })
                             .text_size(px(10.8))
@@ -464,16 +470,29 @@ fn status_strip(st: Store) -> View {
                         ),
                 )
                 .child(k::text_label(
-                    "⌘K 派发 · ⌘B 侧栏 · ⌘N 新建 · ⌘↵ 执行",
+                    crate::ui_copy::STATUS_SHORTCUTS,
                     10.5,
                     t::text_muted(),
                 )),
         )
-        .child(
-            text("任务第一维度 · 自主闭环工作台")
-                .text_size(px(10.5))
-                .text_color(t::text_muted()),
-        )
+        .child(when(
+            move || st_diag_cond.dev_diagnostics.get(),
+            move || {
+                let s = st_diag_body.clone();
+                text(move || {
+                    k::sh(format!(
+                        "{} · {}",
+                        s.conn_mode.get().to_uppercase(),
+                        s.conn_endpoint.get()
+                    ))
+                })
+                .text_size(px(10.2))
+                .font_family("SF Mono, Menlo, monospace")
+                .text_color(t::text_muted())
+                .test_id("status-dev-endpoint")
+                .into_element()
+            },
+        ))
 }
 
 fn toast_overlay(st: Store) -> AnyElement {

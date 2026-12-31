@@ -12,10 +12,7 @@ impl Store {
     pub fn import_pool(&self) {
         let p = self.pool_path.get().trim().to_string();
         if p.is_empty() {
-            self.set_notice(
-                "请输入要导入的本地目录路径（如 /Users/you/Git/FutuClient1）",
-                "warn",
-            );
+            self.set_notice(crate::ui_copy::POOL_IMPORT_EMPTY_NOTICE, "warn");
             return;
         }
         self.rpc_do::<Value, _>("pool.import", json!({"paths": [p]}), 20, |st, _| {

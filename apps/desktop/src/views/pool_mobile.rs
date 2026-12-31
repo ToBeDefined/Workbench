@@ -124,10 +124,7 @@ fn pool_slots_section(st: Store) -> View {
                 .p(px(14.0))
                 .flex_col()
                 .gap(px(8.0))
-                .child(k::heading(
-                    "导入本地工程目录到并行池（FutuClient1 / FutuClient2 多目录并行模式）",
-                    12.5,
-                ))
+                .child(k::heading(crate::ui_copy::POOL_IMPORT_HEADING, 12.5))
                 .child(
                     view()
                         .flex_row()
@@ -138,7 +135,7 @@ fn pool_slots_section(st: Store) -> View {
                                 .flex_1()
                                 .child(k::text_field(
                                     st.pool_path,
-                                    "输入目录路径，例如 /Users/tbd/Git/FutuClient1（支持主仓+多子仓特殊并行布局）",
+                                    crate::ui_copy::POOL_PATH_PLACEHOLDER,
                                     "input-pool-path",
                                     false,
                                     34.0,

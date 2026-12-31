@@ -491,7 +491,21 @@ impl Store {
                 tx.execute("INSERT INTO gate_notes(gate_id,note) VALUES (?,?) ON CONFLICT(gate_id) DO UPDATE SET note=excluded.note", params![r.gate_id, note])?;
             }
             let updated: GateRecord = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![r.gate_id], gate_from_row)?;
-            let ev_tx = emit_event_tx(&tx, updated.task_id.as_deref(), None, "gate_resolved", json!({ "gateId": updated.id, "choice": updated.choice, "revision": updated.revision }))?;
+            let choice_label = g
+                .choices
+                .iter()
+                .find(|c| c.id == r.choice)
+                .map(|c| c.label.trim())
+                .filter(|lbl| !lbl.is_empty());
+            let mut ev_payload = json!({
+                "gateId": updated.id,
+                "choice": updated.choice,
+                "revision": updated.revision
+            });
+            if let Some(lbl) = choice_label {
+                ev_payload["choiceLabel"] = json!(lbl);
+            }
+            let ev_tx = emit_event_tx(&tx, updated.task_id.as_deref(), None, "gate_resolved", ev_payload)?;
             tx.commit()?;
             _hub.publish_event(ev_tx.clone());
             Ok((updated, true))
