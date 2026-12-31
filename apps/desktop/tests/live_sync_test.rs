@@ -49,7 +49,7 @@ for raw in sys.stdin:
 
 struct SrvGuard {
     child: Child,
-    home_dir: PathBuf,
+    base_dir: PathBuf,
     sock_dir: PathBuf,
 }
 
@@ -57,7 +57,7 @@ impl Drop for SrvGuard {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.home_dir);
+        let _ = std::fs::remove_dir_all(&self.base_dir);
         let _ = std::fs::remove_dir_all(&self.sock_dir);
     }
 }
@@ -74,10 +74,11 @@ fn workstation_server_bin() -> PathBuf {
 
 fn start_server(tag: &str) -> (SrvGuard, String, String) {
     let pid = std::process::id();
-    let home = std::env::temp_dir().join(format!("workstation-nsh-live-{tag}-{pid}"));
-    let _ = std::fs::remove_dir_all(&home);
+    let base = std::env::temp_dir().join(format!("workstation-nsh-live-{tag}-{pid}"));
+    let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let work = home.join("work");
+    let work = base.join("work");
     std::fs::create_dir_all(&work).unwrap();
 
     let fake = home.join("fake-omp.py");
@@ -105,7 +106,7 @@ fn start_server(tag: &str) -> (SrvGuard, String, String) {
 
     let guard = SrvGuard {
         child,
-        home_dir: home,
+        base_dir: base,
         sock_dir,
     };
     let sock_s = sock.to_string_lossy().to_string();

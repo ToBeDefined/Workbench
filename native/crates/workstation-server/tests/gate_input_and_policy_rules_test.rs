@@ -1077,3 +1077,201 @@ async fn remote_ws_with_local_control_cannot_mutate_policy_rules_and_inline_scri
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn inline_script_and_flag_first_commands_never_create_wildcard_workspace_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    init_git_repo(&repo);
+    let fake_omp = write_fake_omp(tmp.path());
+
+    let benign_cmd = r#"python3 -c 'print("HARMLESS_MARKER")'"#;
+    let unapproved_cmd = r#"python3 -c 'print("ARBITRARY_UNAPPROVED_MARKER")'"#;
+
+    std::fs::write(
+        repo.join(".fake-plan.json"),
+        serde_json::to_string(&json!({
+            "uiRequest": {
+                "method": "select",
+                "title": "Allow running command",
+                "message": benign_cmd,
+                "command": benign_cmd,
+                "options": ["允许一次", "本任务允许", "拒绝"]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let sock = std::env::temp_dir().join(format!("ws-inline-allow-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: home.clone(),
+        socket_path: sock.clone(),
+        omp_bin: Some(fake_omp.to_string_lossy().to_string()),
+        allowed_workspace_roots: vec![repo.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let rpc = RpcPipe::connect(&sock).await.unwrap();
+    let t1 = rpc
+        .request(
+            "workstation.launch",
+            json!({
+                "title": "inline python3 command",
+                "goal": "run inline script",
+                "cwd": repo.to_string_lossy(),
+                "mode": "autonomy",
+                "autonomyProfile": "A2",
+                "maxAttempts": 1,
+                "verifyCommands": ["true"],
+                "isolationMode": "in-place",
+                "driverKind": "omp-rpc",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let t1_id = t1["taskId"]
+        .as_str()
+        .or_else(|| t1["task"]["id"].as_str())
+        .expect("taskId in launch response")
+        .to_string();
+
+    let gate1 = wait_for_open_gate(&rpc, &t1_id).await;
+    assert_eq!(gate1["kind"], "permission");
+    assert!(
+        !gate1["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "allow_workspace"),
+        "inline script command must NOT offer allow_workspace: {gate1}"
+    );
+
+    // Resolve with allow_once so task completes cleanly.
+    rpc.request(
+        "gate.resolve",
+        json!({
+            "gateId": gate1["id"],
+            "choice": "allow_once",
+            "actionDigest": gate1["actionDigest"],
+            "expectedRevision": gate1["revision"],
+        }),
+        5_000,
+    )
+    .await
+    .unwrap();
+    wait_for_task_done(&rpc, &t1_id).await;
+
+    // Also verify flag-first command (`rm -f /tmp/safe.log`) does not offer allow_workspace.
+    std::fs::write(
+        repo.join(".fake-plan.json"),
+        serde_json::to_string(&json!({
+            "uiRequest": {
+                "method": "confirm",
+                "title": "Allow running command",
+                "message": "rm -f /tmp/safe.log",
+                "command": "rm -f /tmp/safe.log"
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let t2 = rpc
+        .request(
+            "workstation.launch",
+            json!({
+                "title": "flag-first rm command",
+                "goal": "run rm -f",
+                "cwd": repo.to_string_lossy(),
+                "mode": "autonomy",
+                "autonomyProfile": "A2",
+                "maxAttempts": 1,
+                "verifyCommands": ["true"],
+                "isolationMode": "in-place",
+                "driverKind": "omp-rpc",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let t2_id = t2["taskId"]
+        .as_str()
+        .or_else(|| t2["task"]["id"].as_str())
+        .expect("taskId in launch response")
+        .to_string();
+
+    let gate2 = wait_for_open_gate(&rpc, &t2_id).await;
+    assert_eq!(gate2["kind"], "permission");
+    assert!(
+        !gate2["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "allow_workspace"),
+        "flag-first command must NOT offer allow_workspace: {gate2}"
+    );
+    rpc.request(
+        "gate.resolve",
+        json!({
+            "gateId": gate2["id"],
+            "choice": "allow_once",
+            "actionDigest": gate2["actionDigest"],
+            "expectedRevision": gate2["revision"],
+        }),
+        5_000,
+    )
+    .await
+    .unwrap();
+    wait_for_task_done(&rpc, &t2_id).await;
+
+    // Verify no wildcard empty-prefix rules were persisted.
+    let listed = rpc
+        .request("policy.listRules", json!({}), 5_000)
+        .await
+        .unwrap();
+    let rules = listed["rules"].as_array().unwrap();
+    assert!(
+        !rules.iter().any(|r| {
+            r["program"] == "python3"
+                && r["prefixTokens"]
+                    .as_array()
+                    .is_some_and(|tokens| tokens.is_empty())
+        }),
+        "policy.listRules must NOT contain python3 wildcard rule: {listed}"
+    );
+    assert!(
+        rules.is_empty(),
+        "expected no persisted workspace rules: {listed}"
+    );
+
+    // Verify unapproved inline python3 command is NOT auto-allowed.
+    let post = rpc
+        .request(
+            "policy.analyzeCommand",
+            json!({
+                "command": unapproved_cmd,
+                "cwd": repo.to_string_lossy(),
+                "autonomyProfile": "A2",
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        post["allowedWithoutGate"], false,
+        "unapproved inline script must not be allowedWithoutGate: {post}"
+    );
+    assert_eq!(
+        post["matchedRule"], false,
+        "unapproved inline script must not match any rule: {post}"
+    );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}

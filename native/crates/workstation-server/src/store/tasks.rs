@@ -691,3 +691,206 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{test_launch_req, test_store};
+
+    #[test]
+    fn archive_filter_parses_rpc_params() {
+        assert_eq!(
+            ArchiveFilter::from_rpc_params(&json!({})),
+            ArchiveFilter::ActiveOnly
+        );
+        assert_eq!(
+            ArchiveFilter::from_rpc_params(&json!({ "includeArchived": true })),
+            ArchiveFilter::IncludeAll
+        );
+        assert_eq!(
+            ArchiveFilter::from_rpc_params(&json!({ "archivedOnly": true })),
+            ArchiveFilter::ArchivedOnly
+        );
+        assert_eq!(
+            ArchiveFilter::from_rpc_params(&json!({ "archived": true, "includeArchived": true })),
+            ArchiveFilter::ArchivedOnly
+        );
+    }
+
+    #[tokio::test]
+    async fn create_task_validates_goal_and_honors_idempotency() {
+        let (dir, store) = test_store().await;
+        let empty = test_launch_req("   ", dir.path());
+        let err = store.create_task(&empty, "autonomy").await.unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+
+        let mut req = test_launch_req("ship unit tests", dir.path());
+        req.idempotency_key = Some("idem-1".into());
+        let (t1, dedup1) = store.create_task(&req, "autonomy").await.unwrap();
+        assert!(!dedup1);
+        assert_eq!(t1.status, "ready");
+
+        let (t2, dedup2) = store.create_task(&req, "autonomy").await.unwrap();
+        assert!(dedup2);
+        assert_eq!(t1.id, t2.id);
+    }
+
+    #[tokio::test]
+    async fn patch_archive_filter_and_delete_task_lifecycle() {
+        let (dir, store) = test_store().await;
+        let (t1, _) = store
+            .create_task(&test_launch_req("task one", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        let (t2, _) = store
+            .create_task(&test_launch_req("task two", dir.path()), "autonomy")
+            .await
+            .unwrap();
+
+        let patched = store
+            .patch_task(
+                &t1.id,
+                json!({
+                    "title": "Renamed One",
+                    "status": "running",
+                    "threadId": "thread-1",
+                    "attempt": 2,
+                    "spentUsd": 1.25,
+                    "verifyCommands": ["cargo test"],
+                    "protectedPaths": ["Cargo.lock"],
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patched.title, "Renamed One");
+        assert_eq!(patched.status, "running");
+        assert_eq!(patched.thread_id.as_deref(), Some("thread-1"));
+        assert_eq!(patched.verify_commands, vec!["cargo test"]);
+        assert_eq!(patched.protected_paths, vec!["Cargo.lock"]);
+
+        let by_thread = store.get_task_by_thread("thread-1").await.unwrap().unwrap();
+        assert_eq!(by_thread.id, t1.id);
+
+        let archived = store.set_task_archived(&t1.id, true).await.unwrap();
+        assert!(archived.archived_at.is_some());
+
+        let active = store
+            .list_tasks_with_archive(None, ArchiveFilter::ActiveOnly, 20, None, None)
+            .await
+            .unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, t2.id);
+
+        let only_archived = store
+            .list_tasks_with_archive(None, ArchiveFilter::ArchivedOnly, 20, None, None)
+            .await
+            .unwrap();
+        assert_eq!(only_archived.len(), 1);
+        assert_eq!(only_archived[0].id, t1.id);
+
+        let all = store
+            .list_tasks_with_archive(None, ArchiveFilter::IncludeAll, 20, None, None)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 2);
+
+        store.archive_or_delete_task(&t1.id, true).await.unwrap();
+        assert!(store.get_task(&t1.id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn runs_verifications_hypotheses_decisions_and_work_units_persist() {
+        let (dir, store) = test_store().await;
+        let (task, _) = store
+            .create_task(&test_launch_req("records test", dir.path()), "autonomy")
+            .await
+            .unwrap();
+
+        let run = store
+            .insert_run("run-1", &task.id, 1, "agent", "running")
+            .await
+            .unwrap();
+        assert_eq!(run.id, "run-1");
+        store
+            .finish_run(
+                "run-1",
+                "done",
+                Some(0),
+                "completed cleanly",
+                "tree123",
+                "",
+                Some("passed"),
+                0.42,
+            )
+            .await
+            .unwrap();
+        let runs = store.recent_runs(&task.id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, "done");
+        assert_eq!(runs[0].exit_code, Some(0));
+        assert_eq!(runs[0].verify_status.as_deref(), Some("passed"));
+
+        let ver = VerificationRecord {
+            id: "ver-1".into(),
+            task_id: task.id.clone(),
+            run_id: Some("run-1".into()),
+            attempt: 1,
+            status: "passed".into(),
+            commands: vec!["cargo test".into()],
+            tree_hash: "abc123".into(),
+            baseline_tree_hash: "abc000".into(),
+            protected_violations: vec![],
+            log_digest: json!({ "summary": "all green" }),
+            log_artifact_id: None,
+            created_at: now_ms(),
+        };
+        store.save_verification(&ver).await.unwrap();
+        let vers = store.list_verifications(&task.id, 10).await.unwrap();
+        assert_eq!(vers.len(), 1);
+        assert_eq!(vers[0].status, "passed");
+
+        store
+            .upsert_hypothesis(&task.id, "h1", "initial", "open", "pending")
+            .await
+            .unwrap();
+        store
+            .upsert_hypothesis(&task.id, "h1", "initial", "rejected", "failed test")
+            .await
+            .unwrap();
+        let hyps = store.list_hypotheses(&task.id).await.unwrap();
+        assert_eq!(hyps.len(), 1);
+        assert_eq!(hyps[0].status, "rejected");
+
+        store
+            .add_decision(&task.id, "Use pure builder", "Easier to test")
+            .await
+            .unwrap();
+        assert_eq!(store.list_decisions(&task.id).await.unwrap().len(), 1);
+
+        store
+            .upsert_work_unit(&task.id, "wu-1", "Add tests", "in_progress")
+            .await
+            .unwrap();
+        store
+            .upsert_work_unit(&task.id, "wu-1", "Add tests", "done")
+            .await
+            .unwrap();
+        let wus = store.list_work_units(&task.id).await.unwrap();
+        assert_eq!(wus.len(), 1);
+        assert_eq!(wus[0].status, "done");
+
+        let cap_id = store
+            .save_capsule(
+                &task.id,
+                "omp-rpc",
+                "codex-rpc",
+                "# Summary",
+                42,
+                3,
+                &json!({ "ok": true }),
+            )
+            .await
+            .unwrap();
+        assert!(cap_id.starts_with("cap_"));
+    }
+}
