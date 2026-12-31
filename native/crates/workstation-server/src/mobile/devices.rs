@@ -1,6 +1,8 @@
 use super::MobileVerifySpec;
 use super::ports::{MobileCommandRunner, MobileContext, run_tool_with};
-use super::tools::{MobileToolBins, svec};
+use super::tools::{
+    MobileToolBins, svec, validate_android_avd, validate_android_serial, validate_ios_udid,
+};
 use crate::store::Store;
 use crate::types::{DeviceLease, RpcError, RpcResult};
 use serde_json::{Value, json};
@@ -459,6 +461,7 @@ async fn try_acquire_ios_session(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    validate_ios_udid(&udid)?;
     let dkey = format!("ios:{}", udid);
     if store
         .acquire_device(&dkey, task_id, 45 * 60_000)
@@ -507,7 +510,31 @@ pub(super) fn select_android_target(
     task_id: &str,
     spec: &MobileVerifySpec,
     now_epoch_ms: i64,
-) -> (Option<String>, Option<String>) {
+) -> Result<(Option<String>, Option<String>), String> {
+    if let Some(raw_dev) = spec
+        .device_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(s) = raw_dev.strip_prefix("android:") {
+            validate_android_serial(s)?;
+        } else if let Some(a) = raw_dev.strip_prefix("avd:") {
+            validate_android_avd(a)?;
+        } else {
+            validate_android_serial(raw_dev)?;
+        }
+    }
+    if let Some(raw_avd) = spec
+        .avd_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let a = raw_avd.strip_prefix("avd:").unwrap_or(raw_avd);
+        validate_android_avd(a)?;
+    }
+
     if let Some(want) = spec
         .device_id
         .as_deref()
@@ -521,50 +548,60 @@ pub(super) fn select_android_target(
         })
     {
         if let Some(s) = want.strip_prefix("android:") {
-            return (Some(s.to_string()), None);
+            validate_android_serial(s)?;
+            if !targets
+                .iter()
+                .any(|t| t.get("serial").and_then(Value::as_str) == Some(s))
+            {
+                return Err(format!("找不到指定的 Android 设备: {}", want));
+            }
+            return Ok((Some(s.to_string()), None));
         }
         if let Some(a) = want.strip_prefix("avd:") {
-            return (None, Some(a.to_string()));
+            validate_android_avd(a)?;
+            if !targets
+                .iter()
+                .any(|t| t.get("avdName").and_then(Value::as_str) == Some(a))
+            {
+                return Err(format!("找不到指定的 Android AVD: {}", want));
+            }
+            return Ok((None, Some(a.to_string())));
         }
         if targets
             .iter()
             .any(|t| t.get("serial").and_then(Value::as_str) == Some(want))
         {
-            return (Some(want.to_string()), None);
+            validate_android_serial(want)?;
+            return Ok((Some(want.to_string()), None));
         }
-        return (None, Some(want.to_string()));
+        if targets
+            .iter()
+            .any(|t| t.get("avdName").and_then(Value::as_str) == Some(want))
+        {
+            validate_android_avd(want)?;
+            return Ok((None, Some(want.to_string())));
+        }
+        return Err(format!("找不到指定的 Android 设备或 AVD: {}", want));
     }
 
     // Prefer already running free emulator/device, else first AVD (headless boot)
     for t in targets.iter().filter(|t| t.get("serial").is_some()) {
         let k = lease_key_for(t);
-        if is_lease_free(leases, &k, task_id, now_epoch_ms) {
-            return (
-                Some(
-                    t.get("serial")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                ),
-                None,
-            );
+        let serial = t.get("serial").and_then(Value::as_str).unwrap_or("");
+        if is_lease_free(leases, &k, task_id, now_epoch_ms)
+            && validate_android_serial(serial).is_ok()
+        {
+            return Ok((Some(serial.to_string()), None));
         }
     }
     for t in targets.iter().filter(|t| t.get("avdName").is_some()) {
         let k = lease_key_for(t);
-        if is_lease_free(leases, &k, task_id, now_epoch_ms) {
-            return (
-                None,
-                Some(
-                    t.get("avdName")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                ),
-            );
+        let avd = t.get("avdName").and_then(Value::as_str).unwrap_or("");
+        if is_lease_free(leases, &k, task_id, now_epoch_ms) && validate_android_avd(avd).is_ok() {
+            return Ok((None, Some(avd.to_string())));
         }
     }
-    (None, None)
+    Ok((None, None))
 }
 
 async fn acquire_android_serial_session(
@@ -700,7 +737,7 @@ async fn try_acquire_android_session(
     let targets = list_android_targets_with(tools, ctx).await;
     let leases = store.list_devices().await;
     let now = ctx.clock.now_epoch_ms();
-    let (chosen_serial, chosen_avd) = select_android_target(&targets, &leases, task_id, spec, now);
+    let (chosen_serial, chosen_avd) = select_android_target(&targets, &leases, task_id, spec, now)?;
     if let Some(serial) = chosen_serial {
         acquire_android_serial_session(store, task_id, serial, tools, ctx).await
     } else if let Some(avd) = chosen_avd {
@@ -835,6 +872,7 @@ pub(super) async fn shutdown_mobile_device_with(
     ctx: &MobileContext,
 ) -> RpcResult<bool> {
     if let Some(udid) = device_key.strip_prefix("ios:") {
+        validate_ios_udid(udid).map_err(RpcError::invalid)?;
         let (c, _, e, _) = run_tool_with(
             ctx.runner.as_ref(),
             &tools.xcrun_bin_with(ctx.env.as_ref()),
@@ -850,18 +888,12 @@ pub(super) async fn shutdown_mobile_device_with(
         }
         Ok(true)
     } else if let Some(avd) = device_key.strip_prefix("android-avd:") {
-        let (c, _, e, _) = run_tool_with(
-            ctx.runner.as_ref(),
-            &tools.emulator_bin_with(ctx.env.as_ref()),
-            &svec(&["-list-avds"]),
-            10_000,
-        )
-        .await;
-        let _ = (c, e, avd);
+        validate_android_avd(avd).map_err(RpcError::invalid)?;
         Err(RpcError::invalid(
             "shut down Android emulator by its serial (android:emulator-XXXX)",
         ))
     } else if let Some(serial) = device_key.strip_prefix("android:") {
+        validate_android_serial(serial).map_err(RpcError::invalid)?;
         let adb = tools.adb_bin_with(ctx.env.as_ref());
         let (c, _, _e, _) = run_tool_with(
             ctx.runner.as_ref(),
@@ -897,6 +929,7 @@ pub(super) async fn boot_mobile_device_with(
     ctx: &MobileContext,
 ) -> RpcResult<bool> {
     if let Some(udid) = device_key.strip_prefix("ios:") {
+        validate_ios_udid(udid).map_err(RpcError::invalid)?;
         let (c, _, e, _) = run_tool_with(
             ctx.runner.as_ref(),
             &tools.baguette_bin_with(ctx.env.as_ref()),
@@ -935,8 +968,48 @@ pub(super) async fn boot_mobile_device_with(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn boot_and_shutdown_reject_leading_dash_device_keys() {
+        let tools = MobileToolBins {
+            baguette: Some("/nonexistent/baguette".into()),
+            xcrun: Some("/nonexistent/xcrun".into()),
+            adb: Some("/nonexistent/adb".into()),
+            emulator: None,
+        };
+
+        for bad in [
+            "ios:-H",
+            "ios:--help",
+            "ios:",
+            "ios:UDID;id",
+            "android:-H",
+            "android:--help",
+            "android:",
+            "android:emulator-5554;id",
+            "android-avd:-H",
+            "android-avd:--help",
+        ] {
+            let err = shutdown_mobile_device(bad, &tools)
+                .await
+                .expect_err(&format!("shutdown must reject {}", bad));
+            assert_eq!(err.code, "INVALID_INPUT", "bad={}", bad);
+        }
+
+        for bad in ["ios:-H", "ios:--help", "ios:", "ios:UDID;id"] {
+            let err = boot_mobile_device(bad, &tools)
+                .await
+                .expect_err(&format!("boot must reject {}", bad));
+            assert_eq!(err.code, "INVALID_INPUT", "bad={}", bad);
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
     use super::*;
     use crate::db::Db;
     use crate::hub::Hub;
