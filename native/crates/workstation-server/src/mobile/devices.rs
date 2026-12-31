@@ -193,14 +193,23 @@ pub async fn list_mobile_devices(
     store: &Store,
     platform: Option<&str>,
     tools: &MobileToolBins,
+    include_tool_paths: bool,
 ) -> Value {
-    list_mobile_devices_with(store, platform, tools, &MobileContext::system()).await
+    list_mobile_devices_with(
+        store,
+        platform,
+        tools,
+        include_tool_paths,
+        &MobileContext::system(),
+    )
+    .await
 }
 
 pub(super) async fn list_mobile_devices_with(
     store: &Store,
     platform: Option<&str>,
     tools: &MobileToolBins,
+    include_tool_paths: bool,
     ctx: &MobileContext,
 ) -> Value {
     let want_ios = platform.map(|p| p != "android").unwrap_or(true);
@@ -239,15 +248,19 @@ pub(super) async fn list_mobile_devices_with(
             it["leaseState"] = json!("free");
         }
     }
-    json!({
-        "devices": items,
-        "tools": {
-            "baguette": tools.baguette_bin_with(ctx.env.as_ref()),
-            "adb": tools.adb_bin_with(ctx.env.as_ref()),
-            "xcrun": tools.xcrun_bin_with(ctx.env.as_ref()),
-            "emulator": tools.emulator_bin_with(ctx.env.as_ref())
-        }
-    })
+    let mut resp = json!({ "devices": items });
+    if include_tool_paths && let Some(obj) = resp.as_object_mut() {
+        obj.insert(
+            "tools".into(),
+            json!({
+                "baguette": tools.baguette_bin_with(ctx.env.as_ref()),
+                "adb": tools.adb_bin_with(ctx.env.as_ref()),
+                "xcrun": tools.xcrun_bin_with(ctx.env.as_ref()),
+                "emulator": tools.emulator_bin_with(ctx.env.as_ref()),
+            }),
+        );
+    }
+    resp
 }
 
 pub(super) fn lease_key_for(item: &Value) -> String {
@@ -1059,7 +1072,7 @@ JSON
         };
 
         let started = Instant::now();
-        let resp = list_mobile_devices(&store, None, &tools).await;
+        let resp = list_mobile_devices(&store, None, &tools, true).await;
         let elapsed = started.elapsed();
 
         let devices = resp["devices"].as_array().unwrap();
@@ -1116,7 +1129,7 @@ printf '{{"devices":{{"com.apple.CoreSimulator.SimRuntime.iOS-18-0":[{{"udid":"I
             emulator: Some(fake_emulator.to_string_lossy().into_owned()),
         };
 
-        let ios_resp = list_mobile_devices(&store, Some("ios"), &tools).await;
+        let ios_resp = list_mobile_devices(&store, Some("ios"), &tools, true).await;
         assert_eq!(ios_resp["devices"].as_array().unwrap().len(), 1);
         assert_eq!(ios_resp["devices"][0]["platform"], "ios");
         assert!(xcrun_marker.exists(), "xcrun should run for platform=ios");
@@ -1128,7 +1141,7 @@ printf '{{"devices":{{"com.apple.CoreSimulator.SimRuntime.iOS-18-0":[{{"udid":"I
 
         std::fs::remove_file(&xcrun_marker).unwrap();
 
-        let android_resp = list_mobile_devices(&store, Some("android"), &tools).await;
+        let android_resp = list_mobile_devices(&store, Some("android"), &tools, true).await;
         assert_eq!(android_resp["devices"].as_array().unwrap().len(), 2);
         assert!(
             !xcrun_marker.exists(),
@@ -1197,7 +1210,7 @@ JSON
             emulator: Some(fake_emulator.to_string_lossy().into_owned()),
         };
 
-        let resp = list_mobile_devices(&store, None, &tools).await;
+        let resp = list_mobile_devices(&store, None, &tools, true).await;
         let devices = resp["devices"].as_array().unwrap();
         assert_eq!(devices.len(), 5);
 
