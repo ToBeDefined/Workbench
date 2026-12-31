@@ -102,7 +102,9 @@ function M.render(ui: any, model: any, deps: any)
 	ui.el("ev-root", "", "section")
 	ui.classes("ev-root", "wb-view wb-evidence")
 
-	ui.el("ev-head", "ev-root", "div")
+	ui.el("ev-page-head", "ev-root", "div")
+	ui.classes("ev-page-head", "wb-page-head")
+	ui.el("ev-head", "ev-page-head", "div")
 	ui.classes("ev-head", "wb-head-titles")
 	ui.el("ev-title", "ev-head", "h2")
 	ui.classes("ev-title", "wb-page-title")
@@ -110,6 +112,17 @@ function M.render(ui: any, model: any, deps: any)
 	ui.el("ev-sub", "ev-head", "p")
 	ui.classes("ev-sub", "wb-page-sub")
 	ui.text("ev-sub", "证据严格绑定 Git treeHash：代码改动后旧验证结果自动失效，需重新验证。")
+	ui.el("evidence-refresh", "ev-page-head", "button")
+	ui.classes("evidence-refresh", "wb-btn wb-btn-quiet")
+	ui.attr("evidence-refresh", "type", "button")
+	ui.text("evidence-refresh", "刷新证据")
+	ui.bind("evidence-refresh", "click")
+
+	if type(m.lastError) == "string" and m.lastError ~= "" then
+		ui.el("ev-error", "ev-root", "p")
+		ui.classes("ev-error", "wb-alert wb-alert-bad")
+		ui.text("ev-error", m.lastError)
+	end
 
 	ui.el("ev-platform-grid", "ev-root", "div")
 	ui.classes("ev-platform-grid", "wb-ev-hero-grid")

@@ -5,7 +5,7 @@ local hostStore = require("./src/host-store")
 local bridgeClient = require("./src/bridge-client")
 local viewModel = require("./src/view-model")
 local mrModel = require("./mr/model-mr")
-local mrActions = require("./mr/actions-mr")
+local mrController = require("./mr/controller-mr")
 
 type MissionState = { [string]: any }
 
@@ -142,8 +142,10 @@ local function freshState(): MissionState
 		loading = true,
 		lastError = nil,
 		mrPanel = mrModel.init({}),
-		mrData = { mrs = {}, files = {}, nativeLeaves = {}, ciJobs = {}, discussions = {}, findings = {} },
+		mrData = { projects = {}, config = nil, mrs = {}, files = {}, nativeLeaves = {}, ciJobs = {}, discussions = {}, findings = {} },
 		mrNotice = "",
+		mrError = nil,
+		mrLoading = false,
 	}
 end
 
@@ -155,243 +157,54 @@ local function scheduleHostRender(cx: any)
 	end
 end
 
-local function buildMrModelFields(state: MissionState): { [string]: any }
-	local md = type(state.mrData) == "table" and state.mrData or {}
-	local mp = type(state.mrPanel) == "table" and state.mrPanel or {}
-	local nativeLeaves = {}
-	if type(state.nativeLeaves) == "table" then
-		for k, v in pairs(state.nativeLeaves) do
-			nativeLeaves[k] = v
-		end
-	end
-	if type(md.nativeLeaves) == "table" then
-		for k, v in pairs(md.nativeLeaves) do
-			nativeLeaves[k] = v
-		end
-	end
+local function makeMrControllerDeps(): { [string]: any }
 	return {
-		mrs = md.mrs or {},
-		mr = md.mr,
-		files = md.files or {},
-		ciJobs = md.ciJobs or {},
-		pipelines = md.pipelines or {},
-		discussions = md.discussions or {},
-		findings = md.findings or state.findings or {},
-		selectedMrIid = mp.selectedMrIid or md.selectedMrIid,
-		selectedDiffFile = mp.selectedDiffFile,
-		ciExpanded = mp.ciExpanded == true,
-		findingActionMenuFor = mp.findingActionMenuFor,
-		mrNotice = state.mrNotice or "",
-		nativeLeaves = nativeLeaves,
-		mrBaseSha = md.baseSha,
-		mrHeadSha = md.headSha,
+		bridge = sharedBridge,
+		scheduleRender = scheduleHostRender,
+		getKv = function(k: string)
+			local ok, val = pcall(function()
+				return tern.kv.get(k)
+			end)
+			return ok and val or nil
+		end,
+		setKv = function(k: string, v: any)
+			pcall(function()
+				tern.kv.set(k, v)
+			end)
+		end,
+		openUrl = function(url: string, cx: any)
+			if (type(cx) == "table" or type(cx) == "userdata") and type(cx.open) == "function" then
+				cx:open(url)
+				return
+			end
+			tern.process.run({ "open", url }, { timeout_ms = 5000 }, function() end)
+		end,
 	}
 end
 
-local function requestMrCore(sharedBridgeAny: any, method: string, params: any, cb: any)
-	if sharedBridgeAny == nil or type(sharedBridgeAny.request) ~= "function" then
-		return
-	end
-	pcall(function()
-		sharedBridgeAny:request(method, params, function(res: any, err: any)
-			if err == nil and type(res) == "table" then
-				pcall(cb, res)
-			end
-		end, 8000)
-	end)
+local function buildMrModelFields(state: MissionState): { [string]: any }
+	return mrController.buildMrModelFields(state)
 end
 
 local function refreshMrFromCore(state: MissionState, cx: BlockCx)
-	if sharedBridge == nil then
-		return
-	end
-	local mp = type(state.mrPanel) == "table" and state.mrPanel or nil
-	local mrIid = mp and mp.selectedMrIid or nil
-	if mrIid == nil and type(state.mrData) == "table" and type(state.mrData.mrs) == "table" and type(state.mrData.mrs[1]) == "table" then
-		mrIid = state.mrData.mrs[1].iid or state.mrData.mrs[1].mrIid
-		if mrIid ~= nil and mp ~= nil then
-			mp.selectedMrIid = mrIid
-		end
-	end
-	if mrIid == nil then
-		scheduleHostRender(cx)
-		return
-	end
-
-	state.mrData = type(state.mrData) == "table" and state.mrData or {}
-	local md = state.mrData
-
-	requestMrCore(sharedBridge, "mr.get", { iid = tonumber(mrIid) or mrIid }, function(mrRes: any)
-		md.mr = mrRes
-		local found = false
-		local list = type(md.mrs) == "table" and md.mrs or {}
-		for i, m in ipairs(list) do
-			if type(m) == "table" and tostring(m.iid) == tostring(mrRes.iid or mrIid) then
-				list[i] = mrRes
-				found = true
-				break
-			end
-		end
-		if not found then
-			table.insert(list, mrRes)
-		end
-		md.mrs = list
-		scheduleHostRender(cx)
-	end)
-
-	requestMrCore(sharedBridge, "mr.listDiff", { iid = tonumber(mrIid) or mrIid }, function(diffRes: any)
-		local filesIn = type(diffRes.files) == "table" and diffRes.files or {}
-		local filesOut = {}
-		local leaves = {}
-		for i, f in ipairs(filesIn) do
-			if type(f) == "table" then
-				local copy = {}
-				for k, v in pairs(f) do
-					copy[k] = v
-				end
-				local tok = type(f.nativeToken) == "string" and f.nativeToken or mrModel.nativeTokenForFile(f, i)
-				copy.nativeToken = tok
-				leaves[tok] = { kind = "diff", text = tostring(f.patch or ""), lang = "diff" }
-				table.insert(filesOut, copy)
-			end
-		end
-		md.files = filesOut
-		md.nativeLeaves = leaves
-		if diffRes.baseSha ~= nil then
-			md.baseSha = diffRes.baseSha
-		end
-		if diffRes.headSha ~= nil then
-			md.headSha = diffRes.headSha
-		end
-		if mp ~= nil and (mp.selectedDiffFile == nil or mp.selectedDiffFile == "") and type(filesOut[1]) == "table" then
-			mp.selectedDiffFile = filesOut[1].newPath or filesOut[1].path
-		end
-		scheduleHostRender(cx)
-	end)
-
-	requestMrCore(sharedBridge, "mr.listPipelines", { iid = tonumber(mrIid) or mrIid }, function(pipeRes: any)
-		local pipes = type(pipeRes.pipelines) == "table" and pipeRes.pipelines or {}
-		md.pipelines = pipes
-		local jobs = {}
-		for _, p in ipairs(pipes) do
-			if type(p) == "table" then
-				if type(p.jobs) == "table" and #p.jobs > 0 then
-					for _, j in ipairs(p.jobs) do
-						if type(j) == "table" then
-							table.insert(jobs, j)
-						end
-					end
-				else
-					table.insert(jobs, { id = p.id, name = "pipeline #" .. tostring(p.id or "?"), status = p.status, normalized = p.normalized })
-				end
-			end
-		end
-		md.ciJobs = jobs
-		scheduleHostRender(cx)
-	end)
-
-	requestMrCore(sharedBridge, "mr.discussions", { iid = tonumber(mrIid) or mrIid }, function(discRes: any)
-		if type(discRes.discussions) == "table" then
-			md.discussions = discRes.discussions
-		end
-		scheduleHostRender(cx)
-	end)
+	mrController.refreshMrFromCore(state, cx, makeMrControllerDeps())
 end
 
 local function handleMrHostEvent(state: MissionState, key: string, name: string, value: any, cx: BlockCx): boolean
-	if key == "mr-panel" then
-		local panel = type(state.mrPanel) == "table" and state.mrPanel or mrModel.init({})
-		if name == "select_mr" then
-			state.mrPanel = mrModel.reduce(panel, { type = "select_mr", mrIid = tonumber(value) or value })
-			state.mrNotice = ""
-			refreshMrFromCore(state, cx)
-			return true
-		elseif name == "select_diff_file" then
-			state.mrPanel = mrModel.reduce(panel, { type = "select_diff_file", path = value })
-			scheduleHostRender(cx)
-			return true
-		elseif name == "toggle_ci" then
-			state.mrPanel = mrModel.reduce(panel, { type = "toggle_ci" })
-			scheduleHostRender(cx)
-			return true
-		end
-		return true
-	end
-
-	if string.sub(key, 1, 10) == "mr-intent:" then
-		local kind = string.sub(key, 11)
-		local itemId = tostring(name or "")
-		local mrIid = tonumber(value) or (type(state.mrPanel) == "table" and state.mrPanel.selectedMrIid) or nil
-		if kind == "open_native_review" then
-			local intent = mrActions.openNativeReview({
-				path = itemId,
-				mrIid = mrIid,
-				mergeBaseSha = type(state.mrData) == "table" and state.mrData.baseSha or nil,
-				headSha = type(state.mrData) == "table" and state.mrData.headSha or nil,
-			})
-			state.mrNotice = "Native review intent: " .. tostring(intent.path or itemId)
-			state.mrPendingNativeReview = intent
-			scheduleHostRender(cx)
-			return true
-		elseif kind == "adopt_finding" then
-			local intent = mrActions.adoptFinding(itemId, { mrIid = mrIid })
-			if type(state.mrData) == "table" and type(state.mrData.findings) == "table" then
-				for _, f in ipairs(state.mrData.findings) do
-					if type(f) == "table" and tostring(f.findingId or f.id) == itemId then
-						f.adopted = true
-					end
-				end
-			end
-			state.mrNotice = "Adopted finding " .. tostring(intent.findingId) .. " (queued for writer)"
-			scheduleHostRender(cx)
-			return true
-		elseif kind == "dismiss_finding" then
-			local intent = mrActions.dismissFinding(itemId, { mrIid = mrIid })
-			state.mrNotice = "Dismissed finding " .. tostring(intent.findingId)
-			scheduleHostRender(cx)
-			return true
-		elseif kind == "reply_mr_discussion" then
-			local mp = type(state.mrPanel) == "table" and state.mrPanel or {}
-			local pending = type(mp.pendingReply) == "table" and mp.pendingReply or nil
-			if pending ~= nil and tostring(pending.discussionId) == itemId then
-				mp.pendingReply = nil
-				state.mrPanel = mp
-				state.mrNotice = "Reply confirmed (sending to MR)…"
-				if sharedBridge ~= nil and mrIid ~= nil then
-					pcall(function()
-						sharedBridge:request("mr.reply", {
-							iid = tonumber(mrIid) or mrIid,
-							discussionId = itemId,
-							body = tostring(pending.body or "Acknowledged via Workbench Mission Control"),
-						}, function(_res: any, err: any)
-							if err == nil then
-								state.mrNotice = "Reply posted to discussion " .. itemId
-							else
-								state.mrNotice = "Reply failed: " .. tostring(type(err) == "table" and err.message or err)
-							end
-							scheduleHostRender(cx)
-						end, 10000)
-					end)
-				end
-			else
-				state.mrPanel = mp
-				mp.pendingReply = { discussionId = itemId, mrIid = mrIid }
-				state.mrNotice = "Confirm reply to " .. itemId .. " (click Reply again to confirm)"
-			end
-			scheduleHostRender(cx)
-			return true
-		end
-		return false
-	end
-
-	return false
+	return mrController.handleMrHostEvent(state, key, name, value, cx, makeMrControllerDeps())
 end
 
 local def: BlockDef<MissionState> = {
 	init = function(cx: BlockCx, args: { string }, saved: any): MissionState
 		ensureRuntime()
 		local state = freshState()
+		if type(saved) == "table" and saved.selectedProjectId ~= nil then
+			state.mrPanel.selectedProjectId = tostring(saved.selectedProjectId)
+		end
 		store:initBlock(state, cx, args, saved)
+		if state.activeTab == "mr" then
+			refreshMrFromCore(state, cx)
+		end
 		return state
 	end,
 
@@ -400,6 +213,12 @@ local def: BlockDef<MissionState> = {
 		local summary = if state.loading then "Loading Mission Control…" elseif state.offline then "Offline · showing cached state" else ("Mission Control · " .. tostring(#tasks) .. " tasks")
 		local mrFields = buildMrModelFields(state)
 		return {
+			projects = mrFields.projects,
+			selectedProjectId = mrFields.selectedProjectId,
+			mrConfig = mrFields.mrConfig,
+			mrError = mrFields.mrError,
+			mrLoading = mrFields.mrLoading,
+			mrWebUrl = mrFields.mrWebUrl,
 			mrs = mrFields.mrs,
 			mr = mrFields.mr,
 			files = mrFields.files,
@@ -469,7 +288,7 @@ local def: BlockDef<MissionState> = {
 		if store ~= nil then
 			store:event(state, ev, cx)
 		end
-		if state.activeTab == "mr" and prevTab ~= "mr" then
+		if state.activeTab == "mr" and (prevTab ~= "mr" or name == "refresh") then
 			refreshMrFromCore(state, cx)
 		end
 	end,
@@ -482,6 +301,9 @@ local def: BlockDef<MissionState> = {
 		}
 		if state.selectedTaskId ~= nil then
 			out.selectedTaskId = state.selectedTaskId
+		end
+		if type(state.mrPanel) == "table" and state.mrPanel.selectedProjectId ~= nil then
+			out.selectedProjectId = tostring(state.mrPanel.selectedProjectId)
 		end
 		return out
 	end,

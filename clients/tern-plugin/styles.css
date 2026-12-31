@@ -1107,10 +1107,19 @@
     font-weight: 600;
     color: var(--t1);
   }
-  .wb-mr-tab .wb-mr-row {
+  .wb-mr-tab .wb-mr-row,
+  .wb-mr-tab .wb-mr-file {
+    justify-content: flex-start;
     text-align: left;
     padding: 8px 10px;
     border-radius: var(--r-ctl);
+  }
+  .wb-mr-tab .wb-mr-row.selected,
+  .wb-mr-tab .wb-mr-file.selected {
+    background: var(--sel-bg);
+    border-color: var(--accent-border);
+    color: var(--accent-ink);
+    font-weight: 600;
   }
 
   /* Restricted ui.luau internal margin reset for headings/paragraphs inside shell */

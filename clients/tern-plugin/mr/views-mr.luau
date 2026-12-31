@@ -50,11 +50,33 @@ end
 local function severityTone(sev)
 	local s = tostring(sev or "info"):lower()
 	if s == "critical" or s == "high" or s == "blocker" or s == "error" or s == "danger" then
-		return "error", "critical"
+		return "error", "严重"
 	elseif s == "warning" or s == "warn" or s == "medium" then
-		return "warning", "warning"
+		return "warning", "警告"
 	end
-	return "info", "info"
+	return "info", "提示"
+end
+
+local function statusTextCn(st)
+	local s = tostring(st or ""):lower()
+	if s == "opened" or s == "open" then
+		return "进行中"
+	elseif s == "merged" then
+		return "已合并"
+	elseif s == "closed" then
+		return "已关闭"
+	elseif s == "success" or s == "passed" then
+		return "通过"
+	elseif s == "failed" then
+		return "失败"
+	elseif s == "running" then
+		return "运行中"
+	elseif s == "manual" then
+		return "手动"
+	elseif s == "pending" then
+		return "等待中"
+	end
+	return tostring(st or "未知")
 end
 
 local function isOutdated(item)
@@ -86,9 +108,31 @@ local function extractFiles(m)
 	return {}
 end
 
+local function resolveWebUrl(m, selectedMr)
+	if type(m.mrWebUrl) == "string" and m.mrWebUrl ~= "" then
+		return m.mrWebUrl
+	end
+	if type(selectedMr) == "table" and type(selectedMr.webUrl) == "string" and selectedMr.webUrl ~= "" then
+		return selectedMr.webUrl
+	end
+	if type(m.mr) == "table" and type(m.mr.webUrl) == "string" and m.mr.webUrl ~= "" then
+		return m.mr.webUrl
+	end
+	if type(m.mrConfig) == "table" and type(m.mrConfig.baseUrl) == "string" and m.mrConfig.baseUrl ~= "" then
+		return m.mrConfig.baseUrl
+	end
+	return nil
+end
+
 function M.renderMrTab(ui, model, deps)
 	local m = type(model) == "table" and model or {}
 	local mrViewState = type(m.mrState) == "table" and m.mrState or m
+
+	local projects = m.projects or {}
+	if type(projects) ~= "table" then
+		projects = {}
+	end
+	local selectedProjectId = m.selectedProjectId or mrViewState.selectedProjectId
 
 	local mrs = m.mrs or m.mergeRequests or m.mrList or {}
 	if type(mrs) ~= "table" then
@@ -96,6 +140,16 @@ function M.renderMrTab(ui, model, deps)
 	end
 	local files = extractFiles(m)
 	local selectedMrIid = m.selectedMrIid or mrViewState.selectedMrIid or (type(m.mr) == "table" and (m.mr.iid or m.mr.mrIid)) or m.mrIid
+
+	local selectedMr = type(m.mr) == "table" and m.mr or nil
+	if selectedMr == nil and selectedMrIid ~= nil then
+		for _, item in ipairs(mrs) do
+			if type(item) == "table" and tostring(item.iid or item.mrIid) == tostring(selectedMrIid) then
+				selectedMr = item
+				break
+			end
+		end
+	end
 
 	local selectedDiffFile = m.selectedDiffFile or m.selectedFile or mrViewState.selectedDiffFile or mrViewState.selectedFile
 	if selectedDiffFile ~= nil then
@@ -120,9 +174,81 @@ function M.renderMrTab(ui, model, deps)
 	ui.el("mr-root", "", "section")
 	ui.classes("mr-root", "wb-view wb-mr-tab")
 	ui.attr("mr-root", "data-mr-iid", selectedMrIid ~= nil and tostring(selectedMrIid) or "")
+	ui.attr("mr-root", "data-project-id", selectedProjectId ~= nil and tostring(selectedProjectId) or "")
+
+	ui.el("mr-head", "mr-root", "div")
+	ui.classes("mr-head", "wb-page-head")
+	ui.el("mr-head-titles", "mr-head", "div")
+	ui.classes("mr-head-titles", "wb-head-titles")
+	elText(ui, "mr-page-title", "mr-head-titles", "h2", "合并请求", "wb-page-title")
+	elText(ui, "mr-page-sub", "mr-head-titles", "p", "浏览 GitLab 项目合并请求、变更文件与审查状态。", "wb-page-sub")
+
+	ui.el("mr-head-actions", "mr-head", "div")
+	ui.classes("mr-head-actions", "wb-btn-row")
+	local webUrl = resolveWebUrl(m, selectedMr)
+	if webUrl ~= nil then
+		ui.el("mr-open-browser", "mr-head-actions", "button")
+		ui.classes("mr-open-browser", "wb-btn wb-mr-open-browser")
+		ui.attr("mr-open-browser", "type", "button")
+		ui.attr("mr-open-browser", "data-action", "open_browser")
+		ui.attr("mr-open-browser", "data-url", webUrl)
+		ui.text("mr-open-browser", selectedMr ~= nil and "在浏览器中打开 MR" or "在浏览器中打开 GitLab")
+		ui.bind("mr-open-browser", "click")
+	end
+	ui.el("mr-refresh", "mr-head-actions", "button")
+	ui.classes("mr-refresh", "wb-btn wb-btn-quiet")
+	ui.attr("mr-refresh", "type", "button")
+	ui.attr("mr-refresh", "data-action", "refresh")
+	ui.text("mr-refresh", m.mrLoading == true and "刷新中…" or "刷新")
+	ui.bind("mr-refresh", "click")
+
+	if type(m.mrError) == "string" and m.mrError ~= "" then
+		local isConfigErr = type(m.mrConfig) == "table" and m.mrConfig.hasToken == false
+		elText(ui, "mr-error", "mr-root", "p", m.mrError, isConfigErr and "wb-alert wb-alert-warn" or "wb-alert wb-alert-bad")
+	end
+	if type(m.mrNotice) == "string" and m.mrNotice ~= "" then
+		elText(ui, "mr-notice", "mr-root", "p", m.mrNotice, "wb-alert wb-alert-info")
+	end
+
+	-- Project selector section
+	if #projects > 0 or (type(m.mrConfig) == "table" and m.mrConfig.hasToken == true) then
+		ui.el("mr-projects-section", "mr-root", "section")
+		elText(ui, "mr-projects-title", "mr-projects-section", "h3", "GitLab 项目 (" .. tostring(#projects) .. ")")
+		if #projects == 0 then
+			elText(ui, "mr-projects-empty", "mr-projects-section", "p", "暂无可用 GitLab 项目，请确认访问令牌权限或项目成员身份。", "wb-field-hint")
+		else
+			ui.el("mr-projects-list", "mr-projects-section", "div")
+			ui.classes("mr-projects-list", "wb-btn-row")
+			for i, proj in ipairs(projects) do
+				if i > 30 then
+					break
+				end
+				if type(proj) == "table" and proj.id ~= nil then
+					local pid = tostring(proj.id)
+					local pKey = "mr-project:" .. pid
+					ui.el(pKey, "mr-projects-list", "button")
+					local isSel = selectedProjectId ~= nil and tostring(selectedProjectId) == pid
+					ui.classes(pKey, isSel and "wb-seg-btn is-active wb-mr-project selected" or "wb-seg-btn wb-mr-project")
+					ui.attr(pKey, "type", "button")
+					ui.attr(pKey, "data-project-id", pid)
+					ui.attr(pKey, "data-action", "select_project")
+					ui.text(pKey, tostring(proj.pathWithNamespace or proj.name or ("项目 #" .. pid)))
+					ui.bind(pKey, "click")
+				end
+			end
+		end
+	end
 
 	ui.el("mr-list-section", "mr-root", "section")
-	elText(ui, "mr-list-title", "mr-list-section", "h3", "Merge requests (" .. tostring(#mrs) .. ")")
+	elText(ui, "mr-list-title", "mr-list-section", "h3", "合并请求 (" .. tostring(#mrs) .. ")")
+
+	if #mrs == 0 then
+		local emptyMsg = if m.mrLoading == true
+			then "正在加载合并请求…"
+			elseif type(m.mrError) == "string" and m.mrError ~= "" then "完成 GitLab 配置或解决上方错误后，点击“刷新”即可加载合并请求。"
+			else "当前项目暂无打开的合并请求。"
+		elText(ui, "mr-list-empty", "mr-list-section", "p", emptyMsg, "wb-field-hint")
+	end
 
 	for i, item in ipairs(mrs) do
 		if i > 100 then
@@ -133,17 +259,35 @@ function M.renderMrTab(ui, model, deps)
 			local key = "mr-row:" .. iid
 			ui.el(key, "mr-list-section", "button")
 			local isSel = selectedMrIid ~= nil and tostring(selectedMrIid) == iid
-			ui.classes(key, isSel and "wb-mr-row selected" or "wb-mr-row")
+			ui.classes(key, isSel and "wb-btn wb-mr-row selected" or "wb-btn wb-mr-row")
 			ui.attr(key, "type", "button")
 			ui.attr(key, "data-mr-iid", iid)
 			ui.attr(key, "data-action", "select_mr")
-			ui.text(key, (tostring(item.title or "MR !" .. iid)) .. " (!" .. iid .. ")")
+			ui.text(key, (tostring(item.title or ("合并请求 !" .. iid))) .. " (!" .. iid .. ")")
 			ui.bind(key, "click")
 		end
 	end
 
+	if selectedMr ~= nil then
+		ui.el("mr-meta-section", "mr-root", "section")
+		elText(ui, "mr-meta-title", "mr-meta-section", "h3", "合并请求详情")
+		local metaParts = {}
+		if selectedMr.author ~= nil and tostring(selectedMr.author) ~= "" then
+			table.insert(metaParts, "作者：" .. tostring(selectedMr.author))
+		end
+		if selectedMr.sourceBranch ~= nil and selectedMr.targetBranch ~= nil then
+			table.insert(metaParts, "分支：" .. tostring(selectedMr.sourceBranch) .. " → " .. tostring(selectedMr.targetBranch))
+		end
+		if selectedMr.state ~= nil then
+			table.insert(metaParts, "状态：" .. statusTextCn(selectedMr.state))
+		end
+		if #metaParts > 0 then
+			elText(ui, "mr-meta-line", "mr-meta-section", "p", table.concat(metaParts, " · "), "wb-field-hint")
+		end
+	end
+
 	ui.el("mr-diff-section", "mr-root", "section")
-	elText(ui, "mr-files-title", "mr-diff-section", "h3", "Changed files (" .. tostring(#files) .. ")")
+	elText(ui, "mr-files-title", "mr-diff-section", "h3", "变更文件 (" .. tostring(#files) .. ")")
 
 	local tokensByFile = {}
 	local selectedToken = nil
@@ -160,7 +304,7 @@ function M.renderMrTab(ui, model, deps)
 			local fKey = "mr-file:" .. tostring(i) .. ":" .. p
 			ui.el(fKey, "mr-diff-section", "button")
 			local isSel = p == selectedDiffFile
-			ui.classes(fKey, isSel and "wb-mr-file selected" or "wb-mr-file")
+			ui.classes(fKey, isSel and "wb-btn wb-mr-file selected" or "wb-btn wb-mr-file")
 			ui.attr(fKey, "type", "button")
 			ui.attr(fKey, "data-file-path", p)
 			ui.attr(fKey, "data-path", p)
@@ -182,127 +326,124 @@ function M.renderMrTab(ui, model, deps)
 		ui.attr(selectedEmbedKey, "data-file-path", selectedDiffFile or "")
 		ui.embed(selectedEmbedKey, "native", selectedToken)
 	else
-		elText(ui, "mr-diff-empty", "mr-diff-section", "p", "Select a file to view its diff.")
+		elText(ui, "mr-diff-empty", "mr-diff-section", "p", "请选择文件以查看变更内容。", "wb-field-hint")
 	end
 
-	local nativeBtnKey = "mr-open-native-review"
-	ui.el(nativeBtnKey, "mr-diff-section", "button")
-	ui.classes(nativeBtnKey, "wb-btn wb-mr-open-native")
-	ui.attr(nativeBtnKey, "type", "button")
-	ui.attr(nativeBtnKey, "data-action", "open_native_review")
-	ui.attr(nativeBtnKey, "data-path", selectedDiffFile or "")
-	ui.text(nativeBtnKey, "Open native review")
-	ui.bind(nativeBtnKey, "click")
-
-	-- CI jobs section (expandable via model.ciExpanded)
-	local ciExpanded = m.ciExpanded == true or mrViewState.ciExpanded == true
-	ui.el("mr-ci-section", "mr-root", "section")
-	local ciToggleKey = "mr-ci-toggle"
-	ui.el(ciToggleKey, "mr-ci-section", "button")
-	ui.classes(ciToggleKey, "wb-mr-ci-toggle")
-	ui.attr(ciToggleKey, "type", "button")
-	ui.attr(ciToggleKey, "data-action", "toggle_ci")
-	ui.attr(ciToggleKey, "data-expanded", ciExpanded and "true" or "false")
-	ui.text(ciToggleKey, ciExpanded and "CI jobs (expanded)" or "CI jobs (collapsed)")
-	ui.bind(ciToggleKey, "click")
-
+	-- Pipeline controls are hidden until wb-server exposes GitLab pipeline endpoints (only shown if ciJobs provided).
 	local ciJobs = m.ciJobs or m.jobs or (type(m.ci) == "table" and m.ci.jobs) or {}
 	if type(ciJobs) ~= "table" then
 		ciJobs = {}
 	end
-	if ciExpanded then
-		ui.el("mr-ci-table", "mr-ci-section", "div")
-		ui.classes("mr-ci-table", "wb-mr-ci-table")
-		for i, job in ipairs(ciJobs) do
-			if i > 200 then
-				break
-			end
-			if type(job) == "table" then
-				local jid = tostring(job.id or i)
-				local rowKey = "mr-ci-row:" .. jid
-				ui.el(rowKey, "mr-ci-table", "div")
-				ui.classes(rowKey, "wb-mr-ci-row")
-				ui.attr(rowKey, "data-job-id", jid)
-				elText(ui, rowKey .. "-name", rowKey, "span", tostring(job.name or "job"))
-				local st = tostring(job.status or job.normalized or "unknown")
-				local badgeKey = rowKey .. "-status"
-				ui.el(badgeKey, rowKey, "span")
-				ui.classes(badgeKey, "wb-badge wb-ci-" .. st)
-				ui.attr(badgeKey, "data-status", st)
-				ui.text(badgeKey, st)
+	if #ciJobs > 0 then
+		local ciExpanded = m.ciExpanded == true or mrViewState.ciExpanded == true
+		ui.el("mr-ci-section", "mr-root", "section")
+		local ciToggleKey = "mr-ci-toggle"
+		ui.el(ciToggleKey, "mr-ci-section", "button")
+		ui.classes(ciToggleKey, "wb-btn wb-mr-ci-toggle")
+		ui.attr(ciToggleKey, "type", "button")
+		ui.attr(ciToggleKey, "data-action", "toggle_ci")
+		ui.attr(ciToggleKey, "data-expanded", ciExpanded and "true" or "false")
+		ui.text(ciToggleKey, ciExpanded and "流水线任务（已展开）" or "流水线任务（已收起）")
+		ui.bind(ciToggleKey, "click")
+
+		if ciExpanded then
+			ui.el("mr-ci-table", "mr-ci-section", "div")
+			ui.classes("mr-ci-table", "wb-mr-ci-table")
+			for i, job in ipairs(ciJobs) do
+				if i > 200 then
+					break
+				end
+				if type(job) == "table" then
+					local jid = tostring(job.id or i)
+					local rowKey = "mr-ci-row:" .. jid
+					ui.el(rowKey, "mr-ci-table", "div")
+					ui.classes(rowKey, "wb-mr-ci-row")
+					ui.attr(rowKey, "data-job-id", jid)
+					elText(ui, rowKey .. "-name", rowKey, "span", tostring(job.name or "任务"))
+					local st = tostring(job.status or job.normalized or "unknown")
+					local badgeKey = rowKey .. "-status"
+					ui.el(badgeKey, rowKey, "span")
+					ui.classes(badgeKey, "wb-badge wb-ci-" .. st)
+					ui.attr(badgeKey, "data-status", st)
+					ui.text(badgeKey, statusTextCn(st))
+				end
 			end
 		end
 	end
 
-	-- Findings list with severity badges, outdated markers and action intents.
+	-- Findings list (rendered when findings are available).
 	local findings = m.findings or m.annotations or {}
 	if type(findings) ~= "table" then
 		findings = {}
 	end
-	ui.el("mr-findings-section", "mr-root", "section")
-	elText(ui, "mr-findings-title", "mr-findings-section", "h3", "Findings (" .. tostring(#findings) .. ")")
-
-	local menuFor = m.findingActionMenuFor or mrViewState.findingActionMenuFor
 	local renderedFindings = 0
-	for i, f in ipairs(findings) do
-		if i > 200 then
-			break
-		end
-		if type(f) == "table" then
-			renderedFindings += 1
-			local fid = tostring(f.findingId or f.id or ("idx-" .. tostring(i)))
-			local rowKey = "mr-finding:" .. fid
-			local outdated = isOutdated(f)
-			ui.el(rowKey, "mr-findings-section", "div")
-			ui.classes(rowKey, outdated and "wb-mr-finding outdated" or "wb-mr-finding")
-			ui.attr(rowKey, "data-finding-id", fid)
-			ui.attr(rowKey, "data-outdated", outdated and "true" or "false")
-			if not outdated and (f.path or f.newPath) ~= nil then
-				ui.attr(rowKey, "data-path", tostring(f.path or f.newPath))
+	if #findings > 0 then
+		ui.el("mr-findings-section", "mr-root", "section")
+		elText(ui, "mr-findings-title", "mr-findings-section", "h3", "审查发现 (" .. tostring(#findings) .. ")")
+
+		local menuFor = m.findingActionMenuFor or mrViewState.findingActionMenuFor
+		for i, f in ipairs(findings) do
+			if i > 200 then
+				break
 			end
+			if type(f) == "table" then
+				renderedFindings += 1
+				local fid = tostring(f.findingId or f.id or ("idx-" .. tostring(i)))
+				local rowKey = "mr-finding:" .. fid
+				local outdated = isOutdated(f)
+				ui.el(rowKey, "mr-findings-section", "div")
+				ui.classes(rowKey, outdated and "wb-mr-finding outdated" or "wb-mr-finding")
+				ui.attr(rowKey, "data-finding-id", fid)
+				ui.attr(rowKey, "data-outdated", outdated and "true" or "false")
+				if not outdated and (f.path or f.newPath) ~= nil then
+					ui.attr(rowKey, "data-path", tostring(f.path or f.newPath))
+				end
 
-			local tone, sevLabel = severityTone(f.severity or f.tone)
-			ui.attr(rowKey, "data-tone", tone)
-			ui.el(rowKey .. "-sev", rowKey, "span")
-			ui.classes(rowKey .. "-sev", "wb-badge wb-sev-" .. tone)
-			ui.attr(rowKey .. "-sev", "data-tone", tone)
-			ui.text(rowKey .. "-sev", tostring(f.severity or sevLabel))
+				local tone, sevLabel = severityTone(f.severity or f.tone)
+				ui.attr(rowKey, "data-tone", tone)
+				ui.el(rowKey .. "-sev", rowKey, "span")
+				ui.classes(rowKey .. "-sev", "wb-badge wb-sev-" .. tone)
+				ui.attr(rowKey .. "-sev", "data-tone", tone)
+				ui.text(rowKey .. "-sev", sevLabel)
 
-			elText(ui, rowKey .. "-text", rowKey, "p", tostring(f.title or f.body or f.text or "Finding"))
+				elText(ui, rowKey .. "-text", rowKey, "p", tostring(f.title or f.body or f.text or "审查发现"))
 
-			if outdated then
-				elText(ui, rowKey .. "-outdated", rowKey, "span", "outdated position")
+				if outdated then
+					elText(ui, rowKey .. "-outdated", rowKey, "span", "位置已过期")
+				end
+
+				if menuFor ~= nil and tostring(menuFor) == fid then
+					local menuKey = rowKey .. "-menu"
+					ui.el(menuKey, rowKey, "div")
+					ui.attr(menuKey, "data-menu-for", fid)
+				end
+
+				local adoptKey = "mr-adopt:" .. fid
+				ui.el(adoptKey, rowKey, "button")
+				ui.classes(adoptKey, "wb-btn")
+				ui.attr(adoptKey, "type", "button")
+				ui.attr(adoptKey, "data-action", "adopt_finding")
+				ui.attr(adoptKey, "data-finding-id", fid)
+				ui.text(adoptKey, "采纳")
+				ui.bind(adoptKey, "click")
+
+				local dismissKey = "mr-dismiss:" .. fid
+				ui.el(dismissKey, rowKey, "button")
+				ui.classes(dismissKey, "wb-btn wb-btn-quiet")
+				ui.attr(dismissKey, "type", "button")
+				ui.attr(dismissKey, "data-action", "dismiss_finding")
+				ui.attr(dismissKey, "data-finding-id", fid)
+				ui.text(dismissKey, "忽略")
+				ui.bind(dismissKey, "click")
 			end
-
-			if menuFor ~= nil and tostring(menuFor) == fid then
-				local menuKey = rowKey .. "-menu"
-				ui.el(menuKey, rowKey, "div")
-				ui.attr(menuKey, "data-menu-for", fid)
-			end
-
-			local adoptKey = "mr-adopt:" .. fid
-			ui.el(adoptKey, rowKey, "button")
-			ui.attr(adoptKey, "type", "button")
-			ui.attr(adoptKey, "data-action", "adopt_finding")
-			ui.attr(adoptKey, "data-finding-id", fid)
-			ui.text(adoptKey, "Adopt")
-			ui.bind(adoptKey, "click")
-
-			local dismissKey = "mr-dismiss:" .. fid
-			ui.el(dismissKey, rowKey, "button")
-			ui.attr(dismissKey, "type", "button")
-			ui.attr(dismissKey, "data-action", "dismiss_finding")
-			ui.attr(dismissKey, "data-finding-id", fid)
-			ui.text(dismissKey, "Dismiss")
-			ui.bind(dismissKey, "click")
 		end
 	end
 
-	-- Discussions list: outdated positions stay list-only (never emit line jump action).
+	-- Discussions list (read-only until wb-server implements GitLab discussion reply endpoints).
 	local discussions = m.discussions or {}
 	if type(discussions) == "table" and #discussions > 0 then
 		ui.el("mr-discussions-section", "mr-root", "section")
-		elText(ui, "mr-discussions-title", "mr-discussions-section", "h3", "Discussions (" .. tostring(#discussions) .. ")")
+		elText(ui, "mr-discussions-title", "mr-discussions-section", "h3", "讨论记录 (" .. tostring(#discussions) .. ")")
 		for i, disc in ipairs(discussions) do
 			if i > 200 then
 				break
@@ -315,23 +456,16 @@ function M.renderMrTab(ui, model, deps)
 				ui.classes(rowKey, outdated and "wb-mr-discussion outdated" or "wb-mr-discussion")
 				ui.attr(rowKey, "data-discussion-id", did)
 				ui.attr(rowKey, "data-outdated", outdated and "true" or "false")
-				local firstBody = tostring(disc.body or (type(disc.notes) == "table" and type(disc.notes[1]) == "table" and disc.notes[1].body) or "Discussion")
+				local firstBody = tostring(disc.body or (type(disc.notes) == "table" and type(disc.notes[1]) == "table" and disc.notes[1].body) or "讨论")
 				elText(ui, rowKey .. "-body", rowKey, "p", firstBody)
 				if outdated then
-					elText(ui, rowKey .. "-badge", rowKey, "span", "outdated")
+					elText(ui, rowKey .. "-badge", rowKey, "span", "已过期")
 				else
 					local line = tonumber(disc.line or (type(disc.position) == "table" and (disc.position.new_line or disc.position.newLine)) or 0) or 0
 					if line > 0 then
 						ui.attr(rowKey, "data-line", tostring(line))
 						ui.attr(rowKey, "data-path", tostring(disc.path or (type(disc.position) == "table" and disc.position.new_path) or ""))
 					end
-					local replyKey = "mr-reply:" .. did
-					ui.el(replyKey, rowKey, "button")
-					ui.attr(replyKey, "type", "button")
-					ui.attr(replyKey, "data-action", "reply_mr_discussion")
-					ui.attr(replyKey, "data-discussion-id", did)
-					ui.text(replyKey, "Reply (confirm)")
-					ui.bind(replyKey, "click")
 				end
 			end
 		end

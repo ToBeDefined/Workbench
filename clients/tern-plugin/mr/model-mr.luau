@@ -34,6 +34,7 @@ function M.init(initial)
 		selectedDiff = firstFilePath(initTbl)
 	end
 	return {
+		selectedProjectId = initTbl.selectedProjectId or initTbl.projectId,
 		selectedMrIid = initTbl.selectedMrIid or initTbl.mrIid,
 		selectedDiffFile = selectedDiff,
 		selectedFile = selectedDiff,
@@ -86,7 +87,14 @@ function M.reduce(state, action)
 	local nextState = shallowCopy(s)
 	local kind = action.type or action.action or action.name
 
-	if kind == "select_mr" or kind == "mr_selected" or kind == "mr_selected_locally" then
+	if kind == "select_project" or kind == "project_selected" then
+		local pid = action.selectedProjectId or action.projectId or action.id
+		nextState.selectedProjectId = pid ~= nil and tostring(pid) or nil
+		nextState.selectedMrIid = nil
+		nextState.selectedDiffFile = nil
+		nextState.selectedFile = nil
+		nextState.findingActionMenuFor = nil
+	elseif kind == "select_mr" or kind == "mr_selected" or kind == "mr_selected_locally" then
 		nextState.selectedMrIid = action.selectedMrIid or action.mrIid or action.iid or action.id
 		nextState.selectedDiffFile = nil
 		nextState.selectedFile = nil

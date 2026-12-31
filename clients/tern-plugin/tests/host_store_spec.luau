@@ -615,4 +615,118 @@ do
 	st4:unmountBlock(gs4, mcx4)
 end
 
+-- Evidence tab: select_tab & refresh invoke mobile.runs + mobile.devices, map state, and wire mobile.artifact.
+do
+	local evidenceView = require("../views/evidence")
+	local timers5 = makeFakeTimers()
+	local mb5 = makeMockBridge()
+	mb5.responder = function(method, params, cb)
+		if method == "mobile.runs" then
+			cb({
+				runs = {
+					{
+						id = "mvr_ios_1",
+						taskId = "task_1",
+						platform = "ios",
+						deviceId = "ios:iPhone-16",
+						status = "passed",
+						passed = true,
+						summary = "iOS smoke passed",
+						steps = {
+							{ index = 0, action = "launch", label = "启动应用", status = "passed", detail = "ok", screenshotPath = "/tmp/wb-artifacts/ios-launch.png", durationMs = 800 },
+						},
+						screenshots = { "/tmp/wb-artifacts/ios-launch.png" },
+						durationMs = 1500,
+						createdAt = 1700000001000,
+					},
+					{
+						id = "mvr_and_1",
+						taskId = "task_1",
+						platform = "android",
+						deviceId = "android:emulator-5554",
+						status = "failed",
+						passed = false,
+						summary = "Android login assertion failed",
+						steps = {
+							{ index = 0, action = "assert", label = "登录页检查", status = "failed", detail = "missing button", durationMs = 500 },
+						},
+						screenshots = {},
+						durationMs = 1200,
+						createdAt = 1700000000000,
+					},
+				},
+			}, nil)
+			return true
+		end
+		if method == "mobile.devices" then
+			cb({
+				devices = {
+					{ id = "sim-1", name = "iPhone 16 Pro", platform = "ios", state = "booted" },
+					{ id = "emu-1", name = "Pixel 8", platform = "android", state = "shutdown" },
+				},
+			}, nil)
+			return true
+		end
+		if method == "mobile.artifact" then
+			cb({ path = params.path, bytes = 2048, base64 = "iVBORw0KGgo=" }, nil)
+			return true
+		end
+		return false
+	end
+
+	local st5 = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timers5.setTimer,
+		cancelTimer = timers5.cancelTimer,
+		now = function() return timers5.now end,
+		bridge = mb5,
+	})
+	st5.bridge = mb5
+
+	local openedPaths = {}
+	local mcx5 = {
+		pane = 905,
+		render = function() end,
+		toast = function() end,
+		open = function(_self, p, _how) table.insert(openedPaths, p) end,
+	}
+	local evState = freshState()
+	st5:initBlock(evState, mcx5, {}, nil)
+	eq(mb5.methodCounts["mobile.runs"] or 0, 0, "mobile.runs not called before selecting evidence tab")
+
+	-- Selecting evidence tab triggers mobile.runs and mobile.devices.
+	st5:event(evState, { key = "tab", ev = "change", value = "evidence" }, mcx5)
+	eq(mb5.methodCounts["mobile.runs"], 1, "select_tab evidence calls mobile.runs")
+	eq(mb5.methodCounts["mobile.devices"], 1, "select_tab evidence calls mobile.devices")
+	eq(evState.mobile.ios.status, "passed", "iOS platform status mapped from mobile.runs")
+	eq(evState.mobile.android.status, "failed", "Android platform status mapped from mobile.runs")
+	truthy(#evState.failures >= 1, "failed Android run populated state.failures")
+	truthy(#evState.evidence >= 3, "screenshot + run records populated state.evidence")
+
+	-- Render views/evidence.luau with populated state.
+	local recEv = shared.createFakeUi()
+	evidenceView.render(recEv.ui, evState, { shared = shared })
+	recEv.ui.assertUniqueKeys()
+	eq(recEv.nodes["ev-empty"], nil, "evidence empty state hidden when items present")
+	truthy(recEv.nodes["ev-fail-1"] ~= nil, "failure summary rendered")
+	truthy(recEv.nodes["evidence-open-mvr_ios_1-shot-1"] ~= nil, "screenshot artifact button rendered")
+	truthy(recEv.nodes["evidence-refresh"] ~= nil, "evidence refresh button rendered")
+
+	-- Clicking screenshot artifact invokes mobile.artifact and opens canonical path.
+	st5:event(evState, { key = "evidence-open-mvr_ios_1-shot-1", ev = "click", value = "" }, mcx5)
+	eq(mb5.methodCounts["mobile.artifact"], 1, "clicking screenshot invokes mobile.artifact")
+	eq(openedPaths[1], "/tmp/wb-artifacts/ios-launch.png", "canonical artifact path opened via cx:open")
+
+	-- Manual refresh & evidence-refresh re-fetch mobile.runs and mobile.devices.
+	st5:event(evState, { key = "wb-refresh", ev = "refresh", value = "" }, mcx5)
+	eq(mb5.methodCounts["mobile.runs"], 2, "manual refresh on evidence tab re-fetches mobile.runs")
+	eq(mb5.methodCounts["mobile.devices"], 2, "manual refresh on evidence tab re-fetches mobile.devices")
+
+	st5:event(evState, { key = "evidence-refresh", ev = "click", value = "" }, mcx5)
+	eq(mb5.methodCounts["mobile.runs"], 3, "evidence-refresh button re-fetches mobile.runs")
+
+	st5:unmountBlock(evState, mcx5)
+end
+
 return { ok = true }
