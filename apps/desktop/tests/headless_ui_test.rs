@@ -712,6 +712,9 @@ fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
         app.shows("新建 Super-agent 任务"),
         "composer modal should be open"
     );
+    app.press("id:btn-composer-advanced")
+        .expect("expand composer advanced options");
+    advance(&mut app, 150);
     app.press("id:launch-auto-A3")
         .expect("click inside composer modal card");
     advance(&mut app, 150);
@@ -738,6 +741,14 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
     // 1. Launch from Task Composer with verify, comma-separated protected paths, and mobile checks
     app.press("id:btn-new-task").expect("open composer");
     advance(&mut app, 300);
+    assert!(
+        app.type_text("id:input-verify", "should-be-hidden")
+            .is_err(),
+        "advanced verify input must be collapsed by default in composer"
+    );
+    app.press("id:btn-composer-advanced")
+        .expect("expand composer advanced options");
+    advance(&mut app, 150);
     app.type_text("id:input-goal", "Full composer task")
         .expect("type composer goal");
     app.type_text("id:input-verify", "cargo test --features a,b")
@@ -784,9 +795,16 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
         "composer launch should include mobile spec"
     );
 
-    // Reopen composer and verify advanced fields were reset to defaults
+    // Reopen composer and verify advanced section collapsed and fields were reset to defaults
     app.press("id:btn-new-task").expect("reopen composer");
     advance(&mut app, 300);
+    assert!(
+        app.type_text("id:input-verify", "still-hidden").is_err(),
+        "advanced section must reset to collapsed when composer reopens"
+    );
+    app.press("id:btn-composer-advanced")
+        .expect("re-expand advanced options");
+    advance(&mut app, 150);
     assert_eq!(
         app.screen()
             .input_field_text("id:input-protected")
@@ -998,8 +1016,14 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
         .expect("type composer goal");
     app.press("id:btn-launch-submit")
         .expect("first composer submit");
-    app.press("id:btn-launch-submit")
-        .expect("second rapid composer submit");
+    assert!(
+        app.shows("正在启动…"),
+        "composer submit button must show busy label while launching"
+    );
+    assert!(
+        app.press("id:btn-launch-submit").is_err(),
+        "composer submit button must be disabled while launch_busy is true"
+    );
     std::thread::sleep(Duration::from_millis(260));
     advance(&mut app, 200);
     let composer_launches = slow_launch_calls()
@@ -1020,8 +1044,14 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
     app.type_text("id:input-omni-goal", "Double submit omni")
         .expect("type omni goal");
     app.press("id:btn-launch-omni").expect("first omni submit");
-    app.press("id:btn-launch-omni")
-        .expect("second rapid omni submit");
+    assert!(
+        app.shows("派发中…"),
+        "omni submit button must show busy label while launching"
+    );
+    assert!(
+        app.press("id:btn-launch-omni").is_err(),
+        "omni submit button must be disabled while launch_busy is true"
+    );
     std::thread::sleep(Duration::from_millis(260));
     advance(&mut app, 200);
     let omni_launches = slow_launch_calls()
@@ -1607,6 +1637,9 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
     app.press("id:btn-new-task")
         .expect("open new task composer");
     advance(&mut app, 250);
+    app.press("id:btn-composer-advanced")
+        .expect("expand composer advanced options");
+    advance(&mut app, 150);
     assert!(
         app.shows("自定义 ACP 命令（可选）"),
         "composer ACP command label visible"
@@ -1657,6 +1690,338 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
     app.press("id:btn-close-shot-zoom")
         .expect("close shot zoom modal");
     advance(&mut app, 250);
+}
+
+#[test]
+fn headless_ux_filter_parity_single_cta_and_board_empty_reset() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
+        "mock task loaded"
+    );
+
+    // 1. Sidebar active filter includes waiting_gate task
+    app.press("id:filter-task-active")
+        .expect("filter sidebar to active");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("无头驱动任务：支付幂等重构"),
+        "sidebar active filter must include waiting_gate task"
+    );
+
+    // 2. Switch to Board: single primary CTA (btn-board-new-task removed), board active filter also includes waiting_gate
+    app.press("id:nav-util-board").expect("open board view");
+    advance(&mut app, 200);
+    assert!(
+        app.press("id:btn-board-new-task").is_err(),
+        "duplicate board primary New Task button must be removed"
+    );
+    app.press("id:board-filter-active")
+        .expect("filter board to active");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("无头驱动任务：支付幂等重构"),
+        "board active filter must include waiting_gate task for parity with sidebar"
+    );
+
+    // 3. Empty filter bucket shows guided empty state with reset action
+    app.press("id:board-filter-failed")
+        .expect("filter board to failed (empty)");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("当前筛选条件下没有匹配任务"),
+        "empty board filter bucket must render structured empty state"
+    );
+    app.press("id:btn-board-reset-filter")
+        .expect("reset board filter from empty state");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("无头驱动任务：支付幂等重构"),
+        "resetting board filter restores visible tasks"
+    );
+}
+
+#[test]
+fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
+        "mock task loaded"
+    );
+
+    // 1. Single inactive harness switch button (task uses omp-rpc -> only btn-switch-acp visible)
+    assert!(
+        app.shows("交给 ACP 续跑"),
+        "inactive ACP harness switch button must be visible for omp-rpc task"
+    );
+    assert!(
+        app.press("id:btn-switch-omp").is_err(),
+        "active harness button btn-switch-omp must not be shown when already on omp-rpc"
+    );
+
+    // 2. Pause button invokes task.pause RPC
+    shared_calls().lock().unwrap().clear();
+    app.press("id:btn-pause-task").expect("press pause button");
+    let mut pause_called = false;
+    for _ in 0..25 {
+        advance(&mut app, 60);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "task.pause")
+        {
+            pause_called = true;
+            break;
+        }
+    }
+    assert!(pause_called, "clicking 暂停 must issue task.pause RPC");
+
+    // 3. Two-step cancel guard: first click opens confirmation modal without calling task.cancel
+    shared_calls().lock().unwrap().clear();
+    app.press("id:btn-cancel-task")
+        .expect("click cancel task first step");
+    advance(&mut app, 150);
+    assert!(
+        app.screen()
+            .matches("id:modal-cancel-confirm")
+            .unwrap_or(false),
+        "cancel confirmation modal must appear on first click"
+    );
+    assert!(
+        !shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "task.cancel"),
+        "first click on 取消任务 must NOT immediately issue task.cancel"
+    );
+
+    // Dismiss closes confirmation modal without RPC
+    app.press("id:btn-dismiss-cancel-task")
+        .expect("dismiss cancel confirmation");
+    advance(&mut app, 150);
+    assert!(
+        !app.screen()
+            .matches("id:modal-cancel-confirm")
+            .unwrap_or(false),
+        "dismissing cancel must close confirmation modal"
+    );
+
+    // Confirm issues task.cancel RPC
+    app.press("id:btn-cancel-task")
+        .expect("click cancel task again");
+    advance(&mut app, 150);
+    app.press("id:btn-confirm-cancel-task")
+        .expect("confirm cancel task");
+    let mut cancel_called = false;
+    for _ in 0..25 {
+        advance(&mut app, 60);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "task.cancel")
+        {
+            cancel_called = true;
+            break;
+        }
+    }
+    assert!(
+        cancel_called,
+        "confirming cancel modal must issue task.cancel RPC"
+    );
+}
+
+#[test]
+fn headless_ux_toast_non_overlapping_and_diff_file_list_toggle() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
+        "mock task loaded"
+    );
+
+    // 1. Trigger toast via gate approval and verify steer send button remains unobstructed
+    app.press("role:button[批准一次]")
+        .expect("approve gate to show toast");
+    assert!(
+        pump_until_banner(&mut app, "门禁已裁决（批准一次）"),
+        "toast overlay should appear at top-right"
+    );
+    app.type_text("id:input-steer", "Check toast does not block send")
+        .expect("type steer while toast is visible");
+    app.press("id:btn-send-steer")
+        .expect("btn-send-steer must remain unobstructed while toast-overlay is visible");
+    advance(&mut app, 150);
+
+    // 2. Open Changes tab and toggle collapsible diff file list
+    app.press("id:tab-changes").expect("open changes tab");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("隐藏文件"),
+        "diff toolbar must show collapse file list button initially"
+    );
+    app.press("id:local-btn-toggle-diff-files")
+        .expect("collapse diff file list");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("显示文件"),
+        "diff toolbar toggle must switch label to 显示文件 when collapsed"
+    );
+    app.press("id:local-btn-toggle-diff-files")
+        .expect("expand diff file list");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("隐藏文件"),
+        "diff toolbar toggle must switch back to 隐藏文件 when expanded"
+    );
+}
+
+struct FlakyTimelineTransport {
+    fail_timeline: std::sync::atomic::AtomicBool,
+    fail_overview: std::sync::atomic::AtomicBool,
+}
+
+impl RpcTransport for FlakyTimelineTransport {
+    fn call(&self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+        match method {
+            "workstation.overview" => {
+                if self.fail_overview.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(RpcError::new("E_DISCONNECTED", "connection lost"));
+                }
+                Ok(json!({
+                    "missions": [{
+                        "id": "task_flaky_1",
+                        "title": "缓存任务：断连保留验证",
+                        "objective": "验证断连后保留缓存任务",
+                        "status": "running",
+                        "mode": "autonomy",
+                        "driverKind": "omp-rpc",
+                        "autonomyProfile": "A2",
+                        "spentUsd": 0.03,
+                        "attempt": 1,
+                        "maxAttempts": 4,
+                        "pendingGates": 0
+                    }],
+                    "summary": { "running": 1, "waitingGate": 0, "done": 0, "failed": 0 }
+                }))
+            }
+            "context.ledger" => Ok(json!({
+                "mode": "autonomy",
+                "task": {
+                    "id": "task_flaky_1",
+                    "title": "缓存任务：断连保留验证",
+                    "status": "running",
+                    "mode": "autonomy",
+                    "driverKind": "omp-rpc",
+                    "autonomyProfile": "A2",
+                    "effectiveCwd": "/tmp",
+                    "attempt": 1,
+                    "maxAttempts": 4
+                },
+                "pendingGates": []
+            })),
+            "context.events" => {
+                if self.fail_timeline.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(RpcError::new("E_TIMEOUT", "simulated timeline timeout"));
+                }
+                Ok(json!({
+                    "events": [{
+                        "seq": 1,
+                        "ts": "2026-04-01T00:00:01Z",
+                        "type": "agent_message",
+                        "payload": { "text": "重试后时间线加载成功" }
+                    }],
+                    "hasMoreBefore": false,
+                    "oldestSeq": 1
+                }))
+            }
+            _ => Ok(json!({})),
+        }
+    }
+    fn is_connected(&self) -> bool {
+        !self.fail_overview.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn kind_label(&self) -> String {
+        "flaky-mock".to_string()
+    }
+    fn endpoint_label(&self) -> String {
+        "mock://flaky".to_string()
+    }
+    fn close(&self) {}
+}
+
+fn flaky_transport() -> &'static Arc<FlakyTimelineTransport> {
+    static TR: OnceLock<Arc<FlakyTimelineTransport>> = OnceLock::new();
+    TR.get_or_init(|| {
+        Arc::new(FlakyTimelineTransport {
+            fail_timeline: std::sync::atomic::AtomicBool::new(true),
+            fail_overview: std::sync::atomic::AtomicBool::new(false),
+        })
+    })
+}
+
+#[component]
+fn FlakyRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let tr = flaky_transport().clone();
+    let st = Store::with_transport(tr);
+    let tr2 = st.transport().expect("transport");
+    st.start_engine_loops_with(tr2);
+    app_shell(st)
+}
+
+#[test]
+fn headless_ux_load_state_timeline_error_retry_and_cached_disconnect() {
+    flaky_transport()
+        .fail_timeline
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    flaky_transport()
+        .fail_overview
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut app = Headless::start(desktop_config::<FlakyRoot>()).expect("start FlakyRoot");
+    app.first_render().expect("first render");
+
+    // 1. Initial timeline failure renders inline error state with retry button
+    assert!(
+        pump_until_banner(&mut app, "加载执行时间线失败"),
+        "failed task.timeline must render inline error state; texts={:?}",
+        app.screen().texts()
+    );
+    flaky_transport()
+        .fail_timeline
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    app.press("id:btn-timeline-retry")
+        .expect("click inline timeline retry button");
+    assert!(
+        pump_until_banner(&mut app, "重试后时间线加载成功"),
+        "clicking btn-timeline-retry must recover and display timeline items"
+    );
+
+    // 2. Mid-session disconnect on overview refresh keeps cached mission visible while surfacing error
+    flaky_transport()
+        .fail_overview
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    app.press("id:nav-util-board").expect("switch to board");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("缓存任务：断连保留验证"),
+        "mid-session overview disconnect must preserve cached missions"
+    );
+    assert!(
+        app.shows("未连接到 workstation-server"),
+        "mid-session overview disconnect must surface reconnect banner"
+    );
+    assert!(
+        app.shows("错误详情：connection lost"),
+        "mid-session overview disconnect must populate last_conn_error detail"
+    );
 }
 
 #[test]

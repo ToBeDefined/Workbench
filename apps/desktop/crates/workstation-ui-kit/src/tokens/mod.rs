@@ -197,6 +197,28 @@ pub fn focus_ring() -> AdaptiveColor {
 pub fn code_fg() -> AdaptiveColor {
     ac(current().code_fg)
 }
+pub fn modal_scrim() -> AdaptiveColor {
+    if current().is_light {
+        ac(0x0F172A).opacity(0.45)
+    } else {
+        ac(0x000000).opacity(0.62)
+    }
+}
+pub fn selected_row_bg() -> AdaptiveColor {
+    seg_active()
+}
+pub fn selected_row_border() -> AdaptiveColor {
+    ac(current().accent).opacity(0.32)
+}
+pub fn hover_row_bg() -> AdaptiveColor {
+    hover_tint(0.04)
+}
+pub fn warn_banner_bg() -> AdaptiveColor {
+    warn().opacity(0.10)
+}
+pub fn warn_banner_border() -> AdaptiveColor {
+    warn().opacity(0.32)
+}
 
 pub fn tone_color(tone: &str) -> AdaptiveColor {
     let p = current();

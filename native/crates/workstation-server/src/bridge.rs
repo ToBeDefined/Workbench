@@ -1,11 +1,20 @@
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::future::Future;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc::error::TryRecvError;
 
 use crate::ndjson;
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 fn extract_request_id(line: &[u8]) -> Option<Value> {
     let v: Value = serde_json::from_slice(line).ok()?;
@@ -13,8 +22,8 @@ fn extract_request_id(line: &[u8]) -> Option<Value> {
     if id.is_null() { None } else { Some(id.clone()) }
 }
 
-async fn emit_status(
-    stdout: &mut tokio::io::Stdout,
+async fn emit_status<W: AsyncWrite + Unpin>(
+    stdout: &mut W,
     state: &str,
     reason: Option<&str>,
     error: Option<&str>,
@@ -35,7 +44,7 @@ async fn emit_status(
     ndjson::write_json_line(stdout, &frame).await.is_ok()
 }
 
-async fn reject_disconnected_id(stdout: &mut tokio::io::Stdout, id: &Value) -> bool {
+async fn reject_disconnected_id<W: AsyncWrite + Unpin>(stdout: &mut W, id: &Value) -> bool {
     let frame = ndjson::response_err(
         id,
         "BRIDGE_DISCONNECTED",
@@ -46,15 +55,15 @@ async fn reject_disconnected_id(stdout: &mut tokio::io::Stdout, id: &Value) -> b
     ndjson::write_json_line(stdout, &frame).await.is_ok()
 }
 
-async fn reject_disconnected_line(stdout: &mut tokio::io::Stdout, line: &[u8]) -> bool {
+async fn reject_disconnected_line<W: AsyncWrite + Unpin>(stdout: &mut W, line: &[u8]) -> bool {
     if let Some(id) = extract_request_id(line) {
         return reject_disconnected_id(stdout, &id).await;
     }
     true
 }
 
-async fn fail_in_flight(
-    stdout: &mut tokio::io::Stdout,
+async fn fail_in_flight<W: AsyncWrite + Unpin>(
+    stdout: &mut W,
     in_flight: &mut HashMap<String, Value>,
 ) -> bool {
     for (_, id) in in_flight.drain() {
@@ -65,9 +74,9 @@ async fn fail_in_flight(
     true
 }
 
-async fn drain_disconnected_stdin(
+async fn drain_disconnected_stdin<W: AsyncWrite + Unpin>(
     stdin_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
-    stdout: &mut tokio::io::Stdout,
+    stdout: &mut W,
 ) -> bool {
     loop {
         match stdin_rx.try_recv() {
@@ -82,10 +91,10 @@ async fn drain_disconnected_stdin(
     }
 }
 
-async fn sleep_rejecting_stdin(
+async fn sleep_rejecting_stdin<W: AsyncWrite + Unpin>(
     duration: Duration,
     stdin_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
-    stdout: &mut tokio::io::Stdout,
+    stdout: &mut W,
 ) -> bool {
     let sleep = tokio::time::sleep(duration);
     tokio::pin!(sleep);
@@ -107,9 +116,25 @@ async fn sleep_rejecting_stdin(
 }
 
 pub async fn run_stdio_bridge(socket: String) {
+    let stdin = BufReader::new(tokio::io::stdin());
+    let stdout = tokio::io::stdout();
+    run_stdio_bridge_with_io(stdin, stdout, || {
+        let socket = socket.clone();
+        async move { UnixStream::connect(&socket).await }
+    })
+    .await;
+}
+
+pub async fn run_stdio_bridge_with_io<R, W, S, F, Fut>(mut stdin: R, mut stdout: W, mut connect: F)
+where
+    R: AsyncBufRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = std::io::Result<S>>,
+{
     let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-    tokio::spawn(async move {
-        let mut stdin = BufReader::new(tokio::io::stdin());
+    let _stdin_guard = AbortOnDrop(tokio::spawn(async move {
         loop {
             let mut line = Vec::new();
             match stdin.read_until(b'\n', &mut line).await {
@@ -124,15 +149,14 @@ pub async fn run_stdio_bridge(socket: String) {
                 }
             }
         }
-    });
+    }));
 
-    let mut stdout = tokio::io::stdout();
     let mut attempt = 0u32;
     let mut has_connected_once = false;
     let mut disconnected_emitted = false;
 
     loop {
-        let stream = UnixStream::connect(&socket).await;
+        let stream = connect().await;
         let s = match stream {
             Ok(s) => s,
             Err(err) => {
@@ -244,5 +268,320 @@ pub async fn run_stdio_bridge(socket: String) {
         if !sleep_rejecting_stdin(Duration::from_millis(300), &mut stdin_rx, &mut stdout).await {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ndjson::{NdjsonReader, write_json_line};
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll};
+    use tokio::io::ReadBuf;
+
+    struct FailingWriteStream;
+
+    impl AsyncRead for FailingWriteStream {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    impl AsyncWrite for FailingWriteStream {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "simulated write error",
+            )))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connect_failed_backoff_timing_and_connected_status() {
+        let (mut stdin_tx, stdin_rx) = tokio::io::duplex(4096);
+        let (stdout_tx, stdout_rx) = tokio::io::duplex(4096);
+        let mut out_reader = NdjsonReader::new(stdout_rx);
+
+        let attempts = Arc::new(Mutex::new(Vec::<tokio::time::Instant>::new()));
+        let attempts_c = attempts.clone();
+        let (server_tx, mut server_rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let bridge_task = tokio::spawn(async move {
+            run_stdio_bridge_with_io(BufReader::new(stdin_rx), stdout_tx, move || {
+                let attempts_c = attempts_c.clone();
+                let server_tx = server_tx.clone();
+                async move {
+                    let count = {
+                        let mut guard = attempts_c.lock().unwrap();
+                        guard.push(tokio::time::Instant::now());
+                        guard.len()
+                    };
+                    if count <= 3 {
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::ConnectionRefused,
+                            format!("refused #{count}"),
+                        ))
+                    } else {
+                        let (client, server) = tokio::io::duplex(4096);
+                        let _ = server_tx.send(server);
+                        Ok(client)
+                    }
+                }
+            })
+            .await;
+        });
+
+        let f1 = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(f1["channel"], "bridge");
+        assert_eq!(f1["data"]["state"], "disconnected");
+        assert_eq!(f1["data"]["reason"], "connect_failed");
+        assert!(f1["data"]["error"].as_str().unwrap().contains("refused #1"));
+
+        let f2 = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(f2["channel"], "bridge");
+        assert_eq!(f2["data"]["state"], "connected");
+
+        let times = attempts.lock().unwrap().clone();
+        assert_eq!(times.len(), 4);
+        assert_eq!(
+            times[1].duration_since(times[0]),
+            Duration::from_millis(400)
+        );
+        assert_eq!(
+            times[2].duration_since(times[1]),
+            Duration::from_millis(800)
+        );
+        assert_eq!(
+            times[3].duration_since(times[2]),
+            Duration::from_millis(1600)
+        );
+
+        // Keep server alive until stdin closes, then verify clean exit.
+        let _server = server_rx.recv().await.unwrap();
+        stdin_tx.shutdown().await.unwrap();
+        drop(stdin_tx);
+        bridge_task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnected_stdin_rejects_requests_and_exits_cleanly_on_eof() {
+        let (mut stdin_tx, stdin_rx) = tokio::io::duplex(4096);
+        let (stdout_tx, stdout_rx) = tokio::io::duplex(4096);
+        let mut out_reader = NdjsonReader::new(stdout_rx);
+
+        let bridge_task = tokio::spawn(async move {
+            run_stdio_bridge_with_io(BufReader::new(stdin_rx), stdout_tx, || async {
+                Err::<tokio::io::DuplexStream, _>(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    "down",
+                ))
+            })
+            .await;
+        });
+
+        let status = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(status["data"]["state"], "disconnected");
+        assert_eq!(status["data"]["reason"], "connect_failed");
+
+        // Send a notification (no id), null-id frame, and a request with id during sleep_rejecting_stdin.
+        write_json_line(&mut stdin_tx, &json!({ "method": "notify" }))
+            .await
+            .unwrap();
+        write_json_line(&mut stdin_tx, &json!({ "id": null, "method": "null_id" }))
+            .await
+            .unwrap();
+        write_json_line(&mut stdin_tx, &json!({ "id": "req-1", "method": "ping" }))
+            .await
+            .unwrap();
+
+        let rejected = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(rejected["id"], "req-1");
+        assert_eq!(rejected["error"]["code"], "BRIDGE_DISCONNECTED");
+        assert_eq!(rejected["error"]["reasonCode"], "bridge_disconnected");
+        assert_eq!(rejected["error"]["retryable"], true);
+
+        // Close stdin during backoff sleep; bridge must exit cleanly.
+        drop(stdin_tx);
+        bridge_task.await.unwrap();
+        assert_eq!(out_reader.next_value().await.unwrap(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn socket_eof_fails_in_flight_and_reconnects_with_reconnected_status() {
+        let (mut stdin_tx, stdin_rx) = tokio::io::duplex(4096);
+        let (stdout_tx, stdout_rx) = tokio::io::duplex(4096);
+        let mut out_reader = NdjsonReader::new(stdout_rx);
+
+        let (server_tx, mut server_rx) = tokio::sync::mpsc::unbounded_channel();
+        let bridge_task = tokio::spawn(async move {
+            run_stdio_bridge_with_io(BufReader::new(stdin_rx), stdout_tx, move || {
+                let server_tx = server_tx.clone();
+                async move {
+                    let (client, server) = tokio::io::duplex(4096);
+                    let _ = server_tx.send(server);
+                    Ok(client)
+                }
+            })
+            .await;
+        });
+
+        let connected = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(connected["data"]["state"], "connected");
+
+        let server1 = server_rx.recv().await.unwrap();
+        let (s1_r, mut s1_w) = tokio::io::split(server1);
+        let mut s1_reader = NdjsonReader::new(s1_r);
+
+        // Request 1 succeeds and is removed from in_flight.
+        write_json_line(&mut stdin_tx, &json!({ "id": 1, "method": "ok" }))
+            .await
+            .unwrap();
+        let seen1 = s1_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(seen1["id"], 1);
+        write_json_line(&mut s1_w, &json!({ "id": 1, "result": { "ok": true } }))
+            .await
+            .unwrap();
+        let resp1 = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(resp1["id"], 1);
+        assert_eq!(resp1["result"]["ok"], true);
+
+        // Requests 2 and 3 remain in-flight when server1 closes.
+        write_json_line(&mut stdin_tx, &json!({ "id": 2, "method": "hang" }))
+            .await
+            .unwrap();
+        write_json_line(&mut stdin_tx, &json!({ "id": 3, "method": "hang" }))
+            .await
+            .unwrap();
+        assert_eq!(s1_reader.next_value().await.unwrap().unwrap()["id"], 2);
+        assert_eq!(s1_reader.next_value().await.unwrap().unwrap()["id"], 3);
+
+        drop(s1_w);
+        drop(s1_reader);
+
+        let disc = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(disc["data"]["state"], "disconnected");
+        assert_eq!(disc["data"]["reason"], "socket_eof");
+
+        let mut failed_ids = Vec::new();
+        for _ in 0..2 {
+            let err_frame = out_reader.next_value().await.unwrap().unwrap();
+            assert_eq!(err_frame["error"]["code"], "BRIDGE_DISCONNECTED");
+            failed_ids.push(err_frame["id"].as_i64().unwrap());
+        }
+        failed_ids.sort();
+        assert_eq!(failed_ids, vec![2, 3]);
+
+        let reconnected = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(reconnected["data"]["state"], "reconnected");
+
+        // Verify forwarding resumes on the second connection.
+        let server2 = server_rx.recv().await.unwrap();
+        let (s2_r, mut s2_w) = tokio::io::split(server2);
+        let mut s2_reader = NdjsonReader::new(s2_r);
+
+        write_json_line(&mut stdin_tx, &json!({ "id": 4, "method": "after" }))
+            .await
+            .unwrap();
+        assert_eq!(s2_reader.next_value().await.unwrap().unwrap()["id"], 4);
+        write_json_line(&mut s2_w, &json!({ "id": 4, "result": "done" }))
+            .await
+            .unwrap();
+        let resp4 = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(resp4["id"], 4);
+        assert_eq!(resp4["result"], "done");
+
+        drop(stdin_tx);
+        bridge_task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn socket_write_error_fails_request_and_disconnects() {
+        let (mut stdin_tx, stdin_rx) = tokio::io::duplex(4096);
+        let (stdout_tx, stdout_rx) = tokio::io::duplex(4096);
+        let mut out_reader = NdjsonReader::new(stdout_rx);
+
+        let connect_count = Arc::new(Mutex::new(0usize));
+        let connect_count_c = connect_count.clone();
+
+        let bridge_task = tokio::spawn(async move {
+            run_stdio_bridge_with_io(BufReader::new(stdin_rx), stdout_tx, move || {
+                let connect_count_c = connect_count_c.clone();
+                async move {
+                    let mut n = connect_count_c.lock().unwrap();
+                    *n += 1;
+                    if *n == 1 {
+                        Ok(FailingWriteStream)
+                    } else {
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::ConnectionRefused,
+                            "stopped",
+                        ))
+                    }
+                }
+            })
+            .await;
+        });
+
+        let connected = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(connected["data"]["state"], "connected");
+
+        write_json_line(&mut stdin_tx, &json!({ "id": "w-1", "method": "boom" }))
+            .await
+            .unwrap();
+
+        let disc = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(disc["data"]["state"], "disconnected");
+        assert_eq!(disc["data"]["reason"], "socket_write_error");
+
+        let failed = out_reader.next_value().await.unwrap().unwrap();
+        assert_eq!(failed["id"], "w-1");
+        assert_eq!(failed["error"]["code"], "BRIDGE_DISCONNECTED");
+
+        drop(stdin_tx);
+        bridge_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fail_in_flight_and_drain_disconnected_stdin_work_with_generic_writer() {
+        let mut buf = Vec::new();
+        let mut in_flight = HashMap::new();
+        in_flight.insert("a".to_string(), json!("a"));
+        assert!(fail_in_flight(&mut buf, &mut in_flight).await);
+        assert!(in_flight.is_empty());
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(b"{\"id\":\"queued\"}\n".to_vec()).unwrap();
+        tx.send(b"{\"method\":\"no-id\"}\n".to_vec()).unwrap();
+        assert!(drain_disconnected_stdin(&mut rx, &mut buf).await);
+
+        let mut reader = NdjsonReader::new(std::io::Cursor::new(buf));
+        let first = reader.next_value().await.unwrap().unwrap();
+        assert_eq!(first["id"], "a");
+        assert_eq!(first["error"]["code"], "BRIDGE_DISCONNECTED");
+        let second = reader.next_value().await.unwrap().unwrap();
+        assert_eq!(second["id"], "queued");
+        assert_eq!(second["error"]["code"], "BRIDGE_DISCONNECTED");
+        assert_eq!(reader.next_value().await.unwrap(), None);
+
+        drop(tx);
+        let mut buf2 = Vec::new();
+        assert!(!drain_disconnected_stdin(&mut rx, &mut buf2).await);
     }
 }

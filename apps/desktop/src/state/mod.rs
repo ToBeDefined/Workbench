@@ -7,9 +7,9 @@ use crate::rpc::{
     call_typed,
 };
 use crate::timeline::{
-    append_timeline_events, build_mobile_steps_from_text, build_timeline_with_open_tools,
-    check_newer_stream_terminal_event, merge_timeline_events, min_event_seq, split_protected_paths,
-    split_verify_commands,
+    TimelineRawStore, append_timeline_events_arc, build_mobile_steps_from_text,
+    build_timeline_arc_with_open_tools, check_newer_stream_terminal_event, min_event_seq,
+    split_protected_paths, split_verify_commands,
 };
 use crate::types::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -33,6 +33,43 @@ mod workflow_edit;
 pub mod workflow_studio;
 
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum LoadState<T> {
+    #[default]
+    Idle,
+    Loading,
+    Ready(T),
+    Empty,
+    Error(String),
+}
+
+impl<T> LoadState<T> {
+    pub fn is_loading(&self) -> bool {
+        matches!(self, Self::Loading)
+    }
+
+    pub fn is_error(&self) -> bool {
+        matches!(self, Self::Error(_))
+    }
+
+    pub fn error_message(&self) -> Option<&str> {
+        match self {
+            Self::Error(msg) => Some(msg.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn to_panel_state(&self) -> workstation_ui_kit::patterns::PanelState {
+        match self {
+            Self::Idle => workstation_ui_kit::patterns::PanelState::Idle,
+            Self::Loading => workstation_ui_kit::patterns::PanelState::Loading,
+            Self::Ready(_) => workstation_ui_kit::patterns::PanelState::Ready,
+            Self::Empty => workstation_ui_kit::patterns::PanelState::Empty,
+            Self::Error(msg) => workstation_ui_kit::patterns::PanelState::Error(msg.clone()),
+        }
+    }
+}
 
 pub type PendingGate = workstation_desktop_core::GatePendingAction;
 
@@ -92,9 +129,10 @@ pub struct StoreInfra {
     pub last_poll_ms: AtomicU64,
     pub last_shot_req: Mutex<String>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
-    pub timeline_raw_events: Mutex<Vec<Value>>,
+    pub timeline_raw_events: Mutex<TimelineRawStore>,
     pub timeline_open_tools: Mutex<std::collections::HashMap<String, usize>>,
     pub timeline_latest_seq: AtomicI64,
+    pub timeline_fallback_seq: AtomicI64,
     pub timeline_req_seq: AtomicU64,
     pub mission_req_seq: AtomicU64,
     pub diff_loaded_task_id: Mutex<String>,
@@ -136,20 +174,24 @@ pub struct Store {
     pub sidebar_open: Signal<bool>,
     pub selected_id: Signal<String>,
     pub overview: Signal<Overview>,
+    pub overview_state: Signal<LoadState<()>>,
     pub task_search: Signal<String>,
     pub task_filter: Signal<String>,
     pub board_filter: Signal<String>,
     pub utility_open: Signal<bool>,
 
     pub ledger: Signal<Mission>,
+    pub ledger_state: Signal<LoadState<()>>,
     pub detail_tab: Signal<String>,
-    pub timeline: Signal<Vec<TimelineItem>>,
+    pub timeline: Signal<Arc<Vec<Arc<TimelineItem>>>>,
+    pub timeline_state: Signal<LoadState<()>>,
     pub timeline_has_more: Signal<bool>,
     pub timeline_oldest_seq: Signal<i64>,
     pub timeline_loading_older: Signal<bool>,
     pub stream_text: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
+    pub cancel_confirm_task_id: Signal<String>,
 
     pub busy_gate: Signal<String>,
     pub cancel_modal_open: Signal<bool>,
@@ -186,6 +228,7 @@ pub struct Store {
     pub diff_all_files: Signal<bool>,
     pub diff_layout: Signal<String>,
     pub diff_loading: Signal<bool>,
+    pub diff_state: Signal<LoadState<()>>,
     pub diff_mutating: Signal<bool>,
     pub diff_discard_target: Signal<String>,
     pub diff_discard_untracked: Signal<bool>,
@@ -196,6 +239,7 @@ pub struct Store {
     pub diff_review_sending: Signal<bool>,
 
     pub resources: Signal<Resources>,
+    pub resources_state: Signal<LoadState<()>>,
     pub pool_path: Signal<String>,
     pub pool_subtab: Signal<String>,
 
@@ -212,14 +256,17 @@ pub struct Store {
     pub mobile_adhoc_assert: Signal<String>,
     pub mobile_adhoc_steps: Signal<String>,
     pub mobile_busy: Signal<bool>,
+    pub mobile_runs_state: Signal<LoadState<()>>,
 
     pub ctx_subtab: Signal<String>,
     pub capsule_driver: Signal<String>,
     pub capsule_md: Signal<String>,
     pub capsule_meta: Signal<String>,
     pub capsule_loading: Signal<bool>,
+    pub capsule_state: Signal<LoadState<()>>,
 
     pub composer_open: Signal<bool>,
+    pub composer_advanced_open: Signal<bool>,
     pub launch_goal: Signal<String>,
     pub launch_cwd: Signal<String>,
     pub recent_repos: Signal<Vec<String>>,
@@ -257,6 +304,7 @@ pub struct Store {
     pub mr_diff_sel: Signal<usize>,
     pub mr_diff_layout: Signal<String>,
     pub mr_loading: Signal<bool>,
+    pub mr_state: Signal<LoadState<()>>,
     pub gitlab_config: Signal<GitLabConfig>,
     pub mr_draft_open: Signal<bool>,
     pub mr_draft_provider: Signal<String>,
@@ -288,6 +336,7 @@ pub struct Store {
     pub code_file_info: Signal<String>,
     pub code_err: Signal<String>,
     pub code_loading: Signal<bool>,
+    pub code_state: Signal<LoadState<()>>,
 
     pub local_socket_input: Signal<String>,
     pub remote_url: Signal<String>,
@@ -398,9 +447,10 @@ impl Store {
             last_poll_ms: AtomicU64::new(0),
             last_shot_req: Mutex::new(String::new()),
             last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
-            timeline_raw_events: Mutex::new(Vec::new()),
+            timeline_raw_events: Mutex::new(TimelineRawStore::new()),
             timeline_open_tools: Mutex::new(std::collections::HashMap::new()),
             timeline_latest_seq: AtomicI64::new(0),
+            timeline_fallback_seq: AtomicI64::new(0),
             timeline_req_seq: AtomicU64::new(0),
             mission_req_seq: AtomicU64::new(0),
             diff_loaded_task_id: Mutex::new(String::new()),
@@ -439,20 +489,24 @@ impl Store {
             sidebar_open: signal(true),
             selected_id: signal(String::new()),
             overview: signal(Overview::default()),
+            overview_state: signal(LoadState::Idle),
             task_search: signal(String::new()),
             task_filter: signal("all".to_string()),
             board_filter: signal("all".to_string()),
             utility_open: signal(false),
 
             ledger: signal(Mission::default()),
+            ledger_state: signal(LoadState::Idle),
             detail_tab: signal("session".to_string()),
-            timeline: signal(Vec::<TimelineItem>::new()),
+            timeline: signal(Arc::new(Vec::<Arc<TimelineItem>>::new())),
+            timeline_state: signal(LoadState::Idle),
             timeline_has_more: signal(false),
             timeline_oldest_seq: signal(0_i64),
             timeline_loading_older: signal(false),
             stream_text: signal(String::new()),
             steer_text: signal(String::new()),
             steer_mode: signal("auto".to_string()),
+            cancel_confirm_task_id: signal(String::new()),
 
             busy_gate: signal(String::new()),
             cancel_modal_open: signal(false),
@@ -489,6 +543,7 @@ impl Store {
             diff_all_files: signal(false),
             diff_layout: signal("split".to_string()),
             diff_loading: signal(false),
+            diff_state: signal(LoadState::Idle),
             diff_mutating: signal(false),
             diff_discard_target: signal(String::new()),
             diff_discard_untracked: signal(false),
@@ -499,6 +554,7 @@ impl Store {
             diff_review_sending: signal(false),
 
             resources: signal(Resources::default()),
+            resources_state: signal(LoadState::Idle),
             pool_path: signal(String::new()),
             pool_subtab: signal("pool".to_string()),
 
@@ -515,14 +571,17 @@ impl Store {
             mobile_adhoc_assert: signal(String::new()),
             mobile_adhoc_steps: signal(String::new()),
             mobile_busy: signal(false),
+            mobile_runs_state: signal(LoadState::Idle),
 
             ctx_subtab: signal("plan".to_string()),
             capsule_driver: signal("omp-rpc".to_string()),
             capsule_md: signal(String::new()),
             capsule_meta: signal(String::new()),
             capsule_loading: signal(false),
+            capsule_state: signal(LoadState::Idle),
 
             composer_open: signal(false),
+            composer_advanced_open: signal(false),
             launch_goal: signal(String::new()),
             launch_cwd: signal(String::new()),
             recent_repos: signal(persisted.recent_repos.clone()),
@@ -560,6 +619,7 @@ impl Store {
             mr_diff_sel: signal(0_usize),
             mr_diff_layout: signal("split".to_string()),
             mr_loading: signal(false),
+            mr_state: signal(LoadState::Idle),
             gitlab_config: signal(GitLabConfig::default()),
             mr_draft_open: signal(false),
             mr_draft_provider: signal("gitlab".to_string()),
@@ -591,6 +651,7 @@ impl Store {
             code_file_info: signal(String::new()),
             code_err: signal(String::new()),
             code_loading: signal(false),
+            code_state: signal(LoadState::Idle),
 
             local_socket_input: signal(local_socket),
             remote_url: signal(persisted.remote_url.clone()),
@@ -633,6 +694,15 @@ impl Store {
 
     pub fn transport(&self) -> Option<Arc<dyn RpcTransport>> {
         self.infra.transport.lock().unwrap().clone()
+    }
+
+    pub fn effective_tab(&self) -> String {
+        let tab = self.active_tab.get();
+        if tab == "task" && self.selected_id.get().is_empty() {
+            "board".to_string()
+        } else {
+            tab
+        }
     }
 
     pub fn set_notice(&self, msg: impl Into<String>, tone: &str) {
@@ -909,6 +979,7 @@ impl Store {
             self.infra.stream_sub_keys.lock().unwrap().clear();
             // Reset incremental timeline cursor on connection open/reconnect so next refresh does a full tail snapshot.
             self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
+            self.infra.timeline_fallback_seq.store(0, Ordering::SeqCst);
             self.infra.timeline_raw_events.lock().unwrap().clear();
             self.infra.timeline_open_tools.lock().unwrap().clear();
             self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);

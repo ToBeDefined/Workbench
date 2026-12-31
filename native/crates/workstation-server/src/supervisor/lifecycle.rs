@@ -47,12 +47,8 @@ impl Supervisor {
                     }
                 }
             }
-            let loop_running_now = self
-                .get_or_create_rt(&task_id)
-                .await
-                .flags
-                .loop_running
-                .load(Ordering::SeqCst);
+            let rt = self.get_or_create_rt(&task_id).await;
+            let loop_running_now = rt.flags.loop_running.load(Ordering::SeqCst);
             state.store.append_event(Some(task_id.clone()), None, "workflow_user_prompt", json!({
                 "text": truncate_chars(&req.text, 2000), "forwardedCount": forwarded, "loopRunning": loop_running_now,
             })).await.ok();
@@ -67,6 +63,7 @@ impl Supervisor {
                     .enqueue_steer(&task_id, &req.text, "workflow")
                     .await
                     .ok();
+                rt.wf_notify.notify_waiters();
                 return Ok(
                     json!({ "localPromptId": new_id("lp"), "status": "queued_for_next_node", "taskId": task_id }),
                 );
@@ -160,7 +157,7 @@ impl Supervisor {
     async fn stop_loop_for_pause(&self, rt: &Arc<super::TaskRuntime>) {
         rt.flags.pause_requested.store(true, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
-        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.set_cancel(true);
         rt.wf_notify.notify_waiters();
         {
             let guard = rt.driver.lock().await;
@@ -168,17 +165,17 @@ impl Supervisor {
                 let _ = h.interrupt().await;
             }
         }
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline_ms = self.clock.monotonic_ms().saturating_add(5_000);
         while (rt.flags.turn_in_flight.load(Ordering::SeqCst)
             || rt.flags.loop_running.load(Ordering::SeqCst))
-            && tokio::time::Instant::now() < deadline
+            && self.clock.monotonic_ms() < deadline_ms
         {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            self.clock.sleep(std::time::Duration::from_millis(50)).await;
         }
         rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
         rt.flags.pause_requested.store(false, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-        rt.cancel_signal.store(false, Ordering::SeqCst);
+        rt.set_cancel(false);
     }
 
     pub async fn interrupt_turn(
@@ -318,7 +315,7 @@ impl Supervisor {
     pub async fn cancel_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
         let rt = self.get_or_create_rt(task_id).await;
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.set_cancel(true);
         rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
         rt.wf_notify.notify_waiters();
         if let Some(h) = rt.driver.lock().await.take() {
@@ -382,7 +379,7 @@ impl Supervisor {
         {
             rt.flags.rewind_requested.store(true, Ordering::SeqCst);
             rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
-            rt.cancel_signal.store(true, Ordering::SeqCst);
+            rt.set_cancel(true);
             rt.wf_notify.notify_waiters();
             {
                 let guard = rt.driver.lock().await;
@@ -390,19 +387,19 @@ impl Supervisor {
                     let _ = h.interrupt().await;
                 }
             }
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+            let deadline_ms = self.clock.monotonic_ms().saturating_add(15_000);
             while (rt.flags.turn_in_flight.load(Ordering::SeqCst)
                 || rt.flags.loop_running.load(Ordering::SeqCst))
-                && tokio::time::Instant::now() < deadline
+                && self.clock.monotonic_ms() < deadline_ms
             {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                self.clock.sleep(std::time::Duration::from_millis(50)).await;
             }
             if rt.flags.turn_in_flight.load(Ordering::SeqCst)
                 || rt.flags.loop_running.load(Ordering::SeqCst)
             {
                 rt.flags.rewind_requested.store(false, Ordering::SeqCst);
                 rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                rt.cancel_signal.store(false, Ordering::SeqCst);
+                rt.set_cancel(false);
                 return Err(RpcError::conflict(
                     "REWIND_BUSY",
                     "active turn did not stop before rewind timeout",
@@ -411,7 +408,7 @@ impl Supervisor {
         }
         rt.flags.rewind_requested.store(false, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-        rt.cancel_signal.store(false, Ordering::SeqCst);
+        rt.set_cancel(false);
 
         let removed =
             crate::gitops::restore_checkpoint_snapshot(&eff_cwd, &self.home, task_id, &cp.tree_oid)
@@ -518,5 +515,77 @@ impl Supervisor {
             json!({ "reason": "task_deleted", "taskId": task_id }),
         );
         Ok(json!({ "ok": true, "taskId": task_id, "deleted": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::supervisor::clock::test_support::FakeClock;
+    use crate::supervisor::test_support::{create_test_task, make_test_state_with};
+
+    #[tokio::test]
+    async fn pause_task_times_out_fast_with_fake_clock_and_marks_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let clock = Arc::new(FakeClock::auto_advance(1_000));
+        let supervisor =
+            Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        rt.flags.loop_running.store(true, Ordering::SeqCst);
+        rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
+
+        let updated = supervisor.pause_task(&state, &task.id).await.unwrap();
+        assert_eq!(updated.status, "paused");
+        assert!(!rt.flags.turn_in_flight.load(Ordering::SeqCst));
+        assert!(!rt.flags.pause_requested.load(Ordering::SeqCst));
+        assert!(!clock.recorded_sleeps().is_empty());
+    }
+
+    #[tokio::test]
+    async fn rewind_workspace_returns_rewind_busy_fast_on_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        let init = tokio::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&ws_dir)
+            .status()
+            .await
+            .unwrap();
+        assert!(init.success());
+
+        let clock = Arc::new(FakeClock::auto_advance(1_000));
+        let supervisor =
+            Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+
+        let cp = CheckpointRecord {
+            id: "cp_test_1".into(),
+            task_id: task.id.clone(),
+            run_id: "run_1".into(),
+            attempt: 1,
+            tree_oid: "4b825dc642cb6eb9a060e54bf8d69288fbee4904".into(),
+            tree_hash: "hash1".into(),
+            ref_name: "refs/workstation/test".into(),
+            created_at: 1_000,
+        };
+        state.store.insert_checkpoint(&cp).await.unwrap();
+
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        rt.flags.turn_in_flight.store(true, Ordering::SeqCst);
+
+        let err = supervisor
+            .rewind_task(&state, &task.id, &cp.id)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "REWIND_BUSY");
+        assert!(!rt.flags.rewind_requested.load(Ordering::SeqCst));
+        assert!(!clock.recorded_sleeps().is_empty());
     }
 }

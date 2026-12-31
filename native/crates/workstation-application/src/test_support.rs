@@ -1,0 +1,356 @@
+use crate::error::AppError;
+use crate::ports::{
+    BoxFuture, Clock, GraphVersionInsert, OutboxEvent, TaskHeader, TemplateGateway, UnitOfWork,
+    UnitOfWorkFn, UnitOfWorkTx,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::{Pin, pin};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+use workstation_domain::planner::{NodeRowWrite, NodeRuntimeInfo};
+use workstation_protocol::TemplateInput;
+
+/// Polls a ready future to completion without requiring an external async runtime.
+pub(crate) fn block_on<F: Future>(fut: F) -> F::Output {
+    fn clone_waker(_: *const ()) -> RawWaker {
+        RawWaker::new(std::ptr::null(), &VTABLE)
+    }
+    fn noop(_: *const ()) {}
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone_waker, noop, noop, noop);
+
+    // SAFETY: The vtable functions are pure no-ops and never dereference the null data pointer.
+    let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
+    let mut cx = Context::from_waker(&waker);
+    let mut fut = pin!(fut);
+    match fut.as_mut().poll(&mut cx) {
+        Poll::Ready(out) => out,
+        Poll::Pending => panic!("test future returned Poll::Pending in synchronous block_on"),
+    }
+}
+
+pub(crate) struct FakeClock {
+    now_ms: AtomicI64,
+}
+
+impl FakeClock {
+    pub(crate) fn new(now_ms: i64) -> Self {
+        Self {
+            now_ms: AtomicI64::new(now_ms),
+        }
+    }
+}
+
+impl Clock for FakeClock {
+    fn now_ms(&self) -> i64 {
+        self.now_ms.load(Ordering::SeqCst)
+    }
+}
+
+pub(crate) struct FakeTemplateGateway {
+    calls: Mutex<Vec<(String, TemplateInput)>>,
+    response: Mutex<Result<Value, AppError>>,
+}
+
+impl FakeTemplateGateway {
+    pub(crate) fn new() -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            response: Mutex::new(Ok(json!({ "ok": true }))),
+        }
+    }
+
+    pub(crate) fn calls(&self) -> Vec<(String, TemplateInput)> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn record_and_respond(&self, method: &str, input: TemplateInput) -> BoxFuture<'_, Value> {
+        self.calls.lock().unwrap().push((method.to_string(), input));
+        let res = self.response.lock().unwrap().clone();
+        Box::pin(std::future::ready(res))
+    }
+}
+
+impl TemplateGateway for FakeTemplateGateway {
+    fn create_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
+        self.record_and_respond("create_template", input)
+    }
+
+    fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
+        self.record_and_respond("save_draft", input)
+    }
+
+    fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
+        self.record_and_respond("publish_template", input)
+    }
+
+    fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, Value> {
+        self.record_and_respond("rollback_template", input)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RecordedGraphVersion {
+    pub(crate) task_id: String,
+    pub(crate) graph_version: i64,
+    pub(crate) previous_version: i64,
+    pub(crate) actor: String,
+    pub(crate) reason: String,
+    pub(crate) idem_key: Option<String>,
+    pub(crate) now_ms: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FakeUowState {
+    pub(crate) tasks: HashMap<String, TaskHeader>,
+    pub(crate) specs: HashMap<String, String>,
+    pub(crate) layouts: HashMap<String, String>,
+    pub(crate) version_specs: HashMap<(String, i64), Value>,
+    pub(crate) runtime_states: HashMap<String, HashMap<String, NodeRuntimeInfo>>,
+    pub(crate) idempotency: HashMap<(String, String, String), String>,
+    pub(crate) open_gates: HashMap<(String, String), Vec<String>>,
+    pub(crate) pruned_history: Vec<(String, i64, i64)>,
+    pub(crate) inserted_versions: Vec<RecordedGraphVersion>,
+    pub(crate) node_writes: Vec<(String, Vec<NodeRowWrite>, i64)>,
+    pub(crate) revived_tasks: Vec<String>,
+    pub(crate) cleared_waiting_gates: Vec<String>,
+    pub(crate) outbox_events: Vec<OutboxEvent>,
+    pub(crate) version_lookups: Vec<(String, i64, i64)>,
+}
+
+#[derive(Default)]
+pub(crate) struct FakeUnitOfWork {
+    state: Arc<Mutex<FakeUowState>>,
+}
+
+impl FakeUnitOfWork {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn with_state<F>(&self, f: F)
+    where
+        F: FnOnce(&mut FakeUowState),
+    {
+        let mut guard = self.state.lock().unwrap();
+        f(&mut guard);
+    }
+
+    pub(crate) fn snapshot(&self) -> FakeUowState {
+        self.state.lock().unwrap().clone()
+    }
+}
+
+pub(crate) struct FakeUnitOfWorkTx {
+    state: FakeUowState,
+}
+
+impl UnitOfWorkTx for FakeUnitOfWorkTx {
+    fn idempotency_lookup(
+        &mut self,
+        scope: &str,
+        task_id: &str,
+        key: &str,
+    ) -> Result<Option<String>, AppError> {
+        Ok(self
+            .state
+            .idempotency
+            .get(&(scope.to_string(), task_id.to_string(), key.to_string()))
+            .cloned())
+    }
+
+    fn idempotency_record(
+        &mut self,
+        scope: &str,
+        task_id: &str,
+        key: &str,
+        response_json: &str,
+        _now_ms: i64,
+    ) -> Result<(), AppError> {
+        self.state.idempotency.insert(
+            (scope.to_string(), task_id.to_string(), key.to_string()),
+            response_json.to_string(),
+        );
+        Ok(())
+    }
+
+    fn task_header(&mut self, task_id: &str) -> Result<Option<TaskHeader>, AppError> {
+        Ok(self.state.tasks.get(task_id).cloned())
+    }
+
+    fn load_spec_and_layout(
+        &mut self,
+        task_id: &str,
+    ) -> Result<(Option<String>, Option<String>), AppError> {
+        Ok((
+            self.state.specs.get(task_id).cloned(),
+            self.state.layouts.get(task_id).cloned(),
+        ))
+    }
+
+    fn graph_version_spec(
+        &mut self,
+        task_id: &str,
+        graph_version: i64,
+        current_version: i64,
+    ) -> Result<Option<Value>, AppError> {
+        self.state
+            .version_lookups
+            .push((task_id.to_string(), graph_version, current_version));
+        Ok(self
+            .state
+            .version_specs
+            .get(&(task_id.to_string(), graph_version))
+            .cloned())
+    }
+
+    fn runtime_states(
+        &mut self,
+        task_id: &str,
+    ) -> Result<HashMap<String, NodeRuntimeInfo>, AppError> {
+        Ok(self
+            .state
+            .runtime_states
+            .get(task_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn save_graph_spec(
+        &mut self,
+        task_id: &str,
+        spec_json: &str,
+        layout_json: Option<&str>,
+        next_version: i64,
+        _now_ms: i64,
+    ) -> Result<(), AppError> {
+        self.state
+            .specs
+            .insert(task_id.to_string(), spec_json.to_string());
+        if let Some(layout) = layout_json {
+            self.state
+                .layouts
+                .insert(task_id.to_string(), layout.to_string());
+        }
+        if let Some(task) = self.state.tasks.get_mut(task_id) {
+            task.graph_version = next_version;
+        }
+        Ok(())
+    }
+
+    fn write_node_rows(
+        &mut self,
+        task_id: &str,
+        writes: &[NodeRowWrite],
+        now_ms: i64,
+    ) -> Result<(), AppError> {
+        self.state
+            .node_writes
+            .push((task_id.to_string(), writes.to_vec(), now_ms));
+        let entry = self
+            .state
+            .runtime_states
+            .entry(task_id.to_string())
+            .or_default();
+        for w in writes {
+            if w.mark_removed {
+                entry.remove(&w.node_id);
+            } else {
+                let prev = entry.get(&w.node_id).cloned().unwrap_or_default();
+                entry.insert(
+                    w.node_id.clone(),
+                    NodeRuntimeInfo {
+                        status: w.status.clone(),
+                        attempt: w.attempt.unwrap_or(prev.attempt),
+                        summary: w.summary.clone(),
+                        child_task_id: prev.child_task_id,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn cancel_open_gates_for_nodes(
+        &mut self,
+        task_id: &str,
+        node_ids: &[String],
+        _now_ms: i64,
+    ) -> Result<Vec<String>, AppError> {
+        let mut cancelled = Vec::new();
+        for nid in node_ids {
+            if let Some(gates) = self
+                .state
+                .open_gates
+                .remove(&(task_id.to_string(), nid.clone()))
+            {
+                cancelled.extend(gates);
+            }
+        }
+        Ok(cancelled)
+    }
+
+    fn prune_graph_history(
+        &mut self,
+        task_id: &str,
+        keep_from_version: i64,
+        now_ms: i64,
+    ) -> Result<(), AppError> {
+        self.state
+            .pruned_history
+            .push((task_id.to_string(), keep_from_version, now_ms));
+        Ok(())
+    }
+
+    fn insert_graph_version(&mut self, record: GraphVersionInsert<'_>) -> Result<(), AppError> {
+        if let Ok(val) = serde_json::from_str::<Value>(record.spec_json) {
+            self.state
+                .version_specs
+                .insert((record.task_id.to_string(), record.graph_version), val);
+        }
+        self.state.inserted_versions.push(RecordedGraphVersion {
+            task_id: record.task_id.to_string(),
+            graph_version: record.graph_version,
+            previous_version: record.previous_version,
+            actor: record.actor.to_string(),
+            reason: record.reason.to_string(),
+            idem_key: record.idem_key.map(str::to_string),
+            now_ms: record.now_ms,
+        });
+        Ok(())
+    }
+
+    fn revive_task_to_ready(&mut self, task_id: &str) -> Result<(), AppError> {
+        self.state.revived_tasks.push(task_id.to_string());
+        if let Some(task) = self.state.tasks.get_mut(task_id) {
+            task.status = "ready".to_string();
+        }
+        Ok(())
+    }
+
+    fn clear_waiting_gate_if_no_open_gates(&mut self, task_id: &str) -> Result<(), AppError> {
+        self.state.cleared_waiting_gates.push(task_id.to_string());
+        Ok(())
+    }
+}
+
+impl UnitOfWork for FakeUnitOfWork {
+    fn run<T: Send + 'static>(
+        &self,
+        work: UnitOfWorkFn<T>,
+    ) -> Pin<Box<dyn Future<Output = Result<T, AppError>> + Send>> {
+        let mut guard = self.state.lock().unwrap();
+        let mut tx = FakeUnitOfWorkTx {
+            state: guard.clone(),
+        };
+        let mut events = Vec::new();
+        let result = work(&mut tx, &mut events);
+        if result.is_ok() {
+            tx.state.outbox_events.extend(events);
+            *guard = tx.state;
+        }
+        Box::pin(std::future::ready(result))
+    }
+}

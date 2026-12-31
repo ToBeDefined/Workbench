@@ -107,6 +107,31 @@ pub struct WorkflowNodeSpec {
     pub on_failure: Option<String>,
 }
 
+impl WorkflowNodeSpec {
+    pub fn is_optional(&self) -> bool {
+        self.optional.unwrap_or(false)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.locked.unwrap_or(false)
+    }
+
+    pub fn effective_auto_retry(&self) -> u32 {
+        self.auto_retry.unwrap_or(0)
+    }
+
+    pub fn effective_on_failure(&self) -> &str {
+        self.on_failure
+            .as_deref()
+            .unwrap_or(if self.is_optional() { "skip" } else { "gate" })
+    }
+
+    pub fn effective_timeout_sec(&self) -> u64 {
+        self.timeout_sec
+            .unwrap_or(if self.kind == "agent" { 2700 } else { 900 })
+    }
+}
+
 pub fn default_graph_version() -> i64 {
     1
 }
@@ -264,5 +289,184 @@ pub fn builtin_workflow_with_verify(
         max_parallel: Some(3),
         graph_version: 1,
         nodes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn truncate_chars_handles_ascii_zero_exact_and_utf8_boundaries() {
+        assert_eq!(truncate_chars("", 0), "");
+        assert_eq!(truncate_chars("abc", 0), "…");
+        assert_eq!(truncate_chars("abc", 3), "abc");
+        assert_eq!(truncate_chars("abc", 5), "abc");
+        assert_eq!(truncate_chars("abcdef", 3), "abc…");
+
+        // Multi-byte CJK characters.
+        assert_eq!(truncate_chars("你好世界", 4), "你好世界");
+        assert_eq!(truncate_chars("你好世界", 2), "你好…");
+        assert_eq!(truncate_chars("你好世界", 0), "…");
+
+        // 4-byte emoji scalar values and mixed UTF-8.
+        assert_eq!(truncate_chars("🚀🎉🔥", 3), "🚀🎉🔥");
+        assert_eq!(truncate_chars("🚀🎉🔥", 2), "🚀🎉…");
+        assert_eq!(truncate_chars("a中🚀b", 3), "a中🚀…");
+    }
+
+    #[test]
+    fn default_graph_version_and_workflow_spec_serde_default() {
+        assert_eq!(default_graph_version(), 1);
+
+        let parsed: WorkflowSpec = serde_json::from_value(json!({
+            "nodes": [{ "id": "impl", "title": "Impl", "kind": "agent" }]
+        }))
+        .unwrap();
+        assert_eq!(parsed.graph_version, 1);
+        assert_eq!(parsed.name, None);
+        assert_eq!(parsed.max_parallel, None);
+        assert_eq!(parsed.nodes.len(), 1);
+
+        let explicit: WorkflowSpec = serde_json::from_value(json!({
+            "name": "Custom",
+            "maxParallel": 4,
+            "graphVersion": 7,
+            "nodes": [{ "id": "impl", "title": "Impl", "kind": "agent" }]
+        }))
+        .unwrap();
+        assert_eq!(explicit.graph_version, 7);
+        assert_eq!(explicit.max_parallel, Some(4));
+        assert_eq!(explicit.name.as_deref(), Some("Custom"));
+
+        let round_trip: WorkflowSpec =
+            serde_json::from_str(&serde_json::to_string(&explicit).unwrap()).unwrap();
+        assert_eq!(round_trip, explicit);
+    }
+
+    #[test]
+    fn builtin_workflow_command_branch_and_verify_commands() {
+        let cmds = vec!["cargo test".to_string(), "cargo clippy".to_string()];
+        let spec = builtin_workflow_with_verify("implement feature", None, &cmds);
+
+        assert_eq!(spec.name.as_deref(), Some("内置双阶段交付工作流"));
+        assert_eq!(spec.max_parallel, Some(3));
+        assert_eq!(spec.graph_version, 1);
+        assert_eq!(spec.nodes.len(), 2);
+
+        let impl_node = &spec.nodes[0];
+        assert_eq!(impl_node.id, "impl");
+        assert_eq!(impl_node.kind, "agent");
+        assert_eq!(impl_node.goal.as_deref(), Some("implement feature"));
+        assert!(impl_node.depends_on.is_empty());
+        assert_eq!(impl_node.timeout_sec, Some(45 * 60));
+        assert_eq!(impl_node.origin.as_deref(), Some("builtin"));
+
+        let check_node = &spec.nodes[1];
+        assert_eq!(check_node.id, "check");
+        assert_eq!(check_node.kind, "command");
+        assert_eq!(check_node.depends_on, vec!["impl".to_string()]);
+        assert_eq!(check_node.verify_commands, cmds);
+        assert_eq!(check_node.timeout_sec, Some(15 * 60));
+        assert_eq!(check_node.auto_retry, None);
+        assert_eq!(check_node.mobile, None);
+        assert_eq!(check_node.origin.as_deref(), Some("builtin"));
+
+        let simple = builtin_workflow("ship it", "/ignored/cwd", None);
+        assert_eq!(simple.nodes[0].goal.as_deref(), Some("ship it"));
+        assert_eq!(simple.nodes[1].id, "check");
+        assert!(simple.nodes[1].verify_commands.is_empty());
+    }
+
+    #[test]
+    fn builtin_workflow_mobile_branch_and_empty_platform_default() {
+        let cmds = vec!["xcodebuild test".to_string()];
+        let android = MobileVerifySpec {
+            platform: "android".into(),
+            package_name: Some("com.example.app".into()),
+            ..Default::default()
+        };
+        let spec = builtin_workflow_with_verify("build android", Some(android), &cmds);
+        assert_eq!(spec.nodes.len(), 2);
+        let mobile_node = &spec.nodes[1];
+        assert_eq!(mobile_node.id, "mobile_verify");
+        assert_eq!(mobile_node.kind, "mobile");
+        assert_eq!(mobile_node.depends_on, vec!["impl".to_string()]);
+        assert_eq!(mobile_node.verify_commands, cmds);
+        assert_eq!(mobile_node.timeout_sec, Some(30 * 60));
+        assert_eq!(mobile_node.auto_retry, Some(1));
+        assert_eq!(
+            mobile_node.mobile.as_ref().map(|m| m.platform.as_str()),
+            Some("android")
+        );
+
+        for blank_platform in ["", "   "] {
+            let blank = MobileVerifySpec {
+                platform: blank_platform.into(),
+                ..Default::default()
+            };
+            let defaulted = builtin_workflow("build ios", "/repo", Some(blank));
+            assert_eq!(
+                defaulted.nodes[1]
+                    .mobile
+                    .as_ref()
+                    .map(|m| m.platform.as_str()),
+                Some("ios")
+            );
+        }
+    }
+
+    #[test]
+    fn mobile_and_graph_op_serde_round_trips() {
+        let step = MobileStep {
+            action: "tap".into(),
+            label: Some("Submit".into()),
+            text: None,
+            x: Some(10.5),
+            y: Some(20.5),
+            end_x: None,
+            end_y: None,
+            ms: Some(100),
+            timeout_ms: Some(3000),
+            optional: Some(true),
+        };
+        let step_val = serde_json::to_value(&step).unwrap();
+        assert_eq!(step_val["timeoutMs"], json!(3000));
+        assert_eq!(
+            serde_json::from_value::<MobileStep>(step_val).unwrap(),
+            step
+        );
+
+        let ops = vec![
+            GraphOp::RemoveNode {
+                node_id: "n1".into(),
+                rewire: Some("bypass".into()),
+                force: Some(false),
+            },
+            GraphOp::UpdateNode {
+                node_id: "n1".into(),
+                patch: json!({ "title": "Updated" }),
+                reset_to_pending: Some(true),
+            },
+            GraphOp::SetDependencies {
+                node_id: "n2".into(),
+                depends_on: vec!["n1".into()],
+            },
+            GraphOp::RetryNode {
+                node_id: "n1".into(),
+                include_downstream: Some(true),
+            },
+            GraphOp::CancelNode {
+                node_id: "n1".into(),
+                remove: Some(false),
+            },
+            GraphOp::SetMaxParallel { max_parallel: 6 },
+        ];
+        for op in ops {
+            let encoded = serde_json::to_string(&op).unwrap();
+            let decoded: GraphOp = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, op);
+        }
     }
 }

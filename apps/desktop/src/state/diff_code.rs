@@ -1,4 +1,8 @@
 use super::*;
+use workstation_desktop_core::{
+    add_review_comment, clear_review_comments, format_diff_summary, prepare_review_submission,
+    remove_review_comment, sort_diff_items_and_select,
+};
 
 impl Store {
     pub fn is_diff_surface_visible(&self) -> bool {
@@ -33,6 +37,7 @@ impl Store {
         }
         let requested_tid = task_id.to_string();
         self.diff_loading.set(true);
+        self.diff_state.set(LoadState::Loading);
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
             st.diff_loading.set(false);
             if !requested_tid.is_empty() && st.selected_id.get() != requested_tid {
@@ -43,28 +48,32 @@ impl Store {
                     let mut files = d.files;
                     let prev_files = st.diff_files.get();
                     let prev_path = prev_files.get(st.diff_sel.get()).map(|f| f.path.clone());
-                    files.sort_by(|a, b| {
-                        let a_dot = a.path.rsplit('/').next().unwrap_or("").starts_with('.');
-                        let b_dot = b.path.rsplit('/').next().unwrap_or("").starts_with('.');
-                        a_dot.cmp(&b_dot).then_with(|| a.path.cmp(&b.path))
-                    });
-                    let next_sel = prev_path
-                        .and_then(|p| files.iter().position(|f| f.path == p))
-                        .unwrap_or(0);
+                    let next_sel =
+                        sort_diff_items_and_select(&mut files, prev_path.as_deref(), |f| {
+                            f.path.as_str()
+                        });
                     let is_empty = files.is_empty();
                     let arc_files: Arc<Vec<Arc<DiffFile>>> =
                         Arc::new(files.into_iter().map(Arc::new).collect());
                     st.diff_sel.set(next_sel);
                     st.diff_files.set(arc_files);
                     st.diff_patch.set(Arc::new(d.patch));
-                    st.diff_summary.set(if is_empty {
-                        "工作区干净 · 无未提交差异".to_string()
+                    st.diff_summary.set(format_diff_summary(
+                        is_empty,
+                        d.summary.additions,
+                        d.summary.deletions,
+                    ));
+                    st.diff_state.set(if is_empty {
+                        LoadState::Empty
                     } else {
-                        format!("+{}   -{}", d.summary.additions, d.summary.deletions)
+                        LoadState::Ready(())
                     });
                     *st.infra.diff_loaded_task_id.lock().unwrap() = requested_tid;
                 }
-                Err(e) => st.set_notice(format!("加载 Diff 失败: {e}"), "bad"),
+                Err(e) => {
+                    st.diff_state.set(LoadState::Error(e.to_string()));
+                    st.set_notice(format!("加载 Diff 失败: {e}"), "bad");
+                }
             }
         });
     }
@@ -179,25 +188,13 @@ impl Store {
     }
 
     pub fn add_diff_review_comment(&self, path: &str) {
-        let p = path.trim();
-        let body = self.diff_review_input.get().trim().to_string();
-        if p.is_empty() {
-            self.set_notice("请先在左侧选择要批注的文件", "warn");
-            return;
-        }
-        if body.is_empty() {
-            self.set_notice("请输入评审意见后再加入队列", "warn");
-            return;
-        }
-        let line_range = self.diff_review_line_range.get().trim().to_string();
         let mut q = self.diff_review_queue.get();
-        let id = format!("rc-{}-{}", now_ms(), q.len());
-        q.push(DiffReviewComment {
-            id,
-            path: p.to_string(),
-            line_range,
-            body,
-        });
+        let body = self.diff_review_input.get();
+        let line_range = self.diff_review_line_range.get();
+        if let Err(msg) = add_review_comment(&mut q, path, &body, &line_range, now_ms()) {
+            self.set_notice(msg, "warn");
+            return;
+        }
         self.diff_review_queue.set(q);
         self.diff_review_input.set(String::new());
         self.diff_review_line_range.set(String::new());
@@ -205,12 +202,14 @@ impl Store {
 
     pub fn remove_diff_review_comment(&self, id: &str) {
         let mut q = self.diff_review_queue.get();
-        q.retain(|c| c.id != id);
+        remove_review_comment(&mut q, id);
         self.diff_review_queue.set(q);
     }
 
     pub fn clear_diff_review_comments(&self) {
-        self.diff_review_queue.set(Vec::new());
+        let mut q = self.diff_review_queue.get();
+        clear_review_comments(&mut q);
+        self.diff_review_queue.set(q);
     }
 
     pub fn submit_diff_review_comments(&self, active_path: &str) {
@@ -218,29 +217,26 @@ impl Store {
             return;
         }
         let tid = self.selected_id.get();
-        if tid.is_empty() {
-            self.set_notice("发送评审前请先选择一个任务", "warn");
-            return;
-        }
-        let mut notes = self.diff_review_queue.get();
-        let draft_body = self.diff_review_input.get().trim().to_string();
-        let draft_lines = self.diff_review_line_range.get().trim().to_string();
-        let mut used_draft = false;
-        if !draft_body.is_empty() && !active_path.trim().is_empty() {
-            notes.push(DiffReviewComment {
-                id: format!("rc-draft-{}", now_ms()),
-                path: active_path.trim().to_string(),
-                line_range: draft_lines,
-                body: draft_body,
-            });
-            used_draft = true;
-        }
-        if notes.is_empty() {
-            self.set_notice("请先添加至少一条评审批注", "warn");
-            return;
-        }
-        let prompt_text = format_review_comments_prompt(&notes);
-        let note_count = notes.len();
+        let queue = self.diff_review_queue.get();
+        let draft_body = self.diff_review_input.get();
+        let draft_lines = self.diff_review_line_range.get();
+        let prepared = match prepare_review_submission(
+            &tid,
+            &queue,
+            &draft_body,
+            &draft_lines,
+            active_path,
+            now_ms(),
+        ) {
+            Ok(p) => p,
+            Err(msg) => {
+                self.set_notice(msg, "warn");
+                return;
+            }
+        };
+        let prompt_text = prepared.prompt_text;
+        let note_count = prepared.note_count;
+        let used_draft = prepared.used_draft;
         self.diff_review_sending.set(true);
         self.rpc_silent::<Value, _>(
             "prompt.submit",
@@ -308,6 +304,7 @@ impl Store {
             return;
         }
         self.code_loading.set(true);
+        self.code_state.set(LoadState::Loading);
         let sub = subdir.to_string();
         self.rpc_silent::<RepoTree, _>(
             "repo.tree",
@@ -317,12 +314,22 @@ impl Store {
                 st.code_loading.set(false);
                 match res {
                     Ok(t) => {
+                        let is_empty = t.entries.is_empty();
                         st.code_err.set(String::new());
                         st.code_subdir.set(t.subdir.clone());
                         st.code_parent.set(t.parent.unwrap_or_default());
                         st.code_entries.set(t.entries);
+                        st.code_state.set(if is_empty {
+                            LoadState::Empty
+                        } else {
+                            LoadState::Ready(())
+                        });
                     }
-                    Err(e) => st.code_err.set(e.to_string()),
+                    Err(e) => {
+                        let err_s = e.to_string();
+                        st.code_err.set(err_s.clone());
+                        st.code_state.set(LoadState::Error(err_s));
+                    }
                 }
             },
         );
@@ -365,19 +372,4 @@ impl Store {
             },
         );
     }
-}
-
-pub fn format_review_comments_prompt(comments: &[DiffReviewComment]) -> String {
-    let mut out = String::from(
-        "[Diff Code Review Feedback]\nPlease address the following review comments:\n",
-    );
-    for (idx, c) in comments.iter().enumerate() {
-        let loc = if c.line_range.trim().is_empty() {
-            format!("`{}`", c.path)
-        } else {
-            format!("`{}` (lines {})", c.path, c.line_range.trim())
-        };
-        out.push_str(&format!("\n{}. {}:\n   {}\n", idx + 1, loc, c.body.trim()));
-    }
-    out
 }
