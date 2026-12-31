@@ -56,7 +56,7 @@ impl Store {
         self.composer_open.set(true);
         self.refresh_studio_templates();
         if self.launch_cwd.get().is_empty() {
-            let cwd = self.ledger.get().task.effective_cwd;
+            let cwd = self.ledger.get().task.effective_cwd.clone();
             if !cwd.is_empty() {
                 self.launch_cwd.set(cwd);
             }

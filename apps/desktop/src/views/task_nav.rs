@@ -75,7 +75,7 @@ pub fn task_sidebar(st: Store) -> View {
                 },
             ))
             .child(when(
-                move || filter_missions(&st_hint).is_empty(),
+                move || !has_matching_mission(&st_hint),
                 move || {
                     view()
                         .py(px(20.0))
@@ -108,25 +108,37 @@ pub fn task_sidebar(st: Store) -> View {
         .child(utility_section(st))
 }
 
-fn filter_missions(st: &Store) -> Vec<TaskSummary> {
+fn mission_matches_sidebar_filter(m: &TaskSummary, q: &str, f: &str) -> bool {
+    let ok_q = q.is_empty()
+        || m.title.to_lowercase().contains(q)
+        || m.objective.to_lowercase().contains(q)
+        || m.cwd.to_lowercase().contains(q);
+    let ok_f = if f == "archived" {
+        m.archived_at.is_some()
+    } else {
+        m.archived_at.is_none() && crate::types::task_matches_filter(&m.status, f)
+    };
+    ok_q && ok_f
+}
+
+pub(crate) fn has_matching_mission(st: &Store) -> bool {
+    let ov = st.overview.get();
+    let q = st.task_search.get().trim().to_lowercase();
+    let f = st.task_filter.get();
+    ov.missions
+        .iter()
+        .any(|m| mission_matches_sidebar_filter(m, &q, &f))
+}
+
+pub(crate) fn filter_missions(st: &Store) -> Vec<TaskSummary> {
     let ov = st.overview.get();
     let q = st.task_search.get().trim().to_lowercase();
     let f = st.task_filter.get();
     let filtered: Vec<TaskSummary> = ov
         .missions
-        .into_iter()
-        .filter(|m| {
-            let ok_q = q.is_empty()
-                || m.title.to_lowercase().contains(&q)
-                || m.objective.to_lowercase().contains(&q)
-                || m.cwd.to_lowercase().contains(&q);
-            let ok_f = if f == "archived" {
-                m.archived_at.is_some()
-            } else {
-                m.archived_at.is_none() && crate::types::task_matches_filter(&m.status, &f)
-            };
-            ok_q && ok_f
-        })
+        .iter()
+        .filter(|m| mission_matches_sidebar_filter(m, &q, &f))
+        .cloned()
         .collect();
     crate::store_logic::sort_missions_for_sidebar(filtered)
 }

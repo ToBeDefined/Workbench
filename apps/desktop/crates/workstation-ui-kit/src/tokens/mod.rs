@@ -29,46 +29,20 @@ pub fn palette_by_id(id: &str) -> Option<&'static Palette> {
     PALETTES.iter().find(|p| p.id == id)
 }
 
-pub fn set_active_by_id(id: &str) -> bool {
+pub fn select_by_id(id: &str) -> bool {
     let Some((idx, _)) = PALETTES.iter().enumerate().find(|(_, p)| p.id == id) else {
         return false;
     };
     ACTIVE_IDX.store(idx, Ordering::Relaxed);
-    apply_active_theme();
-    let _ = persist_theme_id(id);
     true
 }
 
-fn storage_file() -> Option<std::path::PathBuf> {
-    if let Ok(p) = std::env::var("WORKSTATION_THEME_FILE")
-        && !p.is_empty()
-    {
-        return Some(std::path::PathBuf::from(p));
+pub fn set_active_by_id(id: &str) -> bool {
+    if !select_by_id(id) {
+        return false;
     }
-    std::env::var("HOME")
-        .ok()
-        .map(|h| std::path::PathBuf::from(h).join(".workstation/desktop-theme"))
-}
-
-fn persist_theme_id(id: &str) -> std::io::Result<()> {
-    if let Some(path) = storage_file() {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, id)?;
-    }
-    Ok(())
-}
-
-pub fn init_from_storage() {
-    if let Some(path) = storage_file()
-        && let Ok(saved) = std::fs::read_to_string(path)
-    {
-        let trimmed = saved.trim();
-        if let Some((idx, _)) = PALETTES.iter().enumerate().find(|(_, p)| p.id == trimmed) {
-            ACTIVE_IDX.store(idx, Ordering::Relaxed);
-        }
-    }
+    apply_active_theme();
+    true
 }
 
 pub fn ac(hex: u32) -> AdaptiveColor {
@@ -704,5 +678,19 @@ mod palette_tests {
         assert!(palette_by_id("glacier").is_some());
         assert!(palette_by_id("porcelain").is_some());
         assert!(palette_by_id("nonexistent").is_none());
+    }
+
+    #[test]
+    fn select_by_id_updates_active_palette_purely() {
+        let original = active_id();
+        assert!(select_by_id("porcelain"));
+        assert_eq!(active_id(), "porcelain");
+        assert!(current().is_light);
+
+        assert!(!select_by_id("nonexistent-palette"));
+        assert_eq!(active_id(), "porcelain");
+
+        assert!(select_by_id(original));
+        assert_eq!(active_id(), original);
     }
 }

@@ -276,11 +276,11 @@ impl Store {
     pub fn open_code_root(&self, path: &str) {
         let mut p = path.trim().to_string();
         if p.is_empty() {
-            let t = self.ledger.get().task;
-            p = if !t.effective_cwd.is_empty() {
-                t.effective_cwd
+            let l = self.ledger.get();
+            p = if !l.task.effective_cwd.is_empty() {
+                l.task.effective_cwd.clone()
             } else {
-                t.cwd
+                l.task.cwd.clone()
             };
             if p.is_empty() {
                 p = self.launch_cwd.get();

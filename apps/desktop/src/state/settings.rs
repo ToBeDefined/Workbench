@@ -175,7 +175,7 @@ impl Store {
 
     pub fn load_policy_rules(&self) {
         if self.policy_rule_workspace.get().trim().is_empty() {
-            let default_ws = self.ledger.get().task.cwd;
+            let default_ws = self.ledger.get().task.cwd.clone();
             let fallback_ws = if default_ws.trim().is_empty() {
                 self.launch_cwd.get()
             } else {
