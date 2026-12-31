@@ -307,34 +307,7 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "driver.list" => {
                     need_scope(auth, "local:read")?;
-                    let drivers: Vec<Value> =
-                        crate::supervisor::AgentDriverRegistry::default_registry()
-                            .describe_drivers(state.config.omp_bin.as_deref())
-                            .into_iter()
-                            .map(|d| {
-                                let kind = if d.id == "acp" {
-                                    d.aliases.first().cloned().unwrap_or_else(|| d.id.clone())
-                                } else {
-                                    d.id.clone()
-                                };
-                                let mut obj = json!({
-                                    "kind": kind,
-                                    "id": d.id,
-                                    "label": d.label,
-                                    "available": d.available,
-                                    "capabilities": d.capabilities,
-                                    "supportsCustomCommand": d.supports_custom_command,
-                                });
-                                if auth.full
-                                    && let Some(path) = d.binary_path
-                                    && let Some(map) = obj.as_object_mut()
-                                {
-                                    map.insert("binaryPath".into(), json!(path));
-                                }
-                                obj
-                            })
-                            .collect();
-                    Ok(json!({ "drivers": drivers }))
+                    Ok(handle_driver_list(state, auth))
                 }
 
                 "doctor" => {
@@ -487,6 +460,36 @@ async fn handle_auth_step_up(
             "step_up",
         )
         .await
+}
+
+fn handle_driver_list(state: &Arc<AppState>, auth: &ConnAuth) -> Value {
+    let drivers: Vec<Value> = crate::supervisor::AgentDriverRegistry::default_registry()
+        .describe_drivers(state.config.omp_bin.as_deref())
+        .into_iter()
+        .map(|d| {
+            let kind = if d.id == "acp" {
+                d.aliases.first().cloned().unwrap_or_else(|| d.id.clone())
+            } else {
+                d.id.clone()
+            };
+            let mut obj = json!({
+                "kind": kind,
+                "id": d.id,
+                "label": d.label,
+                "available": d.available,
+                "capabilities": d.capabilities,
+                "supportsCustomCommand": d.supports_custom_command,
+            });
+            if auth.full
+                && let Some(path) = d.binary_path
+                && let Some(map) = obj.as_object_mut()
+            {
+                map.insert("binaryPath".into(), json!(path));
+            }
+            obj
+        })
+        .collect();
+    json!({ "drivers": drivers })
 }
 
 async fn handle_workstation_launch(
