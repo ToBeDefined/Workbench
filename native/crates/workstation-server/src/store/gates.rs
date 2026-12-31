@@ -1,7 +1,72 @@
 use super::{GATE_COLS, Store, emit_event_tx, extract_input_gate_metadata, gate_from_row};
 use crate::types::*;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+
+pub(super) fn list_gates_conn(
+    conn: &Connection,
+    status: Option<&str>,
+    task_id: Option<&str>,
+    limit: i64,
+) -> rusqlite::Result<Vec<GateRecord>> {
+    let lim = limit.clamp(1, 500);
+    let mut sql = format!("SELECT {} FROM gates", GATE_COLS);
+    let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+    let mut conds = Vec::new();
+    if let Some(st) = status.filter(|s| !s.is_empty() && *s != "all") {
+        conds.push("status = ?");
+        binds.push(Box::new(st.to_string()));
+    }
+    if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
+        conds.push("task_id = ?");
+        binds.push(Box::new(tid.to_string()));
+    }
+    if !conds.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&conds.join(" AND "));
+    }
+    sql.push_str(if status == Some("open") {
+        " ORDER BY created_at ASC, id ASC LIMIT ?"
+    } else {
+        " ORDER BY created_at DESC, id DESC LIMIT ?"
+    });
+    binds.push(Box::new(lim));
+    let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(refs.as_slice(), gate_from_row)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub(super) fn list_task_open_gates_conn(
+    conn: &Connection,
+    task_id: &str,
+    limit: i64,
+) -> rusqlite::Result<Vec<GateRecord>> {
+    let lim = limit.clamp(1, 500);
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM gates WHERE task_id = ?1 AND status = 'open' ORDER BY created_at DESC, id DESC LIMIT ?2",
+        GATE_COLS
+    ))?;
+    let rows = stmt.query_map(params![task_id, lim], gate_from_row)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub(super) fn queued_steer_count_conn(conn: &Connection, task_id: &str) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM steer_items WHERE task_id=? AND status='queued'",
+        params![task_id],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
 
 impl Store {
     #[allow(clippy::too_many_arguments)]
@@ -136,7 +201,7 @@ impl Store {
     pub async fn get_gate_note(&self, gate_id: &str) -> Option<String> {
         let gid = gate_id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<Option<String>> {
+            .read(move |conn| -> anyhow::Result<Option<String>> {
                 let s: Option<String> = conn
                     .query_row(
                         "SELECT note FROM gate_notes WHERE gate_id=?",
@@ -154,7 +219,7 @@ impl Store {
     pub async fn get_gate(&self, gate_id: &str) -> RpcResult<Option<GateRecord>> {
         let gid = gate_id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<Option<GateRecord>> {
+            .read(move |conn| -> anyhow::Result<Option<GateRecord>> {
                 Ok(conn
                     .query_row(
                         &format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS),
@@ -171,7 +236,7 @@ impl Store {
         let gid = gate_id.to_string();
         let s = self
             .db
-            .run(move |conn| -> anyhow::Result<String> {
+            .read(move |conn| -> anyhow::Result<String> {
                 Ok(conn
                     .query_row(
                         "SELECT context_json FROM gates WHERE id=?",
@@ -193,36 +258,13 @@ impl Store {
     ) -> RpcResult<Vec<GateRecord>> {
         let lim = limit.clamp(1, 500);
         self.db
-            .run(move |conn| -> anyhow::Result<Vec<GateRecord>> {
-                let mut sql = format!("SELECT {} FROM gates", GATE_COLS);
-                let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-                let mut conds = Vec::new();
-                if let Some(st) = status.clone().filter(|s| !s.is_empty() && s != "all") {
-                    conds.push("status = ?");
-                    binds.push(Box::new(st));
-                }
-                if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
-                    conds.push("task_id = ?");
-                    binds.push(Box::new(tid));
-                }
-                if !conds.is_empty() {
-                    sql.push_str(" WHERE ");
-                    sql.push_str(&conds.join(" AND "));
-                }
-                sql.push_str(if status.as_deref() == Some("open") {
-                    " ORDER BY created_at ASC, id ASC LIMIT ?"
-                } else {
-                    " ORDER BY created_at DESC, id DESC LIMIT ?"
-                });
-                binds.push(Box::new(lim));
-                let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
-                let mut stmt = conn.prepare(&sql)?;
-                let rows = stmt.query_map(refs.as_slice(), gate_from_row)?;
-                let mut out = Vec::new();
-                for r in rows {
-                    out.push(r?);
-                }
-                Ok(out)
+            .read(move |conn| -> anyhow::Result<Vec<GateRecord>> {
+                Ok(list_gates_conn(
+                    conn,
+                    status.as_deref(),
+                    task_id.as_deref(),
+                    lim,
+                )?)
             })
             .await
             .map_err(RpcError::internal)
@@ -265,7 +307,7 @@ impl Store {
     /// consume_steer_ids, so a workflow tick that does not start any agent node never drops user directives.
     pub async fn peek_queued_steer(&self, task_id: &str, limit: i64) -> Vec<(String, String)> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<(String, String)>> {
+        self.db.read(move |conn| -> anyhow::Result<Vec<(String, String)>> {
             let mut stmt = conn.prepare("SELECT id,text FROM steer_items WHERE task_id=?1 AND status='queued' ORDER BY created_at ASC, rowid ASC LIMIT ?2")?;
             let rows = stmt.query_map(params![tid, limit.clamp(1, 200)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             let mut out = Vec::new();
@@ -319,7 +361,7 @@ impl Store {
         }
         let tid = task_id.to_string();
         let ks: Vec<String> = kinds.iter().map(|s| s.to_string()).collect();
-        self.db.run(move |conn| -> anyhow::Result<Vec<(GateRecord, Value)>> {
+        self.db.read(move |conn| -> anyhow::Result<Vec<(GateRecord, Value)>> {
             let placeholders: Vec<String> = (1..=ks.len()).map(|i| format!("?{}", i + 1)).collect();
             let sql = format!(
                 "SELECT id, task_id, kind, status, title, summary, risk_class, action_digest, choices_json, recommended, revision, choice, created_at, resolved_at, context_json \
@@ -355,7 +397,7 @@ impl Store {
         task_id: &str,
     ) -> std::collections::HashSet<String> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<std::collections::HashSet<String>> {
+        self.db.read(move |conn| -> anyhow::Result<std::collections::HashSet<String>> {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT json_extract(context_json, '$.nodeId') FROM gates WHERE task_id=?1 AND status='open' AND kind IN ('workflow_node_failed','workflow_approval')"
             )?;
@@ -369,7 +411,7 @@ impl Store {
     pub async fn has_open_gates(&self, task_id: &str) -> bool {
         let tid = task_id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<bool> {
+            .read(move |conn| -> anyhow::Result<bool> {
                 Ok(conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM gates WHERE task_id=?1 AND status='open')",
                     params![tid],
@@ -382,7 +424,7 @@ impl Store {
 
     pub async fn last_workflow_budget_gate_base(&self, task_id: &str) -> Option<f64> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<f64>> {
+        self.db.read(move |conn| -> anyhow::Result<Option<f64>> {
             let cx: Option<String> = conn.query_row(
                 "SELECT context_json FROM gates WHERE task_id=?1 AND kind='budget' AND json_extract(context_json, '$.workflowBudget')=1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 params![tid], |r| r.get(0),
@@ -421,15 +463,7 @@ impl Store {
     pub async fn queued_steer_count(&self, task_id: &str) -> i64 {
         let tid = task_id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<i64> {
-                Ok(conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM steer_items WHERE task_id=? AND status='queued'",
-                        params![tid],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(0))
-            })
+            .read(move |conn| -> anyhow::Result<i64> { Ok(queued_steer_count_conn(conn, &tid)) })
             .await
             .unwrap_or(0)
     }

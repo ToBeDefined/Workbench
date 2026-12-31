@@ -15,10 +15,10 @@ fn default_true() -> bool {
 }
 
 pub use workstation_protocol::{
-    ApplyGraphRequest, CheckpointRecord as Checkpoint, GateChoice, GetGraphResp, NodeViewDto,
-    SaveLayoutRequest, SaveLayoutResponse, TemplateInput, TemplateListQuery, ValidationIssue,
-    WireErrorPayload, WorkflowDiffRequest, WorkflowMutateRequest, WorkflowStats,
-    WorkflowValidateRequest, WorkflowValidation,
+    ApplyGraphRequest, CapabilityDescriptor, CapabilityManifest, CheckpointRecord as Checkpoint,
+    DriverDescriptor, GateChoice, GetGraphResp, NodeViewDto, SaveLayoutRequest, SaveLayoutResponse,
+    TemplateInput, TemplateListQuery, ValidationIssue, WireErrorPayload, WorkflowDiffRequest,
+    WorkflowMutateRequest, WorkflowStats, WorkflowValidateRequest, WorkflowValidation,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

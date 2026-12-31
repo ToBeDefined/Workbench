@@ -11,10 +11,39 @@ pub use policy_rules::canonical_workspace_root;
 use crate::db::Db;
 use crate::hub::Hub;
 use crate::types::*;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+pub struct OverviewSnapshot {
+    pub tasks: Vec<TaskRecord>,
+    pub open_gates: Vec<GateRecord>,
+}
+
+pub struct MissionSnapshot {
+    pub task: TaskRecord,
+    pub hypotheses: Vec<HypothesisRecord>,
+    pub decisions: Vec<DecisionRecord>,
+    pub work_units: Vec<WorkUnitRecord>,
+    pub verifications: Vec<VerificationRecord>,
+    pub runs: Vec<RunRecord>,
+    pub open_gates: Vec<GateRecord>,
+    pub queued_steer_count: i64,
+    pub checkpoints: Vec<CheckpointRecord>,
+    pub child_open_gates: Vec<GateRecord>,
+    pub workflow_nodes: Vec<Value>,
+    pub mobile_runs: Vec<Value>,
+}
+
+pub struct CapsuleInputs {
+    pub hypotheses: Vec<HypothesisRecord>,
+    pub decisions: Vec<DecisionRecord>,
+    pub work_units: Vec<WorkUnitRecord>,
+    pub verifications: Vec<VerificationRecord>,
+    pub runs: Vec<RunRecord>,
+    pub event_count: i64,
+}
 
 pub(super) const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count";
 pub(super) const GATE_COLS: &str = "id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,revision,choice,created_at,resolved_at,context_json";
@@ -173,66 +202,214 @@ impl Store {
             .map_err(map_anyhow_err)
     }
 
+    pub async fn get_overview_snapshot(&self, limit: i64) -> RpcResult<OverviewSnapshot> {
+        let lim = limit.clamp(1, 200);
+        self.db
+            .read(move |conn| -> anyhow::Result<OverviewSnapshot> {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+                let tasks = tasks::list_tasks_conn(&tx, None, lim, None, None)?;
+                let open_gates = gates::list_gates_conn(&tx, Some("open"), None, 500)?;
+                tx.commit()?;
+                Ok(OverviewSnapshot { tasks, open_gates })
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
+
+    pub async fn get_mission_snapshot(&self, task_id: &str) -> RpcResult<Option<MissionSnapshot>> {
+        let tid = task_id.to_string();
+        self.db
+            .read(move |conn| -> anyhow::Result<Option<MissionSnapshot>> {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+                let Some(task) = tasks::get_task_conn(&tx, &tid)? else {
+                    tx.commit()?;
+                    return Ok(None);
+                };
+                let hypotheses = tasks::list_hypotheses_conn(&tx, &tid)?;
+                let decisions = tasks::list_decisions_conn(&tx, &tid)?;
+                let work_units = tasks::list_work_units_conn(&tx, &tid)?;
+                let verifications = tasks::list_verifications_conn(&tx, &tid, 20)?;
+                let runs = tasks::recent_runs_conn(&tx, &tid, 30)?;
+                let open_gates = gates::list_task_open_gates_conn(&tx, &tid, 100)?;
+                let queued_steer_count = gates::queued_steer_count_conn(&tx, &tid);
+                let checkpoints = checkpoints::list_checkpoints_conn(&tx, &tid, 50)?;
+                let child_open_gates = workflows::list_child_open_gates_conn(&tx, &tid)?;
+                let workflow_nodes = workflows::list_wfn_conn(&tx, &tid);
+                let mobile_runs = workflows::list_mobile_runs_conn(&tx, Some(&tid), 20)?;
+                tx.commit()?;
+                Ok(Some(MissionSnapshot {
+                    task,
+                    hypotheses,
+                    decisions,
+                    work_units,
+                    verifications,
+                    runs,
+                    open_gates,
+                    queued_steer_count,
+                    checkpoints,
+                    child_open_gates,
+                    workflow_nodes,
+                    mobile_runs,
+                }))
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
+
+    pub async fn get_capsule_inputs(&self, task_id: &str) -> RpcResult<CapsuleInputs> {
+        let tid = task_id.to_string();
+        self.db
+            .read(move |conn| -> anyhow::Result<CapsuleInputs> {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+                let hypotheses = tasks::list_hypotheses_conn(&tx, &tid)?;
+                let decisions = tasks::list_decisions_conn(&tx, &tid)?;
+                let work_units = tasks::list_work_units_conn(&tx, &tid)?;
+                let verifications = tasks::list_verifications_conn(&tx, &tid, 10)?;
+                let runs = tasks::recent_runs_conn(&tx, &tid, 12)?;
+                let event_count: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE task_id=?1 AND seq > 0 ORDER BY seq ASC LIMIT 500)",
+                    params![tid],
+                    |r| r.get(0),
+                )?;
+                tx.commit()?;
+                Ok(CapsuleInputs {
+                    hypotheses,
+                    decisions,
+                    work_units,
+                    verifications,
+                    runs,
+                    event_count,
+                })
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
+
     pub async fn sweep_storage(&self, max_events_per_task: i64) -> RpcResult<u64> {
         let cap = max_events_per_task.clamp(100, 50_000);
-        self.db.run(move |conn| -> anyhow::Result<u64> {
-            let mut tids: Vec<String> = Vec::new();
-            {
-                let mut stmt = conn.prepare("SELECT id FROM tasks ORDER BY updated_at DESC LIMIT 500")?;
-                let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-                for r in rows { tids.push(r?); }
-            }
-            let mut total_deleted = 0u64;
-            'tasks_loop: for tid in tids {
-                for _ in 0..40 {
-                    let cutoff: Option<i64> = conn.query_row(
-                        "SELECT task_seq FROM events WHERE task_id=?1 ORDER BY task_seq DESC LIMIT 1 OFFSET ?2",
-                        params![tid, cap], |r| r.get(0),
-                    ).optional()?;
-                    let Some(cut) = cutoff else { break; };
-                    let n = conn.execute(
-                        "DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE task_id=?1 AND task_seq < ?2 LIMIT 500)",
-                        params![tid, cut],
+        let (total_deleted, screenshot_paths) = self
+            .db
+            .run(move |conn| -> anyhow::Result<(u64, Vec<String>)> {
+                let mut candidates: Vec<(String, i64)> = Vec::new();
+                {
+                    let mut stmt = conn.prepare(
+                        "SELECT id, last_task_seq FROM tasks WHERE last_task_seq > ?1 ORDER BY updated_at DESC LIMIT 500",
                     )?;
-                    if n == 0 { break; }
-                    total_deleted += n as u64;
-                    if total_deleted >= 20_000 { break 'tasks_loop; }
+                    let rows = stmt.query_map(params![cap], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                    })?;
+                    for r in rows {
+                        candidates.push(r?);
+                    }
                 }
-            }
-            // Bound mobile_runs to newest 50 per task and remove their screenshot files from disk
-            let mut m_tids: Vec<String> = Vec::new();
-            {
-                let mut stmt = conn.prepare("SELECT DISTINCT task_id FROM mobile_runs LIMIT 200")?;
-                let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-                for r in rows.flatten() { m_tids.push(r); }
-            }
-            for tid in m_tids {
-                let mut old_stmt = conn.prepare("SELECT id, evidence_json FROM mobile_runs WHERE task_id=?1 ORDER BY created_at DESC, id DESC LIMIT 200 OFFSET 50")?;
-                let olds: Vec<(String, String)> = {
-                    let rs = old_stmt.query_map(params![tid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-                    rs.flatten().collect()
-                };
-                for (rid, ej) in olds {
-                    if let Ok(v) = serde_json::from_str::<Value>(&ej)
-                        && let Some(arr) = v.get("screenshots").and_then(Value::as_array) {
+                let mut total_deleted = 0u64;
+                'tasks_loop: for (tid, last_task_seq) in candidates {
+                    let min_seq: Option<i64> = conn.query_row(
+                        "SELECT MIN(task_seq) FROM events WHERE task_id=?1",
+                        params![tid],
+                        |r| r.get(0),
+                    )?;
+                    let Some(min_seq) = min_seq else {
+                        continue;
+                    };
+                    if last_task_seq - min_seq <= cap {
+                        continue;
+                    }
+                    let cutoff: Option<i64> = conn
+                        .query_row(
+                            "SELECT task_seq FROM events WHERE task_id=?1 ORDER BY task_seq DESC LIMIT 1 OFFSET ?2",
+                            params![tid, cap],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let Some(cut) = cutoff else {
+                        continue;
+                    };
+                    for _ in 0..40 {
+                        let n = conn.execute(
+                            "DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE task_id=?1 AND task_seq < ?2 LIMIT 500)",
+                            params![tid, cut],
+                        )?;
+                        if n == 0 {
+                            break;
+                        }
+                        total_deleted += n as u64;
+                        if total_deleted >= 20_000 {
+                            break 'tasks_loop;
+                        }
+                    }
+                }
+                // Bound mobile_runs to newest 50 per task; collect expired screenshot paths and
+                // delete DB rows in a batched transaction, then unlink files off the DB thread.
+                let mut m_tids: Vec<String> = Vec::new();
+                {
+                    let mut stmt =
+                        conn.prepare("SELECT DISTINCT task_id FROM mobile_runs LIMIT 200")?;
+                    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                    for r in rows.flatten() {
+                        m_tids.push(r);
+                    }
+                }
+                let mut expired_run_ids: Vec<String> = Vec::new();
+                let mut screenshot_paths: Vec<String> = Vec::new();
+                for tid in m_tids {
+                    let mut old_stmt = conn.prepare(
+                        "SELECT id, evidence_json FROM mobile_runs WHERE task_id=?1 ORDER BY created_at DESC, id DESC LIMIT 200 OFFSET 50",
+                    )?;
+                    let rs = old_stmt.query_map(params![tid], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    })?;
+                    for (rid, ej) in rs.flatten() {
+                        if let Ok(v) = serde_json::from_str::<Value>(&ej)
+                            && let Some(arr) = v.get("screenshots").and_then(Value::as_array)
+                        {
                             for p in arr.iter().filter_map(Value::as_str) {
-                                let _ = std::fs::remove_file(p);
+                                screenshot_paths.push(p.to_string());
                             }
                         }
-                    conn.execute("DELETE FROM mobile_runs WHERE id=?", params![rid])?;
+                        expired_run_ids.push(rid);
+                    }
                 }
-            }
-            conn.execute("DELETE FROM events WHERE ts < ? AND task_id IS NULL", params![now_ms() - 7 * 86_400_000])?;
-            conn.execute("DELETE FROM gates WHERE status != 'open' AND COALESCE(resolved_at, created_at) < ?", params![now_ms() - 90 * 86_400_000])?;
-            let idem_cutoff = now_ms() - workstation_infrastructure::IDEMPOTENCY_TTL_MS;
-            total_deleted += workstation_infrastructure::prune_expired_idempotency_conn(conn, idem_cutoff)?;
-            Ok(total_deleted)
-        }).await.map_err(RpcError::internal)
+                if !expired_run_ids.is_empty() {
+                    let tx = conn.transaction()?;
+                    {
+                        let mut del_stmt = tx.prepare("DELETE FROM mobile_runs WHERE id=?1")?;
+                        for rid in &expired_run_ids {
+                            del_stmt.execute(params![rid])?;
+                        }
+                    }
+                    tx.commit()?;
+                }
+                conn.execute(
+                    "DELETE FROM events WHERE ts < ? AND task_id IS NULL",
+                    params![now_ms() - 7 * 86_400_000],
+                )?;
+                conn.execute(
+                    "DELETE FROM gates WHERE status != 'open' AND COALESCE(resolved_at, created_at) < ?",
+                    params![now_ms() - 90 * 86_400_000],
+                )?;
+                let idem_cutoff = now_ms() - workstation_infrastructure::IDEMPOTENCY_TTL_MS;
+                total_deleted +=
+                    workstation_infrastructure::prune_expired_idempotency_conn(conn, idem_cutoff)?;
+                Ok((total_deleted, screenshot_paths))
+            })
+            .await
+            .map_err(RpcError::internal)?;
+
+        if !screenshot_paths.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                for p in screenshot_paths {
+                    let _ = std::fs::remove_file(p);
+                }
+            })
+            .await;
+        }
+        Ok(total_deleted)
     }
 
     pub async fn db_stats(&self) -> Value {
         let path = self.db.path().to_path_buf();
-        self.db.run(move |conn| -> anyhow::Result<Value> {
+        self.db.read(move |conn| -> anyhow::Result<Value> {
             let max_seq: i64 = conn.query_row("SELECT COALESCE(MAX(seq),0) FROM events", [], |r| r.get(0)).unwrap_or(0);
             let max_task_seq: i64 = conn.query_row("SELECT COALESCE(MAX(last_task_seq),0) FROM tasks", [], |r| r.get(0)).unwrap_or(0);
             let open_gates: i64 = conn.query_row("SELECT COUNT(*) FROM gates WHERE status='open'", [], |r| r.get(0)).unwrap_or(0);
@@ -310,7 +487,7 @@ impl Store {
     pub async fn meta_get(&self, key: &str) -> Option<String> {
         let k = key.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<Option<String>> {
+            .read(move |conn| -> anyhow::Result<Option<String>> {
                 Ok(conn
                     .query_row("SELECT value FROM meta WHERE key=?1", params![k], |r| {
                         r.get(0)
@@ -334,7 +511,7 @@ impl Store {
     }
 
     pub async fn list_local_trusted_task_ids(&self) -> Vec<String> {
-        self.db.run(|conn| -> anyhow::Result<Vec<String>> {
+        self.db.read(|conn| -> anyhow::Result<Vec<String>> {
             let mut st = conn.prepare("SELECT substr(key, 13) FROM meta WHERE key LIKE 'task_origin:%' AND value = 'local'")?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;
             Ok(rows.filter_map(|r| r.ok()).collect())

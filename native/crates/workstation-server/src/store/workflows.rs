@@ -9,7 +9,7 @@ impl Store {
         parent_id: &str,
     ) -> std::collections::HashMap<String, (String, i64)> {
         let p = parent_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<std::collections::HashMap<String, (String, i64)>> {
+        self.db.read(move |conn| -> anyhow::Result<std::collections::HashMap<String, (String, i64)>> {
             let mut stmt = conn.prepare(
                 "SELECT t.id, t.status, (SELECT COUNT(*) FROM gates g WHERE g.task_id=t.id AND g.status='open') FROM tasks t WHERE t.parent_task_id=?1 LIMIT 500"
             )?;
@@ -36,7 +36,7 @@ impl Store {
         let tid = task_id.to_string();
         let row: Option<String> = self
             .db
-            .run(move |conn| -> anyhow::Result<Option<String>> {
+            .read(move |conn| -> anyhow::Result<Option<String>> {
                 Ok(conn
                     .query_row(
                         "SELECT mobile_spec_json FROM task_specs WHERE task_id=?1",
@@ -64,7 +64,7 @@ impl Store {
         let tid = task_id.to_string();
         let row: Option<String> = self
             .db
-            .run(move |conn| -> anyhow::Result<Option<String>> {
+            .read(move |conn| -> anyhow::Result<Option<String>> {
                 Ok(conn
                     .query_row(
                         "SELECT workflow_spec_json FROM task_specs WHERE task_id=?1",
@@ -108,19 +108,12 @@ impl Store {
 
     pub async fn list_mobile_runs(&self, task_id: Option<String>, limit: i64) -> Vec<Value> {
         let lim = limit.clamp(1, 100);
-        self.db.run(move |conn| -> anyhow::Result<Vec<Value>> {
-            let mut out = Vec::new();
-            if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
-                let mut stmt = conn.prepare("SELECT evidence_json FROM mobile_runs WHERE task_id=?1 ORDER BY created_at DESC, id DESC LIMIT ?2")?;
-                let rows = stmt.query_map(params![tid, lim], |r| r.get::<_, String>(0))?;
-                for r in rows.flatten() { if let Ok(v) = serde_json::from_str::<Value>(&r) { out.push(v); } }
-            } else {
-                let mut stmt = conn.prepare("SELECT evidence_json FROM mobile_runs ORDER BY created_at DESC, id DESC LIMIT ?1")?;
-                let rows = stmt.query_map(params![lim], |r| r.get::<_, String>(0))?;
-                for r in rows.flatten() { if let Ok(v) = serde_json::from_str::<Value>(&r) { out.push(v); } }
-            }
-            Ok(out)
-        }).await.unwrap_or_default()
+        self.db
+            .read(move |conn| -> anyhow::Result<Vec<Value>> {
+                Ok(list_mobile_runs_conn(conn, task_id.as_deref(), lim)?)
+            })
+            .await
+            .unwrap_or_default()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -158,29 +151,25 @@ impl Store {
     pub async fn list_workflow_nodes(&self, parent_id: &str) -> Vec<Value> {
         let p = parent_id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<Vec<Value>> { Ok(list_wfn_conn(conn, &p)) })
+            .read(move |conn| -> anyhow::Result<Vec<Value>> { Ok(list_wfn_conn(conn, &p)) })
             .await
             .unwrap_or_default()
     }
 
     pub async fn list_child_open_gates(&self, parent_id: &str) -> Vec<GateRecord> {
         let p = parent_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<GateRecord>> {
-            let mut stmt = conn.prepare(&format!(
-                "SELECT {} FROM gates WHERE status='open' AND task_id IN (SELECT id FROM tasks WHERE parent_task_id=?1) ORDER BY created_at ASC, id ASC LIMIT 200",
-                GATE_COLS
-            ))?;
-            let rows = stmt.query_map(params![p], gate_from_row)?;
-            let mut out = Vec::new();
-            for r in rows.flatten() { out.push(r); }
-            Ok(out)
-        }).await.unwrap_or_default()
+        self.db
+            .read(move |conn| -> anyhow::Result<Vec<GateRecord>> {
+                Ok(list_child_open_gates_conn(conn, &p)?)
+            })
+            .await
+            .unwrap_or_default()
     }
 
     pub async fn sum_child_spent(&self, parent_id: &str) -> f64 {
         let p = parent_id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<f64> {
+            .read(move |conn| -> anyhow::Result<f64> {
                 Ok(conn
                     .query_row(
                         "SELECT COALESCE(SUM(spent_usd), 0) FROM tasks WHERE parent_task_id=?1",
@@ -195,7 +184,7 @@ impl Store {
 
     pub async fn list_child_paused_tasks(&self, parent_id: &str) -> Vec<String> {
         let p = parent_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<String>> {
+        self.db.read(move |conn| -> anyhow::Result<Vec<String>> {
             let mut stmt = conn.prepare("SELECT id FROM tasks WHERE parent_task_id=?1 AND status IN ('paused','waiting_gate') LIMIT 100")?;
             let rs = stmt.query_map(params![p], |r| r.get::<_, String>(0))?;
             Ok(rs.flatten().collect())
@@ -205,7 +194,7 @@ impl Store {
     pub async fn get_workflow_graph_version(&self, task_id: &str) -> i64 {
         let tid = task_id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<i64> {
+            .read(move |conn| -> anyhow::Result<i64> {
                 Ok(conn
                     .query_row(
                         "SELECT workflow_graph_version FROM tasks WHERE id=?",
@@ -236,7 +225,7 @@ impl Store {
         task_id: &str,
     ) -> (Value, Option<String>, Option<i64>) {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<(Value, Option<String>, Option<i64>)> {
+        self.db.read(move |conn| -> anyhow::Result<(Value, Option<String>, Option<i64>)> {
             let row: Option<(Option<String>, Option<String>, Option<i64>)> = conn.query_row(
                 "SELECT layout_json, source_template_id, source_template_version FROM task_specs WHERE task_id=?1",
                 params![tid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -270,7 +259,52 @@ impl Store {
     }
 }
 
-fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
+pub(super) fn list_mobile_runs_conn(
+    conn: &Connection,
+    task_id: Option<&str>,
+    limit: i64,
+) -> rusqlite::Result<Vec<Value>> {
+    let lim = limit.clamp(1, 100);
+    let mut out = Vec::new();
+    if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
+        let mut stmt = conn.prepare("SELECT evidence_json FROM mobile_runs WHERE task_id=?1 ORDER BY created_at DESC, id DESC LIMIT ?2")?;
+        let rows = stmt.query_map(params![tid, lim], |r| r.get::<_, String>(0))?;
+        for r in rows.flatten() {
+            if let Ok(v) = serde_json::from_str::<Value>(&r) {
+                out.push(v);
+            }
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT evidence_json FROM mobile_runs ORDER BY created_at DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![lim], |r| r.get::<_, String>(0))?;
+        for r in rows.flatten() {
+            if let Ok(v) = serde_json::from_str::<Value>(&r) {
+                out.push(v);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn list_child_open_gates_conn(
+    conn: &Connection,
+    parent_id: &str,
+) -> rusqlite::Result<Vec<GateRecord>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM gates WHERE status='open' AND task_id IN (SELECT id FROM tasks WHERE parent_task_id=?1) ORDER BY created_at ASC, id ASC LIMIT 200",
+        GATE_COLS
+    ))?;
+    let rows = stmt.query_map(params![parent_id], gate_from_row)?;
+    let mut out = Vec::new();
+    for r in rows.flatten() {
+        out.push(r);
+    }
+    Ok(out)
+}
+
+pub(super) fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
     let mut stmt = match conn.prepare("SELECT node_id, title, kind, status, child_task_id, attempt, summary, updated_at FROM workflow_nodes WHERE parent_task_id=?1 AND status != 'removed' ORDER BY rowid ASC LIMIT 200") {
         Ok(s) => s,
         Err(_) => return Vec::new(),

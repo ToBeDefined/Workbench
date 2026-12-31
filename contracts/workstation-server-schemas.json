@@ -475,6 +475,189 @@
     "title": "ApplyGraphRequest",
     "type": "object"
   },
+  "capabilityDescriptor": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "description": "Describes a registered RPC capability module exposed by `workstation-server`.",
+    "properties": {
+      "description": {
+        "default": "",
+        "description": "Short summary of what this capability module provides.",
+        "type": "string"
+      },
+      "id": {
+        "description": "Stable capability module identifier (e.g. `\"system\"`, `\"task\"`, `\"workflow\"`, `\"mobile\"`, `\"gitops\"`).",
+        "type": "string"
+      },
+      "methods": {
+        "default": [],
+        "description": "RPC methods registered under this capability module.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "name": {
+        "default": "",
+        "description": "Human-readable display name for this capability module.",
+        "type": "string"
+      },
+      "requiredScopes": {
+        "default": [],
+        "description": "Auth scopes required by methods within this capability module.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "title": "CapabilityDescriptor",
+    "type": "object"
+  },
+  "capabilityManifest": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "definitions": {
+      "CapabilityDescriptor": {
+        "description": "Describes a registered RPC capability module exposed by `workstation-server`.",
+        "properties": {
+          "description": {
+            "default": "",
+            "description": "Short summary of what this capability module provides.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Stable capability module identifier (e.g. `\"system\"`, `\"task\"`, `\"workflow\"`, `\"mobile\"`, `\"gitops\"`).",
+            "type": "string"
+          },
+          "methods": {
+            "default": [],
+            "description": "RPC methods registered under this capability module.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "default": "",
+            "description": "Human-readable display name for this capability module.",
+            "type": "string"
+          },
+          "requiredScopes": {
+            "default": [],
+            "description": "Auth scopes required by methods within this capability module.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "DriverDescriptor": {
+        "description": "Describes an agent execution driver registered in `AgentDriverRegistry`.",
+        "properties": {
+          "aliases": {
+            "default": [],
+            "description": "Alternate driver kind identifiers accepted by this driver (e.g. `[\"acp-v1\"]`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "available": {
+            "default": false,
+            "description": "Whether this driver is currently available/ready to spawn on the server.",
+            "type": "boolean"
+          },
+          "binaryPath": {
+            "description": "Resolved executable path when available (only populated on trusted local UDS sessions).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capabilities": {
+            "default": [],
+            "description": "Feature/capability tags supported by this driver (e.g. `\"streaming\"`, `\"steer\"`, `\"workflow\"`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Canonical driver identifier (e.g. `\"omp-rpc\"`, `\"acp\"`).",
+            "type": "string"
+          },
+          "label": {
+            "default": "",
+            "description": "Human-readable label shown in client UIs.",
+            "type": "string"
+          },
+          "supportsCustomCommand": {
+            "default": false,
+            "description": "Whether callers can supply a custom command override (e.g. `acp:<cmd>`).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    "description": "Dynamic capability and driver manifest returned by `system.capabilities`.",
+    "properties": {
+      "capabilities": {
+        "default": [],
+        "description": "Registered RPC capability modules and their supported methods.",
+        "items": {
+          "$ref": "#/definitions/CapabilityDescriptor"
+        },
+        "type": "array"
+      },
+      "drivers": {
+        "default": [],
+        "description": "Registered agent drivers and their availability/capabilities.",
+        "items": {
+          "$ref": "#/definitions/DriverDescriptor"
+        },
+        "type": "array"
+      },
+      "engine": {
+        "description": "Backend engine identifier (e.g. `\"rust-workstation-server\"`).",
+        "type": "string"
+      },
+      "protocolVersion": {
+        "description": "RPC wire protocol version (currently `1`).",
+        "format": "uint32",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "schemaVersion": {
+        "description": "Manifest schema version (currently `1`).",
+        "format": "uint32",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "serverVersion": {
+        "description": "Server crate version (e.g. `\"1.0.0\"`).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "engine",
+      "protocolVersion",
+      "schemaVersion",
+      "serverVersion"
+    ],
+    "title": "CapabilityManifest",
+    "type": "object"
+  },
   "capsulePreview": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "properties": {
@@ -915,6 +1098,59 @@
       }
     ],
     "title": "DomainError"
+  },
+  "driverDescriptor": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "description": "Describes an agent execution driver registered in `AgentDriverRegistry`.",
+    "properties": {
+      "aliases": {
+        "default": [],
+        "description": "Alternate driver kind identifiers accepted by this driver (e.g. `[\"acp-v1\"]`).",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "available": {
+        "default": false,
+        "description": "Whether this driver is currently available/ready to spawn on the server.",
+        "type": "boolean"
+      },
+      "binaryPath": {
+        "description": "Resolved executable path when available (only populated on trusted local UDS sessions).",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "capabilities": {
+        "default": [],
+        "description": "Feature/capability tags supported by this driver (e.g. `\"streaming\"`, `\"steer\"`, `\"workflow\"`).",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "id": {
+        "description": "Canonical driver identifier (e.g. `\"omp-rpc\"`, `\"acp\"`).",
+        "type": "string"
+      },
+      "label": {
+        "default": "",
+        "description": "Human-readable label shown in client UIs.",
+        "type": "string"
+      },
+      "supportsCustomCommand": {
+        "default": false,
+        "description": "Whether callers can supply a custom command override (e.g. `acp:<cmd>`).",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "title": "DriverDescriptor",
+    "type": "object"
   },
   "eventEnvelope": {
     "$schema": "http://json-schema.org/draft-07/schema#",

@@ -344,8 +344,8 @@ fn launch_body(st: Store, win: String) -> View {
                             )))
                         .child(view().flex_col().gap(px(5.0))
                             .child(field_label("父级 Harness"))
-                            .child(k::select_pills(
-                                &[("omp-rpc", "omp"), ("acp:claude", "Claude ACP"), ("acp:codex", "Codex ACP")],
+                            .child(k::select_pills_dynamic(
+                                { let c = st.clone(); move || c.studio_driver_options(false) },
                                 s.launch_driver,
                                 { let c = st.clone(); move |v| c.studio_set_text_input(StudioTextInput::LaunchDriver, &v.to_string()) },
                                 "studio-ldrv-",
