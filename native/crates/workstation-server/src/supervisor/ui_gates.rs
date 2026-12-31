@@ -41,52 +41,75 @@ impl Supervisor {
                     .map(|t| PathBuf::from(&t.effective_cwd).join(p))
                     .unwrap_or_else(|| PathBuf::from(p))
             };
-            if let Some(task) = &task_opt
-                && let Ok(resolved) = crate::drivers::resolve_write_path_in_workspace(
-                    &task.effective_cwd,
-                    &abs_p.to_string_lossy(),
-                )
-            {
-                let base = std::fs::canonicalize(&task.effective_cwd)
-                    .unwrap_or_else(|_| PathBuf::from(&task.effective_cwd));
-                let rel_s = resolved
-                    .strip_prefix(&base)
-                    .unwrap_or(&resolved)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let is_prot = task.protected_paths.iter().any(|rel| {
-                    let r = rel.trim_start_matches("./").replace('\\', "/");
-                    rel_s == r || rel_s.ends_with(&format!("/{}", r))
-                });
-                if !is_prot {
-                    if let Some(parent) = resolved.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    match std::fs::write(&resolved, content) {
-                        Ok(()) => {
-                            responder.reply_acp(raw_id.clone(), json!({}));
-                            return;
-                        }
-                        Err(e) => {
-                            responder.reply_acp_error(
-                                raw_id.clone(),
-                                -32003,
-                                &format!("write failed: {}", e),
-                            );
-                            return;
-                        }
-                    }
-                }
-            }
-            // Outside workspace / sensitive dir / protected verification file: require explicit human Gate approval.
             let p_abs_str = abs_p.to_string_lossy().into_owned();
-            let is_prot_or_out = task_opt
-                .as_ref()
-                .map(|t| {
-                    !crate::drivers::resolve_write_path_in_workspace(&t.effective_cwd, &p_abs_str)
-                        .is_ok()
+            enum AutoWriteOutcome {
+                Written,
+                WriteError(String),
+                NeedsGate { is_prot_or_out: bool },
+            }
+            let auto_outcome = if let Some(task) = &task_opt {
+                let eff_cwd = task.effective_cwd.clone();
+                let protected_paths = task.protected_paths.clone();
+                let p_abs_clone = p_abs_str.clone();
+                let content_owned = content.to_string();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(resolved) =
+                        crate::drivers::resolve_write_path_in_workspace(&eff_cwd, &p_abs_clone)
+                    {
+                        let base = std::fs::canonicalize(&eff_cwd)
+                            .unwrap_or_else(|_| PathBuf::from(&eff_cwd));
+                        let rel_s = resolved
+                            .strip_prefix(&base)
+                            .unwrap_or(&resolved)
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        let is_prot = protected_paths.iter().any(|rel| {
+                            let r = rel.trim_start_matches("./").replace('\\', "/");
+                            rel_s == r || rel_s.ends_with(&format!("/{}", r))
+                        });
+                        if !is_prot {
+                            if let Some(parent) = resolved.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            return match std::fs::write(&resolved, &content_owned) {
+                                Ok(()) => AutoWriteOutcome::Written,
+                                Err(e) => AutoWriteOutcome::WriteError(e.to_string()),
+                            };
+                        }
+                        AutoWriteOutcome::NeedsGate {
+                            is_prot_or_out: false,
+                        }
+                    } else {
+                        AutoWriteOutcome::NeedsGate {
+                            is_prot_or_out: true,
+                        }
+                    }
                 })
-                .unwrap_or(true);
+                .await
+                .unwrap_or(AutoWriteOutcome::NeedsGate {
+                    is_prot_or_out: true,
+                })
+            } else {
+                AutoWriteOutcome::NeedsGate {
+                    is_prot_or_out: true,
+                }
+            };
+            let is_prot_or_out = match auto_outcome {
+                AutoWriteOutcome::Written => {
+                    responder.reply_acp(raw_id.clone(), json!({}));
+                    return;
+                }
+                AutoWriteOutcome::WriteError(e) => {
+                    responder.reply_acp_error(
+                        raw_id.clone(),
+                        -32003,
+                        &format!("write failed: {}", e),
+                    );
+                    return;
+                }
+                AutoWriteOutcome::NeedsGate { is_prot_or_out } => is_prot_or_out,
+            };
+            // Outside workspace / sensitive dir / protected verification file: require explicit human Gate approval.
             let summary_txt = if is_prot_or_out {
                 format!(
                     "目标位于工作区外或敏感目录：{}\n字节数：{}",
@@ -121,7 +144,7 @@ impl Supervisor {
                         Some("allow_once") | Some("allow_session")
                     ) =>
                 {
-                    match std::fs::write(&abs_p, content) {
+                    match tokio::fs::write(&abs_p, content).await {
                         Ok(()) => responder.reply_acp(raw_id.clone(), json!({})),
                         Err(e) => responder.reply_acp_error(
                             raw_id.clone(),

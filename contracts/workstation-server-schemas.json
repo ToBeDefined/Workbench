@@ -3624,6 +3624,14 @@
           "null"
         ]
       },
+      "archivedAt": {
+        "default": null,
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "attempt": {
         "format": "int64",
         "type": "integer"

@@ -165,6 +165,8 @@ pub struct TaskSummary {
     pub max_attempts: i64,
     #[serde(default)]
     pub updated_at: i64,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
     #[serde(default, deserialize_with = "nd")]
     pub cwd: String,
     #[serde(default, deserialize_with = "nd")]
@@ -238,6 +240,8 @@ pub struct TaskRecord {
     pub thread_id: Option<String>,
     #[serde(default)]
     pub pool_slot_id: Option<String>,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
@@ -1049,6 +1053,7 @@ pub fn status_label_zh(status: &str) -> String {
         "skipped" => "已跳过",
         "queued_lease" => "排队等锁",
         "stagnated" => "已停滞",
+        "budget_exhausted" => "预算耗尽",
         "busy" | "leased" => "占用中",
         "idle" | "free" => "空闲",
         "" => "未知",
@@ -1060,7 +1065,8 @@ pub fn status_label_zh(status: &str) -> String {
 pub fn status_tone(status: &str) -> &'static str {
     match status {
         "running" | "verifying" | "repairing" | "busy" => "accent",
-        "waiting_gate" | "queued" | "pending" | "queued_lease" | "paused" | "stagnated" => "warn",
+        "waiting_gate" | "queued" | "pending" | "queued_lease" | "paused" | "stagnated"
+        | "budget_exhausted" => "warn",
         "done" | "succeeded" | "passed" | "completed" | "idle" | "free" => "ok",
         "failed" | "error" | "cancelled" | "canceled" => "bad",
         "skipped" => "muted",

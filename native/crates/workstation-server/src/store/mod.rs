@@ -7,6 +7,7 @@ mod tasks;
 mod workflows;
 
 pub use policy_rules::canonical_workspace_root;
+pub use tasks::ArchiveFilter;
 
 use crate::db::Db;
 use crate::hub::Hub;
@@ -45,7 +46,7 @@ pub struct CapsuleInputs {
     pub event_count: i64,
 }
 
-pub(super) const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count";
+pub(super) const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count,archived_at";
 pub(super) const GATE_COLS: &str = "id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,revision,choice,created_at,resolved_at,context_json";
 
 pub(super) fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
@@ -78,6 +79,7 @@ pub(super) fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
         updated_at: r.get(23)?,
         failure_sig: r.get(24)?,
         repeat_fail_count: r.get(25)?,
+        archived_at: r.get(26)?,
     })
 }
 
@@ -203,11 +205,20 @@ impl Store {
     }
 
     pub async fn get_overview_snapshot(&self, limit: i64) -> RpcResult<OverviewSnapshot> {
+        self.get_overview_snapshot_with_filter(limit, ArchiveFilter::ActiveOnly)
+            .await
+    }
+
+    pub async fn get_overview_snapshot_with_filter(
+        &self,
+        limit: i64,
+        archive_filter: ArchiveFilter,
+    ) -> RpcResult<OverviewSnapshot> {
         let lim = limit.clamp(1, 200);
         self.db
             .read(move |conn| -> anyhow::Result<OverviewSnapshot> {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-                let tasks = tasks::list_tasks_conn(&tx, None, lim, None, None)?;
+                let tasks = tasks::list_tasks_conn(&tx, None, archive_filter, lim, None, None)?;
                 let open_gates = gates::list_gates_conn(&tx, Some("open"), None, 500)?;
                 tx.commit()?;
                 Ok(OverviewSnapshot { tasks, open_gates })

@@ -3,6 +3,34 @@ use crate::types::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveFilter {
+    ActiveOnly,
+    IncludeAll,
+    ArchivedOnly,
+}
+
+impl ArchiveFilter {
+    pub fn from_rpc_params(params: &Value) -> Self {
+        if params
+            .get("archivedOnly")
+            .or_else(|| params.get("archived"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            Self::ArchivedOnly
+        } else if params
+            .get("includeArchived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            Self::IncludeAll
+        } else {
+            Self::ActiveOnly
+        }
+    }
+}
+
 pub(super) fn get_task_conn(conn: &Connection, id: &str) -> rusqlite::Result<Option<TaskRecord>> {
     conn.query_row(
         &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
@@ -15,6 +43,7 @@ pub(super) fn get_task_conn(conn: &Connection, id: &str) -> rusqlite::Result<Opt
 pub(super) fn list_tasks_conn(
     conn: &Connection,
     status: Option<&str>,
+    archive_filter: ArchiveFilter,
     limit: i64,
     cursor_updated_at: Option<i64>,
     cursor_id: Option<&str>,
@@ -23,7 +52,17 @@ pub(super) fn list_tasks_conn(
     let mut sql = format!("SELECT {} FROM tasks", TASK_COLS);
     let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
     let mut conds = Vec::new();
-    if let Some(st) = status.filter(|s| !s.is_empty() && *s != "all") {
+    let effective_filter = if status == Some("archived") {
+        ArchiveFilter::ArchivedOnly
+    } else {
+        archive_filter
+    };
+    match effective_filter {
+        ArchiveFilter::ActiveOnly => conds.push("archived_at IS NULL"),
+        ArchiveFilter::ArchivedOnly => conds.push("archived_at IS NOT NULL"),
+        ArchiveFilter::IncludeAll => {}
+    }
+    if let Some(st) = status.filter(|s| !s.is_empty() && *s != "all" && *s != "archived") {
         conds.push("status = ?");
         binds.push(Box::new(st.to_string()));
     }
@@ -247,12 +286,31 @@ impl Store {
         cursor_updated_at: Option<i64>,
         cursor_id: Option<String>,
     ) -> RpcResult<Vec<TaskRecord>> {
+        self.list_tasks_with_archive(
+            status,
+            ArchiveFilter::ActiveOnly,
+            limit,
+            cursor_updated_at,
+            cursor_id,
+        )
+        .await
+    }
+
+    pub async fn list_tasks_with_archive(
+        &self,
+        status: Option<String>,
+        archive_filter: ArchiveFilter,
+        limit: i64,
+        cursor_updated_at: Option<i64>,
+        cursor_id: Option<String>,
+    ) -> RpcResult<Vec<TaskRecord>> {
         let lim = limit.clamp(1, 200);
         self.db
             .read(move |conn| -> anyhow::Result<Vec<TaskRecord>> {
                 Ok(list_tasks_conn(
                     conn,
                     status.as_deref(),
+                    archive_filter,
                     lim,
                     cursor_updated_at,
                     cursor_id.as_deref(),
@@ -350,9 +408,14 @@ impl Store {
                 Some(Value::String(s)) => Some(s.clone()),
                 _ => pool_slot_id,
             };
+            let archived_at: Option<i64> = match patch.get("archivedAt") {
+                Some(Value::Null) => None,
+                Some(v) => v.as_i64().or(cur.archived_at),
+                None => cur.archived_at,
+            };
             tx.execute(
-                "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=? WHERE id=?",
-                params![status, eff, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, id],
+                "UPDATE tasks SET status=?, effective_cwd=?, attempt=?, spent_usd=?, thread_id=?, active_run_id=?, pool_slot_id=?, failure_sig=?, repeat_fail_count=?, max_attempts=?, updated_at=?, title=?, verify_commands_json=?, protected_paths_json=?, budget_usd=?, archived_at=? WHERE id=?",
+                params![status, eff, attempt, spent, thread_id, active_run_id, pool_slot_id, failure_sig, repeat, max_attempts, now_ms(), title, verify_json, prot_json, budget_usd, archived_at, id],
             )?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             tx.commit()?;
@@ -498,6 +561,36 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
+    pub async fn set_task_archived(&self, task_id: &str, archived: bool) -> RpcResult<TaskRecord> {
+        let tid = task_id.to_string();
+        self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            let archived_at: Option<i64> = if archived { Some(now) } else { None };
+            tx.execute(
+                "UPDATE tasks SET archived_at=?1, active_run_id=CASE WHEN ?2 THEN NULL ELSE active_run_id END, updated_at=?3 WHERE id=?4",
+                params![archived_at, archived, now, tid],
+            )?;
+            let t: TaskRecord = tx.query_row(
+                &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                params![tid],
+                task_from_row,
+            )?;
+            let ev_kind = if archived { "task_archived" } else { "task_restored" };
+            let ev_tx = emit_event_tx(
+                &tx,
+                Some(&tid),
+                None,
+                ev_kind,
+                json!({ "taskId": tid, "archived": archived, "archivedAt": t.archived_at, "status": t.status }),
+            )?;
+            tx.commit()?;
+            _hub.publish_event(ev_tx);
+            Ok(t)
+        })
+        .await
+    }
+
     pub async fn archive_or_delete_task(&self, task_id: &str, delete: bool) -> RpcResult<()> {
         let tid = task_id.to_string();
         self.tx(move |conn, _hub| -> anyhow::Result<()> {
@@ -516,8 +609,8 @@ impl Store {
                 tx.execute("DELETE FROM tasks WHERE id=?", params![tid])?;
                 tx.commit()?;
             } else {
-                tx.execute("UPDATE tasks SET status='archived', active_run_id=NULL, updated_at=?1 WHERE id=?2", params![now, tid])?;
-                let ev_tx = emit_event_tx(&tx, Some(&tid), None, "task_archived", json!({ "taskId": tid }))?;
+                tx.execute("UPDATE tasks SET archived_at=?1, active_run_id=NULL, updated_at=?1 WHERE id=?2", params![now, tid])?;
+                let ev_tx = emit_event_tx(&tx, Some(&tid), None, "task_archived", json!({ "taskId": tid, "archived": true, "archivedAt": now }))?;
                 tx.commit()?;
                 _hub.publish_event(ev_tx);
             }

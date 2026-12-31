@@ -28,7 +28,19 @@ pub fn phase_text_cn(status: &str) -> &'static str {
 }
 
 pub async fn build_overview(state: &AppState, limit: i64) -> Value {
-    let (tasks, open_gates) = match state.store.get_overview_snapshot(limit).await {
+    build_overview_with_filter(state, limit, crate::store::ArchiveFilter::ActiveOnly).await
+}
+
+pub async fn build_overview_with_filter(
+    state: &AppState,
+    limit: i64,
+    archive_filter: crate::store::ArchiveFilter,
+) -> Value {
+    let (tasks, open_gates) = match state
+        .store
+        .get_overview_snapshot_with_filter(limit, archive_filter)
+        .await
+    {
         Ok(snap) => (snap.tasks, snap.open_gates),
         Err(_) => (Vec::new(), Vec::new()),
     };
@@ -58,7 +70,8 @@ pub async fn build_overview(state: &AppState, limit: i64) -> Value {
         .filter_map(|g| g.task_id.as_deref())
         .collect();
     for t in &tasks {
-        if matches!(t.status.as_str(), "stagnated" | "budget_exhausted")
+        if t.archived_at.is_none()
+            && matches!(t.status.as_str(), "stagnated" | "budget_exhausted")
             && !open_gate_task_ids.contains(&t.id.as_str())
         {
             attention.push(json!({
@@ -74,17 +87,20 @@ pub async fn build_overview(state: &AppState, limit: i64) -> Value {
     let mut done = 0i64;
     let mut failed = 0i64;
     let missions: Vec<Value> = tasks.iter().map(|t| {
-        match t.status.as_str() {
-            "running" | "repairing" | "verifying" | "queued_lease" => running += 1,
-            "done" => done += 1,
-            "failed" | "cancelled" => failed += 1,
-            _ => {}
+        if t.archived_at.is_none() {
+            match t.status.as_str() {
+                "running" | "repairing" | "verifying" | "queued_lease" => running += 1,
+                "done" => done += 1,
+                "failed" | "cancelled" => failed += 1,
+                _ => {}
+            }
         }
         json!({
             "id": t.id, "taskId": t.id, "title": t.title, "objective": truncate_chars(&t.objective, 400),
             "status": t.status, "mode": t.mode, "driverKind": t.driver_kind,
             "autonomyProfile": t.autonomy_profile, "spentUsd": t.spent_usd, "attempt": t.attempt,
             "maxAttempts": t.max_attempts, "updatedAt": t.updated_at, "createdAt": t.created_at,
+            "archivedAt": t.archived_at,
             "cwd": t.cwd, "effectiveCwd": t.effective_cwd, "poolSlotId": t.pool_slot_id,
             "threadId": t.thread_id, "phaseText": phase_text_cn(&t.status)
         })
@@ -155,7 +171,7 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
     let in_flight = state.supervisor.is_turn_in_flight(task_id).await;
     let queued_count = snap.queued_steer_count;
     let checkpoints = snap.checkpoints;
-    let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd));
+    let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd)).await;
 
     Ok(json!({
         "task": task,

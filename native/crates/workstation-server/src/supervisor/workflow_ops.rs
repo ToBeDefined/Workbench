@@ -192,8 +192,10 @@ impl Supervisor {
             .get_task(&task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
-        let detected =
-            crate::verify::detect_verify_commands(std::path::Path::new(&task_now.effective_cwd));
+        let detected = crate::verify::detect_verify_commands_async(std::path::Path::new(
+            &task_now.effective_cwd,
+        ))
+        .await;
         let preflight_spec = res
             .get("spec")
             .cloned()

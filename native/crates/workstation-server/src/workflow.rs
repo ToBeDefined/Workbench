@@ -521,7 +521,7 @@ async fn execute_node_inner(
                 } else if !pctx.verify_commands.is_empty() {
                     pctx.verify_commands.clone()
                 } else {
-                    verify::detect_verify_commands(&cwd_pb)
+                    verify::detect_verify_commands_async(&cwd_pb).await
                 };
             if cmds.is_empty() {
                 return NodeOutcome { node_id: node.id.clone(), attempt, ok: false, cancelled: false, infra_busy: false, summary: "命令节点未配置命令（节点 command / verifyCommands / 父级验收命令均为空且未探测到默认命令），拒绝默认放行；请编辑节点命令后重跑或人工跳过".into(), child_task_id: None };
@@ -532,7 +532,7 @@ async fn execute_node_inner(
                     prot.push(sp);
                 }
             }
-            let snap = verify::snapshot_protected(&cwd_pb, &prot);
+            let snap = verify::snapshot_protected_async(&cwd_pb, &prot).await;
             let policy_profile = state
                 .supervisor
                 .effective_verify_policy_profile(&parent_task_id, &pctx.autonomy_profile);
