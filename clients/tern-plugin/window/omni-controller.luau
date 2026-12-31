@@ -7,7 +7,7 @@ end
 
 local M = {}
 
-local MOUNT_ID = "wb-omni-modal"
+local MOUNT_ID = "workstation-omni-modal"
 
 local VALID_MODES = { autonomy = true, workflow = true, session = true }
 local VALID_ISO = { auto = true, worktree = true, pool = true, ["in-place"] = true }
@@ -95,7 +95,7 @@ function M.reduce(model: any, ev: any): ({ [string]: any }, string?, any?)
 
 	if (key == "omni-submit" or key == "omni-submit-warroom") and name == "click" then
 		if nextM.offline == true or nextM.bridgeConnected == false then
-			nextM.error = "Core 当前未连接，请先启动 wb-server 后再发起任务"
+			nextM.error = "Core 当前未连接，请先启动 workstation-server 后再发起任务"
 			return nextM, "update", nil
 		end
 		local goal = trim(nextM.goal or "")
@@ -165,7 +165,7 @@ function M.open(cx: any, opts: any, deps: any): ()
 				pcall(function() tern.ui.update(MOUNT_ID, stateRef.model) end)
 				return
 			end
-			requestRpc(cx, "workbench.launch", payload.params, function(res: any, err: any, freshCx: any)
+			requestRpc(cx, "workstation.launch", payload.params, function(res: any, err: any, freshCx: any)
 				if type(stateRef.model) ~= "table" then
 					return
 				end

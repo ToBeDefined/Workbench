@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use workbench_desktop::rpc::{RpcTransport, UdsClient, call_typed};
+use workstation_desktop::rpc::{RpcTransport, UdsClient, call_typed};
 
 struct ServerGuard {
     child: Child,
@@ -18,37 +18,37 @@ impl Drop for ServerGuard {
     }
 }
 
-fn wb_server_bin() -> PathBuf {
-    if let Ok(p) = std::env::var("WB_SERVER_BIN") {
+fn workstation_server_bin() -> PathBuf {
+    if let Ok(p) = std::env::var("WORKSTATION_SERVER_BIN") {
         let pb = PathBuf::from(p);
         if pb.exists() {
             return pb;
         }
     }
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest.join("../../native/target/debug/wb-server")
+    manifest.join("../../native/target/debug/workstation-server")
 }
 
 fn unique_temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("wb-nsh-it-{tag}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("workstation-nsh-it-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
 #[test]
-fn uds_client_reconnects_and_calls_real_wb_server() {
-    let bin = wb_server_bin();
+fn uds_client_reconnects_and_calls_real_ws_server() {
+    let bin = workstation_server_bin();
     assert!(
         bin.exists(),
-        "wb-server binary missing at {} (build with cargo build -p wb-server)",
+        "workstation-server binary missing at {} (build with cargo build -p workstation-server)",
         bin.display()
     );
 
     let tmp = unique_temp_dir("uds");
-    let sock_dir = PathBuf::from(format!("/tmp/wbns-{}", std::process::id()));
+    let sock_dir = PathBuf::from(format!("/tmp/wsns-{}", std::process::id()));
     std::fs::create_dir_all(&sock_dir).unwrap();
-    let sock = sock_dir.join("wb.sock");
+    let sock = sock_dir.join("workstation.sock");
     let home = tmp.join("home");
     std::fs::create_dir_all(&home).unwrap();
 
@@ -72,7 +72,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()
-        .expect("spawn wb-server");
+        .expect("spawn workstation-server");
     let mut guard = ServerGuard {
         child,
         dir: tmp.clone(),
@@ -84,7 +84,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
     }
     assert!(
         client.is_connected(),
-        "UdsClient did not auto-connect to real wb-server"
+        "UdsClient did not auto-connect to real workstation-server"
     );
 
     let health: Value = call_typed(
@@ -94,11 +94,11 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         Duration::from_secs(5),
     )
     .unwrap();
-    assert_eq!(health["engine"], "rust-wb-server");
+    assert_eq!(health["engine"], "rust-workstation-server");
 
     let launched: Value = call_typed(
         client.as_ref(),
-        "workbench.launch",
+        "workstation.launch",
         json!({
             "goal": "NSH Rust 集成测试只启动不运行任务",
             "mode": "autonomy",
@@ -114,7 +114,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
 
     let ov: Value = call_typed(
         client.as_ref(),
-        "workbench.overview",
+        "workstation.overview",
         json!({"limit": 50}),
         Duration::from_secs(5),
     )
@@ -129,7 +129,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
 
     let m: Value = call_typed(
         client.as_ref(),
-        "workbench.mission",
+        "workstation.mission",
         json!({"taskId": task_id}),
         Duration::from_secs(5),
     )
@@ -166,7 +166,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file2))
         .spawn()
-        .expect("respawn wb-server");
+        .expect("respawn workstation-server");
     guard.child = child2;
 
     let deadline2 = Instant::now() + Duration::from_secs(10);
@@ -184,7 +184,7 @@ fn uds_client_reconnects_and_calls_real_wb_server() {
         Duration::from_secs(5),
     )
     .unwrap();
-    assert_eq!(h2["engine"], "rust-wb-server");
+    assert_eq!(h2["engine"], "rust-workstation-server");
 
     client.close();
     let _ = std::fs::remove_dir_all(&sock_dir);

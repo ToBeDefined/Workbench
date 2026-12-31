@@ -1,6 +1,6 @@
 {
-  "name": "Workbench",
-  "id": "dev.workbench.superagent",
+  "name": "Workstation",
+  "id": "dev.workstation.superagent",
   "version": "1.0.0",
   "build": 1,
   "appearance": "dark",
@@ -21,12 +21,12 @@
     "openUrl": true,
     "process": {
       "env": [
-        "WORKBENCH_CORE_SOCKET",
-        "WB_CORE_SOCKET",
-        "WB_NSH_E2E_REPO",
-        "WB_NSH_SHOTS",
-        "WB_THEME_FILE",
-        "WB_NSH_THEME_SHOTS"
+        "WORKSTATION_CORE_SOCKET",
+        "WORKSTATION_NSH_E2E_REPO",
+        "WORKSTATION_NSH_SHOTS",
+        "WORKSTATION_THEME_FILE",
+        "WORKSTATION_NSH_THEME_SHOTS",
+        "WORKSTATION_NSH_STUDIO_WORK"
       ]
     }
   }

@@ -1,5 +1,5 @@
 --!nonstrict
--- Workbench Mission Control block host service.
+-- Workstation Mission Control block host service.
 
 local hostStore = require("./src/host-store")
 local bridgeClient = require("./src/bridge-client")
@@ -24,9 +24,8 @@ end
 
 local function resolveSocketPath(): string?
 	local candidates = {
-		tern.getenv("WORKBENCH_CORE_SOCKET"),
-		tern.getenv("WB_CORE_SOCKET"),
-		tern.getenv("WORKBENCH_SOCKET"),
+		tern.getenv("WORKSTATION_CORE_SOCKET"),
+		tern.getenv("WORKSTATION_SOCKET"),
 	}
 	local kvCfg = readLocalBridgeConfig()
 	if kvCfg ~= nil then
@@ -39,7 +38,7 @@ local function resolveSocketPath(): string?
 	end
 	local home = tern.getenv("HOME")
 	if type(home) == "string" and home ~= "" then
-		return home .. "/.workbench/wb.sock"
+		return home .. "/.workstation/workstation.sock"
 	end
 	return nil
 end
@@ -57,7 +56,7 @@ local function ensureRuntime()
 	})
 
 	local socketPath = resolveSocketPath()
-	local autostart = tern.getenv("WB_BRIDGE_AUTOSTART") == "1"
+	local autostart = tern.getenv("WORKSTATION_BRIDGE_AUTOSTART") == "1"
 	if socketPath ~= nil or autostart then
 		local bOpts: { [string]: any } = {
 			onPush = function(channel: string, data: any)
@@ -75,21 +74,21 @@ local function ensureRuntime()
 			bOpts.socketPath = socketPath
 		end
 		local kvCfg = readLocalBridgeConfig()
-		local bridgeBin = tern.getenv("WB_STDIO_BRIDGE_BIN")
+		local bridgeBin = tern.getenv("WORKSTATION_STDIO_BRIDGE_BIN")
 		if (type(bridgeBin) ~= "string" or bridgeBin == "") and kvCfg ~= nil then
 			bridgeBin = kvCfg.bridgeBinary
 		end
 		if type(bridgeBin) == "string" and bridgeBin ~= "" then
 			bOpts.bridgeBinary = bridgeBin
 		else
-			local explicitBridgePath = tern.getenv("WB_STDIO_BRIDGE_PATH")
+			local explicitBridgePath = tern.getenv("WORKSTATION_STDIO_BRIDGE_PATH")
 			if type(explicitBridgePath) == "string" and explicitBridgePath ~= "" then
 				bOpts.bridgePath = explicitBridgePath
 			else
-				bOpts.bridgeBinary = "wb-stdio-bridge"
+				bOpts.bridgeBinary = "workstation-stdio-bridge"
 			end
 		end
-		local nodePath = tern.getenv("WB_BRIDGE_NODE")
+		local nodePath = tern.getenv("WORKSTATION_BRIDGE_NODE")
 		if (type(nodePath) ~= "string" or nodePath == "") and kvCfg ~= nil then
 			nodePath = kvCfg.nodePath
 		end
@@ -362,7 +361,7 @@ local function handleMrHostEvent(state: MissionState, key: string, name: string,
 						sharedBridge:request("mr.reply", {
 							iid = tonumber(mrIid) or mrIid,
 							discussionId = itemId,
-							body = tostring(pending.body or "Acknowledged via Workbench Mission Control"),
+							body = tostring(pending.body or "Acknowledged via Workstation Mission Control"),
 						}, function(_res: any, err: any)
 							if err == nil then
 								state.mrNotice = "Reply posted to discussion " .. itemId
@@ -548,13 +547,13 @@ pcall(tern.on, "message", function(ev: any, _cx: any)
 		return nil
 	end
 	local op = data.op
-	if op == "wb.review_findings" then
+	if op == "workstation.review_findings" then
 		return { findings = {} }
 	end
-	if op == "wb.finding_action" or op == "wb.mr_annotation_intent" then
+	if op == "workstation.finding_action" or op == "workstation.mr_annotation_intent" then
 		return { handled = false }
 	end
-	if op ~= "wb.mission_summary" and op ~= "wb.core_rpc" then
+	if op ~= "workstation.mission_summary" and op ~= "workstation.core_rpc" then
 		return nil
 	end
 
@@ -563,7 +562,7 @@ pcall(tern.on, "message", function(ev: any, _cx: any)
 		return { error = { message = "Core bridge is not configured", code = "BRIDGE_UNAVAILABLE" } }
 	end
 
-	if op == "wb.mission_summary" then
+	if op == "workstation.mission_summary" then
 		local replyState = { done = false }
 		local tasksOut: { [string]: any } = {}
 		local gatesOut: { [string]: any } = {}

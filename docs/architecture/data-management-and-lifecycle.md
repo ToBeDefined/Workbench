@@ -1,9 +1,9 @@
 # 数据管理、生命周期与备份恢复详细设计（Data Management & Lifecycle）
 
-> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workstationd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `workstation-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
 
 > **日期与基准**：2026-12-28。本篇补齐此前数据管理中“写路径事务正确性”之外缺失的**数据全生命周期治理**（存多久、占多少盘、怎么安全回收、怎么一致性备份、恢复后怎么对账），并修正核对源码/SQLite 实测发现的 4 处具体模型漏洞。
-> **已在本机 Node 24.19 实测验证**（测试脚本运行后已清理，未触碰任何真实 `~/.workbench`）：
+> **已在本机 Node 24.19 实测验证**（测试脚本运行后已清理，未触碰任何真实 `~/.workstation`）：
 > - 修订后 `packages/storage/migrations/001_core.sql` 共 **28 张逻辑表/虚拟表**（不含 FTS5 shadow 表），在 `BEGIN IMMEDIATE ... COMMIT` 迁移事务内执行 + 重复执行幂等，`PRAGMA integrity_check` = `ok`、`foreign_key_check` 为空、外键执行确实开启。
 > - `events_fts_ad` 触发器：显式以 `rowid = events.seq` 写入 FTS 后，`DELETE FROM events` 自动删除对应 FTS 行。
 > - `artifact_links.sha256` 外键默认 **NO ACTION**：存在 link 时 `DELETE FROM artifacts` 实测抛 `FOREIGN KEY constraint failed`（DB 级防误删兜底）。
@@ -16,7 +16,7 @@
 ## 一、核心原则（七条总纲）
 
 1. **单一权威源（SSOT）分层**：持久权威状态只在 SQLite 主库（Control DB）与不可变 CAS 文件树中；内存索引、UI 状态、ThrottledOutputHub 流都是可重建投影；`.plan-state.json` 只是 Backlog 开发调度辅助状态，不是运行时权威数据。
-2. **元数据绝不写入工作区目录**：DB、WAL、日志、截图、spool、CAS、bundle、临时 index 全部在 `~/.workbench/`（或 Runner 本地 stateDir）下，绝不写进被测 worktree/池槽位（防止污染 `treeHash` 导致证据永远 stale，见 `workbench-architecture.md` §0）。槽位内热编译缓存（`Pods/`、`build/`）属于用户/工程缓存，由池基线规则保留。
+2. **元数据绝不写入工作区目录**：DB、WAL、日志、截图、spool、CAS、bundle、临时 index 全部在 `~/.workstation/`（或 Runner 本地 stateDir）下，绝不写进被测 worktree/池槽位（防止污染 `treeHash` 导致证据永远 stale，见 `workstation-architecture.md` §0）。槽位内热编译缓存（`Pods/`、`build/`）属于用户/工程缓存，由池基线规则保留。
 3. **写路径原子、副作用外置**：`event + projection + thread_heads + events_fts + receipt + outbox + artifact_links` 在**同一个同步 `BEGIN IMMEDIATE` 事务**内提交（`inTransaction` 禁 `await`/禁 Promise）；所有外部副作用（网络、子进程、模型调用）走 Outbox，事务外执行。
 4. **大对象不可变、外置 CAS，引用收口一张表**：任何要长期保护的大字节内容（日志、diff 大文本、bundle、patch、截图、xcresult、归档包）放 CAS；**只要业务上还需要它活着，就必须在 `artifact_links` 有一行对应的引用记录**（或在途写入尚未提交 link 的窗口受 `artifacts.keep_until` / `graceMs` 保护）。GC 只看 `artifact_links` + `artifacts.keep_until` + `graceMs`，**绝不解析业务 JSON 列或拿 `LIKE` 扫文本、绝不用易漂移的 `ref_count` 计数器**。
 5. **先归档/备份并验证，后删除**：热事件裁剪前必须先写出 gzip JSONL 冷归档与 sha256 manifest 并落盘 fsync；槽位覆盖前必须先完成 `git bundle verify` 与 CAS 备份；CAS 文件删除必须先原子隔离到 `.gc-trash` 且数据库提交成功后才真正 unlink。
@@ -27,19 +27,19 @@
 
 ## 二、数据存储位置全景与目录布局
 
-### 2.1 本机 Control + Runner 同机默认布局（`~/.workbench/`，权限 `0700`）
+### 2.1 本机 Control + Runner 同机默认布局（`~/.workstation/`，权限 `0700`）
 
 ```text
-~/.workbench/
-├── workbench.db                     # 主库（0600）— 权威事件账本 + 投影 + 租约 + CAS 元数据
-├── workbench.db-wal / -shm          # WAL / SHM（0600，随 SQLite 自动管理；绝不手工拷走主库而漏掉 WAL）
+~/.workstation/
+├── workstation.db                     # 主库（0600）— 权威事件账本 + 投影 + 租约 + CAS 元数据
+├── workstation.db-wal / -shm          # WAL / SHM（0600，随 SQLite 自动管理；绝不手工拷走主库而漏掉 WAL）
 ├── artifacts/                       # CAS 根目录（0700）
 │   ├── <aa>/<bb>/<sha256hex>        # 正式不可变对象（0600，rename 原子写入）
 │   ├── .gc-trash/<sha256hex>        # GC 可逆隔离暂存（同文件系统 rename，提交成功才 unlink；启动自愈）
 │   └── tmp/<uuid>.tmp               # putStream 在途临时文件（0600，崩溃后按 24h TTL 清理）
 ├── spool/<jobId>/{stdout,stderr}    # JobRunner 在途日志流（0600，完成后 stream 进 CAS 并清理/按 TTL 清理）
 ├── archive/events/                  # 冷归档事件文件 events-<from>-<to>.jsonl.gz + .manifest.json（0600，已 fsync）
-├── snapshots/                       # 一致性快照备份（0700）：snap-<id>/{workbench.db, artifacts/, snapshot.json, artifacts-manifest.json} + latest.json
+├── snapshots/                       # 一致性快照备份（0700）：snap-<id>/{workstation.db, artifacts/, snapshot.json, artifacts-manifest.json} + latest.json
 ├── derived-data/<slotId>/           # 各池槽位独立 Xcode DerivedData（跨任务热缓存、跨槽位隔离；不属于 CAS）
 ├── ftc-sessions/<slotId>/           # 按槽隔离的 FTC_AGENT_SESSION_ROOT（ftc -T PTY 会话记录）
 ├── host-locks/<sha256>.sqlite       # LeaseCoordinator 纯锁库（只借 SQLite 文件锁、不建业务表、永不 unlink）
@@ -48,9 +48,9 @@
 └── config/                          # 本机全局配置（非敏感生命周期 policy 覆盖；secret 本体用 SecretRef 外部后端）
 ```
 
-**外部目录（不在 `~/.workbench` 内，但与数据管理强相关）**：
-- **工作区目录**：linked worktrees（`<stateDir>/tasks/<taskId>/ws` 或配置的 worktree 根下）、目录池槽位（如 `/Users/tbd/Git/FutuPool/A1`）、`ftc-worktree` worktree。生命周期由 `worktrees` / `workspace_sets` / `pool_slots` 登记管理，不在主库 `~/.workbench` 内做文件级备份。
-- **Git 隐藏 refs**：`refs/workbench/checkpoints/...`、`refs/workbench/backup/...`、`refs/workbench/pool-keep/...`（只新增不覆盖；清理规则见 §7.4）。
+**外部目录（不在 `~/.workstation` 内，但与数据管理强相关）**：
+- **工作区目录**：linked worktrees（`<stateDir>/tasks/<taskId>/workstation` 或配置的 worktree 根下）、目录池槽位（如 `/Users/tbd/Git/FutuPool/A1`）、`ftc-worktree` worktree。生命周期由 `worktrees` / `workspace_sets` / `pool_slots` 登记管理，不在主库 `~/.workstation` 内做文件级备份。
+- **Git 隐藏 refs**：`refs/workstation/checkpoints/...`、`refs/workstation/backup/...`、`refs/workstation/pool-keep/...`（只新增不覆盖；清理规则见 §7.4）。
 - **omp 原生 session JSONL 与 artifact 目录**：由 omp 自己管理在其 session 目录；工作台只读 tail（只读观察模式）或在独占租约下驱动，跨机迁移只走官方 `omp session pack/unpack`（`M5-XFR-02`），绝不手工改 JSONL 内部结构。
 
 ---
@@ -97,7 +97,7 @@
 - `003_workflow_verification.sql`（`M3-STO-01` 独占）：`devices`、`device_leases`、`verification_evidence`（引用截图/日志 artifact 时必须在写证据行同一事务写 `artifact_links(owner_kind='evidence', owner_id=evidenceId)`；`evidence` 的宿主表在 003 迁移存在后才加入 GC 反查映射的**启用表名单**，未迁移前对账器查 `sqlite_master` 不存在该表时自动跳过，绝不因表不存在报错或盲删）、`review_findings`、`workflow_runs` 等。**当 `evidence` 加入反查白名单时，`M0-ART-01` 的静态 `ARTIFACT_OWNER_KINDS` 映射通过 options 扩展参数传入宿主表名/列名映射（默认 9 个 `001` 内映射固定，003 集成方注册 `'evidence' → { table: 'verification_evidence', pk: 'id' }`，同样要求单列主键）**。
 - `004_forge.sql` / `005_remote.sql`：forge 缓存自带 `expires_at`，缓存清理函数在删行同事务解其 links（或 forge 缓存内容直接入库 JSON 不经 CAS）；**`005_remote.sql` 已由计划预置并通过 `node:sqlite` 实测（11 张表，`M5-SEC-02` 集成迁移账本校验）**：`principals`、`pairing_invites`、`remote_sessions`、`ws_tickets`、`dpop_replay_proofs`、`webauthn_credentials`、`remote_resource_owners`、`remote_object_grants`、`remote_runners`、`remote_audit_log`（SHA-256 哈希链 `prev_hash`/`entry_hash`）与 `distributed_leases`（`distributed_leases` 归 `M5-SCH-02` 用，不与本机 `resource_leases` 混表）。
 - **`006_hot_query_indexes.sql`（版本 6，M0 后性能硬化已落地）**：**纯增量索引迁移，0 新表、0 新外键、不改 001/005 任何字节**，逻辑表总数仍为 39。新增 2 个索引：`session_bindings_task_updated (task_id, updated_at DESC)`（覆盖 `RunService` `session_bindings WHERE task_id = ? ORDER BY updated_at DESC` 及历史 sessionFile 查找）与 `worktrees_owner_updated (owner_task_id, updated_at DESC)`（覆盖 `worktrees WHERE owner_task_id = ? AND status != 'removed' ORDER BY updated_at DESC`）。**版本号取 6 的原因**：2/3/4/5 已被上述 `002_context`/`003_workflow_verification`/`004_forge`/`005_remote` 在任务计划中预定占用，若用 2 号会与未来 M1 迁移撞版本。迁移纪律不变：已应用迁移 checksum 不可变，只能追加更高版本；`audit-architecture.mjs` 已把 `006` 重复执行幂等与 4 条热查询 `EXPLAIN`（含 `outbox` live 计数命中 `outbox_status_updated`、`jobs` running 计数命中 `jobs_status_lane`）纳入门禁。
-- **SQL 投影写纪律（M0 后硬化）**：`RunService` 的 `tasks` 表 SQL 投影在运行期采用 **dirty-only UPSERT**（仅写本次事件涉及的 taskId；仅进程启动 replay 后做一次全量对齐）；所有重复执行的 SQL 经 `@wb/storage/projections` 的 `prepared()` WeakMap 缓存预编译语句，禁止在高频路径循环内裸调 `db.prepare()`；终态 run 查询富化结果缓存并在显式 `run.resume` 时失效。
+- **SQL 投影写纪律（M0 后硬化）**：`RunService` 的 `tasks` 表 SQL 投影在运行期采用 **dirty-only UPSERT**（仅写本次事件涉及的 taskId；仅进程启动 replay 后做一次全量对齐）；所有重复执行的 SQL 经 `@workstation/storage/projections` 的 `prepared()` WeakMap 缓存预编译语句，禁止在高频路径循环内裸调 `db.prepare()`；终态 run 查询富化结果缓存并在显式 `run.resume` 时失效。
   - **远程 11 表容量与 TTL 闭环（防慢增长巨型表，详见 [`remote-security-architecture.md`](./remote-security-architecture.md) §C11 与 `interface-freeze.md` §13.11）**：
     - **主体/凭证/Runner 小表**（`principals`、`webauthn_credentials`、`remote_runners`、`remote_object_grants`）：软撤销（`revoked_at`）不物理删主体与凭证，行数与设备/Runner/授权数成正比（几十~几千行），主键/外键索引点查无全表扫。
     - **短 TTL 高周转表**（`ws_tickets` ≤30s、`dpop_replay_proofs` ≤90s）：常驻行数严格受 `写入速率 × TTL` 约束（万行级以内），由 **`M5-SEC-03` 实现的 `purgeExpiredAuthRows(now)`** 按 `expires_at` 索引分批小事务清理（`DELETE ... WHERE rowid IN (SELECT rowid ... WHERE expires_at < ? LIMIT 1000)`），`M5-DMN-01` 在组合根注册每 **60s** 执行一次的 `.unref()` 定时器。
@@ -113,7 +113,7 @@
 - `gates.task_id`、`prompt_deliveries`（经 threads）、`thread_heads`（经 threads）、`events.thread_id`（被 SET NULL 成孤儿事件但正文仍在！）——**半级联状态**：事件行和 FTS 还留着，工作区却没了。
 因此：
 - 正常任务结束只做 `tasks.status` 终态迁移 + `terminal_at` 落时间戳，永不 DELETE。
-- `wb data purge`（用户主动清除某任务敏感内容）默认走 **软清理（内容擦除保留审计壳）**：
+- `workstation data purge`（用户主动清除某任务敏感内容）默认走 **软清理（内容擦除保留审计壳）**：
   1. 前置检查：任务已终态（非 running/pending）且无未释放 `resource_leases` / 无 active writer `session_bindings` / 无未过期 `pool_slots` 占用，否则拒绝并提示先停任务；执行前自动建一次该任务相关 CAS bundle/diff 的安全快照（除非用户显式声明不要备份）。
   2. 在一个 `BEGIN IMMEDIATE` 事务里：收集并删该任务 `events` 行（触发器自动清 FTS）→ 删 `artifact_links` 中所有属于该任务的 `task`/`work_unit`/`event`（已删事件）/`session_binding` links（通过先查出各子表 id 集合后批量解）→ 删除 `context_blocks` 内容、`prompt_deliveries` 敏感 payload → `UPDATE tasks SET title='[已清除内容]', objective='[purged by user]', spec_json = json_set(COALESCE(spec_json,'{}'), '$.purgedAt', now) WHERE id=?`（`status` **保持原合法终态枚举不变**，不破 `TaskKernel` 状态机！）。
   3. 异步触发 CAS GC 回收失去 links 的大 blob；在 `meta`/运维审计日志记一条“某时间对任务 X 执行了内容清除，操作者 principalId”。
@@ -224,7 +224,7 @@
 
 ### 6.1 默认生命周期参数表（`DEFAULT_LIFECYCLE_POLICY`）
 
-所有数值写进 `packages/storage/src/lifecycle/retention.ts` 常量并可由本机 `~/.workbench/config` 或 `meta` policy 覆盖（`inboxDedupTtlMs` 强制最小下限 7d）：
+所有数值写进 `packages/storage/src/lifecycle/retention.ts` 常量并可由本机 `~/.workstation/config` 或 `meta` policy 覆盖（`inboxDedupTtlMs` 强制最小下限 7d）：
 
 | 数据类别 | 默认保留参数 | 清理/归档触发条件与硬保护 |
 | --- | --- | --- |
@@ -237,7 +237,7 @@
 | `managed_processes`（已退出历史） | `endedProcessTtlMs = 30d` | 仅 `ended_at IS NOT NULL AND ended_at < cutoff` |
 | `pool_backups`（rolling） | `7d` TTL + 每槽位最近 `3` 份 | 受 `pinned` 与 `quarantined` 最新恢复备份保护（§5.5）；只解 links 标 `cleaned_at`，审计行保留 |
 | `jobs` 元数据行 | 默认长期保留（轻量）；`jobLogBlobSlimTtlMs = 30d`（可选开启） | 开启日志瘦身时仅对**无 `verification_evidence` 关联引用**且超 30d 的终态 job：同事务解 `job` log links 并置 `jobs.stdout_sha256/stderr_sha256 = NULL`，保持列与 link 同步 |
-| 会话录制 wire 日志 | **单 binding 200MB 环形滚动**（已有 `workbench-architecture.md` §6.5） | 环形覆盖最旧段；任务 purge 时同步清理对应录制文件 |
+| 会话录制 wire 日志 | **单 binding 200MB 环形滚动**（已有 `workstation-architecture.md` §6.5） | 环形覆盖最旧段；任务 purge 时同步清理对应录制文件 |
 | `derived-data/<slotId>` / 槽内 `Pods`/`build` | 不主动 TTL 清（热缓存资产） | 仅当磁盘进入 `critical` 水位时列出最大的非活跃槽位 DerivedData 建议清单，经用户确认或显式策略才清理**未被占用槽位**的 DerivedData（绝不清 `active` 槽位） |
 
 ### 6.2 为什么必须“连续前缀裁剪”——数学上保证不漏事件给下游
@@ -264,7 +264,7 @@
 ### 6.4 冷归档文件格式与读取方式
 
 - 文件路径：`<stateDir>/archive/events/events-<fromSeq>-<toSeqExclusive>.jsonl.gz`（`node:zlib.createGzip` 流式写入，边写边对最终 gzip 字节算 sha256），同目录 `.manifest.json` 含 `{ fromSeq, toSeqExclusive, count, gzipSha256, uncompressedBytes, createdAt, archivedThreadIds }`（0600 权限，`.tmp` 写完 fsync 后原子 rename）。
-- 冷归档默认**长期保留在本地归档目录**（gzip 压缩比高，纯文本 JSONL 事件体积很小；不参与 CAS 自动 GC），需要清理超老归档文件由用户显式 `wb data archive prune` 操作，绝不自动删冷归档让历史不可追溯。
+- 冷归档默认**长期保留在本地归档目录**（gzip 压缩比高，纯文本 JSONL 事件体积很小；不参与 CAS 自动 GC），需要清理超老归档文件由用户显式 `workstation data archive prune` 操作，绝不自动删冷归档让历史不可追溯。
 - `pageEvents` 遇到游标过旧抛 `VERSION_CONFLICT` + `reasonCode: 'history_archived'`，`details` 携带 `oldestAvailableSeq`、当前 `epoch` 以及覆盖请求的本地归档区间文件索引（可选 `archiveIndexPath`）——上层 SessionService 据此决定“重新拉 snapshot”或“本地读归档回放”，M5 `sync-server` 则直接映射为协议既有 `{ type: 'snapshot_required' }`。
 
 ---
@@ -296,16 +296,16 @@
 可用空间读取统一 `fs.statfsSync(stateDir)`：`freeBytes = stat.bavail * stat.bsize`（`bavail` 为非 root 用户真正可用块数，比 `bfree` 准确，已在 Node 24 实测字段存在）。
 
 ### 7.3 临时目录与锁文件治理
-- `~/.workbench/tmp-index/`（`GIT_INDEX_FILE` 临时索引目录）：正常 finally 删除；启动时对 `mtime` 超 24h 且非当前进程打开的临时 index 文件清扫。
+- `~/.workstation/tmp-index/`（`GIT_INDEX_FILE` 临时索引目录）：正常 finally 删除；启动时对 `mtime` 超 24h 且非当前进程打开的临时 index 文件清扫。
 - `host-locks/`：锁库只给**有限持久资源键**创建（`slot:<slotId>`、`in-place:<sha256(realpath)>`、`git-common:<sha256>`、`ftc-user-config`、`ftc-cli-latest`、`build-permit:*`）。禁止为每个一次性临时文件路径造 `path:<随机临时路径hash>` 锁库（路径级检查在共享主库 `resource_leases` 内做就行，不需要为它建独立宿主锁库——只有跨主库也需要互斥的持久物理槽位/工程根才建宿主锁库）。这样锁库文件数量有天然上界（几十~几百个），无需删除任何锁库文件。
 
 ---
 
 ## 八、一致性快照备份与恢复（DB + CAS 不撕裂）
 
-### 8.1 为什么不能直接 `cp workbench.db`
+### 8.1 为什么不能直接 `cp workstation.db`
 
-运行中的库处于 WAL 模式，最新已提交事务可能还在 `workbench.db-wal` 里；直接 `cp workbench.db` 会漏掉 WAL 中最近的事务甚至拿到半个 B-tree 页（若写中途复制）。同时 CAS 文件在另一个目录，随意分两步拷贝会出现“DB 里引用的 sha 在 CAS 里已被 GC 删了”的撕裂。
+运行中的库处于 WAL 模式，最新已提交事务可能还在 `workstation.db-wal` 里；直接 `cp workstation.db` 会漏掉 WAL 中最近的事务甚至拿到半个 B-tree 页（若写中途复制）。同时 CAS 文件在另一个目录，随意分两步拷贝会出现“DB 里引用的 sha 在 CAS 里已被 GC 删了”的撕裂。
 
 ### 8.2 无停机一致性快照协议（`createConsistentSnapshot`）
 
@@ -315,25 +315,25 @@
 2. **申领 GC 暂停租约**：通过 `LeaseCoordinator`（或注入的进程内互斥 seam）获取 `resourceKey = 'cas-backup-gc'`, `kind = 'custom'` 租约；`M0-ART-01` `collectGarbage` 开头检查该租约/锁存在即推迟本轮。`M0-ART-01` 的 `recoverGcTrash` 在恢复 `artifacts` 行路径时与 GC 同样尊重该锁。
 3. **一致性导出 SQLite**：对源库连接先执行一次 `PRAGMA wal_checkpoint(PASSIVE)`（尽量合并 WAL，非必须），然后用独立连接执行参数化 **`db.prepare('VACUUM INTO ?').run(stagingDbPath)`**（已实测 Node 24 支持）。SQLite `VACUUM INTO` 在数据库内部按一致性读事务生成一份完整、紧凑、无 WAL 依赖的新 `.db` 文件，不需要手工拷 `-wal`/`-shm`。
 4. **固定 CAS 引用清单**：打开 `stagingDbPath`（只读）执行 `PRAGMA integrity_check`（必须为 `ok`）与 `PRAGMA foreign_key_check`（必须空），读取该快照时点 `artifacts` 表全部 `(sha256, rel_path, bytes)`，排序生成 `artifacts-manifest.json` 并计算整体清单 SHA-256。**此刻起只关心这份 manifest 列出的文件集合**——备份期间新 `putStream` 进来的对象不在 manifest 里，拷不拷都完全不影响快照自洽性。
-5. **拷贝 CAS 对象并校验**：按 manifest 把 `~/.workbench/artifacts/<rel_path>` 拷贝到 `<staging>/artifacts/<rel_path>`（保持 `<aa>/<bb>` 子目录结构）。macOS APFS 上优先 `cp -c`（clonefile 写时复制，**秒级完成且初始几乎不占额外磁盘块**；若跨卷或非 APFS 不支持则回退普通流式复制），目标权限确保 `0600`。全部拷完后计算每个 staging 副本的 SHA-256 与文件名 sha 核对（默认 `verifyMode: 'all'`，超大可指定 `'size'` 或 `'sample'` 并写入 manifest 标明校验强度）。**因为 GC 从第 2 步起一直暂停，manifest 中的所有源 CAS 文件绝不会在此窗口被删除或移动**——这从机制上杜绝了撕裂。
+5. **拷贝 CAS 对象并校验**：按 manifest 把 `~/.workstation/artifacts/<rel_path>` 拷贝到 `<staging>/artifacts/<rel_path>`（保持 `<aa>/<bb>` 子目录结构）。macOS APFS 上优先 `cp -c`（clonefile 写时复制，**秒级完成且初始几乎不占额外磁盘块**；若跨卷或非 APFS 不支持则回退普通流式复制），目标权限确保 `0600`。全部拷完后计算每个 staging 副本的 SHA-256 与文件名 sha 核对（默认 `verifyMode: 'all'`，超大可指定 `'size'` 或 `'sample'` 并写入 manifest 标明校验强度）。**因为 GC 从第 2 步起一直暂停，manifest 中的所有源 CAS 文件绝不会在此窗口被删除或移动**——这从机制上杜绝了撕裂。
 6. **写快照总清单并原子发布**：写 `<staging>/snapshot.json`（含 `schemaVersion:1`、`snapshotId`、创建时间、`dbSha256`、`dbBytes`、`artifactsManifestSha256`、对象数与总字节、`minReaderVersion`、`gitHead`（工作台自身代码版本，可空）、`verifyMode`），释放 GC 租约。将 `<outDir>/.staging-<snapshotId>` 原子 `rename` 为 `<outDir>/snap-<snapshotId>`，再以 tmp+rename 原子更新 `<outDir>/latest.json` 指向该快照 ID。任何中途失败只清理自己的 `.staging-<snapshotId>` 目录，绝不动已有正式快照。
 7. **代数轮换**：按 `keepGenerations = 3`（默认保留最近 3 代完整快照）只删除 `<outDir>` 下命名严格匹配 `snap-*`、不是当前 `latest` 指向且不是本次新建的最老快照目录（删除前 `realpathSync` 确认仍在 `outDir` realpath 内、且目录内存在合法 `snapshot.json` 自证身份——**双重条件防误删用户在同盘放的其他目录**）。
 8. **推荐触发时机**：每日一次低峰自动快照（由守护进程定时器触发 `M1-DLC-01` 接口）、**每次数据库 schema 迁移（`runMigrations` 检测到存在未应用迁移且库非空）之前自动强制做一次迁移前快照**，失败快照存在则允许迁移，缺失则阻止自动迁移并提示人工备份。
 
 ### 8.3 恢复对账与“租约状态净化”（`verifyAndStageRestore`）
 
-直接拿几天前的备份 DB 起服务是**危险的**：备份时刻某个 `session_bindings` 可能写着 `active_writer_key = 'th-9'`（进程早死了，恢复后 Workbench 会以为仍有活写者而永远拒绝接管或误判双写）；`pool_slots` 可能写着 `active`（槽位目录里的内容早已过了好几天）；`outbox` 可能停在 `leased`（租约早已过期）。
+直接拿几天前的备份 DB 起服务是**危险的**：备份时刻某个 `session_bindings` 可能写着 `active_writer_key = 'th-9'`（进程早死了，恢复后 Workstation 会以为仍有活写者而永远拒绝接管或误判双写）；`pool_slots` 可能写着 `active`（槽位目录里的内容早已过了好几天）；`outbox` 可能停在 `leased`（租约早已过期）。
 
 因此恢复必须分两步：**先恢复到隔离空目录校验+净化，再人工停机替换**。
 
 1. **安全目标目录检查**：`targetDir` 若已存在且非空立即拒绝（报错退出，绝不清空用户目录）；`targetDir` 不存在则在同级创建临时目录 `<targetDir>.staging-<id>` 完成后原子 rename 成 `targetDir`。
-2. **快照完整性与兼容性验证**：校验 `snapshot.json` 中 `dbSha256`、`artifactsManifestSha256`；对拷贝到目标位置的 `workbench.db` 重新跑 `PRAGMA integrity_check` 与 `foreign_key_check`；核对 `schema_migrations` 最高版本与 `min_reader_version` 不超过当前代码支持范围（旧备份由当前代码执行正常迁移升级；比代码更新的备份拒绝降级打开）；按 `verifyArtifactHashes`（`'all' | 'size' | 'sample'`）校验 CAS 文件，把缺失文件如实记入 `missingArtifacts[]`（`pool` 恢复缺 bundle 时 health check 会拦住，UI 显示哪些备份不可恢复）。
+2. **快照完整性与兼容性验证**：校验 `snapshot.json` 中 `dbSha256`、`artifactsManifestSha256`；对拷贝到目标位置的 `workstation.db` 重新跑 `PRAGMA integrity_check` 与 `foreign_key_check`；核对 `schema_migrations` 最高版本与 `min_reader_version` 不超过当前代码支持范围（旧备份由当前代码执行正常迁移升级；比代码更新的备份拒绝降级打开）；按 `verifyArtifactHashes`（`'all' | 'size' | 'sample'`）校验 CAS 文件，把缺失文件如实记入 `missingArtifacts[]`（`pool` 恢复缺 bundle 时 health check 会拦住，UI 显示哪些备份不可恢复）。
 3. **租约/锁/状态净化（在目标副本 DB 内单事务执行）**：
    - `session_bindings`：把所有 `active_writer_key IS NOT NULL` 的行置 `active_writer_key = NULL`；把所有非终态 `status` 改为 `'restored_needs_reconcile'`（让 SessionService 启动后按既有“未知状态先查 session 文件与 PID”协议对账，而不是直接当成活着的会话发 prompt）。
    - `outbox`：把 `status = 'leased'` 的行全部重置为 `status = 'pending', lease_owner = NULL, lease_expires_at = NULL`（重置后旧 worker 已不存在，安全由新实例领取；执行幂等性由 `command_receipts` 与下游 dedupe key 保证）。
    - `pool_slots`：把所有 `state IN ('reserved', 'active', 'releasing')` 的行改为 `state = 'quarantined', enabled = 0`（**绝不恢复后直接当 available 分给新任务**；启动后由池的 `reconcileOnStartup` 对这些槽位重新备份还原、过健康门禁才回池）。
    - `resource_leases`：把所有 `released_at IS NULL` 的行改为 `state = 'released', released_at = now`（因为上面 `pool_slots` 已全部安全隔离或本就 available，释放历史陈旧租约记录不会放出脏槽位，反而避免新实例启动时被一堆死租约的宿主锁/部分唯一索引卡死）。
-4. **上线切换（Runbook 人工确认步骤）**：停掉所有 workbenchd / workbench-runner 进程 → 把原 `~/.workbench` 整体 `mv` 为 `~/.workbench.pre-restore-<ts>`（保留回滚后路，不删除）→ 把验证净化后的目录内容移入 `~/.workbench` → 检查权限 `0700`/`0600` → 启动 workbenchd → 跑 `doctor` + `reconcileOnStartup` + 抽查任务事件回放。确认无误后再由用户自行清理 `.pre-restore` 旧目录。
+4. **上线切换（Runbook 人工确认步骤）**：停掉所有 workstationd / workstation-runner 进程 → 把原 `~/.workstation` 整体 `mv` 为 `~/.workstation.pre-restore-<ts>`（保留回滚后路，不删除）→ 把验证净化后的目录内容移入 `~/.workstation` → 检查权限 `0700`/`0600` → 启动 workstationd → 跑 `doctor` + `reconcileOnStartup` + 抽查任务事件回放。确认无误后再由用户自行清理 `.pre-restore` 旧目录。
 5. **恢复演练测试**：`M1-DLC-01` 的 `backup-restore.test.ts` 包含“快照期间后台持续写入”和“恢复到空目录后四类锁状态全部净化且业务原字段完好”的自动化测试，保证恢复不是纸面流程。
 
 ---
@@ -377,12 +377,12 @@
   - 新增第 **28** 张表 `pool_backups`（`tier`、`backup_kind`、`keep_until`、`cleaned_at`、CHECK 与部分唯一/普通索引）。
 - **原地更新任务卡（`files` 均不变，保持并行所有权零冲突）**：
   - `M0-STO-01`：校验 28 表、触发器、`pool_backups` CHECK、`keep_until` 与新增外键 SET NULL 行为，durabilityMode 可配说明。
-  - `M0-STO-02`：FTS 显式 `rowid=seq` 与脱敏白名单 `body`；`event`/`outbox` 同事务直接参数化写 `artifact_links`（**不 import `@wb/artifacts`**，保持与 `M0-ART-01` 并行、不拉长关键路径）；`meta` `storage.oldest_available_seq` 与 `pageEvents` 的 `history_archived` 判定。`dependsOn` 保持不变（`['M0-STO-01', 'M0-CON-02']`）。
+  - `M0-STO-02`：FTS 显式 `rowid=seq` 与脱敏白名单 `body`；`event`/`outbox` 同事务直接参数化写 `artifact_links`（**不 import `@workstation/artifacts`**，保持与 `M0-ART-01` 并行、不拉长关键路径）；`meta` `storage.oldest_available_seq` 与 `pageEvents` 的 `history_archived` 判定。`dependsOn` 保持不变（`['M0-STO-01', 'M0-CON-02']`）。
   - `M0-ART-01`：把原“同事务内 unlink 文件、扫业务列引用”修正为 **9 类 `ARTIFACT_OWNER_KINDS` + 注入扩展、纯 SQL 候选、`.gc-trash` 可逆 rename + FK NO ACTION 并发保护 + COMMIT 后 unlink + 启动 `recoverGcTrash` 崩溃自愈 + `keep_until` 默认保护 + 0600/0700 权限 + `sweepTempFiles`**，默认 `graceMs=900000`（15 分钟），`collectGarbage` 尊重 `cas-backup-gc` 备份租约推迟本轮。
   - `M1-LPB-01`：池备份元数据持久化到 `pool_backups` 表并同事务写 `artifact_links('pool_backup', id)`（`lease.meta` 只存 `poolBackupId`），实现 `enforcePoolBackupRetention`（默认 keep 3 + TTL 7d + pinned/quarantine 最新备份保护 + `cleaned_at` 诚实状态），`pool.inspect` 输出 `blobAvailable`。
 - **任务 `M1-DLC-01`（`M1.json`，收口后 size **L / 4 WU**，`integration`，依赖 `M0-STO-02`/`M0-ART-01`/`M1-LPB-01`）：**
-  - 独有 **9 个文件**（与所有无序任务零重叠）：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts` 与对应 2 个测试文件 + 控制面 `packages/contracts/src/control/data.ts`（`dataControlSpecs`）、`apps/workbenchd/src/routes/data.ts`（`router.register(spec, handler)` 调 `ctx.lifecycle`）、`apps/wb/src/commands/data.ts`（`wb data` CLI）。由 `M3-DMN-01`（显式 `dependsOn` 本任务）将 `dataControlSpecs` 合入 `registry.ts` 并在 `composition.ts` 注入 `ctx.lifecycle` 与周期定时器。
-  - `@wb/storage` 源码本身仍只依赖 `@wb/contracts`（生命周期解 links 通过构造函数注入端口，不反向 import `@wb/artifacts`/`@wb/workspace`）；路由与 CLI 通过自动发现加载、不修改 `composition.ts`/`bin.ts`/`package.json`。
+  - 独有 **9 个文件**（与所有无序任务零重叠）：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts` 与对应 2 个测试文件 + 控制面 `packages/contracts/src/control/data.ts`（`dataControlSpecs`）、`apps/workstationd/src/routes/data.ts`（`router.register(spec, handler)` 调 `ctx.lifecycle`）、`apps/workstation/src/commands/data.ts`（`workstation data` CLI）。由 `M3-DMN-01`（显式 `dependsOn` 本任务）将 `dataControlSpecs` 合入 `registry.ts` 并在 `composition.ts` 注入 `ctx.lifecycle` 与周期定时器。
+  - `@workstation/storage` 源码本身仍只依赖 `@workstation/contracts`（生命周期解 links 通过构造函数注入端口，不反向 import `@workstation/artifacts`/`@workstation/workspace`）；路由与 CLI 通过自动发现加载、不修改 `composition.ts`/`bin.ts`/`package.json`。
   - **架构与性能收口后全量真实统计**：**154 任务、355 WU（S/M/L = 9/117/28），全局关键路径仍为 53 WU（18 任务）**，0 环、0 无序文件冲突；`package-exports-contract.json` 预声明为 **37 个包 419 个子路径**（原 `/**` 包全部展开为精确文件后自动纳入），所有 `package.json` 无需后续改动。
   - `control/registry.ts` 由 `M3-DMN-01`（在 `M1-DLC-01` 之后）把 `dataControlSpecs` 与 `poolControlSpecs` 统一合入；启动自检 `router` 方法集与 `registry` 一致。
 

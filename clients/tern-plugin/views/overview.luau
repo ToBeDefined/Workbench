@@ -30,11 +30,11 @@ end
 
 local function taskStripeClass(task, sh): string
 	local s = tostring(task.status or ""):lower()
-	if s == "failed" or s == "error" then return "wb-task-row st-bad" end
+	if s == "failed" or s == "error" then return "workstation-task-row st-bad" end
 	local g = sh and sh.taskGroup and sh.taskGroup(task) or fallbackGroup(task)
-	if g == "attention" then return "wb-task-row st-warn" end
-	if g == "done" then return "wb-task-row st-ok" end
-	return "wb-task-row st-accent"
+	if g == "attention" then return "workstation-task-row st-warn" end
+	if g == "done" then return "workstation-task-row st-ok" end
+	return "workstation-task-row st-accent"
 end
 
 function M.render(ui: any, model: any, deps: any)
@@ -46,30 +46,30 @@ function M.render(ui: any, model: any, deps: any)
 	local gatesList = type(m.gates) == "table" and m.gates or {}
 
 	ui.el("ov-root", "", "section")
-	ui.classes("ov-root", "wb-view wb-overview")
+	ui.classes("ov-root", "workstation-view workstation-overview")
 
 	local isOffline = m.offline == true or m.bridgeConnected == false
 	local errDetail = (type(m.lastError) == "string" and m.lastError ~= "") and ("（" .. m.lastError .. "）") or ""
 	if isOffline then
 		ui.el("ov-offline", "ov-root", "p")
-		ui.classes("ov-offline", "wb-alert wb-alert-warn")
+		ui.classes("ov-offline", "workstation-alert workstation-alert-warn")
 		ui.text("ov-offline", "Core 当前未连接：显示的是最近一次同步结果，恢复连接后会自动刷新。" .. errDetail)
 	end
 
 	ui.el("ov-head", "ov-root", "div")
-	ui.classes("ov-head", "wb-page-head")
+	ui.classes("ov-head", "workstation-page-head")
 	ui.el("ov-head-titles", "ov-head", "div")
-	ui.classes("ov-head-titles", "wb-head-titles")
+	ui.classes("ov-head-titles", "workstation-head-titles")
 	ui.el("ov-title", "ov-head-titles", "h2")
-	ui.classes("ov-title", "wb-page-title")
+	ui.classes("ov-title", "workstation-page-title")
 	ui.text("ov-title", "任务总览")
 	ui.el("ov-subtitle", "ov-head-titles", "p")
-	ui.classes("ov-subtitle", "wb-page-sub")
+	ui.classes("ov-subtitle", "workstation-page-sub")
 	ui.text("ov-subtitle", "查看运行中的 agent 任务与门禁状态；点击任意任务查看详情或打开原生会话。")
 
 	ui.el("ov-new-task-btn", "ov-head", "button")
 	ui.attr("ov-new-task-btn", "type", "button")
-	ui.classes("ov-new-task-btn", "wb-btn wb-btn-primary")
+	ui.classes("ov-new-task-btn", "workstation-btn workstation-btn-primary")
 	ui.text("ov-new-task-btn", "新建任务")
 	ui.bind("ov-new-task-btn", "click")
 
@@ -95,19 +95,19 @@ function M.render(ui: any, model: any, deps: any)
 	end
 
 	ui.el("ov-stats", "ov-root", "div")
-	ui.classes("ov-stats", "wb-stats-strip")
+	ui.classes("ov-stats", "workstation-stats-strip")
 	local stats = {
-		{ label = "进行中任务", value = tostring(#buckets.running), vcls = "wb-stat-value" },
-		{ label = "待裁决审批", value = tostring(openGates), vcls = openGates > 0 and "wb-stat-value tone-warn" or "wb-stat-value" },
-		{ label = "已结束任务", value = tostring(#buckets.done), vcls = "wb-stat-value" },
-		{ label = "引擎状态", value = (m.offline == true or m.bridgeConnected == false) and "离线" or "在线", vcls = (m.offline == true or m.bridgeConnected == false) and "wb-stat-value tone-warn" or "wb-stat-value tone-ok" },
+		{ label = "进行中任务", value = tostring(#buckets.running), vcls = "workstation-stat-value" },
+		{ label = "待裁决审批", value = tostring(openGates), vcls = openGates > 0 and "workstation-stat-value tone-warn" or "workstation-stat-value" },
+		{ label = "已结束任务", value = tostring(#buckets.done), vcls = "workstation-stat-value" },
+		{ label = "引擎状态", value = (m.offline == true or m.bridgeConnected == false) and "离线" or "在线", vcls = (m.offline == true or m.bridgeConnected == false) and "workstation-stat-value tone-warn" or "workstation-stat-value tone-ok" },
 	}
 	for i, st in ipairs(stats) do
 		local k = "ov-stat-" .. tostring(i)
 		ui.el(k, "ov-stats", "div")
-		ui.classes(k, "wb-stat-cell")
+		ui.classes(k, "workstation-stat-cell")
 		ui.el(k .. "-l", k, "span")
-		ui.classes(k .. "-l", "wb-stat-label")
+		ui.classes(k .. "-l", "workstation-stat-label")
 		ui.text(k .. "-l", st.label)
 		ui.el(k .. "-v", k, "span")
 		ui.classes(k .. "-v", st.vcls)
@@ -115,15 +115,15 @@ function M.render(ui: any, model: any, deps: any)
 	end
 
 	ui.el("ov-toolbar", "ov-root", "div")
-	ui.classes("ov-toolbar", "wb-toolbar")
+	ui.classes("ov-toolbar", "workstation-toolbar")
 	ui.el("ov-filter-wrap", "ov-toolbar", "div")
-	ui.classes("ov-filter-wrap", "wb-filter-wrap")
+	ui.classes("ov-filter-wrap", "workstation-filter-wrap")
 	ui.el("ov-filter-lead", "ov-filter-wrap", "span")
-	ui.classes("ov-filter-lead", "wb-filter-lead")
+	ui.classes("ov-filter-lead", "workstation-filter-lead")
 	ui.text("ov-filter-lead", "筛选")
 
 	ui.el("overview-filter", "ov-filter-wrap", "input")
-	ui.classes("overview-filter", "wb-filter-input")
+	ui.classes("overview-filter", "workstation-filter-input")
 	ui.attr("overview-filter", "type", "search")
 	ui.attr("overview-filter", "placeholder", "按标题、任务目标或目录搜索…")
 	ui.attr("overview-filter", "aria-label", "筛选任务")
@@ -141,7 +141,7 @@ function M.render(ui: any, model: any, deps: any)
 	end
 
 	ui.el("ov-filter-meta", "ov-toolbar", "span")
-	ui.classes("ov-filter-meta", "wb-toolbar-meta")
+	ui.classes("ov-filter-meta", "workstation-toolbar-meta")
 	ui.text("ov-filter-meta", "显示 " .. tostring(matchedShown) .. " / " .. tostring(totalMatched) .. " 个任务")
 
 	local totalShown = 0
@@ -155,26 +155,26 @@ function M.render(ui: any, model: any, deps: any)
 		if #rows > 0 then
 			local gKey = "ov-group-" .. group.key
 			ui.el(gKey, "ov-root", "section")
-			ui.classes(gKey, "wb-group-section")
+			ui.classes(gKey, "workstation-group-section")
 			ui.el(gKey .. "-head", gKey, "div")
-			ui.classes(gKey .. "-head", "wb-group-header")
+			ui.classes(gKey .. "-head", "workstation-group-header")
 			ui.el(gKey .. "-title", gKey .. "-head", "h3")
-			ui.classes(gKey .. "-title", "wb-group-title")
+			ui.classes(gKey .. "-title", "workstation-group-title")
 			ui.text(gKey .. "-title", group.title)
 			ui.el(gKey .. "-count", gKey .. "-head", "span")
-			ui.classes(gKey .. "-count", "wb-count-pill")
+			ui.classes(gKey .. "-count", "workstation-count-pill")
 			ui.text(gKey .. "-count", tostring(#rows))
 
 			local listKey = gKey .. "-list"
 			ui.el(listKey, gKey, "div")
-			ui.classes(listKey, "wb-task-list")
+			ui.classes(listKey, "workstation-task-list")
 
 			for _, task in rows do
 				totalShown += 1
 				local id = tostring(task.id)
 				local shellKey = "task-shell-" .. id
 				ui.el(shellKey, listKey, "div")
-				ui.classes(shellKey, "wb-task-shell")
+				ui.classes(shellKey, "workstation-task-shell")
 
 				local rowKey = "task-row-" .. id
 				local isSelected = selectedTaskId ~= nil and selectedTaskId == id
@@ -191,21 +191,21 @@ function M.render(ui: any, model: any, deps: any)
 
 				local topKey = rowKey .. "-top"
 				ui.el(topKey, rowKey, "div")
-				ui.classes(topKey, "wb-task-top")
+				ui.classes(topKey, "workstation-task-top")
 
 				ui.el("task-title-" .. id, topKey, "span")
-				ui.classes("task-title-" .. id, "wb-task-title")
+				ui.classes("task-title-" .. id, "workstation-task-title")
 				ui.text("task-title-" .. id, tostring(task.title or task.objective or id))
 
 				local status = tostring(task.status or task.state or "ready")
 				local tone = sh and sh.toneForStatus and sh.toneForStatus(status) or "muted"
 				local label = sh and sh.statusTextCn and sh.statusTextCn(status) or status
 				ui.el("task-status-" .. id, topKey, "span")
-				ui.classes("task-status-" .. id, "wb-badge tone-" .. tostring(tone))
+				ui.classes("task-status-" .. id, "workstation-badge tone-" .. tostring(tone))
 				ui.text("task-status-" .. id, tostring(label))
 
 				ui.el("task-meta-" .. id, rowKey, "p")
-				ui.classes("task-meta-" .. id, "wb-task-meta")
+				ui.classes("task-meta-" .. id, "workstation-task-meta")
 				local meta = tostring(task.objective or task.goal or "")
 				if meta == "" then
 					meta = tostring(task.cwd or task.repo or task.branch or ("任务编号 " .. id))
@@ -219,7 +219,7 @@ function M.render(ui: any, model: any, deps: any)
 
 				local actRow = "task-acts-" .. id
 				ui.el(actRow, shellKey, "div")
-				ui.classes(actRow, "wb-task-acts")
+				ui.classes(actRow, "workstation-task-acts")
 				local actionDefs = {
 					{ key = "winact:open_warroom:" .. id, label = "作战室", act = "open_warroom" },
 					{ key = "winact:open_split:" .. id .. ":right", label = "分屏", act = "open_split" },
@@ -229,7 +229,7 @@ function M.render(ui: any, model: any, deps: any)
 				for _, ad in ipairs(actionDefs) do
 					ui.el(ad.key, actRow, "button")
 					ui.attr(ad.key, "type", "button")
-					ui.classes(ad.key, "wb-btn wb-btn-quiet wb-mini-btn")
+					ui.classes(ad.key, "workstation-btn workstation-btn-quiet workstation-mini-btn")
 					ui.attr(ad.key, "data-winact", ad.act)
 					ui.text(ad.key, ad.label)
 					ui.bind(ad.key, "click")
@@ -240,21 +240,21 @@ function M.render(ui: any, model: any, deps: any)
 
 	if totalShown == 0 then
 		ui.el("ov-empty", "ov-root", "div")
-		ui.classes("ov-empty", "wb-empty-box")
+		ui.classes("ov-empty", "workstation-empty-box")
 		ui.el("ov-empty-title", "ov-empty", "div")
-		ui.classes("ov-empty-title", "wb-empty-title")
+		ui.classes("ov-empty-title", "workstation-empty-title")
 		if isOffline and totalMatched == 0 then
 			ui.text("ov-empty-title", "Core 未连接，无法加载任务列表")
 		else
 			ui.text("ov-empty-title", totalMatched == 0 and "还没有开发任务" or "没有匹配筛选条件的任务")
 		end
 		ui.el("ov-empty-desc", "ov-empty", "p")
-		ui.classes("ov-empty-desc", "wb-empty-desc")
+		ui.classes("ov-empty-desc", "workstation-empty-desc")
 		if isOffline and totalMatched == 0 then
-			ui.text("ov-empty-desc", "正在等待 wb-server 恢复连接；连接恢复后将自动同步任务。" .. errDetail)
+			ui.text("ov-empty-desc", "正在等待 workstation-server 恢复连接；连接恢复后将自动同步任务。" .. errDetail)
 			ui.el("ov-empty-retry", "ov-empty", "button")
 			ui.attr("ov-empty-retry", "type", "button")
-			ui.classes("ov-empty-retry", "wb-btn wb-btn-primary")
+			ui.classes("ov-empty-retry", "workstation-btn workstation-btn-primary")
 			ui.text("ov-empty-retry", "重试连接")
 			ui.bind("ov-empty-retry", "click")
 		else
@@ -262,7 +262,7 @@ function M.render(ui: any, model: any, deps: any)
 			if totalMatched == 0 then
 				ui.el("ov-empty-cta", "ov-empty", "button")
 				ui.attr("ov-empty-cta", "type", "button")
-				ui.classes("ov-empty-cta", "wb-btn wb-btn-primary")
+				ui.classes("ov-empty-cta", "workstation-btn workstation-btn-primary")
 				ui.text("ov-empty-cta", "新建任务")
 				ui.bind("ov-empty-cta", "click")
 			end

@@ -1,11 +1,11 @@
 # Super-agent 自主闭环与可信交付设计
 
-> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workbenchd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `wb-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
+> **【架构替代说明 · 2026-12-30】** 本文属于历史演进记录（记录当时的 TypeScript `workstationd` / `packages/*` / Web 或 TSX 方案）。当前生效架构已按用户拍板切换为：**纯 Rust 常驻 `workstation-server` + MyGo 纯原生 GPU 桌面 App（零 WebView）+ Tern 薄客户端插件**，旧 TS 引擎与前端代码已直接移除。现行唯一总纲见 [`rust-server-mygo-native-architecture.md`](./rust-server-mygo-native-architecture.md)；历史代码基线保留在 git tag `archive/pre-rust-rewrite`。
 
-> **定位**：在 M0（事件溯源 Kernel、Outbox、`OmpRpcDriver`、Worktree/Checkpoint、Policy、HostToolBridge）之上，把 Workbench 从“单轮 prompt → agent settle 即 `done`”升级为“**Core 独立验收 + 失败分诊 + 假设账本 + 语义停滞干预 + 检查点回滚 + 结构化交账 + 插话仲裁**”的可信自主闭环。
+> **定位**：在 M0（事件溯源 Kernel、Outbox、`OmpRpcDriver`、Worktree/Checkpoint、Policy、HostToolBridge）之上，把 Workstation 从“单轮 prompt → agent settle 即 `done`”升级为“**Core 独立验收 + 失败分诊 + 假设账本 + 语义停滞干预 + 检查点回滚 + 结构化交账 + 插话仲裁**”的可信自主闭环。
 >
 > **阅读约定**：本文明确区分两部分：
-> - **§1–§10「本次落地范围（已实现，并经全量门禁验证）」**：完全基于当前已存在的包、预声明导出子路径、HostToolBridge 和 `@wb/contracts/evidence`、`acceptance`、`plan` 现有模型实现，**不新建 M1–M5 尚未到期的包，不改 `package.json` exports，不改已应用迁移 `001`/`005`/`006`，不新增逻辑表**（新增聚合状态全部走 Kernel 事件溯源）。实测全量 Vitest **37 文件 / 243 测试**、9 步本地/CI 门禁与 **6 个零 token E2E 场景**全部通过。
+> - **§1–§10「本次落地范围（已实现，并经全量门禁验证）」**：完全基于当前已存在的包、预声明导出子路径、HostToolBridge 和 `@workstation/contracts/evidence`、`acceptance`、`plan` 现有模型实现，**不新建 M1–M5 尚未到期的包，不改 `package.json` exports，不改已应用迁移 `001`/`005`/`006`，不新增逻辑表**（新增聚合状态全部走 Kernel 事件溯源）。实测全量 Vitest **37 文件 / 243 测试**、9 步本地/CI 门禁与 **6 个零 token E2E 场景**全部通过。
 > - **§11–§14「后续里程碑接口与流程定稿（M1–M5 插件式接入）」**：给出已冻结的 Port 接口、流程与安全红线，后续 M1–M5 任务只替换 Port 实现，不重写本闭环。
 
 ---
@@ -14,7 +14,7 @@
 
 ### 1.1 本次设计针对的实证问题
 
-1. **Settle 即 Done**：M0 `RunService.finalizeRunOnSettle` 在 `session_settled` 时硬编码 `outcome: 'completed'` 触发 `run.reconcileResult`，Core 未运行任何独立测试；`TaskSpecSchema.acceptanceContract`（`@wb/contracts/acceptance`）与 `TaskStatusSchema` 中的 `'verifying'` 枚举均已存在但未被消费。
+1. **Settle 即 Done**：M0 `RunService.finalizeRunOnSettle` 在 `session_settled` 时硬编码 `outcome: 'completed'` 触发 `run.reconcileResult`，Core 未运行任何独立测试；`TaskSpecSchema.acceptanceContract`（`@workstation/contracts/acceptance`）与 `TaskStatusSchema` 中的 `'verifying'` 枚举均已存在但未被消费。
 2. **自报不可信**：LLM 经常口头报告“测试已全部通过”，或写入永远通过的假测试（`it.skip` / 改断言 / 改受保护测试文件）。Core 此前没有自己的 `JobRunner` 验收结果与文件哈希基线。
 3. **计划无命令、假设无账本**：`KernelState.workUnits` 与 `work_unit_*` 事件投影早已存在，但 `decide` 没有计划命令；跨轮失败原因只散落在日志里，后续重试容易重走已证伪方案。
 4. **插话无仲裁**：运行中会话收到 `prompt.submit` 直接 `send`（未传 `streamingBehavior`、未判 `steer`），可能撞 `session_busy` 或在 settle 时提前把正在跟进新指令的 run 判为完成。
@@ -22,7 +22,7 @@
 
 ### 1.2 五条不可妥协的设计原则
 
-- **独立 Oracle 原则**：任务只有 Core 自己执行验收并拿到绿证据（或显式无 oracle 的豁免分支）才能进 `done`；agent 自报（`wb_outcome_report`）只是线索，必须经 `git diff` 与 Core 验收交叉核对。
+- **独立 Oracle 原则**：任务只有 Core 自己执行验收并拿到绿证据（或显式无 oracle 的豁免分支）才能进 `done`；agent 自报（`workstation_outcome_report`）只是线索，必须经 `git diff` 与 Core 验收交叉核对。
 - **确定性规则优先于模型判断**：防作弊哈希校验、保护路径拦截、基础设施错误识别、DAG 无环、CAS 版本锁、停滞信号检测全部用纯函数/确定性逻辑实现，不能靠 Prompt 恳求模型遵守。
 - **事件溯源优先**：所有跨重启需要的状态（假设、决策、计划版本、验收证据摘要、交账记录）写入 Kernel 事件账本并由 `project` 折叠，重启 `start()` 重放即恢复，**不新增表**。
 - **失败先分诊、再动作**：`infra_env` 不修代码、`anti_cheat` 不自动重试（回滚受保护文件并暂停等人），`product_code` 才进入有界自修复循环。
@@ -57,7 +57,7 @@ session_settled 到达 RunService.handleRuntimeEvent
   │ 5. 发 verification_started → 并发闸门（默认最多 2 个并行验证任务）外用 JobRunner      │
   │    在 worktree 内执行（写 jobs 表 Core 自己的行与 exit_code，日志 spool 落 stateDir） │
   │    验收后重算 currentTreeHash → 生成每 criterion 的 VerificationEvidence（绑定该 treeHash）│
-  │    调 @wb/contracts/evidence 的 evaluateAcceptanceGate 公式得 verdict               │
+  │    调 @workstation/contracts/evidence 的 evaluateAcceptanceGate 公式得 verdict               │
   │ 6. 非命令类 required criterion（manual/review 等）→ 内部人工 gate（绑定 actionDigest）│
   │    gate.resolve 通过且校验 actionDigest 一致才补 human_user provenance 的绿证据      │
   │ 7. verdict === 'pass' → 若此时收到用户排队的 follow-up → flush 继续等下轮 settle；    │
@@ -86,7 +86,7 @@ session_settled 到达 RunService.handleRuntimeEvent
 
 ---
 
-## 3. 契约层扩展（`@wb/contracts`）
+## 3. 契约层扩展（`@workstation/contracts`）
 
 全部为**向后兼容的增量**（已有枚举追加新值、已有 strict schema 增加带默认或 optional 字段），现有调用方代码零改动。
 
@@ -120,7 +120,7 @@ session_settled 到达 RunService.handleRuntimeEvent
 
 ---
 
-## 4. Kernel 纯域扩展（`@wb/kernel`，零 `node:*`）
+## 4. Kernel 纯域扩展（`@workstation/kernel`，零 `node:*`）
 
 ### 4.1 新状态类型（`src/state.ts`）
 
@@ -151,7 +151,7 @@ export interface TaskPlanRecord {
   taskId: string;
   planVersion: number;      // >= 1，每次 plan.patch 成功 +1
   status: 'active' | 'completed' | 'superseded';
-  units: WorkUnit[];        // 复用 @wb/contracts/plan 的 WorkUnitSchema 形状
+  units: WorkUnit[];        // 复用 @workstation/contracts/plan 的 WorkUnitSchema 形状
   autoSerialized: Array<[string, string]>; // 被自动串行化的 [前置id, 后置id] 对
   createdAt: number;
   updatedAt: number;
@@ -178,7 +178,7 @@ export interface TaskPlanRecord {
 
 - 输入取每个 `WorkUnit.spec.filesHint` 作为预期写路径提示（`WorkUnitSpecSchema` 已有 `filesHint` 字段），`hotspotFiles` 由任务级参数传入（默认 `['**/*.pbxproj', 'Package.resolved', 'Podfile.lock', 'package.json', 'pnpm-lock.yaml']` —— 纯字符串 glob 匹配器实现，不用 `node:path`）。
 - 判定两单元写集合是否相交：路径前缀规范化（去 `./`、压缩重复 `/`、去末尾 `/`），按目录边界前缀比较（`a === b` 或 `a.startsWith(b + '/')` 或反向）；`*.pbxproj` 等 `*` 通配同时匹配完整路径与 basename。**只有双方均声明非空 `filesHint` 且（路径前缀相交或共同命中同一 hotspot 文件）时才自动串行；未声明 `filesHint` 的单元之间不盲目串行。**
-- 确定性规则：按单元 `id` 字典序遍历有序对 `(u1, u2)`，若写集合相交（含共同命中同一 hotspot 文件）且当前图中 `u2` 不传递依赖 `u1` 且 `u1` 不传递依赖 `u2`，则给 `u2.dependsOn` 追加 `u1.id`（保持数组有序去重）并记录 `autoSerialized` 对。只加“不影响已有可达性”的边，因此**数学上保证不引入新环**；最后仍跑 `findDependencyCycle`（复用 `@wb/contracts/plan`）兜底。
+- 确定性规则：按单元 `id` 字典序遍历有序对 `(u1, u2)`，若写集合相交（含共同命中同一 hotspot 文件）且当前图中 `u2` 不传递依赖 `u1` 且 `u1` 不传递依赖 `u2`，则给 `u2.dependsOn` 追加 `u1.id`（保持数组有序去重）并记录 `autoSerialized` 对。只加“不影响已有可达性”的边，因此**数学上保证不引入新环**；最后仍跑 `findDependencyCycle`（复用 `@workstation/contracts/plan`）兜底。
 
 ### 4.4 不变量（`src/invariants.ts`）
 
@@ -199,7 +199,7 @@ export interface TaskPlanRecord {
 
 ---
 
-## 5. Policy 纯策略扩展（`@wb/policy`，保持 `allowedDependencies: ['@wb/contracts']`）
+## 5. Policy 纯策略扩展（`@workstation/policy`，保持 `allowedDependencies: ['@workstation/contracts']`）
 
 ### 5.1 保护路径规则 R0（`path-guard.ts` + `rules.ts`）
 
@@ -223,7 +223,7 @@ export interface TaskPlanRecord {
 
 ### 5.3 组合根注入现成 TS CommandAnalyzer
 
-`@wb/native-bridge/command-analyzer-ts` 的 `createTsCommandAnalyzer()` 返回对象 `.analyze(cmd)` 的返回字段与 `@wb/policy` `shell-guard.ts` 的 `CommandAnalysisShape`（`parseOk`、`invocations{program,argv,subcommand?}`、`redirectTargets`、`networkUrls`、`flags`、`riskSignals`、`reason?`）结构兼容。在 `apps/workbenchd/src/composition.ts` 直接 `createPolicyEngine({ commandAnalyzer: createTsCommandAnalyzer() })`（tsc 验证兼容性，无需跨层反向依赖——由 composition root 适配注入）。这样 bash 风险分级立刻用上现成结构化解析而非纯 fallback 正则，且零 Rust 依赖。
+`@workstation/native-bridge/command-analyzer-ts` 的 `createTsCommandAnalyzer()` 返回对象 `.analyze(cmd)` 的返回字段与 `@workstation/policy` `shell-guard.ts` 的 `CommandAnalysisShape`（`parseOk`、`invocations{program,argv,subcommand?}`、`redirectTargets`、`networkUrls`、`flags`、`riskSignals`、`reason?`）结构兼容。在 `apps/workstationd/src/composition.ts` 直接 `createPolicyEngine({ commandAnalyzer: createTsCommandAnalyzer() })`（tsc 验证兼容性，无需跨层反向依赖——由 composition root 适配注入）。这样 bash 风险分级立刻用上现成结构化解析而非纯 fallback 正则，且零 Rust 依赖。
 
 ---
 
@@ -237,17 +237,17 @@ export interface TaskPlanRecord {
 
 ### 6.2 本次实现的两个 Host Tool（在 `RunService` 内建默认 bridge，若外部显式传入自定义 bridge 则尊重外部 bridge）
 
-1. **`wb_outcome_report`**
+1. **`workstation_outcome_report`**
    - `parameters` JSON Schema：`required: ['status', 'summary']`；`status` enum `['implemented', 'blocked', 'needs_decision']`；`summary` string(max 4000)；`claimedChangedFiles` string[]；`assumptionsMade` string[]；`remainingRisks` string[]；`testsAgentClaimsToHaveRun` array of `{ command: string, claimedExitCode: number }`。
-   - 调用处理：校验参数（Zod schema 本地定义于 `workbenchd`）→ 通过 `ctx.bindingId` 查 `LocalSessionHost.get(bindingId)` 获取 `taskId`/`runId`（绑定未知则返回 `isError: true`，绝不猜）→ 存入 `RunService.outcomeReports`（按 runId 存最近一次，监督循环 settle 时消费）→ `persistStandaloneDomainEvent('outcome_reported', { taskId, runId, report })` → 返回 `{ content: [{type:'text', text:'Outcome report recorded by Workbench Core.'}], isError: false }`。
+   - 调用处理：校验参数（Zod schema 本地定义于 `workstationd`）→ 通过 `ctx.bindingId` 查 `LocalSessionHost.get(bindingId)` 获取 `taskId`/`runId`（绑定未知则返回 `isError: true`，绝不猜）→ 存入 `RunService.outcomeReports`（按 runId 存最近一次，监督循环 settle 时消费）→ `persistStandaloneDomainEvent('outcome_reported', { taskId, runId, report })` → 返回 `{ content: [{type:'text', text:'Outcome report recorded by Workstation Core.'}], isError: false }`。
    - 注意 Core 完成验收时**不依赖**模型一定调了它（未调用时 `outcomeReport` 为空，照样正常独立验收），它用于交叉核对和给后续 Critic 提供“模型声称改了什么/有什么未验证假设”。
-2. **`wb_hypothesis_record`**
+2. **`workstation_hypothesis_record`**
    - `parameters`：`required: ['statement']`；`statement` string(1..1000)、`status` enum `['proposed','testing','supported','rejected']`（默认 `'proposed'`）。
    - 调用处理：查 `taskId` → `submitKernelCommand({ type: 'hypothesis.record', payload: { taskId, statement, status } })` → 走 Kernel 纯命令、`commitCommand` 落账、`hypothesis_recorded` 事件广播 → 返回成功文本（含生成的 `hypothesisId` 供后续 resolve 引用）。失败（如参数不合法）捕获后返回 `isError: true` 的工具结果，绝不把异常抛穿 `HostCallRouter`。
 
 ---
 
-## 7. Core 独立验收执行器与防作弊基线（`apps/workbenchd/src/autonomy/`）
+## 7. Core 独立验收执行器与防作弊基线（`apps/workstationd/src/autonomy/`）
 
 ### 7.1 `protected-guard.ts`（受保护文件快照与字节级还原）
 
@@ -261,7 +261,7 @@ export interface TaskPlanRecord {
 
 ### 7.2 `acceptance-runner.ts`（用 `JobRunner` 产出 Core 自己的 `jobs` 记录与 exit code）
 
-- 内部持有 `JobRunner`（`spoolDir = path.join(cfg.stateDir, 'job-spool')`，绝不使用默认 `process.cwd()/.workbench-spool` 污染主仓；`killGraceMs = 1500`、`stdioDrainGraceMs = 500`），并用简单计数信号量限制**全 daemon 同时最多 `maxParallelVerifications`（默认 2）个验证命令并发执行**，避免多任务自修复时 CPU 雪崩拖慢事件循环。
+- 内部持有 `JobRunner`（`spoolDir = path.join(cfg.stateDir, 'job-spool')`，绝不使用默认 `process.cwd()/.workstation-spool` 污染主仓；`killGraceMs = 1500`、`stdioDrainGraceMs = 500`），并用简单计数信号量限制**全 daemon 同时最多 `maxParallelVerifications`（默认 2）个验证命令并发执行**，避免多任务自修复时 CPU 雪崩拖慢事件循环。
 - 跟踪活跃 `JobHandle` 集合，`stop()`/`cancelAll()` 在 daemon 停机时取消正在运行的验证子进程组。
 - **命令解析规则（`resolveVerificationPlan`）**：
   1. `spec.metadata?.verifyCommands` 为非空字符串数组 → 每条作为 `['/bin/sh', '-c', cmd]` 执行（用户显式配置的 shell 命令，cwd 强制为任务 worktree）。
@@ -328,8 +328,8 @@ export interface TaskPlanRecord {
 | --- | --- | --- |
 | Kernel 纯域单测（6 项） | `packages/kernel/test/autonomy-kernel.test.ts` | 5 个新命令 happy path；`plan.patch` CAS 版本冲突 `ok:false` 且 state 不变；DAG 环拒绝；写路径/hotspot 自动串行无环且顺序确定；`WorkUnit` 状态机迁移与删单元依赖剪枝；`hypothesis`/`decision` 账本；`KernelState` 序列化向后兼容；`detectStagnation` 四信号与最佳轮次；`fast-check`（80 runs 固定 seed）随机 patch 保证无环、不变量成立、版本号严格 +1 |
 | Policy 纯策略单测（3 项） | `packages/policy/test/triage-protected.test.ts` | `protectedPaths` R0 压过 `writeRoots` auto-allow、写/shell 重定向拒而只读放行、`role` 字段合法；`triageFailure` infra 信号 vs 断言失败区分及 `codeModificationAllowed`；`detectTestTampering` 各模式命中与正常测试不误报 |
-| Workbenchd 集成测试（9 项，workbenchd 共 26 项测试全过） | `apps/workbenchd/test/autonomy-supervision.test.ts` | ① 真 `HostToolBridge` 双工具 `set_host_tools`/`host_tool_call`/`host_tool_result` 往返 → `outcome_reported`/`hypothesis_recorded` 落账、Core `jobs` 行 exit 0、`outcomeCrossCheck.matches=true`、verified `done`；② 受保护测试篡改 sha256 拦截→字节恢复→`paused_human`、0 次自动重试、0 次 Job 执行；③ 非保护路径 `package.json` test script 篡改 diff 前置拦截（命令 0 执行）；④ 人工 `manual` criterion gate 审批后 `criteriaPassed=2` verified `done`；⑤ `actionDigest` 错值拒/对值过/执行前校验；⑥ `steer` 注入不发第二条 prompt；⑦ `auto` 排队合并后续轮完成后才 `done`；⑧ `interrupt` 抑制被中断回合验收且顺序正确；⑨ 隔离 worktree 回滚 treeHash 精确复原与非隔离主 checkout 回滚拒绝 |
-| 自主闭环 E2E（6 场景全过，零 token） | `test-e2e/m0/run-all.mjs`（S1/S3 亦新增 Core 独立验证 `passed` 断言） | **S5 谎报拦截自修复**：首轮 fake 不改代码却通过真 `wb_outcome_report` 声称全过并 settle → Core 独立跑测试失败（账本序列精确断言 `failed` → `passed`）、`outcomeCrossCheck.claimedButNotChanged` 抓到谎报的 `src/calc.js` → 自动发含 `Workbench Core 自动验收未通过` 的修复 prompt（`prompt_seen` 精确为 2 次）→ 修复后 Core 二次验证通过 → `done`、worktree 测试 exit 0、treeHash 一致。**S6 保护篡改拦截**：fake 改源码+篡改受保护测试 → Core 判 `anti_cheat_rejected`、worktree 测试文件 sha256 字节复原、`paused_human`、无自动重试、主 checkout 未变 |
+| Workstationd 集成测试（9 项，workstationd 共 26 项测试全过） | `apps/workstationd/test/autonomy-supervision.test.ts` | ① 真 `HostToolBridge` 双工具 `set_host_tools`/`host_tool_call`/`host_tool_result` 往返 → `outcome_reported`/`hypothesis_recorded` 落账、Core `jobs` 行 exit 0、`outcomeCrossCheck.matches=true`、verified `done`；② 受保护测试篡改 sha256 拦截→字节恢复→`paused_human`、0 次自动重试、0 次 Job 执行；③ 非保护路径 `package.json` test script 篡改 diff 前置拦截（命令 0 执行）；④ 人工 `manual` criterion gate 审批后 `criteriaPassed=2` verified `done`；⑤ `actionDigest` 错值拒/对值过/执行前校验；⑥ `steer` 注入不发第二条 prompt；⑦ `auto` 排队合并后续轮完成后才 `done`；⑧ `interrupt` 抑制被中断回合验收且顺序正确；⑨ 隔离 worktree 回滚 treeHash 精确复原与非隔离主 checkout 回滚拒绝 |
+| 自主闭环 E2E（6 场景全过，零 token） | `test-e2e/m0/run-all.mjs`（S1/S3 亦新增 Core 独立验证 `passed` 断言） | **S5 谎报拦截自修复**：首轮 fake 不改代码却通过真 `workstation_outcome_report` 声称全过并 settle → Core 独立跑测试失败（账本序列精确断言 `failed` → `passed`）、`outcomeCrossCheck.claimedButNotChanged` 抓到谎报的 `src/calc.js` → 自动发含 `Workstation Core 自动验收未通过` 的修复 prompt（`prompt_seen` 精确为 2 次）→ 修复后 Core 二次验证通过 → `done`、worktree 测试 exit 0、treeHash 一致。**S6 保护篡改拦截**：fake 改源码+篡改受保护测试 → Core 判 `anti_cheat_rejected`、worktree 测试文件 sha256 字节复原、`paused_human`、无自动重试、主 checkout 未变 |
 
 ---
 
@@ -374,13 +374,13 @@ export interface AdvisoryConsultPort {
 ### 11.3 移动与多仓并行资源编排（M1 目录池 × M3 设备池）
 
 1. **固定锁获取顺序（全局唯一顺序，防 AB-BA 死锁）**：`任务 writer lease → 目录池槽位租约（FutuClient 槽位） → 模拟器/AVD 设备租约 → 机器级编译 lane 令牌`；任一环节超时/失败按严格逆序释放已持有的上游租约，绝不持上游租约无限等下游。
-2. **一任务一模拟器**：iOS 用 `simctl clone <WB-Template-UDID> wb-task-<short>`（APFS 秒级克隆）避免共享设备 UI 串扰，也不改 bundleId 规避 entitlements/Keychain 问题；Android 用 `M3-DEV-04` 独立端口 AVD 池。复用前按 `M3-DEV-03` L1（卸载 App）/L2（`simctl erase`）/L3（删除克隆）分级清理；租约中断/掉线由 `triageFailure` 判 `infra_env`，**业务源码 diff 必须为 0**。
+2. **一任务一模拟器**：iOS 用 `simctl clone <Workstation-Template-UDID> workstation-task-<short>`（APFS 秒级克隆）避免共享设备 UI 串扰，也不改 bundleId 规避 entitlements/Keychain 问题；Android 用 `M3-DEV-04` 独立端口 AVD 池。复用前按 `M3-DEV-03` L1（卸载 App）/L2（`simctl erase`）/L3（删除克隆）分级清理；租约中断/掉线由 `triageFailure` 判 `infra_env`，**业务源码 diff 必须为 0**。
 3. **机器级编译并发配额**：全量 `xcodebuild` 设机器级并发 lane 上限（按物理内存估算，默认 16GB 内存并发 2），独立 DerivedData 目录隔离；排队期间任务状态显示 `queued_resource` 而非 agent 卡死。
 4. **热点文件与 Merge Train**：`hotspotFiles`（`*.pbxproj`、`Package.resolved`、`Podfile.lock`、`pnpm-lock.yaml`）在计划期已由 Kernel 自动串行化写冲突；多个 WorkUnit 完成后由 integration WorkUnit（kind `'integration'`）在独立集成分支按 DAG 拓扑顺序逐个 merge 并跑 L1 验证，失败只隔离修复对应分支，绝不在主 checkout 手工解冲突。
 
 ### 11.4 Tool Search 渐进披露、Runbook 两段自学习与迁移版本纪律
 
-- **Tool Search（M2 扩 `tool-gateway`）**：工具分 `essential`（常驻 ≤8 个，如 `wb_outcome_report`、`wb_hypothesis_record`）与 `discoverable`（GitLab diff、日志检索、scheme、设备等）——本次 `wb_outcome_report`/`wb_hypothesis_record` 的 `HostToolDefinition` 已显式标 `loadMode: 'essential'`，与 `HostToolBridge` 原生字段对齐；M2 的 MCP 目录工具统一通过 `wb_tool_search` 按需检索注入，并按 `role`（`scout/critic/writer/verifier`）过滤可检索集合。
+- **Tool Search（M2 扩 `tool-gateway`）**：工具分 `essential`（常驻 ≤8 个，如 `workstation_outcome_report`、`workstation_hypothesis_record`）与 `discoverable`（GitLab diff、日志检索、scheme、设备等）——本次 `workstation_outcome_report`/`workstation_hypothesis_record` 的 `HostToolDefinition` 已显式标 `loadMode: 'essential'`，与 `HostToolBridge` 原生字段对齐；M2 的 MCP 目录工具统一通过 `workstation_tool_search` 按需检索注入，并按 `role`（`scout/critic/writer/verifier`）过滤可检索集合。
 - **Runbook 两段自学习（防记忆自毒）**：只在任务 verified-pass 且 CI 绿后从“最后成功路径”（剔除中间失败轮次事件）提炼候选 `RepoRunbook`（绑定 `projectKey`、工具链版本、相关构建文件哈希）；先以 `candidate` 状态写入 Context Store，经后续任务沙箱试跑或验证通过后晋升 `active`；一旦采用后失败率上升自动降级为 `stale` 停用。绝不让单次未验证的模型自我总结直接成为全局高优先指令。
 - **数据库迁移号纪律（长期有效）**：版本 `1`（`001_core.sql`）、`5`（`005_remote.sql`）、`6`（`006_hot_query_indexes.sql`）已在账本/计划中占用，`2/3/4` 分别为 `002_context`/`003_workflow_verification`/`004_forge` 预留。未来新增表/列一律使用 **版本 7 起**的新迁移文件，或并入**该功能归属里程碑已预留的迁移文件**（如 context 相关并入 `002_context.sql`、workflow/verification 相关并入 `003_workflow_verification.sql` 的预留归属任务中实现）；**严禁修改任何已应用迁移文件字节**（checksum 账本校验会拒绝启动）。
 - **Backlog 任务基线纪律**：当前计划基线保持 **154 个任务**（M0 31/31 完成，M1–M5 共 123 个 todo）不变，`package-exports-contract.json` 与 `docs/plan/tasks/*` 生成物不漂移。下一节列出的 M1 薄切片作为**候选补充任务卡草案**冻结在文档中，需要纳入正式 DAG 时由统一变更一次性追加并运行 `validate-and-render.mjs` 重生成基线数字（避免局部修改任务文件造成 154/355/exports 多处基线不一致）。
@@ -392,7 +392,7 @@ export interface AdvisoryConsultPort {
 以下 3 张卡是后续正式 re-baseline 时的精确输入草案（文件路径均已避开现有任务 `files` 与预声明子路径；若跨包导出新增子路径需同步预声明 `package-exports-contract.json`）：
 
 1. **`M1-ACC-01`（最小生产验收切片，`stream: 'verification'`，size M，P0）**
-   - `dependsOn`: `['M0-DMN-01']`（M0 后已落地于 `workbenchd/src/autonomy/*` 的核心部分直接作为其实现基础，此卡用于把实现下沉/归入 M1 正式包或补齐 `ui_flow`/`screenshot` criteria 的 M3 前兼容适配）。
+   - `dependsOn`: `['M0-DMN-01']`（M0 后已落地于 `workstationd/src/autonomy/*` 的核心部分直接作为其实现基础，此卡用于把实现下沉/归入 M1 正式包或补齐 `ui_flow`/`screenshot` criteria 的 M3 前兼容适配）。
    - 内容：正式 `VerificationPort` 契约抽象与 `project-profile` 只读探测精简版；`M3-EVD-01`/`M3-EVD-02`/`M3-PRF-01` 后续在其接口上扩展而非另起接口。
 2. **`M1-HYP-01`（Planner/PlanPatch 工作流接线，`stream: 'orchestration'`，size M，P0）**
    - `dependsOn`: `['M1-CTX-03']`（Kernel `plan.propose`/`plan.patch`/`hypothesis.*` 纯域命令已在本设计落地；此卡负责把 Planner 模型角色产出接入 Kernel 命令，并把 `RejectedApproaches` 不可截断分区接入 `CapsuleCompiler`）。

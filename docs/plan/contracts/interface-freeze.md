@@ -1,8 +1,8 @@
-# Workbench 接口与跨任务契约冻结（Interface Freeze）
+# Workstation 接口与跨任务契约冻结（Interface Freeze）
 
 > **地位**：所有并行任务执行前的共同契约基线。各任务卡 `interfaces` 字段与本文冲突时，**以任务卡 ID 所属流的所有者规则 + 本文全局不变量为准**；发现矛盾不要私自改他人文件，按 `implementation-plan.md` 升级给集成者处理。
 > **配套文档**：
-> - 主架构：[`../../architecture/workbench-architecture.md`](../../architecture/workbench-architecture.md)
+> - 主架构：[`../../architecture/workstation-architecture.md`](../../architecture/workstation-architecture.md)
 > - UI 与 TSP 原生界面设计：[`../../architecture/ui-stack-and-tsp.md`](../../architecture/ui-stack-and-tsp.md)
 > - 执行手册：[`../implementation-plan.md`](../implementation-plan.md)
 > - 本地验证 runbook：[`../runbooks/local-verification-and-spikes.md`](../runbooks/local-verification-and-spikes.md)
@@ -13,15 +13,15 @@
 
 ### 1.1 Workspace 与工具链
 - Node **`>=24.0.0`**（开发基准 Node 24.19，内置 `node:sqlite` 可直接用），包管理 **pnpm**（单一根 `pnpm-lock.yaml`），语言 TypeScript（`strict`, `module: "NodeNext"`, `target: "ES2023"`, `verbatimModuleSyntax: true`, `exactOptionalPropertyTypes: true`）。根 `package.json` 保持 `"type": "module"`。
-- `pnpm-workspace.yaml` 的 `packages` 必须包含三项：`packages/*`、`apps/*`、`clients/*`（`M0-ENG-01` 负责；缺 `clients/*` 会导致 `@wb/tern-plugin` 不被识别为 workspace 包）。
+- `pnpm-workspace.yaml` 的 `packages` 必须包含三项：`packages/*`、`apps/*`、`clients/*`（`M0-ENG-01` 负责；缺 `clients/*` 会导致 `@workstation/tern-plugin` 不被识别为 workspace 包）。
 - 日常开发运行方式：源码运行 `tsx` / `vitest`（通过 `exports` 的 `source` 条件直接读 `.ts`，免先 `tsc` 编译全仓），生产入口 `node dist/...`。
 - **锁文件纪律**：`pnpm-lock.yaml` 不属于任何任务 `files`；任务 worktree 内禁止把 `pnpm-lock.yaml` 的冲突 diff 提交进 merge（详见 `implementation-plan.md` §4.3）。
 
 ### 1.2 `package.json` `exports` 规范（无巨型 barrel）
-每个 `@wb/*` 包（由该包脚手架任务在 `package.json` 中一次性预声明公共子路径）：
+每个 `@workstation/*` 包（由该包脚手架任务在 `package.json` 中一次性预声明公共子路径）：
 ```json
 {
-  "name": "@wb/example",
+  "name": "@workstation/example",
   "type": "module",
   "exports": {
     "./task": {
@@ -32,32 +32,32 @@
   }
 }
 ```
-- **禁止维护巨型 `src/index.ts` barrel** 把所有模块揉在一起导出（避免并行修改同一文件 + 循环依赖 + tree-shaking 失效）；按领域子路径导出（如 `@wb/contracts/task`、`@wb/workspace/tree`）。
-- 跨包 import **只能 import 对方 `exports` 声明的公共子路径**，禁止深链 `@wb/xxx/src/internal/foo.ts`。
+- **禁止维护巨型 `src/index.ts` barrel** 把所有模块揉在一起导出（避免并行修改同一文件 + 循环依赖 + tree-shaking 失效）；按领域子路径导出（如 `@workstation/contracts/task`、`@workstation/workspace/tree`）。
+- 跨包 import **只能 import 对方 `exports` 声明的公共子路径**，禁止深链 `@workstation/xxx/src/internal/foo.ts`。
 - **`package.json` 修改权与预声明 `exports`（关键并行保障）**：
   - 普通并行特性任务**绝不修改任何 `package.json` / `tsconfig.json`**（只往 `src/` 写自己 `files` 声明的新文件）。
-  - 允许改某包 `package.json` 的只有：① 该包的**脚手架创建任务**；② 对该 `package.json` 拥有明确 `files` 所有权的 **`DMN` 组合根链任务**（如 `apps/workbenchd/package.json` 归 `M0-DMN-01`→…→`M5-DMN-01` 有序链，用于追加 workspace `dependencies` 字段，追加时不得删改既有 `exports`）；③ `M5-PRO-01` 给 `packages/protocol/package.json` 加 `ws`（依赖 `M0-PRO-01` 有序）。
+  - 允许改某包 `package.json` 的只有：① 该包的**脚手架创建任务**；② 对该 `package.json` 拥有明确 `files` 所有权的 **`DMN` 组合根链任务**（如 `apps/workstationd/package.json` 归 `M0-DMN-01`→…→`M5-DMN-01` 有序链，用于追加 workspace `dependencies` 字段，追加时不得删改既有 `exports`）；③ `M5-PRO-01` 给 `packages/protocol/package.json` 加 `ws`（依赖 `M0-PRO-01` 有序）。
   - **预声明子路径数据源：`plan/package-exports-contract.json`**（已生成并随计划入库，从全部 154 个任务的显式 `files` 静态提取了 **37 个包的 419 个**非 test 公共子路径（全部包目录均以精确文件声明所有权、零 `/**` 包目录特例），含 `.ts` 与 `.tsx`——包含后续里程碑才创建的 `control/session.ts`、`forge.ts`、`wss-server.ts`、`mission-pane.tsx` 等）。`new-package.mjs` 创建包时自动把该包全部预声明子路径写进 `exports`（`./<sub>` → `{ types:'./dist/<sub>.d.ts', source:'./src/<sub>.ts', default:'./dist/<sub>.js' }`；`.tsx` 源文件对应 `./src/<sub>.tsx` 与 `./dist/<sub>.js` 同理映射，由 `sync-package-exports.mjs` 按实际后缀生成）。
   - 这样既保证 `exports` 是**显式子路径清单（无通配暴露私有实现）**，又保证未来才实现的文件从 scaffold 完成那一刻起就具备合法 exports——后续同包任务只创建对应文件，**永不改 `package.json` 加 exports**。需要手动核对或修复时由 scaffold/`DMN` 任务（仅对 `files` 里拥有的那个包）运行 `node scripts/sync-package-exports.mjs --only <pkgDir>`（只改该包 `package.json` 的 `exports` 字段）；`node scripts/sync-package-exports.mjs --check` 校验当前已存在的包全部符合契约。
-  - **禁止用包级 `/**` 目录所有权绕过 `package.json`/`exports` 预声明**（历史 8 个 `/**` 包已全部展开为精确 `package.json`、`tsconfig.json` 与 `src` 文件清单，由 `scripts/plan/audit-architecture.mjs` 强制检查每个含 TS 源码的目录都有显式 `package.json`/`tsconfig.json` 归属）。各包 `package.json` 的 `name` 与目录映射以 `plan/package-layers.json` 为准（例如 `packages/web-remote` 包名 `@wb/web-remote`、公共入口 `@wb/web-remote/server`；`packages/web-server` 包名 `@wb/web-server`、导出 `./server`/`./routes`/`./auth` 供 M5 复用；`clients/web` 包名为 **`@wb/web-client`**、`private: true` 纯静态浏览器 JS 不产生 Node 子路径 exports）。
+  - **禁止用包级 `/**` 目录所有权绕过 `package.json`/`exports` 预声明**（历史 8 个 `/**` 包已全部展开为精确 `package.json`、`tsconfig.json` 与 `src` 文件清单，由 `scripts/plan/audit-architecture.mjs` 强制检查每个含 TS 源码的目录都有显式 `package.json`/`tsconfig.json` 归属）。各包 `package.json` 的 `name` 与目录映射以 `plan/package-layers.json` 为准（例如 `packages/web-remote` 包名 `@workstation/web-remote`、公共入口 `@workstation/web-remote/server`；`packages/web-server` 包名 `@workstation/web-server`、导出 `./server`/`./routes`/`./auth` 供 M5 复用；`clients/web` 包名为 **`@workstation/web-client`**、`private: true` 纯静态浏览器 JS 不产生 Node 子路径 exports）。
   - 若计划外新增了需要被**其他包** import 的新文件：先由主控集成者把子路径加进 `plan/package-exports-contract.json` 并由合法持有该 `package.json` 的任务同步 `exports`；**同包内部**文件互相 import 不需要走 `exports`，直接用相对路径 `./sub.js` 即可。
 
 - **`source` 条件解析与相对 import 后缀（防 `dist` 未编译报错）**：
   - `tsconfig.base.json` 配 `"customConditions": ["source"]`；根 `vitest.config.ts` 配 `resolve: { conditions: ['source'] }`（均由 `M0-ENG-01` 建立，两个配置缺一不可：否则 `tsc` 或 `vitest` 会走 `default` 指向 `./dist/*.js`，在未提前 build 的干净 worktree 里报模块不存在）。
   - 包内部相对 import 统一写 **`.js` 后缀**（如 `src/a.ts` 中 `import { x } from './b.js'` 指向 `src/b.ts`），符合 `module: "NodeNext"` ESM 规则，`tsc` 编译到 `dist` 后 Node 无需重写路径直接运行。
-  - `apps/workbenchd` 与 `apps/wb` 的 `src/commands/*`、`src/routes/*` 走目录自动发现，未放进 `exports` contract（外部不要跨包深链 commands/routes；入口导出文件如 `composition.ts`、`run-service.ts` 已在 contract 内）。
+  - `apps/workstationd` 与 `apps/workstation` 的 `src/commands/*`、`src/routes/*` 走目录自动发现，未放进 `exports` contract（外部不要跨包深链 commands/routes；入口导出文件如 `composition.ts`、`run-service.ts` 已在 contract 内）。
 
 ### 1.3 分层依赖红线（`scripts/check-import-boundaries.mjs` 检查）
-- `packages/contracts`：**零内部 `@wb/*` 依赖**（只允许 `zod` 与 Node 纯类型/内置模块；绝不 import `@wb/protocol` 或 `@wb/storage`）。
-- `packages/kernel`、`packages/policy`：只依赖 `@wb/contracts` 与纯工具，不 import runtime/IO/子进程模块（TaskKernel 纯函数、零 I/O）。
-- `packages/runtime-*` / `packages/orchestration` / `packages/workflow`：不 import `apps/*`；不反向依赖 `apps/workbenchd`。
-- **跨包并行解耦用结构化 Port（依赖倒置 DIP）**：功能模块 A 需要功能模块 B 的能力但 B 尚未合入（或不希望声明硬包依赖）时，在 A 自己的文件里定义最小结构化接口（如 `GateServicePort`、`TreeHasher`、`ArtifactTransferPort`、`EventLogReader`），构造函数注入；只有该里程碑的 **`DMN` 组合根任务**在 `apps/workbenchd` 里 import 两边具体实现并装配。
+- `packages/contracts`：**零内部 `@workstation/*` 依赖**（只允许 `zod` 与 Node 纯类型/内置模块；绝不 import `@workstation/protocol` 或 `@workstation/storage`）。
+- `packages/kernel`、`packages/policy`：只依赖 `@workstation/contracts` 与纯工具，不 import runtime/IO/子进程模块（TaskKernel 纯函数、零 I/O）。
+- `packages/runtime-*` / `packages/orchestration` / `packages/workflow`：不 import `apps/*`；不反向依赖 `apps/workstationd`。
+- **跨包并行解耦用结构化 Port（依赖倒置 DIP）**：功能模块 A 需要功能模块 B 的能力但 B 尚未合入（或不希望声明硬包依赖）时，在 A 自己的文件里定义最小结构化接口（如 `GateServicePort`、`TreeHasher`、`ArtifactTransferPort`、`EventLogReader`），构造函数注入；只有该里程碑的 **`DMN` 组合根任务**在 `apps/workstationd` 里 import 两边具体实现并装配。
 - 任何 `packages/*` 与 `clients/*` **禁止 import `apps/*` 内部源码**。`clients/web` 浏览器代码连 Node 内置模块也不能在运行路径 import（纯浏览器 `.js` ESM）。
-- **逐包精确层归属唯一数据源：`plan/package-layers.json`**（39 个包/客户端目录 → `npmName`/`layer`/`allowedDependencies` 显式白名单，已验证图无环；供 `scripts/lib/package-map.mjs` 直接读取生成规则，禁止在脚本里另写一套硬编码）：`@wb/contracts` 零内部依赖；`@wb/kernel`/`@wb/policy` 仅依赖 `@wb/contracts`；**`@wb/storage` 仅依赖 `@wb/contracts`**（不依赖 `workspace`/`artifacts`）；`@wb/artifacts` 仅依赖 `@wb/contracts`；`@wb/testkit` 标 `testOnly: true` **只能被测试文件（`test/` 或 `*.test.ts`）import**，生产 `src` 引用即违规；`apps/*` 组合根可 import 内部 `@wb/*` 公共子路径（不得 import `clients/*` 或其他 `apps/*`）；`clients/web` 浏览器运行时零 `@wb` import（路径一致性由静态对齐测试保证）。`node scripts/plan/audit-architecture.mjs` 在计划期检查映射/预声明/归属并在代码实现后自动扫描 `src/**/*.ts` import 白名单。
+- **逐包精确层归属唯一数据源：`plan/package-layers.json`**（39 个包/客户端目录 → `npmName`/`layer`/`allowedDependencies` 显式白名单，已验证图无环；供 `scripts/lib/package-map.mjs` 直接读取生成规则，禁止在脚本里另写一套硬编码）：`@workstation/contracts` 零内部依赖；`@workstation/kernel`/`@workstation/policy` 仅依赖 `@workstation/contracts`；**`@workstation/storage` 仅依赖 `@workstation/contracts`**（不依赖 `workspace`/`artifacts`）；`@workstation/artifacts` 仅依赖 `@workstation/contracts`；`@workstation/testkit` 标 `testOnly: true` **只能被测试文件（`test/` 或 `*.test.ts`）import**，生产 `src` 引用即违规；`apps/*` 组合根可 import 内部 `@workstation/*` 公共子路径（不得 import `clients/*` 或其他 `apps/*`）；`clients/web` 浏览器运行时零 `@wb` import（路径一致性由静态对齐测试保证）。`node scripts/plan/audit-architecture.mjs` 在计划期检查映射/预声明/归属并在代码实现后自动扫描 `src/**/*.ts` import 白名单。
 
 ### 1.4 已分配的核心包名
-- `@wb/contracts`、`@wb/protocol`、`@wb/storage`、`@wb/kernel`、`@wb/policy`、`@wb/artifacts`、`@wb/workspace`、`@wb/context`、`@wb/orchestration`、`@wb/workflow`、`@wb/devices`、`@wb/ui-driver`、`@wb/forge-gitlab` 等（以各任务 `packages` 字段为准）。
-- 应用与客户端：`@wb/workbenchd`（`apps/workbenchd`）、`@wb/wb`（`apps/wb`）、`@wb/workbench-runner`（`apps/workbench-runner`）、`@wb/tern-plugin`（`clients/tern-plugin`）、`@wb/runner-remote`（`packages/runner-remote`）、`@wb/web-remote`（`packages/web-remote`）、`@workbench/web-client`（`clients/web`）、`@wb/tsp-panes`（`packages/tsp-panes`，官方 `@stencil-hq/tern` TSX 原生面板包）；浏览器端包名统一为 **`@wb/web-client`**（`clients/web`，不再使用旧的无 `@wb` 前缀别名）。全量 39 个包目录映射见 `plan/package-layers.json`（`M0-ENG-01.files` 已包含）。
+- `@workstation/contracts`、`@workstation/protocol`、`@workstation/storage`、`@workstation/kernel`、`@workstation/policy`、`@workstation/artifacts`、`@workstation/workspace`、`@workstation/context`、`@workstation/orchestration`、`@workstation/workflow`、`@workstation/devices`、`@workstation/ui-driver`、`@workstation/forge-gitlab` 等（以各任务 `packages` 字段为准）。
+- 应用与客户端：`@workstation/workstationd`（`apps/workstationd`）、`@workstation/workstation`（`apps/workstation`）、`@workstation/workstation-runner`（`apps/workstation-runner`）、`@workstation/tern-plugin`（`clients/tern-plugin`）、`@workstation/runner-remote`（`packages/runner-remote`）、`@workstation/web-remote`（`packages/web-remote`）、`@workstation/web-client`（`clients/web`）、`@workstation/tsp-panes`（`packages/tsp-panes`，官方 `@stencil-hq/tern` TSX 原生面板包）；浏览器端包名统一为 **`@workstation/web-client`**（`clients/web`，不再使用旧的无 `@wb` 前缀别名）。全量 39 个包目录映射见 `plan/package-layers.json`（`M0-ENG-01.files` 已包含）。
 
 ---
 
@@ -68,13 +68,13 @@
 | --- | ---: | --- | --- |
 | `packages/storage/migrations/001_core.sql` | 1 | 计划已预置并通过 `node:sqlite` 实测；`M0-STO-01` 集成校验（禁止改名/重排既有列语义） | **28 张逻辑表/虚拟表**（不含 FTS5 自动创建的 5 张 shadow 表）：`schema_migrations`, `meta`, `command_receipts`, `tasks`, `threads`, `events`, `events_fts` (FTS5), `thread_heads`, `work_units`, `outbox`, `inbox_dedup`, `artifacts`（含 `keep_until` 列）, `artifact_links`, `worktrees`, `checkpoints`, `session_bindings`（含 `workspace_set_id`/`pool_slot_id` 可空外键）, `prompt_deliveries`, `gates`, `jobs`, `managed_processes`，多仓扩展 4 张 `workspace_sets`, `workspace_set_repos`, `changesets`, `changeset_mrs`，以及目录池/互斥/备份扩展 4 张：**`directory_pools`, `pool_slots`, `resource_leases`, `pool_backups`**；另含触发器 **`events_fts_ad`**（`AFTER DELETE ON events` 按 `rowid=old.seq` 同步删除 FTS） |
 | `packages/storage/migrations/002_context.sql` | 2 | **`M1-CTX-01`** | `context_blocks`（UNIQUE(thread_id, kind, version)）、`adr_records`、`hypothesis_records`、`artifact_annotations` 等 Context 域表 |
-| `packages/storage/migrations/003_workflow_verification.sql` | 3 | **`M3-STO-01`**（**独占 M3 全部新增主库 DDL**，其他 M3 任务不得自行新建迁移文件改主库表结构） | `devices`、`device_leases`（含 `fencing_token`、`owned_by_workbench_snapshot`，部分唯一索引保证同设备最多一条 active/releasing 租约）、`verification_evidence`、`review_findings`（UNIQUE(task_id, dedupe_key)）、`workflow_runs`、`workflow_node_attempts`、`workflow_timers`、`workflow_outputs` |
+| `packages/storage/migrations/003_workflow_verification.sql` | 3 | **`M3-STO-01`**（**独占 M3 全部新增主库 DDL**，其他 M3 任务不得自行新建迁移文件改主库表结构） | `devices`、`device_leases`（含 `fencing_token`、`owned_by_workstation_snapshot`，部分唯一索引保证同设备最多一条 active/releasing 租约）、`verification_evidence`、`review_findings`（UNIQUE(task_id, dedupe_key)）、`workflow_runs`、`workflow_node_attempts`、`workflow_timers`、`workflow_outputs` |
 | `packages/storage/migrations/004_forge.sql` | 4 | **`M4-GLB-02`** | `forge_cache(kind, cache_key, head_sha, payload_json, fetched_at, expires_at, PK(kind, cache_key))` 及 M4 域缓存表 |
 | `packages/storage/migrations/005_remote.sql` | 5 | **计划已预置并通过 `node:sqlite` 实测**；**`M5-SEC-02`** 负责集成 `runMigrations` 账本校验与 `migration-005.test.ts`（11 张表结构不改；后续业务任务只写 DML 不改 DDL） | 共 **11 张表**：`principals`、`pairing_invites`、`remote_sessions`、`ws_tickets`、`dpop_replay_proofs`、`webauthn_credentials`、`remote_resource_owners`、`remote_object_grants`、`remote_runners`（status 含 `online/draining/quarantined/offline/reconciling`）、`remote_audit_log`（含 `prev_hash`/`entry_hash` 哈希链列）、`distributed_leases`（供 `M5-SCH-02` 读写）。无 FK 指向 006+ 表，`principals`/`remote_sessions` FK 为 `NO ACTION` 禁止物理删（只能 `revoked_at` 软撤销）；详见 §13.2 |
 
 ### 2.2 迁移与 SQL 编写纪律
 1. **迁移框架行为**（`M0-STO-01`）：按文件名数字升序；每个迁移在单个 `BEGIN IMMEDIATE ... COMMIT` 同步事务中执行并写入 sha256 checksum；已应用版本 checksum 不符或 `min_reader_version` 高于当前版本 → **拒绝启动且绝不删库**；迁移前后跑 `PRAGMA quick_check`；执行迁移连接 `PRAGMA foreign_keys = ON`。
-2. **命名与类型**：表/列 `snake_case`；主键 TEXT（UUIDv7/ULID 等可排序 ID）；时间戳 INTEGER 毫秒；JSON 统一 TEXT 列经 `@wb/storage` 的 `stringifyJson` 编码，**不直接绑定裸 JS 对象为 SQL 参数**；**无外键指向更晚版本迁移才创建的表**（避免跨里程碑打开低版本子集时报错）。
+2. **命名与类型**：表/列 `snake_case`；主键 TEXT（UUIDv7/ULID 等可排序 ID）；时间戳 INTEGER 毫秒；JSON 统一 TEXT 列经 `@workstation/storage` 的 `stringifyJson` 编码，**不直接绑定裸 JS 对象为 SQL 参数**；**无外键指向更晚版本迁移才创建的表**（避免跨里程碑打开低版本子集时报错）。
 3. **严禁业务代码绕过迁移建主库表**：Control 主库新表只能进上述 `00X_*.sql`（**包括 `M5-SCH-02` 的 `distributed_leases`**，禁止在代码里 `CREATE TABLE IF NOT EXISTS` 绕过 checksum 账本）。Runner 进程自己的**独立本地 SQLite 文件**（存 `runner_command_receipts`、`runner_event_spool`）物理上不与 Control DB 同文件，由 `M5-RUN-01` 在 Runner 本地库自建 `CREATE TABLE IF NOT EXISTS` 是允许的例外；**第二个明确例外**是 `M0-LPB-01` 的 `host-lock.ts`：为跨进程/跨主库实例互斥在 `hostLockDir`（本机文件系统）下为每个 `sha256(resourceKey)` 打开的纯锁用途 `<hash>.sqlite` 文件——**只借 SQLite 原生文件锁执行 `BEGIN IMMEDIATE`，不建任何业务表、不存业务数据、绝不 unlink 锁库文件**（业务主库表仍严禁绕过迁移自建）。
 4. **`inTransaction` 同步铁律**：`inTransaction<T>(db, fn: () => T): T` 内 `fn` **禁止返回 Promise / 禁止跨 `await`**（实现检测 `isTransaction` 拒绝嵌套事务、发现 Promise 立即抛错）。所有外部网络/子进程/模型调用必须先完成后进事务、或在事务提交后通过 Outbox 执行。
 
@@ -158,8 +158,8 @@ FRAME_TOO_LARGE, PACK_UNAVAILABLE
    - 所有入口（Tern、ACP Facade、CLI、Web、内部定时器）对 TaskKernel 的写操作收敛到统一 `submit(command)` 入口，事件与投影与 Outbox 在**同一事务**提交（`commitCommand`），重放 `commandId` 且 `payloadHash` 相同返回首次结果、不同抛 `IDEMPOTENCY_CONFLICT`。
    - `resolveGate` 幂等：同一 gate 重复提交**相同** choice 返回原 resolution；提交**不同** choice 返回 `GATE_ALREADY_RESOLVED`（HTTP 409）；默认超时策略 `pause_safe`（暂停等待人工，不擅自选择高危分支）；取消任务批量 cancel 关联 open gates。
 3. **设备租约与防误伤红线**：
-   - `ownedByWorkbench === true` 必须**同时满足**：名称以 `WB-`（iOS 模拟器）或 `wb_`（Android AVD）开头 **且** 存在于本工作台创建的 `devices` 表中。名字像但非本工作台创建的一律 `false`。
-   - 任何 boot/tap/install/shutdown/delete/erase 前必须校验目标 UDID 属于当前持有的租约且 `ownedByWorkbench` 为 true；测试绝不触碰运行前已存在的用户设备（如本机正在运行的 `iPhone 17 Pro Max`）。
+   - `ownedByWorkstation === true` 必须**同时满足**：名称以 `WS-`（iOS 模拟器）或 `ws_`（Android AVD）开头 **且** 存在于本工作台创建的 `devices` 表中。名字像但非本工作台创建的一律 `false`。
+   - 任何 boot/tap/install/shutdown/delete/erase 前必须校验目标 UDID 属于当前持有的租约且 `ownedByWorkstation` 为 true；测试绝不触碰运行前已存在的用户设备（如本机正在运行的 `iPhone 17 Pro Max`）。
    - `DeviceBroker` 每次 acquire 递增 `fencingToken`；心跳过期进入 `reconcile` 先查 owner/Job 引用再标 `releasing`，不盲目擦设备；`baguette heal` 会重启 SpringBoard 杀 App，**只有 infra 恢复器显式判定全局输入失效时才可调用**，普通 `BaguetteDriver` 永不自动调用。
 4. **自主闭环与自修预算**：
    - 验证失败修复循环、CI 自修循环均有**硬 `maxLoops`**（默认交付 GitLab 段 `wait_ci` 为首次 + 最多 3 轮代码修复；infra 失败重试指定 job 不计入代码修复轮数）。
@@ -187,15 +187,15 @@ FRAME_TOO_LARGE, PACK_UNAVAILABLE
 - 契约文件统一遵循 `M0-CON-04` 类型：`ControlMethodSpec { name, request: ZodType, response: ZodType, requiredScope: string, kind: 'query' | 'command' | 'subscription' }`。
 - `WireEnvelope`（`M0-CON-04`）：`{ v: 1, connectionId, epoch, seq, type: 'cmd' | 'res' | 'evt' | 'ack' | 'ping' | 'pong', id?, method?, replyTo?, traceparent?, body }`。`epoch` 在同一服务进程生命周期内不变，进程重启产生新 `epoch`（客户端据此触发 `snapshot_required` 或重新拉快照，见 `M5-PRO-02`）。
 
-### 6.2 `workbenchd` 路由自动发现
-- `apps/workbenchd/src/router-loader.ts`（`M0-DMN-01`）提供 `loadRouteModules(dir)`：**按文件名排序**动态 import 目录内 `.ts`/`.js` 非 test 文件，每个模块必须导出 `export function register(router, ctx): void`。
+### 6.2 `workstationd` 路由自动发现
+- `apps/workstationd/src/router-loader.ts`（`M0-DMN-01`）提供 `loadRouteModules(dir)`：**按文件名排序**动态 import 目录内 `.ts`/`.js` 非 test 文件，每个模块必须导出 `export function register(router, ctx): void`。
 - **`ControlRouter` 唯一注册契约（`router.register(spec, handler)`）**：`router` 实现的 `register(spec, handler)` 是挂载业务 handler 的**唯一合法方式**——router 内部维护 `Map<name, { spec, handler }>`，每次请求严格执行：`CallerScope` 鉴权（缺 `spec.requiredScope` 抛 `POLICY_DENIED`）→ `spec.request.parse`（Zod 失败映射 `-32602` + `INVALID_INPUT`/`INVALID_PARAMS`）→ `handler` → `spec.response.parse`；方法名重复 `register` 立即抛错启动失败。路由文件**禁止绕开 `router.register(spec, handler)` 直接往底层传输挂裸函数**（否则 scope 或 schema 校验会旁路）。
-- **启动方法集一致性自检**：`workbenchd` 启动在所有 `loadRouteModules` 完成后断言 `router.methods()`（排序方法名数组）与 `composeControlSpecs(registry)` 的方法全集**完全相等**（只在一边存在的任何 method 都导致启动失败并打印差异）。因此特性任务创建 `control/<domain>.ts` specs 且本任务不改 `registry.ts` 时，**必须存在显式依赖它的下游 `DMN-01` 把该 specs 组加进 `registry.ts`**（已由 `audit-architecture.mjs` 做 DAG 下游可达检查强制保证）。
-- 文件命名按里程碑/域隔离（`core.ts`、`session.ts`、`gates.ts`、`bridge.ts`、`verify.ts`、`forge.ts`、`capabilities.ts`、`remote.ts`），互不修改他人路由文件；**只有各里程碑 `DMN-01` 任务能改 `apps/workbenchd/src/composition.ts` 与 `apps/workbenchd/package.json`**。
+- **启动方法集一致性自检**：`workstationd` 启动在所有 `loadRouteModules` 完成后断言 `router.methods()`（排序方法名数组）与 `composeControlSpecs(registry)` 的方法全集**完全相等**（只在一边存在的任何 method 都导致启动失败并打印差异）。因此特性任务创建 `control/<domain>.ts` specs 且本任务不改 `registry.ts` 时，**必须存在显式依赖它的下游 `DMN-01` 把该 specs 组加进 `registry.ts`**（已由 `audit-architecture.mjs` 做 DAG 下游可达检查强制保证）。
+- 文件命名按里程碑/域隔离（`core.ts`、`session.ts`、`gates.ts`、`bridge.ts`、`verify.ts`、`forge.ts`、`capabilities.ts`、`remote.ts`），互不修改他人路由文件；**只有各里程碑 `DMN-01` 任务能改 `apps/workstationd/src/composition.ts` 与 `apps/workstationd/package.json`**。
 - `ctx` 扩展向后兼容：后续 `DMN` 往 `ctx` 上新增可选/新增字段时必须保证既有 `core.ts` 等路由解构字段不缺失。冻结组合根注入字段：`M3-DMN-01` 在 `composition.ts` 注入 `ctx.pool`（全局共享的单个 PoolRuntime：LeaseCoordinator + DirectoryPoolBroker + FtcWorkspaceAdapter，**禁止路由文件内各自 new 多实例**）与 `ctx.lifecycle`（生命周期深模块方法集合，供 `routes/data.ts` 调用）。
 
-### 6.3 `wb` CLI 命令自动发现
-- `apps/wb/src/bin.ts`（`M0-CLI-01`）启动时扫描 `apps/wb/src/commands/` 下命令模块，同名命令报错并以非零退出。
+### 6.3 `workstation` CLI 命令自动发现
+- `apps/workstation/src/bin.ts`（`M0-CLI-01`）启动时扫描 `apps/workstation/src/commands/` 下命令模块，同名命令报错并以非零退出。
 - 每个命令文件导出：
   ```ts
   export const command = {
@@ -206,8 +206,8 @@ FRAME_TOO_LARGE, PACK_UNAVAILABLE
   }
   ```
 - `ctx` 约定（`M0-CLI-01`）：`ctx.client` 封装 UDS RPC 与事件订阅；`ctx.json` 为 true 时 **stdout 只输出合法 JSON**，所有进度/诊断日志走 stderr（方便 `jq` 管道与脚本解析）。
-- 子命令（如 `wb remote pair`、`wb runner status`）在各自单文件 `commands/<name>.ts` 内部解析二级子命令（参数 `args._` 或 `cli-kit` 位置参数），**禁止为同一顶层命令拆多个同名 `command.name` 文件**（会触发同名报错）。
-- 特性任务**绝不修改 `apps/wb/src/bin.ts` 或 `apps/wb/package.json`**（除 `M0-CLI-01` 与各里程碑 `DMN-01`）。
+- 子命令（如 `workstation remote pair`、`workstation runner status`）在各自单文件 `commands/<name>.ts` 内部解析二级子命令（参数 `args._` 或 `cli-kit` 位置参数），**禁止为同一顶层命令拆多个同名 `command.name` 文件**（会触发同名报错）。
+- 特性任务**绝不修改 `apps/workstation/src/bin.ts` 或 `apps/workstation/package.json`**（除 `M0-CLI-01` 与各里程碑 `DMN-01`）。
 
 ---
 
@@ -216,7 +216,7 @@ FRAME_TOO_LARGE, PACK_UNAVAILABLE
 完整实测背景见 [`../../architecture/ui-stack-and-tsp.md`](../../architecture/ui-stack-and-tsp.md) §2.1 与 §5。这里冻结可编码契约：
 
 ### 7.1 `plugin.toml`（只归 `M2-PLG-01` 修改，此后任何任务不改）
-- 顶层：`schema = 1`（整数）、`id = "workbench"`、`name = "Workbench"`、`version = "0.1.0"`、`description`、`host = "host.luau"`（只用 `host`，不再写 `service`）、`window = "window.luau"`。
+- 顶层：`schema = 1`（整数）、`id = "workstation"`、`name = "Workstation"`、`version = "0.1.0"`、`description`、`host = "host.luau"`（只用 `host`，不再写 `service`）、`window = "window.luau"`。
 - 唯一 block：`[[blocks]]` → `id = "mission"`、**`title = "Mission Control"`（必填）**、`ui = "main"`。
 - UI entry：`[ui.main]` → `entry = "ui.luau"`、`capabilities = []`（核心数据走 bridge，不靠用户手动开启 `ui.cap` 权限）、`modules = [9 个预声明相对路径]`。
 - 9 个 `modules` 预声明文件（`M2-PLG-01` 创建 stub `return {}` 保证文件存在；stem 唯一，对应关系如下）：
@@ -278,11 +278,11 @@ return {
     wait 200
     key Enter
     wait 500
-    click "button.wb-approve-btn"
+    click "button.workstation-approve-btn"
     wait 500
     shot after-click
     ```
-    实测确认：① `ui.el(key, parentKey, tag)` 在 `mount` 与 `update` 中重复调用是 **keyed upsert**（幂等更新同一 key 节点，`blocks.md` "Updating a leaf keeps its node and interaction state"），因此 `mount`/`update` 可共用同一个幂等 `draw(ui, model)` 函数；② `ui.classes(key, "cls-a cls-b")` 支持空格分隔多 class，渲染进 `layout.json` 的 CSS `path`（如 `section.wb-mission-root.wb-state-clicked`）；③ `click "<CSS selector>"` 是合法 scenario 命令（`harness.md`），点击触发 bundle `event` → `ui.send` → host `event` → `model` 更新全链路真实生效；④ 断言脚本解析 `out/<scenario>/<shot>.layout.json` 的 `elements` 数组，断言存在 `e.path` 含 `div.plugin-mount` 且含目标 class/后缀（如 `wb-state-clicked`）且 `e.visible === true`、`e.rect[2] > 0` 的元素（`layout.json` 元素条目含 `path, rect, visible` 与样式属性，**不含文本字符串字段**，所以不要用文本匹配 `layout.json`）。
+    实测确认：① `ui.el(key, parentKey, tag)` 在 `mount` 与 `update` 中重复调用是 **keyed upsert**（幂等更新同一 key 节点，`blocks.md` "Updating a leaf keeps its node and interaction state"），因此 `mount`/`update` 可共用同一个幂等 `draw(ui, model)` 函数；② `ui.classes(key, "cls-a cls-b")` 支持空格分隔多 class，渲染进 `layout.json` 的 CSS `path`（如 `section.workstation-mission-root.workstation-state-clicked`）；③ `click "<CSS selector>"` 是合法 scenario 命令（`harness.md`），点击触发 bundle `event` → `ui.send` → host `event` → `model` 更新全链路真实生效；④ 断言脚本解析 `out/<scenario>/<shot>.layout.json` 的 `elements` 数组，断言存在 `e.path` 含 `div.plugin-mount` 且含目标 class/后缀（如 `workstation-state-clicked`）且 `e.visible === true`、`e.rect[2] > 0` 的元素（`layout.json` 元素条目含 `path, rect, visible` 与样式属性，**不含文本字符串字段**，所以不要用文本匹配 `layout.json`）。
 
 ---
 
@@ -291,7 +291,7 @@ return {
 ### 8.1 Scope 与身份（2026-12-28 远程安全加严定稿）
 - `REMOTE_SCOPES`（14 项）：保留原 9 项 `gate:read`、`gate:resolve`、`task:read`、`task:submit`、`task:control`、`runner:enroll`、`runner:dispatch`、`admin:pair`、`admin:runner`，新增 5 项 `evidence:read`、`gate:resolve:high`、`task:steer`、`task:interrupt`、`runner:read`。
 - **默认只读基线（安全加严，取代旧默认）**：`DEFAULT_REMOTE_SCOPES = ['gate:read', 'task:read', 'evidence:read']`——新配对/新远程 Web 会话默认**不再**授予 `gate:resolve`。权限判定精确匹配语义 scope 集合（禁 `*`/`all` omnibus scope，不按 role 名分支）；`task:control` 仅作存量兼容别名在鉴权时展开为 `task:steer` + `task:interrupt`，新签发写细粒度 scope；`gate:resolve` 仅允许 `riskClass ∈ {low, medium}` 的 Gate，`riskClass = high` 必须 `gate:resolve:high` **且**近 5 分钟 Passkey UV step-up。
-- 设备密钥：Ed25519（每台主机独立 keypair，SPKI 导出，`fingerprint = sha256(spkiDer)` hex 前 32 字符）；challenge 签名消息固定域分隔串 `wb-auth-v1\n<role>\n<audience>\n<nonce>\n<exp>`；`audience` 用户/设备为 `'workbench-control'`、Runner 为 `'runner:'+runnerId`（跨 audience 拒绝）；challenge 默认且最大有效期 ≤120s 且服务端 nonce 单次消费后作废（防重放）。
+- 设备密钥：Ed25519（每台主机独立 keypair，SPKI 导出，`fingerprint = sha256(spkiDer)` hex 前 32 字符）；challenge 签名消息固定域分隔串 `workstation-auth-v1\n<role>\n<audience>\n<nonce>\n<exp>`；`audience` 用户/设备为 `'workstation-control'`、Runner 为 `'runner:'+runnerId`（跨 audience 拒绝）；challenge 默认且最大有效期 ≤120s 且服务端 nonce 单次消费后作废（防重放）。
 - 私钥只存本机 0600（目录 0700，tmp+fsync+rename）或系统 Keychain，**绝不写日志、绝不入 DB、绝不进 pairing URL、绝不作为 RPC 参数传出**。
 - 邀请码与 Passkey/step-up/撤销传播的完整冻结规则见 **§13.3 / §13.4**。
 
@@ -306,9 +306,9 @@ return {
 | `taskEvidence` | `GET /api/v1/tasks/:id/evidence` | `evidence:read`（含 BOLA 任务归属校验） | 证据元数据与受控访问路径（安全加严：证据含截图/日志，不再只用 `task:read`） |
 | `events` | `GET /api/v1/events` | `task:read` | SSE 流，支持 `Last-Event-ID`/cursor 续传与 15s keepalive |
 
-- 安全头与 cookie（安全加严）：① **M2 本机 `web-server`**（loopback TCP）默认 cookie `wb_session`（`HttpOnly; Path=/; SameSite=Strict`，仅 loopback 本地无 TLS 时无 `Secure`）；② **M5 `web-remote` 生产/HTTPS** 固定为 `__Host-wb_session=<token>; Secure; HttpOnly; Path=/; SameSite=Strict`（无 `Domain`，`__Host-` 前缀防子域 cookie tossing），仅 `allowInsecureLoopbackCookie===true` 且 Host 与 bind 均 loopback 的本地测试才用 `wb_local_session=<token>; HttpOnly; Path=/; SameSite=Strict`（绝不发不带 Secure 的 `__Host-` cookie）；③ 非 GET/HEAD 必须同时满足：`X-CSRF-Token`（sha256 与 DB `csrf_secret_hash` `timingSafeEqual`）+ **`Origin` 必须存在且精确等于 `publicOrigin`/已验证 loopback origin（`Origin: null` 一律 403，缺失 Origin 也 403）** + **`Content-Type: application/json`（否则 415）**；④ 所有响应带完整 CSP（含 `frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`）+ `X-Frame-Options: DENY` + `X-Content-Type-Options: nosniff` + `Referrer-Policy: no-referrer` + `Cache-Control: no-store`（HTTPS 加 HSTS）；⑤ **Host 精确含端口白名单**（防 DNS rebinding，绝不按 `User-Agent` 判断）；⑥ 入口先剥 `X-Forwarded-*`/`Tailscale-*` 等头，仅对 `trustedProxyCidrs`（默认空 `[]`）内直连来源采信转发 IP/scheme，Tailscale 身份头不作认证依据；⑦ CSRF 原始 token 前端存内存/`sessionStorage`，禁 `localStorage`。完整冻结串见 §13.4。
+- 安全头与 cookie（安全加严）：① **M2 本机 `web-server`**（loopback TCP）默认 cookie `workstation_session`（`HttpOnly; Path=/; SameSite=Strict`，仅 loopback 本地无 TLS 时无 `Secure`）；② **M5 `web-remote` 生产/HTTPS** 固定为 `__Host-workstation_session=<token>; Secure; HttpOnly; Path=/; SameSite=Strict`（无 `Domain`，`__Host-` 前缀防子域 cookie tossing），仅 `allowInsecureLoopbackCookie===true` 且 Host 与 bind 均 loopback 的本地测试才用 `workstation_local_session=<token>; HttpOnly; Path=/; SameSite=Strict`（绝不发不带 Secure 的 `__Host-` cookie）；③ 非 GET/HEAD 必须同时满足：`X-CSRF-Token`（sha256 与 DB `csrf_secret_hash` `timingSafeEqual`）+ **`Origin` 必须存在且精确等于 `publicOrigin`/已验证 loopback origin（`Origin: null` 一律 403，缺失 Origin 也 403）** + **`Content-Type: application/json`（否则 415）**；④ 所有响应带完整 CSP（含 `frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`）+ `X-Frame-Options: DENY` + `X-Content-Type-Options: nosniff` + `Referrer-Policy: no-referrer` + `Cache-Control: no-store`（HTTPS 加 HSTS）；⑤ **Host 精确含端口白名单**（防 DNS rebinding，绝不按 `User-Agent` 判断）；⑥ 入口先剥 `X-Forwarded-*`/`Tailscale-*` 等头，仅对 `trustedProxyCidrs`（默认空 `[]`）内直连来源采信转发 IP/scheme，Tailscale 身份头不作认证依据；⑦ CSRF 原始 token 前端存内存/`sessionStorage`，禁 `localStorage`。完整冻结串见 §13.4。
 - 前端 pairing 链接：`https://<host>/#t=<inviteToken>`（token 在 URL **fragment** 而非 query——浏览器不会把 fragment 发给服务器或放进 Referer）；`main.js` 启动第一件事读出 token 后立刻 `history.replaceState(null, '', location.pathname + location.search)` 抹掉地址栏 fragment，再 POST exchange。
-- **前后端单前端与路由同源**：M2 `packages/web-server`（仅暴露 `exchange`/`gates`/`gateResolve`/`tasks` 子集路由）与 M5 `packages/web-remote`（暴露全部已授权路由并叠加 `REMOTE_SCOPES`）**共用同一套零依赖浏览器前端 `clients/web`（`@wb/web-client`）与同一组路径字符串**：`REMOTE_WEB_ROUTES` 在 `M5-SEC-02` 中直接引用/别名 `WEB_API_ROUTES`（7 键名与上表 1:1 一致：`exchange/gates/gateResolve/tasks/taskCreate/taskEvidence/events`），禁止另写一份不同路径。`clients/web/src/api.js` 导出 `WEB_API_PATHS` 字面量对象（浏览器纯 `.js` 不 import `.ts`，由源码静态对齐测试保证 `WEB_API_PATHS` 与 `WEB_API_ROUTES`/`REMOTE_WEB_ROUTES` 路径字符串逐字相等）。**安全专用 7 个端点放在独立常量 `REMOTE_SECURITY_ROUTES`**（见 §13.5），不加入 `WEB_API_ROUTES`/`REMOTE_WEB_ROUTES`/`WEB_API_PATHS` 以免破坏 7 键集合相等断言；若前端安全面板调用，另导出 `WEB_SECURITY_PATHS` 单独核对。`packages/web-server` 与 `packages/web-remote` 均通过白名单静态托管 `clients/web`（不内嵌 HTML/JS 字符串）并复用 `@wb/web-server/auth` 的 cookie/CSRF/fragment exchange 实现。
+- **前后端单前端与路由同源**：M2 `packages/web-server`（仅暴露 `exchange`/`gates`/`gateResolve`/`tasks` 子集路由）与 M5 `packages/web-remote`（暴露全部已授权路由并叠加 `REMOTE_SCOPES`）**共用同一套零依赖浏览器前端 `clients/web`（`@workstation/web-client`）与同一组路径字符串**：`REMOTE_WEB_ROUTES` 在 `M5-SEC-02` 中直接引用/别名 `WEB_API_ROUTES`（7 键名与上表 1:1 一致：`exchange/gates/gateResolve/tasks/taskCreate/taskEvidence/events`），禁止另写一份不同路径。`clients/web/src/api.js` 导出 `WEB_API_PATHS` 字面量对象（浏览器纯 `.js` 不 import `.ts`，由源码静态对齐测试保证 `WEB_API_PATHS` 与 `WEB_API_ROUTES`/`REMOTE_WEB_ROUTES` 路径字符串逐字相等）。**安全专用 7 个端点放在独立常量 `REMOTE_SECURITY_ROUTES`**（见 §13.5），不加入 `WEB_API_ROUTES`/`REMOTE_WEB_ROUTES`/`WEB_API_PATHS` 以免破坏 7 键集合相等断言；若前端安全面板调用，另导出 `WEB_SECURITY_PATHS` 单独核对。`packages/web-server` 与 `packages/web-remote` 均通过白名单静态托管 `clients/web`（不内嵌 HTML/JS 字符串）并复用 `@workstation/web-server/auth` 的 cookie/CSRF/fragment exchange 实现。
 
 ### 8.3 远程 Runner 与放置/租约不变量
 - **出站连接**：Runner 只发起出站 WSS 连接（穿越 NAT，不开公网入站端口），TLS 证书校验必须开启（测试自签 CA 显式传 `ca`，严禁 `rejectUnauthorized:false` 或 `NODE_TLS_REJECT_UNAUTHORIZED=0`）。
@@ -317,7 +317,7 @@ return {
 - **放置安全**：`PlacementRequirement.allowLocalFallback` **默认 `false`**；远端指定平台（如 `ios` + `darwin`）无可用 Runner 时排队或明确报错，**绝不静默回退到本机执行**。`quarantined`/`draining`/`offline`/`reconciling` 状态 Runner 不被分配新任务。
 - **quarantine 非破坏原则**：设备/Runner 失联进入 quarantine 只停止派新任务、把 in-flight 标 `interrupted_unknown`（不盲目重跑同 prompt 导致双跑）；**quarantine 动作集合不包含 kill 远端进程或擦除设备**。
 - **Auth-gateway 凭证隔离**：Runner 的 omp `models.yml` 只拿到短期 per-binding gateway token，真实上游 API Key 只存在于 gateway 进程内存（`credentialProvider` 注入）；网关转发前剥离客户端 `Authorization`/`x-api-key`/`cookie` 再注入真实凭证，且绝不把真实 key 回显在响应或日志里；硬预算/模型白名单/客户端断开 abort 上游流必须在网关层强制。安全加严（§13.8）：`upstreamBaseUrl` 只取 Runner 本地受信配置，禁客户端 `baseUrl`/`x-base-url`/`apiBase` 参数或 header 覆盖；origin 精确白名单 + 固定路径白名单（拒 `//` 绝对路径与绝对形式 request-target）+ 跨 origin redirect 不跟随；上游错误/流式 chunk 做真 key 子串扫描替换 `[REDACTED]`。
-- **Runner 双向零信任补充（冻结细则见 §13.8）**：Runner 只接受 `aud === 'runner:'+ownRunnerId` 凭证（拒 `aud='workbench-control'` 用户 token passthrough）；Runner 本地执行白名单 `RUNNER_ALLOWED_METHODS`（6 个 `session.*`）+ 不可被远端关闭的本地 PolicyEngine + `realpath` 限制在本地 `allowedProjectRoots` 内（路径段边界比较，禁字符串 `startsWith`）；spawn 子进程 env 剔除 `SSH_AUTH_SOCK`/`SSH_AGENT_PID`/`NODE_OPTIONS`/`GIT_CONFIG_*`/`LD_PRELOAD`/`DYLD_*` 等；所有 git 命令固定带 `-c core.hooksPath=/dev/null -c protocol.ext.allow=never -c protocol.file.allow=user` + `GIT_TERMINAL_PROMPT=0`；SSH 引导强制 `ForwardAgent=no`、token 走 0600 `--enroll-token-file` 不进 argv。
+- **Runner 双向零信任补充（冻结细则见 §13.8）**：Runner 只接受 `aud === 'runner:'+ownRunnerId` 凭证（拒 `aud='workstation-control'` 用户 token passthrough）；Runner 本地执行白名单 `RUNNER_ALLOWED_METHODS`（6 个 `session.*`）+ 不可被远端关闭的本地 PolicyEngine + `realpath` 限制在本地 `allowedProjectRoots` 内（路径段边界比较，禁字符串 `startsWith`）；spawn 子进程 env 剔除 `SSH_AUTH_SOCK`/`SSH_AGENT_PID`/`NODE_OPTIONS`/`GIT_CONFIG_*`/`LD_PRELOAD`/`DYLD_*` 等；所有 git 命令固定带 `-c core.hooksPath=/dev/null -c protocol.ext.allow=never -c protocol.file.allow=user` + `GIT_TERMINAL_PROMPT=0`；SSH 引导强制 `ForwardAgent=no`、token 走 0600 `--enroll-token-file` 不进 argv。
 
 ---
 
@@ -327,24 +327,24 @@ return {
 
 - **上层只面向 `WorkspaceSet`**：`{ id, workspaceRoot, modeSummary, repos: BoundRepo[], computeSnapshot(), release() }`；单仓是其 `repos.length === 1` 的特例，底层沿用 `M0-WSM-01` worktree 基础能力。每个仓的隔离模式独立为 `BoundRepo.mode ∈ 'worktree' | 'reflink' | 'in-place' | 'pool'`（允许一个多仓工程内 worktree 与 reflink **混合使用**；`pool` 表示仓位于已申领的目录池槽位内，其 `release` 走槽位两阶段回收而非删目录）。
 - **相对布局保持硬规则**：多仓 worktree 聚合时，每个仓的隔离目录必须是 `<任务隔离根>/<repo.relPath>`，**`relPath` 与原工程完全一致**，保证跨仓相对路径源码引用（`../kmp-shared`、Podfile `:path`）指向隔离副本而不串回用户主目录。`relPath` 禁绝对路径与 `..`（DB `UNIQUE(workspace_set_id, rel_path)` 兜底）。
-- **分支与基线**：worktree 初始 `git worktree add --detach <dir> <baseSha>`；仅在有提交时建 `wb/<taskSlug>` 分支。`includeBaselineChanges`（默认 true）通过只读导出 `git diff --binary HEAD`（含 staged+unstaged）+ 非忽略 untracked 文件在任务创建时刻**冻结叠加**到隔离副本（超大小阈值文件记入 skipped 清单）；冻结后用户原目录后续改动不影响任务，任务改动不污染原目录。
+- **分支与基线**：worktree 初始 `git worktree add --detach <dir> <baseSha>`；仅在有提交时建 `workstation/<taskSlug>` 分支。`includeBaselineChanges`（默认 true）通过只读导出 `git diff --binary HEAD`（含 staged+unstaged）+ 非忽略 untracked 文件在任务创建时刻**冻结叠加**到隔离副本（超大小阈值文件记入 skipped 清单）；冻结后用户原目录后续改动不影响任务，任务改动不污染原目录。
 - **`.git` 指针安全红线（CoW 快照专用）**：`reflink-snapshot`（macOS `cp -Rc` / Linux `cp -a --reflink=auto`）只允许复制 `.git` 为**目录**的普通独立 clone；若 `.git` 是含 `gitdir: ...` 的指针文件（外部 worktree/submodule 链接），**禁止裸 `cp` 导致两个目录共用外部 gitdir/index**——必须回退到为该仓建独立 `git worktree` 或显式重建独立 gitdir。非 CoW 文件系统超过默认 8GB 阈值默认拒绝复制。
 - **临时 index 算 treeHash**：计算 per-repo `treeHash` 一律使用环境变量 `GIT_INDEX_FILE=<临时文件>`（`read-tree` + `add -A` + `write-tree` 后删临时文件），**绝不修改仓内真实 `.git/index`**（测试断言字节不变）。
 - **多仓代码指纹与 Evidence stale 粒度**：`compositeHash = sha256(按 repoId 排序拼接 "<repoId>\\0<treeHash>\\n")`；`EvidenceScope` 支持 `{ kind: "composite" }`（跨仓联调证据，任一相关仓变即 stale）与 `{ kind: "repos", repoIds: [...] }`（单仓内部测试证据只在该仓 `perRepo` hash 变化时 stale）。
-- **原地逃生门 `in-place-locked`**：仅在 `.workbench.yml` 显式配置时启用；通过 `LeaseCoordinator`（`M0-LPB-01`）写 `resource_leases`（`kind='in-place'`、`canonical_path=realpath`）获取独占租约（占用中或路径重叠时报 `WORKTREE_BUSY`），**与目录池槽位共享同一套 realpath 祖先重叠互斥**；启动前创建 `refs/workbench/backup/<task>/<ts>` 备份 ref、`git bundle` 与 CAS patch。**全工作台代码禁止 `git reset --hard`、`git clean`（任何形式）、`git checkout -- .` 丢弃用户文件**。
+- **原地逃生门 `in-place-locked`**：仅在 `.workstation.yml` 显式配置时启用；通过 `LeaseCoordinator`（`M0-LPB-01`）写 `resource_leases`（`kind='in-place'`、`canonical_path=realpath`）获取独占租约（占用中或路径重叠时报 `WORKTREE_BUSY`），**与目录池槽位共享同一套 realpath 祖先重叠互斥**；启动前创建 `refs/workstation/backup/<task>/<ts>` 备份 ref、`git bundle` 与 CAS patch。**全工作台代码禁止 `git reset --hard`、`git clean`（任何形式）、`git checkout -- .` 丢弃用户文件**。
 - **探测只读**：`RepoInventory` 识别 `single-git / multi-git / submodules / repo-manifest / plain`；不跟随 symlink 逃逸 rootDir；`.repo` manifest XML 只读解析 `<project>`，绝不执行 `repo sync`。
 
 ### 9.2 `ChangeSet` 跨仓交付契约（对应 `M4-CHS-01`）
 
-- 每个 ChangeSet 有统一 `branchSlug`（各仓任务分支同名 `wb/<branchSlug>`）；**只为 `hasChanges === true` 的仓**生成 commit、安全 push 并调用既有 `ForgeProvider.createOrUpdateDraftMr` 幂等创建/更新 Draft MR（`changeset_mrs` 上 `UNIQUE(changeset_id, repo_id)` 防重）。
-- **多 MR 链接矩阵**：在每个 MR 描述内以隐藏 HTML marker `<!-- wb-changeset:<changesetId> -->` 段维护关联 MR 链接、各仓 head 短 sha、CI 状态与拓扑建议合并顺序（原位替换 marker 段，保留用户正文，绝不刷屏追加第二条）。**绝不自动 merge 任何 MR**。
+- 每个 ChangeSet 有统一 `branchSlug`（各仓任务分支同名 `workstation/<branchSlug>`）；**只为 `hasChanges === true` 的仓**生成 commit、安全 push 并调用既有 `ForgeProvider.createOrUpdateDraftMr` 幂等创建/更新 Draft MR（`changeset_mrs` 上 `UNIQUE(changeset_id, repo_id)` 防重）。
+- **多 MR 链接矩阵**：在每个 MR 描述内以隐藏 HTML marker `<!-- workstation-changeset:<changesetId> -->` 段维护关联 MR 链接、各仓 head 短 sha、CI 状态与拓扑建议合并顺序（原位替换 marker 段，保留用户正文，绝不刷屏追加第二条）。**绝不自动 merge 任何 MR**。
 - **聚合 CI 与定向自修**：每个 MR 按其精确 `headSha` 跟踪 pipeline（远端 `sha` 变了则旧 pipeline `superseded`）；`all_green` 要求所有 MR 最新 `headSha` 全绿。某仓代码失败时修复在共享的多仓 `WorkspaceSet` 内进行，但只给该失败仓新 commit/push（未变已绿仓不重新 push、其绿 pipeline 保持有效不重跑）；代码自修硬上限 ≤3 轮，infra 失败只 retry 指定 job 不计代码修复轮数。
 
 ### 9.3 TSP TSX 原生面板契约（对应 `M2-TSP-01`、`M2-TSP-02`、`M2-TSP-03`）
 
 - 官方包：`@stencil-hq/tern` 固定 **`"1.0.6"`**（npm latest 已核实、与 Tern 1.0.6 对齐，零运行时依赖）；在 `packages/tsp-panes/tsconfig.json` 内配 `"jsx": "react-jsx", "jsxImportSource": "@stencil-hq/tern"`（不改根 `tsconfig.base.json`）。TS 调用真实 SDK 前必须只读核对安装包 `dist/*.d.ts` 的真实 `OpenOptions`/`Session`/`props` 类型签名。
 - `startTspPane` 在 `connect()` 返回 `null`（非 Tern 环境）时返回 `null` 由调用方文本降级，不抛未捕获异常；捕获重复 key `ViewError` 走错误回调。视图遵循 `design.md`：head row + 至多 4 格 `<stats>` + underline `<tabs>` + 单视图全宽 `<table>`（恰好 1 个 grow 列、数字列 `align:'end'` 与 `mono`、`priority` 合理）+ 选中对象 `card` + dock key legend；四态（loading `<skeleton>` / empty `<empty>` / error / success）齐全；不写自定义外观 CSS。
-- 进程入口：`wb pane open --kind mission|cockpit|changeset`（`apps/wb/src/commands/pane.ts` 自动发现）（`--kind` 在 M2 为 `mission|cockpit|changeset`，由有序后续任务 `M3-LPB-01` 在 `apps/wb/src/commands/pane.ts` 中扩展加入 `pool` 并新建 `packages/tsp-panes/src/pool-pane.tsx`/`pool-view-model.ts`）与 Luau 模块 `clients/tern-plugin/window/open-cockpit.luau`（由 `M2-PLG-05` 在 `window.luau` 中接入注册，走 `tern new tab`/`tern split` 安全 argv 数组，禁止 shell 拼接）。
+- 进程入口：`workstation pane open --kind mission|cockpit|changeset`（`apps/workstation/src/commands/pane.ts` 自动发现）（`--kind` 在 M2 为 `mission|cockpit|changeset`，由有序后续任务 `M3-LPB-01` 在 `apps/workstation/src/commands/pane.ts` 中扩展加入 `pool` 并新建 `packages/tsp-panes/src/pool-pane.tsx`/`pool-view-model.ts`）与 Luau 模块 `clients/tern-plugin/window/open-cockpit.luau`（由 `M2-PLG-05` 在 `window.luau` 中接入注册，走 `tern new tab`/`tern split` 安全 argv 数组，禁止 shell 拼接）。
 
 ---
 
@@ -361,7 +361,7 @@ return {
 ### 10.2 目录池准入与槽位状态机
 
 - 状态枚举（`PoolSlotState`，DB CHECK 同步）：`'admission_pending' | 'available' | 'reserved' | 'active' | 'releasing' | 'quarantined' | 'disabled'`。
-- **导入默认不准入**：`importPool` / `wb pool import` 落库一律 `state='admission_pending', enabled=0`；`PoolSelector.ownership` 默认 `'dedicated'`——**只有 `state='available' AND enabled=1 AND drain_after_release=0` 且 ownership 满足 selector 的槽位可申领**（`borrowed` 槽位必须显式 `ownership: 'borrowed' | 'any'` 才进入候选）。任何情况下池耗尽只返回 `WORKTREE_BUSY` + `reasonCode: 'pool_exhausted'`（或按 `maxWaitMs` 有界排队），**绝不回退去抢未准入/`borrowed` 用户目录**。
+- **导入默认不准入**：`importPool` / `workstation pool import` 落库一律 `state='admission_pending', enabled=0`；`PoolSelector.ownership` 默认 `'dedicated'`——**只有 `state='available' AND enabled=1 AND drain_after_release=0` 且 ownership 满足 selector 的槽位可申领**（`borrowed` 槽位必须显式 `ownership: 'borrowed' | 'any'` 才进入候选）。任何情况下池耗尽只返回 `WORKTREE_BUSY` + `reasonCode: 'pool_exhausted'`（或按 `maxWaitMs` 有界排队），**绝不回退去抢未准入/`borrowed` 用户目录**。
 - 物理槽位约束：`canonical_path = fs.realpathSync.native` 全局唯一；同池任意两槽位 `canonical_path` 互不包含（组件边界判断）；槽位向上祖先目录不得存在 `.futuclient-root`（否则报 `foreign_workspace_root_ancestor`）；`.futuclient-root` 本身必须 `lstat` 普通文件非 symlink。
 - 状态转换原子性：`available → reserved` 用条件 UPDATE CAS（`WHERE id=? AND state='available' AND enabled=1 AND drain_after_release=0` 影响行数=1）并在同事务 `fencing_generation += 1`、写 `reserved`；随后的子进程准备（`ftc switch`/脚本）**必须在 DB 写事务外执行**，成功后置 `active` 并写 `current_lease_id`。
 
@@ -375,13 +375,13 @@ return {
 ### 10.4 `LeaseCoordinator` 四层互斥硬契约（`M0-LPB-01`）
 
 - **L1 主库 `resource_leases`**：多资源 `acquire` 在单个 `BEGIN IMMEDIATE` 同步事务内 all-or-nothing 插入（事务内只做 SQL，禁止子进程/网络/`await`）；依赖 `resource_leases_active_key_unique`（`WHERE released_at IS NULL`）保证同 `resource_key` 最多一条活跃租约；`fencing_token` 按 `resource_key` 取 `MAX+1` 单调递增；`assertValid()` 在清理/还原前核对未释放且 token 一致，不符抛 `STALE_GENERATION`（`reasonCode: fencing_token_mismatch`）。**TTL 过期绝不直接抢断活进程租约**。
-- **L2 宿主锁库（`host-lock.ts`）**：`<hostLockDir>/<sha256(resourceKey)>.sqlite`（`hostLockDir` 默认 `~/.workbench/host-locks` 0700，必须本机文件系统禁 NFS/SMB），连接设 `PRAGMA busy_timeout = 0` 后执行 `BEGIN IMMEDIATE` 并**持有事务与连接到租约结束**；任一锁遇 `SQLITE_BUSY` 立即逆序 `ROLLBACK` 释放已抢到的全部锁，不在事件循环 sleep 自旋（配合调用方外部有界排队重试）。
+- **L2 宿主锁库（`host-lock.ts`）**：`<hostLockDir>/<sha256(resourceKey)>.sqlite`（`hostLockDir` 默认 `~/.workstation/host-locks` 0700，必须本机文件系统禁 NFS/SMB），连接设 `PRAGMA busy_timeout = 0` 后执行 `BEGIN IMMEDIATE` 并**持有事务与连接到租约结束**；任一锁遇 `SQLITE_BUSY` 立即逆序 `ROLLBACK` 释放已抢到的全部锁，不在事件循环 sleep 自旋（配合调用方外部有界排队重试）。
   - 加锁顺序：先把本次全部 `requests` 按 `resourceKey` 字典序排序去重 → 按序非阻塞抢宿主锁 → 全拿到后再进主库事务写租约。释放顺序：主库事务标 `released` 提交 → 释放宿主锁。
   - **锁库文件终身保留绝不 unlink**（进程退出由 OS 释放 fcntl 锁，无陈旧锁问题；unlink 会让两个进程锁不同 inode 导致互斥失效）。
 - **L3 `realpath` 祖先重叠互斥**：`canonicalRealpath` 一律 `fs.realpathSync.native`（不存在即抛 `INVALID_INPUT`，不 fallback 字符串拼接）。包含/重叠判定必须用 `path.relative(parent, child)` 且满足 `rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel))` 的**路径分量边界**比较（`/Git/FutuClient1` 与 `/Git/FutuClient10` 不互斥）。在主库 `BEGIN IMMEDIATE` 事务内对所有 `released_at IS NULL AND canonical_path IS NOT NULL` 的 `dir-slot | project-root | in-place` 租约做两两 `pathsOverlap` 检查；`in-place-locked`（`M3-WSM-01`）**必须使用本接口**，禁止写 `worktrees` 表不存在的 `mode`/`released_at` 列。`git worktree add/remove` 等共享 `.git` common dir 元数据写须外加短时 `git-common-meta` 租约（命令完成即放）。
 - **L4 进程/编译/设备/`ftc` 全局状态**：
   - 清理只停 `managed_processes` 与 `lease.meta` 记录的本租约进程/PGID，杀前核对 `process_start_token`（PID 复用防护），先 SIGTERM 宽限后 SIGKILL；**禁 `pkill`/`killall`/按端口杀进程**。
-  - 重型编译经 `build-permit` 信号量（`resource_key = 'build-permit:heavy:' + i`，`i ∈ [0, N)`，N 默认 2）非阻塞试槽占位；模拟器设备经既有 `DeviceBroker`（`device_leases`）租约，只用 `ownedByWorkbench` 设备。
+  - 重型编译经 `build-permit` 信号量（`resource_key = 'build-permit:heavy:' + i`，`i ∈ [0, N)`，N 默认 2）非阻塞试槽占位；模拟器设备经既有 `DeviceBroker`（`device_leases`）租约，只用 `ownedByWorkstation` 设备。
   - 跨资源固定获取顺序：**池槽位/`dir-slot` 租约 → `build-permit` → `DeviceBroker` 设备租约**；释放严格逆序，中途异常已拿资源 `finally` 全部释放不泄漏。
 
 ### 10.5 `ftc` 原生机制与脚本引导红线（`M1-LPB-02`）
@@ -393,27 +393,27 @@ return {
   - 切已有分支优先 `switch`（恢复登记范围参数以运行时 `ftc switch --help` 实测为准，`--all` 须 help 确认存在才传），**执行前必须完成 `git bundle` 备份**（稳定版切换可能移动分支指针，stash 保不住未推送 commit）；执行后核验各子仓分支与模块范围而非只看根仓。
   - `add` 默认会发布 `config/branch` → 未显式授权 `allowRemoteConfigPublish`（或确认 local-only 参数）抛 `remote_publish_unauthorized`；**严禁把 `create` 当补模块命令**。
   - `create` 定义完整范围且默认建远端分支+发布分支配置 → 仅用于显式授权的新需求分支；`local-only` 时仅当运行时 help 确认支持才加 `--no-push`，不支持则拒绝执行，绝不带远端副作用硬跑。
-  - `merge` 不自动 `--force` 丢 `config/branch` 本地提交；冲突保留现场开 Gate，`merge --continue` 按原范围恢复。`ftc push` **永不自动执行**（只能由用户显式发布 Gate 触发；自动代码交付走 ChangeSet 只为 `hasChanges` 仓推 `wb/*` 分支建 Draft MR，不自动 merge）。
+  - `merge` 不自动 `--force` 丢 `config/branch` 本地提交；冲突保留现场开 Gate，`merge --continue` 按原范围恢复。`ftc push` **永不自动执行**（只能由用户显式发布 Gate 触发；自动代码交付走 ChangeSet 只为 `hasChanges` 仓推 `workstation/*` 分支建 Draft MR，不自动 merge）。
   - `~/.ftc/settings.yaml` 等用户级个人偏好默认禁止在池任务中写（抛 `ftc_personal_config_write_denied`），确需写须持 `ftc-user-config` 全局租约并备份恢复原值；`~/.ftc/repositories` 与 `projects/registry.json` 交给 `ftc` 原生 flock 自管，代码不手改。
   - 具体 flag 一律经 `ftc-help-cache.ts` 读取当前 `--help` 探测确认后再拼 argv，不盲传未核实参数。
 
 ### 10.6 零破坏备份还原与脚本沙箱红线（`M1-LPB-01` / `M1-LPB-02`）
 
 - **槽内 `gitCommonDir` 红线**：槽内每个 git 仓 `git rev-parse --git-common-dir` realpath 必须位于槽 `canonical_path` 内；若为指向槽外仓库的 worktree gitdir 指针，立即拒绝清理并 `quarantined`（`gitdir_outside_slot`），保护外部仓库索引/HEAD。
-- **备份先行且可验证（按需增量 bundle）**：释放/覆盖性切换前逐仓先只读 `git rev-list HEAD --not --remotes`——**无未推送 commit 的仓不打 bundle**（`needsBundle=false` 记 commit sha 与基线，未提交修改由 patch 保护）；**有未推送 commit 的仓只打增量 bundle**（`git bundle create <tmp> HEAD --not --remotes`）并 `git bundle verify` 通过，manifest 记录 `prerequisiteShas[]`（恢复前先验证前提基线对象在本地存在），连同 `git diff --binary HEAD`、非忽略 untracked 清单与内容归档（超阈值文件记入 `skippedUnarchived`）写入 CAS（`@wb/artifacts`），写 `pool_backups` 行并**同事务写 `artifact_links`（`owner_kind="pool_backup"`）防 CAS GC 误回收**。备份未成功绝不执行还原清理（直接 `quarantined`）。
+- **备份先行且可验证（按需增量 bundle）**：释放/覆盖性切换前逐仓先只读 `git rev-list HEAD --not --remotes`——**无未推送 commit 的仓不打 bundle**（`needsBundle=false` 记 commit sha 与基线，未提交修改由 patch 保护）；**有未推送 commit 的仓只打增量 bundle**（`git bundle create <tmp> HEAD --not --remotes`）并 `git bundle verify` 通过，manifest 记录 `prerequisiteShas[]`（恢复前先验证前提基线对象在本地存在），连同 `git diff --binary HEAD`、非忽略 untracked 清单与内容归档（超阈值文件记入 `skippedUnarchived`）写入 CAS（`@workstation/artifacts`），写 `pool_backups` 行并**同事务写 `artifact_links`（`owner_kind="pool_backup"`）防 CAS GC 误回收**。备份未成功绝不执行还原清理（直接 `quarantined`）。
 - **零破坏还原方式**（静态扫描 `M1-LPB-01` src 文件禁含 `reset --hard`、`git clean`、`checkout -- .` 字符串；verify/代码禁递归强删清场）：
   1. 当前存在未归档新增 untracked（含 `skippedUnarchived` 或 staged 重置后新增的未归档文件）→ **不删**，转 `quarantined`（`unarchived_untracked`）。
   2. tracked 恢复只针对相对 baseline 有差异且已备份的路径清单，用 `git restore --source=<baselineCommit> --worktree --pathspec-from-file=- --pathspec-file-nul`（stdin NUL 分隔路径，或经临时 index 校验后的 `checkout-index --stdin -z` 等价实现）逐路径恢复，不全仓强覆盖。
   3. 只 unlink `archived=true` 且当前内容 sha256 与归档记录一致的非目录文件（`lstat` 检查、父目录 realpath 在仓内），空目录仅非递归 `rmdirSync`（`ENOTEMPTY` 即停）。**保留 `.gitignore` 忽略的 `Pods/`、`build/`、`.gradle/` 等热编译缓存**。
-  4. index 对齐用 `git read-tree <baselineCommit>`（执行前确认无活进程持 `.git/index.lock`）；HEAD 用 `git switch --detach <baselineSha>` 回槽位基线；`wb/*` 分支 ref 保留不删（不执行 `git branch -D` 删分支）。
+  4. index 对齐用 `git read-tree <baselineCommit>`（执行前确认无活进程持 `.git/index.lock`）；HEAD 用 `git switch --detach <baselineSha>` 回槽位基线；`workstation/*` 分支 ref 保留不删（不执行 `git branch -D` 删分支）。
 - **健康门禁**：逐仓临时 index 算 treeHash == baseline treeHash + HEAD 符合基线 + 无本租约存活进程（start token 核对）+ 无外部构建锁冲突（`processProbe` seam）+ 无 pending `auto_stash` + 磁盘余量达标，全过才走 §10.3 原子提交。
 - **`ScriptBootstrapAdapter`**：脚本路径 realpath 在槽内（绝对路径须在 `allowedExternalScripts` 白名单）+ `sha256` 实时核对（不符抛 `script_sha256_mismatch` 不执行）+ 拒 `sh -c`/`bash -c` 字符串拼接 + `cwd` 组件边界在槽内 + 最小 env 白名单（不整包继承宿主 env）+ `detached` 独立 pgid 并登记 `managed_processes`（pid/pgid/start token）；超时/非零退出/取消 → 核对 start token 后只杀本 pgid，**槽位一律转 `quarantined`（`bootstrap_script_failed`）绝不直接还池**；退出码 0 后还须核验 `.futuclient-root` 与子仓 git 有效且 `gitCommonDir` 在槽内。
 
 ### 10.7 `M3-LPB-01` 控制面与 CLI 文件归属（自动发现，不改中心文件）
 
 - `packages/contracts/src/control/pool.ts`（`M3-LPB-01` 独有）：导出 `poolControlSpecs`，类型为 `ControlMethodSpec` 集合：`pool.list`、`pool.import`、`pool.admit`、`pool.disable`、`pool.drain`、`pool.reconcile`、`pool.inspect`。**不改 `control/registry.ts`**（由路由直接挂载 specs，避免与 `DMN-01` 链争用文件）。
-- `apps/workbenchd/src/routes/pool.ts`（`M3-LPB-01` 独有）：必须导出 `export function register(router, ctx): void` 供 `router-loader.ts` 自动发现；对 `poolControlSpecs` 每项调用 **`router.register(spec, handler)`**，handler 调用组合根注入的 **`ctx.pool`**（由 `M3-DMN-01` 在 `composition.ts` 创建的全局唯一 PoolRuntime，本文件不改 `composition.ts`、不自建多实例）；池 TSX 面板 UI 文件（`pool-pane.tsx`/`pool-view-model.ts`）也在 `M3-LPB-01.files` 内显式归属。
-- `apps/wb/src/commands/pool.ts`（`M3-LPB-01` 独有）：导出 `command = { name: 'pool', summary, flags, run }` 供 `bin.ts` 自动发现；二级子命令 `list/import/admit/drain/undrain/disable/quarantine/reconcile/inspect` 在文件内解析；`ctx.json` 为 true 时 stdout 只输出合法 JSON。**不改 `bin.ts` 或任何 `package.json`**（新增 `./pool`、`./control/pool` 等 13 个池/工作区子路径已预声明；此后数据管理扩展再增 4 个 `lifecycle/*` 子路径，`pool-pane` 等 UI 子路径也已预声明；全量预声明总数为 **37 个包 419 个子路径**，以 `plan/package-exports-contract.json` 为准）。
+- `apps/workstationd/src/routes/pool.ts`（`M3-LPB-01` 独有）：必须导出 `export function register(router, ctx): void` 供 `router-loader.ts` 自动发现；对 `poolControlSpecs` 每项调用 **`router.register(spec, handler)`**，handler 调用组合根注入的 **`ctx.pool`**（由 `M3-DMN-01` 在 `composition.ts` 创建的全局唯一 PoolRuntime，本文件不改 `composition.ts`、不自建多实例）；池 TSX 面板 UI 文件（`pool-pane.tsx`/`pool-view-model.ts`）也在 `M3-LPB-01.files` 内显式归属。
+- `apps/workstation/src/commands/pool.ts`（`M3-LPB-01` 独有）：导出 `command = { name: 'pool', summary, flags, run }` 供 `bin.ts` 自动发现；二级子命令 `list/import/admit/drain/undrain/disable/quarantine/reconcile/inspect` 在文件内解析；`ctx.json` 为 true 时 stdout 只输出合法 JSON。**不改 `bin.ts` 或任何 `package.json`**（新增 `./pool`、`./control/pool` 等 13 个池/工作区子路径已预声明；此后数据管理扩展再增 4 个 `lifecycle/*` 子路径，`pool-pane` 等 UI 子路径也已预声明；全量预声明总数为 **37 个包 419 个子路径**，以 `plan/package-exports-contract.json` 为准）。
 
 ---
 
@@ -438,8 +438,8 @@ return {
 
 - **引用收口铁律**：任何业务字段/JSON 里保存了需保留的 CAS sha256，就必须在同一事务写对应 `artifact_links` 行（如 `jobs.stdout_sha256`/`stderr_sha256` 更新同事务写 `('job', job.id)` links；`events` 的 `artifactRefs` 与 `outbox` 的 `artifactRefs` 同事务写 `event`/`outbox` links）。outbox 到达终态时不立即解 link（保留至终态 TTL 清理时同事务解 links 再删行），防止刚完成回执引用的产物被提前回收。
 - **`owner_kind` 冻结全集与自动反查映射**：内置 9 个单列主键映射（写 `artifact_links` 必须校验 owner_kind 合法）：`task→tasks(id)`、`work_unit→work_units(id)`、`event→events(event_id)`、`outbox→outbox(id)`、`job→jobs(id)`、`session_binding→session_bindings(id)`、`pool_backup→pool_backups(id)`、`workspace_set→workspace_sets(id)`、`checkpoint→checkpoints(id)`。后续迁移表（如 003 的 `evidence→verification_evidence(id)`）通过 GC 注册映射扩展且**宿主表在 `sqlite_master` 存在时**才纳入自动对账。未注册 owner_kind 或宿主表尚未迁移者在对账时**一律跳过保留，绝不盲删其 links**。
-- **`M0-STO-02` 不依赖 `@wb/artifacts`**：`artifact_links` 在 `001_core.sql` 归 storage 所有，`M0-STO-02` 在写 event/outbox 的同一事务内直接用参数化 SQL（owner_kind 固定字面量 `'event'`/`'outbox'`，与上表冻结常量一致）写 links，保持 `M0-STO-02` 与 `M0-ART-01` 可并行、不拉长关键路径。
-- **GC 只认 `artifact_links` + `keep_until` + `graceMs`**：默认 `graceMs = 900000`（15 分钟，下限 1 分钟）；禁止在 GC 中 `LIKE '%sha%'` 扫业务 JSON 或依赖 `ref_count`（`workbench-architecture.md` 两处“引用计数”旧文案已统一修正为可达性链接）。孤儿 link 对账用 `NOT EXISTS` 小批短事务只删孤儿 link 行。
+- **`M0-STO-02` 不依赖 `@workstation/artifacts`**：`artifact_links` 在 `001_core.sql` 归 storage 所有，`M0-STO-02` 在写 event/outbox 的同一事务内直接用参数化 SQL（owner_kind 固定字面量 `'event'`/`'outbox'`，与上表冻结常量一致）写 links，保持 `M0-STO-02` 与 `M0-ART-01` 可并行、不拉长关键路径。
+- **GC 只认 `artifact_links` + `keep_until` + `graceMs`**：默认 `graceMs = 900000`（15 分钟，下限 1 分钟）；禁止在 GC 中 `LIKE '%sha%'` 扫业务 JSON 或依赖 `ref_count`（`workstation-architecture.md` 两处“引用计数”旧文案已统一修正为可达性链接）。孤儿 link 对账用 `NOT EXISTS` 小批短事务只删孤儿 link 行。
 - **可逆文件隔离流程（禁止未 COMMIT 先 unlink）**：① 候选查询（无 link 且 `keep_until` 已过/NULL 且 `created_at < now - graceMs`）→ ② 先将文件同卷原子 `rename` 到 `<casRoot>/.gc-trash/<sha>` → ③ 开 `BEGIN IMMEDIATE` 短事务 `DELETE FROM artifacts WHERE sha256=?`：若并发新 link 触发外键 NO ACTION 失败或其他异常 → `ROLLBACK` 并把 trash 文件 **rename 回原路径**（计 restored）；只有 **COMMIT 成功后**才 `unlink` trash 文件 → ④ 启动时 `recoverGcTrash()` 按“DB 有行→rename 还原、DB 无行→unlink trash”自愈（覆盖四格崩溃矩阵，见专篇 §5.4）。CAS 目录 0700、所有文件 0600。
 - 池滚动备份默认 `rollingTtlMs = 7d`、每槽位保留最近 `rollingKeepCount = 3` 份，解 links 后标 `pool_backups.cleaned_at` 并保留 manifest sha 审计；`pinned` 备份与 **`quarantined` 槽位的最新一份恢复备份**不被自动清理；`pool.inspect` 必须如实输出 `blobAvailable: cleanedAt === null`（已回收 blob 的备份显示不可直接恢复，不谎称可恢复）。
 
@@ -463,8 +463,8 @@ return {
 
 ### 11.6 文件归属与分层红线（`M1-DLC-01`）
 
-- `M1-DLC-01`（size **L**，4 WU）独有 **9 个新文件**：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts`、`packages/storage/test/{lifecycle-retention,backup-restore}.test.ts`，以及控制面三件套 `packages/contracts/src/control/data.ts`（`dataControlSpecs`：`data.status/sweep/archive/backup/verifyRestore/purge`）、`apps/workbenchd/src/routes/data.ts`（导出 `register(router, ctx)` 用 `router.register(spec, handler)` 注册、调 `ctx.lifecycle`）、`apps/wb/src/commands/data.ts`（导出 `command.name = "data"`，子命令 `status/sweep/archive/backup/verify-restore/purge`，走 UDS RPC 不直连 DB，`purge` 必须带 `--yes`）。**不改任何 `package.json`、迁移 SQL、`control/registry.ts`、`composition.ts`、`bin.ts`**；`dataControlSpecs` 由 `M3-DMN-01`（显式依赖 `M1-DLC-01`）合入 `registry.ts` 并通过启动方法集一致性自检。
-- **依赖方向红线**：`@wb/storage` 源码不得 import `@wb/workspace` 或 `@wb/artifacts`（pool 滚动保留 SQL 在 storage 内基于 `pool_backups` 表实现，解 links 通过构造函数注入的 `unlinkOwnerInTx` 端口回调由组装层接入）。池专篇 §11.2 任务统计按本轮总账更新为 154。
+- `M1-DLC-01`（size **L**，4 WU）独有 **9 个新文件**：`packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts`、`packages/storage/test/{lifecycle-retention,backup-restore}.test.ts`，以及控制面三件套 `packages/contracts/src/control/data.ts`（`dataControlSpecs`：`data.status/sweep/archive/backup/verifyRestore/purge`）、`apps/workstationd/src/routes/data.ts`（导出 `register(router, ctx)` 用 `router.register(spec, handler)` 注册、调 `ctx.lifecycle`）、`apps/workstation/src/commands/data.ts`（导出 `command.name = "data"`，子命令 `status/sweep/archive/backup/verify-restore/purge`，走 UDS RPC 不直连 DB，`purge` 必须带 `--yes`）。**不改任何 `package.json`、迁移 SQL、`control/registry.ts`、`composition.ts`、`bin.ts`**；`dataControlSpecs` 由 `M3-DMN-01`（显式依赖 `M1-DLC-01`）合入 `registry.ts` 并通过启动方法集一致性自检。
+- **依赖方向红线**：`@workstation/storage` 源码不得 import `@workstation/workspace` 或 `@workstation/artifacts`（pool 滚动保留 SQL 在 storage 内基于 `pool_backups` 表实现，解 links 通过构造函数注入的 `unlinkOwnerInTx` 端口回调由组装层接入）。池专篇 §11.2 任务统计按本轮总账更新为 154。
 
 ---
 
@@ -476,12 +476,12 @@ return {
 
 | 接缝 | 唯一冻结结论 | 机器保障 |
 | --- | --- | --- |
-| 仓库配置文件命名与 Schema | 唯一文件 **`.workbench.yml`**（仓库根）+ 唯一私有覆盖 `~/.workbench/projects/<hash>/project.yaml`。顶层放 `ProjectWorkspaceSpec` 字段，`ProjectProfile` 放可选顶层 **`profile`** mapping 段；M0 `M0-WSM-02` 白名单放行并原样透传 `profile`，M3 `M3-PRF-01`（`merge.ts`）Zod 校验合并；禁静默降级 `in-place-locked`；发现旧无点前缀配置名报错提示迁移 | `audit-architecture.mjs` 旧读取指令正则 + `M3-PRF-01`/`M0-WSM-02` 测试 |
-| 包 `package.json` / `tsconfig.json` / `exports` 归属 | 全 Backlog **0 个包级 `/**` 目录所有权特例**；每个含 TS 源码的包目录都有任务显式持有 `package.json` 与 `tsconfig.json`；预声明契约覆盖 **37 包 / 419 子路径**（`clients/web` 为纯浏览器 `.js` 无 TS 子路径） | `audit-architecture.mjs` 逐包检查 + 跨包 `@wb/*/...` 子路径引用 ⊆ 预声明契约 + 生成物一致性 |
-| 池面板与 `data.*` 控制面落地 | 池 UI 落地为 **TSX TSP 面板** `packages/tsp-panes/src/pool-pane.tsx` + 纯函数 `pool-view-model.ts`（归 `M3-LPB-01`），`wb pane open --kind pool` 由 `M3-LPB-01` 在 `apps/wb/src/commands/pane.ts` 扩展（显式 `dependsOn` `M2-TSP-03`）。`data.*` RPC specs/`routes/data.ts`/`wb data` CLI 归 `M1-DLC-01`；`poolControlSpecs` 与 `dataControlSpecs` 由 `M3-DMN-01`（显式 `dependsOn` 二者）合入 `registry.ts` 并在 `composition.ts` 注入 `ctx.pool`/`ctx.lifecycle` | `audit-architecture.mjs` UI 设计稿归属表 + Control specs 下游 `registry.ts` 可达检查 |
+| 仓库配置文件命名与 Schema | 唯一文件 **`.workstation.yml`**（仓库根）+ 唯一私有覆盖 `~/.workstation/projects/<hash>/project.yaml`。顶层放 `ProjectWorkspaceSpec` 字段，`ProjectProfile` 放可选顶层 **`profile`** mapping 段；M0 `M0-WSM-02` 白名单放行并原样透传 `profile`，M3 `M3-PRF-01`（`merge.ts`）Zod 校验合并；禁静默降级 `in-place-locked`；发现旧无点前缀配置名报错提示迁移 | `audit-architecture.mjs` 旧读取指令正则 + `M3-PRF-01`/`M0-WSM-02` 测试 |
+| 包 `package.json` / `tsconfig.json` / `exports` 归属 | 全 Backlog **0 个包级 `/**` 目录所有权特例**；每个含 TS 源码的包目录都有任务显式持有 `package.json` 与 `tsconfig.json`；预声明契约覆盖 **37 包 / 419 子路径**（`clients/web` 为纯浏览器 `.js` 无 TS 子路径） | `audit-architecture.mjs` 逐包检查 + 跨包 `@workstation/*/...` 子路径引用 ⊆ 预声明契约 + 生成物一致性 |
+| 池面板与 `data.*` 控制面落地 | 池 UI 落地为 **TSX TSP 面板** `packages/tsp-panes/src/pool-pane.tsx` + 纯函数 `pool-view-model.ts`（归 `M3-LPB-01`），`workstation pane open --kind pool` 由 `M3-LPB-01` 在 `apps/workstation/src/commands/pane.ts` 扩展（显式 `dependsOn` `M2-TSP-03`）。`data.*` RPC specs/`routes/data.ts`/`workstation data` CLI 归 `M1-DLC-01`；`poolControlSpecs` 与 `dataControlSpecs` 由 `M3-DMN-01`（显式 `dependsOn` 二者）合入 `registry.ts` 并在 `composition.ts` 注入 `ctx.pool`/`ctx.lifecycle` | `audit-architecture.mjs` UI 设计稿归属表 + Control specs 下游 `registry.ts` 可达检查 |
 | RPC 鉴权与路由表单一性 | 唯一注册入口 **`router.register(spec, handler)`**（强制 requiredScope 鉴权 → request Zod → handler → response Zod + 重名抛错）；启动断言 `router.methods()` 与 `registry` 方法全集完全相等 | `M0-DMN-01`/`M0-CON-04` 接口冻结 + 契约测试 |
-| Web 审批前端与 API 路径 | 唯一零依赖纯 `.js` ESM 前端 **`clients/web`（`@wb/web-client`）**，无 React/Vite；唯一路径字面量源 **`WEB_API_ROUTES`**（`M0-CON-04` `control/core.ts`），`REMOTE_WEB_ROUTES` 为其别名；M2 `web-server` 与 M5 `web-remote` 共用同一 `clients/web` 静态托管和 `@wb/web-server/auth` 认证助手 | `M2-WEB-01`/`M5-WUI-01`/`M5-WAP-01` parity 测试 + 主文档选型表冻结 |
-| 包名与层映射 | 任务 `packages` 字段只准填 `plan/package-layers.json` 中的 `npmName`（全部 `@wb/*`，含 `@wb/web-client`）或根包 `@workbench/root`；层规则只认 `plan/package-layers.json`；Rust sidecar 帧协议唯一格式为 **4 字节 LE 长度 + UTF-8 JSON（≤16 MiB，大文件传路径）**；目录树无旧的独立 sidecar-client 包目录 | `audit-architecture.mjs` 包名白名单、层 DAG 无环、源码 import 扫描与主文档残留标记检查 |
+| Web 审批前端与 API 路径 | 唯一零依赖纯 `.js` ESM 前端 **`clients/web`（`@workstation/web-client`）**，无 React/Vite；唯一路径字面量源 **`WEB_API_ROUTES`**（`M0-CON-04` `control/core.ts`），`REMOTE_WEB_ROUTES` 为其别名；M2 `web-server` 与 M5 `web-remote` 共用同一 `clients/web` 静态托管和 `@workstation/web-server/auth` 认证助手 | `M2-WEB-01`/`M5-WUI-01`/`M5-WAP-01` parity 测试 + 主文档选型表冻结 |
+| 包名与层映射 | 任务 `packages` 字段只准填 `plan/package-layers.json` 中的 `npmName`（全部 `@workstation/*`，含 `@workstation/web-client`）或根包 `@workstation/root`；层规则只认 `plan/package-layers.json`；Rust sidecar 帧协议唯一格式为 **4 字节 LE 长度 + UTF-8 JSON（≤16 MiB，大文件传路径）**；目录树无旧的独立 sidecar-client 包目录 | `audit-architecture.mjs` 包名白名单、层 DAG 无环、源码 import 扫描与主文档残留标记检查 |
 
 ### 12.2 索引与查询零全表扫（已落入预置 `001_core.sql` 并实测）
 
@@ -492,7 +492,7 @@ return {
 
 ### 12.3 主线程同步数据库纪律与 SLO 统一
 
-- **单写者进程**：主库 `workbench.db` 只由 `workbenchd` 读写打开；`wb` CLI 与外部工具只走 UDS RPC（不直连写主库）。
+- **单写者进程**：主库 `workstation.db` 只由 `workstationd` 读写打开；`workstation` CLI 与外部工具只走 UDS RPC（不直连写主库）。
 - **锁等待不卡事件循环**：主库 `busy_timeout = 100`（`M0-STO-01` 与 Runner 本地库 `M5-RUN-01` 同样从 5000 改为 **100**）——进程内写天然单线程串行，跨连接短暂锁在 100ms 内失败交由调用方异步 `setTimeout` 退避重试，禁止主线程在 SQLite busy handler 里睡 5 秒。
 - **SLO 统一**：主线程常规单命令事务 **p95 ≤ 3ms、p99 ≤ 10ms**（CI 硬门槛 p95 ≤ 5ms 防机器噪声误杀，目标按 p95 ≤ 3ms 优化）；慢事务 >10ms 自动记日志；本机实测基线（events+FTS+head+outbox 同事务）p50=0.07ms / p95=0.12ms / p99=1.47ms。
 - **FTS 与 worker**：打开库设 FTS `automerge = 2` 减小前台合并块，worker 定期增量 merge；**`DatabaseSync` 实例禁止跨 `worker_thread` 传递共享**——每个 worker 必须以 DB 路径自行 `new DatabaseSync(path)` 独立开连接；checkpoint 连接不持长读快照。单事务内 event 写入 ≤500 条，单条 outbox 内联 payload ≤256 KiB（超限存 CAS 并写 links）。
@@ -502,7 +502,7 @@ return {
 
 - **订阅缓冲硬上限**：单 UDS/WSS 订阅连接待推送缓冲上限 **2,000 事件或 4 MiB**（先到为准），慢消费者超限发送 `snapshot_required` 并断开/清理该订阅缓冲（`M0-DMN-01` 与 `M5-PRO-02` 强制实现测试）。
 - **Outbox 退避与上限**：可重试失败 `not_before` 指数退避（1s→2s→…→**60s 封顶**）；单 lane `pending` >5,000 告警（不阻塞独立 cancel/control lane）。
-- **守护进程自监控与过载熔断**：周期采集 event-loop lag、RSS、打开 FD、活跃 binding/Job、未应答 pending RPC 数并在 `wb doctor` 输出；当 **pending RPC >5,000** 或持续 event-loop lag p99 >500ms 进入过载保护：拒新 session/新任务（`INFRA_ERROR` + `reasonCode: "daemon_overloaded"` + `retryable: true`），**cancel/control 命令始终放行**。agent 子进程退出 reject 全部 pending Promise 并清理未响应请求表。
+- **守护进程自监控与过载熔断**：周期采集 event-loop lag、RSS、打开 FD、活跃 binding/Job、未应答 pending RPC 数并在 `workstation doctor` 输出；当 **pending RPC >5,000** 或持续 event-loop lag p99 >500ms 进入过载保护：拒新 session/新任务（`INFRA_ERROR` + `reasonCode: "daemon_overloaded"` + `retryable: true`），**cancel/control 命令始终放行**。agent 子进程退出 reject 全部 pending Promise 并清理未响应请求表。
 - **逻辑表外慢增长项**：`checkpoints` 改每任务单链头 ref（`M0-WSM-01`）后，`checkpoints` 表行与 git 隐藏链头 ref 仅对“活跃任务、被证据引用或 pinned”长期保留；终态超 90d 且无引用的链删单条链头 ref（CAS 保护不碰并发）供 `git gc` 回收。
 
 ### 12.5 池释放与增量 bundle 性能冻结
@@ -520,7 +520,7 @@ return {
 
 ## 13. 远程控制安全冻结契约（安全第一，2026-12-28 定稿）
 
-> 本节与 §8 共同构成 M5 远程与本机 TCP Web 安全的**最高冻结契约**；若旧文字与本节冲突（例如旧默认 scope 含 `gate:resolve`、旧 cookie 名 `wb_session` 用于 M5 生产、旧 evidence 只需 `task:read`），**以本节与已更新后的 §8 为准**。
+> 本节与 §8 共同构成 M5 远程与本机 TCP Web 安全的**最高冻结契约**；若旧文字与本节冲突（例如旧默认 scope 含 `gate:resolve`、旧 cookie 名 `workstation_session` 用于 M5 生产、旧 evidence 只需 `task:read`），**以本节与已更新后的 §8 为准**。
 > 完整论证、威胁模型、STRIDE/攻击树与代码示例见 [`../../architecture/remote-security-architecture.md`](../../architecture/remote-security-architecture.md)（C1–C12 控制编号一致）；一手证据见 [`../../research/remote-security-and-control-research.md`](../../research/remote-security-and-control-research.md)；运维应急与离线校验脚本见 [`../runbooks/remote-security-operations.md`](../runbooks/remote-security-operations.md)。
 > **真实 Backlog 基线**：**154 个任务 / 355 WU（`S/M/L = 9 / 117 / 28`）**，全局关键路径 **53 WU（18 任务，链不变）**；预声明 exports 契约 **37 个包 / 419 个子路径**；`audit-architecture.mjs` 检查 001+005 共 39 张逻辑表与 **24 条 SQL `EXPLAIN QUERY PLAN` 零全表扫（001 12 + 005 8 + 006 热查询 4）**。
 
@@ -556,7 +556,7 @@ export function assertSecureRemoteExposure(config: {
 
 判定顺序固定：① `tailscaleMode === 'funnel'` → 抛 `FUNNEL_FORBIDDEN`；② `unixSocketPath` 非空（UDS）→ 允许 `local-owner`（外层强制父目录 0700、socket 0600）；③ TCP 且 `authMode === 'none'` → 抛 `INSECURE_EXPOSURE_REFUSED`（loopback TCP 也不豁免）；④ `tailscaleMode === 'serve'` 要求 `publicOrigin` 为 `https://` 且不豁免任何 session 校验；⑤ `bindHost` 非 loopback 或 `publicOrigin` host 非 loopback → 必须有 `tls`（`minVersion: 'TLSv1.3'`）或（非空 `trustedProxyCidrs` + `https://` `publicOrigin`），且 `publicOrigin` 必须 `https://`（仅纯 loopback 且 `allowInsecureLoopbackCookie === true` 例外）。
 
-默认值冻结：`web-remote` 默认不启动（需 `remote.enabled: true` 或 `WB_REMOTE_WEB_ENABLED=1`）；默认 `bindHost='127.0.0.1'`、`tailscaleMode='off'`、`trustedProxyCidrs=[]`、`authMode='pair-invite'`（推荐配 WebAuthn 后开启 Passkey）。
+默认值冻结：`web-remote` 默认不启动（需 `remote.enabled: true` 或 `WORKSTATION_REMOTE_WEB_ENABLED=1`）；默认 `bindHost='127.0.0.1'`、`tailscaleMode='off'`、`trustedProxyCidrs=[]`、`authMode='pair-invite'`（推荐配 WebAuthn 后开启 Passkey）。
 
 ### 13.2 `005_remote.sql` 11 张表与迁移纪律
 
@@ -593,7 +593,7 @@ UPDATE pairing_invites
   在同一 `BEGIN IMMEDIATE` 事务内先校验创建者 `principals.revoked_at IS NULL` 且 `invite.default_scopes_json` 每个 scope 仍 ⊆ 创建者当前 `scopes_json`（创建者被撤销或降权时未消费邀请同步失效）；`session/exchange` 另拒 `default_scopes_json` 含 `runner:enroll` 的 Runner 专用邀请。
   所有失败统一抛 `INVITE_INVALID_OR_EXPIRED`（HTTP 401 相同响应体），未知 token 做 dummy sha256 防计时枚举。消费与建 principal/session 同事务提交或回滚。
 - **Web `session/exchange` 结果**：session token `randomBytes(32)`（DB 只存 sha256）；新 session scopes = `invite.default_scopes_json`（未显式指定时为 `DEFAULT_REMOTE_SCOPES`）∩ 邀请允许范围，**绝不读 exchange body 里的 scopes**（body schema 只有 `{ token }`）；session 绝对 TTL ≤ 8h、idle TTL ≤ 15min（纯只读 session 可配 idle ≤ 1h）；节流更新 `last_seen_at`/`idle_expires_at`（距上次 >30s 才写库）。
-- **设备 Ed25519 challenge**：签名串 `wb-auth-v1\n<role>\n<audience>\n<nonce>\n<exp>`；`role` ∈ `control-device | runner | human-browser`；`audience` ∈ `'workbench-control'` 或 `'runner:'+runnerId`；`ttlMs` ≤ `120_000`；nonce 为 32B 随机，服务端缓存原子删除保证单次使用。
+- **设备 Ed25519 challenge**：签名串 `workstation-auth-v1\n<role>\n<audience>\n<nonce>\n<exp>`；`role` ∈ `control-device | runner | human-browser`；`audience` ∈ `'workstation-control'` 或 `'runner:'+runnerId`；`ttlMs` ≤ `120_000`；nonce 为 32B 随机，服务端缓存原子删除保证单次使用。
 - **WebAuthn**：`@simplewebauthn/server@14.2.1`；`rpID` 纯域名无端口/scheme，`expectedOrigins` 精确 origin 字符串全等（禁通配/startsWith）；challenge 由服务端生成并按 `challengeKey`（绑 session+purpose）存储，TTL ≤ `120_000`ms，`finish*` 原子取出即删；注册校验 `origin`/`rpIdHash`/`UP`（`attestationType: 'none'` 默认）；step-up 强制 `userVerification: 'required'`（UV=1）。**`signCount` 防克隆**：`signCount > 0 || newCounter > 0` 时必须 `newCounter > signCount`，否则拒绝并立即把该 `credential_id` 行 `revoked_at` 置位 + 写 `riskClass:'high'` 审计；两者皆 0 允许并记录。绑定新 Passkey（`webauthn/register/options` 与 `verify`）对非 `uds-owner` 远程请求强制要求已有近 5min UV step-up 或本机 owner 批准。
 
 ### 13.4 C2 HTTP/浏览器安全矩阵与限流封禁冻结表
@@ -601,9 +601,9 @@ UPDATE pairing_invites
 - **中间件固定顺序**：剥伪造头（`X-Forwarded-*`/`Forwarded`/`X-Real-IP`/`Tailscale-*`，仅 `remoteAddress ∈ trustedProxyCidrs` 时采信代理 IP/scheme，`trustedProxyCidrs` 默认 `[]`）→ **Host 精确含端口白名单**（`Host` 单值、小写归一、缺省端口按 scheme 补齐后与 `allowedHosts` 全等比对，禁后缀匹配，缺失或不符 400/403 + `Connection: close`）→ 限流/封禁检查 → session 有效性（`revoked_at IS NULL`、`expires_at > now`、`idle_expires_at > now`、`principals.revoked_at IS NULL`、`session.authz_version = principals.authz_version`）→ 非 GET/HEAD 强制 `Origin` 存在且精确等于期望 origin（拒 `null`、拒缺失；有 `Sec-Fetch-Site` 时 `cross-site` 拒）→ 除 `exchange` 外强制 `X-CSRF-Token` 哈希 `timingSafeEqual` 比对与 mutation `Idempotency-Key`（长度 8..128，服务端键 `sha256(principalId + ':' + key)`）→ 非 GET/HEAD 强制 `Content-Type` media type 精确为 `application/json`（否则 415）→ body ≤ 256KiB（超出 413 并断 socket）→ DPoP/step-up → scope + 动态 payload scope → BOLA/BOPLA → handler → 审计。
 - **公开免 session 路径白名单**：仅静态公开登录资源（`/`、`index.html`、`styles.css`、白名单 `/src/*.js`）与 `POST /api/v1/session/exchange`；其余 `/api/v1/*` 全部要求有效 session。
 - **Cookie 精确串**：
-  - 生产/HTTPS：`__Host-wb_session=<token>; Secure; HttpOnly; Path=/; SameSite=Strict`（禁 `Domain`）。
-  - 仅 `allowInsecureLoopbackCookie===true` 且 loopback 本地测试：`wb_local_session=<token>; HttpOnly; Path=/; SameSite=Strict`（绝不输出无 `Secure` 的 `__Host-` cookie）。
-  - M2 本机 `web-server` loopback 默认：`wb_session=<token>; HttpOnly; Path=/; SameSite=Strict`。`buildSessionCookie` 遇 `__Host-` 前缀强制带 `Secure; Path=/`。
+  - 生产/HTTPS：`__Host-workstation_session=<token>; Secure; HttpOnly; Path=/; SameSite=Strict`（禁 `Domain`）。
+  - 仅 `allowInsecureLoopbackCookie===true` 且 loopback 本地测试：`workstation_local_session=<token>; HttpOnly; Path=/; SameSite=Strict`（绝不输出无 `Secure` 的 `__Host-` cookie）。
+  - M2 本机 `web-server` loopback 默认：`workstation_session=<token>; HttpOnly; Path=/; SameSite=Strict`。`buildSessionCookie` 遇 `__Host-` 前缀强制带 `Secure; Path=/`。
 - **安全响应头精确 CSP**（`M2-WEB-01` 与 `M5-WAP-01` 同源）：
 
 ```text
@@ -676,7 +676,7 @@ UPDATE ws_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND 
 
 ### 13.8 C7 Runner 双向零信任与 C8 凭证代理 / Bundle 参数冻结
 
-- **Runner audience**：Runner 只接受 `aud === 'runner:'+ownRunnerId`（或一次性 enroll audience 专用握手）的凭证；`aud='workbench-control'` 用户 Web token 在 Runner 一律拒绝（禁 token passthrough）。Control WSS 连接强制 TLS 校验 + pin CA/指纹，指纹非预期变化抛 `PEER_IDENTITY_CHANGED` 拒发签名/凭证。
+- **Runner audience**：Runner 只接受 `aud === 'runner:'+ownRunnerId`（或一次性 enroll audience 专用握手）的凭证；`aud='workstation-control'` 用户 Web token 在 Runner 一律拒绝（禁 token passthrough）。Control WSS 连接强制 TLS 校验 + pin CA/指纹，指纹非预期变化抛 `PEER_IDENTITY_CHANGED` 拒发签名/凭证。
 - **`RUNNER_ALLOWED_METHODS`（`M5-RUN-03` 导出）**：`['session.open', 'session.send', 'session.interrupt', 'session.request', 'session.respond', 'session.close']`——除此之外一律拒。Runner 本地独立执行 PolicyEngine（远端参数不能关 Policy 或抬高自动批准级别）。
 - **路径 realpath 围栏**：`allowedProjectRoots` 本地配置（禁 `/` 与纯 home 根），全部转 canonical realpath；目标路径用“最近已存在祖先 `realpath` + 剩余相对段”解析后经 `path.relative` 段边界判定包含（`rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))`），拒 symlink 逃逸。
 - **子进程 env 白名单**：不从 `process.env` 全量继承；显式剔除/永不放行 `SSH_AUTH_SOCK`、`SSH_AGENT_PID`、`NODE_OPTIONS`、`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*`、`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES`、`DYLD_LIBRARY_PATH`、`BASH_ENV`、`PYTHONSTARTUP` 及未显式配置的代理变量；git 远端凭证用任务隔离 `GIT_ASKPASS`/`http.extraHeader` 临时注入，`GIT_CONFIG_GLOBAL` 指向受控最小配置，`GIT_TERMINAL_PROMPT=0`、`GIT_CONFIG_NOSYSTEM=1`。
@@ -696,7 +696,7 @@ UPDATE ws_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND 
 ### 13.10 C10 审计哈希链精确公式、脱敏与 fail-closed
 
 - **哈希链算法（`M5-RAT-01` `AuditLogger`，已在 `node:sqlite` 实测脚本核对）**：在 `BEGIN IMMEDIATE` 内读尾行 `SELECT id, entry_hash FROM remote_audit_log ORDER BY id DESC LIMIT 1`：无行则 `id = 1`、`prev_hash = '0'.repeat(64)`；有行则 `id = last.id + 1`、`prev_hash = last.entry_hash`（表被归档清空后首行从 `<stateDir>/audit-chain-anchor.json` 读取 `nextExpectedId`/`prevHash` 衔接）。`detail_json = canonicalJson(redactAuditDetail(entry.detail ?? {}))`（**canonical 后的 JSON 字符串原文**）。构造 12 键 `payload = { id, ts, actor_principal_id, actor_account_id, auth_method, remote_ip, risk_class, action, target_kind, target_id, outcome, detail_json }`（缺省键一律 `null`，`risk_class` 默认 `'low'`），`canonicalJson` 对键按码元字典序递归排序、无空白、UTF-8；`entry_hash = sha256Hex(prev_hash + '\n' + canonicalJson(payload))`；显式带 `id` INSERT 14 列后提交。
-- **脱敏 `redactAuditDetail`**：键名小写去 `_`/`-` 后含 `token|secret|password|passwd|authorization|cookie|dpop|proof|privatekey|spki|credential|csrftoken|apikey|sessionid` → `'[REDACTED]'`；字符串形似 JWT（`eyJ...` 三段）、含 `-----BEGIN ` 或 `wb-gw-` 前缀长 token 同样替换 `'[REDACTED]'`；`http(s)://` 字符串剥 query 只留 `origin + pathname`；单字符串 ≤512 字符、数组 ≤50 项、深度 ≤6、循环引用保护；脱敏异常 fallback 固定 `'{"redactionError":true}'` 绝不回退写原文。
+- **脱敏 `redactAuditDetail`**：键名小写去 `_`/`-` 后含 `token|secret|password|passwd|authorization|cookie|dpop|proof|privatekey|spki|credential|csrftoken|apikey|sessionid` → `'[REDACTED]'`；字符串形似 JWT（`eyJ...` 三段）、含 `-----BEGIN ` 或 `workstation-gw-` 前缀长 token 同样替换 `'[REDACTED]'`；`http(s)://` 字符串剥 query 只留 `origin + pathname`；单字符串 ≤512 字符、数组 ≤50 项、深度 ≤6、循环引用保护；脱敏异常 fallback 固定 `'{"redactionError":true}'` 绝不回退写原文。
 - **fail-closed**：`riskClass === 'high'` mutation 在审计写失败时**中止业务执行**（`runAuditedMutation` 同事务或先落意图审计）；deny/只读审计失败降级为指标计数 + stderr 摘要（不阻塞拒绝动作与普通只读可用性）。审计只记 mutation/认证/越权/管理/证据下载事件，普通轮询 GET 与 SSE 每帧不逐行写（防表膨胀）。
 - 导出 `verifyAuditChain(db, { fromId?, toId? }?)` 在线校验；Runbook §6 提供支持 `--anchor-file`/`--anchor-id`+`--anchor-hash` 的零依赖只读离线脚本（已实测改行 exit 3、删行 exit 2、干净 exit 0）。
 
@@ -709,23 +709,23 @@ UPDATE ws_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND 
 
 ### 13.12 C12 依赖锁版、文件所有权与组合根注入职责
 
-- **第三方依赖精确锁版（`M5-WAP-01` 独占 `packages/web-remote/package.json` 与 `tsconfig.json`）**：`"dependencies"` 含 `"@wb/contracts": "workspace:*"`、`"@wb/web-server": "workspace:*"`、`"jose": "6.3.1"`、`"@simplewebauthn/server": "14.2.1"`（精确版本，不用 `^`/`~`）。
+- **第三方依赖精确锁版（`M5-WAP-01` 独占 `packages/web-remote/package.json` 与 `tsconfig.json`）**：`"dependencies"` 含 `"@workstation/contracts": "workspace:*"`、`"@workstation/web-server": "workspace:*"`、`"jose": "6.3.1"`、`"@simplewebauthn/server": "14.2.1"`（精确版本，不用 `^`/`~`）。
 - **`exports` 预声明**：`plan/package-exports-contract.json` 中 `packages/web-remote` 含 8 个子路径 `./server`、`./router`、`./session`、`./handlers`（`M5-WAP-01` 4 个 src）与 `./dpop`、`./webauthn`、`./step-up`、`./ssrf-guard`（`M5-SEC-03` 4 个 src），`M5-WAP-01` 建 `package.json` 时一次性全部写入。
 - **`M5-SEC-03` 精确 `files`（6 个，不碰 `M5-WAP-01` 文件）**：
   - `packages/web-remote/src/dpop.ts`、`packages/web-remote/src/webauthn.ts`、`packages/web-remote/src/step-up.ts`、`packages/web-remote/src/ssrf-guard.ts`
   - `packages/web-remote/test/dpop-stepup.test.ts`、`packages/web-remote/test/ssrf-webauthn.test.ts`
-  - `M5-SEC-03` `dependsOn: ['M5-SEC-01', 'M5-SEC-02', 'M5-RAT-01', 'M5-WAP-01']`，`size: 'L'`（3 个 checkpoints），`priority: 'P0'`，`packages: ['@wb/web-remote']`，`gateKind: 'unit'`；只用 `jose`/`@simplewebauthn/server`/Node 内置模块与最小结构化 `SqliteDbLike` 接口，不 import `@wb/storage`/`@wb/protocol`（`web-remote` 层依赖白名单保持 `['@wb/contracts', '@wb/web-server']` 不变）。
-- **解耦与组合根接线（DIP）**：`M5-WAP-01` 的 4 个 `src/*.ts` 不 import `M5-SEC-03` 文件——通过 `AuthVerifierPort`（`verifyDpop`、`assertStepUp`）、`SecurityOpsPort`（7 个安全端点实现）与 `ResourceAclPort` 构造注入解耦；**`M5-DMN-01`（`dependsOn` 已含 `'M5-SEC-03'`）在 `apps/workbenchd/src/remote-composition.ts` 统一 import `@wb/web-remote/dpop`、`/webauthn`、`/step-up`、`/ssrf-guard` 与 `@wb/web-remote/server` 组装上述 Port 实现并注入 `startRemoteWebServer`**，启动先调 `assertSecureRemoteExposure` 再注册 `purgeExpiredAuthRows` 周期清理。
+  - `M5-SEC-03` `dependsOn: ['M5-SEC-01', 'M5-SEC-02', 'M5-RAT-01', 'M5-WAP-01']`，`size: 'L'`（3 个 checkpoints），`priority: 'P0'`，`packages: ['@workstation/web-remote']`，`gateKind: 'unit'`；只用 `jose`/`@simplewebauthn/server`/Node 内置模块与最小结构化 `SqliteDbLike` 接口，不 import `@workstation/storage`/`@workstation/protocol`（`web-remote` 层依赖白名单保持 `['@workstation/contracts', '@workstation/web-server']` 不变）。
+- **解耦与组合根接线（DIP）**：`M5-WAP-01` 的 4 个 `src/*.ts` 不 import `M5-SEC-03` 文件——通过 `AuthVerifierPort`（`verifyDpop`、`assertStepUp`）、`SecurityOpsPort`（7 个安全端点实现）与 `ResourceAclPort` 构造注入解耦；**`M5-DMN-01`（`dependsOn` 已含 `'M5-SEC-03'`）在 `apps/workstationd/src/remote-composition.ts` 统一 import `@workstation/web-remote/dpop`、`/webauthn`、`/step-up`、`/ssrf-guard` 与 `@workstation/web-remote/server` 组装上述 Port 实现并注入 `startRemoteWebServer`**，启动先调 `assertSecureRemoteExposure` 再注册 `purgeExpiredAuthRows` 周期清理。
 - **本机与远程共用纪律**：`M2-WEB-01`（`packages/web-server`）实现同源 Host/Origin/CSRF/CSP/loopback 失败限流与禁 UA 判定，并让 `requireCookieAndCsrf`/`buildSessionCookie` 支持可选 `cookieName` 参数；M5 远程安全改动不改变本机 UDS `local-owner` 流畅体验，也不绕过 `M2-POL-03` `resolveGate` 幂等审批状态机与 `M5-SCH-02` fencing 账本。
 
 ## 14. M0 后性能与流式硬化补充冻结（2026-12-28）
 
-- **Control 方法集扩展**：`coreControlSpecs`（同步进入 `registry` 与 `workbenchd` 路由自检）新增第 12 个方法 **`live.subscribe`**（`local:read` scope，`kind: 'subscription'`）。其余 11 个核心方法的请求/响应 schema 不变。
-- **Live-only 流式帧不变量**：`LiveStreamFrame`（`@wb/contracts/control/core` 的 `LiveStreamFrameSchema`）只允许 3 种 `kind`：`message_delta`、`tool_progress`、`gap`；公共字段仅 `bindingId`/`occurredAt`/`runId?`，**不得携带账本 `seq`**。`message_delta`/`tool_progress` **永不写 `events` 表、永不进 `project`**；持久化与断线补拉仍唯一走 `events.subscribe`。
+- **Control 方法集扩展**：`coreControlSpecs`（同步进入 `registry` 与 `workstationd` 路由自检）新增第 12 个方法 **`live.subscribe`**（`local:read` scope，`kind: 'subscription'`）。其余 11 个核心方法的请求/响应 schema 不变。
+- **Live-only 流式帧不变量**：`LiveStreamFrame`（`@workstation/contracts/control/core` 的 `LiveStreamFrameSchema`）只允许 3 种 `kind`：`message_delta`、`tool_progress`、`gap`；公共字段仅 `bindingId`/`occurredAt`/`runId?`，**不得携带账本 `seq`**。`message_delta`/`tool_progress` **永不写 `events` 表、永不进 `project`**；持久化与断线补拉仍唯一走 `events.subscribe`。
 - **LiveStreamHub 资源与背压红线**：默认窗口 **35ms** 合并（30–50ms 区间内），窗口 timer `.unref()` 且空闲无 timer；单订阅默认上限 **256 帧 / 256 KiB**，队尾同流键可二次合并；超限丢旧帧并发 `gap` 控制帧通知客户端重拉快照；取消订阅、UDS 客户端断连、daemon `stop()` 必须释放缓冲并使订阅计数归零。
 - **增量投影与热查询索引**：`006_hot_query_indexes.sql` 固定使用 **版本 6**（2/3/4/5 分别为 `002_context`/`003_workflow_verification`/`004_forge`/`005_remote` 预留），只含 `session_bindings_task_updated` 与 `worktrees_owner_updated` 两个索引（0 新表、逻辑表仍为 39）。运行期 `tasks` SQL 投影只写脏 taskId（启动重建除外）；`RunService` 重复 SQL 统一走 `prepared()` 语句缓存。`audit-architecture.mjs` EXPLAIN 门禁总用例数为 **24 条**。
-- **Rust 形态收口**：M3–M5 **只构建 `wb-native-worker` sidecar，不构建 NAPI `.node` addon**，`pnpm-workspace.yaml` `allowBuilds` 不新增原生编译包例外；sidecar 帧仍固定 4 字节 LE 长度 + UTF-8 JSON（≤16 MiB，大文件传路径）。
-- **Luau bridge 资源红线**：`wb bridge stdio` 每个 Tern host 插件上下文 **最多 1 个实例**，1 条 UDS 连接多路复用全部 block 订阅；推送 Luau 的单次 `model` / `save()` payload **≤ 64 KiB**；bridge stdin EOF 时只能自行清理退出，绝不关闭 Core 或 agent 子进程。
+- **Rust 形态收口**：M3–M5 **只构建 `workstation-native-worker` sidecar，不构建 NAPI `.node` addon**，`pnpm-workspace.yaml` `allowBuilds` 不新增原生编译包例外；sidecar 帧仍固定 4 字节 LE 长度 + UTF-8 JSON（≤16 MiB，大文件传路径）。
+- **Luau bridge 资源红线**：`workstation bridge stdio` 每个 Tern host 插件上下文 **最多 1 个实例**，1 条 UDS 连接多路复用全部 block 订阅；推送 Luau 的单次 `model` / `save()` payload **≤ 64 KiB**；bridge stdin EOF 时只能自行清理退出，绝不关闭 Core 或 agent 子进程。
 - **质量门禁基线**：`node scripts/ci/run-local-gates.mjs --with-integration` 固定包含第 9 步 **`m0-e2e-crash-recovery`**（运行 `node test-e2e/m0/run-all.mjs`，超时 ≤ 180s，离线零 token），`--self-test` 校验该步骤接线存在；主线程事务 CI 硬门保持 **p95 ≤ 5ms / p99 ≤ 10ms**（SLO 目标 p95 ≤ 3ms 不变）。
 
 ## 15. Super-agent 自主验收与自修复域契约冻结（2026-12-28）
@@ -733,11 +733,11 @@ UPDATE ws_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND 
 > 完整设计见 [`../../architecture/super-agent-autonomy-design.md`](../../architecture/super-agent-autonomy-design.md)（§1–§10 为当前直接落地实现，§11–§14 为 M1–M5 冻结 Port 接口与红线）。本节冻结跨层接口字面量，后续实现不得私改命名或语义。
 
 - **新增持久化 `DomainEventType`（追加到 `DOMAIN_EVENT_TYPES`，共 8 个，均正常写 `events` 账本并带 `seq`）**：`hypothesis_recorded`、`hypothesis_updated`、`decision_recorded`、`plan_activated`、`plan_patched`、`verification_started`、`verification_completed`、`outcome_reported`。`message_delta`/`tool_progress` 仍只属于 `live.subscribe`，**绝不进 `DOMAIN_EVENT_TYPES` 或 `events` 表**。`checkpoint_restored` 与 `prompt_queued` 为既有枚举，直接复用。
-- **Kernel 新命令（`COMMAND_TYPES` 由 10 个扩为 15 个）**：`hypothesis.record`、`hypothesis.resolve`、`decision.record`、`plan.propose`、`plan.patch`。所有新命令为纯函数决策（`node:*` 禁入 `@wb/kernel`），走 `finish` 执行 `project` + `checkInvariants`；`plan.patch` 采用 `expectedPlanVersion` CAS（不匹配返回 `ok:false` + `VERSION_CONFLICT` / `reasonCode='plan_version_conflict'`，输入 state 引用不变），失败不修改输入 state；写路径冲突按稳定排序自动补 `dependsOn` 且不引入新环；非 Kernel/Planner 角色不得绕过 `decide` 直接改 `workUnits`。
-- **KernelState 新 Map（纯 JSON 可序列化、反序列化对老数据默认空 Map）**：`hypotheses`、`decisions`、`plans`；`plan` 单元复用 `@wb/contracts/plan` 的 `WorkUnit`/`WorkUnitSpecSchema`/`findDependencyCycle`/`canTransitionWorkUnitStatus`。
-- **Policy 扩展**：`PolicyRequestSchema` 增加可选 `protectedPaths: string[]` 与 `role`（`'writer'|'scout'|'planner'|'critic'|'verifier'|'test_author'`）；R0 规则 `ruleId: 'protected-path-guard'`（`reasonCode: 'protected_path_write_forbidden'`）优先级高于一切写 auto-allow，但只读访问不误伤；纯函数 `triageFailure` 与 `detectTestTampering` 定义于 `packages/policy/src/triage.ts` 并经既有子路径 `@wb/policy/engine` re-export，**`@wb/policy` 不得 import `@wb/native-bridge` 或 `node:*` IO**。
+- **Kernel 新命令（`COMMAND_TYPES` 由 10 个扩为 15 个）**：`hypothesis.record`、`hypothesis.resolve`、`decision.record`、`plan.propose`、`plan.patch`。所有新命令为纯函数决策（`node:*` 禁入 `@workstation/kernel`），走 `finish` 执行 `project` + `checkInvariants`；`plan.patch` 采用 `expectedPlanVersion` CAS（不匹配返回 `ok:false` + `VERSION_CONFLICT` / `reasonCode='plan_version_conflict'`，输入 state 引用不变），失败不修改输入 state；写路径冲突按稳定排序自动补 `dependsOn` 且不引入新环；非 Kernel/Planner 角色不得绕过 `decide` 直接改 `workUnits`。
+- **KernelState 新 Map（纯 JSON 可序列化、反序列化对老数据默认空 Map）**：`hypotheses`、`decisions`、`plans`；`plan` 单元复用 `@workstation/contracts/plan` 的 `WorkUnit`/`WorkUnitSpecSchema`/`findDependencyCycle`/`canTransitionWorkUnitStatus`。
+- **Policy 扩展**：`PolicyRequestSchema` 增加可选 `protectedPaths: string[]` 与 `role`（`'writer'|'scout'|'planner'|'critic'|'verifier'|'test_author'`）；R0 规则 `ruleId: 'protected-path-guard'`（`reasonCode: 'protected_path_write_forbidden'`）优先级高于一切写 auto-allow，但只读访问不误伤；纯函数 `triageFailure` 与 `detectTestTampering` 定义于 `packages/policy/src/triage.ts` 并经既有子路径 `@workstation/policy/engine` re-export，**`@workstation/policy` 不得 import `@workstation/native-bridge` 或 `node:*` IO**。
 - **可信验收不变量**：任务只有在 `acceptanceContract` 必需 criteria（命令类由 Core 的 `JobRunner` 跑出 exit code，人工类经绑定 `actionDigest` 的 gate）或默认探测 oracle 通过 `evaluateAcceptanceGate`（证据 `treeHash` 等于验收后 worktree treeHash）后才允许 `run.reconcileResult` outcome `'completed'`；settle 到验收完成之间 task 状态为 `'verifying'`；`protectedPaths` 基线 sha256 不符或 `detectTestTampering` 命中时判 `anti_cheat_rejected`，字节级恢复保护文件并转 `paused_human`，**禁止自动重试篡改**。无 oracle 且未显式要求验收（或 `metadata.verifyOnSettle === false`）时走 `skipped_no_oracle` 兼容路径。
-- **交账与审批安全**：Host tools `wb_outcome_report` 与 `wb_hypothesis_record`（`loadMode: 'essential'`）经 `HostToolBridge` 提供；`wb_outcome_report` 的自报内容必须与 `git diff` 交叉核对且不能替代 Core 验收。`GateRecord` 支持可选 `actionDigest`（持久化于 `gate_opened` 事件 payload 与内存投影），`gate.resolve` 请求可带 `actionDigest`，二者同时存在且不一致时拒绝并抛 `VERSION_CONFLICT`（`reasonCode: 'gate_action_digest_mismatch'`），gate 保持 `open`。
+- **交账与审批安全**：Host tools `workstation_outcome_report` 与 `workstation_hypothesis_record`（`loadMode: 'essential'`）经 `HostToolBridge` 提供；`workstation_outcome_report` 的自报内容必须与 `git diff` 交叉核对且不能替代 Core 验收。`GateRecord` 支持可选 `actionDigest`（持久化于 `gate_opened` 事件 payload 与内存投影），`gate.resolve` 请求可带 `actionDigest`，二者同时存在且不一致时拒绝并抛 `VERSION_CONFLICT`（`reasonCode: 'gate_action_digest_mismatch'`），gate 保持 `open`。
 - **插话模式**：`prompt.submit` 请求新增 `mode: 'auto' | 'steer' | 'interrupt'`（默认 `'auto'`）；`prompt.submit` 响应 `status` 可为 `'accepted'`/`'queued'`/`'steered'`。显式 turn `interrupt` 触发的收尾 `session_settled` 必须被抑制验收；`auto` 排队插话在 settle 后合并投递且未投递完成前不得把 run 标 `done`。
 - **Backlog 与迁移纪律**：154 任务正式基线保持不变；设计文档 §12 的 3 张 M1 候选补充卡（`M1-ACC-01`/`M1-HYP-01`/`M1-ORC-02`）在统一 re-baseline 时再加入 `plan/tasks/M1.json`。新表/列迁移号从 **版本 7** 起或并入已归属的预留迁移文件（`002`/`003`），不得占用/改动 `001`、`002`–`006` 既有编号。
 - **验收前防作弊执行顺序补充**：`AutonomySupervisor` 在运行任何验收命令之前先查 `protectedPaths` 基线哈希（违规字节级还原保护文件）、再扫描 `git diff baseSha` 的 `detectTestTampering`（非保护路径如 `package.json` test script 篡改同样拦截）；任一命中即 `anti_cheat_rejected` + run `paused`（task `paused_human`）且不自动重试，验收 Job 执行数为 0。

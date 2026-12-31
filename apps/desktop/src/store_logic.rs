@@ -23,18 +23,18 @@ pub fn reduce_push_batch(
     };
     for (channel, data) in events {
         match channel.as_str() {
-            "wb_nsh_status" => {
+            "workstation_nsh_status" => {
                 out.status_conn = data
                     .get("connected")
                     .and_then(Value::as_bool)
                     .or(out.status_conn);
             }
-            "wb_nsh_open" => {
+            "workstation_nsh_open" => {
                 out.opened = true;
                 out.dirty_overview = true;
                 out.dirty_mission = true;
             }
-            "wb_domain_events" => {
+            "workstation_domain_events" => {
                 if let Some(seq) = data.get("seq").and_then(Value::as_i64) {
                     if seq > *last_seen_seq {
                         *last_seen_seq = seq;
@@ -55,11 +55,11 @@ pub fn reduce_push_batch(
                     out.clear_stream = true;
                 }
             }
-            "wb_hub_push" => {
+            "workstation_hub_push" => {
                 out.dirty_overview = true;
             }
-            ch if ch.starts_with("wb_stream:") => {
-                let ch_tid = ch.trim_start_matches("wb_stream:");
+            ch if ch.starts_with("workstation_stream:") => {
+                let ch_tid = ch.trim_start_matches("workstation_stream:");
                 if ch_tid == selected_id
                     && !selected_id.is_empty()
                     && data.get("kind").and_then(Value::as_str) == Some("text_delta")
@@ -132,15 +132,15 @@ mod tests {
         let out = reduce_push_batch(
             vec![
                 (
-                    "wb_stream:task_B".to_string(),
+                    "workstation_stream:task_B".to_string(),
                     json!({"kind": "text_delta", "text": "SHOULD_NOT_APPEAR"}),
                 ),
                 (
-                    "wb_stream:task_A".to_string(),
+                    "workstation_stream:task_A".to_string(),
                     json!({"kind": "text_delta", "text": "你好"}),
                 ),
                 (
-                    "wb_stream:task_A".to_string(),
+                    "workstation_stream:task_A".to_string(),
                     json!({"kind": "text_delta", "text": "世界"}),
                 ),
             ],
@@ -159,7 +159,7 @@ mod tests {
         let mut seq = 0;
         let catchup = reduce_push_batch(
             vec![(
-                "wb_domain_events".to_string(),
+                "workstation_domain_events".to_string(),
                 json!({"seq": 99, "taskId": "task_A", "type": "agent_message"}),
             )],
             "task_A",
@@ -171,7 +171,7 @@ mod tests {
 
         let other_task = reduce_push_batch(
             vec![(
-                "wb_domain_events".to_string(),
+                "workstation_domain_events".to_string(),
                 json!({"seq": 100, "taskId": "task_B", "kind": "agent_message"}),
             )],
             "task_A",

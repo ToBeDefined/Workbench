@@ -1,6 +1,6 @@
 // Remote security zero-trust pipeline: C1-C12 defense layers from edge exposure to cross-machine runner execution.
-globalThis.WB_FLOWS = globalThis.WB_FLOWS || [];
-globalThis.WB_FLOWS.push({
+globalThis.WORKSTATION_FLOWS = globalThis.WORKSTATION_FLOWS || [];
+globalThis.WORKSTATION_FLOWS.push({
   id: 'remote-security-defense',
   group: 'remote',
   title: '远程控制安全第一：零信任入口、凭证防伪与跨机执行全链路防线',
@@ -35,7 +35,7 @@ globalThis.WB_FLOWS.push({
     },
     {
       id: 'src-runner', x: 44, y: 340, w: 272, h: 88, tone: 'accent', title: '跨机 Runner 出站拨号', sub: 'wss:// · Ed25519 challenge', icon: 'cpu',
-      desc: '远端 workbench-runner 主动出站连接 Control /ws/runner，无需公网入站端口；首次用 0600 enroll 文件兑换 runner:enroll 凭证，之后纯设备签名。',
+      desc: '远端 workstation-runner 主动出站连接 Control /ws/runner，无需公网入站端口；首次用 0600 enroll 文件兑换 runner:enroll 凭证，之后纯设备签名。',
       inputs: '出站 WSS + 设备密钥签名 + runner_generation', outputs: '认证后的 Runner Peer 通道',
       invariants: ['TLS 校验强制开启，禁 rejectUnauthorized:false / NODE_TLS_REJECT_UNAUTHORIZED=0', 'enroll secret 走 0600 --enroll-token-file 不进 argv'],
       tasks: ['M5-RUN-03', 'M5-PRO-01', 'M5-SEC-01'], ref: 'interface-freeze.md §8.3/§13.8'
@@ -60,7 +60,7 @@ globalThis.WB_FLOWS.push({
       id: 'e-expose', x: 388, y: 80, w: 282, h: 88, kind: 'decision', tone: 'warn', title: 'C1 暴露门禁检查', sub: 'assertSecureRemoteExposure', icon: 'shield-check',
       desc: '启动与 reload 统一调用，覆盖全部暴露模式，禁止分散特判（OpenClaw #50630 Serve+mode none 漏网教训）。',
       inputs: 'bindHost / unixSocketPath / tls / publicOrigin / authMode / tailscaleMode', outputs: '通过或抛错拒绝启动',
-      invariants: ['非 UDS 禁 authMode="none"（抛 INSECURE_EXPOSURE_REFUSED）', 'tailscaleMode="funnel" 硬拒（抛 FUNNEL_FORBIDDEN）', 'serve 模式仍需 Workbench 自身 session 认证且 publicOrigin 为 https'],
+      invariants: ['非 UDS 禁 authMode="none"（抛 INSECURE_EXPOSURE_REFUSED）', 'tailscaleMode="funnel" 硬拒（抛 FUNNEL_FORBIDDEN）', 'serve 模式仍需 Workstation 自身 session 认证且 publicOrigin 为 https'],
       tasks: ['M5-WAP-01', 'M5-DMN-01'], ref: 'interface-freeze.md §13.1'
     },
     {
@@ -78,10 +78,10 @@ globalThis.WB_FLOWS.push({
       tasks: ['M5-WAP-01', 'M2-WEB-01'], ref: 'interface-freeze.md §13.4'
     },
     {
-      id: 'e-hdr', x: 388, y: 470, w: 282, h: 88, title: 'C2 Cookie 与 CSP 头矩阵', sub: '__Host-wb_session · 禁内联脚本', icon: 'eye',
-      desc: '生产固定 __Host-wb_session cookie（Secure; HttpOnly; Path=/; SameSite=Strict 无 Domain），响应带完整 CSP 防 XSS 与点击劫持。',
+      id: 'e-hdr', x: 388, y: 470, w: 282, h: 88, title: 'C2 Cookie 与 CSP 头矩阵', sub: '__Host-workstation_session · 禁内联脚本', icon: 'eye',
+      desc: '生产固定 __Host-workstation_session cookie（Secure; HttpOnly; Path=/; SameSite=Strict 无 Domain），响应带完整 CSP 防 XSS 与点击劫持。',
       inputs: 'session 响应与 HTML/API 输出', outputs: '带安全响应头的响应',
-      invariants: ['绝不发出不带 Secure 的 __Host- cookie（loopback 测试用 wb_local_session）', 'CSP 含 frame-ancestors none / base-uri none / form-action self', 'X-Frame-Options: DENY + Referrer-Policy: no-referrer + no-store'],
+      invariants: ['绝不发出不带 Secure 的 __Host- cookie（loopback 测试用 workstation_local_session）', 'CSP 含 frame-ancestors none / base-uri none / form-action self', 'X-Frame-Options: DENY + Referrer-Policy: no-referrer + no-store'],
       tasks: ['M5-WAP-01', 'M2-WEB-01'], ref: 'interface-freeze.md §13.4'
     },
     {
@@ -103,15 +103,15 @@ globalThis.WB_FLOWS.push({
     {
       id: 'a-invite', x: 742, y: 80, w: 302, h: 88, title: 'C3 一次性邀请码兑换', sub: '32B · TTL ≤10min · 活跃 ≤4', icon: 'key',
       desc: 'POST /api/v1/session/exchange 只收 { token }；在 BEGIN IMMEDIATE 内原子条件 UPDATE 消费并建 principal/session。',
-      inputs: '邀请 token 明文（只算 sha256 比对）', outputs: '__Host-wb_session cookie + csrfToken + 默认 scopes',
+      inputs: '邀请 token 明文（只算 sha256 比对）', outputs: '__Host-workstation_session cookie + csrfToken + 默认 scopes',
       invariants: ['WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND attempt_count < max_attempts', 'max_attempts=5；失败统一 INVITE_INVALID_OR_EXPIRED 防枚举', '创建者被撤销或降权时未消费邀请一并失效；拒 runner:enroll 邀请走 Web 兑换'],
       tasks: ['M5-SEC-01', 'M5-WAP-01'], ref: 'interface-freeze.md §13.3'
     },
     {
       id: 'a-chal', x: 742, y: 210, w: 302, h: 88, title: 'C3 Ed25519 设备挑战', sub: '域分隔签名 · nonce ≤120s 单次', icon: 'key',
-      desc: '用 node:crypto 校验设备签名 wb-auth-v1\\n<role>\\n<audience>\\n<nonce>\\n<exp>，绑定 audience 与 role 防跨场景重放。',
+      desc: '用 node:crypto 校验设备签名 workstation-auth-v1\\n<role>\\n<audience>\\n<nonce>\\n<exp>，绑定 audience 与 role 防跨场景重放。',
       inputs: 'nonce + 客户端 Ed25519 签名 + 公钥指纹', outputs: '设备 principal 身份',
-      invariants: ['Control audience="workbench-control"，Runner audience="runner:"+id', '每台主机独立 keypair；私钥 0600/Keychain 不入 DB'],
+      invariants: ['Control audience="workstation-control"，Runner audience="runner:"+id', '每台主机独立 keypair；私钥 0600/Keychain 不入 DB'],
       tasks: ['M5-SEC-01'], ref: 'interface-freeze.md §13.3'
     },
     {
@@ -218,7 +218,7 @@ globalThis.WB_FLOWS.push({
     },
     {
       id: 'x-runner-aud', x: 1452, y: 340, w: 464, h: 88, kind: 'decision', title: 'C7 Runner audience 隔离门', sub: "只认 aud = 'runner:'+ownRunnerId", icon: 'key',
-      desc: 'Runner 收到命令先核通道与 audience：携带 aud="workbench-control" 的用户 Web token 在 Runner 一律拒绝，禁止 token passthrough（MCP 安全准则）。',
+      desc: 'Runner 收到命令先核通道与 audience：携带 aud="workstation-control" 的用户 Web token 在 Runner 一律拒绝，禁止 token passthrough（MCP 安全准则）。',
       inputs: 'Control WSS 已认证通道 + 命令 envelope（含 fencingToken）', outputs: '确认为授权给本 Runner 的指令',
       invariants: ['用户 token 不能冒充 Runner 上线，Runner 凭证也不能登 Web API', 'Control 公钥指纹非预期变化拒绝自动信任（防 MITM 换证）'],
       tasks: ['M5-RUN-03', 'M5-SEC-01'], ref: 'interface-freeze.md §13.8'
@@ -240,7 +240,7 @@ globalThis.WB_FLOWS.push({
     {
       id: 'x-gateway', x: 1452, y: 730, w: 464, h: 88, tone: 'accent', title: 'C8 auth-gateway 凭证代理', sub: '锁死 upstream origin · 防 baseUrl 劫持与回显', icon: 'lock',
       desc: '模型真 API Key 只留在网关内存；upstreamBaseUrl 只取本地配置，拒客户端 baseUrl/x-base-url 覆盖；剥入站 Authorization 后注入真 key；上游回显真 key 子串替换 [REDACTED]。',
-      inputs: 'omp per-binding wb-gw-* 短期 token + 标准模型 body', outputs: '仅向白名单 origin+路径前缀发出的上游请求',
+      inputs: 'omp per-binding workstation-gw-* 短期 token + 标准模型 body', outputs: '仅向白名单 origin+路径前缀发出的上游请求',
       invariants: ['拒 // 开头路径与绝对 request-target；跨 origin redirect 不跟随', '上游 3xx 不携带凭证跳转；set-cookie 不回传给客户端', '预算 pre/post 检查与硬熔断；客户端断开 abort 上游'],
       tasks: ['M5-XFR-03', 'M5-RAT-01'], ref: 'interface-freeze.md §13.8'
     },
@@ -375,10 +375,10 @@ globalThis.WB_FLOWS.push({
       id: 'sec-legit-owner-flow',
       title: '正向剧本：主人手机配对 → Passkey step-up → 高危审批与跨机执行全链路',
       steps: [
-        { node: 'src-web', text: '主人在本机 UDS 执行 wb remote pair 得到 https://<mac>.<tailnet>.ts.net/#t=... 链接，扫码在手机浏览器打开；前端立即抹掉 fragment。' },
-        { node: 'e-expose', text: 'C1：Tailscale serve 模式合法（非 funnel、publicOrigin 为 https），但 Serve 反代不豁免认证，所有请求仍走 Workbench 会话。' },
+        { node: 'src-web', text: '主人在本机 UDS 执行 ws remote pair 得到 https://<mac>.<tailnet>.ts.net/#t=... 链接，扫码在手机浏览器打开；前端立即抹掉 fragment。' },
+        { node: 'e-expose', text: 'C1：Tailscale serve 模式合法（非 funnel、publicOrigin 为 https），但 Serve 反代不豁免认证，所有请求仍走 Workstation 会话。' },
         { node: 'a-invite', text: 'C3：exchange 在单个 BEGIN IMMEDIATE 内原子消费邀请码（changes=1），默认授予只读三件套 gate:read / task:read / evidence:read。' },
-        { node: 'a-sess', text: '建立 remote_sessions（DB 只存 token_hash 与 csrf_secret_hash，cnf_jkt 绑定后记录），返回 __Host-wb_session cookie 与 csrfToken。' },
+        { node: 'a-sess', text: '建立 remote_sessions（DB 只存 token_hash 与 csrf_secret_hash，cnf_jkt 绑定后记录），返回 __Host-workstation_session cookie 与 csrfToken。' },
         { node: 'a-webauthn', text: '主人在手机上通过本机 owner 批准窗口绑定 Passkey；之后执行高危操作前做 Passkey UV（Touch ID），更新 last_step_up_at 与 sign_count。' },
         { node: 'a-dpop', text: '后续 mutation 请求携带 WebCrypto 非导出私钥签发的 DPoP proof：十二条全验（含 ath 绑定 token 哈希、jkt 匹配 session cnf_jkt）。' },
         { node: 'a-replay', text: '全部校验通过后原子 INSERT replay_key，完成单次消费；过期重放行由每 60s 周期清理回收。' },
@@ -391,7 +391,7 @@ globalThis.WB_FLOWS.push({
         { node: 'x-local', text: '本机 GateService / ApprovalBroker 执行幂等 resolveGate；若任务调度到远端 Runner，Control 通过出站 WSS 下发带 fencingToken 的命令。' },
         { node: 'x-runner-aud', text: 'C7：Runner 收到命令检查通道 aud=runner:<自身id> 与 fencingToken——任何用户 Web token 不能透传到 Runner 使用。' },
         { node: 'x-runner-sandbox', text: 'Runner 本地二次把关：RUNNER_ALLOWED_METHODS、本地 PolicyEngine（不被远端关闭）、allowedProjectRoots realpath 围栏；spawn 子进程剔除 SSH_AUTH_SOCK/NODE_OPTIONS，git 关闭 hooks。' },
-        { node: 'x-gateway', text: 'Runner 上 omp 调模型只拿 per-binding wb-gw-* 短期 token；auth-gateway 锁死本地配置 upstream origin，剥离伪造 baseUrl 与入站凭证后注入真 API Key。' },
+        { node: 'x-gateway', text: 'Runner 上 omp 调模型只拿 per-binding workstation-gw-* 短期 token；auth-gateway 锁死本地配置 upstream origin，剥离伪造 baseUrl 与入站凭证后注入真 API Key。' },
         { node: 'z-audit-in', text: '本次高危审批与 Runner 派发均进入统一 AuditLogger，敏感字段脱敏，riskClass=high 标记。' },
         { node: 'au-fc', text: 'C10 fail-closed：若 high-risk 审计无法写入 SQLite，业务事务直接回滚不执行——宁可操作失败也不留无审计的高危变更。' },
         { node: 'au-chain', text: '审计与业务成功提交，12 字段 payload 连同上一行 entry_hash 算出本行哈希，串成不可静默篡改的链。' },

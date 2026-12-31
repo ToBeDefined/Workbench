@@ -23,19 +23,19 @@
 共 **18** 个任务、**53 WU**：
 
 1. `M0-ENG-01`（M/P0，M0）— Monorepo 工具链、包脚手架生成器与分层依赖检查
-2. `M0-CON-01`（S/P0，M0）— `@wb/contracts` 脚手架与 ID/Result/错误码/时钟基础契约
+2. `M0-CON-01`（S/P0，M0）— `@workstation/contracts` 脚手架与 ID/Result/错误码/时钟基础契约
 3. `M0-CON-02`（M/P0，M0）— Task / WorkUnit / Plan / 事件 / 验收与 Evidence 契约
 4. `M0-STO-02`（L/P0，M0）— EventStore + 投影 + Command Receipts + Outbox/Inbox 同事务提交与后台 WAL checkpoint
-5. `M1-CTX-01`（M/P0，M1）— `@wb/context` 脚手架、`002_context.sql` 与受控 Context Store 块
+5. `M1-CTX-01`（M/P0，M1）— `@workstation/context` 脚手架、`002_context.sql` 与受控 Context Store 块
 6. `M1-CTX-03`（L/P0，M1）— `CapsuleCompiler` 与代码现场 `treeHash` 一致性校验
 7. `M1-CTX-04`（M/P0，M1）— Handoff 投递状态机、Prompt Marker 与崩溃后先查后重发对账
-8. `M1-CTX-06`（M/P0，M1）— ContextFabric 的 8~10 个 `wb_*` 标准工具实现
-9. `M1-ORC-01`（L/P0，M1）— `@wb/orchestration` SessionService：跨 Harness 线程绑定与切换深模块
+8. `M1-CTX-06`（M/P0，M1）— ContextFabric 的 8~10 个 `ws_*` 标准工具实现
+9. `M1-ORC-01`（L/P0，M1）— `@workstation/orchestration` SessionService：跨 Harness 线程绑定与切换深模块
 10. `M2-FAC-02`（M/P0，M2）— Facade 会话生命周期、`session/load` 无缝回放与控制器租约
 11. `M2-FAC-03`（L/P0，M2）— Facade Prompt/Steer/Cancel 引擎与权限提问路由
 12. `M2-FAC-04`（L/P0，M2）— Facade Canonical→ACP 事件映射、Subagent 卡片与原生 `session/fork`
 13. `M2-FAC-05`（M/P1，M2）— Facade 的 Core UDS 客户端与 Tern 自定义 Agent 包装可执行脚本
-14. `M2-DMN-01`（M/P0，M2）— M2 组合根集成、策略桥注册与 `wb tern setup/doctor` 配置工具
+14. `M2-DMN-01`（M/P0，M2）— M2 组合根集成、策略桥注册与 `workstation tern setup/doctor` 配置工具
 15. `M3-DMN-01`（L/P0，M3）— M3 组合根、适配器注入工作流 Ports 与项目/验证/工作流 CLI
 16. `M4-DMN-01`（L/P0，M4）— M4 接线：GitLab Provider、交付工作流、Tern MR 面板与 Capability/Domain 包注册
 17. `M4-E2E-01`（L/P0，M4）— GitLab 沙箱仓库全流程验收与 Tern 原生 MR Diff 批注体验验证

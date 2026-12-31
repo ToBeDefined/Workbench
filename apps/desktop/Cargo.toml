@@ -1,5 +1,5 @@
 [package]
-name = "workbench-desktop"
+name = "workstation-desktop"
 version = "1.0.0"
 edition = "2024"
 publish = false
@@ -10,17 +10,17 @@ default-members = ["."]
 resolver = "2"
 
 [lib]
-name = "workbench_desktop"
+name = "workstation_desktop"
 path = "src/lib.rs"
 
 [[bin]]
-name = "workbench-desktop"
+name = "workstation-desktop"
 path = "src/main.rs"
 
 [dependencies]
-wb-desktop-core = { path = "crates/wb-desktop-core" }
-wb-domain = { path = "../../native/crates/wb-domain" }
-wb-protocol = { path = "../../native/crates/wb-protocol" }
+workstation-desktop-core = { path = "crates/workstation-desktop-core" }
+workstation-domain = { path = "../../native/crates/workstation-domain" }
+workstation-protocol = { path = "../../native/crates/workstation-protocol" }
 nsh-core = { version = "=0.11.1", default-features = false, features = ["svg"] }
 nsh-base = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "term"] }
 nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "term", "svg"] }

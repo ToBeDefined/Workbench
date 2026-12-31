@@ -94,7 +94,7 @@ local function buildRpcForIntent(intent, sequence, nowMs)
 		local req = {
 			gateId = tostring(intent.gateId),
 			choice = tostring(intent.choice),
-			idempotencyKey = "wb-gate-" .. tostring(intent.gateId) .. "-" .. tostring(sequence) .. "-" .. tostring(math.floor(nowMs or 0)),
+			idempotencyKey = "workstation-gate-" .. tostring(intent.gateId) .. "-" .. tostring(sequence) .. "-" .. tostring(math.floor(nowMs or 0)),
 		}
 		if type(intent.note) == "string" and intent.note ~= "" then
 			req.note = string.sub(intent.note, 1, 4096)
@@ -691,8 +691,8 @@ function M.create(opts)
 	end
 
 	local function spawnTernChatTab(cwd, threadId, onDone)
-		local ternExe = tern.getenv("WB_TERN_BIN") or "/Applications/Tern.app/Contents/MacOS/tern"
-		local agentId = tern.getenv("WB_FACADE_AGENT_ID") or "wb-omp"
+		local ternExe = tern.getenv("WORKSTATION_TERN_BIN") or "/Applications/Tern.app/Contents/MacOS/tern"
+		local agentId = tern.getenv("WORKSTATION_FACADE_AGENT_ID") or "workstation-omp"
 		local argv = { ternExe, "new", "tab", "--cwd", cwd, "--keep-open", "--", ternExe, "acp", agentId }
 		if type(threadId) == "string" and threadId ~= "" then
 			table.insert(argv, "--resume")
@@ -781,7 +781,7 @@ function M.create(opts)
 			return
 		end
 		lastOverviewFetchAt = now
-		bridgeRequest("workbench.overview", { limit = 100 }, function(res, _err)
+		bridgeRequest("workstation.overview", { limit = 100 }, function(res, _err)
 			if type(res) ~= "table" then
 				return
 			end
@@ -813,7 +813,7 @@ function M.create(opts)
 			return
 		end
 		lastLedgerFetchAt = now
-		bridgeRequest("workbench.mission", { taskId = tostring(tid) }, function(res, _err)
+		bridgeRequest("workstation.mission", { taskId = tostring(tid) }, function(res, _err)
 			if type(res) ~= "table" then
 				return
 			end
@@ -826,7 +826,7 @@ function M.create(opts)
 	end
 
 	refreshResourcesData = function(state, inst)
-		bridgeRequest("workbench.resources", {}, function(res, _err)
+		bridgeRequest("workstation.resources", {}, function(res, _err)
 			if type(res) ~= "table" then
 				return
 			end
@@ -926,7 +926,7 @@ function M.create(opts)
 			state.launchBusy = true
 			state.lastError = nil
 			store.rpcSeq = store.rpcSeq + 1
-			local idem = "wb-luau-" .. tostring(store.rpcSeq) .. "-" .. tostring(math.floor(nowFn()))
+			local idem = "workstation-luau-" .. tostring(store.rpcSeq) .. "-" .. tostring(math.floor(nowFn()))
 			local lmode = form.mode
 			if lmode ~= "session" and lmode ~= "workflow" and lmode ~= "autonomy" then
 				lmode = "autonomy"
@@ -954,7 +954,7 @@ function M.create(opts)
 				end
 			end
 			renderNow(inst)
-			bridgeRequest("workbench.launch", params, function(res, err)
+			bridgeRequest("workstation.launch", params, function(res, err)
 				state.launchBusy = false
 				if err ~= nil then
 					state.lastError = tostring(type(err) == "table" and (err.message or err.code) or err)

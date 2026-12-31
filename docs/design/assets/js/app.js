@@ -1,4 +1,4 @@
-// Workbench Design Lab — hash router, theme switcher, sidebar & view orchestration.
+// Workstation Design Lab — hash router, theme switcher, sidebar & view orchestration.
 // Uses classic scripts only so it works offline via file:// with zero server/network.
 (function () {
   const esc = (s) =>
@@ -7,7 +7,7 @@
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
-  const icon = (n, cls = 'ico') => globalThis.WB_ICONS.svg(n, cls);
+  const icon = (n, cls = 'ico') => globalThis.WORKSTATION_ICONS.svg(n, cls);
 
   const FLOW_ORDER = [
     'autonomy-loop',
@@ -23,10 +23,10 @@
     'tern-ui-topology',
   ];
   const flowsById = {};
-  for (const f of globalThis.WB_FLOWS) flowsById[f.id] = f;
+  for (const f of globalThis.WORKSTATION_FLOWS) flowsById[f.id] = f;
   const sortedFlows = FLOW_ORDER.map((id) => flowsById[id]).filter(Boolean);
 
-  const mocks = globalThis.WB_MOCKUPS;
+  const mocks = globalThis.WORKSTATION_MOCKUPS;
   const mocksById = {};
   for (const m of mocks) mocksById[m.id] = m;
 
@@ -58,7 +58,7 @@
     const q = new URLSearchParams(location.search).get('theme');
     let saved = null;
     try {
-      saved = localStorage.getItem('wb-design-theme');
+      saved = localStorage.getItem('workstation-design-theme');
     } catch {}
     const t = q === 'dark' || q === 'light' ? q : saved === 'dark' ? 'dark' : 'light';
     setTheme(t, false);
@@ -72,13 +72,13 @@
     }
     if (persist) {
       try {
-        localStorage.setItem('wb-design-theme', state.theme);
+        localStorage.setItem('workstation-design-theme', state.theme);
       } catch {}
     }
   }
 
   // Controllers (created lazily once their DOM exists)
-  const flowViewer = new globalThis.WB_FlowViewer({
+  const flowViewer = new globalThis.WORKSTATION_FlowViewer({
     viewport: document.getElementById('dlFlowViewport'),
     zoomLabel: document.getElementById('dlZoomLabel'),
     onSelect: (node, meta) => renderFlowInspector(node, meta),
@@ -94,7 +94,7 @@
     if (!flowViewer._userZoomed) flowViewer.fit();
   });
 
-  const mockHost = new globalThis.WB_MockHost({
+  const mockHost = new globalThis.WORKSTATION_MockHost({
     toolbarEl: document.getElementById('dlMockToolbarMount'),
     stageScroll: document.getElementById('dlMockScroll'),
     notesEl: document.getElementById('dlMockNotes'),
@@ -104,7 +104,7 @@
     },
   });
 
-  const roadmapView = new globalThis.WB_RoadmapView({
+  const roadmapView = new globalThis.WORKSTATION_RoadmapView({
     scrollEl: document.getElementById('dlRoadScroll'),
   });
 
@@ -171,7 +171,7 @@
       </div>
       <div class="dl-nav-group">
         <div class="dl-nav-group-title">真实 Backlog 数据</div>
-        ${item('#/roadmap', 'M0–M5 任务与波次', `${globalThis.WB_PLAN_DATA.totals.tasks} 任务 · ${globalThis.WB_PLAN_DATA.totals.globalCriticalWu} WU 关键路径`, 'activity', state.route === 'roadmap')}
+        ${item('#/roadmap', 'M0–M5 任务与波次', `${globalThis.WORKSTATION_PLAN_DATA.totals.tasks} 任务 · ${globalThis.WORKSTATION_PLAN_DATA.totals.globalCriticalWu} WU 关键路径`, 'activity', state.route === 'roadmap')}
       </div>`;
   }
 
@@ -179,7 +179,7 @@
     const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = String(txt); };
     setTxt('dlFlowCountPill', sortedFlows.length);
     setTxt('dlMockCountPill', mocks.length);
-    setTxt('dlPlanCountPill', globalThis.WB_PLAN_DATA.totals.tasks);
+    setTxt('dlPlanCountPill', globalThis.WORKSTATION_PLAN_DATA.totals.tasks);
     document.querySelectorAll('.dl-mode-tab').forEach((b) => {
       const m = b.getAttribute('data-mode');
       const active =
@@ -195,7 +195,7 @@
     els.headerTitle.textContent = title;
     els.headerLead.textContent = lead || '';
     els.headerLead.hidden = !lead;
-    els.headerBadges.innerHTML = badges.map((b) => globalThis.WB_MK.badge(b, 'neutral')).join('');
+    els.headerBadges.innerHTML = badges.map((b) => globalThis.WORKSTATION_MK.badge(b, 'neutral')).join('');
     els.headerBadges.hidden = !badges.length;
     els.headerActions.innerHTML = actionsHtml;
     els.headerActions.hidden = !actionsHtml;
@@ -244,7 +244,7 @@
       : '<span class="mk-muted" style="font-size:12px">架构基础设施（外部系统或官方组件）</span>';
     el.innerHTML = `
       <div class="dl-insp-section">
-        <div class="mk-chip-wrap">${globalThis.WB_MK.badge(node.kind === 'decision' ? '判断分支' : node.kind === 'gate' ? '审批 Gate' : node.kind === 'store' ? '持久化账本' : node.kind === 'terminal' ? '状态终态' : node.kind === 'external' ? '外部系统' : '模块节点', node.tone === 'ok' ? 'success' : node.tone === 'warn' ? 'warning' : node.tone === 'bad' ? 'error' : 'accent')}<button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-flow-clear style="margin-left:auto"><span class="sf-btn-label">取消选中</span></button></div>
+        <div class="mk-chip-wrap">${globalThis.WORKSTATION_MK.badge(node.kind === 'decision' ? '判断分支' : node.kind === 'gate' ? '审批 Gate' : node.kind === 'store' ? '持久化账本' : node.kind === 'terminal' ? '状态终态' : node.kind === 'external' ? '外部系统' : '模块节点', node.tone === 'ok' ? 'success' : node.tone === 'warn' ? 'warning' : node.tone === 'bad' ? 'error' : 'accent')}<button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-flow-clear style="margin-left:auto"><span class="sf-btn-label">取消选中</span></button></div>
         <div class="dl-insp-title">${esc(node.title)}</div>
         ${node.sub ? `<div class="dl-insp-sub">${esc(node.sub)}</div>` : ''}
       </div>
@@ -263,11 +263,11 @@
 
   // ---------------- Overview & Guide ----------------
   function renderOverview() {
-    const P = globalThis.WB_PLAN_DATA;
-    const statItems = globalThis.WB_MK.stats([
+    const P = globalThis.WORKSTATION_PLAN_DATA;
+    const statItems = globalThis.WORKSTATION_MK.stats([
       { label: '细化实施任务', value: String(P.totals.tasks), sub: `共 ${P.totals.wu} WU · S:${P.totals.sizes.S} M:${P.totals.sizes.M} L:${P.totals.sizes.L}` },
       { label: '全局关键路径', value: `${P.totals.globalCriticalWu} WU`, sub: `${P.totals.globalCriticalTaskCount} 个任务决定最短墙钟` },
-      { label: '本册流程图规模', value: `${globalThis.WB_FLOWS.reduce((a, f) => a + f.nodes.length, 0)} 节点`, sub: `${globalThis.WB_FLOWS.length} 张图 · 连线零穿框机器校验` },
+      { label: '本册流程图规模', value: `${globalThis.WORKSTATION_FLOWS.reduce((a, f) => a + f.nodes.length, 0)} 节点`, sub: `${globalThis.WORKSTATION_FLOWS.length} 张图 · 连线零穿框机器校验` },
       { label: '桌面 UI 运行时', value: '0 Electron', sub: 'Tern stencil-ui + Metal 原生像素' },
     ]);
 
@@ -279,7 +279,7 @@
             <h2 style="margin:0;font-size:26px;line-height:34px;font-weight:650;letter-spacing:-0.03em;color:var(--t1);max-width:22ch">发一句话任务，自我闭环到 Draft MR + CI 绿。</h2>
             <p style="margin:10px 0 16px;font-size:14px;line-height:22px;color:var(--t2);max-width:60ch">界面直接用 Tern 这套 Rust UI 框架画像素，主 harness 是 omp，跨 harness 共享同一份上下文账本；移动验证只碰自建模拟器，默认交付到 GitLab Draft MR + CI 绿后停下交给你合并。</p>
             <div class="mk-composer" style="max-width:640px;padding:10px 12px">
-              <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--t3)"><span class="mk-tabular">$ wb task run</span><span class="mk-badge-soft accent">交互体验</span></div>
+              <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--t3)"><span class="mk-tabular">$ ws task run</span><span class="mk-badge-soft accent">交互体验</span></div>
               <textarea data-ov-cmd style="min-height:44px;font-size:14px">给 Feed 列表加下拉刷新与骨架屏，在 iOS 和 Android 模拟器验证通过，最后提 Draft MR 跟到 CI 绿</textarea>
               <div class="mk-composer-bar">
                 <span class="mk-muted" style="font-size:11.5px">点击下方按钮，立即在自主闭环流程图上逐步播放系统如何执行</span>
@@ -291,7 +291,7 @@
           <div style="border-top:1px solid var(--l2);border-bottom:1px solid var(--l2);padding:4px 0">
             <div style="display:flex;gap:10px;padding:11px 0;border-bottom:1px solid var(--l1)"><span style="color:var(--accent-ink)">${icon('layers')}</span><div><div style="font-weight:600;font-size:13px">原版 Tern 原生界面 · 不用 Electron</div><div class="mk-muted" style="font-size:12px;margin-top:2px;line-height:17px">stencil-ui + stencil-gfx（Metal）画像素；ACP 聊天用官方 tern-acpchat，omp 直接用原生 TSP，Mission Control 用 ui.luau。</div></div></div>
             <div style="display:flex;gap:10px;padding:11px 0;border-bottom:1px solid var(--l1)"><span style="color:var(--accent-ink)">${icon('git-branch')}</span><div><div style="font-weight:600;font-size:13px">omp 主力 + ACP 多 harness · 上下文共享</div><div class="mk-muted" style="font-size:12px;margin-top:2px;line-height:17px">写者租约单写者唯一，Capsule 按 token 预算选块并绑 treeHash，崩溃后按 Prompt Marker 先查后重发。</div></div></div>
-            <div style="display:flex;gap:10px;padding:11px 0"><span style="color:var(--accent-ink)">${icon('shield-check')}</span><div><div style="font-weight:600;font-size:13px">模拟器验证 + GitLab 交付有边界</div><div class="mk-muted" style="font-size:12px;margin-top:2px;line-height:17px">ownedByWorkbench 双条件保护自有模拟器，证据绑 treeHash；CI 自修 ≤3 轮，不自动 merge。</div></div></div>
+            <div style="display:flex;gap:10px;padding:11px 0"><span style="color:var(--accent-ink)">${icon('shield-check')}</span><div><div style="font-weight:600;font-size:13px">模拟器验证 + GitLab 交付有边界</div><div class="mk-muted" style="font-size:12px;margin-top:2px;line-height:17px">ownedByWorkstation 双条件保护自有模拟器，证据绑 treeHash；CI 自修 ≤3 轮，不自动 merge。</div></div></div>
           </div>
         </div>
 
@@ -310,7 +310,7 @@
             </div>
             <div class="mk-flat-list">
               <div class="mk-sb-sec" style="padding:8px 12px"><span>真实数据与契约映射</span></div>
-              <button type="button" class="mk-flat-row" data-nav-href="#/roadmap">${icon('activity', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">M0–M5 任务与波次矩阵</span><span class="mk-muted" style="font-size:11.5px">${globalThis.WB_PLAN_DATA.totals.tasks} 任务真实数据 · 可点击检索</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>
+              <button type="button" class="mk-flat-row" data-nav-href="#/roadmap">${icon('activity', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">M0–M5 任务与波次矩阵</span><span class="mk-muted" style="font-size:11.5px">${globalThis.WORKSTATION_PLAN_DATA.totals.tasks} 任务真实数据 · 可点击检索</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>
               <button type="button" class="mk-flat-row" data-nav-href="#/guide">${icon('shield-check', 'ico sm mk-muted')}<span style="flex:1"><span style="display:block;font-weight:550;color:var(--t1);font-size:13px">设计规范与代码文件映射</span><span class="mk-muted" style="font-size:11.5px">设计稿对应哪些 Luau/TS 模块与任务卡</span></span>${icon('chevron-right', 'ico sm mk-muted')}</button>
             </div>
           </div>
@@ -319,14 +319,14 @@
   }
 
   function renderGuide() {
-    const M = globalThis.WB_MK;
+    const M = globalThis.WORKSTATION_MK;
     const mockMapRows = [
       ['Tern 桌面工作台（聊天 + Mission Control 5 Tab）', 'clients/tern-plugin/ui.luau · views/overview.luau · views/detail.luau · views/gates.luau · views/evidence.luau · mr/views-mr.luau；Facade 侧 acp-facade', 'M2-PLG-01 / 02 / 04 · M4-VWR-02 · M4-DMN-01 · M2-FAC-03 / 04'],
       ['原生 Diff Review + AI 批注', 'clients/tern-plugin/window/annotate.luau · window.luau（cx.git:annotate + annotation click）· packages/forge-gitlab/src/discussions.ts', 'M2-PLG-03 / 05 · M4-GLB-04 · M4-VWR-03'],
-      ['TSP 全屏工作流驾驶舱 / 原生 Mission Control', 'packages/tsp-panes/src/{mission-pane.tsx,runtime.ts}：官方 `@stencil-hq/tern`（1.0.6）TSX TSP SDK → surface.render 原生组件树；TSP-03 经 `wb pane open` 或 Luau `open-cockpit` 拉起', 'M2-TSP-01 · M2-TSP-02 · M2-TSP-03 · M2-PLG-05（window.luau 接线）'],
+      ['TSP 全屏工作流驾驶舱 / 原生 Mission Control', 'packages/tsp-panes/src/{mission-pane.tsx,runtime.ts}：官方 `@stencil-hq/tern`（1.0.6）TSX TSP SDK → surface.render 原生组件树；TSP-03 经 `workstation pane open` 或 Luau `open-cockpit` 拉起', 'M2-TSP-01 · M2-TSP-02 · M2-TSP-03 · M2-PLG-05（window.luau 接线）'],
       ['多仓 WorkspaceSet 与 ChangeSet 跨仓交付（桌面稿可切「多仓工程」查看）', 'packages/workspace/src/multi/{repo-inventory,worktree-adapter,reflink-adapter,provider-router,composite-tree}.ts · packages/workflow/src/multi/* · packages/forge-gitlab/src/changeset-linker.ts', 'M0-CON-05 · M0-WSM-02 / 03 · M3-WSM-01 · M4-CHS-01'],
       ['数据生命周期 / GC / 冷归档 / 快照恢复（流程图 data-lifecycle）', 'packages/storage/src/{event-store,outbox,receipts}.ts · packages/storage/src/lifecycle/{retention,watermarks,backup,restore-verify}.ts · packages/artifacts/src/{cas,links,gc,spool}.ts', 'M0-STO-01 · M0-STO-02 · M0-ART-01 · M1-DLC-01 · M1-LPB-01'],
-      ['目录池与并行互斥控制台（FutuClient1..N 多目录池）', 'packages/workspace/src/pool/{directory-pool-broker,lease-coordinator,host-lock,slot-snapshot-backup,slot-restore,ftc-adapter,script-bootstrap}.ts · packages/contracts/src/{pool,control/pool}.ts · apps/workbenchd/src/routes/pool.ts · apps/wb/src/commands/pool.ts', 'M0-CON-06 · M0-LPB-01 · M1-LPB-01 · M1-LPB-02 · M3-LPB-01'],
+      ['目录池与并行互斥控制台（FutuClient1..N 多目录池）', 'packages/workspace/src/pool/{directory-pool-broker,lease-coordinator,host-lock,slot-snapshot-backup,slot-restore,ftc-adapter,script-bootstrap}.ts · packages/contracts/src/{pool,control/pool}.ts · apps/workstationd/src/routes/pool.ts · apps/workstation/src/commands/pool.ts', 'M0-CON-06 · M0-LPB-01 · M1-LPB-01 · M1-LPB-02 · M3-LPB-01'],
       ['远程 Web 审批（手机 + 桌面）', 'clients/web/src/views/{gates,tasks,task-detail,new-task}.js · reducer.js · api.js；服务端 packages/web-remote/src/server.ts', 'M5-WUI-01 · M5-WAP-01 · M5-SEC-02 · M5-DMN-01'],
       ['omp 原生 TSP 会话与 rewind', 'omp 自带 TSP（role:"omp.session" / omp.rewind）由 tern-surface 渲染；Core 只读观测用 omp-jsonl-tail.ts', 'M0-OMP-02 / 03 · M1-CTX-08'],
     ];
@@ -380,7 +380,7 @@
           <p><strong>桌面主界面</strong>：原版 Tern 窗口外壳 + 四条原生通道（omp 原生 TSP pane、ACP → tern-acpchat、Luau ui.luau 伴随小组件/批注、以及官方 <code>@stencil-hq/tern</code> 1.0.6 TSX TSP SDK 写的重型 TSX 原生面板）。像素全部由 Tern Rust UI 框架绘制，不用 Electron、M0–M5 默认不改 Tern Rust。详见 <code>docs/architecture/workspace-and-tern-native-ui.md</code>。</p>
           <p><strong>TSX 原生面板代码形态预览</strong>（设计稿中的组件树映射成 TSX 后直接喂给 Tern 渲染）：</p>
           <div class="mk-codebox">import { connect } from '@stencil-hq/tern';
-const session = await connect({ app: 'workbench-mission' });
+const session = await connect({ app: 'workstation-mission' });
 if (session) {
   const surface = session.open({ mode: 'screen', font: 'sans', title: 'Mission Control', closable: true });
   surface.render(&lt;col&gt;
@@ -409,7 +409,7 @@ if (session) {
     els.main.scrollTop = 0;
 
     if (r.route === 'overview') {
-      setHeader('设计导览：流程图集与高保真原生界面设计稿', '本册把 Workbench 的核心运行机制画成可交互、可播放的流程图，并用 Tern 原生 CSS 把关键界面设计稿做成了能点能操作的 HTML 原型。', [`${sortedFlows.length} 张流程图`, `${mocks.length} 张交互设计稿`, `${globalThis.WB_PLAN_DATA.totals.tasks} 任务真实数据`]);
+      setHeader('设计导览：流程图集与高保真原生界面设计稿', '本册把 Workstation 的核心运行机制画成可交互、可播放的流程图，并用 Tern 原生 CSS 把关键界面设计稿做成了能点能操作的 HTML 原型。', [`${sortedFlows.length} 张流程图`, `${mocks.length} 张交互设计稿`, `${globalThis.WORKSTATION_PLAN_DATA.totals.tasks} 任务真实数据`]);
       showOnlyView('overview');
       renderOverview();
       return;
@@ -421,7 +421,7 @@ if (session) {
       return;
     }
     if (r.route === 'roadmap') {
-      const P = globalThis.WB_PLAN_DATA;
+      const P = globalThis.WORKSTATION_PLAN_DATA;
       setHeader('M0–M5 实施路线与真实 Backlog 波次矩阵', `由 scripts/design/build-plan-data.mjs 直接从 plan/meta.json 与 plan/tasks/*.json 生成：共 ${P.totals.tasks} 个任务、${P.totals.wu} WU，全局关键路径 ${P.totals.globalCriticalWu} WU。点击任意任务格或关键链节点可查看依赖与文件所有权。`, ['数据与计划源同步', '0 无序文件冲突']);
       showOnlyView('roadmap');
       roadmapView.mount(r.params);
@@ -532,7 +532,7 @@ if (session) {
   handleRoute();
 
   // Public API for automated verification & embedding
-  globalThis.WB_DESIGN_APP = {
+  globalThis.WORKSTATION_DESIGN_APP = {
     navigate,
     setTheme,
     parseHash,

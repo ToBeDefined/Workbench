@@ -1,5 +1,5 @@
 --!nonstrict
--- Workbench window half: command/shortcut wiring, workbench:// link routes, sidebar/statusbar mounts,
+-- Workstation window half: command/shortcut wiring, workstation:// link routes, sidebar/statusbar mounts,
 -- and review finding annotations. Every handler stays non-blocking and within the 50ms window budget.
 
 local commands = require("./window/commands")
@@ -21,8 +21,8 @@ summaryModel.bridgeConnected = false
 summaryModel.offline = true
 local omniStateRef = { model = nil }
 
-local SIDEBAR_MOUNT_ID = "wb-mission-sidebar"
-local STATUS_MOUNT_ID = "wb-mission-status"
+local SIDEBAR_MOUNT_ID = "workstation-mission-sidebar"
+local STATUS_MOUNT_ID = "workstation-mission-status"
 local statusbarModelWithKind
 local mrReviewState: { [string]: any }? = nil
 local lastMrAnnotateResult: { [string]: any }? = nil
@@ -73,7 +73,7 @@ local bridgeDeps = {
 			return
 		end
 		local cwd = lookupTaskCwd(taskId) or safeGetCwd(cx)
-		local opts: { [string]: any } = { agentId = tern.getenv("WB_DEFAULT_AGENT") or "omp" }
+		local opts: { [string]: any } = { agentId = tern.getenv("WORKSTATION_DEFAULT_AGENT") or "omp" }
 		if cwd ~= nil then
 			opts.cwd = cwd
 		end
@@ -84,7 +84,7 @@ local bridgeDeps = {
 			return
 		end
 		pcall(function()
-			cx:new_block("workbench.mission", { "mr:" .. tostring(mrId) }, "tab")
+			cx:new_block("workstation.mission", { "mr:" .. tostring(mrId) }, "tab")
 		end)
 	end,
 }
@@ -99,12 +99,12 @@ local function updateOpenOmniConnection()
 		omniStateRef.model.bridgeConnected = hostBridgeConnected
 		omniStateRef.model.offline = not hostBridgeConnected
 		omniStateRef.model.lastError = hostLastError
-		pcall(tern.ui.update, "wb-omni-modal", omniStateRef.model)
+		pcall(tern.ui.update, "workstation-omni-modal", omniStateRef.model)
 	end
 end
 
 local function refreshSummaryFromHost(cx)
-	windowBridge.sendToHost(cx, { op = "wb.mission_summary" }, function(answer, err)
+	windowBridge.sendToHost(cx, { op = "workstation.mission_summary" }, function(answer, err)
 		if err ~= nil or type(answer) ~= "table" or answer.error ~= nil then
 			hostBridgeConnected = false
 			local errObj = (type(answer) == "table" and answer.error) or err
@@ -191,7 +191,7 @@ local function refreshAnnotationsForPane(cx, paneTarget)
 		end
 	end
 
-	windowBridge.sendToHost(cx, { op = "wb.review_findings" }, function(answer, err)
+	windowBridge.sendToHost(cx, { op = "workstation.review_findings" }, function(answer, err)
 		if err ~= nil or type(answer) ~= "table" then
 			return
 		end
@@ -211,7 +211,7 @@ local regOk = pcall(function()
 			if type(cx) ~= "table" and type(cx) ~= "userdata" then
 				return nil
 			end
-			return cx:new_block("workbench.mission", nil, "tab", { focus = true })
+			return cx:new_block("workstation.mission", nil, "tab", { focus = true })
 		end,
 		focusNextPendingGate = function(cx)
 			if type(cx) ~= "table" and type(cx) ~= "userdata" then
@@ -225,9 +225,9 @@ local regOk = pcall(function()
 				end
 			end
 			if firstGate and firstGate.taskId ~= nil then
-				return cx:new_block("workbench.mission", { tostring(firstGate.taskId) }, "tab")
+				return cx:new_block("workstation.mission", { tostring(firstGate.taskId) }, "tab")
 			end
-			return cx:new_block("workbench.mission", nil, "tab")
+			return cx:new_block("workstation.mission", nil, "tab")
 		end,
 		refreshAnnotations = function(cx)
 			refreshAnnotationsForPane(cx, nil)
@@ -235,7 +235,7 @@ local regOk = pcall(function()
 	})
 end)
 if not regOk then
-	tern.log.debug("workbench window: command registration skipped")
+	tern.log.debug("workstation window: command registration skipped")
 end
 
 local function openChatWindowAction(cx: any, o: any): ()
@@ -244,7 +244,7 @@ local function openChatWindowAction(cx: any, o: any): ()
 	local placement = opts.placement or "tab"
 	local threadId = opts.threadId ~= nil and tostring(opts.threadId) or nil
 	local okB, argv = pcall(launcher.buildAcpDiscreteArgv, {
-		agentId = "wb-omp",
+		agentId = "workstation-omp",
 		cwd = cwd,
 		threadId = threadId,
 		placement = placement == "split" and "split" or "tab",
@@ -303,7 +303,7 @@ end
 
 pcall(tern.command, {
 	id = "open_omni",
-	title = "Workbench: Open Omni Composer",
+	title = "Workstation: Open Omni Composer",
 	icon = "sparkle",
 	run = function(cx)
 		openOmniModal(cx, nil, nil, nil)
@@ -312,7 +312,7 @@ pcall(tern.command, {
 
 pcall(tern.command, {
 	id = "open_warroom_tab",
-	title = "Workbench: Open Mission Warroom Tab (3-pane)",
+	title = "Workstation: Open Mission Warroom Tab (3-pane)",
 	icon = "columns",
 	run = function(cx)
 		local tid = tasksCache[1] and tostring(tasksCache[1].id) or nil
@@ -322,7 +322,7 @@ pcall(tern.command, {
 
 pcall(tern.command, {
 	id = "open_cockpit_new_window",
-	title = "Workbench: Open Cockpit in New Tern Window",
+	title = "Workstation: Open Cockpit in New Tern Window",
 	icon = "sidebar",
 	run = function(cx)
 		launcher.executeWindowAction(cx, "open_new_window", { layout = "cockpit" }, launcherDeps)
@@ -331,20 +331,20 @@ pcall(tern.command, {
 
 pcall(tern.command, {
 	id = "open_attention",
-	title = "Workbench: Open Attention Inbox",
+	title = "Workstation: Open Attention Inbox",
 	icon = "inbox",
 	run = function(cx)
 		if isObj(cx) and type(cx.new_block) == "function" then
-			pcall(function() cx:new_block("workbench.mission", nil, "tab") end)
+			pcall(function() cx:new_block("workstation.mission", nil, "tab") end)
 		end
 	end,
 })
 
-pcall(tern.bind, "ctrl+alt+space", "plugin.workbench.open_omni")
+pcall(tern.bind, "ctrl+alt+space", "plugin.workstation.open_omni")
 
 if type(tern.chrome) == "table" and type(tern.chrome.widget) == "function" then
-	pcall(tern.chrome.widget, "wb-superagent", {
-		name = "Workbench",
+	pcall(tern.chrome.widget, "workstation-superagent", {
+		name = "Workstation",
 		description = "Super-agent 进行中任务与待审批",
 		icon = "sparkle",
 		styles = { "text" },
@@ -359,10 +359,10 @@ if type(tern.chrome) == "table" and type(tern.chrome.widget) == "function" then
 				table.insert(cardRows, { label = "任务", text = tostring(tasksCache[i].title or tasksCache[i].id):sub(1, 80) })
 			end
 			return {
-				text = "WB " .. tostring(active) .. (pending > 0 and (" · " .. tostring(pending) .. " 待办") or ""),
+				text = "WS " .. tostring(active) .. (pending > 0 and (" · " .. tostring(pending) .. " 待办") or ""),
 				tone = pending > 0 and "warn" or "accent",
-				title = "Workbench Super-agent",
-				command = "plugin.workbench.open_attention",
+				title = "Workstation Super-agent",
+				command = "plugin.workstation.open_attention",
 				card = cardRows,
 			}
 		end,
@@ -372,8 +372,8 @@ end
 if type(tern.git) == "table" then
 	if type(tern.git.line_item) == "function" then
 		pcall(tern.git.line_item, {
-			id = "wb-omni-fix-lines",
-			title = "交给 Workbench 修复选中代码…",
+			id = "workstation-omni-fix-lines",
+			title = "交给 Workstation 修复选中代码…",
 			icon = "sparkle",
 			run = function(info: any, cx: any)
 				if type(info) ~= "table" then return end
@@ -391,8 +391,8 @@ if type(tern.git) == "table" then
 	end
 	if type(tern.git.file_item) == "function" then
 		pcall(tern.git.file_item, {
-			id = "wb-omni-fix-file",
-			title = "交给 Workbench 处理此文件…",
+			id = "workstation-omni-fix-file",
+			title = "交给 Workstation 处理此文件…",
 			icon = "file",
 			run = function(info: any, cx: any)
 				if type(info) ~= "table" then return end
@@ -409,7 +409,7 @@ if type(tern.git) == "table" then
 end
 
 local chord = (tern.runtime and tern.runtime.os == "macos") and "cmd+alt+shift+m" or "ctrl+alt+shift+m"
-pcall(tern.bind, chord, "plugin.workbench.open_mission")
+pcall(tern.bind, chord, "plugin.workstation.open_mission")
 
 pcall(tern.route.link, function(link, cx)
 	local url = isObj(link) and link.url or nil
@@ -420,7 +420,7 @@ pcall(tern.route.link, function(link, cx)
 				launcher.executeWindowAction(cx, parsed.action, parsed.params, launcherDeps)
 			end)
 			if not okE and isObj(cx) and type(cx.toast) == "function" then
-				pcall(function() cx:toast("error", "Workbench 窗口动作失败", tostring(execErr)) end)
+				pcall(function() cx:toast("error", "Workstation 窗口动作失败", tostring(execErr)) end)
 			end
 			return { handled = true }
 		end
@@ -474,7 +474,7 @@ pcall(tern.on, "annotation", function(ev, cx)
 			end
 		end)
 		pcall(windowBridge.sendToHost, cx, {
-			op = "wb.mr_annotation_intent",
+			op = "workstation.mr_annotation_intent",
 			intent = mrIntent,
 			action = mrIntent.action,
 			kind = mrIntent.kind,

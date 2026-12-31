@@ -23,8 +23,8 @@
 2. **但不要因此低估 MyGo 的动画底座。** MyGo 的 `ui.Transition` 同样**只步进绘制轨道、不运行 binding 或组件**，支持解析解弹簧（中途改目标保留速度）、Oklab 颜色插值、`Position` 不重排位移、以及 NSH 样式过渡没有的 `Width/Height/Size` 直接尺寸过渡；也有 `Match` + `Fly: true`（官方对标 Keynote Magic Move 的共享飞行）。两者真正的差距在**预设库丰富度、手势惯性/滚动联动声明式体系、共享转场边界场景完整度、真系统玻璃材质**，不在「MyGo 动画会卡」。
 3. **3–5 年选谁，取决于产品终局形态，且我们不需要一次性豪赌：**
    - **若终局是「macOS 桌面优先的重度 Super-agent IDE，强调极快迭代、像素级跨端一致、纯 Go 无窗口自验简单直接」**：继续以 **MyGo** 为桌面主力，完成第 8.2 节的 4 项原地加固（去 DTO 双写、切 `markdown.Stream`、ViewModel/Intent 解耦、版本纪律）即可拿到 80% 收益。
-   - **若终局是「桌面 + 原生 iOS/Android 远程审批端 + 浏览器远程控制台统一一套组件模型，且产品代码希望收敛到纯 Rust、与 `wb-server` 共享类型，并看重原生 IME/终端/Dock/共享转场/Liquid Glass」**：**NSH 的长期上限更高**。
-   - **推荐落地方式：MyGo 主力不动 + NSH 独立第二客户端并行灰度。** 因为 `wb-server` 常驻且持有全部任务/账本/审批状态，UI 是无状态客户端（Tern 插件已经是第二个客户端）。新写一个 NSH Rust 客户端连同一个 `~/.workbench/wb.sock`，与 MyGo App **同时跑同一批真实任务**，用 1–2 周真实体验投票决定谁当默认入口，切错了回滚成本几乎为零。
+   - **若终局是「桌面 + 原生 iOS/Android 远程审批端 + 浏览器远程控制台统一一套组件模型，且产品代码希望收敛到纯 Rust、与 `workstation-server` 共享类型，并看重原生 IME/终端/Dock/共享转场/Liquid Glass」**：**NSH 的长期上限更高**。
+   - **推荐落地方式：MyGo 主力不动 + NSH 独立第二客户端并行灰度。** 因为 `workstation-server` 常驻且持有全部任务/账本/审批状态，UI 是无状态客户端（Tern 插件已经是第二个客户端）。新写一个 NSH Rust 客户端连同一个 `~/.workstation/workstation.sock`，与 MyGo App **同时跑同一批真实任务**，用 1–2 周真实体验投票决定谁当默认入口，切错了回滚成本几乎为零。
 
 ### 1.2 什么时候重仓 NSH 风险最小（两个客观观察信号）
 
@@ -67,7 +67,7 @@ NSH 在原生平台采用 **引擎线程（Engine Thread）+ 平台主线程（U
 
 纯 Rust 模式不是「二等公民」：六层工具全部有类型化 Rust API。
 
-| 层级 | 核心能力（Rust / TSX 同名语义） | 在 Workbench 的典型用法 |
+| 层级 | 核心能力（Rust / TSX 同名语义） | 在 Workstation 的典型用法 |
 |---|---|---|
 | 1. 动效 `Motion`（`motion()` / `createMotion()`） | 独立通道：`opacity/translateX/translateY/rotate/rotateX/rotateY/scale/scaleX/scaleY`；约 **40 个内置 `MotionPreset`**（入场 `fadeIn/fadeInUp/zoomIn/popIn/slideInUp/flipInX/Y`，退场 `fadeOut/popOut/slideOutDown`，注意力 `shake/pulse/rubberBand/heartbeat`，循环 `spin/breathe/glow`）；支持自定义 `MotionSpec` 关键帧；**支持给动效配物理弹簧（打断另一动效时保留当前速度平滑转向）**；列表按 index 错峰（建议 `min(index, 10) * 60` 封顶）；退场可先 `await play("fadeOutLeft")` 再删数据并配合 `LayoutAnimation` 补空位；**自动遵循系统「减少动态效果」**（直接落终点） | 时间线新消息增量入场、Gate 审批卡弹入与抖动提醒、Toast 出入场、按钮呼吸/发光态 |
 | 2. 样式过渡 `transition` | `.transition()` / `.transition_all()` / `.transition_colors()` / `.transition_opacity()` / `.transition_transform()` / `.transition_shadow()` / `.transition_filter()` / `.transition_clip_path()` / `.transition_mask()`；缓动支持 `cubic-bezier(x1,y1,x2,y2)` 与 **`spring(stiffness, damping, mass)` / `.ease_spring(...)`**；可过渡颜色（背景/边框/文字/阴影色、渐变色标）、不透明度、变换、box-shadow、圆角/边框宽、`blur()` 滤镜半径、`clip-path`、遮罩。**注意：宽高与位置属于布局，不走样式过渡（走 `LayoutAnimation` 或 `AnimatedValue`）** | hover 抬升与阴影加深、Tab/按钮颜色平滑过渡、`active:` 按压缩放回弹、开关切换 |
@@ -90,7 +90,7 @@ NSH 在原生平台采用 **引擎线程（Engine Thread）+ 平台主线程（U
   2. 跨 `Dialog` 浮层不配对；
   3. 被回收或滚出视口的源视图不配对；
   4. 带共享 key 的视图切换分支时会**新建视图**（该视图内部滚动位置/输入状态不保留）。
-- **Workbench 可用场景**：侧栏/卡片点击展开为任务详情 Hero 区、Diff 文件卡片飞入全屏审阅、多窗口/多栏切换时的视觉连续性。
+- **Workstation 可用场景**：侧栏/卡片点击展开为任务详情 Hero 区、Diff 文件卡片飞入全屏审阅、多窗口/多栏切换时的视觉连续性。
 
 ### 2.4 视觉效果、材质与样式能力
 
@@ -107,7 +107,7 @@ NSH 在原生平台采用 **引擎线程（Engine Thread）+ 平台主线程（U
   - `glassTintColor` 染色（iOS 26 / macOS 26 / Android 13+）；玻璃层随尺寸和圆角更新；可用于侧栏、`Dialog`/`Sheet`/`Popover`/`HoverCard`/菜单面板（macOS 超出窗口的弹出框在独立原生面板中仍能折射透出后方内容）。
 - **macOS 原生材质 `macOS={{ backdrop: ... }}`（Rust `.macos_backdrop(...)`）**：独立的 `NSVisualEffectView`，无需模糊滤镜。14 种材质（`"titlebar"`、`"selection"`、`"menu"`、`"popover"`（默认）、`"sidebar"`、`"hudWindow"` 等）；`blending: "withinWindow" | "behindWindow"`（`behindWindow` 透出桌面**必须窗口本身透明 `transparent: true`**，材质属性自己不会把窗口变透明）；`state` 为 `"followsWindowActiveState"` / `"active"`（默认）/ `"inactive"`。显式背景色优先于 `glassEffect` 和 `backdropFilter`。
 - **Windows 11 `backdrop: { material: "blur" }`**：圆角框内系统背景模糊。官方注意事项：显示它的窗口每帧全量重绘；按祖先裁剪外接矩形裁剪；位于 filter/`mixBlendMode`/3D 变换内时不显示。
-- **渐进式毛玻璃配方与性能代价**：官方给出 **5 层 `backdropFilter` + 递增 `maskImage` 线性遮罩**（半径逐层减半叠加）实现顶栏/图片边缘渐进模糊（Rust `.mask_linear(deg(90.0), ...)`）。但官方同时警告：**「每一层在每帧都要模糊窗口内容，所以层数要少、面积要小」**——5 层全屏宽毛玻璃在低端机上有实打实的每帧 GPU 开销，Workbench 只建议在窄侧栏顶栏小面积使用。
+- **渐进式毛玻璃配方与性能代价**：官方给出 **5 层 `backdropFilter` + 递增 `maskImage` 线性遮罩**（半径逐层减半叠加）实现顶栏/图片边缘渐进模糊（Rust `.mask_linear(deg(90.0), ...)`）。但官方同时警告：**「每一层在每帧都要模糊窗口内容，所以层数要少、面积要小」**——5 层全屏宽毛玻璃在低端机上有实打实的每帧 GPU 开销，Workstation 只建议在窄侧栏顶栏小面积使用。
 - **3D 变换与混合**：`perspective`、独立 `rotateX/rotateY`/`skew`、步骤列表 `transform`（可配动画值驱动 3D 翻转卡片）、`transformOrigin`、`backfaceVisibility`；`mixBlendMode`（macOS 由 Core Animation 视图图层合成滤镜绘制；Android 10/API 29+ 支持；**GPUI 不按混合模式绘制**；GPUI 后端也不旋转图片像素，正放）。
 - **交互状态零往返与原生手感**：`active:`/`hover:`/`focus:`/`disabled:` 或 Rust `.active(|s| ...)` 由原生侧直接应用并配 `transition`（如 `active:scale-95`）。macOS 上触控板滚动、轻扫惯性滑行、边缘拉伸回弹与 AppKit 滚动视图一致；**触控板轻点导致的极快按下/抬起也会保证短暂显示 `active:` 视觉反馈**，但回调仍在抬起触发；开启减少动态效果时视觉状态立即释放。
 
@@ -161,7 +161,7 @@ MyGo 事实来源：本地 `$MYGO/docs/ui/motion.md`、`$MYGO/ui` 源码与包�
 | iOS 模拟器逐页（iPhone 18 Pro，iOS 27，60Hz） | Mac 同时高负载跑其他任务，官方注明读数只看上限 | 列表/Diff/Editor/Terminal/Animations 均 **60 fps**；`DataTable` 为 **30 fps** | 滚动帧 p95 普遍 **0.1–0.2 ms**，`Animations` **0.6 ms** | 5–12% | `DataTable` 的 30fps 配 0.2ms p95 是限帧省电策略特征，不是跑不动；模拟器 ProMotion 真机由 display link 跑 120Hz |
 | Android 真机逐页（Pixel 10 Pro，Android 17，120Hz，2026-12-02 main 打包 release） | `adb` + `dumpsys gfxinfo` 真实手势四阶段 | 滑动时大多顶满刷新率 | 其余 53 页：**滑动卡顿 ≤1.2%**，丢失 vsync 0，p90 ≤10ms | — | **注意转场短板**：滑动很顺，但页面 push/pop 动画仍在打磨——`Styles` 页打开卡顿 **61–80%**（p90 150–450ms，最慢一帧 UI 线程 <20ms、渲染线程 ~160ms，离屏图层多），多数页返回 pop 前几帧卡顿 **5–15%**；官方对比 11-27 到 12-02 已修复 Shader 打开 52%→0.6–2% 卡顿（#3472）等 |
 
-**对 Workbench 的直接启示**：
+**对 Workstation 的直接启示**：
 
 - **桌面 macOS 端**：NSH 的动画与滚动流畅度有扎实的数据背书，且 Core Animation 保留图层机制让「卡片位移/缩放/淡入淡出」几乎不花重绘 CPU。
 - **Windows 端**：能跑满 144fps，但大面积位移动画的 CPU 占用高于 macOS/Linux，未来做 Windows 客户端时要避免全屏大范围同时位移。
@@ -198,15 +198,15 @@ MyGo 事实来源：本地 `$MYGO/docs/ui/motion.md`、`$MYGO/ui` 源码与包�
 
 ### 3.3 语言栈、线程安全与迭代效率的长期账
 
-| 维度 | MyGo（Go UI + Rust `wb-server`） | NSH 纯 Rust（UI 与 Server 同语言） |
+| 维度 | MyGo（Go UI + Rust `workstation-server`） | NSH 纯 Rust（UI 与 Server 同语言） |
 |---|---|---|
-| 类型契约 | Rust DTO ↔ Go struct 双写，字段漂移靠联调或测试发现（需引入代码生成解决） | **共享 `wb-proto` crate**，请求/响应/事件 DTO 编译期一致，零序列化猜测 |
+| 类型契约 | Rust DTO ↔ Go struct 双写，字段漂移靠联调或测试发现（需引入代码生成解决） | **共享 `workstation-proto` crate**，请求/响应/事件 DTO 编译期一致，零序列化猜测 |
 | 线程安全边界 | Go 允许任意 goroutine 调用非线程安全的 `Signal.Set`——我们此前 App 频繁 panic exit-2 的根因正是后台 goroutine 漏走 `poster` 直接写信号（已在 `ad7c2aa` 修复并加 `-race` 风暴测试）。语言本身不拦你，靠纪律与 race 检测 | Rust 所有权 + `Send`/`Sync` + 引擎线程边界在**编译期**阻止跨线程乱改信号；`run_on_main_thread` / `cx.run_on_main_thread` 语义清晰（引擎继续工作，`await` 拿结果） |
 | 重计算放置 | UI 侧重计算放 goroutine，结果经 poster 回主线程 | `spawn` 在引擎线程跑 async，`background`/`blocking` 跑后台线程；文本排版、列表虚拟化、Markdown 解析本就在引擎线程/原生层，不占 UI 主线程 |
 | 开发修改反馈 | `go build` 秒级，重启 App；纯 Go 交叉编译极快 | 纯 Rust 模式无热更，改代码需重新编译重启（TSX 模式才有 HMR；纯 Rust 上叠加 TSX 页面需引入 QuickJS，纯 Rust 模式则不带） |
-| **为什么「无热更」对我们伤害很小** | — | **因为 `wb-server` 常驻持有全部状态，UI 无状态**。NSH 纯 Rust 重启后重连 `~/.workbench/wb.sock` 拉一次 `overview` + `mission` 即恢复现场。本机实测纯 Rust NSH 增量编译仅 **0.85s**，加上重启与重连，完整「改代码 → 看到真实现场」循环约 **2.5s**，接近热更体验。 |
+| **为什么「无热更」对我们伤害很小** | — | **因为 `workstation-server` 常驻持有全部状态，UI 无状态**。NSH 纯 Rust 重启后重连 `~/.workstation/workstation.sock` 拉一次 `overview` + `mission` 即恢复现场。本机实测纯 Rust NSH 增量编译仅 **0.85s**，加上重启与重连，完整「改代码 → 看到真实现场」循环约 **2.5s**，接近热更体验。 |
 | 编译规模与缓存（本机实测） | Go 编译通常 1–3s | 裸核心 Rust 模板官方称首次只编译约 **60 个 crate**；我们加 `editor`/`highlight`/`svg` 实测 **319 个依赖 crate**，冷编译 **39.95s**、增量 **0.85s**（对比 GPUI 516 个 crate，见前篇评估）。NSH 官方还推荐 `huacnlee/cargo`（作者 fork 的 Cargo，跨项目与多 git worktree 共享依赖编译缓存并自动限制 target 目录体积）——对我们这种多 worktree 并行开发场景能省大量磁盘与冷编译，但属可选外部工具链依赖。 |
-| UI 崩溃对任务的影响 | UI 是独立进程，UI panic 杀掉桌面 App **不影响后台 `wb-server` 和正在跑的 Agent** | 同理，纯 Rust NSH App 也是连 `wb-server` 的独立客户端进程，崩溃不杀任务。 |
+| UI 崩溃对任务的影响 | UI 是独立进程，UI panic 杀掉桌面 App **不影响后台 `workstation-server` 和正在跑的 Agent** | 同理，纯 Rust NSH App 也是连 `workstation-server` 的独立客户端进程，崩溃不杀任务。 |
 
 ---
 
@@ -214,7 +214,7 @@ MyGo 事实来源：本地 `$MYGO/docs/ui/motion.md`、`$MYGO/ui` 源码与包�
 
 | 能力 | MyGo（`v1.0.0-beta.18`） | NSH（`0.11.x`） | 对工作台的影响 |
 |---|---|---|---|
-| **代码编辑器 `Editor`** | `ui/editor`：对标 Zed 编辑器——多光标、折叠、软换行、查找替换、补全+snippets、hover、诊断、inlay hints、语义 token/LSP 回调、**minimap**、代码块 `SetBlocks`；只排可见行（官方称百万行像十行一样滚）；包内约 130 个测试文件（含 `ime_lifecycle_test.go`） | `Editor`：**50+ 语言内置高亮**（syntect/two-face）、多光标/折叠/换行/查找替换/诊断/装饰、补全列表、inline completion、定义跳转链接、LSP 形状 `CompletionItem`（含 `incomplete`）、**UTF-16 位置（直接对齐 LSP 协议）**、语义 token、`foldRanges`、**自带基于主题 token 的默认皮肤**（默认 `font-mono` 13pt/20pt 行高、行号、当前行、缩进参考线） | **两者都不内建多 LSP 进程生命周期管理**（需应用自己起 LSP server 并回调喂数据，我们 `wb-server` 可统一做 LSP 网关给所有客户端喂，避免每个 UI 各起一份）。MyGo 有 minimap；NSH 自带好看默认皮 + UTF-16 位置更省心 |
+| **代码编辑器 `Editor`** | `ui/editor`：对标 Zed 编辑器——多光标、折叠、软换行、查找替换、补全+snippets、hover、诊断、inlay hints、语义 token/LSP 回调、**minimap**、代码块 `SetBlocks`；只排可见行（官方称百万行像十行一样滚）；包内约 130 个测试文件（含 `ime_lifecycle_test.go`） | `Editor`：**50+ 语言内置高亮**（syntect/two-face）、多光标/折叠/换行/查找替换/诊断/装饰、补全列表、inline completion、定义跳转链接、LSP 形状 `CompletionItem`（含 `incomplete`）、**UTF-16 位置（直接对齐 LSP 协议）**、语义 token、`foldRanges`、**自带基于主题 token 的默认皮肤**（默认 `font-mono` 13pt/20pt 行高、行号、当前行、缩进参考线） | **两者都不内建多 LSP 进程生命周期管理**（需应用自己起 LSP server 并回调喂数据，我们 `workstation-server` 可统一做 LSP 网关给所有客户端喂，避免每个 UI 各起一份）。MyGo 有 minimap；NSH 自带好看默认皮 + UTF-16 位置更省心 |
 | **中文输入法与键盘细节** | 自绘文本输入，有专门 `ime_lifecycle_test.go` 生命周期测试；候选窗定位与复杂组字边界 case 取决于自绘层覆盖度 | **平台原生输入路径**（`Editor` 明确走平台原生输入；macOS `Input`/`Editor` 实现 `NSTextInputClient`）：拼音/假名/dead keys 按原生文本框工作。文档明确保证：**① 组字期间 `Escape` 先取消组字；② 确认组字的 `Return` 不触发提交；③ 组字期间应用快捷键（包括 `when: "always"`）全部让路给输入法**；④ 非美式键盘布局（西里尔/希腊等）下 Cmd+C 仍按物理键位触发；⑤ Mac 标准键位齐全（Option+方向键按词、Ctrl+A/E/K、Cmd+Z 撤销重做） | **NSH 明显更稳**。对中文用户高频在输入框里用拼音给 Agent 下指令的场景，「组字按回车误发送」「组字按 Esc 把弹窗关了」「组字时按空格/字母触发全局快捷键」这三类恼火 bug，NSH 在框架层就解决了 |
 | **Diff 审阅 `DiffView`** | 对标 Pierre：Split/Unified、词级 diff、折叠未变区、行批注、**新侧可直接编辑**、**hunk revert / 写 patch**；超 1 万行或 1MB 自动后台线程算 diff 不卡 UI；限制：Split↔Unified 切换需 remount | Split/Unified、词高亮、折叠、编辑器同款语法高亮色、每处改动操作、行批注、原生文本选择；实测滚动帧 p95 极低（macOS 0.2ms / iOS 0.1ms） | 都能胜任 GitLab/本地 Diff 审阅。**MyGo 内建「新侧编辑 + hunk revert 写 patch」更省事**；NSH 原生选择复制与中文批注输入更自然 |
 | **流式 Markdown** | `ui/markdown` 有 **`markdown.Stream(src, done, *Options)` 专用流式渲染器**（`markdown/view.go`：半写完的末尾按最可能补全形态预览、新文本匀速淡入；支持 GFM 表格/任务列表/警告/脚注/公式）。**注意：我们当前 `StreamText` 还在用 `markdown.View`，切到 `markdown.Stream` 是低成本原地优化** | `TextView`：流式增量解析（`TextViewStream` 流入一段实测 **0.19–0.95 ms**；40KB `MarkdownDefinitions` 替换 **0.69–1.8 ms**）+ **CJK 避头尾排版** + 引擎线程排版不占主线程 | 两边都有真流式方案，**不需要为了流式 Markdown 换框架**，先在 MyGo 把 `markdown.Stream` 接上即可 |
@@ -245,7 +245,7 @@ MyGo 事实来源：本地 `$MYGO/docs/ui/motion.md`、`$MYGO/ui` 源码与包�
   - Windows：Rust hello world `.exe` **27.4 MB**（zip 11.7 MB），空闲专用工作集 **~14 MB**。
   - Linux：相比裸 GTK 4 label 窗口，私有脏页只增加 **+3.9 MiB（Cairo）~ +4.9 MiB（GL）**（其余 RSS 大头是 GTK 和 GPU 驱动本身）。
   - Android：Pixel 10 Pro 冷启动到第一帧中位数 **103 ms**，首页 PSS **247–251 MB**（其中图形缓冲/GPU 纹理 155–159 MB），APK **22.3 MB**（`libnsh.so` 解压后 45.1 MB、APK 内 20.7 MB——含 QuickJS 的 TSX 运行时口径）。
-- **MyGo 本机现状**：`Workbench.app` 单二进制约 **20 MB**（基础骨架 README 记约 15 MB），空闲内存与冷启动同属轻量级。
+- **MyGo 本机现状**：`Workstation.app` 单二进制约 **20 MB**（基础骨架 README 记约 15 MB），空闲内存与冷启动同属轻量级。
 - **打包、签名与更新**：
   - MyGo：Go 工具链一把梭，内置 macOS 签名/公证/打包与类 Sparkle 增量自更新支持，不依赖外部 CLI 运行时下载组件。
   - NSH：统一 `nsh` CLI（`brew install longbridge/tap/nsh` 或安装脚本，`NSH_VERSION=v0.11.1` 可锁版本）负责 `nsh run` / `nsh package`（签名、公证、App Store/MS Store 等发布）、`nsh test`，以及 `nsh-updater` / App Updates 自更新体系；非本机平台运行时组件（iOS/Android/Web/GPUI 运行时）按需自动下载到缓存。额外维护一个外部 CLI 版本与 Rust crate 版本对齐（用 `NSH_VERSION` 与 `=0.11.1` 锁死即可）。
@@ -259,19 +259,19 @@ NSH 相比 MyGo 有一个独特的叙事：**AI 在运行时生成 TSX 界面，
 ### 6.1 安全红线（读官方沙箱文档必须记住的事实）
 
 1. **默认沙箱并不安全收紧**：NSH 官方沙箱文档明确——**独立 App 如果不在 `nsh.json` 里声明 `"capabilities"`，默认不做能力限制，也不设内存/执行时间上限**。「不写就是放开」，这与最小权限直觉相反。
-2. **Workbench 若未来运行 AI 生成的 TSX，必须满足的硬约束**：
+2. **Workstation 若未来运行 AI 生成的 TSX，必须满足的硬约束**：
    - 必须作为**嵌入子视图（`AppView`）**由宿主 Rust 代码显式创建，绝不以无配置独立入口运行；
    - 宿主强制传入 `limits`（例如内存上限 64 MB、单次 CPU 调用 100 ms、渲染节点数上限）与 `granted_capabilities`；
-   - **能力白名单只给自定义 `host` 桥函数**（桥接 `wb-server` 的只读查询与审批意图提交），**显式禁掉 `network`、`webview`、`clipboard`、`fs`**；
-   - 所有出网请求、GitLab Token、SSH 密钥、DPoP 私钥、TOTP 与远程审批签名**只存在于 `wb-server`**，沙箱 UI 永远拿不到凭证本体，只能发起「意图」并由 Server 鉴权、审计、执行（完全符合我们已定的远程安全第一原则）。
+   - **能力白名单只给自定义 `host` 桥函数**（桥接 `workstation-server` 的只读查询与审批意图提交），**显式禁掉 `network`、`webview`、`clipboard`、`fs`**；
+   - 所有出网请求、GitLab Token、SSH 密钥、DPoP 私钥、TOTP 与远程审批签名**只存在于 `workstation-server`**，沙箱 UI 永远拿不到凭证本体，只能发起「意图」并由 Server 鉴权、审计、执行（完全符合我们已定的远程安全第一原则）。
    - 供应链约束：开启 TSX 沙箱意味着 App 二进制要链入 QuickJS（破坏纯 Rust 零 JS VM 的纯净性，增加约 2–5 MB 体积与新的 CVE 攻击面），需要单独评审。
 
 ### 6.2 更稳的通用路线：白名单 JSON Schema → 原生组件树（优先推荐）
 
 无论最终选 MyGo 还是 NSH，**80% 的「AI 动态生成界面」需求其实不需要下发代码**：
 
-- Super-agent 在 `wb-server` 侧输出**受限 JSON Schema**（只允许 `Card`、`Row`、`Badge`、`Stat`、`Markdown`、`CodeBlock`、`DiffSummary`、`ChoiceGroup`、`ConfirmForm`、`ApproveButton` 等白名单组件与字段，绑定 Server 侧已鉴权的数据 ID 和动作 ID）。
-- 客户端用一个 **200–400 行的解释器**把 JSON 渲染成原生组件（MyGo 用 `ui` 组件写一份；NSH 用 `nsh-base` 组件写一份），动作只回调 `OnIntent(actionID, payload)` 发给 `wb-server`。
+- Super-agent 在 `workstation-server` 侧输出**受限 JSON Schema**（只允许 `Card`、`Row`、`Badge`、`Stat`、`Markdown`、`CodeBlock`、`DiffSummary`、`ChoiceGroup`、`ConfirmForm`、`ApproveButton` 等白名单组件与字段，绑定 Server 侧已鉴权的数据 ID 和动作 ID）。
+- 客户端用一个 **200–400 行的解释器**把 JSON 渲染成原生组件（MyGo 用 `ui` 组件写一份；NSH 用 `nsh-base` 组件写一份），动作只回调 `OnIntent(actionID, payload)` 发给 `workstation-server`。
 - **优势**：纯数据零代码执行、天然通过权限 scope 与 Schema 校验、可完整落审计日志、性能可控，且 MyGo 现在就能做、不引入 QuickJS。只有确实需要复杂本地交互（如自定义小画布工具）时，才考虑 NSH 的签名沙箱 TSX。
 
 ---
@@ -306,9 +306,9 @@ NSH 相比 MyGo 有一个独特的叙事：**AI 在运行时生成 TSX 界面，
 
 | 资产类别 | 换成 NSH 时的去向 | 说明 |
 |---|---|---|
-| `wb-server` 全部 Rust 后端（ACP 多 Agent 接入、omp 集成、Super-agent 自主闭环与自修复、任务账本/时间线/DAG/移动流水线、多仓/多目录/Worktree Project 管理与并行互斥锁、GitLab Diff RPC、SQLite 防巨表治理、远程安全/DPoP/TOTP 网关） | **100% 保留，零改动** | 核心价值与最重资产都在 Server |
-| 协议契约、CLI、Tern 插件、后端测试、`wb-proto`（若抽出） | **100% 保留** | NSH 客户端只是新增一个连 `wb.sock` 的客户端，与 MyGo App、Tern 插件平级 |
-| `apps/desktop` 非测试 Go 代码（6,783 行） | **需要重写为 Rust NSH 视图与客户端逻辑** | 粗分：视图与组件布局约 3–3.5k 行、状态绑定与交互逻辑约 1.5–2k 行、RPC/WSS/DPoP/TOTP/本地 socket 客户端约 1.3–1.5k 行。用 Rust 写 + 共享 `wb-proto` 类型，估工作量 **3–5 人日原型、1–2 周全功能追平** |
+| `workstation-server` 全部 Rust 后端（ACP 多 Agent 接入、omp 集成、Super-agent 自主闭环与自修复、任务账本/时间线/DAG/移动流水线、多仓/多目录/Worktree Project 管理与并行互斥锁、GitLab Diff RPC、SQLite 防巨表治理、远程安全/DPoP/TOTP 网关） | **100% 保留，零改动** | 核心价值与最重资产都在 Server |
+| 协议契约、CLI、Tern 插件、后端测试、`workstation-proto`（若抽出） | **100% 保留** | NSH 客户端只是新增一个连 `workstation.sock` 的客户端，与 MyGo App、Tern 插件平级 |
+| `apps/desktop` 非测试 Go 代码（6,783 行） | **需要重写为 Rust NSH 视图与客户端逻辑** | 粗分：视图与组件布局约 3–3.5k 行、状态绑定与交互逻辑约 1.5–2k 行、RPC/WSS/DPoP/TOTP/本地 socket 客户端约 1.3–1.5k 行。用 Rust 写 + 共享 `workstation-proto` 类型，估工作量 **3–5 人日原型、1–2 周全功能追平** |
 | `apps/desktop` 测试 Go 代码（1,657 行） | **部分保留逻辑思想、重写测试载体** | 纯状态机/数据转换测试迁到 Rust 单元测试；UI 交互与截图测试改写为 `nsh_testing` + `nsh test --target macos --headless` |
 
 **结论**：切换的爆炸半径被限制在 `apps/desktop` 一个目录内（约 8.4k 行 Go），后端、流水线、安全、协议零影响——这正是我们坚持前后端分离架构换来的底气。
@@ -316,7 +316,7 @@ NSH 相比 MyGo 有一个独特的叙事：**AI 在运行时生成 TSX 界面，
 ### 8.2 近期继续以 MyGo 为主力时的 4 项原地加固（投入小、收益立现）
 
 1. **消灭 Rust ↔ Go DTO 双写漂移**：
-   - 把 RPC 请求/响应/事件 DTO 在 Rust 侧收敛为 `wb-proto` crate，引入 `tygo`（或 JSON Schema 生成 Go struct）在 CI 自动生成并校验 `apps/desktop/internal/rpc/types_gen.go`，生成文件禁止手改。
+   - 把 RPC 请求/响应/事件 DTO 在 Rust 侧收敛为 `workstation-proto` crate，引入 `tygo`（或 JSON Schema 生成 Go struct）在 CI 自动生成并校验 `apps/desktop/internal/rpc/types_gen.go`，生成文件禁止手改。
 2. **流式 Markdown 立即切 `markdown.Stream` + 刷新合并**：
    - 当前 `StreamText` 用的是全量 `markdown.View`，改为官方专为 LLM 设计的 `markdown.Stream(src, done, opts)`（支持半写结构预测与匀速淡入），配合 16–30fps 合并 `Signal` 刷新（流式 token 高频到达时不必每 token 触发一次排版提交）。
 3. **ViewModel 与 Intent 解耦（同时是为 NSH PoC 铺路）**：
@@ -332,7 +332,7 @@ NSH 相比 MyGo 有一个独特的叙事：**AI 在运行时生成 TSX 界面，
 
 - **方式 A：官方 Rust 模板 + `nsh` CLI（推荐用于本次 PoC，验证链路最全）**
   - `NSH_VERSION=v0.11.1` 固定 CLI 版本；`nsh init apps/desktop-nsh --template rust`。
-  - `nsh.json` 关键配置：`{ "name": "Workbench NSH", "rust": ".", "root": "App", "theme": "theme.json", "appearance": "dark" }`。
+  - `nsh.json` 关键配置：`{ "name": "Workstation NSH", "rust": ".", "root": "App", "theme": "theme.json", "appearance": "dark" }`。
   - 官方保证：配置 `"rust"` + `"root"` 后，`nsh run` / `nsh package` 构建的运行器直接挂载你的 Rust 根组件，**不链接 QuickJS**；纯核心首次只编约 60 个 crate。
   - 直接可用官方能力：`nsh run`（`Cmd+R` 重载最新构建）、`nsh package --target macos`（签名/公证）、`nsh test --target macos --headless`（离屏 PNG 截图 + `clock.pause` 逐帧动画截图），以及后续 `--target ios` / `android` / `web` 跨端验证。
   - 依赖 `Cargo.toml` 里按需开 feature（核心思路同我们已验证的纯 Rust 配置：只开 `"editor"`、`"highlight"`、`"term"`、`"svg"`，不开 `"js"`/`"shader"`/`"crypto"`/`"zlib"`，确保 `cargo tree` 无 QuickJS）。
@@ -350,13 +350,13 @@ NSH 相比 MyGo 有一个独特的叙事：**AI 在运行时生成 TSX 界面，
     ```
   - 优点：完全融入现有 Cargo 构建，`cargo test` 直接跑 `Headless`，零外部 CLI 依赖；缺点：跨端打包和离屏像素 PNG 截图测试要再借助 `nsh` CLI 或自行封装。
 
-**Day 1–3 最小垂直切片（全部连真实 `~/.workbench/wb.sock`）**：
+**Day 1–3 最小垂直切片（全部连真实 `~/.workstation/workstation.sock`）**：
 
-1. **先做 `wb-ui` 皮肤层**：`nsh-base` 的基础控件（如 `button()`）是**无样式行为组件**（行为/焦点/键盘/无障碍归它，颜色圆角阴影由我们用 `theme()` token 封装自己的 `wb_button`、`wb_card`、`wb_badge`）。一次性写好深色皮肤与间距/圆角 Token（`Editor`/`DiffView`/`TextView` 本身自带基于主题 token 的默认外观，不用从零画皮）。
+1. **先做 `workstation-ui` 皮肤层**：`nsh-base` 的基础控件（如 `button()`）是**无样式行为组件**（行为/焦点/键盘/无障碍归它，颜色圆角阴影由我们用 `theme()` token 封装自己的 `workstation_button`、`workstation_card`、`workstation_badge`）。一次性写好深色皮肤与间距/圆角 Token（`Editor`/`DiffView`/`TextView` 本身自带基于主题 token 的默认外观，不用从零画皮）。
 2. **三栏工作台骨架**：用内置 **`Dock`** 做「左任务列表 / 中会话与计划流 / 右 Diff 或终端审阅」可拖拽布局（布局持久化到本地 JSON）；窗口用 `TitleBarStyle::Hidden` + `.window_drag(true)` + `title_bar().left` 自动避让红绿灯。
 3. **会话流与 Gate**：`TextView` 流式 Markdown + `motion()`（`fadeInUp` + 弹簧）新消息入场 + `LayoutAnimation` 折叠工具卡；跨子标签 Gate 置顶横幅。
 4. **重型组件**：接入 `DiffView`（连现有 Diff RPC）与内置 `Terminal`（或模拟终端输出验证 `vte` 渲染），验证多窗口 `window()` 弹出独立审阅窗。
-5. **Rust 网络层**：复用/抽取 `wb-proto` Rust 类型，用 `tokio` + Unix socket / `tokio-tungstenite` WSS + DPoP 签名实现与 MyGo 客户端一致的 RPC 与推送订阅。
+5. **Rust 网络层**：复用/抽取 `workstation-proto` Rust 类型，用 `tokio` + Unix socket / `tokio-tungstenite` WSS + DPoP 签名实现与 MyGo 客户端一致的 RPC 与推送订阅。
 
 **6 个量化验收指标（全程 AI 自行跑，无需用户参与）**：
 
@@ -366,12 +366,12 @@ NSH 相比 MyGo 有一个独特的叙事：**AI 在运行时生成 TSX 界面，
 | A2 | 动画帧率 | `NSH_FPS=1` 下侧栏收展、10 个卡片错峰入场、列表滚动帧率顶满当前屏幕刷新率（120Hz 屏 ≥115fps），主线程帧 p95 < 4ms，且 `cargo tree` 确认零 `quickjs` | `NSH_FPS=1` / `nsh test --target macos --fps` 日志断言 |
 | A3 | 大列表与 Diff 性能 | 1 万行会话事件 `List` 滚动帧 p95 < 4ms；大 Diff（≥5000 行）`DiffView` 滚动无明显掉帧 | `nsh test` 滚动步骤 + `--fps` 输出 |
 | A4 | 中文 IME 安全 | 在流式输出进行中聚焦输入框做拼音组字（测试发送 `type` 组合键序列 + 关键场景一次真窗后台验证），组字中 `Return` 不发送消息、`Escape` 只取消组字不关弹窗、字母不触发全局快捷键 | `nsh test --target macos`（默认后台运行不抢用户键盘） |
-| A5 | 远程 TLS 安全链路 | Rust 客户端通过 WSS + DPoP（+ TOTP 审批提权）连接真实远程 `wb-server` 跑通鉴权、订阅与审批，并验证重放攻击被拒 | 连接本机起的 TLS 测试实例跑集成脚本 |
+| A5 | 远程 TLS 安全链路 | Rust 客户端通过 WSS + DPoP（+ TOTP 审批提权）连接真实远程 `workstation-server` 跑通鉴权、订阅与审批，并验证重放攻击被拒 | 连接本机起的 TLS 测试实例跑集成脚本 |
 | A6 | 包体与内存基线 | `nsh package --target macos` 产物签名后正常启动；可执行文件体积与空闲 Footprint 对比 MyGo 版（目标：二进制 ≤ 25 MB，空闲 Footprint ≤ 35 MB） | `du -h`、`footprint` / Activity Monitor 采样 |
 
 ### 8.4 阶段 2：双客户端并存灰度 → 数据决定默认入口
 
-- MyGo App 与 NSH App **同时安装、同时运行**，连同一个 `wb-server`（天然支持多客户端订阅同一任务时间线）。
+- MyGo App 与 NSH App **同时安装、同时运行**，连同一个 `workstation-server`（天然支持多客户端订阅同一任务时间线）。
 - 日常真实任务（写代码、跑移动流水线、批 Gate、看 GitLab Diff、插话纠偏）两边各用 1–2 周，记录：
   - 主观流畅度与动效愉悦感；
   - 中文输入误触/组字问题次数（目标 0）；
@@ -383,7 +383,7 @@ NSH 相比 MyGo 有一个独特的叙事：**AI 在运行时生成 TSX 界面，
 
 ## 9. 十维评分速查与最终建议
 
-评分 1–5（5 为最强），分数代表**针对 Workbench 场景的相对适配度**，权重因产品终局而异，不设伪精确加权总分：
+评分 1–5（5 为最强），分数代表**针对 Workstation 场景的相对适配度**，权重因产品终局而异，不设伪精确加权总分：
 
 | 维度 | MyGo | NSH | 一句话依据 |
 |---|:---:|:---:|---|
@@ -401,5 +401,5 @@ NSH 相比 MyGo 有一个独特的叙事：**AI 在运行时生成 TSX 界面，
 ### 最终行动建议（三句话）
 
 1. **现在不推翻 MyGo**：继续把 MyGo 当桌面主力（避开 NSH 0.x 高速变动期与 `nsh-compat` 零冻结的空窗期），本周内先做 **8.2 节的 4 项原地加固**（其中切 `markdown.Stream` 和 DTO 代码生成收益最快）。
-2. **如果你看重 NSH 的原生动画、Liquid Glass、终端/Dock 三件套、中文输入安全和跨端上限，立刻做一个不删旧代码的 NSH 第二客户端 PoC（方式 A，按 8.3 节执行）**：预计 2–3 天连上真实 `wb.sock` 跑出可对比的桌面应用和离屏逐帧截图，6 项量化指标全部由 AI 自行验证。
-3. **用双客户端并存跑真实任务投票，而不是靠想象二选一**：`wb-server` 的多客户端架构让我们拥有「两条腿走路、随时切换」的结构性自由；等未来 `nsh-compat` 真正开始冻结版本，且 NSH 真机与 PoC 指标赢过 MyGo，再正式把桌面默认入口切过去。
+2. **如果你看重 NSH 的原生动画、Liquid Glass、终端/Dock 三件套、中文输入安全和跨端上限，立刻做一个不删旧代码的 NSH 第二客户端 PoC（方式 A，按 8.3 节执行）**：预计 2–3 天连上真实 `workstation.sock` 跑出可对比的桌面应用和离屏逐帧截图，6 项量化指标全部由 AI 自行验证。
+3. **用双客户端并存跑真实任务投票，而不是靠想象二选一**：`workstation-server` 的多客户端架构让我们拥有「两条腿走路、随时切换」的结构性自由；等未来 `nsh-compat` 真正开始冻结版本，且 NSH 真机与 PoC 指标赢过 MyGo，再正式把桌面默认入口切过去。
