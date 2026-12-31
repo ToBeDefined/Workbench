@@ -57,7 +57,7 @@ make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint-scripts   # Check .githooks/pre-commit and all tracked/untracked .sh/.py scripts via scripts/lint-scripts.sh
 make lint           # Check formatting, lint scripts (make lint-scripts), and run clippy (-D warnings)
-make preflight      # Fast local preflight (fmt-check, lint-scripts, architecture guards, platform-independent crate tests)
+make preflight      # Fast local preflight (fmt-check, lint-scripts, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -94,7 +94,11 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 cargo fetch --manifest-path native/Cargo.toml --locked
 cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-# 2. Fast pre-flight checks (matches Linux preflight job; CI runs scripts/lint-scripts.sh --strict)
+# 2. Fast pre-flight checks (matches Linux preflight job: fmt-check, lint-scripts
+#    [CI runs scripts/lint-scripts.sh --strict], architecture guards,
+#    clippy --all-targets --locked -D warnings on native/ workspace + workstation-desktop-core
+#    + workstation-ui-kit, cargo test --locked across the 7 non-server native crates
+#    + workstation-desktop-core + workstation-ui-kit, and workstation-server check + gitops unit tests)
 make preflight
 
 # 3. Full headless offline CI verification (stages 1-8: architecture guards,

@@ -34,8 +34,12 @@ test: build
 
 preflight: fmt-check lint-scripts
 	bash scripts/architecture-guard.sh
-	$(CARGO) test --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --locked
-	$(CARGO) test --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core --locked
+	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
+	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core -p workstation-ui-kit --all-targets --locked -- -D warnings
+	$(CARGO) test --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-infrastructure -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --locked
+	$(CARGO) test --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core -p workstation-ui-kit --locked
+	$(CARGO) check --manifest-path native/Cargo.toml -p workstation-server --all-targets --locked
+	$(CARGO) test --manifest-path native/Cargo.toml -p workstation-server --lib gitops --locked
 
 verify:
 	bash scripts/verify.sh
