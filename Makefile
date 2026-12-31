@@ -39,10 +39,15 @@ test: build
 		fi; \
 		while IFS= read -r spec_path; do \
 			spec_rel="$${spec_path#clients/tern-plugin/}"; \
-			python3 clients/tern-plugin/scripts/verify.py --unit "$$spec_rel"; \
-		done < <(printf "%s\n" "$${specs[@]}" | LC_ALL=C sort) \
+			python3 clients/tern-plugin/scripts/verify.py --unit-headless "$$spec_rel"; \
+		done < <(printf "%s\n" "$${specs[@]}" | LC_ALL=C sort); \
+		python3 clients/tern-plugin/scripts/verify.py --mode typecheck; \
+		if [ -n "$${WORKSTATION_TERN_BIN:-}" ] && [ -x "$${WORKSTATION_TERN_BIN}" ] || [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then \
+			python3 clients/tern-plugin/scripts/verify.py --mode smoke; \
+		else \
+			echo "Note: Tern.app not installed; skipped GUI smoke check (headless Luau specs + typecheck passed)"; \
+		fi \
 	'
-	python3 clients/tern-plugin/scripts/verify.py --mode smoke
 
 preflight: fmt-check lint-scripts
 	bash scripts/architecture-guard.sh
