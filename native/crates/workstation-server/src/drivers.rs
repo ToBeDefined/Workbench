@@ -84,6 +84,7 @@ pub struct DriverHandle {
     pub pgid: i32,
     pub thread_id: String,
     pub driver_kind: String,
+    pub closing: Arc<AtomicBool>,
 }
 
 impl DriverHandle {
@@ -151,6 +152,7 @@ impl DriverHandle {
     }
 
     pub fn close(&self) {
+        self.closing.store(true, Ordering::SeqCst);
         let _ = self.tx.send(DriverCmd::Close);
         #[cfg(unix)]
         unsafe {
@@ -763,6 +765,7 @@ async fn start_omp_tasks(
     let turn_epoch_w = turn_epoch.clone();
     let closing = Arc::new(AtomicBool::new(false));
     let closing_w = closing.clone();
+    let closing_h = closing.clone();
 
     // Writer loop
     let ev_tx_w = ev_tx.clone();
@@ -1005,10 +1008,10 @@ async fn start_omp_tasks(
                         }
                     });
                     *last_prompt_outcome.lock().await = (st.clone(), err.clone());
-                    if f.get("sessionSettled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                        && !closing.load(Ordering::SeqCst)
+                    if !closing.load(Ordering::SeqCst)
+                        && f.get("sessionSettled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
                     {
                         let pid = f.get("id").and_then(Value::as_str).map(|s| s.to_string());
                         let _ = ev_tx.send(AgentEvent::TurnSettled {
@@ -1104,6 +1107,7 @@ async fn start_omp_tasks(
         pgid,
         thread_id,
         driver_kind: "omp-rpc".into(),
+        closing: closing_h,
     })
 }
 
@@ -1481,6 +1485,7 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
         pgid,
         thread_id,
         driver_kind: spec.driver_kind.clone(),
+        closing: Arc::new(AtomicBool::new(false)),
     })
 }
 
