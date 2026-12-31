@@ -239,9 +239,9 @@ fn current_crumb(st: Store) -> Text {
                 .overview
                 .get()
                 .missions
-                .into_iter()
+                .iter()
                 .find(|m| m.id == sel)
-                .map(|m| m.title)
+                .map(|m| m.title.clone())
                 .unwrap_or_else(|| sel.clone());
             k::sh(crate::timeline::truncate_chars(&title, 34))
         } else {
