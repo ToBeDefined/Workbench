@@ -127,12 +127,26 @@ do
 	eq(cwd, "/tmp/from-spec", "findTaskCwdLocal reads spec.cwd fallback")
 
 	local renders = 0
+	local spawnedChats = {}
 	local fakeStore = { instances = {}, byState = {}, rpcSeq = 0, bridgeConnected = true, closed = false }
 	function fakeStore:requestSnapshot() end
 	local tSlice = taskSliceMod.create({
 		store = fakeStore,
 		nowFn = function() return 1000 end,
-		bridgeRequest = function() return true end,
+		getenv = function(k)
+			if k == "WORKSTATION_TERN_BIN" then return "/opt/tern" end
+			if k == "WORKSTATION_FACADE_AGENT_ID" then return "custom-agent" end
+			if k == "PWD" then return "/tmp/fallback-pwd" end
+			return nil
+		end,
+		processRun = function(argv, opts, cb)
+			table.insert(spawnedChats, { argv = argv, opts = opts })
+			if cb then cb({ status = 0, stderr = "" }) end
+		end,
+		bridgeRequest = function(_method, _params, cb)
+			if cb then cb({ threads = { { id = "thr-42" } } }, nil) end
+			return true
+		end,
 		safeToast = function() end,
 		renderNow = function() renders += 1 end,
 		scheduleRender = function() renders += 1 end,
@@ -146,6 +160,12 @@ do
 	eq(st.launchForm.goal, "", "launch_reset cleared goal")
 	eq(st.lastError, nil, "launch_reset cleared lastError")
 	truthy(renders >= 2, "launch intents scheduled renders")
+	truthy(tSlice.handleIntent(st, inst, { kind = "open_chat", taskId = "t-9" }, nil), "open_chat handled")
+	eq(#spawnedChats, 1, "open_chat invoked injected processRun")
+	eq(spawnedChats[1].argv[1], "/opt/tern", "open_chat used injected WORKSTATION_TERN_BIN")
+	eq(spawnedChats[1].argv[5], "/tmp/fallback-pwd", "open_chat used injected PWD fallback")
+	eq(spawnedChats[1].argv[10], "custom-agent", "open_chat used injected WORKSTATION_FACADE_AGENT_ID")
+	eq(spawnedChats[1].argv[12], "thr-42", "open_chat resumed discovered thread")
 end
 
 -- 5. channel-slice: ref-counted subscriptions & unsubscribe on last release
