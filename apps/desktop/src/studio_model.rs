@@ -2,7 +2,6 @@
 //! Zero NSH / UI / RPC imports: every function is deterministic and unit-testable in plain Rust.
 
 use crate::types::{ValidationIssue, WorkflowNode, WorkflowStats, WorkflowValidation};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -14,102 +13,38 @@ pub const GRID_SNAP: f64 = 12.0;
 pub const MIN_ZOOM: f64 = 0.6;
 pub const MAX_ZOOM: f64 = 1.6;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct StudioNodeSpec {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub kind: String,
-    #[serde(default)]
-    pub goal: Option<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub driver_kind: Option<String>,
-    #[serde(default)]
-    pub isolation_mode: Option<String>,
-    #[serde(default)]
-    pub verify_commands: Vec<String>,
-    #[serde(default)]
-    pub command: Option<String>,
-    #[serde(default)]
-    pub mobile: Option<Value>,
-    #[serde(default)]
-    pub depends_on: Vec<String>,
-    #[serde(default)]
-    pub optional: Option<bool>,
-    #[serde(default)]
-    pub timeout_sec: Option<u64>,
-    #[serde(default)]
-    pub autonomy_profile: Option<String>,
-    #[serde(default)]
-    pub protected_paths: Vec<String>,
-    #[serde(default)]
-    pub locked: Option<bool>,
-    #[serde(default)]
-    pub origin: Option<String>,
-    #[serde(default)]
-    pub notes: Option<String>,
-    #[serde(default)]
-    pub auto_retry: Option<u32>,
-    #[serde(default)]
-    pub on_failure: Option<String>,
-}
+pub use workstation_desktop_core::{StudioNodeSpec, dedup_strings};
 
-impl StudioNodeSpec {
-    pub fn from_workflow_node(n: &WorkflowNode) -> Self {
-        Self {
-            id: if n.node_id.is_empty() {
-                n.id.clone()
-            } else {
-                n.node_id.clone()
-            },
-            title: n.title.clone(),
-            kind: if n.kind.is_empty() {
-                "command".into()
-            } else {
-                n.kind.clone()
-            },
-            goal: n.goal.clone(),
-            cwd: n.cwd.clone(),
-            driver_kind: n.driver_kind.clone(),
-            isolation_mode: n.isolation_mode.clone(),
-            verify_commands: n.verify_commands.clone(),
-            command: n.command.clone(),
-            mobile: n.mobile.clone(),
-            depends_on: n.depends_on.clone(),
-            optional: Some(n.optional),
-            timeout_sec: n.timeout_sec,
-            autonomy_profile: n.autonomy_profile.clone(),
-            protected_paths: n.protected_paths.clone(),
-            locked: Some(n.locked),
-            origin: n.origin.clone(),
-            notes: n.notes.clone(),
-            auto_retry: n.auto_retry,
-            on_failure: n.on_failure.clone(),
-        }
-    }
-
-    pub fn is_optional(&self) -> bool {
-        self.optional.unwrap_or(false)
-    }
-
-    pub fn effective_auto_retry(&self) -> u32 {
-        self.auto_retry.unwrap_or(0)
-    }
-
-    pub fn effective_on_failure(&self) -> &str {
-        self.on_failure
-            .as_deref()
-            .unwrap_or(if self.is_optional() { "skip" } else { "gate" })
-    }
-
-    pub fn effective_timeout_sec(&self) -> u64 {
-        self.timeout_sec
-            .unwrap_or(if self.kind == "agent" { 2700 } else { 900 })
+pub fn studio_node_from_workflow_node(n: &WorkflowNode) -> StudioNodeSpec {
+    StudioNodeSpec {
+        id: if n.node_id.is_empty() {
+            n.id.clone()
+        } else {
+            n.node_id.clone()
+        },
+        title: n.title.clone(),
+        kind: if n.kind.is_empty() {
+            "command".into()
+        } else {
+            n.kind.clone()
+        },
+        goal: n.goal.clone(),
+        cwd: n.cwd.clone(),
+        driver_kind: n.driver_kind.clone(),
+        isolation_mode: n.isolation_mode.clone(),
+        verify_commands: n.verify_commands.clone(),
+        command: n.command.clone(),
+        mobile: n.mobile.clone(),
+        depends_on: n.depends_on.clone(),
+        optional: Some(n.optional),
+        timeout_sec: n.timeout_sec,
+        autonomy_profile: n.autonomy_profile.clone(),
+        protected_paths: n.protected_paths.clone(),
+        locked: Some(n.locked),
+        origin: n.origin.clone(),
+        notes: n.notes.clone(),
+        auto_retry: n.auto_retry,
+        on_failure: n.on_failure.clone(),
     }
 }
 
@@ -133,17 +68,6 @@ pub fn valid_node_id(id: &str) -> bool {
 
 pub fn valid_node_kind(kind: &str) -> bool {
     matches!(kind, "agent" | "command" | "mobile" | "gate")
-}
-
-pub fn dedup_strings(list: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for s in list {
-        let t = s.trim();
-        if !t.is_empty() && !out.iter().any(|x| x == t) {
-            out.push(t.to_string());
-        }
-    }
-    out
 }
 
 pub fn split_commands_text(text: &str) -> Vec<String> {
@@ -412,12 +336,6 @@ pub fn remove_node_preview_text(nodes: &[StudioNodeSpec], remove_id: &str) -> St
     }
     lines.push("• 画布操作：确认后先在本地画布移除，点击「保存并运行 / 仅保存图」（实例模式）或「发布版本」（模板模式）后生效。".into());
     lines.join("\n")
-}
-
-impl StudioNodeSpec {
-    pub fn is_locked_flag(&self) -> bool {
-        self.locked.unwrap_or(false)
-    }
 }
 
 pub fn remove_node_bypass(

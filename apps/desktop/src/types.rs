@@ -481,18 +481,7 @@ pub struct DiffFile {
     pub unstaged: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct DiffReviewComment {
-    #[serde(default, deserialize_with = "nd")]
-    pub id: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub path: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub line_range: String,
-    #[serde(default, deserialize_with = "nd")]
-    pub body: String,
-}
+pub use workstation_desktop_core::DiffReviewComment;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
