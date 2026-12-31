@@ -23,9 +23,9 @@ mod gitlab;
 mod launch;
 mod mobile_pool;
 mod settings;
+pub mod studio_bridge;
 mod task;
 mod workflow_edit;
-pub mod studio_bridge;
 pub mod workflow_studio;
 
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};
@@ -761,14 +761,12 @@ impl Store {
                 10,
                 move |st, res| {
                     let mut cursor = after_seq;
-                    if let Ok(v) = res {
-                        if let Some(evs) = v.get("events").and_then(Value::as_array) {
-                            if let Some(last_ev) = evs.last() {
-                                if let Some(sq) = last_ev.get("seq").and_then(Value::as_i64) {
-                                    cursor = cursor.max(sq);
-                                }
-                            }
-                        }
+                    if let Ok(v) = res
+                        && let Some(evs) = v.get("events").and_then(Value::as_array)
+                        && let Some(last_ev) = evs.last()
+                        && let Some(sq) = last_ev.get("seq").and_then(Value::as_i64)
+                    {
+                        cursor = cursor.max(sq);
                     }
                     *st.infra.last_seen_seq.lock().unwrap() = cursor;
                     let params = json!({
@@ -788,7 +786,9 @@ impl Store {
                             {
                                 Ok(Ok(_)) => {}
                                 Ok(Err(e)) => {
-                                    log::warn!("bridge.subscribe failed (will retry on reconnect): {e}");
+                                    log::warn!(
+                                        "bridge.subscribe failed (will retry on reconnect): {e}"
+                                    );
                                     let _ = st_err.infra.domain_sub_epoch.compare_exchange(
                                         epoch,
                                         0,
@@ -816,7 +816,9 @@ impl Store {
                 10,
                 |_st, res| {
                     if let Err(e) = res {
-                        log::warn!("live.subscribe(overview) failed (will retry on reconnect): {e}");
+                        log::warn!(
+                            "live.subscribe(overview) failed (will retry on reconnect): {e}"
+                        );
                     }
                 },
             );
@@ -1127,13 +1129,13 @@ impl Store {
                         st.refresh_all();
                         return;
                     }
-                    if let Some(err) = tr.last_error() {
-                        if !err.is_empty() {
-                            st.last_conn_error.set(err.clone());
-                            st.active_scopes.set(format!("连接失败: {err}"));
-                            st.set_notice(format!("远程连接失败: {err}"), "bad");
-                            return;
-                        }
+                    if let Some(err) = tr.last_error()
+                        && !err.is_empty()
+                    {
+                        st.last_conn_error.set(err.clone());
+                        st.active_scopes.set(format!("连接失败: {err}"));
+                        st.set_notice(format!("远程连接失败: {err}"), "bad");
+                        return;
                     }
                 }
             }
@@ -1142,8 +1144,7 @@ impl Store {
             }
             let last_err = st.last_conn_error.get();
             if last_err.is_empty() {
-                let fallback =
-                    "远程连接尚未完成鉴权（检查地址、CA 证书与 Token 是否匹配设备公钥）";
+                let fallback = "远程连接尚未完成鉴权（检查地址、CA 证书与 Token 是否匹配设备公钥）";
                 st.last_conn_error.set(fallback.to_string());
                 st.set_notice(fallback, "warn");
             } else {
@@ -1257,12 +1258,10 @@ impl Store {
 }
 
 pub fn default_local_socket() -> String {
-    for key in ["WORKSTATION_CORE_SOCKET"] {
-        if let Ok(v) = std::env::var(key) {
-            if !v.is_empty() {
-                return v;
-            }
-        }
+    if let Ok(v) = std::env::var("WORKSTATION_CORE_SOCKET")
+        && !v.is_empty()
+    {
+        return v;
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     format!("{home}/.workstation/workstation.sock")

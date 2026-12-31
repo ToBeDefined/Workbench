@@ -1,6 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -68,15 +68,24 @@ fn default_backoff_ms() -> u64 {
 
 impl DomainError {
     pub fn invalid(msg: impl Into<String>) -> Self {
-        Self::InvalidInput { message: msg.into(), field: None }
+        Self::InvalidInput {
+            message: msg.into(),
+            field: None,
+        }
     }
 
     pub fn field_invalid(field: &str, msg: impl Into<String>) -> Self {
-        Self::InvalidInput { message: msg.into(), field: Some(field.to_string()) }
+        Self::InvalidInput {
+            message: msg.into(),
+            field: Some(field.to_string()),
+        }
     }
 
     pub fn not_found(entity: &str, id: &str) -> Self {
-        Self::NotFound { entity: entity.to_string(), id: id.to_string() }
+        Self::NotFound {
+            entity: entity.to_string(),
+            id: id.to_string(),
+        }
     }
 
     pub fn code(&self) -> &'static str {
@@ -103,7 +112,9 @@ impl DomainError {
             Self::DraftVersionConflict { .. } => "VERSION_CONFLICT",
             Self::NotFound { .. } => "NOT_FOUND",
             Self::SnapshotNotFound { .. } => "NOT_FOUND",
-            Self::NodeLocked { .. } | Self::NodeRunningProtected { .. } | Self::InvalidTransition { .. } => "INVALID_INPUT",
+            Self::NodeLocked { .. }
+            | Self::NodeRunningProtected { .. }
+            | Self::InvalidTransition { .. } => "INVALID_INPUT",
             Self::PolicyDenied { .. } => "POLICY_DENIED",
             Self::StorageBusy { .. } => "STORAGE_BUSY",
             Self::Internal { .. } => "INTERNAL_ERROR",
@@ -128,7 +139,10 @@ impl DomainError {
     pub fn safe_message(&self) -> String {
         match self {
             Self::ValidationFailed { issues } => {
-                let first = issues.first().map(|i| i.message.as_str()).unwrap_or("参数校验未通过");
+                let first = issues
+                    .first()
+                    .map(|i| i.message.as_str())
+                    .unwrap_or("参数校验未通过");
                 format!("校验失败（{} 项）: {}", issues.len(), first)
             }
             Self::InvalidInput { message, .. } => message.clone(),
@@ -136,13 +150,18 @@ impl DomainError {
                 format!("版本冲突：期望 v{}，当前线上 v{}", expected, actual)
             }
             Self::DraftVersionConflict { expected, actual } => {
-                format!("模板草稿已被其他窗口修改（期望 updatedAt={}，当前 {}），请重新加载或强制保存", expected, actual)
+                format!(
+                    "模板草稿已被其他窗口修改（期望 updatedAt={}，当前 {}），请重新加载或强制保存",
+                    expected, actual
+                )
             }
             Self::NotFound { entity, id } => format!("{} 不存在: {}", entity, id),
             Self::SnapshotNotFound { graph_version, .. } => {
                 format!("图版本 v{} 快照不存在", graph_version)
             }
-            Self::NodeLocked { node_id } => format!("节点 {} 已锁定，受保护不可删除或绕过", node_id),
+            Self::NodeLocked { node_id } => {
+                format!("节点 {} 已锁定，受保护不可删除或绕过", node_id)
+            }
             Self::NodeRunningProtected { node_id } => {
                 format!("节点 {} 正在运行或处于受保护状态，不能执行该变更", node_id)
             }

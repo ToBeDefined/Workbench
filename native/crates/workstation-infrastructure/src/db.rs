@@ -91,11 +91,13 @@ impl Db {
             }))
             .await
             .map_err(|_| anyhow::anyhow!("sqlite worker is closed"))?;
-        rx.await.map_err(|_| anyhow::anyhow!("sqlite worker dropped reply"))?
+        rx.await
+            .map_err(|_| anyhow::anyhow!("sqlite worker dropped reply"))?
     }
 
     pub async fn close(&self) {
-        if let Some(h) = self.inner.thread.lock().take() {
+        let handle = self.inner.thread.lock().take();
+        if let Some(h) = handle {
             // Clone sender held by self.inner.tx keeps channel open until replaced: send nothing, drop only when last handle drops.
             // For explicit close we use a graceful barrier job that runs checkpoint; thread exits when all Arc clones drop.
             let (tx, rx) = oneshot::channel::<()>();
@@ -450,10 +452,20 @@ PRAGMA user_version = 3;
 COMMIT;
 ",
     )?;
-    ensure_column(conn, "tasks", "workflow_graph_version", "INTEGER NOT NULL DEFAULT 1")?;
+    ensure_column(
+        conn,
+        "tasks",
+        "workflow_graph_version",
+        "INTEGER NOT NULL DEFAULT 1",
+    )?;
     ensure_column(conn, "task_specs", "source_template_id", "TEXT")?;
     ensure_column(conn, "task_specs", "source_template_version", "INTEGER")?;
-    ensure_column(conn, "task_specs", "layout_json", "TEXT NOT NULL DEFAULT '{}'")?;
+    ensure_column(
+        conn,
+        "task_specs",
+        "layout_json",
+        "TEXT NOT NULL DEFAULT '{}'",
+    )?;
     ensure_column(conn, "gates", "consumed_at", "INTEGER")?;
     conn.execute("UPDATE gates SET consumed_at=COALESCE(resolved_at, 0) WHERE consumed_at IS NULL AND status != 'open'", [])?;
     conn.execute_batch(
@@ -467,9 +479,15 @@ DELETE FROM meta WHERE key LIKE 'wf_mut:%' OR key LIKE 'wf_budget_done:%' OR key
 
 fn ensure_column(conn: &Connection, table: &str, col: &str, decl: &str) -> anyhow::Result<()> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", table))?;
-    let names: Vec<String> = stmt.query_map([], |r| r.get::<_, String>(1))?.flatten().collect();
+    let names: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .flatten()
+        .collect();
     if !names.iter().any(|n| n == col) {
-        conn.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} {}", table, col, decl))?;
+        conn.execute_batch(&format!(
+            "ALTER TABLE {} ADD COLUMN {} {}",
+            table, col, decl
+        ))?;
     }
     Ok(())
 }

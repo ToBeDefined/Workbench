@@ -9,12 +9,12 @@ impl Store {
                 json!({"key": "gitlab.projectId"}),
                 10,
                 |st, res| {
-                    if let Ok(v) = res {
-                        if let Some(s) = v.get("value").and_then(Value::as_str) {
-                            if !s.is_empty() && st.mr_project_id.get().is_empty() {
-                                st.mr_project_id.set(s.to_string());
-                            }
-                        }
+                    if let Ok(v) = res
+                        && let Some(s) = v.get("value").and_then(Value::as_str)
+                        && !s.is_empty()
+                        && st.mr_project_id.get().is_empty()
+                    {
+                        st.mr_project_id.set(s.to_string());
                     }
                 },
             );
@@ -105,10 +105,11 @@ impl Store {
             json!({"projectId": pid, "iid": iid}),
             35,
             move |st, res| {
-                if st.mr_sel.get() == iid && st.mr_project_id.get() == pid_for_detail {
-                    if let Ok(m) = res {
-                        st.mr_detail.set(m);
-                    }
+                if st.mr_sel.get() == iid
+                    && st.mr_project_id.get() == pid_for_detail
+                    && let Ok(m) = res
+                {
+                    st.mr_detail.set(m);
                 }
             },
         );
@@ -155,15 +156,14 @@ impl Store {
 
     pub fn open_draft_mr(&self) {
         self.mr_draft_result.set(String::new());
-        if self.mr_draft_source.get().is_empty() {
-            if let Some(sel) = self
+        if self.mr_draft_source.get().is_empty()
+            && let Some(sel) = self
                 .mr_list
                 .get()
                 .into_iter()
                 .find(|m| m.iid == self.mr_sel.get())
-            {
-                self.mr_draft_source.set(sel.source_branch);
-            }
+        {
+            self.mr_draft_source.set(sel.source_branch);
         }
         self.mr_draft_open.set(true);
     }

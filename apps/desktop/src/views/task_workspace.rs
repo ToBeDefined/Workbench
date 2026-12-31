@@ -298,7 +298,7 @@ fn node_colors(
 fn pipeline_rail(st: Store) -> View {
     use crate::store_logic::{PIPELINE_STAGE_LABELS, StageState};
     let mut row = view().flex_row().items_center();
-    for i in 0..4 {
+    for (i, label) in PIPELINE_STAGE_LABELS.iter().enumerate() {
         if i > 0 {
             let st_conn = st.clone();
             row = row.child(view().w(px(26.0)).h(px(2.0)).rounded_full().mx(px(8.0)).bg(
@@ -344,7 +344,7 @@ fn pipeline_rail(st: Store) -> View {
                         ),
                 )
                 .child(
-                    text(PIPELINE_STAGE_LABELS[i].to_string())
+                    text((*label).to_string())
                         .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || match pipeline_now(&st_lbl)[i] {
@@ -851,39 +851,39 @@ fn tool_card(it: TimelineItem, m: Motion) -> View {
                             .text_color(t::text_muted())
                             .w(px(12.0)),
                     )
-                        .child(tool_state_dot(running, failed))
-                        .child(
-                            text(k::sh(title))
-                                .text_size(px(12.0))
-                                .font_family("SF Mono, Menlo, monospace")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t::text())
-                                .flex_none(),
-                        )
-                        .child(
-                            text(k::sh(crate::timeline::truncate_chars(&st_summary, 100)))
-                                .text_size(px(11.5))
-                                .font_family("SF Mono, Menlo, monospace")
-                                .text_color(t::text_muted())
-                                .number_of_lines(1)
-                                .flex_1(),
-                        )
-                        .child(k::pill(
-                            if failed {
-                                "失败".to_string()
-                            } else if running {
-                                "运行中".to_string()
-                            } else {
-                                "完成".to_string()
-                            },
-                            if failed {
-                                "bad"
-                            } else if running {
-                                "accent"
-                            } else {
-                                "ok"
-                            },
-                        )),
+                    .child(tool_state_dot(running, failed))
+                    .child(
+                        text(k::sh(title))
+                            .text_size(px(12.0))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t::text())
+                            .flex_none(),
+                    )
+                    .child(
+                        text(k::sh(crate::timeline::truncate_chars(&st_summary, 100)))
+                            .text_size(px(11.5))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::text_muted())
+                            .number_of_lines(1)
+                            .flex_1(),
+                    )
+                    .child(k::pill(
+                        if failed {
+                            "失败".to_string()
+                        } else if running {
+                            "运行中".to_string()
+                        } else {
+                            "完成".to_string()
+                        },
+                        if failed {
+                            "bad"
+                        } else if running {
+                            "accent"
+                        } else {
+                            "ok"
+                        },
+                    )),
                 )
                 .child(when(
                     move || expanded.get(),
@@ -979,11 +979,8 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
 
     let risk_tone = crate::display::gate_risk_tone(&g.risk_class);
     let risk_label = crate::display::gate_risk_label(&g.risk_class);
-    let choices = crate::display::normalize_gate_choices(
-        &g.choices,
-        g.recommended.as_deref(),
-        &g.risk_class,
-    );
+    let choices =
+        crate::display::normalize_gate_choices(&g.choices, g.recommended.as_deref(), &g.risk_class);
 
     let mut btns: Vec<AnyElement> = Vec::new();
     for (i, ch) in choices.iter().enumerate() {
