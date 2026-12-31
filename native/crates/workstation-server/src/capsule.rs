@@ -25,6 +25,21 @@ pub async fn build_capsule(
             runs: Vec::new(),
             event_count: 0,
         });
+    let diff_stat = crate::verify::run_shell_capture(
+        "git diff --stat HEAD 2>/dev/null || true",
+        std::path::Path::new(&task.effective_cwd),
+        8000,
+    )
+    .await;
+    render_capsule(task, inputs, target_driver_kind, &diff_stat.stdout)
+}
+
+pub fn render_capsule(
+    task: &TaskRecord,
+    inputs: crate::store::CapsuleInputs,
+    target_driver_kind: &str,
+    diff_stat_stdout: &str,
+) -> CapsuleBuild {
     let hyps = inputs.hypotheses;
     let decs = inputs.decisions;
     let wus = inputs.work_units;
@@ -111,16 +126,10 @@ pub async fn build_capsule(
         }
     }
 
-    let diff_stat = crate::verify::run_shell_capture(
-        "git diff --stat HEAD 2>/dev/null || true",
-        std::path::Path::new(&task.effective_cwd),
-        8000,
-    )
-    .await;
-    if !diff_stat.stdout.trim().is_empty() {
+    if !diff_stat_stdout.trim().is_empty() {
         lines.push(format!(
             "\n## 当前工作区变更\n```\n{}\n```",
-            truncate_chars(&diff_stat.stdout, 4000)
+            truncate_chars(diff_stat_stdout, 4000)
         ));
     }
 
@@ -161,4 +170,191 @@ pub fn estimate_tokens(text: &str) -> i64 {
         }
     }
     ascii / 4 + non_ascii * 2 / 3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::CapsuleInputs;
+
+    fn sample_task(objective: &str) -> TaskRecord {
+        TaskRecord {
+            id: "task-123".into(),
+            title: "Sample".into(),
+            objective: objective.into(),
+            status: "running".into(),
+            mode: "autonomy".into(),
+            driver_kind: "omp-rpc".into(),
+            cwd: "/tmp/repo".into(),
+            effective_cwd: "/tmp/repo".into(),
+            workspace_mode: "auto".into(),
+            isolation_mode: "auto".into(),
+            autonomy_profile: "A2".into(),
+            verify_commands: vec![],
+            protected_paths: vec![],
+            budget_usd: None,
+            spent_usd: 0.0,
+            attempt: 2,
+            max_attempts: 4,
+            thread_id: None,
+            active_run_id: None,
+            pool_slot_id: None,
+            parent_task_id: None,
+            last_seq: 0,
+            created_at: 1000,
+            updated_at: 2000,
+            failure_sig: String::new(),
+            repeat_fail_count: 0,
+            archived_at: None,
+        }
+    }
+
+    #[test]
+    fn estimate_tokens_handles_ascii_non_ascii_and_mixed_text() {
+        assert_eq!(estimate_tokens(""), 0);
+        assert_eq!(estimate_tokens("abcdefgh"), 2);
+        assert_eq!(estimate_tokens("中文测试测试"), 4);
+        assert_eq!(estimate_tokens("abcd中文测试测试"), 5);
+    }
+
+    #[test]
+    fn render_capsule_formats_sections_omitted_count_and_diff_stat() {
+        let task = sample_task("Refactor capsule builder");
+        let inputs = CapsuleInputs {
+            hypotheses: vec![
+                HypothesisRecord {
+                    id: "h1".into(),
+                    task_id: task.id.clone(),
+                    statement: "Avoid global mutable state".into(),
+                    status: "supported".into(),
+                    evidence: "tests pass".into(),
+                    created_at: 1,
+                    updated_at: 2,
+                },
+                HypothesisRecord {
+                    id: "h2".into(),
+                    task_id: task.id.clone(),
+                    statement: "Shell out to git in unit tests".into(),
+                    status: "rejected".into(),
+                    evidence: "slow and flaky".into(),
+                    created_at: 1,
+                    updated_at: 2,
+                },
+            ],
+            decisions: vec![DecisionRecord {
+                id: "d1".into(),
+                task_id: task.id.clone(),
+                title: "Extract render_capsule".into(),
+                rationale: "Enables pure unit tests".into(),
+                created_at: 1,
+            }],
+            work_units: vec![
+                WorkUnitRecord {
+                    id: "w2".into(),
+                    task_id: task.id.clone(),
+                    title: "Second step".into(),
+                    status: "in_progress".into(),
+                    updated_at: 2,
+                },
+                WorkUnitRecord {
+                    id: "w1".into(),
+                    task_id: task.id.clone(),
+                    title: "First step".into(),
+                    status: "done".into(),
+                    updated_at: 1,
+                },
+            ],
+            verifications: vec![VerificationRecord {
+                id: "v1".into(),
+                task_id: task.id.clone(),
+                run_id: Some("r1".into()),
+                attempt: 2,
+                status: "passed".into(),
+                commands: vec!["cargo test".into()],
+                tree_hash: "1234567890abcdef".into(),
+                baseline_tree_hash: "0000".into(),
+                protected_violations: vec![],
+                log_digest: json!({ "summary": "ok" }),
+                log_artifact_id: None,
+                created_at: 1,
+            }],
+            runs: vec![RunRecord {
+                id: "r1".into(),
+                task_id: task.id.clone(),
+                attempt: 2,
+                kind: "agent".into(),
+                status: "done".into(),
+                started_at: 1,
+                ended_at: Some(2),
+                exit_code: Some(0),
+                failure_sig: String::new(),
+                verify_status: Some("passed".into()),
+                tree_hash: "1234".into(),
+                cost_usd: 0.1,
+                tokens: 100,
+                summary: "Implemented pure helper".into(),
+                verification: None,
+            }],
+            event_count: 55,
+        };
+
+        let built = render_capsule(&task, inputs, "codex-rpc", " src/capsule.rs | 10 ++++\n");
+        assert_eq!(built.omitted_count, 15);
+        assert_eq!(
+            built.estimated_tokens,
+            estimate_tokens(&built.summary_markdown)
+        );
+        assert!(built.summary_markdown.contains("Refactor capsule builder"));
+        assert!(built.summary_markdown.contains("- [done] First step"));
+        assert!(
+            built
+                .summary_markdown
+                .contains("- [in_progress] Second step")
+        );
+        let first_idx = built.summary_markdown.find("First step").unwrap();
+        let second_idx = built.summary_markdown.find("Second step").unwrap();
+        assert!(
+            first_idx < second_idx,
+            "work units should be rendered in reverse order"
+        );
+        assert!(
+            built
+                .summary_markdown
+                .contains("~~Shell out to git in unit tests~~")
+        );
+        assert!(
+            built
+                .summary_markdown
+                .contains("Avoid global mutable state")
+        );
+        assert!(
+            built
+                .summary_markdown
+                .contains("**Extract render_capsule**")
+        );
+        assert!(built.summary_markdown.contains("1234567890ab"));
+        assert!(built.summary_markdown.contains("Implemented pure helper"));
+        assert!(built.summary_markdown.contains("src/capsule.rs | 10 ++++"));
+        assert_eq!(built.capsule["targetDriverKind"], "codex-rpc");
+        assert_eq!(built.capsule["omittedCount"], 15);
+    }
+
+    #[test]
+    fn render_capsule_truncates_large_markdown_and_clamps_omitted_count() {
+        let huge_goal = "a".repeat(35_000);
+        let task = sample_task(&huge_goal);
+        let inputs = CapsuleInputs {
+            hypotheses: vec![],
+            decisions: vec![],
+            work_units: vec![],
+            verifications: vec![],
+            runs: vec![],
+            event_count: 12,
+        };
+
+        let built = render_capsule(&task, inputs, "codex-rpc", "   ");
+        assert_eq!(built.omitted_count, 0);
+        assert!(!built.summary_markdown.contains("## 当前工作区变更"));
+        assert!(built.summary_markdown.chars().count() <= 28_003);
+    }
 }

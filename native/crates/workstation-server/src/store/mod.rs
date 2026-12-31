@@ -37,6 +37,24 @@ pub struct MissionSnapshot {
     pub mobile_runs: Vec<Value>,
 }
 
+pub struct WorkflowGraphSnapshot {
+    pub task: TaskRecord,
+    pub graph_version: i64,
+    pub workflow_spec: Option<Value>,
+    pub runtime_nodes: Vec<Value>,
+    pub child_runtime_map: std::collections::HashMap<String, (String, i64)>,
+    pub raw_layout: Value,
+    pub source_template_id: Option<String>,
+    pub source_template_version: Option<i64>,
+    pub has_parent_mobile: bool,
+}
+
+pub struct WorkflowNodesSnapshot {
+    pub nodes: Vec<Value>,
+    pub spec: Option<Value>,
+    pub graph_version: i64,
+}
+
 pub struct CapsuleInputs {
     pub hypotheses: Vec<HypothesisRecord>,
     pub decisions: Vec<DecisionRecord>,
@@ -262,6 +280,78 @@ impl Store {
                     workflow_nodes,
                     mobile_runs,
                 }))
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
+
+    pub async fn get_workflow_graph_snapshot(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<Option<WorkflowGraphSnapshot>> {
+        let tid = task_id.to_string();
+        self.db
+            .read(
+                move |conn| -> anyhow::Result<Option<WorkflowGraphSnapshot>> {
+                    let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+                    let Some((task, graph_version)) =
+                        tasks::get_task_with_graph_version_conn(&tx, &tid)?
+                    else {
+                        tx.commit()?;
+                        return Ok(None);
+                    };
+                    if task.mode != "workflow" {
+                        tx.commit()?;
+                        return Ok(Some(WorkflowGraphSnapshot {
+                            task,
+                            graph_version,
+                            workflow_spec: None,
+                            runtime_nodes: Vec::new(),
+                            child_runtime_map: std::collections::HashMap::new(),
+                            raw_layout: json!({}),
+                            source_template_id: None,
+                            source_template_version: None,
+                            has_parent_mobile: false,
+                        }));
+                    }
+                    let specs = workflows::get_workflow_task_specs_conn(&tx, &tid)?;
+                    let runtime_nodes = workflows::list_wfn_conn(&tx, &tid);
+                    let child_runtime_map = workflows::child_runtime_map_conn(&tx, &tid)?;
+                    tx.commit()?;
+                    Ok(Some(WorkflowGraphSnapshot {
+                        task,
+                        graph_version,
+                        workflow_spec: specs.workflow_spec,
+                        runtime_nodes,
+                        child_runtime_map,
+                        raw_layout: specs.raw_layout,
+                        source_template_id: specs.source_template_id,
+                        source_template_version: specs.source_template_version,
+                        has_parent_mobile: specs.has_parent_mobile,
+                    }))
+                },
+            )
+            .await
+            .map_err(RpcError::internal)
+    }
+
+    pub async fn get_workflow_nodes_snapshot(
+        &self,
+        task_id: &str,
+    ) -> RpcResult<WorkflowNodesSnapshot> {
+        let tid = task_id.to_string();
+        self.db
+            .read(move |conn| -> anyhow::Result<WorkflowNodesSnapshot> {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+                let graph_version = workflows::get_workflow_graph_version_conn(&tx, &tid)?;
+                let nodes = workflows::list_wfn_conn(&tx, &tid);
+                let spec = workflows::get_workflow_spec_conn(&tx, &tid)?;
+                tx.commit()?;
+                Ok(WorkflowNodesSnapshot {
+                    nodes,
+                    spec,
+                    graph_version,
+                })
             })
             .await
             .map_err(RpcError::internal)
@@ -558,4 +648,228 @@ pub(crate) fn map_anyhow_err(e: anyhow::Error) -> RpcError {
         }
     }
     RpcError::internal(s)
+}
+
+#[cfg(test)]
+pub(crate) async fn test_store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let db = Db::open(&dir.path().join("test.db"))
+        .await
+        .expect("open test db");
+    let hub = Arc::new(Hub::new());
+    (dir, Store::new(db, hub))
+}
+
+#[cfg(test)]
+pub(crate) fn test_launch_req(goal: &str, cwd: &std::path::Path) -> LaunchRequest {
+    serde_json::from_value(json!({
+        "goal": goal,
+        "cwd": cwd.to_string_lossy().to_string(),
+    }))
+    .expect("valid test LaunchRequest")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_input_gate_metadata_handles_secret_editor_and_non_input_kinds() {
+        assert_eq!(
+            extract_input_gate_metadata("permission", r#"{"prefill":"abc"}"#),
+            (None, None, None)
+        );
+        assert_eq!(
+            extract_input_gate_metadata(
+                "input_request",
+                r#"{"isSecret":true,"prefill":"top-secret","multiline":false}"#,
+            ),
+            (Some(true), None, Some(false))
+        );
+        assert_eq!(
+            extract_input_gate_metadata(
+                "input_request",
+                r#"{"method":"editor","prefill":"initial text"}"#,
+            ),
+            (Some(false), Some("initial text".to_string()), Some(true))
+        );
+        assert_eq!(
+            extract_input_gate_metadata("input_request", "not-json"),
+            (Some(false), None, Some(false))
+        );
+    }
+
+    #[test]
+    fn map_anyhow_err_maps_known_prefixes_and_domain_errors() {
+        assert_eq!(
+            map_anyhow_err(anyhow::anyhow!("INVALID_INPUT:bad field")).code,
+            "INVALID_INPUT"
+        );
+        assert_eq!(
+            map_anyhow_err(anyhow::anyhow!("NOT_FOUND:missing")).code,
+            "NOT_FOUND"
+        );
+        let gate_nf = map_anyhow_err(anyhow::anyhow!("GATE_NOT_FOUND:gone"));
+        assert_eq!(gate_nf.code, "NOT_FOUND");
+        assert_eq!(gate_nf.reason_code.as_deref(), Some("gate_not_found"));
+        assert_eq!(
+            map_anyhow_err(anyhow::anyhow!("GATE_ALREADY_RESOLVED:done")).code,
+            "GATE_ALREADY_RESOLVED"
+        );
+        assert_eq!(
+            map_anyhow_err(anyhow::anyhow!("VERSION_CONFLICT:stale")).code,
+            "VERSION_CONFLICT"
+        );
+        assert_eq!(
+            map_anyhow_err(anyhow::anyhow!("WORKSPACE_BUSY:locked")).code,
+            "WORKSPACE_BUSY"
+        );
+        assert_eq!(
+            map_anyhow_err(anyhow::anyhow!("unexpected failure")).code,
+            "INTERNAL_ERROR"
+        );
+    }
+
+    #[tokio::test]
+    async fn meta_and_trusted_task_ids_round_trip() {
+        let (_dir, store) = test_store().await;
+        assert_eq!(store.meta_get("missing.key").await, None);
+        store.meta_set("ui.defaultTab", "missions").await.unwrap();
+        assert_eq!(
+            store.meta_get("ui.defaultTab").await.as_deref(),
+            Some("missions")
+        );
+        store.meta_set("ui.defaultTab", "overview").await.unwrap();
+        assert_eq!(
+            store.meta_get("ui.defaultTab").await.as_deref(),
+            Some("overview")
+        );
+
+        store
+            .meta_set("task_origin:t-local", "local")
+            .await
+            .unwrap();
+        store
+            .meta_set("task_origin:t-remote", "remote")
+            .await
+            .unwrap();
+        let trusted = store.list_local_trusted_task_ids().await;
+        assert_eq!(trusted, vec!["t-local".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn snapshots_and_db_stats_aggregate_task_data() {
+        let (dir, store) = test_store().await;
+        let (task, _) = store
+            .create_task(&test_launch_req("snapshot goal", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        store
+            .upsert_hypothesis(&task.id, "h1", "use wal", "supported", "fast")
+            .await
+            .unwrap();
+        store
+            .add_decision(&task.id, "keep sqlite", "zero external deps")
+            .await
+            .unwrap();
+        store
+            .upsert_work_unit(&task.id, "wu1", "write tests", "done")
+            .await
+            .unwrap();
+        let (gate, _) = store
+            .create_gate(
+                Some(task.id.clone()),
+                "permission",
+                "Approve command",
+                "Run cargo test",
+                "low",
+                &json!({ "cmd": "cargo test" }),
+                vec![GateChoice {
+                    id: "allow".into(),
+                    label: "Allow".into(),
+                }],
+                Some("allow".into()),
+                json!({}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let overview = store.get_overview_snapshot(20).await.unwrap();
+        assert_eq!(overview.tasks.len(), 1);
+        assert_eq!(overview.open_gates.len(), 1);
+        assert_eq!(overview.open_gates[0].id, gate.id);
+
+        let mission = store.get_mission_snapshot(&task.id).await.unwrap().unwrap();
+        assert_eq!(mission.task.id, task.id);
+        assert_eq!(mission.hypotheses.len(), 1);
+        assert_eq!(mission.decisions.len(), 1);
+        assert_eq!(mission.work_units.len(), 1);
+        assert_eq!(mission.open_gates.len(), 1);
+        assert!(
+            store
+                .get_mission_snapshot("missing-id")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let capsule = store.get_capsule_inputs(&task.id).await.unwrap();
+        assert_eq!(capsule.hypotheses.len(), 1);
+        assert_eq!(capsule.decisions.len(), 1);
+        assert_eq!(capsule.work_units.len(), 1);
+        assert!(capsule.event_count >= 2);
+
+        let stats = store.db_stats().await;
+        assert_eq!(stats["openGates"].as_i64(), Some(1));
+        assert!(stats["eventsMaxSeq"].as_i64().unwrap_or(0) >= 2);
+        assert!(store.artifacts_dir().ends_with("artifacts"));
+    }
+
+    #[tokio::test]
+    async fn recover_after_restart_cancels_orphan_gates_and_pauses_running_tasks() {
+        let (dir, store) = test_store().await;
+        let (task, _) = store
+            .create_task(&test_launch_req("running task", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        store
+            .update_task_status(&task.id, "running", None)
+            .await
+            .unwrap();
+        let (perm_gate, _) = store
+            .create_gate(
+                Some(task.id.clone()),
+                "permission",
+                "Orphan dialog",
+                "Waiting on driver",
+                "medium",
+                &json!({ "op": "exec" }),
+                vec![GateChoice {
+                    id: "allow".into(),
+                    label: "Allow".into(),
+                }],
+                None,
+                json!({}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let summary = store.recover_after_restart().await.unwrap();
+        assert_eq!(summary["interruptedTasks"].as_u64(), Some(1));
+
+        let cancelled = store.get_gate(&perm_gate.id).await.unwrap().unwrap();
+        assert_eq!(cancelled.status, "cancelled");
+
+        let recovered_task = store.get_task(&task.id).await.unwrap().unwrap();
+        assert_eq!(recovered_task.status, "paused");
+
+        let open_gates = store
+            .list_gates(Some("open".into()), Some(task.id.clone()), 10)
+            .await
+            .unwrap();
+        assert_eq!(open_gates.len(), 1);
+        assert_eq!(open_gates[0].kind, "interrupted");
+    }
 }

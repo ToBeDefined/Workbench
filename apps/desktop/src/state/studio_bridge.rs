@@ -7,8 +7,9 @@ use std::sync::MutexGuard;
 use std::sync::atomic::Ordering;
 use workstation_desktop_core::{
     ApplyAckOk, BannerKind, DocSnapshot, DraftAckOk, Effect, ModalKind, StudioEvent, StudioIntent,
-    StudioSessionState, WireFailure, to_view_model,
+    StudioSessionState, WireFailure, spec_value_from_snapshot, studio_nodes_vec, to_view_model,
 };
+pub use workstation_desktop_core::{from_domain_node, to_domain_node};
 use workstation_domain::{MergeConflictKind, MergeResolution, WorkflowNodeSpec};
 
 struct ApplyEffectArgs<'a> {
@@ -42,110 +43,6 @@ pub enum StudioTextInput {
     LaunchAuto,
     LaunchDriver,
     LaunchTplChoice,
-}
-
-pub fn to_domain_node(n: &m::StudioNodeSpec) -> WorkflowNodeSpec {
-    WorkflowNodeSpec {
-        id: n.id.clone(),
-        title: n.title.clone(),
-        kind: n.kind.clone(),
-        goal: n.goal.clone(),
-        cwd: n.cwd.clone(),
-        driver_kind: n.driver_kind.clone(),
-        isolation_mode: n.isolation_mode.clone(),
-        verify_commands: n.verify_commands.clone(),
-        command: n.command.clone(),
-        mobile: n
-            .mobile
-            .clone()
-            .and_then(|v| serde_json::from_value(v).ok()),
-        depends_on: n.depends_on.clone(),
-        optional: n.optional,
-        timeout_sec: n.timeout_sec,
-        autonomy_profile: n.autonomy_profile.clone(),
-        protected_paths: n.protected_paths.clone(),
-        locked: n.locked,
-        origin: n.origin.clone(),
-        notes: n.notes.clone(),
-        auto_retry: n.auto_retry,
-        on_failure: n.on_failure.clone(),
-    }
-}
-
-fn clean_json_nulls(v: &Value) -> Value {
-    match v {
-        Value::Object(map) => {
-            let mut out = serde_json::Map::new();
-            for (k, val) in map {
-                if !val.is_null() {
-                    out.insert(k.clone(), clean_json_nulls(val));
-                }
-            }
-            Value::Object(out)
-        }
-        Value::Array(arr) => Value::Array(arr.iter().map(clean_json_nulls).collect()),
-        other => other.clone(),
-    }
-}
-
-pub fn from_domain_node(n: &WorkflowNodeSpec) -> m::StudioNodeSpec {
-    m::StudioNodeSpec {
-        id: n.id.clone(),
-        title: n.title.clone(),
-        kind: n.kind.clone(),
-        goal: n.goal.clone(),
-        cwd: n.cwd.clone(),
-        driver_kind: n.driver_kind.clone(),
-        isolation_mode: n.isolation_mode.clone(),
-        verify_commands: n.verify_commands.clone(),
-        command: n.command.clone(),
-        mobile: n
-            .mobile
-            .as_ref()
-            .and_then(|mv| serde_json::to_value(mv).ok())
-            .map(|v| clean_json_nulls(&v)),
-        depends_on: n.depends_on.clone(),
-        optional: n.optional,
-        timeout_sec: n.timeout_sec,
-        autonomy_profile: n.autonomy_profile.clone(),
-        protected_paths: n.protected_paths.clone(),
-        locked: n.locked,
-        origin: n.origin.clone(),
-        notes: n.notes.clone(),
-        auto_retry: n.auto_retry,
-        on_failure: n.on_failure.clone(),
-    }
-}
-
-fn studio_nodes_vec(snap: &DocSnapshot) -> Vec<m::StudioNodeSpec> {
-    snap.nodes.iter().map(from_domain_node).collect()
-}
-
-fn spec_value_from_snapshot(snap: &DocSnapshot, fallback_name: &str) -> Value {
-    let mp = snap.max_parallel.unwrap_or(3).clamp(1, 16);
-    let name = if snap.name.trim().is_empty() {
-        fallback_name.to_string()
-    } else {
-        snap.name.clone()
-    };
-    let mut clean_nodes: Vec<m::StudioNodeSpec> = studio_nodes_vec(snap)
-        .into_iter()
-        .map(|mut n| {
-            n.id = n.id.trim().to_string();
-            n.depends_on = m::dedup_strings(&n.depends_on);
-            if n.kind == "gate" {
-                n.auto_retry = Some(0);
-            }
-            n
-        })
-        .collect();
-    clean_nodes.shrink_to_fit();
-    json!({
-        "name": name,
-        "maxParallel": mp,
-        "graphVersion": snap.graph_version.max(1),
-        "nodes": clean_nodes,
-    })
 }
 
 #[derive(Clone)]
@@ -793,7 +690,7 @@ impl Store {
                         let studio_nodes: Vec<m::StudioNodeSpec> = g
                             .nodes
                             .iter()
-                            .map(m::StudioNodeSpec::from_workflow_node)
+                            .map(m::studio_node_from_workflow_node)
                             .collect();
                         let nodes: Vec<WorkflowNodeSpec> =
                             studio_nodes.iter().map(to_domain_node).collect();
@@ -1266,7 +1163,7 @@ impl Store {
         let studio_nodes: Vec<m::StudioNodeSpec> = g
             .nodes
             .iter()
-            .map(m::StudioNodeSpec::from_workflow_node)
+            .map(m::studio_node_from_workflow_node)
             .collect();
         let domain_nodes: Vec<WorkflowNodeSpec> = studio_nodes.iter().map(to_domain_node).collect();
         let merged_pos = m::positions_from_layout(

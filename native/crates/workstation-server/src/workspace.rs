@@ -389,11 +389,7 @@ pub async fn discover_devices_with_tools(
 }
 
 pub async fn discover_devices(store: &Store) -> Vec<DeviceLease> {
-    let tools = crate::mobile::MobileToolBins {
-        baguette: None,
-        xcrun: None,
-        adb: None,
-    };
+    let tools = crate::mobile::MobileToolBins::default();
     discover_devices_with_tools(store, &tools, DEVICE_PROBE_TIMEOUT_MS).await
 }
 
@@ -446,6 +442,7 @@ mod tests {
             baguette: None,
             xcrun: Some(fake_xcrun.to_string_lossy().into_owned()),
             adb: Some(fake_adb.to_string_lossy().into_owned()),
+            emulator: None,
         };
 
         let started = Instant::now();
@@ -502,6 +499,7 @@ mod tests {
             baguette: None,
             xcrun: Some(fake_xcrun.to_string_lossy().into_owned()),
             adb: Some(fake_adb.to_string_lossy().into_owned()),
+            emulator: None,
         };
 
         let devices = discover_devices_with_tools(&store, &tools, 1_500).await;
@@ -546,6 +544,7 @@ JSON
             baguette: None,
             xcrun: Some(fake_xcrun.to_string_lossy().into_owned()),
             adb: Some(fake_adb.to_string_lossy().into_owned()),
+            emulator: None,
         };
 
         let devices = discover_devices_with_tools(&store, &tools, 2_000).await;
