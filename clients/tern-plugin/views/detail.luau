@@ -120,9 +120,14 @@ local function renderBase(ui: any, model: any, deps: any)
 	ui.classes("dt-root", "workstation-view workstation-detail")
 
 	if m.offline == true or m.bridgeConnected == false then
-		ui.el("dt-offline", "dt-root", "p")
-		ui.classes("dt-offline", "workstation-alert workstation-alert-warn")
-		ui.text("dt-offline", "Core 未连接：以下详情可能不是最新状态。")
+		if sh and sh.liveBanner then
+			sh.liveBanner(ui, "dt-offline", "dt-root", "Core 未连接：以下详情可能不是最新状态。", "status", "workstation-alert workstation-alert-warn")
+		else
+			ui.el("dt-offline", "dt-root", "p")
+			ui.classes("dt-offline", "workstation-alert workstation-alert-warn")
+			ui.attr("dt-offline", "role", "status")
+			ui.text("dt-offline", "Core 未连接：以下详情可能不是最新状态。")
+		end
 	end
 
 	ui.el("dt-head", "dt-root", "div")
@@ -519,24 +524,52 @@ local function renderCockpitExtras(ui, model, deps)
 		{ id = "steer", label = "立即插话 steer" },
 		{ id = "interrupt", label = "打断重来 interrupt" },
 	}
+	local sh = type(deps) == "table" and deps.shared or nil
 	for _, md in ipairs(modes) do
 		local mk = "steer-mode:" .. md.id
-		ui.el(mk, "dt-steer-modes", "button")
-		ui.attr(mk, "type", "button")
-		ui.classes(mk, (curMode == md.id) and "workstation-seg-btn is-active" or "workstation-seg-btn")
-		ui.text(mk, md.label)
-		ui.attr(mk, "data-pill", md.id)
-		ui.bind(mk, "click")
+		local active = curMode == md.id
+		if sh and sh.toggleButton then
+			sh.toggleButton(ui, mk, "dt-steer-modes", md.label, active, {
+				baseClass = "workstation-seg-btn",
+				attrs = { ["data-pill"] = md.id },
+			})
+		else
+			ui.el(mk, "dt-steer-modes", "button")
+			ui.attr(mk, "type", "button")
+			ui.classes(mk, active and "workstation-seg-btn is-active" or "workstation-seg-btn")
+			ui.attr(mk, "aria-pressed", active and "true" or "false")
+			ui.text(mk, md.label)
+			ui.attr(mk, "data-pill", md.id)
+			ui.bind(mk, "click")
+		end
 	end
 
 	ui.el("dt-steer-input-row", "dt-steer-card", "div")
 	ui.classes("dt-steer-input-row", "workstation-btn-row")
-	ui.el("steer-text", "dt-steer-input-row", "input")
-	ui.classes("steer-text", "workstation-input workstation-steer-input")
-	ui.attr("steer-text", "type", "text")
-	ui.attr("steer-text", "placeholder", "补充约束、纠正方向或追加要求…（排队模式不会导致提前判 done）")
-	ui.attr("steer-text", "value", tostring(m.steerDraft or ""))
-	ui.bind("steer-text", "input")
+	if sh and sh.labeledField then
+		sh.labeledField(ui, {
+			controlKey = "steer-text",
+			parent = "dt-steer-input-row",
+			tag = "input",
+			classes = "workstation-input workstation-steer-input",
+			id = "steer-text",
+			ariaLabel = "运行中插话内容",
+			attrs = {
+				type = "text",
+				placeholder = "补充约束、纠正方向或追加要求…（排队模式不会导致提前判 done）",
+				value = tostring(m.steerDraft or ""),
+			},
+		})
+	else
+		ui.el("steer-text", "dt-steer-input-row", "input")
+		ui.classes("steer-text", "workstation-input workstation-steer-input")
+		ui.attr("steer-text", "id", "steer-text")
+		ui.attr("steer-text", "type", "text")
+		ui.attr("steer-text", "aria-label", "运行中插话内容")
+		ui.attr("steer-text", "placeholder", "补充约束、纠正方向或追加要求…（排队模式不会导致提前判 done）")
+		ui.attr("steer-text", "value", tostring(m.steerDraft or ""))
+		ui.bind("steer-text", "input")
+	end
 
 	ui.el("steer-send", "dt-steer-input-row", "button")
 	ui.attr("steer-send", "type", "button")
@@ -545,9 +578,14 @@ local function renderCockpitExtras(ui, model, deps)
 	ui.bind("steer-send", "click")
 
 	if m.steerNotice ~= nil and tostring(m.steerNotice) ~= "" then
-		ui.el("dt-steer-notice", "dt-steer-card", "p")
-		ui.classes("dt-steer-notice", "workstation-field-hint")
-		ui.text("dt-steer-notice", tostring(m.steerNotice))
+		if sh and sh.liveBanner then
+			sh.liveBanner(ui, "dt-steer-notice", "dt-steer-card", tostring(m.steerNotice), "status", "workstation-field-hint")
+		else
+			ui.el("dt-steer-notice", "dt-steer-card", "p")
+			ui.classes("dt-steer-notice", "workstation-field-hint")
+			ui.attr("dt-steer-notice", "role", "status")
+			ui.text("dt-steer-notice", tostring(m.steerNotice))
+		end
 	end
 end
 

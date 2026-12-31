@@ -264,7 +264,7 @@ fn filter_board_tasks(st: &Store) -> Vec<TaskSummary> {
         .collect()
 }
 
-fn board_task_row(st: Store, m: &TaskSummary) -> View {
+fn board_task_row(st: Store, m: &TaskSummary) -> nsh_base::ButtonElement {
     let id_jump = m.id.clone();
     let tone = status_tone(&m.status);
     let status_text = status_label_zh(&m.status);
@@ -277,17 +277,16 @@ fn board_task_row(st: Store, m: &TaskSummary) -> View {
             m.objective.clone()
         };
 
-    view()
+    k::interactive_row("", move || st.select_task(&id_jump))
+        .w_full()
         .p(px(12.0))
         .rounded(px(11.0))
         .bg(t::card_alt())
         .border(px(1.0))
         .border_color(t::border())
-        .cursor_pointer()
         .hover(|s| s.bg(t::btn_sec_hover()))
         .transition_all()
         .duration(160.0)
-        .on_press(move || st.select_task(&id_jump))
         .flex_row()
         .items_center()
         .justify_between()

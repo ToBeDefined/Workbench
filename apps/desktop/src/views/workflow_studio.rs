@@ -11,7 +11,7 @@ pub(crate) fn dyn_btn(
     kind: k::BtnKind,
     test_id: &str,
     on_press: impl Fn() + 'static,
-) -> View {
+) -> nsh_base::ButtonElement {
     let base_bg = match kind {
         k::BtnKind::Primary => t::accent(),
         k::BtnKind::Secondary => t::btn_sec(),
@@ -40,7 +40,7 @@ pub(crate) fn dyn_btn(
         k::BtnKind::Danger => t::bad().opacity(0.25),
         k::BtnKind::Ok => t::ok().opacity(0.28),
     };
-    view()
+    k::interactive_row(test_id, on_press)
         .flex_row()
         .items_center()
         .justify_center()
@@ -52,13 +52,10 @@ pub(crate) fn dyn_btn(
         .bg(base_bg)
         .border(px(1.0))
         .border_color(bd)
-        .cursor_pointer()
         .transition_all()
         .duration(150.0)
         .hover(move |s| s.bg(hover_bg))
         .active(|s| s.scale(0.98))
-        .on_press(on_press)
-        .test_id_if(test_id)
         .child(
             text(label)
                 .text_size(px(11.5))
@@ -70,20 +67,6 @@ pub(crate) fn dyn_btn(
                 .text_color(fg)
                 .number_of_lines(1),
         )
-}
-
-pub(crate) trait TestIdOpt: Sized {
-    fn test_id_if(self, id: &str) -> Self;
-}
-
-impl TestIdOpt for View {
-    fn test_id_if(self, id: &str) -> Self {
-        if id.is_empty() {
-            self
-        } else {
-            self.test_id(id)
-        }
-    }
 }
 
 pub(crate) fn studio_input(
@@ -115,9 +98,9 @@ pub(crate) fn studio_input(
         .transition_all()
         .duration(140.0)
         .focus(|s| {
-            s.border_color(t::accent())
+            s.border_color(t::focus_ring())
                 .ring(px(2.0))
-                .ring_color(t::accent().opacity(0.2))
+                .ring_color(t::focus_ring())
         })
         .test_id(test_id)
 }
@@ -363,28 +346,22 @@ fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                             move || c.studio_zoom_step(0.9)
                         }))
                         .child(
-                            view()
-                                .px(px(6.0))
-                                .cursor_pointer()
-                                .test_id("btn-studio-zoom-reset")
-                                .on_press({
-                                    let c = st.clone();
-                                    move || c.studio_zoom_reset()
+                            k::interactive_row("btn-studio-zoom-reset", {
+                                let c = st.clone();
+                                move || c.studio_zoom_reset()
+                            })
+                            .px(px(6.0))
+                            .child(
+                                text({
+                                    let sig = sw.zoom;
+                                    move || {
+                                        k::sh(format!("{}%", (sig.get() * 100.0).round() as i32))
+                                    }
                                 })
-                                .child(
-                                    text({
-                                        let sig = sw.zoom;
-                                        move || {
-                                            k::sh(format!(
-                                                "{}%",
-                                                (sig.get() * 100.0).round() as i32
-                                            ))
-                                        }
-                                    })
-                                    .text_size(px(11.0))
-                                    .font_family("SF Mono, Menlo, monospace")
-                                    .text_color(t::text_sec()),
-                                ),
+                                .text_size(px(11.0))
+                                .font_family("SF Mono, Menlo, monospace")
+                                .text_color(t::text_sec()),
+                            ),
                         )
                         .child(dyn_btn("+", k::BtnKind::Ghost, "btn-studio-zoom-in", {
                             let c = st.clone();
@@ -665,7 +642,7 @@ fn category_zh(cat: &str) -> &'static str {
 }
 
 fn left_panel(st: Store, window_id: &str) -> View {
-    let quick_btn = |label: &str, kind: &str, tid: &str, stc: Store| -> View {
+    let quick_btn = |label: &str, kind: &str, tid: &str, stc: Store| -> nsh_base::ButtonElement {
         let k_s = kind.to_string();
         dyn_btn(label.to_string(), k::BtnKind::Secondary, tid, move || {
             stc.studio_add_node_of_kind(&k_s)
@@ -769,47 +746,48 @@ fn left_panel(st: Store, window_id: &str) -> View {
         )
 }
 
-fn cat_chip(val: &str, label: &str, st: Store) -> View {
+fn cat_chip(val: &str, label: &str, st: Store) -> nsh_base::ButtonElement {
     let v = val.to_string();
     let v_bg = val.to_string();
     let v_bd = val.to_string();
     let v_tx = val.to_string();
+    let v_sel = val.to_string();
     let cat = st.wf_studio.tpl_category;
-    view()
-        .px(px(8.0))
-        .py(px(3.5))
-        .rounded(px(7.0))
-        .cursor_pointer()
-        .bg(move || {
-            if cat.get() == v_bg {
-                t::seg_active()
-            } else {
-                t::hover_tint(0.0)
-            }
-        })
-        .border(px(1.0))
-        .border_color(move || {
-            if cat.get() == v_bd {
-                t::accent().opacity(0.5)
-            } else {
-                t::hairline()
-            }
-        })
-        .test_id(&format!("studio-cat-filter-{}", val))
-        .on_press(move || st.studio_set_tpl_category(&v))
-        .child(
-            text(label.to_string())
-                .text_size(px(10.8))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if cat.get() == v_tx {
-                        t::accent_soft()
-                    } else {
-                        t::text_muted()
-                    }
-                })
-                .number_of_lines(1),
-        )
+    k::interactive_row(&format!("studio-cat-filter-{}", val), move || {
+        st.studio_set_tpl_category(&v)
+    })
+    .px(px(8.0))
+    .py(px(3.5))
+    .rounded(px(7.0))
+    .selected(move || cat.get() == v_sel)
+    .bg(move || {
+        if cat.get() == v_bg {
+            t::seg_active()
+        } else {
+            t::hover_tint(0.0)
+        }
+    })
+    .border(px(1.0))
+    .border_color(move || {
+        if cat.get() == v_bd {
+            t::accent().opacity(0.5)
+        } else {
+            t::hairline()
+        }
+    })
+    .child(
+        text(label.to_string())
+            .text_size(px(10.8))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || {
+                if cat.get() == v_tx {
+                    t::accent_soft()
+                } else {
+                    t::text_muted()
+                }
+            })
+            .number_of_lines(1),
+    )
 }
 
 fn tpl_library_view(st: Store, window_id: &str) -> View {
@@ -960,86 +938,84 @@ fn tpl_card(st: Store, t: WorkflowTemplateSummary, window_id: &str) -> View {
         .transition_colors()
         .duration(140.0)
         .child(
-            view()
-                .flex_col()
-                .gap(px(5.0))
-                .p(px(10.0))
-                .cursor_pointer()
-                .test_id(&format!("studio-tpl-card-{}", tid))
-                .on_press({
-                    let c = st.clone();
-                    let w = win_for_open.clone();
-                    move || {
-                        c.studio_set_window_hint(&w);
-                        c.studio_request_open_template(&tid_open)
-                    }
-                })
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(4.0))
-                        .child(
-                            text(name.clone())
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t::text())
-                                .flex_1()
-                                .number_of_lines(1),
-                        )
-                        .child(k::pill(
-                            if builtin {
-                                "内置".to_string()
-                            } else if has_draft {
-                                "草稿".to_string()
-                            } else if head_v > 0 {
-                                format!("v{}", head_v)
-                            } else {
-                                "未发布".into()
-                            },
-                            if builtin {
-                                "accent"
-                            } else if has_draft {
-                                "warn"
-                            } else {
-                                "ok"
-                            },
-                        )),
-                )
-                .child(
-                    text(desc.clone())
-                        .text_size(px(10.5))
-                        .line_height(px(14.5))
-                        .text_color(t::text_muted())
-                        .number_of_lines(2),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(k::text_label(
-                            format!("{} 节点 · {}", node_cnt, category_zh(&cat)),
-                            10.0,
-                            t::text_muted(),
-                        ))
-                        .child(
-                            text({
-                                let cs = cur_id;
-                                let tc = tid.clone();
-                                move || {
-                                    k::sh(if cs.get() == tc {
-                                        "当前已载入"
-                                    } else {
-                                        ""
-                                    })
-                                }
-                            })
-                            .text_size(px(10.0))
-                            .text_color(t::accent_soft()),
-                        ),
-                ),
+            k::interactive_row(&format!("studio-tpl-card-{}", tid), {
+                let c = st.clone();
+                let w = win_for_open.clone();
+                move || {
+                    c.studio_set_window_hint(&w);
+                    c.studio_request_open_template(&tid_open)
+                }
+            })
+            .w_full()
+            .flex_col()
+            .gap(px(5.0))
+            .p(px(10.0))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(4.0))
+                    .child(
+                        text(name.clone())
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t::text())
+                            .flex_1()
+                            .number_of_lines(1),
+                    )
+                    .child(k::pill(
+                        if builtin {
+                            "内置".to_string()
+                        } else if has_draft {
+                            "草稿".to_string()
+                        } else if head_v > 0 {
+                            format!("v{}", head_v)
+                        } else {
+                            "未发布".into()
+                        },
+                        if builtin {
+                            "accent"
+                        } else if has_draft {
+                            "warn"
+                        } else {
+                            "ok"
+                        },
+                    )),
+            )
+            .child(
+                text(desc.clone())
+                    .text_size(px(10.5))
+                    .line_height(px(14.5))
+                    .text_color(t::text_muted())
+                    .number_of_lines(2),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(k::text_label(
+                        format!("{} 节点 · {}", node_cnt, category_zh(&cat)),
+                        10.0,
+                        t::text_muted(),
+                    ))
+                    .child(
+                        text({
+                            let cs = cur_id;
+                            let tc = tid.clone();
+                            move || {
+                                k::sh(if cs.get() == tc {
+                                    "当前已载入"
+                                } else {
+                                    ""
+                                })
+                            }
+                        })
+                        .text_size(px(10.0))
+                        .text_color(t::accent_soft()),
+                    ),
+            ),
         )
         .child(when(
             {
@@ -1087,7 +1063,11 @@ fn tpl_card(st: Store, t: WorkflowTemplateSummary, window_id: &str) -> View {
 fn pattern_library_view(st: Store) -> View {
     let comp_card = |title: &str, desc: &str, kind: &str, tone: &str, stc: Store| -> View {
         let ks = kind.to_string();
-        view()
+        view().drag_value(DragValue::new(kind.to_string())).child(
+            k::interactive_row(&format!("studio-palette-card-{}", kind), move || {
+                stc.studio_add_node_of_kind(&ks)
+            })
+            .w_full()
             .flex_row()
             .items_center()
             .gap(px(9.0))
@@ -1096,10 +1076,6 @@ fn pattern_library_view(st: Store) -> View {
             .bg(t::card())
             .border(px(1.0))
             .border_color(t::border())
-            .cursor_pointer()
-            .test_id(&format!("studio-palette-card-{}", kind))
-            .drag_value(DragValue::new(kind.to_string()))
-            .on_press(move || stc.studio_add_node_of_kind(&ks))
             .child(k::dot_tone(tone, 10.0))
             .child(
                 view()
@@ -1109,7 +1085,8 @@ fn pattern_library_view(st: Store) -> View {
                     .child(k::text_label(title.to_string(), 12.0, t::text()))
                     .child(k::text_label(desc.to_string(), 10.5, t::text_muted())),
             )
-            .child(k::pill("+", "accent"))
+            .child(k::pill("+", "accent")),
+        )
     };
 
     let pat_card = |title: &str, desc: &str, pid: &str, tid: &str, stc: Store| -> View {
@@ -1845,43 +1822,7 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
         .left(move || px(item.get().sx))
         .top(move || px(item.get().sy))
         .w(move || px(item.get().sw))
-        .h(move || px(item.get().sh));
-
-    let inner_card = view()
-        .relative()
-        .w_full()
-        .h_full()
-        .rounded(px(11.0))
-        .border_curve(BorderCurve::Continuous)
-        .overflow_hidden()
-        .bg(t::card())
-        .border(move || {
-            px(if item.get().selected || item.get().connect_src {
-                1.8
-            } else {
-                1.0
-            })
-        })
-        .border_color(move || {
-            let it = item.get();
-            if it.selected {
-                t::accent()
-            } else if it.connect_src {
-                t::ok()
-            } else if it.has_issue_err {
-                t::bad().opacity(0.7)
-            } else {
-                t::border()
-            }
-        })
-        .shadow_sm()
-        .cursor_pointer()
-        .test_id(&format!("studio-node-{}", id))
-        .on_press({
-            let stc = st.clone();
-            let nid = id.clone();
-            move || stc.studio_node_press(&nid)
-        })
+        .h(move || px(item.get().sh))
         .on_press_down({
             let stc = st.clone();
             let nid = id.clone();
@@ -1892,211 +1833,239 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     e.page_position.y.0 as f64,
                 )
             }
+        });
+
+    let inner_card = k::interactive_row(&format!("studio-node-{}", id), {
+        let stc = st.clone();
+        let nid = id.clone();
+        move || stc.studio_node_press(&nid)
+    })
+    .relative()
+    .w_full()
+    .h_full()
+    .rounded(px(11.0))
+    .border_curve(BorderCurve::Continuous)
+    .overflow_hidden()
+    .bg(t::card())
+    .border(move || {
+        px(if item.get().selected || item.get().connect_src {
+            1.8
+        } else {
+            1.0
         })
-        // Left kind color bar (inside rounded card, non-interactive).
-        .child(
-            view()
-                .absolute()
-                .left(px(0.0))
-                .top(px(10.0))
-                .bottom(px(10.0))
-                .w(px(3.5))
-                .rounded_full()
-                .bg(move || match item.get().kind.as_str() {
-                    "agent" => t::accent(),
-                    "command" => t::ok(),
-                    "mobile" => t::cyan(),
-                    "gate" => t::warn(),
-                    _ => t::accent(),
-                }),
-        )
-        .child(
-            view()
-                .flex_col()
-                .pl(px(14.0))
-                .pr(px(10.0))
-                .pt(px(9.0))
-                .pb(px(8.0))
-                .gap(px(4.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(k::pill(
-                            {
-                                let it = item;
-                                move || k::sh(it.get().kind_label.clone())
-                            },
-                            kind_tone,
-                        ))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(when(
-                                    {
-                                        let it = item;
-                                        move || it.get().has_issue_err
-                                    },
-                                    || k::pill("错误", "bad").into_element(),
-                                ))
-                                .child(when(
-                                    {
-                                        let it = item;
-                                        move || !it.get().has_issue_err && it.get().has_issue_warn
-                                    },
-                                    || k::pill("提示", "warn").into_element(),
-                                ))
-                                .child(when(
-                                    {
-                                        let s = st.wf_studio.clone();
-                                        move || s.mode.get() == "instance"
-                                    },
-                                    {
-                                        move || {
-                                            view()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap(px(4.0))
-                                                .child(
-                                                    view()
-                                                        .size(px(6.5))
-                                                        .rounded_full()
-                                                        .flex_none()
-                                                        .bg({
-                                                            let it = item;
-                                                            move || {
-                                                                t::tone_color(&it.get().status_tone)
-                                                            }
-                                                        }),
-                                                )
-                                                .child(
-                                                    text({
-                                                        let it = item;
-                                                        move || k::sh(it.get().status_text.clone())
-                                                    })
-                                                    .text_size(px(10.0))
-                                                    .text_color({
+    })
+    .border_color(move || {
+        let it = item.get();
+        if it.selected {
+            t::accent()
+        } else if it.connect_src {
+            t::ok()
+        } else if it.has_issue_err {
+            t::bad().opacity(0.7)
+        } else {
+            t::border()
+        }
+    })
+    .shadow_sm()
+    .selected(move || item.get().selected)
+    // Left kind color bar (inside rounded card, non-interactive).
+    .child(
+        view()
+            .absolute()
+            .left(px(0.0))
+            .top(px(10.0))
+            .bottom(px(10.0))
+            .w(px(3.5))
+            .rounded_full()
+            .bg(move || match item.get().kind.as_str() {
+                "agent" => t::accent(),
+                "command" => t::ok(),
+                "mobile" => t::cyan(),
+                "gate" => t::warn(),
+                _ => t::accent(),
+            }),
+    )
+    .child(
+        view()
+            .flex_col()
+            .pl(px(14.0))
+            .pr(px(10.0))
+            .pt(px(9.0))
+            .pb(px(8.0))
+            .gap(px(4.0))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(k::pill(
+                        {
+                            let it = item;
+                            move || k::sh(it.get().kind_label.clone())
+                        },
+                        kind_tone,
+                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .child(when(
+                                {
+                                    let it = item;
+                                    move || it.get().has_issue_err
+                                },
+                                || k::pill("错误", "bad").into_element(),
+                            ))
+                            .child(when(
+                                {
+                                    let it = item;
+                                    move || !it.get().has_issue_err && it.get().has_issue_warn
+                                },
+                                || k::pill("提示", "warn").into_element(),
+                            ))
+                            .child(when(
+                                {
+                                    let s = st.wf_studio.clone();
+                                    move || s.mode.get() == "instance"
+                                },
+                                {
+                                    move || {
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(4.0))
+                                            .child(
+                                                view().size(px(6.5)).rounded_full().flex_none().bg(
+                                                    {
                                                         let it = item;
                                                         move || t::tone_color(&it.get().status_tone)
-                                                    })
-                                                    .number_of_lines(1),
-                                                )
-                                                .into_element()
-                                        }
-                                    },
-                                )),
-                        ),
-                )
-                .child(
-                    text(move || k::sh(item.get().title.clone()))
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t::text())
-                        .truncate()
-                        .whitespace_nowrap()
-                        .max_w(move || px((item.get().sw - 26.0).max(40.0))),
-                )
-                .child(
-                    text(move || k::sh(item.get().subline.clone()))
-                        .text_size(px(10.8))
-                        .font_family(if item.get().kind == "command" {
-                            "SF Mono, Menlo, monospace"
-                        } else {
-                            "SF Pro Text, sans-serif"
-                        })
-                        .text_color(t::text_muted())
-                        .truncate()
-                        .whitespace_nowrap()
-                        .max_w(move || px((item.get().sw - 26.0).max(40.0))),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            text(move || k::sh(item.get().meta_line.clone()))
-                                .text_size(px(10.0))
-                                .text_color(t::text_muted())
-                                .number_of_lines(1),
-                        )
-                        .child(
-                            text(move || {
-                                let c = item.get().depends_count;
-                                if c == 0 {
-                                    k::sh("起点")
-                                } else {
-                                    k::sh(format!("依赖 {}", c))
-                                }
-                            })
+                                                    },
+                                                ),
+                                            )
+                                            .child(
+                                                text({
+                                                    let it = item;
+                                                    move || k::sh(it.get().status_text.clone())
+                                                })
+                                                .text_size(px(10.0))
+                                                .text_color({
+                                                    let it = item;
+                                                    move || t::tone_color(&it.get().status_tone)
+                                                })
+                                                .number_of_lines(1),
+                                            )
+                                            .into_element()
+                                    }
+                                },
+                            )),
+                    ),
+            )
+            .child(
+                text(move || k::sh(item.get().title.clone()))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t::text())
+                    .truncate()
+                    .whitespace_nowrap()
+                    .max_w(move || px((item.get().sw - 26.0).max(40.0))),
+            )
+            .child(
+                text(move || k::sh(item.get().subline.clone()))
+                    .text_size(px(10.8))
+                    .font_family(if item.get().kind == "command" {
+                        "SF Mono, Menlo, monospace"
+                    } else {
+                        "SF Pro Text, sans-serif"
+                    })
+                    .text_color(t::text_muted())
+                    .truncate()
+                    .whitespace_nowrap()
+                    .max_w(move || px((item.get().sw - 26.0).max(40.0))),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        text(move || k::sh(item.get().meta_line.clone()))
                             .text_size(px(10.0))
                             .text_color(t::text_muted())
                             .number_of_lines(1),
-                        ),
-                ),
-        );
+                    )
+                    .child(
+                        text(move || {
+                            let c = item.get().depends_count;
+                            if c == 0 {
+                                k::sh("起点")
+                            } else {
+                                k::sh(format!("依赖 {}", c))
+                            }
+                        })
+                        .text_size(px(10.0))
+                        .text_color(t::text_muted())
+                        .number_of_lines(1),
+                    ),
+            ),
+    );
 
     // Ports positioned so their centers sit exactly on the card's left/right edge midpoints.
     let _ = kind_tone;
 
-    let port_in = view()
-        .absolute()
-        .left(px(-11.0))
-        .top(move || px(item.get().sh * 0.5 - 11.0))
-        .size(px(22.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .test_id(&format!("studio-port-in-{}", id_in))
-        .on_press({
-            let stc = st.clone();
-            move || stc.studio_port_in_press(&id_in)
-        })
-        .child(
-            view()
-                .size(px(11.0))
-                .rounded_full()
-                .bg(move || {
-                    if item.get().depends_count > 0 {
-                        t::accent()
-                    } else {
-                        t::card_alt()
-                    }
-                })
-                .border(px(2.0))
-                .border_color(t::accent()),
-        );
+    let port_in = k::icon_btn("输入连接端口", &format!("studio-port-in-{}", id_in), {
+        let stc = st.clone();
+        move || stc.studio_port_in_press(&id_in)
+    })
+    .absolute()
+    .left(px(-11.0))
+    .top(move || px(item.get().sh * 0.5 - 11.0))
+    .size(px(22.0))
+    .items_center()
+    .justify_center()
+    .child(
+        view()
+            .size(px(11.0))
+            .rounded_full()
+            .bg(move || {
+                if item.get().depends_count > 0 {
+                    t::accent()
+                } else {
+                    t::card_alt()
+                }
+            })
+            .border(px(2.0))
+            .border_color(t::accent()),
+    );
 
-    let port_out = view()
-        .absolute()
-        .right(px(-11.0))
-        .top(move || px(item.get().sh * 0.5 - 11.0))
-        .size(px(22.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .test_id(&format!("studio-port-out-{}", id_out))
-        .on_press({
+    let port_out = k::icon_btn(
+        "输出连接端口",
+        &format!("studio-port-out-{}", id_out),
+        {
             let stc = st.clone();
             move || stc.studio_port_out_press(&id_out)
-        })
-        .child(
-            view()
-                .size(move || px(if item.get().connect_src { 14.0 } else { 11.0 }))
-                .rounded_full()
-                .bg(move || {
-                    if item.get().connect_src {
-                        t::ok()
-                    } else {
-                        t::accent()
-                    }
-                })
-                .border(px(2.0))
-                .border_color(t::card()),
-        );
+        },
+    )
+    .absolute()
+    .right(px(-11.0))
+    .top(move || px(item.get().sh * 0.5 - 11.0))
+    .size(px(22.0))
+    .items_center()
+    .justify_center()
+    .child(
+        view()
+            .size(move || px(if item.get().connect_src { 14.0 } else { 11.0 }))
+            .rounded_full()
+            .bg(move || {
+                if item.get().connect_src {
+                    t::ok()
+                } else {
+                    t::accent()
+                }
+            })
+            .border(px(2.0))
+            .border_color(t::card()),
+    );
 
     outer.child(inner_card).child(port_in).child(port_out)
 }
@@ -2865,59 +2834,56 @@ fn deps_fields(st: Store) -> View {
                 let dep_bd = dep_id.clone();
                 let dep_tx = dep_id.clone();
                 let s = st_items.wf_studio.clone();
-                view()
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(7.0))
-                    .border(px(1.0))
-                    .cursor_pointer()
-                    .test_id(&format!("studio-dep-chip-{}", dep_id))
-                    .bg(move || {
-                        let cur = s.selected_node.get();
-                        let active = s
-                            .nodes
-                            .get()
-                            .iter()
-                            .any(|n| n.id == cur && n.depends_on.contains(&dep_bg));
-                        if active {
-                            t::accent().opacity(0.22)
-                        } else {
-                            t::card()
-                        }
-                    })
-                    .border_color(move || {
-                        let cur = s.selected_node.get();
-                        let active = s
-                            .nodes
-                            .get()
-                            .iter()
-                            .any(|n| n.id == cur && n.depends_on.contains(&dep_bd));
-                        if active { t::accent() } else { t::border() }
-                    })
-                    .on_press({
-                        let stc = st_items.clone();
-                        move || stc.studio_toggle_selected_dep(&item.get().0)
-                    })
-                    .child(
-                        text(format!("{} ({})", dep_lbl, dep_id))
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || {
-                                let cur = s.selected_node.get();
-                                let active = s
-                                    .nodes
-                                    .get()
-                                    .iter()
-                                    .any(|n| n.id == cur && n.depends_on.contains(&dep_tx));
-                                if active {
-                                    t::accent_soft()
-                                } else {
-                                    t::text_sec()
-                                }
-                            })
-                            .number_of_lines(1),
-                    )
-                    .into_element()
+                k::interactive_row(&format!("studio-dep-chip-{}", dep_id), {
+                    let stc = st_items.clone();
+                    move || stc.studio_toggle_selected_dep(&item.get().0)
+                })
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(7.0))
+                .border(px(1.0))
+                .bg(move || {
+                    let cur = s.selected_node.get();
+                    let active = s
+                        .nodes
+                        .get()
+                        .iter()
+                        .any(|n| n.id == cur && n.depends_on.contains(&dep_bg));
+                    if active {
+                        t::accent().opacity(0.22)
+                    } else {
+                        t::card()
+                    }
+                })
+                .border_color(move || {
+                    let cur = s.selected_node.get();
+                    let active = s
+                        .nodes
+                        .get()
+                        .iter()
+                        .any(|n| n.id == cur && n.depends_on.contains(&dep_bd));
+                    if active { t::accent() } else { t::border() }
+                })
+                .child(
+                    text(format!("{} ({})", dep_lbl, dep_id))
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || {
+                            let cur = s.selected_node.get();
+                            let active = s
+                                .nodes
+                                .get()
+                                .iter()
+                                .any(|n| n.id == cur && n.depends_on.contains(&dep_tx));
+                            if active {
+                                t::accent_soft()
+                            } else {
+                                t::text_sec()
+                            }
+                        })
+                        .number_of_lines(1),
+                )
+                .into_element()
             }
         },
     );

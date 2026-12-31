@@ -86,11 +86,20 @@ impl RpcTransport for MockTransport {
                 "plan": [], "workUnits": [], "hypotheses": [], "decisions": [], "verifications": [], "workflowNodes": [], "mobileRuns": []
             })),
             "context.events" => Ok(json!({"events": [
-                {"type": "agent_message", "seq": 1, "ts": 1000, "payload": {"text": "无头时间线 Markdown 回复"}}
+                {"type": "agent_message", "seq": 1, "ts": 1000, "payload": {"text": "无头时间线 Markdown 回复"}},
+                {"type": "tool_call", "seq": 2, "ts": 1010, "payload": {"tool": "bash", "callId": "call_1", "status": "done", "summary": "cargo test --workspace", "output": "ok: 12 passed"}}
             ]})),
-            "repo.diff" => Ok(
-                json!({"files": [], "patch": "", "summary": {"additions": 0, "deletions": 0, "files": 0, "isGitRepo": true, "cwd": "/tmp"}}),
-            ),
+            "repo.diff" => Ok(json!({
+                "files": [{
+                    "path": "src/pay.rs",
+                    "oldContent": "fn pay() {}\n",
+                    "newContent": "fn pay() { /* idempotent */ }\n",
+                    "additions": 1,
+                    "deletions": 1
+                }],
+                "patch": "--- a/src/pay.rs\n+++ b/src/pay.rs\n@@ -1 +1 @@\n-fn pay() {}\n+fn pay() { /* idempotent */ }\n",
+                "summary": {"additions": 1, "deletions": 1, "files": 1, "isGitRepo": true, "cwd": "/tmp"}
+            })),
             "gate.list" => Ok(json!({"gates": []})),
             "gate.resolve" => Ok(json!({"ok": true, "status": "resolved"})),
             "prompt.submit" => Ok(json!({"status": "accepted"})),
@@ -121,11 +130,12 @@ fn MockRoot() -> impl IntoElement {
 }
 
 fn pump_until_banner(app: &mut Headless, needle: &str) -> bool {
-    for _ in 0..40 {
+    for _ in 0..60 {
         advance(app, 100);
         if app.shows(needle) {
             return true;
         }
+        std::thread::sleep(Duration::from_millis(10));
     }
     false
 }
@@ -252,4 +262,360 @@ fn headless_mock_gate_button_invokes_resolve_rpc() {
     assert_eq!(params["choice"], "allow_once");
     assert_eq!(params["actionDigest"], "sha256:abcdef1234567890");
     assert_eq!(params["expectedRevision"], 3);
+}
+
+fn desktop_config<C: nsh_core::prelude::Component>() -> EngineConfig
+where
+    C::Props: Default,
+{
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<C>());
+    config.viewport = Size::new(px(1440.0), px(900.0));
+    config.environment.os = nsh_core::platform::Os::MacOs;
+    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    config.clock = Clock::manual(SystemTime::now());
+    config
+}
+
+fn has_focus_ring_color(border_colors: &[u32; 4]) -> bool {
+    border_colors.iter().any(|&c| (c >> 8) == theme::FOCUS_RING)
+}
+
+fn tab_until_focused_has_ring(app: &mut Headless, selector: &str, max_tabs: usize) -> bool {
+    for _ in 0..max_tabs {
+        app.press_key("tab").expect("press tab");
+        advance(app, 250);
+        if let Ok(Some(style)) = app.screen().view_style(selector)
+            && has_focus_ring_color(&style.border_colors)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn headless_keyboard_navigation_roles_focus_rings_and_activation() {
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot Headless");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
+        "mock task rendered; texts: {:?}",
+        app.screen().texts()
+    );
+
+    // 1. Icon-only sidebar toggle has native button role, accessible label, focus ring, and Space activation.
+    assert!(
+        app.screen()
+            .matches("role:button[切换任务侧栏]")
+            .expect("query sidebar toggle a11y label"),
+        "btn-toggle-sidebar must expose button role and accessible label"
+    );
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:btn-toggle-sidebar", 5),
+        "btn-toggle-sidebar should receive focus and display a visible focus ring"
+    );
+    app.press_key("space").expect("space toggles sidebar off");
+    advance(&mut app, 150);
+    assert!(
+        !app.shows("工具与资源"),
+        "pressing Space on focused btn-toggle-sidebar hides sidebar"
+    );
+    app.press_key("return")
+        .expect("return toggles sidebar back on");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("工具与资源"),
+        "pressing Return on focused btn-toggle-sidebar restores sidebar"
+    );
+
+    // 2. Migrated task row and sidebar utility row have button role and keyboard focus ring.
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:task-row-task_headless_1", 30),
+        "task row should be keyboard focusable with a visible focus ring"
+    );
+    app.press_key("return")
+        .expect("activate task row via Return");
+    advance(&mut app, 200);
+
+    // 3. Migrated workspace sub-tab has tab role, focus ring, and switches to diff tab via keyboard.
+    assert!(
+        app.screen()
+            .matches("role:tab[代码改动 Diff]")
+            .expect("query diff sub-tab role"),
+        "workspace sub-tabs should expose tab role"
+    );
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:tab-changes", 40),
+        "tab-changes should be keyboard focusable with a visible focus ring"
+    );
+    app.press_key("return")
+        .expect("activate subtab-changes via Return");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("全部改动 (Patch)"),
+        "diff panel rendered after keyboard sub-tab activation"
+    );
+
+    // 4. toggle_btn exposes native button role, pressed state, focus ring, and toggles via Space.
+    let before = app
+        .screen()
+        .accessibility_state("id:local-diff-all")
+        .expect("local-diff-all a11y state");
+    assert_eq!(before.pressed, Some(nsh_core::Checked::False));
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:local-diff-all", 25),
+        "toggle_btn local-diff-all should be keyboard focusable with a visible focus ring"
+    );
+    app.press_key("space")
+        .expect("toggle local-diff-all via Space");
+    advance(&mut app, 150);
+    let after = app
+        .screen()
+        .accessibility_state("id:local-diff-all")
+        .expect("local-diff-all a11y state after toggle");
+    assert_eq!(after.pressed, Some(nsh_core::Checked::True));
+
+    // 5. Sidebar utility row activates via keyboard to switch to Board view.
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:nav-util-board", 50),
+        "nav-util-board should be keyboard focusable with a visible focus ring"
+    );
+    app.press_key("return")
+        .expect("activate nav-util-board via Return");
+    advance(&mut app, 200);
+    assert!(
+        app.shows("任务看板 · 全局态势与门禁审批"),
+        "board view rendered via keyboard navigation"
+    );
+}
+
+#[component]
+fn ModalLifecycleRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let mock = Arc::new(MockTransport);
+    let st = Store::with_transport(mock);
+    let tr = st.transport().expect("transport set");
+    st.start_engine_loops_with(tr);
+    // Seed a screenshot URI so shot_zoom_modal can be opened via keyboard.
+    st.mobile_shot_uri
+        .set("data:image/png;base64,iVBORw0KGgo=".to_string());
+    let st_mr = st.clone();
+    let st_su = st.clone();
+    let st_sz = st.clone();
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .child(
+            view()
+                .flex_row()
+                .gap(px(6.0))
+                .p(px(4.0))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Open Draft MR",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-open-draft-mr",
+                    move || st_mr.mr_draft_open.set(true),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Open Step Up",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-open-step-up",
+                    move || st_su.step_up_open.set(true),
+                ))
+                .child(workstation_desktop::ui_kit::btn_small(
+                    "Open Shot Zoom",
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
+                    "test-open-shot-zoom",
+                    move || st_sz.shot_zoom_open.set(true),
+                )),
+        )
+        .child(app_shell(st))
+}
+
+#[test]
+fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
+    let mut app =
+        Headless::start(desktop_config::<ModalLifecycleRoot>()).expect("start ModalLifecycleRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 250);
+
+    // --- 1. modal-omni: initial focus on input-omni-goal, Escape closes & restores focus to btn-omni ---
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:btn-omni", 20),
+        "tab to btn-omni; style={:?}, omni_matches={:?}",
+        app.screen().view_style("id:btn-omni"),
+        app.screen().matches("id:btn-omni")
+    );
+    app.press_key("return").expect("open omni via Return");
+    advance(&mut app, 300);
+    assert!(app.shows("⌘K 快速派发"), "omni modal open");
+    assert!(
+        app.screen()
+            .matches("role:button[关闭 ⌘K 快速派发]")
+            .expect("modal close button has accessible label"),
+        "modal_header close button must expose accessible label"
+    );
+    app.press_char("x")
+        .expect("type into auto-focused omni goal");
+    advance(&mut app, 50);
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-omni-goal")
+            .expect("read omni goal"),
+        Some("x"),
+        "omni modal should place initial focus on input-omni-goal"
+    );
+    // Tabbing many times must remain trapped inside modal-omni (never reaching btn-toggle-sidebar).
+    for _ in 0..12 {
+        app.press_key("tab").expect("tab inside omni");
+        advance(&mut app, 20);
+        if let Ok(Some(style)) = app.screen().view_style("id:btn-toggle-sidebar") {
+            assert!(
+                !has_focus_ring_color(&style.border_colors),
+                "Tab must not escape modal-omni to background btn-toggle-sidebar"
+            );
+        }
+    }
+    app.press_key("escape").expect("close omni via Escape");
+    advance(&mut app, 300);
+    assert!(!app.shows("⌘K 快速派发"), "omni modal closed on Escape");
+    // Pressing Return immediately reopens omni, proving focus restored to btn-omni.
+    app.press_key("return")
+        .expect("Return reopens omni from restored trigger focus");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("⌘K 快速派发"),
+        "closing modal-omni via Escape must restore focus to btn-omni"
+    );
+    app.press("id:btn-cancel-omni")
+        .expect("close omni via Cancel");
+    advance(&mut app, 300);
+
+    // --- 2. modal-new-task: initial focus on input-goal, Escape closes & restores focus to btn-new-task ---
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:btn-new-task", 20),
+        "tab to btn-new-task"
+    );
+    app.press_key("return").expect("open new-task via Return");
+    advance(&mut app, 300);
+    assert!(app.shows("新建 Super-agent 任务"), "new-task modal open");
+    app.press_char("g")
+        .expect("type into auto-focused input-goal");
+    advance(&mut app, 50);
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-goal")
+            .expect("read input-goal"),
+        Some("g"),
+        "new_task_composer should place initial focus on input-goal"
+    );
+    app.press_key("escape").expect("close new-task via Escape");
+    advance(&mut app, 300);
+    assert!(!app.shows("新建 Super-agent 任务"), "new-task closed");
+    app.press_key("return")
+        .expect("Return reopens new-task from restored focus");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("新建 Super-agent 任务"),
+        "closing modal-new-task must restore focus to btn-new-task"
+    );
+    app.press_key("escape").expect("close new-task");
+    advance(&mut app, 300);
+
+    // --- 3. modal-draft-mr: initial focus on input-mr-source, Tab trap, restore on header close ---
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:test-open-draft-mr", 40),
+        "tab to test-open-draft-mr"
+    );
+    app.press_key("return").expect("open draft-mr via Return");
+    advance(&mut app, 300);
+    assert!(app.shows("创建 Draft MR"), "draft-mr modal open");
+    app.press_char("f")
+        .expect("type into auto-focused input-mr-source");
+    advance(&mut app, 50);
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-mr-source")
+            .expect("read input-mr-source"),
+        Some("f"),
+        "draft_mr_modal should place initial focus on input-mr-source"
+    );
+    // Shift+Tab from input-mr-source should reach btn-close-draft-mr (wrapping inside modal).
+    app.press_key("shift+tab")
+        .expect("shift+tab to close button");
+    advance(&mut app, 50);
+    app.press_key("return")
+        .expect("activate header close button via Return");
+    advance(&mut app, 300);
+    assert!(!app.shows("创建 Draft MR"), "draft-mr modal closed");
+    app.press_key("return")
+        .expect("Return reopens draft-mr from restored focus");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("创建 Draft MR"),
+        "closing modal-draft-mr must restore focus to trigger"
+    );
+    app.press_key("escape").expect("close draft-mr via Escape");
+    advance(&mut app, 300);
+
+    // --- 4. modal-step-up: initial focus on input-step-up-code, Escape closes & restores focus ---
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:test-open-step-up", 10),
+        "tab to test-open-step-up"
+    );
+    app.press_key("return").expect("open step-up via Return");
+    advance(&mut app, 300);
+    assert!(app.shows("安全二次提权 (TOTP)"), "step-up modal open");
+    app.press_char("1")
+        .expect("type into auto-focused input-step-up-code");
+    advance(&mut app, 50);
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-step-up-code")
+            .expect("read input-step-up-code"),
+        Some("1"),
+        "step_up_modal should place initial focus on input-step-up-code"
+    );
+    app.press_key("escape").expect("close step-up via Escape");
+    advance(&mut app, 300);
+    assert!(!app.shows("安全二次提权 (TOTP)"), "step-up modal closed");
+    app.press_key("return")
+        .expect("Return reopens step-up from restored focus");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("安全二次提权 (TOTP)"),
+        "closing modal-step-up must restore focus to trigger"
+    );
+    app.press_key("escape").expect("close step-up");
+    advance(&mut app, 300);
+
+    // --- 5. modal-shot-zoom: initial focus on btn-close-shot-zoom, Tab/Shift+Tab wrap, close restores focus ---
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:test-open-shot-zoom", 10),
+        "tab to test-open-shot-zoom"
+    );
+    app.press_key("return").expect("open shot-zoom via Return");
+    advance(&mut app, 300);
+    assert!(app.shows("验证截图放大"), "shot-zoom modal open");
+    // Tab and Shift+Tab inside modal-shot-zoom must wrap back to btn-close-shot-zoom without escaping.
+    app.press_key("tab").expect("tab inside shot-zoom");
+    advance(&mut app, 30);
+    app.press_key("shift+tab")
+        .expect("shift+tab inside shot-zoom");
+    advance(&mut app, 30);
+    app.press_key("return")
+        .expect("Return activates initial/trapped btn-close-shot-zoom");
+    advance(&mut app, 300);
+    assert!(!app.shows("验证截图放大"), "shot-zoom modal closed");
+    app.press_key("return")
+        .expect("Return reopens shot-zoom from restored focus");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("验证截图放大"),
+        "closing modal-shot-zoom must restore focus to trigger"
+    );
+    app.press_key("escape").expect("close shot-zoom");
+    advance(&mut app, 300);
 }

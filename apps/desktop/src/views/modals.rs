@@ -411,13 +411,16 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .gap(px(11.0))
                         .p(px(20.0))
                         .child(field_label("源分支 Source Branch"))
-                        .child(k::text_field(
-                            st.mr_draft_source,
-                            "feature/my-branch",
-                            "input-mr-source",
-                            false,
-                            34.0,
-                        ))
+                        .child(
+                            k::text_field(
+                                st.mr_draft_source,
+                                "feature/my-branch",
+                                "input-mr-source",
+                                false,
+                                34.0,
+                            )
+                            .auto_focus(true),
+                        )
                         .child(field_label("目标分支 Target Branch"))
                         .child(k::text_field(
                             st.mr_draft_target,
@@ -535,13 +538,17 @@ fn wf_node_modal(st: Store) -> AnyElement {
                     let dep_for_bd = dep_id.clone();
                     let dep_for_tx = dep_id.clone();
                     let tid = format!("wf-dep-chip-{}", dep_id);
-                    view()
+                    let st_sel = st_bg.clone();
+                    let dep_for_sel = dep_id.clone();
+                    k::interactive_row(&tid, move || st_press.toggle_wf_draft_dep(&dep_id))
                         .px(px(10.0))
                         .py(px(5.0))
                         .rounded(px(8.0))
                         .border(px(1.0))
-                        .cursor_pointer()
-                        .test_id(&tid)
+                        .selected(move || {
+                            let cur = st_sel.wf_node_deps.get();
+                            cur.split(',').any(|x| x.trim() == dep_for_sel)
+                        })
                         .bg(move || {
                             let cur = st_bg.wf_node_deps.get();
                             if cur.split(',').any(|x| x.trim() == dep_for_bg) {
@@ -558,7 +565,6 @@ fn wf_node_modal(st: Store) -> AnyElement {
                                 t::border()
                             }
                         })
-                        .on_press(move || st_press.toggle_wf_draft_dep(&dep_id))
                         .child(
                             text(dep_label)
                                 .text_size(px(11.2))
@@ -679,49 +685,47 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 .child(when(
                     move || !st_rerun_cond.wf_edit_target_id.get().is_empty(),
                     move || {
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(8.0))
-                            .cursor_pointer()
-                            .test_id("wf-toggle-rerun")
-                            .bg(move || {
-                                if st_rerun_bg.wf_node_reset_rerun.get() {
-                                    t::accent().opacity(0.16)
+                        k::interactive_row("wf-toggle-rerun", move || {
+                            let cur = st_rerun_press.wf_node_reset_rerun.get();
+                            st_rerun_press.wf_node_reset_rerun.set(!cur);
+                        })
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(8.0))
+                        .bg(move || {
+                            if st_rerun_bg.wf_node_reset_rerun.get() {
+                                t::accent().opacity(0.16)
+                            } else {
+                                t::card_alt()
+                            }
+                        })
+                        .border(px(1.0))
+                        .border_color(move || {
+                            if st_rerun_bd.wf_node_reset_rerun.get() {
+                                t::accent().opacity(0.5)
+                            } else {
+                                t::border()
+                            }
+                        })
+                        .child(
+                            text(move || {
+                                if st_rerun_txt.wf_node_reset_rerun.get() {
+                                    k::sh(
+                                        "✓ 保存后立即重跑此节点（已完成的下游默认保留不重跑）"
+                                            .to_string(),
+                                    )
                                 } else {
-                                    t::card_alt()
+                                    k::sh("○ 保存后立即重跑此节点".to_string())
                                 }
                             })
-                            .border(px(1.0))
-                            .border_color(move || {
-                                if st_rerun_bd.wf_node_reset_rerun.get() {
-                                    t::accent().opacity(0.5)
-                                } else {
-                                    t::border()
-                                }
-                            })
-                            .on_press(move || {
-                                let cur = st_rerun_press.wf_node_reset_rerun.get();
-                                st_rerun_press.wf_node_reset_rerun.set(!cur);
-                            })
-                            .child(
-                                text(move || {
-                                    if st_rerun_txt.wf_node_reset_rerun.get() {
-                                        k::sh(
-                                            "✓ 保存后立即重跑此节点（已完成的下游默认保留不重跑）"
-                                                .to_string(),
-                                        )
-                                    } else {
-                                        k::sh("○ 保存后立即重跑此节点".to_string())
-                                    }
-                                })
-                                .text_size(px(11.5))
-                                .text_color(t::text()),
-                            )
-                            .into_element()
+                            .text_size(px(11.5))
+                            .text_color(t::text()),
+                        )
+                        .into_element()
                     },
                 ));
 

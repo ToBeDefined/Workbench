@@ -51,6 +51,7 @@
     font-weight: 700;
   }
   .workstation-brand-title {
+    margin: 0;
     font-size: 13px;
     font-weight: 600;
     color: var(--t1);
@@ -151,6 +152,11 @@
   .workstation-nav-item:hover {
     background: var(--fill-2);
     color: var(--t1);
+  }
+  .workstation-nav-item:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: -2px;
+    box-shadow: var(--row-focus);
   }
   .workstation-nav-item.is-active {
     background: var(--accent-tint);
@@ -586,20 +592,31 @@
   .workstation-task-row {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 6px;
+    width: 100%;
+    margin: 0;
     box-sizing: border-box;
     padding: 11px 14px 11px 16px;
     background: var(--bg-4);
     border: 1px solid var(--l1);
     border-radius: var(--r-ctl);
+    font: inherit;
+    color: inherit;
+    text-align: left;
     cursor: pointer;
-    transition-property: background-color, border-color;
+    transition-property: background-color, border-color, box-shadow;
     transition-duration: 120ms;
     transition-timing-function: var(--ease);
   }
   .workstation-task-row:hover {
     background: var(--bg-5);
     border-color: var(--l2);
+  }
+  .workstation-task-row:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: -2px;
+    box-shadow: var(--row-focus);
   }
   .workstation-task-row.selected {
     background: var(--bg-5);
@@ -638,6 +655,8 @@
     white-space: nowrap;
   }
   .workstation-task-meta {
+    display: block;
+    margin: 0;
     font-size: 12px;
     line-height: 18px;
     color: var(--t3);
@@ -796,6 +815,11 @@
   .workstation-seg-btn:hover {
     background: var(--fill-2);
     color: var(--t1);
+  }
+  .workstation-seg-btn:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: 1px;
+    box-shadow: var(--row-focus);
   }
   .workstation-seg-btn.is-active {
     background: var(--sel-bg);
@@ -1101,6 +1125,7 @@
     flex-direction: column;
     gap: 8px;
   }
+  .workstation-mr-tab h2,
   .workstation-mr-tab h3 {
     margin: 0;
     font-size: 13px;
@@ -1111,6 +1136,13 @@
     text-align: left;
     padding: 8px 10px;
     border-radius: var(--r-ctl);
+  }
+  .workstation-mr-tab .workstation-mr-row:focus-visible,
+  .workstation-mr-tab .workstation-mr-file:focus-visible,
+  .workstation-mr-tab .workstation-mr-ci-toggle:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: 1px;
+    box-shadow: var(--row-focus);
   }
 
   /* Restricted ui.luau internal margin reset for headings/paragraphs inside shell */
@@ -1163,16 +1195,26 @@
     flex-direction: row;
     align-items: center;
     gap: 8px;
+    width: 100%;
+    margin: 0;
     box-sizing: border-box;
     padding: 6px 8px;
     border-radius: var(--r-ctl);
     background: transparent;
     border: 1px solid transparent;
+    font: inherit;
+    color: inherit;
+    text-align: left;
     cursor: pointer;
     min-width: 0;
   }
   .workstation-sb-row:hover {
     background: var(--fill-2);
+  }
+  .workstation-sb-row:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: -2px;
+    box-shadow: var(--row-focus);
   }
   .workstation-sb-dot {
     flex: none;

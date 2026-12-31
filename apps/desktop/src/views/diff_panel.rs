@@ -149,11 +149,12 @@ pub fn diff_panel(
             .gap(px(3.0))
             .p(px(6.0))
             .child(
-                view()
+                k::interactive_row("", move || all_sig.set(true))
+                    .w_full()
                     .px(px(8.0))
                     .py(px(6.0))
                     .rounded(px(8.0))
-                    .cursor_pointer()
+                    .selected(move || all_sig.get())
                     .bg(move || {
                         if all_sig.get() {
                             t::seg_active()
@@ -161,7 +162,6 @@ pub fn diff_panel(
                             t::hover_tint(0.0)
                         }
                     })
-                    .on_press(move || all_sig.set(true))
                     .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
             )
             .child(each(
@@ -252,72 +252,72 @@ fn file_row(
     idx: ReadSignal<usize>,
     sel_sig: Signal<usize>,
     all_sig: Signal<bool>,
-) -> View {
-    view()
-        .flex_col()
-        .gap(px(3.0))
-        .px(px(8.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .bg(move || {
-            if !all_sig.get() && sel_sig.get() == idx.get() {
-                t::seg_active()
-            } else {
-                t::hover_tint(0.0)
-            }
+) -> nsh_base::ButtonElement {
+    k::interactive_row("", move || {
+        all_sig.set(false);
+        sel_sig.set(idx.get());
+    })
+    .w_full()
+    .flex_col()
+    .gap(px(3.0))
+    .px(px(8.0))
+    .py(px(7.0))
+    .rounded(px(8.0))
+    .selected(move || !all_sig.get() && sel_sig.get() == idx.get())
+    .bg(move || {
+        if !all_sig.get() && sel_sig.get() == idx.get() {
+            t::seg_active()
+        } else {
+            t::hover_tint(0.0)
+        }
+    })
+    .hover(|s| s.bg(t::hover_tint(0.04)))
+    .transition_colors()
+    .duration(150.0)
+    .child(
+        text(move || {
+            let p = item.get().path;
+            k::sh(p.rsplit('/').next().unwrap_or(&p).to_string())
         })
-        .hover(|s| s.bg(t::hover_tint(0.04)))
-        .transition_colors()
-        .duration(150.0)
-        .on_press(move || {
-            all_sig.set(false);
-            sel_sig.set(idx.get());
-        })
-        .child(
-            text(move || {
-                let p = item.get().path;
-                k::sh(p.rsplit('/').next().unwrap_or(&p).to_string())
-            })
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(t::text())
-            .number_of_lines(1),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    text(move || {
-                        let p = item.get().path;
-                        let dir = p.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-                        k::sh(crate::timeline::truncate_chars(dir, 24))
-                    })
-                    .text_size(px(10.0))
-                    .text_color(t::text_muted())
-                    .number_of_lines(1),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            text(move || k::sh(format!("+{}", item.get().additions)))
-                                .text_size(px(10.0))
-                                .font_family("Menlo, monospace")
-                                .text_color(t::ok()),
-                        )
-                        .child(
-                            text(move || k::sh(format!("-{}", item.get().deletions)))
-                                .text_size(px(10.0))
-                                .font_family("Menlo, monospace")
-                                .text_color(t::bad()),
-                        ),
-                ),
-        )
+        .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t::text())
+        .number_of_lines(1),
+    )
+    .child(
+        view()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+                text(move || {
+                    let p = item.get().path;
+                    let dir = p.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                    k::sh(crate::timeline::truncate_chars(dir, 24))
+                })
+                .text_size(px(10.0))
+                .text_color(t::text_muted())
+                .number_of_lines(1),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        text(move || k::sh(format!("+{}", item.get().additions)))
+                            .text_size(px(10.0))
+                            .font_family("Menlo, monospace")
+                            .text_color(t::ok()),
+                    )
+                    .child(
+                        text(move || k::sh(format!("-{}", item.get().deletions)))
+                            .text_size(px(10.0))
+                            .font_family("Menlo, monospace")
+                            .text_color(t::bad()),
+                    ),
+            ),
+    )
 }
 
 pub fn language_for_path(path: &str) -> String {
