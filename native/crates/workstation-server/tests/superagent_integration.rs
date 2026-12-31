@@ -1293,6 +1293,8 @@ fn spawn_fake_omp_fixture(
         max_time: None,
         driver_command: Some(fake_omp.to_string_lossy().into_owned()),
         env_extra: std::collections::HashMap::new(),
+        allow_custom_binary: true,
+        server_default_omp: None,
     };
     (tmp, spec, home)
 }

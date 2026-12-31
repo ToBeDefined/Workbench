@@ -1109,6 +1109,17 @@ pub async fn run_mobile_verify(
     spec: &MobileVerifySpec,
     tools: &MobileToolBins,
 ) -> MobileRunResult {
+    run_mobile_verify_with_policy(store, task_id, cwd, spec, tools, "A2").await
+}
+
+pub async fn run_mobile_verify_with_policy(
+    store: &Store,
+    task_id: &str,
+    cwd: &Path,
+    spec: &MobileVerifySpec,
+    tools: &MobileToolBins,
+    autonomy_profile: &str,
+) -> MobileRunResult {
     let started = Instant::now();
     let run_id = new_id("mob");
     let platform = if spec.platform.to_lowercase().starts_with("android") {
@@ -1167,7 +1178,9 @@ pub async fn run_mobile_verify(
             .as_deref()
             .filter(|s| !s.trim().is_empty())
         {
-            let r = verify::run_shell_capture(bc, cwd, 15 * 60_000).await;
+            let r =
+                verify::run_shell_capture_with_policy(bc, cwd, 15 * 60_000, None, autonomy_profile)
+                    .await;
             let passed = r.exit_code == 0 && !r.timed_out;
             steps_out.push(MobileStepResult {
                 index: steps_out.len(),
@@ -1187,7 +1200,13 @@ pub async fn run_mobile_verify(
                 duration_ms: build_start.elapsed().as_millis() as i64,
             });
             if !passed {
-                failure = Some("应用构建失败（build_command 非零退出）".into());
+                failure = Some(
+                    if r.exit_code == 126 && r.stderr.contains("blocked by shell policy") {
+                        format!("应用构建命令被安全策略拒绝: {}", r.stderr)
+                    } else {
+                        "应用构建失败（build_command 非零退出）".into()
+                    },
+                );
             }
         } else if platform == "ios" && spec.app_path.as_deref().unwrap_or("").is_empty() {
             match build_ios_app(cwd, &sess.udid_or_serial, &spec, &art_dir, &sess.tools).await {
@@ -2357,13 +2376,15 @@ async fn build_android_apk(cwd: &Path) -> Result<(String, String, Option<String>
     } else {
         PathBuf::from("gradle")
     };
-    let t = verify::run_shell_capture(
+    let t = verify::run_shell_capture_with_policy(
         &format!(
             "{} :app:assembleDebug",
             shell_quote(&gradlew.to_string_lossy())
         ),
         cwd,
         15 * 60_000,
+        None,
+        "A2",
     )
     .await;
     if t.exit_code != 0 || t.timed_out {
