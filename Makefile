@@ -32,6 +32,7 @@ lint: fmt-check
 			PYTHONPYCACHEPREFIX="$$pycache_dir" python3 -m py_compile "$$f"; \
 		done < <(git ls-files -z "*.py") \
 	'
+	bash scripts/lint-workflows.sh
 
 install-hooks:
 	chmod +x .githooks/pre-commit
@@ -62,6 +63,7 @@ test: build
 	'
 
 preflight: fmt-check
+	bash scripts/lint-workflows.sh
 	bash scripts/architecture-guard.sh
 	bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked
 	bash scripts/desktop-purity-check.sh source
