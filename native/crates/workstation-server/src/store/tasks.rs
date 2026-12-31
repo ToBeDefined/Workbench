@@ -329,7 +329,7 @@ impl Store {
         let id = id.to_string();
         let st = status.to_string();
         let ek = emit_kind.map(|s| s.to_string());
-        self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
+        let res = self.tx(move |conn, _hub| -> anyhow::Result<TaskRecord> {
             let tx = conn.transaction()?;
             tx.execute("UPDATE tasks SET status = ?1, active_run_id = CASE WHEN ?1 IN ('cancelled','done','failed','paused','stagnated','budget_exhausted') THEN NULL ELSE active_run_id END, updated_at = ?2 WHERE id = ?3", params![st, now_ms(), id])?;
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
@@ -340,7 +340,9 @@ impl Store {
             tx.commit()?;
             if let Some(e) = emitted { _hub.publish_event(e); }
             Ok(t)
-        }).await.map_err(RpcError::internal)
+        }).await.map_err(RpcError::internal)?;
+        self.notify_status_change(&res.id, &res.status);
+        Ok(res)
     }
 
     pub async fn append_task_done(
@@ -374,7 +376,7 @@ impl Store {
 
     pub async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
         let id = id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<TaskRecord> {
+        let res = self.db.run(move |conn| -> anyhow::Result<TaskRecord> {
             let tx = conn.transaction()?;
             let cur: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             let eff = patch.get("effectiveCwd").and_then(Value::as_str).unwrap_or(&cur.effective_cwd).to_string();
@@ -420,7 +422,9 @@ impl Store {
             let t: TaskRecord = tx.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row)?;
             tx.commit()?;
             Ok(t)
-        }).await.map_err(RpcError::internal)
+        }).await.map_err(RpcError::internal)?;
+        self.notify_status_change(&res.id, &res.status);
+        Ok(res)
     }
 
     pub async fn insert_run(

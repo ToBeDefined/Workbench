@@ -127,8 +127,89 @@ pub use workstation_domain::downstream_closure;
 
 use crate::types::GateChoice;
 use crate::workspace::PreparedWorkspace;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorkflowWakeupStats {
+    pub workflow_loop_ticks: u64,
+    pub child_status_wakeups: u64,
+    pub cancel_mirror_wakeups: u64,
+}
+
+static WORKFLOW_LOOP_TICKS: AtomicU64 = AtomicU64::new(0);
+static CHILD_STATUS_WAKEUPS: AtomicU64 = AtomicU64::new(0);
+static CANCEL_MIRROR_WAKEUPS: AtomicU64 = AtomicU64::new(0);
+
+pub fn wakeup_stats() -> WorkflowWakeupStats {
+    WorkflowWakeupStats {
+        workflow_loop_ticks: WORKFLOW_LOOP_TICKS.load(Ordering::Relaxed),
+        child_status_wakeups: CHILD_STATUS_WAKEUPS.load(Ordering::Relaxed),
+        cancel_mirror_wakeups: CANCEL_MIRROR_WAKEUPS.load(Ordering::Relaxed),
+    }
+}
+
+pub fn reset_wakeup_stats() {
+    WORKFLOW_LOOP_TICKS.store(0, Ordering::Relaxed);
+    CHILD_STATUS_WAKEUPS.store(0, Ordering::Relaxed);
+    CANCEL_MIRROR_WAKEUPS.store(0, Ordering::Relaxed);
+}
+
+const WORKFLOW_LOOP_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
+const CHILD_STATUS_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
+
+fn is_child_hold_status(status: &str) -> bool {
+    matches!(
+        status,
+        "waiting_gate" | "budget_exhausted" | "stagnated" | "paused"
+    )
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveTimeoutClock {
+    timeout: Duration,
+    active_elapsed: Duration,
+    active_since: Option<tokio::time::Instant>,
+}
+
+impl ActiveTimeoutClock {
+    pub fn new(timeout: Duration) -> Self {
+        Self {
+            timeout,
+            active_elapsed: Duration::ZERO,
+            active_since: None,
+        }
+    }
+
+    pub fn on_status(&mut self, status: &str, now: tokio::time::Instant) {
+        if let Some(started) = self.active_since.take() {
+            self.active_elapsed += now.saturating_duration_since(started);
+        }
+        if !is_child_hold_status(status) {
+            self.active_since = Some(now);
+        }
+    }
+
+    pub fn active_elapsed_at(&self, now: tokio::time::Instant) -> Duration {
+        match self.active_since {
+            Some(started) => self.active_elapsed + now.saturating_duration_since(started),
+            None => self.active_elapsed,
+        }
+    }
+
+    pub fn is_timed_out(&self, now: tokio::time::Instant) -> bool {
+        self.active_elapsed_at(now) >= self.timeout
+    }
+
+    pub fn next_wait(&self, now: tokio::time::Instant, fallback: Duration) -> Duration {
+        if self.active_since.is_some() {
+            let remaining = self.timeout.saturating_sub(self.active_elapsed_at(now));
+            remaining.min(fallback)
+        } else {
+            fallback
+        }
+    }
+}
 
 struct NodeOutcome {
     node_id: String,
@@ -200,6 +281,7 @@ fn execute_node(
     directives_md: &str,
     pctx: &ParentContext,
     cancel: Arc<AtomicBool>,
+    cancel_rx: tokio::sync::watch::Receiver<bool>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = NodeOutcome> + Send>> {
     let state_c = state.clone();
     let p_id = parent_task_id.to_string();
@@ -210,7 +292,10 @@ fn execute_node(
     let dirs = directives_md.to_string();
     let pc = pctx.clone();
     Box::pin(async move {
-        execute_node_inner(state_c, p_id, n, attempt, bcwd, up, prev, dirs, pc, cancel).await
+        execute_node_inner(
+            state_c, p_id, n, attempt, bcwd, up, prev, dirs, pc, cancel, cancel_rx,
+        )
+        .await
     })
 }
 
@@ -226,6 +311,7 @@ async fn execute_node_inner(
     directives_md: String,
     pctx: ParentContext,
     cancel: Arc<AtomicBool>,
+    mut cancel_rx: tokio::sync::watch::Receiver<bool>,
 ) -> NodeOutcome {
     let cwd_pb = resolve_node_cwd(node.cwd.as_deref(), &base_cwd);
     let effective_cwd = cwd_pb.to_string_lossy().into_owned();
@@ -392,6 +478,9 @@ async fn execute_node_inner(
                 .ok();
             state.hub.publish_push("overview", json!({ "reason": "workflow_child_started", "taskId": parent_task_id, "childTaskId": child_id, "nodeId": node.id }));
 
+            let child_rt = state.supervisor.get_or_create_rt(&child_id).await;
+            let mut status_rx = child_rt.status_tx.subscribe();
+
             if state
                 .supervisor
                 .spawn_loop(state.clone(), &child_id, None)
@@ -409,11 +498,10 @@ async fn execute_node_inner(
                 };
             }
 
-            let mut active_elapsed_ms: i64 = 0;
-            let tick_ms: i64 = 400;
+            let mut clock = ActiveTimeoutClock::new(Duration::from_millis(timeout_ms));
+            let mut need_db_refresh = false;
             loop {
-                tokio::time::sleep(Duration::from_millis(tick_ms as u64)).await;
-                if cancel.load(Ordering::SeqCst) {
+                if cancel.load(Ordering::SeqCst) || *cancel_rx.borrow() {
                     state.supervisor.cancel_task(&state, &child_id).await.ok();
                     return NodeOutcome {
                         node_id: node.id.clone(),
@@ -425,19 +513,35 @@ async fn execute_node_inner(
                         child_task_id: Some(child_id),
                     };
                 }
-                let t = match state.store.get_task(&child_id).await {
-                    Ok(Some(t)) => t,
-                    _ => continue,
-                };
-                let is_hold = matches!(
-                    t.status.as_str(),
-                    "waiting_gate" | "budget_exhausted" | "stagnated" | "paused"
-                );
-                if !is_hold {
-                    active_elapsed_ms += tick_ms;
-                }
 
-                if t.status == "done" {
+                let watched_status = status_rx.borrow_and_update().clone();
+                let mut fetched_task: Option<crate::types::TaskRecord> = None;
+                let status = if need_db_refresh || watched_status.is_empty() {
+                    need_db_refresh = false;
+                    match state.store.get_task(&child_id).await {
+                        Ok(Some(t)) => {
+                            let st = t.status.clone();
+                            fetched_task = Some(t);
+                            st
+                        }
+                        _ => watched_status,
+                    }
+                } else {
+                    watched_status
+                };
+
+                let now = tokio::time::Instant::now();
+                clock.on_status(&status, now);
+
+                if status == "done" {
+                    let t = match fetched_task {
+                        Some(t) => Some(t),
+                        None => state.store.get_task(&child_id).await.ok().flatten(),
+                    };
+                    let (t_attempt, t_title) = t
+                        .as_ref()
+                        .map(|t| (t.attempt, t.title.clone()))
+                        .unwrap_or((1, node.title.clone()));
                     let runs = state
                         .store
                         .recent_runs(&child_id, 3)
@@ -448,11 +552,11 @@ async fn execute_node_inner(
                         .store
                         .last_agent_message(&child_id)
                         .await
-                        .unwrap_or_else(|| t.title.clone());
+                        .unwrap_or(t_title);
                     let summary = format!(
                         "子任务 {} 完成（{} 轮，验收：{}）。产出：{}",
                         child_id,
-                        t.attempt,
+                        t_attempt,
                         truncate_chars(&ver, 400),
                         truncate_chars(&last_msg, 1200)
                     );
@@ -466,7 +570,15 @@ async fn execute_node_inner(
                         child_task_id: Some(child_id),
                     };
                 }
-                if matches!(t.status.as_str(), "failed" | "cancelled") {
+                if matches!(status.as_str(), "failed" | "cancelled") {
+                    let t = match fetched_task {
+                        Some(t) => Some(t),
+                        None => state.store.get_task(&child_id).await.ok().flatten(),
+                    };
+                    let (t_attempt, t_failure_sig) = t
+                        .as_ref()
+                        .map(|t| (t.attempt, t.failure_sig.clone()))
+                        .unwrap_or((1, String::new()));
                     let runs = state
                         .store
                         .recent_runs(&child_id, 2)
@@ -480,10 +592,10 @@ async fn execute_node_inner(
                     let summary = format!(
                         "子任务 {} 结束于状态 {}（尝试 {} 轮）：{} {}",
                         child_id,
-                        t.status,
-                        t.attempt,
+                        status,
+                        t_attempt,
                         truncate_chars(&ver, 700),
-                        truncate_chars(&t.failure_sig, 80)
+                        truncate_chars(&t_failure_sig, 80)
                     );
                     return NodeOutcome {
                         node_id: node.id.clone(),
@@ -495,7 +607,7 @@ async fn execute_node_inner(
                         child_task_id: Some(child_id),
                     };
                 }
-                if active_elapsed_ms > timeout_ms as i64 {
+                if clock.is_timed_out(now) {
                     state.supervisor.cancel_task(&state, &child_id).await.ok();
                     return NodeOutcome {
                         node_id: node.id.clone(),
@@ -509,6 +621,22 @@ async fn execute_node_inner(
                         ),
                         child_task_id: Some(child_id),
                     };
+                }
+
+                let wait_dur =
+                    clock.next_wait(tokio::time::Instant::now(), CHILD_STATUS_FALLBACK_INTERVAL);
+                tokio::select! {
+                    res = status_rx.changed() => {
+                        CHILD_STATUS_WAKEUPS.fetch_add(1, Ordering::Relaxed);
+                        need_db_refresh = res.is_err();
+                    }
+                    _ = crate::wait_for_true(&mut cancel_rx) => {
+                        CHILD_STATUS_WAKEUPS.fetch_add(1, Ordering::Relaxed);
+                    }
+                    _ = tokio::time::sleep(wait_dur) => {
+                        CHILD_STATUS_WAKEUPS.fetch_add(1, Ordering::Relaxed);
+                        need_db_refresh = true;
+                    }
                 }
             }
         }
@@ -691,13 +819,29 @@ pub async fn run_workflow_loop(
         .patch_task(task_id, json!({ "status": "running" }))
         .await
         .ok();
-    state.store.append_event(Some(task_id.to_string()), None, "workflow_started", json!({ "name": initial_spec.name, "nodeCount": initial_spec.nodes.len(), "graphVersion": state.store.get_workflow_graph_version(task_id).await, "integrationCwd": base_cwd })).await.ok();
+    let initial_gv = state.store.get_workflow_graph_version(task_id).await;
+    state.store.append_event(Some(task_id.to_string()), None, "workflow_started", json!({ "name": initial_spec.name, "nodeCount": initial_spec.nodes.len(), "graphVersion": initial_gv, "integrationCwd": base_cwd })).await.ok();
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<NodeOutcome>();
     let mut running: HashMap<String, RunningNode> = HashMap::new();
     rt.node_cancels.lock().clear();
 
+    let mut cached_graph_version: i64 = initial_gv;
+    let mut cached_spec: WorkflowSpec = initial_spec;
+    let mut cached_spec_by_id: HashMap<String, WorkflowNodeSpec> = cached_spec
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.clone()))
+        .collect();
+    let mut pending_outcome: Option<NodeOutcome> = None;
+    let mut loop_cancel_rx = rt.cancel_tx.subscribe();
+
     'wf_loop: loop {
+        WORKFLOW_LOOP_TICKS.fetch_add(1, Ordering::Relaxed);
+        let notified = rt.wf_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+
         if rt.flags.cancel_requested.load(Ordering::SeqCst)
             || rt.cancel_signal.load(Ordering::SeqCst)
         {
@@ -744,52 +888,60 @@ pub async fn run_workflow_loop(
             return Ok(());
         }
 
-        let Some(spec) = load_spec(state, task_id).await else {
-            state
-                .store
-                .patch_task(task_id, json!({ "status": "failed" }))
-                .await
-                .ok();
-            state
-                .store
-                .append_event(
-                    Some(task_id.to_string()),
-                    None,
-                    "task_failed",
-                    json!({ "error": "工作流 spec 丢失或解析失败" }),
-                )
-                .await
-                .ok();
-            return Ok(());
-        };
-        if let Err(e) = validate_dag(&spec) {
-            state
-                .store
-                .patch_task(task_id, json!({ "status": "failed" }))
-                .await
-                .ok();
-            state
-                .store
-                .append_event(
-                    Some(task_id.to_string()),
-                    None,
-                    "task_failed",
-                    json!({ "error": format!("动态图拓扑校验失败: {}", e) }),
-                )
-                .await
-                .ok();
-            return Ok(());
+        let cur_gv = state.store.get_workflow_graph_version(task_id).await;
+        if cur_gv != cached_graph_version {
+            let Some(new_spec) = load_spec(state, task_id).await else {
+                state
+                    .store
+                    .patch_task(task_id, json!({ "status": "failed" }))
+                    .await
+                    .ok();
+                state
+                    .store
+                    .append_event(
+                        Some(task_id.to_string()),
+                        None,
+                        "task_failed",
+                        json!({ "error": "工作流 spec 丢失或解析失败" }),
+                    )
+                    .await
+                    .ok();
+                return Ok(());
+            };
+            if let Err(e) = validate_dag(&new_spec) {
+                state
+                    .store
+                    .patch_task(task_id, json!({ "status": "failed" }))
+                    .await
+                    .ok();
+                state
+                    .store
+                    .append_event(
+                        Some(task_id.to_string()),
+                        None,
+                        "task_failed",
+                        json!({ "error": format!("动态图拓扑校验失败: {}", e) }),
+                    )
+                    .await
+                    .ok();
+                return Ok(());
+            }
+            cached_spec_by_id = new_spec
+                .nodes
+                .iter()
+                .map(|n| (n.id.clone(), n.clone()))
+                .collect();
+            cached_spec = new_spec;
+            cached_graph_version = cur_gv;
         }
-        let spec_by_id: HashMap<String, WorkflowNodeSpec> = spec
-            .nodes
-            .iter()
-            .map(|n| (n.id.clone(), n.clone()))
-            .collect();
+        let spec = &cached_spec;
+        let spec_by_id = &cached_spec_by_id;
 
         // Insert DB rows for newly added spec nodes without touching existing statuses.
-        let cur_rows_pre = state.store.list_workflow_nodes(task_id).await;
+        let mut rows = state.store.list_workflow_nodes(task_id).await;
+        let mut rows_dirty = false;
         for n in &spec.nodes {
-            if !cur_rows_pre
+            if !rows
                 .iter()
                 .any(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()))
             {
@@ -807,21 +959,30 @@ pub async fn run_workflow_loop(
                     )
                     .await
                     .ok();
+                rows_dirty = true;
             }
         }
 
         // Drain node outcomes; ignore stale outcomes (node retried, cancelled or removed meanwhile).
+        let mut outcomes = Vec::new();
+        if let Some(first) = pending_outcome.take() {
+            outcomes.push(first);
+        }
         while let Ok(out) = out_rx.try_recv() {
+            outcomes.push(out);
+        }
+        for out in outcomes {
             running.remove(&out.node_id);
             rt.node_cancels.lock().remove(&out.node_id);
             let Some(node) = spec_by_id.get(&out.node_id) else {
                 continue;
             };
-            let cur_row = state
-                .store
-                .list_workflow_nodes(task_id)
-                .await
-                .into_iter()
+            if rows_dirty {
+                rows = state.store.list_workflow_nodes(task_id).await;
+                rows_dirty = false;
+            }
+            let cur_row = rows
+                .iter()
                 .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(out.node_id.as_str()));
             let (cur_st, cur_att) = cur_row
                 .as_ref()
@@ -918,14 +1079,14 @@ pub async fn run_workflow_loop(
                 {
                     FailureOutcome::Handled => {}
                     FailureOutcome::TerminateWorkflow(reason) => {
-                        finalize_workflow_failed(state, task_id, &spec, &node.id, &reason, rt)
-                            .await;
+                        finalize_workflow_failed(state, task_id, spec, &node.id, &reason, rt).await;
                         return Ok(());
                     }
                 }
             }
-            let rows = state.store.list_workflow_nodes(task_id).await;
-            sync_plan(&state.store, task_id, &spec, &rows).await;
+            rows = state.store.list_workflow_nodes(task_id).await;
+            rows_dirty = false;
+            sync_plan(&state.store, task_id, spec, &rows).await;
             state.hub.publish_push(
                 "overview",
                 json!({ "reason": "workflow_progress", "taskId": task_id }),
@@ -961,7 +1122,10 @@ pub async fn run_workflow_loop(
                             .ok();
                         continue;
                     };
-                    let rows = state.store.list_workflow_nodes(task_id).await;
+                    if rows_dirty {
+                        rows = state.store.list_workflow_nodes(task_id).await;
+                        rows_dirty = false;
+                    }
                     let Some(row) = rows
                         .iter()
                         .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(nid.as_str()))
@@ -1030,6 +1194,7 @@ pub async fn run_workflow_loop(
                                     .mark_gates_consumed(std::slice::from_ref(&g.id))
                                     .await
                                     .ok();
+                                rows_dirty = true;
                             }
                             "skip_node" => {
                                 state
@@ -1052,6 +1217,7 @@ pub async fn run_workflow_loop(
                                     .mark_gates_consumed(std::slice::from_ref(&g.id))
                                     .await
                                     .ok();
+                                rows_dirty = true;
                             }
                             "reject" => {
                                 state
@@ -1078,7 +1244,7 @@ pub async fn run_workflow_loop(
                                     .await
                                     .ok();
                                 let reason = format!("审批门禁「{}」被人工驳回", n.title);
-                                finalize_workflow_failed(state, task_id, &spec, &nid, &reason, rt)
+                                finalize_workflow_failed(state, task_id, spec, &nid, &reason, rt)
                                     .await;
                                 return Ok(());
                             }
@@ -1107,6 +1273,7 @@ pub async fn run_workflow_loop(
                                     .mark_gates_consumed(std::slice::from_ref(&g.id))
                                     .await
                                     .ok();
+                                rows_dirty = true;
                             }
                             "skip_node" => {
                                 state
@@ -1129,6 +1296,7 @@ pub async fn run_workflow_loop(
                                     .mark_gates_consumed(std::slice::from_ref(&g.id))
                                     .await
                                     .ok();
+                                rows_dirty = true;
                             }
                             "fail_workflow" => {
                                 state
@@ -1154,7 +1322,7 @@ pub async fn run_workflow_loop(
                                     "节点「{}」未通过，人工选择标记失败并终止工作流",
                                     n.title
                                 );
-                                finalize_workflow_failed(state, task_id, &spec, &nid, &reason, rt)
+                                finalize_workflow_failed(state, task_id, spec, &nid, &reason, rt)
                                     .await;
                                 return Ok(());
                             }
@@ -1175,7 +1343,7 @@ pub async fn run_workflow_loop(
                                     .await
                                     .ok();
                                 rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                                rt.cancel_signal.store(true, Ordering::SeqCst);
+                                rt.set_cancel(true);
                                 continue 'wf_loop;
                             }
                             _ => continue,
@@ -1224,7 +1392,7 @@ pub async fn run_workflow_loop(
                                 .await
                                 .ok();
                             rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                            rt.cancel_signal.store(true, Ordering::SeqCst);
+                            rt.set_cancel(true);
                             continue 'wf_loop;
                         }
                         _ => {}
@@ -1247,7 +1415,10 @@ pub async fn run_workflow_loop(
                 .ok();
         }
 
-        let rows = state.store.list_workflow_nodes(task_id).await;
+        if rows_dirty {
+            rows = state.store.list_workflow_nodes(task_id).await;
+            rows_dirty = false;
+        }
         let mut status_map: HashMap<String, (String, i64)> = HashMap::new();
         for r in &rows {
             let id = r
@@ -1304,6 +1475,7 @@ pub async fn run_workflow_loop(
             .map(|b| child_spent >= b)
             .unwrap_or(false);
         let has_open_budget_gate = open_parent_gates.iter().any(|g| g.kind == "budget");
+        let mut created_open_gate = false;
         if budget_exceeded && !has_open_budget_gate {
             let b = parent_task_now
                 .as_ref()
@@ -1324,6 +1496,7 @@ pub async fn run_workflow_loop(
                     Some(format!("wf-budget:{}:{:x}", task_id, b.to_bits())),
                 ).await;
                 if let Ok((g, _)) = g_res {
+                    created_open_gate = true;
                     state.hub.publish_push("overview", json!({ "reason": "workflow_budget_gate", "gateId": g.id, "taskId": task_id }));
                 }
             }
@@ -1419,6 +1592,8 @@ pub async fn run_workflow_loop(
                     ).await;
                     match created {
                         Ok((g, _)) => {
+                            created_open_gate = true;
+                            rows_dirty = true;
                             state
                                 .store
                                 .upsert_workflow_node(
@@ -1491,6 +1666,7 @@ pub async fn run_workflow_loop(
                     )
                     .await
                     .ok();
+                rows_dirty = true;
                 running.insert(
                     n.id.clone(),
                     RunningNode {
@@ -1512,24 +1688,29 @@ pub async fn run_workflow_loop(
                 };
                 let tx_c = out_tx.clone();
                 let tid_c = task_id.to_string();
-                let parent_cancel_c = rt.cancel_signal.clone();
-                let node_cancel_c = std::sync::Arc::new(AtomicBool::new(false));
-                rt.node_cancels
-                    .lock()
-                    .insert(n.id.clone(), node_cancel_c.clone());
-                let eff_cancel = std::sync::Arc::new(AtomicBool::new(false));
+                let (node_cancel_tx, mut node_cancel_rx) = tokio::sync::watch::channel(false);
+                rt.node_cancels.lock().insert(n.id.clone(), node_cancel_tx);
+                let mut parent_cancel_rx = rt.cancel_tx.subscribe();
+                let initial_cancel = rt.cancel_signal.load(Ordering::SeqCst);
+                let eff_cancel = std::sync::Arc::new(AtomicBool::new(initial_cancel));
+                let (eff_cancel_tx, eff_cancel_rx) = tokio::sync::watch::channel(initial_cancel);
                 let eff_c_rel = eff_cancel.clone();
                 let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
                 tokio::spawn(async move {
-                    loop {
-                        tokio::select! {
-                            _ = &mut done_rx => break,
-                            _ = tokio::time::sleep(Duration::from_millis(50)) => {
-                                if parent_cancel_c.load(Ordering::SeqCst) || node_cancel_c.load(Ordering::SeqCst) {
-                                    eff_c_rel.store(true, Ordering::SeqCst);
-                                    break;
-                                }
-                            }
+                    if eff_c_rel.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    tokio::select! {
+                        _ = &mut done_rx => {}
+                        _ = crate::wait_for_true(&mut parent_cancel_rx) => {
+                            CANCEL_MIRROR_WAKEUPS.fetch_add(1, Ordering::Relaxed);
+                            eff_c_rel.store(true, Ordering::SeqCst);
+                            let _ = eff_cancel_tx.send(true);
+                        }
+                        _ = crate::wait_for_true(&mut node_cancel_rx) => {
+                            CANCEL_MIRROR_WAKEUPS.fetch_add(1, Ordering::Relaxed);
+                            eff_c_rel.store(true, Ordering::SeqCst);
+                            let _ = eff_cancel_tx.send(true);
                         }
                     }
                 });
@@ -1545,6 +1726,7 @@ pub async fn run_workflow_loop(
                         &dirs_c,
                         &pctx_c,
                         eff_cancel,
+                        eff_cancel_rx,
                     )
                     .await;
                     let _ = done_tx.send(());
@@ -1562,10 +1744,13 @@ pub async fn run_workflow_loop(
         }
 
         // Completion check over current active spec and runtime rows.
-        let rows_now = state.store.list_workflow_nodes(task_id).await;
+        if rows_dirty {
+            rows = state.store.list_workflow_nodes(task_id).await;
+        }
+        let rows_now = &rows;
         let all_nodes_terminal =
-            !spec.nodes.is_empty() && spec.nodes.iter().all(|n| row_is_terminal(&rows_now, &n.id));
-        let has_open_now = state.store.has_open_gates(task_id).await;
+            !spec.nodes.is_empty() && spec.nodes.iter().all(|n| row_is_terminal(rows_now, &n.id));
+        let has_open_now = !open_parent_gates.is_empty() || created_open_gate;
         let mut facts = workstation_domain::WorkflowFacts {
             active_executing_nodes: running.len(),
             open_gate_count: if has_open_now { 1 } else { 0 },
@@ -1585,7 +1770,7 @@ pub async fn run_workflow_loop(
         }
         let derived_status = workstation_domain::derive_workflow_status(&facts);
         if all_nodes_terminal && derived_status == workstation_domain::TaskStatus::Done {
-            sync_plan(&state.store, task_id, &spec, &rows_now).await;
+            sync_plan(&state.store, task_id, spec, rows_now).await;
             let done_cnt = rows_now
                 .iter()
                 .filter(|r| r.get("status").and_then(Value::as_str) == Some("done"))
@@ -1633,8 +1818,14 @@ pub async fn run_workflow_loop(
         }
 
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
-            _ = rt.wf_notify.notified() => {}
+            maybe_out = out_rx.recv() => {
+                if let Some(out) = maybe_out {
+                    pending_outcome = Some(out);
+                }
+            }
+            _ = &mut notified => {}
+            _ = crate::wait_for_true(&mut loop_cancel_rx) => {}
+            _ = tokio::time::sleep(WORKFLOW_LOOP_FALLBACK_INTERVAL) => {}
         }
     }
 }
@@ -1779,7 +1970,7 @@ async fn finalize_workflow_failed(
     reason: &str,
     rt: &Arc<crate::supervisor::TaskRuntime>,
 ) {
-    rt.cancel_signal.store(true, Ordering::SeqCst);
+    rt.set_cancel(true);
     let rows = state.store.list_workflow_nodes(task_id).await;
     for r in &rows {
         let nid = r.get("nodeId").and_then(Value::as_str).unwrap_or("");

@@ -181,15 +181,33 @@ pub(super) fn event_from_row(r: &Row) -> rusqlite::Result<EventEnvelope> {
 
 pub use workstation_infrastructure::outbox::emit_event_tx;
 
+pub type StatusChangeHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Store {
     pub db: Db,
     pub hub: Arc<Hub>,
+    status_hook: Arc<parking_lot::Mutex<Option<StatusChangeHook>>>,
 }
 
 impl Store {
     pub fn new(db: Db, hub: Arc<Hub>) -> Self {
-        Self { db, hub }
+        Self {
+            db,
+            hub,
+            status_hook: Arc::new(parking_lot::Mutex::new(None)),
+        }
+    }
+
+    pub fn set_status_hook(&self, hook: StatusChangeHook) {
+        *self.status_hook.lock() = Some(hook);
+    }
+
+    pub(super) fn notify_status_change(&self, task_id: &str, status: &str) {
+        let hook = self.status_hook.lock().clone();
+        if let Some(cb) = hook {
+            cb(task_id, status);
+        }
     }
 
     pub async fn tx<F, T>(&self, f: F) -> RpcResult<T>

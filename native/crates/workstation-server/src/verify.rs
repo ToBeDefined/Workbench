@@ -605,12 +605,8 @@ pub async fn run_shell_capture_with_policy(
             let _ = child.kill().await;
             break -9;
         }
-        match child.try_wait() {
-            Ok(Some(st)) => break st.code().unwrap_or(-1) as i64,
-            Ok(None) => {}
-            Err(_) => break -1,
-        }
-        if tokio::time::Instant::now() >= deadline {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
             timed_out = true;
             #[cfg(unix)]
             if pgid > 0 {
@@ -621,7 +617,21 @@ pub async fn run_shell_capture_with_policy(
             let _ = child.kill().await;
             break -9;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let remaining = deadline.saturating_duration_since(now);
+        let wait_step = if cancel.is_some() {
+            remaining.min(Duration::from_millis(10))
+        } else {
+            remaining
+        };
+        tokio::select! {
+            res = child.wait() => {
+                break match res {
+                    Ok(st) => st.code().unwrap_or(-1) as i64,
+                    Err(_) => -1,
+                };
+            }
+            _ = tokio::time::sleep(wait_step) => {}
+        }
     };
     let drain_timeout = if timed_out || cancelled {
         Duration::from_millis(100)

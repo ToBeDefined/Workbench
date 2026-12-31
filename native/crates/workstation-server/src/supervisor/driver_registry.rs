@@ -400,7 +400,7 @@ impl Supervisor {
             || rt.flags.turn_in_flight.load(Ordering::SeqCst)
         {
             rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-            rt.cancel_signal.store(true, Ordering::SeqCst);
+            rt.set_cancel(true);
             rt.wf_notify.notify_waiters();
             {
                 if let Some(h) = rt.driver.lock().await.as_ref() {

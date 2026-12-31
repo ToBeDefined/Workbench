@@ -14,9 +14,9 @@ use crate::types::*;
 use crate::workspace::PreparedWorkspace;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use tokio::sync::{Mutex, broadcast};
+use std::sync::{Arc, Weak};
+use tokio::sync::{Mutex, broadcast, watch};
 
 pub struct RuntimeFlags {
     pub turn_in_flight: AtomicBool,
@@ -34,21 +34,44 @@ pub struct TaskRuntime {
     pub workspace: parking_lot::Mutex<Option<PreparedWorkspace>>,
     pub allowed_signatures: parking_lot::Mutex<HashSet<String>>,
     pub cancel_signal: Arc<AtomicBool>,
+    pub cancel_tx: watch::Sender<bool>,
+    pub status_tx: watch::Sender<String>,
     pub wf_notify: tokio::sync::Notify,
-    pub node_cancels: parking_lot::Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub node_cancels: parking_lot::Mutex<HashMap<String, watch::Sender<bool>>>,
+}
+
+impl TaskRuntime {
+    pub fn set_cancel(&self, cancelled: bool) {
+        self.cancel_signal.store(cancelled, Ordering::SeqCst);
+        let _ = self.cancel_tx.send(cancelled);
+    }
+
+    pub fn publish_status(&self, status: &str) {
+        self.status_tx.send_if_modified(|cur| {
+            if cur.as_str() != status {
+                cur.clear();
+                cur.push_str(status);
+                true
+            } else {
+                false
+            }
+        });
+    }
 }
 
 pub(super) struct LoopGuard {
-    pub(super) flag: Arc<RuntimeFlags>,
+    pub(super) rt: Arc<TaskRuntime>,
 }
 impl Drop for LoopGuard {
     fn drop(&mut self) {
-        self.flag.loop_running.store(false, Ordering::SeqCst);
+        self.rt.flags.loop_running.store(false, Ordering::SeqCst);
+        self.rt.status_tx.send_modify(|_| {});
     }
 }
 
 pub struct Supervisor {
     pub runtimes: Mutex<HashMap<String, Arc<TaskRuntime>>>,
+    rt_index: parking_lot::Mutex<HashMap<String, Weak<TaskRuntime>>>,
     pub gate_tx: broadcast::Sender<GateRecord>,
     pub home: PathBuf,
     pub default_omp_bin: Option<String>,
@@ -69,6 +92,7 @@ impl Supervisor {
             .unwrap_or(50);
         Self {
             runtimes: Mutex::new(HashMap::new()),
+            rt_index: parking_lot::Mutex::new(HashMap::new()),
             gate_tx,
             home,
             default_omp_bin,
@@ -132,11 +156,20 @@ impl Supervisor {
             .unwrap_or(false)
     }
 
+    pub fn publish_task_status(&self, task_id: &str, status: &str) {
+        let rt_opt = self.rt_index.lock().get(task_id).and_then(|w| w.upgrade());
+        if let Some(rt) = rt_opt {
+            rt.publish_status(status);
+        }
+    }
+
     pub async fn get_or_create_rt(&self, task_id: &str) -> Arc<TaskRuntime> {
         let mut map = self.runtimes.lock().await;
         if let Some(r) = map.get(task_id) {
             return r.clone();
         }
+        let (cancel_tx, _) = watch::channel(false);
+        let (status_tx, _) = watch::channel(String::new());
         let rt = Arc::new(TaskRuntime {
             task_id: task_id.to_string(),
             flags: Arc::new(RuntimeFlags {
@@ -151,10 +184,15 @@ impl Supervisor {
             workspace: parking_lot::Mutex::new(None),
             allowed_signatures: parking_lot::Mutex::new(HashSet::new()),
             cancel_signal: Arc::new(AtomicBool::new(false)),
+            cancel_tx,
+            status_tx,
             wf_notify: tokio::sync::Notify::new(),
             node_cancels: parking_lot::Mutex::new(HashMap::new()),
         });
         map.insert(task_id.to_string(), rt.clone());
+        self.rt_index
+            .lock()
+            .insert(task_id.to_string(), Arc::downgrade(&rt));
         rt
     }
 

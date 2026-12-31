@@ -91,28 +91,34 @@ impl Store {
         let cx = serde_json::to_string(&context).unwrap_or_else(|_| "{}".into());
         let ad = action_digest(action);
         let act = action.clone();
-        self.tx(move |conn, _hub| -> anyhow::Result<(GateRecord, bool)> {
+        let (g, deduped, updated_waiting_gate) = self.tx(move |conn, _hub| -> anyhow::Result<(GateRecord, bool, bool)> {
             let tx = conn.transaction()?;
             if let Some(k) = &idempotency_key {
                 let ex: Option<GateRecord> = tx.query_row(&format!("SELECT {} FROM gates WHERE idempotency_key = ?", GATE_COLS), params![k], gate_from_row).optional()?;
                 if let Some(g) = ex {
                     tx.commit()?;
-                    return Ok((g, true));
+                    return Ok((g, true, false));
                 }
             }
             let id = new_id("gate");
             let now = now_ms();
             tx.execute("INSERT INTO gates(id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,context_json,created_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 params![id, task_id, kd, "open", tt, sm, rc, ad, cj, recommended, cx, now, idempotency_key])?;
+            let mut updated_waiting_gate = false;
             if let Some(tid_str) = &task_id {
-                tx.execute("UPDATE tasks SET status='waiting_gate', updated_at=? WHERE id=? AND status IN ('running','verifying','repairing')", params![now, tid_str])?;
+                let n = tx.execute("UPDATE tasks SET status='waiting_gate', updated_at=? WHERE id=? AND status IN ('running','verifying','repairing')", params![now, tid_str])?;
+                updated_waiting_gate = n > 0;
             }
             let g: GateRecord = tx.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![id], gate_from_row)?;
             let ev_tx = emit_event_tx(&tx, g.task_id.as_deref(), None, "gate_opened", json!({ "gate": g, "action": act }))?;
             tx.commit()?;
             _hub.publish_event(ev_tx.clone());
-            Ok((g, false))
-        }).await.map_err(RpcError::internal)
+            Ok((g, false, updated_waiting_gate))
+        }).await.map_err(RpcError::internal)?;
+        if updated_waiting_gate && let Some(tid) = g.task_id.as_deref() {
+            self.notify_status_change(tid, "waiting_gate");
+        }
+        Ok((g, deduped))
     }
 
     pub async fn resolve_gate(&self, req: &GateResolveRequest) -> RpcResult<GateRecord> {

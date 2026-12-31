@@ -29,7 +29,7 @@ impl Supervisor {
             return Ok(false);
         }
         rt.flags.cancel_requested.store(false, Ordering::SeqCst);
-        rt.cancel_signal.store(false, Ordering::SeqCst);
+        rt.set_cancel(false);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
         rt.flags.pause_requested.store(false, Ordering::SeqCst);
         rt.flags.rewind_requested.store(false, Ordering::SeqCst);
@@ -37,9 +37,7 @@ impl Supervisor {
         let tid = task_id.to_string();
         let rt_c = rt.clone();
         tokio::spawn(async move {
-            let _guard = LoopGuard {
-                flag: rt.flags.clone(),
-            };
+            let _guard = LoopGuard { rt: rt.clone() };
             if let Err(e) = s
                 .run_loop(state.clone(), tid.clone(), rt_c.clone(), first_prompt)
                 .await
@@ -118,7 +116,7 @@ impl Supervisor {
                         .ok();
                     rt.flags.pause_requested.store(false, Ordering::SeqCst);
                     rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                    rt.cancel_signal.store(false, Ordering::SeqCst);
+                    rt.set_cancel(false);
                     return Ok(());
                 }
                 match workspace::prepare_workspace(&state.store, &task, &self.home).await {
@@ -729,7 +727,7 @@ impl Supervisor {
                         }
                         if pause_after {
                             rt.flags.pause_requested.store(false, Ordering::SeqCst);
-                            rt.cancel_signal.store(false, Ordering::SeqCst);
+                            rt.set_cancel(false);
                             let target_st = if task.mode == "session" {
                                 "ready"
                             } else {
@@ -794,7 +792,7 @@ impl Supervisor {
                         if rt.flags.pause_requested.load(Ordering::SeqCst) {
                             rt.flags.pause_requested.store(false, Ordering::SeqCst);
                             rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                            rt.cancel_signal.store(false, Ordering::SeqCst);
+                            rt.set_cancel(false);
                             let target_st = if task.mode == "session" {
                                 "ready"
                             } else {
@@ -914,7 +912,7 @@ impl Supervisor {
                 if rt.flags.pause_requested.load(Ordering::SeqCst) {
                     rt.flags.pause_requested.store(false, Ordering::SeqCst);
                     rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                    rt.cancel_signal.store(false, Ordering::SeqCst);
+                    rt.set_cancel(false);
                     state
                         .store
                         .finish_run(
