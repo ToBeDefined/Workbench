@@ -291,11 +291,15 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                 );
             }
             "gate_resolved" => {
-                let choice_label = crate::display::gate_choice_label(str_of("choice"));
+                let choice_label = pl
+                    .get("choiceLabel")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
                 emit!(
                     "gate",
                     "门禁已裁决".into(),
-                    format!("选择：{choice_label}"),
+                    crate::ui_copy::format_gate_resolved_timeline(str_of("choice"), choice_label),
                     "ok",
                     "check-circle",
                     "done",
@@ -595,16 +599,45 @@ mod tests {
     }
 
     #[test]
-    fn gate_resolved_maps_choice_enum_to_chinese_label() {
+    fn gate_resolved_uses_choice_label_or_falls_back_to_ui_copy() {
         let evs = vec![
-            json!({"type": "gate_resolved", "seq": 1, "ts": 1000, "payload": {"choice": "allow_once"}}),
-            json!({"type": "gate_resolved", "seq": 2, "ts": 1100, "payload": {"choice": "reject_once"}}),
-            json!({"type": "gate_resolved", "seq": 3, "ts": 1200, "payload": {"choice": "future_custom"}}),
+            json!({
+                "type": "gate_resolved",
+                "seq": 1,
+                "ts": 1000,
+                "payload": {"gateId": "g1", "choice": "allow_once"}
+            }),
+            json!({
+                "type": "gate_resolved",
+                "seq": 2,
+                "ts": 2000,
+                "payload": {"gateId": "g2", "choice": "allow_once", "choiceLabel": "仅本次放行"}
+            }),
+            json!({
+                "type": "gate_resolved",
+                "seq": 3,
+                "ts": 3000,
+                "payload": {"gateId": "g3", "choice": "allow_for_task"}
+            }),
+            json!({
+                "type": "gate_resolved",
+                "seq": 4,
+                "ts": 4000,
+                "payload": {"gateId": "g4", "choice": "reject_once"}
+            }),
+            json!({
+                "type": "gate_resolved",
+                "seq": 5,
+                "ts": 5000,
+                "payload": {"gateId": "g5", "choice": "future_custom"}
+            }),
         ];
         let items = build_timeline(&evs);
-        assert_eq!(items.len(), 3);
+        assert_eq!(items.len(), 5);
         assert_eq!(items[0].text, "选择：批准一次");
-        assert_eq!(items[1].text, "选择：拒绝");
-        assert_eq!(items[2].text, "选择：future_custom");
+        assert_eq!(items[1].text, "选择：仅本次放行");
+        assert_eq!(items[2].text, "选择：本任务内同类自动允许");
+        assert_eq!(items[3].text, "选择：拒绝");
+        assert_eq!(items[4].text, "选择：future_custom");
     }
 }

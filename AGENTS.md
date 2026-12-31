@@ -13,7 +13,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `crates/cmd-guard/` — Shell command static risk analyzer (`workstation-cmd-guard`).
   - `crates/tree-hash/` — Git tree OID calculation (`workstation-tree-hash`).
   - `crates/log-digest/` — Streaming log root-cause fingerprinting (`workstation-log-digest`).
-- `apps/desktop/` — Pure Rust NSH native macOS desktop app workspace (`apps/desktop/Cargo.toml`, zero WebView, zero QuickJS):
+- `apps/desktop/` — Pure Rust NSH native macOS desktop app workspace (`apps/desktop/Cargo.toml`, edition 2024, zero WebView, zero QuickJS):
   - `crates/workstation-desktop-core/` — Pure MVI reducer and state mapping core (no UI framework dependencies).
   - `scripts/` — `build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
@@ -56,8 +56,19 @@ make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
 make test           # Build + architecture guards + workspace tests + Tern plugin smoke
-make verify         # Run full offline verification suite (scripts/verify.sh)
+make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
+make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
 ```
+
+Additional verification flags on `scripts/verify.sh`:
+
+```bash
+bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7; skips Stage 8 Tern verification)
+bash scripts/verify.sh --skip-tern       # Run stages 1-7 locally when Tern is not installed
+bash scripts/verify.sh --update-schemas  # Write updated RPC schemas to contracts/workstation-server-schemas.json
+```
+
+By default, `scripts/verify.sh` verifies `contracts/workstation-server-schemas.json` in read-only mode (exporting to a temporary file and failing on `diff -u` if drifted) without mutating the tracked schema file. Run `make update-schemas` (or `bash scripts/verify.sh --update-schemas`, optionally with `--skip-tern` / `--ci`) after intentional `workstation-server` RPC schema changes, then re-verify with `make verify` or `bash scripts/verify.sh --ci`.
 
 Other useful targets:
 
@@ -90,18 +101,12 @@ cargo build --manifest-path native/Cargo.toml -p workstation-server --bins --loc
   cargo clippy --workspace --all-targets --locked -- -D warnings
 )
 
-# 2. Check zero QuickJS / nsh-js in normal dependencies and run desktop workspace tests
-(
-  cd apps/desktop
-  cargo tree --locked --edges normal | (! grep -qiE 'quickjs|nsh-js')
-  WORKSTATION_SERVER_BIN="$PWD/../../native/target/debug/workstation-server" cargo test --workspace --locked -- --test-threads=1
-)
+# 2. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
+cargo fetch --manifest-path native/Cargo.toml --locked
+cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-# 3. Run architecture & layering guards
-bash scripts/architecture-guard.sh
-
-# 4. Build Workstation.app bundle (macOS)
-bash apps/desktop/scripts/build-app.sh
+# 3. Run headless offline CI verification (stages 1-7; skips Stage 8 Tern verification)
+bash scripts/verify.sh --ci
 ```
 
 ## Guardrails for Coding Agents

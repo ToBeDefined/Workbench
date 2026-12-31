@@ -218,9 +218,15 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
 
     // Mounted tool_started card starts running and expanded.
     assert!(app.shows("运行中"), "tool card initially shows 运行中");
+
+    // Expand technical details on the gate card to verify rev/digest update reactively in place.
+    app.press("id:gate-gate_reactive_1-tech-toggle")
+        .expect("expand gate tech details");
+    advance(&mut app, 100);
     assert!(
-        app.shows("版本 1 · 校验摘要 rev11111"),
-        "gate initially shows rev 1"
+        app.shows("修订版本：rev 1") && app.shows("操作摘要：sha256:rev11"),
+        "gate initially shows rev 1 in tech panel; texts={:?}",
+        app.screen().texts()
     );
 
     // Collapse the tool card manually so we can prove local expanded state is preserved on mutation.
@@ -268,7 +274,8 @@ fn tool_card_updates_in_place_preserving_expanded_state_and_gate_updates_revisio
 
     assert!(
         pump_until(&mut app, |a| a.shows("失败")
-            && a.shows("版本 4 · 校验摘要 rev44444")),
+            && a.shows("修订版本：rev 4")
+            && a.shows("操作摘要：sha256:rev44")),
         "mounted tool card and gate card must update in place; texts={:?}",
         app.screen().texts()
     );

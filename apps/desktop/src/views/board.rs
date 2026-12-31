@@ -152,13 +152,12 @@ fn attention_section(st: Store) -> AnyElement {
     .into_element()
 }
 
-fn attention_choices(item: &AttentionItem) -> Vec<crate::types::GateChoice> {
+fn attention_choices(item: &AttentionItem) -> Vec<crate::ui_copy::GateChoiceAction> {
     if item.gate_id.is_empty() {
         return Vec::new();
     }
-    let mut choices = crate::display::normalize_gate_choices(&item.choices, None, &item.risk_class);
-    choices.truncate(3);
-    choices
+    let groups = crate::ui_copy::partition_gate_choices(&item.risk_class, &item.choices, None);
+    groups.immediate.into_iter().take(3).collect()
 }
 
 fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
@@ -203,20 +202,15 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
                 .gap(px(6.0))
                 .child(each(
                     move || attention_choices(&item.get()),
-                    |ch: &crate::types::GateChoice| ch.id.clone(),
-                    move |ch: ReadSignal<crate::types::GateChoice>,
-                          idx: ReadSignal<usize>|
-                          -> AnyElement {
-                        let c0 = ch.get();
+                    |act: &crate::ui_copy::GateChoiceAction| act.id.clone(),
+                    move |act: ReadSignal<crate::ui_copy::GateChoiceAction>, _| -> AnyElement {
+                        let a0 = act.get();
                         let it0 = item.get();
-                        let lbl = crate::display::gate_choice_display_label(&c0);
-                        let kind =
-                            crate::display::gate_choice_btn_kind(&c0, idx.get(), &it0.risk_class);
-                        let tid = format!("gate-{}-{}", it0.gate_id, c0.id);
+                        let tid = format!("gate-{}-{}", it0.gate_id, a0.id);
                         let st_g = st_btns.clone();
-                        k::btn_small(lbl, kind, &tid, move || {
+                        k::btn_small(a0.label, a0.kind, &tid, move || {
                             let cur = item.get();
-                            let cid = ch.get().id;
+                            let cid = act.get().id;
                             if !cur.gate_id.is_empty() {
                                 st_g.resolve_gate(
                                     &cur.gate_id,

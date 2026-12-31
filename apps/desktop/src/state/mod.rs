@@ -288,6 +288,7 @@ pub struct Store {
     pub step_up_code: Signal<String>,
     pub step_up_error: Signal<String>,
     pub step_up_busy: Signal<bool>,
+    pub dev_diagnostics: Signal<bool>,
 
     pub diff_window_open: Signal<bool>,
     pub board_window_open: Signal<bool>,
@@ -555,6 +556,7 @@ impl Store {
             step_up_code: signal(String::new()),
             step_up_error: signal(String::new()),
             step_up_busy: signal(false),
+            dev_diagnostics: signal(persisted.dev_diagnostics),
 
             diff_window_open: signal(false),
             board_window_open: signal(false),
@@ -896,6 +898,17 @@ impl Store {
         cfg.remote_ca_path = self.remote_ca_path.get().trim().to_string();
         cfg.remote_insecure = self.remote_insecure.get();
         cfg.recent_repos = self.recent_repos.get();
+        cfg.dev_diagnostics = self.dev_diagnostics.get();
+        let _ = cfg.save_default();
+    }
+
+    pub fn set_dev_diagnostics(&self, enabled: bool) {
+        self.dev_diagnostics.set(enabled);
+        if !enabled {
+            set_fps_enabled(false);
+        }
+        let mut cfg = DesktopConfig::load_default();
+        cfg.dev_diagnostics = enabled;
         let _ = cfg.save_default();
     }
 

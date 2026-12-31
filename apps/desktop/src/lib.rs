@@ -10,6 +10,7 @@ pub mod studio_model;
 pub mod theme;
 pub mod timeline;
 pub mod types;
+pub mod ui_copy;
 pub mod ui_kit;
 pub mod views;
 

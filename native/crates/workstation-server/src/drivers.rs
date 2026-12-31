@@ -187,6 +187,94 @@ impl UiResponder {
     }
 }
 
+pub const ALLOWED_ACP_BINARIES: &[&str] =
+    &["claude-code-acp", "codex-acp", "gemini-acp", "omp-acp"];
+
+pub fn is_allowlisted_driver_kind(kind: &str) -> bool {
+    matches!(kind, "omp-rpc" | "acp-v1" | "acp")
+}
+
+pub fn validate_driver_binary(
+    driver_kind: &str,
+    command: Option<&str>,
+    server_default_omp: Option<&str>,
+    allow_custom_binary: bool,
+) -> RpcResult<()> {
+    if let Some(raw) = command {
+        if raw.contains('\0') {
+            return Err(RpcError::forbidden("driver command contains null byte")
+                .with_reason("driver_binary_not_allowed"));
+        }
+        if raw.trim().is_empty() {
+            return Err(RpcError::invalid("empty driver command"));
+        }
+    }
+    if allow_custom_binary {
+        return Ok(());
+    }
+    let is_acp = driver_kind.starts_with("acp");
+    if !is_acp {
+        if driver_kind != "omp-rpc" {
+            return Err(RpcError::forbidden(format!(
+                "driverKind '{}' is not in server allowlist",
+                driver_kind
+            ))
+            .with_reason("driver_kind_not_allowed"));
+        }
+        if let Some(cmd) = command.map(str::trim).filter(|s| !s.is_empty()) {
+            let matches_server_default = server_default_omp
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|def| def == cmd)
+                .unwrap_or(false);
+            if !matches_server_default && cmd != "omp" {
+                return Err(RpcError::forbidden(format!(
+                    "driver binary '{}' is not allowed for non-local sessions (requires auth.full)",
+                    cmd
+                ))
+                .with_reason("driver_binary_not_allowed"));
+            }
+        }
+        return Ok(());
+    }
+
+    if !is_allowlisted_driver_kind(driver_kind) {
+        return Err(RpcError::forbidden(format!(
+            "ACP driverKind '{}' is not in server allowlist (requires auth.full)",
+            driver_kind
+        ))
+        .with_reason("driver_kind_not_allowed"));
+    }
+
+    if let Some(raw) = command.map(str::trim).filter(|s| !s.is_empty()) {
+        let parts: Vec<&str> = raw.split_whitespace().collect();
+        if parts.len() != 1 {
+            return Err(RpcError::forbidden(
+                "custom ACP driver arguments are not allowed for non-local sessions (requires auth.full)",
+            )
+            .with_reason("driver_binary_not_allowed"));
+        }
+        let prog = parts[0];
+        let env_extra_allowed: Vec<String> = std::env::var("WORKSTATION_ALLOWED_ACP_BINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let allowed_exact = env_extra_allowed.iter().any(|a| a == prog);
+        let allowed_builtin =
+            !prog.contains('/') && !prog.contains('\\') && ALLOWED_ACP_BINARIES.contains(&prog);
+        if !allowed_builtin && !allowed_exact {
+            return Err(RpcError::forbidden(format!(
+                "ACP driver binary '{}' is not in server allowlist (requires auth.full)",
+                prog
+            ))
+            .with_reason("driver_binary_not_allowed"));
+        }
+    }
+    Ok(())
+}
+
 pub struct SpawnDriverSpec {
     pub driver_kind: String,
     pub cwd: String,
@@ -198,6 +286,8 @@ pub struct SpawnDriverSpec {
     pub max_time: Option<String>,
     pub driver_command: Option<String>,
     pub env_extra: HashMap<String, String>,
+    pub allow_custom_binary: bool,
+    pub server_default_omp: Option<String>,
 }
 
 fn sanitize_env(extra: &HashMap<String, String>) -> Vec<(String, String)> {
@@ -450,6 +540,12 @@ pub async fn spawn_driver(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<Driv
 }
 
 async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandle> {
+    validate_driver_binary(
+        "omp-rpc",
+        spec.driver_command.as_deref(),
+        spec.server_default_omp.as_deref(),
+        spec.allow_custom_binary,
+    )?;
     let omp_bin = resolve_omp_bin(spec.driver_command.as_deref())?;
     let cwd = PathBuf::from(&spec.cwd);
     let overlay_path = write_overlay_yaml(home, &new_id("sess"), &spec.autonomy_profile)?;
@@ -1002,6 +1098,12 @@ async fn start_omp_tasks(
 }
 
 async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
+    validate_driver_binary(
+        &spec.driver_kind,
+        spec.driver_command.as_deref(),
+        spec.server_default_omp.as_deref(),
+        spec.allow_custom_binary,
+    )?;
     let cwd = PathBuf::from(&spec.cwd);
     let raw_cmd = spec
         .driver_command

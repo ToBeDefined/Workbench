@@ -47,7 +47,9 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/desktop
+          workspaces: |
+            native
+            apps/desktop
       - name: Check desktop Rust formatting
         run: |
           cd apps/desktop
@@ -63,14 +65,9 @@ jobs:
           path: native/target/debug
       - name: Mark workstation-server binary executable
         run: chmod +x native/target/debug/workstation-server
-      - name: Test NSH pure-Rust desktop client (zero window) and check zero QuickJS
-        run: |
-          cd apps/desktop
-          cargo tree --locked --edges normal | (! grep -qiE 'quickjs|nsh-js')
-          WORKSTATION_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/workstation-server" cargo test --workspace --locked -- --test-threads=1
-      - name: Architecture & layering guards
+      - name: Fetch Cargo dependencies for offline guards
         run: |
           cargo fetch --manifest-path native/Cargo.toml --locked
-          bash scripts/architecture-guard.sh
-      - name: Build Workstation.app bundle
-        run: bash apps/desktop/scripts/build-app.sh
+          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
+      - name: Run offline CI verification (stages 1-7)
+        run: bash scripts/verify.sh --ci
