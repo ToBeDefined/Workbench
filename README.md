@@ -155,10 +155,12 @@ bash scripts/run-demo.sh
 - **移动流水线与 DAG 工作流**：[mobile-and-workflow-pipeline.md](docs/architecture/mobile-and-workflow-pipeline.md)
 - **动态工作流 DAG 与核心链路审查核销**：[dynamic-workflow-design.md](docs/architecture/dynamic-workflow-design.md) · [core-chain-and-workflow-audit.md（含逐项修复核销表）](docs/qa/core-chain-and-workflow-audit.md)
 - **工作流编排工坊（Workflow Studio）**：[架构与存储/防巨表/RPC/UX 设计文档](docs/architecture/workflow-orchestration-studio-design.md) · [HTML 设计稿与可交互画布原型](docs/design/workflow-studio-design.html)（`?selftest=1` 自检） · [原型预览 PNG](docs/design/workflow-studio-prototype-preview.png)
-- **NSH 真实运行截图画廊**：[docs/screenshots/nsh/gallery.html](docs/screenshots/nsh/gallery.html) · [七套主题色原生实像素画廊（含 3 款白肤）](docs/screenshots/nsh/themes/index.html)
+- **分层架构与数据交互（UI / 逻辑 / 数据严格分离，Phase 0–3 已实现）**：[Clean 四层 + MVI Reducer + merge3 + 强类型契约设计与落地核销文档](docs/architecture/layered-architecture-and-data-flow-design.md) · [交互式设计稿与竞态/合并模拟器 HTML](docs/design/layered-architecture-data-flow.html)（`?selftest=1` 自检） · [预览 PNG](docs/design/layered-architecture-preview.png)
+- **NSH 真实运行截图画廊**：[docs/screenshots/nsh/gallery.html](docs/screenshots/nsh/gallery.html)（37 张主图 + 12 张主题图，含多窗口弹窗归属隔离 36/37 实拍） · [七套主题色原生实像素画廊（含 3 款白肤）](docs/screenshots/nsh/themes/index.html)
 - **现行品牌 / UI / 交互设计交付（v2）**：[高保真 UI 设计稿 HTML](docs/design/workbench-v2-ui-design.html) · [可点击交互稿 HTML](docs/design/workbench-v2-interactive.html) · [设计与交互规范](docs/design/workbench-v2-design-system.md) · [设计稿 PNG 预览](docs/design/ui-previews-v2/)
 - **协议与 RPC 契约**：[protocol-and-rpc-contract.md](docs/architecture/protocol-and-rpc-contract.md)
 - **数据模型与防巨表**：[data-model-and-storage-bloat-guard.md](docs/architecture/data-model-and-storage-bloat-guard.md)
+- **架构与分层守护脚本**：[scripts/architecture-guard.sh](scripts/architecture-guard.sh)（已接入 `scripts/verify.sh`、`Makefile test` 与 CI；共享 `wb-domain` / `wb-protocol` / `wb-application` / `wb-infrastructure` 与桌面 `wb-desktop-core` 纯 Rust 内核）
 - **GPUI 与 NSH 桌面 UI 选型评估（含本机编译与测试实测数据）**：[ui-framework-gpui-nsh-evaluation.md](docs/architecture/ui-framework-gpui-nsh-evaluation.md)
 - **Super-agent 自主闭环**：[superagent-loop-in-rust.md](docs/architecture/superagent-loop-in-rust.md)
 - **远程安全与本机安装手册**：[remote-security-and-macos-setup.md](docs/architecture/remote-security-and-macos-setup.md)

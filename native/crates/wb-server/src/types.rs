@@ -46,13 +46,7 @@ pub fn action_digest(action: &Value) -> String {
     format!("sha256:{}", sha256_hex(canonical_json(action).as_bytes()))
 }
 
-pub fn truncate_chars(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        return s.to_string();
-    }
-    let out: String = s.chars().take(max_chars).collect();
-    format!("{}…", out)
-}
+pub use wb_domain::model::truncate_chars;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -204,17 +198,7 @@ pub struct DeviceLease {
     pub lease_expires_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct EventEnvelope {
-    pub seq: i64,
-    pub task_seq: i64,
-    pub task_id: Option<String>,
-    pub run_id: Option<String>,
-    pub kind: String,
-    pub ts: i64,
-    pub payload: Value,
-}
+pub use wb_protocol::event::EventEnvelope;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -329,9 +313,11 @@ pub struct GateResolveRequest {
 pub struct RpcError {
     pub code: String,
     pub message: String,
+    pub domain_code: Option<String>,
     pub reason_code: Option<String>,
     pub retryable: bool,
     pub http_status: u16,
+    pub details: Option<Value>,
 }
 
 impl RpcError {
@@ -339,9 +325,11 @@ impl RpcError {
         Self {
             code: code.to_string(),
             message: msg.to_string(),
+            domain_code: None,
             reason_code: None,
             retryable: false,
             http_status: 400,
+            details: None,
         }
     }
     pub fn invalid(msg: impl std::fmt::Display) -> Self {
@@ -366,21 +354,47 @@ impl RpcError {
     pub fn internal(msg: impl std::fmt::Display) -> Self {
         let mut e = Self::new("INTERNAL_ERROR", msg);
         e.http_status = 500;
+        e.retryable = false;
+        e
+    }
+    pub fn transient(code: &str, msg: impl std::fmt::Display) -> Self {
+        let mut e = Self::new(code, msg);
+        e.http_status = 503;
         e.retryable = true;
         e
+    }
+    pub fn storage_busy() -> Self {
+        Self::from_domain(&wb_domain::DomainError::StorageBusy { backoff_ms: 200 })
+    }
+    pub fn from_domain(d: &wb_domain::DomainError) -> Self {
+        let w = wb_protocol::WireErrorPayload::from_domain(d);
+        Self {
+            code: w.code,
+            domain_code: Some(w.domain_code),
+            message: w.message,
+            reason_code: w.reason_code,
+            retryable: w.retryable,
+            http_status: d.http_status(),
+            details: w.details,
+        }
+    }
+    pub fn with_details(mut self, details: Value) -> Self {
+        self.details = Some(details);
+        self
     }
     pub fn with_reason(mut self, r: &str) -> Self {
         self.reason_code = Some(r.to_string());
         self
     }
     pub fn to_value(&self) -> Value {
-        json!({
-            "code": self.code,
-            "domainCode": self.code,
-            "message": self.message,
-            "reasonCode": self.reason_code,
-            "retryable": self.retryable,
-        })
+        wb_protocol::WireErrorPayload {
+            code: self.code.clone(),
+            domain_code: self.domain_code.clone().unwrap_or_else(|| self.code.clone()),
+            message: self.message.clone(),
+            reason_code: self.reason_code.clone(),
+            retryable: self.retryable,
+            details: self.details.clone(),
+        }.to_value()
     }
 }
 
@@ -391,6 +405,27 @@ impl std::fmt::Display for RpcError {
 }
 
 impl std::error::Error for RpcError {}
+
+impl From<wb_domain::DomainError> for RpcError {
+    fn from(d: wb_domain::DomainError) -> Self { Self::from_domain(&d) }
+}
+
+impl From<wb_application::AppError> for RpcError {
+    fn from(a: wb_application::AppError) -> Self {
+        match a {
+            wb_application::AppError::Domain(d) => Self::from_domain(&d),
+            wb_application::AppError::Infra { code, message, retryable } => {
+                let mut e = Self::new(&code, message);
+                e.retryable = retryable;
+                e.http_status = if code == "NOT_FOUND" { 404 } else if code == "VERSION_CONFLICT" { 409 } else if retryable { 503 } else if code == "INTERNAL_ERROR" { 500 } else { 400 };
+                e
+            }
+            wb_application::AppError::Wire { code, domain_code, message, retryable, http_status, details } => RpcError {
+                code, domain_code, message, reason_code: None, retryable, http_status, details,
+            },
+        }
+    }
+}
 
 pub type RpcResult<T> = Result<T, RpcError>;
 
@@ -424,5 +459,20 @@ pub fn export_json_schemas() -> Value {
         "workflowValidation": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::WorkflowValidation)).unwrap_or(Value::Null),
         "validationIssue": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::ValidationIssue)).unwrap_or(Value::Null),
         "workflowStats": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::WorkflowStats)).unwrap_or(Value::Null),
+        "domainError": serde_json::to_value(schemars::schema_for!(wb_domain::DomainError)).unwrap_or(Value::Null),
+        "wireErrorPayload": serde_json::to_value(schemars::schema_for!(wb_protocol::WireErrorPayload)).unwrap_or(Value::Null),
+        "taskDonePayload": serde_json::to_value(schemars::schema_for!(wb_protocol::TaskDonePayload)).unwrap_or(Value::Null),
+        "fieldPatchTimeoutSec": serde_json::to_value(schemars::schema_for!(wb_protocol::FieldPatch<u64>)).unwrap_or(Value::Null),
+        "templateInput": serde_json::to_value(schemars::schema_for!(wb_protocol::TemplateInput)).unwrap_or(Value::Null),
+        "nodeViewDto": serde_json::to_value(schemars::schema_for!(wb_protocol::NodeViewDto)).unwrap_or(Value::Null),
+        "getGraphResp": serde_json::to_value(schemars::schema_for!(wb_protocol::GetGraphResp)).unwrap_or(Value::Null),
+        "applyGraphRequest": serde_json::to_value(schemars::schema_for!(wb_protocol::ApplyGraphRequest)).unwrap_or(Value::Null),
+        "workflowMutateRequest": serde_json::to_value(schemars::schema_for!(wb_protocol::WorkflowMutateRequest)).unwrap_or(Value::Null),
+        "workflowValidateRequest": serde_json::to_value(schemars::schema_for!(wb_protocol::WorkflowValidateRequest)).unwrap_or(Value::Null),
+        "workflowDiffRequest": serde_json::to_value(schemars::schema_for!(wb_protocol::WorkflowDiffRequest)).unwrap_or(Value::Null),
+        "saveLayoutRequest": serde_json::to_value(schemars::schema_for!(wb_protocol::SaveLayoutRequest)).unwrap_or(Value::Null),
+        "saveLayoutResponse": serde_json::to_value(schemars::schema_for!(wb_protocol::SaveLayoutResponse)).unwrap_or(Value::Null),
+        "templateListQuery": serde_json::to_value(schemars::schema_for!(wb_protocol::TemplateListQuery)).unwrap_or(Value::Null),
+        "mergeConflict": serde_json::to_value(schemars::schema_for!(wb_domain::MergeConflict)).unwrap_or(Value::Null),
     })
 }

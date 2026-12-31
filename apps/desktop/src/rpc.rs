@@ -21,6 +21,7 @@ pub struct RpcError {
     pub message: String,
     pub reason_code: String,
     pub retryable: bool,
+    pub details: serde_json::Value,
 }
 
 impl RpcError {
@@ -31,6 +32,7 @@ impl RpcError {
             message: message.into(),
             reason_code: String::new(),
             retryable: false,
+            details: serde_json::Value::Null,
         }
     }
 
@@ -57,6 +59,7 @@ impl RpcError {
                 .unwrap_or("")
                 .to_string(),
             retryable: v.get("retryable").and_then(Value::as_bool).unwrap_or(false),
+            details: v.get("details").cloned().unwrap_or(Value::Null),
         }
     }
 

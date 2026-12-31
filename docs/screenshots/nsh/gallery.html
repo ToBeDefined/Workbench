@@ -19,8 +19,8 @@
 </head>
 <body>
 <h1>Workbench NSH（Native Shell 0.11.1 纯 Rust 原生桌面客户端）· 真实运行截图</h1>
-<p class="sub">分支 <code>main</code> · 零 WebView / 零 QuickJS · 由 <code>nsh test --target macos --headless</code> 离屏 AppKit 渲染真实截取（点击任意图在新标签打开原尺寸 PNG）。共 <b>35</b> 张主图 + <a href="themes/index.html" style="color:#67D4FF">12 张主题色图</a>。</p>
-<p class="sub"><a href="../../design/workflow-studio-design.html" style="color:#67D4FF;text-decoration:none">→ 工作流编排工坊 HTML 设计稿与可交互原型 ↗</a> · <a href="../../design/workbench-v2-interactive.html" style="color:#67D4FF;text-decoration:none">工作台 v2 交互稿 ↗</a> · <a href="themes/index.html" style="color:#67D4FF;text-decoration:none">七套主题色（含 3 款白肤）实像素画廊 ↗</a></p>
+<p class="sub">分支 <code>main</code> · 零 WebView / 零 QuickJS · 由 <code>nsh test --target macos --headless</code> 离屏 AppKit 渲染真实截取（点击任意图在新标签打开原尺寸 PNG）。共 <b>37</b> 张主图 + <a href="themes/index.html" style="color:#67D4FF">12 张主题色图</a>。</p>
+<p class="sub"><a href="../../design/workflow-studio-design.html" style="color:#67D4FF;text-decoration:none">→ 工作流编排工坊 HTML 设计稿与可交互原型 ↗</a> · <a href="../../design/layered-architecture-data-flow.html" style="color:#67D4FF;text-decoration:none">分层架构与数据交互设计稿 ↗</a> · <a href="../../design/workbench-v2-interactive.html" style="color:#67D4FF;text-decoration:none">工作台 v2 交互稿 ↗</a> · <a href="themes/index.html" style="color:#67D4FF;text-decoration:none">七套主题色（含 3 款白肤）实像素画廊 ↗</a></p>
 <h2>基础工作台与既有链路（01–17）</h2>
 <div class="grid">
     <figure class="card"><a href="01-task-session-gate.png" target="_blank"><img src="01-task-session-gate.png" alt="01-task-session-gate.png" loading="lazy"/></a><figcaption>01-task-session-gate · 任务工作台与置顶审批门禁（任务第一维度）</figcaption></figure>
@@ -41,7 +41,7 @@
     <figure class="card"><a href="16-detached-diff-window.png" target="_blank"><img src="16-detached-diff-window.png" alt="16-detached-diff-window.png" loading="lazy"/></a><figcaption>16-detached-diff-window · 独立 Diff 原生窗口</figcaption></figure>
     <figure class="card"><a href="17-detached-terminal-window.png" target="_blank"><img src="17-detached-terminal-window.png" alt="17-detached-terminal-window.png" loading="lazy"/></a><figcaption>17-detached-terminal-window · 独立终端原生窗口</figcaption></figure>
 </div>
-<h2>动态工作流在线 DAG 与 Workflow Studio 编排工坊（18–35）</h2>
+<h2>动态工作流在线 DAG、Workflow Studio 编排工坊与多窗口隔离（18–37）</h2>
 <div class="grid">
     <figure class="card"><a href="18-dynamic-wf-add-modal.png" target="_blank"><img src="18-dynamic-wf-add-modal.png" alt="18-dynamic-wf-add-modal.png" loading="lazy"/></a><figcaption>18-dynamic-wf-add-modal · 动态 DAG 在线添加节点弹窗（依赖 chips 多选）</figcaption></figure>
     <figure class="card"><a href="19-dynamic-wf-after-add-done.png" target="_blank"><img src="19-dynamic-wf-after-add-done.png" alt="19-dynamic-wf-after-add-done.png" loading="lazy"/></a><figcaption>19-dynamic-wf-after-add-done · 在线添加节点自动执行至全部完成（前序 done 保留）</figcaption></figure>
@@ -61,6 +61,8 @@
     <figure class="card"><a href="33-studio-instance-canvas-done.png" target="_blank"><img src="33-studio-instance-canvas-done.png" alt="33-studio-instance-canvas-done.png" loading="lazy"/></a><figcaption>33-studio-instance-canvas-done · 实例编排模式画布：已完成节点与绿色已打通路径、版本历史</figcaption></figure>
     <figure class="card"><a href="34-studio-instance-continue-after-done.png" target="_blank"><img src="34-studio-instance-continue-after-done.png" alt="34-studio-instance-continue-after-done.png" loading="lazy"/></a><figcaption>34-studio-instance-continue-after-done · Continue-after-Done：实例画布追加尾节点原子应用并跑完（图 v2）</figcaption></figure>
     <figure class="card"><a href="35-studio-preflight-check-tab.png" target="_blank"><img src="35-studio-preflight-check-tab.png" alt="35-studio-preflight-check-tab.png" loading="lazy"/></a><figcaption>35-studio-preflight-check-tab · 预检报告面板（分级错误/警告/提示与拓扑统计）</figcaption></figure>
+    <figure class="card"><a href="36-studio-detached-modal-owner.png" target="_blank"><img src="36-studio-detached-modal-owner.png" alt="36-studio-detached-modal-owner.png" loading="lazy"/></a><figcaption>36-studio-detached-modal-owner · 多窗口隔离：独立 Studio 窗口触发弹窗，弹窗居中显示在独立窗口内（owner_window_id 归属）</figcaption></figure>
+    <figure class="card"><a href="37-studio-main-no-detached-modal.png" target="_blank"><img src="37-studio-main-no-detached-modal.png" alt="37-studio-main-no-detached-modal.png" loading="lazy"/></a><figcaption>37-studio-main-no-detached-modal · 多窗口隔离：主窗口同时打开 Studio 画布但 ModalHost 不渲染独立窗口弹窗</figcaption></figure>
 </div>
 </body>
 </html>

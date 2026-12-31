@@ -9,73 +9,15 @@ use crate::AppState;
 use std::sync::atomic::Ordering;
 use crate::types::{truncate_chars, LaunchRequest};
 use crate::verify;
-use serde::{Deserialize, Serialize};
-use schemars::JsonSchema;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowNodeSpec {
-    pub id: String,
-    pub title: String,
-    pub kind: String, // agent | command | mobile
-    #[serde(default)]
-    pub goal: Option<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub driver_kind: Option<String>,
-    #[serde(default)]
-    pub isolation_mode: Option<String>,
-    #[serde(default)]
-    pub verify_commands: Vec<String>,
-    #[serde(default)]
-    pub command: Option<String>,
-    #[serde(default)]
-    pub mobile: Option<MobileVerifySpec>,
-    #[serde(default)]
-    pub depends_on: Vec<String>,
-    #[serde(default)]
-    pub optional: Option<bool>,
-    #[serde(default)]
-    pub timeout_sec: Option<u64>,
-    #[serde(default)]
-    pub autonomy_profile: Option<String>,
-    #[serde(default)]
-    pub protected_paths: Vec<String>,
-    #[serde(default)]
-    pub locked: Option<bool>,
-    #[serde(default)]
-    pub origin: Option<String>,
-    #[serde(default)]
-    pub notes: Option<String>,
-    #[serde(default)]
-    pub auto_retry: Option<u32>,
-    #[serde(default)]
-    pub on_failure: Option<String>,
-}
+pub use wb_domain::{default_graph_version, WorkflowNodeSpec, WorkflowSpec};
 
-pub fn default_graph_version() -> i64 { 1 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowSpec {
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub max_parallel: Option<usize>,
-    #[serde(default = "default_graph_version")]
-    pub graph_version: i64,
-    pub nodes: Vec<WorkflowNodeSpec>,
-}
-
-pub fn builtin_workflow(goal: &str, _cwd: &str, mobile: Option<MobileVerifySpec>) -> WorkflowSpec {
-    builtin_workflow_with_verify(goal, mobile, &[])
-}
+pub use wb_domain::{builtin_workflow, builtin_workflow_with_verify};
 
 pub fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
     serde_json::from_value(v).unwrap_or_else(|_| WorkflowNodeSpec {
@@ -87,115 +29,36 @@ pub fn node_from_json(v: serde_json::Value) -> WorkflowNodeSpec {
     })
 }
 
-pub fn builtin_workflow_with_verify(goal: &str, mobile: Option<MobileVerifySpec>, verify_commands: &[String]) -> WorkflowSpec {
-    let mut nodes = vec![WorkflowNodeSpec {
-        id: "impl".into(),
-        title: "理解与代码实现（含单元自修复）".into(),
-        kind: "agent".into(),
-        goal: Some(goal.to_string()),
-        cwd: None,
-        driver_kind: None, isolation_mode: None, verify_commands: Vec::new(),
-        command: None, mobile: None, depends_on: Vec::new(), optional: None, timeout_sec: Some(45 * 60),
-        autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
-        notes: None, auto_retry: None, on_failure: None,
-    }];
-    if let Some(mut ms) = mobile {
-        if ms.platform.trim().is_empty() { ms.platform = "ios".into(); }
-        nodes.push(WorkflowNodeSpec {
-            id: "mobile_verify".into(),
-            title: "移动端构建安装与 UI 自动化验收".into(),
-            kind: "mobile".into(),
-            goal: None, cwd: None,
-            driver_kind: None, isolation_mode: None, verify_commands: verify_commands.to_vec(),
-            command: None, mobile: Some(ms), depends_on: vec!["impl".into()], optional: None, timeout_sec: Some(30 * 60),
-            autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
-            notes: None, auto_retry: Some(1), on_failure: None,
-        });
-    } else {
-        nodes.push(WorkflowNodeSpec {
-            id: "check".into(),
-            title: "独立命令复验".into(),
-            kind: "command".into(),
-            goal: None, cwd: None,
-            driver_kind: None, isolation_mode: None, verify_commands: verify_commands.to_vec(),
-            command: None, mobile: None, depends_on: vec!["impl".into()], optional: None, timeout_sec: Some(15 * 60),
-            autonomy_profile: None, protected_paths: Vec::new(), locked: None, origin: Some("builtin".into()),
-            notes: None, auto_retry: None, on_failure: None,
-        });
-    }
-    WorkflowSpec { name: Some("内置双阶段交付工作流".into()), max_parallel: Some(3), graph_version: 1, nodes }
-}
-
-pub fn validate_dag(spec: &WorkflowSpec) -> Result<(), String> {
-    use crate::workflow_validate::{valid_node_id, valid_node_kind};
-    if spec.nodes.is_empty() { return Err("workflowSpec.nodes 不能为空".into()); }
-    if spec.nodes.len() > 64 { return Err("单个工作流最多 64 个节点".into()); }
-    if let Some(mp) = spec.max_parallel {
-        if !(1..=16).contains(&mp) { return Err(format!("maxParallel 必须在 1..=16 之间（当前 {}）", mp)); }
-    }
-    let mut ids = HashSet::new();
-    for n in &spec.nodes {
-        if !valid_node_id(&n.id) { return Err(format!("节点 id 非法（仅允许 1..=64 位字母、数字与 _. - 且不含空格）: 「{}」", n.id)); }
-        if !ids.insert(n.id.clone()) { return Err(format!("重复节点 id: {}", n.id)); }
-        if !valid_node_kind(&n.kind) { return Err(format!("节点 {} kind 必须是 agent/command/mobile/gate", n.id)); }
-        if let Some(t) = n.timeout_sec {
-            if !(10..=14_400).contains(&t) { return Err(format!("节点 {} timeoutSec 必须在 10..=14400 秒之间", n.id)); }
-        }
-        if let Some(r) = n.auto_retry {
-            if r > 5 { return Err(format!("节点 {} autoRetry 必须在 0..=5 之间", n.id)); }
-        }
-        if let Some(of) = n.on_failure.as_deref() {
-            if !matches!(of, "gate" | "skip" | "fail") { return Err(format!("节点 {} onFailure 必须是 gate/skip/fail", n.id)); }
-        }
-    }
-    for n in &spec.nodes {
-        for d in &n.depends_on {
-            if !ids.contains(d) { return Err(format!("节点 {} 依赖了不存在的节点 {}", n.id, d)); }
-            if d == &n.id { return Err(format!("节点 {} 不能依赖自身", n.id)); }
-        }
-    }
-    // Kahn topological check
-    let mut indeg: HashMap<&str, usize> = HashMap::new();
-    for n in &spec.nodes {
-        let uniq: HashSet<&str> = n.depends_on.iter().map(|s| s.as_str()).collect();
-        indeg.insert(n.id.as_str(), uniq.len());
-    }
-    let mut q: VecDeque<&str> = indeg.iter().filter(|(_, d)| **d == 0).map(|(k, _)| *k).collect();
-    let mut seen = 0;
-    while let Some(cur) = q.pop_front() {
-        seen += 1;
-        for n in &spec.nodes {
-            if n.depends_on.iter().any(|d| d == cur) {
-                if let Some(e) = indeg.get_mut(n.id.as_str()) {
-                    *e -= 1;
-                    if *e == 0 { q.push_back(n.id.as_str()); }
-                }
-            }
-        }
-    }
-    if seen != spec.nodes.len() { return Err("工作流 DAG 存在循环依赖，请调整 dependsOn".into()); }
-    Ok(())
-}
-
-pub fn topo_layers(spec: &WorkflowSpec) -> Vec<Vec<String>> {
-    let mut remaining: Vec<&WorkflowNodeSpec> = spec.nodes.iter().collect();
-    let mut done: HashSet<String> = HashSet::new();
-    let mut layers = Vec::new();
-    while !remaining.is_empty() {
-        let (ready, next): (Vec<&WorkflowNodeSpec>, Vec<&WorkflowNodeSpec>) = remaining.into_iter().partition(|n| {
-            n.depends_on.iter().all(|d| done.contains(d) || !spec.nodes.iter().any(|m| &m.id == d))
-        });
-        if ready.is_empty() { break; }
-        let ids: Vec<String> = ready.iter().map(|n| n.id.clone()).collect();
-        for id in &ids { done.insert(id.clone()); }
-        layers.push(ids);
-        remaining = next;
-    }
-    layers
-}
+pub use wb_domain::{topo_layers, validate_dag};
 
 pub fn merge_workflow_nodes(spec: &WorkflowSpec, runtime_rows: &[Value]) -> Vec<Value> {
     merge_workflow_nodes_with_children(spec, runtime_rows, &HashMap::new())
+}
+
+pub fn merge_workflow_nodes_dtos(
+    spec: &WorkflowSpec,
+    runtime_rows: &[Value],
+    child_map: &HashMap<String, (String, i64)>,
+) -> Vec<wb_protocol::NodeViewDto> {
+    spec.nodes.iter().map(|n| {
+        let row = runtime_rows.iter().find(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()));
+        let status = row.and_then(|r| r.get("status").and_then(Value::as_str)).unwrap_or("pending").to_string();
+        let child_tid: Option<String> = row.and_then(|r| r.get("childTaskId").and_then(Value::as_str)).map(|s| s.to_string());
+        let child_info = child_tid.as_deref().and_then(|cid| child_map.get(cid));
+        let child_status = child_info.map(|c| c.0.clone());
+        let child_open_gates = child_info.map(|c| c.1).unwrap_or(0);
+        let blocked_by_child_gate = status == "running" && (child_status.as_deref() == Some("waiting_gate") || child_open_gates > 0);
+        wb_protocol::build_node_view_dto(n, node_kind_label(&n.kind), wb_protocol::NodeViewRuntime {
+            status,
+            child_task_id: child_tid,
+            child_status,
+            child_open_gates,
+            blocked_by_child_gate,
+            attempt: row.and_then(|r| r.get("attempt").and_then(Value::as_i64)).unwrap_or(0),
+            summary: row.and_then(|r| r.get("summary").and_then(Value::as_str)).unwrap_or("").to_string(),
+            updated_at: row.and_then(|r| r.get("updatedAt").and_then(Value::as_i64)).unwrap_or(0),
+        })
+    }).collect()
 }
 
 pub fn merge_workflow_nodes_with_children(
@@ -203,34 +66,10 @@ pub fn merge_workflow_nodes_with_children(
     runtime_rows: &[Value],
     child_map: &HashMap<String, (String, i64)>,
 ) -> Vec<Value> {
-    let mut merged = Vec::new();
-    for n in &spec.nodes {
-        let row = runtime_rows.iter().find(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()));
-        let status = row.and_then(|r| r.get("status").and_then(Value::as_str)).unwrap_or("pending").to_string();
-        let child_tid = row.and_then(|r| r.get("childTaskId").cloned()).unwrap_or(Value::Null);
-        let child_info = child_tid.as_str().and_then(|cid| child_map.get(cid));
-        let child_status = child_info.map(|c| c.0.clone());
-        let child_open_gates = child_info.map(|c| c.1).unwrap_or(0);
-        let blocked_by_child_gate = status == "running" && (child_status.as_deref() == Some("waiting_gate") || child_open_gates > 0);
-        merged.push(json!({
-            "nodeId": n.id, "id": n.id, "title": n.title, "kind": n.kind, "kindLabel": node_kind_label(&n.kind),
-            "status": status,
-            "childTaskId": child_tid,
-            "childStatus": child_status,
-            "childOpenGates": child_open_gates,
-            "blockedByChildGate": blocked_by_child_gate,
-            "attempt": row.and_then(|r| r.get("attempt").and_then(Value::as_i64)).unwrap_or(0),
-            "summary": row.and_then(|r| r.get("summary").and_then(Value::as_str)).unwrap_or(""),
-            "updatedAt": row.and_then(|r| r.get("updatedAt").and_then(Value::as_i64)).unwrap_or(0),
-            "dependsOn": n.depends_on, "goal": n.goal, "command": n.command, "cwd": n.cwd,
-            "verifyCommands": n.verify_commands, "optional": n.optional.unwrap_or(false),
-            "timeoutSec": n.timeout_sec, "locked": n.locked.unwrap_or(false), "origin": n.origin,
-            "driverKind": n.driver_kind, "isolationMode": n.isolation_mode,
-            "autonomyProfile": n.autonomy_profile, "protectedPaths": n.protected_paths,
-            "mobile": n.mobile, "notes": n.notes, "autoRetry": n.auto_retry, "onFailure": n.on_failure,
-        }));
-    }
-    merged
+    merge_workflow_nodes_dtos(spec, runtime_rows, child_map)
+        .into_iter()
+        .filter_map(|d| serde_json::to_value(d).ok())
+        .collect()
 }
 
 pub fn interpolate_text(text: &str, goal: &str, cwd: &str, node_id: &str, node_title: &str) -> String {
@@ -241,22 +80,7 @@ pub fn interpolate_text(text: &str, goal: &str, cwd: &str, node_id: &str, node_t
         .replace("{{node.title}}", node_title)
 }
 
-pub fn downstream_closure(spec: &WorkflowSpec, start: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut queue = VecDeque::new();
-    queue.push_back(start.to_string());
-    let mut seen: HashSet<String> = HashSet::new();
-    seen.insert(start.to_string());
-    while let Some(cur) = queue.pop_front() {
-        for n in &spec.nodes {
-            if n.depends_on.iter().any(|d| d == &cur) && seen.insert(n.id.clone()) {
-                out.push(n.id.clone());
-                queue.push_back(n.id.clone());
-            }
-        }
-    }
-    out
-}
+pub use wb_domain::downstream_closure;
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -910,14 +734,26 @@ pub async fn run_workflow_loop(
         let rows_now = state.store.list_workflow_nodes(task_id).await;
         let all_nodes_terminal = !spec.nodes.is_empty() && spec.nodes.iter().all(|n| row_is_terminal(&rows_now, &n.id));
         let has_open_now = state.store.has_open_gates(task_id).await;
-        if all_nodes_terminal && running.is_empty() && !has_open_now {
+        let mut facts = wb_domain::WorkflowFacts {
+            active_executing_nodes: running.len(),
+            open_gate_count: if has_open_now { 1 } else { 0 },
+            loop_running: true,
+            ..Default::default()
+        };
+        for n in &spec.nodes {
+            let st_str = rows_now.iter().find(|r| r.get("nodeId").and_then(Value::as_str) == Some(n.id.as_str()))
+                .and_then(|r| r.get("status").and_then(Value::as_str)).unwrap_or("pending");
+            facts.node_states.insert(n.id.clone(), wb_domain::NodeRunState::from_status(st_str));
+        }
+        let derived_status = wb_domain::derive_workflow_status(&facts);
+        if all_nodes_terminal && derived_status == wb_domain::TaskStatus::Done {
             sync_plan(&state.store, task_id, &spec, &rows_now).await;
             let done_cnt = rows_now.iter().filter(|r| r.get("status").and_then(Value::as_str) == Some("done")).count();
             state.store.upsert_work_unit(task_id, &format!("wf_{}", task_id), "工作流编排完成", "done").await.ok();
             state.store.patch_task(task_id, json!({ "status": "done", "activeRunId": Value::Null })).await.ok();
             let summary = format!("工作流「{}」（图 v{}）已完成：{} 个节点完成，{} 个跳过", spec.name.clone().unwrap_or_default(), spec.graph_version, done_cnt, spec.nodes.len().saturating_sub(done_cnt));
-            state.store.append_event(Some(task_id.to_string()), None, "task_done", json!({ "summary": summary, "graphVersion": spec.graph_version })).await.ok();
-            state.hub.publish_push("overview", json!({ "reason": "task_done", "taskId": task_id }));
+            state.store.append_task_done(task_id, None, wb_protocol::TaskDonePayload::new(summary).with_graph_version(spec.graph_version)).await.ok();
+            state.hub.publish_push("overview", json!({ "reason": wb_protocol::event::TASK_DONE_KIND, "taskId": task_id }));
             return Ok(());
         }
 

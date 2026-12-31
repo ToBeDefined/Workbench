@@ -1882,6 +1882,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wb-application"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "wb-domain",
+ "wb-protocol",
+]
+
+[[package]]
 name = "wb-cmd-guard"
 version = "0.1.0"
 dependencies = [
@@ -1889,6 +1900,30 @@ dependencies = [
  "serde_json",
  "tree-sitter",
  "tree-sitter-bash",
+]
+
+[[package]]
+name = "wb-domain"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "wb-infrastructure"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "parking_lot",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "wb-application",
+ "wb-domain",
+ "wb-protocol",
 ]
 
 [[package]]
@@ -1902,6 +1937,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "wb-protocol"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "wb-domain",
 ]
 
 [[package]]
@@ -1932,8 +1977,12 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "uuid",
+ "wb-application",
  "wb-cmd-guard",
+ "wb-domain",
+ "wb-infrastructure",
  "wb-log-digest",
+ "wb-protocol",
  "wb-tree-hash",
 ]
 

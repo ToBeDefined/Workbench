@@ -135,13 +135,18 @@ pub(crate) fn format_min_sec(sec: u64) -> String {
 }
 
 pub fn studio_root(st: Store) -> AnyElement {
+    studio_root_in_window(st, "main")
+}
+
+pub fn studio_root_in_window(st: Store, window_id: &str) -> AnyElement {
+    let win_banner = window_id.to_string();
     view()
         .flex_1()
         .w_full()
         .h_full()
         .flex_col()
         .bg(t::bg())
-        .child(studio_toolbar(st.clone()))
+        .child(studio_toolbar_in_window(st.clone(), window_id))
         .child(when(
             {
                 let sig = st.wf_studio.banner;
@@ -149,7 +154,7 @@ pub fn studio_root(st: Store) -> AnyElement {
             },
             {
                 let c = st.clone();
-                move || studio_banner(c.clone()).into_element()
+                move || studio_banner(c.clone(), &win_banner).into_element()
             },
         ))
         .child(
@@ -158,14 +163,15 @@ pub fn studio_root(st: Store) -> AnyElement {
                 .w_full()
                 .flex_row()
                 .overflow_hidden()
-                .child(left_panel(st.clone()))
+                .child(left_panel(st.clone(), window_id))
                 .child(canvas_area(st.clone()))
-                .child(right_inspector(st.clone())),
+                .child(right_inspector(st.clone(), window_id)),
         )
         .into_element()
 }
 
-fn studio_toolbar(st: Store) -> View {
+fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
+    let win_id = window_id.to_string();
     let sw = st.wf_studio.clone();
 
     let preflight_label = {
@@ -333,13 +339,13 @@ fn studio_toolbar(st: Store) -> View {
                 .items_center()
                 .gap(px(6.0))
                 .child(dyn_btn(preflight_label, k::BtnKind::Secondary, "btn-studio-preflight-jump", {
-                    let c = st.clone(); move || c.wf_studio.right_tab.set("check".into())
+                    let c = st.clone(); move || c.studio_select_right_tab("check")
                 }))
                 .child(k::btn_small("历史", k::BtnKind::Secondary, "btn-studio-history-tab", {
-                    let c = st.clone(); move || c.wf_studio.right_tab.set("history".into())
+                    let c = st.clone(); move || c.studio_select_right_tab("history")
                 }))
                 .child(k::btn_small("独立窗口", k::BtnKind::Ghost, "btn-studio-detach-window", {
-                    let sig = sw.window_open; move || { let n = !sig.get(); sig.set(n); }
+                    let c = st.clone(); move || c.studio_toggle_window_open()
                 }))
                 .child(when(
                     {
@@ -348,6 +354,7 @@ fn studio_toolbar(st: Store) -> View {
                     },
                     {
                         let cb_st = st.clone();
+                        let win_id_t = win_id.clone();
                         move || {
                             let c = cb_st.clone();
                             view()
@@ -355,13 +362,13 @@ fn studio_toolbar(st: Store) -> View {
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(k::btn_small("保存草稿", k::BtnKind::Secondary, "btn-studio-save-draft", {
-                                    let a = c.clone(); move || a.studio_request_save_draft_or_save_as()
+                                    let a = c.clone(); let w = win_id_t.clone(); move || { a.studio_set_window_hint(&w); a.studio_request_save_draft_or_save_as() }
                                 }))
                                 .child(k::btn_small("发布 / 另存模板", k::BtnKind::Primary, "btn-studio-publish", {
-                                    let a = c.clone(); move || a.studio_request_publish()
+                                    let a = c.clone(); let w = win_id_t.clone(); move || { a.studio_set_window_hint(&w); a.studio_request_publish() }
                                 }))
                                 .child(k::btn_small("以此图新建任务", k::BtnKind::Secondary, "btn-studio-open-launch", {
-                                    let a = c.clone(); move || a.studio_open_launch_modal()
+                                    let a = c.clone(); let w = win_id_t.clone(); move || { a.studio_set_window_hint(&w); a.studio_open_launch_modal() }
                                 }))
                                 .into_element()
                         }
@@ -374,6 +381,7 @@ fn studio_toolbar(st: Store) -> View {
                     },
                     {
                         let cb_st = st.clone();
+                        let win_id_i = win_id.clone();
                         move || {
                             let c = cb_st.clone();
                             view()
@@ -384,13 +392,13 @@ fn studio_toolbar(st: Store) -> View {
                                     let a = c.clone(); move || a.studio_request_discard_local_edits()
                                 }))
                                 .child(k::btn_small("仅保存图", k::BtnKind::Secondary, "btn-studio-apply-save", {
-                                    let a = c.clone(); move || a.studio_request_apply_instance(false)
+                                    let a = c.clone(); let w = win_id_i.clone(); move || { a.studio_set_window_hint(&w); a.studio_request_apply_instance(false) }
                                 }))
                                 .child(k::btn_small("保存并运行", k::BtnKind::Primary, "btn-studio-apply-run", {
-                                    let a = c.clone(); move || a.studio_request_apply_instance(true)
+                                    let a = c.clone(); let w = win_id_i.clone(); move || { a.studio_set_window_hint(&w); a.studio_request_apply_instance(true) }
                                 }))
                                 .child(k::btn_small("新建任务", k::BtnKind::Secondary, "btn-studio-inst-launch", {
-                                    let a = c.clone(); move || a.studio_open_launch_modal()
+                                    let a = c.clone(); let w = win_id_i.clone(); move || { a.studio_set_window_hint(&w); a.studio_open_launch_modal() }
                                 }))
                                 .into_element()
                         }
@@ -399,8 +407,11 @@ fn studio_toolbar(st: Store) -> View {
         )
 }
 
-fn studio_banner(st: Store) -> View {
+fn studio_banner(st: Store, window_id: &str) -> View {
     let banner_sig = st.wf_studio.banner;
+    let st_close = st.clone();
+    let st_rebase = st.clone();
+    let win_rb = window_id.to_string();
     view()
         .w_full()
         .flex_none()
@@ -422,21 +433,20 @@ fn studio_banner(st: Store) -> View {
         )
         .child(when(
             {
-                let s = st.wf_studio.clone();
-                move || s.mode.get() == "instance" && s.banner.get().contains("线上图")
+                let k_sig = st.wf_studio.banner_kind;
+                move || {
+                    let k = k_sig.get();
+                    k == "instance_conflict" || k == "instance_remote_ahead"
+                }
             },
-            {
-                let c = st.clone();
-                move || k::btn_small("对齐线上新版本后重试", k::BtnKind::Secondary, "btn-studio-rebase-server", {
-                    let a = c.clone(); move || a.studio_rebase_to_latest_server()
+            move || {
+                k::btn_small("三方合并线上新版本", k::BtnKind::Secondary, "btn-studio-rebase-server", {
+                    let a = st_rebase.clone(); let w = win_rb.clone(); move || a.studio_rebase_to_latest_server_in_window(&w)
                 }).into_element()
             },
         ))
         .child(when(
-            {
-                let s = st.wf_studio.clone();
-                move || s.banner.get().contains("草稿冲突")
-            },
+            { let k_sig = st.wf_studio.banner_kind; move || k_sig.get() == "draft_conflict" },
             {
                 let c = st.clone();
                 move || k::btn_small("强制覆盖草稿", k::BtnKind::Secondary, "btn-studio-force-draft", {
@@ -447,20 +457,17 @@ fn studio_banner(st: Store) -> View {
         .child(when(
             {
                 let s = st.wf_studio.clone();
-                move || s.mode.get() == "template" && s.banner.get().contains("headVersion")
+                move || s.banner_kind.get() == "template_head_conflict"
             },
             {
-                let c = st.clone();
                 move || view().flex_row().gap(px(6.0))
                     .child(k::btn_small("同步版本号", k::BtnKind::Secondary, "btn-studio-sync-head", {
-                        let a = c.clone(); move || a.studio_refresh_head_version_only()
+                        let a = st.clone(); move || a.studio_refresh_head_version_only()
                     }))
                     .into_element()
             },
         ))
-        .child(k::btn_small("知道了", k::BtnKind::Ghost, "btn-studio-banner-close", {
-            let sig = banner_sig; move || sig.set(String::new())
-        }))
+        .child(k::btn_small("知道了", k::BtnKind::Ghost, "btn-studio-banner-close", move || st_close.studio_dismiss_banner()))
 }
 
 fn category_zh(cat: &str) -> &'static str {
@@ -475,7 +482,7 @@ fn category_zh(cat: &str) -> &'static str {
     }
 }
 
-fn left_panel(st: Store) -> View {
+fn left_panel(st: Store, window_id: &str) -> View {
     let quick_btn = |label: &str, kind: &str, tid: &str, stc: Store| -> View {
         let k_s = kind.to_string();
         dyn_btn(label.to_string(), k::BtnKind::Secondary, tid, move || stc.studio_add_node_of_kind(&k_s))
@@ -519,8 +526,8 @@ fn left_panel(st: Store) -> View {
                 &[("templates", "模板库"), ("patterns", "积木片段")],
                 st.wf_studio.left_tab,
                 {
-                    let sig = st.wf_studio.left_tab;
-                    move |v| sig.set(v)
+                    let c = st.clone();
+                    move |val| c.studio_set_left_tab(&val.to_string())
                 },
                 "studio-left-",
             )),
@@ -537,7 +544,7 @@ fn left_panel(st: Store) -> View {
                     },
                     {
                         let c = st.clone();
-                        move || tpl_library_view(c.clone()).into_element()
+                        { let w = window_id.to_string(); move || tpl_library_view(c.clone(), &w).into_element() }
                     },
                 ))
                 .child(when(
@@ -578,7 +585,8 @@ fn cat_chip(val: &str, label: &str, st: Store) -> View {
         )
 }
 
-fn tpl_library_view(st: Store) -> View {
+fn tpl_library_view(st: Store, window_id: &str) -> View {
+    let win_tc = window_id.to_string();
     let cat_row1 = view().flex_row().gap(px(4.0))
         .child(cat_chip("all", "全部", st.clone()))
         .child(cat_chip("delivery", "交付", st.clone()))
@@ -641,7 +649,8 @@ fn tpl_library_view(st: Store) -> View {
                         {
                             let c = st.clone();
                             move |item: ReadSignal<WorkflowTemplateSummary>, _| -> AnyElement {
-                                tpl_card(c.clone(), item.get()).into_element()
+                            let win_tc_c = win_tc.clone();
+                                tpl_card(c.clone(), item.get(), &win_tc_c).into_element()
                             }
                         },
                     ))
@@ -656,7 +665,8 @@ fn tpl_library_view(st: Store) -> View {
         )
 }
 
-fn tpl_card(st: Store, t: WorkflowTemplateSummary) -> View {
+fn tpl_card(st: Store, t: WorkflowTemplateSummary, window_id: &str) -> View {
+    let win_for_open = window_id.to_string();
     let tid = t.id.clone();
     let tid_open = t.id.clone();
     let tid_dup = t.id.clone();
@@ -688,7 +698,7 @@ fn tpl_card(st: Store, t: WorkflowTemplateSummary) -> View {
                 .test_id(&format!("studio-tpl-card-{}", tid))
                 .on_press({
                     let c = st.clone();
-                    move || c.studio_request_open_template(&tid_open)
+                    let w = win_for_open.clone(); move || { c.studio_set_window_hint(&w); c.studio_request_open_template(&tid_open) }
                 })
                 .child(
                     view()
@@ -1029,30 +1039,7 @@ fn minimap_painter(st: Store) -> Painter {
 }
 
 fn minimap_jump(st: &Store, local_x: f32, local_y: f32) {
-    let positions = st.wf_studio.positions.get();
-    if positions.is_empty() { return; }
-    let mut min_x = 0.0f64;
-    let mut min_y = 0.0f64;
-    let mut max_x = 400.0f64;
-    let mut max_y = 300.0f64;
-    for &(x, y) in positions.values() {
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x + m::NODE_W);
-        max_y = max_y.max(y + m::NODE_H);
-    }
-    let bw = (max_x - min_x).max(1.0);
-    let bh = (max_y - min_y).max(1.0);
-    let sc = (136.0 / bw).min(76.0 / bh);
-    let off_x = (136.0 - bw * sc) * 0.5 - min_x * sc;
-    let off_y = (76.0 - bh * sc) * 0.5 - min_y * sc;
-    let gx = (local_x as f64 - off_x) / sc;
-    let gy = (local_y as f64 - off_y) / sc;
-    let z = st.wf_studio.zoom.get();
-    let vw = st.wf_studio.viewport_w.get();
-    let vh = st.wf_studio.viewport_h.get();
-    st.wf_studio.pan_x.set(vw * 0.5 - gx * z);
-    st.wf_studio.pan_y.set(vh * 0.5 - gy * z);
+    st.studio_minimap_jump_at(local_x as f64, local_y as f64);
 }
 
 fn canvas_area(st: Store) -> View {
@@ -1156,16 +1143,11 @@ fn canvas_area(st: Store) -> View {
                 .overflow_hidden()
                 .test_id("studio-canvas-area")
                 .on_layout({
-                    let s = s.clone();
+                    let st_v = st.clone();
                     move |b: &Bounds<Points>| {
                         let w = b.size.width.0 as f64;
                         let h = b.size.height.0 as f64;
-                        if w > 50.0 && h > 50.0 && (s.viewport_w.get() - w).abs() > 0.5 {
-                            s.viewport_w.set(w);
-                        }
-                        if h > 50.0 && (s.viewport_h.get() - h).abs() > 0.5 {
-                            s.viewport_h.set(h);
-                        }
+                        st_v.studio_set_studio_viewport(w, h);
                     }
                 })
                 .on_mouse_move({
@@ -1332,7 +1314,7 @@ fn canvas_bottom_strip(st: Store) -> View {
                                     .text_color(t::accent_soft())
                                     .number_of_lines(1),
                                 )
-                                .child(k::btn_small("取消 (Esc)", k::BtnKind::Ghost, "studio-cancel-connect", move || sc.wf_studio.connect_from.set(String::new())))
+                                .child(k::btn_small("取消 (Esc)", k::BtnKind::Ghost, "studio-cancel-connect", move || sc.studio_cancel_connect()))
                                 .into_element()
                         }
                     },
@@ -1378,7 +1360,7 @@ fn canvas_bottom_strip(st: Store) -> View {
                 )),
         )
         .child(k::btn_small("缩略图", k::BtnKind::Ghost, "btn-studio-toggle-minimap", {
-            let sig = s.minimap_open; move || { let n = !sig.get(); sig.set(n); }
+            let c = st.clone(); move || c.studio_toggle_minimap()
         }))
 }
 
@@ -1608,13 +1590,13 @@ fn labeled_input(
         .child(studio_input(value, placeholder, test_id, multiline, h, cb))
 }
 
-fn right_inspector(st: Store) -> View {
+fn right_inspector(st: Store, window_id: &str) -> View {
     let tabs = k::select_pills(
         &[("props", "属性"), ("check", "预检"), ("history", "历史")],
         st.wf_studio.right_tab,
         {
-            let sig = st.wf_studio.right_tab;
-            move |v| sig.set(v)
+            let c = st.clone();
+            move |val| c.studio_select_right_tab(&val.to_string())
         },
         "studio-right-tab-",
     );
@@ -1640,7 +1622,7 @@ fn right_inspector(st: Store) -> View {
                     },
                     {
                         let cb = st.clone();
-                        move || scroll().w_full().h_full().child(props_router(cb.clone())).into_element()
+                        { let w = window_id.to_string(); move || scroll().w_full().h_full().child(props_router(cb.clone(), &w)).into_element() }
                     },
                 ))
                 .child(when(
@@ -1666,7 +1648,9 @@ fn right_inspector(st: Store) -> View {
         )
 }
 
-fn props_router(st: Store) -> View {
+fn props_router(st: Store, window_id: &str) -> View {
+    let win_node = window_id.to_string();
+    let win_global = window_id.to_string();
     let sel_edge = st.wf_studio.selected_edge;
     let sel_node = st.wf_studio.selected_node;
     view()
@@ -1686,7 +1670,7 @@ fn props_router(st: Store) -> View {
             },
             {
                 let cb = st.clone();
-                move || node_props_view(cb.clone()).into_element()
+                move || node_props_view(cb.clone(), &win_node).into_element()
             },
         ))
         .child(when(
@@ -1696,7 +1680,7 @@ fn props_router(st: Store) -> View {
             },
             {
                 let cb = st.clone();
-                move || global_props_view(cb.clone()).into_element()
+                move || global_props_view(cb.clone(), &win_global).into_element()
             },
         ))
 }
@@ -1705,7 +1689,7 @@ fn card_section() -> View {
     k::flat_card().flex_col().gap(px(8.0)).p(px(11.0)).w_full()
 }
 
-fn global_props_view(st: Store) -> View {
+fn global_props_view(st: Store, window_id: &str) -> View {
     let s = st.wf_studio.clone();
     let stats_card = card_section()
         .child(field_label("拓扑统计（实时本地计算）"))
@@ -1783,7 +1767,7 @@ fn global_props_view(st: Store) -> View {
                 .child(
                     view().flex_row().gap(px(6.0))
                         .child(k::btn_small("另存/编辑模板信息", k::BtnKind::Secondary, "studio-global-save-as", {
-                            let c = st.clone(); move || c.studio_open_save_as_modal()
+                            let c = st.clone(); let w = window_id.to_string(); move || { c.studio_set_window_hint(&w); c.studio_open_save_as_modal() }
                         }))
                         .into_element(),
                 ),
@@ -1796,7 +1780,6 @@ fn text_val_source_ver(s: &crate::state::workflow_studio::WorkflowStudioState) -
 }
 
 fn edge_props_view(st: Store) -> View {
-    let edge_sig = st.wf_studio.selected_edge;
     view()
         .flex_col()
         .gap(px(10.0))
@@ -1814,14 +1797,15 @@ fn edge_props_view(st: Store) -> View {
             })
             .self_start(),
         )
-        .child(k::btn_small("取消选中", k::BtnKind::Ghost, "studio-deselect-edge", move || edge_sig.set(None)).self_start())
+        .child(k::btn_small("取消选中", k::BtnKind::Ghost, "studio-deselect-edge", { let c = st.clone(); move || c.studio_clear_selected_edge_ui() }).self_start())
 }
 
 fn text_edge_str(st: &Store) -> String {
     st.wf_studio.selected_edge.get().map(|(f, t)| format!("{}  →  {}", f, t)).unwrap_or_default()
 }
 
-fn node_props_view(st: Store) -> View {
+fn node_props_view(st: Store, window_id: &str) -> View {
+    let win_np = window_id.to_string();
     let s = st.wf_studio.clone();
     view()
         .flex_col()
@@ -1835,7 +1819,7 @@ fn node_props_view(st: Store) -> View {
                 .justify_between()
                 .child(section_title("节点属性"))
                 .child(k::btn_small("取消选中", k::BtnKind::Ghost, "studio-deselect-node", {
-                    let sig = s.selected_node; move || sig.set(String::new())
+                    let c = st.clone(); move || c.studio_clear_selected_node_ui()
                 })),
         )
         .child(
@@ -1843,7 +1827,7 @@ fn node_props_view(st: Store) -> View {
                 .child(
                     view().flex_1().child(labeled_input(
                         "节点 ID（改名会同步所有引用）", s.sel_id_draft, "节点 ID", "studio-ins-id", false, 32.0,
-                        { let sig = s.sel_id_draft; move |v| sig.set(v.to_string()) },
+                        { let c = st.clone(); move |val| c.studio_set_sel_id_draft_input(&val.to_string()) },
                     )),
                 )
                 .child(k::btn_small("改名", k::BtnKind::Secondary, "studio-rename-node-btn", {
@@ -1949,9 +1933,9 @@ fn node_props_view(st: Store) -> View {
                     }
                 }))
                 .child(k::btn_small("删除节点", k::BtnKind::Danger, "studio-delete-selected-node", {
-                    let c = st.clone(); move || {
+                    let c = st.clone(); let w = win_np.clone(); move || {
                         let id = c.wf_studio.selected_node.get();
-                        if !id.is_empty() { c.studio_request_remove_node(&id); }
+                        if !id.is_empty() { c.studio_set_window_hint(&w); c.studio_request_remove_node(&id); }
                     }
                 })),
         )
@@ -2460,14 +2444,7 @@ fn tpl_history_body(st: Store) -> View {
         .border_color(t::border())
         .child(field_label("当前画布 vs 最近已发布版本"))
         .child(
-            text({
-                let s = s.clone();
-                move || {
-                    let pub_n = s.published_spec.get().map(|v| crate::state::workflow_studio::spec_nodes_from_value(&Some(v))).unwrap_or_default();
-                    let d = m::compute_local_diff(&pub_n, &s.nodes.get());
-                    k::sh(d.summary_text())
-                }
-            })
+            text({ let st_pub_d = st.clone(); move || k::sh(st_pub_d.studio_publish_diff_summary()) })
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(t::accent_soft()),
@@ -2573,9 +2550,10 @@ fn inst_history_body(st: Store) -> View {
         .child(
             text({
                 let s = s.clone();
+                let st_id_s = st.clone();
                 move || {
-                    let d = m::compute_local_diff(&s.server_nodes_snapshot.get(), &s.nodes.get());
-                    k::sh(format!("{}（基于图 v{}）", d.summary_text(), s.base_graph_version.get()))
+                    let summary = st_id_s.studio_instance_diff_summary();
+                    k::sh(format!("{}（基于图 v{}）", summary, s.base_graph_version.get()))
                 }
             })
             .text_size(px(11.2))
@@ -2584,8 +2562,8 @@ fn inst_history_body(st: Store) -> View {
         )
         .child(each(
             {
-                let s = s.clone();
-                move || m::compute_local_diff(&s.server_nodes_snapshot.get(), &s.nodes.get()).detail_lines()
+                let st_id_l = st.clone();
+                move || st_id_l.studio_instance_diff_lines()
             },
             |l: &String| l.clone(),
             |item: ReadSignal<String>, _| -> AnyElement {

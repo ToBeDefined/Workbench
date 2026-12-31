@@ -19,14 +19,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> [1/6] cargo build wb-server + wb + wb-stdio-bridge"
+echo "==> [1/7] Architecture & layering guards (Cargo tree purity, View/Signal boundary, thin RPC arms, unified events)"
+bash "$REPO/scripts/architecture-guard.sh"
+
+echo "==> [2/7] cargo build wb-server + wb + wb-stdio-bridge"
 cargo build --manifest-path native/Cargo.toml -p wb-server
 cargo build --manifest-path native/Cargo.toml -p wb-server --bins
 
-echo "==> [2/6] cargo test native workspace (native crates unit tests + wb-server integration suites)"
+echo "==> [3/7] cargo test native workspace (native crates unit tests + wb-server integration suites)"
 cargo test --manifest-path native/Cargo.toml --workspace -- --test-threads=4
 
-echo "==> [3/6] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
+echo "==> [4/7] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (wb-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
 if cargo tree --manifest-path apps/desktop/Cargo.toml --edges normal | grep -qiE 'quickjs|nsh-js'; then
   echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
   exit 1
@@ -37,10 +40,10 @@ if grep -rn "web_view(" apps/desktop/src; then
 fi
 (
   cd apps/desktop
-  WB_SERVER_BIN="$BINS/wb-server" cargo test -- --test-threads=1
+  WB_SERVER_BIN="$BINS/wb-server" cargo test --workspace -- --test-threads=1
 )
 
-echo "==> [4/6] Build Workbench.app (pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
+echo "==> [5/7] Build Workbench.app (pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
 bash apps/desktop/scripts/build-app.sh "$REPO/dist/desktop"
 APP_DIR="$REPO/dist/desktop/Workbench.app"
 codesign --verify --verbose=1 "$APP_DIR"
@@ -63,14 +66,14 @@ SELF_OUT="$("$APP_DIR/Contents/MacOS/Workbench" --self-test --server-socket "$SO
 echo "  .app --self-test output: $SELF_OUT"
 echo "$SELF_OUT" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['ok'] and d['engine']=='rust-wb-server' and 'NSH' in d.get('ui','')"
 
-echo "==> [5/6] Rust wb CLI over UDS + schema export check + cross-client sync via CLI"
+echo "==> [6/7] Rust wb CLI over UDS + schema export check + cross-client sync via CLI"
 "$BINS/wb" --socket "$SOCK" doctor | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'checks' in d"
 "$BINS/wb" --socket "$SOCK" launch --goal "CLI smoke task" --no-start | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['mode']=='autonomy' and d['taskId']"
 "$BINS/wb" --socket "$SOCK" overview | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['missions']"
 "$BINS/wb-server" schema > contracts/wb-server-schemas.json
 python3 -c "import json; s=json.load(open('contracts/wb-server-schemas.json')); assert len(s)>=20, s.keys()"
 
-echo "==> [6/6] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
+echo "==> [7/7] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
 for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec; do
   python3 clients/tern-plugin/scripts/verify.py --unit "tests/${spec}.luau" 2>&1 | grep -E "^unit OK"
 done

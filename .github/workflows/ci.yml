@@ -26,6 +26,8 @@ jobs:
         run: |
           cd apps/desktop
           cargo tree --edges normal | (! grep -qiE 'quickjs|nsh-js')
-          WB_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/wb-server" cargo test -- --test-threads=1
+          WB_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/wb-server" cargo test --workspace -- --test-threads=1
+      - name: Architecture & layering guards
+        run: bash scripts/architecture-guard.sh
       - name: Build Workbench.app bundle
         run: bash apps/desktop/scripts/build-app.sh

@@ -355,8 +355,7 @@ fn dag_view(st: Store) -> View {
                             .child(k::text_label("新建任务时选择「工作流」模式（或使用自定义 workflowSpec），即可在此动态增删节点、重跑失败分支并共享集成工作区成果。", 11.5, t::text_muted()))
                             .child(
                                 k::btn_small("以工作流模式新建任务", k::BtnKind::Primary, "btn-wf-new-workflow", move || {
-                                    st_b.open_composer();
-                                    st_b.launch_mode.set("workflow".to_string());
+                                    st_b.studio_open_workflow_composer();
                                 })
                                 .self_start(),
                             )

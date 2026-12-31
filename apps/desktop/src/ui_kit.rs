@@ -383,7 +383,7 @@ pub fn empty_state(_icon: &str, title: &str, subtitle: &str) -> View {
 }
 
 pub fn modal_card(
-    open: Signal<bool>,
+    open: impl IntoReactive<bool>,
     test_id: &str,
     width: f32,
     max_height: f32,

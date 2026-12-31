@@ -53,37 +53,11 @@ fn event_from_row(r: &Row) -> rusqlite::Result<EventEnvelope> {
     let pj: String = r.get(6)?;
     Ok(EventEnvelope {
         seq: r.get(0)?, task_id: r.get(1)?, task_seq: r.get(2)?, run_id: r.get(3)?,
-        kind: r.get(4)?, ts: r.get(5)?, payload: serde_json::from_str(&pj).unwrap_or(Value::Null),
+        kind: r.get(4)?, ts: r.get(5)?, schema_version: wb_protocol::event::default_event_schema_version(), payload: serde_json::from_str(&pj).unwrap_or(Value::Null),
     })
 }
 
-pub fn emit_event_tx(
-    conn: &Connection,
-    task_id: Option<&str>,
-    run_id: Option<&str>,
-    kind: &str,
-    payload: Value,
-) -> rusqlite::Result<EventEnvelope> {
-    let ts = now_ms();
-    let mut task_seq = 0i64;
-    if let Some(tid) = task_id {
-        conn.execute("UPDATE tasks SET last_task_seq = last_task_seq + 1 WHERE id = ?", params![tid])?;
-        task_seq = conn.query_row("SELECT last_task_seq FROM tasks WHERE id = ?", params![tid], |r| r.get(0))?;
-    }
-    let pj = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
-    conn.execute(
-        "INSERT INTO events(task_id, task_seq, run_id, kind, ts, payload_json) VALUES (?,?,?,?,?,?)",
-        params![task_id, task_seq, run_id, kind, ts, pj],
-    )?;
-    let seq = conn.last_insert_rowid();
-    if let Some(tid) = task_id {
-        conn.execute("UPDATE tasks SET last_event_seq = ? WHERE id = ?", params![seq, tid])?;
-    }
-    Ok(EventEnvelope {
-        seq, task_seq, task_id: task_id.map(|s| s.to_string()), run_id: run_id.map(|s| s.to_string()),
-        kind: kind.to_string(), ts, payload,
-    })
-}
+pub use wb_infrastructure::outbox::emit_event_tx;
 
 #[derive(Clone)]
 pub struct Store {
@@ -202,6 +176,14 @@ impl Store {
             if let Some(e) = emitted { _hub.publish_event(e); }
             Ok(t)
         }).await.map_err(RpcError::internal)
+    }
+
+    pub async fn append_task_done(&self, task_id: &str, run_id: Option<String>, payload: wb_protocol::TaskDonePayload) -> RpcResult<EventEnvelope> {
+        self.append_event(Some(task_id.to_string()), run_id, wb_protocol::event::TASK_DONE_KIND, payload.to_value()).await
+    }
+
+    pub async fn record_mobile_adhoc_done(&self, task_id: &str, passed: bool) -> RpcResult<EventEnvelope> {
+        self.append_event(Some(task_id.to_string()), None, "mobile_adhoc_done", json!({ "passed": passed })).await
     }
 
     pub async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
@@ -1029,6 +1011,8 @@ impl Store {
             }
             conn.execute("DELETE FROM events WHERE ts < ? AND task_id IS NULL", params![now_ms() - 7 * 86_400_000])?;
             conn.execute("DELETE FROM gates WHERE status != 'open' AND COALESCE(resolved_at, created_at) < ?", params![now_ms() - 90 * 86_400_000])?;
+            let idem_cutoff = now_ms() - wb_infrastructure::IDEMPOTENCY_TTL_MS;
+            total_deleted += wb_infrastructure::prune_expired_idempotency_conn(conn, idem_cutoff)?;
             Ok(total_deleted)
         }).await.map_err(RpcError::internal)
     }
@@ -1159,227 +1143,6 @@ impl Store {
         self.db.run(move |conn| -> anyhow::Result<i64> {
             Ok(conn.query_row("SELECT workflow_graph_version FROM tasks WHERE id=?", params![tid], |r| r.get(0)).unwrap_or(1))
         }).await.unwrap_or(1)
-    }
-
-    pub async fn apply_workflow_mutation(
-        &self,
-        task_id: &str,
-        expected_graph_version: Option<i64>,
-        idempotency_key: Option<String>,
-        actor: &str,
-        reason: &str,
-        ops: Vec<crate::workflow_edit::GraphOp>,
-    ) -> RpcResult<(Value, Vec<String>, bool)> {
-        let ops_for_closure = ops.clone();
-        self.transact_workflow_graph(task_id, expected_graph_version, idempotency_key, actor, reason, true, move |cur_spec, cur_rows, _cur_gv| {
-            let plan = crate::workflow_edit::plan_graph_mutation(cur_spec, cur_rows, &ops_for_closure)?;
-            let ops_summary: Vec<Value> = ops_for_closure.iter().map(|o| serde_json::to_value(o).unwrap_or(Value::Null)).collect();
-            Ok(PlannedTxOutput { plan, ops_json: Value::Array(ops_summary), layout: None, extra_result: None })
-        }).await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn transact_workflow_graph<F>(
-        &self,
-        task_id: &str,
-        expected_graph_version: Option<i64>,
-        idempotency_key: Option<String>,
-        actor: &str,
-        reason: &str,
-        revive: bool,
-        f: F,
-    ) -> RpcResult<(Value, Vec<String>, bool)>
-    where
-        F: FnOnce(&crate::workflow::WorkflowSpec, &std::collections::HashMap<String, crate::workflow_edit::NodeRuntimeInfo>, i64) -> anyhow::Result<PlannedTxOutput> + Send + 'static,
-    {
-        let tid = task_id.to_string();
-        let actor_s = truncate_chars(actor, 120).to_string();
-        let reason_s = truncate_chars(reason, 500).to_string();
-        let idem_c = idempotency_key.filter(|s| !s.trim().is_empty());
-        self.tx(move |conn, hub| -> anyhow::Result<(Value, Vec<String>, bool)> {
-            let tx = conn.transaction()?;
-            if let Some(key) = &idem_c {
-                let prev: Option<(i64, i64)> = tx.query_row(
-                    "SELECT graph_version, previous_version FROM workflow_graph_versions WHERE task_id=?1 AND idempotency_key=?2 LIMIT 1",
-                    params![tid, key], |r| Ok((r.get(0)?, r.get(1)?)),
-                ).optional()?;
-                if let Some((gv, prev_gv)) = prev {
-                    let spec_v: Value = tx.query_row("SELECT workflow_spec_json FROM task_specs WHERE task_id=?1", params![tid], |r| r.get::<_, Option<String>>(0)).optional()?.flatten()
-                        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
-                    let layout_opt_str: Option<String> = tx.query_row("SELECT layout_json FROM task_specs WHERE task_id=?1", params![tid], |r| r.get::<_, Option<String>>(0)).optional()?.flatten();
-                    let layout_v: Value = layout_opt_str.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
-                    let res = json!({
-                        "taskId": tid, "graphVersion": gv, "previousVersion": prev_gv,
-                        "spec": spec_v, "nodes": list_wfn_conn(&tx, &tid), "layout": layout_v,
-                        "rewiredEdges": [], "warnings": [],
-                        "parentShouldRun": false, "shouldStartLoop": false, "idempotentReplay": true,
-                    });
-                    tx.commit()?;
-                    return Ok((res, Vec::new(), false));
-                }
-            }
-
-            let (mode, cur_gv, objective): (String, i64, String) = tx.query_row(
-                "SELECT mode, workflow_graph_version, objective FROM tasks WHERE id=?1",
-                params![tid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            ).map_err(|_| anyhow::anyhow!("NOT_FOUND:task not found"))?;
-            if mode != "workflow" {
-                return Err(anyhow::anyhow!("INVALID_INPUT:只有 mode=workflow 的任务支持动态图编辑（当前 mode={}）", mode));
-            }
-            if let Some(exp) = expected_graph_version {
-                if exp != cur_gv {
-                    return Err(anyhow::anyhow!("VERSION_CONFLICT:工作流图版本已变化（期望 v{}，当前 v{}），请刷新后重试", exp, cur_gv));
-                }
-            }
-
-            let (spec_js, layout_js): (Option<String>, Option<String>) = tx.query_row(
-                "SELECT workflow_spec_json, layout_json FROM task_specs WHERE task_id=?1",
-                params![tid], |r| Ok((r.get(0)?, r.get(1)?)),
-            ).optional()?.unwrap_or((None, None));
-            let mut cur_spec: crate::workflow::WorkflowSpec = match spec_js {
-                Some(s) => serde_json::from_str(&s).map_err(|e| anyhow::anyhow!("INTERNAL:stored workflowSpec 解析失败: {}", e))?,
-                None => crate::workflow::builtin_workflow_with_verify(&objective, None, &[]),
-            };
-            cur_spec.graph_version = cur_gv;
-
-            let mut cur_rows: std::collections::HashMap<String, crate::workflow_edit::NodeRuntimeInfo> = std::collections::HashMap::new();
-            {
-                let mut stmt = tx.prepare("SELECT node_id, status, attempt, summary, child_task_id FROM workflow_nodes WHERE parent_task_id=?1 LIMIT 500")?;
-                let rows = stmt.query_map(params![tid], |r| Ok((r.get::<_, String>(0)?, crate::workflow_edit::NodeRuntimeInfo {
-                    status: r.get(1)?, attempt: r.get(2)?, summary: r.get(3)?, child_task_id: r.get(4)?,
-                })))?;
-                for r in rows.flatten() { cur_rows.insert(r.0, r.1); }
-            }
-
-            let out = f(&cur_spec, &cur_rows, cur_gv)?;
-            crate::workflow::validate_dag(&out.plan.next_spec).map_err(|e| anyhow::anyhow!("INVALID_INPUT:{}", e))?;
-
-            let next_gv = cur_gv.max(1) + 1;
-            let mut next_spec = out.plan.next_spec.clone();
-            next_spec.graph_version = next_gv;
-            let layout_str_opt = out.layout.as_ref().map(|l| l.to_string());
-
-            let nodes_same = serde_json::to_value(&next_spec.nodes).ok() == serde_json::to_value(&cur_spec.nodes).ok();
-            let spec_meta_same = next_spec.max_parallel == cur_spec.max_parallel && next_spec.name == cur_spec.name;
-            if nodes_same && spec_meta_same && out.plan.node_writes.is_empty()
-                && out.plan.cancel_gate_node_ids.is_empty() && out.plan.cancel_child_task_ids.is_empty()
-                && out.plan.rewired_edges.is_empty() && !out.plan.parent_should_run
-            {
-                let cur_lay: Value = layout_js.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| json!({}));
-                let lay_unchanged = match &layout_str_opt {
-                    None => true,
-                    Some(ls) => serde_json::from_str::<Value>(ls).ok() == Some(cur_lay.clone()),
-                };
-                if lay_unchanged {
-                    let mut res = json!({
-                        "taskId": tid, "graphVersion": cur_gv, "previousVersion": cur_gv,
-                        "spec": serde_json::to_value(&cur_spec).unwrap_or(Value::Null),
-                        "layout": cur_lay, "rewiredEdges": [], "warnings": out.plan.warnings,
-                        "parentShouldRun": false, "shouldStartLoop": false, "idempotentReplay": false, "noop": true, "cancelRunningNodeIds": [],
-                    });
-                    if let Some(Value::Object(map)) = out.extra_result {
-                        if let Some(obj) = res.as_object_mut() {
-                            for (k, v) in map { obj.insert(k, v); }
-                        }
-                    }
-                    tx.commit()?;
-                    return Ok((res, Vec::new(), false));
-                }
-            }
-            next_spec.graph_version = next_gv;
-            let now = now_ms();
-            let spec_json = serde_json::to_string(&next_spec)?;
-            tx.execute(
-                "INSERT INTO task_specs(task_id, workflow_spec_json, layout_json, updated_at) VALUES(?1,?2,COALESCE(?3,'{}'),?4) \
-                 ON CONFLICT(task_id) DO UPDATE SET workflow_spec_json=excluded.workflow_spec_json, \
-                 layout_json=CASE WHEN ?3 IS NOT NULL THEN excluded.layout_json ELSE COALESCE(task_specs.layout_json, '{}') END, updated_at=excluded.updated_at",
-                params![tid, spec_json, layout_str_opt, now],
-            )?;
-            tx.execute("UPDATE tasks SET workflow_graph_version=?1, updated_at=?2 WHERE id=?3", params![next_gv, now, tid])?;
-
-            for w in &out.plan.node_writes {
-                tx.execute(
-                    "INSERT INTO workflow_nodes(parent_task_id,node_id,title,kind,status,child_task_id,attempt,summary,updated_at) VALUES(?1,?2,?3,?4,?5,NULL,COALESCE(?6,0),?7,?8) \
-                     ON CONFLICT(parent_task_id,node_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, status=excluded.status, attempt=COALESCE(?6, attempt), summary=excluded.summary, updated_at=excluded.updated_at",
-                    params![tid, w.node_id, truncate_chars(&w.title, 300), w.kind, w.status, w.attempt, truncate_chars(&w.summary, 4000), now],
-                )?;
-            }
-
-            let mut emitted = Vec::new();
-            if !out.plan.cancel_gate_node_ids.is_empty() {
-                let open_g: Vec<(String, String)> = {
-                    let mut stmt = tx.prepare("SELECT id, context_json FROM gates WHERE task_id=?1 AND kind IN ('workflow_node_failed','workflow_approval') AND status='open'")?;
-                    let rs = stmt.query_map(params![tid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-                    rs.flatten().collect()
-                };
-                for (gid, cx) in open_g {
-                    let cv: Value = serde_json::from_str(&cx).unwrap_or(Value::Null);
-                    let nid = cv.get("nodeId").and_then(Value::as_str).unwrap_or("");
-                    if out.plan.cancel_gate_node_ids.iter().any(|x| x == nid) {
-                        let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=? WHERE id=? AND status='open'", params![now, gid])?;
-                        if changed > 0 {
-                            if let Ok(ev) = emit_event_tx(&tx, Some(&tid), None, "gate_cancelled", json!({ "gateId": gid, "reason": "workflow_graph_mutation" })) {
-                                emitted.push(ev);
-                            }
-                        }
-                    }
-                }
-            }
-
-            tx.execute(
-                "DELETE FROM workflow_graph_versions WHERE task_id=?1 AND graph_version <= ?2",
-                params![tid, next_gv - 100],
-            )?;
-            tx.execute(
-                "DELETE FROM workflow_nodes WHERE parent_task_id=?1 AND status='removed' AND (updated_at < ?2 OR rowid NOT IN (SELECT rowid FROM workflow_nodes WHERE parent_task_id=?1 AND status='removed' ORDER BY updated_at DESC, rowid DESC LIMIT 100))",
-                params![tid, now - 30 * 24 * 60 * 60 * 1000],
-            )?;
-
-            tx.execute(
-                "INSERT INTO workflow_graph_versions(task_id, graph_version, previous_version, spec_json, ops_json, actor, reason, idempotency_key, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![tid, next_gv, cur_gv, spec_json, out.ops_json.to_string(), actor_s, reason_s, idem_c, now],
-            )?;
-
-            let should_spawn = out.plan.parent_should_run && revive;
-            if should_spawn {
-                tx.execute("UPDATE tasks SET status='ready' WHERE id=?1 AND status NOT IN ('running','verifying','repairing')", params![tid])?;
-            } else {
-                let open_cnt: i64 = tx.query_row("SELECT COUNT(*) FROM gates WHERE task_id=?1 AND status='open'", params![tid], |r| r.get(0)).unwrap_or(0);
-                if open_cnt == 0 {
-                    tx.execute("UPDATE tasks SET status='running' WHERE id=?1 AND status='waiting_gate'", params![tid])?;
-                }
-            }
-
-            let ops_arr = if out.ops_json.is_array() { out.ops_json.clone() } else { json!([out.ops_json]) };
-            let payload = json!({
-                "graphVersion": next_gv, "previousVersion": cur_gv,
-                "actor": actor_s, "reason": reason_s, "ops": ops_arr, "opsCount": ops_arr.as_array().map(|a| a.len()).unwrap_or(0),
-                "rewiredEdges": out.plan.rewired_edges, "warnings": out.plan.warnings,
-                "diffSummary": out.extra_result.as_ref().and_then(|e| e.get("diff")).and_then(|d| d.get("summary")).cloned().unwrap_or(Value::Null),
-            });
-            emitted.push(emit_event_tx(&tx, Some(&tid), None, "workflow_graph_mutated", payload.clone())?);
-
-            let effective_layout: Value = match layout_str_opt {
-                Some(s) => serde_json::from_str(&s).unwrap_or_else(|_| json!({})),
-                None => layout_js.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({})),
-            };
-            let mut result = json!({
-                "taskId": tid, "graphVersion": next_gv, "previousVersion": cur_gv,
-                "spec": serde_json::to_value(&next_spec).unwrap_or(Value::Null),
-                "layout": effective_layout,
-                "rewiredEdges": out.plan.rewired_edges, "warnings": out.plan.warnings,
-                "parentShouldRun": out.plan.parent_should_run, "shouldStartLoop": should_spawn,
-                "idempotentReplay": false, "mutation": payload, "cancelRunningNodeIds": out.plan.cancel_running_node_ids,
-            });
-            if let Some(Value::Object(map)) = out.extra_result {
-                if let Some(obj) = result.as_object_mut() {
-                    for (k, v) in map { obj.insert(k, v); }
-                }
-            }
-            tx.commit()?;
-            for ev in emitted { hub.publish_event(ev); }
-            Ok((result, out.plan.cancel_child_task_ids, should_spawn))
-        }).await
     }
 
     pub async fn save_workflow_layout(&self, task_id: &str, layout: &Value) -> RpcResult<i64> {
@@ -1537,13 +1300,6 @@ impl Store {
 }
 
 
-pub struct PlannedTxOutput {
-    pub plan: crate::workflow_edit::PlannedMutation,
-    pub ops_json: Value,
-    pub layout: Option<Value>,
-    pub extra_result: Option<Value>,
-}
-
 fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
     let mut stmt = match conn.prepare("SELECT node_id, title, kind, status, child_task_id, attempt, summary, updated_at FROM workflow_nodes WHERE parent_task_id=?1 AND status != 'removed' ORDER BY rowid ASC LIMIT 200") {
         Ok(s) => s,
@@ -1566,6 +1322,12 @@ fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
 }
 
 pub(crate) fn map_anyhow_err(e: anyhow::Error) -> RpcError {
+    if let Some(d) = e.downcast_ref::<wb_domain::DomainError>() {
+        return RpcError::from_domain(d);
+    }
+    if let Some(a) = e.downcast_ref::<wb_application::AppError>() {
+        return RpcError::from(a.clone());
+    }
     let s = e.to_string();
     if let Some((code, msg)) = s.split_once(':') {
         match code {

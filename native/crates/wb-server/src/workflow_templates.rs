@@ -7,7 +7,6 @@ use crate::types::{new_id, now_ms, truncate_chars, RpcError, RpcResult};
 use crate::workflow::{topo_layers, validate_dag, WorkflowSpec};
 use crate::workflow_validate::{validate_workflow_spec, ValidateContext};
 use rusqlite::{params, OptionalExtension};
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone)]
@@ -238,46 +237,7 @@ pub fn complete_layout(layout: Option<&Value>, spec: &WorkflowSpec) -> Value {
     json!({ "nodes": nodes_obj, "panX": pan_x, "panY": pan_y, "zoom": zoom })
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TemplateInput {
-    #[serde(default)]
-    pub id: Option<String>,
-    #[serde(default)]
-    pub template_id: Option<String>,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub category: Option<String>,
-    #[serde(default)]
-    pub tags: Option<Vec<String>>,
-    #[serde(default)]
-    pub spec: Option<WorkflowSpec>,
-    #[serde(default)]
-    pub layout: Option<Value>,
-    #[serde(default)]
-    pub publish: Option<bool>,
-    #[serde(default)]
-    pub note: Option<String>,
-    #[serde(default)]
-    pub expected_updated_at: Option<i64>,
-    #[serde(default)]
-    pub expected_head_version: Option<i64>,
-    #[serde(default)]
-    pub force: Option<bool>,
-    #[serde(default)]
-    pub version: Option<i64>,
-    #[serde(default)]
-    pub archived: Option<bool>,
-}
-
-impl TemplateInput {
-    pub fn resolved_id(&self) -> Option<String> {
-        self.id.clone().or_else(|| self.template_id.clone()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
-    }
-}
+pub use wb_protocol::dto::TemplateInput;
 
 fn clean_tags(tags: &Option<Vec<String>>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -555,7 +515,7 @@ impl Store {
             if !force {
                 if let Some(exp) = input.expected_updated_at {
                     if exp != cur_updated {
-                        return Err(anyhow::anyhow!("VERSION_CONFLICT:模板草稿已被其他窗口修改（期望 updatedAt={}，当前 {}），请重新加载或强制保存", exp, cur_updated));
+                        return Err(anyhow::Error::new(wb_domain::DomainError::DraftVersionConflict { expected: exp, actual: cur_updated }));
                     }
                 }
             }
@@ -603,7 +563,7 @@ impl Store {
             if !force {
                 if let Some(exp) = input.expected_head_version {
                     if exp != head_version {
-                        return Err(anyhow::anyhow!("VERSION_CONFLICT:模板版本已变化（期望 headVersion={}，当前 {}），请刷新后重试", exp, head_version));
+                        return Err(anyhow::Error::new(wb_domain::DomainError::VersionConflict { expected: exp, actual: head_version }));
                     }
                 }
             }

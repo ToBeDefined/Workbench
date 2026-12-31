@@ -7,8 +7,9 @@ build:
 	$(CARGO) build --manifest-path apps/desktop/Cargo.toml
 
 test: build
+	bash scripts/architecture-guard.sh
 	$(CARGO) test --manifest-path native/Cargo.toml --workspace
-	cd apps/desktop && WB_SERVER_BIN="$(CURDIR)/native/target/debug/wb-server" $(CARGO) test -- --test-threads=1
+	cd apps/desktop && WB_SERVER_BIN="$(CURDIR)/native/target/debug/wb-server" $(CARGO) test --workspace -- --test-threads=1
 	python3 clients/tern-plugin/scripts/verify.py --mode smoke
 
 verify:

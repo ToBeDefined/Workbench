@@ -1,0 +1,20 @@
+[package]
+name = "wb-infrastructure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "wb_infrastructure"
+path = "src/lib.rs"
+
+[dependencies]
+wb-domain = { path = "../wb-domain" }
+wb-application = { path = "../wb-application" }
+wb-protocol = { path = "../wb-protocol" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["rt"] }
+parking_lot = "0.12"
+anyhow = "1"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true

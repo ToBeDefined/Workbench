@@ -22,6 +22,7 @@ mod mobile_pool;
 mod settings;
 mod task;
 mod workflow_edit;
+pub mod studio_bridge;
 pub mod workflow_studio;
 
 pub use workflow_edit::{node_status_zh, remove_bypass_preview, toggle_dep_in_list};

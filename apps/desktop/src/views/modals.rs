@@ -14,7 +14,7 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
         wf_node_modal(st.clone()),
         wf_remove_modal(st.clone()),
     ];
-    out.extend(super::studio_modals::studio_modals(st));
+    out.extend(super::studio_modals::studio_modals_for_window(st.clone(), "main"));
     out
 }
 

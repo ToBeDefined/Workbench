@@ -65,6 +65,10 @@ where
     Ok(())
 }
 
+pub fn response_err_rpc(id: &Value, e: &crate::types::RpcError) -> Value {
+    json!({ "id": id, "error": e.to_value() })
+}
+
 pub fn response_ok(id: &Value, result: Value) -> Value {
     json!({ "id": id, "result": result })
 }

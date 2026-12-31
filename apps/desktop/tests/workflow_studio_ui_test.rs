@@ -385,6 +385,22 @@ impl MockStudioServer {
 }
 
 static SHARED_MOCK: OnceLock<Arc<Mutex<MockStudioServer>>> = OnceLock::new();
+static SHARED_STORE: OnceLock<Store> = OnceLock::new();
+type EngineHook = Box<dyn FnOnce(&Store) + Send>;
+static ENGINE_HOOK: OnceLock<Mutex<Option<EngineHook>>> = OnceLock::new();
+
+fn on_engine<R: Send + 'static>(app: &mut Headless, f: impl FnOnce(&Store) -> R + Send + 'static) -> R {
+    let out: Arc<Mutex<Option<R>>> = Arc::new(Mutex::new(None));
+    let out_c = out.clone();
+    *ENGINE_HOOK.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(Box::new(move |st: &Store| {
+        *out_c.lock().unwrap() = Some(f(st));
+    }));
+    app.press("id:studio-test-engine-hook").expect("press engine hook button");
+    app.run_for(Duration::from_millis(30)).ok();
+    app.settle();
+    let v = out.lock().unwrap().take();
+    v.expect("engine hook executed and produced result")
+}
 fn shared_mock() -> Arc<Mutex<MockStudioServer>> {
     SHARED_MOCK.get_or_init(|| Arc::new(Mutex::new(MockStudioServer::new()))).clone()
 }
@@ -398,9 +414,25 @@ fn StudioTestRoot() -> impl IntoElement {
     theme::apply_active_theme();
     let tr = Arc::new(StudioTransport { server: shared_mock() });
     let st = Store::with_transport(tr);
+    let _ = SHARED_STORE.set(st.clone());
+    let st_hook = st.clone();
     let t = st.transport().expect("transport");
     st.start_engine_loops_with(t);
-    app_shell(st)
+    view()
+        .w_full()
+        .h_full()
+        .child(app_shell(st))
+        .child(
+            view()
+                .w(px(2.0))
+                .h(px(2.0))
+                .test_id("studio-test-engine-hook")
+                .on_press(move || {
+                    let f = ENGINE_HOOK.get().and_then(|m| m.lock().unwrap().take());
+                    if let Some(f) = f { f(&st_hook); }
+                }),
+        )
+        .into_element()
 }
 
 fn advance(app: &mut Headless, ms: u64) {
@@ -573,4 +605,87 @@ fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version
     assert!(m.layout_calls.len() >= 1, "layout save persisted via workflow.saveLayout");
     assert_eq!(m.instance_gv, 3, "saveLayout must NOT bump graph version");
     assert_eq!(m.apply_calls.len(), apply_cnt, "layout-only save must not send applySpec");
+}
+
+#[test]
+fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
+    use wb_desktop_core::ModalKind;
+    *lock_shared() = MockStudioServer::new();
+    let mut app = start_app();
+
+    app.press("id:task-row-task_wf_studio_inst").expect("select workflow instance in sidebar");
+    assert!(wait_text(&mut app, "实例工作流任务标题", 30));
+    app.press("id:tab-context").expect("open context tab");
+    advance(&mut app, 150);
+    app.press("id:ctx-sub-dag").expect("open DAG subtab");
+    assert!(wait_text(&mut app, "打开编排画布", 30));
+    app.press("id:btn-dag-open-studio").expect("open instance in studio");
+    assert!(wait_text(&mut app, "基础节点A", 40));
+
+    // 1. timeoutSec clear via Inspector empty input -> None on both Signal and pure core session.
+    app.press("id:studio-node-b").expect("select node b");
+    advance(&mut app, 120);
+    let (set_ok, clear_ok, core_ok) = on_engine(&mut app, |st| {
+        st.studio_set_sel_timeout("180");
+        let set_ok = st.wf_studio.nodes.get().iter().any(|n| n.id == "b" && n.timeout_sec == Some(180));
+        st.studio_set_sel_timeout("");
+        let clear_ok = st.wf_studio.nodes.get().iter().any(|n| n.id == "b" && n.timeout_sec.is_none());
+        let core = st.wf_studio.studio_core.lock().unwrap();
+        let core_ok = core.local.nodes.iter().any(|n| n.id == "b" && n.timeout_sec.is_none());
+        (set_ok, clear_ok, core_ok)
+    });
+    assert!(set_ok, "timeout set to 180 reflected on canvas node");
+    assert!(clear_ok, "empty timeout input clears timeoutSec to None");
+    assert!(core_ok, "core session local snapshot synced with cleared timeout");
+
+    // 2. Modal opened from detached window belongs ONLY to that window's ModalHost.
+    let (sig_open, own_det, own_main, leaked_text) = on_engine(&mut app, |st| {
+        st.studio_open_save_as_in_window("studio-detached");
+        (
+            st.wf_studio.save_as_open.get(),
+            st.studio_is_modal_open_for(ModalKind::SaveAs, "studio-detached"),
+            st.studio_is_modal_open_for(ModalKind::SaveAs, "main"),
+            st.wf_studio.banner_kind.get(),
+        )
+    });
+    advance(&mut app, 120);
+    assert!(sig_open, "save_as_open signal true");
+    assert!(own_det && !own_main, "modal owned by detached window only");
+    assert!(!has_text(&app, "保存为工作流模板"), "main window ModalHost must NOT render detached-owned modal");
+    let _ = leaked_text;
+
+    // Escape in main window does NOT close detached-owned modal; Escape in detached closes it.
+    let (main_esc_closed, still_open, det_esc_closed, now_closed) = on_engine(&mut app, |st| {
+        let a = st.studio_escape_action_in_window("main");
+        let b = st.wf_studio.save_as_open.get();
+        let c = st.studio_escape_action_in_window("studio-detached");
+        let d = st.wf_studio.save_as_open.get();
+        (a, b, c, d)
+    });
+    assert!(!main_esc_closed && still_open, "Escape in main window must not close detached modal");
+    assert!(det_esc_closed && !now_closed, "Escape in detached window closes its modal");
+
+    // 3. Local edit survives subsequent runtime poll from server (2.5s poll must never wipe dirty canvas).
+    on_engine(&mut app, |st| {
+        st.studio_set_sel_command("touch b.txt && echo local_only_marker");
+    });
+    advance(&mut app, 120);
+    {
+        let mut m = lock_shared();
+        m.instance_gv += 1;
+        if let Some(arr) = m.instance_spec.get_mut("nodes").and_then(Value::as_array_mut) {
+            if let Some(bn) = arr.iter_mut().find(|n| n["id"] == "b") {
+                bn["title"] = json!("服务端外部改名B");
+            }
+        }
+        m.rebuild_instance_nodes(None);
+    }
+    on_engine(&mut app, |st| st.studio_refresh_instance_runtime());
+    pump_steps(&mut app, 20, 80);
+    let (cmd_survived, still_dirty) = on_engine(&mut app, |st| {
+        let ok = st.wf_studio.nodes.get().iter().any(|n| n.id == "b" && n.command.as_deref() == Some("touch b.txt && echo local_only_marker"));
+        (ok, st.wf_studio.graph_dirty.get())
+    });
+    assert!(cmd_survived, "local unapplied edit survives external server graph bump during runtime poll");
+    assert!(still_dirty, "graph_dirty stays true after poll while local differs from base");
 }

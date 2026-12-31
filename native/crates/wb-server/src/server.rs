@@ -1,7 +1,7 @@
 use crate::gitlab::GitlabClient;
 use crate::drivers;
 use crate::hub::{has_scope, Hub};
-use crate::ndjson::{response_err, response_ok};
+use crate::ndjson::{response_err, response_err_rpc, response_ok};
 use crate::read_model;
 use crate::store::Store;
 use crate::supervisor::Supervisor;
@@ -474,7 +474,7 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                     let res = handle_bridge_local(&state, &subs, &out_tx, &method, params, &caller_auth).await;
                     match res {
                         Ok(v) => { let _ = out_tx.send(response_ok(&id, v)).await; }
-                        Err(e) => { let _ = out_tx.send(response_err(&id, &e.code, &e.message, e.reason_code.as_deref(), e.retryable)).await; }
+                        Err(e) => { let _ = out_tx.send(response_err_rpc(&id, &e)).await; }
                     }
                     continue;
                 }
@@ -485,7 +485,7 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                     let res = handle_generic_subscribe(&state, &subs, &id, method.as_str(), p, &out_tx, full).await;
                     match res {
                         Ok(v) => { let _ = out_tx.send(response_ok(&id, v)).await; }
-                        Err(e) => { let _ = out_tx.send(response_err(&id, &e.code, &e.message, e.reason_code.as_deref(), e.retryable)).await; }
+                        Err(e) => { let _ = out_tx.send(response_err_rpc(&id, &e)).await; }
                     }
                     continue;
                 }
@@ -499,7 +499,7 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                     let auth = ConnAuth { scopes: scopes_c, full, principal: principal_c, peer: peer_c };
                     match invoke_method(&st_c, &method, params, &auth).await {
                         Ok(v) => { let _ = ot_c.send(response_ok(&id, v)).await; }
-                        Err(e) => { let _ = ot_c.send(response_err(&id, &e.code, &e.message, e.reason_code.as_deref(), e.retryable)).await; }
+                        Err(e) => { let _ = ot_c.send(response_err_rpc(&id, &e)).await; }
                     }
                 });
             }
@@ -546,125 +546,7 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
 
         "workbench.launch" => {
             need_scope(auth, "task:submit")?;
-            let mut req: LaunchRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("invalid launch params: {}", e)))?;
-            if req.goal.trim().is_empty() { return Err(RpcError::invalid("goal must not be empty")); }
-            let mode = req.mode.clone().unwrap_or_else(|| "autonomy".into());
-            if !matches!(mode.as_str(), "autonomy" | "workflow" | "session") {
-                return Err(RpcError::invalid(format!("unknown launch mode '{}'", mode)));
-            }
-            if req.isolation_mode.is_none() { req.isolation_mode = Some("auto".into()); }
-            if req.autonomy_profile.is_none() { req.autonomy_profile = Some("A2".into()); }
-            if req.driver_kind.is_none() { req.driver_kind = Some("omp-rpc".into()); }
-
-            // Auto-detect verify commands if empty for autonomy mode
-            if req.verify_commands.is_empty() && mode != "session" {
-                if let Some(cwd) = &req.cwd {
-                    let detected = crate::verify::detect_verify_commands(Path::new(cwd));
-                    if !detected.is_empty() { req.verify_commands = detected; }
-                }
-            }
-            // Protect script files referenced in verify commands (root verify.sh, scripts/*.py, Makefile, etc.)
-            let cwd_for_prot = req.cwd.as_deref().unwrap_or(".");
-            for sp in crate::verify::extract_script_protected_paths(&req.verify_commands, Path::new(cwd_for_prot)) {
-                if !req.protected_paths.contains(&sp) { req.protected_paths.push(sp); }
-            }
-
-            let mut src_tpl_id: Option<String> = None;
-            let mut src_tpl_ver: Option<i64> = None;
-            if mode == "workflow" {
-                let mut ws: crate::workflow::WorkflowSpec = if let Some(v) = &req.workflow_spec {
-                    src_tpl_id = req.template_id.clone().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-                    src_tpl_ver = req.template_version;
-                    serde_json::from_value(v.clone()).map_err(|e| RpcError::invalid(format!("workflowSpec 格式错误: {}", e)))?
-                } else if let Some(tid) = req.template_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    let (sp, ver) = state.store.resolve_workflow_template_spec(tid, req.template_version).await?;
-                    src_tpl_id = Some(tid.to_string());
-                    src_tpl_ver = Some(ver);
-                    sp
-                } else {
-                    crate::workflow::builtin_workflow_with_verify(&req.goal, req.mobile.clone(), &req.verify_commands)
-                };
-                ws.graph_version = 1;
-                if let Err(e) = crate::workflow::validate_dag(&ws) { return Err(RpcError::invalid(e)); }
-                req.workflow_spec = Some(serde_json::to_value(&ws).unwrap_or(Value::Null));
-            }
-            let (task, reused) = state.store.create_task(&req, &mode).await?;
-            if reused {
-                let in_flight = state.supervisor.is_turn_in_flight(&task.id).await;
-                let mut started = false;
-                if req.auto_start && !in_flight && !matches!(task.status.as_str(), "done" | "cancelled") {
-                    started = state.supervisor.spawn_loop(state.clone(), &task.id, Some(task.objective.clone())).await?;
-                }
-                let real_gv = state.store.get_workflow_graph_version(&task.id).await;
-                return Ok(json!({
-                    "taskId": task.id, "mode": task.mode, "status": task.status, "reused": true,
-                    "started": started || in_flight, "threadId": task.thread_id,
-                    "verifyCommands": task.verify_commands, "graphVersion": real_gv,
-                }));
-            }
-            if let Some(ms) = &req.mobile {
-                let js = serde_json::to_string(ms).unwrap_or_default();
-                state.store.set_task_mobile_spec(&task.id, &js).await?;
-            }
-            if let Some(ws) = &req.workflow_spec {
-                state.store.set_task_workflow_spec(&task.id, &ws.to_string()).await?;
-            }
-            let mut launch_preflight = Value::Null;
-            if mode == "workflow" {
-                if let Some(ws_val) = &req.workflow_spec {
-                    if let Ok(wspec) = serde_json::from_value::<crate::workflow::WorkflowSpec>(ws_val.clone()) {
-                        let init_layout = match &req.workflow_layout {
-                            Some(l) => crate::workflow_templates::complete_layout(Some(l), &wspec),
-                            None => crate::workflow_templates::complete_layout(None, &wspec),
-                        };
-                        state.store.set_task_workflow_origin_and_layout(&task.id, src_tpl_id.as_deref(), src_tpl_ver, Some(&init_layout)).await?;
-                        for n in &wspec.nodes {
-                            state.store.upsert_workflow_node(&task.id, &n.id, &n.title, &n.kind, "pending", None, "", Some(0)).await.ok();
-                        }
-                        state.store.record_initial_workflow_graph_version(
-                            &task.id, &wspec, "launch",
-                            if src_tpl_id.is_some() { "从模板/蓝图实例化初始图" } else { "初始工作流拓扑" },
-                        ).await?;
-                        let detected = req.cwd.as_deref().map(|c| crate::verify::detect_verify_commands(Path::new(c))).unwrap_or_default();
-                        launch_preflight = serde_json::to_value(crate::workflow_validate::validate_workflow_spec(&wspec, &crate::workflow_validate::ValidateContext {
-                            mode: "instance".into(),
-                            base_cwd: req.cwd.clone(),
-                            verify_commands: req.verify_commands.clone(),
-                            detected_commands: detected,
-                            has_parent_mobile: req.mobile.is_some() || wspec.nodes.iter().any(|n| n.mobile.is_some()),
-                        })).unwrap_or(Value::Null);
-                    }
-                }
-                if let Some(tid) = &src_tpl_id {
-                    state.store.touch_template_used(tid).await;
-                }
-            }
-            if let Some(cmd) = &req.driver_command {
-                let key = if task.driver_kind.starts_with("acp") { format!("__task_acp:{}", task.id) } else { format!("__task_driver:{}", task.id) };
-                state.supervisor.driver_env_extra.lock().unwrap().insert(key, cmd.clone());
-            }
-            if mode != "session" {
-                // Seed plan work units from acceptance criteria criteria items
-                if let Some(crit) = req.acceptance_contract.as_ref().and_then(|c| c.get("criteria")).and_then(Value::as_array) {
-                    for (i, c) in crit.iter().take(10).enumerate() {
-                        let title = c.get("description").or_else(|| c.get("title")).and_then(Value::as_str).unwrap_or("验收标准");
-                        state.store.upsert_work_unit(&task.id, &format!("wu_crit_{}", i), title, "pending").await.ok();
-                    }
-                }
-            }
-            let mut started = false;
-            if req.auto_start {
-                let launched = state.supervisor.spawn_loop(state.clone(), &task.id, Some(req.goal.clone())).await?;
-                started = launched || state.supervisor.is_turn_in_flight(&task.id).await;
-            }
-            Ok(json!({
-                "taskId": task.id, "mode": mode, "status": if req.auto_start { "running" } else { task.status.as_str() },
-                "reused": reused, "started": started, "threadId": task.thread_id,
-                "verifyCommands": req.verify_commands,
-                "graphVersion": if mode == "workflow" { 1 } else { state.store.get_workflow_graph_version(&task.id).await },
-                "sourceTemplateId": src_tpl_id, "sourceTemplateVersion": src_tpl_ver,
-                "preflight": launch_preflight,
-            }))
+            handle_workbench_launch(state, &params).await
         }
 
         "workbench.overview" => {
@@ -1036,7 +918,7 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                 let bg_tid = run_task_id.clone();
                 tokio::spawn(async move {
                     let r = crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec).await;
-                    st_c.append_event(Some(bg_tid.clone()), None, "mobile_adhoc_done", json!({ "passed": r.passed })).await.ok();
+                    st_c.record_mobile_adhoc_done(&bg_tid, r.passed).await.ok();
                 });
                 Ok(json!({ "started": true, "taskId": run_task_id }))
             } else {
@@ -1067,49 +949,47 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             let task = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
             let gv = state.store.get_workflow_graph_version(tid).await;
             if task.mode != "workflow" {
-                return Ok(json!({ "taskId": tid, "mode": task.mode, "supported": false, "graphVersion": gv, "spec": Value::Null, "nodes": [], "layers": [], "maxParallel": 0 }));
+                let resp = wb_protocol::GetGraphResp {
+                    task_id: tid.to_string(), mode: task.mode, supported: false, graph_version: gv,
+                    max_parallel: 0, name: String::new(), verify_commands: vec![], cwd: String::new(),
+                    has_parent_mobile: false, spec: None, layout: json!({}), source_template_id: None,
+                    source_template_version: None, layers: vec![], nodes: vec![],
+                };
+                return serde_json::to_value(resp).map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)));
             }
             let spec_val = state.store.get_workflow_spec(tid).await.unwrap_or_else(|| serde_json::to_value(crate::workflow::builtin_workflow_with_verify(&task.objective, None, &task.verify_commands)).unwrap_or(Value::Null));
             let mut spec: crate::workflow::WorkflowSpec = serde_json::from_value(spec_val).map_err(|e| RpcError::internal(format!("workflowSpec parse failed: {}", e)))?;
             spec.graph_version = gv;
             let runtime_rows = state.store.list_workflow_nodes(tid).await;
             let child_map = state.store.child_runtime_map(tid).await;
-            let merged = crate::workflow::merge_workflow_nodes_with_children(&spec, &runtime_rows, &child_map);
+            let dto_nodes = crate::workflow::merge_workflow_nodes_dtos(&spec, &runtime_rows, &child_map);
             let (raw_layout, src_tpl_id, src_tpl_ver) = state.store.get_workflow_layout_and_origin(tid).await;
             let has_layout_nodes = raw_layout.get("nodes").and_then(Value::as_object).map(|m| !m.is_empty()).unwrap_or(false);
             let layout = if has_layout_nodes { crate::workflow_templates::complete_layout(Some(&raw_layout), &spec) } else { crate::workflow_templates::complete_layout(None, &spec) };
-            Ok(json!({
-                "taskId": tid, "mode": task.mode, "supported": true,
-                "graphVersion": gv, "maxParallel": spec.max_parallel.unwrap_or(3), "name": spec.name.clone(),
-                "verifyCommands": task.verify_commands, "cwd": task.effective_cwd,
-                "hasParentMobile": state.store.get_task_mobile_spec(tid).await.is_some(),
-                "spec": serde_json::to_value(&spec).unwrap_or(Value::Null),
-                "layout": layout, "sourceTemplateId": src_tpl_id, "sourceTemplateVersion": src_tpl_ver,
-                "layers": crate::workflow::topo_layers(&spec),
-                "nodes": merged,
-            }))
+            let layers = crate::workflow::topo_layers(&spec);
+            let max_parallel = spec.max_parallel.unwrap_or(3);
+            let name = spec.name.clone().unwrap_or_default();
+            let has_mobile = state.store.get_task_mobile_spec(tid).await.is_some();
+            let resp = wb_protocol::GetGraphResp {
+                task_id: tid.to_string(), mode: task.mode, supported: true, graph_version: gv,
+                max_parallel, name, verify_commands: task.verify_commands, cwd: task.effective_cwd,
+                has_parent_mobile: has_mobile, spec: Some(spec), layout,
+                source_template_id: src_tpl_id, source_template_version: src_tpl_ver,
+                layers, nodes: dto_nodes,
+            };
+            serde_json::to_value(resp).map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)))
         }
 
         "workflow.mutate" => {
             need_scope(auth, "task:submit")?;
-            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
-            let ops_val = params.get("ops").cloned().unwrap_or_else(|| json!([]));
-            let ops: Vec<crate::workflow_edit::GraphOp> = serde_json::from_value(ops_val).map_err(|e| RpcError::invalid(format!("workflow.mutate ops 参数格式错误: {}", e)))?;
-            let exp_gv = params.get("expectedGraphVersion").and_then(Value::as_i64);
-            let idem = params.get("idempotencyKey").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| s.to_string());
-            let actor = params.get("actor").and_then(Value::as_str).unwrap_or("local-user");
-            let reason = params.get("reason").and_then(Value::as_str).unwrap_or("");
-            state.supervisor.apply_workflow_mutation(state, tid, exp_gv, idem, actor, reason, ops).await
+            let req: wb_protocol::WorkflowMutateRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("workflow.mutate ops 参数格式错误: {}", e)))?;
+            state.supervisor.mutate_workflow_request(state, req).await
         }
 
         "workflow.listTemplates" => {
             need_scope(auth, "local:read")?;
-            let category = params.get("category").and_then(Value::as_str).map(|s| s.to_string());
-            let query = params.get("query").and_then(Value::as_str).map(|s| s.to_string());
-            let include_archived = params.get("includeArchived").and_then(Value::as_bool).unwrap_or(false);
-            let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
-            let offset = params.get("offset").and_then(Value::as_i64).unwrap_or(0);
-            state.store.list_templates(category, query, include_archived, limit, offset).await
+            let q: wb_protocol::TemplateListQuery = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("listTemplates 参数格式错误: {}", e)))?;
+            state.store.list_templates(q.category, q.query, q.include_archived, q.limit, q.offset).await
         }
 
         "workflow.getTemplate" => {
@@ -1121,20 +1001,22 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
 
         "workflow.createTemplate" => {
             need_scope(auth, "task:submit")?;
-            let input: crate::workflow_templates::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("createTemplate 参数格式错误: {}", e)))?;
-            state.store.create_template(input).await
+            let input: wb_protocol::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("createTemplate 参数格式错误: {}", e)))?;
+            crate::app_runtime::template_app_service(state).create_template(input).await.map_err(RpcError::from)
         }
 
         "workflow.saveDraft" => {
             need_scope(auth, "task:submit")?;
-            let input: crate::workflow_templates::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("saveDraft 参数格式错误: {}", e)))?;
-            state.store.save_template_draft(input).await
+            let input: wb_protocol::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("saveDraft 参数格式错误: {}", e)))?;
+            let actor = wb_application::ActorContext::from_actor_id(params.get("actor").and_then(Value::as_str).unwrap_or("local-user"));
+            crate::app_runtime::template_app_service(state).save_draft(input, &actor).await.map_err(RpcError::from)
         }
 
         "workflow.publishTemplate" => {
             need_scope(auth, "task:submit")?;
-            let input: crate::workflow_templates::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("publishTemplate 参数格式错误: {}", e)))?;
-            state.store.publish_template(input).await
+            let input: wb_protocol::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("publishTemplate 参数格式错误: {}", e)))?;
+            let actor = wb_application::ActorContext::from_actor_id(params.get("actor").and_then(Value::as_str).unwrap_or("local-user"));
+            crate::app_runtime::template_app_service(state).publish_template(input, &actor).await.map_err(RpcError::from)
         }
 
         "workflow.listTemplateVersions" => {
@@ -1156,10 +1038,13 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "workflow.rollbackTemplate" => {
             need_scope(auth, "task:submit")?;
             let tid = params.get("templateId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("templateId required"))?;
-            let version = params.get("version").and_then(Value::as_i64).ok_or_else(|| RpcError::invalid("version required"))?;
             let note = params.get("note").and_then(Value::as_str).map(|s| s.to_string());
-            let exp_hv = params.get("expectedHeadVersion").and_then(Value::as_i64);
-            state.store.rollback_template(tid, version, note, exp_hv).await
+            let input = wb_protocol::TemplateInput {
+                id: Some(tid.to_string()), version: params.get("version").and_then(Value::as_i64),
+                note, expected_head_version: params.get("expectedHeadVersion").and_then(Value::as_i64),
+                ..Default::default()
+            };
+            crate::app_runtime::template_app_service(state).rollback_template(input).await.map_err(RpcError::from)
         }
 
         "workflow.duplicateTemplate" => {
@@ -1179,16 +1064,14 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
 
         "workflow.validate" => {
             need_scope(auth, "local:read")?;
-            let spec_val = params.get("spec").cloned().ok_or_else(|| RpcError::invalid("spec required"))?;
-            let spec: crate::workflow::WorkflowSpec = serde_json::from_value(spec_val).map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
-            let mode = params.get("mode").and_then(Value::as_str).unwrap_or("instance").to_string();
-            let cwd = params.get("cwd").and_then(Value::as_str).map(|s| s.to_string());
-            let verify_commands: Vec<String> = params.get("verifyCommands").and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect()).unwrap_or_default();
+            let req: wb_protocol::WorkflowValidateRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
+            let mode = req.mode.unwrap_or_else(|| "instance".to_string());
+            let verify_commands = req.verify_commands.unwrap_or_default();
+            let cwd = req.cwd;
             let detected = cwd.as_deref().map(|c| crate::verify::detect_verify_commands(Path::new(c))).unwrap_or_default();
-            let has_parent_mobile = params.get("hasParentMobile").and_then(Value::as_bool).unwrap_or(false);
-            let v = crate::workflow_validate::validate_workflow_spec(&spec, &crate::workflow_validate::ValidateContext {
-                mode, base_cwd: cwd.clone(), verify_commands, detected_commands: detected.clone(), has_parent_mobile,
+            let has_parent_mobile = req.has_parent_mobile.unwrap_or(false);
+            let v = crate::workflow_validate::validate_workflow_spec(&req.spec, &crate::workflow_validate::ValidateContext {
+                mode, base_cwd: cwd, verify_commands, detected_commands: detected.clone(), has_parent_mobile,
             });
             let mut vv = serde_json::to_value(v).unwrap_or(Value::Null);
             if let Some(obj) = vv.as_object_mut() {
@@ -1199,28 +1082,22 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
 
         "workflow.diff" => {
             need_scope(auth, "local:read")?;
-            if let (Some(bv), Some(tv)) = (params.get("baseSpec"), params.get("targetSpec")) {
-                let b: crate::workflow::WorkflowSpec = serde_json::from_value(bv.clone()).map_err(|e| RpcError::invalid(format!("baseSpec 格式错误: {}", e)))?;
-                let t: crate::workflow::WorkflowSpec = serde_json::from_value(tv.clone()).map_err(|e| RpcError::invalid(format!("targetSpec 格式错误: {}", e)))?;
-                return Ok(crate::workflow_edit::diff_workflow_specs(&b, &t));
-            }
-            let tid = params.get("taskId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId or (baseSpec,targetSpec) required"))?;
-            let cur_gv = state.store.get_workflow_graph_version(tid).await;
-            let target_gv = params.get("targetGraphVersion").and_then(Value::as_i64).unwrap_or(cur_gv);
-            let base_gv = params.get("baseGraphVersion").and_then(Value::as_i64).unwrap_or_else(|| if target_gv < cur_gv { target_gv } else { (target_gv - 1).max(1) });
-            let base_spec = load_wf_spec_at(state, tid, base_gv, cur_gv).await.ok_or_else(|| RpcError::not_found(format!("图版本 v{} 快照不存在", base_gv)))?;
-            let target_spec = load_wf_spec_at(state, tid, target_gv, cur_gv).await.ok_or_else(|| RpcError::not_found(format!("图版本 v{} 快照不存在", target_gv)))?;
-            Ok(crate::workflow_edit::diff_workflow_specs(&base_spec, &target_spec))
+            let req: wb_protocol::WorkflowDiffRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("diff 参数格式错误: {}", e)))?;
+            let q = wb_application::DiffGraphQuery {
+                task_id: req.task_id, base_spec: req.base_spec, target_spec: req.target_spec,
+                base_graph_version: req.base_graph_version, target_graph_version: req.target_graph_version,
+            };
+            crate::app_runtime::graph_app_service(state).diff(q).await.map_err(RpcError::from)
         }
 
         "workflow.saveLayout" => {
             need_scope(auth, "task:submit")?;
-            let tid = params.get("taskId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
-            let task = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+            let req: wb_protocol::SaveLayoutRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("layout 参数格式错误: {}", e)))?;
+            let task = state.store.get_task(&req.task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
             if task.mode != "workflow" { return Err(RpcError::invalid("只有 mode=workflow 的任务支持保存 DAG 布局")); }
-            let layout = params.get("layout").cloned().ok_or_else(|| RpcError::invalid("layout required"))?;
-            let saved_at = state.store.save_workflow_layout(tid, &layout).await?;
-            Ok(json!({ "ok": true, "savedAt": saved_at, "graphVersion": state.store.get_workflow_graph_version(tid).await }))
+            let saved_at = state.store.save_workflow_layout(&req.task_id, &req.layout).await?;
+            let graph_version = state.store.get_workflow_graph_version(&req.task_id).await;
+            serde_json::to_value(wb_protocol::SaveLayoutResponse { ok: true, saved_at, graph_version }).map_err(|e| RpcError::internal(e.to_string()))
         }
 
         "workflow.history" => {
@@ -1249,26 +1126,8 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
 
         "workflow.applySpec" => {
             need_scope(auth, "task:submit")?;
-            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
-            let spec_val = params.get("spec").cloned().ok_or_else(|| RpcError::invalid("spec required"))?;
-            let spec: crate::workflow::WorkflowSpec = serde_json::from_value(spec_val).map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
-            let exp_gv = params.get("expectedGraphVersion").and_then(Value::as_i64);
-            let idem = params.get("idempotencyKey").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| s.to_string());
-            let actor = params.get("actor").and_then(Value::as_str).unwrap_or("local-user");
-            let reason = params.get("reason").and_then(Value::as_str).unwrap_or("在线编排画布应用");
-            let layout = params.get("layout").cloned();
-            let start = params.get("start").and_then(Value::as_bool).unwrap_or(true);
-            let str_list = |key: &str| -> Vec<String> {
-                params.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect()).unwrap_or_default()
-            };
-            let opts = crate::workflow_edit::ApplySpecOptions {
-                reset_done_ids: str_list("resetDoneNodeIds"),
-                reset_changed_done: params.get("resetChangedDone").and_then(Value::as_bool).unwrap_or(false),
-                force_locked: params.get("forceLocked").and_then(Value::as_bool).unwrap_or(false),
-                cancel_node_ids: str_list("cancelNodeIds"),
-                detach_removed: params.get("detachRemoved").and_then(Value::as_bool).unwrap_or(false),
-            };
-            state.supervisor.apply_workflow_spec(state, tid, exp_gv, idem, actor, reason, spec, layout, opts, start).await
+            let cmd: wb_protocol::ApplyGraphRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("applySpec 参数格式错误: {}", e)))?;
+            state.supervisor.apply_workflow_request(state, cmd).await
         }
 
         "workflow.rollback" => {
@@ -1477,15 +1336,124 @@ fn is_allowed_setting_key(k: &str) -> bool {
     matches!(k, "gitlab.baseUrl" | "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel")
 }
 
-async fn load_wf_spec_at(state: &Arc<AppState>, tid: &str, gv: i64, cur_gv: i64) -> Option<crate::workflow::WorkflowSpec> {
-    if gv == cur_gv {
-        if let Some(sv) = state.store.get_workflow_spec(tid).await {
-            if let Ok(w) = serde_json::from_value::<crate::workflow::WorkflowSpec>(sv) {
-                return Some(w);
+async fn handle_workbench_launch(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+            let mut req: LaunchRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("invalid launch params: {}", e)))?;
+            if req.goal.trim().is_empty() { return Err(RpcError::invalid("goal must not be empty")); }
+            let mode = req.mode.clone().unwrap_or_else(|| "autonomy".into());
+            if !matches!(mode.as_str(), "autonomy" | "workflow" | "session") {
+                return Err(RpcError::invalid(format!("unknown launch mode '{}'", mode)));
             }
+            if req.isolation_mode.is_none() { req.isolation_mode = Some("auto".into()); }
+            if req.autonomy_profile.is_none() { req.autonomy_profile = Some("A2".into()); }
+            if req.driver_kind.is_none() { req.driver_kind = Some("omp-rpc".into()); }
+
+            // Auto-detect verify commands if empty for autonomy mode
+            if req.verify_commands.is_empty() && mode != "session" {
+                if let Some(cwd) = &req.cwd {
+                    let detected = crate::verify::detect_verify_commands(Path::new(cwd));
+                    if !detected.is_empty() { req.verify_commands = detected; }
+                }
+            }
+            // Protect script files referenced in verify commands (root verify.sh, scripts/*.py, Makefile, etc.)
+            let cwd_for_prot = req.cwd.as_deref().unwrap_or(".");
+            for sp in crate::verify::extract_script_protected_paths(&req.verify_commands, Path::new(cwd_for_prot)) {
+                if !req.protected_paths.contains(&sp) { req.protected_paths.push(sp); }
+            }
+
+            let mut src_tpl_id: Option<String> = None;
+            let mut src_tpl_ver: Option<i64> = None;
+            if mode == "workflow" {
+                let mut ws: crate::workflow::WorkflowSpec = if let Some(v) = &req.workflow_spec {
+                    src_tpl_id = req.template_id.clone().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                    src_tpl_ver = req.template_version;
+                    serde_json::from_value(v.clone()).map_err(|e| RpcError::invalid(format!("workflowSpec 格式错误: {}", e)))?
+                } else if let Some(tid) = req.template_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    let (sp, ver) = state.store.resolve_workflow_template_spec(tid, req.template_version).await?;
+                    src_tpl_id = Some(tid.to_string());
+                    src_tpl_ver = Some(ver);
+                    sp
+                } else {
+                    crate::workflow::builtin_workflow_with_verify(&req.goal, req.mobile.clone(), &req.verify_commands)
+                };
+                ws.graph_version = 1;
+                if let Err(e) = crate::workflow::validate_dag(&ws) { return Err(RpcError::invalid(e)); }
+                req.workflow_spec = Some(serde_json::to_value(&ws).unwrap_or(Value::Null));
+            }
+            let (task, reused) = state.store.create_task(&req, &mode).await?;
+            if reused {
+                let in_flight = state.supervisor.is_turn_in_flight(&task.id).await;
+                let mut started = false;
+                if req.auto_start && !in_flight && !matches!(task.status.as_str(), "done" | "cancelled") {
+                    started = state.supervisor.spawn_loop(state.clone(), &task.id, Some(task.objective.clone())).await?;
+                }
+                let real_gv = state.store.get_workflow_graph_version(&task.id).await;
+                return Ok(json!({
+                    "taskId": task.id, "mode": task.mode, "status": task.status, "reused": true,
+                    "started": started || in_flight, "threadId": task.thread_id,
+                    "verifyCommands": task.verify_commands, "graphVersion": real_gv,
+                }));
+            }
+            if let Some(ms) = &req.mobile {
+                let js = serde_json::to_string(ms).unwrap_or_default();
+                state.store.set_task_mobile_spec(&task.id, &js).await?;
+            }
+            if let Some(ws) = &req.workflow_spec {
+                state.store.set_task_workflow_spec(&task.id, &ws.to_string()).await?;
+            }
+            let mut launch_preflight = Value::Null;
+            if mode == "workflow" {
+                if let Some(ws_val) = &req.workflow_spec {
+                    if let Ok(wspec) = serde_json::from_value::<crate::workflow::WorkflowSpec>(ws_val.clone()) {
+                        let init_layout = match &req.workflow_layout {
+                            Some(l) => crate::workflow_templates::complete_layout(Some(l), &wspec),
+                            None => crate::workflow_templates::complete_layout(None, &wspec),
+                        };
+                        state.store.set_task_workflow_origin_and_layout(&task.id, src_tpl_id.as_deref(), src_tpl_ver, Some(&init_layout)).await?;
+                        for n in &wspec.nodes {
+                            state.store.upsert_workflow_node(&task.id, &n.id, &n.title, &n.kind, "pending", None, "", Some(0)).await.ok();
+                        }
+                        state.store.record_initial_workflow_graph_version(
+                            &task.id, &wspec, "launch",
+                            if src_tpl_id.is_some() { "从模板/蓝图实例化初始图" } else { "初始工作流拓扑" },
+                        ).await?;
+                        let detected = req.cwd.as_deref().map(|c| crate::verify::detect_verify_commands(Path::new(c))).unwrap_or_default();
+                        launch_preflight = serde_json::to_value(crate::workflow_validate::validate_workflow_spec(&wspec, &crate::workflow_validate::ValidateContext {
+                            mode: "instance".into(),
+                            base_cwd: req.cwd.clone(),
+                            verify_commands: req.verify_commands.clone(),
+                            detected_commands: detected,
+                            has_parent_mobile: req.mobile.is_some() || wspec.nodes.iter().any(|n| n.mobile.is_some()),
+                        })).unwrap_or(Value::Null);
+                    }
+                }
+                if let Some(tid) = &src_tpl_id {
+                    state.store.touch_template_used(tid).await;
+                }
+            }
+            if let Some(cmd) = &req.driver_command {
+                let key = if task.driver_kind.starts_with("acp") { format!("__task_acp:{}", task.id) } else { format!("__task_driver:{}", task.id) };
+                state.supervisor.driver_env_extra.lock().unwrap().insert(key, cmd.clone());
+            }
+            if mode != "session" {
+                // Seed plan work units from acceptance criteria criteria items
+                if let Some(crit) = req.acceptance_contract.as_ref().and_then(|c| c.get("criteria")).and_then(Value::as_array) {
+                    for (i, c) in crit.iter().take(10).enumerate() {
+                        let title = c.get("description").or_else(|| c.get("title")).and_then(Value::as_str).unwrap_or("验收标准");
+                        state.store.upsert_work_unit(&task.id, &format!("wu_crit_{}", i), title, "pending").await.ok();
+                    }
+                }
+            }
+            let mut started = false;
+            if req.auto_start {
+                let launched = state.supervisor.spawn_loop(state.clone(), &task.id, Some(req.goal.clone())).await?;
+                started = launched || state.supervisor.is_turn_in_flight(&task.id).await;
+            }
+            Ok(json!({
+                "taskId": task.id, "mode": mode, "status": if req.auto_start { "running" } else { task.status.as_str() },
+                "reused": reused, "started": started, "threadId": task.thread_id,
+                "verifyCommands": req.verify_commands,
+                "graphVersion": if mode == "workflow" { 1 } else { state.store.get_workflow_graph_version(&task.id).await },
+                "sourceTemplateId": src_tpl_id, "sourceTemplateVersion": src_tpl_ver,
+                "preflight": launch_preflight,
+            }))
         }
-    }
-    state.store.get_workflow_graph_version_entry(tid, gv).await.ok().flatten()
-        .and_then(|e| e.get("spec").cloned())
-        .and_then(|sv| serde_json::from_value::<crate::workflow::WorkflowSpec>(sv).ok())
-}

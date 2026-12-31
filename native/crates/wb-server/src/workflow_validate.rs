@@ -60,16 +60,7 @@ impl Default for ValidateContext {
     }
 }
 
-pub fn valid_node_id(id: &str) -> bool {
-    let t = id.trim();
-    !t.is_empty()
-        && t.len() <= 64
-        && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-}
-
-pub fn valid_node_kind(kind: &str) -> bool {
-    matches!(kind, "agent" | "command" | "mobile" | "gate")
-}
+pub use wb_domain::{valid_node_id, valid_node_kind};
 
 fn issue(code: &str, node_id: Option<&str>, message: impl Into<String>) -> ValidationIssue {
     ValidationIssue {

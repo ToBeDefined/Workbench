@@ -12,69 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MobileStep {
-    pub action: String,
-    #[serde(default)]
-    pub label: Option<String>,
-    #[serde(default)]
-    pub text: Option<String>,
-    #[serde(default)]
-    pub x: Option<f64>,
-    #[serde(default)]
-    pub y: Option<f64>,
-    #[serde(default)]
-    pub end_x: Option<f64>,
-    #[serde(default)]
-    pub end_y: Option<f64>,
-    #[serde(default)]
-    pub ms: Option<u64>,
-    #[serde(default)]
-    pub timeout_ms: Option<u64>,
-    #[serde(default)]
-    pub optional: Option<bool>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MobileVerifySpec {
-    pub platform: String,
-    #[serde(default)]
-    pub device_id: Option<String>,
-    #[serde(default)]
-    pub avd_name: Option<String>,
-    #[serde(default)]
-    pub workspace: Option<String>,
-    #[serde(default)]
-    pub project: Option<String>,
-    #[serde(default)]
-    pub scheme: Option<String>,
-    #[serde(default)]
-    pub bundle_id: Option<String>,
-    #[serde(default)]
-    pub package_name: Option<String>,
-    #[serde(default)]
-    pub activity: Option<String>,
-    #[serde(default)]
-    pub app_path: Option<String>,
-    #[serde(default)]
-    pub apk_path: Option<String>,
-    #[serde(default)]
-    pub build_command: Option<String>,
-    #[serde(default)]
-    pub skip_build: Option<bool>,
-    #[serde(default)]
-    pub skip_install: Option<bool>,
-    #[serde(default)]
-    pub skip_launch: Option<bool>,
-    #[serde(default)]
-    pub shutdown_after: Option<bool>,
-    #[serde(default)]
-    pub lease_wait_ms: Option<u64>,
-    #[serde(default)]
-    pub steps: Vec<MobileStep>,
-}
+pub use wb_domain::{MobileStep, MobileVerifySpec};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

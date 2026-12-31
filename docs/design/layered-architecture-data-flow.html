@@ -1,0 +1,2356 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="glacier">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Workbench · 分层架构与数据交互设计稿（UI / 逻辑 / 数据分离）</title>
+<style>
+  :root {
+    --bg: #10151C; --side: #161D27; --card: #1C2530; --card2: #253140; --well: #0B1017;
+    --border: #2E3B4C; --hair: #222D3B; --text: #EDF3FA; --text2: #B4C2D8; --muted: #8292A9;
+    --accent: #38BDF8; --accent-soft: #7DD3FC; --accent-ink: #062032; --ok: #22C55E; --warn: #F59E0B; --bad: #EF4444; --cyan: #22D3EE; --violet: #A78BFA;
+    --mono: "SF Mono", Menlo, Monaco, monospace;
+    --shadow: 0 14px 36px rgba(0,0,0,.28);
+  }
+  html[data-theme="porcelain"] {
+    --bg: #F3F6FA; --side: #FFFFFF; --card: #FFFFFF; --card2: #F1F5FA; --well: #F5F8FC;
+    --border: #D7E0EC; --hair: #E6ECF4; --text: #152233; --text2: #33465E; --muted: #64748B;
+    --accent: #1C74D4; --accent-soft: #1D64B8; --accent-ink: #FFFFFF; --ok: #16A34A; --warn: #D97706; --bad: #DC2626; --cyan: #0891B2; --violet: #7C3AED;
+    --shadow: 0 10px 28px rgba(21,34,51,.08);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 13px; line-height: 1.6; }
+  code, .mono { font-family: var(--mono); }
+  code { background: var(--well); border: 1px solid var(--hair); border-radius: 5px; padding: 1px 5px; font-size: 11.5px; color: var(--accent-soft); }
+  a { color: var(--accent-soft); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  pre { margin: 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.62; white-space: pre-wrap; word-break: break-word; }
+  button { font-family: inherit; }
+  header.top { position: sticky; top: 0; z-index: 60; background: color-mix(in srgb, var(--side) 94%, transparent); backdrop-filter: blur(14px); border-bottom: 1px solid var(--hair); padding: 11px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #38BDF8, #0EA5E9); display: flex; align-items: center; justify-content: center; color: #062032; font-weight: 800; font-size: 16px; box-shadow: 0 4px 12px rgba(56,189,248,.25); }
+  .brand h1 { font-size: 16.5px; margin: 0; font-weight: 700; letter-spacing: .2px; }
+  .brand .sub { font-size: 11.5px; color: var(--muted); }
+  .nav { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+  .nav a, .btn { display: inline-flex; align-items: center; gap: 5px; background: var(--card); color: var(--text2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; font-size: 12px; cursor: pointer; font-family: inherit; transition: border-color .15s, transform .12s; text-decoration: none; }
+  .nav a:hover, .btn:hover { border-color: var(--accent); color: var(--text); text-decoration: none; }
+  .nav a:hover { background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .btn.danger { background: color-mix(in srgb, var(--bad) 12%, var(--card)); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+  .btn.ok { background: color-mix(in srgb, var(--ok) 12%, var(--card)); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
+  .btn.warn { background: color-mix(in srgb, var(--warn) 12%, var(--card)); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
+  .btn.sm { padding: 4px 9px; font-size: 11.5px; border-radius: 7px; }
+  .btn:disabled { opacity: .42; cursor: default; }
+  .seg { display: inline-flex; background: var(--well); border: 1px solid var(--hair); border-radius: 9px; padding: 3px; gap: 3px; flex-wrap: wrap; }
+  .seg button { border: none; background: transparent; color: var(--muted); font-size: 11.5px; padding: 5px 11px; border-radius: 6px; cursor: pointer; font-family: inherit; transition: color .12s; }
+  .seg button.active { background: color-mix(in srgb, var(--accent) 20%, var(--well)); color: var(--accent-soft); font-weight: 600; }
+  main { max-width: 1560px; margin: 0 auto; padding: 22px 26px 64px; }
+  section.doc-sec { margin-bottom: 38px; scroll-margin-top: 76px; }
+  .sec-kicker { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--accent-soft); margin-bottom: 2px; }
+  .sec-title { font-size: 20px; font-weight: 700; margin: 2px 0 5px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .sec-desc { color: var(--muted); font-size: 12.5px; margin: 0 0 14px; max-width: 1180px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .card.well { background: var(--well); }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-soft); white-space: nowrap; }
+  .pill.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .pill.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .pill.bad { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+  .pill.muted { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+  .pill.violet { background: color-mix(in srgb, var(--violet) 16%, transparent); color: var(--violet); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: var(--side); }
+  tr:last-child td { border-bottom: none; }
+  tbody tr.clickable { cursor: pointer; transition: background .12s; }
+  tbody tr.clickable:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 11px; padding: 13px 14px; }
+  .kpi .num { font-size: 24px; font-weight: 800; color: var(--accent-soft); font-family: var(--mono); line-height: 1.2; }
+  .kpi .num.bad { color: var(--bad); } .kpi .num.warn { color: var(--warn); } .kpi .num.ok { color: var(--ok); }
+  .kpi .lbl { font-size: 11.5px; color: var(--text2); font-weight: 600; margin-top: 5px; }
+  .kpi .sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+
+  /* Layer explorer */
+  .explorer { display: grid; grid-template-columns: 460px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .layer-card { border: 1.5px solid var(--border); border-radius: 12px; padding: 12px 14px; cursor: pointer; background: var(--card); transition: border-color .16s, background .16s, box-shadow .16s, transform .16s; position: relative; }
+  .layer-card:hover { border-color: var(--accent); transform: translateX(2px); }
+  .layer-card.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  .layer-card .lc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .layer-card .lc-title { font-weight: 700; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+  .layer-card .lc-desc { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+  .layer-card .lc-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
+  .layer-arrow { display: flex; align-items: center; justify-content: center; gap: 10px; height: 28px; color: var(--muted); font-size: 11px; }
+  .layer-arrow .arrow-line { width: 2px; height: 100%; background: linear-gradient(var(--accent), transparent); position: relative; }
+  .dep-ok { color: var(--ok); font-weight: 600; font-size: 11px; }
+  .dep-no { color: var(--bad); font-weight: 600; font-size: 11px; }
+  .io-ban { display: flex; align-items: center; justify-content: space-between; border: 1px dashed color-mix(in srgb, var(--bad) 40%, var(--border)); border-radius: 10px; padding: 8px 12px; margin: 6px 0; font-size: 11.5px; color: var(--text2); background: color-mix(in srgb, var(--bad) 5%, transparent); }
+  ul.clean { margin: 6px 0 0; padding-left: 18px; }
+  ul.clean li { margin-bottom: 4px; font-size: 12px; color: var(--text2); }
+  .code-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+  .code-box { border-radius: 10px; border: 1px solid var(--border); overflow: hidden; background: var(--well); }
+  .code-box .cb-head { padding: 7px 11px; font-size: 11px; font-weight: 700; border-bottom: 1px solid var(--hair); display: flex; justify-content: space-between; align-items: center; }
+  .code-box.bad { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+  .code-box.bad .cb-head { background: color-mix(in srgb, var(--bad) 12%, var(--well)); color: var(--bad); }
+  .code-box.ok { border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
+  .code-box.ok .cb-head { background: color-mix(in srgb, var(--ok) 12%, var(--well)); color: var(--ok); }
+  .code-box pre { padding: 10px 12px; color: var(--text2); }
+  .kv-table td:first-child { white-space: nowrap; font-weight: 600; color: var(--text); width: 150px; }
+
+  /* MVI SVG */
+  .mvi-svg { width: 100%; height: auto; display: block; background: var(--well); border: 1px solid var(--border); border-radius: 12px; }
+  .mvi-node { cursor: pointer; }
+  .mvi-node rect { transition: stroke .15s, fill .15s; }
+  .mvi-node:hover rect, .mvi-node.active rect { stroke: var(--accent); stroke-width: 2.5; }
+
+  /* Simulators */
+  .sim-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .sim-toolbar .grp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .sim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .sim-panel { border-radius: 12px; border: 1.5px solid var(--border); background: var(--card); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .sim-panel.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
+  .sim-panel.good { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+  .sim-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .sim-title { font-weight: 700; font-size: 13.5px; }
+  .snap-row { display: grid; grid-template-columns: 92px 1fr auto; align-items: center; gap: 10px; background: var(--well); border: 1px solid var(--hair); border-radius: 9px; padding: 8px 11px; }
+  .snap-row .slbl { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+  .snap-row .sval { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--text); word-break: break-all; }
+  .snap-row.changed { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--well)); }
+  .verdict { border-radius: 9px; padding: 9px 12px; font-size: 12px; line-height: 1.55; border: 1px solid var(--border); background: var(--well); color: var(--text2); }
+  .verdict.ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); background: color-mix(in srgb, var(--ok) 9%, var(--well)); color: var(--text); }
+  .verdict.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); background: color-mix(in srgb, var(--bad) 10%, var(--well)); color: var(--text); }
+  .verdict.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 10%, var(--well)); color: var(--text); }
+  .flight-list { display: flex; gap: 6px; flex-wrap: wrap; min-height: 28px; align-items: center; }
+  .flight-chip { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; background: color-mix(in srgb, var(--accent) 12%, var(--well)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); color: var(--accent-soft); border-radius: 7px; padding: 4px 8px; }
+  .log-box { background: var(--well); border: 1px solid var(--hair); border-radius: 9px; padding: 8px 11px; max-height: 170px; overflow-y: auto; font-family: var(--mono); font-size: 11px; line-height: 1.6; color: var(--text2); }
+  .log-box div { border-bottom: 1px dashed var(--hair); padding: 2px 0; }
+  .log-box div:last-child { border-bottom: none; }
+
+  /* Merge3 node cards */
+  .m-col { display: flex; flex-direction: column; gap: 8px; }
+  .m-col-head { font-size: 12px; font-weight: 700; color: var(--text2); display: flex; align-items: center; justify-content: space-between; }
+  .m-node { background: var(--well); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; font-size: 11.5px; }
+  .m-node .mn-id { font-family: var(--mono); font-weight: 700; color: var(--accent-soft); font-size: 11px; }
+  .m-node .mn-fields { margin-top: 4px; color: var(--text2); font-family: var(--mono); font-size: 11px; display: flex; flex-direction: column; gap: 2px; }
+  .m-node.deleted { opacity: .45; border-style: dashed; }
+  .m-node.added { border-color: color-mix(in srgb, var(--ok) 50%, var(--border)); }
+  .m-node.conflicted { border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--well)); }
+  .origin-tag { font-size: 9.5px; padding: 0 5px; border-radius: 4px; margin-left: 5px; font-family: -apple-system, sans-serif; font-weight: 600; }
+  .origin-tag.local { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-soft); }
+  .origin-tag.remote { background: color-mix(in srgb, var(--cyan) 18%, transparent); color: var(--cyan); }
+  .origin-tag.both_same, .origin-tag.base { background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--muted); }
+  .origin-tag.conflict { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
+  .conflict-item { border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 8%, var(--card)); border-radius: 9px; padding: 9px 11px; margin-bottom: 8px; font-size: 12px; }
+
+  /* Multi-window */
+  .win-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .win-frame { border: 1.5px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--bg); box-shadow: var(--shadow); }
+  .win-bar { height: 34px; background: var(--side); border-bottom: 1px solid var(--hair); display: flex; align-items: center; justify-content: space-between; padding: 0 12px; font-size: 11.5px; color: var(--text2); font-family: var(--mono); }
+  .win-dots { display: flex; gap: 6px; }
+  .win-dots span { width: 10px; height: 10px; border-radius: 50%; display: block; }
+  .win-body { padding: 12px; min-height: 250px; display: flex; flex-direction: column; gap: 10px; position: relative; }
+  .win-modal-zone { border: 1px dashed var(--border); border-radius: 9px; min-height: 112px; padding: 8px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 11.5px; transition: all .2s; }
+  .win-modal-zone.active { border-style: solid; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--well)); }
+  .modal-card { background: var(--card); border: 1.5px solid var(--accent); border-radius: 10px; padding: 10px 12px; width: 92%; box-shadow: 0 12px 28px rgba(0,0,0,.3); }
+  .win-canvas { background: var(--well); border: 1px solid var(--hair); border-radius: 9px; padding: 9px 11px; font-size: 11.5px; color: var(--text2); display: flex; justify-content: space-between; align-items: center; }
+
+  .phase-card { border-top: 3px solid var(--accent); position: relative; }
+  .phase-card.p1 { border-top-color: var(--cyan); }
+  .phase-card.p2 { border-top-color: var(--violet); }
+  .phase-card.p3 { border-top-color: var(--ok); }
+  .stat-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+  .stat-cell { background: var(--well); border: 1px solid var(--hair); border-radius: 9px; padding: 10px 12px; }
+  .stat-cell .v { font-family: var(--mono); font-weight: 800; font-size: 18px; color: var(--ok); }
+  .stat-cell .k { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  pre#selftest-result { margin: 14px 0 0; padding: 12px 14px; background: var(--well); border: 1px solid var(--border); border-radius: 10px; font-size: 12px; color: var(--ok); white-space: pre-wrap; }
+  pre#selftest-result.fail { color: var(--bad); border-color: var(--bad); }
+  .toast { position: fixed; right: 24px; bottom: 24px; z-index: 100; background: var(--card); color: var(--text); border: 1px solid var(--accent); border-radius: 11px; padding: 11px 15px; font-size: 12.5px; box-shadow: 0 12px 34px rgba(0,0,0,.35); max-width: 460px; opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity .2s, transform .2s; }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .muted { color: var(--muted); } .text2 { color: var(--text2); } .ok-t { color: var(--ok); } .bad-t { color: var(--bad); } .warn-t { color: var(--warn); } .acc-t { color: var(--accent-soft); }
+  .mt8 { margin-top: 8px; } .mt12 { margin-top: 12px; } .mt16 { margin-top: 16px; }
+  @media (max-width: 1180px) {
+    .explorer, .sim-grid, .grid-2, .win-grid { grid-template-columns: 1fr; }
+    .grid-4 { grid-template-columns: 1fr 1fr; }
+    .code-pair { grid-template-columns: 1fr; }
+  }
+</style>
+<script>
+(function () {
+  try {
+    var t = new URLSearchParams(location.search).get('theme');
+    if (t) document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {}
+})();
+</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="brand-mark">W</div>
+    <div>
+      <h1>Workbench · 分层架构与数据交互设计稿</h1>
+      <div class="sub">Clean / Hexagonal 四层边界 · MVI 纯 Reducer · 三快照 merge3 · 强类型契约 · 多窗口 Session 隔离 · 2026-12-31</div>
+    </div>
+    <span class="pill ok" style="margin-left:6px">✓ Phase 0–3 已落地实施并全量验证</span>
+  </div>
+  <nav class="nav">
+    <a href="#sec-audit">现状审计</a>
+    <a href="#sec-layers">四层架构</a>
+    <a href="#sec-mvi">单向数据流</a>
+    <a href="#sec-race">保存竞态模拟</a>
+    <a href="#sec-merge">三方合并 merge3</a>
+    <a href="#sec-contract">数据契约</a>
+    <a href="#sec-windows">多窗口隔离</a>
+    <a href="#sec-roadmap">迁移与守护</a>
+    <button class="btn sm" id="btnTheme" type="button">切换白肤 Porcelain</button>
+    <a class="btn sm" href="../architecture/layered-architecture-and-data-flow-design.md">主设计文档 .md</a>
+  </nav>
+</header>
+
+<main>
+  <!-- HERO -->
+  <section class="doc-sec" id="sec-top">
+    <div class="grid-4">
+      <div class="kpi"><div class="num ok">4 + 1</div><div class="lbl">四层内核 + 独立 Wire 契约层</div><div class="sub">Domain / Application / Infrastructure / Presentation，契约由 <code>wb-protocol</code> 承载，Cargo 依赖图编译期强制</div></div>
+      <div class="kpi"><div class="num">100%</div><div class="lbl">桌面业务逻辑零 NSH 依赖</div><div class="sub"><code>wb-desktop-core</code> 纯 Rust Reducer 与 Effect；NSH Signal 只在适配层驱动重绘，本地校验/拓扑/合并与 Core 共用 <code>wb-domain</code></div></div>
+      <div class="kpi"><div class="num ok">1 个定理</div><div class="lbl">base = sent_snapshot · Clean ⇔ local == base</div><div class="sub">根治在途打字被回调清脏（<code>workflow_studio.rs:903</code>）与 applySpec 覆盖在途编辑（<code>:2231</code>）</div></div>
+      <div class="kpi"><div class="num">merge3</div><div class="lbl">base / local / remote 字段级三方合并</div><div class="sub">双方新增节点永不互删；字段冲突显式列出由用户裁决，替代「只改 base_version 就重试」的静默误删</div></div>
+    </div>
+  </section>
+
+  <!-- AUDIT -->
+  <section class="doc-sec" id="sec-audit">
+    <div class="sec-kicker">Section 00 · Current-State Coupling Audit</div>
+    <h2 class="sec-title">现状体检：文件分开了，但 UI / 逻辑 / 数据职责没有分开</h2>
+    <p class="sec-desc">功能闭环与底层测试健全，但架构上存在 7 类系统性耦合。点击下表任意一行，可直接跳转到目标架构中负责根治它的层与改造方案。</p>
+    <div class="grid-4" style="margin-bottom:14px">
+      <div class="kpi"><div class="num warn">2681 / 2668</div><div class="lbl">状态文件 / 视图文件行数</div><div class="sub"><code>state/workflow_studio.rs</code> 与 <code>views/workflow_studio.rs</code> 双双超重</div></div>
+      <div class="kpi"><div class="num bad">20+</div><div class="lbl">View 内直接 sig.set(...)</div><div class="sub">另在 View 闭包内直接执行 <code>compute_local_diff</code>（:2467 等 3 处）</div></div>
+      <div class="kpi"><div class="num bad">4 种 / 42 处</div><div class="lbl">同名事件 payload 数 / 手写状态 patch 数</div><div class="sub"><code>task_done</code> 四种形状；<code>patch_task("status")</code> 散落引擎与监督器</div></div>
+      <div class="kpi"><div class="num bad">split_once(':')</div><div class="lbl">字符串前缀解析错误码</div><div class="sub">未命中一律 <code>INTERNAL_ERROR</code> 且 <code>retryable=true</code>；<code>nd</code> 把缺失字段吞成 ""</div></div>
+    </div>
+    <div class="card" style="padding:0;overflow:hidden">
+      <table>
+        <thead><tr><th style="width:150px">编号</th><th style="width:320px">代码实证位置</th><th>耦合方式</th><th>直接导致的缺陷</th><th style="width:130px">根治落点</th></tr></thead>
+        <tbody>
+          <tr class="clickable" data-goto-layer="app-desktop">
+            <td><b class="acc-t">C-01</b> 巨型状态</td>
+            <td class="mono" style="font-size:11px">state/workflow_studio.rs:1-2681<br/>state/mod.rs (951 行全局 Store)</td>
+            <td>一个 <code>impl Store</code> 混合 Signal 定义、json! 拼包、业务规则、异步回调副作用、撤销栈与 Toast</td>
+            <td>saveDraft 回调无条件清 dirty（:903）丢在途输入；applySpec 回调 <code>sw.nodes.set</code>（:2231）覆盖画布；多个 RPC 共用一个 busy</td>
+            <td><span class="pill">Application · Reducer</span></td>
+          </tr>
+          <tr class="clickable" data-goto-layer="pres">
+            <td><b class="acc-t">C-02</b> View 越界</td>
+            <td class="mono" style="font-size:11px">views/workflow_studio.rs:336,1054,1335<br/>:2467,2577,2588 · context_panel.rs:358</td>
+            <td>View 直接 <code>.set()</code> 改业务状态、跑领域 diff、算小地图坐标、串调多个 Store 方法</td>
+            <td>同一操作在按钮/快捷键/端口点击各写一遍；规则无法集中测试；<code>studio_banner</code> 用中文 <code>contains("草稿冲突")</code> 决定按钮</td>
+            <td><span class="pill">Presentation 纯化</span></td>
+          </tr>
+          <tr class="clickable" data-goto-layer="app-core">
+            <td><b class="acc-t">C-03</b> 层间倒置</td>
+            <td class="mono" style="font-size:11px">server.rs:570-660, 1200-1213<br/>store.rs:1156 transact_workflow_graph</td>
+            <td>RPC arm 里写业务事务编排；SQL 事务里做 no-op 判定和 ready/running 状态迁移</td>
+            <td>状态写入散落 42 处 <code>patch_task(status)</code>，出现父状态 done 但图内还有 pending 节点的矛盾</td>
+            <td><span class="pill">Application + Domain</span></td>
+          </tr>
+          <tr class="clickable" data-goto-layer="wire">
+            <td><b class="acc-t">C-04</b> 弱契约吞错</td>
+            <td class="mono" style="font-size:11px">types.rs:5-11 (nd)<br/>merge_workflow_nodes → Vec&lt;Value&gt;</td>
+            <td>json! 动态拼键 + 客户端 <code>null_to_default</code> 吞掉 null/缺失；三套 Node 结构手写互转</td>
+            <td>拼错键名编译不报错、客户端拿到 <code>id=""</code> 卡片；<code>TemplateInput</code> 未进 <code>system.schemas</code></td>
+            <td><span class="pill violet">wb-protocol DTO</span></td>
+          </tr>
+          <tr class="clickable" data-goto-layer="wire">
+            <td><b class="acc-t">C-05</b> 错误弱类型</td>
+            <td class="mono" style="font-size:11px">store.rs:1568-1581 map_anyhow_err<br/>RpcError::internal</td>
+            <td>靠字符串 <code>split_once(':')</code> 还原错误码；<code>internal</code> 固定 <code>retryable=true</code></td>
+            <td>漏前缀或消息含冒号即误判为「内部可重试错误」，远程客户端可能对非法参数自动重试</td>
+            <td><span class="pill violet">DomainError 契约</span></td>
+          </tr>
+          <tr class="clickable" data-goto-layer="infra-core">
+            <td><b class="acc-t">C-06</b> 事件无信封</td>
+            <td class="mono" style="font-size:11px">supervisor.rs:506, :1213<br/>workflow.rs:919 · update_task_status</td>
+            <td>同一 <code>task_done</code> 四种 payload；业务代码手拼 <code>append_event</code> 且各自记得 commit 后广播</td>
+            <td>下游时间线取 summary 落空；任何一处漏写 commit 后 publish 就状态变了但 UI 不刷新</td>
+            <td><span class="pill">Infra · UoW Outbox</span></td>
+          </tr>
+          <tr class="clickable" data-goto-layer="pres">
+            <td><b class="acc-t">C-07</b> 无 Session 边界</td>
+            <td class="mono" style="font-size:11px">shell.rs:153 all_modals · :513 独立窗口<br/>ambient.rs:2038 KeyScope::Window</td>
+            <td>全局唯一 Store 与全局 ModalHost；快捷键默认窗口级却只挂在主窗口；rebase 只改 base 不改本地</td>
+            <td>主窗口与独立窗口互相覆盖草稿；独立窗口弹窗飞到主窗口、快捷键失效；对齐重试误删他人新增节点</td>
+            <td><span class="pill">SessionRegistry</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- LAYERS -->
+  <section class="doc-sec" id="sec-layers">
+    <div class="sec-kicker">Section 01 · Clean / Hexagonal Architecture &amp; Cargo Boundaries</div>
+    <h2 class="sec-title">交互式四层架构与 Cargo Crate 边界浏览器</h2>
+    <p class="sec-desc">左侧点击任意一层或边界（也可切换查看 Cargo Crate 依赖图），右侧查看该层的严格职责、禁止事项、允许/禁止依赖、现状证据与 Before / After 代码对比。</p>
+    <div class="explorer">
+      <div>
+        <div class="seg" style="margin-bottom:10px;width:100%;display:flex">
+          <button type="button" id="expTabLayers" class="active" style="flex:1">四层职责栈</button>
+          <button type="button" id="expTabCrates" style="flex:1">Cargo Crate 依赖图</button>
+        </div>
+        <div id="layerStack">
+          <div class="layer-card" data-layer="pres">
+            <div class="lc-head"><div class="lc-title"><span class="pill">L4</span> Presentation · 表现层</div><span class="pill muted">只读 VM + dispatch</span></div>
+            <div class="lc-desc">NSH View / Painter / ModalHost / 快捷键 · wb CLI 输出 · Tern 视图</div>
+            <div class="lc-tags"><code>views/*.rs</code><code>StudioViewModel</code><code>dispatch(Intent)</code></div>
+          </div>
+          <div class="layer-arrow"><span class="dep-ok">↓ 只传强类型 Intent</span><span>·</span><span class="dep-no">✕ 禁止 View .set() 业务 Signal / 跑 diff</span></div>
+          <div class="layer-card" data-layer="app-desktop">
+            <div class="lc-head"><div class="lc-title"><span class="pill" style="background:color-mix(in srgb,var(--cyan) 16%,transparent);color:var(--cyan)">L3 · Desktop</span> Application · 桌面用例与状态机</div><span class="pill muted">纯 Rust</span></div>
+            <div class="lc-desc"><code>wb-desktop-core</code>：StudioSession Reducer、SessionRegistry、EffectRunner、ViewModel Mapper、Port trait</div>
+            <div class="lc-tags"><code>reduce(state, event)</code><code>Vec&lt;Effect&gt;</code><code>RpcGateway</code><code>merge3 调用</code></div>
+          </div>
+          <div class="layer-card" data-layer="app-core">
+            <div class="lc-head"><div class="lc-title"><span class="pill" style="background:color-mix(in srgb,var(--violet) 16%,transparent);color:var(--violet)">L3 · Core</span> Application · 服务端用例与端口</div><span class="pill muted">定义 Port</span></div>
+            <div class="lc-desc"><code>wb-application</code>：TemplateAppService、InstanceGraphAppService、Repo/UnitOfWork/Outbox/EngineControl trait</div>
+            <div class="lc-tags"><code>uow.run(...)</code><code>AppService</code><code>ActorContext 策略</code><code>Port traits</code></div>
+          </div>
+          <div class="layer-arrow"><span class="dep-ok">↓ 只调用纯函数 / 实现 Port 接口</span><span>·</span><span class="dep-no">✕ Application 不知道 SQLite / NSH 存在</span></div>
+          <div class="layer-card" data-layer="domain">
+            <div class="lc-head"><div class="lc-title"><span class="pill ok">L2</span> Domain · 纯领域内核（共享 crate）</div><span class="pill ok">wb-domain</span></div>
+            <div class="lc-desc">聚合与值对象、DAG/预检/插值/apply 规划、<code>merge3</code>、<code>derive_workflow_status</code>、状态转移表、<code>DomainError</code></div>
+            <div class="lc-tags"><code>零 tokio</code><code>零 rusqlite</code><code>零 nsh</code><code>桌面与 Core 同一份规则</code></div>
+          </div>
+          <div class="layer-arrow"><span class="dep-ok">↑ 依赖倒置：Infrastructure 实现 Application 定义的 Port</span></div>
+          <div class="layer-card" data-layer="infra-core">
+            <div class="lc-head"><div class="lc-title"><span class="pill warn">L1 · Core</span> Infrastructure · 服务端基础设施</div><span class="pill muted">wb-infrastructure</span></div>
+            <div class="lc-desc">SQLite Repo 实现、<code>SqliteUnitOfWork</code>（commit 后统一广播 Outbox）、幂等表仓储、子进程/移动验证适配器</div>
+            <div class="lc-tags"><code>rusqlite</code><code>tokio</code><code>Outbox 原子广播</code><code>Idempotency 表</code></div>
+          </div>
+          <div class="layer-card" data-layer="infra-desktop">
+            <div class="lc-head"><div class="lc-title"><span class="pill warn">L1 · Desktop</span> Infrastructure · 桌面适配器</div><span class="pill muted">apps/desktop 薄壳</span></div>
+            <div class="lc-desc"><code>NshSignalBinding</code>（把不可变 VM 快照映射到 NSH Signal）、<code>RpcGateway</code>（UDS / TLS WSS+DPoP）、<code>Scheduler</code> 定时器</div>
+            <div class="lc-tags"><code>唯一允许碰 Signal.set 的地方</code><code>UDS / WSS</code><code>set_interval</code></div>
+          </div>
+          <div class="io-ban" style="margin-top:12px">
+            <div style="flex:1"><b class="bad-t">横切契约边界 · 禁止把 serde_json::Value 当层间通用数据传来传去</b><br/><span class="muted">Domain Model / Wire DTO（wb-protocol）/ ViewModel 三种类型各司其职，边界显式 From/Into 转换，全部导出 JsonSchema</span></div>
+            <button type="button" class="btn sm primary" data-layer-btn="wire">查看契约层 →</button>
+          </div>
+        </div>
+
+        <div id="crateGraphBox" style="display:none">
+          <div class="card well" style="padding:10px">
+            <svg viewBox="0 0 520 492" style="width:100%;height:auto;display:block" id="crateSvg"></svg>
+          </div>
+          <div class="card mt12" style="font-size:12px;color:var(--text2)">
+            <b>为什么用 Cargo crate 拆边界而不是只建文件夹？</b><br/>
+            现在 <code>wb-server</code> 与 <code>apps/desktop</code> 各自是单 crate、模块全 <code>pub</code>，<code>views</code> 能直接调 <code>store.db</code>。拆成独立 crate 后，<code>wb-domain</code> 与 <code>wb-desktop-core</code> 的 <code>Cargo.toml</code> 里根本没有 <code>nsh-core</code>、<code>rusqlite</code>、<code>tokio</code>，任何越界 import 直接<b>编译失败</b>。过渡期也可先建 <code>src/core/</code> 目录配合守护脚本静态检查。
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="layerDetail" style="min-height:640px"></div>
+    </div>
+  </section>
+
+  <!-- MVI -->
+  <section class="doc-sec" id="sec-mvi">
+    <div class="sec-kicker">Section 02 · Unidirectional Data Flow (MVI)</div>
+    <h2 class="sec-title">桌面端单向数据流：Intent → 纯 Reducer → 不可变 State + Effect → Event 回流</h2>
+    <p class="sec-desc">核心规则：<b>所有会改变业务状态的路径只经过唯一 reduce(state, event) -&gt; (state, Vec&lt;Effect&gt;)</b>。闭包回调不再直接改 Signal，而是把结果包装成强类型 <code>StudioEvent</code> 投递回队列，由 Reducer 按状态机裁决。点击图中节点查看职责。</p>
+    <div class="card well" style="padding:12px">
+      <svg class="mvi-svg" viewBox="0 0 1440 456" id="mviSvg">
+        <defs>
+          <marker id="arrAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+          <marker id="arrOk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--ok)"/></marker>
+          <marker id="arrWarn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--warn)"/></marker>
+        </defs>
+        <!-- Nodes -->
+        <g class="mvi-node" data-mvi="view">
+          <rect x="20" y="70" width="210" height="112" rx="12" fill="var(--card)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="125" y="96" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700">Presentation · View</text>
+          <text x="125" y="120" text-anchor="middle" fill="var(--text2)" font-size="11.5">NSH 组件 / 画布 Painter / 快捷键</text>
+          <text x="125" y="142" text-anchor="middle" fill="var(--ok)" font-size="11">✓ 读 ViewModel 渲染</text>
+          <text x="125" y="162" text-anchor="middle" fill="var(--accent-soft)" font-size="11.5" font-family="SF Mono, monospace">dispatch(StudioIntent)</text>
+        </g>
+        <g class="mvi-node" data-mvi="intent">
+          <rect x="290" y="70" width="205" height="112" rx="12" fill="var(--card)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="392" y="96" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700">StudioIntent 枚举</text>
+          <text x="392" y="120" text-anchor="middle" fill="var(--text2)" font-size="11.5">AddNode / EditNodeField /</text>
+          <text x="392" y="138" text-anchor="middle" fill="var(--text2)" font-size="11.5">SaveDraft / Publish / RebaseAndMerge</text>
+          <text x="392" y="162" text-anchor="middle" fill="var(--muted)" font-size="10.5">强类型参数，非 patch JSON</text>
+        </g>
+        <g class="mvi-node" data-mvi="reducer">
+          <rect x="555" y="40" width="330" height="172" rx="14" fill="color-mix(in srgb, var(--accent) 10%, var(--card))" stroke="var(--accent)" stroke-width="2"/>
+          <text x="720" y="70" text-anchor="middle" fill="var(--accent-soft)" font-size="15" font-weight="800">纯函数 reduce(state, event)</text>
+          <text x="720" y="94" text-anchor="middle" fill="var(--text)" font-size="11.5">(&amp;StudioSessionState, StudioEvent)</text>
+          <text x="720" y="113" text-anchor="middle" fill="var(--text)" font-size="11.5">  -&gt; (StudioSessionState, Vec&lt;Effect&gt;)</text>
+          <text x="720" y="140" text-anchor="middle" fill="var(--ok)" font-size="11.5">✓ 唯一允许改 StudioSession 状态的函数</text>
+          <text x="720" y="161" text-anchor="middle" fill="var(--ok)" font-size="11.5">✓ 内部调用 wb-domain 纯函数（merge3 / 校验）</text>
+          <text x="720" y="186" text-anchor="middle" fill="var(--muted)" font-size="11">零 IO · 零 SystemTime::now() · 零 NSH Signal · 可穷举测试</text>
+        </g>
+        <g class="mvi-node" data-mvi="vm">
+          <rect x="945" y="70" width="220" height="112" rx="12" fill="var(--card)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="1055" y="96" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700">ViewModel Mapper</text>
+          <text x="1055" y="120" text-anchor="middle" fill="var(--text2)" font-size="11.5">State → StudioViewModel（纯函数）</text>
+          <text x="1055" y="140" text-anchor="middle" fill="var(--text2)" font-size="11">预格式化文案 / tone / 坐标 / 按钮布尔</text>
+          <text x="1055" y="162" text-anchor="middle" fill="var(--accent-soft)" font-size="11">BannerKind enum 替代中文 contains</text>
+        </g>
+        <g class="mvi-node" data-mvi="binding">
+          <rect x="1220" y="70" width="200" height="112" rx="12" fill="var(--card)" stroke="var(--warn)" stroke-width="1.5"/>
+          <text x="1320" y="96" text-anchor="middle" fill="var(--text)" font-size="13.5" font-weight="700">NshSignalBinding 适配器</text>
+          <text x="1320" y="120" text-anchor="middle" fill="var(--text2)" font-size="11.5">对比前后 VM，把变化字段 .set()</text>
+          <text x="1320" y="140" text-anchor="middle" fill="var(--text2)" font-size="11">到 NSH Signal 驱动局部重绘</text>
+          <text x="1320" y="162" text-anchor="middle" fill="var(--warn)" font-size="11">唯一允许 Signal.set 的位置</text>
+        </g>
+        <g class="mvi-node" data-mvi="effect">
+          <rect x="555" y="290" width="330" height="112" rx="12" fill="var(--card)" stroke="var(--warn)" stroke-width="1.5"/>
+          <text x="720" y="316" text-anchor="middle" fill="var(--warn)" font-size="14" font-weight="700">Vec&lt;Effect&gt; · 副作用描述值</text>
+          <text x="720" y="340" text-anchor="middle" fill="var(--text2)" font-size="11.5">RpcCall(SaveDraftReq) / ScheduleAutosave(ms)</text>
+          <text x="720" y="359" text-anchor="middle" fill="var(--text2)" font-size="11.5">OpenModal(ModalVm) / ShowToast(UiError)</text>
+          <text x="720" y="383" text-anchor="middle" fill="var(--muted)" font-size="10.5">Reducer 只「声明」做什么，不亲自执行 IO</text>
+        </g>
+        <g class="mvi-node" data-mvi="runner">
+          <rect x="945" y="290" width="475" height="112" rx="12" fill="var(--card)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="1182" y="316" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700">EffectRunner（Application 边界执行器）</text>
+          <text x="1182" y="340" text-anchor="middle" fill="var(--text2)" font-size="11.5">持有 RpcGateway / Scheduler / Clock Port 实现，执行 Effect</text>
+          <text x="1182" y="360" text-anchor="middle" fill="var(--accent-soft)" font-size="11.5" font-family="SF Mono, monospace">RpcGateway.call(req).await → 包装为 DraftSaveCompleted{sent_local_rev,...}</text>
+          <text x="1182" y="383" text-anchor="middle" fill="var(--ok)" font-size="11">✓ 完成后绝不直接改状态，只 dispatch 一个 Event 回 reduce</text>
+        </g>
+        <!-- Arrows top -->
+        <line x1="230" y1="126" x2="286" y2="126" stroke="var(--accent)" stroke-width="2" marker-end="url(#arrAcc)"/>
+        <text x="258" y="116" text-anchor="middle" fill="var(--accent-soft)" font-size="11">①</text>
+        <line x1="495" y1="126" x2="551" y2="126" stroke="var(--accent)" stroke-width="2" marker-end="url(#arrAcc)"/>
+        <text x="523" y="116" text-anchor="middle" fill="var(--accent-soft)" font-size="11">②</text>
+        <line x1="885" y1="126" x2="941" y2="126" stroke="var(--ok)" stroke-width="2" marker-end="url(#arrOk)"/>
+        <text x="913" y="116" text-anchor="middle" fill="var(--ok)" font-size="11">③</text>
+        <line x1="1165" y1="126" x2="1216" y2="126" stroke="var(--ok)" stroke-width="2" marker-end="url(#arrOk)"/>
+        <text x="1190" y="116" text-anchor="middle" fill="var(--ok)" font-size="11">④</text>
+        <path d="M1320 182 L1320 240 L125 240 L125 186" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="5 4"/>
+        <text x="720" y="233" text-anchor="middle" fill="var(--muted)" font-size="11">渲染刷新（单向向下，不回流业务状态）</text>
+        <!-- Arrows bottom -->
+        <line x1="720" y1="212" x2="720" y2="286" stroke="var(--warn)" stroke-width="2" marker-end="url(#arrWarn)"/>
+        <text x="800" y="255" text-anchor="middle" fill="var(--warn)" font-size="11">⑤ 产出 Effect 列表</text>
+        <line x1="885" y1="346" x2="941" y2="346" stroke="var(--warn)" stroke-width="2" marker-end="url(#arrWarn)"/>
+        <path d="M1182 402 L1182 418 L524 418 L524 196 L551 196" fill="none" stroke="var(--accent)" stroke-width="2" marker-end="url(#arrAcc)"/>
+        <text x="850" y="441" text-anchor="middle" fill="var(--accent-soft)" font-size="11">⑥ 副作用结果包装为强类型 StudioEvent 重新进入 reduce（携带 sent_local_rev / sent_snapshot 上下文）</text>
+      </svg>
+      <div class="card mt12" id="mviDetail" style="padding:12px 14px"></div>
+    </div>
+    <div class="grid-4 mt12">
+      <div class="card"><b class="acc-t">① Intent 与 Event 分离或统一枚举</b><div class="text2 mt8" style="font-size:12px">外部用户意图用 <code>StudioIntent</code>（如 <code>PublishTemplate{note, expected_head}</code>），副作用回流与时钟用 <code>StudioEvent</code>（如 <code>DraftSaveCompleted{sent_local_rev, result}</code>、<code>AutosaveTick</code>、<code>RemoteGraphPushed</code>），统一经 <code>StudioEvent::Intent(...)</code> 进入同一队列串行处理，消除并发闭包交错。</div></div>
+      <div class="card"><b class="acc-t">② 撤销栈内聚进 Reducer</b><div class="text2 mt8" style="font-size:12px">只有领域变更类 Intent 生成 undo 快照；<code>EditNodeField</code> 由 Reducer 内部按 1s 窗口合并连续击键，View 不再手动 push undo。撤销回到基准快照时，<code>local == base</code> 自动判为 Clean。</div></div>
+      <div class="card"><b class="acc-t">③ busy 按操作维度计数</b><div class="text2 mt8" style="font-size:12px">废弃全局唯一 <code>busy</code> 布尔。State 记录 <code>pending_ops: BTreeSet&lt;OpKind&gt;</code> 或在途请求表，保存草稿、预检、拉取模板列表互不阻塞；ViewModel 分别暴露 <code>saving_draft</code>、<code>running_preflight</code> 布尔给按钮禁用态。</div></div>
+      <div class="card"><b class="acc-t">④ NSH 局部更新性能不丢</b><div class="text2 mt8" style="font-size:12px">Reducer 每次产出不可变 <code>Arc&lt;State&gt;</code>（内部大字段用 <code>Arc</code> 共享免深拷贝），Mapper 只生成 ViewModel；适配层对比新旧 VM 字段，<b>只有变化的 Signal 才 .set()</b>，保留 NSH 细粒度重绘与 60/120fps 动画。</div></div>
+    </div>
+  </section>
+
+  <!-- RACE SIMULATOR -->
+  <section class="doc-sec" id="sec-race">
+    <div class="sec-kicker">Section 03 · Concurrency Simulator A · Save State Machine</div>
+    <h2 class="sec-title">模拟对比器 A：慢网络在途保存竞态（打字被旧回调吞掉 vs 状态机自动补发）</h2>
+    <p class="sec-desc">两侧共享同一组用户动作与网络投递时机。旧模式复刻 <code>state/workflow_studio.rs:903-905</code> 回调无条件 <code>draft_dirty.set(false)</code>；目标模式执行 <code>base = sent_snapshot</code>、<code>Clean ⇔ (local == base 且无在途)</code>，未同步部分自动补发保存请求。</p>
+    <div class="card">
+      <div class="sim-toolbar">
+        <div class="grp">
+          <button type="button" class="btn primary" id="racePlayBtn">▶ 一键演示「在途打字丢失」</button>
+          <button type="button" class="btn" id="raceNextBtn">单步推进演示</button>
+          <button type="button" class="btn" id="raceResetBtn">重置</button>
+        </div>
+        <div class="grp">
+          <span class="muted" style="font-size:11.5px">自由操作两侧：</span>
+          <button type="button" class="btn sm warn" data-race-act="type">⌨ 模拟用户打字</button>
+          <button type="button" class="btn sm" data-race-act="save">💾 手动点保存</button>
+          <button type="button" class="btn sm ok" data-race-act="ackFirst">📨 投递最早 Ack</button>
+          <button type="button" class="btn sm ok" data-race-act="ackLast">🔀 乱序投递最新 Ack</button>
+          <button type="button" class="btn sm" data-race-act="remoteEdit">🌐 另一窗口改了线上草稿</button>
+        </div>
+      </div>
+      <div class="sim-grid">
+        <div class="sim-panel bad" id="raceLegacyPanel"></div>
+        <div class="sim-panel good" id="raceNewPanel"></div>
+      </div>
+      <div class="card well mt12" id="raceNarration" style="padding:10px 14px;font-size:12.5px"></div>
+    </div>
+  </section>
+
+  <!-- MERGE3 SIMULATOR -->
+  <section class="doc-sec" id="sec-merge">
+    <div class="sec-kicker">Section 04 · Concurrency Simulator B · Three-Way Merge</div>
+    <h2 class="sec-title">模拟对比器 B：多窗口 / 多端并发编辑 —— 误删节点 vs merge3 三方合并</h2>
+    <p class="sec-desc">场景：甲（主窗口）与乙（独立窗口）同时基于线上模板 v1 编辑。乙先发布上线 v2；甲基于本地 v1 基准保存触发 CAS 冲突。对比「旧 rebase 只改基准版本后重试 / 强制覆盖」与 <code>merge3(base, local, remote)</code> 的结果。</p>
+    <div class="card">
+      <div class="sim-toolbar">
+        <div class="grp">
+          <span class="muted" style="font-size:11.5px">预设场景：</span>
+          <button type="button" class="btn sm primary" data-m3-preset="addBoth">① 乙加 X、甲加 Y（检验互不误删）</button>
+          <button type="button" class="btn sm warn" data-m3-preset="sameField">② 双方改同一字段不同值（检验冲突显式化）</button>
+          <button type="button" class="btn sm" data-m3-preset="deleteEdit">③ 甲删节点、乙改该节点（删除 vs 修改）</button>
+        </div>
+        <div class="grp">
+          <div class="seg" id="m3StrategySeg">
+            <button type="button" data-m3-strat="rebase">旧：对齐版本号重试（丢 X）</button>
+            <button type="button" data-m3-strat="force">旧：强制本地覆盖</button>
+            <button type="button" class="active" data-m3-strat="merge3">目标：merge3 三方合并</button>
+          </div>
+          <button type="button" class="btn sm" data-m3-act="reset">重置场景①</button>
+        </div>
+      </div>
+      <div class="sim-toolbar" style="margin-bottom:10px">
+        <div class="grp">
+          <span class="pill" style="background:color-mix(in srgb,var(--accent) 15%,transparent)">窗口甲（Local 本地画布）</span>
+          <button type="button" class="btn sm" data-m3-act="localAdd">甲：新增节点 Y(归档)</button>
+          <button type="button" class="btn sm" data-m3-act="localEditTimeout">甲：B.timeoutSec 改为 30</button>
+          <button type="button" class="btn sm" data-m3-act="localEditTitle">甲：A.title 改为「构建 Release」</button>
+          <button type="button" class="btn sm" data-m3-act="localDelB">甲：删除节点 B</button>
+        </div>
+        <div class="grp">
+          <span class="pill" style="background:color-mix(in srgb,var(--cyan) 16%,transparent);color:var(--cyan)">窗口乙（Remote 服务端线上）</span>
+          <button type="button" class="btn sm" data-m3-act="remoteAddX">乙：新增节点 X(打包) 并上线</button>
+          <button type="button" class="btn sm" data-m3-act="remoteEditTimeout">乙：B.timeoutSec 改为 120 并上线</button>
+          <button type="button" class="btn sm" data-m3-act="remoteEditTitle">乙：A.title 改为「构建 iOS」并上线</button>
+          <button type="button" class="btn sm ok" id="m3ApplyBtn">甲：应用/保存到线上</button>
+        </div>
+      </div>
+      <div class="grid-3" style="grid-template-columns: 1fr 1fr 1fr" id="m3Columns"></div>
+      <div class="grid-2 mt12" id="m3ResultGrid" style="align-items:start"></div>
+    </div>
+  </section>
+
+  <!-- CONTRACTS -->
+  <section class="doc-sec" id="sec-contract">
+    <div class="sec-kicker">Section 05 · Data Interaction Contracts (DTO / Patch / Error / Event)</div>
+    <h2 class="sec-title">跨进程数据交互契约：强类型 DTO、三态 Patch、DomainError 与统一事件信封</h2>
+    <p class="sec-desc">原则：<b>Domain Model、Wire DTO、ViewModel 三者分离</b>，层间显式 <code>From/Into</code> 映射，<code>serde_json::Value</code> 只出现在最终 JSON-RPC 序列化出口。下面四组契约均可交互验证。</p>
+
+    <div class="grid-2">
+      <!-- Patch 3-state -->
+      <div class="card">
+        <div class="sim-head"><b style="font-size:14px">① Patch 三态语义：Keep / Set / Clear</b><span class="pill">FieldPatch&lt;T&gt; / double_option</span></div>
+        <p class="muted mt8" style="font-size:12px;margin-bottom:10px">解决 <code>Option&lt;T&gt;</code> 只有两态导致「没传 vs 传 null 清空」分不清、<code>timeoutSec</code> 留空清不回默认的问题。</p>
+        <div class="seg" id="patchSeg" style="width:100%;display:flex">
+          <button type="button" class="active" data-patch="keep" style="flex:1">Keep · 不修改</button>
+          <button type="button" data-patch="set" style="flex:1">Set · 设为 120</button>
+          <button type="button" data-patch="clear" style="flex:1">Clear · 清回默认(None)</button>
+        </div>
+        <div class="code-pair mt12">
+          <div class="code-box"><div class="cb-head"><span>Wire JSON（EditNodePatch）</span><span class="mono" id="patchJsonTag">omit field</span></div><pre id="patchJson"></pre></div>
+          <div class="code-box ok"><div class="cb-head"><span>服务端 Domain 应用结果</span><span class="mono">初始 timeoutSec = 60</span></div><pre id="patchResult"></pre></div>
+        </div>
+        <div class="verdict warn mt12" id="patchNote"></div>
+      </div>
+
+      <!-- DomainError -->
+      <div class="card">
+        <div class="sim-head"><b style="font-size:14px">② 错误契约：强类型 DomainError vs 字符串前缀解析</b><span class="pill bad">现状 retryable 默认 true 危险</span></div>
+        <div class="grp mt8" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+          <button type="button" class="btn sm active" data-err="conflict">版本冲突</button>
+          <button type="button" class="btn sm" data-err="validation">参数非法</button>
+          <button type="button" class="btn sm" data-err="busy">SQLite Busy 暂态</button>
+          <button type="button" class="btn sm" data-err="internal">未预期内部错误</button>
+        </div>
+        <div class="code-pair" style="grid-template-columns: 1fr 1.15fr">
+          <div class="code-box bad"><div class="cb-head"><span>现状 map_anyhow_err</span><span>split_once(':')</span></div><pre id="errLegacy"></pre></div>
+          <div class="code-box ok"><div class="cb-head"><span>目标 JSON-RPC Error</span><span>结构化 details</span></div><pre id="errNew"></pre></div>
+        </div>
+        <div class="verdict mt12" id="errRecovery"></div>
+      </div>
+
+      <!-- Event Envelope -->
+      <div class="card">
+        <div class="sim-head"><b style="font-size:14px">③ 统一事件信封 + 事务性 Outbox（修复 task_done 四种 payload）</b><span class="pill violet">EventEnvelope v1</span></div>
+        <table class="mt8" style="font-size:11.5px">
+          <thead><tr><th>代码位置</th><th>现在 "task_done" 发出的 payload</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">supervisor.rs:506</td><td class="mono"><code>{treeHash, summary}</code></td></tr>
+            <tr><td class="mono">supervisor.rs:1213</td><td class="mono"><code>{summary, verificationKind, ...}</code></td></tr>
+            <tr><td class="mono">workflow.rs:919</td><td class="mono"><code>{summary, graphVersion}</code></td></tr>
+            <tr><td class="mono">update_task_status</td><td class="mono">直接塞整份 <code>TaskRecord</code> JSON</td></tr>
+          </tbody>
+        </table>
+        <div class="code-box ok mt12"><div class="cb-head"><span>统一 EventEnvelope（固定 TaskDonePayload + schemaVersion）</span><span class="pill ok">schemaVersion: 1</span></div><pre id="eventJson"></pre></div>
+        <div class="verdict ok mt12" style="font-size:11.5px"><b>Outbox 原子一致保证</b>：业务只把 <code>DomainEvent</code> 推进事务上下文 <code>events</code>；<code>UnitOfWork.run</code> 在同一 SQLite 事务内写聚合表 + 幂等表 + <code>events</code> outbox 行；<b>commit 成功后由基础设施统一调 <code>hub.publish_event</code></b>。漏发事件在机制上不可能发生，崩溃重启后 outbox 未派发项可补偿重投。</div>
+      </div>
+
+      <!-- derive_workflow_status -->
+      <div class="card">
+        <div class="sim-head"><b style="font-size:14px">④ 父任务状态唯一派生实验台（替代 42 处手写 patch_task）</b><span class="pill ok">纯函数</span></div>
+        <p class="muted mt8" style="font-size:12px;margin-bottom:10px">固定总节点数 = 4（其余节点均为 done/skipped）。调整剩余事实，实时观察 <code>derive_workflow_status</code> 输出——<b>只要有 pending 节点，父状态绝不可能为 done</b>。</p>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">pending 节点数</span><div class="seg" id="dvPending"><button data-v="0">0</button><button data-v="1" class="active">1</button><button data-v="2">2</button></div></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">running 节点数</span><div class="seg" id="dvRunning"><button data-v="0" class="active">0</button><button data-v="1">1</button></div></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">未决门禁 open_gates</span><div class="seg" id="dvGates"><button data-v="0" class="active">0</button><button data-v="1">1</button></div></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="text2" style="font-size:12px">其它执行事实</span><div class="seg" id="dvFlags">
+            <button data-flag="loopRunning" class="active">loopRunning</button>
+            <button data-flag="failure">failure</button>
+            <button data-flag="cancel">cancel</button>
+            <button data-flag="paused">pausedByUser</button>
+          </div></div>
+        </div>
+        <div class="verdict mt12" id="dvResult"></div>
+        <div class="mono mt8 muted" style="font-size:10.5px">优先级：cancel → failure → open_gate &gt; 0 → 全部 done/skipped 且无执行中(active=0) → done → paused → loopRunning ? running : ready</div>
+      </div>
+    </div>
+
+    <!-- DTO & Patch Rust snippet -->
+    <div class="card mt12">
+      <div class="code-pair" style="margin-top:0">
+        <div class="code-box ok"><div class="cb-head"><span>wb-protocol · 强类型 Wire DTO（替代 json! 与 nd）</span><span>JsonSchema 自动导出</span></div><pre>#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GetGraphResp {
+    pub task_id: String,                    // 缺失即 DECODE_ERROR，禁用 nd / default 吞成 ""
+    pub graph_version: i64,
+    pub spec: Option&lt;WorkflowSpecDto&gt;,    // 明确可空才用 Option
+    pub layout: GraphLayoutDto,
+    pub nodes: Vec&lt;NodeViewDto&gt;,           // 强类型结构体，非 Vec&lt;Value&gt;
+    pub server_time_ms: i64,
+}
+
+// 兼容历史 SQLite JSON 的宽容解析单独放 LegacySpecJson（DB 迁移专用），
+// 绝不污染运行时 RPC DTO。TemplateInput 等入参同样 derive JsonSchema 并纳入 system.schemas。</pre></div>
+        <div class="code-box ok"><div class="cb-head"><span>FieldPatch 三态（tag = "op"，自文档化且兼容 double_option）</span><span>清空语义显式化</span></div><pre>#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", tag = "op")]
+pub enum FieldPatch&lt;T&gt; {
+    Keep,                    // JSON: {"op":"keep"}（或不传该字段）
+    Set { value: T },        // JSON: {"op":"set","value":120}
+    Clear,                   // JSON: {"op":"clear"} -> timeout_sec = None
+}
+// Inspector 超时输入框：文本非空且 parse 成功 -&gt; FieldPatch::Set { value: n }
+//                       文本留空         -&gt; FieldPatch::Clear（不再静默忽略导致清不掉）
+// 若采用直觉 JSON 风格，则用 Option&lt;Option&lt;T&gt;&gt; + double_option helper，二选一全协议统一。</pre></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MULTI-WINDOW SESSION -->
+  <section class="doc-sec" id="sec-windows">
+    <div class="sec-kicker">Section 06 · Session Ownership &amp; Multi-Window Isolation</div>
+    <h2 class="sec-title">多窗口与 Session 隔离：弹窗不串窗、快捷键不丢、缓存共享但草稿独立</h2>
+    <p class="sec-desc">把全局单例 Store 拆成三层所有权：<b>SharedQueryCache</b>（跨窗口只读共享投影） / <b>StudioSession</b>（按 <code>SessionId</code> 的文档编辑会话，持有三快照、undo、modals） / <b>WindowUiState</b>（每窗口尺寸、Toast 队列、ModalHost 与窗口级快捷键）。</p>
+    <div class="card">
+      <div class="sim-toolbar">
+        <div class="grp">
+          <button type="button" class="btn sm primary" data-win-act="mainPublish">在主窗口点击「发布模板」</button>
+          <button type="button" class="btn sm primary" data-win-act="detachPublish">在独立窗口点击「发布模板」</button>
+          <button type="button" class="btn sm warn" data-win-act="detachUndo">在独立窗口按 ⌘Z 撤销</button>
+          <button type="button" class="btn sm" data-win-act="detachSelectOther">独立窗口改开另一模板 S_B</button>
+          <button type="button" class="btn sm" data-win-act="clearModal">关闭当前触发窗口弹窗</button>
+        </div>
+        <div class="muted mono" style="font-size:11.5px" id="winRouteInfo"></div>
+      </div>
+      <div class="win-grid" id="winGrid"></div>
+      <div class="card well mt12" style="padding:10px 14px;font-size:12px" id="winExplain"></div>
+      <table class="mt12">
+        <thead><tr><th style="width:210px">状态类别</th><th>包含内容</th><th>归属与共享方式</th><th>生命周期与隔离保证</th></tr></thead>
+        <tbody>
+          <tr><td><b>SharedQueryCache</b></td><td>模板列表摘要、任务 Overview、GitLab 配置、运行态只读投影</td><td>全局一份，按 <code>QueryKey</code> 索引（带 <code>etag/fetchedAt/version</code>），QueryService 去重刷新</td><td>跟随连接生命周期；窗口只读订阅，Session 不私藏列表缓存</td></tr>
+          <tr><td><b>StudioSession</b>（可多个）</td><td><code>base/local/remote</code> 三快照、undo/redo、<code>SyncStatus</code>、选中节点、连线模式、Inspector 草稿、<code>modals</code></td><td><code>SessionRegistry</code> 按 <code>SessionId</code> 管理；同一画布可在多个窗口共享同一 Session（协同视图），也可各自打开不同 Session</td><td>显式打开/关闭；切换目标前 Reducer 判定是否需要保存确认；关闭最后一个窗口不丢未保存确认逻辑</td></tr>
+          <tr><td><b>WindowUiState</b></td><td>窗口尺寸、sidebar 折叠、当前聚焦 SessionId、本窗口 Toast、ModalHost 过滤键 <code>window_id</code></td><td><code>HashMap&lt;WindowId, WindowUiState&gt;</code>；Modal 记录 <code>owner_window_id</code>，各窗口 ModalHost 只渲染属于自己的弹窗</td><td>跟随窗口创建与销毁；快捷键在每个窗口根以 <code>KeyScope::Window</code> 注册，dispatch 携带本窗口聚焦 SessionId</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ROADMAP & GUARDS -->
+  <section class="doc-sec" id="sec-roadmap">
+    <div class="sec-kicker">Section 07 · Strangler-Fig Migration, Guards &amp; Deterministic Verification</div>
+    <h2 class="sec-title">分阶段迁移路线（不大爆炸重写）与自动化架构守护</h2>
+    <p class="sec-desc">绞杀者模式：外部 RPC 名称、JSON 字段名与事件 <code>kind</code> 保持向后兼容，现有 139 个 Rust 测试与 AppKit E2E 全程护航，每阶段独立可提交、独立可验证。</p>
+    <div class="grid-4">
+      <div class="card phase-card">
+        <span class="pill">Phase 0 · 1–2 天</span>
+        <h3 style="margin:8px 0 6px;font-size:14.5px">协议与错误契约加固</h3>
+        <ul class="clean">
+          <li>定义强类型 <code>GetGraphResp</code> / <code>TemplateDto</code> / <code>ApplyGraphReq/Resp</code> 等 DTO 并导出 <code>JsonSchema</code>，替换 handler 内 <code>json!</code> 拼包（保持 JSON 字段名不变）。</li>
+          <li>引入 <code>DomainError</code>/<code>AppError</code> 与结构化 <code>details</code>，替换 <code>split_once(':')</code>；<code>RpcError::internal</code> 默认 <code>retryable=false</code>。</li>
+          <li>引入 <code>FieldPatch</code> / <code>double_option</code> 修 <code>timeoutSec</code> 清空；独立 <code>workflow_idempotency</code> 表（7 天 TTL，不受 100 版快照裁剪影响）。</li>
+        </ul>
+        <div class="verdict ok mt12" style="font-size:11.5px"><b>验收门槛</b>：schema 导出快照更新；所有旧 RPC 测试不改断言通过；错误码与 retryable 单测覆盖。</div>
+      </div>
+      <div class="card phase-card p1">
+        <span class="pill" style="background:color-mix(in srgb,var(--cyan) 16%,transparent);color:var(--cyan)">Phase 1 · 2–3 天</span>
+        <h3 style="margin:8px 0 6px;font-size:14.5px">桌面纯 Rust 内核抽离</h3>
+        <ul class="clean">
+          <li>建 <code>wb-desktop-core</code>（零 NSH 依赖）；<b>桌面与服务端共用 <code>wb-domain</code></b> 的校验/拓扑/merge 纯函数，消除 <code>studio_model.rs</code> 与 <code>workflow_validate.rs</code> 双份规则漂移。</li>
+          <li>实现 <code>StudioSession</code> 三快照 + <code>sent_snapshot</code> 保存状态机 + <code>merge3</code> 替换 <code>studio_rebase_to_latest_server</code>。</li>
+          <li><code>SessionHost</code> + 每窗口 <code>ModalHost</code>（过滤 <code>owner_window_id</code>）+ 独立窗口 <code>KeyScope::Window</code> 快捷键。</li>
+          <li><code>views/workflow_studio.rs</code> 全部 <code>.set()</code>、diff、坐标计算移入 Reducer/Mapper。</li>
+        </ul>
+        <div class="verdict ok mt12" style="font-size:11.5px"><b>直接修复</b>：在途打字丢失、applySpec 覆盖、三方误删 X、独立窗口弹窗错位与快捷键失效。桌面 E2E 全过 + 内核随机测试通过。</div>
+      </div>
+      <div class="card phase-card p2">
+        <span class="pill violet">Phase 2 · 2–3 天</span>
+        <h3 style="margin:8px 0 6px;font-size:14.5px">Core 领域与仓储/用例分层</h3>
+        <ul class="clean">
+          <li>抽 <code>wb-domain</code> 与 <code>wb-application</code>（<code>TemplateAppService</code>、<code>InstanceGraphAppService</code>、Repo/UnitOfWork/EngineControl Port）。</li>
+          <li>从 <code>store.rs</code> 拆出 <code>wb-infrastructure</code> 各 Repo 与 <code>SqliteUnitOfWork</code>（commit 后统一广播 Outbox）。</li>
+          <li>引擎状态迁移统一走 <code>transition</code> + <code>derive_workflow_status</code>，收敛 42 处手写 <code>patch_task</code>；<code>task_done</code> 等事件统一强类型 payload + <code>schemaVersion</code>。</li>
+        </ul>
+        <div class="verdict ok mt12" style="font-size:11.5px"><b>验收门槛</b>：父状态与图内节点状态一致性随机测试；断线重连 Outbox 补偿不丢事件。</div>
+      </div>
+      <div class="card phase-card p3">
+        <span class="pill ok">Phase 3 · 0.5–1 天</span>
+        <h3 style="margin:8px 0 6px;font-size:14.5px">架构守护进 CI + 随机序列压测</h3>
+        <ul class="clean">
+          <li><code>scripts/architecture-guard.sh</code> 纳入 <code>scripts/verify.sh</code>。</li>
+          <li><code>wb-domain</code> / <code>wb-desktop-core</code> 依赖树白名单检查；View <code>.set(</code> 与领域函数调用扫描。</li>
+          <li><code>server.rs</code> match arm 函数体行数阈值（<code>syn</code> AST 统计）与禁手写 <code>"task_done"</code> json!。</li>
+          <li>纯 Reducer 确定性随机模拟 10,000 组序列，毫秒级跑完。</li>
+        </ul>
+        <div class="verdict ok mt12" style="font-size:11.5px"><b>验收门槛</b>：故意在 PR 中引入 View .set 或 domain 依赖 rusqlite 时 CI 直接变红。</div>
+      </div>
+    </div>
+
+    <div class="card mt12" style="padding:0;overflow:hidden">
+      <table>
+        <thead><tr><th style="width:240px">守护规则</th><th>可执行自动检查方式</th><th style="width:220px">拦截的典型回归</th></tr></thead>
+        <tbody>
+          <tr><td><b>Domain 零 IO / 框架依赖</b></td><td class="mono" style="font-size:11.5px">cargo tree -p wb-domain --edges normal → 不含 rusqlite / tokio / nsh-</td><td>有人在领域纯函数里偷偷读库、开协程、调系统时钟</td></tr>
+          <tr><td><b>桌面内核零 NSH 依赖</b></td><td class="mono" style="font-size:11.5px">cargo tree -p wb-desktop-core --edges normal → 不含 nsh-core / nsh-base</td><td>Reducer 或 ViewModel Mapper 里直接 import NSH Signal</td></tr>
+          <tr><td><b>View 不直改业务状态</b></td><td class="mono" style="font-size:11.5px">扫描 apps/desktop/src/views/*.rs：禁止 .set( / compute_local_diff / local_validate / plan_</td><td>View 绕过 Reducer 直接改字段、跑业务计算</td></tr>
+          <tr><td><b>RPC 路由保持薄适配</b></td><td class="mono" style="font-size:11.5px"><code>syn</code> AST 统计 server.rs 各 match arm 行数超阈值报警；禁止 server.rs 出现 append_event(</td><td>业务编排再次堆回 server.rs handler</td></tr>
+          <tr><td><b>事件 schema 唯一出口</b></td><td class="mono" style="font-size:11.5px">禁止 server.rs / store.rs / workflow.rs / supervisor.rs 手写 "task_done" json!，全走 DomainEvent 构造</td><td>同名事件再次出现多种 payload 形状</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card mt12">
+      <div class="sim-toolbar" style="margin-bottom:6px">
+        <div>
+          <b style="font-size:14px">浏览器内实时运行纯模型确定性随机压测（与本页模拟器共用同一份 JS Reducer / merge3 逻辑）</b>
+          <div class="muted" style="font-size:12px">混合打字、延迟 Ack、乱序 Ack、外部窗口改远端、冲突裁决、撤销、远程推送；每步断言不变量，并周期性排空在途请求验证最终一致性。</div>
+        </div>
+        <button type="button" class="btn primary" id="btnRunBench">运行 5,000 组随机序列压测</button>
+      </div>
+      <div class="stat-strip" id="benchStats">
+        <div class="stat-cell"><div class="v" id="stSteps">—</div><div class="k">累计随机事件步数（每步全量断言）</div></div>
+        <div class="stat-cell"><div class="v" id="stMerges">—</div><div class="k">merge3 随机三方图组合断言次数</div></div>
+        <div class="stat-cell"><div class="v" id="stDrains">—</div><div class="k">排空收敛（Clean 且 server==local）验证轮数</div></div>
+        <div class="stat-cell"><div class="v" id="stMs">—</div><div class="k">耗时 ms（纯内存纯函数，无需 NSH 引擎）</div></div>
+      </div>
+      <pre id="selftest-result">尚未运行</pre>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+/* =========================================================================
+ * Pure domain / application models (no DOM, deterministic, shared with selftest)
+ * ========================================================================= */
+
+function clonePlain(v) { return JSON.parse(JSON.stringify(v)); }
+
+/* ---- 1. Legacy save-draft model (mirrors draft_dirty.set(false) in callback) ---- */
+function createLegacyModel() {
+  return { local: 'v0-初稿', server: 'v0-初稿', dirty: false, inflight: [], nextId: 1, baseVersion: 1, serverVersion: 1, logs: ['初始加载草稿 v1'] };
+}
+function legacyReduce(m, act) {
+  const s = { local: m.local, server: m.server, dirty: m.dirty, inflight: m.inflight.map(x => ({ ...x })), nextId: m.nextId, baseVersion: m.baseVersion, serverVersion: m.serverVersion, logs: m.logs.slice() };
+  let note = '';
+  if (act.type === 'type') {
+    s.local = act.text;
+    s.dirty = true;
+    s.logs.push('用户打字 → local="' + s.local + '"，draft_dirty=true');
+  } else if (act.type === 'save') {
+    if (s.dirty && s.inflight.length === 0) {
+      const req = { id: s.nextId++, content: s.local };
+      s.inflight.push(req);
+      s.logs.push('发送 saveDraft #' + req.id + ' 快照="' + req.content + '"（挂起等待回调）');
+    } else {
+      s.logs.push(s.dirty ? '已有保存请求在途，本次点击被忽略' : 'dirty=false，无需保存');
+    }
+  } else if (act.type === 'ackFirst' || act.type === 'ackLast') {
+    if (s.inflight.length === 0) { s.logs.push('网络：无在途请求可投递'); return { s, note: '当前没有网络在途请求。' }; }
+    const idx = act.type === 'ackLast' ? s.inflight.length - 1 : 0;
+    const req = s.inflight.splice(idx, 1)[0];
+    s.server = req.content;
+    s.serverVersion += 1;
+    // BUG: unconditional dirty=false, no revision/snapshot check
+    s.dirty = false;
+    s.logs.push('Ack #' + req.id + ' 返回 "' + req.content + '" → 回调无条件 draft_dirty.set(false) ⚠');
+    note = 'Ack #' + req.id + ' 到达：服务端保存了「' + req.content + '」，回调直接 draft_dirty.set(false)。';
+  } else if (act.type === 'remoteEdit') {
+    s.server = s.server + '+外部修改';
+    s.serverVersion += 1;
+    s.logs.push('另一窗口把服务端草稿改为 "' + s.server + '"（本地无感知）');
+  }
+  return { s, note };
+}
+function legacyStatus(m) {
+  const diverged = m.local !== m.server;
+  const silentLoss = !m.dirty && diverged && m.inflight.length === 0;
+  return { tag: m.dirty ? 'DIRTY' : 'CLEAN', silentLoss, diverged };
+}
+
+/* ---- 2. Target pure Reducer model (base = sent_snapshot, Clean <=> local == base) ---- */
+function createSyncModel(initialText, initialVersion) {
+  const v = initialText || 'v0-初稿';
+  const ver = initialVersion || 1;
+  return {
+    local: v, base: v, baseVersion: ver,
+    inflight: [], nextReqId: 1,
+    remoteConflict: null,
+    myContents: [v],
+    undoStack: [],
+    localRev: 0,
+    logs: ['初始加载：base=local="' + v + '" (v' + ver + ')']
+  };
+}
+// sv = { content, version, history: {version: content} } (server state, mutated only via serverApply pure helper)
+function createServer(initialText, initialVersion) {
+  const v = initialText || 'v0-初稿';
+  const ver = initialVersion || 1;
+  const h = {}; h[ver] = v;
+  return { content: v, version: ver, history: h };
+}
+function deriveSyncStatus(s) {
+  if (s.remoteConflict) return { tag: 'CONFLICT', label: '外部冲突待裁决', dirty: true };
+  if (s.inflight.length > 0) {
+    const alsoDirty = s.local !== s.base;
+    return { tag: 'SAVING', label: alsoDirty ? 'Saving · 在途期间有新输入' : 'Saving · 保存中', dirty: true };
+  }
+  if (s.local !== s.base) return { tag: 'DIRTY', label: 'Dirty · 待自动保存', dirty: true };
+  return { tag: 'CLEAN', label: 'Clean · 已同步', dirty: false };
+}
+function pushInflight(s, content, force) {
+  if (s.inflight.length >= 4) { s.logs.push('在途请求达上限(4)，暂入待发'); return; }
+  const req = { id: s.nextReqId++, content, baseDraftVer: s.baseVersion, force: !!force };
+  s.inflight.push(req);
+  if (!s.myContents.includes(content)) s.myContents.push(content);
+  s.logs.push('Effect::SaveDraft → 发送 #' + req.id + ' sent_snapshot="' + content + '" (baseDraftVer=' + s.baseVersion + ')');
+}
+// Pure transition: does not mutate inputs, returns { s, sv } (sv cloned too)
+function syncReduce(modelIn, serverIn, ev) {
+  const s = {
+    local: modelIn.local, base: modelIn.base, baseVersion: modelIn.baseVersion,
+    inflight: modelIn.inflight.map(x => ({ ...x })), nextReqId: modelIn.nextReqId,
+    remoteConflict: modelIn.remoteConflict ? { ...modelIn.remoteConflict } : null,
+    myContents: modelIn.myContents.slice(),
+    undoStack: modelIn.undoStack.slice(),
+    localRev: modelIn.localRev,
+    logs: modelIn.logs.slice(-80)
+  };
+  const sv = { content: serverIn.content, version: serverIn.version, history: { ...serverIn.history } };
+  let note = '';
+
+  if (ev.type === 'type') {
+    s.undoStack.push(s.local);
+    if (s.undoStack.length > 50) s.undoStack.shift();
+    s.local = ev.text;
+    s.localRev += 1;
+    s.logs.push('Intent::Edit → local="' + s.local + '" localRev=' + s.localRev + (s.inflight.length ? '（在途 Saving 中，不覆盖 local）' : ''));
+  } else if (ev.type === 'save') {
+    if (s.remoteConflict) {
+      note = '存在外部窗口冲突，需先 merge3 / 裁决后再保存，绝不强写覆盖他人。';
+      s.logs.push('Save 被拦截：remoteConflict 待裁决');
+    } else {
+      const dup = s.inflight.some(r => r.content === s.local);
+      if (!dup && (s.local !== s.base || s.inflight.length > 0)) {
+        pushInflight(s, s.local, false);
+        note = '发起保存：Reducer 记录发送快照 sent_snapshot="' + s.local + '"。';
+      } else {
+        note = dup ? '相同内容的请求已在途，去重跳过。' : 'local == base，已是 Clean。';
+        s.logs.push(note);
+      }
+    }
+  } else if (ev.type === 'autosaveTick') {
+    if (!s.remoteConflict && s.local !== s.base && !s.inflight.some(r => r.content === s.local)) {
+      pushInflight(s, s.local, false);
+      note = 'AutosaveTick：发现未同步修改，自动排入保存。';
+    }
+  } else if (ev.type === 'ackFirst' || ev.type === 'ackLast') {
+    if (s.inflight.length === 0) {
+      note = '当前无在途请求，无需投递 Ack。';
+    } else {
+      const idx = ev.type === 'ackLast' ? s.inflight.length - 1 : 0;
+      const req = s.inflight.splice(idx, 1)[0];
+      let resp;
+      // Server applies with draft-version CAS protection against out-of-order stale writes
+      if (req.force || req.baseDraftVer === sv.version) {
+        sv.content = req.content;
+        sv.version += 1;
+        sv.history[sv.version] = sv.content;
+        resp = { kind: 'Ok', reqId: req.id, content: req.content, version: sv.version };
+      } else {
+        resp = { kind: 'Conflict', reqId: req.id, currentContent: sv.content, version: sv.version };
+      }
+
+      if (resp.kind === 'Ok') {
+        if (resp.version >= s.baseVersion) {
+          // Invariant: base advances to the EXACT sent snapshot acknowledged by server, NEVER current local!
+          s.base = req.content;
+          s.baseVersion = resp.version;
+          s.logs.push('Event::DraftSavedOk #' + req.id + ' v' + resp.version + ' → base = sent_snapshot("' + s.base + '")');
+        } else {
+          s.logs.push('Event::DraftSavedOk #' + req.id + ' 过期(v' + resp.version + ' < base v' + s.baseVersion + ') → 忽略回退 base');
+        }
+      } else {
+        // CAS Conflict on server write
+        if (s.myContents.includes(resp.currentContent)) {
+          if (resp.version >= s.baseVersion) {
+            s.base = resp.currentContent;
+            s.baseVersion = resp.version;
+            s.logs.push('自身并发旧写 #' + req.id + ' 被自身新写覆盖(v' + resp.version + ') → base 对齐确认内容 "' + s.base + '"');
+          }
+        } else {
+          s.remoteConflict = { version: resp.version, content: resp.currentContent };
+          s.logs.push('检测到外部窗口新写冲突 → 记录 remoteConflict(v' + resp.version + ')，local 保持不变！');
+        }
+      }
+
+      // Pure state-machine effect decision
+      if (!s.remoteConflict && s.inflight.length === 0 && s.local !== s.base) {
+        pushInflight(s, s.local, false);
+        note = 'Ack #' + req.id + ' 确认 "' + s.base + '"，但画布 local="' + s.local + '" 有在途新修改 → local ≠ base 仍 Dirty，Reducer 立即发出自动补发请求！';
+        s.logs.push('判定 StillDirty → Effect::ScheduleAutosave(0) 已自动补发');
+      } else if (!s.remoteConflict && s.inflight.length === 0 && s.local === s.base) {
+        note = 'Ack #' + req.id + ' 确认 "' + s.base + '"，local == base → 转为 Clean（零多余保存）。';
+      } else if (s.remoteConflict) {
+        note = '存在外部窗口修改冲突：保留本地 local 不覆盖，等待 merge3 裁决。';
+      } else {
+        note = 'Ack 已确认，仍有 ' + s.inflight.length + ' 个更新的请求在途，无需重复补发。';
+      }
+    }
+  } else if (ev.type === 'remoteEdit') {
+    sv.content = sv.content + '+外部';
+    sv.version += 1;
+    sv.history[sv.version] = sv.content;
+    // Push notification arrives at client: only fast-forward when local has zero unsaved divergence and nothing in flight
+    if (s.local === s.base && s.inflight.length === 0) {
+      s.local = sv.content; s.base = sv.content; s.baseVersion = sv.version;
+      s.remoteConflict = null; // local had no unsaved edits -> adopting remote also resolves any stale conflict marker
+      s.logs.push('RemoteGraphPushed：本地 Clean → 静默快进到 v' + sv.version);
+      note = '本地 Clean，收到推送后已静默快进到最新外部版本 v' + sv.version + '。';
+    } else {
+      s.remoteConflict = { version: sv.version, content: sv.content };
+      s.logs.push('RemoteGraphPushed：本地 Dirty/在途 → 仅记录远端新版本，不覆盖 local');
+      note = '本地有未保存修改：只标记「线上有新版本 v' + sv.version + '」，local 分毫不动。';
+    }
+  } else if (ev.type === 'resolveConflictKeepLocal') {
+    if (s.remoteConflict) {
+      s.remoteConflict = null;
+      s.logs.push('用户裁决：merge3 后采用本地内容，授权以最新 baseDraftVer=' + sv.version + ' 保存');
+      pushInflight(s, s.local, true);
+      note = '用户确认保留本地修改：发起携带最新基准版本/force 的保存。';
+    } else {
+      note = '当前没有待裁决的外部冲突。';
+    }
+  } else if (ev.type === 'undo') {
+    if (s.undoStack.length) {
+      s.local = s.undoStack.pop();
+      s.localRev += 1;
+      s.logs.push('Intent::Undo → local 回退为 "' + s.local + '"（local == base 时自动 Clean）');
+    }
+  }
+  return { s, sv, note };
+}
+function drainSyncToQuiescence(modelIn, serverIn) {
+  let s = modelIn, sv = serverIn, steps = 0;
+  while (steps < 300) {
+    if (s.inflight.length === 0 && s.local === s.base && !s.remoteConflict && sv.content === s.local) {
+      return { s, sv, converged: true, steps };
+    }
+    let r;
+    if (s.remoteConflict) {
+      r = syncReduce(s, sv, { type: 'resolveConflictKeepLocal' });
+    } else if (s.inflight.length > 0) {
+      r = syncReduce(s, sv, { type: 'ackFirst' });
+    } else {
+      r = syncReduce(s, sv, { type: 'autosaveTick' });
+    }
+    s = r.s; sv = r.sv; steps += 1;
+  }
+  return { s, sv, converged: false, steps };
+}
+
+/* ---- 3. merge3 field-level three-way merge (Domain pure function) ---- */
+const M3_FIELDS = ['kind', 'title', 'cmd', 'timeoutSec'];
+function nodeEq(a, b) {
+  if (!a || !b) return a === b;
+  return M3_FIELDS.every(f => a[f] === b[f]);
+}
+function merge3(baseArr, localArr, remoteArr, resolutions) {
+  const res = resolutions || {};
+  const bMap = {}, lMap = {}, rMap = {};
+  baseArr.forEach(n => { bMap[n.id] = n; });
+  localArr.forEach(n => { lMap[n.id] = n; });
+  remoteArr.forEach(n => { rMap[n.id] = n; });
+  const order = [];
+  baseArr.forEach(n => order.push(n.id));
+  localArr.forEach(n => { if (!order.includes(n.id)) order.push(n.id); });
+  remoteArr.forEach(n => { if (!order.includes(n.id)) order.push(n.id); });
+
+  const nodes = [], conflicts = [], origins = {}, infos = [];
+  order.forEach(id => {
+    const b = bMap[id], l = lMap[id], r = rMap[id];
+    if (b && !l && r) {
+      if (nodeEq(r, b)) { infos.push('本地删除节点 ' + id + '（远端未改）→ 接受删除'); return; }
+      const key = 'del:' + id;
+      const choice = res[key];
+      if (!choice) conflicts.push({ key, type: 'delete_edit', nodeId: id, side: 'local_deleted', base: b, local: null, remote: r });
+      if (choice === 'delete') { infos.push('裁决：删除 ' + id); return; }
+      const keep = choice === 'remote' ? r : l || r;
+      nodes.push({ ...keep }); origins[id] = {};
+      return;
+    }
+    if (b && l && !r) {
+      if (nodeEq(l, b)) { infos.push('远端删除节点 ' + id + '（本地未改）→ 接受删除'); return; }
+      const key = 'del:' + id;
+      const choice = res[key];
+      if (!choice) conflicts.push({ key, type: 'delete_edit', nodeId: id, side: 'remote_deleted', base: b, local: l, remote: null });
+      if (choice === 'delete') { infos.push('裁决：删除 ' + id); return; }
+      nodes.push({ ...(choice === 'remote' ? (r || l) : l) }); origins[id] = {};
+      return;
+    }
+    if (!l && !r) return;
+    const node = { id };
+    origins[id] = {};
+    M3_FIELDS.forEach(f => {
+      const bv = b ? b[f] : undefined, lv = l ? l[f] : undefined, rv = r ? r[f] : undefined;
+      let val, origin;
+      if (lv === rv) { val = lv; origin = b ? (lv === bv ? 'base' : 'both_same') : 'both_same'; }
+      else if (lv === bv) { val = rv; origin = 'remote'; }
+      else if (rv === bv) { val = lv; origin = 'local'; }
+      else {
+        const key = id + ':' + f;
+        const choice = res[key];
+        const c = { key, type: 'field', nodeId: id, field: f, base: bv, local: lv, remote: rv };
+        if (!choice) { conflicts.push(c); val = lv; origin = 'conflict'; }
+        else if (choice === 'local') { val = lv; origin = 'local'; }
+        else { val = rv; origin = 'remote'; }
+      }
+      node[f] = val;
+      origins[id][f] = origin;
+    });
+    if (!b) { origins[id]._added = l ? 'local' : 'remote'; }
+    nodes.push(node);
+  });
+  return { nodes, conflicts, origins, infos };
+}
+
+/* ---- 4. derive_workflow_status pure function (mirrors Domain fn) ---- */
+function deriveWorkflowStatus(f) {
+  if (f.cancelRequested) return { status: 'cancelled', label: 'Cancelled · 已取消', tone: 'muted', reason: 'cancel_requested = true（取消事实优先级最高）' };
+  if (f.failureSummary) return { status: 'failed', label: 'Failed · 失败', tone: 'bad', reason: 'failure_summary 非空（已发生终止失败）' };
+  if (f.openGateCount > 0) return { status: 'waiting_gate', label: 'WaitingGate · 等待门禁', tone: 'warn', reason: 'open_gate_count = ' + f.openGateCount + ' > 0（门禁未决优先于完成判定）' };
+  const allSuccess = f.pendingNodes === 0 && f.runningNodes === 0 && f.totalNodes > 0;
+  if (allSuccess && f.activeExecutingNodes === 0) {
+    return { status: 'done', label: 'Done · 已完成', tone: 'ok', reason: '全部节点 Done/Skipped 且 active_executing_nodes == 0（不存在任何 pending 节点）' };
+  }
+  if (f.pausedByUser) return { status: 'paused', label: 'Paused · 已暂停', tone: 'warn', reason: 'lifecycle == PausedByUser' };
+  if (f.loopRunning) return { status: 'running', label: 'Running · 运行中', tone: '', reason: '仍有 pending/running 节点，且引擎 loop 正在运行' };
+  return { status: 'ready', label: 'Ready · 待启动', tone: '', reason: '仍有 pending 节点但 loopRunning=false → Ready（绝不误报 Done）' };
+}
+
+/* ---- 5. Deterministic property / simulation self-test ---- */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function assertCond(cond, msg) { if (!cond) throw new Error(msg); }
+
+function runSelfTests(seqCount, mergeCount, onProgress) {
+  const t0 = performance.now();
+  const rand = mulberry32(20261231);
+  const pick = arr => arr[Math.floor(rand() * arr.length)];
+  const alphabet = ['A', 'B', 'C', 'x', '构建', '·', '9', '中'];
+
+  let totalSteps = 0, totalDrains = 0, totalMerges = 0;
+  const invariantsChecked = { localNeverClobberedByAck: 0, baseIsConfirmedSnapshot: 0, cleanIffLocalEqBase: 0, convergenceDrains: 0, mergeAdditionsPreserved: 0, mergeFieldRules: 0, mergeConflictsExplicit: 0 };
+
+  // Part A: random StudioSession save-sync sequences
+  for (let seq = 0; seq < seqCount; seq++) {
+    let s = createSyncModel('base-' + seq, 1);
+    let sv = createServer('base-' + seq, 1);
+    const len = 20 + Math.floor(rand() * 40);
+    for (let step = 0; step < len; step++) {
+      const sBefore = s, svBefore = sv;
+      const localBefore = s.local;
+      const wasCleanBefore = (s.local === s.base && s.inflight.length === 0);
+      const r = rand();
+      let ev, allowLocalChange = false;
+      if (r < 0.24) {
+        ev = { type: 'type', text: (s.local.length > 14 ? s.local.slice(0, 4) : s.local) + pick(alphabet) };
+        allowLocalChange = true;
+      } else if (r < 0.36) {
+        ev = { type: 'save' };
+      } else if (r < 0.62) {
+        ev = { type: rand() < 0.72 ? 'ackFirst' : 'ackLast' };
+      } else if (r < 0.72) {
+        ev = { type: 'autosaveTick' };
+      } else if (r < 0.78) {
+        ev = { type: 'remoteEdit' };
+      } else if (r < 0.86) {
+        ev = { type: 'undo' };
+        allowLocalChange = true;
+      } else if (r < 0.90) {
+        ev = { type: 'resolveConflictKeepLocal' };
+      } else {
+        ev = { type: 'noop' };
+      }
+      const out = syncReduce(s, sv, ev);
+      s = out.s; sv = out.sv;
+
+      // Invariant 1: ack / save / tick NEVER touch user canvas local
+      if (!allowLocalChange && ev.type !== 'remoteEdit') {
+        assertCond(s.local === localBefore, 'seq ' + seq + ' step ' + step + ': non-user event ' + ev.type + ' mutated local (' + localBefore + ' -> ' + s.local + ')');
+        if (ev.type === 'ackFirst' || ev.type === 'ackLast') invariantsChecked.localNeverClobberedByAck++;
+      }
+      if (ev.type === 'remoteEdit' && !wasCleanBefore) {
+        assertCond(s.local === localBefore, 'remoteEdit overwrote dirty local!');
+      }
+      // Invariant 2: base always equals exact content of server version baseVersion
+      assertCond(sv.history[s.baseVersion] === s.base, 'base snapshot mismatch history: base="' + s.base + '" ver=' + s.baseVersion + ' hist=' + JSON.stringify(sv.history));
+      invariantsChecked.baseIsConfirmedSnapshot++;
+      // Invariant 3: Clean iff (local==base, inflight empty, no remoteConflict) and when CLEAN server has it
+      const st = deriveSyncStatus(s);
+      const isClean = st.tag === 'CLEAN';
+      assertCond(isClean === (s.inflight.length === 0 && s.local === s.base && !s.remoteConflict), 'Clean predicate broken');
+      if (isClean) assertCond(s.local === s.base && sv.history[s.baseVersion] === s.local, 'CLEAN state inconsistent with base');
+      invariantsChecked.cleanIffLocalEqBase++;
+
+      // Periodic quiescence drain (liveness / eventual consistency)
+      if (step % 17 === 16) {
+        const d = drainSyncToQuiescence(s, sv);
+        assertCond(d.converged, 'drain failed to converge in 300 steps: local=' + d.s.local + ' base=' + d.s.base + ' server=' + d.sv.content + ' inflight=' + d.s.inflight.length + ' conflict=' + JSON.stringify(d.s.remoteConflict));
+        assertCond(d.sv.content === d.s.local && d.s.local === d.s.base, 'post-drain server/local/base diverged');
+        s = d.s; sv = d.sv;
+        totalDrains++;
+        invariantsChecked.convergenceDrains++;
+      }
+      totalSteps++;
+      void sBefore; void svBefore;
+    }
+    const dFinal = drainSyncToQuiescence(s, sv);
+    assertCond(dFinal.converged && dFinal.sv.content === dFinal.s.local && dFinal.s.local === dFinal.s.base, 'final drain failed');
+    totalDrains++;
+  }
+
+  // Part B: random merge3 triples (independent mutations over shared base)
+  const poolIds = ['n1', 'n2', 'n3', 'n4', 'n5'];
+  const titles = ['构建', '测试', '打包', '签名', '归档'];
+  const cmds = ['xcodebuild', 'fastlane', './gradlew', 'swift test'];
+  function mkNode(id) {
+    return { id, kind: 'command', title: pick(titles), cmd: pick(cmds), timeoutSec: pick([30, 60, 120, null]) };
+  }
+  function mutateSide(srcArr, sideTag) {
+    const arr = srcArr.map(n => ({ ...n }));
+    const ops = Math.floor(rand() * 5);
+    for (let i = 0; i < ops; i++) {
+      const op = rand();
+      if (op < 0.28) {
+        // disjoint addition pools per side to test pure-addition preservation strictly
+        const nid = (sideTag === 'L' ? 'L' : 'R') + (seqCount + i) + '_' + Math.floor(rand() * 100000);
+        arr.push({ id: nid, kind: pick(['command', 'verify', 'agent']), title: sideTag + '新增' + Math.floor(rand() * 99), cmd: pick(cmds), timeoutSec: pick([45, 90, null]) });
+      } else if (op < 0.5 && arr.length > 1) {
+        const idx = Math.floor(rand() * arr.length);
+        arr.splice(idx, 1);
+      } else if (arr.length > 0) {
+        const n = arr[Math.floor(rand() * arr.length)];
+        const f = pick(M3_FIELDS.slice(1)); // title / cmd / timeoutSec (leave kind stable for clear traces)
+        if (f === 'title') n.title = n.title + '_' + sideTag + Math.floor(rand() * 50);
+        else if (f === 'cmd') n.cmd = n.cmd + '-' + sideTag + Math.floor(rand() * 50);
+        else n.timeoutSec = (n.timeoutSec || 0) + (sideTag === 'L' ? 7 : 13) + Math.floor(rand() * 30);
+      }
+    }
+    return arr;
+  }
+
+  for (let t = 0; t < mergeCount; t++) {
+    const base = poolIds.filter(() => rand() < 0.6).map(mkNode);
+    if (!base.length) base.push(mkNode('n1'));
+    const local = mutateSide(base, 'L');
+    const remote = mutateSide(base, 'R');
+    const m = merge3(base, local, remote);
+    const mMap = {};
+    m.nodes.forEach(n => { mMap[n.id] = n; });
+    const lMap = {}, rMap = {}, bMap = {};
+    local.forEach(n => { lMap[n.id] = n; });
+    remote.forEach(n => { rMap[n.id] = n; });
+    base.forEach(n => { bMap[n.id] = n; });
+
+    // 1. Disjoint additions never lost & content intact
+    local.forEach(n => {
+      if (!bMap[n.id]) {
+        assertCond(!!mMap[n.id], 'local-added node lost: ' + n.id);
+        assertCond(nodeEq(mMap[n.id], n), 'local-added node fields altered: ' + n.id);
+        invariantsChecked.mergeAdditionsPreserved++;
+      }
+    });
+    remote.forEach(n => {
+      if (!bMap[n.id]) {
+        assertCond(!!mMap[n.id], 'remote-added node lost: ' + n.id);
+        assertCond(nodeEq(mMap[n.id], n), 'remote-added node fields altered: ' + n.id);
+        invariantsChecked.mergeAdditionsPreserved++;
+      }
+    });
+
+    // 2. Non-conflicting changes preserved / conflicting changes explicit
+    base.forEach(bn => {
+      const id = bn.id, ln = lMap[id], rn = rMap[id];
+      if (!ln && rn && nodeEq(rn, bn)) {
+        assertCond(!mMap[id], 'clean local deletion not applied: ' + id);
+      }
+      if (ln && rn) {
+        M3_FIELDS.forEach(f => {
+          const bv = bn[f], lv = ln[f], rv = rn[f];
+          const hasConflict = m.conflicts.some(c => c.type === 'field' && c.nodeId === id && c.field === f);
+          if (lv !== bv && rv === bv) {
+            assertCond(mMap[id] && mMap[id][f] === lv && !hasConflict, 'local-only field change lost: ' + id + '.' + f);
+            invariantsChecked.mergeFieldRules++;
+          } else if (rv !== bv && lv === bv) {
+            assertCond(mMap[id] && mMap[id][f] === rv && !hasConflict, 'remote-only field change lost: ' + id + '.' + f);
+            invariantsChecked.mergeFieldRules++;
+          } else if (lv !== bv && rv !== bv && lv !== rv) {
+            assertCond(hasConflict, 'field conflict NOT surfaced: ' + id + '.' + f);
+            invariantsChecked.mergeConflictsExplicit++;
+          }
+        });
+      }
+    });
+
+    // 3. Every conflict can be resolved to a conflict-free graph via explicit user choices
+    const resolutions = {};
+    m.conflicts.forEach((c, idx) => {
+      resolutions[c.key] = c.type === 'field' ? (idx % 2 === 0 ? 'local' : 'remote') : (idx % 3 === 0 ? 'delete' : 'keep');
+    });
+    const m2 = merge3(base, local, remote, resolutions);
+    assertCond(m2.conflicts.length === 0, 'resolved merge3 still has conflicts');
+    // Determinism check
+    assertCond(JSON.stringify(m) === JSON.stringify(merge3(base, local, remote)), 'merge3 non-deterministic');
+    totalMerges++;
+  }
+
+  const ms = Math.round((performance.now() - t0) * 100) / 100;
+  return { totalSteps, totalDrains, totalMerges, ms, invariantsChecked };
+}
+
+/* =========================================================================
+ * UI Layer Data & Interactive Rendering
+ * ========================================================================= */
+
+const LAYER_INFO = {
+  pres: {
+    badge: 'L4 · Presentation', title: '表现层：只渲染只读 ViewModel，只发出 Intent', tone: 'pill',
+    subtitle: '桌面 NSH View / 画布 Painter / 弹窗宿主 · wb CLI · Tern 视图',
+    allowedDeps: 'wb-desktop-core（ViewModel 类型、StudioIntent、SessionHandle dispatch 句柄）、nsh-core/nsh-base 组件与布局原语',
+    forbiddenDeps: '禁止直接调用 transport/rpc_silent；禁止调 compute_local_diff / local_validate / merge3；禁止对业务 Signal 调 .set()；禁止用 contains("中文文案") 决定分支',
+    files: [
+      ['views/workflow_studio.rs', '2668 行 → 目标 ≤ 600 行纯声明式组件拼装；每个回调只做 session.dispatch(Intent::...)'],
+      ['views/modals.rs / ModalHost', '挂载在各窗口 root 内（含独立窗口 shell.rs:513 content），按 modal.owner_window_id == self.window_id 过滤渲染'],
+      ['views/components/*', '无状态受控组件：Props in → on_action callback out，内部最多持有纯输入框焦点等瞬态 UI handle']
+    ],
+    rulesYes: [
+      '从 StudioViewModel 读取已格式化好的文案、颜色 tone、坐标、按钮禁用布尔',
+      '按钮点击/输入框变更/拖拽结束/快捷键触发时构造强类型 Intent 调 dispatch',
+      '弹窗开关也是 Intent（SelectTemplateTab / DismissModal / PublishTemplate），由 Reducer 写入 Session.modals'
+    ],
+    rulesNo: [
+      'View 里写 sw.nodes.set(...)、draft_dirty.set(false)、right_tab.set(...)',
+      'View 里调 m::compute_local_diff(...)（现 :2467/:2577/:2588）或 minimap_jump 手算 pan_x/pan_y（:1054）',
+      'banner.get().contains("草稿冲突") / contains("线上图") / contains("headVersion") 判断显示哪个恢复按钮',
+      'context_panel.rs:358 式串调 open_composer(); launch_mode.set(...)'
+    ],
+    beforeTitle: '现状：View 直改 Signal + 跑 diff + 中文文案分支',
+    afterTitle: '目标：只读 VM + 语义化 Intent',
+    before: `// views/workflow_studio.rs:1335 / :2467
+Button::new("取消连线")
+  .on_click(move |_| connect_from.set("")); // 直接改业务 Signal
+
+// :2467 在 View 闭包里跑领域计算
+let diff = m::compute_local_diff(&nodes, &server_nodes);
+
+// studio_banner 用提示文案当程序分支条件
+when: s.banner.get().contains("草稿冲突") // 改个文案按钮就消失`,
+    after: `// View 只收 StudioViewModel，只发 Intent
+Button::new(vm.connect_hint.clone())
+  .disabled(!vm.can_cancel_connect)
+  .on_click(move |_| session.dispatch(StudioIntent::CancelConnect));
+
+// diff 已在 ViewModel Mapper（纯函数）中算好
+for item in &vm.diff_items { DiffRow::new(item.clone()); }
+
+// BannerVm.recovery_actions 是强类型 enum 列表
+for action in &vm.banner.actions {
+  ActionButton::new(action.label.clone())
+    .on_click(move |_| session.dispatch(action.intent.clone()));
+}`
+  },
+  app_desktop: {
+    badge: 'L3 · Application (Desktop)', title: '桌面用例与状态机层：StudioSession Reducer + SessionRegistry + EffectRunner', tone: 'pill',
+    subtitle: '落在纯 Rust crate wb-desktop-core（零 NSH、零网络实现依赖）',
+    allowedDeps: 'wb-domain（共享校验/拓扑/merge3/plan 纯函数）、wb-protocol（Wire DTO）、serde、schemars',
+    forbiddenDeps: '禁止依赖 nsh-core / nsh-base；禁止在 reduce 内做网络/SQLite/文件 IO 或读系统时间（时间与随机 id 由参数或 Clock Port 注入）',
+    files: [
+      ['studio/session.rs', 'StudioSessionState（base/local/remote、undo、SyncStatus、pending_ops、modals）+ reduce(state, event) -> (state, Vec<Effect>)'],
+      ['studio/registry.rs', 'SessionRegistry：按 SessionId 路由 Intent/Event；管理同一 Session 的多窗口订阅'],
+      ['studio/vm.rs', '纯函数 to_view_model(&State, now_ms) -> StudioViewModel；含 minimap 坐标、diff、banner 恢复按钮列表'],
+      ['ports.rs', 'trait RpcGateway / trait Clock / trait Scheduler（依赖倒置，桌面适配器实现）']
+    ],
+    rulesYes: [
+      '所有状态迁移收敛在 reduce 纯函数；输入 (state, event)，输出 (new_state, effects)',
+      'DraftSaveCompleted 携带 sent_local_rev / 由 Saving 记录 sent_snapshot，严格按同步状态机裁决',
+      '按操作维度管理在途计数 pending_ops，保存草稿与预检互不阻塞；按 Session 隔离撤销栈与弹窗'
+    ],
+    rulesNo: [
+      'rpc_silent 闭包回调里直接 sw.draft_dirty.set(false)（现 :903）',
+      'applySpec 回调无条件 sw.nodes.set(new_nodes) 覆盖在途编辑（现 :2231-2240）',
+      'saveLayout 回调无条件清 layout_dirty（现 :2537）',
+      'studio_rebase_to_latest_server 只改 base_version/baseline 不改本地 nodes 导致下次 merge 误删（现 :2275-2293）'
+    ],
+    beforeTitle: '现状：2681 行闭包回调直接改多个 Signal',
+    afterTitle: '目标：纯 Reducer + 显式 Effect 状态机',
+    before: `// state/workflow_studio.rs:903 现状
+rpc_silent("workflow.saveDraft", params, move |res| {
+  // 用户在等待期间又打字，这里照样清脏！
+  sw.draft_dirty.set(false);
+  sw.saving.set(false);
+});
+
+// :2231 applySpec 回调直接覆盖画布节点
+sw.nodes.set(new_nodes);`,
+    after: `// wb-desktop-core/src/studio/reducer.rs
+StudioEvent::DraftSaveCompleted { sent_local_rev, result: Ok(dto), .. } => {
+  state.in_flight_draft = None;
+  // base 推进到「服务端确认的那份快照」，不是当前 local！
+  state.base = VersionedSpec { version: dto.version, spec: sent_snapshot };
+  if state.local.spec == state.base.spec {
+    (state.clean(), vec![])
+  } else {
+    (state, vec![Effect::ScheduleAutosave { after_ms: 0 }])
+  }
+}`
+  },
+  app_core: {
+    badge: 'L3 · Application (Core)', title: '服务端用例与端口层：AppService 编排事务与策略，Port trait 隔离 IO', tone: 'pill',
+    subtitle: '落在 wb-application crate；server.rs 退化为 6 行薄 RPC 适配',
+    allowedDeps: 'wb-domain、serde、schemars、async-trait（或对象安全同步 trait + spawn_blocking）',
+    forbiddenDeps: '禁止直接 use rusqlite / SQL 字符串 / tokio::process / nsh；不写 SQL 也不在 SQL 层做状态机判断',
+    files: [
+      ['services/template_app.rs', 'TemplateAppService：create / publish / save_draft / delete / history；编排 ActorContext 权限策略与幂等查询'],
+      ['services/graph_app.rs', 'InstanceGraphAppService::apply_graph：uow.run 内做幂等回放→加载聚合→plan_graph_replace→apply_plan→derive_workflow_status→收集事件'],
+      ['ports.rs', 'TemplateRepo / GraphRepo / IdempotencyStore / UnitOfWork / EngineControl / EventOutbox trait'],
+      ['dto.rs / policy.rs', 'Cmd/Query DTO 与 GraphMutationPolicy::for_actor(actor)：agent 禁止 forceLocked、禁止删受保护锚点']
+    ],
+    rulesYes: [
+      '在 Application 层显式定义事务边界 UnitOfWork::run(closure)，聚合状态写入与领域事件收集在同一闭包',
+      '事务外副作用（取消节点 token、唤醒 engine loop）在 commit 成功后通过 EngineControl Port 触发',
+      'Command 强制携带 baseVersion CAS + idempotencyKey + clientMutationId；Query 纯只读无副作用（不写 last_used_at）'
+    ],
+    rulesNo: [
+      'server.rs:570-660 workbench.launch arm 内写模板解析、布局补全、播种运行行、写快照、useCount 等 90 行业务事务',
+      'server.rs:1200-1213 workflow.diff arm 内决定默认 base_gv 规则与跨版本读取编排',
+      'Query 接口隐式修改 DB 状态（查询必须无副作用）'
+    ],
+    beforeTitle: '现状：server.rs RPC arm 堆业务编排 + store.rs SQL 里做状态机',
+    afterTitle: '目标：AppService 用例 + 6 行薄 RPC arm',
+    before: `// server.rs match arm（现状）
+"workbench.launch" => {
+  // 取 params.get("templateId") ... 手拼 json!
+  // 读模板、补布局、插 instances、写 graph_versions、
+  // 更新 use_count、emit event ... 90 行混在一个 arm
+  let v = json!({ "ok": true, "taskId": tid });
+  Ok(v)
+}`,
+    after: `// server.rs RPC arm：反序列化 -> ActorContext -> AppService -> 序列化
+"workflow.applySpec" => {
+  let cmd: ApplyGraphCmd = parse_params(params)?;
+  let actor = ActorContext::from_auth(&auth);
+  let resp = app.instance_graph.apply_graph(cmd, &actor)?;
+  Ok(serde_json::to_value(resp)?) // Value 只在最终出口出现
+}`
+  },
+  domain: {
+    badge: 'L2 · Domain', title: '纯领域内核（wb-domain）：业务规则的唯一事实来源', tone: 'pill ok',
+    subtitle: 'Core 与桌面客户端共享同一个 crate —— 本地预检与服务端预检天然 100% 一致',
+    allowedDeps: '仅 serde、serde_json（序列化辅助）、schemars；std 集合与纯数据结构；时间通过参数 now_ms 传入',
+    forbiddenDeps: '禁止 tokio、rusqlite、reqwest、nsh-*、std::fs、std::env、SystemTime::now()',
+    files: [
+      ['graph/model.rs', 'WorkflowGraph、NodeSpec、GraphLayout、GraphVersion(i64) 新类型、ValidNodeId（私有字段 + parse 构造）'],
+      ['graph/plan.rs / validate.rs / edit.rs', 'validate_dag、preflight、plan_apply、plan_mutate、diff、变量插值'],
+      ['graph/merge3.rs', 'merge3(base, local, remote) -> MergeOutcome { spec, layout, conflicts }（纯函数）'],
+      ['task/state.rs', 'derive_workflow_status(&WorkflowFacts) -> TaskStatus；transition(prev, cmd) -> (next, Vec<DomainEvent>)'],
+      ['error.rs / event.rs', 'DomainError 强类型枚举（retryable() 方法）与 DomainEvent 枚举']
+    ],
+    rulesYes: [
+      '把现在服务端 workflow_validate.rs / workflow_edit.rs 与桌面 studio_model.rs 两份平行 Rust 规则合并成一份',
+      '用类型保证不变量：ValidNodeId 杜绝空 id；GraphVersion 区分版本号与普通整数；NodeRunState 枚举替代裸字符串',
+      '所有规则纯函数化，支持 property-based 测试上万随机输入'
+    ],
+    rulesNo: [
+      '在 Domain 里拼 SQL、写 tracing 文件 IO、调 RPC',
+      '用 anyhow!("INVALID_INPUT: ...") 字符串当领域错误（应在 Application 边界转 AppError，Domain 直接返回 DomainError）',
+      '返回 serde_json::Value 或 json!({...}) 当领域对象'
+    ],
+    beforeTitle: '现状：两份规则平行实现 + 字符串错误 + Value 返回',
+    afterTitle: '目标：wb-domain 单一事实来源 + 强类型错误',
+    before: `// 桌面 studio_model.rs 一套 local_validate / compute_local_diff
+// 服务端 workflow_validate.rs / workflow_edit.rs 又写一套
+// → command_missing_command 等错误码与文案已出现漂移
+
+// store.rs:1568 错误用字符串编码再 split_once(':') 解码
+anyhow!("VERSION_CONFLICT: expected {}, got {}", exp, act)`,
+    after: `// wb-domain：桌面与 Core 依赖同一个 crate，同一份函数
+pub fn plan_graph_replace(cur: &GraphAgg, req: &ReplaceReq, pol: &Policy)
+  -> Result<PlannedGraphChange, DomainError>
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "code", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DomainError {
+  VersionConflict { expected: i64, actual: i64 }, // retryable() == false
+  ValidationFailed { issues: Vec<ValidationIssueDto> },
+  NodeRunningProtected { node_id: String },
+  // ...
+}`
+  },
+  infra_core: {
+    badge: 'L1 · Infrastructure (Core)', title: '服务端基础设施层：实现 Port，只管 IO 与持久化机制，不写业务规则', tone: 'pill warn',
+    subtitle: 'wb-infrastructure crate：SQLite Repo + UnitOfWork + Outbox 统一派发',
+    allowedDeps: 'wb-domain、wb-application（实现其 Port trait）、rusqlite、tokio（进程/IO 适配器）',
+    forbiddenDeps: '不依赖 wb-server 的 RPC 路由或 UI 文案；SQL 层不决定「这个任务该不该算 done / ready」',
+    files: [
+      ['sqlite/graph_repo.rs / template_repo.rs', '实现 GraphRepository / TemplateRepository：load_for_update、apply_plan（纯按 plan 执行 SQL）、insert_version、prune_versions'],
+      ['sqlite/uow.rs', 'SqliteUnitOfWork：开启事务 → 执行 closure → commit 成功后自动收集 events 调 hub.publish_event + 触发 overview push'],
+      ['sqlite/idempotency_repo.rs', '独立表 workflow_idempotency(task_id, idem_key, first_response_json, created_at)，按 7 天 TTL 清理'],
+      ['exec/*', 'tokio 子进程执行器、iOS/Android 移动验证适配器（mobile 节点超时与取消令牌在此落地）']
+    ],
+    rulesYes: [
+      '事务内同时写聚合状态表、幂等记录表、outbox（events）表，保证崩溃一致性',
+      'commit 成功后统一广播 Outbox 事件（不再需要每个函数手动记得 commit 后循环 publish）',
+      '基础设施错误显式映射 InfraError { kind, retryable }：只有明确暂态（SQLITE_BUSY、网络超时）才 retryable=true'
+    ],
+    rulesNo: [
+      'store.rs transact_workflow_graph（:1156）在 SQL 事务里做 no-op 业务判断与 ready/running 状态迁移',
+      'store.rs:1568 map_anyhow_err 用字符串 split_once 猜错误码，未命中当 internal 可重试',
+      '各业务函数各自手调 tx.commit() 再手写 for ev in emitted { publish }（任何一处漏写就状态与 UI 不一致）'
+    ],
+    beforeTitle: '现状：SQL 层混业务状态机 + 手动逐个广播事件',
+    afterTitle: '目标：UoW 提交包装器统一原子落库与广播',
+    before: `// store.rs：SQL 事务里写业务判定
+let status = if ready_count > 0 { "ready" } else { "running" };
+tx.execute("UPDATE tasks SET status=?1 ...", ...)?;
+
+// 业务函数末尾各自手写（漏一处就不刷新 UI）
+tx.commit()?;
+for ev in emitted { hub.publish_event(ev); }`,
+    after: `// wb-infrastructure/src/sqlite/uow.rs
+pub fn run<T>(&self, work: impl FnOnce(&mut TxCtx, &mut Vec<DomainEvent>) -> Result<T, AppError>) -> Result<T, AppError> {
+  let tx = self.pool.begin()?;             // BEGIN IMMEDIATE
+  let mut events = Vec::new();
+  let out = work(&mut TxCtx::new(&tx), &mut events)?; // 失败 ? 自动回滚，无事件外泄
+  let outbox_rows = self.persist_outbox(&tx, &events)?; // outbox 与状态同事务落盘
+  tx.commit()?;                            // 原子提交
+  for row in outbox_rows { self.hub.publish_envelope(row); } // commit 后统一广播
+  Ok(out)
+}`
+  },
+  infra_desktop: {
+    badge: 'L1 · Infrastructure (Desktop)', title: '桌面基础设施适配层：NSH Signal 绑定、RPC 传输、时钟与防抖定时器', tone: 'pill warn',
+    subtitle: 'NSH 的响应式性能完全保留，但被约束在适配层边界内',
+    allowedDeps: 'wb-desktop-core、wb-protocol、nsh-core / nsh-base、桌面现有 UDS/TLS WSS+DPoP transport',
+    forbiddenDeps: '适配器内不写业务规则、不做 merge3、不判断 dirty——只做「把 VM 字段映射到 Signal」与「把网络字节转成 WireError/DTO」',
+    files: [
+      ['adapters/nsh_binding.rs', '持有 VM 各字段对应的 NSH Signal 句柄；apply(prev_vm, next_vm) 仅对值变化的字段调用 .set()'],
+      ['adapters/rpc_gateway.rs', '实现 RpcGateway Port：把强类型请求序列化为 JSON-RPC，解析强类型响应或结构化 DomainError（WireError）'],
+      ['adapters/scheduler.rs', '实现 Scheduler/Clock：落到 NSH set_interval / spawn 与单调时钟 Instant，投递 AutosaveTick 事件'],
+      ['adapters/effect_runner.rs', '消费 reduce 返回的 Vec<Effect>，spawn 异步任务执行并把结果 dispatch(StudioEvent::...) 回队列']
+    ],
+    rulesYes: [
+      '把 Effect::RpcCall(SaveDraft{...}) 翻译成一次异步 RPC，完成时构造 DraftSaveCompleted{sent_local_rev, result} 投递回 Reducer',
+      '传输层把 JSON-RPC error 的 code/domainCode/details/retryable 反序列化为强类型 WireError，不做字符串猜测',
+      '合并连续 VM 更新在同一帧批量刷 Signal，避免一帧多次重绘'
+    ],
+    rulesNo: [
+      '适配器收到网络响应后直接改业务状态（绕过 Reducer 裁决）',
+      '把所有 RPC 共用一个 saving 布尔信号',
+      '网络层把 null/缺失静默转成空字符串（nd）后向上传'
+    ],
+    beforeTitle: '现状：RPC 闭包直接改全局 Signal 容器',
+    afterTitle: '目标：EffectRunner + NshBinding 各司其职',
+    before: `// Effect 与执行、状态修改、View 更新搅在一个闭包里
+rpc_silent("workflow.validate", params, move |res| {
+  st.preflight_report.set(parse_value(&res));
+  st.preflight_busy.set(false);
+  if res.is_err() { st.banner.set("预检失败".into()); }
+});`,
+    after: `// adapters/effect_runner.rs：只执行 Effect 并回投 Event
+Effect::RunPreflight { sent_local_rev } => {
+  let res = gw.call("workflow.validate", req).await.map_err(WireError::from);
+  dispatch(StudioEvent::PreflightCompleted { session_id, sent_local_rev, result: res });
+}
+// adapters/nsh_binding.rs：只同步 VM 差异到渲染 Signal
+if prev.preflight_badge != next.preflight_badge { self.preflight_badge.set(next.preflight_badge.clone()); }`
+  },
+  wire: {
+    badge: 'Cross-Cutting · Wire Contract', title: '强类型边界契约（wb-protocol）：Domain / DTO / ViewModel 三模型分离', tone: 'pill violet',
+    subtitle: 'Core、桌面、wb CLI、Tern 插件、未来远程客户端共用同一份契约与 JSON Schema',
+    allowedDeps: 'serde、schemars（零业务依赖，纯数据结构 + 序列化约束）',
+    forbiddenDeps: '禁止在 Wire DTO 上写领域状态机逻辑；禁止通用 serde_json::Value 字段（除明确透传的 metadata 扩展位）',
+    files: [
+      ['dto/graph.rs', 'GetGraphResp、ApplyGraphCmd、ApplyGraphResp、MergedNodeDto、PreflightRequest/Response —— 全部 Serialize+Deserialize+JsonSchema'],
+      ['patch.rs', 'FieldPatch<T> { Keep, Set{value}, Clear } 或 double_option helper，全协议统一三态'],
+      ['error.rs', 'WireError { code, domainCode, reasonCode, message, retryable, details: Option<Value> }，details 结构随 domainCode 确定'],
+      ['event.rs', 'EventEnvelope<T> { seq, taskSeq, taskId, runId, kind, schemaVersion, occurredAt, correlationId, actor, payload: T } 与 TaskDonePayload 等固定结构']
+    ],
+    rulesYes: [
+      '所有请求/响应注册进 system.schemas 与 contracts/wb-server-schemas.json，外部客户端可自发现字段类型',
+      '关键标识字段（task_id、node_id、id、kind、status）禁止 #[serde(default)] 和 nd，缺失即报 DECODE_ERROR 并记日志',
+      'Command 必须携带 baseVersion + idempotencyKey；旧字段名保留兼容（camelCase rename）'
+    ],
+    rulesNo: [
+      'merge_workflow_nodes 返回 Vec<Value>（json! 动态拼键），客户端靠猜键名',
+      'types.rs 全量 #[serde(default, deserialize_with = "nd")]：null/缺失被吞成 "" / 0 / false，渲染出 id="" 幽灵卡片',
+      'TemplateInput 不实现 JsonSchema、applySpec 用散装 Value 绕过 schema 校验'
+    ],
+    beforeTitle: '现状：动态 Value + nd 吞错 + 事件多形',
+    afterTitle: '目标：编译期字段检查 + Schema 自发现 + 固定信封',
+    before: `// workflow.rs 动态拼响应
+fn merge_workflow_nodes(...) -> Vec<Value> {
+  nodes.map(|n| json!({ "nodeId": n.id, "title": ... })).collect()
+}
+
+// 桌面 types.rs:5-11
+pub fn nd<'de, D, T: Default>(d: D) -> ... // null -> T::default() 静默吞错
+pub struct Node { #[serde(default, deserialize_with="nd")] pub id: String }`,
+    after: `// wb-protocol：键名写错直接编译失败
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeViewDto {
+  pub node_id: String,        // 无 default / 无 nd，缺失即 DECODE_ERROR
+  pub title: String,
+  pub kind: NodeKindDto,      // 枚举反序列化，非法值显式报错
+  pub status: NodeStatusDto,
+  pub timeout_sec: Option<i64>,
+}`
+  }
+};
+
+const MVI_INFO = {
+  view: ['Presentation · View（NSH 原生组件）', '只从 StudioViewModel 读取只读快照进行渲染，回调里只做 session.dispatch(intent)。禁止业务 .set()、禁止领域计算、禁止拼 RPC。'],
+  intent: ['StudioIntent（强类型用户意图枚举）', 'SelectTemplate / AddNode{kind,anchor} / ConnectPorts{from,to} / EditNodeField{node_id, field: NodeFieldEdit} / SaveDraft{force} / RebaseAndMerge / SelectTemplateTab(TemplateTab) / DismissModal。UI 切换（右栏 tab、关弹窗）也走 Intent，View 不再 sig.set。'],
+  reducer: ['纯函数 reduce(state, event)（wb-desktop-core 核心）', '唯一允许修改 StudioSession 状态的地方。内部调用 wb-domain 的 validate_dag / connect / merge3 纯函数（桌面与 Core 共用同一 crate！）。返回新的不可变 State（大字段 Arc 共享免深拷贝）与 Vec<Effect>。不读时钟、不发请求、不碰 NSH Signal。'],
+  vm: ['ViewModel Mapper（纯函数 State -> StudioViewModel）', '把领域状态翻译成「面向展示」的结构：已格式化中文标签、tone 颜色枚举、节点 sx/sy/sw/sh 与预计算边控制点、minimap 跳转目标坐标、diff_items、right_panel 三选一强类型 enum、banner { kind: BannerKind, text, recovery_actions: Vec<RecoveryAction> }。'],
+  binding: ['NshSignalBinding（桌面 Infrastructure 适配器）', '对比前后两个 StudioViewModel，仅把发生变化的字段 .set() 到对应的 NSH Signal，触发 NSH 原生细粒度局部重绘。Reducer 与 Domain 完全不知道 NSH Signal 存在，既解耦又保留丝滑动画与局部刷新性能。'],
+  effect: ['Vec<Effect>（副作用的纯数据描述）', 'Reducer 不亲自执行 IO，而是返回副作用指令值：RpcCall(SaveDraftReq{...})、RunPreflight{...}、ScheduleAutosave{after_ms}、CopyToClipboard(text)、RequestConfirmDialog(...)。可用 tracing 直接打印 Effect 流调试。'],
+  runner: ['EffectRunner + RpcGateway / Scheduler Port（Infrastructure 实现）', '执行 Effect 列表：异步调用 UDS / TLS WSS+DPoP（带 DPoP 签名与 scope 鉴权）或调度防抖定时器。副作用完成后绝不直接改 State，而是构造 StudioEvent（DraftSaveCompleted{sent_local_rev, result} / AutosaveTick / ApplyCompleted）重新 dispatch 进 reduce，由状态机统一裁决。']
+};
+
+let currentLayerKey = 'app_desktop';
+function renderLayerDetail(key) {
+  currentLayerKey = key;
+  document.querySelectorAll('.layer-card').forEach(el => el.classList.toggle('active', el.dataset.layer === key));
+  const info = LAYER_INFO[key];
+  if (!info) return;
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const html = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <span class="${info.tone}">${esc(info.badge)}</span>
+      <span class="pill muted">编译期 Crate 边界强制</span>
+    </div>
+    <h3 style="margin:10px 0 4px;font-size:17px">${esc(info.title)}</h3>
+    <div class="muted" style="font-size:12.5px">${esc(info.subtitle)}</div>
+    <div class="grid-2 mt12" style="gap:10px">
+      <div class="verdict ok" style="font-size:12px"><b>✓ 允许依赖</b><br/>${esc(info.allowedDeps)}</div>
+      <div class="verdict bad" style="font-size:12px"><b>✕ 禁止依赖</b><br/>${esc(info.forbiddenDeps)}</div>
+    </div>
+    <div class="grid-2 mt12" style="gap:12px">
+      <div>
+        <b class="ok-t" style="font-size:12.5px">核心职责（该层做什么）</b>
+        <ul class="clean">${info.rulesYes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      </div>
+      <div>
+        <b class="bad-t" style="font-size:12.5px">严格禁止（守护规则拦截）</b>
+        <ul class="clean">${info.rulesNo.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      </div>
+    </div>
+    <h4 style="margin:14px 0 4px;font-size:13px">目标文件落点与职责拆分</h4>
+    <table><tbody>${info.files.map(f => `<tr><td class="mono" style="width:230px;font-size:11.5px;color:var(--accent-soft)">${esc(f[0])}</td><td style="font-size:12px;color:var(--text2)">${esc(f[1])}</td></tr>`).join('')}</tbody></table>
+    <h4 style="margin:14px 0 2px;font-size:13px">代码对比：Before vs After</h4>
+    <div class="code-pair">
+      <div class="code-box bad"><div class="cb-head"><span>✕ ${esc(info.beforeTitle)}</span></div><pre>${esc(info.before)}</pre></div>
+      <div class="code-box ok"><div class="cb-head"><span>✓ ${esc(info.afterTitle)}</span></div><pre>${esc(info.after)}</pre></div>
+    </div>`;
+  document.getElementById('layerDetail').innerHTML = html;
+}
+
+function renderCrateSvg() {
+  const boxes = [
+    { x: 60, y: 36, w: 170, h: 60, t: 'wb-domain', s: '纯领域内核（零 IO/框架）', d: 'deps: serde · schemars', c: 'var(--ok)' },
+    { x: 290, y: 36, w: 170, h: 60, t: 'wb-protocol', s: 'Wire DTO + JsonSchema', d: 'deps: serde · schemars', c: 'var(--violet)' },
+    { x: 60, y: 150, w: 170, h: 60, t: 'wb-application', s: 'AppService + Port + UoW', d: 'deps: wb-domain', c: 'var(--accent)' },
+    { x: 60, y: 264, w: 170, h: 60, t: 'wb-infrastructure', s: 'SQLite Repo / Outbox / Exec', d: 'deps: app, domain', c: 'var(--warn)' },
+    { x: 290, y: 264, w: 170, h: 60, t: 'wb-server (薄壳)', s: 'RPC 路由 / auth / supervisor', d: 'deps: 上述全部（组合根）', c: 'var(--accent)' },
+    { x: 60, y: 408, w: 170, h: 64, t: 'wb-desktop-core', s: 'Reducer / Session / VM（零 NSH）', d: 'deps: wb-domain · wb-protocol', c: 'var(--cyan)' },
+    { x: 290, y: 408, w: 170, h: 64, t: 'apps/desktop (NSH 壳)', s: 'views + adapters（Signal 绑定）', d: 'deps: desktop-core · protocol · nsh', c: 'var(--accent-soft)' },
+  ];
+  let s = `<defs>
+    <marker id="cArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--text2)"/></marker>
+    <marker id="cArrOk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--ok)"/></marker>
+  </defs>`;
+  s += `<text x="14" y="16" fill="var(--muted)" font-size="11" font-weight="600">箭头方向：依赖方 → 被依赖方（Cargo [dependencies] 声明）</text>`;
+  s += `<text x="60" y="372" fill="var(--muted)" font-size="11" font-weight="600">Desktop workspace（下方）· 与 Core 共享 wb-domain 与 wb-protocol</text>`;
+  s += `<line x1="14" y1="350" x2="500" y2="350" stroke="var(--hair)" stroke-width="1" stroke-dasharray="3 4"/>`;
+
+  const paths = [
+    { d: 'M120 150 L120 100', c: 'var(--text2)', w: 1.6 },                                   // app -> domain
+    { d: 'M100 264 L100 214', c: 'var(--text2)', w: 1.6 },                                   // infra -> app
+    { d: 'M60 290 L20 290 L20 64 L56 64', c: 'var(--text2)', w: 1.5 },                        // infra -> domain (left outer)
+    { d: 'M290 280 L256 280 L256 180 L234 180', c: 'var(--text2)', w: 1.6 },                  // server -> app (middle corridor)
+    { d: 'M290 306 L234 306', c: 'var(--text2)', w: 1.6 },                                   // server -> infra
+    { d: 'M460 282 L478 282 L478 64 L464 64', c: 'var(--text2)', w: 1.6 },                    // server -> protocol (right outer 1)
+    { d: 'M60 428 L36 428 L36 82 L56 82', c: 'var(--ok)', w: 1.6, dash: true, okArr: true },  // desktop-core -> domain (left outer 2)
+    { d: 'M256 440 L234 440', c: 'var(--text2)', w: 1.6 },                                   // desktop shell -> desktop-core
+    { d: 'M460 448 L496 448 L496 86 L464 86', c: 'var(--violet)', w: 1.4, dash: true },       // desktop shell -> protocol (right outer 2)
+  ];
+  paths.forEach(l => {
+    s += `<path d="${l.d}" fill="none" stroke="${l.c}" stroke-width="${l.w}" ${l.dash ? 'stroke-dasharray="4 3"' : ''} marker-end="url(#${l.okArr ? 'cArrOk' : 'cArr'})"/>`;
+  });
+
+  boxes.forEach(b => {
+    const fs = b.t.length > 18 ? 11.5 : 12.5;
+    s += `<g style="cursor:pointer" data-crate-click="${b.t.split(' ')[0]}"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" fill="var(--card)" stroke="${b.c}" stroke-width="1.6"/><text x="${b.x + 11}" y="${b.y + 21}" fill="var(--text)" font-size="${fs}" font-weight="700" font-family="SF Mono, monospace">${b.t}</text><text x="${b.x + 11}" y="${b.y + 38}" fill="var(--text2)" font-size="10.5">${b.s}</text><text x="${b.x + 11}" y="${b.y + 54}" fill="var(--muted)" font-size="9.5" font-family="SF Mono, monospace">${b.d}</text></g>`;
+  });
+  document.getElementById('crateSvg').innerHTML = s;
+  document.querySelectorAll('[data-crate-click]').forEach(el => {
+    el.addEventListener('click', () => {
+      const name = el.getAttribute('data-crate-click');
+      const map = { 'wb-domain': 'domain', 'wb-application': 'app_core', 'wb-server': 'app_core', 'wb-infrastructure': 'infra_core', 'wb-desktop-core': 'app_desktop', 'apps/desktop': 'pres', 'wb-protocol': 'wire' };
+      const k = map[name] || 'domain';
+      switchExplorerTab('layers');
+      renderLayerDetail(k);
+    });
+  });
+}
+function switchExplorerTab(which) {
+  const isLayers = which === 'layers';
+  document.getElementById('expTabLayers').classList.toggle('active', isLayers);
+  document.getElementById('expTabCrates').classList.toggle('active', !isLayers);
+  document.getElementById('layerStack').style.display = isLayers ? '' : 'none';
+  document.getElementById('crateGraphBox').style.display = isLayers ? 'none' : '';
+}
+
+let currentMviKey = 'reducer';
+function renderMviDetail(key) {
+  currentMviKey = key;
+  document.querySelectorAll('#mviSvg .mvi-node').forEach(g => g.classList.toggle('active', g.dataset.mvi === key));
+  const d = MVI_INFO[key];
+  document.getElementById('mviDetail').innerHTML = `<b class="acc-t" style="font-size:13.5px">${d[0]}</b><div class="text2" style="font-size:12.5px;margin-top:4px">${d[1]}</div>`;
+}
+
+/* =========================================================================
+ * Simulator A UI: save race (legacy vs new reducer)
+ * ========================================================================= */
+const raceState = {
+  legacy: createLegacyModel(),
+  sync: createSyncModel('v0-初稿', 1),
+  server: createServer('v0-初稿', 1),
+  stepIdx: 0,
+  timer: null,
+  lastNarration: '点击「▶ 一键演示」或「单步推进演示」观看慢网络下打字丢失的完整过程；也可以直接用右侧自由操作按钮随意组合。'
+};
+const RACE_SCRIPT = [
+  { ev: { type: 'type', text: 'v0-初稿A' }, text: '① 用户输入「A」：两侧 local 都变为「v0-初稿A」，都进入 Dirty 待保存状态。' },
+  { ev: { type: 'save' }, text: '② 触发保存：发送快照 S1 = "v0-初稿A"。模拟慢网络——请求在途，Ack 尚未返回。' },
+  { ev: { type: 'type', text: 'v0-初稿AB' }, text: '③ 关键一步：用户趁保存还没回来，继续输入「B」！两侧画布 local 都变成「v0-初稿AB」。' },
+  { ev: { type: 'ackFirst' }, text: '④ S1 的 Ack 终于到达！左侧旧回调无条件 draft_dirty.set(false) → 界面显示已保存，但服务端只有「v0-初稿A」，刚输入的「B」丢了且不再触发保存！右侧 Reducer 令 base = sent_snapshot("v0-初稿A")，发现 local ≠ base → 保持 Dirty 并自动补发 S2。' },
+  { ev: { type: 'ackFirst' }, text: '⑤ 补发的 S2（"v0-初稿AB"）Ack 到达：右侧 base 推进到 "v0-初稿AB"，local == base 转为 Clean，服务端与画布完全一致。左侧若无人工再次点击保存，服务端永远停留在旧内容。' }
+];
+function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+function applyRaceAct(ev) {
+  const lOut = legacyReduce(raceState.legacy, ev);
+  raceState.legacy = lOut.s;
+  const nOut = syncReduce(raceState.sync, raceState.server, ev);
+  raceState.sync = nOut.s;
+  raceState.server = nOut.sv;
+  if (nOut.note) raceState.lastNarration = nOut.note;
+  renderRace();
+}
+function resetRace() {
+  if (raceState.timer) { clearInterval(raceState.timer); raceState.timer = null; }
+  raceState.legacy = createLegacyModel();
+  raceState.sync = createSyncModel('v0-初稿', 1);
+  raceState.server = createServer('v0-初稿', 1);
+  raceState.stepIdx = 0;
+  raceState.lastNarration = '已重置到初始草稿 v0-初稿（v1）。';
+  renderRace();
+}
+function raceStepOnce() {
+  if (raceState.stepIdx >= RACE_SCRIPT.length) { resetRace(); }
+  const item = RACE_SCRIPT[raceState.stepIdx];
+  raceState.stepIdx += 1;
+  raceState.legacy = legacyReduce(raceState.legacy, item.ev).s;
+  const nOut = syncReduce(raceState.sync, raceState.server, item.ev);
+  raceState.sync = nOut.s;
+  raceState.server = nOut.sv;
+  raceState.lastNarration = item.text;
+  renderRace();
+}
+function renderRace() {
+  const l = raceState.legacy, s = raceState.sync, sv = raceState.server;
+  const ls = legacyStatus(l), ns = deriveSyncStatus(s);
+
+  const legacyTone = ls.silentLoss ? 'bad' : (l.dirty ? 'warn' : 'ok');
+  const legacyVerdict = ls.silentLoss
+    ? `<b>✕ 假 Clean / 静默丢更新！</b> 界面显示「已保存」，但服务端是「<span class="mono">${escHtml(l.server)}</span>」，画布「<span class="mono">${escHtml(l.local)}</span>」多出的部分永远不会被保存（对应 <code>workflow_studio.rs:903</code> 缺陷）。`
+    : (l.dirty
+      ? `<b>Dirty 待保存</b>：draft_dirty = true${l.inflight.length ? '，但有请求在途，Ack 回来会无条件清脏' : '，可点击保存'}。`
+      : `<b>Clean 已同步</b>：draft_dirty = false，当前服务端与画布内容一致。`);
+
+  document.getElementById('raceLegacyPanel').innerHTML = `
+    <div class="sim-head">
+      <span class="sim-title bad-t">现状：Signal + 回调无条件清脏</span>
+      <span class="pill ${ls.silentLoss ? 'bad' : (l.dirty ? 'warn' : 'ok')}">${ls.silentLoss ? '显示 CLEAN（实际不一致）' : (l.dirty ? 'draft_dirty = true' : 'draft_dirty = false')}</span>
+    </div>
+    <div class="snap-row ${l.local !== l.server ? 'changed' : ''}"><span class="slbl">local 画布</span><span class="sval">${escHtml(l.local)}</span><span class="pill muted">当前编辑</span></div>
+    <div class="snap-row"><span class="slbl">draft_dirty</span><span class="sval">${l.dirty ? 'true' : 'false（回调硬编码）'}</span><span class="pill muted">无版本/快照判断</span></div>
+    <div class="snap-row ${l.server !== l.local ? 'changed' : ''}"><span class="slbl">server 服务端</span><span class="sval">${escHtml(l.server)}</span><span class="pill muted">v${l.serverVersion}</span></div>
+    <div>
+      <div class="muted" style="font-size:11px;margin-bottom:4px">在途请求（网络队列）：</div>
+      <div class="flight-list">${l.inflight.length ? l.inflight.map(r => `<span class="flight-chip">#${r.id} "${escHtml(r.content)}"</span>`).join('') : '<span class="muted" style="font-size:11px">（空）</span>'}</div>
+    </div>
+    <div class="verdict ${legacyTone}">${legacyVerdict}</div>
+    <div class="log-box" id="legacyLog">${l.logs.slice(-8).map(x => `<div>${escHtml(x)}</div>`).join('')}</div>`;
+
+  const nsTone = ns.tag === 'CONFLICT' ? 'warn' : (ns.tag === 'CLEAN' ? 'ok' : (ns.tag === 'SAVING' && s.local !== s.base ? 'warn' : 'ok'));
+  const nsVerdict = ns.tag === 'CONFLICT'
+    ? `<b>外部并发冲突（不覆盖 local）</b>：远端已推进到 v${s.remoteConflict.version}（"${escHtml(s.remoteConflict.content)}"），本地未保存的「${escHtml(s.local)}」完整保留。<div class="mt8"><button type="button" class="btn sm warn" data-race-resolve="1">模拟用户 merge3 裁决：保留本地并保存</button></div>`
+    : (ns.tag === 'CLEAN'
+      ? `<b>✓ Clean（可证明一致）</b>：<code>local == base</code> 且无在途请求。base = 服务端确认的 sent_snapshot，local 与 server 内容一字不差。`
+      : (ns.tag === 'SAVING'
+        ? `<b>${s.local !== s.base ? 'Saving · 在途有新输入（会被保护）' : 'Saving · 在途保存中'}</b>：base = "${escHtml(s.base)}"，当前 local = "${escHtml(s.local)}"。Ack 回来后若 local ≠ base 会自动补发，绝不误标 Clean。`
+        : `<b>Dirty 待保存</b>：local ≠ base，可通过保存或 AutosaveTick 发出请求。`));
+
+  document.getElementById('raceNewPanel').innerHTML = `
+    <div class="sim-head">
+      <span class="sim-title ok-t">目标：纯 Reducer + base = sent_snapshot</span>
+      <span class="pill ${ns.tag === 'CLEAN' ? 'ok' : (ns.tag === 'CONFLICT' ? 'warn' : 'warn')}">${escHtml(ns.label)}</span>
+    </div>
+    <div class="snap-row ${s.local !== s.base ? 'changed' : ''}"><span class="slbl">local 画布</span><span class="sval">${escHtml(s.local)}</span><span class="pill muted">localRev=${s.localRev}</span></div>
+    <div class="snap-row"><span class="slbl">base 已确认</span><span class="sval">${escHtml(s.base)}</span><span class="pill ok">版本 v${s.baseVersion}</span></div>
+    <div class="snap-row ${sv.content !== s.local ? 'changed' : ''}"><span class="slbl">server 服务端</span><span class="sval">${escHtml(sv.content)}</span><span class="pill muted">v${sv.version}</span></div>
+    <div>
+      <div class="muted" style="font-size:11px;margin-bottom:4px">在途请求（携带 sent_snapshot 与 baseDraftVer）：</div>
+      <div class="flight-list">${s.inflight.length ? s.inflight.map(r => `<span class="flight-chip">#${r.id} "${escHtml(r.content)}" @v${r.baseDraftVer}</span>`).join('') : '<span class="muted" style="font-size:11px">（空 · 无在途）</span>'}</div>
+    </div>
+    <div class="verdict ${nsTone}">${nsVerdict}</div>
+    <div class="log-box" id="newLog">${s.logs.slice(-8).map(x => `<div>${escHtml(x)}</div>`).join('')}</div>`;
+
+  document.getElementById('raceNarration').innerHTML = `<b class="acc-t">当前解说（演示进度 ${Math.min(raceState.stepIdx, RACE_SCRIPT.length)}/${RACE_SCRIPT.length}）：</b><span class="text2">${escHtml(raceState.lastNarration)}</span>`;
+  ['legacyLog', 'newLog'].forEach(id => { const el = document.getElementById(id); if (el) el.scrollTop = el.scrollHeight; });
+}
+
+/* =========================================================================
+ * Simulator B UI: merge3
+ * ========================================================================= */
+function baseV1Nodes() {
+  return [
+    { id: 'A', kind: 'command', title: '构建 Debug', cmd: 'xcodebuild -scheme App', timeoutSec: 60 },
+    { id: 'B', kind: 'verify', title: '单测验证', cmd: 'swift test', timeoutSec: 60 }
+  ];
+}
+const m3State = {
+  base: baseV1Nodes(), local: baseV1Nodes(), remote: baseV1Nodes(),
+  baseVer: 1, remoteVer: 1, strategy: 'merge3', resolutions: {}, banner: ''
+};
+function findNode(arr, id) { return arr.find(n => n.id === id); }
+function m3Mutate(act) {
+  if (act === 'reset') {
+    m3State.base = baseV1Nodes(); m3State.local = baseV1Nodes(); m3State.remote = baseV1Nodes();
+    m3State.baseVer = 1; m3State.remoteVer = 1; m3State.resolutions = {}; m3State.banner = '';
+    return;
+  }
+  if (act === 'localAdd') {
+    if (!findNode(m3State.local, 'Y')) m3State.local.push({ id: 'Y', kind: 'command', title: '归档 Release', cmd: 'xcodebuild archive', timeoutSec: 180 });
+    m3State.banner = '窗口甲在本地新增了节点 Y（尚未发布）。';
+  } else if (act === 'localEditTimeout') {
+    const b = findNode(m3State.local, 'B'); if (b) b.timeoutSec = 30;
+    m3State.banner = '窗口甲把 B.timeoutSec 从 60 改为 30。';
+  } else if (act === 'localEditTitle') {
+    const a = findNode(m3State.local, 'A'); if (a) a.title = '构建 Release';
+    m3State.banner = '窗口甲把 A.title 改为「构建 Release」。';
+  } else if (act === 'localDelB') {
+    m3State.local = m3State.local.filter(n => n.id !== 'B');
+    m3State.banner = '窗口甲在本地删除了节点 B。';
+  } else if (act === 'remoteAddX') {
+    if (!findNode(m3State.remote, 'X')) m3State.remote.push({ id: 'X', kind: 'command', title: '打包 IPA', cmd: 'fastlane gym', timeoutSec: 240 });
+    m3State.remoteVer += 1;
+    m3State.banner = '窗口乙新增节点 X 并发布上线，线上模板推进到 v' + m3State.remoteVer + '！';
+  } else if (act === 'remoteEditTimeout') {
+    const b = findNode(m3State.remote, 'B'); if (b) b.timeoutSec = 120;
+    m3State.remoteVer += 1;
+    m3State.banner = '窗口乙把 B.timeoutSec 改为 120 并上线，线上版本 v' + m3State.remoteVer + '。';
+  } else if (act === 'remoteEditTitle') {
+    const a = findNode(m3State.remote, 'A'); if (a) a.title = '构建 iOS';
+    m3State.remoteVer += 1;
+    m3State.banner = '窗口乙把 A.title 改为「构建 iOS」并上线，线上版本 v' + m3State.remoteVer + '。';
+  }
+}
+function m3Preset(name) {
+  m3Mutate('reset');
+  m3State.strategy = 'merge3';
+  if (name === 'addBoth') { m3Mutate('remoteAddX'); m3Mutate('localAdd'); }
+  else if (name === 'sameField') { m3Mutate('remoteEditTimeout'); m3Mutate('localEditTimeout'); }
+  else if (name === 'deleteEdit') { m3Mutate('localDelB'); m3Mutate('remoteEditTimeout'); }
+  m3State.banner = '已加载预设场景，可直接点击「甲：应用/保存到线上」或切换上方三种策略对比结果。';
+  renderM3();
+}
+function computeSilentLosses(outNodes) {
+  // What remote changed relative to base, that got wiped in outNodes?
+  const losses = [];
+  m3State.remote.forEach(rn => {
+    const on = findNode(outNodes, rn.id);
+    const bn = findNode(m3State.base, rn.id);
+    if (!bn && !on) {
+      losses.push(`节点 ${rn.id}（「${rn.title}」）：乙刚新增上线的节点被整图覆盖<b>静默抹除</b>！`);
+    } else if (bn && !on && !nodeEq(bn, rn)) {
+      losses.push(`节点 ${rn.id}：乙的修改被覆盖丢弃`);
+    } else if (bn && on) {
+      M3_FIELDS.forEach(f => {
+        if (rn[f] !== bn[f] && on[f] !== rn[f]) {
+          losses.push(`节点 ${idSafe(rn.id)}.${f}：线上新值 <code>${escHtml(rn[f])}</code> 被旧值 <code>${escHtml(on[f])}</code> 覆盖`);
+        }
+      });
+    }
+  });
+  return losses;
+}
+function idSafe(s) { return s; }
+
+function renderM3NodeCard(n, opts) {
+  const o = opts || {};
+  const cls = 'm-node' + (o.deleted ? ' deleted' : '') + (o.added ? ' added' : '') + (o.conflicted ? ' conflicted' : '');
+  const tags = [];
+  if (o.addedTag) tags.push(`<span class="origin-tag ${o.addedOrigin || 'local'}">${escHtml(o.addedTag)}</span>`);
+  const fieldLines = [
+    ['kind', n.kind], ['title', n.title], ['cmd', n.cmd], ['timeoutSec', n.timeoutSec === null ? 'null(默认)' : n.timeoutSec]
+  ].map(([f, v]) => {
+    const changedCls = o.highlightFields && o.highlightFields.includes(f) ? ' style="color:var(--warn);font-weight:700"' : '';
+    const origin = o.origins && o.origins[f] ? `<span class="origin-tag ${o.origins[f]}">${({ local: '取本地', remote: '取远端', base: '未变', both_same: '双方同改', conflict: '冲突' })[o.origins[f]]}</span>` : '';
+    return `<span${changedCls}>${f}: ${escHtml(v)}${origin}</span>`;
+  }).join('');
+  return `<div class="${cls}"><div class="mn-id">节点 ${escHtml(n.id)}${tags.join('')}</div><div class="mn-fields">${fieldLines}</div></div>`;
+}
+
+function renderM3() {
+  document.querySelectorAll('#m3StrategySeg button').forEach(b => b.classList.toggle('active', b.dataset.m3Strat === m3State.strategy));
+  // Three columns
+  const bIds = m3State.base.map(n => n.id);
+  const colBase = `<div class="card well"><div class="m-col-head"><span>Base 基准快照 v${m3State.baseVer}</span><span class="pill muted">上次一致版本</span></div><div class="m-col mt8">${m3State.base.map(n => renderM3NodeCard(n)).join('') || '<div class="muted">空图</div>'}</div></div>`;
+
+  const localDeletedBase = m3State.base.filter(bn => !findNode(m3State.local, bn.id));
+  const localHtml = m3State.local.map(n => {
+    const bn = findNode(m3State.base, n.id);
+    const hl = bn ? M3_FIELDS.filter(f => n[f] !== bn[f]) : [];
+    return renderM3NodeCard(n, { added: !bn, addedTag: !bn ? '甲新增' : '', addedOrigin: 'local', highlightFields: hl });
+  }).concat(localDeletedBase.map(n => renderM3NodeCard(n, { deleted: true })));
+  const colLocal = `<div class="card well" style="border-color:color-mix(in srgb,var(--accent) 35%,var(--border))"><div class="m-col-head"><span>Local 窗口甲画布</span><span class="pill">基于 v${m3State.baseVer} 编辑</span></div><div class="m-col mt8">${localHtml.join('')}</div></div>`;
+
+  const remoteHtml = m3State.remote.map(n => {
+    const bn = findNode(m3State.base, n.id);
+    const hl = bn ? M3_FIELDS.filter(f => n[f] !== bn[f]) : [];
+    return renderM3NodeCard(n, { added: !bn, addedTag: !bn ? '乙新增' : '', addedOrigin: 'remote', highlightFields: hl });
+  });
+  const colRemote = `<div class="card well" style="border-color:color-mix(in srgb,var(--cyan) 35%,var(--border))"><div class="m-col-head"><span>Remote 线上模板</span><span class="pill" style="background:color-mix(in srgb,var(--cyan) 16%,transparent);color:var(--cyan)">当前 v${m3State.remoteVer}${m3State.remoteVer > m3State.baseVer ? '（乙已领先！）' : ''}</span></div><div class="m-col mt8">${remoteHtml.join('')}</div></div>`;
+
+  document.getElementById('m3Columns').innerHTML = colBase + colLocal + colRemote;
+
+  let outNodes = [], conflicts = [], origins = {}, infos = [], losses = [];
+  const isMerge = m3State.strategy === 'merge3';
+  if (isMerge) {
+    const m = merge3(m3State.base, m3State.local, m3State.remote, m3State.resolutions);
+    outNodes = m.nodes; conflicts = m.conflicts; origins = m.origins; infos = m.infos;
+  } else {
+    outNodes = m3State.local.map(n => ({ ...n }));
+    losses = computeSilentLosses(outNodes);
+  }
+
+  const conflictedIds = conflicts.filter(c => c.type === 'field').map(c => c.nodeId);
+  const outHtml = outNodes.map(n => renderM3NodeCard(n, { origins: origins[n.id] || {}, added: origins[n.id] && origins[n.id]._added, addedTag: origins[n.id] && origins[n.id]._added ? '合并新增保留' : '', conflicted: conflictedIds.includes(n.id) })).join('');
+
+  let leftPanel = '';
+  if (isMerge) {
+    leftPanel = `
+      <div class="card" style="border-color:color-mix(in srgb,var(--ok) 40%,var(--border))">
+        <div class="m-col-head"><span class="ok-t">merge3(base, local, remote) 输出</span><span class="pill ${conflicts.length ? 'warn' : 'ok'}">${conflicts.length ? conflicts.length + ' 项待裁决' : '✓ 零静默冲突'}</span></div>
+        <div class="m-col mt8">${outHtml || '<div class="muted">空结果</div>'}</div>
+        ${infos.length ? `<div class="verdict ok mt8" style="font-size:11.5px">${infos.map(i => '✓ ' + escHtml(i)).join('<br/>')}</div>` : ''}
+      </div>`;
+  } else {
+    leftPanel = `
+      <div class="card" style="border-color:color-mix(in srgb,var(--bad) 45%,var(--border))">
+        <div class="m-col-head"><span class="bad-t">${m3State.strategy === 'rebase' ? '旧 rebase（只改 base_version 再重试 applySpec 全量替换）' : '强制本地覆盖（force）'} 的结果</span><span class="pill bad">丢失 ${losses.length} 项线上修改</span></div>
+        <div class="m-col mt8">${outHtml}</div>
+        ${losses.length ? `<div class="verdict bad mt8" style="font-size:12px"><b>以下线上修改将被静默/覆盖抹除：</b><br/>${losses.join('<br/>')}</div>` : '<div class="verdict warn mt8" style="font-size:12px">本次恰好没有额外线上独有修改，但策略本身不做三方合并。</div>'}
+      </div>`;
+  }
+
+  let conflictHtml = '';
+  if (isMerge) {
+    if (conflicts.length === 0) {
+      conflictHtml = `<div class="verdict ok"><b>✓ Apply 门禁放行</b>：无未裁决冲突。双方新增的节点（X、Y）全部保留，各自修改的非冲突字段全部生效；任何一方被删但另一方未动的节点已安全清理。</div>`;
+    } else {
+      conflictHtml = `<div class="verdict warn" style="margin-bottom:10px"><b>⛔ Apply 门禁锁定</b>：存在 <b>${conflicts.length}</b> 个真实语义冲突，<b>绝不静默选边丢弃一方</b>。请点击下方按钮逐个裁决：</div>`;
+      conflictHtml += conflicts.map(c => {
+        if (c.type === 'field') {
+          return `<div class="conflict-item">
+            <div><b class="mono">${escHtml(c.nodeId)}.${escHtml(c.field)}</b> <span class="pill warn">字段冲突</span></div>
+            <div class="text2 mt8 mono" style="font-size:11px">base: ${escHtml(c.base)} · 本地甲: <b class="acc-t">${escHtml(c.local)}</b> · 线上乙: <b style="color:var(--cyan)">${escHtml(c.remote)}</b></div>
+            <div class="mt8" style="display:flex;gap:6px"><button type="button" class="btn sm primary" data-m3-res-key="${escHtml(c.key)}" data-m3-res-val="local">采用本地（${escHtml(c.local)}）</button><button type="button" class="btn sm" data-m3-res-key="${escHtml(c.key)}" data-m3-res-val="remote">采用线上（${escHtml(c.remote)}）</button></div>
+          </div>`;
+        }
+        const who = c.side === 'local_deleted' ? '甲删除了节点，但乙修改了它' : '乙删除了节点，但甲修改了它';
+        return `<div class="conflict-item">
+          <div><b class="mono">节点 ${escHtml(c.nodeId)}</b> <span class="pill warn">删除 vs 修改冲突</span></div>
+          <div class="text2 mt8" style="font-size:11.5px">${escHtml(who)}（修改内容：title="${escHtml(c.remote ? c.remote.title : (c.local ? c.local.title : ''))}"）。</div>
+          <div class="mt8" style="display:flex;gap:6px"><button type="button" class="btn sm ok" data-m3-res-key="${escHtml(c.key)}" data-m3-res-val="keep">保留节点（不删）</button><button type="button" class="btn sm danger" data-m3-res-key="${escHtml(c.key)}" data-m3-res-val="delete">确认删除</button></div>
+        </div>`;
+      }).join('');
+    }
+  } else {
+    conflictHtml = `<div class="verdict bad"><b>${m3State.strategy === 'rebase' ? '为什么这是 P1 误删 bug？' : '强制覆盖的代价'}</b><br/>现状 <code>studio_rebase_to_latest_server</code>（state/workflow_studio.rs:2275-2293）在冲突时只把本地记录的 base_version / baseline 改成服务端最新版，<b>本地画布 nodes 原封不动</b>。用户再点保存重试 CAS 时，全量替换语义会把本地旧画布直接盖到线上 v${m3State.remoteVer} 上——乙刚加的节点 X 就凭空消失了！切回上方「目标：merge3 三方合并」对比。</div>`;
+  }
+
+  const applyDisabled = isMerge && conflicts.length > 0;
+  document.getElementById('m3ApplyBtn').disabled = applyDisabled;
+  document.getElementById('m3ResultGrid').innerHTML = leftPanel + `<div class="card">
+    <div class="m-col-head"><span>${isMerge ? '冲突裁决与合并说明' : '策略行为诊断'}</span><span class="pill muted">${m3State.strategy}</span></div>
+    <div class="mt8">${conflictHtml}</div>
+    <div class="verdict mt12" style="font-size:12px"><b>当前画布操作记录：</b><br/><span class="text2">${escHtml(m3State.banner || '尚未执行修改操作。')}</span></div>
+  </div>`;
+}
+
+function m3ApplyToRemote() {
+  if (m3State.strategy === 'merge3') {
+    const m = merge3(m3State.base, m3State.local, m3State.remote, m3State.resolutions);
+    if (m.conflicts.length > 0) { showToast('仍有 ' + m.conflicts.length + ' 个冲突未裁决，禁止 Apply（不静默丢任何一方）', true); return; }
+    m3State.remoteVer += 1;
+    m3State.remote = m.nodes.map(n => ({ ...n }));
+    m3State.base = m.nodes.map(n => ({ ...n }));
+    m3State.local = m.nodes.map(n => ({ ...n }));
+    m3State.baseVer = m3State.remoteVer;
+    m3State.resolutions = {};
+    m3State.banner = 'merge3 结果已应用上线，生成新版本 v' + m3State.remoteVer + '，base = local = remote（三方一致 Clean）！';
+    showToast('merge3 应用成功：线上新版本 v' + m3State.remoteVer + '，双方修改全部保留', false);
+  } else {
+    m3State.remote = m3State.local.map(n => ({ ...n }));
+    m3State.remoteVer += 1;
+    m3State.base = m3State.local.map(n => ({ ...n }));
+    m3State.baseVer = m3State.remoteVer;
+    m3State.banner = '已用本地画布整图覆盖线上（新版本 v' + m3State.remoteVer + '）。注意：乙此前发布的独有修改已被永久覆盖！';
+    showToast('已强制覆盖线上：乙新增的节点/修改已被抹除', true);
+  }
+  renderM3();
+}
+
+/* =========================================================================
+ * Contract Playgrounds (Patch / Error / Event / derive_status)
+ * ========================================================================= */
+let patchMode = 'keep';
+function renderPatch() {
+  document.querySelectorAll('#patchSeg button').forEach(b => b.classList.toggle('active', b.dataset.patch === patchMode));
+  const baseObj = { nodeId: 'B' };
+  if (patchMode === 'keep') {
+    document.getElementById('patchJsonTag').textContent = 'field omitted';
+    document.getElementById('patchJson').textContent = JSON.stringify(baseObj, null, 2) + '\n// 或用显式 tag: "timeoutSec": {"op":"keep"}';
+    document.getElementById('patchResult').textContent = 'timeout_sec: Some(60)\n// Keep = 未传不改，保持数据库现值';
+    document.getElementById('patchNote').innerHTML = '<b>语义：</b><code>None</code>（double_option 外层 None）或 <code>FieldPatch::Keep</code> 表示调用方根本没想动这个字段。';
+  } else if (patchMode === 'set') {
+    baseObj.timeoutSec = { op: 'set', value: 120 };
+    document.getElementById('patchJsonTag').textContent = 'op = set';
+    document.getElementById('patchJson').textContent = JSON.stringify(baseObj, null, 2) + '\n// double_option 等价写法: "timeoutSec": 120';
+    document.getElementById('patchResult').textContent = 'timeout_sec: Some(120)\n// Set { value: 120 } -> Some(120)';
+    document.getElementById('patchNote').innerHTML = '<b>语义：</b>显式设置为新值。NodeFieldEdit 强类型枚举保证 value 类型与字段匹配。';
+  } else {
+    baseObj.timeoutSec = { op: 'clear' };
+    document.getElementById('patchJsonTag').textContent = 'op = clear';
+    document.getElementById('patchJson').textContent = JSON.stringify(baseObj, null, 2) + '\n// double_option 等价写法: "timeoutSec": null';
+    document.getElementById('patchResult').textContent = 'timeout_sec: None\n// Clear -> 清回默认（None），超时恢复引擎默认值';
+    document.getElementById('patchNote').innerHTML = '<b>根治现状缺陷：</b>现在 Inspector 超时输入框留空时，代码走 <code>if let Ok(n) = text.parse()</code> 解析失败直接跳过，永远清不回 <code>None</code>。改用三态后，ViewModel Mapper 把空文本映射为 <code>Clear</code>，清空语义 100% 可靠。';
+  }
+}
+
+const ERR_CASES = {
+  conflict: {
+    legacy: `// Err(anyhow!("VERSION_CONFLICT: expected 3, actual 5"))\nmap_anyhow_err 靠 split_once(':') 碰巧命中前缀\ncode: -32000\ndomainCode: "VERSION_CONFLICT"\nretryable: false\ndetails: null   ← 无 expected/actual，UI 只能 contains("冲突")`,
+    wire: { code: -32009, message: '版本冲突：期望 v3，线上已是 v5', domainCode: 'VERSION_CONFLICT', retryable: false, details: { code: 'VERSION_CONFLICT', expected: 3, actual: 5 } },
+    recovery: [['三方合并（merge3）', 'primary'], ['查看版本 Diff', '']], note: '桌面 Reducer 直接读 details.expected / details.actual（类型化 DTO），生成 BannerVm{ kind: BannerKind::VersionConflict, recovery_actions: [RebaseAndMerge, ShowDiff] }。全程零中文文案匹配。'
+  },
+  validation: {
+    legacy: `// Err(anyhow!("节点 B command 不能为空: 请填写命令"))\n// 文案里含冒号！split_once(':') 切出前缀 "节点 B command 不能为空"\n// 未命中任何 if code == ... → 兜底：\ncode: -32603\ndomainCode: "INTERNAL_ERROR"\nretryable: true   ← 参数非法竟被标记为可重试！\nmessage 暴露内部原文`,
+    wire: { code: -32010, message: '工作流校验未通过（1 项问题）', domainCode: 'VALIDATION_FAILED', retryable: false, details: { code: 'VALIDATION_FAILED', issues: [{ nodeId: 'B', field: 'command', code: 'empty_command', message: 'command 节点必须填写执行命令' }] } },
+    recovery: [['聚焦问题节点 B', 'primary'], ['打开预检报告', '']], note: '强类型枚举不依赖字符串格式，参数非法永远 retryable=false。details.issues 携带 nodeId/field/code，桌面可一键跳转定位到出错节点并高亮对应输入框。'
+  },
+  busy: {
+    legacy: `// rusqlite error -> anyhow!("database is locked")\ncode: -32603\ndomainCode: "INTERNAL_ERROR"   ← 领域/暂态语义丢失\nretryable: true\nmessage: "database is locked"    ← SQL 细节直接外泄给远程`,
+    wire: { code: -32050, message: '存储引擎繁忙，请稍后重试', domainCode: 'STORAGE_BUSY', retryable: true, details: { kind: 'SQLITE_BUSY', backoffMs: 200 } },
+    recovery: [['按 backoffMs 指数退避自动重试', 'ok']], note: '基础设施适配器把 SQLite Busy 显式映射为 StorageBusy 暂态错误（这是少数 retryable=true 的正当场景），同时用 safe_message 屏蔽 SQL 内部细节。'
+  },
+  internal: {
+    legacy: `// RpcError::internal(msg) 固定 retryable = true\ncode: -32603\ndomainCode: "INTERNAL_ERROR"\nretryable: true   ← 危险默认！未预期 bug 也会被客户端无限重试放大故障\nmessage: 原始 panic/SQL 文本`,
+    wire: { code: -32603, message: '内部处理失败（错误 ID: err_01J...）', domainCode: 'INTERNAL', retryable: false, details: { code: 'INTERNAL', errorId: 'err_01J...' } },
+    recovery: [['复制错误 ID 报障', ''], ['查看本地诊断日志', '']], note: '把 RpcError::internal 默认改为 retryable=false；只有代码显式调用 transient(...) 才标记可重试。远程客户端默认只对幂等且 retryable=true 的错误做有上限的退避重试。'
+  }
+};
+let errMode = 'conflict';
+function renderErrorCase() {
+  document.querySelectorAll('[data-err]').forEach(b => {
+    const on = b.dataset.err === errMode;
+    b.classList.toggle('primary', on);
+  });
+  const c = ERR_CASES[errMode];
+  document.getElementById('errLegacy').textContent = c.legacy;
+  document.getElementById('errNew').textContent = JSON.stringify(c.wire, null, 2);
+  document.getElementById('errRecovery').innerHTML = `<b class="acc-t">桌面端由 Application 层映射的恢复动作（View 只渲染，不判断文案）：</b><div class="mt8" style="display:flex;gap:6px;flex-wrap:wrap">${c.recovery.map(r => `<span class="pill ${r[1] === 'primary' ? '' : (r[1] || 'muted')}" style="font-size:11px;padding:4px 10px">${escHtml(r[0])}</span>`).join('')}</div><div class="mt8" style="font-size:12px">${escHtml(c.note)}</div>`;
+}
+
+const EVENT_JSON = {
+  seq: 10231, taskSeq: 88, taskId: 'task_01J...', runId: null,
+  kind: 'task_done', schemaVersion: 1, occurredAt: 1798660000000,
+  correlationId: 'cmd_01J...', actor: 'workflow_engine',
+  payload: { summary: '全部 4 个节点验证通过', graphVersion: 4, verificationKind: 'command', treeHash: 'a1b2c3d4...' }
+};
+document.getElementById('eventJson').textContent = JSON.stringify(EVENT_JSON, null, 2);
+
+const dvState = { pendingNodes: 1, runningNodes: 0, openGateCount: 0, loopRunning: true, failureSummary: null, cancelRequested: false, pausedByUser: false, totalNodes: 4 };
+function renderDv() {
+  document.querySelectorAll('#dvPending button').forEach(b => b.classList.toggle('active', Number(b.dataset.v) === dvState.pendingNodes));
+  document.querySelectorAll('#dvRunning button').forEach(b => b.classList.toggle('active', Number(b.dataset.v) === dvState.runningNodes));
+  document.querySelectorAll('#dvGates button').forEach(b => b.classList.toggle('active', Number(b.dataset.v) === dvState.openGateCount));
+  document.querySelectorAll('#dvFlags button').forEach(b => {
+    const f = b.dataset.flag;
+    const val = f === 'loopRunning' ? dvState.loopRunning : f === 'failure' ? !!dvState.failureSummary : f === 'cancel' ? dvState.cancelRequested : dvState.pausedByUser;
+    b.classList.toggle('active', val);
+  });
+  const facts = { ...dvState, activeExecutingNodes: dvState.runningNodes };
+  const r = deriveWorkflowStatus(facts);
+  const toneCls = r.tone === 'ok' ? 'ok' : r.tone === 'bad' ? 'bad' : r.tone === 'warn' ? 'warn' : '';
+  document.getElementById('dvResult').innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><b style="font-size:14px">derive_workflow_status →</b><span class="pill ${toneCls}" style="font-size:12px;padding:4px 12px">${escHtml(r.label)}</span></div><div class="mt8 mono" style="font-size:11px">TaskStatus::${escHtml(r.status)}</div><div class="mt8" style="font-size:12px">${escHtml(r.reason)}</div><div class="mt8 muted" style="font-size:11px">试试把 pending 设为 0、running 设为 0：只有所有节点进入 Done/Skipped 且无执行中任务，状态才会变 Done。任何引擎分支都无法绕过这个纯函数。</div>`;
+}
+
+/* =========================================================================
+ * Multi-window Session Simulator
+ * ========================================================================= */
+const winState = {
+  windows: [
+    { id: 'main', title: '主窗口 main', sessionId: 'S_A' },
+    { id: 'studio-detach-1', title: '独立窗口 studio-detach-1', sessionId: 'S_A' }
+  ],
+  sessions: {
+    S_A: { template: 'iOS 日常开发模板', localRev: 12 },
+    S_B: { template: 'Android 发布模板', localRev: 4 }
+  },
+  modals: [],
+  nextModalId: 1,
+  lastEvent: '两个窗口当前共享同一个 StudioSession S_A（同一画布两个视图）。试着在不同窗口点「发布模板」，看弹窗只出现在触发它的窗口内。'
+};
+function renderWindows() {
+  document.getElementById('winGrid').innerHTML = winState.windows.map(w => {
+    const sess = winState.sessions[w.sessionId];
+    const myModals = winState.modals.filter(m => m.ownerWindowId === w.id);
+    return `<div class="win-frame">
+      <div class="win-bar">
+        <div style="display:flex;align-items:center;gap:10px"><div class="win-dots"><span style="background:#FF5F57"></span><span style="background:#FEBC2E"></span><span style="background:#28C840"></span></div><span>${escHtml(w.title)}</span></div>
+        <span class="pill muted" style="font-size:10px">window_id = "${escHtml(w.id)}"</span>
+      </div>
+      <div class="win-body">
+        <div class="win-canvas">
+          <div><b class="acc-t">画布绑定 Session：${escHtml(w.sessionId)}</b><div style="margin-top:2px;font-size:11.5px">${escHtml(sess.template)}</div></div>
+          <span class="pill">localRev = ${sess.localRev}</span>
+        </div>
+        <div class="muted" style="font-size:11px;display:flex;justify-content:space-between"><span>快捷键绑定：KeyScope::Window（在本窗口根注册）</span><span>dispatch → ${escHtml(w.sessionId)}</span></div>
+        <div class="win-modal-zone ${myModals.length ? 'active' : ''}">
+          ${myModals.length ? myModals.map(m => `<div class="modal-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:12.5px">发布模板确认弹窗</b><span class="pill ok" style="font-size:9.5px">owner=${escHtml(m.ownerWindowId)}</span></div>
+            <div class="muted" style="font-size:11px;margin-top:4px">由本窗口 ModalHost 渲染（owner_window_id == self.window_id 过滤命中）</div>
+            <div class="mt8" style="display:flex;justify-content:flex-end"><button type="button" class="btn sm" data-win-close-id="${m.id}">在本窗口关闭</button></div>
+          </div>`).join('') : `<div style="text-align:center">ModalHost(window_id="${escHtml(w.id)}")<br/><span style="font-size:11px">当前没有归属本窗口的弹窗</span></div>`}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  document.getElementById('winRouteInfo').textContent = `活动 Modal 数: ${winState.modals.length} · Session 实例数: 2 (S_A / S_B)`;
+  document.getElementById('winExplain').innerHTML = `<b class="acc-t">输入/弹窗路由追踪：</b><div class="text2 mt8">${escHtml(winState.lastEvent)}</div><div class="muted mt8" style="font-size:11.5px">对照现状缺陷（C-07）：all_modals 只挂在主窗口 app_shell（shell.rs:153），独立窗口 content（shell.rs:513）只有 studio_root → 独立窗口点发布会触发全局弹窗，结果弹窗飞到主窗口显示；而快捷键默认 KeyScope::Window 也只绑在主窗口 → 独立窗口 ⌘Z 完全无效。</div>`;
+}
+function winAction(act) {
+  const mainW = winState.windows[0], detW = winState.windows[1];
+  if (act === 'mainPublish') {
+    const sid = mainW.sessionId;
+    winState.modals.push({ id: winState.nextModalId++, ownerWindowId: 'main', sessionId: sid });
+    winState.lastEvent = '主窗口按钮 on_click → dispatch(StudioIntent::PublishTemplate{...}, session_id=' + sid + ')。Reducer 创建 modal { owner_window_id: "main", kind: Publish }。结果：只有主窗口 ModalHost 渲染它，独立窗口无感知！';
+  } else if (act === 'detachPublish') {
+    const sid = detW.sessionId;
+    winState.modals.push({ id: winState.nextModalId++, ownerWindowId: 'studio-detach-1', sessionId: sid });
+    winState.lastEvent = '独立窗口按钮 on_click → dispatch(..., window_id="studio-detach-1", session_id=' + sid + ')。Reducer 创建 modal { owner_window_id: "studio-detach-1" }。结果：弹窗只出现在独立窗口内，绝不飞到主窗口！';
+  } else if (act === 'detachUndo') {
+    const sess = winState.sessions[detW.sessionId];
+    if (sess.localRev > 1) sess.localRev -= 1;
+    winState.lastEvent = '独立窗口本地注册的 KeyScope::Window 快捷键命中 → dispatch(Intent::Undo, target_session=' + detW.sessionId + ')。' + detW.sessionId + '.localRev 变为 ' + sess.localRev + (winState.windows[0].sessionId !== detW.sessionId ? '（主窗口打开的是另一 Session，互不影响）' : '（两窗口共享同一 Session，ViewModel 同步刷新）') + '。';
+  } else if (act === 'detachSelectOther') {
+    detW.sessionId = detW.sessionId === 'S_A' ? 'S_B' : 'S_A';
+    winState.lastEvent = '独立窗口切换绑定到 ' + detW.sessionId + '（' + winState.sessions[detW.sessionId].template + '）。SessionRegistry 为不同模板/上下文维护独立 StudioSession，草稿、选中项、弹窗完全隔离；而模板列表来自 SharedQueryCache 依然共享。';
+  }
+  renderWindows();
+}
+
+/* =========================================================================
+ * Self-test & Benchmark wiring
+ * ========================================================================= */
+function runAndShowSelfTest(seqCount, mergeCount) {
+  const pre = document.getElementById('selftest-result');
+  try {
+    const r = runSelfTests(seqCount, mergeCount);
+    document.getElementById('stSteps').textContent = r.totalSteps.toLocaleString();
+    document.getElementById('stMerges').textContent = r.totalMerges.toLocaleString();
+    document.getElementById('stDrains').textContent = r.totalDrains.toLocaleString();
+    document.getElementById('stMs').textContent = String(r.ms) + ' ms';
+    pre.classList.remove('fail');
+    pre.textContent = [
+      'SELFTEST_PASS — 纯 Reducer 保存状态机 + merge3 三方合并确定性随机自检全部通过',
+      `1) 保存同步随机序列：${r.totalSteps.toLocaleString()} 步（在途打字 / 延迟 Ack / 乱序 Ack / 外部改远端 / 冲突裁决 / 撤销 / AutosaveTick），每步断言不变量`,
+      `2) 核心不变量通过次数：ack 绝不改 local=${r.invariantsChecked.localNeverClobberedByAck.toLocaleString()} · base 恒等于服务端确认快照=${r.invariantsChecked.baseIsConfirmedSnapshot.toLocaleString()} · Clean⇔(local==base 且无在途)=${r.invariantsChecked.cleanIffLocalEqBase.toLocaleString()}`,
+      `3) 最终一致性（停手排空后 Clean 且 server==local）验证轮数：${r.totalDrains.toLocaleString()} 轮，0 失败`,
+      `4) merge3 随机三方合并组合：${r.totalMerges.toLocaleString()} 组 —— 新增保留断言 ${r.invariantsChecked.mergeAdditionsPreserved.toLocaleString()} 次、非冲突字段保留 ${r.invariantsChecked.mergeFieldRules.toLocaleString()} 次、真冲突显式上报 ${r.invariantsChecked.mergeConflictsExplicit.toLocaleString()} 次，全部冲突可裁决收敛且结果确定性一致`,
+      `耗时：${r.ms} ms（纯内存纯函数，零 NSH Headless 等待）`
+    ].join('\n');
+    document.body.setAttribute('data-selftest', 'pass');
+    return true;
+  } catch (err) {
+    pre.classList.add('fail');
+    pre.textContent = 'SELFTEST_FAIL — ' + (err && err.stack ? err.stack : String(err));
+    document.body.setAttribute('data-selftest', 'fail');
+    return false;
+  }
+}
+
+let toastTimer = null;
+function showToast(msg, isBad) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.borderColor = isBad ? 'var(--bad)' : 'var(--ok)';
+  t.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+function setTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  document.getElementById('btnTheme').textContent = theme === 'glacier' ? '切换白肤 Porcelain' : '切换暗肤 Glacier';
+}
+
+/* Bind static handlers */
+function initPage() {
+  renderLayerDetail('app_desktop');
+  renderCrateSvg();
+  renderMviDetail('reducer');
+  renderRace();
+  renderM3();
+  renderPatch();
+  renderErrorCase();
+  renderDv();
+  renderWindows();
+
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme');
+    setTheme(cur === 'glacier' ? 'porcelain' : 'glacier');
+  });
+  document.querySelectorAll('[data-goto-layer]').forEach(tr => {
+    tr.addEventListener('click', () => {
+      switchExplorerTab('layers');
+      renderLayerDetail(tr.getAttribute('data-goto-layer'));
+      document.getElementById('sec-layers').scrollIntoView({ behavior: 'smooth' });
+    });
+  });
+  document.querySelectorAll('.layer-card[data-layer]').forEach(el => el.addEventListener('click', () => renderLayerDetail(el.dataset.layer)));
+  document.querySelectorAll('[data-layer-btn]').forEach(el => el.addEventListener('click', () => renderLayerDetail(el.getAttribute('data-layer-btn'))));
+  document.getElementById('expTabLayers').addEventListener('click', () => switchExplorerTab('layers'));
+  document.getElementById('expTabCrates').addEventListener('click', () => switchExplorerTab('crates'));
+
+  document.querySelectorAll('#mviSvg .mvi-node').forEach(g => g.addEventListener('click', () => renderMviDetail(g.dataset.mvi)));
+
+  document.getElementById('raceResetBtn').addEventListener('click', resetRace);
+  document.getElementById('raceNextBtn').addEventListener('click', () => { if (raceState.timer) { clearInterval(raceState.timer); raceState.timer = null; } raceStepOnce(); });
+  document.getElementById('racePlayBtn').addEventListener('click', () => {
+    if (raceState.timer) { clearInterval(raceState.timer); raceState.timer = null; document.getElementById('racePlayBtn').textContent = '▶ 一键演示「在途打字丢失」'; return; }
+    if (raceState.stepIdx >= RACE_SCRIPT.length) resetRace();
+    document.getElementById('racePlayBtn').textContent = '⏸ 暂停演示';
+    raceStepOnce();
+    raceState.timer = setInterval(() => {
+      if (raceState.stepIdx >= RACE_SCRIPT.length) {
+        clearInterval(raceState.timer); raceState.timer = null;
+        document.getElementById('racePlayBtn').textContent = '↻ 重新演示「在途打字丢失」';
+        return;
+      }
+      raceStepOnce();
+    }, 1600);
+  });
+  document.querySelectorAll('[data-race-act]').forEach(b => b.addEventListener('click', () => {
+    if (raceState.timer) { clearInterval(raceState.timer); raceState.timer = null; document.getElementById('racePlayBtn').textContent = '▶ 一键演示「在途打字丢失」'; }
+    const act = b.getAttribute('data-race-act');
+    if (act === 'type') {
+      const cur = raceState.sync.local;
+      const next = cur.length > 18 ? cur.slice(0, 8) + '新字' : cur + '字';
+      applyRaceAct({ type: 'type', text: next });
+    } else {
+      applyRaceAct({ type: act });
+    }
+  }));
+
+  document.querySelectorAll('[data-m3-preset]').forEach(b => b.addEventListener('click', () => m3Preset(b.getAttribute('data-m3-preset'))));
+  document.querySelectorAll('[data-m3-strat]').forEach(b => b.addEventListener('click', () => { m3State.strategy = b.getAttribute('data-m3-strat'); m3State.banner = '已切换合并策略对比。'; renderM3(); }));
+  document.querySelectorAll('[data-m3-act]').forEach(b => b.addEventListener('click', () => { m3Mutate(b.getAttribute('data-m3-act')); renderM3(); }));
+  document.getElementById('m3ApplyBtn').addEventListener('click', m3ApplyToRemote);
+
+  document.querySelectorAll('#patchSeg button').forEach(b => b.addEventListener('click', () => { patchMode = b.dataset.patch; renderPatch(); }));
+  document.querySelectorAll('[data-err]').forEach(b => b.addEventListener('click', () => { errMode = b.dataset.err; renderErrorCase(); }));
+  document.querySelectorAll('#dvPending button, #dvRunning button, #dvGates button').forEach(b => {
+    b.addEventListener('click', () => {
+      const parent = b.parentElement.id;
+      if (parent === 'dvPending') dvState.pendingNodes = Number(b.dataset.v);
+      else if (parent === 'dvRunning') dvState.runningNodes = Number(b.dataset.v);
+      else dvState.openGateCount = Number(b.dataset.v);
+      renderDv();
+    });
+  });
+  document.querySelectorAll('#dvFlags button').forEach(b => {
+    b.addEventListener('click', () => {
+      const f = b.dataset.flag;
+      if (f === 'loopRunning') dvState.loopRunning = !dvState.loopRunning;
+      else if (f === 'failure') dvState.failureSummary = dvState.failureSummary ? null : 'verify failed';
+      else if (f === 'cancel') dvState.cancelRequested = !dvState.cancelRequested;
+      else if (f === 'paused') dvState.pausedByUser = !dvState.pausedByUser;
+      renderDv();
+    });
+  });
+  document.querySelectorAll('[data-win-act]').forEach(b => b.addEventListener('click', () => {
+    const a = b.getAttribute('data-win-act');
+    if (a === 'clearModal') { winState.modals = []; winState.lastEvent = '关闭全部弹窗（Intent::DismissModal 按 window_id 精确移除该窗口的 modal）。'; renderWindows(); }
+    else winAction(a);
+  }));
+
+  document.getElementById('btnRunBench').addEventListener('click', () => {
+    const ok = runAndShowSelfTest(5000, 5000);
+    showToast(ok ? '5,000 组随机序列压测全部通过！' : '压测发现不变量违例，请查看自检输出', !ok);
+  });
+
+  // Delegated dynamic buttons
+  document.addEventListener('click', ev => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-race-resolve')) {
+      applyRaceAct({ type: 'resolveConflictKeepLocal' });
+    } else if (t.hasAttribute('data-m3-res-key')) {
+      const k = t.getAttribute('data-m3-res-key'), v = t.getAttribute('data-m3-res-val');
+      m3State.resolutions = Object.assign({}, m3State.resolutions, { [k]: v });
+      m3State.banner = '已裁决冲突项 ' + k + ' → ' + v + '（用户显式选择，绝不静默丢弃）。';
+      renderM3();
+    } else if (t.hasAttribute('data-win-close-id')) {
+      const id = Number(t.getAttribute('data-win-close-id'));
+      const m = winState.modals.find(x => x.id === id);
+      winState.modals = winState.modals.filter(x => x.id !== id);
+      winState.lastEvent = 'ModalHost 内点击关闭 → dispatch(DismissModal, window_id="' + (m ? m.ownerWindowId : '') + '")：只移除该窗口拥有的弹窗，不影响其它窗口。';
+      renderWindows();
+    }
+  });
+
+  const params = new URLSearchParams(location.search);
+  if (params.get('theme')) setTheme(params.get('theme'));
+  if (params.get('layer') && LAYER_INFO[params.get('layer')]) renderLayerDetail(params.get('layer'));
+  if (params.get('exp') === 'crates') switchExplorerTab('crates');
+  const onlySec = params.get('only');
+  if (onlySec) {
+    document.querySelectorAll('main > section.doc-sec').forEach(s => {
+      if (s.id !== onlySec) s.style.display = 'none';
+    });
+    if (params.get('embed') === '1') document.querySelector('header.top').style.display = 'none';
+  }
+  if (params.get('preset') && ['addBoth', 'sameField', 'deleteEdit'].includes(params.get('preset'))) {
+    m3Preset(params.get('preset'));
+  }
+  if (params.get('step')) {
+    const n = Math.max(0, Math.min(RACE_SCRIPT.length, Number(params.get('step')) || 0));
+    for (let i = 0; i < n; i++) raceStepOnce();
+  }
+
+  const isSelftest = params.get('selftest') === '1';
+  const ok = runAndShowSelfTest(isSelftest ? 20000 : 2000, isSelftest ? 10000 : 3000);
+  if (!ok) console.error('SELFTEST FAILED');
+
+  if (params.get('section') && !onlySec) {
+    const el = document.getElementById(params.get('section'));
+    if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 68);
+  }
+}
+
+initPage();
+
+// Optional end-to-end DOM scenario verification (exercises real bound DOM click handlers)
+(function runDomScenarioChecks() {
+  const params = new URLSearchParams(location.search);
+  const sc = params.get('scenario');
+  if (!sc) return;
+  const out = document.createElement('pre');
+  out.id = 'dom-scenario-result';
+  out.style.display = 'none';
+  try {
+    if (sc === 'race') {
+      // Step 1..4 of preset scenario through real model actions & DOM rendering
+      raceStepOnce(); raceStepOnce(); raceStepOnce(); raceStepOnce();
+      const lHtml = document.getElementById('raceLegacyPanel').innerHTML;
+      const nHtml = document.getElementById('raceNewPanel').innerHTML;
+      if (lHtml.indexOf('假 Clean') === -1) throw new Error('legacy panel did not show false-clean warning after in-flight typing + ack');
+      if (nHtml.indexOf('自动补发') === -1 && nHtml.indexOf('在途有新输入') === -1) throw new Error('new panel did not protect in-flight typing / resave');
+      // Deliver resave ack -> both should converge cleanly now on right side
+      document.querySelector('[data-race-act="ackFirst"]').click();
+      const nHtml2 = document.getElementById('raceNewPanel').innerHTML;
+      if (nHtml2.indexOf('Clean · 已同步') === -1) throw new Error('new panel did not reach Clean after resave ack: ' + nHtml2.slice(0, 300));
+      out.textContent = 'DOM_SCENARIO_PASS — race: legacy showed false-clean warning; new reducer preserved in-flight typing, auto-resent and reached Clean via real button click';
+    } else if (sc === 'merge') {
+      document.querySelector('[data-m3-preset="addBoth"]').click();
+      document.querySelector('[data-m3-strat="rebase"]').click();
+      let resHtml = document.getElementById('m3ResultGrid').innerHTML;
+      if (resHtml.indexOf('静默抹除') === -1) throw new Error('legacy rebase did not surface node X silent deletion');
+      document.querySelector('[data-m3-strat="merge3"]').click();
+      resHtml = document.getElementById('m3ResultGrid').innerHTML;
+      if (resHtml.indexOf('静默抹除') !== -1) throw new Error('merge3 result reported silent loss');
+      document.getElementById('m3ApplyBtn').click();
+      if (document.getElementById('m3Columns').innerHTML.indexOf('节点 X') === -1) throw new Error('node X missing after merge3 apply');
+      if (document.getElementById('m3Columns').innerHTML.indexOf('节点 Y') === -1) throw new Error('node Y missing after merge3 apply');
+      // Conflict preset locks apply until user clicks resolution button
+      document.querySelector('[data-m3-preset="sameField"]').click();
+      if (!document.getElementById('m3ApplyBtn').disabled) throw new Error('apply should be locked while field conflict unresolved');
+      const btn = document.querySelector('[data-m3-res-key]');
+      if (!btn) throw new Error('no conflict resolution button rendered');
+      btn.click();
+      if (document.getElementById('m3ApplyBtn').disabled) throw new Error('apply still locked after conflict resolved');
+      out.textContent = 'DOM_SCENARIO_PASS — merge3: legacy rebase flagged X deletion, merge3 kept X+Y, conflicts locked apply and resolved via real DOM button clicks';
+    } else if (sc === 'window') {
+      document.querySelector('[data-win-act="detachPublish"]').click();
+      const frames = document.querySelectorAll('#winGrid .win-frame');
+      const mainHasModal = frames[0].querySelector('.modal-card') !== null;
+      const detHasModal = frames[1].querySelector('.modal-card') !== null;
+      if (mainHasModal || !detHasModal) throw new Error('modal owner_window_id routing broken: main=' + mainHasModal + ' det=' + detHasModal);
+      out.textContent = 'DOM_SCENARIO_PASS — window: modal rendered only in triggering detached window ModalHost';
+    } else {
+      throw new Error('unknown scenario ' + sc);
+    }
+    document.body.setAttribute('data-dom-scenario', 'pass');
+  } catch (e) {
+    out.textContent = 'DOM_SCENARIO_FAIL — ' + (e && e.stack ? e.stack : String(e));
+    document.body.setAttribute('data-dom-scenario', 'fail');
+  }
+  document.body.appendChild(out);
+})();
+</script>
+</body>
+</html>

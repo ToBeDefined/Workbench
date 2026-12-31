@@ -1,4 +1,6 @@
 use super::*;
+use wb_desktop_core::{ModalKind, StudioEvent, StudioIntent};
+use std::sync::{Arc, Mutex};
 use crate::studio_model as m;
 use crate::timeline::format_time_hms;
 use std::collections::{HashMap, HashSet};
@@ -172,6 +174,12 @@ pub struct WorkflowStudioState {
 
     pub discard_confirm_open: Signal<bool>,
     pub pending_action: Signal<String>,
+
+    pub studio_core: Arc<Mutex<wb_desktop_core::StudioSessionState>>,
+    pub banner_kind: Signal<String>,
+    pub modal_owner_epoch: Signal<u64>,
+    pub merge_conflict_rows: Signal<Vec<super::studio_bridge::StudioMergeRowVm>>,
+    pub window_hint: Signal<String>,
 }
 
 impl WorkflowStudioState {
@@ -303,6 +311,11 @@ impl WorkflowStudioState {
 
             discard_confirm_open: signal(false),
             pending_action: signal(String::new()),
+            studio_core: Arc::new(Mutex::new(wb_desktop_core::StudioSessionState::new("studio-main"))),
+            banner_kind: signal(String::new()),
+            modal_owner_epoch: signal(0),
+            merge_conflict_rows: signal(Vec::new()),
+            window_hint: signal("main".to_string()),
         }
     }
 }
@@ -373,7 +386,7 @@ impl Store {
         *self.infra.studio_coalesce.lock().unwrap() = (String::new(), 0);
     }
 
-    fn push_studio_undo(&self, tag: &str) {
+    pub(crate) fn push_studio_undo(&self, tag: &str) {
         let now = now_ms();
         if tag.starts_with("field:") {
             let mut cz = self.infra.studio_coalesce.lock().unwrap();
@@ -484,6 +497,7 @@ impl Store {
     }
 
     fn after_studio_doc_change(&self, mark_draft_dirty: bool) {
+        self.studio_on_local_doc_edited(mark_draft_dirty);
         self.recompute_studio_dirty();
         self.studio_recompute_local_validation();
         self.infra.studio_doc_epoch.fetch_add(1, Ordering::SeqCst);
@@ -491,7 +505,6 @@ impl Store {
         self.infra.studio_last_val_edit_ms.store(now_ms(), Ordering::SeqCst);
         if mark_draft_dirty {
             let s = &self.wf_studio;
-            s.draft_dirty.set(true);
             if s.mode.get() == "template" && !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
                 self.infra.studio_autosave_due_ms.store(now_ms() + 1200, Ordering::SeqCst);
                 s.autosave_status.set("正在编辑…将自动保存草稿".into());
@@ -501,6 +514,8 @@ impl Store {
 
     fn schedule_studio_layout_save(&self) {
         self.infra.studio_layout_due_ms.store(now_ms() + 1400, Ordering::SeqCst);
+        self.wf_studio.layout_dirty.set(true);
+        self.studio_on_positions_changed_for_layout();
     }
 
     fn load_doc_into_canvas(
@@ -533,7 +548,7 @@ impl Store {
         s.graph_dirty.set(false);
         s.draft_dirty.set(false);
         s.layout_dirty.set(false);
-        s.banner.set(String::new());
+        self.studio_clear_core_banner_only();
         s.history_diff_title.set(String::new());
         s.history_diff_lines.set(Vec::new());
         self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
@@ -544,6 +559,7 @@ impl Store {
         self.infra.studio_doc_epoch.fetch_add(1, Ordering::SeqCst);
         self.infra.studio_val_dirty.store(true, Ordering::SeqCst);
         self.infra.studio_last_val_edit_ms.store(now_ms(), Ordering::SeqCst);
+        self.studio_reset_core_doc_from_signals(false);
         // Center canvas on content for a clean first impression.
         self.studio_fit_canvas();
     }
@@ -603,7 +619,7 @@ impl Store {
     fn run_guarded_studio_action(&self, action: &str) {
         if self.has_studio_unsaved_work() {
             self.wf_studio.pending_action.set(action.to_string());
-            self.wf_studio.discard_confirm_open.set(true);
+            self.studio_open_modal_core(ModalKind::Discard);
         } else {
             self.run_studio_action(action);
         }
@@ -726,7 +742,7 @@ impl Store {
                     }
                     Err(e) => {
                         if e.code == "METHOD_NOT_FOUND" || e.message.to_lowercase().contains("method not found") {
-                            st.wf_studio.banner.set("当前常驻后台 wb-server 版本较旧，不支持模板库 RPC；请运行 make install-local 重启后台后使用完整模板保存/版本能力（本地画布编辑与实例图仍可预览）。".into());
+                            st.studio_set_banner_info("当前常驻后台 wb-server 版本较旧，不支持模板库 RPC；请运行 make install-local 重启后台后使用完整模板保存/版本能力（本地画布编辑与实例图仍可预览）。".into());
                         }
                     }
                 }
@@ -866,7 +882,6 @@ impl Store {
             return;
         }
         if !self.wf_studio.validation.get().errors.is_empty() {
-            // Drafts allow incomplete preflight but structural graph errors still blocked locally:
             let structural_bad = self.wf_studio.validation.get().errors.iter().any(|e| {
                 matches!(e.code.as_str(), "empty_graph" | "duplicate_node_id" | "invalid_node_id" | "invalid_kind" | "self_dependency" | "dangling_dependency" | "cycle_dependency")
             });
@@ -875,51 +890,8 @@ impl Store {
                 return;
             }
         }
-        if s.busy.get() {
-            if silent { self.infra.studio_autosave_due_ms.store(now_ms() + 900, Ordering::SeqCst); }
-            return;
-        }
-        s.busy.set(true);
-        let mut params = json!({
-            "id": id,
-            "spec": self.build_studio_spec_value(),
-            "layout": self.build_studio_layout_value(),
-            "name": s.current_tpl_name.get(),
-            "description": s.current_tpl_desc.get(),
-            "category": s.current_tpl_category.get(),
-            "tags": parse_tags_text(&s.current_tpl_tags.get()),
-            "force": force,
-        });
-        let upd = s.current_tpl_updated_at.get();
-        if upd > 0 && !force {
-            params["expectedUpdatedAt"] = json!(upd);
-        }
-        self.rpc_silent::<Value, _>("workflow.saveDraft", params, 20, move |st, res| {
-            st.wf_studio.busy.set(false);
-            match res {
-                Ok(v) => {
-                    let saved_at = v.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(|| now_ms() as i64);
-                    st.wf_studio.current_tpl_updated_at.set(saved_at);
-                    st.wf_studio.draft_dirty.set(false);
-                    st.wf_studio.loaded_from_draft.set(true);
-                    st.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
-                    st.wf_studio.autosave_status.set(format!("草稿已自动保存 {}", format_time_hms(saved_at)));
-                    if !silent {
-                        st.set_notice("模板草稿已保存（未改变已发布版本，也不影响运行中的任务）", "ok");
-                    }
-                    st.refresh_studio_templates();
-                }
-                Err(e) => {
-                    if e.code == "VERSION_CONFLICT" {
-                        st.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
-                        st.wf_studio.banner.set(format!("草稿冲突：其他窗口已保存该模板草稿。当前本地编辑未丢失。{}", e.message));
-                        if !silent { st.set_notice("草稿版本冲突，请查看顶部横幅选择重新加载或强制覆盖", "warn"); }
-                    } else if !silent {
-                        st.set_notice(format!("保存草稿失败: {}", e.message), "bad");
-                    }
-                }
-            }
-        });
+        let win = self.studio_window_hint();
+        self.studio_dispatch(StudioEvent::Intent(StudioIntent::SaveDraft { force, silent }), &win);
     }
 
     pub fn studio_reload_current_template_force(&self) {
@@ -946,7 +918,7 @@ impl Store {
         s.save_as_tags.set(s.current_tpl_tags.get());
         s.save_as_publish.set(true);
         s.busy.set(false);
-        s.save_as_open.set(true);
+        self.studio_open_modal_core(ModalKind::SaveAs);
     }
 
     pub fn studio_confirm_save_as(&self) {
@@ -961,7 +933,7 @@ impl Store {
         if s.save_as_publish.get() {
             let local_v = s.validation.get();
             if !local_v.ok {
-                s.save_as_open.set(false);
+                self.studio_close_modal_core(ModalKind::SaveAs);
                 s.right_tab.set("check".into());
                 self.set_notice("画布存在预检错误，请先修复后再发布模板（或取消勾选「立即发布 v1」先存草稿）", "warn");
                 return;
@@ -978,7 +950,7 @@ impl Store {
             st.wf_studio.busy.set(false);
             match res {
                 Ok(d) => {
-                    st.wf_studio.save_as_open.set(false);
+                    st.studio_close_modal_core(ModalKind::SaveAs);
                     st.apply_template_detail_to_canvas(d);
                     st.wf_studio.graph_dirty.set(false);
                     st.wf_studio.draft_dirty.set(false);
@@ -1053,7 +1025,7 @@ impl Store {
         let diff = m::compute_local_diff(&base_nodes, &s.nodes.get());
         let suggested = if diff.is_empty() { s.publish_note.get() } else { diff.summary_text() };
         s.publish_note.set(suggested);
-        s.publish_open.set(true);
+        self.studio_open_modal_core(ModalKind::Publish);
     }
 
     pub fn studio_confirm_publish(&self) {
@@ -1061,7 +1033,7 @@ impl Store {
         let id = s.current_tpl_id.get();
         if id.is_empty() || s.busy.get() { return; }
         if !s.validation.get().ok {
-            s.publish_open.set(false);
+            self.studio_close_modal_core(ModalKind::Publish);
             s.right_tab.set("check".into());
             self.set_notice("预检未通过，请修复错误后重试", "warn");
             return;
@@ -1079,7 +1051,7 @@ impl Store {
                 Ok(v) => {
                     let ver = v.get("version").and_then(Value::as_i64).unwrap_or(0);
                     let saved_at = v.get("savedAt").and_then(Value::as_i64).unwrap_or_else(|| now_ms() as i64);
-                    st.wf_studio.publish_open.set(false);
+                    st.studio_close_modal_core(ModalKind::Publish);
                     st.wf_studio.current_tpl_head_version.set(ver);
                     st.wf_studio.current_tpl_updated_at.set(saved_at);
                     st.wf_studio.published_spec.set(Some(v.get("spec").cloned().unwrap_or(Value::Null)));
@@ -1089,6 +1061,7 @@ impl Store {
                     st.wf_studio.graph_dirty.set(false);
                     st.wf_studio.draft_dirty.set(false);
                     st.wf_studio.loaded_from_draft.set(false);
+                    st.studio_note_published_baseline();
                     st.wf_studio.autosave_status.set(format!("已发布 v{} · {}", ver, format_time_hms(saved_at)));
                     st.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
                     st.set_notice(format!("已发布模板版本 v{}（不可变快照已入库）", ver), "ok");
@@ -1097,8 +1070,12 @@ impl Store {
                 }
                 Err(e) => {
                     if e.code == "VERSION_CONFLICT" {
-                        st.wf_studio.publish_open.set(false);
-                        st.wf_studio.banner.set("模板已在其他窗口发布了新版本（headVersion 冲突）。你的画布未丢失，请点击横幅「刷新版本号」后再次发布。".into());
+                        st.studio_close_modal_core(ModalKind::Publish);
+                        let (exp_h, act_h) = (
+                            e.details.get("expected").and_then(Value::as_i64).unwrap_or(0),
+                            e.details.get("actual").and_then(Value::as_i64).unwrap_or(0),
+                        );
+                        st.studio_set_banner_typed(wb_desktop_core::BannerKind::TemplateHeadConflict { expected: exp_h, actual: act_h }, format!("模板已在其他窗口发布了新版本（headVersion 冲突：期望 v{}，线上 v{}）。你的画布未丢失，请点击横幅「同步版本号」后再次发布。", exp_h, act_h));
                     } else {
                         st.set_notice(format!("发布失败: {}", e.message), "bad");
                     }
@@ -1117,7 +1094,7 @@ impl Store {
                 st.wf_studio.current_tpl_head_version.set(d.template.head_version);
                 st.wf_studio.current_tpl_updated_at.set(d.template.updated_at);
                 st.wf_studio.published_spec.set(d.template.published_spec);
-                st.wf_studio.banner.set(String::new());
+                st.studio_clear_core_banner_only();
                 st.set_notice(format!("已同步最新版本号 headVersion=v{}（本地画布修改已保留）", d.template.head_version), "ok");
                 st.studio_refresh_versions();
             }
@@ -1492,60 +1469,15 @@ impl Store {
     }
 
     pub fn studio_escape_action(&self) -> bool {
-        let s = &self.wf_studio;
-        if s.save_as_open.get() {
-            s.save_as_open.set(false);
-            return true;
-        }
-        if s.publish_open.get() {
-            s.publish_open.set(false);
-            return true;
-        }
-        if s.launch_open.get() {
-            s.launch_open.set(false);
-            return true;
-        }
-        if s.apply_confirm_open.get() {
-            s.apply_confirm_open.set(false);
-            return true;
-        }
-        if s.remove_node_open.get() {
-            s.remove_node_open.set(false);
-            return true;
-        }
-        if s.discard_confirm_open.get() {
-            s.discard_confirm_open.set(false);
-            s.pending_action.set(String::new());
-            return true;
-        }
-        if !s.connect_from.get().is_empty() {
-            s.connect_from.set(String::new());
-            return true;
-        }
-        if s.selected_edge.get().is_some() {
-            s.selected_edge.set(None);
-            return true;
-        }
-        false
+        self.studio_escape_action_in_window("main")
     }
 
     pub fn studio_has_blocking_modal(&self) -> bool {
-        let s = &self.wf_studio;
-        s.save_as_open.get() || s.publish_open.get() || s.launch_open.get() || s.apply_confirm_open.get()
-            || s.remove_node_open.get() || s.discard_confirm_open.get()
+        self.studio_has_blocking_modal_in_window(&self.studio_window_hint())
     }
 
     pub fn studio_shortcut_delete(&self) {
-        let s = &self.wf_studio;
-        if (self.active_tab.get() != "workflow_studio" && !s.window_open.get()) || self.studio_has_blocking_modal() {
-            return;
-        }
-        if !s.connect_from.get().is_empty() { return; }
-        if s.selected_edge.get().is_some() {
-            self.studio_delete_selected_edge();
-        } else if !s.selected_node.get().is_empty() {
-            self.studio_request_remove_node(&s.selected_node.get());
-        }
+        self.studio_shortcut_delete_in_window("main");
     }
 
     pub fn studio_request_remove_node(&self, id: &str) {
@@ -1557,7 +1489,7 @@ impl Store {
         }
         s.remove_node_id.set(id.to_string());
         s.remove_node_preview.set(m::remove_node_preview_text(&nodes, id));
-        s.remove_node_open.set(true);
+        self.studio_open_modal_core(ModalKind::RemoveNode);
     }
 
     pub fn studio_confirm_remove_node(&self) {
@@ -1578,7 +1510,7 @@ impl Store {
                     if f == id || t == id { s.selected_edge.set(None); }
                 }
                 if s.connect_from.get() == id { s.connect_from.set(String::new()); }
-                s.remove_node_open.set(false);
+                self.studio_close_modal_core(ModalKind::RemoveNode);
                 self.after_studio_doc_change(true);
                 s.layout_dirty.set(true);
                 self.schedule_studio_layout_save();
@@ -1586,7 +1518,7 @@ impl Store {
             }
             Err(e) => {
                 self.infra.studio_history.lock().unwrap().undo.pop();
-                s.remove_node_open.set(false);
+                self.studio_close_modal_core(ModalKind::RemoveNode);
                 self.set_notice(e, "warn");
             }
         }
@@ -1598,7 +1530,7 @@ impl Store {
         let new_pos = m::auto_layout(&s.nodes.get());
         s.positions.set(new_pos);
         self.recompute_studio_dirty();
-        s.draft_dirty.set(true);
+        self.studio_on_local_doc_edited(true);
         if s.mode.get() == "template" && !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
             self.infra.studio_autosave_due_ms.store(now_ms() + 1200, Ordering::SeqCst);
         }
@@ -1699,7 +1631,7 @@ impl Store {
                 s.layout_dirty.set(true);
                 self.schedule_studio_layout_save();
             } else {
-                s.draft_dirty.set(true);
+                self.studio_on_local_doc_edited(true);
                 if !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
                     self.infra.studio_autosave_due_ms.store(now_ms() + 1200, Ordering::SeqCst);
                 }
@@ -1737,7 +1669,7 @@ impl Store {
         }
         self.recompute_studio_dirty();
         if s.mode.get() == "template" && !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
-            s.draft_dirty.set(true);
+            self.studio_on_local_doc_edited(true);
             self.infra.studio_autosave_due_ms.store(now_ms() + 1200, Ordering::SeqCst);
         }
     }
@@ -1813,7 +1745,9 @@ impl Store {
 
     pub fn studio_set_sel_timeout(&self, v: &str) {
         self.wf_studio.sel_timeout.set(v.to_string());
-        if let Ok(t) = v.trim().parse::<u64>() {
+        if v.trim().is_empty() {
+            self.studio_edit_selected("field:timeout", move |n| n.timeout_sec = None);
+        } else if let Ok(t) = v.trim().parse::<u64>() {
             self.studio_edit_selected("field:timeout", move |n| n.timeout_sec = Some(t));
         }
     }
@@ -2011,7 +1945,8 @@ impl Store {
             s.server_nodes_snapshot.set(Vec::new());
             s.positions.set(HashMap::new());
             s.graph_dirty.set(false);
-            s.banner.set("当前任务不是 workflow 模式，没有动态工作流图。你可以从模板创建一个工作流任务。".into());
+            self.studio_reset_core_doc_from_signals(false);
+            self.studio_set_banner_info("当前任务不是 workflow 模式，没有动态工作流图。你可以从模板创建一个工作流任务。".into());
             return;
         }
         let nodes = wf_nodes_to_studio_nodes(&g.nodes);
@@ -2037,18 +1972,10 @@ impl Store {
         };
         if reset_view {
             self.load_doc_into_canvas(nodes.clone(), &layout, gname, mp, true);
-        } else {
-            let merged_pos = m::positions_from_layout(&nodes, &m::layout_value(&s.positions.get(), &nodes, s.pan_x.get(), s.pan_y.get(), s.zoom.get()));
-            s.nodes.set(nodes.clone());
-            s.baseline_nodes.set(nodes.clone());
-            s.positions.set(merged_pos);
-            s.graph_name.set(gname.clone());
-            s.baseline_name.set(gname);
-            s.max_parallel.set(mp.clone());
-            s.baseline_max_parallel.set(mp);
-            s.graph_dirty.set(false);
         }
-        s.server_nodes_snapshot.set(nodes);
+        if !reset_view {
+            self.studio_apply_polled_remote_graph(g);
+        }
         self.studio_recompute_local_validation();
     }
 
@@ -2143,7 +2070,7 @@ impl Store {
         s.apply_reset_changed_done.set(true);
         s.apply_reset_downstream.set(false);
         s.busy.set(false);
-        s.apply_confirm_open.set(true);
+        self.studio_open_modal_core(ModalKind::ApplyConfirm);
     }
 
     pub fn studio_confirm_apply_modal(&self) {
@@ -2156,7 +2083,8 @@ impl Store {
 
     fn studio_do_apply_instance(&self, start: bool, reset_changed_done: bool, reset_downstream: bool, confirmed: bool) {
         let s = &self.wf_studio;
-        if s.busy.get() { return; }
+        let busy_applying = { self.wf_studio.studio_core.lock().map(|c| c.apply_saving()).unwrap_or(false) };
+        if busy_applying { return; }
         let tid = s.instance_task_id.get();
         if tid.is_empty() { return; }
 
@@ -2195,101 +2123,20 @@ impl Store {
             }
         }
 
-        s.busy.set(true);
-        let params = json!({
-            "taskId": tid,
-            "spec": self.build_studio_spec_value(),
-            "layout": self.build_studio_layout_value(),
-            "expectedGraphVersion": s.base_graph_version.get(),
-            "resetDoneNodeIds": reset_ids,
-            "resetChangedDone": reset_changed_done,
-            "forceLocked": confirmed,
-            "cancelNodeIds": cancel_ids,
-            "start": start,
-            "idempotencyKey": format!("studio-apply-{}-{}", tid, now_ms()),
-            "actor": "desktop-nsh-studio",
-            "reason": if start { "编排画布应用并运行" } else { "编排画布仅保存图" },
-        });
-        let tid_c = tid.clone();
-        self.rpc_silent::<Value, _>("workflow.applySpec", params, 30, move |st, res| {
-            st.wf_studio.busy.set(false);
-            match res {
-                Ok(v) => {
-                    st.wf_studio.apply_confirm_open.set(false);
-                    st.wf_studio.banner.set(String::new());
-                    if v.get("noop").and_then(Value::as_bool).unwrap_or(false) {
-                        st.set_notice("画布与线上图一致，无图版本变更", "info");
-                        st.studio_refresh_instance_runtime();
-                        return;
-                    }
-                    let gv = v.get("graphVersion").and_then(Value::as_i64).unwrap_or(0);
-                    let spec_val = v.get("spec").cloned().unwrap_or(Value::Null);
-                    let (new_nodes, new_name, new_mp) = parse_spec_nodes_from_spec_json(&spec_val);
-                    let sw = &st.wf_studio;
-                    sw.base_graph_version.set(gv);
-                    sw.server_graph_version.set(gv);
-                    sw.nodes.set(new_nodes.clone());
-                    sw.baseline_nodes.set(new_nodes.clone());
-                    sw.server_nodes_snapshot.set(new_nodes.clone());
-                    sw.graph_name.set(new_name.clone());
-                    sw.baseline_name.set(new_name);
-                    sw.max_parallel.set(new_mp.clone());
-                    sw.baseline_max_parallel.set(new_mp);
-                    sw.graph_dirty.set(false);
-                    sw.draft_dirty.set(false);
-                    sw.layout_dirty.set(false);
-                    if let Ok(wnodes) = serde_json::from_value::<Vec<WorkflowNode>>(v.get("nodes").cloned().unwrap_or(json!([]))) {
-                        let map: HashMap<String, StudioRuntimeRow> = wnodes.iter().map(|n| {
-                            let id = if n.node_id.is_empty() { n.id.clone() } else { n.node_id.clone() };
-                            (id, runtime_row_from_wf_node(n))
-                        }).collect();
-                        sw.runtime_map.set(map);
-                    }
-                    st.sync_selected_form();
-                    st.studio_recompute_local_validation();
-                    st.refresh_studio_graph_history();
-                    st.refresh_ledger();
-                    st.refresh_overview();
-                    st.set_notice(if start {
-                        format!("已原子应用到任务实例（图 v{}），待执行节点自动进入调度", gv)
-                    } else {
-                        format!("图定义已保存到任务（图 v{}），未自动唤醒暂停/终态任务", gv)
-                    }, "ok");
-                    let _ = tid_c;
-                }
-                Err(e) => {
-                    if e.code == "VERSION_CONFLICT" {
-                        st.wf_studio.banner.set(format!(
-                            "线上图已被其他窗口/操作修改（你的画布基于图 v{}）。本地未应用更改已保留，未覆盖线上。可点击「对齐线上新版本后重试」。",
-                            st.wf_studio.base_graph_version.get()
-                        ));
-                        st.set_notice("图版本冲突：本地编辑已保留，请查看画布顶部横幅", "warn");
-                    } else {
-                        st.set_notice(format!("应用图变更失败: {}", e.message), "bad");
-                    }
-                }
-            }
-        });
+        let opts = wb_domain::planner::ApplySpecOptions {
+            reset_done_ids: reset_ids,
+            reset_changed_done,
+            force_locked: confirmed,
+            cancel_node_ids: cancel_ids,
+            detach_removed: false,
+        };
+        let win = self.studio_window_hint();
+        self.studio_dispatch(StudioEvent::Intent(StudioIntent::Apply { start, opts }), &win);
     }
 
     pub fn studio_rebase_to_latest_server(&self) {
-        let tid = self.wf_studio.instance_task_id.get();
-        if tid.is_empty() { return; }
-        self.rpc_silent::<WfGraphResp, _>("workflow.getGraph", json!({ "taskId": tid }), 15, move |st, res| {
-            if let Ok(g) = res {
-                if st.wf_studio.instance_task_id.get() != g.task_id { return; }
-                let new_nodes = wf_nodes_to_studio_nodes(&g.nodes);
-                let s = &st.wf_studio;
-                s.base_graph_version.set(g.graph_version);
-                s.server_graph_version.set(g.graph_version);
-                s.server_nodes_snapshot.set(new_nodes.clone());
-                s.baseline_nodes.set(new_nodes);
-                s.baseline_name.set(if g.name.is_empty() { s.graph_name.get() } else { g.name.clone() });
-                s.banner.set(String::new());
-                st.recompute_studio_dirty();
-                st.set_notice(format!("已对齐线上图 v{} 作为新版本基准，本地画布编辑完整保留，请再次点击保存/运行", g.graph_version), "ok");
-            }
-        });
+        let win = self.studio_window_hint();
+        self.studio_rebase_to_latest_server_in_window(&win);
     }
 
     pub fn studio_request_discard_local_edits(&self) {
@@ -2364,7 +2211,7 @@ impl Store {
             s.launch_verify.set(s.instance_verify.get().join("\n"));
         }
         s.busy.set(false);
-        s.launch_open.set(true);
+        self.studio_open_modal_core(ModalKind::Launch);
     }
 
     pub fn studio_confirm_launch(&self) {
@@ -2376,7 +2223,7 @@ impl Store {
             return;
         }
         if !s.validation.get().ok {
-            s.launch_open.set(false);
+            self.studio_close_modal_core(ModalKind::Launch);
             s.right_tab.set("check".into());
             self.set_notice("图预检存在错误，请先修复", "warn");
             return;
@@ -2412,7 +2259,7 @@ impl Store {
                         st.set_notice("启动响应缺少 taskId", "bad");
                         return;
                     }
-                    st.wf_studio.launch_open.set(false);
+                    st.studio_close_modal_core(ModalKind::Launch);
                     st.refresh_studio_templates();
                     st.select_task(&tid);
                     st.detail_tab.set("context".to_string());
@@ -2452,7 +2299,7 @@ impl Store {
 
     pub fn run_studio_confirmed_pending_action(&self, save_first: bool) {
         let action = self.wf_studio.pending_action.get();
-        self.wf_studio.discard_confirm_open.set(false);
+        self.studio_close_modal_core(ModalKind::Discard);
         if action.is_empty() { return; }
         if save_first {
             let s = &self.wf_studio;
@@ -2460,8 +2307,6 @@ impl Store {
                 self.save_studio_draft_now(true);
             }
         }
-        self.wf_studio.graph_dirty.set(false);
-        self.wf_studio.draft_dirty.set(false);
         self.wf_studio.pending_action.set(String::new());
         self.run_studio_action(&action);
     }
@@ -2519,7 +2364,7 @@ impl Store {
         // 1. Debounced template draft autosave (never touches builtin or unpublished in-memory id).
         let autosave_due = self.infra.studio_autosave_due_ms.load(Ordering::SeqCst);
         if autosave_due > 0 && now >= autosave_due {
-            if s.mode.get() == "template" && !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() && s.draft_dirty.get() && !s.busy.get() {
+            if s.mode.get() == "template" && !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() && s.draft_dirty.get() && self.studio_can_autosave_now() {
                 self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
                 self.save_studio_draft_now(true);
             } else if !s.draft_dirty.get() {
@@ -2529,16 +2374,10 @@ impl Store {
 
         // 2. Debounced instance layout save (never bumps graph_version).
         let layout_due = self.infra.studio_layout_due_ms.load(Ordering::SeqCst);
-        if layout_due > 0 && now >= layout_due && s.layout_dirty.get() {
+        if layout_due > 0 && now >= layout_due {
             self.infra.studio_layout_due_ms.store(0, Ordering::SeqCst);
             if s.mode.get() == "instance" && !s.instance_task_id.get().is_empty() {
-                let tid = s.instance_task_id.get();
-                let layout = self.build_studio_layout_value();
-                self.rpc_silent::<Value, _>("workflow.saveLayout", json!({ "taskId": tid, "layout": layout }), 10, move |st, res| {
-                    if res.is_ok() {
-                        st.wf_studio.layout_dirty.set(false);
-                    }
-                });
+                self.studio_dispatch(StudioEvent::Intent(StudioIntent::SaveLayout), "main");
             } else {
                 s.layout_dirty.set(false);
             }
@@ -2671,7 +2510,8 @@ impl Store {
                 s.left_tab.set("templates".into());
                 st.active_tab.set("workflow_studio".to_string());
                 s.baseline_nodes.set(Vec::new());
-                st.wf_studio.graph_dirty.set(true);
+                s.baseline_name.set(String::new());
+                st.studio_sync_core_base_from_signals();
                 st.studio_open_save_as_modal();
             }
             Ok(_) => st.set_notice("该任务不是工作流模式，无法另存为工作流模板", "warn"),

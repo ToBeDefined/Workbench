@@ -21,6 +21,8 @@ if [ ! -x "$NSH_BIN" ]; then
   exit 1
 fi
 
+bash "$REPO/scripts/architecture-guard.sh"
+
 echo "==> [1/5] Verify zero QuickJS / nsh-js in normal dependency tree"
 if (cd "$HERE" && cargo tree --edges normal | grep -qiE 'quickjs|nsh-js'); then
   echo "FAIL: QuickJS found in production dependency tree" >&2
@@ -30,7 +32,7 @@ echo "  OK: pure Rust NSH dependency tree has no QuickJS"
 
 echo "==> [2/5] Build wb-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
 cargo build --manifest-path "$REPO/native/Cargo.toml" -p wb-server
-(cd "$HERE" && cargo test -- --test-threads=1)
+(cd "$HERE" && cargo test --workspace -- --test-threads=1)
 
 echo "==> [3/5] Set up fresh isolated wb-server demo fixture (self-heal + open permission gate)"
 python3 "$HERE/scripts/demo_fixture.py" setup --dir "$DEMO_DIR" --fresh > /tmp/wb-nsh-e2e-manifest.json
@@ -64,6 +66,10 @@ mkdir -p "$DEMO_DIR/studio-ws"
 (cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_STUDIO_WORK="$DEMO_DIR/studio-ws" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/workflow_studio_e2e.test.tsx --target macos --headless)
 
+echo "==> [4e/5] Multi-window Studio modal owner isolation + detached modal host E2E"
+(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
+  "$NSH_BIN" test e2e/studio_multiwindow_e2e.test.tsx --target macos --headless)
+
 echo "==> [5/5] Assert expected gallery screenshots were produced"
 for f in \
   01-task-session-gate.png \
@@ -92,7 +98,9 @@ for f in \
   32-studio-launched-dag-done.png \
   33-studio-instance-canvas-done.png \
   34-studio-instance-continue-after-done.png \
-  35-studio-preflight-check-tab.png; do
+  35-studio-preflight-check-tab.png \
+  36-studio-detached-modal-owner.png \
+  37-studio-main-no-detached-modal.png; do
   test -s "$SHOTS_OUT/$f" || { echo "missing screenshot $f" >&2; exit 1; }
 done
 

@@ -503,8 +503,8 @@ impl Supervisor {
                     state.store.upsert_hypothesis(&task_id, &hyp_id, &format!("第 {} 轮实现方案可满足目标并通过独立验收", attempt), "supported", &ver.summary).await.ok();
                     state.store.upsert_work_unit(&task_id, &format!("wu_{}_2", short6(&task_id)), "独立验证与交付", "done").await.ok();
                     state.store.patch_task(&task_id, json!({ "status": "done", "activeRunId": Value::Null, "failureSig": "", "repeatFailCount": 0 })).await.ok();
-                    state.store.append_event(Some(task_id.clone()), Some(run_id.clone()), "task_done", json!({ "treeHash": ver.tree_hash, "summary": ver.summary })).await.ok();
-                    state.hub.publish_push("overview", json!({ "reason": "task_done", "taskId": task_id }));
+                    state.store.append_task_done(&task_id, Some(run_id.clone()), wb_protocol::TaskDonePayload::new(ver.summary.clone()).with_tree_hash(ver.tree_hash.clone())).await.ok();
+                    state.hub.publish_push("overview", json!({ "reason": wb_protocol::event::TASK_DONE_KIND, "taskId": task_id }));
                     // Release pool / in-place writer leases; keep worktree dir for review.
                     workspace::release_workspace(&state.store, &ws_ref, &task_id, true).await;
                     *rt.workspace.lock() = None;
@@ -1210,10 +1210,8 @@ impl Supervisor {
                 if choice == "accept_unverified" {
                     state.store.patch_task(tid, json!({ "status": "done", "activeRunId": Value::Null, "failureSig": "", "repeatFailCount": 0 })).await.ok();
                     state.store.upsert_work_unit(tid, &format!("wu_{}_2", short6(tid)), "独立验证与交付（人工知情接受）", "done").await.ok();
-                    state.store.append_event(Some(tid.clone()), None, "task_done", json!({
-                        "summary": "人工在 verify_required 门禁明确确认接受未验证交付（未执行命令级验收）", "verificationKind": "human_accepted_unverified",
-                    })).await.ok();
-                    state.hub.publish_push("overview", json!({ "reason": "task_done", "taskId": tid }));
+                    state.store.append_task_done(tid, None, wb_protocol::TaskDonePayload::new("人工在 verify_required 门禁明确确认接受未验证交付（未执行命令级验收）").with_verification_kind("human_accepted_unverified")).await.ok();
+                    state.hub.publish_push("overview", json!({ "reason": wb_protocol::event::TASK_DONE_KIND, "taskId": tid }));
                 } else if choice == "provide_and_retry" {
                     let note = state.store.get_gate_note(&gate.id).await.unwrap_or_default();
                     let cmds: Vec<String> = note.lines().flat_map(|l| l.split(';')).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -1406,31 +1404,46 @@ impl Supervisor {
         reason: &str,
         ops: Vec<crate::workflow_edit::GraphOp>,
     ) -> RpcResult<Value> {
-        let (mut res, cancel_child_task_ids, parent_should_run) = state.store.apply_workflow_mutation(
-            task_id, expected_graph_version, idempotency_key, actor, reason, ops,
-        ).await?;
+        self.mutate_workflow_request(state, wb_protocol::WorkflowMutateRequest {
+            task_id: task_id.to_string(), ops, expected_graph_version, idempotency_key,
+            actor: Some(actor.to_string()), reason: Some(reason.to_string()),
+        }).await
+    }
+
+    pub async fn mutate_workflow_request(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        req: wb_protocol::WorkflowMutateRequest,
+    ) -> RpcResult<Value> {
+        let task_id = req.task_id.clone();
+        let actor = wb_application::ActorContext::from_actor_id(req.actor.as_deref().unwrap_or("local-user"));
+        let svc = crate::app_runtime::graph_app_service(state);
+        let out = svc.mutate(req, &actor).await.map_err(RpcError::from)?;
+        let mut res = out.result;
+        let cancel_child_task_ids = out.cancel_child_task_ids;
+        let should_spawn = out.should_spawn;
 
         let cancel_node_ids: Vec<String> = res.get("cancelRunningNodeIds").and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect()).unwrap_or_default();
-        self.cancel_running_workflow_nodes(task_id, &cancel_node_ids).await;
+        self.cancel_running_workflow_nodes(&task_id, &cancel_node_ids).await;
         for cid in &cancel_child_task_ids {
             self.cancel_task(state, cid).await.ok();
         }
 
-        let rt = self.get_or_create_rt(task_id).await;
+        let rt = self.get_or_create_rt(&task_id).await;
         rt.wf_notify.notify_waiters();
-        if parent_should_run {
+        if should_spawn {
             let loop_alive = rt.flags.loop_running.load(Ordering::SeqCst);
             if !loop_alive {
-                let t = state.store.get_task(task_id).await?.map(|t| t.status).unwrap_or_default();
+                let t = state.store.get_task(&task_id).await?.map(|t| t.status).unwrap_or_default();
                 if !matches!(t.as_str(), "running" | "verifying" | "repairing") {
-                    state.store.patch_task(task_id, json!({ "status": "ready" })).await.ok();
+                    state.store.patch_task(&task_id, json!({ "status": "ready" })).await.ok();
                 }
-                self.spawn_loop(state.clone(), task_id, None).await.ok();
+                self.spawn_loop(state.clone(), &task_id, None).await.ok();
             }
         }
-        let runtime_rows = state.store.list_workflow_nodes(task_id).await;
-        let child_map = state.store.child_runtime_map(task_id).await;
+        let runtime_rows = state.store.list_workflow_nodes(&task_id).await;
+        let child_map = state.store.child_runtime_map(&task_id).await;
         let merged_nodes = res.get("spec").cloned().and_then(|sv| serde_json::from_value::<crate::workflow::WorkflowSpec>(sv).ok())
             .map(|sp| crate::workflow::merge_workflow_nodes_with_children(&sp, &runtime_rows, &child_map)).unwrap_or(runtime_rows);
         if let Some(obj) = res.as_object_mut() {
@@ -1454,53 +1467,62 @@ impl Supervisor {
         opts: crate::workflow_edit::ApplySpecOptions,
         start: bool,
     ) -> RpcResult<Value> {
-        let target_for_closure = target_spec.clone();
-        let (mut res, cancel_child_task_ids, should_start_loop) = state.store.transact_workflow_graph(
-            task_id, expected_graph_version, idempotency_key, actor, reason, start,
-            move |cur_spec, cur_rows, _cur_gv| {
-                let (plan, diff) = crate::workflow_edit::plan_apply_spec(cur_spec, cur_rows, &target_for_closure, &opts)?;
-                let diff_summary = diff.get("summary").cloned().unwrap_or(Value::Null);
-                let ops_json = json!([{ "op": "applySpec", "summary": diff_summary }]);
-                let extra = json!({ "diff": diff, "applied": true });
-                Ok(crate::store::PlannedTxOutput {
-                    plan, ops_json, layout, extra_result: Some(extra),
-                })
-            },
-        ).await?;
+        self.apply_workflow_request(state, wb_protocol::ApplyGraphRequest {
+            task_id: task_id.to_string(), spec: target_spec, expected_graph_version, idempotency_key,
+            actor: Some(actor.to_string()), reason: Some(reason.to_string()), layout, start,
+            reset_done_node_ids: opts.reset_done_ids, reset_changed_done: opts.reset_changed_done,
+            force_locked: opts.force_locked, cancel_node_ids: opts.cancel_node_ids, detach_removed: opts.detach_removed,
+        }).await
+    }
+
+    pub async fn apply_workflow_request(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        cmd: wb_protocol::ApplyGraphRequest,
+    ) -> RpcResult<Value> {
+        let task_id = cmd.task_id.clone();
+        let start = cmd.start;
+        let fallback_spec = cmd.spec.clone();
+        let actor = wb_application::ActorContext::from_actor_id(cmd.actor.as_deref().unwrap_or("local-user"));
+        let svc = crate::app_runtime::graph_app_service(state);
+        let out = svc.apply_spec(cmd, &actor).await.map_err(RpcError::from)?;
+        let mut res = out.result;
+        let cancel_child_task_ids = out.cancel_child_task_ids;
+        let should_start_loop = out.should_spawn;
 
         let cancel_node_ids: Vec<String> = res.get("cancelRunningNodeIds").and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.to_string()).collect()).unwrap_or_default();
-        self.cancel_running_workflow_nodes(task_id, &cancel_node_ids).await;
+        self.cancel_running_workflow_nodes(&task_id, &cancel_node_ids).await;
         for cid in &cancel_child_task_ids {
             self.cancel_task(state, cid).await.ok();
         }
 
-        let rt = self.get_or_create_rt(task_id).await;
+        let rt = self.get_or_create_rt(&task_id).await;
         rt.wf_notify.notify_waiters();
 
-        let task_now = state.store.get_task(task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+        let task_now = state.store.get_task(&task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
         let detected = crate::verify::detect_verify_commands(std::path::Path::new(&task_now.effective_cwd));
-        let preflight_spec = res.get("spec").cloned().and_then(|v| serde_json::from_value::<crate::workflow::WorkflowSpec>(v).ok()).unwrap_or(target_spec);
+        let preflight_spec = res.get("spec").cloned().and_then(|v| serde_json::from_value::<crate::workflow::WorkflowSpec>(v).ok()).unwrap_or(fallback_spec);
         let preflight = crate::workflow_validate::validate_workflow_spec(&preflight_spec, &crate::workflow_validate::ValidateContext {
             mode: "instance".into(),
             base_cwd: Some(task_now.effective_cwd.clone()),
             verify_commands: task_now.verify_commands.clone(),
             detected_commands: detected,
-            has_parent_mobile: task_now.mode == "workflow" && state.store.get_task_mobile_spec(task_id).await.is_some(),
+            has_parent_mobile: task_now.mode == "workflow" && state.store.get_task_mobile_spec(&task_id).await.is_some(),
         });
 
         if start && !rt.flags.loop_running.load(Ordering::SeqCst) {
-            let has_pending = state.store.list_workflow_nodes(task_id).await.iter().any(|r| r.get("status").and_then(Value::as_str) == Some("pending"));
+            let has_pending = state.store.list_workflow_nodes(&task_id).await.iter().any(|r| r.get("status").and_then(Value::as_str) == Some("pending"));
             if should_start_loop || has_pending {
                 if !matches!(task_now.status.as_str(), "running" | "verifying" | "repairing") {
-                    state.store.patch_task(task_id, json!({ "status": "ready" })).await.ok();
+                    state.store.patch_task(&task_id, json!({ "status": "ready" })).await.ok();
                 }
-                self.spawn_loop(state.clone(), task_id, None).await.ok();
+                self.spawn_loop(state.clone(), &task_id, None).await.ok();
             }
         }
 
-        let runtime_rows = state.store.list_workflow_nodes(task_id).await;
-        let child_map = state.store.child_runtime_map(task_id).await;
+        let runtime_rows = state.store.list_workflow_nodes(&task_id).await;
+        let child_map = state.store.child_runtime_map(&task_id).await;
         let merged_nodes = res.get("spec").cloned().and_then(|sv| serde_json::from_value::<crate::workflow::WorkflowSpec>(sv).ok())
             .map(|sp| crate::workflow::merge_workflow_nodes_with_children(&sp, &runtime_rows, &child_map)).unwrap_or(runtime_rows);
         if let Some(obj) = res.as_object_mut() {
