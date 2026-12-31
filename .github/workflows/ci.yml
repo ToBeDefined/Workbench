@@ -6,7 +6,7 @@ on:
 
 jobs:
   rust-server-and-native:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
@@ -15,7 +15,7 @@ jobs:
         run: cargo test --manifest-path native/Cargo.toml --workspace
 
   nsh-desktop-app:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
