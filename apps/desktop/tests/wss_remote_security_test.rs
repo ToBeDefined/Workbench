@@ -210,6 +210,9 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     strict_ws.close();
 
     // 2. Correct custom CA + matching DPoP key -> connects and calls RPC.
+    let ws_pushes: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ws_pushes_cb = ws_pushes.clone();
     let ws = WsClient::new(
         &format!("wss://localhost:{port}/ws"),
         &operator_token,
@@ -217,7 +220,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         Some(ca_pem.clone()),
         false,
         Arc::new(|_| {}),
-        Arc::new(|_, _| {}),
+        Arc::new(move |ch, data| ws_pushes_cb.lock().unwrap().push((ch, data))),
         Arc::new(|| {}),
     )
     .unwrap();
@@ -234,6 +237,105 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         .expect("overview over WSS");
     assert!(ov.get("missions").is_some());
     assert!(ws.scopes().contains(&"task:read".to_string()));
+
+    // 2b. Authenticated WSS client with read scope can register bridge.subscribe & live.subscribe
+    //     and receive live wb_domain_events + wb_hub_push (with _topic).
+    let sub_ev = ws
+        .call(
+            "bridge.subscribe",
+            json!({
+                "channel": "wb_domain_events",
+                "subscriptionId": "wss_ev_1",
+                "method": "events.subscribe",
+                "params": {"channel": "wb_domain_events"},
+                "afterSeq": 0,
+            }),
+            Duration::from_secs(8),
+        )
+        .expect("bridge.subscribe over WSS");
+    assert_eq!(sub_ev["subscribed"], true);
+    let sub_hub = ws
+        .call(
+            "live.subscribe",
+            json!({"channel": "wb_hub_push", "topic": "*"}),
+            Duration::from_secs(8),
+        )
+        .expect("live.subscribe over WSS");
+    assert_eq!(sub_hub["subscribed"], true);
+
+    let launched = local_uds
+        .call(
+            "workbench.launch",
+            json!({
+                "goal": "WSS live push verification task",
+                "mode": "session",
+                "cwd": tmp.to_string_lossy(),
+                "autoStart": false,
+            }),
+            Duration::from_secs(8),
+        )
+        .expect("launch via local UDS");
+    let tid = launched["taskId"].as_str().unwrap().to_string();
+    let _ = local_uds
+        .call("task.cancel", json!({"taskId": tid}), Duration::from_secs(8))
+        .expect("cancel via local UDS");
+
+    let mut wss_saw_ev = false;
+    let mut wss_saw_hub_topic = false;
+    let push_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < push_deadline {
+        {
+            let g = ws_pushes.lock().unwrap();
+            for (ch, data) in g.iter() {
+                if ch == "wb_domain_events" && data.get("seq").and_then(|v| v.as_i64()).is_some() {
+                    wss_saw_ev = true;
+                }
+                if ch == "wb_hub_push"
+                    && data.get("_topic") == Some(&json!("overview"))
+                    && data.get("reason") == Some(&json!("task_cancelled"))
+                {
+                    wss_saw_hub_topic = true;
+                }
+            }
+        }
+        if wss_saw_ev && wss_saw_hub_topic {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(wss_saw_ev, "WSS client must receive live wb_domain_events");
+    assert!(
+        wss_saw_hub_topic,
+        "WSS client must receive live wb_hub_push with _topic attached"
+    );
+
+    // 2c. Remote WSS token lacking read scope (gate:resolve only) must be rejected on live.subscribe.
+    let gate_only_token = mint_token(&sock.to_string_lossy(), &["gate:resolve"], &key_a);
+    let gate_ws = WsClient::new(
+        &format!("wss://localhost:{port}/ws"),
+        &gate_only_token,
+        key_a.clone(),
+        Some(ca_pem.clone()),
+        false,
+        Arc::new(|_| {}),
+        Arc::new(|_, _| {}),
+        Arc::new(|| {}),
+    )
+    .unwrap();
+    assert!(
+        wait_connected(gate_ws.as_ref(), 10),
+        "gate-only WSS failed to connect"
+    );
+    let live_denied = gate_ws.call(
+        "live.subscribe",
+        json!({"channel": "wb_hub_push", "topic": "*"}),
+        Duration::from_secs(8),
+    );
+    assert!(
+        live_denied.is_err(),
+        "remote WSS token without read scope must be denied live.subscribe"
+    );
+    gate_ws.close();
 
     // 3. Stolen token replayed from another device key (wrong DPoP JWK) is rejected.
     let attacker_key = Arc::new(DPoPKey::from_seed([99u8; 32]));

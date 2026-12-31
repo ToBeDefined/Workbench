@@ -396,13 +396,18 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                         }
                     }
                     push_res = push_rx.recv() => {
-                        let Ok((topic, data)) = push_res else { continue };
+                        let Ok((topic, mut data)) = push_res else { continue };
                         let channels: Vec<String> = {
                             let map = subs_c.lock();
                             map.values().filter(|s| s.kind == "topic" && (s.topic == topic || s.topic == "*")).map(|s| s.channel.clone()).collect()
                         };
-                        for ch in channels {
-                            let _ = out_c.try_send(crate::ndjson::notification(&ch, data.clone()));
+                        if !channels.is_empty() {
+                            if let Some(obj) = data.as_object_mut() {
+                                obj.entry("_topic".to_string()).or_insert_with(|| Value::String(topic.clone()));
+                            }
+                            for ch in channels {
+                                let _ = out_c.try_send(crate::ndjson::notification(&ch, data.clone()));
+                            }
                         }
                     }
                 }
@@ -482,7 +487,8 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                 if method.ends_with(".subscribe") && method != "events.subscribe" {
                     // Generic topic or RPC subscription handled by server natively (returns subscriptionId)
                     let p = params.clone();
-                    let res = handle_generic_subscribe(&state, &subs, &id, method.as_str(), p, &out_tx, full).await;
+                    let caller_auth = ConnAuth { scopes: scopes.clone(), full, principal: principal.clone(), peer: peer.clone() };
+                    let res = handle_generic_subscribe(&state, &subs, &id, method.as_str(), p, &out_tx, &caller_auth).await;
                     match res {
                         Ok(v) => { let _ = out_tx.send(response_ok(&id, v)).await; }
                         Err(e) => { let _ = out_tx.send(response_err_rpc(&id, &e)).await; }
@@ -1303,9 +1309,9 @@ async fn handle_generic_subscribe(
     method: &str,
     mut params: Value,
     out_tx: &mpsc::Sender<Value>,
-    full: bool,
+    auth: &ConnAuth,
 ) -> RpcResult<Value> {
-    if !full { return Err(RpcError::forbidden("subscriptions require local connection in current build")); }
+    need_scope(auth, "local:read")?;
     if method == "live.subscribe" || method == "overview.subscribe" {
         let channel = params.get("channel").and_then(Value::as_str).unwrap_or("overview").to_string();
         let topic = if method == "overview.subscribe" { "overview".to_string() } else { params.get("topic").and_then(Value::as_str).unwrap_or("overview").to_string() };
