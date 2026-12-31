@@ -1,4 +1,4 @@
-use crate::pty::{PtyExitStatus, PtySession, clamp_pty_size};
+use crate::pty::{PtyEvent, PtyExitStatus, PtySession, clamp_pty_size};
 use crate::state::{Store, pty_spawn};
 use crate::theme as t;
 use crate::ui_kit as k;
@@ -6,11 +6,12 @@ use crate::ui_kit::card;
 use nsh_base::{Terminal, TerminalApi, TerminalEvent, terminal};
 use nsh_core::prelude::*;
 use std::sync::Arc;
-use std::time::Duration;
 
 const TERMINAL_FONT_FAMILY: &str =
     "MesloLGS NF, JetBrainsMono Nerd Font, Menlo, SF Mono, monospace";
 const DEFAULT_PTY_SIZE: (u16, u16) = (100, 30);
+const MAX_OUTPUT_BURST_CHUNKS: usize = 400;
+const MAX_PENDING_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum TerminalStatus {
@@ -58,7 +59,7 @@ pub fn resolve_terminal_cwd(st: &Store, cwd_override: Option<&str>) -> String {
     {
         return o.trim().to_string();
     }
-    let eff = st.ledger.get().task.effective_cwd;
+    let eff = st.ledger.get().task.effective_cwd.clone();
     if !eff.trim().is_empty() {
         return eff;
     }
@@ -281,6 +282,7 @@ fn build_pty_view(
             None
         }
     };
+    let event_rx = pty_opt.as_ref().and_then(|p| p.take_event_rx());
     let pty_owned = stored(pty_opt);
     let pty_tick = pty_owned;
     let pty_resize = pty_owned;
@@ -295,19 +297,58 @@ fn build_pty_view(
 
     let cref = component_ref::<Terminal>();
     let cref_tick = cref;
-    set_interval(Duration::from_millis(40), move || {
-        if let Some(p) = pty_tick.get() {
-            let bytes = p.drain_output(400);
-            if !bytes.is_empty()
-                && let Some(api) = cref_tick.api::<TerminalApi>()
-            {
-                api.write_bytes(&bytes);
+    if let Some(mut rx) = event_rx {
+        spawn(async move {
+            let mut pending = Vec::new();
+            while let Some(event) = rx.recv().await {
+                let mut exited: Option<PtyExitStatus> = None;
+                let mut chunks = 0usize;
+                match event {
+                    PtyEvent::Output(chunk) => {
+                        pending.extend_from_slice(&chunk);
+                        chunks = 1;
+                    }
+                    PtyEvent::Exited(status) => exited = Some(status),
+                }
+                if exited.is_none() {
+                    while chunks < MAX_OUTPUT_BURST_CHUNKS {
+                        match rx.try_recv() {
+                            Ok(PtyEvent::Output(chunk)) => {
+                                pending.extend_from_slice(&chunk);
+                                chunks += 1;
+                            }
+                            Ok(PtyEvent::Exited(status)) => {
+                                exited = Some(status);
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+                if !pending.is_empty() {
+                    if let Some(api) = cref_tick.api::<TerminalApi>() {
+                        api.write_bytes(&pending);
+                        pending.clear();
+                    } else if pending.len() > MAX_PENDING_BYTES {
+                        let excess = pending.len() - MAX_PENDING_BYTES;
+                        pending.drain(..excess);
+                    }
+                }
+                if let Some(status) = exited {
+                    if term_status.get_untracked().is_running() {
+                        term_status.set(TerminalStatus::Exited(Some(status)));
+                    }
+                    break;
+                }
             }
-            if !p.is_running() && term_status.get_untracked().is_running() {
+            if let Some(p) = pty_tick.get()
+                && !p.is_running()
+                && term_status.get_untracked().is_running()
+            {
                 term_status.set(TerminalStatus::Exited(p.exit_status()));
             }
-        }
-    });
+        });
+    }
 
     terminal()
         .w_full()
