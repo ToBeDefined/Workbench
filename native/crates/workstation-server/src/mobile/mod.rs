@@ -12,7 +12,7 @@ pub use devices::{
     boot_mobile_device, list_android_targets, list_ios_simulators, list_mobile_devices,
     shutdown_mobile_device,
 };
-pub use runner::{run_mobile_verify, run_mobile_verify_with_policy};
+pub use runner::{run_mobile_verify, run_mobile_verify_with_policy, validate_mobile_spec};
 pub(crate) use tools::run_tool;
 pub use tools::{MobileToolBins, adb_bin, baguette_bin};
 pub use workstation_domain::{MobileStep, MobileVerifySpec};

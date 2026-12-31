@@ -136,6 +136,7 @@ impl RpcCapabilityModule for MobileCapability {
                     } else {
                         return Err(RpcError::invalid("either taskId or spec is required"));
                     };
+                    crate::mobile::validate_mobile_spec(&m_spec).map_err(RpcError::invalid)?;
                     let cwd_str = params
                         .get("cwd")
                         .and_then(Value::as_str)
