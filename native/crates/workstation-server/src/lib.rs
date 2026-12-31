@@ -76,6 +76,10 @@ pub struct AppState {
     pub shutdown_tx: watch::Sender<bool>,
 }
 
+pub(crate) async fn wait_for_true(rx: &mut watch::Receiver<bool>) {
+    let _ = rx.wait_for(|&v| v).await;
+}
+
 impl AppState {
     pub async fn acceptance_criteria(&self, task_id: &str) -> Vec<String> {
         let wus = self
@@ -109,8 +113,8 @@ impl AppState {
                             // compact/checkpoint handled in sqlite pragma settings
                         }
                     }
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() { break; }
+                    _ = wait_for_true(&mut shutdown_rx) => {
+                        break;
                     }
                 }
             }
