@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
-fn null_to_default<'de, D, T>(d: D) -> Result<T, D::Error>
+pub fn null_to_default<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de> + Default,
