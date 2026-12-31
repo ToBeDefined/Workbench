@@ -343,6 +343,25 @@ mod tests {
             "';id|$(whoami)`uname`'"
         );
         assert_eq!(shell_quote(""), "''");
+        assert_eq!(
+            shell_quote("/tmp/workspace/gradlew"),
+            "'/tmp/workspace/gradlew'"
+        );
+        assert_eq!(
+            shell_quote("/tmp/dir;touch_pwn/gradlew"),
+            "'/tmp/dir;touch_pwn/gradlew'"
+        );
+        assert_eq!(
+            shell_quote("/tmp/dir|cat/gradlew"),
+            "'/tmp/dir|cat/gradlew'"
+        );
+        assert_eq!(shell_quote("/tmp/$(id)/gradlew"), "'/tmp/$(id)/gradlew'");
+        assert_eq!(shell_quote("/tmp/`id`/gradlew"), "'/tmp/`id`/gradlew'");
+        assert_eq!(shell_quote("/tmp/it's/gradlew"), "'/tmp/it'\\''s/gradlew'");
+        assert_eq!(
+            shell_quote("/tmp/my \"app\"/gradlew"),
+            "'/tmp/my \"app\"/gradlew'"
+        );
     }
 
     #[test]

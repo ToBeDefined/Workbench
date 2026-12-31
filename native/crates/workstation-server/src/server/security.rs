@@ -6,15 +6,37 @@ use serde_json::Value;
 pub(super) fn is_readable_setting_key(k: &str) -> bool {
     matches!(
         k,
-        "gitlab.baseUrl" | "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel"
+        "gitlab.baseUrl"
+            | "gitlab.projectId"
+            | "ui.defaultTab"
+            | "workflow.maxParallel"
+            | "git.allowHooks"
+            | "git.allowCustomSshCommand"
     )
 }
 
 pub(super) fn is_writable_setting_key(k: &str) -> bool {
     matches!(
         k,
-        "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel"
+        "gitlab.projectId"
+            | "ui.defaultTab"
+            | "workflow.maxParallel"
+            | "git.allowHooks"
+            | "git.allowCustomSshCommand"
     )
+}
+
+pub(super) fn check_writable_setting_key(auth: &ConnAuth, k: &str) -> RpcResult<()> {
+    if !is_writable_setting_key(k) {
+        return Err(RpcError::forbidden("setting key not in allowlist"));
+    }
+    if matches!(k, "git.allowHooks" | "git.allowCustomSshCommand") && !auth.full {
+        return Err(RpcError::forbidden(
+            "git trust settings can only be changed on local UDS (auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    Ok(())
 }
 
 pub(super) fn reject_remote_driver_overrides(
@@ -211,4 +233,218 @@ pub(super) fn check_remote_verify_commands(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn local_auth() -> ConnAuth {
+        ConnAuth {
+            scopes: vec!["local:all".into()],
+            full: true,
+            principal: "local-uds".into(),
+            peer: "uds".into(),
+        }
+    }
+
+    fn remote_auth() -> ConnAuth {
+        ConnAuth {
+            scopes: vec!["task:submit".into(), "task:read".into()],
+            full: false,
+            principal: "remote-user".into(),
+            peer: "ws:127.0.0.1".into(),
+        }
+    }
+
+    fn base_node() -> workstation_domain::WorkflowNodeSpec {
+        serde_json::from_value(json!({
+            "id": "n1",
+            "title": "Build",
+            "kind": "agent",
+            "goal": "Run build"
+        }))
+        .unwrap()
+    }
+
+    fn mobile_spec(build_command: Option<&str>) -> crate::mobile::MobileVerifySpec {
+        serde_json::from_value(json!({
+            "platform": "ios",
+            "appBundleId": "com.example.app",
+            "buildCommand": build_command,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn readable_and_writable_setting_keys_enforce_allowlists() {
+        for key in [
+            "gitlab.baseUrl",
+            "gitlab.projectId",
+            "ui.defaultTab",
+            "workflow.maxParallel",
+        ] {
+            assert!(is_readable_setting_key(key), "expected readable: {key}");
+        }
+        assert!(!is_readable_setting_key("gitlab.token"));
+        assert!(!is_readable_setting_key("auth.secret"));
+
+        for key in ["gitlab.projectId", "ui.defaultTab", "workflow.maxParallel"] {
+            assert!(is_writable_setting_key(key), "expected writable: {key}");
+        }
+        assert!(!is_writable_setting_key("gitlab.baseUrl"));
+        assert!(!is_writable_setting_key("auth.secret"));
+    }
+
+    #[test]
+    fn reject_remote_driver_overrides_allows_local_and_blocks_disallowed_remote() {
+        let local = local_auth();
+        let remote = remote_auth();
+
+        assert!(
+            reject_remote_driver_overrides(&local, Some("custom-bin"), Some("/bin/sh")).is_ok()
+        );
+        assert!(reject_remote_driver_overrides(&remote, None, None).is_ok());
+        assert!(reject_remote_driver_overrides(&remote, Some("omp-rpc"), Some("   ")).is_ok());
+
+        let err = reject_remote_driver_overrides(&remote, Some("omp-rpc"), Some("evil --run"))
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("local_only"));
+
+        let err = reject_remote_driver_overrides(&remote, Some("custom-driver"), None).unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("local_only"));
+    }
+
+    #[test]
+    fn reject_remote_mobile_build_override_blocks_remote_build_command() {
+        let local = local_auth();
+        let remote = remote_auth();
+
+        let with_cmd = mobile_spec(Some("xcodebuild test"));
+        let without_cmd = mobile_spec(None);
+        let blank_cmd = mobile_spec(Some("   "));
+
+        assert!(reject_remote_mobile_build_override(&local, &with_cmd).is_ok());
+        assert!(reject_remote_mobile_build_override(&remote, &without_cmd).is_ok());
+        assert!(reject_remote_mobile_build_override(&remote, &blank_cmd).is_ok());
+
+        let err = reject_remote_mobile_build_override(&remote, &with_cmd).unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("local_only"));
+    }
+
+    #[test]
+    fn reject_remote_workflow_node_and_spec_overrides_cover_all_fields() {
+        let local = local_auth();
+        let remote = remote_auth();
+
+        let clean = base_node();
+        assert!(reject_remote_workflow_node_overrides(&remote, &clean).is_ok());
+
+        let mut bad_driver = base_node();
+        bad_driver.driver_kind = Some("untrusted-driver".into());
+        assert!(reject_remote_workflow_node_overrides(&local, &bad_driver).is_ok());
+        assert_eq!(
+            reject_remote_workflow_node_overrides(&remote, &bad_driver)
+                .unwrap_err()
+                .reason_code
+                .as_deref(),
+            Some("local_only")
+        );
+
+        let mut bad_cmd = base_node();
+        bad_cmd.command = Some("rm -rf /tmp/x".into());
+        assert_eq!(
+            reject_remote_workflow_node_overrides(&remote, &bad_cmd)
+                .unwrap_err()
+                .reason_code
+                .as_deref(),
+            Some("local_only")
+        );
+
+        let mut bad_verify = base_node();
+        bad_verify.verify_commands = vec!["cargo test".into()];
+        assert_eq!(
+            reject_remote_workflow_node_overrides(&remote, &bad_verify)
+                .unwrap_err()
+                .reason_code
+                .as_deref(),
+            Some("local_only")
+        );
+
+        let mut bad_mobile = base_node();
+        bad_mobile.mobile = Some(mobile_spec(Some("fastlane build")));
+        assert_eq!(
+            reject_remote_workflow_node_overrides(&remote, &bad_mobile)
+                .unwrap_err()
+                .reason_code
+                .as_deref(),
+            Some("local_only")
+        );
+
+        let spec = crate::workflow::WorkflowSpec {
+            nodes: vec![clean, bad_cmd],
+            ..serde_json::from_value(json!({ "nodes": [] })).unwrap()
+        };
+        assert!(reject_remote_workflow_spec_overrides(&local, &spec).is_ok());
+        assert_eq!(
+            reject_remote_workflow_spec_overrides(&remote, &spec)
+                .unwrap_err()
+                .code,
+            "POLICY_DENIED"
+        );
+    }
+
+    #[test]
+    fn reject_remote_workflow_mutate_overrides_checks_add_and_update_ops() {
+        let local = local_auth();
+        let remote = remote_auth();
+
+        let make_req = |ops: Value| -> workstation_protocol::WorkflowMutateRequest {
+            serde_json::from_value(json!({
+                "taskId": "task-1",
+                "expectedGraphVersion": 1,
+                "ops": ops,
+            }))
+            .unwrap()
+        };
+
+        let safe_req = make_req(json!([
+            { "op": "updateNode", "nodeId": "n1", "patch": { "title": "Updated", "driverKind": "omp-rpc" } }
+        ]));
+        assert!(reject_remote_workflow_mutate_overrides(&remote, &safe_req).is_ok());
+
+        for bad_ops in [
+            json!([{ "op": "addNode", "node": { "id": "n2", "title": "Cmd", "kind": "command", "command": "echo hi" } }]),
+            json!([{ "op": "updateNode", "nodeId": "n1", "patch": { "command": "echo hi" } }]),
+            json!([{ "op": "updateNode", "nodeId": "n1", "patch": { "verifyCommands": ["cargo test"] } }]),
+            json!([{ "op": "updateNode", "nodeId": "n1", "patch": { "driverKind": "evil-driver" } }]),
+            json!([{ "op": "updateNode", "nodeId": "n1", "patch": { "mobile": { "buildCommand": "xcodebuild" } } }]),
+            json!([{ "op": "updateNode", "nodeId": "n1", "patch": { "mobile": { "build_command": "gradle assemble" } } }]),
+        ] {
+            let req = make_req(bad_ops);
+            assert!(reject_remote_workflow_mutate_overrides(&local, &req).is_ok());
+            let err = reject_remote_workflow_mutate_overrides(&remote, &req).unwrap_err();
+            assert_eq!(err.code, "POLICY_DENIED");
+            assert_eq!(err.reason_code.as_deref(), Some("local_only"));
+        }
+    }
+
+    #[test]
+    fn check_remote_verify_commands_allows_safe_and_blocks_risky_commands_on_remote() {
+        let local = local_auth();
+        let remote = remote_auth();
+
+        let safe = vec!["git status".to_string()];
+        assert!(check_remote_verify_commands(&remote, &safe, "/tmp", "A2").is_ok());
+
+        let risky = vec!["rm -rf /".to_string()];
+        assert!(check_remote_verify_commands(&local, &risky, "/tmp", "A2").is_ok());
+        let err = check_remote_verify_commands(&remote, &risky, "/tmp", "A2").unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("command_policy_denied"));
+    }
 }
