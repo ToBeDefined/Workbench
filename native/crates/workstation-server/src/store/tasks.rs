@@ -40,6 +40,25 @@ pub(super) fn get_task_conn(conn: &Connection, id: &str) -> rusqlite::Result<Opt
     .optional()
 }
 
+pub(super) fn get_task_with_graph_version_conn(
+    conn: &Connection,
+    id: &str,
+) -> rusqlite::Result<Option<(TaskRecord, i64)>> {
+    conn.query_row(
+        &format!(
+            "SELECT {}, workflow_graph_version FROM tasks WHERE id = ?1",
+            TASK_COLS
+        ),
+        params![id],
+        |r| {
+            let task = task_from_row(r)?;
+            let graph_version = r.get::<_, Option<i64>>(27)?.unwrap_or(1);
+            Ok((task, graph_version))
+        },
+    )
+    .optional()
+}
+
 pub(super) fn list_tasks_conn(
     conn: &Connection,
     status: Option<&str>,

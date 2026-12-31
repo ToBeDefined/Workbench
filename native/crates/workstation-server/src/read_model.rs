@@ -198,6 +198,86 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
     }))
 }
 
+pub async fn build_workflow_graph(state: &AppState, task_id: &str) -> RpcResult<Value> {
+    let snap = state
+        .store
+        .get_workflow_graph_snapshot(task_id)
+        .await?
+        .ok_or_else(|| RpcError::not_found("task not found"))?;
+    let task = snap.task;
+    let gv = snap.graph_version;
+    if task.mode != "workflow" {
+        let resp = workstation_protocol::GetGraphResp {
+            task_id: task_id.to_string(),
+            mode: task.mode,
+            supported: false,
+            graph_version: gv,
+            max_parallel: 0,
+            name: String::new(),
+            verify_commands: vec![],
+            cwd: String::new(),
+            has_parent_mobile: false,
+            spec: None,
+            layout: json!({}),
+            source_template_id: None,
+            source_template_version: None,
+            layers: vec![],
+            nodes: vec![],
+        };
+        return serde_json::to_value(resp)
+            .map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)));
+    }
+    let spec_val = snap.workflow_spec.unwrap_or_else(|| {
+        serde_json::to_value(crate::workflow::builtin_workflow_with_verify(
+            &task.objective,
+            None,
+            &task.verify_commands,
+        ))
+        .unwrap_or(Value::Null)
+    });
+    let mut spec: crate::workflow::WorkflowSpec = serde_json::from_value(spec_val)
+        .map_err(|e| RpcError::internal(format!("workflowSpec parse failed: {}", e)))?;
+    spec.graph_version = gv;
+    let dto_nodes = crate::workflow::merge_workflow_nodes_dtos(
+        &spec,
+        &snap.runtime_nodes,
+        &snap.child_runtime_map,
+    );
+    let has_layout_nodes = snap
+        .raw_layout
+        .get("nodes")
+        .and_then(Value::as_object)
+        .map(|m| !m.is_empty())
+        .unwrap_or(false);
+    let layout = if has_layout_nodes {
+        crate::workflow_templates::complete_layout(Some(&snap.raw_layout), &spec)
+    } else {
+        crate::workflow_templates::complete_layout(None, &spec)
+    };
+    let layers = crate::workflow::topo_layers(&spec);
+    let max_parallel = spec.max_parallel.unwrap_or(3);
+    let name = spec.name.clone().unwrap_or_default();
+    let resp = workstation_protocol::GetGraphResp {
+        task_id: task_id.to_string(),
+        mode: task.mode,
+        supported: true,
+        graph_version: gv,
+        max_parallel,
+        name,
+        verify_commands: task.verify_commands,
+        cwd: task.effective_cwd,
+        has_parent_mobile: snap.has_parent_mobile,
+        spec: Some(spec),
+        layout,
+        source_template_id: snap.source_template_id,
+        source_template_version: snap.source_template_version,
+        layers,
+        nodes: dto_nodes,
+    };
+    serde_json::to_value(resp)
+        .map_err(|e| RpcError::internal(format!("getGraph 序列化失败: {}", e)))
+}
+
 pub async fn build_resources(state: &AppState) -> Value {
     let pool = state.store.list_pool_slots().await;
     let devices = {

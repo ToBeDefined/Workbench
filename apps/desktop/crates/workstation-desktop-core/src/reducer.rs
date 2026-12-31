@@ -869,3 +869,355 @@ fn finish_pending_merge(state: &mut StudioSessionState) -> Vec<Effect> {
         },
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use workstation_domain::WorkflowNodeSpec;
+
+    fn make_node(id: &str, cmd: &str) -> WorkflowNodeSpec {
+        WorkflowNodeSpec {
+            id: id.into(),
+            title: id.into(),
+            kind: "command".into(),
+            goal: None,
+            cwd: None,
+            driver_kind: None,
+            isolation_mode: None,
+            verify_commands: vec![],
+            command: Some(cmd.into()),
+            mobile: None,
+            depends_on: vec![],
+            optional: None,
+            timeout_sec: Some(60),
+            autonomy_profile: None,
+            protected_paths: vec![],
+            locked: None,
+            origin: None,
+            notes: None,
+            auto_retry: None,
+            on_failure: None,
+        }
+    }
+
+    fn loaded_state(mode: &str, doc_key: &str) -> StudioSessionState {
+        let mut s = StudioSessionState::new("reducer-test");
+        let snap = DocSnapshot {
+            nodes: vec![make_node("a", "echo 1")],
+            positions: HashMap::from([("a".into(), (10.0, 20.0))]),
+            name: "demo".into(),
+            max_parallel: Some(3),
+            graph_version: 1,
+            updated_at: 100,
+        };
+        reduce(
+            &mut s,
+            StudioEvent::DocLoaded {
+                snapshot: snap,
+                doc_key: doc_key.into(),
+                mode: mode.into(),
+            },
+        );
+        s
+    }
+
+    #[test]
+    fn layout_save_deduplicates_inflight_and_reschedules_when_moved_again() {
+        // Template mode ignores SaveLayout
+        let mut tpl = loaded_state("template", "tpl_1");
+        assert!(reduce(&mut tpl, StudioEvent::Intent(StudioIntent::SaveLayout)).is_empty());
+
+        let mut s = loaded_state("instance", "task_1");
+        let mark_fx = reduce(&mut s, StudioEvent::Intent(StudioIntent::MarkLayoutDirty));
+        assert!(s.layout_save_requested);
+        assert_eq!(mark_fx, vec![Effect::ScheduleLayoutSave { after_ms: 1400 }]);
+
+        // Move node and save layout
+        let mut snap1 = s.local.clone();
+        snap1.positions.insert("a".into(), (120.0, 80.0));
+        reduce(
+            &mut s,
+            StudioEvent::LocalDocEdited {
+                snapshot: snap1,
+                commit_undo: false,
+            },
+        );
+        let eff1 = reduce(&mut s, StudioEvent::Intent(StudioIntent::SaveLayout));
+        assert_eq!(eff1.len(), 1);
+        let Effect::LayoutSaveRpc {
+            request_id: id1, ..
+        } = eff1[0]
+        else {
+            panic!("expected LayoutSaveRpc");
+        };
+
+        // Duplicate SaveLayout with identical positions is deduplicated
+        assert!(reduce(&mut s, StudioEvent::Intent(StudioIntent::SaveLayout)).is_empty());
+
+        // Move node again while first save is in flight
+        let mut snap2 = s.local.clone();
+        snap2.positions.insert("a".into(), (240.0, 160.0));
+        reduce(
+            &mut s,
+            StudioEvent::LocalDocEdited {
+                snapshot: snap2,
+                commit_undo: false,
+            },
+        );
+
+        // Stale request_id ack is ignored
+        assert!(reduce(
+            &mut s,
+            StudioEvent::LayoutSaveAck {
+                request_id: 9999,
+                ok: true,
+            }
+        )
+        .is_empty());
+
+        // First ack advances base.positions to (120, 80) and schedules immediate follow-up
+        let ack1 = reduce(
+            &mut s,
+            StudioEvent::LayoutSaveAck {
+                request_id: id1,
+                ok: true,
+            },
+        );
+        assert_eq!(s.base.positions.get("a"), Some(&(120.0, 80.0)));
+        assert_eq!(ack1, vec![Effect::ScheduleLayoutSave { after_ms: 0 }]);
+
+        // Follow-up save fails (ok: false) -> base does not advance
+        let eff2 = reduce(&mut s, StudioEvent::Intent(StudioIntent::SaveLayout));
+        let Effect::LayoutSaveRpc {
+            request_id: id2, ..
+        } = eff2[0]
+        else {
+            panic!("expected second LayoutSaveRpc");
+        };
+        let ack2 = reduce(
+            &mut s,
+            StudioEvent::LayoutSaveAck {
+                request_id: id2,
+                ok: false,
+            },
+        );
+        assert!(ack2.is_empty());
+        assert_eq!(s.base.positions.get("a"), Some(&(120.0, 80.0)));
+        assert!(s.layout_needs_save());
+    }
+
+    #[test]
+    fn undo_and_redo_transitions_restore_snapshots_and_clear_redo_on_new_edit() {
+        let mut s = loaded_state("template", "tpl_undo");
+
+        // Empty stacks are no-ops
+        assert!(reduce(&mut s, StudioEvent::Intent(StudioIntent::Undo)).is_empty());
+        assert!(reduce(&mut s, StudioEvent::Intent(StudioIntent::Redo)).is_empty());
+        assert_eq!(s.local_revision, 0);
+
+        let mut snap1 = s.local.clone();
+        snap1.nodes[0].command = Some("echo 2".into());
+        reduce(
+            &mut s,
+            StudioEvent::LocalDocEdited {
+                snapshot: snap1,
+                commit_undo: true,
+            },
+        );
+        let mut snap2 = s.local.clone();
+        snap2.nodes[0].command = Some("echo 3".into());
+        reduce(
+            &mut s,
+            StudioEvent::LocalDocEdited {
+                snapshot: snap2,
+                commit_undo: true,
+            },
+        );
+        assert_eq!(s.undo_stack.len(), 2);
+        assert!(s.redo_stack.is_empty());
+
+        // Undo twice
+        reduce(&mut s, StudioEvent::Intent(StudioIntent::Undo));
+        assert_eq!(s.local.nodes[0].command.as_deref(), Some("echo 2"));
+        assert_eq!(s.redo_stack.len(), 1);
+
+        reduce(&mut s, StudioEvent::Intent(StudioIntent::Undo));
+        assert_eq!(s.local.nodes[0].command.as_deref(), Some("echo 1"));
+        assert_eq!(s.redo_stack.len(), 2);
+
+        // Redo once
+        reduce(&mut s, StudioEvent::Intent(StudioIntent::Redo));
+        assert_eq!(s.local.nodes[0].command.as_deref(), Some("echo 2"));
+        assert_eq!(s.undo_stack.len(), 1);
+        assert_eq!(s.redo_stack.len(), 1);
+
+        // New edit with commit_undo clears redo stack
+        let mut snap3 = s.local.clone();
+        snap3.nodes[0].command = Some("echo branch".into());
+        reduce(
+            &mut s,
+            StudioEvent::LocalDocEdited {
+                snapshot: snap3,
+                commit_undo: true,
+            },
+        );
+        assert!(s.redo_stack.is_empty());
+        assert_eq!(s.local.nodes[0].command.as_deref(), Some("echo branch"));
+    }
+
+    #[test]
+    fn draft_and_apply_error_and_conflict_recovery_paths() {
+        // 1. Draft VERSION_CONFLICT sets conflict state, banner, and warn notice (non-silent)
+        let mut s = loaded_state("template", "tpl_err");
+        let mut edited = s.local.clone();
+        edited.nodes[0].command = Some("echo local".into());
+        reduce(
+            &mut s,
+            StudioEvent::LocalDocEdited {
+                snapshot: edited,
+                commit_undo: false,
+            },
+        );
+        let eff = reduce(
+            &mut s,
+            StudioEvent::Intent(StudioIntent::SaveDraft {
+                force: false,
+                silent: false,
+            }),
+        );
+        let Effect::SaveDraftRpc {
+            request_id: rid1, ..
+        } = eff[0]
+        else {
+            panic!("expected SaveDraftRpc");
+        };
+        let conflict_fx = reduce(
+            &mut s,
+            StudioEvent::DraftSaveAck {
+                request_id: rid1,
+                result: Err(WireFailure::new("VERSION_CONFLICT", "")
+                    .with_details(Some(json!({ "expected": 100, "actual": 250 })))),
+            },
+        );
+        assert_eq!(s.draft_conflict, Some((100, 250)));
+        assert_eq!(s.banner_kind_code(), "draft_conflict");
+        assert!(matches!(
+            conflict_fx.as_slice(),
+            [Effect::ShowNotice { tone, .. }] if tone == "warn"
+        ));
+
+        // Non-force save is blocked while conflict exists
+        assert!(reduce(
+            &mut s,
+            StudioEvent::Intent(StudioIntent::SaveDraft {
+                force: false,
+                silent: false,
+            })
+        )
+        .is_empty());
+
+        // Force save with non-conflict error emits bad notice
+        let eff_force = reduce(
+            &mut s,
+            StudioEvent::Intent(StudioIntent::SaveDraft {
+                force: true,
+                silent: false,
+            }),
+        );
+        let Effect::SaveDraftRpc {
+            request_id: rid2, ..
+        } = eff_force[0]
+        else {
+            panic!("expected forced SaveDraftRpc");
+        };
+        let err_fx = reduce(
+            &mut s,
+            StudioEvent::DraftSaveAck {
+                request_id: rid2,
+                result: Err(WireFailure::new("INTERNAL", "disk full")),
+            },
+        );
+        assert_eq!(
+            err_fx,
+            vec![Effect::ShowNotice {
+                text: "保存草稿失败: disk full".into(),
+                tone: "bad".into(),
+            }]
+        );
+
+        // 2. Apply VERSION_CONFLICT sets InstanceConflict banner; non-conflict emits bad notice
+        let mut inst = loaded_state("instance", "task_err");
+        let apply_eff = reduce(
+            &mut inst,
+            StudioEvent::Intent(StudioIntent::Apply {
+                start: false,
+                opts: Default::default(),
+            }),
+        );
+        let Effect::ApplySpecRpc {
+            request_id: arid1, ..
+        } = apply_eff[0]
+        else {
+            panic!("expected ApplySpecRpc");
+        };
+        let apply_conflict_fx = reduce(
+            &mut inst,
+            StudioEvent::ApplyCompleted {
+                request_id: arid1,
+                result: Err(WireFailure::new("VERSION_CONFLICT", "stale")
+                    .with_details(Some(json!({ "actual": 4 })))),
+            },
+        );
+        assert_eq!(inst.apply_conflict_remote_version, Some(4));
+        assert_eq!(inst.banner_kind_code(), "instance_conflict");
+        assert!(matches!(
+            apply_conflict_fx.as_slice(),
+            [Effect::ShowNotice { tone, .. }] if tone == "warn"
+        ));
+
+        let apply_eff2 = reduce(
+            &mut inst,
+            StudioEvent::Intent(StudioIntent::Apply {
+                start: false,
+                opts: Default::default(),
+            }),
+        );
+        let Effect::ApplySpecRpc {
+            request_id: arid2, ..
+        } = apply_eff2[0]
+        else {
+            panic!("expected second ApplySpecRpc");
+        };
+        let apply_err_fx = reduce(
+            &mut inst,
+            StudioEvent::ApplyCompleted {
+                request_id: arid2,
+                result: Err(WireFailure::new("BAD_SPEC", "cycle detected")),
+            },
+        );
+        assert_eq!(
+            apply_err_fx,
+            vec![Effect::ShowNotice {
+                text: "应用图变更失败: cycle detected".into(),
+                tone: "bad".into(),
+            }]
+        );
+
+        // 3. RemoteGraphFetchFailed emits warn notice
+        let fetch_err = reduce(
+            &mut inst,
+            StudioEvent::RemoteGraphFetchFailed {
+                message: "timeout".into(),
+            },
+        );
+        assert_eq!(
+            fetch_err,
+            vec![Effect::ShowNotice {
+                text: "读取线上最新图失败: timeout".into(),
+                tone: "warn".into(),
+            }]
+        );
+    }
+}
