@@ -53,7 +53,7 @@ pub fn app_shell(st: Store) -> AnyElement {
         let open = !st_k.omni_open.get();
         st_k.omni_open.set(open);
         if open {
-            st_k.composer_open.set(false);
+            st_k.close_composer();
         }
     });
     on_key("mod+b", move |_| {
@@ -77,7 +77,7 @@ pub fn app_shell(st: Store) -> AnyElement {
             } else if st_esc.omni_open.get() {
                 st_esc.omni_open.set(false);
             } else if st_esc.composer_open.get() {
-                st_esc.composer_open.set(false);
+                st_esc.close_composer();
             } else if st_esc.step_up_open.get() {
                 st_esc.step_up_open.set(false);
             } else if st_esc.mr_draft_open.get() {
@@ -196,9 +196,13 @@ fn main_router(st: Store) -> AnyElement {
     let st_task_body = st.clone();
     let st_board_cond = st.clone();
     let st_board_body = st.clone();
+    let st_pool_c = st.clone();
     let st_pool = st.clone();
+    let st_mr_c = st.clone();
     let st_mr = st.clone();
+    let st_code_c = st.clone();
     let st_code = st.clone();
+    let st_settings_c = st.clone();
     let st_settings = st.clone();
     let st_studio_c = st.clone();
     let st_studio_b = st.clone();
@@ -208,17 +212,11 @@ fn main_router(st: Store) -> AnyElement {
         .h_full()
         .w_full()
         .child(when(
-            move || {
-                st_task_cond.active_tab.get() == "task"
-                    && !st_task_cond.selected_id.get().is_empty()
-            },
+            move || st_task_cond.effective_tab() == "task",
             move || super::task_workspace::task_workspace(st_task_body.clone()).into_element(),
         ))
         .child(when(
-            move || {
-                let t = st_board_cond.active_tab.get();
-                t == "board" || (t == "task" && st_board_sel(&st_board_cond))
-            },
+            move || st_board_cond.effective_tab() == "board",
             move || {
                 view()
                     .flex_1()
@@ -229,7 +227,7 @@ fn main_router(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_pool.active_tab.get() == "pool",
+            move || st_pool_c.effective_tab() == "pool",
             move || {
                 view()
                     .flex_1()
@@ -240,7 +238,7 @@ fn main_router(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_mr.active_tab.get() == "mr",
+            move || st_mr_c.effective_tab() == "mr",
             move || {
                 view()
                     .flex_1()
@@ -251,7 +249,7 @@ fn main_router(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_code.active_tab.get() == "code",
+            move || st_code_c.effective_tab() == "code",
             move || {
                 view()
                     .flex_1()
@@ -262,7 +260,7 @@ fn main_router(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_settings.active_tab.get() == "settings",
+            move || st_settings_c.effective_tab() == "settings",
             move || {
                 view()
                     .flex_1()
@@ -273,7 +271,7 @@ fn main_router(st: Store) -> AnyElement {
             },
         ))
         .child(when(
-            move || st_studio_c.active_tab.get() == "workflow_studio",
+            move || st_studio_c.effective_tab() == "workflow_studio",
             move || super::workflow_studio::studio_root(st_studio_b.clone()).into_element(),
         ))
         .into_element()
@@ -433,10 +431,6 @@ fn disconnected_banner(st: Store) -> AnyElement {
     .into_element()
 }
 
-fn st_board_sel(st: &Store) -> bool {
-    st.selected_id.get().is_empty()
-}
-
 fn status_strip(st: Store) -> View {
     let st_txt = st.clone();
     let st_col = st.clone();
@@ -528,17 +522,28 @@ fn toast_overlay(st: Store) -> AnyElement {
             let st_t = st_txt.clone();
             let st_c = st_close.clone();
             let st_d = st_col.clone();
+            let st_top = st_col.clone();
             let st_badge_bg = st_col.clone();
             let st_badge_bd = st_col.clone();
             let st_badge_txt = st_col.clone();
             let st_badge_col = st_col.clone();
-            let m = motion().entering(MotionPreset::SlideInUp);
+            let m = motion().entering(MotionPreset::SlideInDown);
             view()
                 .absolute()
+                .top(move || {
+                    if !st_top.connected.get() {
+                        px(148.0)
+                    } else if matches!(st_top.effective_tab().as_str(), "workflow_studio" | "task")
+                    {
+                        px(164.0)
+                    } else {
+                        px(54.0)
+                    }
+                })
                 .right(px(20.0))
-                .bottom(px(38.0))
                 .z_index(3000)
-                .max_w(px(600.0))
+                .max_w(px(560.0))
+                .test_id("toast-overlay")
                 .bind_motion(&m)
                 .child(
                     card()
@@ -546,7 +551,7 @@ fn toast_overlay(st: Store) -> AnyElement {
                         .items_center()
                         .gap(px(10.0))
                         .px(px(14.0))
-                        .py(px(10.0))
+                        .py(px(9.0))
                         .bg(t::modal_bg())
                         .border_color(move || t::tone_color(&st_d.notice_tone.get()).opacity(0.45))
                         .shadow_lg()
@@ -581,7 +586,7 @@ fn toast_overlay(st: Store) -> AnyElement {
                             text(move || k::sh(st_t.notice.get()))
                                 .text_size(px(12.0))
                                 .text_color(t::text())
-                                .max_w(px(440.0)),
+                                .max_w(px(400.0)),
                         )
                         .child(k::icon_button(
                             Some(k::icon_glyph("×", t::text_sec(), 12.5).into_element()),

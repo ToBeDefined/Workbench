@@ -108,11 +108,62 @@ truthy(m1.error ~= nil, "error message set on empty goal")
 
 local m2, act2 = omni.reduce(m1, { key = "omni-goal", ev = "input", value = "修复登录页崩溃并补单测" })
 eq(act2, nil, "input has no side effect action")
-local m3, act3, payload = omni.reduce(m2, { key = "omni-submit-warroom", ev = "click", value = "" })
+local m3, act3, payload = omni.reduce(m2, { key = "omni-submit-warroom", ev = "click", value = "" }, { now = function() return 42.5 end })
 eq(act3, "submit", "valid goal produces submit action")
 eq(m3.busy, true, "busy flag set on submit")
 eq(payload.openWarroom, true, "warroom submit flag true")
 eq(payload.params.mode, "autonomy", "default launch RPC mode is autonomy")
 truthy(string.find(payload.params.goal, "local a = 1", 1, true) ~= nil, "chip detail included in goal payload")
+truthy(string.sub(payload.params.idempotencyKey, 1, #"omni-42500-") == "omni-42500-", "omni.reduce uses injected now() for idempotencyKey")
+
+-- 5. DI seams: omni.open uses injected ui/now; launcher uses injected getenv/now/processRun
+local uiEvents = {}
+local mountedSpec = nil
+local fakeUiApi = {
+	mount = function(id, spec)
+		mountedSpec = spec
+		table.insert(uiEvents, { op = "mount", id = id })
+	end,
+	update = function(id, model)
+		table.insert(uiEvents, { op = "update", id = id, model = model })
+	end,
+	unmount = function(id)
+		table.insert(uiEvents, { op = "unmount", id = id })
+	end,
+}
+local stateRef = { model = nil }
+omni.open(fakeCx, { goal = "hello" }, {
+	ui = fakeUiApi,
+	now = function() return 9 end,
+	stateRef = stateRef,
+})
+eq(uiEvents[1].op, "mount", "omni.open mounts via injected ui")
+mountedSpec.event({ key = "omni-cancel", ev = "click" }, fakeCx)
+eq(uiEvents[#uiEvents].op, "unmount", "omni cancel unmounts via injected ui")
+eq(stateRef.model, nil, "omni cancel clears stateRef.model")
+
+local ranProcs = {}
+local kvMem = {}
+local fakeKv = {
+	get = function(k) return kvMem[k] end,
+	set = function(k, v) kvMem[k] = v end,
+}
+local diDeps = {
+	getenv = function(k)
+		if k == "WORKSTATION_TERN_BIN" then return "/custom/tern" end
+		return nil
+	end,
+	now = function() return 1000 end,
+	kv = fakeKv,
+	processRun = function(a, opts, cb)
+		table.insert(ranProcs, { argv = a, opts = opts })
+		if cb then cb({ status = 0 }) end
+	end,
+}
+launcher.executeWindowAction(fakeCx, "open_chat", { cwd = "/tmp/p" }, diDeps)
+eq(ranProcs[1].argv[1], "/custom/tern", "launcher open_chat uses injected getenv and processRun")
+launcher.executeWindowAction(fakeCx, "open_new_window", { taskId = "t-di" }, diDeps)
+eq(kvMem["workstationPendingNewWindowLaunch"].at, 1000, "open_new_window stamps timestamp with injected now()")
+eq(launcher.consumePendingNewWindow(fakeCx, { kv = fakeKv, now = function() return 1500 end }), true, "consumePendingNewWindow succeeds within TTL using injected now()")
 
 return { ok = true }

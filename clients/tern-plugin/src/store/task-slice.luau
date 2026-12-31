@@ -64,6 +64,17 @@ end
 function M.create(ctx)
 	local store = ctx.store
 	local slice = {}
+	local getenvFn = ctx.getenv or function(name)
+		if tern ~= nil and type(tern.getenv) == "function" then
+			return tern.getenv(name)
+		end
+		return nil
+	end
+	local processRunFn = ctx.processRun
+		or (type(ctx.process) == "table" and type(ctx.process.run) == "function" and ctx.process.run)
+		or function(argv, runOpts, cb)
+			return tern.process.run(argv, runOpts, cb)
+		end
 
 	local lastOverviewFetchAt = -100000
 	local lastLedgerFetchAt = -100000
@@ -102,14 +113,14 @@ function M.create(ctx)
 	end
 
 	local function spawnTernChatTab(cwd, threadId, onDone)
-		local ternExe = tern.getenv("WORKSTATION_TERN_BIN") or "/Applications/Tern.app/Contents/MacOS/tern"
-		local agentId = tern.getenv("WORKSTATION_FACADE_AGENT_ID") or "workstation-omp"
+		local ternExe = getenvFn("WORKSTATION_TERN_BIN") or "/Applications/Tern.app/Contents/MacOS/tern"
+		local agentId = getenvFn("WORKSTATION_FACADE_AGENT_ID") or "workstation-omp"
 		local argv = { ternExe, "new", "tab", "--cwd", cwd, "--keep-open", "--", ternExe, "acp", agentId }
 		if type(threadId) == "string" and threadId ~= "" then
 			table.insert(argv, "--resume")
 			table.insert(argv, threadId)
 		end
-		tern.process.run(argv, { timeout_ms = 15000 }, function(r)
+		processRunFn(argv, { timeout_ms = 15000 }, function(r)
 			local ok = r ~= nil and r.status == 0
 			if onDone then
 				onDone(ok, r and r.stderr or "")
@@ -121,7 +132,7 @@ function M.create(ctx)
 		local cwd = M.findTaskCwdLocal(state, taskId)
 		if cwd == nil or cwd == "" then
 			local f = type(state.launchForm) == "table" and state.launchForm.cwd or nil
-			cwd = (type(f) == "string" and f ~= "") and f or (tern.getenv("PWD") or "/tmp")
+			cwd = (type(f) == "string" and f ~= "") and f or (getenvFn("PWD") or "/tmp")
 		end
 		local tid = nil
 		local act = state.taskActivity
@@ -256,7 +267,16 @@ function M.create(ctx)
 		end
 
 		if intent.kind == "launch_reset" then
-			state.launchForm = { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" }
+			local defaultDriver = "omp-rpc"
+			if type(state.availableDrivers) == "table" then
+				for _, drv in state.availableDrivers do
+					if type(drv) == "table" and drv.available == true and type(drv.id) == "string" and drv.id ~= "" then
+						defaultDriver = drv.id
+						break
+					end
+				end
+			end
+			state.launchForm = { goal = "", cwd = "", mode = "workflow", driverKind = defaultDriver, isolationMode = "auto", autonomyProfile = "A2", verifyText = "" }
 			state.launchResult = nil
 			state.lastError = nil
 			ctx.scheduleRender(inst)
@@ -416,6 +436,9 @@ function M.create(ctx)
 
 		if intent.kind == "refresh" then
 			store:requestSnapshot(state, nil)
+			if ctx.refreshCapabilities then
+				ctx.refreshCapabilities(state, inst, true)
+			end
 			if state.activeTab == "evidence" then
 				if ctx.refreshEvidenceData then
 					ctx.refreshEvidenceData(state, inst, true)

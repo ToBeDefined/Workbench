@@ -7,6 +7,7 @@ local channelSliceMod = require("../src/store/channel-slice")
 local taskSliceMod = require("../src/store/task-slice")
 local gateSliceMod = require("../src/store/gate-slice")
 local evidenceSliceMod = require("../src/store/evidence-slice")
+local capabilitiesSliceMod = require("../src/store/capabilities-slice")
 
 local function eq(actual, expected, label)
 	if actual ~= expected then
@@ -126,12 +127,26 @@ do
 	eq(cwd, "/tmp/from-spec", "findTaskCwdLocal reads spec.cwd fallback")
 
 	local renders = 0
+	local spawnedChats = {}
 	local fakeStore = { instances = {}, byState = {}, rpcSeq = 0, bridgeConnected = true, closed = false }
 	function fakeStore:requestSnapshot() end
 	local tSlice = taskSliceMod.create({
 		store = fakeStore,
 		nowFn = function() return 1000 end,
-		bridgeRequest = function() return true end,
+		getenv = function(k)
+			if k == "WORKSTATION_TERN_BIN" then return "/opt/tern" end
+			if k == "WORKSTATION_FACADE_AGENT_ID" then return "custom-agent" end
+			if k == "PWD" then return "/tmp/fallback-pwd" end
+			return nil
+		end,
+		processRun = function(argv, opts, cb)
+			table.insert(spawnedChats, { argv = argv, opts = opts })
+			if cb then cb({ status = 0, stderr = "" }) end
+		end,
+		bridgeRequest = function(_method, _params, cb)
+			if cb then cb({ threads = { { id = "thr-42" } } }, nil) end
+			return true
+		end,
 		safeToast = function() end,
 		renderNow = function() renders += 1 end,
 		scheduleRender = function() renders += 1 end,
@@ -145,6 +160,12 @@ do
 	eq(st.launchForm.goal, "", "launch_reset cleared goal")
 	eq(st.lastError, nil, "launch_reset cleared lastError")
 	truthy(renders >= 2, "launch intents scheduled renders")
+	truthy(tSlice.handleIntent(st, inst, { kind = "open_chat", taskId = "t-9" }, nil), "open_chat handled")
+	eq(#spawnedChats, 1, "open_chat invoked injected processRun")
+	eq(spawnedChats[1].argv[1], "/opt/tern", "open_chat used injected WORKSTATION_TERN_BIN")
+	eq(spawnedChats[1].argv[5], "/tmp/fallback-pwd", "open_chat used injected PWD fallback")
+	eq(spawnedChats[1].argv[10], "custom-agent", "open_chat used injected WORKSTATION_FACADE_AGENT_ID")
+	eq(spawnedChats[1].argv[12], "thr-42", "open_chat resumed discovered thread")
 end
 
 -- 5. channel-slice: ref-counted subscriptions & unsubscribe on last release
@@ -193,6 +214,73 @@ do
 	cSlice.releaseChannel("mission")
 	eq(store.channelRefs["mission"], nil, "final release removes ref count entry")
 	eq(calls[2].method, "bridge.unsubscribe", "final release sends bridge.unsubscribe")
+end
+
+-- 6. capabilities-slice: manifest parsing, older-daemon METHOD_NOT_FOUND fallback to driver.list
+do
+	local parsed = capabilitiesSliceMod.parseCapabilityManifest({
+		schemaVersion = 1,
+		engine = "rust-workstation-server",
+		serverVersion = "1.0.0",
+		protocolVersion = 1,
+		capabilities = {
+			{ id = "system", name = "System", methods = { "system.capabilities" } },
+			{ id = "gitops", name = "GitOps", methods = { "gitlab.listMrs" } },
+		},
+		drivers = {
+			{ id = "omp-rpc", label = "omp RPC", available = true, capabilities = { "streaming" }, supportsCustomCommand = true },
+			{ id = "acp", label = "ACP", aliases = { "acp-v1" }, available = false, capabilities = { "stdio" }, supportsCustomCommand = true },
+		},
+	})
+	truthy(parsed ~= nil, "parseCapabilityManifest parses valid manifest")
+	eq(#parsed.capabilities, 2, "two capabilities parsed")
+	eq(#parsed.drivers, 2, "two drivers parsed")
+	eq(parsed.hasCapabilitiesField, true, "hasCapabilitiesField true")
+	eq(capabilitiesSliceMod.parseCapabilityManifest({ ok = true }), nil, "non-manifest stub returns nil")
+
+	truthy(capabilitiesSliceMod.isUnsupportedMethodError({ code = "METHOD_NOT_FOUND" }), "METHOD_NOT_FOUND recognized")
+	truthy(capabilitiesSliceMod.isUnsupportedMethodError({ message = "unknown method 'system.capabilities'" }), "unknown method message recognized")
+	eq(capabilitiesSliceMod.isUnsupportedMethodError({ code = "TIMEOUT" }), false, "TIMEOUT is not unsupported method")
+
+	-- Older daemon fallback: system.capabilities -> METHOD_NOT_FOUND, falls back to driver.list.
+	local calls = {}
+	local store = {
+		instances = {},
+		byState = {},
+		closed = false,
+		capabilities = {},
+		availableDrivers = {},
+		capabilitiesLoaded = false,
+		capabilityManifest = nil,
+		capabilitiesError = nil,
+	}
+	local st = { launchForm = { driverKind = "" } }
+	store.instances["p1"] = { state = st, closed = false }
+	local capSlice = capabilitiesSliceMod.create({
+		store = store,
+		nowFn = function() return 5000 end,
+		scheduleRender = function() end,
+		bridgeRequest = function(method, _params, cb)
+			table.insert(calls, method)
+			if method == "system.capabilities" then
+				cb(nil, { code = "METHOD_NOT_FOUND", message = "unknown method 'system.capabilities'" })
+			elseif method == "driver.list" then
+				cb({
+					drivers = {
+						{ id = "omp-rpc", label = "omp RPC", available = true, capabilities = { "streaming" } },
+					},
+				}, nil)
+			end
+			return true
+		end,
+	})
+	capSlice.refreshCapabilities(st, store.instances["p1"], true)
+	eq(calls[1], "system.capabilities", "queries system.capabilities first")
+	eq(calls[2], "driver.list", "falls back to driver.list on METHOD_NOT_FOUND")
+	eq(st.capabilitiesLoaded, false, "capabilitiesLoaded stays false on older daemon")
+	eq(#st.availableDrivers, 1, "driver.list populates availableDrivers on older daemon")
+	eq(st.launchForm.driverKind, "omp-rpc", "empty launchForm.driverKind seeded from discovered driver")
+	eq(st.capabilitiesError, nil, "older daemon fallback does not surface error")
 end
 
 return { ok = true }

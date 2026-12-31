@@ -2,7 +2,7 @@ use super::helpers::{
     build_choices_from_acp, command_sig, is_allow_choice, looks_allow, looks_reject,
     pick_acp_option, pick_omp_option, short6, worst_policy_decision_with_rules,
 };
-use super::{Supervisor, TaskRuntime};
+use super::{Clock, Supervisor, TaskRuntime};
 use crate::AppState;
 use crate::drivers::UiResponder;
 use crate::policy;
@@ -137,7 +137,16 @@ impl Supervisor {
                 "overview",
                 json!({ "reason": "gate_opened", "gateId": g.id }),
             );
-            match wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await {
+            match wait_gate_choice(
+                state,
+                &g.id,
+                gate_rx,
+                rt,
+                self.gate_timeout_ms,
+                self.clock.as_ref(),
+            )
+            .await
+            {
                 Some(res)
                     if matches!(
                         res.choice.as_deref(),
@@ -307,8 +316,15 @@ impl Supervisor {
                     "overview",
                     json!({ "reason": "gate_opened", "gateId": g.id }),
                 );
-                if let Some(res) =
-                    wait_gate_choice(state, &g.id, gate_rx, rt, self.gate_timeout_ms).await
+                if let Some(res) = wait_gate_choice(
+                    state,
+                    &g.id,
+                    gate_rx,
+                    rt,
+                    self.gate_timeout_ms,
+                    self.clock.as_ref(),
+                )
+                .await
                 {
                     let ctx = state.store.get_gate_context(&g.id).await;
                     let choice_id = res.choice.as_deref().unwrap_or("");
@@ -585,6 +601,9 @@ impl Supervisor {
             }
 
             let is_high_or_critical = matches!(dec.risk_class.as_str(), "high" | "critical");
+            let can_allow_workspace = !is_high_or_critical
+                && !best_cmd.trim().is_empty()
+                && !policy::extract_rule_specs_from_command(&best_cmd).is_empty();
             let g_choices: Vec<GateChoice> = if is_high_or_critical {
                 vec![
                     GateChoice {
@@ -597,22 +616,23 @@ impl Supervisor {
                     },
                 ]
             } else if method == "confirm" {
-                vec![
-                    GateChoice {
-                        id: "allow_once".into(),
-                        label: "确认".to_string(),
-                    },
-                    GateChoice {
+                let mut choices = vec![GateChoice {
+                    id: "allow_once".into(),
+                    label: "确认".to_string(),
+                }];
+                if can_allow_workspace {
+                    choices.push(GateChoice {
                         id: "allow_workspace".into(),
                         label: "当前工作区始终允许".to_string(),
-                    },
-                    GateChoice {
-                        id: "reject_once".into(),
-                        label: "取消".to_string(),
-                    },
-                ]
+                    });
+                }
+                choices.push(GateChoice {
+                    id: "reject_once".into(),
+                    label: "取消".to_string(),
+                });
+                choices
             } else {
-                vec![
+                let mut choices = vec![
                     GateChoice {
                         id: "allow_once".into(),
                         label: "批准一次".to_string(),
@@ -621,15 +641,18 @@ impl Supervisor {
                         id: "allow_session".into(),
                         label: "本任务内允许同类低风险操作".to_string(),
                     },
-                    GateChoice {
+                ];
+                if can_allow_workspace {
+                    choices.push(GateChoice {
                         id: "allow_workspace".into(),
                         label: "当前工作区始终允许".to_string(),
-                    },
-                    GateChoice {
-                        id: "reject_once".into(),
-                        label: "拒绝".to_string(),
-                    },
-                ]
+                    });
+                }
+                choices.push(GateChoice {
+                    id: "reject_once".into(),
+                    label: "拒绝".to_string(),
+                });
+                choices
             };
             let mut gctx = params.clone();
             if let Some(m) = gctx.as_object_mut() {
@@ -662,7 +685,9 @@ impl Supervisor {
                     "overview",
                     json!({ "reason": "gate_opened", "gateId": g.id }),
                 );
-                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms).await {
+                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms, self.clock.as_ref())
+                    .await
+                {
                     Some(res) => {
                         if res.status == "resolved" {
                             let chosen = res.choice.as_deref().unwrap_or("");
@@ -783,7 +808,9 @@ impl Supervisor {
                     "overview",
                     json!({ "reason": "gate_opened", "gateId": g.id }),
                 );
-                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms).await {
+                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms, self.clock.as_ref())
+                    .await
+                {
                     Some(res) if res.status == "resolved" => {
                         let c = res.choice.as_deref().unwrap_or("cancel");
                         if c == "submit" || c == "allow_once" || c == "confirm" {
@@ -879,7 +906,9 @@ impl Supervisor {
                     "overview",
                     json!({ "reason": "gate_opened", "gateId": g.id }),
                 );
-                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms).await {
+                match wait_gate_choice(state, &g.id, gate_rx, rt, timeout_ms, self.clock.as_ref())
+                    .await
+                {
                     Some(res) if res.status == "resolved" => {
                         if let Some(c) = res.choice.filter(|c| usable.iter().any(|u| u == c)) {
                             responder.reply_ui(&id, json!({ "value": c }));
@@ -1140,7 +1169,8 @@ impl Supervisor {
                         .await
                         .ok();
                     rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                    rt.cancel_signal.store(true, Ordering::SeqCst);
+                    rt.set_cancel(true);
+                    rt.wf_notify.notify_waiters();
                     if !rt.flags.loop_running.load(Ordering::SeqCst) {
                         self.cancel_task(state, tid).await.ok();
                     }
@@ -1199,20 +1229,20 @@ pub(super) async fn wait_gate_choice(
     rx: &mut broadcast::Receiver<GateRecord>,
     rt: &Arc<TaskRuntime>,
     timeout_ms: u64,
+    clock: &dyn Clock,
 ) -> Option<GateRecord> {
     if let Ok(Some(g)) = state.store.get_gate(gate_id).await
         && g.status != "open"
     {
         return Some(g);
     }
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    let deadline_ms = clock.monotonic_ms().saturating_add(timeout_ms);
     loop {
-        let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remain.is_zero() {
+        if clock.monotonic_ms() >= deadline_ms {
             return None;
         }
         tokio::select! {
-            _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
+            _ = clock.sleep(std::time::Duration::from_millis(500)) => {
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) { return None; }
                 if let Ok(Some(g)) = state.store.get_gate(gate_id).await
                     && g.status != "open" { return Some(g); }
@@ -1229,5 +1259,182 @@ pub(super) async fn wait_gate_choice(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drivers::DriverCmd;
+    use crate::supervisor::clock::test_support::FakeClock;
+    use crate::supervisor::test_support::{create_test_task, make_test_state_with};
+    use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn wait_gate_choice_times_out_fast_with_fake_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let clock = Arc::new(FakeClock::auto_advance(1_000));
+        let supervisor =
+            Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock.clone()));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+
+        let (gate, _) = state
+            .store
+            .create_gate(
+                Some(task.id.clone()),
+                "permission",
+                "Approve command?",
+                "summary",
+                "high",
+                &json!({ "kind": "permission" }),
+                vec![GateChoice {
+                    id: "allow_once".into(),
+                    label: "Allow".into(),
+                }],
+                Some("allow_once".into()),
+                json!({}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let mut rx = supervisor.gate_tx.subscribe();
+        let res = wait_gate_choice(&state, &gate.id, &mut rx, &rt, 5_000, clock.as_ref()).await;
+        assert!(res.is_none());
+        assert_eq!(clock.recorded_sleeps().len(), 10);
+    }
+
+    #[tokio::test]
+    async fn handle_ui_request_confirm_creates_gate_and_replies_on_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor =
+            Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+
+        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+        let responder = UiResponder { tx: cmd_tx };
+
+        let sup_c = supervisor.clone();
+        let st_c = state.clone();
+        let rt_c = rt.clone();
+        let tid_c = task.id.clone();
+        let ui_task = tokio::spawn(async move {
+            sup_c
+                .handle_ui_request(
+                    &st_c,
+                    &tid_c,
+                    &responder,
+                    &rt_c,
+                    "ui_req_1".into(),
+                    "confirm",
+                    json!({
+                        "approval": true,
+                        "title": "Run dangerous command",
+                        "command": "rm -rf /tmp/nonexistent_unit_test_target"
+                    }),
+                )
+                .await;
+        });
+
+        // Wait briefly for the gate to be persisted in Store.
+        let gate = loop {
+            let gates = state
+                .store
+                .list_gates(Some("open".into()), Some(task.id.clone()), 10)
+                .await
+                .unwrap();
+            if let Some(g) = gates.into_iter().next() {
+                break g;
+            }
+            tokio::task::yield_now().await;
+        };
+
+        let resolved = state
+            .store
+            .resolve_gate(&GateResolveRequest {
+                gate_id: gate.id.clone(),
+                choice: "allow_once".into(),
+                note: None,
+                expected_revision: None,
+                action_digest: None,
+                idempotency_key: None,
+            })
+            .await
+            .unwrap();
+        supervisor.notify_gate_resolved(resolved);
+
+        ui_task.await.unwrap();
+
+        match cmd_rx.try_recv().unwrap() {
+            DriverCmd::ReplyUi { id, payload } => {
+                assert_eq!(id, "ui_req_1");
+                assert_eq!(
+                    payload.get("confirmed").and_then(Value::as_bool),
+                    Some(true)
+                );
+            }
+            other => panic!("expected ReplyUi, got {:?}", std::mem::discriminant(&other)),
+        }
+    }
+
+    #[tokio::test]
+    async fn handle_ui_request_cancel_closes_matching_open_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let supervisor = Arc::new(Supervisor::new(dir.path().to_path_buf(), None));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "task", &ws_dir, "omp-rpc").await;
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+
+        let (gate, _) = state
+            .store
+            .create_gate(
+                Some(task.id.clone()),
+                "permission",
+                "Pending dialog",
+                "summary",
+                "medium",
+                &json!({ "kind": "permission" }),
+                vec![GateChoice {
+                    id: "allow_once".into(),
+                    label: "Allow".into(),
+                }],
+                None,
+                json!({ "uiRequestId": "req-cancel-99" }),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel();
+        let responder = UiResponder { tx: cmd_tx };
+
+        supervisor
+            .handle_ui_request(
+                &state,
+                &task.id,
+                &responder,
+                &rt,
+                "cancel_1".into(),
+                "cancel",
+                json!({ "targetId": "req-cancel-99" }),
+            )
+            .await;
+
+        let updated = state.store.get_gate(&gate.id).await.unwrap().unwrap();
+        assert_eq!(updated.status, "cancelled");
     }
 }
