@@ -177,17 +177,7 @@ impl RpcCapabilityModule for SystemCapability {
                         .filter(|s| !s.is_empty())
                         .map(|s| s.to_string());
                     reject_remote_pool_reset_cmd(auth, reset_cmd.as_deref())?;
-                    let mut paths = Vec::with_capacity(raw_paths.len());
-                    for p in &raw_paths {
-                        let canon =
-                            crate::workspace::resolve_allowed_workspace_root(state, auth, p)
-                                .await?;
-                        if auth.full {
-                            paths.push(p.trim().to_string());
-                        } else {
-                            paths.push(canon.to_string_lossy().into_owned());
-                        }
-                    }
+                    let paths = resolve_pool_import_paths(state, auth, &raw_paths).await?;
                     if let Some(cmd) = reset_cmd.as_deref() {
                         crate::policy::validate_pool_reset_command(cmd, &paths[0]).map_err(
                             |reason| {
@@ -893,6 +883,38 @@ fn list_drivers_payload(state: &AppState, include_binary_path: bool) -> Value {
     json!({ "drivers": drivers })
 }
 
+async fn resolve_pool_import_paths(
+    state: &AppState,
+    auth: &ConnAuth,
+    raw_paths: &[String],
+) -> RpcResult<Vec<String>> {
+    let mut existing_by_canon = std::collections::HashMap::<std::path::PathBuf, String>::new();
+    for slot in state.store.list_pool_slots().await {
+        if let Ok(existing_canon) = tokio::fs::canonicalize(&slot.root_path).await {
+            existing_by_canon
+                .entry(existing_canon)
+                .or_insert(slot.root_path);
+        }
+    }
+    let mut paths = Vec::with_capacity(raw_paths.len());
+    for p in raw_paths {
+        let canon = crate::workspace::resolve_allowed_workspace_root(state, auth, p).await?;
+        let chosen = if let Some(existing_root) = existing_by_canon.get(&canon) {
+            existing_root.clone()
+        } else {
+            let stored = if auth.full {
+                p.trim().to_string()
+            } else {
+                canon.to_string_lossy().into_owned()
+            };
+            existing_by_canon.insert(canon, stored.clone());
+            stored
+        };
+        paths.push(chosen);
+    }
+    Ok(paths)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1073,6 +1095,95 @@ mod tests {
         assert_eq!(
             err_dangerous.reason_code.as_deref(),
             Some("command_policy_denied")
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn remote_pool_import_reuses_existing_slot_through_symlinked_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = make_test_state(tmp.path().join("home")).await;
+        // Mirror macOS /var -> /private/var by placing the workspace behind a symlinked parent.
+        let real_root = tmp.path().join("private_root");
+        let link_root = tmp.path().join("alias_root");
+        let real_ws = real_root.join("registered_ws");
+        std::fs::create_dir_all(&real_ws).unwrap();
+        std::os::unix::fs::symlink(&real_root, &link_root).unwrap();
+        let aliased_ws = link_root.join("registered_ws");
+
+        let local_auth = local_full_auth();
+        let remote_auth = remote_control_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        let remote_ctx = RpcContext {
+            state: &state,
+            auth: &remote_auth,
+        };
+
+        SYSTEM_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "pool.import",
+                json!({
+                    "paths": [aliased_ws.to_string_lossy()],
+                    "labels": ["seed"],
+                    "resetCmd": "rm -f dirty.txt"
+                }),
+            )
+            .await
+            .expect("local UDS import through symlinked path must succeed");
+
+        let ok = SYSTEM_CAPABILITY
+            .dispatch(
+                &remote_ctx,
+                "pool.import",
+                json!({
+                    "paths": [aliased_ws.to_string_lossy()],
+                    "labels": ["renamed"],
+                    "resetCmd": "   "
+                }),
+            )
+            .await
+            .expect("remote pool.import for symlinked registered path must succeed");
+        let slots = ok["slots"].as_array().unwrap();
+        assert_eq!(
+            slots.len(),
+            1,
+            "remote pool.import must update existing slot instead of creating a duplicate canonical row"
+        );
+        // Re-importing via the canonical real_ws path must also update the same single slot.
+        let ok_canon = SYSTEM_CAPABILITY
+            .dispatch(
+                &remote_ctx,
+                "pool.import",
+                json!({
+                    "paths": [real_ws.to_string_lossy()],
+                    "labels": ["renamed-again"]
+                }),
+            )
+            .await
+            .expect("remote pool.import via canonical path must also reuse existing slot");
+        let slots_canon = ok_canon["slots"].as_array().unwrap();
+        assert_eq!(slots_canon.len(), 1);
+        assert_eq!(slots_canon[0]["id"], slots[0]["id"]);
+        let slot_id = slots_canon[0]["id"].as_str().unwrap().to_string();
+        let dirty = real_ws.join("dirty.txt");
+        std::fs::write(&dirty, "leftover").unwrap();
+        state
+            .store
+            .acquire_pool_slot("task_symlink_preserve", Some(slot_id.clone()), 60_000)
+            .await
+            .unwrap();
+        state
+            .store
+            .release_pool_slot(&slot_id, "task_symlink_preserve", false)
+            .await
+            .unwrap();
+        assert!(
+            !dirty.exists(),
+            "existing reset_cmd must be preserved across remote pool.import through symlinked root"
         );
     }
 }
