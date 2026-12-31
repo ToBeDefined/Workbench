@@ -1,7 +1,184 @@
 use super::{Store, TASK_COLS, emit_event_tx, task_from_row};
 use crate::types::*;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+
+pub(super) fn get_task_conn(conn: &Connection, id: &str) -> rusqlite::Result<Option<TaskRecord>> {
+    conn.query_row(
+        &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+        params![id],
+        task_from_row,
+    )
+    .optional()
+}
+
+pub(super) fn list_tasks_conn(
+    conn: &Connection,
+    status: Option<&str>,
+    limit: i64,
+    cursor_updated_at: Option<i64>,
+    cursor_id: Option<&str>,
+) -> rusqlite::Result<Vec<TaskRecord>> {
+    let lim = limit.clamp(1, 200);
+    let mut sql = format!("SELECT {} FROM tasks", TASK_COLS);
+    let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+    let mut conds = Vec::new();
+    if let Some(st) = status.filter(|s| !s.is_empty() && *s != "all") {
+        conds.push("status = ?");
+        binds.push(Box::new(st.to_string()));
+    }
+    if let (Some(ts), Some(id)) = (cursor_updated_at, cursor_id.filter(|s| !s.is_empty())) {
+        conds.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
+        binds.push(Box::new(ts));
+        binds.push(Box::new(ts));
+        binds.push(Box::new(id.to_string()));
+    }
+    if !conds.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&conds.join(" AND "));
+    }
+    sql.push_str(" ORDER BY updated_at DESC, id DESC LIMIT ?");
+    binds.push(Box::new(lim));
+    let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(refs.as_slice(), task_from_row)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub(super) fn recent_runs_conn(
+    conn: &Connection,
+    task_id: &str,
+    limit: i64,
+) -> rusqlite::Result<Vec<RunRecord>> {
+    let lim = limit.clamp(1, 100);
+    let mut stmt = conn.prepare("SELECT id,task_id,attempt,kind,status,started_at,ended_at,exit_code,failure_sig,verify_status,tree_hash,cost_usd,tokens,summary FROM runs WHERE task_id=? ORDER BY started_at DESC, id DESC LIMIT ?")?;
+    let rows = stmt.query_map(params![task_id, lim], |r| {
+        Ok(RunRecord {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            attempt: r.get(2)?,
+            kind: r.get(3)?,
+            status: r.get(4)?,
+            started_at: r.get(5)?,
+            ended_at: r.get(6)?,
+            exit_code: r.get(7)?,
+            failure_sig: r.get(8)?,
+            verify_status: r.get(9)?,
+            tree_hash: r.get(10)?,
+            cost_usd: r.get(11)?,
+            tokens: r.get(12)?,
+            summary: r.get(13)?,
+            verification: None,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub(super) fn list_verifications_conn(
+    conn: &Connection,
+    task_id: &str,
+    limit: i64,
+) -> rusqlite::Result<Vec<VerificationRecord>> {
+    let lim = limit.clamp(1, 100);
+    let mut stmt = conn.prepare("SELECT id,task_id,run_id,attempt,status,commands_json,tree_hash,baseline_tree_hash,protected_violations_json,log_digest_json,log_artifact_id,created_at FROM verifications WHERE task_id=? ORDER BY created_at DESC, id DESC LIMIT ?")?;
+    let rows = stmt.query_map(params![task_id, lim], |r| {
+        let cj: String = r.get(5)?;
+        let pvj: String = r.get(8)?;
+        let ldj: String = r.get(9)?;
+        Ok(VerificationRecord {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            run_id: r.get(2)?,
+            attempt: r.get(3)?,
+            status: r.get(4)?,
+            commands: serde_json::from_str(&cj).unwrap_or_default(),
+            tree_hash: r.get(6)?,
+            baseline_tree_hash: r.get(7)?,
+            protected_violations: serde_json::from_str(&pvj).unwrap_or_default(),
+            log_digest: serde_json::from_str(&ldj).unwrap_or(Value::Null),
+            log_artifact_id: r.get(10)?,
+            created_at: r.get(11)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub(super) fn list_hypotheses_conn(
+    conn: &Connection,
+    task_id: &str,
+) -> rusqlite::Result<Vec<HypothesisRecord>> {
+    let mut stmt = conn.prepare("SELECT id,task_id,statement,status,evidence,created_at,updated_at FROM hypotheses WHERE task_id=? ORDER BY updated_at DESC LIMIT 200")?;
+    let rows = stmt.query_map(params![task_id], |r| {
+        Ok(HypothesisRecord {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            statement: r.get(2)?,
+            status: r.get(3)?,
+            evidence: r.get(4)?,
+            created_at: r.get(5)?,
+            updated_at: r.get(6)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub(super) fn list_decisions_conn(
+    conn: &Connection,
+    task_id: &str,
+) -> rusqlite::Result<Vec<DecisionRecord>> {
+    let mut stmt = conn.prepare("SELECT id,task_id,title,rationale,created_at FROM decisions WHERE task_id=? ORDER BY created_at DESC LIMIT 100")?;
+    let rows = stmt.query_map(params![task_id], |r| {
+        Ok(DecisionRecord {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            title: r.get(2)?,
+            rationale: r.get(3)?,
+            created_at: r.get(4)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub(super) fn list_work_units_conn(
+    conn: &Connection,
+    task_id: &str,
+) -> rusqlite::Result<Vec<WorkUnitRecord>> {
+    let mut stmt = conn.prepare("SELECT id,task_id,title,status,updated_at FROM work_units WHERE task_id=? ORDER BY updated_at DESC LIMIT 100")?;
+    let rows = stmt.query_map(params![task_id], |r| {
+        Ok(WorkUnitRecord {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            title: r.get(2)?,
+            status: r.get(3)?,
+            updated_at: r.get(4)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
 
 impl Store {
     pub async fn create_task(
@@ -49,14 +226,8 @@ impl Store {
     pub async fn get_task(&self, id: &str) -> RpcResult<Option<TaskRecord>> {
         let id = id.to_string();
         self.db
-            .run(move |conn| -> anyhow::Result<Option<TaskRecord>> {
-                Ok(conn
-                    .query_row(
-                        &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
-                        params![id],
-                        task_from_row,
-                    )
-                    .optional()?)
+            .read(move |conn| -> anyhow::Result<Option<TaskRecord>> {
+                Ok(get_task_conn(conn, &id)?)
             })
             .await
             .map_err(RpcError::internal)
@@ -64,7 +235,7 @@ impl Store {
 
     pub async fn get_task_by_thread(&self, thread_id: &str) -> RpcResult<Option<TaskRecord>> {
         let tid = thread_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<TaskRecord>> {
+        self.db.read(move |conn| -> anyhow::Result<Option<TaskRecord>> {
             Ok(conn.query_row(&format!("SELECT {} FROM tasks WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1", TASK_COLS), params![tid], task_from_row).optional()?)
         }).await.map_err(RpcError::internal)
     }
@@ -78,36 +249,14 @@ impl Store {
     ) -> RpcResult<Vec<TaskRecord>> {
         let lim = limit.clamp(1, 200);
         self.db
-            .run(move |conn| -> anyhow::Result<Vec<TaskRecord>> {
-                let mut sql = format!("SELECT {} FROM tasks", TASK_COLS);
-                let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-                let mut conds = Vec::new();
-                if let Some(st) = status.filter(|s| !s.is_empty() && s != "all") {
-                    conds.push("status = ?");
-                    binds.push(Box::new(st));
-                }
-                if let (Some(ts), Some(id)) =
-                    (cursor_updated_at, cursor_id.filter(|s| !s.is_empty()))
-                {
-                    conds.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
-                    binds.push(Box::new(ts));
-                    binds.push(Box::new(ts));
-                    binds.push(Box::new(id));
-                }
-                if !conds.is_empty() {
-                    sql.push_str(" WHERE ");
-                    sql.push_str(&conds.join(" AND "));
-                }
-                sql.push_str(" ORDER BY updated_at DESC, id DESC LIMIT ?");
-                binds.push(Box::new(lim));
-                let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
-                let mut stmt = conn.prepare(&sql)?;
-                let rows = stmt.query_map(refs.as_slice(), task_from_row)?;
-                let mut out = Vec::new();
-                for r in rows {
-                    out.push(r?);
-                }
-                Ok(out)
+            .read(move |conn| -> anyhow::Result<Vec<TaskRecord>> {
+                Ok(list_tasks_conn(
+                    conn,
+                    status.as_deref(),
+                    lim,
+                    cursor_updated_at,
+                    cursor_id.as_deref(),
+                )?)
             })
             .await
             .map_err(RpcError::internal)
@@ -258,18 +407,12 @@ impl Store {
     pub async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 100);
-        self.db.run(move |conn| -> anyhow::Result<Vec<RunRecord>> {
-            let mut stmt = conn.prepare("SELECT id,task_id,attempt,kind,status,started_at,ended_at,exit_code,failure_sig,verify_status,tree_hash,cost_usd,tokens,summary FROM runs WHERE task_id=? ORDER BY started_at DESC, id DESC LIMIT ?")?;
-            let rows = stmt.query_map(params![tid, lim], |r| Ok(RunRecord {
-                id: r.get(0)?, task_id: r.get(1)?, attempt: r.get(2)?, kind: r.get(3)?, status: r.get(4)?,
-                started_at: r.get(5)?, ended_at: r.get(6)?, exit_code: r.get(7)?, failure_sig: r.get(8)?,
-                verify_status: r.get(9)?, tree_hash: r.get(10)?, cost_usd: r.get(11)?, tokens: r.get(12)?, summary: r.get(13)?,
-                verification: None,
-            }))?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .read(move |conn| -> anyhow::Result<Vec<RunRecord>> {
+                Ok(recent_runs_conn(conn, &tid, lim)?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn upsert_hypothesis(
@@ -347,23 +490,12 @@ impl Store {
     ) -> RpcResult<Vec<VerificationRecord>> {
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 100);
-        self.db.run(move |conn| -> anyhow::Result<Vec<VerificationRecord>> {
-            let mut stmt = conn.prepare("SELECT id,task_id,run_id,attempt,status,commands_json,tree_hash,baseline_tree_hash,protected_violations_json,log_digest_json,log_artifact_id,created_at FROM verifications WHERE task_id=? ORDER BY created_at DESC, id DESC LIMIT ?")?;
-            let rows = stmt.query_map(params![tid, lim], |r| {
-                let cj: String = r.get(5)?;
-                let pvj: String = r.get(8)?;
-                let ldj: String = r.get(9)?;
-                Ok(VerificationRecord {
-                    id: r.get(0)?, task_id: r.get(1)?, run_id: r.get(2)?, attempt: r.get(3)?, status: r.get(4)?,
-                    commands: serde_json::from_str(&cj).unwrap_or_default(), tree_hash: r.get(6)?, baseline_tree_hash: r.get(7)?,
-                    protected_violations: serde_json::from_str(&pvj).unwrap_or_default(),
-                    log_digest: serde_json::from_str(&ldj).unwrap_or(Value::Null), log_artifact_id: r.get(10)?, created_at: r.get(11)?,
-                })
-            })?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .read(move |conn| -> anyhow::Result<Vec<VerificationRecord>> {
+                Ok(list_verifications_conn(conn, &tid, lim)?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn archive_or_delete_task(&self, task_id: &str, delete: bool) -> RpcResult<()> {
@@ -395,37 +527,32 @@ impl Store {
 
     pub async fn list_hypotheses(&self, task_id: &str) -> RpcResult<Vec<HypothesisRecord>> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<HypothesisRecord>> {
-            let mut stmt = conn.prepare("SELECT id,task_id,statement,status,evidence,created_at,updated_at FROM hypotheses WHERE task_id=? ORDER BY updated_at DESC LIMIT 200")?;
-            let rows = stmt.query_map(params![tid], |r| Ok(HypothesisRecord {
-                id: r.get(0)?, task_id: r.get(1)?, statement: r.get(2)?, status: r.get(3)?, evidence: r.get(4)?, created_at: r.get(5)?, updated_at: r.get(6)?,
-            }))?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .read(move |conn| -> anyhow::Result<Vec<HypothesisRecord>> {
+                Ok(list_hypotheses_conn(conn, &tid)?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn list_decisions(&self, task_id: &str) -> RpcResult<Vec<DecisionRecord>> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<DecisionRecord>> {
-            let mut stmt = conn.prepare("SELECT id,task_id,title,rationale,created_at FROM decisions WHERE task_id=? ORDER BY created_at DESC LIMIT 100")?;
-            let rows = stmt.query_map(params![tid], |r| Ok(DecisionRecord { id: r.get(0)?, task_id: r.get(1)?, title: r.get(2)?, rationale: r.get(3)?, created_at: r.get(4)? }))?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .read(move |conn| -> anyhow::Result<Vec<DecisionRecord>> {
+                Ok(list_decisions_conn(conn, &tid)?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn list_work_units(&self, task_id: &str) -> RpcResult<Vec<WorkUnitRecord>> {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<WorkUnitRecord>> {
-            let mut stmt = conn.prepare("SELECT id,task_id,title,status,updated_at FROM work_units WHERE task_id=? ORDER BY updated_at DESC LIMIT 100")?;
-            let rows = stmt.query_map(params![tid], |r| Ok(WorkUnitRecord { id: r.get(0)?, task_id: r.get(1)?, title: r.get(2)?, status: r.get(3)?, updated_at: r.get(4)? }))?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .read(move |conn| -> anyhow::Result<Vec<WorkUnitRecord>> {
+                Ok(list_work_units_conn(conn, &tid)?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -22,6 +22,7 @@ const METHODS: &[&str] = &[
     "system.health",
     "server.info",
     "system.schemas",
+    "system.capabilities",
     "workstation.launch",
     "workstation.overview",
     "workstation.mission",
@@ -48,6 +49,25 @@ const METHODS: &[&str] = &[
 impl RpcCapabilityModule for SystemCapability {
     fn id(&self) -> &'static str {
         "system"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "System & Daemon"
+    }
+
+    fn description(&self) -> &'static str {
+        "Server health, capability/schema discovery, task launch, overview, resources, pools, auth, and settings"
+    }
+
+    fn required_scopes(&self) -> &'static [&'static str] {
+        &[
+            "local:read",
+            "local:control",
+            "task:read",
+            "task:submit",
+            "settings:read",
+            "gate:resolve",
+        ]
     }
 
     fn methods(&self) -> &'static [&'static str] {
@@ -81,6 +101,11 @@ impl RpcCapabilityModule for SystemCapability {
                     Ok(resp)
                 }
                 "system.schemas" => Ok(crate::types::export_json_schemas()),
+
+                "system.capabilities" => {
+                    let manifest = build_capability_manifest(state, auth);
+                    serde_json::to_value(manifest).map_err(|e| RpcError::internal(e.to_string()))
+                }
 
                 "workstation.launch" => {
                     need_scope(auth, "task:submit")?;
@@ -283,11 +308,34 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "driver.list" => {
                     need_scope(auth, "local:read")?;
-                    let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
-                    Ok(json!({ "drivers": [
-                { "kind": "omp-rpc", "label": "omp RPC (主力)", "available": omp.is_ok(), "binaryPath": omp.ok() },
-                { "kind": "acp-v1", "label": "通用 ACP stdio Agent", "available": true }
-            ] }))
+                    let drivers: Vec<Value> =
+                        crate::supervisor::AgentDriverRegistry::default_registry()
+                            .describe_drivers(state.config.omp_bin.as_deref())
+                            .into_iter()
+                            .map(|d| {
+                                let kind = if d.id == "acp" {
+                                    d.aliases.first().cloned().unwrap_or_else(|| d.id.clone())
+                                } else {
+                                    d.id.clone()
+                                };
+                                let mut obj = json!({
+                                    "kind": kind,
+                                    "id": d.id,
+                                    "label": d.label,
+                                    "available": d.available,
+                                    "capabilities": d.capabilities,
+                                    "supportsCustomCommand": d.supports_custom_command,
+                                });
+                                if auth.full
+                                    && let Some(path) = d.binary_path
+                                    && let Some(map) = obj.as_object_mut()
+                                {
+                                    map.insert("binaryPath".into(), json!(path));
+                                }
+                                obj
+                            })
+                            .collect();
+                    Ok(json!({ "drivers": drivers }))
                 }
 
                 "doctor" => {
@@ -376,6 +424,27 @@ impl RpcCapabilityModule for SystemCapability {
                 ),
             }
         })
+    }
+}
+
+pub(crate) fn build_capability_manifest(
+    state: &AppState,
+    auth: &ConnAuth,
+) -> workstation_protocol::CapabilityManifest {
+    let mut drivers = crate::supervisor::AgentDriverRegistry::default_registry()
+        .describe_drivers(state.config.omp_bin.as_deref());
+    if !auth.full {
+        for d in &mut drivers {
+            d.binary_path = None;
+        }
+    }
+    workstation_protocol::CapabilityManifest {
+        schema_version: 1,
+        engine: "rust-workstation-server".into(),
+        server_version: env!("CARGO_PKG_VERSION").into(),
+        protocol_version: 1,
+        capabilities: super::registry::RpcRouter::default_router().capability_descriptors(),
+        drivers,
     }
 }
 

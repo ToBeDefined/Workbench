@@ -419,3 +419,67 @@ fn uds_live_subscriptions_receive_pushes_with_topic_and_resume_after_restart() {
     client.close();
     let _ = std::fs::remove_dir_all(&sock_dir);
 }
+
+#[test]
+fn uds_fetch_capabilities_returns_manifest_with_modules_and_drivers() {
+    let bin = workstation_server_bin();
+    assert!(
+        bin.exists(),
+        "workstation-server binary missing at {}",
+        bin.display()
+    );
+
+    let tmp = unique_temp_dir("uds-caps");
+    let sock_dir = PathBuf::from(format!("/tmp/wsncap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&sock_dir);
+    std::fs::create_dir_all(&sock_dir).unwrap();
+    let sock = sock_dir.join("workstation.sock");
+    let home = tmp.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let stderr_file = std::fs::File::create(tmp.join("server.err")).unwrap();
+    let child = Command::new(&bin)
+        .arg("serve")
+        .arg("--home")
+        .arg(&home)
+        .arg("--socket")
+        .arg(&sock)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(stderr_file))
+        .spawn()
+        .expect("spawn workstation-server");
+    let _guard = ServerGuard {
+        child,
+        dir: tmp.clone(),
+    };
+
+    let client = UdsClient::new(
+        sock.to_string_lossy().to_string(),
+        Arc::new(|_| {}),
+        Arc::new(|_, _| {}),
+        Arc::new(|| {}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !client.is_connected() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(client.is_connected(), "UdsClient failed to connect");
+
+    let manifest =
+        workstation_desktop::rpc::fetch_capabilities(client.as_ref(), Duration::from_secs(5))
+            .expect("fetch_capabilities should succeed");
+    assert_eq!(manifest.schema_version, 1);
+    assert_eq!(manifest.protocol_version, 1);
+    assert_eq!(manifest.engine, "rust-workstation-server");
+    assert!(manifest.has_capability("system"));
+    assert!(manifest.has_capability("task"));
+    assert!(manifest.has_capability("workflow"));
+    assert!(manifest.has_capability("mobile"));
+    assert!(manifest.has_capability("gitops"));
+    assert!(manifest.supports_method("system.capabilities"));
+    assert!(manifest.driver("omp-rpc").is_some());
+    assert!(manifest.driver("acp").is_some());
+
+    client.close();
+    let _ = std::fs::remove_dir_all(&sock_dir);
+}

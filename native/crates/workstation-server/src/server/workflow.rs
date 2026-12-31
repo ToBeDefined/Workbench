@@ -39,6 +39,18 @@ impl RpcCapabilityModule for WorkflowCapability {
         "workflow"
     }
 
+    fn display_name(&self) -> &'static str {
+        "Workflow Orchestration"
+    }
+
+    fn description(&self) -> &'static str {
+        "DAG workflow graph inspection, mutations, templates, validation, and rollback"
+    }
+
+    fn required_scopes(&self) -> &'static [&'static str] {
+        &["task:read", "task:submit"]
+    }
+
     fn methods(&self) -> &'static [&'static str] {
         METHODS
     }

@@ -28,16 +28,10 @@ pub fn phase_text_cn(status: &str) -> &'static str {
 }
 
 pub async fn build_overview(state: &AppState, limit: i64) -> Value {
-    let tasks = state
-        .store
-        .list_tasks(None, limit.clamp(1, 200), None, None)
-        .await
-        .unwrap_or_default();
-    let open_gates = state
-        .store
-        .list_gates(Some("open".into()), None, 500)
-        .await
-        .unwrap_or_default();
+    let (tasks, open_gates) = match state.store.get_overview_snapshot(limit).await {
+        Ok(snap) => (snap.tasks, snap.open_gates),
+        Err(_) => (Vec::new(), Vec::new()),
+    };
 
     let mut attention = Vec::new();
     for g in &open_gates {
@@ -112,45 +106,19 @@ pub async fn build_overview(state: &AppState, limit: i64) -> Value {
 }
 
 pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> {
-    let task = state
+    let snap = state
         .store
-        .get_task(task_id)
+        .get_mission_snapshot(task_id)
         .await?
         .ok_or_else(|| RpcError::not_found("task not found"))?;
-    let hyps = state
-        .store
-        .list_hypotheses(task_id)
-        .await
-        .unwrap_or_default();
-    let decs = state
-        .store
-        .list_decisions(task_id)
-        .await
-        .unwrap_or_default();
-    let wus = state
-        .store
-        .list_work_units(task_id)
-        .await
-        .unwrap_or_default();
-    let vers = state
-        .store
-        .list_verifications(task_id, 20)
-        .await
-        .unwrap_or_default();
-    let mut runs = state
-        .store
-        .recent_runs(task_id, 30)
-        .await
-        .unwrap_or_default();
-    let open_gates = state
-        .store
-        .list_gates(None, Some(task_id.to_string()), 100)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|g| g.status == "open")
-        .collect::<Vec<_>>();
-    let open_gates_arr: Vec<Value> = open_gates
+    let task = snap.task;
+    let hyps = snap.hypotheses;
+    let decs = snap.decisions;
+    let wus = snap.work_units;
+    let vers = snap.verifications;
+    let mut runs = snap.runs;
+    let open_gates_arr: Vec<Value> = snap
+        .open_gates
         .iter()
         .map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
         .collect();
@@ -185,12 +153,8 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         .map(|w| json!({ "id": w.id, "title": w.title, "status": w.status }))
         .collect();
     let in_flight = state.supervisor.is_turn_in_flight(task_id).await;
-    let queued_count = state.store.queued_steer_count(task_id).await;
-    let checkpoints = state
-        .store
-        .list_checkpoints(task_id, 50)
-        .await
-        .unwrap_or_default();
+    let queued_count = snap.queued_steer_count;
+    let checkpoints = snap.checkpoints;
     let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd)).await;
 
     Ok(json!({
@@ -200,7 +164,7 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         "isGitRepo": is_git_repo,
         "checkpoints": checkpoints,
         "openGates": open_gates_arr,
-        "childOpenGates": state.store.list_child_open_gates(task_id).await,
+        "childOpenGates": snap.child_open_gates,
         "hypotheses": hyps,
         "decisions": decs,
         "workUnits": wus,
@@ -212,8 +176,8 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         "budget": { "budgetUsd": task.budget_usd, "spentUsd": task.spent_usd, "attempt": task.attempt, "maxAttempts": task.max_attempts },
         "bindings": task.thread_id.as_ref().map(|th| json!([{ "threadId": th, "driverKind": task.driver_kind }])).unwrap_or_else(|| json!([])),
         "steerQueue": { "queuedCount": queued_count, "turnInFlight": in_flight },
-        "workflowNodes": state.store.list_workflow_nodes(task_id).await,
-        "mobileRuns": state.store.list_mobile_runs(Some(task_id.to_string()), 20).await,
+        "workflowNodes": snap.workflow_nodes,
+        "mobileRuns": snap.mobile_runs,
         "ts": now_ms(),
     }))
 }

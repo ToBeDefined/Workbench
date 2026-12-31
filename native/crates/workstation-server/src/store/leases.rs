@@ -30,7 +30,7 @@ impl Store {
     }
 
     pub async fn list_pool_slots(&self) -> Vec<PoolSlot> {
-        self.db.run(move |conn| -> anyhow::Result<Vec<PoolSlot>> {
+        self.db.read(move |conn| -> anyhow::Result<Vec<PoolSlot>> {
             let mut stmt = conn.prepare("SELECT id,root_path,label,state,holder_task_id,lease_expires_at,project_mode FROM pool_slots ORDER BY root_path ASC LIMIT 500")?;
             let rows = stmt.query_map([], pool_from_row)?;
             let mut out = Vec::new();
@@ -40,7 +40,7 @@ impl Store {
     }
 
     pub async fn list_registered_workspace_roots(&self) -> Vec<String> {
-        self.db.run(move |conn| -> anyhow::Result<Vec<String>> {
+        self.db.read(move |conn| -> anyhow::Result<Vec<String>> {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT path FROM (
                     SELECT cwd AS path FROM tasks WHERE cwd IS NOT NULL AND TRIM(cwd) != ''
@@ -223,7 +223,7 @@ impl Store {
     }
 
     pub async fn list_devices(&self) -> Vec<DeviceLease> {
-        self.db.run(move |conn| -> anyhow::Result<Vec<DeviceLease>> {
+        self.db.read(move |conn| -> anyhow::Result<Vec<DeviceLease>> {
             let mut stmt = conn.prepare("SELECT device_id,platform,name,state,holder_task_id,lease_expires_at FROM device_leases ORDER BY device_id LIMIT 500")?;
             let rows = stmt.query_map([], dev_from_row)?;
             let mut out = Vec::new();
