@@ -3769,7 +3769,6 @@ dependencies = [
  "tokio-tungstenite 0.24.0",
  "workstation-desktop-core",
  "workstation-domain",
- "workstation-protocol",
 ]
 
 [[package]]
@@ -3779,7 +3778,6 @@ dependencies = [
  "serde",
  "serde_json",
  "workstation-domain",
- "workstation-protocol",
 ]
 
 [[package]]
@@ -3789,16 +3787,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "workstation-protocol"
-version = "0.1.0"
-dependencies = [
- "schemars",
- "serde",
- "serde_json",
- "workstation-domain",
 ]
 
 [[package]]

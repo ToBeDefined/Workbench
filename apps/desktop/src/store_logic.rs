@@ -25,7 +25,7 @@ pub struct PushBatchOutcome {
     pub notifications: Vec<PushNotificationEvent>,
 }
 
-fn non_empty_str<'a>(val: Option<&'a Value>) -> &'a str {
+fn non_empty_str(val: Option<&Value>) -> &str {
     val.and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -33,7 +33,10 @@ fn non_empty_str<'a>(val: Option<&'a Value>) -> &'a str {
 }
 
 fn extract_notification(reason: &str, data: &Value) -> Option<PushNotificationEvent> {
-    if !matches!(reason, "gate_opened" | "task_done" | "stagnation" | "budget") {
+    if !matches!(
+        reason,
+        "gate_opened" | "task_done" | "stagnation" | "budget"
+    ) {
         return None;
     }
     let payload = data.get("payload").unwrap_or(data);
@@ -203,10 +206,10 @@ pub fn reduce_push_batch(
                 out.dirty_mission = true;
             }
             "workstation_domain_events" => {
-                if let Some(seq) = data.get("seq").and_then(Value::as_i64) {
-                    if seq > *last_seen_seq {
-                        *last_seen_seq = seq;
-                    }
+                if let Some(seq) = data.get("seq").and_then(Value::as_i64)
+                    && seq > *last_seen_seq
+                {
+                    *last_seen_seq = seq;
                 }
                 out.dirty_overview = true;
                 out.dirty_mission = true;
@@ -227,23 +230,22 @@ pub fn reduce_push_batch(
                 }
             }
             "workstation_hub_push" => {
-                if let Some(topic) = data.get("_topic").and_then(Value::as_str) {
-                    if let Some(tid) = topic.strip_prefix("task_stream:") {
-                        if tid == selected_id
-                            && !selected_id.is_empty()
-                            && data.get("kind").and_then(Value::as_str) == Some("text_delta")
-                        {
-                            if let Some(txt) = data.get("text").and_then(Value::as_str) {
-                                out.text_delta.push_str(txt);
-                            }
-                        }
-                        continue;
+                if let Some(topic) = data.get("_topic").and_then(Value::as_str)
+                    && let Some(tid) = topic.strip_prefix("task_stream:")
+                {
+                    if tid == selected_id
+                        && !selected_id.is_empty()
+                        && data.get("kind").and_then(Value::as_str) == Some("text_delta")
+                        && let Some(txt) = data.get("text").and_then(Value::as_str)
+                    {
+                        out.text_delta.push_str(txt);
                     }
+                    continue;
                 }
-                if let Some(reason) = data.get("reason").and_then(Value::as_str) {
-                    if let Some(ev) = extract_notification(reason, &data) {
-                        out.notifications.push(ev);
-                    }
+                if let Some(reason) = data.get("reason").and_then(Value::as_str)
+                    && let Some(ev) = extract_notification(reason, &data)
+                {
+                    out.notifications.push(ev);
                 }
                 out.dirty_overview = true;
             }
@@ -252,10 +254,9 @@ pub fn reduce_push_batch(
                 if ch_tid == selected_id
                     && !selected_id.is_empty()
                     && data.get("kind").and_then(Value::as_str) == Some("text_delta")
+                    && let Some(txt) = data.get("text").and_then(Value::as_str)
                 {
-                    if let Some(txt) = data.get("text").and_then(Value::as_str) {
-                        out.text_delta.push_str(txt);
-                    }
+                    out.text_delta.push_str(txt);
                 }
             }
             _ => {}

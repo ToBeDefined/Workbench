@@ -6,8 +6,9 @@ pub mod services;
 pub use error::AppError;
 pub use policy::{ActorContext, ActorKind, GraphMutationPolicy};
 pub use ports::{
-    BoxFuture, Clock, EngineControlPort, EventBroadcaster, IdempotencyRepository, OutboxEvent,
-    TaskHeader, TemplateGateway, UnitOfWork, UnitOfWorkTx,
+    BoxFuture, Clock, EngineControlPort, EventBroadcaster, GraphVersionInsert,
+    IdempotencyRepository, OutboxEvent, TaskHeader, TemplateGateway, UnitOfWork, UnitOfWorkFn,
+    UnitOfWorkTx,
 };
 pub use services::{
     ApplyGraphOutcome, DiffGraphQuery, InstanceGraphAppService, TemplateAppService,

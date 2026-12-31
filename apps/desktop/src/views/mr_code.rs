@@ -246,7 +246,9 @@ fn mr_detail_diff(st: Store) -> View {
                     move || {
                         let u = st_open_url.mr_detail.get().web_url;
                         if !u.is_empty() {
-                            let _ = open_url(u);
+                            spawn(async move {
+                                let _ = open_url(u).await;
+                            });
                         }
                     },
                 )),

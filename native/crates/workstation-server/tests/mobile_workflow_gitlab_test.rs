@@ -1,10 +1,9 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
+use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
-use workstation_server::ServerConfig;
-
 
 const FAKE_BAGUETTE_PY: &str = r##"#!/usr/bin/env python3
 import sys, json, os
@@ -130,10 +129,20 @@ fn make_plist_app(dir: &Path, bid: &str) {
 async fn poll_task_status(rpc: &RpcPipe, tid: &str, targets: &[&str], secs: u64) -> Value {
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
-        let m = rpc.request("workstation.mission", json!({ "taskId": tid }), 5_000).await.unwrap();
+        let m = rpc
+            .request("workstation.mission", json!({ "taskId": tid }), 5_000)
+            .await
+            .unwrap();
         let st = m["task"]["status"].as_str().unwrap_or("");
-        if targets.contains(&st) { return m; }
-        if Instant::now() >= deadline { panic!("timeout waiting {:?} for {}, last status={}, mission={}", targets, tid, st, m); }
+        if targets.contains(&st) {
+            return m;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "timeout waiting {:?} for {}, last status={}, mission={}",
+                targets, tid, st, m
+            );
+        }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 }
@@ -142,17 +151,28 @@ async fn poll_task_status(rpc: &RpcPipe, tid: &str, targets: &[&str], secs: u64)
 async fn mobile_ios_headless_pipeline_picks_shutdown_sim_and_captures_evidence() {
     let tmp = tempfile::tempdir().unwrap();
     let state_p = tmp.path().join("state.json");
-    std::fs::write(&state_p, json!({
-        "booted": false,
-        "text": ["欢迎使用", "当前 0"],
-        "names": ["计数按钮"],
-        "click_effects": { "计数按钮": ["已点击：计数 = 42", "计数按钮"] },
-        "buttons": ["计数按钮"]
-    }).to_string()).unwrap();
+    std::fs::write(
+        &state_p,
+        json!({
+            "booted": false,
+            "text": ["欢迎使用", "当前 0"],
+            "names": ["计数按钮"],
+            "click_effects": { "计数按钮": ["已点击：计数 = 42", "计数按钮"] },
+            "buttons": ["计数按钮"]
+        })
+        .to_string(),
+    )
+    .unwrap();
     let bag = tmp.path().join("baguette");
     let xc = tmp.path().join("xcrun");
-    write_exec(&bag, &FAKE_BAGUETTE_PY.replace("__STATE_P__", state_p.to_str().unwrap()));
-    write_exec(&xc, &FAKE_XCRUN_PY.replace("__STATE_P__", state_p.to_str().unwrap()));
+    write_exec(
+        &bag,
+        &FAKE_BAGUETTE_PY.replace("__STATE_P__", state_p.to_str().unwrap()),
+    );
+    write_exec(
+        &xc,
+        &FAKE_XCRUN_PY.replace("__STATE_P__", state_p.to_str().unwrap()),
+    );
 
     let sock = std::env::temp_dir().join(format!("wsmob1-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
@@ -162,7 +182,9 @@ async fn mobile_ios_headless_pipeline_picks_shutdown_sim_and_captures_evidence()
         baguette_bin: Some(bag.to_string_lossy().into_owned()),
         xcrun_bin: Some(xc.to_string_lossy().into_owned()),
         ..Default::default()
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let rpc = RpcPipe::connect(&sock).await.unwrap();
 
     let cwd = tmp.path().join("proj");
@@ -186,36 +208,82 @@ async fn mobile_ios_headless_pipeline_picks_shutdown_sim_and_captures_evidence()
 
     assert_eq!(res["passed"], true, "mobile run must pass: {}", res);
     assert_eq!(res["status"], "passed");
-    assert_eq!(res["deviceId"], "UDID-SHUT-1", "must select the Shutdown simulator rather than user's already-booted UDID-ACTIVE");
+    assert_eq!(
+        res["deviceId"], "UDID-SHUT-1",
+        "must select the Shutdown simulator rather than user's already-booted UDID-ACTIVE"
+    );
     let shots = res["screenshots"].as_array().unwrap();
-    assert_eq!(shots.len(), 2, "expected 2 screenshots (before & after): {}", res);
+    assert_eq!(
+        shots.len(),
+        2,
+        "expected 2 screenshots (before & after): {}",
+        res
+    );
     for s in shots {
         let bytes = std::fs::read(s.as_str().unwrap()).unwrap();
-        assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']), "screenshot file must be a real PNG");
+        assert!(
+            bytes.starts_with(&[0x89, b'P', b'N', b'G']),
+            "screenshot file must be a real PNG"
+        );
     }
 
     // Screenshot retrieval RPC returns valid PNG base64 and blocks traversal
-    let art = rpc.request("mobile.artifact", json!({ "path": shots[0] }), 5_000).await.unwrap();
+    let art = rpc
+        .request("mobile.artifact", json!({ "path": shots[0] }), 5_000)
+        .await
+        .unwrap();
     assert!(art["base64"].as_str().unwrap().len() > 40);
-    assert!(rpc.request("mobile.artifact", json!({ "path": "/etc/passwd" }), 5_000).await.is_err(), "artifact outside artifacts dir must be rejected");
+    assert!(
+        rpc.request("mobile.artifact", json!({ "path": "/etc/passwd" }), 5_000)
+            .await
+            .is_err(),
+        "artifact outside artifacts dir must be rejected"
+    );
 
     let st_v: Value = serde_json::from_str(&std::fs::read_to_string(&state_p).unwrap()).unwrap();
-    assert_eq!(st_v["typed"][0], "你好世界", "non-ASCII input must use Unicode paste path");
-    assert_eq!(st_v["installed_udids"], json!(["UDID-SHUT-1"]), "only dedicated sim receives install");
-    assert_eq!(st_v["shutdown_udids"], json!(["UDID-SHUT-1"]), "only the simulator booted by us gets shut down afterwards");
+    assert_eq!(
+        st_v["typed"][0], "你好世界",
+        "non-ASCII input must use Unicode paste path"
+    );
+    assert_eq!(
+        st_v["installed_udids"],
+        json!(["UDID-SHUT-1"]),
+        "only dedicated sim receives install"
+    );
+    assert_eq!(
+        st_v["shutdown_udids"],
+        json!(["UDID-SHUT-1"]),
+        "only the simulator booted by us gets shut down afterwards"
+    );
 
     let ops_raw = std::fs::read_to_string(format!("{}.ops.jsonl", state_p.display())).unwrap();
-    assert!(!ops_raw.contains("UDID-ACTIVE"), "user's active simulator must never be touched: {}", ops_raw);
-    assert!(ops_raw.contains("paste"), "Unicode input goes through baguette paste");
+    assert!(
+        !ops_raw.contains("UDID-ACTIVE"),
+        "user's active simulator must never be touched: {}",
+        ops_raw
+    );
+    assert!(
+        ops_raw.contains("paste"),
+        "Unicode input goes through baguette paste"
+    );
 
     // Device lease released and no lingering lease
-    let devs = rpc.request("mobile.devices", json!({ "platform": "ios" }), 5_000).await.unwrap();
+    let devs = rpc
+        .request("mobile.devices", json!({ "platform": "ios" }), 5_000)
+        .await
+        .unwrap();
     for d in devs["devices"].as_array().unwrap() {
-        assert_ne!(d["leaseState"], "leased", "device lease must be released after verification");
+        assert_ne!(
+            d["leaseState"], "leased",
+            "device lease must be released after verification"
+        );
     }
 
     // Persisted run listed via mobile.runs
-    let runs = rpc.request("mobile.runs", json!({ "limit": 10 }), 5_000).await.unwrap();
+    let runs = rpc
+        .request("mobile.runs", json!({ "limit": 10 }), 5_000)
+        .await
+        .unwrap();
     assert_eq!(runs["runs"].as_array().unwrap().len(), 1);
 
     handle.shutdown().await;
@@ -226,12 +294,22 @@ async fn mobile_ios_headless_pipeline_picks_shutdown_sim_and_captures_evidence()
 async fn mobile_failure_triggers_self_repair_until_mobile_passes_and_android_bounds_tap() {
     let tmp = tempfile::tempdir().unwrap();
     let state_p = tmp.path().join("state.json");
-    std::fs::write(&state_p, json!({ "booted": true, "text": ["状态：未修好"] }).to_string()).unwrap();
+    std::fs::write(
+        &state_p,
+        json!({ "booted": true, "text": ["状态：未修好"] }).to_string(),
+    )
+    .unwrap();
     let bag = tmp.path().join("baguette");
     let xc = tmp.path().join("xcrun");
     let adb = tmp.path().join("adb");
-    write_exec(&bag, &FAKE_BAGUETTE_PY.replace("__STATE_P__", state_p.to_str().unwrap()));
-    write_exec(&xc, &FAKE_XCRUN_PY.replace("__STATE_P__", state_p.to_str().unwrap()));
+    write_exec(
+        &bag,
+        &FAKE_BAGUETTE_PY.replace("__STATE_P__", state_p.to_str().unwrap()),
+    );
+    write_exec(
+        &xc,
+        &FAKE_XCRUN_PY.replace("__STATE_P__", state_p.to_str().unwrap()),
+    );
 
     // Fake omp: round 1 leaves mobile state broken; round 2 writes good screen text (simulating real code fix)
     let omp_py = tmp.path().join("omp-repair.py");
@@ -280,7 +358,9 @@ for raw in sys.stdin:
         xcrun_bin: Some(xc.to_string_lossy().into_owned()),
         adb_bin: Some(adb.to_string_lossy().into_owned()),
         ..Default::default()
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let rpc = RpcPipe::connect(&sock).await.unwrap();
 
     let cwd = tmp.path().join("proj2");
@@ -301,23 +381,55 @@ for raw in sys.stdin:
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut done_m = Value::Null;
     while Instant::now() < deadline {
-        let m = rpc.request("workstation.mission", json!({ "taskId": tid }), 5_000).await.unwrap();
+        let m = rpc
+            .request("workstation.mission", json!({ "taskId": tid }), 5_000)
+            .await
+            .unwrap();
         let st = m["task"]["status"].as_str().unwrap_or("");
-        if st == "done" { done_m = m; break; }
+        if st == "done" {
+            done_m = m;
+            break;
+        }
         if st == "stagnated" || st == "failed" {
             // Acceptable to fail only if repair budget exhausted unexpectedly; report detail
-            panic!("task terminated early with status {}: mobileRuns={:?}", st, m.get("mobileRuns"));
+            panic!(
+                "task terminated early with status {}: mobileRuns={:?}",
+                st,
+                m.get("mobileRuns")
+            );
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    assert!(done_m.is_object(), "task should reach done after round-2 mobile fix; hypotheses={:?}", rpc.request("context.events", json!({ "taskId": tid }), 5_000).await);
+    assert!(
+        done_m.is_object(),
+        "task should reach done after round-2 mobile fix; hypotheses={:?}",
+        rpc.request("context.events", json!({ "taskId": tid }), 5_000)
+            .await
+    );
 
-    let runs = rpc.request("mobile.runs", json!({ "taskId": tid }), 5_000).await.unwrap()["runs"].as_array().unwrap().clone();
-    assert!(runs.len() >= 2, "expected at least 2 mobile runs (failed round 1 + passed round 2): {:?}", runs);
+    let runs = rpc
+        .request("mobile.runs", json!({ "taskId": tid }), 5_000)
+        .await
+        .unwrap()["runs"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        runs.len() >= 2,
+        "expected at least 2 mobile runs (failed round 1 + passed round 2): {:?}",
+        runs
+    );
     let statuses: Vec<&str> = runs.iter().filter_map(|r| r["status"].as_str()).collect();
-    assert!(statuses.contains(&"passed") && statuses.contains(&"failed"), "both pass and fail runs recorded: {:?}", statuses);
+    assert!(
+        statuses.contains(&"passed") && statuses.contains(&"failed"),
+        "both pass and fail runs recorded: {:?}",
+        statuses
+    );
     let failed_run = runs.iter().find(|r| r["status"] == "failed").unwrap();
-    assert!(!failed_run["screenshots"].as_array().unwrap().is_empty(), "failed mobile run must auto-capture failure screenshot");
+    assert!(
+        !failed_run["screenshots"].as_array().unwrap().is_empty(),
+        "failed mobile run must auto-capture failure screenshot"
+    );
 
     // Now Android adb fake pipeline with bounds center tap
     let png_path = tmp.path().join("shot.png");
@@ -369,7 +481,11 @@ else:
             ]
         }
     }), 90_000).await.unwrap();
-    assert_eq!(ares["passed"], true, "Android mobile pipeline must pass: {}", ares);
+    assert_eq!(
+        ares["passed"], true,
+        "Android mobile pipeline must pass: {}",
+        ares
+    );
     assert_eq!(ares["deviceId"], "emulator-5588");
 
     handle.shutdown().await;
@@ -434,27 +550,42 @@ async fn workflow_dag_parallel_context_handoff_and_failure_gate_skip() {
     let state_dir = tmp.path().join("wfstate");
     std::fs::create_dir_all(&state_dir).unwrap();
     let omp = tmp.path().join("omp-wf.py");
-    write_exec(&omp, &FAKE_OMP_WF_PY.replace("__STATE_DIR__", state_dir.to_str().unwrap()));
+    write_exec(
+        &omp,
+        &FAKE_OMP_WF_PY.replace("__STATE_DIR__", state_dir.to_str().unwrap()),
+    );
 
     let handle = start_server(ServerConfig {
-        home: tmp.path().join("home"), socket_path: sock.clone(),
-        omp_bin: Some(omp.to_string_lossy().into_owned()), ..Default::default()
-    }).await.unwrap();
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        omp_bin: Some(omp.to_string_lossy().into_owned()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     let rpc = RpcPipe::connect(&sock).await.unwrap();
 
     // 1) Invalid cycle rejected before task creation
-    let cyc = rpc.request("workstation.launch", json!({
-        "goal": "cyclic", "mode": "workflow",
-        "workflowSpec": { "nodes": [
-            { "id": "x", "title": "x", "kind": "command", "dependsOn": ["y"] },
-            { "id": "y", "title": "y", "kind": "command", "dependsOn": ["x"] }
-        ]}
-    }), 5_000).await;
+    let cyc = rpc
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "cyclic", "mode": "workflow",
+                "workflowSpec": { "nodes": [
+                    { "id": "x", "title": "x", "kind": "command", "dependsOn": ["y"] },
+                    { "id": "y", "title": "y", "kind": "command", "dependsOn": ["x"] }
+                ]}
+            }),
+            5_000,
+        )
+        .await;
     assert!(cyc.is_err(), "cyclic DAG must be rejected at launch");
 
     // 2) Parallel independent nodes in separate subdirectories + JOIN depends on both
     let work = tmp.path().join("work");
-    for sub in ["a", "b", "j"] { std::fs::create_dir_all(work.join(sub)).unwrap(); }
+    for sub in ["a", "b", "j"] {
+        std::fs::create_dir_all(work.join(sub)).unwrap();
+    }
 
     let l = rpc.request("workstation.launch", json!({
         "goal": "并行 DAG 测试", "mode": "workflow", "cwd": work.to_string_lossy(),
@@ -470,27 +601,87 @@ async fn workflow_dag_parallel_context_handoff_and_failure_gate_skip() {
     let tid = l["taskId"].as_str().unwrap().to_string();
 
     let m = poll_task_status(&rpc, &tid, &["done", "failed", "stagnated"], 60).await;
-    assert_eq!(m["task"]["status"], "done", "parallel workflow must reach done: {}", m);
-    let nodes = rpc.request("workflow.nodes", json!({ "taskId": tid }), 5_000).await.unwrap()["nodes"].as_array().unwrap().clone();
+    assert_eq!(
+        m["task"]["status"], "done",
+        "parallel workflow must reach done: {}",
+        m
+    );
+    let nodes = rpc
+        .request("workflow.nodes", json!({ "taskId": tid }), 5_000)
+        .await
+        .unwrap()["nodes"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert_eq!(nodes.len(), 3);
-    assert!(nodes.iter().all(|n| n["status"] == "done"), "all DAG nodes done: {:?}", nodes);
+    assert!(
+        nodes.iter().all(|n| n["status"] == "done"),
+        "all DAG nodes done: {:?}",
+        nodes
+    );
 
     // Verify start/end timeline ordering from real event timestamps
-    let tl: Vec<Value> = std::fs::read_to_string(state_dir.join("timeline.jsonl")).unwrap().lines()
-        .filter_map(|l| serde_json::from_str(l).ok()).collect();
-    let starts: Vec<&Value> = tl.iter().filter(|e| e["kind"] == "start" && (e["goal_head"].as_str().unwrap_or("").contains("NODE_A") || e["goal_head"].as_str().unwrap_or("").contains("NODE_B"))).collect();
-    assert_eq!(starts.len(), 2, "both A and B prompts recorded once: {:?}", tl);
-    let s_a = starts.iter().find(|e| e["goal_head"].as_str().unwrap().contains("NODE_A")).unwrap()["ts"].as_i64().unwrap();
-    let s_b = starts.iter().find(|e| e["goal_head"].as_str().unwrap().contains("NODE_B")).unwrap()["ts"].as_i64().unwrap();
-    assert!((s_a - s_b).abs() < 1200, "A and B must start in parallel (<1.2s apart while each sleeps 1.4s), diff={}ms", (s_a - s_b).abs());
+    let tl: Vec<Value> = std::fs::read_to_string(state_dir.join("timeline.jsonl"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let starts: Vec<&Value> = tl
+        .iter()
+        .filter(|e| {
+            e["kind"] == "start"
+                && (e["goal_head"].as_str().unwrap_or("").contains("NODE_A")
+                    || e["goal_head"].as_str().unwrap_or("").contains("NODE_B"))
+        })
+        .collect();
+    assert_eq!(
+        starts.len(),
+        2,
+        "both A and B prompts recorded once: {:?}",
+        tl
+    );
+    let s_a = starts
+        .iter()
+        .find(|e| e["goal_head"].as_str().unwrap().contains("NODE_A"))
+        .unwrap()["ts"]
+        .as_i64()
+        .unwrap();
+    let s_b = starts
+        .iter()
+        .find(|e| e["goal_head"].as_str().unwrap().contains("NODE_B"))
+        .unwrap()["ts"]
+        .as_i64()
+        .unwrap();
+    assert!(
+        (s_a - s_b).abs() < 1200,
+        "A and B must start in parallel (<1.2s apart while each sleeps 1.4s), diff={}ms",
+        (s_a - s_b).abs()
+    );
 
-    let join_start = tl.iter().find(|e| e["kind"] == "start" && e["goal_head"].as_str().unwrap_or("").contains("JOIN")).expect("JOIN started");
-    let ends: Vec<i64> = tl.iter().filter(|e| e["kind"] == "end").filter_map(|e| e["ts"].as_i64()).collect();
-    assert!(join_start["ts"].as_i64().unwrap() >= *ends.iter().min().unwrap(), "JOIN must start only after dependency prompts ended");
-    assert!(join_start["ts"].as_i64().unwrap() >= (s_a.max(s_b) + 1300), "JOIN must wait for both sleeping tasks to finish");
+    let join_start = tl
+        .iter()
+        .find(|e| e["kind"] == "start" && e["goal_head"].as_str().unwrap_or("").contains("JOIN"))
+        .expect("JOIN started");
+    let ends: Vec<i64> = tl
+        .iter()
+        .filter(|e| e["kind"] == "end")
+        .filter_map(|e| e["ts"].as_i64())
+        .collect();
+    assert!(
+        join_start["ts"].as_i64().unwrap() >= *ends.iter().min().unwrap(),
+        "JOIN must start only after dependency prompts ended"
+    );
+    assert!(
+        join_start["ts"].as_i64().unwrap() >= (s_a.max(s_b) + 1300),
+        "JOIN must wait for both sleeping tasks to finish"
+    );
 
     let join_prompt = std::fs::read_to_string(state_dir.join("join-prompt.txt")).unwrap();
-    assert!(join_prompt.contains("结果A=1") && join_prompt.contains("结果B=2"), "JOIN prompt must carry upstream summaries from A and B: {}", join_prompt);
+    assert!(
+        join_prompt.contains("结果A=1") && join_prompt.contains("结果B=2"),
+        "JOIN prompt must carry upstream summaries from A and B: {}",
+        join_prompt
+    );
 
     // 3) Failure node Gate -> human resolves with skip_node -> downstream runs and workflow finishes done
     let work2 = tmp.path().join("work2");
@@ -509,18 +700,46 @@ async fn workflow_dag_parallel_context_handoff_and_failure_gate_skip() {
     let mut gate_id = String::new();
     let dl = Instant::now() + Duration::from_secs(15);
     while Instant::now() < dl {
-        let gl = rpc.request("gate.list", json!({ "status": "open", "taskId": tid2 }), 5_000).await.unwrap();
-        if let Some(g) = gl["gates"].as_array().unwrap().iter().find(|g| g["kind"] == "workflow_node_failed") {
+        let gl = rpc
+            .request(
+                "gate.list",
+                json!({ "status": "open", "taskId": tid2 }),
+                5_000,
+            )
+            .await
+            .unwrap();
+        if let Some(g) = gl["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "workflow_node_failed")
+        {
             gate_id = g["id"].as_str().unwrap().to_string();
-            rpc.request("gate.resolve", json!({ "gateId": gate_id, "choice": "skip_node" }), 5_000).await.unwrap();
+            rpc.request(
+                "gate.resolve",
+                json!({ "gateId": gate_id, "choice": "skip_node" }),
+                5_000,
+            )
+            .await
+            .unwrap();
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(!gate_id.is_empty(), "failed command node must open workflow_node_failed gate");
+    assert!(
+        !gate_id.is_empty(),
+        "failed command node must open workflow_node_failed gate"
+    );
     let m2 = poll_task_status(&rpc, &tid2, &["done", "failed", "stagnated"], 20).await;
-    assert_eq!(m2["task"]["status"], "done", "workflow finishes done after human skip_node: {}", m2);
-    assert!(work2.join("after").join("ok.txt").is_file(), "downstream node executed after skipping failed upstream");
+    assert_eq!(
+        m2["task"]["status"], "done",
+        "workflow finishes done after human skip_node: {}",
+        m2
+    );
+    assert!(
+        work2.join("after").join("ok.txt").is_file(),
+        "downstream node executed after skipping failed upstream"
+    );
 
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
@@ -547,28 +766,47 @@ async fn repo_tree_file_gitlab_http_and_settings_security() {
                 use std::io::{Read, Write};
                 let mut buf = [0u8; 16384];
                 let mut total = Vec::new();
-                s.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok();
+                s.set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                    .ok();
                 loop {
-                    let n = match s.read(&mut buf) { Ok(0) | Err(_) => break, Ok(n) => n };
+                    let n = match s.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
                     total.extend_from_slice(&buf[..n]);
-                    if String::from_utf8_lossy(&total).contains("\r\n\r\n") { break; }
-                    if total.len() > 60000 { break; }
+                    if String::from_utf8_lossy(&total).contains("\r\n\r\n") {
+                        break;
+                    }
+                    if total.len() > 60000 {
+                        break;
+                    }
                 }
                 let req = String::from_utf8_lossy(&total).into_owned();
                 for line in req.lines() {
-                    if line.to_lowercase().starts_with("private-token:") { sh2.lock().unwrap().push(line.to_string()); }
+                    if line.to_lowercase().starts_with("private-token:") {
+                        sh2.lock().unwrap().push(line.to_string());
+                    }
                 }
                 let line1 = req.lines().next().unwrap_or("");
                 let (body, code) = if line1.contains("/diffs?") {
                     (r#"[{"old_path":"src/a.rs","new_path":"src/a.rs","new_file":false,"deleted_file":false,"diff":"@@ -1,3 +1,3 @@\n keep\n-old\n+new\n tail"},{"old_path":"src/new.rs","new_path":"src/new.rs","new_file":true,"deleted_file":false,"diff":"@@ -0,0 +1,2 @@\n+line1\n+line2"}]"#.to_string(), 200)
-                } else if line1.contains("/merge_requests/7 ") || line1.contains("/merge_requests/7?") {
+                } else if line1.contains("/merge_requests/7 ")
+                    || line1.contains("/merge_requests/7?")
+                {
                     (r#"{"iid":7,"title":"Draft: 特性 X","state":"opened","draft":true,"source_branch":"feat/x","target_branch":"main","web_url":"https://git.local/team/demo-app/-/merge_requests/7","author":{"name":"Alice"},"description":"MR 描述"}"#.to_string(), 200)
                 } else if line1.contains("/merge_requests?") {
                     (r#"[{"iid":7,"id":700,"project_id":42,"title":"Draft: 特性 X","state":"opened","source_branch":"feat/x","target_branch":"main","author":{"username":"alice"}}]"#.to_string(), 200)
                 } else if line1.contains("GET /api/v4/projects?") {
                     (r#"[{"id":42,"name":"demo-app","path_with_namespace":"team/demo-app","web_url":"https://git.local/team/demo-app"}]"#.to_string(), 200)
-                } else { ("[]".to_string(), 200) };
-                let resp = format!("HTTP/1.1 {} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", code, body.as_bytes().len(), body);
+                } else {
+                    ("[]".to_string(), 200)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    code,
+                    body.len(),
+                    body
+                );
                 let _ = s.write_all(resp.as_bytes());
                 let _ = s.flush();
             });
@@ -579,70 +817,194 @@ async fn repo_tree_file_gitlab_http_and_settings_security() {
     let sock = std::env::temp_dir().join(format!("wsgl-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
     let handle = start_server(ServerConfig {
-        home: tmp.path().join("home"), socket_path: sock.clone(), ..Default::default()
-    }).await.unwrap();
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     let rpc = RpcPipe::connect(&sock).await.unwrap();
 
     // Configure GitLab base URL + token via local-only RPC
-    let cfg = rpc.request("gitlab.setConfig", json!({
-        "baseUrl": format!("http://127.0.0.1:{}", port), "token": "glpat-SUPER-SECRET-123"
-    }), 5_000).await.unwrap();
+    let cfg = rpc
+        .request(
+            "gitlab.setConfig",
+            json!({
+                "baseUrl": format!("http://127.0.0.1:{}", port), "token": "glpat-SUPER-SECRET-123"
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
     assert_eq!(cfg["hasToken"], true);
-    assert!(!cfg.to_string().contains("glpat-SUPER-SECRET-123"), "public config must never echo token");
+    assert!(
+        !cfg.to_string().contains("glpat-SUPER-SECRET-123"),
+        "public config must never echo token"
+    );
     let tok_file = tmp.path().join("home/secrets/gitlab-token");
-    assert_eq!(std::fs::read_to_string(&tok_file).unwrap(), "glpat-SUPER-SECRET-123");
+    assert_eq!(
+        std::fs::read_to_string(&tok_file).unwrap(),
+        "glpat-SUPER-SECRET-123"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&tok_file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&tok_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     // Connection & real HTTP roundtrips
-    let tc = rpc.request("gitlab.testConnection", json!({}), 5_000).await.unwrap();
+    let tc = rpc
+        .request("gitlab.testConnection", json!({}), 5_000)
+        .await
+        .unwrap();
     assert_eq!(tc["ok"], true);
-    let projs = rpc.request("gitlab.listProjects", json!({ "search": "demo" }), 5_000).await.unwrap();
+    let projs = rpc
+        .request("gitlab.listProjects", json!({ "search": "demo" }), 5_000)
+        .await
+        .unwrap();
     assert_eq!(projs["projects"][0]["pathWithNamespace"], "team/demo-app");
-    let mrs = rpc.request("gitlab.listMrs", json!({ "projectId": "42", "state": "opened" }), 5_000).await.unwrap();
+    let mrs = rpc
+        .request(
+            "gitlab.listMrs",
+            json!({ "projectId": "42", "state": "opened" }),
+            5_000,
+        )
+        .await
+        .unwrap();
     assert_eq!(mrs["mrs"][0]["iid"], 7);
-    let mr = rpc.request("gitlab.getMr", json!({ "projectId": "42", "iid": 7 }), 5_000).await.unwrap();
+    let mr = rpc
+        .request(
+            "gitlab.getMr",
+            json!({ "projectId": "42", "iid": 7 }),
+            5_000,
+        )
+        .await
+        .unwrap();
     assert_eq!(mr["sourceBranch"], "feat/x");
-    let diff = rpc.request("gitlab.getMrDiff", json!({ "projectId": "42", "iid": 7 }), 5_000).await.unwrap();
+    let diff = rpc
+        .request(
+            "gitlab.getMrDiff",
+            json!({ "projectId": "42", "iid": 7 }),
+            5_000,
+        )
+        .await
+        .unwrap();
     let df = diff["files"].as_array().unwrap();
     assert_eq!(df.len(), 2, "diff files array expected: {}", diff);
-    assert!(df[0]["oldContent"].as_str().unwrap().contains("old") && df[0]["newContent"].as_str().unwrap().contains("new"));
+    assert!(
+        df[0]["oldContent"].as_str().unwrap().contains("old")
+            && df[0]["newContent"].as_str().unwrap().contains("new")
+    );
     assert_eq!(df[1]["status"], "added");
 
-    let hdrs = seen_headers.lock().unwrap();
-    assert!(hdrs.iter().all(|h| h.contains("glpat-SUPER-SECRET-123")), "server must send PRIVATE-TOKEN header: {:?}", hdrs);
-    assert!(!hdrs.is_empty());
-    drop(hdrs);
+    {
+        let hdrs = seen_headers.lock().unwrap();
+        assert!(
+            hdrs.iter().all(|h| h.contains("glpat-SUPER-SECRET-123")),
+            "server must send PRIVATE-TOKEN header: {:?}",
+            hdrs
+        );
+        assert!(!hdrs.is_empty());
+    }
 
     // Code tree & file sandbox
     let repo = tmp.path().join("repo");
     std::fs::create_dir_all(repo.join("src/nested")).unwrap();
     std::fs::create_dir_all(repo.join(".git")).unwrap();
     std::fs::create_dir_all(repo.join("node_modules")).unwrap();
-    std::fs::write(repo.join("src/main.rs"), "fn main() { println!(\"hi\"); }\n").unwrap();
+    std::fs::write(
+        repo.join("src/main.rs"),
+        "fn main() { println!(\"hi\"); }\n",
+    )
+    .unwrap();
     std::fs::write(repo.join("src/nested/mod.rs"), "pub fn f() {}\n").unwrap();
     std::fs::write(repo.join("big.txt"), "a".repeat(600 * 1024)).unwrap();
 
-    let tree = rpc.request("repo.tree", json!({ "cwd": repo.to_string_lossy(), "subdir": "" }), 5_000).await.unwrap();
-    let names: Vec<&str> = tree["entries"].as_array().unwrap().iter().filter_map(|e| e["name"].as_str()).collect();
+    let tree = rpc
+        .request(
+            "repo.tree",
+            json!({ "cwd": repo.to_string_lossy(), "subdir": "" }),
+            5_000,
+        )
+        .await
+        .unwrap();
+    let names: Vec<&str> = tree["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str())
+        .collect();
     assert!(names.contains(&"src") && names.contains(&"big.txt"));
-    assert!(!names.contains(&".git") && !names.contains(&"node_modules"), "tree excludes .git/node_modules: {:?}", names);
+    assert!(
+        !names.contains(&".git") && !names.contains(&"node_modules"),
+        "tree excludes .git/node_modules: {:?}",
+        names
+    );
 
-    let rf = rpc.request("repo.file", json!({ "cwd": repo.to_string_lossy(), "path": "src/main.rs" }), 5_000).await.unwrap();
+    let rf = rpc
+        .request(
+            "repo.file",
+            json!({ "cwd": repo.to_string_lossy(), "path": "src/main.rs" }),
+            5_000,
+        )
+        .await
+        .unwrap();
     assert_eq!(rf["content"], "fn main() { println!(\"hi\"); }\n");
-    let big = rpc.request("repo.file", json!({ "cwd": repo.to_string_lossy(), "path": "big.txt" }), 5_000).await.unwrap();
+    let big = rpc
+        .request(
+            "repo.file",
+            json!({ "cwd": repo.to_string_lossy(), "path": "big.txt" }),
+            5_000,
+        )
+        .await
+        .unwrap();
     assert_eq!(big["truncated"], true);
-    assert!(rpc.request("repo.tree", json!({ "cwd": repo.to_string_lossy(), "subdir": ".." }), 5_000).await.is_err(), "path traversal rejected");
-    assert!(rpc.request("repo.file", json!({ "cwd": repo.to_string_lossy(), "path": ".git/config" }), 5_000).await.is_err(), ".git config read blocked");
+    assert!(
+        rpc.request(
+            "repo.tree",
+            json!({ "cwd": repo.to_string_lossy(), "subdir": ".." }),
+            5_000
+        )
+        .await
+        .is_err(),
+        "path traversal rejected"
+    );
+    assert!(
+        rpc.request(
+            "repo.file",
+            json!({ "cwd": repo.to_string_lossy(), "path": ".git/config" }),
+            5_000
+        )
+        .await
+        .is_err(),
+        ".git config read blocked"
+    );
 
     // Settings KV allowlist
-    rpc.request("settings.set", json!({ "key": "gitlab.projectId", "value": "42" }), 5_000).await.unwrap();
-    let sv = rpc.request("settings.get", json!({ "key": "gitlab.projectId" }), 5_000).await.unwrap();
+    rpc.request(
+        "settings.set",
+        json!({ "key": "gitlab.projectId", "value": "42" }),
+        5_000,
+    )
+    .await
+    .unwrap();
+    let sv = rpc
+        .request("settings.get", json!({ "key": "gitlab.projectId" }), 5_000)
+        .await
+        .unwrap();
     assert_eq!(sv["value"], "42");
-    assert!(rpc.request("settings.set", json!({ "key": "auth.signingKey", "value": "evil" }), 5_000).await.is_err());
+    assert!(
+        rpc.request(
+            "settings.set",
+            json!({ "key": "auth.signingKey", "value": "evil" }),
+            5_000
+        )
+        .await
+        .is_err()
+    );
 
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);

@@ -78,18 +78,21 @@ impl Store {
             json!({"taskId": tid}),
             15,
             move |st, res| {
-                if let Ok(m) = res {
-                    if st.selected_id.get() == tid_check {
-                        let is_wf = m.mode == "workflow";
-                        st.ledger.set(m);
-                        st.infra.dirty_mission.store(false, Ordering::SeqCst);
-                        if is_wf {
-                            if st.ctx_subtab.get() == "dag" || st.wf_graph_supported.get() || st.wf_graph_nodes.get().is_empty() {
-                                st.refresh_workflow_graph();
-                            }
-                        } else {
-                            st.wf_graph_supported.set(false);
+                if let Ok(m) = res
+                    && st.selected_id.get() == tid_check
+                {
+                    let is_wf = m.mode == "workflow";
+                    st.ledger.set(m);
+                    st.infra.dirty_mission.store(false, Ordering::SeqCst);
+                    if is_wf {
+                        if st.ctx_subtab.get() == "dag"
+                            || st.wf_graph_supported.get()
+                            || st.wf_graph_nodes.get().is_empty()
+                        {
+                            st.refresh_workflow_graph();
                         }
+                    } else {
+                        st.wf_graph_supported.set(false);
                     }
                 }
             },
@@ -128,19 +131,18 @@ impl Store {
         ov: &Overview,
         ev: &crate::store_logic::PushNotificationEvent,
     ) -> String {
-        if ev.reason == "gate_opened" && !ev.gate_id.is_empty() {
-            if let Some(gate) = ov.open_gates.iter().find(|g| g.id == ev.gate_id) {
-                if !gate.title.trim().is_empty() {
-                    return gate.title.clone();
-                }
-            }
+        if ev.reason == "gate_opened"
+            && !ev.gate_id.is_empty()
+            && let Some(gate) = ov.open_gates.iter().find(|g| g.id == ev.gate_id)
+            && !gate.title.trim().is_empty()
+        {
+            return gate.title.clone();
         }
-        if !ev.task_id.is_empty() {
-            if let Some(mission) = ov.missions.iter().find(|m| m.id == ev.task_id) {
-                if !mission.title.trim().is_empty() {
-                    return format!("{} · {}", mission.title, ev.body);
-                }
-            }
+        if !ev.task_id.is_empty()
+            && let Some(mission) = ov.missions.iter().find(|m| m.id == ev.task_id)
+            && !mission.title.trim().is_empty()
+        {
+            return format!("{} · {}", mission.title, ev.body);
         }
         ev.body.clone()
     }
@@ -281,10 +283,10 @@ impl Store {
 
     pub fn checkpoint_for_verification(&self, v: &Verification) -> Option<Checkpoint> {
         let cps = self.ledger.get().checkpoints;
-        if let Some(rid) = v.run_id.as_deref() {
-            if let Some(found) = cps.iter().find(|c| c.run_id == rid) {
-                return Some(found.clone());
-            }
+        if let Some(rid) = v.run_id.as_deref()
+            && let Some(found) = cps.iter().find(|c| c.run_id == rid)
+        {
+            return Some(found.clone());
         }
         cps.into_iter().find(|c| c.attempt == v.attempt)
     }

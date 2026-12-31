@@ -6,6 +6,6 @@ pub mod uow;
 
 pub use clock::SystemClock;
 pub use db::Db;
-pub use idempotency::{prune_expired_idempotency_conn, SqliteIdempotencyRepo, IDEMPOTENCY_TTL_MS};
+pub use idempotency::{IDEMPOTENCY_TTL_MS, SqliteIdempotencyRepo, prune_expired_idempotency_conn};
 pub use outbox::emit_event_tx;
 pub use uow::SqliteUnitOfWork;

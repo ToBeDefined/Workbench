@@ -21,11 +21,17 @@ impl ActorContext {
             "local-user" | "desktop-nsh-studio" | "desktop" | "studio-test" => ActorKind::LocalUser,
             "rollback" => ActorKind::Rollback,
             "system" | "workflow_engine" => ActorKind::System,
-            s if s.starts_with("agent") || s.starts_with("acp") || s.starts_with("omp") => ActorKind::Agent,
+            s if s.starts_with("agent") || s.starts_with("acp") || s.starts_with("omp") => {
+                ActorKind::Agent
+            }
             s if s.starts_with("remote") => ActorKind::RemoteUser,
             _ => ActorKind::LocalUser,
         };
-        Self { actor_id: a.to_string(), kind, scopes: Vec::new() }
+        Self {
+            actor_id: a.to_string(),
+            kind,
+            scopes: Vec::new(),
+        }
     }
 }
 
