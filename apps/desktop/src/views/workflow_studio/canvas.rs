@@ -16,10 +16,6 @@ pub struct StudioCardItem {
     pub subline: String,
     pub meta_line: String,
     pub depends_count: usize,
-    pub sx: f32,
-    pub sy: f32,
-    pub sw: f32,
-    pub sh: f32,
     pub selected: bool,
     pub connect_src: bool,
     pub status_text: String,
@@ -116,14 +112,49 @@ fn paint_one_edge(
         .fill()
 }
 
-fn studio_canvas_painter(st: Store) -> Painter {
+fn studio_grid_painter(st: Store) -> Painter {
     let s = st.wf_studio.clone();
     let pal = t::current();
-    let pan_x = s.pan_x.get();
-    let pan_y = s.pan_y.get();
-    let z = s.zoom.get().max(0.2) as f32;
+    let vp = s.viewport.get();
+    let pan_x = vp.pan_x;
+    let pan_y = vp.pan_y;
+    let z = vp.zoom.max(0.2) as f32;
     let vw = s.viewport_w.get() as f32;
     let vh = s.viewport_h.get() as f32;
+
+    let mut step = 28.0 * z;
+    while step < 18.0 {
+        step *= 2.0;
+    }
+    let ox = (pan_x as f32).rem_euclid(step);
+    let oy = (pan_y as f32).rem_euclid(step);
+
+    let mut p = Painter::new()
+        .stroke_color(t::hsla_op(
+            pal.border,
+            if pal.is_light { 0.85 } else { 0.9 },
+        ))
+        .line_width(2.0)
+        .line_dash(&[px(2.0), px(step - 2.0)]);
+
+    if ox < vw {
+        let mut gy = oy;
+        while gy < vh {
+            let y = gy + 1.0;
+            p = p.begin_path().move_to(ox, y).line_to(vw, y).stroke();
+            gy += step;
+        }
+    }
+    p
+}
+
+fn studio_edges_painter(st: Store) -> Painter {
+    let s = st.wf_studio.clone();
+    let pal = t::current();
+    let vp = s.viewport.get();
+    let pan_x = vp.pan_x;
+    let pan_y = vp.pan_y;
+    let z = vp.zoom.max(0.2) as f32;
     let positions = s.positions.get();
     let nodes = s.nodes.get();
     let selected_edge = s.selected_edge.get();
@@ -132,27 +163,10 @@ fn studio_canvas_painter(st: Store) -> Painter {
     let is_instance = s.mode.get() == "instance";
     let rt = s.runtime_map.get();
 
-    let mut p = Painter::new().fill_color(t::hsla_op(
-        pal.border,
-        if pal.is_light { 0.85 } else { 0.9 },
-    ));
-    let mut step = 28.0 * z;
-    while step < 18.0 {
-        step *= 2.0;
-    }
-    let ox = (pan_x as f32).rem_euclid(step);
-    let oy = (pan_y as f32).rem_euclid(step);
-    let mut gx = ox;
-    while gx < vw {
-        let mut gy = oy;
-        while gy < vh {
-            p = p.fill_rect(gx, gy, 2.0, 2.0);
-            gy += step;
-        }
-        gx += step;
-    }
-
-    p = p.save().translate(pan_x as f32, pan_y as f32).scale(z, z);
+    let mut p = Painter::new()
+        .save()
+        .translate(pan_x as f32, pan_y as f32)
+        .scale(z, z);
 
     for n in &nodes {
         for d in &n.depends_on {
@@ -259,10 +273,6 @@ pub(super) fn canvas_area(st: Store) -> View {
         let s = s.clone();
         move || {
             let nodes = s.nodes.get();
-            let positions = s.positions.get();
-            let pan_x = s.pan_x.get();
-            let pan_y = s.pan_y.get();
-            let z = s.zoom.get();
             let sel = s.selected_node.get();
             let cf = s.connect_from.get();
             let is_inst = s.mode.get() == "instance";
@@ -284,7 +294,6 @@ pub(super) fn canvas_area(st: Store) -> View {
             nodes
                 .iter()
                 .map(|n| {
-                    let (gx, gy) = positions.get(&n.id).copied().unwrap_or((40.0, 40.0));
                     let subline = match n.kind.as_str() {
                         "command" => {
                             if let Some(c) = n.command.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -370,10 +379,6 @@ pub(super) fn canvas_area(st: Store) -> View {
                         subline,
                         meta_line,
                         depends_count: n.depends_on.len(),
-                        sx: (pan_x + gx * z) as f32,
-                        sy: (pan_y + gy * z) as f32,
-                        sw: (m::NODE_W * z) as f32,
-                        sh: (m::NODE_H * z) as f32,
                         selected: sel == n.id,
                         connect_src: cf == n.id,
                         status_text,
@@ -454,8 +459,19 @@ pub(super) fn canvas_area(st: Store) -> View {
                 })
                 .child(
                     canvas({
+                        let st_g = st.clone();
+                        move || studio_grid_painter(st_g.clone())
+                    })
+                    .absolute()
+                    .inset(px(0.0))
+                    .w_full()
+                    .h_full()
+                    .test_id("studio-canvas-grid"),
+                )
+                .child(
+                    canvas({
                         let st_p = st.clone();
-                        move || studio_canvas_painter(st_p.clone())
+                        move || studio_edges_painter(st_p.clone())
                     })
                     .absolute()
                     .inset(px(0.0))
@@ -685,12 +701,30 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
         _ => "accent",
     };
 
+    let s = st.wf_studio.clone();
+    let vp_sig = s.viewport;
+    let pos_sig = s.positions;
+
     let outer = view()
         .absolute()
-        .left(move || px(item.get().sx))
-        .top(move || px(item.get().sy))
-        .w(move || px(item.get().sw))
-        .h(move || px(item.get().sh))
+        .left({
+            let nid = id.clone();
+            move || {
+                let vp = vp_sig.get();
+                let gx = pos_sig.get().get(&nid).map(|p| p.0).unwrap_or(40.0);
+                px((vp.pan_x + gx * vp.zoom) as f32)
+            }
+        })
+        .top({
+            let nid = id.clone();
+            move || {
+                let vp = vp_sig.get();
+                let gy = pos_sig.get().get(&nid).map(|p| p.1).unwrap_or(40.0);
+                px((vp.pan_y + gy * vp.zoom) as f32)
+            }
+        })
+        .w(move || px((m::NODE_W * vp_sig.get().zoom) as f32))
+        .h(move || px((m::NODE_H * vp_sig.get().zoom) as f32))
         .on_press_down({
             let stc = st.clone();
             let nid = id.clone();
@@ -836,7 +870,7 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     .text_color(t::text())
                     .truncate()
                     .whitespace_nowrap()
-                    .max_w(move || px((item.get().sw - 26.0).max(40.0))),
+                    .max_w(move || px(((m::NODE_W * vp_sig.get().zoom) as f32 - 26.0).max(40.0))),
             )
             .child(
                 text(move || k::sh(item.get().subline.clone()))
@@ -849,7 +883,7 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
                     .text_color(t::text_muted())
                     .truncate()
                     .whitespace_nowrap()
-                    .max_w(move || px((item.get().sw - 26.0).max(40.0))),
+                    .max_w(move || px(((m::NODE_W * vp_sig.get().zoom) as f32 - 26.0).max(40.0))),
             )
             .child(
                 view()
@@ -887,7 +921,7 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     })
     .absolute()
     .left(px(-11.0))
-    .top(move || px(item.get().sh * 0.5 - 11.0))
+    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - 11.0))
     .size(px(22.0))
     .items_center()
     .justify_center()
@@ -916,7 +950,7 @@ fn node_card(st: Store, item: ReadSignal<StudioCardItem>) -> View {
     )
     .absolute()
     .right(px(-11.0))
-    .top(move || px(item.get().sh * 0.5 - 11.0))
+    .top(move || px((m::NODE_H * vp_sig.get().zoom) as f32 * 0.5 - 11.0))
     .size(px(22.0))
     .items_center()
     .justify_center()

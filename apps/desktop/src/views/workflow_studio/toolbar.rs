@@ -192,9 +192,12 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
                             .px(px(6.0))
                             .child(
                                 text({
-                                    let sig = sw.zoom;
+                                    let sig = sw.viewport;
                                     move || {
-                                        k::sh(format!("{}%", (sig.get() * 100.0).round() as i32))
+                                        k::sh(format!(
+                                            "{}%",
+                                            (sig.get().zoom * 100.0).round() as i32
+                                        ))
                                     }
                                 })
                                 .text_size(px(11.0))

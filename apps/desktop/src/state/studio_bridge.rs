@@ -1,3 +1,4 @@
+use super::workflow_studio::StudioViewport;
 use super::{Store, now_ms};
 use crate::studio_model as m;
 
@@ -69,14 +70,15 @@ impl Store {
 
     fn read_ui_fields(&self) -> UiFieldsSnap {
         let s = &self.wf_studio;
+        let vp = s.viewport.get();
         UiFieldsSnap {
             right_tab: s.right_tab.get(),
             selected_node: s.selected_node.get(),
             selected_edge: s.selected_edge.get(),
             connect_from: s.connect_from.get(),
-            pan_x: s.pan_x.get(),
-            pan_y: s.pan_y.get(),
-            zoom: s.zoom.get(),
+            pan_x: vp.pan_x,
+            pan_y: vp.pan_y,
+            zoom: vp.zoom,
             viewport_w: s.viewport_w.get(),
             viewport_h: s.viewport_h.get(),
             minimap_open: s.minimap_open.get(),
@@ -170,17 +172,36 @@ impl Store {
             StudioEvent::Intent(StudioIntent::SaveDraft { .. })
                 | StudioEvent::Intent(StudioIntent::Apply { .. })
         );
+        let needs_local_snap = matches!(
+            ev,
+            StudioEvent::Intent(
+                StudioIntent::MarkLayoutDirty
+                    | StudioIntent::SaveDraft { .. }
+                    | StudioIntent::SaveLayout
+                    | StudioIntent::Apply { .. }
+            )
+        );
+        let force_sync_base_remote = matches!(ev, StudioEvent::DocLoaded { .. });
 
         let ui_before = self.read_ui_fields();
-        let local_snap_for_ui = self.studio_snapshot_from_signals();
+        let local_snap_for_ui = if needs_local_snap {
+            Some(self.studio_snapshot_from_signals())
+        } else {
+            None
+        };
 
         let (
             effects,
             vm,
-            base,
-            local,
-            remote,
+            base_nodes_opt,
+            base_name,
+            base_max_parallel,
+            base_graph_version,
+            base_updated_at,
+            local_opt,
+            remote_nodes_opt,
             modal_map,
+            modals_changed,
             conflict_rows,
             pan_x,
             pan_y,
@@ -202,32 +223,65 @@ impl Store {
             c.viewport_w = ui_before.viewport_w;
             c.viewport_h = ui_before.viewport_h;
             c.minimap_open = ui_before.minimap_open;
-            if matches!(
-                ev,
-                StudioEvent::Intent(
-                    StudioIntent::MarkLayoutDirty
-                        | StudioIntent::SaveDraft { .. }
-                        | StudioIntent::SaveLayout
-                        | StudioIntent::Apply { .. }
-                )
-            ) {
-                let mut s = local_snap_for_ui.clone();
+            if let Some(mut s) = local_snap_for_ui {
                 s.graph_version = c.base.graph_version;
                 if !c.local.content_eq(&s) {
                     c.local_revision += 1;
                     c.local = s;
                 }
             }
+            let prev_base_nodes = if force_sync_base_remote {
+                None
+            } else {
+                Some(c.base.nodes.clone())
+            };
+            let prev_remote_nodes = if force_sync_base_remote {
+                None
+            } else {
+                Some(c.remote.nodes.clone())
+            };
+            let prev_modals = c.modals.clone();
             let effects = workstation_desktop_core::reduce(&mut c, ev);
             let vm = to_view_model(&c);
             let rows = build_merge_rows(&c);
+            let base_nodes_opt = if force_sync_base_remote
+                || prev_base_nodes
+                    .as_ref()
+                    .map(|p| *p != c.base.nodes)
+                    .unwrap_or(true)
+            {
+                Some(c.base.nodes.clone())
+            } else {
+                None
+            };
+            let remote_nodes_opt = if force_sync_base_remote
+                || prev_remote_nodes
+                    .as_ref()
+                    .map(|p| *p != c.remote.nodes)
+                    .unwrap_or(true)
+            {
+                Some(c.remote.nodes.clone())
+            } else {
+                None
+            };
+            let modals_changed = c.modals != prev_modals;
+            let local_opt = if sync_canvas {
+                Some(c.local.clone())
+            } else {
+                None
+            };
             (
                 effects,
                 vm,
-                c.base.clone(),
-                c.local.clone(),
-                c.remote.clone(),
+                base_nodes_opt,
+                c.base.name.clone(),
+                c.base.max_parallel,
+                c.base.graph_version,
+                c.base.updated_at,
+                local_opt,
+                remote_nodes_opt,
                 c.modals.clone(),
+                modals_changed,
                 rows,
                 c.pan_x,
                 c.pan_y,
@@ -275,31 +329,37 @@ impl Store {
             self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
         }
 
-        let next_base_nodes: Vec<m::StudioNodeSpec> =
-            base.nodes.iter().map(from_domain_node).collect();
-        if s.baseline_nodes.get() != next_base_nodes {
-            s.baseline_nodes.set(next_base_nodes);
+        if let Some(base_nodes) = base_nodes_opt {
+            let next_base_nodes: Vec<m::StudioNodeSpec> =
+                base_nodes.iter().map(from_domain_node).collect();
+            if s.baseline_nodes.get() != next_base_nodes {
+                s.baseline_nodes.set(next_base_nodes);
+            }
         }
-        if s.baseline_name.get() != base.name {
-            s.baseline_name.set(base.name.clone());
+        if s.baseline_name.get() != base_name {
+            s.baseline_name.set(base_name);
         }
-        let base_mp = base.max_parallel.unwrap_or(3).to_string();
+        let base_mp = base_max_parallel.unwrap_or(3).to_string();
         if s.baseline_max_parallel.get() != base_mp {
             s.baseline_max_parallel.set(base_mp);
         }
-        if base.graph_version > 0 && s.base_graph_version.get() != base.graph_version {
-            s.base_graph_version.set(base.graph_version);
+        if base_graph_version > 0 && s.base_graph_version.get() != base_graph_version {
+            s.base_graph_version.set(base_graph_version);
         }
-        if base.updated_at > 0 && s.current_tpl_updated_at.get() != base.updated_at {
-            s.current_tpl_updated_at.set(base.updated_at);
+        if base_updated_at > 0 && s.current_tpl_updated_at.get() != base_updated_at {
+            s.current_tpl_updated_at.set(base_updated_at);
         }
-        let next_remote_studio: Vec<m::StudioNodeSpec> =
-            remote.nodes.iter().map(from_domain_node).collect();
-        if s.mode.get() == "instance" && s.server_nodes_snapshot.get() != next_remote_studio {
-            s.server_nodes_snapshot.set(next_remote_studio);
+        if s.mode.get() == "instance"
+            && let Some(remote_nodes) = remote_nodes_opt
+        {
+            let next_remote_studio: Vec<m::StudioNodeSpec> =
+                remote_nodes.iter().map(from_domain_node).collect();
+            if s.server_nodes_snapshot.get() != next_remote_studio {
+                s.server_nodes_snapshot.set(next_remote_studio);
+            }
         }
 
-        if sync_canvas {
+        if let Some(local) = local_opt {
             let next_local_nodes: Vec<m::StudioNodeSpec> =
                 local.nodes.iter().map(from_domain_node).collect();
             let mut nodes_changed = false;
@@ -343,7 +403,9 @@ impl Store {
             modal_map.contains_key(&ModalKind::Discard),
         );
 
-        s.modal_owner_epoch.update(|n| *n = n.wrapping_add(1));
+        if modals_changed {
+            s.modal_owner_epoch.update(|n| *n = n.wrapping_add(1));
+        }
         if s.merge_conflict_rows.get() != conflict_rows {
             s.merge_conflict_rows.set(conflict_rows);
         }
@@ -364,14 +426,12 @@ impl Store {
             if s.connect_from.get() != ui_connect {
                 s.connect_from.set(ui_connect);
             }
-            if (s.pan_x.get() - pan_x).abs() > 1e-6 {
-                s.pan_x.set(pan_x);
-            }
-            if (s.pan_y.get() - pan_y).abs() > 1e-6 {
-                s.pan_y.set(pan_y);
-            }
-            if (s.zoom.get() - zoom).abs() > 1e-6 {
-                s.zoom.set(zoom);
+            let cur_vp = s.viewport.get();
+            if (cur_vp.pan_x - pan_x).abs() > 1e-6
+                || (cur_vp.pan_y - pan_y).abs() > 1e-6
+                || (cur_vp.zoom - zoom).abs() > 1e-6
+            {
+                s.viewport.set(StudioViewport { pan_x, pan_y, zoom });
             }
             if s.minimap_open.get() != ui_minimap {
                 s.minimap_open.set(ui_minimap);
@@ -522,10 +582,11 @@ impl Store {
             return;
         }
         let fallback_name = s.current_tpl_name.get();
+        let vp = s.viewport.get();
         let mut params = json!({
             "id": id,
             "spec": spec_value_from_snapshot(&snap, &fallback_name),
-            "layout": m::layout_value(&snap.positions, &studio_nodes_vec(&snap), s.pan_x.get(), s.pan_y.get(), s.zoom.get()),
+            "layout": m::layout_value(&snap.positions, &studio_nodes_vec(&snap), vp.pan_x, vp.pan_y, vp.zoom),
             "name": s.current_tpl_name.get(),
             "description": s.current_tpl_desc.get(),
             "category": s.current_tpl_category.get(),
@@ -582,12 +643,13 @@ impl Store {
             );
             return;
         }
+        let vp = s.viewport.get();
         let layout = m::layout_value(
             &snap.positions,
             &studio_nodes_vec(&snap),
-            s.pan_x.get(),
-            s.pan_y.get(),
-            s.zoom.get(),
+            vp.pan_x,
+            vp.pan_y,
+            vp.zoom,
         );
         let win = window_id.to_string();
         self.rpc_silent::<Value, _>(
@@ -618,12 +680,13 @@ impl Store {
             s.graph_name.get()
         };
         let spec_json = spec_value_from_snapshot(&snap, &fallback_name);
+        let vp = s.viewport.get();
         let layout = m::layout_value(
             &snap.positions,
             &studio_nodes_vec(&snap),
-            s.pan_x.get(),
-            s.pan_y.get(),
-            s.zoom.get(),
+            vp.pan_x,
+            vp.pan_y,
+            vp.zoom,
         );
         let params = json!({
             "taskId": task_id,
@@ -763,9 +826,10 @@ impl Store {
             &win,
         );
         let mut c = self.lock_studio_core();
-        c.pan_x = self.wf_studio.pan_x.get();
-        c.pan_y = self.wf_studio.pan_y.get();
-        c.zoom = self.wf_studio.zoom.get();
+        let vp = self.wf_studio.viewport.get();
+        c.pan_x = vp.pan_x;
+        c.pan_y = vp.pan_y;
+        c.zoom = vp.zoom;
         c.viewport_w = self.wf_studio.viewport_w.get();
         c.viewport_h = self.wf_studio.viewport_h.get();
         if preserve_autosave_status {
@@ -784,9 +848,10 @@ impl Store {
             "main",
         );
         let mut c = self.lock_studio_core();
-        c.pan_x = self.wf_studio.pan_x.get();
-        c.pan_y = self.wf_studio.pan_y.get();
-        c.zoom = self.wf_studio.zoom.get();
+        let vp = self.wf_studio.viewport.get();
+        c.pan_x = vp.pan_x;
+        c.pan_y = vp.pan_y;
+        c.zoom = vp.zoom;
     }
 
     pub fn studio_on_positions_changed_for_layout(&self) {
@@ -897,7 +962,7 @@ impl Store {
     }
 
     pub fn studio_minimap_jump_at(&self, local_x: f64, local_y: f64) {
-        let z = self.wf_studio.zoom.get();
+        let z = self.wf_studio.viewport.get().zoom;
         let vw = self.wf_studio.viewport_w.get();
         let vh = self.wf_studio.viewport_h.get();
         let positions = self.wf_studio.positions.get();
@@ -911,8 +976,11 @@ impl Store {
             (vw, vh),
             z,
         );
-        self.wf_studio.pan_x.set(px);
-        self.wf_studio.pan_y.set(py);
+        self.wf_studio.viewport.set(StudioViewport {
+            pan_x: px,
+            pan_y: py,
+            zoom: z,
+        });
         let mut c = self.lock_studio_core();
         c.pan_x = px;
         c.pan_y = py;
@@ -1166,14 +1234,15 @@ impl Store {
             .map(m::studio_node_from_workflow_node)
             .collect();
         let domain_nodes: Vec<WorkflowNodeSpec> = studio_nodes.iter().map(to_domain_node).collect();
+        let vp = s.viewport.get();
         let merged_pos = m::positions_from_layout(
             &studio_nodes,
             &m::layout_value(
                 &s.positions.get(),
                 &studio_nodes,
-                s.pan_x.get(),
-                s.pan_y.get(),
-                s.zoom.get(),
+                vp.pan_x,
+                vp.pan_y,
+                vp.zoom,
             ),
         );
         let mp = if g.max_parallel > 0 {
