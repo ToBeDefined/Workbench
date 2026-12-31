@@ -72,10 +72,18 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
                 i += 1;
             }
         }
-        if path.starts_with(".git/") { continue; }
+        if crate::drivers::has_sensitive_dir_component(Path::new(&path)) { continue; }
         let full = cwd_path.join(&path);
-        let new_content = if full.is_file() {
-            read_capped(&full, 1024 * 1024)
+        let new_content = if let Ok(canon_full) = std::fs::canonicalize(&full) {
+            let canon_cwd = std::fs::canonicalize(&cwd_path).unwrap_or_else(|_| cwd_path.clone());
+            if canon_full.starts_with(&canon_cwd)
+                && !crate::drivers::has_sensitive_dir_component(&canon_full)
+                && canon_full.is_file()
+            {
+                read_capped(&canon_full, 1024 * 1024)
+            } else {
+                String::new()
+            }
         } else { String::new() };
         let old_path_str = old_path.clone().unwrap_or_else(|| path.clone());
         let old_content = if xy == "??" {
@@ -144,22 +152,59 @@ fn count_line_delta(old: &str, new: &str) -> (i64, i64) {
     (adds, dels)
 }
 
-pub async fn repo_tree(cwd: &str, subdir: &str, limit: i64) -> RpcResult<Value> {
-    let root = std::fs::canonicalize(cwd).map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
-    let rel = subdir.trim().trim_matches('/');
-    if rel.split('/').any(|seg| seg == ".." || seg == ".git") { return Err(RpcError::forbidden("路径越界不允许")); }
+pub async fn repo_tree(root: &Path, subdir: &str, limit: i64, server_home: &Path) -> RpcResult<Value> {
+    let root = std::fs::canonicalize(root).map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
+    if crate::workspace::is_inside_server_home(&root, server_home) {
+        return Err(RpcError::forbidden("不允许访问服务端数据目录"));
+    }
+    if crate::drivers::has_sensitive_dir_component(&root) {
+        return Err(RpcError::forbidden("不允许访问敏感或 .git 目录"));
+    }
+    let raw_sub = subdir.trim();
+    if !raw_sub.is_empty() {
+        let sub_path = Path::new(raw_sub);
+        if sub_path.is_absolute()
+            || sub_path.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+            || crate::drivers::has_sensitive_dir_component(sub_path)
+        {
+            return Err(RpcError::forbidden("路径越界不允许"));
+        }
+    }
+    let rel = raw_sub.trim_matches('/');
     let target = if rel.is_empty() { root.clone() } else { root.join(rel) };
     let canon = std::fs::canonicalize(&target).map_err(|e| RpcError::not_found(format!("目录不存在: {}", e)))?;
     if !canon.starts_with(&root) { return Err(RpcError::forbidden("目录越界")); }
+    if crate::workspace::is_inside_server_home(&canon, server_home) {
+        return Err(RpcError::forbidden("不允许访问服务端数据目录"));
+    }
+    if crate::drivers::has_sensitive_dir_component(&canon) {
+        return Err(RpcError::forbidden("不允许访问敏感或 .git 目录"));
+    }
     let lim = limit.clamp(1, 500) as usize;
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let rd = std::fs::read_dir(&canon).map_err(RpcError::internal)?;
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if matches!(name.as_str(), ".git" | "node_modules" | "target" | "DerivedData" | ".gradle" | "Pods" | ".build") { continue; }
+        if matches!(
+            name.as_str(),
+            ".git" | ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker"
+                | "node_modules" | "target" | "DerivedData" | ".gradle" | "Pods" | ".build"
+        ) {
+            continue;
+        }
         let ft = match e.file_type() { Ok(f) => f, Err(_) => continue };
         let p = e.path();
+        if crate::workspace::is_inside_server_home(&p, server_home) {
+            continue;
+        }
         let rel_p = p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
         if ft.is_dir() {
             dirs.push(json!({ "name": name, "path": rel_p, "isDir": true, "size": 0 }));
@@ -179,14 +224,46 @@ pub async fn repo_tree(cwd: &str, subdir: &str, limit: i64) -> RpcResult<Value> 
     Ok(json!({ "cwd": root.to_string_lossy(), "subdir": rel, "parent": parent, "entries": dirs }))
 }
 
-pub async fn repo_read_file(cwd: &str, rel: &str) -> RpcResult<Value> {
+pub async fn repo_read_file(root: &Path, rel: &str, server_home: &Path) -> RpcResult<Value> {
+    let root = std::fs::canonicalize(root).map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
+    if crate::workspace::is_inside_server_home(&root, server_home) {
+        return Err(RpcError::forbidden("不允许读取服务端数据目录"));
+    }
+    if crate::drivers::has_sensitive_dir_component(&root) {
+        return Err(RpcError::forbidden("不允许读取敏感或 .git 目录"));
+    }
     let r = rel.trim();
-    if r.is_empty() || r.starts_with(".git/") || r == ".git" { return Err(RpcError::forbidden("不允许读取该路径")); }
-    let full = {
-        let p = std::path::Path::new(r);
-        if p.is_absolute() { r.to_string() } else { std::path::Path::new(cwd).join(p).to_string_lossy().into_owned() }
-    };
-    let content = crate::drivers::read_workspace_file(cwd, &full).map_err(|e| RpcError::forbidden(e))?;
+    if r.is_empty() {
+        return Err(RpcError::forbidden("不允许读取该路径"));
+    }
+    let rel_path = Path::new(r);
+    if rel_path.is_absolute()
+        || rel_path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::RootDir | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(RpcError::forbidden("不允许读取绝对路径"));
+    }
+    let joined = root.join(rel_path);
+    let canon = std::fs::canonicalize(&joined)
+        .map_err(|e| RpcError::forbidden(format!("cannot resolve path '{}': {}", r, e)))?;
+    if !canon.starts_with(&root) {
+        return Err(RpcError::forbidden("路径越界不允许"));
+    }
+    if crate::workspace::is_inside_server_home(&canon, server_home) {
+        return Err(RpcError::forbidden("不允许读取服务端数据目录"));
+    }
+    if crate::drivers::has_sensitive_dir_component(&canon) {
+        return Err(RpcError::forbidden("不允许读取敏感或 .git 目录"));
+    }
+    let content = crate::drivers::read_workspace_file(
+        &root.to_string_lossy(),
+        &canon.to_string_lossy(),
+    )
+    .map_err(RpcError::forbidden)?;
     let total_bytes = content.len();
     let max_chars = 512 * 1024;
     let (text, truncated) = if content.len() > max_chars {

@@ -572,11 +572,18 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "system.health" | "server.info" => {
             need_scope(auth, "local:read")?;
             let db_stats = state.store.db_stats().await;
-            Ok(json!({
+            let mut resp = json!({
                 "ok": true, "engine": "rust-workstation-server", "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(),
                 "protocolVersion": 1, "uptimeMs": now_ms() - state.started_at, "connectedClients": state.hub.client_count(),
-                "socketPath": state.config.socket_path, "home": state.config.home, "db": db_stats,
-            }))
+                "db": db_stats,
+            });
+            if auth.full {
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert("socketPath".into(), json!(state.config.socket_path));
+                    obj.insert("home".into(), json!(state.config.home));
+                }
+            }
+            Ok(resp)
         }
         "system.schemas" => Ok(crate::types::export_json_schemas()),
 
@@ -799,11 +806,18 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
 
         "repo.diff" => {
             need_scope(auth, "local:read")?;
-            let cwd_str = params.get("cwd").and_then(Value::as_str).map(|s| s.to_string());
-            let cwd = if let Some(c) = cwd_str { c } else if let Some(tid) = params.get("taskId").and_then(Value::as_str) {
-                state.store.get_task(tid).await?.map(|t| t.effective_cwd).unwrap_or_else(|| ".".into())
-            } else { ".".into() };
-            let (files, patch, summary) = crate::gitops::repo_diff(Path::new(&cwd)).await?;
+            let cwd_str = params.get("cwd").or_else(|| params.get("repoPath")).and_then(Value::as_str).map(|s| s.to_string());
+            let cwd = if let Some(c) = cwd_str {
+                c
+            } else if let Some(tid) = params.get("taskId").and_then(Value::as_str) {
+                state.store.get_task(tid).await?
+                    .ok_or_else(|| RpcError::not_found("task not found"))?
+                    .effective_cwd
+            } else {
+                ".".into()
+            };
+            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, &cwd).await?;
+            let (files, patch, summary) = crate::gitops::repo_diff(&canon_cwd).await?;
             Ok(json!({ "files": files, "patch": patch, "summary": summary }))
         }
 
@@ -899,13 +913,15 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             let cwd = params.get("cwd").or_else(|| params.get("repoPath")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("cwd required"))?;
             let sub = params.get("subdir").and_then(Value::as_str).unwrap_or("");
             let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(300);
-            crate::gitops::repo_tree(cwd, sub, lim).await
+            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, cwd).await?;
+            crate::gitops::repo_tree(&canon_cwd, sub, lim, &state.config.home).await
         }
         "repo.file" => {
             need_scope(auth, "local:read")?;
             let cwd = params.get("cwd").or_else(|| params.get("repoPath")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("cwd required"))?;
             let rel = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
-            crate::gitops::repo_read_file(cwd, rel).await
+            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, cwd).await?;
+            crate::gitops::repo_read_file(&canon_cwd, rel, &state.config.home).await
         }
         "mobile.devices" => {
             need_scope(auth, "local:read")?;
