@@ -30,6 +30,22 @@ const METHODS: &[&str] = &[
     "mr.list",
 ];
 
+fn is_truthy_setting(val: Option<String>) -> bool {
+    val.map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+async fn resolve_git_trust_options(state: &crate::AppState) -> crate::gitops::GitTrustOptions {
+    let allow_hooks = state.config.git_allow_hooks
+        || is_truthy_setting(state.store.meta_get("git.allowHooks").await);
+    let allow_custom_ssh_command = state.config.git_allow_custom_ssh_command
+        || is_truthy_setting(state.store.meta_get("git.allowCustomSshCommand").await);
+    crate::gitops::GitTrustOptions {
+        allow_hooks,
+        allow_custom_ssh_command,
+    }
+}
+
 async fn resolve_gitops_target(
     ctx: &RpcContext<'_>,
     params: &Value,
@@ -140,7 +156,9 @@ impl RpcCapabilityModule for GitopsCapability {
                     let req: RepoCommitRequest = serde_json::from_value(params).map_err(|e| {
                         RpcError::invalid(format!("invalid repo.commit params: {}", e))
                     })?;
-                    let resp = crate::gitops::repo_commit(&canon_cwd, &req).await?;
+                    let trust = resolve_git_trust_options(state).await;
+                    let resp =
+                        crate::gitops::repo_commit_with_options(&canon_cwd, &req, trust).await?;
                     serde_json::to_value(resp).map_err(RpcError::internal)
                 }
 
@@ -150,7 +168,9 @@ impl RpcCapabilityModule for GitopsCapability {
                     let req: RepoPushRequest = serde_json::from_value(params).map_err(|e| {
                         RpcError::invalid(format!("invalid repo.push params: {}", e))
                     })?;
-                    let resp = crate::gitops::repo_push(&canon_cwd, &req).await?;
+                    let trust = resolve_git_trust_options(state).await;
+                    let resp =
+                        crate::gitops::repo_push_with_options(&canon_cwd, &req, trust).await?;
                     serde_json::to_value(resp).map_err(RpcError::internal)
                 }
 
@@ -401,5 +421,78 @@ impl RpcCapabilityModule for GitopsCapability {
                 ),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AppState;
+    use crate::server::registry::{local_test_auth, remote_test_auth};
+
+    #[tokio::test]
+    async fn gitlab_config_and_mr_list_handlers_work_without_network() {
+        let (_dir, state) = AppState::for_test().await;
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+
+        let initial = GITOPS_CAPABILITY
+            .dispatch(&local_ctx, "gitlab.getConfig", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(initial["hasToken"], false);
+
+        // Rejects non-https non-loopback URL.
+        let bad_url = GITOPS_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "gitlab.setConfig",
+                json!({ "baseUrl": "http://gitlab.example.com" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_url.code, "INVALID_INPUT");
+
+        // Accepts valid https URL and persists to store meta.
+        GITOPS_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "gitlab.setConfig",
+                json!({ "baseUrl": "https://gitlab.internal.example/" }),
+            )
+            .await
+            .unwrap();
+        let updated = GITOPS_CAPABILITY
+            .dispatch(&local_ctx, "gitlab.getConfig", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(updated["baseUrl"], "https://gitlab.internal.example");
+
+        // mr.list without projectId returns empty list note without hitting network.
+        let remote_read = remote_test_auth(&["gitlab:read"]);
+        let remote_ctx = RpcContext {
+            state: &state,
+            auth: &remote_read,
+        };
+        let mrs = GITOPS_CAPABILITY
+            .dispatch(&remote_ctx, "mr.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(mrs["mrs"].as_array().unwrap().len(), 0);
+
+        // Missing gitlab:read scope is rejected.
+        let no_scope = remote_test_auth(&["task:read"]);
+        let denied_ctx = RpcContext {
+            state: &state,
+            auth: &no_scope,
+        };
+        let denied = GITOPS_CAPABILITY
+            .dispatch(&denied_ctx, "mr.list", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code, "POLICY_DENIED");
     }
 }

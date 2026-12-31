@@ -1,4 +1,7 @@
 use super::*;
+use workstation_desktop_core::{
+    TaskCandidate, select_auto_task, select_first_pending_gate_task, should_clear_stream,
+};
 
 impl Store {
     pub fn refresh_all(&self) {
@@ -40,10 +43,16 @@ impl Store {
                 st.connected.set(true);
                 st.last_conn_error.set(String::new());
                 st.infra.dirty_overview.store(false, Ordering::SeqCst);
-                let has_sel = !st.selected_id.get().is_empty();
-                let sel_exists =
-                    has_sel && ov.missions.iter().any(|m| m.id == st.selected_id.get());
                 let open_gates = ov.stats.open_gates.max(0) as usize;
+                let candidates: Vec<TaskCandidate> = ov
+                    .missions
+                    .iter()
+                    .map(|m| TaskCandidate {
+                        id: m.id.clone(),
+                        status: m.status.clone(),
+                        archived: m.archived_at.is_some(),
+                    })
+                    .collect();
                 let is_empty = ov.missions.is_empty();
                 st.overview.set(ov);
                 st.overview_state.set(if is_empty {
@@ -52,28 +61,13 @@ impl Store {
                     LoadState::Ready(())
                 });
                 st.set_dock_badge(open_gates);
-                if !has_sel || (!sel_exists && st.active_tab.get() == "task") {
-                    let show_archived = st.task_filter.get() == "archived";
-                    let missions = &st.overview.get().missions;
-                    let candidate = missions
-                        .iter()
-                        .filter(|m| m.archived_at.is_some() == show_archived)
-                        .find(|m| {
-                            matches!(
-                                m.status.as_str(),
-                                "waiting_gate" | "running" | "repairing" | "verifying"
-                            )
-                        })
-                        .or_else(|| {
-                            missions
-                                .iter()
-                                .find(|m| m.archived_at.is_some() == show_archived)
-                        })
-                        .or_else(|| missions.first());
-                    if let Some(pick) = candidate {
-                        let id = pick.id.clone();
-                        st.select_task(&id);
-                    }
+                if let Some(pick_id) = select_auto_task(
+                    &candidates,
+                    &st.selected_id.get(),
+                    &st.active_tab.get(),
+                    &st.task_filter.get(),
+                ) {
+                    st.select_task(&pick_id);
                 }
             }
             Err(e) => {
@@ -117,24 +111,9 @@ impl Store {
                 match res {
                     Ok(m) => {
                         let is_wf = m.mode == "workflow";
-                        let is_terminal = matches!(
-                            m.task.status.as_str(),
-                            "done"
-                                | "succeeded"
-                                | "completed"
-                                | "failed"
-                                | "cancelled"
-                                | "canceled"
-                                | "paused"
-                                | "stagnated"
-                        );
-                        let is_non_streaming = !m.task.status.is_empty()
-                            && !matches!(
-                                m.task.status.as_str(),
-                                "running" | "repairing" | "verifying"
-                            )
-                            && !m.steer_queue.turn_in_flight;
-                        if (is_terminal || is_non_streaming) && !st.stream_text.get().is_empty() {
+                        if should_clear_stream(&m.task.status, m.steer_queue.turn_in_flight)
+                            && !st.stream_text.get().is_empty()
+                        {
                             st.stream_text.set(String::new());
                         }
                         let mobile_runs = m.mobile_runs.clone();
@@ -357,17 +336,18 @@ impl Store {
 
     pub fn jump_to_first_pending_gate(&self) {
         let ov = self.overview.get();
-        let target_id = ov
+        let candidates: Vec<TaskCandidate> = ov
             .missions
             .iter()
-            .find(|m| m.status == "waiting_gate")
-            .map(|m| m.id.clone())
-            .or_else(|| {
-                ov.open_gates
-                    .iter()
-                    .find_map(|g| g.task_id.clone().filter(|id| !id.is_empty()))
-            });
-        if let Some(id) = target_id {
+            .map(|m| TaskCandidate {
+                id: m.id.clone(),
+                status: m.status.clone(),
+                archived: m.archived_at.is_some(),
+            })
+            .collect();
+        let open_gate_task_ids: Vec<Option<String>> =
+            ov.open_gates.iter().map(|g| g.task_id.clone()).collect();
+        if let Some(id) = select_first_pending_gate_task(&candidates, &open_gate_task_ids) {
             self.select_task(&id);
         }
     }
