@@ -25,7 +25,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
@@ -220,7 +220,7 @@ jobs:
 
       - name: Cache cargo-llvm-cov binary
         id: cache-llvm-cov
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
           key: cargo-llvm-cov-${{ runner.os }}-${{ runner.arch }}-v${{ env.CARGO_LLVM_COV_VERSION }}
@@ -289,7 +289,7 @@ jobs:
           cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
       - name: Cache pinned nsh CLI binary
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .workbench-local/tools/nsh-0.11.1
           key: nsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_CLI_VERSION }}
