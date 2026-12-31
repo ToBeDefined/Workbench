@@ -61,14 +61,8 @@ fi
 BIN="$ROOT/target/$PROFILE/workstation-desktop"
 test -x "$BIN"
 
-if otool -L "$BIN" | grep -E 'WebKit|JavaScriptCore'; then
-  echo "FAIL: binary links WebKit or JavaScriptCore" >&2
-  exit 1
-fi
-if grep -qiE 'quickjs|nsh-js' < <(cargo tree --locked --edges normal); then
-  echo "FAIL: QuickJS found in normal dependency tree" >&2
-  exit 1
-fi
+bash "$REPO/scripts/desktop-purity-check.sh" binary "$BIN"
+bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$ROOT/Cargo.toml" --locked
 
 rm -rf "$APP_DIR"
 if [ "$APP_DIR" != "$OUT/Workstation.app" ]; then rm -rf "$OUT/Workstation.app"; fi

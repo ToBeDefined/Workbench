@@ -8,13 +8,17 @@ mod plan_mutate;
 #[cfg(test)]
 mod tests;
 
-pub use diff::{changed_node_fields, diff_workflow_specs};
+pub use diff::{
+    ModifiedNodeDiff, WorkflowSpecDiff, changed_node_fields, diff_workflow_nodes,
+    diff_workflow_specs, exec_params_changed,
+};
 pub use plan_apply::plan_apply_spec;
 pub use plan_mutate::plan_graph_mutation;
 
+use crate::graph::dedup_strings;
 use crate::{DomainError, WorkflowSpec};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default)]
 pub struct NodeRuntimeInfo {
@@ -63,15 +67,7 @@ pub(super) fn invalid(msg: impl Into<String>) -> DomainError {
 }
 
 pub(super) fn dedup(list: Vec<String>) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for x in list {
-        let t = x.trim().to_string();
-        if !t.is_empty() && seen.insert(t.clone()) {
-            out.push(t);
-        }
-    }
-    out
+    dedup_strings(&list)
 }
 
 pub(super) fn pos_of(spec: &WorkflowSpec, id: &str) -> Option<usize> {
