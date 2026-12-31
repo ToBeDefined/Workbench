@@ -17,7 +17,7 @@ pub use devices::{
     shutdown_mobile_device,
 };
 pub use ports::{MobileClock, MobileCommandRunner, MobileEnv};
-pub use runner::{run_mobile_verify, run_mobile_verify_with_policy};
+pub use runner::{run_mobile_verify, run_mobile_verify_with_policy, validate_mobile_spec};
 pub(crate) use tools::run_tool;
 pub use tools::{MobileToolBins, adb_bin, baguette_bin};
 pub use workstation_domain::{MobileStep, MobileVerifySpec};

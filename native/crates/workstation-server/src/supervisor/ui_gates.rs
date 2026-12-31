@@ -1169,7 +1169,8 @@ impl Supervisor {
                         .await
                         .ok();
                     rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                    rt.cancel_signal.store(true, Ordering::SeqCst);
+                    rt.set_cancel(true);
+                    rt.wf_notify.notify_waiters();
                     if !rt.flags.loop_running.load(Ordering::SeqCst) {
                         self.cancel_task(state, tid).await.ok();
                     }

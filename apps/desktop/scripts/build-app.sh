@@ -16,7 +16,16 @@ while [ "$#" -gt 0 ]; do
       PROFILE="release"
       ;;
     -h|--help)
-      echo "Usage: bash apps/desktop/scripts/build-app.sh [--debug|--release] [OUT_DIR]"
+      cat <<'EOF'
+Usage: bash apps/desktop/scripts/build-app.sh [--debug|--release] [OUT_DIR]
+
+Optional signing environment variables:
+  CODESIGN_IDENTITY      Signing identity (default: "-" for ad-hoc signing with --timestamp=none).
+                         When set to a Developer ID identity, signs with --options runtime --timestamp.
+  CODESIGN_ENTITLEMENTS  Entitlements plist path (default: apps/desktop/assets/entitlements.plist
+                         when CODESIGN_IDENTITY is set; set to "" to omit --entitlements).
+  CODESIGN_KEYCHAIN      Keychain path passed to codesign --keychain when CODESIGN_IDENTITY is set.
+EOF
       exit 0
       ;;
     -*)
@@ -140,8 +149,42 @@ PLIST
 
 plutil -lint "$CONTENTS/Info.plist"
 
-codesign --force --sign - --timestamp=none "$APP_DIR"
-codesign --verify --verbose=1 "$APP_DIR"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
+SIGN_KEYCHAIN="${CODESIGN_KEYCHAIN:-}"
+
+if [ -z "$SIGN_IDENTITY" ] || [ "$SIGN_IDENTITY" = "-" ]; then
+  codesign --force --sign - --timestamp=none "$APP_DIR"
+  codesign --verify --verbose=1 "$APP_DIR"
+else
+  if [ "${CODESIGN_ENTITLEMENTS+x}" = "x" ]; then
+    SIGN_ENTITLEMENTS="$CODESIGN_ENTITLEMENTS"
+  elif [ -f "$ROOT/assets/entitlements.plist" ]; then
+    SIGN_ENTITLEMENTS="$ROOT/assets/entitlements.plist"
+  else
+    SIGN_ENTITLEMENTS=""
+  fi
+
+  codesign_args=(
+    --force
+    --sign "$SIGN_IDENTITY"
+    --options runtime
+    --timestamp
+  )
+  if [ -n "$SIGN_ENTITLEMENTS" ]; then
+    if [ ! -f "$SIGN_ENTITLEMENTS" ]; then
+      echo "FAIL: CODESIGN_ENTITLEMENTS file not found: $SIGN_ENTITLEMENTS" >&2
+      exit 1
+    fi
+    plutil -lint "$SIGN_ENTITLEMENTS"
+    codesign_args+=(--entitlements "$SIGN_ENTITLEMENTS")
+  fi
+  if [ -n "$SIGN_KEYCHAIN" ]; then
+    codesign_args+=(--keychain "$SIGN_KEYCHAIN")
+  fi
+
+  codesign "${codesign_args[@]}" "$APP_DIR"
+  codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+fi
 
 SIZE="$(du -h "$MACOS/Workstation" | awk '{print $1}')"
 echo "APP_BUNDLE_BUILT $APP_DIR (binary: $SIZE, pure Rust NSH 0.11.1, zero WebView, zero QuickJS)"
