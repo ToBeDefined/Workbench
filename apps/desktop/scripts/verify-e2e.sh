@@ -120,5 +120,5 @@ for tf in \
   test -s "$SHOTS_OUT/themes/$tf" || { echo "missing theme screenshot $tf" >&2; exit 1; }
 done
 
-COUNT="$(ls -1 "$SHOTS_OUT"/*.png | wc -l | tr -d ' ')"
+COUNT="$(find "$SHOTS_OUT" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')"
 echo "ALL_NSH_VERIFICATION_PASSED (screenshots: $COUNT in $SHOTS_OUT)"

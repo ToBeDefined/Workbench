@@ -9,14 +9,17 @@ cd "$REPO"
 CI_MODE=0
 SKIP_TERN=0
 UPDATE_SCHEMAS=0
+APP_PROFILE="${WORKSTATION_APP_PROFILE:-}"
 
 usage() {
   cat <<'EOF'
 Usage: bash scripts/verify.sh [OPTIONS]
 
 Options:
-  --ci              Run headless CI verification (stages 1-7; skips Stage 8 Tern plugin verification)
-  --skip-tern       Skip Stage 8 Tern Luau plugin verification
+  --ci              Run headless CI verification (stages 1-7 + CI-safe Stage 8 Tern static manifest/syntax check; uses debug .app bundle unless --release-app is passed)
+  --debug-app       Build Workstation.app in Stage 6 using the debug profile (fast self-test; default under --ci)
+  --release-app     Build Workstation.app in Stage 6 using the release profile (default outside --ci)
+  --skip-tern       Skip Stage 8 Tern Luau plugin verification completely
   --update-schemas  Update contracts/workstation-server-schemas.json instead of checking for drift
   -h, --help        Show this help message
 EOF
@@ -26,7 +29,12 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --ci)
       CI_MODE=1
-      SKIP_TERN=1
+      ;;
+    --debug-app)
+      APP_PROFILE="debug"
+      ;;
+    --release-app)
+      APP_PROFILE="release"
       ;;
     --skip-tern)
       SKIP_TERN=1
@@ -47,6 +55,22 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
+if [ -z "$APP_PROFILE" ]; then
+  if [ "$CI_MODE" -eq 1 ]; then
+    APP_PROFILE="debug"
+  else
+    APP_PROFILE="release"
+  fi
+fi
+
+case "$APP_PROFILE" in
+  debug|release) ;;
+  *)
+    echo "Invalid app profile '$APP_PROFILE' (expected 'debug' or 'release')" >&2
+    exit 2
+    ;;
+esac
+
 BINS="$REPO/native/target/debug"
 TMP="$(mktemp -d /tmp/workstation-verify-XXXXXX)"
 SRV_PID=""
@@ -60,9 +84,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-CARGO_LOCKED=""
+CARGO_LOCKED_ARGS=()
 if [ "$CI_MODE" -eq 1 ]; then
-  CARGO_LOCKED="--locked"
+  CARGO_LOCKED_ARGS=(--locked)
 fi
 
 echo "==> [1/8] Architecture & layering guards (Cargo tree purity, UI-kit purity, design-token sync, View/Signal boundary, thin RPC arms)"
@@ -71,21 +95,20 @@ bash "$REPO/scripts/architecture-guard.sh"
 echo "==> [2/8] Rust formatting & Clippy lint gates (native/ and apps/desktop/)"
 cargo fmt --manifest-path native/Cargo.toml --all -- --check
 cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
-cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets ${CARGO_LOCKED:+$CARGO_LOCKED} -- -D warnings
+cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
 (
   cd apps/desktop
-  cargo clippy --workspace --all-targets ${CARGO_LOCKED:+$CARGO_LOCKED} -- -D warnings
+  cargo clippy --workspace --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
 )
 
 echo "==> [3/8] cargo build workstation-server + workstation + workstation-stdio-bridge"
-cargo build --manifest-path native/Cargo.toml -p workstation-server ${CARGO_LOCKED:+$CARGO_LOCKED}
-cargo build --manifest-path native/Cargo.toml -p workstation-server --bins ${CARGO_LOCKED:+$CARGO_LOCKED}
+cargo build --manifest-path native/Cargo.toml -p workstation-server --bins ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"}
 
 echo "==> [4/8] cargo test native workspace (native crates unit tests + workstation-server integration suites)"
-cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED:+$CARGO_LOCKED} -- --test-threads=4
+cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=4
 
 echo "==> [5/8] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
-if cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED:+$CARGO_LOCKED} --edges normal | grep -qiE 'quickjs|nsh-js'; then
+if cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} --edges normal | grep -qiE 'quickjs|nsh-js'; then
   echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
   exit 1
 fi
@@ -95,11 +118,11 @@ if grep -rn "web_view(" apps/desktop/src apps/desktop/crates/workstation-ui-kit/
 fi
 (
   cd apps/desktop
-  WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace ${CARGO_LOCKED:+$CARGO_LOCKED} -- --test-threads=1
+  WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=1
 )
 
-echo "==> [6/8] Build Workstation.app (pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
-bash apps/desktop/scripts/build-app.sh "$REPO/dist/desktop"
+echo "==> [6/8] Build Workstation.app (profile: $APP_PROFILE, pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
+bash apps/desktop/scripts/build-app.sh "--$APP_PROFILE" "$REPO/dist/desktop"
 APP_DIR="$REPO/dist/desktop/Workstation.app"
 codesign --verify --verbose=1 "$APP_DIR"
 if otool -L "$APP_DIR/Contents/MacOS/Workstation" | grep -E 'WebKit|JavaScriptCore'; then
@@ -111,7 +134,7 @@ SOCK="$TMP/workstation.sock"
 mkdir -p "$TMP/home"
 "$BINS/workstation-server" serve --home "$TMP/home" --socket "$SOCK" > "$TMP/server.stdout" 2> "$TMP/server.stderr" &
 SRV_PID=$!
-for i in $(seq 1 50); do
+for _ in $(seq 1 50); do
   if grep -q "WORKSTATION_SERVER_READY" "$TMP/server.stderr" 2>/dev/null; then break; fi
   sleep 0.1
 done
@@ -144,10 +167,50 @@ else
 fi
 
 if [ "$SKIP_TERN" -eq 1 ]; then
-  if [ "$CI_MODE" -eq 1 ]; then
-    echo "==> [8/8] Skipping Tern Luau plugin verification (--ci)"
+  echo "==> [8/8] Skipping Tern Luau plugin verification (--skip-tern)"
+elif [ "$CI_MODE" -eq 1 ]; then
+  echo "==> [8/8] CI-safe Tern Luau plugin verification (manifest & script static checks)"
+  PYTHONPYCACHEPREFIX="$TMP/pycache" python3 -m py_compile "$REPO/clients/tern-plugin/scripts/verify.py"
+  PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO/clients/tern-plugin" <<'PY'
+import pathlib, sys, tomllib
+
+pkg = pathlib.Path(sys.argv[1])
+manifest_path = pkg / "plugin.toml"
+assert manifest_path.is_file(), f"missing {manifest_path}"
+data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+
+for key in ("host", "window"):
+    rel = data.get(key)
+    if rel:
+        assert (pkg / rel).is_file(), f"plugin.toml {key} file missing: {rel}"
+
+ui = data.get("ui", {})
+assert isinstance(ui, dict) and ui, "plugin.toml must declare at least one [ui.*] section"
+checked_modules = 0
+for target, cfg in ui.items():
+    if not isinstance(cfg, dict):
+        continue
+    entry = cfg.get("entry")
+    if entry:
+        assert (pkg / entry).is_file(), f"plugin.toml [ui.{target}].entry missing: {entry}"
+    for style in cfg.get("styles", []):
+        assert (pkg / style).is_file(), f"plugin.toml [ui.{target}].styles missing: {style}"
+    stems = set()
+    for mod in cfg.get("modules", []):
+        mod_path = pkg / mod
+        assert mod_path.is_file(), f"plugin.toml [ui.{target}].modules missing: {mod}"
+        stem = mod_path.stem
+        assert stem not in stems, f"duplicate module stem '{stem}' in [ui.{target}].modules"
+        stems.add(stem)
+        checked_modules += 1
+
+print(f"  OK: clients/tern-plugin/plugin.toml valid ({len(ui)} UI targets, {checked_modules} modules verified, verify.py syntax clean)")
+PY
+  if [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then
+    echo "  Tern binary detected in CI; running smoke check"
+    python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
   else
-    echo "==> [8/8] Skipping Tern Luau plugin verification (--skip-tern)"
+    echo "  Note: Tern binary not installed in CI; skipped runtime Luau specs (static manifest + script checks passed)"
   fi
 else
   echo "==> [8/8] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"

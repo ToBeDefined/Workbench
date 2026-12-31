@@ -3,7 +3,15 @@ name: native-ci
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'plan/**'
+      - '**/*.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'plan/**'
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -14,20 +22,104 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  native-and-desktop:
-    runs-on: macos-26
+  preflight:
+    name: Fast pre-flight checks (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             native
             apps/desktop
+          cache-on-failure: true
+
       - name: Fetch Cargo dependencies for offline guards
         run: |
           cargo fetch --manifest-path native/Cargo.toml --locked
           cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
-      - name: Run offline CI verification (stages 1-7)
-        run: bash scripts/verify.sh --ci
+
+      - name: Run architecture guards & design-token sync check
+        run: bash scripts/architecture-guard.sh
+
+      - name: Check shell & Python script syntax and lint
+        run: |
+          set -euo pipefail
+          sh_files=(".githooks/pre-commit")
+          while IFS= read -r -d '' f; do
+            sh_files+=("$f")
+          done < <(git ls-files -z '*.sh')
+          for f in "${sh_files[@]}"; do
+            bash -n "$f"
+            if command -v shellcheck >/dev/null 2>&1; then
+              shellcheck "$f"
+            fi
+          done
+          pycache_dir="$(mktemp -d)"
+          trap 'rm -rf "$pycache_dir"' EXIT
+          while IFS= read -r -d '' f; do
+            PYTHONPYCACHEPREFIX="$pycache_dir" python3 -m py_compile "$f"
+          done < <(git ls-files -z '*.py')
+
+      - name: Check Rust formatting across workspaces
+        run: |
+          cargo fmt --manifest-path native/Cargo.toml --all -- --check
+          cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
+
+      - name: Test platform-independent Rust crates on Linux
+        run: |
+          cargo test --manifest-path native/Cargo.toml \
+            -p workstation-domain \
+            -p workstation-protocol \
+            -p workstation-application \
+            -p workstation-cmd-guard \
+            -p workstation-tree-hash \
+            -p workstation-log-digest \
+            --locked
+          cargo test --manifest-path apps/desktop/Cargo.toml \
+            -p workstation-desktop-core \
+            --locked
+
+  native-and-desktop:
+    name: Full macOS verification
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            apps/desktop
+          cache-on-failure: true
+
+      - name: Fetch Cargo dependencies for offline guards
+        run: |
+          cargo fetch --manifest-path native/Cargo.toml --locked
+          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
+
+      - name: Run offline CI verification (stages 1-8)
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            bash scripts/verify.sh --ci --release-app
+          else
+            bash scripts/verify.sh --ci
+          fi
