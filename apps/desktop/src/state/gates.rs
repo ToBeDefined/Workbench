@@ -42,9 +42,7 @@ impl Store {
                     self.set_notice(message, tone.as_str());
                 }
                 GateEffect::RefreshAfterResolve => {
-                    self.refresh_overview();
-                    self.refresh_ledger();
-                    self.load_timeline();
+                    self.mark_dirty_scoped(true, true, true, false);
                 }
                 GateEffect::SetActiveScopes(scopes) => {
                     self.active_scopes.set(scopes);

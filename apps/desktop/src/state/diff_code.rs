@@ -1,6 +1,21 @@
 use super::*;
 
 impl Store {
+    pub fn is_diff_surface_visible(&self) -> bool {
+        self.diff_window_open.get()
+            || (self.active_tab.get() == "task" && self.detail_tab.get() == "changes")
+    }
+
+    pub fn open_diff_window(&self) {
+        self.diff_window_open.set(true);
+        let tid = self.selected_id.get();
+        let needs_load = self.infra.diff_loaded_task_id.lock().unwrap().as_str() != tid.as_str()
+            || self.diff_files.get().is_empty();
+        if needs_load {
+            self.load_diff();
+        }
+    }
+
     pub fn load_diff(&self) {
         self.load_diff_for(&self.selected_id.get());
     }
@@ -27,11 +42,8 @@ impl Store {
             match res {
                 Ok(d) => {
                     let mut files = d.files;
-                    let prev_path = st
-                        .diff_files
-                        .get()
-                        .get(st.diff_sel.get())
-                        .map(|f| f.path.clone());
+                    let prev_files = st.diff_files.get();
+                    let prev_path = prev_files.get(st.diff_sel.get()).map(|f| f.path.clone());
                     files.sort_by(|a, b| {
                         let a_dot = a.path.rsplit('/').next().unwrap_or("").starts_with('.');
                         let b_dot = b.path.rsplit('/').next().unwrap_or("").starts_with('.');
@@ -41,9 +53,11 @@ impl Store {
                         .and_then(|p| files.iter().position(|f| f.path == p))
                         .unwrap_or(0);
                     let is_empty = files.is_empty();
+                    let arc_files: Arc<Vec<Arc<DiffFile>>> =
+                        Arc::new(files.into_iter().map(Arc::new).collect());
                     st.diff_sel.set(next_sel);
-                    st.diff_files.set(files);
-                    st.diff_patch.set(d.patch);
+                    st.diff_files.set(arc_files);
+                    st.diff_patch.set(Arc::new(d.patch));
                     st.diff_summary.set(if is_empty {
                         "工作区干净 · 无未提交差异".to_string()
                     } else {
@@ -54,6 +68,7 @@ impl Store {
                     } else {
                         LoadState::Ready(())
                     });
+                    *st.infra.diff_loaded_task_id.lock().unwrap() = requested_tid;
                 }
                 Err(e) => {
                     st.diff_state.set(LoadState::Error(e.to_string()));

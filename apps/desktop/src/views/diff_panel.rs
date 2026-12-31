@@ -5,23 +5,31 @@ use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{DiffLayout, DiffView, DiffViewApi, diff_view};
 use nsh_core::prelude::*;
+use std::sync::Arc;
 
-fn selected_diff_file(
-    files_sig: Signal<Vec<DiffFile>>,
-    sel_sig: Signal<usize>,
-) -> Option<DiffFile> {
-    let files = files_sig.get();
+pub(crate) fn select_diff_file_from_arc(
+    files: &Arc<Vec<Arc<DiffFile>>>,
+    sel: usize,
+) -> Option<Arc<DiffFile>> {
     if files.is_empty() {
         return None;
     }
-    let i = sel_sig.get().min(files.len().saturating_sub(1));
+    let i = sel.min(files.len().saturating_sub(1));
     files.get(i).cloned()
+}
+
+pub(crate) fn selected_diff_file(
+    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    sel_sig: Signal<usize>,
+) -> Option<Arc<DiffFile>> {
+    let files = files_sig.get();
+    select_diff_file_from_arc(&files, sel_sig.get())
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn diff_panel(
-    files_sig: Signal<Vec<DiffFile>>,
-    patch_sig: Signal<String>,
+    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    patch_sig: Signal<Arc<String>>,
     summary_sig: Signal<String>,
     sel_sig: Signal<usize>,
     all_sig: Signal<bool>,
@@ -339,9 +347,9 @@ pub fn diff_panel(
                     .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
             )
             .child(each(
-                move || files_sig.get(),
-                |f: &DiffFile| f.path.clone(),
-                move |item: ReadSignal<DiffFile>, idx: ReadSignal<usize>| -> AnyElement {
+                move || files_sig.get().as_ref().clone(),
+                |f: &Arc<DiffFile>| f.path.clone(),
+                move |item: ReadSignal<Arc<DiffFile>>, idx: ReadSignal<usize>| -> AnyElement {
                     file_row(
                         item,
                         idx,
@@ -360,17 +368,17 @@ pub fn diff_panel(
         if all_sig.get() {
             return None;
         }
-        selected_diff_file(files_sig, sel_sig).map(|f| k::sh(f.old_content))
+        selected_diff_file(files_sig, sel_sig).map(|f| k::sh(f.old_content.as_str()))
     };
     let new_c = move || -> Option<SharedString> {
         if all_sig.get() {
             return None;
         }
-        selected_diff_file(files_sig, sel_sig).map(|f| k::sh(f.new_content))
+        selected_diff_file(files_sig, sel_sig).map(|f| k::sh(f.new_content.as_str()))
     };
     let patch_c = move || -> Option<SharedString> {
         if all_sig.get() {
-            k::some_sh(patch_sig.get())
+            k::some_sh(patch_sig.get().as_str())
         } else {
             None
         }
@@ -479,9 +487,9 @@ pub fn diff_panel(
                                             )),
                                     )
                                     .child(each(
-                                        move || files_sig.get(),
-                                        |f: &DiffFile| f.path.clone(),
-                                        move |item: ReadSignal<DiffFile>,
+                                        move || files_sig.get().as_ref().clone(),
+                                        |f: &Arc<DiffFile>| f.path.clone(),
+                                        move |item: ReadSignal<Arc<DiffFile>>,
                                               idx: ReadSignal<usize>|
                                               -> AnyElement {
                                             file_row(
@@ -534,7 +542,7 @@ pub fn diff_panel(
 }
 
 fn file_row(
-    item: ReadSignal<DiffFile>,
+    item: ReadSignal<Arc<DiffFile>>,
     idx: ReadSignal<usize>,
     sel_sig: Signal<usize>,
     all_sig: Signal<bool>,
@@ -567,8 +575,8 @@ fn file_row(
             .gap(px(4.0))
             .child(
                 text(move || {
-                    let p = item.get().path;
-                    k::sh(p.rsplit('/').next().unwrap_or(&p).to_string())
+                    let f = item.get();
+                    k::sh(f.path.rsplit('/').next().unwrap_or(&f.path))
                 })
                 .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
@@ -615,8 +623,8 @@ fn file_row(
             .justify_between()
             .child(
                 text(move || {
-                    let p = item.get().path;
-                    let dir = p.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                    let f = item.get();
+                    let dir = f.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
                     k::sh(crate::timeline::truncate_chars(dir, 24))
                 })
                 .text_size(px(10.0))
@@ -864,7 +872,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
 
 fn review_drawer(
     st: Store,
-    files_sig: Signal<Vec<DiffFile>>,
+    files_sig: Signal<Arc<Vec<Arc<DiffFile>>>>,
     sel_sig: Signal<usize>,
     prefix: &str,
 ) -> View {
@@ -919,7 +927,7 @@ fn review_drawer(
             k::well().px(px(9.0)).py(px(6.0)).child(
                 text(move || {
                     let p = selected_diff_file(files_sig, sel_sig)
-                        .map(|f| f.path)
+                        .map(|f| f.path.clone())
                         .unwrap_or_default();
                     if p.is_empty() {
                         k::sh("未选择文件（请先在左侧选择文件）")
@@ -961,7 +969,7 @@ fn review_drawer(
                     &format!("{prefix_s}btn-add-review-comment"),
                     move || {
                         let p = selected_diff_file(files_sig, sel_sig)
-                            .map(|f| f.path)
+                            .map(|f| f.path.clone())
                             .unwrap_or_default();
                         st_add.add_diff_review_comment(&p);
                     },
@@ -984,7 +992,7 @@ fn review_drawer(
                                 &format!("{prefix_s}btn-send-review"),
                                 move || {
                                     let p = selected_diff_file(files_sig, sel_sig)
-                                        .map(|f| f.path)
+                                        .map(|f| f.path.clone())
                                         .unwrap_or_default();
                                     st_send.submit_diff_review_comments(&p);
                                 },
@@ -1091,4 +1099,45 @@ pub fn language_for_path(path: &str) -> String {
         _ => "text",
     }
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_diff_file_shares_arc_without_cloning_unselected_buffers() {
+        let mut raw_files = Vec::new();
+        for i in 0..50 {
+            raw_files.push(Arc::new(DiffFile {
+                path: format!("src/module_{i}.rs"),
+                old_path: String::new(),
+                old_content: "a".repeat(8192),
+                new_content: "b".repeat(8192),
+                additions: i as i64,
+                deletions: 1,
+                status: "modified".to_string(),
+                staged: false,
+                unstaged: true,
+            }));
+        }
+        let shared = Arc::new(raw_files);
+
+        for target in [0usize, 25, 49, 12] {
+            let picked = select_diff_file_from_arc(&shared, target).expect("selected file");
+            assert!(
+                Arc::ptr_eq(&picked, &shared[target]),
+                "selected file must share exact Arc allocation without cloning"
+            );
+            for (idx, entry) in shared.iter().enumerate() {
+                if idx != target {
+                    assert_eq!(
+                        Arc::strong_count(entry),
+                        1,
+                        "unselected file #{idx} must never be cloned on selection"
+                    );
+                }
+            }
+        }
+    }
 }
