@@ -211,26 +211,71 @@ impl ActiveTimeoutClock {
     }
 }
 
-struct NodeOutcome {
-    node_id: String,
-    attempt: i64,
-    ok: bool,
-    cancelled: bool,
-    infra_busy: bool,
-    summary: String,
-    child_task_id: Option<String>,
+#[derive(Debug, Clone)]
+pub struct NodeOutcome {
+    pub node_id: String,
+    pub attempt: i64,
+    pub ok: bool,
+    pub cancelled: bool,
+    pub infra_busy: bool,
+    pub summary: String,
+    pub child_task_id: Option<String>,
 }
 
 #[derive(Clone)]
-struct ParentContext {
-    verify_commands: Vec<String>,
-    protected_paths: Vec<String>,
-    autonomy_profile: String,
-    driver_kind: String,
-    max_attempts: i64,
-    mobile: Option<MobileVerifySpec>,
-    objective: String,
-    base_cwd: String,
+pub struct ParentContext {
+    pub verify_commands: Vec<String>,
+    pub protected_paths: Vec<String>,
+    pub autonomy_profile: String,
+    pub driver_kind: String,
+    pub max_attempts: i64,
+    pub mobile: Option<MobileVerifySpec>,
+    pub objective: String,
+    pub base_cwd: String,
+}
+
+#[derive(Clone)]
+pub struct NodeExecutionRequest {
+    pub parent_task_id: String,
+    pub node: WorkflowNodeSpec,
+    pub attempt: i64,
+    pub base_cwd: String,
+    pub upstream_md: String,
+    pub prev_summary: String,
+    pub directives_md: String,
+    pub parent_context: ParentContext,
+    pub cancel: Arc<AtomicBool>,
+    pub cancel_rx: tokio::sync::watch::Receiver<bool>,
+}
+
+pub type NodeExecutionFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = NodeOutcome> + Send>>;
+
+/// Injectable workflow node execution seam.
+/// Production uses `AppState`; unit tests can supply an in-memory fake.
+pub trait WorkflowNodeExecutor: Send + Sync {
+    fn execute_node(self: Arc<Self>, req: NodeExecutionRequest) -> NodeExecutionFuture;
+}
+
+impl WorkflowNodeExecutor for AppState {
+    fn execute_node(self: Arc<Self>, req: NodeExecutionRequest) -> NodeExecutionFuture {
+        Box::pin(async move {
+            execute_node_inner(
+                self,
+                req.parent_task_id,
+                req.node,
+                req.attempt,
+                req.base_cwd,
+                req.upstream_md,
+                req.prev_summary,
+                req.directives_md,
+                req.parent_context,
+                req.cancel,
+                req.cancel_rx,
+            )
+            .await
+        })
+    }
 }
 
 pub fn node_kind_label(kind: &str) -> &'static str {
@@ -267,36 +312,6 @@ fn union_strings(a: &[String], b: &[String]) -> Vec<String> {
         }
     }
     out
-}
-
-#[allow(clippy::too_many_arguments)]
-fn execute_node(
-    state: &Arc<AppState>,
-    parent_task_id: &str,
-    node: &WorkflowNodeSpec,
-    attempt: i64,
-    base_cwd: &str,
-    upstream_md: &str,
-    prev_summary: &str,
-    directives_md: &str,
-    pctx: &ParentContext,
-    cancel: Arc<AtomicBool>,
-    cancel_rx: tokio::sync::watch::Receiver<bool>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = NodeOutcome> + Send>> {
-    let state_c = state.clone();
-    let p_id = parent_task_id.to_string();
-    let n = node.clone();
-    let bcwd = base_cwd.to_string();
-    let up = upstream_md.to_string();
-    let prev = prev_summary.to_string();
-    let dirs = directives_md.to_string();
-    let pc = pctx.clone();
-    Box::pin(async move {
-        execute_node_inner(
-            state_c, p_id, n, attempt, bcwd, up, prev, dirs, pc, cancel, cancel_rx,
-        )
-        .await
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -633,7 +648,7 @@ async fn execute_node_inner(
                     _ = crate::wait_for_true(&mut cancel_rx) => {
                         CHILD_STATUS_WAKEUPS.fetch_add(1, Ordering::Relaxed);
                     }
-                    _ = tokio::time::sleep(wait_dur) => {
+                    _ = state.supervisor.clock.sleep(wait_dur) => {
                         CHILD_STATUS_WAKEUPS.fetch_add(1, Ordering::Relaxed);
                         need_db_refresh = true;
                     }
@@ -734,13 +749,15 @@ struct RunningNode {
 }
 
 pub async fn run_workflow_loop(
-    _sup: &Supervisor,
+    sup: &Supervisor,
     state: &Arc<AppState>,
     task_id: &str,
     rt: &Arc<crate::supervisor::TaskRuntime>,
     ws_ref: &PreparedWorkspace,
     first_prompt: Option<String>,
+    executor: Arc<dyn WorkflowNodeExecutor>,
 ) -> anyhow::Result<()> {
+    let clock = sup.clock.clone();
     let task = state
         .store
         .get_task(task_id)
@@ -845,6 +862,7 @@ pub async fn run_workflow_loop(
         if rt.flags.cancel_requested.load(Ordering::SeqCst)
             || rt.cancel_signal.load(Ordering::SeqCst)
         {
+            rt.set_cancel(true);
             for r in state.store.list_workflow_nodes(task_id).await.iter() {
                 if r.get("status").and_then(Value::as_str) == Some("running") {
                     if let Some(cid) = r.get("childTaskId").and_then(Value::as_str) {
@@ -1674,7 +1692,7 @@ pub async fn run_workflow_loop(
                     },
                 );
 
-                let st_c = state.clone();
+                let exec_c = executor.clone();
                 let n_clone = n.clone();
                 let bcwd = base_cwd.clone();
                 let pctx_c = pctx.clone();
@@ -1715,20 +1733,20 @@ pub async fn run_workflow_loop(
                     }
                 });
                 tokio::spawn(async move {
-                    let out = execute_node(
-                        &st_c,
-                        &tid_c,
-                        &n_clone,
-                        new_attempt,
-                        &bcwd,
-                        &upstream_md,
-                        &prev_summary,
-                        &dirs_c,
-                        &pctx_c,
-                        eff_cancel,
-                        eff_cancel_rx,
-                    )
-                    .await;
+                    let out = exec_c
+                        .execute_node(NodeExecutionRequest {
+                            parent_task_id: tid_c,
+                            node: n_clone,
+                            attempt: new_attempt,
+                            base_cwd: bcwd,
+                            upstream_md,
+                            prev_summary,
+                            directives_md: dirs_c,
+                            parent_context: pctx_c,
+                            cancel: eff_cancel,
+                            cancel_rx: eff_cancel_rx,
+                        })
+                        .await;
                     let _ = done_tx.send(());
                     let _ = tx_c.send(out);
                 });
@@ -1825,7 +1843,7 @@ pub async fn run_workflow_loop(
             }
             _ = &mut notified => {}
             _ = crate::wait_for_true(&mut loop_cancel_rx) => {}
-            _ = tokio::time::sleep(WORKFLOW_LOOP_FALLBACK_INTERVAL) => {}
+            _ = clock.sleep(WORKFLOW_LOOP_FALLBACK_INTERVAL) => {}
         }
     }
 }
@@ -2082,5 +2100,359 @@ async fn sync_plan(
             )
             .await
             .ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::supervisor::clock::test_support::FakeClock;
+    use crate::supervisor::test_support::{create_test_task, make_test_state_with};
+
+    type ScriptedFn = Box<dyn Fn(NodeExecutionRequest) -> NodeExecutionFuture + Send + Sync>;
+
+    struct FakeNodeExecutor {
+        handler: ScriptedFn,
+    }
+
+    impl FakeNodeExecutor {
+        fn new<F>(f: F) -> Arc<Self>
+        where
+            F: Fn(NodeExecutionRequest) -> NodeExecutionFuture + Send + Sync + 'static,
+        {
+            Arc::new(Self {
+                handler: Box::new(f),
+            })
+        }
+    }
+
+    impl WorkflowNodeExecutor for FakeNodeExecutor {
+        fn execute_node(self: Arc<Self>, req: NodeExecutionRequest) -> NodeExecutionFuture {
+            (self.handler)(req)
+        }
+    }
+
+    fn make_node(id: &str, depends_on: Vec<&str>) -> WorkflowNodeSpec {
+        WorkflowNodeSpec {
+            id: id.into(),
+            title: format!("Node {}", id),
+            kind: "command".into(),
+            goal: None,
+            cwd: None,
+            driver_kind: None,
+            isolation_mode: None,
+            verify_commands: Vec::new(),
+            command: Some("echo noop".into()),
+            mobile: None,
+            depends_on: depends_on.into_iter().map(String::from).collect(),
+            optional: None,
+            timeout_sec: None,
+            autonomy_profile: None,
+            protected_paths: Vec::new(),
+            locked: None,
+            origin: None,
+            notes: None,
+            auto_retry: None,
+            on_failure: None,
+        }
+    }
+
+    async fn setup_workflow(
+        nodes: Vec<WorkflowNodeSpec>,
+    ) -> (
+        tempfile::TempDir,
+        Arc<AppState>,
+        String,
+        Arc<crate::supervisor::TaskRuntime>,
+        PreparedWorkspace,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        let clock = Arc::new(FakeClock::instant_sleep(1_000));
+        let supervisor =
+            Arc::new(Supervisor::new(dir.path().to_path_buf(), None).with_clock(clock));
+        let state = make_test_state_with(dir.path(), supervisor.clone()).await;
+        let task = create_test_task(&state, "workflow", &ws_dir, "omp-rpc").await;
+
+        let spec = WorkflowSpec {
+            name: Some("unit-test-dag".into()),
+            max_parallel: Some(2),
+            nodes,
+            graph_version: 1,
+        };
+        state
+            .store
+            .set_task_workflow_spec(&task.id, &serde_json::to_string(&spec).unwrap())
+            .await
+            .unwrap();
+
+        let rt = supervisor.get_or_create_rt(&task.id).await;
+        let ws = PreparedWorkspace {
+            workspace_mode: "in_place".into(),
+            effective_cwd: ws_dir.to_string_lossy().into_owned(),
+            pool_slot_id: None,
+            worktree_repo_root: None,
+            worktree_path: None,
+            writer_scope: "in_place".into(),
+            lease_holder: task.id.clone(),
+            family_shared: false,
+        };
+        (dir, state, task.id, rt, ws)
+    }
+
+    #[tokio::test]
+    async fn run_workflow_loop_executes_topological_dag_with_fake_executor() {
+        let nodes = vec![make_node("a", vec![]), make_node("b", vec!["a"])];
+        let (_dir, state, task_id, rt, ws) = setup_workflow(nodes).await;
+
+        let order = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let order_c = order.clone();
+        let exec = FakeNodeExecutor::new(move |req| {
+            let order_c = order_c.clone();
+            Box::pin(async move {
+                order_c.lock().push(req.node.id.clone());
+                NodeOutcome {
+                    node_id: req.node.id,
+                    attempt: req.attempt,
+                    ok: true,
+                    cancelled: false,
+                    infra_busy: false,
+                    summary: "ok".into(),
+                    child_task_id: None,
+                }
+            })
+        });
+
+        run_workflow_loop(&state.supervisor, &state, &task_id, &rt, &ws, None, exec)
+            .await
+            .unwrap();
+
+        assert_eq!(*order.lock(), vec!["a".to_string(), "b".to_string()]);
+        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        assert_eq!(task.status, "done");
+    }
+
+    #[tokio::test]
+    async fn run_workflow_loop_auto_retry_retries_and_succeeds() {
+        let mut a = make_node("a", vec![]);
+        a.auto_retry = Some(1);
+        let b = make_node("b", vec!["a"]);
+        let (_dir, state, task_id, rt, ws) = setup_workflow(vec![a, b]).await;
+
+        let attempts = Arc::new(parking_lot::Mutex::new(Vec::<(String, i64)>::new()));
+        let attempts_c = attempts.clone();
+        let exec = FakeNodeExecutor::new(move |req| {
+            let attempts_c = attempts_c.clone();
+            Box::pin(async move {
+                attempts_c.lock().push((req.node.id.clone(), req.attempt));
+                let ok = !(req.node.id == "a" && req.attempt == 1);
+                NodeOutcome {
+                    node_id: req.node.id,
+                    attempt: req.attempt,
+                    ok,
+                    cancelled: false,
+                    infra_busy: false,
+                    summary: if ok { "passed".into() } else { "flaky".into() },
+                    child_task_id: None,
+                }
+            })
+        });
+
+        run_workflow_loop(&state.supervisor, &state, &task_id, &rt, &ws, None, exec)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            *attempts.lock(),
+            vec![("a".into(), 1), ("a".into(), 2), ("b".into(), 1)]
+        );
+        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        assert_eq!(task.status, "done");
+    }
+
+    #[tokio::test]
+    async fn run_workflow_loop_on_failure_skip_continues_downstream() {
+        let mut a = make_node("a", vec![]);
+        a.on_failure = Some("skip".into());
+        let b = make_node("b", vec!["a"]);
+        let (_dir, state, task_id, rt, ws) = setup_workflow(vec![a, b]).await;
+
+        let exec = FakeNodeExecutor::new(move |req| {
+            Box::pin(async move {
+                let ok = req.node.id != "a";
+                NodeOutcome {
+                    node_id: req.node.id,
+                    attempt: req.attempt,
+                    ok,
+                    cancelled: false,
+                    infra_busy: false,
+                    summary: if ok { "ok".into() } else { "failed a".into() },
+                    child_task_id: None,
+                }
+            })
+        });
+
+        run_workflow_loop(&state.supervisor, &state, &task_id, &rt, &ws, None, exec)
+            .await
+            .unwrap();
+
+        let rows = state.store.list_workflow_nodes(&task_id).await;
+        let status_of = |id: &str| {
+            rows.iter()
+                .find(|r| r.get("nodeId").and_then(Value::as_str) == Some(id))
+                .and_then(|r| r.get("status").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string()
+        };
+        assert_eq!(status_of("a"), "skipped");
+        assert_eq!(status_of("b"), "done");
+        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        assert_eq!(task.status, "done");
+    }
+
+    #[tokio::test]
+    async fn run_workflow_loop_on_failure_fail_terminates_workflow() {
+        let mut a = make_node("a", vec![]);
+        a.on_failure = Some("fail".into());
+        let b = make_node("b", vec!["a"]);
+        let (_dir, state, task_id, rt, ws) = setup_workflow(vec![a, b]).await;
+
+        let ran_b = Arc::new(AtomicBool::new(false));
+        let ran_b_c = ran_b.clone();
+        let exec = FakeNodeExecutor::new(move |req| {
+            let ran_b_c = ran_b_c.clone();
+            Box::pin(async move {
+                if req.node.id == "b" {
+                    ran_b_c.store(true, Ordering::SeqCst);
+                }
+                NodeOutcome {
+                    node_id: req.node.id,
+                    attempt: req.attempt,
+                    ok: false,
+                    cancelled: false,
+                    infra_busy: false,
+                    summary: "hard failure".into(),
+                    child_task_id: None,
+                }
+            })
+        });
+
+        run_workflow_loop(&state.supervisor, &state, &task_id, &rt, &ws, None, exec)
+            .await
+            .unwrap();
+
+        assert!(!ran_b.load(Ordering::SeqCst));
+        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        assert_eq!(task.status, "failed");
+    }
+
+    #[tokio::test]
+    async fn run_workflow_loop_on_failure_gate_opens_gate_and_waits() {
+        let mut a = make_node("a", vec![]);
+        a.on_failure = Some("gate".into());
+        let (_dir, state, task_id, rt, ws) = setup_workflow(vec![a]).await;
+
+        let exec = FakeNodeExecutor::new(move |req| {
+            Box::pin(async move {
+                NodeOutcome {
+                    node_id: req.node.id,
+                    attempt: req.attempt,
+                    ok: false,
+                    cancelled: false,
+                    infra_busy: false,
+                    summary: "needs human decision".into(),
+                    child_task_id: None,
+                }
+            })
+        });
+
+        let st_c = state.clone();
+        let tid_c = task_id.clone();
+        let rt_c = rt.clone();
+        let ws_c = ws.clone();
+        let loop_handle = tokio::spawn(async move {
+            run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
+        });
+
+        // Wait until the workflow_node_failed gate is created.
+        let gate = loop {
+            let gates = state
+                .store
+                .list_gates(Some("open".into()), Some(task_id.clone()), 10)
+                .await
+                .unwrap();
+            if let Some(g) = gates.into_iter().find(|g| g.kind == "workflow_node_failed") {
+                break g;
+            }
+            tokio::task::yield_now().await;
+        };
+        assert_eq!(gate.kind, "workflow_node_failed");
+
+        let rows = state.store.list_workflow_nodes(&task_id).await;
+        let a_status = rows
+            .iter()
+            .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("a"))
+            .and_then(|r| r.get("status").and_then(Value::as_str))
+            .unwrap_or("");
+        assert_eq!(a_status, "waiting_gate");
+
+        // Cancel workflow so the loop exits cleanly.
+        rt.flags.cancel_requested.store(true, Ordering::SeqCst);
+        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.wf_notify.notify_waiters();
+        loop_handle.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn run_workflow_loop_cancellation_propagates_to_executor() {
+        let nodes = vec![make_node("a", vec![])];
+        let (_dir, state, task_id, rt, ws) = setup_workflow(nodes).await;
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let started_slot = Arc::new(parking_lot::Mutex::new(Some(started_tx)));
+        let observed_cancel = Arc::new(AtomicBool::new(false));
+        let observed_cancel_c = observed_cancel.clone();
+
+        let exec = FakeNodeExecutor::new(move |req| {
+            let slot = started_slot.clone();
+            let observed = observed_cancel_c.clone();
+            Box::pin(async move {
+                if let Some(tx) = slot.lock().take() {
+                    let _ = tx.send(());
+                }
+                while !req.cancel.load(Ordering::SeqCst) {
+                    tokio::task::yield_now().await;
+                }
+                observed.store(true, Ordering::SeqCst);
+                NodeOutcome {
+                    node_id: req.node.id,
+                    attempt: req.attempt,
+                    ok: false,
+                    cancelled: true,
+                    infra_busy: false,
+                    summary: "cancelled".into(),
+                    child_task_id: None,
+                }
+            })
+        });
+
+        let st_c = state.clone();
+        let tid_c = task_id.clone();
+        let rt_c = rt.clone();
+        let ws_c = ws.clone();
+        let loop_handle = tokio::spawn(async move {
+            run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
+        });
+
+        started_rx.await.unwrap();
+        rt.flags.cancel_requested.store(true, Ordering::SeqCst);
+        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.wf_notify.notify_waiters();
+
+        loop_handle.await.unwrap().unwrap();
+        assert!(observed_cancel.load(Ordering::SeqCst));
+        let task = state.store.get_task(&task_id).await.unwrap().unwrap();
+        assert_eq!(task.status, "cancelled");
     }
 }
