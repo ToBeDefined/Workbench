@@ -46,9 +46,9 @@ test("02 approve Gate from NSH UI, server resolves and task finishes", async () 
   await app.press("text:/发布 v2.4 支付网关分支/");
   await app.waitFor("text:允许推送 release/v2.4 分支到 origin 并触发发布？", { timeout: 15_000 });
 
-  // Recommended choice is allow_once (批准一次).
-  const btnSel = 'role:button[批准一次]';
-  await app.waitFor(btnSel, { timeout: 10_000 });
+  // Recommended choice is allow_once (server sends "仅批准本次"; ui_copy falls back to "批准一次").
+  await app.waitFor("text:/^(仅批准本次|批准一次)$/", { timeout: 10_000 });
+  const btnSel = app.shows("仅批准本次") ? "role:button[仅批准本次]" : "role:button[批准一次]";
   await app.press(btnSel);
   await app.waitFor("text:/门禁已裁决/", { timeout: 15_000 });
   await app.wait(1800);
@@ -81,6 +81,9 @@ test("04 new task composer modal launches a real task on workstation-server", as
   await app.press("id:btn-new-task");
   await app.waitFor("id:input-goal", { timeout: 10_000 });
   await app.type("id:input-goal", "NSH 弹窗端到端发起验证：实现幂等键缓存清理并通过独立测试");
+  await app.waitFor("id:btn-composer-advanced", { timeout: 10_000 });
+  await app.press("id:btn-composer-advanced");
+  await app.waitFor("id:input-verify", { timeout: 10_000 });
   await app.type("id:input-verify", "./verify.sh");
   await app.wait(600);
   await app.screenshot(`${SHOTS}/07-composer-modal-filled.png`);
