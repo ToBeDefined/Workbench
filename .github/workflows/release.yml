@@ -13,14 +13,15 @@ jobs:
   build-server:
     name: Build workstation-server (${{ matrix.os }} / ${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             arch: arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify runner architecture
         env:
@@ -32,8 +33,14 @@ jobs:
             exit 1
           fi
 
-      - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
 
       - name: Build locked workstation-server release binaries
         run: cargo build --release --locked --manifest-path native/Cargo.toml -p workstation-server --bins
@@ -56,7 +63,7 @@ jobs:
           ls -lh "$ARCHIVE"
 
       - name: Upload workstation-server artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: workstation-server-macos-${{ matrix.arch }}
           path: release-artifacts/workstation-server-macos-${{ matrix.arch }}.tar.gz
@@ -65,14 +72,15 @@ jobs:
   build-desktop:
     name: Build Workstation.app (${{ matrix.os }} / ${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             arch: arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify runner architecture
         env:
@@ -84,8 +92,14 @@ jobs:
             exit 1
           fi
 
-      - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop
 
       - name: Build locked workstation-desktop release binary
         run: cargo build --release --locked --manifest-path apps/desktop/Cargo.toml
@@ -93,7 +107,7 @@ jobs:
       - name: Assemble and verify Workstation.app bundle
         env:
           NSH_SKIP_BUILD: "1"
-        run: bash apps/desktop/scripts/build-app.sh
+        run: bash apps/desktop/scripts/build-app.sh --release
 
       - name: Package Workstation.app archive
         env:
@@ -107,7 +121,7 @@ jobs:
           ls -lh "$ARCHIVE"
 
       - name: Upload Workstation.app artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Workstation-macos-${{ matrix.arch }}
           path: release-artifacts/Workstation-macos-${{ matrix.arch }}.zip
@@ -120,13 +134,14 @@ jobs:
       - build-desktop
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
       - name: Download release archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
@@ -140,7 +155,7 @@ jobs:
           shasum -a 256 -c SHA256SUMS.txt
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             release-assets/*.tar.gz
