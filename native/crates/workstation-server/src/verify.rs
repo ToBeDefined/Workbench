@@ -103,8 +103,11 @@ pub fn extract_script_protected_paths(commands: &[String], cwd: &Path) -> Vec<St
             {
                 continue;
             }
-            let clean = tok.trim_start_matches("./");
-            if clean.is_empty() || clean.contains('=') {
+            let mut clean = tok;
+            while let Some(rest) = clean.strip_prefix("./") {
+                clean = rest;
+            }
+            if clean.is_empty() || clean.starts_with('/') || clean.contains('=') {
                 continue;
             }
             let script_like = clean.ends_with(".sh")
@@ -143,47 +146,258 @@ pub fn tree_hash_of(cwd: &Path) -> (String, u64) {
 
 pub struct ProtectedSnapshot {
     pub files: HashMap<String, Option<Vec<u8>>>,
+    #[cfg(unix)]
+    modes: HashMap<String, u32>,
+}
+
+enum ProtectedPathState {
+    RegularFile(PathBuf),
+    Missing,
+    SymlinkViolation(PathBuf),
+    TypeViolation(PathBuf),
+    Invalid,
+}
+
+fn normalized_relative_components(rel: &str) -> Option<Vec<std::ffi::OsString>> {
+    if rel.is_empty() || rel.starts_with('/') || rel.contains("..") {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for comp in Path::new(rel).components() {
+        match comp {
+            std::path::Component::CurDir => continue,
+            std::path::Component::Normal(p) => parts.push(p.to_os_string()),
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return None,
+        }
+    }
+    if parts.is_empty() { None } else { Some(parts) }
+}
+
+fn inspect_protected_path(canon_cwd: &Path, rel: &str) -> ProtectedPathState {
+    let Some(parts) = normalized_relative_components(rel) else {
+        return ProtectedPathState::Invalid;
+    };
+    let mut cur = canon_cwd.to_path_buf();
+    let last_idx = parts.len() - 1;
+    for (idx, part) in parts.iter().enumerate() {
+        cur.push(part);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return ProtectedPathState::SymlinkViolation(cur);
+                }
+                if idx < last_idx {
+                    if !meta.is_dir() {
+                        return ProtectedPathState::TypeViolation(cur);
+                    }
+                } else if !meta.is_file() {
+                    return ProtectedPathState::TypeViolation(cur);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return ProtectedPathState::Missing;
+            }
+            Err(_) => {
+                return ProtectedPathState::Invalid;
+            }
+        }
+    }
+    match std::fs::canonicalize(&cur) {
+        Ok(canon_file) if canon_file.starts_with(canon_cwd) => {
+            ProtectedPathState::RegularFile(canon_file)
+        }
+        _ => ProtectedPathState::Invalid,
+    }
+}
+
+fn read_regular_nofollow(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+fn write_restored_safely(
+    canon_cwd: &Path,
+    rel: &str,
+    bytes: &[u8],
+    #[cfg(unix)] mode: Option<u32>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let parts = normalized_relative_components(rel).ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid relative path")
+    })?;
+    let mut parent = canon_cwd.to_path_buf();
+    for part in &parts[..parts.len() - 1] {
+        parent.push(part);
+        if let Ok(meta) = std::fs::symlink_metadata(&parent)
+            && (meta.file_type().is_symlink() || !meta.is_dir())
+        {
+            std::fs::remove_file(&parent)?;
+        }
+    }
+    std::fs::create_dir_all(&parent)?;
+    let canon_parent = std::fs::canonicalize(&parent)?;
+    if !canon_parent.starts_with(canon_cwd) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "parent directory escapes workspace",
+        ));
+    }
+    let full = canon_parent.join(&parts[parts.len() - 1]);
+    if let Ok(meta) = std::fs::symlink_metadata(&full)
+        && meta.file_type().is_symlink()
+    {
+        std::fs::remove_file(&full)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = opts.open(&full)?;
+    file.write_all(bytes)?;
+    #[cfg(unix)]
+    if let Some(m) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&full, std::fs::Permissions::from_mode(m));
+    }
+    Ok(())
 }
 
 pub fn snapshot_protected(cwd: &Path, paths: &[String]) -> ProtectedSnapshot {
     let mut files = HashMap::new();
-    for rel in paths {
-        if rel.contains("..") || rel.starts_with('/') || rel.is_empty() {
-            continue;
-        }
-        let full = cwd.join(rel);
-        let content = if full.is_file() {
-            std::fs::read(&full).ok()
-        } else {
-            None
+    #[cfg(unix)]
+    let mut modes = HashMap::new();
+    let Ok(canon_cwd) = std::fs::canonicalize(cwd) else {
+        return ProtectedSnapshot {
+            files,
+            #[cfg(unix)]
+            modes,
         };
-        files.insert(rel.clone(), content);
+    };
+    for rel in paths {
+        match inspect_protected_path(&canon_cwd, rel) {
+            ProtectedPathState::RegularFile(full) => {
+                #[cfg(unix)]
+                if let Ok(meta) = std::fs::symlink_metadata(&full) {
+                    use std::os::unix::fs::PermissionsExt;
+                    modes.insert(rel.clone(), meta.permissions().mode());
+                }
+                let content = read_regular_nofollow(&full).ok();
+                files.insert(rel.clone(), content);
+            }
+            ProtectedPathState::Missing
+            | ProtectedPathState::SymlinkViolation(_)
+            | ProtectedPathState::TypeViolation(_) => {
+                files.insert(rel.clone(), None);
+            }
+            ProtectedPathState::Invalid => continue,
+        }
     }
-    ProtectedSnapshot { files }
+    ProtectedSnapshot {
+        files,
+        #[cfg(unix)]
+        modes,
+    }
 }
 
 pub fn check_and_restore_protected(cwd: &Path, snap: &ProtectedSnapshot) -> Vec<String> {
     let mut violations = Vec::new();
+    let Ok(canon_cwd) = std::fs::canonicalize(cwd) else {
+        return violations;
+    };
     for (rel, original) in &snap.files {
-        let full = cwd.join(rel);
-        let now: Option<Vec<u8>> = if full.is_file() {
-            std::fs::read(&full).ok()
-        } else {
-            None
-        };
-        if &now != original {
-            violations.push(rel.clone());
-            match original {
-                Some(bytes) => {
-                    if let Some(parent) = full.parent() {
-                        let _ = std::fs::create_dir_all(parent);
+        match inspect_protected_path(&canon_cwd, rel) {
+            ProtectedPathState::RegularFile(full) => {
+                let now = read_regular_nofollow(&full).ok();
+                if &now != original {
+                    violations.push(rel.clone());
+                    match original {
+                        Some(bytes) => {
+                            let _ = write_restored_safely(
+                                &canon_cwd,
+                                rel,
+                                bytes,
+                                #[cfg(unix)]
+                                snap.modes.get(rel).copied(),
+                            );
+                        }
+                        None => {
+                            let _ = std::fs::remove_file(&full);
+                        }
                     }
-                    let _ = std::fs::write(&full, bytes);
-                }
-                None => {
-                    let _ = std::fs::remove_file(&full);
                 }
             }
+            ProtectedPathState::Missing => {
+                if let Some(bytes) = original {
+                    violations.push(rel.clone());
+                    let _ = write_restored_safely(
+                        &canon_cwd,
+                        rel,
+                        bytes,
+                        #[cfg(unix)]
+                        snap.modes.get(rel).copied(),
+                    );
+                }
+            }
+            ProtectedPathState::SymlinkViolation(sym_path) => {
+                violations.push(rel.clone());
+                if sym_path.starts_with(&canon_cwd) {
+                    let _ = std::fs::remove_file(&sym_path);
+                }
+                if let Some(bytes) = original {
+                    let _ = write_restored_safely(
+                        &canon_cwd,
+                        rel,
+                        bytes,
+                        #[cfg(unix)]
+                        snap.modes.get(rel).copied(),
+                    );
+                }
+            }
+            ProtectedPathState::TypeViolation(bad_path) => {
+                violations.push(rel.clone());
+                if bad_path.starts_with(&canon_cwd)
+                    && let Ok(meta) = std::fs::symlink_metadata(&bad_path)
+                    && !meta.file_type().is_symlink()
+                {
+                    if meta.is_dir() {
+                        let _ = std::fs::remove_dir_all(&bad_path);
+                    } else {
+                        let _ = std::fs::remove_file(&bad_path);
+                    }
+                }
+                if let Some(bytes) = original {
+                    let _ = write_restored_safely(
+                        &canon_cwd,
+                        rel,
+                        bytes,
+                        #[cfg(unix)]
+                        snap.modes.get(rel).copied(),
+                    );
+                }
+            }
+            ProtectedPathState::Invalid => {}
         }
     }
     violations.sort();
@@ -677,5 +891,123 @@ mod tests {
             run_shell_capture_with_policy("echo 'unterminated", dir.path(), 5_000, None, "A3")
                 .await;
         assert_eq!(bad_syntax.exit_code, 126);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_and_restore_protected_unlinks_symlinks_without_modifying_outside_canary() {
+        use std::os::unix::fs::symlink;
+
+        let outer = tempfile::tempdir().unwrap();
+        let ws = outer.path().join("ws");
+        std::fs::create_dir_all(ws.join("scripts")).unwrap();
+        let protected_file = ws.join("scripts/verify.sh");
+        let original_bytes = b"#!/bin/sh\necho ORIGINAL\n";
+        std::fs::write(&protected_file, original_bytes).unwrap();
+
+        let outside_canary = outer.path().join("outside_canary.txt");
+        std::fs::write(&outside_canary, "CANARY_INTACT\n").unwrap();
+
+        let snap = snapshot_protected(&ws, &["scripts/verify.sh".into(), "new_dangling.sh".into()]);
+        assert_eq!(
+            snap.files
+                .get("scripts/verify.sh")
+                .and_then(|v| v.as_deref()),
+            Some(original_bytes.as_slice())
+        );
+
+        // Case 1: Replace protected file with symlink to outside canary
+        std::fs::remove_file(&protected_file).unwrap();
+        symlink(&outside_canary, &protected_file).unwrap();
+        // Case 2: Plant a dangling symlink at a protected path that was originally missing
+        let dangling = ws.join("new_dangling.sh");
+        symlink(outer.path().join("nonexistent_target.txt"), &dangling).unwrap();
+
+        let violations = check_and_restore_protected(&ws, &snap);
+        assert_eq!(
+            violations,
+            vec![
+                "new_dangling.sh".to_string(),
+                "scripts/verify.sh".to_string()
+            ]
+        );
+        assert_eq!(
+            std::fs::read_to_string(&outside_canary).unwrap(),
+            "CANARY_INTACT\n",
+            "outside canary must never be overwritten through a symlink"
+        );
+        assert!(
+            !std::fs::symlink_metadata(&protected_file)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "restored file must be a regular file, not a symlink"
+        );
+        assert_eq!(std::fs::read(&protected_file).unwrap(), original_bytes);
+        assert!(
+            std::fs::symlink_metadata(&dangling).is_err(),
+            "dangling symlink must be unlinked"
+        );
+
+        // Case 3: Replace intermediate directory `scripts/` with a symlink to an outside dir
+        let outside_dir = outer.path().join("outside_dir");
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let outside_nested_canary = outside_dir.join("verify.sh");
+        std::fs::write(&outside_nested_canary, "OUTSIDE_DIR_CANARY\n").unwrap();
+        std::fs::remove_dir_all(ws.join("scripts")).unwrap();
+        symlink(&outside_dir, ws.join("scripts")).unwrap();
+
+        let violations_dir = check_and_restore_protected(&ws, &snap);
+        assert_eq!(violations_dir, vec!["scripts/verify.sh".to_string()]);
+        assert_eq!(
+            std::fs::read_to_string(&outside_nested_canary).unwrap(),
+            "OUTSIDE_DIR_CANARY\n",
+            "file inside symlinked outside directory must not be modified"
+        );
+        assert!(
+            !std::fs::symlink_metadata(ws.join("scripts"))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "symlinked parent directory must be unlinked and recreated as real directory"
+        );
+        assert_eq!(std::fs::read(&protected_file).unwrap(), original_bytes);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_protected_does_not_read_symlink_targets() {
+        use std::os::unix::fs::symlink;
+
+        let outer = tempfile::tempdir().unwrap();
+        let ws = outer.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let secret = outer.path().join("secret.txt");
+        std::fs::write(&secret, "TOP_SECRET").unwrap();
+        symlink(&secret, ws.join("verify.sh")).unwrap();
+
+        let snap = snapshot_protected(&ws, &["verify.sh".into()]);
+        assert_eq!(snap.files.get("verify.sh"), Some(&None));
+    }
+
+    #[test]
+    fn extract_script_protected_paths_handles_root_nested_and_rejects_traversal() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = extract_script_protected_paths(
+            &[
+                "./verify.sh".into(),
+                "././verify.sh".into(),
+                "bash scripts/verify.sh && ./verify.sh".into(),
+                "/abs/evil.sh".into(),
+                ".//etc/passwd.sh".into(),
+                "../escape.sh".into(),
+                "./../escape2.sh".into(),
+            ],
+            dir.path(),
+        );
+        assert_eq!(
+            paths,
+            vec!["verify.sh".to_string(), "scripts/verify.sh".to_string()]
+        );
     }
 }
