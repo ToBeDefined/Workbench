@@ -2,7 +2,7 @@ use super::ConnAuth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use super::security::{
-    check_remote_verify_commands, is_readable_setting_key, is_writable_setting_key,
+    check_remote_verify_commands, check_writable_setting_key, is_readable_setting_key,
     reject_remote_driver_overrides, reject_remote_mobile_build_override,
     reject_remote_workflow_spec_overrides,
 };
@@ -488,9 +488,7 @@ impl RpcCapabilityModule for SystemCapability {
                 "settings.set" => {
                     need_scope(auth, "local:control")?;
                     let key = params.get("key").and_then(Value::as_str).unwrap_or("");
-                    if !is_writable_setting_key(key) {
-                        return Err(RpcError::forbidden("setting key not in allowlist"));
-                    }
+                    check_writable_setting_key(auth, key)?;
                     let val = params.get("value").and_then(Value::as_str).unwrap_or("");
                     state.store.meta_set(key, val).await?;
                     Ok(json!({ "ok": true }))

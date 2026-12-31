@@ -30,6 +30,22 @@ const METHODS: &[&str] = &[
     "mr.list",
 ];
 
+fn is_truthy_setting(val: Option<String>) -> bool {
+    val.map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+async fn resolve_git_trust_options(state: &crate::AppState) -> crate::gitops::GitTrustOptions {
+    let allow_hooks = state.config.git_allow_hooks
+        || is_truthy_setting(state.store.meta_get("git.allowHooks").await);
+    let allow_custom_ssh_command = state.config.git_allow_custom_ssh_command
+        || is_truthy_setting(state.store.meta_get("git.allowCustomSshCommand").await);
+    crate::gitops::GitTrustOptions {
+        allow_hooks,
+        allow_custom_ssh_command,
+    }
+}
+
 async fn resolve_gitops_target(
     ctx: &RpcContext<'_>,
     params: &Value,
@@ -140,7 +156,9 @@ impl RpcCapabilityModule for GitopsCapability {
                     let req: RepoCommitRequest = serde_json::from_value(params).map_err(|e| {
                         RpcError::invalid(format!("invalid repo.commit params: {}", e))
                     })?;
-                    let resp = crate::gitops::repo_commit(&canon_cwd, &req).await?;
+                    let trust = resolve_git_trust_options(state).await;
+                    let resp =
+                        crate::gitops::repo_commit_with_options(&canon_cwd, &req, trust).await?;
                     serde_json::to_value(resp).map_err(RpcError::internal)
                 }
 
@@ -150,7 +168,9 @@ impl RpcCapabilityModule for GitopsCapability {
                     let req: RepoPushRequest = serde_json::from_value(params).map_err(|e| {
                         RpcError::invalid(format!("invalid repo.push params: {}", e))
                     })?;
-                    let resp = crate::gitops::repo_push(&canon_cwd, &req).await?;
+                    let trust = resolve_git_trust_options(state).await;
+                    let resp =
+                        crate::gitops::repo_push_with_options(&canon_cwd, &req, trust).await?;
                     serde_json::to_value(resp).map_err(RpcError::internal)
                 }
 

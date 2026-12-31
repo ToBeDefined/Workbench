@@ -3,6 +3,28 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
+use workstation_tree_hash::git_cmd::{GitCommandProfile, HardenedGitCommand};
+
+/// Local trust opt-ins for write Git operations (`repo.commit` and `repo.push`).
+/// Both default to `false` (strict hardening).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GitTrustOptions {
+    pub allow_hooks: bool,
+    pub allow_custom_ssh_command: bool,
+}
+
+fn build_tokio_git_command(
+    cwd: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    profile: GitCommandProfile,
+) -> Command {
+    let std_cmd = HardenedGitCommand::new(cwd, profile)
+        .args(args)
+        .envs(envs.iter().copied())
+        .build_std();
+    Command::from(std_cmd)
+}
 
 pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
     run_git_with_env(cwd, args, &[], timeout_ms).await
@@ -14,18 +36,21 @@ pub async fn run_git_with_env(
     envs: &[(&str, &str)],
     timeout_ms: u64,
 ) -> (i64, String, String) {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(args)
-        .stdin(Stdio::null())
+    run_git_with_profile(cwd, args, envs, GitCommandProfile::read_only(), timeout_ms).await
+}
+
+pub async fn run_git_with_profile(
+    cwd: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    profile: GitCommandProfile,
+    timeout_ms: u64,
+) -> (i64, String, String) {
+    let mut cmd = build_tokio_git_command(cwd, args, envs, profile);
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
     let res =
         tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await;
     match res {
@@ -343,15 +368,16 @@ async fn batch_git_cat_file(
     if specs.is_empty() {
         return Vec::new();
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(["cat-file", "--batch"])
-        .stdin(Stdio::piped())
+    let mut cmd = build_tokio_git_command(
+        cwd,
+        &["cat-file", "--batch"],
+        &[],
+        GitCommandProfile::read_only(),
+    );
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
 
     let Ok(mut child) = cmd.spawn() else {
         return vec![String::new(); specs.len()];
@@ -565,8 +591,8 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         if tracked_diff_paths.is_empty() {
             return (0i64, String::new());
         }
-        let mut args: Vec<&str> = Vec::with_capacity(5 + tracked_diff_paths.len());
-        args.extend(["diff", "--no-ext-diff", "-M", "HEAD", "--"]);
+        let mut args: Vec<&str> = Vec::with_capacity(6 + tracked_diff_paths.len());
+        args.extend(["diff", "--no-ext-diff", "--no-textconv", "-M", "HEAD", "--"]);
         for p in &tracked_diff_paths {
             args.push(p.as_str());
         }
@@ -575,8 +601,8 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
             (dc, patch_txt)
         } else {
             // Unborn HEAD (empty repo with staged files): fall back to a single --cached diff.
-            let mut cached_args: Vec<&str> = Vec::with_capacity(4 + tracked_diff_paths.len());
-            cached_args.extend(["diff", "--no-ext-diff", "--cached", "--"]);
+            let mut cached_args: Vec<&str> = Vec::with_capacity(5 + tracked_diff_paths.len());
+            cached_args.extend(["diff", "--no-ext-diff", "--no-textconv", "--cached", "--"]);
             for p in &tracked_diff_paths {
                 cached_args.push(p.as_str());
             }
@@ -1431,6 +1457,14 @@ fn parse_ahead_behind(out: &str) -> (i64, i64) {
 }
 
 pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoCommitResponse> {
+    repo_commit_with_options(cwd, req, GitTrustOptions::default()).await
+}
+
+pub async fn repo_commit_with_options(
+    cwd: &Path,
+    req: &RepoCommitRequest,
+    trust: GitTrustOptions,
+) -> RpcResult<RepoCommitResponse> {
     if !is_git_repo(cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
@@ -1511,8 +1545,19 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
     }
 
     // Ensure there is something staged to commit before creating a branch or committing.
-    let (staged_code, staged_names, _) =
-        run_git(cwd, &["diff", "--cached", "--name-only", "-z"], 15_000).await;
+    let (staged_code, staged_names, _) = run_git(
+        cwd,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--cached",
+            "--name-only",
+            "-z",
+        ],
+        15_000,
+    )
+    .await;
     let committed_files = if staged_code == 0 {
         staged_names.split('\0').filter(|s| !s.is_empty()).count()
     } else {
@@ -1564,7 +1609,14 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
         current_branch.unwrap_or_default()
     };
 
-    let (commit_code, _, commit_err) = run_git(cwd, &["commit", "-m", message], 30_000).await;
+    let (commit_code, _, commit_err) = run_git_with_profile(
+        cwd,
+        &["commit", "-m", message],
+        &[],
+        GitCommandProfile::commit(trust.allow_hooks),
+        30_000,
+    )
+    .await;
     if commit_code != 0 {
         return Err(RpcError::new(
             "GIT_COMMIT_ERROR",
@@ -1588,6 +1640,14 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
 }
 
 pub async fn repo_push(cwd: &Path, req: &RepoPushRequest) -> RpcResult<RepoPushResponse> {
+    repo_push_with_options(cwd, req, GitTrustOptions::default()).await
+}
+
+pub async fn repo_push_with_options(
+    cwd: &Path,
+    req: &RepoPushRequest,
+    trust: GitTrustOptions,
+) -> RpcResult<RepoPushResponse> {
     if !is_git_repo(cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
@@ -1631,7 +1691,14 @@ pub async fn repo_push(cwd: &Path, req: &RepoPushRequest) -> RpcResult<RepoPushR
         .with_reason("protected_branch"));
     }
 
-    let (code, out, err) = run_git(cwd, &["push", "-u", &remote, &branch], 60_000).await;
+    let (code, out, err) = run_git_with_profile(
+        cwd,
+        &["push", "-u", &remote, &branch],
+        &[],
+        GitCommandProfile::push(trust.allow_hooks, trust.allow_custom_ssh_command),
+        60_000,
+    )
+    .await;
     if code != 0 {
         let combined = format!("{}\n{}", err.trim(), out.trim());
         let lower = combined.to_lowercase();
