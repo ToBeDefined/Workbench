@@ -302,13 +302,28 @@ impl RpcCapabilityModule for WorkflowCapability {
                         .or_else(|| params.get("id"))
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("templateId required"))?;
+                    let version = params.get("version").and_then(Value::as_i64);
+                    if !auth.full
+                        && let Some(ver) = version
+                        && let Some(v) = state.store.get_template_version(tid, ver).await?
+                    {
+                        let spec: crate::workflow::WorkflowSpec =
+                            serde_json::from_value(v.get("spec").cloned().unwrap_or(Value::Null))
+                                .map_err(|e| {
+                                RpcError::internal(format!(
+                                    "stored template version parse failed: {}",
+                                    e
+                                ))
+                            })?;
+                        reject_remote_workflow_spec_overrides(auth, &spec)?;
+                    }
                     let note = params
                         .get("note")
                         .and_then(Value::as_str)
                         .map(|s| s.to_string());
                     let input = workstation_protocol::TemplateInput {
                         id: Some(tid.to_string()),
-                        version: params.get("version").and_then(Value::as_i64),
+                        version,
                         note,
                         expected_head_version: params
                             .get("expectedHeadVersion")
@@ -510,6 +525,7 @@ impl RpcCapabilityModule for WorkflowCapability {
                             .map_err(|e| {
                             RpcError::internal(format!("历史快照 spec 解析失败: {}", e))
                         })?;
+                    reject_remote_workflow_spec_overrides(auth, &spec)?;
                     let exp_gv = params.get("expectedGraphVersion").and_then(Value::as_i64);
                     let start = params.get("start").and_then(Value::as_bool).unwrap_or(true);
                     let reset_done_ids: Vec<String> = params

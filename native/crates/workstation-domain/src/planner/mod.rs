@@ -10,7 +10,7 @@ mod tests;
 
 pub use diff::{changed_node_fields, diff_workflow_specs};
 pub use plan_apply::plan_apply_spec;
-pub use plan_mutate::plan_graph_mutation;
+pub use plan_mutate::{NodePatch, plan_graph_mutation};
 
 use crate::{DomainError, WorkflowSpec};
 use serde::{Deserialize, Serialize};

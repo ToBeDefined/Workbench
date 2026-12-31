@@ -26,4 +26,4 @@ pub use task_status::{
     derive_workflow_status,
 };
 
-pub use planner::diff_workflow_specs;
+pub use planner::{NodePatch, diff_workflow_specs};
