@@ -80,32 +80,17 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 
 ## Local CI Parity (`.github/workflows/ci.yml`)
 
-Every job in `.github/workflows/ci.yml` (`native-ci`, running on `macos-15`) maps directly to the local commands below.
-
-### Job 1: `rust-server-and-native`
+The consolidated `native-and-desktop` job in `.github/workflows/ci.yml` (`native-ci`, running on `macos-26`) maps directly to the local commands below:
 
 ```bash
-cargo fmt --manifest-path native/Cargo.toml --all -- --check
-cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
-cargo test --manifest-path native/Cargo.toml --workspace --locked
-cargo build --manifest-path native/Cargo.toml -p workstation-server --bins --locked
-```
-
-### Job 2: `nsh-desktop-app`
-
-```bash
-# 1. Check formatting and lint desktop workspace
-(
-  cd apps/desktop
-  cargo fmt --all -- --check
-  cargo clippy --workspace --all-targets --locked -- -D warnings
-)
-
-# 2. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
+# 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
 cargo fetch --manifest-path native/Cargo.toml --locked
 cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-# 3. Run headless offline CI verification (stages 1-7; skips Stage 8 Tern verification)
+# 2. Run headless offline CI verification (stages 1-7: architecture guards,
+#    native + desktop fmt/clippy --all-targets --locked -D warnings, native build/tests,
+#    desktop purity gates/tests, Workstation.app bundle + --self-test, CLI smoke + schema diff;
+#    skips Stage 8 Tern verification)
 bash scripts/verify.sh --ci
 ```
 

@@ -294,7 +294,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         let h = tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = srx.changed() => { if *srx.borrow() { break; } }
+                    _ = crate::wait_for_true(&mut srx) => { break; }
                     accept = uds.accept() => {
                         match accept {
                             Ok((stream, _)) => {
@@ -355,7 +355,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         let h = tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = srx.changed() => { if *srx.borrow() { break; } }
+                    _ = crate::wait_for_true(&mut srx) => { break; }
                     accept = listener.accept() => {
                         let Ok((tcp, peer)) = accept else { continue };
                         let st_c = st.clone();
@@ -629,6 +629,10 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
     require_auth_first: bool,
     expected_htu: Option<String>,
 ) {
+    if *state.shutdown_tx.borrow() {
+        return;
+    }
+
     let (out_tx, mut out_rx) = mpsc::channel::<Value>(512);
     let mut writer_task = tokio::spawn(async move {
         while let Some(v) = out_rx.recv().await {
@@ -658,7 +662,7 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
         tokio::spawn(async move {
             'fwd: loop {
                 tokio::select! {
-                    _ = stop_c.changed() => { if *stop_c.borrow() { break; } }
+                    _ = crate::wait_for_true(&mut stop_c) => { break; }
                     ev_res = ev_rx.recv() => {
                         let Ok(ev) = ev_res else { continue };
                         let data = json!({
@@ -684,7 +688,7 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                         }
                         for frame in to_send {
                             tokio::select! {
-                                _ = stop_c.changed() => { if *stop_c.borrow() { break 'fwd; } }
+                                _ = crate::wait_for_true(&mut stop_c) => { break 'fwd; }
                                 res = out_c.send(frame) => { if res.is_err() { break 'fwd; } }
                             }
                         }
@@ -803,7 +807,7 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
 
 async fn stop_rx_changed_or_shutdown(state: &Arc<AppState>) {
     let mut rx = state.shutdown_tx.subscribe();
-    rx.changed().await.ok();
+    let _ = rx.wait_for(|&v| v).await;
 }
 
 #[derive(Clone)]

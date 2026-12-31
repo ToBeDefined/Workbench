@@ -234,7 +234,13 @@ pub async fn build_resources(state: &AppState) -> Value {
         match cached {
             Some(d) => d,
             None => {
-                let d = crate::workspace::discover_devices(&state.store).await;
+                let tools = crate::mobile::MobileToolBins::from(&state.config);
+                let d = crate::workspace::discover_devices_with_tools(
+                    &state.store,
+                    &tools,
+                    crate::workspace::DEVICE_PROBE_TIMEOUT_MS,
+                )
+                .await;
                 if let Ok(mut g) = lock.lock() {
                     *g = Some((Instant::now(), d.clone()));
                 }
