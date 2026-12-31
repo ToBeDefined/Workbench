@@ -80,7 +80,7 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 
 ## Local CI Parity (`.github/workflows/ci.yml`)
 
-The consolidated `native-and-desktop` job in `.github/workflows/ci.yml` (`native-ci`, running on `macos-14`) maps directly to the local commands below:
+The consolidated `native-and-desktop` job in `.github/workflows/ci.yml` (`native-ci`, running on `macos-26`) maps directly to the local commands below:
 
 ```bash
 # 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
