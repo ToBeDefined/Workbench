@@ -434,7 +434,7 @@ async fn create_checkpoint_refs_batch(repo: &Path, ref_names: &[String], oid: &s
 
 #[cfg(unix)]
 #[tokio::test]
-async fn cleanup_task_checkpoints_batches_50_refs_in_2_git_spawns_and_cuts_latency() {
+async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_latency() {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
     use workstation_server::{
@@ -546,7 +546,7 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_2_git_spawns_and_cuts_laten
         gitops::delete_checkpoint_refs(&repo, &["", ""]).await;
         let empty_spawns = count_lines(&count_log).len();
 
-        // 2. Non-Git directory must spawn exactly 1 git process (is_git_repo)
+        // 2. Non-Git directory must spawn 0 git processes (in-process is_git_repo)
         let _ = std::fs::remove_file(&count_log);
         gitops::delete_checkpoint_refs(&non_git, &["refs/workbench/checkpoints/t/r1"]).await;
         let non_git_spawns = count_lines(&count_log).len();
@@ -558,7 +558,7 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_2_git_spawns_and_cuts_laten
         let mut batched_spawns = 0usize;
         let repo_str = repo.to_string_lossy().into_owned();
 
-        // 3. Measure serial baseline (50 calls to delete_checkpoint_ref -> 100 spawns)
+        // 3. Measure serial baseline (50 calls to delete_checkpoint_ref -> 50 spawns)
         for iter in 0..runs {
             let task_id = format!("task_serial_{iter}");
             let ref_names: Vec<String> = (0..50)
@@ -577,7 +577,7 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_2_git_spawns_and_cuts_laten
             }
         }
 
-        // 4. Measure batched cleanup_task_checkpoints (50 checkpoints -> 2 spawns)
+        // 4. Measure batched cleanup_task_checkpoints (50 checkpoints -> 1 spawn)
         for iter in 0..runs {
             let req: LaunchRequest = serde_json::from_value(json!({
                 "goal": format!("bench checkpoint cleanup {iter}"),
@@ -649,16 +649,16 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_2_git_spawns_and_cuts_laten
 
     assert_eq!(empty_spawns, 0, "empty ref list must spawn 0 git processes");
     assert_eq!(
-        non_git_spawns, 1,
-        "non-Git dir must spawn exactly 1 git process"
+        non_git_spawns, 0,
+        "non-Git dir must spawn 0 git processes with in-process is_git_repo"
     );
     assert_eq!(
-        serial_spawns, 100,
-        "serial baseline for 50 checkpoints should spawn 100 git processes"
+        serial_spawns, 50,
+        "serial baseline for 50 checkpoints should spawn 50 git processes"
     );
     assert_eq!(
-        batched_spawns, 2,
-        "batched cleanup_task_checkpoints for 50 checkpoints must spawn exactly 2 git processes"
+        batched_spawns, 1,
+        "batched cleanup_task_checkpoints for 50 checkpoints must spawn exactly 1 git process"
     );
 
     let mut serial_sorted = serial_durations;

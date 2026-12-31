@@ -63,6 +63,13 @@ trait CommandRunner {
     }
 
     async fn run_gh(&self, cwd: &Path, args: &[&str], timeout_ms: u64) -> GhCommandOutcome;
+
+    async fn is_git_repo(&self, cwd: &Path) -> bool {
+        let (code, _, _) = self
+            .run_git(cwd, &["rev-parse", "--is-inside-work-tree"], 10_000)
+            .await;
+        code == 0
+    }
 }
 
 struct TokioCommandRunner;
@@ -76,6 +83,10 @@ impl CommandRunner for TokioCommandRunner {
         profile: GitCommandProfile,
         timeout_ms: u64,
     ) -> (i64, String, String) {
+        #[cfg(test)]
+        let _ = TEST_GIT_SPAWN_COUNT.try_with(|c| {
+            c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
         let mut cmd = build_tokio_git_command(cwd, args, envs, profile);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -122,10 +133,22 @@ impl CommandRunner for TokioCommandRunner {
             Err(_) => GhCommandOutcome::TimedOut,
         }
     }
+
+    async fn is_git_repo(&self, cwd: &Path) -> bool {
+        let cwd = cwd.to_path_buf();
+        tokio::task::spawn_blocking(move || is_git_repo_in_process(&cwd))
+            .await
+            .unwrap_or(false)
+    }
 }
 
 pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
     run_git_with_env(cwd, args, &[], timeout_ms).await
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static TEST_GIT_SPAWN_COUNT: std::sync::atomic::AtomicUsize;
 }
 
 pub async fn run_git_with_env(
@@ -473,11 +496,66 @@ pub fn cleanup_checkpoint_dir(home: &Path, task_id: &str) {
     }
 }
 
+const MAX_GITDIR_FILE_BYTES: u64 = 64 * 1024;
+
+fn is_valid_git_dir(git_dir: &Path) -> bool {
+    git_dir.is_dir() && git_dir.join("HEAD").is_file()
+}
+
+fn parse_gitdir_file(dot_git_file: &Path, parent_dir: &Path) -> Option<PathBuf> {
+    let meta = std::fs::metadata(dot_git_file).ok()?;
+    if !meta.is_file() || meta.len() > MAX_GITDIR_FILE_BYTES {
+        return None;
+    }
+    let content = std::fs::read_to_string(dot_git_file).ok()?;
+    let first_line = content.lines().next()?;
+    let raw_target = first_line.strip_prefix("gitdir:")?.trim();
+    if raw_target.is_empty() {
+        return None;
+    }
+    let target_path = Path::new(raw_target);
+    if target_path.is_absolute() {
+        Some(target_path.to_path_buf())
+    } else {
+        Some(parent_dir.join(target_path))
+    }
+}
+
+pub(crate) fn is_git_repo_in_process(cwd: &Path) -> bool {
+    let Ok(canon) = std::fs::canonicalize(cwd) else {
+        return false;
+    };
+    if !canon.is_dir() {
+        return false;
+    }
+    if canon
+        .components()
+        .any(|c| matches!(c, std::path::Component::Normal(name) if name == ".git"))
+    {
+        return false;
+    }
+
+    for dir in canon.ancestors() {
+        let dot_git = dir.join(".git");
+        let Ok(meta) = std::fs::metadata(&dot_git) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if dot_git.join("HEAD").is_file() {
+                return true;
+            }
+            continue;
+        }
+        if meta.is_file() {
+            return parse_gitdir_file(&dot_git, dir)
+                .is_some_and(|target| is_valid_git_dir(&target));
+        }
+    }
+    false
+}
+
 async fn is_git_repo_with_runner(runner: &impl CommandRunner, cwd: &Path) -> bool {
-    let (code, _, _) = runner
-        .run_git(cwd, &["rev-parse", "--is-inside-work-tree"], 10_000)
-        .await;
-    code == 0
+    runner.is_git_repo(cwd).await
 }
 
 pub async fn is_git_repo(cwd: &Path) -> bool {
@@ -1390,81 +1468,193 @@ pub fn parse_remote_provider(raw_url: &str) -> (String, Option<String>, String) 
     (provider.to_string(), repo_slug, sanitized)
 }
 
-fn count_porcelain_status(status_out: &str) -> (i64, i64, i64) {
+#[derive(Debug, Default, PartialEq, Eq)]
+struct PorcelainV2Status {
+    oid: Option<String>,
+    branch: Option<String>,
+    detached: bool,
+    ahead_behind: Option<(i64, i64)>,
+    dirty_count: i64,
+    staged_count: i64,
+    unstaged_count: i64,
+}
+
+fn parse_porcelain_v2_status(status_out: &str) -> PorcelainV2Status {
     let parts: Vec<&str> = status_out.split('\0').collect();
     let mut i = 0usize;
+    let mut oid: Option<String> = None;
+    let mut raw_head: Option<String> = None;
+    let mut ahead_behind: Option<(i64, i64)> = None;
     let mut dirty = 0i64;
     let mut staged = 0i64;
     let mut unstaged = 0i64;
+
     while i < parts.len() {
         let entry = parts[i];
         i += 1;
-        if entry.len() < 4 {
+        if entry.is_empty() {
             continue;
         }
-        let xy = &entry[..2];
-        if (xy.starts_with('R') || xy.starts_with('C')) && i < parts.len() {
+        if let Some(rest) = entry.strip_prefix("# ") {
+            if let Some(val) = rest.strip_prefix("branch.oid ") {
+                let v = val.trim();
+                if !v.is_empty() {
+                    oid = Some(v.to_string());
+                }
+            } else if let Some(val) = rest.strip_prefix("branch.head ") {
+                let v = val.trim();
+                if !v.is_empty() {
+                    raw_head = Some(v.to_string());
+                }
+            } else if let Some(val) = rest.strip_prefix("branch.ab ") {
+                let mut toks = val.split_whitespace();
+                let parsed_ab = toks.next().zip(toks.next()).and_then(|(a_tok, b_tok)| {
+                    let ahead = a_tok.strip_prefix('+')?.parse::<i64>().ok()?;
+                    let behind = b_tok.strip_prefix('-')?.parse::<i64>().ok()?;
+                    Some((ahead, behind))
+                });
+                if parsed_ab.is_some() {
+                    ahead_behind = parsed_ab;
+                }
+            }
+            continue;
+        }
+
+        if entry.starts_with("? ") {
+            dirty += 1;
+            unstaged += 1;
+            continue;
+        }
+
+        if entry.starts_with("! ") {
+            continue;
+        }
+
+        let is_rename_or_copy = entry.starts_with("2 ");
+        if is_rename_or_copy && i < parts.len() {
+            // Skip trailing NUL-separated origPath so renames/copies are not double-counted.
             i += 1;
         }
-        dirty += 1;
-        let bytes = xy.as_bytes();
-        let x = bytes.first().copied().unwrap_or(b' ') as char;
-        let y = bytes.get(1).copied().unwrap_or(b' ') as char;
-        if xy == "??" {
-            unstaged += 1;
-        } else {
-            if x != ' ' && x != '?' {
+
+        if (entry.starts_with("1 ") || is_rename_or_copy || entry.starts_with("u "))
+            && entry.len() >= 4
+        {
+            dirty += 1;
+            let bytes = entry.as_bytes();
+            let x = bytes[2];
+            let y = bytes[3];
+            if x != b'.' && x != b' ' {
                 staged += 1;
             }
-            if y != ' ' {
+            if y != b'.' && y != b' ' {
                 unstaged += 1;
             }
         }
     }
-    (dirty, staged, unstaged)
+
+    let (branch, detached) = match raw_head.as_deref() {
+        Some("(detached)") => (None, oid.as_deref().is_some_and(|o| o != "(initial)")),
+        Some(name) if !name.is_empty() => (Some(name.to_string()), false),
+        _ => (None, false),
+    };
+
+    PorcelainV2Status {
+        oid,
+        branch,
+        detached,
+        ahead_behind,
+        dirty_count: dirty,
+        staged_count: staged,
+        unstaged_count: unstaged,
+    }
 }
 
-async fn detect_default_target_branch_with_runner(
-    runner: &impl CommandRunner,
-    cwd: &Path,
-    remote: &str,
-) -> String {
-    let ref_head = format!("refs/remotes/{}/HEAD", remote);
-    let (code, out, _) = runner
-        .run_git(
-            cwd,
-            &["symbolic-ref", "--quiet", "--short", &ref_head],
-            5_000,
-        )
-        .await;
-    if code == 0 {
-        let trimmed = out.trim();
+fn parse_remote_v(out: &str) -> (Option<String>, Option<String>) {
+    let mut first: Option<(String, Option<String>)> = None;
+    let mut origin: Option<(String, Option<String>)> = None;
+
+    for raw_line in out.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let rest = rest.trim();
+        let fetch_url = if let Some(url) = rest.strip_suffix(" (fetch)") {
+            let url = url.trim();
+            if url.is_empty() {
+                None
+            } else {
+                Some(url.to_string())
+            }
+        } else if rest.ends_with(" (push)") {
+            continue;
+        } else if !rest.is_empty() {
+            Some(rest.to_string())
+        } else {
+            None
+        };
+
+        if name == "origin" {
+            if origin.is_none() {
+                origin = Some((name.to_string(), fetch_url));
+            }
+        } else if first.is_none() {
+            first = Some((name.to_string(), fetch_url));
+        }
+    }
+
+    match origin.or(first) {
+        Some((name, url)) => (Some(name), url),
+        None => (None, None),
+    }
+}
+
+fn resolve_default_target_branch(for_each_ref_out: &str, remote: &str) -> String {
+    let mut refs: Vec<(&str, &str)> = Vec::new();
+    for raw_line in for_each_ref_out.lines() {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (refname, symref) = match line.split_once('\t') {
+            Some((r, s)) => (r.trim(), s.trim()),
+            None => (line.trim(), ""),
+        };
+        if !refname.is_empty() {
+            refs.push((refname, symref));
+        }
+    }
+
+    let remote_head = format!("refs/remotes/{}/HEAD", remote);
+    if let Some((_, symref)) = refs.iter().find(|(r, _)| *r == remote_head) {
         let prefix = format!("{}/", remote);
-        let stripped = trimmed.strip_prefix(&prefix).unwrap_or(trimmed);
+        let stripped = symref.strip_prefix(&prefix).unwrap_or(symref);
         if !stripped.is_empty() {
             return stripped.to_string();
         }
     }
-    for candidate in ["main", "master"] {
-        let local_ref = format!("refs/heads/{}", candidate);
-        let (c1, _, _) = runner
-            .run_git(cwd, &["show-ref", "--verify", "--quiet", &local_ref], 5_000)
-            .await;
-        if c1 == 0 {
-            return candidate.to_string();
-        }
-        let remote_ref = format!("refs/remotes/{}/{}", remote, candidate);
-        let (c2, _, _) = runner
-            .run_git(
-                cwd,
-                &["show-ref", "--verify", "--quiet", &remote_ref],
-                5_000,
-            )
-            .await;
-        if c2 == 0 {
-            return candidate.to_string();
+
+    let remote_main = format!("refs/remotes/{}/main", remote);
+    let remote_master = format!("refs/remotes/{}/master", remote);
+    let candidates = [
+        ("refs/heads/main", "main"),
+        (remote_main.as_str(), "main"),
+        ("refs/heads/master", "master"),
+        (remote_master.as_str(), "master"),
+    ];
+    for (ref_name, branch_name) in candidates {
+        if refs.iter().any(|(r, _)| *r == ref_name) {
+            return branch_name.to_string();
         }
     }
+
     "main".to_string()
 }
 
@@ -1477,7 +1667,35 @@ async fn repo_branch_info_with_runner(
     cwd: &Path,
     task_hint: Option<&str>,
 ) -> RpcResult<RepoBranchInfo> {
-    if !is_git_repo_with_runner(runner, cwd).await {
+    let ((status_code, status_out, _), (remote_code, remote_out, _), (refs_code, refs_out, _)) = tokio::join!(
+        runner.run_git(
+            cwd,
+            &[
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "-z",
+                "--untracked-files=all",
+            ],
+            15_000,
+        ),
+        runner.run_git(cwd, &["remote", "-v"], 5_000),
+        runner.run_git(
+            cwd,
+            &[
+                "for-each-ref",
+                "--format=%(refname)%09%(symref:short)",
+                "refs/heads/main",
+                "refs/heads/master",
+                "refs/remotes/*/HEAD",
+                "refs/remotes/*/main",
+                "refs/remotes/*/master",
+            ],
+            5_000,
+        ),
+    );
+
+    if status_code != 0 && !is_git_repo_with_runner(runner, cwd).await {
         return Ok(RepoBranchInfo {
             is_git_repo: false,
             branch: None,
@@ -1496,62 +1714,24 @@ async fn repo_branch_info_with_runner(
         });
     }
 
-    let (sym_code, sym_out, _) = runner
-        .run_git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], 5_000)
-        .await;
-    let (branch, detached) = if sym_code == 0 && !sym_out.trim().is_empty() {
-        (Some(sym_out.trim().to_string()), false)
+    let parsed = if status_code == 0 {
+        parse_porcelain_v2_status(&status_out)
     } else {
-        let (head_code, _, _) = runner
-            .run_git(cwd, &["rev-parse", "--verify", "HEAD"], 5_000)
-            .await;
-        (None, head_code == 0)
+        PorcelainV2Status::default()
     };
 
-    let (status_code, status_out, _) = runner
-        .run_git(
-            cwd,
-            &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-            15_000,
-        )
-        .await;
-    let (dirty_count, staged_count, unstaged_count) = if status_code == 0 {
-        count_porcelain_status(&status_out)
+    let (remote_name, raw_remote_url) = if remote_code == 0 {
+        parse_remote_v(&remote_out)
     } else {
-        (0, 0, 0)
-    };
-
-    let (rem_code, rem_url_out, _) = runner
-        .run_git(cwd, &["remote", "get-url", "origin"], 5_000)
-        .await;
-    let (remote_name, raw_remote_url) = if rem_code == 0 && !rem_url_out.trim().is_empty() {
-        (
-            Some("origin".to_string()),
-            Some(rem_url_out.trim().to_string()),
-        )
-    } else {
-        let (list_c, list_o, _) = runner.run_git(cwd, &["remote"], 5_000).await;
-        if list_c == 0 {
-            if let Some(first_rem) = list_o.lines().map(str::trim).find(|l| !l.is_empty()) {
-                let (u_c, u_o, _) = runner
-                    .run_git(cwd, &["remote", "get-url", first_rem], 5_000)
-                    .await;
-                if u_c == 0 && !u_o.trim().is_empty() {
-                    (Some(first_rem.to_string()), Some(u_o.trim().to_string()))
-                } else {
-                    (Some(first_rem.to_string()), None)
-                }
-            } else {
-                (None, None)
-            }
-        } else {
-            (None, None)
-        }
+        (None, None)
     };
 
     let effective_remote = remote_name.as_deref().unwrap_or("origin");
-    let default_target_branch =
-        detect_default_target_branch_with_runner(runner, cwd, effective_remote).await;
+    let default_target_branch = if refs_code == 0 {
+        resolve_default_target_branch(&refs_out, effective_remote)
+    } else {
+        "main".to_string()
+    };
 
     let (provider, repo_slug, remote_url) = match raw_remote_url.as_deref() {
         Some(u) => {
@@ -1561,17 +1741,12 @@ async fn repo_branch_info_with_runner(
         None => ("unknown".to_string(), None, None),
     };
 
-    let (ahead, behind) = if !detached && branch.is_some() {
-        let (ab_c, ab_o, _) = runner
-            .run_git(
-                cwd,
-                &["rev-list", "--left-right", "--count", "@{u}...HEAD"],
-                5_000,
-            )
-            .await;
-        if ab_c == 0 {
-            parse_ahead_behind(&ab_o)
-        } else {
+    let (ahead, behind) = match (
+        !parsed.detached && parsed.branch.is_some(),
+        parsed.ahead_behind,
+    ) {
+        (true, Some(ab)) => ab,
+        _ => {
             let target_ref = format!("{}/{}", effective_remote, default_target_branch);
             let (t_c, t_o, _) = runner
                 .run_git(
@@ -1591,55 +1766,29 @@ async fn repo_branch_info_with_runner(
                 (0, 0)
             }
         }
-    } else {
-        let target_ref = format!("{}/{}", effective_remote, default_target_branch);
-        let (t_c, t_o, _) = runner
-            .run_git(
-                cwd,
-                &[
-                    "rev-list",
-                    "--left-right",
-                    "--count",
-                    &format!("{}...HEAD", target_ref),
-                ],
-                5_000,
-            )
-            .await;
-        if t_c == 0 {
-            parse_ahead_behind(&t_o)
-        } else {
-            (0, 0)
-        }
     };
 
-    let suggested_branch = if detached {
-        let (_, sha_out, _) = runner
-            .run_git(cwd, &["rev-parse", "--short=7", "HEAD"], 5_000)
-            .await;
+    let suggested_branch = if parsed.detached {
         let suffix = task_hint
             .map(sanitize_ref_segment)
             .filter(|s| !s.is_empty() && s != "unknown")
-            .unwrap_or_else(|| {
-                let sh = sha_out.trim();
-                if sh.is_empty() {
-                    "changes".to_string()
-                } else {
-                    sh.to_string()
-                }
+            .unwrap_or_else(|| match parsed.oid.as_deref() {
+                Some(oid) if !oid.is_empty() && oid != "(initial)" => oid.chars().take(7).collect(),
+                _ => "changes".to_string(),
             });
         Some(format!("workstation/{}", suffix))
     } else {
-        branch.clone()
+        parsed.branch.clone()
     };
 
     Ok(RepoBranchInfo {
         is_git_repo: true,
-        branch,
-        detached,
+        branch: parsed.branch,
+        detached: parsed.detached,
         default_target_branch,
-        dirty_count,
-        staged_count,
-        unstaged_count,
+        dirty_count: parsed.dirty_count,
+        staged_count: parsed.staged_count,
+        unstaged_count: parsed.unstaged_count,
         ahead,
         behind,
         remote_name,
@@ -2405,6 +2554,496 @@ mod tests {
         );
     }
 
+    #[test]
+    fn parse_porcelain_v2_status_handles_clean_attached_with_ab() {
+        let out = concat!(
+            "# branch.oid 0123456789abcdef0123456789abcdef01234567\0",
+            "# branch.head feat/fast-branch-info\0",
+            "# branch.upstream origin/feat/fast-branch-info\0",
+            "# branch.ab +3 -2\0",
+        );
+        let parsed = parse_porcelain_v2_status(out);
+        assert_eq!(
+            parsed.oid.as_deref(),
+            Some("0123456789abcdef0123456789abcdef01234567")
+        );
+        assert_eq!(parsed.branch.as_deref(), Some("feat/fast-branch-info"));
+        assert!(!parsed.detached);
+        assert_eq!(parsed.ahead_behind, Some((3, 2)));
+        assert_eq!(parsed.dirty_count, 0);
+        assert_eq!(parsed.staged_count, 0);
+        assert_eq!(parsed.unstaged_count, 0);
+    }
+
+    #[test]
+    fn parse_porcelain_v2_status_handles_detached_and_unborn_branches() {
+        let detached_out = concat!(
+            "# branch.oid deadbeef0123456789abcdef0123456789abcdef\0",
+            "# branch.head (detached)\0",
+        );
+        let parsed = parse_porcelain_v2_status(detached_out);
+        assert_eq!(parsed.branch, None);
+        assert!(parsed.detached);
+        assert_eq!(
+            parsed.oid.as_deref(),
+            Some("deadbeef0123456789abcdef0123456789abcdef")
+        );
+        assert_eq!(parsed.ahead_behind, None);
+
+        let unborn_out = concat!("# branch.oid (initial)\0", "# branch.head main\0",);
+        let unborn = parse_porcelain_v2_status(unborn_out);
+        assert_eq!(unborn.branch.as_deref(), Some("main"));
+        assert!(!unborn.detached);
+        assert_eq!(unborn.oid.as_deref(), Some("(initial)"));
+
+        let initial_detached = concat!("# branch.oid (initial)\0", "# branch.head (detached)\0",);
+        let init_det = parse_porcelain_v2_status(initial_detached);
+        assert_eq!(init_det.branch, None);
+        assert!(!init_det.detached);
+    }
+
+    #[test]
+    fn parse_porcelain_v2_status_counts_staged_unstaged_untracked_renames_and_conflicts() {
+        let out = concat!(
+            "# branch.oid 0123456789abcdef0123456789abcdef01234567\0",
+            "# branch.head main\0",
+            // Staged only (M.)
+            "1 M. N... 100644 100644 100644 aaaaaaa bbbbbbb staged.rs\0",
+            // Unstaged only (.M)
+            "1 .M N... 100644 100644 100644 aaaaaaa bbbbbbb unstaged.rs\0",
+            // Both staged and unstaged (MM)
+            "1 MM N... 100644 100644 100644 aaaaaaa bbbbbbb both.rs\0",
+            // Rename (2 R.) with trailing NUL-separated origPath that must be skipped (even if named like an entry)
+            "2 R. N... 100644 100644 100644 aaaaaaa bbbbbbb R100 new_name.rs\0? fake_orig_path.rs\0",
+            // Unmerged conflict (u UU) -> staged + unstaged
+            "u UU N... 100644 100644 100644 100644 aaaaaaa bbbbbbb ccccccc conflict.rs\0",
+            // Untracked file (including 1-char filename)
+            "? a\0",
+            // Ignored file must not be counted
+            "! ignored.log\0",
+        );
+        let parsed = parse_porcelain_v2_status(out);
+        assert_eq!(parsed.dirty_count, 6);
+        // Staged: staged.rs (M.), both.rs (MM), new_name.rs (R.), conflict.rs (UU) = 4
+        assert_eq!(parsed.staged_count, 4);
+        // Unstaged: unstaged.rs (.M), both.rs (MM), conflict.rs (UU), a (?) = 4
+        assert_eq!(parsed.unstaged_count, 4);
+    }
+
+    #[test]
+    fn resolve_default_target_branch_follows_exact_priority_order() {
+        // 1. refs/remotes/<remote>/HEAD wins over everything
+        let all_refs = concat!(
+            "refs/heads/main\t\n",
+            "refs/heads/master\t\n",
+            "refs/remotes/origin/HEAD\torigin/develop\n",
+            "refs/remotes/origin/main\t\n",
+            "refs/remotes/origin/master\t\n",
+        );
+        assert_eq!(resolve_default_target_branch(all_refs, "origin"), "develop");
+
+        // Slash in remote HEAD branch name
+        let slash_head = "refs/remotes/upstream/HEAD\tupstream/release/v2\n";
+        assert_eq!(
+            resolve_default_target_branch(slash_head, "upstream"),
+            "release/v2"
+        );
+
+        // 2. Local refs/heads/main beats master
+        let local_main_and_master = "refs/heads/master\t\nrefs/heads/main\t\n";
+        assert_eq!(
+            resolve_default_target_branch(local_main_and_master, "origin"),
+            "main"
+        );
+
+        // 3. Remote refs/remotes/<remote>/main beats local master
+        let remote_main_and_local_master = "refs/heads/master\t\nrefs/remotes/origin/main\t\n";
+        assert_eq!(
+            resolve_default_target_branch(remote_main_and_local_master, "origin"),
+            "main"
+        );
+
+        // 4. Local refs/heads/master beats remote master
+        let local_master = "refs/heads/master\t\n";
+        assert_eq!(
+            resolve_default_target_branch(local_master, "origin"),
+            "master"
+        );
+
+        // 5. Remote refs/remotes/<remote>/master
+        let remote_master = "refs/remotes/origin/master\t\n";
+        assert_eq!(
+            resolve_default_target_branch(remote_master, "origin"),
+            "master"
+        );
+
+        // 6. Fallback to "main" when no refs match
+        assert_eq!(resolve_default_target_branch("", "origin"), "main");
+        assert_eq!(
+            resolve_default_target_branch("refs/remotes/other/master\t\n", "origin"),
+            "main"
+        );
+    }
+
+    #[test]
+    fn parse_remote_v_prefers_origin_then_first_remote_and_handles_empty() {
+        let with_origin_second = concat!(
+            "alpha\thttps://github.com/org/alpha.git (fetch)\n",
+            "alpha\thttps://github.com/org/alpha.git (push)\n",
+            "origin\thttps://github.com/org/origin.git (fetch)\n",
+            "origin\thttps://github.com/org/origin.git (push)\n",
+        );
+        assert_eq!(
+            parse_remote_v(with_origin_second),
+            (
+                Some("origin".to_string()),
+                Some("https://github.com/org/origin.git".to_string())
+            )
+        );
+
+        let without_origin = concat!(
+            "upstream\t/tmp/my repo/bare.git (fetch)\n",
+            "upstream\t/tmp/my repo/bare.git (push)\n",
+            "zeta\thttps://gitlab.com/org/zeta.git (fetch)\n",
+        );
+        assert_eq!(
+            parse_remote_v(without_origin),
+            (
+                Some("upstream".to_string()),
+                Some("/tmp/my repo/bare.git".to_string())
+            )
+        );
+
+        assert_eq!(parse_remote_v(""), (None, None));
+    }
+
+    #[tokio::test]
+    async fn repo_branch_info_subprocess_budget_regression_and_non_git_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        // 1. Non-git directory returns is_git_repo=false with exact defaults
+        let non_git = tmp.path().join("plain_dir");
+        std::fs::create_dir_all(&non_git).unwrap();
+        let non_git_info = repo_branch_info(&non_git, Some("task-1")).await.unwrap();
+        assert!(!non_git_info.is_git_repo);
+        assert_eq!(non_git_info.branch, None);
+        assert!(!non_git_info.detached);
+        assert_eq!(non_git_info.default_target_branch, "main");
+        assert_eq!(non_git_info.provider, "unknown");
+        assert_eq!(non_git_info.suggested_branch, None);
+
+        // 2. Setup bare remote + attached repo with upstream
+        let bare = tmp.path().join("remote.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        let (c, _, e) = run_git(&bare, &["init", "--bare", "-b", "main"], 10_000).await;
+        assert_eq!(c, 0, "bare init failed: {e}");
+
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_git_repo(&repo).await;
+        let (c, _, _) = run_git(&repo, &["branch", "-M", "main"], 10_000).await;
+        assert_eq!(c, 0);
+        std::fs::write(repo.join("a.txt"), "v1\n").unwrap();
+        let (c, _, _) = run_git(&repo, &["add", "a.txt"], 10_000).await;
+        assert_eq!(c, 0);
+        let (c, _, _) = run_git(&repo, &["commit", "-q", "-m", "init"], 10_000).await;
+        assert_eq!(c, 0);
+        let (c, _, _) = run_git(
+            &repo,
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+            10_000,
+        )
+        .await;
+        assert_eq!(c, 0);
+        let (c, _, _) = run_git(&repo, &["push", "-u", "origin", "main"], 10_000).await;
+        assert_eq!(c, 0);
+
+        // Add one local commit so ahead == 1
+        std::fs::write(repo.join("a.txt"), "v2\n").unwrap();
+        let (c, _, _) = run_git(&repo, &["commit", "-q", "-am", "second"], 10_000).await;
+        assert_eq!(c, 0);
+
+        // Attached branch with upstream MUST spawn at most 3 git subprocesses
+        let (attached_info, attached_spawns) = TEST_GIT_SPAWN_COUNT
+            .scope(std::sync::atomic::AtomicUsize::new(0), async {
+                let info = repo_branch_info(&repo, None).await.unwrap();
+                let n =
+                    TEST_GIT_SPAWN_COUNT.with(|cnt| cnt.load(std::sync::atomic::Ordering::Relaxed));
+                (info, n)
+            })
+            .await;
+        assert!(
+            attached_spawns <= 3,
+            "attached branch with upstream spawned {attached_spawns} git subprocesses (budget: <= 3)"
+        );
+        assert!(attached_info.is_git_repo);
+        assert_eq!(attached_info.branch.as_deref(), Some("main"));
+        assert!(!attached_info.detached);
+        assert_eq!(attached_info.ahead, 1);
+        assert_eq!(attached_info.behind, 0);
+        assert_eq!(attached_info.default_target_branch, "main");
+        assert_eq!(attached_info.remote_name.as_deref(), Some("origin"));
+
+        // 3. Detached worktree MUST spawn at most 4 git subprocesses
+        let wt = tmp.path().join("wt_detached");
+        let (c, _, e) = run_git(
+            &repo,
+            &["worktree", "add", "--detach", wt.to_str().unwrap(), "HEAD"],
+            10_000,
+        )
+        .await;
+        assert_eq!(c, 0, "worktree add failed: {e}");
+        let (_, expected_sha, _) = run_git(&wt, &["rev-parse", "--short=7", "HEAD"], 10_000).await;
+
+        let (detached_info, detached_spawns) = TEST_GIT_SPAWN_COUNT
+            .scope(std::sync::atomic::AtomicUsize::new(0), async {
+                let info = repo_branch_info(&wt, None).await.unwrap();
+                let n =
+                    TEST_GIT_SPAWN_COUNT.with(|cnt| cnt.load(std::sync::atomic::Ordering::Relaxed));
+                (info, n)
+            })
+            .await;
+        assert!(
+            detached_spawns <= 4,
+            "detached worktree spawned {detached_spawns} git subprocesses (budget: <= 4)"
+        );
+        assert!(detached_info.is_git_repo);
+        assert_eq!(detached_info.branch, None);
+        assert!(detached_info.detached);
+        assert_eq!(detached_info.ahead, 1);
+        assert_eq!(detached_info.behind, 0);
+        assert_eq!(
+            detached_info.suggested_branch.as_deref(),
+            Some(format!("workstation/{}", expected_sha.trim()).as_str())
+        );
+
+        // Detached worktree with valid task_hint uses sanitized task_hint
+        let hinted = repo_branch_info(&wt, Some("task_42")).await.unwrap();
+        assert_eq!(
+            hinted.suggested_branch.as_deref(),
+            Some("workstation/task_42")
+        );
+    }
+
+    #[tokio::test]
+    async fn is_git_repo_detects_standard_nested_worktree_submodule_and_edge_cases() {
+        let root_tmp = tempfile::tempdir().unwrap();
+        let repo = root_tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_git_repo(&repo).await;
+        std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+        let (c, _, e) = run_git(&repo, &["add", "README.md"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(&repo, &["commit", "-q", "-m", "init"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        // 1. Standard repository root
+        assert!(is_git_repo(&repo).await);
+
+        // 2. Nested subdirectory
+        let nested = repo.join("a/b/c");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(is_git_repo(&nested).await);
+
+        // 3. Linked worktree created by create_worktree
+        let wt_dir = root_tmp.path().join("linked-wt");
+        create_worktree(&repo, &wt_dir)
+            .await
+            .expect("create_worktree should succeed");
+        assert!(is_git_repo(&wt_dir).await);
+        let wt_nested = wt_dir.join("sub/dir");
+        std::fs::create_dir_all(&wt_nested).unwrap();
+        assert!(is_git_repo(&wt_nested).await);
+
+        // 4. Submodule-style relative gitdir: file
+        let sub_dir = root_tmp.path().join("submodule-worktree");
+        let sub_git_dir = root_tmp.path().join("modules/sub");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        std::fs::create_dir_all(&sub_git_dir).unwrap();
+        std::fs::write(sub_git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(sub_dir.join(".git"), "gitdir: ../modules/sub\n").unwrap();
+        assert!(is_git_repo(&sub_dir).await);
+        let sub_nested = sub_dir.join("pkg/src");
+        std::fs::create_dir_all(&sub_nested).unwrap();
+        assert!(is_git_repo(&sub_nested).await);
+
+        // 5. Paths inside a .git metadata directory must return false
+        assert!(!is_git_repo(&repo.join(".git")).await);
+        assert!(!is_git_repo(&repo.join(".git/objects")).await);
+
+        // 6. Symlinked workspace paths
+        #[cfg(unix)]
+        {
+            let link_to_repo = root_tmp.path().join("repo-symlink");
+            std::os::unix::fs::symlink(&nested, &link_to_repo).unwrap();
+            assert!(is_git_repo(&link_to_repo).await);
+
+            let link_to_git_meta = root_tmp.path().join("git-meta-symlink");
+            std::os::unix::fs::symlink(repo.join(".git"), &link_to_git_meta).unwrap();
+            assert!(!is_git_repo(&link_to_git_meta).await);
+        }
+
+        // 7. Non-git directory
+        let non_git = root_tmp.path().join("plain-dir");
+        std::fs::create_dir_all(&non_git).unwrap();
+        assert!(!is_git_repo(&non_git).await);
+
+        // 8. Missing path and regular file path
+        assert!(!is_git_repo(&root_tmp.path().join("does-not-exist")).await);
+        assert!(!is_git_repo(&repo.join("README.md")).await);
+
+        // 9. Empty .git directory (no HEAD file)
+        let empty_dot_git_dir = root_tmp.path().join("empty-dot-git");
+        std::fs::create_dir_all(empty_dot_git_dir.join(".git")).unwrap();
+        assert!(!is_git_repo(&empty_dot_git_dir).await);
+
+        // 10. Dangling .git file (points to non-existent target)
+        let dangling_dir = root_tmp.path().join("dangling-gitfile");
+        std::fs::create_dir_all(&dangling_dir).unwrap();
+        std::fs::write(dangling_dir.join(".git"), "gitdir: ../nonexistent/gitdir\n").unwrap();
+        assert!(!is_git_repo(&dangling_dir).await);
+
+        // 11. Malformed .git files (missing prefix, empty target, invalid UTF-8)
+        let bad_prefix_dir = root_tmp.path().join("bad-prefix-gitfile");
+        std::fs::create_dir_all(&bad_prefix_dir).unwrap();
+        std::fs::write(bad_prefix_dir.join(".git"), "not-a-gitdir-pointer\n").unwrap();
+        assert!(!is_git_repo(&bad_prefix_dir).await);
+
+        let empty_target_dir = root_tmp.path().join("empty-target-gitfile");
+        std::fs::create_dir_all(&empty_target_dir).unwrap();
+        std::fs::write(empty_target_dir.join(".git"), "gitdir:   \n").unwrap();
+        assert!(!is_git_repo(&empty_target_dir).await);
+
+        let binary_gitfile_dir = root_tmp.path().join("binary-gitfile");
+        std::fs::create_dir_all(&binary_gitfile_dir).unwrap();
+        std::fs::write(binary_gitfile_dir.join(".git"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        assert!(!is_git_repo(&binary_gitfile_dir).await);
+    }
+
+    #[tokio::test]
+    async fn is_git_repo_and_build_mission_latency_improves_over_subprocess() {
+        use crate::auth::AuthManager;
+        use crate::db::Db;
+        use crate::gitlab::GitlabClient;
+        use crate::hub::Hub;
+        use crate::read_model::build_mission;
+        use crate::store::Store;
+        use crate::supervisor::Supervisor;
+        use crate::{AppState, ServerConfig};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("bench-repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_git_repo(&repo).await;
+        let nested = repo.join("src/nested");
+        std::fs::create_dir_all(&nested).unwrap();
+
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let db = Db::open(&home.join("bench.db")).await.unwrap();
+        let hub = Arc::new(Hub::new());
+        let store = Store::new(db, hub.clone());
+        let auth = AuthManager::load_or_init(store.clone(), &home);
+        let supervisor = Arc::new(Supervisor::new(home.clone(), None));
+        let cfg = ServerConfig {
+            home: home.clone(),
+            socket_path: home.join("workstation.sock"),
+            ..Default::default()
+        };
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let state = Arc::new(AppState {
+            config: cfg,
+            store: store.clone(),
+            hub,
+            supervisor,
+            gitlab: GitlabClient::from_env(),
+            auth,
+            started_at: now_ms(),
+            shutdown_tx,
+        });
+
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "latency benchmark task",
+            "cwd": nested.to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
+
+        const ITERS: usize = 50;
+        // Warm up blocking thread pool and SQLite read pool.
+        assert!(is_git_repo(&nested).await);
+        let _ = build_mission(&state, &task.id).await.unwrap();
+
+        let mut subprocess_samples = Vec::with_capacity(ITERS);
+        for _ in 0..ITERS {
+            let t0 = Instant::now();
+            let (code, _, _) =
+                run_git(&nested, &["rev-parse", "--is-inside-work-tree"], 10_000).await;
+            assert_eq!(code, 0);
+            subprocess_samples.push(t0.elapsed());
+        }
+
+        let mut sync_in_process_samples = Vec::with_capacity(ITERS);
+        for _ in 0..ITERS {
+            let t0 = Instant::now();
+            assert!(is_git_repo_in_process(&nested));
+            sync_in_process_samples.push(t0.elapsed());
+        }
+
+        let mut in_process_samples = Vec::with_capacity(ITERS);
+        for _ in 0..ITERS {
+            let t0 = Instant::now();
+            assert!(is_git_repo(&nested).await);
+            in_process_samples.push(t0.elapsed());
+        }
+
+        let mut mission_samples = Vec::with_capacity(ITERS);
+        for _ in 0..ITERS {
+            let t0 = Instant::now();
+            let mission = build_mission(&state, &task.id).await.unwrap();
+            assert_eq!(mission["isGitRepo"], json!(true));
+            mission_samples.push(t0.elapsed());
+        }
+
+        subprocess_samples.sort_unstable();
+        sync_in_process_samples.sort_unstable();
+        in_process_samples.sort_unstable();
+        mission_samples.sort_unstable();
+
+        let sub_med = subprocess_samples[ITERS / 2];
+        let sync_med = sync_in_process_samples[ITERS / 2];
+        let inproc_med = in_process_samples[ITERS / 2];
+        let mission_med = mission_samples[ITERS / 2];
+
+        eprintln!(
+            "is_git_repo 50-iter median: subprocess={:.3}ms, sync_in_process={:.4}ms, async_is_git_repo={:.4}ms, build_mission={:.3}ms",
+            sub_med.as_secs_f64() * 1000.0,
+            sync_med.as_secs_f64() * 1000.0,
+            inproc_med.as_secs_f64() * 1000.0,
+            mission_med.as_secs_f64() * 1000.0,
+        );
+
+        assert!(
+            sync_med < Duration::from_micros(100),
+            "expected in-process git discovery median < 0.1ms, got {:?}",
+            sync_med
+        );
+        assert!(
+            inproc_med < Duration::from_millis(1) && inproc_med * 5 < sub_med,
+            "expected async is_git_repo ({:?}) to be < 1ms and >5x faster than subprocess ({:?})",
+            inproc_med,
+            sub_med
+        );
+        assert!(
+            mission_med < sub_med,
+            "expected full build_mission ({:?}) to be faster than legacy git subprocess ({:?})",
+            mission_med,
+            sub_med
+        );
+    }
+
     #[tokio::test]
     async fn repo_diff_non_git_directory_returns_empty_summary() {
         let dir = tempfile::tempdir().unwrap();
@@ -2756,45 +3395,51 @@ mod tests {
         assert_eq!(info.default_target_branch, "main");
         assert_eq!(info.provider, "unknown");
         assert_eq!(info.suggested_branch, None);
-        assert_eq!(runner.git_calls().len(), 1);
+        assert_eq!(runner.git_calls().len(), 4);
     }
 
     #[tokio::test]
     async fn fake_runner_repo_branch_info_handles_normal_branch_and_remote() {
-        let runner = FakeCommandRunner::git_repo()
+        let status_v2 = concat!(
+            "# branch.oid 0123456789abcdef0123456789abcdef01234567\0",
+            "# branch.head feat/runner-seam\0",
+            "# branch.upstream origin/feat/runner-seam\0",
+            "# branch.ab +3 -1\0",
+            "1 M. N... 100644 100644 100644 aaaaaaa bbbbbbb src/a.rs\0",
+            "1 .M N... 100644 100644 100644 aaaaaaa bbbbbbb src/b.rs\0",
+            "? src/c.rs\0",
+        );
+        let runner = FakeCommandRunner::new()
             .with_git(
-                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+                &[
+                    "status",
+                    "--porcelain=v2",
+                    "--branch",
+                    "-z",
+                    "--untracked-files=all",
+                ],
                 0,
-                "feat/runner-seam\n",
+                status_v2,
                 "",
             )
             .with_git(
-                &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                &["remote", "-v"],
                 0,
-                "M  src/a.rs\0 M src/b.rs\0?? src/c.rs\0",
-                "",
-            )
-            .with_git(
-                &["remote", "get-url", "origin"],
-                0,
-                "https://github.com/ToBeDefined/Workstation.git\n",
+                "origin\thttps://github.com/ToBeDefined/Workstation.git (fetch)\norigin\thttps://github.com/ToBeDefined/Workstation.git (push)\n",
                 "",
             )
             .with_git(
                 &[
-                    "symbolic-ref",
-                    "--quiet",
-                    "--short",
-                    "refs/remotes/origin/HEAD",
+                    "for-each-ref",
+                    "--format=%(refname)%09%(symref:short)",
+                    "refs/heads/main",
+                    "refs/heads/master",
+                    "refs/remotes/*/HEAD",
+                    "refs/remotes/*/main",
+                    "refs/remotes/*/master",
                 ],
                 0,
-                "origin/main\n",
-                "",
-            )
-            .with_git(
-                &["rev-list", "--left-right", "--count", "@{u}...HEAD"],
-                0,
-                "1\t3\n",
+                "refs/remotes/origin/HEAD\torigin/main\n",
                 "",
             );
 
@@ -2814,28 +3459,43 @@ mod tests {
         assert_eq!(info.provider, "github");
         assert_eq!(info.repo_slug.as_deref(), Some("ToBeDefined/Workstation"));
         assert_eq!(info.suggested_branch.as_deref(), Some("feat/runner-seam"));
+        assert_eq!(runner.git_calls().len(), 3);
     }
 
     #[tokio::test]
     async fn fake_runner_repo_branch_info_handles_detached_head_and_task_hint() {
-        let runner = FakeCommandRunner::git_repo()
-            .with_git(&["symbolic-ref", "--quiet", "--short", "HEAD"], 1, "", "")
-            .with_git(&["rev-parse", "--verify", "HEAD"], 0, "abc1234567\n", "")
+        let status_v2 = concat!(
+            "# branch.oid abc1234567890abcdef0123456789abcdef01234\0",
+            "# branch.head (detached)\0",
+        );
+        let runner = FakeCommandRunner::new()
             .with_git(
-                &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                &[
+                    "status",
+                    "--porcelain=v2",
+                    "--branch",
+                    "-z",
+                    "--untracked-files=all",
+                ],
                 0,
-                "",
+                status_v2,
                 "",
             )
-            .with_git(&["remote", "get-url", "origin"], 2, "", "No such remote")
-            .with_git(&["remote"], 0, "", "")
+            .with_git(&["remote", "-v"], 0, "", "")
             .with_git(
-                &["show-ref", "--verify", "--quiet", "refs/heads/master"],
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)%09%(symref:short)",
+                    "refs/heads/main",
+                    "refs/heads/master",
+                    "refs/remotes/*/HEAD",
+                    "refs/remotes/*/main",
+                    "refs/remotes/*/master",
+                ],
                 0,
+                "refs/heads/master\t\n",
                 "",
-                "",
-            )
-            .with_git(&["rev-parse", "--short=7", "HEAD"], 0, "abc1234\n", "");
+            );
 
         let info_with_hint = repo_branch_info_with_runner(
             &runner,
