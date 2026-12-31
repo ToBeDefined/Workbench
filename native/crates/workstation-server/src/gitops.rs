@@ -3,6 +3,126 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
+use workstation_tree_hash::git_cmd::{GitCommandProfile, HardenedGitCommand};
+
+/// Local trust opt-ins for write Git operations (`repo.commit` and `repo.push`).
+/// Both default to `false` (strict hardening).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GitTrustOptions {
+    pub allow_hooks: bool,
+    pub allow_custom_ssh_command: bool,
+}
+
+fn build_tokio_git_command(
+    cwd: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    profile: GitCommandProfile,
+) -> Command {
+    let std_cmd = HardenedGitCommand::new(cwd, profile)
+        .args(args)
+        .envs(envs.iter().copied())
+        .build_std();
+    Command::from(std_cmd)
+}
+
+enum GhCommandOutcome {
+    Output {
+        success: bool,
+        stdout: String,
+        stderr: String,
+    },
+    NotFound,
+    SpawnError(String),
+    TimedOut,
+}
+
+trait CommandRunner {
+    async fn run_git_with_profile(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        profile: GitCommandProfile,
+        timeout_ms: u64,
+    ) -> (i64, String, String);
+
+    async fn run_git_with_env(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        timeout_ms: u64,
+    ) -> (i64, String, String) {
+        self.run_git_with_profile(cwd, args, envs, GitCommandProfile::read_only(), timeout_ms)
+            .await
+    }
+
+    async fn run_git(&self, cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
+        self.run_git_with_env(cwd, args, &[], timeout_ms).await
+    }
+
+    async fn run_gh(&self, cwd: &Path, args: &[&str], timeout_ms: u64) -> GhCommandOutcome;
+}
+
+struct TokioCommandRunner;
+
+impl CommandRunner for TokioCommandRunner {
+    async fn run_git_with_profile(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        profile: GitCommandProfile,
+        timeout_ms: u64,
+    ) -> (i64, String, String) {
+        let mut cmd = build_tokio_git_command(cwd, args, envs, profile);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let res =
+            tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await;
+        match res {
+            Ok(Ok(out)) => (
+                out.status.code().unwrap_or(-1) as i64,
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            ),
+            Ok(Err(e)) => (127, String::new(), e.to_string()),
+            Err(_) => (-9, String::new(), "git command timed out".into()),
+        }
+    }
+
+    async fn run_gh(&self, cwd: &Path, args: &[&str], timeout_ms: u64) -> GhCommandOutcome {
+        let gh_bin = std::env::var("WORKSTATION_GH_BIN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "gh".to_string());
+
+        let mut cmd = Command::new(&gh_bin);
+        cmd.current_dir(cwd)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GH_PROMPT_DISABLED", "1");
+
+        match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await
+        {
+            Ok(Ok(out)) => GhCommandOutcome::Output {
+                success: out.status.success(),
+                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            },
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => GhCommandOutcome::NotFound,
+            Ok(Err(e)) => GhCommandOutcome::SpawnError(e.to_string()),
+            Err(_) => GhCommandOutcome::TimedOut,
+        }
+    }
+}
 
 pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
     run_git_with_env(cwd, args, &[], timeout_ms).await
@@ -14,29 +134,21 @@ pub async fn run_git_with_env(
     envs: &[(&str, &str)],
     timeout_ms: u64,
 ) -> (i64, String, String) {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let res =
-        tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await;
-    match res {
-        Ok(Ok(out)) => (
-            out.status.code().unwrap_or(-1) as i64,
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        ),
-        Ok(Err(e)) => (127, String::new(), e.to_string()),
-        Err(_) => (-9, String::new(), "git command timed out".into()),
-    }
+    TokioCommandRunner
+        .run_git_with_env(cwd, args, envs, timeout_ms)
+        .await
+}
+
+pub async fn run_git_with_profile(
+    cwd: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    profile: GitCommandProfile,
+    timeout_ms: u64,
+) -> (i64, String, String) {
+    TokioCommandRunner
+        .run_git_with_profile(cwd, args, envs, profile, timeout_ms)
+        .await
 }
 
 pub fn checkpoint_ref_name(task_id: &str, run_id: &str) -> String {
@@ -289,9 +401,15 @@ pub fn cleanup_checkpoint_dir(home: &Path, task_id: &str) {
     }
 }
 
-pub async fn is_git_repo(cwd: &Path) -> bool {
-    let (code, _, _) = run_git(cwd, &["rev-parse", "--is-inside-work-tree"], 10_000).await;
+async fn is_git_repo_with_runner(runner: &impl CommandRunner, cwd: &Path) -> bool {
+    let (code, _, _) = runner
+        .run_git(cwd, &["rev-parse", "--is-inside-work-tree"], 10_000)
+        .await;
     code == 0
+}
+
+pub async fn is_git_repo(cwd: &Path) -> bool {
+    is_git_repo_with_runner(&TokioCommandRunner, cwd).await
 }
 
 pub async fn create_worktree(repo_cwd: &Path, target_dir: &Path) -> RpcResult<String> {
@@ -343,15 +461,16 @@ async fn batch_git_cat_file(
     if specs.is_empty() {
         return Vec::new();
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(["cat-file", "--batch"])
-        .stdin(Stdio::piped())
+    let mut cmd = build_tokio_git_command(
+        cwd,
+        &["cat-file", "--batch"],
+        &[],
+        GitCommandProfile::read_only(),
+    );
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
 
     let Ok(mut child) = cmd.spawn() else {
         return vec![String::new(); specs.len()];
@@ -466,6 +585,7 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
     }
 
     let parts: Vec<&str> = status_out.split('\0').collect();
+    let status_truncated = parts.len() > 200;
     let mut parsed_entries = Vec::new();
     let mut i = 0usize;
     while i < parts.len() && parsed_entries.len() < 100 {
@@ -531,23 +651,22 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         }
     }
 
-    let cwd_path = cwd.to_path_buf();
-    let read_new_contents_fut = async {
-        let canon_cwd = tokio::fs::canonicalize(&cwd_path)
-            .await
-            .unwrap_or_else(|_| cwd_path.clone());
-        let mut contents = Vec::with_capacity(parsed_entries.len());
-        for entry in &parsed_entries {
-            let full = cwd_path.join(&entry.path);
-            let content = if let Ok(canon_full) = tokio::fs::canonicalize(&full).await {
+    let cwd_for_reads = cwd.to_path_buf();
+    let new_content_paths: Vec<String> = parsed_entries.iter().map(|e| e.path.clone()).collect();
+    let read_new_contents_fut = tokio::task::spawn_blocking(move || {
+        let canon_cwd =
+            std::fs::canonicalize(&cwd_for_reads).unwrap_or_else(|_| cwd_for_reads.clone());
+        let mut contents = Vec::with_capacity(new_content_paths.len());
+        for rel_path in &new_content_paths {
+            let full = cwd_for_reads.join(rel_path);
+            let content = if let Ok(canon_full) = std::fs::canonicalize(&full) {
                 if canon_full.starts_with(&canon_cwd)
                     && !crate::drivers::has_sensitive_dir_component(&canon_full)
-                    && tokio::fs::metadata(&canon_full)
-                        .await
+                    && std::fs::metadata(&canon_full)
                         .map(|m| m.is_file())
                         .unwrap_or(false)
                 {
-                    read_capped_async(&canon_full, MAX_DIFF_FILE_BYTES).await
+                    read_capped_sync(&canon_full, MAX_DIFF_FILE_BYTES)
                 } else {
                     String::new()
                 }
@@ -557,7 +676,7 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
             contents.push(content);
         }
         contents
-    };
+    });
 
     let cat_file_fut = batch_git_cat_file(cwd, &tracked_specs, MAX_DIFF_FILE_BYTES, 30_000);
 
@@ -565,8 +684,8 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         if tracked_diff_paths.is_empty() {
             return (0i64, String::new());
         }
-        let mut args: Vec<&str> = Vec::with_capacity(5 + tracked_diff_paths.len());
-        args.extend(["diff", "--no-ext-diff", "-M", "HEAD", "--"]);
+        let mut args: Vec<&str> = Vec::with_capacity(6 + tracked_diff_paths.len());
+        args.extend(["diff", "--no-ext-diff", "--no-textconv", "-M", "HEAD", "--"]);
         for p in &tracked_diff_paths {
             args.push(p.as_str());
         }
@@ -575,8 +694,8 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
             (dc, patch_txt)
         } else {
             // Unborn HEAD (empty repo with staged files): fall back to a single --cached diff.
-            let mut cached_args: Vec<&str> = Vec::with_capacity(4 + tracked_diff_paths.len());
-            cached_args.extend(["diff", "--no-ext-diff", "--cached", "--"]);
+            let mut cached_args: Vec<&str> = Vec::with_capacity(5 + tracked_diff_paths.len());
+            cached_args.extend(["diff", "--no-ext-diff", "--no-textconv", "--cached", "--"]);
             for p in &tracked_diff_paths {
                 cached_args.push(p.as_str());
             }
@@ -585,64 +704,68 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         }
     };
 
-    let (new_contents, tracked_old_contents, (_diff_code, tracked_patch)) =
+    let (new_contents_res, tracked_old_contents, (_diff_code, tracked_patch)) =
         tokio::join!(read_new_contents_fut, cat_file_fut, diff_fut);
+    let new_contents = new_contents_res.map_err(RpcError::internal)?;
 
-    let mut old_contents = vec![String::new(); parsed_entries.len()];
-    for (pos, entry_idx) in tracked_indices.into_iter().enumerate() {
-        if let Some(val) = tracked_old_contents.get(pos) {
-            old_contents[entry_idx] = val.clone();
+    let cwd_for_summary = cwd.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut old_contents = vec![String::new(); parsed_entries.len()];
+        for (entry_idx, val) in tracked_indices.into_iter().zip(tracked_old_contents) {
+            old_contents[entry_idx] = val;
         }
-    }
 
-    let mut patches = String::new();
-    if !tracked_patch.is_empty() {
-        patches.push_str(&tracked_patch);
-        if !tracked_patch.ends_with('\n') {
-            patches.push('\n');
+        let mut patches = String::new();
+        if !tracked_patch.is_empty() {
+            patches.push_str(&tracked_patch);
+            if !tracked_patch.ends_with('\n') {
+                patches.push('\n');
+            }
         }
-    }
 
-    let mut files = Vec::with_capacity(parsed_entries.len());
-    for ((entry, new_content), old_content) in parsed_entries
-        .into_iter()
-        .zip(new_contents)
-        .zip(old_contents)
-    {
-        let (adds, dels) = count_line_delta(&old_content, &new_content);
-        if entry.is_untracked
-            || (tracked_patch.is_empty()
-                && entry.status_label == "added"
-                && !new_content.is_empty())
+        let mut files = Vec::with_capacity(parsed_entries.len());
+        for ((entry, new_content), old_content) in parsed_entries
+            .into_iter()
+            .zip(new_contents)
+            .zip(old_contents)
         {
-            patches.push_str(&format_untracked_patch(&entry.path, &new_content));
+            let (adds, dels) = count_line_delta(&old_content, &new_content);
+            if entry.is_untracked
+                || (tracked_patch.is_empty()
+                    && entry.status_label == "added"
+                    && !new_content.is_empty())
+            {
+                patches.push_str(&format_untracked_patch(&entry.path, &new_content));
+            }
+            files.push(DiffFileEntry {
+                path: entry.path,
+                old_path: entry.old_path,
+                status: entry.status_label.to_string(),
+                old_content,
+                new_content,
+                additions: adds,
+                deletions: dels,
+                staged: entry.staged,
+                unstaged: entry.unstaged,
+            });
         }
-        files.push(DiffFileEntry {
-            path: entry.path,
-            old_path: entry.old_path,
-            status: entry.status_label.to_string(),
-            old_content,
-            new_content,
-            additions: adds,
-            deletions: dels,
-            staged: entry.staged,
-            unstaged: entry.unstaged,
-        });
-    }
 
-    let summary = json!({
-        "cwd": cwd,
-        "isGitRepo": true,
-        "files": files.len(),
-        "additions": files.iter().map(|f| f.additions).sum::<i64>(),
-        "deletions": files.iter().map(|f| f.deletions).sum::<i64>(),
-        "truncated": patches.len() > MAX_DIFF_PATCH_BYTES || parts.len() > 200,
-    });
-    Ok((
-        files,
-        truncate_bytes(&patches, MAX_DIFF_PATCH_BYTES),
-        summary,
-    ))
+        let summary = json!({
+            "cwd": cwd_for_summary,
+            "isGitRepo": true,
+            "files": files.len(),
+            "additions": files.iter().map(|f| f.additions).sum::<i64>(),
+            "deletions": files.iter().map(|f| f.deletions).sum::<i64>(),
+            "truncated": patches.len() > MAX_DIFF_PATCH_BYTES || status_truncated,
+        });
+        (
+            files,
+            truncate_bytes(&patches, MAX_DIFF_PATCH_BYTES),
+            summary,
+        )
+    })
+    .await
+    .map_err(RpcError::internal)
 }
 
 fn format_untracked_patch(path: &str, new_content: &str) -> String {
@@ -817,16 +940,15 @@ pub async fn repo_discard(
     }
 }
 
-async fn read_capped_async(path: &Path, max: usize) -> String {
-    use tokio::io::AsyncReadExt;
-    let Ok(file) = tokio::fs::File::open(path).await else {
+fn read_capped_sync(path: &Path, max: usize) -> String {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
         return String::new();
     };
     let mut buf = Vec::new();
     if file
         .take((max.saturating_add(4)) as u64)
         .read_to_end(&mut buf)
-        .await
         .is_err()
     {
         return String::new();
@@ -1093,14 +1215,24 @@ pub fn validate_branch_name_syntax(raw: &str) -> RpcResult<String> {
     Ok(name.to_string())
 }
 
-pub async fn validate_branch_name(cwd: &Path, raw: &str) -> RpcResult<String> {
+async fn validate_branch_name_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    raw: &str,
+) -> RpcResult<String> {
     let name = validate_branch_name_syntax(raw)?;
-    let (code, _, _) = run_git(cwd, &["check-ref-format", "--branch", &name], 5_000).await;
+    let (code, _, _) = runner
+        .run_git(cwd, &["check-ref-format", "--branch", &name], 5_000)
+        .await;
     if code != 0 {
         return Err(RpcError::invalid(format!("Git 拒绝该分支名称: {}", name))
             .with_reason("invalid_branch_name"));
     }
     Ok(name)
+}
+
+pub async fn validate_branch_name(cwd: &Path, raw: &str) -> RpcResult<String> {
+    validate_branch_name_with_runner(&TokioCommandRunner, cwd, raw).await
 }
 
 pub fn validate_remote_name(raw: &str) -> RpcResult<String> {
@@ -1220,14 +1352,19 @@ fn count_porcelain_status(status_out: &str) -> (i64, i64, i64) {
     (dirty, staged, unstaged)
 }
 
-async fn detect_default_target_branch(cwd: &Path, remote: &str) -> String {
+async fn detect_default_target_branch_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    remote: &str,
+) -> String {
     let ref_head = format!("refs/remotes/{}/HEAD", remote);
-    let (code, out, _) = run_git(
-        cwd,
-        &["symbolic-ref", "--quiet", "--short", &ref_head],
-        5_000,
-    )
-    .await;
+    let (code, out, _) = runner
+        .run_git(
+            cwd,
+            &["symbolic-ref", "--quiet", "--short", &ref_head],
+            5_000,
+        )
+        .await;
     if code == 0 {
         let trimmed = out.trim();
         let prefix = format!("{}/", remote);
@@ -1238,18 +1375,20 @@ async fn detect_default_target_branch(cwd: &Path, remote: &str) -> String {
     }
     for candidate in ["main", "master"] {
         let local_ref = format!("refs/heads/{}", candidate);
-        let (c1, _, _) =
-            run_git(cwd, &["show-ref", "--verify", "--quiet", &local_ref], 5_000).await;
+        let (c1, _, _) = runner
+            .run_git(cwd, &["show-ref", "--verify", "--quiet", &local_ref], 5_000)
+            .await;
         if c1 == 0 {
             return candidate.to_string();
         }
         let remote_ref = format!("refs/remotes/{}/{}", remote, candidate);
-        let (c2, _, _) = run_git(
-            cwd,
-            &["show-ref", "--verify", "--quiet", &remote_ref],
-            5_000,
-        )
-        .await;
+        let (c2, _, _) = runner
+            .run_git(
+                cwd,
+                &["show-ref", "--verify", "--quiet", &remote_ref],
+                5_000,
+            )
+            .await;
         if c2 == 0 {
             return candidate.to_string();
         }
@@ -1258,7 +1397,15 @@ async fn detect_default_target_branch(cwd: &Path, remote: &str) -> String {
 }
 
 pub async fn repo_branch_info(cwd: &Path, task_hint: Option<&str>) -> RpcResult<RepoBranchInfo> {
-    if !is_git_repo(cwd).await {
+    repo_branch_info_with_runner(&TokioCommandRunner, cwd, task_hint).await
+}
+
+async fn repo_branch_info_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    task_hint: Option<&str>,
+) -> RpcResult<RepoBranchInfo> {
+    if !is_git_repo_with_runner(runner, cwd).await {
         return Ok(RepoBranchInfo {
             is_git_repo: false,
             branch: None,
@@ -1277,38 +1424,46 @@ pub async fn repo_branch_info(cwd: &Path, task_hint: Option<&str>) -> RpcResult<
         });
     }
 
-    let (sym_code, sym_out, _) =
-        run_git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], 5_000).await;
+    let (sym_code, sym_out, _) = runner
+        .run_git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], 5_000)
+        .await;
     let (branch, detached) = if sym_code == 0 && !sym_out.trim().is_empty() {
         (Some(sym_out.trim().to_string()), false)
     } else {
-        let (head_code, _, _) = run_git(cwd, &["rev-parse", "--verify", "HEAD"], 5_000).await;
+        let (head_code, _, _) = runner
+            .run_git(cwd, &["rev-parse", "--verify", "HEAD"], 5_000)
+            .await;
         (None, head_code == 0)
     };
 
-    let (status_code, status_out, _) = run_git(
-        cwd,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-        15_000,
-    )
-    .await;
+    let (status_code, status_out, _) = runner
+        .run_git(
+            cwd,
+            &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+            15_000,
+        )
+        .await;
     let (dirty_count, staged_count, unstaged_count) = if status_code == 0 {
         count_porcelain_status(&status_out)
     } else {
         (0, 0, 0)
     };
 
-    let (rem_code, rem_url_out, _) = run_git(cwd, &["remote", "get-url", "origin"], 5_000).await;
+    let (rem_code, rem_url_out, _) = runner
+        .run_git(cwd, &["remote", "get-url", "origin"], 5_000)
+        .await;
     let (remote_name, raw_remote_url) = if rem_code == 0 && !rem_url_out.trim().is_empty() {
         (
             Some("origin".to_string()),
             Some(rem_url_out.trim().to_string()),
         )
     } else {
-        let (list_c, list_o, _) = run_git(cwd, &["remote"], 5_000).await;
+        let (list_c, list_o, _) = runner.run_git(cwd, &["remote"], 5_000).await;
         if list_c == 0 {
             if let Some(first_rem) = list_o.lines().map(str::trim).find(|l| !l.is_empty()) {
-                let (u_c, u_o, _) = run_git(cwd, &["remote", "get-url", first_rem], 5_000).await;
+                let (u_c, u_o, _) = runner
+                    .run_git(cwd, &["remote", "get-url", first_rem], 5_000)
+                    .await;
                 if u_c == 0 && !u_o.trim().is_empty() {
                     (Some(first_rem.to_string()), Some(u_o.trim().to_string()))
                 } else {
@@ -1323,7 +1478,8 @@ pub async fn repo_branch_info(cwd: &Path, task_hint: Option<&str>) -> RpcResult<
     };
 
     let effective_remote = remote_name.as_deref().unwrap_or("origin");
-    let default_target_branch = detect_default_target_branch(cwd, effective_remote).await;
+    let default_target_branch =
+        detect_default_target_branch_with_runner(runner, cwd, effective_remote).await;
 
     let (provider, repo_slug, remote_url) = match raw_remote_url.as_deref() {
         Some(u) => {
@@ -1334,17 +1490,39 @@ pub async fn repo_branch_info(cwd: &Path, task_hint: Option<&str>) -> RpcResult<
     };
 
     let (ahead, behind) = if !detached && branch.is_some() {
-        let (ab_c, ab_o, _) = run_git(
-            cwd,
-            &["rev-list", "--left-right", "--count", "@{u}...HEAD"],
-            5_000,
-        )
-        .await;
+        let (ab_c, ab_o, _) = runner
+            .run_git(
+                cwd,
+                &["rev-list", "--left-right", "--count", "@{u}...HEAD"],
+                5_000,
+            )
+            .await;
         if ab_c == 0 {
             parse_ahead_behind(&ab_o)
         } else {
             let target_ref = format!("{}/{}", effective_remote, default_target_branch);
-            let (t_c, t_o, _) = run_git(
+            let (t_c, t_o, _) = runner
+                .run_git(
+                    cwd,
+                    &[
+                        "rev-list",
+                        "--left-right",
+                        "--count",
+                        &format!("{}...HEAD", target_ref),
+                    ],
+                    5_000,
+                )
+                .await;
+            if t_c == 0 {
+                parse_ahead_behind(&t_o)
+            } else {
+                (0, 0)
+            }
+        }
+    } else {
+        let target_ref = format!("{}/{}", effective_remote, default_target_branch);
+        let (t_c, t_o, _) = runner
+            .run_git(
                 cwd,
                 &[
                     "rev-list",
@@ -1355,25 +1533,6 @@ pub async fn repo_branch_info(cwd: &Path, task_hint: Option<&str>) -> RpcResult<
                 5_000,
             )
             .await;
-            if t_c == 0 {
-                parse_ahead_behind(&t_o)
-            } else {
-                (0, 0)
-            }
-        }
-    } else {
-        let target_ref = format!("{}/{}", effective_remote, default_target_branch);
-        let (t_c, t_o, _) = run_git(
-            cwd,
-            &[
-                "rev-list",
-                "--left-right",
-                "--count",
-                &format!("{}...HEAD", target_ref),
-            ],
-            5_000,
-        )
-        .await;
         if t_c == 0 {
             parse_ahead_behind(&t_o)
         } else {
@@ -1382,7 +1541,9 @@ pub async fn repo_branch_info(cwd: &Path, task_hint: Option<&str>) -> RpcResult<
     };
 
     let suggested_branch = if detached {
-        let (_, sha_out, _) = run_git(cwd, &["rev-parse", "--short=7", "HEAD"], 5_000).await;
+        let (_, sha_out, _) = runner
+            .run_git(cwd, &["rev-parse", "--short=7", "HEAD"], 5_000)
+            .await;
         let suffix = task_hint
             .map(sanitize_ref_segment)
             .filter(|s| !s.is_empty() && s != "unknown")
@@ -1431,7 +1592,33 @@ fn parse_ahead_behind(out: &str) -> (i64, i64) {
 }
 
 pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoCommitResponse> {
-    if !is_git_repo(cwd).await {
+    repo_commit_with_options(cwd, req, GitTrustOptions::default()).await
+}
+
+pub async fn repo_commit_with_options(
+    cwd: &Path,
+    req: &RepoCommitRequest,
+    trust: GitTrustOptions,
+) -> RpcResult<RepoCommitResponse> {
+    repo_commit_with_runner_and_options(&TokioCommandRunner, cwd, req, trust).await
+}
+
+#[cfg(test)]
+async fn repo_commit_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    req: &RepoCommitRequest,
+) -> RpcResult<RepoCommitResponse> {
+    repo_commit_with_runner_and_options(runner, cwd, req, GitTrustOptions::default()).await
+}
+
+async fn repo_commit_with_runner_and_options(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    req: &RepoCommitRequest,
+    trust: GitTrustOptions,
+) -> RpcResult<RepoCommitResponse> {
+    if !is_git_repo_with_runner(runner, cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
         );
@@ -1449,8 +1636,9 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
         clean_paths.push(validate_repo_rel_path(cwd, raw_p)?);
     }
 
-    let (sym_code, sym_out, _) =
-        run_git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], 5_000).await;
+    let (sym_code, sym_out, _) = runner
+        .run_git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], 5_000)
+        .await;
     let current_branch = if sym_code == 0 && !sym_out.trim().is_empty() {
         Some(sym_out.trim().to_string())
     } else {
@@ -1463,7 +1651,7 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        Some(b) => Some(validate_branch_name(cwd, b).await?),
+        Some(b) => Some(validate_branch_name_with_runner(runner, cwd, b).await?),
         None => None,
     };
 
@@ -1481,7 +1669,7 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
         for p in &clean_paths {
             args.push(p.as_str());
         }
-        let (code, _, err) = run_git(cwd, &args, 30_000).await;
+        let (code, _, err) = runner.run_git(cwd, &args, 30_000).await;
         if code != 0 {
             return Err(RpcError::new(
                 "WORKSPACE_ERROR",
@@ -1489,19 +1677,20 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
             ));
         }
     } else if stage_all {
-        let (code, _, err) = run_git(
-            cwd,
-            &[
-                "add",
-                "-A",
-                "--",
-                ".",
-                ":(exclude).workstation",
-                ":(exclude).workbench",
-            ],
-            30_000,
-        )
-        .await;
+        let (code, _, err) = runner
+            .run_git(
+                cwd,
+                &[
+                    "add",
+                    "-A",
+                    "--",
+                    ".",
+                    ":(exclude).workstation",
+                    ":(exclude).workbench",
+                ],
+                30_000,
+            )
+            .await;
         if code != 0 {
             return Err(RpcError::new(
                 "WORKSPACE_ERROR",
@@ -1511,8 +1700,20 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
     }
 
     // Ensure there is something staged to commit before creating a branch or committing.
-    let (staged_code, staged_names, _) =
-        run_git(cwd, &["diff", "--cached", "--name-only", "-z"], 15_000).await;
+    let (staged_code, staged_names, _) = runner
+        .run_git(
+            cwd,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--cached",
+                "--name-only",
+                "-z",
+            ],
+            15_000,
+        )
+        .await;
     let committed_files = if staged_code == 0 {
         staged_names.split('\0').filter(|s| !s.is_empty()).count()
     } else {
@@ -1527,17 +1728,18 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
         if current_branch.as_deref() == Some(target_branch.as_str()) {
             target_branch
         } else {
-            let (exists_code, _, _) = run_git(
-                cwd,
-                &[
-                    "show-ref",
-                    "--verify",
-                    "--quiet",
-                    &format!("refs/heads/{}", target_branch),
-                ],
-                5_000,
-            )
-            .await;
+            let (exists_code, _, _) = runner
+                .run_git(
+                    cwd,
+                    &[
+                        "show-ref",
+                        "--verify",
+                        "--quiet",
+                        &format!("refs/heads/{}", target_branch),
+                    ],
+                    5_000,
+                )
+                .await;
             if exists_code == 0 {
                 return Err(RpcError::conflict(
                     "BRANCH_EXISTS",
@@ -1545,8 +1747,9 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
                 )
                 .with_reason("branch_already_exists"));
             }
-            let (cb_code, _, cb_err) =
-                run_git(cwd, &["checkout", "-b", &target_branch], 15_000).await;
+            let (cb_code, _, cb_err) = runner
+                .run_git(cwd, &["checkout", "-b", &target_branch], 15_000)
+                .await;
             if cb_code != 0 {
                 return Err(RpcError::new(
                     "WORKSPACE_ERROR",
@@ -1564,7 +1767,15 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
         current_branch.unwrap_or_default()
     };
 
-    let (commit_code, _, commit_err) = run_git(cwd, &["commit", "-m", message], 30_000).await;
+    let (commit_code, _, commit_err) = runner
+        .run_git_with_profile(
+            cwd,
+            &["commit", "-m", message],
+            &[],
+            GitCommandProfile::commit(trust.allow_hooks),
+            30_000,
+        )
+        .await;
     if commit_code != 0 {
         return Err(RpcError::new(
             "GIT_COMMIT_ERROR",
@@ -1572,7 +1783,7 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
         ));
     }
 
-    let (_, sha_out, _) = run_git(cwd, &["rev-parse", "HEAD"], 5_000).await;
+    let (_, sha_out, _) = runner.run_git(cwd, &["rev-parse", "HEAD"], 5_000).await;
     let commit_sha = sha_out.trim().to_string();
     let short_sha = commit_sha.chars().take(7).collect();
 
@@ -1588,7 +1799,33 @@ pub async fn repo_commit(cwd: &Path, req: &RepoCommitRequest) -> RpcResult<RepoC
 }
 
 pub async fn repo_push(cwd: &Path, req: &RepoPushRequest) -> RpcResult<RepoPushResponse> {
-    if !is_git_repo(cwd).await {
+    repo_push_with_options(cwd, req, GitTrustOptions::default()).await
+}
+
+pub async fn repo_push_with_options(
+    cwd: &Path,
+    req: &RepoPushRequest,
+    trust: GitTrustOptions,
+) -> RpcResult<RepoPushResponse> {
+    repo_push_with_runner_and_options(&TokioCommandRunner, cwd, req, trust).await
+}
+
+#[cfg(test)]
+async fn repo_push_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    req: &RepoPushRequest,
+) -> RpcResult<RepoPushResponse> {
+    repo_push_with_runner_and_options(runner, cwd, req, GitTrustOptions::default()).await
+}
+
+async fn repo_push_with_runner_and_options(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    req: &RepoPushRequest,
+    trust: GitTrustOptions,
+) -> RpcResult<RepoPushResponse> {
+    if !is_git_repo_with_runner(runner, cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
         );
@@ -1602,8 +1839,9 @@ pub async fn repo_push(cwd: &Path, req: &RepoPushRequest) -> RpcResult<RepoPushR
 
     let remote = validate_remote_name(req.remote.as_deref().unwrap_or("origin"))?;
 
-    let (sym_code, sym_out, _) =
-        run_git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], 5_000).await;
+    let (sym_code, sym_out, _) = runner
+        .run_git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], 5_000)
+        .await;
     let current_branch = if sym_code == 0 && !sym_out.trim().is_empty() {
         Some(sym_out.trim().to_string())
     } else {
@@ -1616,7 +1854,7 @@ pub async fn repo_push(cwd: &Path, req: &RepoPushRequest) -> RpcResult<RepoPushR
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        Some(b) => validate_branch_name(cwd, b).await?,
+        Some(b) => validate_branch_name_with_runner(runner, cwd, b).await?,
         None => current_branch.ok_or_else(|| {
             RpcError::invalid("当前处于 Detached HEAD 状态，请先提交到命名分支后再推送")
                 .with_reason("detached_head")
@@ -1631,7 +1869,15 @@ pub async fn repo_push(cwd: &Path, req: &RepoPushRequest) -> RpcResult<RepoPushR
         .with_reason("protected_branch"));
     }
 
-    let (code, out, err) = run_git(cwd, &["push", "-u", &remote, &branch], 60_000).await;
+    let (code, out, err) = runner
+        .run_git_with_profile(
+            cwd,
+            &["push", "-u", &remote, &branch],
+            &[],
+            GitCommandProfile::push(trust.allow_hooks, trust.allow_custom_ssh_command),
+            60_000,
+        )
+        .await;
     if code != 0 {
         let combined = format!("{}\n{}", err.trim(), out.trim());
         let lower = combined.to_lowercase();
@@ -1692,7 +1938,15 @@ pub async fn github_create_draft_pr(
     cwd: &Path,
     req: &GithubCreateDraftPrRequest,
 ) -> RpcResult<GithubCreateDraftPrResponse> {
-    if !is_git_repo(cwd).await {
+    github_create_draft_pr_with_runner(&TokioCommandRunner, cwd, req).await
+}
+
+async fn github_create_draft_pr_with_runner(
+    runner: &impl CommandRunner,
+    cwd: &Path,
+    req: &GithubCreateDraftPrRequest,
+) -> RpcResult<GithubCreateDraftPrResponse> {
+    if !is_git_repo_with_runner(runner, cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
         );
@@ -1710,14 +1964,14 @@ pub async fn github_create_draft_pr(
         );
     }
 
-    let source = validate_branch_name(cwd, &req.source_branch).await?;
+    let source = validate_branch_name_with_runner(runner, cwd, &req.source_branch).await?;
     let target_raw = req
         .target_branch
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("main");
-    let target = validate_branch_name(cwd, target_raw).await?;
+    let target = validate_branch_name_with_runner(runner, cwd, target_raw).await?;
 
     let title = req.title.trim();
     if title.is_empty() {
@@ -1725,41 +1979,36 @@ pub async fn github_create_draft_pr(
     }
     let body = req.body.as_deref().unwrap_or("");
 
-    let gh_bin = std::env::var("WORKSTATION_GH_BIN")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "gh".to_string());
-
-    let mut cmd = Command::new(&gh_bin);
-    cmd.current_dir(cwd)
-        .args([
-            "pr", "create", "--draft", "--base", &target, "--head", &source, "--title", title,
-            "--body", body,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GH_PROMPT_DISABLED", "1");
-
-    let output = match tokio::time::timeout(std::time::Duration::from_secs(60), cmd.output()).await
+    let (success, stdout, stderr) = match runner
+        .run_gh(
+            cwd,
+            &[
+                "pr", "create", "--draft", "--base", &target, "--head", &source, "--title", title,
+                "--body", body,
+            ],
+            60_000,
+        )
+        .await
     {
-        Ok(Ok(out)) => out,
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+        GhCommandOutcome::Output {
+            success,
+            stdout,
+            stderr,
+        } => (success, stdout, stderr),
+        GhCommandOutcome::NotFound => {
             return Err(RpcError::new(
                 "GH_CLI_UNAVAILABLE",
                 "未找到 `gh` CLI，请安装 GitHub CLI 并运行 `gh auth login` 后重试",
             )
             .with_reason("gh_not_found"));
         }
-        Ok(Err(e)) => {
+        GhCommandOutcome::SpawnError(e) => {
             return Err(RpcError::new(
                 "GITHUB_PR_ERROR",
                 format!("启动 gh CLI 失败: {}", e),
             ));
         }
-        Err(_) => {
+        GhCommandOutcome::TimedOut => {
             return Err(RpcError::new(
                 "GH_TIMEOUT",
                 "gh pr create 执行超时，请检查网络或运行 `gh auth login`",
@@ -1768,9 +2017,7 @@ pub async fn github_create_draft_pr(
         }
     };
 
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if !output.status.success() {
+    if !success {
         let lower = format!("{}\n{}", stderr, stdout).to_lowercase();
         if lower.contains("gh auth login")
             || lower.contains("not logged into any github")
@@ -2044,5 +2291,888 @@ mod tests {
         );
         assert_eq!(url, "https://github.com/org/repo/pull/412");
         assert_eq!(num, Some(412));
+    }
+
+    #[tokio::test]
+    async fn repo_diff_non_git_directory_returns_empty_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("plain.txt"), "hello\n").unwrap();
+
+        let (files, patch, summary) = repo_diff(dir.path()).await.unwrap();
+        assert!(files.is_empty());
+        assert!(patch.is_empty());
+        assert_eq!(summary["isGitRepo"], json!(false));
+        assert_eq!(summary["files"], json!(0));
+        assert_eq!(summary["cwd"], json!(dir.path()));
+    }
+
+    #[tokio::test]
+    async fn repo_diff_covers_modified_added_deleted_renamed_and_untracked_files() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join("mod.txt"), "a\nb\n").unwrap();
+        std::fs::write(repo.join("del.txt"), "bye\n").unwrap();
+        std::fs::write(repo.join("old_name.txt"), "keep\nline2\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "."], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "initial"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        std::fs::write(repo.join("mod.txt"), "a\nb2\nc\n").unwrap();
+        std::fs::remove_file(repo.join("del.txt")).unwrap();
+        let (c, _, e) = run_git(repo, &["mv", "old_name.txt", "new_name.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        std::fs::write(repo.join("staged_add.txt"), "staged\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "staged_add.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        std::fs::write(repo.join("untracked.txt"), "fresh1\nfresh2\n").unwrap();
+
+        let (files, patch, summary) = repo_diff(repo).await.unwrap();
+        assert_eq!(summary["isGitRepo"], json!(true));
+        assert_eq!(summary["files"], json!(5));
+        assert_eq!(summary["truncated"], json!(false));
+        assert_eq!(files.len(), 5);
+
+        let mod_f = files.iter().find(|f| f.path == "mod.txt").unwrap();
+        assert_eq!(mod_f.status, "modified");
+        assert_eq!(mod_f.old_content, "a\nb\n");
+        assert_eq!(mod_f.new_content, "a\nb2\nc\n");
+        assert_eq!(mod_f.additions, 2);
+        assert_eq!(mod_f.deletions, 1);
+
+        let del_f = files.iter().find(|f| f.path == "del.txt").unwrap();
+        assert_eq!(del_f.status, "deleted");
+        assert_eq!(del_f.old_content, "bye\n");
+        assert_eq!(del_f.new_content, "");
+        assert_eq!(del_f.deletions, 1);
+
+        let ren_f = files.iter().find(|f| f.path == "new_name.txt").unwrap();
+        assert_eq!(ren_f.status, "renamed");
+        assert_eq!(ren_f.old_path.as_deref(), Some("old_name.txt"));
+        assert_eq!(ren_f.old_content, "keep\nline2\n");
+        assert_eq!(ren_f.new_content, "keep\nline2\n");
+
+        let add_f = files.iter().find(|f| f.path == "staged_add.txt").unwrap();
+        assert_eq!(add_f.status, "added");
+        assert!(add_f.staged);
+        assert_eq!(add_f.old_content, "");
+        assert_eq!(add_f.new_content, "staged\n");
+        assert_eq!(add_f.additions, 1);
+
+        let untracked_f = files.iter().find(|f| f.path == "untracked.txt").unwrap();
+        assert_eq!(untracked_f.status, "added");
+        assert!(!untracked_f.staged);
+        assert!(untracked_f.unstaged);
+        assert_eq!(untracked_f.old_content, "");
+        assert_eq!(untracked_f.new_content, "fresh1\nfresh2\n");
+        assert_eq!(untracked_f.additions, 2);
+
+        assert!(patch.contains("mod.txt"));
+        assert!(patch.contains("del.txt"));
+        assert!(patch.contains("staged_add.txt"));
+        assert!(patch.contains("--- /dev/null\n+++ b/untracked.txt\n"));
+    }
+
+    #[tokio::test]
+    async fn repo_diff_unborn_head_staged_diff() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join("first_staged.txt"), "staged line\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "first_staged.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        let (files, patch, summary) = repo_diff(repo).await.unwrap();
+        assert_eq!(summary["isGitRepo"], json!(true));
+        assert_eq!(summary["files"], json!(1));
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "first_staged.txt");
+        assert_eq!(files[0].status, "added");
+        assert!(files[0].staged);
+        assert_eq!(files[0].old_content, "");
+        assert_eq!(files[0].new_content, "staged line\n");
+        assert_eq!(files[0].additions, 1);
+        assert!(patch.contains("first_staged.txt"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repo_diff_skips_escaping_symlinks_and_sensitive_components() {
+        use std::os::unix::fs::symlink;
+
+        let work = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join("base.txt"), "init\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "base.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "init"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        // Outside-root symlink must yield empty new_content.
+        let secret_outside = outside.path().join("outside_secret.txt");
+        std::fs::write(&secret_outside, "TOP SECRET OUTSIDE\n").unwrap();
+        symlink(&secret_outside, repo.join("escape_link.txt")).unwrap();
+
+        // Direct sensitive directory file must be excluded from entries.
+        std::fs::create_dir_all(repo.join(".ssh")).unwrap();
+        std::fs::write(repo.join(".ssh/id_rsa"), "PRIVATE KEY\n").unwrap();
+
+        // Symlink with benign name pointing into a sensitive directory must yield empty new_content.
+        symlink(repo.join(".ssh/id_rsa"), repo.join("benign_link.txt")).unwrap();
+
+        let (files, _patch, _summary) = repo_diff(repo).await.unwrap();
+        assert!(
+            !files.iter().any(|f| f.path.contains(".ssh")),
+            "sensitive paths must be excluded: {:?}",
+            files.iter().map(|f| &f.path).collect::<Vec<_>>()
+        );
+
+        let escape_entry = files
+            .iter()
+            .find(|f| f.path == "escape_link.txt")
+            .expect("escape_link.txt entry present");
+        assert_eq!(escape_entry.new_content, "");
+
+        let benign_link_entry = files
+            .iter()
+            .find(|f| f.path == "benign_link.txt")
+            .expect("benign_link.txt entry present");
+        assert_eq!(benign_link_entry.new_content, "");
+    }
+
+    #[tokio::test]
+    async fn repo_diff_truncates_oversized_files_on_utf8_boundary() {
+        let work = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", "seed.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "init"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        // Build >1 MiB content with a 3-byte UTF-8 character straddling MAX_DIFF_FILE_BYTES.
+        let mut oversized = "a".repeat(MAX_DIFF_FILE_BYTES - 1);
+        oversized.push_str("中extra_tail_bytes\n");
+        std::fs::write(repo.join("oversized.txt"), &oversized).unwrap();
+
+        let (files, _patch, _summary) = repo_diff(repo).await.unwrap();
+        let entry = files
+            .iter()
+            .find(|f| f.path == "oversized.txt")
+            .expect("oversized.txt present");
+        assert_eq!(entry.new_content.len(), MAX_DIFF_FILE_BYTES - 1);
+        assert!(!entry.new_content.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn repo_diff_regression_no_per_file_tokio_fs_and_no_runtime_starvation() {
+        // Guard against reintroducing per-file tokio::fs calls in repo_diff.
+        let src = include_str!("gitops.rs");
+        let start = src
+            .find("pub async fn repo_diff(")
+            .expect("repo_diff function present");
+        let end = src[start..]
+            .find("\nfn format_untracked_patch(")
+            .expect("format_untracked_patch follows repo_diff");
+        let repo_diff_body = &src[start..start + end];
+        assert!(
+            !repo_diff_body.contains("tokio::fs::"),
+            "repo_diff must not use per-file tokio::fs calls"
+        );
+        assert!(
+            !repo_diff_body.contains("read_capped_async"),
+            "repo_diff must use synchronous read_capped_sync inside spawn_blocking"
+        );
+
+        // Verify a single-threaded Tokio runtime stays responsive during a large multi-file diff.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let work = tempfile::tempdir().unwrap();
+            let repo = work.path();
+            init_git_repo(repo).await;
+
+            for i in 0..50 {
+                let content: String = (0..250)
+                    .map(|j| format!("file_{i:02} line_{j:03} baseline payload\n"))
+                    .collect();
+                std::fs::write(repo.join(format!("f_{i:02}.txt")), content).unwrap();
+            }
+            let (c, _, e) = run_git(repo, &["add", "."], 10_000).await;
+            assert_eq!(c, 0, "{e}");
+            let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "seed"], 10_000).await;
+            assert_eq!(c, 0, "{e}");
+
+            for i in 0..50 {
+                let content: String = (0..250)
+                    .map(|j| format!("file_{i:02} line_{j:03} modified_{j} payload\n"))
+                    .collect();
+                std::fs::write(repo.join(format!("f_{i:02}.txt")), content).unwrap();
+            }
+
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_c = stop.clone();
+            let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let ticks_c = ticks.clone();
+            let max_gap_ms = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let gap_c = max_gap_ms.clone();
+
+            let ticker = tokio::spawn(async move {
+                let mut last = std::time::Instant::now();
+                while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    let now = std::time::Instant::now();
+                    let gap = now.duration_since(last).as_millis() as u64;
+                    gap_c.fetch_max(gap, std::sync::atomic::Ordering::Relaxed);
+                    ticks_c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    last = now;
+                }
+            });
+
+            let (files, _patch, summary) = repo_diff(repo).await.unwrap();
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = ticker.await;
+
+            assert_eq!(files.len(), 50);
+            assert_eq!(summary["files"], json!(50));
+            assert!(
+                ticks.load(std::sync::atomic::Ordering::Relaxed) >= 1,
+                "concurrent async timer task should make progress during repo_diff"
+            );
+            let worst_gap = max_gap_ms.load(std::sync::atomic::Ordering::Relaxed);
+            assert!(
+                worst_gap < 250,
+                "single-threaded Tokio runtime stalled for {worst_gap}ms during repo_diff"
+            );
+        });
+    }
+
+    #[derive(Default)]
+    struct FakeCommandRunner {
+        git_responses:
+            std::sync::Mutex<std::collections::HashMap<Vec<String>, (i64, String, String)>>,
+        gh_outcome: std::sync::Mutex<Option<GhCommandOutcome>>,
+        git_calls: std::sync::Mutex<Vec<Vec<String>>>,
+        gh_calls: std::sync::Mutex<Vec<Vec<String>>>,
+    }
+
+    impl FakeCommandRunner {
+        fn new() -> Self {
+            Self::default()
+        }
+
+        fn git_repo() -> Self {
+            Self::new().with_git(&["rev-parse", "--is-inside-work-tree"], 0, "true\n", "")
+        }
+
+        fn with_git(self, args: &[&str], code: i64, stdout: &str, stderr: &str) -> Self {
+            self.git_responses.lock().unwrap().insert(
+                args.iter().map(|s| (*s).to_string()).collect(),
+                (code, stdout.to_string(), stderr.to_string()),
+            );
+            self
+        }
+
+        fn with_gh(self, outcome: GhCommandOutcome) -> Self {
+            *self.gh_outcome.lock().unwrap() = Some(outcome);
+            self
+        }
+
+        fn git_calls(&self) -> Vec<Vec<String>> {
+            self.git_calls.lock().unwrap().clone()
+        }
+
+        fn gh_calls(&self) -> Vec<Vec<String>> {
+            self.gh_calls.lock().unwrap().clone()
+        }
+    }
+
+    impl CommandRunner for FakeCommandRunner {
+        async fn run_git_with_profile(
+            &self,
+            _cwd: &Path,
+            args: &[&str],
+            _envs: &[(&str, &str)],
+            _profile: GitCommandProfile,
+            _timeout_ms: u64,
+        ) -> (i64, String, String) {
+            let key: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+            self.git_calls.lock().unwrap().push(key.clone());
+            self.git_responses
+                .lock()
+                .unwrap()
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| (1, String::new(), format!("unmocked git args: {key:?}")))
+        }
+
+        async fn run_gh(&self, _cwd: &Path, args: &[&str], _timeout_ms: u64) -> GhCommandOutcome {
+            let key: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+            self.gh_calls.lock().unwrap().push(key);
+            self.gh_outcome
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or(GhCommandOutcome::NotFound)
+        }
+    }
+
+    #[tokio::test]
+    async fn fake_runner_repo_branch_info_handles_non_git_directory() {
+        let runner = FakeCommandRunner::new().with_git(
+            &["rev-parse", "--is-inside-work-tree"],
+            128,
+            "",
+            "fatal: not a git repository",
+        );
+        let info = repo_branch_info_with_runner(&runner, Path::new("/virtual/non-git"), None)
+            .await
+            .expect("non-git should return Ok");
+        assert!(!info.is_git_repo);
+        assert_eq!(info.branch, None);
+        assert!(!info.detached);
+        assert_eq!(info.default_target_branch, "main");
+        assert_eq!(info.provider, "unknown");
+        assert_eq!(info.suggested_branch, None);
+        assert_eq!(runner.git_calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn fake_runner_repo_branch_info_handles_normal_branch_and_remote() {
+        let runner = FakeCommandRunner::git_repo()
+            .with_git(
+                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+                0,
+                "feat/runner-seam\n",
+                "",
+            )
+            .with_git(
+                &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                0,
+                "M  src/a.rs\0 M src/b.rs\0?? src/c.rs\0",
+                "",
+            )
+            .with_git(
+                &["remote", "get-url", "origin"],
+                0,
+                "https://github.com/ToBeDefined/Workstation.git\n",
+                "",
+            )
+            .with_git(
+                &[
+                    "symbolic-ref",
+                    "--quiet",
+                    "--short",
+                    "refs/remotes/origin/HEAD",
+                ],
+                0,
+                "origin/main\n",
+                "",
+            )
+            .with_git(
+                &["rev-list", "--left-right", "--count", "@{u}...HEAD"],
+                0,
+                "1\t3\n",
+                "",
+            );
+
+        let info = repo_branch_info_with_runner(&runner, Path::new("/virtual/repo"), None)
+            .await
+            .expect("branch info should succeed");
+        assert!(info.is_git_repo);
+        assert_eq!(info.branch.as_deref(), Some("feat/runner-seam"));
+        assert!(!info.detached);
+        assert_eq!(info.default_target_branch, "main");
+        assert_eq!(info.dirty_count, 3);
+        assert_eq!(info.staged_count, 1);
+        assert_eq!(info.unstaged_count, 2);
+        assert_eq!(info.ahead, 3);
+        assert_eq!(info.behind, 1);
+        assert_eq!(info.remote_name.as_deref(), Some("origin"));
+        assert_eq!(info.provider, "github");
+        assert_eq!(info.repo_slug.as_deref(), Some("ToBeDefined/Workstation"));
+        assert_eq!(info.suggested_branch.as_deref(), Some("feat/runner-seam"));
+    }
+
+    #[tokio::test]
+    async fn fake_runner_repo_branch_info_handles_detached_head_and_task_hint() {
+        let runner = FakeCommandRunner::git_repo()
+            .with_git(&["symbolic-ref", "--quiet", "--short", "HEAD"], 1, "", "")
+            .with_git(&["rev-parse", "--verify", "HEAD"], 0, "abc1234567\n", "")
+            .with_git(
+                &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                0,
+                "",
+                "",
+            )
+            .with_git(&["remote", "get-url", "origin"], 2, "", "No such remote")
+            .with_git(&["remote"], 0, "", "")
+            .with_git(
+                &["show-ref", "--verify", "--quiet", "refs/heads/master"],
+                0,
+                "",
+                "",
+            )
+            .with_git(&["rev-parse", "--short=7", "HEAD"], 0, "abc1234\n", "");
+
+        let info_with_hint = repo_branch_info_with_runner(
+            &runner,
+            Path::new("/virtual/detached"),
+            Some("task/42 fix"),
+        )
+        .await
+        .expect("detached branch info with hint should succeed");
+        assert!(info_with_hint.is_git_repo);
+        assert!(info_with_hint.detached);
+        assert_eq!(info_with_hint.branch, None);
+        assert_eq!(info_with_hint.default_target_branch, "master");
+        assert_eq!(
+            info_with_hint.suggested_branch.as_deref(),
+            Some("workstation/task_42_fix")
+        );
+
+        let info_without_hint =
+            repo_branch_info_with_runner(&runner, Path::new("/virtual/detached"), None)
+                .await
+                .expect("detached branch info without hint should succeed");
+        assert_eq!(
+            info_without_hint.suggested_branch.as_deref(),
+            Some("workstation/abc1234")
+        );
+    }
+
+    #[tokio::test]
+    async fn fake_runner_repo_commit_rejects_non_git_empty_message_and_detached_head() {
+        let non_git = FakeCommandRunner::new().with_git(
+            &["rev-parse", "--is-inside-work-tree"],
+            128,
+            "",
+            "not a git repo",
+        );
+        let base_req = RepoCommitRequest {
+            cwd: Some("/virtual/repo".into()),
+            repo_path: None,
+            task_id: None,
+            message: "feat: test".into(),
+            branch: None,
+            stage_all: Some(true),
+            paths: vec![],
+        };
+        let err = repo_commit_with_runner(&non_git, Path::new("/virtual/repo"), &base_req)
+            .await
+            .expect_err("non-git commit must fail");
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_git_repo"));
+
+        let empty_msg_req = RepoCommitRequest {
+            message: "   ".into(),
+            ..base_req.clone()
+        };
+        let err = repo_commit_with_runner(
+            &FakeCommandRunner::git_repo(),
+            Path::new("/virtual/repo"),
+            &empty_msg_req,
+        )
+        .await
+        .expect_err("empty message must fail");
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("empty_commit_message"));
+
+        let detached = FakeCommandRunner::git_repo().with_git(
+            &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            1,
+            "",
+            "",
+        );
+        let err = repo_commit_with_runner(&detached, Path::new("/virtual/repo"), &base_req)
+            .await
+            .expect_err("detached HEAD without branch must fail");
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(
+            err.reason_code.as_deref(),
+            Some("detached_head_branch_required")
+        );
+    }
+
+    #[tokio::test]
+    async fn fake_runner_repo_commit_detects_branch_collision_and_commits_new_branch() {
+        let collision_runner = FakeCommandRunner::git_repo()
+            .with_git(&["symbolic-ref", "--quiet", "--short", "HEAD"], 1, "", "")
+            .with_git(
+                &["check-ref-format", "--branch", "feat/existing"],
+                0,
+                "",
+                "",
+            )
+            .with_git(
+                &[
+                    "add",
+                    "-A",
+                    "--",
+                    ".",
+                    ":(exclude).workstation",
+                    ":(exclude).workbench",
+                ],
+                0,
+                "",
+                "",
+            )
+            .with_git(
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--cached",
+                    "--name-only",
+                    "-z",
+                ],
+                0,
+                "src/lib.rs\0",
+                "",
+            )
+            .with_git(
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    "refs/heads/feat/existing",
+                ],
+                0,
+                "",
+                "",
+            );
+        let collision_req = RepoCommitRequest {
+            cwd: Some("/virtual/repo".into()),
+            repo_path: None,
+            task_id: None,
+            message: "feat: commit".into(),
+            branch: Some("feat/existing".into()),
+            stage_all: Some(true),
+            paths: vec![],
+        };
+        let err = repo_commit_with_runner(
+            &collision_runner,
+            Path::new("/virtual/repo"),
+            &collision_req,
+        )
+        .await
+        .expect_err("existing branch collision must fail");
+        assert_eq!(err.code, "BRANCH_EXISTS");
+        assert_eq!(err.reason_code.as_deref(), Some("branch_already_exists"));
+
+        let success_runner = FakeCommandRunner::git_repo()
+            .with_git(&["symbolic-ref", "--quiet", "--short", "HEAD"], 1, "", "")
+            .with_git(
+                &["check-ref-format", "--branch", "feat/new-branch"],
+                0,
+                "",
+                "",
+            )
+            .with_git(
+                &[
+                    "add",
+                    "-A",
+                    "--",
+                    ".",
+                    ":(exclude).workstation",
+                    ":(exclude).workbench",
+                ],
+                0,
+                "",
+                "",
+            )
+            .with_git(
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--cached",
+                    "--name-only",
+                    "-z",
+                ],
+                0,
+                "src/a.rs\0src/b.rs\0",
+                "",
+            )
+            .with_git(
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    "refs/heads/feat/new-branch",
+                ],
+                1,
+                "",
+                "",
+            )
+            .with_git(&["checkout", "-b", "feat/new-branch"], 0, "", "")
+            .with_git(&["commit", "-m", "feat: new branch"], 0, "", "")
+            .with_git(
+                &["rev-parse", "HEAD"],
+                0,
+                "1234567890abcdef1234567890abcdef12345678\n",
+                "",
+            );
+        let success_req = RepoCommitRequest {
+            cwd: Some("/virtual/repo".into()),
+            repo_path: None,
+            task_id: None,
+            message: "feat: new branch".into(),
+            branch: Some("feat/new-branch".into()),
+            stage_all: Some(true),
+            paths: vec![],
+        };
+        let resp =
+            repo_commit_with_runner(&success_runner, Path::new("/virtual/repo"), &success_req)
+                .await
+                .expect("commit on new branch should succeed");
+        assert!(resp.ok);
+        assert_eq!(resp.branch, "feat/new-branch");
+        assert_eq!(resp.short_sha, "1234567");
+        assert!(resp.created_branch);
+        assert_eq!(resp.committed_files, 2);
+    }
+
+    #[tokio::test]
+    async fn fake_runner_repo_push_enforces_guardrails_and_handles_non_fast_forward() {
+        let non_git = FakeCommandRunner::new().with_git(
+            &["rev-parse", "--is-inside-work-tree"],
+            128,
+            "",
+            "not a git repo",
+        );
+        let base_req = RepoPushRequest {
+            cwd: Some("/virtual/repo".into()),
+            repo_path: None,
+            task_id: None,
+            remote: Some("origin".into()),
+            branch: None,
+            force: None,
+            force_with_lease: None,
+        };
+        let err = repo_push_with_runner(&non_git, Path::new("/virtual/repo"), &base_req)
+            .await
+            .expect_err("non-git push must fail");
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_git_repo"));
+
+        for (force, force_with_lease) in [(Some(true), None), (None, Some(true))] {
+            let req = RepoPushRequest {
+                force,
+                force_with_lease,
+                ..base_req.clone()
+            };
+            let err = repo_push_with_runner(
+                &FakeCommandRunner::git_repo(),
+                Path::new("/virtual/repo"),
+                &req,
+            )
+            .await
+            .expect_err("force push must be denied");
+            assert_eq!(err.code, "POLICY_DENIED");
+            assert_eq!(err.reason_code.as_deref(), Some("force_push_forbidden"));
+        }
+
+        let detached = FakeCommandRunner::git_repo().with_git(
+            &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            1,
+            "",
+            "",
+        );
+        let err = repo_push_with_runner(&detached, Path::new("/virtual/repo"), &base_req)
+            .await
+            .expect_err("detached push without branch must fail");
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("detached_head"));
+
+        let protected = FakeCommandRunner::git_repo().with_git(
+            &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            0,
+            "main\n",
+            "",
+        );
+        let err = repo_push_with_runner(&protected, Path::new("/virtual/repo"), &base_req)
+            .await
+            .expect_err("protected branch push must be denied");
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("protected_branch"));
+
+        let rejected = FakeCommandRunner::git_repo()
+            .with_git(
+                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+                0,
+                "feat/topic\n",
+                "",
+            )
+            .with_git(
+                &["push", "-u", "origin", "feat/topic"],
+                1,
+                "",
+                " ! [rejected]        feat/topic -> feat/topic (non-fast-forward)\nerror: failed to push some refs",
+            );
+        let err = repo_push_with_runner(&rejected, Path::new("/virtual/repo"), &base_req)
+            .await
+            .expect_err("non-fast-forward push must return PUSH_REJECTED");
+        assert_eq!(err.code, "PUSH_REJECTED");
+        assert_eq!(err.reason_code.as_deref(), Some("non_fast_forward"));
+
+        let ok_runner = FakeCommandRunner::git_repo()
+            .with_git(
+                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+                0,
+                "feat/topic\n",
+                "",
+            )
+            .with_git(
+                &["push", "-u", "origin", "feat/topic"],
+                0,
+                "",
+                "Branch 'feat/topic' set up to track 'origin/feat/topic'.\n",
+            );
+        let resp = repo_push_with_runner(&ok_runner, Path::new("/virtual/repo"), &base_req)
+            .await
+            .expect("normal push should succeed");
+        assert!(resp.ok);
+        assert_eq!(resp.upstream, "origin/feat/topic");
+        assert_eq!(resp.branch, "feat/topic");
+    }
+
+    #[tokio::test]
+    async fn fake_runner_github_create_draft_pr_covers_policies_errors_and_success() {
+        let base_req = GithubCreateDraftPrRequest {
+            cwd: Some("/virtual/repo".into()),
+            repo_path: None,
+            task_id: None,
+            source_branch: "feat/isolated-pr".into(),
+            target_branch: Some("main".into()),
+            title: "Draft: isolated test".into(),
+            body: Some("Body text".into()),
+            draft: Some(true),
+            auto_merge: Some(false),
+        };
+
+        let non_git = FakeCommandRunner::new().with_git(
+            &["rev-parse", "--is-inside-work-tree"],
+            128,
+            "",
+            "not a git repo",
+        );
+        let err =
+            github_create_draft_pr_with_runner(&non_git, Path::new("/virtual/repo"), &base_req)
+                .await
+                .expect_err("non-git PR creation must fail");
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_git_repo"));
+
+        let non_draft_req = GithubCreateDraftPrRequest {
+            draft: Some(false),
+            ..base_req.clone()
+        };
+        let err = github_create_draft_pr_with_runner(
+            &FakeCommandRunner::git_repo(),
+            Path::new("/virtual/repo"),
+            &non_draft_req,
+        )
+        .await
+        .expect_err("non-draft PR must be denied");
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("draft_only_policy"));
+
+        let auto_merge_req = GithubCreateDraftPrRequest {
+            auto_merge: Some(true),
+            ..base_req.clone()
+        };
+        let err = github_create_draft_pr_with_runner(
+            &FakeCommandRunner::git_repo(),
+            Path::new("/virtual/repo"),
+            &auto_merge_req,
+        )
+        .await
+        .expect_err("auto_merge must be denied");
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("auto_merge_forbidden"));
+
+        let validated_git = || {
+            FakeCommandRunner::git_repo()
+                .with_git(
+                    &["check-ref-format", "--branch", "feat/isolated-pr"],
+                    0,
+                    "",
+                    "",
+                )
+                .with_git(&["check-ref-format", "--branch", "main"], 0, "", "")
+        };
+
+        let missing_gh = validated_git().with_gh(GhCommandOutcome::NotFound);
+        let err =
+            github_create_draft_pr_with_runner(&missing_gh, Path::new("/virtual/repo"), &base_req)
+                .await
+                .expect_err("missing gh must fail");
+        assert_eq!(err.code, "GH_CLI_UNAVAILABLE");
+        assert_eq!(err.reason_code.as_deref(), Some("gh_not_found"));
+
+        let unauth_gh = validated_git().with_gh(GhCommandOutcome::Output {
+            success: false,
+            stdout: String::new(),
+            stderr: "To get started with GitHub CLI, please run:  gh auth login\n".into(),
+        });
+        let err =
+            github_create_draft_pr_with_runner(&unauth_gh, Path::new("/virtual/repo"), &base_req)
+                .await
+                .expect_err("unauthenticated gh must fail");
+        assert_eq!(err.code, "GH_AUTH_REQUIRED");
+        assert_eq!(err.reason_code.as_deref(), Some("gh_auth_required"));
+
+        let timeout_gh = validated_git().with_gh(GhCommandOutcome::TimedOut);
+        let err =
+            github_create_draft_pr_with_runner(&timeout_gh, Path::new("/virtual/repo"), &base_req)
+                .await
+                .expect_err("gh timeout must fail");
+        assert_eq!(err.code, "GH_TIMEOUT");
+        assert_eq!(err.reason_code.as_deref(), Some("gh_timeout"));
+
+        let ok_gh = validated_git().with_gh(GhCommandOutcome::Output {
+            success: true,
+            stdout: "https://github.com/ToBeDefined/Workstation/pull/321\n".into(),
+            stderr: String::new(),
+        });
+        let resp =
+            github_create_draft_pr_with_runner(&ok_gh, Path::new("/virtual/repo"), &base_req)
+                .await
+                .expect("draft PR creation should succeed");
+        assert!(resp.draft);
+        assert_eq!(resp.number, Some(321));
+        assert_eq!(
+            resp.url,
+            "https://github.com/ToBeDefined/Workstation/pull/321"
+        );
+        assert_eq!(resp.source_branch, "feat/isolated-pr");
+        assert_eq!(resp.target_branch, "main");
+        assert_eq!(
+            ok_gh.gh_calls(),
+            vec![vec![
+                "pr",
+                "create",
+                "--draft",
+                "--base",
+                "main",
+                "--head",
+                "feat/isolated-pr",
+                "--title",
+                "Draft: isolated test",
+                "--body",
+                "Body text",
+            ]]
+        );
     }
 }

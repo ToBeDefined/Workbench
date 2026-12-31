@@ -20,20 +20,105 @@ local AUTO_DESC = {
 	["A4"] = "A4：高自主度闭环，推送/合并/高风险外部动作仍需人工裁决。",
 }
 
-local function pillBtn(ui, key, parent, text, active, sh)
+local FALLBACK_DRIVERS = {
+	{ id = "omp-rpc", label = "omp RPC", available = true, capabilities = { "streaming", "steer", "workflow" }, supportsCustomCommand = true, isFallback = true },
+	{ id = "acp", label = "ACP Agent", available = true, capabilities = { "stdio" }, supportsCustomCommand = true, isFallback = true },
+}
+
+local function resolveLaunchDrivers(m, vm)
+	if type(vm) == "table" and type(vm.resolveDrivers) == "function" then
+		return vm.resolveDrivers(m)
+	end
+	if type(m.availableDrivers) == "table" and #m.availableDrivers > 0 then
+		return m.availableDrivers
+	end
+	if type(m.capabilityManifest) == "table" and type(m.capabilityManifest.drivers) == "table" and #m.capabilityManifest.drivers > 0 then
+		return m.capabilityManifest.drivers
+	end
+	return FALLBACK_DRIVERS
+end
+
+local function isDriverSelected(drv, driverKind: string): boolean
+	if type(drv) ~= "table" or driverKind == "" then
+		return false
+	end
+	local id = tostring(drv.id or drv.kind or "")
+	if id == driverKind then
+		return true
+	end
+	if type(drv.aliases) == "table" then
+		for _, alias in drv.aliases do
+			if tostring(alias) == driverKind then
+				return true
+			end
+		end
+	end
+	if drv.supportsCustomCommand == true and id ~= "" then
+		local prefix = string.match(driverKind, "^([^:]+):.+$")
+		if prefix == id then
+			return true
+		end
+	end
+	return false
+end
+
+local function buildDriverHint(m, drivers, driverKind: string): string
+	local hasLiveDrivers = type(m.availableDrivers) == "table" and #m.availableDrivers > 0
+	if not hasLiveDrivers and m.capabilitiesLoaded ~= true then
+		return "默认驱动列表（连接 Core 后将自动探测本机可用驱动与能力）。"
+	end
+	local matched = nil
+	for _, drv in drivers do
+		if isDriverSelected(drv, driverKind) then
+			matched = drv
+			break
+		end
+	end
+	if matched == nil then
+		return "自定义驱动：" .. driverKind .. "（可点击上方已探测驱动快速切换）。"
+	end
+	local parts = {}
+	local statusTxt = if matched.available == true then "就绪" else "未检测到可执行文件"
+	table.insert(parts, tostring(matched.label or matched.id) .. " · " .. statusTxt)
+	if type(matched.capabilities) == "table" and #matched.capabilities > 0 then
+		local capStrs = {}
+		for _, c in matched.capabilities do
+			table.insert(capStrs, tostring(c))
+		end
+		table.insert(parts, "能力：" .. table.concat(capStrs, ", "))
+	end
+	if matched.supportsCustomCommand == true then
+		table.insert(parts, "支持自定义命令覆盖（" .. tostring(matched.id) .. ":<cmd>）")
+	end
+	return table.concat(parts, " · ")
+end
+
+local function pillBtn(ui, key, parent, text, active, sh, extraOpts)
+	local eo = type(extraOpts) == "table" and extraOpts or {}
+	local baseClass = tostring(eo.baseClass or "workstation-seg-btn")
+	local attrs = { ["data-pill"] = key }
+	if type(eo.attrs) == "table" then
+		for k, v in eo.attrs do
+			attrs[k] = v
+		end
+	end
 	if sh and sh.toggleButton then
 		sh.toggleButton(ui, key, parent, text, active, {
-			baseClass = "workstation-seg-btn",
-			attrs = { ["data-pill"] = key },
+			baseClass = baseClass,
+			attrs = attrs,
 		})
 		return
 	end
 	ui.el(key, parent, "button")
 	ui.attr(key, "type", "button")
-	ui.classes(key, active and "workstation-seg-btn is-active" or "workstation-seg-btn")
+	ui.classes(key, active and (baseClass .. " is-active") or baseClass)
 	ui.attr(key, "aria-pressed", active and "true" or "false")
 	ui.text(key, text)
-	ui.attr(key, "data-pill", key)
+	for k, v in attrs do
+		if v ~= nil then
+			ui.attr(key, tostring(k), tostring(v))
+		end
+	end
 	ui.bind(key, "click")
 end
 
@@ -56,10 +141,13 @@ end
 function M.render(ui: any, model: any, deps: any)
 	local m = type(model) == "table" and model or {}
 	local sh = type(deps) == "table" and deps.shared or nil
+	local vm = type(deps) == "table" and deps.viewModel or nil
 	local form = if type(m.launchForm) == "table" then m.launchForm else {}
 	local mode = tostring(form.mode or "autonomy")
 	local iso = tostring(form.isolationMode or "auto")
 	local autonomy = tostring(form.autonomyProfile or "A2")
+	local driverKind = tostring(form.driverKind or "omp-rpc")
+	local drivers = resolveLaunchDrivers(m, vm)
 	local busy = m.launchBusy == true
 
 	ui.el("ln-root", "", "section")
@@ -260,6 +348,26 @@ function M.render(ui: any, model: any, deps: any)
 	pillBtn(ui, "launch-auto:A2", rAuto, "A2", autonomy == "A2", sh)
 	pillBtn(ui, "launch-auto:A3", rAuto, "A3", autonomy == "A3", sh)
 	pillBtn(ui, "launch-auto:A4", rAuto, "A4", autonomy == "A4", sh)
+
+	local driverHint = buildDriverHint(m, drivers, driverKind)
+	local rDrv = contractSection(ui, "ln-c-driver", "ln-config-card", "执行驱动 (Driver)", driverHint)
+	local hasLiveDrivers = (m.capabilitiesLoaded == true) or (type(m.availableDrivers) == "table" and #m.availableDrivers > 0)
+	for _, drv in drivers do
+		if type(drv) == "table" and drv.id ~= nil and tostring(drv.id) ~= "" then
+			local drvId = tostring(drv.id)
+			local drvLabel = tostring(drv.label or drvId)
+			local isUnavail = hasLiveDrivers and drv.available == false
+			local btnLabel = if isUnavail then (drvLabel .. " (未就绪)") else drvLabel
+			local isActive = isDriverSelected(drv, driverKind)
+			pillBtn(ui, "launch-driver-opt:" .. drvId, rDrv, btnLabel, isActive, sh, {
+				baseClass = isUnavail and "workstation-seg-btn is-unavailable" or "workstation-seg-btn",
+				attrs = {
+					["data-driver-id"] = drvId,
+					["data-driver-available"] = drv.available == true and "true" or "false",
+				},
+			})
+		end
+	end
 
 	local lr = m.launchResult
 	if type(lr) == "table" and lr.taskId ~= nil then

@@ -2,11 +2,28 @@ use super::*;
 
 impl Store {
     pub fn refresh_resources(&self) {
-        self.rpc_silent::<Resources, _>("workstation.resources", json!({}), 15, |st, res| {
-            if let Ok(r) = res {
-                st.resources.set(r);
-            }
-        });
+        if self.resources.get().pool_slots.is_empty() && !self.resources_state.get().is_loading() {
+            self.resources_state.set(LoadState::Loading);
+        }
+        self.rpc_silent::<Resources, _>(
+            "workstation.resources",
+            json!({}),
+            15,
+            |st, res| match res {
+                Ok(r) => {
+                    let is_empty = r.pool_slots.is_empty() && r.devices.is_empty();
+                    st.resources.set(r);
+                    st.resources_state.set(if is_empty {
+                        LoadState::Empty
+                    } else {
+                        LoadState::Ready(())
+                    });
+                }
+                Err(e) => {
+                    st.resources_state.set(LoadState::Error(e.to_string()));
+                }
+            },
+        );
     }
 
     pub fn import_pool(&self) {
@@ -62,18 +79,32 @@ impl Store {
         if tid.is_empty() {
             return;
         }
+        if self.mobile_runs.get().is_empty() {
+            self.mobile_runs_state.set(LoadState::Loading);
+        }
         let tid_check = tid.clone();
         self.rpc_silent::<MobileRunsResponse, _>(
             "mobile.runs",
             json!({"taskId": tid, "limit": 20}),
             15,
             move |st, res| {
-                if let Ok(r) = res {
-                    if st.selected_id.get() != tid_check {
-                        return;
+                if st.selected_id.get() != tid_check {
+                    return;
+                }
+                match res {
+                    Ok(r) => {
+                        let is_empty = r.runs.is_empty();
+                        st.mobile_runs.set(r.runs.clone());
+                        st.pick_first_screenshot(&r.runs);
+                        st.mobile_runs_state.set(if is_empty {
+                            LoadState::Empty
+                        } else {
+                            LoadState::Ready(())
+                        });
                     }
-                    st.mobile_runs.set(r.runs.clone());
-                    st.pick_first_screenshot(&r.runs);
+                    Err(e) => {
+                        st.mobile_runs_state.set(LoadState::Error(e.to_string()));
+                    }
                 }
             },
         );
@@ -192,18 +223,29 @@ impl Store {
                 "steps": build_mobile_steps_from_text(assert_text, steps_text),
             }
         });
+        if self.mobile_busy.get() {
+            return;
+        }
         self.mobile_busy.set(true);
-        self.rpc_do::<Value, _>("mobile.verify", p, 35, |st, _| {
+        self.rpc_silent::<Value, _>("mobile.verify", p, 35, |st, res| {
             st.mobile_busy.set(false);
-            st.set_notice(
-                "移动验证已在后台开始：自动申请设备、构建装机并执行 UI 步骤",
-                "ok",
-            );
-            st.schedule_mobile_refresh();
+            match res {
+                Ok(_) => {
+                    st.set_notice(
+                        "移动验证已在后台开始：自动申请设备、构建装机并执行 UI 步骤",
+                        "ok",
+                    );
+                    st.schedule_mobile_refresh();
+                }
+                Err(e) => st.set_notice(format!("操作失败: {e}"), "bad"),
+            }
         });
     }
 
     pub fn run_mobile_for_task(&self) {
+        if self.mobile_busy.get() {
+            return;
+        }
         let tid = self.selected_id.get();
         if tid.is_empty() {
             self.set_notice("请先选择任务", "warn");
@@ -220,9 +262,16 @@ impl Store {
                 "steps": [{"action": "screenshot", "label": "launched_screen"}]
             }
         });
-        self.rpc_do::<Value, _>("mobile.verify", p, 35, |st, _| {
-            st.set_notice("已在后台启动移动构建、安装、启动与截图流程", "ok");
-            st.schedule_mobile_refresh();
+        self.mobile_busy.set(true);
+        self.rpc_silent::<Value, _>("mobile.verify", p, 35, |st, res| {
+            st.mobile_busy.set(false);
+            match res {
+                Ok(_) => {
+                    st.set_notice("已在后台启动移动构建、安装、启动与截图流程", "ok");
+                    st.schedule_mobile_refresh();
+                }
+                Err(e) => st.set_notice(format!("操作失败: {e}"), "bad"),
+            }
         });
     }
 

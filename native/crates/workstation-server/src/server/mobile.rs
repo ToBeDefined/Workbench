@@ -229,3 +229,99 @@ impl RpcCapabilityModule for MobileCapability {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AppState;
+    use crate::server::registry::{local_test_auth, remote_test_auth};
+    use crate::store::test_launch_req;
+
+    #[tokio::test]
+    async fn mobile_runs_artifact_confinement_and_remote_verify_guard_work() {
+        let (dir, state) = AppState::for_test().await;
+        let (task, _) = state
+            .store
+            .create_task(&test_launch_req("mobile rpc test", dir.path()), "autonomy")
+            .await
+            .unwrap();
+        state
+            .store
+            .insert_mobile_run(
+                "mr-1",
+                &task.id,
+                "ios",
+                "sim-1",
+                "passed",
+                "all checks passed",
+                &json!({ "id": "mr-1", "screenshots": [] }),
+            )
+            .await
+            .unwrap();
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+
+        let runs = MOBILE_CAPABILITY
+            .dispatch(&local_ctx, "mobile.runs", json!({ "taskId": task.id }))
+            .await
+            .unwrap();
+        assert_eq!(runs["runs"].as_array().unwrap().len(), 1);
+        assert_eq!(runs["runs"][0]["id"], "mr-1");
+
+        // Artifact serving enforces artifacts_dir confinement and .png extension.
+        let artifacts_dir = state.store.artifacts_dir();
+        std::fs::create_dir_all(&artifacts_dir).unwrap();
+        let png_path = artifacts_dir.join("shot.png");
+        std::fs::write(&png_path, b"fakepng").unwrap();
+
+        let served = MOBILE_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "mobile.artifact",
+                json!({ "path": png_path.to_string_lossy() }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(served["bytes"], 7);
+
+        let outside = dir.path().join("outside.png");
+        std::fs::write(&outside, b"nope").unwrap();
+        let escaped = MOBILE_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "mobile.artifact",
+                json!({ "path": outside.to_string_lossy() }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(escaped.code, "POLICY_DENIED");
+
+        // Remote mobile.verify rejects inline buildCommand override.
+        let remote_auth = remote_test_auth(&["task:submit"]);
+        let remote_ctx = RpcContext {
+            state: &state,
+            auth: &remote_auth,
+        };
+        let blocked = MOBILE_CAPABILITY
+            .dispatch(
+                &remote_ctx,
+                "mobile.verify",
+                json!({
+                    "taskId": task.id,
+                    "spec": {
+                        "platform": "ios",
+                        "appBundleId": "com.example.app",
+                        "buildCommand": "xcodebuild test"
+                    }
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(blocked.code, "POLICY_DENIED");
+        assert_eq!(blocked.reason_code.as_deref(), Some("local_only"));
+    }
+}

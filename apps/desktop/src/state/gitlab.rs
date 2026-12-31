@@ -22,6 +22,9 @@ impl Store {
     }
 
     pub fn load_gitlab_mrs(&self) {
+        if self.mr_loading.get() {
+            return;
+        }
         let pid = self.mr_project_id.get().trim().to_string();
         if pid.is_empty() {
             self.set_notice("请先输入 GitLab 项目 ID（可用「搜索项目」查找）", "warn");
@@ -38,6 +41,7 @@ impl Store {
         );
         let state_f = self.mr_state_filter.get();
         self.mr_loading.set(true);
+        self.mr_state.set(LoadState::Loading);
         let pid_check = pid.clone();
         self.rpc_silent::<MRListResponse, _>(
             "gitlab.listMrs",
@@ -56,7 +60,13 @@ impl Store {
                         } else {
                             r.mrs.first().map(|m| m.iid)
                         };
+                        let is_empty = r.mrs.is_empty();
                         st.mr_list.set(r.mrs);
+                        st.mr_state.set(if is_empty {
+                            LoadState::Empty
+                        } else {
+                            LoadState::Ready(())
+                        });
                         if let Some(iid) = next_iid {
                             st.select_mr(iid);
                         } else {
@@ -67,13 +77,19 @@ impl Store {
                             st.mr_detail.set(MRItem::default());
                         }
                     }
-                    Err(e) => st.set_notice(format!("获取 MR 列表失败: {e}"), "bad"),
+                    Err(e) => {
+                        st.mr_state.set(LoadState::Error(e.to_string()));
+                        st.set_notice(format!("获取 MR 列表失败: {e}"), "bad");
+                    }
                 }
             },
         );
     }
 
     pub fn search_gitlab_projects(&self) {
+        if self.mr_loading.get() {
+            return;
+        }
         let q = self.mr_search.get();
         self.mr_loading.set(true);
         self.rpc_silent::<GitLabProjectsResponse, _>(
