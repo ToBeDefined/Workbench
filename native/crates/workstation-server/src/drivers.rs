@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
@@ -278,12 +278,14 @@ type PendingMap = Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>;
 type StdinShared = Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>;
 
 async fn write_line_stdin(stdin: &StdinShared, v: &Value) -> RpcResult<()> {
-    let mut s = serde_json::to_vec(v).map_err(internal_err)?;
-    s.push(b'\n');
     let mut guard = stdin.lock().await;
-    guard.write_all(&s).await.map_err(|e| RpcError::new("DRIVER_EXITED", format!("stdin write failed: {}", e)))?;
-    guard.flush().await.map_err(|e| RpcError::new("DRIVER_EXITED", format!("stdin flush failed: {}", e)))?;
-    Ok(())
+    crate::ndjson::write_json_line(&mut *guard, v).await.map_err(|e| {
+        if e.is::<serde_json::Error>() {
+            internal_err(e)
+        } else {
+            RpcError::new("DRIVER_EXITED", format!("stdin write failed: {}", e))
+        }
+    })
 }
 
 async fn call_rpc(stdin: &StdinShared, pending: &PendingMap, mut frame: Value, timeout_ms: u64) -> RpcResult<Value> {
@@ -975,7 +977,7 @@ pub fn has_sensitive_dir_component(p: &std::path::Path) -> bool {
     p.components().any(|c| {
         if let std::path::Component::Normal(os) = c {
             let s = os.to_string_lossy();
-            s == ".ssh" || s == ".gnupg" || s == ".aws" || s == ".kube" || s == ".docker"
+            matches!(s.as_ref(), ".git" | ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker")
         } else {
             false
         }

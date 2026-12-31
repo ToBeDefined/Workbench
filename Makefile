@@ -1,10 +1,40 @@
-.PHONY: build test verify app release-bins install-local clean verify-live-mobile demo
+.PHONY: build test verify app release-bins install-local clean verify-live-mobile demo fmt lint install-hooks
 
 CARGO ?= cargo
 
 build:
 	$(CARGO) build --manifest-path native/Cargo.toml -p workstation-server
 	$(CARGO) build --manifest-path apps/desktop/Cargo.toml
+
+fmt:
+	$(CARGO) fmt --manifest-path native/Cargo.toml --all
+	$(CARGO) fmt --manifest-path apps/desktop/Cargo.toml --all
+
+lint:
+	$(CARGO) fmt --manifest-path native/Cargo.toml --all -- --check
+	$(CARGO) fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
+	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
+	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings
+	@bash -euo pipefail -c ' \
+		sh_files=(".githooks/pre-commit"); \
+		while IFS= read -r -d "" f; do sh_files+=("$$f"); done < <(git ls-files -z "*.sh"); \
+		for f in "$${sh_files[@]}"; do \
+			bash -n "$$f"; \
+			if command -v shellcheck >/dev/null 2>&1; then \
+				shellcheck "$$f"; \
+			fi; \
+		done; \
+		pycache_dir="$$(mktemp -d)"; \
+		trap "rm -rf \"$$pycache_dir\"" EXIT; \
+		while IFS= read -r -d "" f; do \
+			PYTHONPYCACHEPREFIX="$$pycache_dir" python3 -m py_compile "$$f"; \
+		done < <(git ls-files -z "*.py") \
+	'
+
+install-hooks:
+	chmod +x .githooks/pre-commit
+	git config core.hooksPath .githooks
+	@echo "Git hooks installed (core.hooksPath=.githooks)"
 
 test: build
 	bash scripts/architecture-guard.sh
