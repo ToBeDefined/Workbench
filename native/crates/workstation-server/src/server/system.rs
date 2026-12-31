@@ -115,7 +115,8 @@ impl RpcCapabilityModule for SystemCapability {
                 "workstation.overview" => {
                     need_scope(auth, "task:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
-                    Ok(read_model::build_overview(state, limit).await)
+                    let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
+                    Ok(read_model::build_overview_with_filter(state, limit, archive_filter).await)
                 }
 
                 "workstation.mission" => {
@@ -273,10 +274,11 @@ impl RpcCapabilityModule for SystemCapability {
                     } else {
                         &t.autonomy_profile
                     };
-                    let snap = crate::verify::snapshot_protected(
+                    let snap = crate::verify::snapshot_protected_async(
                         Path::new(&t.effective_cwd),
                         &t.protected_paths,
-                    );
+                    )
+                    .await;
                     let res = crate::verify::execute_verification_with_policy(
                         &t.verify_commands,
                         Path::new(&t.effective_cwd),
@@ -313,12 +315,22 @@ impl RpcCapabilityModule for SystemCapability {
                 "doctor" => {
                     need_scope(auth, "local:read")?;
                     let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
-                    let git_ok = Path::new("/usr/bin/git").exists()
-                        || std::process::Command::new("git")
-                            .arg("--version")
-                            .output()
-                            .map(|o| o.status.success())
-                            .unwrap_or(false);
+                    let git_ok = if tokio::fs::try_exists("/usr/bin/git").await.unwrap_or(false) {
+                        true
+                    } else {
+                        let mut cmd = tokio::process::Command::new("git");
+                        cmd.arg("--version")
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .kill_on_drop(true);
+                        tokio::time::timeout(std::time::Duration::from_secs(5), cmd.status())
+                            .await
+                            .ok()
+                            .and_then(|r| r.ok())
+                            .map(|s| s.success())
+                            .unwrap_or(false)
+                    };
                     Ok(json!({
                         "ok": omp.is_ok() && git_ok, "checks": [
                             { "name": "sqlite_wal", "ok": true },
@@ -505,7 +517,7 @@ async fn handle_workstation_launch(
         && mode != "session"
         && let Some(cwd) = &req.cwd
     {
-        let detected = crate::verify::detect_verify_commands(Path::new(cwd));
+        let detected = crate::verify::detect_verify_commands_async(Path::new(cwd)).await;
         if !detected.is_empty() {
             req.verify_commands = detected;
         }
@@ -643,11 +655,10 @@ async fn handle_workstation_launch(
                     },
                 )
                 .await?;
-            let detected = req
-                .cwd
-                .as_deref()
-                .map(|c| crate::verify::detect_verify_commands(Path::new(c)))
-                .unwrap_or_default();
+            let detected = match req.cwd.as_deref() {
+                Some(c) => crate::verify::detect_verify_commands_async(Path::new(c)).await,
+                None => Vec::new(),
+            };
             launch_preflight =
                 serde_json::to_value(crate::workflow_validate::validate_workflow_spec(
                     &wspec,

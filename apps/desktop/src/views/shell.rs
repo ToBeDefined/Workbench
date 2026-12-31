@@ -37,6 +37,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                         || st_enter.wf_node_modal_open.get()
                         || st_enter.wf_remove_open.get()
                         || st_enter.rewind_modal_open.get()
+                        || st_enter.cancel_modal_open.get()
                         || !st_enter.diff_discard_target.get().is_empty()
                         || st_enter.studio_has_blocking_modal_in_window("main");
                     if !other_modal_open && !st_enter.steer_text.get().trim().is_empty() {
@@ -69,7 +70,9 @@ pub fn app_shell(st: Store) -> AnyElement {
             ..Default::default()
         },
         move |_| {
-            if st_esc.theme_modal_open.get() {
+            if st_esc.cancel_modal_open.get() {
+                st_esc.dismiss_cancel_modal();
+            } else if st_esc.theme_modal_open.get() {
                 st_esc.theme_modal_open.set(false);
             } else if st_esc.omni_open.get() {
                 st_esc.omni_open.set(false);
@@ -530,7 +533,8 @@ fn toast_overlay(st: Store) -> AnyElement {
                 .top(move || {
                     if !st_top.connected.get() {
                         px(148.0)
-                    } else if st_top.effective_tab() == "workflow_studio" {
+                    } else if matches!(st_top.effective_tab().as_str(), "workflow_studio" | "task")
+                    {
                         px(164.0)
                     } else {
                         px(54.0)

@@ -31,6 +31,7 @@ impl Supervisor {
         rt.flags.cancel_requested.store(false, Ordering::SeqCst);
         rt.cancel_signal.store(false, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+        rt.flags.pause_requested.store(false, Ordering::SeqCst);
         rt.flags.rewind_requested.store(false, Ordering::SeqCst);
         let s = self.clone();
         let tid = task_id.to_string();
@@ -46,7 +47,7 @@ impl Supervisor {
                 let msg = e.to_string();
                 tracing_eprintln(&format!("task loop error: {}", msg));
                 if let Ok(Some(cur)) = state.store.get_task(&tid).await
-                    && !matches!(cur.status.as_str(), "done" | "cancelled")
+                    && !matches!(cur.status.as_str(), "done" | "cancelled" | "paused")
                 {
                     state
                         .store
@@ -99,6 +100,25 @@ impl Supervisor {
             let mut attempt_wait = 0;
             let prepared = loop {
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                if rt.flags.pause_requested.load(Ordering::SeqCst) {
+                    let target_st = if task.mode == "session" {
+                        "ready"
+                    } else {
+                        "paused"
+                    };
+                    state
+                        .store
+                        .patch_task(
+                            &task_id,
+                            json!({ "status": target_st, "activeRunId": Value::Null }),
+                        )
+                        .await
+                        .ok();
+                    rt.flags.pause_requested.store(false, Ordering::SeqCst);
+                    rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                    rt.cancel_signal.store(false, Ordering::SeqCst);
                     return Ok(());
                 }
                 match workspace::prepare_workspace(&state.store, &task, &self.home).await {
@@ -306,7 +326,9 @@ impl Supervisor {
                     .ok();
                 break 'outer;
             }
-            if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+            if rt.flags.rewind_requested.load(Ordering::SeqCst)
+                || rt.flags.pause_requested.load(Ordering::SeqCst)
+            {
                 break 'outer;
             }
 
@@ -319,7 +341,9 @@ impl Supervisor {
                         .ok();
                     break 'outer;
                 }
-                if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                if rt.flags.rewind_requested.load(Ordering::SeqCst)
+                    || rt.flags.pause_requested.load(Ordering::SeqCst)
+                {
                     break 'outer;
                 }
 
@@ -417,14 +441,15 @@ impl Supervisor {
                     .flatten()
                     .map(|t| t.effective_cwd)
                     .unwrap_or_else(|| ws_ref.effective_cwd.clone());
-                let (base_tree, _) = verify::tree_hash_of(std::path::Path::new(&eff_cwd));
+                let (base_tree, _) = verify::tree_hash_of(std::path::Path::new(&eff_cwd)).await;
                 let cur_prot = self
                     .store_task(&state.store, &task_id)
                     .await
                     .map(|t| t.protected_paths)
                     .unwrap_or_else(|_| task.protected_paths.clone());
                 let prot_snap =
-                    verify::snapshot_protected(std::path::Path::new(&eff_cwd), &cur_prot);
+                    verify::snapshot_protected_async(std::path::Path::new(&eff_cwd), &cur_prot)
+                        .await;
 
                 let run_id = new_id("run");
                 state
@@ -674,13 +699,22 @@ impl Supervisor {
                         return Ok(());
                     }
                     PumpOutcome::Interrupted => {
+                        let pause_after = rt.flags.pause_requested.load(Ordering::SeqCst);
                         state
                             .store
                             .finish_run(
                                 &run_id,
-                                "cancelled",
+                                if pause_after {
+                                    "interrupted"
+                                } else {
+                                    "cancelled"
+                                },
                                 None,
-                                "interrupted for new steer",
+                                if pause_after {
+                                    "interrupted by user"
+                                } else {
+                                    "interrupted for new steer"
+                                },
                                 &base_tree,
                                 "",
                                 None,
@@ -690,6 +724,25 @@ impl Supervisor {
                             .ok();
                         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
                         if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                            *rt.driver.lock().await = Some(handle);
+                            break 'outer;
+                        }
+                        if pause_after {
+                            rt.flags.pause_requested.store(false, Ordering::SeqCst);
+                            rt.cancel_signal.store(false, Ordering::SeqCst);
+                            let target_st = if task.mode == "session" {
+                                "ready"
+                            } else {
+                                "paused"
+                            };
+                            state
+                                .store
+                                .patch_task(
+                                    &task_id,
+                                    json!({ "status": target_st, "activeRunId": Value::Null }),
+                                )
+                                .await
+                                .ok();
                             *rt.driver.lock().await = Some(handle);
                             break 'outer;
                         }
@@ -735,6 +788,26 @@ impl Supervisor {
                             state.store.append_event(Some(task_id.clone()), Some(run_id.clone()), "turn_usage", json!({ "tokens": pump_res.tokens, "costUsd": pump_res.cost_usd })).await.ok();
                         }
                         if rt.flags.rewind_requested.load(Ordering::SeqCst) {
+                            *rt.driver.lock().await = Some(handle);
+                            break 'outer;
+                        }
+                        if rt.flags.pause_requested.load(Ordering::SeqCst) {
+                            rt.flags.pause_requested.store(false, Ordering::SeqCst);
+                            rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                            rt.cancel_signal.store(false, Ordering::SeqCst);
+                            let target_st = if task.mode == "session" {
+                                "ready"
+                            } else {
+                                "paused"
+                            };
+                            state
+                                .store
+                                .patch_task(
+                                    &task_id,
+                                    json!({ "status": target_st, "activeRunId": Value::Null }),
+                                )
+                                .await
+                                .ok();
                             *rt.driver.lock().await = Some(handle);
                             break 'outer;
                         }
@@ -838,6 +911,40 @@ impl Supervisor {
                     *rt.driver.lock().await = Some(handle);
                     break 'outer;
                 }
+                if rt.flags.pause_requested.load(Ordering::SeqCst) {
+                    rt.flags.pause_requested.store(false, Ordering::SeqCst);
+                    rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
+                    rt.cancel_signal.store(false, Ordering::SeqCst);
+                    state
+                        .store
+                        .finish_run(
+                            &run_id,
+                            "interrupted",
+                            None,
+                            "paused during verification",
+                            &base_tree,
+                            "",
+                            Some("cancelled"),
+                            0.0,
+                        )
+                        .await
+                        .ok();
+                    let target_st = if task.mode == "session" {
+                        "ready"
+                    } else {
+                        "paused"
+                    };
+                    state
+                        .store
+                        .patch_task(
+                            &task_id,
+                            json!({ "status": target_st, "activeRunId": Value::Null }),
+                        )
+                        .await
+                        .ok();
+                    *rt.driver.lock().await = Some(handle);
+                    break 'outer;
+                }
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) || ver.status == "cancelled" {
                     handle.close();
                     state
@@ -867,12 +974,13 @@ impl Supervisor {
                     return Ok(());
                 }
                 let artifact_name = format!("verify-attempt-{}.log", attempt);
-                let log_path = verify::write_artifact(
+                let log_path = verify::write_artifact_async(
                     &state.store.artifacts_dir(),
                     &task_id,
                     &artifact_name,
                     &ver.full_log,
-                );
+                )
+                .await;
 
                 if (ver.status == "passed" || ver.status == "none_configured")
                     && task.mode != "session"
@@ -963,7 +1071,7 @@ impl Supervisor {
                     attempt,
                     status: ver.status.clone(),
                     commands: if cmds.is_empty() {
-                        verify::detect_verify_commands(std::path::Path::new(&eff_cwd))
+                        verify::detect_verify_commands_async(std::path::Path::new(&eff_cwd)).await
                     } else {
                         cmds.clone()
                     },
@@ -1241,13 +1349,20 @@ impl Supervisor {
                 out.outcome = PumpOutcome::Cancelled;
                 return out;
             }
-            if rt.flags.interrupt_requested.load(Ordering::SeqCst) {
+            if rt.flags.interrupt_requested.load(Ordering::SeqCst)
+                || rt.flags.pause_requested.load(Ordering::SeqCst)
+            {
+                let timeout_secs = if rt.flags.pause_requested.load(Ordering::SeqCst) {
+                    3
+                } else {
+                    8
+                };
                 if interrupt_sent_at.is_none() {
                     self.cancel_task_open_gates(state, task_id).await;
                     handle.interrupt().await.ok();
                     interrupt_sent_at = Some(tokio::time::Instant::now());
                 } else if interrupt_sent_at
-                    .map(|t| t.elapsed().as_secs() > 8)
+                    .map(|t| t.elapsed().as_secs() >= timeout_secs)
                     .unwrap_or(false)
                 {
                     rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
@@ -1342,6 +1457,13 @@ impl Supervisor {
                         }
                         AgentEvent::TurnSettled { status, error, .. } => {
                             drop(dialog_fut.take());
+                            if rt.flags.interrupt_requested.load(Ordering::SeqCst)
+                                || rt.flags.pause_requested.load(Ordering::SeqCst)
+                            {
+                                emit_stream_end("interrupted");
+                                out.outcome = PumpOutcome::Interrupted;
+                                return out;
+                            }
                             emit_stream_end("turn_settled");
                             out.outcome = PumpOutcome::Settled { status, error };
                             return out;

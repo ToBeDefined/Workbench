@@ -175,8 +175,42 @@ impl Store {
         );
     }
 
+    fn draft_repo_target_params(&self) -> Option<Value> {
+        let tid = self.selected_id.get();
+        if !tid.trim().is_empty() {
+            return Some(json!({ "taskId": tid }));
+        }
+        let ledger_cwd = self.ledger.get().task.effective_cwd;
+        if !ledger_cwd.trim().is_empty() {
+            return Some(json!({ "cwd": ledger_cwd }));
+        }
+        let cwd = self.launch_cwd.get();
+        if !cwd.trim().is_empty() {
+            return Some(json!({ "cwd": cwd }));
+        }
+        None
+    }
+
+    pub fn open_draft_pr_modal_from_local(&self) {
+        self.mr_draft_result.set(String::new());
+        self.mr_draft_step_status.set(String::new());
+        self.mr_draft_url.set(String::new());
+        let task_title = self.ledger.get().task.title.trim().to_string();
+        if self.mr_draft_title.get().trim().is_empty() && !task_title.is_empty() {
+            self.mr_draft_title.set(format!("Draft: {task_title}"));
+        }
+        if self.mr_draft_commit_msg.get().trim().is_empty() && !task_title.is_empty() {
+            self.mr_draft_commit_msg.set(task_title);
+        }
+        self.mr_draft_open.set(true);
+        self.refresh_draft_branch_info(None);
+    }
+
     pub fn open_draft_mr(&self) {
         self.mr_draft_result.set(String::new());
+        self.mr_draft_step_status.set(String::new());
+        self.mr_draft_url.set(String::new());
+        self.mr_draft_provider.set("gitlab".to_string());
         if self.mr_draft_source.get().is_empty()
             && let Some(sel) = self
                 .mr_list
@@ -186,40 +220,294 @@ impl Store {
         {
             self.mr_draft_source.set(sel.source_branch);
         }
+        self.mr_draft_do_commit.set(false);
+        self.mr_draft_do_push.set(false);
         self.mr_draft_open.set(true);
+        if self.draft_repo_target_params().is_some() {
+            self.refresh_draft_branch_info(Some("gitlab"));
+        }
+    }
+
+    pub fn refresh_draft_branch_info(&self, fallback_provider: Option<&str>) {
+        let Some(params) = self.draft_repo_target_params() else {
+            self.mr_draft_branch_loading.set(false);
+            return;
+        };
+        let fallback = fallback_provider.map(str::to_string);
+        self.mr_draft_branch_loading.set(true);
+        self.rpc_silent::<RepoBranchInfo, _>("repo.branchInfo", params, 15, move |st, res| {
+            st.mr_draft_branch_loading.set(false);
+            match res {
+                Ok(info) => {
+                    st.mr_draft_detached.set(info.detached);
+                    st.mr_draft_dirty_count.set(info.dirty_count);
+                    st.mr_draft_ahead.set(info.ahead);
+                    st.mr_draft_behind.set(info.behind);
+                    st.mr_draft_remote_url
+                        .set(info.remote_url.unwrap_or_default());
+
+                    let provider = if info.provider == "github" || info.provider == "gitlab" {
+                        info.provider
+                    } else {
+                        fallback.unwrap_or_else(|| "github".to_string())
+                    };
+                    st.mr_draft_provider.set(provider.clone());
+
+                    if !info.default_target_branch.trim().is_empty() {
+                        st.mr_draft_target.set(info.default_target_branch);
+                    }
+                    if let Some(src) = info
+                        .branch
+                        .filter(|b| !b.trim().is_empty())
+                        .or_else(|| info.suggested_branch.filter(|b| !b.trim().is_empty()))
+                    {
+                        st.mr_draft_source.set(src);
+                    }
+                    if provider == "gitlab"
+                        && st.mr_project_id.get().trim().is_empty()
+                        && let Some(slug) = info.repo_slug.filter(|s| !s.trim().is_empty())
+                    {
+                        st.mr_project_id.set(slug);
+                    }
+                    st.mr_draft_do_commit.set(info.dirty_count > 0);
+                    st.mr_draft_do_push
+                        .set(info.dirty_count > 0 || info.ahead > 0 || info.detached);
+                }
+                Err(e) => {
+                    st.mr_draft_step_status
+                        .set(format!("分支检测失败（可手动填写）: {e}"));
+                }
+            }
+        });
     }
 
     pub fn create_draft_mr(&self) {
         if self.mr_draft_busy.get() {
             return;
         }
-        let pid = self.mr_project_id.get().trim().to_string();
+        let provider = self.mr_draft_provider.get();
         let sb = self.mr_draft_source.get().trim().to_string();
-        if pid.is_empty() || sb.is_empty() {
+        let tb = self.mr_draft_target.get().trim().to_string();
+        let title_raw = self.mr_draft_title.get().trim().to_string();
+        let desc = self.mr_draft_desc.get();
+        let commit_msg = self.mr_draft_commit_msg.get().trim().to_string();
+        let detached = self.mr_draft_detached.get();
+        let dirty_count = self.mr_draft_dirty_count.get();
+        let need_commit = self.mr_draft_do_commit.get() && (dirty_count > 0 || detached);
+        let need_push = self.mr_draft_do_push.get();
+
+        if sb.is_empty() {
             self.mr_draft_result
-                .set("项目 ID 与源分支不能为空".to_string());
+                .set("创建失败: 源分支不能为空".to_string());
             return;
         }
-        self.mr_draft_busy.set(true);
-        let p = json!({
-            "projectId": pid,
-            "sourceBranch": sb,
-            "targetBranch": self.mr_draft_target.get(),
-            "title": self.mr_draft_title.get(),
-            "description": self.mr_draft_desc.get(),
-        });
-        self.rpc_silent::<Value, _>("gitlab.createDraftMr", p, 40, |st, res| {
-            st.mr_draft_busy.set(false);
-            match res {
-                Ok(v) => {
-                    let iid = v.get("iid").and_then(Value::as_i64).unwrap_or(0);
-                    let url = v.get("webUrl").and_then(Value::as_str).unwrap_or("");
-                    st.mr_draft_result
-                        .set(format!("已创建 Draft MR !{iid}  {url}"));
-                    st.load_gitlab_mrs();
-                }
-                Err(e) => st.mr_draft_result.set(format!("创建失败: {e}")),
+        let target = if tb.is_empty() {
+            "main".to_string()
+        } else {
+            tb
+        };
+        let title = if title_raw.is_empty() {
+            if !commit_msg.is_empty() {
+                format!("Draft: {commit_msg}")
+            } else {
+                format!("Draft: {sb}")
             }
-        });
+        } else {
+            title_raw
+        };
+        if need_commit && commit_msg.is_empty() {
+            self.mr_draft_result
+                .set("创建失败: 请填写提交信息 Commit Message".to_string());
+            return;
+        }
+        let pid = self.mr_project_id.get().trim().to_string();
+        if provider == "gitlab" && pid.is_empty() {
+            self.mr_draft_result
+                .set("创建失败: GitLab 项目 ID 不能为空".to_string());
+            return;
+        }
+        let repo_target = self.draft_repo_target_params();
+        if (need_commit || need_push || provider == "github") && repo_target.is_none() {
+            self.mr_draft_result
+                .set("创建失败: 请先选择任务或设置本地工程目录".to_string());
+            return;
+        }
+
+        self.mr_draft_busy.set(true);
+        self.mr_draft_result.set(String::new());
+        self.mr_draft_url.set(String::new());
+
+        if need_commit {
+            let mut p = repo_target.clone().unwrap_or_else(|| json!({}));
+            p["message"] = json!(commit_msg);
+            p["stageAll"] = json!(true);
+            if detached {
+                p["branch"] = json!(sb);
+            }
+            self.mr_draft_step_status
+                .set("步骤 1/3：正在提交本地改动…".to_string());
+            let sb_next = sb.clone();
+            let target_next = target.clone();
+            let title_next = title.clone();
+            let desc_next = desc.clone();
+            let provider_next = provider.clone();
+            let pid_next = pid.clone();
+            let repo_next = repo_target.clone();
+            self.rpc_silent::<Value, _>("repo.commit", p, 35, move |st, res| match res {
+                Ok(v) => {
+                    let committed_branch = v
+                        .get("branch")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&sb_next)
+                        .to_string();
+                    st.mr_draft_detached.set(false);
+                    st.mr_draft_dirty_count.set(0);
+                    st.mr_draft_source.set(committed_branch.clone());
+                    st.load_diff();
+                    st.deliver_push_and_create_pr(
+                        repo_next,
+                        provider_next,
+                        pid_next,
+                        committed_branch,
+                        target_next,
+                        title_next,
+                        desc_next,
+                        need_push,
+                    );
+                }
+                Err(e) => {
+                    st.mr_draft_busy.set(false);
+                    st.mr_draft_step_status
+                        .set("步骤 1/3 失败（提交改动）".to_string());
+                    st.mr_draft_result.set(format!("创建失败: 提交失败: {e}"));
+                }
+            });
+        } else {
+            self.deliver_push_and_create_pr(
+                repo_target,
+                provider,
+                pid,
+                sb,
+                target,
+                title,
+                desc,
+                need_push,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_push_and_create_pr(
+        &self,
+        repo_target: Option<Value>,
+        provider: String,
+        pid: String,
+        sb: String,
+        target: String,
+        title: String,
+        desc: String,
+        need_push: bool,
+    ) {
+        if need_push {
+            let mut p = repo_target.clone().unwrap_or_else(|| json!({}));
+            p["remote"] = json!("origin");
+            p["branch"] = json!(sb);
+            self.mr_draft_step_status
+                .set(format!("步骤 2/3：正在推送分支 {sb} 到 origin…"));
+            let repo_next = repo_target.clone();
+            let sb_next = sb.clone();
+            self.rpc_silent::<Value, _>("repo.push", p, 65, move |st, res| match res {
+                Ok(_) => {
+                    st.deliver_create_remote_draft(
+                        repo_next, provider, pid, sb_next, target, title, desc,
+                    );
+                }
+                Err(e) => {
+                    st.mr_draft_busy.set(false);
+                    st.mr_draft_step_status
+                        .set("步骤 2/3 失败（推送分支）".to_string());
+                    st.mr_draft_result.set(format!("创建失败: 推送失败: {e}"));
+                }
+            });
+        } else {
+            self.deliver_create_remote_draft(repo_target, provider, pid, sb, target, title, desc);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_create_remote_draft(
+        &self,
+        repo_target: Option<Value>,
+        provider: String,
+        pid: String,
+        sb: String,
+        target: String,
+        title: String,
+        desc: String,
+    ) {
+        if provider == "github" {
+            let mut p = repo_target.unwrap_or_else(|| json!({}));
+            p["sourceBranch"] = json!(sb);
+            p["targetBranch"] = json!(target);
+            p["title"] = json!(title);
+            p["body"] = json!(desc);
+            self.mr_draft_step_status
+                .set("步骤 3/3：正在通过 gh CLI 创建 GitHub Draft PR…".to_string());
+            self.rpc_silent::<Value, _>("github.createDraftPr", p, 65, |st, res| {
+                st.mr_draft_busy.set(false);
+                match res {
+                    Ok(v) => {
+                        let num = v.get("number").and_then(Value::as_i64);
+                        let url = v.get("url").and_then(Value::as_str).unwrap_or("");
+                        st.mr_draft_url.set(url.to_string());
+                        st.mr_draft_step_status
+                            .set("✓ 已完成：GitHub Draft PR 创建成功".to_string());
+                        let label = match num {
+                            Some(n) => format!("已创建 GitHub Draft PR #{n}  {url}"),
+                            None => format!("已创建 GitHub Draft PR  {url}"),
+                        };
+                        st.mr_draft_result.set(label.clone());
+                        st.set_notice(label, "ok");
+                    }
+                    Err(e) => {
+                        st.mr_draft_step_status
+                            .set("步骤 3/3 失败（创建 GitHub Draft PR）".to_string());
+                        st.mr_draft_result.set(format!("创建失败: {e}"));
+                    }
+                }
+            });
+        } else {
+            let p = json!({
+                "projectId": pid,
+                "sourceBranch": sb,
+                "targetBranch": target,
+                "title": title,
+                "description": desc,
+            });
+            self.mr_draft_step_status
+                .set("步骤 3/3：正在创建 GitLab Draft MR…".to_string());
+            self.rpc_silent::<Value, _>("gitlab.createDraftMr", p, 45, |st, res| {
+                st.mr_draft_busy.set(false);
+                match res {
+                    Ok(v) => {
+                        let iid = v.get("iid").and_then(Value::as_i64).unwrap_or(0);
+                        let url = v.get("webUrl").and_then(Value::as_str).unwrap_or("");
+                        st.mr_draft_url.set(url.to_string());
+                        st.mr_draft_step_status
+                            .set("✓ 已完成：GitLab Draft MR 创建成功".to_string());
+                        let label = format!("已创建 Draft MR !{iid}  {url}");
+                        st.mr_draft_result.set(label.clone());
+                        st.set_notice(label, "ok");
+                        st.load_gitlab_mrs();
+                    }
+                    Err(e) => {
+                        st.mr_draft_step_status
+                            .set("步骤 3/3 失败（创建 GitLab Draft MR）".to_string());
+                        st.mr_draft_result.set(format!("创建失败: {e}"));
+                    }
+                }
+            });
+        }
     }
 }

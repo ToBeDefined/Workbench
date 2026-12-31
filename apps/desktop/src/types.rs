@@ -121,6 +121,8 @@ pub struct TaskSummary {
     pub max_attempts: i64,
     #[serde(default)]
     pub updated_at: i64,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
     #[serde(default, deserialize_with = "nd")]
     pub cwd: String,
     #[serde(default, deserialize_with = "nd")]
@@ -194,6 +196,8 @@ pub struct TaskRecord {
     pub thread_id: Option<String>,
     #[serde(default)]
     pub pool_slot_id: Option<String>,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
@@ -990,6 +994,39 @@ pub struct SystemHealth {
     pub socket_path: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoBranchInfo {
+    #[serde(default)]
+    pub is_git_repo: bool,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub detached: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub default_target_branch: String,
+    #[serde(default)]
+    pub dirty_count: i64,
+    #[serde(default)]
+    pub staged_count: i64,
+    #[serde(default)]
+    pub unstaged_count: i64,
+    #[serde(default)]
+    pub ahead: i64,
+    #[serde(default)]
+    pub behind: i64,
+    #[serde(default)]
+    pub remote_name: Option<String>,
+    #[serde(default)]
+    pub remote_url: Option<String>,
+    #[serde(default, deserialize_with = "nd")]
+    pub provider: String,
+    #[serde(default)]
+    pub repo_slug: Option<String>,
+    #[serde(default)]
+    pub suggested_branch: Option<String>,
+}
+
 pub fn status_label_zh(status: &str) -> String {
     match status {
         "running" => "运行中",
@@ -1005,6 +1042,7 @@ pub fn status_label_zh(status: &str) -> String {
         "skipped" => "已跳过",
         "queued_lease" => "排队等锁",
         "stagnated" => "已停滞",
+        "budget_exhausted" => "预算耗尽",
         "busy" | "leased" => "占用中",
         "idle" | "free" => "空闲",
         "" => "未知",
@@ -1016,7 +1054,8 @@ pub fn status_label_zh(status: &str) -> String {
 pub fn status_tone(status: &str) -> &'static str {
     match status {
         "running" | "verifying" | "repairing" | "busy" => "accent",
-        "waiting_gate" | "queued" | "pending" | "queued_lease" | "paused" | "stagnated" => "warn",
+        "waiting_gate" | "queued" | "pending" | "queued_lease" | "paused" | "stagnated"
+        | "budget_exhausted" => "warn",
         "done" | "succeeded" | "passed" | "completed" | "idle" | "free" => "ok",
         "failed" | "error" | "cancelled" | "canceled" => "bad",
         "skipped" => "muted",
@@ -1028,7 +1067,7 @@ pub fn task_matches_filter(status: &str, filter: &str) -> bool {
     match filter {
         "active" => matches!(
             status,
-            "running" | "repairing" | "verifying" | "waiting_gate" | "ready"
+            "running" | "repairing" | "verifying" | "waiting_gate" | "ready" | "queued_lease"
         ),
         "gates" | "waiting_gate" => status == "waiting_gate",
         "done" => matches!(status, "done" | "succeeded" | "completed"),

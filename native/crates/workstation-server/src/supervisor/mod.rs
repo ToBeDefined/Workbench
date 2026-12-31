@@ -23,6 +23,7 @@ pub struct RuntimeFlags {
     pub loop_running: AtomicBool,
     pub cancel_requested: AtomicBool,
     pub interrupt_requested: AtomicBool,
+    pub pause_requested: AtomicBool,
     pub rewind_requested: AtomicBool,
 }
 
@@ -131,6 +132,7 @@ impl Supervisor {
                 loop_running: AtomicBool::new(false),
                 cancel_requested: AtomicBool::new(false),
                 interrupt_requested: AtomicBool::new(false),
+                pause_requested: AtomicBool::new(false),
                 rewind_requested: AtomicBool::new(false),
             }),
             driver: Mutex::new(None),

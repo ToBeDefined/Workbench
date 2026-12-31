@@ -14,6 +14,7 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
         wf_node_modal(st.clone()),
         wf_remove_modal(st.clone()),
         rewind_confirm_modal(st.clone()),
+        cancel_confirm_modal(st.clone()),
     ];
     out.extend(super::studio_modals::studio_modals_for_window(
         st.clone(),
@@ -520,21 +521,249 @@ fn draft_mr_modal(st: Store) -> AnyElement {
     k::modal_card(
         st.mr_draft_open,
         "modal-draft-mr",
-        580.0,
-        600.0,
+        620.0,
+        740.0,
         move || st_dismiss.mr_draft_open.set(false),
         move || {
             let st_c = st.clone();
             let st_cancel = st.clone();
             let st_go = st.clone();
+            let st_go_lbl = st.clone();
+            let st_go_op = st.clone();
             let st_res = st.clone();
             let st_col = st.clone();
+            let st_step = st.clone();
+            let st_step_col = st.clone();
+            let st_prov = st.clone();
+            let st_prov_gl = st.clone();
+            let st_gl_pid = st.clone();
+            let st_info = st.clone();
+            let st_ref = st.clone();
+            let st_cmt_lbl = st.clone();
+            let st_cmt_bg = st.clone();
+            let st_cmt_set = st.clone();
+            let st_cmt_cond = st.clone();
+            let st_cmt_msg = st.clone();
+            let st_push_lbl = st.clone();
+            let st_push_bg = st.clone();
+            let st_push_set = st.clone();
+            let st_det_hint = st.clone();
+
+            let fields = view()
+                .flex_col()
+                .gap(px(11.0))
+                .p(px(20.0))
+                .child(
+                    k::well()
+                        .w_full()
+                        .px(px(12.0))
+                        .py(px(9.0))
+                        .child(
+                            text(move || {
+                                if st_info.mr_draft_branch_loading.get() {
+                                    return k::sh("正在检测本地 Git 分支与远端仓库…");
+                                }
+                                let det = st_info.mr_draft_detached.get();
+                                let dirty = st_info.mr_draft_dirty_count.get();
+                                let ahead = st_info.mr_draft_ahead.get();
+                                let behind = st_info.mr_draft_behind.get();
+                                let rem = st_info.mr_draft_remote_url.get();
+                                let head_txt = if det {
+                                    "Detached HEAD（提交时自动切新分支）"
+                                } else {
+                                    "已关联分支"
+                                };
+                                let rem_txt = if rem.is_empty() {
+                                    "未检测到 origin"
+                                } else {
+                                    rem.as_str()
+                                };
+                                k::sh(format!(
+                                    "{head_txt} · 未提交 {dirty} 文件 · ↑{ahead} ↓{behind} · {rem_txt}"
+                                ))
+                            })
+                            .text_size(px(11.0))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::text_sec())
+                            .number_of_lines(2),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(10.0))
+                        .child(
+                            view().flex_1().child(k::labeled_text_field_with(
+                                "源分支 Source Branch",
+                                st.mr_draft_source,
+                                "workstation/my-feature",
+                                "input-mr-source",
+                                false,
+                                34.0,
+                                |i| i.auto_focus(true),
+                            )),
+                        )
+                        .child(
+                            view().flex_1().child(k::labeled_text_field(
+                                "目标分支 Target Branch",
+                                st.mr_draft_target,
+                                "main",
+                                "input-mr-target",
+                                false,
+                                34.0,
+                            )),
+                        ),
+                )
+                .child(when(
+                    move || st_det_hint.mr_draft_detached.get(),
+                    || {
+                        k::text_label(
+                            "当前处于 Detached Worktree，提交时将基于上方源分支名自动创建分支（绝不污染 worktree）",
+                            11.0,
+                            t::warn(),
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(option_row(
+                    "目标平台",
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(k::select_pills(
+                            &[("github", "GitHub (gh CLI)"), ("gitlab", "GitLab")],
+                            st.mr_draft_provider,
+                            move |v| st_prov.mr_draft_provider.set(v),
+                            "draft-provider-",
+                        ))
+                        .child(k::btn_small(
+                            "重新检测",
+                            k::BtnKind::Ghost,
+                            "btn-refresh-branch-info",
+                            move || st_ref.refresh_draft_branch_info(None),
+                        )),
+                ))
+                .child(when(
+                    move || st_prov_gl.mr_draft_provider.get() == "gitlab",
+                    move || {
+                        k::labeled_text_field(
+                            "GitLab 项目 ID 或路径 (group/repo)",
+                            st_gl_pid.mr_project_id,
+                            "例如 12345 或 org/project",
+                            "input-mr-project-modal",
+                            false,
+                            34.0,
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(k::toggle_btn(
+                            move || {
+                                let dirty = st_cmt_lbl.mr_draft_dirty_count.get();
+                                if st_cmt_lbl.mr_draft_do_commit.get() {
+                                    k::sh(format!("✓ 先提交改动 ({dirty})"))
+                                } else {
+                                    k::sh(format!("先提交改动 ({dirty})"))
+                                }
+                            },
+                            move || st_cmt_bg.mr_draft_do_commit.get(),
+                            "toggle-draft-commit",
+                            move || {
+                                let v = st_cmt_set.mr_draft_do_commit.get();
+                                st_cmt_set.mr_draft_do_commit.set(!v);
+                            },
+                        ))
+                        .child(k::toggle_btn(
+                            move || {
+                                if st_push_lbl.mr_draft_do_push.get() {
+                                    k::sh("✓ 推送到 origin (禁止 force)")
+                                } else {
+                                    k::sh("推送到 origin (禁止 force)")
+                                }
+                            },
+                            move || st_push_bg.mr_draft_do_push.get(),
+                            "toggle-draft-push",
+                            move || {
+                                let v = st_push_set.mr_draft_do_push.get();
+                                st_push_set.mr_draft_do_push.set(!v);
+                            },
+                        )),
+                )
+                .child(when(
+                    move || {
+                        st_cmt_cond.mr_draft_do_commit.get()
+                            && (st_cmt_cond.mr_draft_dirty_count.get() > 0
+                                || st_cmt_cond.mr_draft_detached.get())
+                    },
+                    move || {
+                        k::labeled_text_field(
+                            "提交信息 Commit Message",
+                            st_cmt_msg.mr_draft_commit_msg,
+                            "feat: describe your changes",
+                            "input-mr-commit-msg",
+                            false,
+                            34.0,
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(k::labeled_text_field(
+                    "Draft PR / MR 标题",
+                    st.mr_draft_title,
+                    "Draft: 优化结算重试逻辑",
+                    "input-mr-title",
+                    false,
+                    34.0,
+                ))
+                .child(k::labeled_text_field(
+                    "描述",
+                    st.mr_draft_desc,
+                    "变更说明、验证证据与影响面…",
+                    "input-mr-desc",
+                    true,
+                    82.0,
+                ))
+                .child(
+                    text(move || k::sh(st_step.mr_draft_step_status.get()))
+                        .text_size(px(11.2))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || {
+                            let s = st_step_col.mr_draft_step_status.get();
+                            if s.contains("失败") {
+                                t::bad()
+                            } else if s.starts_with('✓') {
+                                t::ok()
+                            } else {
+                                t::accent_soft()
+                            }
+                        }),
+                )
+                .child(
+                    text(move || k::sh(st_res.mr_draft_result.get()))
+                        .text_size(px(11.5))
+                        .text_color(move || {
+                            if st_col.mr_draft_result.get().starts_with("创建失败") {
+                                t::bad()
+                            } else {
+                                t::ok()
+                            }
+                        })
+                        .select_text(),
+                );
+
             view()
                 .flex_col()
-                .h(px(480.0))
+                .h(px(660.0))
                 .child(k::modal_header(
-                    "创建 Draft MR",
-                    "基于当前 GitLab 项目与源/目标分支创建合并请求草稿",
+                    "交付变更 · 创建 Draft PR / MR",
+                    "安全提交、无强推推送分支，并仅创建 Draft PR/MR（绝不自动合并）",
                     move || {
                         st_c.mr_draft_open.set(false);
                     },
@@ -542,75 +771,81 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                 ))
                 .child(
                     view()
-                        .flex_col()
-                        .gap(px(11.0))
-                        .p(px(20.0))
-                        .child(k::labeled_text_field_with(
-                            "源分支 Source Branch",
-                            st.mr_draft_source,
-                            "feature/my-branch",
-                            "input-mr-source",
-                            false,
-                            34.0,
-                            |i| i.auto_focus(true),
+                        .flex_1()
+                        .h_full()
+                        .child(scroll().w_full().h_full().child(fields)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .px(px(20.0))
+                        .py(px(14.0))
+                        .border_t(px(1.0))
+                        .border_color(t::border())
+                        .child(k::btn_small(
+                            "关闭",
+                            k::BtnKind::Secondary,
+                            "btn-close-draft-mr-2",
+                            move || {
+                                st_cancel.mr_draft_open.set(false);
+                            },
                         ))
-                        .child(k::labeled_text_field(
-                            "目标分支 Target Branch",
-                            st.mr_draft_target,
-                            "main",
-                            "input-mr-target",
-                            false,
-                            34.0,
+                        .child(when(
+                            {
+                                let st_p = st_go_lbl.clone();
+                                move || st_p.mr_draft_provider.get() == "github"
+                            },
+                            {
+                                let st_click = st_go.clone();
+                                let st_op = st_go_op.clone();
+                                move || {
+                                    let st_click2 = st_click.clone();
+                                    let st_op2 = st_op.clone();
+                                    k::btn(
+                                        "创建 GitHub Draft PR",
+                                        k::BtnKind::Primary,
+                                        "btn-create-draft-mr",
+                                        move || {
+                                            st_click2.create_draft_mr();
+                                        },
+                                    )
+                                    .opacity(move || {
+                                        if st_op2.mr_draft_busy.get() {
+                                            0.55_f32
+                                        } else {
+                                            1.0_f32
+                                        }
+                                    })
+                                    .into_element()
+                                }
+                            },
                         ))
-                        .child(k::labeled_text_field(
-                            "标题",
-                            st.mr_draft_title,
-                            "Draft: 优化结算重试逻辑",
-                            "input-mr-title",
-                            false,
-                            34.0,
-                        ))
-                        .child(k::labeled_text_field(
-                            "描述",
-                            st.mr_draft_desc,
-                            "变更说明、验证证据与影响面…",
-                            "input-mr-desc",
-                            true,
-                            90.0,
-                        ))
-                        .child(
-                            text(move || k::sh(st_res.mr_draft_result.get()))
-                                .text_size(px(11.5))
-                                .text_color(move || {
-                                    if st_col.mr_draft_result.get().starts_with("创建失败") {
-                                        t::bad()
-                                    } else {
-                                        t::ok()
-                                    }
-                                }),
-                        )
-                        .child(
-                            view()
-                                .flex_row()
-                                .justify_end()
-                                .gap(px(8.0))
-                                .child(k::btn_small(
-                                    "关闭",
-                                    k::BtnKind::Secondary,
-                                    "btn-close-draft-mr-2",
-                                    move || {
-                                        st_cancel.mr_draft_open.set(false);
-                                    },
-                                ))
-                                .child(k::btn(
+                        .child(when(
+                            move || st_go_lbl.mr_draft_provider.get() != "github",
+                            move || {
+                                let st_click = st_go.clone();
+                                let st_op = st_go_op.clone();
+                                k::btn(
                                     "创建 Draft MR",
                                     k::BtnKind::Primary,
                                     "btn-create-draft-mr",
                                     move || {
-                                        st_go.create_draft_mr();
+                                        st_click.create_draft_mr();
                                     },
-                                )),
-                        ),
+                                )
+                                .opacity(move || {
+                                    if st_op.mr_draft_busy.get() {
+                                        0.55_f32
+                                    } else {
+                                        1.0_f32
+                                    }
+                                })
+                                .into_element()
+                            },
+                        )),
                 )
                 .into_element()
         },
@@ -1093,6 +1328,84 @@ fn rewind_confirm_modal(st: Store) -> AnyElement {
                     ),
             )
             .into_element()
+        },
+    )
+}
+
+fn cancel_confirm_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
+    k::modal_card(
+        st.cancel_modal_open,
+        "modal-cancel-confirm",
+        480.0,
+        320.0,
+        move || st_dismiss.dismiss_cancel_modal(),
+        move || {
+            let st_x = st.clone();
+            let st_cancel = st.clone();
+            let st_confirm = st.clone();
+            let st_title = st.clone();
+            view()
+                .flex_col()
+                .child(k::modal_header(
+                    "确认取消任务",
+                    "此操作将结束当前任务运行并释放租约",
+                    move || st_x.dismiss_cancel_modal(),
+                    "btn-cancel-confirm-x",
+                ))
+                .child(
+                    view()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .p(px(20.0))
+                        .child(
+                            text(move || {
+                                let title = st_title.cancel_target_title.get();
+                                k::sh(format!("目标任务：{}", if title.is_empty() { "当前任务" } else { &title }))
+                            })
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t::text()),
+                        )
+                        .child(k::text_label(
+                            "取消任务将立即停止当前运行、关闭待审批门禁，并释放占用的工作区与设备租约。",
+                            12.0,
+                            t::text_sec(),
+                        ))
+                        .child(k::text_label(
+                            "如果只是想暂时停下或纠偏，建议优先使用「停止本轮」或「暂停」，按 Esc 可关闭此窗口。",
+                            11.5,
+                            t::text_muted(),
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .px(px(20.0))
+                        .py(px(14.0))
+                        .border_t(px(1.0))
+                        .border_color(t::border())
+                        .child(k::btn(
+                            "返回",
+                            k::BtnKind::Secondary,
+                            "btn-dismiss-cancel-task",
+                            move || {
+                                st_cancel.dismiss_cancel_modal();
+                            },
+                        ))
+                        .child(k::btn(
+                            "确认取消任务",
+                            k::BtnKind::Danger,
+                            "btn-confirm-cancel-task",
+                            move || {
+                                st_confirm.confirm_cancel_task();
+                            },
+                        )),
+                )
+                .into_element()
         },
     )
 }

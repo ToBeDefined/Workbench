@@ -197,7 +197,7 @@ pub async fn run_mobile_verify_with_policy(
         if platform == "ios" {
             if let Some(ap) = spec.app_path.as_deref().filter(|p| !p.is_empty()) {
                 if bundle_id.is_empty() {
-                    bundle_id = read_ios_bundle_id(Path::new(ap)).unwrap_or_default();
+                    bundle_id = read_ios_bundle_id(Path::new(ap)).await.unwrap_or_default();
                 }
                 let (c, _, e, _) = run_tool(
                     &sess.tools.xcrun_bin(),

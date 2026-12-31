@@ -1,8 +1,9 @@
 use aho_corasick::AhoCorasick;
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -193,49 +194,122 @@ fn re_exception_class() -> &'static Regex {
     R.get_or_init(|| Regex::new(r"(?:[A-Za-z_$][A-Za-z0-9_$]*\.)*[A-Za-z_$][A-Za-z0-9_$]*(?:Exception|Error|Throwable)\b").unwrap())
 }
 
+const NORM_PATTERNS: [&str; 12] = [
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?",
+    r"\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b",
+    r#"(?:/private)?/var/folders/[^\s:'")]+"#,
+    r#"/tmp/[^\s:'")]+"#,
+    r"file://",
+    r#"/Users/[^/\s'"]+|/home/[^/\s'"]+"#,
+    r"(\.[A-Za-z]{1,8})[:(]\d+(?::\d+)?\)?",
+    r"(?i)\bline\s+\d+\b",
+    r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    r"(?i)0x[0-9a-f]{4,}",
+    r"(?i)\b[0-9a-f]{16,}\b",
+    r"\s+",
+];
+
+const NORM_REPS: [&str; 12] = [
+    "<TS>",
+    "<TIME>",
+    "<TMP>",
+    "<TMP>",
+    "",
+    "<HOME>",
+    "${1}:<LINE>",
+    "line <LINE>",
+    "<UUID>",
+    "<HEX>",
+    "<HEX>",
+    " ",
+];
+
+const MAX_ROOT_CAUSE_GROUPS: usize = 512;
+
+fn norm_regex_set() -> &'static RegexSet {
+    static SET: OnceLock<RegexSet> = OnceLock::new();
+    SET.get_or_init(|| RegexSet::new(NORM_PATTERNS).expect("norm regex set"))
+}
+
 fn norm_res() -> &'static Vec<Regex> {
     static RS: OnceLock<Vec<Regex>> = OnceLock::new();
     RS.get_or_init(|| {
-        [
-            r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?",
-            r"\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b",
-            r#"(?:/private)?/var/folders/[^\s:'")]+"#,
-            r#"/tmp/[^\s:'")]+"#,
-            r"file://",
-            r#"/Users/[^/\s'"]+|/home/[^/\s'"]+"#,
-            r"(\.[A-Za-z]{1,8})[:(]\d+(?::\d+)?\)?",
-            r"(?i)\bline\s+\d+\b",
-            r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-            r"(?i)0x[0-9a-f]{4,}",
-            r"(?i)\b[0-9a-f]{16,}\b",
-            r"\s+",
-        ]
-        .into_iter()
-        .map(|p| Regex::new(p).unwrap())
-        .collect()
+        NORM_PATTERNS
+            .into_iter()
+            .map(|p| Regex::new(p).unwrap())
+            .collect()
     })
 }
 
-pub fn normalize_log_line_for_signature(line: &str) -> String {
-    let mut s = line.to_string();
-    let reps = [
-        "<TS>",
-        "<TIME>",
-        "<TMP>",
-        "<TMP>",
-        "",
-        "<HOME>",
-        "${1}:<LINE>",
-        "line <LINE>",
-        "<UUID>",
-        "<HEX>",
-        "<HEX>",
-        " ",
-    ];
-    for (re, rep) in norm_res().iter().zip(reps.iter()) {
-        s = re.replace_all(&s, *rep).into_owned();
+fn needs_whitespace_collapse(s: &str) -> bool {
+    let mut prev_space = false;
+    for ch in s.chars() {
+        if ch == ' ' {
+            if prev_space {
+                return true;
+            }
+            prev_space = true;
+        } else if ch.is_whitespace() {
+            return true;
+        } else {
+            prev_space = false;
+        }
     }
-    s.trim().to_lowercase()
+    false
+}
+
+fn is_ascii_lowercase_only(s: &str) -> bool {
+    s.is_ascii() && s.bytes().all(|b| !b.is_ascii_uppercase())
+}
+
+pub(crate) fn normalize_log_line_cow(line: &str) -> Cow<'_, str> {
+    let matches = norm_regex_set().matches(line);
+    if !matches.matched_any() {
+        let trimmed = line.trim();
+        return if is_ascii_lowercase_only(trimmed) {
+            Cow::Borrowed(trimmed)
+        } else {
+            Cow::Owned(trimmed.to_lowercase())
+        };
+    }
+
+    let mut work: Cow<'_, str> = Cow::Borrowed(line);
+    let res = norm_res();
+    for idx in matches.iter() {
+        if idx == 11 && !needs_whitespace_collapse(&work) {
+            continue;
+        }
+        if let Cow::Owned(owned) = res[idx].replace_all(&work, NORM_REPS[idx]) {
+            work = Cow::Owned(owned);
+        }
+    }
+
+    match work {
+        Cow::Borrowed(b) => {
+            let trimmed = b.trim();
+            if is_ascii_lowercase_only(trimmed) {
+                Cow::Borrowed(trimmed)
+            } else {
+                Cow::Owned(trimmed.to_lowercase())
+            }
+        }
+        Cow::Owned(owned) => {
+            let trimmed = owned.trim();
+            if is_ascii_lowercase_only(trimmed) {
+                if trimmed.len() == owned.len() {
+                    Cow::Owned(owned)
+                } else {
+                    Cow::Owned(trimmed.to_string())
+                }
+            } else {
+                Cow::Owned(trimmed.to_lowercase())
+            }
+        }
+    }
+}
+
+pub fn normalize_log_line_for_signature(line: &str) -> String {
+    normalize_log_line_cow(line).into_owned()
 }
 
 fn extract_code(message: &str) -> Option<String> {
@@ -339,312 +413,502 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
-pub fn digest_reader<R: BufRead>(mut reader: R, limits: DigestLimits) -> LogDigestResult {
-    let mut diagnostics: Vec<LogDiagnostic> = Vec::new();
-    let mut failures: Vec<LogFailure> = Vec::new();
-    let mut extra_markers: Vec<String> = Vec::new();
-    let mut tail_ring: VecDeque<String> = VecDeque::with_capacity(limits.tail_lines.max(1));
-    let mut pre_error_ring: VecDeque<String> = VecDeque::with_capacity(limits.context_lines.max(1));
+fn push_ring_reuse(ring: &mut VecDeque<String>, cap: usize, line: &str) {
+    if cap == 0 {
+        return;
+    }
+    if ring.len() >= cap
+        && let Some(mut recycled) = ring.pop_front()
+    {
+        recycled.clear();
+        recycled.push_str(line);
+        ring.push_back(recycled);
+        return;
+    }
+    ring.push_back(line.to_string());
+}
 
-    let mut root_map: HashMap<String, usize> = HashMap::new();
-    let mut root_causes: Vec<RootCauseGroup> = Vec::new();
+pub struct LogDigestAccumulator {
+    limits: DigestLimits,
+    diagnostics: Vec<LogDiagnostic>,
+    failures: Vec<LogFailure>,
+    extra_markers: Vec<String>,
+    tail_ring: VecDeque<String>,
+    pre_error_ring: VecDeque<String>,
+    head_lines: Vec<String>,
+    root_map: HashMap<String, usize>,
+    root_causes: Vec<RootCauseGroup>,
+    total_lines: u64,
+    bytes_read: u64,
+    last_line_newline: bool,
+    error_count: u64,
+    warning_count: u64,
+    first_error_context: ErrorContextWindow,
+    first_error_captured: bool,
+    context_after_needed: usize,
+    exception_class: Option<String>,
+    top_stack_symbol: Option<String>,
+    io_error: Option<String>,
+    line_buf: Vec<u8>,
+}
 
-    let mut total_lines: u64 = 0;
-    let mut bytes_read: u64 = 0;
-    let mut last_line_newline = false;
-    let mut error_count: u64 = 0;
-    let mut warning_count: u64 = 0;
-    let mut first_error_context = ErrorContextWindow::default();
-    let mut first_error_captured = false;
-    let mut context_after_needed = limits.context_lines;
-    let mut exception_class: Option<String> = None;
-    let mut top_stack_symbol: Option<String> = None;
-    let mut io_error: Option<String> = None;
+impl LogDigestAccumulator {
+    pub fn new(limits: DigestLimits) -> Self {
+        let context_after_needed = limits.context_lines;
+        let tail_cap = limits.tail_lines.max(1);
+        let pre_cap = limits.context_lines.max(1);
+        Self {
+            limits,
+            diagnostics: Vec::new(),
+            failures: Vec::new(),
+            extra_markers: Vec::new(),
+            tail_ring: VecDeque::with_capacity(tail_cap),
+            pre_error_ring: VecDeque::with_capacity(pre_cap),
+            head_lines: Vec::with_capacity(context_after_needed),
+            root_map: HashMap::new(),
+            root_causes: Vec::new(),
+            total_lines: 0,
+            bytes_read: 0,
+            last_line_newline: false,
+            error_count: 0,
+            warning_count: 0,
+            first_error_context: ErrorContextWindow::default(),
+            first_error_captured: false,
+            context_after_needed,
+            exception_class: None,
+            top_stack_symbol: None,
+            io_error: None,
+            line_buf: Vec::with_capacity(4096),
+        }
+    }
 
-    let mut line_buf: Vec<u8> = Vec::with_capacity(4096);
+    pub fn feed_str(&mut self, text: &str) {
+        let cursor = io::Cursor::new(text.as_bytes());
+        self.feed_reader(cursor);
+    }
 
-    loop {
-        let (has_data, nl, consumed) =
-            match read_bounded_line(&mut reader, &mut line_buf, limits.max_line_bytes) {
+    pub fn feed_reader<R: BufRead>(&mut self, mut reader: R) {
+        loop {
+            let (has_data, nl, consumed) = match read_bounded_line(
+                &mut reader,
+                &mut self.line_buf,
+                self.limits.max_line_bytes,
+            ) {
                 Ok(r) => r,
                 Err(e) => {
-                    io_error = Some(e.to_string());
+                    self.io_error = Some(e.to_string());
                     break;
                 }
             };
-        if !has_data {
-            break;
-        }
-        bytes_read += consumed;
-        total_lines += 1;
-        last_line_newline = nl;
-
-        let raw_line = String::from_utf8_lossy(&line_buf).into_owned();
-        let line = raw_line.trim_end_matches('\r');
-        let trimmed = line.trim();
-
-        if context_after_needed > 0 && first_error_captured {
-            if first_error_context.after.len() < limits.context_lines {
-                first_error_context.after.push(line.to_string());
+            if !has_data {
+                break;
             }
-            context_after_needed -= 1;
-        }
+            self.bytes_read += consumed;
+            self.total_lines += 1;
+            self.last_line_newline = nl;
 
-        if !trimmed.is_empty() {
-            tail_ring.push_back(line.to_string());
-            if tail_ring.len() > limits.tail_lines {
-                tail_ring.pop_front();
-            }
-        }
+            let raw_line = String::from_utf8_lossy(&self.line_buf);
+            let line = raw_line.trim_end_matches('\r');
+            let trimmed = line.trim();
 
-        let mut was_first_error_line = false;
-
-        if !trimmed.is_empty() && is_interesting(line) {
-            let mut skip_failure_block = false;
-
-            // 1) Swift/Clang file:line:col diagnostic (TS m1).
-            if let Some(c) = re_m1().captures(line) {
-                skip_failure_block = true;
-                let file = c.get(1).map(|m| m.as_str()).unwrap_or("");
-                let ln = c
-                    .get(2)
-                    .and_then(|m| m.as_str().parse::<u64>().ok())
-                    .unwrap_or(1);
-                let sev_raw = c
-                    .get(4)
-                    .map(|m| m.as_str().to_lowercase())
-                    .unwrap_or_default();
-                let msg = c
-                    .get(5)
-                    .map(|m| m.as_str().trim())
-                    .unwrap_or("")
-                    .to_string();
-                let sev = if sev_raw == "error" {
-                    "error"
-                } else if sev_raw == "warning" {
-                    "warning"
-                } else {
-                    "info"
-                };
-                let code = extract_code(&msg);
-                if sev == "error" {
-                    error_count += 1;
-                    register_root_cause(&code, &msg, file, &mut root_map, &mut root_causes);
-                    if !first_error_captured {
-                        was_first_error_line = true;
-                        first_error_captured = true;
-                        first_error_context.before = pre_error_ring.iter().cloned().collect();
-                        first_error_context.line = line.to_string();
-                    }
-                } else if sev == "warning" {
-                    warning_count += 1;
-                }
-                if diagnostics.len() < limits.max_diagnostics {
-                    diagnostics.push(LogDiagnostic {
-                        severity: sev.to_string(),
-                        file: Some(file.to_string()),
-                        line: Some(ln),
-                        message: msg,
-                        code,
-                    });
-                }
+            if self.head_lines.len() < self.limits.context_lines {
+                self.head_lines.push(line.to_string());
             }
 
-            // 2) Kotlin `e: file://...` (TS mKotlin, continues to next line on match).
-            if !skip_failure_block && let Some(c) = re_mkotlin().captures(line) {
-                skip_failure_block = true;
-                let sev = if c
-                    .get(1)
-                    .map(|m| m.as_str().eq_ignore_ascii_case("e"))
-                    .unwrap_or(false)
-                {
-                    "error"
-                } else {
-                    "warning"
-                };
-                let file = c.get(2).map(|m| m.as_str()).unwrap_or("");
-                let ln = c
-                    .get(3)
-                    .and_then(|m| m.as_str().parse::<u64>().ok())
-                    .unwrap_or(1);
-                let msg = c
-                    .get(5)
-                    .map(|m| m.as_str().trim())
-                    .unwrap_or("")
-                    .to_string();
-                let code = extract_code(&msg);
-                if sev == "error" {
-                    error_count += 1;
-                    register_root_cause(&code, &msg, file, &mut root_map, &mut root_causes);
-                    if !first_error_captured {
-                        was_first_error_line = true;
-                        first_error_captured = true;
-                        first_error_context.before = pre_error_ring.iter().cloned().collect();
-                        first_error_context.line = line.to_string();
-                    }
-                } else {
-                    warning_count += 1;
+            if self.context_after_needed > 0 && self.first_error_captured {
+                if self.first_error_context.after.len() < self.limits.context_lines {
+                    self.first_error_context.after.push(line.to_string());
                 }
-                if diagnostics.len() < limits.max_diagnostics {
-                    diagnostics.push(LogDiagnostic {
-                        severity: sev.to_string(),
-                        file: Some(file.to_string()),
-                        line: Some(ln),
-                        message: msg,
-                        code,
-                    });
-                }
+                self.context_after_needed -= 1;
             }
 
-            // 3) Plain error (no continue in TS) + failure extraction (skipped only when TS continued).
-            if !skip_failure_block {
-                if let Some(c) = re_mplain().captures(line) {
-                    let msg = c
+            if !trimmed.is_empty() {
+                push_ring_reuse(&mut self.tail_ring, self.limits.tail_lines, line);
+            }
+
+            let mut was_first_error_line = false;
+
+            if !trimmed.is_empty() && is_interesting(line) {
+                let mut skip_failure_block = false;
+
+                // 1) Swift/Clang file:line:col diagnostic (TS m1).
+                if let Some(c) = re_m1().captures(line) {
+                    skip_failure_block = true;
+                    let file = c.get(1).map(|m| m.as_str()).unwrap_or("");
+                    let ln = c
                         .get(2)
+                        .and_then(|m| m.as_str().parse::<u64>().ok())
+                        .unwrap_or(1);
+                    let sev_raw = c
+                        .get(4)
+                        .map(|m| m.as_str().to_lowercase())
+                        .unwrap_or_default();
+                    let msg = c
+                        .get(5)
                         .map(|m| m.as_str().trim())
                         .unwrap_or("")
                         .to_string();
+                    let sev = if sev_raw == "error" {
+                        "error"
+                    } else if sev_raw == "warning" {
+                        "warning"
+                    } else {
+                        "info"
+                    };
                     let code = extract_code(&msg);
-                    error_count += 1;
-                    register_root_cause(&code, &msg, "", &mut root_map, &mut root_causes);
-                    if !first_error_captured {
-                        was_first_error_line = true;
-                        first_error_captured = true;
-                        first_error_context.before = pre_error_ring.iter().cloned().collect();
-                        first_error_context.line = line.to_string();
+                    if sev == "error" {
+                        self.error_count += 1;
+                        register_root_cause(
+                            &code,
+                            &msg,
+                            file,
+                            &mut self.root_map,
+                            &mut self.root_causes,
+                        );
+                        if !self.first_error_captured {
+                            was_first_error_line = true;
+                            self.first_error_captured = true;
+                            self.first_error_context.before =
+                                self.pre_error_ring.iter().cloned().collect();
+                            self.first_error_context.line = line.to_string();
+                        }
+                    } else if sev == "warning" {
+                        self.warning_count += 1;
                     }
-                    if diagnostics.len() < limits.max_diagnostics {
-                        diagnostics.push(LogDiagnostic {
-                            severity: "error".to_string(),
-                            file: None,
-                            line: None,
+                    if self.diagnostics.len() < self.limits.max_diagnostics {
+                        self.diagnostics.push(LogDiagnostic {
+                            severity: sev.to_string(),
+                            file: Some(file.to_string()),
+                            line: Some(ln),
                             message: msg,
                             code,
                         });
                     }
                 }
 
-                if failures.len() < limits.max_failures {
-                    if let Some(c) = re_f1().captures(line) {
-                        let name = c
-                            .get(1)
-                            .map(|m| m.as_str().trim())
-                            .unwrap_or("")
-                            .to_string();
+                // 2) Kotlin `e: file://...` (TS mKotlin, continues to next line on match).
+                if !skip_failure_block && let Some(c) = re_mkotlin().captures(line) {
+                    skip_failure_block = true;
+                    let sev = if c
+                        .get(1)
+                        .map(|m| m.as_str().eq_ignore_ascii_case("e"))
+                        .unwrap_or(false)
+                    {
+                        "error"
+                    } else {
+                        "warning"
+                    };
+                    let file = c.get(2).map(|m| m.as_str()).unwrap_or("");
+                    let ln = c
+                        .get(3)
+                        .and_then(|m| m.as_str().parse::<u64>().ok())
+                        .unwrap_or(1);
+                    let msg = c
+                        .get(5)
+                        .map(|m| m.as_str().trim())
+                        .unwrap_or("")
+                        .to_string();
+                    let code = extract_code(&msg);
+                    if sev == "error" {
+                        self.error_count += 1;
+                        register_root_cause(
+                            &code,
+                            &msg,
+                            file,
+                            &mut self.root_map,
+                            &mut self.root_causes,
+                        );
+                        if !self.first_error_captured {
+                            was_first_error_line = true;
+                            self.first_error_captured = true;
+                            self.first_error_context.before =
+                                self.pre_error_ring.iter().cloned().collect();
+                            self.first_error_context.line = line.to_string();
+                        }
+                    } else {
+                        self.warning_count += 1;
+                    }
+                    if self.diagnostics.len() < self.limits.max_diagnostics {
+                        self.diagnostics.push(LogDiagnostic {
+                            severity: sev.to_string(),
+                            file: Some(file.to_string()),
+                            line: Some(ln),
+                            message: msg,
+                            code,
+                        });
+                    }
+                }
+
+                // 3) Plain error (no continue in TS) + failure extraction (skipped only when TS continued).
+                if !skip_failure_block {
+                    if let Some(c) = re_mplain().captures(line) {
                         let msg = c
                             .get(2)
                             .map(|m| m.as_str().trim())
                             .unwrap_or("")
                             .to_string();
-                        failures.push(LogFailure {
-                            name: Some(name),
-                            message: msg,
-                            file: None,
-                        });
-                    } else if let Some(c) = re_f2().captures(line) {
-                        let msg = c
-                            .get(1)
-                            .map(|m| m.as_str().trim())
-                            .unwrap_or("")
-                            .to_string();
-                        failures.push(LogFailure {
-                            name: None,
-                            message: msg,
-                            file: None,
-                        });
+                        let code = extract_code(&msg);
+                        self.error_count += 1;
+                        register_root_cause(
+                            &code,
+                            &msg,
+                            "",
+                            &mut self.root_map,
+                            &mut self.root_causes,
+                        );
+                        if !self.first_error_captured {
+                            was_first_error_line = true;
+                            self.first_error_captured = true;
+                            self.first_error_context.before =
+                                self.pre_error_ring.iter().cloned().collect();
+                            self.first_error_context.line = line.to_string();
+                        }
+                        if self.diagnostics.len() < self.limits.max_diagnostics {
+                            self.diagnostics.push(LogDiagnostic {
+                                severity: "error".to_string(),
+                                file: None,
+                                line: None,
+                                message: msg,
+                                code,
+                            });
+                        }
                     }
+
+                    if self.failures.len() < self.limits.max_failures {
+                        if let Some(c) = re_f1().captures(line) {
+                            let name = c
+                                .get(1)
+                                .map(|m| m.as_str().trim())
+                                .unwrap_or("")
+                                .to_string();
+                            let msg = c
+                                .get(2)
+                                .map(|m| m.as_str().trim())
+                                .unwrap_or("")
+                                .to_string();
+                            self.failures.push(LogFailure {
+                                name: Some(name),
+                                message: msg,
+                                file: None,
+                            });
+                        } else if let Some(c) = re_f2().captures(line) {
+                            let msg = c
+                                .get(1)
+                                .map(|m| m.as_str().trim())
+                                .unwrap_or("")
+                                .to_string();
+                            self.failures.push(LogFailure {
+                                name: None,
+                                message: msg,
+                                file: None,
+                            });
+                        }
+                    }
+                }
+
+                if self.extra_markers.len() < 64
+                    && (line.contains("FAILURE:")
+                        || line.contains("What went wrong")
+                        || line.contains("FATAL EXCEPTION")
+                        || line.contains("Fatal exception"))
+                {
+                    self.extra_markers.push(line.chars().take(300).collect());
+                }
+
+                if self.exception_class.is_none()
+                    && (line.contains("Exception")
+                        || line.contains("Fatal exception")
+                        || line.contains("FATAL EXCEPTION"))
+                    && let Some(m) = re_exception_class().find(line)
+                {
+                    self.exception_class = Some(m.as_str().to_string());
+                }
+                if self.top_stack_symbol.is_none() {
+                    self.top_stack_symbol = extract_top_stack_symbol(line);
                 }
             }
 
-            if extra_markers.len() < 64
-                && (line.contains("FAILURE:")
-                    || line.contains("What went wrong")
-                    || line.contains("FATAL EXCEPTION")
-                    || line.contains("Fatal exception"))
-            {
-                extra_markers.push(line.chars().take(300).collect());
-            }
-
-            if exception_class.is_none()
-                && (line.contains("Exception")
-                    || line.contains("Fatal exception")
-                    || line.contains("FATAL EXCEPTION"))
-                && let Some(m) = re_exception_class().find(line)
-            {
-                exception_class = Some(m.as_str().to_string());
-            }
-            if top_stack_symbol.is_none() {
-                top_stack_symbol = extract_top_stack_symbol(line);
-            }
-        }
-
-        if !was_first_error_line && !first_error_captured {
-            pre_error_ring.push_back(line.to_string());
-            if pre_error_ring.len() > limits.context_lines {
-                pre_error_ring.pop_front();
+            if !was_first_error_line && !self.first_error_captured {
+                push_ring_reuse(&mut self.pre_error_ring, self.limits.context_lines, line);
             }
         }
     }
 
-    if bytes_read == 0 {
-        total_lines = 1;
-    } else if last_line_newline {
-        total_lines += 1;
+    pub fn merge(&mut self, other: Self) {
+        if other.bytes_read > 0 {
+            self.bytes_read += other.bytes_read;
+            self.total_lines += other.total_lines;
+            self.last_line_newline = other.last_line_newline;
+        }
+        self.error_count += other.error_count;
+        self.warning_count += other.warning_count;
+
+        let diag_room = self
+            .limits
+            .max_diagnostics
+            .saturating_sub(self.diagnostics.len());
+        if diag_room > 0 {
+            self.diagnostics
+                .extend(other.diagnostics.into_iter().take(diag_room));
+        }
+
+        let fail_room = self.limits.max_failures.saturating_sub(self.failures.len());
+        if fail_room > 0 {
+            self.failures
+                .extend(other.failures.into_iter().take(fail_room));
+        }
+
+        let marker_room = 64usize.saturating_sub(self.extra_markers.len());
+        if marker_room > 0 {
+            self.extra_markers
+                .extend(other.extra_markers.into_iter().take(marker_room));
+        }
+
+        for group in other.root_causes {
+            if let Some(&idx) = self.root_map.get(&group.signature) {
+                self.root_causes[idx].count += group.count;
+            } else if self.root_causes.len() < MAX_ROOT_CAUSE_GROUPS {
+                self.root_map
+                    .insert(group.signature.clone(), self.root_causes.len());
+                self.root_causes.push(group);
+            }
+        }
+
+        for line in other.tail_ring {
+            push_ring_reuse(&mut self.tail_ring, self.limits.tail_lines, &line);
+        }
+
+        if self.head_lines.len() < self.limits.context_lines {
+            let head_room = self.limits.context_lines - self.head_lines.len();
+            self.head_lines
+                .extend(other.head_lines.iter().take(head_room).cloned());
+        }
+
+        if !self.first_error_captured {
+            if other.first_error_captured {
+                self.first_error_captured = true;
+                let mut before = other.first_error_context.before;
+                if before.len() < self.limits.context_lines && !self.pre_error_ring.is_empty() {
+                    let needed = self.limits.context_lines - before.len();
+                    let skip = self.pre_error_ring.len().saturating_sub(needed);
+                    let mut combined_before: Vec<String> =
+                        self.pre_error_ring.iter().skip(skip).cloned().collect();
+                    combined_before.extend(before);
+                    before = combined_before;
+                }
+                self.first_error_context = ErrorContextWindow {
+                    before,
+                    line: other.first_error_context.line,
+                    after: other.first_error_context.after,
+                };
+                self.context_after_needed = other.context_after_needed;
+            } else {
+                for line in other.pre_error_ring {
+                    push_ring_reuse(&mut self.pre_error_ring, self.limits.context_lines, &line);
+                }
+            }
+        } else if self.context_after_needed > 0 {
+            for line in other.head_lines {
+                if self.context_after_needed == 0 {
+                    break;
+                }
+                if self.first_error_context.after.len() < self.limits.context_lines {
+                    self.first_error_context.after.push(line);
+                }
+                self.context_after_needed -= 1;
+            }
+        }
+
+        if self.exception_class.is_none() {
+            self.exception_class = other.exception_class;
+        }
+        if self.top_stack_symbol.is_none() {
+            self.top_stack_symbol = other.top_stack_symbol;
+        }
+        if self.io_error.is_none() {
+            self.io_error = other.io_error;
+        }
     }
 
-    let tail: Vec<String> = tail_ring.into_iter().collect();
-    let sig_hash = compute_signature_hash(&diagnostics, &failures, &tail);
-
-    let first_error = diagnostics.iter().find(|d| d.severity == "error");
-    let first_error_code = first_error
-        .and_then(|d| d.code.clone())
-        .or_else(|| root_causes.first().and_then(|r| r.code.clone()));
-    let first_error_file_relative = first_error
-        .and_then(|d| d.file.as_ref())
-        .map(|f| relative_tail(f, 3));
-
-    let summary = format!(
-        "{error_count} errors, {warning_count} warnings, {} failures across {total_lines} lines{}{}",
-        failures.len(),
-        first_error
-            .map(|d| format!(
-                "; first: {}",
-                d.message.chars().take(200).collect::<String>()
-            ))
-            .unwrap_or_default(),
-        failures
-            .first()
-            .map(|f| format!(
-                "; failure: {}{}",
-                f.name
-                    .as_ref()
-                    .map(|n| format!("{n} - "))
-                    .unwrap_or_default(),
-                f.message.chars().take(160).collect::<String>()
-            ))
-            .unwrap_or_default(),
-    );
-
-    LogDigestResult {
-        diagnostics,
-        failures,
-        tail,
-        total_lines,
-        summary,
-        signature_hash: sig_hash,
-        algorithm_version: ALGORITHM_VERSION.to_string(),
-        error_count,
-        warning_count,
-        root_causes,
-        first_error_context,
-        exception_class,
-        first_error_code,
-        first_error_file_relative,
-        top_stack_symbol,
-        bytes_read,
-        io_error,
-        extra_markers,
+    fn effective_total_lines(&self) -> u64 {
+        if self.bytes_read == 0 {
+            1
+        } else if self.last_line_newline {
+            self.total_lines + 1
+        } else {
+            self.total_lines
+        }
     }
+
+    pub fn summary(&self) -> String {
+        let total_lines = self.effective_total_lines();
+        let first_error = self.diagnostics.iter().find(|d| d.severity == "error");
+        format!(
+            "{} errors, {} warnings, {} failures across {total_lines} lines{}{}",
+            self.error_count,
+            self.warning_count,
+            self.failures.len(),
+            first_error
+                .map(|d| format!(
+                    "; first: {}",
+                    d.message.chars().take(200).collect::<String>()
+                ))
+                .unwrap_or_default(),
+            self.failures
+                .first()
+                .map(|f| format!(
+                    "; failure: {}{}",
+                    f.name
+                        .as_ref()
+                        .map(|n| format!("{n} - "))
+                        .unwrap_or_default(),
+                    f.message.chars().take(160).collect::<String>()
+                ))
+                .unwrap_or_default(),
+        )
+    }
+
+    pub fn finalize(self) -> LogDigestResult {
+        let total_lines = self.effective_total_lines();
+        let summary = self.summary();
+        let tail: Vec<String> = self.tail_ring.into_iter().collect();
+        let sig_hash = compute_signature_hash(&self.diagnostics, &self.failures, &tail);
+
+        let first_error = self.diagnostics.iter().find(|d| d.severity == "error");
+        let first_error_code = first_error
+            .and_then(|d| d.code.clone())
+            .or_else(|| self.root_causes.first().and_then(|r| r.code.clone()));
+        let first_error_file_relative = first_error
+            .and_then(|d| d.file.as_ref())
+            .map(|f| relative_tail(f, 3));
+
+        LogDigestResult {
+            diagnostics: self.diagnostics,
+            failures: self.failures,
+            tail,
+            total_lines,
+            summary,
+            signature_hash: sig_hash,
+            algorithm_version: ALGORITHM_VERSION.to_string(),
+            error_count: self.error_count,
+            warning_count: self.warning_count,
+            root_causes: self.root_causes,
+            first_error_context: self.first_error_context,
+            exception_class: self.exception_class,
+            first_error_code,
+            first_error_file_relative,
+            top_stack_symbol: self.top_stack_symbol,
+            bytes_read: self.bytes_read,
+            io_error: self.io_error,
+            extra_markers: self.extra_markers,
+        }
+    }
+}
+
+pub fn digest_reader<R: BufRead>(reader: R, limits: DigestLimits) -> LogDigestResult {
+    let mut acc = LogDigestAccumulator::new(limits);
+    acc.feed_reader(reader);
+    acc.finalize()
 }
 
 fn register_root_cause(
@@ -654,14 +918,17 @@ fn register_root_cause(
     map: &mut HashMap<String, usize>,
     groups: &mut Vec<RootCauseGroup>,
 ) {
-    let norm = normalize_log_line_for_signature(msg);
-    let key = format!("{}|{}", code.as_deref().unwrap_or(""), norm);
-    if let Some(&idx) = map.get(&key) {
+    if groups.len() >= MAX_ROOT_CAUSE_GROUPS {
+        return;
+    }
+    let norm = normalize_log_line_cow(msg);
+    let signature = format!("E|{}|{}", code.as_deref().unwrap_or(""), norm);
+    if let Some(&idx) = map.get(&signature) {
         groups[idx].count += 1;
-    } else if groups.len() < 512 {
-        map.insert(key, groups.len());
+    } else {
+        map.insert(signature.clone(), groups.len());
         groups.push(RootCauseGroup {
-            signature: format!("E|{}|{}", code.as_deref().unwrap_or(""), norm),
+            signature,
             sample_message: msg.chars().take(240).collect(),
             file: if file.is_empty() {
                 None
@@ -715,8 +982,9 @@ pub fn compute_signature_hash(
 }
 
 pub fn digest_text(text: &str, limits: DigestLimits) -> LogDigestResult {
-    let cursor = io::Cursor::new(text.as_bytes());
-    digest_reader(cursor, limits)
+    let mut acc = LogDigestAccumulator::new(limits);
+    acc.feed_str(text);
+    acc.finalize()
 }
 
 pub fn digest_file_streaming(
@@ -984,5 +1252,145 @@ mod tests {
 
         fs::remove_file(&file_path).ok();
         fs::remove_dir(&dir).ok();
+    }
+
+    #[test]
+    fn normalize_covers_all_12_patterns_and_borrows_clean_lowercase_lines() {
+        // Zero-allocation borrowed path when no pattern changes text and line is lowercase ASCII.
+        assert!(matches!(
+            normalize_log_line_cow("cannot find widget in scope"),
+            Cow::Borrowed("cannot find widget in scope")
+        ));
+        assert!(matches!(
+            normalize_log_line_cow("simple_error"),
+            Cow::Borrowed("simple_error")
+        ));
+
+        // 1. ISO timestamp
+        assert_eq!(
+            normalize_log_line_for_signature("2026-12-28T10:11:12.345Z build failed"),
+            "<ts> build failed"
+        );
+        // 2. Time-only HH:MM:SS
+        assert_eq!(
+            normalize_log_line_for_signature("at 10:11:12.500 step failed"),
+            "at <time> step failed"
+        );
+        // 3. macOS /var/folders temp path
+        assert_eq!(
+            normalize_log_line_for_signature("open /private/var/folders/ab/cd/T/foo.o failed"),
+            "open <tmp> failed"
+        );
+        // 4. /tmp path
+        assert_eq!(
+            normalize_log_line_for_signature("read /tmp/build-42/out.txt failed"),
+            "read <tmp> failed"
+        );
+        // 5. file:// scheme
+        assert_eq!(
+            normalize_log_line_for_signature("see file:///opt/app/main.rs"),
+            "see /opt/app/main.rs"
+        );
+        // 6. /Users/... and /home/...
+        assert_eq!(
+            normalize_log_line_for_signature("in /Users/alice/repo and /home/bob/repo"),
+            "in <home>/repo and <home>/repo"
+        );
+        // 7. file extension with :line:col or (line)
+        assert_eq!(
+            normalize_log_line_for_signature("Foo.swift:42:7 and Bar.kt(99)"),
+            "foo.swift:<line> and bar.kt:<line>"
+        );
+        // 8. "line N"
+        assert_eq!(
+            normalize_log_line_for_signature("syntax error at Line 123"),
+            "syntax error at line <line>"
+        );
+        // 9. UUID
+        assert_eq!(
+            normalize_log_line_for_signature("id 550e8400-e29b-41d4-a716-446655440000 missing"),
+            "id <uuid> missing"
+        );
+        // 10. 0x hex
+        assert_eq!(
+            normalize_log_line_for_signature("segfault at 0x0000DEADBEEF"),
+            "segfault at <hex>"
+        );
+        // 11. 16+ char hex hash
+        assert_eq!(
+            normalize_log_line_for_signature("commit deadbeef0123456789abcdef failed"),
+            "commit <hex> failed"
+        );
+        // 12. whitespace collapse
+        assert_eq!(
+            normalize_log_line_for_signature("  multiple   spaces\tand\t tabs  "),
+            "multiple spaces and tabs"
+        );
+    }
+
+    #[test]
+    fn accumulator_feed_and_merge_matches_single_pass_digest() {
+        let cmd1 = concat!(
+            "=== COMMAND: cargo check (exit=0, timeout=false) ===\n",
+            "info line 1\n",
+            "src/a.rs:10:2: warning: unused variable x\n",
+            "info line 2\n",
+            "\n",
+        );
+        let cmd2 = concat!(
+            "=== COMMAND: cargo test (exit=1, timeout=false) ===\n",
+            "pre error line 1\n",
+            "src/b.rs:22:5: error: mismatched types TS1001\n",
+            "after error line 1\n",
+            "FAIL Suite.test_alpha: expected 1 got 2\n",
+            "\n",
+        );
+        let cmd3 = concat!(
+            "=== COMMAND: cargo clippy (exit=1, timeout=false) ===\n",
+            "src/c.rs:33:1: error: mismatched types TS1001\n",
+            "final tail line\n",
+            "\n",
+        );
+
+        let full = format!("{cmd1}{cmd2}{cmd3}");
+        let expected = digest_text(&full, DigestLimits::default());
+
+        let mut acc1 = LogDigestAccumulator::new(DigestLimits::default());
+        acc1.feed_str(cmd1);
+        let mut acc2 = LogDigestAccumulator::new(DigestLimits::default());
+        acc2.feed_str(cmd2);
+        let mut acc3 = LogDigestAccumulator::new(DigestLimits::default());
+        acc3.feed_str(cmd3);
+
+        let mut merged = LogDigestAccumulator::new(DigestLimits::default());
+        merged.merge(acc1);
+        merged.merge(acc2);
+        merged.merge(acc3);
+        let actual = merged.finalize();
+
+        assert_eq!(actual.diagnostics, expected.diagnostics);
+        assert_eq!(actual.failures, expected.failures);
+        assert_eq!(actual.tail, expected.tail);
+        assert_eq!(actual.error_count, expected.error_count);
+        assert_eq!(actual.warning_count, expected.warning_count);
+        assert_eq!(actual.total_lines, expected.total_lines);
+        assert_eq!(actual.bytes_read, expected.bytes_read);
+        assert_eq!(actual.signature_hash, expected.signature_hash);
+        assert_eq!(actual.first_error_context, expected.first_error_context);
+        assert_eq!(actual.root_causes, expected.root_causes);
+        assert_eq!(actual.summary, expected.summary);
+    }
+
+    #[test]
+    fn root_cause_groups_cap_at_512_while_error_count_tracks_all_errors() {
+        let mut log = String::new();
+        for i in 0..700 {
+            log.push_str(&format!(
+                "src/f{i}.rs:1:1: error: distinct failure token_{i}_xyz\n"
+            ));
+        }
+        let r = digest_text(&log, DigestLimits::default());
+        assert_eq!(r.error_count, 700);
+        assert_eq!(r.root_causes.len(), 512);
     }
 }

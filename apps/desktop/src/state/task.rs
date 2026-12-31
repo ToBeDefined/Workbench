@@ -25,56 +25,68 @@ impl Store {
         if self.overview.get().missions.is_empty() && !self.overview_state.get().is_loading() {
             self.overview_state.set(LoadState::Loading);
         }
-        self.rpc_silent::<Overview, _>(
-            "workstation.overview",
-            json!({"limit": 100}),
-            15,
-            |st, res| match res {
-                Ok(ov) => {
-                    st.connected.set(true);
-                    st.last_conn_error.set(String::new());
-                    st.infra.dirty_overview.store(false, Ordering::SeqCst);
-                    let has_sel = !st.selected_id.get().is_empty();
-                    let sel_exists =
-                        has_sel && ov.missions.iter().any(|m| m.id == st.selected_id.get());
-                    let open_gates = ov.stats.open_gates.max(0) as usize;
-                    let is_empty = ov.missions.is_empty();
-                    st.overview.set(ov);
-                    st.overview_state.set(if is_empty {
-                        LoadState::Empty
-                    } else {
-                        LoadState::Ready(())
-                    });
-                    st.set_dock_badge(open_gates);
-                    if !has_sel || (!sel_exists && st.active_tab.get() == "task") {
-                        let missions = &st.overview.get().missions;
-                        if let Some(pick) = missions
-                            .iter()
-                            .find(|m| {
-                                matches!(
-                                    m.status.as_str(),
-                                    "waiting_gate" | "running" | "repairing" | "verifying"
-                                )
-                            })
-                            .or_else(|| missions.first())
-                        {
-                            let id = pick.id.clone();
-                            st.select_task(&id);
-                        }
+        let params = if self.task_filter.get() == "archived" {
+            json!({"limit": 100, "includeArchived": true})
+        } else {
+            json!({"limit": 100})
+        };
+        self.rpc_silent::<Overview, _>("workstation.overview", params, 15, |st, res| match res {
+            Ok(ov) => {
+                st.connected.set(true);
+                st.last_conn_error.set(String::new());
+                st.infra.dirty_overview.store(false, Ordering::SeqCst);
+                let has_sel = !st.selected_id.get().is_empty();
+                let sel_exists =
+                    has_sel && ov.missions.iter().any(|m| m.id == st.selected_id.get());
+                let open_gates = ov.stats.open_gates.max(0) as usize;
+                let is_empty = ov.missions.is_empty();
+                st.overview.set(ov);
+                st.overview_state.set(if is_empty {
+                    LoadState::Empty
+                } else {
+                    LoadState::Ready(())
+                });
+                st.set_dock_badge(open_gates);
+                if !has_sel || (!sel_exists && st.active_tab.get() == "task") {
+                    let show_archived = st.task_filter.get() == "archived";
+                    let missions = &st.overview.get().missions;
+                    let candidate = missions
+                        .iter()
+                        .filter(|m| m.archived_at.is_some() == show_archived)
+                        .find(|m| {
+                            matches!(
+                                m.status.as_str(),
+                                "waiting_gate" | "running" | "repairing" | "verifying"
+                            )
+                        })
+                        .or_else(|| {
+                            missions
+                                .iter()
+                                .find(|m| m.archived_at.is_some() == show_archived)
+                        })
+                        .or_else(|| missions.first());
+                    if let Some(pick) = candidate {
+                        let id = pick.id.clone();
+                        st.select_task(&id);
                     }
                 }
-                Err(e) => {
-                    st.connected.set(false);
-                    st.set_dock_badge(0);
-                    let err_s = e.to_string();
-                    st.last_conn_error.set(err_s.clone());
-                    if st.overview.get().missions.is_empty() {
-                        st.overview_state.set(LoadState::Error(err_s));
-                        st.set_notice(format!("连接 Server 失败: {e}"), "bad");
-                    }
+            }
+            Err(e) => {
+                st.connected.set(false);
+                st.set_dock_badge(0);
+                let err_s = e.to_string();
+                st.last_conn_error.set(err_s.clone());
+                if st.overview.get().missions.is_empty() {
+                    st.overview_state.set(LoadState::Error(err_s));
+                    st.set_notice(format!("连接 Server 失败: {e}"), "bad");
                 }
-            },
-        );
+            }
+        });
+    }
+
+    pub fn set_task_filter(&self, filter: &str) {
+        self.task_filter.set(filter.to_string());
+        self.refresh_overview();
     }
 
     pub fn refresh_ledger(&self) {
@@ -391,6 +403,43 @@ impl Store {
         }
     }
 
+    pub fn request_cancel_task(&self, task_id: &str) {
+        if task_id.is_empty() {
+            return;
+        }
+        let title = {
+            let l = self.ledger.get();
+            if l.task.id == task_id && !l.task.title.is_empty() {
+                l.task.title
+            } else {
+                self.overview
+                    .get()
+                    .missions
+                    .into_iter()
+                    .find(|m| m.id == task_id)
+                    .map(|m| m.title)
+                    .unwrap_or_else(|| task_id.to_string())
+            }
+        };
+        self.cancel_target_id.set(task_id.to_string());
+        self.cancel_target_title.set(title);
+        self.cancel_modal_open.set(true);
+    }
+
+    pub fn dismiss_cancel_modal(&self) {
+        self.cancel_modal_open.set(false);
+        self.cancel_target_id.set(String::new());
+        self.cancel_target_title.set(String::new());
+    }
+
+    pub fn confirm_cancel_task(&self) {
+        let tid = self.cancel_target_id.get();
+        self.dismiss_cancel_modal();
+        if !tid.is_empty() {
+            self.cancel_task(&tid);
+        }
+    }
+
     pub fn cancel_task(&self, task_id: &str) {
         self.cancel_confirm_task_id.set(String::new());
         if task_id.is_empty() {
@@ -422,16 +471,138 @@ impl Store {
         });
     }
 
-    pub fn pause_or_resume_task(&self, task_id: &str, pause: bool) {
-        let method = if pause { "task.pause" } else { "task.resume" };
-        self.rpc_silent::<Value, _>(method, json!({"taskId": task_id}), 15, |st, res| {
+    pub fn interrupt_turn(&self, task_id: &str) {
+        if task_id.is_empty() {
+            return;
+        }
+        let tid = task_id.to_string();
+        self.rpc_silent::<Value, _>("turn.interrupt", json!({"taskId": tid}), 15, |st, res| {
             if let Err(e) = res {
-                st.set_notice(format!("操作失败: {e}"), "bad");
+                st.set_notice(format!("中断轮次失败: {e}"), "bad");
             } else {
+                st.set_notice("已停止当前轮次", "info");
                 st.refresh_overview();
                 st.refresh_ledger();
             }
         });
+    }
+
+    pub fn pause_or_resume_task(&self, task_id: &str, pause: bool) {
+        if task_id.is_empty() {
+            return;
+        }
+        let method = if pause { "task.pause" } else { "task.resume" };
+        let ok_msg = if pause {
+            "任务已暂停"
+        } else {
+            "任务已恢复运行"
+        };
+        self.rpc_silent::<Value, _>(method, json!({"taskId": task_id}), 15, move |st, res| {
+            if let Err(e) = res {
+                st.set_notice(format!("操作失败: {e}"), "bad");
+            } else {
+                st.set_notice(ok_msg, "info");
+                st.refresh_overview();
+                st.refresh_ledger();
+            }
+        });
+    }
+
+    pub fn retry_task(&self, task_id: &str) {
+        if task_id.is_empty() {
+            return;
+        }
+        let tid = task_id.to_string();
+        self.rpc_silent::<Value, _>("task.retry", json!({"taskId": tid}), 15, |st, res| {
+            if let Err(e) = res {
+                st.set_notice(format!("重试任务失败: {e}"), "bad");
+            } else {
+                st.set_notice("已重新发起任务执行", "info");
+                st.refresh_overview();
+                st.refresh_ledger();
+            }
+        });
+    }
+
+    pub fn run_verify(&self, task_id: &str) {
+        if task_id.is_empty() {
+            return;
+        }
+        let tid = task_id.to_string();
+        self.set_notice("正在执行独立验证…", "info");
+        self.rpc_silent::<Value, _>(
+            "verify.run",
+            json!({"taskId": tid}),
+            60,
+            |st, res| match res {
+                Ok(v) => {
+                    let status = v.get("status").and_then(Value::as_str).unwrap_or("unknown");
+                    let summary = v
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let short = crate::timeline::truncate_chars(summary, 90);
+                    let (msg, tone) = match status {
+                        "passed" => (
+                            if short.is_empty() {
+                                "验证结果: passed".to_string()
+                            } else {
+                                format!("验证通过 (passed): {short}")
+                            },
+                            "ok",
+                        ),
+                        "none_configured" => {
+                            ("未配置独立验证命令 (none_configured)".to_string(), "warn")
+                        }
+                        _ => (
+                            if short.is_empty() {
+                                format!("验证未通过 ({status})")
+                            } else {
+                                format!("验证未通过 ({status}): {short}")
+                            },
+                            "bad",
+                        ),
+                    };
+                    st.set_notice(msg, tone);
+                    st.refresh_overview();
+                    st.refresh_ledger();
+                }
+                Err(e) => st.set_notice(format!("验证执行失败: {e}"), "bad"),
+            },
+        );
+    }
+
+    pub fn set_task_archived(&self, task_id: &str, archived: bool) {
+        if task_id.is_empty() {
+            return;
+        }
+        let tid = task_id.to_string();
+        self.rpc_silent::<Value, _>(
+            "task.archive",
+            json!({"taskId": tid, "archived": archived}),
+            15,
+            move |st, res| match res {
+                Ok(_) => {
+                    st.set_notice(
+                        if archived {
+                            "任务已归档"
+                        } else {
+                            "任务已恢复到列表"
+                        },
+                        "ok",
+                    );
+                    st.refresh_overview();
+                    st.refresh_ledger();
+                }
+                Err(e) => {
+                    st.set_notice(
+                        format!("{}失败: {e}", if archived { "归档" } else { "恢复" }),
+                        "bad",
+                    );
+                }
+            },
+        );
     }
 
     pub fn checkpoint_by_id(&self, checkpoint_id: &str) -> Option<Checkpoint> {

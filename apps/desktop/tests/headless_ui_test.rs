@@ -1765,8 +1765,7 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
 
     // 2. Pause button invokes task.pause RPC
     shared_calls().lock().unwrap().clear();
-    app.press("id:btn-pause-resume-task")
-        .expect("press pause button");
+    app.press("id:btn-pause-task").expect("press pause button");
     let mut pause_called = false;
     for _ in 0..25 {
         advance(&mut app, 60);
@@ -1782,14 +1781,16 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
     }
     assert!(pause_called, "clicking 暂停 must issue task.pause RPC");
 
-    // 3. Inline two-step cancel guard: first click shows confirm/abort without calling task.cancel
+    // 3. Two-step cancel guard: first click opens confirmation modal without calling task.cancel
     shared_calls().lock().unwrap().clear();
     app.press("id:btn-cancel-task")
         .expect("click cancel task first step");
     advance(&mut app, 150);
     assert!(
-        app.shows("确认取消"),
-        "inline cancel confirmation must appear on first click"
+        app.screen()
+            .matches("id:modal-cancel-confirm")
+            .unwrap_or(false),
+        "cancel confirmation modal must appear on first click"
     );
     assert!(
         !shared_calls()
@@ -1800,13 +1801,15 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
         "first click on 取消任务 must NOT immediately issue task.cancel"
     );
 
-    // Abort cancels confirmation without RPC
-    app.press("id:btn-abort-cancel-task")
-        .expect("abort cancel confirmation");
+    // Dismiss closes confirmation modal without RPC
+    app.press("id:btn-dismiss-cancel-task")
+        .expect("dismiss cancel confirmation");
     advance(&mut app, 150);
     assert!(
-        !app.shows("确认取消"),
-        "aborting cancel must dismiss inline confirmation"
+        !app.screen()
+            .matches("id:modal-cancel-confirm")
+            .unwrap_or(false),
+        "dismissing cancel must close confirmation modal"
     );
 
     // Confirm issues task.cancel RPC
@@ -1830,7 +1833,7 @@ fn headless_ux_workspace_pause_two_step_cancel_and_single_harness_switch() {
     }
     assert!(
         cancel_called,
-        "confirming inline cancel must issue task.cancel RPC"
+        "confirming cancel modal must issue task.cancel RPC"
     );
 }
 

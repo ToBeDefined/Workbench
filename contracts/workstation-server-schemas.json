@@ -2060,6 +2060,112 @@
     "title": "GetGraphResp",
     "type": "object"
   },
+  "githubCreateDraftPrRequest": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "autoMerge": {
+        "default": null,
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "body": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "cwd": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "draft": {
+        "default": null,
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "repoPath": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sourceBranch": {
+        "type": "string"
+      },
+      "targetBranch": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "title": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "sourceBranch",
+      "title"
+    ],
+    "title": "GithubCreateDraftPrRequest",
+    "type": "object"
+  },
+  "githubCreateDraftPrResponse": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "draft": {
+        "type": "boolean"
+      },
+      "number": {
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "policyNote": {
+        "type": "string"
+      },
+      "sourceBranch": {
+        "type": "string"
+      },
+      "targetBranch": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "draft",
+      "policyNote",
+      "sourceBranch",
+      "targetBranch",
+      "title",
+      "url"
+    ],
+    "title": "GithubCreateDraftPrResponse",
+    "type": "object"
+  },
   "hypothesisRecord": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "properties": {
@@ -3397,6 +3503,265 @@
     "title": "PromptSubmitRequest",
     "type": "object"
   },
+  "repoBranchInfo": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "ahead": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "behind": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "branch": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "defaultTargetBranch": {
+        "type": "string"
+      },
+      "detached": {
+        "type": "boolean"
+      },
+      "dirtyCount": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "isGitRepo": {
+        "type": "boolean"
+      },
+      "provider": {
+        "type": "string"
+      },
+      "remoteName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "remoteUrl": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "repoSlug": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "stagedCount": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "suggestedBranch": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "unstagedCount": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "ahead",
+      "behind",
+      "defaultTargetBranch",
+      "detached",
+      "dirtyCount",
+      "isGitRepo",
+      "provider",
+      "stagedCount",
+      "unstagedCount"
+    ],
+    "title": "RepoBranchInfo",
+    "type": "object"
+  },
+  "repoCommitRequest": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "branch": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "cwd": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      },
+      "paths": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "repoPath": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "stageAll": {
+        "default": null,
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "taskId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "message"
+    ],
+    "title": "RepoCommitRequest",
+    "type": "object"
+  },
+  "repoCommitResponse": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "branch": {
+        "type": "string"
+      },
+      "commitSha": {
+        "type": "string"
+      },
+      "committedFiles": {
+        "format": "uint",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "createdBranch": {
+        "type": "boolean"
+      },
+      "message": {
+        "type": "string"
+      },
+      "ok": {
+        "type": "boolean"
+      },
+      "shortSha": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "branch",
+      "commitSha",
+      "committedFiles",
+      "createdBranch",
+      "message",
+      "ok",
+      "shortSha"
+    ],
+    "title": "RepoCommitResponse",
+    "type": "object"
+  },
+  "repoPushRequest": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "branch": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "cwd": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "force": {
+        "default": null,
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "forceWithLease": {
+        "default": null,
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "remote": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "repoPath": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "taskId": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "title": "RepoPushRequest",
+    "type": "object"
+  },
+  "repoPushResponse": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "properties": {
+      "branch": {
+        "type": "string"
+      },
+      "ok": {
+        "type": "boolean"
+      },
+      "output": {
+        "type": "string"
+      },
+      "remote": {
+        "type": "string"
+      },
+      "upstream": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "branch",
+      "ok",
+      "output",
+      "remote",
+      "upstream"
+    ],
+    "title": "RepoPushResponse",
+    "type": "object"
+  },
   "runRecord": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "properties": {
@@ -3558,6 +3923,14 @@
       "activeRunId": {
         "type": [
           "string",
+          "null"
+        ]
+      },
+      "archivedAt": {
+        "default": null,
+        "format": "int64",
+        "type": [
+          "integer",
           "null"
         ]
       },

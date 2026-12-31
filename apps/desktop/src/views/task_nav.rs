@@ -25,10 +25,20 @@ pub fn task_sidebar(st: Store) -> View {
                         .rounded_full()
                         .bg(t::chip_bg())
                         .child(
-                            text(move || k::sh(st.overview.get().missions.len().to_string()))
-                                .text_size(px(10.5))
-                                .font_family("SF Mono, Menlo, monospace")
-                                .text_color(t::text_sec()),
+                            text(move || {
+                                k::sh(
+                                    st.overview
+                                        .get()
+                                        .missions
+                                        .iter()
+                                        .filter(|m| m.archived_at.is_none())
+                                        .count()
+                                        .to_string(),
+                                )
+                            })
+                            .text_size(px(10.5))
+                            .font_family("SF Mono, Menlo, monospace")
+                            .text_color(t::text_sec()),
                         ),
                 ),
         )
@@ -46,7 +56,7 @@ pub fn task_sidebar(st: Store) -> View {
     let filter_row = view()
         .px(px(12.0))
         .pb(px(8.0))
-        .child(filter_segmented(st.task_filter, st.overview));
+        .child(filter_segmented(st.clone()));
 
     let st_each = st.clone();
     let st_row = st.clone();
@@ -110,7 +120,11 @@ fn filter_missions(st: &Store) -> Vec<TaskSummary> {
                 || m.title.to_lowercase().contains(&q)
                 || m.objective.to_lowercase().contains(&q)
                 || m.cwd.to_lowercase().contains(&q);
-            let ok_f = crate::types::task_matches_filter(&m.status, &f);
+            let ok_f = if f == "archived" {
+                m.archived_at.is_some()
+            } else {
+                m.archived_at.is_none() && crate::types::task_matches_filter(&m.status, &f)
+            };
             ok_q && ok_f
         })
         .collect();
@@ -455,7 +469,7 @@ fn gate_focus_banner(st: Store) -> AnyElement {
                 } else {
                     "gates"
                 };
-                st_press.task_filter.set(next.to_string());
+                st_press.set_task_filter(next);
             })
             .mx(px(10.0))
             .mt(px(2.0))
@@ -492,7 +506,9 @@ fn gate_focus_banner(st: Store) -> AnyElement {
     .into_element()
 }
 
-fn filter_segmented(selected: Signal<String>, overview: Signal<crate::types::Overview>) -> View {
+fn filter_segmented(st: Store) -> View {
+    let selected = st.task_filter;
+    let overview = st.overview;
     let mut row = view()
         .w_full()
         .flex_row()
@@ -503,7 +519,12 @@ fn filter_segmented(selected: Signal<String>, overview: Signal<crate::types::Ove
         .bg(t::track_bg())
         .border(px(1.0))
         .border_color(t::hairline());
-    for (v, l) in [("all", "全部"), ("gates", "待审批"), ("active", "进行中")] {
+    for (v, l) in [
+        ("all", "全部"),
+        ("gates", "待审批"),
+        ("active", "进行中"),
+        ("archived", "已归档"),
+    ] {
         let v_bg = v.to_string();
         let v_tx = v.to_string();
         let v_sel = v.to_string();
@@ -511,6 +532,7 @@ fn filter_segmented(selected: Signal<String>, overview: Signal<crate::types::Ove
         let sel_bg = selected;
         let sel_tx = selected;
         let sel_a11y = selected;
+        let st_cb = st.clone();
         let mut btn = nsh_base::button()
             .flex_1()
             .flex_row()
@@ -535,11 +557,11 @@ fn filter_segmented(selected: Signal<String>, overview: Signal<crate::types::Ove
                     .ring_color(t::focus_ring())
                     .border_color(t::focus_ring())
             })
-            .on_press(move || selected.set(v_cb.to_string()))
+            .on_press(move || st_cb.set_task_filter(&v_cb))
             .test_id(&format!("filter-task-{v}"))
             .child(
                 text(l.to_string())
-                    .text_size(px(11.5))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
                         if sel_tx.get() == v_tx {
