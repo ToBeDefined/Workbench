@@ -260,22 +260,15 @@ mod tests {
     #[tokio::test]
     async fn mobile_runs_artifact_confinement_and_remote_verify_guard_work() {
         let (dir, state) = AppState::for_test().await;
-        let ws_dir = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
         state
             .store
-            .import_pool_slots(
-                vec![ws_dir.path().to_string_lossy().into_owned()],
-                vec!["mobile-ws".to_string()],
-                None,
-            )
+            .import_pool_slots(vec![ws.path().to_string_lossy().into_owned()], vec![], None)
             .await
             .unwrap();
         let (task, _) = state
             .store
-            .create_task(
-                &test_launch_req("mobile rpc test", ws_dir.path()),
-                "autonomy",
-            )
+            .create_task(&test_launch_req("mobile rpc test", ws.path()), "autonomy")
             .await
             .unwrap();
         state
