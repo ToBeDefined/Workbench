@@ -2190,26 +2190,33 @@ mod tests {
             run_workflow_loop(&st_c.supervisor, &st_c, &tid_c, &rt_c, &ws_c, None, exec).await
         });
 
-        // Wait until the workflow_node_failed gate is created.
-        let gate = loop {
+        // Wait until the workflow_node_failed gate is created and node "a" transitions to waiting_gate.
+        // `handle_node_failure` persists the gate and node status in separate async DB writes, so polling
+        // only for the gate can observe node "a" while it is still "running".
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let (gate, a_status) = loop {
             let gates = state
                 .store
                 .list_gates(Some("open".into()), Some(task_id.clone()), 10)
                 .await
                 .unwrap();
+            let rows = state.store.list_workflow_nodes(&task_id).await;
+            let status = rows
+                .iter()
+                .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("a"))
+                .and_then(|r| r.get("status").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string();
             if let Some(g) = gates.into_iter().find(|g| g.kind == "workflow_node_failed") {
-                break g;
+                if status == "waiting_gate" || std::time::Instant::now() >= deadline {
+                    break (g, status);
+                }
+            } else if std::time::Instant::now() >= deadline {
+                panic!("timed out waiting for workflow_node_failed gate (node a status: {status})");
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         };
         assert_eq!(gate.kind, "workflow_node_failed");
-
-        let rows = state.store.list_workflow_nodes(&task_id).await;
-        let a_status = rows
-            .iter()
-            .find(|r| r.get("nodeId").and_then(Value::as_str) == Some("a"))
-            .and_then(|r| r.get("status").and_then(Value::as_str))
-            .unwrap_or("");
         assert_eq!(a_status, "waiting_gate");
 
         // Cancel workflow so the loop exits cleanly.
