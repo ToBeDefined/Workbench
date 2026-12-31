@@ -11,6 +11,8 @@ check_native_rs=0
 check_desktop_rs=0
 check_arch_guard=0
 check_design_tokens=0
+check_desktop_purity_source=0
+check_desktop_purity_deps=0
 staged_sh=()
 staged_py=()
 
@@ -23,9 +25,18 @@ while IFS= read -r -d '' file; do
     apps/desktop/*.rs)
       check_desktop_rs=1
       check_arch_guard=1
+      check_desktop_purity_source=1
       ;;
-    native/*Cargo.toml|native/Cargo.lock|apps/desktop/*Cargo.toml|apps/desktop/Cargo.lock|scripts/architecture-guard.sh)
+    native/*Cargo.toml|native/Cargo.lock|scripts/architecture-guard.sh)
       check_arch_guard=1
+      ;;
+    apps/desktop/*Cargo.toml|apps/desktop/Cargo.lock)
+      check_arch_guard=1
+      check_desktop_purity_deps=1
+      ;;
+    scripts/desktop-purity-check.sh)
+      check_desktop_purity_source=1
+      check_desktop_purity_deps=1
       ;;
     design-system/*|clients/tern-plugin/tokens.css)
       check_design_tokens=1
@@ -49,7 +60,7 @@ if [ "$check_native_rs" -eq 1 ]; then
   fi
 
   echo "pre-commit: running cargo clippy in native/Cargo.toml..."
-  if ! cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings; then
+  if ! cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings; then
     echo "pre-commit: cargo clippy failed for native/Cargo.toml." >&2
     exit 1
   fi
@@ -63,7 +74,7 @@ if [ "$check_desktop_rs" -eq 1 ]; then
   fi
 
   echo "pre-commit: running cargo clippy in apps/desktop/Cargo.toml..."
-  if ! cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings; then
+  if ! cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets --locked -- -D warnings; then
     echo "pre-commit: cargo clippy failed for apps/desktop/Cargo.toml." >&2
     exit 1
   fi
@@ -79,6 +90,28 @@ elif [ "$check_design_tokens" -eq 1 ]; then
   echo "pre-commit: checking design-token sync (design-system/sync_tokens.py --check)..."
   if ! PYTHONDONTWRITEBYTECODE=1 python3 design-system/sync_tokens.py --check; then
     echo "pre-commit: design tokens are out of sync. Run 'python3 design-system/sync_tokens.py' to regenerate." >&2
+    exit 1
+  fi
+
+  echo "pre-commit: running design-system unit tests..."
+  if ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s design-system -p "test_*.py"; then
+    echo "pre-commit: design-system unit tests failed." >&2
+    exit 1
+  fi
+fi
+
+if [ "$check_desktop_purity_source" -eq 1 ]; then
+  echo "pre-commit: running desktop source purity check (scripts/desktop-purity-check.sh source)..."
+  if ! bash scripts/desktop-purity-check.sh source; then
+    echo "pre-commit: desktop source purity check failed." >&2
+    exit 1
+  fi
+fi
+
+if [ "$check_desktop_purity_deps" -eq 1 ]; then
+  echo "pre-commit: running desktop dependency purity check (scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked)..."
+  if ! bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked; then
+    echo "pre-commit: desktop dependency purity check failed." >&2
     exit 1
   fi
 fi
