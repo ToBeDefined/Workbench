@@ -399,12 +399,16 @@ pub fn modal_card(
     test_id: &str,
     width: f32,
     max_height: f32,
+    on_dismiss: impl Fn() + 'static,
     body: impl Fn() -> AnyElement + 'static,
 ) -> AnyElement {
     let body = Arc::new(body);
+    let on_dismiss = Arc::new(on_dismiss);
     let test_id_s = test_id.to_string();
+    let backdrop_tid = format!("{test_id}-backdrop");
     when(open, move || {
         let body = body.clone();
+        let on_dismiss = on_dismiss.clone();
         let m = motion().entering(MotionPreset::ZoomIn);
         nsh_base::dialog()
             .close_on_escape(false)
@@ -425,7 +429,9 @@ pub fn modal_card(
                             .inset(px(0.0))
                             .w_full()
                             .h_full()
-                            .bg(t::ac(0x000000).opacity(0.62)),
+                            .bg(t::ac(0x000000).opacity(0.62))
+                            .test_id(&backdrop_tid)
+                            .on_press(move || on_dismiss()),
                     )
                     .child(
                         card()

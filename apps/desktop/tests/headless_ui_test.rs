@@ -103,6 +103,13 @@ impl RpcTransport for MockTransport {
             "gate.list" => Ok(json!({"gates": []})),
             "gate.resolve" => Ok(json!({"ok": true, "status": "resolved"})),
             "prompt.submit" => Ok(json!({"status": "accepted"})),
+            "workstation.launch" => Ok(json!({
+                "taskId": "task_launched_1",
+                "mode": "autonomy",
+                "status": "running",
+                "reused": false,
+                "started": true
+            })),
             _ => Ok(json!({})),
         }
     }
@@ -410,21 +417,21 @@ fn ModalLifecycleRoot() -> impl IntoElement {
                 .flex_row()
                 .gap(px(6.0))
                 .p(px(4.0))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Draft MR",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-draft-mr",
                     move || st_mr.mr_draft_open.set(true),
                 ))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Step Up",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-step-up",
                     move || st_su.step_up_open.set(true),
                 ))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Shot Zoom",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-shot-zoom",
                     move || st_sz.shot_zoom_open.set(true),
                 )),
@@ -614,3 +621,365 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
     app.press_key("escape").expect("close shot-zoom");
     advance(&mut app, 300);
 }
+
+#[test]
+fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 250);
+
+    // 1. Open Quick Dispatch modal
+    app.press("id:btn-omni").expect("open omni modal");
+    advance(&mut app, 300);
+    assert!(app.shows("⌘K 快速派发"), "omni modal should be open");
+
+    // Clicking inside the modal card must NOT dismiss it
+    app.press("id:toggle-omni-warroom")
+        .expect("click inside omni modal card");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("⌘K 快速派发"),
+        "clicking inside modal card must not dismiss modal"
+    );
+
+    // Clicking the backdrop corner outside the centered card MUST dismiss it
+    app.press_at("id:modal-omni-backdrop", Point::new(px(20.0), px(20.0)))
+        .expect("click omni modal backdrop");
+    advance(&mut app, 300);
+    assert!(
+        !app.shows("⌘K 快速派发"),
+        "clicking backdrop must close omni modal"
+    );
+
+    // 2. Open Task Composer modal and verify backdrop dismiss as well
+    app.press("id:btn-new-task").expect("open composer modal");
+    advance(&mut app, 300);
+    assert!(
+        app.shows("新建 Super-agent 任务"),
+        "composer modal should be open"
+    );
+    app.press("id:launch-auto-A3")
+        .expect("click inside composer modal card");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("新建 Super-agent 任务"),
+        "clicking inside composer card must not dismiss modal"
+    );
+    app.press_at("id:modal-new-task-backdrop", Point::new(px(20.0), px(20.0)))
+        .expect("click composer modal backdrop");
+    advance(&mut app, 300);
+    assert!(
+        !app.shows("新建 Super-agent 任务"),
+        "clicking backdrop must close composer modal"
+    );
+}
+
+#[test]
+fn headless_composer_reset_omni_isolation_and_protected_paths() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 250);
+
+    // 1. Launch from Task Composer with verify, comma-separated protected paths, and mobile checks
+    app.press("id:btn-new-task").expect("open composer");
+    advance(&mut app, 300);
+    app.type_text("id:input-goal", "Full composer task")
+        .expect("type composer goal");
+    app.type_text("id:input-verify", "cargo test --features a,b")
+        .expect("type verify command");
+    app.type_text("id:input-protected", "verify.sh, guard.spec")
+        .expect("type comma-separated protected paths");
+    app.press("id:toggle-launch-mobile")
+        .expect("enable mobile verification");
+    advance(&mut app, 150);
+
+    app.press("id:btn-launch-submit")
+        .expect("submit composer launch");
+    for _ in 0..30 {
+        advance(&mut app, 80);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "workstation.launch")
+        {
+            break;
+        }
+    }
+
+    let launch_calls: Vec<Value> = shared_calls()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "workstation.launch")
+        .map(|(_, p)| p.clone())
+        .collect();
+    assert_eq!(launch_calls.len(), 1, "expected one composer launch RPC");
+    assert_eq!(launch_calls[0]["goal"], "Full composer task");
+    assert_eq!(
+        launch_calls[0]["verifyCommands"],
+        json!(["cargo test --features a,b"])
+    );
+    assert_eq!(
+        launch_calls[0]["protectedPaths"],
+        json!(["verify.sh", "guard.spec"])
+    );
+    assert!(
+        launch_calls[0].get("mobile").is_some(),
+        "composer launch should include mobile spec"
+    );
+
+    // Reopen composer and verify advanced fields were reset to defaults
+    app.press("id:btn-new-task").expect("reopen composer");
+    advance(&mut app, 300);
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-protected")
+            .unwrap_or(None)
+            .unwrap_or(""),
+        "",
+        "protected paths must be reset after composer launch"
+    );
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-verify")
+            .unwrap_or(None)
+            .unwrap_or(""),
+        "",
+        "verify commands must be reset after composer launch"
+    );
+    assert!(
+        !app.shows("✓ 已附带移动端构建与 UI 验证"),
+        "mobile toggle must be reset after composer launch"
+    );
+
+    // Dirty composer fields WITHOUT submitting, then close composer and use Quick Dispatch
+    app.type_text("id:input-verify", "./stale-verify.sh")
+        .expect("dirty verify");
+    app.type_text("id:input-protected", "stale.spec")
+        .expect("dirty protected");
+    app.press("id:toggle-launch-mobile")
+        .expect("dirty mobile toggle");
+    advance(&mut app, 100);
+    app.press_key("escape").expect("close composer");
+    advance(&mut app, 250);
+
+    // 2. Launch via Quick Dispatch and verify it omits all hidden composer fields
+    shared_calls().lock().unwrap().clear();
+    app.press("id:btn-omni").expect("open omni");
+    advance(&mut app, 300);
+    app.type_text("id:input-omni-goal", "Simple quick dispatch task")
+        .expect("type omni goal");
+    app.press_key("mod+enter")
+        .expect("submit omni via mod+enter");
+    for _ in 0..30 {
+        advance(&mut app, 80);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "workstation.launch")
+        {
+            break;
+        }
+    }
+
+    let omni_calls: Vec<Value> = shared_calls()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "workstation.launch")
+        .map(|(_, p)| p.clone())
+        .collect();
+    assert_eq!(omni_calls.len(), 1, "expected one omni launch RPC");
+    let obj = omni_calls[0].as_object().unwrap();
+    assert_eq!(omni_calls[0]["goal"], "Simple quick dispatch task");
+    for forbidden in [
+        "verifyCommands",
+        "protectedPaths",
+        "driverKind",
+        "isolationMode",
+        "autonomyProfile",
+        "maxAttempts",
+        "budgetUsd",
+        "templateId",
+        "mobile",
+    ] {
+        assert!(
+            !obj.contains_key(forbidden),
+            "omni launch must not leak hidden composer field {forbidden}: {omni_calls:?}"
+        );
+    }
+}
+
+#[test]
+fn headless_mod_enter_submits_composer_and_non_empty_steer_only() {
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头门禁：允许执行 xcodebuild test？"),
+        "wait for initial task selection"
+    );
+
+    // 1. Empty steer text + mod+enter must NOT submit prompt.submit
+    shared_calls().lock().unwrap().clear();
+    app.press_key("mod+enter")
+        .expect("press mod+enter with empty steer");
+    advance(&mut app, 200);
+    assert!(
+        !shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "prompt.submit"),
+        "empty steer input must not submit on mod+enter"
+    );
+
+    // 2. Non-empty steer text + mod+enter MUST submit prompt.submit
+    app.type_text("id:input-steer", "Please also add unit tests")
+        .expect("type steer text");
+    advance(&mut app, 100);
+    app.press_key("mod+enter")
+        .expect("submit steer via mod+enter");
+    let mut steer_sent = false;
+    for _ in 0..30 {
+        advance(&mut app, 80);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "prompt.submit")
+        {
+            steer_sent = true;
+            break;
+        }
+    }
+    assert!(steer_sent, "non-empty steer text must submit on mod+enter");
+
+    // 3. Task Composer + mod+enter MUST submit workstation.launch
+    shared_calls().lock().unwrap().clear();
+    app.press("id:btn-new-task").expect("open composer");
+    advance(&mut app, 300);
+    app.type_text("id:input-goal", "Shortcut composer launch")
+        .expect("type composer goal");
+    advance(&mut app, 100);
+    app.press_key("mod+enter")
+        .expect("submit composer via mod+enter");
+    let mut composer_sent = false;
+    for _ in 0..30 {
+        advance(&mut app, 80);
+        if shared_calls()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "workstation.launch")
+        {
+            composer_sent = true;
+            break;
+        }
+    }
+    assert!(
+        composer_sent,
+        "Task Composer must submit workstation.launch on mod+enter"
+    );
+}
+
+fn slow_launch_calls() -> &'static Mutex<Vec<String>> {
+    static CALLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    CALLS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+struct SlowLaunchTransport;
+
+impl RpcTransport for SlowLaunchTransport {
+    fn call(&self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, RpcError> {
+        slow_launch_calls().lock().unwrap().push(method.to_string());
+        if method == "workstation.launch" {
+            std::thread::sleep(Duration::from_millis(180));
+            return Ok(json!({
+                "taskId": "task_slow_1",
+                "mode": "autonomy",
+                "status": "running",
+                "reused": false,
+                "started": true
+            }));
+        }
+        Ok(json!({}))
+    }
+    fn is_connected(&self) -> bool {
+        true
+    }
+    fn kind_label(&self) -> String {
+        "slow-mock".to_string()
+    }
+    fn endpoint_label(&self) -> String {
+        "mock://slow".to_string()
+    }
+    fn close(&self) {}
+}
+
+#[component]
+fn SlowLaunchRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let tr = Arc::new(SlowLaunchTransport);
+    let st = Store::with_transport(tr);
+    app_shell(st)
+}
+
+#[test]
+fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
+    slow_launch_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<SlowLaunchRoot>()).expect("start SlowLaunchRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 200);
+
+    // 1. Rapid double-click on Task Composer submit button
+    app.press("id:btn-new-task").expect("open composer");
+    advance(&mut app, 250);
+    app.type_text("id:input-goal", "Double submit composer")
+        .expect("type composer goal");
+    app.press("id:btn-launch-submit")
+        .expect("first composer submit");
+    app.press("id:btn-launch-submit")
+        .expect("second rapid composer submit");
+    std::thread::sleep(Duration::from_millis(260));
+    advance(&mut app, 200);
+    let composer_launches = slow_launch_calls()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| m.as_str() == "workstation.launch")
+        .count();
+    assert_eq!(
+        composer_launches, 1,
+        "rapid double-submit on composer must emit only one workstation.launch"
+    );
+
+    // 2. Rapid double-click on Quick Dispatch submit button
+    slow_launch_calls().lock().unwrap().clear();
+    app.press("id:btn-omni").expect("open omni");
+    advance(&mut app, 250);
+    app.type_text("id:input-omni-goal", "Double submit omni")
+        .expect("type omni goal");
+    app.press("id:btn-launch-omni")
+        .expect("first omni submit");
+    app.press("id:btn-launch-omni")
+        .expect("second rapid omni submit");
+    std::thread::sleep(Duration::from_millis(260));
+    advance(&mut app, 200);
+    let omni_launches = slow_launch_calls()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| m.as_str() == "workstation.launch")
+        .count();
+    assert_eq!(
+        omni_launches, 1,
+        "rapid double-submit on Quick Dispatch must emit only one workstation.launch"
+    );
+}
+
+

@@ -61,73 +61,166 @@ impl Store {
             }
         }
     }
+}
 
-    pub fn build_launch_params(&self, goal: &str, mode: &str) -> Value {
-        let mut m = if mode.is_empty() || mode == "auto" {
-            "autonomy".to_string()
-        } else {
-            mode.to_string()
-        };
-        if m != "autonomy" && m != "workflow" && m != "session" {
-            m = "autonomy".to_string();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposerLaunchDraft {
+    pub goal: String,
+    pub mode: String,
+    pub cwd: String,
+    pub verify: String,
+    pub protected: String,
+    pub tpl_choice: String,
+    pub iso: String,
+    pub auto: String,
+    pub driver: String,
+    pub acp_cmd: String,
+    pub max_attempts: String,
+    pub budget: String,
+    pub mobile_on: bool,
+    pub mobile_plat: String,
+    pub mobile_assert: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OmniLaunchDraft {
+    pub goal: String,
+    pub mode: String,
+    pub cwd: String,
+}
+
+fn normalize_launch_mode(mode: &str) -> String {
+    let m = if mode.is_empty() || mode == "auto" {
+        "autonomy"
+    } else {
+        mode
+    };
+    match m {
+        "autonomy" | "workflow" | "session" => m.to_string(),
+        _ => "autonomy".to_string(),
+    }
+}
+
+pub fn build_composer_launch_params(draft: &ComposerLaunchDraft, idempotency_key: String) -> Value {
+    let m = normalize_launch_mode(&draft.mode);
+    let acp = draft.acp_cmd.trim();
+    let driver = draft.driver.trim();
+    let driver = if driver.is_empty() { "omp-rpc" } else { driver };
+    let driver_kind = if !acp.is_empty() {
+        format!("acp:{acp}")
+    } else {
+        driver.to_string()
+    };
+    let mut p = json!({
+        "goal": draft.goal,
+        "mode": m,
+        "driverKind": driver_kind,
+        "isolationMode": draft.iso,
+        "autonomyProfile": draft.auto,
+        "idempotencyKey": idempotency_key,
+    });
+    let cwd = draft.cwd.trim();
+    if !cwd.is_empty() {
+        p["cwd"] = json!(cwd);
+    }
+    let vc = split_verify_commands(&draft.verify);
+    if !vc.is_empty() {
+        p["verifyCommands"] = json!(vc);
+    }
+    let pp = split_protected_paths(&draft.protected);
+    if !pp.is_empty() {
+        p["protectedPaths"] = json!(pp);
+    }
+    if let Ok(ma) = draft.max_attempts.trim().parse::<i64>() {
+        if ma > 0 {
+            p["maxAttempts"] = json!(ma.clamp(1, 20));
         }
-        let acp = self.launch_acp_cmd.get().trim().to_string();
-        let mut driver = self.launch_driver.get().trim().to_string();
-        if driver.is_empty() {
-            driver = "omp-rpc".to_string();
+    }
+    if let Ok(budget) = draft.budget.trim().parse::<f64>() {
+        if budget > 0.0 {
+            p["budgetUsd"] = json!(budget);
         }
-        let driver_kind = if !acp.is_empty() {
-            format!("acp:{acp}")
+    }
+    if m == "workflow" {
+        let tpl = draft.tpl_choice.trim();
+        if !tpl.is_empty() {
+            p["templateId"] = json!(tpl);
+        }
+    }
+    if draft.mobile_on {
+        let plat = if draft.mobile_plat.is_empty() {
+            "ios"
         } else {
-            driver
+            draft.mobile_plat.as_str()
         };
-        let mut p = json!({
-            "goal": goal,
-            "mode": m,
-            "driverKind": driver_kind,
-            "isolationMode": self.launch_iso.get(),
-            "autonomyProfile": self.launch_auto.get(),
-            "idempotencyKey": format!("nsh-{}", now_ms()),
+        p["mobile"] = json!({
+            "platform": plat,
+            "steps": build_mobile_steps_from_text(&draft.mobile_assert, ""),
         });
-        let cwd = self.launch_cwd.get().trim().to_string();
-        if !cwd.is_empty() {
-            p["cwd"] = json!(cwd);
-        }
-        let vc = split_verify_commands(&self.launch_verify.get());
-        if !vc.is_empty() {
-            p["verifyCommands"] = json!(vc);
-        }
-        let pp = split_verify_commands(&self.launch_protected.get());
-        if !pp.is_empty() {
-            p["protectedPaths"] = json!(pp);
-        }
-        if let Ok(ma) = self.launch_max_attempts.get().trim().parse::<i64>() {
-            if ma > 0 {
-                p["maxAttempts"] = json!(ma.clamp(1, 20));
-            }
-        }
-        if let Ok(budget) = self.launch_budget.get().trim().parse::<f64>() {
-            if budget > 0.0 {
-                p["budgetUsd"] = json!(budget);
-            }
-        }
-        if m == "workflow" {
-            let tpl = self.launch_tpl_choice.get().trim().to_string();
-            if !tpl.is_empty() { p["templateId"] = json!(tpl); }
-        }
-        if self.launch_mobile_on.get() {
-            let plat = self.launch_mobile_plat.get();
-            let plat = if plat.is_empty() {
-                "ios"
-            } else {
-                plat.as_str()
-            };
-            p["mobile"] = json!({
-                "platform": plat,
-                "steps": build_mobile_steps_from_text(&self.launch_mobile_assert.get(), ""),
-            });
-        }
-        p
+    }
+    p
+}
+
+pub fn build_omni_launch_params(draft: &OmniLaunchDraft, idempotency_key: String) -> Value {
+    let m = normalize_launch_mode(&draft.mode);
+    let mut p = json!({
+        "goal": draft.goal,
+        "mode": m,
+        "idempotencyKey": idempotency_key,
+    });
+    let cwd = draft.cwd.trim();
+    if !cwd.is_empty() {
+        p["cwd"] = json!(cwd);
+    }
+    p
+}
+
+impl Store {
+    pub fn reset_composer_draft(&self) {
+        self.launch_goal.set(String::new());
+        self.launch_verify.set(String::new());
+        self.launch_protected.set(String::new());
+        self.launch_mode.set("autonomy".to_string());
+        self.launch_tpl_choice.set(String::new());
+        self.launch_iso.set("auto".to_string());
+        self.launch_auto.set("A2".to_string());
+        self.launch_driver.set("omp-rpc".to_string());
+        self.launch_acp_cmd.set(String::new());
+        self.launch_max_attempts.set("4".to_string());
+        self.launch_budget.set(String::new());
+        self.launch_mobile_on.set(false);
+        self.launch_mobile_plat.set("ios".to_string());
+        self.launch_mobile_assert.set(String::new());
+    }
+
+    pub fn build_composer_launch_params(&self, goal: &str) -> Value {
+        let draft = ComposerLaunchDraft {
+            goal: goal.to_string(),
+            mode: self.launch_mode.get(),
+            cwd: self.launch_cwd.get(),
+            verify: self.launch_verify.get(),
+            protected: self.launch_protected.get(),
+            tpl_choice: self.launch_tpl_choice.get(),
+            iso: self.launch_iso.get(),
+            auto: self.launch_auto.get(),
+            driver: self.launch_driver.get(),
+            acp_cmd: self.launch_acp_cmd.get(),
+            max_attempts: self.launch_max_attempts.get(),
+            budget: self.launch_budget.get(),
+            mobile_on: self.launch_mobile_on.get(),
+            mobile_plat: self.launch_mobile_plat.get(),
+            mobile_assert: self.launch_mobile_assert.get(),
+        };
+        build_composer_launch_params(&draft, format!("nsh-{}", now_ms()))
+    }
+
+    pub fn build_omni_launch_params(&self, goal: &str) -> Value {
+        let draft = OmniLaunchDraft {
+            goal: goal.to_string(),
+            mode: self.omni_mode.get(),
+            cwd: self.launch_cwd.get(),
+        };
+        build_omni_launch_params(&draft, format!("nsh-{}", now_ms()))
     }
 
     pub fn launch_from_composer(&self) {
@@ -144,13 +237,13 @@ impl Store {
             self.record_recent_repo(&cwd);
         }
         self.launch_busy.set(true);
-        let params = self.build_launch_params(&goal, &self.launch_mode.get());
+        let params = self.build_composer_launch_params(&goal);
         self.rpc_silent::<LaunchResult, _>("workstation.launch", params, 30, |st, res| {
             st.launch_busy.set(false);
             match res {
                 Ok(r) => {
                     st.composer_open.set(false);
-                    st.launch_goal.set(String::new());
+                    st.reset_composer_draft();
                     st.omni_open.set(false);
                     st.select_task(&r.task_id);
                     st.set_notice(
@@ -169,27 +262,118 @@ impl Store {
             self.set_notice("请填写任务目标后再快速派发", "warn");
             return;
         }
+        if self.launch_busy.get() {
+            return;
+        }
         let cwd = self.launch_cwd.get().trim().to_string();
         if !cwd.is_empty() {
             self.record_recent_repo(&cwd);
         }
-        let params = self.build_launch_params(&goal, &self.omni_mode.get());
+        self.launch_busy.set(true);
+        let params = self.build_omni_launch_params(&goal);
         let warroom = self.omni_warroom.get();
-        self.rpc_do::<LaunchResult, _>("workstation.launch", params, 30, move |st, r| {
-            st.omni_open.set(false);
-            st.omni_goal.set(String::new());
-            st.select_task(&r.task_id);
-            if warroom {
-                st.set_notice(
-                    format!(
-                        "已派发 {}；可在终端执行 workstation omni-warroom {} 开启 Tern 作战室",
-                        r.task_id, r.task_id
-                    ),
-                    "ok",
-                );
-            } else {
-                st.set_notice(format!("已派发任务 {}", r.task_id), "ok");
+        self.rpc_silent::<LaunchResult, _>("workstation.launch", params, 30, move |st, res| {
+            st.launch_busy.set(false);
+            match res {
+                Ok(r) => {
+                    st.omni_open.set(false);
+                    st.omni_goal.set(String::new());
+                    st.select_task(&r.task_id);
+                    if warroom {
+                        st.set_notice(
+                            format!(
+                                "已派发 {}；可在终端执行 workstation omni-warroom {} 开启 Tern 作战室",
+                                r.task_id, r.task_id
+                            ),
+                            "ok",
+                        );
+                    } else {
+                        st.set_notice(format!("已派发任务 {}", r.task_id), "ok");
+                    }
+                }
+                Err(e) => st.set_notice(format!("派发失败: {e}"), "bad"),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composer_draft_splits_protected_paths_on_commas_and_preserves_verify_commas() {
+        let draft = ComposerLaunchDraft {
+            goal: "Fix payment retry".to_string(),
+            mode: "autonomy".to_string(),
+            cwd: "/tmp/repo".to_string(),
+            verify: "cargo test --features a,b\n./verify.sh".to_string(),
+            protected: "verify.sh, guard.spec".to_string(),
+            tpl_choice: String::new(),
+            iso: "worktree".to_string(),
+            auto: "A3".to_string(),
+            driver: "omp-rpc".to_string(),
+            acp_cmd: "codex-acp".to_string(),
+            max_attempts: "8".to_string(),
+            budget: "12.5".to_string(),
+            mobile_on: true,
+            mobile_plat: "android".to_string(),
+            mobile_assert: "Checkout OK".to_string(),
+        };
+        let p = build_composer_launch_params(&draft, "nsh-test-1".to_string());
+        assert_eq!(p["goal"], "Fix payment retry");
+        assert_eq!(p["mode"], "autonomy");
+        assert_eq!(p["cwd"], "/tmp/repo");
+        assert_eq!(p["driverKind"], "acp:codex-acp");
+        assert_eq!(p["isolationMode"], "worktree");
+        assert_eq!(p["autonomyProfile"], "A3");
+        assert_eq!(p["verifyCommands"], json!(["cargo test --features a,b", "./verify.sh"]));
+        assert_eq!(p["protectedPaths"], json!(["verify.sh", "guard.spec"]));
+        assert_eq!(p["maxAttempts"], 8);
+        assert_eq!(p["budgetUsd"], 12.5);
+        assert_eq!(p["mobile"]["platform"], "android");
+    }
+
+    #[test]
+    fn omni_draft_includes_only_visible_quick_dispatch_fields() {
+        let draft = OmniLaunchDraft {
+            goal: "Quick fix".to_string(),
+            mode: "session".to_string(),
+            cwd: "  /tmp/work  ".to_string(),
+        };
+        let p = build_omni_launch_params(&draft, "nsh-test-2".to_string());
+        let obj = p.as_object().expect("omni params should be JSON object");
+        assert_eq!(p["goal"], "Quick fix");
+        assert_eq!(p["mode"], "session");
+        assert_eq!(p["cwd"], "/tmp/work");
+        assert_eq!(p["idempotencyKey"], "nsh-test-2");
+        for forbidden in [
+            "verifyCommands",
+            "protectedPaths",
+            "driverKind",
+            "isolationMode",
+            "autonomyProfile",
+            "maxAttempts",
+            "budgetUsd",
+            "templateId",
+            "mobile",
+        ] {
+            assert!(
+                !obj.contains_key(forbidden),
+                "omni launch must not emit hidden composer field {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn omni_draft_omits_cwd_when_blank() {
+        let draft = OmniLaunchDraft {
+            goal: "Quick fix".to_string(),
+            mode: "".to_string(),
+            cwd: "   ".to_string(),
+        };
+        let p = build_omni_launch_params(&draft, "nsh-test-3".to_string());
+        assert_eq!(p["mode"], "autonomy");
+        assert!(p.get("cwd").is_none());
     }
 }

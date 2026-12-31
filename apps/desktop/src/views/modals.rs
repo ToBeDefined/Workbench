@@ -19,11 +19,13 @@ pub fn all_modals(st: Store) -> Vec<AnyElement> {
 }
 
 fn new_task_composer(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
     k::modal_card(
         st.composer_open,
         "modal-new-task",
         720.0,
         820.0,
+        move || st_dismiss.composer_open.set(false),
         move || {
             let st_c1 = st.clone();
             let st_cancel = st.clone();
@@ -360,7 +362,14 @@ fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
 }
 
 fn omni_modal(st: Store) -> AnyElement {
-    k::modal_card(st.omni_open, "modal-omni", 580.0, 540.0, move || {
+    let st_dismiss = st.clone();
+    k::modal_card(
+        st.omni_open,
+        "modal-omni",
+        580.0,
+        540.0,
+        move || st_dismiss.omni_open.set(false),
+        move || {
         let st_c = st.clone();
         let st_cancel = st.clone();
         let st_go = st.clone();
@@ -463,11 +472,13 @@ fn omni_modal(st: Store) -> AnyElement {
 }
 
 fn draft_mr_modal(st: Store) -> AnyElement {
+    let st_dismiss = st.clone();
     k::modal_card(
         st.mr_draft_open,
         "modal-draft-mr",
         580.0,
         600.0,
+        move || st_dismiss.mr_draft_open.set(false),
         move || {
             let st_c = st.clone();
             let st_cancel = st.clone();
@@ -565,7 +576,14 @@ fn draft_mr_modal(st: Store) -> AnyElement {
 }
 
 fn wf_node_modal(st: Store) -> AnyElement {
-    k::modal_card(st.wf_node_modal_open, "modal-wf-node", 640.0, 740.0, move || {
+    let st_dismiss = st.clone();
+    k::modal_card(
+        st.wf_node_modal_open,
+        "modal-wf-node",
+        640.0,
+        740.0,
+        move || st_dismiss.wf_node_modal_open.set(false),
+        move || {
         let st_title_f = st.clone();
         let st_cmd_f = st.clone();
         let st_goal_f = st.clone();
@@ -803,7 +821,14 @@ fn wf_node_modal(st: Store) -> AnyElement {
 }
 
 fn wf_remove_modal(st: Store) -> AnyElement {
-    k::modal_card(st.wf_remove_open, "modal-wf-remove", 560.0, 520.0, move || {
+    let st_dismiss = st.clone();
+    k::modal_card(
+        st.wf_remove_open,
+        "modal-wf-remove",
+        560.0,
+        520.0,
+        move || st_dismiss.cancel_wf_remove(),
+        move || {
         let st_c1 = st.clone();
         let st_c2 = st.clone();
         let st_c3 = st.clone();

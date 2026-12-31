@@ -514,12 +514,19 @@ fn appearance_card(st: Store) -> View {
 
 pub fn step_up_modal(st: Store) -> AnyElement {
     let st_open = st.step_up_open;
+    let st_dismiss = st.clone();
     let st_close = st.clone();
     let st_close2 = st.clone();
     let st_submit = st.clone();
     let st_code = st.clone();
     let st_err = st.clone();
-    k::modal_card(st_open, "modal-step-up", 440.0, 420.0, move || {
+    k::modal_card(
+        st_open,
+        "modal-step-up",
+        440.0,
+        420.0,
+        move || st_dismiss.step_up_open.set(false),
+        move || {
         let st_c1 = st_close.clone();
         let st_c2 = st_close2.clone();
         let st_s = st_submit.clone();

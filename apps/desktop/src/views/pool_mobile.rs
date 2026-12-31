@@ -523,9 +523,16 @@ fn screenshot_strip(st: Store) -> View {
 
 pub fn shot_zoom_modal(st: Store) -> AnyElement {
     let st_open = st.shot_zoom_open;
+    let st_dismiss = st.clone();
     let st_close = st.clone();
     let st_uri = st.mobile_shot_uri;
-    k::modal_card(st_open, "modal-shot-zoom", 820.0, 780.0, move || {
+    k::modal_card(
+        st_open,
+        "modal-shot-zoom",
+        820.0,
+        780.0,
+        move || st_dismiss.shot_zoom_open.set(false),
+        move || {
         let st_close_in = st_close.clone();
         view()
             .flex_col()
