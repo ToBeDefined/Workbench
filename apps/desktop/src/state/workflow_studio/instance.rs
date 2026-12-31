@@ -117,7 +117,8 @@ impl Store {
             // Merge current positions if already viewing this task so refresh doesn't jump nodes.
             let cur_pos = s.positions.get();
             if g.task_id == s.instance_task_id.get() && !cur_pos.is_empty() && !reset_view {
-                m::layout_value(&cur_pos, &nodes, s.pan_x.get(), s.pan_y.get(), s.zoom.get())
+                let vp = s.viewport.get();
+                m::layout_value(&cur_pos, &nodes, vp.pan_x, vp.pan_y, vp.zoom)
             } else {
                 json!({ "nodes": {} })
             }
@@ -647,10 +648,11 @@ impl Store {
             return;
         }
         let now = now_ms();
+        let dragging = self.infra.studio_drag.lock().unwrap().is_some();
 
         // 1. Debounced template draft autosave (never touches builtin or unpublished in-memory id).
         let autosave_due = self.infra.studio_autosave_due_ms.load(Ordering::SeqCst);
-        if autosave_due > 0 && now >= autosave_due {
+        if !dragging && autosave_due > 0 && now >= autosave_due {
             if s.mode.get() == "template"
                 && !s.current_tpl_builtin.get()
                 && !s.current_tpl_id.get().is_empty()
@@ -666,7 +668,7 @@ impl Store {
 
         // 2. Debounced instance layout save (never bumps graph_version).
         let layout_due = self.infra.studio_layout_due_ms.load(Ordering::SeqCst);
-        if layout_due > 0 && now >= layout_due {
+        if !dragging && layout_due > 0 && now >= layout_due {
             self.infra.studio_layout_due_ms.store(0, Ordering::SeqCst);
             if s.mode.get() == "instance" && !s.instance_task_id.get().is_empty() {
                 self.studio_dispatch(StudioEvent::Intent(StudioIntent::SaveLayout), "main");
@@ -784,12 +786,13 @@ impl Store {
                         && s.instance_task_id.get() == tid
                         && !cur_nodes.is_empty()
                     {
+                        let vp = s.viewport.get();
                         let pos_map = m::layout_value(
                             &s.positions.get(),
                             &cur_nodes,
-                            s.pan_x.get(),
-                            s.pan_y.get(),
-                            s.zoom.get(),
+                            vp.pan_x,
+                            vp.pan_y,
+                            vp.zoom,
                         );
                         (
                             cur_nodes,
