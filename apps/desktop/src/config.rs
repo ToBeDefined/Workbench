@@ -28,6 +28,8 @@ pub struct DesktopConfig {
     pub remote_insecure: bool,
     #[serde(default)]
     pub recent_repos: Vec<String>,
+    #[serde(default)]
+    pub dev_diagnostics: bool,
 }
 
 impl Default for DesktopConfig {
@@ -39,6 +41,7 @@ impl Default for DesktopConfig {
             remote_ca_path: String::new(),
             remote_insecure: false,
             recent_repos: Vec::new(),
+            dev_diagnostics: false,
         }
     }
 }
@@ -155,6 +158,7 @@ mod tests {
             remote_ca_path: "/etc/ssl/ca.pem".to_string(),
             remote_insecure: true,
             recent_repos: Vec::new(),
+            dev_diagnostics: true,
         };
         cfg.record_recent_repo("/nonexistent/stale-repo");
         cfg.record_recent_repo(repo_a.to_str().unwrap());
@@ -181,6 +185,7 @@ mod tests {
         assert_eq!(loaded.remote_url, "wss://remote.example.com/ws");
         assert_eq!(loaded.remote_ca_path, "/etc/ssl/ca.pem");
         assert!(loaded.remote_insecure);
+        assert!(loaded.dev_diagnostics);
         assert_eq!(
             loaded.recent_repos,
             vec![

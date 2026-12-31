@@ -24,6 +24,8 @@ function M.newModel(opts: any): { [string]: any }
 			table.insert(chips, { label = string.sub(c.label, 1, 80), detail = c.detail })
 		end
 	end
+	local bridgeConnected = o.bridgeConnected ~= false and o.offline ~= true
+	local offline = o.offline == true or o.bridgeConnected == false
 	return {
 		goal = type(o.goal) == "string" and o.goal or "",
 		mode = "autonomy",
@@ -33,6 +35,9 @@ function M.newModel(opts: any): { [string]: any }
 		chips = chips,
 		busy = false,
 		error = nil,
+		bridgeConnected = bridgeConnected,
+		offline = offline,
+		lastError = type(o.lastError) == "string" and o.lastError or nil,
 	}
 end
 
@@ -89,6 +94,10 @@ function M.reduce(model: any, ev: any): ({ [string]: any }, string?, any?)
 	end
 
 	if (key == "omni-submit" or key == "omni-submit-warroom") and name == "click" then
+		if nextM.offline == true or nextM.bridgeConnected == false then
+			nextM.error = "Core 当前未连接，请先启动 workstation-server 后再发起任务"
+			return nextM, "update", nil
+		end
 		local goal = trim(nextM.goal or "")
 		if goal == "" then
 			nextM.error = "请填写任务目标后再发起"
@@ -162,6 +171,11 @@ function M.open(cx: any, opts: any, deps: any): ()
 				end
 				if err ~= nil or type(res) ~= "table" then
 					stateRef.model.busy = false
+					local errCode = type(err) == "table" and err.code or nil
+					if errCode == "BRIDGE_DISCONNECTED" or errCode == "BRIDGE_UNAVAILABLE" or errCode == "BRIDGE_EXIT" or errCode == "TIMEOUT" then
+						stateRef.model.offline = true
+						stateRef.model.bridgeConnected = false
+					end
 					stateRef.model.error = tostring(type(err) == "table" and (err.message or err.code) or err or "发起失败")
 					pcall(function() tern.ui.update(MOUNT_ID, stateRef.model) end)
 					return

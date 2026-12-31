@@ -16,7 +16,7 @@ pub fn settings_view(st: Store) -> View {
                 .child(connection_card(st.clone()))
                 .child(dpop_card(st.clone()))
                 .child(gitlab_card(st.clone()))
-                .child(diagnostics_card()),
+                .child(developer_diagnostics_card(st.clone())),
         ),
     )
 }
@@ -80,11 +80,18 @@ fn connection_card(st: Store) -> View {
                 ),
         )
         .child(k::kv_row("当前通道", move || {
-            k::sh(format!(
-                "{} · {}",
-                st_cur.conn_mode.get().to_uppercase(),
-                st_cur.conn_endpoint.get()
-            ))
+            let mode = st_cur.conn_mode.get();
+            if st_cur.dev_diagnostics.get() {
+                k::sh(format!(
+                    "{} · {}",
+                    mode.to_uppercase(),
+                    st_cur.conn_endpoint.get()
+                ))
+            } else if mode == "wss" {
+                k::sh("远程安全连接 (WSS)")
+            } else {
+                k::sh("本地服务连接")
+            }
         }))
         .child(k::kv_row("有效权限 Scopes", move || {
             k::sh(st_sc.active_scopes.get())
@@ -390,24 +397,31 @@ fn dpop_card(st: Store) -> View {
         .gap(px(10.0))
         .child(k::heading("本机 DPoP 设备密钥与远程 Token 签发", 14.0))
         .child(k::text_label(
-            "设备私钥仅保存在本机受保护的密钥文件中，远程访问令牌与本机公钥指纹绑定，重新连接时已签发令牌继续有效。",
+            crate::ui_copy::DPOP_DESCRIPTION,
             11.3,
             t::text_muted(),
         ))
-        .child(k::kv_row("公钥指纹 JKT", move || k::sh(st_jkt.dpop_jkt.get())))
+        .child(k::kv_row("公钥指纹 JKT", move || {
+            k::sh(st_jkt.dpop_jkt.get())
+        }))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .child(k::text_label("设备公钥 JWK", 12.0, t::text_muted()))
-                .child(k::btn_small("复制公钥 JWK", k::BtnKind::Ghost, "btn-copy-jwk", move || {
-                    let jwk = st_copy_jwk.dpop_jwk.get();
-                    spawn(async move {
-                        let _ = set_clipboard_text(jwk).await;
-                    });
-                    st_copy_jwk.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
-                })),
+                .child(k::btn_small(
+                    "复制公钥 JWK",
+                    k::BtnKind::Ghost,
+                    "btn-copy-jwk",
+                    move || {
+                        let jwk = st_copy_jwk.dpop_jwk.get();
+                        spawn(async move {
+                            let _ = set_clipboard_text(jwk).await;
+                        });
+                        st_copy_jwk.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
+                    },
+                )),
         )
         .child(divider())
         .child(
@@ -416,17 +430,29 @@ fn dpop_card(st: Store) -> View {
                 .items_center()
                 .gap(px(10.0))
                 .child(k::select_pills(
-                    &[("operator", "操作员（读+任务+审批）"), ("readonly", "只读观察")],
+                    &[
+                        ("operator", "操作员（读+任务+审批）"),
+                        ("readonly", "只读观察"),
+                    ],
                     st.mint_preset,
                     move |v| st_mint.mint_preset.set(v),
                     "mint-preset-",
                 ))
-                .child(k::btn("一键签发 7 天远程 Token", k::BtnKind::Primary, "btn-mint-token", {
-                    let s = st.clone();
-                    move || s.mint_remote_token()
-                })),
+                .child(k::btn(
+                    "一键签发 7 天远程 Token",
+                    k::BtnKind::Primary,
+                    "btn-mint-token",
+                    {
+                        let s = st.clone();
+                        move || s.mint_remote_token()
+                    },
+                )),
         )
-        .child(k::text_label_dyn(move || k::sh(st_mstat.mint_status.get()), 11.3, t::text_sec()))
+        .child(k::text_label_dyn(
+            move || k::sh(st_mstat.mint_status.get()),
+            11.3,
+            t::text_sec(),
+        ))
         .child(when(
             move || !st_tok_cond.minted_token.get().is_empty(),
             move || {
@@ -435,14 +461,23 @@ fn dpop_card(st: Store) -> View {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(k::mono_label("Token 已生成并填入上方输入框（点击复制）", 11.0, t::ok()))
-                    .child(k::btn_small("复制 Token", k::BtnKind::Secondary, "btn-copy-minted-token", move || {
-                        let tok = st_c.minted_token.get();
-                        spawn(async move {
-                            let _ = set_clipboard_text(tok).await;
-                        });
-                        st_c.set_notice("远程 Token 已复制（请妥善保存）", "ok");
-                    }))
+                    .child(k::mono_label(
+                        "Token 已生成并填入上方输入框（点击复制）",
+                        11.0,
+                        t::ok(),
+                    ))
+                    .child(k::btn_small(
+                        "复制 Token",
+                        k::BtnKind::Secondary,
+                        "btn-copy-minted-token",
+                        move || {
+                            let tok = st_c.minted_token.get();
+                            spawn(async move {
+                                let _ = set_clipboard_text(tok).await;
+                            });
+                            st_c.set_notice("远程 Token 已复制（请妥善保存）", "ok");
+                        },
+                    ))
                     .into_element()
             },
         ))
@@ -458,21 +493,50 @@ fn gitlab_card(st: Store) -> View {
         .gap(px(10.0))
         .child(k::heading("GitLab 凭证与 Diff 集成", 14.0))
         .child(k::text_label(
-            "访问令牌仅加密保存在本机受限凭据目录中，不会写入任务数据库；为保障安全，仅支持通过本机连接修改凭证。",
+            crate::ui_copy::GITLAB_DESCRIPTION,
             11.2,
             t::text_muted(),
         ))
-        .child(k::text_field(st.gl_base_url, "GitLab 地址，如 https://gitlab.example.com", "input-gl-base", false, 34.0))
-        .child(k::text_field(st.gl_token, "Personal Access Token（输入后点保存，不回显）", "input-gl-token", false, 34.0).masked(true))
+        .child(k::text_field(
+            st.gl_base_url,
+            "GitLab 地址，如 https://gitlab.example.com",
+            "input-gl-base",
+            false,
+            34.0,
+        ))
+        .child(
+            k::text_field(
+                st.gl_token,
+                "Personal Access Token（输入后点保存，不回显）",
+                "input-gl-token",
+                false,
+                34.0,
+            )
+            .masked(true),
+        )
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::btn("保存 GitLab 配置", k::BtnKind::Primary, "btn-save-gitlab", move || st_save.save_gitlab_settings()))
-                .child(k::btn("测试连接", k::BtnKind::Secondary, "btn-test-gitlab", move || st_test.test_gitlab_connection())),
+                .child(k::btn(
+                    "保存 GitLab 配置",
+                    k::BtnKind::Primary,
+                    "btn-save-gitlab",
+                    move || st_save.save_gitlab_settings(),
+                ))
+                .child(k::btn(
+                    "测试连接",
+                    k::BtnKind::Secondary,
+                    "btn-test-gitlab",
+                    move || st_test.test_gitlab_connection(),
+                )),
         )
-        .child(k::text_label_dyn(move || k::sh(st_glstat.gl_status.get()), 11.3, t::text_sec()))
+        .child(k::text_label_dyn(
+            move || k::sh(st_glstat.gl_status.get()),
+            11.3,
+            t::text_sec(),
+        ))
 }
 
 fn appearance_card(st: Store) -> View {
@@ -499,7 +563,7 @@ fn appearance_card(st: Store) -> View {
                 ),
         )
         .child(k::text_label(
-            "提供 3 款浅色主题与 4 款深色主题，点击立即生效并自动保存偏好设置。",
+            crate::ui_copy::APPEARANCE_DESCRIPTION,
             11.5,
             t::text_sec(),
         ))
@@ -511,58 +575,56 @@ fn appearance_card(st: Store) -> View {
         ))
 }
 
-fn diagnostics_card() -> View {
-    let expanded = signal(false);
+fn developer_diagnostics_card(st: Store) -> View {
+    let st_lbl = st.clone();
+    let st_bg = st.clone();
+    let st_set = st.clone();
+    let st_cond = st.clone();
+    let st_body = st.clone();
+
     card()
         .p(px(16.0))
         .flex_col()
         .gap(px(10.0))
+        .test_id("card-dev-diagnostics")
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .cursor_pointer()
-                .test_id("btn-toggle-diagnostics")
-                .on_press(move || {
-                    let cur = expanded.get();
-                    expanded.set(!cur);
-                })
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            text(move || if expanded.get() { "▾" } else { "▸" })
-                                .text_size(px(12.0))
-                                .text_color(t::text_muted()),
-                        )
-                        .child(k::heading("诊断与调试", 14.0)),
-                )
-                .child(
-                    text(move || {
-                        k::sh(if expanded.get() {
-                            "收起".to_string()
+                .gap(px(10.0))
+                .child(k::heading("开发者诊断 (Developer Diagnostics)", 14.0))
+                .child(k::toggle_btn(
+                    move || {
+                        if st_lbl.dev_diagnostics.get() {
+                            "已开启开发者诊断".to_string()
                         } else {
-                            "展开".to_string()
-                        })
-                    })
-                    .text_size(px(11.5))
-                    .text_color(t::text_muted()),
-                ),
+                            "开启开发者诊断".to_string()
+                        }
+                    },
+                    move || st_bg.dev_diagnostics.get(),
+                    "btn-toggle-dev-diagnostics",
+                    move || {
+                        let next = !st_set.dev_diagnostics.get();
+                        st_set.set_dev_diagnostics(next);
+                    },
+                )),
         )
+        .child(k::text_label(
+            crate::ui_copy::DEV_DIAGNOSTICS_DESCRIPTION,
+            11.3,
+            t::text_muted(),
+        ))
         .child(when(
-            move || expanded.get(),
-            || {
+            move || st_cond.dev_diagnostics.get(),
+            move || {
+                let st_ep = st_body.clone();
                 view()
+                    .w_full()
                     .flex_col()
                     .gap(px(8.0))
-                    .child(k::text_label(
-                        "仅在排查渲染性能时使用，日常使用建议保持关闭。",
-                        11.3,
-                        t::text_muted(),
-                    ))
+                    .test_id("dev-diagnostics-panel")
+                    .child(divider())
                     .child(
                         view()
                             .flex_row()
@@ -585,6 +647,14 @@ fn diagnostics_card() -> View {
                                 },
                             )),
                     )
+                    .child(k::kv_row("本地 UDS 路径", move || {
+                        k::sh(st_ep.local_socket_path())
+                    }))
+                    .child(k::mono_label(
+                        crate::ui_copy::ENGINE_BUILD_DETAILS,
+                        11.0,
+                        t::text_muted(),
+                    ))
                     .into_element()
             },
         ))

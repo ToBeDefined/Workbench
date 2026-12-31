@@ -52,7 +52,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                 .child(
                     k::text_field(
                         st_m.launch_goal,
-                        "输入任务目标：背景、约束、验收标准…（⌘↵ 发起）",
+                        crate::ui_copy::TASK_GOAL_PLACEHOLDER,
                         "input-goal",
                         true,
                         90.0,

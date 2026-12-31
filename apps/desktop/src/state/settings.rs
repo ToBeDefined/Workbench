@@ -66,7 +66,8 @@ impl Store {
                 Ok(cfg) => {
                     st.gl_token.set(String::new());
                     st.gl_status.set(format!(
-                        "GitLab 配置已安全保存（凭证状态：{}）",
+                        "{}（Token 状态：{}）",
+                        crate::ui_copy::GITLAB_SAVED_NOTICE,
                         if cfg.has_token {
                             "已配置"
                         } else {
