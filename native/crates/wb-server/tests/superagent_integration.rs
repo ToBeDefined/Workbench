@@ -173,6 +173,7 @@ impl TestEnv {
             tls_key: None,
             remote_enabled: wss,
             totp_secret_hex: totp_secret,
+            ..Default::default()
         };
         let handle = start_server(cfg).await.expect("start wb-server");
         let rpc = Arc::new(RpcPipe::connect(&sock).await.unwrap());
@@ -628,7 +629,8 @@ fn compute_totp_hex(secret_hex: &str, counter: u64) -> String {
 async fn recv_text(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>) -> String {
     use futures::StreamExt;
     for _ in 0..20 {
-        if let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), ws.next()).await {
+        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
+        if let Ok(Some(Ok(m))) = res {
             if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
                 return t.to_string();
             }
@@ -701,6 +703,7 @@ async fn acp_stdio_binary_bridges_tern_native_chat_to_rust_server() {
     let bin = env!("CARGO_BIN_EXE_wb-server");
     let mut child = std::process::Command::new(bin)
         .arg("acp-stdio").arg("--socket").arg(&env.sock).arg("--cwd").arg(&env.repo)
+        .env("RUST_BACKTRACE", "0")
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
         .spawn().expect("spawn wb-server acp-stdio");
     let mut stdin = child.stdin.take().unwrap();
@@ -718,7 +721,6 @@ async fn acp_stdio_binary_bridges_tern_native_chat_to_rust_server() {
     });
 
     use std::io::Write;
-    std::env::set_var("RUST_BACKTRACE", "0");
     let send_acp = |v: Value, stdin: &mut std::process::ChildStdin| {
         let mut s = serde_json::to_vec(&v).unwrap();
         s.push(b'\n');

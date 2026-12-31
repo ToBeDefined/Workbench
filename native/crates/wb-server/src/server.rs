@@ -873,7 +873,8 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         }
         "mobile.devices" => {
             need_scope(auth, "local:read")?;
-            Ok(crate::mobile::list_mobile_devices(&state.store, params.get("platform").and_then(Value::as_str)).await)
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            Ok(crate::mobile::list_mobile_devices(&state.store, params.get("platform").and_then(Value::as_str), &tools).await)
         }
         "mobile.runs" => {
             need_scope(auth, "local:read")?;
@@ -913,28 +914,31 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                 .or_else(|| task_rec.as_ref().map(|t| t.effective_cwd.clone())).unwrap_or_else(|| ".".into());
             let run_task_id = tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
             let st_c = state.store.clone();
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
             let cwd_p = std::path::PathBuf::from(cwd_str);
             if params.get("background").and_then(Value::as_bool).unwrap_or(true) {
                 let bg_tid = run_task_id.clone();
                 tokio::spawn(async move {
-                    let r = crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec).await;
+                    let r = crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec, &tools).await;
                     st_c.record_mobile_adhoc_done(&bg_tid, r.passed).await.ok();
                 });
                 Ok(json!({ "started": true, "taskId": run_task_id }))
             } else {
-                let r = crate::mobile::run_mobile_verify(&st_c, &run_task_id, &cwd_p, &m_spec).await;
+                let r = crate::mobile::run_mobile_verify(&st_c, &run_task_id, &cwd_p, &m_spec, &tools).await;
                 Ok(crate::mobile::to_value(&r))
             }
         }
         "mobile.boot" => {
             need_scope(auth, "local:control")?;
             let dk = params.get("deviceKey").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-            Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk).await? }))
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk, &tools).await? }))
         }
         "mobile.shutdown" => {
             need_scope(auth, "local:control")?;
             let dk = params.get("deviceKey").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-            Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk).await? }))
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk, &tools).await? }))
         }
         "workflow.nodes" => {
             need_scope(auth, "local:read")?;
