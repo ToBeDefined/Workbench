@@ -182,6 +182,12 @@ pub struct WorkflowStudioState {
     pub window_hint: Signal<String>,
 }
 
+impl Default for WorkflowStudioState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WorkflowStudioState {
     pub fn new() -> Self {
         Self {
@@ -1314,10 +1320,10 @@ impl Store {
             json!({ "templateId": id, "limit": 50, "offset": 0 }),
             15,
             move |st, res| {
-                if let Ok(r) = res {
-                    if !st.wf_studio.current_tpl_id.get().is_empty() {
-                        st.wf_studio.versions.set(r.versions);
-                    }
+                if let Ok(r) = res
+                    && !st.wf_studio.current_tpl_id.get().is_empty()
+                {
+                    st.wf_studio.versions.set(r.versions);
                 }
             },
         );
@@ -1779,10 +1785,10 @@ impl Store {
                     s.selected_node.set(String::new());
                     self.sync_selected_form();
                 }
-                if let Some((f, t)) = s.selected_edge.get() {
-                    if f == id || t == id {
-                        s.selected_edge.set(None);
-                    }
+                if let Some((f, t)) = s.selected_edge.get()
+                    && (f == id || t == id)
+                {
+                    s.selected_edge.set(None);
                 }
                 if s.connect_from.get() == id {
                     s.connect_from.set(String::new());
@@ -1982,10 +1988,10 @@ impl Store {
 
     pub fn studio_drag_end(&self) {
         let had = self.infra.studio_drag.lock().unwrap().take();
-        if let Some(d) = had {
-            if d.moved {
-                self.wf_studio.undo_epoch.update(|n| *n += 1);
-            }
+        if let Some(d) = had
+            && d.moved
+        {
+            self.wf_studio.undo_epoch.update(|n| *n += 1);
         }
     }
 
@@ -2265,11 +2271,11 @@ impl Store {
             return;
         }
         let nodes = s.nodes.get();
-        if let Some(n) = nodes.iter().find(|x| x.id == id) {
-            if n.depends_on.iter().any(|d| d == dep_id) {
-                self.studio_remove_edge(dep_id, &id);
-                return;
-            }
+        if let Some(n) = nodes.iter().find(|x| x.id == id)
+            && n.depends_on.iter().any(|d| d == dep_id)
+        {
+            self.studio_remove_edge(dep_id, &id);
+            return;
         }
         self.studio_connect_nodes_action(dep_id, &id);
     }
@@ -2879,10 +2885,10 @@ impl Store {
         if !vc.is_empty() {
             params["verifyCommands"] = json!(vc);
         }
-        if let Ok(b) = s.launch_budget.get().trim().parse::<f64>() {
-            if b > 0.0 {
-                params["budgetUsd"] = json!(b);
-            }
+        if let Ok(b) = s.launch_budget.get().trim().parse::<f64>()
+            && b > 0.0
+        {
+            params["budgetUsd"] = json!(b);
         }
         if s.mode.get() == "template" && !s.current_tpl_id.get().is_empty() {
             params["templateId"] = json!(s.current_tpl_id.get());
@@ -3019,10 +3025,10 @@ impl Store {
                         }
                     }
                     // Apply server cross-check only if document has not changed since request.
-                    if doc_epoch == st.infra.studio_doc_epoch.load(Ordering::SeqCst) {
-                        if let Ok(parsed) = serde_json::from_value::<WorkflowValidation>(v) {
-                            st.wf_studio.validation.set(parsed);
-                        }
+                    if doc_epoch == st.infra.studio_doc_epoch.load(Ordering::SeqCst)
+                        && let Ok(parsed) = serde_json::from_value::<WorkflowValidation>(v)
+                    {
+                        st.wf_studio.validation.set(parsed);
                     }
                     if show_feedback { st.set_notice("服务端预检已完成（含目录验收命令探测）", "ok"); }
                 } else if show_feedback {
@@ -3085,32 +3091,6 @@ impl Store {
             self.studio_refresh_instance_runtime();
             self.refresh_studio_graph_history();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tags_parsing_dedups_and_supports_chinese_comma() {
-        assert_eq!(
-            parse_tags_text(" iOS, 测试，iOS\n交付 "),
-            vec!["iOS", "测试", "交付"]
-        );
-    }
-
-    #[test]
-    fn spec_value_parsing_handles_missing_fields() {
-        let spec = Some(
-            json!({ "name": "X", "maxParallel": 4, "nodes": [{ "id": "a", "title": "A", "kind": "command" }] }),
-        );
-        let nodes = spec_nodes_from_value(&spec);
-        assert_eq!(nodes.len(), 1);
-        assert_eq!(spec_name_from_value(&spec, "fb"), "X");
-        assert_eq!(spec_max_parallel_str(&spec, "3"), "4");
-        let empty = spec_nodes_from_value(&None);
-        assert!(empty.is_empty());
     }
 }
 
@@ -3259,5 +3239,31 @@ impl Store {
                 Err(e) => st.set_notice(format!("读取任务图失败: {}", e.message), "bad"),
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_parsing_dedups_and_supports_chinese_comma() {
+        assert_eq!(
+            parse_tags_text(" iOS, 测试，iOS\n交付 "),
+            vec!["iOS", "测试", "交付"]
+        );
+    }
+
+    #[test]
+    fn spec_value_parsing_handles_missing_fields() {
+        let spec = Some(
+            json!({ "name": "X", "maxParallel": 4, "nodes": [{ "id": "a", "title": "A", "kind": "command" }] }),
+        );
+        let nodes = spec_nodes_from_value(&spec);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(spec_name_from_value(&spec, "fb"), "X");
+        assert_eq!(spec_max_parallel_str(&spec, "3"), "4");
+        let empty = spec_nodes_from_value(&None);
+        assert!(empty.is_empty());
     }
 }

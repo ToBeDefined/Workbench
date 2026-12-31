@@ -225,7 +225,7 @@ where
         .hover(move |s| s.bg(hover_bg))
         .focus_visible(|s| s.ring(px(2.0)).ring_color(t::accent_soft().opacity(0.7)))
         .active(|s| s.scale(0.97).opacity(0.92))
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(label_s)
                 .text_size(px(font_size))
@@ -497,7 +497,7 @@ pub fn toggle_btn(
         .transition_all()
         .duration(150.0)
         .hover(|s| s.opacity(0.88))
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(label)
                 .text_size(px(11.5))

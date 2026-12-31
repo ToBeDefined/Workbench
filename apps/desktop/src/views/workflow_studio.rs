@@ -57,7 +57,7 @@ pub(crate) fn dyn_btn(
         .duration(150.0)
         .hover(move |s| s.bg(hover_bg))
         .active(|s| s.scale(0.98))
-        .on_press(move || on_press())
+        .on_press(on_press)
         .test_id_if(test_id)
         .child(
             text(label)
@@ -1331,33 +1331,33 @@ fn studio_canvas_painter(st: Store) -> Painter {
     }
 
     // Live connect preview dashed bezier from source port to cursor.
-    if !connect_from.is_empty() {
-        if let Some(&(x1, y1)) = positions.get(&connect_from) {
-            let sx = (x1 + m::NODE_W) as f32;
-            let sy = (y1 + m::NODE_H * 0.5) as f32;
-            let ex = cursor_g.0 as f32;
-            let ey = cursor_g.1 as f32;
-            let (c1, c2) =
-                m::bezier_controls(x1 + m::NODE_W, y1 + m::NODE_H * 0.5, cursor_g.0, cursor_g.1);
-            p = p
-                .begin_path()
-                .move_to(sx, sy)
-                .bezier_curve_to(
-                    point(px(c1.0 as f32), px(c1.1 as f32)),
-                    point(px(c2.0 as f32), px(c2.1 as f32)),
-                    point(px(ex), px(ey)),
-                )
-                .line_dash(&[px(6.0), px(4.0)])
-                .stroke_color(t::hsla(pal.accent))
-                .line_width(2.2)
-                .stroke()
-                .line_dash(&[]);
-            p = p
-                .begin_path()
-                .arc(ex, ey, 5.0, 0.0, 6.2832)
-                .fill_color(t::hsla(pal.accent))
-                .fill();
-        }
+    if !connect_from.is_empty()
+        && let Some(&(x1, y1)) = positions.get(&connect_from)
+    {
+        let sx = (x1 + m::NODE_W) as f32;
+        let sy = (y1 + m::NODE_H * 0.5) as f32;
+        let ex = cursor_g.0 as f32;
+        let ey = cursor_g.1 as f32;
+        let (c1, c2) =
+            m::bezier_controls(x1 + m::NODE_W, y1 + m::NODE_H * 0.5, cursor_g.0, cursor_g.1);
+        p = p
+            .begin_path()
+            .move_to(sx, sy)
+            .bezier_curve_to(
+                point(px(c1.0 as f32), px(c1.1 as f32)),
+                point(px(c2.0 as f32), px(c2.1 as f32)),
+                point(px(ex), px(ey)),
+            )
+            .line_dash(&[px(6.0), px(4.0)])
+            .stroke_color(t::hsla(pal.accent))
+            .line_width(2.2)
+            .stroke()
+            .line_dash(&[]);
+        p = p
+            .begin_path()
+            .arc(ex, ey, 5.0, 0.0, std::f32::consts::TAU)
+            .fill_color(t::hsla(pal.accent))
+            .fill();
     }
 
     p.restore()
@@ -2411,7 +2411,7 @@ fn node_props_view(st: Store, window_id: &str) -> View {
                     32.0,
                     {
                         let c = st.clone();
-                        move |val| c.studio_set_sel_id_draft_input(&val.to_string())
+                        move |val| c.studio_set_sel_id_draft_input(val)
                     },
                 )))
                 .child(k::btn_small(
@@ -3020,10 +3020,10 @@ fn runtime_node_card(st: Store) -> View {
                         let c = st.clone();
                         move || {
                             let id = c.wf_studio.selected_node.get();
-                            if let Some(r) = c.wf_studio.runtime_map.get().get(&id) {
-                                if !r.child_task_id.is_empty() {
-                                    c.select_task(&r.child_task_id);
-                                }
+                            if let Some(r) = c.wf_studio.runtime_map.get().get(&id)
+                                && !r.child_task_id.is_empty()
+                            {
+                                c.select_task(&r.child_task_id);
                             }
                         }
                     },
@@ -3168,7 +3168,7 @@ fn check_view(st: Store) -> View {
                 .gap(px(6.0))
                 .child(field_label("阻断错误列表（点击按钮可在画布定位节点）"))
                 .child(each(
-                    move || v_sig.get().errors.into_iter().enumerate().map(|(i, e)| (i, e)).collect::<Vec<_>>(),
+                    move || v_sig.get().errors.into_iter().enumerate().collect::<Vec<_>>(),
                     |pair: &(usize, crate::types::ValidationIssue)| format!("{}-{}-{}", pair.0, pair.1.code, pair.1.node_id.clone().unwrap_or_default()),
                     {
                         let st_e = st.clone();
@@ -3185,7 +3185,7 @@ fn check_view(st: Store) -> View {
                 .gap(px(6.0))
                 .child(field_label("警告建议列表"))
                 .child(each(
-                    move || v_sig.get().warnings.into_iter().enumerate().map(|(i, e)| (i, e)).collect::<Vec<_>>(),
+                    move || v_sig.get().warnings.into_iter().enumerate().collect::<Vec<_>>(),
                     |pair: &(usize, crate::types::ValidationIssue)| format!("{}-{}-{}", pair.0, pair.1.code, pair.1.node_id.clone().unwrap_or_default()),
                     {
                         let st_w = st.clone();

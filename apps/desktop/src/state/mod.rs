@@ -637,14 +637,12 @@ impl Store {
                 10,
                 move |st, res| {
                     let mut cursor = after_seq;
-                    if let Ok(v) = res {
-                        if let Some(evs) = v.get("events").and_then(Value::as_array) {
-                            if let Some(last_ev) = evs.last() {
-                                if let Some(sq) = last_ev.get("seq").and_then(Value::as_i64) {
-                                    cursor = cursor.max(sq);
-                                }
-                            }
-                        }
+                    if let Ok(v) = res
+                        && let Some(evs) = v.get("events").and_then(Value::as_array)
+                        && let Some(last_ev) = evs.last()
+                        && let Some(sq) = last_ev.get("seq").and_then(Value::as_i64)
+                    {
+                        cursor = cursor.max(sq);
                     }
                     *st.infra.last_seen_seq.lock().unwrap() = cursor;
                     let params = json!({
@@ -801,19 +799,19 @@ impl Store {
         rpc_spawn(async move {
             for _ in 0..32 {
                 timer(Duration::from_millis(250)).await;
-                if let Some(tr) = st.transport() {
-                    if tr.is_connected() {
-                        st.connected.set(true);
-                        let sc = tr.scopes();
-                        st.active_scopes.set(if sc.is_empty() {
-                            "已鉴权（服务器未返回 scope 列表）".to_string()
-                        } else {
-                            sc.join(", ")
-                        });
-                        st.set_notice("远程 WSS 已连接并完成 DPoP 设备绑定鉴权", "ok");
-                        st.refresh_all();
-                        return;
-                    }
+                if let Some(tr) = st.transport()
+                    && tr.is_connected()
+                {
+                    st.connected.set(true);
+                    let sc = tr.scopes();
+                    st.active_scopes.set(if sc.is_empty() {
+                        "已鉴权（服务器未返回 scope 列表）".to_string()
+                    } else {
+                        sc.join(", ")
+                    });
+                    st.set_notice("远程 WSS 已连接并完成 DPoP 设备绑定鉴权", "ok");
+                    st.refresh_all();
+                    return;
                 }
             }
             st.set_notice(
@@ -928,12 +926,10 @@ impl Store {
 }
 
 pub fn default_local_socket() -> String {
-    for key in ["WORKSTATION_CORE_SOCKET"] {
-        if let Ok(v) = std::env::var(key) {
-            if !v.is_empty() {
-                return v;
-            }
-        }
+    if let Ok(v) = std::env::var("WORKSTATION_CORE_SOCKET")
+        && !v.is_empty()
+    {
+        return v;
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     format!("{home}/.workstation/workstation.sock")

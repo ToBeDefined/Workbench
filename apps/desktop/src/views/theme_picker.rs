@@ -198,7 +198,7 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> View {
     let st_active_bd = st.clone();
     let pid_bd = p.id.to_string();
 
-    let row = view()
+    view()
         .w_full()
         .flex_row()
         .items_center()
@@ -266,9 +266,7 @@ fn preset_row(st: Store, p: t::Palette, close_on_select: bool) -> View {
         .child(when(
             move || st_active_txt.theme_id.get() == pid_txt,
             move || k::pill("使用中", "ok").into_element(),
-        ));
-
-    row
+        ))
 }
 
 fn st_active_bg_id(st: &Store, pid: &str) -> bool {

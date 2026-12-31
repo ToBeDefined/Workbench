@@ -958,7 +958,7 @@ pub fn status_label_zh(status: &str) -> String {
         "stagnated" => "已停滞",
         "busy" | "leased" => "占用中",
         "idle" | "free" => "空闲",
-        other if other.is_empty() => "未知",
+        "" => "未知",
         other => other,
     }
     .to_string()

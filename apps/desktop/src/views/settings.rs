@@ -233,7 +233,10 @@ fn dpop_card(st: Store) -> View {
                 .justify_between()
                 .child(k::text_label("设备公钥 JWK", 12.0, t::text_muted()))
                 .child(k::btn_small("复制公钥 JWK", k::BtnKind::Ghost, "btn-copy-jwk", move || {
-                    let _ = set_clipboard_text(st_copy_jwk.dpop_jwk.get());
+                    let jwk = st_copy_jwk.dpop_jwk.get();
+                    spawn(async move {
+                        let _ = set_clipboard_text(jwk).await;
+                    });
                     st_copy_jwk.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
                 })),
         )
@@ -265,7 +268,10 @@ fn dpop_card(st: Store) -> View {
                     .gap(px(8.0))
                     .child(k::mono_label("Token 已生成并填入上方输入框（点击复制）", 11.0, t::ok()))
                     .child(k::btn_small("复制 Token", k::BtnKind::Secondary, "btn-copy-minted-token", move || {
-                        let _ = set_clipboard_text(st_c.minted_token.get());
+                        let tok = st_c.minted_token.get();
+                        spawn(async move {
+                            let _ = set_clipboard_text(tok).await;
+                        });
                         st_c.set_notice("远程 Token 已复制（请妥善保存）", "ok");
                     }))
                     .into_element()

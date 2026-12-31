@@ -72,21 +72,21 @@ impl Store {
             json!({"taskId": tid}),
             15,
             move |st, res| {
-                if let Ok(m) = res {
-                    if st.selected_id.get() == tid_check {
-                        let is_wf = m.mode == "workflow";
-                        st.ledger.set(m);
-                        st.infra.dirty_mission.store(false, Ordering::SeqCst);
-                        if is_wf {
-                            if st.ctx_subtab.get() == "dag"
-                                || st.wf_graph_supported.get()
-                                || st.wf_graph_nodes.get().is_empty()
-                            {
-                                st.refresh_workflow_graph();
-                            }
-                        } else {
-                            st.wf_graph_supported.set(false);
+                if let Ok(m) = res
+                    && st.selected_id.get() == tid_check
+                {
+                    let is_wf = m.mode == "workflow";
+                    st.ledger.set(m);
+                    st.infra.dirty_mission.store(false, Ordering::SeqCst);
+                    if is_wf {
+                        if st.ctx_subtab.get() == "dag"
+                            || st.wf_graph_supported.get()
+                            || st.wf_graph_nodes.get().is_empty()
+                        {
+                            st.refresh_workflow_graph();
                         }
+                    } else {
+                        st.wf_graph_supported.set(false);
                     }
                 }
             },

@@ -284,7 +284,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         pump_until_screen(&mut app, "子任务门禁 · 可直接在此裁决，无需进入子任务"),
         "child gates banner rendered on parent workspace"
     );
-    assert!(screen_has(&mut app, "子任务预算上限门禁标题"));
+    assert!(screen_has(&app, "子任务预算上限门禁标题"));
 
     app.type_text("id:input-gate-note-gate_verify_req", "cargo test --lib")
         .expect("type verify command note into gate field");
@@ -319,11 +319,11 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     // Child budget gate resolved directly from parent dashboard (no need to enter child task).
     for _ in 0..50 {
         advance(&mut app, 80);
-        if !screen_has(&mut app, "子任务预算上限门禁标题") {
+        if !screen_has(&app, "子任务预算上限门禁标题") {
             break;
         }
     }
-    assert!(app.shows("追加轮次继续自修复") || screen_has(&mut app, "追加轮次继续自修复"));
+    assert!(app.shows("追加轮次继续自修复") || screen_has(&app, "追加轮次继续自修复"));
     let pressed_child = app.press("id:gate-gate_child_budget-continue_more").is_ok();
     assert!(pressed_child, "child gate button clickable by test id");
     for _ in 0..50 {
@@ -359,7 +359,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         pump_until(&mut app, "图 v1"),
         "graph version badge v1 visible"
     );
-    assert!(screen_has(&mut app, "实现模块") && screen_has(&mut app, "独立复验"));
+    assert!(screen_has(&app, "实现模块") && screen_has(&app, "独立复验"));
 
     // 3. Add node via modal.
     app.press("id:btn-wf-add-node")
@@ -379,8 +379,8 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     let mut saved = false;
     for _ in 0..60 {
         advance(&mut app, 100);
-        if !screen_has(&mut app, "动态工作流节点编辑")
-            && screen_has(&mut app, "动态补充测试")
+        if !screen_has(&app, "动态工作流节点编辑")
+            && screen_has(&app, "动态补充测试")
             && app.shows("图 v2")
         {
             saved = true;
@@ -419,7 +419,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         "version conflict notice shown and draft preserved"
     );
     assert!(
-        screen_has(&mut app, "动态工作流节点编辑"),
+        screen_has(&app, "动态工作流节点编辑"),
         "modal must stay open on VERSION_CONFLICT so user doesn't lose draft"
     );
 
@@ -428,7 +428,7 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     let mut retry_ok = false;
     for _ in 0..60 {
         advance(&mut app, 100);
-        if !screen_has(&mut app, "动态工作流节点编辑") && screen_has(&mut app, "冲突测试节点")
+        if !screen_has(&app, "动态工作流节点编辑") && screen_has(&app, "冲突测试节点")
         {
             retry_ok = true;
             break;
@@ -452,13 +452,13 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         pump_until(&mut app, "确认移除工作流节点"),
         "remove confirm modal opened"
     );
-    assert!(screen_has(&mut app, "bypass 自动接线"));
+    assert!(screen_has(&app, "bypass 自动接线"));
     app.press("id:btn-wf-confirm-remove")
         .expect("confirm remove");
     let mut removed = false;
     for _ in 0..60 {
         advance(&mut app, 100);
-        if !screen_has(&mut app, "确认移除工作流节点") && !screen_has(&mut app, "动态补充测试")
+        if !screen_has(&app, "确认移除工作流节点") && !screen_has(&app, "动态补充测试")
         {
             removed = true;
             break;

@@ -193,11 +193,8 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> View {
                                 .text_size(px(12.8))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || {
-                                    if st_title_col.selected_id.get() == item.get().id {
-                                        t::text()
-                                    } else {
-                                        t::text()
-                                    }
+                                    let _ = (&st_title_col, &item);
+                                    t::text()
                                 })
                                 .number_of_lines(1)
                                 .flex_1(),

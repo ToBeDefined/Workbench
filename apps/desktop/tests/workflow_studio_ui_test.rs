@@ -271,15 +271,11 @@ impl MockStudioServer {
                     return Err(RpcError::new("INVALID_INPUT", "builtin readonly"));
                 }
                 let cur_updated = self.templates[idx]["updatedAt"].as_i64().unwrap_or(0);
-                if params["force"].as_bool() != Some(true) {
-                    if let Some(exp) = params["expectedUpdatedAt"].as_i64() {
-                        if exp != cur_updated {
-                            return Err(RpcError::new(
-                                "VERSION_CONFLICT",
-                                "draft updated elsewhere",
-                            ));
-                        }
-                    }
+                if params["force"].as_bool() != Some(true)
+                    && let Some(exp) = params["expectedUpdatedAt"].as_i64()
+                    && exp != cur_updated
+                {
+                    return Err(RpcError::new("VERSION_CONFLICT", "draft updated elsewhere"));
                 }
                 self.save_draft_calls.push(params.clone());
                 let now = self.next_ts();
@@ -375,10 +371,10 @@ impl MockStudioServer {
                     return Err(RpcError::new("VERSION_CONFLICT", "线上图已被外部修改到 v2"));
                 }
                 let exp = params["expectedGraphVersion"].as_i64();
-                if let Some(e) = exp {
-                    if e != self.instance_gv {
-                        return Err(RpcError::new("VERSION_CONFLICT", "version mismatch"));
-                    }
+                if let Some(e) = exp
+                    && e != self.instance_gv
+                {
+                    return Err(RpcError::new("VERSION_CONFLICT", "version mismatch"));
                 }
                 let prev_gv = self.instance_gv;
                 self.instance_gv += 1;
@@ -459,10 +455,10 @@ impl MockStudioServer {
             return Err(RpcError::new("INVALID_INPUT", "builtin readonly"));
         }
         let cur_hv = self.templates[idx]["headVersion"].as_i64().unwrap_or(0);
-        if let Some(e) = params.get("expectedHeadVersion").and_then(Value::as_i64) {
-            if e != cur_hv {
-                return Err(RpcError::new("VERSION_CONFLICT", "headVersion changed"));
-            }
+        if let Some(e) = params.get("expectedHeadVersion").and_then(Value::as_i64)
+            && e != cur_hv
+        {
+            return Err(RpcError::new("VERSION_CONFLICT", "headVersion changed"));
         }
         let spec = if params.get("spec").map(|s| s.is_object()).unwrap_or(false) {
             params["spec"].clone()
@@ -977,10 +973,9 @@ fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
             .instance_spec
             .get_mut("nodes")
             .and_then(Value::as_array_mut)
+            && let Some(bn) = arr.iter_mut().find(|n| n["id"] == "b")
         {
-            if let Some(bn) = arr.iter_mut().find(|n| n["id"] == "b") {
-                bn["title"] = json!("服务端外部改名B");
-            }
+            bn["title"] = json!("服务端外部改名B");
         }
         m.rebuild_instance_nodes(None);
     }

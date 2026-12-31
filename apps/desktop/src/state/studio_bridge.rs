@@ -255,13 +255,13 @@ impl Store {
 
     pub fn studio_dispatch(&self, ev: StudioEvent, window_id: &str) {
         let is_intent = matches!(ev, StudioEvent::Intent(_));
-        let sync_canvas = match &ev {
-            StudioEvent::ApplyCompleted { result: Ok(_), .. } => true,
-            StudioEvent::RemoteGraphFetched { .. } => true,
-            StudioEvent::RemoteInstancePolled { .. } => true,
-            StudioEvent::Intent(StudioIntent::ResolveMergeConflict { .. }) => true,
-            _ => false,
-        };
+        let sync_canvas = matches!(
+            &ev,
+            StudioEvent::ApplyCompleted { result: Ok(_), .. }
+                | StudioEvent::RemoteGraphFetched { .. }
+                | StudioEvent::RemoteInstancePolled { .. }
+                | StudioEvent::Intent(StudioIntent::ResolveMergeConflict { .. })
+        );
         let is_save_or_apply_ack = matches!(
             ev,
             StudioEvent::DraftSaveAck { .. }
@@ -369,11 +369,13 @@ impl Store {
         if !vm.autosave_status.is_empty() && s.autosave_status.get() != vm.autosave_status {
             s.autosave_status.set(vm.autosave_status);
         }
-        if !vm.draft_dirty && s.mode.get() == "template" {
-            if !vm.draft_saving && self.infra.studio_autosave_due_ms.load(Ordering::SeqCst) != 0 {
-                // Keep any future user edit scheduling intact; clear stale pending autosave when clean.
-                self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
-            }
+        if !vm.draft_dirty
+            && s.mode.get() == "template"
+            && !vm.draft_saving
+            && self.infra.studio_autosave_due_ms.load(Ordering::SeqCst) != 0
+        {
+            // Keep any future user edit scheduling intact; clear stale pending autosave when clean.
+            self.infra.studio_autosave_due_ms.store(0, Ordering::SeqCst);
         }
 
         let next_base_nodes: Vec<m::StudioNodeSpec> =
@@ -655,7 +657,7 @@ impl Store {
                     })
                 }
                 Err(e) => Err(WireFailure::new(e.code, e.message)
-                    .with_details(Some(e.details).filter(|d| !d.is_null()))),
+                    .with_details(Some(*e.details).filter(|d| !d.is_null()))),
             };
             let ok_draft = result.is_ok();
             st.studio_dispatch(StudioEvent::DraftSaveAck { request_id, result }, &win);
@@ -763,7 +765,7 @@ impl Store {
                     })
                 }
                 Err(e) => Err(WireFailure::new(e.code, e.message)
-                    .with_details(Some(e.details).filter(|d| !d.is_null()))),
+                    .with_details(Some(*e.details).filter(|d| !d.is_null()))),
             };
             st.studio_dispatch(StudioEvent::ApplyCompleted { request_id, result }, &win);
         });

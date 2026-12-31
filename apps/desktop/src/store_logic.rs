@@ -35,10 +35,10 @@ pub fn reduce_push_batch(
                 out.dirty_mission = true;
             }
             "workstation_domain_events" => {
-                if let Some(seq) = data.get("seq").and_then(Value::as_i64) {
-                    if seq > *last_seen_seq {
-                        *last_seen_seq = seq;
-                    }
+                if let Some(seq) = data.get("seq").and_then(Value::as_i64)
+                    && seq > *last_seen_seq
+                {
+                    *last_seen_seq = seq;
                 }
                 out.dirty_overview = true;
                 out.dirty_mission = true;
@@ -63,10 +63,9 @@ pub fn reduce_push_batch(
                 if ch_tid == selected_id
                     && !selected_id.is_empty()
                     && data.get("kind").and_then(Value::as_str) == Some("text_delta")
+                    && let Some(txt) = data.get("text").and_then(Value::as_str)
                 {
-                    if let Some(txt) = data.get("text").and_then(Value::as_str) {
-                        out.text_delta.push_str(txt);
-                    }
+                    out.text_delta.push_str(txt);
                 }
             }
             _ => {}

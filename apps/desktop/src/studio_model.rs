@@ -225,7 +225,7 @@ pub fn leaf_ids(nodes: &[StudioNodeSpec]) -> Vec<String> {
     let depended: HashSet<&str> = nodes
         .iter()
         .flat_map(|n| n.depends_on.iter().map(|s| s.as_str()))
-        .filter(|d| *d != "")
+        .filter(|d| !d.is_empty())
         .collect();
     nodes
         .iter()
@@ -529,9 +529,9 @@ pub fn auto_layout(nodes: &[StudioNodeSpec]) -> HashMap<String, (f64, f64)> {
     }
     for _ in 0..2 {
         // Forward sweep by upstream barycenter.
-        for li in 1..layers.len() {
+        for layer in layers.iter_mut().skip(1) {
             let mut scored: Vec<(f64, usize, String)> = Vec::new();
-            for (ii, id) in layers[li].iter().enumerate() {
+            for (ii, id) in layer.iter().enumerate() {
                 let n = nodes.iter().find(|x| &x.id == id);
                 let mut sum = 0.0;
                 let mut cnt = 0.0;
@@ -555,7 +555,7 @@ pub fn auto_layout(nodes: &[StudioNodeSpec]) -> HashMap<String, (f64, f64)> {
             for (i, id) in new_layer.iter().enumerate() {
                 pos_idx.insert(id.clone(), i);
             }
-            layers[li] = new_layer;
+            *layer = new_layer;
         }
         // Backward sweep by downstream barycenter.
         for li in (0..layers.len().saturating_sub(1)).rev() {
@@ -565,13 +565,12 @@ pub fn auto_layout(nodes: &[StudioNodeSpec]) -> HashMap<String, (f64, f64)> {
                 let mut sum = 0.0;
                 let mut cnt = 0.0;
                 for dn_id in next_layer {
-                    if let Some(dn) = nodes.iter().find(|x| &x.id == dn_id) {
-                        if dn.depends_on.iter().any(|d| d == id) {
-                            if let Some(&pi) = pos_idx.get(dn_id.as_str()) {
-                                sum += pi as f64;
-                                cnt += 1.0;
-                            }
-                        }
+                    if let Some(dn) = nodes.iter().find(|x| &x.id == dn_id)
+                        && dn.depends_on.iter().any(|d| d == id)
+                        && let Some(&pi) = pos_idx.get(dn_id.as_str())
+                    {
+                        sum += pi as f64;
+                        cnt += 1.0;
                     }
                 }
                 let bc = if cnt > 0.0 { sum / cnt } else { ii as f64 };
@@ -1108,14 +1107,14 @@ pub fn local_validate(
                 format!("节点 {} 类型非法: {}", n.id, n.kind),
             ));
         }
-        if let Some(t) = n.timeout_sec {
-            if !(10..=14_400).contains(&t) {
-                errors.push(v_issue(
-                    "invalid_timeout",
-                    Some(&n.id),
-                    format!("节点「{}」超时需在 10..=14400 秒之间", n.title),
-                ));
-            }
+        if let Some(t) = n.timeout_sec
+            && !(10..=14_400).contains(&t)
+        {
+            errors.push(v_issue(
+                "invalid_timeout",
+                Some(&n.id),
+                format!("节点「{}」超时需在 10..=14400 秒之间", n.title),
+            ));
         }
         if n.effective_auto_retry() > 5 {
             errors.push(v_issue(
@@ -1124,14 +1123,14 @@ pub fn local_validate(
                 format!("节点「{}」自动重试次数需在 0..=5 之间", n.title),
             ));
         }
-        if let Some(of) = n.on_failure.as_deref() {
-            if !matches!(of, "gate" | "skip" | "fail") {
-                errors.push(v_issue(
-                    "invalid_on_failure",
-                    Some(&n.id),
-                    format!("节点「{}」onFailure 必须是 gate/skip/fail", n.title),
-                ));
-            }
+        if let Some(of) = n.on_failure.as_deref()
+            && !matches!(of, "gate" | "skip" | "fail")
+        {
+            errors.push(v_issue(
+                "invalid_on_failure",
+                Some(&n.id),
+                format!("节点「{}」onFailure 必须是 gate/skip/fail", n.title),
+            ));
         }
         let mut local_d: HashSet<&str> = HashSet::new();
         for d in &n.depends_on {
@@ -1242,14 +1241,12 @@ pub fn local_validate(
                     ));
                 }
             }
-            "gate" => {
-                if n.goal.as_deref().unwrap_or("").trim().is_empty() {
-                    hints.push(v_issue(
-                        "approval_no_notes",
-                        Some(&n.id),
-                        format!("审批节点「{}」建议填写放行标准说明", n.title),
-                    ));
-                }
+            "gate" if n.goal.as_deref().unwrap_or("").trim().is_empty() => {
+                hints.push(v_issue(
+                    "approval_no_notes",
+                    Some(&n.id),
+                    format!("审批节点「{}」建议填写放行标准说明", n.title),
+                ));
             }
             _ => {}
         }
@@ -1271,7 +1268,7 @@ pub fn local_validate(
     let uniq_ids: Vec<&str> = seen.into_iter().collect();
     let idx_of: HashMap<&str, usize> = uniq_ids.iter().enumerate().map(|(i, s)| (*s, i)).collect();
     let mut uf: Vec<usize> = (0..uniq_ids.len()).collect();
-    fn find_root(uf: &mut Vec<usize>, mut i: usize) -> usize {
+    fn find_root(uf: &mut [usize], mut i: usize) -> usize {
         while uf[i] != i {
             uf[i] = uf[uf[i]];
             i = uf[i];
@@ -1315,10 +1312,10 @@ pub fn local_validate(
                 if let Some(n) = nodes.iter().find(|x| &x.id == id) {
                     let mut up = 0u64;
                     for d in dedup_strings(&n.depends_on) {
-                        if let Some(&w) = weight.get(d.as_str()) {
-                            if w > up {
-                                up = w;
-                            }
+                        if let Some(&w) = weight.get(d.as_str())
+                            && w > up
+                        {
+                            up = w;
                         }
                     }
                     let w = up.saturating_add(n.effective_timeout_sec());
@@ -1600,10 +1597,8 @@ pub fn hit_test_edge(
             };
             let pts = edge_polyline(x1 + NODE_W, y1 + NODE_H / 2.0, x2, y2 + NODE_H / 2.0, 32);
             let dist = point_to_polyline_dist((gx, gy), &pts);
-            if dist <= max_dist {
-                if best.as_ref().map(|b| dist < b.0).unwrap_or(true) {
-                    best = Some((dist, d.clone(), n.id.clone()));
-                }
+            if dist <= max_dist && best.as_ref().map(|b| dist < b.0).unwrap_or(true) {
+                best = Some((dist, d.clone(), n.id.clone()));
             }
         }
     }
@@ -1841,7 +1836,15 @@ mod tests {
             kind: "command".into(),
             ..Default::default()
         };
-        let v_tpl = local_validate(&[bare.clone()], 3, "/tmp", &[], &[], false, "template");
+        let v_tpl = local_validate(
+            std::slice::from_ref(&bare),
+            3,
+            "/tmp",
+            &[],
+            &[],
+            false,
+            "template",
+        );
         assert!(
             v_tpl.ok,
             "template missing command is hint not error: {:?}",

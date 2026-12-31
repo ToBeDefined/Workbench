@@ -16,20 +16,13 @@ impl DPoPKey {
     pub fn load_or_create(dir: &Path) -> std::io::Result<Self> {
         fs::create_dir_all(dir)?;
         let path = dir.join("desktop-dpop.key");
-        if let Ok(raw) = fs::read(&path) {
-            if raw.len() == 32 {
-                if let Ok(seed) = <[u8; 32]>::try_from(&raw[..32]) {
-                    return Ok(Self {
-                        signing: SigningKey::from_bytes(&seed),
-                    });
-                }
-            } else if raw.len() == 64 {
-                if let Ok(seed) = <[u8; 32]>::try_from(&raw[..32]) {
-                    return Ok(Self {
-                        signing: SigningKey::from_bytes(&seed),
-                    });
-                }
-            }
+        if let Ok(raw) = fs::read(&path)
+            && (raw.len() == 32 || raw.len() == 64)
+            && let Ok(seed) = <[u8; 32]>::try_from(&raw[..32])
+        {
+            return Ok(Self {
+                signing: SigningKey::from_bytes(&seed),
+            });
         }
         let mut seed = [0u8; 32];
         OsRng.fill_bytes(&mut seed);
@@ -101,7 +94,7 @@ fn write_private_seed(path: &Path, seed: &[u8; 32]) -> std::io::Result<()> {
         let mut f = opts.open(path)?;
         f.write_all(seed)?;
         f.sync_all()?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(unix))]
     {
@@ -138,7 +131,7 @@ mod tests {
         assert_eq!(pay["htm"], "WS");
         assert_eq!(pay["htu"], "/workstation");
 
-        let pub_bytes: [u8; 32] = key.signing.verifying_key().to_bytes().into();
+        let pub_bytes: [u8; 32] = key.signing.verifying_key().to_bytes();
         let vk = VerifyingKey::from_bytes(&pub_bytes).unwrap();
         let sig_bytes = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
         let sig = Signature::from_slice(&sig_bytes).unwrap();
