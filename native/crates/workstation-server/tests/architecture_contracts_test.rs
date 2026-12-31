@@ -459,6 +459,7 @@ async fn system_capabilities_rpc_reports_modules_and_drivers_over_uds() {
         xcrun_bin: None,
         adb_bin: None,
         baguette_bin: None,
+        ..Default::default()
     };
     let handle = workstation_server::server::start_server(cfg).await.unwrap();
 

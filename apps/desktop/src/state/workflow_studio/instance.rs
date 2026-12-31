@@ -3,7 +3,10 @@ use super::helpers::{runtime_row_from_wf_node, wf_nodes_to_studio_nodes};
 use crate::state::*;
 use crate::studio_model as m;
 use std::collections::{HashMap, HashSet};
-use workstation_desktop_core::{ModalKind, StudioEvent, StudioIntent};
+use workstation_desktop_core::{
+    ApplyImpactInput, ApplyModifiedNode, ApplyPrecheckError, ModalKind, StudioEvent, StudioIntent,
+    analyze_apply_impact, check_apply_preconditions,
+};
 
 impl Store {
     // ---------- Instance graph actions ----------
@@ -185,19 +188,17 @@ impl Store {
 
     pub fn studio_request_apply_instance(&self, start: bool) {
         let s = &self.wf_studio;
-        if s.instance_task_id.get().is_empty() {
-            self.set_notice("请先加载一个工作流任务实例", "warn");
-            return;
-        }
-        if start && !s.validation.get().ok {
-            s.right_tab.set("check".into());
-            self.set_notice(
-                format!(
-                    "预检存在 {} 个错误，请先修复后再运行（也可点「仅保存图」）",
-                    s.validation.get().errors.len()
-                ),
-                "warn",
-            );
+        let validation = s.validation.get();
+        if let Err(err) = check_apply_preconditions(
+            &s.instance_task_id.get(),
+            start,
+            validation.ok,
+            validation.errors.len(),
+        ) {
+            if matches!(err, ApplyPrecheckError::ValidationFailed { .. }) {
+                s.right_tab.set("check".into());
+            }
+            self.set_notice(err.notice_message(), "warn");
             return;
         }
 
@@ -206,78 +207,49 @@ impl Store {
         let diff = m::compute_local_diff(&server_nodes, &cur_nodes);
         let runtime = s.runtime_map.get();
 
-        let status_of_rt = |id: &str| -> String {
-            runtime
-                .get(id)
-                .map(|r| r.status.clone())
-                .unwrap_or_else(|| "pending".into())
-        };
-        let locked_set: HashSet<String> = server_nodes
+        let locked_node_ids: HashSet<String> = server_nodes
             .iter()
             .filter(|n| n.is_locked_flag())
             .map(|n| n.id.clone())
             .collect();
+        let runtime_statuses: HashMap<String, String> = runtime
+            .iter()
+            .map(|(id, row)| (id.clone(), row.status.clone()))
+            .collect();
+        let modified: Vec<ApplyModifiedNode> = diff
+            .modified
+            .iter()
+            .map(|mnode| {
+                let base_n = server_nodes.iter().find(|n| n.id == mnode.id);
+                let cur_n = cur_nodes.iter().find(|n| n.id == mnode.id);
+                let exec_params_changed = match (base_n, cur_n) {
+                    (Some(b), Some(c)) => m::exec_params_changed(b, c),
+                    _ => false,
+                };
+                ApplyModifiedNode {
+                    id: mnode.id.clone(),
+                    exec_params_changed,
+                    depends_on_changed: mnode.fields.iter().any(|f| f == "dependsOn"),
+                }
+            })
+            .collect();
 
-        let mut running_impacted: Vec<String> = Vec::new();
-        let mut locked_removed: Vec<String> = Vec::new();
-        let mut done_modified: Vec<String> = Vec::new();
+        let impact = analyze_apply_impact(&ApplyImpactInput {
+            removed_nodes: diff.removed_nodes.clone(),
+            removed_edges_count: diff.removed_edges.len(),
+            modified,
+            locked_node_ids,
+            runtime_statuses,
+            diff_summary_text: diff.summary_text(),
+            diff_detail_lines: diff.detail_lines(),
+        });
 
-        for rid in &diff.removed_nodes {
-            if status_of_rt(rid) == "running" {
-                running_impacted.push(rid.clone());
-            }
-            if locked_set.contains(rid) {
-                locked_removed.push(rid.clone());
-            }
-        }
-        for mnode in &diff.modified {
-            let base_n = server_nodes.iter().find(|n| n.id == mnode.id);
-            let cur_n = cur_nodes.iter().find(|n| n.id == mnode.id);
-            let exec_ch = match (base_n, cur_n) {
-                (Some(b), Some(c)) => m::exec_params_changed(b, c),
-                _ => false,
-            };
-            let st = status_of_rt(&mnode.id);
-            if st == "running" && (exec_ch || mnode.fields.iter().any(|f| f == "dependsOn")) {
-                running_impacted.push(mnode.id.clone());
-            }
-            if exec_ch && matches!(st.as_str(), "done" | "skipped") {
-                done_modified.push(mnode.id.clone());
-            }
-        }
-
-        let needs_confirm = !diff.removed_nodes.is_empty()
-            || !running_impacted.is_empty()
-            || !locked_removed.is_empty()
-            || !done_modified.is_empty()
-            || diff.removed_edges.len() > 2;
-
-        if !needs_confirm {
+        if !impact.needs_confirm {
             self.studio_do_apply_instance(start, true, false, false);
             return;
         }
 
-        let mut lines = vec![format!("变更摘要：{}", diff.summary_text())];
-        lines.extend(diff.detail_lines().into_iter().take(20));
-        if !running_impacted.is_empty() {
-            lines.push(format!(
-                "\n⚠ 以下正在运行的节点将被取消并应用新状态：{}",
-                running_impacted.join("、")
-            ));
-        }
-        if !locked_removed.is_empty() {
-            lines.push(format!(
-                "\n⚠ 以下 locked 关键锚点将被移除：{}",
-                locked_removed.join("、")
-            ));
-        }
-        if !done_modified.is_empty() {
-            lines.push(format!(
-                "\n提示：以下已完成节点的执行参数有调整：{}（可在下方选择是否重跑）",
-                done_modified.join("、")
-            ));
-        }
-        s.apply_summary_text.set(lines.join("\n"));
+        s.apply_summary_text.set(impact.summary_text);
         s.apply_pending_start.set(start);
         s.apply_reset_changed_done.set(true);
         s.apply_reset_downstream.set(false);

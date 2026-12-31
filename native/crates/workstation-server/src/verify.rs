@@ -29,6 +29,22 @@ pub struct CommandOutcome {
     pub stderr: String,
 }
 
+pub fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'@' | b':' | b'-')
+        })
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+fn is_valid_xcode_scheme_stem(stem: &str) -> bool {
+    !stem.is_empty() && !stem.starts_with('-') && !stem.chars().any(|c| c.is_ascii_control())
+}
+
 pub fn detect_verify_commands(cwd: &Path) -> Vec<String> {
     let mut cmds = Vec::new();
     let mut push = |c: String| {
@@ -71,12 +87,15 @@ pub fn detect_verify_commands(cwd: &Path) -> Vec<String> {
         let mut xcode_name: Option<String> = None;
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if let Some(stem) = name.strip_suffix(".xcworkspace") {
+            if let Some(stem) = name.strip_suffix(".xcworkspace")
+                && is_valid_xcode_scheme_stem(stem)
+            {
                 xcode_name = Some(stem.to_string());
                 break;
             }
             if xcode_name.is_none()
                 && let Some(stem) = name.strip_suffix(".xcodeproj")
+                && is_valid_xcode_scheme_stem(stem)
             {
                 xcode_name = Some(stem.to_string());
             }
@@ -84,7 +103,7 @@ pub fn detect_verify_commands(cwd: &Path) -> Vec<String> {
         if let Some(scheme) = xcode_name {
             push(format!(
                 "xcodebuild build -scheme {} -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO",
-                scheme
+                shell_quote(&scheme)
             ));
         }
     }
@@ -605,12 +624,8 @@ pub async fn run_shell_capture_with_policy(
             let _ = child.kill().await;
             break -9;
         }
-        match child.try_wait() {
-            Ok(Some(st)) => break st.code().unwrap_or(-1) as i64,
-            Ok(None) => {}
-            Err(_) => break -1,
-        }
-        if tokio::time::Instant::now() >= deadline {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
             timed_out = true;
             #[cfg(unix)]
             if pgid > 0 {
@@ -621,7 +636,21 @@ pub async fn run_shell_capture_with_policy(
             let _ = child.kill().await;
             break -9;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let remaining = deadline.saturating_duration_since(now);
+        let wait_step = if cancel.is_some() {
+            remaining.min(Duration::from_millis(10))
+        } else {
+            remaining
+        };
+        tokio::select! {
+            res = child.wait() => {
+                break match res {
+                    Ok(st) => st.code().unwrap_or(-1) as i64,
+                    Err(_) => -1,
+                };
+            }
+            _ = tokio::time::sleep(wait_step) => {}
+        }
     };
     let drain_timeout = if timed_out || cancelled {
         Duration::from_millis(100)
@@ -1116,6 +1145,98 @@ mod tests {
         assert_eq!(
             paths,
             vec!["verify.sh".to_string(), "scripts/verify.sh".to_string()]
+        );
+    }
+
+    #[test]
+    fn shell_quote_handles_safe_and_unsafe_inputs() {
+        assert_eq!(shell_quote("DemoApp"), "DemoApp");
+        assert_eq!(
+            shell_quote("/Users/dev/my_app-1.0/gradlew"),
+            "/Users/dev/my_app-1.0/gradlew"
+        );
+        assert_eq!(shell_quote("user@host:8080/path"), "user@host:8080/path");
+
+        assert_eq!(shell_quote(""), "''");
+        assert_eq!(shell_quote("a;b"), "'a;b'");
+        assert_eq!(shell_quote("a|b"), "'a|b'");
+        assert_eq!(shell_quote("$(id)"), "'$(id)'");
+        assert_eq!(shell_quote("`id`"), "'`id`'");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("a\"b"), "'a\"b'");
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+        assert_eq!(shell_quote("'"), "''\\'''");
+        assert_eq!(shell_quote("~/gradlew"), "'~/gradlew'");
+        assert_eq!(shell_quote("FOO=bar"), "'FOO=bar'");
+    }
+
+    #[test]
+    fn detect_verify_commands_quotes_metacharacters_and_skips_invalid_xcode_stems() {
+        // Pipe injection in .xcodeproj stem is safely single-quoted
+        let pipe_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(pipe_dir.path().join("App|touch canary|echo.xcodeproj")).unwrap();
+        let pipe_cmds = detect_verify_commands(pipe_dir.path());
+        let expected_pipe = "xcodebuild build -scheme 'App|touch canary|echo' -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO";
+        assert_eq!(pipe_cmds, vec![expected_pipe.to_string()]);
+        let pipe_analysis = workstation_cmd_guard::analyze(&pipe_cmds[0]);
+        assert!(pipe_analysis.parse_ok);
+        assert_eq!(pipe_analysis.invocations.len(), 1);
+        assert_eq!(pipe_analysis.invocations[0].program, "xcodebuild");
+
+        // Semicolon injection in .xcworkspace stem is safely single-quoted
+        let semi_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(semi_dir.path().join("App;touch canary.xcworkspace")).unwrap();
+        let semi_cmds = detect_verify_commands(semi_dir.path());
+        let expected_semi = "xcodebuild build -scheme 'App;touch canary' -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO";
+        assert_eq!(semi_cmds, vec![expected_semi.to_string()]);
+        let semi_analysis = workstation_cmd_guard::analyze(&semi_cmds[0]);
+        assert!(semi_analysis.parse_ok);
+        assert_eq!(semi_analysis.invocations.len(), 1);
+        assert_eq!(semi_analysis.invocations[0].program, "xcodebuild");
+
+        // Empty and flag-like stems are skipped
+        let bad_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(bad_dir.path().join(".xcodeproj")).unwrap();
+        std::fs::create_dir_all(bad_dir.path().join("-evil.xcworkspace")).unwrap();
+        assert!(detect_verify_commands(bad_dir.path()).is_empty());
+
+        // Control characters are rejected by stem validation
+        assert!(!is_valid_xcode_scheme_stem(""));
+        assert!(!is_valid_xcode_scheme_stem("-flag"));
+        assert!(!is_valid_xcode_scheme_stem("App\nEvil"));
+        assert!(!is_valid_xcode_scheme_stem("App\rEvil"));
+        assert!(!is_valid_xcode_scheme_stem("App\x07Evil"));
+        assert!(is_valid_xcode_scheme_stem("DemoApp"));
+
+        // Normal alphanumeric stem remains unquoted
+        let ok_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(ok_dir.path().join("DemoApp.xcodeproj")).unwrap();
+        assert_eq!(
+            detect_verify_commands(ok_dir.path()),
+            vec![
+                "xcodebuild build -scheme DemoApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
+                    .to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn shell_quote_prevents_metacharacter_execution_in_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let canary = dir.path().join("canary.txt");
+        let payload = format!(
+            "App|touch {} ; touch {} $(touch {}) 'quoted'",
+            canary.display(),
+            canary.display(),
+            canary.display()
+        );
+        let cmd = format!("printf '%s' {}", shell_quote(&payload));
+        let out = run_shell_capture_with_policy(&cmd, dir.path(), 5_000, None, "A2").await;
+        assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
+        assert_eq!(out.stdout, payload);
+        assert!(
+            !canary.exists(),
+            "quoted metacharacters must not execute side effects"
         );
     }
 }

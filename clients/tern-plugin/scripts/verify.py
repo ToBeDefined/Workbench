@@ -74,6 +74,51 @@ def find_luau_lsp(explicit: str | None) -> Path | None:
     return Path(on_path) if on_path else None
 
 
+def find_headless_luau_runtime(explicit_lune: str | None = None, explicit_luau: str | None = None) -> tuple[str, Path]:
+    wanted_lune = explicit_lune or os.environ.get("LUNE_BIN") or os.environ.get("LUNE_PATH")
+    if wanted_lune:
+        p = Path(wanted_lune).resolve()
+        if not p.is_file():
+            raise RuntimeError(f"lune binary specified not found: {p}")
+        return ("lune", p)
+
+    wanted_luau = explicit_luau or os.environ.get("LUAU_BIN") or os.environ.get("LUAU_CLI")
+    if wanted_luau:
+        p = Path(wanted_luau).resolve()
+        if not p.is_file():
+            raise RuntimeError(f"luau binary specified not found: {p}")
+        return ("luau", p)
+
+    lune_candidates = [
+        REPO_ROOT / ".workbench-local/tools/lune/lune",
+        REPO_ROOT / ".workbench-local/tools/lune/bin/lune",
+        REPO_ROOT / ".workbench-local/bin/lune",
+    ]
+    for c in lune_candidates:
+        if c.is_file():
+            return ("lune", c)
+    on_path_lune = shutil.which("lune")
+    if on_path_lune:
+        return ("lune", Path(on_path_lune))
+
+    luau_candidates = [
+        REPO_ROOT / ".workbench-local/tools/luau/luau",
+        REPO_ROOT / ".workbench-local/bin/luau",
+    ]
+    for c in luau_candidates:
+        if c.is_file():
+            return ("luau", c)
+    for name in ("luau", "luau-cli"):
+        on_path_luau = shutil.which(name)
+        if on_path_luau:
+            return ("luau", Path(on_path_luau))
+
+    raise RuntimeError(
+        "Headless Luau runtime not found (expected lune or luau on PATH, under "
+        f"{REPO_ROOT}/.workbench-local/tools/lune/lune, or set LUNE_BIN / LUAU_BIN)."
+    )
+
+
 def make_tmp(prefix: str = "workstation-tern-verify-") -> Path:
     return Path(tempfile.mkdtemp(prefix=prefix)).resolve()
 
@@ -304,6 +349,277 @@ def run_unit(args, pkg_dir: Path, tern_bin: Path) -> int:
         cleanup_tmp(tmp_root)
 
 
+def build_headless_runner_luau(stem: str, runtime_kind: str) -> str:
+    if runtime_kind == "lune":
+        return "\n".join([
+            "-- generated temporary headless unit-test runner by verify.py (lune)",
+            'local serde = require("@lune/serde")',
+            'local process = require("@lune/process")',
+            'local task = require("@lune/task")',
+            "",
+            "local kvStore = {}",
+            "local ternShim = {",
+            "\tgetenv = function(name)",
+            "\t\treturn process.env[tostring(name)]",
+            "\tend,",
+            "\tnow = function()",
+            "\t\treturn os.clock() * 1000",
+            "\tend,",
+            "\ttimer = function(delayMs, cb)",
+            "\t\tlocal cancelled = false",
+            "\t\tlocal delaySec = math.max(0, (tonumber(delayMs) or 0) / 1000)",
+            "\t\tlocal thread = task.delay(delaySec, function()",
+            "\t\t\tif not cancelled and type(cb) == 'function' then",
+            "\t\t\t\tcb(nil)",
+            "\t\t\tend",
+            "\t\tend)",
+            "\t\treturn {",
+            "\t\t\tcancel = function(_self)",
+            "\t\t\t\tcancelled = true",
+            "\t\t\t\tpcall(task.cancel, thread)",
+            "\t\t\tend,",
+            "\t\t}",
+            "\tend,",
+            "\tjson = {",
+            "\t\tencode = function(value)",
+            '\t\t\treturn serde.encode("json", value)',
+            "\t\tend,",
+            "\t\tdecode = function(raw)",
+            '\t\t\treturn serde.decode("json", raw)',
+            "\t\tend,",
+            "\t},",
+            "\tlog = {",
+            "\t\tdebug = function(...) end,",
+            "\t\tinfo = function(...) end,",
+            "\t\twarn = function(...) end,",
+            "\t\terror = function(...) end,",
+            "\t},",
+            "\tkv = {",
+            "\t\tget = function(k) return kvStore[k] end,",
+            "\t\tset = function(k, v) kvStore[k] = v end,",
+            "\t},",
+            "\tprocess = {",
+            "\t\trun = function(_argv, _opts, cb)",
+            '\t\t\tif type(cb) == "function" then',
+            '\t\t\t\tcb({ status = 1, stdout = "", stderr = "headless process.run stub" }, nil)',
+            "\t\t\tend",
+            "\t\tend,",
+            "\t\tspawn = function(_argv, _opts)",
+            '\t\t\terror("headless tern.process.spawn stub: inject processSpawn or process.spawn in tests")',
+            "\t\tend,",
+            "\t},",
+            "\tblock = { define = function(_id, _def) end },",
+            "\tui = {",
+            "\t\tmount = function(_id, _spec) end,",
+            "\t\tupdate = function(_id, _model) end,",
+            "\t\tunmount = function(_id) end,",
+            "\t},",
+            "\ton = function(_eventName, _handler) end,",
+            "\tcommand = function(_spec) end,",
+            "\tbind = function(_chord, _commandId) end,",
+            "\troute = { link = function(_handler) end },",
+            "\tchrome = { widget = function(_id, _spec) end },",
+            "\tgit = { line_item = function(_spec) end, file_item = function(_spec) end },",
+            "\truntime = { os = process.os, arch = process.arch },",
+            "}",
+            "getfenv().tern = ternShim",
+            "_G.tern = ternShim",
+            "",
+            f'local spec = require("./tests/{stem}")',
+            'if type(spec) == "function" then',
+            "\tspec()",
+            "end",
+            "process.exit(0)",
+            "",
+        ])
+
+    # Fallback pure-Luau shim for luau-cli (provides JSON encode/decode, timer, clock, env, process, log)
+    return "\n".join([
+        "-- generated temporary headless unit-test runner by verify.py (luau-cli)",
+        "local function jsonEncode(val)",
+        "\tlocal t = type(val)",
+        '\tif val == nil then return "null" end',
+        '\tif t == "boolean" then return val and "true" or "false" end',
+        '\tif t == "number" then return tostring(val) end',
+        '\tif t == "string" then',
+        '\t\tlocal s = val:gsub("\\\\", "\\\\\\\\"):gsub("\\"", "\\\\\\""):gsub("\\n", "\\\\n"):gsub("\\r", "\\\\r"):gsub("\\t", "\\\\t")',
+        '\t\treturn "\\"" .. s .. "\\""',
+        "\tend",
+        '\tif t == "table" then',
+        "\t\tlocal isArr = true",
+        "\t\tlocal maxIdx = 0",
+        "\t\tlocal count = 0",
+        "\t\tfor k in pairs(val) do",
+        '\t\t\tcount += 1',
+        '\t\t\tif type(k) ~= "number" or k < 1 or math.floor(k) ~= k then isArr = false; break end',
+        "\t\t\tif k > maxIdx then maxIdx = k end",
+        "\t\tend",
+        "\t\tif isArr and count == maxIdx then",
+        "\t\t\tlocal out = {}",
+        "\t\t\tfor i = 1, maxIdx do table.insert(out, jsonEncode(val[i])) end",
+        '\t\t\treturn "[" .. table.concat(out, ",") .. "]"',
+        "\t\tend",
+        "\t\tlocal out = {}",
+        "\t\tfor k, v in pairs(val) do",
+        '\t\t\tif v ~= nil then table.insert(out, jsonEncode(tostring(k)) .. ":" .. jsonEncode(v)) end',
+        "\t\tend",
+        '\t\treturn "{" .. table.concat(out, ",") .. "}"',
+        "\tend",
+        '\treturn "null"',
+        "end",
+        "local function jsonDecode(str)",
+        "\tlocal i = 1",
+        "\tlocal n = #str",
+        "\tlocal function skip() while i <= n and str:sub(i, i):match('%s') do i += 1 end end",
+        "\tlocal parseVal",
+        "\tlocal function parseStr()",
+        "\t\ti += 1",
+        "\t\tlocal out = {}",
+        "\t\twhile i <= n do",
+        "\t\t\tlocal c = str:sub(i, i)",
+        '\t\t\tif c == "\\"" then i += 1; return table.concat(out) end',
+        '\t\t\tif c == "\\\\" then',
+        "\t\t\t\ti += 1",
+        "\t\t\t\tlocal esc = str:sub(i, i)",
+        '\t\t\t\tif esc == "n" then table.insert(out, "\\n")',
+        '\t\t\t\telseif esc == "r" then table.insert(out, "\\r")',
+        '\t\t\t\telseif esc == "t" then table.insert(out, "\\t")',
+        "\t\t\t\telse table.insert(out, esc) end",
+        "\t\t\telse table.insert(out, c) end",
+        "\t\t\ti += 1",
+        "\t\tend",
+        '\t\terror("unterminated JSON string")',
+        "\tend",
+        "\tparseVal = function()",
+        "\t\tskip()",
+        "\t\tlocal c = str:sub(i, i)",
+        '\t\tif c == "\\"" then return parseStr() end',
+        '\t\tif c == "{" then',
+        "\t\t\ti += 1; skip()",
+        "\t\t\tlocal obj = {}",
+        '\t\t\tif str:sub(i, i) == "}" then i += 1; return obj end',
+        "\t\t\twhile i <= n do",
+        "\t\t\t\tskip(); local k = parseStr(); skip()",
+        '\t\t\t\tif str:sub(i, i) ~= ":" then error("expected :") end',
+        "\t\t\t\ti += 1; obj[k] = parseVal(); skip()",
+        '\t\t\t\tlocal sep = str:sub(i, i)',
+        '\t\t\t\tif sep == "}" then i += 1; return obj end',
+        '\t\t\t\tif sep ~= "," then error("expected , or }") end',
+        "\t\t\t\ti += 1",
+        "\t\t\tend",
+        "\t\t\treturn obj",
+        '\t\telseif c == "[" then',
+        "\t\t\ti += 1; skip()",
+        "\t\t\tlocal arr = {}",
+        '\t\t\tif str:sub(i, i) == "]" then i += 1; return arr end',
+        "\t\t\twhile i <= n do",
+        "\t\t\t\ttable.insert(arr, parseVal()); skip()",
+        '\t\t\t\tlocal sep = str:sub(i, i)',
+        '\t\t\t\tif sep == "]" then i += 1; return arr end',
+        '\t\t\t\tif sep ~= "," then error("expected , or ]") end',
+        "\t\t\t\ti += 1",
+        "\t\t\tend",
+        "\t\t\treturn arr",
+        '\t\telseif str:sub(i, i + 3) == "true" then i += 4; return true',
+        '\t\telseif str:sub(i, i + 4) == "false" then i += 5; return false',
+        '\t\telseif str:sub(i, i + 3) == "null" then i += 4; return nil',
+        "\t\telse",
+        '\t\t\tlocal numStr = str:match("^-?%d+%.?%d*[eE]?[+-]?%d*", i)',
+        '\t\t\tif not numStr then error("invalid JSON token at " .. tostring(i)) end',
+        "\t\t\ti += #numStr",
+        "\t\t\treturn tonumber(numStr)",
+        "\t\tend",
+        "\tend",
+        "\treturn parseVal()",
+        "end",
+        "local kvStore = {}",
+        "local ternShim = {",
+        "\tgetenv = function(_name) return nil end,",
+        "\tnow = function() return os.clock() * 1000 end,",
+        "\ttimer = function(_delayMs, _cb) return { cancel = function(_self) end } end,",
+        "\tjson = { encode = jsonEncode, decode = jsonDecode },",
+        "\tlog = { debug = function(...) end, info = function(...) end, warn = function(...) end, error = function(...) end },",
+        "\tkv = { get = function(k) return kvStore[k] end, set = function(k, v) kvStore[k] = v end },",
+        "\tprocess = {",
+        "\t\trun = function(_argv, _opts, cb)",
+        '\t\t\tif type(cb) == "function" then cb({ status = 1, stdout = "", stderr = "headless process.run stub" }, nil) end',
+        "\t\tend,",
+        '\t\tspawn = function(_argv, _opts) error("headless tern.process.spawn stub") end,',
+        "\t},",
+        "\tblock = { define = function(_id, _def) end },",
+        "\tui = { mount = function() end, update = function() end, unmount = function() end },",
+        "\ton = function() end,",
+        "\tcommand = function() end,",
+        "\tbind = function() end,",
+        "\troute = { link = function() end },",
+        "\tchrome = { widget = function() end },",
+        "\tgit = { line_item = function() end, file_item = function() end },",
+        '\truntime = { os = "linux" },',
+        "}",
+        "getfenv().tern = ternShim",
+        "_G.tern = ternShim",
+        f'local spec = require("./tests/{stem}")',
+        'if type(spec) == "function" then',
+        "\tspec()",
+        "end",
+        "",
+    ])
+
+
+def run_unit_headless(args, pkg_dir: Path) -> int:
+    spec_arg = args.unit_headless or args.spec
+    if not spec_arg:
+        print("unit-headless mode requires --unit-headless <spec.luau> or --spec <spec.luau>", file=sys.stderr)
+        return 2
+    candidates = [Path(spec_arg).resolve(), (pkg_dir / spec_arg).resolve()]
+    spec_abs = next((p for p in candidates if p.is_file()), None)
+    if spec_abs is None:
+        print(f"unit spec file not found: tried {', '.join(str(c) for c in candidates)}", file=sys.stderr)
+        return 2
+
+    runtime_kind, runtime_bin = find_headless_luau_runtime(args.lune, args.luau)
+    tmp_root = make_tmp("workstation-tern-unit-headless-")
+    try:
+        tmp_pkg = tmp_root / "pkg"
+        copy_plugin_package(pkg_dir, tmp_pkg)
+        base_name = spec_abs.name
+        raw_stem = spec_abs.stem
+        stem = raw_stem if re.fullmatch(r"[A-Za-z0-9_-]+", raw_stem) else "workstation_unit_spec"
+        target_name = base_name if stem == raw_stem else f"{stem}.luau"
+        tests_dir = tmp_pkg / "tests"
+        tests_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(spec_abs, tests_dir / target_name)
+
+        runner_path = tmp_pkg / "_headless_unit_runner.luau"
+        runner_path.write_text(build_headless_runner_luau(stem, runtime_kind), encoding="utf-8")
+
+        cmd = [str(runtime_bin), "run", str(runner_path)] if runtime_kind == "lune" else [str(runtime_bin), str(runner_path)]
+        try:
+            r = subprocess.run(
+                cmd,
+                cwd=str(tmp_pkg),
+                env=isolated_env(tmp_root),
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            rc, so, se = r.returncode, r.stdout or "", r.stderr or ""
+        except subprocess.TimeoutExpired as e:
+            rc, so, se = 124, e.stdout or "", (e.stderr or "") + "\nheadless unit timed out"
+
+        if rc != 0:
+            print(f"unit FAILED (headless:{runtime_kind}) for {spec_abs} (exit={rc}):", file=sys.stderr)
+            if se:
+                print(se, file=sys.stderr, end="")
+            if so:
+                print(f"--- stdout ---\n{so[-2000:]}", file=sys.stderr)
+            return 1
+        print(f"unit OK: {base_name} (headless:{runtime_kind})")
+        return 0
+    finally:
+        cleanup_tmp(tmp_root)
+
+
 def run_typecheck(args, pkg_dir: Path) -> int:
     try:
         lsp_bin = find_luau_lsp(args.luau_lsp)
@@ -313,26 +629,40 @@ def run_typecheck(args, pkg_dir: Path) -> int:
     if not lsp_bin:
         print(f"luau-lsp not found; typecheck cannot run. Place at {REPO_ROOT}/.workbench-local/tools/luau-lsp/luau-lsp, on PATH, or set LUAU_LSP_PATH.", file=sys.stderr)
         return 2
+
+    tern_bin: Path | None = None
     try:
         tern_bin = resolve_tern_bin(args.tern)
-    except Exception as e:
-        print(str(e), file=sys.stderr)
-        return 2
+    except Exception:
+        tern_bin = None
 
+    checked_in_defs = pkg_dir / "types" / "tern.d.luau"
     tmp_root = make_tmp("workstation-tern-typecheck-")
     try:
-        types_dir = tmp_root / "types"
-        types_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            t_res = subprocess.run([str(tern_bin), "plugin", "types", str(types_dir)],
-                                   env=isolated_env(tmp_root), capture_output=True, text=True, timeout=30)
-        except subprocess.TimeoutExpired:
-            print("tern plugin types timed out", file=sys.stderr)
-            return 1
-        tern_d = types_dir / "tern.d.luau"
-        if t_res.returncode != 0 or not tern_d.is_file() or tern_d.stat().st_size == 0:
-            print(f"tern plugin types failed (exit={t_res.returncode}):\n{t_res.stdout}\n{t_res.stderr}", file=sys.stderr)
-            return 1
+        defs_source = ""
+        if tern_bin is not None:
+            types_dir = tmp_root / "types"
+            types_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                t_res = subprocess.run([str(tern_bin), "plugin", "types", str(types_dir)],
+                                       env=isolated_env(tmp_root), capture_output=True, text=True, timeout=30)
+            except subprocess.TimeoutExpired:
+                print("tern plugin types timed out", file=sys.stderr)
+                return 1
+            tern_d = types_dir / "tern.d.luau"
+            if t_res.returncode != 0 or not tern_d.is_file() or tern_d.stat().st_size == 0:
+                print(f"tern plugin types failed (exit={t_res.returncode}):\n{t_res.stdout}\n{t_res.stderr}", file=sys.stderr)
+                return 1
+            defs_source = "tern plugin types"
+        elif checked_in_defs.is_file() and checked_in_defs.stat().st_size > 0:
+            tern_d = checked_in_defs
+            defs_source = "types/tern.d.luau"
+        else:
+            print(
+                f"Tern binary not found and checked-in definitions missing at {checked_in_defs}",
+                file=sys.stderr,
+            )
+            return 2
 
         mirror_dir = tmp_root / "mirror"
         copy_plugin_package(pkg_dir, mirror_dir)
@@ -340,7 +670,10 @@ def run_typecheck(args, pkg_dir: Path) -> int:
 
         real_files = sorted(
             p for p in mirror_dir.rglob("*.luau")
-            if "node_modules" not in p.parts and ".git" not in p.parts and not p.is_symlink()
+            if "node_modules" not in p.parts
+            and ".git" not in p.parts
+            and not p.is_symlink()
+            and not p.name.endswith(".d.luau")
         )
         rel_files = sorted(str(p.relative_to(mirror_dir)) for p in real_files)
         if not rel_files:
@@ -390,7 +723,7 @@ def run_typecheck(args, pkg_dir: Path) -> int:
             if so:
                 print(so, file=sys.stderr, end="")
             return 1
-        print(f"typecheck OK: {len(rel_files)} Luau files checked ({lsp_bin.name})")
+        print(f"typecheck OK: {len(rel_files)} Luau files checked ({lsp_bin.name}, defs={defs_source})")
         return 0
     finally:
         cleanup_tmp(tmp_root)
@@ -415,17 +748,22 @@ def run_custom_scenario(args, pkg_dir: Path, tern_bin: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify Workstation Tern Luau plugin (zero Node)")
-    ap.add_argument("--mode", choices=["smoke", "typecheck", "unit", "scenario"])
+    ap.add_argument("--mode", choices=["smoke", "typecheck", "unit", "unit-headless", "scenario"])
     ap.add_argument("--unit")
+    ap.add_argument("--unit-headless")
     ap.add_argument("--spec")
     ap.add_argument("--scenario")
     ap.add_argument("--package", default=str(PACKAGE_ROOT))
     ap.add_argument("--tern")
     ap.add_argument("--luau-lsp")
+    ap.add_argument("--lune")
+    ap.add_argument("--luau")
     args = ap.parse_args()
 
     pkg_dir = Path(args.package).resolve()
-    if args.unit or args.spec:
+    if args.unit_headless:
+        mode = "unit-headless"
+    elif args.unit or (args.spec and args.mode != "unit-headless"):
         mode = "unit"
     else:
         mode = args.mode
@@ -433,13 +771,15 @@ def main() -> int:
     try:
         if mode == "unit":
             return run_unit(args, pkg_dir, resolve_tern_bin(args.tern))
+        if mode == "unit-headless":
+            return run_unit_headless(args, pkg_dir)
         if mode == "smoke":
             return run_smoke(args, pkg_dir, resolve_tern_bin(args.tern))
         if mode == "typecheck":
             return run_typecheck(args, pkg_dir)
         if mode == "scenario":
             return run_custom_scenario(args, pkg_dir, resolve_tern_bin(args.tern))
-        ap.error("--mode is required (or pass --unit)")
+        ap.error("--mode is required (or pass --unit / --unit-headless)")
         return 2
     except Exception as e:
         print(f"verify.py error: {e}", file=sys.stderr)

@@ -58,6 +58,14 @@ struct ServeArgs {
     /// Allowed workspace root directory for repository RPCs (repeatable; also reads WORKSTATION_ALLOWED_WORKSPACE_ROOTS)
     #[arg(long = "allow-workspace-root")]
     allowed_workspace_roots: Vec<PathBuf>,
+
+    /// Opt in to allowing repository Git hooks during repo.commit and repo.push (also reads WORKSTATION_GIT_ALLOW_HOOKS=1)
+    #[arg(long = "git-allow-hooks")]
+    git_allow_hooks: bool,
+
+    /// Opt in to allowing custom core.sshCommand during repo.push (also reads WORKSTATION_GIT_ALLOW_CUSTOM_SSH_COMMAND=1)
+    #[arg(long = "git-allow-custom-ssh-command")]
+    git_allow_custom_ssh_command: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -122,6 +130,13 @@ fn resolve_home_and_socket(cli: &ServerCli) -> (PathBuf, PathBuf) {
     (home, socket)
 }
 
+fn env_flag_enabled(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
 fn build_server_config(home: PathBuf, socket: PathBuf, args: &ServeArgs) -> ServerConfig {
     let remote = args.wss_bind.is_some();
     ServerConfig {
@@ -141,6 +156,9 @@ fn build_server_config(home: PathBuf, socket: PathBuf, args: &ServeArgs) -> Serv
             .filter(|s| !s.is_empty()),
         totp_secret_hex: args.totp_secret_hex.clone(),
         allowed_workspace_roots: resolve_allowed_workspace_roots(&args.allowed_workspace_roots),
+        git_allow_hooks: args.git_allow_hooks || env_flag_enabled("WORKSTATION_GIT_ALLOW_HOOKS"),
+        git_allow_custom_ssh_command: args.git_allow_custom_ssh_command
+            || env_flag_enabled("WORKSTATION_GIT_ALLOW_CUSTOM_SSH_COMMAND"),
         ..Default::default()
     }
 }
