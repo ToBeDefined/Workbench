@@ -556,6 +556,36 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
+    pub async fn upsert_work_units_batch(
+        &self,
+        task_id: &str,
+        units: Vec<(String, String, String)>,
+    ) -> RpcResult<()> {
+        if units.is_empty() {
+            return Ok(());
+        }
+        let tid = task_id.to_string();
+        self.db
+            .run(move |conn| -> anyhow::Result<()> {
+                let tx = conn.transaction()?;
+                let now = now_ms();
+                {
+                    let mut stmt = tx.prepare_cached(
+                        "INSERT INTO work_units(id,task_id,title,status,updated_at) VALUES (?,?,?,?,?) \
+                         ON CONFLICT(id) DO UPDATE SET title=excluded.title, status=excluded.status, updated_at=excluded.updated_at",
+                    )?;
+                    for (wid, title, st) in units {
+                        let t = truncate_chars(&title, 512);
+                        stmt.execute(params![wid, tid, t, st, now])?;
+                    }
+                }
+                tx.commit()?;
+                Ok(())
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
+
     pub async fn save_verification(&self, v: &VerificationRecord) -> RpcResult<()> {
         let v = v.clone();
         self.tx(move |conn, _hub| -> anyhow::Result<()> {
