@@ -157,7 +157,7 @@ impl UdsClient {
     fn start_lifecycle(self: &Arc<Self>) {
         let weak = Arc::downgrade(&self.inner);
         std::thread::Builder::new()
-            .name("wb-uds-lifecycle".into())
+            .name("workstation-uds-lifecycle".into())
             .spawn(move || {
                 let mut backoff = Duration::from_millis(200);
                 loop {
@@ -240,7 +240,7 @@ impl UdsInner {
 
         let me = Arc::clone(self);
         std::thread::Builder::new()
-            .name("wb-uds-reader".into())
+            .name("workstation-uds-reader".into())
             .spawn(move || {
                 let mut reader = BufReader::with_capacity(64 * 1024, read_stream);
                 loop {
@@ -463,9 +463,9 @@ impl WsClient {
         }
         let mut url = raw_url.trim_end_matches('/').to_string();
         if url.matches('/').count() == 2 {
-            url.push_str("/ws");
+            url.push_str("/workstation");
         }
-        let htu = "/ws".to_string();
+        let htu = "/workstation".to_string();
         let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
         let shared = Arc::new(WsShared {
             url,
@@ -486,7 +486,7 @@ impl WsClient {
 
         let thread_shared = Arc::clone(&shared);
         std::thread::Builder::new()
-            .name("wb-wss-actor".into())
+            .name("workstation-wss-actor".into())
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()

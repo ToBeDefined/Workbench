@@ -24,48 +24,48 @@ function M.render(ui: any, model: any, deps: any)
 	local items = type(m.attentionItems) == "table" and m.attentionItems or {}
 
 	ui.el("att-root", "", "section")
-	ui.classes("att-root", "wb-view wb-attention")
+	ui.classes("att-root", "workstation-view workstation-attention")
 
 	ui.el("att-head", "att-root", "div")
-	ui.classes("att-head", "wb-page-head")
+	ui.classes("att-head", "workstation-page-head")
 	ui.el("att-head-titles", "att-head", "div")
-	ui.classes("att-head-titles", "wb-head-titles")
+	ui.classes("att-head-titles", "workstation-head-titles")
 	ui.el("att-title", "att-head-titles", "h2")
-	ui.classes("att-title", "wb-page-title")
+	ui.classes("att-title", "workstation-page-title")
 	ui.text("att-title", "待你处理")
 	ui.el("att-sub", "att-head-titles", "p")
-	ui.classes("att-sub", "wb-page-sub")
+	ui.classes("att-sub", "workstation-page-sub")
 	ui.text("att-sub", "只呈现需要你判断的事项：其余任务由 Super-agent 自主验收、分诊与自修复推进。")
 
 	ui.el("att-right", "att-head", "div")
-	ui.classes("att-right", "wb-btn-row")
+	ui.classes("att-right", "workstation-btn-row")
 	ui.el("att-count-badge", "att-right", "span")
-	ui.classes("att-count-badge", #items > 0 and "wb-badge tone-warn" or "wb-badge tone-ok")
+	ui.classes("att-count-badge", #items > 0 and "workstation-badge tone-warn" or "workstation-badge tone-ok")
 	ui.text("att-count-badge", tostring(#items) .. " 项待办")
-	ui.el("wb-refresh", "att-right", "button")
-	ui.attr("wb-refresh", "type", "button")
-	ui.classes("wb-refresh", "wb-btn wb-btn-quiet")
-	ui.text("wb-refresh", "刷新")
-	ui.bind("wb-refresh", "click")
+	ui.el("workstation-refresh", "att-right", "button")
+	ui.attr("workstation-refresh", "type", "button")
+	ui.classes("workstation-refresh", "workstation-btn workstation-btn-quiet")
+	ui.text("workstation-refresh", "刷新")
+	ui.bind("workstation-refresh", "click")
 
 	if m.offline == true or m.bridgeConnected == false then
 		ui.el("att-offline", "att-root", "p")
-		ui.classes("att-offline", "wb-alert wb-alert-warn")
+		ui.classes("att-offline", "workstation-alert workstation-alert-warn")
 		ui.text("att-offline", "Core 当前未连接，以下可能是上一次同步的缓存结果。")
 	end
 
 	if #items == 0 then
 		ui.el("att-empty", "att-root", "div")
-		ui.classes("att-empty", "wb-empty-box")
+		ui.classes("att-empty", "workstation-empty-box")
 		ui.el("att-empty-title", "att-empty", "div")
-		ui.classes("att-empty-title", "wb-empty-title")
+		ui.classes("att-empty-title", "workstation-empty-title")
 		ui.text("att-empty-title", "一切顺利，当前没有需要你介入的事项")
 		ui.el("att-empty-desc", "att-empty", "p")
-		ui.classes("att-empty-desc", "wb-empty-desc")
+		ui.classes("att-empty-desc", "workstation-empty-desc")
 		ui.text("att-empty-desc", "下达一个目标后，Super-agent 会自动完成分析与实现；只有遇到风险门禁或需要你决策的情况才会出现在这里。")
 		ui.el("att-go-new", "att-empty", "button")
 		ui.attr("att-go-new", "type", "button")
-		ui.classes("att-go-new", "wb-btn wb-btn-primary")
+		ui.classes("att-go-new", "workstation-btn workstation-btn-primary")
 		ui.text("att-go-new", "下达新任务")
 		ui.bind("att-go-new", "click")
 		return
@@ -80,52 +80,52 @@ function M.render(ui: any, model: any, deps: any)
 			local tone = SEV_TONE[sev] or "accent"
 			local key = "att-card-" .. tostring(i)
 			ui.el(key, "att-root", "section")
-			ui.classes(key, "wb-gate-card " .. ((sev == "critical" or sev == "high") and "risk-high" or "risk-med"))
+			ui.classes(key, "workstation-gate-card " .. ((sev == "critical" or sev == "high") and "risk-high" or "risk-med"))
 
 			ui.el(key .. "-head", key, "div")
-			ui.classes(key .. "-head", "wb-gate-head")
+			ui.classes(key .. "-head", "workstation-gate-head")
 			ui.el(key .. "-title", key .. "-head", "h3")
-			ui.classes(key .. "-title", "wb-gate-q")
+			ui.classes(key .. "-title", "workstation-gate-q")
 			ui.text(key .. "-title", tostring(item.title or "待处理事项"))
 
 			ui.el(key .. "-badges", key .. "-head", "div")
-			ui.classes(key .. "-badges", "wb-btn-row")
+			ui.classes(key .. "-badges", "workstation-btn-row")
 			ui.el(key .. "-k", key .. "-badges", "span")
-			ui.classes(key .. "-k", "wb-badge tone-" .. tone)
+			ui.classes(key .. "-k", "workstation-badge tone-" .. tone)
 			ui.text(key .. "-k", KIND_LABEL[kind] or kind)
 			ui.el(key .. "-sev", key .. "-badges", "span")
-			ui.classes(key .. "-sev", "wb-badge tone-muted")
+			ui.classes(key .. "-sev", "workstation-badge tone-muted")
 			ui.text(key .. "-sev", string.upper(sev))
 
 			local summary = tostring(item.summary or "")
 			if summary ~= "" then
 				ui.el(key .. "-sum", key, "p")
-				ui.classes(key .. "-sum", "wb-gate-summary")
+				ui.classes(key .. "-sum", "workstation-gate-summary")
 				ui.text(key .. "-sum", summary)
 			end
 
 			if type(item.actionDigest) == "string" and #item.actionDigest >= 8 then
 				ui.el(key .. "-digest", key, "p")
-				ui.classes(key .. "-digest", "wb-card-meta wb-mono")
+				ui.classes(key .. "-digest", "workstation-card-meta workstation-mono")
 				ui.text(key .. "-digest", "TOCTOU 动作指纹 actionDigest: " .. string.sub(item.actionDigest, 1, 18) .. "…（批准将严格绑定此快照）")
 			end
 
 			ui.el(key .. "-btns", key, "div")
-			ui.classes(key .. "-btns", "wb-btn-row")
+			ui.classes(key .. "-btns", "workstation-btn-row")
 
 			local gateId = item.gateId ~= nil and tostring(item.gateId) or nil
 			if kind == "gate" and gateId ~= nil then
 				local ak = "gate:" .. gateId .. "-approve"
 				ui.el(ak, key .. "-btns", "button")
 				ui.attr(ak, "type", "button")
-				ui.classes(ak, "wb-btn wb-btn-ok")
+				ui.classes(ak, "workstation-btn workstation-btn-ok")
 				ui.text(ak, "批准")
 				ui.bind(ak, "click")
 
 				local rk = "gate:" .. gateId .. "-reject"
 				ui.el(rk, key .. "-btns", "button")
 				ui.attr(rk, "type", "button")
-				ui.classes(rk, "wb-btn wb-btn-danger-quiet")
+				ui.classes(rk, "workstation-btn workstation-btn-danger-quiet")
 				ui.text(rk, "拒绝")
 				ui.bind(rk, "click")
 			end
@@ -135,21 +135,21 @@ function M.render(ui: any, model: any, deps: any)
 				local dk = "launch-detail:" .. taskId
 				ui.el(dk, key .. "-btns", "button")
 				ui.attr(dk, "type", "button")
-				ui.classes(dk, "wb-btn")
+				ui.classes(dk, "workstation-btn")
 				ui.text(dk, "详情")
 				ui.bind(dk, "click")
 
 				local splitK = "winact:open_split:" .. taskId .. ":right"
 				ui.el(splitK, key .. "-btns", "button")
 				ui.attr(splitK, "type", "button")
-				ui.classes(splitK, "wb-btn wb-btn-quiet")
+				ui.classes(splitK, "workstation-btn workstation-btn-quiet")
 				ui.text(splitK, "分屏打开")
 				ui.bind(splitK, "click")
 
 				local warK = "winact:open_warroom:" .. taskId
 				ui.el(warK, key .. "-btns", "button")
 				ui.attr(warK, "type", "button")
-				ui.classes(warK, "wb-btn wb-btn-quiet")
+				ui.classes(warK, "workstation-btn workstation-btn-quiet")
 				ui.text(warK, "作战室")
 				ui.bind(warK, "click")
 			end

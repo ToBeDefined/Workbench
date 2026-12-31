@@ -3,12 +3,12 @@
 ## 0. 验收状态与边界声明
 
 - **已由离线自动化验证（默认 `verify` 覆盖）**：`node test-e2e/m5/run-local-chaos.mjs`。
-  - 使用真实子进程启动 `workbenchd`（Control 组合根，含 `web-remote` HTTP/SSE 与远程 WSS）与 **2 个独立 `workbench-runner` 子进程**（分别上报 `darwin/ios` 与 `linux/android` 异构标签，加载显式注入的测试专用脚本化 driver，**成本 $0、零公网访问**）。
+  - 使用真实子进程启动 `workstationd`（Control 组合根，含 `web-remote` HTTP/SSE 与远程 WSS）与 **2 个独立 `workstation-runner` 子进程**（分别上报 `darwin/ios` 与 `linux/android` 异构标签，加载显式注入的测试专用脚本化 driver，**成本 $0、零公网访问**）。
   - 自研 TCP 混沌代理（`test-e2e/m5/chaos-tcp-proxy.mjs`）只做字节流安全混沌原语：`dropConnections()`（RST 闪断）、`blackhole(ms)`（无 RST 假死/网络分区）、`addLatency(ms, jitterMs)`、`throttleBps(bps)`；绝不在 TLS 密文流中复制/重排字节。
 - **本次由后台 agent 未代跑的项目（如实标记 `not_run`）**：
   1. **跨两台物理机部署**（Mac Control + 第二台 Mac/Linux Runner 真机部署）：`not_run`（保留人工执行清单见第 3 节）。
-  2. **付费真实模型（`WB_RUN_LIVE_MODEL_TESTS=1`）**：`not_run`（保留人工执行与硬预算熔断见第 5 节；`test-e2e/m5/run-live-model.mjs` 已实现授权与预算守卫，未设环境变量时输出 `not_run` 并以 0 退出）。
-  3. **手机真机 Tern `tern remote` / 手机浏览器与桌面 GUI Review**：`not_run`（保留人工核对清单见第 4、6 节）。模拟器真机点击（`WB_RUN_SIM_TESTS=1`）与 GitLab 外部沙箱真实写入（`WB_GITLAB_SANDBOX=1`）同样不在后台自动开启。
+  2. **付费真实模型（`WORKSTATION_RUN_LIVE_MODEL_TESTS=1`）**：`not_run`（保留人工执行与硬预算熔断见第 5 节；`test-e2e/m5/run-live-model.mjs` 已实现授权与预算守卫，未设环境变量时输出 `not_run` 并以 0 退出）。
+  3. **手机真机 Tern `tern remote` / 手机浏览器与桌面 GUI Review**：`not_run`（保留人工核对清单见第 4、6 节）。模拟器真机点击（`WORKSTATION_RUN_SIM_TESTS=1`）与 GitLab 外部沙箱真实写入（`WORKSTATION_GITLAB_SANDBOX=1`）同样不在后台自动开启。
 
 ---
 
@@ -22,7 +22,7 @@ node test-e2e/m5/run-local-chaos.mjs
 
 - 预期：退出码 `0`，最后一行输出 `M5_E2E_SUMMARY {"ok":true,...,"passed":10,"total":10}`。
 - 覆盖内容：
-  - **S1 多进程基础闭环**：Runner A/B 设备密钥 Ed25519 challenge 握手认证、异构 labels 注册入 `RunnerRegistry`、iOS 需求只放置到 Runner A（`allowLocalFallback:false`）、Runner 反向权限请求转成真实 `gates` 表 open gate、经一次性邀请 `#t=` 在 `web-remote` 做 HTTP `exchange` 换 `__Host-wb_session` Cookie + CSRF、HTTP 审批 `resolve` 后回传 `session.respond` 使 Runner 执行写文件、证据 sha256 经 `sendArtifact` 落入 Control CAS 可读且未自动 merge。
+  - **S1 多进程基础闭环**：Runner A/B 设备密钥 Ed25519 challenge 握手认证、异构 labels 注册入 `RunnerRegistry`、iOS 需求只放置到 Runner A（`allowLocalFallback:false`）、Runner 反向权限请求转成真实 `gates` 表 open gate、经一次性邀请 `#t=` 在 `web-remote` 做 HTTP `exchange` 换 `__Host-workstation_session` Cookie + CSRF、HTTP 审批 `resolve` 后回传 `session.respond` 使 Runner 执行写文件、证据 sha256 经 `sendArtifact` 落入 Control CAS 可读且未自动 merge。
   - **S2 断连与脑裂防双写**：TCP 混沌 `blackhole` 制造无 RST 网络分区 → 租约 TTL 真实到期后 Runner B 以更高 `fencingToken` 接管并执行任务 → Runner A 旧 token 写被 Control `assertWriteAllowed` 与本地 `RunnerFenceGuard` 双向拒绝（`STALE_GENERATION`）→ 同 `commandId` 重发 10 次 prompt，副作用计数与模型 turn 调用日志均严格为 1。审计中存在 `STALE_GENERATION` 拒绝且无旧 token 写成功记录。
   - **S3 失联隔离与恢复对账**：只对本脚本 spawn 记录的 Runner B 精确 PID 发 `SIGKILL`（绝不 `pkill`/`killall`）→ B 进入 `quarantined`、不再被 `placeRunner` 分配、in-flight attempt 标为 `interrupted_unknown` 且不自动重跑 → 以新 `runner_generation` 重启 B 并对账恢复 `online` 可重新调度。
   - **S4 大附件续传与跨机迁移**：≥4MB 低可压缩随机字节在第 5/16 块（约 31%）强制断连并中止 → 重连查询 `artifact_status` → 后续发送块 `offset` 均 `>=` 已确认区间末端（不重传已完成块）→ 整体 sha256 与 CAS 落盘一致；`WorkspaceBundle` 导出/导入 `treeHash` 完全一致（含未提交修改、中文文件名）；omp JSONL session 串行 handoff（源停写关句柄先于目标恢复，源旧 binding 写返回 `SESSION_MOVED`，目标恢复 JSONL 历史上下文）。
@@ -46,17 +46,17 @@ node test-e2e/m5/run-local-chaos.mjs --slow-realtime
 
 ## 2. 环境隔离检查清单（每次验收前后必查）
 
-- [ ] 所有测试状态目录、工作区、artifact CAS 均位于 `os.tmpdir()` 下 `wb-m5-e2e-*` 临时目录；结束后目录已清理。
+- [ ] 所有测试状态目录、工作区、artifact CAS 均位于 `os.tmpdir()` 下 `workstation-m5-e2e-*` 临时目录；结束后目录已清理。
 - [ ] 脚本只 kill 本进程 `spawn` 记录的精确 PID（先 `SIGTERM`、宽限期后 `SIGKILL`），绝不使用 `pkill`、`killall`、`sudo`。
 - [ ] 运行结束后执行只读检查确认无本测试遗留进程：
 
 ```bash
-ps -eo pid=,args= | grep -E 'workbenchd|workbench-runner|launch-control\.mjs|artifact-peer\.mjs' | grep -v grep
-# 预期：无指向 wb-m5-e2e-* 临时路径的进程残留
+ps -eo pid=,args= | grep -E 'workstationd|workstation-runner|launch-control\.mjs|artifact-peer\.mjs' | grep -v grep
+# 预期：无指向 workstation-m5-e2e-* 临时路径的进程残留
 ```
 
-- [ ] 用户真实配置目录未被测试写入：`~/Library/Application Support/Tern` 配置文件 sha256 不变、`~/.workbench` 与 `~/.omp` 配置文件内容哈希与文件列表未新增（脚本已内置前后快照比对，配置文件哈希有任何变化立即非零退出；系统后台其它 App 自身的 socket/pid mtime 不计入配置变更）。
-- [ ] 全程不访问公网、不发任何付费模型请求、不触碰 `WB_*` 以外模拟器、不自动 merge 任何 MR。
+- [ ] 用户真实配置目录未被测试写入：`~/Library/Application Support/Tern` 配置文件 sha256 不变、`~/.workstation` 与 `~/.omp` 配置文件内容哈希与文件列表未新增（脚本已内置前后快照比对，配置文件哈希有任何变化立即非零退出；系统后台其它 App 自身的 socket/pid mtime 不计入配置变更）。
+- [ ] 全程不访问公网、不发任何付费模型请求、不触碰 `WS_*` 以外模拟器、不自动 merge 任何 MR。
 
 ---
 
@@ -68,24 +68,24 @@ ps -eo pid=,args= | grep -E 'workbenchd|workbench-runner|launch-control\.mjs|art
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm --filter @wb/workbenchd... --filter @wb/workbench-runner... --filter @wb/wb... run build
+pnpm --filter @workstation/workstationd... --filter @workstation/workstation-runner... --filter @workstation/wb... run build
 ```
 
 - [ ] 网络可达性：Runner 只需**出站**连接 Control（NAT 友好），Runner **不监听公网入站端口**。推荐走 Tailscale `serve` 或 `wss://` TLS 直连。
 - [ ] **TLS 与暴露面纪律（fail-closed）**：
   - `publicOrigin` 非 loopback 时必须 `https://` 并配置原生 TLS（`tls` cert/key）或显式 `trustedProxyCidrs` 受信反代（默认 `[]` 谁也不信；服务端入口无条件剥离 `X-Forwarded-For`/`X-Forwarded-Host`/`X-Forwarded-Proto`/`Tailscale-User-*` 等头，绝不信任伪造转发头或 `User-Agent`）。
-  - `tailscaleMode: "serve"` 仍要求 Workbench 自身 session/Passkey 认证（绝不信“反代在 loopback 即本机可信”），`publicOrigin` 必须 `https://`；`tailscaleMode: "funnel"` **硬拒绝**启动（`FUNNEL_FORBIDDEN`）。
+  - `tailscaleMode: "serve"` 仍要求 Workstation 自身 session/Passkey 认证（绝不信“反代在 loopback 即本机可信”），`publicOrigin` 必须 `https://`；`tailscaleMode: "funnel"` **硬拒绝**启动（`FUNNEL_FORBIDDEN`）。
 
 ### 3.1 启动 Control（M1）
 
-- [ ] 通过显式配置或环境变量开启远程子系统（默认 `workbenchd` 只监听本机 UDS，不监听任何非 UDS TCP 端口）：
+- [ ] 通过显式配置或环境变量开启远程子系统（默认 `workstationd` 只监听本机 UDS，不监听任何非 UDS TCP 端口）：
 
 ```bash
-export WORKBENCH_HOME="$HOME/.workbench-m5-qa"   # 使用隔离 home 做 QA，避免混用日常数据
-WB_REMOTE_WEB_ENABLED=1 node apps/workbenchd/dist/main.js
+export WORKSTATION_HOME="$HOME/.workstation-m5-qa"   # 使用隔离 home 做 QA，避免混用日常数据
+WORKSTATION_REMOTE_WEB_ENABLED=1 node apps/workstationd/dist/main.js
 ```
 
-- [ ] 预期 stderr 输出 `[workbenchd] listening on .../d.sock`，`web-remote` 监听配置的 loopback 地址与端口。
+- [ ] 预期 stderr 输出 `[workstationd] listening on .../d.sock`，`web-remote` 监听配置的 loopback 地址与端口。
 - [ ] 负向自检：尝试配置 `tailscaleMode: "funnel"` 或非 loopback `authMode: "none"` 启动 → 预期进程立即非零退出且端口未监听（默认离线脚本 SEC5 已自动验证）。
 
 ### 3.2 一次性配对邀请与 Runner 接入（M1 → M2）
@@ -93,7 +93,7 @@ WB_REMOTE_WEB_ENABLED=1 node apps/workbenchd/dist/main.js
 - [ ] 在 M1 本地 UDS 执行生成一次性邀请链接（默认 TTL ≤10 分钟）：
 
 ```bash
-wb remote pair --scopes gate:read,gate:resolve,task:read --ttl 10m --socket "$WORKBENCH_HOME/d.sock" --json
+ws remote pair --scopes gate:read,gate:resolve,task:read --ttl 10m --socket "$WORKSTATION_HOME/d.sock" --json
 ```
 
 - [ ] 预期 JSON 含 `inviteUrl`（形如 `https://<publicOrigin>/#t=<token>`）。明文 token 只出现在 URL fragment（不进 query / Referer / server access log / 审计 `detail_json`），数据库只存 `sha256`。
@@ -104,20 +104,20 @@ Runner 部署与 service 渲染（在 M2 上）：
 - [ ] 先用 dry-run 审阅 service 文件（绝不默认加载真实系统服务）：
 
 ```bash
-node scripts/install-runner.mjs --dry-run --platform linux --out /tmp/wb-runner-service-review
-# macOS 上额外验证：plutil -lint /tmp/wb-runner-service-review/so.workbench.runner.plist
-wb runner render-service --out /tmp/wb-service-cli --platform linux --json
+node scripts/install-runner.mjs --dry-run --platform linux --out /tmp/workstation-runner-service-review
+# macOS 上额外验证：plutil -lint /tmp/workstation-runner-service-review/so.workstation.runner.plist
+ws runner render-service --out /tmp/workstation-service-cli --platform linux --json
 ```
 
 - [ ] 启动 Runner（`--enroll-token-file` 读取一次性 token 后立即删除文件，token 不留在 argv；私钥存于 `state-dir/keys` 权限 `0600`，目录权限 `0700`）：
 
 ```bash
-node apps/workbench-runner/dist/main.js \
-  --state-dir ~/.workbench-runner-qa \
+node apps/workstation-runner/dist/main.js \
+  --state-dir ~/.workstation-runner-qa \
   --control-url wss://<M1-control-host>/runner \
   --tls-ca-path /path/to/ca.pem \
   --enroll-token-file /path/to/one-time-enroll.token \
-  --allowed-root /srv/workbench/projects \
+  --allowed-root /srv/workstation/projects \
   --label platforms=ios --label simctl=true \
   --drain-timeout-ms 30000
 ```
@@ -131,9 +131,9 @@ node apps/workbench-runner/dist/main.js \
 
 ### 方式 A：手机浏览器（或 Tern 内嵌 Web 视图）
 
-- [ ] 使用 `wb remote pair --scopes gate:read,gate:resolve,task:read` 生成链接，通过 Tailscale 内网地址在手机上打开 `https://<host>/#t=<token>`。
+- [ ] 使用 `workstation remote pair --scopes gate:read,gate:resolve,task:read` 生成链接，通过 Tailscale 内网地址在手机上打开 `https://<host>/#t=<token>`。
 - [ ] 打开后地址栏 `#t=...` **立即被 `history.replaceState` 抹除**（页面加载后查看地址栏与后续请求 Referer 均不含 token）；响应头含 `Referrer-Policy: no-referrer`。
-- [ ] 页面显示“会话有效”，Cookie 为 `__Host-wb_session`（含 `Secure; HttpOnly; Path=/; SameSite=Strict`、无 `Domain`）。
+- [ ] 页面显示“会话有效”，Cookie 为 `__Host-workstation_session`（含 `Secure; HttpOnly; Path=/; SameSite=Strict`、无 `Domain`）。
 - [ ] 若链接过期或已被消费：页面显示明确中文提示“配对链接无效或已过期，请重新生成配对链接”，**不出现白屏**。
 - [ ] 手机窄屏可用性：viewport 正确、按钮触控目标 ≥44px、单列卡片布局、暗色/浅色 `prefers-color-scheme` 自适应、顶部 SSE 角标显示“实时：已连接”（断网测试时变“实时：重连中”）。
 
@@ -160,13 +160,13 @@ node apps/workbench-runner/dist/main.js \
 
 ```bash
 node test-e2e/m5/run-live-model.mjs
-# 预期输出 status: "not_run"（未设 WB_RUN_LIVE_MODEL_TESTS=1 时直接跳过）
+# 预期输出 status: "not_run"（未设 WORKSTATION_RUN_LIVE_MODEL_TESTS=1 时直接跳过）
 ```
 
 - [ ] 人工显式授权并指定硬成本上限（`--max-cost-usd` 必须在 `(0, 5]` 区间，否则脚本直接拒绝退出码 `2`）：
 
 ```bash
-WB_RUN_LIVE_MODEL_TESTS=1 node test-e2e/m5/run-live-model.mjs --max-cost-usd 3
+WORKSTATION_RUN_LIVE_MODEL_TESTS=1 node test-e2e/m5/run-live-model.mjs --max-cost-usd 3
 ```
 
 - [ ] **硬预算熔断规则（`costGuard`）**：
@@ -193,7 +193,7 @@ FROM remote_audit_log ORDER BY id DESC LIMIT 20;
 - [ ] 关键动作均存在：`remote.invite.create`（low）、`gate.resolve`（按风险 low/medium/high）、`remote.device.revoke`（high）、`remote.runner.quarantine`（high）、`fence.write_denied`（high，`STALE_GENERATION`）、`dpop_rejected`（high，401）。
 - [ ] `risk_class='high'` 的变更审计与业务写同事务提交（审计写失败则业务不执行，`runAuditedMutation` fail-closed）。
 - [ ] 调用 `verifyAuditChain(db)` 返回 `{ ok: true }`；篡改任意一行 `detail_json` 或 `id` 后 `verifyAuditChain` 报 `ok:false` 并给出 `brokenAtId`。
-- [ ] 全表 `detail_json` 检索确认不含任何 `wb-gw-` token、session cookie 明文、`DPoP` JWT 字符串或邀请 `#t=` 明文。
+- [ ] 全表 `detail_json` 检索确认不含任何 `workstation-gw-` token、session cookie 明文、`DPoP` JWT 字符串或邀请 `#t=` 明文。
 
 ---
 
@@ -202,10 +202,10 @@ FROM remote_audit_log ORDER BY id DESC LIMIT 20;
 | 症状 | 可能原因 | 处理方法 |
 | --- | --- | --- |
 | Runner 握手报 `AUDIENCE_MISMATCH` / `iat` 越窗 401 | 两台机器时钟漂移超过 30s，或把用户 Web token 当 Runner token 用 | 对齐 NTP 时钟（误差 <5s）；Runner 只用自己的 Ed25519 设备私钥签名 `audience='runner:<runnerId>'`，禁止复用用户 token |
-| 浏览器打不开链接提示无效/已过期 | `#t=` 邀请已被消费、超过 10min TTL 或超过 5 次错误尝试 | 重新执行 `wb remote pair` 生成新一次性链接 |
+| 浏览器打不开链接提示无效/已过期 | `#t=` 邀请已被消费、超过 10min TTL 或超过 5 次错误尝试 | 重新执行 `workstation remote pair` 生成新一次性链接 |
 | 页面 403 `ORIGIN_FORBIDDEN` 或 400 `HOST_NOT_ALLOWED` | 通过未在白名单的域名/IP 访问，或反代改了 `Host` | 用 `publicOrigin` 对应精确 host:port 访问；不要把任意内网 IP 加到访问 URL 里 |
 | WSS 连接立即断开 401/4001 | 一次性 `ws-ticket` 已被消费（30s 单次有效）、DPoP 缺失或 session 被撤销 | 重新经 `POST /api/v1/security/ws-ticket` 带有效 DPoP proof 铸票；检查 `remote_sessions.revoked_at` |
 | 证书校验失败 / `CONTROL_PIN_MISMATCH` | 自签 CA 未配置或 Control 证书指纹变更 | 用 `--tls-ca-path` 指定受信 CA；确认非中间人替换证书后再清理 `state-dir/control-pin.json` 重新 pin |
 | Runner drain 卡住不退出 | 在跑 turn 超过 `drainTimeoutMs` 仍未 settle | Runner 会在超时后主动 `interrupt` 在跑 turn 再以退出码 0 退出；检查本地 driver 是否响应 interrupt |
-| macOS 模拟器/截图失败 | TCC 辅助功能 / 屏幕录制权限未授予 Runner 终端进程 | 在“系统设置 → 隐私与安全性”中给运行 Runner 的宿主应用授予权限（仅限手动测试开启 `WB_RUN_SIM_TESTS=1` 时） |
-| Tailscale Serve 下返回 401 | 预期行为：Serve 到 loopback 不免除 Workbench 自身会话认证 | 正常走邀请码 / Passkey 配对；切勿关闭认证或使用 funnel |
+| macOS 模拟器/截图失败 | TCC 辅助功能 / 屏幕录制权限未授予 Runner 终端进程 | 在“系统设置 → 隐私与安全性”中给运行 Runner 的宿主应用授予权限（仅限手动测试开启 `WORKSTATION_RUN_SIM_TESTS=1` 时） |
+| Tailscale Serve 下返回 401 | 预期行为：Serve 到 loopback 不免除 Workstation 自身会话认证 | 正常走邀请码 / Passkey 配对；切勿关闭认证或使用 funnel |

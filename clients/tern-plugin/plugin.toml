@@ -1,8 +1,8 @@
 schema = 1
-id = "workbench"
-name = "Workbench"
+id = "workstation"
+name = "Workstation"
 version = "0.1.0"
-description = "Workbench Mission Control for multi-repo agent tasks, approvals and verification evidence."
+description = "Workstation Mission Control for multi-repo agent tasks, approvals and verification evidence."
 host = "host.luau"
 window = "window.luau"
 

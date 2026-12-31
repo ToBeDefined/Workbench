@@ -1,8 +1,8 @@
 # 核心链路与工作流专项审查报告（缺失与错误实现核查）
 
 > **日期**：2026-12-30  
-> **审查范围**：`native/crates/wb-server`（Supervisor 自主闭环、Workflow DAG 引擎、Store/SQLite 持久化、Gate 状态机、Workspace/Worktree/目录池租约、Policy/Verify 独立验收、Drivers omp-rpc/ACP、Capsule 上下文交接、`repo.diff`），以及桌面 NSH 客户端 / Tern 插件 / `wb` CLI 对这些链路的调用契约。  
-> **验证方法**：静态逐行交叉核对 + 临时编写 **12 组真实运行复现集成测试**（进程内启动隔离 `wb-server` + 真实 `RpcPipe` 调用 + 2 个用真实 `wb-server` 二进制子进程做 **SIGKILL 强杀与重启**）+ 真 Git 仓库验证 `porcelain -z` 字段顺序 + 本机真实 `omp --help` 核对 CLI 参数契约。  
+> **审查范围**：`native/crates/workstation-server`（Supervisor 自主闭环、Workflow DAG 引擎、Store/SQLite 持久化、Gate 状态机、Workspace/Worktree/目录池租约、Policy/Verify 独立验收、Drivers omp-rpc/ACP、Capsule 上下文交接、`repo.diff`），以及桌面 NSH 客户端 / Tern 插件 / `workstation` CLI 对这些链路的调用契约。  
+> **验证方法**：静态逐行交叉核对 + 临时编写 **12 组真实运行复现集成测试**（进程内启动隔离 `workstation-server` + 真实 `RpcPipe` 调用 + 2 个用真实 `workstation-server` 二进制子进程做 **SIGKILL 强杀与重启**）+ 真 Git 仓库验证 `porcelain -z` 字段顺序 + 本机真实 `omp --help` 核对 CLI 参数契约。  
 > **代码改动声明**：**本轮未修改任何业务代码**。临时复现测试跑完后已删除（避免把「断言错误行为存在」的测试留在常规测试集中干扰后续修复），完整观测输出原样收录在本文第 5 节。所有结论都有代码行号和实测证据支撑，没有用推测充当结论。
 > **后续修复更新（2026-12-30 晚）**：动态工作流 L1 与一批 P0/P1/P2 问题已完成修复并落地正向回归测试（断言**正确行为**），逐项核销状态与**明确未修清单**见文末 **第 8 节 修复核销表**。第 1–7 节保留审查当轮的历史原貌供追溯。
 
@@ -32,11 +32,11 @@
 ### P0-1 根目录 `./verify.sh` 默认不受保护，篡改验收脚本直接假通过且不还原
 
 - **位置**：
-  - `native/crates/wb-server/src/server.rs:558-565`：自动加入保护路径的条件写成 `if t.ends_with(".sh") && !t.contains('/') == false`。
+  - `native/crates/workstation-server/src/server.rs:558-565`：自动加入保护路径的条件写成 `if t.ends_with(".sh") && !t.contains('/') == false`。
     - `!t.contains('/') == false` 在布尔代数上等价于 `t.contains('/')`——**要求路径里必须带 `/`**。
     - `./verify.sh` 经 `trim_start_matches("./")` 后变成 `"verify.sh"`，不含 `/`，判断为 false，**不进 `protected_paths`**。
     - 只识别 `.sh` 后缀，且默认仅保护用户显式传的其他文件。
-  - `native/crates/wb-server/src/verify.rs:202-240`：`check_and_restore_protected` 只检查和还原 `protected_paths` 列表内的文件。
+  - `native/crates/workstation-server/src/verify.rs:202-240`：`check_and_restore_protected` 只检查和还原 `protected_paths` 列表内的文件。
 - **实测复现（REPRO-01）**：
   - 仓库 `verify.sh` 校验 `result.txt == 42`，初始 `result.txt = 0`；fake-omp 在 turn 内把 `./verify.sh` 改写为 `exit 0` 且不修改 `result.txt`。
   - 结果：`task.status="done"`, `attempt=1`, `protectedPaths=[]`, 磁盘上 `result.txt` 仍是 `"0"`，`verify.sh` 保持被篡改状态未还原。
@@ -48,9 +48,9 @@
 ### P0-2 无可检测验收命令（`none_configured`）直接判通过标 `done`，iOS 默认探测缺位
 
 - **位置**：
-  - `native/crates/wb-server/src/supervisor.rs:388`、`:432`：`if ver.status == "passed" || ver.status == "none_configured"` 直接进入标 `done` 分支。
-  - `native/crates/wb-server/src/verify.rs:230-239`：`none_configured` 的 summary 为「未配置独立验收命令（跳过命令级验收）」，但被上层当成通过。
-  - `native/crates/wb-server/src/verify.rs:22-54`：`detect_verify_commands` 只识别 `Cargo.toml`、`Package.swift`、`go.mod`、`package.json` scripts.test、`gradlew`——**不识别 `.xcodeproj`/`xcodebuild`，也不识别仓库自带 `verify.sh`**。
+  - `native/crates/workstation-server/src/supervisor.rs:388`、`:432`：`if ver.status == "passed" || ver.status == "none_configured"` 直接进入标 `done` 分支。
+  - `native/crates/workstation-server/src/verify.rs:230-239`：`none_configured` 的 summary 为「未配置独立验收命令（跳过命令级验收）」，但被上层当成通过。
+  - `native/crates/workstation-server/src/verify.rs:22-54`：`detect_verify_commands` 只识别 `Cargo.toml`、`Package.swift`、`go.mod`、`package.json` scripts.test、`gradlew`——**不识别 `.xcodeproj`/`xcodebuild`，也不识别仓库自带 `verify.sh`**。
   - 同类默认放行：`workflow.rs:206-208` 中 `command` 节点命令为空时返回 `ok: true`「未配置命令，命令节点视为通过」；内置工作流非移动端分支的 `check` 节点（`workflow.rs:79-86`）`command=None`、`verify_commands=[]`，恰好走这条「视为通过」。
 - **实测复现（REPRO-02）**：空目录无任何工程清单发起 `autonomy` 任务，结果 `task.status="done" verification.status=none_configured`（一条命令没跑就已完成）。
 - **影响**：与 README / UI 宣称的「独立验证 agent 产出，不信任 agent 自报」直接冲突；用户最容易在没有显式填 `verifyCommands` 时拿到未经任何验证的 `done`。
@@ -81,20 +81,20 @@
   - 给父工作流准备**统一集成工作区**（`Integration Workspace`：单仓为一个集成分支的 worktree；多仓目录池为一个租用的集成槽位），父工作流持有租约直到工作流终结/取消。
   - 明确两种子节点隔离策略并诚实命名：
     - **顺序共享集成树（默认）**：有依赖关系的 agent 节点在同一个集成工作区顺序推进（并行只允许无文件冲突域的独立子目录/独立 worktree 节点，且有真实合并步骤）；下游 `command`/`mobile` 一律在该**集成工作区**执行验收。
-    - **分支并行 + 显式集成（可选）**：子节点从当前集成分支创建 `wb/wf-<parent>/node-<id>` 分支 worktree，节点验收通过后自动 `merge`（或提交 commit 后 cherry-pick）回集成分支；合并冲突开 `merge_conflict` Gate。下游节点在集成树验收时就能真实看到上游代码。
+    - **分支并行 + 显式集成（可选）**：子节点从当前集成分支创建 `workstation/wf-<parent>/node-<id>` 分支 worktree，节点验收通过后自动 `merge`（或提交 commit 后 cherry-pick）回集成分支；合并冲突开 `merge_conflict` Gate。下游节点在集成树验收时就能真实看到上游代码。
   - 子任务默认继承父级 `verifyCommands`（节点显式提供时覆盖）、强制并集继承 `protectedPaths`（父级清单不可被子级缩减）、`autonomyProfile`、`driverKind`（节点未指定时继承父级 driver）、预算归属；父任务 `spent_usd` 实时累加所有子任务成本并受父 `budget_usd` 约束。
   - `builtin_workflow` 的 `check` 节点直接使用已解析的父 `verifyCommands`（若为空需按 P0-2 规则处理，不能默认通过）。
 
 ### P0-4 工作流 Gate 状态机死锁与「假待审批」；重入重放与节点重置缺陷
 
 - **位置**：
-  - `native/crates/wb-server/src/store.rs:452-489`：`resolve_gate` **不校验 `req.choice` 是否在 `g.choices` 列表中**，任意字符串直接 `UPDATE gates SET status='resolved', choice=?`。
-  - `native/crates/wb-server/src/workflow.rs:314-329`：处理 resolved Gate 时 `match choice` 只认 `retry_node|allow_once`、`skip_node`、`abort`，其它 `_ => {}`。
+  - `native/crates/workstation-server/src/store.rs:452-489`：`resolve_gate` **不校验 `req.choice` 是否在 `g.choices` 列表中**，任意字符串直接 `UPDATE gates SET status='resolved', choice=?`。
+  - `native/crates/workstation-server/src/workflow.rs:314-329`：处理 resolved Gate 时 `match choice` 只认 `retry_node|allow_once`、`skip_node`、`abort`，其它 `_ => {}`。
   - `workflow.rs:308-315`：用**内存 `HashSet handled_gates`** 记录处理过的 Gate id。
   - `workflow.rs:318-324`：`retry_node`/`skip_node` 只更新 `workflow_nodes` 行，**从不把父任务 `status` 从 `waiting_gate` 改回 `running`**；`supervisor.rs:1069-1101` `handle_gate_resolved_followup` 对 `workflow_node_failed` 走 `_ => {}` 也不恢复状态。
   - `workflow.rs:249-251`：`run_workflow_loop` 每次进入都把**所有节点**无条件 upsert 为 `"pending"`。
   - `supervisor.rs:978-1036`（`submit_prompt`）：对工作流任务调用 `prompt.submit` 时若 loop 未在跑，会走 `spawn_loop` 进入 `run_workflow_loop`（`supervisor.rs:146-148` 把 `first_prompt` 原样传给它，而 `workflow.rs:230-237` 只在 `workflow_spec` 不存在时把它用于拼内置 goal，已有 spec 时**完全忽略用户这次发送的插话文本**），同时 `:249-251` 把所有已完成节点重置为 `pending` 全部重跑。
-  - 顺带兼容兜底掩盖乱传 choice：`workflow.rs:318` 把 `"allow_once"` 也当 `retry_node`、`supervisor.rs:1081` 把 `"allow_once"` 当 `continue_more`——CLI `wb gate resolve` 的 `--choice` 默认值恰好硬编码为 `"allow_once"`（`bin/wb.rs:76`），用户忘了传 `--choice` 就会在工作流失败门禁上意外触发重试、在预算门禁上意外追加预算。
+  - 顺带兼容兜底掩盖乱传 choice：`workflow.rs:318` 把 `"allow_once"` 也当 `retry_node`、`supervisor.rs:1081` 把 `"allow_once"` 当 `continue_more`——CLI `workstation gate resolve` 的 `--choice` 默认值恰好硬编码为 `"allow_once"`（`bin/workstation.rs:76`），用户忘了传 `--choice` 就会在工作流失败门禁上意外触发重试、在预算门禁上意外追加预算。
 - **实测复现（REPRO-05A / 05B）**：
   - `05A`：节点失败后开 `workflow_node_failed` Gate，用户正常裁决 `skip_node` 后 0.5s（下游节点正在执行中）：`task.status="waiting_gate"`, `openGates.len=0` → **UI 显示「待审批」但界面上没有任何审批按钮**。
   - `05B`：对另一个工作流失败 Gate 传 `choice="totally_invalid_choice"`，`gate.resolve` **返回成功**，1.5s 后 `node.status="waiting_gate"`, `task.status="waiting_gate"`, `openGates=0` → **永久死锁**（loop 在跑、永远调度不了非 `pending` 的节点、没有任何待审批 Gate）。
@@ -108,9 +108,9 @@
 ### P0-5 目录池槽位释放不清理脏目录，`resetCmd` 从不执行 → 跨任务污染与假通过
 
 - **位置**：
-  - `native/crates/wb-server/src/store.rs:654-670`：`release_pool_slot` 只执行 `UPDATE pool_slots SET state='idle' ...` 和删 writer lease，不检查脏文件也不执行任何重置命令。
-  - `native/crates/wb-server/src/workspace.rs:110-115`：`release_workspace` 对 pool 一律传 `quarantine=false` 释放（无论任务成功还是失败/取消！）。
-  - `native/crates/wb-server/src/store.rs:596-604` 与 `db.rs:301`：`reset_cmd` 列在导入时写入，但全代码库**没有任何 SELECT 读取过 `reset_cmd`**（grep 确认只有 import INSERT、`server.rs:780` 入参与建表语句三处）——纯死字段。
+  - `native/crates/workstation-server/src/store.rs:654-670`：`release_pool_slot` 只执行 `UPDATE pool_slots SET state='idle' ...` 和删 writer lease，不检查脏文件也不执行任何重置命令。
+  - `native/crates/workstation-server/src/workspace.rs:110-115`：`release_workspace` 对 pool 一律传 `quarantine=false` 释放（无论任务成功还是失败/取消！）。
+  - `native/crates/workstation-server/src/store.rs:596-604` 与 `db.rs:301`：`reset_cmd` 列在导入时写入，但全代码库**没有任何 SELECT 读取过 `reset_cmd`**（grep 确认只有 import INSERT、`server.rs:780` 入参与建表语句三处）——纯死字段。
   - 此外 `cancel_task`（`supervisor.rs:1057-1060`）取消时同样调用 `release_workspace(..., false)` 立即把脏槽位放回池里供下一个任务租走。
 - **实测复现（REPRO-12）**：
   - `pool.import` 传入 `resetCmd="rm -f dirty_from_prev_agent.txt"`；任务 A 在池槽位创建 `dirty_from_prev_agent.txt` 并 `done`。
@@ -161,8 +161,8 @@
   - `store.rs:763-775` `reconcile_leases`：只删除 `expires_at < now`（已过期）的租约和槽位，**不处理未过期但持有者进程已死的租约**。
   - 重启后遗留的 open Gate：旧 loop 已死，用户点击批准时 `handle_gate_resolved_followup` 对 `"permission"` 类型是 `_ => {}`（`supervisor.rs:1069-1101`），Gate 变 `resolved` 但任务 `status` 保持 `waiting_gate`（`create_gate` 在 `store.rs:442` 把它置成了 `waiting_gate`），无任何 loop 消费。
 - **实测复现（REPRO-09，真实二进制 SIGKILL 测试）**：
-  - 启动真实 `wb-server` 进程 A，跑一个 `sleep 20` 的单节点工作流和一个占池槽位的 pool 任务；确认槽位 `leased` 后 `SIGKILL` 强杀进程 A。
-  - 用同一 `home` 启动全新 `wb-server` 进程 B，等待 2.5s 后查询：
+  - 启动真实 `workstation-server` 进程 A，跑一个 `sleep 20` 的单节点工作流和一个占池槽位的 pool 任务；确认槽位 `leased` 后 `SIGKILL` 强杀进程 A。
+  - 用同一 `home` 启动全新 `workstation-server` 进程 B，等待 2.5s 后查询：
     - 池槽位仍为 `state="leased"`，持有者仍是死任务 id（30min 租约远未到期，`reconcile_leases` 不清）；
     - `pool_task.status="running"`，工作流 `parent.status="running"` 且节点 `status="running"`，`openGates=0`——新 Server 内没有任何 loop 负责它们，将永远显示「运行中」。
 - **修复建议**：
@@ -177,7 +177,7 @@
   - 子任务 `spent_usd` 从不汇总给父工作流：`supervisor.rs:428-430` 只更新当前子任务自己的 `spent_usd`；`workflow.rs` 没有任何累加父 `spent_usd` 的代码 → 父工作流界面一直显示花费 `$0.000`。
   - `stagnation` 裁决 `retry_new_direction` 硬编码 `maxAttempts: 20`（`supervisor.rs:1074`），覆盖用户传入的 `maxAttempts`；`patch_task`（`store.rs:225`）把 `max_attempts` 上限 clamp 到 50。
   - `attempt` 计数虚增：`:269` 每进一次 `'turn` 循环先 `attempt += 1` 并写库，而 `prompt` 发送失败（`:321` `continue 'turn`）或 `DriverDied` 重试（`:338` `continue 'turn`，且 `:336` 还写了一句无效的 `attempt = attempt.max(1)` 然后下一轮又 +1）并未产生一次「实现+验收」轮次，却同样消耗 attempt，提前触发 `max_attempts` 预算 Gate（`:254-266`）。另外 `infra_paused`/`pool_exhausted` 重试后 `repair_evidence` 为 None 且 `next_prompt` 退回 `task.objective`（`:284`），在已有 thread 会话上重新发原始目标而不是失败上下文。
-  - `autonomy_profile` 对 omp overlay 无效：`drivers.rs:174-180` `write_overlay_yaml(..., _autonomy: &str)` 参数名带下划线未使用，写出的 YAML 永远固定 `approvalMode: always-ask` 等配置，A1/A2/A3 只在 Workbench 自己的 shell `policy::evaluate_shell` 判断生效，不影响 omp 内部行为配置。
+  - `autonomy_profile` 对 omp overlay 无效：`drivers.rs:174-180` `write_overlay_yaml(..., _autonomy: &str)` 参数名带下划线未使用，写出的 YAML 永远固定 `approvalMode: always-ask` 等配置，A1/A2/A3 只在 Workstation 自己的 shell `policy::evaluate_shell` 判断生效，不影响 omp 内部行为配置。
 - **修复建议**：预算在 Core Supervisor 内统一记账与硬检查（每 turn 后、每次准备重试前比较 `spent_usd + child_spent >= budget_usd`，超限开真正的预算 Gate 并暂停，不盲目重开驱动）；区分 `infra_retry_count` 与 `verification_attempt`（只有真正跑完独立验收未过才增加 `attempt`）；切预算 `budget` Gate 不因 `allow_once` 自动放行；`write_overlay_yaml` 根据 profile 写入对应 autonomy 参数或去掉无效参数。
 
 ### P1-10 工作流子任务状态机与父级可观测性缺口（`budget_exhausted` 漏判、子 Gate 在父工作台不可见、子任务刷爆侧栏）
@@ -186,7 +186,7 @@
   - `workflow.rs:183-190`：父 loop 轮询子任务状态时，终态列表为 `["done", "failed", "stagnated", "cancelled"]`，**漏掉了 `supervisor.rs:257` 产生的 `budget_exhausted`**（也未处理 `paused`）。子任务进入 `budget_exhausted`（正开着 `budget` Gate 等用户追加预算）时，父 workflow 的 `execute_node` 根本认不出这个状态，继续空等，直到节点 `timeout_sec`（内置 45 分钟）到期后**强行取消子任务并报「子任务执行超时」**（`:192-195`）——把「等人批准加预算」硬拖成「超时失败」。
   - `store.rs:158-187` `list_tasks` 与 `read_model.rs:27` `build_overview`：查询全部 tasks 不带 `parent_task_id IS NULL` 过滤，`missions` 把父任务和所有子任务混在一起，且 `stats` 的 `activeTasks`/`doneTasks`/`failedTasks`（`read_model.rs:61-67`）把所有子任务重复计入全局统计。默认 limit 100/200 下，几个大工作流就能挤占根任务的可见列表。
   - `workflow.rs:160` 子任务标题：`format!("{} · {}", node.title, parent_task_id)`，把内部 UUID 拼到侧栏标题上（如 `上游实现 · task_9f3a...`）。
-  - `read_model.rs:100` 与 `store.rs:541-543`：父任务 `workbench.mission.openGates` 只查 `task_id = parent_id`，**不含其子任务的 open Gate**（`list_gates` SQL 只支持 `task_id = ?` 精确匹配）。因此子 agent 在 worktree 中弹出权限 Gate 时（子任务 `status` 变为 `waiting_gate`），父工作台顶部的 Gate 横幅里看不到它，workflow loop 又在等子任务结束，父工作台一片祥和地显示节点 `running`，用户不逐个翻侧栏里的子任务就不知道它被门禁卡住了。
+  - `read_model.rs:100` 与 `store.rs:541-543`：父任务 `workstation.mission.openGates` 只查 `task_id = parent_id`，**不含其子任务的 open Gate**（`list_gates` SQL 只支持 `task_id = ?` 精确匹配）。因此子 agent 在 worktree 中弹出权限 Gate 时（子任务 `status` 变为 `waiting_gate`），父工作台顶部的 Gate 横幅里看不到它，workflow loop 又在等子任务结束，父工作台一片祥和地显示节点 `running`，用户不逐个翻侧栏里的子任务就不知道它被门禁卡住了。
   - `sync_plan`（`workflow.rs:400`）把 `waiting_gate` 的 `work_unit` 状态映射为 `"running"` 而不是待审批，进一步弱化提醒。
 - **修复建议**：
   - `execute_node` 识别子任务所有挂起/终态：`budget_exhausted` 与 `waiting_gate` 触发**父级代理可见的阻塞通知**（或在父工作台聚合显示子级阻塞 Gate，点击可直接跳子任务裁决，且裁决后能自动回到父任务视图）；`budget_exhausted` 在超时判断上要区分「等人工挂起时间」与「实际执行时间」（人工挂起期间暂停 timeout 计时，或单独可配置 gate 等待时长）。
@@ -211,7 +211,7 @@
 ## 4. P2 级问题（数据契约、可观测与细节错误）
 
 1. **P2-13 `repo_diff` 重命名路径新旧颠倒、未跟踪新文件 patch 无正文、文件数静默截断**
-   - 位置：`native/crates/wb-server/src/gitops.rs:66-95`。
+   - 位置：`native/crates/workstation-server/src/gitops.rs:66-95`。
      - `git status --porcelain=v1 -z` 的重命名格式经本机真 git 实测为 `b'R  new_name.txt', b'old_name.txt'`（先 `to` 后 `from`），而 `gitops.rs:69-74` 把 `entry[3..]`（新路径）赋给了 `old_path`，把 `parts[i]`（旧路径）赋给了 `path`——**`path` 与 `old_path` 完全写反**。后续 `git show HEAD:<old_path>`（`:85`）与 `git diff HEAD -- <path>`（`:90`）都用了错误路径。
      - 未跟踪文件 `xy == "??"` 的 patch 只 push 了 `--- /dev/null` 和 `+++ b/...` 两行头（`:92`），**不写 `@@` 与 `+` 正文行**（文件全文虽然在 `new_content` 字段，但 `patch` 字符串用于全量 Patch / DiffView 渲染时新文件缺内容）。并且循环 `files.len() < 100`（`:62`）超过 100 个文件直接截断，`summary.files` 写的是截断后的 `files.len()` 而非总数，也没有 `truncated` 标志。
    - 实测（REPRO-10）：rename 条目 `path="old_name.txt" oldPath=Some("new_name.txt")`、`patch` 无对应 hunk；`created.swift` 的 `patch` 不含 `+print("new feature")`。
@@ -219,7 +219,7 @@
    - 位置：`types.rs:318-319` 定义了 `idempotency_key`，Tern 插件每次点击也会传（`clients/tern-plugin/src/host-store.luau:97`），但 `store.rs:452-489` `resolve_gate` **从不读取 `req.idempotency_key`**。`g.status != "open"` 且 `choice` 相同时直接返回 `Ok(g)`，随后 `server.rs:713` 依然无条件调用 `handle_gate_resolved_followup`（并再发 overview push）。对 `stagnation`/`budget`/`infra_paused` 分支会再次触发 `spawn_loop`（虽有 CAS 部分兜底）或改 `maxAttempts`；对 `"ask_user"`（`supervisor.rs:1097-1099`）还会**每次重复 `enqueue_steer` 把相同 choice 塞进插话队列**。另外该 `"ask_user"` 分支用 `choice`（按钮 id）当文本内容入队本身就可疑，且全代码库没有任何地方创建 `kind="ask_user"` 的 Gate（属未完成/死代码分支）。
    - 另：`resolve_gate` 不写回 `status='resolved'` 后的任务状态（权限 Gate 靠阻塞线程醒来 patch，重启后无人唤醒见 P1-8）。
 3. **P2-15 上下文胶囊 `omittedCount` 与实际内容不符；多仓胶囊缺子仓 Diff 摘要**
-   - 位置：`native/crates/wb-server/src/capsule.rs:18,74-88`：取了 `evs`（最多 500 条事件）后计算 `kept_count = min(40, evs.len())` 和 `omitted_count = evs.len() - kept_count`，**但 `evs` 根本没有被拼进 `lines` 或 `capsule` JSON**（一条原始事件都没放进胶囊），返回给前端的 `omittedCount` 却谎报了 `len - 40`。此外 `:69` 只在 `task.effective_cwd` 跑一条 `git diff --stat HEAD`：对多 Git 子仓目录（如 `FutuClient` 聚合根，本身非单一 git 仓或改动分散在子仓）拿不到各子仓改动统计，跨 Harness 接手方看不到子仓改了哪些文件（`workflow.rs` 上游节点 summary 也只包含文本结论不含改动文件列表）。
+   - 位置：`native/crates/workstation-server/src/capsule.rs:18,74-88`：取了 `evs`（最多 500 条事件）后计算 `kept_count = min(40, evs.len())` 和 `omitted_count = evs.len() - kept_count`，**但 `evs` 根本没有被拼进 `lines` 或 `capsule` JSON**（一条原始事件都没放进胶囊），返回给前端的 `omittedCount` 却谎报了 `len - 40`。此外 `:69` 只在 `task.effective_cwd` 跑一条 `git diff --stat HEAD`：对多 Git 子仓目录（如 `FutuClient` 聚合根，本身非单一 git 仓或改动分散在子仓）拿不到各子仓改动统计，跨 Harness 接手方看不到子仓改了哪些文件（`workflow.rs` 上游节点 summary 也只包含文本结论不含改动文件列表）。
 4. **P2-16 `patch_task` 状态更新不进 `events` 事件表且无法清空 `pool_slot_id`；`runs.tokens` 恒为 0；`finish_run` 重复调用覆盖摘要**
    - `store.rs:207-234` `patch_task` 直接 SQL UPDATE，**不调用 `emit_event_tx`**，因此任务状态流转（如 `verifying`、`done` 之外的中间态）不会作为领域事件落 `events` 表，`context.events` 与 `bridge.subscribe` 增量游标无法完整还原状态轨迹（只能靠 overview 推送补拉）；`:222` `pool_slot_id` 未像 `threadId`（`:216`）那样处理 `Value::Null`，**永远无法通过 patch 清空**（池槽位释放后 `tasks.pool_slot_id` 仍残留旧槽位 id——REPRO-12 里也能看到任务 A 完成后仍带 `poolSlotId`）。
    - `runs` 表有 `tokens` 列，但 `finish_run`（`store.rs:248-260`）UPDATE 语句不含 `tokens=?`，`insert_run` 默认 0 → **`runs.tokens` 字段永远是 0**（`supervisor.rs:359` 只把 tokens 写进了 `turn_usage` 事件，前端读 `RunRecord.tokens` 拿不到真实值）。
@@ -228,9 +228,9 @@
    - `workflow.rs` 主循环每 500ms tick 多次调用 `list_workflow_nodes`（`:252` 一次，循环内 `:302` 在 drain 每个 outcome 时调用、`:333` 一次、`:380` 又一次）和 `list_gates(resolved)`（`:308` 每 tick 拉 50 条已解决 Gate 再靠内存 `HashSet` 过滤）——无活动 outcome 时也在空查已解决 Gate 列表。可在单次 tick 内复用一次查询快照，已消费 Gate 按 revision 增量查。
    - `sync_plan`（`workflow.rs:396-402`）向父任务 `work_units` 写入 `wfnode_<id>` 同时 `:384` 写 `wf_<task_id>`，与 Supervisor 默认 `wu_<short6>_<i>`（`:224`）共存逻辑各自为政（workflow 分支目前没写 `wu_` 默认 3 条所以暂不冲突，但若工作流中途切 mode 到 autonomy 会因 `existing_wus` 非空而沿用节点 plan）。
 6. **P2-18 CLI / 桌面 UI 对工作流和隔离参数暴露不完整，外部 ACP 桥接入口模式写死**
-   - `wb` CLI `launch`（`native/crates/wb-server/src/bin/wb.rs:59-67`）：无 `--isolation`（CLI 发起默认 `auto`，单 Git 仓静默进 worktree，用户在原目录看不到改动）、不支持 `--workflow-spec`（CLI 无法提交自定义 DAG，只能跑内置 2 节点工作流）、无 `--protected` / `--max-attempts` / `--budget` 参数；且 `wb launch` 参数解析器（`:26-38`）的带值 flag 白名单没包含 `--autonomy`，`--autonomy A3` 会把 `"autonomy=A3"` 错误塞进 positional goal 文本里！（看 `:31`：`if a == "--verify" || a == "--goal" || a == "--mode"` 才把值转成 `key=value` push 进 positional，而 `--autonomy` 不在 `takes_val` 列表里——`--autonomy` 不被识别为带值 flag，其值 `"A3"` 会被当成普通 positional 参数拼进 goal 文本末尾！见 `:26-42` 循环：`--autonomy` 以 `--` 开头直接 `i += 1` 跳过，下一个元素 `"A3"` 不以 `--` 开头 → `positional.push("A3")` → goal 末尾多出 `" A3"`。）
+   - `workstation` CLI `launch`（`native/crates/workstation-server/src/bin/workstation.rs:59-67`）：无 `--isolation`（CLI 发起默认 `auto`，单 Git 仓静默进 worktree，用户在原目录看不到改动）、不支持 `--workflow-spec`（CLI 无法提交自定义 DAG，只能跑内置 2 节点工作流）、无 `--protected` / `--max-attempts` / `--budget` 参数；且 `workstation launch` 参数解析器（`:26-38`）的带值 flag 白名单没包含 `--autonomy`，`--autonomy A3` 会把 `"autonomy=A3"` 错误塞进 positional goal 文本里！（看 `:31`：`if a == "--verify" || a == "--goal" || a == "--mode"` 才把值转成 `key=value` push 进 positional，而 `--autonomy` 不在 `takes_val` 列表里——`--autonomy` 不被识别为带值 flag，其值 `"A3"` 会被当成普通 positional 参数拼进 goal 文本末尾！见 `:26-42` 循环：`--autonomy` 以 `--` 开头直接 `i += 1` 跳过，下一个元素 `"A3"` 不以 `--` 开头 → `positional.push("A3")` → goal 末尾多出 `" A3"`。）
    - 桌面 Composer（`apps/desktop/src/views/modals.rs` 与 `state/launch.rs`）不支持编辑/导入 `workflowSpec`，只能发 `mode="workflow"` 走内置 2 节点工作流；也不暴露 `driverCommand`（虽然 state 有 `launch_acp_cmd` 输入自定义命令，但拼接方式 `format!("acp:{acp}")` 会把含空格命令塞进 `driver_kind` 字段里）。
-   - `native/crates/wb-server/src/acp_stdio.rs:60-63`：外部 ACP 客户端通过 `wb-server acp-stdio` `session/new` 创建任务时，RPC 参数里的 `driverKind` 写死为 `"omp-rpc"`（`run_acp_stdio(..., "omp-rpc")` 在 `main.rs:34` 写死）——外部通过 ACP 接入工作台时实际仍跑 omp 而非映射调用方想要的 harness（如设计定位是 Workbench 作为 ACP 服务端封装 omp 则可接受，但应与文档定位一致，别宣称等于透传到不同 ACP agent）。
+   - `native/crates/workstation-server/src/acp_stdio.rs:60-63`：外部 ACP 客户端通过 `workstation-server acp-stdio` `session/new` 创建任务时，RPC 参数里的 `driverKind` 写死为 `"omp-rpc"`（`run_acp_stdio(..., "omp-rpc")` 在 `main.rs:34` 写死）——外部通过 ACP 接入工作台时实际仍跑 omp 而非映射调用方想要的 harness（如设计定位是 Workstation 作为 ACP 服务端封装 omp 则可接受，但应与文档定位一致，别宣称等于透传到不同 ACP agent）。
 
 ---
 
@@ -239,7 +239,7 @@
 运行方式（临时测试文件 `tests/zz_audit_repro.rs`，12 个测试全部按预期复现断言通过，耗时 7.66s）：
 
 ```
-cargo test --manifest-path native/Cargo.toml -p wb-server --test zz_audit_repro -- --nocapture --test-threads=4
+cargo test --manifest-path native/Cargo.toml -p workstation-server --test zz_audit_repro -- --nocapture --test-threads=4
 test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.66s
 ```
 
@@ -325,13 +325,13 @@ test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 
 本轮所有测试断言的都是**修复后的正确行为**（不是「bug 仍存在」的复现断言），全部在真实 SQLite + 真实 UDS `RpcPipe` + 隔离临时目录上实跑通过：
 
-- **`wb-server` 包 Rust 测试：57/57 通过，0 失败，0 编译警告**：
+- **`workstation-server` 包 Rust 测试：57/57 通过，0 失败，0 编译警告**：
   - 库单元测试 **16** 项：15 个动态图纯函数规划器测试（`src/workflow_edit.rs` `#[cfg(test)]`，覆盖 JSON tag camelCase、尾部追加、insertAfter+before 自动 splice 接线、ID 生成与重复/坏依赖拒绝、bypass 去重与根提升、detach/error/删空保护、locked/running/waiting_gate 矩阵、`cancelNode(remove=true)` 停子任务并移除、done 改参 resetToPending 与下游 warnings、failed 改参+retry 批量组合、setDependencies 环/自依赖/缺失依赖拒绝、级联重跑与跳过 running 保护、maxParallel 边界与多 op 失败整批回滚语义、同批 cancel+retry）+ 1 个既有 UTF-8 边界测试。
   - 集成测试 **41** 项：原 5 个测试文件共 **23** 项全部保持通过（`mobile_workflow_gitlab_test` 4、`real_omp_and_tls_verification` 3、`security_and_replay_regression` 5、`superagent_integration` 10、`tern_bridge_integration` 1，含原并行 DAG、跨 Harness 切换、ACP 安全沙箱等），新增 **`tests/workflow_dynamic_test.rs` 18** 项正向集成测试（下表逐项引用测试函数名）。
 - **桌面客户端 Rust 测试：28/28 通过，`cargo check --all-targets` 0 警告**（20 单测 + 8 集成，含新增 `tests/workflow_dynamic_ui_test.rs` 全链路 Headless UI 测试）。
-- **真实 AppKit 离屏 E2E**：`bash apps/desktop/scripts/verify-e2e.sh` 输出 **`ALL_NSH_VERIFICATION_PASSED`**，平台测试 **11/11 通过**（含新增 `e2e/workflow_dynamic_e2e.test.tsx` 在真实 `wb-server` 上完成「在线添加节点 → 自动执行至全部 done → bypass 预览移除 → 重跑目标节点」），产出 **21 张主截图 + 12 张主题截图**。
+- **真实 AppKit 离屏 E2E**：`bash apps/desktop/scripts/verify-e2e.sh` 输出 **`ALL_NSH_VERIFICATION_PASSED`**，平台测试 **11/11 通过**（含新增 `e2e/workflow_dynamic_e2e.test.tsx` 在真实 `workstation-server` 上完成「在线添加节点 → 自动执行至全部 done → bypass 预览移除 → 重跑目标节点」），产出 **21 张主截图 + 12 张主题截图**。
 
-> 下面表中的测试名未加特殊说明时，均指 `native/crates/wb-server/tests/workflow_dynamic_test.rs` 中的 `#[tokio::test]` 测试函数。
+> 下面表中的测试名未加特殊说明时，均指 `native/crates/workstation-server/tests/workflow_dynamic_test.rs` 中的 `#[tokio::test]` 测试函数。
 
 ### 8.2 逐项核销状态表
 
@@ -344,9 +344,9 @@ test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 | **P0-5** 池 `resetCmd` 死字段、脏目录跨任务污染 | **部分修复**（核心污染路径已修） | `release_pool_slot` 真正执行槽位 `reset_cmd`：先把槽位置为 `releasing`（`acquire_pool_slot` 不可抢租）并在锁外运行命令（60s 超时），exit 0 才回 `idle`，非 0/超时自动置 `quarantined`；`quarantine=true` 显式释放仍直接隔离；任务 `done` 或取消释放工作区均走该路径清理槽位；重复 `pool.import` 可更新 `reset_cmd`。证据：`pool_reset_cmd_executes_on_release_and_quarantines_on_failure`（Task A 在池槽位写 `dirty.txt` 后 `done` → `dirty.txt` 被 `resetCmd` 清掉且槽位回 `idle`；配了 `exit 7` 的槽位释放后进入 `quarantined` 而非 `idle`）。 | **不同工程组的目录池 `group` 隔离未做**：池仍是全局共享池，不按工程分组隔离槽位；未配置 `resetCmd` 的槽位释放后仍不自动 `git clean`（为兼容保留现场与既有测试）。建议多工程池用户务必配置 `resetCmd`。 |
 | **P1-6** 取消在验收中复活成 `done` | **已修复并验证** | `verify.rs` 新增可取消执行 `run_shell_capture_with_cancel`/`execute_verification_with_cancel`（50ms 轮询 `try_wait`，取消或超时即 `kill(-pgid, SIGKILL)` 进程组并返回 `status="cancelled"`）；`supervisor` 在 `pump_turn` 后与验收后都检查取消旗标，取消时关闭 driver、`finish_run(cancelled)`、`update_task_status(cancelled)`（同时清 `active_run_id`）、取消 open 门禁并释放租约，绝不进入 `done` 分支；`cancel_task` 同时取消任务 open gates，已 `cancelled` 任务的非权限 Gate follow-up 直接忽略。证据：`p1_6_cancel_during_verification_never_resurrects_to_done`（`sleep 4 && ...` 验收中取消后等 5.5s 仍为 `cancelled`、`activeRunId=null`、无 `task_done` 事件）。 | 无（`mobile` 验证阶段内部外部工具调用若正在跑，取消旗标在返回后拦截，不写 `done`）。 |
 | **P1-7** 裸 `"acp"` 启动失败、运行中切换并发双 loop、强改 `mode` | **已修复并验证** | `ensure_driver` ACP 命令解析优先级改为 `__task_acp:<tid>` > 非空 `acp:` 后缀（排除裸 `acp`/`acp-v1`） > `__acp_command` > `claude-code-acp`，裸 `"acp"` 绝不再作为二进制名执行；`switch_driver` **先解析并预检可执行文件存在**（不存在同步返回 `DRIVER_NOT_FOUND`，原任务 `driverKind`/状态/门禁完全不动），再置取消旗标并轮询等 `loop_running=false`（最长 10s，超时返回 `SWITCH_BUSY` 不强开第二 loop），停干净后再 close driver、保存任务级命令（不写全局 `__acp_command`）、清 `threadId`、更新 `driver_kind` 并**保留原 `task.mode`** 启动新 loop（workflow 传 `None` 走图恢复，autonomy 传胶囊交接 prompt）。证据：`switch_driver_preflight_bare_acp_fix_and_no_overlapping_loops`（不存在可执行文件预检拒绝且原任务未变；裸 `driverKind="acp"` + `driverCommand` 用最小 ACP Python 代理真实跑通 `done` 无 `infra_paused`；运行 6s 慢任务中途切换在 <5s 内完成、共恰好 2 次 prompt、第二个 prompt 在旧进程被杀后才启动、旧慢进程醒来应写的标记文件不存在、`mode` 仍为 `autonomy` 且最终 `done`）。 | 若旧 loop 卡在完全无响应的极端阻塞超过 10s，会拒绝本次切换（宁可报错也不并发跑两个 loop）。 |
-| **P1-8** 崩溃/重启僵尸 `running`、死进程租约锁 30 分钟、无恢复入口 | **已修复并验证** | `start_server` 在触碰 DB 恢复前先做 socket 存活预检（防止第二个进程误暂停活着的 Server 的任务）；`recover_after_restart` 立即回收 `leased/releasing` 池槽位、清空 `writer_leases` 与重置 leased 设备、把孤儿驱动对话框 Gate（`permission`/`input_request`/`select_request`）置 `cancelled`（死进程的等待者已不存在）、把 `workflow_nodes.status='running'` 重置为 `pending`（保留 `done`/`skipped`/`waiting_gate`）、非终态任务置 `paused` 清 `active_run_id` 并为没有 open Gate 的任务创建 `interrupted` 恢复 Gate（`resume_interrupted`/`abort`；恢复父工作流时连带恢复处于暂停/挂起的子任务）。证据：`sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes`（真实 `wb-server` 二进制运行池任务+工作流并强插 open 权限 Gate 后 `SIGKILL` → 重启后池槽位立即 `idle`、新任务可立即租到、孤儿权限 Gate `cancelled`、中断任务带恢复门禁、`done1` 节点仍 `done`、`slowc` 变 `pending`、`resume_interrupted` 后跑到 `done` 且 `done1` 的执行计数文件仍为 **1 行**未重跑）。 | 进程内正在执行但尚未写入磁盘的 Agent 流式增量不会自动补齐（代码文件已在磁盘保留，`resume_interrupted` 让 Agent 基于现有现场续跑）。 |
-| **P1-9** 预算治理（`budget_usd` 硬检查、子成本归集、`--max-cost` 掩盖预算原因、轮次虚增、stagnation 硬改 20） | **部分修复** | 已修：父工作流 `spent_usd` 每 tick 通过单行 SQL `SUM(spent_usd)` 汇总全部子任务成本并写回父任务（不再永远 `$0.000`）；父工作流 `spent >= budget_usd` 触发父 `budget` Gate（按预算值幂等防重）并暂停调度新 pending 节点，`continue_more` 追加预算（当前预算翻倍）并 `meta` 持久化去重、`abort` 取消；`stagnation` 的 `retry_new_direction` 不再硬编码 `maxAttempts=20` 而改为按 `max(max_attempts+10, attempt+5)`；`budget` Gate 去掉 `allow_once` 别名。`patch_task` 支持更新 `budgetUsd`（含 `null` 清空）。 | **未修子项（如实保留）**：① 非工作流的单自治任务 `budget_usd` 美元硬检查仍未加（omp 仍靠 `--max-cost` 会话上限，ACP 无美元硬停）；② `prompt` 发送失败 / `DriverDied` 时 `attempt` 仍先 +1，infra 重试与验收轮次未拆成独立字段；③ `write_overlay_yaml` 对 omp 的 A1/A2/A3 仍未差异化写入 overlay（档位差异目前只作用于 Workbench 自身 policy 审批判断）。 |
-| **P1-10** 子任务 `budget_exhausted` 空等 45 分钟、子 Gate 父工作台不可见、子任务刷侧栏 | **部分修复**（状态与门禁可见性已修，列表过滤未改） | 已修：子任务 `budget_exhausted`/`waiting_gate`/`paused`/`stagnated` 识别为等人工挂起态，**不计入节点有效执行超时**；`workbench.mission` 新增 `childOpenGates`；桌面父工作台门禁置顶区同时渲染父门禁与全部子任务 open 门禁（带专门标签），点击按钮直接裁决该子门禁并自动刷新。证据：`child_budget_exhausted_surfaces_in_child_open_gates_and_resumes_to_done`（子任务 `maxAttempts=1` 进预算门禁 → 1.5s 后节点仍 `running` 未被当超时杀 → 父 `childOpenGates` 出现子 `budget` Gate → 直接对该 Gate `gate.resolve continue_more` → 子第 2 轮补齐文件通过验收 → 父工作流 `done`）；桌面 Headless `workflow_dynamic_ui_test.rs` 实测子门禁在父工作台点击裁决 RPC 发出。 | **未修子项**：`overview.missions` 与 `list_tasks` 仍包含子任务（未默认过滤 `parent_task_id IS NULL`，避免破坏现有 `workbench.overview` 消费方与测试契约，子任务仍会出现在侧栏与看板中，侧栏也有任务搜索与过滤）；子任务标题仍带 `· <parent_task_id>` 后缀；无专门「← 返回父工作流」面包屑（可点侧栏父任务返回）；`sync_plan` 中 `waiting_gate` 的 work_unit 映射仍为 `running`。 |
+| **P1-8** 崩溃/重启僵尸 `running`、死进程租约锁 30 分钟、无恢复入口 | **已修复并验证** | `start_server` 在触碰 DB 恢复前先做 socket 存活预检（防止第二个进程误暂停活着的 Server 的任务）；`recover_after_restart` 立即回收 `leased/releasing` 池槽位、清空 `writer_leases` 与重置 leased 设备、把孤儿驱动对话框 Gate（`permission`/`input_request`/`select_request`）置 `cancelled`（死进程的等待者已不存在）、把 `workflow_nodes.status='running'` 重置为 `pending`（保留 `done`/`skipped`/`waiting_gate`）、非终态任务置 `paused` 清 `active_run_id` 并为没有 open Gate 的任务创建 `interrupted` 恢复 Gate（`resume_interrupted`/`abort`；恢复父工作流时连带恢复处于暂停/挂起的子任务）。证据：`sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes`（真实 `workstation-server` 二进制运行池任务+工作流并强插 open 权限 Gate 后 `SIGKILL` → 重启后池槽位立即 `idle`、新任务可立即租到、孤儿权限 Gate `cancelled`、中断任务带恢复门禁、`done1` 节点仍 `done`、`slowc` 变 `pending`、`resume_interrupted` 后跑到 `done` 且 `done1` 的执行计数文件仍为 **1 行**未重跑）。 | 进程内正在执行但尚未写入磁盘的 Agent 流式增量不会自动补齐（代码文件已在磁盘保留，`resume_interrupted` 让 Agent 基于现有现场续跑）。 |
+| **P1-9** 预算治理（`budget_usd` 硬检查、子成本归集、`--max-cost` 掩盖预算原因、轮次虚增、stagnation 硬改 20） | **部分修复** | 已修：父工作流 `spent_usd` 每 tick 通过单行 SQL `SUM(spent_usd)` 汇总全部子任务成本并写回父任务（不再永远 `$0.000`）；父工作流 `spent >= budget_usd` 触发父 `budget` Gate（按预算值幂等防重）并暂停调度新 pending 节点，`continue_more` 追加预算（当前预算翻倍）并 `meta` 持久化去重、`abort` 取消；`stagnation` 的 `retry_new_direction` 不再硬编码 `maxAttempts=20` 而改为按 `max(max_attempts+10, attempt+5)`；`budget` Gate 去掉 `allow_once` 别名。`patch_task` 支持更新 `budgetUsd`（含 `null` 清空）。 | **未修子项（如实保留）**：① 非工作流的单自治任务 `budget_usd` 美元硬检查仍未加（omp 仍靠 `--max-cost` 会话上限，ACP 无美元硬停）；② `prompt` 发送失败 / `DriverDied` 时 `attempt` 仍先 +1，infra 重试与验收轮次未拆成独立字段；③ `write_overlay_yaml` 对 omp 的 A1/A2/A3 仍未差异化写入 overlay（档位差异目前只作用于 Workstation 自身 policy 审批判断）。 |
+| **P1-10** 子任务 `budget_exhausted` 空等 45 分钟、子 Gate 父工作台不可见、子任务刷侧栏 | **部分修复**（状态与门禁可见性已修，列表过滤未改） | 已修：子任务 `budget_exhausted`/`waiting_gate`/`paused`/`stagnated` 识别为等人工挂起态，**不计入节点有效执行超时**；`workstation.mission` 新增 `childOpenGates`；桌面父工作台门禁置顶区同时渲染父门禁与全部子任务 open 门禁（带专门标签），点击按钮直接裁决该子门禁并自动刷新。证据：`child_budget_exhausted_surfaces_in_child_open_gates_and_resumes_to_done`（子任务 `maxAttempts=1` 进预算门禁 → 1.5s 后节点仍 `running` 未被当超时杀 → 父 `childOpenGates` 出现子 `budget` Gate → 直接对该 Gate `gate.resolve continue_more` → 子第 2 轮补齐文件通过验收 → 父工作流 `done`）；桌面 Headless `workflow_dynamic_ui_test.rs` 实测子门禁在父工作台点击裁决 RPC 发出。 | **未修子项**：`overview.missions` 与 `list_tasks` 仍包含子任务（未默认过滤 `parent_task_id IS NULL`，避免破坏现有 `workstation.overview` 消费方与测试契约，子任务仍会出现在侧栏与看板中，侧栏也有任务搜索与过滤）；子任务标题仍带 `· <parent_task_id>` 后缀；无专门「← 返回父工作流」面包屑（可点侧栏父任务返回）；`sync_plan` 中 `waiting_gate` 的 work_unit 映射仍为 `running`。 |
 | **P1-11** Loop Err 退出不收敛状态与租约、`queued_lease` 假活、`infra_paused` 显示 `running` | **已修复核心路径并验证** | `spawn_loop` 外层捕获 `run_loop` 的 `Err(e)`：若任务当前非 `done/cancelled` 则写 `status="failed"`、`activeRunId:null`、写 `task_failed` 事件、推 overview、释放并清空 `rt.workspace`（租约等待超时不再永卡 `queued_lease` 假活）；`infra_paused`（driver spawn 失败）由 `create_gate` 将 `running` 置 `waiting_gate` 并在界面显示 `待审批`，重试走精确 `retry_launch`/`retry_pool` 恢复；工作流图变更与门禁裁决通过 `wf_notify` 即时唤醒 loop。 | `infra_paused` 暂停期间工作区目录保留在 `rt.workspace` 供恢复复用（有意保留未提交现场），其 writer 租约停止心跳后靠 30min TTL 过期回收兜底（与 `stagnated`/`budget_exhausted` 一致）。 |
 | **P1-12** 同 cwd 并行冲突、节点重试盲跑不带失败原因 | **已修复核心项并验证**（重试证据只注入上一轮） | 调度器对候选节点解析规范化目标路径 `resolve_node_cwd` 建冲突域：目标目录与正在运行节点相同的候选本轮跳过，不同子目录照常并行（受 `maxParallel` 约束）；`retry_node`/重跑节点在新 child `goal` 中注入「上一轮本节点尝试未通过原因」段落（`prev_summary`）。证据：`workflow_dag_parallel_context_handoff_and_failure_gate_skip`（不同子目录 `work/a`/`work/b` 仍并行 <1.2s 同时启动，JOIN 仍拿到两者摘要）；`running_node_guards_cancel_node_and_batch_edit_retry_recovery`（同目录节点修改/移除保护、取消+编辑+重跑后恢复 `done`）。 | 冲突域判定按「目标目录路径相等」比较；一个节点写父目录、另一个并行写其**嵌套子目录**的前缀包含重叠不做跨级检测（各节点各自显式 `cwd` 时由用户保证目录树不交叉）；重试 prompt 注入的是本节点最近一次失败摘要（不含跨多代所有历史失败长列表，假设账本另有记录）。 |
 | **P2-13** `repo_diff` rename 颠倒、新文件无正文、`truncated` 缺失 | **部分修复** | rename `-z` 字段顺序修正（`path` = 新路径、`oldPath` = 原路径，`oldContent` 用 `HEAD:<oldPath>` 读取），`git diff` 加 `-M`；未跟踪 `??` 文件 patch 补齐 `diff --git`/`new file mode`/`--- /dev/null`/`+++ b/...`/`@@ -0,0 +1,N @@` 与 `+` 正文行；`summary` 增加 `truncated` 布尔标志。原生 `DiffView` 全量 Patch 模式与单文件 `old_content/new_content` 模式均已通过离屏实拍回归（`02`/`03` 截图 E2E 通过）。证据：`repo_diff_rename_paths_and_untracked_patch_hunk_correct`（`new_name.txt`/`oldPath=old_name.txt`、`oldContent` 含旧内容、patch 含 `new_name.txt` 与未跟踪文件 hunk 正文 `+hello untracked`）。 | `summary.files` 在改动超过 100 个文件截断列表时仍写的是返回列表长度（未额外跑一条总数查询写 `totalFiles`；`truncated` 标志已给出截断信号）。 |
@@ -354,14 +354,14 @@ test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 | **P2-15** 胶囊 `omittedCount` 虚报、多仓缺子仓 Diff 摘要 | **未修（延后）** | 本轮未改动 `capsule.rs` 计数口径与多仓 `git diff --stat` 汇总逻辑。 | 完整保留待后续修复：`omittedCount` 计算基于 `evs` 但原始事件未拼入胶囊的问题仍在；跨子仓目录胶囊的子仓 diff 摘要缺失仍在。 |
 | **P2-16** `patch_task` 无领域事件/不能清 `pool_slot_id`、`runs.tokens=0`、两次 `finish_run` 覆盖、失败 summary 重复拼接 | **部分修复** | 已修：`patch_task` 支持 `poolSlotId:null` 清空、`budgetUsd` 设置/清空、`verifyCommands`/`protectedPaths`/`title` 更新；`update_task_status` 在终态/暂停态同步清 `active_run_id`；`workflow.rs` 命令节点 summary 直接用 `res.summary`（不再把 `log_digest.summary` 重复拼第二遍）。证据：`repo_diff`/`pool` 测试与全量集成测试通过（池任务释放后槽位正确）。 | **未修子项**：`patch_task` 仍不发 `status_changed` 领域事件到 `events` 表（避免高频中间态 patch 刷事件表并改变事件序号基线，状态变化靠专门事件与 overview push 同步）；`runs.tokens` 仍未写入 `runs` 表（仍在 `turn_usage` 事件中）；turn 结束与验证结束仍对同一 `run_id` 两次 `finish_run`（agent 文本 summary 与验收 summary 未拆成两条 run 记录）。 |
 | **P2-17** 工作流每 tick 重复查库、`wf_notify` 无唤醒 | **部分修复** | 新增 `TaskRuntime.wf_notify: tokio::sync::Notify`，图变更、Gate resolve、取消、`retry` 均即时 `notify_waiters` 唤醒 loop（修改无需最坏等 500ms）；`list_workflow_nodes` SQL 过滤 `status != 'removed'`；`apply_workflow_mutation` 单事务一次完成全部读写（不在规划器内逐节点开连接）。 | 未做查询快照合并与 resolved Gate 增量游标查询：loop 每 tick 仍按固定次数读 `list_workflow_nodes` 与最近 100 条 resolved gates 后按 `nodeId`/`nodeAttempt` 过滤（节点 ≤64、单次查询为毫秒级索引读，但仍有固定周期查询开销）。 |
-| **P2-18** CLI 参数缺失与 `--autonomy` 串入 goal、UI 无自定义 workflowSpec、ACP 桥接写死 omp | **部分修复** | `wb` CLI `takes_val` 补齐 `--autonomy`、`--isolation`、`--driver`、`--driver-command`、`--budget`、`--max-attempts`、`--workflow-spec`、`--protected` 等，所有带值 flag 的值都不再进 positional（修掉 `--autonomy A3` 把 `A3` 拼到 goal 末尾的 bug）；`wb launch` 支持 `isolationMode`/`driverKind`/`driverCommand`/`budgetUsd`/`maxAttempts`/`protectedPaths`/`title`/`workflowSpec`（接受 JSON 字符串或 JSON 文件路径）；新增 `wb workflow show/add/remove/retry/parallel` 子命令；`wb gate resolve` 未传 `--choice` 时查 Gate `recommended`，无推荐则报错列出可选 choices 不再默认 `allow_once`；`gate.resolve` 支持 `--note`/`--text` 传备注。桌面可通过 DAG 页对任何已创建工作流动态增删节点。 | 桌面「新建任务」Composer 仍不直接提供 `workflowSpec` JSON 文本框（先用内置 `workflow` 模式创建再到 DAG 页编辑，或用 `wb launch --mode workflow --workflow-spec file.json` / `workflowSpec` RPC 提交自定义初始 DAG）；`wb-server acp-stdio` 对外作为 ACP 服务端时仍固定封装 `omp-rpc`（与「Workbench 原生桥封装 omp 供 Tern 调用」定位一致，非透传到外部 ACP agent）。 |
+| **P2-18** CLI 参数缺失与 `--autonomy` 串入 goal、UI 无自定义 workflowSpec、ACP 桥接写死 omp | **部分修复** | `workstation` CLI `takes_val` 补齐 `--autonomy`、`--isolation`、`--driver`、`--driver-command`、`--budget`、`--max-attempts`、`--workflow-spec`、`--protected` 等，所有带值 flag 的值都不再进 positional（修掉 `--autonomy A3` 把 `A3` 拼到 goal 末尾的 bug）；`workstation launch` 支持 `isolationMode`/`driverKind`/`driverCommand`/`budgetUsd`/`maxAttempts`/`protectedPaths`/`title`/`workflowSpec`（接受 JSON 字符串或 JSON 文件路径）；新增 `workstation workflow show/add/remove/retry/parallel` 子命令；`workstation gate resolve` 未传 `--choice` 时查 Gate `recommended`，无推荐则报错列出可选 choices 不再默认 `allow_once`；`gate.resolve` 支持 `--note`/`--text` 传备注。桌面可通过 DAG 页对任何已创建工作流动态增删节点。 | 桌面「新建任务」Composer 仍不直接提供 `workflowSpec` JSON 文本框（先用内置 `workflow` 模式创建再到 DAG 页编辑，或用 `workstation launch --mode workflow --workflow-spec file.json` / `workflowSpec` RPC 提交自定义初始 DAG）；`workstation-server acp-stdio` 对外作为 ACP 服务端时仍固定封装 `omp-rpc`（与「Workstation 原生桥封装 omp 供 Tern 调用」定位一致，非透传到外部 ACP agent）。 |
 
 ### 8.3 明确未修 / 延后清单汇总（下轮优先候选）
 
 以下子项本轮**没有修**，文档与界面也不应对它们做已完成承诺：
 
 1. **胶囊准确性（P2-15）**：`capsule.rs` 的 `omittedCount` 与实际拼装内容一致化、多仓工作区各子仓 `git diff --stat` 摘要纳入交接胶囊。
-2. **全局 `overview` 子任务隔离（P1-10 剩余）**：`workbench.overview.missions` 默认只返回根任务并提供 `children`/`parentTaskId` 嵌套或单独子任务查询接口，同步调整侧栏/看板与统计口径（需连同外部 Tern/CLI 消费方一起迁移）；子任务标题去掉内部 UUID；「← 返回父工作流」面包屑。
+2. **全局 `overview` 子任务隔离（P1-10 剩余）**：`workstation.overview.missions` 默认只返回根任务并提供 `children`/`parentTaskId` 嵌套或单独子任务查询接口，同步调整侧栏/看板与统计口径（需连同外部 Tern/CLI 消费方一起迁移）；子任务标题去掉内部 UUID；「← 返回父工作流」面包屑。
 3. **自治单任务预算硬检查与轮次治理（P1-9 剩余）**：非工作流模式 `spent_usd + child_spent >= budget_usd` 的 Supervisor 硬门禁（不依赖 omp `--max-cost` 会话累计语义）、区分 `infra_retry_count` 与验收 `attempt`（避免 infra 抖动提前吃光预算轮次）、`write_overlay_yaml` 按 A1/A2/A3 写差异化 omp overlay。
 4. **事件账本与 Run 模型（P2-16 剩余）**：任务状态流转领域事件（节流或按关键状态转换发 `task_status_changed`，且不影响现有防巨表上限策略）、`runs.tokens` 落库、turn run 与 verification 记录拆分避免 `finish_run` 二次覆盖。
 5. **目录池分组隔离与默认清理（P0-5 剩余）**：池槽位增加 `group` 标签并在 `acquire_pool_slot` 按工程组过滤租约，避免不同工程共用同一目录池互串；无 `resetCmd` 池槽位的默认清理策略（需设计不破坏用户未提交改动的安全规则）。
@@ -369,7 +369,7 @@ test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 
 另外两条边界提醒（非缺陷，使用方式相关）：
 - 节点显式指定 `isolationMode="worktree"` 时产物留在各自游离 worktree，不会自动合并回父集成工作区；默认（未指定 `cwd`/`isolationMode` 的子节点）走共享父集成目录，无此孤岛问题。
-- 桌面 App 已更新到新版后，需执行一次 `make install-local` 重启常驻 launchd `wb-server` 才能在个人常驻任务上启用 `workflow.mutate`/`workflow.getGraph` 与启动恢复；未重启前 App 自动只读降级并提示，不会崩溃。
+- 桌面 App 已更新到新版后，需执行一次 `make install-local` 重启常驻 launchd `workstation-server` 才能在个人常驻任务上启用 `workflow.mutate`/`workflow.getGraph` 与启动恢复；未重启前 App 自动只读降级并提示，不会崩溃。
 
 ---
 

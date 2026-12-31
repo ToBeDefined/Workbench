@@ -1,4 +1,4 @@
-// Workflow Studio end-to-end on real AppKit host + real wb-server (no model calls, no WebView).
+// Workflow Studio end-to-end on real AppKit host + real workstation-server (no model calls, no WebView).
 // Covers template library -> blueprint editing -> cycle guard -> save-as v1 -> publish v2 ->
 // history diff & rollback publish v3 -> launch custom DAG task to done -> instance canvas apply
 // (Continue-after-Done) -> preflight report view.
@@ -6,8 +6,8 @@
 import { expect, open, test } from "nsh/test";
 
 const ENV = process.env as Record<string, string>;
-const SHOTS = ENV.WB_NSH_SHOTS || "/tmp/wb-nsh-gallery";
-const WORK_DIR = ENV.WB_NSH_STUDIO_WORK || "/tmp";
+const SHOTS = ENV.WORKSTATION_NSH_SHOTS || "/tmp/workstation-nsh-gallery";
+const WORK_DIR = ENV.WORKSTATION_NSH_STUDIO_WORK || "/tmp";
 
 async function waitUntil(cond: () => boolean, timeoutMs: number, label: string): Promise<void> {
   const start = Date.now();
@@ -16,6 +16,17 @@ async function waitUntil(cond: () => boolean, timeoutMs: number, label: string):
     await new Promise((r) => setTimeout(r, 200));
   }
   throw new Error(`waitUntil timed out: ${label}`);
+}
+
+async function fillInputExact(app: any, selector: string, text: string): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await app.clear(selector);
+    await app.paste(selector, { text });
+    const got = app.value(selector);
+    if (got === text) return;
+    await app.wait(120);
+  }
+  throw new Error(`fillInputExact failed for ${selector}: expected ${JSON.stringify(text)}, got ${JSON.stringify(app.value(selector))}`);
 }
 
 test("workflow studio: template CRUD/versioning + canvas orchestration + instance apply E2E", async () => {
@@ -62,16 +73,14 @@ test("workflow studio: template CRUD/versioning + canvas orchestration + instanc
   await app.waitFor("id:studio-kind-command", { timeout: 8_000 });
   await app.press("id:studio-kind-command");
   await app.wait(200);
-  await app.clear("id:studio-ins-title");
-  await app.type("id:studio-ins-title", "生成基础文件");
-  await app.type("id:studio-ins-command", `echo hello > ${WORK_DIR}/studio_impl.txt`);
+  await fillInputExact(app, "id:studio-ins-title", "生成基础文件");
+  await fillInputExact(app, "id:studio-ins-command", `echo hello > ${WORK_DIR}/studio_impl.txt`);
   await app.wait(200);
 
   await app.press("id:studio-node-verify");
   await app.wait(200);
-  await app.clear("id:studio-ins-title");
-  await app.type("id:studio-ins-title", "独立产物验收");
-  await app.type("id:studio-ins-command", `test -f ${WORK_DIR}/studio_impl.txt`);
+  await fillInputExact(app, "id:studio-ins-title", "独立产物验收");
+  await fillInputExact(app, "id:studio-ins-command", `test -f ${WORK_DIR}/studio_impl.txt`);
   await app.wait(200);
 
   // Positive branch connect: add cmd after impl, then wire cmd -> verify via ports.
@@ -86,12 +95,11 @@ test("workflow studio: template CRUD/versioning + canvas orchestration + instanc
 
   await app.press("id:studio-node-cmd");
   await app.wait(200);
-  await app.clear("id:studio-ins-title");
-  await app.type("id:studio-ins-title", "并行生成模块");
-  await app.type("id:studio-ins-command", `echo cmd > ${WORK_DIR}/cmd.txt`);
+  await fillInputExact(app, "id:studio-ins-title", "并行生成模块");
+  await fillInputExact(app, "id:studio-ins-command", `echo cmd > ${WORK_DIR}/cmd.txt`);
   await app.press("id:studio-node-verify");
   await app.wait(200);
-  await app.type("id:studio-ins-command", ` && test -f ${WORK_DIR}/cmd.txt`);
+  await fillInputExact(app, "id:studio-ins-command", `test -f ${WORK_DIR}/studio_impl.txt && test -f ${WORK_DIR}/cmd.txt`);
   await app.press("id:btn-studio-auto-layout");
   await app.wait(500);
   expect(app.shows("命令验证")).toBe(true);
@@ -100,8 +108,8 @@ test("workflow studio: template CRUD/versioning + canvas orchestration + instanc
   // 5. Save as my template -> publish v1 on real server.
   await app.press("id:btn-studio-save-draft");
   await app.waitFor("id:studio-input-save-name", { timeout: 10_000 });
-  await app.type("id:studio-input-save-name", "自定义E2E流水线");
-  await app.type("id:studio-input-save-tags", "E2E, 自定义编排");
+  await fillInputExact(app, "id:studio-input-save-name", "自定义E2E流水线");
+  await fillInputExact(app, "id:studio-input-save-tags", "E2E, 自定义编排");
   await app.wait(300);
   await app.screenshot(`${SHOTS}/26-studio-save-as-modal.png`);
   await app.press("id:studio-confirm-save-as");
@@ -114,7 +122,7 @@ test("workflow studio: template CRUD/versioning + canvas orchestration + instanc
   await app.wait(400);
   await app.press("id:btn-studio-publish");
   await app.waitFor("id:studio-input-publish-note", { timeout: 10_000 });
-  await app.type("id:studio-input-publish-note", "新增发布前人工审批门禁节点");
+  await fillInputExact(app, "id:studio-input-publish-note", "新增发布前人工审批门禁节点");
   await app.wait(300);
   await app.screenshot(`${SHOTS}/28-studio-publish-v2-modal.png`);
   await app.press("id:studio-confirm-publish");
@@ -137,11 +145,9 @@ test("workflow studio: template CRUD/versioning + canvas orchestration + instanc
   // 8. Launch new workflow task directly from canvas graph.
   await app.press("id:btn-studio-open-launch");
   await app.waitFor("id:studio-launch-goal", { timeout: 10_000 });
-  await app.type("id:studio-launch-goal", "E2E 自定义编排蓝图实例化验收目标");
-  await app.clear("id:studio-launch-cwd");
-  await app.type("id:studio-launch-cwd", WORK_DIR);
-  await app.clear("id:studio-launch-verify");
-  await app.type("id:studio-launch-verify", "true");
+  await fillInputExact(app, "id:studio-launch-goal", "E2E 自定义编排蓝图实例化验收目标");
+  await fillInputExact(app, "id:studio-launch-cwd", WORK_DIR);
+  await fillInputExact(app, "id:studio-launch-verify", "true");
   await app.wait(300);
   await app.screenshot(`${SHOTS}/31-studio-launch-modal.png`);
   await app.press("id:studio-confirm-launch");
@@ -174,7 +180,7 @@ test("workflow studio: template CRUD/versioning + canvas orchestration + instanc
   await app.press("id:studio-add-command");
   await app.waitFor("id:studio-node-cmd_2", { timeout: 10_000 });
   await app.wait(250);
-  await app.type("id:studio-ins-command", `echo appended > ${WORK_DIR}/appended.txt`);
+  await fillInputExact(app, "id:studio-ins-command", `echo appended > ${WORK_DIR}/appended.txt`);
   await app.wait(200);
   await app.press("id:btn-studio-apply-run");
   await app.waitFor("text:图 v2 · 在线实例", { timeout: 20_000 });

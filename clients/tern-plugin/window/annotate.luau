@@ -153,7 +153,7 @@ end
 function M.noteIdForFinding(findingId: any, index: number?): string
 	local fid = tostring(findingId or "")
 	local idx = tostring(index or 1)
-	local id = "wbf-" .. encodeFindingHex(fid) .. "-" .. idx
+	local id = "workstation-f-" .. encodeFindingHex(fid) .. "-" .. idx
 	if #id > MAX_NOTE_ID_BYTES then
 		id = string.sub(id, 1, MAX_NOTE_ID_BYTES)
 	end
@@ -164,7 +164,7 @@ function M.findingIdFromNoteId(noteId: any): string?
 	if type(noteId) ~= "string" then
 		return nil
 	end
-	local hexPart, _idxPart = string.match(noteId, "^wbf%-([0-9a-f]+)%-(%d+)$")
+	local hexPart, _idxPart = string.match(noteId, "^workstation%-f%-([0-9a-f]+)%-(%d+)$")
 	if not hexPart or #hexPart % 2 ~= 0 then
 		return nil
 	end

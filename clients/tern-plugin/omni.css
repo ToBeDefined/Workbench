@@ -1,6 +1,6 @@
-/* Omni modal styles. Scoped strictly under .wb-omni-root (plugin sheets are global, so root itself dresses the modal card). */
+/* Omni modal styles. Scoped strictly under .workstation-omni-root (plugin sheets are global, so root itself dresses the modal card). */
 
-.wb-omni-root {
+.workstation-omni-root {
   display: flex;
   flex-direction: column;
   position: fixed;
@@ -22,7 +22,7 @@
   font-size: 13px;
   line-height: 20px;
 
-  .wb-omni-head {
+  .workstation-omni-head {
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -31,26 +31,26 @@
     padding-bottom: 6px;
     border-bottom: 1px solid var(--l1);
   }
-  .wb-omni-title {
+  .workstation-omni-title {
     margin: 0;
     font-size: 15px;
     font-weight: 650;
     color: var(--t1);
   }
-  .wb-omni-conn {
+  .workstation-omni-conn {
     font-size: 11.5px;
     color: var(--ok-ink);
     background: var(--ok-tint);
     border-radius: 999px;
     padding: 2px 9px;
   }
-  .wb-omni-chips {
+  .workstation-omni-chips {
     display: flex;
     flex-direction: row;
     flex-wrap: wrap;
     gap: 6px;
   }
-  .wb-omni-chip {
+  .workstation-omni-chip {
     display: inline-flex;
     flex-direction: row;
     align-items: center;
@@ -61,7 +61,7 @@
     color: var(--accent-ink);
     font-size: 11.5px;
   }
-  .wb-omni-chip-x {
+  .workstation-omni-chip-x {
     margin: 0;
     padding: 0 4px;
     border: 0;
@@ -70,7 +70,7 @@
     font-size: 12px;
     cursor: pointer;
   }
-  .wb-omni-textarea {
+  .workstation-omni-textarea {
     width: 100%;
     box-sizing: border-box;
     min-height: 108px;
@@ -84,27 +84,27 @@
     line-height: 21px;
     outline: none;
   }
-  .wb-omni-textarea:focus-visible,
-  .wb-omni-input:focus-visible {
+  .workstation-omni-textarea:focus-visible,
+  .workstation-omni-input:focus-visible {
     border-color: var(--accent-ring);
     box-shadow: 0 0 0 3px var(--accent-tint);
   }
-  .wb-omni-cwd-row {
+  .workstation-omni-cwd-row {
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: 10px;
   }
-  .wb-omni-cwd-row .wb-omni-input {
+  .workstation-omni-cwd-row .workstation-omni-input {
     flex: 1 1 auto;
   }
-  .wb-omni-label {
+  .workstation-omni-label {
     font-size: 12px;
     font-weight: 600;
     color: var(--t2);
     flex: none;
   }
-  .wb-omni-input {
+  .workstation-omni-input {
     width: 100%;
     box-sizing: border-box;
     padding: 6px 10px;
@@ -117,14 +117,14 @@
     line-height: 20px;
     outline: none;
   }
-  .wb-omni-pill-row {
+  .workstation-omni-pill-row {
     display: flex;
     flex-direction: row;
     flex-wrap: wrap;
     gap: 8px;
     align-items: center;
   }
-  .wb-omni-pill {
+  .workstation-omni-pill {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -142,17 +142,17 @@
     line-height: 18px;
     cursor: pointer;
   }
-  .wb-omni-pill:hover {
+  .workstation-omni-pill:hover {
     background: var(--fill-2);
     color: var(--t1);
   }
-  .wb-omni-pill.is-active {
+  .workstation-omni-pill.is-active {
     background: var(--accent-tint-strong);
     border-color: var(--accent-border);
     color: var(--accent-ink);
     font-weight: 600;
   }
-  .wb-omni-error {
+  .workstation-omni-error {
     margin: 0;
     padding: 8px 12px;
     border-radius: var(--r-ctl);
@@ -160,7 +160,7 @@
     color: var(--bad-ink);
     font-size: 12px;
   }
-  .wb-omni-foot {
+  .workstation-omni-foot {
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -169,17 +169,17 @@
     padding-top: 8px;
     border-top: 1px solid var(--l1);
   }
-  .wb-omni-hint {
+  .workstation-omni-hint {
     font-size: 11.5px;
     color: var(--t3);
   }
-  .wb-omni-btn-group {
+  .workstation-omni-btn-group {
     display: flex;
     flex-direction: row;
     gap: 8px;
     align-items: center;
   }
-  .wb-omni-primary {
+  .workstation-omni-primary {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -196,10 +196,10 @@
     font-weight: 600;
     cursor: pointer;
   }
-  .wb-omni-primary:hover {
+  .workstation-omni-primary:hover {
     background: var(--accent-fill-hover);
   }
-  .wb-omni-secondary {
+  .workstation-omni-secondary {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -216,7 +216,7 @@
     font-weight: 600;
     cursor: pointer;
   }
-  .wb-omni-secondary:hover {
+  .workstation-omni-secondary:hover {
     background: var(--accent-tint-strong);
   }
   .is-disabled {

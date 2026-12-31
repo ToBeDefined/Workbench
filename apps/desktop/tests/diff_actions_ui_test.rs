@@ -5,10 +5,10 @@ use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
-use workbench_desktop::rpc::{RpcError, RpcTransport};
-use workbench_desktop::state::Store;
-use workbench_desktop::theme;
-use workbench_desktop::views::shell::app_shell;
+use workstation_desktop::rpc::{RpcError, RpcTransport};
+use workstation_desktop::state::Store;
+use workstation_desktop::theme;
+use workstation_desktop::views::shell::app_shell;
 
 struct DiffMockState {
     calls: Vec<(String, Value)>,
@@ -44,7 +44,7 @@ impl RpcTransport for DiffMockTransport {
         let mut s = mock_state().lock().unwrap();
         s.calls.push((method.to_string(), params.clone()));
         match method {
-            "workbench.overview" => Ok(json!({
+            "workstation.overview" => Ok(json!({
                 "attention": {"total": 0, "items": []},
                 "missions": [{
                     "id": "task_diff_1",
@@ -65,7 +65,7 @@ impl RpcTransport for DiffMockTransport {
                 "openGates": [],
                 "stats": {"activeTasks": 1, "openGates": 0, "doneTasks": 0, "failedTasks": 0, "attentionCount": 0}
             })),
-            "workbench.mission" => Ok(json!({
+            "workstation.mission" => Ok(json!({
                 "task": {
                     "id": "task_diff_1",
                     "title": "Diff 审阅测试任务",
