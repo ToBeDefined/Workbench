@@ -17,7 +17,8 @@ fn main() -> std::process::ExitCode {
 
     if args.iter().any(|a| a == "--version") {
         println!(
-            "workstation-desktop 1.0.0 (Native Shell 0.11.1 pure Rust native UI, zero WebView, zero QuickJS)"
+            "workstation-desktop {} (Native Shell 0.11.1 pure Rust native UI, zero WebView, zero QuickJS)",
+            env!("CARGO_PKG_VERSION")
         );
         return std::process::ExitCode::SUCCESS;
     }
