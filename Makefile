@@ -1,4 +1,4 @@
-.PHONY: build test fmt fmt-check lint verify update-schemas app release-bins install-local clean verify-live-mobile demo install-hooks
+.PHONY: build test fmt fmt-check lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage demo install-hooks
 
 CARGO ?= cargo
 
@@ -44,8 +44,24 @@ test: build
 	cd apps/desktop && WORKSTATION_SERVER_BIN="$(CURDIR)/native/target/debug/workstation-server" $(CARGO) test --workspace -- --test-threads=1
 	python3 clients/tern-plugin/scripts/verify.py --mode smoke
 
+preflight: fmt-check
+	bash scripts/architecture-guard.sh
+	$(CARGO) test --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --locked
+	$(CARGO) test --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core --locked
+
 verify:
 	bash scripts/verify.sh
+
+e2e:
+	bash apps/desktop/scripts/verify-e2e.sh
+
+coverage:
+	@if ! $(CARGO) llvm-cov --version >/dev/null 2>&1; then \
+		echo "cargo-llvm-cov not installed. Install via: cargo install cargo-llvm-cov" >&2; \
+		exit 1; \
+	fi
+	$(CARGO) llvm-cov --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --summary-only
+	$(CARGO) llvm-cov --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core --summary-only
 
 update-schemas:
 	bash scripts/verify.sh --update-schemas

@@ -20,7 +20,6 @@ export ANDROID_HOME="$ANDROID_HOME_VAL"
 ANDROID_PORT="5588"
 ANDROID_SERIAL="emulator-$ANDROID_PORT"
 IOS_UDID=""
-IOS_WAS_BOOTED=""
 
 cleanup() {
   set +e
@@ -203,8 +202,8 @@ public class MainActivity extends Activity {
     }
 }
 JAVA
-BT_DIR="$(ls -d "$ANDROID_HOME/build-tools/"* | sort | tail -1)"
-ANDROID_JAR="$(ls -d "$ANDROID_HOME/platforms/android-"* | sort | tail -1)/android.jar"
+BT_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+ANDROID_JAR="$(find "$ANDROID_HOME/platforms" -mindepth 1 -maxdepth 1 -type d -name 'android-*' | sort | tail -1)/android.jar"
 JAVAC="$(/usr/libexec/java_home)/bin/javac"
 KEYTOOL="$(/usr/libexec/java_home)/bin/keytool"
 
@@ -244,7 +243,6 @@ done
 grep -q "WORKSTATION_SERVER_READY" "$TMP/srv.err"
 
 echo "==> Running REAL iOS pipeline via workstation-server mobile.verify RPC (boot, install, launch, assert, tap, assert, screenshots)"
-IOS_JSON="$TMP/ios-result.json"
 python3 - "$SOCK" "$IOS_UDID" "$APP" "$REPORT_DIR" <<'PY'
 import json, socket, sys, shutil
 
@@ -295,7 +293,6 @@ echo "==> Booting REAL headless Android emulator ($ANDROID_SERIAL, -no-window) f
 ANDROID_HOME="$ANDROID_HOME_VAL" "$EMU" -avd Pixel_10_Pro_XL -port "$ANDROID_PORT" \
   -no-window -no-audio -no-boot-anim -no-snapshot-save \
   >"$TMP/emu.out" 2>"$TMP/emu.err" &
-EMU_LAUNCH_PID=$!
 export ANDROID_STARTED=1
 
 # Wait for boot_completed via script-independent check (mobile.verify also ensures boot when already running serial)
