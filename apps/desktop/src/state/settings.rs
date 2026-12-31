@@ -116,9 +116,9 @@ impl Store {
                             .to_string(),
                     );
                 }
-                Ok(Err(e)) => st
-                    .mint_status
-                    .set(format!("签发失败（需在本机且 wb-server 运行中）: {e}")),
+                Ok(Err(e)) => st.mint_status.set(format!(
+                    "签发失败（需在本机且 workstation-server 运行中）: {e}"
+                )),
                 Err(e) => st.mint_status.set(format!("签发异常: {e}")),
             }
         });

@@ -1,0 +1,119 @@
+use std::path::PathBuf;
+use workstation_server::server::start_server;
+use workstation_server::ServerConfig;
+
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+fn default_home() -> PathBuf {
+    std::env::var("WORKSTATION_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+            PathBuf::from(home).join(".workstation")
+        })
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("serve");
+
+    let home = arg_value(&args, "--home")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_home);
+    let socket = arg_value(&args, "--socket")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("WORKSTATION_CORE_SOCKET")
+                .ok()
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| home.join("workstation.sock"));
+
+    match sub {
+        "schema" => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&workstation_server::types::export_json_schemas())
+                    .unwrap_or_default()
+            );
+            return;
+        }
+        "acp-stdio" => {
+            std::env::set_var("WORKSTATION_CORE_SOCKET", &socket);
+            let cwd = arg_value(&args, "--cwd")
+                .or_else(|| {
+                    std::env::current_dir()
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| "/tmp".into());
+            if let Err(e) = workstation_server::acp_stdio::run_acp_stdio(
+                socket.clone(),
+                cwd,
+                "omp-rpc".to_string(),
+            )
+            .await
+            {
+                eprintln!("acp-stdio error: {}", e);
+                std::process::exit(1);
+            }
+            return;
+        }
+        "stdio-bridge" => {
+            workstation_server::bridge::run_stdio_bridge(socket.to_string_lossy().into_owned())
+                .await;
+            return;
+        }
+        "serve" | "start" => {}
+        _ => {
+            // Also accept flags directly without subcommand
+        }
+    }
+
+    let wss_bind = arg_value(&args, "--wss-bind");
+    let tls_cert = arg_value(&args, "--tls-cert").map(PathBuf::from);
+    let tls_key = arg_value(&args, "--tls-key").map(PathBuf::from);
+    let remote = wss_bind.is_some();
+    let config = ServerConfig {
+        home: home.clone(),
+        socket_path: socket.clone(),
+        omp_bin: arg_value(&args, "--omp-bin"),
+        wss_bind: wss_bind.clone(),
+        wss_plain_loopback: args.iter().any(|a| a == "--allow-plain-ws"),
+        tls_cert,
+        tls_key,
+        remote_enabled: remote,
+        totp_secret_hex: arg_value(&args, "--totp-secret-hex"),
+    };
+
+    let handle = match start_server(config).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("workstation-server failed to start: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let ready = serde_json::json!({
+        "engine": "rust-workstation-server", "pid": std::process::id(), "socket": socket, "home": home,
+        "wssBind": wss_bind, "wssAddr": handle.local_addr.lock().unwrap().map(|a| a.to_string()), "ready": true
+    });
+    eprintln!(
+        "WORKSTATION_SERVER_READY {}",
+        serde_json::to_string(&ready).unwrap_or_default()
+    );
+
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("signal handler");
+    tokio::select! {
+        _ = sigterm.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+    handle.shutdown().await;
+}

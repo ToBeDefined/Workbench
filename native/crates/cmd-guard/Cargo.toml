@@ -1,11 +1,11 @@
 [package]
-name = "wb-cmd-guard"
+name = "workstation-cmd-guard"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "wb_cmd_guard"
+name = "workstation_cmd_guard"
 path = "src/lib.rs"
 
 

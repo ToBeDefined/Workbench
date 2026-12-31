@@ -21,7 +21,7 @@
 ### [M4-CIW-01] GitLab 交付段工作流模板：push/Draft MR、`waiting_ci` 挂起与 ≤3 轮有界自修
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `workflow` · 里程碑内波次 `W0` · 全局最早波次 `W10`
-- **包**：`@wb/workflow`
+- **包**：`@workstation/workflow`
 - **依赖**：`M3-WFL-04`, `M3-WFE-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workflow/src/templates/deliver-gitlab.ts`, `packages/workflow/src/gitlab-delivery-policy.ts`, `packages/workflow/src/gitlab-ports.ts`, `packages/workflow/test/deliver-gitlab.test.ts`
 
@@ -54,7 +54,7 @@ pnpm exec vitest run packages/workflow/test/deliver-gitlab.test.ts
 ### [M4-CON-01] Forge / ViewerModel / CapabilityPack 契约与 `control/forge.ts`
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W0` · 全局最早波次 `W4`
-- **包**：`@wb/contracts`
+- **包**：`@workstation/contracts`
 - **依赖**：`M0-CON-02`, `M0-CON-03`, `M0-CON-04`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/forge.ts`, `packages/contracts/src/viewer.ts`, `packages/contracts/src/capability.ts`, `packages/contracts/src/control/forge.ts`, `packages/contracts/test/forge-viewer-contracts.test.ts`
 
@@ -86,10 +86,10 @@ node scripts/check-import-boundaries.mjs
 
 ## 波次 W1（本波次可并行任务数：6）
 
-### [M4-CAP-01] `@wb/capability-host`：CapabilityPack 加载、Scope 生命周期与 Sidecar 隔离宿主
+### [M4-CAP-01] `@workstation/capability-host`：CapabilityPack 加载、Scope 生命周期与 Sidecar 隔离宿主
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `extensions` · 里程碑内波次 `W1` · 全局最早波次 `W6`
-- **包**：`@wb/capability-host`
+- **包**：`@workstation/capability-host`
 - **依赖**：`M4-CON-01`, `M1-TGW-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/capability-host/package.json`, `packages/capability-host/tsconfig.json`, `packages/capability-host/src/host.ts`, `packages/capability-host/src/scope.ts`, `packages/capability-host/src/pack-context.ts`, `packages/capability-host/src/sidecar-host.ts`, `packages/capability-host/test/host.test.ts`
 
@@ -101,7 +101,7 @@ node scripts/check-import-boundaries.mjs
 - 事件通知采用异步队列投递（**绝不在 Kernel mutation 临界区里 await 插件回调**），同步策略 hook 若需要必须设置 2s 超时且只能收紧权限
 
 **实施步骤**：
-1. 用脚手架创建包（依赖 `@wb/contracts` 和 `@wb/tool-gateway`）
+1. 用脚手架创建包（依赖 `@workstation/contracts` 和 `@workstation/tool-gateway`）
 2. 实现 Scope 容器（记录清理 disposer 并按 LIFO 逆序执行）与 ToolRegistry 子命名空间注册器（Pack 停用后工具从目录移除且正在执行调用收到取消）
 3. 实现 `sidecar-host.ts`（子进程 stdio JSON-RPC 调用 activate/tool/job 方法，崩溃后自动标记 failed 并卸载其工具，不影响 Core 运行）
 
@@ -122,7 +122,7 @@ pnpm exec vitest run packages/capability-host/test/host.test.ts
 ### [M4-FOR-01] `forge-core`：Provider 注册表与受 scope 控制的 `forge_*` Agent 工具
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `forge` · 里程碑内波次 `W1` · 全局最早波次 `W6`
-- **包**：`@wb/forge-core`
+- **包**：`@workstation/forge-core`
 - **依赖**：`M4-CON-01`, `M1-TGW-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/forge-core/package.json`, `packages/forge-core/tsconfig.json`, `packages/forge-core/src/remote-url.ts`, `packages/forge-core/src/tools.ts`, `packages/forge-core/src/register.ts`, `packages/forge-core/test/forge-core.test.ts`
 
@@ -132,10 +132,10 @@ pnpm exec vitest run packages/capability-host/test/host.test.ts
 - `ForgeRegistry.register(forgeKind, provider)` 与 `resolveForRepo(repoRootOrRemote)` 根据 git remote URL 识别 GitLab host/项目路径
 - 暴露工具（≤8 个，分页且默认小预算）：`forge_mr_get`、`forge_mr_diff_files`、`forge_mr_file_diff`、`forge_mr_discussions`、`forge_ci_jobs`、`forge_ci_trace_tail`（只读 scope）与 `forge_mr_reply`、`forge_ci_retry`（外部写 scope，默认仅允许任务自建 Draft MR 范围）
 - 工具 handler 对 `forge_ci_trace_tail` 返回字节上限（默认 16KB 尾部）和 job 元数据，绝不一次返回完整大 trace
-- `packages/forge-core/package.json` 由本任务创建：`name: "@wb/forge-core"`、`type: "module"`，dependencies `@wb/contracts`/`@wb/tool-gateway`（workspace:*）与 `zod`，exports 显式声明 `./remote-url`、`./tools`、`./register`（均已由 `plan/package-exports-contract.json` 预声明；同包 tsconfig 同步创建）
+- `packages/forge-core/package.json` 由本任务创建：`name: "@workstation/forge-core"`、`type: "module"`，dependencies `@workstation/contracts`/`@workstation/tool-gateway`（workspace:*）与 `zod`，exports 显式声明 `./remote-url`、`./tools`、`./register`（均已由 `plan/package-exports-contract.json` 预声明；同包 tsconfig 同步创建）
 
 **实施步骤**：
-1. 脚手架创建 `forge-core` 包（依赖 `@wb/contracts`、`@wb/tool-gateway` 与 zod，这两个包均在依赖祖先任务中已存在）
+1. 脚手架创建 `forge-core` 包（依赖 `@workstation/contracts`、`@workstation/tool-gateway` 与 zod，这两个包均在依赖祖先任务中已存在）
 2. 实现 git remote URL 解析（SSH `git@host:group/repo.git` 与 HTTPS 均支持，忽略嵌入密码并脱敏）
 3. 实现 8 个工具注册函数与分页/字节预算约束
 
@@ -151,12 +151,12 @@ pnpm exec vitest run packages/forge-core
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] `forge-core` 不依赖 `@wb/forge-gitlab` 具体实现（测试用 fake provider）
+- [ ] `forge-core` 不依赖 `@workstation/forge-gitlab` 具体实现（测试用 fake provider）
 
 ### [M4-GLB-01] `forge-gitlab` 脚手架与精确参数的 `GlabRunner`（防编码/重试坑）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `forge-gitlab` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`@wb/forge-gitlab`
+- **包**：`@workstation/forge-gitlab`
 - **依赖**：`M4-CON-01`, `M0-POL-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/forge-gitlab/package.json`, `packages/forge-gitlab/tsconfig.json`, `packages/forge-gitlab/src/glab-runner.ts`, `packages/forge-gitlab/src/fields.ts`, `packages/forge-gitlab/src/errors.ts`, `packages/forge-gitlab/test/glab-runner.test.ts`, `packages/forge-gitlab/test-fixtures/fake-glab.mjs`
 
@@ -183,7 +183,7 @@ pnpm exec vitest run packages/forge-core
 
 ```bash
 pnpm exec vitest run packages/forge-gitlab/test/glab-runner.test.ts
-pnpm --filter @wb/forge-gitlab exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/forge-gitlab exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -192,7 +192,7 @@ pnpm --filter @wb/forge-gitlab exec tsc -p tsconfig.json --noEmit
 ### [M4-VWR-01] `viewer-tern`：`ViewerModel` 到 Tern 组件与原生 Leaf 的映射器
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `viewer` · 里程碑内波次 `W1` · 全局最早波次 `W5`
-- **包**：`@wb/viewer-tern`
+- **包**：`@workstation/viewer-tern`
 - **依赖**：`M4-CON-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/viewer-tern/package.json`, `packages/viewer-tern/tsconfig.json`, `packages/viewer-tern/src/map-viewer.ts`, `packages/viewer-tern/src/view-props.ts`, `packages/viewer-tern/test/map-viewer.test.ts`
 
@@ -205,10 +205,10 @@ pnpm --filter @wb/forge-gitlab exec tsc -p tsconfig.json --noEmit
 - `mapViewerModelToTern(model: ViewerModel, opts?: {maxInlineBytes?}) -> {tree?: unknown, nativeLeaves?: Record<string, {kind:'code'|'diff'|'markdown', text:string, lang?:string}>, fallbackText?: string}`
 - 处理 payload 上限：单个 nativeLeaf 文本超 256KB 时提供首屏窗口并附 `truncatedNote` 与按需加载 token（防超大 diff 把 host→window model 撑爆）
 - `device_live` 与 `html_sandbox` 在受限环境降级为安全链接/摘要（不自动打开）
-- `packages/viewer-tern/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@wb/viewer-tern"`、`type: "module"`，deps 仅 `@wb/contracts`（workspace:*），exports 声明 `./map-viewer`、`./view-props`（已预声明）；`src/map-viewer.ts` 导出主映射函数 `mapViewerModel`（供 `@wb/viewer-tern/map-viewer` 导入）
+- `packages/viewer-tern/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@workstation/viewer-tern"`、`type: "module"`，deps 仅 `@workstation/contracts`（workspace:*），exports 声明 `./map-viewer`、`./view-props`（已预声明）；`src/map-viewer.ts` 导出主映射函数 `mapViewerModel`（供 `@workstation/viewer-tern/map-viewer` 导入）
 
 **实施步骤**：
-1. 创建独立纯 TS 包（deps 仅 `@wb/contracts`）
+1. 创建独立纯 TS 包（deps 仅 `@workstation/contracts`）
 2. 实现全部 11 种 ViewerModel kind 的映射与大小裁剪
 3. 编写类型一致性测试确保输出 JSON 可序列化且保留 findingId/action 标识供点击回传
 
@@ -220,7 +220,7 @@ pnpm --filter @wb/forge-gitlab exec tsc -p tsconfig.json --noEmit
 
 ```bash
 pnpm exec vitest run packages/viewer-tern
-pnpm --filter @wb/viewer-tern exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/viewer-tern exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -229,7 +229,7 @@ pnpm --filter @wb/viewer-tern exec tsc -p tsconfig.json --noEmit
 ### [M4-EVL-01] 40 任务端到端 Eval 集、隐藏验收与多维度量化报告器
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `unit` · 工作流 `evals` · 里程碑内波次 `W1` · 全局最早波次 `W8`
-- **包**：`@workbench/root`
+- **包**：`@workstation/root`
 - **依赖**：`M4-CON-01`, `M3-EVD-01`, `M3-WFL-03`
 - **文件所有权**（禁止越界修改未列出文件）：`evals/v1/**`, `scripts/eval/suite-runner.mjs`, `scripts/eval/suite-report.mjs`, `docs/evals/README.md`
 
@@ -250,7 +250,7 @@ pnpm --filter @wb/viewer-tern exec tsc -p tsconfig.json --noEmit
 **测试要求**：
 - 40 个任务定义 schema 校验通过且 `verify-fixtures` 模式验证每个隐藏测试对未解 fixture 确实失败
 - mock 一份含 2 个 False Done 的 run 记录经 report 计算 False Done Rate 精确等于 2/N
-- runner 在 dry-run 模式绝不启动 workbenchd 模型任务
+- runner 在 dry-run 模式绝不启动 workstationd 模型任务
 
 **验证命令**：
 
@@ -265,7 +265,7 @@ node scripts/eval/suite-runner.mjs --self-test
 ### [M4-VWR-03] 原生 Git Review 打开与 MR Discussions 行级批注联动模块
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `tern-plugin` · 里程碑内波次 `W1` · 全局最早波次 `W13`
-- **包**：`@wb/tern-plugin`
+- **包**：`@workstation/tern-plugin`
 - **依赖**：`M2-PLG-03`, `M4-CON-01`
 - **文件所有权**（禁止越界修改未列出文件）：`clients/tern-plugin/window/m4_mr_review.luau`, `clients/tern-plugin/tests/mr_window_spec.luau`
 
@@ -300,7 +300,7 @@ node clients/tern-plugin/scripts/verify.mjs --unit tests/mr_window_spec.luau
 ### [M4-GLB-02] GitLab MR / Pipeline / Jobs / Discussions 读取模型、分页与缓存
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `forge-gitlab` · 里程碑内波次 `W2` · 全局最早波次 `W6`
-- **包**：`@wb/forge-gitlab`
+- **包**：`@workstation/forge-gitlab`
 - **依赖**：`M4-GLB-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/storage/migrations/004_forge.sql`, `packages/forge-gitlab/src/models.ts`, `packages/forge-gitlab/src/mr-read.ts`, `packages/forge-gitlab/src/ci-read.ts`, `packages/forge-gitlab/src/cache-repo.ts`, `packages/forge-gitlab/test/mr-ci-read.test.ts`
 
@@ -333,7 +333,7 @@ pnpm exec vitest run packages/forge-gitlab/test/mr-ci-read.test.ts packages/stor
 ### [M4-CAP-02] 跨 Harness Agent Profile 加载与外部 `--skill` 安全挂载
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `unit` · 工作流 `extensions` · 里程碑内波次 `W2` · 全局最早波次 `W9`
-- **包**：`@wb/capability-host`, `@wb/runtime-omp`
+- **包**：`@workstation/capability-host`, `@workstation/runtime-omp`
 - **依赖**：`M4-CAP-01`, `M3-WFL-04`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/capability-host/src/agent-profiles.ts`, `packages/runtime-omp/src/skill-args.ts`, `packages/capability-host/test/agent-profiles.test.ts`, `packages/runtime-omp/test/skill-args.test.ts`
 
@@ -345,7 +345,7 @@ pnpm exec vitest run packages/forge-gitlab/test/mr-ci-read.test.ts packages/stor
 - ACP 兼容桥：对不支持 `--skill` 参数的 driver 把 Skill 内容通过只读 artifact/MCP 资源引用提供给模型（按需读取不常驻上下文）
 
 **实施步骤**：
-1. 实现 profile 解析与角色策略合成（用户 profile 的 `tools` 只能收窄不能扩大 Workbench 给该角色的基础权限）
+1. 实现 profile 解析与角色策略合成（用户 profile 的 `tools` 只能收窄不能扩大 Workstation 给该角色的基础权限）
 2. 实现 `skill-args.ts` 纯函数生成参数并检查路径长度与个数上限（如 ≤16 个 skill）
 3. 明确测试不传 `--tools` 或 `--no-skills`（避免误关扩展/MCP/LSP）
 
@@ -366,7 +366,7 @@ pnpm exec vitest run packages/capability-host/test/agent-profiles.test.ts packag
 ### [M4-DOM-01] 领域包 `client-scheme`：scheme 检索与受控深链直达验证页
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `unit` · 工作流 `domain-packs` · 里程碑内波次 `W2` · 全局最早波次 `W9`
-- **包**：`@wb/domain-client-scheme`
+- **包**：`@workstation/domain-client-scheme`
 - **依赖**：`M4-CAP-01`, `M3-UID-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/domain-client-scheme/package.json`, `packages/domain-client-scheme/tsconfig.json`, `packages/domain-client-scheme/src/pack.ts`, `packages/domain-client-scheme/src/tools.ts`, `packages/domain-client-scheme/test/pack.test.ts`
 
@@ -379,7 +379,7 @@ pnpm exec vitest run packages/capability-host/test/agent-profiles.test.ts packag
 - 配置项 `datasetPath`（指向本机 client-scheme 数据目录或 META 文件）；`triggers` 可注册数据新鲜度提示（只读 META 的 fetched_at 字段，过期在工具结果中附 warning）
 - 工具 `scheme_search({query, limit?})`（只读检索中文/英文描述→候选 scheme 与参数说明）与 `scheme_build({schemeId, params?})`（只生成 URL 字符串和参数清单，不打开）
 - 设备工具 `open_scheme_on_simulator({url, leaseBinding})`：只允许在**当前任务持有的模拟器租约**设备上打开，并强制 scheme 白名单（目标 App 的 scheme，硬禁 `tel:`、`facetime:`、`sms:`、`mailto:` 及支付/交易类 scheme 关键字或用户配置黑名单）
-- `packages/domain-client-scheme/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@wb/domain-client-scheme"`、`type: "module"`，deps `@wb/contracts`（workspace:*）与 `zod`（按现有 lockfile 版本），exports 声明 `./pack`、`./tools`（已预声明）；`src/pack.ts` 默认或具名导出 `clientSchemePack`（符合 `M4-CAP-01` `CapabilityPack` 接口含 `manifest` 与工具注册，供 `M4-DMN-01` 通过 `@wb/domain-client-scheme/pack` 导入注册）
+- `packages/domain-client-scheme/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@workstation/domain-client-scheme"`、`type: "module"`，deps `@workstation/contracts`（workspace:*）与 `zod`（按现有 lockfile 版本），exports 声明 `./pack`、`./tools`（已预声明）；`src/pack.ts` 默认或具名导出 `clientSchemePack`（符合 `M4-CAP-01` `CapabilityPack` 接口含 `manifest` 与工具注册，供 `M4-DMN-01` 通过 `@workstation/domain-client-scheme/pack` 导入注册）
 
 **实施步骤**：
 1. 阅读本机 `~/.agents/skills/client-scheme/SKILL.md` 了解其本地数据文件格式与查询脚本入口（只读）并设计适配器（优先只读读其结构化 JSON 数据或用只读子进程查询，避免重复造检索逻辑）
@@ -403,7 +403,7 @@ pnpm exec vitest run packages/domain-client-scheme
 ### [M4-DOM-02] 领域包 `client-log`：受控拉取/解密作业与本机脱敏日志切片
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `unit` · 工作流 `domain-packs` · 里程碑内波次 `W2` · 全局最早波次 `W7`
-- **包**：`@wb/domain-client-log`
+- **包**：`@workstation/domain-client-log`
 - **依赖**：`M4-CAP-01`, `M0-NAT-01`, `M0-POL-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/domain-client-log/package.json`, `packages/domain-client-log/tsconfig.json`, `packages/domain-client-log/src/pack.ts`, `packages/domain-client-log/src/tools.ts`, `packages/domain-client-log/test/pack.test.ts`
 
@@ -417,11 +417,11 @@ pnpm exec vitest run packages/domain-client-scheme
 - 配置项：下载/解密命令模板（受控 wrapper 脚本路径白名单，参数为声明式参数不拼 shell）与凭证 secretRef；每次拉取创建独立 `jobId` 和临时工作目录
 - 工具 `client_log_fetch({querySpec, timeRange?})` 返回 `{jobId, status:'started'}`（长任务异步，通过 Job 完成唤醒而非同步卡 10 分钟）
 - 工具 `client_log_search({logArtifactId, pattern, maxMatches?})` 与 `client_log_slice({logArtifactId, startLine, lineCount})`：在本机文件检索并按行窗口返回，自动脱敏手机号/token/身份证样式字符串
-- `packages/domain-client-log/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@wb/domain-client-log"`、`type: "module"`，deps `@wb/contracts`、`@wb/native-bridge`（workspace:*）与 `zod`，exports 声明 `./pack`、`./tools`（已预声明）；`src/pack.ts` 导出 `clientLogPack`（符合 `M4-CAP-01` `CapabilityPack` 接口，供 `M4-DMN-01` 通过 `@wb/domain-client-log/pack` 导入注册）
+- `packages/domain-client-log/package.json` 与 `tsconfig.json` 由本任务创建：`name: "@workstation/domain-client-log"`、`type: "module"`，deps `@workstation/contracts`、`@workstation/native-bridge`（workspace:*）与 `zod`，exports 声明 `./pack`、`./tools`（已预声明）；`src/pack.ts` 导出 `clientLogPack`（符合 `M4-CAP-01` `CapabilityPack` 接口，供 `M4-DMN-01` 通过 `@workstation/domain-client-log/pack` 导入注册）
 
 **实施步骤**：
 1. 阅读本机 `client-log` skill 说明确认输入参数形态（牛牛号/设备标识、时间范围、输出 zip/ftlog/解密日志目录），设计结构化参数 schema（禁止模型传任意 shell 字符串参数）
-2. 实现 wrapper 调用与输出目录边界检查（解密产物只能落在 `~/.workbench/domain-logs/<runId>/` 下）
+2. 实现 wrapper 调用与输出目录边界检查（解密产物只能落在 `~/.workstation/domain-logs/<runId>/` 下）
 3. 接入 `LogDigester`（通过 native-bridge 接口，运行时自动用 Rust 加速）做异常栈/关键字快速定位；模型读全文大文件必须分页且有字节上限
 
 **测试要求**：
@@ -441,7 +441,7 @@ pnpm exec vitest run packages/domain-client-log
 ### [M4-VWR-02] Mission Control 的 MR / CI / Findings Luau 纯视图模块
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `tern-plugin` · 里程碑内波次 `W2` · 全局最早波次 `W12`
-- **包**：`@wb/tern-plugin`
+- **包**：`@workstation/tern-plugin`
 - **依赖**：`M4-CON-01`, `M2-PLG-01`, `M4-VWR-01`
 - **文件所有权**（禁止越界修改未列出文件）：`clients/tern-plugin/mr/model-mr.luau`, `clients/tern-plugin/mr/views-mr.luau`, `clients/tern-plugin/mr/actions-mr.luau`, `clients/tern-plugin/tests/mr_spec.luau`
 
@@ -476,7 +476,7 @@ node clients/tern-plugin/scripts/verify.mjs --unit tests/mr_spec.luau
 ### [M4-CIR-01] GitLab CI 跟踪器：精确 `headSha` 过滤、状态归一化与 trace 尾部提取
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `forge-ci` · 里程碑内波次 `W3` · 全局最早波次 `W7`
-- **包**：`@wb/forge-gitlab`
+- **包**：`@workstation/forge-gitlab`
 - **依赖**：`M4-GLB-02`, `M0-NAT-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/forge-gitlab/src/ci-normalize.ts`, `packages/forge-gitlab/src/ci-watch.ts`, `packages/forge-gitlab/test/ci-watch.test.ts`
 
@@ -510,7 +510,7 @@ pnpm exec vitest run packages/forge-gitlab/test/ci-watch.test.ts
 ### [M4-GLB-03] 完整本地 Git MR Diff（防 `too_large` 截断）与凭证不落盘的安全 Fetch
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `forge-gitlab` · 里程碑内波次 `W3` · 全局最早波次 `W7`
-- **包**：`@wb/forge-gitlab`
+- **包**：`@workstation/forge-gitlab`
 - **依赖**：`M4-GLB-02`, `M0-WSM-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/forge-gitlab/src/mr-diff.ts`, `packages/forge-gitlab/src/secure-fetch.ts`, `packages/forge-gitlab/src/diff-slicer.ts`, `packages/forge-gitlab/test/mr-diff.test.ts`
 
@@ -545,7 +545,7 @@ pnpm exec vitest run packages/forge-gitlab/test/mr-diff.test.ts
 ### [M4-GLB-04] GitLab 幂等写入、Discussions 位置映射与 `GitLabProvider` 组装
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `integration` · 工作流 `forge-gitlab` · 里程碑内波次 `W4` · 全局最早波次 `W8`
-- **包**：`@wb/forge-gitlab`
+- **包**：`@workstation/forge-gitlab`
 - **依赖**：`M4-GLB-03`, `M4-FOR-01`, `M2-POL-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/forge-gitlab/src/discussions.ts`, `packages/forge-gitlab/src/mr-write.ts`, `packages/forge-gitlab/src/uploads.ts`, `packages/forge-gitlab/src/comment-marker.ts`, `packages/forge-gitlab/src/provider.ts`, `packages/forge-gitlab/test/mr-write.test.ts`, `packages/forge-gitlab/test/discussions.test.ts`
 
@@ -579,7 +579,7 @@ pnpm exec vitest run packages/forge-gitlab/test/mr-write.test.ts packages/forge-
 
 **子交付检查点（L 任务必须逐个落地验证）**：
 - [ ] MR 创建查重（按 project+source_branch+opened）与 push 前 `ls-remote` 快进检查（force-with-lease 仅限显式策略与精确期望 SHA）
-- [ ] 单条“Workbench 验证报告”评论 upsert（按隐藏 marker 查找已有 note 更新而非新发刷屏）与 GitLab uploads 截图上传（`--form`）
+- [ ] 单条“Workstation 验证报告”评论 upsert（按隐藏 marker 查找已有 note 更新而非新发刷屏）与 GitLab uploads 截图上传（`--form`）
 - [ ] `GitLabProvider` 实现 `ForgeProvider`（注册进 `forge-core` 由集成任务接线），discussion 行位置严格校验 `position.head_sha`
 
 ## 波次 W5（本波次可并行任务数：2）
@@ -587,7 +587,7 @@ pnpm exec vitest run packages/forge-gitlab/test/mr-write.test.ts packages/forge-
 ### [M4-CHS-01] 跨仓变更集 `ChangeSet` 与多 GitLab Draft MR 联动交付、聚合 CI 门禁
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `unit` · 工作流 `gitlab-changeset` · 里程碑内波次 `W5` · 全局最早波次 `W11`
-- **包**：`@wb/workflow`, `@wb/forge-gitlab`
+- **包**：`@workstation/workflow`, `@workstation/forge-gitlab`
 - **依赖**：`M4-GLB-04`, `M4-CIW-01`, `M3-WSM-01`, `M0-WSM-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workflow/src/multi/changeset.ts`, `packages/workflow/src/multi/multi-repo-delivery.ts`, `packages/forge-gitlab/src/changeset-linker.ts`, `packages/workflow/test/multi-repo-changeset.test.ts`
 
@@ -599,8 +599,8 @@ pnpm exec vitest run packages/forge-gitlab/test/mr-write.test.ts packages/forge-
 
 **Interface / 不变量**：
 - `buildChangeSetFromWorkspace({ taskId, workspaceSet, gitlabProjectsByRepo }): Promise<ChangeSet>`：对每个 `BoundRepo` 比较 `baseSha` 与当前提交/tree 或 `hasChanges`：无代码变更的仓 `hasChanges=false`（不进 MR 列表）；有变更的仓写入 `changesets` 与 `changeset_mrs`（`UNIQUE(changeset_id, repo_id)` 防重复行）
-- `deliverChangeSet({ changeset, adapters }): Promise<ChangeSet>`：对 `hasChanges=true` 的每个仓：① 在该仓隔离目录内生成 commit（分支统一 `wb/<changeset.branchSlug>`）② 调用 ForgeProvider 的安全 push（ls-remote 快进检查，禁无 lease force）③ `createOrUpdateDraftMr` 幂等创建/更新 Draft MR（复用 M4-GLB-04 先查后写）④ 把单仓验证证据上传/写入报告并回写 `changeset_mrs` 的 `mr_iid/mr_url/head_sha`
-- `renderChangesetLinksMarkdown(changeset, currentRepoId): string`（`changeset-linker.ts`）：生成包含隐藏 HTML marker `<!-- wb-changeset:<changesetId> -->` 的“跨仓关联变更集”Markdown 表（列出所有兄弟 MR 链接、所属 repo、head 短 sha、当前 CI 状态与建议合并顺序 `mergeOrder`），通过 `upsertSectionInDescription(existingDesc, sectionMarkdown)` 幂等替换已有 marker 段（不影响用户手写描述正文，也不产生第二条链接段）
+- `deliverChangeSet({ changeset, adapters }): Promise<ChangeSet>`：对 `hasChanges=true` 的每个仓：① 在该仓隔离目录内生成 commit（分支统一 `workstation/<changeset.branchSlug>`）② 调用 ForgeProvider 的安全 push（ls-remote 快进检查，禁无 lease force）③ `createOrUpdateDraftMr` 幂等创建/更新 Draft MR（复用 M4-GLB-04 先查后写）④ 把单仓验证证据上传/写入报告并回写 `changeset_mrs` 的 `mr_iid/mr_url/head_sha`
+- `renderChangesetLinksMarkdown(changeset, currentRepoId): string`（`changeset-linker.ts`）：生成包含隐藏 HTML marker `<!-- workstation-changeset:<changesetId> -->` 的“跨仓关联变更集”Markdown 表（列出所有兄弟 MR 链接、所属 repo、head 短 sha、当前 CI 状态与建议合并顺序 `mergeOrder`），通过 `upsertSectionInDescription(existingDesc, sectionMarkdown)` 幂等替换已有 marker 段（不影响用户手写描述正文，也不产生第二条链接段）
 - 跨仓交付工作流扩展 `buildMultiRepoDeliveryPlan({ baseIr, changesetPolicy }): WorkflowGraphIRFragment`：节点为 `commit_and_push_each_changed_repo → upsert_mrs_and_link_matrix → aggregate_wait_ci (按各 MR 当前 headSha 跟踪 pipeline，maxLoops 对应首次+≤3轮代码修复) → ready_to_merge_changeset_report`
 - CI 聚合与定向自修判定纯函数 `evaluateChangeSetCi({ items, mrFreshShaByRepo }): { verdict: "all_green" | "code_failed" | "infra_failed" | "waiting" | "superseded", failedRepoIds, supersededRepoIds }`：任一 MR 的 `head_sha` 与 MR 当前远端 `sha` 不一致标 `superseded` 必须等新 pipeline；只有全部 MR 的最新 head pipeline 都绿才是 `all_green`；某仓 code 失败时修复循环只产出针对 `failedRepoIds` 的修复指令，push 后只更新这些仓的 `head_sha` 与链接矩阵里的 head 显示，其余已绿仓不重新构建
 
@@ -631,29 +631,29 @@ node scripts/check-import-boundaries.mjs
 - [ ] 不修改两个包的 package.json
 
 **子交付检查点（L 任务必须逐个落地验证）**：
-- [ ] ChangeSet 账本与按仓差异交付：只为有改动的仓创建 commit/push 统一 `wb/<slug>` 分支并幂等 upsert Draft MR，无改动仓不建空 MR，写入 changesets / changeset_mrs 表
+- [ ] ChangeSet 账本与按仓差异交付：只为有改动的仓创建 commit/push 统一 `workstation/<slug>` 分支并幂等 upsert Draft MR，无改动仓不建空 MR，写入 changesets / changeset_mrs 表
 - [ ] 跨仓 MR 链接矩阵幂等写入各 MR 描述（隐藏 marker upsert），标明合并顺序建议与关联仓状态
 - [ ] 聚合 CI 门禁与精准自修：按每个 MR 的精确 headSha 聚合跟踪，哪个仓红只修哪个仓、只重推该仓新 headSha，未变仓绿 CI 保持有效不重跑；≤3 轮上限后不自动 merge
 
 ### [M4-DMN-01] M4 接线：GitLab Provider、交付工作流、Tern MR 面板与 Capability/Domain 包注册
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `integration` · 工作流 `daemon` · 里程碑内波次 `W5` · 全局最早波次 `W16`
-- **包**：`@wb/workbenchd`, `@wb/wb`, `@wb/tern-plugin`
+- **包**：`@workstation/workstationd`, `@workstation/workstation`, `@workstation/tern-plugin`
 - **依赖**：`M4-GLB-04`, `M4-FOR-01`, `M4-CIR-01`, `M4-CIW-01`, `M4-VWR-01`, `M4-VWR-02`, `M4-VWR-03`, `M4-CAP-01`, `M4-CAP-02`, `M4-DOM-01`, `M4-DOM-02`, `M3-DMN-01`, `M2-PLG-04`, `M2-PLG-05`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/control/registry.ts`, `apps/workbenchd/package.json`, `apps/workbenchd/src/composition.ts`, `apps/workbenchd/src/composition-m4.ts`, `apps/workbenchd/src/adapters/gitlab-delivery-port.ts`, `apps/workbenchd/src/adapters/ci-watch-port.ts`, `apps/workbenchd/src/routes/forge.ts`, `apps/workbenchd/src/routes/capabilities.ts`, `apps/wb/package.json`, `apps/wb/src/commands/mr.ts`, `apps/wb/src/commands/pack.ts`, `clients/tern-plugin/host.luau`, `clients/tern-plugin/ui.luau`, `clients/tern-plugin/window.luau`, `apps/workbenchd/test/m4-routes.test.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/control/registry.ts`, `apps/workstationd/package.json`, `apps/workstationd/src/composition.ts`, `apps/workstationd/src/composition-m4.ts`, `apps/workstationd/src/adapters/gitlab-delivery-port.ts`, `apps/workstationd/src/adapters/ci-watch-port.ts`, `apps/workstationd/src/routes/forge.ts`, `apps/workstationd/src/routes/capabilities.ts`, `apps/workstation/package.json`, `apps/workstation/src/commands/mr.ts`, `apps/workstation/src/commands/pack.ts`, `clients/tern-plugin/host.luau`, `clients/tern-plugin/ui.luau`, `clients/tern-plugin/window.luau`, `apps/workstationd/test/m4-routes.test.ts`
 
 **目标与范围**：将 M4 各并行产出的独立模块统一接入现有系统，完成默认“到 GitLab MR + CI 绿”的产品级闭环。
 
 **Interface / 不变量**：
 - `gitlab-delivery-port.ts` 将 `GitLabDeliveryPort` 的方法映射到 `WorkspaceManager`（treeHash 核对/commit）、PolicyEngine A3/A4 判定、`GitLabProvider` 写方法与 `CiPoller`（作为持久 `wait_event` 输入源）
-- `wb_outcome_report` 回调同时路由给 WorkflowExecutor（M3 已建基础回调槽，本任务扩展分发器支持 CI 修复阶段 outcome）
+- `workstation_outcome_report` 回调同时路由给 WorkflowExecutor（M3 已建基础回调槽，本任务扩展分发器支持 CI 修复阶段 outcome）
 - 插件 `host.luau` 扩展 `mission` model 支持 `activeTab == 'mr'`，`window.luau` 在收到 MR findings/discussions 更新时调用 `m4_mr_review.luau`
 
 **实施步骤**：
-1. 更新 `apps/workbenchd/package.json` 加入 `forge-gitlab`、`forge-core`、`capability-host`、两个 domain pack 和 `viewer-tern` 依赖并 `pnpm install` 更新 lockfile（import 使用预声明公共子路径：domain packs 分别经 `@wb/domain-client-scheme/pack` 与 `@wb/domain-client-log/pack` 导入其 `pack` 导出对象，forge-core 工具经 `@wb/forge-core/register` 导入注册函数，viewer-tern 经 `@wb/viewer-tern/map-viewer` 导入映射函数，禁止深链未导出路径）
+1. 更新 `apps/workstationd/package.json` 加入 `forge-gitlab`、`forge-core`、`capability-host`、两个 domain pack 和 `viewer-tern` 依赖并 `pnpm install` 更新 lockfile（import 使用预声明公共子路径：domain packs 分别经 `@workstation/domain-client-scheme/pack` 与 `@workstation/domain-client-log/pack` 导入其 `pack` 导出对象，forge-core 工具经 `@workstation/forge-core/register` 导入注册函数，viewer-tern 经 `@workstation/viewer-tern/map-viewer` 导入映射函数，禁止深链未导出路径）
 2. 实现 `routes/forge.ts`（`control/forge.ts` 契约方法）与 `routes/capabilities.ts` 并注册进 `control/registry.ts`
 3. 在 `host.luau`/`ui.luau` 中 require M4 MR 模块并合并 model（保留其他 tab 的 key 与状态），在 `window.luau` 挂载 MR review 事件处理
-4. 实现 `wb mr view/diff/checks` 和 `wb pack list/enable/disable` CLI（只调 Control API）
+4. 实现 `workstation mr view/diff/checks` 和 `workstation pack list/enable/disable` CLI（只调 Control API）
 
 **测试要求**：
 - 通过 UDS RPC 调用 `mr.listDiff` 在 fake provider 下返回 ViewerModel 兼容结构
@@ -663,7 +663,7 @@ node scripts/check-import-boundaries.mjs
 **验证命令**：
 
 ```bash
-pnpm exec vitest run apps/workbenchd/test/m4-routes.test.ts
+pnpm exec vitest run apps/workstationd/test/m4-routes.test.ts
 node clients/tern-plugin/scripts/verify.mjs --mode typecheck
 pnpm install --frozen-lockfile
 ```
@@ -681,16 +681,16 @@ pnpm install --frozen-lockfile
 ### [M4-E2E-01] GitLab 沙箱仓库全流程验收与 Tern 原生 MR Diff 批注体验验证
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `external-sandbox` · 工作流 `test-e2e` · 里程碑内波次 `W6` · 全局最早波次 `W17`
-- **包**：`@wb/wb`
+- **包**：`@workstation/workstation`
 - **依赖**：`M4-DMN-01`, `M4-EVL-01`
 - **文件所有权**（禁止越界修改未列出文件）：`test-e2e/m4/**`, `docs/qa/m4-acceptance.md`
-- **外部环境保护**：默认 verify 只跑本地假 GitLab（完全离线）。真实沙箱脚本必须显式 `WB_GITLAB_SANDBOX=1` 加 `--execute-sandbox`，仅操作用户预先指定的测试 namespace 下以 `wb-sandbox/` 为前缀的临时分支与 Draft MR，绝不 merge、绝不 push 非测试分支。
+- **外部环境保护**：默认 verify 只跑本地假 GitLab（完全离线）。真实沙箱脚本必须显式 `WORKSTATION_GITLAB_SANDBOX=1` 加 `--execute-sandbox`，仅操作用户预先指定的测试 namespace 下以 `workstation-sandbox/` 为前缀的临时分支与 Draft MR，绝不 merge、绝不 push 非测试分支。
 
 **目标与范围**：分层验证 M4 的 GitLab MR + CI 绿闭环：日常 CI 零外部写入可重复验证，真实 GitLab 沙箱有严格环境保护。
 
 **Interface / 不变量**：
 - `node test-e2e/m4/run-offline.mjs`：只跑本地假 GitLab server + 本地临时 git repos + fake agent 的全链路（无需 token 和网络）
-- `node test-e2e/m4/run-sandbox.mjs`：真实外部 GitLab 测试脚本，要求 env `WB_GITLAB_SANDBOX=1`、`WB_GITLAB_SANDBOX_HOST`、`WB_GITLAB_SANDBOX_NAMESPACE`（必须在用户指定的测试 group 下）与 `glab` 对应 host 已登录
+- `node test-e2e/m4/run-sandbox.mjs`：真实外部 GitLab 测试脚本，要求 env `WORKSTATION_GITLAB_SANDBOX=1`、`WORKSTATION_GITLAB_SANDBOX_HOST`、`WORKSTATION_GITLAB_SANDBOX_NAMESPACE`（必须在用户指定的测试 group 下）与 `glab` 对应 host 已登录
 
 **实施步骤**：
 1. 实现本地假 GitLab REST 服务器（Node http，支持状态化 MR/pipelines/jobs/notes/uploads，支持脚本控制第 N 次 pipeline 先失败后成功），并让 GlabRunner 通过 `--hostname` 指向它（自签/localhost 配置按 glab 环境变量支持方式注入测试 endpoint，若 glab 强制 HTTPS 则在本地起带临时 CA 的 HTTPS 并通过 `SSL_CERT_FILE` 注入信任，不用 `GLAB_INSECURE` 跳过生产校验）
@@ -710,7 +710,7 @@ node test-e2e/m4/run-offline.mjs
 
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] `node test-e2e/m4/run-offline.mjs` 不需要任何真实 GitLab token 即可在 CI 跑过
-- [ ] 沙箱脚本具备双重确认保护（必须同时提供 env 开关与 `--execute-sandbox` flag，分支名强制以 `wb-sandbox/` 开头，合并动作代码级禁用）
+- [ ] 沙箱脚本具备双重确认保护（必须同时提供 env 开关与 `--execute-sandbox` flag，分支名强制以 `workstation-sandbox/` 开头，合并动作代码级禁用）
 
 **子交付检查点（L 任务必须逐个落地验证）**：
 - [ ] 离线层（默认 `verify`）：本地假 GitLab REST HTTP server（覆盖 MR CRUD、uploads multipart、pipelines/jobs、trace 下载、discussions）配合真实 git 仓库跑通交付全流程自动化测试

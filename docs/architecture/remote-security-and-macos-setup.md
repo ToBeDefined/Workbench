@@ -7,7 +7,7 @@
 
 ## 1. 威胁模型与分层防线
 
-Workbench 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS）连接到 `wb-server`**，执行查看任务、发起任务、审批 Gate 等操作。需要抵御：
+Workstation 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS）连接到 `workstation-server`**，执行查看任务、发起任务、审批 Gate 等操作。需要抵御：
 
 1. 网络嗅探与中间人篡改（明文传输泄露 token / 代码 / 命令）。
 2. 凭证泄露后的重放与跨设备盗用（抓到 token 后在别的机器用）。
@@ -23,7 +23,7 @@ Workbench 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS）
 
 ### 2.1 网络暴露最小化与 Fail-Closed 启动（`server.rs`、`main.rs`）
 
-- **默认零 TCP 端口**：不带 `--wss-bind` 启动时，`wb-server` 只监听 Unix Domain Socket，本机网络外部无法建立任何 TCP 连接。
+- **默认零 TCP 端口**：不带 `--wss-bind` 启动时，`workstation-server` 只监听 Unix Domain Socket，本机网络外部无法建立任何 TCP 连接。
 - **本地 socket 权限收紧**：启动时强制 `home` 目录权限为 `0700`、UDS socket 文件权限为 `0600`（仅本机同用户可连接）。
 - **非 loopback 监听三重硬条件**（任一不满足立即报错拒绝启动，集成测试覆盖）：
   1. 必须同时配置 `--tls-cert`（PEM 证书链）与 `--tls-key`（PEM 私钥），由 `rustls`（`ring` 加密提供器）终止 TLS（TLS 1.2/1.3）。
@@ -45,7 +45,7 @@ Workbench 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS）
 ### 2.3 远程连接强制首消息鉴权与桥接调用隔离
 
 - WS HTTP Upgrade 完成后连接处于 `pending-auth`（`authed_ok = false`）状态，**除 `auth.login` / `auth.dpopLogin` 外的任何消息**（包括 `bridge.ping`、`bridge.subscribe`）一律回 `UNAUTHENTICATED` 并忽略。
-- `bridge.subscribe` / 快照 `snapshotMethod` 内部转发一律传入调用者的真实 `ConnAuth`（真实 scopes 与 `full`），杜绝借内部桥通道提权。本轮已修复旧实现中内部合成 `full=true` 身份的越权漏洞，并新增回归测试覆盖 6 种桥接滥用向量（`workbench.launch`、`pool.import`、`auth.createToken`、越权 `snapshotMethod`、包装 `live.subscribe`、`thread.switchDriver`）。
+- `bridge.subscribe` / 快照 `snapshotMethod` 内部转发一律传入调用者的真实 `ConnAuth`（真实 scopes 与 `full`），杜绝借内部桥通道提权。本轮已修复旧实现中内部合成 `full=true` 身份的越权漏洞，并新增回归测试覆盖 6 种桥接滥用向量（`workstation.launch`、`pool.import`、`auth.createToken`、越权 `snapshotMethod`、包装 `live.subscribe`、`thread.switchDriver`）。
 - 通用原生 `.subscribe` 直连接口（`events.subscribe` 等不经桥接的）当前仅允许本地 `full` 连接直接调用；远程统一走受 scope 约束的 `bridge.subscribe`。
 - 订阅事件要求 `local:read` 读权限；每连接独立订阅表，`unsubscribe` 只能清理自己的订阅项，无法影响其他连接。
 
@@ -57,7 +57,7 @@ Workbench 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS）
   - 验证 DPoP JWT 的 Ed25519 签名，并验证 proof 中 `jwk` 的 thumbprint **等于 token 绑定的 thumbprint**——攻击者即使偷到 token 字符串，没有持有对应私钥的设备也无法登录。
 - `dpop_verify` 强制校验项（`auth.rs`）：
   - 三段式格式、Header `alg == "EdDSA"` 且 `typ == "dpop+jwt"`。
-  - `htu` 一致性：对比 JWT payload 中的 `htu` 与请求参数 `htu`（`auth.login` 参数，默认 `"/ws"`）经 `normalize_htu` 规范化后的值（完整 URL 会归一协议并抽取路径部分为 `http://localhost<path>`，相对路径如 `"/ws"` 原样保留），以及 `htm` 匹配 `"WS"`。**注意当前比对的是客户端两处传值的一致性而非服务端独立配置的外部 URL 常量**，因此客户端只需保证 proof payload 的 `htu` 与 `params.htu` 传同一个字符串（推荐固定用 `"/ws"`），安全性核心由 token 绑定的公钥指纹（jkt）+ Ed25519 签名 + `jti` 防重放 + `iat` 窗口提供。
+  - `htu` 一致性：对比 JWT payload 中的 `htu` 与请求参数 `htu`（`auth.login` 参数，默认 `"/workstation"`）经 `normalize_htu` 规范化后的值（完整 URL 会归一协议并抽取路径部分为 `http://localhost<path>`，相对路径如 `"/workstation"` 原样保留），以及 `htm` 匹配 `"WS"`。**注意当前比对的是客户端两处传值的一致性而非服务端独立配置的外部 URL 常量**，因此客户端只需保证 proof payload 的 `htu` 与 `params.htu` 传同一个字符串（推荐固定用 `"/workstation"`），安全性核心由 token 绑定的公钥指纹（jkt）+ Ed25519 签名 + `jti` 防重放 + `iat` 窗口提供。
   - **`iat` 时间窗口**：`now - iat` 绝对值不得超过 **120 秒**（允许合理客户端时钟漂移，拒绝过期旧 proof）。
   - **`jti` 防重放**：`jti` 插入 SQLite `dpop_jti` 表（`INSERT OR IGNORE` 原子判重），**同一个 `jti` 第二次出现立即拒绝**（跨连接、跨进程重启都有效，因为落盘在 SQLite）。`dpop_jti` 每 30 秒清理 10 分钟前的旧记录（窗口 10 分钟远大于 120 秒容差，表大小有界）。
 
@@ -94,21 +94,21 @@ Workbench 的远程能力指：**非本机进程通过 TCP WebSocket（WS/WSS）
 
 ## 3. 如实声明的当前边界与未实现项（重要）
 
-以下能力在历史设计文档（如 C1–C12 蓝图）中讨论过，但**当前纯 Rust `wb-server` 尚未实现或刻意不做**，部署远程暴露时必须知晓并据此组网：
+以下能力在历史设计文档（如 C1–C12 蓝图）中讨论过，但**当前纯 Rust `workstation-server` 尚未实现或刻意不做**，部署远程暴露时必须知晓并据此组网：
 
 1. **Passkey / WebAuthn 硬件断言尚未接入**：当前远程 `step-up` 使用 **RFC 6238 TOTP**（App 验证码）与本地 UDS 确认，尚未集成 WebAuthn CTAP2 硬件密钥/ Touch ID 断言验证。如果需要抗钓鱼更强的硬件绑定，下一阶段可将 WebAuthn 断言验证加在 `auth.stepUp` 中。
 2. **未实现 OAuth2 授权服务器与 Account 级多租户 BOLA 行级隔离**：当前 `auth_tokens` 的 scope 是能力级（`task:read`、`task:submit` 等），**没有按 principal 隔离「只能看自己的任务」这一行级 ACL**——持有 `task:read` 的远程 token 可以看到 Server 上所有任务的元数据与事件。**因此远程 token 只应发给互信的个人设备/协作者，不要作为多租户 SaaS 公开分发。** 如需团队多租户隔离，需要在 `tasks` / `events` 查询上加 `principal_id` 过滤层。
-3. **无公网中继 / 打洞 / 内网穿透自带服务**：`wb-server` 只负责直接监听 TLS WSS 端口。**不要直接把裸端口暴露到公网**：建议在受控内网、Tailscale/WireGuard 加密专网内使用，或前置一层已验证的反向代理（Nginx/Caddy/Envoy，负责公网 TLS 证书与限流，再转发到本机 `--wss-bind 127.0.0.1:<port>`）。使用前置反代时，将 Server 以 loopback 明文模式启动需显式 `--allow-plain-ws`（或给 Server 直接配证书走 TLS）。
+3. **无公网中继 / 打洞 / 内网穿透自带服务**：`workstation-server` 只负责直接监听 TLS WSS 端口。**不要直接把裸端口暴露到公网**：建议在受控内网、Tailscale/WireGuard 加密专网内使用，或前置一层已验证的反向代理（Nginx/Caddy/Envoy，负责公网 TLS 证书与限流，再转发到本机 `--wss-bind 127.0.0.1:<port>`）。使用前置反代时，将 Server 以 loopback 明文模式启动需显式 `--allow-plain-ws`（或给 Server 直接配证书走 TLS）。
 4. **`iat` 时钟同步依赖**：DPoP `iat` 允许 ±120s 漂移，远程客户端设备应保持 NTP 自动校时，否则时间偏差超 2 分钟会登录失败。
-5. **DPoP HTTP 方法与 URI 绑定说明**：WS 长连接鉴权在首条 `auth.login` 消息中完成（非 HTTP Authorization Header 每个请求独立验签），因此 `htm` 校验固定为 `"WS"`，`htu` 默认对 `/ws` 路径规范化校验（客户端登录时传 `htu: "/ws"`，与 Server 期望一致）。连接建立后的每条 RPC 依靠 WS 会话本身与已登录 `scopes` 鉴权；若底层使用反向代理 terminating TLS 后又转发明文 WS，反代与 Server 之间的 loopback 跳段应限制在本机。
-6. **远程订阅与重连**：远程 `full = false` 连接目前用 `bridge.subscribe` 获取事件与快照；易失性流式 token topic（`task_stream:*`）主要面向本地 `full` 连接实时展示（远程断线后依靠 SQLite 持久化事件游标 `afterSeq` 补齐结果）。`sweep_storage` 清理旧事件后，持有极老 `afterSeq` 的离线客户端应重新拉快照（调用 `workbench.mission` / `task.list`）再追增量。
+5. **DPoP HTTP 方法与 URI 绑定说明**：WS 长连接鉴权在首条 `auth.login` 消息中完成（非 HTTP Authorization Header 每个请求独立验签），因此 `htm` 校验固定为 `"WS"`，`htu` 默认对 `/workstation` 路径规范化校验（客户端登录时传 `htu: "/workstation"`，与 Server 期望一致）。连接建立后的每条 RPC 依靠 WS 会话本身与已登录 `scopes` 鉴权；若底层使用反向代理 terminating TLS 后又转发明文 WS，反代与 Server 之间的 loopback 跳段应限制在本机。
+6. **远程订阅与重连**：远程 `full = false` 连接目前用 `bridge.subscribe` 获取事件与快照；易失性流式 token topic（`task_stream:*`）主要面向本地 `full` 连接实时展示（远程断线后依靠 SQLite 持久化事件游标 `afterSeq` 补齐结果）。`sweep_storage` 清理旧事件后，持有极老 `afterSeq` 的离线客户端应重新拉快照（调用 `workstation.mission` / `task.list`）再追增量。
 7. **故意不提供的能力**：无自动合并 MR 接口、无远程 token 自签发、无绕过策略层的 `eval` 任意命令直执行接口（`tools.exec` 只是策略风险分析别名，不执行命令）。
 
 ---
 
 ## 4. 本机 macOS 安装与运行手册（由用户自行执行）
 
-> **状态更新（2026-12-30）**：用户在随后指令中明确要求「哪个方式更好？你自行决定，然后进行测试和验证能力」，已据此正式执行方式 A 安装并在真机完成非弹窗验证（launchd 常驻、`--self-test`、Tern 插件 `ready`、`wb-omp` ACP 链路、`SIGKILL` 崩溃自愈）。脚本仍保留给用户复用/重装，日常不需要重复运行。全程没有主动弹出 GUI 窗口或操作用户屏幕。  
+> **状态更新（2026-12-30）**：用户在随后指令中明确要求「哪个方式更好？你自行决定，然后进行测试和验证能力」，已据此正式执行方式 A 安装并在真机完成非弹窗验证（launchd 常驻、`--self-test`、Tern 插件 `ready`、`workstation-omp` ACP 链路、`SIGKILL` 崩溃自愈）。脚本仍保留给用户复用/重装，日常不需要重复运行。全程没有主动弹出 GUI 窗口或操作用户屏幕。  
 > 安装脚本与手动运行都**零付费模型调用验证逻辑除外**——真实任务一旦用真实 `omp` 跑起来，会消耗你自己 `omp` 账号的模型额度。
 
 ### 方式 A（推荐长期使用）：一键安装为常驻后台 + 原生 App + Tern 联动
@@ -121,67 +121,67 @@ bash scripts/install-local.sh
 
 这个脚本会做什么（全部明确可见，脚本内含 `set -euo pipefail`）：
 
-1. **构建 release 版 Rust 二进制**并安装到 `~/.workbench/bin/`（目录 `chmod 700`）：
-   - `wb-server`（常驻内核与 Server）
-   - `wb`（Rust CLI）
-   - `wb-stdio-bridge`（Tern Luau 插件用的原生 UDS 管道）
-2. **构建纯原生 NSH（Native Shell 纯 Rust）桌面 App**并复制到 `~/Applications/Workbench.app`（单 Rust 原生可执行文件，零 WebView/零 QuickJS，做 ad-hoc codesign；内含 `Info.plist` 声明 `workbench://` URL Scheme）。
+1. **构建 release 版 Rust 二进制**并安装到 `~/.workstation/bin/`（目录 `chmod 700`）：
+   - `workstation-server`（常驻内核与 Server）
+   - `workstation`（Rust CLI）
+   - `workstation-stdio-bridge`（Tern Luau 插件用的原生 UDS 管道）
+2. **构建纯原生 NSH（Native Shell 纯 Rust）桌面 App**并复制到 `~/Applications/Workstation.app`（单 Rust 原生可执行文件，零 WebView/零 QuickJS，做 ad-hoc codesign；内含 `Info.plist` 声明 `workstation://` URL Scheme）。
 3. **配置 Tern 插件连接（先自动备份/保留原配置）**：
-   - 写入 `~/Library/Application Support/Tern/plugin-data/workbench/kv.json` 的 `localBridge` 字段（原有 JSON 字段保留）：指向 `~/.workbench/wb.sock` 和 `~/.workbench/bin/wb-stdio-bridge`（文件权限 `0600`）。
-4. **配置 Tern 原生 ACP 聊天 agent（先备份 `settings.json` 到 `~/.workbench/backups/`）**：
+   - 写入 `~/Library/Application Support/Tern/plugin-data/workstation/kv.json` 的 `localBridge` 字段（原有 JSON 字段保留）：指向 `~/.workstation/workstation.sock` 和 `~/.workstation/bin/workstation-stdio-bridge`（文件权限 `0600`）。
+4. **配置 Tern 原生 ACP 聊天 agent（先备份 `settings.json` 到 `~/.workstation/backups/`）**：
    - 对照 Tern 源码 `app/tern/src/settings/agents.rs` 的真实格式，在 `~/Library/Application Support/Tern/settings.json` 的 `agents.custom` 数组中写入或更新：
      ```json
      {
-       "id": "wb-omp",
-       "name": "Workbench (Rust Server native bridge)",
-       "command": "/Users/<you>/.workbench/bin/wb-server",
-       "args": ["acp-stdio", "--socket", "/Users/<you>/.workbench/wb.sock"]
+       "id": "workstation-omp",
+       "name": "Workstation (Rust Server native bridge)",
+       "command": "/Users/<you>/.workstation/bin/workstation-server",
+       "args": ["acp-stdio", "--socket", "/Users/<you>/.workstation/workstation.sock"]
      }
      ```
      （`id` 为小写字母+连字符、非内置保留名，符合 Tern `CustomAgent` 校验；`env` 有 `serde(default)` 可省略。）
-   - 尝试执行 `tern plugin reload workbench` 热重载插件（若 Tern 未运行则忽略）。
+   - 尝试执行 `tern plugin reload workstation` 热重载插件（若 Tern 未运行则忽略）。
 5. **注册 launchd 后台常驻**：
-   - 写入 `~/Library/LaunchAgents/dev.workbench.server.plist`（`RunAtLoad=true`、`KeepAlive=true`、标准错误日志输出到 `~/.workbench/server.log`）。
-   - 立即通过 `launchctl bootstrap gui/$(id -u)` 启动，并等待 `~/.workbench/wb.sock` 出现。
+   - 写入 `~/Library/LaunchAgents/dev.workstation.server.plist`（`RunAtLoad=true`、`KeepAlive=true`、标准错误日志输出到 `~/.workstation/server.log`）。
+   - 立即通过 `launchctl bootstrap gui/$(id -u)` 启动，并等待 `~/.workstation/workstation.sock` 出现。
 
 安装完成后：
 
-- **打开原生桌面 App**：在 Finder 打开 `~/Applications/Workbench.app`，或 Spotlight 搜索 `Workbench`。它会自动连接默认 `~/.workbench/wb.sock`（也可用环境变量 `WORKBENCH_CORE_SOCKET` 指定其他 socket）。
+- **打开原生桌面 App**：在 Finder 打开 `~/Applications/Workstation.app`，或 Spotlight 搜索 `Workstation`。它会自动连接默认 `~/.workstation/workstation.sock`（也可用环境变量 `WORKSTATION_CORE_SOCKET` 指定其他 socket）。
 - **在 Tern 中使用**：
-  - 打开 Workbench 插件面板（Mission Control），查看发起台、任务详情、Gate 审批（与桌面 App 看到的是同一个 Server 的实时数据）。
-  - 使用 Tern 原生 ACP 聊天体验：在终端运行 `/Applications/Tern.app/Contents/MacOS/tern acp wb-omp`（或 `command -v tern` 对应路径），或者在 Tern 的 agent 选择器中选 `Workbench (Rust Server native bridge)`。
+  - 打开 Workstation 插件面板（Mission Control），查看发起台、任务详情、Gate 审批（与桌面 App 看到的是同一个 Server 的实时数据）。
+  - 使用 Tern 原生 ACP 聊天体验：在终端运行 `/Applications/Tern.app/Contents/MacOS/tern acp workstation-omp`（或 `command -v tern` 对应路径），或者在 Tern 的 agent 选择器中选 `Workstation (Rust Server native bridge)`。
 - **CLI 检查**：
   ```bash
-  ~/.workbench/bin/wb --socket ~/.workbench/wb.sock doctor
-  ~/.workbench/bin/wb --socket ~/.workbench/wb.sock overview
+  ~/.workstation/bin/workstation --socket ~/.workstation/workstation.sock doctor
+  ~/.workstation/bin/workstation --socket ~/.workstation/workstation.sock overview
   ```
 - **卸载/停止后台**（如需）：
   ```bash
-  launchctl bootout "gui/$(id -u)/dev.workbench.server"
-  rm -f ~/Library/LaunchAgents/dev.workbench.server.plist
+  launchctl bootout "gui/$(id -u)/dev.workstation.server"
+  rm -f ~/Library/LaunchAgents/dev.workstation.server.plist
   ```
 
 ### 方式 B：不安装、临时体验（不改任何系统/Tern 配置）
 
-1. 构建并启动临时 `wb-server`（数据放在自定义临时目录，不碰 `~/.workbench`）：
+1. 构建并启动临时 `workstation-server`（数据放在自定义临时目录，不碰 `~/.workstation`）：
    ```bash
-   cargo build --manifest-path native/Cargo.toml -p wb-server --bins
-   mkdir -p /tmp/wb-demo-home
-   ./native/target/debug/wb-server serve --home /tmp/wb-demo-home --socket /tmp/wb-demo-home/wb.sock
+   cargo build --manifest-path native/Cargo.toml -p workstation-server --bins
+   mkdir -p /tmp/workstation-demo-home
+   ./native/target/debug/workstation-server serve --home /tmp/workstation-demo-home --socket /tmp/workstation-demo-home/workstation.sock
    ```
-   看到 stderr 输出 `WB_SERVER_READY {...}` 即启动成功（保持该终端开着）。
+   看到 stderr 输出 `WORKSTATION_SERVER_READY {...}` 即启动成功（保持该终端开着）。
 2. 另开一个终端构建并启动原生 App 指向这个临时 socket：
    ```bash
    bash apps/desktop/scripts/build-app.sh
-   open -na ./dist/desktop/Workbench.app --args --server-socket /tmp/wb-demo-home/wb.sock
+   open -na ./dist/desktop/Workstation.app --args --server-socket /tmp/workstation-demo-home/workstation.sock
    ```
    或者直接用编译好的原生可执行文件（不传 `--self-test` 即为正常打开窗口）：
    ```bash
-   ./dist/desktop/Workbench.app/Contents/MacOS/Workbench --server-socket /tmp/wb-demo-home/wb.sock
+   ./dist/desktop/Workstation.app/Contents/MacOS/Workstation --server-socket /tmp/workstation-demo-home/workstation.sock
    ```
-3. 不用安装 `wb-omp` 也可以在命令行用 `wb` 发起任务验证：
+3. 不用安装 `workstation-omp` 也可以在命令行用 `workstation` 发起任务验证：
    ```bash
-   ./native/target/debug/wb --socket /tmp/wb-demo-home/wb.sock launch --goal "写一个 hello.py 并验证输出" --cwd /tmp/wb-demo-home
+   ./native/target/debug/workstation --socket /tmp/workstation-demo-home/workstation.sock launch --goal "写一个 hello.py 并验证输出" --cwd /tmp/workstation-demo-home
    ```
 
 ### 方式 C：开启受控远程访问（局域网/专网，谨慎开启）
@@ -189,13 +189,13 @@ bash scripts/install-local.sh
 1. 准备 TLS 证书与私钥（例如内部 CA 签发的服务证书 `server.pem` / `server-key.pem`），准备一个 TOTP 密钥（Base32 编码后转成 hex 字节字符串，例如 20 字节随机数的 hex）配置到认证器 App。
 2. 在本机铸一个**最小权限**的远程 token（只读看板只需 `task:read`，不需要给 `task:submit`）：
    ```bash
-   # 通过本地 UDS 调用 auth.createToken（例如用 wb CLI 或一次性 rpc_pipe 客户端）
+   # 通过本地 UDS 调用 auth.createToken（例如用 workstation CLI 或一次性 rpc_pipe 客户端）
    ```
 3. 启动带 TLS 的远程监听：
    ```bash
-   ~/.workbench/bin/wb-server serve \
-     --home ~/.workbench \
-     --socket ~/.workbench/wb.sock \
+   ~/.workstation/bin/workstation-server serve \
+     --home ~/.workstation \
+     --socket ~/.workstation/workstation.sock \
      --wss-bind 0.0.0.0:9443 \
      --tls-cert /path/to/server.pem \
      --tls-key /path/to/server-key.pem \
@@ -204,7 +204,7 @@ bash scripts/install-local.sh
    未提供 `--tls-cert`/`--tls-key` 时非 `127.0.0.1` 监听会直接拒绝启动。
 4. 远程客户端连接 `wss://<主机地址>:9443/` 后首条发送：
    ```json
-   {"id":"login","method":"auth.login","params":{"token":"<明文token>","dpop":"<Ed25519 DPoP JWT>","htu":"/ws"}}
+   {"id":"login","method":"auth.login","params":{"token":"<明文token>","dpop":"<Ed25519 DPoP JWT>","htu":"/workstation"}}
    ```
    之后按 scope 调用 RPC；批准 `high`/`critical` 门禁前先调 `auth.stepUp` 提交认证器上的 6 位 TOTP 码换取 5 分钟提权 token，然后**用提权 token 再发一次 `auth.login`（同一连接或新连接均可）**更新 scopes 后即可审批（含 DPoP proof 时请每次生成新的 `jti` 与当前 `iat`）。
 
@@ -214,7 +214,7 @@ bash scripts/install-local.sh
 
 - **进程退出与孤儿清理**：Server 收到关闭信号时触发 `AppState::shutdown()`：广播关闭、置所有任务 `cancel_requested`、关闭所有活动 driver（`close` 发送 abort/session/cancel 并向进程组发 `SIGTERM`）、checkpoint WAL 后关闭 SQLite。验收命令超时按进程组 `SIGKILL`，避免孙进程泄漏。
 - **背压与慢客户端隔离**：每个客户端连接的写队列由独立 writer task 消费；实时事件 forwarder 对慢连接使用 `try_send`（队列满时丢弃瞬时易失性帧而不阻塞全局广播总线），持久化事件靠客户端 `seq` 游标在重连/重同步时恢复，绝不让一个卡死的远程客户端拖慢 Agent 执行或其他客户端。
-- **编译与运行资源**：NSH 桌面 App 为单 Rust 原生可执行文件（约 27 MiB），无 JVM、无 Chromium/WebView、无 QuickJS，仅链接 AppKit/CoreText 等系统框架；`wb-server` release 二进制同为单 Rust 可执行文件，SQLite 页缓存固定 32 MiB 上限。
+- **编译与运行资源**：NSH 桌面 App 为单 Rust 原生可执行文件（约 27 MiB），无 JVM、无 Chromium/WebView、无 QuickJS，仅链接 AppKit/CoreText 等系统框架；`workstation-server` release 二进制同为单 Rust 可执行文件，SQLite 页缓存固定 32 MiB 上限。
 
 
 ### 远程 TLS 加密链路的实测补充

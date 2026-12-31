@@ -1,11 +1,11 @@
 [package]
-name = "wb-log-digest"
+name = "workstation-log-digest"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "wb_log_digest"
+name = "workstation_log_digest"
 path = "src/lib.rs"
 
 

@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
-use workbench_desktop::rpc::{RpcError, RpcTransport};
-use workbench_desktop::state::Store;
-use workbench_desktop::studio_model as sm;
-use workbench_desktop::theme;
-use workbench_desktop::views::shell::app_shell;
+use workstation_desktop::rpc::{RpcError, RpcTransport};
+use workstation_desktop::state::Store;
+use workstation_desktop::studio_model as sm;
+use workstation_desktop::theme;
+use workstation_desktop::views::shell::app_shell;
 
 struct MockStudioServer {
     ts: i64,
@@ -186,7 +186,7 @@ impl MockStudioServer {
 
     fn call_inner(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         match method {
-            "workbench.overview" => Ok(json!({
+            "workstation.overview" => Ok(json!({
                 "attention": {"total": 0, "items": []},
                 "missions": [{
                     "id": INST_TID, "title": "实例工作流任务标题", "objective": "实例编排", "status": "running", "mode": "workflow",
@@ -196,7 +196,7 @@ impl MockStudioServer {
                 "openGates": [],
                 "stats": {"activeTasks": 1, "openGates": 0, "doneTasks": 0, "failedTasks": 0, "attentionCount": 0}
             })),
-            "workbench.mission" => Ok(json!({
+            "workstation.mission" => Ok(json!({
                 "task": {
                     "id": INST_TID, "title": "实例工作流任务标题", "objective": "实例编排", "status": "running", "mode": "workflow",
                     "driverKind": "omp-rpc", "autonomyProfile": "A2", "cwd": "/tmp", "effectiveCwd": "/tmp", "isolationMode": "in-place",
@@ -589,8 +589,11 @@ fn wait_text(app: &mut Headless, needle: &str, steps: usize) -> bool {
 fn start_app() -> Headless {
     unsafe {
         std::env::set_var(
-            "WORKBENCH_CORE_SOCKET",
-            format!("/tmp/wb-studio-nonexistent-{}.sock", std::process::id()),
+            "WORKSTATION_CORE_SOCKET",
+            format!(
+                "/tmp/workstation-studio-nonexistent-{}.sock",
+                std::process::id()
+            ),
         );
     }
     let mut config = EngineConfig::new(Root::of::<StudioTestRoot>());
@@ -878,7 +881,7 @@ fn studio_instance_apply_conflict_rebase_and_layout_save_preserves_graph_version
 
 #[test]
 fn studio_window_modal_owner_escape_and_timeout_and_poll_guards() {
-    use wb_desktop_core::ModalKind;
+    use workstation_desktop_core::ModalKind;
     *lock_shared() = MockStudioServer::new();
     let mut app = start_app();
 

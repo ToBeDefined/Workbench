@@ -206,7 +206,7 @@ local hostsUd = makeUd({
 local cxUd = makeUd({ hosts = hostsUd })
 
 local gotAnswer = nil
-local sendOk = windowBridge.sendToHost(cxUd, { op = "wb.mission_summary" }, function(answer, _err)
+local sendOk = windowBridge.sendToHost(cxUd, { op = "workstation.mission_summary" }, function(answer, _err)
 	gotAnswer = answer
 end, 1000)
 eq(sendOk, true, "sendToHost accepts userdata cx and userdata hosts namespace")
@@ -218,11 +218,11 @@ local launchArgv = openCockpit.buildPaneLaunchArgs({
 	entryScript = "/abs/mission-entry.js",
 	paneKind = "mission",
 	cwd = "/tmp",
-	socketPath = "/tmp/wb-test.sock",
+	socketPath = "/tmp/workstation-test.sock",
 })
 local sawSock = false
 for i, a in launchArgv do
-	if a == "--socket" and launchArgv[i + 1] == "/tmp/wb-test.sock" then
+	if a == "--socket" and launchArgv[i + 1] == "/tmp/workstation-test.sock" then
 		sawSock = true
 	end
 end

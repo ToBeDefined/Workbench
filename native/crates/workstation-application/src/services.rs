@@ -1,0 +1,430 @@
+use crate::error::AppError;
+use crate::policy::{ActorContext, GraphMutationPolicy};
+use crate::ports::{Clock, OutboxEvent, TemplateGateway, UnitOfWork};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use workstation_domain::planner::{
+    diff_workflow_specs, plan_apply_spec, plan_graph_mutation, ApplySpecOptions, PlannedMutation,
+};
+use workstation_domain::{DomainError, WorkflowSpec};
+use workstation_protocol::{ApplyGraphRequest, TemplateInput, WorkflowMutateRequest};
+
+const GRAPH_IDEM_SCOPE: &str = "workflow.graph";
+
+#[derive(Debug)]
+pub struct ApplyGraphOutcome {
+    pub result: Value,
+    pub cancel_child_task_ids: Vec<String>,
+    pub should_spawn: bool,
+}
+
+pub struct DiffGraphQuery {
+    pub task_id: Option<String>,
+    pub base_spec: Option<WorkflowSpec>,
+    pub target_spec: Option<WorkflowSpec>,
+    pub base_graph_version: Option<i64>,
+    pub target_graph_version: Option<i64>,
+}
+
+pub struct InstanceGraphAppService<U: UnitOfWork> {
+    pub uow: Arc<U>,
+    pub clock: Arc<dyn Clock>,
+}
+
+struct PlannedTx {
+    plan: PlannedMutation,
+    ops_json: Value,
+    layout: Option<Value>,
+    extra_result: Option<Value>,
+}
+
+impl<U: UnitOfWork> InstanceGraphAppService<U> {
+    pub fn new(uow: Arc<U>, clock: Arc<dyn Clock>) -> Self {
+        Self { uow, clock }
+    }
+
+    pub async fn apply_spec(
+        &self,
+        req: ApplyGraphRequest,
+        actor: &ActorContext,
+    ) -> Result<ApplyGraphOutcome, AppError> {
+        let policy = GraphMutationPolicy::for_actor(actor);
+        if req.force_locked && !policy.allow_force_locked {
+            return Err(DomainError::PolicyDenied {
+                rule: "当前调用方无权使用 forceLocked 绕过 locked 关键锚点保护".to_string(),
+            }
+            .into());
+        }
+        let opts = ApplySpecOptions {
+            reset_done_ids: req.reset_done_node_ids.clone(),
+            reset_changed_done: req.reset_changed_done,
+            force_locked: req.force_locked,
+            cancel_node_ids: req.cancel_node_ids.clone(),
+            detach_removed: req.detach_removed,
+        };
+        let target = req.spec.clone();
+        let layout = req.layout.clone();
+        let reason = req
+            .reason
+            .clone()
+            .unwrap_or_else(|| "在线编排画布应用".to_string());
+        let actor_id = req.actor.clone().unwrap_or_else(|| actor.actor_id.clone());
+        self.run_graph_tx(GraphTxArgs {
+            task_id: req.task_id,
+            expected_gv: req.expected_graph_version,
+            idem_key: req.idempotency_key,
+            actor: actor_id,
+            reason,
+            revive: req.start,
+            default_reason: "在线编排画布应用".to_string(),
+            plan_fn: Box::new(move |cur_spec, cur_rows, _cur_gv| {
+                let (plan, diff) = plan_apply_spec(cur_spec, cur_rows, &target, &opts)?;
+                let diff_summary = diff.get("summary").cloned().unwrap_or(Value::Null);
+                let ops_json = json!([{ "op": "applySpec", "summary": diff_summary }]);
+                Ok(PlannedTx {
+                    plan,
+                    ops_json,
+                    layout: layout.clone(),
+                    extra_result: Some(json!({ "diff": diff, "applied": true })),
+                })
+            }),
+        })
+        .await
+    }
+
+    pub async fn mutate(
+        &self,
+        req: WorkflowMutateRequest,
+        actor: &ActorContext,
+    ) -> Result<ApplyGraphOutcome, AppError> {
+        if req.ops.is_empty() {
+            return Err(DomainError::invalid("workflow.mutate ops 不能为空").into());
+        }
+        let reason = req.reason.clone().unwrap_or_default();
+        let actor_id = req.actor.clone().unwrap_or_else(|| actor.actor_id.clone());
+        let ops_for_plan = req.ops.clone();
+        self.run_graph_tx(GraphTxArgs {
+            task_id: req.task_id,
+            expected_gv: req.expected_graph_version,
+            idem_key: req.idempotency_key,
+            actor: actor_id,
+            reason,
+            revive: true,
+            default_reason: "".to_string(),
+            plan_fn: Box::new(move |cur_spec, cur_rows, _cur_gv| {
+                let plan = plan_graph_mutation(cur_spec, cur_rows, &ops_for_plan)?;
+                let ops_summary: Vec<Value> = ops_for_plan
+                    .iter()
+                    .map(|o| serde_json::to_value(o).unwrap_or(Value::Null))
+                    .collect();
+                Ok(PlannedTx {
+                    plan,
+                    ops_json: Value::Array(ops_summary),
+                    layout: None,
+                    extra_result: None,
+                })
+            }),
+        })
+        .await
+    }
+
+    async fn run_graph_tx(&self, args: GraphTxArgs) -> Result<ApplyGraphOutcome, AppError> {
+        let now_ms = self.clock.now_ms();
+        let scope = GRAPH_IDEM_SCOPE.to_string();
+        let idem_key = args.idem_key.filter(|s| !s.trim().is_empty());
+        let task_id = args.task_id.clone();
+        let default_reason = if args.reason.is_empty() {
+            args.default_reason.clone()
+        } else {
+            args.reason.clone()
+        };
+        let actor_s = truncate_str(&args.actor, 120);
+        let reason_s = truncate_str(&default_reason, 500);
+        let plan_fn = args.plan_fn;
+        let expected_gv = args.expected_gv;
+        let revive = args.revive;
+
+        let (result, cancel_child_ids, should_spawn, replayed) = self.uow.run(Box::new(move |tx, events| {
+            if let Some(key) = &idem_key {
+                if let Some(stored) = tx.idempotency_lookup(&scope, &task_id, key)? {
+                    let mut res: Value = serde_json::from_str(&stored).map_err(|e| AppError::infra("INTERNAL_ERROR", format!("幂等快照反序列化失败: {}", e), false))?;
+                    if !res.get("spec").map(|v| !v.is_null()).unwrap_or(false) {
+                        let (spec_js, lay_js) = tx.load_spec_and_layout(&task_id)?;
+                        res["spec"] = spec_js.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
+                        res["layout"] = lay_js.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or_else(|| json!({}));
+                    }
+                    if res.get("layout").is_none() {
+                        let (_, lay_js) = tx.load_spec_and_layout(&task_id)?;
+                        res["layout"] = lay_js.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or_else(|| json!({}));
+                    }
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert("taskId".into(), json!(task_id));
+                        obj.insert("idempotentReplay".into(), json!(true));
+                        obj.insert("parentShouldRun".into(), json!(false));
+                        obj.insert("shouldStartLoop".into(), json!(false));
+                        obj.insert("rewiredEdges".into(), json!([]));
+                        obj.entry("warnings".to_string()).or_insert_with(|| json!([]));
+                    }
+                    return Ok((res, Vec::new(), false, true));
+                }
+            }
+
+            let header = tx.task_header(&task_id)?.ok_or_else(|| DomainError::not_found("任务", &task_id))?;
+            if header.mode != "workflow" {
+                return Err(DomainError::invalid(format!("只有 mode=workflow 的任务支持动态图编辑（当前 mode={}）", header.mode)).into());
+            }
+            let cur_gv = header.graph_version;
+            if let Some(exp) = expected_gv {
+                if exp != cur_gv {
+                    return Err(DomainError::VersionConflict { expected: exp, actual: cur_gv }.into());
+                }
+            }
+
+            let (spec_js, layout_js) = tx.load_spec_and_layout(&task_id)?;
+            let mut cur_spec: WorkflowSpec = match spec_js.as_deref() {
+                Some(s) => serde_json::from_str(s).map_err(|e| AppError::infra("INTERNAL_ERROR", format!("存储的工作流定义解析失败: {}", e), false))?,
+                None => workstation_domain_builtin_spec(&header.objective),
+            };
+            cur_spec.graph_version = cur_gv;
+            let cur_rows = tx.runtime_states(&task_id)?;
+
+            let out = (plan_fn)(&cur_spec, &cur_rows, cur_gv)?;
+            workstation_domain::validate_dag_domain(&out.plan.next_spec)?;
+
+            let next_gv = cur_gv.max(1) + 1;
+            let mut next_spec = out.plan.next_spec.clone();
+            next_spec.graph_version = next_gv;
+            let layout_str_opt = out.layout.as_ref().map(|l| l.to_string());
+
+            let cur_lay: Value = layout_js.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| json!({}));
+            let lay_unchanged = match &layout_str_opt {
+                None => true,
+                Some(ls) => serde_json::from_str::<Value>(ls).ok() == Some(cur_lay.clone()),
+            };
+            let nodes_same = next_spec.nodes == cur_spec.nodes;
+            let spec_meta_same = next_spec.max_parallel == cur_spec.max_parallel && next_spec.name == cur_spec.name;
+            if nodes_same && spec_meta_same && out.plan.node_writes.is_empty()
+                && out.plan.cancel_gate_node_ids.is_empty() && out.plan.cancel_child_task_ids.is_empty()
+                && out.plan.rewired_edges.is_empty() && !out.plan.parent_should_run && lay_unchanged
+            {
+                let mut res = json!({
+                    "taskId": task_id, "graphVersion": cur_gv, "previousVersion": cur_gv,
+                    "spec": serde_json::to_value(&cur_spec).unwrap_or(Value::Null),
+                    "layout": cur_lay, "rewiredEdges": [], "warnings": out.plan.warnings,
+                    "parentShouldRun": false, "shouldStartLoop": false, "idempotentReplay": false, "noop": true, "cancelRunningNodeIds": [],
+                });
+                if let Some(Value::Object(map)) = &out.extra_result {
+                    if let Some(obj) = res.as_object_mut() {
+                        for (k, v) in map { obj.insert(k.clone(), v.clone()); }
+                    }
+                }
+                return Ok((res, Vec::new(), false, false));
+            }
+
+            let spec_json = serde_json::to_string(&next_spec).map_err(|e| AppError::infra("INTERNAL_ERROR", e.to_string(), false))?;
+            tx.save_graph_spec(&task_id, &spec_json, layout_str_opt.as_deref(), next_gv, now_ms)?;
+            tx.write_node_rows(&task_id, &out.plan.node_writes, now_ms)?;
+
+            if !out.plan.cancel_gate_node_ids.is_empty() {
+                let cancelled = tx.cancel_open_gates_for_nodes(&task_id, &out.plan.cancel_gate_node_ids, now_ms)?;
+                for gid in cancelled {
+                    events.push(OutboxEvent {
+                        task_id: Some(task_id.clone()),
+                        run_id: None,
+                        kind: "gate_cancelled".to_string(),
+                        payload: json!({ "gateId": gid, "reason": "workflow_graph_mutation" }),
+                    });
+                }
+            }
+
+            tx.prune_graph_history(&task_id, next_gv - 100, now_ms)?;
+            tx.insert_graph_version(crate::ports::GraphVersionInsert {
+                task_id: &task_id,
+                graph_version: next_gv,
+                previous_version: cur_gv,
+                spec_json: &spec_json,
+                ops_json: &out.ops_json.to_string(),
+                actor: &actor_s,
+                reason: &reason_s,
+                idem_key: idem_key.as_deref(),
+                now_ms,
+            })?;
+
+            let should_spawn = out.plan.parent_should_run && revive;
+            if should_spawn {
+                tx.revive_task_to_ready(&task_id)?;
+            } else {
+                tx.clear_waiting_gate_if_no_open_gates(&task_id)?;
+            }
+
+            let ops_arr = if out.ops_json.is_array() { out.ops_json.clone() } else { json!([out.ops_json]) };
+            let payload = json!({
+                "graphVersion": next_gv, "previousVersion": cur_gv,
+                "actor": actor_s, "reason": reason_s, "ops": ops_arr, "opsCount": ops_arr.as_array().map(|a| a.len()).unwrap_or(0),
+                "rewiredEdges": out.plan.rewired_edges, "warnings": out.plan.warnings,
+                "diffSummary": out.extra_result.as_ref().and_then(|e| e.get("diff")).and_then(|d| d.get("summary")).cloned().unwrap_or(Value::Null),
+            });
+            events.push(OutboxEvent {
+                task_id: Some(task_id.clone()),
+                run_id: None,
+                kind: "workflow_graph_mutated".to_string(),
+                payload: payload.clone(),
+            });
+
+            let effective_layout: Value = match layout_str_opt.as_deref() {
+                Some(s) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
+                None => cur_lay.clone(),
+            };
+            let mut result = json!({
+                "taskId": task_id, "graphVersion": next_gv, "previousVersion": cur_gv,
+                "spec": serde_json::to_value(&next_spec).unwrap_or(Value::Null),
+                "layout": effective_layout,
+                "rewiredEdges": out.plan.rewired_edges, "warnings": out.plan.warnings,
+                "parentShouldRun": out.plan.parent_should_run, "shouldStartLoop": should_spawn,
+                "idempotentReplay": false, "mutation": payload, "cancelRunningNodeIds": out.plan.cancel_running_node_ids,
+            });
+            if let Some(Value::Object(map)) = out.extra_result {
+                if let Some(obj) = result.as_object_mut() {
+                    for (k, v) in map { obj.insert(k, v); }
+                }
+            }
+            if let Some(key) = &idem_key {
+                tx.idempotency_record(&scope, &task_id, key, &result.to_string(), now_ms)?;
+            }
+            Ok((result, out.plan.cancel_child_task_ids, should_spawn, false))
+        })).await?;
+
+        let _ = replayed;
+        Ok(ApplyGraphOutcome {
+            result,
+            cancel_child_task_ids: cancel_child_ids,
+            should_spawn,
+        })
+    }
+
+    pub async fn diff(&self, q: DiffGraphQuery) -> Result<Value, AppError> {
+        if let (Some(b), Some(t)) = (q.base_spec.clone(), q.target_spec.clone()) {
+            return Ok(diff_workflow_specs(&b, &t));
+        }
+        let task_id = q
+            .task_id
+            .clone()
+            .ok_or_else(|| DomainError::invalid("taskId or (baseSpec,targetSpec) required"))?;
+        self.uow
+            .run(Box::new(move |tx, _events| {
+                let cur_gv = tx
+                    .task_header(&task_id)?
+                    .map(|h| h.graph_version)
+                    .unwrap_or(1);
+                let target_gv = q.target_graph_version.unwrap_or(cur_gv);
+                let base_gv = q.base_graph_version.unwrap_or_else(|| {
+                    if target_gv < cur_gv {
+                        target_gv
+                    } else {
+                        (target_gv - 1).max(1)
+                    }
+                });
+                let base_v = tx
+                    .graph_version_spec(&task_id, base_gv, cur_gv)?
+                    .ok_or_else(|| DomainError::SnapshotNotFound {
+                        task_id: task_id.clone(),
+                        graph_version: base_gv,
+                    })?;
+                let target_v = tx
+                    .graph_version_spec(&task_id, target_gv, cur_gv)?
+                    .ok_or_else(|| DomainError::SnapshotNotFound {
+                        task_id: task_id.clone(),
+                        graph_version: target_gv,
+                    })?;
+                let b: WorkflowSpec = serde_json::from_value(base_v)
+                    .map_err(|e| DomainError::invalid(format!("baseSpec 格式错误: {}", e)))?;
+                let t: WorkflowSpec = serde_json::from_value(target_v)
+                    .map_err(|e| DomainError::invalid(format!("targetSpec 格式错误: {}", e)))?;
+                Ok(diff_workflow_specs(&b, &t))
+            }))
+            .await
+    }
+}
+
+type PlanGraphFn = Box<
+    dyn FnOnce(
+            &WorkflowSpec,
+            &std::collections::HashMap<String, workstation_domain::planner::NodeRuntimeInfo>,
+            i64,
+        ) -> Result<PlannedTx, AppError>
+        + Send
+        + 'static,
+>;
+
+struct GraphTxArgs {
+    task_id: String,
+    expected_gv: Option<i64>,
+    idem_key: Option<String>,
+    actor: String,
+    reason: String,
+    revive: bool,
+    default_reason: String,
+    plan_fn: PlanGraphFn,
+}
+
+fn truncate_str(s: &str, max: usize) -> String {
+    workstation_domain::model::truncate_chars(s, max).to_string()
+}
+
+fn workstation_domain_builtin_spec(objective: &str) -> WorkflowSpec {
+    workstation_domain::builtin_workflow_with_verify(objective, None, &[])
+}
+
+pub struct TemplateAppService {
+    pub gateway: Arc<dyn TemplateGateway>,
+}
+
+impl TemplateAppService {
+    pub fn new(gateway: Arc<dyn TemplateGateway>) -> Self {
+        Self { gateway }
+    }
+
+    pub async fn create_template(&self, input: TemplateInput) -> Result<Value, AppError> {
+        self.gateway.create_template(input).await
+    }
+
+    pub async fn save_draft(
+        &self,
+        input: TemplateInput,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        if input.force.unwrap_or(false) && !GraphMutationPolicy::for_actor(actor).allow_force_locked
+        {
+            return Err(DomainError::PolicyDenied {
+                rule: "Agent/远程调用方不允许 force=true 强写覆盖他人模板草稿，请携带 expectedUpdatedAt 做 CAS 保存".to_string(),
+            }.into());
+        }
+        self.gateway.save_draft(input).await
+    }
+
+    pub async fn publish_template(
+        &self,
+        input: TemplateInput,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        if input.force.unwrap_or(false) && !GraphMutationPolicy::for_actor(actor).allow_force_locked
+        {
+            return Err(DomainError::PolicyDenied {
+                rule: "Agent/远程调用方不允许 force=true 跳过 headVersion CAS 强发新版本"
+                    .to_string(),
+            }
+            .into());
+        }
+        self.gateway.publish_template(input).await
+    }
+
+    pub async fn rollback_template(&self, input: TemplateInput) -> Result<Value, AppError> {
+        if input.version.is_none() {
+            return Err(DomainError::field_invalid("version", "version required").into());
+        }
+        if input.resolved_id().is_none() {
+            return Err(DomainError::field_invalid("templateId", "templateId required").into());
+        }
+        self.gateway.rollback_template(input).await
+    }
+}

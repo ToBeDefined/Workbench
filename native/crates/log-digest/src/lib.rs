@@ -907,7 +907,7 @@ mod tests {
 
     #[test]
     fn fifty_mb_streaming_digest_bounded_rss_under_32mb() {
-        let dir = temp_dir("wb-log-50mb");
+        let dir = temp_dir("workstation-log-50mb");
         let file_path = dir.join("big.log");
         let mut expected_errors = 0u64;
         {

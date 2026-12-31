@@ -23,7 +23,7 @@ impl Store {
 
     pub fn refresh_overview(&self) {
         self.rpc_silent::<Overview, _>(
-            "workbench.overview",
+            "workstation.overview",
             json!({"limit": 100}),
             15,
             |st, res| match res {
@@ -68,7 +68,7 @@ impl Store {
         }
         let tid_check = tid.clone();
         self.rpc_silent::<Mission, _>(
-            "workbench.mission",
+            "workstation.mission",
             json!({"taskId": tid}),
             15,
             move |st, res| {

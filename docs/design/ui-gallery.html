@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Workbench · 原生一体化标题栏 + magpie 动效 + CrychicUI 设计评审画廊</title>
+<title>Workstation · 原生一体化标题栏 + magpie 动效 + CrychicUI 设计评审画廊</title>
 <style>
   :root {
     --bg: #0E131A; --rail: #0B0F15; --card: #141B24; --raised: #1B2430; --well: #0F151D;
@@ -56,12 +56,12 @@
 </style>
 </head>
 <body>
-<div style="position:sticky;top:0;z-index:9999;background:#F2A33B;color:#1B1307;font:600 13px/1.5 -apple-system,BlinkMacSystemFont,PingFang SC,sans-serif;padding:10px 18px;border-bottom:2px solid #1B1307">【历史方案归档】本页是早期阶段（TS/Tern 或 MyGo）的旧设计稿，现行 v2 设计请打开 <a href="./workbench-v2-ui-design.html" style="color:#1B1307;text-decoration:underline">高保真 UI 设计稿</a>、<a href="./workbench-v2-interactive.html" style="color:#1B1307;text-decoration:underline">可点击交互稿</a> 或 <a href="../screenshots/nsh/gallery.html" style="color:#1B1307;text-decoration:underline">NSH 原生实拍画廊</a>。</div>
+<div style="position:sticky;top:0;z-index:9999;background:#F2A33B;color:#1B1307;font:600 13px/1.5 -apple-system,BlinkMacSystemFont,PingFang SC,sans-serif;padding:10px 18px;border-bottom:2px solid #1B1307">【历史方案归档】本页是早期阶段（TS/Tern 或 MyGo）的旧设计稿，现行 v2 设计请打开 <a href="./workstation-v2-ui-design.html" style="color:#1B1307;text-decoration:underline">高保真 UI 设计稿</a>、<a href="./workstation-v2-interactive.html" style="color:#1B1307;text-decoration:underline">可点击交互稿</a> 或 <a href="../screenshots/nsh/gallery.html" style="color:#1B1307;text-decoration:underline">NSH 原生实拍画廊</a>。</div>
 <header>
   <div class="brand">
     <div class="logo">W</div>
     <div>
-      <h1>Workbench · 原生标题栏、丝滑动效与 CrychicUI 组件升级</h1>
+      <h1>Workstation · 原生标题栏、丝滑动效与 CrychicUI 组件升级</h1>
       <p class="subtitle">左侧只放任务，右侧是选中任务的专属工作台；顶部改为原生隐藏标题栏（保留系统红绿灯、原生拖拽/双击缩放/圆角阴影）；动效曲线参考 magpie，在 MyGo GPU 上用 <code>ui.Transition</code> 弹簧物理原生实现；并接入经实测兼容 <code>mygo v1.0.0-beta.18</code> 的 CrychicUI 控件（隔离适配层 + 全局静音）。以下 11 张均由 MyGo <code>ui.Tester</code> 离屏 CPU 光栅化真实渲染，零 WebView。</p>
     </div>
   </div>
@@ -106,7 +106,7 @@
 
   <div class="section-head">
     <h2>真实像素评审图（点击任意图片放大，Esc 关闭）</h2>
-    <span>重生成：cd apps/desktop &amp;&amp; WB_UI_PREVIEW_DIR=/tmp/wb-shots go test ./internal/e2e -run TestRenderOffscreenPreviews</span>
+    <span>重生成：cd apps/desktop &amp;&amp; WORKSTATION_UI_PREVIEW_DIR=/tmp/workstation-shots go test ./internal/e2e -run TestRenderOffscreenPreviews</span>
   </div>
 </header>
 

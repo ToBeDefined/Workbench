@@ -1,0 +1,47 @@
+[package]
+name = "workstation-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "workstation_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "workstation-server"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+libc = "0.2"
+schemars = "0.8"
+futures = "0.3"
+parking_lot = "0.12"
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = "0.6"
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake", "connect"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
+workstation-domain = { path = "../workstation-domain" }
+workstation-protocol = { path = "../workstation-protocol" }
+workstation-application = { path = "../workstation-application" }
+workstation-infrastructure = { path = "../workstation-infrastructure" }
+workstation-cmd-guard = { path = "../cmd-guard" }
+workstation-tree-hash = { path = "../tree-hash" }
+workstation-log-digest = { path = "../log-digest" }
+
+[dev-dependencies]
+tempfile = "3"

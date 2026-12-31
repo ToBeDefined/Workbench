@@ -1,9 +1,9 @@
-# Workbench Repository Agent & Contributor Guidelines
+# Workstation Repository Agent & Contributor Guidelines
 
 This repository contains two Rust workspaces:
 
-- `native/` — Rust 2021 workspace (`wb-server`, `wb-domain`, `wb-protocol`, `wb-application`, `wb-infrastructure`, `cmd-guard`, `tree-hash`, `log-digest`).
-- `apps/desktop/` — Rust 2024 workspace (`workbench-desktop` using Native Shell on macOS, plus pure-Rust `wb-desktop-core`).
+- `native/` — Rust 2021 workspace (`workstation-server`, `workstation-domain`, `workstation-protocol`, `workstation-application`, `workstation-infrastructure`, `cmd-guard`, `tree-hash`, `log-digest`).
+- `apps/desktop/` — Rust 2024 workspace (`workstation-desktop` using Native Shell on macOS, plus pure-Rust `workstation-desktop-core`).
 
 Both workspaces pin `channel = "stable"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in their respective `rust-toolchain.toml` files.
 
@@ -45,9 +45,9 @@ bash scripts/architecture-guard.sh
 # Native workspace tests
 cargo test --manifest-path native/Cargo.toml --workspace
 
-# Desktop workspace tests (macOS; wb-desktop-core also runs on Linux)
-cargo build --manifest-path native/Cargo.toml -p wb-server --bins
-(cd apps/desktop && WB_SERVER_BIN="$PWD/../../native/target/debug/wb-server" cargo test --workspace -- --test-threads=1)
+# Desktop workspace tests (macOS; workstation-desktop-core also runs on Linux)
+cargo build --manifest-path native/Cargo.toml -p workstation-server --bins
+(cd apps/desktop && WORKSTATION_SERVER_BIN="$PWD/../../native/target/debug/workstation-server" cargo test --workspace -- --test-threads=1)
 
 # Full offline verification (architecture guards + fmt + clippy + tests + .app bundle + CLI + Tern plugin)
 make verify

@@ -1,0 +1,20 @@
+[package]
+name = "workstation-infrastructure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "workstation_infrastructure"
+path = "src/lib.rs"
+
+[dependencies]
+workstation-domain = { path = "../workstation-domain" }
+workstation-application = { path = "../workstation-application" }
+workstation-protocol = { path = "../workstation-protocol" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["rt"] }
+parking_lot = "0.12"
+anyhow = "1"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true

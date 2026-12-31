@@ -1,0 +1,130 @@
+pub mod acp_stdio;
+pub mod app_runtime;
+pub mod auth;
+pub mod bridge;
+pub mod capsule;
+pub mod db;
+pub mod drivers;
+pub mod gitlab;
+pub mod gitops;
+pub mod hub;
+pub mod mobile;
+pub mod ndjson;
+pub mod policy;
+pub mod read_model;
+pub mod rpc_pipe;
+pub mod server;
+pub mod store;
+pub mod supervisor;
+pub mod types;
+pub mod verify;
+pub mod workflow;
+pub mod workflow_edit;
+pub mod workflow_templates;
+pub mod workflow_validate;
+pub mod workspace;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::sync::watch;
+
+#[derive(Clone)]
+pub struct ServerConfig {
+    pub home: PathBuf,
+    pub socket_path: PathBuf,
+    pub omp_bin: Option<String>,
+    pub wss_bind: Option<String>,
+    pub wss_plain_loopback: bool,
+    pub tls_cert: Option<PathBuf>,
+    pub tls_key: Option<PathBuf>,
+    pub remote_enabled: bool,
+    pub totp_secret_hex: Option<String>,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            home: PathBuf::from("/tmp/workstation-home"),
+            socket_path: PathBuf::from("/tmp/workstation-home/workstation.sock"),
+            omp_bin: None,
+            wss_bind: None,
+            wss_plain_loopback: true,
+            tls_cert: None,
+            tls_key: None,
+            remote_enabled: false,
+            totp_secret_hex: None,
+        }
+    }
+}
+
+pub struct AppState {
+    pub config: ServerConfig,
+    pub store: store::Store,
+    pub hub: Arc<hub::Hub>,
+    pub supervisor: Arc<supervisor::Supervisor>,
+    pub gitlab: gitlab::GitlabClient,
+    pub auth: Arc<auth::AuthManager>,
+    pub started_at: i64,
+    pub shutdown_tx: watch::Sender<bool>,
+}
+
+impl AppState {
+    pub async fn acceptance_criteria(&self, task_id: &str) -> Vec<String> {
+        let wus = self
+            .store
+            .list_work_units(task_id)
+            .await
+            .unwrap_or_default();
+        wus.into_iter().map(|w| w.title).collect()
+    }
+
+    pub async fn max_attempts(&self, store: &store::Store, task_id: &str) -> Option<i64> {
+        store
+            .get_task(task_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|t| t.max_attempts)
+    }
+
+    pub fn spawn_maintenance(self: &Arc<Self>) {
+        let s = self.clone();
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {
+                        s.store.reconcile_leases().await.ok();
+                        if s.store.sweep_storage(20_000).await.unwrap_or(0) > 0 {
+                            // compact/checkpoint handled in sqlite pragma settings
+                        }
+                    }
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() { break; }
+                    }
+                }
+            }
+        });
+    }
+
+    pub async fn shutdown(&self) {
+        let _ = self.shutdown_tx.send(true);
+        if let Ok(map) = self.supervisor.runtimes.try_lock() {
+            for rt in map.values() {
+                rt.flags
+                    .cancel_requested
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                rt.cancel_signal
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Ok(mut g) = rt.driver.try_lock() {
+                    if let Some(h) = g.take() {
+                        h.close();
+                    }
+                }
+            }
+        }
+        self.store.db.close().await;
+    }
+}

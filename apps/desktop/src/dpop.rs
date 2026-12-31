@@ -111,7 +111,7 @@ fn write_private_seed(path: &Path, seed: &[u8; 32]) -> std::io::Result<()> {
 
 pub fn default_dpop_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".workbench")
+    PathBuf::from(home).join(".workstation")
 }
 
 #[cfg(test)]
@@ -126,7 +126,7 @@ mod tests {
         assert!(canonical.starts_with(r#"{"crv":"Ed25519","kty":"OKP","x":"#));
         assert_eq!(key.thumbprint().len(), 43);
 
-        let proof = key.proof("WS", "/ws");
+        let proof = key.proof("WS", "/workstation");
         let parts: Vec<&str> = proof.split('.').collect();
         assert_eq!(parts.len(), 3);
         let hdr: Value =
@@ -136,7 +136,7 @@ mod tests {
         let pay: Value =
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
         assert_eq!(pay["htm"], "WS");
-        assert_eq!(pay["htu"], "/ws");
+        assert_eq!(pay["htu"], "/workstation");
 
         let pub_bytes: [u8; 32] = key.signing.verifying_key().to_bytes().into();
         let vk = VerifyingKey::from_bytes(&pub_bytes).unwrap();
@@ -149,7 +149,8 @@ mod tests {
 
     #[test]
     fn persists_32_byte_seed_with_0600_permissions() {
-        let dir = std::env::temp_dir().join(format!("wb-nsh-dpop-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("workstation-nsh-dpop-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let k1 = DPoPKey::load_or_create(&dir).unwrap();
         let k2 = DPoPKey::load_or_create(&dir).unwrap();

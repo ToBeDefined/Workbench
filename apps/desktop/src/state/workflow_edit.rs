@@ -132,7 +132,7 @@ impl Store {
                         st.wf_graph_supported.set(false);
                         let msg_l = e.message.to_lowercase();
                         if e.code == "METHOD_NOT_FOUND" || msg_l.contains("method not found") || msg_l.contains("unknown method") {
-                            st.wf_graph_error.set("后台 wb-server 版本较旧，暂不支持动态图 RPC（当前展示只读节点状态）。方便时运行 make install-local 重启后台服务即可解锁在线增删改。".to_string());
+                            st.wf_graph_error.set("后台 workstation-server 版本较旧，暂不支持动态图 RPC（当前展示只读节点状态）。方便时运行 make install-local 重启后台服务即可解锁在线增删改。".to_string());
                         } else {
                             st.wf_graph_error.set(format!("动态图信息暂不可用：{}（已展示只读节点状态）", e.message));
                         }

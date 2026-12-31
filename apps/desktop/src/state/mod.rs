@@ -648,10 +648,10 @@ impl Store {
                     }
                     *st.infra.last_seen_seq.lock().unwrap() = cursor;
                     let params = json!({
-                        "channel": "wb_domain_events",
-                        "subscriptionId": format!("wb_domain_events_{epoch}"),
+                        "channel": "workstation_domain_events",
+                        "subscriptionId": format!("workstation_domain_events_{epoch}"),
                         "method": "events.subscribe",
-                        "params": {"channel": "wb_domain_events"},
+                        "params": {"channel": "workstation_domain_events"},
                         "afterSeq": cursor,
                     });
                     if let Some(tr_b) = st.transport() {
@@ -683,7 +683,7 @@ impl Store {
         if already {
             return;
         }
-        let ch_name = format!("wb_stream:{tid}");
+        let ch_name = format!("workstation_stream:{tid}");
         let topic = format!("task_stream:{tid}");
         self.rpc_silent::<Value, _>(
             "live.subscribe",
@@ -713,10 +713,13 @@ impl Store {
             let _ = tx.send((channel, data));
         });
         let status_cb: StatusCallback = Arc::new(move |connected| {
-            let _ = tx_status.send(("wb_nsh_status".to_string(), json!({"connected": connected})));
+            let _ = tx_status.send((
+                "workstation_nsh_status".to_string(),
+                json!({"connected": connected}),
+            ));
         });
         let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let _ = tx_open.send(("wb_nsh_open".to_string(), json!({})));
+            let _ = tx_open.send(("workstation_nsh_open".to_string(), json!({})));
         });
         let client = UdsClient::new(path.clone(), status_cb, push_cb, open_cb);
         let tr: Arc<dyn RpcTransport> = client.clone();
@@ -761,10 +764,13 @@ impl Store {
             let _ = tx.send((channel, data));
         });
         let status_cb: StatusCallback = Arc::new(move |connected| {
-            let _ = tx_status.send(("wb_nsh_status".to_string(), json!({"connected": connected})));
+            let _ = tx_status.send((
+                "workstation_nsh_status".to_string(),
+                json!({"connected": connected}),
+            ));
         });
         let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let _ = tx_open.send(("wb_nsh_open".to_string(), json!({})));
+            let _ = tx_open.send(("workstation_nsh_open".to_string(), json!({})));
         });
         match WsClient::new(
             &raw_url,
@@ -889,21 +895,21 @@ impl Store {
         let health: Value =
             call_typed(&*client, "system.health", json!({}), Duration::from_secs(5))?;
         let engine = health.get("engine").and_then(Value::as_str).unwrap_or("");
-        if engine != "rust-wb-server" {
+        if engine != "rust-workstation-server" {
             return Err(RpcError::new(
                 "ENGINE_MISMATCH",
-                format!("expected rust-wb-server, got {engine}"),
+                format!("expected rust-workstation-server, got {engine}"),
             ));
         }
         let ov: Overview = call_typed(
             &*client,
-            "workbench.overview",
+            "workstation.overview",
             json!({"limit": 10}),
             Duration::from_secs(5),
         )?;
         let res: Resources = call_typed(
             &*client,
-            "workbench.resources",
+            "workstation.resources",
             json!({}),
             Duration::from_secs(10),
         )?;
@@ -922,7 +928,7 @@ impl Store {
 }
 
 pub fn default_local_socket() -> String {
-    for key in ["WORKBENCH_CORE_SOCKET", "WB_CORE_SOCKET"] {
+    for key in ["WORKSTATION_CORE_SOCKET"] {
         if let Ok(v) = std::env::var(key) {
             if !v.is_empty() {
                 return v;
@@ -930,7 +936,7 @@ pub fn default_local_socket() -> String {
         }
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    format!("{home}/.workbench/wb.sock")
+    format!("{home}/.workstation/workstation.sock")
 }
 
 pub(crate) fn rpc_spawn<F>(future: F) -> Spawned<F::Output>

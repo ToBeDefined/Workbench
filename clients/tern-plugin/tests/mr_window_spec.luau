@@ -16,7 +16,7 @@ local function truthy(v, label)
 	end
 end
 
-local repoRoot = "/tmp/wb-m4-mr-repo"
+local repoRoot = "/tmp/workstation-m4-mr-repo"
 local mergeBase = "1111111111111111111111111111111111111111"
 local head = "2222222222222222222222222222222222222222"
 

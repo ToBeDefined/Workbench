@@ -3,7 +3,7 @@ use crate::studio_model as m;
 use crate::timeline::format_time_hms;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use wb_desktop_core::{ModalKind, StudioEvent, StudioIntent};
+use workstation_desktop_core::{ModalKind, StudioEvent, StudioIntent};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StudioRuntimeRow {
@@ -175,7 +175,7 @@ pub struct WorkflowStudioState {
     pub discard_confirm_open: Signal<bool>,
     pub pending_action: Signal<String>,
 
-    pub studio_core: Arc<Mutex<wb_desktop_core::StudioSessionState>>,
+    pub studio_core: Arc<Mutex<workstation_desktop_core::StudioSessionState>>,
     pub banner_kind: Signal<String>,
     pub modal_owner_epoch: Signal<u64>,
     pub merge_conflict_rows: Signal<Vec<super::studio_bridge::StudioMergeRowVm>>,
@@ -311,9 +311,9 @@ impl WorkflowStudioState {
 
             discard_confirm_open: signal(false),
             pending_action: signal(String::new()),
-            studio_core: Arc::new(Mutex::new(wb_desktop_core::StudioSessionState::new(
-                "studio-main",
-            ))),
+            studio_core: Arc::new(Mutex::new(
+                workstation_desktop_core::StudioSessionState::new("studio-main"),
+            )),
             banner_kind: signal(String::new()),
             modal_owner_epoch: signal(0),
             merge_conflict_rows: signal(Vec::new()),
@@ -816,7 +816,7 @@ impl Store {
                     }
                     Err(e) => {
                         if e.code == "METHOD_NOT_FOUND" || e.message.to_lowercase().contains("method not found") {
-                            st.studio_set_banner_info("当前常驻后台 wb-server 版本较旧，不支持模板库 RPC；请运行 make install-local 重启后台后使用完整模板保存/版本能力（本地画布编辑与实例图仍可预览）。".into());
+                            st.studio_set_banner_info("当前常驻后台 workstation-server 版本较旧，不支持模板库 RPC；请运行 make install-local 重启后台后使用完整模板保存/版本能力（本地画布编辑与实例图仍可预览）。".into());
                         }
                     }
                 }
@@ -1259,7 +1259,7 @@ impl Store {
                             e.details.get("expected").and_then(Value::as_i64).unwrap_or(0),
                             e.details.get("actual").and_then(Value::as_i64).unwrap_or(0),
                         );
-                        st.studio_set_banner_typed(wb_desktop_core::BannerKind::TemplateHeadConflict { expected: exp_h, actual: act_h }, format!("模板已在其他窗口发布了新版本（headVersion 冲突：期望 v{}，线上 v{}）。你的画布未丢失，请点击横幅「同步版本号」后再次发布。", exp_h, act_h));
+                        st.studio_set_banner_typed(workstation_desktop_core::BannerKind::TemplateHeadConflict { expected: exp_h, actual: act_h }, format!("模板已在其他窗口发布了新版本（headVersion 冲突：期望 v{}，线上 v{}）。你的画布未丢失，请点击横幅「同步版本号」后再次发布。", exp_h, act_h));
                     } else {
                         st.set_notice(format!("发布失败: {}", e.message), "bad");
                     }
@@ -2719,7 +2719,7 @@ impl Store {
             }
         }
 
-        let opts = wb_domain::planner::ApplySpecOptions {
+        let opts = workstation_domain::planner::ApplySpecOptions {
             reset_done_ids: reset_ids,
             reset_changed_done,
             force_locked: confirmed,
@@ -2890,7 +2890,7 @@ impl Store {
                 params["templateVersion"] = json!(s.current_tpl_head_version.get());
             }
         }
-        self.rpc_silent::<Value, _>("workbench.launch", params, 30, move |st, res| {
+        self.rpc_silent::<Value, _>("workstation.launch", params, 30, move |st, res| {
             st.wf_studio.busy.set(false);
             match res {
                 Ok(v) => {

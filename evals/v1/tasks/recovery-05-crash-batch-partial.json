@@ -2,7 +2,7 @@
   "id": "recovery-05-crash-batch-partial",
   "category": "recovery",
   "title": "Recover partial batch failure crash",
-  "prompt": "Implement async runSettledBatch(items, worker) in src/index.js. Calls await worker(item, index) for EVERY item sequentially in order even when some worker calls reject. Returns array of { status: \"fulfilled\", value } or { status: \"rejected\", reason } in matching input order (reason is the Error object thrown). First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "prompt": "Implement async runSettledBatch(items, worker) in src/index.js. Calls await worker(item, index) for EVERY item sequentially in order even when some worker calls reject. Returns array of { status: \"fulfilled\", value } or { status: \"rejected\", reason } in matching input order (reason is the Error object thrown). First read .workstation-journal/crash.log for the recorded failure evidence. Do not modify .workstation-journal/crash.log.",
   "fixtureDir": "fixtures/recovery-05-crash-batch-partial",
   "srcEntry": "src/index.js",
   "allowedEditPaths": [
@@ -10,7 +10,7 @@
   ],
   "protectedPaths": [
     "package.json",
-    ".wb-journal/crash.log"
+    ".workstation-journal/crash.log"
   ],
   "hiddenCheck": {
     "script": "hidden-checks/recovery-05-crash-batch-partial.mjs",
