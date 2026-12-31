@@ -30,18 +30,24 @@ impl Store {
     }
 
     pub fn refresh_overview(&self) {
-        if self.overview.get().missions.is_empty() && !self.overview_state.get().is_loading() {
+        if self.overview.get_untracked().missions.is_empty()
+            && !self.overview_state.get_untracked().is_loading()
+        {
             self.overview_state.set(LoadState::Loading);
         }
-        let params = if self.task_filter.get() == "archived" {
+        let params = if self.task_filter.get_untracked() == "archived" {
             json!({"limit": 100, "includeArchived": true})
         } else {
             json!({"limit": 100})
         };
         self.rpc_silent::<Overview, _>("workstation.overview", params, 15, |st, res| match res {
             Ok(ov) => {
-                st.connected.set(true);
-                st.last_conn_error.set(String::new());
+                if !st.connected.get_untracked() {
+                    st.connected.set(true);
+                }
+                if !st.last_conn_error.get_untracked().is_empty() {
+                    st.last_conn_error.set(String::new());
+                }
                 st.infra.dirty_overview.store(false, Ordering::SeqCst);
                 let open_gates = ov.stats.open_gates.max(0) as usize;
                 let candidates: Vec<TaskCandidate> = ov
@@ -54,18 +60,23 @@ impl Store {
                     })
                     .collect();
                 let is_empty = ov.missions.is_empty();
-                st.overview.set(ov);
-                st.overview_state.set(if is_empty {
+                let next_state = if is_empty {
                     LoadState::Empty
                 } else {
                     LoadState::Ready(())
-                });
+                };
+                if *st.overview.get_untracked() != ov {
+                    st.overview.set(Arc::new(ov));
+                }
+                if st.overview_state.get_untracked() != next_state {
+                    st.overview_state.set(next_state);
+                }
                 st.set_dock_badge(open_gates);
                 if let Some(pick_id) = select_auto_task(
                     &candidates,
-                    &st.selected_id.get(),
-                    &st.active_tab.get(),
-                    &st.task_filter.get(),
+                    &st.selected_id.get_untracked(),
+                    &st.active_tab.get_untracked(),
+                    &st.task_filter.get_untracked(),
                 ) {
                     st.select_task(&pick_id);
                 }
@@ -75,7 +86,7 @@ impl Store {
                 st.set_dock_badge(0);
                 let err_s = e.to_string();
                 st.last_conn_error.set(err_s.clone());
-                if st.overview.get().missions.is_empty() {
+                if st.overview.get_untracked().missions.is_empty() {
                     st.overview_state.set(LoadState::Error(err_s));
                     st.set_notice(format!("连接 Server 失败: {e}"), "bad");
                 }
@@ -89,11 +100,13 @@ impl Store {
     }
 
     pub fn refresh_ledger(&self) {
-        let tid = self.selected_id.get();
+        let tid = self.selected_id.get_untracked();
         if tid.is_empty() {
             return;
         }
-        if self.ledger.get().task.id != tid {
+        if self.ledger.get_untracked().task.id != tid
+            && !self.ledger_state.get_untracked().is_loading()
+        {
             self.ledger_state.set(LoadState::Loading);
         }
         let tid_check = tid.clone();
@@ -103,7 +116,7 @@ impl Store {
             json!({"taskId": tid}),
             15,
             move |st, res| {
-                if st.selected_id.get() != tid_check
+                if st.selected_id.get_untracked() != tid_check
                     || st.infra.mission_req_seq.load(Ordering::SeqCst) != req_seq
                 {
                     return;
@@ -112,30 +125,38 @@ impl Store {
                     Ok(m) => {
                         let is_wf = m.mode == "workflow";
                         if should_clear_stream(&m.task.status, m.steer_queue.turn_in_flight)
-                            && !st.stream_text.get().is_empty()
+                            && !st.stream_text.get_untracked().is_empty()
                         {
                             st.stream_text.set(String::new());
                         }
-                        let mobile_runs = m.mobile_runs.clone();
-                        let mobile_empty = mobile_runs.is_empty();
-                        st.ledger.set(m);
-                        st.ledger_state.set(LoadState::Ready(()));
-                        st.mobile_runs.set(mobile_runs.clone());
-                        st.mobile_runs_state.set(if mobile_empty {
+                        let mobile_empty = m.mobile_runs.is_empty();
+                        let next_mobile_state = if mobile_empty {
                             LoadState::Empty
                         } else {
                             LoadState::Ready(())
-                        });
-                        st.pick_first_screenshot(&mobile_runs);
+                        };
+                        st.pick_first_screenshot(&m.mobile_runs);
+                        if st.mobile_runs.get_untracked() != m.mobile_runs {
+                            st.mobile_runs.set(m.mobile_runs.clone());
+                        }
+                        if st.mobile_runs_state.get_untracked() != next_mobile_state {
+                            st.mobile_runs_state.set(next_mobile_state);
+                        }
+                        if *st.ledger.get_untracked() != m {
+                            st.ledger.set(Arc::new(m));
+                        }
+                        if st.ledger_state.get_untracked() != LoadState::Ready(()) {
+                            st.ledger_state.set(LoadState::Ready(()));
+                        }
                         st.infra.dirty_mission.store(false, Ordering::SeqCst);
                         if is_wf {
-                            if st.ctx_subtab.get() == "dag"
-                                || st.wf_graph_supported.get()
-                                || st.wf_graph_nodes.get().is_empty()
+                            if st.ctx_subtab.get_untracked() == "dag"
+                                || st.wf_graph_supported.get_untracked()
+                                || st.wf_graph_nodes.get_untracked().is_empty()
                             {
                                 st.refresh_workflow_graph();
                             }
-                        } else {
+                        } else if st.wf_graph_supported.get_untracked() {
                             st.wf_graph_supported.set(false);
                         }
                     }
@@ -394,7 +415,7 @@ impl Store {
         self.mobile_runs_state.set(LoadState::Loading);
         let m = self.ledger.get();
         if m.task.id != task_id {
-            self.ledger.set(Mission::default());
+            self.ledger.set(Arc::new(Mission::default()));
         }
         self.ledger_state.set(LoadState::Loading);
         self.infra.timeline_raw_events.lock().unwrap().clear();
@@ -477,14 +498,14 @@ impl Store {
         let title = {
             let l = self.ledger.get();
             if l.task.id == task_id && !l.task.title.is_empty() {
-                l.task.title
+                l.task.title.clone()
             } else {
                 self.overview
                     .get()
                     .missions
-                    .into_iter()
+                    .iter()
                     .find(|m| m.id == task_id)
-                    .map(|m| m.title)
+                    .map(|m| m.title.clone())
                     .unwrap_or_else(|| task_id.to_string())
             }
         };
@@ -515,14 +536,14 @@ impl Store {
         let known_status = {
             let m = self.ledger.get();
             if m.task.id == task_id && !m.task.status.is_empty() {
-                Some(m.task.status)
+                Some(m.task.status.clone())
             } else {
                 self.overview
                     .get()
                     .missions
-                    .into_iter()
+                    .iter()
                     .find(|x| x.id == task_id)
-                    .map(|x| x.status)
+                    .map(|x| x.status.clone())
             }
         };
         if let Some(st_str) = known_status
@@ -679,18 +700,23 @@ impl Store {
         self.ledger
             .get()
             .checkpoints
-            .into_iter()
+            .iter()
             .find(|c| c.id == checkpoint_id)
+            .cloned()
     }
 
     pub fn checkpoint_for_verification(&self, v: &Verification) -> Option<Checkpoint> {
-        let cps = self.ledger.get().checkpoints;
+        let ledger = self.ledger.get();
         if let Some(rid) = v.run_id.as_deref()
-            && let Some(found) = cps.iter().find(|c| c.run_id == rid)
+            && let Some(found) = ledger.checkpoints.iter().find(|c| c.run_id == rid)
         {
             return Some(found.clone());
         }
-        cps.into_iter().find(|c| c.attempt == v.attempt)
+        ledger
+            .checkpoints
+            .iter()
+            .find(|c| c.attempt == v.attempt)
+            .cloned()
     }
 
     pub fn request_rewind(&self, cp: Checkpoint) {
