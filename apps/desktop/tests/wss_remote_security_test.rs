@@ -89,6 +89,141 @@ fn wait_connected(tr: &dyn RpcTransport, secs: u64) -> bool {
     tr.is_connected()
 }
 
+fn generate_test_ca_and_server_cert(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let openssl = if Path::new("/opt/homebrew/bin/openssl").is_file() {
+        "/opt/homebrew/bin/openssl"
+    } else {
+        "openssl"
+    };
+
+    let ca_cnf = dir.join("ca.cnf");
+    let leaf_cnf = dir.join("leaf.cnf");
+    let leaf_ext = dir.join("leaf.ext");
+    let ca_key = dir.join("ca.key");
+    let ca_cert = dir.join("ca.pem");
+    let leaf_csr = dir.join("leaf.csr");
+    let server_key = dir.join("key.pem");
+    let server_cert = dir.join("cert.pem");
+
+    std::fs::write(
+        &ca_cnf,
+        "[req]\n\
+         distinguished_name = req_dn\n\
+         x509_extensions = v3_ca\n\
+         prompt = no\n\
+         \n\
+         [req_dn]\n\
+         CN = Workstation Test Root CA\n\
+         \n\
+         [v3_ca]\n\
+         basicConstraints = critical,CA:TRUE\n\
+         keyUsage = critical,keyCertSign,cRLSign\n\
+         subjectKeyIdentifier = hash\n",
+    )
+    .unwrap();
+
+    std::fs::write(
+        &leaf_cnf,
+        "[req]\n\
+         distinguished_name = req_dn\n\
+         prompt = no\n\
+         \n\
+         [req_dn]\n\
+         CN = localhost\n",
+    )
+    .unwrap();
+
+    std::fs::write(
+        &leaf_ext,
+        "[v3_leaf]\n\
+         basicConstraints = critical,CA:FALSE\n\
+         keyUsage = critical,digitalSignature,keyEncipherment\n\
+         extendedKeyUsage = serverAuth\n\
+         subjectAltName = DNS:localhost,IP:127.0.0.1\n\
+         subjectKeyIdentifier = hash\n\
+         authorityKeyIdentifier = keyid,issuer\n",
+    )
+    .unwrap();
+
+    let run = |args: &[&str], label: &str| {
+        let out = Command::new(openssl)
+            .args(args)
+            .output()
+            .expect("run openssl");
+        assert!(
+            out.status.success(),
+            "openssl {label} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    run(
+        &[
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            ca_key.to_str().unwrap(),
+            "-out",
+            ca_cert.to_str().unwrap(),
+            "-days",
+            "2",
+            "-sha256",
+            "-config",
+            ca_cnf.to_str().unwrap(),
+            "-extensions",
+            "v3_ca",
+        ],
+        "CA cert generation",
+    );
+
+    run(
+        &[
+            "req",
+            "-new",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            server_key.to_str().unwrap(),
+            "-out",
+            leaf_csr.to_str().unwrap(),
+            "-config",
+            leaf_cnf.to_str().unwrap(),
+        ],
+        "leaf CSR generation",
+    );
+
+    run(
+        &[
+            "x509",
+            "-req",
+            "-in",
+            leaf_csr.to_str().unwrap(),
+            "-CA",
+            ca_cert.to_str().unwrap(),
+            "-CAkey",
+            ca_key.to_str().unwrap(),
+            "-set_serial",
+            "2",
+            "-out",
+            server_cert.to_str().unwrap(),
+            "-days",
+            "1",
+            "-sha256",
+            "-extfile",
+            leaf_ext.to_str().unwrap(),
+            "-extensions",
+            "v3_leaf",
+        ],
+        "leaf cert signing",
+    );
+
+    (ca_cert, server_cert, server_key)
+}
+
 #[test]
 fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     let bin = workstation_server_bin();
@@ -98,41 +233,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     let tmp = std::env::temp_dir().join(format!("workstation-nsh-wss-it-{pid}"));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let cert = tmp.join("cert.pem");
-    let key = tmp.join("key.pem");
-
-    let openssl = if Path::new("/opt/homebrew/bin/openssl").is_file() {
-        "/opt/homebrew/bin/openssl"
-    } else {
-        "openssl"
-    };
-    let st = Command::new(openssl)
-        .args([
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-keyout",
-            key.to_str().unwrap(),
-            "-out",
-            cert.to_str().unwrap(),
-            "-days",
-            "1",
-            "-subj",
-            "/CN=localhost",
-            "-addext",
-            "subjectAltName=DNS:localhost,IP:127.0.0.1",
-            "-addext",
-            "basicConstraints=critical,CA:FALSE",
-            "-addext",
-            "extendedKeyUsage=serverAuth",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .expect("run openssl");
-    assert!(st.success(), "openssl self-signed cert failed");
+    let (ca_cert, cert, key) = generate_test_ca_and_server_cert(&tmp);
 
     let port = TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -182,7 +283,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         std::fs::read_to_string(tmp.join("server.err")).unwrap_or_default()
     );
 
-    let ca_pem = std::fs::read(&cert).unwrap();
+    let ca_pem = std::fs::read(&ca_cert).unwrap();
     let key_a = Arc::new(DPoPKey::from_seed([42u8; 32]));
     let operator_token = mint_token(
         &sock.to_string_lossy(),
