@@ -71,3 +71,82 @@ impl TaskDonePayload {
             .unwrap_or_else(|_| serde_json::json!({ "summary": self.summary }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn event_envelope_defaults_schema_version_to_one_when_omitted() {
+        let raw = json!({
+            "seq": 12,
+            "taskSeq": 3,
+            "taskId": "task-1",
+            "runId": null,
+            "kind": TASK_DONE_KIND,
+            "ts": 1_700_000_000_000i64,
+            "payload": { "summary": "ok" }
+        });
+        let env: EventEnvelope = serde_json::from_value(raw).unwrap();
+        assert_eq!(env.seq, 12);
+        assert_eq!(env.task_seq, 3);
+        assert_eq!(env.task_id.as_deref(), Some("task-1"));
+        assert_eq!(env.run_id, None);
+        assert_eq!(env.kind, "task_done");
+        assert_eq!(env.ts, 1_700_000_000_000);
+        assert_eq!(env.schema_version, 1);
+
+        let serialized = serde_json::to_value(&env).unwrap();
+        assert_eq!(serialized["schemaVersion"], json!(1));
+        assert_eq!(serialized["taskSeq"], json!(3));
+        assert_eq!(serialized["taskId"], json!("task-1"));
+    }
+
+    #[test]
+    fn event_envelope_preserves_explicit_schema_version() {
+        let raw = json!({
+            "seq": 1,
+            "taskSeq": 1,
+            "taskId": null,
+            "runId": "run-9",
+            "kind": "custom_event",
+            "ts": 42,
+            "schemaVersion": 2,
+            "payload": {}
+        });
+        let env: EventEnvelope = serde_json::from_value(raw).unwrap();
+        assert_eq!(env.schema_version, 2);
+        assert_eq!(env.run_id.as_deref(), Some("run-9"));
+    }
+
+    #[test]
+    fn task_done_payload_builders_and_to_value_omit_none_fields() {
+        let minimal = TaskDonePayload::new("finished");
+        let min_val = minimal.to_value();
+        assert_eq!(min_val, json!({ "summary": "finished" }));
+        assert!(min_val.get("graphVersion").is_none());
+        assert!(min_val.get("verificationKind").is_none());
+        assert!(min_val.get("treeHash").is_none());
+        assert!(min_val.get("attempt").is_none());
+
+        let full = TaskDonePayload::new("verified")
+            .with_graph_version(5)
+            .with_verification_kind("mobile")
+            .with_tree_hash("deadbeef")
+            .with_attempt(2);
+        let full_val = full.to_value();
+        assert_eq!(
+            full_val,
+            json!({
+                "summary": "verified",
+                "graphVersion": 5,
+                "verificationKind": "mobile",
+                "treeHash": "deadbeef",
+                "attempt": 2,
+            })
+        );
+        let round_tripped: TaskDonePayload = serde_json::from_value(full_val).unwrap();
+        assert_eq!(round_tripped, full);
+    }
+}
