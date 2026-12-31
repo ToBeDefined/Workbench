@@ -1766,10 +1766,6 @@ async fn apply_node_failure_policy(
                     label: "取消整个工作流".into(),
                 },
             ];
-            let created = state.store.create_gate(Some(task_id.to_string()), "workflow_node_failed", &title, summary, if infra_busy { "medium" } else { "high" },
-                &json!({ "kind": "workflow_node_failed", "nodeId": node.id, "attempt": attempt }),
-                choices, Some("retry_node".into()), json!({ "nodeId": node.id, "nodeAttempt": attempt }),
-                Some(format!("wfnf:{}:{}:a{}", task_id, node.id, attempt))).await;
             state
                 .store
                 .upsert_workflow_node(
@@ -1784,6 +1780,10 @@ async fn apply_node_failure_policy(
                 )
                 .await
                 .ok();
+            let created = state.store.create_gate(Some(task_id.to_string()), "workflow_node_failed", &title, summary, if infra_busy { "medium" } else { "high" },
+                &json!({ "kind": "workflow_node_failed", "nodeId": node.id, "attempt": attempt }),
+                choices, Some("retry_node".into()), json!({ "nodeId": node.id, "nodeAttempt": attempt }),
+                Some(format!("wfnf:{}:{}:a{}", task_id, node.id, attempt))).await;
             if let Ok((g, _)) = created {
                 state.hub.publish_push(
                     "overview",
