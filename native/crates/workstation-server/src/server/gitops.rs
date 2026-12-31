@@ -10,11 +10,15 @@ pub(super) static GITOPS_CAPABILITY: GitopsCapability = GitopsCapability;
 
 const METHODS: &[&str] = &[
     "repo.diff",
+    "repo.branchInfo",
     "repo.stage",
     "repo.unstage",
     "repo.discard",
+    "repo.commit",
+    "repo.push",
     "repo.tree",
     "repo.file",
+    "github.createDraftPr",
     "gitlab.listMrs",
     "gitlab.getMrDiff",
     "gitlab.createDraftMr",
@@ -25,6 +29,47 @@ const METHODS: &[&str] = &[
     "gitlab.getMr",
     "mr.list",
 ];
+
+async fn resolve_gitops_target(
+    ctx: &RpcContext<'_>,
+    params: &Value,
+) -> RpcResult<(std::path::PathBuf, Option<String>)> {
+    let tid = params
+        .get("taskId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref task_id) = tid {
+        let task = ctx
+            .state
+            .store
+            .get_task(task_id)
+            .await?
+            .ok_or_else(|| RpcError::not_found("task not found"))?;
+        let eff = task.effective_cwd.trim();
+        let wt_root = ctx.state.config.home.join("worktrees");
+        if let (Ok(canon_eff), Ok(canon_wt)) =
+            (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
+            && canon_eff.starts_with(&canon_wt)
+            && !crate::drivers::has_sensitive_dir_component(&canon_eff)
+        {
+            return Ok((canon_eff, tid));
+        }
+        let canon =
+            crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, eff).await?;
+        return Ok((canon, tid));
+    }
+    let cwd = params
+        .get("cwd")
+        .or_else(|| params.get("repoPath"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| RpcError::invalid("taskId or cwd required"))?;
+    let canon = crate::workspace::resolve_allowed_workspace_root(ctx.state, ctx.auth, cwd).await?;
+    Ok((canon, None))
+}
 
 impl RpcCapabilityModule for GitopsCapability {
     fn id(&self) -> &'static str {
@@ -68,6 +113,44 @@ impl RpcCapabilityModule for GitopsCapability {
                         crate::workspace::resolve_allowed_workspace_root(state, auth, &cwd).await?;
                     let (files, patch, summary) = crate::gitops::repo_diff(&canon_cwd).await?;
                     Ok(json!({ "files": files, "patch": patch, "summary": summary }))
+                }
+
+                "repo.branchInfo" => {
+                    need_scope(auth, "repo:read")?;
+                    let (canon_cwd, tid) = resolve_gitops_target(ctx, &params).await?;
+                    let info = crate::gitops::repo_branch_info(&canon_cwd, tid.as_deref()).await?;
+                    serde_json::to_value(info).map_err(RpcError::internal)
+                }
+
+                "repo.commit" => {
+                    need_scope(auth, "local:control")?;
+                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
+                    let req: RepoCommitRequest = serde_json::from_value(params).map_err(|e| {
+                        RpcError::invalid(format!("invalid repo.commit params: {}", e))
+                    })?;
+                    let resp = crate::gitops::repo_commit(&canon_cwd, &req).await?;
+                    serde_json::to_value(resp).map_err(RpcError::internal)
+                }
+
+                "repo.push" => {
+                    need_scope(auth, "local:control")?;
+                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
+                    let req: RepoPushRequest = serde_json::from_value(params).map_err(|e| {
+                        RpcError::invalid(format!("invalid repo.push params: {}", e))
+                    })?;
+                    let resp = crate::gitops::repo_push(&canon_cwd, &req).await?;
+                    serde_json::to_value(resp).map_err(RpcError::internal)
+                }
+
+                "github.createDraftPr" => {
+                    need_scope(auth, "local:control")?;
+                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
+                    let req: GithubCreateDraftPrRequest =
+                        serde_json::from_value(params).map_err(|e| {
+                            RpcError::invalid(format!("invalid github.createDraftPr params: {}", e))
+                        })?;
+                    let resp = crate::gitops::github_create_draft_pr(&canon_cwd, &req).await?;
+                    serde_json::to_value(resp).map_err(RpcError::internal)
                 }
 
                 "repo.stage" => {

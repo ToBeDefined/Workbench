@@ -1,6 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -215,6 +215,117 @@ pub struct DiffFileEntry {
     pub staged: bool,
     #[serde(default)]
     pub unstaged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoBranchInfo {
+    pub is_git_repo: bool,
+    pub branch: Option<String>,
+    pub detached: bool,
+    pub default_target_branch: String,
+    pub dirty_count: i64,
+    pub staged_count: i64,
+    pub unstaged_count: i64,
+    pub ahead: i64,
+    pub behind: i64,
+    pub remote_name: Option<String>,
+    pub remote_url: Option<String>,
+    pub provider: String,
+    pub repo_slug: Option<String>,
+    pub suggested_branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoCommitRequest {
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub repo_path: Option<String>,
+    pub message: String,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub stage_all: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoCommitResponse {
+    pub ok: bool,
+    pub branch: String,
+    pub commit_sha: String,
+    pub short_sha: String,
+    pub message: String,
+    pub created_branch: bool,
+    pub committed_files: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoPushRequest {
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub repo_path: Option<String>,
+    #[serde(default)]
+    pub remote: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub force: Option<bool>,
+    #[serde(default)]
+    pub force_with_lease: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoPushResponse {
+    pub ok: bool,
+    pub remote: String,
+    pub branch: String,
+    pub upstream: String,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCreateDraftPrRequest {
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub repo_path: Option<String>,
+    pub source_branch: String,
+    #[serde(default)]
+    pub target_branch: Option<String>,
+    pub title: String,
+    #[serde(default, alias = "description")]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub draft: Option<bool>,
+    #[serde(default)]
+    pub auto_merge: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCreateDraftPrResponse {
+    pub number: Option<i64>,
+    pub url: String,
+    pub draft: bool,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub title: String,
+    pub policy_note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -472,45 +583,61 @@ pub fn internal_err<E: std::fmt::Display>(e: E) -> RpcError {
 }
 
 pub fn export_json_schemas() -> Value {
-    json!({
-        "taskRecord": serde_json::to_value(schemars::schema_for!(TaskRecord)).unwrap_or(Value::Null),
-        "runRecord": serde_json::to_value(schemars::schema_for!(RunRecord)).unwrap_or(Value::Null),
-        "hypothesisRecord": serde_json::to_value(schemars::schema_for!(HypothesisRecord)).unwrap_or(Value::Null),
-        "decisionRecord": serde_json::to_value(schemars::schema_for!(DecisionRecord)).unwrap_or(Value::Null),
-        "workUnitRecord": serde_json::to_value(schemars::schema_for!(WorkUnitRecord)).unwrap_or(Value::Null),
-        "verificationRecord": serde_json::to_value(schemars::schema_for!(VerificationRecord)).unwrap_or(Value::Null),
-        "gateRecord": serde_json::to_value(schemars::schema_for!(GateRecord)).unwrap_or(Value::Null),
-        "poolSlot": serde_json::to_value(schemars::schema_for!(PoolSlot)).unwrap_or(Value::Null),
-        "deviceLease": serde_json::to_value(schemars::schema_for!(DeviceLease)).unwrap_or(Value::Null),
-        "eventEnvelope": serde_json::to_value(schemars::schema_for!(EventEnvelope)).unwrap_or(Value::Null),
-        "diffFileEntry": serde_json::to_value(schemars::schema_for!(DiffFileEntry)).unwrap_or(Value::Null),
-        "capsulePreview": serde_json::to_value(schemars::schema_for!(CapsulePreview)).unwrap_or(Value::Null),
-        "launchRequest": serde_json::to_value(schemars::schema_for!(LaunchRequest)).unwrap_or(Value::Null),
-        "promptSubmitRequest": serde_json::to_value(schemars::schema_for!(PromptSubmitRequest)).unwrap_or(Value::Null),
-        "gateResolveRequest": serde_json::to_value(schemars::schema_for!(GateResolveRequest)).unwrap_or(Value::Null),
-        "mobileStep": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileStep)).unwrap_or(Value::Null),
-        "mobileVerifySpec": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileVerifySpec)).unwrap_or(Value::Null),
-        "mobileRunResult": serde_json::to_value(schemars::schema_for!(crate::mobile::MobileRunResult)).unwrap_or(Value::Null),
-        "workflowNodeSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowNodeSpec)).unwrap_or(Value::Null),
-        "workflowSpec": serde_json::to_value(schemars::schema_for!(crate::workflow::WorkflowSpec)).unwrap_or(Value::Null),
-        "workflowGraphOp": serde_json::to_value(schemars::schema_for!(crate::workflow_edit::GraphOp)).unwrap_or(Value::Null),
-        "workflowValidation": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::WorkflowValidation)).unwrap_or(Value::Null),
-        "validationIssue": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::ValidationIssue)).unwrap_or(Value::Null),
-        "workflowStats": serde_json::to_value(schemars::schema_for!(crate::workflow_validate::WorkflowStats)).unwrap_or(Value::Null),
-        "domainError": serde_json::to_value(schemars::schema_for!(workstation_domain::DomainError)).unwrap_or(Value::Null),
-        "wireErrorPayload": serde_json::to_value(schemars::schema_for!(workstation_protocol::WireErrorPayload)).unwrap_or(Value::Null),
-        "taskDonePayload": serde_json::to_value(schemars::schema_for!(workstation_protocol::TaskDonePayload)).unwrap_or(Value::Null),
-        "fieldPatchTimeoutSec": serde_json::to_value(schemars::schema_for!(workstation_protocol::FieldPatch<u64>)).unwrap_or(Value::Null),
-        "templateInput": serde_json::to_value(schemars::schema_for!(workstation_protocol::TemplateInput)).unwrap_or(Value::Null),
-        "nodeViewDto": serde_json::to_value(schemars::schema_for!(workstation_protocol::NodeViewDto)).unwrap_or(Value::Null),
-        "getGraphResp": serde_json::to_value(schemars::schema_for!(workstation_protocol::GetGraphResp)).unwrap_or(Value::Null),
-        "applyGraphRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::ApplyGraphRequest)).unwrap_or(Value::Null),
-        "workflowMutateRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::WorkflowMutateRequest)).unwrap_or(Value::Null),
-        "workflowValidateRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::WorkflowValidateRequest)).unwrap_or(Value::Null),
-        "workflowDiffRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::WorkflowDiffRequest)).unwrap_or(Value::Null),
-        "saveLayoutRequest": serde_json::to_value(schemars::schema_for!(workstation_protocol::SaveLayoutRequest)).unwrap_or(Value::Null),
-        "saveLayoutResponse": serde_json::to_value(schemars::schema_for!(workstation_protocol::SaveLayoutResponse)).unwrap_or(Value::Null),
-        "templateListQuery": serde_json::to_value(schemars::schema_for!(workstation_protocol::TemplateListQuery)).unwrap_or(Value::Null),
-        "mergeConflict": serde_json::to_value(schemars::schema_for!(workstation_domain::MergeConflict)).unwrap_or(Value::Null),
-    })
+    let mut map = serde_json::Map::new();
+    fn insert_schema<T: JsonSchema>(map: &mut serde_json::Map<String, Value>, key: &str) {
+        map.insert(
+            key.to_string(),
+            serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null),
+        );
+    }
+    insert_schema::<TaskRecord>(&mut map, "taskRecord");
+    insert_schema::<RunRecord>(&mut map, "runRecord");
+    insert_schema::<HypothesisRecord>(&mut map, "hypothesisRecord");
+    insert_schema::<DecisionRecord>(&mut map, "decisionRecord");
+    insert_schema::<WorkUnitRecord>(&mut map, "workUnitRecord");
+    insert_schema::<VerificationRecord>(&mut map, "verificationRecord");
+    insert_schema::<GateRecord>(&mut map, "gateRecord");
+    insert_schema::<PoolSlot>(&mut map, "poolSlot");
+    insert_schema::<DeviceLease>(&mut map, "deviceLease");
+    insert_schema::<EventEnvelope>(&mut map, "eventEnvelope");
+    insert_schema::<DiffFileEntry>(&mut map, "diffFileEntry");
+    insert_schema::<RepoBranchInfo>(&mut map, "repoBranchInfo");
+    insert_schema::<RepoCommitRequest>(&mut map, "repoCommitRequest");
+    insert_schema::<RepoCommitResponse>(&mut map, "repoCommitResponse");
+    insert_schema::<RepoPushRequest>(&mut map, "repoPushRequest");
+    insert_schema::<RepoPushResponse>(&mut map, "repoPushResponse");
+    insert_schema::<GithubCreateDraftPrRequest>(&mut map, "githubCreateDraftPrRequest");
+    insert_schema::<GithubCreateDraftPrResponse>(&mut map, "githubCreateDraftPrResponse");
+    insert_schema::<CapsulePreview>(&mut map, "capsulePreview");
+    insert_schema::<LaunchRequest>(&mut map, "launchRequest");
+    insert_schema::<PromptSubmitRequest>(&mut map, "promptSubmitRequest");
+    insert_schema::<GateResolveRequest>(&mut map, "gateResolveRequest");
+    insert_schema::<crate::mobile::MobileStep>(&mut map, "mobileStep");
+    insert_schema::<crate::mobile::MobileVerifySpec>(&mut map, "mobileVerifySpec");
+    insert_schema::<crate::mobile::MobileRunResult>(&mut map, "mobileRunResult");
+    insert_schema::<crate::workflow::WorkflowNodeSpec>(&mut map, "workflowNodeSpec");
+    insert_schema::<crate::workflow::WorkflowSpec>(&mut map, "workflowSpec");
+    insert_schema::<crate::workflow_edit::GraphOp>(&mut map, "workflowGraphOp");
+    insert_schema::<crate::workflow_validate::WorkflowValidation>(&mut map, "workflowValidation");
+    insert_schema::<crate::workflow_validate::ValidationIssue>(&mut map, "validationIssue");
+    insert_schema::<crate::workflow_validate::WorkflowStats>(&mut map, "workflowStats");
+    insert_schema::<workstation_domain::DomainError>(&mut map, "domainError");
+    insert_schema::<workstation_protocol::WireErrorPayload>(&mut map, "wireErrorPayload");
+    insert_schema::<workstation_protocol::TaskDonePayload>(&mut map, "taskDonePayload");
+    insert_schema::<workstation_protocol::FieldPatch<u64>>(&mut map, "fieldPatchTimeoutSec");
+    insert_schema::<workstation_protocol::TemplateInput>(&mut map, "templateInput");
+    insert_schema::<workstation_protocol::NodeViewDto>(&mut map, "nodeViewDto");
+    insert_schema::<workstation_protocol::GetGraphResp>(&mut map, "getGraphResp");
+    insert_schema::<workstation_protocol::ApplyGraphRequest>(&mut map, "applyGraphRequest");
+    insert_schema::<workstation_protocol::WorkflowMutateRequest>(&mut map, "workflowMutateRequest");
+    insert_schema::<workstation_protocol::WorkflowValidateRequest>(
+        &mut map,
+        "workflowValidateRequest",
+    );
+    insert_schema::<workstation_protocol::WorkflowDiffRequest>(&mut map, "workflowDiffRequest");
+    insert_schema::<workstation_protocol::SaveLayoutRequest>(&mut map, "saveLayoutRequest");
+    insert_schema::<workstation_protocol::SaveLayoutResponse>(&mut map, "saveLayoutResponse");
+    insert_schema::<workstation_protocol::TemplateListQuery>(&mut map, "templateListQuery");
+    insert_schema::<workstation_domain::MergeConflict>(&mut map, "mergeConflict");
+    Value::Object(map)
 }
