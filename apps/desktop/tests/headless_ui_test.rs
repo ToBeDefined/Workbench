@@ -262,6 +262,24 @@ fn headless_mock_gate_button_invokes_resolve_rpc() {
     assert_eq!(params["choice"], "allow_once");
     assert_eq!(params["actionDigest"], "sha256:abcdef1234567890");
     assert_eq!(params["expectedRevision"], 3);
+
+    assert!(
+        pump_until_banner(&mut app, "门禁已裁决（批准一次）"),
+        "resolved gate toast displays localized Chinese label; screen: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        !app.shows("allow_once"),
+        "raw protocol enum allow_once should not appear in UI"
+    );
+    assert!(
+        app.shows("本地服务已连接"),
+        "status strip renders concise local service status"
+    );
+    assert!(
+        !app.shows("零 WebView"),
+        "status strip should not show internal engine slogans"
+    );
 }
 
 fn desktop_config<C: nsh_core::prelude::Component>() -> EngineConfig
