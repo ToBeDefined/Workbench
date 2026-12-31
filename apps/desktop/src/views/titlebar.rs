@@ -30,16 +30,20 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .items_center()
                 .gap(px(9.0))
                 .child(
-                    k::icon_btn("切换任务侧栏", "btn-toggle-sidebar", move || {
-                        let open = !st_sb.sidebar_open.get();
-                        st_sb.sidebar_open.set(open);
-                    })
-                    .expanded(move || Some(st_sb_exp.sidebar_open.get()))
-                    .px(px(6.0))
-                    .py(px(5.0))
-                    .rounded(px(7.0))
-                    .hover(|s| s.bg(t::hover_tint(0.06)))
-                    .child(k::svg_icon(&k::icon_paths("sidebar", "#9C9588"), 15.0)),
+                    k::icon_button(
+                        Some(
+                            k::svg_icon(&k::icon_paths("sidebar", "#9C9588"), 15.0).into_element(),
+                        ),
+                        "侧栏",
+                        "切换任务侧栏",
+                        k::BtnKind::Ghost,
+                        "btn-toggle-sidebar",
+                        move || {
+                            let open = !st_sb.sidebar_open.get();
+                            st_sb.sidebar_open.set(open);
+                        },
+                    )
+                    .expanded(move || Some(st_sb_exp.sidebar_open.get())),
                 )
                 .child(k::brand_tile(21.0))
                 .child(

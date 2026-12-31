@@ -34,9 +34,10 @@ pub fn task_sidebar(st: Store) -> View {
         )
         .child(k::kbd_hint("⌘N"));
 
-    let search_box = view().px(px(12.0)).pb(px(8.0)).child(k::text_field(
+    let search_box = view().px(px(12.0)).pb(px(8.0)).child(k::labeled_text_field(
+        "搜索任务",
         st.task_search,
-        "搜索任务、目标或目录…",
+        "标题、目标或目录…",
         "input-task-search",
         false,
         32.0,
