@@ -277,7 +277,15 @@ impl RpcCapabilityModule for WorkflowCapability {
                             .map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
                     let mode = req.mode.unwrap_or_else(|| "instance".to_string());
                     let verify_commands = req.verify_commands.unwrap_or_default();
-                    let cwd = req.cwd;
+                    let cwd = match req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(c) => {
+                            let canon =
+                                crate::workspace::resolve_allowed_workspace_root(state, auth, c)
+                                    .await?;
+                            Some(canon.to_string_lossy().into_owned())
+                        }
+                        None => None,
+                    };
                     let detected = match cwd.as_deref() {
                         Some(c) => crate::verify::detect_verify_commands_async(Path::new(c)).await,
                         None => Vec::new(),
@@ -477,5 +485,85 @@ impl RpcCapabilityModule for WorkflowCapability {
                 ),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AppState;
+    use crate::server::registry::{local_test_auth, remote_test_auth};
+    use crate::store::test_launch_req;
+
+    #[tokio::test]
+    async fn workflow_get_graph_and_remote_mutate_rejection_work_in_isolation() {
+        let (dir, state) = AppState::for_test().await;
+        let (wf_task, _) = state
+            .store
+            .create_task(&test_launch_req("wf rpc test", dir.path()), "workflow")
+            .await
+            .unwrap();
+        let (auto_task, _) = state
+            .store
+            .create_task(&test_launch_req("autonomy task", dir.path()), "autonomy")
+            .await
+            .unwrap();
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+
+        let non_wf = WORKFLOW_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "workflow.getGraph",
+                json!({ "taskId": auto_task.id }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(non_wf["supported"], false);
+
+        let wf_graph = WORKFLOW_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "workflow.getGraph",
+                json!({ "taskId": wf_task.id }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wf_graph["supported"], true);
+        assert_eq!(wf_graph["taskId"], wf_task.id);
+        assert!(!wf_graph["nodes"].as_array().unwrap().is_empty());
+
+        // Remote session attempting command override via workflow.mutate is blocked.
+        let remote_auth = remote_test_auth(&["task:submit"]);
+        let remote_ctx = RpcContext {
+            state: &state,
+            auth: &remote_auth,
+        };
+        let err = WORKFLOW_CAPABILITY
+            .dispatch(
+                &remote_ctx,
+                "workflow.mutate",
+                json!({
+                    "taskId": wf_task.id,
+                    "expectedGraphVersion": 1,
+                    "ops": [{
+                        "op": "addNode",
+                        "node": {
+                            "id": "cmd_override",
+                            "title": "Shell",
+                            "kind": "command",
+                            "command": "echo pwn"
+                        }
+                    }]
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
+        assert_eq!(err.reason_code.as_deref(), Some("local_only"));
     }
 }
