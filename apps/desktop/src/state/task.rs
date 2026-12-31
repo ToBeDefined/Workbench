@@ -1,4 +1,7 @@
 use super::*;
+use workstation_desktop_core::{
+    TaskCandidate, select_auto_task, select_first_pending_gate_task, should_clear_stream,
+};
 
 impl Store {
     pub fn refresh_all(&self) {
@@ -40,10 +43,16 @@ impl Store {
                 st.connected.set(true);
                 st.last_conn_error.set(String::new());
                 st.infra.dirty_overview.store(false, Ordering::SeqCst);
-                let has_sel = !st.selected_id.get().is_empty();
-                let sel_exists =
-                    has_sel && ov.missions.iter().any(|m| m.id == st.selected_id.get());
                 let open_gates = ov.stats.open_gates.max(0) as usize;
+                let candidates: Vec<TaskCandidate> = ov
+                    .missions
+                    .iter()
+                    .map(|m| TaskCandidate {
+                        id: m.id.clone(),
+                        status: m.status.clone(),
+                        archived: m.archived_at.is_some(),
+                    })
+                    .collect();
                 let is_empty = ov.missions.is_empty();
                 st.overview.set(ov);
                 st.overview_state.set(if is_empty {
@@ -52,28 +61,13 @@ impl Store {
                     LoadState::Ready(())
                 });
                 st.set_dock_badge(open_gates);
-                if !has_sel || (!sel_exists && st.active_tab.get() == "task") {
-                    let show_archived = st.task_filter.get() == "archived";
-                    let missions = &st.overview.get().missions;
-                    let candidate = missions
-                        .iter()
-                        .filter(|m| m.archived_at.is_some() == show_archived)
-                        .find(|m| {
-                            matches!(
-                                m.status.as_str(),
-                                "waiting_gate" | "running" | "repairing" | "verifying"
-                            )
-                        })
-                        .or_else(|| {
-                            missions
-                                .iter()
-                                .find(|m| m.archived_at.is_some() == show_archived)
-                        })
-                        .or_else(|| missions.first());
-                    if let Some(pick) = candidate {
-                        let id = pick.id.clone();
-                        st.select_task(&id);
-                    }
+                if let Some(pick_id) = select_auto_task(
+                    &candidates,
+                    &st.selected_id.get(),
+                    &st.active_tab.get(),
+                    &st.task_filter.get(),
+                ) {
+                    st.select_task(&pick_id);
                 }
             }
             Err(e) => {
@@ -117,24 +111,9 @@ impl Store {
                 match res {
                     Ok(m) => {
                         let is_wf = m.mode == "workflow";
-                        let is_terminal = matches!(
-                            m.task.status.as_str(),
-                            "done"
-                                | "succeeded"
-                                | "completed"
-                                | "failed"
-                                | "cancelled"
-                                | "canceled"
-                                | "paused"
-                                | "stagnated"
-                        );
-                        let is_non_streaming = !m.task.status.is_empty()
-                            && !matches!(
-                                m.task.status.as_str(),
-                                "running" | "repairing" | "verifying"
-                            )
-                            && !m.steer_queue.turn_in_flight;
-                        if (is_terminal || is_non_streaming) && !st.stream_text.get().is_empty() {
+                        if should_clear_stream(&m.task.status, m.steer_queue.turn_in_flight)
+                            && !st.stream_text.get().is_empty()
+                        {
                             st.stream_text.set(String::new());
                         }
                         let mobile_runs = m.mobile_runs.clone();
@@ -226,22 +205,28 @@ impl Store {
                             });
                             return;
                         }
-                        {
-                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
-                            merge_timeline_events(&mut raw, fresh_events.clone());
-                        }
-                        let mut items = st.timeline.get();
-                        {
+                        let mut is_empty = false;
+                        st.timeline.update(|arc_items| {
+                            let items = Arc::make_mut(arc_items);
                             let mut open_tools = st.infra.timeline_open_tools.lock().unwrap();
-                            append_timeline_events(
-                                &mut items,
+                            let mut fallback_seq =
+                                st.infra.timeline_fallback_seq.load(Ordering::SeqCst);
+                            append_timeline_events_arc(
+                                items,
                                 &mut open_tools,
-                                &fresh_events,
+                                &mut fallback_seq,
+                                fresh_events.iter(),
                                 None,
                             );
+                            st.infra
+                                .timeline_fallback_seq
+                                .store(fallback_seq, Ordering::SeqCst);
+                            is_empty = items.is_empty();
+                        });
+                        {
+                            let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                            raw.insert_batch(fresh_events);
                         }
-                        let is_empty = items.is_empty();
-                        st.timeline.set(items);
                         st.timeline_state.set(if is_empty {
                             LoadState::Empty
                         } else {
@@ -249,26 +234,30 @@ impl Store {
                         });
                     } else {
                         let incoming_min = min_event_seq(&events);
-                        let (built, open_tools, oldest_seq, update_has_more) = {
+                        let (built, open_tools, fallback_seq, oldest_seq, update_has_more) = {
                             let mut raw = st.infra.timeline_raw_events.lock().unwrap();
-                            let prev_min = min_event_seq(&raw);
-                            merge_timeline_events(&mut raw, events);
-                            let merged_min = min_event_seq(&raw).unwrap_or(0);
+                            let prev_min = raw.min_seq();
+                            raw.insert_batch(events);
+                            let merged_min = raw.min_seq().unwrap_or(0);
                             let should_update_has_more = match (prev_min, incoming_min) {
                                 (None, _) => true,
                                 (Some(pm), Some(im)) => im <= pm,
                                 (Some(_), None) => false,
                             };
-                            let (items, tools) = build_timeline_with_open_tools(&raw);
-                            (items, tools, merged_min, should_update_has_more)
+                            let (items, tools, fb_seq) =
+                                build_timeline_arc_with_open_tools(raw.iter());
+                            (items, tools, fb_seq, merged_min, should_update_has_more)
                         };
                         *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        st.infra
+                            .timeline_fallback_seq
+                            .store(fallback_seq, Ordering::SeqCst);
                         st.timeline_oldest_seq.set(oldest_seq);
                         if update_has_more {
                             st.timeline_has_more.set(has_more);
                         }
                         let is_empty = built.is_empty();
-                        st.timeline.set(built);
+                        st.timeline.set(Arc::new(built));
                         st.timeline_state.set(if is_empty {
                             LoadState::Empty
                         } else {
@@ -311,17 +300,21 @@ impl Store {
                                 .unwrap_or_default();
                         let has_more = !older_events.is_empty()
                             && v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
-                        let (built, open_tools, oldest_seq) = {
+                        let (built, open_tools, fallback_seq, oldest_seq) = {
                             let mut raw = st.infra.timeline_raw_events.lock().unwrap();
-                            merge_timeline_events(&mut raw, older_events);
-                            let merged_min = min_event_seq(&raw).unwrap_or(0);
-                            let (items, tools) = build_timeline_with_open_tools(&raw);
-                            (items, tools, merged_min)
+                            raw.insert_batch(older_events);
+                            let merged_min = raw.min_seq().unwrap_or(0);
+                            let (items, tools, fb_seq) =
+                                build_timeline_arc_with_open_tools(raw.iter());
+                            (items, tools, fb_seq, merged_min)
                         };
                         *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
+                        st.infra
+                            .timeline_fallback_seq
+                            .store(fallback_seq, Ordering::SeqCst);
                         st.timeline_oldest_seq.set(oldest_seq);
                         st.timeline_has_more.set(has_more);
-                        st.timeline.set(built);
+                        st.timeline.set(Arc::new(built));
                     }
                     Err(e) => {
                         st.set_notice(format!("加载更早事件失败: {e}"), "bad");
@@ -357,17 +350,18 @@ impl Store {
 
     pub fn jump_to_first_pending_gate(&self) {
         let ov = self.overview.get();
-        let target_id = ov
+        let candidates: Vec<TaskCandidate> = ov
             .missions
             .iter()
-            .find(|m| m.status == "waiting_gate")
-            .map(|m| m.id.clone())
-            .or_else(|| {
-                ov.open_gates
-                    .iter()
-                    .find_map(|g| g.task_id.clone().filter(|id| !id.is_empty()))
-            });
-        if let Some(id) = target_id {
+            .map(|m| TaskCandidate {
+                id: m.id.clone(),
+                status: m.status.clone(),
+                archived: m.archived_at.is_some(),
+            })
+            .collect();
+        let open_gate_task_ids: Vec<Option<String>> =
+            ov.open_gates.iter().map(|g| g.task_id.clone()).collect();
+        if let Some(id) = select_first_pending_gate_task(&candidates, &open_gate_task_ids) {
             self.select_task(&id);
         }
     }
@@ -406,10 +400,11 @@ impl Store {
         self.infra.timeline_raw_events.lock().unwrap().clear();
         self.infra.timeline_open_tools.lock().unwrap().clear();
         self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
+        self.infra.timeline_fallback_seq.store(0, Ordering::SeqCst);
         self.timeline_has_more.set(false);
         self.timeline_oldest_seq.set(0);
         self.timeline_loading_older.set(false);
-        self.timeline.set(Vec::new());
+        self.timeline.set(Arc::new(Vec::new()));
         self.timeline_state.set(LoadState::Loading);
         self.wf_graph_nodes.set(Vec::new());
         self.wf_graph_version.set(0);

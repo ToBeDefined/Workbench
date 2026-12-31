@@ -37,12 +37,49 @@ end
 
 M.shellQuote = shellQuote
 
-local function defaultTernExe(opts: any): string
+local function resolveGetenv(opts: any, deps: any?): ((string) -> string?)?
+	if type(opts) == "table" and type(opts.getenv) == "function" then
+		return opts.getenv
+	end
+	if type(deps) == "table" and type(deps.getenv) == "function" then
+		return deps.getenv
+	end
+	if tern ~= nil and type(tern.getenv) == "function" then
+		return tern.getenv
+	end
+	return nil
+end
+
+local function resolveNow(deps: any?): () -> number
+	if type(deps) == "table" and type(deps.now) == "function" then
+		return deps.now
+	end
+	return function()
+		return (type(tern) == "table" and type(tern.now) == "function") and tern.now() or 0
+	end
+end
+
+local function resolveProcessRun(deps: any?): (({ string }, any, any) -> any)
+	if type(deps) == "table" then
+		if type(deps.processRun) == "function" then
+			return deps.processRun
+		end
+		if type(deps.process) == "table" and type(deps.process.run) == "function" then
+			return deps.process.run
+		end
+	end
+	return function(argv: { string }, runOpts: any, cb: any)
+		return tern.process.run(argv, runOpts, cb)
+	end
+end
+
+local function defaultTernExe(opts: any, deps: any?): string
 	if type(opts) == "table" and type(opts.ternExe) == "string" and opts.ternExe ~= "" then
 		return opts.ternExe
 	end
-	if tern ~= nil and type(tern.getenv) == "function" then
-		local envT = tern.getenv("WORKSTATION_TERN_BIN")
+	local getenvFn = resolveGetenv(opts, deps)
+	if getenvFn ~= nil then
+		local envT = getenvFn("WORKSTATION_TERN_BIN")
 		if type(envT) == "string" and envT ~= "" then
 			return envT
 		end
@@ -121,7 +158,7 @@ function M.buildWarroomTabSpec(opts: any): { [any]: any }
 	}
 	local chatLaunch: { [string]: any } = { cwd = cwd }
 	if o.openChat ~= false then
-		chatLaunch.command = M.buildAcpLaunch({ ternExe = o.ternExe, agentId = o.agentId, threadId = o.threadId })
+		chatLaunch.command = M.buildAcpLaunch({ ternExe = o.ternExe, agentId = o.agentId, threadId = o.threadId, getenv = o.getenv })
 	end
 	local rightCol = {
 		cwd = cwd,
@@ -209,6 +246,7 @@ function M.executeWindowAction(cx: any, action: string, params: any, deps: any):
 			threadId = p.threadId,
 			ternExe = p.ternExe,
 			openChat = p.openChat,
+			getenv = d.getenv,
 		})
 		if isObj(cx) and isObj(cx.layout) and type(cx.layout.tab) == "function" then
 			local okT, res = pcall(function() return cx.layout:tab(spec, { focus = true }) end)
@@ -219,13 +257,14 @@ function M.executeWindowAction(cx: any, action: string, params: any, deps: any):
 		return openPluginBlock(cx, taskId, "beside", { dir = "down", ratio = 0.42, focus = true })
 	elseif action == "open_new_window" then
 		local kv = (type(d.kv) == "table") and d.kv or ((tern ~= nil) and tern.kv or nil)
+		local nowFn = resolveNow(d)
 		if kv ~= nil and type(kv.set) == "function" then
 			pcall(function()
 				kv.set(PENDING_NEW_WINDOW_KEY, {
 					taskId = taskId or "",
 					dir = p.dir or "",
 					layout = p.layout or "cockpit",
-					at = type(tern.now) == "function" and tern.now() or 0,
+					at = nowFn(),
 				})
 			end)
 		end
@@ -246,8 +285,9 @@ function M.executeWindowAction(cx: any, action: string, params: any, deps: any):
 			end
 			return false
 		end
-		local argv = M.buildAcpDiscreteArgv({ cwd = cwd, threadId = p.threadId, placement = p.placement == "split" and "split" or "tab", dir = p.dir })
-		tern.process.run(argv, { timeout_ms = 15000 }, function(_r) end)
+		local argv = M.buildAcpDiscreteArgv({ cwd = cwd, threadId = p.threadId, placement = p.placement == "split" and "split" or "tab", dir = p.dir, getenv = d.getenv })
+		local processRun = resolveProcessRun(d)
+		processRun(argv, { timeout_ms = 15000 }, function(_r) end)
 		return true
 	elseif action == "open_file" then
 		local path = p.path
@@ -259,7 +299,8 @@ function M.executeWindowAction(cx: any, action: string, params: any, deps: any):
 		end
 		if type(tonumber(p.line)) == "number" and tonumber(p.line) > 0 then
 			local target = path .. ":" .. tostring(math.floor(tonumber(p.line)))
-			tern.process.run({ defaultTernExe(p), "open", target }, { timeout_ms = 10000 }, function() end)
+			local processRun = resolveProcessRun(d)
+			processRun({ defaultTernExe(p, d), "open", target }, { timeout_ms = 10000 }, function() end)
 		end
 		return true
 	elseif action == "open_url" then
@@ -349,7 +390,7 @@ function M.consumePendingNewWindow(cx: any, deps: any): boolean
 	if not ok or type(rec) ~= "table" then
 		return false
 	end
-	local now = (type(tern) == "table" and type(tern.now) == "function") and tern.now() or 0
+	local now = resolveNow(d)()
 	if type(rec.at) == "number" and now - rec.at > 20_000 then
 		pcall(function() kv.set(PENDING_NEW_WINDOW_KEY, nil) end)
 		return false

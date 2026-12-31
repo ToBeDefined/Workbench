@@ -16,7 +16,7 @@ usage() {
 Usage: bash scripts/verify.sh [OPTIONS]
 
 Options:
-  --ci              Run headless CI verification (stages 1-7 + CI-safe Stage 8 Tern static manifest/syntax check; uses debug .app bundle unless --release-app is passed)
+  --ci              Run headless CI verification (stages 1-7 + Stage 8 Tern static manifest, headless Luau unit specs, and luau-lsp typecheck; skips only Tern.app GUI smoke when absent; uses debug .app bundle unless --release-app is passed)
   --debug-app       Build Workstation.app in Stage 6 using the debug profile (fast self-test; default under --ci)
   --release-app     Build Workstation.app in Stage 6 using the release profile (default outside --ci)
   --skip-tern       Skip Stage 8 Tern Luau plugin verification completely
@@ -121,6 +121,34 @@ APP_DIR="$REPO/dist/desktop/Workstation.app"
 codesign --verify --verbose=1 "$APP_DIR"
 bash "$REPO/scripts/desktop-purity-check.sh" binary "$APP_DIR/Contents/MacOS/Workstation"
 
+EXPECTED_DESKTOP_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO/apps/desktop/Cargo.toml" <<'PY'
+import pathlib, sys, tomllib
+data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(data["package"]["version"])
+PY
+)"
+PLIST_SHORT_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$APP_DIR/Contents/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    plist = plistlib.load(f)
+assert plist.get("CFBundleVersion"), "CFBundleVersion must be non-empty"
+print(plist.get("CFBundleShortVersionString", ""))
+PY
+)"
+if [ "$PLIST_SHORT_VERSION" != "$EXPECTED_DESKTOP_VERSION" ]; then
+  echo "FAIL: Info.plist CFBundleShortVersionString ('$PLIST_SHORT_VERSION') != apps/desktop/Cargo.toml ('$EXPECTED_DESKTOP_VERSION')" >&2
+  exit 1
+fi
+VERSION_OUT="$("$APP_DIR/Contents/MacOS/Workstation" --version)"
+echo "  .app --version output: $VERSION_OUT"
+case "$VERSION_OUT" in
+  "workstation-desktop $EXPECTED_DESKTOP_VERSION "*) ;;
+  *)
+    echo "FAIL: .app --version output ('$VERSION_OUT') does not match expected version '$EXPECTED_DESKTOP_VERSION'" >&2
+    exit 1
+    ;;
+esac
+
 SOCK="$TMP/workstation.sock"
 mkdir -p "$TMP/home"
 "$BINS/workstation-server" serve --home "$TMP/home" --socket "$SOCK" > "$TMP/server.stdout" 2> "$TMP/server.stderr" &
@@ -157,10 +185,62 @@ else
   fi
 fi
 
+has_tern_bin() {
+  if [ -n "${WORKSTATION_TERN_BIN:-}" ]; then
+    [ -x "${WORKSTATION_TERN_BIN}" ]
+    return
+  fi
+  [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1
+}
+
+has_luau_lsp() {
+  if [ -n "${LUAU_LSP_PATH:-}" ]; then
+    [ -x "${LUAU_LSP_PATH}" ]
+    return
+  fi
+  if [ -n "${LUAU_LSP:-}" ]; then
+    [ -x "${LUAU_LSP}" ]
+    return
+  fi
+  [ -x "$REPO/.workbench-local/tools/luau-lsp/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/tools/luau-lsp/bin/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/tools/luau-lsp/current/luau-lsp" ] \
+    || [ -x "$REPO/.workbench-local/bin/luau-lsp" ] \
+    || command -v luau-lsp >/dev/null 2>&1
+}
+
+run_tern_unit_specs() {
+  local unit_flag="$1"
+  local specs=()
+  local spec_path
+  local spec_rel
+  local prev_nullglob=0
+
+  if shopt -q nullglob; then
+    prev_nullglob=1
+  else
+    shopt -s nullglob
+  fi
+  specs=(clients/tern-plugin/tests/*_spec.luau)
+  if [ "$prev_nullglob" -eq 0 ]; then
+    shopt -u nullglob
+  fi
+
+  if [ "${#specs[@]}" -eq 0 ]; then
+    echo "FAIL: no Tern Luau unit specs found matching clients/tern-plugin/tests/*_spec.luau" >&2
+    return 1
+  fi
+
+  while IFS= read -r spec_path; do
+    spec_rel="${spec_path#clients/tern-plugin/}"
+    python3 clients/tern-plugin/scripts/verify.py "$unit_flag" "$spec_rel" 2>&1 | grep -E "^unit OK"
+  done < <(printf '%s\n' "${specs[@]}" | LC_ALL=C sort)
+}
+
 if [ "$SKIP_TERN" -eq 1 ]; then
   echo "==> [8/8] Skipping Tern Luau plugin verification (--skip-tern)"
 elif [ "$CI_MODE" -eq 1 ]; then
-  echo "==> [8/8] CI-safe Tern Luau plugin verification (manifest & script static checks)"
+  echo "==> [8/8] Headless CI Tern Luau plugin verification (manifest, all Luau unit specs, luau-lsp typecheck)"
   PYTHONPYCACHEPREFIX="$TMP/pycache" python3 -m py_compile "$REPO/clients/tern-plugin/scripts/verify.py"
   PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO/clients/tern-plugin" <<'PY'
 import pathlib, sys, tomllib
@@ -197,19 +277,24 @@ for target, cfg in ui.items():
 
 print(f"  OK: clients/tern-plugin/plugin.toml valid ({len(ui)} UI targets, {checked_modules} modules verified, verify.py syntax clean)")
 PY
-  if [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then
-    echo "  Tern binary detected in CI; running smoke check"
+  run_tern_unit_specs --unit-headless
+  python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
+  if has_tern_bin; then
+    echo "  Tern binary detected in CI; running GUI smoke check"
     python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
   else
-    echo "  Note: Tern binary not installed in CI; skipped runtime Luau specs (static manifest + script checks passed)"
+    echo "  Note: Tern binary not installed in CI; skipped GUI smoke check (headless Luau unit specs + luau-lsp typecheck passed)"
   fi
 else
-  echo "==> [8/8] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
-  for spec in window_spec host_store_spec model_spec mr_spec mr_window_spec launcher_spec ui_reconcile_spec a11y_spec; do
-    python3 clients/tern-plugin/scripts/verify.py --unit "tests/${spec}.luau" 2>&1 | grep -E "^unit OK"
-  done
-  python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
-  if [ -x "$REPO/.workbench-local/tools/luau-lsp/luau-lsp" ] || command -v luau-lsp >/dev/null 2>&1; then
+  if has_tern_bin; then
+    echo "==> [8/8] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
+    run_tern_unit_specs --unit
+    python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
+  else
+    echo "==> [8/8] Headless Tern Luau plugin unit suites (+ typecheck when luau-lsp is available; Tern.app absent)"
+    run_tern_unit_specs --unit-headless
+  fi
+  if has_luau_lsp; then
     python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
   fi
 fi
