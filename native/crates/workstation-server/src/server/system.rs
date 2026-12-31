@@ -115,7 +115,8 @@ impl RpcCapabilityModule for SystemCapability {
                 "workstation.overview" => {
                     need_scope(auth, "task:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
-                    Ok(read_model::build_overview(state, limit).await)
+                    let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
+                    Ok(read_model::build_overview_with_filter(state, limit, archive_filter).await)
                 }
 
                 "workstation.mission" => {

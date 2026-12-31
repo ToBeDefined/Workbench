@@ -41,8 +41,56 @@ fn display_title(st: &Store) -> String {
         .unwrap_or_else(|| "选择或新建一个任务".to_string())
 }
 
+fn current_task_lifecycle_state(st: &Store) -> (String, bool, bool) {
+    let sel = st.selected_id.get();
+    let l = st.ledger.get();
+    let ov_item = st.overview.get().missions.into_iter().find(|m| m.id == sel);
+    let status = if l.task.id == sel && !l.task.status.is_empty() {
+        l.task.status.clone()
+    } else if let Some(ref m) = ov_item {
+        m.status.clone()
+    } else {
+        l.task.status.clone()
+    };
+    let archived = if l.task.id == sel {
+        l.task.archived_at.is_some()
+    } else {
+        ov_item.as_ref().and_then(|m| m.archived_at).is_some()
+    };
+    let in_flight = l.task.id == sel && l.steer_queue.turn_in_flight;
+    (status, archived, in_flight)
+}
+
+fn is_active_lifecycle(status: &str, in_flight: bool) -> bool {
+    in_flight
+        || matches!(
+            status,
+            "running" | "repairing" | "verifying" | "queued_lease" | "waiting_gate"
+        )
+}
+
+fn is_terminal_lifecycle(status: &str) -> bool {
+    matches!(
+        status,
+        "done"
+            | "succeeded"
+            | "completed"
+            | "failed"
+            | "cancelled"
+            | "canceled"
+            | "stagnated"
+            | "budget_exhausted"
+    )
+}
+
+fn is_retryable_lifecycle(status: &str) -> bool {
+    matches!(
+        status,
+        "failed" | "cancelled" | "canceled" | "stagnated" | "budget_exhausted"
+    )
+}
+
 fn workspace_header(st: Store) -> View {
-    let st_cancel = st.clone();
     let st_diff_win = st.clone();
     let st_mob = st.clone();
     let st_title = st.clone();
@@ -52,6 +100,7 @@ fn workspace_header(st: Store) -> View {
     let st_mpill = st.clone();
     let st_sw_omp = st.clone();
     let st_sw_acp = st.clone();
+    let st_lifecycle = st.clone();
 
     view()
         .w_full()
@@ -196,15 +245,7 @@ fn workspace_header(st: Store) -> View {
                                 st_mob.run_mobile_for_task();
                             },
                         ))
-                        .child(k::btn_small(
-                            "取消任务",
-                            k::BtnKind::Danger,
-                            "btn-cancel-task",
-                            move || {
-                                let tid = st_cancel.selected_id.get();
-                                st_cancel.cancel_task(&tid);
-                            },
-                        )),
+                        .child(lifecycle_action_controls(st_lifecycle)),
                 ),
         )
         .child(
@@ -241,6 +282,173 @@ fn workspace_header(st: Store) -> View {
                         )),
                 ),
         )
+}
+
+fn lifecycle_action_controls(st: Store) -> View {
+    let st_c_act = st.clone();
+    let st_b_act = st.clone();
+    let st_c_pau = st.clone();
+    let st_b_pau = st.clone();
+    let st_c_ret = st.clone();
+    let st_b_ret = st.clone();
+    let st_c_ver = st.clone();
+    let st_b_ver = st.clone();
+    let st_c_arc = st.clone();
+    let st_b_arc = st.clone();
+    let st_c_res = st.clone();
+    let st_b_res = st.clone();
+    let st_c_can = st.clone();
+    let st_b_can = st.clone();
+
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(7.0))
+        .child(when(
+            move || {
+                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_act);
+                is_active_lifecycle(&status, in_flight)
+            },
+            move || {
+                let st_int = st_b_act.clone();
+                let st_pau = st_b_act.clone();
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(7.0))
+                    .child(k::btn_small(
+                        "停止本轮",
+                        k::BtnKind::Secondary,
+                        "btn-interrupt-turn",
+                        move || {
+                            let tid = st_int.selected_id.get();
+                            st_int.interrupt_turn(&tid);
+                        },
+                    ))
+                    .child(k::btn_small(
+                        "暂停",
+                        k::BtnKind::Secondary,
+                        "btn-pause-task",
+                        move || {
+                            let tid = st_pau.selected_id.get();
+                            st_pau.pause_or_resume_task(&tid, true);
+                        },
+                    ))
+                    .into_element()
+            },
+        ))
+        .child(when(
+            move || {
+                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_pau);
+                !is_active_lifecycle(&status, in_flight) && status == "paused"
+            },
+            move || {
+                let st_res = st_b_pau.clone();
+                k::btn_small(
+                    "继续运行",
+                    k::BtnKind::Primary,
+                    "btn-resume-task",
+                    move || {
+                        let tid = st_res.selected_id.get();
+                        st_res.pause_or_resume_task(&tid, false);
+                    },
+                )
+                .into_element()
+            },
+        ))
+        .child(when(
+            move || {
+                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_ret);
+                !is_active_lifecycle(&status, in_flight) && is_retryable_lifecycle(&status)
+            },
+            move || {
+                let st_ret = st_b_ret.clone();
+                k::btn_small("重试", k::BtnKind::Primary, "btn-retry-task", move || {
+                    let tid = st_ret.selected_id.get();
+                    st_ret.retry_task(&tid);
+                })
+                .into_element()
+            },
+        ))
+        .child(when(
+            move || {
+                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_ver);
+                !is_active_lifecycle(&status, in_flight)
+                    && (status == "paused" || status == "ready" || is_terminal_lifecycle(&status))
+            },
+            move || {
+                let st_ver = st_b_ver.clone();
+                k::btn_small(
+                    "立即验证",
+                    k::BtnKind::Secondary,
+                    "btn-verify-task",
+                    move || {
+                        let tid = st_ver.selected_id.get();
+                        st_ver.run_verify(&tid);
+                    },
+                )
+                .into_element()
+            },
+        ))
+        .child(when(
+            move || {
+                let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_arc);
+                !is_active_lifecycle(&status, in_flight)
+                    && !archived
+                    && (is_terminal_lifecycle(&status) || status == "ready")
+            },
+            move || {
+                let st_arc = st_b_arc.clone();
+                k::btn_small(
+                    "归档",
+                    k::BtnKind::Secondary,
+                    "btn-archive-task",
+                    move || {
+                        let tid = st_arc.selected_id.get();
+                        st_arc.set_task_archived(&tid, true);
+                    },
+                )
+                .into_element()
+            },
+        ))
+        .child(when(
+            move || {
+                let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_res);
+                !is_active_lifecycle(&status, in_flight) && archived
+            },
+            move || {
+                let st_res = st_b_res.clone();
+                k::btn_small(
+                    "恢复",
+                    k::BtnKind::Secondary,
+                    "btn-restore-task",
+                    move || {
+                        let tid = st_res.selected_id.get();
+                        st_res.set_task_archived(&tid, false);
+                    },
+                )
+                .into_element()
+            },
+        ))
+        .child(when(
+            move || {
+                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_can);
+                is_active_lifecycle(&status, in_flight) || status == "paused" || status == "ready"
+            },
+            move || {
+                let st_can = st_b_can.clone();
+                k::btn_small(
+                    "取消任务",
+                    k::BtnKind::Danger,
+                    "btn-cancel-task",
+                    move || {
+                        let tid = st_can.selected_id.get();
+                        st_can.request_cancel_task(&tid);
+                    },
+                )
+                .into_element()
+            },
+        ))
 }
 
 fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
