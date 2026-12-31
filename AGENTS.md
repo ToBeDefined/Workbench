@@ -104,10 +104,41 @@ make preflight
 bash scripts/verify.sh --ci
 ```
 
+## Local Release Verification Parity (`.github/workflows/release.yml`)
+
+`.github/workflows/release.yml` (`release`) runs on `v*` tag pushes and `workflow_dispatch` dry runs. Before `publish` can run on a `v*` tag, it requires `verify`, `build-server`, `build-desktop`, and `smoke-test-release` to pass on `macos-26`. To run the matching verification and release binary smoke checks locally:
+
+```bash
+# 1. Full offline verification with a release Workstation.app bundle (matches release `verify` job)
+bash scripts/verify.sh --ci --release-app
+
+# 2. Build locked release server binaries and release Workstation.app bundle
+cargo build --release --locked --manifest-path native/Cargo.toml -p workstation-server --bins
+cargo build --release --locked --manifest-path apps/desktop/Cargo.toml
+NSH_SKIP_BUILD=1 bash apps/desktop/scripts/build-app.sh --release
+
+# 3. Smoke-test release binaries (--version, UDS doctor, RPC schema diff, and Workstation.app --self-test)
+#    Note: workstation-stdio-bridge does not implement --version; verify executable permissions with `test -x`.
+test -x native/target/release/workstation-stdio-bridge
+native/target/release/workstation-server --version
+native/target/release/workstation --version
+dist/desktop/Workstation.app/Contents/MacOS/Workstation --version
+
+TMP="$(mktemp -d /tmp/workstation-smoke-XXXXXX)"
+trap 'kill "${SRV_PID:-}" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/home"
+native/target/release/workstation-server serve --home "$TMP/home" --socket "$TMP/workstation.sock" 2>"$TMP/server.stderr" &
+SRV_PID=$!
+for _ in $(seq 1 50); do grep -q "WORKSTATION_SERVER_READY" "$TMP/server.stderr" && break; sleep 0.1; done
+native/target/release/workstation --socket "$TMP/workstation.sock" doctor
+diff -u contracts/workstation-server-schemas.json <(native/target/release/workstation-server schema)
+dist/desktop/Workstation.app/Contents/MacOS/Workstation --self-test --server-socket "$TMP/workstation.sock"
+```
+
 ## Guardrails for Coding Agents
 
 - Run `make fmt` and `make lint` before pushing changes, and run the CI parity commands above for every workspace you touch.
 - Do **not** silence real Clippy defects (such as `clippy::never_loop` or `clippy::await_holding_lock`) with `#[allow(...)]` attributes or global lint disables.
-- Do **not** skip hooks (`--no-verify`) or weaken checks in `.githooks/pre-commit`, `scripts/verify.sh`, `scripts/architecture-guard.sh`, or `.github/workflows/ci.yml`.
+- Do **not** skip hooks (`--no-verify`) or weaken checks in `.githooks/pre-commit`, `scripts/verify.sh`, `scripts/architecture-guard.sh`, `.github/workflows/ci.yml`, or `.github/workflows/release.yml`.
 - Preserve clean-architecture boundaries enforced by `scripts/architecture-guard.sh` (pure domain/application/desktop-core crates, thin RPC arms, zero WebView/QuickJS in desktop).
 - Follow the `Workstation` naming convention documented at the top of `README.md`.
