@@ -47,12 +47,8 @@ impl Supervisor {
                     }
                 }
             }
-            let loop_running_now = self
-                .get_or_create_rt(&task_id)
-                .await
-                .flags
-                .loop_running
-                .load(Ordering::SeqCst);
+            let rt = self.get_or_create_rt(&task_id).await;
+            let loop_running_now = rt.flags.loop_running.load(Ordering::SeqCst);
             state.store.append_event(Some(task_id.clone()), None, "workflow_user_prompt", json!({
                 "text": truncate_chars(&req.text, 2000), "forwardedCount": forwarded, "loopRunning": loop_running_now,
             })).await.ok();
@@ -67,6 +63,7 @@ impl Supervisor {
                     .enqueue_steer(&task_id, &req.text, "workflow")
                     .await
                     .ok();
+                rt.wf_notify.notify_waiters();
                 return Ok(
                     json!({ "localPromptId": new_id("lp"), "status": "queued_for_next_node", "taskId": task_id }),
                 );
@@ -160,7 +157,7 @@ impl Supervisor {
     async fn stop_loop_for_pause(&self, rt: &Arc<super::TaskRuntime>) {
         rt.flags.pause_requested.store(true, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
-        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.set_cancel(true);
         rt.wf_notify.notify_waiters();
         {
             let guard = rt.driver.lock().await;
@@ -178,7 +175,7 @@ impl Supervisor {
         rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
         rt.flags.pause_requested.store(false, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-        rt.cancel_signal.store(false, Ordering::SeqCst);
+        rt.set_cancel(false);
     }
 
     pub async fn interrupt_turn(
@@ -318,7 +315,7 @@ impl Supervisor {
     pub async fn cancel_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
         let rt = self.get_or_create_rt(task_id).await;
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-        rt.cancel_signal.store(true, Ordering::SeqCst);
+        rt.set_cancel(true);
         rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
         rt.wf_notify.notify_waiters();
         if let Some(h) = rt.driver.lock().await.take() {
@@ -382,7 +379,7 @@ impl Supervisor {
         {
             rt.flags.rewind_requested.store(true, Ordering::SeqCst);
             rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
-            rt.cancel_signal.store(true, Ordering::SeqCst);
+            rt.set_cancel(true);
             rt.wf_notify.notify_waiters();
             {
                 let guard = rt.driver.lock().await;
@@ -402,7 +399,7 @@ impl Supervisor {
             {
                 rt.flags.rewind_requested.store(false, Ordering::SeqCst);
                 rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-                rt.cancel_signal.store(false, Ordering::SeqCst);
+                rt.set_cancel(false);
                 return Err(RpcError::conflict(
                     "REWIND_BUSY",
                     "active turn did not stop before rewind timeout",
@@ -411,7 +408,7 @@ impl Supervisor {
         }
         rt.flags.rewind_requested.store(false, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
-        rt.cancel_signal.store(false, Ordering::SeqCst);
+        rt.set_cancel(false);
 
         let removed =
             crate::gitops::restore_checkpoint_snapshot(&eff_cwd, &self.home, task_id, &cp.tree_oid)
