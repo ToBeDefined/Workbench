@@ -5,10 +5,10 @@ use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
-use workbench_desktop::rpc::{RpcError, RpcTransport};
-use workbench_desktop::state::Store;
-use workbench_desktop::theme;
-use workbench_desktop::views::shell::app_shell;
+use workstation_desktop::rpc::{RpcError, RpcTransport};
+use workstation_desktop::state::Store;
+use workstation_desktop::theme;
+use workstation_desktop::views::shell::app_shell;
 
 struct WfMock {
     version: i64,
@@ -60,7 +60,7 @@ impl RpcTransport for WfMockTransport {
     fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, RpcError> {
         let mut st = self.state.lock().unwrap();
         match method {
-            "workbench.overview" => Ok(json!({
+            "workstation.overview" => Ok(json!({
                 "attention": {"total": 0, "items": []},
                 "missions": [{
                     "id": "task_wf_ui", "title": "动态工作流演示任务", "objective": "演示动态 DAG",
@@ -71,7 +71,7 @@ impl RpcTransport for WfMockTransport {
                 "openGates": [],
                 "stats": {"activeTasks": 1, "openGates": 0, "doneTasks": 0, "failedTasks": 0, "attentionCount": 0}
             })),
-            "workbench.mission" => {
+            "workstation.mission" => {
                 let mut open_gates = Vec::new();
                 if st.verify_gate_open {
                     open_gates.push(json!({
@@ -240,8 +240,8 @@ fn pump_until_screen(app: &mut Headless, needle: &str) -> bool {
 fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     unsafe {
         std::env::set_var(
-            "WORKBENCH_CORE_SOCKET",
-            format!("/tmp/wb-wf-headless-nonexistent-{}.sock", std::process::id()),
+            "WORKSTATION_CORE_SOCKET",
+            format!("/tmp/workstation-wf-headless-nonexistent-{}.sock", std::process::id()),
         );
     }
     *shared_state().lock().unwrap() = WfMock::default();

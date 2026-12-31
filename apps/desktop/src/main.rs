@@ -17,16 +17,16 @@ fn main() -> std::process::ExitCode {
 
     if args.iter().any(|a| a == "--version") {
         println!(
-            "workbench-desktop 1.0.0 (Native Shell 0.11.1 pure Rust native UI, zero WebView, zero QuickJS)"
+            "workstation-desktop 1.0.0 (Native Shell 0.11.1 pure Rust native UI, zero WebView, zero QuickJS)"
         );
         return std::process::ExitCode::SUCCESS;
     }
 
     let socket = arg_value(&args, "--server-socket")
-        .unwrap_or_else(workbench_desktop::state::default_local_socket);
+        .unwrap_or_else(workstation_desktop::state::default_local_socket);
 
     if args.iter().any(|a| a == "--self-test") {
-        return match workbench_desktop::state::Store::run_self_test_rpc(&socket) {
+        return match workstation_desktop::state::Store::run_self_test_rpc(&socket) {
             Ok(v) => {
                 println!("{v}");
                 std::process::ExitCode::SUCCESS
@@ -38,22 +38,22 @@ fn main() -> std::process::ExitCode {
         };
     }
 
-    workbench_desktop::theme::init_from_storage();
-    unsafe { std::env::set_var("WORKBENCH_CORE_SOCKET", &socket) };
+    workstation_desktop::theme::init_from_storage();
+    unsafe { std::env::set_var("WORKSTATION_CORE_SOCKET", &socket) };
 
     let fps = args.iter().any(|a| a == "--fps") || std::env::var("NSH_FPS").as_deref() == Ok("1");
     let background = args.iter().any(|a| a == "--background");
 
     platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<workbench_desktop::App>()),
+        platform::AppSource::Rust(platform::Root::of::<workstation_desktop::App>()),
         platform::AppOptions {
-            app_id: "dev.workbench.superagent".to_owned(),
-            title: "Workbench".to_owned(),
+            app_id: "dev.workstation.superagent".to_owned(),
+            title: "Workstation".to_owned(),
             icon: resolve_app_icon(),
             size: (1480, 940),
             fps,
             background,
-            appearance: if workbench_desktop::theme::current().is_light {
+            appearance: if workstation_desktop::theme::current().is_light {
                 platform::Appearance::Light
             } else {
                 platform::Appearance::Dark
@@ -67,7 +67,7 @@ fn main() -> std::process::ExitCode {
 fn resolve_app_icon() -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("WB_APP_ICON") {
+    if let Ok(p) = std::env::var("WORKSTATION_APP_ICON") {
         candidates.push(PathBuf::from(p));
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -81,5 +81,5 @@ fn resolve_app_icon() -> Option<std::path::PathBuf> {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("Workbench NSH desktop 当前在 macOS 上构建与验证；其它目标平台可经 nsh run 构建。");
+    eprintln!("Workstation NSH desktop 当前在 macOS 上构建与验证；其它目标平台可经 nsh run 构建。");
 }

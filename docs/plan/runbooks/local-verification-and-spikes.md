@@ -3,8 +3,8 @@
 > **目的**：让执行任务的 agent/人类用**精确、已核实**的命令完成验证，不踩“命令参数猜错、误连用户真实 daemon、误碰用户模拟器、测试假绿、误花模型费用”五类坑。
 > **安全总红线**：
 > - 任何测试进程只清理**自己 spawn 记录的精确 PID/进程组**；禁止 `pkill`、`killall`、`sudo`、无 lease `git push --force`、`git reset --hard`、`--no-verify`、以及 `|| true` 假通过。
-> - 不读写用户真实 Tern 配置与状态目录 `~/Library/Application Support/Tern`、默认 daemon socket；不读写真实 `~/.workbench` / `~/.workbench-runner`（测试一律 `mktemp -d`）。
-> - **绝不触碰本机用户正在运行的模拟器**（撰写时 `baguette list` 可见一台运行中的 `iPhone 17 Pro Max - 26.3.1`）。所有模拟器测试只操作本测试刚创建、名称以 `WB-` 或 `wb_` 开头且通过 U0 差集校验的 UDID，并在结束后恢复原列表状态。
+> - 不读写用户真实 Tern 配置与状态目录 `~/Library/Application Support/Tern`、默认 daemon socket；不读写真实 `~/.workstation` / `~/.workstation-runner`（测试一律 `mktemp -d`）。
+> - **绝不触碰本机用户正在运行的模拟器**（撰写时 `baguette list` 可见一台运行中的 `iPhone 17 Pro Max - 26.3.1`）。所有模拟器测试只操作本测试刚创建、名称以 `WS-` 或 `ws_` 开头且通过 U0 差集校验的 UDID，并在结束后恢复原列表状态。
 > - `verify` 默认离线安全：不调付费模型、不写真实 GitLab、不自动执行真实模拟器变更；真实外部验证通过显式 env 开关执行，并写进任务卡 `steps` 作为必做步骤。
 
 ---
@@ -69,7 +69,7 @@ tern kill session SESSION
   2. 测试进程自己维持一个活跃连接（例如长驻 `tern events --filter ...` 子进程并读取其 stdout，或测试脚本本身持有 daemon client socket）作为**显式活跃租约**，防止 daemon 空闲退出；
   3. `M2-TST-01` 必须实测“无任何 GUI 窗口连接时 daemon 是否因 keep-open 而不退出、持续超过测试窗口（如 30–60s）”，把结论写进测试 notes；若默认行为不满足，以第 2 点长驻订阅流兜底。
 - **不要用 `tern serve` 替代上述隔离 daemon 测试**：`tern serve` 是 dev 用 headless session（`main.rs:22-24` 注释明确它是 dev tool，在终端上跑还会提示去看 `tern remote serve`），适合驱动 TSP/UI 控制端点场景，不等同于生产 session daemon 的进程存活/恢复语义。
-- **不要裸 shell 跑 `tern acp` 期待原生聊天界面**：`tern acp` 需要在 Tern pane 环境中运行（pane 上下文 env 由 Tern 注入；脱离 pane 直接跑会报需要 Tern pane 上下文）。测试 ACP 原生界面时，在**隔离 daemon** 内用 `tern new session ... -- tern acp wb-omp`（或 `lib/acp/src/catalog.rs` custom agent 配置）启动到真实 pane 里，再用 `tern capture` / `tern wait` 验证。精确的 pane env 变量名（如 `TERN_PANE` 等）在 `M2` Facade 测试任务里以 `app/tern/src/acp` 源码核对为准，不硬编码猜测。
+- **不要裸 shell 跑 `tern acp` 期待原生聊天界面**：`tern acp` 需要在 Tern pane 环境中运行（pane 上下文 env 由 Tern 注入；脱离 pane 直接跑会报需要 Tern pane 上下文）。测试 ACP 原生界面时，在**隔离 daemon** 内用 `tern new session ... -- tern acp workstation-omp`（或 `lib/acp/src/catalog.rs` custom agent 配置）启动到真实 pane 里，再用 `tern capture` / `tern wait` 验证。精确的 pane env 变量名（如 `TERN_PANE` 等）在 `M2` Facade 测试任务里以 `app/tern/src/acp` 源码核对为准，不硬编码猜测。
 
 ---
 
@@ -107,7 +107,7 @@ tern plugin test DIR [SCENARIO...] [--out DIR]
 - **`SCENARIO` 传绝对路径**（实测相对 `tests/x.txt` 在非对应 cwd 下报 `no scenario ... (not a file, directory or goldens name)`，退出码 2）。
 - **何时需要 `STENCIL_FIXTURE_ROOT`**：
   - 只含 `shot <name>` 的简单场景：不设 `STENCIL_FIXTURE_ROOT` 也能跑（实测退出 0 并产出 PNG 与 layout JSON）；
-  - 含 `palette`/`key`/`click`/`run` 等交互命令的场景：**必须设 `STENCIL_FIXTURE_ROOT=/Users/tbd/Git/Other/tern/app/tern`**（Tern 源码的 app crate 目录，内含 `goldens/`），否则退出码 2 报 `set STENCIL_FIXTURE_ROOT to the app crate directory containing goldens`。`verify.mjs` 通过参数 `--fixture-root` 或 env `WB_TERN_FIXTURE_ROOT` 接收该路径（若用户机器没有 Tern 源码 checkout，`verify.mjs` 在 `--mode smoke` 中应允许回退到无需 `STENCIL_FIXTURE_ROOT` 的临时测试宿主 `init` 同步断言模式 + 纯 `shot`，保证干净环境离线可跑；CI 专用 Mac 配好 fixture root 后跑完整交互场景）。
+  - 含 `palette`/`key`/`click`/`run` 等交互命令的场景：**必须设 `STENCIL_FIXTURE_ROOT=/Users/tbd/Git/Other/tern/app/tern`**（Tern 源码的 app crate 目录，内含 `goldens/`），否则退出码 2 报 `set STENCIL_FIXTURE_ROOT to the app crate directory containing goldens`。`verify.mjs` 通过参数 `--fixture-root` 或 env `WORKSTATION_TERN_FIXTURE_ROOT` 接收该路径（若用户机器没有 Tern 源码 checkout，`verify.mjs` 在 `--mode smoke` 中应允许回退到无需 `STENCIL_FIXTURE_ROOT` 的临时测试宿主 `init` 同步断言模式 + 纯 `shot`，保证干净环境离线可跑；CI 专用 Mac 配好 fixture root 后跑完整交互场景）。
 
 ### 3.3 三重防假绿判定（所有 `--unit`/`--mode smoke`/`--mode ui` 必须实现）
 1. 子进程退出码 `=== 0`。
@@ -118,7 +118,7 @@ tern plugin test DIR [SCENARIO...] [--out DIR]
 3. `--out` 目录下生成的 `*.layout.json` 文件存在且 `JSON.parse` 成功，且元素数组 `elements` 非空。
 
 ### 3.4 已实测跑通的“打开 block → 点击按钮 → 断言 DOM 变化”完整模板
-以下配方在本机 Tern 1.0.6 上实测 **1.3 秒内跑完、退出码 0、断言成功**（点击后 class 从 `wb-mission-root` 变为 `wb-mission-root wb-state-clicked` 并出现在 layout JSON）：
+以下配方在本机 Tern 1.0.6 上实测 **1.3 秒内跑完、退出码 0、断言成功**（点击后 class 从 `workstation-mission-root` 变为 `workstation-mission-root workstation-state-clicked` 并出现在 layout JSON）：
 
 场景文件 `scenario.txt`（传入绝对路径）：
 ```text
@@ -126,7 +126,7 @@ palette "New Mission Control"
 wait 200
 key Enter
 wait 500
-click "button.wb-approve-btn"
+click "button.workstation-approve-btn"
 wait 500
 shot after-click
 ```
@@ -152,9 +152,9 @@ tern.block.define("mission", {
 -- ui.luau（`draw` 在 mount/update 中幂等调用，ui.el 是 keyed upsert）
 local function draw(ui, model)
 	ui.el("root", "", "section")
-	ui.classes("root", if model.clicked then "wb-mission-root wb-state-clicked" else "wb-mission-root")
+	ui.classes("root", if model.clicked then "workstation-mission-root workstation-state-clicked" else "workstation-mission-root")
 	ui.el("approve", "root", "button")
-	ui.classes("approve", "wb-approve-btn")
+	ui.classes("approve", "workstation-approve-btn")
 	ui.text("approve", "Approve")
 	ui.bind("approve", "click")
 end
@@ -175,8 +175,8 @@ import fs from 'node:fs';
 const layout = JSON.parse(fs.readFileSync(`${outDir}/<scenario名>/<shot名>.layout.json`, 'utf8'));
 const ok = layout.elements.some((e) =>
   e.path.includes('div.plugin-mount') &&
-  e.path.includes('wb-mission-root') &&
-  e.path.includes('wb-state-clicked') &&
+  e.path.includes('workstation-mission-root') &&
+  e.path.includes('workstation-state-clicked') &&
   e.visible === true &&
   e.rect[2] > 0 && e.rect[3] > 0
 );
@@ -192,21 +192,21 @@ if (!ok) throw new Error('Expected clicked class in plugin-mount layout tree');
 
 ## 4. iOS / Android 模拟器验证与 TCC 权限注意
 
-### 4.1 TCC 权限归属（为什么独立 `workbenchd` 与 Tern pane 行为不同）
+### 4.1 TCC 权限归属（为什么独立 `workstationd` 与 Tern pane 行为不同）
 - Tern 源码 `daemon/mod.rs` 注释明确说明：Tern 的 session daemon（`so.stencil.tern.daemon`）作为 **Tern.app** 运行，**pane 里启动的程序会继承 Tern 的隐私权限**（Local Network、Full Disk Access 等）。同时该注释警告：**pane 内程序不要使用 AppKit**（否则 Launch Services 会把它登记成 Tern，导致再打开 Tern 时激活了错误的进程而不是开窗）。
-- 而我们的工作台核心 `workbenchd` 是**独立进程**（未来作为 launchd 用户服务或普通后台 Node 进程运行），它在 `child_process.spawn` 或 launchd 非 GUI 会话下运行 `baguette` / `xcrun simctl` 时：
+- 而我们的工作台核心 `workstationd` 是**独立进程**（未来作为 launchd 用户服务或普通后台 Node 进程运行），它在 `child_process.spawn` 或 launchd 非 GUI 会话下运行 `baguette` / `xcrun simctl` 时：
   - TCC“辅助功能（Accessibility）”与“屏幕录制（Screen Recording）”的授权责任进程可能指向**发起它的宿主二进制（如 `node` 或终端 App 或 Tern）**，不同父进程表现不同；
   - 所以 `M0-MOB-01` 被刻意排在 **M0 Wave 1（与 `M0-CON-01` 同波次、写驱动之前）** 提前验证后台 spawn 与 `--test-launchd` 模式下的权限和真实点击。
 - `M0-MOB-01` 安全执行方式：
   - 离线默认 `verify`：`node scripts/spikes/probe-mobile-sim.mjs --self-test` 与 `--dry-run`（零模拟器副作用）。
-  - 真实验证（`steps` 必做项，需 Mac 图形会话且用户知情）：`WB_RUN_SIM_TESTS=1 node scripts/spikes/probe-mobile-sim.mjs --execute`。
-  - 脚本内硬安全断言：先快照全部 UDID 集合 `U0` 及各 UDID 开关机状态 → `simctl create` 新设备（名称 `WB-Spike-<rand>`）→ 断言新 UDID ∉ `U0` → 所有 tap/describe/启动设置 App 只允许对该 `newUdid` → `finally` 仅对该 `newUdid` shutdown/delete → 结束后重新读取设备列表断言 `U0` 每个 UDID 都存在且开关机状态与测试前一致（不触碰用户正在 boot 的设备）。
+  - 真实验证（`steps` 必做项，需 Mac 图形会话且用户知情）：`WORKSTATION_RUN_SIM_TESTS=1 node scripts/spikes/probe-mobile-sim.mjs --execute`。
+  - 脚本内硬安全断言：先快照全部 UDID 集合 `U0` 及各 UDID 开关机状态 → `simctl create` 新设备（名称 `Workstation-Spike-<rand>`）→ 断言新 UDID ∉ `U0` → 所有 tap/describe/启动设置 App 只允许对该 `newUdid` → `finally` 仅对该 `newUdid` shutdown/delete → 结束后重新读取设备列表断言 `U0` 每个 UDID 都存在且开关机状态与测试前一致（不触碰用户正在 boot 的设备）。
 
 ### 4.2 `baguette` 使用纪律
 - 已在本机核实的命令形式：`baguette list --json`、`baguette describe-ui --udid <UDID>`（M3 提到 `--short` 精简输出）、持久会话 `baguette input --udid <UDID>`（stdin 写 JSON 行、stdout 收 JSON 行响应，stderr 是日志——`M3-UID-02` 实现行分隔与超时回收）。
 - 点击后**绝不只看 `ok: true`**：点击断言要带后续 UI 状态核对（如 `--then-describe-ui` 或紧接着 `describe-ui` 断言目标页面元素/导航栈变化），防止点了没反应却报通过。
-- **`baguette heal` 禁忌**：`heal` 会重启模拟器的 SpringBoard 并**杀掉正在运行的 App**——业务驱动 `BaguetteDriver` 代码里永不自动调用 `heal`；只允许 infra 恢复器在明确判定全局输入面失效时执行，且只允许作用在 `ownedByWorkbench` 的设备池内。
-- Android 侧同理：只用本工作台创建且登记的 `wb_` 前缀 AVD / `emulator-<port>` 实例（`adb -s <serial>` 精确指定 serial，绝不裸跑无 `-s` 的 `adb` 命令打到用户真机或默认设备！）。
+- **`baguette heal` 禁忌**：`heal` 会重启模拟器的 SpringBoard 并**杀掉正在运行的 App**——业务驱动 `BaguetteDriver` 代码里永不自动调用 `heal`；只允许 infra 恢复器在明确判定全局输入面失效时执行，且只允许作用在 `ownedByWorkstation` 的设备池内。
+- Android 侧同理：只用本工作台创建且登记的 `ws_` 前缀 AVD / `emulator-<port>` 实例（`adb -s <serial>` 精确指定 serial，绝不裸跑无 `-s` 的 `adb` 命令打到用户真机或默认设备！）。
 
 ---
 
@@ -239,7 +239,7 @@ if (!ok) throw new Error('Expected clicked class in plugin-mount layout tree');
 
 | 项目 | 当前状态 | 由哪个任务实测核验并记录结论 |
 | --- | --- | --- |
-| omp RPC 8 个真实帧形（ask dialog method/type、`settled` 时机、host tools/URI、rpc_chunk 边界） | 有文档/schema，但真实帧字段需线上录制核对 | `M0-OMP-01`（`--check-fixtures` 离线验格式；`WB_RUN_LIVE_MODEL_TESTS=1` + `--max-cost` 硬上限录制） |
+| omp RPC 8 个真实帧形（ask dialog method/type、`settled` 时机、host tools/URI、rpc_chunk 边界） | 有文档/schema，但真实帧字段需线上录制核对 | `M0-OMP-01`（`--check-fixtures` 离线验格式；`WORKSTATION_RUN_LIVE_MODEL_TESTS=1` + `--max-cost` 硬上限录制） |
 | ACP v1 各 harness（Claude Code/Codex 等）具体 capability 与 `_meta` 扩展差异 | 需实测录制 | `M1-ACP-01` |
 | `baguette` 在非交互 `child_process` 与 launchd 下的 TCC 权限归属与点击成功率 | 待后台实测 | `M0-MOB-01` |
 | 隔离 Tern daemon 无窗口时 `--keep-open` 是否足以阻止 idle 退出、无窗口 ACP 聊天 pane 回放细节 | 已核实 `--keep-open`/`idle=MS` 语法，行为待隔离实测 | `M2-TST-01` |

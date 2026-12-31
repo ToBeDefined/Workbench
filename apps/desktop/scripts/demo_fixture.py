@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Isolated demo & E2E fixture for the NSH Workbench desktop client.
+"""Isolated demo & E2E fixture for the NSH Workstation desktop client.
 
-Never touches ~/.workbench tasks and never calls a paid model. Starts a real
-Rust wb-server with a deterministic fake-omp harness and seeds tasks covering:
+Never touches ~/.workstation tasks and never calls a paid model. Starts a real
+Rust workstation-server with a deterministic fake-omp harness and seeds tasks covering:
   - Super-agent self-repair loop (lie -> independent verify fail -> fix -> pass)
   - A pending high-risk permission gate (approvable from either UI)
   - Two ready tasks (iOS / Android) and multi-file Swift/Kotlin git diffs
@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-WB_SERVER_BIN = REPO_ROOT / "native" / "target" / "debug" / "wb-server"
+WORKSTATION_SERVER_BIN = REPO_ROOT / "native" / "target" / "debug" / "workstation-server"
 
 
 def rpc_call(sock_path: str, method: str, params: dict, timeout: float = 20.0):
@@ -121,7 +121,7 @@ public final class PaymentGateway {
     }
 }
 """)
-    write_file("src/RetryPolicy.kt", """package com.workbench.pay
+    write_file("src/RetryPolicy.kt", """package com.workstation.pay
 
 data class RetryPolicy(
     val maxAttempts: Int = 4,
@@ -256,22 +256,22 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
     fake_omp.write_text(FAKE_OMP)
     os.chmod(fake_omp, 0o755)
 
-    if not WB_SERVER_BIN.exists():
+    if not WORKSTATION_SERVER_BIN.exists():
         subprocess.run(
-            ["cargo", "build", "--manifest-path", str(REPO_ROOT / "native" / "Cargo.toml"), "-p", "wb-server"],
+            ["cargo", "build", "--manifest-path", str(REPO_ROOT / "native" / "Cargo.toml"), "-p", "workstation-server"],
             check=True,
         )
 
-    socket_dir = Path(f"/tmp/wb-nsh-{os.getpid()}")
+    socket_dir = Path(f"/tmp/workstation-nsh-{os.getpid()}")
     socket_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    sock = socket_dir / "wb.sock"
+    sock = socket_dir / "workstation.sock"
     if sock.exists():
         sock.unlink()
 
     stdout_f = open(demo_dir / "server.stdout", "ab")
     stderr_f = open(demo_dir / "server.stderr", "ab")
     proc = subprocess.Popen(
-        [str(WB_SERVER_BIN), "serve", "--home", str(home), "--socket", str(sock), "--omp-bin", str(fake_omp)],
+        [str(WORKSTATION_SERVER_BIN), "serve", "--home", str(home), "--socket", str(sock), "--omp-bin", str(fake_omp)],
         stdout=stdout_f,
         stderr=stderr_f,
         start_new_session=True,
@@ -282,15 +282,15 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
         if sock.exists():
             try:
                 h = rpc_call(str(sock), "system.health", {}, timeout=2.0)
-                if h.get("engine") == "rust-wb-server":
+                if h.get("engine") == "rust-workstation-server":
                     break
             except Exception:
                 pass
         if proc.poll() is not None:
-            raise RuntimeError(f"wb-server exited early: {(demo_dir / 'server.stderr').read_text()[-2000:]}")
+            raise RuntimeError(f"workstation-server exited early: {(demo_dir / 'server.stderr').read_text()[-2000:]}")
         time.sleep(0.1)
     else:
-        raise RuntimeError("wb-server did not become ready")
+        raise RuntimeError("workstation-server did not become ready")
 
     manifest = {
         "demoDir": str(demo_dir),
@@ -303,7 +303,7 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
     if not skip_seed:
         # 1. Self-repair task -> done
         (repo / ".fake-plan.json").write_text('{"mode":"lie_then_fix"}')
-        r1 = rpc_call(str(sock), "workbench.launch", {
+        r1 = rpc_call(str(sock), "workstation.launch", {
             "goal": "修复支付网关重试与金额计算幂等问题：第一轮自报不可信，必须通过 ./verify.sh 独立验收并自修复到 result=42",
             "title": "修复支付重试与金额幂等自修复闭环",
             "mode": "autonomy",
@@ -318,7 +318,7 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
         t1 = r1["taskId"]
         deadline = time.time() + 45
         while time.time() < deadline:
-            ov = rpc_call(str(sock), "workbench.overview", {"limit": 50})
+            ov = rpc_call(str(sock), "workstation.overview", {"limit": 50})
             found = next((m for m in ov.get("missions", []) if m["id"] == t1), None)
             if found and found["status"] in ("done", "failed"):
                 break
@@ -331,7 +331,7 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
             "permissionTitle": "允许推送 release/v2.4 分支到 origin 并触发发布？",
             "permissionCommand": "git push origin release/v2.4:release/v2.4 --set-upstream",
         }, ensure_ascii=False))
-        r2 = rpc_call(str(sock), "workbench.launch", {
+        r2 = rpc_call(str(sock), "workstation.launch", {
             "goal": "准备 v2.4 移动端结算版本发布：确认幂等重试实现无误后，申请发布推送门禁并完成发布验证",
             "title": "发布 v2.4 支付网关分支（待门禁审批）",
             "mode": "autonomy",
@@ -345,7 +345,7 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
         t2 = r2["taskId"]
         deadline = time.time() + 35
         while time.time() < deadline:
-            ov = rpc_call(str(sock), "workbench.overview", {"limit": 50})
+            ov = rpc_call(str(sock), "workstation.overview", {"limit": 50})
             found = next((m for m in ov.get("missions", []) if m["id"] == t2), None)
             if found and found["status"] == "waiting_gate":
                 break
@@ -360,7 +360,7 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
             ("iosReady", "iOS SwiftUI 结算确认页与无障碍适配", "实现 iOS 17+ SwiftUI 结算确认页：包含 Apple Pay 按钮、金额明细折叠卡、VoiceOver 无障碍标签，并使用 baguette 驱动 iOS 模拟器完成 UI 验证与截图对比。"),
             ("androidReady", "Android Compose 账单列表性能优化", "优化 Android Compose LazyColumn 万级账单列表滚动帧率至 120fps，消除重组抖动，并通过独立 Gradle 测试与模拟器滑动帧率采样验收。"),
         ]:
-            r = rpc_call(str(sock), "workbench.launch", {
+            r = rpc_call(str(sock), "workstation.launch", {
                 "goal": goal,
                 "title": title,
                 "mode": "autonomy",
@@ -376,7 +376,7 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
         # 5. Dynamic DAG workflow task (autoStart=False, seeded pending nodes; E2E adds/removes/retries live)
         wf_dir = demo_dir / "wf-workspace"
         wf_dir.mkdir(parents=True, exist_ok=True)
-        rw = rpc_call(str(sock), "workbench.launch", {
+        rw = rpc_call(str(sock), "workstation.launch", {
             "goal": "动态工作流编排演示：基础实现与在线节点增删",
             "title": "动态 DAG 编排演示（可增删改节点）",
             "mode": "workflow",
@@ -394,7 +394,7 @@ def setup_demo(demo_dir: Path, fresh: bool = False, skip_seed: bool = False):
         })
         manifest["tasks"]["dynamicWf"] = rw["taskId"]
 
-    ov_final = rpc_call(str(sock), "workbench.overview", {"limit": 50})
+    ov_final = rpc_call(str(sock), "workstation.overview", {"limit": 50})
     manifest["statuses"] = {m["title"]: m["status"] for m in ov_final.get("missions", [])}
     (demo_dir / "demo.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     print(json.dumps(manifest, ensure_ascii=False))
@@ -420,11 +420,11 @@ def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("setup")
-    s.add_argument("--dir", default="/tmp/wb-nsh-demo")
+    s.add_argument("--dir", default="/tmp/workstation-nsh-demo")
     s.add_argument("--fresh", action="store_true")
     s.add_argument("--skip-seed", action="store_true")
     st = sub.add_parser("stop")
-    st.add_argument("--dir", default="/tmp/wb-nsh-demo")
+    st.add_argument("--dir", default="/tmp/workstation-nsh-demo")
     args = ap.parse_args()
     d = Path(args.dir)
     if args.cmd == "setup":

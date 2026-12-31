@@ -2,7 +2,7 @@ use super::*;
 
 impl Store {
     pub fn refresh_resources(&self) {
-        self.rpc_silent::<Resources, _>("workbench.resources", json!({}), 15, |st, res| {
+        self.rpc_silent::<Resources, _>("workstation.resources", json!({}), 15, |st, res| {
             if let Ok(r) = res {
                 st.resources.set(r);
             }
@@ -140,7 +140,7 @@ impl Store {
                     match STANDARD.decode(b64) {
                         Ok(bytes) => {
                             let h = Sha256::digest(&bytes);
-                            let dir = std::env::temp_dir().join("wb-nsh-shots");
+                            let dir = std::env::temp_dir().join("workstation-nsh-shots");
                             let _ = std::fs::create_dir_all(&dir);
                             let file = dir.join(format!("shot-{}.png", hex::encode(&h[..8])));
                             if std::fs::write(&file, &bytes).is_ok() {

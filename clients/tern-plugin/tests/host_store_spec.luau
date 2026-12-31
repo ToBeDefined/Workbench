@@ -350,7 +350,7 @@ do
 
 	renderGates({})
 	truthy(fake.nodes["gt-empty"] ~= nil and not fake.nodes["gt-empty"].removed, "empty placeholder mounted initially")
-	truthy(fake.nodes["wb-test-root"] == nil, "unrelated key absent")
+	truthy(fake.nodes["workstation-test-root"] == nil, "unrelated key absent")
 
 	renderGates({ { id = "g1", status = "open", title = "Gate one", summary = "Approve?", riskClass = "A2", recommended = "approve" } })
 	eq(fake.nodes["gt-empty"].removed, true, "empty placeholder removed once gates arrive")
@@ -364,7 +364,7 @@ do
 
 	renderGates({ { id = "g1", status = "resolved", resolution = { choice = "approve" }, title = "Gate one", summary = "Approve?" } })
 	eq(fake.nodes["gate:g1-approve"].removed, true, "approve button removed after gate resolved")
-	eq(fake.nodes["wb-mission-root"] == nil, true, "gate view alone does not emit chrome root")
+	eq(fake.nodes["workstation-mission-root"] == nil, true, "gate view alone does not emit chrome root")
 
 	-- Switching away removes stale tab subtree root children.
 	local rec2, ctx2 = shared.beginTree()
@@ -374,7 +374,7 @@ do
 	truthy(fake.nodes["ov-root"] ~= nil and not fake.nodes["ov-root"].removed, "overview root active")
 	fake.ui.assertUniqueKeys()
 
-	truthy(shared.isStatusbarModel({ text = "WB 1 active", pendingGateCount = 0 }), "statusbar model detected")
+	truthy(shared.isStatusbarModel({ text = "WS 1 active", pendingGateCount = 0 }), "statusbar model detected")
 end
 
 -- Launch composer intents and host-store launch_submit integration (pure in-memory).
@@ -399,7 +399,7 @@ do
 	local timers = makeFakeTimers()
 	local mb = makeMockBridge()
 	mb.responder = function(method, params, cb)
-		if method == "workbench.launch" then
+		if method == "workstation.launch" then
 			cb({ taskId = "task_l_1", mode = params.mode, threadId = "thr_l_1", status = "running", reused = false }, nil)
 			return true
 		end
@@ -427,9 +427,9 @@ do
 	}
 	st:initBlock(lstate, mcx, {}, nil)
 	st:event(lstate, { key = "launch-submit", ev = "click", value = "" }, mcx)
-	eq(mb.methodCounts["workbench.launch"], 1, "launch_submit issued workbench.launch once")
+	eq(mb.methodCounts["workstation.launch"], 1, "launch_submit issued workstation.launch once")
 	local foundReq = nil
-	for _, c in mb.calls do if c.method == "workbench.launch" then foundReq = c.params end end
+	for _, c in mb.calls do if c.method == "workstation.launch" then foundReq = c.params end end
 	eq(foundReq.goal, "测试发起目标", "launch goal trimmed before RPC")
 	eq(foundReq.mode, "session", "launch mode forwarded to RPC")
 	eq(foundReq.cwd, "/tmp/proj", "launch cwd forwarded to RPC")
@@ -483,7 +483,7 @@ do
 	local timers3 = makeFakeTimers()
 	local mb3 = makeMockBridge()
 	mb3.responder = function(method, params, cb)
-		if method == "workbench.launch" then
+		if method == "workstation.launch" then
 			cb({ taskId = "task_auto_1", mode = params.mode, threadId = "thr_auto_1", status = "running" }, nil)
 			return true
 		end
@@ -491,7 +491,7 @@ do
 			cb({ status = "queued", taskId = params.taskId }, nil)
 			return true
 		end
-		if method == "workbench.overview" then
+		if method == "workstation.overview" then
 			cb({ attention = { items = { { id = "a1", kind = "gate", severity = "high", title = "允许 git push", gateId = "g1", actionDigest = "1234567890abcdef" } } }, missions = {} }, nil)
 			return true
 		end
@@ -528,15 +528,15 @@ do
 	st3:initBlock(s3, mcx3, {}, nil)
 	st3:event(s3, { key = "launch-submit", ev = "click", value = "" }, mcx3)
 	local launchParams3 = nil
-	for _, c in mb3.calls do if c.method == "workbench.launch" then launchParams3 = c.params end end
-	truthy(launchParams3 ~= nil, "autonomy workbench.launch sent")
+	for _, c in mb3.calls do if c.method == "workstation.launch" then launchParams3 = c.params end end
+	truthy(launchParams3 ~= nil, "autonomy workstation.launch sent")
 	eq(launchParams3.mode, "autonomy", "autonomy mode forwarded")
 	eq(#launchParams3.verifyCommands, 2, "verifyText split into 2 verifyCommands")
 	eq(launchParams3.verifyCommands[2], "./gradlew test", "second verifyCommand trimmed")
 
 	st3:event(s3, { key = "winact:open_split:task_auto_1:left", ev = "click", value = "" }, mcx3)
 	eq(#openedUrls, 1, "route_action called cx:open once")
-	truthy(string.sub(openedUrls[1], 1, #"tern-workbench:action/open_split") == "tern-workbench:action/open_split", "route_action URL uses tern-workbench action scheme")
+	truthy(string.sub(openedUrls[1], 1, #"tern-workstation:action/open_split") == "tern-workstation:action/open_split", "route_action URL uses tern-workstation action scheme")
 	truthy(string.find(openedUrls[1], "taskId=task_auto_1", 1, true) ~= nil, "route_action URL encodes taskId")
 	truthy(string.find(openedUrls[1], "dir=left", 1, true) ~= nil, "route_action URL encodes dir")
 

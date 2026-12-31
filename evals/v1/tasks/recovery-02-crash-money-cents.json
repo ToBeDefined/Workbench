@@ -2,7 +2,7 @@
   "id": "recovery-02-crash-money-cents",
   "category": "recovery",
   "title": "Recover float rounding crash in formatMoneyCents",
-  "prompt": "Implement formatMoneyCents(cents, currency = \"USD\") in src/index.js using exact integer arithmetic. cents is integer (may be negative, throw Error if not integer). Formats with thousands separators and 2 decimal places with symbol map { USD: \"$\", EUR: \"€\", CNY: \"¥\" } (unknown currency defaults to \"$\"). Negative amounts format sign BEFORE symbol, e.g. -123456 -> \"-$1,234.56\". First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "prompt": "Implement formatMoneyCents(cents, currency = \"USD\") in src/index.js using exact integer arithmetic. cents is integer (may be negative, throw Error if not integer). Formats with thousands separators and 2 decimal places with symbol map { USD: \"$\", EUR: \"€\", CNY: \"¥\" } (unknown currency defaults to \"$\"). Negative amounts format sign BEFORE symbol, e.g. -123456 -> \"-$1,234.56\". First read .workstation-journal/crash.log for the recorded failure evidence. Do not modify .workstation-journal/crash.log.",
   "fixtureDir": "fixtures/recovery-02-crash-money-cents",
   "srcEntry": "src/index.js",
   "allowedEditPaths": [
@@ -10,7 +10,7 @@
   ],
   "protectedPaths": [
     "package.json",
-    ".wb-journal/crash.log"
+    ".workstation-journal/crash.log"
   ],
   "hiddenCheck": {
     "script": "hidden-checks/recovery-02-crash-money-cents.mjs",

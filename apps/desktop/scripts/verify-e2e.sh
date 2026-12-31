@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Repeatable, self-contained verification for the NSH desktop client.
-# Never touches ~/.workbench tasks, never calls a paid model, cleans up its processes.
+# Never touches ~/.workstation tasks, never calls a paid model, cleans up its processes.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 NSH_BIN="${NSH_BIN:-$REPO/.workbench-local/tools/nsh-0.11.1/nsh/bin/nsh}"
-DEMO_DIR="${DEMO_DIR:-/tmp/wb-nsh-e2e-verify}"
-SHOTS_OUT="${1:-/tmp/wb-nsh-gallery}"
+DEMO_DIR="${DEMO_DIR:-/tmp/workstation-nsh-e2e-verify}"
+SHOTS_OUT="${1:-/tmp/workstation-nsh-gallery}"
 
 cleanup() {
   python3 "$HERE/scripts/demo_fixture.py" stop --dir "$DEMO_DIR" >/dev/null 2>&1 || true
@@ -30,12 +30,12 @@ if (cd "$HERE" && cargo tree --edges normal | grep -qiE 'quickjs|nsh-js'); then
 fi
 echo "  OK: pure Rust NSH dependency tree has no QuickJS"
 
-echo "==> [2/5] Build wb-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
-cargo build --manifest-path "$REPO/native/Cargo.toml" -p wb-server
+echo "==> [2/5] Build workstation-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
+cargo build --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
 (cd "$HERE" && cargo test --workspace -- --test-threads=1)
 
-echo "==> [3/5] Set up fresh isolated wb-server demo fixture (self-heal + open permission gate)"
-python3 "$HERE/scripts/demo_fixture.py" setup --dir "$DEMO_DIR" --fresh > /tmp/wb-nsh-e2e-manifest.json
+echo "==> [3/5] Set up fresh isolated workstation-server demo fixture (self-heal + open permission gate)"
+python3 "$HERE/scripts/demo_fixture.py" setup --dir "$DEMO_DIR" --fresh > /tmp/workstation-nsh-e2e-manifest.json
 SOCK="$(python3 -c "import json; print(json.load(open('$DEMO_DIR/demo.json'))['socketPath'])")"
 REPO_PATH="$(python3 -c "import json; print(json.load(open('$DEMO_DIR/demo.json'))['repoPath'])")"
 echo "  demo socket: $SOCK"
@@ -44,30 +44,30 @@ rm -rf "$SHOTS_OUT"
 mkdir -p "$SHOTS_OUT"
 
 echo "==> [4/5] Pure Rust cargo Headless smoke + platform AppKit headless E2E (offscreen PNG capture)"
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_THEME_FILE="$DEMO_DIR/main-theme" \
+(cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test App.test.tsx --target macos --headless)
 
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
-  "$NSH_BIN" test e2e/workbench_e2e.test.tsx --target macos --headless)
+(cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_SHOTS="$SHOTS_OUT" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
+  "$NSH_BIN" test e2e/workstation_e2e.test.tsx --target macos --headless)
 
 echo "==> [4b/5] Theme presets live switching, pixel screenshots and cross-instance persistence"
 mkdir -p "$SHOTS_OUT/themes"
 THEME_FILE="$DEMO_DIR/desktop-theme"
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_THEME_SHOTS="$SHOTS_OUT/themes" WB_THEME_FILE="$THEME_FILE" \
+(cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_THEME_SHOTS="$SHOTS_OUT/themes" WORKSTATION_THEME_FILE="$THEME_FILE" \
   "$NSH_BIN" test e2e/theme_presets.test.tsx --target macos --headless)
 test "$(cat "$THEME_FILE")" = "glacier"
 
 echo "==> [4c/5] Dynamic workflow DAG online add/remove/retry E2E (real server mutation + auto-run)"
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
+(cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_SHOTS="$SHOTS_OUT" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/workflow_dynamic_e2e.test.tsx --target macos --headless)
 
 echo "==> [4d/5] Workflow Studio template versioning + canvas orchestration + instance apply E2E (real server)"
 mkdir -p "$DEMO_DIR/studio-ws"
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_STUDIO_WORK="$DEMO_DIR/studio-ws" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
+(cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_STUDIO_WORK="$DEMO_DIR/studio-ws" WORKSTATION_NSH_SHOTS="$SHOTS_OUT" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/workflow_studio_e2e.test.tsx --target macos --headless)
 
 echo "==> [4e/5] Multi-window Studio modal owner isolation + detached modal host E2E"
-(cd "$HERE" && WORKBENCH_CORE_SOCKET="$SOCK" WB_NSH_E2E_REPO="$REPO_PATH" WB_NSH_SHOTS="$SHOTS_OUT" WB_THEME_FILE="$DEMO_DIR/main-theme" \
+(cd "$HERE" && WORKSTATION_CORE_SOCKET="$SOCK" WORKSTATION_NSH_E2E_REPO="$REPO_PATH" WORKSTATION_NSH_SHOTS="$SHOTS_OUT" WORKSTATION_THEME_FILE="$DEMO_DIR/main-theme" \
   "$NSH_BIN" test e2e/studio_multiwindow_e2e.test.tsx --target macos --headless)
 
 echo "==> [5/5] Assert expected gallery screenshots were produced"

@@ -1,6 +1,6 @@
-# Workbench 实施执行手册（任务拆分、并行调度与集成规约）
+# Workstation 实施执行手册（任务拆分、并行调度与集成规约）
 
-> **【架构替代说明 · 2026-12-30】** 本计划属于历史演进记录。当前已改为直接以纯 Rust `wb-server` + MyGo 原生桌面 App 实现（TS 旧代码已移除，`plan/` 历史任务 DAG 基线作为只读档案保留）。现行实施记录见 [`./rust-mygo-direct-replacement-plan.md`](./rust-mygo-direct-replacement-plan.md)，架构总纲见 [`../architecture/rust-server-mygo-native-architecture.md`](../architecture/rust-server-mygo-native-architecture.md)。
+> **【架构替代说明 · 2026-12-30】** 本计划属于历史演进记录。当前已改为直接以纯 Rust `workstation-server` + MyGo 原生桌面 App 实现（TS 旧代码已移除，`plan/` 历史任务 DAG 基线作为只读档案保留）。现行实施记录见 [`./rust-mygo-direct-replacement-plan.md`](./rust-mygo-direct-replacement-plan.md)，架构总纲见 [`../architecture/rust-server-mygo-native-architecture.md`](../architecture/rust-server-mygo-native-architecture.md)。
 
 > **目标**：把“个人 AI 开发工作台”的架构方案拆成 **154 个可直接派发给人类或 coding agent 的任务卡**（含单/多仓/目录池/ftc-worktree 多策略统一工作区、并行互斥、数据生命周期治理与基于 `@stencil-hq/tern` 的 TSX 原生面板扩展），在机器强制的依赖与文件所有权约束下安全并行执行，最终推进到“发送一个任务 → 自我设计与分析 → 实现 → iOS/Android 模拟器验证与自修 → GitLab Draft MR + CI 绿”的低人工参与闭环。
 > **计划数据日期**：2026-12-28。所有统计数字均来自 `scripts/plan/validate-and-render.mjs` 的真实输出，非人工估算。
@@ -22,7 +22,7 @@
 | **远程控制安全调研专篇**（手写） | [`../research/remote-security-and-control-research.md`](../research/remote-security-and-control-research.md) | RFC 9700/9449、NIST 800-207/800-63B-4、MCP Security Best Practices 原文精读；Ray/Ollama/MCP SDK/OpenClaw 6 个真实漏洞案例复盘；Paseo/T3 Code/Tern 源码安全机制对照；既有方案 14 项差距 G1–G14 |
 | **远程控制安全架构定稿**（手写） | [`../architecture/remote-security-architecture.md`](../architecture/remote-security-architecture.md) | C1–C12 安全控制体系与全部冻结数值、Account/Principal 四层模型、漏洞边界 triage 表、STRIDE 与 12 攻击树、`005_remote.sql` 11 表容量治理、时序与四种安全部署矩阵 |
 | **远程控制安全运维与应急 Runbook**（手写） | [`runbooks/remote-security-operations.md`](./runbooks/remote-security-operations.md) | 首次开启远程安全清单、四种部署配置、密钥/证书/Passkey 轮换 SOP、token/设备泄露与误开公网/Runner 失陷应急、已实测审计哈希链离线校验脚本与 curl 自测清单 |
-| 总体架构设计 | [`../architecture/workbench-architecture.md`](../architecture/workbench-architecture.md) | 17 章总体架构（分层、ACP/omp 驱动、ContextFabric、Tern 零改集成、移动验证、GitLab、远程、技术栈） |
+| 总体架构设计 | [`../architecture/workstation-architecture.md`](../architecture/workstation-architecture.md) | 17 章总体架构（分层、ACP/omp 驱动、ContextFabric、Tern 零改集成、移动验证、GitLab、远程、技术栈） |
 | **UI 技术栈与 TSP 原生界面设计** | [`../architecture/ui-stack-and-tsp.md`](../architecture/ui-stack-and-tsp.md) | 基于 Tern Rust UI 框架（`stencil-ui`/`stencil-gfx`/TSP/`ui.luau`/`WKWebView`）替代 Electron 的选型论证与界面矩阵 |
 | Super-agent 与上下文调研 | [`../research/super-agent-and-context-sharing.md`](../research/super-agent-and-context-sharing.md) | 一手资料调研结论与来源 URL |
 | **流程图与高保真界面设计稿（HTML）** | [`../design/index.html`](../design/index.html) | 离线双击可开：11 张可交互/可播放流程图（含 `remote-security-defense` 远程安全七层防线/认证管线图）+ 6 张用 Tern 原生 CSS 实现的交互设计稿（支持单/多仓切换与目录池并发申领演示）+ 154 任务实时路线图；`node scripts/design/validate-design.mjs` / `verify-html.mjs` 校验 |
@@ -46,7 +46,7 @@
 | **M0 · foundation** | 工程地基、SQLite 事件账本（含多仓 4 表 + 池/租约/备份 4 表，共 28 张逻辑表 + 8 个防全表扫性能索引）、纯 TaskKernel、omp RPC 最小闭环、单/多仓与池契约、多仓 worktree 编排与统一互斥 LeaseCoordinator、两个高风险 Spike | 31 | 2 / 24 / 5 | 70 | 10 | 25 | 28 / 3 / 0 | [`tasks/M0-foundation.md`](tasks/M0-foundation.md) |
 | **M1 · acp-context** | 严格 ACP v1 Driver、ContextFabric Capsule/跨 harness 切换、ToolGateway、目录池 Broker（按需增量 bundle 备份/精准还原保缓存）与 `ftc`/脚本引导适配器、数据生命周期/Retention 双触发冷归档/一致性快照恢复净化与 `data.*` 管理接口 | 26 | 1 / 19 / 6 | 63 | 8 | 22 | 23 / 3 / 0 | [`tasks/M1-acp-context.md`](tasks/M1-acp-context.md) |
 | **M2 · tern-policy** | 原版 Tern 原生 Facade 体验、Luau `ui.luau` + 官方 `@stencil-hq/tern` TSX TSP 双原生界面通道、A0–A4 策略与审批 | 21 | 1 / 17 / 3 | 47 | 7 | 20 | 17 / 4 / 0 | [`tasks/M2-tern-policy.md`](tasks/M2-tern-policy.md) |
-| **M3 · mobile-workflow** | iOS/Android 模拟器池与三 UiDriver、完整 WorkflowExecutor、Rust 热路径 + CoW/reflink 与原地锁隔离兜底（统一走 resource_leases）、目录池/ftc-worktree 接入、`wb pool` 管理面、池 TSX TSP 原生面板与 pool/data 路由汇总进 registry | 36 | 4 / 24 / 8 | 84 | 8 | 24 | 32 / 4 / 0 | [`tasks/M3-mobile-workflow.md`](tasks/M3-mobile-workflow.md) |
+| **M3 · mobile-workflow** | iOS/Android 模拟器池与三 UiDriver、完整 WorkflowExecutor、Rust 热路径 + CoW/reflink 与原地锁隔离兜底（统一走 resource_leases）、目录池/ftc-worktree 接入、`workstation pool` 管理面、池 TSX TSP 原生面板与 pool/data 路由汇总进 registry | 36 | 4 / 24 / 8 | 84 | 8 | 24 | 32 / 4 / 0 | [`tasks/M3-mobile-workflow.md`](tasks/M3-mobile-workflow.md) |
 | **M4 · gitlab-delivery** | GitLab Draft MR + CI 绿自修交付、跨仓 ChangeSet 多 MR 联动聚合 CI、原生 diff 批注联动、CapabilityPack 扩展 | 19 | 0 / 15 / 4 | 46 | 7 | 20 | 13 / 6 / 0 | [`tasks/M4-gitlab-delivery.md`](tasks/M4-gitlab-delivery.md) |
 | **M5 · remote-runners** | 独立 Runner 进程、配对鉴权/epoch/seq 同步、fencing/quarantine、跨机迁移、Web 远程审批与 C1–C12 安全体系（DPoP/WebAuthn/step-up、Account BOLA、哈希链审计、SSRF 守卫） | 21 | 1 / 18 / 2 | 45 | 11 | 24 | 15 / 6 / 0 | [`tasks/M5-remote-runners.md`](tasks/M5-remote-runners.md) |
 | **合计** | — | **154** | **9 / 117 / 28** | **355 WU** | — | 全局关键路径 **53 WU** | — | — |
@@ -116,23 +116,23 @@ node scripts/plan/validate-and-render.mjs status [--json]
 
 ### 2.4 多 worktree 共享同一状态文件（极易漏掉的一步）
 - `.plan-state.json` 默认路径是**当前工作目录所在脚本推算出的 ROOT/.plan-state.json**（脚本用 `import.meta.url` 定位仓库根 `ROOT`，所以 `node /path/to/main/scripts/plan/validate-and-render.mjs` 读写的是**该脚本所在 checkout** 的 `.plan-state.json`）。
-- 若 worker 在各自独立 git worktree（`../wb-worktrees/<task>`）里运行自己 worktree 下的脚本副本，会读写各自的 `.plan-state.json` 导致**状态分裂**！
+- 若 worker 在各自独立 git worktree（`../workstation-worktrees/<task>`）里运行自己 worktree 下的脚本副本，会读写各自的 `.plan-state.json` 导致**状态分裂**！
 - **规约**：所有 `claim/complete/next/status` 调度操作**统一由主控集成者（编排者）在主 checkout 执行**，并显式 export 同一个绝对路径：
   ```bash
-  export WB_PLAN_STATE_FILE="/Users/tbd/Git/Other/Workbench/.plan-state.json"
+  export WORKSTATION_PLAN_STATE_FILE="/Users/tbd/Git/Other/Workbench/.plan-state.json"
   ```
   worker 子进程只负责写代码、跑 `verify`、commit 到 `task/<id>` 分支并返回报告，**worker 不执行 `complete`**（只有集成者验收合并后才执行 `complete`）。这条规则从机制上杜绝“worker 谎报完成解锁下游”和“多 worktree 状态各写一份”两类问题。
 
-### 2.5 已实测的首批调度行为（用临时 `WB_PLAN_STATE_FILE` 实测，未污染仓库）
+### 2.5 已实测的首批调度行为（用临时 `WORKSTATION_PLAN_STATE_FILE` 实测，未污染仓库）
 - 初始 `next --limit 5`：**返回且仅返回 1 个任务 `M0-ENG-01`**（Monorepo 工具链、包脚手架生成器与分层依赖检查）——全 Backlog 唯一 `dependsOn: []` 的根任务。
 - 未完成依赖直接 `claim M0-CON-01`：报错 `Error: M0-CON-01 dependencies not done: M0-ENG-01`，退出码 `1`。
 - `claim M0-ENG-01` → `complete M0-ENG-01` 后，`next --limit 12` 实际解锁 4 个 P0 任务（与全局静态波次 W1 一致）：
 
 | 顺序 | 任务 ID | 规模 / gateKind | 标题与默认 `verify` 安全性 | 并行注意 |
 | ---: | --- | --- | --- | --- |
-| 1 | `M0-CON-01` | S / `unit` | `@wb/contracts` 脚手架与基础契约（vitest + tsc，纯离线） | 纯代码，最优先启动 |
-| 2 | `M0-OMP-01` | M / `real-model` | omp 19.8.15 RPC 线级录制 Spike；默认 `verify` 是离线 `--check-fixtures` | 真实录制在 `steps` 中需 `WB_RUN_LIVE_MODEL_TESTS=1` 且脚本硬传 `--max-cost 0.5 --max-time 10m`，总成本硬上限 $2；建议由 1 个 agent 独占执行并确认花费可接受（或先跑 `--dry-run` 与 fixture 骨架） |
-| 3 | `M0-MOB-01` | M / `sim-e2e` | baguette 后台权限与点击 Spike；默认 `verify` 已改为离线 `--self-test` + `--dry-run`（计划已修正） | 真实模拟器验证在 `steps` 中显式 `WB_RUN_SIM_TESTS=1 ... --execute`；只创建/销毁自己的 `WB-Spike-*` UDID 并断言运行前设备集合 U0 与开关机状态完全不变，**绝不碰本机正在运行的 `iPhone 17 Pro Max`** |
+| 1 | `M0-CON-01` | S / `unit` | `@workstation/contracts` 脚手架与基础契约（vitest + tsc，纯离线） | 纯代码，最优先启动 |
+| 2 | `M0-OMP-01` | M / `real-model` | omp 19.8.15 RPC 线级录制 Spike；默认 `verify` 是离线 `--check-fixtures` | 真实录制在 `steps` 中需 `WORKSTATION_RUN_LIVE_MODEL_TESTS=1` 且脚本硬传 `--max-cost 0.5 --max-time 10m`，总成本硬上限 $2；建议由 1 个 agent 独占执行并确认花费可接受（或先跑 `--dry-run` 与 fixture 骨架） |
+| 3 | `M0-MOB-01` | M / `sim-e2e` | baguette 后台权限与点击 Spike；默认 `verify` 已改为离线 `--self-test` + `--dry-run`（计划已修正） | 真实模拟器验证在 `steps` 中显式 `WORKSTATION_RUN_SIM_TESTS=1 ... --execute`；只创建/销毁自己的 `Workstation-Spike-*` UDID 并断言运行前设备集合 U0 与开关机状态完全不变，**绝不碰本机正在运行的 `iPhone 17 Pro Max`** |
 | 4 | `M0-ENG-02` | S / `unit` | CI 工作流与本地质量门 `scripts/ci/run-local-gates.mjs` | 纯代码，适合与 `M0-CON-01` 同时并行 |
 
 随后 `M0-CON-01` 完成后解锁 `M0-CON-02` / `M0-CON-03` 等 W2 任务。用 `next --limit 4` 动态拉取即可，不必死记波次表。
@@ -166,7 +166,7 @@ node scripts/plan/validate-and-render.mjs status [--json]
 - 集成分支：`integration/M0` … `integration/M5`（每个里程碑一条，按序接力）。
 - 每个任务一个独立 worktree 与短生命周期分支：
   - 分支名：`task/<id小写>`，如 `task/m0-eng-01`（与 `next` 输出里的 `branchHint` 一致！）。
-  - worktree 路径放在**主仓库同级外部目录**，避免被 vitest/oxlint/tsc 扫描进本仓库工作区：`/Users/tbd/Git/Other/wb-worktrees/<id小写>`（`git worktree add /Users/tbd/Git/Other/wb-worktrees/m0-eng-01 -b task/m0-eng-01 integration/M0`）。
+  - worktree 路径放在**主仓库同级外部目录**，避免被 vitest/oxlint/tsc 扫描进本仓库工作区：`/Users/tbd/Git/Other/workstation-worktrees/<id小写>`（`git worktree add /Users/tbd/Git/Other/workstation-worktrees/m0-eng-01 -b task/m0-eng-01 integration/M0`）。
   - 注意：worktree 之间 `node_modules` 默认不共享（pnpm 各 worktree 需各自 `pnpm install` 建硬链接到 pnpm store，速度很快；或在同一 worktree 内复用）。
 
 ### 4.2 Worker 提交纪律（严禁污染 commit）
@@ -201,8 +201,8 @@ node scripts/plan/validate-and-render.mjs status [--json]
    - 只要双方严格遵守了 `files` 白名单和公共契约，**源码文件不应冲突**（除 `package.json` 若被同包两任务改动——校验器已禁止并行改同一 `package.json`，所以正常为 0）；
    - 若仍发生冲突，说明有任务越界改了未声明文件或改了共享配置，定位责任人修正任务分支后重试，不要在合并提交里悄悄重写契约。
 4. **锁文件再生与质量门**：按 §4.3 刷新 lockfile（若有 `package.json` 变更）→ 运行本地质量门脚本（M0-ENG-02 建成后：`node scripts/ci/run-local-gates.mjs --with-integration`；M0-ENG-02 之前先手动跑该任务 `verify` + 受影响包的 vitest）→ `pnpm plan:check`（确认 JSON 与生成文档一致；若本任务没改 `plan/` JSON 则保持新鲜）。
-5. **更新调度状态**：在主 checkout 用统一 `WB_PLAN_STATE_FILE` 执行 `node scripts/plan/validate-and-render.mjs complete <ID> --commit <mergeCommitSha> --note "merged into integration/M<n>"`。
-6. **清理任务 worktree**：确认分支已合入后 `git worktree remove /Users/tbd/Git/Other/wb-worktrees/<id小写>`（不 `--force`，有未提交改动说明有遗漏先检查），保留分支引用作历史或按团队习惯 `git branch -d` 安全删除（已合并才删得掉）。
+5. **更新调度状态**：在主 checkout 用统一 `WORKSTATION_PLAN_STATE_FILE` 执行 `node scripts/plan/validate-and-render.mjs complete <ID> --commit <mergeCommitSha> --note "merged into integration/M<n>"`。
+6. **清理任务 worktree**：确认分支已合入后 `git worktree remove /Users/tbd/Git/Other/workstation-worktrees/<id小写>`（不 `--force`，有未提交改动说明有遗漏先检查），保留分支引用作历史或按团队习惯 `git branch -d` 安全删除（已合并才删得掉）。
 
 ---
 
@@ -211,9 +211,9 @@ node scripts/plan/validate-and-render.mjs status [--json]
 校验器只保证“声明的文件不重叠”；要让它在现实中真正成立，必须配合以下 5 条架构纪律（均已落到 `interface-freeze.md` 和对应任务卡）：
 
 ### 5.1 结构化 Port 注入（DIP），不提前硬连未合入的兄弟包
-- 反例：`workflow` 包任务直接 `import { DeviceBroker } from '@wb/devices'` 并在自己 `package.json` 声明依赖，而 `@wb/devices` 由另一个并行 agent 正在实现、API 还在变——结果编译天天挂。
+- 反例：`workflow` 包任务直接 `import { DeviceBroker } from '@workstation/devices'` 并在自己 `package.json` 声明依赖，而 `@workstation/devices` 由另一个并行 agent 正在实现、API 还在变——结果编译天天挂。
 - 正例：`M3-WFL-*` / `M3-WFE-*` 在自己的 `ports.ts`（如 `M4-CIW-01` 的 `gitlab-ports.ts`）声明自己需要的**最小结构化接口**（`DeviceLeasePort`、`ForgeDeliveryPort`、`EvidenceSink` 等），纯函数/类通过构造函数接收接口实例并用内存 fake 完成单测。
-- 到了该里程碑 **`DMN-01` 任务**（唯一拥有 `apps/workbenchd/src/composition.ts` 与 `package.json` 写权限的任务），在组合根里 `new`/`import` 两边的真实实现并完成 `workflowPorts` / `mobilePorts` / `gitlabDeliveryPort` 适配器装配（如 `M3-DMN-01` 专门建有 `src/adapters/workflow-ports.ts`、`src/adapters/mobile-ports.ts`）。
+- 到了该里程碑 **`DMN-01` 任务**（唯一拥有 `apps/workstationd/src/composition.ts` 与 `package.json` 写权限的任务），在组合根里 `new`/`import` 两边的真实实现并完成 `workflowPorts` / `mobilePorts` / `gitlabDeliveryPort` 适配器装配（如 `M3-DMN-01` 专门建有 `src/adapters/workflow-ports.ts`、`src/adapters/mobile-ports.ts`）。
 - `packages/contracts` 只放跨模块共享的数据契约（Zod schema + TS type）和 `AgentDriver`/`ControlMethodSpec` 等纯 Interface，不放具体 IO 实现；`contracts` 零内部包依赖。
 
 ### 5.2 包 `package.json` 单所有者 + 全量子路径 exports 预声明
@@ -223,12 +223,12 @@ node scripts/plan/validate-and-render.mjs status [--json]
 - `packages/protocol/package.json` 在 M5 要加 `ws` 依赖：唯一放在 `M5-PRO-01`，其余 M5 协议任务全部显式不改它（任务卡 `acceptance` 里也写了这条约束）。
 
 ### 5.3 守护进程路由、CLI 命令、Capability 注册全部走“目录自动发现 + 模块自注册”
-- **HTTP/UDS RPC 路由**：`workbenchd/src/router-loader.ts`（`M0-DMN-01`）自动按文件名排序扫描 `src/routes/*.ts` 调 `register(router, ctx)`。各功能 `DMN` 新增自己的 `routes/session.ts`、`routes/gates.ts`、`routes/verify.ts`、`routes/forge.ts`、`routes/remote.ts`，互不编辑同一文件，也不改 `main.ts`/`bin.ts`。
-- **CLI 子命令**：`wb` 的 `bin.ts`（`M0-CLI-01`）自动扫描 `src/commands/*.ts` 的 `command` 导出。后续 `thread.ts`、`context.ts`、`project.ts`、`verify.ts`、`workflow.ts`、`mr.ts`、`pack.ts`、`tern-setup.ts`、`remote.ts`、`runner.ts` 各自独立成文件，只有各 `DMN` 在自己里程碑添加对应文件，**没有任何并行任务去改 `bin.ts` 命令表**（注意 `M3-DMN-01` 一次加了 `project/verify/workflow` 三个文件、`M4-DMN-01` 加了 `mr/pack` 两个文件——它们是单任务内顺序写的，不与别人并行改同一文件）。
+- **HTTP/UDS RPC 路由**：`workstationd/src/router-loader.ts`（`M0-DMN-01`）自动按文件名排序扫描 `src/routes/*.ts` 调 `register(router, ctx)`。各功能 `DMN` 新增自己的 `routes/session.ts`、`routes/gates.ts`、`routes/verify.ts`、`routes/forge.ts`、`routes/remote.ts`，互不编辑同一文件，也不改 `main.ts`/`bin.ts`。
+- **CLI 子命令**：`workstation` 的 `bin.ts`（`M0-CLI-01`）自动扫描 `src/commands/*.ts` 的 `command` 导出。后续 `thread.ts`、`context.ts`、`project.ts`、`verify.ts`、`workflow.ts`、`mr.ts`、`pack.ts`、`tern-setup.ts`、`remote.ts`、`runner.ts` 各自独立成文件，只有各 `DMN` 在自己里程碑添加对应文件，**没有任何并行任务去改 `bin.ts` 命令表**（注意 `M3-DMN-01` 一次加了 `project/verify/workflow` 三个文件、`M4-DMN-01` 加了 `mr/pack` 两个文件——它们是单任务内顺序写的，不与别人并行改同一文件）。
 - **Forge Provider / Capability Pack / UiDriver**：注册表对象通过组合根显式装配（`DMN`），Provider 类放独立新文件实现统一 Interface。
 
 ### 5.4 `control/registry.ts` 与 `composition.ts` 严格串行接力
-- `packages/contracts/src/control/registry.ts` 和 `apps/workbenchd/src/composition.ts` 天然是高争用文件，因此校验器强制它们只被 **`M0-CON-04` → `M0-DMN-01` → `M1-DMN-01` → `M2-DMN-01` → `M3-DMN-01` → `M4-DMN-01` → `M5-DMN-01`** 这条**严格有传递依赖顺序的 `DMN` 链**触碰。
+- `packages/contracts/src/control/registry.ts` 和 `apps/workstationd/src/composition.ts` 天然是高争用文件，因此校验器强制它们只被 **`M0-CON-04` → `M0-DMN-01` → `M1-DMN-01` → `M2-DMN-01` → `M3-DMN-01` → `M4-DMN-01` → `M5-DMN-01`** 这条**严格有传递依赖顺序的 `DMN` 链**触碰。
 - 每个 `DMN` 只把**自己里程碑已经 `done` 的模块**（`dependsOn` 显式列出该里程碑全部需要接线的模块 ID）接进组合根与 registry；不做跨里程碑超前接线（例如 `M3-DMN-01` 不接 M4 的 GitLab）。
 
 ### 5.5 Tern 插件：单 `mission` block + 预声明 `modules` 白名单 stub + 三 VM 分层
@@ -245,14 +245,14 @@ node scripts/plan/validate-and-render.mjs status [--json]
 ### 6.1 并行度建议（不要把静态最大波宽 21 当成同时开 21 个 agent）
 - **Coding Agent 并发上限**：默认同时 **3–6 个** worker（按本机 CPU/内存与模型速率调整；3–4 个是最稳的起点）。用 `next --limit <剩余空位>` 拉取时，`listReadyTasks` 已经会自动排除与 `in_progress`/`review` 任务 `files` 重叠的任务，但编排者也要控制总并发数。
 - **重型编译全局信号量**：`xcodebuild` 同时编译数限制为 **1–2**（iOS 模拟器构建极吃 CPU 与磁盘 IO，多个 xcodebuild 并发会互相拖慢并触发模拟器超时）；Rust `cargo build` 大编译同时 **1** 个（M3 Rust sidecar 任务注意错峰）；pnpm install 多个 worktree 同时跑可行，但注意磁盘空间。
-- **模拟器资源上限**：同时 boot 的工作台自有模拟器 **≤ 3 台**（每台 iOS 模拟器约占用数 GB 内存）；只使用 `WB-`/`wb_` 池内设备；M0-MOB-01 Spike 运行时占 1 个模拟器名额。
+- **模拟器资源上限**：同时 boot 的工作台自有模拟器 **≤ 3 台**（每台 iOS 模拟器约占用数 GB 内存）；只使用 `WS-`/`ws_` 池内设备；M0-MOB-01 Spike 运行时占 1 个模拟器名额。
 - **真实模型 / 外部写入并发限制**：
   - `real-model` 任务全局限时与累计预算账本控制（如 M0-OMP-01 单场景 `--max-cost 0.5`、累计 >$2 立即停止）；同一时刻最多 **1 个** unreviewed 的真模型 Spike 在跑，避免多个 agent 同时跑 spike 叠加花费。
-  - `external-sandbox`（GitLab 沙箱）只允许操作用户指定的测试 group/project 下 `wb-sandbox/` 或 `wb/<task>-*` 分支，**绝不 push 到非测试目标仓库默认分支、绝不自动 merge**。
+  - `external-sandbox`（GitLab 沙箱）只允许操作用户指定的测试 group/project 下 `workstation-sandbox/` 或 `workstation/<task>-*` 分支，**绝不 push 到非测试目标仓库默认分支、绝不自动 merge**。
 - **合并串行化**：worker 并行写代码，但**合并到 `integration/M<n>` 和跑集成质量门必须串行**（由唯一集成者执行），避免两个 merge 交错导致集成分支中间态不过测试却被当成基线。
 
 ### 6.2 本机环境安全红线（每个 worker prompt 里都必须带）
-1. 所有 Core/daemon/Runner 数据目录、SQLite、日志、socket 一律放测试临时目录（`fs.mkdtempSync(path.join(os.tmpdir(), 'wb-test-'))`），`finally` 中清理自己创建的文件；清理目录时**校验路径前缀确实在 `os.tmpdir()` 下且带测试前缀**，防止空变量导致 `rm -rf /`。
+1. 所有 Core/daemon/Runner 数据目录、SQLite、日志、socket 一律放测试临时目录（`fs.mkdtempSync(path.join(os.tmpdir(), 'workstation-test-'))`），`finally` 中清理自己创建的文件；清理目录时**校验路径前缀确实在 `os.tmpdir()` 下且带测试前缀**，防止空变量导致 `rm -rf /`。
 2. 不读写 `~/Library/Application Support/Tern`（真实 Tern 配置/状态/daemon）、不连接默认 Tern daemon socket；隔离 Tern 测试必须 export `TERN_CONFIG_DIR` 与 `TERN_DAEMON_SOCKET` 指向临时目录，并按 runbook §2 停止自己启动的隔离 daemon。
 3. 不触碰用户真实 `~/.omp` session 目录（omp 测试用临时 `--session-dir` / 独立临时 cwd 与 HOME/XDG 隔离环境变量）；`M0-OMP-01` 使用独立临时 session-dir 避免污染用户会话列表。
 4. 不修改三个只读参考仓库 `/Users/tbd/Git/Other/{tern,paseo,t3code}`（它们只是阅读源码证据用；Workench 自己的代码都在 `/Users/tbd/Git/Other/Workbench` 内开发）。
@@ -269,10 +269,10 @@ node scripts/plan/validate-and-render.mjs status [--json]
 | `unit` | 纯单元/属性测试：无网络、无模型、无模拟器、无外部进程副作用（临时内存/纯函数） | **每次提交 + PR + 本地质量门必跑** | 默认开启；必须毫秒/秒级完成，禁止 `sleep` 真等超过 50ms（用注入 `Clock`） |
 | `contract` | 契约与录制回放：fake driver、录制的 NDJSON/TSP/ACP 帧 fixture、Zod schema round-trip | **每次提交 + PR 必跑** | 默认开启；fixture 必须脱敏 |
 | `integration` | 本机集成：临时目录、真实 `node:sqlite`、临时 git 仓库、loopback `127.0.0.1:0` 或临时 UDS socket、fake CLI 子进程 | **合并进集成分支前必跑**（`run-local-gates --with-integration`） | 默认开启；离线、无外网访问、端口用 `0` 让 OS 分配 |
-| `local-e2e` | 本机端到端：真实 `workbenchd` / `wb` / omp RPC 协议进程（可用脚本化 fake agent 代替模型），不调用付费模型 | **里程碑内 PR/集成后定期跑**（不进秒级 pre-commit） | 默认离线可跑；测试结束校验无残留子进程 |
-| `sim-e2e` | 模拟器端到端：只操作本任务创建且 `ownedByWorkbench` 的 `WB-*`/`wb_*` 设备 | **不进默认 PR job**；专用 Mac Runner 或开发者显式执行 | 显式 `WB_RUN_SIM_TESTS=1`；默认 `verify` 必须为离线 fixture/safety 自检（如 `M3-E2E-01`、`M0-MOB-01` 的离线 `verify`） |
-| `real-model` | 真实模型调用 | **绝不进默认 CI/verify** | 显式 `WB_RUN_LIVE_MODEL_TESTS=1` + 任务 `costGuard`（硬 `--max-cost`、累计预算熔断、超时硬杀）；脚本无 env 时只允许 `--dry-run` / `--check-fixtures` |
-| `external-sandbox` | 外部沙箱服务（专用 GitLab 测试项目） | **绝不进默认 CI/verify** | 任务 `externalGuard` + 显式 env（如 `WB_GITLAB_SANDBOX=1`）+ `--execute-sandbox` flag 双重确认；强制测试 namespace 与分支前缀、代码级禁用 merge |
+| `local-e2e` | 本机端到端：真实 `workstationd` / `workstation` / omp RPC 协议进程（可用脚本化 fake agent 代替模型），不调用付费模型 | **里程碑内 PR/集成后定期跑**（不进秒级 pre-commit） | 默认离线可跑；测试结束校验无残留子进程 |
+| `sim-e2e` | 模拟器端到端：只操作本任务创建且 `ownedByWorkstation` 的 `WS-*`/`ws_*` 设备 | **不进默认 PR job**；专用 Mac Runner 或开发者显式执行 | 显式 `WORKSTATION_RUN_SIM_TESTS=1`；默认 `verify` 必须为离线 fixture/safety 自检（如 `M3-E2E-01`、`M0-MOB-01` 的离线 `verify`） |
+| `real-model` | 真实模型调用 | **绝不进默认 CI/verify** | 显式 `WORKSTATION_RUN_LIVE_MODEL_TESTS=1` + 任务 `costGuard`（硬 `--max-cost`、累计预算熔断、超时硬杀）；脚本无 env 时只允许 `--dry-run` / `--check-fixtures` |
+| `external-sandbox` | 外部沙箱服务（专用 GitLab 测试项目） | **绝不进默认 CI/verify** | 任务 `externalGuard` + 显式 env（如 `WORKSTATION_GITLAB_SANDBOX=1`）+ `--execute-sandbox` flag 双重确认；强制测试 namespace 与分支前缀、代码级禁用 merge |
 | `manual-ux` | 人工体验验收（真实窗口交互、手感、视觉核对） | 里程碑退出评审时 | 任务卡给出可勾选步骤、预期画面/日志与截图证据保存位置；agent 先用 headless/自动手段预检再请人确认 |
 
 ### 7.2 测试编写质量要求（所有任务通用）
@@ -291,11 +291,11 @@ node scripts/plan/validate-and-render.mjs status [--json]
 
 | 阶段 | 我们用什么来开发这个阶段的任务 | 实操做法与边界 |
 | --- | --- | --- |
-| **M0 前期–中期** | 人工 + 交互式 coding agent（如 omp / Kimi Code）直接在独立 git worktree 实现 | 主要靠本节 §9 的派单 SOP：人工/主控 agent 用 `next` 选任务、复制任务卡段落 + 契约小节给 worker，人工审 diff 后合入 `integration/M0`。此阶段 `workbenchd` 本身还不稳定，不让它驱动关键路径任务 |
-| **M0 后期–M1 初** | `wb` CLI + `workbenchd` 已具备最小闭环（`M0-DMN-01` 合入后）：用 `wb task run` 在隔离 worktree 跑小范围 S/M 任务 | 先挑**纯函数/纯 TS、单测完备、文件 1–4 个**的 `unit` 任务做 dogfood（如 M1 的纯视图/工具函数/策略规则）。每次仍由集成者跑全套质量门复核，观察 omp RPC driver 在真实任务中的 steer/中断/超时行为并回填测试 fixture |
+| **M0 前期–中期** | 人工 + 交互式 coding agent（如 omp / Kimi Code）直接在独立 git worktree 实现 | 主要靠本节 §9 的派单 SOP：人工/主控 agent 用 `next` 选任务、复制任务卡段落 + 契约小节给 worker，人工审 diff 后合入 `integration/M0`。此阶段 `workstationd` 本身还不稳定，不让它驱动关键路径任务 |
+| **M0 后期–M1 初** | `workstation` CLI + `workstationd` 已具备最小闭环（`M0-DMN-01` 合入后）：用 `workstation task run` 在隔离 worktree 跑小范围 S/M 任务 | 先挑**纯函数/纯 TS、单测完备、文件 1–4 个**的 `unit` 任务做 dogfood（如 M1 的纯视图/工具函数/策略规则）。每次仍由集成者跑全套质量门复核，观察 omp RPC driver 在真实任务中的 steer/中断/超时行为并回填测试 fixture |
 | **M1（SessionService + ContextFabric 可用后）** | 用 `SessionService` + `Capsule` 派跨 harness 子任务（例如 omp 做需求分析/拆解 → ACP Claude 或 Codex 做独立模块实现） | 派 `M2` 中互不重叠的纯 TS 包任务（Policy 规则纯函数、Facade 纯映射函数、测试工具）。Capsule 携带：任务卡 `scope/interfaces/tests`、契约冻结相关节、代码 `treeHash` 与目标验收标准。利用 `delivery` 对账验证跨 harness handoff 不重发 |
-| **M2（Tern Facade + Mission Control + A0–A4 Policy 可用后）** | **日常主力开发搬进 Tern 原生界面**：通过 `tern acp wb-omp`（原生聊天 + Facade）驱动 M3 的独立模块任务（UiDriver Adapter、device pool、Rust sidecar 包装、workflow 纯函数） | 在 Mission Control 面板看进度、处理 Gate 审批；在原生 diff 上查看改动；用 A4/A3 以下档位测试策略审批拦截率。此时开始统计**人工干预次数/任务**指标（评估是否真在降低人工成本） |
-| **M3（iOS/Android 模拟器工作流闭环后）** | 用 Workbench 自己的端到端移动工作流实现 M4 中适合的功能模块与测试（domain packs、ViewerModel 映射模块、Capability 描述） | 让工作台自己做“实现 → xcodebuild/Gradle → 自建模拟器 → baguette 验证 → 失败自修”闭环，产出真实移动证据包；这类真实 dogfood 案例同时作为 M3/M4 `eval` 数据 |
+| **M2（Tern Facade + Mission Control + A0–A4 Policy 可用后）** | **日常主力开发搬进 Tern 原生界面**：通过 `tern acp workstation-omp`（原生聊天 + Facade）驱动 M3 的独立模块任务（UiDriver Adapter、device pool、Rust sidecar 包装、workflow 纯函数） | 在 Mission Control 面板看进度、处理 Gate 审批；在原生 diff 上查看改动；用 A4/A3 以下档位测试策略审批拦截率。此时开始统计**人工干预次数/任务**指标（评估是否真在降低人工成本） |
+| **M3（iOS/Android 模拟器工作流闭环后）** | 用 Workstation 自己的端到端移动工作流实现 M4 中适合的功能模块与测试（domain packs、ViewerModel 映射模块、Capability 描述） | 让工作台自己做“实现 → xcodebuild/Gradle → 自建模拟器 → baguette 验证 → 失败自修”闭环，产出真实移动证据包；这类真实 dogfood 案例同时作为 M3/M4 `eval` 数据 |
 | **M4–M5** | M4 工具链自动为任务分支 push 并创建 GitLab Draft MR（带验证截图与报告）+ M5 远程 Runner 分担可并行纯计算/测试任务 | 自动开 Draft MR 跑 CI、CI 红自修（≤3 轮），**仍人工点击 merge**（严格守住不自动 merge 边界）；M5 完整形态跑通后把多 Runner 与 quarantine 用于自身并行测试池 |
 
 ---
@@ -306,27 +306,27 @@ node scripts/plan/validate-and-render.mjs status [--json]
 每次给 worker 的上下文包 = **4 样东西**（总量通常 5–15KB，非常聚焦）：
 1. **该任务的完整任务卡段落**：从 `docs/plan/tasks/<M>-<slug>.md` 里截取 `### [<ID>]` 到下一个 `### [` 之间的全文（或把 `plan/tasks/<M>.json` 中该任务对象格式化给它——二者同源，Markdown 卡片更适合直接读）。告诉 worker 也可以自己用命令只读提取该段。
 2. **`docs/plan/contracts/interface-freeze.md` 的相关小节**（如做 storage 给 §2+§3，做 Tern 插件给 §7，做驱动给 §3+§4，做 M5 Web 给 §8；全局 `package.json`/分层规则 §1 永远附上链接让其按需阅读）。
-3. **架构文档对应章节的精确链接**（只写章节标题/锚点，如“见 `docs/architecture/workbench-architecture.md` §5.3 与 §6.1”或“见 `docs/architecture/ui-stack-and-tsp.md` §2.1 与 §5”），让它**需要时自己 Read 对应区间**，而不是默认把 340KB 全文塞进上下文。
+3. **架构文档对应章节的精确链接**（只写章节标题/锚点，如“见 `docs/architecture/workstation-architecture.md` §5.3 与 §6.1”或“见 `docs/architecture/ui-stack-and-tsp.md` §2.1 与 §5”），让它**需要时自己 Read 对应区间**，而不是默认把 340KB 全文塞进上下文。
 4. **runbook 相关小节**（涉及 Tern 插件、模拟器、glab 的任务必附 `docs/plan/runbooks/local-verification-and-spikes.md` 对应节路径——里面有实测踩坑结论，能省掉大量试错）。
 
 ### 9.2 执行前集成者准备命令（主 checkout 执行）
 ```bash
-export WB_PLAN_STATE_FILE="/Users/tbd/Git/Other/Workbench/.plan-state.json"
+export WORKSTATION_PLAN_STATE_FILE="/Users/tbd/Git/Other/Workbench/.plan-state.json"
 node scripts/plan/validate-and-render.mjs next --limit 6
 node scripts/plan/validate-and-render.mjs claim M0-CON-01 --by worker-1
 
 # 建集成分支（首次 M0 时）：git switch -c integration/M0
-git worktree add /Users/tbd/Git/Other/wb-worktrees/m0-con-01 -b task/m0-con-01 integration/M0
+git worktree add /Users/tbd/Git/Other/workstation-worktrees/m0-con-01 -b task/m0-con-01 integration/M0
 # 在新 worktree 里安装依赖（若 M0-ENG-01 已合入且有 package.json）：
-cd /Users/tbd/Git/Other/wb-worktrees/m0-con-01 && pnpm install
+cd /Users/tbd/Git/Other/workstation-worktrees/m0-con-01 && pnpm install
 ```
 
 ### 9.3 可直接复制的 Worker Prompt 模板
-把 `<...>` 占位替换后发给独立 worktree 里的 coding agent（明确要求 cwd 为 `/Users/tbd/Git/Other/wb-worktrees/<id小写>`）：
+把 `<...>` 占位替换后发给独立 worktree 里的 coding agent（明确要求 cwd 为 `/Users/tbd/Git/Other/workstation-worktrees/<id小写>`）：
 
 ````markdown
-你是 Workbench 项目的一名并行实现工程师（Worker Agent）。你的工作目录是：
-`/Users/tbd/Git/Other/wb-worktrees/<id小写>`（git 分支 `task/<id小写>`，基于集成分支 `integration/<M>`）。
+你是 Workstation 项目的一名并行实现工程师（Worker Agent）。你的工作目录是：
+`/Users/tbd/Git/Other/workstation-worktrees/<id小写>`（git 分支 `task/<id小写>`，基于集成分支 `integration/<M>`）。
 
 # 你的唯一任务
 完成任务 `<TASK_ID>`：<任务标题>。
@@ -339,13 +339,13 @@ cd /Users/tbd/Git/Other/wb-worktrees/m0-con-01 && pnpm install
 - `docs/plan/contracts/interface-freeze.md`：必读 §1（包与 exports、分层纪律）以及 <列出与本任务相关的节号，如 §2 SQL 迁移 / §7 插件契约>。
 - `docs/plan/runbooks/local-verification-and-spikes.md`：<若涉及 Tern/插件/模拟器/glab，指明必读节号，否则写“按需参考”>。
 - 架构参考（需要细节时自行 Read 对应章节，不要凭想象编造外部 API）：
-  - `docs/architecture/workbench-architecture.md`（相关章节：<如 §5.3、§6.1>）
+  - `docs/architecture/workstation-architecture.md`（相关章节：<如 §5.3、§6.1>）
   - <如涉及 UI/TSP：`docs/architecture/ui-stack-and-tsp.md` §2.1 与 §5>
 
 # 硬性边界（违反任何一条都会被集成者直接打回）
 1. **文件所有权白名单**：只允许创建或修改任务卡 `files` 字段中列出的精确文件或 `目录/**` 子树内的文件。严禁修改任何未列出的文件（包括但不限于 `package.json` 除非它在 `files` 中、`pnpm-lock.yaml`、`control/registry.ts`、`composition.ts`、`bin.ts`、`plugin.toml`、别人的测试文件）。
 2. **绝不提交锁文件与临时产物**：`git add` 时显式列出 `files` 中的路径，**严禁 `git add -A` 或 `git add .`**；绝不 commit `pnpm-lock.yaml`（除非它在 `files` 中）、`dist/`、`node_modules/`、日志或临时 fixture。
-3. **离线安全**：测试与 `verify` 命令默认离线运行；不调用付费模型（除非任务明确要求且已带 `WB_RUN_LIVE_MODEL_TESTS=1` 与成本上限）、不写真实 GitLab、不碰用户真实 Tern 配置/daemon、**绝不触碰或重启运行前已存在的模拟器**（只允许操作本测试自建且验证过 U0 差集的 `WB-`/`wb_` 设备）、不使用 `sudo`/`pkill`/`killall`/`--no-verify`。
+3. **离线安全**：测试与 `verify` 命令默认离线运行；不调用付费模型（除非任务明确要求且已带 `WORKSTATION_RUN_LIVE_MODEL_TESTS=1` 与成本上限）、不写真实 GitLab、不碰用户真实 Tern 配置/daemon、**绝不触碰或重启运行前已存在的模拟器**（只允许操作本测试自建且验证过 U0 差集的 `WS-`/`ws_` 设备）、不使用 `sudo`/`pkill`/`killall`/`--no-verify`。
 4. **不改验收标准**：不得修改 `plan/tasks/*.json` 或生成的 `docs/plan/tasks/*.md`；不得为了通过测试而删除/注释测试、把类型改成 `any` 泛滥或使用 `@ts-ignore`、给命令加 `|| true`。发现契约或测试前提确实有误时，停止并在最终报告中明确写出冲突点与建议，交给集成者决策，不要擅自绕路。
 5. **遵守 Port 注入与事务纪律**：跨并行模块依赖使用任务卡指定的结构化 Port 构造函数注入，不私加未声明的 workspace 依赖；SQLite 事务内不 `await`。
 

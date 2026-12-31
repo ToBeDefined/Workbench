@@ -2,10 +2,10 @@
 
 # M0 · 工程地基、持久状态机、omp RPC 最小闭环
 
-> **目标**：建立可独立运行的 workbenchd + wb CLI（UDS JSON-RPC）+ SQLite 事件/Outbox + 纯 TaskKernel + OmpRpcDriver + 隔离 worktree/最小策略/JobRunner，并在实现大量功能前完成 omp RPC 与移动端权限/点击两个高风险 Spike。 同时预置目录池与统一资源租约表并实现 `LeaseCoordinator`（realpath 重叠互斥与 SQLite 宿主锁库）。
+> **目标**：建立可独立运行的 workstationd + workstation CLI（UDS JSON-RPC）+ SQLite 事件/Outbox + 纯 TaskKernel + OmpRpcDriver + 隔离 worktree/最小策略/JobRunner，并在实现大量功能前完成 omp RPC 与移动端权限/点击两个高风险 Spike。 同时预置目录池与统一资源租约表并实现 `LeaseCoordinator`（realpath 重叠互斥与 SQLite 宿主锁库）。
 
-- **进入门禁**：主架构文档与本实施计划已评审；本机 Node 24 与已安装 omp 19.8.15 可用；开发测试使用独立临时目录，不触碰用户 ~/.workbench（若不存在则创建 0700）以外的用户配置。
-- **退出演示验收**：1) `wb doctor` 通过；2) 在临时 git 仓库 `wb task run` 驱动 omp 写一个函数和单测并跑过；3) 中途 SIGKILL workbenchd 后重启，账本/outbox/binding 正确恢复且无第二写者；4) omp RPC 录制 fixture 覆盖 host tools/URI/ask/settled；5) 本任务自建 WB-Spike 模拟器完成 describe-ui + 无害点击且只清理自己创建的 UDID。
+- **进入门禁**：主架构文档与本实施计划已评审；本机 Node 24 与已安装 omp 19.8.15 可用；开发测试使用独立临时目录，不触碰用户 ~/.workstation（若不存在则创建 0700）以外的用户配置。
+- **退出演示验收**：1) `workstation doctor` 通过；2) 在临时 git 仓库 `workstation task run` 驱动 omp 写一个函数和单测并跑过；3) 中途 SIGKILL workstationd 后重启，账本/outbox/binding 正确恢复且无第二写者；4) omp RPC 录制 fixture 覆盖 host tools/URI/ask/settled；5) 本任务自建 Workstation-Spike 模拟器完成 describe-ui + 无害点击且只清理自己创建的 UDID。
 - **Dogfooding 爬坡方式**：人工+交互式 coding agent 在独立 git worktree 实现；M0 后期用 `scripts/plan/validate-and-render.mjs next` 按依赖波次派单。
 - **规模统计**：共 **31** 个任务（S: 2 / M: 24 / L: 5），合计权重 **70 WU**；优先级 P0: 28 / P1: 3 / P2: 0
 - **测试层级分布**：`unit`: 14 · `integration`: 14 · `real-model`: 1 · `local-e2e`: 1 · `sim-e2e`: 1
@@ -21,7 +21,7 @@
 ### [M0-ENG-01] Monorepo 工具链、包脚手架生成器与分层依赖检查
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `foundation` · 里程碑内波次 `W0` · 全局最早波次 `W0`
-- **包**：`@workbench/root`
+- **包**：`@workstation/root`
 - **依赖**：无（首批可启动）
 - **文件所有权**（禁止越界修改未列出文件）：`package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`, `.oxlintrc.json`, `scripts/sync-package-exports.mjs`, `scripts/new-package.mjs`, `scripts/check-import-boundaries.mjs`, `scripts/lib/package-map.mjs`, `plan/package-layers.json`, `scripts/plan/audit-architecture.mjs`
 
@@ -32,12 +32,12 @@
 - 不在根 package.json 预装与 M0 无关的 UI 框架
 
 **Interface / 不变量**：
-- `new-package.mjs <dir> --name @wb/<x> [--deps pkg@ver...]` 创建 `package.json`（含 name/type/scripts/exports 子路径映射/zod 依赖）与 `tsconfig.json`，已存在则不覆盖；若 `plan/package-exports-contract.json` 的 `packages[dir].subpaths` 存在（相对仓库根解析），**自动把该包全部预声明子路径写入 `exports`**，使后续里程碑才实现的同包新文件从第一天就具备公共 exports 而无需后续改 `package.json`
+- `new-package.mjs <dir> --name @workstation/<x> [--deps pkg@ver...]` 创建 `package.json`（含 name/type/scripts/exports 子路径映射/zod 依赖）与 `tsconfig.json`，已存在则不覆盖；若 `plan/package-exports-contract.json` 的 `packages[dir].subpaths` 存在（相对仓库根解析），**自动把该包全部预声明子路径写入 `exports`**，使后续里程碑才实现的同包新文件从第一天就具备公共 exports 而无需后续改 `package.json`
 - `package.json` exports 采用 Paseo 模式 `{types:'./dist/<sub>.d.ts', source:'./src/<sub>.ts', default:'./dist/<sub>.js'}`，不维护巨型 barrel `index.ts`
 - `sync-package-exports.mjs` 模式：① `--only <pkgDir>`（读 `plan/package-exports-contract.json` 中该 `pkgDir` 的 subpaths，**只更新该单个 `<pkgDir>/package.json` 的 `exports` 字段，保留已有 `dependencies` 等其他字段不变，绝不触碰其他包的 `package.json`**）；② `--check`（检查**当前仓库内已存在**的所有 `package.json`：若其目录在 contract 中有 subpaths 声明，则 `exports` 必须与 contract 完全一致，不一致返回非零并提示运行 `--only <pkgDir>`；contract 中有但尚未创建目录的包跳过，不要求未 scaffold 的包提前存在）
-- `source` 条件解析双保险（缺一会导致 vitest/tsc 找不到未编译的 `dist/*.js`）：`tsconfig.base.json` 配 `"customConditions": ["source"]`，根 `vitest.config.ts` 配 `resolve: { conditions: ['source'] }`；同时 `package.json` scripts 的 dev/tsx 调用可配 `NODE_OPTIONS=--conditions=source`。包内部同包文件相互 import 使用带 `.js` 后缀的相对路径（如 `import { x } from './foo.js'` 对应 `src/foo.ts`，符合 NodeNext ESM），跨包 import 用包名子路径（如 `@wb/contracts/task`）
+- `source` 条件解析双保险（缺一会导致 vitest/tsc 找不到未编译的 `dist/*.js`）：`tsconfig.base.json` 配 `"customConditions": ["source"]`，根 `vitest.config.ts` 配 `resolve: { conditions: ['source'] }`；同时 `package.json` scripts 的 dev/tsx 调用可配 `NODE_OPTIONS=--conditions=source`。包内部同包文件相互 import 使用带 `.js` 后缀的相对路径（如 `import { x } from './foo.js'` 对应 `src/foo.ts`，符合 NodeNext ESM），跨包 import 用包名子路径（如 `@workstation/contracts/task`）
 - `check-import-boundaries.mjs` 读取 `scripts/lib/package-map.mjs` 声明的层依赖表并扫描源码 import（违规返回非零退出码）；`package-map.mjs` 规则需覆盖全量 Backlog 计划创建的所有包目录（可结合路径前缀规则：`contracts` 禁止依赖内部包、`kernel`/`policy` 只依赖 contracts、任何 `packages/*` 不得 import `apps/*`、禁止深链其他包未导出子路径或 `src/` 私有内部路径、`clients/*` 不 import `apps/*` 与服务端内部源码）
-- `plan/package-layers.json` 为全量包目录 → npm 包名 / 层 / `allowedDependencies` 白名单的**唯一映射数据源**；`scripts/lib/package-map.mjs` 直接读取并导出它（禁止在脚本里另写一套不一致硬编码表）；`scripts/plan/audit-architecture.mjs` 执行架构一致性审计（包目录 `package.json` 归属与 exports 契约、`packages` 字段合法性、跨包 import 子路径均在预声明 exports 中、仓库配置唯一 `.workbench.yml`、HTML 设计稿均有 UI 实现任务认领、Control specs 均有祖先 `registry.ts` 注册任务），返回非零表示违规
+- `plan/package-layers.json` 为全量包目录 → npm 包名 / 层 / `allowedDependencies` 白名单的**唯一映射数据源**；`scripts/lib/package-map.mjs` 直接读取并导出它（禁止在脚本里另写一套不一致硬编码表）；`scripts/plan/audit-architecture.mjs` 执行架构一致性审计（包目录 `package.json` 归属与 exports 契约、`packages` 字段合法性、跨包 import 子路径均在预声明 exports 中、仓库配置唯一 `.workstation.yml`、HTML 设计稿均有 UI 实现任务认领、Control specs 均有祖先 `registry.ts` 注册任务），返回非零表示违规
 
 **实施步骤**：
 1. 扩展已存在的最小根 `package.json`：private/type=module、devDependencies（typescript、tsx、vitest、fast-check、oxlint、@types/node、zod）和 check/typecheck/test 脚本，用 .mise.toml 或 engines 锁 Node 24
@@ -63,10 +63,10 @@ node scripts/plan/audit-architecture.mjs
 
 ## 波次 W1（本波次可并行任务数：4）
 
-### [M0-CON-01] `@wb/contracts` 脚手架与 ID/Result/错误码/时钟基础契约
+### [M0-CON-01] `@workstation/contracts` 脚手架与 ID/Result/错误码/时钟基础契约
 
 - **元信息**：规模 `S` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W1` · 全局最早波次 `W1`
-- **包**：`@wb/contracts`
+- **包**：`@workstation/contracts`
 - **依赖**：`M0-ENG-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/package.json`, `packages/contracts/tsconfig.json`, `packages/contracts/src/ids.ts`, `packages/contracts/src/result.ts`, `packages/contracts/src/errors.ts`, `packages/contracts/src/clock.ts`, `packages/contracts/src/version.ts`, `packages/contracts/test/primitives.test.ts`
 
@@ -89,7 +89,7 @@ node scripts/plan/audit-architecture.mjs
 **验证命令**：
 
 ```bash
-pnpm --filter @wb/contracts exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/contracts exec tsc -p tsconfig.json --noEmit
 pnpm exec vitest run packages/contracts/test/primitives.test.ts
 ```
 
@@ -99,11 +99,11 @@ pnpm exec vitest run packages/contracts/test/primitives.test.ts
 ### [M0-ENG-02] CI 工作流、本地质量门脚本与安全的环境隔离规约
 
 - **元信息**：规模 `S` · 优先级 `P0` · 测试层 `unit` · 工作流 `foundation` · 里程碑内波次 `W1` · 全局最早波次 `W1`
-- **包**：`@workbench/root`
+- **包**：`@workstation/root`
 - **依赖**：`M0-ENG-01`
 - **文件所有权**（禁止越界修改未列出文件）：`.github/workflows/ci.yml`, `scripts/ci/run-local-gates.mjs`
 
-**目标与范围**：建立 PR/本地一键质量门：分层检查 import 边界、类型、单元与契约测试、生成物新鲜度；确保默认 CI 绝不触发真实模型、真实 GitLab 写入或非 WB 模拟器。
+**目标与范围**：建立 PR/本地一键质量门：分层检查 import 边界、类型、单元与契约测试、生成物新鲜度；确保默认 CI 绝不触发真实模型、真实 GitLab 写入或非 WS 模拟器。
 
 **Non-goals（本任务不做）**：
 - 不在默认 CI 中启动真实付费模型测试
@@ -116,7 +116,7 @@ pnpm exec vitest run packages/contracts/test/primitives.test.ts
 **实施步骤**：
 1. 写 `scripts/ci/run-local-gates.mjs`：子进程用数组 argv 执行，收集失败分组汇总，任一失败退出非零
 2. 写 `.github/workflows/ci.yml`（macos 或 ubuntu 基础 lint/unit job）：固定 Node 24 与 pnpm，缓存 pnpm store 而非 target 目录
-3. 在 CI 环境变量中显式清空/禁用 `WB_RUN_LIVE_MODEL_TESTS`、`WB_RUN_SIM_TESTS`、`WB_GITLAB_SANDBOX_TOKEN`
+3. 在 CI 环境变量中显式清空/禁用 `WORKSTATION_RUN_LIVE_MODEL_TESTS`、`WORKSTATION_RUN_SIM_TESTS`、`WORKSTATION_GITLAB_SANDBOX_TOKEN`
 
 **测试要求**：
 - 用模拟失败子命令验证 run-local-gates 返回非零并列出失败步骤
@@ -135,10 +135,10 @@ node scripts/check-import-boundaries.mjs
 ### [M0-MOB-01] 高风险 Spike：非交互后台进程下 baguette 权限与 iOS 模拟器真实点击验证
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `sim-e2e` · 工作流 `verification` · 里程碑内波次 `W1` · 全局最早波次 `W1`
-- **包**：`@workbench/root`
+- **包**：`@workstation/root`
 - **依赖**：`M0-ENG-01`
 - **文件所有权**（禁止越界修改未列出文件）：`scripts/spikes/probe-mobile-sim.mjs`, `docs/research/mobile-sim-spike.md`
-- **Feature Flag / 回滚开关**：`WB_RUN_SIM_TESTS`
+- **Feature Flag / 回滚开关**：`WORKSTATION_RUN_SIM_TESTS`
 
 **目标与范围**：提前验证在普通 Node `child_process.spawn`（非交互 TTY）及可选 launchd 环境下，`baguette` 的 `describe-ui`、点击、持久 `input` 会话是否真正生效及 TCC 权限归属，避免到 M3 才发现后台 daemon 点不动屏幕。
 
@@ -147,21 +147,21 @@ node scripts/check-import-boundaries.mjs
 - 不安装第三方 App，只测系统设置 App 的无害页面导航
 
 **Interface / 不变量**：
-- `probe-mobile-sim.mjs` 默认 `--dry-run`（打印计划不启动模拟器）；`--self-test` 用内存假 simctl/baguette 输出跑 U0 安全守卫单测（完全离线）；`--execute` 只有在同时提供 `WB_RUN_SIM_TESTS=1` 环境变量时才执行真实模拟器流程，否则立即以非零码拒绝且无任何副作用
-- 安全断言：先快照运行前全部 UDID 集合 `U0`，仅允许对 `U_new = U1 - U0` 中**且名称以 `WB-Spike-` 开头且等于本进程刚 create 返回的 UDID** 的设备执行 boot/tap/shutdown/delete
+- `probe-mobile-sim.mjs` 默认 `--dry-run`（打印计划不启动模拟器）；`--self-test` 用内存假 simctl/baguette 输出跑 U0 安全守卫单测（完全离线）；`--execute` 只有在同时提供 `WORKSTATION_RUN_SIM_TESTS=1` 环境变量时才执行真实模拟器流程，否则立即以非零码拒绝且无任何副作用
+- 安全断言：先快照运行前全部 UDID 集合 `U0`，仅允许对 `U_new = U1 - U0` 中**且名称以 `Workstation-Spike-` 开头且等于本进程刚 create 返回的 UDID** 的设备执行 boot/tap/shutdown/delete
 
 **实施步骤**：
 1. 先实现 `--self-test` 与 `--dry-run`：用内存假 simctl/baguette 响应测试 U0 安全守卫（覆盖 tests 字段全部用例），默认离线 `verify` 只跑这两项
-2. 查询可用 iOS runtime 与 device type，创建名称带 `WB-Spike-<随机后缀>` 的新模拟器并记录其 UDID 到内存变量与进程退出清理器（`process.on('exit'|'SIGINT'|'SIGTERM')`），断言该 UDID 不在 U0
+2. 查询可用 iOS runtime 与 device type，创建名称带 `Workstation-Spike-<随机后缀>` 的新模拟器并记录其 UDID 到内存变量与进程退出清理器（`process.on('exit'|'SIGINT'|'SIGTERM')`），断言该 UDID 不在 U0
 3. `xcrun simctl boot <newUdid>` + `xcrun simctl bootstatus <newUdid> -b`（设 180s 超时），随后 `baguette list --json` 确认识别到该新 UDID
 4. 启动 `com.apple.Preferences`（设置 App），用 `baguette describe-ui --udid <newUdid>` 解析 affordances，选一个无害菜单项（如 `General`）分别测 accessibility tap 与 `--touch`，带 `--then-describe-ui` 断言后续屏幕确实出现下级页面（如 `About`），绝不只看 `ok:true`
 5. 通过 Node 持久管道驱动 `baguette input --udid <newUdid>` 连续发送 3 条 JSON 手势/describe_ui 请求，对比单条命令进程启动开销与持久会话延迟，并检查 Xcode 27.3 下是否遇到输入面失效（若触发 `heal`，仅在本 spike 自有设备上执行并记录它会重启 SpringBoard/杀 app）
 6. 加 `--test-launchd` 可选模式通过 `launchctl bootstrap gui/$UID <临时plist>` 启动同一段探针脚本对比 TCC 责任进程/窗口会话差异，测试后 `launchctl bootout gui/$UID/<label>` 卸载自己的 label
 7. 在 `finally` 中仅对 `newUdid` 执行 `simctl shutdown` 与 `simctl delete`，最后重新读取设备列表断言 U0 中所有设备仍存在且状态未被本脚本改变；把 TCC 权限要求、后台可行性结论、延迟数据写入 `docs/research/mobile-sim-spike.md`
-8. 离线 `verify` 通过后，由执行者在 Mac 桌面会话下显式运行 `WB_RUN_SIM_TESTS=1 node scripts/spikes/probe-mobile-sim.mjs --execute` 完成真实模拟器验证（这是本任务交付的必做步骤，仅故意与默认离线 CI `verify` 分离）
+8. 离线 `verify` 通过后，由执行者在 Mac 桌面会话下显式运行 `WORKSTATION_RUN_SIM_TESTS=1 node scripts/spikes/probe-mobile-sim.mjs --execute` 完成真实模拟器验证（这是本任务交付的必做步骤，仅故意与默认离线 CI `verify` 分离）
 
 **测试要求**：
-- 单元测试用假 simctl/baguette 输出模拟：若返回的 UDID 属于运行前已有集合或名称无 `WB-Spike-` 前缀，脚本在发出任何 tap/delete 前拒绝并报安全错误
+- 单元测试用假 simctl/baguette 输出模拟：若返回的 UDID 属于运行前已有集合或名称无 `Workstation-Spike-` 前缀，脚本在发出任何 tap/delete 前拒绝并报安全错误
 - 模拟 delete 阶段抛错时清理器仍尝试 shutdown 且不触碰列表中其他 UDID
 
 **验证命令**：
@@ -178,10 +178,10 @@ node scripts/spikes/probe-mobile-sim.mjs --dry-run
 ### [M0-OMP-01] 高风险 Spike：真实 omp 19.8.15 RPC 线级录制与语义核验
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `real-model` · 工作流 `runtime-omp` · 里程碑内波次 `W1` · 全局最早波次 `W1`
-- **包**：`@wb/testkit`
+- **包**：`@workstation/testkit`
 - **依赖**：`M0-ENG-01`
 - **文件所有权**（禁止越界修改未列出文件）：`scripts/spikes/capture-omp-rpc.mjs`, `packages/testkit/fixtures/omp-19.8.15/**`, `docs/research/omp-rpc-spike.md`
-- **成本门禁**：默认 `--dry-run`；真实执行必须显式 `WB_RUN_LIVE_MODEL_TESTS=1` 且脚本强制传 `--max-cost 0.5 --max-time 10m`、单场景独立进程并在累计成本 >$2 或超时立即停止后续场景。
+- **成本门禁**：默认 `--dry-run`；真实执行必须显式 `WORKSTATION_RUN_LIVE_MODEL_TESTS=1` 且脚本强制传 `--max-cost 0.5 --max-time 10m`、单场景独立进程并在累计成本 >$2 或超时立即停止后续场景。
 
 **目标与范围**：在写 OmpRpcDriver 之前，用真实已安装 omp 二进制录制并核实官方文档与 schema 之外的真实行为（ask 帧形、host URI 触发、settled 时机、审批回包、大帧分块）。
 
@@ -189,12 +189,12 @@ node scripts/spikes/probe-mobile-sim.mjs --dry-run
 - 不把真实含代码/密钥的 session 原文直接入库（入库 fixture 必须脱敏并替换路径占位）
 
 **Interface / 不变量**：
-- 脚本默认 `--dry-run`（只打印将执行的命令与预计场景，不启动模型）；`--execute` 才真正运行并需 env `WB_RUN_LIVE_MODEL_TESTS=1`
+- 脚本默认 `--dry-run`（只打印将执行的命令与预计场景，不启动模型）；`--execute` 才真正运行并需 env `WORKSTATION_RUN_LIVE_MODEL_TESTS=1`
 - `--check-fixtures` 离线校验 fixture 目录中所有场景文件存在、NDJSON 可逐行 parse、已脱敏且覆盖 8 个指定场景
 
 **实施步骤**：
 1. 用 Node 脚本 spawn 已解析绝对路径的 omp（优先 `/Users/tbd/Library/Application Support/Tern/omp/bin/omp`，支持 `--omp` 覆盖）`--mode rpc --max-cost 0.5 --max-time 10m`，在独立临时 cwd 与临时 session-dir 中运行，避免污染用户会话列表
-2. 逐一采集 8 个场景：① ready+v2 握手；② 普通 prompt 的 prompt_result/session_settled；③ 让模型启动一个后台 sleep 再唤醒的场景，测 prompt_result(sessionSettled=false) 与 session_settled 间隔；④ `set_host_tools` 注册测试工具并回 `host_tool_result`（含 `host_tool_update` 和 `host_tool_cancel`）；⑤ `set_host_uri_schemes` 注册只读 `wb` scheme 并诱导模型调用 `read` 读 `wb://probe`，抓真实 `host_uri_request` 与 `contentType`；⑥ `set_ask_dialog {enabled:true}` 后请求模型提问，核实 stdout 中确切 method/type 字段名与回复 envelope（若实际为 `extension_ui_request` method='ask' 记录真实字段）；⑦ `--config` overlay 设 `tools.approvalMode` 为 always-ask 时 bash 权限请求的 `extension_ui_request` select 字段与回复值；⑧ 超 1MiB 输出触发 `rpc_chunk` 的分块边界/无重叠 index 序列
+2. 逐一采集 8 个场景：① ready+v2 握手；② 普通 prompt 的 prompt_result/session_settled；③ 让模型启动一个后台 sleep 再唤醒的场景，测 prompt_result(sessionSettled=false) 与 session_settled 间隔；④ `set_host_tools` 注册测试工具并回 `host_tool_result`（含 `host_tool_update` 和 `host_tool_cancel`）；⑤ `set_host_uri_schemes` 注册只读 `workstation` scheme 并诱导模型调用 `read` 读 `workstation://probe`，抓真实 `host_uri_request` 与 `contentType`；⑥ `set_ask_dialog {enabled:true}` 后请求模型提问，核实 stdout 中确切 method/type 字段名与回复 envelope（若实际为 `extension_ui_request` method='ask' 记录真实字段）；⑦ `--config` overlay 设 `tools.approvalMode` 为 always-ask 时 bash 权限请求的 `extension_ui_request` select 字段与回复值；⑧ 超 1MiB 输出触发 `rpc_chunk` 的分块边界/无重叠 index 序列
 3. 每个场景独立临时 git 目录运行，结束后优雅关 stdin 等退出，超时杀该子进程组；记录二进制路径、版本、耗时与实际 USD 成本（从 `get_session_stats` 读取）
 4. 编写 `docs/research/omp-rpc-spike.md` 明确记录与文档不一致的字段和回包示例，并更新主方案已知偏差表
 
@@ -211,14 +211,14 @@ node scripts/spikes/capture-omp-rpc.mjs --check-fixtures
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 8 个场景真实帧 shape 被记录成结论，后续 driver 以实测帧为准
 - [ ] 总真实模型花费不超过 $2 硬上限，单场景 `--max-cost 0.5`
-- [ ] 未显式设置 `WB_RUN_LIVE_MODEL_TESTS=1` 时脚本绝不发起模型请求
+- [ ] 未显式设置 `WORKSTATION_RUN_LIVE_MODEL_TESTS=1` 时脚本绝不发起模型请求
 
 ## 波次 W2（本波次可并行任务数：3）
 
 ### [M0-CON-02] Task / WorkUnit / Plan / 事件 / 验收与 Evidence 契约
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W2` · 全局最早波次 `W2`
-- **包**：`@wb/contracts`
+- **包**：`@workstation/contracts`
 - **依赖**：`M0-CON-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/task.ts`, `packages/contracts/src/plan.ts`, `packages/contracts/src/events.ts`, `packages/contracts/src/acceptance.ts`, `packages/contracts/src/evidence.ts`, `packages/contracts/test/domain-events.test.ts`
 
@@ -242,7 +242,7 @@ node scripts/spikes/capture-omp-rpc.mjs --check-fixtures
 
 ```bash
 pnpm exec vitest run packages/contracts/test/domain-events.test.ts
-pnpm --filter @wb/contracts exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/contracts exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -251,7 +251,7 @@ pnpm --filter @wb/contracts exec tsc -p tsconfig.json --noEmit
 ### [M0-CON-03] AgentDriver / Capabilities / RuntimeEvent / Policy 契约
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W2` · 全局最早波次 `W2`
-- **包**：`@wb/contracts`
+- **包**：`@workstation/contracts`
 - **依赖**：`M0-CON-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/agent.ts`, `packages/contracts/src/capabilities.ts`, `packages/contracts/src/runtime-event.ts`, `packages/contracts/src/policy.ts`, `packages/contracts/test/agent-contracts.test.ts`
 
@@ -282,17 +282,17 @@ node scripts/check-import-boundaries.mjs
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] OMP、ACP、Replay 三个 driver 都能在不改签名的情况下实现同一接口
 
-### [M0-STO-01] `@wb/storage` 数据库打开、PRAGMA、事务助手与迁移框架（集成已验证 001_core.sql）
+### [M0-STO-01] `@workstation/storage` 数据库打开、PRAGMA、事务助手与迁移框架（集成已验证 001_core.sql）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `storage` · 里程碑内波次 `W2` · 全局最早波次 `W2`
-- **包**：`@wb/storage`
+- **包**：`@workstation/storage`
 - **依赖**：`M0-CON-01`, `M0-ENG-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/storage/package.json`, `packages/storage/tsconfig.json`, `packages/storage/src/db.ts`, `packages/storage/src/migrate.ts`, `packages/storage/src/tx.ts`, `packages/storage/src/json.ts`, `packages/storage/migrations/001_core.sql`, `packages/storage/test/db-migrate.test.ts`
 
 **目标与范围**：实现基于 `node:sqlite` `DatabaseSync` 的生产级打开与迁移层，加载并校验方案预置且已实测的 `001_core.sql`（28 张逻辑表、FTS 删除触发器、pool_backups、keep_until、session_bindings 工作区/池外键），强制 WAL/外键/0600 权限与数据管理不变量。
 
 **Interface / 不变量**：
-- `openDatabase({path, now, durabilityMode?}) -> WorkbenchDb`：父目录 0700、db/-wal/-shm 0600、PRAGMA journal_mode=WAL、synchronous=NORMAL（配置 `durabilityMode:"full"` 时设 FULL）、foreign_keys=ON、**busy_timeout=100**（主线程绝不长 sleep 等锁；撞外部锁 SQLITE_BUSY 在 100ms 内快速失败交由调用方异步 setTimeout 退避重试，禁止卡主线程 5 秒）；**主库只允许 workbenchd 单写者进程读写打开**
+- `openDatabase({path, now, durabilityMode?}) -> WorkstationDb`：父目录 0700、db/-wal/-shm 0600、PRAGMA journal_mode=WAL、synchronous=NORMAL（配置 `durabilityMode:"full"` 时设 FULL）、foreign_keys=ON、**busy_timeout=100**（主线程绝不长 sleep 等锁；撞外部锁 SQLITE_BUSY 在 100ms 内快速失败交由调用方异步 setTimeout 退避重试，禁止卡主线程 5 秒）；**主库只允许 workstationd 单写者进程读写打开**
 - `inTransaction<T>(db, fn: () => T): T`：BEGIN IMMEDIATE/COMMIT/ROLLBACK；用 `isTransaction` 拒绝嵌套事务并在 fn 返回 Promise 时抛错（禁事务跨 await）
 - `runMigrations`：按文件名数字序排序，在单个事务中执行并记录 sha256 checksum；已应用版本 checksum 不一致或 `min_reader_version` 高于当前读取器版本时拒绝启动且绝不删库
 - `001_core.sql` 数据管理结构约束（已预置，代码只校验不私改）：共 **28 张逻辑表**（含 FTS5 表 `events_fts`，不含其 shadow 表）；`events_fts` 由触发器 `events_fts_ad` 在 `AFTER DELETE ON events` 时按 `rowid = old.seq` 自动同步删除（写入方必须显式指定 `rowid = events.seq`）；`artifacts.keep_until INTEGER`（可空对象级 GC 保护截止时间）；`pool_backups` 表（CHECK 约束 `tier ∈ rolling|pinned`、`pinned` 必须 `keep_until IS NULL`、`backup_kind ∈ release|acquire-pre|quarantine|manual`）；`session_bindings` 含可空 `workspace_set_id`（FK→workspace_sets ON DELETE SET NULL）与 `pool_slot_id`（FK→pool_slots ON DELETE SET NULL）
@@ -328,7 +328,7 @@ node --input-type=module -e "import fs from 'node:fs';import {DatabaseSync} from
 ### [M0-CON-04] Wire Envelope 与模块化 Control API 契约注册机制
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W3` · 全局最早波次 `W3`
-- **包**：`@wb/contracts`
+- **包**：`@workstation/contracts`
 - **依赖**：`M0-CON-01`, `M0-CON-02`, `M0-CON-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/wire.ts`, `packages/contracts/src/control/core.ts`, `packages/contracts/src/control/registry.ts`, `packages/contracts/test/wire.test.ts`
 
@@ -342,7 +342,7 @@ node --input-type=module -e "import fs from 'node:fs';import {DatabaseSync} from
 - `ControlMethodSpec {name, request: ZodType, response: ZodType, requiredScope: string, kind: 'query'|'command'|'subscription'}`
 - `control/registry.ts` 提供 `composeControlSpecs(groups)` 按 key 合并各域模块并检测方法重名
 - `control/core.ts` 导出 `WEB_API_ROUTES` as const（全工作台唯一 Web HTTP API 路径字面量源，M2/M5 共用）：`{ exchange: "POST /api/v1/session/exchange", gates: "GET /api/v1/gates", gateResolve: "POST /api/v1/gates/:id/resolve", tasks: "GET /api/v1/tasks", taskCreate: "POST /api/v1/tasks", taskEvidence: "GET /api/v1/tasks/:id/evidence", events: "GET /api/v1/events" }`（键名与路径和 interface-freeze.md §8.2 表完全一致；M5 `REMOTE_WEB_ROUTES` 直接取 `WEB_API_ROUTES` 的别名/re-export，绝不另写一份不同键名或路径字符串）
-- `ControlRouter` 接口契约（由 `M0-DMN-01` 在 `apps/workbenchd/src/router-loader.ts` 实现，`interface-freeze.md` §6.2 冻结）：`register(spec: ControlMethodSpec, handler: (req, ctx) => unknown | Promise<unknown>): void` 是**唯一** handler 注册方式——router 内部统一执行 `spec.requiredScope` 对连接 `CallerScope.scopes` 鉴权、`spec.request.parse` 请求校验、`spec.response.parse` 响应校验与方法名查重（重名立即抛错拒绝启动）；禁止任何绕开 `register(spec, handler)` 直接挂裸函数而不做 scope/Zod 校验的做法
+- `ControlRouter` 接口契约（由 `M0-DMN-01` 在 `apps/workstationd/src/router-loader.ts` 实现，`interface-freeze.md` §6.2 冻结）：`register(spec: ControlMethodSpec, handler: (req, ctx) => unknown | Promise<unknown>): void` 是**唯一** handler 注册方式——router 内部统一执行 `spec.requiredScope` 对连接 `CallerScope.scopes` 鉴权、`spec.request.parse` 请求校验、`spec.response.parse` 响应校验与方法名查重（重名立即抛错拒绝启动）；禁止任何绕开 `register(spec, handler)` 直接挂裸函数而不做 scope/Zod 校验的做法
 
 **实施步骤**：
 1. 实现 envelope Zod schema 和 seq/epoch/ack 规则注释（后续 M5 同步模块复用同一 schema）
@@ -367,7 +367,7 @@ node scripts/check-import-boundaries.mjs
 ### [M0-CON-05] `WorkspaceSet` / 多仓快照 / `ChangeSet` 契约
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W3` · 全局最早波次 `W3`
-- **包**：`@wb/contracts`
+- **包**：`@workstation/contracts`
 - **依赖**：`M0-CON-01`, `M0-CON-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/workspace.ts`, `packages/contracts/test/workspace-contracts.test.ts`
 
@@ -408,7 +408,7 @@ node scripts/check-import-boundaries.mjs
 ### [M0-NAT-01] `native-bridge` 热路径 Interface 与安全 TS fallback 三件套
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `native` · 里程碑内波次 `W3` · 全局最早波次 `W3`
-- **包**：`@wb/native-bridge`
+- **包**：`@workstation/native-bridge`
 - **依赖**：`M0-CON-01`, `M0-CON-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/native-bridge/package.json`, `packages/native-bridge/tsconfig.json`, `packages/native-bridge/src/types.ts`, `packages/native-bridge/src/command-analyzer-ts.ts`, `packages/native-bridge/src/tree-hasher-ts.ts`, `packages/native-bridge/src/log-digester-ts.ts`, `packages/native-bridge/test/fallback.test.ts`
 
@@ -443,7 +443,7 @@ pnpm exec vitest run packages/native-bridge/test/fallback.test.ts
 ### [M0-RTM-01] `runtime-core` 子进程守护器、实例配置与能力协商工具
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `runtime` · 里程碑内波次 `W3` · 全局最早波次 `W3`
-- **包**：`@wb/runtime-core`
+- **包**：`@workstation/runtime-core`
 - **依赖**：`M0-CON-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/runtime-core/package.json`, `packages/runtime-core/tsconfig.json`, `packages/runtime-core/src/supervisor.ts`, `packages/runtime-core/src/capabilities.ts`, `packages/runtime-core/src/instance-config.ts`, `packages/runtime-core/test/supervisor.test.ts`
 
@@ -476,7 +476,7 @@ pnpm exec vitest run packages/runtime-core/test/supervisor.test.ts
 ### [M0-STO-02] EventStore + 投影 + Command Receipts + Outbox/Inbox 同事务提交与后台 WAL checkpoint
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `integration` · 工作流 `storage` · 里程碑内波次 `W3` · 全局最早波次 `W3`
-- **包**：`@wb/storage`
+- **包**：`@workstation/storage`
 - **依赖**：`M0-STO-01`, `M0-CON-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/storage/src/event-store.ts`, `packages/storage/src/projections.ts`, `packages/storage/src/receipts.ts`, `packages/storage/src/outbox.ts`, `packages/storage/src/inbox.ts`, `packages/storage/src/wal-checkpointer.ts`, `packages/storage/src/checkpoint-worker.ts`, `packages/storage/test/event-store.test.ts`, `packages/storage/test/outbox-tx.test.ts`, `packages/storage/test/wal-checkpoint.test.ts`
 
@@ -488,7 +488,7 @@ pnpm exec vitest run packages/runtime-core/test/supervisor.test.ts
 - `completeOutbox(id, leaseOwner, expectedGeneration)` 要求 leaseOwner 匹配，过期旧 worker 提交被拒
 - `pageEvents({threadId, afterSeq, limit, byteBudget})` 同时受行数和总字节预算约束，返回 nextCursor
 - **FTS5 写入硬契约**：在写 `events` 的同一 `inTransaction` 内执行 `INSERT INTO events_fts(rowid, event_id, thread_id, body) VALUES (?, ?, ?, ?)`，`rowid` **必须显式等于 `events.seq`**（绝不自增 FTS 独立 rowid，否则删除触发器按 seq 删会失配）；`body` 只写**脱敏后的白名单可搜索摘要**（标题/文本 preview/摘要，严禁把工具原始 stdout/完整 payload_json 放进 FTS——可能含 token 且双份膨胀；>16KB 原文外置 CAS）；删除 `events` 完全交给触发器 `events_fts_ad`，代码不再手写第二条 FTS 删除语句
-- **artifact 引用同事务收口（与 `@wb/artifacts/links` 协作）**：事件输入声明 `artifactRefs?: string[]`（外置 CAS sha256 列表）时，在写 `events` 同一事务内调用 `linkArtifactsInTx(tx, shaList, "event", eventId)` 写 `artifact_links`；`outboxEffects` 声明 `artifactRefs` 时同一事务写 `artifact_links`（`owner_kind="outbox"`, `owner_id = outbox.id`）。outbox 到达 `done/cancelled/orphaned/failed` 终态时**不立即解 link**（保留到 retention 终态 TTL 清理，防刚完成回执引用的日志被 GC 提前收走）；业务代码绝不直接 SQL INSERT `artifact_links` 绕过 ownerKind 校验
+- **artifact 引用同事务收口（与 `@workstation/artifacts/links` 协作）**：事件输入声明 `artifactRefs?: string[]`（外置 CAS sha256 列表）时，在写 `events` 同一事务内调用 `linkArtifactsInTx(tx, shaList, "event", eventId)` 写 `artifact_links`；`outboxEffects` 声明 `artifactRefs` 时同一事务写 `artifact_links`（`owner_kind="outbox"`, `owner_id = outbox.id`）。outbox 到达 `done/cancelled/orphaned/failed` 终态时**不立即解 link**（保留到 retention 终态 TTL 清理，防刚完成回执引用的日志被 GC 提前收走）；业务代码绝不直接 SQL INSERT `artifact_links` 绕过 ownerKind 校验
 - `storage.oldest_available_seq` 水位（存 `meta` 表 `key`，初始 1，只增不减）：`pageEvents` 若请求的 `afterSeq < oldestAvailableSeq - 1` 返回领域错误 `VERSION_CONFLICT` + `reasonCode: "history_archived"` + `details: { oldestAvailableSeq, currentEpoch }`（与 M5 订阅 `snapshot_required` 判定直接对齐）；`events` 热库删除只允许由 `M1-DLC-01` 归档后连续前缀清理执行，普通运行路径绝不 DELETE `events`
 - **Outbox 背压与退避**：单条 `outbox` 内联 `payload_json` 序列化后上限 **256 KiB**（超出必须走 CAS `artifactRefs` 引用写入，禁止内嵌大 base64 文本）；可重试失败通过 `not_before` 指数退避（1s→2s→…→60s 封顶），同 lane `pending` 积压超阈值（默认 5000）记告警指标但 cancel/control lane 独立不堵
 - **FTS5 写入与 worker 线程规则**：`openDatabase` 后执行 `INSERT INTO events_fts(events_fts, rank) VALUES('automerge', 2)`（已在 `node:sqlite` 实测特殊 insert 可用）以缩小前台单事务内自动段合并块大小，由 `worker_thread` 定期执行增量 merge/维护；**`DatabaseSync` 实例绝不跨 worker_thread 传递共享**——每个 worker 必须用文件路径自行 `new DatabaseSync(dbPath)` 打开独立连接；checkpoint 连接只跑 checkpoint 语句、不持长读快照
@@ -525,10 +525,10 @@ pnpm exec vitest run packages/storage/test/event-store.test.ts packages/storage/
 - [ ] Outbox 租约领取、过期回收、generation 写入与 outbox 状态推进原子语义通过测试
 - [ ] 独立 worker_thread WAL checkpoint 在高频写入时不卡住主线程写入且优雅关闭
 
-### [M0-ART-01] `@wb/artifacts` 内容寻址 CAS、Job spool 与基于引用的 GC
+### [M0-ART-01] `@workstation/artifacts` 内容寻址 CAS、Job spool 与基于引用的 GC
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `storage` · 里程碑内波次 `W3` · 全局最早波次 `W3`
-- **包**：`@wb/artifacts`
+- **包**：`@workstation/artifacts`
 - **依赖**：`M0-CON-01`, `M0-STO-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/artifacts/package.json`, `packages/artifacts/tsconfig.json`, `packages/artifacts/src/cas.ts`, `packages/artifacts/src/spool.ts`, `packages/artifacts/src/links.ts`, `packages/artifacts/src/gc.ts`, `packages/artifacts/test/cas-gc.test.ts`
 
@@ -576,7 +576,7 @@ pnpm exec vitest run packages/artifacts/test/cas-gc.test.ts
 ### [M0-CON-06] `DirectoryPool` / `PoolSlot` / `ResourceLease` 与脚本引导契约
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `contracts` · 里程碑内波次 `W4` · 全局最早波次 `W4`
-- **包**：`@wb/contracts`
+- **包**：`@workstation/contracts`
 - **依赖**：`M0-CON-05`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/pool.ts`, `packages/contracts/test/pool-contracts.test.ts`
 
@@ -614,10 +614,10 @@ node scripts/check-import-boundaries.mjs
 - [ ] 只新增本任务两个文件；不改 errors.ts / workspace.ts / package.json
 - [ ] 所有错误 reasonCode 字符串有导出常量表供后续任务复用，DomainError.code 仅取 ERROR_CODES 现有值
 
-### [M0-KRN-01] `@wb/kernel` 状态模型、纯投影 reducer 与状态不变量
+### [M0-KRN-01] `@workstation/kernel` 状态模型、纯投影 reducer 与状态不变量
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `kernel` · 里程碑内波次 `W4` · 全局最早波次 `W4`
-- **包**：`@wb/kernel`
+- **包**：`@workstation/kernel`
 - **依赖**：`M0-CON-02`, `M0-CON-03`, `M0-CON-04`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/kernel/package.json`, `packages/kernel/tsconfig.json`, `packages/kernel/src/state.ts`, `packages/kernel/src/project.ts`, `packages/kernel/src/invariants.ts`, `packages/kernel/src/ports.ts`, `packages/kernel/test/project.test.ts`
 
@@ -648,10 +648,10 @@ node scripts/check-import-boundaries.mjs
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] kernel 包零 `node:*` import、零 `Date.now()` / `Math.random()` 直接调用
 
-### [M0-POL-01] `@wb/policy` 基础策略引擎、路径守卫、Secret 脱敏与 Shell 分析
+### [M0-POL-01] `@workstation/policy` 基础策略引擎、路径守卫、Secret 脱敏与 Shell 分析
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `policy` · 里程碑内波次 `W4` · 全局最早波次 `W4`
-- **包**：`@wb/policy`
+- **包**：`@workstation/policy`
 - **依赖**：`M0-CON-03`, `M0-NAT-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/policy/package.json`, `packages/policy/tsconfig.json`, `packages/policy/src/engine.ts`, `packages/policy/src/rules.ts`, `packages/policy/src/path-guard.ts`, `packages/policy/src/redact.ts`, `packages/policy/src/shell-guard.ts`, `packages/policy/test/policy-basic.test.ts`
 
@@ -683,10 +683,10 @@ pnpm exec vitest run packages/policy/test/policy-basic.test.ts
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 同一 PolicyRequest 必返回相同 PolicyDecision，无网络/时钟隐式依赖
 
-### [M0-PRO-01] `@wb/protocol` 本地 UDS NDJSON 传输、帧解码与请求/订阅路由
+### [M0-PRO-01] `@workstation/protocol` 本地 UDS NDJSON 传输、帧解码与请求/订阅路由
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `protocol` · 里程碑内波次 `W4` · 全局最早波次 `W4`
-- **包**：`@wb/protocol`
+- **包**：`@workstation/protocol`
 - **依赖**：`M0-CON-04`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/protocol/package.json`, `packages/protocol/tsconfig.json`, `packages/protocol/src/codec.ts`, `packages/protocol/src/ndjson-stream.ts`, `packages/protocol/src/uds-server.ts`, `packages/protocol/src/uds-client.ts`, `packages/protocol/src/router.ts`, `packages/protocol/test/transport.test.ts`, `packages/protocol/test/router.test.ts`
 
@@ -712,24 +712,24 @@ pnpm exec vitest run packages/policy/test/policy-basic.test.ts
 
 ```bash
 pnpm exec vitest run packages/protocol/test/transport.test.ts packages/protocol/test/router.test.ts
-pnpm --filter @wb/protocol exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/protocol exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 本地 UDS 压测 10k 小帧无丢帧/乱序关联错误；异常客户端退出后服务端无 pending Promise 泄漏
 
-### [M0-WSM-01] `@wb/workspace` worktree 隔离、临时 index treeHash、隐藏 checkpoint refs 与 git 限流
+### [M0-WSM-01] `@workstation/workspace` worktree 隔离、临时 index treeHash、隐藏 checkpoint refs 与 git 限流
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `workspace` · 里程碑内波次 `W4` · 全局最早波次 `W4`
-- **包**：`@wb/workspace`
+- **包**：`@workstation/workspace`
 - **依赖**：`M0-STO-01`, `M0-CON-02`, `M0-NAT-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/package.json`, `packages/workspace/tsconfig.json`, `packages/workspace/src/git.ts`, `packages/workspace/src/limiter.ts`, `packages/workspace/src/worktrees.ts`, `packages/workspace/src/tree.ts`, `packages/workspace/src/checkpoints.ts`, `packages/workspace/src/leases.ts`, `packages/workspace/test/worktree-tree.test.ts`
 
 **目标与范围**：实现任务级 git worktree 生命周期、分支命名安全、内容寻址 checkpoint commit/refs、跨进程 writer lease 与全局 git 进程限速/并发三优先级队列。
 
 **Interface / 不变量**：
-- `createWorktree({repoRoot, taskId, branchSlug, baseRef, runnerId})` 建 `wb/<slug>-<shortId>` 分支于 state 目录下 worktree，写 `worktrees` 表
-- `createCheckpoint` 写隐藏 checkpoint commit 并把每任务**唯一链头 ref** `refs/workbench/checkpoints/<taskId>` 用 `git update-ref <ref> <newCommit> <expectedOldSha>` 做 **CAS 原子推进**（首个用全零 sha 预期不存在）；历史 checkpoint commit 通过 git commit **parent 链** 自然可达（`checkpoints` 表 `parent_id` 记录父 checkpoint、`ref_name` 记录链头 ref 名、`commit_oid` 记录该次 commit OID）；**不再为每次 checkpoint 新建一条独立 ref**（防 ref 数量膨胀拖慢 git 与永久钉住所有历史对象）；CAS 冲突时重读最新链头重试合并（禁盲覆盖）；退役终态超 90d 且无证据/pin 引用的 checkpoint 链时只删该任务单条链头 ref 让 git gc 自然回收，绝不触碰用户分支/tag ref
+- `createWorktree({repoRoot, taskId, branchSlug, baseRef, runnerId})` 建 `workstation/<slug>-<shortId>` 分支于 state 目录下 worktree，写 `worktrees` 表
+- `createCheckpoint` 写隐藏 checkpoint commit 并把每任务**唯一链头 ref** `refs/workstation/checkpoints/<taskId>` 用 `git update-ref <ref> <newCommit> <expectedOldSha>` 做 **CAS 原子推进**（首个用全零 sha 预期不存在）；历史 checkpoint commit 通过 git commit **parent 链** 自然可达（`checkpoints` 表 `parent_id` 记录父 checkpoint、`ref_name` 记录链头 ref 名、`commit_oid` 记录该次 commit OID）；**不再为每次 checkpoint 新建一条独立 ref**（防 ref 数量膨胀拖慢 git 与永久钉住所有历史对象）；CAS 冲突时重读最新链头重试合并（禁盲覆盖）；退役终态超 90d 且无证据/pin 引用的 checkpoint 链时只删该任务单条链头 ref 让 git gc 自然回收，绝不触碰用户分支/tag ref
 - GitLimiter 全局速率默认 64 starts/s、并发默认 8，分 high/normal/background 三档队列，background 扫描不得抢占 normal diff
 - 所有 git 子进程使用 argv 数组与 `GIT_TERMINAL_PROMPT=0`、`GIT_PAGER=cat`，禁止 shell 拼接路径
 
@@ -741,7 +741,7 @@ pnpm --filter @wb/protocol exec tsc -p tsconfig.json --noEmit
 
 **测试要求**：
 - worktree 内改未提交与未跟踪文件后 treeHash 变化且主仓库 HEAD/index 完全不变
-- checkpoint 创建后 `git rev-parse refs/workbench/checkpoints/<taskId>^{tree}` 等于最新 treeHash，且 `git rev-parse <链头>~1` 可达上一次 checkpoint commit（parent 链可追溯）；并发两个任务内 checkpoint CAS 推进不丢链；用户分支 ref 不变
+- checkpoint 创建后 `git rev-parse refs/workstation/checkpoints/<taskId>^{tree}` 等于最新 treeHash，且 `git rev-parse <链头>~1` 可达上一次 checkpoint commit（parent 链可追溯）；并发两个任务内 checkpoint CAS 推进不丢链；用户分支 ref 不变
 - background 大量扫描不饿死 normal 队列（顺序断言）
 - 非法 branch slug 被拒绝
 
@@ -756,10 +756,10 @@ pnpm exec vitest run packages/workspace/test/worktree-tree.test.ts
 
 ## 波次 W5（本波次可并行任务数：5）
 
-### [M0-JOB-01] `@wb/jobs` 有界 JobRunner、进程组强杀与 CommandOutputHub
+### [M0-JOB-01] `@workstation/jobs` 有界 JobRunner、进程组强杀与 CommandOutputHub
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `jobs` · 里程碑内波次 `W5` · 全局最早波次 `W5`
-- **包**：`@wb/jobs`
+- **包**：`@workstation/jobs`
 - **依赖**：`M0-CON-01`, `M0-POL-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/jobs/package.json`, `packages/jobs/tsconfig.json`, `packages/jobs/src/runner.ts`, `packages/jobs/src/process-group.ts`, `packages/jobs/src/reaper.ts`, `packages/jobs/src/output-hub.ts`, `packages/jobs/test/job-runner.test.ts`
 
@@ -793,7 +793,7 @@ pnpm exec vitest run packages/jobs/test/job-runner.test.ts
 ### [M0-KRN-02] `TaskKernel.decide` 命令决策、预算与 attempt 生命周期
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `kernel` · 里程碑内波次 `W5` · 全局最早波次 `W5`
-- **包**：`@wb/kernel`
+- **包**：`@workstation/kernel`
 - **依赖**：`M0-KRN-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/kernel/src/decide.ts`, `packages/kernel/src/commands.ts`, `packages/kernel/src/budget.ts`, `packages/kernel/src/attempts.ts`, `packages/kernel/test/decide.test.ts`
 
@@ -826,7 +826,7 @@ pnpm exec vitest run packages/kernel/test/decide.test.ts
 ### [M0-LPB-01] 统一互斥租约协调器 `LeaseCoordinator`（realpath 祖先重叠 + DB 部分唯一索引 + SQLite 宿主锁库 + fencing）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `pool` · 里程碑内波次 `W5` · 全局最早波次 `W5`
-- **包**：`@wb/workspace`, `@wb/storage`
+- **包**：`@workstation/workspace`, `@workstation/storage`
 - **依赖**：`M0-CON-06`, `M0-STO-02`, `M0-WSM-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/pool/lease-coordinator.ts`, `packages/workspace/src/pool/path-guards.ts`, `packages/workspace/src/pool/host-lock.ts`, `packages/workspace/test/lease-coordinator.test.ts`, `packages/workspace/test/path-guards.test.ts`
 
@@ -838,7 +838,7 @@ pnpm exec vitest run packages/kernel/test/decide.test.ts
 
 **Interface / 不变量**：
 - `path-guards.ts`：`canonicalRealpath(p)` 用 `fs.realpathSync.native` 解析真实路径（不存在路径抛 INVALID_INPUT，绝不回退字符串拼接）；`isSameOrDescendant(childReal, parentReal)` 用 `path.relative` 按路径分量边界判断（`rel === "" || (!rel.startsWith(".." + path.sep) && rel !== ".." && !path.isAbsolute(rel))`——`/Git/FutuClient1` 与 `/Git/FutuClient10` 互不为祖先）；`pathsOverlap(aReal, bReal)` = 互为祖先或相等；`findAncestorRootMarkers(realPath, markerName = ".futuclient-root")` 返回路径上方祖先目录中的标记文件列表
-- `host-lock.ts`：每个 resourceKey 对应 `<hostLockDir>/<sha256(resourceKey)>.sqlite` 独立小锁库（`hostLockDir` 默认 `~/.workbench/host-locks`，必须本机文件系统，禁 NFS/SMB；目录 0700）。`tryAcquireHostLocks(keys): HostLockSet` 先按键字典序排序，逐个打开（已缓存连接复用）执行 `PRAGMA busy_timeout = 0` + `BEGIN IMMEDIATE` 非阻塞抢锁；任一遇到 SQLITE_BUSY 立即回滚已抢到的锁并按序关闭，返回 busy（不在事件循环里 sleep 自旋）。`HostLockSet.release()` 幂等执行 COMMIT（rollback 兜底）并释放引用；**锁库文件终身保留绝不 unlink**。已在 Node 24 `node:sqlite` 实测两个连接 `BEGIN IMMEDIATE` 互斥与释放后获取
+- `host-lock.ts`：每个 resourceKey 对应 `<hostLockDir>/<sha256(resourceKey)>.sqlite` 独立小锁库（`hostLockDir` 默认 `~/.workstation/host-locks`，必须本机文件系统，禁 NFS/SMB；目录 0700）。`tryAcquireHostLocks(keys): HostLockSet` 先按键字典序排序，逐个打开（已缓存连接复用）执行 `PRAGMA busy_timeout = 0` + `BEGIN IMMEDIATE` 非阻塞抢锁；任一遇到 SQLITE_BUSY 立即回滚已抢到的锁并按序关闭，返回 busy（不在事件循环里 sleep 自旋）。`HostLockSet.release()` 幂等执行 COMMIT（rollback 兜底）并释放引用；**锁库文件终身保留绝不 unlink**。已在 Node 24 `node:sqlite` 实测两个连接 `BEGIN IMMEDIATE` 互斥与释放后获取
 - `LeaseCoordinator`：`acquire(requests: ResourceLeaseRequest[], ctx: { ownerTaskId, runnerId, workspaceSetId?, poolSlotId?, meta? }): Promise<LeaseHandle[]>`：① 校验并排序 requests（按 resourceKey 字典序去重）；② 若含 canonicalPath 请求先规范化 realpath；③ 先按字典序 `tryAcquireHostLocks`（全部非阻塞，失败立即整体失败返回 WORKTREE_BUSY + reasonCode 区分 slot 忙/路径重叠/信号量满，支持 opts.wait 外部有界排队重试）；④ 在主库 `BEGIN IMMEDIATE` 内检查所有 canonicalPath 与已存在 `released_at IS NULL` 且 `canonical_path IS NOT NULL` 租约之间无 `pathsOverlap`（组件边界祖先重叠），计算 `fencing_token = COALESCE(MAX(fencing_token),0)+1`（按 resource_key 维度），插入 `resource_leases`（依赖部分唯一索引 `resource_leases_active_key_unique` 兜底同 resourceKey 原子唯一）并 COMMIT；⑤ 任一步失败 ROLLBACK 并释放全部宿主锁
 - `LeaseHandle`：`{ id, resourceKey, kind, fencingToken, assertValid(): Promise<void>（校验未释放且 fencing_token 与 DB 一致，不符抛 STALE_GENERATION + reasonCode fencing_token_mismatch）, markReleasing(): Promise<void>, release(): Promise<void>（须先由调用方完成业务清理，在同一事务内配合槽位状态切换或单独标记 released） }`；`heartbeat(leaseId)` 更新 `heartbeat_at`（TTL 过期绝不自动抢断仍存活租约——恢复扫描必须结合 managed_processes PID + process_start_token 与槽位状态判定）
 - `releaseMany(handles)` 与 `releasePathMutexOnly`：释放按获取逆序进行；`probeActivePathLeases(realPaths)` 只读返回冲突租约摘要供诊断 UI 显示“谁占着这个目录”
@@ -851,7 +851,7 @@ pnpm exec vitest run packages/kernel/test/decide.test.ts
 
 **测试要求**：
 - FutuClient1 与 FutuClient10 不互斥（pathsOverlap=false），而 `/Git`（in-place）与 `/Git/FutuClient2`（dir-slot）互斥（一方持租约时另一方 acquire 返回 WORKTREE_BUSY 且 reasonCode=path_overlap）
-- 两个不同 stateDir 的主 SQLite DB（模拟两个 workbenchd 实例）通过共享 hostLockDir 对同一 canonicalPath 互斥：并发 20 次 acquire 恰好 1 个成功
+- 两个不同 stateDir 的主 SQLite DB（模拟两个 workstationd 实例）通过共享 hostLockDir 对同一 canonicalPath 互斥：并发 20 次 acquire 恰好 1 个成功
 - 持锁子进程被 SIGKILL 后不删除任何锁库文件即可被新进程立即获取锁（验证无陈旧锁文件残留问题）
 - 多资源 AB-BA 反向请求并发 50 轮零死锁全部完成；fencingToken 每次重新获取单调递增，旧 handle.assertValid 在释放后被拒
 
@@ -870,7 +870,7 @@ node scripts/check-import-boundaries.mjs
 ### [M0-OMP-02] `OmpRpcClient` NDJSON/v2 chunk 传输、命令关联与脱敏录制器
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `runtime-omp` · 里程碑内波次 `W5` · 全局最早波次 `W5`
-- **包**：`@wb/runtime-omp`
+- **包**：`@workstation/runtime-omp`
 - **依赖**：`M0-OMP-01`, `M0-POL-01`, `M0-CON-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/runtime-omp/package.json`, `packages/runtime-omp/tsconfig.json`, `packages/runtime-omp/src/transport.ts`, `packages/runtime-omp/src/ndjson.ts`, `packages/runtime-omp/src/chunks.ts`, `packages/runtime-omp/src/client.ts`, `packages/runtime-omp/src/errors.ts`, `packages/runtime-omp/src/wire-log.ts`, `packages/runtime-omp/test/transport-chunks.test.ts`, `packages/runtime-omp/test/client-recovery.test.ts`
 
@@ -903,10 +903,10 @@ pnpm exec vitest run packages/runtime-omp/test/transport-chunks.test.ts packages
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 直接回放 Spike 真实 fixture 流（含请求与响应乱序交错）能正确匹配每个 command response
 
-### [M0-WSM-02] 多仓拓扑探测、`RepoInventory` 与 `.workbench.yml` 配置解析
+### [M0-WSM-02] 多仓拓扑探测、`RepoInventory` 与 `.workstation.yml` 配置解析
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `workspace` · 里程碑内波次 `W5` · 全局最早波次 `W5`
-- **包**：`@wb/workspace`
+- **包**：`@workstation/workspace`
 - **依赖**：`M0-CON-05`, `M0-WSM-01`, `M0-CON-06`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/multi/repo-inventory.ts`, `packages/workspace/src/multi/project-config.ts`, `packages/workspace/test/multi-repo-inventory.test.ts`
 
@@ -919,11 +919,11 @@ pnpm exec vitest run packages/runtime-omp/test/transport-chunks.test.ts packages
 - `discoverWorkspaceTopology(rootDir, opts?: { maxDepth?: number, exclude?: string[] }): Promise<WorkspaceTopology>`：根目录自身 `.git` 且无嵌套仓为 `single-git`；有 `.gitmodules` 为 `submodules`；有 `.repo/manifest.xml` 或 `.repo/manifests/` 为 `repo-manifest`；根为仓且内部嵌套非排除独立 `.git` 或非仓根下有 ≥2 个子 git 仓为 `multi-git`；否则 `plain`
 - `scanGitRepos(rootDir, opts?): Promise<RepoEntry[]>`：跳过 `node_modules`、`Pods`、`build`、`.git`、`.repo`、`DerivedData`、`vendor` 等目录（不跟随 symlink 防止扫出工程根）；嵌套独立仓不把父仓 `.git` 内部算进去；`relPath` 统一 POSIX `/` 分隔
 - `readRepoManifestProjects(manifestXmlPath): RepoEntry[]`：只读解析 Android repo 工具 manifest XML 中 `<project name=... path=... revision?>`（处理缺省 path = name、XML 实体解码；不解析 remote 私有凭证 URL 入库明文可只保留 project key）
-- `loadOrInitProjectConfig(rootDir, explicitPath?): Promise<{ spec: ProjectWorkspaceSpec & { pool?: PoolSelector, bootstrap?: BootstrapSpec, profile?: Record<string, unknown> }, source: "file" | "detected" }>`：仓库配置文件**唯一文件名 `.workbench.yml`**（放仓库根；发现旧名 `workbench.yaml`/`workbench.project.yaml` 存在而未显式指定路径时报 INVALID_INPUT 提示迁移到 `.workbench.yml`，绝不同时读两份配置）；支持显式 `repos`、新 `isolationPolicy`（含 ftc-worktree / directory-pool）、可选 `pool`（PoolSelector 校验）与 `bootstrap`（BootstrapSpec 校验，从 `@wb/contracts/pool` 导入），并允许可选顶层 **`profile`**（必须是 YAML mapping 对象，M0 **原样透传保留、不做深层 ProjectProfile 校验、绝不 import M3 的 `@wb/project-profile`**——深层 `profile` schema 由 M3 `M3-PRF-01` 的 `merge.ts` 校验合并）；除白名单键（projectKey/workspaceRoot/topology/isolationPolicy/includeBaselineChanges/repos/pool/bootstrap/build/profile）外其余未知顶层 key 报错；`renderProjectConfigYaml` 生成的 `.workbench.yml` 可 round-trip
+- `loadOrInitProjectConfig(rootDir, explicitPath?): Promise<{ spec: ProjectWorkspaceSpec & { pool?: PoolSelector, bootstrap?: BootstrapSpec, profile?: Record<string, unknown> }, source: "file" | "detected" }>`：仓库配置文件**唯一文件名 `.workstation.yml`**（放仓库根；发现旧名 `workstation.yaml`/`workstation.project.yaml` 存在而未显式指定路径时报 INVALID_INPUT 提示迁移到 `.workstation.yml`，绝不同时读两份配置）；支持显式 `repos`、新 `isolationPolicy`（含 ftc-worktree / directory-pool）、可选 `pool`（PoolSelector 校验）与 `bootstrap`（BootstrapSpec 校验，从 `@workstation/contracts/pool` 导入），并允许可选顶层 **`profile`**（必须是 YAML mapping 对象，M0 **原样透传保留、不做深层 ProjectProfile 校验、绝不 import M3 的 `@workstation/project-profile`**——深层 `profile` schema 由 M3 `M3-PRF-01` 的 `merge.ts` 校验合并）；除白名单键（projectKey/workspaceRoot/topology/isolationPolicy/includeBaselineChanges/repos/pool/bootstrap/build/profile）外其余未知顶层 key 报错；`renderProjectConfigYaml` 生成的 `.workstation.yml` 可 round-trip
 
 **实施步骤**：
 1. 实现有界深度目录遍历（限制深度默认 4、最大目录数 20000、不跟随 symlink）收集 `.git` 目录或 `.git` 文件位置
-2. 实现拓扑判别与 `.workbench.yml` 严格 schema 校验（未知顶层 key 警告或报错明确提示拼写）
+2. 实现拓扑判别与 `.workstation.yml` 严格 schema 校验（未知顶层 key 警告或报错明确提示拼写）
 3. 实现只读 manifest XML 项目提取（正则/状态机提取 `<project>` 属性并做 `&amp;` 等实体解码即可，不引新依赖）与 YAML 生成器
 4. 在临时目录构造 5 类 fixture（单仓、平铺 3 仓、父仓套 2 个独立子仓、带 .gitmodules 仓、带 .repo manifest 目录）写测试
 
@@ -931,9 +931,9 @@ pnpm exec vitest run packages/runtime-omp/test/transport-chunks.test.ts packages
 - 平铺多仓目录扫描出 3 个 repoId 且 relPath 为相对 POSIX 路径
 - 嵌套独立子仓被发现且 node_modules 内故意放置的假 `.git` 被排除
 - symlink 指向外部 git 目录时不跟随逃逸出 rootDir
-- `.workbench.yml` 写出后再次读入完全相等（round-trip），恶意 `relPath: ..` 被拒绝
-- `.workbench.yml` 带合法 `pool` 与 `bootstrap` 块时解析 round-trip 相等；非法 script `cwdRelPath: "../x"` 报错
-- `.workbench.yml` 含合法顶层工作区键与 `profile: { ios: {...} }` mapping 时解析保留 profile 内容且不报未知键；同目录存在旧名 `workbench.yaml` 时给出迁移提示错误而非两份混读
+- `.workstation.yml` 写出后再次读入完全相等（round-trip），恶意 `relPath: ..` 被拒绝
+- `.workstation.yml` 带合法 `pool` 与 `bootstrap` 块时解析 round-trip 相等；非法 script `cwdRelPath: "../x"` 报错
+- `.workstation.yml` 含合法顶层工作区键与 `profile: { ios: {...} }` mapping 时解析保留 profile 内容且不报未知键；同目录存在旧名 `workstation.yaml` 时给出迁移提示错误而非两份混读
 
 **验证命令**：
 
@@ -951,7 +951,7 @@ node scripts/check-import-boundaries.mjs
 ### [M0-KRN-03] Outbox 分 lane 调度器、按 run 串行锁与启动恢复协调器
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `kernel` · 里程碑内波次 `W6` · 全局最早波次 `W6`
-- **包**：`@wb/kernel`
+- **包**：`@workstation/kernel`
 - **依赖**：`M0-STO-02`, `M0-KRN-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/kernel/src/runtime/dispatcher.ts`, `packages/kernel/src/runtime/lanes.ts`, `packages/kernel/src/runtime/locks.ts`, `packages/kernel/src/runtime/recover.ts`, `packages/kernel/test/dispatcher.test.ts`
 
@@ -985,10 +985,10 @@ pnpm exec vitest run packages/kernel/test/dispatcher.test.ts
 ### [M0-OMP-03] `OmpRpcDriver` 会话生命周期、overlay/host 集成与 RuntimeEvent 映射
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `integration` · 工作流 `runtime-omp` · 里程碑内波次 `W6` · 全局最早波次 `W6`
-- **包**：`@wb/runtime-omp`
+- **包**：`@workstation/runtime-omp`
 - **依赖**：`M0-OMP-02`, `M0-RTM-01`, `M0-CON-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/runtime-omp/src/driver.ts`, `packages/runtime-omp/src/session.ts`, `packages/runtime-omp/src/launch.ts`, `packages/runtime-omp/src/overlay.ts`, `packages/runtime-omp/src/event-map.ts`, `packages/runtime-omp/src/settle.ts`, `packages/runtime-omp/src/host-port.ts`, `packages/runtime-omp/src/host-calls.ts`, `packages/runtime-omp/test/driver-launch.test.ts`, `packages/runtime-omp/test/driver-events.test.ts`, `packages/runtime-omp/test/driver-settle.test.ts`
-- **Feature Flag / 回滚开关**：`WB_DRIVER_OMP_RPC=on`
+- **Feature Flag / 回滚开关**：`WORKSTATION_DRIVER_OMP_RPC=on`
 
 **目标与范围**：实现主力 omp 原生 RPC Adapter，完整实现 `AgentDriver`/`AgentSessionHandle` 契约，并通过 `HostToolBridge` 端口与外部工具注册表解耦（M0 先挂假 bridge，M1 接真 ToolRegistry）。
 
@@ -1025,12 +1025,12 @@ pnpm exec vitest run packages/runtime-omp/test/driver-launch.test.ts packages/ru
 **子交付检查点（L 任务必须逐个落地验证）**：
 - [ ] launch/overlay/binary resolve（含 Tern 托管 omp 路径）与 session lease 预检、握手静态配置序列就绪
 - [ ] 事件映射（message/tool/plan/compaction/retry/subagent/goal）与 prompt_result/session_settled 状态机通过回放测试
-- [ ] Host tools、wb:// URI、extension_ui_request（权限/ask/未知兜底）回调与 abort/close 资源回收闭环通过测试
+- [ ] Host tools、workstation:// URI、extension_ui_request（权限/ask/未知兜底）回调与 abort/close 资源回收闭环通过测试
 
 ### [M0-WSM-03] 多仓 worktree 聚合隔离 `MultiWorktreeAdapter`、基线脏改动叠加与复合 treeHash
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `integration` · 工作流 `workspace` · 里程碑内波次 `W6` · 全局最早波次 `W6`
-- **包**：`@wb/workspace`, `@wb/storage`
+- **包**：`@workstation/workspace`, `@workstation/storage`
 - **依赖**：`M0-WSM-02`, `M0-STO-02`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/workspace/src/multi/worktree-adapter.ts`, `packages/workspace/src/multi/baseline-overlay.ts`, `packages/workspace/src/multi/composite-tree.ts`, `packages/workspace/test/multi-worktree-set.test.ts`
 
@@ -1041,7 +1041,7 @@ pnpm exec vitest run packages/runtime-omp/test/driver-launch.test.ts packages/ru
 - 不自动 push 或合并回用户原工作区
 
 **Interface / 不变量**：
-- `MultiWorktreeAdapter.create({ spec: ProjectWorkspaceSpec, taskId, runnerId, baseRefs?: Record<repoId, ref>, stateDir, db, now }): Promise<WorkspaceSetHandle>`：为 `spec.repos` 每个仓在 `<taskStateRoot>/ws/<relPath>` 执行 `git -C <originalRoot> worktree add --detach <dst> <baseCommit>`（detach 初始不占分支名；首次提交时才按需 `git switch -c wb/<taskSlug>` 或分支由 ChangeSet 层显式创建）
+- `MultiWorktreeAdapter.create({ spec: ProjectWorkspaceSpec, taskId, runnerId, baseRefs?: Record<repoId, ref>, stateDir, db, now }): Promise<WorkspaceSetHandle>`：为 `spec.repos` 每个仓在 `<taskStateRoot>/workstation/<relPath>` 执行 `git -C <originalRoot> worktree add --detach <dst> <baseCommit>`（detach 初始不占分支名；首次提交时才按需 `git switch -c workstation/<taskSlug>` 或分支由 ChangeSet 层显式创建）
 - 跨仓 relPath 不变保证：目标隔离目录结构为 `<wsRoot>/<repo.relPath>`，使 `includeBuild("../kmp-shared")`、Podfile `:path => "../pod"`、tsconfig paths 相对引用自动指向任务内隔离副本
 - `baseline-overlay.ts`：当 `includeBaselineChanges` 为 true 时，在原仓只读导出 `git diff --binary HEAD` 与选定的未跟踪非忽略文件（遵循 .gitignore，大小上限保护），在隔离 worktree 内 `git apply --binary` 并复制文件，生成冻结基线快照（用户后续在原目录继续改不影响本任务）；原仓已 staged 但未 commit 的内容按 `git diff --binary`（含 `--cached` 合并）完整覆盖
 - `composite-tree.ts`：`computeWorkspaceSnapshot(ws): Promise<WorkspaceSnapshot>`：对每个仓用 `GIT_INDEX_FILE=<临时文件>` 读 HEAD/tree 后 `git add -A`（临时 index 不碰仓内真实 `.git/index`）执行 `git write-tree` 得 `perRepoTreeHash`；多仓模式 `compositeHash = sha256(formatCompositeInput(perRepo))`，单仓模式直接取该仓 treeHash
@@ -1080,12 +1080,12 @@ node scripts/check-import-boundaries.mjs
 
 ## 波次 W7（本波次可并行任务数：2）
 
-### [M0-DMN-01] `workbenchd` 组合根、UDS 路由与本地会话/任务执行闭环
+### [M0-DMN-01] `workstationd` 组合根、UDS 路由与本地会话/任务执行闭环
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `integration` · 工作流 `daemon` · 里程碑内波次 `W7` · 全局最早波次 `W7`
-- **包**：`@wb/workbenchd`
+- **包**：`@workstation/workstationd`
 - **依赖**：`M0-KRN-03`, `M0-OMP-03`, `M0-WSM-01`, `M0-ART-01`, `M0-POL-01`, `M0-JOB-01`, `M0-PRO-01`, `M0-STO-02`
-- **文件所有权**（禁止越界修改未列出文件）：`apps/workbenchd/package.json`, `apps/workbenchd/tsconfig.json`, `apps/workbenchd/src/main.ts`, `apps/workbenchd/src/composition.ts`, `apps/workbenchd/src/config.ts`, `apps/workbenchd/src/router-loader.ts`, `apps/workbenchd/src/routes/core.ts`, `apps/workbenchd/src/services/run-service.ts`, `apps/workbenchd/src/services/doctor-service.ts`, `apps/workbenchd/src/runtime/local-session-host.ts`, `apps/workbenchd/test/daemon-smoke.test.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`apps/workstationd/package.json`, `apps/workstationd/tsconfig.json`, `apps/workstationd/src/main.ts`, `apps/workstationd/src/composition.ts`, `apps/workstationd/src/config.ts`, `apps/workstationd/src/router-loader.ts`, `apps/workstationd/src/routes/core.ts`, `apps/workstationd/src/services/run-service.ts`, `apps/workstationd/src/services/doctor-service.ts`, `apps/workstationd/src/runtime/local-session-host.ts`, `apps/workstationd/test/daemon-smoke.test.ts`
 
 **目标与范围**：组装 M0 内核与各 Adapter 成可独立常驻的守护进程，用目录扫描自动加载 `routes/*.ts` 模块以减少后续并行任务的组合根文件冲突。
 
@@ -1098,20 +1098,20 @@ node scripts/check-import-boundaries.mjs
 - SIGTERM/SIGINT：停止接收新 command → 拒绝新 outbox 领取 → 取消 pending 外部等待（按配置快速优雅终止或保留子进程标记 interrupted 由启动恢复）→ 关 DB
 - `ControlRouter` 实现（`router-loader.ts`）：`register(spec, handler)` 内部维护 `Map<name, {spec, handler}>`，请求调用链固定为 `CallerScope 鉴权（无 requiredScope 抛 POLICY_DENIED）→ spec.request.parse（失败映射 -32602 + INVALID_INPUT/INVALID_PARAMS）→ handler(req, ctx) → spec.response.parse`；`methods(): string[]` 返回排序方法名；重名抛错
 - **启动方法集一致性自检**：组合根在所有 `loadRouteModules` 注册与 `composeControlSpecs` 完成后断言 `router.methods()` 与 `registry` 的方法全集完全一致（任一 method 只在一边存在即启动失败并打印差异列表），保证 `registry.ts` 与运行路由永不双表漂移
-- **主库单写者进程纪律**：`workbench.db` 只许 `workbenchd` 进程以读写方式打开；`wb` CLI（除 doctor 只读快照副本外）与其他进程一律通过 UDS RPC 访问，绝不直连主库写
+- **主库单写者进程纪律**：`workstation.db` 只许 `workstationd` 进程以读写方式打开；`workstation` CLI（除 doctor 只读快照副本外）与其他进程一律通过 UDS RPC 访问，绝不直连主库写
 - **每订阅连接有界缓冲**：事件推送（UDS/WebSocket 订阅队列）单连接内存缓冲上限 `maxBufferedEvents = 2000` 或 `maxBufferedBytes = 4 MiB`（任一先到）；超限立即终止该慢订阅并发送 `{ type: "snapshot_required" }`（客户端重连拉快照），绝不为不消费连接的客户端在内存无限堆积事件
-- **守护进程运行时自监控与过载保护熔断**（`main.ts` / `doctor-service.ts`）：周期采集 event-loop lag、RSS、打开 FD 数、活跃 session binding 数、running Job 数、未应答 pending RPC 请求数；当 `pendingRpcRequests > 5000` 或持续 event-loop lag p99 > 500ms 时进入过载保护——拒绝新建 session/新任务并返回 `INFRA_ERROR`（`reasonCode: "daemon_overloaded"`, `retryable: true`），但 **cancel/control 请求照常放行**；`wb doctor` 展示上述指标
+- **守护进程运行时自监控与过载保护熔断**（`main.ts` / `doctor-service.ts`）：周期采集 event-loop lag、RSS、打开 FD 数、活跃 session binding 数、running Job 数、未应答 pending RPC 请求数；当 `pendingRpcRequests > 5000` 或持续 event-loop lag p99 > 500ms 时进入过载保护——拒绝新建 session/新任务并返回 `INFRA_ERROR`（`reasonCode: "daemon_overloaded"`, `retryable: true`），但 **cancel/control 请求照常放行**；`workstation doctor` 展示上述指标
 
 **实施步骤**：
-1. 实现 `config.ts`：`WORKBENCH_HOME` 环境变量可覆盖默认 `~/.workbench`（所有测试强制设置临时 WORKBENCH_HOME，绝不写用户真实目录），目录权限强制 0700
+1. 实现 `config.ts`：`WORKSTATION_HOME` 环境变量可覆盖默认 `~/.workstation`（所有测试强制设置临时 WORKSTATION_HOME，绝不写用户真实目录），目录权限强制 0700
 2. 实现 RunService 将 Control API 调用翻译成 Kernel command、commitCommand 持久化、唤醒 OutboxDispatcher，并把 RuntimeEvent 写入事件/实时流桥
 3. 实现启动 reconcile：检查 active_writer_key 对应的进程 PID+start token 是否仍存活、无存活进程的 binding 标 interrupted 释放 active_writer_key、对遗留 prompt_deliveries/outbox 调恢复策略
 4. 实现 doctor-service（被动检查 omp 二进制版本与路径、Node/sqlite FTS5、Git/Xcode/adb 可执行存在性，绝不 `session/new` 探测付费 provider）
 
 **测试要求**：
 - 两个客户端同时连 UDS 订阅同一 run 事件顺序一致
-- workbenchd 重启时无窗口客户端仍能通过新连接查询到先前 run 的最终状态
-- WORKBENCH_HOME 指向临时目录时测试运行后断言 `~/.workbench` mtime/文件未变化
+- workstationd 重启时无窗口客户端仍能通过新连接查询到先前 run 的最终状态
+- WORKSTATION_HOME 指向临时目录时测试运行后断言 `~/.workstation` mtime/文件未变化
 - 非法参数 RPC 返回结构化 DomainError
 - `router.register` 对无 scope 调用返回 POLICY_DENIED、参数不符 schema 返回 INVALID_PARAMS、重名注册抛错；故意让某 spec 未注册路由或路由未进 registry 时启动自检失败并列出差异方法名
 - 向模拟慢消费者连接灌入超 2000 条/4MiB 事件后收到 snapshot_required 且服务端释放该连接缓冲，不继续占用内存增长
@@ -1119,23 +1119,23 @@ node scripts/check-import-boundaries.mjs
 **验证命令**：
 
 ```bash
-pnpm exec vitest run apps/workbenchd/test/daemon-smoke.test.ts
-pnpm --filter @wb/workbenchd exec tsc -p tsconfig.json --noEmit
+pnpm exec vitest run apps/workstationd/test/daemon-smoke.test.ts
+pnpm --filter @workstation/workstationd exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] workbenchd 可单独启动并在 500ms 内响应 `system.health`
+- [ ] workstationd 可单独启动并在 500ms 内响应 `system.health`
 - [ ] 杀 daemon 重启后 DB 完整性检查 `PRAGMA integrity_check` 为 ok
 
 **子交付检查点（L 任务必须逐个落地验证）**：
-- [ ] workbenchd 配置/状态目录（0700/0600）、DB 迁移、Protocol UDS server、路由模块自动发现与 graceful shutdown 可用
+- [ ] workstationd 配置/状态目录（0700/0600）、DB 迁移、Protocol UDS server、路由模块自动发现与 graceful shutdown 可用
 - [ ] RunService + LocalSessionHost 把 Kernel command/outbox 接到 OmpRpcDriver 与 WorkspaceManager，prompt/steer/cancel/事件订阅跑通
 - [ ] 启动 reconcile 扫描 DB 非终态 run、binding lease、orphan outbox 和 managed_processes（核对 process_start_token）正确恢复，doctor 输出结构化报告
 
 ### [M0-TST-01] `testkit` 时钟/ID/临时 Git/Fake CLI 工具与 Kernel 属性测试
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `unit` · 工作流 `testkit` · 里程碑内波次 `W7` · 全局最早波次 `W7`
-- **包**：`@wb/testkit`
+- **包**：`@workstation/testkit`
 - **依赖**：`M0-KRN-03`, `M0-WSM-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/testkit/package.json`, `packages/testkit/tsconfig.json`, `packages/testkit/src/clock.ts`, `packages/testkit/src/ids.ts`, `packages/testkit/src/temp-git.ts`, `packages/testkit/src/fake-exe.ts`, `packages/kernel/test/property-invariants.test.ts`
 
@@ -1167,12 +1167,12 @@ pnpm exec vitest run packages/kernel/test/property-invariants.test.ts
 
 ## 波次 W8（本波次可并行任务数：1）
 
-### [M0-CLI-01] `wb` CLI 骨架、命令自动发现与 M0 核心命令（doctor/task/run）
+### [M0-CLI-01] `workstation` CLI 骨架、命令自动发现与 M0 核心命令（doctor/task/run）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `cli` · 里程碑内波次 `W8` · 全局最早波次 `W8`
-- **包**：`@wb/wb`
+- **包**：`@workstation/workstation`
 - **依赖**：`M0-DMN-01`
-- **文件所有权**（禁止越界修改未列出文件）：`apps/wb/package.json`, `apps/wb/tsconfig.json`, `apps/wb/src/bin.ts`, `apps/wb/src/cli-kit.ts`, `apps/wb/src/client.ts`, `apps/wb/src/daemon-launch.ts`, `apps/wb/src/commands/doctor.ts`, `apps/wb/src/commands/task.ts`, `apps/wb/src/commands/run.ts`, `apps/wb/test/cli-basic.test.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`apps/workstation/package.json`, `apps/workstation/tsconfig.json`, `apps/workstation/src/bin.ts`, `apps/workstation/src/cli-kit.ts`, `apps/workstation/src/client.ts`, `apps/workstation/src/daemon-launch.ts`, `apps/workstation/src/commands/doctor.ts`, `apps/workstation/src/commands/task.ts`, `apps/workstation/src/commands/run.ts`, `apps/workstation/test/cli-basic.test.ts`
 
 **目标与范围**：提供面向用户与 agent 的统一 CLI 入口：自动发现 `commands/<name>.ts` 导出 `command`，支持人类可读与 `--json` 输出、daemon 自动拉起与订阅流式渲染。
 
@@ -1182,10 +1182,10 @@ pnpm exec vitest run packages/kernel/test/property-invariants.test.ts
 **Interface / 不变量**：
 - 每个命令文件导出 `export const command = { name, summary, flags, run(args, ctx): Promise<number> }`，`bin.ts` 启动时扫描 `commands/` 目录生成命令表（同名报错退出非零）
 - `ctx.client` 封装 UDS RPC 与事件订阅；`ctx.json` 控制 stdout 只输出 JSON、日志/进度走 stderr（方便脚本 `jq`）
-- `daemon-launch.ts` 在 socket 连接失败时 spawn 已解析 `workbenchd` 入口并等待 `system.health`（超时 10s），支持 `--no-spawn`
+- `daemon-launch.ts` 在 socket 连接失败时 spawn 已解析 `workstationd` 入口并等待 `system.health`（超时 10s），支持 `--no-spawn`
 
 **实施步骤**：
-1. 实现轻量参数解析（或引入 `util.parseArgs` Node 内置）和通用 help（`wb --help`、`wb <cmd> --help` 显示 flag 与示例）
+1. 实现轻量参数解析（或引入 `util.parseArgs` Node 内置）和通用 help（`workstation --help`、`workstation <cmd> --help` 显示 flag 与示例）
 2. 实现 `doctor`、`task create/list/get`、`run watch/cancel/resume` 子命令，watch 默认实时显示流式文本并在结束后打印 diff stat 与 sessionFile 路径
 3. 确保错误退出码区分参数错误(2)、业务拒绝(3)、daemon 不可达(4)、中断(130)
 
@@ -1197,19 +1197,19 @@ pnpm exec vitest run packages/kernel/test/property-invariants.test.ts
 **验证命令**：
 
 ```bash
-pnpm exec vitest run apps/wb/test/cli-basic.test.ts
-pnpm --filter @wb/wb exec tsc -p tsconfig.json --noEmit
+pnpm exec vitest run apps/workstation/test/cli-basic.test.ts
+pnpm --filter @workstation/workstation exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] 从源码直接运行 `node --import tsx apps/wb/src/bin.ts doctor --json` 输出合法 JSON
+- [ ] 从源码直接运行 `node --import tsx apps/workstation/src/bin.ts doctor --json` 输出合法 JSON
 
 ## 波次 W9（本波次可并行任务数：1）
 
 ### [M0-E2E-01] M0 端到端与崩溃恢复测试套件、最小目标仓库 fixture
 
 - **元信息**：规模 `L` · 优先级 `P1` · 测试层 `local-e2e` · 工作流 `test-e2e` · 里程碑内波次 `W9` · 全局最早波次 `W9`
-- **包**：`@wb/wb`
+- **包**：`@workstation/workstation`
 - **依赖**：`M0-CLI-01`, `M0-TST-01`
 - **文件所有权**（禁止越界修改未列出文件）：`test-e2e/m0/**`, `test-e2e/fixtures/m0-ts-app/**`, `docs/qa/m0-acceptance.md`
 
@@ -1217,7 +1217,7 @@ pnpm --filter @wb/wb exec tsc -p tsconfig.json --noEmit
 
 **Interface / 不变量**：
 - `test-e2e/m0/run-all.mjs`（或 Vitest 配置子项目）返回非零表示任一 E2E 场景失败，输出失败现场日志路径
-- 所有 E2E 进程使用独立 `WORKBENCH_HOME`、`XDG_*`、git `HOME` 临时目录并在 afterAll 清理自己创建的精确临时根目录
+- 所有 E2E 进程使用独立 `WORKSTATION_HOME`、`XDG_*`、git `HOME` 临时目录并在 afterAll 清理自己创建的精确临时根目录
 
 **实施步骤**：
 1. 创建零依赖 `node --test` 可测的小 TS/JS 目标 repo fixture（含 package.json、src/calc.js 与 2 个测试，其中一个故意失败）
@@ -1242,6 +1242,6 @@ node test-e2e/m0/run-all.mjs
 
 **子交付检查点（L 任务必须逐个落地验证）**：
 - [ ] 准备含失败单测的 TypeScript 小项目 fixture（自带 tsx/vitest 或纯 node --test 零安装可跑测试）与 fake omp RPC 长连接脚本模拟器（严格按 Spike fixture 帧行为）
-- [ ] 打通 `wb task run` 自动建 worktree→driver 写代码→跑测试→checkpoint→事件落账→CLI 流式输出真实闭环（先用脚本化 fake omp 做无 token 高频 CI）
-- [ ] 实现多场景故障注入：强杀 workbenchd、强杀 omp 子进程、outbox 执行中崩溃、重启 reconcile 与单写者 lease 断言，并写人工真实模型演示清单
+- [ ] 打通 `workstation task run` 自动建 worktree→driver 写代码→跑测试→checkpoint→事件落账→CLI 流式输出真实闭环（先用脚本化 fake omp 做无 token 高频 CI）
+- [ ] 实现多场景故障注入：强杀 workstationd、强杀 omp 子进程、outbox 执行中崩溃、重启 reconcile 与单写者 lease 断言，并写人工真实模型演示清单
 

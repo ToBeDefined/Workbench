@@ -253,7 +253,7 @@
     );
   }
 
-  root.WB_FLOW_GEOM = {
+  root.WORKSTATION_FLOW_GEOM = {
     portPoint,
     autoSides,
     computePoints,

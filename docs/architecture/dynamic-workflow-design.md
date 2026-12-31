@@ -5,7 +5,7 @@
 > **关联文档**：  
 > - 后续演进（已实现）：[`workflow-orchestration-studio-design.md`](./workflow-orchestration-studio-design.md)（模板库/版本/草稿持久化 + NSH 可视化编排面板 + 二次复查修复）及 [`HTML 交互稿`](../design/workflow-studio-design.html)  
 > - 前置问题审查：[`../qa/core-chain-and-workflow-audit.md`](../qa/core-chain-and-workflow-audit.md)（本设计的 P0 前置修复来源）  
-> - 现有工作流引擎：`native/crates/wb-server/src/workflow.rs`（403 行）  
+> - 现有工作流引擎：`native/crates/workstation-server/src/workflow.rs`（403 行）  
 > - 现有存储：`task_specs.workflow_spec_json`（拓扑 JSON）+ `workflow_nodes` 表（运行态行，`db.rs:351-364`）+ `workflow.nodes` 只读 RPC（`server.rs:991`）
 
 ---
@@ -177,7 +177,7 @@ failed / cancelled ──(retry_node / retry_subtree)──▶ pending（attempt
 
 ### 5.2 纯函数规划器（便于单测与推理）
 
-新建 `native/crates/wb-server/src/workflow_edit.rs`（纯逻辑模块，不依赖 async / DB）：
+新建 `native/crates/workstation-server/src/workflow_edit.rs`（纯逻辑模块，不依赖 async / DB）：
 
 ```rust
 pub struct MutationContext {
@@ -238,18 +238,18 @@ pub fn plan_graph_mutation(ctx: &MutationContext, ops: &[GraphOp]) -> Result<Pla
    - `取消并移除`（`running` 节点红色按钮，走 `cancelNode{remove:true}`）
    - 正在执行的节点卡上提供 `插话`（直接选中该 `childTaskId` 并聚焦插话输入，而不是去改运行中 goal）。
 3. **实时同步与冲突处理**：
-   - 现有推送链路已订阅域事件与 `overview`，`workflow_graph_mutated` 事件到达后标脏触发 `workbench.mission` 拉取，UI 近实时更新节点卡；顶部图版本 `graphVersion` 本地缓存，点提交时携带 `expectedGraphVersion`。
+   - 现有推送链路已订阅域事件与 `overview`，`workflow_graph_mutated` 事件到达后标脏触发 `workstation.mission` 拉取，UI 近实时更新节点卡；顶部图版本 `graphVersion` 本地缓存，点提交时携带 `expectedGraphVersion`。
    - 若返回 `VERSION_CONFLICT`：弹非阻断 Toast「工作流已被其他窗口或 Agent 更新，已刷新最新版本」并立即重新拉取图，保留用户弹窗中未提交的草稿文本供用户确认后再点一次提交（不丢输入！）。
 4. **完成后追加面板**：当工作流为 `done` 时，DAG 页顶部显示一条温和提示 `该工作流已完成 · 你可以继续添加节点扩展交付，原有已完成结果会保留`，加节点按钮保持高亮可用。
 
-### 7.2 Tern 插件 / `wb` CLI / Agent 工具
+### 7.2 Tern 插件 / `workstation` CLI / Agent 工具
 
-- `wb` CLI 补齐：
-  - `wb workflow show --task <id>`（打印拓扑 + 分层 + 状态）
-  - `wb workflow add --task <id> --after impl --before mobile_verify --kind command --cmd "./scan.sh" --title "安全扫描"`（内部调 `workflow.mutate` 先 `getGraph` 拿 version）
-  - `wb workflow remove --task <id> --node scan --rewire bypass`
-  - `wb workflow retry --task <id> --node scan [--downstream]`
-  - 修掉现有 `wb launch` 的 `--autonomy` 解析 bug 并支持 `--workflow-spec <json或文件>`。
+- `workstation` CLI 补齐：
+  - `workstation workflow show --task <id>`（打印拓扑 + 分层 + 状态）
+  - `workstation workflow add --task <id> --after impl --before mobile_verify --kind command --cmd "./scan.sh" --title "安全扫描"`（内部调 `workflow.mutate` 先 `getGraph` 拿 version）
+  - `workstation workflow remove --task <id> --node scan --rewire bypass`
+  - `workstation workflow retry --task <id> --node scan [--downstream]`
+  - 修掉现有 `workstation launch` 的 `--autonomy` 解析 bug 并支持 `--workflow-spec <json或文件>`。
 - Tern 插件：其窗口与 Luau 沙箱已支持 RPC 调用，可后续在 Tern 侧栏任务详情加一个简版「节点列表 + 添加命令节点/移除/重试」薄面板（走同一 `workflow.mutate` RPC，无需另写后端）。
 - Agent 工具（Planner 自动改图 L3）：在 omp overlay 或后续 planner prompt 中提供受控改图指令通道（例如 Agent 通过特定结构化输出或本地 RPC bridge 调 `workflow.mutate { actor: "agent" }`），服务端 Policy 拦截：禁止 `removeNode` 受保护验收锚点节点、禁止把 `cwd` 改到工作区外、禁止降低验收标准（`verifyCommands` 只能增加不能清空！），其余按档位放行或开 `graph_edit` Gate。
 
@@ -294,8 +294,8 @@ pub fn plan_graph_mutation(ctx: &MutationContext, ops: &[GraphOp]) -> Result<Pla
 
 1. `state/workflow_edit.rs`（新模块，遵循现有 `state/` 分领域结构）：`workflow_nodes_spec` 缓存、`graph_version` Signal、`wf_editor_open` / `wf_editor_draft` 状态、`fetch_workflow_graph`、`submit_workflow_ops`（处理 `VERSION_CONFLICT` 自动拉新保留草稿并提示）。
 2. `context_panel.rs` `dag_view` 升级：分层分组展示、依赖 chips、添加/编辑/移除确认（含接线预览）/重跑/取消移除按钮与弹窗；完成后追加引导条；图版本徽标。
-3. 桌面测试：Headless 纯 Rust UI 测试（按钮点击触发正确 `workflow.mutate` RPC params、状态禁用逻辑）+ 真实 `wb-server` 离屏 AppKit E2E（点开 DAG 页 → 添加命令节点 → 运行到完成 → 删除中间节点 → 截图入画廊），保留所有原有 `test_id` 不破坏现有 10 个平台测试。
-4. 同步更新 HTML 可点击交互稿（`docs/design/workbench-v2-interactive.html`）的 DAG 页：支持在原型里动态增/删/重跑节点并演示运行中追加节点（交互稿内自测同步补断言）。
+3. 桌面测试：Headless 纯 Rust UI 测试（按钮点击触发正确 `workflow.mutate` RPC params、状态禁用逻辑）+ 真实 `workstation-server` 离屏 AppKit E2E（点开 DAG 页 → 添加命令节点 → 运行到完成 → 删除中间节点 → 截图入画廊），保留所有原有 `test_id` 不破坏现有 10 个平台测试。
+4. 同步更新 HTML 可点击交互稿（`docs/design/workstation-v2-interactive.html`）的 DAG 页：支持在原型里动态增/删/重跑节点并演示运行中追加节点（交互稿内自测同步补断言）。
 
 ### 阶段 D（Super-agent 自主改图 L2/L3，后续增强）
 
@@ -320,14 +320,14 @@ pub fn plan_graph_mutation(ctx: &MutationContext, ops: &[GraphOp]) -> Result<Pla
 
 | 模块 | 实际落点 | 实现说明 |
 | --- | --- | --- |
-| 纯函数变更规划器 | `native/crates/wb-server/src/workflow_edit.rs` | `GraphOp`（serde tag `op`，camelCase 字段）支持 7 种：`addNode`（`insertAfter`/`before` 自动接线）、`removeNode`（`rewire: bypass|detach|error`，`force`）、`updateNode`（`patch`/`resetToPending`）、`setDependencies`、`retryNode`（`includeDownstream` 反向 BFS 重置非运行下游）、`cancelNode`（`remove` 可同事务先停子任务再移除）、`setMaxParallel`。每次 op 后去重 `dependsOn` 并跑 `validate_dag` 强校验，任一 op 失败整批返回 `INVALID_INPUT` 不产出部分状态。内置 **15 个规划器单元测试**。 |
+| 纯函数变更规划器 | `native/crates/workstation-server/src/workflow_edit.rs` | `GraphOp`（serde tag `op`，camelCase 字段）支持 7 种：`addNode`（`insertAfter`/`before` 自动接线）、`removeNode`（`rewire: bypass|detach|error`，`force`）、`updateNode`（`patch`/`resetToPending`）、`setDependencies`、`retryNode`（`includeDownstream` 反向 BFS 重置非运行下游）、`cancelNode`（`remove` 可同事务先停子任务再移除）、`setMaxParallel`。每次 op 后去重 `dependsOn` 并跑 `validate_dag` 强校验，任一 op 失败整批返回 `INVALID_INPUT` 不产出部分状态。内置 **15 个规划器单元测试**。 |
 | 原子持久化 + 版本 CAS + 幂等 | `store.rs` `apply_workflow_mutation` + `Supervisor::apply_workflow_mutation` | `tasks` 表新增 `workflow_graph_version` 列（新库建表含列，旧库 `PRAGMA table_info` 检查 + `ALTER TABLE` 幂等迁移）；`WorkflowSpec` 增加 `graph_version` 字段。整个变更在 `self.tx` 单个 SQLite 事务内完成：读当前版本与 spec → 幂等检查 `meta` 键 `wf_mut:<taskId>:<idempotencyKey>`（命中直接返回上次结果且 `idempotentReplay:true`，不重复加节点/执行） → CAS 校验 `expectedGraphVersion`（不符返回 `VERSION_CONFLICT`） → 执行规划器 → 写 `task_specs` 与 `workflow_graph_version` → upsert 节点状态 → 把 `removed` 节点行软删为 `status='removed'`（`list_workflow_nodes` SQL 过滤） → 同事务把受影响节点 open `workflow_node_failed` Gate 置 `cancelled` → 父状态派生更新 → 写 `workflow_graph_mutated` 领域事件和幂等结果 → 提交后广播事件。事务外取消被标记子任务、唤醒 `wf_notify`、必要时自动 `spawn_loop`（实现 `done` 后追加只跑新节点）。 |
 | 状态矩阵 | 规划器内强制执行 | `pending`：可改参/改依赖/删/取消；`running`：拒改参/拒改依赖/拒直接移除/拒 retry（提示插话或先 `cancelNode`）；`waiting_gate`：拒改参/拒直接改依赖，可 `removeNode` 或 `retryNode` 或 `cancelNode`（均同事务取消 open `workflow_node_failed` Gate）；`done`/`skipped`：改参需 `resetToPending:true`（返回已完成下游未连带重跑的 `warnings`），拒直接 `setDependencies`，可 `removeNode`（`locked:true` 需 `force:true`）/ `retryNode`；`failed`/`cancelled`：可改参（保持原状态直到 `retryNode` 或 `resetToPending`）/改依赖/删/重跑。删除最后 1 个非移除节点拒绝。 |
 | Gate 精确消费与启动不重跑 | `workflow.rs` `run_workflow_loop` | 不再使用内存 `HashSet handled_gates`：失败 Gate `context` 带 `{nodeId, nodeAttempt}`，节点置 `waiting_gate`；消费 resolved Gate 时只处理当前行仍为 `waiting_gate` 且 `nodeAttempt == row.attempt` 的记录，并立即把行迁移到 `pending`/`skipped`/`cancelled`——状态一旦离开 `waiting_gate` 即天然幂等，进程重启后也不会重放。创建 Gate 带 `idempotency_key = wfnf:<parent>:<nid>:a<attempt>`。loop 启动**只给 DB 中不存在的节点插入 `pending` 行**，绝不重置 `done`/`skipped`/`waiting_gate`。父 `status` 派生维护：有 open 父门禁才 `waiting_gate`，清空后恢复 `running`。 |
 | 父集成工作区与契约继承 | `supervisor.rs` + `workspace.rs` + `workflow.rs` | `run_loop` 把 `prepare_workspace` 与租约心跳放在 workflow 分支**之前**，父工作流同样准备集成工作区（如 worktree）并写回父 `effectiveCwd`。子 agent 未显式指定 `cwd`/`isolationMode` 时默认在父集成目录以 `in-place` 运行，`PreparedWorkspace` 新增 `lease_holder`（`parent_task_id`）与 `family_shared` 实现同家族租约重入且子任务释放不误删父租约。子继承父 `verifyCommands`（节点未配时）、`protectedPaths`（并集 + 脚本自动保护）、`autonomyProfile`、`driverKind`、`maxAttempts` 以及父任务级 `__task_driver` 覆盖；重试把上一轮 `prev_summary` 失败原因注入新 goal。节点显式指定了 `cwd`/`isolationMode` 时尊重节点配置（已有并行子目录测试继续并行）。 |
 | 调度冲突域与人工挂起 | `workflow.rs` | 解析后目标目录规范化（`canonicalize`）后建立冲突域：与当前正在运行节点目标路径相同的候选节点本轮跳过，不同子目录照常并行且受 `maxParallel`（在线可改）约束。子任务 `budget_exhausted`/`waiting_gate`/`paused`/`stagnated` 视为等人工挂起态，**不计入节点有效执行超时**（`active_elapsed_ms` 只在活跃态累加），父任务 `childOpenGates` 聚合子任务 open Gate 供直接裁决。每 tick 重新从 DB 加载 `WorkflowSpec`（因此运行中加节点无需重启 loop 即可被调度），并支持父 steer 队列转发给下一个 agent 节点。 |
 | 成本归集与父预算 Gate | `store.rs` `sum_child_spent` + `workflow.rs` | 新增 `tasks(parent_task_id, status)` 部分索引与单行 `SUM(spent_usd)` 查询汇总父 `spent_usd`。当 `child_spent >= budget_usd` 且无 open 父 `budget` Gate 时创建 `budget` Gate（`context.workflowBudget=true`，按预算值幂等去重），暂停新 pending 节点调度；loop 内消费 resolved `budget` Gate（`meta` 键 `wf_budget_done:<gateId>` 持久化去重）：`continue_more` 按当前预算翻倍追加 `budgetUsd`，`abort` 置取消旗标。 |
-| RPC 与 Schema | `server.rs` + `types.rs` + `bin/wb.rs` | 新增 `workflow.getGraph`（`local:read`，返回 `{taskId, mode, supported, graphVersion, maxParallel, spec, layers, nodes}`，`nodes` 为拓扑与运行态合并后的完整视图，未启动任务也能看到全部 `pending` 节点）；新增 `workflow.mutate`（`task:submit`，参数 `{taskId, expectedGraphVersion?, idempotencyKey?, actor?, reason?, ops}`）；`workflow.nodes` 保留原 `{nodes, spec}` 结构并附带 `graphVersion`。`export_json_schemas` 新增 `workflowGraphOp`（`contracts/wb-server-schemas.json` 同步更新）。`wb` CLI 新增 `workflow show/add/remove/retry/parallel`。 |
+| RPC 与 Schema | `server.rs` + `types.rs` + `bin/workstation.rs` | 新增 `workflow.getGraph`（`local:read`，返回 `{taskId, mode, supported, graphVersion, maxParallel, spec, layers, nodes}`，`nodes` 为拓扑与运行态合并后的完整视图，未启动任务也能看到全部 `pending` 节点）；新增 `workflow.mutate`（`task:submit`，参数 `{taskId, expectedGraphVersion?, idempotencyKey?, actor?, reason?, ops}`）；`workflow.nodes` 保留原 `{nodes, spec}` 结构并附带 `graphVersion`。`export_json_schemas` 新增 `workflowGraphOp`（`contracts/workstation-server-schemas.json` 同步更新）。`workstation` CLI 新增 `workflow show/add/remove/retry/parallel`。 |
 | 启动崩溃恢复 | `server.rs` `start_server` + `store.recover_after_restart` | 在任何 DB 恢复前先做 socket 存活连接预检（若已有活着的 Server 监听直接退出，绝不误暂停它的任务、抢它的租约）。`recover_after_restart` 单事务回收 `leased/releasing` 池槽位与 `writer_leases` 与设备租约、取消孤儿驱动对话框 Gate（`permission`/`input_request`/`select_request`）、把 `running` 工作流节点重置为 `pending`（保留 `done`/`skipped`/`waiting_gate`）、将中断任务置 `paused` 并为无 open Gate 的任务创建 `interrupted` Gate（`resume_interrupted` 恢复 loop 并可连带恢复暂停子任务 / `abort` 终止）。 |
 | 桌面 NSH 动态 DAG | `apps/desktop`（`state/workflow_edit.rs`、`views/context_panel.rs`、`views/modals.rs` 等） | 详见 `nsh-desktop-client-implementation.md` 第 13 节；含版本冲突草稿保留重试、旧 daemon `METHOD_NOT_FOUND` 只读降级、`rpc_spawn` detached Owner 修复与过期响应序号守卫。 |
 

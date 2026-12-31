@@ -1,6 +1,6 @@
 # 非交互后台进程下 baguette 权限与模拟器点击验证 Spike（M0-MOB-01）
 
-- **任务**：`M0-MOB-01`（`gateKind: sim-e2e`，`featureFlag: WB_RUN_SIM_TESTS`）。
+- **任务**：`M0-MOB-01`（`gateKind: sim-e2e`，`featureFlag: WORKSTATION_RUN_SIM_TESTS`）。
 - **脚本**：`scripts/spikes/probe-mobile-sim.mjs`。
 - **被测工具版本（只读核实）**：`baguette 0.6.0`（`/opt/homebrew/bin/baguette` → Cellar `0.6.0`）、`xcrun simctl`（本机可用 iOS runtime：`com.apple.CoreSimulator.SimRuntime.iOS-26-3`、`iOS-27-3` 均 `isAvailable=true`）、当前桌面会话 `launchctl managername` = `Aqua`。
 
@@ -10,13 +10,13 @@
 | --- | --- | --- |
 | `--self-test`（U0 安全守卫 + 清理故障注入，纯内存假 `simctl`/`baguette`） | **已通过（离线）** | 21/21 断言通过（见 §4 覆盖矩阵），0 真实子进程操作模拟器 |
 | `--dry-run`（计划打印，零子进程） | **已通过（离线）** | 任务默认 `verify` 项；不调用 `simctl`/`baguette` |
-| `--execute` 无 `WB_RUN_SIM_TESTS=1` 硬拒绝 | **已通过（离线子进程实测）** | 子进程退出码非零（2），stderr 指明 `WB_RUN_SIM_TESTS`，零副作用 |
+| `--execute` 无 `WORKSTATION_RUN_SIM_TESTS=1` 硬拒绝 | **已通过（离线子进程实测）** | 子进程退出码非零（2），stderr 指明 `WORKSTATION_RUN_SIM_TESTS`，零副作用 |
 | baguette 0.6.0 CLI 参数与持久 wire 格式核对 | **已核对（`--help` 与官方文档，只读）** | `tap --label --touch --then-describe-ui`、`describe-ui --short`、`input` 的 `describe_ui`/`tap` 信封均按真实 `--help` 与 `references/wire.md` 编写 |
 | `launchctl managername` 与 `simctl list runtimes` 只读探测 | **已执行（只读，未触碰任何模拟器）** | 当前会话 `Aqua`；可用 iOS 26.3 / 27.3 runtime |
-| **真实模拟器创建 + describe-ui + 点击 + 持久 input（`--execute`）** | **待用户在 Mac 桌面会话显式执行（未在本轮代跑）** | 原因：该步骤会真实创建/boot 模拟器并改变系统 GUI 状态，卡片明确规定 featureFlag `WB_RUN_SIM_TESTS=1` 且由执行者在桌面会话显式运行；为严格保证“绝不触碰运行前已存在模拟器”的红线，未在无显式环境授权下代跑 |
+| **真实模拟器创建 + describe-ui + 点击 + 持久 input（`--execute`）** | **待用户在 Mac 桌面会话显式执行（未在本轮代跑）** | 原因：该步骤会真实创建/boot 模拟器并改变系统 GUI 状态，卡片明确规定 featureFlag `WORKSTATION_RUN_SIM_TESTS=1` 且由执行者在桌面会话显式运行；为严格保证“绝不触碰运行前已存在模拟器”的红线，未在无显式环境授权下代跑 |
 | **launchd `gui/<uid>` 下 TCC 责任进程实测对比（`--test-launchd`）** | **待用户在 Mac 桌面会话显式执行** | 命令已实装并在 `--self-test` 校验 plist/argv 构造与 label 隔离，真机 TCC 弹窗授权需桌面交互 |
 
-> **对 M0 退出门（`exitDemo` 第 5 条“本任务自建 WB-Spike 模拟器完成 describe-ui + 无害点击且只清理自己创建的 UDID”）的影响**：离线守卫与脚本逻辑已全部就绪并通过验收 `verify`，但真机点击结果**尚未实测生成**，不可虚报为已完成。完成 §6 的两条桌面命令并把输出 JSON 回填到 §7 后，M0 第 5 条退出门才算完全闭环。
+> **对 M0 退出门（`exitDemo` 第 5 条“本任务自建 Workstation-Spike 模拟器完成 describe-ui + 无害点击且只清理自己创建的 UDID”）的影响**：离线守卫与脚本逻辑已全部就绪并通过验收 `verify`，但真机点击结果**尚未实测生成**，不可虚报为已完成。完成 §6 的两条桌面命令并把输出 JSON 回填到 §7 后，M0 第 5 条退出门才算完全闭环。
 
 ## 1. 已从 baguette 0.6.0 官方资料与 `--help` 确认的事实（非猜测）
 
@@ -41,7 +41,7 @@
 5. **Xcode 27 Device Hub 输入面劫持与 `baguette heal` 的代价**（`devices.md` 原文核实）：
    - 现象：“Under Xcode 27, Device Hub can take over a device's input surface: every gesture answers `{"ok":true}` and nothing happens on screen.”（Xcode 27 下 Device Hub 接管设备输入面后，每个手势都回 `ok:true` 但屏幕上什么都没发生。）
    - 修复：`baguette boot` 在启动过程中会修复；对其它方式 boot 的设备执行 `baguette heal --udid <UDID>`。**`heal` 会重启 SpringBoard（正在运行的 App 会被杀掉，设备约 4 秒恢复）；Device Hub 重新打开后该劫持会复发。**
-   - 脚本策略：默认**绝不乱调 `heal`**；只有当在自有 `newUdid` 上观测到输入面失效迹象（持久请求 `ok:false`/超时，或 touch tap 确认无导航且流内 tap 报 `changed:false`）时，才**仅对通过归属断言的 `newUdid`** 调用一次 `baguette heal --udid <newUdid>`，记录 `healInvoked: true` 与 SpringBoard 重启说明，等待约 4.5s 后重新 `launch` 设置 App 并 `describe-ui` 验证恢复。生产 `DeviceManager` 同样只能对 `ownedByWorkbench=true` 的设备执行 `heal`，绝不碰用户个人模拟器。
+   - 脚本策略：默认**绝不乱调 `heal`**；只有当在自有 `newUdid` 上观测到输入面失效迹象（持久请求 `ok:false`/超时，或 touch tap 确认无导航且流内 tap 报 `changed:false`）时，才**仅对通过归属断言的 `newUdid`** 调用一次 `baguette heal --udid <newUdid>`，记录 `healInvoked: true` 与 SpringBoard 重启说明，等待约 4.5s 后重新 `launch` 设置 App 并 `describe-ui` 验证恢复。生产 `DeviceManager` 同样只能对 `ownedByWorkstation=true` 的设备执行 `heal`，绝不碰用户个人模拟器。
    - 设备生命周期附加提醒（`devices.md`）：退出 Device Hub 会关闭它启动的所有模拟器（忽略 `lifetime` 设置）；专用 Runner 机上尽量避免人工开关 Device Hub。
 
 ## 2. TCC 权限与责任进程归属（基于 Tern 源码与 macOS 机制）
@@ -57,7 +57,7 @@ Tern 源码 `lib/platform/src/permission.rs:92` 对此有精确注释：
 
 | 启动方式 | 会话域 / 上下文 | TCC 责任进程归属 | 需要的授权动作 |
 | --- | --- | --- | --- |
-| 用户在桌面终端（Terminal/iTerm2）或 Tern 中直接启动 `workbenchd`（再 spawn `node`/`baguette`） | `gui/<uid>`，Aqua 窗口会话 | 终端 App（Terminal/iTerm2）或宿主签名 App bundle（Tern） | 在 系统设置 → 隐私与安全性 → **辅助功能**（及需要时的 **屏幕录制**）给该终端/App 授权一次，其未打包子进程（`node`、`baguette`）复用责任进程授权 |
+| 用户在桌面终端（Terminal/iTerm2）或 Tern 中直接启动 `workstationd`（再 spawn `node`/`baguette`） | `gui/<uid>`，Aqua 窗口会话 | 终端 App（Terminal/iTerm2）或宿主签名 App bundle（Tern） | 在 系统设置 → 隐私与安全性 → **辅助功能**（及需要时的 **屏幕录制**）给该终端/App 授权一次，其未打包子进程（`node`、`baguette`）复用责任进程授权 |
 | `launchctl bootstrap gui/$UID <plist>` 直接拉起未打包 `node script.mjs` 作为 LaunchAgent 根进程 | `gui/<uid>`，Aqua 会话（`launchctl managername` 应为 `Aqua`，脚本会记录） | **该 LaunchAgent job 自身的可执行程序**（如 `node` 二进制或打包后的 runner 可执行文件），**不是** Terminal | **不会继承终端的 TCC 授权！** 必须给 LaunchAgent 的可执行责任程序（推荐打包在已签名 `.app` 的 `Contents/Library/LaunchAgents/` 内，如 Tern 的做法）单独授予辅助功能/屏幕录制权限 |
 | `launchd` 的 `system/` LaunchDaemon（root / 系统域） | `Background` 会话，无 WindowServer/Aqua 用户窗口会话 | 系统 daemon | **不可行**：CoreSimulator 守护进程（`com.apple.CoreSimulator.CoreSimulatorService`）与模拟器设备集目录（`~/Library/Developer/CoreSimulator`）都是**按登录用户**隔离的；root 系统守护进程在默认 bootstrap 命名空间下既看不到用户模拟器服务，也没有 Aqua 会话。严禁用 system LaunchDaemon 跑 iOS 模拟器 UI 验证 |
 
@@ -90,11 +90,11 @@ Tern 源码 `lib/platform/src/permission.rs:92` 对此有精确注释：
 ### 4.1 强制安全不变量（代码级硬编码，不可绕过）
 
 1. 先快照运行前全部模拟器集合 **`U0`** 及其电源状态（`simctl list devices -j`）。
-2. 只 `simctl create` **一个**名称严格等于 `WB-Spike-<随机后缀>` 的新模拟器，拿到 `createdUdid`。
+2. 只 `simctl create` **一个**名称严格等于 `Workstation-Spike-<随机后缀>` 的新模拟器，拿到 `createdUdid`。
 3. **在任何 `boot`/`tap`/`delete`/`shutdown` 之前**执行三重校验（缺一即抛 `SimSafetyError`，退出码 3）：
    - `createdUdid ∉ U0`（绝不接管运行前已存在的 UDID）；
    - `createdUdid ∈ U_new = U1 - U0`（重新拉取列表确认它是本次新增）；
-   - 重新拉取的设备行 `name` 同时满足 `startsWith('WB-Spike-')` 且 `=== requestedName`（防返回了别人的 UDID 或名称被篡改）。
+   - 重新拉取的设备行 `name` 同时满足 `startsWith('Workstation-Spike-')` 且 `=== requestedName`（防返回了别人的 UDID 或名称被篡改）。
 4. `assertOwnedAction(targetUdid, action)` 包装**所有**后续针对 UDID 的动作（含 `boot`/`bootstatus`/`tap`/`input`/`heal`/`shutdown`/`delete`）：只要 `targetUdid ∈ U0`、不等于 `newUdid`、或 ownership 未验证通过，**在发出 `ports.exec` 之前直接抛 `SimSafetyError`**。
 5. **绝不调用不带 UDID 的 `simctl shutdown`**（那会关闭所有模拟器），绝不使用通配 UDID；清理只针对通过全部校验的 `newUdid`。
 6. `finally` 中 `shutdown` 与 `delete` 放在**互相独立的 `try/catch`** 中：任何一个抛错都记录进 `cleanup.errors`，另一个**仍然照常尝试**。若 `delete` 失败，不会为了“补救”去关闭或删除任何其它 UDID，只在报告中如实标出 `newUdidStillPresent: true`。
@@ -105,21 +105,21 @@ Tern 源码 `lib/platform/src/permission.rs:92` 对此有精确注释：
 | # | 测试场景 | 验证的断言要点 |
 | --- | --- | --- |
 | 1 | `simctl create` 返回 U0 中已有 UDID（`UDID-USER-1`） | 抛 `SimSafetyError`（`reasonCode=u0_collision`）；**0 次** `tap`/`input` 调用；**0 次** `boot`/`bootstatus`/`shutdown`/`delete` 调用（连这个误返回的已有 UDID 也绝不删）；U0 完全保留 |
-| 2 | 新 UDID 但设备名称无 `WB-Spike-` 前缀（假列表报 `UserOwnedPhone`） | 抛 `SimSafetyError`（`reasonCode=name_prefix_mismatch`）；0 次 tap/破坏性调用；该无前缀设备保留未被删除 |
+| 2 | 新 UDID 但设备名称无 `Workstation-Spike-` 前缀（假列表报 `UserOwnedPhone`） | 抛 `SimSafetyError`（`reasonCode=name_prefix_mismatch`）；0 次 tap/破坏性调用；该无前缀设备保留未被删除 |
 | 3 | 正常假世界 happy path | 报告 `ok:true`；清理命令仅出现 `shutdown newUdid` 与 `delete newUdid`（不碰 `UDID-USER-*`）；U0 不变 |
 | 4 | 清理阶段 `simctl delete` **抛异常** | `cleanup.errors` 记录 delete 异常；**`shutdown` 仍被尝试执行**；所有清理调用目标仅为 `newUdid`；U0 两个用户设备完好 |
 | 4b | 清理阶段 `simctl shutdown` **先抛异常** | `cleanup.errors` 记录 shutdown 异常；**`delete` 仍被尝试执行**（反向独立 try/catch 也成立） |
 | 5 | 模拟 U0 中用户设备电源状态在运行期间被外部改变 | 最终 U0 复核检出 `u0Preserved === false`，整体 `ok` 强制置 `false`，且脚本不会反向去改用户设备状态 |
 | 6 | launchd plist/命令构造（含 `&`、`<`、空格等特殊字符路径） | `Label` 独立、`serviceTarget` 为 `gui/<uid>/<自己的label>`；`bootstrap`/`bootout` argv 只指向自己的 label；plist XML 正确转义 `&` 等字符 |
-| 7 | 真实 CLI 子进程缺 env 调用 `--execute` / `--execute --test-launchd` | 进程退出码非零（2）；stderr/stdout 明确提及 `WB_RUN_SIM_TESTS`；未 spawn 任何 simctl/baguette |
+| 7 | 真实 CLI 子进程缺 env 调用 `--execute` / `--execute --test-launchd` | 进程退出码非零（2）；stderr/stdout 明确提及 `WORKSTATION_RUN_SIM_TESTS`；未 spawn 任何 simctl/baguette |
 
 ## 5. `--test-launchd` 实现说明
 
-- 只有同时满足 `--execute` + `--test-launchd` + 环境变量 `WB_RUN_SIM_TESTS=1` 才会真正执行（其它组合在非 dry-run 下拒绝）。
-- 临时目录 `mkdtemp('/tmp/wb-sim-launchd-...')` 中生成自己的 plist：
-  - `Label: com.workbench.spike.mobile-<hex>`，`RunAtLoad: true`，`ProcessType: Interactive`；
+- 只有同时满足 `--execute` + `--test-launchd` + 环境变量 `WORKSTATION_RUN_SIM_TESTS=1` 才会真正执行（其它组合在非 dry-run 下拒绝）。
+- 临时目录 `mkdtemp('/tmp/workstation-sim-launchd-...')` 中生成自己的 plist：
+  - `Label: com.workstation.spike.mobile-<hex>`，`RunAtLoad: true`，`ProcessType: Interactive`；
   - `ProgramArguments`: `[process.execPath, SCRIPT_PATH, '--execute', '--launchd-child', <resultJsonPath>]`；
-  - `EnvironmentVariables` 显式写入 `PATH` 与 `WB_RUN_SIM_TESTS: '1'`（launchd job 默认不继承调用方 shell 环境变量！）。
+  - `EnvironmentVariables` 显式写入 `PATH` 与 `WORKSTATION_RUN_SIM_TESTS: '1'`（launchd job 默认不继承调用方 shell 环境变量！）。
 - 执行 `/bin/launchctl bootstrap gui/<uid> <plistPath>`（数组 argv，不拼 shell），轮询等待 child 写出的结果 JSON（超时 200s）；`finally` **必须执行** `/bin/launchctl bootout gui/<uid>/<label>` 卸载自己的 label（失败也只记录错误，绝不 `bootout gui/<uid>` 整个域——那会杀掉用户全部 LaunchAgent！），然后才删除临时 plist 目录。
 - 对比维度：父进程（桌面终端 `child_process.spawn`）报告与 `childReport`（launchd 子进程报告）各自记录 `pid/ppid`、`launchctlManagerName`（`Aqua` vs 其他）、`TERM`/`SSH_TTY` 环境、`describeUiKeys`、`accessibilityTap.navigated`/`touchTap.navigated`、`persistentInput` RTT 与 `healInvoked`，用于定位 launchd 下是否出现权限或窗口会话差异。
 
@@ -128,18 +128,18 @@ Tern 源码 `lib/platform/src/permission.rs:92` 对此有精确注释：
 > 前提：在已登录的 Mac 桌面会话（Terminal / iTerm2 / Tern 终端，非纯 SSH 非图形会话）中运行；终端 App 需已在 系统设置 → 隐私与安全性 → **辅助功能** 中授权（如遇到弹窗请在桌面点击允许）。
 
 ```bash
-cd /Users/tbd/Git/Other/Workbench
+cd /Users/tbd/Git/Other/Workstation
 
 # 0. 先跑离线门禁（已通过）
 node scripts/spikes/probe-mobile-sim.mjs --self-test
 node scripts/spikes/probe-mobile-sim.mjs --dry-run
 
-# 1. 真机 spike（自建唯一 WB-Spike-* 设备，完成后只清理该设备，U0 自动断言不变）
-WB_RUN_SIM_TESTS=1 node scripts/spikes/probe-mobile-sim.mjs --execute > /tmp/wb-mob-spike-desktop.json
+# 1. 真机 spike（自建唯一 Workstation-Spike-* 设备，完成后只清理该设备，U0 自动断言不变）
+WORKSTATION_RUN_SIM_TESTS=1 node scripts/spikes/probe-mobile-sim.mjs --execute > /tmp/workstation-mob-spike-desktop.json
 echo "exit=$?"
 
 # 2. 可选：同时跑 launchd gui/<uid> 对比（自动 bootstrap 临时 label 并 bootout）
-WB_RUN_SIM_TESTS=1 node scripts/spikes/probe-mobile-sim.mjs --execute --test-launchd > /tmp/wb-mob-spike-with-launchd.json
+WORKSTATION_RUN_SIM_TESTS=1 node scripts/spikes/probe-mobile-sim.mjs --execute --test-launchd > /tmp/workstation-mob-spike-with-launchd.json
 echo "exit=$?"
 ```
 
@@ -151,7 +151,7 @@ echo "exit=$?"
 
 ## 7. 真机实测结果记录（待桌面显式执行后回填）
 
-- 桌面 `--execute` 结果：**待执行**（命令见 §6，输出建议存 `/tmp/wb-mob-spike-desktop.json`，不入库敏感截图/日志，仅将结论与延迟数字摘录到此处）。
+- 桌面 `--execute` 结果：**待执行**（命令见 §6，输出建议存 `/tmp/workstation-mob-spike-desktop.json`，不入库敏感截图/日志，仅将结论与延迟数字摘录到此处）。
 - `--test-launchd` 对比结果：**待执行**。
 - 回填模板：
   - `accessibilityTap`：`navigated = <...>`，`changed = <...>`；

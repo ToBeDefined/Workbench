@@ -1,329 +1,329 @@
 {
   "schemaVersion": 1,
-  "description": "Single source of truth for package directory -> npm package name -> architectural layer -> allowed internal @wb dependencies. Read by scripts/lib/package-map.mjs (M0-ENG-01) and scripts/plan/audit-architecture.mjs. apps/* composition roots may import internal @wb/* public subpaths (never clients/* or other apps/* internals). testOnly packages (@wb/testkit) may only be imported from test files (*.test.ts / test/), never production src/.",
+  "description": "Single source of truth for package directory -> npm package name -> architectural layer -> allowed internal @ws dependencies. Read by scripts/lib/package-map.mjs (M0-ENG-01) and scripts/plan/audit-architecture.mjs. apps/* composition roots may import internal @workstation/* public subpaths (never clients/* or other apps/* internals). testOnly packages (@workstation/testkit) may only be imported from test files (*.test.ts / test/), never production src/.",
   "packages": {
-    "apps/wb": {
-      "npmName": "@wb/wb",
+    "apps/workstation": {
+      "npmName": "@workstation/workstation",
       "layer": "composition-root",
-      "allowedDependencies": "all-internal-wb-public-subpaths"
+      "allowedDependencies": "all-internal-workstation-public-subpaths"
     },
-    "apps/workbench-runner": {
-      "npmName": "@wb/workbench-runner",
+    "apps/workstation-runner": {
+      "npmName": "@workstation/workstation-runner",
       "layer": "composition-root",
-      "allowedDependencies": "all-internal-wb-public-subpaths"
+      "allowedDependencies": "all-internal-workstation-public-subpaths"
     },
-    "apps/workbenchd": {
-      "npmName": "@wb/workbenchd",
+    "apps/workstationd": {
+      "npmName": "@workstation/workstationd",
       "layer": "composition-root",
-      "allowedDependencies": "all-internal-wb-public-subpaths"
+      "allowedDependencies": "all-internal-workstation-public-subpaths"
     },
     "clients/tern-plugin": {
-      "npmName": "@wb/tern-plugin",
+      "npmName": "@workstation/tern-plugin",
       "layer": "client-plugin",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "clients/web": {
-      "npmName": "@wb/web-client",
+      "npmName": "@workstation/web-client",
       "layer": "client-browser",
       "allowedDependencies": []
     },
     "packages/acp-facade": {
-      "npmName": "@wb/acp-facade",
+      "npmName": "@workstation/acp-facade",
       "layer": "adapter",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/protocol"
+        "@workstation/contracts",
+        "@workstation/protocol"
       ]
     },
     "packages/artifacts": {
-      "npmName": "@wb/artifacts",
+      "npmName": "@workstation/artifacts",
       "layer": "infra-data",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "packages/capability-host": {
-      "npmName": "@wb/capability-host",
+      "npmName": "@workstation/capability-host",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/tool-gateway",
-        "@wb/policy"
+        "@workstation/contracts",
+        "@workstation/tool-gateway",
+        "@workstation/policy"
       ]
     },
     "packages/context": {
-      "npmName": "@wb/context",
+      "npmName": "@workstation/context",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/storage",
-        "@wb/artifacts"
+        "@workstation/contracts",
+        "@workstation/storage",
+        "@workstation/artifacts"
       ]
     },
     "packages/contracts": {
-      "npmName": "@wb/contracts",
+      "npmName": "@workstation/contracts",
       "layer": "contracts",
       "allowedDependencies": []
     },
     "packages/devices": {
-      "npmName": "@wb/devices",
+      "npmName": "@workstation/devices",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/storage"
+        "@workstation/contracts",
+        "@workstation/storage"
       ]
     },
     "packages/domain-client-log": {
-      "npmName": "@wb/domain-client-log",
+      "npmName": "@workstation/domain-client-log",
       "layer": "domain-pack",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/native-bridge"
+        "@workstation/contracts",
+        "@workstation/native-bridge"
       ]
     },
     "packages/domain-client-scheme": {
-      "npmName": "@wb/domain-client-scheme",
+      "npmName": "@workstation/domain-client-scheme",
       "layer": "domain-pack",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "packages/forge-core": {
-      "npmName": "@wb/forge-core",
+      "npmName": "@workstation/forge-core",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/tool-gateway"
+        "@workstation/contracts",
+        "@workstation/tool-gateway"
       ]
     },
     "packages/forge-gitlab": {
-      "npmName": "@wb/forge-gitlab",
+      "npmName": "@workstation/forge-gitlab",
       "layer": "adapter",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/forge-core",
-        "@wb/policy"
+        "@workstation/contracts",
+        "@workstation/forge-core",
+        "@workstation/policy"
       ]
     },
     "packages/host-tools": {
-      "npmName": "@wb/host-tools",
+      "npmName": "@workstation/host-tools",
       "layer": "adapter",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/tool-gateway"
+        "@workstation/contracts",
+        "@workstation/tool-gateway"
       ]
     },
     "packages/jobs": {
-      "npmName": "@wb/jobs",
+      "npmName": "@workstation/jobs",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/artifacts",
-        "@wb/policy"
+        "@workstation/contracts",
+        "@workstation/artifacts",
+        "@workstation/policy"
       ]
     },
     "packages/kernel": {
-      "npmName": "@wb/kernel",
+      "npmName": "@workstation/kernel",
       "layer": "domain-pure",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "packages/mobile-toolchains": {
-      "npmName": "@wb/mobile-toolchains",
+      "npmName": "@workstation/mobile-toolchains",
       "layer": "adapter",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/jobs",
-        "@wb/native-bridge"
+        "@workstation/contracts",
+        "@workstation/jobs",
+        "@workstation/native-bridge"
       ]
     },
     "packages/native-bridge": {
-      "npmName": "@wb/native-bridge",
+      "npmName": "@workstation/native-bridge",
       "layer": "infra-native",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/protocol"
+        "@workstation/contracts",
+        "@workstation/protocol"
       ]
     },
     "packages/orchestration": {
-      "npmName": "@wb/orchestration",
+      "npmName": "@workstation/orchestration",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/protocol",
-        "@wb/kernel",
-        "@wb/policy",
-        "@wb/runtime-core",
-        "@wb/storage",
-        "@wb/context",
-        "@wb/tool-gateway",
-        "@wb/workspace",
-        "@wb/project-profile"
+        "@workstation/contracts",
+        "@workstation/protocol",
+        "@workstation/kernel",
+        "@workstation/policy",
+        "@workstation/runtime-core",
+        "@workstation/storage",
+        "@workstation/context",
+        "@workstation/tool-gateway",
+        "@workstation/workspace",
+        "@workstation/project-profile"
       ]
     },
     "packages/policy": {
-      "npmName": "@wb/policy",
+      "npmName": "@workstation/policy",
       "layer": "domain-pure",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "packages/project-profile": {
-      "npmName": "@wb/project-profile",
+      "npmName": "@workstation/project-profile",
       "layer": "config",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/policy"
+        "@workstation/contracts",
+        "@workstation/policy"
       ]
     },
     "packages/protocol": {
-      "npmName": "@wb/protocol",
+      "npmName": "@workstation/protocol",
       "layer": "protocol-infra",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "packages/runner-remote": {
-      "npmName": "@wb/runner-remote",
+      "npmName": "@workstation/runner-remote",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/protocol"
+        "@workstation/contracts",
+        "@workstation/protocol"
       ]
     },
     "packages/runtime-acp": {
-      "npmName": "@wb/runtime-acp",
+      "npmName": "@workstation/runtime-acp",
       "layer": "harness-adapter",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/protocol",
-        "@wb/runtime-core"
+        "@workstation/contracts",
+        "@workstation/protocol",
+        "@workstation/runtime-core"
       ]
     },
     "packages/runtime-core": {
-      "npmName": "@wb/runtime-core",
+      "npmName": "@workstation/runtime-core",
       "layer": "runtime-core",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/protocol"
+        "@workstation/contracts",
+        "@workstation/protocol"
       ]
     },
     "packages/runtime-omp": {
-      "npmName": "@wb/runtime-omp",
+      "npmName": "@workstation/runtime-omp",
       "layer": "harness-adapter",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/protocol",
-        "@wb/runtime-core",
-        "@wb/policy"
+        "@workstation/contracts",
+        "@workstation/protocol",
+        "@workstation/runtime-core",
+        "@workstation/policy"
       ]
     },
     "packages/storage": {
-      "npmName": "@wb/storage",
+      "npmName": "@workstation/storage",
       "layer": "infra-data",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "packages/testkit": {
-      "npmName": "@wb/testkit",
+      "npmName": "@workstation/testkit",
       "layer": "testkit",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/kernel",
-        "@wb/policy",
-        "@wb/storage",
-        "@wb/runtime-core"
+        "@workstation/contracts",
+        "@workstation/kernel",
+        "@workstation/policy",
+        "@workstation/storage",
+        "@workstation/runtime-core"
       ],
       "testOnly": true
     },
     "packages/tool-gateway": {
-      "npmName": "@wb/tool-gateway",
+      "npmName": "@workstation/tool-gateway",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/policy",
-        "@wb/runtime-core"
+        "@workstation/contracts",
+        "@workstation/policy",
+        "@workstation/runtime-core"
       ]
     },
     "packages/tsp-panes": {
-      "npmName": "@wb/tsp-panes",
+      "npmName": "@workstation/tsp-panes",
       "layer": "client-native",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/protocol"
+        "@workstation/contracts",
+        "@workstation/protocol"
       ]
     },
     "packages/ui-driver": {
-      "npmName": "@wb/ui-driver",
+      "npmName": "@workstation/ui-driver",
       "layer": "adapter",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/devices",
-        "@wb/jobs"
+        "@workstation/contracts",
+        "@workstation/devices",
+        "@workstation/jobs"
       ]
     },
     "packages/verification": {
-      "npmName": "@wb/verification",
+      "npmName": "@workstation/verification",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/jobs",
-        "@wb/devices",
-        "@wb/policy"
+        "@workstation/contracts",
+        "@workstation/jobs",
+        "@workstation/devices",
+        "@workstation/policy"
       ]
     },
     "packages/viewer-tern": {
-      "npmName": "@wb/viewer-tern",
+      "npmName": "@workstation/viewer-tern",
       "layer": "client-adapter",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "packages/web-remote": {
-      "npmName": "@wb/web-remote",
+      "npmName": "@workstation/web-remote",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/web-server"
+        "@workstation/contracts",
+        "@workstation/web-server"
       ]
     },
     "packages/web-server": {
-      "npmName": "@wb/web-server",
+      "npmName": "@workstation/web-server",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts"
+        "@workstation/contracts"
       ]
     },
     "packages/workflow": {
-      "npmName": "@wb/workflow",
+      "npmName": "@workstation/workflow",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/kernel",
-        "@wb/policy",
-        "@wb/runtime-core",
-        "@wb/orchestration",
-        "@wb/storage",
-        "@wb/jobs",
-        "@wb/workspace",
-        "@wb/devices",
-        "@wb/verification",
-        "@wb/forge-core",
-        "@wb/project-profile"
+        "@workstation/contracts",
+        "@workstation/kernel",
+        "@workstation/policy",
+        "@workstation/runtime-core",
+        "@workstation/orchestration",
+        "@workstation/storage",
+        "@workstation/jobs",
+        "@workstation/workspace",
+        "@workstation/devices",
+        "@workstation/verification",
+        "@workstation/forge-core",
+        "@workstation/project-profile"
       ]
     },
     "packages/workspace": {
-      "npmName": "@wb/workspace",
+      "npmName": "@workstation/workspace",
       "layer": "service",
       "allowedDependencies": [
-        "@wb/contracts",
-        "@wb/storage",
-        "@wb/artifacts",
-        "@wb/native-bridge"
+        "@workstation/contracts",
+        "@workstation/storage",
+        "@workstation/artifacts",
+        "@workstation/native-bridge"
       ]
     }
   }

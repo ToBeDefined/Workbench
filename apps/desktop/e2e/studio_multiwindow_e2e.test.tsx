@@ -1,11 +1,11 @@
-// Multi-window Studio modal ownership isolation on real AppKit windows + real wb-server.
+// Multi-window Studio modal ownership isolation on real AppKit windows + real workstation-server.
 // Keeps BOTH main window and detached window on Workflow Studio simultaneously (duplicate test_ids),
 // then scopes selector chains by descendant `>>` to prove owner_window_id ModalHost isolation.
 
 import { expect, open, test } from "nsh/test";
 
 const ENV = process.env as Record<string, string>;
-const SHOTS = ENV.WB_NSH_SHOTS || "/tmp/wb-nsh-gallery";
+const SHOTS = ENV.WORKSTATION_NSH_SHOTS || "/tmp/workstation-nsh-gallery";
 const DET_ROOT = "id:studio-detached-window-root";
 
 async function waitUntil(cond: () => boolean, timeoutMs: number, label: string): Promise<void> {

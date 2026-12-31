@@ -3,7 +3,7 @@
 - **任务**：`M0-OMP-01`（高风险 Spike，先于 `OmpRpcClient` / `OmpRpcDriver` 实现落地真实线级事实）。
 - **被测二进制**：`<HOME>/Library/Application Support/Tern/omp/bin/omp`（symlink → `../versions/19.8.15`），`omp --version` = `omp/19.8.15`。
 - **协议与 schema 双重核对**：除真实运行录制外，还逐字核对了二进制内嵌的 RPC wire schema 定义 `FFt`（`frameDefs`）与编码/解码实现 `RpcFrameEncoder`（`Urt`）/ `RpcFrameDecoder`（`H4`）/ `Btt`（backpressure writer）/ `RpcExtensionUIContext`。下文所有 JSON 示例均直接摘自本次实录的 fixture 或上述内嵌 schema，未做任何猜测。
-- **主参考文档对应章节**：`docs/architecture/workbench-architecture.md` 中 omp RPC 适配章节（`AgentDriver` / `prompt_result` / `session_settled` / host tools / `wb://` URI / `extension_ui_request` / `rpc_chunk`）。本文件 §11 给出与早期文档假设的差异对照表；按任务 `files` 白名单纪律不改动主架构文件，`M0-OMP-02/03` 实现一律以本文件和 fixture 为准。
+- **主参考文档对应章节**：`docs/architecture/workstation-architecture.md` 中 omp RPC 适配章节（`AgentDriver` / `prompt_result` / `session_settled` / host tools / `workstation://` URI / `extension_ui_request` / `rpc_chunk`）。本文件 §11 给出与早期文档假设的差异对照表；按任务 `files` 白名单纪律不改动主架构文件，`M0-OMP-02/03` 实现一律以本文件和 fixture 为准。
 
 ## 1. 录制方法与成本核验
 
@@ -11,7 +11,7 @@
 
 - 每个场景使用**独立新进程**：`mkdtemp` 临时根目录（`<TMP>`），内含独立 `HOME`（`<TMP>/home`）、独立 git 仓库 cwd（`<TMP>/repo`，`git init -b main` + 一次空配置隔离的初始 commit）、独立 `--session-dir`（`<TMP>/sessions`）、`--no-session`（不持久化会话到磁盘列表）。
 - 在 `<TMP>/home/.omp/agent/models.yml` 写入本地 provider `demo`，`baseUrl: http://127.0.0.1:<随机端口>/v1`，`api: openai-completions`，`auth: none`，模型 `cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }`。模型输出通过本地 SSE `chat.completion.chunk` 脚本精确驱动**真实的 omp agent 循环、工具执行器、权限审批器、host tool/URI bridge、`rpc_chunk` 编码器**——唯一被脚本替代的只有远端 LLM 推理本身，omp 进程内部的协议、状态机、并发与工具代码 100% 是真实二进制代码路径。
-- 子进程环境变量使用**白名单**（`PATH`、`HOME`、`TMPDIR`、`LANG`、`PI_CODING_AGENT_DIR`、`OMP_AGENT_DIR` 等），不透传任何宿主 `*_API_KEY` / `*_TOKEN` / `PI_*` 覆盖变量；同时设 `GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=<TMP>/gitconfig` 隔离用户 git 配置。**全程未读取或写入用户真实 `~/.omp`、`~/.workbench` 或真实 session 列表**。
+- 子进程环境变量使用**白名单**（`PATH`、`HOME`、`TMPDIR`、`LANG`、`PI_CODING_AGENT_DIR`、`OMP_AGENT_DIR` 等），不透传任何宿主 `*_API_KEY` / `*_TOKEN` / `PI_*` 覆盖变量；同时设 `GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=<TMP>/gitconfig` 隔离用户 git 配置。**全程未读取或写入用户真实 `~/.omp`、`~/.workstation` 或真实 session 列表**。
 - 固定硬 flags：`--max-cost 0.5 --max-time 10m`（外加 `--no-title --no-skills --no-lsp --no-context-files --offline`，防止标题生成/技能发现干扰脚本回合）。
 - **外部付费模型调用**：无（`externalPaidModelCalls: false`）。每个场景结束后调用 `get_session_stats` 记录真实统计，`data.cost` 实测均为数值 `0`，总成本 **$0.00 USD**。
 - 关进程顺序：`stdin.end()` → 最多等 3s `'exit'` → 该子进程独立进程组 `SIGTERM`（`process.kill(-pgid, ...)`，子进程以 `detached: true` spawn）→ 再等 1.5s → 必要时 `SIGKILL`。脚本注册 `process.on('exit' | 'SIGINT' | 'SIGTERM')` 兜底，只对 `activePgids` 中本脚本自己创建的 pgid 发信号，绝不按进程名 `pkill`。所有临时目录在验证后删除。
@@ -23,7 +23,7 @@
 | 默认 / `--dry-run` | 仅打印 8 场景计划、硬 flags 与目录，退出码 0 | 不 spawn 任何子进程、不开 socket |
 | `--check-fixtures`（默认 `verify`） | 离线校验 `meta.json` 与 8 个 `.jsonl`：存在性、逐行 JSON.parse、`seq` 连续、`dir` 合法、各场景关键帧与字段断言、`rpc_chunk` 严格状态机重组、脱敏（禁 `sk-…`/`glpat-…`/JWT、`/Users/`、真实 home） | 纯离线，不 spawn omp、不联网 |
 | `--execute-local-mock` | 真实 omp + 127.0.0.1 mock OpenAI server 实录 8 场景，先写临时 staging 目录，**全量校验通过后才写入目标 fixtures 目录** | 只允许 `127.0.0.1` mock provider，成本 $0 |
-| `--execute` | 真实模型补录模式 | **强制 `WB_RUN_LIVE_MODEL_TESTS=1`**，并额外要求 `WB_LIVE_MODEL_BASE_URL`、`WB_LIVE_MODEL_ID`（可选 `WB_LIVE_MODEL_API_KEY`），在 spawn 之前校验失败立即以退出码 2 拒绝。每子进程硬传 `--max-cost 0.5 --max-time 10m`，每场景后读取 `get_session_stats.data.cost` 累加，累计 > **$2** 立即停止后续场景 |
+| `--execute` | 真实模型补录模式 | **强制 `WORKSTATION_RUN_LIVE_MODEL_TESTS=1`**，并额外要求 `WORKSTATION_LIVE_MODEL_BASE_URL`、`WORKSTATION_LIVE_MODEL_ID`（可选 `WORKSTATION_LIVE_MODEL_API_KEY`），在 spawn 之前校验失败立即以退出码 2 拒绝。每子进程硬传 `--max-cost 0.5 --max-time 10m`，每场景后读取 `get_session_stats.data.cost` 累加，累计 > **$2** 立即停止后续场景 |
 | `--self-test` | 离线单测：无 env `--execute` 非零拒绝、有 env 无 endpoint 也非零拒绝、`--dry-run` 成功、`rpc_chunk` 跳号/穿插帧抛错、脱敏拦截 | 纯离线 |
 
 本次实测执行的是 `--execute-local-mock`，随后运行 `--check-fixtures` 与 `--self-test` 全部通过。
@@ -44,7 +44,7 @@
 | `02-prompt-settled.jsonl` | 1275ms | 1 | 21（19） | $0 | `response:prompt` 仅受理回执；`prompt_result` 与 `session_settled` 间隔实测 `0ms` |
 | `03-background-wake.jsonl` | 4809ms | 3 | 48（46） | $0 | `sessionSettled=false` → 1440ms 后后台唤醒 `agent_start`（`role:"custom"` 通知）→ 1458ms 后 `session_settled` |
 | `04-host-tools.jsonl` | 1496ms | 3 | 66（59） | $0 | `host_tool_update`/`result` 完成回合；`abort` 触发 `host_tool_cancel` 与 `prompt_result status:"aborted"` |
-| `05-host-uri.jsonl` | 1304ms | 2 | 36（32） | $0 | scheme `wb` 非保留可直接用；`host_uri_request` `operation:"read"` + `contentType:"text/markdown"` |
+| `05-host-uri.jsonl` | 1304ms | 2 | 36（32） | $0 | scheme `workstation` 非保留可直接用；`host_uri_request` `operation:"read"` + `contentType:"text/markdown"` |
 | `06-ask-dialog.jsonl` | 1848ms | 2 | 42（36） | $0 | 同文件含真实 `method:"ask"`（扩展 `ui.askDialog`）与真实 `method:"form"`（内置 `ask` 工具）两种完整闭环 |
 | `07-approval-select.jsonl` | 1590ms | 4 | 66（61） | $0 | `approval:true` 的 `select`，`options:["Approve","Approve bash for this session","Deny"]`；Approve 执行成功，Deny 产生 `isError:true` 工具结果后模型继续 |
 | `08-large-frame-chunk.jsonl` | 1519ms | 1 | 18（15） | $0 | 1 组 `count=5` 的 `rpc_chunk`（`byteLength=1060506`）紧接普通 `prompt_result`/`session_settled`，重组字节与 UTF-8 完全一致 |
@@ -62,7 +62,7 @@
 - `ready.protocolVersion` 默认是 **1**；只有 host 发送 `{"type":"negotiate_protocol","id":"...","protocolVersion":2}` 且收到：
 
 ```json
-{"id":"wb_neg_1","type":"response","command":"negotiate_protocol","success":true,"data":{"protocolVersion":2}}
+{"id":"workstation_neg_1","type":"response","command":"negotiate_protocol","success":true,"data":{"protocolVersion":2}}
 ```
 
 之后，omp 端 `RpcFrameEncoder` 才切到协议版本 2。**这是最关键的分水岭**：
@@ -72,7 +72,7 @@
 
 ### 3.2 支持的 CLI 启动参数核验（`omp --help` 实测）
 
-- 存在且实测可用：`--mode rpc` / `--mode rpc-ui`、`--cwd=<value>`、`--config=<path>`（可重复，overlay YAML）、`--session-dir=<dir>`、`--session-id=<uuid>`（“Open the session with this ID (a lowercase UUID), or start one under it”）、`--resume=<id|path>` / `--session=<id|path>`（resume 用，不是 `--session-id`）、`--append-system-prompt=<text|file>`、`--max-cost=<usd>`、`--max-time=<dur>`（支持 `10m`）、`--approval-mode=<always-ask|always-ask-cached|write|yolo>`、`--auto-approve`、`--no-session`（临时不落盘会话文件；若 Workbench 需要崩溃后 `--resume` 原会话文件，**不要传 `--no-session`**，改用 `--session-dir <workbench管理目录> --session-id <uuid>`，这样恢复与隔离兼得！）。
+- 存在且实测可用：`--mode rpc` / `--mode rpc-ui`、`--cwd=<value>`、`--config=<path>`（可重复，overlay YAML）、`--session-dir=<dir>`、`--session-id=<uuid>`（“Open the session with this ID (a lowercase UUID), or start one under it”）、`--resume=<id|path>` / `--session=<id|path>`（resume 用，不是 `--session-id`）、`--append-system-prompt=<text|file>`、`--max-cost=<usd>`、`--max-time=<dur>`（支持 `10m`）、`--approval-mode=<always-ask|always-ask-cached|write|yolo>`、`--auto-approve`、`--no-session`（临时不落盘会话文件；若 Workstation 需要崩溃后 `--resume` 原会话文件，**不要传 `--no-session`**，改用 `--session-dir <workstation管理目录> --session-id <uuid>`，这样恢复与隔离兼得！）。
 - `--mode` 值域为 `text | json | rpc | acp | rpc-ui`。
 - 成本熔断 flag `--max-cost` 触发时 `prompt_result` 为 `status:"error"`，`error.code === "cost_cap"`（schema `PromptError` 定义，仅 `cost_cap` 枚举）。
 
@@ -114,7 +114,7 @@
   - `status` 判定：看最后一条 assistant message 的 `stopReason`——`'aborted'` → `status:'aborted'`；`'error'` → `status:'error'`（带 `error` 详情）；其余 → `'completed'`。工具被用户拒绝（Deny）后模型仍正常回复文本，因此 `prompt_result.status` 仍是 **`'completed'`**（不是 `'error'`），只有工具结果 `isError:true`。
 - **`session_settled`**：帧体**只有 `{type:"session_settled"}`，没有 `id`**（`SessionSettledEvent`）。文档定义：“The session went quiet: the last run yielded and no background work can wake it.” 它是**整个 session 级别**的静默信号，不属于某一个具体 prompt `id`。
 - **`prompt_result.sessionSettled === true` 时不保证有 `session_settled` 帧**（场景⑥ Part A 实证）：
-  - 扩展 slash command `/wb-ask-probe` 在本地执行完，发出 `{"type":"prompt_result","id":"p_ask_ext","agentInvoked":false,"status":"completed","sessionSettled":true}`（seq 13，`t=1247ms`），**随后没有任何 `session_settled`**——因为 session 本来就处于 settled 状态，没有发生“从非 settled 到 settled”的跃迁！
+  - 扩展 slash command `/workstation-ask-probe` 在本地执行完，发出 `{"type":"prompt_result","id":"p_ask_ext","agentInvoked":false,"status":"completed","sessionSettled":true}`（seq 13，`t=1247ms`），**随后没有任何 `session_settled`**——因为 session 本来就处于 settled 状态，没有发生“从非 settled 到 settled”的跃迁！
   - 结论（给 `settle.ts` / `driver.ts` 硬约束）：
     1. **绝不能用 `agent_end` 当 prompt 完成**：`agent_end` 在一次 prompt 内可能出现多次（多 turn 工具循环、后台任务唤醒），且后台等待时 `agent_end` 是 `isTerminal:false, yielded:true, awaitingAsyncWork:true`。
     2. 对单次 `send` 的完成判定应满足：收到对应 `id` 的 `prompt_result` 且 `status` 记录终态，且（`prompt_result.sessionSettled === true` **或** 收到了其后的 `session_settled`）。收到 `session_settled` 时还需注意它可能属于 session 中**多个并发/排队 prompt** 的共同静默（恢复核对可用 `get_state` 的 `isSettled` 复核，`get_state.data.isSettled` 与 `session_settled` 使用同一谓词）。
@@ -169,11 +169,11 @@
   `{"type":"host_tool_update","id":"<host_tool_call.id>","partialResult":{"content":[{"type":"text","text":"partial: processing ping-123"}]}}`
   → omp 随即发出 `tool_execution_update`（`toolCallId` 对应，`partialResult` 字段）。
 - Host 完成回包（host → omp）：
-  `{"type":"host_tool_result","id":"<host_tool_call.id>","result":{"content":[{"type":"text","text":"pong:ping-123"}],"details":{"echoedBy":"wb-spike"}}}`
+  `{"type":"host_tool_result","id":"<host_tool_call.id>","result":{"content":[{"type":"text","text":"pong:ping-123"}],"details":{"echoedBy":"workstation-spike"}}}`
   - 顶层可选 `isError?: boolean`（同时 `result` 内层 schema `HostToolResultPayload` 也有 `isError?` / `details?` / `useless?` / `noop?` / `providerMetadata?`——按外层 `host_tool_result.isError` 和 `result.content` 传最稳妥）。
   - `result.content` 元素类型 `UserContent[]`（`TextContent {type:"text",text}` | `ImageContent` | `AudioContent`）。
   - omp 收到后发出的 `tool_execution_end` 实测为：
-    `{"type":"tool_execution_end","toolCallId":"call_mock_5_0","toolName":"host_probe_echo","result":{"content":[{"type":"text","text":"pong:ping-123"}],"details":{"echoedBy":"wb-spike"}},"isError":false}`，随后进入下一个模型 turn（`message_end` toolResult → `turn_end` → `turn_start` → 下一次 LLM 请求）。
+    `{"type":"tool_execution_end","toolCallId":"call_mock_5_0","toolName":"host_probe_echo","result":{"content":[{"type":"text","text":"pong:ping-123"}],"details":{"echoedBy":"workstation-spike"}},"isError":false}`，随后进入下一个模型 turn（`message_end` toolResult → `turn_end` → `turn_start` → 下一次 LLM 请求）。
   - **回包的 `id` 必须填 `host_tool_call.id`（bridge id），不是 `toolCallId`**！host tool 失败时 host 侧桥抛错要转成 `host_tool_result`（`isError:true` 且 `result.content` 带错误文本），不要让异常把连接打死。
 
 ### 6.3 取消（`abort` → `host_tool_cancel`）
@@ -191,23 +191,23 @@
 - Host URI 同样有对称取消帧 `HostUriCancelRequest`：`{"type":"host_uri_cancel","id":"<newId>","targetId":"<host_uri_request.id>"}`。
 - driver 收到 `host_tool_cancel` / `host_uri_cancel` 时的行为：立即通过 `targetId` 找到本地 `bridge` 调用并触发其 `AbortSignal` / 调用 `HostToolBridge.cancel?.(targetId)`、清理本地 pending 表项；omp 已自行结束工具调用，无需阻塞等待本地工作线程退出后才处理后续帧。
 
-## 7. 场景⑤：Host URI（`set_host_uri_schemes` 与 `wb://`）
+## 7. 场景⑤：Host URI（`set_host_uri_schemes` 与 `workstation://`）
 
-- `wb` scheme **不是保留名**：注册 `{"scheme":"wb","description":"Workbench host context scheme","writable":false,"immutable":true}` 成功返回：
+- `workstation` scheme **不是保留名**：注册 `{"scheme":"workstation","description":"Workstation host context scheme","writable":false,"immutable":true}` 成功返回：
   `{"id":"suri_1","type":"response","command":"set_host_uri_schemes","success":true,"data":{"schemes":["wb"]}}`。
   保留名（如内置 `skill`、`local`、`proc` 等 omp 内建 scheme）才会报 `Host URI scheme is reserved by OMP`。
 - `HostUriSchemeDefinition` 字段：`{scheme: string, description?: string, writable?: boolean, immutable?: boolean}`。同样 `set_host_uri_schemes` 是整体替换语义。
 - `read` 工具参数 schema（`get_state` 的 `dumpTools` 实测）：
   `{"type":"object","properties":{"path":{"type":"string","description":"Local path, internal URI, or URL; selectors inline."}},"required":["path"],"additionalProperties":false}`。
   **参数名是 `path`**，行范围选择器内联在 `path` 字符串里（如 `path: "file.ts:50-80"` / `:raw`），没有独立 `offset`/`limit` 参数。
-- 模型调用 `read` `{path:"wb://probe/doc"}` 时帧序列（`05-host-uri.jsonl`）：
-  1. `tool_execution_start`（seq 19，`toolCallId:"call_mock_8_0"`, `toolName:"read"`, `args:{path:"wb://probe/doc"}`）
+- 模型调用 `read` `{path:"workstation://probe/doc"}` 时帧序列（`05-host-uri.jsonl`）：
+  1. `tool_execution_start`（seq 19，`toolCallId:"call_mock_8_0"`, `toolName:"read"`, `args:{path:"workstation://probe/doc"}`）
   2. **`host_uri_request`**（seq 20，紧随 `tool_execution_start`）：
-     `{"type":"host_uri_request","id":"16066122d2c94434","operation":"read","url":"wb://probe/doc"}`
+     `{"type":"host_uri_request","id":"16066122d2c94434","operation":"read","url":"workstation://probe/doc"}`
      - 注意：**`host_uri_request` 没有 `toolCallId` 字段**！只有 bridge 级 `id`，host 侧只能按 `id` 关联（不像 `host_tool_call` 同时有 `id` 和 `toolCallId`）。
-     - `operation` 枚举 `'read' | 'write'`；`operation === 'write'` 时携带 `content: string` 字段（host 可据此把 `write` 工具写到 `wb://...` 也路由给 `readUri`/bridge 写接口或拒绝，注意当前 `HostToolBridge` 接口定义只有 `readUri(url, ctx)`——只读 scheme 配 `writable:false` 时模型对 `wb://` 调写工具应由 host 回 `isError:true` 错误结果兜底）。
+     - `operation` 枚举 `'read' | 'write'`；`operation === 'write'` 时携带 `content: string` 字段（host 可据此把 `write` 工具写到 `workstation://...` 也路由给 `readUri`/bridge 写接口或拒绝，注意当前 `HostToolBridge` 接口定义只有 `readUri(url, ctx)`——只读 scheme 配 `writable:false` 时模型对 `workstation://` 调写工具应由 host 回 `isError:true` 错误结果兜底）。
   3. Host 回复（host → omp）：
-     `{"type":"host_uri_result","id":"16066122d2c94434","content":"# WB Probe Doc\nContext supplied by workbench host URI bridge.","contentType":"text/markdown"}`
+     `{"type":"host_uri_result","id":"16066122d2c94434","content":"# WS Probe Doc\nContext supplied by workstation host URI bridge.","contentType":"text/markdown"}`
      - `HostUriResult` 完整字段：`type:'host_uri_result'`、`id`（= `host_uri_request.id`）、`content?`（成功 read 必填）、`contentType?`（**枚举仅限 `'text/markdown' | 'application/json' | 'text/plain'` 三个值**——不要传 `'text/html'`、`'text/plain; charset=utf-8'` 或其它 MIME，会被 omp arktype schema 拒绝！）、`notes?: string[]`、`immutable?: boolean`、`isError?: boolean`、`error?: string`（失败时 `{type:'host_uri_result', id, isError:true, error:'...'}`，`content` 可省略）。
   4. omp 发出 `tool_execution_end`：`isError:false`，`result.content[0].text` 即返回的 markdown 正文，`result.details` 含 `{contentType:"text/markdown", totalLines:2, ...}`（omp read 工具把 host 文本当作资源内容包装了一层 details），随后进入下一模型 turn 直至 `prompt_result(sessionSettled:true)` + `session_settled`。
 
@@ -228,9 +228,9 @@
    - `--mode rpc` 在启动建 session 时设 `hasUI: false`（`hasUI: p || s === "rpc-ui"`，`p` 是交互式 TUI），`AskTool.createIf` 要求 `(canPromptUser ?? hasUI) || advertiseHeadlessAsk`，三者皆假 → `ask` 工具不创建！
    - 实测 `--mode rpc --tools read,bash,edit,write,glob,grep,ask` **直接启动失败退出**，stderr 输出：`Error: Built-in tool unavailable in this session: ask.`（stdout 连 `ready` 都不发）——`OmpRpcClient` 的启动错误诊断必须把 stderr tail 抛给上层（`ModelRestore`/launch 错误），不能傻等 `ready` 超时。
    - 要让模型能直接调内置 `ask` 工具，必须 **`--mode rpc-ui`**（`hasUI:true`；且 `runRpcMode` 仍通过 `setToolUIContext(oe, true)` 把 session 的 tool UI context 设为 `RpcExtensionUIContext`，因此依然发 `extension_ui_request` 到 stdout，**不会弹 TUI**）并且 **`ask` 的 `loadMode` 是 `'discoverable'`**，默认不在顶层激活工具列表里（`get_state.dumpTools` 默认只有 `read,bash,edit,eval,glob,grep,task,wait,todo,web_search,write` 等），需 `--tools` 显式列入或经工具发现机制挂载。
-   - **架构建议（给 `M0-OMP-03` 与 `AgentDriver`）**：Workbench 主力 `OmpRpcDriver` 按卡片要求**不传 `--tools`、保持 `--mode rpc`**。因此：
-     - 模型向用户提问的 Workbench 原生路径**优先用 host tool**（通过 `set_host_tools` 注册 Workbench 自有 `ask_user`/交互工具，回调 `HostToolBridge.call` → 上层 `gate.resolve` / UI gate，零依赖 `ask` 内建工具是否存在）；
-     - 同时 `driver` **必须通用处理** `extension_ui_request` 的 `method:'ask'`（扩展触发）、`method:'form'`（若有任何来源触发 form）和 `method:'select'`（审批/选择），按 `id` 回对应 envelope，未知需回包的方法回 `cancelled:true` 防挂死。这样无论 Workbench 是否启用 `rpc-ui` 或扩展，都不会卡死。
+   - **架构建议（给 `M0-OMP-03` 与 `AgentDriver`）**：Workstation 主力 `OmpRpcDriver` 按卡片要求**不传 `--tools`、保持 `--mode rpc`**。因此：
+     - 模型向用户提问的 Workstation 原生路径**优先用 host tool**（通过 `set_host_tools` 注册 Workstation 自有 `ask_user`/交互工具，回调 `HostToolBridge.call` → 上层 `gate.resolve` / UI gate，零依赖 `ask` 内建工具是否存在）；
+     - 同时 `driver` **必须通用处理** `extension_ui_request` 的 `method:'ask'`（扩展触发）、`method:'form'`（若有任何来源触发 form）和 `method:'select'`（审批/选择），按 `id` 回对应 envelope，未知需回包的方法回 `cancelled:true` 防挂死。这样无论 Workstation 是否启用 `rpc-ui` 或扩展，都不会卡死。
 
 ### 8.2 `method:"ask"` 真实帧与回复（场景⑥ Part A 实录，扩展 `ui.askDialog`）
 
@@ -253,7 +253,7 @@ omp → host：
     - `customInput?: string` 可选自由文本补充。
   - 扩展侧拿到的解析结果是 `{kind:"submit", results:[{id, question, options:[...labels], multi, selectedOptions:[...], ...}]}`（若 dialog 超时 `timedOut` 则走推荐/默认选项结果）。本次扩展收到结果后发了 `notify` 帧（内容含 `askDialog result: {"kind":"submit","results":[...,"selectedOptions":["Chocolate"]}]}`），证明回包被精确消费。
 - **回复超时与信封顺序**：`set_ask_dialog` 开启后 `method:"ask"` 请求的 `timeout` 字段是**毫秒**（原样回显扩展传入的 `timeout:30000`）；omp 内部计时器超时会向 host 发 `method:"cancel"`（`targetId` = 原请求 `id`）并按默认答案 resolve，同时清理 `pendingRequests`。
-- **注意 `prompt` 的 `response` 与 slash command 内 UI 帧的相对顺序**：本次 `p_ask_ext`（`message:"/wb-ask-probe"`）先收到了 `extension_ui_request` `method:"ask"`（seq 9，`t=1221ms`），**随后**才收到 `response:prompt`（seq 10，`t=1221ms`）——说明 omp 在 prompt 准入/分发 slash command 的过程中就可能先产生事件帧再 flush `prompt` 的 `response`！**driver 的 `client.request` 绝不能假设“先发出去的命令一定先收到它的 response，期间只会收到旧响应”，命令 `response` 匹配必须完全按 `id` 解耦（`client.ts` 的 pending map 用 `id` 索引，stdout 循环按 `type==='response'` + `id` 查表 resolve，其余帧一律走事件分发器，不能按到达顺序 FIFO 队列阻塞等待）**。
+- **注意 `prompt` 的 `response` 与 slash command 内 UI 帧的相对顺序**：本次 `p_ask_ext`（`message:"/workstation-ask-probe"`）先收到了 `extension_ui_request` `method:"ask"`（seq 9，`t=1221ms`），**随后**才收到 `response:prompt`（seq 10，`t=1221ms`）——说明 omp 在 prompt 准入/分发 slash command 的过程中就可能先产生事件帧再 flush `prompt` 的 `response`！**driver 的 `client.request` 绝不能假设“先发出去的命令一定先收到它的 response，期间只会收到旧响应”，命令 `response` 匹配必须完全按 `id` 解耦（`client.ts` 的 pending map 用 `id` 索引，stdout 循环按 `type==='response'` + `id` 查表 resolve，其余帧一律走事件分发器，不能按到达顺序 FIFO 队列阻塞等待）**。
 
 ### 8.3 `method:"form"` 真实帧与回复（场景⑥ Part B 实录，内置 `ask` 工具在 `rpc-ui`）
 
@@ -297,8 +297,8 @@ omp → host（bash 审批原文，seq 18）：
   - **`value` 必须等于 `options` 数组中某个字符串元素的原文**（`Ce`/`parseValueDialogResponse` 直接返回 `e.value`，内层调用再映射到 `optionId`：`"Approve"` → allow_once，`"Approve bash for this session"` → allow_always（写入内存缓存表），`"Deny"` → reject_once）。
   - 实测 `"Approve"` 后：bash 真实执行 `echo hello-approval`，`tool_execution_end` `isError:false`、`result.content[0].text === "hello-approval\n"`，随后模型收尾 `prompt_result(status:"completed", sessionSettled:true)` + `session_settled`。
   - 实测回 `"Deny"` 后：`tool_execution_end` `isError:true`、`result.content[0].text === "Tool call denied by user: bash"`，omp **不会终止整个 run**，而是把拒绝作为 tool result 交回模型，模型回复 `"Understood, the command was denied."` 后正常 `prompt_result(status:"completed", sessionSettled:true)` + `session_settled`。
-- 与 Workbench `PolicyEngine` 的协同建议（供 `M0-OMP-03` / `policy-hook-server` 参考）：
-  - 若 overlay 保持 `approvalMode: 'yolo'` 而只靠 Workbench PolicyEngine 在 host tool 层拦截，内建 `bash`/`edit` 不会弹 select；若要统一用 omp 的权限确认通道把内建工具也收口到 Workbench `PolicyEngine`/`gate`，可设 `tools.approvalMode: 'always-ask'`，由 driver 把 `approval:true` 的 `select` 转成 canonical 权限请求交给 Workbench `PolicyEngine`（低风险直接回 `value:"Approve"` 或按用户 gate 决定回 `"Approve"` / `"Deny"`），避免双重人审弹窗。若直接把 `approvalMode` 设成非 `always-ask` 又没人回 select，工具会一直挂起到 `abort`。
+- 与 Workstation `PolicyEngine` 的协同建议（供 `M0-OMP-03` / `policy-hook-server` 参考）：
+  - 若 overlay 保持 `approvalMode: 'yolo'` 而只靠 Workstation PolicyEngine 在 host tool 层拦截，内建 `bash`/`edit` 不会弹 select；若要统一用 omp 的权限确认通道把内建工具也收口到 Workstation `PolicyEngine`/`gate`，可设 `tools.approvalMode: 'always-ask'`，由 driver 把 `approval:true` 的 `select` 转成 canonical 权限请求交给 Workstation `PolicyEngine`（低风险直接回 `value:"Approve"` 或按用户 gate 决定回 `"Approve"` / `"Deny"`），避免双重人审弹窗。若直接把 `approvalMode` 设成非 `always-ask` 又没人回 select，工具会一直挂起到 `abort`。
 
 ### 8.5 其它 `extension_ui_request` method 的回复契约与“哪些必须回包”（防内存/协程泄漏的关键）
 
@@ -365,19 +365,19 @@ omp → host（bash 审批原文，seq 18）：
    - 累加 `receivedBytes += buf.byteLength`，若 `receivedBytes > byteLength` 抛错；`nextIndex++`。
    - 当 `nextIndex < count` 返回 `undefined`（继续等下一片）；当 `nextIndex === count`：要求 `receivedBytes === byteLength`，用 `new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks))` 严格 UTF-8 解码后 `JSON.parse`，结果必须是对象，清空 `this.#e` 并返回重组后的完整帧。
 4. 错误恢复策略：重组器一旦抛错进入错误态后，应立即 reset 当前分块缓存并终止该绑定/连接读取（或按 `client-recovery` 设计把连接标记 broken 并拒绝后续流——因为无法安全重新对齐字节流边界）。同时加 **60s 未完成 chunk 超时清理**（`CHUNK_SEQUENCE_TIMEOUT_MS = 60_000`，防对端发半组后静默挂死造成内存驻留）。
-5. **发送方向（host → omp）**：`OmpRpcClient` 按 `M0-OMP-02` 契约**不主动发 `rpc_chunk`**——发送前检查 `Buffer.byteLength(serializedLine, 'utf8') < maxFrameBytes`（严格 `<`），超过直接抛 `FRAME_TOO_LARGE`，提示调用方改走 artifact 引用或 `wb://` URI 分页/分段读取，**绝不把超大文件 base64 塞进单条 prompt 或 tool result**。（即使 v2 下 omp 入站解码器 `WWt` 理论上支持收 `rpc_chunk`，单帧 `< 1 MiB` 的纪律更简单、更稳，也避免超大 tool result 撑爆模型上下文。）
+5. **发送方向（host → omp）**：`OmpRpcClient` 按 `M0-OMP-02` 契约**不主动发 `rpc_chunk`**——发送前检查 `Buffer.byteLength(serializedLine, 'utf8') < maxFrameBytes`（严格 `<`），超过直接抛 `FRAME_TOO_LARGE`，提示调用方改走 artifact 引用或 `workstation://` URI 分页/分段读取，**绝不把超大文件 base64 塞进单条 prompt 或 tool result**。（即使 v2 下 omp 入站解码器 `WWt` 理论上支持收 `rpc_chunk`，单帧 `< 1 MiB` 的纪律更简单、更稳，也避免超大 tool result 撑爆模型上下文。）
 
 ## 10. 其他对 `OmpRpcDriver` / `OmpRpcClient` 直接有用的实测细节
 
 1. **`get_state` 返回 `data` 字段实测**：`model`（`{id, name, api, provider, baseUrl, reasoning, input, inputConfig, ...}`）、`thinkingLevels`、`isStreaming`、`isCompacting`、`steeringMode`、`followUpMode`、`interruptMode`、`sessionId`、`sessionFile`（`--no-session` 时为 undefined/空）、`autoCompactionEnabled`、`queuedMessageCount`、`hasPendingAsyncWork`（= `session.wakeSources !== undefined`，布尔值，反映是否有后台 job/子 agent/排队消息还能唤醒 session）、**`isSettled`**（与 `session_settled` 同一谓词）、`queuedMessages`（`{steering:[], followUp:[], liveSteered:0}`）、`messageCount`、`systemPrompt`（string[]）、`dumpTools`（**数组** `ToolDescriptor[]`，每项 `{name, description, parameters}`——probe 早期打印空是脚本少写了 `.data` 层，实际就是数组）、`contextUsage` 等。崩溃恢复核对 pending 异步与 idle 状态可直接用 `get_state` 的 `isSettled` 与 `hasPendingAsyncWork`。
 2. **`get_session_stats` 返回 `data`**：`{sessionId, userMessages, assistantMessages, toolCalls, toolResults, totalMessages, tokens:{input, output, reasoning, cacheRead, cacheWrite, total}, cost: <number, USD>, premiumRequests, contextUsage}`。成本读取用数值 **`data.cost`**（本机 mock `cost` 全 0 时实测 `data.cost === 0`，`tokens.input/output` 也因 `costZero` 模型配置全 0 或按 token 计数——tokens 字段在 `models.yml` 配 `cost` 为 0 时 token 计数为 0 是 omp 行为，记录成本以 `data.cost` 为准）。
 3. **`set_host_tools` / `set_host_uri_schemes` 均为替换式命令**：每次增量增删工具/ scheme 要传全量列表；`OmpRpcDriver.configure` 串行队列里应重算全量再发。
-4. **`--no-session` vs `--session-id` 选择**：本 spike 用 `--no-session` 隔离沙箱；Workbench 生产 driver 若需崩溃恢复（`M0-OMP-03` 提到 `--session-id` 与 `--resume`），应省略 `--no-session`，使用 `--session-dir <workbench state 下的会话目录> --session-id <小写UUID>`（`sessionId` 在 omp 内部是小写 UUID 字符串，schema `open_session` 明确“a lowercase UUID”）。`--resume <file>` 与 `--session-id` 二选一由 `launch.ts` 保证。
+4. **`--no-session` vs `--session-id` 选择**：本 spike 用 `--no-session` 隔离沙箱；Workstation 生产 driver 若需崩溃恢复（`M0-OMP-03` 提到 `--session-id` 与 `--resume`），应省略 `--no-session`，使用 `--session-dir <workstation state 下的会话目录> --session-id <小写UUID>`（`sessionId` 在 omp 内部是小写 UUID 字符串，schema `open_session` 明确“a lowercase UUID”）。`--resume <file>` 与 `--session-id` 二选一由 `launch.ts` 保证。
 5. **环境变量清理**：`PI_CODING_AGENT_DIR` / `OMP_AGENT_DIR` 会改变 agent 目录解析，`PI_*` 变量可能覆盖 overlay 设置；`launch.ts` 构造子进程 env 时应以干净白名单为基础（或剔除 `PI_` 前缀中属于设置覆盖的键），只显式注入需要的 `HOME`/`PI_CODING_AGENT_DIR` 与 `GIT_TERMINAL_PROMPT=0`。
 
 ## 11. 与早期方案/直觉假设的差异对照表（主方案偏差记录）
 
-> 按 `M0-OMP-01` 文件所有权白名单，本表落在本 spike 文档中作为后续 driver 的权威依据，不越界修改 `docs/architecture/workbench-architecture.md`。对应主架构 omp 适配小节落地实现时请以下表“实测结论”为准。
+> 按 `M0-OMP-01` 文件所有权白名单，本表落在本 spike 文档中作为后续 driver 的权威依据，不越界修改 `docs/architecture/workstation-architecture.md`。对应主架构 omp 适配小节落地实现时请以下表“实测结论”为准。
 
 | 主题 | 早期直觉 / 文档易误解点 | 19.8.15 实测与内嵌 schema 事实 | 影响的代码位置 |
 | --- | --- | --- | --- |
@@ -388,12 +388,12 @@ omp → host（bash 审批原文，seq 18）：
 | `rpc_chunk` 触发条件 | 以为任何模式 >1MiB 都发 chunk | **仅 v2**！未 `negotiate_protocol(2)` 前 >1MiB 走字段截断（内容被省略号截掉）或 `rpc_frame_error`；v2 后行字节数+1 > `1048576` 才分块，`byteLength` 合法域 `[1048576, 67108864]`，每片原始字节 ≤ `262144`，`count ∈ [2,256]` | `client.ts` 必须先握手 v2；`chunks.ts` 严格校验 `byteLength >= eT` |
 | `host_tool_call` 的 id | 容易把 `id` 与 `toolCallId` 混用或只记一个 | 同时有 `id`（bridge 调用 id）与 `toolCallId`（模型工具调用 id）；`host_tool_result`/`host_tool_update` 的 `id` 对应 **`host_tool_call.id`**；`host_tool_cancel.targetId` 也对应 **`host_tool_call.id`**；且 `host_tool_call` 先于 `tool_execution_start` 到达 | `host-calls.ts`、`event-map.ts` |
 | `host_tool_cancel` 后续 | 以为 host 必须回一个 result 才结束 | omp 收到 abort 发出 `host_tool_cancel` 后**自己合成** `tool_execution_end`（`isError:true`）并在 ~24ms 内走完 `prompt_result(status:"aborted", sessionSettled:true)` + `session_settled` | `host-calls.ts`（取消即清理本地 pending，无需补 result） |
-| `host_uri_request` 字段 | 以为带 `toolCallId`、`contentType` 枚举任意 | **无 `toolCallId`**（只有 `id`, `operation:'read'\|'write'`, `url`, `content?`）；回包 `contentType` **仅限 `'text/markdown' \| 'application/json' \| 'text/plain'`**；`wb` scheme 非保留可直接注册 | `host-calls.ts`、`overlay.ts` / 静态配置 |
+| `host_uri_request` 字段 | 以为带 `toolCallId`、`contentType` 枚举任意 | **无 `toolCallId`**（只有 `id`, `operation:'read'\|'write'`, `url`, `content?`）；回包 `contentType` **仅限 `'text/markdown' \| 'application/json' \| 'text/plain'`**；`workstation` scheme 非保留可直接注册 | `host-calls.ts`、`overlay.ts` / 静态配置 |
 | `set_ask_dialog` 与 `ask` | 以为 `set_ask_dialog` 后模型可调用 `ask` 工具并发 `method:"ask"` | **`set_ask_dialog` 只控制扩展 `ui.askDialog`（`method:'ask'`）**；内置 `ask` 工具走 **`method:'form'`（`html`）** 且不需 `set_ask_dialog`，但在 `--mode rpc` 下因 `hasUI:false` **根本不创建**（`--tools` 强加会直接退出报错）；`method:'ask'` 回复 `{answers:[{id, selectedOptions:[label...]}]}`，`method:'form'` 回复 `{data:{[name]: value}}` | `launch.ts`、`host-calls.ts` / `driver.ts`（优先用 host tool 承载 `ask_user`，同时兼容 `ask`/`form`/`select`） |
 | 权限审批请求与选项 | 以为 `confirm` 布尔值回 `value` 或审批选项是对象 | 审批是 **`method:'select'`, `approval:true`, `options:string[]`**（`["Approve","Approve bash for this session","Deny"]`），回 **`{value: "<option原文>"}`**（`confirm` method 才回 `{confirmed:boolean}`）；Deny 后工具 `isError:true` 但 `prompt_result.status` 仍为 `'completed'` | `policy` 桥接 / `event-map.ts` |
 | UI method 回包范围 | 容易对所有 `extension_ui_request` 都回 `response` | 只有 `select`/`confirm`/`input`/`editor`/`ask`/`form` 六种需要回包；`notify`/`setStatus`/`setWidget`/`setTitle`/`set_editor_text`/`open_url`/`cancel` 是单向通知（对它们回包虽被安全忽略但属噪声；对 `cancel` 必须清理本地 pending `targetId`）。未知 method 回 `cancelled:true` 零副作用且防挂死 | `host-calls.ts` / `session.ts` |
 | 命令响应与事件交错 | 以为发 `prompt` 后先收到 `response:prompt` 才会收到本回合其它事件 | slash command 内的 `extension_ui_request` 实测**先于** `response:prompt` 到达；所有命令响应一律按 `id` 在 pending map 匹配，其它帧随时并行分发 | `client.ts` |
-| `--session-id` 与 `--no-session` | 计划 `--session-id` 同时 `--no-session` | 两者语义互斥（一个建持久 session 一个临时会话）；Workbench 生产 driver 应用 `--session-id <uuid>` + `--session-dir <state目录>`（去掉 `--no-session`）以支持恢复；本 spike 为沙箱隔离才用 `--no-session` | `launch.ts` |
+| `--session-id` 与 `--no-session` | 计划 `--session-id` 同时 `--no-session` | 两者语义互斥（一个建持久 session 一个临时会话）；Workstation 生产 driver 应用 `--session-id <uuid>` + `--session-dir <state目录>`（去掉 `--no-session`）以支持恢复；本 spike 为沙箱隔离才用 `--no-session` | `launch.ts` |
 
 ## 12. 复现命令
 
@@ -411,6 +411,6 @@ node scripts/spikes/capture-omp-rpc.mjs --self-test
 node scripts/spikes/capture-omp-rpc.mjs --execute-local-mock
 
 # 真实付费模型补录（默认拒绝；需显式 env 与便宜模型 endpoint，硬 --max-cost 0.5 / 累计 $2 熔断）
-# WB_RUN_LIVE_MODEL_TESTS=1 WB_LIVE_MODEL_BASE_URL=... WB_LIVE_MODEL_ID=... WB_LIVE_MODEL_API_KEY=... \
+# WORKSTATION_RUN_LIVE_MODEL_TESTS=1 WORKSTATION_LIVE_MODEL_BASE_URL=... WORKSTATION_LIVE_MODEL_ID=... WORKSTATION_LIVE_MODEL_API_KEY=... \
 #   node scripts/spikes/capture-omp-rpc.mjs --execute
 ```

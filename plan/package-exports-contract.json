@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "note": "Pre-declared public package.json exports subpaths derived from plan/tasks/*.json explicit files ownership (including .tsx and former /** packages now listed explicitly). Scaffold tasks (and per-package DMN tasks that own package.json) run sync-package-exports.mjs --only <pkgDir> to materialize these into that package only. clients/web is pure static browser JS with no TS public subpaths; plan/package-layers.json maps every package directory to its npm package name.",
   "packages": {
-    "apps/wb": {
+    "apps/workstation": {
       "subpaths": [
         "./bin",
         "./cli-kit",
@@ -10,7 +10,7 @@
         "./daemon-launch"
       ]
     },
-    "apps/workbench-runner": {
+    "apps/workstation-runner": {
       "subpaths": [
         "./config",
         "./dial",
@@ -18,7 +18,7 @@
         "./main"
       ]
     },
-    "apps/workbenchd": {
+    "apps/workstationd": {
       "subpaths": [
         "./adapters/ci-watch-port",
         "./adapters/gitlab-delivery-port",
