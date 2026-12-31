@@ -2903,7 +2903,14 @@ async fn handle_workstation_launch(
     for sp in
         crate::verify::extract_script_protected_paths(&req.verify_commands, Path::new(cwd_for_prot))
     {
-        if !req.protected_paths.contains(&sp) {
+        let already = req.protected_paths.iter().any(|existing| {
+            let mut norm = existing.as_str();
+            while let Some(rest) = norm.strip_prefix("./") {
+                norm = rest;
+            }
+            norm == sp
+        });
+        if !already {
             req.protected_paths.push(sp);
         }
     }
