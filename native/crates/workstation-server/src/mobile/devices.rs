@@ -102,6 +102,7 @@ pub async fn list_mobile_devices(
     store: &Store,
     platform: Option<&str>,
     tools: &MobileToolBins,
+    include_tool_paths: bool,
 ) -> Value {
     let mut items = Vec::new();
     if platform.map(|p| p != "android").unwrap_or(true) {
@@ -127,9 +128,19 @@ pub async fn list_mobile_devices(
             it["leaseState"] = json!("free");
         }
     }
-    json!({ "devices": items, "tools": {
-        "baguette": tools.baguette_bin(), "adb": tools.adb_bin(), "xcrun": tools.xcrun_bin(), "emulator": emulator_bin()
-    }})
+    let mut resp = json!({ "devices": items });
+    if include_tool_paths && let Some(obj) = resp.as_object_mut() {
+        obj.insert(
+            "tools".into(),
+            json!({
+                "baguette": tools.baguette_bin(),
+                "adb": tools.adb_bin(),
+                "xcrun": tools.xcrun_bin(),
+                "emulator": emulator_bin(),
+            }),
+        );
+    }
+    resp
 }
 
 fn lease_key_for(item: &Value) -> String {

@@ -434,14 +434,12 @@ impl RpcCapabilityModule for SystemCapability {
                             .map(|s| s.success())
                             .unwrap_or(false)
                     };
-                    Ok(json!({
-                        "ok": omp.is_ok() && git_ok, "checks": [
-                            { "name": "sqlite_wal", "ok": true },
-                            { "name": "git", "ok": git_ok },
-                            { "name": "omp_binary", "ok": omp.is_ok(), "path": omp.unwrap_or_default() },
-                            { "name": "socket", "ok": true, "path": state.config.socket_path }
-                        ]
-                    }))
+                    Ok(doctor_payload(
+                        omp.ok(),
+                        git_ok,
+                        &state.config.socket_path,
+                        auth.full,
+                    ))
                 }
 
                 "auth.createToken" | "auth.createInvite" => {
@@ -870,4 +868,73 @@ fn list_drivers_payload(state: &AppState, include_binary_path: bool) -> Value {
         })
         .collect();
     json!({ "drivers": drivers })
+}
+
+fn doctor_payload(
+    omp_path: Option<String>,
+    git_ok: bool,
+    socket_path: &Path,
+    include_paths: bool,
+) -> Value {
+    let omp_ok = omp_path.is_some();
+    let mut omp_check = json!({ "name": "omp_binary", "ok": omp_ok });
+    let mut socket_check = json!({ "name": "socket", "ok": true });
+    if include_paths {
+        if let Some(map) = omp_check.as_object_mut() {
+            map.insert("path".into(), json!(omp_path.unwrap_or_default()));
+        }
+        if let Some(map) = socket_check.as_object_mut() {
+            map.insert("path".into(), json!(socket_path));
+        }
+    }
+    json!({
+        "ok": omp_ok && git_ok,
+        "checks": [
+            { "name": "sqlite_wal", "ok": true },
+            { "name": "git", "ok": git_ok },
+            omp_check,
+            socket_check,
+        ]
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doctor_payload_gates_host_paths_on_include_paths() {
+        let sock = Path::new("/Users/alice/.workstation/daemon.sock");
+        let omp = Some("/Users/alice/bin/omp".to_string());
+
+        let local = doctor_payload(omp.clone(), true, sock, true);
+        assert_eq!(local["ok"], true);
+        let local_checks = local["checks"].as_array().unwrap();
+        assert_eq!(local_checks[2]["name"], "omp_binary");
+        assert_eq!(local_checks[2]["ok"], true);
+        assert_eq!(local_checks[2]["path"], "/Users/alice/bin/omp");
+        assert_eq!(local_checks[3]["name"], "socket");
+        assert_eq!(local_checks[3]["ok"], true);
+        assert_eq!(
+            local_checks[3]["path"],
+            "/Users/alice/.workstation/daemon.sock"
+        );
+
+        let remote = doctor_payload(omp, true, sock, false);
+        assert_eq!(remote["ok"], true);
+        let remote_checks = remote["checks"].as_array().unwrap();
+        assert_eq!(remote_checks[2]["name"], "omp_binary");
+        assert_eq!(remote_checks[2]["ok"], true);
+        assert!(remote_checks[2].get("path").is_none());
+        assert_eq!(remote_checks[3]["name"], "socket");
+        assert_eq!(remote_checks[3]["ok"], true);
+        assert!(remote_checks[3].get("path").is_none());
+        assert!(!remote.to_string().contains("/Users/alice"));
+
+        let remote_missing = doctor_payload(None, true, sock, false);
+        assert_eq!(remote_missing["ok"], false);
+        assert_eq!(remote_missing["checks"][2]["ok"], false);
+        assert!(remote_missing["checks"][2].get("path").is_none());
+        assert!(remote_missing["checks"][3].get("path").is_none());
+    }
 }
