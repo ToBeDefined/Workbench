@@ -46,3 +46,4 @@ workstation-log-digest = { path = "../log-digest" }
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }

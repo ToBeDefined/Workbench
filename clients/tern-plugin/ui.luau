@@ -40,10 +40,10 @@ local NAV_ITEMS = {
 	{ id = "pool", label = "工作区与池" },
 	{ id = "gates", label = "门禁列表", showGates = true },
 	{ id = "evidence", label = "验证证据" },
-	{ id = "mr", label = "合并请求" },
+	{ id = "mr", label = "合并请求", capability = "gitops" },
 }
 
-local deps = { shared = shared, viewsMr = viewsMr }
+local deps = { shared = shared, viewsMr = viewsMr, viewModel = viewModel }
 local prevState = nil
 local prevEmbedTokens = {}
 local lastMrSelection = { mrIid = nil, path = nil }
@@ -52,7 +52,7 @@ local function currentTab(model)
 	local tab = "overview"
 	if type(model) == "table" then
 		local raw = model.activeTab or model.selectedTab
-		if type(raw) == "string" and TAB_VIEWS[raw] ~= nil then
+		if type(raw) == "string" and TAB_VIEWS[raw] ~= nil and viewModel.isTabEnabled(model, raw) then
 			tab = raw
 		end
 	end
@@ -168,39 +168,41 @@ local function drawRail(rec, m, tab)
 	rec.text("workstation-rail-label", "工作台导航")
 
 	for _, item in ipairs(NAV_ITEMS) do
-		local key = "tab-" .. item.id
-		local cls = "workstation-nav-item"
-		local isActive = tab == item.id
-		if isActive then
-			cls = cls .. " is-active"
-		end
-		if item.isCta then
-			cls = cls .. " workstation-nav-cta"
-		end
-		rec.el(key, "workstation-rail", "button")
-		rec.attr(key, "type", "button")
-		rec.classes(key, cls)
-		rec.attr(key, "data-nav-tab", item.id)
-		if isActive then
-			rec.attr(key, "aria-current", "page")
-		end
-		rec.bind(key, "click")
+		if item.capability == nil or viewModel.hasCapability(m, item.capability) then
+			local key = "tab-" .. item.id
+			local cls = "workstation-nav-item"
+			local isActive = tab == item.id
+			if isActive then
+				cls = cls .. " is-active"
+			end
+			if item.isCta then
+				cls = cls .. " workstation-nav-cta"
+			end
+			rec.el(key, "workstation-rail", "button")
+			rec.attr(key, "type", "button")
+			rec.classes(key, cls)
+			rec.attr(key, "data-nav-tab", item.id)
+			if isActive then
+				rec.attr(key, "aria-current", "page")
+			end
+			rec.bind(key, "click")
 
-		rec.el(key .. "-label", key, "span")
-		rec.classes(key .. "-label", "workstation-nav-text")
-		rec.text(key .. "-label", item.label)
+			rec.el(key .. "-label", key, "span")
+			rec.classes(key .. "-label", "workstation-nav-text")
+			rec.text(key .. "-label", item.label)
 
-		if item.showGates then
-			local ck = key .. "-count"
-			rec.el(ck, key, "span")
-			rec.classes(ck, openGates > 0 and "workstation-nav-count" or "workstation-nav-count muted")
-			rec.text(ck, tostring(openGates))
-		end
-		if item.showAttention and attCount > 0 then
-			local ck = key .. "-att-count"
-			rec.el(ck, key, "span")
-			rec.classes(ck, "workstation-nav-count")
-			rec.text(ck, tostring(attCount))
+			if item.showGates then
+				local ck = key .. "-count"
+				rec.el(ck, key, "span")
+				rec.classes(ck, openGates > 0 and "workstation-nav-count" or "workstation-nav-count muted")
+				rec.text(ck, tostring(openGates))
+			end
+			if item.showAttention and attCount > 0 then
+				local ck = key .. "-att-count"
+				rec.el(ck, key, "span")
+				rec.classes(ck, "workstation-nav-count")
+				rec.text(ck, tostring(attCount))
+			end
 		end
 	end
 
