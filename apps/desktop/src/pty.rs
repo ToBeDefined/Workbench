@@ -65,7 +65,7 @@ impl PtySession {
             let closed = Arc::new(AtomicBool::new(false));
             let reader_closed = Arc::clone(&closed);
             std::thread::Builder::new()
-                .name("wb-pty-reader".into())
+                .name("workstation-pty-reader".into())
                 .spawn(move || {
                     let mut buf = [0u8; 16384];
                     while !reader_closed.load(Ordering::SeqCst) {

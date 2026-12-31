@@ -1,4 +1,4 @@
-// Real-data roadmap view driven by window.WB_PLAN_DATA (generated from plan/tasks/*.json).
+// Real-data roadmap view driven by window.WORKSTATION_PLAN_DATA (generated from plan/tasks/*.json).
 (function (root) {
   const esc = (s) =>
     String(s ?? '')
@@ -21,7 +21,7 @@
       this.scrollEl = opts.scrollEl;
       this.inspectorEl = opts.inspectorEl || null;
       this.state = { milestone: 'all', query: '', gateKind: 'all', onlyCritical: false, selectedId: null };
-      this.data = root.WB_PLAN_DATA;
+      this.data = root.WORKSTATION_PLAN_DATA;
       this.byId = {};
       for (const t of this.data.tasks) this.byId[t.id] = t;
       this._bind();
@@ -110,7 +110,7 @@
         .map((id, i) => {
           const t = this.byId[id];
           const sel = this.state.selectedId === id;
-          return `${i > 0 ? `<span style="color:var(--t4);display:flex;align-items:center">${root.WB_ICONS.svg('chevron-right', 'ico sm')}</span>` : ''}<button type="button" data-rm-act="select-task" data-id="${id}" class="mk-node-chip${sel ? ' sel' : ''}" style="min-width:126px;padding:6px 9px"><span class="mk-node-chip-n" style="font-size:12px">${id}</span><span class="mk-node-chip-s">${t.size} · ${t.wu} WU · ${esc(t.milestone)}</span></button>`;
+          return `${i > 0 ? `<span style="color:var(--t4);display:flex;align-items:center">${root.WORKSTATION_ICONS.svg('chevron-right', 'ico sm')}</span>` : ''}<button type="button" data-rm-act="select-task" data-id="${id}" class="mk-node-chip${sel ? ' sel' : ''}" style="min-width:126px;padding:6px 9px"><span class="mk-node-chip-n" style="font-size:12px">${id}</span><span class="mk-node-chip-s">${t.size} · ${t.wu} WU · ${esc(t.milestone)}</span></button>`;
         })
         .join('');
 
@@ -213,7 +213,7 @@
     renderSelectedDetail() {
       const t = this.byId[this.state.selectedId];
       if (!t) return '';
-      const M = root.WB_MK;
+      const M = root.WORKSTATION_MK;
       return M.card({
         title: `${t.id} · ${t.title}`,
         meta: `${t.size}（${t.wu} WU）· ${t.priority} · ${t.gateKind} · stream: ${t.stream}`,
@@ -236,5 +236,5 @@
     }
   }
 
-  root.WB_RoadmapView = RoadmapView;
+  root.WORKSTATION_RoadmapView = RoadmapView;
 })(globalThis);

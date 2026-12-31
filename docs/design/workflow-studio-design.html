@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Workbench · 工作流编排工坊（Workflow Studio）设计与交互稿</title>
+<title>Workstation · 工作流编排工坊（Workflow Studio）设计与交互稿</title>
 <style>
   :root {
     --bg: #10151C; --side: #161D27; --card: #1C2530; --card2: #253140; --well: #0B1017;
@@ -113,7 +113,7 @@
   <div class="brand">
     <div class="brand-mark">W</div>
     <div>
-      <h1>Workbench · 工作流编排工坊（Workflow Studio）</h1>
+      <h1>Workstation · 工作流编排工坊（Workflow Studio）</h1>
       <div class="sub">设计与交互稿 · 动态工作流复查修复 + 模板/版本/草稿持久化 + NSH 原生可视化画布 · 2026-12-31</div>
     </div>
     <span class="pill ok" style="margin-left:8px">✓ 已实现并通过真实验证</span>
@@ -193,13 +193,13 @@
         <text x="438" y="112" fill="#8292A9" font-size="11">序号守卫防旧响应覆盖 · 运行态 overlay 不碰本地拓扑</text>
 
         <rect x="820" y="22" width="360" height="110" rx="12" fill="#1C2530" stroke="#38BDF8"/>
-        <text x="838" y="48" fill="#7DD3FC" font-size="14" font-weight="700">RPC 边界 · wb-server server.rs</text>
+        <text x="838" y="48" fill="#7DD3FC" font-size="14" font-weight="700">RPC 边界 · workstation-server server.rs</text>
         <text x="838" y="72" fill="#B4C2D8" font-size="11.5">UDS / TLS WSS + Scope 权限（local:read / task:submit）</text>
-        <text x="838" y="92" fill="#8292A9" font-size="11">workflow.* 30+ RPC · workbench.launch 模板血缘</text>
+        <text x="838" y="92" fill="#8292A9" font-size="11">workflow.* 30+ RPC · workstation.launch 模板血缘</text>
         <text x="838" y="112" fill="#8292A9" font-size="11">薄适配层：参数解析 + scope 校验 + 调领域层</text>
 
         <rect x="20" y="176" width="360" height="112" rx="12" fill="#1C2530" stroke="#2E3B4C"/>
-        <text x="38" y="202" fill="#22C55E" font-size="13.5" font-weight="700">领域纯函数层（wb-server 纯 Rust）</text>
+        <text x="38" y="202" fill="#22C55E" font-size="13.5" font-weight="700">领域纯函数层（workstation-server 纯 Rust）</text>
         <text x="38" y="225" fill="#B4C2D8" font-size="11.5">workflow_edit.rs · workflow_validate.rs</text>
         <text x="38" y="246" fill="#8292A9" font-size="11">plan_graph_mutation / plan_apply_spec / diff</text>
         <text x="38" y="266" fill="#8292A9" font-size="11">validate_workflow_spec（context 显式注入零 I/O）</text>
@@ -369,7 +369,7 @@
             <rect x="20" y="105" width="230" height="46" rx="9" fill="#1C2530" stroke="#2E3B4C"/><text x="135" y="132" text-anchor="middle" fill="#EDF3FA">本地即时预检 + 服务端交叉预检</text>
             <rect x="310" y="105" width="230" height="46" rx="9" fill="#1C2530" stroke="#22C55E"/><text x="425" y="132" text-anchor="middle" fill="#22C55E">errors 为空才允许发布/运行</text>
             <rect x="310" y="192" width="230" height="50" rx="9" fill="#1C2530" stroke="#38BDF8"/><text x="425" y="212" text-anchor="middle" fill="#EDF3FA">publishTemplate（expectedHeadVersion）</text><text x="425" y="230" text-anchor="middle" fill="#8292A9" font-size="10">单事务 v+1 快照、清空草稿、裁剪 50 版</text>
-            <rect x="20" y="192" width="230" height="50" rx="9" fill="#1C2530" stroke="#38BDF8"/><text x="135" y="212" text-anchor="middle" fill="#EDF3FA">以此图新建任务 workbench.launch</text><text x="135" y="230" text-anchor="middle" fill="#8292A9" font-size="10">传 templateId/Version 或当前 workflowSpec</text>
+            <rect x="20" y="192" width="230" height="50" rx="9" fill="#1C2530" stroke="#38BDF8"/><text x="135" y="212" text-anchor="middle" fill="#EDF3FA">以此图新建任务 workstation.launch</text><text x="135" y="230" text-anchor="middle" fill="#8292A9" font-size="10">传 templateId/Version 或当前 workflowSpec</text>
             <rect x="135" y="292" width="290" height="48" rx="9" fill="#1C2530" stroke="#22C55E"/><text x="280" y="314" text-anchor="middle" fill="#22C55E">实例 graph_version=1 + 初始布局与血缘落库</text><text x="280" y="331" text-anchor="middle" fill="#8292A9" font-size="10">写 v1 GraphVersion 快照 + useCount+1 + {{goal}} 运行时插值</text>
             <path d="M250 43 L310 43" stroke="#7DD3FC" stroke-width="2"/><path d="M135 66 L135 105" stroke="#7DD3FC" stroke-width="2"/>
             <path d="M250 128 L310 128" stroke="#7DD3FC" stroke-width="2"/><path d="M425 151 L425 192" stroke="#22C55E" stroke-width="2"/>
@@ -412,7 +412,7 @@
           <tr><td>实例画布</td><td><code>workflow.getGraph</code> · <code>workflow.applySpec</code> · <code>workflow.mutate</code></td><td>读 <code>local:read</code> / 写 <code>task:submit</code></td><td><code>applySpec</code> 一次原子整图提交（bypass 展开、running 需 <code>cancelNodeIds</code>、locked 需 <code>forceLocked</code>、<code>start</code> 控制是否拉起）；no-op 不增版本号</td></tr>
           <tr><td>历史与回滚</td><td><code>workflow.history</code> · <code>workflow.getVersion</code> · <code>workflow.diff</code> · <code>workflow.rollback</code></td><td>读 <code>local:read</code> / 写 <code>task:submit</code></td><td>快照对比 <code>diffWithCurrent</code>；回滚生成新 <code>graph_version</code></td></tr>
           <tr><td>布局与预检</td><td><code>workflow.saveLayout</code> · <code>workflow.validate</code></td><td><code>task:submit</code> / <code>local:read</code></td><td><code>saveLayout</code> 不增 <code>graph_version</code>、不改 <code>tasks.updated_at</code>；<code>validate</code> 返回 errors/warnings/hints + stats + <code>detectedCommands</code></td></tr>
-          <tr><td>启动与 CLI</td><td><code>workbench.launch</code>（增 <code>templateId</code>/<code>templateVersion</code>/<code>workflowLayout</code>）<br/><code>wb workflow templates|template-get|template-create|template-publish|apply|validate|history|rollback</code></td><td><code>task:submit</code></td><td>优先显式 <code>workflowSpec</code>，其次模板发布版，最后默认双阶段；实例 <code>graph_version</code> 恒从 1 起并记录模板血缘与初始快照</td></tr>
+          <tr><td>启动与 CLI</td><td><code>workstation.launch</code>（增 <code>templateId</code>/<code>templateVersion</code>/<code>workflowLayout</code>）<br/><code>ws workflow templates|template-get|template-create|template-publish|apply|validate|history|rollback</code></td><td><code>task:submit</code></td><td>优先显式 <code>workflowSpec</code>，其次模板发布版，最后默认双阶段；实例 <code>graph_version</code> 恒从 1 起并记录模板血缘与初始快照</td></tr>
         </tbody>
       </table>
     </div>
@@ -800,7 +800,7 @@
   }
 
   // State for interactive widget.
-  const LS_KEY = "wb_workflow_studio_proto_v1";
+  const LS_KEY = "workstation_workflow_studio_proto_v1";
   let DB = freshDb();
   if (!SELFTEST) {
     try {
@@ -2040,7 +2040,7 @@
         : `SELFTEST_FAIL — ${failed} 条断言失败：` + results.filter(r => !r.ok).map(r => r.label).join("；");
       el.style.color = failed === 0 ? "var(--ok)" : "var(--bad)";
     }
-    document.title = failed === 0 ? "SELFTEST_PASS · Workbench Studio" : "SELFTEST_FAIL · Workbench Studio";
+    document.title = failed === 0 ? "SELFTEST_PASS · Workstation Studio" : "SELFTEST_FAIL · Workstation Studio";
   }
 
   // Boot interactive widget.

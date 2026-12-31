@@ -8,8 +8,8 @@
     "passed": true,
     "platform": "android",
     "screenshots": [
-      "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
-      "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png"
+      "/tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
+      "/tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png"
     ],
     "status": "passed",
     "steps": [
@@ -18,7 +18,7 @@
         "detail": "adb install 成功",
         "durationMs": 955,
         "index": 0,
-        "label": "/tmp/wb-livemob-RpUv12/and/app-debug-signed.apk",
+        "label": "/tmp/workstation-livemob-RpUv12/and/app-debug-signed.apk",
         "status": "passed"
       },
       {
@@ -26,49 +26,49 @@
         "detail": "应用已启动",
         "durationMs": 927,
         "index": 1,
-        "label": "com.workbench.andverify",
+        "label": "com.workstation.andverify",
         "status": "passed"
       },
       {
         "action": "assert_text",
-        "detail": "屏幕包含预期文本 'WB_ANDROID_READY'",
+        "detail": "屏幕包含预期文本 'WORKSTATION_ANDROID_READY'",
         "durationMs": 2309,
         "index": 0,
-        "label": "WB_ANDROID_READY",
+        "label": "WORKSTATION_ANDROID_READY",
         "status": "passed"
       },
       {
         "action": "screenshot",
-        "detail": "截图已保存: /tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
+        "detail": "截图已保存: /tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
         "durationMs": 336,
         "index": 1,
         "label": "android_initial",
-        "screenshotPath": "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
+        "screenshotPath": "/tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step02-android_initial.png",
         "status": "passed"
       },
       {
         "action": "tap_text",
-        "detail": "已点击文本 'WB_ANDROID_BTN' 中心坐标 (672,559)",
+        "detail": "已点击文本 'WORKSTATION_ANDROID_BTN' 中心坐标 (672,559)",
         "durationMs": 2560,
         "index": 2,
-        "label": "WB_ANDROID_BTN",
+        "label": "WORKSTATION_ANDROID_BTN",
         "status": "passed"
       },
       {
         "action": "assert_text",
-        "detail": "屏幕包含预期文本 'WB_ANDROID_TAPPED_OK'",
+        "detail": "屏幕包含预期文本 'WORKSTATION_ANDROID_TAPPED_OK'",
         "durationMs": 2041,
         "index": 3,
-        "label": "WB_ANDROID_TAPPED_OK",
+        "label": "WORKSTATION_ANDROID_TAPPED_OK",
         "status": "passed"
       },
       {
         "action": "screenshot",
-        "detail": "截图已保存: /tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png",
+        "detail": "截图已保存: /tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png",
         "durationMs": 170,
         "index": 4,
         "label": "android_after_tap",
-        "screenshotPath": "/tmp/wb-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png",
+        "screenshotPath": "/tmp/workstation-livemob-RpUv12/home/artifacts/adhoc_mvr_f17ddf/step05-android_after_tap.png",
         "status": "passed"
       }
     ],

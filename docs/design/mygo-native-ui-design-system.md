@@ -1,6 +1,6 @@
-# Workbench MyGo 原生桌面 UI 设计系统（零 WebView）
+# Workstation MyGo 原生桌面 UI 设计系统（零 WebView）
 
-> **【历史归档 · 已失效】** 本篇为早期 MyGo（Go）客户端阶段的设计稿；MyGo 已被纯 Rust NSH 客户端取代并删除。现行品牌、UI 与交互规范请以 **[`workbench-v2-design-system.md`](./workbench-v2-design-system.md)**、[`workbench-v2-ui-design.html`](./workbench-v2-ui-design.html)、[`workbench-v2-interactive.html`](./workbench-v2-interactive.html) 和 [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) 为准。
+> **【历史归档 · 已失效】** 本篇为早期 MyGo（Go）客户端阶段的设计稿；MyGo 已被纯 Rust NSH 客户端取代并删除。现行品牌、UI 与交互规范请以 **[`workstation-v2-design-system.md`](./workstation-v2-design-system.md)**、[`workstation-v2-ui-design.html`](./workstation-v2-ui-design.html)、[`workstation-v2-interactive.html`](./workstation-v2-interactive.html) 和 [`../screenshots/nsh/gallery.html`](../screenshots/nsh/gallery.html) 为准。
 
 > **2026-12-30 更新提示（重要）**：布局信息架构与主强调色已升级为**任务第一维度（Task-First）+ 墨蓝 `#0E131A` / 主蓝 `#3B7EF6` 色板**，现行规范与真实截图以 [`./task-first-ui-design.md`](./task-first-ui-design.md) 和 [`./ui-gallery.html`](./ui-gallery.html) 为准。本篇保留为早期「信号青绿 + 功能模块侧栏」版设计记录，其中全局 `ui.Theme` / `editor.Theme` / `DiffView` 尺寸与原生位图渲染等技术实践仍然有效。
 
@@ -53,7 +53,7 @@
 
 ```
 ┌──────────────────────┬───────────────────────────────────────────────────────────────┐
-│ ◆ Workbench          │ 页面标题                             [刷新] [Omni 快速发起]     │
+│ ◆ Workstation          │ 页面标题                             [刷新] [Omni 快速发起]     │
 │   个人 AI 研发现场   │ 一句功能说明（告诉用户这个页面能帮他做什么）                  │
 │──────────────────────┼───────────────────────────────────────────────────────────────┤
 │ 工作台               │                                                               │
@@ -79,7 +79,7 @@
 │ │ 本地 UDS         │ │                                                               │
 │ └──────────────────┘ │                                                               │
 └──────────────────────┴───────────────────────────────────────────────────────────────┘
-  Rust wb-server · MyGo 原生 GPU（零 WebView）                  实时操作反馈 Notice
+  Rust workstation-server · MyGo 原生 GPU（零 WebView）                  实时操作反馈 Notice
 ```
 
 - **单任务驾驶舱**：顶部任务摘要与主操作（`查看代码 Diff` 等）→ 4 阶段流水线步条（`理解与设计` / `代码实现` / `独立验证` / `交付`，真顺序节点 + 连接线）→ 子标签（`计划与假设` / `验收与移动证据` / `工作流与决策`）→ **底部常驻插话栏**（无论当前看哪个子标签都能直接发插话，支持自动排队 / 立即插话 / 打断重开三种仲裁模式）。

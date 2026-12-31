@@ -100,7 +100,7 @@ fn connection_card(st: Store) -> View {
                 .child(
                     k::text_field(
                         st.local_socket_input,
-                        "~/.workbench/wb.sock",
+                        "~/.workstation/workstation.sock",
                         "input-local-socket",
                         false,
                         34.0,

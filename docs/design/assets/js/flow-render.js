@@ -1,8 +1,8 @@
 // Interactive SVG flowchart renderer: pan/zoom, upstream/downstream highlight,
 // step-by-step scenario playback, standalone SVG export. Classic script for file://.
 (function (root) {
-  const G = () => root.WB_FLOW_GEOM;
-  const ICONS = () => root.WB_ICONS;
+  const G = () => root.WORKSTATION_FLOW_GEOM;
+  const ICONS = () => root.WORKSTATION_ICONS;
 
   function esc(s) {
     return String(s ?? '')
@@ -588,7 +588,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `workbench-flow-${this.flow.id}.svg`;
+      a.download = `workstation-flow-${this.flow.id}.svg`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -596,5 +596,5 @@
     }
   }
 
-  root.WB_FlowViewer = FlowViewer;
+  root.WORKSTATION_FlowViewer = FlowViewer;
 })(typeof window !== 'undefined' ? window : globalThis);

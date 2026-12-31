@@ -5,10 +5,10 @@ use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
-use workbench_desktop::rpc::{RpcError, RpcTransport};
-use workbench_desktop::state::Store;
-use workbench_desktop::theme;
-use workbench_desktop::views::shell::app_shell;
+use workstation_desktop::rpc::{RpcError, RpcTransport};
+use workstation_desktop::state::Store;
+use workstation_desktop::theme;
+use workstation_desktop::views::shell::app_shell;
 
 struct MockTransport;
 
@@ -24,7 +24,7 @@ impl RpcTransport for MockTransport {
             .unwrap()
             .push((method.to_string(), params));
         match method {
-            "workbench.overview" => Ok(json!({
+            "workstation.overview" => Ok(json!({
                 "attention": {"total": 1, "items": []},
                 "missions": [{
                     "id": "task_headless_1",
@@ -45,7 +45,7 @@ impl RpcTransport for MockTransport {
                 "openGates": [],
                 "stats": {"activeTasks": 1, "openGates": 1, "doneTasks": 0, "failedTasks": 0, "attentionCount": 1}
             })),
-            "workbench.mission" => Ok(json!({
+            "workstation.mission" => Ok(json!({
                 "task": {
                     "id": "task_headless_1",
                     "title": "无头驱动任务：支付幂等重构",
@@ -139,21 +139,21 @@ fn advance(app: &mut Headless, ms: u64) {
 fn headless_offline_shell_modal_and_sidebar() {
     unsafe {
         std::env::set_var(
-            "WORKBENCH_CORE_SOCKET",
+            "WORKSTATION_CORE_SOCKET",
             format!(
-                "/tmp/wb-nsh-offline-nonexistent-{}.sock",
+                "/tmp/workstation-nsh-offline-nonexistent-{}.sock",
                 std::process::id()
             ),
         );
     }
-    let mut config = EngineConfig::new(Root::of::<workbench_desktop::App>());
+    let mut config = EngineConfig::new(Root::of::<workstation_desktop::App>());
     config.viewport = Size::new(px(1440.0), px(900.0));
     config.clock = Clock::manual(SystemTime::now());
     let mut app = Headless::start(config).expect("start offline Headless");
     app.first_render().expect("first render");
     advance(&mut app, 300);
 
-    assert!(app.shows("Workbench"), "titlebar brand rendered");
+    assert!(app.shows("Workstation"), "titlebar brand rendered");
     app.press("id:btn-new-task")
         .expect("press sidebar new task");
     advance(&mut app, 400);

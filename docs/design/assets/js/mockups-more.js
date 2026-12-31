@@ -1,6 +1,6 @@
 // Additional mockups: TSP cockpit, Remote Web (mobile+desktop synced), omp native TSP, and MockHost.
 (function (root) {
-  const M = () => root.WB_MK;
+  const M = () => root.WORKSTATION_MK;
 
   // =====================================================================
   // Mockup 3: TSP Full-screen Workflow Cockpit (TS speaking TSP)
@@ -9,18 +9,18 @@
     { id: 'cn1', name: '需求契约', st: 'done', dur: '48s', th: 'a91f4c2', cost: '$0.21', attempts: 1, io: '输入：一句话任务\n输出：TaskSpec + 4 条验收标准 + protectedPaths', note: '验收契约 v1 已冻结，protectedPaths = Tests/FeedAcceptanceTests.swift' },
     { id: 'cn2', name: 'Plan DAG', st: 'done', dur: '31s', th: 'a91f4c2', cost: '$0.14', attempts: 1, io: '输入：验收契约 + 仓库索引\n输出：5 节点 Plan DAG', note: 'WorkUnit 拆分完成，UI 与数据层 WorkUnit 文件不相交可并行' },
     { id: 'cn3', name: 'Writer 实现', st: 'done', dur: '6m 12s', th: 'e6b2d91', cost: '$1.42', attempts: 2, io: '输入：Capsule v2（treeHash a91f4c2）\n输出：代码提交 + 本地单测通过', note: '第 1 次实现单测少 2 条断言失败，本地自修一次后通过，产生新 treeHash e6b2d91' },
-    { id: 'cn4', name: '双端模拟器验证', st: 'run', dur: '2m 40s', th: 'e6b2d91', cost: '$1.18', attempts: 2, io: '输入：buildArtifactSha + 2 个模拟器租约\n输出：VerificationEvidence (CAS)', note: 'iOS WB-iPhone-16 已 pass；Android wb_pixel_8 正在重跑下拉刷新手势断言' },
+    { id: 'cn4', name: '双端模拟器验证', st: 'run', dur: '2m 40s', th: 'e6b2d91', cost: '$1.18', attempts: 2, io: '输入：buildArtifactSha + 2 个模拟器租约\n输出：VerificationEvidence (CAS)', note: 'iOS Workstation-iPhone-16 已 pass；Android workstation_pixel_8 正在重跑下拉刷新手势断言' },
     { id: 'cn5', name: 'Draft MR 创建', st: 'wait', dur: '—', th: 'e6b2d91', cost: '$0.00', attempts: 0, io: '输入：验证证据包\n输出：Draft MR !482 + 验证报告', note: '等待验证门禁全过后执行；先查 open MR 保证幂等' },
     { id: 'cn6', name: 'CI 绿跟踪', st: 'wait', dur: '—', th: '—', cost: '$0.00', attempts: 0, io: '输入：MR headSha\n输出：ready_to_merge_report（停止）', note: '进入 waiting_ci 后挂起，不占用模型 turn，绝不自动 merge' },
   ];
 
-  globalThis.WB_MOCKUPS.push({
+  globalThis.WORKSTATION_MOCKUPS.push({
     id: 'tsp-cockpit',
     title: 'TSP 全屏工作流驾驶舱（官方 @stencil-hq/tern TSX 渲染）',
     shortTitle: 'TSP 工作流驾驶舱',
     group: 'mock',
     badge: 'TSX TSP 设计稿（R2）',
-    lead: '用 Tern 官方 TypeScript TSP SDK（@stencil-hq/tern 1.0.6，已实测 npm latest、零运行时依赖）编写 TSX 组件树，在 pane 中以 mode:"screen", font:"sans" 运行：所有卡片、stats、tabs、表格与 trace 都由 Tern 的 tern-surface 原生渲染，SDK 自动处理 key diff 与流式 append。可通过 wb pane open 或插件 Luau open-cockpit 拉起，天然支持 Tern remote 远程 pane。',
+    lead: '用 Tern 官方 TypeScript TSP SDK（@stencil-hq/tern 1.0.6，已实测 npm latest、零运行时依赖）编写 TSX 组件树，在 pane 中以 mode:"screen", font:"sans" 运行：所有卡片、stats、tabs、表格与 trace 都由 Tern 的 tern-surface 原生渲染，SDK 自动处理 key diff 与流式 append。可通过 ws pane open 或插件 Luau open-cockpit 拉起，天然支持 Tern remote 远程 pane。',
     badges: ['官方 @stencil-hq/tern TSX', 'TSX 编写 · 零 Rust 代码', '原生组件 diff 不闪屏'],
     nativeWidth: 1280,
     nativeHeight: 800,
@@ -124,7 +124,7 @@
           icon: 'activity',
           body: `<div class="mk-steps">
             <div class="mk-step done"><span class="mk-muted mk-tabular">14:32:08</span><span>worktree.treehash.computed</span><span class="mk-muted mk-tabular">e6b2d91</span></div>
-            <div class="mk-step done"><span class="mk-muted mk-tabular">14:32:11</span><span>device.lease.acquired</span><span class="mk-muted">WB-iPhone-16 · token 3</span></div>
+            <div class="mk-step done"><span class="mk-muted mk-tabular">14:32:11</span><span>device.lease.acquired</span><span class="mk-muted">Workstation-iPhone-16 · token 3</span></div>
             <div class="mk-step done"><span class="mk-muted mk-tabular">14:33:40</span><span>evidence.recorded</span><span class="mk-tone-ok">iOS pass · treeHash 匹配</span></div>
             <div class="mk-step active"><span class="mk-muted mk-tabular">14:34:02</span><span>ui.action.dispatched</span><span class="mk-tone-accent">Android pull-refresh · 断言中</span></div>
           </div>`,
@@ -150,7 +150,7 @@
           body: W.kv([
             ['protectedPaths', W.html(W.soft('Tests/FeedAcceptanceTests.swift', 'warn'))],
             ['验收门禁', 'anti-cheat 扫描 diff 未触碰受保护测试文件'],
-            ['交付策略', '推送到 wb/<slug> 分支后创建 Draft MR'],
+            ['交付策略', '推送到 workstation/<slug> 分支后创建 Draft MR'],
           ], '104px'),
         });
       } else {
@@ -164,7 +164,7 @@
               ['14:31:50', 'acceptance.frozen', '验收契约 v1 冻结 · 4 条标准 · 1 条 protectedPath', 'accent'],
               ['14:37:54', 'evidence.stale_marked', '旧证据（treeHash a91f4c2）因代码变更标 stale', 'warning'],
               ['14:38:12', 'driver.switched', 'Reviewer 子代理用只读 ACP 打开 · 主 Writer 仍归 omp', 'accent'],
-              ['14:41:20', 'device.quarantined', 'wb_pixel_8 健康探测超时进入 quarantine → 自动换机', 'warning'],
+              ['14:41:20', 'device.quarantined', 'workstation_pixel_8 健康探测超时进入 quarantine → 自动换机', 'warning'],
               ['14:41:55', 'lease.acquired', '新模拟器租约获取成功 · fencingToken=2', 'success'],
             ]
               .map((e) => `<div class="mk-step done"><span class="mk-muted mk-tabular" style="width:64px;flex:none">${e[0]}</span><span style="min-width:190px;flex:none">${W.badge(e[1], e[3])}</span><span>${W.esc(e[2])}</span></div>`)
@@ -174,20 +174,20 @@
       }
 
       return `<div class="mk-cockpit sf-region sf-sans" data-mock-root="tsp-cockpit">
-        <div class="mk-pane-head" style="height:38px">${M().ico('terminal', 'ico sm')}<span class="ttl">Workflow Cockpit</span><span class="mk-muted">role: workbench.cockpit · mode: screen · font: sans</span><span class="sp"></span>${W.badge(state.paused ? 'state=idle' : 'state=working', state.paused ? 'neutral' : 'pending')}<span class="mk-muted">closable: true</span></div>
+        <div class="mk-pane-head" style="height:38px">${M().ico('terminal', 'ico sm')}<span class="ttl">Workflow Cockpit</span><span class="mk-muted">role: workstation.cockpit · mode: screen · font: sans</span><span class="sp"></span>${W.badge(state.paused ? 'state=idle' : 'state=working', state.paused ? 'neutral' : 'pending')}<span class="mk-muted">closable: true</span></div>
         <div class="mk-cockpit-main">
-          <div class="sf-row" style="justify-content:space-between"><div class="mk-mc-title" style="font-size:15px">Feed 下拉刷新与双端验证</div><span class="mk-muted" style="font-size:12px">worktree wb/feed-refresh · 键盘 [ / ] 切视图 · p 暂停</span></div>
+          <div class="sf-row" style="justify-content:space-between"><div class="mk-mc-title" style="font-size:15px">Feed 下拉刷新与双端验证</div><span class="mk-muted" style="font-size:12px">worktree workstation/feed-refresh · 键盘 [ / ] 切视图 · p 暂停</span></div>
           ${statsHtml}
           ${tabBar}
           ${body}
           <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:14px;align-items:start">
             ${W.card({
               title: '设备租约占用',
-              meta: 'DeviceBroker · 只含 ownedByWorkbench 实例',
+              meta: 'DeviceBroker · 只含 ownedByWorkstation 实例',
               icon: 'smartphone',
               body: W.kv([
-                ['WB-iPhone-16', W.html(M().badge('持有租约 · token 3', 'success'))],
-                ['wb_pixel_8', W.html(statuses[3] === 'done' ? M().badge('已释放', 'neutral') : M().badge('使用/重建中', 'pending'))],
+                ['Workstation-iPhone-16', W.html(M().badge('持有租约 · token 3', 'success'))],
+                ['workstation_pixel_8', W.html(statuses[3] === 'done' ? M().badge('已释放', 'neutral') : M().badge('使用/重建中', 'pending'))],
                 ['用户个人设备', W.html(M().badge('U0 保护 · 未触碰', 'neutral'))],
               ], '112px'),
             })}
@@ -220,8 +220,8 @@
       forcedDeny: false,
       toast: params.toast || '',
       gates: [
-        { id: 'wg1', title: '允许 push 任务分支到远端 origin', risk: 'high', riskText: '高风险 · 写外部系统', taskTitle: 'Feed 下拉刷新与骨架屏', desc: 'git push -u origin wb/feed-refresh-e6b2。仅允许 wb/* 前缀分支，非快进更新会被 Policy 拒绝。', timeout: '08:42', status: 'open', resolutionText: '' },
-        { id: 'wg2', title: '允许清理重建 wb_pixel_8 模拟器', risk: 'low', riskText: '低风险 · 仅自有池', taskTitle: 'Android 深链路由修复', desc: '已核验 ownedByWorkbench=true 且归属快照匹配。擦除后会重建干净实例。', timeout: '11:05', status: 'open', resolutionText: '' },
+        { id: 'wg1', title: '允许 push 任务分支到远端 origin', risk: 'high', riskText: '高风险 · 写外部系统', taskTitle: 'Feed 下拉刷新与骨架屏', desc: 'git push -u origin workstation/feed-refresh-e6b2。仅允许 workstation/* 前缀分支，非快进更新会被 Policy 拒绝。', timeout: '08:42', status: 'open', resolutionText: '' },
+        { id: 'wg2', title: '允许清理重建 workstation_pixel_8 模拟器', risk: 'low', riskText: '低风险 · 仅自有池', taskTitle: 'Android 深链路由修复', desc: '已核验 ownedByWorkstation=true 且归属快照匹配。擦除后会重建干净实例。', timeout: '11:05', status: 'open', resolutionText: '' },
       ],
       tasks: [
         { id: 't1', title: 'Feed 下拉刷新与骨架屏', th: 'e6b2d91', cost: '$1.86', st: 'CI 绿 · 待人工合并', stCls: 'ok', driver: 'omp · RPC', budgetPct: 9 },
@@ -426,7 +426,7 @@
     }
 
     return `<div class="mk-browser sf-region sf-sans">
-      <div class="mk-browser-bar">${W.ico('lock', 'ico sm mk-muted')}<div class="mk-url-bar">https://workbench.internal/${state.tab} <span class="mk-badge-soft ok" style="font-size:10px">无 token query · #t= 已抹除</span></div><span class="mk-muted" style="font-size:11.5px">桌面浏览器预览</span></div>
+      <div class="mk-browser-bar">${W.ico('lock', 'ico sm mk-muted')}<div class="mk-url-bar">https://workstation.internal/${state.tab} <span class="mk-badge-soft ok" style="font-size:10px">无 token query · #t= 已抹除</span></div><span class="mk-muted" style="font-size:11.5px">桌面浏览器预览</span></div>
       <div class="mk-web-desk-body">
         <aside class="mk-web-desk-side">
           <div class="mk-sb-sec"><span>远程审批工作台</span></div>
@@ -443,7 +443,7 @@
     </div>`;
   }
 
-  globalThis.WB_MOCKUPS.push({
+  globalThis.WORKSTATION_MOCKUPS.push({
     id: 'remote-web',
     title: '远程 Web 审批与任务端（手机 390×844 与桌面同步）',
     shortTitle: '远程 Web 审批端',
@@ -573,7 +573,7 @@
   // =====================================================================
   // Mockup 5: omp Native TSP Session + Rewind
   // =====================================================================
-  globalThis.WB_MOCKUPS.push({
+  globalThis.WORKSTATION_MOCKUPS.push({
     id: 'omp-native',
     title: 'omp 原生 TSP 会话与 checkpoint rewind 设计稿',
     shortTitle: 'omp 原生 TSP 会话',
@@ -667,7 +667,7 @@
   }
 }</div>
             </div></div></div>
-            <div class="sf-tool card"><div class="sf-tool-head"><span class="sf-tool-ic">${W.ico('terminal')}</span><div class="sf-tool-line"><span class="sf-tool-title">bash</span><span class="sf-tool-target command">xcodebuild test -scheme Feed -destination 'platform=iOS Simulator,name=WB-iPhone-16'</span></div><span class="sf-tool-meta">18.4s · exit 0</span></div><div class="sf-tool-body"><div class="mk-tool-out">Test Suite 'FeedRefreshTests' passed · 42 tests, 0 failures</div></div></div>
+            <div class="sf-tool card"><div class="sf-tool-head"><span class="sf-tool-ic">${W.ico('terminal')}</span><div class="sf-tool-line"><span class="sf-tool-title">bash</span><span class="sf-tool-target command">xcodebuild test -scheme Feed -destination 'platform=iOS Simulator,name=Workstation-iPhone-16'</span></div><span class="sf-tool-meta">18.4s · exit 0</span></div><div class="sf-tool-body"><div class="mk-tool-out">Test Suite 'FeedRefreshTests' passed · 42 tests, 0 failures</div></div></div>
             ${restoreLines}
             ${extraMsgs}
           </div>
@@ -786,10 +786,10 @@
 
     renderShell() {
       const d = this.def;
-      this.toolbarEl.innerHTML = `<div class="mk-toolbar">${d.renderToolbar ? d.renderToolbar(this.state) : ''}<span class="dl-tb-sep"></span><span class="lbl">缩放</span>${root.WB_MK.btn('适应视图', '__zoom-fit', { variant: this.fitWidth ? 'primary' : 'quiet' })}<button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-act="__zoom-out">−</button><span class="dl-zoom-label" data-zoom-label>100%</span><button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-act="__zoom-in">＋</button></div>`;
+      this.toolbarEl.innerHTML = `<div class="mk-toolbar">${d.renderToolbar ? d.renderToolbar(this.state) : ''}<span class="dl-tb-sep"></span><span class="lbl">缩放</span>${root.WORKSTATION_MK.btn('适应视图', '__zoom-fit', { variant: this.fitWidth ? 'primary' : 'quiet' })}<button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-act="__zoom-out">−</button><span class="dl-zoom-label" data-zoom-label>100%</span><button type="button" class="sf-button" data-size="sm" data-variant="quiet" data-act="__zoom-in">＋</button></div>`;
 
       this.notesEl.innerHTML = (d.notes || [])
-        .map((n) => `<div class="dl-notes-item"><span class="dl-notes-k">${root.WB_MK.esc(n[0])}</span><span>${root.WB_MK.esc(n[1])}</span></div>`)
+        .map((n) => `<div class="dl-notes-item"><span class="dl-notes-k">${root.WORKSTATION_MK.esc(n[0])}</span><span>${root.WORKSTATION_MK.esc(n[1])}</span></div>`)
         .join('');
       this.refresh();
     }
@@ -854,5 +854,5 @@
     }
   }
 
-  root.WB_MockHost = MockHost;
+  root.WORKSTATION_MockHost = MockHost;
 })(globalThis);

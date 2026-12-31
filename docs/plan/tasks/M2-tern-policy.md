@@ -18,22 +18,22 @@
 
 ## 波次 W0（本波次可并行任务数：4）
 
-### [M2-FAC-01] `@wb/acp-facade` 脚手架与面向 Tern 的 ACP stdio Server
+### [M2-FAC-01] `@workstation/acp-facade` 脚手架与面向 Tern 的 ACP stdio Server
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `contract` · 工作流 `acp-facade` · 里程碑内波次 `W0` · 全局最早波次 `W5`
-- **包**：`@wb/acp-facade`
+- **包**：`@workstation/acp-facade`
 - **依赖**：`M1-RTM-01`, `M0-PRO-01`, `M0-CON-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/acp-facade/package.json`, `packages/acp-facade/tsconfig.json`, `packages/acp-facade/src/stdio-server.ts`, `packages/acp-facade/src/server.ts`, `packages/acp-facade/src/caps.ts`, `packages/acp-facade/src/rpc-errors.ts`, `packages/acp-facade/test/server-init.test.ts`
 
-**目标与范围**：实现面向 Tern `tern-acpchat` 的 ACP v1 Agent 端（Facade 在 stdin/stdout 上扮演 Agent，在背后作为客户端调 Workbench Core）。
+**目标与范围**：实现面向 Tern `tern-acpchat` 的 ACP v1 Agent 端（Facade 在 stdin/stdout 上扮演 Agent，在背后作为客户端调 Workstation Core）。
 
 **Interface / 不变量**：
 - stdout 只输出合法 ACP JSON-RPC 消息，日志只写 stderr（ Facade 启动时绝不往 stdout 打印欢迎语，遵循 ACP stdio 规范）
-- `initialize` 响应：`protocolVersion: 1`，`loadSession:true`，`mcpCapabilities:{http:true,sse:false}`（或按支持实现），`sessionCapabilities:{list:{},resume:{},close:{}}`；**`fork` 仅在 feature flag `WB_FACADE_FORK=1` 时声明**直到 fork 集成测试通过；顶层 `_meta:{steering:{supported:true}}`（位置严格在 `InitializeResponse` 根 `_meta`）
+- `initialize` 响应：`protocolVersion: 1`，`loadSession:true`，`mcpCapabilities:{http:true,sse:false}`（或按支持实现），`sessionCapabilities:{list:{},resume:{},close:{}}`；**`fork` 仅在 feature flag `WORKSTATION_FACADE_FORK=1` 时声明**直到 fork 集成测试通过；顶层 `_meta:{steering:{supported:true}}`（位置严格在 `InitializeResponse` 根 `_meta`）
 - 支持 `sessionCapabilities.additionalDirectories` 仅在 Facade 完整实现 load/resume 透传后声明
 
 **实施步骤**：
-1. 使用官方 `@agentclientprotocol/sdk`（与 AcpV1Driver 同一 pin 版本，在 package.json 精确声明，package.json 由本任务预装 `@wb/protocol` 和 SDK）或受控 JSON-RPC 分发器实现 server
+1. 使用官方 `@agentclientprotocol/sdk`（与 AcpV1Driver 同一 pin 版本，在 package.json 精确声明，package.json 由本任务预装 `@workstation/protocol` 和 SDK）或受控 JSON-RPC 分发器实现 server
 2. 实现未知请求方法回 `-32601`、未初始化先发 session 方法回 `-32600`、重复 initialize 按 v1 规范处理
 3. 实现每连接独立状态（后续每连接绑定 controller/observer 角色与订阅集合），EOF/stdin 关闭时触发 detach 而非杀后端 Thread
 
@@ -46,7 +46,7 @@
 
 ```bash
 pnpm exec vitest run packages/acp-facade/test/server-init.test.ts
-pnpm --filter @wb/acp-facade exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/acp-facade exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -55,7 +55,7 @@ pnpm --filter @wb/acp-facade exec tsc -p tsconfig.json --noEmit
 ### [M2-POL-01] 完整 A0–A4 PolicyEngine、风险分级与 `allow_once` 规范化
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `policy` · 里程碑内波次 `W0` · 全局最早波次 `W5`
-- **包**：`@wb/policy`
+- **包**：`@workstation/policy`
 - **依赖**：`M0-POL-01`, `M0-NAT-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/policy/src/evaluate.ts`, `packages/policy/src/risk.ts`, `packages/policy/src/autonomy.ts`, `packages/policy/src/approval-policy.ts`, `packages/policy/test/evaluate-a0-a4.test.ts`
 
@@ -63,12 +63,12 @@ pnpm --filter @wb/acp-facade exec tsc -p tsconfig.json --noEmit
 
 **Interface / 不变量**：
 - `evaluatePolicy(req: PolicyRequest, profile: AutonomyProfile, rules: PolicyRuleSet): PolicyDecision`（纯函数）
-- `AutonomyProfile` 对应 A0/A1/A2/A3/A4；A3 规则显式携带 `allowedRepos`、`allowedBranchPrefixes`（默认 `['wb/']`）、`commentOnExistingMr` 策略
+- `AutonomyProfile` 对应 A0/A1/A2/A3/A4；A3 规则显式携带 `allowedRepos`、`allowedBranchPrefixes`（默认 `['workstation/']`）、`commentOnExistingMr` 策略
 - 从 ACP permission 的 options 里挑选映射到 `allow_once` 的 optionId（kind `allow_once` 优先），**绝不自动选择 `allow_always` 或 session 级永久授权选项**
 
 **实施步骤**：
-1. 实现风险分级：只读、工作区写、测试/构建、WB 设备操作、网络下载、外部 git push、MR 评论、CI retry、破坏性 git/文件、凭证/钥匙串访问
-2. 实现命令危险组合规则（`curl|sh`、`eval` 包装、`git reset --hard`、`git clean -fdx` 在非临时目录、`simctl erase` 非 WB 设备、pm clear 非目标包）
+1. 实现风险分级：只读、工作区写、测试/构建、WS 设备操作、网络下载、外部 git push、MR 评论、CI retry、破坏性 git/文件、凭证/钥匙串访问
+2. 实现命令危险组合规则（`curl|sh`、`eval` 包装、`git reset --hard`、`git clean -fdx` 在非临时目录、`simctl erase` 非 WS 设备、pm clear 非目标包）
 3. 实现超时策略 schema：默认 timeoutAction 为 `pause_safe`（绝不默认 approve 危险项）；仅显式标记低风险偏好项可 `use_recommended`
 
 **测试要求**：
@@ -85,10 +85,10 @@ pnpm exec vitest run packages/policy/test/evaluate-a0-a4.test.ts
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 所有 A4 高风险类别默认策略配置下自动 allow 数为 0（测试强制断言）
 
-### [M2-TSP-01] `@wb/tsp-panes` 脚手架与官方 `@stencil-hq/tern` TSX TSP 运行时封装
+### [M2-TSP-01] `@workstation/tsp-panes` 脚手架与官方 `@stencil-hq/tern` TSX TSP 运行时封装
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `contract` · 工作流 `tsp-panes` · 里程碑内波次 `W0` · 全局最早波次 `W5`
-- **包**：`@wb/tsp-panes`
+- **包**：`@workstation/tsp-panes`
 - **依赖**：`M0-CON-02`, `M0-PRO-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/tsp-panes/package.json`, `packages/tsp-panes/tsconfig.json`, `packages/tsp-panes/src/runtime.ts`, `packages/tsp-panes/src/view-model.ts`, `packages/tsp-panes/test/tsp-runtime.test.ts`
 
@@ -99,7 +99,7 @@ pnpm exec vitest run packages/policy/test/evaluate-a0-a4.test.ts
 - 不修改 clients/tern-plugin/plugin.toml
 
 **Interface / 不变量**：
-- `package.json`：name `@wb/tsp-panes`，type module，预声明 `./runtime`、`./mission-pane`、`./mission-view-model`、`./launcher`、`./core-bridge-client`、`./pool-pane`、`./pool-view-model`（后两个由有序后续任务 `M3-LPB-01` 创建源文件，已在 `plan/package-exports-contract.json` 预声明） exports（Paseo source/default 模式，后续 TSP-02/03 不改本文件），dependencies：`"@stencil-hq/tern": "1.0.6"`、`"@wb/contracts": "workspace:*"`、`"zod"`（按仓库 workspace 版本规范），无 React 依赖（SDK 自带 jsx-runtime）
+- `package.json`：name `@workstation/tsp-panes`，type module，预声明 `./runtime`、`./mission-pane`、`./mission-view-model`、`./launcher`、`./core-bridge-client`、`./pool-pane`、`./pool-view-model`（后两个由有序后续任务 `M3-LPB-01` 创建源文件，已在 `plan/package-exports-contract.json` 预声明） exports（Paseo source/default 模式，后续 TSP-02/03 不改本文件），dependencies：`"@stencil-hq/tern": "1.0.6"`、`"@workstation/contracts": "workspace:*"`、`"zod"`（按仓库 workspace 版本规范），无 React 依赖（SDK 自带 jsx-runtime）
 - `tsconfig.json`：extends 根 base，compilerOptions 加 `"jsx": "react-jsx"`、`"jsxImportSource": "@stencil-hq/tern"`（tsc 与 vitest esbuild 均读取此配置）
 - `startTspPane(options: { app: string, mode: "inline" | "screen" | "flow", title: string, font?: "sans" | "mono", closable?: boolean, onEvent: (ev: PaneEvent) => void, onExit?: (code: number) => void }): Promise<TspPaneHandle | null>`：封装官方 `connect({ app })` → `session.open({ mode, font, title, closable })`；`connect` 返回 `null`（不在 Tern 内、屏幕/tmux 不支持 TSP 等）时返回 `null` 由调用方走文本/plain 降级，绝不崩溃
 - `TspPaneHandle`：`{ surface, render(node: unknown): void, pushInputHandler(fn), close(): Promise<void>, closed: Promise<void> }`：内部捕获重复 key 导致的 `ViewError` 并转成结构化错误回调（不让异常炸掉 Node 进程）；消费 `for await (const input of session)` 把 TSP action/change/key/pointer 事件路由为 `PaneEvent`（含 item id、action id、value）交给上层 handler
@@ -120,7 +120,7 @@ pnpm exec vitest run packages/policy/test/evaluate-a0-a4.test.ts
 
 ```bash
 pnpm exec vitest run packages/tsp-panes/test/tsp-runtime.test.ts
-pnpm --filter @wb/tsp-panes exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/tsp-panes exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -130,10 +130,10 @@ pnpm --filter @wb/tsp-panes exec tsc -p tsconfig.json --noEmit
 ### [M2-TST-01] 隔离真实 Tern daemon 无窗口测试台（不碰用户 Tern 配置与运行中 daemon）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `testkit` · 里程碑内波次 `W0` · 全局最早波次 `W8`
-- **包**：`@wb/testkit`
+- **包**：`@workstation/testkit`
 - **依赖**：`M0-TST-01`, `M0-PRO-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/testkit/src/tern-isolated.ts`, `packages/testkit/src/tern-cli.ts`, `packages/testkit/test/tern-harness.test.ts`, `docs/research/tern-isolated-test-notes.md`
-- **Feature Flag / 回滚开关**：`WB_TEST_ISOLATED_TERN=1`
+- **Feature Flag / 回滚开关**：`WORKSTATION_TEST_ISOLATED_TERN=1`
 
 **目标与范围**：基于源码核实的 `TERN_CONFIG_DIR`、`TERN_DAEMON_SOCKET` 与 `tern daemon --socket` 构建真实 PTY 隔离测试环境：不弹 GUI 窗口、不写 `~/Library/Application Support/Tern`、不影响用户当前 Tern。
 
@@ -172,7 +172,7 @@ pnpm exec vitest run packages/testkit/test/tern-harness.test.ts
 ### [M2-FAC-02] Facade 会话生命周期、`session/load` 无缝回放与控制器租约
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `contract` · 工作流 `acp-facade` · 里程碑内波次 `W1` · 全局最早波次 `W10`
-- **包**：`@wb/acp-facade`
+- **包**：`@workstation/acp-facade`
 - **依赖**：`M2-FAC-01`, `M1-ORC-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/acp-facade/src/session-map.ts`, `packages/acp-facade/src/replay-buffer.ts`, `packages/acp-facade/src/sessions.ts`, `packages/acp-facade/test/sessions-replay.test.ts`
 
@@ -205,15 +205,15 @@ pnpm exec vitest run packages/acp-facade/test/sessions-replay.test.ts
 ### [M2-POL-02] omp `policy-guard.mjs` 扩展 Hook 与本地快速策略桥
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `runtime-omp` · 里程碑内波次 `W1` · 全局最早波次 `W7`
-- **包**：`@wb/runtime-omp`
+- **包**：`@workstation/runtime-omp`
 - **依赖**：`M2-POL-01`, `M0-OMP-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/runtime-omp/hooks/policy-guard.mjs`, `packages/runtime-omp/src/policy-hook-server.ts`, `packages/runtime-omp/src/hook-config.ts`, `packages/runtime-omp/test/policy-hook.test.ts`
-- **Feature Flag / 回滚开关**：`WB_OMP_POLICY_HOOK=on`
+- **Feature Flag / 回滚开关**：`WORKSTATION_OMP_POLICY_HOOK=on`
 
-**目标与范围**：编写注入 omp RPC 的扩展模块，在 omp 内部 `tool_call` 与 `before_subagent_spawn` 点调用 Workbench PolicyEngine，补协议审批未覆盖的自执行路径。
+**目标与范围**：编写注入 omp RPC 的扩展模块，在 omp 内部 `tool_call` 与 `before_subagent_spawn` 点调用 Workstation PolicyEngine，补协议审批未覆盖的自执行路径。
 
 **Interface / 不变量**：
-- 扩展 hook 通过本地 UDS（`WB_POLICY_HOOK_SOCK` 环境变量，非秘密）连 Core 策略桥；单次请求硬超时 1500ms，超时返回 `{block:true, reason:'policy_guard_timeout'}`（fail-closed）
+- 扩展 hook 通过本地 UDS（`WORKSTATION_POLICY_HOOK_SOCK` 环境变量，非秘密）连 Core 策略桥；单次请求硬超时 1500ms，超时返回 `{block:true, reason:'policy_guard_timeout'}`（fail-closed）
 - `tool_call` 检查 `bash`、`eval`、`write`、`edit`、`read` 等，返回 `{block:true, reason}`；不注册 `tool_call_final`（避免禁用推测性 task launch）
 - `before_subagent_spawn` 根据 caller 配置限制模型/并发/深度（返回 `{block, reason}` 或替换 `model`），按 `ctx.agent.kind` 对 subagent 收紧外发权限
 
@@ -234,13 +234,13 @@ node --check packages/runtime-omp/hooks/policy-guard.mjs
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] 陌生仓库即使项目扩展在跑，Workbench 的 `-e` 策略 hook 仍独立生效
+- [ ] 陌生仓库即使项目扩展在跑，Workstation 的 `-e` 策略 hook 仍独立生效
 - [ ] 未授权情况下 hook 从不返回 allow 给审批裁决以外的用途
 
 ### [M2-POL-03] ApprovalBroker 与持久化 Gates：先到先得、超时安全暂停与取消撤回
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `policy` · 里程碑内波次 `W1` · 全局最早波次 `W10`
-- **包**：`@wb/orchestration`
+- **包**：`@workstation/orchestration`
 - **依赖**：`M2-POL-01`, `M1-ORC-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/control/gates.ts`, `packages/orchestration/src/approvals.ts`, `packages/orchestration/src/gates-service.ts`, `packages/orchestration/src/gate-timers.ts`, `packages/orchestration/test/approvals.test.ts`
 
@@ -273,7 +273,7 @@ pnpm exec vitest run packages/orchestration/test/approvals.test.ts
 ### [M2-TSP-02] TSX 原生「任务与多仓 Mission Control Pane」组件（Tern `design.md` 原生组件配方）
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `unit` · 工作流 `tsp-panes` · 里程碑内波次 `W1` · 全局最早波次 `W6`
-- **包**：`@wb/tsp-panes`
+- **包**：`@workstation/tsp-panes`
 - **依赖**：`M2-TSP-01`, `M0-CON-05`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/tsp-panes/src/mission-pane.tsx`, `packages/tsp-panes/src/mission-view-model.ts`, `packages/tsp-panes/test/mission-pane.test.tsx`
 
@@ -306,7 +306,7 @@ pnpm exec vitest run packages/orchestration/test/approvals.test.ts
 
 ```bash
 pnpm exec vitest run packages/tsp-panes/test/mission-pane.test.tsx
-pnpm --filter @wb/tsp-panes exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/tsp-panes exec tsc -p tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -318,7 +318,7 @@ pnpm --filter @wb/tsp-panes exec tsc -p tsconfig.json --noEmit
 ### [M2-FAC-03] Facade Prompt/Steer/Cancel 引擎与权限提问路由
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `contract` · 工作流 `acp-facade` · 里程碑内波次 `W2` · 全局最早波次 `W11`
-- **包**：`@wb/acp-facade`
+- **包**：`@workstation/acp-facade`
 - **依赖**：`M2-FAC-02`, `M2-POL-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/acp-facade/src/prompts.ts`, `packages/acp-facade/src/steering.ts`, `packages/acp-facade/src/permissions.ts`, `packages/acp-facade/test/prompts-steer.test.ts`, `packages/acp-facade/test/permissions-cancel.test.ts`
 
@@ -358,7 +358,7 @@ pnpm exec vitest run packages/acp-facade/test/prompts-steer.test.ts packages/acp
 ### [M2-PLG-01] Tern 插件骨架（单 `mission` block）、stdio 桥连接器与无头测试器
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `tern-plugin` · 里程碑内波次 `W2` · 全局最早波次 `W11`
-- **包**：`@wb/tern-plugin`, `@wb/protocol`
+- **包**：`@workstation/tern-plugin`, `@workstation/protocol`
 - **依赖**：`M0-PRO-01`, `M2-POL-03`
 - **文件所有权**（禁止越界修改未列出文件）：`clients/tern-plugin/plugin.toml`, `clients/tern-plugin/package.json`, `clients/tern-plugin/scripts/verify.mjs`, `clients/tern-plugin/src/bridge-client.luau`, `clients/tern-plugin/src/view-model.luau`, `clients/tern-plugin/views/shared.luau`, `clients/tern-plugin/views/overview.luau`, `clients/tern-plugin/views/detail.luau`, `clients/tern-plugin/views/gates.luau`, `clients/tern-plugin/views/evidence.luau`, `clients/tern-plugin/mr/model-mr.luau`, `clients/tern-plugin/mr/views-mr.luau`, `clients/tern-plugin/mr/actions-mr.luau`, `clients/tern-plugin/host.luau`, `clients/tern-plugin/window.luau`, `clients/tern-plugin/ui.luau`, `packages/protocol/src/stdio-bridge.ts`, `packages/protocol/test/stdio-bridge.test.ts`
 
@@ -371,14 +371,14 @@ pnpm exec vitest run packages/acp-facade/test/prompts-steer.test.ts packages/acp
 **Interface / 不变量**：
 - `stdio-bridge.ts` 由插件 **host 上下文** `tern.process.spawn` 拉起：stdin 收 JSON 请求（`{id, method, params}`）并转发 Core UDS，stdout 每行只输出一个 JSON 响应或 server push（`{type:'push', channel, data}`），stderr 仅日志；内部自动维护 UDS 重连与订阅游标恢复
 - `bridge-client.luau`（**仅供 `host.luau` 通过 `require('./src/bridge-client')` 相对路径加载，严禁 `ui.luau` require**）封装 `tern.process.spawn` 按行 JSON 解码、id 回调表、子进程退出后指数退避重启（受 Luau timer 调度，handler 本身不阻塞）
-- `plugin.toml` 精确契约（已用本机 Tern 1.0.6 `tern plugin test` 实测核验）：必须含整数 `schema = 1`、`id = "workbench"`、`name`、`version = "0.1.0"`、`host = "host.luau"`（或 `service` 二选一，冻结用 `host`）、`window = "window.luau"`；`[[blocks]]` 必须含 `id = "mission"`、**必填 `title = "Mission Control"`**、`ui = "main"`；`[ui.main]` 含 `entry = "ui.luau"`、`capabilities = []`（核心数据全走 bridge，不靠权限弹窗）与 `modules` 白名单数组
+- `plugin.toml` 精确契约（已用本机 Tern 1.0.6 `tern plugin test` 实测核验）：必须含整数 `schema = 1`、`id = "workstation"`、`name`、`version = "0.1.0"`、`host = "host.luau"`（或 `service` 二选一，冻结用 `host`）、`window = "window.luau"`；`[[blocks]]` 必须含 `id = "mission"`、**必填 `title = "Mission Control"`**、`ui = "main"`；`[ui.main]` 含 `entry = "ui.luau"`、`capabilities = []`（核心数据全走 bridge，不靠权限弹窗）与 `modules` 白名单数组
 - `[ui.main].modules` 预声明以下 9 个**已创建 stub 文件**的相对路径（Tern 要求 `modules` 内文件必须真实存在否则报 `No such file or directory` 退出 1；上限 32 个模块、总源码 ≤1 MiB；stem 全局唯一）：`src/view-model.luau`、`views/shared.luau`、`views/overview.luau`、`views/detail.luau`、`views/gates.luau`、`views/evidence.luau`、`mr/model-mr.luau`、`mr/views-mr.luau`、`mr/actions-mr.luau`（stub 内容为 `return {}`，PLG-02 与 M4-VWR-02 有序覆盖实现各自文件，不改 `plugin.toml`）
 - 三种 Luau VM 上下文的 `require` 纪律（来自 `runtime.md`/`blocks.md` 核验）：① host（`host.luau`、`src/bridge-client.luau`、PLG-04 的 `src/host-store.luau`）与 window（`window.luau`、`window/*.luau`、`src/window-bridge.luau`）使用**相对调用文件的 `require('./...')`**，不受 `ui.main.modules` 限制；② `ui.luau` 受限 bundle 只能用 **`require('<stem>')` 按文件名 stem 加载**且必须命中 `[ui.main].modules` 白名单（实测 `modules=['src/views/overview.luau']` 对应 `require('overview')`）；③ 严禁跨上下文 require（`ui.luau` 模块链不得 require host/window 模块）
 - `host.luau` 骨架定义 `tern.block.define('mission', { init = function(cx: BlockCx, args: { string }, saved: any) ... end, model = function(state, cx) ... end, event = function(state, ev: UiEvent, cx) ... end, save = ..., title = ... })`：**有 `[ui.main]` 时必须提供 `model(state, cx)` 函数而非 `view`**（实测缺 `model` 报 `tern.block.define: mission: model must be a function` 运行期加载失败）；`args` 类型是 `{ string }` 数组
 - `ui.luau` 骨架返回**表** `{ mount = function(ui, model) ... end, update = function(ui, model) ... end, event = function(ui, ev) ... end }`（不是单个函数；实测可用 API 参考官方 `sdk/plugins/examples/longrun/ui.luau`：`ui.el(key, parentKey, tag)`、`ui.text(key, text)`、`ui.attr`、`ui.classes`、`ui.bind(key, evName)`、`ui.canvas`、`ui.confirm`、`ui.send`）。`ui.send(key, name, value)`（value 转字符串）到 host `event` 对应字段为 **`ev.key`、`ev.ev == name`、`ev.value == value`**
 - `verify.mjs` 支持：`--mode typecheck`（`luau-lsp` 检查全部 `.luau`：在临时目录运行 `tern plugin types <tmpdir>` 生成 `tern.d.luau` 并通过 luau-lsp definition 配置注入，不把 `tern.d.luau` 留在仓库；**被检代码使用全局 `tern` 而非 `require('tern')`**——Tern 官方 `api.md` 明确 `luau-lsp` 不解析 `require('tern')`）与 `--unit tests/<name>_spec.luau`（在 `os.tmpdir()` 组装临时测试插件目录：复制插件源码 + 临时测试 `host.luau` 用相对路径 `require` 被测纯模块执行断言、失败 `error()`，场景文件只含一行 `shot unit`）
 - `verify.mjs` headless 防假绿三重断言（实测依据）：调用官方 `/Applications/Tern.app/Contents/MacOS/tern plugin test <临时包目录> <场景文件绝对路径> --out <outDir>`（**必须传绝对路径**，否则报 `no scenario ...`），env `TERN_CONFIG_DIR` 指向独立临时目录；判定通过必须同时满足：① 进程 exitCode === 0；② stdout+stderr **不包含** `plugin failed to load`、`runtime error:`、`WARN tern_plugins`（实测插件运行期 define 失败时 `tern plugin test` 退出码仍为 **0**！）；③ `outDir` 下生成的 `*.layout.json` 文件存在且 JSON 可解析。切勿在 scenario 里用 `dump`（实测报 `a control command (ctl), not a scenario one` 退出 1）或 `plugins expect` 断言 `ui.luau` 文本（它只查 terminal `main` surface，实测对 UI bundle 超时 20s）
-- `package.json` 预声明 `@wb/tern-plugin` 脚本（`typecheck`、`test`），后续 PLG-02..05 不修改 package.json
+- `package.json` 预声明 `@workstation/tern-plugin` 脚本（`typecheck`、`test`），后续 PLG-02..05 不修改 package.json
 
 **实施步骤**：
 1. 按上面实测契约写 `plugin.toml`（含 `schema = 1` 与 `title`），并创建全部 9 个 `modules` stub `.luau` 文件（`return {}`），立即用 `TERN_CONFIG_DIR=<tmp> tern plugin test <dir> <absScenario>` 跑一次只含 `shot` 的场景验证 manifest 与加载零警告
@@ -407,7 +407,7 @@ node clients/tern-plugin/scripts/verify.mjs --mode smoke
 ### [M2-NOT-01] Tern 注意力状态（OSC 7501）与系统/手机通知联动桥
 
 - **元信息**：规模 `S` · 优先级 `P1` · 测试层 `unit` · 工作流 `notifications` · 里程碑内波次 `W2` · 全局最早波次 `W11`
-- **包**：`@wb/orchestration`
+- **包**：`@workstation/orchestration`
 - **依赖**：`M2-POL-03`, `M1-ORC-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/orchestration/src/status-reporter.ts`, `packages/orchestration/src/attention-bridge.ts`, `packages/orchestration/test/notify.test.ts`
 
@@ -439,7 +439,7 @@ pnpm exec vitest run packages/orchestration/test/notify.test.ts
 ### [M2-WEB-01] 极简本机 Web 审批页（作为手机远程审批兜底）
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `web` · 里程碑内波次 `W2` · 全局最早波次 `W11`
-- **包**：`@wb/web-server`, `@wb/web-client`
+- **包**：`@workstation/web-server`, `@workstation/web-client`
 - **依赖**：`M2-POL-03`, `M0-PRO-01`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/web-server/package.json`, `packages/web-server/tsconfig.json`, `packages/web-server/src/server.ts`, `packages/web-server/src/routes.ts`, `packages/web-server/src/auth.ts`, `packages/web-server/test/server.test.ts`, `clients/web/package.json`, `clients/web/index.html`, `clients/web/styles.css`, `clients/web/src/main.js`, `clients/web/src/api.js`, `clients/web/src/reducer.js`, `clients/web/test/reducer.test.mjs`
 
@@ -450,10 +450,10 @@ pnpm exec vitest run packages/orchestration/test/notify.test.ts
 - 默认不绑定 `0.0.0.0`（默认 `127.0.0.1`，远程绑定需显式开启并强制认证）
 
 **Interface / 不变量**：
-- `packages/web-server/package.json`：`name: "@wb/web-server"`，`type: "module"`，exports 含 `./server`、`./routes`、`./auth`（已在 `plan/package-exports-contract.json` 预声明，供 `M5-WAP-01` 跨包复用 `./auth` 与静态服务助手）；`clients/web/package.json`：`name: "@wb/web-client"`, `private: true`, `type: "module"`, `scripts.test: "node --test test/"`（零第三方运行依赖）
-- `startApprovalWebServer({ bind, port, gateService, tokenStore, staticDir, publicOrigin?, trustedProxyCidrs? })`：默认绑 `127.0.0.1` 随机端口（绑定非 loopback 必须显式配置 TLS 与 token 认证）；**本机 TCP Web 同样强制认证、绝不裸奔**（UDS owner 通道除外）：所有 `/api/v1/*` 请求校验短期一次性 token 兑换后的 HttpOnly SameSite=Strict cookie + CSRF token（mutation 校验 `X-CSRF-Token` 与 `Idempotency-Key` header）。本机 TCP 安全基线与 M5 同源（吸取 Ray CVE-2025-62593 / Ollama CVE-2024-28224 / MCP GHSA-9h52-p55h-vw2f 本机服务被恶意网页 DNS rebinding/跨站请求攻陷教训）：① **Host 精确含端口白名单**（默认只允许 `127.0.0.1:<port>`、`localhost:<port>` 等显式监听 host:port，拒绝其他 Host 头——防恶意网页把域名 A 记录重绑定到 127.0.0.1 后携带同源 Origin 调本机 API）；② 非 GET/HEAD 强制 `Content-Type: application/json` + 精确 `Origin`（拒绝 `null`）+ `X-CSRF-Token`；③ 完整 CSP（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`）+ `X-Frame-Options: DENY` + `Referrer-Policy: no-referrer` + `Cache-Control: no-store` + `X-Content-Type-Options: nosniff`；④ token exchange 与登录失败限流（**`127.0.0.1` TCP 不豁免失败封禁**，只有 UDS owner 标记连接豁免）；⑤ **绝不使用 `User-Agent` 是否以 `Mozilla` 开头或是否含浏览器字样做任何认证/放行判断**（Firefox/Safari fetch 可自定义 User-Agent）；⑥ cookie 与 CSRF 助手签名支持可选 `cookieName`（供 `M5-WAP-01` 传 `__Host-wb_session`）：`requireCookieAndCsrf(req, store, opts?: { cookieName?: string, expectedOrigin?: string })`、`buildSessionCookie(token, opts?: { cookieName?: string, secure?: boolean, maxAgeSeconds?: number })`（当 `cookieName` 以 `__Host-` 开头强制输出 `Secure; Path=/` 且无 `Domain`）
-- **路由常量唯一来源**：所有 API 路由引用从 `@wb/contracts/control/core` 导入的 `WEB_API_ROUTES`（M2 使用 `exchange`、`gates`、`gateResolve`、`tasks` 子集，路径形如 `POST /api/v1/session/exchange`、`GET /api/v1/gates`、`POST /api/v1/gates/:id/resolve`、`GET /api/v1/tasks`），**禁止再出现 `/api/gates` 无 `/v1` 前缀的旧路由**，禁止硬编码第二份路由字符串
-- **统一静态前端托管**：`staticDir` 默认指向仓库 `clients/web` 根（发布包内随 `workbenchd` 附带 `clients/web` 资源目录，路径通过显式配置/包相对解析确定并启动自检存在），只放行 `index.html`、`styles.css`、`/src/*.js` 白名单文件（realpath 必须位于 staticDir 内防目录穿越，HTML 与 API 响应带 `Cache-Control: no-store`、CSP `default-src 'self'`（`script-src 'self'` 禁内联脚本）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`）；**`packages/web-server` 内不内嵌 HTML/JS 字符串**
+- `packages/web-server/package.json`：`name: "@workstation/web-server"`，`type: "module"`，exports 含 `./server`、`./routes`、`./auth`（已在 `plan/package-exports-contract.json` 预声明，供 `M5-WAP-01` 跨包复用 `./auth` 与静态服务助手）；`clients/web/package.json`：`name: "@workstation/web-client"`, `private: true`, `type: "module"`, `scripts.test: "node --test test/"`（零第三方运行依赖）
+- `startApprovalWebServer({ bind, port, gateService, tokenStore, staticDir, publicOrigin?, trustedProxyCidrs? })`：默认绑 `127.0.0.1` 随机端口（绑定非 loopback 必须显式配置 TLS 与 token 认证）；**本机 TCP Web 同样强制认证、绝不裸奔**（UDS owner 通道除外）：所有 `/api/v1/*` 请求校验短期一次性 token 兑换后的 HttpOnly SameSite=Strict cookie + CSRF token（mutation 校验 `X-CSRF-Token` 与 `Idempotency-Key` header）。本机 TCP 安全基线与 M5 同源（吸取 Ray CVE-2025-62593 / Ollama CVE-2024-28224 / MCP GHSA-9h52-p55h-vw2f 本机服务被恶意网页 DNS rebinding/跨站请求攻陷教训）：① **Host 精确含端口白名单**（默认只允许 `127.0.0.1:<port>`、`localhost:<port>` 等显式监听 host:port，拒绝其他 Host 头——防恶意网页把域名 A 记录重绑定到 127.0.0.1 后携带同源 Origin 调本机 API）；② 非 GET/HEAD 强制 `Content-Type: application/json` + 精确 `Origin`（拒绝 `null`）+ `X-CSRF-Token`；③ 完整 CSP（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`）+ `X-Frame-Options: DENY` + `Referrer-Policy: no-referrer` + `Cache-Control: no-store` + `X-Content-Type-Options: nosniff`；④ token exchange 与登录失败限流（**`127.0.0.1` TCP 不豁免失败封禁**，只有 UDS owner 标记连接豁免）；⑤ **绝不使用 `User-Agent` 是否以 `Mozilla` 开头或是否含浏览器字样做任何认证/放行判断**（Firefox/Safari fetch 可自定义 User-Agent）；⑥ cookie 与 CSRF 助手签名支持可选 `cookieName`（供 `M5-WAP-01` 传 `__Host-workstation_session`）：`requireCookieAndCsrf(req, store, opts?: { cookieName?: string, expectedOrigin?: string })`、`buildSessionCookie(token, opts?: { cookieName?: string, secure?: boolean, maxAgeSeconds?: number })`（当 `cookieName` 以 `__Host-` 开头强制输出 `Secure; Path=/` 且无 `Domain`）
+- **路由常量唯一来源**：所有 API 路由引用从 `@workstation/contracts/control/core` 导入的 `WEB_API_ROUTES`（M2 使用 `exchange`、`gates`、`gateResolve`、`tasks` 子集，路径形如 `POST /api/v1/session/exchange`、`GET /api/v1/gates`、`POST /api/v1/gates/:id/resolve`、`GET /api/v1/tasks`），**禁止再出现 `/api/gates` 无 `/v1` 前缀的旧路由**，禁止硬编码第二份路由字符串
+- **统一静态前端托管**：`staticDir` 默认指向仓库 `clients/web` 根（发布包内随 `workstationd` 附带 `clients/web` 资源目录，路径通过显式配置/包相对解析确定并启动自检存在），只放行 `index.html`、`styles.css`、`/src/*.js` 白名单文件（realpath 必须位于 staticDir 内防目录穿越，HTML 与 API 响应带 `Cache-Control: no-store`、CSP `default-src 'self'`（`script-src 'self'` 禁内联脚本）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`）；**`packages/web-server` 内不内嵌 HTML/JS 字符串**
 - `clients/web` 基础版（本任务创建，纯浏览器 `.js` ESM、禁 import `node:*` 与服务端 `.ts`、禁第三方 UI 框架/React/Vite）：`index.html` 用 `<script type="module" src="/src/main.js"></script>` 无内联脚本，`src/reducer.js` 为无 DOM 纯函数 `(state, action) => nextState`，`src/api.js` 导出 `createApiClient({ fetchImpl, getCsrfToken, baseUrl })` 与路径常量 `WEB_API_PATHS`（字面量路径与 `WEB_API_ROUTES` 的路径部分严格一致，由 Node 测试静态对齐 `control/core.ts` 源码），支持 fragment `#t=` 读取后立即 `history.replaceState` 抹除并 POST `WEB_API_ROUTES.exchange`
 - `packages/web-server/src/auth.ts` 导出可复用的 `issueTokenExchange`、`requireCookieAndCsrf`、`buildSessionCookie` 与 `serveStaticFile`（带 size 上限与白名单 realpath 校验），供 M2 本任务路由和 M5 `web-remote` 直接 import 复用，保持同一套 cookie/CSRF/安全头行为
 - 对外服务函数提供 `approvalUrl` 生成（供后续 CLI/集成任务拼出带 `#t=<token>` 的配对 URL），M2 覆盖 gates 列表/审批与 tasks 摘要查询即可满足本机兜底审批闭环
@@ -484,11 +484,11 @@ pnpm exec vitest run packages/web-server
 ### [M2-FAC-04] Facade Canonical→ACP 事件映射、Subagent 卡片与原生 `session/fork`
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `contract` · 工作流 `acp-facade` · 里程碑内波次 `W3` · 全局最早波次 `W12`
-- **包**：`@wb/acp-facade`
+- **包**：`@workstation/acp-facade`
 - **依赖**：`M2-FAC-03`
 - **文件所有权**（禁止越界修改未列出文件）：`packages/acp-facade/src/event-map.ts`, `packages/acp-facade/src/subagent-cards.ts`, `packages/acp-facade/src/fork.ts`, `packages/acp-facade/src/config-options.ts`, `packages/acp-facade/test/event-map.test.ts`, `packages/acp-facade/test/fork.test.ts`
 
-**目标与范围**：把 Workbench canonical 事件流转换成 Tern 已核实可渲染的 ACP 更新结构，并补齐 Tern 原生 fork/编辑重发流程。
+**目标与范围**：把 Workstation canonical 事件流转换成 Tern 已核实可渲染的 ACP 更新结构，并补齐 Tern 原生 fork/编辑重发流程。
 
 **Interface / 不变量**：
 - tool diff 内容块用 `{type:'diff', path, oldText, newText}` 或标准 content 数组（与 Tern `model.rs` 对齐）；工具状态枚举映射到 `pending/in_progress/completed/failed`
@@ -522,7 +522,7 @@ pnpm exec vitest run packages/acp-facade/test/event-map.test.ts packages/acp-fac
 ### [M2-PLG-02] Mission Control 纯 Luau 视图模型与各标签页面组件
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `tern-plugin` · 里程碑内波次 `W3` · 全局最早波次 `W12`
-- **包**：`@wb/tern-plugin`
+- **包**：`@workstation/tern-plugin`
 - **依赖**：`M2-PLG-01`
 - **文件所有权**（禁止越界修改未列出文件）：`clients/tern-plugin/src/view-model.luau`, `clients/tern-plugin/views/shared.luau`, `clients/tern-plugin/views/overview.luau`, `clients/tern-plugin/views/detail.luau`, `clients/tern-plugin/views/gates.luau`, `clients/tern-plugin/views/evidence.luau`, `clients/tern-plugin/tests/model_spec.luau`
 
@@ -559,56 +559,56 @@ node clients/tern-plugin/scripts/verify.mjs --unit tests/model_spec.luau
 **验收标准**（完成前必须逐项满足并附证据）：
 - [ ] 所有 view 函数为纯 Lua（不调用 `tern.fetch`、`tern.process` 或 `cx` 网络方法），可在快速预算下执行
 
-### [M2-TSP-03] TSP 原生 Pane 启动器、`wb pane open` CLI 与插件打开模块
+### [M2-TSP-03] TSP 原生 Pane 启动器、`workstation pane open` CLI 与插件打开模块
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `tsp-panes` · 里程碑内波次 `W3` · 全局最早波次 `W12`
-- **包**：`@wb/tsp-panes`, `@wb/wb`
+- **包**：`@workstation/tsp-panes`, `@workstation/workstation`
 - **依赖**：`M2-TSP-01`, `M2-PLG-01`, `M0-CLI-01`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/tsp-panes/src/launcher.ts`, `packages/tsp-panes/src/core-bridge-client.ts`, `packages/tsp-panes/test/launcher.test.ts`, `clients/tern-plugin/window/open-cockpit.luau`, `apps/wb/src/commands/pane.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/tsp-panes/src/launcher.ts`, `packages/tsp-panes/src/core-bridge-client.ts`, `packages/tsp-panes/test/launcher.test.ts`, `clients/tern-plugin/window/open-cockpit.luau`, `apps/workstation/src/commands/pane.ts`
 
-**目标与范围**：打通从 Tern 插件 window、wb CLI 或 Mission Control 按钮一键在 Tern 原生 tab/split 中拉起 TSX TSP 面板（mission、cockpit、changeset），并复用 Core UDS 连接与凭证隔离。
+**目标与范围**：打通从 Tern 插件 window、workstation CLI 或 Mission Control 按钮一键在 Tern 原生 tab/split 中拉起 TSX TSP 面板（mission、cockpit、changeset），并复用 Core UDS 连接与凭证隔离。
 
 **Non-goals（本任务不做）**：
-- 不修改 apps/wb/src/bin.ts、apps/wb/package.json、window.luau 或 plugin.toml（window.luau 集成由依赖本任务的 M2-PLG-05 完成）
+- 不修改 apps/workstation/src/bin.ts、apps/workstation/package.json、window.luau 或 plugin.toml（window.luau 集成由依赖本任务的 M2-PLG-05 完成）
 
 **Interface / 不变量**：
 - `buildTernPaneCommand({ ternExe, entryScript, nodeArgs?, paneKind: "mission" | "cockpit" | "changeset", threadId?, taskId?, cwd, placement?: "tab" | "split-right" | "split-down" }): string[]`：返回纯 argv 数组（不走 shell 拼接字符串）：tab 用 `{ternExe, "new", "tab", "--cwd", cwd, "--", entryNode, entryScript, ...args}`（分隔符与 LAUNCH flags 位置对照 `app/tern/src/daemon/cli.rs` 核对并在测试注释注明），split 用 `tern split ...`
-- `core-bridge-client.ts`：`connectCoreUds({ socketPath, principalToken? })` 轻量 UDS 客户端（复用 `@wb/protocol` 的 uds-client 公共导出子路径，禁止深链内部文件）与只读/受控 RPC 方法（mission.list / gates.resolve 等），断线重连与事件订阅封装给 TSP pane 进程使用
-- `apps/wb/src/commands/pane.ts`：导出 `export const command = { name: "pane", summary, flags, run(args, ctx) }`（遵循 M0-CLI-01 自动发现）：子命令 `wb pane open --kind mission|cockpit|changeset [--task ID] [--thread ID] [--cwd DIR] [--print-argv]`：`--print-argv` 只打印 JSON argv 数组供脚本/插件调用；真实执行通过 `child_process.spawn(ternExe, argv.slice(1), { stdio: "inherit" })`（spawn 数组形式）调用 `tern new tab` / `tern split`，并透传隔离 `TERN_DAEMON_SOCKET`（若环境已设置则沿用）
+- `core-bridge-client.ts`：`connectCoreUds({ socketPath, principalToken? })` 轻量 UDS 客户端（复用 `@workstation/protocol` 的 uds-client 公共导出子路径，禁止深链内部文件）与只读/受控 RPC 方法（mission.list / gates.resolve 等），断线重连与事件订阅封装给 TSP pane 进程使用
+- `apps/workstation/src/commands/pane.ts`：导出 `export const command = { name: "pane", summary, flags, run(args, ctx) }`（遵循 M0-CLI-01 自动发现）：子命令 `workstation pane open --kind mission|cockpit|changeset [--task ID] [--thread ID] [--cwd DIR] [--print-argv]`：`--print-argv` 只打印 JSON argv 数组供脚本/插件调用；真实执行通过 `child_process.spawn(ternExe, argv.slice(1), { stdio: "inherit" })`（spawn 数组形式）调用 `tern new tab` / `tern split`，并透传隔离 `TERN_DAEMON_SOCKET`（若环境已设置则沿用）
 - `clients/tern-plugin/window/open-cockpit.luau`：导出 `M.buildPaneLaunchArgs(opts)` 与 `M.openCockpit(cx, opts)`（host/测试 VM 可注入 mock cx 验证）：返回或执行带 `--` 分隔的安全参数数组打开 TSX pane（module 加载本身零副作用，可在纯 Lua 测试 VM 用 `require` 相对路径加载）
 
 **实施步骤**：
 1. 核对 `app/tern/src/daemon/cli.rs` 中 `new tab` 与 `split` 对 `--` 后 command words 的解析规则，写精确的 argv 构造器与纯单测
 2. 实现 `core-bridge-client.ts` 封装已有 UDS 客户端（检查 `packages/protocol/package.json` 或 index exports 中公开的 UDS 子路径再 import）
-3. 实现 `apps/wb/src/commands/pane.ts`（`ctx.json` 为 true 时 stdout 只输出 JSON，含打印的 argv 与 spawned 结果）
+3. 实现 `apps/workstation/src/commands/pane.ts`（`ctx.json` 为 true 时 stdout 只输出 JSON，含打印的 argv 与 spawned 结果）
 4. 实现 `clients/tern-plugin/window/open-cockpit.luau` 并用纯 Lua 断言（注入 mock cx 记录 `tern.process.run`/参数）写测试，把测试入口放进本包 `packages/tsp-panes/test/launcher.test.ts` 通过 spawn 隔离临时 Lua 测试宿主或 verify.mjs 执行——若需调用 `clients/tern-plugin/scripts/verify.mjs --unit`，注意其 spec 必须在包内路径：`open-cockpit_spec` 逻辑断言可直接在 vitest 中通过模拟/解析校验，或在 verify.mjs 临时宿主机制下用 `tern plugin test` 跑本模块纯函数（推荐：verify 用 `node clients/tern-plugin/scripts/verify.mjs --mode smoke` 保证不冲突）
 
 **测试要求**：
 - 含空格、`;`、`$()` 的 cwd 或任务标题在 argv 中仍是独立数组元素，不存在 shell 注入面
 - `--print-argv` 输出合法 JSON 数组且不 spawn 任何子进程（测试 spy 断言）
-- `wb pane` 模块导出符合 `command` 结构（name === "pane"）且 `run` 返回数字退出码
+- `workstation pane` 模块导出符合 `command` 结构（name === "pane"）且 `run` 返回数字退出码
 - open-cockpit.luau 模块纯加载无副作用（grep/AST 简单检查顶层无 tern.* 调用副作用）
 
 **验证命令**：
 
 ```bash
 pnpm exec vitest run packages/tsp-panes/test/launcher.test.ts
-pnpm --filter @wb/tsp-panes exec tsc -p tsconfig.json --noEmit
+pnpm --filter @workstation/tsp-panes exec tsc -p tsconfig.json --noEmit
 node clients/tern-plugin/scripts/verify.mjs --mode smoke
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
-- [ ] 不修改 bin.ts、apps/wb/package.json、window.luau、plugin.toml
+- [ ] 不修改 bin.ts、apps/workstation/package.json、window.luau、plugin.toml
 - [ ] 拉起失败（如未安装 Tern 或不在 Tern 环境）时返回非零退出码并给出清晰 stderr 说明
 
 ### [M2-PLG-03] Window 命令、深链路由与原生 Git 批注（纯模块 + 可注入 cx）
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `tern-plugin` · 里程碑内波次 `W3` · 全局最早波次 `W12`
-- **包**：`@wb/tern-plugin`
+- **包**：`@workstation/tern-plugin`
 - **依赖**：`M2-PLG-01`
 - **文件所有权**（禁止越界修改未列出文件）：`clients/tern-plugin/window/commands.luau`, `clients/tern-plugin/window/annotate.luau`, `clients/tern-plugin/window/open-task.luau`, `clients/tern-plugin/tests/window_spec.luau`
 
-**目标与范围**：编写 window half 的纯逻辑模块（命令注册、workbench:// 路由、打开任务聊天 pane、把 review findings 映射成 `cx.git:annotate` 并处理点击事件），与接线分离以便并行测试。
+**目标与范围**：编写 window half 的纯逻辑模块（命令注册、workstation:// 路由、打开任务聊天 pane、把 review findings 映射成 `cx.git:annotate` 并处理点击事件），与接线分离以便并行测试。
 
 **Interface / 不变量**：
 - `open-task.luau` 提供 `buildAcpPaneCommand({ternExe, agentId, threadId, cwd})` 返回 **argv 数组**（如 `{ternExe, 'acp', agentId, '--resume', threadId, '--cwd', cwd}` 或 Tern 支持的 flags 组合；使用 `tern new tab --cwd DIR -- <argv>` 而非 shell 拼接）
@@ -640,7 +640,7 @@ node clients/tern-plugin/scripts/verify.mjs --unit tests/window_spec.luau
 ### [M2-PLG-04] Mission Block host service 接线与状态持久化恢复
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `tern-plugin` · 里程碑内波次 `W4` · 全局最早波次 `W13`
-- **包**：`@wb/tern-plugin`
+- **包**：`@workstation/tern-plugin`
 - **依赖**：`M2-PLG-01`, `M2-PLG-02`
 - **文件所有权**（禁止越界修改未列出文件）：`clients/tern-plugin/host.luau`, `clients/tern-plugin/ui.luau`, `clients/tern-plugin/src/host-store.luau`, `clients/tern-plugin/tests/host_store_spec.luau`
 
@@ -676,11 +676,11 @@ node clients/tern-plugin/scripts/verify.mjs --unit tests/host_store_spec.luau
 ### [M2-PLG-05] Window half 接线：命令、侧边栏挂载与原生 diff 批注事件回传
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `tern-plugin` · 里程碑内波次 `W4` · 全局最早波次 `W13`
-- **包**：`@wb/tern-plugin`
+- **包**：`@workstation/tern-plugin`
 - **依赖**：`M2-PLG-01`, `M2-PLG-03`, `M2-TSP-03`
 - **文件所有权**（禁止越界修改未列出文件）：`clients/tern-plugin/window.luau`, `clients/tern-plugin/src/window-bridge.luau`
 
-**目标与范围**：把 PLG-03 的纯 window 模块接进真实 `window.luau`：注册命令/快捷键、`tern.route.link` 处理 `workbench://task/<id>`、`tern.ui.mount` 侧边栏/状态栏挂载、监听 Core 推送的 findings 并在聚焦的 Git/Review pane 调 `cx.git:annotate`。
+**目标与范围**：把 PLG-03 的纯 window 模块接进真实 `window.luau`：注册命令/快捷键、`tern.route.link` 处理 `workstation://task/<id>`、`tern.ui.mount` 侧边栏/状态栏挂载、监听 Core 推送的 findings 并在聚焦的 Git/Review pane 调 `cx.git:annotate`。
 
 **Interface / 不变量**：
 - `window.luau` 每次 handler 都在 50ms 预算内完成（只做发起异步 bridge 请求、调用 Tern 本地 `cx` 方法、更新 mount model，不在 window VM 里 fetch/等进程）
@@ -688,10 +688,10 @@ node clients/tern-plugin/scripts/verify.mjs --unit tests/host_store_spec.luau
 - 通过 window `cx` 打开任务聊天 pane 时调用 Tern 内置打开 terminal/tab 并运行 argv 的方式（`cx.layout`/`cx:run` 的安全形式，不用拼接 shell 字符串执行模型文本）
 
 **实施步骤**：
-1. 接线 `tern.route.link` 捕获 `workbench://task/<id>` 与 `workbench://mr/<id>`（MR 在 M4 扩展，未知路由放行返回 false）
+1. 接线 `tern.route.link` 捕获 `workstation://task/<id>` 与 `workstation://mr/<id>`（MR 在 M4 扩展，未知路由放行返回 false）
 2. 实现订阅 `review_findings_changed` 后在当前聚焦或最近 Git pane 调 `annotate.luau` + `cx.git:annotate`，并订阅 window `annotation` 事件（`act='click'`）解析 findingId 发回 Core 查询动作菜单或执行默认动作
 3. 挂载 `sidebar.panel` 任务摘要 mount（model 精简，仅活跃前 50 条 + 待审批计数）与 `statusbar.widget`
-4. 在 `window.luau` 注册打开 TSX TSP 原生驾驶舱/Mission Control pane 的命令：调用 `./window/open-cockpit`（M2-TSP-03 提供，本任务已显式 dependsOn 它）的 `openCockpit`，走 `tern new tab`/`tern split` 安全 argv 拉起 `@wb/tsp-panes` 面板进程
+4. 在 `window.luau` 注册打开 TSX TSP 原生驾驶舱/Mission Control pane 的命令：调用 `./window/open-cockpit`（M2-TSP-03 提供，本任务已显式 dependsOn 它）的 `openCockpit`，走 `tern new tab`/`tern split` 安全 argv 拉起 `@workstation/tsp-panes` 面板进程
 
 **测试要求**：
 - 在隔离 headless 场景中加载 window.luau 无错误（若 headless window 环境有限则在真实隔离 daemon + 测试窗口上下文验证）
@@ -709,21 +709,21 @@ node clients/tern-plugin/scripts/verify.mjs --mode typecheck
 ### [M2-FAC-05] Facade 的 Core UDS 客户端与 Tern 自定义 Agent 包装可执行脚本
 
 - **元信息**：规模 `M` · 优先级 `P1` · 测试层 `integration` · 工作流 `acp-facade` · 里程碑内波次 `W4` · 全局最早波次 `W13`
-- **包**：`@wb/acp-facade`, `@wb/wb`
+- **包**：`@workstation/acp-facade`, `@workstation/workstation`
 - **依赖**：`M2-FAC-04`, `M2-FAC-01`, `M1-ORC-01`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/acp-facade/src/core-client.ts`, `packages/acp-facade/src/wrapper.ts`, `apps/wb/src/commands/acp-facade.ts`, `packages/acp-facade/test/wrapper-client.test.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/acp-facade/src/core-client.ts`, `packages/acp-facade/src/wrapper.ts`, `apps/workstation/src/commands/acp-facade.ts`, `packages/acp-facade/test/wrapper-client.test.ts`
 
-**目标与范围**：实现 Facade 通过 UDS 连接 Core 的客户端适配层、CLI `wb acp-facade` 命令，以及生成不依赖 GUI PATH 的绝对路径 wrapper 脚本供 Tern custom agents 调用。
+**目标与范围**：实现 Facade 通过 UDS 连接 Core 的客户端适配层、CLI `workstation acp-facade` 命令，以及生成不依赖 GUI PATH 的绝对路径 wrapper 脚本供 Tern custom agents 调用。
 
 **Interface / 不变量**：
 - `wrapper.ts` 生成 shell 脚本（macOS/Linux，权限 0700）：`#!/bin/sh\nexec '<node绝对路径>' '<cli.mjs或tsx启动器绝对路径>' acp-facade "$@"`，所有路径单引号安全转义（路径含 `'` 时正确拼接）
-- `wb acp-facade --driver omp-rpc|claude-acp ...` 连接 Core（必要时拉起 workbenchd）并把 stdin/stdout 完全交给 ACP server（本进程 stdout 绝不打印任何 CLI 提示）
+- `workstation acp-facade --driver omp-rpc|claude-acp ...` 连接 Core（必要时拉起 workstationd）并把 stdin/stdout 完全交给 ACP server（本进程 stdout 绝不打印任何 CLI 提示）
 - Core 断连时 Facade 尝试有限重连（如 5 次指数退避共 15s）并在重连后自动 `session/load` 重同步或向 Tern 发 notice；彻底失败时回结构化错误并退出非零让 Tern 显示错误卡
 
 **实施步骤**：
 1. 实现 `core-client.ts` 封装对 `M1` SessionService Control API 的 RPC 与流订阅重连，自动处理断开期间的事件游标补拉
 2. 实现 `acp-facade.ts` CLI 命令（在 command `run` 前确保 stdout 未被日志污染，把 CLI logger 全部重定向到 stderr 或文件）
-3. 实现 wrapper 生成器：解析当前运行 node 的 `process.execPath`（或用户指定 runtime）与打包入口路径，生成到 `~/.workbench/bin/wb-acp-<profile>`
+3. 实现 wrapper 生成器：解析当前运行 node 的 `process.execPath`（或用户指定 runtime）与打包入口路径，生成到 `~/.workstation/bin/workstation-acp-<profile>`
 
 **测试要求**：
 - 生成路径包含空格和单引号的 wrapper 脚本可真实执行并透传参数
@@ -734,7 +734,7 @@ node clients/tern-plugin/scripts/verify.mjs --mode typecheck
 
 ```bash
 pnpm exec vitest run packages/acp-facade/test/wrapper-client.test.ts
-pnpm exec tsc -p apps/wb/tsconfig.json --noEmit
+pnpm exec tsc -p apps/workstation/tsconfig.json --noEmit
 ```
 
 **验收标准**（完成前必须逐项满足并附证据）：
@@ -742,18 +742,18 @@ pnpm exec tsc -p apps/wb/tsconfig.json --noEmit
 
 ## 波次 W5（本波次可并行任务数：1）
 
-### [M2-DMN-01] M2 组合根集成、策略桥注册与 `wb tern setup/doctor` 配置工具
+### [M2-DMN-01] M2 组合根集成、策略桥注册与 `workstation tern setup/doctor` 配置工具
 
 - **元信息**：规模 `M` · 优先级 `P0` · 测试层 `integration` · 工作流 `daemon` · 里程碑内波次 `W5` · 全局最早波次 `W14`
-- **包**：`@wb/workbenchd`, `@wb/wb`
+- **包**：`@workstation/workstationd`, `@workstation/workstation`
 - **依赖**：`M2-FAC-05`, `M2-PLG-04`, `M2-PLG-05`, `M2-WEB-01`, `M2-NOT-01`, `M2-POL-02`, `M2-TST-01`, `M1-DMN-01`
-- **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/control/registry.ts`, `apps/workbenchd/package.json`, `apps/workbenchd/src/composition.ts`, `apps/workbenchd/src/composition-m2.ts`, `apps/workbenchd/src/routes/gates.ts`, `apps/workbenchd/src/routes/bridge.ts`, `apps/wb/package.json`, `apps/wb/src/commands/tern-setup.ts`, `apps/workbenchd/test/m2-routes.test.ts`
+- **文件所有权**（禁止越界修改未列出文件）：`packages/contracts/src/control/registry.ts`, `apps/workstationd/package.json`, `apps/workstationd/src/composition.ts`, `apps/workstationd/src/composition-m2.ts`, `apps/workstationd/src/routes/gates.ts`, `apps/workstationd/src/routes/bridge.ts`, `apps/workstation/package.json`, `apps/workstation/src/commands/tern-setup.ts`, `apps/workstationd/test/m2-routes.test.ts`
 
-**目标与范围**：完成 M2 各模块在 workbenchd 与 CLI 的统一接线：注册 gates/control 契约、ApprovalBroker 接 Facade/Plugin/Web 三端、启动 policy-hook server 并把 socket 传给 omp driver、提供 Tern custom agent 配置安全写入工具。
+**目标与范围**：完成 M2 各模块在 workstationd 与 CLI 的统一接线：注册 gates/control 契约、ApprovalBroker 接 Facade/Plugin/Web 三端、启动 policy-hook server 并把 socket 传给 omp driver、提供 Tern custom agent 配置安全写入工具。
 
 **Interface / 不变量**：
-- `wb tern setup --print` 输出建议的 custom agents JSON 片段（绝对路径 wrapper command + args + id `wb-omp` 等）；`wb tern setup --apply` 在用户明确加 flag 时才修改 `TERN_CONFIG_DIR/settings.json`（默认操作前备份 `0600` 并原子写入，保留全部未知字段）
-- `wb tern doctor` 只读检查 wrapper 文件存在且可执行、custom agent id 存在、Tern 版本兼容性，不修改文件
+- `workstation tern setup --print` 输出建议的 custom agents JSON 片段（绝对路径 wrapper command + args + id `workstation-omp` 等）；`workstation tern setup --apply` 在用户明确加 flag 时才修改 `TERN_CONFIG_DIR/settings.json`（默认操作前备份 `0600` 并原子写入，保留全部未知字段）
+- `workstation tern doctor` 只读检查 wrapper 文件存在且可执行、custom agent id 存在、Tern 版本兼容性，不修改文件
 - 所有策略引擎接入口：OmpRpc 的 `extension_ui_request` 权限回调、ACP `PermissionRouter`、omp policy-hook server 三处统一调同一个 `PolicyEngine`（含单测证明没有旁路）
 
 **实施步骤**：
@@ -769,7 +769,7 @@ pnpm exec tsc -p apps/wb/tsconfig.json --noEmit
 **验证命令**：
 
 ```bash
-pnpm exec vitest run apps/workbenchd/test/m2-routes.test.ts
+pnpm exec vitest run apps/workstationd/test/m2-routes.test.ts
 pnpm install --lockfile-only
 ```
 
@@ -781,7 +781,7 @@ pnpm install --lockfile-only
 ### [M2-E2E-01] M2 真实隔离 Tern `tern-acpchat`、插件与手机/推送验收套件
 
 - **元信息**：规模 `L` · 优先级 `P0` · 测试层 `local-e2e` · 工作流 `test-e2e` · 里程碑内波次 `W6` · 全局最早波次 `W15`
-- **包**：`@wb/testkit`, `@wb/wb`
+- **包**：`@workstation/testkit`, `@workstation/workstation`
 - **依赖**：`M2-DMN-01`, `M2-FAC-05`, `M2-TST-01`, `M2-PLG-04`, `M2-PLG-05`
 - **文件所有权**（禁止越界修改未列出文件）：`test-e2e/m2/**`, `docs/qa/m2-acceptance.md`
 
@@ -794,8 +794,8 @@ pnpm install --lockfile-only
 - `node test-e2e/m2/run-all.mjs` 串行执行重型 Tern 场景（每个场景独立临时 config/socket），输出结构化 JSON 结果与失败截图/capture 文件目录
 
 **实施步骤**：
-1. 在临时目录生成隔离 Tern `settings.json`（写入 custom agents：`id:'wb-test'`, `command: <wrapper脚本路径>`, `args:['--scenario', ...]`），启动 `M2-TST-01` 隔离 daemon
-2. 在 pane 中启动 `tern acp wb-test`（命令通过 wrapper 走真实 Tern `launch.rs` → 启动我们的 Facade stdio → 连测试 Core），用 `tern capture <block> --surfaces`、`tern wait`、`tern send` 验证欢迎、发 prompt、流式回复、工具卡片显示、steer 插入、权限卡出现与批准
+1. 在临时目录生成隔离 Tern `settings.json`（写入 custom agents：`id:'workstation-test'`, `command: <wrapper脚本路径>`, `args:['--scenario', ...]`），启动 `M2-TST-01` 隔离 daemon
+2. 在 pane 中启动 `tern acp workstation-test`（命令通过 wrapper 走真实 Tern `launch.rs` → 启动我们的 Facade stdio → 连测试 Core），用 `tern capture <block> --surfaces`、`tern wait`、`tern send` 验证欢迎、发 prompt、流式回复、工具卡片显示、steer 插入、权限卡出现与批准
 3. 测试场景中途断开 pane（`tern kill` 或关闭 block）后重新打开或重启隔离 daemon，断言底层 fake Core 的 agent 仍在运行且重开后 `session/load` 回放完整
 4. 编写 Mission Control 插件 headless 场景：用临时 `plugin link` 或隔离 `plugins` 目录挂载插件，打开 `mission` block，发送 gate，模拟点击批准按钮，断言 Core 端 gate 状态变为 resolved；补充 `docs/qa/m2-acceptance.md` 人工在 iPhone Tern 远程连接下看 Mission Control、收推送/验证 Live Activity（如未触发推送记录原因与替代 Web 通知）步骤
 
@@ -815,6 +815,6 @@ node test-e2e/m2/run-all.mjs
 
 **子交付检查点（L 任务必须逐个落地验证）**：
 - [ ] 无头协议层：官方 ACP ClientSideConnection 连 Facade 的全套流程（new/load 回放/prompt 保持到 settled/steer injected & promptRequired/cancel/fork→load/多 controller）通过
-- [ ] 真实 Tern 集成层：用隔离真实 `tern daemon --socket` 在 pane 中运行 `tern acp wb-omp`（底层指 fake Core 与 fake omp 脚本），验证真实 `tern-acpchat` 渲染 `capture --surfaces` 与 `send` 交互
+- [ ] 真实 Tern 集成层：用隔离真实 `tern daemon --socket` 在 pane 中运行 `tern acp workstation-omp`（底层指 fake Core 与 fake omp 脚本），验证真实 `tern-acpchat` 渲染 `capture --surfaces` 与 `send` 交互
 - [ ] 插件端到端与人工 UX：headless/隔离 daemon 加载 `mission` 插件点击按钮改 Core gate；重启隔离 daemon 恢复 pane（OSC 7577/`--resume`）历史完整；完成人工手机远程/通知清单
 

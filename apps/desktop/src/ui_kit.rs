@@ -522,16 +522,12 @@ pub fn svg_icon(svg_markup: &str, size: f32) -> Svg {
     svg(ImageSrc::from(uri)).w(px(size)).h(px(size)).flex_none()
 }
 
-fn cached_svg_uri(svg_markup: &'static str) -> &'static str {
+static BRAND_MARK_URI: OnceLock<String> = OnceLock::new();
+static BRAND_TILE_URI: OnceLock<String> = OnceLock::new();
+
+fn cached_svg_uri(slot: &'static OnceLock<String>, svg_markup: &str) -> &'static str {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    static MARK_URI: OnceLock<String> = OnceLock::new();
-    static TILE_URI: OnceLock<String> = OnceLock::new();
-    let cell = if svg_markup.contains("wbTileBg") {
-        &TILE_URI
-    } else {
-        &MARK_URI
-    };
-    cell.get_or_init(|| {
+    slot.get_or_init(|| {
         format!(
             "data:image/svg+xml;base64,{}",
             STANDARD.encode(svg_markup.as_bytes())
@@ -541,18 +537,20 @@ fn cached_svg_uri(svg_markup: &'static str) -> &'static str {
 }
 
 pub fn brand_mark(size: f32) -> Svg {
-    svg(ImageSrc::from(cached_svg_uri(include_str!(
-        "../assets/logo-mark.svg"
-    ))))
+    svg(ImageSrc::from(cached_svg_uri(
+        &BRAND_MARK_URI,
+        include_str!("../assets/logo-mark.svg"),
+    )))
     .w(px(size))
     .h(px(size))
     .flex_none()
 }
 
 pub fn brand_tile(size: f32) -> Svg {
-    svg(ImageSrc::from(cached_svg_uri(include_str!(
-        "../assets/logo-mark-on-tile.svg"
-    ))))
+    svg(ImageSrc::from(cached_svg_uri(
+        &BRAND_TILE_URI,
+        include_str!("../assets/logo-mark-on-tile.svg"),
+    )))
     .w(px(size))
     .h(px(size))
     .flex_none()
