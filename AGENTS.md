@@ -22,7 +22,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
-The repository root and both Rust workspaces pin `channel = "stable"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in `rust-toolchain.toml`, `native/rust-toolchain.toml`, and `apps/desktop/rust-toolchain.toml`.
+The repository root and both Rust workspaces pin `channel = "1.99.1"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in `rust-toolchain.toml`, `native/rust-toolchain.toml`, and `apps/desktop/rust-toolchain.toml`, and enforce `rust-version = "1.99.1"` (MSRV) across `native/` (`[workspace.package]` inherited by all member crates) and `apps/desktop/` (`workstation-desktop`, `workstation-desktop-core`, `workstation-ui-kit`). To upgrade the toolchain manually, update `channel` in all three `rust-toolchain.toml` files (and bump `rust-version` in `native/Cargo.toml` and the three `apps/desktop` manifests if raising the MSRV), then run `bash scripts/architecture-guard.sh`, `make preflight`, and `make lint` to verify no new formatting or `-D warnings` Clippy regressions before committing.
 
 ## Prerequisites & Zero-Node Rule
 
@@ -44,7 +44,7 @@ On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails
 
 - Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
 - Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
+- Staged `rust-toolchain.toml` / `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
 - Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
 - Staged `*.sh` (and `.githooks/pre-commit`) -> `bash -n` and `shellcheck` (when present in `PATH`)
 - Staged `*.py` -> `python3 -m py_compile`
