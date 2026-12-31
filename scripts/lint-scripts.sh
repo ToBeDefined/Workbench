@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared shell and Python script linter for Workstation.
-# Validates shell scripts with bash -n and shellcheck, and Python scripts with python3 -m py_compile.
+# Validates shell scripts with bash -n and shellcheck, and Python scripts with python3 -m py_compile and ruff check.
 # Zero-Node, offline-ready, compatible with macOS bash 3.2+ and Linux bash.
 set -euo pipefail
 
@@ -25,7 +25,7 @@ while [ "$#" -gt 0 ]; do
 Usage: scripts/lint-scripts.sh [--strict] [--] [file ...]
 
 Options:
-  --strict    Fail if shellcheck is not installed in PATH (used in CI).
+  --strict    Fail if shellcheck or ruff is not installed in PATH (used in CI).
   -h, --help  Show this help message.
 
 When no files are provided, inspects .githooks/pre-commit and all tracked and
@@ -89,9 +89,20 @@ if command -v shellcheck >/dev/null 2>&1; then
   has_shellcheck=1
 fi
 
+has_ruff=0
+if command -v ruff >/dev/null 2>&1; then
+  has_ruff=1
+fi
+
 if [ "$strict" -eq 1 ] && [ "$has_shellcheck" -eq 0 ]; then
   echo "lint-scripts: error: 'shellcheck' is required in --strict mode but was not found in PATH." >&2
   echo "lint-scripts: install shellcheck or ensure it is available in PATH before running --strict." >&2
+  exit 1
+fi
+
+if [ "$strict" -eq 1 ] && [ "${#py_files[@]}" -gt 0 ] && [ "$has_ruff" -eq 0 ]; then
+  echo "lint-scripts: error: 'ruff' is required in --strict mode but was not found in PATH." >&2
+  echo "lint-scripts: install ruff or ensure it is available in PATH before running --strict." >&2
   exit 1
 fi
 
@@ -128,4 +139,14 @@ if [ "${#py_files[@]}" -gt 0 ]; then
       exit 1
     fi
   done
+
+  if [ "$has_ruff" -eq 1 ]; then
+    echo "lint-scripts: running ruff check on Python files..."
+    if ! ruff check "${py_files[@]}"; then
+      echo "lint-scripts: ruff check failed." >&2
+      exit 1
+    fi
+  else
+    echo "lint-scripts: warning: 'ruff' not found in PATH; skipping Ruff lint and running 'python3 -m py_compile' syntax checks only." >&2
+  fi
 fi

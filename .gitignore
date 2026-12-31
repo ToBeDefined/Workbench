@@ -11,3 +11,4 @@ coverage/
 # Mobile/build caches
 DerivedData/
 .gradle/
+.ruff_cache/

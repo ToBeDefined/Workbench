@@ -104,10 +104,18 @@ jobs:
 
       - name: Verify Rust toolchain
         run: |
-          rustc --version
+          set -euo pipefail
+          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+          RUSTC_VERSION_LINE="$(rustc --version)"
+          echo "$RUSTC_VERSION_LINE"
           cargo --version
           cargo fmt --version
           cargo clippy --version
+          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
+          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
+            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
+            exit 1
+          fi
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -123,6 +131,23 @@ jobs:
 
       - name: Run architecture guards & design-token sync check
         run: bash scripts/architecture-guard.sh
+
+      - name: Install Ruff
+        env:
+          RUFF_VERSION: "0.17.6"
+          RUFF_SHA256: "94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3"
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          archive="ruff-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${archive}" -o "${tmp_dir}/${archive}"
+          echo "${RUFF_SHA256}  ${tmp_dir}/${archive}" | sha256sum -c -
+          install_dir="${RUNNER_TEMP}/ruff-${RUFF_VERSION}"
+          mkdir -p "${install_dir}"
+          tar -xzf "${tmp_dir}/${archive}" -C "${install_dir}" --strip-components=1
+          "${install_dir}/ruff" --version
+          echo "${install_dir}" >> "${GITHUB_PATH}"
 
       - name: Check shell & Python script syntax and lint
         run: bash scripts/lint-scripts.sh --strict
@@ -206,10 +231,18 @@ jobs:
 
       - name: Verify Rust toolchain
         run: |
-          rustc --version
+          set -euo pipefail
+          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+          RUSTC_VERSION_LINE="$(rustc --version)"
+          echo "$RUSTC_VERSION_LINE"
           cargo --version
           cargo fmt --version
           cargo clippy --version
+          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
+          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
+            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
+            exit 1
+          fi
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:

@@ -1,4 +1,4 @@
-use super::{GATE_COLS, Store, gate_from_row};
+use super::{GATE_COLS, Store, TASK_COLS, emit_event_tx, gate_from_row, task_from_row};
 use crate::types::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -145,6 +145,153 @@ impl Store {
             )?;
             Ok(())
         }).await.map_err(RpcError::internal)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn complete_workflow_node_ok(
+        &self,
+        parent_id: &str,
+        node_id: &str,
+        title: &str,
+        kind: &str,
+        child_task_id: Option<&str>,
+        summary: &str,
+        attempt: i64,
+    ) -> RpcResult<Vec<Value>> {
+        let p = parent_id.to_string();
+        let n = node_id.to_string();
+        let t = truncate_chars(title, 300);
+        let k = kind.to_string();
+        let ct = child_task_id.map(|s| s.to_string());
+        let sm_node = truncate_chars(summary, 4000);
+        let hid = format!("wf_{}", node_id);
+        let h_stmt = truncate_chars(&format!("工作流节点「{}」达成目标", title), 2048);
+        let h_ev = truncate_chars(summary, 8192);
+        let ev_payload = json!({
+            "nodeId": node_id,
+            "kind": kind,
+            "attempt": attempt,
+            "summary": summary,
+        });
+        self.tx(move |conn, hub| -> anyhow::Result<Vec<Value>> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            tx.execute(
+                "INSERT INTO workflow_nodes(parent_task_id, node_id, title, kind, status, child_task_id, attempt, summary, updated_at) VALUES(?1,?2,?3,?4,'done',?5,0,?6,?7) \
+                 ON CONFLICT(parent_task_id, node_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, status='done', child_task_id=COALESCE(excluded.child_task_id, child_task_id), summary=excluded.summary, updated_at=excluded.updated_at",
+                params![p, n, t, k, ct, sm_node, now],
+            )?;
+            tx.execute(
+                "INSERT INTO hypotheses(id,task_id,statement,status,evidence,created_at,updated_at) VALUES (?,?,?,?,?,?,?) \
+                 ON CONFLICT(id) DO UPDATE SET status=excluded.status, evidence=excluded.evidence, updated_at=excluded.updated_at",
+                params![hid, p, h_stmt, "supported", h_ev, now, now],
+            )?;
+            tx.execute(
+                "DELETE FROM hypotheses WHERE task_id=? AND id NOT IN (SELECT id FROM hypotheses WHERE task_id=? ORDER BY updated_at DESC LIMIT 200)",
+                params![p, p],
+            )?;
+            let ev_hyp = emit_event_tx(
+                &tx,
+                Some(&p),
+                None,
+                "hypothesis_recorded",
+                json!({ "id": hid, "statement": h_stmt, "status": "supported", "evidence": h_ev }),
+            )?;
+            let ev_done = emit_event_tx(&tx, Some(&p), None, "workflow_node_done", ev_payload)?;
+            let rows = list_wfn_conn(&tx, &p);
+            tx.commit()?;
+            hub.publish_event(ev_hyp);
+            hub.publish_event(ev_done);
+            Ok(rows)
+        })
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_workflow_child_task(
+        &self,
+        req: &LaunchRequest,
+        parent_id: &str,
+        node_id: &str,
+        node_title: &str,
+        node_kind: &str,
+        attempt: i64,
+        mark_local_trusted: bool,
+    ) -> RpcResult<(TaskRecord, bool)> {
+        let req_c = req.clone();
+        let p = parent_id.to_string();
+        let n = node_id.to_string();
+        let nt = truncate_chars(node_title, 300);
+        let nk = node_kind.to_string();
+        self.tx(move |conn, hub| -> anyhow::Result<(TaskRecord, bool)> {
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            let existing = if let Some(k) = &req_c.idempotency_key {
+                tx.query_row(
+                    &format!("SELECT {} FROM tasks WHERE idempotency_key = ?", TASK_COLS),
+                    params![k],
+                    task_from_row,
+                )
+                .optional()?
+            } else {
+                None
+            };
+            let (t, idempotent_hit, created_ev) = if let Some(t) = existing {
+                (t, true, None)
+            } else {
+                let goal = truncate_chars(req_c.goal.trim(), 32 * 1024);
+                if goal.is_empty() {
+                    return Err(anyhow::anyhow!("INVALID_INPUT:goal must not be empty"));
+                }
+                let id = new_id("task");
+                let title = req_c
+                    .title
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| truncate_chars(&goal, 60));
+                let cwd = req_c.cwd.clone().unwrap_or_else(|| ".".into());
+                let iso = req_c.isolation_mode.clone().unwrap_or_else(|| "auto".into());
+                let autonomy = req_c.autonomy_profile.clone().unwrap_or_else(|| "A2".into());
+                let driver = req_c.driver_kind.clone().unwrap_or_else(|| "omp-rpc".into());
+                let max_attempts = req_c.max_attempts.unwrap_or(4).clamp(1, 20);
+                let vj = serde_json::to_string(&req_c.verify_commands).unwrap_or_default();
+                let pj = serde_json::to_string(&req_c.protected_paths).unwrap_or_default();
+                tx.execute(
+                    "INSERT INTO tasks(id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,parent_task_id,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    params![id, title, goal, "ready", "autonomy", driver, cwd, cwd, iso, iso, autonomy, vj, pj, req_c.budget_usd, 0.0f64, 0, max_attempts, req_c.parent_task_id, now, now, req_c.idempotency_key],
+                )?;
+                let t: TaskRecord = tx.query_row(
+                    &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                    params![id],
+                    task_from_row,
+                )?;
+                let ev = emit_event_tx(
+                    &tx,
+                    Some(&t.id),
+                    None,
+                    "task_created",
+                    serde_json::to_value(&t).unwrap_or(Value::Null),
+                )?;
+                (t, false, Some(ev))
+            };
+            if mark_local_trusted {
+                tx.execute(
+                    "INSERT INTO meta(key, value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![format!("task_origin:{}", t.id), "local"],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO workflow_nodes(parent_task_id, node_id, title, kind, status, child_task_id, attempt, summary, updated_at) VALUES(?1,?2,?3,?4,'running',?5,?6,?7,?8) \
+                 ON CONFLICT(parent_task_id, node_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, status='running', child_task_id=COALESCE(excluded.child_task_id, child_task_id), attempt=?6, summary=excluded.summary, updated_at=excluded.updated_at",
+                params![p, n, nt, nk, t.id, attempt, "子任务已启动", now],
+            )?;
+            tx.commit()?;
+            if let Some(ev) = created_ev {
+                hub.publish_event(ev);
+            }
+            Ok((t, idempotent_hit))
+        })
+        .await
     }
 
     pub async fn list_workflow_nodes(&self, parent_id: &str) -> Vec<Value> {
