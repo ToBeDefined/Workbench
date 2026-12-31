@@ -62,11 +62,12 @@ pub fn board_view(st: Store) -> View {
 }
 
 fn stat_cards_row(st: Store) -> View {
-    let cards: [(
-        &str,
+    type StatCardSpec<'a> = (
+        &'a str,
         fn(&crate::types::OverviewStats) -> i64,
         fn(&crate::theme::Palette) -> u32,
-    ); 4] = [
+    );
+    let cards: [StatCardSpec<'_>; 4] = [
         ("进行中任务", |s| s.active_tasks, |p| p.accent_soft),
         ("待裁决门禁", |s| s.open_gates, |p| p.warn),
         ("已完成交付", |s| s.done_tasks, |p| p.ok_soft),
@@ -187,9 +188,12 @@ fn attention_row(st: Store, item: AttentionItem) -> View {
             let gid_for_tid = item.gate_id.clone();
             let cid_for_tid = cid.clone();
             right.push(
-                k::btn_small(lbl, kind, &format!("gate-{gid_for_tid}-{cid_for_tid}"), move || {
-                    st_g.resolve_gate(&gid, &cid, &digest, rev)
-                })
+                k::btn_small(
+                    lbl,
+                    kind,
+                    &format!("gate-{gid_for_tid}-{cid_for_tid}"),
+                    move || st_g.resolve_gate(&gid, &cid, &digest, rev),
+                )
                 .into_element(),
             );
         }

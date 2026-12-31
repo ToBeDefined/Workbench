@@ -86,15 +86,14 @@ pub fn is_broader_allow_choice(choice: &GateChoice) -> bool {
     ) {
         return true;
     }
-    if let Some(rest) = id.strip_prefix("allow_") {
-        if rest.contains("session")
+    if let Some(rest) = id.strip_prefix("allow_")
+        && (rest.contains("session")
             || rest.contains("always")
             || rest.contains("task")
             || rest.contains("all")
-            || rest.contains("auto")
-        {
-            return true;
-        }
+            || rest.contains("auto"))
+    {
+        return true;
     }
     label.contains("同类")
         || label.contains("始终允许")
@@ -162,26 +161,22 @@ pub fn normalize_gate_choices(
         ];
     }
 
-    if is_high_risk_gate(risk_class) {
-        if let Some(pos) = out.iter().position(is_single_use_allow_choice) {
-            if pos != 0 {
-                let single = out.remove(pos);
-                out.insert(0, single);
-            }
-            return out;
+    if is_high_risk_gate(risk_class)
+        && let Some(pos) = out.iter().position(is_single_use_allow_choice)
+    {
+        if pos != 0 {
+            let single = out.remove(pos);
+            out.insert(0, single);
         }
+        return out;
     }
 
-    if let Some(rec) = recommended.filter(|r| !r.trim().is_empty()) {
-        if let Some(pos) = out
-            .iter()
-            .position(|c| c.id == rec || c.label == rec)
-        {
-            if !is_broader_allow_choice(&out[pos]) || !is_high_risk_gate(risk_class) {
-                let rc = out.remove(pos);
-                out.insert(0, rc);
-            }
-        }
+    if let Some(rec) = recommended.filter(|r| !r.trim().is_empty())
+        && let Some(pos) = out.iter().position(|c| c.id == rec || c.label == rec)
+        && (!is_broader_allow_choice(&out[pos]) || !is_high_risk_gate(risk_class))
+    {
+        let rc = out.remove(pos);
+        out.insert(0, rc);
     }
     out
 }
@@ -304,7 +299,10 @@ mod tests {
         assert_eq!(gate_choice_label("deny"), "拒绝");
         assert_eq!(gate_choice_label("abort"), "终止任务");
         assert_eq!(gate_choice_label(""), "未知选择");
-        assert_eq!(gate_choice_label("custom_future_choice"), "custom_future_choice");
+        assert_eq!(
+            gate_choice_label("custom_future_choice"),
+            "custom_future_choice"
+        );
     }
 
     #[test]

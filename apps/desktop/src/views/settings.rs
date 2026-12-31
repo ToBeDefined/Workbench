@@ -103,10 +103,12 @@ fn connection_card(st: Store) -> View {
                     .border_color(t::bad().opacity(0.35))
                     .test_id("settings-conn-error")
                     .child(
-                        text(move || k::sh(format!("最近连接错误：{}", st_et.last_conn_error.get())))
-                            .text_size(px(11.5))
-                            .text_color(t::bad())
-                            .select_text(),
+                        text(move || {
+                            k::sh(format!("最近连接错误：{}", st_et.last_conn_error.get()))
+                        })
+                        .text_size(px(11.5))
+                        .text_color(t::bad())
+                        .select_text(),
                     )
                     .into_element()
             },
@@ -306,11 +308,7 @@ fn doctor_section(st: Store) -> View {
                             if let Some(h) = s.doctor_health.get() {
                                 k::sh(format!(
                                     "Server 健康：{} v{} · PID {} · 客户端 {} · {}",
-                                    h.engine,
-                                    h.version,
-                                    h.pid,
-                                    h.connected_clients,
-                                    h.socket_path
+                                    h.engine, h.version, h.pid, h.connected_clients, h.socket_path
                                 ))
                             } else {
                                 k::sh(String::new())
@@ -363,12 +361,7 @@ fn doctor_section(st: Store) -> View {
                                 .border(px(1.0))
                                 .border_color(t::tone_color(tone).opacity(0.35))
                                 .test_id(&tid)
-                                .child(
-                                    view()
-                                        .size(px(6.5))
-                                        .rounded_full()
-                                        .bg(t::tone_color(tone)),
-                                )
+                                .child(view().size(px(6.5)).rounded_full().bg(t::tone_color(tone)))
                                 .child(
                                     text(detail)
                                         .text_size(px(11.2))
@@ -409,7 +402,10 @@ fn dpop_card(st: Store) -> View {
                 .justify_between()
                 .child(k::text_label("设备公钥 JWK", 12.0, t::text_muted()))
                 .child(k::btn_small("复制公钥 JWK", k::BtnKind::Ghost, "btn-copy-jwk", move || {
-                    let _ = set_clipboard_text(st_copy_jwk.dpop_jwk.get());
+                    let jwk = st_copy_jwk.dpop_jwk.get();
+                    spawn(async move {
+                        let _ = set_clipboard_text(jwk).await;
+                    });
                     st_copy_jwk.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
                 })),
         )
@@ -441,7 +437,10 @@ fn dpop_card(st: Store) -> View {
                     .gap(px(8.0))
                     .child(k::mono_label("Token 已生成并填入上方输入框（点击复制）", 11.0, t::ok()))
                     .child(k::btn_small("复制 Token", k::BtnKind::Secondary, "btn-copy-minted-token", move || {
-                        let _ = set_clipboard_text(st_c.minted_token.get());
+                        let tok = st_c.minted_token.get();
+                        spawn(async move {
+                            let _ = set_clipboard_text(tok).await;
+                        });
                         st_c.set_notice("远程 Token 已复制（请妥善保存）", "ok");
                     }))
                     .into_element()

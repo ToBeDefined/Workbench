@@ -169,10 +169,10 @@ fn build_pty_view(
     set_interval(Duration::from_millis(40), move || {
         if let Some(p) = slot_tick.get() {
             let bytes = p.drain_output(400);
-            if !bytes.is_empty() {
-                if let Some(api) = cref_tick.api::<TerminalApi>() {
-                    api.write_bytes(&bytes);
-                }
+            if !bytes.is_empty()
+                && let Some(api) = cref_tick.api::<TerminalApi>()
+            {
+                api.write_bytes(&bytes);
             }
         }
     });

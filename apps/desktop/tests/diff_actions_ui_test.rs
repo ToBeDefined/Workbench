@@ -154,7 +154,9 @@ impl RpcTransport for DiffMockTransport {
                 Ok(json!({"ok": true, "action": "discard"}))
             }
             "prompt.submit" => Ok(json!({"status": "steered"})),
-            "gitlab.getConfig" => Ok(json!({"baseUrl": "https://gitlab.example.com", "hasToken": true, "tokenSource": "env"})),
+            "gitlab.getConfig" => Ok(
+                json!({"baseUrl": "https://gitlab.example.com", "hasToken": true, "tokenSource": "env"}),
+            ),
             "gitlab.listMrs" => Ok(json!({
                 "mrs": [{
                     "iid": 42,
@@ -266,30 +268,42 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
             break;
         }
     }
-    assert!(app.shows("已暂存"), "staged badge should appear after repo.stage + refresh");
+    assert!(
+        app.shows("已暂存"),
+        "staged badge should appear after repo.stage + refresh"
+    );
     {
         let s = mock_state().lock().unwrap();
         assert!(
-            s.calls.iter().any(|(m, p)| m == "repo.stage" && p["path"] == "src/lib.rs"),
+            s.calls
+                .iter()
+                .any(|(m, p)| m == "repo.stage" && p["path"] == "src/lib.rs"),
             "repo.stage must be invoked for src/lib.rs"
         );
     }
 
     // Unstage src/lib.rs row (idx 1)
-    app.press("id:local-row-unstage-1").expect("unstage src/lib.rs");
+    app.press("id:local-row-unstage-1")
+        .expect("unstage src/lib.rs");
     advance(&mut app, 300);
     {
         let s = mock_state().lock().unwrap();
         assert!(
-            s.calls.iter().any(|(m, p)| m == "repo.unstage" && p["path"] == "src/lib.rs"),
+            s.calls
+                .iter()
+                .any(|(m, p)| m == "repo.unstage" && p["path"] == "src/lib.rs"),
             "repo.unstage must be invoked for src/lib.rs"
         );
     }
 
     // Discard notes.txt (idx 0): must require confirmation first
-    app.press("id:local-row-discard-0").expect("click discard on notes.txt");
+    app.press("id:local-row-discard-0")
+        .expect("click discard on notes.txt");
     advance(&mut app, 200);
-    assert!(app.shows("确认丢弃文件改动"), "discard confirmation modal must appear");
+    assert!(
+        app.shows("确认丢弃文件改动"),
+        "discard confirmation modal must appear"
+    );
     {
         let s = mock_state().lock().unwrap();
         assert!(
@@ -299,7 +313,8 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
     }
 
     // Confirm discard
-    app.press("id:local-btn-discard-confirm").expect("confirm discard");
+    app.press("id:local-btn-discard-confirm")
+        .expect("confirm discard");
     for _ in 0..20 {
         advance(&mut app, 100);
         if !app.shows("notes.txt") {
@@ -309,22 +324,37 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
     {
         let s = mock_state().lock().unwrap();
         assert!(
-            s.calls.iter().any(|(m, p)| m == "repo.discard" && p["path"] == "notes.txt"),
+            s.calls
+                .iter()
+                .any(|(m, p)| m == "repo.discard" && p["path"] == "notes.txt"),
             "repo.discard must be invoked after confirmation"
         );
     }
 
     // Open review comment drawer, queue comment with line range, and submit to prompt.submit
-    app.press("id:local-btn-toggle-review").expect("open review drawer");
+    app.press("id:local-btn-toggle-review")
+        .expect("open review drawer");
     advance(&mut app, 200);
     assert!(app.shows("Diff 评审批注"), "review drawer visible");
-    assert!(app.shows("锚定文件: src/lib.rs"), "drawer anchored to selected file");
+    assert!(
+        app.shows("锚定文件: src/lib.rs"),
+        "drawer anchored to selected file"
+    );
 
-    app.type_text("id:local-input-review-lines", "12-18").expect("type line range");
-    app.type_text("id:local-input-review-comment", "Please handle error path instead of unwrap").expect("type comment");
-    app.press("id:local-btn-add-review-comment").expect("add comment to queue");
+    app.type_text("id:local-input-review-lines", "12-18")
+        .expect("type line range");
+    app.type_text(
+        "id:local-input-review-comment",
+        "Please handle error path instead of unwrap",
+    )
+    .expect("type comment");
+    app.press("id:local-btn-add-review-comment")
+        .expect("add comment to queue");
     advance(&mut app, 200);
-    assert!(app.shows("src/lib.rs:12-18"), "queued comment with file and line range displayed");
+    assert!(
+        app.shows("src/lib.rs:12-18"),
+        "queued comment with file and line range displayed"
+    );
 
     app.press("id:local-btn-send-review").expect("send review");
     for _ in 0..20 {
@@ -346,8 +376,14 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
             .find(|(m, _)| m == "prompt.submit")
             .expect("prompt.submit must be called");
         let text = prompt_call.1["text"].as_str().unwrap();
-        assert!(text.contains("src/lib.rs"), "prompt must include file path: {text}");
-        assert!(text.contains("12-18"), "prompt must include line range: {text}");
+        assert!(
+            text.contains("src/lib.rs"),
+            "prompt must include file path: {text}"
+        );
+        assert!(
+            text.contains("12-18"),
+            "prompt must include line range: {text}"
+        );
         assert!(
             text.contains("Please handle error path instead of unwrap"),
             "prompt must include comment body: {text}"
@@ -358,7 +394,8 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
     // Switch to MR view: verify read-only (no mutating buttons) and non-empty summary + full-patch mode
     app.press("GitLab MR").expect("open MR tab");
     advance(&mut app, 200);
-    app.type_text("id:input-mr-project", "42").expect("type project id");
+    app.type_text("id:input-mr-project", "42")
+        .expect("type project id");
     app.press("id:btn-load-mrs").expect("load MRs");
     for _ in 0..20 {
         advance(&mut app, 100);
@@ -367,7 +404,8 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
         }
     }
     assert!(app.shows("+2   -1"), "MR diff summary must be non-empty");
-    app.press("id:mr-diff-all").expect("switch MR to full-patch mode");
+    app.press("id:mr-diff-all")
+        .expect("switch MR to full-patch mode");
     advance(&mut app, 200);
     assert!(
         app.press("id:mr-btn-stage-file").is_err(),

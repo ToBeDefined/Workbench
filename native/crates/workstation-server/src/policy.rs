@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use workstation_cmd_guard::ShellAnalysis;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,7 +79,10 @@ pub fn classify_analysis(
             risk = "critical";
             required_rank = 5;
             reason = format!("高危破坏性命令信号: {}", sig);
-        } else if s.contains("force_push") || s.contains("git_push_force") || s.contains("reset_hard") {
+        } else if s.contains("force_push")
+            || s.contains("git_push_force")
+            || s.contains("reset_hard")
+        {
             if risk != "critical" {
                 risk = "high";
                 reason = format!("高风险 git 操作信号: {}", sig);
@@ -104,7 +107,9 @@ pub fn classify_analysis(
         if program == "git" {
             if sub == "push" {
                 let args = &prog.argv;
-                let force = args.iter().any(|a| a == "--force" || a == "-f" || a.starts_with("--force-with-lease"));
+                let force = args
+                    .iter()
+                    .any(|a| a == "--force" || a == "-f" || a.starts_with("--force-with-lease"));
                 if risk != "critical" {
                     risk = "high";
                     reason = if force {
@@ -126,9 +131,26 @@ pub fn classify_analysis(
                 }
                 required_rank = required_rank.max(3);
             }
-        } else if matches!(program, "curl" | "wget" | "gh" | "glab" | "npm" | "pnpm" | "yarn" | "brew" | "cargo" | "pip" | "pip3") {
+        } else if matches!(
+            program,
+            "curl"
+                | "wget"
+                | "gh"
+                | "glab"
+                | "npm"
+                | "pnpm"
+                | "yarn"
+                | "brew"
+                | "cargo"
+                | "pip"
+                | "pip3"
+        ) {
             if program == "gh" || program == "glab" {
-                if prog.argv.iter().any(|a| a == "merge" || a == "pr" && prog.argv.iter().any(|b| b == "merge")) {
+                if prog
+                    .argv
+                    .iter()
+                    .any(|a| a == "merge" || a == "pr" && prog.argv.iter().any(|b| b == "merge"))
+                {
                     risk = "critical";
                     required_rank = 5;
                     reason = "远端合并 MR 必须由人工执行，绝不自动合并".into();
@@ -149,7 +171,9 @@ pub fn classify_analysis(
             risk = "critical";
             required_rank = 5;
             reason = "高危破坏性命令: rm -rf 需要人工裁决".into();
-        } else if matches!(program, "rm" | "unlink" | "shred" | "chmod" | "chown") && required_rank < 3 {
+        } else if matches!(program, "rm" | "unlink" | "shred" | "chmod" | "chown")
+            && required_rank < 3
+        {
             risk = "medium";
             required_rank = required_rank.max(3);
         }
@@ -178,13 +202,28 @@ pub fn gate_choices_for(risk_class: &str) -> Vec<crate::types::GateChoice> {
     use crate::types::GateChoice;
     match risk_class {
         "critical" | "high" => vec![
-            GateChoice { id: "allow_once".into(), label: "仅批准本次".into() },
-            GateChoice { id: "reject_once".into(), label: "拒绝".into() },
+            GateChoice {
+                id: "allow_once".into(),
+                label: "仅批准本次".into(),
+            },
+            GateChoice {
+                id: "reject_once".into(),
+                label: "拒绝".into(),
+            },
         ],
         _ => vec![
-            GateChoice { id: "allow_once".into(), label: "批准一次".into() },
-            GateChoice { id: "allow_session".into(), label: "本任务内允许同类操作".into() },
-            GateChoice { id: "reject_once".into(), label: "拒绝".into() },
+            GateChoice {
+                id: "allow_once".into(),
+                label: "批准一次".into(),
+            },
+            GateChoice {
+                id: "allow_session".into(),
+                label: "本任务内允许同类操作".into(),
+            },
+            GateChoice {
+                id: "reject_once".into(),
+                label: "拒绝".into(),
+            },
         ],
     }
 }
@@ -206,8 +245,14 @@ mod tests {
         ] {
             for prof in ["A2", "A3", "A4"] {
                 let d = evaluate_shell(cmd, "/tmp", prof);
-                assert_eq!(d.risk_class, "critical", "{cmd} under {prof} must be critical");
-                assert!(!d.allowed_without_gate, "{cmd} under {prof} must require gate");
+                assert_eq!(
+                    d.risk_class, "critical",
+                    "{cmd} under {prof} must be critical"
+                );
+                assert!(
+                    !d.allowed_without_gate,
+                    "{cmd} under {prof} must require gate"
+                );
             }
         }
     }
@@ -222,12 +267,18 @@ mod tests {
         ] {
             let d_a2 = evaluate_shell(cmd, "/tmp", "A2");
             assert_eq!(d_a2.risk_class, "medium", "{cmd} under A2 must be medium");
-            assert!(!d_a2.allowed_without_gate, "{cmd} under A2 must require gate");
+            assert!(
+                !d_a2.allowed_without_gate,
+                "{cmd} under A2 must require gate"
+            );
 
             for prof in ["A3", "A4"] {
                 let d = evaluate_shell(cmd, "/tmp", prof);
                 assert_eq!(d.risk_class, "medium", "{cmd} under {prof} must be medium");
-                assert!(d.allowed_without_gate, "{cmd} under {prof} should be allowed without gate");
+                assert!(
+                    d.allowed_without_gate,
+                    "{cmd} under {prof} should be allowed without gate"
+                );
             }
         }
     }
@@ -238,7 +289,10 @@ mod tests {
         for prof in ["A2", "A3"] {
             let d = evaluate_shell(cmd, "/tmp", prof);
             assert_eq!(d.risk_class, "high", "{cmd} under {prof} must be high");
-            assert!(!d.allowed_without_gate, "{cmd} under {prof} must require gate");
+            assert!(
+                !d.allowed_without_gate,
+                "{cmd} under {prof} must require gate"
+            );
         }
         let d_a4 = evaluate_shell(cmd, "/tmp", "A4");
         assert_eq!(d_a4.risk_class, "high");
@@ -295,7 +349,13 @@ mod tests {
             reason: None,
             algorithm_version: ALGORITHM_VERSION.into(),
         };
-        let d = classify_analysis("git reset --hard HEAD", "/tmp", "A3", &reset_analysis, json!({}));
+        let d = classify_analysis(
+            "git reset --hard HEAD",
+            "/tmp",
+            "A3",
+            &reset_analysis,
+            json!({}),
+        );
         assert_eq!(d.risk_class, "high");
         assert!(!d.allowed_without_gate);
     }
@@ -352,18 +412,60 @@ mod tests {
     #[test]
     fn shell_combined_flags_and_git_global_options_match_expected_risk() {
         let cases = [
-            ("sh -lc 'sudo echo WB_AUDIT_MARKER'", "A2", "critical", false),
-            ("bash -xc 'sudo echo WB_AUDIT_MARKER'", "A2", "critical", false),
-            ("env /bin/sh -lc 'sudo echo WB_AUDIT_MARKER'", "A2", "critical", false),
-            ("git -C . push --force origin wb-audit-nonexistent", "A3", "high", false),
-            ("git -c user.name=audit push --force origin wb-audit-nonexistent", "A3", "high", false),
-            ("git --git-dir /tmp/r push --force origin wb-audit-nonexistent", "A3", "high", false),
-            ("command /usr/bin/git -C . push --force origin wb-audit-nonexistent", "A3", "high", false),
+            (
+                "sh -lc 'sudo echo WB_AUDIT_MARKER'",
+                "A2",
+                "critical",
+                false,
+            ),
+            (
+                "bash -xc 'sudo echo WB_AUDIT_MARKER'",
+                "A2",
+                "critical",
+                false,
+            ),
+            (
+                "env /bin/sh -lc 'sudo echo WB_AUDIT_MARKER'",
+                "A2",
+                "critical",
+                false,
+            ),
+            (
+                "git -C . push --force origin wb-audit-nonexistent",
+                "A3",
+                "high",
+                false,
+            ),
+            (
+                "git -c user.name=audit push --force origin wb-audit-nonexistent",
+                "A3",
+                "high",
+                false,
+            ),
+            (
+                "git --git-dir /tmp/r push --force origin wb-audit-nonexistent",
+                "A3",
+                "high",
+                false,
+            ),
+            (
+                "command /usr/bin/git -C . push --force origin wb-audit-nonexistent",
+                "A3",
+                "high",
+                false,
+            ),
         ];
         for (cmd, profile, exp_risk, exp_allow) in cases {
             let d = evaluate_shell(cmd, "/tmp", profile);
-            assert_eq!(d.risk_class, exp_risk, "{cmd} under {profile} risk mismatch (reason={})", d.reason);
-            assert_eq!(d.allowed_without_gate, exp_allow, "{cmd} under {profile} allow mismatch");
+            assert_eq!(
+                d.risk_class, exp_risk,
+                "{cmd} under {profile} risk mismatch (reason={})",
+                d.reason
+            );
+            assert_eq!(
+                d.allowed_without_gate, exp_allow,
+                "{cmd} under {profile} allow mismatch"
+            );
         }
     }
 
@@ -379,7 +481,11 @@ mod tests {
             "bash script.sh",
         ] {
             let d = evaluate_shell(cmd, "/tmp", "A2");
-            assert_eq!(d.risk_class, "low", "{cmd} must stay low risk (reason={})", d.reason);
+            assert_eq!(
+                d.risk_class, "low",
+                "{cmd} must stay low risk (reason={})",
+                d.reason
+            );
             assert!(d.allowed_without_gate, "{cmd} must be allowed under A2");
         }
     }
@@ -420,7 +526,13 @@ mod tests {
             reason: None,
             algorithm_version: ALGORITHM_VERSION.into(),
         };
-        let d = classify_analysis("/usr/bin/git push --force", "/tmp", "A3", &abs_git, json!({}));
+        let d = classify_analysis(
+            "/usr/bin/git push --force",
+            "/tmp",
+            "A3",
+            &abs_git,
+            json!({}),
+        );
         assert_eq!(d.risk_class, "high");
         assert!(!d.allowed_without_gate);
 
