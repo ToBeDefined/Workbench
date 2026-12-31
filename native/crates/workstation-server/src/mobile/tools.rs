@@ -17,6 +17,7 @@ pub struct MobileToolBins {
     pub baguette: Option<String>,
     pub xcrun: Option<String>,
     pub adb: Option<String>,
+    pub emulator: Option<String>,
 }
 
 impl From<&crate::ServerConfig> for MobileToolBins {
@@ -25,6 +26,7 @@ impl From<&crate::ServerConfig> for MobileToolBins {
             baguette: cfg.baguette_bin.clone(),
             xcrun: cfg.xcrun_bin.clone(),
             adb: cfg.adb_bin.clone(),
+            emulator: None,
         }
     }
 }
@@ -49,6 +51,13 @@ impl MobileToolBins {
             return v.to_string();
         }
         adb_bin()
+    }
+
+    pub fn emulator_bin(&self) -> String {
+        if let Some(v) = self.emulator.as_deref().filter(|s| !s.trim().is_empty()) {
+            return v.to_string();
+        }
+        emulator_bin()
     }
 }
 
