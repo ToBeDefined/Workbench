@@ -288,10 +288,11 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                 );
             }
             "gate_resolved" => {
+                let choice_label = crate::display::gate_choice_label(str_of("choice"));
                 emit!(
                     "gate",
                     "门禁已裁决".into(),
-                    format!("选择：{}", str_of("choice")),
+                    format!("选择：{choice_label}"),
                     "ok",
                     "check-circle",
                     "done",
@@ -427,5 +428,19 @@ mod tests {
         let s = "中文测试abc";
         assert_eq!(truncate_chars(s, 4), "中文测试…");
         assert_eq!(truncate_chars(s, 20), s);
+    }
+
+    #[test]
+    fn gate_resolved_maps_choice_enum_to_chinese_label() {
+        let evs = vec![
+            json!({"type": "gate_resolved", "seq": 1, "ts": 1000, "payload": {"choice": "allow_once"}}),
+            json!({"type": "gate_resolved", "seq": 2, "ts": 1100, "payload": {"choice": "reject_once"}}),
+            json!({"type": "gate_resolved", "seq": 3, "ts": 1200, "payload": {"choice": "future_custom"}}),
+        ];
+        let items = build_timeline(&evs);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].text, "选择：批准一次");
+        assert_eq!(items[1].text, "选择：拒绝");
+        assert_eq!(items[2].text, "选择：future_custom");
     }
 }

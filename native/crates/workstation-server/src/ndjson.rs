@@ -175,8 +175,8 @@ mod tests {
         assert_eq!(reader_eof.next_value().await.unwrap(), None);
 
         // max_line + 1 with newline must fail without growing buf past max_line
-        let oversized = format!("{{\"a\":\"1234567\"}}\n"); // 15 bytes before '\n'
-        let mut reader_over = NdjsonReader::with_limit(Cursor::new(oversized.into_bytes()), max_line);
+        let oversized = b"{\"a\":\"1234567\"}\n"; // 15 bytes before '\n'
+        let mut reader_over = NdjsonReader::with_limit(Cursor::new(oversized.as_slice()), max_line);
         let err = reader_over.next_value().await.unwrap_err();
         assert!(err.to_string().contains("exceeds"), "unexpected error: {err}");
         assert!(reader_over.buf.len() <= max_line);
@@ -213,5 +213,74 @@ mod tests {
             total_reads <= 16,
             "expected <= 16 buffered read calls for 512 KiB frame, got {total_reads}"
         );
+    }
+
+    #[tokio::test]
+    async fn reader_handles_lf_crlf_whitespace_and_eof() {
+        let input = b"  \n\r\n{\"a\":1}\n  \t \r\n{\"b\":\"two\"}\r\n{\"c\":true}";
+        let mut reader = NdjsonReader::new(Cursor::new(&input[..]));
+
+        assert_eq!(reader.next_value().await.unwrap(), Some(json!({ "a": 1 })));
+        assert_eq!(reader.next_value().await.unwrap(), Some(json!({ "b": "two" })));
+        assert_eq!(reader.next_value().await.unwrap(), Some(json!({ "c": true })));
+        assert_eq!(reader.next_value().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn reader_returns_none_on_empty_or_whitespace_only_stream() {
+        let mut empty = NdjsonReader::new(Cursor::new(&b""[..]));
+        assert_eq!(empty.next_value().await.unwrap(), None);
+
+        let mut spaces = NdjsonReader::new(Cursor::new(&b" \t\r\n\n   "[..]));
+        assert_eq!(spaces.next_value().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn reader_rejects_oversized_line() {
+        let input = b"{\"payload\":\"1234567890\"}\n";
+        let mut reader = NdjsonReader::with_limit(Cursor::new(&input[..]), 10);
+
+        let err = reader.next_value().await.unwrap_err();
+        assert!(
+            err.to_string().contains("ndjson line exceeds 10 bytes"),
+            "unexpected error: {}",
+            err
+        );
+    }
+
+    #[tokio::test]
+    async fn reader_rejects_invalid_json() {
+        let input = b"{not valid json}\n";
+        let mut reader = NdjsonReader::new(Cursor::new(&input[..]));
+
+        let err = reader.next_value().await.unwrap_err();
+        assert!(
+            err.to_string().contains("invalid JSON line"),
+            "unexpected error: {}",
+            err
+        );
+    }
+
+    #[tokio::test]
+    async fn write_json_line_formats_and_round_trips() {
+        let values = vec![
+            json!({ "id": "1", "method": "ping", "params": {} }),
+            json!({ "id": "2", "result": [1, 2, 3], "nested": { "ok": true } }),
+        ];
+
+        let mut buf = Vec::new();
+        for v in &values {
+            write_json_line(&mut buf, v).await.unwrap();
+        }
+
+        assert!(buf.ends_with(b"\n"));
+        let lines: Vec<&[u8]> = buf.split(|b| *b == b'\n').filter(|s| !s.is_empty()).collect();
+        assert_eq!(lines.len(), values.len());
+
+        let mut reader = NdjsonReader::new(Cursor::new(buf));
+        for expected in &values {
+            assert_eq!(reader.next_value().await.unwrap(), Some(expected.clone()));
+        }
+        assert_eq!(reader.next_value().await.unwrap(), None);
     }
 }
