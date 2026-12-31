@@ -253,6 +253,7 @@ fn default_tools() -> MobileToolBins {
         baguette: Some("baguette".into()),
         xcrun: Some("xcrun".into()),
         adb: Some("adb".into()),
+        emulator: None,
     }
 }
 
