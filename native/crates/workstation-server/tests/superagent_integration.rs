@@ -9,7 +9,7 @@ use workstation_server::server::{start_server, ServerHandle};
 use workstation_server::{ServerConfig, types::*};
 
 const FAKE_OMP_PY: &str = r#"#!/usr/bin/env python3
-import sys, json, os
+import sys, json, os, time
 
 args = sys.argv[1:]
 cwd = "."
@@ -38,6 +38,7 @@ send({"type": "ready", "sessionId": "fake-native-session"})
 
 mode = cfg.get("mode", "ok")
 awaiting_ui = None
+get_state_calls = 0
 
 def finish_turn(pid, status="completed"):
     send({"type": "prompt_result", "id": pid, "status": status, "sessionSettled": True})
@@ -68,7 +69,19 @@ for raw in sys.stdin:
         send({"type": "response", "id": mid, "success": True, "data": {"protocolVersion": 2}})
         continue
     if t == "get_state":
-        send({"type": "response", "id": mid, "success": True, "data": {"isSettled": True, "isStreaming": False, "hasPendingAsyncWork": False, "queuedMessageCount": 0}})
+        get_state_calls += 1
+        if mode == "unsettled_then_settled":
+            if get_state_calls == 1:
+                first_state = cfg.get("firstGetState", {"isSettled": False, "isStreaming": True, "hasPendingAsyncWork": False, "queuedMessageCount": 0})
+                send({"type": "response", "id": mid, "success": True, "data": first_state})
+                time.sleep(float(cfg.get("secondSettleDelaySec", 0.3)))
+                send({"type": "session_settled"})
+            else:
+                send({"type": "response", "id": mid, "success": True, "data": {"isSettled": True, "isStreaming": False, "hasPendingAsyncWork": False, "queuedMessageCount": 0}})
+        elif mode == "slow_get_state_close":
+            pass
+        else:
+            send({"type": "response", "id": mid, "success": True, "data": {"isSettled": True, "isStreaming": False, "hasPendingAsyncWork": False, "queuedMessageCount": 0}})
         continue
     if t == "extension_ui_response":
         if awaiting_ui is not None:
@@ -123,6 +136,11 @@ for raw in sys.stdin:
             pcmd = cfg.get("permissionCommand", "git push origin main")
             awaiting_ui = pid
             send({"type": "extension_ui_request", "id": f"uireq_{n}", "method": "select", "title": ptitle, "message": pcmd, "command": pcmd, "options": ["允许一次", "本任务允许", "拒绝"]})
+        elif mode in ("delayed_settle", "unsettled_then_settled", "slow_get_state_close"):
+            write_result("42\n")
+            send({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "delayed settle ok"}]}})
+            send({"type": "prompt_result", "id": pid, "status": "completed", "sessionSettled": False})
+            send({"type": "session_settled"})
         else:
             write_result("42\n")
             send({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}})
@@ -762,3 +780,163 @@ async fn acp_stdio_binary_bridges_tern_native_chat_to_rust_server() {
     let _ = child.wait();
     env.stop().await;
 }
+
+fn spawn_fake_omp_fixture(plan: Value) -> (tempfile::TempDir, workstation_server::drivers::SpawnDriverSpec, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let fake_omp = tmp.path().join("fake-omp.py");
+    std::fs::write(&fake_omp, FAKE_OMP_PY).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_omp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(repo.join(".fake-plan.json"), serde_json::to_string_pretty(&plan).unwrap()).unwrap();
+    let spec = workstation_server::drivers::SpawnDriverSpec {
+        driver_kind: "omp-rpc".into(),
+        cwd: repo.to_string_lossy().into_owned(),
+        session_dir: home.join("omp-sessions").to_string_lossy().into_owned(),
+        resume_thread_id: None,
+        model: None,
+        autonomy_profile: "A2".into(),
+        budget_usd: None,
+        max_time: None,
+        driver_command: Some(fake_omp.to_string_lossy().into_owned()),
+        env_extra: std::collections::HashMap::new(),
+        allow_custom_binary: true,
+        server_default_omp: None,
+    };
+    (tmp, spec, home)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn session_settled_get_state_does_not_deadlock_and_completes_fast() {
+    use workstation_server::drivers::{spawn_driver, AgentEvent};
+
+    // 1. Direct driver latency check: prompt_result(sessionSettled: false) -> session_settled -> get_state
+    let (_tmp, spec, home) = spawn_fake_omp_fixture(json!({ "mode": "delayed_settle" }));
+    let mut handle = spawn_driver(&spec, &home).await.expect("spawn fake omp driver");
+    let t0 = std::time::Instant::now();
+    handle.prompt("p_delayed_1", "do work").await.expect("prompt ack");
+
+    let settled = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(ev) = handle.events.recv().await {
+            if let AgentEvent::TurnSettled { status, error, .. } = ev {
+                return (status, error, t0.elapsed());
+            }
+        }
+        panic!("driver event stream closed before TurnSettled");
+    }).await.expect("timed out waiting for TurnSettled");
+
+    eprintln!("session_settled driver wall-clock latency: {:?}", settled.2);
+    assert_eq!(settled.0, "completed");
+    assert!(settled.1.is_none());
+    assert!(
+        settled.2 < Duration::from_millis(1000),
+        "session_settled confirmation took {:?} (expected < 1000ms; >8000ms indicates reader-loop deadlock)",
+        settled.2
+    );
+    handle.close();
+
+    // 2. End-to-end supervisor verification check with delayed_settle
+    let env = TestEnv::start(false, None).await;
+    env.set_scenario(json!({ "mode": "delayed_settle" }));
+    let e2e_t0 = std::time::Instant::now();
+    let l = env.launch(json!({ "verifyCommands": ["./verify.sh"] })).await.unwrap();
+    let tid = l["taskId"].as_str().unwrap().to_string();
+    let m = env.wait_status(&tid, &["done"], 15).await;
+    let e2e_elapsed = e2e_t0.elapsed();
+    eprintln!("session_settled end-to-end task completion latency: {:?}", e2e_elapsed);
+    assert_eq!(m["task"]["status"], "done");
+    assert!(
+        e2e_elapsed < Duration::from_secs(5),
+        "end-to-end delayed_settle task took {:?} (expected < 5s; >8s indicates reader-loop deadlock)",
+        e2e_elapsed
+    );
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn session_settled_withholds_turn_settled_when_unsettled_then_fires_when_settled() {
+    use workstation_server::drivers::{spawn_driver, AgentEvent};
+
+    let cases = [
+        ("isStreaming=true", json!({ "isSettled": true, "isStreaming": true, "hasPendingAsyncWork": false, "queuedMessageCount": 0 })),
+        ("isSettled=false", json!({ "isSettled": false, "isStreaming": false, "hasPendingAsyncWork": false, "queuedMessageCount": 0 })),
+    ];
+
+    for (label, first_state) in cases {
+        let (_tmp, spec, home) = spawn_fake_omp_fixture(json!({
+            "mode": "unsettled_then_settled",
+            "firstGetState": first_state,
+            "secondSettleDelaySec": 0.35,
+        }));
+        let mut handle = spawn_driver(&spec, &home).await.expect("spawn fake omp driver");
+        handle.prompt("p_unsettled", "do work").await.expect("prompt ack");
+
+        // During the first 200ms after the first (unsettled) get_state reply, TurnSettled must NOT fire.
+        let withhold_deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+        loop {
+            let now = tokio::time::Instant::now();
+            if now >= withhold_deadline {
+                break;
+            }
+            match tokio::time::timeout(withhold_deadline - now, handle.events.recv()).await {
+                Ok(Some(AgentEvent::TurnSettled { .. })) => {
+                    panic!("[{}] TurnSettled fired prematurely while get_state reported unsettled", label);
+                }
+                Ok(Some(_)) => continue,
+                Ok(None) => panic!("[{}] event stream closed unexpectedly", label),
+                Err(_) => break,
+            }
+        }
+
+        // Once the second session_settled arrives and get_state reports settled, TurnSettled must fire promptly.
+        let settled = tokio::time::timeout(Duration::from_millis(1500), async {
+            while let Some(ev) = handle.events.recv().await {
+                if let AgentEvent::TurnSettled { status, error, .. } = ev {
+                    return (status, error);
+                }
+            }
+            panic!("[{}] event stream closed before TurnSettled", label);
+        }).await.unwrap_or_else(|_| panic!("[{}] timed out waiting for TurnSettled after settled get_state", label));
+
+        assert_eq!(settled.0, "completed", "[{}] expected completed status", label);
+        assert!(settled.1.is_none(), "[{}] expected no error", label);
+        handle.close();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn session_settled_close_during_inflight_get_state_does_not_emit_false_turn_settled() {
+    use workstation_server::drivers::{spawn_driver, AgentEvent};
+
+    let (_tmp, spec, home) = spawn_fake_omp_fixture(json!({ "mode": "slow_get_state_close" }));
+    let mut handle = spawn_driver(&spec, &home).await.expect("spawn fake omp driver");
+    handle.prompt("p_close", "do work").await.expect("prompt ack");
+
+    // Let prompt_result and session_settled arrive so get_state is in-flight.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    handle.close();
+
+    // Drain events until Exited or channel closes; TurnSettled must not be emitted.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        match tokio::time::timeout(deadline - now, handle.events.recv()).await {
+            Ok(Some(AgentEvent::TurnSettled { .. })) => {
+                panic!("TurnSettled must not be emitted when DriverCmd::Close drains pending get_state with success: false");
+            }
+            Ok(Some(AgentEvent::Exited { .. })) | Ok(None) => break,
+            Ok(Some(_)) => continue,
+            Err(_) => break,
+        }
+    }
+}
+

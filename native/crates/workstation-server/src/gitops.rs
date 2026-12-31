@@ -5,10 +5,22 @@ use std::process::Stdio;
 use tokio::process::Command;
 
 pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
+    run_git_with_env(cwd, args, &[], timeout_ms).await
+}
+
+pub async fn run_git_with_env(
+    cwd: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    timeout_ms: u64,
+) -> (i64, String, String) {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(args)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
     let res = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await;
     match res {
         Ok(Ok(out)) => (
@@ -18,6 +30,204 @@ pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String
         ),
         Ok(Err(e)) => (127, String::new(), e.to_string()),
         Err(_) => (-9, String::new(), "git command timed out".into()),
+    }
+}
+
+pub fn checkpoint_ref_name(task_id: &str, run_id: &str) -> String {
+    format!("refs/workbench/checkpoints/{}/{}", sanitize_ref_segment(task_id), sanitize_ref_segment(run_id))
+}
+
+fn sanitize_ref_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('.');
+    if trimmed.is_empty() { "unknown".into() } else { trimmed.to_string() }
+}
+
+struct TempFileGuard(PathBuf);
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn resolve_repo_root(cwd: &Path) -> RpcResult<PathBuf> {
+    let (code, out, err) = run_git(cwd, &["rev-parse", "--show-toplevel"], 10_000).await;
+    if code != 0 || out.trim().is_empty() {
+        return Err(RpcError::new("WORKSPACE_ERROR", format!("git rev-parse --show-toplevel failed: {}", err.trim())));
+    }
+    Ok(PathBuf::from(out.trim()))
+}
+
+fn is_protected_build_or_meta_path(rel: &str) -> bool {
+    let norm = rel.trim_start_matches("./").replace('\\', "/");
+    if norm.is_empty() || norm.starts_with('/') || norm.split('/').any(|s| s == "..") {
+        return true;
+    }
+    let first = norm.split('/').next().unwrap_or("");
+    matches!(first, ".git" | "target" | "node_modules" | ".workstation" | ".workbench")
+}
+
+/// Captures a shadow-tree snapshot of the current working tree using an isolated temporary
+/// `GIT_INDEX_FILE` under `<home>/checkpoints/<task_id>/` and pins it under
+/// `refs/workbench/checkpoints/<task_id>/<run_id>`.
+/// Returns `Ok(None)` if `cwd` is not inside a Git repository.
+pub async fn create_checkpoint_snapshot(
+    cwd: &Path,
+    home: &Path,
+    task_id: &str,
+    run_id: &str,
+) -> RpcResult<Option<(String, String)>> {
+    if !is_git_repo(cwd) {
+        return Ok(None);
+    }
+    let repo_root = resolve_repo_root(cwd).await?;
+    let cp_dir = home.join("checkpoints").join(sanitize_ref_segment(task_id));
+    std::fs::create_dir_all(&cp_dir).map_err(RpcError::internal)?;
+
+    let idx_path = cp_dir.join(format!("{}-{}.index", sanitize_ref_segment(run_id), new_id("idx")));
+    let _ = std::fs::remove_file(&idx_path);
+    let _guard = TempFileGuard(idx_path.clone());
+    let idx_str = idx_path.to_string_lossy().into_owned();
+    let envs = [("GIT_INDEX_FILE", idx_str.as_str())];
+
+    let (code, _out, err) = run_git_with_env(
+        &repo_root,
+        &[
+            "add",
+            "-A",
+            "--",
+            ".",
+            ":(exclude)target",
+            ":(exclude)node_modules",
+            ":(exclude).workstation",
+            ":(exclude).workbench",
+        ],
+        &envs,
+        60_000,
+    )
+    .await;
+    if code != 0 {
+        return Err(RpcError::new("CHECKPOINT_ERROR", format!("git add -A failed: {}", err.trim())));
+    }
+
+    let (code, tree_out, err) = run_git_with_env(&repo_root, &["write-tree"], &envs, 30_000).await;
+    if code != 0 {
+        return Err(RpcError::new("CHECKPOINT_ERROR", format!("git write-tree failed: {}", err.trim())));
+    }
+    let tree_oid = tree_out.trim().to_string();
+    if tree_oid.is_empty() {
+        return Err(RpcError::new("CHECKPOINT_ERROR", "git write-tree returned empty tree oid"));
+    }
+
+    let ref_name = checkpoint_ref_name(task_id, run_id);
+    let (code, _out, err) = run_git(&repo_root, &["update-ref", &ref_name, &tree_oid], 15_000).await;
+    if code != 0 {
+        return Err(RpcError::new("CHECKPOINT_ERROR", format!("git update-ref failed: {}", err.trim())));
+    }
+
+    Ok(Some((tree_oid, ref_name)))
+}
+
+/// Restores the working tree to `tree_oid` using an isolated temporary `GIT_INDEX_FILE`
+/// under `<home>/checkpoints/<task_id>/` without touching `HEAD`, branches, stash, or `.git/index`.
+/// Removes files created after the checkpoint while respecting ignored and build directories.
+pub async fn restore_checkpoint_snapshot(
+    cwd: &Path,
+    home: &Path,
+    task_id: &str,
+    tree_oid: &str,
+) -> RpcResult<Vec<String>> {
+    if !is_git_repo(cwd) {
+        return Err(RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo"));
+    }
+    let repo_root = resolve_repo_root(cwd).await?;
+
+    let (code, kind_out, err) = run_git(&repo_root, &["cat-file", "-t", tree_oid], 10_000).await;
+    if code != 0 || kind_out.trim() != "tree" {
+        return Err(RpcError::not_found(format!("checkpoint tree object not found: {}", err.trim())));
+    }
+
+    let cp_dir = home.join("checkpoints").join(sanitize_ref_segment(task_id));
+    std::fs::create_dir_all(&cp_dir).map_err(RpcError::internal)?;
+
+    let idx_path = cp_dir.join(format!("restore-{}.index", new_id("idx")));
+    let _ = std::fs::remove_file(&idx_path);
+    let _guard = TempFileGuard(idx_path.clone());
+    let idx_str = idx_path.to_string_lossy().into_owned();
+    let envs = [("GIT_INDEX_FILE", idx_str.as_str())];
+
+    let (code, _out, err) = run_git_with_env(&repo_root, &["read-tree", tree_oid], &envs, 30_000).await;
+    if code != 0 {
+        return Err(RpcError::new("REWIND_ERROR", format!("git read-tree failed: {}", err.trim())));
+    }
+
+    // Files present in the worktree that are NOT in the target tree and NOT gitignored
+    let (code, others_out, err) = run_git_with_env(
+        &repo_root,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        &envs,
+        30_000,
+    )
+    .await;
+    if code != 0 {
+        return Err(RpcError::new("REWIND_ERROR", format!("git ls-files failed: {}", err.trim())));
+    }
+
+    let mut removed = Vec::new();
+    for rel in others_out.split('\0').filter(|s| !s.is_empty()) {
+        if is_protected_build_or_meta_path(rel) {
+            continue;
+        }
+        let full = repo_root.join(rel);
+        if full.symlink_metadata().is_ok() {
+            let res = if full.is_dir() && !full.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                std::fs::remove_dir_all(&full)
+            } else {
+                std::fs::remove_file(&full)
+            };
+            if res.is_ok() {
+                removed.push(rel.to_string());
+                // Prune any newly emptied parent directories up to repo_root
+                let mut parent = full.parent();
+                while let Some(dir) = parent {
+                    if dir == repo_root || !dir.starts_with(&repo_root) {
+                        break;
+                    }
+                    if std::fs::remove_dir(dir).is_err() {
+                        break;
+                    }
+                    parent = dir.parent();
+                }
+            }
+        }
+    }
+
+    let (code, _out, err) = run_git_with_env(&repo_root, &["checkout-index", "-a", "-f"], &envs, 60_000).await;
+    if code != 0 {
+        return Err(RpcError::new("REWIND_ERROR", format!("git checkout-index failed: {}", err.trim())));
+    }
+
+    Ok(removed)
+}
+
+pub async fn delete_checkpoint_ref(cwd: &Path, ref_name: &str) {
+    if ref_name.is_empty() || !is_git_repo(cwd) {
+        return;
+    }
+    let _ = run_git(cwd, &["update-ref", "-d", ref_name], 10_000).await;
+}
+
+pub fn cleanup_checkpoint_dir(home: &Path, task_id: &str) {
+    let dir = home.join("checkpoints").join(sanitize_ref_segment(task_id));
+    if dir.exists() {
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -434,4 +644,138 @@ pub async fn repo_read_file(root: &Path, rel: &str, server_home: &Path) -> RpcRe
     } else { (content, false) };
     let lines = text.lines().count();
     Ok(json!({ "path": r, "content": text, "truncated": truncated, "totalBytes": total_bytes, "lines": lines }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify::tree_hash_of;
+
+    async fn init_git_repo(dir: &Path) {
+        let (c, _, e) = run_git(dir, &["init", "-q"], 10_000).await;
+        assert_eq!(c, 0, "git init failed: {e}");
+        let (c, _, _) = run_git(dir, &["config", "user.email", "test@workstation.local"], 10_000).await;
+        assert_eq!(c, 0);
+        let (c, _, _) = run_git(dir, &["config", "user.name", "Test User"], 10_000).await;
+        assert_eq!(c, 0);
+    }
+
+    #[tokio::test]
+    async fn snapshot_and_restore_preserves_git_state_and_matches_tree_hash() {
+        let work = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join(".gitignore"), "ignored_build/\n").unwrap();
+        std::fs::write(repo.join("tracked.txt"), "v1\n").unwrap();
+        std::fs::write(repo.join("to_delete.txt"), "keep me\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", ".gitignore", "tracked.txt", "to_delete.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "initial"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        // Add an untracked file and ignored/build dirs before snapshot
+        std::fs::write(repo.join("untracked_pre.txt"), "pre-turn untracked\n").unwrap();
+        std::fs::create_dir_all(repo.join("ignored_build")).unwrap();
+        std::fs::write(repo.join("ignored_build/cache.bin"), "build-cache").unwrap();
+        std::fs::create_dir_all(repo.join("target")).unwrap();
+        std::fs::write(repo.join("target/artifact.o"), "rust-artifact").unwrap();
+
+        let (head_before, _, _) = run_git(repo, &["rev-parse", "HEAD"], 10_000).await;
+        assert_eq!(head_before, 0);
+        let (_, head_sha_before, _) = run_git(repo, &["rev-parse", "HEAD"], 10_000).await;
+        let (_, status_before, _) = run_git(repo, &["status", "--porcelain=v1"], 10_000).await;
+        let (_, branches_before, _) = run_git(repo, &["branch", "--list"], 10_000).await;
+        let (_, stash_before, _) = run_git(repo, &["stash", "list"], 10_000).await;
+        let (hash_before, _) = tree_hash_of(repo);
+
+        // Capture shadow-tree snapshot
+        let snap = create_checkpoint_snapshot(repo, home.path(), "task_1", "run_1")
+            .await
+            .expect("snapshot should succeed")
+            .expect("git repo should produce snapshot");
+        let (tree_oid, ref_name) = snap;
+        assert_eq!(ref_name, "refs/workbench/checkpoints/task_1/run_1");
+
+        // Verify snapshot did not alter treeHash, git status, HEAD, branches, or stash
+        let (hash_after_snap, _) = tree_hash_of(repo);
+        assert_eq!(hash_before, hash_after_snap);
+        let (_, status_after_snap, _) = run_git(repo, &["status", "--porcelain=v1"], 10_000).await;
+        assert_eq!(status_before, status_after_snap);
+        let (_, head_sha_after_snap, _) = run_git(repo, &["rev-parse", "HEAD"], 10_000).await;
+        assert_eq!(head_sha_before, head_sha_after_snap);
+        let (_, branches_after_snap, _) = run_git(repo, &["branch", "--list"], 10_000).await;
+        assert_eq!(branches_before, branches_after_snap);
+        let (_, stash_after_snap, _) = run_git(repo, &["stash", "list"], 10_000).await;
+        assert_eq!(stash_before, stash_after_snap);
+
+        // Verify ref is pinned
+        let (c, ref_oid, _) = run_git(repo, &["rev-parse", &ref_name], 10_000).await;
+        assert_eq!(c, 0);
+        assert_eq!(ref_oid.trim(), tree_oid);
+
+        // Simulate agent turn making unwanted edits: modify, delete, create nested untracked file, update build cache
+        std::fs::write(repo.join("tracked.txt"), "BROKEN v2\n").unwrap();
+        std::fs::remove_file(repo.join("to_delete.txt")).unwrap();
+        std::fs::write(repo.join("untracked_pre.txt"), "corrupted\n").unwrap();
+        std::fs::create_dir_all(repo.join("src/extra")).unwrap();
+        std::fs::write(repo.join("src/extra/new_file.rs"), "fn bad() {}\n").unwrap();
+        std::fs::write(repo.join("ignored_build/cache.bin"), "build-cache-v2").unwrap();
+        std::fs::write(repo.join("target/artifact.o"), "rust-artifact-v2").unwrap();
+
+        let (hash_dirty, _) = tree_hash_of(repo);
+        assert_ne!(hash_dirty, hash_before);
+
+        // Restore to checkpoint
+        let removed = restore_checkpoint_snapshot(repo, home.path(), "task_1", &tree_oid)
+            .await
+            .expect("restore should succeed");
+        assert!(removed.iter().any(|p| p == "src/extra/new_file.rs"), "removed={removed:?}");
+
+        // Verify files & treeHash match snapshot exactly
+        assert_eq!(std::fs::read_to_string(repo.join("tracked.txt")).unwrap(), "v1\n");
+        assert_eq!(std::fs::read_to_string(repo.join("to_delete.txt")).unwrap(), "keep me\n");
+        assert_eq!(std::fs::read_to_string(repo.join("untracked_pre.txt")).unwrap(), "pre-turn untracked\n");
+        assert!(!repo.join("src/extra/new_file.rs").exists());
+        assert!(!repo.join("src/extra").exists());
+
+        // Ignored & build directories must be preserved untouched
+        assert_eq!(std::fs::read_to_string(repo.join("ignored_build/cache.bin")).unwrap(), "build-cache-v2");
+        assert_eq!(std::fs::read_to_string(repo.join("target/artifact.o")).unwrap(), "rust-artifact-v2");
+
+        let (hash_restored, _) = tree_hash_of(repo);
+        assert_eq!(hash_restored, hash_before);
+
+        // Real git index, HEAD, branches, and stash must still be untouched
+        let (_, head_sha_after, _) = run_git(repo, &["rev-parse", "HEAD"], 10_000).await;
+        assert_eq!(head_sha_before, head_sha_after);
+        let (_, status_after, _) = run_git(repo, &["status", "--porcelain=v1"], 10_000).await;
+        assert_eq!(status_before, status_after);
+
+        // Delete ref & cleanup dir
+        delete_checkpoint_ref(repo, &ref_name).await;
+        let (c, _, _) = run_git(repo, &["rev-parse", "--verify", &ref_name], 10_000).await;
+        assert_ne!(c, 0);
+        cleanup_checkpoint_dir(home.path(), "task_1");
+        assert!(!home.path().join("checkpoints/task_1").exists());
+    }
+
+    #[tokio::test]
+    async fn non_git_workspace_returns_none_on_snapshot_and_rejects_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("hello.txt"), "world\n").unwrap();
+
+        let snap = create_checkpoint_snapshot(dir.path(), home.path(), "task_ng", "run_1")
+            .await
+            .expect("non-git snapshot should return Ok(None)");
+        assert!(snap.is_none());
+
+        let err = restore_checkpoint_snapshot(dir.path(), home.path(), "task_ng", "deadbeef")
+            .await
+            .expect_err("non-git restore must fail");
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_git_repo"));
+    }
 }

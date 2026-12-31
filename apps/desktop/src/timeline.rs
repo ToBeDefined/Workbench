@@ -85,6 +85,9 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     ts,
                     seq,
                     state: $state.to_string(),
+                    checkpoint_id: String::new(),
+                    attempt: 0,
+                    tree_hash: String::new(),
                 })
             };
         }
@@ -295,6 +298,52 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     format!("选择：{choice_label}"),
                     "ok",
                     "check-circle",
+                    "done",
+                );
+            }
+            "checkpoint_created" => {
+                let cp_id = str_of("id").to_string();
+                let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let th = str_of("treeHash").to_string();
+                let short_th: String = th.chars().take(12).collect();
+                items.push(TimelineItem {
+                    kind: "checkpoint".to_string(),
+                    title: format!("第 {} 轮快照检查点", attempt),
+                    text: if short_th.is_empty() {
+                        cp_id.clone()
+                    } else {
+                        format!("treeHash {} · {}", short_th, cp_id)
+                    },
+                    tone: "accent".to_string(),
+                    icon: "history".to_string(),
+                    ts,
+                    seq,
+                    state: "ready".to_string(),
+                    checkpoint_id: cp_id,
+                    attempt,
+                    tree_hash: th,
+                });
+            }
+            "workspace_rewound" => {
+                let attempt = pl.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let th = first_non_empty(&[str_of("restoredTreeHash"), str_of("treeHash")]);
+                let short_th: String = th.chars().take(12).collect();
+                let removed_n = pl
+                    .get("removedFiles")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let summary = if removed_n > 0 {
+                    format!("已恢复至第 {} 轮前快照（treeHash {}，清理 {} 个新增文件）", attempt, short_th, removed_n)
+                } else {
+                    format!("已恢复至第 {} 轮前快照（treeHash {}）", attempt, short_th)
+                };
+                emit!(
+                    "rewind",
+                    format!("工作区已回退（第 {} 轮）", attempt),
+                    summary,
+                    "ok",
+                    "history",
                     "done",
                 );
             }
