@@ -81,12 +81,22 @@ trait WireWrite: Send {
     fn send_value(&mut self, v: Value) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + '_>>;
 }
 
-struct NdjsonR<R> { r: NdjsonReader<tokio::io::ReadHalf<R>> }
+struct NdjsonR<R> {
+    reader: NdjsonReader<tokio::io::ReadHalf<R>>,
+}
 struct NdjsonW<W> { w: tokio::io::WriteHalf<W> }
+
+impl<R: AsyncRead + Unpin> NdjsonR<R> {
+    fn new(r: tokio::io::ReadHalf<R>) -> Self {
+        Self {
+            reader: NdjsonReader::new(r),
+        }
+    }
+}
 
 impl<R: AsyncRead + Unpin + Send> WireRead for NdjsonR<R> {
     fn recv_value(&mut self) -> Pin<Box<dyn Future<Output = anyhow::Result<Option<Value>>> + Send + '_>> {
-        Box::pin(async move { self.r.next_value().await })
+        Box::pin(async move { self.reader.next_value().await })
     }
 }
 
@@ -228,7 +238,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
                                 let st_c = st.clone();
                                 tokio::spawn(async move {
                                     let (r, w) = tokio::io::split(stream);
-                                    run_session(st_c, NdjsonR { r: NdjsonReader::new(r) }, NdjsonW { w },
+                                    run_session(st_c, NdjsonR::new(r), NdjsonW { w },
                                         vec!["local:all".into(), "local:control".into()], true, "principal-local-uds".into(), "uds".into()).await;
                                 });
                             }
@@ -1612,3 +1622,68 @@ async fn handle_workstation_launch(state: &Arc<AppState>, params: &Value) -> Rpc
                 "preflight": launch_preflight,
             }))
         }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll};
+    use tokio::io::ReadBuf;
+
+    struct CountingStream {
+        inner: Cursor<Vec<u8>>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl AsyncRead for CountingStream {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for CountingStream {
+        fn poll_write(self: Pin<&mut Self>, _cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn ndjson_r_reads_512kib_frame_without_byte_by_byte_reads() {
+        let pad_len = 512 * 1024 - 64;
+        let payload = format!(
+            "{{\"id\":1,\"method\":\"system.health\",\"params\":{{\"pad\":\"{}\"}}}}\n",
+            "x".repeat(pad_len)
+        );
+        let reads = Arc::new(AtomicUsize::new(0));
+        let stream = CountingStream {
+            inner: Cursor::new(payload.into_bytes()),
+            reads: reads.clone(),
+        };
+        let (r, _w) = tokio::io::split(stream);
+        let mut ndjson_r = NdjsonR::new(r);
+
+        let val = ndjson_r.recv_value().await.unwrap().expect("expected JSON-RPC frame");
+        assert_eq!(val["method"], json!("system.health"));
+        assert_eq!(val["params"]["pad"].as_str().map(|s| s.len()), Some(pad_len));
+        assert_eq!(ndjson_r.recv_value().await.unwrap(), None);
+
+        let total_reads = reads.load(Ordering::SeqCst);
+        assert!(
+            total_reads <= 16,
+            "expected <= 16 buffered read calls for 512 KiB frame via NdjsonR, got {total_reads}"
+        );
+    }
+}
+
