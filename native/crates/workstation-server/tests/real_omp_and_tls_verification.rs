@@ -156,43 +156,147 @@ async fn ws_recv_id(
     Value::Null
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
-    let tmp = tempfile::tempdir().unwrap();
-    let cert = tmp.path().join("cert.pem");
-    let key = tmp.path().join("key.pem");
+fn generate_test_ca_and_server_cert(
+    dir: &std::path::Path,
+) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     let openssl = if std::path::Path::new("/opt/homebrew/bin/openssl").is_file() {
         "/opt/homebrew/bin/openssl"
     } else {
         "openssl"
     };
-    let st = std::process::Command::new(openssl)
-        .args([
+
+    let ca_cnf = dir.join("ca.cnf");
+    let leaf_cnf = dir.join("leaf.cnf");
+    let leaf_ext = dir.join("leaf.ext");
+    let ca_key = dir.join("ca.key");
+    let ca_cert = dir.join("ca.pem");
+    let leaf_csr = dir.join("leaf.csr");
+    let server_key = dir.join("key.pem");
+    let server_cert = dir.join("cert.pem");
+
+    std::fs::write(
+        &ca_cnf,
+        "[req]\n\
+         distinguished_name = req_dn\n\
+         x509_extensions = v3_ca\n\
+         prompt = no\n\
+         \n\
+         [req_dn]\n\
+         CN = Workstation Test Root CA\n\
+         \n\
+         [v3_ca]\n\
+         basicConstraints = critical,CA:TRUE\n\
+         keyUsage = critical,keyCertSign,cRLSign\n\
+         subjectKeyIdentifier = hash\n",
+    )
+    .unwrap();
+
+    std::fs::write(
+        &leaf_cnf,
+        "[req]\n\
+         distinguished_name = req_dn\n\
+         prompt = no\n\
+         \n\
+         [req_dn]\n\
+         CN = localhost\n",
+    )
+    .unwrap();
+
+    std::fs::write(
+        &leaf_ext,
+        "[v3_leaf]\n\
+         basicConstraints = critical,CA:FALSE\n\
+         keyUsage = critical,digitalSignature,keyEncipherment\n\
+         extendedKeyUsage = serverAuth\n\
+         subjectAltName = DNS:localhost,IP:127.0.0.1\n\
+         subjectKeyIdentifier = hash\n\
+         authorityKeyIdentifier = keyid,issuer\n",
+    )
+    .unwrap();
+
+    let run = |args: &[&str], label: &str| {
+        let out = std::process::Command::new(openssl)
+            .args(args)
+            .output()
+            .expect("run openssl");
+        assert!(
+            out.status.success(),
+            "openssl {label} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    run(
+        &[
             "req",
             "-x509",
             "-newkey",
             "rsa:2048",
             "-nodes",
             "-keyout",
-            key.to_str().unwrap(),
+            ca_key.to_str().unwrap(),
             "-out",
-            cert.to_str().unwrap(),
+            ca_cert.to_str().unwrap(),
+            "-days",
+            "2",
+            "-sha256",
+            "-config",
+            ca_cnf.to_str().unwrap(),
+            "-extensions",
+            "v3_ca",
+        ],
+        "CA cert generation",
+    );
+
+    run(
+        &[
+            "req",
+            "-new",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            server_key.to_str().unwrap(),
+            "-out",
+            leaf_csr.to_str().unwrap(),
+            "-config",
+            leaf_cnf.to_str().unwrap(),
+        ],
+        "leaf CSR generation",
+    );
+
+    run(
+        &[
+            "x509",
+            "-req",
+            "-in",
+            leaf_csr.to_str().unwrap(),
+            "-CA",
+            ca_cert.to_str().unwrap(),
+            "-CAkey",
+            ca_key.to_str().unwrap(),
+            "-set_serial",
+            "2",
+            "-out",
+            server_cert.to_str().unwrap(),
             "-days",
             "1",
-            "-subj",
-            "/CN=localhost",
-            "-addext",
-            "subjectAltName=DNS:localhost,IP:127.0.0.1",
-            "-addext",
-            "basicConstraints=critical,CA:FALSE",
-            "-addext",
-            "extendedKeyUsage=serverAuth",
-        ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("run openssl");
-    assert!(st.success(), "openssl self-signed cert generation failed");
+            "-sha256",
+            "-extfile",
+            leaf_ext.to_str().unwrap(),
+            "-extensions",
+            "v3_leaf",
+        ],
+        "leaf cert signing",
+    );
+
+    (ca_cert, server_cert, server_key)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ca_cert, cert, key) = generate_test_ca_and_server_cert(tmp.path());
 
     let sock = std::env::temp_dir().join(format!("wstls-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
@@ -223,8 +327,8 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
 
     // 2) Real TLS wss:// client trusting only our test root CA
     let mut roots = rustls::RootCertStore::empty();
-    let cert_bytes = std::fs::read(&cert).unwrap();
-    for c in rustls_pemfile::certs(&mut &cert_bytes[..])
+    let ca_bytes = std::fs::read(&ca_cert).unwrap();
+    for c in rustls_pemfile::certs(&mut &ca_bytes[..])
         .collect::<Result<Vec<_>, _>>()
         .unwrap()
     {
