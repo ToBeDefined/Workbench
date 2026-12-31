@@ -45,7 +45,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                 .child(k::labeled_text_field_with(
                     "任务目标 Goal *",
                     st_m.launch_goal,
-                    "背景、约束、验收标准…（原生中文输入法组字安全，⌘↵ 发起）",
+                    "输入任务目标：背景、约束、验收标准…（⌘↵ 发起）",
                     "input-goal",
                     true,
                     90.0,

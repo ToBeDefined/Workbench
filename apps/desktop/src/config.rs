@@ -133,7 +133,7 @@ mod tests {
 
     fn temp_test_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "wb-nsh-config-test-{}-{}",
+            "workstation-nsh-config-test-{}-{}",
             tag,
             std::process::id()
         ));

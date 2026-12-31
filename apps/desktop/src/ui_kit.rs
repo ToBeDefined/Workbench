@@ -128,7 +128,7 @@ pub fn icon_glyph(glyph: &str, color: AdaptiveColor, size: f32) -> Text {
         .flex_none()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BtnKind {
     Primary,
     Secondary,

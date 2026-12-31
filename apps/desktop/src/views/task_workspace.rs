@@ -1,6 +1,6 @@
 use crate::state::Store;
 use crate::theme as t;
-use crate::types::{Gate, GateChoice, TimelineItem};
+use crate::types::{Gate, TimelineItem};
 use crate::ui_kit as k;
 use crate::ui_kit::card;
 use nsh_base::{MarkdownOptions, text_view};
@@ -463,6 +463,7 @@ fn changes_tab(st: Store) -> View {
         Some(|s: Store| s.diff_window_open.set(true)),
         st,
         "local-",
+        true,
     )
 }
 
@@ -892,55 +893,19 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
     let g = gate.clone();
     let m = motion().entering(MotionPreset::FadeInDown);
 
-    let risk_tone = match g.risk_class.as_str() {
-        "high" | "critical" => "bad",
-        "medium" => "warn",
-        _ => "accent",
-    };
-    let risk_label = match g.risk_class.as_str() {
-        "high" => "高风险操作",
-        "critical" => "严重风险操作",
-        "medium" => "中风险操作",
-        _ => "需要人工审批",
-    };
-
-    let mut choices = g.choices.clone();
-    if choices.is_empty() {
-        choices = vec![
-            GateChoice {
-                id: "allow".into(),
-                label: "允许一次".into(),
-            },
-            GateChoice {
-                id: "deny".into(),
-                label: "拒绝".into(),
-            },
-        ];
-    }
-    if let Some(rec) = &g.recommended {
-        if let Some(pos) = choices.iter().position(|c| &c.id == rec || &c.label == rec) {
-            let rc = choices.remove(pos);
-            choices.insert(0, rc);
-        }
-    }
+    let risk_tone = crate::display::gate_risk_tone(&g.risk_class);
+    let risk_label = crate::display::gate_risk_label(&g.risk_class);
+    let choices = crate::display::normalize_gate_choices(
+        &g.choices,
+        g.recommended.as_deref(),
+        &g.risk_class,
+    );
 
     let mut btns: Vec<AnyElement> = Vec::new();
     for (i, ch) in choices.iter().enumerate() {
         let choice_id = ch.id.clone();
-        let label = if ch.label.is_empty() {
-            ch.id.clone()
-        } else {
-            ch.label.clone()
-        };
-        let low = format!("{}{}", ch.id, label).to_lowercase();
-        let is_deny = low.contains('拒') || low.contains("deny") || low.contains("reject");
-        let kind = if is_deny {
-            k::BtnKind::Danger
-        } else if i == 0 {
-            k::BtnKind::Primary
-        } else {
-            k::BtnKind::Secondary
-        };
+        let label = crate::display::gate_choice_display_label(ch);
+        let kind = crate::display::gate_choice_btn_kind(ch, i, &g.risk_class);
         let st_b = st.clone();
         let g_id = g.id.clone();
         let digest = g.action_digest.clone();
@@ -966,7 +931,8 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
 
     let st_badge = st.clone();
     let gid_badge = g.id.clone();
-    let summary = g.summary.clone();
+    let summary = crate::display::format_gate_summary(&g.summary, &g.risk_class);
+    let meta_line = crate::display::format_gate_meta(g.revision, &g.action_digest);
     let show_note_input = matches!(g.kind.as_str(), "input_request" | "verify_required");
     let note_sig_field = st.gate_note_signal(&g.id);
     let note_label = if g.kind == "verify_required" {
@@ -997,36 +963,22 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
             view()
                 .flex_row()
                 .items_center()
-                .justify_between()
-                .gap(px(10.0))
+                .gap(px(8.0))
+                .child(k::pill(risk_label.to_string(), risk_tone))
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(k::pill(risk_label.to_string(), risk_tone))
-                        .child(
-                            text(k::sh(title))
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(t::text()),
-                        ),
-                )
-                .child(k::mono_label(
-                    format!("rev {} · {}", g.revision, short_digest(&g.action_digest)),
-                    10.0,
-                    t::text_muted(),
-                )),
+                    text(k::sh(title))
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t::text()),
+                ),
         )
         .when(!summary.is_empty(), |v| {
             v.child(
-                k::well().w_full().px(px(11.0)).py(px(8.0)).child(
-                    text(k::sh(summary))
-                        .text_size(px(12.0))
-                        .font_family("SF Mono, Menlo, monospace")
-                        .text_color(t::code_fg())
-                        .select_text(),
-                ),
+                text(k::sh(summary))
+                    .text_size(px(12.2))
+                    .line_height(px(18.0))
+                    .text_color(t::text_sec())
+                    .select_text(),
             )
         })
         .when(show_note_input, move |v| {
@@ -1044,19 +996,22 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(10.0))
                 .child(view().flex_row().items_center().gap(px(8.0)).children(btns))
-                .child(when(
-                    move || st_badge.busy_gate.get() == gid_badge,
-                    || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
-                )),
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .when(!meta_line.is_empty(), |v| {
+                            v.child(k::mono_label(meta_line, 10.0, t::text_muted()))
+                        })
+                        .child(when(
+                            move || st_badge.busy_gate.get() == gid_badge,
+                            || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
+                        )),
+                ),
         )
-}
-
-fn short_digest(d: &str) -> String {
-    if d.is_empty() {
-        return "无摘要".to_string();
-    }
-    d.chars().take(12).collect()
 }
 
 fn steer_composer(st: Store) -> View {
@@ -1114,7 +1069,7 @@ fn steer_composer(st: Store) -> View {
                 .child(view().flex_1().child(k::labeled_text_field(
                     "补充指令或纠偏内容",
                     st_i.steer_text,
-                    "输入指令（中文组字安全，⌘↵ 发送）…",
+                    "给 Agent 输入补充指令或纠偏（⌘↵ 发送）…",
                     "input-steer",
                     true,
                     52.0,
