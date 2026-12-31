@@ -25,9 +25,7 @@ fn connection_card(st: Store) -> View {
     let st_local = st.clone();
     let st_remote = st.clone();
     let st_remote2 = st.clone();
-    let st_cb_bg = st.clone();
-    let st_cb_txt = st.clone();
-    let st_cb_col = st.clone();
+    let st_cb = st.clone();
     let st_cur = st.clone();
     let st_sc = st.clone();
     let st_insec_bg = st.clone();
@@ -48,36 +46,19 @@ fn connection_card(st: Store) -> View {
                 .items_center()
                 .justify_between()
                 .child(k::heading("Server 连接与作用域", 14.0))
-                .child(
-                    view()
-                        .px(px(9.0))
-                        .py(px(2.5))
-                        .rounded_full()
-                        .bg(move || {
-                            if st_cb_bg.connected.get() {
-                                t::ok().opacity(0.13)
+                .child({
+                    let st_cb_lbl = st_cb.clone();
+                    k::status_badge_dynamic(
+                        move || if st_cb.connected.get() { "ok" } else { "bad" },
+                        move || {
+                            if st_cb_lbl.connected.get() {
+                                "已连接".to_string()
                             } else {
-                                t::bad().opacity(0.14)
+                                "未连接".to_string()
                             }
-                        })
-                        .child(
-                            text(move || {
-                                k::sh(if st_cb_txt.connected.get() {
-                                    "已连接".to_string()
-                                } else {
-                                    "未连接".to_string()
-                                })
-                            })
-                            .text_size(px(11.0))
-                            .text_color(move || {
-                                if st_cb_col.connected.get() {
-                                    t::ok()
-                                } else {
-                                    t::bad()
-                                }
-                            }),
-                        ),
-                ),
+                        },
+                    )
+                }),
         )
         .child(k::kv_row("当前通道", move || {
             let mode = st_cur.conn_mode.get();
@@ -282,8 +263,10 @@ fn doctor_section(st: Store) -> View {
                                     .into_element()
                             },
                         ))
-                        .child(k::btn_small(
+                        .child(k::btn_small_loading(
                             "Run Doctor",
+                            "诊断中…",
+                            st.doctor_busy,
                             k::BtnKind::Secondary,
                             "btn-run-doctor",
                             move || {
@@ -440,8 +423,10 @@ fn dpop_card(st: Store) -> View {
                     move |v| st_mint.mint_preset.set(v),
                     "mint-preset-",
                 ))
-                .child(k::btn(
+                .child(k::btn_loading(
                     "一键签发 7 天远程 Token",
+                    "签发中…",
+                    st.mint_busy,
                     k::BtnKind::Primary,
                     "btn-mint-token",
                     {
@@ -521,14 +506,18 @@ fn gitlab_card(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(k::btn(
+                .child(k::btn_loading(
                     "保存 GitLab 配置",
+                    "保存中…",
+                    st.gl_busy,
                     k::BtnKind::Primary,
                     "btn-save-gitlab",
                     move || st_save.save_gitlab_settings(),
                 ))
-                .child(k::btn(
+                .child(k::btn_loading(
                     "测试连接",
+                    "测试中…",
+                    st.gl_busy,
                     k::BtnKind::Secondary,
                     "btn-test-gitlab",
                     move || st_test.test_gitlab_connection(),

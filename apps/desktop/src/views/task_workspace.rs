@@ -41,8 +41,40 @@ fn display_title(st: &Store) -> String {
         .unwrap_or_else(|| "选择或新建一个任务".to_string())
 }
 
+fn current_task_status(st: &Store) -> String {
+    let sel = st.selected_id.get();
+    if sel.is_empty() {
+        return String::new();
+    }
+    let l = st.ledger.get();
+    if l.task.id == sel && !l.task.status.is_empty() {
+        return l.task.status;
+    }
+    st.overview
+        .get()
+        .missions
+        .into_iter()
+        .find(|m| m.id == sel)
+        .map(|m| m.status)
+        .unwrap_or_default()
+}
+
+fn current_task_driver(st: &Store) -> String {
+    let sel = st.selected_id.get();
+    let l = st.ledger.get();
+    if l.task.id == sel && !l.task.driver_kind.is_empty() {
+        return l.task.driver_kind;
+    }
+    st.overview
+        .get()
+        .missions
+        .into_iter()
+        .find(|m| m.id == sel)
+        .map(|m| m.driver_kind)
+        .unwrap_or_default()
+}
+
 fn workspace_header(st: Store) -> View {
-    let st_cancel = st.clone();
     let st_diff_win = st.clone();
     let st_mob = st.clone();
     let st_title = st.clone();
@@ -50,6 +82,11 @@ fn workspace_header(st: Store) -> View {
     let st_meta = st.clone();
     let st_spill = st.clone();
     let st_mpill = st.clone();
+    let st_pr_cond = st.clone();
+    let st_pr_body = st.clone();
+    let st_cancel_cond = st.clone();
+    let st_cancel_body = st.clone();
+    let st_sw_cond = st.clone();
     let st_sw_omp = st.clone();
     let st_sw_acp = st.clone();
 
@@ -187,8 +224,10 @@ fn workspace_header(st: Store) -> View {
                                 st_diff_win.diff_window_open.set(true);
                             },
                         ))
-                        .child(k::btn_small(
+                        .child(k::btn_small_loading(
                             "移动验证",
+                            "验证中…",
+                            st.mobile_busy,
                             k::BtnKind::Secondary,
                             "btn-task-run-mobile",
                             move || {
@@ -196,13 +235,113 @@ fn workspace_header(st: Store) -> View {
                                 st_mob.run_mobile_for_task();
                             },
                         ))
-                        .child(k::btn_small(
-                            "取消任务",
-                            k::BtnKind::Danger,
-                            "btn-cancel-task",
+                        .child(when(
                             move || {
-                                let tid = st_cancel.selected_id.get();
-                                st_cancel.cancel_task(&tid);
+                                let s = current_task_status(&st_pr_cond);
+                                !st_pr_cond.selected_id.get().is_empty()
+                                    && !crate::types::is_terminal_task_status(&s)
+                            },
+                            move || {
+                                let st_lbl = st_pr_body.clone();
+                                let st_act = st_pr_body.clone();
+                                k::interactive_row("btn-pause-resume-task", move || {
+                                    let tid = st_act.selected_id.get();
+                                    let paused = current_task_status(&st_act) == "paused";
+                                    st_act.pause_or_resume_task(&tid, !paused);
+                                })
+                                .px(px(10.0))
+                                .py(px(4.5))
+                                .rounded(px(8.0))
+                                .bg(t::btn_sec())
+                                .border(px(1.0))
+                                .border_color(t::border())
+                                .hover(|s| s.bg(t::btn_sec_hover()))
+                                .child(
+                                    text(move || {
+                                        if current_task_status(&st_lbl) == "paused" {
+                                            k::sh("继续")
+                                        } else {
+                                            k::sh("暂停")
+                                        }
+                                    })
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t::text()),
+                                )
+                                .into_element()
+                            },
+                        ))
+                        .child(when(
+                            move || {
+                                let s = current_task_status(&st_cancel_cond);
+                                !st_cancel_cond.selected_id.get().is_empty()
+                                    && !crate::types::is_terminal_task_status(&s)
+                            },
+                            move || {
+                                let st_c1 = st_cancel_body.clone();
+                                let st_c2 = st_cancel_body.clone();
+                                let st_ask = st_cancel_body.clone();
+                                let st_confirm = st_cancel_body.clone();
+                                let st_abort = st_cancel_body.clone();
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .child(when(
+                                        move || {
+                                            let tid = st_c1.selected_id.get();
+                                            st_c1.cancel_confirm_task_id.get() != tid
+                                        },
+                                        move || {
+                                            let st_a = st_ask.clone();
+                                            k::btn_small(
+                                                "取消任务",
+                                                k::BtnKind::Danger,
+                                                "btn-cancel-task",
+                                                move || {
+                                                    let tid = st_a.selected_id.get();
+                                                    st_a.cancel_confirm_task_id.set(tid);
+                                                },
+                                            )
+                                            .into_element()
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || {
+                                            let tid = st_c2.selected_id.get();
+                                            !tid.is_empty()
+                                                && st_c2.cancel_confirm_task_id.get() == tid
+                                        },
+                                        move || {
+                                            let st_ok = st_confirm.clone();
+                                            let st_no = st_abort.clone();
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(5.0))
+                                                .child(k::btn_small(
+                                                    "确认取消",
+                                                    k::BtnKind::Danger,
+                                                    "btn-confirm-cancel-task",
+                                                    move || {
+                                                        let tid = st_ok.selected_id.get();
+                                                        st_ok.cancel_task(&tid);
+                                                    },
+                                                ))
+                                                .child(k::btn_small(
+                                                    "保留",
+                                                    k::BtnKind::Secondary,
+                                                    "btn-abort-cancel-task",
+                                                    move || {
+                                                        st_no
+                                                            .cancel_confirm_task_id
+                                                            .set(String::new());
+                                                    },
+                                                ))
+                                                .into_element()
+                                        },
+                                    ))
+                                    .into_element()
                             },
                         )),
                 ),
@@ -223,20 +362,37 @@ fn workspace_header(st: Store) -> View {
                         .items_center()
                         .gap(px(6.0))
                         .child(k::text_label("跨 Harness", 10.5, t::text_muted()))
-                        .child(k::btn_small(
-                            "切回 omp",
-                            k::BtnKind::Ghost,
-                            "btn-switch-omp",
+                        .child(when(
+                            {
+                                let sc = st_sw_cond.clone();
+                                move || current_task_driver(&sc).starts_with("acp")
+                            },
                             move || {
-                                st_sw_omp.switch_harness("omp-rpc");
+                                let st_o = st_sw_omp.clone();
+                                k::btn_small(
+                                    "切回 omp",
+                                    k::BtnKind::Ghost,
+                                    "btn-switch-omp",
+                                    move || {
+                                        st_o.switch_harness("omp-rpc");
+                                    },
+                                )
+                                .into_element()
                             },
                         ))
-                        .child(k::btn_small(
-                            "交给 ACP 续跑",
-                            k::BtnKind::Ghost,
-                            "btn-switch-acp",
+                        .child(when(
+                            move || !current_task_driver(&st_sw_cond).starts_with("acp"),
                             move || {
-                                st_sw_acp.switch_harness("acp");
+                                let st_a = st_sw_acp.clone();
+                                k::btn_small(
+                                    "交给 ACP 续跑",
+                                    k::BtnKind::Ghost,
+                                    "btn-switch-acp",
+                                    move || {
+                                        st_a.switch_harness("acp");
+                                    },
+                                )
+                                .into_element()
                             },
                         )),
                 ),
@@ -469,11 +625,50 @@ fn changes_tab(st: Store) -> View {
 
 fn session_tab(st: Store) -> View {
     let st_ng = st.clone();
+    let st_lerr_c = st.clone();
+    let st_lerr_b = st.clone();
     view()
         .flex_1()
         .h_full()
         .flex_col()
         .gap(px(10.0))
+        .child(when(
+            move || st_lerr_c.ledger_state.get().is_error(),
+            move || {
+                let msg = st_lerr_b
+                    .ledger_state
+                    .get()
+                    .error_message()
+                    .unwrap_or("加载任务详情失败")
+                    .to_string();
+                let st_retry = st_lerr_b.clone();
+                view()
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
+                    .bg(t::tone_bg("bad"))
+                    .border(px(1.0))
+                    .border_color(t::bad().opacity(0.35))
+                    .test_id("ledger-error-banner")
+                    .child(k::text_label(
+                        format!("任务详情加载失败：{msg}"),
+                        11.5,
+                        t::bad(),
+                    ))
+                    .child(k::btn_small(
+                        "重试",
+                        k::BtnKind::Secondary,
+                        "btn-ledger-retry",
+                        move || st_retry.refresh_ledger(),
+                    ))
+                    .into_element()
+            },
+        ))
         .child(when(
             move || {
                 let l = st_ng.ledger.get();
@@ -504,6 +699,9 @@ fn session_tab(st: Store) -> View {
 fn timeline_scroll(st: Store) -> View {
     let st_items = st.clone();
     let st_row = st.clone();
+    let st_load_cond = st.clone();
+    let st_err_cond = st.clone();
+    let st_err_body = st.clone();
     let st_hint_cond = st.clone();
     let st_live = st.clone();
     let st_more_cond = st.clone();
@@ -606,7 +804,46 @@ fn timeline_scroll(st: Store) -> View {
                         ))
                         .child(live_stream_bubble(st_live))
                         .child(when(
-                            move || st_hint_cond.timeline.get().is_empty() && st_hint_cond.stream_text.get().is_empty(),
+                            move || {
+                                st_load_cond.timeline_state.get().is_loading()
+                                    && st_load_cond.timeline.get().is_empty()
+                                    && st_load_cond.stream_text.get().is_empty()
+                            },
+                            || {
+                                k::loading_state("正在加载执行时间线…", "timeline-loading-state")
+                                    .into_element()
+                            },
+                        ))
+                        .child(when(
+                            move || {
+                                st_err_cond.timeline_state.get().is_error()
+                                    && st_err_cond.timeline.get().is_empty()
+                            },
+                            move || {
+                                let msg = st_err_body
+                                    .timeline_state
+                                    .get()
+                                    .error_message()
+                                    .unwrap_or("加载失败")
+                                    .to_string();
+                                let st_retry = st_err_body.clone();
+                                k::error_state(
+                                    "加载执行时间线失败",
+                                    msg,
+                                    "重试",
+                                    "btn-timeline-retry",
+                                    move || st_retry.load_timeline(),
+                                )
+                                .into_element()
+                            },
+                        ))
+                        .child(when(
+                            move || {
+                                !st_hint_cond.timeline_state.get().is_loading()
+                                    && !st_hint_cond.timeline_state.get().is_error()
+                                    && st_hint_cond.timeline.get().is_empty()
+                                    && st_hint_cond.stream_text.get().is_empty()
+                            },
                             move || {
                                 view()
                                     .py(px(30.0))

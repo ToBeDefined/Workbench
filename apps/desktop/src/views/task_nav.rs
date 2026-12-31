@@ -110,14 +110,7 @@ fn filter_missions(st: &Store) -> Vec<TaskSummary> {
                 || m.title.to_lowercase().contains(&q)
                 || m.objective.to_lowercase().contains(&q)
                 || m.cwd.to_lowercase().contains(&q);
-            let ok_f = match f.as_str() {
-                "gates" => m.status == "waiting_gate",
-                "active" => matches!(
-                    m.status.as_str(),
-                    "running" | "repairing" | "verifying" | "waiting_gate" | "ready"
-                ),
-                _ => true,
-            };
+            let ok_f = crate::types::task_matches_filter(&m.status, &f);
             ok_q && ok_f
         })
         .collect();
@@ -144,17 +137,19 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement
         .rounded(px(10.0))
         .border_curve(BorderCurve::Continuous)
         .border(px(1.0))
-        .selected(move || st_sel.selected_id.get() == item.get().id)
+        .selected(move || {
+            st_sel.effective_tab() == "task" && st_sel.selected_id.get() == item.get().id
+        })
         .bg(move || {
-            if st_bg.selected_id.get() == item.get().id {
-                t::accent_tint(0.11)
+            if st_bg.effective_tab() == "task" && st_bg.selected_id.get() == item.get().id {
+                t::selected_row_bg()
             } else {
                 t::hover_tint(0.0)
             }
         })
         .border_color(move || {
-            if st_bd.selected_id.get() == item.get().id {
-                t::accent().opacity(0.26)
+            if st_bd.effective_tab() == "task" && st_bd.selected_id.get() == item.get().id {
+                t::selected_row_border()
             } else {
                 t::hover_tint(0.0)
             }
@@ -163,11 +158,9 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement
         .duration(160.0)
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
         .hover(move |s| {
-            if st_hover.selected_id.get() != item.get().id {
-                s.bg(t::hover_tint(0.035))
-            } else {
-                s
-            }
+            let active =
+                st_hover.effective_tab() == "task" && st_hover.selected_id.get() == item.get().id;
+            if !active { s.bg(t::hover_row_bg()) } else { s }
         })
         .child(
             view()
@@ -404,9 +397,9 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> nsh_base::Bu
     .px(px(10.0))
     .py(px(6.5))
     .rounded(px(8.0))
-    .selected(move || st_sel.active_tab.get() == id_sel)
+    .selected(move || st_sel.effective_tab() == id_sel)
     .bg(move || {
-        if st_bg.active_tab.get() == id_bg {
+        if st_bg.effective_tab() == id_bg {
             t::accent_tint(0.10)
         } else {
             t::hover_tint(0.0)
@@ -421,7 +414,7 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> nsh_base::Bu
             .text_size(px(12.2))
             .font_weight(FontWeight::MEDIUM)
             .text_color(move || {
-                if st_tx.active_tab.get() == id_tx {
+                if st_tx.effective_tab() == id_tx {
                     t::accent_soft()
                 } else {
                     t::text_sec()

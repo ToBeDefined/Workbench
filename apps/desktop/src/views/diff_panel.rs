@@ -36,9 +36,26 @@ pub fn diff_panel(
     let cref_exp = cref;
     let cref_col = cref;
     let on_refresh = std::rc::Rc::new(on_refresh);
+    let file_list_open = signal(true);
 
     let prefix = id_prefix.to_string();
     let mut right_tools: Vec<AnyElement> = Vec::new();
+
+    right_tools.push(
+        k::toggle_btn(
+            move || {
+                if file_list_open.get() {
+                    "隐藏文件"
+                } else {
+                    "显示文件"
+                }
+            },
+            move || file_list_open.get(),
+            &format!("{prefix}btn-toggle-diff-files"),
+            move || file_list_open.set(!file_list_open.get()),
+        )
+        .into_element(),
+    );
 
     if interactive {
         let st_stage = st.clone();
@@ -223,8 +240,10 @@ pub fn diff_panel(
     {
         let cb = on_refresh.clone();
         right_tools.push(
-            k::btn_small(
+            k::btn_small_loading(
                 "刷新",
+                "刷新中…",
+                st.diff_loading,
                 k::BtnKind::Secondary,
                 &format!("{prefix}btn-refresh-diff"),
                 move || {
@@ -373,8 +392,37 @@ pub fn diff_panel(
     let list_width = if interactive { 256.0 } else { 228.0 };
     let st_drawer_open = st.clone();
     let st_drawer = st.clone();
+    let st_empty = st.clone();
     let prefix_drawer = prefix.clone();
+    let prefix_list = prefix.clone();
+    let file_list_slot = std::rc::Rc::new(std::cell::RefCell::new(Some(file_list)));
 
+    let diff_card_body = view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .child(when(
+            move || files_sig.get().is_empty() && !st_empty.diff_loading.get(),
+            || {
+                k::empty_state(
+                    "",
+                    "工作区干净 · 暂无文件差异",
+                    "任务产生代码改动或修改文件后，可在此查看 Split / Unified Diff 并执行暂存与评审",
+                )
+                .into_element()
+            },
+        ))
+        .child(
+            scroll()
+                .horizontal()
+                .flex_1()
+                .w_full()
+                .h_full()
+                .child(view().min_w(px(640.0)).w_full().h_full().child(dv)),
+        );
+
+    let st_list = st.clone();
     let mut root = view()
         .relative()
         .flex_1()
@@ -388,15 +436,75 @@ pub fn diff_panel(
                 .h_full()
                 .flex_row()
                 .gap(px(10.0))
+                .child(when(
+                    move || file_list_open.get(),
+                    move || {
+                        let st_rows2 = st_list.clone();
+                        let prefix_rows2 = prefix_list.clone();
+                        let fl = file_list_slot.borrow_mut().take().unwrap_or_else(|| {
+                            scroll().w_full().h_full().child(
+                                view()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .p(px(6.0))
+                                    .child(
+                                        k::interactive_row("", move || all_sig.set(true))
+                                            .w_full()
+                                            .px(px(8.0))
+                                            .py(px(6.0))
+                                            .rounded(px(8.0))
+                                            .selected(move || all_sig.get())
+                                            .bg(move || {
+                                                if all_sig.get() {
+                                                    t::seg_active()
+                                                } else {
+                                                    t::hover_tint(0.0)
+                                                }
+                                            })
+                                            .child(k::text_label(
+                                                "全部改动 (Patch)",
+                                                11.8,
+                                                t::text_sec(),
+                                            )),
+                                    )
+                                    .child(each(
+                                        move || files_sig.get(),
+                                        |f: &DiffFile| f.path.clone(),
+                                        move |item: ReadSignal<DiffFile>,
+                                              idx: ReadSignal<usize>|
+                                              -> AnyElement {
+                                            file_row(
+                                                item,
+                                                idx,
+                                                sel_sig,
+                                                all_sig,
+                                                st_rows2.clone(),
+                                                &prefix_rows2,
+                                                interactive,
+                                            )
+                                            .into_element()
+                                        },
+                                    )),
+                            )
+                        });
+                        card()
+                            .w(px(list_width))
+                            .min_w(px(list_width))
+                            .h_full()
+                            .overflow_hidden()
+                            .test_id(&format!("{prefix_list}diff-file-list"))
+                            .child(fl)
+                            .into_element()
+                    },
+                ))
                 .child(
                     card()
-                        .w(px(list_width))
-                        .min_w(px(list_width))
+                        .flex_1()
+                        .min_w(px(0.0))
                         .h_full()
                         .overflow_hidden()
-                        .child(file_list),
+                        .child(diff_card_body),
                 )
-                .child(card().flex_1().h_full().overflow_hidden().child(dv))
                 .when(interactive, move |v| {
                     v.child(when(
                         move || st_drawer_open.diff_review_open.get(),

@@ -71,8 +71,10 @@ fn mr_header(st: Store) -> View {
                     move |v| st_state.mr_state_filter.set(v),
                     "mr-state-",
                 ))
-                .child(k::btn(
+                .child(k::btn_loading(
                     "加载 MR",
+                    "加载中…",
+                    st.mr_loading,
                     k::BtnKind::Primary,
                     "btn-load-mrs",
                     move || st_load.load_gitlab_mrs(),
@@ -103,8 +105,10 @@ fn mr_search_projects_row(st: Store) -> View {
             )
             .w(px(330.0)),
         )
-        .child(k::btn_small(
+        .child(k::btn_small_loading(
             "搜索项目",
+            "搜索中…",
+            st.mr_loading,
             k::BtnKind::Secondary,
             "btn-search-projects",
             move || {
@@ -146,6 +150,7 @@ fn each_project_chips(st: Store) -> AnyElement {
 
 fn mr_body(st: Store) -> View {
     let st_list = st.clone();
+    let st_empty = st.clone();
     let st_rows = st.clone();
     view()
         .flex_1()
@@ -153,19 +158,32 @@ fn mr_body(st: Store) -> View {
         .flex_row()
         .gap(px(10.0))
         .child(
-            card()
-                .w(px(310.0))
-                .min_w(px(310.0))
-                .h_full()
-                .child(scroll().w_full().h_full().child(
-                    view().flex_col().gap(px(6.0)).p(px(8.0)).child(each(
-                        move || st_list.mr_list.get(),
-                        |m: &MRItem| m.iid.to_string(),
-                        move |item: ReadSignal<MRItem>, _| -> AnyElement {
-                            mr_list_row(st_rows.clone(), &item.get()).into_element()
-                        },
-                    )),
-                )),
+            card().w(px(310.0)).min_w(px(310.0)).h_full().child(
+                scroll().w_full().h_full().child(
+                    view()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .p(px(8.0))
+                        .child(when(
+                            move || !st_empty.mr_loading.get() && st_empty.mr_list.get().is_empty(),
+                            || {
+                                k::empty_state(
+                                    "",
+                                    "暂无 MR 记录",
+                                    "输入项目 ID 后点击「加载 MR」，或搜索 GitLab 项目",
+                                )
+                                .into_element()
+                            },
+                        ))
+                        .child(each(
+                            move || st_list.mr_list.get(),
+                            |m: &MRItem| m.iid.to_string(),
+                            move |item: ReadSignal<MRItem>, _| -> AnyElement {
+                                mr_list_row(st_rows.clone(), &item.get()).into_element()
+                            },
+                        )),
+                ),
+            ),
         )
         .child(mr_detail_diff(st))
 }
@@ -304,8 +322,10 @@ pub fn code_view(st: Store) -> View {
                     "代码浏览（语法高亮编辑器 · LSP 只读视图）",
                     15.0,
                 ))
-                .child(k::btn_small(
+                .child(k::btn_small_loading(
                     "打开当前任务目录",
+                    "加载中…",
+                    st.code_loading,
                     k::BtnKind::Secondary,
                     "btn-code-task-cwd",
                     move || {
@@ -328,8 +348,10 @@ pub fn code_view(st: Store) -> View {
                     )
                     .flex_1(),
                 )
-                .child(k::btn(
+                .child(k::btn_loading(
                     "打开工程",
+                    "加载中…",
+                    st.code_loading,
                     k::BtnKind::Primary,
                     "btn-code-open-root",
                     move || {
@@ -390,15 +412,25 @@ fn code_breadcrumb(st: Store) -> View {
 
 fn code_tree_pane(st: Store) -> View {
     let st_list = st.clone();
-    card()
-        .w(px(300.0))
-        .min_w(px(300.0))
-        .h_full()
-        .child(
-            scroll()
-                .w_full()
-                .h_full()
-                .child(view().flex_col().gap(px(2.0)).p(px(8.0)).child(each(
+    let st_empty = st.clone();
+    card().w(px(300.0)).min_w(px(300.0)).h_full().child(
+        scroll().w_full().h_full().child(
+            view()
+                .flex_col()
+                .gap(px(2.0))
+                .p(px(8.0))
+                .child(when(
+                    move || !st_empty.code_loading.get() && st_empty.code_entries.get().is_empty(),
+                    || {
+                        k::empty_state(
+                            "",
+                            "暂无文件列表",
+                            "输入工程路径并点击「打开工程」，或点击「打开当前任务目录」",
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(each(
                     move || st_list.code_entries.get(),
                     |e: &RepoEntry| e.path.clone(),
                     {
@@ -436,8 +468,9 @@ fn code_tree_pane(st: Store) -> View {
                             .into_element()
                         }
                     },
-                ))),
-        )
+                )),
+        ),
+    )
 }
 
 fn code_file_pane(st: Store) -> View {
