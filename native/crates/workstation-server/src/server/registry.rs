@@ -165,6 +165,10 @@ mod tests {
             "workflow.diff",
             "mobile.verify",
             "repo.diff",
+            "repo.branchInfo",
+            "repo.commit",
+            "repo.push",
+            "github.createDraftPr",
             "gitlab.listMrs",
             "mr.list",
         ] {

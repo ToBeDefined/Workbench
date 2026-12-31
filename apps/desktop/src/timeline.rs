@@ -53,11 +53,34 @@ fn first_non_empty(vals: &[&str]) -> String {
 }
 
 pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
+    build_timeline_with_open_tools(events).0
+}
+
+pub fn build_timeline_with_open_tools(
+    events: &[Value],
+) -> (Vec<TimelineItem>, HashMap<String, usize>) {
     let mut items: Vec<TimelineItem> = Vec::new();
-    let mut fallback_seq: i64 = 0;
     let mut tool_pos: HashMap<String, usize> = HashMap::new();
+    append_timeline_events(&mut items, &mut tool_pos, events, None);
+    (items, tool_pos)
+}
+
+pub fn append_timeline_events(
+    items: &mut Vec<TimelineItem>,
+    tool_pos: &mut HashMap<String, usize>,
+    events: &[Value],
+    max_items: Option<usize>,
+) -> usize {
+    let mut fallback_seq: i64 = items
+        .iter()
+        .map(|it| it.seq)
+        .filter(|&s| s < 0)
+        .min()
+        .unwrap_or(0);
+    let mut applied = 0usize;
 
     for ev in events {
+        applied += 1;
         let kind = ev
             .get("type")
             .or_else(|| ev.get("kind"))
@@ -358,7 +381,22 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
         }
     }
 
-    items
+    if let Some(cap) = max_items
+        && items.len() > cap
+    {
+        let excess = items.len() - cap;
+        items.drain(0..excess);
+        tool_pos.retain(|_, idx| {
+            if *idx >= excess {
+                *idx -= excess;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    applied
 }
 
 pub fn merge_timeline_events(existing: &mut Vec<Value>, incoming: Vec<Value>) {
@@ -677,5 +715,69 @@ mod tests {
         assert_eq!(items[2].text, "选择：本任务内同类自动允许");
         assert_eq!(items[3].text, "选择：拒绝");
         assert_eq!(items[4].text, "选择：future_custom");
+    }
+
+    #[test]
+    fn incremental_append_pairs_tools_identically_to_full_build() {
+        let batch1 = vec![
+            json!({"type": "prompt_submitted", "seq": 1, "ts": 1000, "payload": {"text": "修复测试"}}),
+            json!({"type": "tool_started", "seq": 2, "ts": 1100, "payload": {"id": "call_9", "toolName": "bash", "args": {"command": "cargo test"}}}),
+        ];
+        let batch2 = vec![
+            json!({"type": "tool_finished", "seq": 3, "ts": 1200, "payload": {"id": "call_9", "toolName": "bash", "isError": false, "preview": "ok"}}),
+            json!({"type": "agent_message", "seq": 4, "ts": 1300, "payload": {"text": "全部通过"}}),
+        ];
+
+        let mut full = batch1.clone();
+        full.extend(batch2.clone());
+        let expected = build_timeline(&full);
+
+        let (mut inc_items, mut open_tools) = build_timeline_with_open_tools(&batch1);
+        assert_eq!(inc_items.len(), 2);
+        assert_eq!(inc_items[1].state, "running");
+
+        append_timeline_events(&mut inc_items, &mut open_tools, &batch2, None);
+        assert_eq!(inc_items, expected);
+        assert!(open_tools.is_empty());
+    }
+
+    #[test]
+    fn incremental_append_caps_at_120_and_preserves_open_tool_indices() {
+        let mut items = Vec::new();
+        let mut open_tools = HashMap::new();
+        let mut evs: Vec<Value> = (1..=125)
+            .map(|i| {
+                json!({
+                    "type": "agent_message",
+                    "seq": i,
+                    "ts": 1000 + i,
+                    "payload": {"text": format!("msg-{i}")}
+                })
+            })
+            .collect();
+        evs.push(json!({
+            "type": "tool_started",
+            "seq": 126,
+            "ts": 2000,
+            "payload": {"id": "t_cap", "toolName": "bash", "args": {"command": "ls"}}
+        }));
+        append_timeline_events(&mut items, &mut open_tools, &evs, Some(120));
+        assert_eq!(items.len(), 120);
+        assert_eq!(items.last().unwrap().kind, "tool");
+        assert_eq!(items.last().unwrap().state, "running");
+
+        append_timeline_events(
+            &mut items,
+            &mut open_tools,
+            &[json!({
+                "type": "tool_finished",
+                "seq": 127,
+                "ts": 2100,
+                "payload": {"id": "t_cap", "toolName": "bash", "isError": false, "preview": "ok"}
+            })],
+            Some(120),
+        );
+        assert_eq!(items.len(), 120);
+        assert_eq!(items.last().unwrap().state, "done");
     }
 }

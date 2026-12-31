@@ -240,6 +240,117 @@ pub struct DiffFileEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct RepoBranchInfo {
+    pub is_git_repo: bool,
+    pub branch: Option<String>,
+    pub detached: bool,
+    pub default_target_branch: String,
+    pub dirty_count: i64,
+    pub staged_count: i64,
+    pub unstaged_count: i64,
+    pub ahead: i64,
+    pub behind: i64,
+    pub remote_name: Option<String>,
+    pub remote_url: Option<String>,
+    pub provider: String,
+    pub repo_slug: Option<String>,
+    pub suggested_branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoCommitRequest {
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub repo_path: Option<String>,
+    pub message: String,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub stage_all: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoCommitResponse {
+    pub ok: bool,
+    pub branch: String,
+    pub commit_sha: String,
+    pub short_sha: String,
+    pub message: String,
+    pub created_branch: bool,
+    pub committed_files: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoPushRequest {
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub repo_path: Option<String>,
+    #[serde(default)]
+    pub remote: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub force: Option<bool>,
+    #[serde(default)]
+    pub force_with_lease: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoPushResponse {
+    pub ok: bool,
+    pub remote: String,
+    pub branch: String,
+    pub upstream: String,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCreateDraftPrRequest {
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub repo_path: Option<String>,
+    pub source_branch: String,
+    #[serde(default)]
+    pub target_branch: Option<String>,
+    pub title: String,
+    #[serde(default, alias = "description")]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub draft: Option<bool>,
+    #[serde(default)]
+    pub auto_merge: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCreateDraftPrResponse {
+    pub number: Option<i64>,
+    pub url: String,
+    pub draft: bool,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub title: String,
+    pub policy_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct CapsulePreview {
     pub thread_id: String,
     pub from_driver: String,
@@ -515,6 +626,25 @@ pub fn export_json_schemas() -> Value {
     add("deviceLease", schemars::schema_for!(DeviceLease));
     add("eventEnvelope", schemars::schema_for!(EventEnvelope));
     add("diffFileEntry", schemars::schema_for!(DiffFileEntry));
+    add("repoBranchInfo", schemars::schema_for!(RepoBranchInfo));
+    add(
+        "repoCommitRequest",
+        schemars::schema_for!(RepoCommitRequest),
+    );
+    add(
+        "repoCommitResponse",
+        schemars::schema_for!(RepoCommitResponse),
+    );
+    add("repoPushRequest", schemars::schema_for!(RepoPushRequest));
+    add("repoPushResponse", schemars::schema_for!(RepoPushResponse));
+    add(
+        "githubCreateDraftPrRequest",
+        schemars::schema_for!(GithubCreateDraftPrRequest),
+    );
+    add(
+        "githubCreateDraftPrResponse",
+        schemars::schema_for!(GithubCreateDraftPrResponse),
+    );
     add("capsulePreview", schemars::schema_for!(CapsulePreview));
     add("launchRequest", schemars::schema_for!(LaunchRequest));
     add(

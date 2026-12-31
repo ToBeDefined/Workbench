@@ -385,7 +385,7 @@ fn utility_section(st: Store) -> View {
                     k::BtnKind::Ghost,
                     "btn-open-diff-window",
                     move || {
-                        st_d.diff_window_open.set(true);
+                        st_d.open_diff_window();
                     },
                 ))
                 .child(k::btn_small(

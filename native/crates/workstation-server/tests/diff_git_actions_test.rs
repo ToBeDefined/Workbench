@@ -370,3 +370,411 @@ async fn gitlab_get_mr_diff_returns_concatenated_patch_and_summary() {
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
+
+#[tokio::test]
+async fn repo_branch_info_commit_and_push_detached_worktree_and_guardrails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bare_remote = tmp.path().join("remote.git");
+    std::fs::create_dir_all(&bare_remote).unwrap();
+    git(&bare_remote, &["init", "--bare", "-b", "main"]);
+
+    let repo = tmp.path().join("repo");
+    init_repo(&repo);
+    git(&repo, &["branch", "-M", "main"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", bare_remote.to_str().unwrap()],
+    );
+    git(&repo, &["push", "-u", "origin", "main"]);
+
+    // Create a detached worktree simulating an isolated agent workspace
+    let wt = tmp.path().join("wt_detached");
+    git(
+        &repo,
+        &["worktree", "add", "--detach", wt.to_str().unwrap(), "HEAD"],
+    );
+    std::fs::write(
+        wt.join("tracked.rs"),
+        "fn main() {\n    println!(\"v2-from-worktree\");\n}\n",
+    )
+    .unwrap();
+    std::fs::write(wt.join("new_feature.rs"), "pub fn feat() -> i32 { 42 }\n").unwrap();
+
+    let sock = std::env::temp_dir().join(format!(
+        "workstation-git-deliver-{}.sock",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let rpc = RpcPipe::connect(&sock).await.unwrap();
+    let wt_s = wt.to_string_lossy().to_string();
+
+    // 1. repo.branchInfo detects detached HEAD, default target branch, dirty count, suggested branch
+    let info = rpc
+        .request("repo.branchInfo", json!({ "cwd": wt_s }), 10_000)
+        .await
+        .unwrap();
+    assert_eq!(info["isGitRepo"], true);
+    assert_eq!(info["detached"], true);
+    assert!(info["branch"].is_null());
+    assert_eq!(info["defaultTargetBranch"], "main");
+    assert_eq!(info["dirtyCount"], 2);
+    assert!(
+        info["suggestedBranch"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("workstation/")
+    );
+
+    // 2. Guardrails on repo.commit: reject empty message, detached without branch, invalid ref, path escape
+    let err_empty = rpc
+        .request(
+            "repo.commit",
+            json!({ "cwd": wt_s, "message": "   ", "branch": "feat/wt-deliver" }),
+            10_000,
+        )
+        .await
+        .expect_err("empty commit message must fail");
+    assert_eq!(
+        err_empty.reason_code.as_deref(),
+        Some("empty_commit_message")
+    );
+
+    let err_no_branch = rpc
+        .request(
+            "repo.commit",
+            json!({ "cwd": wt_s, "message": "feat: detached" }),
+            10_000,
+        )
+        .await
+        .expect_err("detached commit without branch must fail");
+    assert_eq!(
+        err_no_branch.reason_code.as_deref(),
+        Some("detached_head_branch_required")
+    );
+
+    let err_flag_branch = rpc
+        .request(
+            "repo.commit",
+            json!({ "cwd": wt_s, "message": "feat: bad ref", "branch": "--orphan" }),
+            10_000,
+        )
+        .await
+        .expect_err("flag-like branch must be rejected");
+    assert_eq!(
+        err_flag_branch.reason_code.as_deref(),
+        Some("invalid_branch_name")
+    );
+
+    let err_escape = rpc
+        .request(
+            "repo.commit",
+            json!({
+                "cwd": wt_s,
+                "message": "feat: escape",
+                "branch": "feat/wt-deliver",
+                "paths": ["../outside.txt"]
+            }),
+            10_000,
+        )
+        .await
+        .expect_err("path escape in commit paths must fail");
+    assert_eq!(err_escape.code, "POLICY_DENIED");
+    assert_eq!(err_escape.reason_code.as_deref(), Some("path_traversal"));
+
+    // 3. Valid repo.commit on detached worktree creates named branch and commits cleanly
+    let commit_res = rpc
+        .request(
+            "repo.commit",
+            json!({
+                "cwd": wt_s,
+                "message": "feat: deliver worktree changes",
+                "branch": "feat/wt-deliver"
+            }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(commit_res["ok"], true);
+    assert_eq!(commit_res["branch"], "feat/wt-deliver");
+    assert_eq!(commit_res["createdBranch"], true);
+    assert_eq!(commit_res["committedFiles"], 2);
+    assert!(!commit_res["commitSha"].as_str().unwrap().is_empty());
+    // Ensure no Workstation internal metadata files were written into the worktree
+    assert!(!wt.join(".workstation").exists());
+    assert!(!wt.join(".workbench").exists());
+
+    // 4. Guardrails on repo.push: reject force, forceWithLease, protected branch main
+    let err_force = rpc
+        .request("repo.push", json!({ "cwd": wt_s, "force": true }), 10_000)
+        .await
+        .expect_err("force push must be denied");
+    assert_eq!(err_force.code, "POLICY_DENIED");
+    assert_eq!(
+        err_force.reason_code.as_deref(),
+        Some("force_push_forbidden")
+    );
+
+    let err_fwl = rpc
+        .request(
+            "repo.push",
+            json!({ "cwd": wt_s, "forceWithLease": true }),
+            10_000,
+        )
+        .await
+        .expect_err("force-with-lease must be denied");
+    assert_eq!(err_fwl.code, "POLICY_DENIED");
+    assert_eq!(err_fwl.reason_code.as_deref(), Some("force_push_forbidden"));
+
+    let err_prot = rpc
+        .request(
+            "repo.push",
+            json!({ "cwd": wt_s, "branch": "main" }),
+            10_000,
+        )
+        .await
+        .expect_err("direct push to protected main branch must be denied");
+    assert_eq!(err_prot.code, "POLICY_DENIED");
+    assert_eq!(err_prot.reason_code.as_deref(), Some("protected_branch"));
+
+    // 5. Normal repo.push succeeds with -u origin feat/wt-deliver
+    let push_res = rpc
+        .request("repo.push", json!({ "cwd": wt_s }), 15_000)
+        .await
+        .unwrap();
+    assert_eq!(push_res["ok"], true);
+    assert_eq!(push_res["branch"], "feat/wt-deliver");
+    assert_eq!(push_res["upstream"], "origin/feat/wt-deliver");
+
+    // 6. Simulate non-fast-forward rejection by advancing remote branch from another clone
+    let other = tmp.path().join("other_clone");
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "-b",
+            "feat/wt-deliver",
+            bare_remote.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    git(&other, &["config", "user.email", "other@workstation.local"]);
+    git(&other, &["config", "user.name", "Other User"]);
+    std::fs::write(other.join("other.txt"), "remote advance\n").unwrap();
+    git(&other, &["add", "other.txt"]);
+    git(&other, &["commit", "-m", "remote commit"]);
+    git(&other, &["push", "origin", "feat/wt-deliver"]);
+
+    // Make a divergent local commit in wt and try repo.push -> must return structured non_fast_forward
+    std::fs::write(wt.join("local_diverge.txt"), "local advance\n").unwrap();
+    rpc.request(
+        "repo.commit",
+        json!({ "cwd": wt_s, "message": "local divergent commit" }),
+        10_000,
+    )
+    .await
+    .unwrap();
+    let err_nff = rpc
+        .request("repo.push", json!({ "cwd": wt_s }), 15_000)
+        .await
+        .expect_err("non-fast-forward push must fail safely");
+    assert_eq!(err_nff.code, "PUSH_REJECTED");
+    assert_eq!(err_nff.reason_code.as_deref(), Some("non_fast_forward"));
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}
+
+#[tokio::test]
+async fn github_create_draft_pr_enforces_draft_only_and_handles_gh_cli_responses() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("gh_repo");
+    init_repo(&repo);
+    git(&repo, &["branch", "-M", "main"]);
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/ToBeDefined/Workstation.git",
+        ],
+    );
+    git(&repo, &["checkout", "-b", "feat/unified-pr"]);
+
+    let args_log = tmp.path().join("gh_args.log");
+    let mock_gh = tmp.path().join("mock-gh");
+    let script = format!(
+        "#!/bin/sh\n\
+printf '%s\\n' \"$@\" > \"{}\"\n\
+if [ \"$WORKSTATION_MOCK_GH_MODE\" = \"unauth\" ]; then\n\
+  echo \"You are not logged into any GitHub hosts. Run gh auth login to authenticate.\" >&2\n\
+  exit 4\n\
+fi\n\
+echo \"https://github.com/ToBeDefined/Workstation/pull/88\"\n",
+        args_log.display()
+    );
+    std::fs::write(&mock_gh, script).unwrap();
+    std::fs::set_permissions(&mock_gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let sock = std::env::temp_dir().join(format!("workstation-gh-pr-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: tmp.path().join("home"),
+        socket_path: sock.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let rpc = RpcPipe::connect(&sock).await.unwrap();
+    let cwd_s = repo.to_string_lossy().to_string();
+
+    // 1. Verify repo.branchInfo detects GitHub provider and slug
+    let info = rpc
+        .request("repo.branchInfo", json!({ "cwd": cwd_s }), 10_000)
+        .await
+        .unwrap();
+    assert_eq!(info["provider"], "github");
+    assert_eq!(info["repoSlug"], "ToBeDefined/Workstation");
+    assert_eq!(info["branch"], "feat/unified-pr");
+    assert_eq!(info["detached"], false);
+
+    // 2. Draft-only and no-auto-merge policy guardrails
+    let err_non_draft = rpc
+        .request(
+            "github.createDraftPr",
+            json!({
+                "cwd": cwd_s,
+                "sourceBranch": "feat/unified-pr",
+                "targetBranch": "main",
+                "title": "Ready PR",
+                "draft": false
+            }),
+            10_000,
+        )
+        .await
+        .expect_err("draft=false must be rejected");
+    assert_eq!(err_non_draft.code, "POLICY_DENIED");
+    assert_eq!(
+        err_non_draft.reason_code.as_deref(),
+        Some("draft_only_policy")
+    );
+
+    let err_auto_merge = rpc
+        .request(
+            "github.createDraftPr",
+            json!({
+                "cwd": cwd_s,
+                "sourceBranch": "feat/unified-pr",
+                "targetBranch": "main",
+                "title": "Auto merge PR",
+                "autoMerge": true
+            }),
+            10_000,
+        )
+        .await
+        .expect_err("autoMerge=true must be rejected");
+    assert_eq!(err_auto_merge.code, "POLICY_DENIED");
+    assert_eq!(
+        err_auto_merge.reason_code.as_deref(),
+        Some("auto_merge_forbidden")
+    );
+
+    // 3. Successful Draft PR creation with mock gh CLI
+    unsafe {
+        std::env::set_var("WORKSTATION_GH_BIN", &mock_gh);
+        std::env::remove_var("WORKSTATION_MOCK_GH_MODE");
+    }
+    let pr = rpc
+        .request(
+            "github.createDraftPr",
+            json!({
+                "cwd": cwd_s,
+                "sourceBranch": "feat/unified-pr",
+                "targetBranch": "main",
+                "title": "Draft: Unified delivery flow",
+                "body": "Automated verification passed."
+            }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pr["draft"], true);
+    assert_eq!(pr["number"], 88);
+    assert_eq!(
+        pr["url"],
+        "https://github.com/ToBeDefined/Workstation/pull/88"
+    );
+    let recorded_args = std::fs::read_to_string(&args_log).unwrap();
+    assert!(
+        recorded_args.contains("--draft")
+            && recorded_args.contains("--base\nmain")
+            && recorded_args.contains("--head\nfeat/unified-pr")
+            && recorded_args.contains("--title\nDraft: Unified delivery flow"),
+        "unexpected gh args: {recorded_args}"
+    );
+
+    // 4. Unauthenticated gh CLI returns clear error naming `gh auth login`
+    unsafe {
+        std::env::set_var("WORKSTATION_MOCK_GH_MODE", "unauth");
+    }
+    let err_auth = rpc
+        .request(
+            "github.createDraftPr",
+            json!({
+                "cwd": cwd_s,
+                "sourceBranch": "feat/unified-pr",
+                "targetBranch": "main",
+                "title": "Draft: Unauth test"
+            }),
+            10_000,
+        )
+        .await
+        .expect_err("unauthenticated gh must fail");
+    assert_eq!(err_auth.code, "GH_AUTH_REQUIRED");
+    assert!(
+        err_auth.message.contains("gh auth login"),
+        "error must mention gh auth login: {}",
+        err_auth.message
+    );
+
+    // 5. Missing gh binary returns clear error naming `gh auth login`
+    unsafe {
+        std::env::set_var("WORKSTATION_GH_BIN", "/nonexistent/workstation-missing-gh");
+        std::env::remove_var("WORKSTATION_MOCK_GH_MODE");
+    }
+    let err_missing = rpc
+        .request(
+            "github.createDraftPr",
+            json!({
+                "cwd": cwd_s,
+                "sourceBranch": "feat/unified-pr",
+                "targetBranch": "main",
+                "title": "Draft: Missing gh test"
+            }),
+            10_000,
+        )
+        .await
+        .expect_err("missing gh binary must fail");
+    assert_eq!(err_missing.code, "GH_CLI_UNAVAILABLE");
+    assert!(
+        err_missing.message.contains("gh auth login"),
+        "error must mention gh auth login: {}",
+        err_missing.message
+    );
+
+    unsafe {
+        std::env::remove_var("WORKSTATION_GH_BIN");
+    }
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+}

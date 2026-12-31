@@ -1,3 +1,4 @@
+use crate::rpc::ConnectionEvent;
 use crate::types::TaskSummary;
 use serde_json::Value;
 
@@ -18,11 +19,97 @@ pub struct PushBatchOutcome {
     pub clear_stream: bool,
     pub dirty_overview: bool,
     pub dirty_mission: bool,
+    pub dirty_timeline: bool,
+    pub dirty_resources: bool,
     pub status_conn: Option<bool>,
     pub conn_error: Option<String>,
     pub opened: bool,
+    pub lifecycle_events: Vec<ConnectionEvent>,
     pub any_events: bool,
     pub notifications: Vec<PushNotificationEvent>,
+}
+
+fn is_resource_event(kind: &str) -> bool {
+    matches!(
+        kind,
+        "pool_changed"
+            | "pool_exhausted"
+            | "device_busy"
+            | "device_released"
+            | "pool_imported"
+            | "mobile_device_changed"
+    )
+}
+
+fn is_overview_domain_event(kind: &str) -> bool {
+    matches!(
+        kind,
+        "" | "task_created"
+            | "task_started"
+            | "task_status_changed"
+            | "task_done"
+            | "task_failed"
+            | "task_cancelled"
+            | "task_canceled"
+            | "task_paused"
+            | "task_resumed"
+            | "task_updated"
+            | "task_title_changed"
+            | "title_changed"
+            | "gate_opened"
+            | "gate_resolved"
+            | "budget"
+            | "budget_updated"
+            | "budget_exceeded"
+            | "stagnation"
+            | "stagnation_detected"
+            | "workspace_failed"
+            | "workspace_rewound"
+            | "verification_completed"
+            | "agent_message"
+            | "workflow_updated"
+            | "workflow_node_done"
+            | "workflow_node_failed"
+            | "workflow_approval_requested"
+            | "workflow_gate_consumed"
+            | "infra_paused"
+    )
+}
+
+fn parse_lifecycle_event(data: &Value) -> Option<ConnectionEvent> {
+    let kind = data.get("kind").and_then(Value::as_str)?;
+    match kind {
+        "connecting" => Some(ConnectionEvent::Connecting),
+        "connected" => {
+            let scopes = data
+                .get("scopes")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(ConnectionEvent::Connected { scopes })
+        }
+        "failed" => {
+            let error = data
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            Some(ConnectionEvent::Failed { error })
+        }
+        "disconnected" => {
+            let reason = data
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            Some(ConnectionEvent::Disconnected { reason })
+        }
+        _ => None,
+    }
 }
 
 fn non_empty_str(val: Option<&Value>) -> &str {
@@ -188,6 +275,28 @@ pub fn reduce_push_batch(
     };
     for (channel, data) in events {
         match channel.as_str() {
+            "workstation_nsh_lifecycle" => {
+                if let Some(ev) = parse_lifecycle_event(&data) {
+                    match &ev {
+                        ConnectionEvent::Connecting => {}
+                        ConnectionEvent::Connected { .. } => {
+                            out.status_conn = Some(true);
+                            out.opened = true;
+                            out.conn_error = Some(String::new());
+                            out.dirty_overview = true;
+                            out.dirty_mission = true;
+                            out.dirty_timeline = true;
+                        }
+                        ConnectionEvent::Failed { error } => {
+                            out.conn_error = Some(error.clone());
+                        }
+                        ConnectionEvent::Disconnected { .. } => {
+                            out.status_conn = Some(false);
+                        }
+                    }
+                    out.lifecycle_events.push(ev);
+                }
+            }
             "workstation_nsh_status" => {
                 out.status_conn = data
                     .get("connected")
@@ -204,6 +313,7 @@ pub fn reduce_push_batch(
                 out.conn_error = Some(String::new());
                 out.dirty_overview = true;
                 out.dirty_mission = true;
+                out.dirty_timeline = true;
             }
             "workstation_domain_events" => {
                 if let Some(seq) = data.get("seq").and_then(Value::as_i64)
@@ -211,17 +321,31 @@ pub fn reduce_push_batch(
                 {
                     *last_seen_seq = seq;
                 }
-                out.dirty_overview = true;
-                out.dirty_mission = true;
                 let kind = data
                     .get("type")
                     .and_then(Value::as_str)
                     .or_else(|| data.get("kind").and_then(Value::as_str))
                     .unwrap_or("");
-                let tid = data.get("taskId").and_then(Value::as_str).unwrap_or("");
-                if !selected_id.is_empty()
-                    && tid == selected_id
-                    && matches!(
+                let tid = non_empty_str(
+                    data.get("taskId")
+                        .or_else(|| data.get("payload").and_then(|p| p.get("taskId"))),
+                );
+                let is_selected = !selected_id.is_empty() && !tid.is_empty() && tid == selected_id;
+
+                if is_resource_event(kind) {
+                    out.dirty_resources = true;
+                }
+                if is_overview_domain_event(kind) {
+                    out.dirty_overview = true;
+                }
+                if is_selected {
+                    if !matches!(kind, "text_delta" | "thought_delta") {
+                        out.dirty_timeline = true;
+                    }
+                    if !matches!(kind, "text_delta" | "thought_delta" | "tool_started") {
+                        out.dirty_mission = true;
+                    }
+                    if matches!(
                         kind,
                         "agent_message"
                             | "task_done"
@@ -229,10 +353,10 @@ pub fn reduce_push_batch(
                             | "task_cancelled"
                             | "task_canceled"
                             | "workspace_failed"
-                    )
-                {
-                    out.text_delta.clear();
-                    out.clear_stream = true;
+                    ) {
+                        out.text_delta.clear();
+                        out.clear_stream = true;
+                    }
                 }
                 if let Some(ev) = extract_notification(kind, &data) {
                     out.notifications.push(ev);
@@ -261,12 +385,18 @@ pub fn reduce_push_batch(
                     }
                     continue;
                 }
-                if let Some(reason) = data.get("reason").and_then(Value::as_str)
-                    && let Some(ev) = extract_notification(reason, &data)
-                {
+                let reason = data.get("reason").and_then(Value::as_str).unwrap_or("");
+                if let Some(ev) = extract_notification(reason, &data) {
                     out.notifications.push(ev);
                 }
-                out.dirty_overview = true;
+                if is_resource_event(reason) {
+                    out.dirty_resources = true;
+                    if reason == "pool_exhausted" {
+                        out.dirty_overview = true;
+                    }
+                } else {
+                    out.dirty_overview = true;
+                }
             }
             ch if ch.starts_with("workstation_stream:") => {
                 let ch_tid = ch.trim_start_matches("workstation_stream:");
@@ -535,6 +665,116 @@ mod tests {
             .map(|m| m.id)
             .collect();
         assert_eq!(sorted, vec!["gate2", "gate1", "run1", "ready1", "done1"]);
+    }
+
+    #[test]
+    fn hundred_stream_deltas_trigger_zero_dirty_flags() {
+        let mut seq = 10;
+        let mut batch = Vec::new();
+        for i in 0..50 {
+            batch.push((
+                "workstation_stream:task_A".to_string(),
+                json!({"kind": "text_delta", "text": format!("t{i}")}),
+            ));
+            batch.push((
+                "workstation_hub_push".to_string(),
+                json!({"_topic": "task_stream:task_A", "kind": "thought_delta", "text": format!("think{i}")}),
+            ));
+        }
+        let out = reduce_push_batch(batch, "task_A", &mut seq);
+        assert!(!out.text_delta.is_empty());
+        assert!(!out.dirty_overview);
+        assert!(!out.dirty_mission);
+        assert!(!out.dirty_timeline);
+        assert!(!out.dirty_resources);
+    }
+
+    #[test]
+    fn unselected_task_domain_events_never_dirty_selected_mission_or_timeline() {
+        let mut seq = 0;
+        let out = reduce_push_batch(
+            vec![
+                (
+                    "workstation_domain_events".to_string(),
+                    json!({"seq": 21, "taskId": "task_B", "type": "tool_started"}),
+                ),
+                (
+                    "workstation_domain_events".to_string(),
+                    json!({"seq": 22, "taskId": "task_B", "type": "task_done"}),
+                ),
+            ],
+            "task_A",
+            &mut seq,
+        );
+        assert_eq!(seq, 22);
+        assert!(
+            out.dirty_overview,
+            "task_done for task_B updates sidebar overview"
+        );
+        assert!(!out.dirty_mission, "task_B must not dirty task_A mission");
+        assert!(!out.dirty_timeline, "task_B must not dirty task_A timeline");
+        assert!(!out.dirty_resources);
+    }
+
+    #[test]
+    fn tool_events_for_selected_task_dirty_timeline_only_and_pool_events_dirty_resources() {
+        let mut seq = 0;
+        let tool_out = reduce_push_batch(
+            vec![(
+                "workstation_domain_events".to_string(),
+                json!({"seq": 31, "taskId": "task_A", "type": "tool_started"}),
+            )],
+            "task_A",
+            &mut seq,
+        );
+        assert!(tool_out.dirty_timeline);
+        assert!(!tool_out.dirty_mission);
+        assert!(!tool_out.dirty_overview);
+        assert!(!tool_out.dirty_resources);
+
+        let pool_out = reduce_push_batch(
+            vec![(
+                "workstation_hub_push".to_string(),
+                json!({"_topic": "overview", "reason": "device_busy"}),
+            )],
+            "task_A",
+            &mut seq,
+        );
+        assert!(pool_out.dirty_resources);
+        assert!(!pool_out.dirty_overview);
+        assert!(!pool_out.dirty_mission);
+        assert!(!pool_out.dirty_timeline);
+    }
+
+    #[test]
+    fn structured_lifecycle_events_update_outcome() {
+        let mut seq = 0;
+        let out = reduce_push_batch(
+            vec![
+                (
+                    "workstation_nsh_lifecycle".to_string(),
+                    json!({"kind": "connecting"}),
+                ),
+                (
+                    "workstation_nsh_lifecycle".to_string(),
+                    json!({"kind": "connected", "scopes": ["task:read", "gate:resolve"]}),
+                ),
+            ],
+            "task_A",
+            &mut seq,
+        );
+        assert!(out.opened);
+        assert_eq!(out.status_conn, Some(true));
+        assert!(out.dirty_overview && out.dirty_mission && out.dirty_timeline);
+        assert_eq!(
+            out.lifecycle_events,
+            vec![
+                ConnectionEvent::Connecting,
+                ConnectionEvent::Connected {
+                    scopes: vec!["task:read".to_string(), "gate:resolve".to_string()],
+                },
+            ]
+        );
     }
 
     #[test]

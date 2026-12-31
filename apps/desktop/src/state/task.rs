@@ -6,7 +6,9 @@ impl Store {
         if !self.selected_id.get().is_empty() {
             self.refresh_ledger();
             self.load_timeline();
-            self.load_diff();
+            if self.is_diff_surface_visible() {
+                self.load_diff();
+            }
         }
         match self.active_tab.get().as_str() {
             "pool" => {
@@ -88,6 +90,7 @@ impl Store {
             return;
         }
         let tid_check = tid.clone();
+        let req_seq = self.infra.mission_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.rpc_silent::<Mission, _>(
             "workstation.mission",
             json!({"taskId": tid}),
@@ -95,6 +98,7 @@ impl Store {
             move |st, res| {
                 if let Ok(m) = res
                     && st.selected_id.get() == tid_check
+                    && st.infra.mission_req_seq.load(Ordering::SeqCst) == req_seq
                 {
                     let is_wf = m.mode == "workflow";
                     let is_terminal = matches!(
@@ -117,7 +121,10 @@ impl Store {
                     if (is_terminal || is_non_streaming) && !st.stream_text.get().is_empty() {
                         st.stream_text.set(String::new());
                     }
+                    let mobile_runs = m.mobile_runs.clone();
                     st.ledger.set(m);
+                    st.mobile_runs.set(mobile_runs.clone());
+                    st.pick_first_screenshot(&mobile_runs);
                     st.infra.dirty_mission.store(false, Ordering::SeqCst);
                     if is_wf {
                         if st.ctx_subtab.get() == "dag"
@@ -140,33 +147,61 @@ impl Store {
             return;
         }
         let tid_check = tid.clone();
-        self.rpc_silent::<Value, _>(
-            "context.events",
-            json!({"taskId": tid, "limit": 160, "tail": true}),
-            15,
-            move |st, res| {
-                if let Ok(v) = res {
-                    if st.selected_id.get() != tid_check {
+        let after_seq = self.infra.timeline_latest_seq.load(Ordering::SeqCst);
+        let is_incremental = after_seq > 0;
+        let params = if is_incremental {
+            json!({"taskId": tid, "afterSeq": after_seq, "limit": 200})
+        } else {
+            json!({"taskId": tid, "limit": 160, "tail": true})
+        };
+        let req_seq = self.infra.timeline_req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.rpc_silent::<Value, _>("context.events", params, 15, move |st, res| {
+            if let Ok(v) = res {
+                if st.selected_id.get() != tid_check
+                    || st.infra.timeline_req_seq.load(Ordering::SeqCst) != req_seq
+                {
+                    return;
+                }
+                let events: Vec<Value> =
+                    serde_json::from_value(v.get("events").cloned().unwrap_or(json!([])))
+                        .unwrap_or_default();
+                let has_more = v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+                let prev_latest = st.infra.timeline_latest_seq.load(Ordering::SeqCst);
+                let (should_clear, new_latest) =
+                    check_newer_stream_terminal_event(&events, prev_latest);
+                if new_latest > prev_latest {
+                    st.infra
+                        .timeline_latest_seq
+                        .store(new_latest, Ordering::SeqCst);
+                }
+                if should_clear && !st.stream_text.get().is_empty() {
+                    st.stream_text.set(String::new());
+                }
+
+                if is_incremental {
+                    let fresh_events: Vec<Value> = events
+                        .into_iter()
+                        .filter(|ev| {
+                            let sq = ev.get("seq").and_then(Value::as_i64).unwrap_or(0);
+                            sq == 0 || sq > prev_latest
+                        })
+                        .collect();
+                    if fresh_events.is_empty() {
                         return;
                     }
-                    let events: Vec<Value> =
-                        serde_json::from_value(v.get("events").cloned().unwrap_or(json!([])))
-                            .unwrap_or_default();
-                    let has_more = v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
-                    let prev_latest = st.infra.timeline_latest_seq.load(Ordering::SeqCst);
-                    let (should_clear, new_latest) =
-                        check_newer_stream_terminal_event(&events, prev_latest);
-                    if new_latest > prev_latest {
-                        st.infra
-                            .timeline_latest_seq
-                            .store(new_latest, Ordering::SeqCst);
+                    {
+                        let mut raw = st.infra.timeline_raw_events.lock().unwrap();
+                        merge_timeline_events(&mut raw, fresh_events.clone());
                     }
-                    if should_clear && !st.stream_text.get().is_empty() {
-                        st.stream_text.set(String::new());
+                    let mut items = st.timeline.get();
+                    {
+                        let mut open_tools = st.infra.timeline_open_tools.lock().unwrap();
+                        append_timeline_events(&mut items, &mut open_tools, &fresh_events, None);
                     }
-
+                    st.timeline.set(items);
+                } else {
                     let incoming_min = min_event_seq(&events);
-                    let (built, oldest_seq, update_has_more) = {
+                    let (built, open_tools, oldest_seq, update_has_more) = {
                         let mut raw = st.infra.timeline_raw_events.lock().unwrap();
                         let prev_min = min_event_seq(&raw);
                         merge_timeline_events(&mut raw, events);
@@ -176,17 +211,18 @@ impl Store {
                             (Some(pm), Some(im)) => im <= pm,
                             (Some(_), None) => false,
                         };
-                        (build_timeline(&raw), merged_min, should_update_has_more)
+                        let (items, tools) = build_timeline_with_open_tools(&raw);
+                        (items, tools, merged_min, should_update_has_more)
                     };
-
+                    *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
                     st.timeline_oldest_seq.set(oldest_seq);
                     if update_has_more {
                         st.timeline_has_more.set(has_more);
                     }
                     st.timeline.set(built);
                 }
-            },
-        );
+            }
+        });
     }
 
     pub fn load_older_timeline(&self) {
@@ -217,12 +253,14 @@ impl Store {
                                 .unwrap_or_default();
                         let has_more = !older_events.is_empty()
                             && v.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
-                        let (built, oldest_seq) = {
+                        let (built, open_tools, oldest_seq) = {
                             let mut raw = st.infra.timeline_raw_events.lock().unwrap();
                             merge_timeline_events(&mut raw, older_events);
                             let merged_min = min_event_seq(&raw).unwrap_or(0);
-                            (build_timeline(&raw), merged_min)
+                            let (items, tools) = build_timeline_with_open_tools(&raw);
+                            (items, tools, merged_min)
                         };
+                        *st.infra.timeline_open_tools.lock().unwrap() = open_tools;
                         st.timeline_oldest_seq.set(oldest_seq);
                         st.timeline_has_more.set(has_more);
                         st.timeline.set(built);
@@ -287,9 +325,10 @@ impl Store {
         self.capsule_md.set(String::new());
         self.capsule_meta.set(String::new());
         self.diff_sel.set(0);
-        self.diff_files.set(Vec::new());
-        self.diff_patch.set(String::new());
+        self.diff_files.set(Arc::new(Vec::new()));
+        self.diff_patch.set(Arc::new(String::new()));
         self.diff_summary.set(String::new());
+        self.infra.diff_loaded_task_id.lock().unwrap().clear();
         self.diff_discard_target.set(String::new());
         self.diff_discard_untracked.set(false);
         self.diff_review_line_range.set(String::new());
@@ -302,6 +341,7 @@ impl Store {
             self.ledger.set(Mission::default());
         }
         self.infra.timeline_raw_events.lock().unwrap().clear();
+        self.infra.timeline_open_tools.lock().unwrap().clear();
         self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
         self.timeline_has_more.set(false);
         self.timeline_oldest_seq.set(0);
@@ -314,9 +354,9 @@ impl Store {
         self.subscribe_streams_if_needed();
         self.refresh_ledger();
         self.load_timeline();
-        self.load_diff();
-        self.load_mobile_runs_task();
-        self.mark_dirty(false);
+        if self.diff_window_open.get() {
+            self.load_diff();
+        }
     }
 
     pub fn set_tab(&self, tab: &str) {
@@ -331,7 +371,9 @@ impl Store {
                 if !self.selected_id.get().is_empty() {
                     self.refresh_ledger();
                     self.load_timeline();
-                    self.load_diff();
+                    if self.is_diff_surface_visible() {
+                        self.load_diff();
+                    }
                 }
             }
             "board" => self.refresh_overview(),
