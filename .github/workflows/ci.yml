@@ -104,6 +104,23 @@ jobs:
       - name: Run architecture guards & design-token sync check
         run: bash scripts/architecture-guard.sh
 
+      - name: Install Ruff
+        env:
+          RUFF_VERSION: "0.17.6"
+          RUFF_SHA256: "94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3"
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          archive="ruff-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${archive}" -o "${tmp_dir}/${archive}"
+          echo "${RUFF_SHA256}  ${tmp_dir}/${archive}" | sha256sum -c -
+          install_dir="${RUNNER_TEMP}/ruff-${RUFF_VERSION}"
+          mkdir -p "${install_dir}"
+          tar -xzf "${tmp_dir}/${archive}" -C "${install_dir}" --strip-components=1
+          "${install_dir}/ruff" --version
+          echo "${install_dir}" >> "${GITHUB_PATH}"
+
       - name: Check shell & Python script syntax and lint
         run: |
           set -euo pipefail
@@ -119,9 +136,14 @@ jobs:
           done
           pycache_dir="$(mktemp -d)"
           trap 'rm -rf "$pycache_dir"' EXIT
+          py_files=()
           while IFS= read -r -d '' f; do
+            py_files+=("$f")
             PYTHONPYCACHEPREFIX="$pycache_dir" python3 -m py_compile "$f"
           done < <(git ls-files -z '*.py')
+          if [ "${#py_files[@]}" -gt 0 ]; then
+            ruff check "${py_files[@]}"
+          fi
 
       - name: Check Rust formatting across workspaces
         run: |
