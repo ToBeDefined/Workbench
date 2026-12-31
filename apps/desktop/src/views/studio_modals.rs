@@ -62,11 +62,14 @@ fn save_as_body(st: Store, win: String) -> View {
                 .flex_col()
                 .gap(px(11.0))
                 .p(px(20.0))
-                .child(
-                    view().flex_col().gap(px(5.0))
-                        .child(field_label("模板名称 *"))
-                        .child(k::text_field(s.save_as_name, "例如：iOS 特性交付标准流水线", "studio-input-save-name", false, 35.0)),
-                )
+                .child(k::labeled_text_field(
+                    "模板名称 *",
+                    s.save_as_name,
+                    "例如：iOS 特性交付标准流水线",
+                    "studio-input-save-name",
+                    false,
+                    35.0,
+                ))
                 .child(
                     view().flex_col().gap(px(5.0))
                         .child(field_label("分类 category"))
@@ -79,16 +82,22 @@ fn save_as_body(st: Store, win: String) -> View {
                             "studio-save-cat-",
                         )),
                 )
-                .child(
-                    view().flex_col().gap(px(5.0))
-                        .child(field_label("描述 description"))
-                        .child(k::text_field(s.save_as_desc, "说明这条工作流适合什么场景、节点如何协作、有哪些前置约定", "studio-input-save-desc", true, 60.0)),
-                )
-                .child(
-                    view().flex_col().gap(px(5.0))
-                        .child(field_label("标签 tags（逗号分隔，便于检索）"))
-                        .child(k::text_field(s.save_as_tags, "例如：iOS, 独立验收, 并行审查", "studio-input-save-tags", false, 34.0)),
-                )
+                .child(k::labeled_text_field(
+                    "描述 description",
+                    s.save_as_desc,
+                    "说明这条工作流适合什么场景、节点如何协作、有哪些前置约定",
+                    "studio-input-save-desc",
+                    true,
+                    60.0,
+                ))
+                .child(k::labeled_text_field(
+                    "标签 tags（逗号分隔，便于检索）",
+                    s.save_as_tags,
+                    "例如：iOS, 独立验收, 并行审查",
+                    "studio-input-save-tags",
+                    false,
+                    34.0,
+                ))
                 .child(
                     k::toggle_btn(
                         {
@@ -178,11 +187,14 @@ fn publish_body(st: Store, win: String) -> View {
                             },
                         )),
                 )
-                .child(
-                    view().flex_col().gap(px(5.0))
-                        .child(field_label("版本备注 note（记录本次改了什么、为什么改）"))
-                        .child(k::text_field(s.publish_note, "例如：增加安全扫描并行分支，调整验收自动重试为 2 次", "studio-input-publish-note", true, 64.0)),
-                ),
+                .child(k::labeled_text_field(
+                    "版本备注 note（记录本次改了什么、为什么改）",
+                    s.publish_note,
+                    "例如：增加安全扫描并行分支，调整验收自动重试为 2 次",
+                    "studio-input-publish-note",
+                    true,
+                    64.0,
+                )),
         )
         .child(footer_row(vec![
             k::btn_small("取消", k::BtnKind::Secondary, "studio-publish-cancel", {
@@ -218,25 +230,47 @@ fn launch_body(st: Store, win: String) -> View {
                 .flex_col()
                 .gap(px(11.0))
                 .p(px(20.0))
-                .child(
-                    view().flex_col().gap(px(5.0))
-                        .child(field_label("任务总目标 Goal *（注入 {{goal}}，也是子节点共享的整体上下文）"))
-                        .child(k::text_field(s.launch_goal, "例如：为订单详情页新增优惠券叠加计算并通过 iOS 模拟器验收", "studio-launch-goal", true, 74.0)),
-                )
+                .child(k::labeled_text_field(
+                    "任务总目标 Goal *（注入 {{goal}}，也是子节点共享的整体上下文）",
+                    s.launch_goal,
+                    "例如：为订单详情页新增优惠券叠加计算并通过 iOS 模拟器验收",
+                    "studio-launch-goal",
+                    true,
+                    74.0,
+                ))
                 .child(
                     view().flex_row().gap(px(12.0))
-                        .child(view().flex_1().flex_col().gap(px(5.0))
-                            .child(field_label("工程目录 CWD"))
-                            .child(k::text_field(s.launch_cwd, "/Users/you/Git/project", "studio-launch-cwd", false, 34.0)))
-                        .child(view().w(px(170.0)).flex_col().gap(px(5.0))
-                            .child(field_label("预算预算上限 USD（可选）"))
-                            .child(k::text_field(s.launch_budget, "例如 20", "studio-launch-budget", false, 34.0))),
+                        .child(
+                            k::labeled_text_field(
+                                "工程目录 CWD",
+                                s.launch_cwd,
+                                "/Users/you/Git/project",
+                                "studio-launch-cwd",
+                                false,
+                                34.0,
+                            )
+                            .flex_1(),
+                        )
+                        .child(
+                            k::labeled_text_field(
+                                "预算上限 USD（可选）",
+                                s.launch_budget,
+                                "例如 20",
+                                "studio-launch-budget",
+                                false,
+                                34.0,
+                            )
+                            .w(px(170.0)),
+                        ),
                 )
-                .child(
-                    view().flex_col().gap(px(5.0))
-                        .child(field_label("父任务独立验收命令 verifyCommands（每行一条；未写 command 的节点继承它）"))
-                        .child(k::text_field(s.launch_verify, "cargo test\n./verify.sh", "studio-launch-verify", true, 58.0)),
-                )
+                .child(k::labeled_text_field(
+                    "父任务独立验收命令 verifyCommands（每行一条；未写 command 的节点继承它）",
+                    s.launch_verify,
+                    "cargo test\n./verify.sh",
+                    "studio-launch-verify",
+                    true,
+                    58.0,
+                ))
                 .child(
                     view().flex_col().gap(px(5.0))
                         .child(field_label("父工作区隔离模式（子节点默认 in-place 共享父集成目录以传递代码成果）"))

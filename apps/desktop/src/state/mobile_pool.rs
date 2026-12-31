@@ -96,10 +96,12 @@ impl Store {
     }
 
     pub(super) fn pick_first_screenshot(&self, runs: &[MobileRun]) {
-        for r in runs {
+        for (run_idx, r) in runs.iter().enumerate() {
             if let Some(path) = r.screenshots.first() {
                 if self.mobile_shot_uri.get().is_empty() {
-                    self.select_mobile_shot(path);
+                    self.mobile_sel_run.set(run_idx);
+                    self.mobile_sel_from_all.set(false);
+                    self.select_mobile_shot_at(0, path);
                 }
                 return;
             }
@@ -114,12 +116,19 @@ impl Store {
         };
         if let Some(r) = runs.get(idx) {
             self.mobile_sel_run.set(idx);
+            self.mobile_sel_from_all.set(from_all);
             if let Some(path) = r.screenshots.first() {
-                self.select_mobile_shot(path);
+                self.select_mobile_shot_at(0, path);
             } else {
+                self.mobile_sel_shot.set(0);
                 self.mobile_shot_uri.set(String::new());
             }
         }
+    }
+
+    pub fn select_mobile_shot_at(&self, shot_idx: usize, path: &str) {
+        self.mobile_sel_shot.set(shot_idx);
+        self.select_mobile_shot(path);
     }
 
     pub fn select_mobile_shot(&self, path: &str) {

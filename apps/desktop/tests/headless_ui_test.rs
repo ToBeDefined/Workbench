@@ -22,7 +22,7 @@ impl RpcTransport for MockTransport {
         shared_calls()
             .lock()
             .unwrap()
-            .push((method.to_string(), params));
+            .push((method.to_string(), params.clone()));
         match method {
             "workstation.overview" => Ok(json!({
                 "attention": {"total": 1, "items": []},
@@ -103,6 +103,25 @@ impl RpcTransport for MockTransport {
             "gate.list" => Ok(json!({"gates": []})),
             "gate.resolve" => Ok(json!({"ok": true, "status": "resolved"})),
             "prompt.submit" => Ok(json!({"status": "accepted"})),
+            "mobile.runs" => Ok(json!({
+                "runs": [{
+                    "id": "mrun_a11y_1",
+                    "taskId": "task_headless_1",
+                    "platform": "ios",
+                    "deviceId": "sim-1",
+                    "status": "passed",
+                    "passed": true,
+                    "summary": "登录页断言通过",
+                    "steps": [],
+                    "screenshots": ["/tmp/shot-1.png", "/tmp/shot-2.png"],
+                    "durationMs": 1200,
+                    "createdAt": 1000
+                }]
+            })),
+            "mobile.artifact" => Ok(json!({
+                "path": params["path"].as_str().unwrap_or("/tmp/shot-1.png"),
+                "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+            })),
             _ => Ok(json!({})),
         }
     }
@@ -410,21 +429,21 @@ fn ModalLifecycleRoot() -> impl IntoElement {
                 .flex_row()
                 .gap(px(6.0))
                 .p(px(4.0))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Draft MR",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-draft-mr",
                     move || st_mr.mr_draft_open.set(true),
                 ))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Step Up",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-step-up",
                     move || st_su.step_up_open.set(true),
                 ))
-                .child(workbench_desktop::ui_kit::btn_small(
+                .child(workstation_desktop::ui_kit::btn_small(
                     "Open Shot Zoom",
-                    workbench_desktop::ui_kit::BtnKind::Secondary,
+                    workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-shot-zoom",
                     move || st_sz.shot_zoom_open.set(true),
                 )),
@@ -613,4 +632,172 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
     );
     app.press_key("escape").expect("close shot-zoom");
     advance(&mut app, 300);
+}
+
+#[component]
+fn A11yHelpersRoot() -> impl IntoElement {
+    theme::apply_active_theme();
+    let mock = Arc::new(MockTransport);
+    let st = Store::with_transport(mock);
+    let tr = st.transport().expect("transport set");
+    st.start_engine_loops_with(tr);
+    st.set_notice("可访问性测试通知", "ok");
+    app_shell(st)
+}
+
+#[test]
+fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
+    let mut app =
+        Headless::start(desktop_config::<A11yHelpersRoot>()).expect("start A11yHelpersRoot");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
+        "mock task rendered"
+    );
+
+    // 1. Sidebar search input renders persistent visible label before and after typing.
+    assert!(app.shows("搜索任务"), "task search label visible");
+    app.type_text("id:input-task-search", "支付")
+        .expect("type into input-task-search");
+    advance(&mut app, 100);
+    assert!(
+        app.shows("搜索任务"),
+        "task search label remains visible while typing"
+    );
+
+    // 2. Titlebar sidebar toggle and toast dismiss button use icon_button with role + labels.
+    assert!(
+        app.screen()
+            .matches("role:button[切换任务侧栏]")
+            .expect("sidebar toggle role+label"),
+        "btn-toggle-sidebar exposes button role and accessible label"
+    );
+    assert!(app.shows("侧栏"), "btn-toggle-sidebar shows visible label");
+    assert!(app.shows("可访问性测试通知"), "toast visible");
+    assert!(
+        app.screen()
+            .matches("role:button[关闭提示]")
+            .expect("toast dismiss role+label"),
+        "btn-dismiss-toast exposes button role and accessible label"
+    );
+    app.press("id:btn-dismiss-toast")
+        .expect("dismiss toast via btn-dismiss-toast");
+    advance(&mut app, 200);
+    assert!(!app.shows("可访问性测试通知"), "toast dismissed");
+
+    // 3. Settings view renders visible labels for local socket, remote WSS, and GitLab inputs.
+    app.press("id:nav-util-settings")
+        .expect("switch to settings tab");
+    advance(&mut app, 200);
+    for expected_label in [
+        "本地 Socket 路径",
+        "远程 WSS 地址",
+        "远程访问 Token",
+        "自定义根 CA 证书路径（可选）",
+        "GitLab 地址",
+        "GitLab Personal Access Token",
+    ] {
+        assert!(
+            app.shows(expected_label),
+            "settings label `{expected_label}` must be visible"
+        );
+    }
+    app.type_text("id:input-remote-url", "wss://example.internal/ws")
+        .expect("type remote url");
+    app.type_text("id:input-gl-token", "glpat-secret-value")
+        .expect("type gitlab token");
+    advance(&mut app, 100);
+    assert!(
+        app.shows("GitLab Personal Access Token"),
+        "masked GitLab token label remains visible while typing"
+    );
+
+    // 4. MR and Code views render inline labels with preserved test_ids.
+    app.press("id:nav-util-mr").expect("switch to MR tab");
+    advance(&mut app, 200);
+    assert!(app.shows("项目"), "MR project inline label visible");
+    assert!(app.shows("搜索项目"), "MR search inline label visible");
+    app.type_text("id:input-mr-project", "group/repo")
+        .expect("type MR project");
+    app.type_text("id:input-mr-search", "workstation")
+        .expect("type MR search");
+    advance(&mut app, 100);
+
+    app.press("id:nav-util-code").expect("switch to Code tab");
+    advance(&mut app, 200);
+    assert!(app.shows("工程根目录"), "Code root inline label visible");
+    app.type_text("id:input-code-root", "/tmp")
+        .expect("type code root");
+    advance(&mut app, 100);
+
+    // 5. Omni modal and New Task Composer render visible labels and icon_button close control.
+    app.press("id:btn-omni").expect("open omni modal");
+    advance(&mut app, 250);
+    assert!(app.shows("任务目标"), "omni goal label visible");
+    assert!(app.shows("工程目录（可选）"), "omni cwd label visible");
+    assert!(
+        app.screen()
+            .matches("role:button[关闭 ⌘K 快速派发]")
+            .expect("omni close button role+label"),
+        "modal_header close button exposes accessible label"
+    );
+    app.press("id:btn-close-omni")
+        .expect("close omni via header icon_button");
+    advance(&mut app, 250);
+    assert!(!app.shows("⌘K 快速派发"), "omni modal closed");
+
+    app.press("id:btn-new-task")
+        .expect("open new task composer");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("自定义 ACP 命令（可选）"),
+        "composer ACP command label visible"
+    );
+    app.press("id:toggle-launch-mobile")
+        .expect("enable mobile verify in composer");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("断言文本"),
+        "composer mobile assert inline label visible"
+    );
+    app.press("id:btn-close-composer")
+        .expect("close composer via header icon_button");
+    advance(&mut app, 250);
+
+    // 6. Task workspace mobile verification inline screenshot & zoom modal both display captions.
+    app.press("id:task-row-task_headless_1")
+        .expect("select task row");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("补充指令或纠偏内容"),
+        "steer input label visible in task workspace"
+    );
+    app.press("id:tab-verify").expect("open task verify tab");
+    assert!(
+        pump_until_banner(&mut app, "IOS · 通过 · 第 1/2 张截图 · 登录页断言通过"),
+        "inline mobile screenshot caption must show platform, status, index, and summary; texts={:?}",
+        app.screen().texts()
+    );
+    app.press("role:button[截图 2]")
+        .expect("select second screenshot");
+    assert!(
+        pump_until_banner(&mut app, "IOS · 通过 · 第 2/2 张截图 · 登录页断言通过"),
+        "inline caption updates screenshot index when switching screenshots"
+    );
+    app.press("id:btn-zoom-shot")
+        .expect("open shot zoom modal");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("IOS · 通过 · 第 2/2 张截图 · 登录页断言通过"),
+        "zoomed mobile screenshot modal must display descriptive caption"
+    );
+    assert!(
+        app.screen()
+            .matches("role:button[关闭 验证截图放大]")
+            .expect("shot zoom close button role+label"),
+        "shot zoom modal close button exposes accessible label"
+    );
+    app.press("id:btn-close-shot-zoom")
+        .expect("close shot zoom modal");
+    advance(&mut app, 250);
 }

@@ -969,10 +969,15 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
     let summary = g.summary.clone();
     let show_note_input = matches!(g.kind.as_str(), "input_request" | "verify_required");
     let note_sig_field = st.gate_note_signal(&g.id);
-    let note_placeholder = if g.kind == "verify_required" {
-        "在此输入验收命令（每行一条，如 cargo test 或 ./verify.sh），然后点击「补充命令后重验」"
+    let note_label = if g.kind == "verify_required" {
+        "补充验收命令"
     } else {
-        "在此输入回复文本后点击「提交输入」（留空则使用预填内容）"
+        "门禁回复内容"
+    };
+    let note_placeholder = if g.kind == "verify_required" {
+        "每行一条，如 cargo test 或 ./verify.sh"
+    } else {
+        "输入回复文本（留空则使用预填内容）"
     };
     let title = if g.title.is_empty() {
         "门禁审批请求".to_string()
@@ -1025,7 +1030,8 @@ pub fn gate_card(st: Store, gate: &Gate) -> View {
             )
         })
         .when(show_note_input, move |v| {
-            v.child(k::text_field(
+            v.child(k::labeled_text_field(
+                note_label,
                 note_sig_field,
                 note_placeholder,
                 &format!("input-gate-note-{}", g.id),
@@ -1105,9 +1111,10 @@ fn steer_composer(st: Store) -> View {
                 .flex_row()
                 .items_end()
                 .gap(px(8.0))
-                .child(view().flex_1().child(k::text_field(
+                .child(view().flex_1().child(k::labeled_text_field(
+                    "补充指令或纠偏内容",
                     st_i.steer_text,
-                    "给 Agent 输入补充指令或纠偏（中文组字安全，⌘↵ 发送）…",
+                    "输入指令（中文组字安全，⌘↵ 发送）…",
                     "input-steer",
                     true,
                     52.0,

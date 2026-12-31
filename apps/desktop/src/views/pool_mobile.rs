@@ -131,18 +131,18 @@ fn pool_slots_section(st: Store) -> View {
                 .child(
                     view()
                         .flex_row()
-                        .items_center()
+                        .items_end()
                         .gap(px(8.0))
                         .child(
-                            view()
-                                .flex_1()
-                                .child(k::text_field(
-                                    st.pool_path,
-                                    "输入目录路径，例如 /Users/tbd/Git/FutuClient1（支持主仓+多子仓特殊并行布局）",
-                                    "input-pool-path",
-                                    false,
-                                    34.0,
-                                )),
+                            k::labeled_text_field(
+                                "工程目录路径",
+                                st.pool_path,
+                                "/Users/tbd/Git/FutuClient1（支持主仓+多子仓并行布局）",
+                                "input-pool-path",
+                                false,
+                                34.0,
+                            )
+                            .flex_1(),
                         )
                         .child(k::btn("导入槽位", k::BtnKind::Primary, "btn-import-pool", move || {
                             st_im.import_pool();
@@ -467,19 +467,122 @@ fn mobile_runs_split(st: Store, from_all: bool) -> View {
                         .child(when(
                             move || !st_shot_uri_cond.mobile_shot_uri.get().is_empty(),
                             move || {
-                                image(ImageSrc::from(st_shot_uri.mobile_shot_uri.get()))
-                                    .max_w_full()
-                                    .max_h_full()
-                                    .object_fit(ResizeMode::Contain)
-                                    .into_element()
+                                captioned_screenshot(
+                                    st_shot_uri.clone(),
+                                    Some(from_all),
+                                    "mobile-shot-caption-inline",
+                                )
+                                .into_element()
                             },
                         )),
                 )
-                .child(screenshot_strip(st)),
+                .child(screenshot_strip(st, from_all)),
         )
 }
 
-fn screenshot_strip(st: Store) -> View {
+pub fn format_screenshot_caption(run: Option<&MobileRun>, shot_idx: usize) -> String {
+    let Some(r) = run else {
+        return format!("移动端验证截图 · 第 {} 张截图", shot_idx + 1);
+    };
+    let platform = if r.platform.trim().is_empty() {
+        "移动设备".to_string()
+    } else {
+        r.platform.to_uppercase()
+    };
+    let status = if r.passed {
+        "通过".to_string()
+    } else {
+        status_label_zh(&r.status).to_string()
+    };
+    let total = r.screenshots.len().max(1);
+    let idx_display = (shot_idx + 1).min(total);
+    let summary = r.summary.trim();
+    if summary.is_empty() {
+        format!("{platform} · {status} · 第 {idx_display}/{total} 张截图")
+    } else {
+        format!(
+            "{platform} · {status} · 第 {idx_display}/{total} 张截图 · {}",
+            crate::timeline::truncate_chars(summary, 64)
+        )
+    }
+}
+
+fn current_mobile_run(st: &Store, from_all: Option<bool>) -> Option<MobileRun> {
+    let use_all = from_all.unwrap_or_else(|| st.mobile_sel_from_all.get());
+    let idx = st.mobile_sel_run.get();
+    let primary = if use_all {
+        st.mobile_all_runs.get()
+    } else {
+        st.mobile_runs.get()
+    };
+    if let Some(run) = primary.get(idx).cloned() {
+        return Some(run);
+    }
+    let fallback = if use_all {
+        st.mobile_runs.get()
+    } else {
+        st.mobile_all_runs.get()
+    };
+    fallback.get(idx).cloned()
+}
+
+fn captioned_screenshot(st: Store, from_all: Option<bool>, caption_test_id: &str) -> View {
+    let st_uri = st.mobile_shot_uri;
+    let st_alt = st.clone();
+    let st_cap = st;
+    view()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .child(
+            view()
+                .flex_1()
+                .w_full()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(
+                    image(move || ImageSrc::from(st_uri.get()))
+                        .label(move || {
+                            let run = current_mobile_run(&st_alt, from_all);
+                            k::sh(format_screenshot_caption(
+                                run.as_ref(),
+                                st_alt.mobile_sel_shot.get(),
+                            ))
+                        })
+                        .max_w_full()
+                        .max_h_full()
+                        .object_fit(ResizeMode::Contain),
+                ),
+        )
+        .child(
+            view()
+                .w_full()
+                .px(px(10.0))
+                .py(px(6.0))
+                .bg(t::card_alt())
+                .border_t(px(1.0))
+                .border_color(t::hairline())
+                .child(
+                    text(move || {
+                        let run = current_mobile_run(&st_cap, from_all);
+                        k::sh(format_screenshot_caption(
+                            run.as_ref(),
+                            st_cap.mobile_sel_shot.get(),
+                        ))
+                    })
+                    .text_size(px(11.2))
+                    .text_color(t::text_sec())
+                    .number_of_lines(2)
+                    .test_id(caption_test_id),
+                ),
+        )
+}
+
+fn screenshot_strip(st: Store, from_all: bool) -> View {
     let st_list = st.clone();
     let st_row = st.clone();
     view()
@@ -494,7 +597,11 @@ fn screenshot_strip(st: Store) -> View {
         .child(scroll().horizontal().h(px(30.0)).flex_1().child(
             view().flex_row().gap(px(5.0)).child(each(
                 move || {
-                    let runs = st_list.mobile_runs.get();
+                    let runs = if from_all {
+                        st_list.mobile_all_runs.get()
+                    } else {
+                        st_list.mobile_runs.get()
+                    };
                     let idx = st_list.mobile_sel_run.get();
                     runs.get(idx)
                         .map(|r| r.screenshots.clone())
@@ -507,7 +614,7 @@ fn screenshot_strip(st: Store) -> View {
                     let label = format!("截图 {}", i + 1);
                     k::interactive_row("", move || {
                         let path = p.get();
-                        st_c.select_mobile_shot(&path);
+                        st_c.select_mobile_shot_at(i, &path);
                     })
                     .px(px(8.0))
                     .py(px(4.0))
@@ -524,9 +631,10 @@ fn screenshot_strip(st: Store) -> View {
 pub fn shot_zoom_modal(st: Store) -> AnyElement {
     let st_open = st.shot_zoom_open;
     let st_close = st.clone();
-    let st_uri = st.mobile_shot_uri;
+    let st_shot = st.clone();
     k::modal_card(st_open, "modal-shot-zoom", 820.0, 780.0, move || {
         let st_close_in = st_close.clone();
+        let st_shot_in = st_shot.clone();
         view()
             .flex_col()
             .child(k::modal_header(
@@ -543,12 +651,11 @@ pub fn shot_zoom_modal(st: Store) -> AnyElement {
                     .items_center()
                     .justify_center()
                     .p(px(10.0))
-                    .child(
-                        image(move || ImageSrc::from(st_uri.get()))
-                            .max_w_full()
-                            .max_h_full()
-                            .object_fit(ResizeMode::Contain),
-                    ),
+                    .child(captioned_screenshot(
+                        st_shot_in,
+                        None,
+                        "mobile-shot-caption-zoom",
+                    )),
             )
             .into_element()
     })

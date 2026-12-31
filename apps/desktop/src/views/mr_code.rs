@@ -56,14 +56,14 @@ fn mr_header(st: Store) -> View {
                 .items_center()
                 .gap(px(8.0))
                 .child(
-                    k::text_field(
+                    k::labeled_text_field_inline(
+                        "项目",
                         st.mr_project_id,
-                        "GitLab 项目 ID 或 group/name",
+                        "ID 或 group/name",
                         "input-mr-project",
-                        false,
                         34.0,
                     )
-                    .w(px(210.0)),
+                    .w(px(236.0)),
                 )
                 .child(k::select_pills(
                     &[
@@ -99,14 +99,14 @@ fn mr_search_projects_row(st: Store) -> View {
         .items_center()
         .gap(px(8.0))
         .child(
-            k::text_field(
+            k::labeled_text_field_inline(
+                "搜索项目",
                 st.mr_search,
-                "搜索 GitLab 项目名（可选，用于查找项目 ID）",
+                "输入项目名关键词…",
                 "input-mr-search",
-                false,
                 32.0,
             )
-            .w(px(280.0)),
+            .w(px(330.0)),
         )
         .child(k::btn_small(
             "搜索项目",
@@ -319,11 +319,11 @@ pub fn code_view(st: Store) -> View {
                 .items_center()
                 .gap(px(8.0))
                 .child(
-                    k::text_field(
+                    k::labeled_text_field_inline(
+                        "工程根目录",
                         st.code_root_input,
-                        "输入工程根目录绝对路径",
+                        "/Users/you/Git/project",
                         "input-code-root",
-                        false,
                         34.0,
                     )
                     .flex_1(),

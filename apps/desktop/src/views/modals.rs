@@ -42,19 +42,17 @@ fn new_task_composer(st: Store) -> AnyElement {
                 .flex_col()
                 .gap(px(11.0))
                 .p(px(20.0))
-                .child(field_label("任务目标 Goal *"))
-                .child(
-                    k::text_field(
-                        st_m.launch_goal,
-                        "输入任务目标：背景、约束、验收标准…（原生中文输入法组字安全，⌘↵ 发起）",
-                        "input-goal",
-                        true,
-                        90.0,
-                    )
-                    .auto_focus(true),
-                )
-                .child(field_label("工程目录 CWD（留空默认当前目录）"))
-                .child(k::text_field(
+                .child(k::labeled_text_field_with(
+                    "任务目标 Goal *",
+                    st_m.launch_goal,
+                    "背景、约束、验收标准…（原生中文输入法组字安全，⌘↵ 发起）",
+                    "input-goal",
+                    true,
+                    90.0,
+                    |i| i.auto_focus(true),
+                ))
+                .child(k::labeled_text_field(
+                    "工程目录 CWD（留空默认当前目录）",
                     st_i.launch_cwd,
                     "/Users/you/Git/project",
                     "input-cwd",
@@ -62,16 +60,16 @@ fn new_task_composer(st: Store) -> AnyElement {
                     34.0,
                 ))
                 .child(recent_repo_picker(st.clone(), "composer-repo-"))
-                .child(field_label("独立验证命令 Verify Commands（每行或 ; 分隔）"))
-                .child(k::text_field(
+                .child(k::labeled_text_field(
+                    "独立验证命令 Verify Commands（每行或 ; 分隔）",
                     st.launch_verify,
                     "./verify.sh\ncargo test --workspace",
                     "input-verify",
                     true,
                     52.0,
                 ))
-                .child(field_label("保护路径 Protected Paths（防篡改测试脚本）"))
-                .child(k::text_field(
+                .child(k::labeled_text_field(
+                    "保护路径 Protected Paths（防篡改测试脚本）",
                     st.launch_protected,
                     "verify.sh, guard.spec",
                     "input-protected",
@@ -133,9 +131,10 @@ fn new_task_composer(st: Store) -> AnyElement {
                         "launch-driver-",
                     ),
                 ))
-                .child(k::text_field(
+                .child(k::labeled_text_field(
+                    "自定义 ACP 命令（可选）",
                     st_a.launch_acp_cmd,
-                    "自定义 ACP 命令（可选，如 codex-acp；填写后走 acp:<cmd>）",
+                    "例如 codex-acp（填写后走 acp:<cmd>）",
                     "input-acp-cmd",
                     false,
                     34.0,
@@ -246,11 +245,11 @@ fn mobile_launch_section(st: Store) -> View {
                         "launch-mplat-",
                     ))
                     .child(
-                        k::text_field(
+                        k::labeled_text_field_inline(
+                            "断言文本",
                             st_a.launch_mobile_assert,
-                            "断言界面出现的文本（留空仅启动并截图）",
+                            "留空仅启动并截图",
                             "input-launch-mobile-assert",
-                            false,
                             32.0,
                         )
                         .flex_1(),
@@ -260,19 +259,13 @@ fn mobile_launch_section(st: Store) -> View {
         ))
 }
 
-fn field_label(s: &str) -> Text {
-    text(s.to_string())
-        .text_size(px(11.5))
-        .text_color(t::text_sec())
-}
-
 fn option_row(label: &str, control: View) -> View {
     view()
         .flex_row()
         .items_center()
         .justify_between()
         .gap(px(12.0))
-        .child(field_label(label).w(px(86.0)).flex_none())
+        .child(k::field_label(label.to_string()).w(px(86.0)).flex_none())
         .child(view().flex_1().flex_row().justify_end().child(control))
 }
 
@@ -371,7 +364,7 @@ fn omni_modal(st: Store) -> AnyElement {
         let st_repos = st.clone();
         view()
             .flex_col()
-            .h(px(430.0))
+            .h(px(480.0))
             .child(k::modal_header(
                 "⌘K 快速派发",
                 "一句话交给 Super-agent，自动进入自主验收闭环",
@@ -385,22 +378,21 @@ fn omni_modal(st: Store) -> AnyElement {
                     .flex_col()
                     .gap(px(12.0))
                     .p(px(20.0))
-                    .child(
-                        k::text_field(
-                            st.omni_goal,
-                            "例如：把结算模块超时重试逻辑修好并通过所有测试…",
-                            "input-omni-goal",
-                            true,
-                            74.0,
-                        )
-                        .auto_focus(true),
-                    )
+                    .child(k::labeled_text_field_with(
+                        "任务目标",
+                        st.omni_goal,
+                        "例如：把结算模块超时重试逻辑修好并通过所有测试…",
+                        "input-omni-goal",
+                        true,
+                        74.0,
+                        |i| i.auto_focus(true),
+                    ))
                     .child(
                         view()
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .child(field_label("模式"))
+                            .child(k::field_label("模式"))
                             .child(k::select_pills(
                                 &[
                                     ("autonomy", "自主闭环"),
@@ -412,9 +404,10 @@ fn omni_modal(st: Store) -> AnyElement {
                                 "omni-mode-",
                             )),
                     )
-                    .child(k::text_field(
+                    .child(k::labeled_text_field(
+                        "工程目录（可选）",
                         st.launch_cwd,
-                        "工程目录（可选，留空继承当前任务或默认目录）",
+                        "留空继承当前任务或默认目录",
                         "input-omni-cwd",
                         false,
                         34.0,
@@ -490,35 +483,33 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .flex_col()
                         .gap(px(11.0))
                         .p(px(20.0))
-                        .child(field_label("源分支 Source Branch"))
-                        .child(
-                            k::text_field(
-                                st.mr_draft_source,
-                                "feature/my-branch",
-                                "input-mr-source",
-                                false,
-                                34.0,
-                            )
-                            .auto_focus(true),
-                        )
-                        .child(field_label("目标分支 Target Branch"))
-                        .child(k::text_field(
+                        .child(k::labeled_text_field_with(
+                            "源分支 Source Branch",
+                            st.mr_draft_source,
+                            "feature/my-branch",
+                            "input-mr-source",
+                            false,
+                            34.0,
+                            |i| i.auto_focus(true),
+                        ))
+                        .child(k::labeled_text_field(
+                            "目标分支 Target Branch",
                             st.mr_draft_target,
                             "main",
                             "input-mr-target",
                             false,
                             34.0,
                         ))
-                        .child(field_label("标题"))
-                        .child(k::text_field(
+                        .child(k::labeled_text_field(
+                            "标题",
                             st.mr_draft_title,
                             "Draft: 优化结算重试逻辑",
                             "input-mr-title",
                             false,
                             34.0,
                         ))
-                        .child(field_label("描述"))
-                        .child(k::text_field(
+                        .child(k::labeled_text_field(
+                            "描述",
                             st.mr_draft_desc,
                             "变更说明、验证证据与影响面…",
                             "input-mr-desc",
@@ -662,12 +653,15 @@ fn wf_node_modal(st: Store) -> AnyElement {
             .child(when(
                 move || st_add_id_cond.wf_edit_target_id.get().is_empty(),
                 move || {
-                    view()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(field_label("节点 ID（留空由 Core 自动生成）"))
-                        .child(k::text_field(st_id_f.wf_node_id, "例如 sec_scan 或 mobile_verify", "input-wf-node-id", false, 34.0))
-                        .into_element()
+                    k::labeled_text_field(
+                        "节点 ID（留空由 Core 自动生成）",
+                        st_id_f.wf_node_id,
+                        "例如 sec_scan 或 mobile_verify",
+                        "input-wf-node-id",
+                        false,
+                        34.0,
+                    )
+                    .into_element()
                 },
             ))
             .child(when(
@@ -682,25 +676,43 @@ fn wf_node_modal(st: Store) -> AnyElement {
                         .into_element()
                 },
             ))
-            .child(field_label("节点标题 *"))
-            .child(k::text_field(st_title_f.wf_node_title, "例如 安全扫描 / 单元复验 / 移动端回归", "input-wf-node-title", false, 34.0))
-            .child(field_label("节点类型"))
+            .child(k::labeled_text_field(
+                "节点标题 *",
+                st_title_f.wf_node_title,
+                "例如 安全扫描 / 单元复验 / 移动端回归",
+                "input-wf-node-title",
+                false,
+                34.0,
+            ))
+            .child(k::field_label("节点类型"))
             .child(k::select_pills(
                 &[("command", "命令验证"), ("agent", "智能体实现")],
                 st_kind_sel.wf_node_kind,
                 move |v| st_kind_cb.wf_node_kind.set(v),
                 "wf-kind-",
             ))
-            .child(field_label("执行命令（command 类型；留空继承父级验收命令）"))
-            .child(k::text_field(st_cmd_f.wf_node_command, "例如 cargo test 或 ./verify.sh", "input-wf-node-command", false, 34.0))
-            .child(field_label("节点目标 Goal（agent 类型职责说明）"))
-            .child(k::text_field(st_goal_f.wf_node_goal, "说明此节点要完成什么、交付什么证据", "input-wf-node-goal", true, 64.0))
+            .child(k::labeled_text_field(
+                "执行命令（command 类型；留空继承父级验收命令）",
+                st_cmd_f.wf_node_command,
+                "例如 cargo test 或 ./verify.sh",
+                "input-wf-node-command",
+                false,
+                34.0,
+            ))
+            .child(k::labeled_text_field(
+                "节点目标 Goal（agent 类型职责说明）",
+                st_goal_f.wf_node_goal,
+                "说明此节点要完成什么、交付什么证据",
+                "input-wf-node-goal",
+                true,
+                64.0,
+            ))
             .child(
                 view()
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .child(field_label("依赖前置节点（点击切换）"))
+                    .child(k::field_label("依赖前置节点（点击切换）"))
                     .child(
                         view()
                             .flex_row()
