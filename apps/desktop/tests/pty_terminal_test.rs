@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use workstation_desktop::pty::{MIN_PTY_COLS, MIN_PTY_ROWS, PtyExitStatus, PtySession};
+use workstation_desktop::pty::{MIN_PTY_COLS, MIN_PTY_ROWS, PtyEvent, PtyExitStatus, PtySession};
 
 fn read_until(session: &PtySession, needle: &str, timeout: Duration) -> String {
     let deadline = Instant::now() + timeout;
@@ -123,5 +123,155 @@ fn pty_spawn_surfaces_error_for_missing_working_directory() {
     assert!(
         err.to_string().contains(&missing),
         "error message should mention missing cwd, got: {err}"
+    );
+}
+
+#[test]
+fn pty_stop_is_non_blocking_even_when_shell_traps_sighup_and_leaves_no_zombies() {
+    let session = PtySession::spawn_shell("/tmp", 80, 24).expect("spawn pty shell");
+    let pid = session.child_pid();
+    let ready = format!("WORKSTATION_TRAP_READY_{}", std::process::id());
+    session.write(format!("trap '' HUP; echo {ready}\n").as_bytes());
+    let out = read_until(&session, &ready, Duration::from_secs(6));
+    assert!(
+        out.contains(&ready),
+        "expected trap readiness marker {ready}, got:\n{out}"
+    );
+
+    let start = Instant::now();
+    session.stop();
+    let stop_elapsed = start.elapsed();
+
+    assert!(
+        stop_elapsed < Duration::from_millis(5),
+        "PtySession::stop must be non-blocking (<5ms), took {stop_elapsed:?}"
+    );
+    assert!(!session.is_running());
+    assert_eq!(session.exit_status(), Some(PtyExitStatus::Stopped));
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let mut status: libc::c_int = 0;
+        let res = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if res < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "child pid {pid} was not reaped in background (waitpid returned {res})"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn pty_async_event_channel_delivers_output_and_exit_immediately() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("build tokio runtime");
+
+    rt.block_on(async {
+        let session = PtySession::spawn_shell("/tmp", 100, 30).expect("spawn pty shell");
+        let mut rx = session
+            .take_event_rx()
+            .expect("first take_event_rx should succeed");
+        assert!(
+            session.take_event_rx().is_none(),
+            "second take_event_rx should return None"
+        );
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        while rx.try_recv().is_ok() {}
+
+        let marker = format!("WORKSTATION_ASYNC_ECHO_{}", std::process::id());
+        let t0 = Instant::now();
+        session.write(format!("echo {marker}\n").as_bytes());
+        let mut acc = Vec::new();
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+                Ok(Some(PtyEvent::Output(chunk))) => {
+                    acc.extend_from_slice(&chunk);
+                    while let Ok(PtyEvent::Output(more)) = rx.try_recv() {
+                        acc.extend_from_slice(&more);
+                    }
+                    if String::from_utf8_lossy(&acc).contains(&marker) {
+                        break;
+                    }
+                }
+                other => panic!("expected PtyEvent::Output containing {marker}, got {other:?}"),
+            }
+        }
+        let delivery_latency = t0.elapsed();
+        assert!(
+            delivery_latency < Duration::from_millis(500),
+            "expected event-driven output delivery without polling, took {delivery_latency:?}"
+        );
+
+        session.write(b"exit 9\n");
+        let exit_status = loop {
+            match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+                Ok(Some(PtyEvent::Output(_))) => continue,
+                Ok(Some(PtyEvent::Exited(status))) => break status,
+                other => panic!("expected PtyEvent::Exited(9), got {other:?}"),
+            }
+        };
+        assert_eq!(exit_status, PtyExitStatus::Exited(9));
+        assert!(!session.is_running());
+        assert_eq!(session.exit_status(), Some(PtyExitStatus::Exited(9)));
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn pty_idle_readers_have_zero_wakeups() {
+    use std::collections::HashMap;
+
+    fn reader_voluntary_ctxt_switches_by_tid() -> HashMap<String, u64> {
+        let mut by_tid = HashMap::new();
+        let Ok(entries) = std::fs::read_dir("/proc/self/task") else {
+            return by_tid;
+        };
+        for entry in entries.flatten() {
+            let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) else {
+                continue;
+            };
+            if comm.trim().starts_with("workstation-pty")
+                && let Ok(status) = std::fs::read_to_string(entry.path().join("status"))
+            {
+                for line in status.lines() {
+                    if let Some(rest) = line.strip_prefix("voluntary_ctxt_switches:")
+                        && let Ok(val) = rest.trim().parse::<u64>()
+                    {
+                        let tid = entry.file_name().to_string_lossy().to_string();
+                        by_tid.insert(tid, val);
+                    }
+                }
+            }
+        }
+        by_tid
+    }
+
+    let s1 = PtySession::spawn_shell("/tmp", 80, 24).expect("spawn first idle shell");
+    let s2 = PtySession::spawn_shell("/tmp", 80, 24).expect("spawn second idle shell");
+    std::thread::sleep(Duration::from_millis(300));
+    let _ = s1.drain_output(500);
+    let _ = s2.drain_output(500);
+
+    let before = reader_voluntary_ctxt_switches_by_tid();
+    std::thread::sleep(Duration::from_millis(500));
+    let after = reader_voluntary_ctxt_switches_by_tid();
+
+    s1.stop();
+    s2.stop();
+
+    let zero_wakeup_threads = before
+        .iter()
+        .filter(|(tid, before_val)| after.get(*tid) == Some(*before_val))
+        .count();
+
+    assert!(
+        zero_wakeup_threads >= 2,
+        "expected at least 2 idle PTY reader threads with 0 voluntary context switches, found {zero_wakeup_threads} (before={before:?}, after={after:?})"
     );
 }
