@@ -133,6 +133,39 @@ pub(super) fn android_home() -> Option<PathBuf> {
         .filter(|p| p.is_dir())
 }
 
+#[cfg(unix)]
+struct ProcessGroupGuard {
+    pgid: Option<i32>,
+}
+
+#[cfg(unix)]
+impl ProcessGroupGuard {
+    fn new(pgid: i32) -> Self {
+        Self {
+            pgid: (pgid > 0).then_some(pgid),
+        }
+    }
+
+    fn kill_now(&mut self) {
+        if let Some(pgid) = self.pgid.take() {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.pgid = None;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        self.kill_now();
+    }
+}
+
 pub(super) async fn run_tool_raw(
     program: &str,
     args: &[String],
@@ -161,12 +194,13 @@ pub(super) async fn run_tool_raw(
             );
         }
     };
-    let pgid = child.id().unwrap_or(0) as i32;
+    #[cfg(unix)]
+    let mut pg_guard = ProcessGroupGuard::new(child.id().unwrap_or(0) as i32);
     let out_pipe = child.stdout.take().unwrap();
     let err_pipe = child.stderr.take().unwrap();
     let (otx, mut orx) = tokio::sync::oneshot::channel::<Vec<u8>>();
     let (etx, mut erx) = tokio::sync::oneshot::channel::<String>();
-    tokio::spawn(async move {
+    let out_task = tokio::spawn(async move {
         use tokio::io::AsyncReadExt;
         let mut r = out_pipe;
         let mut buf = Vec::new();
@@ -183,7 +217,7 @@ pub(super) async fn run_tool_raw(
         }
         let _ = otx.send(buf);
     });
-    tokio::spawn(async move {
+    let err_task = tokio::spawn(async move {
         use tokio::io::AsyncReadExt;
         let mut r = err_pipe;
         let mut buf = Vec::new();
@@ -203,6 +237,8 @@ pub(super) async fn run_tool_raw(
     let st = tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait()).await;
     match st {
         Ok(Ok(s)) => {
+            #[cfg(unix)]
+            pg_guard.disarm();
             let out = tokio::time::timeout(Duration::from_secs(2), &mut orx)
                 .await
                 .ok()
@@ -213,14 +249,16 @@ pub(super) async fn run_tool_raw(
                 .ok()
                 .and_then(|r| r.ok())
                 .unwrap_or_default();
+            out_task.abort();
+            err_task.abort();
             (s.code().unwrap_or(-1) as i64, out, err, false)
         }
         _ => {
             #[cfg(unix)]
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
+            pg_guard.kill_now();
             let _ = child.kill().await;
+            out_task.abort();
+            err_task.abort();
             (
                 -9,
                 Vec::new(),
@@ -231,7 +269,7 @@ pub(super) async fn run_tool_raw(
     }
 }
 
-pub(super) async fn run_tool(
+pub(crate) async fn run_tool(
     program: &str,
     args: &[String],
     timeout_ms: u64,
