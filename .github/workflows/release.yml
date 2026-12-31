@@ -21,7 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.check-version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate Cargo manifest parity and release tag
         id: check-version
@@ -82,6 +82,36 @@ jobs:
                   fh.write(f"version={native_version}\n")
           PY
 
+  verify:
+    name: Full macOS verification
+    needs: validate-version
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            native
+            apps/desktop
+          cache-on-failure: true
+
+      - name: Fetch Cargo dependencies for offline guards
+        run: |
+          cargo fetch --manifest-path native/Cargo.toml --locked
+          cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
+
+      - name: Run offline CI verification (stages 1-8)
+        run: bash scripts/verify.sh --ci --release-app
+
   build-server:
     name: Build workstation-server (${{ matrix.os }} / ${{ matrix.arch }})
     needs: validate-version
@@ -108,8 +138,16 @@ jobs:
 
       - name: Verify Rust toolchain
         run: |
-          rustc --version
+          set -euo pipefail
+          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+          RUSTC_VERSION_LINE="$(rustc --version)"
+          echo "$RUSTC_VERSION_LINE"
           cargo --version
+          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
+          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
+            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
+            exit 1
+          fi
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -117,6 +155,53 @@ jobs:
 
       - name: Build locked workstation-server release binaries
         run: cargo build --release --locked --manifest-path native/Cargo.toml -p workstation-server --bins
+
+      - name: Smoke-test workstation-server release binaries
+        run: |
+          set -euo pipefail
+          BIN_DIR="native/target/release"
+          for bin in workstation-server workstation workstation-stdio-bridge; do
+            test -x "$BIN_DIR/$bin"
+          done
+          "$BIN_DIR/workstation-server" --version
+          "$BIN_DIR/workstation" --version
+
+          TMP="$(mktemp -d /tmp/workstation-smoke-XXXXXX)"
+          SRV_PID=""
+          cleanup() {
+            if [ -n "${SRV_PID}" ] && kill -0 "${SRV_PID}" 2>/dev/null; then
+              kill -TERM "${SRV_PID}" 2>/dev/null || true
+              sleep 0.3
+              kill -KILL "${SRV_PID}" 2>/dev/null || true
+            fi
+            rm -rf "$TMP"
+          }
+          trap cleanup EXIT
+
+          SOCK="$TMP/workstation.sock"
+          mkdir -p "$TMP/home"
+          "$BIN_DIR/workstation-server" serve --home "$TMP/home" --socket "$SOCK" > "$TMP/server.stdout" 2> "$TMP/server.stderr" &
+          SRV_PID=$!
+          for _ in $(seq 1 50); do
+            if grep -q "WORKSTATION_SERVER_READY" "$TMP/server.stderr" 2>/dev/null; then
+              break
+            fi
+            if ! kill -0 "$SRV_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 0.1
+          done
+          if ! grep -q "WORKSTATION_SERVER_READY" "$TMP/server.stderr" 2>/dev/null; then
+            echo "ERROR: workstation-server did not emit WORKSTATION_SERVER_READY" >&2
+            cat "$TMP/server.stderr" >&2 || true
+            exit 1
+          fi
+
+          "$BIN_DIR/workstation" --socket "$SOCK" doctor | python3 -c "import sys, json; d = json.load(sys.stdin); assert 'checks' in d, d"
+
+          TMP_SCHEMA="$TMP/workstation-server-schemas.json"
+          "$BIN_DIR/workstation-server" schema > "$TMP_SCHEMA"
+          diff -u contracts/workstation-server-schemas.json "$TMP_SCHEMA"
 
       - name: Package workstation-server archive
         env:
@@ -168,8 +253,16 @@ jobs:
 
       - name: Verify Rust toolchain
         run: |
-          rustc --version
+          set -euo pipefail
+          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+          RUSTC_VERSION_LINE="$(rustc --version)"
+          echo "$RUSTC_VERSION_LINE"
           cargo --version
+          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
+          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
+            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
+            exit 1
+          fi
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -307,6 +400,12 @@ jobs:
           xcrun stapler validate "$APP_PATH"
           spctl --assess --type execute --verbose=4 "$APP_PATH"
 
+      - name: Smoke-test Workstation.app binary
+        run: |
+          set -euo pipefail
+          test -x "dist/desktop/Workstation.app/Contents/MacOS/Workstation"
+          "dist/desktop/Workstation.app/Contents/MacOS/Workstation" --version
+
       - name: Package Workstation.app archive
         env:
           ARCH: ${{ matrix.arch }}
@@ -342,11 +441,103 @@ jobs:
           fi
           rm -rf "$FALLBACK_DIR"
 
+  smoke-test-release:
+    name: Smoke-test packaged release archives (macos-26 / arm64)
+    needs:
+      - verify
+      - build-server
+      - build-desktop
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Verify runner architecture
+        run: |
+          ACTUAL_ARCH="$(uname -m)"
+          if [ "$ACTUAL_ARCH" != "arm64" ]; then
+            echo "ERROR: runner architecture '$ACTUAL_ARCH' does not match expected 'arm64'" >&2
+            exit 1
+          fi
+
+      - name: Download workstation-server release archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: workstation-server-macos-arm64
+          path: release-assets
+
+      - name: Download Workstation.app release archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Workstation-macos-arm64
+          path: release-assets
+
+      - name: Extract and smoke-test packaged release binaries
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d /tmp/workstation-smoke-XXXXXX)"
+          SRV_PID=""
+          cleanup() {
+            if [ -n "${SRV_PID}" ] && kill -0 "${SRV_PID}" 2>/dev/null; then
+              kill -TERM "${SRV_PID}" 2>/dev/null || true
+              sleep 0.3
+              kill -KILL "${SRV_PID}" 2>/dev/null || true
+            fi
+            rm -rf "$TMP"
+          }
+          trap cleanup EXIT
+
+          mkdir -p "$TMP/server" "$TMP/desktop" "$TMP/home"
+          tar -xzf "release-assets/workstation-server-macos-arm64.tar.gz" -C "$TMP/server"
+          ditto -x -k "release-assets/Workstation-macos-arm64.zip" "$TMP/desktop"
+
+          for bin in workstation-server workstation workstation-stdio-bridge; do
+            test -x "$TMP/server/$bin"
+          done
+          APP_DIR="$TMP/desktop/Workstation.app"
+          APP_BIN="$APP_DIR/Contents/MacOS/Workstation"
+          test -x "$APP_BIN"
+          codesign --verify --verbose=1 "$APP_DIR"
+
+          "$TMP/server/workstation-server" --version
+          "$TMP/server/workstation" --version
+          "$APP_BIN" --version
+
+          TMP_SCHEMA="$TMP/workstation-server-schemas.json"
+          "$TMP/server/workstation-server" schema > "$TMP_SCHEMA"
+          diff -u contracts/workstation-server-schemas.json "$TMP_SCHEMA"
+
+          SOCK="$TMP/workstation.sock"
+          "$TMP/server/workstation-server" serve --home "$TMP/home" --socket "$SOCK" > "$TMP/server.stdout" 2> "$TMP/server.stderr" &
+          SRV_PID=$!
+          for _ in $(seq 1 50); do
+            if grep -q "WORKSTATION_SERVER_READY" "$TMP/server.stderr" 2>/dev/null; then
+              break
+            fi
+            if ! kill -0 "$SRV_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 0.1
+          done
+          if ! grep -q "WORKSTATION_SERVER_READY" "$TMP/server.stderr" 2>/dev/null; then
+            echo "ERROR: extracted workstation-server did not emit WORKSTATION_SERVER_READY" >&2
+            cat "$TMP/server.stderr" >&2 || true
+            exit 1
+          fi
+
+          "$TMP/server/workstation" --socket "$SOCK" doctor | python3 -c "import sys, json; d = json.load(sys.stdin); assert 'checks' in d, d"
+
+          SELF_OUT="$("$APP_BIN" --self-test --server-socket "$SOCK")"
+          echo "Extracted Workstation.app --self-test output: $SELF_OUT"
+          echo "$SELF_OUT" | python3 -c "import sys, json; d = json.load(sys.stdin); assert d['ok'] and d['engine'] == 'rust-workstation-server' and 'NSH' in d.get('ui', ''), d"
+
   publish:
     name: Attest and publish GitHub Release
     needs:
+      - verify
       - build-server
       - build-desktop
+      - smoke-test-release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
