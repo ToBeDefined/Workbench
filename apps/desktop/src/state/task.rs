@@ -218,6 +218,84 @@ impl Store {
         });
     }
 
+    pub fn checkpoint_by_id(&self, checkpoint_id: &str) -> Option<Checkpoint> {
+        if checkpoint_id.is_empty() {
+            return None;
+        }
+        self.ledger
+            .get()
+            .checkpoints
+            .into_iter()
+            .find(|c| c.id == checkpoint_id)
+    }
+
+    pub fn checkpoint_for_verification(&self, v: &Verification) -> Option<Checkpoint> {
+        let cps = self.ledger.get().checkpoints;
+        if let Some(rid) = v.run_id.as_deref() {
+            if let Some(found) = cps.iter().find(|c| c.run_id == rid) {
+                return Some(found.clone());
+            }
+        }
+        cps.into_iter().find(|c| c.attempt == v.attempt)
+    }
+
+    pub fn request_rewind(&self, cp: Checkpoint) {
+        if !self.ledger.get().is_git_repo {
+            self.set_notice("当前工作区不是 Git 仓库，无法执行回退", "warn");
+            return;
+        }
+        self.rewind_target_checkpoint.set(Some(cp));
+        self.rewind_modal_open.set(true);
+    }
+
+    pub fn cancel_rewind(&self) {
+        if self.rewind_busy.get() {
+            return;
+        }
+        self.rewind_modal_open.set(false);
+        self.rewind_target_checkpoint.set(None);
+    }
+
+    pub fn confirm_rewind(&self) {
+        if self.rewind_busy.get() {
+            return;
+        }
+        let tid = self.selected_id.get();
+        let Some(cp) = self.rewind_target_checkpoint.get() else {
+            return;
+        };
+        if tid.is_empty() || cp.id.is_empty() {
+            return;
+        }
+        self.rewind_busy.set(true);
+        let attempt = cp.attempt;
+        self.rpc_silent::<Value, _>(
+            "task.rewind",
+            json!({"taskId": tid, "checkpointId": cp.id}),
+            30,
+            move |st, res| {
+                st.rewind_busy.set(false);
+                match res {
+                    Ok(_) => {
+                        st.rewind_modal_open.set(false);
+                        st.rewind_target_checkpoint.set(None);
+                        st.set_notice(
+                            format!("已回退工作区到第 {attempt} 轮快照（对话历史已保留）"),
+                            "ok",
+                        );
+                        st.refresh_overview();
+                        st.refresh_ledger();
+                        st.load_timeline();
+                        st.load_diff();
+                    }
+                    Err(e) => {
+                        st.set_notice(format!("回退失败: {e}"), "bad");
+                    }
+                }
+            },
+        );
+    }
+
     pub fn preview_capsule(&self) {
         let tid = self.selected_id.get();
         if tid.is_empty() {

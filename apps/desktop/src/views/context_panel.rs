@@ -513,6 +513,8 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
 
 fn verifications_view(st: Store) -> View {
     let st_v = st.clone();
+    let st_ng = st.clone();
+    let st_card = st.clone();
     card().flex_1().h_full().child(
         scroll().w_full().h_full().child(
             view()
@@ -520,10 +522,33 @@ fn verifications_view(st: Store) -> View {
                 .gap(px(10.0))
                 .p(px(16.0))
                 .child(k::heading("独立验收记录（不信自报，只看证据）", 13.5))
+                .child(when(
+                    move || {
+                        let l = st_ng.ledger.get();
+                        !l.task.id.is_empty() && !l.is_git_repo
+                    },
+                    || {
+                        view()
+                            .w_full()
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(px(9.0))
+                            .bg(t::warn().opacity(0.10))
+                            .border(px(1.0))
+                            .border_color(t::warn().opacity(0.32))
+                            .test_id("verify-non-git-notice")
+                            .child(k::text_label(
+                                "当前工作区不是 Git 仓库，已禁用快照回退按钮",
+                                11.5,
+                                t::warn(),
+                            ))
+                            .into_element()
+                    },
+                ))
                 .child(each(
                     move || st_v.ledger.get().verifications,
                     |v: &crate::types::Verification| v.id.clone(),
-                    |item: ReadSignal<crate::types::Verification>, _| -> AnyElement {
+                    move |item: ReadSignal<crate::types::Verification>, _| -> AnyElement {
                         let v = item.get();
                         let passed = v.status == "passed" || v.verification.status == "passed";
                         let summary = if v.verification.summary.is_empty() {
@@ -539,6 +564,10 @@ fn verifications_view(st: Store) -> View {
                             if passed { "通过" } else { "未通过" }
                         );
                         let time = crate::timeline::format_time_hms(v.created_at);
+                        let is_git = st_card.ledger.get().is_git_repo;
+                        let matched_cp = st_card.checkpoint_for_verification(&v);
+                        let st_rw = st_card.clone();
+                        let vid = v.id.clone();
                         view()
                             .p(px(12.0))
                             .rounded(px(11.0))
@@ -558,13 +587,31 @@ fn verifications_view(st: Store) -> View {
                             .child(
                                 view()
                                     .flex_row()
+                                    .items_center()
                                     .justify_between()
+                                    .gap(px(8.0))
                                     .child(k::text_label(
                                         title,
                                         12.5,
                                         if passed { t::ok() } else { t::bad() },
                                     ))
-                                    .child(k::mono_label(time, 10.5, t::text_muted())),
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(k::mono_label(time, 10.5, t::text_muted()))
+                                            .when(is_git && matched_cp.is_some(), move |row| {
+                                                let cp = matched_cp.clone().unwrap();
+                                                let st_btn = st_rw.clone();
+                                                row.child(k::btn_small(
+                                                    "回退到此轮前",
+                                                    k::BtnKind::Secondary,
+                                                    &format!("btn-verify-rewind-{vid}"),
+                                                    move || st_btn.request_rewind(cp.clone()),
+                                                ))
+                                            }),
+                                    ),
                             )
                             .child(k::text_label(summary, 12.0, t::text_sec()))
                             .when(has_cmds, move |el| {

@@ -10,6 +10,10 @@ where
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GateChoice {
@@ -263,6 +267,8 @@ pub struct Verification {
     #[serde(default, deserialize_with = "nd")]
     pub id: String,
     #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
     pub attempt: i64,
     #[serde(default, deserialize_with = "nd")]
     pub status: String,
@@ -276,6 +282,27 @@ pub struct Verification {
     pub log_artifact_id: Option<String>,
     #[serde(default)]
     pub verification: VerificationInner,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Checkpoint {
+    #[serde(default, deserialize_with = "nd")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub task_id: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub run_id: String,
+    #[serde(default)]
+    pub attempt: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub tree_oid: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub tree_hash: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub ref_name: String,
     #[serde(default)]
     pub created_at: i64,
 }
@@ -302,7 +329,7 @@ pub struct Budget {
     pub max_attempts: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mission {
     #[serde(default)]
@@ -311,6 +338,10 @@ pub struct Mission {
     pub mode: String,
     #[serde(default, deserialize_with = "nd")]
     pub phase_text: String,
+    #[serde(default = "default_true")]
+    pub is_git_repo: bool,
+    #[serde(default)]
+    pub checkpoints: Vec<Checkpoint>,
     #[serde(default)]
     pub open_gates: Vec<Gate>,
     #[serde(default)]
@@ -335,6 +366,30 @@ pub struct Mission {
     pub workflow_nodes: Vec<WorkflowNode>,
     #[serde(default)]
     pub mobile_runs: Vec<MobileRun>,
+}
+
+impl Default for Mission {
+    fn default() -> Self {
+        Self {
+            task: TaskRecord::default(),
+            mode: String::new(),
+            phase_text: String::new(),
+            is_git_repo: true,
+            checkpoints: Vec::new(),
+            open_gates: Vec::new(),
+            child_open_gates: Vec::new(),
+            hypotheses: Vec::new(),
+            decisions: Vec::new(),
+            work_units: Vec::new(),
+            verifications: Vec::new(),
+            plan: Vec::new(),
+            active_run_id: None,
+            budget: Budget::default(),
+            steer_queue: SteerQueue::default(),
+            workflow_nodes: Vec::new(),
+            mobile_runs: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -933,6 +988,12 @@ pub struct TimelineItem {
     pub seq: i64,
     #[serde(default, deserialize_with = "nd")]
     pub state: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub checkpoint_id: String,
+    #[serde(default)]
+    pub attempt: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub tree_hash: String,
 }
 
 impl TimelineItem {
