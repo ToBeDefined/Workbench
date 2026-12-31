@@ -107,6 +107,31 @@ pub struct WorkflowNodeSpec {
     pub on_failure: Option<String>,
 }
 
+impl WorkflowNodeSpec {
+    pub fn is_optional(&self) -> bool {
+        self.optional.unwrap_or(false)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.locked.unwrap_or(false)
+    }
+
+    pub fn effective_auto_retry(&self) -> u32 {
+        self.auto_retry.unwrap_or(0)
+    }
+
+    pub fn effective_on_failure(&self) -> &str {
+        self.on_failure
+            .as_deref()
+            .unwrap_or(if self.is_optional() { "skip" } else { "gate" })
+    }
+
+    pub fn effective_timeout_sec(&self) -> u64 {
+        self.timeout_sec
+            .unwrap_or(if self.kind == "agent" { 2700 } else { 900 })
+    }
+}
+
 pub fn default_graph_version() -> i64 {
     1
 }

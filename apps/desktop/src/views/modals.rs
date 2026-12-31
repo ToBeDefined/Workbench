@@ -30,7 +30,7 @@ fn new_task_composer(st: Store) -> AnyElement {
         "modal-new-task",
         720.0,
         820.0,
-        move || st_dismiss.composer_open.set(false),
+        move || st_dismiss.close_composer(),
         move || {
             let st_c1 = st.clone();
             let st_cancel = st.clone();
@@ -38,12 +38,12 @@ fn new_task_composer(st: Store) -> AnyElement {
             let st_busy = st.clone();
             let st_m = st.clone();
             let st_i = st.clone();
-            let st_a = st.clone();
             let st_mode = st.clone();
-            let st_iso = st.clone();
-            let st_auto = st.clone();
-            let st_drv = st.clone();
-            let st_ml = st.clone();
+            let st_adv_lbl = st.clone();
+            let st_adv_bg = st.clone();
+            let st_adv_set = st.clone();
+            let st_adv_cond = st.clone();
+            let st_adv_body = st.clone();
 
             let fields = view()
                 .flex_col()
@@ -67,22 +67,6 @@ fn new_task_composer(st: Store) -> AnyElement {
                     34.0,
                 ))
                 .child(recent_repo_picker(st.clone(), "composer-repo-"))
-                .child(k::labeled_text_field(
-                    "独立验证命令 Verify Commands（每行或 ; 分隔）",
-                    st.launch_verify,
-                    "./verify.sh\ncargo test --workspace",
-                    "input-verify",
-                    true,
-                    52.0,
-                ))
-                .child(k::labeled_text_field(
-                    "保护路径 Protected Paths（防篡改测试脚本）",
-                    st.launch_protected,
-                    "verify.sh, guard.spec",
-                    "input-protected",
-                    false,
-                    34.0,
-                ))
                 .child(option_row(
                     "运行模式",
                     k::select_pills(
@@ -109,47 +93,98 @@ fn new_task_composer(st: Store) -> AnyElement {
                         }
                     },
                 ))
-                .child(option_row(
-                    "工作区隔离",
-                    k::select_pills(
-                        &[
-                            ("auto", "自动"),
-                            ("in-place", "原地"),
-                            ("worktree", "Worktree"),
-                            ("pool", "并行目录池"),
-                        ],
-                        st.launch_iso,
-                        move |v| st_iso.launch_iso.set(v),
-                        "launch-iso-",
-                    ),
-                ))
-                .child(option_row(
-                    "自主级别",
-                    k::select_pills(
-                        &[("A1", "A1 保守"), ("A2", "A2 标准"), ("A3", "A3 高度自主")],
-                        st.launch_auto,
-                        move |v| st_auto.launch_auto.set(v),
-                        "launch-auto-",
-                    ),
-                ))
-                .child(option_row("Harness 驱动", {
-                    let st_drv_opts = st_drv.clone();
-                    k::select_pills_dynamic(
-                        move || st_drv_opts.driver_options(false),
-                        st.launch_driver,
-                        move |v| st_drv.launch_driver.set(v),
-                        "launch-driver-",
-                    )
-                }))
-                .child(k::labeled_text_field(
-                    "自定义 ACP 命令（可选）",
-                    st_a.launch_acp_cmd,
-                    "例如 codex-acp（填写后走 acp:<cmd>）",
-                    "input-acp-cmd",
-                    false,
-                    34.0,
-                ))
-                .child(mobile_launch_section(st_ml));
+                .child(view().flex_row().pt(px(2.0)).child(k::toggle_btn(
+                    move || {
+                        if st_adv_lbl.composer_advanced_open.get() {
+                            "▾ 收起高级选项（验收命令、保护路径、隔离、自主级别、驱动、移动端）"
+                                .to_string()
+                        } else {
+                            "▸ 高级选项（验收命令、隔离、自主级别、驱动、移动端）".to_string()
+                        }
+                    },
+                    move || st_adv_bg.composer_advanced_open.get(),
+                    "btn-composer-advanced",
+                    move || {
+                        let cur = st_adv_set.composer_advanced_open.get();
+                        st_adv_set.composer_advanced_open.set(!cur);
+                    },
+                )))
+                .child(when(
+                    move || st_adv_cond.composer_advanced_open.get(),
+                    move || {
+                        let st_a = st_adv_body.clone();
+                        let st_iso = st_adv_body.clone();
+                        let st_auto = st_adv_body.clone();
+                        let st_drv = st_adv_body.clone();
+                        let st_ml = st_adv_body.clone();
+                        view()
+                            .flex_col()
+                            .gap(px(11.0))
+                            .p(px(12.0))
+                            .rounded(px(10.0))
+                            .bg(t::card_alt())
+                            .border(px(1.0))
+                            .border_color(t::border())
+                            .child(k::labeled_text_field(
+                                "独立验证命令 Verify Commands（每行或 ; 分隔）",
+                                st_adv_body.launch_verify,
+                                "./verify.sh\ncargo test --workspace",
+                                "input-verify",
+                                true,
+                                52.0,
+                            ))
+                            .child(k::labeled_text_field(
+                                "保护路径 Protected Paths（防篡改测试脚本）",
+                                st_adv_body.launch_protected,
+                                "verify.sh, guard.spec",
+                                "input-protected",
+                                false,
+                                34.0,
+                            ))
+                            .child(option_row(
+                                "工作区隔离",
+                                k::select_pills(
+                                    &[
+                                        ("auto", "自动"),
+                                        ("in-place", "原地"),
+                                        ("worktree", "Worktree"),
+                                        ("pool", "并行目录池"),
+                                    ],
+                                    st_adv_body.launch_iso,
+                                    move |v| st_iso.launch_iso.set(v),
+                                    "launch-iso-",
+                                ),
+                            ))
+                            .child(option_row(
+                                "自主级别",
+                                k::select_pills(
+                                    &[("A1", "A1 保守"), ("A2", "A2 标准"), ("A3", "A3 高度自主")],
+                                    st_adv_body.launch_auto,
+                                    move |v| st_auto.launch_auto.set(v),
+                                    "launch-auto-",
+                                ),
+                            ))
+                            .child(option_row("Harness 驱动", {
+                                let st_drv_opts = st_drv.clone();
+                                k::select_pills_dynamic(
+                                    move || st_drv_opts.driver_options(false),
+                                    st_adv_body.launch_driver,
+                                    move |v| st_drv.launch_driver.set(v),
+                                    "launch-driver-",
+                                )
+                            }))
+                            .child(k::labeled_text_field(
+                                "自定义 ACP 命令（可选）",
+                                st_a.launch_acp_cmd,
+                                "例如 codex-acp（填写后走 acp:<cmd>）",
+                                "input-acp-cmd",
+                                false,
+                                34.0,
+                            ))
+                            .child(mobile_launch_section(st_ml))
+                            .into_element()
+                    },
+                ));
 
             view()
                 .flex_col()
@@ -157,7 +192,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                 .child(k::modal_header(
                     "新建 Super-agent 任务",
                     "发送目标，Agent 自主设计、实现、运行独立验证并自修复直至验收通过",
-                    move || st_c1.composer_open.set(false),
+                    move || st_c1.close_composer(),
                     "btn-close-composer",
                 ))
                 .child(
@@ -196,11 +231,13 @@ fn new_task_composer(st: Store) -> AnyElement {
                                     k::BtnKind::Secondary,
                                     "btn-cancel-composer",
                                     move || {
-                                        st_cancel.composer_open.set(false);
+                                        st_cancel.close_composer();
                                     },
                                 ))
-                                .child(k::btn(
+                                .child(k::btn_loading(
                                     "启动 Super-agent",
+                                    "正在启动…",
+                                    st.launch_busy,
                                     k::BtnKind::Primary,
                                     "btn-launch-submit",
                                     move || {
@@ -462,8 +499,10 @@ fn omni_modal(st: Store) -> AnyElement {
                                         st_cancel.omni_open.set(false);
                                     },
                                 ))
-                                .child(k::btn(
+                                .child(k::btn_loading(
                                     "立即派发",
+                                    "派发中…",
+                                    st.launch_busy,
                                     k::BtnKind::Primary,
                                     "btn-launch-omni",
                                     move || {

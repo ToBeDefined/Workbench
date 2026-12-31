@@ -2,6 +2,45 @@ use crate::error::{DomainError, DomainIssue};
 use crate::model::{WorkflowNodeSpec, WorkflowSpec};
 use std::collections::{HashMap, HashSet, VecDeque};
 
+/// Read-only view of a DAG node for zero-copy traversal and analysis across domain and UI adapters.
+pub trait DagNode {
+    fn id(&self) -> &str;
+    fn depends_on(&self) -> &[String];
+    fn is_locked(&self) -> bool {
+        false
+    }
+}
+
+/// Mutable view of a DAG node for pure in-memory graph editing (connect, disconnect, rename, bypass-remove).
+pub trait DagNodeMut: DagNode {
+    fn id_mut(&mut self) -> &mut String;
+    fn depends_on_mut(&mut self) -> &mut Vec<String>;
+}
+
+impl DagNode for WorkflowNodeSpec {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn depends_on(&self) -> &[String] {
+        &self.depends_on
+    }
+
+    fn is_locked(&self) -> bool {
+        WorkflowNodeSpec::is_locked(self)
+    }
+}
+
+impl DagNodeMut for WorkflowNodeSpec {
+    fn id_mut(&mut self) -> &mut String {
+        &mut self.id
+    }
+
+    fn depends_on_mut(&mut self) -> &mut Vec<String> {
+        &mut self.depends_on
+    }
+}
+
 pub fn valid_node_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -12,6 +51,220 @@ pub fn valid_node_id(id: &str) -> bool {
 
 pub fn valid_node_kind(kind: &str) -> bool {
     matches!(kind, "agent" | "command" | "mobile" | "gate")
+}
+
+pub fn dedup_strings(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in list {
+        let t = s.trim();
+        if !t.is_empty() && !out.iter().any(|x| x == t) {
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
+pub fn norm_opt(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|v| !v.is_empty())
+}
+
+pub fn node_exists<N: DagNode>(nodes: &[N], id: &str) -> bool {
+    nodes.iter().any(|n| n.id() == id)
+}
+
+pub fn pos_of_node<N: DagNode>(nodes: &[N], id: &str) -> Option<usize> {
+    nodes.iter().position(|n| n.id() == id)
+}
+
+pub fn leaf_ids<N: DagNode>(nodes: &[N]) -> Vec<String> {
+    let depended: HashSet<&str> = nodes
+        .iter()
+        .flat_map(|n| n.depends_on().iter().map(|s| s.as_str()))
+        .filter(|d| !d.is_empty())
+        .collect();
+    nodes
+        .iter()
+        .filter(|n| !depended.contains(n.id()))
+        .map(|n| n.id().to_string())
+        .collect()
+}
+
+pub fn reachable_upstream_from<N: DagNode>(nodes: &[N], start: &str, target: &str) -> bool {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut q: VecDeque<&str> = VecDeque::new();
+    if let Some(idx) = pos_of_node(nodes, start) {
+        for d in nodes[idx].depends_on() {
+            q.push_back(d.as_str());
+        }
+    }
+    while let Some(cur) = q.pop_front() {
+        if cur == target {
+            return true;
+        }
+        if !seen.insert(cur) {
+            continue;
+        }
+        if let Some(idx) = pos_of_node(nodes, cur) {
+            for d in nodes[idx].depends_on() {
+                if !seen.contains(d.as_str()) {
+                    q.push_back(d.as_str());
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn connect_nodes<N: DagNodeMut>(nodes: &mut [N], from: &str, to: &str) -> Result<(), String> {
+    let from = from.trim();
+    let to = to.trim();
+    if from.is_empty() || to.is_empty() {
+        return Err("连线两端节点不能为空".into());
+    }
+    if from == to {
+        return Err("不能连接节点自身（禁止自环）".into());
+    }
+    if !node_exists(nodes, from) {
+        return Err(format!("源节点不存在: {}", from));
+    }
+    let to_idx = pos_of_node(nodes, to).ok_or_else(|| format!("目标节点不存在: {}", to))?;
+    if nodes[to_idx].depends_on().iter().any(|d| d == from) {
+        return Err(format!("连线 {} → {} 已存在，无需重复连接", from, to));
+    }
+    if reachable_upstream_from(nodes, from, to) {
+        return Err(format!(
+            "该连线会形成循环依赖（{} 已在上游依赖链中可达 {}），已阻止成环",
+            to, from
+        ));
+    }
+    if nodes[to_idx].depends_on().len() >= 32 {
+        return Err("单节点前置依赖过多（上限 32），建议通过汇聚节点整理".into());
+    }
+    nodes[to_idx].depends_on_mut().push(from.to_string());
+    let deduped = dedup_strings(nodes[to_idx].depends_on());
+    *nodes[to_idx].depends_on_mut() = deduped;
+    Ok(())
+}
+
+pub fn disconnect_nodes<N: DagNodeMut>(nodes: &mut [N], from: &str, to: &str) -> bool {
+    if let Some(idx) = pos_of_node(nodes, to) {
+        let before = nodes[idx].depends_on().len();
+        nodes[idx].depends_on_mut().retain(|d| d != from);
+        return nodes[idx].depends_on().len() != before;
+    }
+    false
+}
+
+pub fn remove_node_and_bypass<N: DagNodeMut>(
+    nodes: &mut Vec<N>,
+    remove_id: &str,
+    force_locked: bool,
+) -> Result<Vec<String>, String> {
+    let idx = pos_of_node(nodes, remove_id).ok_or_else(|| format!("节点不存在: {}", remove_id))?;
+    if nodes.len() <= 1 {
+        return Err("画布至少需要保留 1 个节点；如需清空请新建空白模板".into());
+    }
+    if nodes[idx].is_locked() && !force_locked {
+        return Err(format!(
+            "节点 {} 标记为关键锚点（locked），需确认后强制移除",
+            remove_id
+        ));
+    }
+    let removed = nodes.remove(idx);
+    let removed_deps: Vec<String> = removed
+        .depends_on()
+        .iter()
+        .filter(|d| node_exists(nodes, d) && d.as_str() != remove_id)
+        .cloned()
+        .collect();
+    for n in nodes.iter_mut() {
+        if !n.depends_on().iter().any(|d| d == remove_id) {
+            continue;
+        }
+        let nid = n.id().to_string();
+        let mut nd: Vec<String> = Vec::new();
+        for d in n.depends_on() {
+            if d == remove_id {
+                for u in &removed_deps {
+                    if !nd.contains(u) && u != &nid {
+                        nd.push(u.clone());
+                    }
+                }
+            } else if !nd.contains(d) && d != &nid {
+                nd.push(d.clone());
+            }
+        }
+        *n.depends_on_mut() = nd;
+    }
+    Ok(removed_deps)
+}
+
+pub fn rename_node<N: DagNodeMut>(
+    nodes: &mut [N],
+    old_id: &str,
+    new_id: &str,
+) -> Result<(), String> {
+    let new_id = new_id.trim();
+    if old_id == new_id {
+        return Ok(());
+    }
+    if !valid_node_id(new_id) {
+        return Err("新节点 ID 非法（仅允许 1..=64 位字母、数字与 _ . -）".into());
+    }
+    if node_exists(nodes, new_id) {
+        return Err(format!("节点 ID 已被占用: {}", new_id));
+    }
+    let idx = pos_of_node(nodes, old_id).ok_or_else(|| format!("节点不存在: {}", old_id))?;
+    *nodes[idx].id_mut() = new_id.to_string();
+    for n in nodes.iter_mut() {
+        for d in n.depends_on_mut().iter_mut() {
+            if d == old_id {
+                *d = new_id.to_string();
+            }
+        }
+        let deduped = dedup_strings(n.depends_on());
+        *n.depends_on_mut() = deduped;
+    }
+    Ok(())
+}
+
+pub fn connected_component_count<N: DagNode>(nodes: &[N]) -> usize {
+    if nodes.is_empty() {
+        return 0;
+    }
+    let mut uniq_ids: Vec<&str> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for n in nodes {
+        if seen.insert(n.id()) {
+            uniq_ids.push(n.id());
+        }
+    }
+    let idx_of: HashMap<&str, usize> = uniq_ids.iter().enumerate().map(|(i, s)| (*s, i)).collect();
+    let mut uf: Vec<usize> = (0..uniq_ids.len()).collect();
+    fn find_root(uf: &mut [usize], mut i: usize) -> usize {
+        while uf[i] != i {
+            uf[i] = uf[uf[i]];
+            i = uf[i];
+        }
+        i
+    }
+    for n in nodes {
+        if let Some(&ui) = idx_of.get(n.id()) {
+            for d in n.depends_on() {
+                if let Some(&di) = idx_of.get(d.as_str()) {
+                    let (a, b) = (find_root(&mut uf, ui), find_root(&mut uf, di));
+                    if a != b {
+                        uf[a] = b;
+                    }
+                }
+            }
+        }
+    }
+    let mut roots = HashSet::new();
+    for i in 0..uniq_ids.len() {
+        roots.insert(find_root(&mut uf, i));
+    }
+    roots.len().max(1)
 }
 
 pub fn validate_dag(spec: &WorkflowSpec) -> Result<(), String> {
@@ -113,21 +366,22 @@ pub fn validate_dag_domain(spec: &WorkflowSpec) -> Result<(), DomainError> {
     }
 }
 
-pub fn topo_layers(spec: &WorkflowSpec) -> Vec<Vec<String>> {
-    let mut remaining: Vec<&WorkflowNodeSpec> = spec.nodes.iter().collect();
+pub fn topo_layers_nodes<N: DagNode>(nodes: &[N]) -> Vec<Vec<String>> {
+    let known: HashSet<&str> = nodes.iter().map(|n| n.id()).collect();
     let mut done: HashSet<String> = HashSet::new();
+    let mut remaining: Vec<&N> = nodes.iter().collect();
     let mut layers = Vec::new();
     while !remaining.is_empty() {
-        let (ready, next): (Vec<&WorkflowNodeSpec>, Vec<&WorkflowNodeSpec>) =
-            remaining.into_iter().partition(|n| {
-                n.depends_on
-                    .iter()
-                    .all(|d| done.contains(d) || !spec.nodes.iter().any(|m| &m.id == d))
-            });
+        let (ready, next): (Vec<&N>, Vec<&N>) = remaining.into_iter().partition(|n| {
+            n.depends_on()
+                .iter()
+                .filter(|d| known.contains(d.as_str()))
+                .all(|d| done.contains(d.as_str()))
+        });
         if ready.is_empty() {
             break;
         }
-        let ids: Vec<String> = ready.iter().map(|n| n.id.clone()).collect();
+        let ids: Vec<String> = ready.iter().map(|n| n.id().to_string()).collect();
         for id in &ids {
             done.insert(id.clone());
         }
@@ -137,21 +391,29 @@ pub fn topo_layers(spec: &WorkflowSpec) -> Vec<Vec<String>> {
     layers
 }
 
-pub fn downstream_closure(spec: &WorkflowSpec, start: &str) -> Vec<String> {
+pub fn topo_layers(spec: &WorkflowSpec) -> Vec<Vec<String>> {
+    topo_layers_nodes(&spec.nodes)
+}
+
+pub fn downstream_closure_nodes<N: DagNode>(nodes: &[N], start: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut queue = VecDeque::new();
     queue.push_back(start.to_string());
     let mut seen: HashSet<String> = HashSet::new();
     seen.insert(start.to_string());
     while let Some(cur) = queue.pop_front() {
-        for n in &spec.nodes {
-            if n.depends_on.iter().any(|d| d == &cur) && seen.insert(n.id.clone()) {
-                out.push(n.id.clone());
-                queue.push_back(n.id.clone());
+        for n in nodes {
+            if n.depends_on().iter().any(|d| d == &cur) && seen.insert(n.id().to_string()) {
+                out.push(n.id().to_string());
+                queue.push_back(n.id().to_string());
             }
         }
     }
     out
+}
+
+pub fn downstream_closure(spec: &WorkflowSpec, start: &str) -> Vec<String> {
+    downstream_closure_nodes(&spec.nodes, start)
 }
 
 #[cfg(test)]
@@ -181,6 +443,14 @@ mod tests {
             auto_retry: None,
             on_failure: None,
         }
+    }
+
+    fn cmd_node(id: &str, deps: &[&str]) -> WorkflowNodeSpec {
+        let mut n = node(id, "command", deps);
+        n.title = id.into();
+        n.command = Some(format!("echo {}", id));
+        n.timeout_sec = Some(60);
+        n
     }
 
     fn spec(nodes: Vec<WorkflowNodeSpec>) -> WorkflowSpec {
@@ -419,5 +689,34 @@ mod tests {
             node("b", "command", &["a"]),
         ]);
         assert_eq!(downstream_closure(&cyclic, "a"), vec!["b".to_string()]);
+    }
+
+    #[test]
+    fn connect_disconnect_rename_and_bypass_remove_work_on_domain_nodes() {
+        let mut nodes = vec![
+            cmd_node("a", &[]),
+            cmd_node("b", &["a"]),
+            cmd_node("c", &["b"]),
+        ];
+        assert!(connect_nodes(&mut nodes, "c", "a").is_err());
+        assert!(connect_nodes(&mut nodes, "a", "a").is_err());
+        assert!(connect_nodes(&mut nodes, "a", "b").is_err());
+        assert!(connect_nodes(&mut nodes, "a", "c").is_ok());
+        assert!(disconnect_nodes(&mut nodes, "a", "c"));
+        assert!(!disconnect_nodes(&mut nodes, "a", "c"));
+
+        rename_node(&mut nodes, "a", "root").unwrap();
+        assert_eq!(nodes[1].depends_on, vec!["root".to_string()]);
+
+        remove_node_and_bypass(&mut nodes, "b", false).unwrap();
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[1].depends_on, vec!["root".to_string()]);
+        assert_eq!(leaf_ids(&nodes), vec!["c".to_string()]);
+        assert!(reachable_upstream_from(&nodes, "c", "root"));
+        assert_eq!(
+            downstream_closure_nodes(&nodes, "root"),
+            vec!["c".to_string()]
+        );
+        assert_eq!(connected_component_count(&nodes), 1);
     }
 }

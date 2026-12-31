@@ -52,6 +52,7 @@ impl Store {
 
     pub fn open_composer(&self) {
         self.launch_busy.set(false);
+        self.composer_advanced_open.set(false);
         self.composer_open.set(true);
         self.refresh_studio_templates();
         if self.launch_cwd.get().is_empty() {
@@ -60,6 +61,11 @@ impl Store {
                 self.launch_cwd.set(cwd);
             }
         }
+    }
+
+    pub fn close_composer(&self) {
+        self.composer_open.set(false);
+        self.composer_advanced_open.set(false);
     }
 }
 
@@ -191,6 +197,7 @@ impl Store {
         self.launch_mobile_on.set(false);
         self.launch_mobile_plat.set("ios".to_string());
         self.launch_mobile_assert.set(String::new());
+        self.composer_advanced_open.set(false);
     }
 
     pub fn build_composer_launch_params(&self, goal: &str) -> Value {

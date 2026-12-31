@@ -124,6 +124,31 @@ local function resolveWebUrl(m, selectedMr)
 	return nil
 end
 
+local function hasGitopsCapability(m, deps): boolean
+	if type(deps) == "table" and type(deps.viewModel) == "table" and type(deps.viewModel.hasCapability) == "function" then
+		return deps.viewModel.hasCapability(m, "gitops")
+	end
+	if type(m) ~= "table" then
+		return true
+	end
+	if m.offline == true or m.bridgeConnected == false or m.capabilitiesLoaded ~= true then
+		return true
+	end
+	local caps = m.capabilities
+	if type(caps) ~= "table" then
+		return false
+	end
+	if caps.gitops == true then
+		return true
+	end
+	for _, cap in caps do
+		if (type(cap) == "string" and cap == "gitops") or (type(cap) == "table" and tostring(cap.id or "") == "gitops") then
+			return true
+		end
+	end
+	return false
+end
+
 function M.renderMrTab(ui, model, deps)
 	local m = type(model) == "table" and model or {}
 	local sh = type(deps) == "table" and deps.shared or nil
@@ -184,6 +209,8 @@ function M.renderMrTab(ui, model, deps)
 	elText(ui, "mr-page-title", "mr-head-titles", "h2", "合并请求", "workstation-page-title")
 	elText(ui, "mr-page-sub", "mr-head-titles", "p", "浏览 GitLab 项目合并请求、变更文件与审查状态。", "workstation-page-sub")
 
+	local gitopsEnabled = hasGitopsCapability(m, deps)
+
 	ui.el("mr-head-actions", "mr-head", "div")
 	ui.classes("mr-head-actions", "workstation-btn-row")
 	local webUrl = resolveWebUrl(m, selectedMr)
@@ -196,12 +223,31 @@ function M.renderMrTab(ui, model, deps)
 		ui.text("mr-open-browser", selectedMr ~= nil and "在浏览器中打开 MR" or "在浏览器中打开 GitLab")
 		ui.bind("mr-open-browser", "click")
 	end
-	ui.el("mr-refresh", "mr-head-actions", "button")
-	ui.classes("mr-refresh", "workstation-btn workstation-btn-quiet")
-	ui.attr("mr-refresh", "type", "button")
-	ui.attr("mr-refresh", "data-action", "refresh")
-	ui.text("mr-refresh", m.mrLoading == true and "刷新中…" or "刷新")
-	ui.bind("mr-refresh", "click")
+	if gitopsEnabled then
+		ui.el("mr-refresh", "mr-head-actions", "button")
+		ui.classes("mr-refresh", "workstation-btn workstation-btn-quiet")
+		ui.attr("mr-refresh", "type", "button")
+		ui.attr("mr-refresh", "data-action", "refresh")
+		ui.text("mr-refresh", m.mrLoading == true and "刷新中…" or "刷新")
+		ui.bind("mr-refresh", "click")
+	end
+
+	if not gitopsEnabled then
+		local unavailMsg = "当前连接的 Core 未启用 gitops 能力模块，合并请求与审查功能已自动停用。"
+		if sh and sh.liveBanner then
+			sh.liveBanner(ui, "mr-cap-unavailable", "mr-root", unavailMsg, "status", "workstation-alert workstation-alert-warn")
+		else
+			elText(ui, "mr-cap-unavailable", "mr-root", "p", unavailMsg, "workstation-alert workstation-alert-warn")
+			ui.attr("mr-cap-unavailable", "role", "status")
+		end
+		return {
+			embedToken = nil,
+			embedKey = nil,
+			selectedDiffFile = selectedDiffFile,
+			tokensByFile = {},
+			renderedFindings = {},
+		}
+	end
 
 	if type(m.mrError) == "string" and m.mrError ~= "" then
 		local isConfigErr = type(m.mrConfig) == "table" and m.mrConfig.hasToken == false

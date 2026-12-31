@@ -85,18 +85,20 @@ impl Store {
     }
 
     pub fn test_gitlab_connection(&self) {
+        if self.gl_busy.get() {
+            return;
+        }
+        self.gl_busy.set(true);
         self.gl_status.set("正在测试 GitLab 连接…".to_string());
-        self.rpc_silent::<Value, _>(
-            "gitlab.testConnection",
-            json!({}),
-            25,
-            |st, res| match res {
+        self.rpc_silent::<Value, _>("gitlab.testConnection", json!({}), 25, |st, res| {
+            st.gl_busy.set(false);
+            match res {
                 Ok(_) => st
                     .gl_status
                     .set("GitLab 连接测试成功（认证与地址均可用）".to_string()),
                 Err(e) => st.gl_status.set(format!("连接失败: {e}")),
-            },
-        );
+            }
+        });
     }
 
     pub fn mint_remote_token(&self) {
