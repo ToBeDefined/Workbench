@@ -53,10 +53,10 @@ impl Db {
                 let init = (|| -> anyhow::Result<Connection> {
                     let conn = Connection::open(&thread_path)?;
                     conn.execute_batch(
-                        "PRAGMA journal_mode=WAL;
+                        "PRAGMA busy_timeout=5000;
+                         PRAGMA journal_mode=WAL;
                          PRAGMA synchronous=NORMAL;
                          PRAGMA foreign_keys=ON;
-                         PRAGMA busy_timeout=5000;
                          PRAGMA cache_size=-32768;
                          PRAGMA temp_store=FILE;
                          PRAGMA mmap_size=67108864;
@@ -444,6 +444,12 @@ CREATE TABLE IF NOT EXISTS dpop_jti (
     seen_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_jti_time ON dpop_jti(seen_at);
+
+CREATE TABLE IF NOT EXISTS totp_last_counter (
+    scope_key TEXT PRIMARY KEY,
+    last_counter INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS task_specs (
     task_id TEXT PRIMARY KEY,
