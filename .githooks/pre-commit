@@ -120,6 +120,14 @@ if [ "${#staged_py[@]}" -gt 0 ]; then
       exit 1
     fi
   done
+
+  if command -v ruff >/dev/null 2>&1; then
+    echo "pre-commit: running ruff check on staged Python files..."
+    if ! ruff check "${staged_py[@]}"; then
+      echo "pre-commit: ruff check failed." >&2
+      exit 1
+    fi
+  fi
 fi
 
 if [ "$check_workflows" -eq 1 ]; then

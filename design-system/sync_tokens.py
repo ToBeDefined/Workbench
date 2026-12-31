@@ -100,7 +100,7 @@ def css_px(value: float) -> str:
 def validate_tokens(data: dict[str, Any]) -> None:
     meta = data.get("meta")
     if not isinstance(meta, dict):
-        raise ValueError("tokens.json missing 'meta' object")
+        raise TypeError("tokens.json missing 'meta' object")
 
     palettes = data.get("palettes")
     if not isinstance(palettes, list) or not palettes:
@@ -129,7 +129,7 @@ def validate_tokens(data: dict[str, Any]) -> None:
         for mode in ("light", "dark"):
             mode_obj = tones[tone].get(mode)
             if not isinstance(mode_obj, dict):
-                raise ValueError(f"semanticTones.{tone}.{mode} missing")
+                raise TypeError(f"semanticTones.{tone}.{mode} missing")
             for k in ("fg", "bg", "border"):
                 if k not in mode_obj:
                     raise ValueError(f"semanticTones.{tone}.{mode}.{k} missing")
