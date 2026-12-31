@@ -2,7 +2,6 @@ use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use crate::types::*;
 use serde_json::{Value, json};
-use std::path::Path;
 
 pub(super) struct GitopsCapability;
 
@@ -191,27 +190,8 @@ impl RpcCapabilityModule for GitopsCapability {
                         .get("path")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("path required"))?;
-                    let cwd = if let Some(tid) = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let t = state
-                            .store
-                            .get_task(tid)
-                            .await?
-                            .ok_or_else(|| RpcError::not_found("task not found"))?;
-                        t.effective_cwd
-                    } else if let Some(c) = params
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
-                        c.to_string()
-                    } else {
-                        return Err(RpcError::invalid("taskId or cwd required"));
-                    };
-                    crate::gitops::repo_stage(Path::new(&cwd), path).await
+                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
+                    crate::gitops::repo_stage(&canon_cwd, path).await
                 }
 
                 "repo.unstage" => {
@@ -220,27 +200,8 @@ impl RpcCapabilityModule for GitopsCapability {
                         .get("path")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("path required"))?;
-                    let cwd = if let Some(tid) = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let t = state
-                            .store
-                            .get_task(tid)
-                            .await?
-                            .ok_or_else(|| RpcError::not_found("task not found"))?;
-                        t.effective_cwd
-                    } else if let Some(c) = params
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
-                        c.to_string()
-                    } else {
-                        return Err(RpcError::invalid("taskId or cwd required"));
-                    };
-                    crate::gitops::repo_unstage(Path::new(&cwd), path).await
+                    let (canon_cwd, _) = resolve_gitops_target(ctx, &params).await?;
+                    crate::gitops::repo_unstage(&canon_cwd, path).await
                 }
 
                 "repo.discard" => {
@@ -249,27 +210,18 @@ impl RpcCapabilityModule for GitopsCapability {
                         .get("path")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("path required"))?;
-                    let (cwd, protected_paths) = if let Some(tid) = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let t = state
+                    let (canon_cwd, tid) = resolve_gitops_target(ctx, &params).await?;
+                    let protected_paths = if let Some(ref task_id) = tid {
+                        state
                             .store
-                            .get_task(tid)
+                            .get_task(task_id)
                             .await?
-                            .ok_or_else(|| RpcError::not_found("task not found"))?;
-                        (t.effective_cwd, t.protected_paths)
-                    } else if let Some(c) = params
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
-                        (c.to_string(), Vec::new())
+                            .map(|t| t.protected_paths)
+                            .unwrap_or_default()
                     } else {
-                        return Err(RpcError::invalid("taskId or cwd required"));
+                        Vec::new()
                     };
-                    crate::gitops::repo_discard(Path::new(&cwd), path, &protected_paths).await
+                    crate::gitops::repo_discard(&canon_cwd, path, &protected_paths).await
                 }
 
                 "repo.tree" => {

@@ -601,6 +601,9 @@ impl Supervisor {
             }
 
             let is_high_or_critical = matches!(dec.risk_class.as_str(), "high" | "critical");
+            let can_allow_workspace = !is_high_or_critical
+                && !best_cmd.trim().is_empty()
+                && !policy::extract_rule_specs_from_command(&best_cmd).is_empty();
             let g_choices: Vec<GateChoice> = if is_high_or_critical {
                 vec![
                     GateChoice {
@@ -613,22 +616,23 @@ impl Supervisor {
                     },
                 ]
             } else if method == "confirm" {
-                vec![
-                    GateChoice {
-                        id: "allow_once".into(),
-                        label: "确认".to_string(),
-                    },
-                    GateChoice {
+                let mut choices = vec![GateChoice {
+                    id: "allow_once".into(),
+                    label: "确认".to_string(),
+                }];
+                if can_allow_workspace {
+                    choices.push(GateChoice {
                         id: "allow_workspace".into(),
                         label: "当前工作区始终允许".to_string(),
-                    },
-                    GateChoice {
-                        id: "reject_once".into(),
-                        label: "取消".to_string(),
-                    },
-                ]
+                    });
+                }
+                choices.push(GateChoice {
+                    id: "reject_once".into(),
+                    label: "取消".to_string(),
+                });
+                choices
             } else {
-                vec![
+                let mut choices = vec![
                     GateChoice {
                         id: "allow_once".into(),
                         label: "批准一次".to_string(),
@@ -637,15 +641,18 @@ impl Supervisor {
                         id: "allow_session".into(),
                         label: "本任务内允许同类低风险操作".to_string(),
                     },
-                    GateChoice {
+                ];
+                if can_allow_workspace {
+                    choices.push(GateChoice {
                         id: "allow_workspace".into(),
                         label: "当前工作区始终允许".to_string(),
-                    },
-                    GateChoice {
-                        id: "reject_once".into(),
-                        label: "拒绝".to_string(),
-                    },
-                ]
+                    });
+                }
+                choices.push(GateChoice {
+                    id: "reject_once".into(),
+                    label: "拒绝".to_string(),
+                });
+                choices
             };
             let mut gctx = params.clone();
             if let Some(m) = gctx.as_object_mut() {
@@ -1162,7 +1169,8 @@ impl Supervisor {
                         .await
                         .ok();
                     rt.flags.cancel_requested.store(true, Ordering::SeqCst);
-                    rt.cancel_signal.store(true, Ordering::SeqCst);
+                    rt.set_cancel(true);
+                    rt.wf_notify.notify_waiters();
                     if !rt.flags.loop_running.load(Ordering::SeqCst) {
                         self.cancel_task(state, tid).await.ok();
                     }
