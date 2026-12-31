@@ -468,17 +468,42 @@ fn changes_tab(st: Store) -> View {
 }
 
 fn session_tab(st: Store) -> View {
+    let st_ng = st.clone();
     view()
         .flex_1()
         .h_full()
         .flex_col()
         .gap(px(10.0))
+        .child(when(
+            move || {
+                let l = st_ng.ledger.get();
+                !l.task.id.is_empty() && !l.is_git_repo
+            },
+            || {
+                view()
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
+                    .bg(t::warn().opacity(0.10))
+                    .border(px(1.0))
+                    .border_color(t::warn().opacity(0.32))
+                    .test_id("non-git-checkpoint-notice")
+                    .child(k::text_label(
+                        "当前工作区不是 Git 仓库，已禁用每轮快照与工作区回退功能",
+                        11.5,
+                        t::warn(),
+                    ))
+                    .into_element()
+            },
+        ))
         .child(timeline_scroll(st.clone()))
         .child(steer_composer(st))
 }
 
 fn timeline_scroll(st: Store) -> View {
     let st_items = st.clone();
+    let st_row = st.clone();
     let st_hint_cond = st.clone();
     let st_live = st.clone();
     let st_more_cond = st.clone();
@@ -576,7 +601,7 @@ fn timeline_scroll(st: Store) -> View {
                             move || st_items.timeline.get(),
                             |it: &TimelineItem| format!("{}-{}", it.seq, it.ts),
                             move |item: ReadSignal<TimelineItem>, _idx: ReadSignal<usize>| -> AnyElement {
-                                timeline_row(item).into_element()
+                                timeline_row(st_row.clone(), item).into_element()
                             },
                         ))
                         .child(live_stream_bubble(st_live))
@@ -649,7 +674,26 @@ fn static_md_opts() -> MarkdownOptions {
     }
 }
 
-fn timeline_row(item: ReadSignal<TimelineItem>) -> AnyElement {
+fn resolve_checkpoint(st: &Store, it: &TimelineItem) -> Option<crate::types::Checkpoint> {
+    st.checkpoint_by_id(&it.checkpoint_id).or_else(|| {
+        if it.checkpoint_id.is_empty() {
+            None
+        } else {
+            Some(crate::types::Checkpoint {
+                id: it.checkpoint_id.clone(),
+                task_id: st.selected_id.get(),
+                run_id: String::new(),
+                attempt: it.attempt,
+                tree_oid: String::new(),
+                tree_hash: it.tree_hash.clone(),
+                ref_name: String::new(),
+                created_at: it.ts,
+            })
+        }
+    })
+}
+
+fn timeline_row(st: Store, item: ReadSignal<TimelineItem>) -> AnyElement {
     let m = motion().entering(MotionPreset::FadeInUp);
     let kind = item.get().kind;
 
@@ -720,7 +764,82 @@ fn timeline_row(item: ReadSignal<TimelineItem>) -> AnyElement {
             )
             .into_element(),
         "tool" | "tool_err" => tool_card(item, m).into_element(),
-        "verify" | "done" | "error" | "gate" => {
+        "checkpoint" => {
+            let cp_id_for_tid = item.get().checkpoint_id;
+            let st_can = st.clone();
+            let st_click = st.clone();
+            let st_no_git = st.clone();
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(10.0))
+                .bg(t::sub_card())
+                .border(px(1.0))
+                .border_color(t::accent().opacity(0.24))
+                .bind_motion(&m)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_1()
+                        .child(k::pill_dynamic(
+                            move || k::sh(format!("Turn {}", item.get().attempt)),
+                            || "accent",
+                        ))
+                        .child(
+                            text(move || k::sh(item.get().title))
+                                .text_size(px(12.0))
+                                .text_color(t::text()),
+                        )
+                        .child(
+                            text(move || k::sh(item.get().text))
+                                .text_size(px(10.5))
+                                .text_color(t::text_muted())
+                                .font_family("SF Mono, Menlo, monospace"),
+                        ),
+                )
+                .child(when(
+                    move || {
+                        let it = item.get();
+                        st_can.ledger.get().is_git_repo
+                            && resolve_checkpoint(&st_can, &it).is_some()
+                    },
+                    move || {
+                        let st_rw = st_click.clone();
+                        k::btn_small(
+                            "回退到此快照",
+                            k::BtnKind::Secondary,
+                            &format!("btn-timeline-rewind-{cp_id_for_tid}"),
+                            move || {
+                                let cur = item.get();
+                                if let Some(cp) = resolve_checkpoint(&st_rw, &cur) {
+                                    st_rw.request_rewind(cp);
+                                }
+                            },
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(when(
+                    move || {
+                        let it = item.get();
+                        !(st_no_git.ledger.get().is_git_repo
+                            && resolve_checkpoint(&st_no_git, &it).is_some())
+                    },
+                    move || {
+                        k::text_label("非 Git 工作区（已禁用）", 10.5, t::text_muted())
+                            .into_element()
+                    },
+                ))
+                .into_element()
+        }
+        "verify" | "done" | "error" | "gate" | "rewind" => {
             let tone_of = |it: &TimelineItem| -> String {
                 if it.kind == "gate" {
                     "warn".to_string()
@@ -754,6 +873,7 @@ fn timeline_row(item: ReadSignal<TimelineItem>) -> AnyElement {
                                 let tone = tone_of(&it);
                                 let glyph = match it.kind.as_str() {
                                     "done" => "✓",
+                                    "rewind" => "↺",
                                     "verify" if tone == "ok" => "✓",
                                     "verify" => "✕",
                                     "error" => "!",

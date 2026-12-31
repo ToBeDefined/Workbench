@@ -1,7 +1,7 @@
 use crate::gitlab::GitlabClient;
 use crate::drivers;
 use crate::hub::{has_scope, Hub};
-use crate::ndjson::{response_err, response_err_rpc, response_ok};
+use crate::ndjson::{response_err, response_err_rpc, response_ok, write_json_line, NdjsonReader};
 use crate::read_model;
 use crate::store::Store;
 use crate::supervisor::Supervisor;
@@ -17,12 +17,10 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
-
-const MAX_IN_LINE: usize = 32 * 1024 * 1024;
 
 pub struct ServerHandle {
     pub state: Arc<AppState>,
@@ -83,42 +81,28 @@ trait WireWrite: Send {
     fn send_value(&mut self, v: Value) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + '_>>;
 }
 
-struct NdjsonR<R> { r: tokio::io::ReadHalf<R>, pending: Vec<u8> }
+struct NdjsonR<R> {
+    reader: NdjsonReader<tokio::io::ReadHalf<R>>,
+}
 struct NdjsonW<W> { w: tokio::io::WriteHalf<W> }
+
+impl<R: AsyncRead + Unpin> NdjsonR<R> {
+    fn new(r: tokio::io::ReadHalf<R>) -> Self {
+        Self {
+            reader: NdjsonReader::new(r),
+        }
+    }
+}
 
 impl<R: AsyncRead + Unpin + Send> WireRead for NdjsonR<R> {
     fn recv_value(&mut self) -> Pin<Box<dyn Future<Output = anyhow::Result<Option<Value>>> + Send + '_>> {
-        Box::pin(async move {
-            loop {
-                self.pending.clear();
-                loop {
-                    let mut b = [0u8; 1];
-                    let n = self.r.read(&mut b).await?;
-                    if n == 0 {
-                        if self.pending.is_empty() { return Ok(None); }
-                        break;
-                    }
-                    if b[0] == b'\n' { break; }
-                    if self.pending.len() >= MAX_IN_LINE { return Err(anyhow::anyhow!("line exceeds max")); }
-                    self.pending.push(b[0]);
-                }
-                if self.pending.iter().all(|x| x.is_ascii_whitespace()) { continue; }
-                let v: Value = serde_json::from_slice(&self.pending)?;
-                return Ok(Some(v));
-            }
-        })
+        Box::pin(async move { self.reader.next_value().await })
     }
 }
 
 impl<W: AsyncWrite + Unpin + Send> WireWrite for NdjsonW<W> {
     fn send_value(&mut self, v: Value) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + '_>> {
-        Box::pin(async move {
-            let mut b = serde_json::to_vec(&v)?;
-            b.push(b'\n');
-            self.w.write_all(&b).await?;
-            self.w.flush().await?;
-            Ok(())
-        })
+        Box::pin(async move { write_json_line(&mut self.w, &v).await })
     }
 }
 
@@ -254,7 +238,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
                                 let st_c = st.clone();
                                 tokio::spawn(async move {
                                     let (r, w) = tokio::io::split(stream);
-                                    run_session(st_c, NdjsonR { r, pending: Vec::new() }, NdjsonW { w },
+                                    run_session(st_c, NdjsonR::new(r), NdjsonW { w },
                                         vec!["local:all".into(), "local:control".into()], true, "principal-local-uds".into(), "uds".into()).await;
                                 });
                             }
@@ -572,11 +556,18 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "system.health" | "server.info" => {
             need_scope(auth, "local:read")?;
             let db_stats = state.store.db_stats().await;
-            Ok(json!({
+            let mut resp = json!({
                 "ok": true, "engine": "rust-workstation-server", "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(),
                 "protocolVersion": 1, "uptimeMs": now_ms() - state.started_at, "connectedClients": state.hub.client_count(),
-                "socketPath": state.config.socket_path, "home": state.config.home, "db": db_stats,
-            }))
+                "db": db_stats,
+            });
+            if auth.full {
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert("socketPath".into(), json!(state.config.socket_path));
+                    obj.insert("home".into(), json!(state.config.home));
+                }
+            }
+            Ok(resp)
         }
         "system.schemas" => Ok(crate::types::export_json_schemas()),
 
@@ -661,6 +652,35 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             state.supervisor.cancel_task(state, tid).await.ok();
             let t = state.store.update_task_status(tid, "paused", Some("task_paused")).await?;
             Ok(json!({ "task": t }))
+        }
+
+        "task.checkpoints" => {
+            need_scope(auth, "local:read")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            let task = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+            let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
+            let checkpoints = state.store.list_checkpoints(&task.id, limit).await?;
+            let is_git = crate::gitops::is_git_repo(Path::new(&task.effective_cwd));
+            Ok(json!({ "taskId": task.id, "isGitRepo": is_git, "checkpoints": checkpoints }))
+        }
+
+        "task.rewind" => {
+            need_scope(auth, "task:submit")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            let cid = params.get("checkpointId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("checkpointId required"))?;
+            state.supervisor.rewind_task(state, tid, cid).await
+        }
+
+        "task.archive" => {
+            need_scope(auth, "task:submit")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            state.supervisor.archive_task(state, tid).await
+        }
+
+        "task.delete" => {
+            need_scope(auth, "task:submit")?;
+            let tid = params.get("taskId").or_else(|| params.get("id")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
+            state.supervisor.delete_task(state, tid).await
         }
 
         "prompt.submit" => {
@@ -801,11 +821,18 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
 
         "repo.diff" => {
             need_scope(auth, "local:read")?;
-            let cwd_str = params.get("cwd").and_then(Value::as_str).map(|s| s.to_string());
-            let cwd = if let Some(c) = cwd_str { c } else if let Some(tid) = params.get("taskId").and_then(Value::as_str) {
-                state.store.get_task(tid).await?.map(|t| t.effective_cwd).unwrap_or_else(|| ".".into())
-            } else { ".".into() };
-            let (files, patch, summary) = crate::gitops::repo_diff(Path::new(&cwd)).await?;
+            let cwd_str = params.get("cwd").or_else(|| params.get("repoPath")).and_then(Value::as_str).map(|s| s.to_string());
+            let cwd = if let Some(c) = cwd_str {
+                c
+            } else if let Some(tid) = params.get("taskId").and_then(Value::as_str) {
+                state.store.get_task(tid).await?
+                    .ok_or_else(|| RpcError::not_found("task not found"))?
+                    .effective_cwd
+            } else {
+                ".".into()
+            };
+            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, &cwd).await?;
+            let (files, patch, summary) = crate::gitops::repo_diff(&canon_cwd).await?;
             Ok(json!({ "files": files, "patch": patch, "summary": summary }))
         }
 
@@ -943,13 +970,15 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             let cwd = params.get("cwd").or_else(|| params.get("repoPath")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("cwd required"))?;
             let sub = params.get("subdir").and_then(Value::as_str).unwrap_or("");
             let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(300);
-            crate::gitops::repo_tree(cwd, sub, lim).await
+            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, cwd).await?;
+            crate::gitops::repo_tree(&canon_cwd, sub, lim, &state.config.home).await
         }
         "repo.file" => {
             need_scope(auth, "local:read")?;
             let cwd = params.get("cwd").or_else(|| params.get("repoPath")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("cwd required"))?;
             let rel = params.get("path").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("path required"))?;
-            crate::gitops::repo_read_file(cwd, rel).await
+            let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, cwd).await?;
+            crate::gitops::repo_read_file(&canon_cwd, rel, &state.config.home).await
         }
         "mobile.devices" => {
             need_scope(auth, "local:read")?;
@@ -1595,3 +1624,68 @@ async fn handle_workstation_launch(state: &Arc<AppState>, params: &Value) -> Rpc
                 "preflight": launch_preflight,
             }))
         }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll};
+    use tokio::io::ReadBuf;
+
+    struct CountingStream {
+        inner: Cursor<Vec<u8>>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl AsyncRead for CountingStream {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for CountingStream {
+        fn poll_write(self: Pin<&mut Self>, _cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn ndjson_r_reads_512kib_frame_without_byte_by_byte_reads() {
+        let pad_len = 512 * 1024 - 64;
+        let payload = format!(
+            "{{\"id\":1,\"method\":\"system.health\",\"params\":{{\"pad\":\"{}\"}}}}\n",
+            "x".repeat(pad_len)
+        );
+        let reads = Arc::new(AtomicUsize::new(0));
+        let stream = CountingStream {
+            inner: Cursor::new(payload.into_bytes()),
+            reads: reads.clone(),
+        };
+        let (r, _w) = tokio::io::split(stream);
+        let mut ndjson_r = NdjsonR::new(r);
+
+        let val = ndjson_r.recv_value().await.unwrap().expect("expected JSON-RPC frame");
+        assert_eq!(val["method"], json!("system.health"));
+        assert_eq!(val["params"]["pad"].as_str().map(|s| s.len()), Some(pad_len));
+        assert_eq!(ndjson_r.recv_value().await.unwrap(), None);
+
+        let total_reads = reads.load(Ordering::SeqCst);
+        assert!(
+            total_reads <= 16,
+            "expected <= 16 buffered read calls for 512 KiB frame via NdjsonR, got {total_reads}"
+        );
+    }
+}
+

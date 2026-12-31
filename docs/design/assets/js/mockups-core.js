@@ -28,7 +28,8 @@ globalThis.WORKSTATION_MOCKUPS = globalThis.WORKSTATION_MOCKUPS || [];
     return `<button type="button" class="sf-button${onCls}" data-size="${sz}"${variant}${dis} data-act="${esc(act)}" ${extra}>${icon}<span class="sf-btn-label">${esc(label)}</span></button>`;
   }
   function iconBtn(icon, act, title = '', opts = {}) {
-    return `<button type="button" class="dl-icon-btn" data-act="${esc(act)}" ${title ? `title="${esc(title)}"` : ''} ${opts.extra || ''}>${I().svg(icon)}</button>`;
+    const label = opts.ariaLabel || title || icon;
+    return `<button type="button" class="dl-icon-btn" data-act="${esc(act)}" ${title ? `title="${esc(title)}"` : ''} aria-label="${esc(label)}" ${opts.extra || ''}>${I().svg(icon)}</button>`;
   }
   function tabs(items, activeId, act) {
     return `<div class="sf-tabs" role="tablist">${items
@@ -243,7 +244,7 @@ globalThis.WORKSTATION_MOCKUPS = globalThis.WORKSTATION_MOCKUPS || [];
 
   function gateCard(opts) {
     const { id, title, riskTone, riskText, desc, metaRows, isOpen, res, noteKey } = opts;
-    const noteInput = `<input class="mk-touch-input" style="min-height:34px;padding:6px 10px;font-size:12.5px" placeholder="审批备注（可选，随决议写入审计）" data-note-for="${esc(id)}" value="${esc(opts.noteVal || '')}"/>`;
+    const noteInput = `<input class="mk-touch-input" style="min-height:34px;padding:6px 10px;font-size:12.5px" aria-label="审批备注（可选）" placeholder="审批备注（可选，随决议写入审计）" data-note-for="${esc(id)}" value="${esc(opts.noteVal || '')}"/>`;
     let bodyHtml = `<div class="mk-muted" style="font-size:12px;line-height:17px">${esc(desc)}</div>` + root.WORKSTATION_MK.kv(metaRows, '86px');
     let end;
     if (isOpen) {
@@ -925,14 +926,14 @@ globalThis.WORKSTATION_MOCKUPS = globalThis.WORKSTATION_MOCKUPS || [];
               ${state.scene === 'running' ? `<div style="padding:0 14px"><div class="mk-working-row">${M.ico('activity', 'ico sm')}<span class="mk-shimmer">omp 正在验证双端矩阵并整理证据…</span><span style="color:var(--t3)">14s</span></div></div>` : ''}
               <div class="mk-composer-wrap">
                 <div class="mk-composer">
-                  <textarea data-composer="desktop" placeholder="输入补充要求或运行中插话（steer）…（Enter 发送，Shift+Enter 换行）"></textarea>
+                  <textarea data-composer="desktop" aria-label="输入补充要求或运行中插话" placeholder="输入补充要求或运行中插话（steer）…（Enter 发送，Shift+Enter 换行）"></textarea>
                   <div class="mk-composer-bar">
                     <button type="button" class="mk-pill-select">Sonnet 4.6 ${M.ico('chevron-down', 'ico sm')}</button>
                     <button type="button" class="mk-pill-select">effort: high</button>
                     <button type="button" class="mk-pill-select">A3 自治 ${M.ico('shield-check', 'ico sm')}</button>
                     <span style="flex:1"></span>
                     <span class="mk-muted" style="font-size:11.5px;margin-right:4px">interrupt 后自动等 settle</span>
-                    <button type="button" class="sf-button" data-size="sm" data-variant="primary" data-act="send-chat">${M.ico('send', 'ico sm')}</button>
+                    <button type="button" class="sf-button" data-size="sm" data-variant="primary" data-act="send-chat" title="发送消息" aria-label="发送消息">${M.ico('send', 'ico sm')}</button>
                   </div>
                 </div>
               </div>
@@ -1057,7 +1058,7 @@ globalThis.WORKSTATION_MOCKUPS = globalThis.WORKSTATION_MOCKUPS || [];
     if (idx === 0) {
       const replies = (state.replies || []).map((r) => `<div class="mk-muted" style="margin-top:4px"><strong style="color:var(--t1)">你：</strong>${M.esc(r)}</div>`).join('');
       const replyBox = state.replyOpen
-        ? `<div class="mk-anno-reply"><input placeholder="输入回复（作为 ACP prompt 或 MR discussion 回复）" data-anno-input="1" value="${M.esc(state.replyDraft || '')}"/><button type="button" class="sf-button" data-size="sm" data-variant="primary" data-act="anno-send-reply">发送回复</button></div>`
+        ? `<div class="mk-anno-reply"><input aria-label="输入批注回复" placeholder="输入回复（作为 ACP prompt 或 MR discussion 回复）" data-anno-input="1" value="${M.esc(state.replyDraft || '')}"/><button type="button" class="sf-button" data-size="sm" data-variant="primary" data-act="anno-send-reply">发送回复</button></div>`
         : '';
       if (state.dispatched) {
         return `<div class="mk-anno"><div class="mk-anno-head"><span class="mk-avatar">${M.ico('bot', 'ico sm')}</span><span class="mk-anno-author">Reviewer（只读子代理）</span>${M.badge('已派发修复', 'pending')}<span>基于 treeHash e6b2d91 · 第 28 行</span><span style="margin-left:auto" class="mk-muted">2 分钟前</span></div><div class="mk-anno-body">此批注已转为 WorkUnit <strong>#wu-fix-04</strong> 派给 omp Writer 在隔离 worktree 处理，完成后会生成新 treeHash 并触发回归验证。<div class="mk-muted" style="margin-top:4px">关联会话已在左侧/主工作台打开：task/wu-fix-04 · 不会修改 protectedPaths</div></div></div>`;

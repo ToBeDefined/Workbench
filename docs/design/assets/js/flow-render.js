@@ -324,7 +324,7 @@
           const color = n.tone === 'ok' ? 'var(--ok-ink)' : n.tone === 'warn' || n.kind === 'decision' ? 'var(--warn-ink)' : n.tone === 'bad' ? 'var(--bad-ink)' : n.tone === 'accent' ? 'var(--accent-ink)' : 'var(--t2)';
           const iy = n.y + n.h / 2 - 8;
           parts.push(
-            `<svg x="${(n.x + 13).toFixed(1)}" y="${iy.toFixed(1)}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:${color}">${inner}</svg>`
+            `<svg x="${(n.x + 13).toFixed(1)}" y="${iy.toFixed(1)}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:${color}" aria-hidden="true">${inner}</svg>`
           );
         }
 
@@ -446,7 +446,7 @@
         <button class="sf-button" data-size="sm" type="button" data-act="prev">上一步</button>
         <button class="sf-button" data-size="sm" type="button" data-act="toggle">暂停</button>
         <button class="sf-button" data-size="sm" type="button" data-act="next">下一步</button>
-        <button class="dl-icon-btn" type="button" title="关闭演示" data-act="close">${ICONS().svg('x', 'ico sm')}</button>
+        <button class="dl-icon-btn" type="button" title="关闭演示" aria-label="关闭演示" data-act="close">${ICONS().svg('x', 'ico sm')}</button>
       `;
       bar.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-act]');

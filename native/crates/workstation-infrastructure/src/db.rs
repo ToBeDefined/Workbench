@@ -434,6 +434,18 @@ CREATE TABLE IF NOT EXISTS mobile_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_mobile_runs_task ON mobile_runs(task_id, created_at DESC, id DESC);
 
+CREATE TABLE IF NOT EXISTS checkpoints (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    tree_oid TEXT NOT NULL,
+    tree_hash TEXT NOT NULL,
+    ref_name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_checkpoints_task ON checkpoints(task_id, created_at DESC, id DESC);
+
 PRAGMA user_version = 3;
 COMMIT;
 ",
