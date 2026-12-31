@@ -1,4 +1,4 @@
-use super::StudioDragState;
+use super::{StudioDragState, StudioViewport};
 use crate::state::*;
 use crate::studio_model as m;
 use workstation_desktop_core::ModalKind;
@@ -13,10 +13,11 @@ impl Store {
             .collect();
         if anchor_pts.is_empty() {
             if pos.is_empty() {
-                let z = s.zoom.get().max(0.2);
+                let vp = s.viewport.get();
+                let z = vp.zoom.max(0.2);
                 return (
-                    m::snap_grid((s.viewport_w.get() * 0.35 - s.pan_x.get()) / z),
-                    m::snap_grid((s.viewport_h.get() * 0.35 - s.pan_y.get()) / z),
+                    m::snap_grid((s.viewport_w.get() * 0.35 - vp.pan_x) / z),
+                    m::snap_grid((s.viewport_h.get() * 0.35 - vp.pan_y) / z),
                 );
             }
             let max_x = pos.values().map(|p| p.0).fold(0.0f64, f64::max);
@@ -33,11 +34,12 @@ impl Store {
 
     pub(super) fn reveal_node_on_canvas(&self, gx: f64, gy: f64) {
         let s = &self.wf_studio;
-        let z = s.zoom.get().max(0.2);
+        let vp = s.viewport.get();
+        let z = vp.zoom.max(0.2);
         let vw = s.viewport_w.get();
         let vh = s.viewport_h.get();
-        let pan_x = s.pan_x.get();
-        let pan_y = s.pan_y.get();
+        let pan_x = vp.pan_x;
+        let pan_y = vp.pan_y;
         let mut npx = pan_x;
         let mut npy = pan_y;
         let sx = pan_x + gx * z;
@@ -65,11 +67,12 @@ impl Store {
             self.studio_fit_canvas();
             return;
         }
-        if (npx - pan_x).abs() > 0.5 {
-            s.pan_x.set(npx);
-        }
-        if (npy - pan_y).abs() > 0.5 {
-            s.pan_y.set(npy);
+        if (npx - pan_x).abs() > 0.5 || (npy - pan_y).abs() > 0.5 {
+            s.viewport.set(StudioViewport {
+                pan_x: npx,
+                pan_y: npy,
+                zoom: vp.zoom,
+            });
         }
     }
 
@@ -116,9 +119,10 @@ impl Store {
     pub fn studio_drop_palette_on_canvas(&self, kind: &str, local_x: f64, local_y: f64) {
         let s = &self.wf_studio;
         self.push_studio_undo("");
-        let pan_x = s.pan_x.get();
-        let pan_y = s.pan_y.get();
-        let z = s.zoom.get().max(0.2);
+        let vp = s.viewport.get();
+        let pan_x = vp.pan_x;
+        let pan_y = vp.pan_y;
+        let z = vp.zoom.max(0.2);
         let gx = (local_x - pan_x) / z - m::NODE_W * 0.5;
         let gy = (local_y - pan_y) / z - m::NODE_H * 0.5;
         let selected = s.selected_node.get();
@@ -294,9 +298,10 @@ impl Store {
             s.connect_from.set(String::new());
             return;
         }
-        let pan_x = s.pan_x.get();
-        let pan_y = s.pan_y.get();
-        let z = s.zoom.get().max(0.2);
+        let vp = s.viewport.get();
+        let pan_x = vp.pan_x;
+        let pan_y = vp.pan_y;
+        let z = vp.zoom.max(0.2);
         let gx = (local_x - pan_x) / z;
         let gy = (local_y - pan_y) / z;
         let hit = m::hit_test_edge(&s.positions.get(), &s.nodes.get(), gx, gy, 9.0 / z);
@@ -397,22 +402,25 @@ impl Store {
 
     pub fn studio_zoom_step(&self, factor: f64) {
         let s = &self.wf_studio;
+        let vp = s.viewport.get();
         let (px, py, z) = m::zoom_at(
-            s.pan_x.get(),
-            s.pan_y.get(),
-            s.zoom.get(),
+            vp.pan_x,
+            vp.pan_y,
+            vp.zoom,
             factor,
             s.viewport_w.get() * 0.5,
             s.viewport_h.get() * 0.5,
         );
-        s.pan_x.set(px);
-        s.pan_y.set(py);
-        s.zoom.set(z);
+        s.viewport.set(StudioViewport {
+            pan_x: px,
+            pan_y: py,
+            zoom: z,
+        });
     }
 
     pub fn studio_zoom_reset(&self) {
         let s = &self.wf_studio;
-        let z = s.zoom.get();
+        let z = s.viewport.get().zoom;
         if z.abs() < 1e-6 {
             return;
         }
@@ -421,33 +429,33 @@ impl Store {
 
     pub fn studio_zoom_to(&self, target: f64) {
         let s = &self.wf_studio;
-        let z = s.zoom.get().max(0.05);
+        let z = s.viewport.get().zoom.max(0.05);
         self.studio_zoom_step(target / z);
     }
 
     pub fn studio_wheel(&self, dx: f32, dy: f32, is_zoom: bool, local_x: f64, local_y: f64) {
         let s = &self.wf_studio;
+        let vp = s.viewport.get();
         if is_zoom {
             let factor = (-(dy as f64) * 0.004).exp().clamp(0.82, 1.22);
-            let (px, py, z) = m::zoom_at(
-                s.pan_x.get(),
-                s.pan_y.get(),
-                s.zoom.get(),
-                factor,
-                local_x,
-                local_y,
-            );
-            s.pan_x.set(px);
-            s.pan_y.set(py);
-            s.zoom.set(z);
-        } else {
-            s.pan_x.set(s.pan_x.get() - dx as f64);
-            s.pan_y.set(s.pan_y.get() - dy as f64);
+            let (px, py, z) = m::zoom_at(vp.pan_x, vp.pan_y, vp.zoom, factor, local_x, local_y);
+            s.viewport.set(StudioViewport {
+                pan_x: px,
+                pan_y: py,
+                zoom: z,
+            });
+        } else if dx != 0.0 || dy != 0.0 {
+            s.viewport.set(StudioViewport {
+                pan_x: vp.pan_x - dx as f64,
+                pan_y: vp.pan_y - dy as f64,
+                zoom: vp.zoom,
+            });
         }
     }
 
     pub fn studio_begin_node_drag(&self, id: &str, page_x: f64, page_y: f64) {
         let s = &self.wf_studio;
+        let vp = s.viewport.get();
         let (ox, oy) = s.positions.get().get(id).copied().unwrap_or((0.0, 0.0));
         *self.infra.studio_drag.lock().unwrap() = Some(StudioDragState {
             node_id: id.to_string(),
@@ -458,8 +466,8 @@ impl Store {
             last_py: page_y,
             orig_x: ox,
             orig_y: oy,
-            orig_pan_x: s.pan_x.get(),
-            orig_pan_y: s.pan_y.get(),
+            orig_pan_x: vp.pan_x,
+            orig_pan_y: vp.pan_y,
             moved: false,
             pushed_undo: false,
         });
@@ -467,6 +475,7 @@ impl Store {
 
     pub fn studio_begin_canvas_pan(&self, page_x: f64, page_y: f64) {
         let s = &self.wf_studio;
+        let vp = s.viewport.get();
         *self.infra.studio_drag.lock().unwrap() = Some(StudioDragState {
             node_id: String::new(),
             is_pan: true,
@@ -476,8 +485,8 @@ impl Store {
             last_py: page_y,
             orig_x: 0.0,
             orig_y: 0.0,
-            orig_pan_x: s.pan_x.get(),
-            orig_pan_y: s.pan_y.get(),
+            orig_pan_x: vp.pan_x,
+            orig_pan_y: vp.pan_y,
             moved: false,
             pushed_undo: false,
         });
@@ -492,9 +501,10 @@ impl Store {
         shift: bool,
     ) {
         let s = &self.wf_studio;
-        let pan_x = s.pan_x.get();
-        let pan_y = s.pan_y.get();
-        let z = s.zoom.get().max(0.2);
+        let vp = s.viewport.get();
+        let pan_x = vp.pan_x;
+        let pan_y = vp.pan_y;
+        let z = vp.zoom.max(0.2);
         if !s.connect_from.get().is_empty() {
             s.cursor_g
                 .set(((local_x - pan_x) / z, (local_y - pan_y) / z));
@@ -509,18 +519,18 @@ impl Store {
             if (nx - d.orig_pan_x).abs() + (ny - d.orig_pan_y).abs() > 3.0 {
                 d.moved = true;
             }
-            s.pan_x.set(nx);
-            s.pan_y.set(ny);
+            if (nx - pan_x).abs() > 1e-6 || (ny - pan_y).abs() > 1e-6 {
+                s.viewport.set(StudioViewport {
+                    pan_x: nx,
+                    pan_y: ny,
+                    zoom: vp.zoom,
+                });
+            }
         } else if !d.node_id.is_empty() {
             let dx = page_x - d.start_px;
             let dy = page_y - d.start_py;
             if dx.abs() + dy.abs() < 2.5 {
                 return;
-            }
-            d.moved = true;
-            if !d.pushed_undo {
-                d.pushed_undo = true;
-                self.push_studio_undo("");
             }
             let gx = if shift {
                 d.orig_x + dx / z
@@ -532,20 +542,30 @@ impl Store {
             } else {
                 m::snap_grid(d.orig_y + dy / z)
             };
+            let unchanged = s
+                .positions
+                .get()
+                .get(&d.node_id)
+                .map(|&(cx, cy)| (cx - gx).abs() < 1e-6 && (cy - gy).abs() < 1e-6)
+                .unwrap_or(false);
+            if unchanged {
+                return;
+            }
+            d.moved = true;
+            if !d.pushed_undo {
+                d.pushed_undo = true;
+                self.push_studio_undo("");
+            }
             let nid = d.node_id.clone();
             s.positions.update(|map| {
                 map.insert(nid, (gx, gy));
             });
             if s.mode.get() == "instance" {
-                s.layout_dirty.set(true);
-                self.schedule_studio_layout_save();
-            } else {
-                self.studio_on_local_doc_edited(true);
-                if !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
-                    self.infra
-                        .studio_autosave_due_ms
-                        .store(now_ms() + 1200, Ordering::SeqCst);
+                if !s.layout_dirty.get() {
+                    s.layout_dirty.set(true);
                 }
+            } else if !s.draft_dirty.get() {
+                s.draft_dirty.set(true);
             }
         }
     }
@@ -555,16 +575,36 @@ impl Store {
         if let Some(d) = had
             && d.moved
         {
-            self.wf_studio.undo_epoch.update(|n| *n += 1);
+            let s = &self.wf_studio;
+            s.undo_epoch.update(|n| *n += 1);
+            if !d.is_pan && !d.node_id.is_empty() {
+                if s.mode.get() == "instance" {
+                    if !s.layout_dirty.get() {
+                        s.layout_dirty.set(true);
+                    }
+                    self.schedule_studio_layout_save();
+                } else {
+                    self.studio_on_local_doc_edited(true);
+                    if !s.current_tpl_builtin.get() && !s.current_tpl_id.get().is_empty() {
+                        self.infra
+                            .studio_autosave_due_ms
+                            .store(now_ms() + 1200, Ordering::SeqCst);
+                    }
+                }
+            }
         }
     }
 
     pub fn studio_focus_node_on_canvas(&self, id: &str) {
         let s = &self.wf_studio;
         if let Some(&(x, y)) = s.positions.get().get(id) {
-            let (px, py) = m::focus_pan(x, y, s.viewport_w.get(), s.viewport_h.get(), s.zoom.get());
-            s.pan_x.set(px);
-            s.pan_y.set(py);
+            let vp = s.viewport.get();
+            let (px, py) = m::focus_pan(x, y, s.viewport_w.get(), s.viewport_h.get(), vp.zoom);
+            s.viewport.set(StudioViewport {
+                pan_x: px,
+                pan_y: py,
+                zoom: vp.zoom,
+            });
         }
         self.studio_select_node_silent(id);
     }
@@ -578,9 +618,13 @@ impl Store {
         s.selected_edge.set(None);
         self.sync_selected_form();
         if let Some(&(x, y)) = s.positions.get().get(node_id) {
-            let (px, py) = m::focus_pan(x, y, s.viewport_w.get(), s.viewport_h.get(), s.zoom.get());
-            s.pan_x.set(px);
-            s.pan_y.set(py);
+            let vp = s.viewport.get();
+            let (px, py) = m::focus_pan(x, y, s.viewport_w.get(), s.viewport_h.get(), vp.zoom);
+            s.viewport.set(StudioViewport {
+                pan_x: px,
+                pan_y: py,
+                zoom: vp.zoom,
+            });
         }
     }
 }

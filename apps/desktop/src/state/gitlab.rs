@@ -182,7 +182,7 @@ impl Store {
         if !tid.trim().is_empty() {
             return Some(json!({ "taskId": tid }));
         }
-        let ledger_cwd = self.ledger.get().task.effective_cwd;
+        let ledger_cwd = self.ledger.get().task.effective_cwd.clone();
         if !ledger_cwd.trim().is_empty() {
             return Some(json!({ "cwd": ledger_cwd }));
         }

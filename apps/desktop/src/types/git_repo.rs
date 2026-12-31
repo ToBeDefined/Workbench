@@ -1,0 +1,186 @@
+use super::null_to_default as nd;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffFile {
+    #[serde(default, deserialize_with = "nd")]
+    pub path: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub old_path: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub status: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub old_content: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub new_content: String,
+    #[serde(default)]
+    pub additions: i64,
+    #[serde(default)]
+    pub deletions: i64,
+    #[serde(default)]
+    pub staged: bool,
+    #[serde(default)]
+    pub unstaged: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffSummary {
+    #[serde(default)]
+    pub additions: i64,
+    #[serde(default)]
+    pub deletions: i64,
+    #[serde(default)]
+    pub files: i64,
+    #[serde(default)]
+    pub is_git_repo: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub cwd: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffResponse {
+    #[serde(default)]
+    pub files: Vec<DiffFile>,
+    #[serde(default, deserialize_with = "nd")]
+    pub patch: String,
+    #[serde(default)]
+    pub summary: DiffSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoEntry {
+    #[serde(default, deserialize_with = "nd")]
+    pub name: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub path: String,
+    #[serde(default)]
+    pub is_dir: bool,
+    #[serde(default)]
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoTree {
+    #[serde(default, deserialize_with = "nd")]
+    pub cwd: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub subdir: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub entries: Vec<RepoEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoFile {
+    #[serde(default, deserialize_with = "nd")]
+    pub path: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub content: String,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub total_bytes: i64,
+    #[serde(default)]
+    pub lines: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MRItem {
+    #[serde(default)]
+    pub iid: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub title: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub state: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub source_branch: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub target_branch: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub web_url: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub author: String,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MRListResponse {
+    #[serde(default, alias = "items")]
+    pub mrs: Vec<MRItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLabProject {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub name: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub path_with_namespace: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub web_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLabProjectsResponse {
+    #[serde(default)]
+    pub projects: Vec<GitLabProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLabConfig {
+    #[serde(default, deserialize_with = "nd")]
+    pub base_url: String,
+    #[serde(default)]
+    pub has_token: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub token_source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoBranchInfo {
+    #[serde(default)]
+    pub is_git_repo: bool,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub detached: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub default_target_branch: String,
+    #[serde(default)]
+    pub dirty_count: i64,
+    #[serde(default)]
+    pub staged_count: i64,
+    #[serde(default)]
+    pub unstaged_count: i64,
+    #[serde(default)]
+    pub ahead: i64,
+    #[serde(default)]
+    pub behind: i64,
+    #[serde(default)]
+    pub remote_name: Option<String>,
+    #[serde(default)]
+    pub remote_url: Option<String>,
+    #[serde(default, deserialize_with = "nd")]
+    pub provider: String,
+    #[serde(default)]
+    pub repo_slug: Option<String>,
+    #[serde(default)]
+    pub suggested_branch: Option<String>,
+}

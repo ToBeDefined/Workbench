@@ -246,6 +246,22 @@ pub(super) fn reject_remote_workflow_mutate_overrides(
     Ok(())
 }
 
+pub(super) fn reject_remote_pool_reset_cmd(
+    auth: &ConnAuth,
+    reset_cmd: Option<&str>,
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    if reset_cmd.map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        return Err(RpcError::forbidden(
+            "custom pool resetCmd is not allowed on remote sessions (requires local UDS auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    Ok(())
+}
+
 pub(super) fn check_remote_verify_commands(
     auth: &ConnAuth,
     commands: &[String],

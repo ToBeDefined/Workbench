@@ -177,12 +177,13 @@ impl Store {
 
     pub(super) fn build_studio_layout_value(&self) -> Value {
         let s = &self.wf_studio;
+        let vp = s.viewport.get();
         m::layout_value(
             &s.positions.get(),
             &s.nodes.get(),
-            s.pan_x.get(),
-            s.pan_y.get(),
-            s.zoom.get(),
+            vp.pan_x,
+            vp.pan_y,
+            vp.zoom,
         )
     }
 

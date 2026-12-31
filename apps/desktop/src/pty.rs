@@ -3,8 +3,9 @@ use std::io;
 use std::os::raw::c_int;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::mpsc;
 
 pub const MIN_PTY_COLS: u16 = 20;
 pub const MIN_PTY_ROWS: u16 = 4;
@@ -15,6 +16,12 @@ pub enum PtyExitStatus {
     Signaled(i32),
     Stopped,
     IoError(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PtyEvent {
+    Output(Vec<u8>),
+    Exited(PtyExitStatus),
 }
 
 impl PtyExitStatus {
@@ -38,16 +45,63 @@ pub fn clamp_pty_size(cols: u16, rows: u16) -> (u16, u16) {
 
 pub struct PtySession {
     master: Arc<Mutex<c_int>>,
+    wake_write: Mutex<c_int>,
     child: libc::pid_t,
     closed: Arc<AtomicBool>,
-    reaped: Arc<AtomicBool>,
     last_size: Mutex<(u16, u16)>,
     exit_status: Arc<Mutex<Option<PtyExitStatus>>>,
-    rx: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,
+    rx: Mutex<Option<mpsc::UnboundedReceiver<PtyEvent>>>,
 }
 
 unsafe impl Send for PtySession {}
 unsafe impl Sync for PtySession {}
+
+fn set_fd_nonblock_and_cloexec(fd: c_int) -> io::Result<()> {
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL, 0);
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let fd_flags = libc::fcntl(fd, libc::F_GETFD, 0);
+        if fd_flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::fcntl(fd, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+fn create_wake_pipe() -> io::Result<(c_int, c_int)> {
+    let mut fds: [c_int; 2] = [-1, -1];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if let Err(err) =
+        set_fd_nonblock_and_cloexec(fds[0]).and_then(|()| set_fd_nonblock_and_cloexec(fds[1]))
+    {
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+        return Err(err);
+    }
+    Ok((fds[0], fds[1]))
+}
+
+fn exit_status_from_wait(status: c_int) -> PtyExitStatus {
+    if libc::WIFEXITED(status) {
+        return PtyExitStatus::Exited(libc::WEXITSTATUS(status));
+    }
+    if libc::WIFSIGNALED(status) {
+        return PtyExitStatus::Signaled(libc::WTERMSIG(status));
+    }
+    PtyExitStatus::Exited(0)
+}
 
 fn reap_child(pid: libc::pid_t, reaped: &AtomicBool, max_wait_ms: u64) -> Option<PtyExitStatus> {
     if reaped.load(Ordering::SeqCst) {
@@ -59,15 +113,12 @@ fn reap_child(pid: libc::pid_t, reaped: &AtomicBool, max_wait_ms: u64) -> Option
         let res = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
         if res == pid {
             reaped.store(true, Ordering::SeqCst);
-            if libc::WIFEXITED(status) {
-                return Some(PtyExitStatus::Exited(libc::WEXITSTATUS(status)));
-            }
-            if libc::WIFSIGNALED(status) {
-                return Some(PtyExitStatus::Signaled(libc::WTERMSIG(status)));
-            }
-            return Some(PtyExitStatus::Exited(0));
+            return Some(exit_status_from_wait(status));
         }
         if res < 0 {
+            if io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
             reaped.store(true, Ordering::SeqCst);
             return None;
         }
@@ -76,6 +127,27 @@ fn reap_child(pid: libc::pid_t, reaped: &AtomicBool, max_wait_ms: u64) -> Option
         }
     }
     None
+}
+
+fn reap_child_blocking(pid: libc::pid_t, reaped: &AtomicBool) -> Option<PtyExitStatus> {
+    if reaped.load(Ordering::SeqCst) {
+        return None;
+    }
+    loop {
+        let mut status: c_int = 0;
+        let res = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if res == pid {
+            reaped.store(true, Ordering::SeqCst);
+            return Some(exit_status_from_wait(status));
+        }
+        if res < 0 {
+            if io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            reaped.store(true, Ordering::SeqCst);
+            return None;
+        }
+    }
 }
 
 impl PtySession {
@@ -114,6 +186,7 @@ impl PtySession {
                 "working directory contains interior NUL byte",
             )
         })?;
+        let (wake_read, wake_write) = create_wake_pipe()?;
 
         unsafe {
             #[cfg(target_os = "macos")]
@@ -127,9 +200,14 @@ impl PtySession {
                 winp,
             );
             if pid < 0 {
-                return Err(io::Error::last_os_error());
+                let err = io::Error::last_os_error();
+                libc::close(wake_read);
+                libc::close(wake_write);
+                return Err(err);
             }
             if pid == 0 {
+                libc::close(wake_read);
+                libc::close(wake_write);
                 libc::chdir(cwd_c.as_ptr());
                 let term = CString::new("TERM=xterm-256color").unwrap();
                 let color = CString::new("COLORTERM=truecolor").unwrap();
@@ -146,10 +224,9 @@ impl PtySession {
                 libc::_exit(127);
             }
 
-            let flags = libc::fcntl(master, libc::F_GETFL, 0);
-            libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
+            let _ = set_fd_nonblock_and_cloexec(master);
 
-            let (tx, rx) = mpsc::channel::<Vec<u8>>();
+            let (tx, rx) = mpsc::unbounded_channel::<PtyEvent>();
             let master_arc = Arc::new(Mutex::new(master));
             let closed = Arc::new(AtomicBool::new(false));
             let reaped = Arc::new(AtomicBool::new(false));
@@ -160,35 +237,108 @@ impl PtySession {
             let reader_reaped = Arc::clone(&reaped);
             let reader_exit = Arc::clone(&exit_status);
 
-            std::thread::Builder::new()
+            let spawn_res = std::thread::Builder::new()
                 .name("workstation-pty-reader".into())
                 .spawn(move || {
                     let mut buf = [0u8; 16384];
                     let mut read_err_msg: Option<String> = None;
-                    while !reader_closed.load(Ordering::SeqCst) {
-                        let n = libc::read(master, buf.as_mut_ptr().cast(), buf.len());
-                        if n > 0 {
-                            if tx.send(buf[..n as usize].to_vec()).is_err() {
-                                break;
-                            }
-                        } else if n == 0 {
-                            break;
-                        } else {
+                    let mut fds = [
+                        libc::pollfd {
+                            fd: master,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        },
+                        libc::pollfd {
+                            fd: wake_read,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        },
+                    ];
+
+                    'read_loop: while !reader_closed.load(Ordering::SeqCst) {
+                        fds[0].revents = 0;
+                        fds[1].revents = 0;
+                        let poll_res = libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1);
+                        if poll_res < 0 {
                             let err = io::Error::last_os_error();
-                            let raw = err.raw_os_error();
-                            if raw == Some(libc::EAGAIN) || raw == Some(libc::EWOULDBLOCK) {
-                                std::thread::sleep(Duration::from_millis(20));
+                            if err.raw_os_error() == Some(libc::EINTR) {
                                 continue;
                             }
-                            if raw != Some(libc::EIO) && raw != Some(libc::EBADF) {
-                                read_err_msg = Some(err.to_string());
-                            }
+                            read_err_msg = Some(err.to_string());
                             break;
+                        }
+
+                        if reader_closed.load(Ordering::SeqCst)
+                            || (fds[1].revents
+                                & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL))
+                                != 0
+                        {
+                            break;
+                        }
+
+                        let master_revents = fds[0].revents;
+                        let master_hangup = (master_revents
+                            & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL))
+                            != 0;
+                        if (master_revents & libc::POLLIN) != 0 || master_hangup {
+                            loop {
+                                if reader_closed.load(Ordering::SeqCst) {
+                                    break 'read_loop;
+                                }
+                                let n = libc::read(master, buf.as_mut_ptr().cast(), buf.len());
+                                if n > 0 {
+                                    if tx
+                                        .send(PtyEvent::Output(buf[..n as usize].to_vec()))
+                                        .is_err()
+                                    {
+                                        break 'read_loop;
+                                    }
+                                } else if n == 0 {
+                                    break 'read_loop;
+                                } else {
+                                    let err = io::Error::last_os_error();
+                                    let raw = err.raw_os_error();
+                                    if raw == Some(libc::EINTR) {
+                                        continue;
+                                    }
+                                    if raw == Some(libc::EAGAIN) || raw == Some(libc::EWOULDBLOCK) {
+                                        if master_hangup {
+                                            break 'read_loop;
+                                        }
+                                        break;
+                                    }
+                                    if raw != Some(libc::EIO) && raw != Some(libc::EBADF) {
+                                        read_err_msg = Some(err.to_string());
+                                    }
+                                    break 'read_loop;
+                                }
+                            }
                         }
                     }
 
-                    let reaped_status = reap_child(pid, &reader_reaped, 200);
                     {
+                        let mut fd = reader_master.lock().unwrap();
+                        if *fd >= 0 {
+                            libc::close(*fd);
+                            *fd = -1;
+                        }
+                    }
+
+                    let mut reaped_status = reap_child(pid, &reader_reaped, 200);
+                    if !reader_reaped.load(Ordering::SeqCst) {
+                        if !reader_closed.load(Ordering::SeqCst) {
+                            libc::kill(pid, libc::SIGHUP);
+                            reaped_status =
+                                reaped_status.or_else(|| reap_child(pid, &reader_reaped, 100));
+                        }
+                        if !reader_reaped.load(Ordering::SeqCst) {
+                            libc::kill(pid, libc::SIGKILL);
+                            reaped_status =
+                                reaped_status.or_else(|| reap_child_blocking(pid, &reader_reaped));
+                        }
+                    }
+
+                    let final_status = {
                         let mut slot = reader_exit.lock().unwrap();
                         if slot.is_none() {
                             *slot = reaped_status.or_else(|| {
@@ -197,30 +347,41 @@ impl PtySession {
                                     .or(Some(PtyExitStatus::Exited(0)))
                             });
                         }
-                    }
+                        slot.clone().unwrap_or(PtyExitStatus::Exited(0))
+                    };
+
                     reader_closed.store(true, Ordering::SeqCst);
-                    let mut fd = reader_master.lock().unwrap();
-                    if *fd >= 0 {
-                        libc::close(*fd);
-                        *fd = -1;
-                    }
-                })
-                .ok();
+                    let _ = tx.send(PtyEvent::Exited(final_status));
+                    libc::close(wake_read);
+                });
+
+            if let Err(err) = spawn_res {
+                libc::close(master);
+                libc::close(wake_read);
+                libc::close(wake_write);
+                libc::kill(pid, libc::SIGKILL);
+                let _ = reap_child_blocking(pid, &reaped);
+                return Err(err);
+            }
 
             Ok(Arc::new(Self {
                 master: master_arc,
+                wake_write: Mutex::new(wake_write),
                 child: pid,
                 closed,
-                reaped,
                 last_size: Mutex::new((init_cols, init_rows)),
                 exit_status,
-                rx: Arc::new(Mutex::new(rx)),
+                rx: Mutex::new(Some(rx)),
             }))
         }
     }
 
     pub fn write(&self, bytes: &[u8]) {
-        let fd = *self.master.lock().unwrap();
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        let guard = self.master.lock().unwrap();
+        let fd = *guard;
         if fd < 0 {
             return;
         }
@@ -237,7 +398,7 @@ impl PtySession {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> bool {
-        if cols == 0 || rows == 0 {
+        if cols == 0 || rows == 0 || self.closed.load(Ordering::SeqCst) {
             return false;
         }
         let next = clamp_pty_size(cols, rows);
@@ -248,7 +409,8 @@ impl PtySession {
             }
             *last = next;
         }
-        let fd = *self.master.lock().unwrap();
+        let guard = self.master.lock().unwrap();
+        let fd = *guard;
         if fd < 0 {
             return false;
         }
@@ -268,16 +430,32 @@ impl PtySession {
         *self.last_size.lock().unwrap()
     }
 
+    pub fn child_pid(&self) -> libc::pid_t {
+        self.child
+    }
+
     pub fn exit_status(&self) -> Option<PtyExitStatus> {
         self.exit_status.lock().unwrap().clone()
     }
 
+    pub fn take_event_rx(&self) -> Option<mpsc::UnboundedReceiver<PtyEvent>> {
+        self.rx.lock().unwrap().take()
+    }
+
     pub fn drain_output(&self, max_chunks: usize) -> Vec<u8> {
-        let rx = self.rx.lock().unwrap();
+        let mut guard = self.rx.lock().unwrap();
+        let Some(rx) = guard.as_mut() else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
-        for _ in 0..max_chunks {
+        let mut chunks = 0usize;
+        while chunks < max_chunks {
             match rx.try_recv() {
-                Ok(chunk) => out.extend_from_slice(&chunk),
+                Ok(PtyEvent::Output(chunk)) => {
+                    out.extend_from_slice(&chunk);
+                    chunks += 1;
+                }
+                Ok(PtyEvent::Exited(_)) => {}
                 Err(_) => break,
             }
         }
@@ -300,14 +478,13 @@ impl PtySession {
             unsafe {
                 libc::kill(self.child, libc::SIGHUP);
             }
-            let _ = reap_child(self.child, &self.reaped, 50);
-        }
-        let mut fd = self.master.lock().unwrap();
-        if *fd >= 0 {
-            unsafe {
-                libc::close(*fd);
+            let wake_fd = *self.wake_write.lock().unwrap();
+            if wake_fd >= 0 {
+                let byte = [1u8; 1];
+                unsafe {
+                    let _ = libc::write(wake_fd, byte.as_ptr().cast(), byte.len());
+                }
             }
-            *fd = -1;
         }
     }
 }
@@ -315,5 +492,12 @@ impl PtySession {
 impl Drop for PtySession {
     fn drop(&mut self) {
         self.stop();
+        let mut wake_fd = self.wake_write.lock().unwrap();
+        if *wake_fd >= 0 {
+            unsafe {
+                libc::close(*wake_fd);
+            }
+            *wake_fd = -1;
+        }
     }
 }

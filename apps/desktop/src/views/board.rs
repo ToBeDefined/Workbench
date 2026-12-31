@@ -133,7 +133,7 @@ fn attention_section(st: Store) -> AnyElement {
                         ),
                 )
                 .child(each(
-                    move || st_list.overview.get().attention.items,
+                    move || st_list.overview.get().attention.items.clone(),
                     |a: &AttentionItem| a.id.clone(),
                     {
                         let st_row = st.clone();
@@ -336,8 +336,9 @@ fn filter_board_tasks(st: &Store) -> Vec<TaskSummary> {
     st.overview
         .get()
         .missions
-        .into_iter()
+        .iter()
         .filter(|m| crate::types::task_matches_filter(&m.status, &f))
+        .cloned()
         .collect()
 }
 

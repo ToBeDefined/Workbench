@@ -15,7 +15,7 @@ pub use capabilities::{
 };
 pub use diff_review::{
     add_review_comment, clear_review_comments, format_diff_summary, format_review_comments_prompt,
-    prepare_review_submission, remove_review_comment, sort_diff_items_and_select,
+    null_to_default, prepare_review_submission, remove_review_comment, sort_diff_items_and_select,
     DiffReviewComment, PreparedReviewSubmission,
 };
 pub use gates::{
@@ -42,7 +42,8 @@ pub use studio_bridge::{
     to_domain_node, StudioNodeSpec,
 };
 pub use task_state::{
-    select_auto_task, select_first_pending_gate_task, should_clear_stream, TaskCandidate,
+    is_terminal_task_status, select_auto_task, select_first_pending_gate_task, should_clear_stream,
+    task_matches_filter, TaskCandidate,
 };
 pub use vm::{
     diff_summary_and_lines, summary_lines_from_diff_value, to_view_model, BannerVm, StudioViewModel,

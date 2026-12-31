@@ -2760,3 +2760,256 @@ async fn remote_workspace_root_confinement_blocks_poisoning_and_all_bypass_handl
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_doctor_and_mobile_devices_redact_host_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let secret_user_dir = tmp.path().join("secret-user-home");
+    std::fs::create_dir_all(&secret_user_dir).unwrap();
+
+    let fake_omp = secret_user_dir.join("omp");
+    let fake_baguette = secret_user_dir.join("baguette");
+    let fake_xcrun = secret_user_dir.join("xcrun");
+    let fake_adb = secret_user_dir.join("adb");
+    for bin in [&fake_omp, &fake_baguette, &fake_xcrun, &fake_adb] {
+        std::fs::write(bin, "#!/bin/sh\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    let sock = std::env::temp_dir().join(format!("ws-redact-paths-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let handle = start_server(ServerConfig {
+        home: secret_user_dir.join("ws-home"),
+        socket_path: sock.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        omp_bin: Some(fake_omp.to_string_lossy().into_owned()),
+        baguette_bin: Some(fake_baguette.to_string_lossy().into_owned()),
+        xcrun_bin: Some(fake_xcrun.to_string_lossy().into_owned()),
+        adb_bin: Some(fake_adb.to_string_lossy().into_owned()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let addr = handle.local_addr.lock().unwrap().unwrap();
+    let ws_url = format!("ws://{}", addr);
+    let local = RpcPipe::connect(&sock).await.unwrap();
+
+    // Local UDS (auth.full == true) keeps full host paths in doctor and mobile.devices
+    let local_doctor = local.request("doctor", json!({}), 5_000).await.unwrap();
+    let local_checks = local_doctor["checks"].as_array().unwrap();
+    let local_omp_check = local_checks
+        .iter()
+        .find(|c| c["name"] == "omp_binary")
+        .unwrap();
+    let local_sock_check = local_checks.iter().find(|c| c["name"] == "socket").unwrap();
+    assert_eq!(local_omp_check["ok"], true);
+    assert_eq!(
+        local_omp_check["path"].as_str(),
+        Some(fake_omp.to_string_lossy().as_ref())
+    );
+    assert_eq!(local_sock_check["ok"], true);
+    assert_eq!(
+        local_sock_check["path"].as_str(),
+        Some(sock.to_string_lossy().as_ref())
+    );
+
+    let local_mobile = local
+        .request("mobile.devices", json!({ "platform": "ios" }), 5_000)
+        .await
+        .unwrap();
+    assert!(local_mobile["devices"].is_array());
+    assert_eq!(
+        local_mobile["tools"]["baguette"].as_str(),
+        Some(fake_baguette.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        local_mobile["tools"]["xcrun"].as_str(),
+        Some(fake_xcrun.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        local_mobile["tools"]["adb"].as_str(),
+        Some(fake_adb.to_string_lossy().as_ref())
+    );
+    assert!(local_mobile["tools"]["emulator"].is_string());
+
+    // Mint a remote token with local:read + evidence:read (auth.full == false)
+    let sk = SigningKey::from_bytes(&[23u8; 32]);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+    let tok = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "remote-observer",
+                "scopes": ["local:read", "evidence:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    let expected_htu = format!("http://{}/", addr);
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "login", "method": "auth.login",
+            "params": {
+                "token": tok,
+                "dpop": make_dpop(&sk, "WS", &expected_htu, "jti_redact_paths_1"),
+                "htu": expected_htu
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
+
+    // Remote doctor must keep check names & ok flags, but omit all path fields
+    ws.send(WsMsg::Text(
+        json!({ "id": "doc-1", "method": "doctor", "params": {} })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let remote_doctor = recv_ws(&mut ws).await;
+    assert_eq!(remote_doctor["result"]["ok"], local_doctor["ok"]);
+    let remote_checks = remote_doctor["result"]["checks"].as_array().unwrap();
+    assert_eq!(remote_checks.len(), local_checks.len());
+    for (rc, lc) in remote_checks.iter().zip(local_checks.iter()) {
+        assert_eq!(rc["name"], lc["name"]);
+        assert_eq!(rc["ok"], lc["ok"]);
+        assert!(
+            rc.get("path").is_none(),
+            "remote doctor check must omit path: {}",
+            rc
+        );
+    }
+    let remote_doctor_raw = remote_doctor.to_string();
+    assert!(
+        !remote_doctor_raw.contains("secret-user-home"),
+        "remote doctor must not leak host paths: {}",
+        remote_doctor_raw
+    );
+    assert!(
+        !remote_doctor_raw.contains(&sock.to_string_lossy().to_string()),
+        "remote doctor must not leak socket path: {}",
+        remote_doctor_raw
+    );
+
+    // Remote mobile.devices must return devices array but omit tools paths
+    ws.send(WsMsg::Text(
+        json!({ "id": "mob-1", "method": "mobile.devices", "params": { "platform": "ios" } })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let remote_mobile = recv_ws(&mut ws).await;
+    assert!(remote_mobile["result"]["devices"].is_array());
+    assert!(
+        remote_mobile["result"].get("tools").is_none(),
+        "remote mobile.devices must omit tools paths: {}",
+        remote_mobile
+    );
+    let remote_mobile_raw = remote_mobile.to_string();
+    assert!(
+        !remote_mobile_raw.contains("secret-user-home"),
+        "remote mobile.devices must not leak host binary paths: {}",
+        remote_mobile_raw
+    );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&sock);
+
+    // Also verify remote doctor does not leak missing omp_bin path when omp resolution fails
+    let missing_omp = secret_user_dir.join("missing-omp-binary");
+    let sock2 = std::env::temp_dir().join(format!(
+        "ws-redact-paths-missing-{}.sock",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&sock2);
+    let handle2 = start_server(ServerConfig {
+        home: secret_user_dir.join("ws-home-2"),
+        socket_path: sock2.clone(),
+        wss_bind: Some("127.0.0.1:0".into()),
+        wss_plain_loopback: true,
+        omp_bin: Some(missing_omp.to_string_lossy().into_owned()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let addr2 = handle2.local_addr.lock().unwrap().unwrap();
+    let ws_url2 = format!("ws://{}", addr2);
+    let local2 = RpcPipe::connect(&sock2).await.unwrap();
+    let tok2 = local2
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "remote-observer-2",
+                "scopes": ["local:read"],
+                "ttlMs": 600_000,
+                "jwk": jwk
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (mut ws2, _) = tokio_tungstenite::connect_async(&ws_url2).await.unwrap();
+    let expected_htu2 = format!("http://{}/", addr2);
+    ws2.send(WsMsg::Text(
+        json!({
+            "id": "login2", "method": "auth.login",
+            "params": {
+                "token": tok2,
+                "dpop": make_dpop(&sk, "WS", &expected_htu2, "jti_redact_paths_2"),
+                "htu": expected_htu2
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(recv_ws(&mut ws2).await["result"]["ok"], true);
+
+    ws2.send(WsMsg::Text(
+        json!({ "id": "doc-missing", "method": "doctor", "params": {} })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let remote_missing_doc = recv_ws(&mut ws2).await;
+    assert_eq!(remote_missing_doc["result"]["ok"], false);
+    let checks2 = remote_missing_doc["result"]["checks"].as_array().unwrap();
+    let omp_check2 = checks2.iter().find(|c| c["name"] == "omp_binary").unwrap();
+    assert_eq!(omp_check2["ok"], false);
+    assert!(omp_check2.get("path").is_none());
+    let raw2 = remote_missing_doc.to_string();
+    assert!(
+        !raw2.contains("secret-user-home") && !raw2.contains("missing-omp-binary"),
+        "remote doctor must not leak missing omp_bin path: {}",
+        raw2
+    );
+
+    handle2.shutdown().await;
+    let _ = std::fs::remove_file(&sock2);
+}
