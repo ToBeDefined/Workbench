@@ -81,7 +81,5 @@ pub(super) fn runtime_row_from_wf_node(n: &WorkflowNode) -> StudioRuntimeRow {
 }
 
 pub(super) fn wf_nodes_to_studio_nodes(wn: &[WorkflowNode]) -> Vec<m::StudioNodeSpec> {
-    wn.iter()
-        .map(m::StudioNodeSpec::from_workflow_node)
-        .collect()
+    wn.iter().map(m::studio_node_from_workflow_node).collect()
 }

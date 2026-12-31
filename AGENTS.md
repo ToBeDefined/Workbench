@@ -57,7 +57,7 @@ Run these before committing or opening a pull request:
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
-make preflight      # Fast local preflight (fmt-check, architecture guards, platform-independent crate tests)
+make preflight      # Fast local preflight (fmt-check, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -94,7 +94,10 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 cargo fetch --manifest-path native/Cargo.toml --locked
 cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-# 2. Fast pre-flight checks (matches Linux preflight job)
+# 2. Fast pre-flight checks (matches Linux preflight job: fmt-check, architecture guards,
+#    clippy --all-targets --locked -D warnings on native/ workspace + workstation-desktop-core
+#    + workstation-ui-kit, cargo test --locked across the 7 non-server native crates
+#    + workstation-desktop-core + workstation-ui-kit, and workstation-server check + gitops unit tests)
 make preflight
 
 # 3. Full headless offline CI verification (stages 1-8: architecture guards,

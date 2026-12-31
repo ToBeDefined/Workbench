@@ -121,6 +121,34 @@ APP_DIR="$REPO/dist/desktop/Workstation.app"
 codesign --verify --verbose=1 "$APP_DIR"
 bash "$REPO/scripts/desktop-purity-check.sh" binary "$APP_DIR/Contents/MacOS/Workstation"
 
+EXPECTED_DESKTOP_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO/apps/desktop/Cargo.toml" <<'PY'
+import pathlib, sys, tomllib
+data = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(data["package"]["version"])
+PY
+)"
+PLIST_SHORT_VERSION="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$APP_DIR/Contents/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    plist = plistlib.load(f)
+assert plist.get("CFBundleVersion"), "CFBundleVersion must be non-empty"
+print(plist.get("CFBundleShortVersionString", ""))
+PY
+)"
+if [ "$PLIST_SHORT_VERSION" != "$EXPECTED_DESKTOP_VERSION" ]; then
+  echo "FAIL: Info.plist CFBundleShortVersionString ('$PLIST_SHORT_VERSION') != apps/desktop/Cargo.toml ('$EXPECTED_DESKTOP_VERSION')" >&2
+  exit 1
+fi
+VERSION_OUT="$("$APP_DIR/Contents/MacOS/Workstation" --version)"
+echo "  .app --version output: $VERSION_OUT"
+case "$VERSION_OUT" in
+  "workstation-desktop $EXPECTED_DESKTOP_VERSION "*) ;;
+  *)
+    echo "FAIL: .app --version output ('$VERSION_OUT') does not match expected version '$EXPECTED_DESKTOP_VERSION'" >&2
+    exit 1
+    ;;
+esac
+
 SOCK="$TMP/workstation.sock"
 mkdir -p "$TMP/home"
 "$BINS/workstation-server" serve --home "$TMP/home" --socket "$SOCK" > "$TMP/server.stdout" 2> "$TMP/server.stderr" &

@@ -44,6 +44,8 @@ pub struct ServerConfig {
     pub public_base_url: Option<String>,
     pub totp_secret_hex: Option<String>,
     pub allowed_workspace_roots: Vec<PathBuf>,
+    pub git_allow_hooks: bool,
+    pub git_allow_custom_ssh_command: bool,
 }
 
 impl Default for ServerConfig {
@@ -63,6 +65,8 @@ impl Default for ServerConfig {
             public_base_url: None,
             totp_secret_hex: None,
             allowed_workspace_roots: Vec::new(),
+            git_allow_hooks: false,
+            git_allow_custom_ssh_command: false,
         }
     }
 }

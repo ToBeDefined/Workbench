@@ -476,4 +476,128 @@ mod tests {
         assert!(!st.step_up_busy);
         assert_eq!(st.step_up_error, "当前无活动连接");
     }
+
+    #[test]
+    fn resolve_without_transport_clears_busy_gate_and_emits_no_effects() {
+        let mut st = GateState {
+            busy_gate: "g_old".into(),
+            ..Default::default()
+        };
+        let fx = reduce_gate(
+            &mut st,
+            GateEvent::Intent(GateIntent::Resolve {
+                gate_id: "g1".into(),
+                choice: "approve".into(),
+                digest: String::new(),
+                revision: 1,
+                note: String::new(),
+                has_transport: false,
+            }),
+        );
+        assert!(fx.is_empty());
+        assert!(st.busy_gate.is_empty());
+    }
+
+    #[test]
+    fn resolve_non_step_up_rpc_and_task_errors_emit_bad_notices() {
+        let mut st = GateState {
+            busy_gate: "g2".into(),
+            ..Default::default()
+        };
+        let fx_rpc = reduce_gate(
+            &mut st,
+            GateEvent::ResolveFinished {
+                gate_id: "g2".into(),
+                choice: "reject".into(),
+                digest: String::new(),
+                revision: 1,
+                note: None,
+                success_notice: String::new(),
+                result: Err(GateResolveError::Rpc {
+                    code: "CONFLICT".into(),
+                    message: "stale revision".into(),
+                    display: "stale revision".into(),
+                }),
+            },
+        );
+        assert!(st.busy_gate.is_empty());
+        assert!(!st.step_up_open);
+        assert_eq!(
+            fx_rpc,
+            vec![GateEffect::SetNotice {
+                message: "门禁裁决失败: stale revision".into(),
+                tone: GateNoticeTone::Bad,
+            }]
+        );
+
+        st.busy_gate = "g3".into();
+        let fx_task = reduce_gate(
+            &mut st,
+            GateEvent::ResolveFinished {
+                gate_id: "g3".into(),
+                choice: "approve".into(),
+                digest: String::new(),
+                revision: 2,
+                note: None,
+                success_notice: String::new(),
+                result: Err(GateResolveError::Task("join cancelled".into())),
+            },
+        );
+        assert!(st.busy_gate.is_empty());
+        assert_eq!(
+            fx_task,
+            vec![GateEffect::SetNotice {
+                message: "门禁任务异常: join cancelled".into(),
+                tone: GateNoticeTone::Bad,
+            }]
+        );
+    }
+
+    #[test]
+    fn step_up_busy_guard_errors_and_dismiss_behavior() {
+        let mut st = GateState {
+            step_up_open: true,
+            step_up_busy: true,
+            step_up_code: "123456".into(),
+            ..Default::default()
+        };
+
+        // Busy guard ignores duplicate submit
+        let fx_busy = reduce_gate(
+            &mut st,
+            GateEvent::Intent(GateIntent::SubmitStepUp {
+                has_transport: true,
+            }),
+        );
+        assert!(fx_busy.is_empty());
+        assert!(st.step_up_busy);
+
+        // Step-up RPC error clears busy, keeps modal open, sets error
+        let fx_rpc_err = reduce_gate(
+            &mut st,
+            GateEvent::StepUpFinished(Err(GateStepUpError::Rpc("invalid totp".into()))),
+        );
+        assert!(fx_rpc_err.is_empty());
+        assert!(!st.step_up_busy);
+        assert!(st.step_up_open);
+        assert_eq!(
+            st.step_up_error,
+            "提权失败（TOTP 错误或服务器未配置密钥）: invalid totp"
+        );
+
+        // Step-up Task error clears busy, sets task error
+        st.step_up_busy = true;
+        let fx_task_err = reduce_gate(
+            &mut st,
+            GateEvent::StepUpFinished(Err(GateStepUpError::Task("worker crashed".into()))),
+        );
+        assert!(fx_task_err.is_empty());
+        assert!(!st.step_up_busy);
+        assert_eq!(st.step_up_error, "提权异常: worker crashed");
+
+        // DismissStepUp closes modal
+        let fx_dismiss = reduce_gate(&mut st, GateEvent::Intent(GateIntent::DismissStepUp));
+        assert!(fx_dismiss.is_empty());
+        assert!(!st.step_up_open);
+    }
 }

@@ -6,15 +6,37 @@ use serde_json::Value;
 pub(super) fn is_readable_setting_key(k: &str) -> bool {
     matches!(
         k,
-        "gitlab.baseUrl" | "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel"
+        "gitlab.baseUrl"
+            | "gitlab.projectId"
+            | "ui.defaultTab"
+            | "workflow.maxParallel"
+            | "git.allowHooks"
+            | "git.allowCustomSshCommand"
     )
 }
 
 pub(super) fn is_writable_setting_key(k: &str) -> bool {
     matches!(
         k,
-        "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel"
+        "gitlab.projectId"
+            | "ui.defaultTab"
+            | "workflow.maxParallel"
+            | "git.allowHooks"
+            | "git.allowCustomSshCommand"
     )
+}
+
+pub(super) fn check_writable_setting_key(auth: &ConnAuth, k: &str) -> RpcResult<()> {
+    if !is_writable_setting_key(k) {
+        return Err(RpcError::forbidden("setting key not in allowlist"));
+    }
+    if matches!(k, "git.allowHooks" | "git.allowCustomSshCommand") && !auth.full {
+        return Err(RpcError::forbidden(
+            "git trust settings can only be changed on local UDS (auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    Ok(())
 }
 
 pub(super) fn reject_remote_driver_overrides(
