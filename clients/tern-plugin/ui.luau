@@ -330,6 +330,22 @@ local function handleMrUiEvent(ui: any, ev: any): boolean
 	local key = tostring(ev.key or "")
 	local evName = tostring(ev.ev or "")
 
+	if key == "mr-refresh" and evName == "click" then
+		ui.send("mr-panel", "refresh", "")
+		return true
+	end
+
+	if key == "mr-open-browser" and evName == "click" then
+		ui.send("mr-panel", "open_browser", tostring(ev.value or ""))
+		return true
+	end
+
+	local projectId = string.match(key, "^mr%-project:(.+)$")
+	if projectId and evName == "click" then
+		ui.send("mr-panel", "select_project", projectId)
+		return true
+	end
+
 	if key == "mr-ci-toggle" and evName == "click" then
 		ui.send("mr-panel", "toggle_ci", "")
 		return true
