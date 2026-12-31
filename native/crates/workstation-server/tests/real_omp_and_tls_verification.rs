@@ -378,8 +378,9 @@ async fn real_wss_tls_encrypted_remote_with_dpop_and_scope() {
     }), 5_000).await.unwrap();
     let token = minted["token"].as_str().unwrap().to_string();
 
-    let proof = make_dpop(&sk, "WS", "/workstation", "jti_tls_login_1");
-    ws.send(WsMsg::Text(json!({ "id": "login", "method": "auth.login", "params": { "token": token, "dpop": proof, "htu": "/workstation" } }).to_string().into())).await.unwrap();
+    let expected_htu = format!("https://localhost:{}/workstation", addr.port());
+    let proof = make_dpop(&sk, "WS", &expected_htu, "jti_tls_login_1");
+    ws.send(WsMsg::Text(json!({ "id": "login", "method": "auth.login", "params": { "token": token, "dpop": proof, "htu": expected_htu } }).to_string().into())).await.unwrap();
     let lr = ws_recv_id(&mut ws, "login").await;
     assert_eq!(
         lr["result"]["ok"], true,
