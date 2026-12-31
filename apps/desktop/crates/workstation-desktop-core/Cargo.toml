@@ -1,0 +1,14 @@
+[package]
+name = "workstation-desktop-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "workstation_desktop_core"
+path = "src/lib.rs"
+
+[dependencies]
+workstation-domain = { path = "../../../../native/crates/workstation-domain" }
+workstation-protocol = { path = "../../../../native/crates/workstation-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

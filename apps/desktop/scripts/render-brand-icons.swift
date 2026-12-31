@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// Renders Workbench brand app icons (AppIcon.icns + AppIcon.png) with CoreGraphics.
+// Renders Workstation brand app icons (AppIcon.icns + AppIcon.png) with CoreGraphics.
 // Usage: swift apps/desktop/scripts/render-brand-icons.swift [out_dir]
 import CoreGraphics
 import Foundation
@@ -117,7 +117,7 @@ func writePNG(_ cg: CGImage, to url: URL) throws {
 }
 
 let fm = FileManager.default
-let iconsetURL = fm.temporaryDirectory.appendingPathComponent("Workbench-\(ProcessInfo.processInfo.processIdentifier).iconset", isDirectory: true)
+let iconsetURL = fm.temporaryDirectory.appendingPathComponent("Workstation-\(ProcessInfo.processInfo.processIdentifier).iconset", isDirectory: true)
 try? fm.removeItem(at: iconsetURL)
 try fm.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
 

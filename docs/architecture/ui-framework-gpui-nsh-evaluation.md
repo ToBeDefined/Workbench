@@ -1,7 +1,7 @@
 # GPUI 与 Native Shell（NSH）作为桌面 UI 的可行性评估（2026-12-30）
 
 > **评估对象**：Zed 的 **GPUI**（`zed-industries/gpui`，及 Longbridge 的组件体系 **GPUI Kit** / `gpui-component`）与 Longbridge 的 **Native Shell（NSH，`longbridge/nsh`）**。  
-> **对照基线**：当前正在运行的 **Rust `wb-server` + Go MyGo `v1.0.0-beta.18` 原生桌面 App（零 WebView）+ CrychicUI 局部组件 + Tern Luau 薄插件**。  
+> **对照基线**：当前正在运行的 **Rust `workstation-server` + Go MyGo `v1.0.0-beta.18` 原生桌面 App（零 WebView）+ CrychicUI 局部组件 + Tern Luau 薄插件**。  
 > **硬约束回顾**：不允许嵌入 WebView；Server 主力用 Rust、UI 负责调度与展示；快速迭代、便于调试、性能与流畅度兼顾；未来支持远程安全控制与大量可扩展面板。  
 > **方法说明**：除官方文档与 crates.io API 元数据外，本评估下载并检查了 `.crate` 包内的 `Cargo.toml` feature 定义与源码目录，**并在本机（Apple Silicon Mac，`rustc` 分别实测 `1.99.1` 与临时独立安装的 `1.101.0`）串行独占 CPU 实测了冷编译、增量编译和无窗口交互测试耗时**。所有探针目录与临时工具链在测量后已卸载清理，默认 Rust 工具链保持 `1.99.1` 未变，仓库生产代码零改动。
 
@@ -11,7 +11,7 @@
 
 1. **两者在技术上都可行的，而且都比 MyGo 多一项结构性优势：Rust 类型系统在编译期保证线程所有权与 `Send` 边界**，从机制上根除我们上一轮遇到的「后台 goroutine 直接改 UI Signal 导致跨线程数据竞争 panic」这一类问题（在 Go/MyGo 里编译器不拦，只能靠 `-race` 事后抓）。
 2. **但当前阶段不建议立刻把正在运行的主力桌面 App 推倒重写**。现在的 MyGo 方案在 `gui-bench` 的 Linux/Wayland 144Hz 实测里本身就有很高的帧率与很低的点击延迟（滚动/实时刷新 144fps 满帧、点击中位 5.4ms），我们近期的「丑」与「崩」主要是样式 Token 配置、组件组织与跨线程信号纪律问题，已经修掉并加了 `uivet` + `-race` 永久防线。立刻做第二次桌面壳替换成本高、风险大。
-3. **如果未来决定把桌面端也统一为纯 Rust（退役 Go `apps/desktop` 客户端层，`wb-server` 后端零改动继续复用）**：
+3. **如果未来决定把桌面端也统一为纯 Rust（退役 Go `apps/desktop` 客户端层，`workstation-server` 后端零改动继续复用）**：
    - **NSH（Native Shell）在理念上与「个人 Super-agent 工作台」最契合**，是我们最推荐的下一个 PoC 对象：原生平台视图与系统输入框/中文输入法/无障碍、细粒度 signal 静态低功耗、**保留状态的 TSX 热更新**、内置专业组件（`DiffView`/`TextView`/`Editor`/`Dock`/`Terminal` 均在 Apache-2.0 开源包 `nsh-base` 内），以及其它框架不具备的**运行时签名沙箱 UI 下发能力（天然支持 AI 动态生成界面）**。代价是它非常年轻（首个版本距今仅约 74 天，`0.11.1` 快速迭代期）且 Cargo feature 默认开启 QuickJS。
    - **GPUI + GPUI Kit 是桌面 GPU 自绘与编辑器级体验的最佳备选**：如果你在选型时把「桌面像素级一致视觉、极限自绘与高密度动画、代码/Diff 编辑器级专业交互」放在「原生输入框/移动跨端/TSX 热更」之前，GPUI + `gpui-kit` 更成熟可靠（已在商业产品 Longbridge Pro 与 Zed 系生态验证，组件有 1.x 版本号），但必须紧跟最新 Rust `stable` 工具链，且无头测试不做像素截图级视觉校验。
 
@@ -162,31 +162,31 @@ NSH 官方对比页和 `nsh-perf-bench`（另由 `gpui-starter` 2026-12 综述�
 
 ---
 
-## 6. 与 Workbench 现有架构的融合成本（重点：后端零改动）
+## 6. 与 Workstation 现有架构的融合成本（重点：后端零改动）
 
 我们的架构天然支持换 UI 壳而不动后端：
 
 ```
                 ┌──────────────────────────────────┐
-                │  Rust wb-server（常驻，完全不动） │
+                │  Rust workstation-server（常驻，完全不动） │
                 │  UDS JSON-RPC / WSS+TLS+DPoP     │
                 └───────┬──────────┬───────────────┘
                         │          │
         ┌───────────────┘          └────────────────┐
         ▼                                           ▼
  Tern Luau 薄插件                           原生桌面客户端（可替换）
- （经 wb-stdio-bridge）                     现状：Go MyGo apps/desktop
+ （经 workstation-stdio-bridge）                     现状：Go MyGo apps/desktop
                                           可替换为：Rust GPUI 或 Rust NSH crate
 ```
 
-- **后端 `native/crates/wb-server` 零改动**：继续通过现有 JSON-RPC 提供 `system.health`、`workbench.overview`、`workbench.mission`、`workbench.launch`、`prompt.submit`、`gate.resolve`（含 `actionDigest`/`expectedRevision`）、`context.events`（含刚加的 `tail`）、`context.preview`、`repo.diff`、`gitlab.*`、`mobile.*` 等全部 RPC。
-- **Tern 薄插件与 `wb-stdio-bridge` 完全不受影响**：Tern 插件走的是 Luau + `wb-stdio-bridge`，与桌面原生 App 是平级客户端。无论桌面换成 GPUI 还是 NSH，Tern 集成、`wb-omp` ACP 入口都照常工作。（至于「桌面壳直接嵌进 Tern 进程」：Tern 插件沙箱是 Luau，GPUI/NSH 原生二进制是独立进程，适合与 Tern 并存、互相同步状态，而不是变成 Tern 的进程内 Luau 插件。）
-- **语言栈统一红利（GPUI 与 NSH 共有）**：桌面客户端改 Rust 后，Go 语言可以从产品中完全退出——Server、桌面客户端、`wb` CLI、`wb-stdio-bridge` 全部是 Rust，Tern 插件为 Luau（Tern 沙箱要求）。如果再抽一个轻量 **`wb-proto` crate**（只放 serde RPC DTO 与请求/响应类型，不依赖 `rusqlite`/Server 引擎，从 `wb-server` 的 `types.rs` 把纯 DTO 分离出来，约半天工作量），Rust 客户端可以直接共享类型，消除目前 Go `internal/model/types.go` 手写对齐 JSON 的维护成本。
-- **远程安全客户端移植（两端都需重做，但难度低）**：目前 Go 端 `internal/rpc/wsclient.go` 的 WSS + TLS（自定义 CA / 严格系统根）+ Ed25519 DPoP 签名 `auth.login`、TOTP `auth.stepUp` 换 5 分钟提权 token 并重登，在 Rust 里用成熟 crates（`tokio` 或 GPUI 自带 executor + `tokio-tungstenite`/`tungstenite`、`ed25519-dalek`、`serde_json`、`base64`）约 300–500 行即可实现，而且服务端 `auth.rs` 本身就是 Rust（验签逻辑同语言，算法参数不易写错）。`wb-server` 服务端已有针对假 TLS + 真 DPoP 的 Rust 集成测试可复用做测试夹具。
+- **后端 `native/crates/workstation-server` 零改动**：继续通过现有 JSON-RPC 提供 `system.health`、`workstation.overview`、`workstation.mission`、`workstation.launch`、`prompt.submit`、`gate.resolve`（含 `actionDigest`/`expectedRevision`）、`context.events`（含刚加的 `tail`）、`context.preview`、`repo.diff`、`gitlab.*`、`mobile.*` 等全部 RPC。
+- **Tern 薄插件与 `workstation-stdio-bridge` 完全不受影响**：Tern 插件走的是 Luau + `workstation-stdio-bridge`，与桌面原生 App 是平级客户端。无论桌面换成 GPUI 还是 NSH，Tern 集成、`workstation-omp` ACP 入口都照常工作。（至于「桌面壳直接嵌进 Tern 进程」：Tern 插件沙箱是 Luau，GPUI/NSH 原生二进制是独立进程，适合与 Tern 并存、互相同步状态，而不是变成 Tern 的进程内 Luau 插件。）
+- **语言栈统一红利（GPUI 与 NSH 共有）**：桌面客户端改 Rust 后，Go 语言可以从产品中完全退出——Server、桌面客户端、`workstation` CLI、`workstation-stdio-bridge` 全部是 Rust，Tern 插件为 Luau（Tern 沙箱要求）。如果再抽一个轻量 **`workstation-proto` crate**（只放 serde RPC DTO 与请求/响应类型，不依赖 `rusqlite`/Server 引擎，从 `workstation-server` 的 `types.rs` 把纯 DTO 分离出来，约半天工作量），Rust 客户端可以直接共享类型，消除目前 Go `internal/model/types.go` 手写对齐 JSON 的维护成本。
+- **远程安全客户端移植（两端都需重做，但难度低）**：目前 Go 端 `internal/rpc/wsclient.go` 的 WSS + TLS（自定义 CA / 严格系统根）+ Ed25519 DPoP 签名 `auth.login`、TOTP `auth.stepUp` 换 5 分钟提权 token 并重登，在 Rust 里用成熟 crates（`tokio` 或 GPUI 自带 executor + `tokio-tungstenite`/`tungstenite`、`ed25519-dalek`、`serde_json`、`base64`）约 300–500 行即可实现，而且服务端 `auth.rs` 本身就是 Rust（验签逻辑同语言，算法参数不易写错）。`workstation-server` 服务端已有针对假 TLS + 真 DPoP 的 Rust 集成测试可复用做测试夹具。
 
 ---
 
-## 7. 详细对比矩阵（针对 Workbench 的需求权重）
+## 7. 详细对比矩阵（针对 Workstation 的需求权重）
 
 | 维度 | 当前 MyGo（Go + 原生 GPU 自绘） | GPUI 0.3 + GPUI Kit 1.2（Rust GPU 自绘） | NSH 纯 Rust（AppKit 原生视图） | NSH TSX / 混合模式 |
 |---|---|---|---|---|
@@ -221,7 +221,7 @@ NSH 官方对比页和 `nsh-perf-bench`（另由 `gpui-starter` 2026-12 综述�
    - 设想未来场景：Agent 在排查一个支付并发 bug 时，判断「光用文字描述不够直观」，于是**当场生成一个小型 UI 模块**——比如一个「并发时序回放对比面板」或一个「带 3 个关键参数滑块、由用户调整后一键回填给 Agent 的参数实验台」——打包成 `.nshpkg` 下发到工作台里运行。
    - 关键在于安全模型是内建的：`.nshpkg` 包经过签名验证、支持吊销列表，跑在**内存上限、调用时长上限、节点数上限受限的独立沙箱 VM**里，只能访问宿主明确授予的网络主机与系统能力；启动失败的包自动回滚。这正好符合我们「远程与安全第一」的硬约束——AI 生成的代码能在受控边界里跑界面，而不需要碰宿主文件系统或原生气筒。
    - 它还内置了面向模型编写的 `skills/` 与 `llms.txt`、从 Rust 函数签名自动生成 `.d.ts` 声明（TSX 与 Rust 接口类型不手写重复）——明显是按「AI 参与写 UI」的工作流设计的。GPUI 核心完全专注纯 Rust 编译期开发（`gpui-shell` 是可选 JS 扩展宿主，但不以签名沙箱下发为核心）。MyGo 同样没有这层内建下发沙箱。
-2. **GPUI 的强项则在于「像 Zed 一样精致统一的桌面专业工具」**：如果你的 Workbench 未来最看重「桌面端跟 IDE 一样硬核（内嵌类 Zed 代码编辑、复杂的 LSP 诊断悬浮/补全、自定义 shader 可视化、Dock 多窗口自由拼接），并且视觉在不同桌面系统上完全统一」，GPUI + GPUI Kit（特别是 `gpui-component` 的 `input/editor` 代码编辑器成熟度与 `dock`）更有长期打磨优势。它不适合在手机上跑原生 UI（iOS 支持官方标为实验性），而 NSH 天然把 iOS/Android 当一等公民——如果你未来想把「移动端查看/批准远程任务」的客户端也顺手纳入，NSH 一套模型覆盖桌面和手机的诱惑很大（当然移动端原生 App 也可继续走我们现有的 UDS/WSS RPC 协议）。
+2. **GPUI 的强项则在于「像 Zed 一样精致统一的桌面专业工具」**：如果你的 Workstation 未来最看重「桌面端跟 IDE 一样硬核（内嵌类 Zed 代码编辑、复杂的 LSP 诊断悬浮/补全、自定义 shader 可视化、Dock 多窗口自由拼接），并且视觉在不同桌面系统上完全统一」，GPUI + GPUI Kit（特别是 `gpui-component` 的 `input/editor` 代码编辑器成熟度与 `dock`）更有长期打磨优势。它不适合在手机上跑原生 UI（iOS 支持官方标为实验性），而 NSH 天然把 iOS/Android 当一等公民——如果你未来想把「移动端查看/批准远程任务」的客户端也顺手纳入，NSH 一套模型覆盖桌面和手机的诱惑很大（当然移动端原生 App 也可继续走我们现有的 UDS/WSS RPC 协议）。
 
 ---
 
@@ -231,12 +231,12 @@ NSH 官方对比页和 `nsh-perf-bench`（另由 `gpui-starter` 2026-12 综述�
 
 - **未来 1–2 个月主力桌面继续用已稳定的 MyGo App**（我们刚修好跨线程崩溃、补上 CrychicUI 组件与 magpie 曲线动效、建立 `uivet` + `go test -race` + 像素级动画测试与真实窗口浸泡验证）。它在基准测试中帧率与响应延迟都很优秀，且拥有四者中最省事的**离屏像素截图审查闭环**（改 UI 后 AI 可以直接看图迭代，对「你自己验收、不让用户参与」的目标极重要）。
 - **让未来换壳零负担的架构保险**：
-  1. 持续坚持 `wb-server` 只做纯 JSON-RPC/WSS 接口，不在 RPC payload 中泄漏任何 MyGo/Go 专属结构；
-  2. 抽取轻量 `wb-proto` Rust crate（或基于现有 `contracts/wb-server-schemas.json` JSON Schema 生成各语言客户端 DTO），替代手写维护的 Go `internal/model/types.go`，将来切到 GPUI 或 NSH 时客户端直接 `use wb_proto::*`，不用重写数据模型层。
+  1. 持续坚持 `workstation-server` 只做纯 JSON-RPC/WSS 接口，不在 RPC payload 中泄漏任何 MyGo/Go 专属结构；
+  2. 抽取轻量 `workstation-proto` Rust crate（或基于现有 `contracts/workstation-server-schemas.json` JSON Schema 生成各语言客户端 DTO），替代手写维护的 Go `internal/model/types.go`，将来切到 GPUI 或 NSH 时客户端直接 `use workstation_proto::*`，不用重写数据模型层。
 
 ### 建议 B（若未来决定桌面端统一回 Rust）：先做 2–3 天「并行不删旧」的对比 PoC，再决定是否替换
 
-不要一上来删现有 App。用同一组真实验收标准同时起一个最小 GPUI 客户端 crate 与一个 NSH 纯 Rust 客户端 crate（或先挑你更倾向的一个起），连**真实的 `~/.workbench/wb.sock`**，各实现最小闭环：
+不要一上来删现有 App。用同一组真实验收标准同时起一个最小 GPUI 客户端 crate 与一个 NSH 纯 Rust 客户端 crate（或先挑你更倾向的一个起），连**真实的 `~/.workstation/workstation.sock`**，各实现最小闭环：
 
 1. **最小链路范围**：左侧任务分组列表（可点击切换）+ 任务会话流（`context.events tail` 拉历史 + 订阅实时推送渲染流式 Markdown）+ 底部插话框 + 内联 Gate 审批横幅（调 `gate.resolve` 带 `actionDigest`/`expectedRevision`）+ `代码变更` 标签（`repo.diff` 交给 GPUI `Diff` 或 NSH `DiffView` 渲染 Split/Unified）。这四块跑通，就能测出 80% 的真实日常体验差异。
 2. **本机实测验收指标（每项给出量化及格线）**：
@@ -244,10 +244,10 @@ NSH 官方对比页和 `nsh-perf-bench`（另由 `gpui-starter` 2026-12 综述�
    - **中文输入法压力**：连续在任务搜索框、插话框输入中英文混合文本、拼音候选词翻页、marked text（未上屏拼音）期间收到 100 条/秒流式 delta，持续 10 分钟无崩溃、无丢字、无光标错位；
    - **Diff 与长会话性能**：打开 3,000–10,000 行真实 Diff 切换并排/统一视图、连续滚动，测帧间隔 p99（目标 < 16ms）与内存峰值；注入 20k token 流式 Markdown 文本，测流式追加时滚动与文本选择复制是否卡顿；
    - **动画与视觉审查方式**：确认两边各自的入场/切换/按压动画实现（GPUI `with_animation`/`Animation`、NSH 动画 props/视图过渡），并落实一套可自动导 PNG 截图的脚本（真窗启动参数 `--screenshot-out` 离屏/后台截屏）替代 MyGo `ui.Tester.Image()`，否则 AI 自验视觉会很别扭；
-   - **远程安全客户端**：用 Rust `tokio-tungstenite` + `ed25519-dalek` 实现 WSS+DPoP `auth.login` 与 TOTP `auth.stepUp` 重试，连仓库已有的 TLS `wb-server` 集成测试环境一次跑通（复用现有 Rust 测试里的 DPoP 测试向量生成方法）。
+   - **远程安全客户端**：用 Rust `tokio-tungstenite` + `ed25519-dalek` 实现 WSS+DPoP `auth.login` 与 TOTP `auth.stepUp` 重试，连仓库已有的 TLS `workstation-server` 集成测试环境一次跑通（复用现有 Rust 测试里的 DPoP 测试向量生成方法）。
 3. **PoC 时间估算（由 agent 辅助实施）**：
    - 单个最小链路 PoC：约 **1.5–3 天**（含中文 IME 压测、Diff/Markdown 性能压测与远程 DPoP 验证）。
-   - 若 PoC 胜出后做**完整功能对齐替换**（含任务 4 子标签全部状态、MR 浏览器、代码浏览器、移动模拟器截图证据查看、目录池互斥、远程设置/GitLab Token 签发、所有弹窗快捷键与 Toast）：约 **3,500–5,500 行 Rust UI 代码 + 约 400–600 行 RPC/DPoP 客户端代码**，估 **5–10 个集中开发日**（外加 2–3 天稳定性浸泡）。后端 `wb-server`、Tern 插件、CLI 和现有自验脚本中的 Rust/Luau 部分均不需要重写。
+   - 若 PoC 胜出后做**完整功能对齐替换**（含任务 4 子标签全部状态、MR 浏览器、代码浏览器、移动模拟器截图证据查看、目录池互斥、远程设置/GitLab Token 签发、所有弹窗快捷键与 Toast）：约 **3,500–5,500 行 Rust UI 代码 + 约 400–600 行 RPC/DPoP 客户端代码**，估 **5–10 个集中开发日**（外加 2–3 天稳定性浸泡）。后端 `workstation-server`、Tern 插件、CLI 和现有自验脚本中的 Rust/Luau 部分均不需要重写。
    - **NSH 选型附加注意**：若选 NSH，建议桌面主框架用**纯 Rust 模式**（不污染仓库零 TS 现状、无 QuickJS），**仅将「AI 动态生成的临时面板 / 需要保留状态秒级热更的实验页」作为可选 TSX 扩展点**按需开启——这样既能守住仓库干净，又能用 NSH 独有沙箱热更能力做差异化。NSH 依赖版本必须精确 pin `=x.y.z` 并定期有计划升级，不要裸跟 `main`。
    - **GPUI 选型附加注意**：锁定 `gpui-kit` 版本与精确 `gpui`/`gpui_platform` 版本（直接用 `gpui-kit` 单依赖让它内部 pin），先跑默认官方 `gpui` 后端，遇到静态 CPU 或大量自定义绘制压力后再开启 `gpui-fast` feature 对比，不需要重写组件代码。
 

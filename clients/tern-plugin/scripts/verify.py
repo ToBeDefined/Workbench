@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline verifier for the Workbench Tern Luau plugin (pure Python stdlib, zero Node).
+"""Offline verifier for the Workstation Tern Luau plugin (pure Python stdlib, zero Node).
 
 Wraps Tern's native `tern plugin test` / `tern plugin types` and `luau-lsp analyze` in isolated temp dirs.
 """
@@ -36,7 +36,7 @@ EXCLUDED_COPY_NAMES = {"node_modules", "dist", ".git", "shots", "tern.d.luau", "
 
 
 def resolve_tern_bin(explicit: str | None) -> Path:
-    wanted = explicit or os.environ.get("WB_TERN_BIN")
+    wanted = explicit or os.environ.get("WORKSTATION_TERN_BIN")
     if wanted:
         p = Path(wanted).resolve()
         if not p.exists():
@@ -48,7 +48,7 @@ def resolve_tern_bin(explicit: str | None) -> Path:
     on_path = shutil.which("tern")
     if on_path:
         return Path(on_path)
-    raise RuntimeError(f"Tern binary not found (expected {app_default} or tern on PATH; set WB_TERN_BIN).")
+    raise RuntimeError(f"Tern binary not found (expected {app_default} or tern on PATH; set WORKSTATION_TERN_BIN).")
 
 
 def find_luau_lsp(explicit: str | None) -> Path | None:
@@ -71,7 +71,7 @@ def find_luau_lsp(explicit: str | None) -> Path | None:
     return Path(on_path) if on_path else None
 
 
-def make_tmp(prefix: str = "wb-tern-verify-") -> Path:
+def make_tmp(prefix: str = "workstation-tern-verify-") -> Path:
     return Path(tempfile.mkdtemp(prefix=prefix)).resolve()
 
 
@@ -141,7 +141,7 @@ def evaluate_triple_check(rc: int, stdout: str, stderr: str, out_dir: Path) -> t
 
 
 def cleanup_tmp(tmp_root: Path) -> None:
-    if os.environ.get("WB_PLUGIN_VERIFY_KEEP_TMP") == "1":
+    if os.environ.get("WORKSTATION_PLUGIN_VERIFY_KEEP_TMP") == "1":
         print(f"[verify] keeping temp dir: {tmp_root}", file=sys.stderr)
     else:
         shutil.rmtree(tmp_root, ignore_errors=True)
@@ -191,7 +191,7 @@ def run_smoke(args, pkg_dir: Path, tern_bin: Path) -> int:
         default_sc = False
     else:
         scenario_text = '\n'.join([
-            'palette "Workbench: Open Mission Control"', "wait 200", "key Enter", "wait 500", "shot smoke",
+            'palette "Workstation: Open Mission Control"', "wait 200", "key Enter", "wait 500", "shot smoke",
         ])
         default_sc = True
 
@@ -208,13 +208,13 @@ def run_smoke(args, pkg_dir: Path, tern_bin: Path) -> int:
                     continue
                 p = el.get("path")
                 rect = el.get("rect")
-                if (isinstance(p, str) and "div.plugin-mount" in p and "wb-mission-root" in p
+                if (isinstance(p, str) and "div.plugin-mount" in p and "workstation-mission-root" in p
                         and el.get("visible") is True and isinstance(rect, list) and len(rect) >= 3
                         and isinstance(rect[2], (int, float)) and rect[2] > 0):
                     has_root = True
                     break
         if not has_root:
-            reasons.append("ui.luau bundle did not mount visibly (wb-mission-root missing from layout.json) — a stem require may have failed")
+            reasons.append("ui.luau bundle did not mount visibly (workstation-mission-root missing from layout.json) — a stem require may have failed")
 
     if reasons:
         print(f"smoke FAILED for {pkg_dir}:", file=sys.stderr)
@@ -225,7 +225,7 @@ def run_smoke(args, pkg_dir: Path, tern_bin: Path) -> int:
         if so:
             print(f"--- tern stdout tail ---\n{so[-2000:]}", file=sys.stderr)
         return 1
-    print(f"smoke OK: {len(files)} layout files parsed; wb-mission-root mounted; stderr clean")
+    print(f"smoke OK: {len(files)} layout files parsed; workstation-mission-root mounted; stderr clean")
     return 0
 
 
@@ -259,13 +259,13 @@ def run_unit(args, pkg_dir: Path, tern_bin: Path) -> int:
         print(f"unit spec file not found: tried {', '.join(str(c) for c in candidates)}", file=sys.stderr)
         return 2
 
-    tmp_root = make_tmp("wb-tern-unit-")
+    tmp_root = make_tmp("workstation-tern-unit-")
     try:
         tmp_pkg = tmp_root / "pkg"
         copy_plugin_package(pkg_dir, tmp_pkg)
         base_name = spec_abs.name
         raw_stem = spec_abs.stem
-        stem = raw_stem if re.fullmatch(r"[A-Za-z0-9_-]+", raw_stem) else "wb_unit_spec"
+        stem = raw_stem if re.fullmatch(r"[A-Za-z0-9_-]+", raw_stem) else "workstation_unit_spec"
         target_name = base_name if stem == raw_stem else f"{stem}.luau"
         tests_dir = tmp_pkg / "tests"
         tests_dir.mkdir(parents=True, exist_ok=True)
@@ -316,7 +316,7 @@ def run_typecheck(args, pkg_dir: Path) -> int:
         print(str(e), file=sys.stderr)
         return 2
 
-    tmp_root = make_tmp("wb-tern-typecheck-")
+    tmp_root = make_tmp("workstation-tern-typecheck-")
     try:
         types_dir = tmp_root / "types"
         types_dir.mkdir(parents=True, exist_ok=True)
@@ -411,7 +411,7 @@ def run_custom_scenario(args, pkg_dir: Path, tern_bin: Path) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Verify Workbench Tern Luau plugin (zero Node)")
+    ap = argparse.ArgumentParser(description="Verify Workstation Tern Luau plugin (zero Node)")
     ap.add_argument("--mode", choices=["smoke", "typecheck", "unit", "scenario"])
     ap.add_argument("--unit")
     ap.add_argument("--spec")

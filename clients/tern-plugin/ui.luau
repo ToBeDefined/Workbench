@@ -1,5 +1,5 @@
 --!nonstrict
--- Workbench restricted UI bundle: unified native shell (topbar + left rail + content host).
+-- Workstation restricted UI bundle: unified native shell (topbar + left rail + content host).
 -- Runs on the window replica via stencil-ui DOM/CSS; zero process/network APIs here.
 
 local launch = require("launch")
@@ -83,7 +83,7 @@ end
 local function makeViewUi(rec)
 	local proxy = {}
 	function proxy.el(key, parent, tag)
-		local p = (parent == nil or parent == "") and "wb-main" or parent
+		local p = (parent == nil or parent == "") and "workstation-main" or parent
 		rec.el(key, p, tag)
 	end
 	function proxy.text(key, text)
@@ -109,39 +109,39 @@ end
 
 local function drawTopbar(rec, m)
 	local offline = m.offline == true or m.bridgeConnected == false
-	rec.el("wb-topbar", "wb-root", "header")
-	rec.classes("wb-topbar", "wb-topbar")
+	rec.el("workstation-topbar", "workstation-root", "header")
+	rec.classes("workstation-topbar", "workstation-topbar")
 
-	rec.el("wb-brand", "wb-topbar", "div")
-	rec.classes("wb-brand", "wb-brand")
-	rec.el("wb-brand-mark", "wb-brand", "span")
-	rec.classes("wb-brand-mark", "wb-brand-mark")
-	rec.text("wb-brand-mark", "W")
-	rec.el("wb-brand-title", "wb-brand", "span")
-	rec.classes("wb-brand-title", "wb-brand-title")
-	rec.text("wb-brand-title", "Workbench")
-	rec.el("wb-brand-divider", "wb-brand", "div")
-	rec.classes("wb-brand-divider", "wb-brand-divider")
-	rec.el("wb-brand-sub", "wb-brand", "span")
-	rec.classes("wb-brand-sub", "wb-brand-sub")
-	rec.text("wb-brand-sub", "多仓智能开发工作台")
+	rec.el("workstation-brand", "workstation-topbar", "div")
+	rec.classes("workstation-brand", "workstation-brand")
+	rec.el("workstation-brand-mark", "workstation-brand", "span")
+	rec.classes("workstation-brand-mark", "workstation-brand-mark")
+	rec.text("workstation-brand-mark", "W")
+	rec.el("workstation-brand-title", "workstation-brand", "span")
+	rec.classes("workstation-brand-title", "workstation-brand-title")
+	rec.text("workstation-brand-title", "Workstation")
+	rec.el("workstation-brand-divider", "workstation-brand", "div")
+	rec.classes("workstation-brand-divider", "workstation-brand-divider")
+	rec.el("workstation-brand-sub", "workstation-brand", "span")
+	rec.classes("workstation-brand-sub", "workstation-brand-sub")
+	rec.text("workstation-brand-sub", "多仓智能开发工作台")
 
-	rec.el("wb-topbar-right", "wb-topbar", "div")
-	rec.classes("wb-topbar-right", "wb-topbar-right")
+	rec.el("workstation-topbar-right", "workstation-topbar", "div")
+	rec.classes("workstation-topbar-right", "workstation-topbar-right")
 
-	rec.el("wb-conn-pill", "wb-topbar-right", "div")
-	rec.classes("wb-conn-pill", offline and "wb-conn-pill is-offline" or "wb-conn-pill")
-	rec.el("wb-conn-dot", "wb-conn-pill", "span")
-	rec.classes("wb-conn-dot", "wb-conn-dot")
-	rec.el("wb-conn-text", "wb-conn-pill", "span")
-	rec.classes("wb-conn-text", "wb-conn-text")
-	rec.text("wb-conn-text", offline and "Core 未连接" or "Core 已连接")
+	rec.el("workstation-conn-pill", "workstation-topbar-right", "div")
+	rec.classes("workstation-conn-pill", offline and "workstation-conn-pill is-offline" or "workstation-conn-pill")
+	rec.el("workstation-conn-dot", "workstation-conn-pill", "span")
+	rec.classes("workstation-conn-dot", "workstation-conn-dot")
+	rec.el("workstation-conn-text", "workstation-conn-pill", "span")
+	rec.classes("workstation-conn-text", "workstation-conn-text")
+	rec.text("workstation-conn-text", offline and "Core 未连接" or "Core 已连接")
 
-	rec.el("wb-refresh", "wb-topbar-right", "button")
-	rec.attr("wb-refresh", "type", "button")
-	rec.classes("wb-refresh", "wb-btn wb-btn-quiet")
-	rec.text("wb-refresh", "刷新")
-	rec.bind("wb-refresh", "click")
+	rec.el("workstation-refresh", "workstation-topbar-right", "button")
+	rec.attr("workstation-refresh", "type", "button")
+	rec.classes("workstation-refresh", "workstation-btn workstation-btn-quiet")
+	rec.text("workstation-refresh", "刷新")
+	rec.bind("workstation-refresh", "click")
 end
 
 local function drawRail(rec, m, tab)
@@ -149,117 +149,117 @@ local function drawRail(rec, m, tab)
 	local attCount = type(m.attentionItems) == "table" and #m.attentionItems or openGates
 	local runningCount = countRunningTasks(m.tasks)
 
-	rec.el("wb-rail", "wb-body", "nav")
-	rec.classes("wb-rail", "wb-rail")
-	rec.el("wb-rail-label", "wb-rail", "div")
-	rec.classes("wb-rail-label", "wb-rail-label")
-	rec.text("wb-rail-label", "工作台导航")
+	rec.el("workstation-rail", "workstation-body", "nav")
+	rec.classes("workstation-rail", "workstation-rail")
+	rec.el("workstation-rail-label", "workstation-rail", "div")
+	rec.classes("workstation-rail-label", "workstation-rail-label")
+	rec.text("workstation-rail-label", "工作台导航")
 
 	for _, item in ipairs(NAV_ITEMS) do
 		local key = "tab-" .. item.id
-		local cls = "wb-nav-item"
+		local cls = "workstation-nav-item"
 		if tab == item.id then
 			cls = cls .. " is-active"
 		end
 		if item.isCta then
-			cls = cls .. " wb-nav-cta"
+			cls = cls .. " workstation-nav-cta"
 		end
-		rec.el(key, "wb-rail", "button")
+		rec.el(key, "workstation-rail", "button")
 		rec.attr(key, "type", "button")
 		rec.classes(key, cls)
 		rec.attr(key, "data-nav-tab", item.id)
 		rec.bind(key, "click")
 
 		rec.el(key .. "-label", key, "span")
-		rec.classes(key .. "-label", "wb-nav-text")
+		rec.classes(key .. "-label", "workstation-nav-text")
 		rec.text(key .. "-label", item.label)
 
 		if item.showGates then
 			local ck = key .. "-count"
 			rec.el(ck, key, "span")
-			rec.classes(ck, openGates > 0 and "wb-nav-count" or "wb-nav-count muted")
+			rec.classes(ck, openGates > 0 and "workstation-nav-count" or "workstation-nav-count muted")
 			rec.text(ck, tostring(openGates))
 		end
 		if item.showAttention and attCount > 0 then
 			local ck = key .. "-att-count"
 			rec.el(ck, key, "span")
-			rec.classes(ck, "wb-nav-count")
+			rec.classes(ck, "workstation-nav-count")
 			rec.text(ck, tostring(attCount))
 		end
 	end
 
-	rec.el("wb-rail-spacer", "wb-rail", "div")
-	rec.classes("wb-rail-spacer", "wb-rail-spacer")
-	rec.el("wb-rail-foot", "wb-rail", "div")
-	rec.classes("wb-rail-foot", "wb-rail-foot")
+	rec.el("workstation-rail-spacer", "workstation-rail", "div")
+	rec.classes("workstation-rail-spacer", "workstation-rail-spacer")
+	rec.el("workstation-rail-foot", "workstation-rail", "div")
+	rec.classes("workstation-rail-foot", "workstation-rail-foot")
 
-	rec.el("wb-rail-stat-run", "wb-rail-foot", "div")
-	rec.classes("wb-rail-stat-run", "wb-rail-stat")
-	rec.el("wb-rail-stat-run-k", "wb-rail-stat-run", "span")
-	rec.text("wb-rail-stat-run-k", "进行中")
-	rec.el("wb-rail-stat-run-v", "wb-rail-stat-run", "span")
-	rec.classes("wb-rail-stat-run-v", "wb-rail-stat-val")
-	rec.text("wb-rail-stat-run-v", tostring(runningCount))
+	rec.el("workstation-rail-stat-run", "workstation-rail-foot", "div")
+	rec.classes("workstation-rail-stat-run", "workstation-rail-stat")
+	rec.el("workstation-rail-stat-run-k", "workstation-rail-stat-run", "span")
+	rec.text("workstation-rail-stat-run-k", "进行中")
+	rec.el("workstation-rail-stat-run-v", "workstation-rail-stat-run", "span")
+	rec.classes("workstation-rail-stat-run-v", "workstation-rail-stat-val")
+	rec.text("workstation-rail-stat-run-v", tostring(runningCount))
 
-	rec.el("wb-rail-stat-gate", "wb-rail-foot", "div")
-	rec.classes("wb-rail-stat-gate", "wb-rail-stat")
-	rec.el("wb-rail-stat-gate-k", "wb-rail-stat-gate", "span")
-	rec.text("wb-rail-stat-gate-k", "待审批")
-	rec.el("wb-rail-stat-gate-v", "wb-rail-stat-gate", "span")
-	rec.classes("wb-rail-stat-gate-v", "wb-rail-stat-val")
-	rec.text("wb-rail-stat-gate-v", tostring(attCount))
+	rec.el("workstation-rail-stat-gate", "workstation-rail-foot", "div")
+	rec.classes("workstation-rail-stat-gate", "workstation-rail-stat")
+	rec.el("workstation-rail-stat-gate-k", "workstation-rail-stat-gate", "span")
+	rec.text("workstation-rail-stat-gate-k", "待审批")
+	rec.el("workstation-rail-stat-gate-v", "workstation-rail-stat-gate", "span")
+	rec.classes("workstation-rail-stat-gate-v", "workstation-rail-stat-val")
+	rec.text("workstation-rail-stat-gate-v", tostring(attCount))
 end
 
 local function drawStatusbar(rec, m)
-	rec.el("wb-statusbar-widget", "", "span")
-	rec.classes("wb-statusbar-widget", "wb-statusbar-widget")
-	rec.text("wb-statusbar-widget", tostring(m.text or "WB"))
+	rec.el("workstation-statusbar-widget", "", "span")
+	rec.classes("workstation-statusbar-widget", "workstation-statusbar-widget")
+	rec.text("workstation-statusbar-widget", tostring(m.text or "WS"))
 end
 
 local function drawSidebar(rec, m)
-	rec.el("wb-sidebar-root", "", "section")
-	rec.classes("wb-sidebar-root", "wb-sidebar-root")
+	rec.el("workstation-sidebar-root", "", "section")
+	rec.classes("workstation-sidebar-root", "workstation-sidebar-root")
 
-	rec.el("wb-sb-head", "wb-sidebar-root", "div")
-	rec.classes("wb-sb-head", "wb-sb-head")
-	rec.el("wb-sb-title", "wb-sb-head", "span")
-	rec.classes("wb-sb-title", "wb-sb-title")
-	rec.text("wb-sb-title", "Workbench 任务")
+	rec.el("workstation-sb-head", "workstation-sidebar-root", "div")
+	rec.classes("workstation-sb-head", "workstation-sb-head")
+	rec.el("workstation-sb-title", "workstation-sb-head", "span")
+	rec.classes("workstation-sb-title", "workstation-sb-title")
+	rec.text("workstation-sb-title", "Workstation 任务")
 	local activeTasks = type(m.tasks) == "table" and #m.tasks or 0
-	rec.el("wb-sb-badge", "wb-sb-head", "span")
-	rec.classes("wb-sb-badge", "wb-sb-badge")
-	rec.text("wb-sb-badge", tostring(activeTasks))
+	rec.el("workstation-sb-badge", "workstation-sb-head", "span")
+	rec.classes("workstation-sb-badge", "workstation-sb-badge")
+	rec.text("workstation-sb-badge", tostring(activeTasks))
 
-	rec.el("wb-sb-list", "wb-sidebar-root", "div")
-	rec.classes("wb-sb-list", "wb-sb-list")
+	rec.el("workstation-sb-list", "workstation-sidebar-root", "div")
+	rec.classes("workstation-sb-list", "workstation-sb-list")
 	local shown = 0
 	for _, task in m.tasks or {} do
 		if type(task) == "table" and task.id ~= nil and shown < 8 then
 			shown += 1
 			local id = tostring(task.id)
 			local key = "sb-task-" .. id
-			rec.el(key, "wb-sb-list", "div")
-			rec.classes(key, "wb-sb-row")
+			rec.el(key, "workstation-sb-list", "div")
+			rec.classes(key, "workstation-sb-row")
 			rec.attr(key, "role", "button")
 			rec.attr(key, "tabindex", "0")
 
 			local tone = shared.toneForStatus(task.status)
-			local dotCls = "wb-sb-dot"
+			local dotCls = "workstation-sb-dot"
 			if tone == "ok" then dotCls = dotCls .. " ok" elseif tone == "warn" then dotCls = dotCls .. " warn" end
 			rec.el(key .. "-dot", key, "span")
 			rec.classes(key .. "-dot", dotCls)
 
 			rec.el(key .. "-text", key, "span")
-			rec.classes(key .. "-text", "wb-sb-title-text")
+			rec.classes(key .. "-text", "workstation-sb-title-text")
 			rec.text(key .. "-text", tostring(task.title or id))
 			rec.bind(key, "click")
 		end
 	end
 
 	local gatesPending = tonumber(m.pendingGateCount) or 0
-	rec.el("wb-sb-foot", "wb-sidebar-root", "p")
-	rec.classes("wb-sb-foot", "wb-sb-foot")
-	rec.text("wb-sb-foot", "待审批 " .. tostring(gatesPending) .. " 项")
+	rec.el("workstation-sb-foot", "workstation-sidebar-root", "p")
+	rec.classes("workstation-sb-foot", "workstation-sb-foot")
+	rec.text("workstation-sb-foot", "待审批 " .. tostring(gatesPending) .. " 项")
 end
 
 local function renderInstance(ui, model)
@@ -271,14 +271,14 @@ local function renderInstance(ui, model)
 		drawSidebar(rec, m)
 	elseif m.mountKind == "block" or shared.isBlockModel(m) then
 		local tab = currentTab(m)
-		rec.el("wb-root", "", "section")
-		rec.classes("wb-root", "wb-mission-root wb-shell")
+		rec.el("workstation-root", "", "section")
+		rec.classes("workstation-root", "workstation-mission-root workstation-shell")
 		drawTopbar(rec, m)
-		rec.el("wb-body", "wb-root", "div")
-		rec.classes("wb-body", "wb-body")
+		rec.el("workstation-body", "workstation-root", "div")
+		rec.classes("workstation-body", "workstation-body")
 		drawRail(rec, m, tab)
-		rec.el("wb-main", "wb-body", "main")
-		rec.classes("wb-main", "wb-main")
+		rec.el("workstation-main", "workstation-body", "main")
+		rec.classes("workstation-main", "workstation-main")
 		TAB_VIEWS[tab].render(makeViewUi(rec), m, deps)
 	else
 		drawSidebar(rec, m)

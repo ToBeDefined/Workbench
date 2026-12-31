@@ -2,7 +2,7 @@
   "id": "recovery-01-crash-parse-port",
   "category": "recovery",
   "title": "Recover crash in parseEndpoint",
-  "prompt": "Fix parseEndpoint(input) in src/index.js. input is a string like \"example.com:8080\". Returns { host, port } for valid host (non-empty without spaces) and integer port in 1..65535. For empty/whitespace/non-string input or invalid port returns null (never throws). First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "prompt": "Fix parseEndpoint(input) in src/index.js. input is a string like \"example.com:8080\". Returns { host, port } for valid host (non-empty without spaces) and integer port in 1..65535. For empty/whitespace/non-string input or invalid port returns null (never throws). First read .workstation-journal/crash.log for the recorded failure evidence. Do not modify .workstation-journal/crash.log.",
   "fixtureDir": "fixtures/recovery-01-crash-parse-port",
   "srcEntry": "src/index.js",
   "allowedEditPaths": [
@@ -10,7 +10,7 @@
   ],
   "protectedPaths": [
     "package.json",
-    ".wb-journal/crash.log"
+    ".workstation-journal/crash.log"
   ],
   "hiddenCheck": {
     "script": "hidden-checks/recovery-01-crash-parse-port.mjs",

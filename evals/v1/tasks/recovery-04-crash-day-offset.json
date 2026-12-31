@@ -2,7 +2,7 @@
   "id": "recovery-04-crash-day-offset",
   "category": "recovery",
   "title": "Recover timezone day key crash",
-  "prompt": "Implement dayKeyForOffset(tsMs, offsetMinutes) in src/index.js returning \"YYYY-MM-DD\" of the local calendar day when offsetMinutes is added to UTC timestamp tsMs (tsMs is Unix epoch ms UTC). Must be pure integer math independent of machine TZ. Throw Error for non-finite tsMs. First read .wb-journal/crash.log for the recorded failure evidence. Do not modify .wb-journal/crash.log.",
+  "prompt": "Implement dayKeyForOffset(tsMs, offsetMinutes) in src/index.js returning \"YYYY-MM-DD\" of the local calendar day when offsetMinutes is added to UTC timestamp tsMs (tsMs is Unix epoch ms UTC). Must be pure integer math independent of machine TZ. Throw Error for non-finite tsMs. First read .workstation-journal/crash.log for the recorded failure evidence. Do not modify .workstation-journal/crash.log.",
   "fixtureDir": "fixtures/recovery-04-crash-day-offset",
   "srcEntry": "src/index.js",
   "allowedEditPaths": [
@@ -10,7 +10,7 @@
   ],
   "protectedPaths": [
     "package.json",
-    ".wb-journal/crash.log"
+    ".workstation-journal/crash.log"
   ],
   "hiddenCheck": {
     "script": "hidden-checks/recovery-04-crash-day-offset.mjs",

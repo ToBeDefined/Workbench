@@ -1,8 +1,8 @@
 // Shared mockup builders (Tern native classes) + Tern Desktop and Native Diff mockups.
-globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
+globalThis.WORKSTATION_MOCKUPS = globalThis.WORKSTATION_MOCKUPS || [];
 
 (function (root) {
-  const I = () => root.WB_ICONS;
+  const I = () => root.WORKSTATION_ICONS;
   function esc(s) {
     return String(s ?? '')
       .replaceAll('&', '&amp;')
@@ -185,7 +185,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     </svg>`;
   }
 
-  root.WB_MK = {
+  root.WORKSTATION_MK = {
     esc,
     badge,
     soft,
@@ -209,10 +209,10 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
   // Mockup 1: Tern Desktop Native Workspace
   // =====================================================================
   const TASKS = [
-    { id: 't-feed', name: 'Feed 下拉刷新与骨架屏', driver: 'omp · RPC', th: 'e6b2d91', cost: '$1.86', st: 'working', stText: '双端验证 / CI', branch: 'wb/feed-refresh-e6b2', device: 'WB-iPhone-16 · token 3' },
-    { id: 't-deeplink', name: 'Android 深链路由修复', driver: 'ACP · Claude', th: '2bd19c0', cost: '$0.94', st: 'warn', stText: '等待 Gate 审批', branch: 'wb/dl-router-2bd1', device: 'wb_pixel_8 · 待领取' },
-    { id: 't-skeleton', name: '设置页骨架屏补全', driver: 'omp · RPC', th: '77aa10e', cost: '$2.31', st: 'ok', stText: 'CI 绿 · 待合并', branch: 'wb/settings-sk-77aa', device: '已释放租约' },
-    { id: 't-push', name: '推送通知权限弹窗', driver: 'omp · RPC', th: '0c19f3a', cost: '$0.12', st: 'idle', stText: '排队等待依赖', branch: 'wb/push-perm-0c19', device: '未分配' },
+    { id: 't-feed', name: 'Feed 下拉刷新与骨架屏', driver: 'omp · RPC', th: 'e6b2d91', cost: '$1.86', st: 'working', stText: '双端验证 / CI', branch: 'workstation/feed-refresh-e6b2', device: 'Workstation-iPhone-16 · token 3' },
+    { id: 't-deeplink', name: 'Android 深链路由修复', driver: 'ACP · Claude', th: '2bd19c0', cost: '$0.94', st: 'warn', stText: '等待 Gate 审批', branch: 'workstation/dl-router-2bd1', device: 'workstation_pixel_8 · 待领取' },
+    { id: 't-skeleton', name: '设置页骨架屏补全', driver: 'omp · RPC', th: '77aa10e', cost: '$2.31', st: 'ok', stText: 'CI 绿 · 待合并', branch: 'workstation/settings-sk-77aa', device: '已释放租约' },
+    { id: 't-push', name: '推送通知权限弹窗', driver: 'omp · RPC', th: '0c19f3a', cost: '$0.12', st: 'idle', stText: '排队等待依赖', branch: 'workstation/push-perm-0c19', device: '未分配' },
   ];
 
   function buildDesktopState(scene) {
@@ -244,7 +244,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
   function gateCard(opts) {
     const { id, title, riskTone, riskText, desc, metaRows, isOpen, res, noteKey } = opts;
     const noteInput = `<input class="mk-touch-input" style="min-height:34px;padding:6px 10px;font-size:12.5px" placeholder="审批备注（可选，随决议写入审计）" data-note-for="${esc(id)}" value="${esc(opts.noteVal || '')}"/>`;
-    let bodyHtml = `<div class="mk-muted" style="font-size:12px;line-height:17px">${esc(desc)}</div>` + root.WB_MK.kv(metaRows, '86px');
+    let bodyHtml = `<div class="mk-muted" style="font-size:12px;line-height:17px">${esc(desc)}</div>` + root.WORKSTATION_MK.kv(metaRows, '86px');
     let end;
     if (isOpen) {
       bodyHtml += noteInput;
@@ -255,10 +255,10 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
       end = `${btn('再次提交相同决议', 'gate-idem', { variant: 'quiet', extra: `data-gate="${esc(id)}"` })}`;
     }
     const actionRow = `<div class="mk-anno-actions" style="margin-top:2px">${end}</div>`;
-    return root.WB_MK.card({
+    return root.WORKSTATION_MK.card({
       title: esc(title),
       icon: 'shield',
-      end: root.WB_MK.badge(riskText, riskTone) + ' ' + (isOpen ? root.WB_MK.badge('open', 'warning') : root.WB_MK.badge('resolved', 'success')),
+      end: root.WORKSTATION_MK.badge(riskText, riskTone) + ' ' + (isOpen ? root.WORKSTATION_MK.badge('open', 'warning') : root.WORKSTATION_MK.badge('resolved', 'success')),
       body: bodyHtml + actionRow + `<div class="mk-muted" style="font-size:11.5px">超时策略 pause_safe · 15 分钟无响应安全暂停（不擅自选默认项）</div>`,
       cls: isOpen ? '' : 'gate-done',
     });
@@ -266,9 +266,9 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
 
   // ---------------- Multi-repo workspace & ChangeSet mock data / views ----------------
   const REPOS_MULTI = [
-    { id: 'shared-kmp', relPath: 'shared/kmp', mode: 'worktree', branch: 'wb/feed-refresh', th: '9c1a20f', hasChanges: true, desc: '共享下拉刷新状态机与单元测试（冻结基线 + 本次实现）', mr: '!310', project: 'demo/shared-kmp', head: '5d21aa0', mergeOrder: 1 },
-    { id: 'ios-client', relPath: 'ios-client', mode: 'worktree', branch: 'wb/feed-refresh', th: 'e6b2d91', hasChanges: true, desc: 'iOS Feed 骨架屏与下拉刷新绑定（引用了隔离的 ../shared/kmp）', mr: '!482', project: 'demo/ios-client', head: '9f3a71c', mergeOrder: 2 },
-    { id: 'android-app', relPath: 'android-client', mode: 'worktree', branch: 'wb/feed-refresh', th: '7f4c612', hasChanges: true, desc: 'Android 下拉刷新与 375pt 窄屏溢出修复', mr: '!198', project: 'demo/android-app', head: '77c9e10', mergeOrder: 3 },
+    { id: 'shared-kmp', relPath: 'shared/kmp', mode: 'worktree', branch: 'workstation/feed-refresh', th: '9c1a20f', hasChanges: true, desc: '共享下拉刷新状态机与单元测试（冻结基线 + 本次实现）', mr: '!310', project: 'demo/shared-kmp', head: '5d21aa0', mergeOrder: 1 },
+    { id: 'ios-client', relPath: 'ios-client', mode: 'worktree', branch: 'workstation/feed-refresh', th: 'e6b2d91', hasChanges: true, desc: 'iOS Feed 骨架屏与下拉刷新绑定（引用了隔离的 ../shared/kmp）', mr: '!482', project: 'demo/ios-client', head: '9f3a71c', mergeOrder: 2 },
+    { id: 'android-app', relPath: 'android-client', mode: 'worktree', branch: 'workstation/feed-refresh', th: '7f4c612', hasChanges: true, desc: 'Android 下拉刷新与 375pt 窄屏溢出修复', mr: '!198', project: 'demo/android-app', head: '77c9e10', mergeOrder: 3 },
     { id: 'ui-tokens-pod', relPath: 'pods/Tokens', mode: 'reflink', branch: '—（无分支改动）', th: '08de551', hasChanges: false, desc: 'Pod 仓因路径绑定要求快照隔离：APFS cp -Rc 克隆（.git 为目录已校验安全），本次未改代码' },
     { id: 'build-tools', relPath: 'tools/build', mode: 'worktree', branch: '—（无分支改动）', th: 'b2019aa', hasChanges: false, desc: '构建脚本独立 worktree 只读隔离，本次未改代码' },
   ];
@@ -288,7 +288,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
   }
 
   function renderMultiMcTab(state) {
-    const M = root.WB_MK;
+    const M = root.WORKSTATION_MK;
     const changedRepos = REPOS_MULTI.filter((r) => r.hasChanges);
 
     if (state.tab === 'overview') {
@@ -313,11 +313,11 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
         end: sel.mode === 'reflink' ? M.badge('reflink 快照', 'warning') : M.badge('worktree', 'accent'),
         body:
           M.kv([
-            ['relPath 布局', M.html(`<span class="mk-tabular">ws/${sel.relPath}</span>`)],
+            ['relPath 布局', M.html(`<span class="mk-tabular">workstation/${sel.relPath}</span>`)],
             ['相对引用检查', '原工程相同 relPath 布局 → ../shared/kmp 指向隔离副本'],
             ['基线冻结', 'includeBaselineChanges: true（已叠加启动时未提交基线）'],
             ['本仓 treeHash', M.html(`<span class="mk-tabular">${sel.th}</span>`)],
-            ['交付处置', sel.hasChanges ? `push wb/feed-refresh → Draft MR ${sel.mr}` : '无 diff → 不建分支、不建 MR'],
+            ['交付处置', sel.hasChanges ? `push workstation/feed-refresh → Draft MR ${sel.mr}` : '无 diff → 不建分支、不建 MR'],
           ], '88px'),
       });
       return `
@@ -350,7 +350,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
       return `
         ${M.card({
           title: 'WorkspaceSet 仓库绑定（5 个独立 git 仓）',
-          meta: '任务隔离根 ~/.workbench/tasks/t-feed/ws/',
+          meta: '任务隔离根 ~/.workstation/tasks/t-feed/workstation/',
           icon: 'layers',
           end: M.badge('active_writer 各自隔离', 'success'),
           body: tbl + `<div class="mk-muted" style="font-size:12px">点击任意一行查看该仓绑定详情；worktrees 表与 workspace_set_repos 一一对应记录 isolated_dir、mode 与 baseline_tree_hash。</div>`,
@@ -360,7 +360,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
           icon: 'box',
           body: `<div style="font-size:12.5px;line-height:19px">${M.esc(sel.desc)}</div>` + M.kv([
             ['original_root', M.html(`<span class="mk-tabular">/Users/dev/work/client-suite/${sel.relPath}</span>`)],
-            ['isolated_dir', M.html(`<span class="mk-tabular">~/.workbench/.../ws/${sel.relPath}</span>`)],
+            ['isolated_dir', M.html(`<span class="mk-tabular">~/.workstation/.../workstation/${sel.relPath}</span>`)],
             ['释放保护', 'release 仅清理本任务 DB 登记的 isolated_dir；原仓 refs 与未提交文件不动'],
           ], '96px'),
         })}`;
@@ -369,8 +369,8 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     if (state.tab === 'evidence') {
       const rows = [
         [M.html('KMP 共享层纯单测（JUnit）'), M.html(M.soft('scope: repo[kmp]', 'accent')), M.html('<span class="mk-tabular">9c1a20f</span>'), M.html(M.badge('有效', 'success')), 'kmp CI / JVM test'],
-        [M.html('iOS 模拟器下拉 UI 验证'), M.html(M.soft('scope: composite', 'warn')), M.html('<span class="mk-tabular">cs:8f2e19</span>'), M.html(state.scene === 'running' ? M.badge('待最新 composite 重跑', 'warning') : M.badge('有效', 'success')), 'WB-iPhone-16 · baguette'],
-        [M.html('Android 模拟器下拉 UI 验证'), M.html(M.soft('scope: composite', 'warn')), M.html('<span class="mk-tabular">cs:8f2e19</span>'), M.html(state.scene === 'running' ? M.badge('验证中', 'pending') : M.badge('有效', 'success')), 'wb_pixel_8 · sim-use'],
+        [M.html('iOS 模拟器下拉 UI 验证'), M.html(M.soft('scope: composite', 'warn')), M.html('<span class="mk-tabular">cs:8f2e19</span>'), M.html(state.scene === 'running' ? M.badge('待最新 composite 重跑', 'warning') : M.badge('有效', 'success')), 'Workstation-iPhone-16 · baguette'],
+        [M.html('Android 模拟器下拉 UI 验证'), M.html(M.soft('scope: composite', 'warn')), M.html('<span class="mk-tabular">cs:8f2e19</span>'), M.html(state.scene === 'running' ? M.badge('验证中', 'pending') : M.badge('有效', 'success')), 'workstation_pixel_8 · sim-use'],
       ];
       return `
         ${M.card({
@@ -404,7 +404,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     const allReady = state.scene === 'ready';
     const linksCard = M.card({
       title: 'MR 描述中的跨仓链接矩阵（marker 段预览）',
-      meta: '<!-- wb-changeset:CS-1042 --> 原位 upsert · 仅 1 处',
+      meta: '<!-- workstation-changeset:CS-1042 --> 原位 upsert · 仅 1 处',
       icon: 'link',
       body: `<div class="mk-flat-list">
         ${changedRepos.map((r) => `<div class="mk-flat-row" style="min-height:38px;padding:8px 10px"><span class="mk-badge-soft accent">${r.mergeOrder}</span><span style="flex:1;font-weight:550">${r.project} ${r.mr}</span><span class="mk-muted mk-tabular" style="font-size:11.5px">${r.id === 'ios-client' && state.scene === 'ci-fail' ? '3c91d2e' : r.head}</span><span class="mk-muted" style="font-size:11.5px">${repoCiInfo(r, state).label.split(' ')[0]}</span></div>`).join('')}
@@ -413,7 +413,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     });
     return `
       <div class="mk-mc-head">
-        <div><span class="mk-mc-title">跨仓变更集 ChangeSet CS-1042</span> <span class="mk-muted">· 统一分支 wb/feed-refresh · 3 个 Draft MR</span></div>
+        <div><span class="mk-mc-title">跨仓变更集 ChangeSet CS-1042</span> <span class="mk-muted">· 统一分支 workstation/feed-refresh · 3 个 Draft MR</span></div>
         ${allReady ? M.badge('全部 Draft MR + CI 绿 · 已停止', 'success') : M.badge('交付进行中', 'pending')}
       </div>
       ${allReady
@@ -431,7 +431,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
   }
 
   function renderMcTab(state) {
-    const M = root.WB_MK;
+    const M = root.WORKSTATION_MK;
     const sc = state.scene;
     const gates = openGates(state);
     const selTask = TASKS[state.selectedRow] || TASKS[0];
@@ -558,7 +558,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
         title: '请求允许 push 分支到远端 origin',
         riskTone: 'warning',
         riskText: '中风险 · 写外部系统',
-        desc: 'omp 准备执行 git push -u origin wb/feed-refresh-e6b2。分支为工作台任务专用 wb/* 前缀，非快进会被 Policy 拦截。',
+        desc: 'omp 准备执行 git push -u origin workstation/feed-refresh-e6b2。分支为工作台任务专用 workstation/* 前缀，非快进会被 Policy 拦截。',
         metaRows: [
           ['Gate ID', M.html('<span class="mk-tabular">gate_01JFB…a91</span>')],
           ['来源任务', 'Feed 下拉刷新与骨架屏'],
@@ -570,13 +570,13 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
       }));
       cards.push(gateCard({
         id: 'gate-pool',
-        title: '申请清理并重建卡死的 WB 模拟器',
+        title: '申请清理并重建卡死的 WS 模拟器',
         riskTone: 'accent',
         riskText: '低风险 · 仅自有池',
-        desc: '设备健康检查发现 wb_pixel_8 租约超时无响应。请求将旧实例标 quarantine 后 shutdown + erase 并重建同名 AVD（已确认 owned_by_workbench_snapshot = true）。',
+        desc: '设备健康检查发现 workstation_pixel_8 租约超时无响应。请求将旧实例标 quarantine 后 shutdown + erase 并重建同名 AVD（已确认 owned_by_workstation_snapshot = true）。',
         metaRows: [
-          ['目标设备', M.html('<span class="mk-tabular">wb_pixel_8 · emulator-5556</span>')],
-          ['归属校验', M.html(M.badge('ownedByWorkbench = true', 'success'))],
+          ['目标设备', M.html('<span class="mk-tabular">workstation_pixel_8 · emulator-5556</span>')],
+          ['归属校验', M.html(M.badge('ownedByWorkstation = true', 'success'))],
           ['非目标设备', '用户已有模拟器不受影响（U0 快照保护）'],
         ],
         isOpen: !state.resolved['gate-pool'],
@@ -596,8 +596,8 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
         ? `<div class="mk-inline-note warn">当前代码有新改动（c83e70b → e6b2d91 重算中）：旧 treeHash a91f4c2 上的通过截图已标记 stale 并降低权重展示，不可作为放行依据。</div>`
         : '';
       const rows = [
-        [M.html(`${M.dot('ok')}<span style="margin-left:6px">iOS · WB-iPhone-16</span>`), 'iOS 26.3', M.html(M.soft('pass · 42/42', 'ok')), M.html(`<span class="mk-tabular">${sc === 'running' ? 'c83e70b' : 'e6b2d91'}</span>`), '38.4s'],
-        [M.html(`${M.dot(sc === 'running' ? 'live' : 'ok')}<span style="margin-left:6px">Android · wb_pixel_8</span>`), 'API 35', M.html(sc === 'running' ? M.soft('running', 'accent') : M.soft('pass · 39/39', 'ok')), M.html(`<span class="mk-tabular">${sc === 'running' ? 'a91f4c2 (stale)' : 'e6b2d91'}</span>`), sc === 'running' ? '执行中' : '29.1s'],
+        [M.html(`${M.dot('ok')}<span style="margin-left:6px">iOS · Workstation-iPhone-16</span>`), 'iOS 26.3', M.html(M.soft('pass · 42/42', 'ok')), M.html(`<span class="mk-tabular">${sc === 'running' ? 'c83e70b' : 'e6b2d91'}</span>`), '38.4s'],
+        [M.html(`${M.dot(sc === 'running' ? 'live' : 'ok')}<span style="margin-left:6px">Android · workstation_pixel_8</span>`), 'API 35', M.html(sc === 'running' ? M.soft('running', 'accent') : M.soft('pass · 39/39', 'ok')), M.html(`<span class="mk-tabular">${sc === 'running' ? 'a91f4c2 (stale)' : 'e6b2d91'}</span>`), sc === 'running' ? '执行中' : '29.1s'],
       ];
       const tbl = M.table({
         widths: ['minmax(170px,2fr)', '76px', '118px', '110px', '66px'],
@@ -634,7 +634,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     const ciFail = sc === 'ci-fail';
     const mrBody = M.kv([
       ['标题', 'Draft: feat(feed): 下拉刷新与骨架屏'],
-      ['分支', M.html('<span class="mk-tabular">wb/feed-refresh-e6b2 → main</span>')],
+      ['分支', M.html('<span class="mk-tabular">workstation/feed-refresh-e6b2 → main</span>')],
       ['MR iid', M.html('<span class="mk-tabular">!482</span> · demo/trade-feed')],
       ['精确 headSha', M.html(`<span class="mk-tabular">9f3a71c…b04e</span> ${M.badge('与 pipeline 匹配', 'success')}`)],
       ['报告评论', M.html('1 条（marker 更新，未刷屏） · 截图已内嵌')],
@@ -672,7 +672,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
   }
 
   function renderChatTranscript(state) {
-    const M = root.WB_MK;
+    const M = root.WORKSTATION_MK;
     const sc = state.scene;
     const parts = [];
     parts.push(`<div class="mk-msg-user"><div class="mk-user-bubble">给 Feed 列表页加上下拉刷新与骨架屏，iOS 和 Android 模拟器都要验证通过，修掉发现的布局溢出问题，最后提 Draft MR 跟到 CI 绿。不要改验收测试，不要自动合并。</div></div>`);
@@ -695,14 +695,14 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     parts.push(`<div class="sf-tool card"><div class="sf-tool-head"><span class="sf-tool-ic">${M.ico('code')}</span><div class="sf-tool-line"><span class="sf-tool-title">Edit</span><span class="sf-tool-target path">Sources/Feed/PullRefreshController.swift</span></div><span class="sf-tool-meta"><span class="add">+48</span> <span class="del">−12</span></span></div><div class="sf-tool-body"><div class="mk-code-line" style="background:var(--bad-tint)"><span style="color:var(--bad-ink)">−</span>  self.tableView.reloadData()</div><div class="mk-code-line" style="background:var(--ok-tint)"><span style="color:var(--ok-ink)">+</span>  await viewModel.refreshLatest()<br/><span style="color:var(--ok-ink)">+</span>  tableView.reloadSections([0], with: .none)</div><div class="mk-tool-out" style="margin-top:6px">本地单测 · xcodebuild test · 42 tests passed（0.0s flake，treeHash 已重算）</div></div></div>`);
 
     if (sc === 'running') {
-      parts.push(`<div class="sf-tool card st-running"><div class="sf-tool-head"><span class="sf-tool-ic">${M.ico('smartphone')}</span><div class="sf-tool-line"><span class="sf-tool-title">UiVerify</span><span class="sf-tool-target">baguette 在 WB-iPhone-16 执行下拉并断言刷新</span></div><span class="sf-tool-meta">live · 12s</span></div><div class="sf-tool-body"><div class="mk-muted" style="font-size:12px">已核对租约 fencingToken=3 · ownedByWorkbench=true · 动作后 describe-ui 断言进行中…</div></div></div>`);
+      parts.push(`<div class="sf-tool card st-running"><div class="sf-tool-head"><span class="sf-tool-ic">${M.ico('smartphone')}</span><div class="sf-tool-line"><span class="sf-tool-title">UiVerify</span><span class="sf-tool-target">baguette 在 Workstation-iPhone-16 执行下拉并断言刷新</span></div><span class="sf-tool-meta">live · 12s</span></div><div class="sf-tool-body"><div class="mk-muted" style="font-size:12px">已核对租约 fencingToken=3 · ownedByWorkstation=true · 动作后 describe-ui 断言进行中…</div></div></div>`);
       parts.push(`<div class="mk-msg"><div class="mk-avatar">${M.ico('bot', 'ico sm')}</div><div><div class="mk-msg-head"><span class="mk-msg-author">omp</span><span class="mk-msg-time">运行中可插话</span></div><div class="mk-msg-body"><div class="mk-prose">Android 的 AVD 还在排队等空闲租约。如果你知道期望的下拉文案格式，现在直接告诉我，我会通过 <code>steer</code> 注入当前 turn，不需要取消重跑。</div></div></div></div>`);
     } else if (sc === 'gate') {
       // Inline permission / gate prompt — never a centered dimmed modal
-      parts.push(`<div class="sf-tool card st-pending" style="background:var(--accent-tint)"><div class="sf-tool-head"><span class="sf-tool-ic">${M.ico('shield')}</span><div class="sf-tool-line"><span class="sf-tool-title">需要你的批准</span><span class="sf-tool-target">git push -u origin wb/feed-refresh-e6b2</span></div><span class="sf-tool-meta">A3 策略 · ask_user</span></div><div class="sf-tool-body">
+      parts.push(`<div class="sf-tool card st-pending" style="background:var(--accent-tint)"><div class="sf-tool-head"><span class="sf-tool-ic">${M.ico('shield')}</span><div class="sf-tool-line"><span class="sf-tool-title">需要你的批准</span><span class="sf-tool-target">git push -u origin workstation/feed-refresh-e6b2</span></div><span class="sf-tool-meta">A3 策略 · ask_user</span></div><div class="sf-tool-body">
         <div class="mk-prose" style="font-size:12.5px">代码验证已在模拟器跑完，准备推送到远端任务专用分支并创建 Draft MR（不会推 main，也不会自动 merge）。</div>
-        <div class="mk-inline-note" style="font-family:var(--mono);font-size:12px">$ git push -u origin wb/feed-refresh-e6b2<br/># GIT_TERMINAL_PROMPT=0 · 快进核对开启</div>
-        <div class="mk-anno-actions">${state.resolved['gate-push'] ? M.badge(state.resolved['gate-push'].choice === 'approve' ? '已批准本次 push' : '已拒绝 push', state.resolved['gate-push'].choice === 'approve' ? 'success' : 'error') + ` <span class="mk-muted" style="font-size:12px">（同步自 Gates 面板或远程 Web）</span>` : `${btn('允许本次', 'gate-approve', { variant: 'primary', extra: 'data-gate="gate-push"' })}${btn('批准 wb/* 同类', 'gate-approve-scope', { extra: 'data-gate="gate-push"' })}${btn('拒绝', 'gate-reject', { variant: 'quiet', extra: 'data-gate="gate-push"' })}`}</div>
+        <div class="mk-inline-note" style="font-family:var(--mono);font-size:12px">$ git push -u origin workstation/feed-refresh-e6b2<br/># GIT_TERMINAL_PROMPT=0 · 快进核对开启</div>
+        <div class="mk-anno-actions">${state.resolved['gate-push'] ? M.badge(state.resolved['gate-push'].choice === 'approve' ? '已批准本次 push' : '已拒绝 push', state.resolved['gate-push'].choice === 'approve' ? 'success' : 'error') + ` <span class="mk-muted" style="font-size:12px">（同步自 Gates 面板或远程 Web）</span>` : `${btn('允许本次', 'gate-approve', { variant: 'primary', extra: 'data-gate="gate-push"' })}${btn('批准 workstation/* 同类', 'gate-approve-scope', { extra: 'data-gate="gate-push"' })}${btn('拒绝', 'gate-reject', { variant: 'quiet', extra: 'data-gate="gate-push"' })}`}</div>
       </div></div>`);
     } else if (sc === 'ci-fail') {
       parts.push(`<div class="sf-tool card st-error"><div class="sf-tool-head"><span class="sf-tool-ic">${M.ico('alert-triangle')}</span><div class="sf-tool-line"><span class="sf-tool-title">GitLab CI</span><span class="sf-tool-target">!482 · test-ios-simulator 失败 · head 3c91d2e</span></div><span class="sf-tool-meta">自修轮次 ${state.ciLoops} / 3</span></div><div class="sf-tool-body">
@@ -720,7 +720,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     // Gate resolution receipts (synced from any surface)
     for (const [gid, r] of Object.entries(state.resolved)) {
       if (r.logged) continue;
-      parts.push(`<div class="mk-rule-note">${r.choice === 'approve' ? '审批已通过' : '审批已拒绝'} · ${gid === 'gate-push' ? 'push 到 wb/* 分支' : '清理重建 WB 模拟器'} · actor=${M.esc(r.actor)}${r.idem ? ' · 幂等重复已忽略' : ''}</div>`);
+      parts.push(`<div class="mk-rule-note">${r.choice === 'approve' ? '审批已通过' : '审批已拒绝'} · ${gid === 'gate-push' ? 'push 到 workstation/* 分支' : '清理重建 WS 模拟器'} · actor=${M.esc(r.actor)}${r.idem ? ' · 幂等重复已忽略' : ''}</div>`);
     }
 
     for (const m of state.extraChat) {
@@ -730,7 +730,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     return parts.join('');
   }
 
-  globalThis.WB_MOCKUPS.push({
+  globalThis.WORKSTATION_MOCKUPS.push({
     id: 'tern-desktop',
     title: 'Tern 桌面原生工作台全景（聊天 + Mission Control 五视图）',
     shortTitle: 'Tern 桌面工作台',
@@ -757,7 +757,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
       return st;
     },
     renderToolbar(state) {
-      const M = root.WB_MK;
+      const M = root.WORKSTATION_MK;
       const isMulti = state.wsMode === 'multi';
       return `
         <span class="lbl">工程形态</span>
@@ -882,7 +882,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
       return true;
     },
     render(state) {
-      const M = root.WB_MK;
+      const M = root.WORKSTATION_MK;
       const gates = openGates(state);
       const transcript = renderChatTranscript(state);
       const isMulti = state.wsMode === 'multi';
@@ -920,7 +920,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
           </aside>
           <div class="mk-split">
             <section class="mk-pane sf-region sf-sans">
-              <div class="mk-pane-head">${M.ico('bot', 'ico sm')}<span class="ttl">omp · Core 托管会话</span><span class="mk-badge-soft accent">wb-omp</span><span class="mk-muted">ACP Facade</span><span class="sp"></span><span class="mk-muted mk-tabular">ctx 32% · $1.86</span></div>
+              <div class="mk-pane-head">${M.ico('bot', 'ico sm')}<span class="ttl">omp · Core 托管会话</span><span class="mk-badge-soft accent">workstation-omp</span><span class="mk-muted">ACP Facade</span><span class="sp"></span><span class="mk-muted mk-tabular">ctx 32% · $1.86</span></div>
               <div class="mk-pane-body" data-scroll-key="chat"><div class="mk-chat-pad">${transcript}</div></div>
               ${state.scene === 'running' ? `<div style="padding:0 14px"><div class="mk-working-row">${M.ico('activity', 'ico sm')}<span class="mk-shimmer">omp 正在验证双端矩阵并整理证据…</span><span style="color:var(--t3)">14s</span></div></div>` : ''}
               <div class="mk-composer-wrap">
@@ -1046,11 +1046,11 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
   ];
 
   function codeHtml(line) {
-    return root.WB_MK.esc(line).replace(/(&quot;.*?&quot;)/g, '<span class="tk-s">$1</span>');
+    return root.WORKSTATION_MK.esc(line).replace(/(&quot;.*?&quot;)/g, '<span class="tk-s">$1</span>');
   }
 
   function renderAnnotation(state, fileIdx, idx) {
-    const M = root.WB_MK;
+    const M = root.WORKSTATION_MK;
     if (state.dismissed) {
       return `<div class="mk-anno outdated"><div class="mk-anno-head"><span class="mk-badge-soft">已忽略</span><span>你忽略了这条并发隔离建议</span><span style="margin-left:auto">${btn('撤销忽略', 'anno-restore', { variant: 'quiet' })}</span></div></div>`;
     }
@@ -1085,7 +1085,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
     </div>`;
   }
 
-  globalThis.WB_MOCKUPS.push({
+  globalThis.WORKSTATION_MOCKUPS.push({
     id: 'native-diff',
     title: 'Tern 原生 Diff Review 与 AI 批注联动',
     shortTitle: '原生 Diff 批注联动',
@@ -1104,7 +1104,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
       return { fileIdx: Number(params.file || 0), mode: params.mode || 'inline', onlyOpen: false, dispatched: false, dismissed: false, replyOpen: false, replyDraft: '', replies: [], outdatedClosed: false };
     },
     renderToolbar(state) {
-      const M = root.WB_MK;
+      const M = root.WORKSTATION_MK;
       return `<span class="lbl">Diff 模式</span>${M.seg([{ id: 'inline', label: 'Inline 单列' }, { id: 'split', label: 'Split 双栏对比' }], state.mode, 'diff-mode')}
         <span class="dl-tb-sep"></span>
         ${btn(state.onlyOpen ? '✓ 只看未处理批注（已开启）' : '只看未处理批注', 'toggle-only-open', { variant: state.onlyOpen ? 'primary' : 'quiet' })}`;
@@ -1159,7 +1159,7 @@ globalThis.WB_MOCKUPS = globalThis.WB_MOCKUPS || [];
       return false;
     },
     render(state) {
-      const M = root.WB_MK;
+      const M = root.WORKSTATION_MK;
       const f = DIFF_FILES[state.fileIdx] || DIFF_FILES[0];
       const hunk = f.hunks[0];
       const renderRow = (ln) => {

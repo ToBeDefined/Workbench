@@ -177,7 +177,7 @@ local m, ui = makeStrictDom()
 local prev = nil
 
 local function step(cards, opts, label)
-	local ctx = buildTree("wb-root", cards, opts)
+	local ctx = buildTree("workstation-root", cards, opts)
 	if ctx.invalidText then
 		error("unexpected invalidText on simple tree")
 	end
@@ -240,11 +240,11 @@ local recUiState = nil
 local domState, shellUi = makeStrictDom()
 local function runShell(tab, variant)
 	local rec, ctx = shared.beginTree()
-	rec.el("wb-root", "", "section")
-	rec.el("wb-body", "wb-root", "div")
-	rec.el("wb-main", "wb-body", "main")
+	rec.el("workstation-root", "", "section")
+	rec.el("workstation-body", "workstation-root", "div")
+	rec.el("workstation-main", "workstation-body", "main")
 	local proxy = {}
-	function proxy.el(key, parent, tag) rec.el(key, (parent == nil or parent == "") and "wb-main" or parent, tag) end
+	function proxy.el(key, parent, tag) rec.el(key, (parent == nil or parent == "") and "workstation-main" or parent, tag) end
 	function proxy.text(key, text) rec.text(key, text) end
 	function proxy.classes(key, cls) rec.classes(key, cls) end
 	function proxy.attr(key, name, value) rec.attr(key, name, value) end
