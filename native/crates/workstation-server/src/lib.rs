@@ -134,8 +134,8 @@ impl AppState {
                 rt.flags
                     .cancel_requested
                     .store(true, std::sync::atomic::Ordering::SeqCst);
-                rt.cancel_signal
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                rt.set_cancel(true);
+                rt.wf_notify.notify_waiters();
                 if let Ok(mut g) = rt.driver.try_lock()
                     && let Some(h) = g.take()
                 {
@@ -144,5 +144,41 @@ impl AppState {
             }
         }
         self.store.db.close().await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn for_test() -> (tempfile::TempDir, Arc<Self>) {
+        let dir = tempfile::tempdir().expect("create test tempdir");
+        let db = db::Db::open(&dir.path().join("test.db"))
+            .await
+            .expect("open test db");
+        let hub = Arc::new(hub::Hub::new());
+        let store = store::Store::new(db, hub.clone());
+        let auth = auth::AuthManager::load_or_init(store.clone(), dir.path());
+        let supervisor = Arc::new(supervisor::Supervisor::new(dir.path().to_path_buf(), None));
+        let config = ServerConfig {
+            home: dir.path().to_path_buf(),
+            socket_path: dir.path().join("workstation.sock"),
+            allowed_workspace_roots: vec![dir.path().to_path_buf()],
+            ..Default::default()
+        };
+        let gitlab = gitlab::GitlabClient::for_test(
+            "http://127.0.0.1:1",
+            None,
+            Some(store.clone()),
+            Some(dir.path().to_path_buf()),
+        );
+        let (shutdown_tx, _) = watch::channel(false);
+        let state = Arc::new(Self {
+            config,
+            store,
+            hub,
+            supervisor,
+            gitlab,
+            auth,
+            started_at: types::now_ms(),
+            shutdown_tx,
+        });
+        (dir, state)
     }
 }

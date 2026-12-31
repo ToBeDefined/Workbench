@@ -19,6 +19,7 @@ pub struct Hub {
     next_id: AtomicU64,
     pub event_tx: broadcast::Sender<EventEnvelope>,
     pub push_tx: broadcast::Sender<(String, Value)>,
+    pub(crate) device_cache: crate::read_model::DeviceCache,
 }
 
 impl Hub {
@@ -30,6 +31,7 @@ impl Hub {
             next_id: AtomicU64::new(1),
             event_tx,
             push_tx,
+            device_cache: crate::read_model::DeviceCache::default(),
         }
     }
 
