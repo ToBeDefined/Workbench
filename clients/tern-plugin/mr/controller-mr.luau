@@ -373,12 +373,42 @@ function M.refreshMrList(state: any, cx: any, deps: any)
 	end)
 end
 
+local function hasGitopsCapability(state: any): boolean
+	if type(state) ~= "table" then
+		return true
+	end
+	if state.offline == true or state.bridgeConnected == false or state.capabilitiesLoaded ~= true then
+		return true
+	end
+	local caps = state.capabilities
+	if type(caps) ~= "table" then
+		return false
+	end
+	if caps.gitops == true then
+		return true
+	end
+	for _, cap in caps do
+		if (type(cap) == "string" and cap == "gitops") or (type(cap) == "table" and tostring(cap.id or "") == "gitops") then
+			return true
+		end
+	end
+	return false
+end
+
 function M.refreshMrFromCore(state: any, cx: any, deps: any)
 	local bridge = type(deps) == "table" and deps.bridge or nil
 	state.mrData = type(state.mrData) == "table" and state.mrData or {}
 	state.mrPanel = type(state.mrPanel) == "table" and state.mrPanel or mrModel.init({})
 	local md = state.mrData
 	local mp = state.mrPanel
+
+	if not hasGitopsCapability(state) then
+		state.mrLoading = false
+		state.mrError = nil
+		state.mrNotice = "当前 Core 未启用 gitops 能力模块，合并请求功能暂不可用。"
+		scheduleRender(cx, deps)
+		return
+	end
 
 	if bridge == nil or type(bridge.request) ~= "function" then
 		state.mrLoading = false

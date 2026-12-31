@@ -247,10 +247,16 @@ pub struct TemplateInput {
 impl TemplateInput {
     pub fn resolved_id(&self) -> Option<String> {
         self.id
-            .clone()
-            .or_else(|| self.template_id.clone())
-            .map(|s| s.trim().to_string())
+            .as_deref()
+            .map(str::trim)
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.template_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_string)
     }
 }
 
@@ -326,4 +332,183 @@ pub struct CheckpointRecord {
     pub ref_name: String,
     #[serde(default)]
     pub created_at: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample_node(id: &str) -> WorkflowNodeSpec {
+        WorkflowNodeSpec {
+            id: id.into(),
+            title: "Build".into(),
+            kind: "command".into(),
+            goal: Some("compile crate".into()),
+            cwd: Some("/workspace".into()),
+            driver_kind: Some("omp-rpc".into()),
+            isolation_mode: Some("worktree".into()),
+            verify_commands: vec!["cargo test".into()],
+            command: Some("cargo build".into()),
+            mobile: None,
+            depends_on: vec!["init".into()],
+            optional: None,
+            timeout_sec: Some(120),
+            autonomy_profile: Some("balanced".into()),
+            protected_paths: vec!["Cargo.lock".into()],
+            locked: None,
+            origin: Some("user".into()),
+            notes: Some("note".into()),
+            auto_retry: Some(2),
+            on_failure: Some("gate".into()),
+        }
+    }
+
+    #[test]
+    fn apply_graph_request_supports_id_alias_and_default_start_true() {
+        let raw = json!({
+            "id": "task-42",
+            "spec": {
+                "nodes": [
+                    { "id": "n1", "title": "Step 1", "kind": "command", "command": "echo ok" }
+                ]
+            }
+        });
+        let req: ApplyGraphRequest = serde_json::from_value(raw).unwrap();
+        assert_eq!(req.task_id, "task-42");
+        assert!(req.start);
+        assert!(!req.reset_changed_done);
+        assert!(!req.force_locked);
+        assert!(!req.detach_removed);
+        assert!(req.reset_done_node_ids.is_empty());
+        assert!(req.cancel_node_ids.is_empty());
+        assert_eq!(req.expected_graph_version, None);
+
+        let serialized = serde_json::to_value(&req).unwrap();
+        assert_eq!(serialized["taskId"], json!("task-42"));
+        assert_eq!(serialized["start"], json!(true));
+
+        let with_task_id: ApplyGraphRequest = serde_json::from_value(json!({
+            "taskId": "task-99",
+            "spec": { "nodes": [] },
+            "start": false,
+            "forceLocked": true,
+            "expectedGraphVersion": 3
+        }))
+        .unwrap();
+        assert_eq!(with_task_id.task_id, "task-99");
+        assert!(!with_task_id.start);
+        assert!(with_task_id.force_locked);
+        assert_eq!(with_task_id.expected_graph_version, Some(3));
+    }
+
+    #[test]
+    fn workflow_mutate_request_supports_id_alias_and_defaults() {
+        let req: WorkflowMutateRequest = serde_json::from_value(json!({
+            "id": "task-7",
+            "expectedGraphVersion": 2,
+            "idempotencyKey": "idem-1"
+        }))
+        .unwrap();
+        assert_eq!(req.task_id, "task-7");
+        assert!(req.ops.is_empty());
+        assert_eq!(req.expected_graph_version, Some(2));
+        assert_eq!(req.idempotency_key.as_deref(), Some("idem-1"));
+
+        let serialized = serde_json::to_value(&req).unwrap();
+        assert_eq!(serialized["taskId"], json!("task-7"));
+        assert_eq!(serialized["expectedGraphVersion"], json!(2));
+        assert_eq!(serialized["idempotencyKey"], json!("idem-1"));
+    }
+
+    #[test]
+    fn template_list_query_defaults_limit_to_fifty() {
+        let query: TemplateListQuery = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(query.category, None);
+        assert_eq!(query.query, None);
+        assert!(!query.include_archived);
+        assert_eq!(query.limit, 50);
+        assert_eq!(query.offset, 0);
+    }
+
+    #[test]
+    fn build_node_view_dto_maps_spec_and_runtime_with_bool_defaults() {
+        let mut node = sample_node("build");
+        let rt = NodeViewRuntime {
+            status: "running".into(),
+            child_task_id: Some("child-1".into()),
+            child_status: Some("waiting_gate".into()),
+            child_open_gates: 2,
+            blocked_by_child_gate: true,
+            attempt: 3,
+            summary: "running tests".into(),
+            updated_at: 1_700_000_000,
+        };
+        let dto = build_node_view_dto(&node, "Command", rt);
+        assert_eq!(dto.node_id, "build");
+        assert_eq!(dto.id, "build");
+        assert_eq!(dto.title, "Build");
+        assert_eq!(dto.kind, "command");
+        assert_eq!(dto.kind_label, "Command");
+        assert_eq!(dto.status, "running");
+        assert_eq!(dto.child_task_id.as_deref(), Some("child-1"));
+        assert_eq!(dto.child_status.as_deref(), Some("waiting_gate"));
+        assert_eq!(dto.child_open_gates, 2);
+        assert!(dto.blocked_by_child_gate);
+        assert_eq!(dto.attempt, 3);
+        assert_eq!(dto.summary, "running tests");
+        assert_eq!(dto.updated_at, 1_700_000_000);
+        assert_eq!(dto.depends_on, vec!["init"]);
+        assert!(!dto.optional);
+        assert!(!dto.locked);
+        assert_eq!(dto.timeout_sec, Some(120));
+        assert_eq!(dto.auto_retry, Some(2));
+        assert_eq!(dto.on_failure.as_deref(), Some("gate"));
+
+        node.optional = Some(true);
+        node.locked = Some(true);
+        let dto2 = build_node_view_dto(
+            &node,
+            "Command",
+            NodeViewRuntime {
+                status: "done".into(),
+                child_task_id: None,
+                child_status: None,
+                child_open_gates: 0,
+                blocked_by_child_gate: false,
+                attempt: 1,
+                summary: String::new(),
+                updated_at: 10,
+            },
+        );
+        assert!(dto2.optional);
+        assert!(dto2.locked);
+    }
+
+    #[test]
+    fn template_input_resolved_id_trims_and_falls_back_past_whitespace_id() {
+        let fallback = TemplateInput {
+            id: Some("   ".into()),
+            template_id: Some(" tpl-1 ".into()),
+            ..Default::default()
+        };
+        assert_eq!(fallback.resolved_id().as_deref(), Some("tpl-1"));
+
+        let primary = TemplateInput {
+            id: Some("  id-primary  ".into()),
+            template_id: Some("tpl-secondary".into()),
+            ..Default::default()
+        };
+        assert_eq!(primary.resolved_id().as_deref(), Some("id-primary"));
+
+        let both_blank = TemplateInput {
+            id: Some(" \t\n ".into()),
+            template_id: Some("   ".into()),
+            ..Default::default()
+        };
+        assert_eq!(both_blank.resolved_id(), None);
+
+        let none = TemplateInput::default();
+        assert_eq!(none.resolved_id(), None);
+    }
 }

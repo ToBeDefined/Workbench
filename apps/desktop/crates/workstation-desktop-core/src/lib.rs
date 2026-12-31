@@ -13,7 +13,11 @@ pub use gates::{
     GateEvent, GateIntent, GateNoticeTone, GatePendingAction, GateResolveError, GateResolvePayload,
     GateState, GateStepUpError,
 };
-pub use geometry::minimap_jump_pan;
+pub use geometry::{
+    bezier_controls, cubic_point, edge_polyline, fit_viewport, focus_pan, minimap_jump_pan,
+    point_to_polyline_dist, snap_grid, zoom_at, GRID_SNAP, LAYER_GAP_X, MAX_ZOOM, MIN_ZOOM, NODE_H,
+    NODE_W, ROW_GAP_Y,
+};
 pub use model::{
     ApplyAckOk, BannerKind, BannerState, DocSnapshot, DraftAckOk, Effect, InFlightSave, ModalKind,
     ModalRecord, OpKind, PendingMerge, StudioEvent, StudioIntent, WireFailure,
