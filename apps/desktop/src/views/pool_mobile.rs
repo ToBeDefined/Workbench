@@ -124,10 +124,7 @@ fn pool_slots_section(st: Store) -> View {
                 .p(px(14.0))
                 .flex_col()
                 .gap(px(8.0))
-                .child(k::heading(
-                    "导入本地工程目录到并行池（多目录并行模式）",
-                    12.5,
-                ))
+                .child(k::heading(crate::ui_copy::POOL_IMPORT_HEADING, 12.5))
                 .child(
                     view()
                         .flex_row()
@@ -137,7 +134,7 @@ fn pool_slots_section(st: Store) -> View {
                             k::labeled_text_field(
                                 "工程目录路径",
                                 st.pool_path,
-                                "输入目录路径，例如 /path/to/your-project（支持主仓与多子仓并行布局）",
+                                crate::ui_copy::POOL_PATH_PLACEHOLDER,
                                 "input-pool-path",
                                 false,
                                 34.0,
