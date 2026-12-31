@@ -543,21 +543,21 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
                     format!("{}…", t.name.chars().take(8).collect::<String>())
                 } else { t.name.clone() };
                 let sig_choice = cb.launch_tpl_choice;
-                view()
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(7.0))
-                    .border(px(1.0))
-                    .cursor_pointer()
-                    .test_id(&format!("studio-composer-tpl-{}", tid))
-                    .bg(move || if sig_choice.get() == tid_cmp { t::accent().opacity(0.2) } else { t::card() })
-                    .border_color(move || if sig_choice.get() == t.id { t::accent() } else { t::border() })
-                    .on_press({
-                        let c = cb.clone();
-                        move || c.studio_pick_composer_tpl(&tid)
-                    })
-                    .child(text(name).text_size(px(10.8)).text_color(t::text_sec()).number_of_lines(1))
-                    .into_element()
+                let tid_sel = t.id.clone();
+                let tid_press = tid.clone();
+                k::interactive_row(&format!("studio-composer-tpl-{}", tid), {
+                    let c = cb.clone();
+                    move || c.studio_pick_composer_tpl(&tid_press)
+                })
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(7.0))
+                .border(px(1.0))
+                .selected(move || sig_choice.get() == tid_sel)
+                .bg(move || if sig_choice.get() == tid_cmp { t::accent().opacity(0.2) } else { t::card() })
+                .border_color(move || if sig_choice.get() == t.id { t::accent() } else { t::border() })
+                .child(text(name).text_size(px(10.8)).text_color(t::text_sec()).number_of_lines(1))
+                .into_element()
             }
         },
     );

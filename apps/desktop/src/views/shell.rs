@@ -49,23 +49,32 @@ pub fn app_shell(st: Store) -> AnyElement {
     on_key("mod+n", move |_| {
         st_n.open_composer();
     });
-    on_key("escape", move |_| {
-        if st_esc.theme_modal_open.get() {
-            st_esc.theme_modal_open.set(false);
-        } else if st_esc.omni_open.get() {
-            st_esc.omni_open.set(false);
-        } else if st_esc.composer_open.get() {
-            st_esc.composer_open.set(false);
-        } else if st_esc.step_up_open.get() {
-            st_esc.step_up_open.set(false);
-        } else if st_esc.mr_draft_open.get() {
-            st_esc.mr_draft_open.set(false);
-        } else if st_esc.shot_zoom_open.get() {
-            st_esc.shot_zoom_open.set(false);
-        } else if st_esc.active_tab.get() == "workflow_studio" || st_esc.studio_has_blocking_modal_in_window("main") {
-            st_esc.studio_escape_action_in_window("main");
-        }
-    });
+    on_key_with(
+        "escape",
+        nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| {
+            if st_esc.theme_modal_open.get() {
+                st_esc.theme_modal_open.set(false);
+            } else if st_esc.omni_open.get() {
+                st_esc.omni_open.set(false);
+            } else if st_esc.composer_open.get() {
+                st_esc.composer_open.set(false);
+            } else if st_esc.step_up_open.get() {
+                st_esc.step_up_open.set(false);
+            } else if st_esc.mr_draft_open.get() {
+                st_esc.mr_draft_open.set(false);
+            } else if st_esc.shot_zoom_open.get() {
+                st_esc.shot_zoom_open.set(false);
+            } else if st_esc.active_tab.get() == "workflow_studio"
+                || st_esc.studio_has_blocking_modal_in_window("main")
+            {
+                st_esc.studio_escape_action_in_window("main");
+            }
+        },
+    );
 
     {
         let key_opts_ne = || nsh_core::element::KeyOptions {
