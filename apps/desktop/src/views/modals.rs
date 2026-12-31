@@ -61,6 +61,7 @@ fn new_task_composer(st: Store) -> AnyElement {
                     false,
                     34.0,
                 ))
+                .child(recent_repo_picker(st.clone(), "composer-repo-"))
                 .child(field_label("独立验证命令 Verify Commands（每行或 ; 分隔）"))
                 .child(k::text_field(
                     st.launch_verify,
@@ -275,8 +276,91 @@ fn option_row(label: &str, control: View) -> View {
         .child(view().flex_1().flex_row().justify_end().child(control))
 }
 
+fn recent_repo_picker(st: Store, id_prefix: &'static str) -> AnyElement {
+    let st_cond = st.clone();
+    let st_body = st.clone();
+    when(
+        move || !st_cond.recent_repo_candidates().is_empty(),
+        move || {
+            let st_list = st_body.clone();
+            let st_chip = st_body.clone();
+            view()
+                .w_full()
+                .flex_col()
+                .gap(px(5.0))
+                .child(k::text_label("最近工程目录（点击快速选择）", 10.8, t::text_muted()))
+                .child(
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(each(
+                            move || st_list.recent_repo_candidates(),
+                            |p: &String| p.clone(),
+                            move |item: ReadSignal<String>, idx: ReadSignal<usize>| -> AnyElement {
+                                let path = item.get();
+                                let label = std::path::Path::new(&path)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .map(|name| format!("{name} ({path})"))
+                                    .unwrap_or_else(|| path.clone());
+                                let tid = format!("{id_prefix}{}", idx.get());
+                                let p_bg = path.clone();
+                                let p_bd = path.clone();
+                                let p_tx = path.clone();
+                                let p_press = path.clone();
+                                let st_bg = st_chip.clone();
+                                let st_bd = st_chip.clone();
+                                let st_tx = st_chip.clone();
+                                let st_pr = st_chip.clone();
+                                view()
+                                    .px(px(9.0))
+                                    .py(px(4.0))
+                                    .rounded(px(7.0))
+                                    .border(px(1.0))
+                                    .cursor_pointer()
+                                    .test_id(&tid)
+                                    .bg(move || {
+                                        if st_bg.launch_cwd.get().trim() == p_bg {
+                                            t::accent().opacity(0.18)
+                                        } else {
+                                            t::card_alt()
+                                        }
+                                    })
+                                    .border_color(move || {
+                                        if st_bd.launch_cwd.get().trim() == p_bd {
+                                            t::accent()
+                                        } else {
+                                            t::border()
+                                        }
+                                    })
+                                    .on_press(move || st_pr.select_recent_repo(&p_press))
+                                    .child(
+                                        text(label)
+                                            .text_size(px(11.0))
+                                            .font_family("SF Mono, Menlo, monospace")
+                                            .text_color(move || {
+                                                if st_tx.launch_cwd.get().trim() == p_tx {
+                                                    t::accent_soft()
+                                                } else {
+                                                    t::text_sec()
+                                                }
+                                            })
+                                            .number_of_lines(1),
+                                    )
+                                    .into_element()
+                            },
+                        )),
+                )
+                .into_element()
+        },
+    )
+    .into_element()
+}
+
 fn omni_modal(st: Store) -> AnyElement {
-    k::modal_card(st.omni_open, "modal-omni", 580.0, 480.0, move || {
+    k::modal_card(st.omni_open, "modal-omni", 580.0, 540.0, move || {
         let st_c = st.clone();
         let st_cancel = st.clone();
         let st_go = st.clone();
@@ -284,9 +368,10 @@ fn omni_modal(st: Store) -> AnyElement {
         let st_w_lbl = st.clone();
         let st_w_set = st.clone();
         let st_m = st.clone();
+        let st_repos = st.clone();
         view()
             .flex_col()
-            .h(px(350.0))
+            .h(px(430.0))
             .child(k::modal_header(
                 "⌘K 快速派发",
                 "一句话交给 Super-agent，自动进入自主验收闭环",
@@ -334,6 +419,7 @@ fn omni_modal(st: Store) -> AnyElement {
                         false,
                         34.0,
                     ))
+                    .child(recent_repo_picker(st_repos, "omni-repo-"))
                     .child(view().flex_row().child(k::toggle_btn(
                         move || {
                             if st_w_lbl.omni_warroom.get() {
@@ -405,13 +491,16 @@ fn draft_mr_modal(st: Store) -> AnyElement {
                         .gap(px(11.0))
                         .p(px(20.0))
                         .child(field_label("源分支 Source Branch"))
-                        .child(k::text_field(
-                            st.mr_draft_source,
-                            "feature/my-branch",
-                            "input-mr-source",
-                            false,
-                            34.0,
-                        ))
+                        .child(
+                            k::text_field(
+                                st.mr_draft_source,
+                                "feature/my-branch",
+                                "input-mr-source",
+                                false,
+                                34.0,
+                            )
+                            .auto_focus(true),
+                        )
                         .child(field_label("目标分支 Target Branch"))
                         .child(k::text_field(
                             st.mr_draft_target,
@@ -522,13 +611,17 @@ fn wf_node_modal(st: Store) -> AnyElement {
                 let dep_for_bd = dep_id.clone();
                 let dep_for_tx = dep_id.clone();
                 let tid = format!("wf-dep-chip-{}", dep_id);
-                view()
+                let st_sel = st_bg.clone();
+                let dep_for_sel = dep_id.clone();
+                k::interactive_row(&tid, move || st_press.toggle_wf_draft_dep(&dep_id))
                     .px(px(10.0))
                     .py(px(5.0))
                     .rounded(px(8.0))
                     .border(px(1.0))
-                    .cursor_pointer()
-                    .test_id(&tid)
+                    .selected(move || {
+                        let cur = st_sel.wf_node_deps.get();
+                        cur.split(',').any(|x| x.trim() == dep_for_sel)
+                    })
                     .bg(move || {
                         let cur = st_bg.wf_node_deps.get();
                         if cur.split(',').any(|x| x.trim() == dep_for_bg) {
@@ -545,7 +638,6 @@ fn wf_node_modal(st: Store) -> AnyElement {
                             t::border()
                         }
                     })
-                    .on_press(move || st_press.toggle_wf_draft_dep(&dep_id))
                     .child(
                         text(dep_label)
                             .text_size(px(11.2))
@@ -625,46 +717,44 @@ fn wf_node_modal(st: Store) -> AnyElement {
             .child(when(
                 move || !st_rerun_cond.wf_edit_target_id.get().is_empty(),
                 move || {
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(8.0))
-                        .cursor_pointer()
-                        .test_id("wf-toggle-rerun")
-                        .bg(move || {
-                            if st_rerun_bg.wf_node_reset_rerun.get() {
-                                t::accent().opacity(0.16)
+                    k::interactive_row("wf-toggle-rerun", move || {
+                        let cur = st_rerun_press.wf_node_reset_rerun.get();
+                        st_rerun_press.wf_node_reset_rerun.set(!cur);
+                    })
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(move || {
+                        if st_rerun_bg.wf_node_reset_rerun.get() {
+                            t::accent().opacity(0.16)
+                        } else {
+                            t::card_alt()
+                        }
+                    })
+                    .border(px(1.0))
+                    .border_color(move || {
+                        if st_rerun_bd.wf_node_reset_rerun.get() {
+                            t::accent().opacity(0.5)
+                        } else {
+                            t::border()
+                        }
+                    })
+                    .child(
+                        text(move || {
+                            if st_rerun_txt.wf_node_reset_rerun.get() {
+                                k::sh("✓ 保存后立即重跑此节点（已完成的下游默认保留不重跑）".to_string())
                             } else {
-                                t::card_alt()
+                                k::sh("○ 保存后立即重跑此节点".to_string())
                             }
                         })
-                        .border(px(1.0))
-                        .border_color(move || {
-                            if st_rerun_bd.wf_node_reset_rerun.get() {
-                                t::accent().opacity(0.5)
-                            } else {
-                                t::border()
-                            }
-                        })
-                        .on_press(move || {
-                            let cur = st_rerun_press.wf_node_reset_rerun.get();
-                            st_rerun_press.wf_node_reset_rerun.set(!cur);
-                        })
-                        .child(
-                            text(move || {
-                                if st_rerun_txt.wf_node_reset_rerun.get() {
-                                    k::sh("✓ 保存后立即重跑此节点（已完成的下游默认保留不重跑）".to_string())
-                                } else {
-                                    k::sh("○ 保存后立即重跑此节点".to_string())
-                                }
-                            })
-                            .text_size(px(11.5))
-                            .text_color(t::text()),
-                        )
-                        .into_element()
+                        .text_size(px(11.5))
+                        .text_color(t::text()),
+                    )
+                    .into_element()
                 },
             ));
 

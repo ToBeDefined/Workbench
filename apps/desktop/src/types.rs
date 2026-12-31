@@ -958,6 +958,45 @@ impl TimelineItem {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorCheck {
+    #[serde(default, deserialize_with = "nd")]
+    pub name: String,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorReport {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub checks: Vec<DoctorCheck>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemHealth {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default, deserialize_with = "nd")]
+    pub engine: String,
+    #[serde(default, deserialize_with = "nd")]
+    pub version: String,
+    #[serde(default)]
+    pub pid: u64,
+    #[serde(default)]
+    pub uptime_ms: i64,
+    #[serde(default)]
+    pub connected_clients: i64,
+    #[serde(default, deserialize_with = "nd")]
+    pub socket_path: String,
+}
+
 pub fn status_label_zh(status: &str) -> String {
     match status {
         "running" => "运行中",

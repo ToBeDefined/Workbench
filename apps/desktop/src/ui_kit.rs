@@ -1,4 +1,5 @@
 use crate::theme as t;
+use nsh_core::{AccessibilityState, Checked};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use std::sync::{Arc, OnceLock};
@@ -223,7 +224,11 @@ where
         .duration(160.0)
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
         .hover(move |s| s.bg(hover_bg))
-        .focus_visible(|s| s.ring(px(2.0)).ring_color(t::accent_soft().opacity(0.7)))
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
         .active(|s| s.scale(0.97).opacity(0.92))
         .on_press(move || on_press())
         .child(
@@ -267,11 +272,11 @@ pub fn text_field(
         .border_color(t::border())
         .transition_all()
         .duration(160.0)
-        .hover(|s| s.border_color(t::accent().opacity(0.5)))
+        .hover(|s| s.border_color(t::accent_soft()))
         .focus(|s| {
-            s.border_color(t::accent())
+            s.border_color(t::focus_ring())
                 .ring(px(2.5))
-                .ring_color(t::accent().opacity(0.24))
+                .ring_color(t::focus_ring())
         })
         .test_id(test_id)
 }
@@ -301,6 +306,7 @@ pub fn select_pills(
     for (v, l) in opts {
         let v2 = v.clone();
         let v_bg = v.clone();
+        let v_sel = v.clone();
         let l2 = l.clone();
         let cb = on_change.clone();
         let tid = if test_prefix.is_empty() {
@@ -313,6 +319,7 @@ pub fn select_pills(
             .py(px(4.0))
             .rounded(px(7.5))
             .cursor_pointer()
+            .selected(move || selected.get() == v_sel)
             .bg(move || {
                 if selected.get() == v_bg {
                     t::seg_active()
@@ -323,6 +330,11 @@ pub fn select_pills(
             .transition_all()
             .duration(150.0)
             .ease_bezier(0.23, 1.0, 0.32, 1.0)
+            .focus_visible(|s| {
+                s.ring(px(2.0))
+                    .ring_color(t::focus_ring())
+                    .border_color(t::focus_ring())
+            })
             .active(|s| s.scale(0.97))
             .on_press(move || cb(v.clone()))
             .child(
@@ -394,38 +406,43 @@ pub fn modal_card(
     when(open, move || {
         let body = body.clone();
         let m = motion().entering(MotionPreset::ZoomIn);
-        view()
-            .absolute()
-            .inset(px(0.0))
-            .w_full()
-            .h_full()
-            .z_index(2000)
-            .flex_row()
-            .items_center()
-            .justify_center()
+        nsh_base::dialog()
+            .close_on_escape(false)
+            .auto_focus(true)
             .child(
                 view()
                     .absolute()
                     .inset(px(0.0))
                     .w_full()
                     .h_full()
-                    .bg(t::ac(0x000000).opacity(0.62)),
+                    .z_index(2000)
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        view()
+                            .absolute()
+                            .inset(px(0.0))
+                            .w_full()
+                            .h_full()
+                            .bg(t::ac(0x000000).opacity(0.62)),
+                    )
+                    .child(
+                        card()
+                            .w(px(width))
+                            .max_w(px(width))
+                            .max_h(px(max_height))
+                            .z_index(1)
+                            .bg(t::modal_bg())
+                            .border_color(t::modal_border())
+                            .rounded(px(14.0))
+                            .shadow_2xl()
+                            .overflow_hidden()
+                            .bind_motion(&m)
+                            .child(body()),
+                    )
+                    .test_id(&test_id_s),
             )
-            .child(
-                card()
-                    .w(px(width))
-                    .max_w(px(width))
-                    .max_h(px(max_height))
-                    .z_index(1)
-                    .bg(t::modal_bg())
-                    .border_color(t::modal_border())
-                    .rounded(px(14.0))
-                    .shadow_2xl()
-                    .overflow_hidden()
-                    .bind_motion(&m)
-                    .child(body()),
-            )
-            .test_id(&test_id_s)
             .into_element()
     })
     .into_element()
@@ -437,6 +454,7 @@ pub fn modal_header(
     close: impl Fn() + 'static,
     test_id: &str,
 ) -> View {
+    let close_label = format!("关闭 {}", title);
     view()
         .flex_row()
         .items_center()
@@ -454,11 +472,106 @@ pub fn modal_header(
                     v.child(text_label(subtitle.to_string(), 12.0, t::text_muted()))
                 }),
         )
-        .child(btn("✕", BtnKind::Ghost, test_id, close))
+        .child(
+            btn("✕", BtnKind::Ghost, test_id, close)
+                .accessibility_label(Some(SharedString::from(close_label))),
+        )
 }
 
 pub fn some_sh(s: impl Into<String>) -> Option<SharedString> {
     Some(SharedString::from(s.into()))
+}
+
+pub fn interactive_row(
+    test_id: &str,
+    on_press: impl Fn() + 'static,
+) -> nsh_base::ButtonElement {
+    let b = nsh_base::button()
+        .cursor_pointer()
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .on_press(move || on_press());
+    if test_id.is_empty() {
+        b
+    } else {
+        b.test_id(test_id)
+    }
+}
+
+pub fn icon_btn(
+    aria_label: impl Into<SharedString>,
+    test_id: &str,
+    on_press: impl Fn() + 'static,
+) -> nsh_base::ButtonElement {
+    let b = nsh_base::button()
+        .cursor_pointer()
+        .accessibility_label(Some(aria_label.into()))
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .on_press(move || on_press());
+    if test_id.is_empty() {
+        b
+    } else {
+        b.test_id(test_id)
+    }
+}
+
+pub fn tab_btn(
+    label: impl Into<SharedString>,
+    active: impl Fn() -> bool + 'static,
+    test_id: &str,
+    on_press: impl Fn() + 'static,
+) -> nsh_base::ButtonElement {
+    let active = std::rc::Rc::new(active);
+    let active_sel = active.clone();
+    let active_bd = active.clone();
+    let active_tx = active;
+    let b = nsh_base::button()
+        .role(Some(AccessibilityRole::Tab))
+        .selected(move || active_sel())
+        .px(px(10.0))
+        .py(px(9.0))
+        .cursor_pointer()
+        .border_b(px(2.0))
+        .border_color(move || {
+            if active_bd() {
+                t::accent()
+            } else {
+                t::hover_tint(0.0)
+            }
+        })
+        .transition_all()
+        .duration(160.0)
+        .hover(|s| s.opacity(0.86))
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .on_press(move || on_press())
+        .child(
+            text(label.into())
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if active_tx() {
+                        t::accent_soft()
+                    } else {
+                        t::text_sec()
+                    }
+                }),
+        );
+    if test_id.is_empty() {
+        b
+    } else {
+        b.test_id(test_id)
+    }
 }
 
 pub fn toggle_btn(
@@ -466,12 +579,13 @@ pub fn toggle_btn(
     active: impl Fn() -> bool + 'static,
     test_id: &str,
     on_press: impl Fn() + 'static,
-) -> View {
+) -> nsh_base::ButtonElement {
     let active = std::rc::Rc::new(active);
     let active_bg = active.clone();
     let active_bd = active.clone();
     let active_tx = active.clone();
-    view()
+    let active_a11y = active;
+    let b = nsh_base::button()
         .flex_row()
         .items_center()
         .justify_center()
@@ -479,6 +593,14 @@ pub fn toggle_btn(
         .py(px(5.0))
         .rounded(px(8.0))
         .cursor_pointer()
+        .accessibility_state(move || AccessibilityState {
+            pressed: Some(if active_a11y() {
+                Checked::True
+            } else {
+                Checked::False
+            }),
+            ..Default::default()
+        })
         .bg(move || {
             if active_bg() {
                 t::seg_active()
@@ -489,7 +611,7 @@ pub fn toggle_btn(
         .border(px(1.0))
         .border_color(move || {
             if active_bd() {
-                t::accent().opacity(0.45)
+                t::accent_soft()
             } else {
                 t::border()
             }
@@ -497,6 +619,11 @@ pub fn toggle_btn(
         .transition_all()
         .duration(150.0)
         .hover(|s| s.opacity(0.88))
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
         .on_press(move || on_press())
         .child(
             text(label)
@@ -509,8 +636,12 @@ pub fn toggle_btn(
                         t::text_sec()
                     }
                 }),
-        )
-        .test_id(test_id)
+        );
+    if test_id.is_empty() {
+        b
+    } else {
+        b.test_id(test_id)
+    }
 }
 
 pub fn svg_icon(svg_markup: &str, size: f32) -> Svg {

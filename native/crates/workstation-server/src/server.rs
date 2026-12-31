@@ -15,7 +15,6 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -162,12 +161,30 @@ impl WireWrite for WsW {
     }
 }
 
+struct EventSubState {
+    last_seq: i64,
+    /// While `Some(buf)`, initial DB catchup is still running; the live forwarder
+    /// buffers matching events here instead of advancing `last_seq` or sending out
+    /// of order. Once catchup finishes and `buf` is drained, this becomes `None`.
+    pending: Option<Vec<(i64, Value)>>,
+}
+
+impl EventSubState {
+    fn new_buffering(after_seq: i64) -> Arc<StdMutex<Self>> {
+        Arc::new(StdMutex::new(Self { last_seq: after_seq, pending: Some(Vec::new()) }))
+    }
+
+    fn new_inactive() -> Arc<StdMutex<Self>> {
+        Arc::new(StdMutex::new(Self { last_seq: 0, pending: None }))
+    }
+}
+
 struct SubSpec {
     channel: String,
     kind: String, // "events" | "topic"
     topic: String,
     task_id: Option<String>,
-    last_seq: Arc<AtomicI64>,
+    ev_state: Arc<StdMutex<EventSubState>>,
 }
 
 pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> {
@@ -375,7 +392,7 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
         let mut push_rx = state.hub.push_tx.subscribe();
         let mut stop_c = stop_rx.clone();
         tokio::spawn(async move {
-            loop {
+            'fwd: loop {
                 tokio::select! {
                     _ = stop_c.changed() => { if *stop_c.borrow() { break; } }
                     ev_res = ev_rx.recv() => {
@@ -384,25 +401,43 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                             "seq": ev.seq, "taskSeq": ev.task_seq, "taskId": ev.task_id, "runId": ev.run_id,
                             "type": ev.kind, "kind": ev.kind, "eventType": ev.kind, "ts": ev.ts, "payload": ev.payload
                         });
-                        let targets: Vec<(String, Arc<AtomicI64>)> = {
+                        let targets: Vec<(String, Arc<StdMutex<EventSubState>>)> = {
                             let map = subs_c.lock();
-                            map.values().filter(|s| s.kind == "events" && s.task_id.as_ref().map(|t| t == ev.task_id.as_ref().unwrap_or(&String::new())).unwrap_or(true)).map(|s| (s.channel.clone(), s.last_seq.clone())).collect()
+                            map.values().filter(|s| s.kind == "events" && s.task_id.as_ref().map(|t| t == ev.task_id.as_ref().unwrap_or(&String::new())).unwrap_or(true)).map(|s| (s.channel.clone(), s.ev_state.clone())).collect()
                         };
-                        for (ch, last) in targets {
-                            let prev = last.fetch_max(ev.seq, Ordering::SeqCst);
-                            if ev.seq > prev {
-                                let _ = out_c.try_send(crate::ndjson::notification(&ch, data.clone()));
+                        let mut to_send: Vec<Value> = Vec::new();
+                        for (ch, st) in targets {
+                            let mut guard = st.lock();
+                            let last = guard.last_seq;
+                            if let Some(ref mut pending) = guard.pending {
+                                if ev.seq > last {
+                                    pending.push((ev.seq, data.clone()));
+                                }
+                            } else if ev.seq > last {
+                                guard.last_seq = ev.seq;
+                                to_send.push(crate::ndjson::notification(&ch, data.clone()));
+                            }
+                        }
+                        for frame in to_send {
+                            tokio::select! {
+                                _ = stop_c.changed() => { if *stop_c.borrow() { break 'fwd; } }
+                                res = out_c.send(frame) => { if res.is_err() { break 'fwd; } }
                             }
                         }
                     }
                     push_res = push_rx.recv() => {
-                        let Ok((topic, data)) = push_res else { continue };
+                        let Ok((topic, mut data)) = push_res else { continue };
                         let channels: Vec<String> = {
                             let map = subs_c.lock();
                             map.values().filter(|s| s.kind == "topic" && (s.topic == topic || s.topic == "*")).map(|s| s.channel.clone()).collect()
                         };
-                        for ch in channels {
-                            let _ = out_c.try_send(crate::ndjson::notification(&ch, data.clone()));
+                        if !channels.is_empty() {
+                            if let Some(obj) = data.as_object_mut() {
+                                obj.entry("_topic".to_string()).or_insert_with(|| Value::String(topic.clone()));
+                            }
+                            for ch in channels {
+                                let _ = out_c.try_send(crate::ndjson::notification(&ch, data.clone()));
+                            }
                         }
                     }
                 }
@@ -482,7 +517,8 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                 if method.ends_with(".subscribe") && method != "events.subscribe" {
                     // Generic topic or RPC subscription handled by server natively (returns subscriptionId)
                     let p = params.clone();
-                    let res = handle_generic_subscribe(&state, &subs, &id, method.as_str(), p, &out_tx, full).await;
+                    let caller_auth = ConnAuth { scopes: scopes.clone(), full, principal: principal.clone(), peer: peer.clone() };
+                    let res = handle_generic_subscribe(&state, &subs, &id, method.as_str(), p, &out_tx, &caller_auth).await;
                     match res {
                         Ok(v) => { let _ = out_tx.send(response_ok(&id, v)).await; }
                         Err(e) => { let _ = out_tx.send(response_err_rpc(&id, &e)).await; }
@@ -915,7 +951,8 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         }
         "mobile.devices" => {
             need_scope(auth, "local:read")?;
-            Ok(crate::mobile::list_mobile_devices(&state.store, params.get("platform").and_then(Value::as_str)).await)
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            Ok(crate::mobile::list_mobile_devices(&state.store, params.get("platform").and_then(Value::as_str), &tools).await)
         }
         "mobile.runs" => {
             need_scope(auth, "local:read")?;
@@ -955,28 +992,31 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                 .or_else(|| task_rec.as_ref().map(|t| t.effective_cwd.clone())).unwrap_or_else(|| ".".into());
             let run_task_id = tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
             let st_c = state.store.clone();
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
             let cwd_p = std::path::PathBuf::from(cwd_str);
             if params.get("background").and_then(Value::as_bool).unwrap_or(true) {
                 let bg_tid = run_task_id.clone();
                 tokio::spawn(async move {
-                    let r = crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec).await;
+                    let r = crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec, &tools).await;
                     st_c.record_mobile_adhoc_done(&bg_tid, r.passed).await.ok();
                 });
                 Ok(json!({ "started": true, "taskId": run_task_id }))
             } else {
-                let r = crate::mobile::run_mobile_verify(&st_c, &run_task_id, &cwd_p, &m_spec).await;
+                let r = crate::mobile::run_mobile_verify(&st_c, &run_task_id, &cwd_p, &m_spec, &tools).await;
                 Ok(crate::mobile::to_value(&r))
             }
         }
         "mobile.boot" => {
             need_scope(auth, "local:control")?;
             let dk = params.get("deviceKey").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-            Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk).await? }))
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk, &tools).await? }))
         }
         "mobile.shutdown" => {
             need_scope(auth, "local:control")?;
             let dk = params.get("deviceKey").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-            Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk).await? }))
+            let tools = crate::mobile::MobileToolBins::from(&state.config);
+            Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk, &tools).await? }))
         }
         "workflow.nodes" => {
             need_scope(auth, "local:read")?;
@@ -1257,14 +1297,22 @@ async fn resolve_task_for_context(state: &Arc<AppState>, params: &Value) -> RpcR
     Err(RpcError::not_found("task/thread not found for context operation"))
 }
 
-async fn replay_events_catchup(state: &Arc<AppState>, task_filter: &Option<String>, last_seq: &Arc<AtomicI64>, channel: &str, out_tx: &mpsc::Sender<Value>) -> RpcResult<()> {
+async fn replay_events_catchup(state: &Arc<AppState>, task_filter: &Option<String>, ev_state: &Arc<StdMutex<EventSubState>>, channel: &str, out_tx: &mpsc::Sender<Value>) -> RpcResult<()> {
     loop {
-        let from_seq = last_seq.load(Ordering::SeqCst);
+        let from_seq = ev_state.lock().last_seq;
         let batch = state.store.events_after(task_filter.clone(), from_seq, 500).await?;
         let batch_len = batch.len();
         for ev in batch {
-            let prev = last_seq.fetch_max(ev.seq, Ordering::SeqCst);
-            if ev.seq > prev {
+            let should_send = {
+                let mut guard = ev_state.lock();
+                if ev.seq > guard.last_seq {
+                    guard.last_seq = ev.seq;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_send {
                 let frame = json!({ "seq": ev.seq, "taskSeq": ev.task_seq, "taskId": ev.task_id, "type": ev.kind, "ts": ev.ts, "payload": ev.payload });
                 out_tx.send(crate::ndjson::notification(channel, frame)).await.map_err(|_| RpcError::internal("client channel closed during replay"))?;
             }
@@ -1272,6 +1320,37 @@ async fn replay_events_catchup(state: &Arc<AppState>, task_filter: &Option<Strin
         if batch_len < 500 { break; }
     }
     Ok(())
+}
+
+async fn drain_pending_and_activate_live(ev_state: &Arc<StdMutex<EventSubState>>, channel: &str, out_tx: &mpsc::Sender<Value>) -> RpcResult<()> {
+    loop {
+        let mut drained = {
+            let mut guard = ev_state.lock();
+            match guard.pending.as_mut() {
+                Some(buf) if !buf.is_empty() => std::mem::take(buf),
+                Some(_) => {
+                    guard.pending = None;
+                    return Ok(());
+                }
+                None => return Ok(()),
+            }
+        };
+        drained.sort_by_key(|(seq, _)| *seq);
+        for (seq, data) in drained {
+            let should_send = {
+                let mut guard = ev_state.lock();
+                if seq > guard.last_seq {
+                    guard.last_seq = seq;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_send {
+                out_tx.send(crate::ndjson::notification(channel, data)).await.map_err(|_| RpcError::internal("client channel closed during live handoff"))?;
+            }
+        }
+    }
 }
 
 async fn handle_bridge_local(state: &Arc<AppState>, subs: &Arc<StdMutex<HashMap<String, SubSpec>>>, out_tx: &mpsc::Sender<Value>, method: &str, params: Value, auth: &ConnAuth) -> RpcResult<Value> {
@@ -1300,23 +1379,31 @@ async fn handle_bridge_local(state: &Arc<AppState>, subs: &Arc<StdMutex<HashMap<
                 let _ = out_tx.send(crate::ndjson::notification(&channel, wrapped)).await;
             }
 
-            let last_seq = Arc::new(AtomicI64::new(after_seq));
+            let ev_state = EventSubState::new_buffering(after_seq);
             if core_method == "events.subscribe" {
                 need_scope(auth, "local:read")?;
                 let task_filter = base_params.get("taskId").and_then(Value::as_str).map(|s| s.to_string());
-                // 1) Catch up from afterSeq to present without a subscription row (no concurrent forwarder on this channel).
-                replay_events_catchup(state, &task_filter, &last_seq, &channel, out_tx).await?;
-                // 2) Register subscription sharing the same atomic last_seq cursor (forwarder dedups via fetch_max).
-                subs.lock().insert(sub_key.clone(), SubSpec { channel: channel.clone(), kind: "events".into(), topic: "events".into(), task_id: task_filter.clone(), last_seq: last_seq.clone() });
-                // 3) Drain any events committed during step 2's handoff; duplicates suppressed atomically by fetch_max.
-                replay_events_catchup(state, &task_filter, &last_seq, &channel, out_tx).await?;
+                // 1) Catch up bulk historical backlog before registering in `subs`.
+                replay_events_catchup(state, &task_filter, &ev_state, &channel, out_tx).await?;
+                // 2) Register subscription in buffering mode so the live forwarder captures newly
+                //    broadcast events without advancing `last_seq` past un-replayed DB rows.
+                subs.lock().insert(sub_key.clone(), SubSpec { channel: channel.clone(), kind: "events".into(), topic: "events".into(), task_id: task_filter.clone(), ev_state: ev_state.clone() });
+                // 3) Replay any events committed between steps 1 and 2, then drain buffered live events and switch to live mode.
+                let handoff_res = async {
+                    replay_events_catchup(state, &task_filter, &ev_state, &channel, out_tx).await?;
+                    drain_pending_and_activate_live(&ev_state, &channel, out_tx).await
+                }.await;
+                if let Err(e) = handoff_res {
+                    subs.lock().remove(&sub_key);
+                    return Err(e);
+                }
             } else {
                 let topic_f = base_params.get("topic").and_then(Value::as_str).unwrap_or(&channel).to_string();
                 let ack = invoke_method(state, core_method, base_params, auth).await?;
                 subs.lock().insert(sub_key.clone(), SubSpec {
                     channel: channel.clone(), kind: "topic".into(),
                     topic: topic_f,
-                    task_id: None, last_seq: Arc::new(AtomicI64::new(0)),
+                    task_id: None, ev_state: EventSubState::new_inactive(),
                 });
                 return Ok(json!({ "ok": true, "subscriptionId": sub_key, "channel": channel, "handle": ack }));
             }
@@ -1345,14 +1432,14 @@ async fn handle_generic_subscribe(
     method: &str,
     mut params: Value,
     out_tx: &mpsc::Sender<Value>,
-    full: bool,
+    auth: &ConnAuth,
 ) -> RpcResult<Value> {
-    if !full { return Err(RpcError::forbidden("subscriptions require local connection in current build")); }
+    need_scope(auth, "local:read")?;
     if method == "live.subscribe" || method == "overview.subscribe" {
         let channel = params.get("channel").and_then(Value::as_str).unwrap_or("overview").to_string();
         let topic = if method == "overview.subscribe" { "overview".to_string() } else { params.get("topic").and_then(Value::as_str).unwrap_or("overview").to_string() };
         let sub_id = new_id("sub");
-        subs.lock().insert(sub_id.clone(), SubSpec { channel: channel.clone(), kind: "topic".into(), topic: topic.clone(), task_id: None, last_seq: Arc::new(AtomicI64::new(0)) });
+        subs.lock().insert(sub_id.clone(), SubSpec { channel: channel.clone(), kind: "topic".into(), topic: topic.clone(), task_id: None, ev_state: EventSubState::new_inactive() });
         // Immediate initial snapshot push
         if topic == "overview" {
             let snap = read_model::build_overview(state, 100).await;
@@ -1367,10 +1454,17 @@ async fn handle_generic_subscribe(
     let channel = params.get("channel").and_then(Value::as_str).unwrap_or("events").to_string();
     let task_id = params.get("taskId").and_then(Value::as_str).map(|s| s.to_string());
     let after = params.get("afterSeq").and_then(Value::as_i64).unwrap_or(0);
-    let last_seq = Arc::new(AtomicI64::new(after));
-    replay_events_catchup(state, &task_id, &last_seq, &channel, out_tx).await?;
-    subs.lock().insert(sub_id.clone(), SubSpec { channel: channel.clone(), kind: "events".into(), topic: "events".into(), task_id: task_id.clone(), last_seq: last_seq.clone() });
-    replay_events_catchup(state, &task_id, &last_seq, &channel, out_tx).await?;
+    let ev_state = EventSubState::new_buffering(after);
+    replay_events_catchup(state, &task_id, &ev_state, &channel, out_tx).await?;
+    subs.lock().insert(sub_id.clone(), SubSpec { channel: channel.clone(), kind: "events".into(), topic: "events".into(), task_id: task_id.clone(), ev_state: ev_state.clone() });
+    let handoff_res = async {
+        replay_events_catchup(state, &task_id, &ev_state, &channel, out_tx).await?;
+        drain_pending_and_activate_live(&ev_state, &channel, out_tx).await
+    }.await;
+    if let Err(e) = handoff_res {
+        subs.lock().remove(&sub_id);
+        return Err(e);
+    }
     Ok(json!({ "subscriptionId": sub_id, "subscribed": true }))
 }
 

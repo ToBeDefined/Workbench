@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 
 pub fn unified_titlebar(st: Store) -> impl IntoElement {
     let st_sb = st.clone();
+    let st_sb_exp = st.clone();
     let st_omni = st.clone();
     let st_new = st.clone();
     let st_conn = st.clone();
@@ -28,18 +29,16 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .items_center()
                 .gap(px(9.0))
                 .child(
-                    view()
-                        .px(px(6.0))
-                        .py(px(5.0))
-                        .rounded(px(7.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t::hover_tint(0.06)))
-                        .on_press(move || {
-                            let open = !st_sb.sidebar_open.get();
-                            st_sb.sidebar_open.set(open);
-                        })
-                        .test_id("btn-toggle-sidebar")
-                        .child(k::svg_icon(&k::icon_paths("sidebar", "#9C9588"), 15.0)),
+                    k::icon_btn("切换任务侧栏", "btn-toggle-sidebar", move || {
+                        let open = !st_sb.sidebar_open.get();
+                        st_sb.sidebar_open.set(open);
+                    })
+                    .expanded(move || Some(st_sb_exp.sidebar_open.get()))
+                    .px(px(6.0))
+                    .py(px(5.0))
+                    .rounded(px(7.0))
+                    .hover(|s| s.bg(t::hover_tint(0.06)))
+                    .child(k::svg_icon(&k::icon_paths("sidebar", "#9C9588"), 15.0)),
                 )
                 .child(k::brand_tile(21.0))
                 .child(
@@ -63,7 +62,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .items_center()
                 .gap(px(9.0))
                 .child(
-                    view()
+                    k::interactive_row("badge-connection", move || st_conn.set_tab("settings"))
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
@@ -73,9 +72,7 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .bg(t::chip_bg())
                         .border(px(1.0))
                         .border_color(t::hairline())
-                        .cursor_pointer()
                         .hover(|s| s.bg(t::btn_sec_hover()))
-                        .on_press(move || st_conn.set_tab("settings"))
                         .child(view().size(px(6.5)).rounded_full().bg(move || {
                             if !st_dot.connected.get() {
                                 t::bad()
@@ -94,12 +91,11 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                             })
                             .text_size(px(11.0))
                             .text_color(t::text_sec()),
-                        )
-                        .test_id("badge-connection"),
+                        ),
                 )
                 .child(omni_trigger(st_omni))
                 .child(
-                    view()
+                    k::interactive_row("btn-theme-picker", move || st_theme.open_theme_modal())
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
@@ -109,12 +105,9 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                         .bg(t::chip_bg())
                         .border(px(1.0))
                         .border_color(t::hairline())
-                        .cursor_pointer()
                         .transition_all()
                         .duration(150.0)
                         .hover(|s| s.bg(t::btn_sec_hover()))
-                        .on_press(move || st_theme.open_theme_modal())
-                        .test_id("btn-theme-picker")
                         .child(view().size(px(7.0)).rounded_full().bg(t::accent()))
                         .child(view().size(px(7.0)).rounded_full().bg(t::warn()))
                         .child(view().size(px(7.0)).rounded_full().bg(t::ok()))
@@ -141,36 +134,33 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
         .child(inner)
 }
 
-fn omni_trigger(st: Store) -> View {
+fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
     let st_press = st.clone();
-    view()
-        .w(px(196.0))
-        .flex_row()
-        .items_center()
-        .gap(px(7.0))
-        .px(px(10.0))
-        .py(px(5.5))
-        .rounded(px(9.0))
-        .bg(t::track_bg())
-        .border(px(1.0))
-        .border_color(t::border())
-        .cursor_pointer()
-        .transition_all()
-        .duration(150.0)
-        .hover(|s| s.bg(t::btn_sec()).border_color(t::accent().opacity(0.4)))
-        .on_press(move || {
-            st_press.omni_goal.set(String::new());
-            st_press.omni_open.set(true);
-        })
-        .test_id("btn-omni")
-        .child(k::svg_icon(&k::icon_paths("search", "#8C8579"), 13.0))
-        .child(
-            text("搜索或派发任务…")
-                .text_size(px(11.5))
-                .text_color(t::text_muted())
-                .flex_1(),
-        )
-        .child(k::kbd_hint("⌘K"))
+    k::interactive_row("btn-omni", move || {
+        st_press.omni_goal.set(String::new());
+        st_press.omni_open.set(true);
+    })
+    .w(px(196.0))
+    .flex_row()
+    .items_center()
+    .gap(px(7.0))
+    .px(px(10.0))
+    .py(px(5.5))
+    .rounded(px(9.0))
+    .bg(t::track_bg())
+    .border(px(1.0))
+    .border_color(t::border())
+    .transition_all()
+    .duration(150.0)
+    .hover(|s| s.bg(t::btn_sec()).border_color(t::accent().opacity(0.4)))
+    .child(k::svg_icon(&k::icon_paths("search", "#8C8579"), 13.0))
+    .child(
+        text("搜索或派发任务…")
+            .text_size(px(11.5))
+            .text_color(t::text_muted())
+            .flex_1(),
+    )
+    .child(k::kbd_hint("⌘K"))
 }
 
 fn current_crumb(st: Store) -> Text {

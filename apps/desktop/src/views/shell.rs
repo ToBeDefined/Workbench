@@ -49,23 +49,32 @@ pub fn app_shell(st: Store) -> AnyElement {
     on_key("mod+n", move |_| {
         st_n.open_composer();
     });
-    on_key("escape", move |_| {
-        if st_esc.theme_modal_open.get() {
-            st_esc.theme_modal_open.set(false);
-        } else if st_esc.omni_open.get() {
-            st_esc.omni_open.set(false);
-        } else if st_esc.composer_open.get() {
-            st_esc.composer_open.set(false);
-        } else if st_esc.step_up_open.get() {
-            st_esc.step_up_open.set(false);
-        } else if st_esc.mr_draft_open.get() {
-            st_esc.mr_draft_open.set(false);
-        } else if st_esc.shot_zoom_open.get() {
-            st_esc.shot_zoom_open.set(false);
-        } else if st_esc.active_tab.get() == "workflow_studio" || st_esc.studio_has_blocking_modal_in_window("main") {
-            st_esc.studio_escape_action_in_window("main");
-        }
-    });
+    on_key_with(
+        "escape",
+        nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| {
+            if st_esc.theme_modal_open.get() {
+                st_esc.theme_modal_open.set(false);
+            } else if st_esc.omni_open.get() {
+                st_esc.omni_open.set(false);
+            } else if st_esc.composer_open.get() {
+                st_esc.composer_open.set(false);
+            } else if st_esc.step_up_open.get() {
+                st_esc.step_up_open.set(false);
+            } else if st_esc.mr_draft_open.get() {
+                st_esc.mr_draft_open.set(false);
+            } else if st_esc.shot_zoom_open.get() {
+                st_esc.shot_zoom_open.set(false);
+            } else if st_esc.active_tab.get() == "workflow_studio"
+                || st_esc.studio_has_blocking_modal_in_window("main")
+            {
+                st_esc.studio_escape_action_in_window("main");
+            }
+        },
+    );
 
     {
         let key_opts_ne = || nsh_core::element::KeyOptions {
@@ -113,6 +122,7 @@ pub fn app_shell(st: Store) -> AnyElement {
                 .flex_none()
                 .child(super::titlebar::unified_titlebar(st.clone())),
         )
+        .child(disconnected_banner(st.clone()))
         .child(
             view()
                 .flex_1()
@@ -244,6 +254,161 @@ fn main_router(st: Store) -> AnyElement {
             move || super::workflow_studio::studio_root(st_studio_b.clone()).into_element(),
         ))
         .into_element()
+}
+
+fn disconnected_banner(st: Store) -> AnyElement {
+    let st_cond = st.clone();
+    let st_body = st.clone();
+    when(
+        move || !st_cond.connected.get(),
+        move || {
+            let st_ep = st_body.clone();
+            let st_err_cond = st_body.clone();
+            let st_err_txt = st_body.clone();
+            let st_cmd_txt = st_body.clone();
+            let st_copy = st_body.clone();
+            let st_retry = st_body.clone();
+            let st_settings = st_body.clone();
+
+            view()
+                .w_full()
+                .flex_none()
+                .px(px(14.0))
+                .py(px(9.0))
+                .bg(t::bad().opacity(0.11))
+                .border_b(px(1.0))
+                .border_color(t::bad().opacity(0.35))
+                .test_id("banner-disconnected")
+                .child(
+                    view()
+                        .w_full()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.0))
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            view()
+                                                .size(px(8.0))
+                                                .rounded_full()
+                                                .bg(t::bad())
+                                                .flex_none(),
+                                        )
+                                        .child(
+                                            text("未连接到 workstation-server")
+                                                .text_size(px(12.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(t::bad())
+                                                .flex_none(),
+                                        )
+                                        .child(
+                                            text(move || {
+                                                k::sh(format!(
+                                                    "{} · {}",
+                                                    st_ep.conn_mode.get().to_uppercase(),
+                                                    st_ep.conn_endpoint.get()
+                                                ))
+                                            })
+                                            .text_size(px(11.5))
+                                            .font_family("SF Mono, Menlo, monospace")
+                                            .text_color(t::text_sec())
+                                            .number_of_lines(1),
+                                        ),
+                                )
+                                .child(
+                                    view()
+                                        .flex_none()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(k::btn_small(
+                                            "复制启动命令",
+                                            k::BtnKind::Secondary,
+                                            "btn-banner-copy-cmd",
+                                            move || {
+                                                let sock = st_copy.local_socket_path();
+                                                let cmd =
+                                                    format!(
+                                                        "workstation-server serve --socket {sock}"
+                                                    );
+                                                let _ = set_clipboard_text(cmd);
+                                                st_copy.set_notice(
+                                                    "已复制 workstation-server 启动命令到剪贴板",
+                                                    "ok",
+                                                );
+                                            },
+                                        ))
+                                        .child(k::btn_small(
+                                            "重试连接",
+                                            k::BtnKind::Primary,
+                                            "btn-banner-retry",
+                                            move || {
+                                                st_retry.retry_connection();
+                                            },
+                                        ))
+                                        .child(k::btn_small(
+                                            "打开设置",
+                                            k::BtnKind::Ghost,
+                                            "btn-banner-open-settings",
+                                            move || {
+                                                st_settings.set_tab("settings");
+                                            },
+                                        )),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.0))
+                                .child(
+                                    view().flex_1().child(when(
+                                        move || !st_err_cond.last_conn_error.get().is_empty(),
+                                        move || {
+                                            let st_et = st_err_txt.clone();
+                                            text(move || {
+                                                k::sh(format!(
+                                                    "错误详情：{}",
+                                                    st_et.last_conn_error.get()
+                                                ))
+                                            })
+                                            .text_size(px(11.2))
+                                            .text_color(t::bad())
+                                            .test_id("banner-conn-error")
+                                            .into_element()
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    text(move || {
+                                        let sock = st_cmd_txt.local_socket_path();
+                                        k::sh(format!(
+                                            "启动命令：workstation-server serve --socket {sock}"
+                                        ))
+                                    })
+                                    .text_size(px(10.8))
+                                    .font_family("SF Mono, Menlo, monospace")
+                                    .text_color(t::text_muted())
+                                    .flex_none(),
+                                ),
+                        ),
+                )
+                .into_element()
+        },
+    )
+    .into_element()
 }
 
 fn st_board_sel(st: &Store) -> bool {

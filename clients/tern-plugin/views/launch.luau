@@ -20,10 +20,18 @@ local AUTO_DESC = {
 	["A4"] = "A4：高自主度闭环，推送/合并/高风险外部动作仍需人工裁决。",
 }
 
-local function pillBtn(ui, key, parent, text, active)
+local function pillBtn(ui, key, parent, text, active, sh)
+	if sh and sh.toggleButton then
+		sh.toggleButton(ui, key, parent, text, active, {
+			baseClass = "workstation-seg-btn",
+			attrs = { ["data-pill"] = key },
+		})
+		return
+	end
 	ui.el(key, parent, "button")
 	ui.attr(key, "type", "button")
 	ui.classes(key, active and "workstation-seg-btn is-active" or "workstation-seg-btn")
+	ui.attr(key, "aria-pressed", active and "true" or "false")
 	ui.text(key, text)
 	ui.attr(key, "data-pill", key)
 	ui.bind(key, "click")
@@ -47,6 +55,7 @@ end
 
 function M.render(ui: any, model: any, deps: any)
 	local m = type(model) == "table" and model or {}
+	local sh = type(deps) == "table" and deps.shared or nil
 	local form = if type(m.launchForm) == "table" then m.launchForm else {}
 	local mode = tostring(form.mode or "autonomy")
 	local iso = tostring(form.isolationMode or "auto")
@@ -95,47 +104,117 @@ function M.render(ui: any, model: any, deps: any)
 
 	ui.el("ln-cwd-field", "ln-path-grid", "div")
 	ui.classes("ln-cwd-field", "workstation-field workstation-cwd-field")
-	ui.el("ln-cwd-label", "ln-cwd-field", "label")
-	ui.classes("ln-cwd-label", "workstation-field-label")
-	ui.text("ln-cwd-label", "工程目录 (cwd)")
-	ui.el("launch-cwd", "ln-cwd-field", "input")
-	ui.classes("launch-cwd", "workstation-input")
-	ui.attr("launch-cwd", "type", "text")
-	ui.attr("launch-cwd", "value", tostring(form.cwd or ""))
-	ui.attr("launch-cwd", "placeholder", "/Users/tbd/Git/FutuClient1 或子仓路径")
-	ui.bind("launch-cwd", "input")
+	if sh and sh.labeledField then
+		sh.labeledField(ui, {
+			labelKey = "ln-cwd-label",
+			labelParent = "ln-cwd-field",
+			labelClass = "workstation-field-label",
+			labelText = "工程目录 (cwd)",
+			controlKey = "launch-cwd",
+			parent = "ln-cwd-field",
+			tag = "input",
+			classes = "workstation-input",
+			attrs = {
+				type = "text",
+				value = tostring(form.cwd or ""),
+				placeholder = "/Users/tbd/Git/FutuClient1 或子仓路径",
+			},
+		})
+	else
+		ui.el("ln-cwd-label", "ln-cwd-field", "label")
+		ui.classes("ln-cwd-label", "workstation-field-label")
+		ui.attr("ln-cwd-label", "for", "launch-cwd")
+		ui.text("ln-cwd-label", "工程目录 (cwd)")
+		ui.el("launch-cwd", "ln-cwd-field", "input")
+		ui.classes("launch-cwd", "workstation-input")
+		ui.attr("launch-cwd", "id", "launch-cwd")
+		ui.attr("launch-cwd", "type", "text")
+		ui.attr("launch-cwd", "value", tostring(form.cwd or ""))
+		ui.attr("launch-cwd", "placeholder", "/Users/tbd/Git/FutuClient1 或子仓路径")
+		ui.bind("launch-cwd", "input")
+	end
 
 	ui.el("ln-driver-field", "ln-path-grid", "div")
 	ui.classes("ln-driver-field", "workstation-field workstation-driver-field")
-	ui.el("ln-driver-label", "ln-driver-field", "label")
-	ui.classes("ln-driver-label", "workstation-field-label")
-	ui.text("ln-driver-label", "Harness / Driver")
-	ui.el("launch-driver", "ln-driver-field", "input")
-	ui.classes("launch-driver", "workstation-input")
-	ui.attr("launch-driver", "type", "text")
-	ui.attr("launch-driver", "value", tostring(form.driverKind or "omp-rpc"))
-	ui.attr("launch-driver", "placeholder", "omp-rpc")
-	ui.bind("launch-driver", "input")
+	if sh and sh.labeledField then
+		sh.labeledField(ui, {
+			labelKey = "ln-driver-label",
+			labelParent = "ln-driver-field",
+			labelClass = "workstation-field-label",
+			labelText = "Harness / Driver",
+			controlKey = "launch-driver",
+			parent = "ln-driver-field",
+			tag = "input",
+			classes = "workstation-input",
+			attrs = {
+				type = "text",
+				value = tostring(form.driverKind or "omp-rpc"),
+				placeholder = "omp-rpc",
+			},
+		})
+	else
+		ui.el("ln-driver-label", "ln-driver-field", "label")
+		ui.classes("ln-driver-label", "workstation-field-label")
+		ui.attr("ln-driver-label", "for", "launch-driver")
+		ui.text("ln-driver-label", "Harness / Driver")
+		ui.el("launch-driver", "ln-driver-field", "input")
+		ui.classes("launch-driver", "workstation-input")
+		ui.attr("launch-driver", "id", "launch-driver")
+		ui.attr("launch-driver", "type", "text")
+		ui.attr("launch-driver", "value", tostring(form.driverKind or "omp-rpc"))
+		ui.attr("launch-driver", "placeholder", "omp-rpc")
+		ui.bind("launch-driver", "input")
+	end
 
 	ui.el("ln-verify-field", "ln-brief-card", "div")
 	ui.classes("ln-verify-field", "workstation-field")
-	ui.el("ln-verify-label", "ln-verify-field", "label")
-	ui.classes("ln-verify-label", "workstation-field-label")
-	ui.text("ln-verify-label", "独立验收命令（可选，每行一条）")
-	ui.el("launch-verify", "ln-verify-field", "textarea")
-	ui.classes("launch-verify", "workstation-textarea workstation-verify-textarea")
-	ui.attr("launch-verify", "value", tostring(form.verifyText or ""))
-	ui.attr("launch-verify", "placeholder", "例如：pnpm test\n不填时自动探测工程默认 test 脚本（Core 独立运行，不信 agent 自报）")
-	ui.attr("launch-verify", "rows", "2")
-	ui.bind("launch-verify", "input")
+	if sh and sh.labeledField then
+		sh.labeledField(ui, {
+			labelKey = "ln-verify-label",
+			labelParent = "ln-verify-field",
+			labelClass = "workstation-field-label",
+			labelText = "独立验收命令（可选，每行一条）",
+			controlKey = "launch-verify",
+			parent = "ln-verify-field",
+			tag = "textarea",
+			classes = "workstation-textarea workstation-verify-textarea",
+			attrs = {
+				value = tostring(form.verifyText or ""),
+				placeholder = "例如：pnpm test\n不填时自动探测工程默认 test 脚本（Core 独立运行，不信 agent 自报）",
+				rows = "2",
+			},
+		})
+	else
+		ui.el("ln-verify-label", "ln-verify-field", "label")
+		ui.classes("ln-verify-label", "workstation-field-label")
+		ui.attr("ln-verify-label", "for", "launch-verify")
+		ui.text("ln-verify-label", "独立验收命令（可选，每行一条）")
+		ui.el("launch-verify", "ln-verify-field", "textarea")
+		ui.classes("launch-verify", "workstation-textarea workstation-verify-textarea")
+		ui.attr("launch-verify", "id", "launch-verify")
+		ui.attr("launch-verify", "value", tostring(form.verifyText or ""))
+		ui.attr("launch-verify", "placeholder", "例如：pnpm test\n不填时自动探测工程默认 test 脚本（Core 独立运行，不信 agent 自报）")
+		ui.attr("launch-verify", "rows", "2")
+		ui.bind("launch-verify", "input")
+	end
 
 	ui.el("ln-action-bar", "ln-brief-card", "div")
 	ui.classes("ln-action-bar", "workstation-action-bar")
-	ui.el("launch-submit", "ln-action-bar", "button")
-	ui.attr("launch-submit", "type", "button")
-	ui.classes("launch-submit", busy and "workstation-btn workstation-btn-primary workstation-btn-lg is-disabled" or "workstation-btn workstation-btn-primary workstation-btn-lg")
-	ui.text("launch-submit", busy and "正在启动任务…" or "开始执行任务")
-	ui.bind("launch-submit", "click")
+	if sh and sh.busyButton then
+		sh.busyButton(ui, "launch-submit", "ln-action-bar", busy and "正在启动任务…" or "开始执行任务", busy, {
+			baseClass = "workstation-btn workstation-btn-primary workstation-btn-lg",
+		})
+	else
+		ui.el("launch-submit", "ln-action-bar", "button")
+		ui.attr("launch-submit", "type", "button")
+		ui.classes("launch-submit", busy and "workstation-btn workstation-btn-primary workstation-btn-lg is-disabled" or "workstation-btn workstation-btn-primary workstation-btn-lg")
+		if busy then
+			ui.attr("launch-submit", "disabled", "true")
+			ui.attr("launch-submit", "aria-disabled", "true")
+		end
+		ui.text("launch-submit", busy and "正在启动任务…" or "开始执行任务")
+		ui.bind("launch-submit", "click")
+	end
 
 	ui.el("launch-clear", "ln-action-bar", "button")
 	ui.attr("launch-clear", "type", "button")
@@ -148,9 +227,14 @@ function M.render(ui: any, model: any, deps: any)
 	ui.text("ln-cost-note", "执行会调用模型并产生费用")
 
 	if m.lastError ~= nil and tostring(m.lastError) ~= "" then
-		ui.el("ln-error", "ln-left-col", "p")
-		ui.classes("ln-error", "workstation-alert workstation-alert-bad")
-		ui.text("ln-error", tostring(m.lastError))
+		if sh and sh.liveBanner then
+			sh.liveBanner(ui, "ln-error", "ln-left-col", tostring(m.lastError), "alert", "workstation-alert workstation-alert-bad")
+		else
+			ui.el("ln-error", "ln-left-col", "p")
+			ui.classes("ln-error", "workstation-alert workstation-alert-bad")
+			ui.attr("ln-error", "role", "alert")
+			ui.text("ln-error", tostring(m.lastError))
+		end
 	end
 
 	ui.el("ln-config-card", "ln-grid", "section")
@@ -162,20 +246,20 @@ function M.render(ui: any, model: any, deps: any)
 	ui.text("ln-config-title", "执行契约")
 
 	local rMode = contractSection(ui, "ln-c-mode", "ln-config-card", "执行方式", MODE_DESC[mode])
-	pillBtn(ui, "launch-mode:autonomy", rMode, "自主闭环 (默认)", mode == "autonomy")
-	pillBtn(ui, "launch-mode:workflow", rMode, "阶段流水线", mode == "workflow")
-	pillBtn(ui, "launch-mode:session", rMode, "交互直跑(无验收)", mode == "session")
+	pillBtn(ui, "launch-mode:autonomy", rMode, "自主闭环 (默认)", mode == "autonomy", sh)
+	pillBtn(ui, "launch-mode:workflow", rMode, "阶段流水线", mode == "workflow", sh)
+	pillBtn(ui, "launch-mode:session", rMode, "交互直跑(无验收)", mode == "session", sh)
 
 	local rIso = contractSection(ui, "ln-c-iso", "ln-config-card", "工作区隔离策略", ISO_DESC[iso])
-	pillBtn(ui, "launch-iso:auto", rIso, "auto", iso == "auto")
-	pillBtn(ui, "launch-iso:worktree", rIso, "worktree", iso == "worktree")
-	pillBtn(ui, "launch-iso:pool", rIso, "pool 多目录池", iso == "pool")
-	pillBtn(ui, "launch-iso:in-place", rIso, "in-place 原地锁", iso == "in-place")
+	pillBtn(ui, "launch-iso:auto", rIso, "auto", iso == "auto", sh)
+	pillBtn(ui, "launch-iso:worktree", rIso, "worktree", iso == "worktree", sh)
+	pillBtn(ui, "launch-iso:pool", rIso, "pool 多目录池", iso == "pool", sh)
+	pillBtn(ui, "launch-iso:in-place", rIso, "in-place 原地锁", iso == "in-place", sh)
 
 	local rAuto = contractSection(ui, "ln-c-auto", "ln-config-card", "自治级别", AUTO_DESC[autonomy])
-	pillBtn(ui, "launch-auto:A2", rAuto, "A2", autonomy == "A2")
-	pillBtn(ui, "launch-auto:A3", rAuto, "A3", autonomy == "A3")
-	pillBtn(ui, "launch-auto:A4", rAuto, "A4", autonomy == "A4")
+	pillBtn(ui, "launch-auto:A2", rAuto, "A2", autonomy == "A2", sh)
+	pillBtn(ui, "launch-auto:A3", rAuto, "A3", autonomy == "A3", sh)
+	pillBtn(ui, "launch-auto:A4", rAuto, "A4", autonomy == "A4", sh)
 
 	local lr = m.launchResult
 	if type(lr) == "table" and lr.taskId ~= nil then

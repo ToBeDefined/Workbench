@@ -272,11 +272,12 @@ pub fn diff_panel(
             .gap(px(3.0))
             .p(px(6.0))
             .child(
-                view()
+                k::interactive_row("", move || all_sig.set(true))
+                    .w_full()
                     .px(px(8.0))
                     .py(px(6.0))
                     .rounded(px(8.0))
-                    .cursor_pointer()
+                    .selected(move || all_sig.get())
                     .bg(move || {
                         if all_sig.get() {
                             t::seg_active()
@@ -284,7 +285,6 @@ pub fn diff_panel(
                             t::hover_tint(0.0)
                         }
                     })
-                    .on_press(move || all_sig.set(true))
                     .child(k::text_label("全部改动 (Patch)", 11.8, t::text_sec())),
             )
             .child(each(
@@ -415,14 +415,15 @@ fn file_row(
     let st_disc = st.clone();
     let st_disc_op = st.clone();
 
-    let header_area = view()
-        .flex_col()
-        .gap(px(3.0))
-        .cursor_pointer()
-        .on_press(move || {
-            all_sig.set(false);
-            sel_sig.set(idx.get());
-        })
+    let header_area = k::interactive_row("", move || {
+        all_sig.set(false);
+        sel_sig.set(idx.get());
+    })
+    .w_full()
+    .flex_col()
+    .gap(px(3.0))
+    .rounded(px(6.0))
+    .selected(move || !all_sig.get() && sel_sig.get() == idx.get())
         .child(
             view()
                 .flex_row()
@@ -609,6 +610,11 @@ fn row_action_btn(
         .cursor_pointer()
         .bg(move || t::tone_bg(&tone_bg))
         .hover(|s| s.opacity(0.85))
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
         .on_press(on_press)
         .test_id(test_id)
         .child(

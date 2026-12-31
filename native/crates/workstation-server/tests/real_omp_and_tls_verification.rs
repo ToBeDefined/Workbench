@@ -92,7 +92,8 @@ fn make_dpop(sk: &SigningKey, method: &str, htu: &str, jti: &str) -> String {
 
 async fn ws_recv_id(ws: &mut tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<tokio::net::TcpStream>>, want_id: &str) -> Value {
     for _ in 0..50 {
-        if let Ok(Some(Ok(WsMsg::Text(t)))) = tokio::time::timeout(Duration::from_secs(3), ws.next()).await {
+        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
+        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
             if let Ok(v) = serde_json::from_str::<Value>(&t) {
                 if v.get("id").and_then(Value::as_str) == Some(want_id) { return v; }
             }
