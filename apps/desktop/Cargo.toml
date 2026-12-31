@@ -19,6 +19,7 @@ path = "src/main.rs"
 
 [dependencies]
 workstation-desktop-core = { path = "crates/workstation-desktop-core" }
+workstation-ui-kit = { path = "crates/workstation-ui-kit" }
 workstation-domain = { path = "../../native/crates/workstation-domain" }
 nsh-core = { version = "=0.11.1", default-features = false, features = ["svg"] }
 nsh-base = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "term"] }

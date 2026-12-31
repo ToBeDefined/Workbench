@@ -9,13 +9,15 @@ cd "$REPO"
 NATIVE_MANIFEST="$REPO/native/Cargo.toml"
 DESKTOP_MANIFEST="$REPO/apps/desktop/Cargo.toml"
 
-echo "==> [guard 1/4] Cargo dependency tree purity (Domain / Protocol / Application / Desktop-Core)"
+echo "==> [guard 1/5] Cargo dependency tree purity (Domain / Protocol / Application / Desktop-Core / UI-Kit)"
 
-python3 - "$NATIVE_MANIFEST" "$DESKTOP_MANIFEST" <<'PY'
+python3 - "$REPO" "$NATIVE_MANIFEST" "$DESKTOP_MANIFEST" <<'PY'
+import pathlib
 import subprocess
 import sys
 
-native_manifest, desktop_manifest = sys.argv[1], sys.argv[2]
+repo = pathlib.Path(sys.argv[1])
+native_manifest, desktop_manifest = sys.argv[2], sys.argv[3]
 
 def tree_names(manifest, pkg):
     out = subprocess.run(
@@ -48,15 +50,63 @@ def assert_pure(manifest, pkg, banned_exact, banned_prefixes=()):
             bad.add(n)
     if bad:
         raise SystemExit(f"ARCH_GUARD_FAIL: {pkg} has forbidden normal dependencies: {sorted(bad)}")
-    print(f"  OK: {pkg} normal deps clean ({len(names)} packages in tree): {sorted(names)}")
+    print(f"  OK: {pkg} normal deps clean ({len(names)} packages in tree)")
+
+def direct_deps_from_manifest(manifest_path: pathlib.Path) -> set[str]:
+    text = manifest_path.read_text(encoding="utf-8")
+    try:
+        import tomllib
+        data = tomllib.loads(text)
+        deps = set()
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            deps.update(data.get(section, {}).keys())
+        return deps
+    except Exception:
+        deps = set()
+        in_deps = False
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("["):
+                in_deps = s in ("[dependencies]", "[dev-dependencies]", "[build-dependencies]")
+                continue
+            if in_deps and "=" in s and not s.startswith("#"):
+                deps.add(s.split("=", 1)[0].strip())
+        return deps
 
 assert_pure(native_manifest, "workstation-domain", {"rusqlite", "reqwest", "hyper", "nsh-core", "nsh-base", "nsh-engine"}, ("tokio", "nsh-"))
 assert_pure(native_manifest, "workstation-protocol", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
 assert_pure(native_manifest, "workstation-application", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
 assert_pure(desktop_manifest, "workstation-desktop-core", {"rusqlite", "reqwest", "hyper"}, ("tokio", "nsh-"))
+
+ui_kit_banned_business = {
+    "rusqlite",
+    "reqwest",
+    "hyper",
+    "nsh-js",
+    "quickjs",
+    "workstation-domain",
+    "workstation-protocol",
+    "workstation-application",
+    "workstation-infrastructure",
+    "workstation-server",
+    "workstation-desktop-core",
+    "workstation-desktop",
+}
+ui_kit_manifest = repo / "apps/desktop/crates/workstation-ui-kit/Cargo.toml"
+ui_kit_direct = direct_deps_from_manifest(ui_kit_manifest)
+ui_kit_direct_bad = {
+    d for d in ui_kit_direct
+    if d in ui_kit_banned_business or d == "tokio" or d.startswith(("tokio-", "workstation-", "quickjs", "nsh-js"))
+}
+if ui_kit_direct_bad:
+    raise SystemExit(
+        f"ARCH_GUARD_FAIL: workstation-ui-kit Cargo.toml has forbidden direct dependencies: {sorted(ui_kit_direct_bad)}"
+    )
+assert_pure(desktop_manifest, "workstation-ui-kit", ui_kit_banned_business, ("nsh-js", "quickjs"))
+print(f"  OK: workstation-ui-kit direct deps clean: {sorted(ui_kit_direct)}")
 PY
 
-echo "==> [guard 2/4] Pure core source files never import NSH / SQLite / async runtime IO"
+echo "==> [guard 2/5] Pure core & UI-kit source files never import forbidden runtime/business layers"
 python3 - "$REPO" <<'PY'
 import pathlib, sys
 repo = pathlib.Path(sys.argv[1])
@@ -64,6 +114,29 @@ checks = [
     (repo / "native/crates/workstation-domain/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "std::process::Command")),
     (repo / "native/crates/workstation-application/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core")),
     (repo / "apps/desktop/crates/workstation-desktop-core/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "nsh_base")),
+    (
+        repo / "apps/desktop/crates/workstation-ui-kit/src",
+        (
+            "rusqlite",
+            "reqwest",
+            "tokio::",
+            "use tokio",
+            "Store",
+            "rpc::",
+            "mod rpc",
+            "crate::rpc",
+            "workstation_domain",
+            "workstation_protocol",
+            "workstation_application",
+            "workstation_infrastructure",
+            "workstation_server",
+            "workstation_desktop_core",
+            "workstation_desktop",
+            "nsh_js",
+            "quickjs",
+            "web_view(",
+        ),
+    ),
 ]
 for folder, needles in checks:
     assert folder.is_dir(), f"missing core folder {folder}"
@@ -72,10 +145,10 @@ for folder, needles in checks:
         for n in needles:
             if n in txt:
                 raise SystemExit(f"ARCH_GUARD_FAIL: {f.relative_to(repo)} contains forbidden token {n!r}")
-print("  OK: domain/application/desktop-core pure Rust source files have zero NSH/SQLite/tokio imports")
+print("  OK: domain/application/desktop-core/ui-kit source files satisfy purity boundaries")
 PY
 
-echo "==> [guard 3/4] Presentation layer purity: View does not mutate business Signals or run domain planners/diffs"
+echo "==> [guard 3/5] Presentation layer purity: View does not mutate business Signals or run domain planners/diffs"
 python3 - "$REPO" <<'PY'
 import pathlib, sys
 repo = pathlib.Path(sys.argv[1])
@@ -100,7 +173,7 @@ for f in sorted(views.glob("*.rs")):
 print("  OK: workflow_studio.rs & studio_modals.rs have zero Signal .set()/.update() and zero domain diff/planner calls")
 PY
 
-echo "==> [guard 4/4] Core transport thinness, unified task_done source, Reducer save/merge state machine wiring"
+echo "==> [guard 4/5] Core transport thinness, unified task_done source, Reducer save/merge state machine wiring"
 python3 - "$REPO" <<'PY'
 import pathlib, sys
 repo = pathlib.Path(sys.argv[1])
@@ -153,5 +226,9 @@ if "merge3_specs_with_resolutions" not in core_reducer or "sent_local_rev" not i
 
 print("  OK: thin RPC arms, zero literal task_done in engine/store/router, DomainError downcast, retryable=false default, Reducer save/apply/merge wiring")
 PY
+
+echo "==> [guard 5/5] Cross-platform design tokens sync check & unit tests (design-system/tokens.json -> Rust + CSS)"
+PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/design-system/sync_tokens.py" --check
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$REPO/design-system" -p "test_*.py"
 
 echo "ARCHITECTURE_GUARD_PASSED"

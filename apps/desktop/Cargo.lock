@@ -3695,6 +3695,7 @@ dependencies = [
  "tokio-tungstenite",
  "workstation-desktop-core",
  "workstation-domain",
+ "workstation-ui-kit",
 ]
 
 [[package]]
@@ -3712,6 +3713,16 @@ version = "0.1.0"
 dependencies = [
  "schemars",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "workstation-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "nsh-base",
+ "nsh-core",
  "serde_json",
 ]
 
