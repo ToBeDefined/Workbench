@@ -3,12 +3,13 @@ use crate::dpop::{DPoPKey, default_dpop_dir};
 use crate::notify::{Notifier, default_notifier};
 use crate::pty::PtySession;
 use crate::rpc::{
-    ErrorCallback, PushCallback, RpcError, RpcTransport, StatusCallback, UdsClient, WsClient,
+    ConnectionEvent, LifecycleCallback, PushCallback, RpcError, RpcTransport, UdsClient, WsClient,
     call_typed,
 };
 use crate::timeline::{
-    build_mobile_steps_from_text, build_timeline, check_newer_stream_terminal_event,
-    merge_timeline_events, min_event_seq, split_protected_paths, split_verify_commands,
+    append_timeline_events, build_mobile_steps_from_text, build_timeline_with_open_tools,
+    check_newer_stream_terminal_event, merge_timeline_events, min_event_seq, split_protected_paths,
+    split_verify_commands,
 };
 use crate::types::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -69,9 +70,15 @@ pub struct StoreInfra {
     pub notified_events: Mutex<EventDedup>,
     pub push_tx: mpsc::Sender<(String, Value)>,
     pub push_rx: Mutex<mpsc::Receiver<(String, Value)>>,
+    pub tagged_push_tx: mpsc::Sender<(u64, String, Value)>,
+    pub tagged_push_rx: Mutex<mpsc::Receiver<(u64, String, Value)>>,
     pub dirty_overview: AtomicBool,
     pub dirty_mission: AtomicBool,
+    pub dirty_timeline: AtomicBool,
+    pub dirty_resources: AtomicBool,
+    pub first_dirty_ms: AtomicU64,
     pub last_dirty_ms: AtomicU64,
+    pub pending_connect_notice: AtomicBool,
     pub toast_expire_ms: AtomicU64,
     pub pending_gate: Mutex<Option<PendingGate>>,
     pub gate_note_signals: Mutex<std::collections::HashMap<String, Signal<String>>>,
@@ -86,7 +93,11 @@ pub struct StoreInfra {
     pub last_shot_req: Mutex<String>,
     pub last_seen_seq: Arc<std::sync::Mutex<i64>>,
     pub timeline_raw_events: Mutex<Vec<Value>>,
+    pub timeline_open_tools: Mutex<std::collections::HashMap<String, usize>>,
     pub timeline_latest_seq: AtomicI64,
+    pub timeline_req_seq: AtomicU64,
+    pub mission_req_seq: AtomicU64,
+    pub diff_loaded_task_id: Mutex<String>,
     pub studio_history: Mutex<workflow_studio::StudioUndoHistory>,
     pub studio_drag: Mutex<Option<workflow_studio::StudioDragState>>,
     pub studio_coalesce: Mutex<(String, u64)>,
@@ -164,8 +175,8 @@ pub struct Store {
     pub wf_busy: Signal<bool>,
     pub wf_studio: workflow_studio::WorkflowStudioState,
 
-    pub diff_files: Signal<Vec<DiffFile>>,
-    pub diff_patch: Signal<String>,
+    pub diff_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    pub diff_patch: Signal<Arc<String>>,
     pub diff_summary: Signal<String>,
     pub diff_sel: Signal<usize>,
     pub diff_all_files: Signal<bool>,
@@ -235,8 +246,8 @@ pub struct Store {
     pub mr_projects: Signal<Vec<GitLabProject>>,
     pub mr_sel: Signal<i64>,
     pub mr_detail: Signal<MRItem>,
-    pub mr_files: Signal<Vec<DiffFile>>,
-    pub mr_patch: Signal<String>,
+    pub mr_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    pub mr_patch: Signal<Arc<String>>,
     pub mr_summary: Signal<String>,
     pub mr_all_files: Signal<bool>,
     pub mr_diff_sel: Signal<usize>,
@@ -316,6 +327,7 @@ impl Store {
         notifier: Arc<dyn Notifier>,
     ) -> Self {
         let (push_tx, push_rx) = mpsc::channel();
+        let (tagged_push_tx, tagged_push_rx) = mpsc::channel();
         let dpop = Arc::new(
             DPoPKey::load_or_create(&default_dpop_dir())
                 .unwrap_or_else(|_| DPoPKey::from_seed([9u8; 32])),
@@ -342,9 +354,15 @@ impl Store {
             notified_events: Mutex::new(EventDedup::default()),
             push_tx,
             push_rx: Mutex::new(push_rx),
+            tagged_push_tx,
+            tagged_push_rx: Mutex::new(tagged_push_rx),
             dirty_overview: AtomicBool::new(true),
             dirty_mission: AtomicBool::new(true),
+            dirty_timeline: AtomicBool::new(true),
+            dirty_resources: AtomicBool::new(false),
+            first_dirty_ms: AtomicU64::new(now_ms()),
             last_dirty_ms: AtomicU64::new(now_ms()),
+            pending_connect_notice: AtomicBool::new(false),
             toast_expire_ms: AtomicU64::new(0),
             pending_gate: Mutex::new(None),
             gate_note_signals: Mutex::new(std::collections::HashMap::new()),
@@ -359,7 +377,11 @@ impl Store {
             last_shot_req: Mutex::new(String::new()),
             last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
             timeline_raw_events: Mutex::new(Vec::new()),
+            timeline_open_tools: Mutex::new(std::collections::HashMap::new()),
             timeline_latest_seq: AtomicI64::new(0),
+            timeline_req_seq: AtomicU64::new(0),
+            mission_req_seq: AtomicU64::new(0),
+            diff_loaded_task_id: Mutex::new(String::new()),
             studio_history: Mutex::new(workflow_studio::StudioUndoHistory::default()),
             studio_drag: Mutex::new(None),
             studio_coalesce: Mutex::new((String::new(), 0)),
@@ -434,8 +456,8 @@ impl Store {
             wf_busy: signal(false),
             wf_studio: workflow_studio::WorkflowStudioState::new(),
 
-            diff_files: signal(Vec::<DiffFile>::new()),
-            diff_patch: signal(String::new()),
+            diff_files: signal(Arc::new(Vec::<Arc<DiffFile>>::new())),
+            diff_patch: signal(Arc::new(String::new())),
             diff_summary: signal(String::new()),
             diff_sel: signal(0_usize),
             diff_all_files: signal(false),
@@ -505,8 +527,8 @@ impl Store {
             mr_projects: signal(Vec::<GitLabProject>::new()),
             mr_sel: signal(0_i64),
             mr_detail: signal(MRItem::default()),
-            mr_files: signal(Vec::<DiffFile>::new()),
-            mr_patch: signal(String::new()),
+            mr_files: signal(Arc::new(Vec::<Arc<DiffFile>>::new())),
+            mr_patch: signal(Arc::new(String::new())),
             mr_summary: signal(String::new()),
             mr_all_files: signal(false),
             mr_diff_sel: signal(0_usize),
@@ -586,11 +608,37 @@ impl Store {
     }
 
     pub(super) fn mark_dirty(&self, mission: bool) {
-        self.infra.dirty_overview.store(true, Ordering::SeqCst);
+        self.mark_dirty_scoped(true, mission, mission, false);
+    }
+
+    pub(super) fn mark_dirty_scoped(
+        &self,
+        overview: bool,
+        mission: bool,
+        timeline: bool,
+        resources: bool,
+    ) {
+        if !(overview || mission || timeline || resources) {
+            return;
+        }
+        if overview {
+            self.infra.dirty_overview.store(true, Ordering::SeqCst);
+        }
         if mission {
             self.infra.dirty_mission.store(true, Ordering::SeqCst);
         }
-        self.infra.last_dirty_ms.store(now_ms(), Ordering::SeqCst);
+        if timeline {
+            self.infra.dirty_timeline.store(true, Ordering::SeqCst);
+        }
+        if resources {
+            self.infra.dirty_resources.store(true, Ordering::SeqCst);
+        }
+        let now = now_ms();
+        let _ =
+            self.infra
+                .first_dirty_ms
+                .compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
+        self.infra.last_dirty_ms.store(now, Ordering::SeqCst);
     }
 
     pub fn start_engine_loops(&self) {
@@ -629,11 +677,21 @@ impl Store {
         self.tick_workflow_studio();
     }
 
-    fn tick_pushes(&self) {
-        let events: Vec<(String, Value)> = {
+    pub fn tick_pushes(&self) {
+        let current_gen = self.infra.transport_gen.load(Ordering::SeqCst);
+        let mut events: Vec<(String, Value)> = Vec::new();
+        {
+            let rx = self.infra.tagged_push_rx.lock().unwrap();
+            for (ev_gen, ch, data) in rx.try_iter().take(1000) {
+                if ev_gen == current_gen {
+                    events.push((ch, data));
+                }
+            }
+        }
+        {
             let rx = self.infra.push_rx.lock().unwrap();
-            rx.try_iter().take(1000).collect()
-        };
+            events.extend(rx.try_iter().take(1000));
+        }
         if events.is_empty() {
             return;
         }
@@ -642,6 +700,71 @@ impl Store {
             let mut seq_guard = self.infra.last_seen_seq.lock().unwrap();
             crate::store_logic::reduce_push_batch(events, &sel, &mut seq_guard)
         };
+
+        for lc in out.lifecycle_events {
+            match lc {
+                ConnectionEvent::Connecting => {
+                    if self.conn_mode.get() == "wss" && !self.connected.get() {
+                        self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
+                    }
+                }
+                ConnectionEvent::Connected { scopes } => {
+                    let was_connected = self.connected.get();
+                    self.connected.set(true);
+                    self.last_conn_error.set(String::new());
+                    let mode = self.conn_mode.get();
+                    if mode == "wss" {
+                        self.active_scopes.set(if scopes.is_empty() {
+                            "已鉴权（服务器未返回 scope 列表）".to_string()
+                        } else {
+                            scopes.join(", ")
+                        });
+                    } else {
+                        self.active_scopes.set("本机全权 (local UDS)".to_string());
+                    }
+                    let should_notify = self
+                        .infra
+                        .pending_connect_notice
+                        .swap(false, Ordering::SeqCst);
+                    if should_notify || !was_connected {
+                        if mode == "wss" {
+                            self.set_notice("远程 WSS 已连接并完成 DPoP 设备绑定鉴权", "ok");
+                        } else if should_notify {
+                            self.set_notice("已连接到本地 UDS 服务", "ok");
+                        }
+                    }
+                }
+                ConnectionEvent::Failed { error } => {
+                    let prev_err = self.last_conn_error.get();
+                    self.last_conn_error.set(error.clone());
+                    let mode = self.conn_mode.get();
+                    if mode == "wss" {
+                        self.active_scopes.set(format!("连接失败: {error}"));
+                    }
+                    let had_pending = self
+                        .infra
+                        .pending_connect_notice
+                        .swap(false, Ordering::SeqCst);
+                    if had_pending || prev_err != error {
+                        if mode == "wss" {
+                            self.set_notice(format!("远程连接失败: {error}"), "bad");
+                        } else if had_pending {
+                            self.set_notice(format!("本地连接失败: {error}"), "bad");
+                        }
+                    }
+                }
+                ConnectionEvent::Disconnected { reason } => {
+                    self.connected.set(false);
+                    self.set_dock_badge(0);
+                    if let Some(r) = reason
+                        && !r.is_empty()
+                        && self.last_conn_error.get().is_empty()
+                    {
+                        self.last_conn_error.set(r);
+                    }
+                }
+            }
+        }
 
         if let Some(err) = out.conn_error {
             self.last_conn_error.set(err);
@@ -681,46 +804,66 @@ impl Store {
             self.connected.set(true);
             self.infra.conn_epoch.fetch_add(1, Ordering::SeqCst);
             self.infra.stream_sub_keys.lock().unwrap().clear();
+            // Reset incremental timeline cursor on connection open/reconnect so next refresh does a full tail snapshot.
+            self.infra.timeline_latest_seq.store(0, Ordering::SeqCst);
+            self.infra.timeline_raw_events.lock().unwrap().clear();
+            self.infra.timeline_open_tools.lock().unwrap().clear();
             self.infra.last_poll_ms.store(now_ms(), Ordering::SeqCst);
             self.subscribe_streams_if_needed();
         }
-        if out.dirty_overview || out.dirty_mission {
-            if out.dirty_overview {
-                self.infra.dirty_overview.store(true, Ordering::SeqCst);
-            }
-            if out.dirty_mission {
-                self.infra.dirty_mission.store(true, Ordering::SeqCst);
-            }
-            self.infra.last_dirty_ms.store(now_ms(), Ordering::SeqCst);
+        if out.dirty_overview || out.dirty_mission || out.dirty_timeline || out.dirty_resources {
+            self.mark_dirty_scoped(
+                out.dirty_overview,
+                out.dirty_mission,
+                out.dirty_timeline,
+                out.dirty_resources,
+            );
         }
     }
 
-    fn tick_refresh_coalescer(&self) {
+    pub fn tick_refresh_coalescer(&self) {
         if self.toast_visible.get() && now_ms() >= self.infra.toast_expire_ms.load(Ordering::SeqCst)
         {
             self.toast_visible.set(false);
         }
         let dirty_o = self.infra.dirty_overview.load(Ordering::SeqCst);
         let dirty_m = self.infra.dirty_mission.load(Ordering::SeqCst);
-        if !(dirty_o || dirty_m) {
+        let dirty_t = self.infra.dirty_timeline.load(Ordering::SeqCst);
+        let dirty_r = self.infra.dirty_resources.load(Ordering::SeqCst);
+        if !(dirty_o || dirty_m || dirty_t || dirty_r) {
             return;
         }
+        let now = now_ms();
         let last = self.infra.last_dirty_ms.load(Ordering::SeqCst);
-        if now_ms().saturating_sub(last) < 180 {
+        let first = self.infra.first_dirty_ms.load(Ordering::SeqCst);
+        let debounce_elapsed = now.saturating_sub(last) >= 180;
+        let max_window_elapsed = first > 0 && now.saturating_sub(first) >= 600;
+        if !(debounce_elapsed || max_window_elapsed) {
             return;
         }
+        self.infra.first_dirty_ms.store(0, Ordering::SeqCst);
         if dirty_o {
             self.infra.dirty_overview.store(false, Ordering::SeqCst);
             self.refresh_overview();
         }
+        let has_sel = !self.selected_id.get().is_empty();
         if dirty_m {
             self.infra.dirty_mission.store(false, Ordering::SeqCst);
-            if !self.selected_id.get().is_empty() {
+            if has_sel {
                 self.refresh_ledger();
+            }
+        }
+        if dirty_t {
+            self.infra.dirty_timeline.store(false, Ordering::SeqCst);
+            if has_sel {
                 self.load_timeline();
             }
+        }
+        if dirty_r {
+            self.infra.dirty_resources.store(false, Ordering::SeqCst);
             if self.active_tab.get() == "pool" {
-                self.load_mobile_runs_task();
+                self.refresh_resources();
+                self.load_mobile_devices();
             }
         }
     }
@@ -736,6 +879,7 @@ impl Store {
         }
         if self.infra.dirty_overview.load(Ordering::SeqCst)
             || self.infra.dirty_mission.load(Ordering::SeqCst)
+            || self.infra.dirty_timeline.load(Ordering::SeqCst)
         {
             return;
         }
@@ -970,6 +1114,37 @@ impl Store {
         }
     }
 
+    fn make_transport_callbacks(&self, tgen: u64) -> (LifecycleCallback, PushCallback) {
+        let infra_push = Arc::clone(&self.infra);
+        let infra_lc = Arc::clone(&self.infra);
+        let push_cb: PushCallback = Arc::new(move |channel, data| {
+            if infra_push.transport_gen.load(Ordering::SeqCst) == tgen {
+                let _ = infra_push.tagged_push_tx.send((tgen, channel, data));
+            }
+        });
+        let lifecycle_cb: LifecycleCallback = Arc::new(move |ev| {
+            if infra_lc.transport_gen.load(Ordering::SeqCst) != tgen {
+                return;
+            }
+            let payload = match ev {
+                ConnectionEvent::Connecting => json!({"kind": "connecting"}),
+                ConnectionEvent::Connected { scopes } => {
+                    json!({"kind": "connected", "scopes": scopes})
+                }
+                ConnectionEvent::Failed { error } => json!({"kind": "failed", "error": error}),
+                ConnectionEvent::Disconnected { reason } => {
+                    json!({"kind": "disconnected", "reason": reason})
+                }
+            };
+            let _ = infra_lc.tagged_push_tx.send((
+                tgen,
+                "workstation_nsh_lifecycle".to_string(),
+                payload,
+            ));
+        });
+        (lifecycle_cb, push_cb)
+    }
+
     pub fn connect_local(&self, socket_path: &str) {
         self.connect_local_with_persist(socket_path, true);
     }
@@ -991,39 +1166,12 @@ impl Store {
         self.connected.set(false);
         self.set_dock_badge(0);
         self.last_conn_error.set(String::new());
+        self.infra
+            .pending_connect_notice
+            .store(persist, Ordering::SeqCst);
 
-        let infra_push = Arc::clone(&self.infra);
-        let infra_status = Arc::clone(&self.infra);
-        let infra_open = Arc::clone(&self.infra);
-        let infra_err = Arc::clone(&self.infra);
-        let push_cb: PushCallback = Arc::new(move |channel, data| {
-            if infra_push.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_push.push_tx.send((channel, data));
-            }
-        });
-        let status_cb: StatusCallback = Arc::new(move |connected| {
-            if infra_status.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_status.push_tx.send((
-                    "workstation_nsh_status".to_string(),
-                    json!({"connected": connected}),
-                ));
-            }
-        });
-        let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            if infra_open.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_open
-                    .push_tx
-                    .send(("workstation_nsh_open".to_string(), json!({})));
-            }
-        });
-        let error_cb: ErrorCallback = Arc::new(move |err| {
-            if infra_err.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_err
-                    .push_tx
-                    .send(("workstation_nsh_error".to_string(), json!({"error": err})));
-            }
-        });
-        let client = UdsClient::new_with_error(path.clone(), status_cb, push_cb, open_cb, error_cb);
+        let (lifecycle_cb, push_cb) = self.make_transport_callbacks(tgen);
+        let client = UdsClient::new_with_lifecycle(path.clone(), lifecycle_cb, push_cb);
         let tr: Arc<dyn RpcTransport> = client.clone();
         self.infra.local_client.lock().unwrap().replace(client);
         self.infra.transport.lock().unwrap().replace(tr);
@@ -1032,12 +1180,12 @@ impl Store {
         self.active_scopes.set("本机全权 (local UDS)".to_string());
         if persist {
             self.persist_connection_config("uds");
+            self.set_notice("正在连接本地 UDS 服务…", "info");
         }
         self.infra
             .last_dirty_ms
             .store(now_ms().saturating_sub(1000), Ordering::SeqCst);
         self.mark_dirty(true);
-        self.refresh_all();
     }
 
     pub fn connect_remote(&self) {
@@ -1047,6 +1195,12 @@ impl Store {
             let msg = "远程连接需要填写 wss:// 地址与 Token（可点下方一键签发 Token）";
             self.last_conn_error.set(msg.to_string());
             self.set_notice(msg, "warn");
+            return;
+        }
+        if let Err(e) = WsClient::validate_url(&raw_url) {
+            let msg = format!("创建远程连接失败: {e}");
+            self.last_conn_error.set(msg.clone());
+            self.set_notice(msg, "bad");
             return;
         }
         let ca_path = self.remote_ca_path.get().trim().to_string();
@@ -1064,57 +1218,29 @@ impl Store {
             }
         };
         let tgen = self.infra.transport_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let infra_push = Arc::clone(&self.infra);
-        let infra_status = Arc::clone(&self.infra);
-        let infra_open = Arc::clone(&self.infra);
-        let infra_err = Arc::clone(&self.infra);
-        let push_cb: PushCallback = Arc::new(move |channel, data| {
-            if infra_push.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_push.push_tx.send((channel, data));
-            }
-        });
-        let status_cb: StatusCallback = Arc::new(move |connected| {
-            if infra_status.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_status.push_tx.send((
-                    "workstation_nsh_status".to_string(),
-                    json!({"connected": connected}),
-                ));
-            }
-        });
-        let open_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            if infra_open.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_open
-                    .push_tx
-                    .send(("workstation_nsh_open".to_string(), json!({})));
-            }
-        });
-        let error_cb: ErrorCallback = Arc::new(move |err| {
-            if infra_err.transport_gen.load(Ordering::SeqCst) == tgen {
-                let _ = infra_err
-                    .push_tx
-                    .send(("workstation_nsh_error".to_string(), json!({"error": err})));
-            }
-        });
-        match WsClient::new_with_error(
+        self.close_active_transports();
+        self.connected.set(false);
+        self.set_dock_badge(0);
+        self.last_conn_error.set(String::new());
+        self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
+        *self.infra.last_seen_seq.lock().unwrap() = 0;
+        self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
+        self.infra.stream_sub_keys.lock().unwrap().clear();
+        self.infra
+            .pending_connect_notice
+            .store(true, Ordering::SeqCst);
+
+        let (lifecycle_cb, push_cb) = self.make_transport_callbacks(tgen);
+        match WsClient::new_with_lifecycle(
             &raw_url,
             &token,
             self.infra.dpop.clone(),
             ca_pem,
             self.remote_insecure.get(),
-            status_cb,
+            lifecycle_cb,
             push_cb,
-            open_cb,
-            error_cb,
         ) {
             Ok(ws) => {
-                self.close_active_transports();
-                self.connected.set(false);
-                self.set_dock_badge(0);
-                self.last_conn_error.set(String::new());
-                self.active_scopes.set("正在完成 DPoP 鉴权…".to_string());
-                *self.infra.last_seen_seq.lock().unwrap() = 0;
-                self.infra.domain_sub_epoch.store(0, Ordering::SeqCst);
-                self.infra.stream_sub_keys.lock().unwrap().clear();
                 let tr: Arc<dyn RpcTransport> = ws;
                 self.infra.transport.lock().unwrap().replace(tr);
                 self.conn_mode.set("wss".to_string());
@@ -1122,7 +1248,6 @@ impl Store {
                 self.persist_connection_config("wss");
                 self.set_notice("正在连接远程服务器并完成 DPoP 设备绑定鉴权…", "info");
                 self.mark_dirty(true);
-                self.refresh_remote_scopes_later(tgen);
             }
             Err(e) => {
                 let msg = format!("创建远程连接失败: {e}");
@@ -1130,52 +1255,6 @@ impl Store {
                 self.set_notice(msg, "bad");
             }
         }
-    }
-
-    fn refresh_remote_scopes_later(&self, tgen: u64) {
-        let st = self.clone();
-        rpc_spawn(async move {
-            for _ in 0..32 {
-                timer(Duration::from_millis(250)).await;
-                if st.infra.transport_gen.load(Ordering::SeqCst) != tgen {
-                    return;
-                }
-                if let Some(tr) = st.transport() {
-                    if tr.is_connected() {
-                        st.connected.set(true);
-                        st.last_conn_error.set(String::new());
-                        let sc = tr.scopes();
-                        st.active_scopes.set(if sc.is_empty() {
-                            "已鉴权（服务器未返回 scope 列表）".to_string()
-                        } else {
-                            sc.join(", ")
-                        });
-                        st.set_notice("远程 WSS 已连接并完成 DPoP 设备绑定鉴权", "ok");
-                        st.refresh_all();
-                        return;
-                    }
-                    if let Some(err) = tr.last_error()
-                        && !err.is_empty()
-                    {
-                        st.last_conn_error.set(err.clone());
-                        st.active_scopes.set(format!("连接失败: {err}"));
-                        st.set_notice(format!("远程连接失败: {err}"), "bad");
-                        return;
-                    }
-                }
-            }
-            if st.infra.transport_gen.load(Ordering::SeqCst) != tgen {
-                return;
-            }
-            let last_err = st.last_conn_error.get();
-            if last_err.is_empty() {
-                let fallback = "远程连接尚未完成鉴权（检查地址、CA 证书与 Token 是否匹配设备公钥）";
-                st.last_conn_error.set(fallback.to_string());
-                st.set_notice(fallback, "warn");
-            } else {
-                st.set_notice(format!("远程连接失败: {last_err}"), "bad");
-            }
-        });
     }
 
     pub fn rpc_do<T, F>(&self, method: &str, params: Value, timeout_secs: u64, apply: F)
