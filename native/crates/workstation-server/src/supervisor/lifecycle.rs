@@ -222,7 +222,7 @@ impl Supervisor {
             );
         }
         let eff_cwd = std::path::PathBuf::from(&task.effective_cwd);
-        if !crate::gitops::is_git_repo(&eff_cwd) {
+        if !crate::gitops::is_git_repo(&eff_cwd).await {
             return Err(
                 RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
             );
@@ -268,7 +268,7 @@ impl Supervisor {
         let removed =
             crate::gitops::restore_checkpoint_snapshot(&eff_cwd, &self.home, task_id, &cp.tree_oid)
                 .await?;
-        let (restored_tree_hash, _) = verify::tree_hash_of(&eff_cwd);
+        let (restored_tree_hash, _) = verify::tree_hash_of(&eff_cwd).await;
         let updated_task = state
             .store
             .record_workspace_rewound(task_id, &cp, &restored_tree_hash, &removed)

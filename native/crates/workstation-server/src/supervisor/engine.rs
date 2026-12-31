@@ -417,14 +417,15 @@ impl Supervisor {
                     .flatten()
                     .map(|t| t.effective_cwd)
                     .unwrap_or_else(|| ws_ref.effective_cwd.clone());
-                let (base_tree, _) = verify::tree_hash_of(std::path::Path::new(&eff_cwd));
+                let (base_tree, _) = verify::tree_hash_of(std::path::Path::new(&eff_cwd)).await;
                 let cur_prot = self
                     .store_task(&state.store, &task_id)
                     .await
                     .map(|t| t.protected_paths)
                     .unwrap_or_else(|_| task.protected_paths.clone());
                 let prot_snap =
-                    verify::snapshot_protected(std::path::Path::new(&eff_cwd), &cur_prot);
+                    verify::snapshot_protected_async(std::path::Path::new(&eff_cwd), &cur_prot)
+                        .await;
 
                 let run_id = new_id("run");
                 state
@@ -867,12 +868,13 @@ impl Supervisor {
                     return Ok(());
                 }
                 let artifact_name = format!("verify-attempt-{}.log", attempt);
-                let log_path = verify::write_artifact(
+                let log_path = verify::write_artifact_async(
                     &state.store.artifacts_dir(),
                     &task_id,
                     &artifact_name,
                     &ver.full_log,
-                );
+                )
+                .await;
 
                 if (ver.status == "passed" || ver.status == "none_configured")
                     && task.mode != "session"
@@ -963,7 +965,7 @@ impl Supervisor {
                     attempt,
                     status: ver.status.clone(),
                     commands: if cmds.is_empty() {
-                        verify::detect_verify_commands(std::path::Path::new(&eff_cwd))
+                        verify::detect_verify_commands_async(std::path::Path::new(&eff_cwd)).await
                     } else {
                         cmds.clone()
                     },

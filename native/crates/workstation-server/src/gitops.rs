@@ -104,7 +104,7 @@ pub async fn create_checkpoint_snapshot(
     task_id: &str,
     run_id: &str,
 ) -> RpcResult<Option<(String, String)>> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Ok(None);
     }
     let repo_root = resolve_repo_root(cwd).await?;
@@ -181,7 +181,7 @@ pub async fn restore_checkpoint_snapshot(
     task_id: &str,
     tree_oid: &str,
 ) -> RpcResult<Vec<String>> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Err(
             RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo")
         );
@@ -276,7 +276,7 @@ pub async fn restore_checkpoint_snapshot(
 }
 
 pub async fn delete_checkpoint_ref(cwd: &Path, ref_name: &str) {
-    if ref_name.is_empty() || !is_git_repo(cwd) {
+    if ref_name.is_empty() || !is_git_repo(cwd).await {
         return;
     }
     let _ = run_git(cwd, &["update-ref", "-d", ref_name], 10_000).await;
@@ -289,17 +289,9 @@ pub fn cleanup_checkpoint_dir(home: &Path, task_id: &str) {
     }
 }
 
-pub fn is_git_repo(cwd: &Path) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+pub async fn is_git_repo(cwd: &Path) -> bool {
+    let (code, _, _) = run_git(cwd, &["rev-parse", "--is-inside-work-tree"], 10_000).await;
+    code == 0
 }
 
 pub async fn create_worktree(repo_cwd: &Path, target_dir: &Path) -> RpcResult<String> {
@@ -328,8 +320,135 @@ pub async fn remove_worktree(repo_cwd: &Path, target_dir: &Path) {
     let _ = run_git(repo_cwd, &["worktree", "remove", "--force", &t], 60_000).await;
 }
 
+const MAX_DIFF_FILE_BYTES: usize = 1024 * 1024;
+const MAX_DIFF_PATCH_BYTES: usize = 4 * 1024 * 1024;
+
+struct ParsedStatusEntry {
+    path: String,
+    old_path: Option<String>,
+    status_label: &'static str,
+    staged: bool,
+    unstaged: bool,
+    is_untracked: bool,
+}
+
+async fn batch_git_cat_file(
+    cwd: &Path,
+    specs: &[String],
+    max_bytes_per_file: usize,
+    timeout_ms: u64,
+) -> Vec<String> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    if specs.is_empty() {
+        return Vec::new();
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(cwd)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
+
+    let Ok(mut child) = cmd.spawn() else {
+        return vec![String::new(); specs.len()];
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        return vec![String::new(); specs.len()];
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return vec![String::new(); specs.len()];
+    };
+
+    let mut input = Vec::with_capacity(specs.iter().map(|s| s.len() + 1).sum());
+    for spec in specs {
+        input.extend_from_slice(spec.as_bytes());
+        input.push(b'\n');
+    }
+    let expected = specs.len();
+
+    let fut = async move {
+        let write_fut = async move {
+            let _ = stdin.write_all(&input).await;
+            let _ = stdin.shutdown().await;
+            drop(stdin);
+        };
+        let read_fut = async move {
+            let mut reader = BufReader::new(stdout);
+            let mut out = Vec::with_capacity(expected);
+            let mut header = String::new();
+            let keep_cap = max_bytes_per_file.saturating_add(4);
+            let mut discard_buf = [0u8; 8192];
+
+            for _ in 0..expected {
+                header.clear();
+                match reader.read_line(&mut header).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let trimmed = header.trim_end_matches(['\r', '\n']);
+                let mut parts = trimmed.split(' ');
+                let parsed = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+                    (Some(_oid), Some(obj_type), Some(size_str), None)
+                        if matches!(obj_type, "blob" | "tree" | "commit" | "tag") =>
+                    {
+                        size_str.parse::<usize>().ok().map(|sz| (obj_type, sz))
+                    }
+                    _ => None,
+                };
+                let Some((obj_type, size)) = parsed else {
+                    out.push(String::new());
+                    continue;
+                };
+                let keep_len = size.min(keep_cap);
+                let mut buf = vec![0u8; keep_len];
+                if keep_len > 0 && reader.read_exact(&mut buf).await.is_err() {
+                    break;
+                }
+                let mut remaining = size - keep_len;
+                let mut failed = false;
+                while remaining > 0 {
+                    let chunk = remaining.min(discard_buf.len());
+                    if reader.read_exact(&mut discard_buf[..chunk]).await.is_err() {
+                        failed = true;
+                        break;
+                    }
+                    remaining -= chunk;
+                }
+                if failed {
+                    break;
+                }
+                // Consume the trailing '\n' emitted by `git cat-file --batch`.
+                let mut nl = [0u8; 1];
+                let _ = reader.read_exact(&mut nl).await;
+                if obj_type == "blob" {
+                    out.push(truncate_bytes(
+                        &String::from_utf8_lossy(&buf),
+                        max_bytes_per_file,
+                    ));
+                } else {
+                    out.push(String::new());
+                }
+            }
+            out
+        };
+
+        let (_, mut results) = tokio::join!(write_fut, read_fut);
+        let _ = child.wait().await;
+        results.resize(expected, String::new());
+        results
+    };
+
+    tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), fut)
+        .await
+        .unwrap_or_else(|_| vec![String::new(); expected])
+}
+
 pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Value)> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Ok((
             Vec::new(),
             String::new(),
@@ -345,13 +464,11 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
     if code != 0 {
         return Err(RpcError::new("WORKSPACE_ERROR", "git status failed"));
     }
-    let mut files = Vec::new();
-    let mut patches = String::new();
-    let cwd_path = cwd.to_path_buf();
 
     let parts: Vec<&str> = status_out.split('\0').collect();
+    let mut parsed_entries = Vec::new();
     let mut i = 0usize;
-    while i < parts.len() && files.len() < 100 {
+    while i < parts.len() && parsed_entries.len() < 100 {
         let entry = parts[i];
         i += 1;
         if entry.len() < 4 {
@@ -367,41 +484,16 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         if crate::drivers::has_sensitive_dir_component(Path::new(&path)) {
             continue;
         }
-        let full = cwd_path.join(&path);
-        let new_content = if let Ok(canon_full) = std::fs::canonicalize(&full) {
-            let canon_cwd = std::fs::canonicalize(&cwd_path).unwrap_or_else(|_| cwd_path.clone());
-            if canon_full.starts_with(&canon_cwd)
-                && !crate::drivers::has_sensitive_dir_component(&canon_full)
-                && canon_full.is_file()
-            {
-                read_capped(&canon_full, 1024 * 1024)
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
-        };
-        let old_path_str = old_path.clone().unwrap_or_else(|| path.clone());
-        let old_content = if xy == "??" {
-            String::new()
-        } else {
-            let (gc, gout, _) =
-                run_git(cwd, &["show", &format!("HEAD:{}", old_path_str)], 10_000).await;
-            if gc == 0 {
-                truncate_bytes(&gout, 1024 * 1024)
-            } else {
-                String::new()
-            }
-        };
         let xy_bytes = xy.as_bytes();
         let x_ch = xy_bytes.first().copied().unwrap_or(b' ') as char;
         let y_ch = xy_bytes.get(1).copied().unwrap_or(b' ') as char;
-        let (staged, unstaged) = if xy == "??" {
+        let is_untracked = xy == "??";
+        let (staged, unstaged) = if is_untracked {
             (false, true)
         } else {
             (x_ch != ' ' && x_ch != '?', y_ch != ' ')
         };
-        let status_label = if xy == "??" {
+        let status_label = if is_untracked {
             "added"
         } else if xy.contains('D') {
             "deleted"
@@ -412,46 +504,129 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         } else {
             "modified"
         };
-        let (adds, dels) = count_line_delta(&old_content, &new_content);
-        let (_, patch_txt, _) = run_git(
-            cwd,
-            &["diff", "--no-ext-diff", "-M", "HEAD", "--", &path],
-            10_000,
-        )
-        .await;
-        if xy == "??" {
-            patches.push_str(&format_untracked_patch(&path, &new_content));
-        } else if !patch_txt.is_empty() {
-            patches.push_str(&patch_txt);
-            if !patch_txt.ends_with('\n') {
-                patches.push('\n');
-            }
-        } else if status_label == "added" && !new_content.is_empty() {
-            let (_, cached_txt, _) = run_git(
-                cwd,
-                &["diff", "--no-ext-diff", "--cached", "--", &path],
-                10_000,
-            )
-            .await;
-            if !cached_txt.is_empty() {
-                patches.push_str(&cached_txt);
-                if !cached_txt.ends_with('\n') {
-                    patches.push('\n');
-                }
-            } else {
-                patches.push_str(&format_untracked_patch(&path, &new_content));
-            }
-        }
-        files.push(DiffFileEntry {
+        parsed_entries.push(ParsedStatusEntry {
             path,
             old_path,
-            status: status_label.to_string(),
+            status_label,
+            staged,
+            unstaged,
+            is_untracked,
+        });
+    }
+
+    let mut tracked_indices: Vec<usize> = Vec::new();
+    let mut tracked_specs: Vec<String> = Vec::new();
+    let mut tracked_diff_paths: Vec<String> = Vec::new();
+    for (idx, entry) in parsed_entries.iter().enumerate() {
+        if !entry.is_untracked {
+            tracked_indices.push(idx);
+            let old_p = entry.old_path.as_deref().unwrap_or(&entry.path);
+            tracked_specs.push(format!("HEAD:{}", old_p));
+            tracked_diff_paths.push(entry.path.clone());
+            if let Some(op) = &entry.old_path
+                && op != &entry.path
+            {
+                tracked_diff_paths.push(op.clone());
+            }
+        }
+    }
+
+    let cwd_path = cwd.to_path_buf();
+    let read_new_contents_fut = async {
+        let canon_cwd = tokio::fs::canonicalize(&cwd_path)
+            .await
+            .unwrap_or_else(|_| cwd_path.clone());
+        let mut contents = Vec::with_capacity(parsed_entries.len());
+        for entry in &parsed_entries {
+            let full = cwd_path.join(&entry.path);
+            let content = if let Ok(canon_full) = tokio::fs::canonicalize(&full).await {
+                if canon_full.starts_with(&canon_cwd)
+                    && !crate::drivers::has_sensitive_dir_component(&canon_full)
+                    && tokio::fs::metadata(&canon_full)
+                        .await
+                        .map(|m| m.is_file())
+                        .unwrap_or(false)
+                {
+                    read_capped_async(&canon_full, MAX_DIFF_FILE_BYTES).await
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+            contents.push(content);
+        }
+        contents
+    };
+
+    let cat_file_fut = batch_git_cat_file(cwd, &tracked_specs, MAX_DIFF_FILE_BYTES, 30_000);
+
+    let diff_fut = async {
+        if tracked_diff_paths.is_empty() {
+            return (0i64, String::new());
+        }
+        let mut args: Vec<&str> = Vec::with_capacity(5 + tracked_diff_paths.len());
+        args.extend(["diff", "--no-ext-diff", "-M", "HEAD", "--"]);
+        for p in &tracked_diff_paths {
+            args.push(p.as_str());
+        }
+        let (dc, patch_txt, _) = run_git(cwd, &args, 30_000).await;
+        if dc == 0 {
+            (dc, patch_txt)
+        } else {
+            // Unborn HEAD (empty repo with staged files): fall back to a single --cached diff.
+            let mut cached_args: Vec<&str> = Vec::with_capacity(4 + tracked_diff_paths.len());
+            cached_args.extend(["diff", "--no-ext-diff", "--cached", "--"]);
+            for p in &tracked_diff_paths {
+                cached_args.push(p.as_str());
+            }
+            let (cc, cached_txt, _) = run_git(cwd, &cached_args, 30_000).await;
+            (cc, cached_txt)
+        }
+    };
+
+    let (new_contents, tracked_old_contents, (_diff_code, tracked_patch)) =
+        tokio::join!(read_new_contents_fut, cat_file_fut, diff_fut);
+
+    let mut old_contents = vec![String::new(); parsed_entries.len()];
+    for (pos, entry_idx) in tracked_indices.into_iter().enumerate() {
+        if let Some(val) = tracked_old_contents.get(pos) {
+            old_contents[entry_idx] = val.clone();
+        }
+    }
+
+    let mut patches = String::new();
+    if !tracked_patch.is_empty() {
+        patches.push_str(&tracked_patch);
+        if !tracked_patch.ends_with('\n') {
+            patches.push('\n');
+        }
+    }
+
+    let mut files = Vec::with_capacity(parsed_entries.len());
+    for ((entry, new_content), old_content) in parsed_entries
+        .into_iter()
+        .zip(new_contents)
+        .zip(old_contents)
+    {
+        let (adds, dels) = count_line_delta(&old_content, &new_content);
+        if entry.is_untracked
+            || (tracked_patch.is_empty()
+                && entry.status_label == "added"
+                && !new_content.is_empty())
+        {
+            patches.push_str(&format_untracked_patch(&entry.path, &new_content));
+        }
+        files.push(DiffFileEntry {
+            path: entry.path,
+            old_path: entry.old_path,
+            status: entry.status_label.to_string(),
             old_content,
             new_content,
             additions: adds,
             deletions: dels,
-            staged,
-            unstaged,
+            staged: entry.staged,
+            unstaged: entry.unstaged,
         });
     }
 
@@ -461,9 +636,13 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         "files": files.len(),
         "additions": files.iter().map(|f| f.additions).sum::<i64>(),
         "deletions": files.iter().map(|f| f.deletions).sum::<i64>(),
-        "truncated": patches.len() > 4 * 1024 * 1024 || parts.len() > 200,
+        "truncated": patches.len() > MAX_DIFF_PATCH_BYTES || parts.len() > 200,
     });
-    Ok((files, truncate_bytes(&patches, 4 * 1024 * 1024), summary))
+    Ok((
+        files,
+        truncate_bytes(&patches, MAX_DIFF_PATCH_BYTES),
+        summary,
+    ))
 }
 
 fn format_untracked_patch(path: &str, new_content: &str) -> String {
@@ -550,7 +729,7 @@ pub fn is_protected_path(norm_rel: &str, protected_paths: &[String]) -> bool {
 }
 
 pub async fn repo_stage(cwd: &Path, rel_path: &str) -> RpcResult<Value> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Err(RpcError::new("WORKSPACE_ERROR", "not a git repository"));
     }
     let norm = validate_repo_rel_path(cwd, rel_path)?;
@@ -565,7 +744,7 @@ pub async fn repo_stage(cwd: &Path, rel_path: &str) -> RpcResult<Value> {
 }
 
 pub async fn repo_unstage(cwd: &Path, rel_path: &str) -> RpcResult<Value> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Err(RpcError::new("WORKSPACE_ERROR", "not a git repository"));
     }
     let norm = validate_repo_rel_path(cwd, rel_path)?;
@@ -589,7 +768,7 @@ pub async fn repo_discard(
     rel_path: &str,
     protected_paths: &[String],
 ) -> RpcResult<Value> {
-    if !is_git_repo(cwd) {
+    if !is_git_repo(cwd).await {
         return Err(RpcError::new("WORKSPACE_ERROR", "not a git repository"));
     }
     let norm = validate_repo_rel_path(cwd, rel_path)?;
@@ -638,11 +817,21 @@ pub async fn repo_discard(
     }
 }
 
-fn read_capped(path: &PathBuf, max: usize) -> String {
-    match std::fs::read(path) {
-        Ok(b) => truncate_bytes(&String::from_utf8_lossy(&b), max),
-        Err(_) => String::new(),
+async fn read_capped_async(path: &Path, max: usize) -> String {
+    use tokio::io::AsyncReadExt;
+    let Ok(file) = tokio::fs::File::open(path).await else {
+        return String::new();
+    };
+    let mut buf = Vec::new();
+    if file
+        .take((max.saturating_add(4)) as u64)
+        .read_to_end(&mut buf)
+        .await
+        .is_err()
+    {
+        return String::new();
     }
+    truncate_bytes(&String::from_utf8_lossy(&buf), max)
 }
 
 fn truncate_bytes(s: &str, max: usize) -> String {
@@ -676,6 +865,22 @@ fn count_line_delta(old: &str, new: &str) -> (i64, i64) {
 }
 
 pub async fn repo_tree(
+    root: &Path,
+    subdir: &str,
+    limit: i64,
+    server_home: &Path,
+) -> RpcResult<Value> {
+    let root_owned = root.to_path_buf();
+    let subdir_owned = subdir.to_string();
+    let server_home_owned = server_home.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        repo_tree_blocking(&root_owned, &subdir_owned, limit, &server_home_owned)
+    })
+    .await
+    .map_err(RpcError::internal)?
+}
+
+fn repo_tree_blocking(
     root: &Path,
     subdir: &str,
     limit: i64,
@@ -783,6 +988,17 @@ pub async fn repo_tree(
 }
 
 pub async fn repo_read_file(root: &Path, rel: &str, server_home: &Path) -> RpcResult<Value> {
+    let root_owned = root.to_path_buf();
+    let rel_owned = rel.to_string();
+    let server_home_owned = server_home.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        repo_read_file_blocking(&root_owned, &rel_owned, &server_home_owned)
+    })
+    .await
+    .map_err(RpcError::internal)?
+}
+
+fn repo_read_file_blocking(root: &Path, rel: &str, server_home: &Path) -> RpcResult<Value> {
     let root = std::fs::canonicalize(root)
         .map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
     if crate::workspace::is_inside_server_home(&root, server_home) {
@@ -886,7 +1102,7 @@ mod tests {
         let (_, status_before, _) = run_git(repo, &["status", "--porcelain=v1"], 10_000).await;
         let (_, branches_before, _) = run_git(repo, &["branch", "--list"], 10_000).await;
         let (_, stash_before, _) = run_git(repo, &["stash", "list"], 10_000).await;
-        let (hash_before, _) = tree_hash_of(repo);
+        let (hash_before, _) = tree_hash_of(repo).await;
 
         // Capture shadow-tree snapshot
         let snap = create_checkpoint_snapshot(repo, home.path(), "task_1", "run_1")
@@ -897,7 +1113,7 @@ mod tests {
         assert_eq!(ref_name, "refs/workbench/checkpoints/task_1/run_1");
 
         // Verify snapshot did not alter treeHash, git status, HEAD, branches, or stash
-        let (hash_after_snap, _) = tree_hash_of(repo);
+        let (hash_after_snap, _) = tree_hash_of(repo).await;
         assert_eq!(hash_before, hash_after_snap);
         let (_, status_after_snap, _) = run_git(repo, &["status", "--porcelain=v1"], 10_000).await;
         assert_eq!(status_before, status_after_snap);
@@ -922,7 +1138,7 @@ mod tests {
         std::fs::write(repo.join("ignored_build/cache.bin"), "build-cache-v2").unwrap();
         std::fs::write(repo.join("target/artifact.o"), "rust-artifact-v2").unwrap();
 
-        let (hash_dirty, _) = tree_hash_of(repo);
+        let (hash_dirty, _) = tree_hash_of(repo).await;
         assert_ne!(hash_dirty, hash_before);
 
         // Restore to checkpoint
@@ -960,7 +1176,7 @@ mod tests {
             "rust-artifact-v2"
         );
 
-        let (hash_restored, _) = tree_hash_of(repo);
+        let (hash_restored, _) = tree_hash_of(repo).await;
         assert_eq!(hash_restored, hash_before);
 
         // Real git index, HEAD, branches, and stash must still be untouched

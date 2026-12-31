@@ -16,8 +16,8 @@ pub struct PreparedWorkspace {
     pub family_shared: bool,
 }
 
-pub fn is_git_repo_sync(path: &Path) -> bool {
-    gitops::is_git_repo(path)
+pub async fn is_git_repo(path: &Path) -> bool {
+    gitops::is_git_repo(path).await
 }
 
 pub fn is_inside_server_home(canon_path: &Path, server_home: &Path) -> bool {
@@ -35,7 +35,7 @@ pub async fn resolve_allowed_workspace_root(
     if trimmed.is_empty() {
         return Err(RpcError::invalid("cwd required"));
     }
-    let canon_cwd = match std::fs::canonicalize(trimmed) {
+    let canon_cwd = match tokio::fs::canonicalize(trimmed).await {
         Ok(p) => p,
         Err(e) => {
             if auth.full {
@@ -46,7 +46,10 @@ pub async fn resolve_allowed_workspace_root(
         }
     };
 
-    if is_inside_server_home(&canon_cwd, &state.config.home) {
+    let canon_home = tokio::fs::canonicalize(&state.config.home)
+        .await
+        .unwrap_or_else(|_| state.config.home.clone());
+    if canon_cwd.starts_with(&canon_home) {
         return Err(
             RpcError::forbidden("access to server home directory is forbidden")
                 .with_reason("server_home_forbidden"),
@@ -65,16 +68,16 @@ pub async fn resolve_allowed_workspace_root(
 
     let mut allowed_roots: Vec<PathBuf> = Vec::new();
     for raw in state.store.list_registered_workspace_roots().await {
-        if let Ok(canon_root) = std::fs::canonicalize(&raw)
-            && !is_inside_server_home(&canon_root, &state.config.home)
+        if let Ok(canon_root) = tokio::fs::canonicalize(&raw).await
+            && !canon_root.starts_with(&canon_home)
             && !crate::drivers::has_sensitive_dir_component(&canon_root)
         {
             allowed_roots.push(canon_root);
         }
     }
     for cfg_root in &state.config.allowed_workspace_roots {
-        if let Ok(canon_root) = std::fs::canonicalize(cfg_root)
-            && !is_inside_server_home(&canon_root, &state.config.home)
+        if let Ok(canon_root) = tokio::fs::canonicalize(cfg_root).await
+            && !canon_root.starts_with(&canon_home)
             && !crate::drivers::has_sensitive_dir_component(&canon_root)
         {
             allowed_roots.push(canon_root);
@@ -102,7 +105,7 @@ pub async fn prepare_workspace(
         "worktree" | "pool" | "in-place" => iso.to_string(),
         _ => {
             // auto: single git repo with no nested .git subdirs -> worktree; explicit pool preferred if pool preferred or multi-repo.
-            if is_git_repo_sync(&cwd) && !has_nested_git(&cwd) {
+            if gitops::is_git_repo(&cwd).await && !has_nested_git_async(&cwd).await {
                 "worktree".to_string()
             } else {
                 let slots = store.list_pool_slots().await;
@@ -145,7 +148,7 @@ pub async fn prepare_workspace(
                 PathBuf::from(&repo_root)
             };
             let wt_dir = home.join("worktrees").join(&task.id);
-            if wt_dir.exists() {
+            if tokio::fs::try_exists(&wt_dir).await.unwrap_or(false) {
                 return Ok(PreparedWorkspace {
                     effective_cwd: wt_dir.to_string_lossy().into_owned(),
                     workspace_mode: "worktree".into(),
@@ -170,7 +173,7 @@ pub async fn prepare_workspace(
             })
         }
         _ => {
-            let canon = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+            let canon = tokio::fs::canonicalize(&cwd).await.unwrap_or(cwd);
             let scope = format!("repo:{}", canon.to_string_lossy());
             let holder = task
                 .parent_task_id
@@ -191,6 +194,13 @@ pub async fn prepare_workspace(
             })
         }
     }
+}
+
+async fn has_nested_git_async(cwd: &Path) -> bool {
+    let cwd_owned = cwd.to_path_buf();
+    tokio::task::spawn_blocking(move || has_nested_git(&cwd_owned))
+        .await
+        .unwrap_or(false)
 }
 
 fn has_nested_git(cwd: &Path) -> bool {

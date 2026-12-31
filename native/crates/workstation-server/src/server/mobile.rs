@@ -72,31 +72,39 @@ impl RpcCapabilityModule for MobileCapability {
                     let pstr = params
                         .get("path")
                         .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("path required"))?;
-                    let base_dir = std::fs::canonicalize(state.store.artifacts_dir())
-                        .map_err(|_| RpcError::not_found("artifacts dir not found"))?;
-                    let canon = std::fs::canonicalize(pstr)
-                        .map_err(|_| RpcError::not_found("screenshot artifact not found"))?;
-                    if !canon.starts_with(&base_dir) {
-                        return Err(RpcError::forbidden(
-                            "artifact path must be inside workstation-server artifacts dir",
-                        ));
-                    }
-                    if canon.extension().and_then(|s| s.to_str()) != Some("png") {
-                        return Err(RpcError::invalid(
-                            "only png screenshot artifacts are served",
-                        ));
-                    }
-                    let meta = std::fs::metadata(&canon).map_err(RpcError::internal)?;
-                    if meta.len() > 12 * 1024 * 1024 {
-                        return Err(RpcError::invalid("screenshot file exceeds 12MB"));
-                    }
-                    use base64::Engine;
-                    let bytes = std::fs::read(&canon).map_err(RpcError::internal)?;
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    Ok(
-                        json!({ "path": canon.to_string_lossy(), "bytes": bytes.len(), "base64": b64 }),
-                    )
+                        .ok_or_else(|| RpcError::invalid("path required"))?
+                        .to_string();
+                    let artifacts_dir = state.store.artifacts_dir();
+                    tokio::task::spawn_blocking(move || -> RpcResult<Value> {
+                        let base_dir = std::fs::canonicalize(artifacts_dir)
+                            .map_err(|_| RpcError::not_found("artifacts dir not found"))?;
+                        let canon = std::fs::canonicalize(&pstr)
+                            .map_err(|_| RpcError::not_found("screenshot artifact not found"))?;
+                        if !canon.starts_with(&base_dir) {
+                            return Err(RpcError::forbidden(
+                                "artifact path must be inside workstation-server artifacts dir",
+                            ));
+                        }
+                        if canon.extension().and_then(|s| s.to_str()) != Some("png") {
+                            return Err(RpcError::invalid(
+                                "only png screenshot artifacts are served",
+                            ));
+                        }
+                        let meta = std::fs::metadata(&canon).map_err(RpcError::internal)?;
+                        if meta.len() > 12 * 1024 * 1024 {
+                            return Err(RpcError::invalid("screenshot file exceeds 12MB"));
+                        }
+                        use base64::Engine;
+                        let bytes = std::fs::read(&canon).map_err(RpcError::internal)?;
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                        Ok(json!({
+                            "path": canon.to_string_lossy(),
+                            "bytes": bytes.len(),
+                            "base64": b64
+                        }))
+                    })
+                    .await
+                    .map_err(RpcError::internal)?
                 }
                 "mobile.verify" => {
                     need_scope(auth, "task:submit")?;

@@ -4,12 +4,16 @@ use crate::verify;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub(super) fn read_ios_bundle_id(app: &Path) -> Option<String> {
+pub(super) async fn read_ios_bundle_id(app: &Path) -> Option<String> {
     let info = app.join("Info.plist");
-    if !info.is_file() {
+    if !tokio::fs::metadata(&info)
+        .await
+        .map(|m| m.is_file())
+        .unwrap_or(false)
+    {
         return None;
     }
-    let out = std::process::Command::new("/usr/bin/plutil")
+    let out = tokio::process::Command::new("/usr/bin/plutil")
         .args([
             "-extract",
             "CFBundleIdentifier",
@@ -18,7 +22,10 @@ pub(super) fn read_ios_bundle_id(app: &Path) -> Option<String> {
             "-",
             info.to_str()?,
         ])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
         .output()
+        .await
         .ok()?;
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !s.is_empty() { Some(s) } else { None }
@@ -91,11 +98,17 @@ pub(super) async fn build_ios_app(
     art_dir: &Path,
     tools: &MobileToolBins,
 ) -> Result<(String, String), String> {
-    let mut ws = Vec::new();
-    find_dirs_named_suffix(cwd, ".xcworkspace", 0, 3, &mut ws);
-    ws.retain(|p| !p.to_string_lossy().contains("Pods/Pods.xcworkspace"));
-    let mut proj = Vec::new();
-    find_dirs_named_suffix(cwd, ".xcodeproj", 0, 3, &mut proj);
+    let cwd_owned = cwd.to_path_buf();
+    let (mut ws, mut proj) = tokio::task::spawn_blocking(move || {
+        let mut ws = Vec::new();
+        find_dirs_named_suffix(&cwd_owned, ".xcworkspace", 0, 3, &mut ws);
+        ws.retain(|p| !p.to_string_lossy().contains("Pods/Pods.xcworkspace"));
+        let mut proj = Vec::new();
+        find_dirs_named_suffix(&cwd_owned, ".xcodeproj", 0, 3, &mut proj);
+        (ws, proj)
+    })
+    .await
+    .map_err(|e| format!("failed to scan iOS project directories: {}", e))?;
 
     let container_flag = if let Some(w) = spec.workspace.as_deref().filter(|s| !s.is_empty()) {
         let p = if Path::new(w).is_absolute() {
@@ -180,7 +193,7 @@ pub(super) async fn build_ios_app(
     let (code, stdout, stderr, to) = run_tool(&tools.xcrun_bin(), &args, 15 * 60_000).await;
     let combined = format!("{}\n{}", stderr, stdout);
     let log_path = art_dir.join("xcodebuild.log");
-    let _ = std::fs::write(&log_path, combined.as_bytes());
+    let _ = tokio::fs::write(&log_path, combined.as_bytes()).await;
     if code != 0 || to {
         let d = workstation_log_digest::digest_text(
             &combined,
@@ -195,19 +208,25 @@ pub(super) async fn build_ios_app(
         ));
     }
 
-    let mut apps = Vec::new();
-    find_dirs_named_suffix(&dd.join("Build/Products"), ".app", 0, 3, &mut apps);
-    apps.retain(|p| {
-        !p.file_name()
-            .map(|n| n.to_string_lossy().contains("UITests-Runner"))
-            .unwrap_or(false)
-    });
+    let products_dir = dd.join("Build/Products");
+    let mut apps = tokio::task::spawn_blocking(move || {
+        let mut apps = Vec::new();
+        find_dirs_named_suffix(&products_dir, ".app", 0, 3, &mut apps);
+        apps.retain(|p| {
+            !p.file_name()
+                .map(|n| n.to_string_lossy().contains("UITests-Runner"))
+                .unwrap_or(false)
+        });
+        apps
+    })
+    .await
+    .map_err(|e| format!("failed to scan iOS build products: {}", e))?;
     if apps.is_empty() {
         return Err(format!("构建成功但未在 {} 找到 .app 产物", dd.display()));
     }
     apps.sort();
     let ap = apps[0].clone();
-    let bid = read_ios_bundle_id(&ap).unwrap_or_default();
+    let bid = read_ios_bundle_id(&ap).await.unwrap_or_default();
     Ok((ap.to_string_lossy().into_owned(), bid))
 }
 
@@ -244,8 +263,13 @@ fn find_apk_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 pub(super) async fn build_android_apk(
     cwd: &Path,
 ) -> Result<(String, String, Option<String>), String> {
-    let gradlew = if cwd.join("gradlew").is_file() {
-        cwd.join("gradlew")
+    let gradlew_candidate = cwd.join("gradlew");
+    let gradlew = if tokio::fs::metadata(&gradlew_candidate)
+        .await
+        .map(|m| m.is_file())
+        .unwrap_or(false)
+    {
+        gradlew_candidate
     } else {
         PathBuf::from("gradle")
     };
@@ -270,52 +294,62 @@ pub(super) async fn build_android_apk(
             t.exit_code, t.timed_out, d.summary
         ));
     }
-    let mut apks = Vec::new();
-    find_apk_files(cwd, 0, &mut apks);
-    if apks.is_empty() {
-        return Err("Gradle 构建完成但未找到 .apk 文件".into());
-    }
-    apks.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    let apk = apks.last().unwrap().clone();
-
-    let mut pkg = String::new();
-    let mut act = None;
-    if let Some(ah) = android_home() {
-        let bt = ah.join("build-tools");
+    let cwd_owned = cwd.to_path_buf();
+    let ah = android_home();
+    let (apk_opt, aapt2) = tokio::task::spawn_blocking(move || {
+        let mut apks = Vec::new();
+        find_apk_files(&cwd_owned, 0, &mut apks);
+        apks.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        let apk_opt = apks.last().cloned();
         let mut aapt2 = None;
-        if let Ok(rd) = std::fs::read_dir(&bt) {
-            let mut vers: Vec<PathBuf> = rd
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_dir())
-                .collect();
-            vers.sort();
-            for v in vers.iter().rev() {
-                let c = v.join("aapt2");
-                if c.is_file() {
-                    aapt2 = Some(c);
-                    break;
+        if apk_opt.is_some()
+            && let Some(ah) = ah
+        {
+            let bt = ah.join("build-tools");
+            if let Ok(rd) = std::fs::read_dir(&bt) {
+                let mut vers: Vec<PathBuf> = rd
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect();
+                vers.sort();
+                for v in vers.iter().rev() {
+                    let c = v.join("aapt2");
+                    if c.is_file() {
+                        aapt2 = Some(c);
+                        break;
+                    }
                 }
             }
         }
-        if let Some(bin) = aapt2 {
-            let (c, out, _, _) = run_tool(
-                &bin.to_string_lossy(),
-                &svec(&["dump", "badging", &apk.to_string_lossy()]),
-                20_000,
-            )
-            .await;
-            if c == 0 {
-                for l in out.lines() {
-                    if l.starts_with("package: name='") {
-                        if let Some(s) = l.split('\'').nth(1) {
-                            pkg = s.to_string();
-                        }
-                    } else if l.starts_with("launchable-activity: name='")
-                        && let Some(s) = l.split('\'').nth(1)
-                    {
-                        act = Some(s.to_string());
+        (apk_opt, aapt2)
+    })
+    .await
+    .map_err(|e| format!("failed to scan Android build outputs: {}", e))?;
+
+    let Some(apk) = apk_opt else {
+        return Err("Gradle 构建完成但未找到 .apk 文件".into());
+    };
+
+    let mut pkg = String::new();
+    let mut act = None;
+    if let Some(bin) = aapt2 {
+        let (c, out, _, _) = run_tool(
+            &bin.to_string_lossy(),
+            &svec(&["dump", "badging", &apk.to_string_lossy()]),
+            20_000,
+        )
+        .await;
+        if c == 0 {
+            for l in out.lines() {
+                if l.starts_with("package: name='") {
+                    if let Some(s) = l.split('\'').nth(1) {
+                        pkg = s.to_string();
                     }
+                } else if l.starts_with("launchable-activity: name='")
+                    && let Some(s) = l.split('\'').nth(1)
+                {
+                    act = Some(s.to_string());
                 }
             }
         }

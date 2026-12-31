@@ -155,7 +155,7 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
     let in_flight = state.supervisor.is_turn_in_flight(task_id).await;
     let queued_count = snap.queued_steer_count;
     let checkpoints = snap.checkpoints;
-    let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd));
+    let is_git_repo = crate::gitops::is_git_repo(std::path::Path::new(&task.effective_cwd)).await;
 
     Ok(json!({
         "task": task,

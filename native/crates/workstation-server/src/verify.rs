@@ -1,14 +1,23 @@
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use workstation_log_digest::{DigestLimits, digest_text};
+use tokio::sync::Semaphore;
+use workstation_log_digest::{DigestLimits, LogDigestAccumulator};
 
 pub const VERIFY_TIMEOUT_MS: u64 = 10 * 60_000;
 const MAX_CAPTURE_BYTES: usize = 2 * 1024 * 1024;
+pub const TREE_HASH_MAX_CONCURRENCY: usize = 2;
+
+pub fn tree_hash_semaphore() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(TREE_HASH_MAX_CONCURRENCY)))
+}
 
 pub struct CommandOutcome {
     pub command: String,
@@ -128,7 +137,7 @@ pub fn extract_script_protected_paths(commands: &[String], cwd: &Path) -> Vec<St
     out
 }
 
-pub fn tree_hash_of(cwd: &Path) -> (String, u64) {
+pub fn tree_hash_of_sync(cwd: &Path) -> (String, u64) {
     let th = workstation_tree_hash::compute_tree_oid(
         cwd,
         &[
@@ -144,6 +153,27 @@ pub fn tree_hash_of(cwd: &Path) -> (String, u64) {
     }
 }
 
+pub async fn tree_hash_of(cwd: &Path) -> (String, u64) {
+    let Ok(permit) = tree_hash_semaphore().clone().acquire_owned().await else {
+        return (String::new(), 0);
+    };
+    let cwd_owned = cwd.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        tree_hash_of_sync(&cwd_owned)
+    })
+    .await
+    .unwrap_or_else(|_| (String::new(), 0))
+}
+
+pub async fn detect_verify_commands_async(cwd: &Path) -> Vec<String> {
+    let cwd_owned = cwd.to_path_buf();
+    tokio::task::spawn_blocking(move || detect_verify_commands(&cwd_owned))
+        .await
+        .unwrap_or_default()
+}
+
+#[derive(Clone)]
 pub struct ProtectedSnapshot {
     pub files: HashMap<String, Option<Vec<u8>>>,
     #[cfg(unix)]
@@ -404,6 +434,29 @@ pub fn check_and_restore_protected(cwd: &Path, snap: &ProtectedSnapshot) -> Vec<
     violations
 }
 
+pub async fn snapshot_protected_async(cwd: &Path, paths: &[String]) -> ProtectedSnapshot {
+    let cwd_owned = cwd.to_path_buf();
+    let paths_owned = paths.to_vec();
+    tokio::task::spawn_blocking(move || snapshot_protected(&cwd_owned, &paths_owned))
+        .await
+        .unwrap_or_else(|_| ProtectedSnapshot {
+            files: HashMap::new(),
+            #[cfg(unix)]
+            modes: HashMap::new(),
+        })
+}
+
+pub async fn check_and_restore_protected_async(
+    cwd: &Path,
+    snap: &ProtectedSnapshot,
+) -> Vec<String> {
+    let cwd_owned = cwd.to_path_buf();
+    let snap_owned = snap.clone();
+    tokio::task::spawn_blocking(move || check_and_restore_protected(&cwd_owned, &snap_owned))
+        .await
+        .unwrap_or_default()
+}
+
 fn resolve_shell_with<F>(exists: F) -> (&'static str, &'static str)
 where
     F: Fn(&Path) -> bool,
@@ -643,10 +696,10 @@ pub async fn execute_verification_with_policy(
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     autonomy_profile: &str,
 ) -> VerificationRunResult {
-    let mut protected_violations = check_and_restore_protected(cwd, protected);
-    let (tree_hash, _) = tree_hash_of(cwd);
+    let mut protected_violations = check_and_restore_protected_async(cwd, protected).await;
+    let (tree_hash, _) = tree_hash_of(cwd).await;
     let cmds: Vec<String> = if commands.is_empty() {
-        detect_verify_commands(cwd)
+        detect_verify_commands_async(cwd).await
     } else {
         commands.to_vec()
     };
@@ -656,6 +709,7 @@ pub async fn execute_verification_with_policy(
     let mut per_cmd = Vec::new();
     let mut first_failure_summary = String::new();
     let mut cancelled = false;
+    let mut run_acc = LogDigestAccumulator::new(DigestLimits::default());
 
     for c in &cmds {
         if cancel
@@ -675,25 +729,47 @@ pub async fn execute_verification_with_policy(
         if !passed {
             all_pass = false;
         }
-        let combined = format!("$ {}\n{}\n{}\n", c, r.stdout, r.stderr);
-        let d = digest_text(&combined, DigestLimits::default());
+        let header = format!(
+            "=== COMMAND: {} (exit={}, timeout={}) ===\n",
+            c, r.exit_code, r.timed_out
+        );
+        let mut cmd_acc = LogDigestAccumulator::new(DigestLimits::default());
+        {
+            let reader = BufReader::new(std::io::Read::chain(
+                std::io::Read::chain(
+                    std::io::Read::chain(
+                        std::io::Read::chain(
+                            Cursor::new(header.as_bytes()),
+                            Cursor::new(r.stdout.as_bytes()),
+                        ),
+                        Cursor::new(b"\n".as_slice()),
+                    ),
+                    Cursor::new(r.stderr.as_bytes()),
+                ),
+                Cursor::new(b"\n".as_slice()),
+            ));
+            cmd_acc.feed_reader(reader);
+        }
+        let cmd_summary = cmd_acc.summary();
+        run_acc.merge(cmd_acc);
         if !passed && !r.cancelled && first_failure_summary.is_empty() {
             first_failure_summary = format!(
                 "验收命令 `{}` 失败(exit={}, timeout={}): {}",
-                c, r.exit_code, r.timed_out, d.summary
+                c, r.exit_code, r.timed_out, cmd_summary
             );
         }
-        all_logs.push_str(&format!(
-            "=== COMMAND: {} (exit={}, timeout={}) ===\n{}\n{}\n",
-            c, r.exit_code, r.timed_out, r.stdout, r.stderr
-        ));
-        per_cmd.push(json!({ "command": c, "exitCode": r.exit_code, "timedOut": r.timed_out, "durationMs": r.duration_ms, "passed": passed, "summary": d.summary }));
+        all_logs.push_str(&header);
+        all_logs.push_str(&r.stdout);
+        all_logs.push('\n');
+        all_logs.push_str(&r.stderr);
+        all_logs.push('\n');
+        per_cmd.push(json!({ "command": c, "exitCode": r.exit_code, "timedOut": r.timed_out, "durationMs": r.duration_ms, "passed": passed, "summary": cmd_summary }));
         if cancelled {
             break;
         }
     }
 
-    for v in check_and_restore_protected(cwd, protected) {
+    for v in check_and_restore_protected_async(cwd, protected).await {
         if !protected_violations.contains(&v) {
             protected_violations.push(v);
         }
@@ -735,7 +811,7 @@ pub async fn execute_verification_with_policy(
         };
     }
 
-    let d = digest_text(&all_logs, DigestLimits::default());
+    let d = run_acc.finalize();
     let mut fail_tail_for_sig = String::new();
     for line in all_logs
         .lines()
@@ -828,6 +904,19 @@ pub fn write_artifact(
     std::fs::create_dir_all(&dir).ok()?;
     let path: PathBuf = dir.join(name);
     std::fs::write(&path, content.as_bytes()).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+pub async fn write_artifact_async(
+    artifacts_dir: &Path,
+    task_id: &str,
+    name: &str,
+    content: &str,
+) -> Option<String> {
+    let dir = artifacts_dir.join(task_id);
+    tokio::fs::create_dir_all(&dir).await.ok()?;
+    let path: PathBuf = dir.join(name);
+    tokio::fs::write(&path, content.as_bytes()).await.ok()?;
     Some(path.to_string_lossy().into_owned())
 }
 
