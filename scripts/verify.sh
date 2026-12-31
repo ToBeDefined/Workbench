@@ -190,41 +190,7 @@ if [ "$SKIP_TERN" -eq 1 ]; then
 elif [ "$CI_MODE" -eq 1 ]; then
   echo "==> [8/8] CI-safe Tern Luau plugin verification (manifest & script static checks)"
   PYTHONPYCACHEPREFIX="$TMP/pycache" python3 -m py_compile "$REPO/clients/tern-plugin/scripts/verify.py"
-  PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO/clients/tern-plugin" <<'PY'
-import pathlib, sys, tomllib
-
-pkg = pathlib.Path(sys.argv[1])
-manifest_path = pkg / "plugin.toml"
-assert manifest_path.is_file(), f"missing {manifest_path}"
-data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-
-for key in ("host", "window"):
-    rel = data.get(key)
-    if rel:
-        assert (pkg / rel).is_file(), f"plugin.toml {key} file missing: {rel}"
-
-ui = data.get("ui", {})
-assert isinstance(ui, dict) and ui, "plugin.toml must declare at least one [ui.*] section"
-checked_modules = 0
-for target, cfg in ui.items():
-    if not isinstance(cfg, dict):
-        continue
-    entry = cfg.get("entry")
-    if entry:
-        assert (pkg / entry).is_file(), f"plugin.toml [ui.{target}].entry missing: {entry}"
-    for style in cfg.get("styles", []):
-        assert (pkg / style).is_file(), f"plugin.toml [ui.{target}].styles missing: {style}"
-    stems = set()
-    for mod in cfg.get("modules", []):
-        mod_path = pkg / mod
-        assert mod_path.is_file(), f"plugin.toml [ui.{target}].modules missing: {mod}"
-        stem = mod_path.stem
-        assert stem not in stems, f"duplicate module stem '{stem}' in [ui.{target}].modules"
-        stems.add(stem)
-        checked_modules += 1
-
-print(f"  OK: clients/tern-plugin/plugin.toml valid ({len(ui)} UI targets, {checked_modules} modules verified, verify.py syntax clean)")
-PY
+  PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/scripts/tern-manifest-check.py" "$REPO/clients/tern-plugin"
   if [ -x "/Applications/Tern.app/Contents/MacOS/tern" ] || command -v tern >/dev/null 2>&1; then
     echo "  Tern binary detected in CI; running smoke check"
     python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
