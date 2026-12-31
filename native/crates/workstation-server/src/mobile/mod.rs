@@ -4,14 +4,19 @@
 
 mod build;
 mod devices;
+mod ports;
 mod runner;
 mod tools;
 mod ui;
+
+#[cfg(test)]
+mod tests;
 
 pub use devices::{
     boot_mobile_device, list_android_targets, list_ios_simulators, list_mobile_devices,
     shutdown_mobile_device,
 };
+pub use ports::{MobileClock, MobileCommandRunner, MobileEnv};
 pub use runner::{run_mobile_verify, run_mobile_verify_with_policy};
 pub(crate) use tools::run_tool;
 pub use tools::{MobileToolBins, adb_bin, baguette_bin};
