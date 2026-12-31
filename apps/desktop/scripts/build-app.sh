@@ -4,7 +4,46 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$ROOT/../.." && pwd)"
-OUT="${1:-$REPO/dist/desktop}"
+PROFILE="${BUILD_PROFILE:-release}"
+OUT=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --debug)
+      PROFILE="debug"
+      ;;
+    --release)
+      PROFILE="release"
+      ;;
+    -h|--help)
+      echo "Usage: bash apps/desktop/scripts/build-app.sh [--debug|--release] [OUT_DIR]"
+      exit 0
+      ;;
+    -*)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+    *)
+      if [ -z "$OUT" ]; then
+        OUT="$1"
+      else
+        echo "Unexpected positional argument: $1" >&2
+        exit 2
+      fi
+      ;;
+  esac
+  shift
+done
+
+case "$PROFILE" in
+  debug|release) ;;
+  *)
+    echo "Invalid BUILD_PROFILE '$PROFILE' (expected 'debug' or 'release')" >&2
+    exit 2
+    ;;
+esac
+
+OUT="${OUT:-$REPO/dist/desktop}"
 APP_DIR="$OUT/Workstation.app"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
@@ -12,17 +51,21 @@ MACOS="$CONTENTS/MacOS"
 cd "$ROOT"
 
 if [ "${NSH_SKIP_BUILD:-0}" != "1" ]; then
-  cargo build --release --locked
+  if [ "$PROFILE" = "release" ]; then
+    cargo build --release --locked
+  else
+    cargo build --locked
+  fi
 fi
 
-BIN="$ROOT/target/release/workstation-desktop"
+BIN="$ROOT/target/$PROFILE/workstation-desktop"
 test -x "$BIN"
 
 if otool -L "$BIN" | grep -E 'WebKit|JavaScriptCore'; then
   echo "FAIL: binary links WebKit or JavaScriptCore" >&2
   exit 1
 fi
-if cargo tree --locked --edges normal | grep -qiE 'quickjs|nsh-js'; then
+if grep -qiE 'quickjs|nsh-js' < <(cargo tree --locked --edges normal); then
   echo "FAIL: QuickJS found in normal dependency tree" >&2
   exit 1
 fi

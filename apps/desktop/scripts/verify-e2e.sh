@@ -24,7 +24,7 @@ fi
 bash "$REPO/scripts/architecture-guard.sh"
 
 echo "==> [1/5] Verify zero QuickJS / nsh-js in normal dependency tree"
-if (cd "$HERE" && cargo tree --edges normal | grep -qiE 'quickjs|nsh-js'); then
+if (cd "$HERE" && grep -qiE 'quickjs|nsh-js' < <(cargo tree --edges normal)); then
   echo "FAIL: QuickJS found in production dependency tree" >&2
   exit 1
 fi
@@ -120,5 +120,5 @@ for tf in \
   test -s "$SHOTS_OUT/themes/$tf" || { echo "missing theme screenshot $tf" >&2; exit 1; }
 done
 
-COUNT="$(ls -1 "$SHOTS_OUT"/*.png | wc -l | tr -d ' ')"
+COUNT="$(find "$SHOTS_OUT" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')"
 echo "ALL_NSH_VERIFICATION_PASSED (screenshots: $COUNT in $SHOTS_OUT)"

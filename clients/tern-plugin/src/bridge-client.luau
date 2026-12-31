@@ -13,6 +13,7 @@ export type BridgeOptions = {
 	maxBackoffMs: number?,
 	requestTimeoutMs: number?,
 	maxQueue: number?,
+	processSpawn: ((argv: { string }, opts: any) -> any)?,
 	onPush: ((channel: string, data: any) -> ())?,
 	onStatus: ((connected: boolean, info: { [string]: any }?) -> ())?,
 }
@@ -202,7 +203,8 @@ local function spawnProcess(self: any)
 		opts.cwd = self.opts.cwd
 	end
 
-	local ok, child = pcall(tern.process.spawn, argv, opts)
+	local spawnFn = self.opts.processSpawn or tern.process.spawn
+	local ok, child = pcall(spawnFn, argv, opts)
 	if not ok then
 		self.connected = false
 		notifyStatus(self, false, { reason = "spawn_failed", error = tostring(child) })

@@ -9,6 +9,8 @@ cd "$REPO"
 
 check_native_rs=0
 check_desktop_rs=0
+check_arch_guard=0
+check_design_tokens=0
 staged_sh=()
 staged_py=()
 
@@ -16,10 +18,20 @@ while IFS= read -r -d '' file; do
   case "$file" in
     native/*.rs)
       check_native_rs=1
+      check_arch_guard=1
       ;;
     apps/desktop/*.rs)
       check_desktop_rs=1
+      check_arch_guard=1
       ;;
+    native/*Cargo.toml|native/Cargo.lock|apps/desktop/*Cargo.toml|apps/desktop/Cargo.lock|scripts/architecture-guard.sh)
+      check_arch_guard=1
+      ;;
+    design-system/*|clients/tern-plugin/tokens.css)
+      check_design_tokens=1
+      ;;
+  esac
+  case "$file" in
     .githooks/pre-commit|*.sh)
       staged_sh+=("$file")
       ;;
@@ -53,6 +65,20 @@ if [ "$check_desktop_rs" -eq 1 ]; then
   echo "pre-commit: running cargo clippy in apps/desktop/Cargo.toml..."
   if ! cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings; then
     echo "pre-commit: cargo clippy failed for apps/desktop/Cargo.toml." >&2
+    exit 1
+  fi
+fi
+
+if [ "$check_arch_guard" -eq 1 ]; then
+  echo "pre-commit: running architecture & design-token guards (scripts/architecture-guard.sh)..."
+  if ! bash scripts/architecture-guard.sh; then
+    echo "pre-commit: architecture guard failed." >&2
+    exit 1
+  fi
+elif [ "$check_design_tokens" -eq 1 ]; then
+  echo "pre-commit: checking design-token sync (design-system/sync_tokens.py --check)..."
+  if ! PYTHONDONTWRITEBYTECODE=1 python3 design-system/sync_tokens.py --check; then
+    echo "pre-commit: design tokens are out of sync. Run 'python3 design-system/sync_tokens.py' to regenerate." >&2
     exit 1
   fi
 fi

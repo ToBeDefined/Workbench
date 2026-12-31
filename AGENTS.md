@@ -22,7 +22,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
-Both Rust workspaces pin `channel = "stable"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in their respective `rust-toolchain.toml` files (`native/rust-toolchain.toml` and `apps/desktop/rust-toolchain.toml`).
+The repository root and both Rust workspaces pin `channel = "stable"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in `rust-toolchain.toml`, `native/rust-toolchain.toml`, and `apps/desktop/rust-toolchain.toml`.
 
 ## Prerequisites & Zero-Node Rule
 
@@ -42,8 +42,10 @@ This ensures `.githooks/pre-commit` is executable and configures `git config cor
 
 On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails fast on any error:
 
-- Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check` and `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings`
-- Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check` and `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`
+- Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
+- Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
+- Staged `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
+- Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
 - Staged `*.sh` (and `.githooks/pre-commit`) -> `bash -n` and `shellcheck` (when present in `PATH`)
 - Staged `*.py` -> `python3 -m py_compile`
 
@@ -55,16 +57,21 @@ Run these before committing or opening a pull request:
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
+make preflight      # Fast local preflight (fmt-check, architecture guards, platform-independent crate tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
+make e2e            # Run macOS AppKit headless E2E gallery suite (requires pinned nsh CLI)
+make coverage       # Run cargo-llvm-cov summary on pure core crates (requires cargo-llvm-cov)
 ```
 
 Additional verification flags on `scripts/verify.sh`:
 
 ```bash
-bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7; skips Stage 8 Tern verification)
-bash scripts/verify.sh --skip-tern       # Run stages 1-7 locally when Tern is not installed
+bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7 + CI-safe Stage 8 Tern static check; debug .app bundle)
+bash scripts/verify.sh --ci --release-app # Headless CI parity with full release .app bundle (used on main pushes)
+bash scripts/verify.sh --debug-app       # Fast Stage 6 debug .app bundle + --self-test
+bash scripts/verify.sh --skip-tern       # Skip Stage 8 Tern verification completely
 bash scripts/verify.sh --update-schemas  # Write updated RPC schemas to contracts/workstation-server-schemas.json
 ```
 
@@ -80,17 +87,20 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 
 ## Local CI Parity (`.github/workflows/ci.yml`)
 
-The consolidated `native-and-desktop` job in `.github/workflows/ci.yml` (`native-ci`, running on `macos-26`) maps directly to the local commands below:
+`.github/workflows/ci.yml` (`native-ci`) runs a fast-fail Linux `preflight` job (`ubuntu-latest`) followed by `native-and-desktop` (`macos-26`), mapping directly to the local commands below:
 
 ```bash
 # 1. Fetch Cargo dependencies so offline cargo tree guards work on clean checkouts
 cargo fetch --manifest-path native/Cargo.toml --locked
 cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-# 2. Run headless offline CI verification (stages 1-7: architecture guards,
+# 2. Fast pre-flight checks (matches Linux preflight job)
+make preflight
+
+# 3. Full headless offline CI verification (stages 1-8: architecture guards,
 #    native + desktop fmt/clippy --all-targets --locked -D warnings, native build/tests,
-#    desktop purity gates/tests, Workstation.app bundle + --self-test, CLI smoke + schema diff;
-#    skips Stage 8 Tern verification)
+#    desktop purity gates/tests, Workstation.app bundle + --self-test, CLI smoke + schema diff,
+#    and CI-safe Tern manifest/script static checks)
 bash scripts/verify.sh --ci
 ```
 
