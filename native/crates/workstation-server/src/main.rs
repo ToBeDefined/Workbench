@@ -1,7 +1,7 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
-use workstation_server::server::start_server;
 use workstation_server::ServerConfig;
+use workstation_server::server::start_server;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -109,7 +109,11 @@ fn resolve_home_and_socket(cli: &ServerCli) -> (PathBuf, PathBuf) {
     let socket = cli
         .socket
         .clone()
-        .or_else(|| std::env::var("WORKSTATION_CORE_SOCKET").ok().map(PathBuf::from))
+        .or_else(|| {
+            std::env::var("WORKSTATION_CORE_SOCKET")
+                .ok()
+                .map(PathBuf::from)
+        })
         .unwrap_or_else(|| home.join("workstation.sock"));
     (home, socket)
 }

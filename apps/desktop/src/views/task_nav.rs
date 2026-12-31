@@ -193,11 +193,8 @@ fn task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonElement
                                 .text_size(px(12.8))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || {
-                                    if st_title_col.selected_id.get() == item.get().id {
-                                        t::text()
-                                    } else {
-                                        t::text()
-                                    }
+                                    let _ = (&st_title_col, &item);
+                                    t::text()
                                 })
                                 .number_of_lines(1)
                                 .flex_1(),
@@ -362,13 +359,18 @@ fn utility_section(st: Store) -> View {
                         st_t.term_window_open.set(true);
                     },
                 ))
-                .child(k::btn_small("编排", k::BtnKind::Ghost, "btn-open-studio-window", {
-                    let st_ws = st.clone();
-                    move || {
-                        st_ws.set_tab("workflow_studio");
-                        st_ws.wf_studio.window_open.set(true);
-                    }
-                })),
+                .child(k::btn_small(
+                    "编排",
+                    k::BtnKind::Ghost,
+                    "btn-open-studio-window",
+                    {
+                        let st_ws = st.clone();
+                        move || {
+                            st_ws.set_tab("workflow_studio");
+                            st_ws.wf_studio.window_open.set(true);
+                        }
+                    },
+                )),
         );
 
     view()
@@ -392,38 +394,40 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> nsh_base::Bu
     let id_sel = id.to_string();
     let icon_svg = k::icon_paths(icon_name, "#B3A48C");
     let label_s = label.to_string();
-    k::interactive_row(&format!("nav-util-{}", id), move || st_press.set_tab(&id_press))
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .px(px(10.0))
-        .py(px(6.5))
-        .rounded(px(8.0))
-        .selected(move || st_sel.active_tab.get() == id_sel)
-        .bg(move || {
-            if st_bg.active_tab.get() == id_bg {
-                t::accent_tint(0.10)
-            } else {
-                t::hover_tint(0.0)
-            }
-        })
-        .hover(|s| s.bg(t::hover_tint(0.04)))
-        .transition_colors()
-        .duration(150.0)
-        .child(k::svg_icon(&icon_svg, 15.0).w(px(16.0)))
-        .child(
-            text(label_s)
-                .text_size(px(12.2))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if st_tx.active_tab.get() == id_tx {
-                        t::accent_soft()
-                    } else {
-                        t::text_sec()
-                    }
-                })
-                .flex_1(),
-        )
+    k::interactive_row(&format!("nav-util-{}", id), move || {
+        st_press.set_tab(&id_press)
+    })
+    .flex_row()
+    .items_center()
+    .gap(px(10.0))
+    .px(px(10.0))
+    .py(px(6.5))
+    .rounded(px(8.0))
+    .selected(move || st_sel.active_tab.get() == id_sel)
+    .bg(move || {
+        if st_bg.active_tab.get() == id_bg {
+            t::accent_tint(0.10)
+        } else {
+            t::hover_tint(0.0)
+        }
+    })
+    .hover(|s| s.bg(t::hover_tint(0.04)))
+    .transition_colors()
+    .duration(150.0)
+    .child(k::svg_icon(&icon_svg, 15.0).w(px(16.0)))
+    .child(
+        text(label_s)
+            .text_size(px(12.2))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || {
+                if st_tx.active_tab.get() == id_tx {
+                    t::accent_soft()
+                } else {
+                    t::text_sec()
+                }
+            })
+            .flex_1(),
+    )
 }
 
 fn gate_focus_banner(st: Store) -> AnyElement {

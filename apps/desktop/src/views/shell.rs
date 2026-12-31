@@ -96,13 +96,17 @@ pub fn app_shell(st: Store) -> AnyElement {
         };
         let st_k = st.clone();
         on_key_with("mod+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" && !st_k.studio_has_blocking_modal_in_window("main") {
+            if st_k.active_tab.get() == "workflow_studio"
+                && !st_k.studio_has_blocking_modal_in_window("main")
+            {
                 st_k.studio_undo();
             }
         });
         let st_k = st.clone();
         on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" && !st_k.studio_has_blocking_modal_in_window("main") {
+            if st_k.active_tab.get() == "workflow_studio"
+                && !st_k.studio_has_blocking_modal_in_window("main")
+            {
                 st_k.studio_redo();
             }
         });
@@ -143,7 +147,10 @@ pub fn app_shell(st: Store) -> AnyElement {
                 .flex_row()
                 .overflow_hidden()
                 .child(when(
-                    move || st_sb_cond.sidebar_open.get() && st_sb_cond.active_tab.get() != "workflow_studio",
+                    move || {
+                        st_sb_cond.sidebar_open.get()
+                            && st_sb_cond.active_tab.get() != "workflow_studio"
+                    },
                     move || {
                         let m = motion().entering(MotionPreset::FadeInLeft);
                         view()
@@ -350,11 +357,12 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                             "btn-banner-copy-cmd",
                                             move || {
                                                 let sock = st_copy.local_socket_path();
-                                                let cmd =
-                                                    format!(
-                                                        "workstation-server serve --socket {sock}"
-                                                    );
-                                                let _ = set_clipboard_text(cmd);
+                                                let cmd = format!(
+                                                    "workstation-server serve --socket {sock}"
+                                                );
+                                                spawn(async move {
+                                                    let _ = set_clipboard_text(cmd).await;
+                                                });
                                                 st_copy.set_notice(
                                                     "已复制 workstation-server 启动命令到剪贴板",
                                                     "ok",
@@ -386,24 +394,22 @@ fn disconnected_banner(st: Store) -> AnyElement {
                                 .items_center()
                                 .justify_between()
                                 .gap(px(12.0))
-                                .child(
-                                    view().flex_1().child(when(
-                                        move || !st_err_cond.last_conn_error.get().is_empty(),
-                                        move || {
-                                            let st_et = st_err_txt.clone();
-                                            text(move || {
-                                                k::sh(format!(
-                                                    "错误详情：{}",
-                                                    st_et.last_conn_error.get()
-                                                ))
-                                            })
-                                            .text_size(px(11.2))
-                                            .text_color(t::bad())
-                                            .test_id("banner-conn-error")
-                                            .into_element()
-                                        },
-                                    )),
-                                )
+                                .child(view().flex_1().child(when(
+                                    move || !st_err_cond.last_conn_error.get().is_empty(),
+                                    move || {
+                                        let st_et = st_err_txt.clone();
+                                        text(move || {
+                                            k::sh(format!(
+                                                "错误详情：{}",
+                                                st_et.last_conn_error.get()
+                                            ))
+                                        })
+                                        .text_size(px(11.2))
+                                        .text_color(t::bad())
+                                        .test_id("banner-conn-error")
+                                        .into_element()
+                                    },
+                                )))
                                 .child(
                                     text(move || {
                                         let sock = st_cmd_txt.local_socket_path();
@@ -532,7 +538,9 @@ fn toast_overlay(st: Store) -> AnyElement {
                                 .flex_none()
                                 .child(
                                     text(move || {
-                                        k::sh(k::notice_tone_prefix(&st_badge_txt.notice_tone.get()))
+                                        k::sh(k::notice_tone_prefix(
+                                            &st_badge_txt.notice_tone.get(),
+                                        ))
                                     })
                                     .text_size(px(10.8))
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -705,17 +713,33 @@ fn detached_windows(st: Store) -> AnyElement {
                                 let st_esc = sb.clone();
                                 on_key_with(
                                     "escape",
-                                    KeyOptions { scope: KeyScope::Window, when: nsh_core::keymap::When::Always, ..Default::default() },
-                                    move |_| { st_esc.studio_escape_action_in_window("studio-detached"); },
+                                    KeyOptions {
+                                        scope: KeyScope::Window,
+                                        when: nsh_core::keymap::When::Always,
+                                        ..Default::default()
+                                    },
+                                    move |_| {
+                                        st_esc.studio_escape_action_in_window("studio-detached");
+                                    },
                                 );
-                                let key_opts_ne = || KeyOptions { scope: KeyScope::Window, when: nsh_core::keymap::When::NotEditing, ..Default::default() };
+                                let key_opts_ne = || KeyOptions {
+                                    scope: KeyScope::Window,
+                                    when: nsh_core::keymap::When::NotEditing,
+                                    ..Default::default()
+                                };
                                 let st_u = sb.clone();
                                 on_key_with("mod+z", key_opts_ne(), move |_| {
-                                    if !st_u.studio_has_blocking_modal_in_window("studio-detached") { st_u.studio_undo(); }
+                                    if !st_u.studio_has_blocking_modal_in_window("studio-detached")
+                                    {
+                                        st_u.studio_undo();
+                                    }
                                 });
                                 let st_r = sb.clone();
                                 on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-                                    if !st_r.studio_has_blocking_modal_in_window("studio-detached") { st_r.studio_redo(); }
+                                    if !st_r.studio_has_blocking_modal_in_window("studio-detached")
+                                    {
+                                        st_r.studio_redo();
+                                    }
                                 });
                                 let st_d1 = sb.clone();
                                 on_key_with("backspace", key_opts_ne(), move |_| {
@@ -733,8 +757,14 @@ fn detached_windows(st: Store) -> AnyElement {
                                     .w_full()
                                     .h_full()
                                     .bg(t::bg())
-                                    .child(super::workflow_studio::studio_root_in_window(sb.clone(), win_id));
-                                for m in super::studio_modals::studio_modals_for_window(sb.clone(), win_id) {
+                                    .child(super::workflow_studio::studio_root_in_window(
+                                        sb.clone(),
+                                        win_id,
+                                    ));
+                                for m in super::studio_modals::studio_modals_for_window(
+                                    sb.clone(),
+                                    win_id,
+                                ) {
                                     root = root.child(m);
                                 }
                                 root = root.child(toast_overlay(sb.clone()));

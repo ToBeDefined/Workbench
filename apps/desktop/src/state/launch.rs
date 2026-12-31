@@ -131,15 +131,15 @@ pub fn build_composer_launch_params(draft: &ComposerLaunchDraft, idempotency_key
     if !pp.is_empty() {
         p["protectedPaths"] = json!(pp);
     }
-    if let Ok(ma) = draft.max_attempts.trim().parse::<i64>() {
-        if ma > 0 {
-            p["maxAttempts"] = json!(ma.clamp(1, 20));
-        }
+    if let Ok(ma) = draft.max_attempts.trim().parse::<i64>()
+        && ma > 0
+    {
+        p["maxAttempts"] = json!(ma.clamp(1, 20));
     }
-    if let Ok(budget) = draft.budget.trim().parse::<f64>() {
-        if budget > 0.0 {
-            p["budgetUsd"] = json!(budget);
-        }
+    if let Ok(budget) = draft.budget.trim().parse::<f64>()
+        && budget > 0.0
+    {
+        p["budgetUsd"] = json!(budget);
     }
     if m == "workflow" {
         let tpl = draft.tpl_choice.trim();
@@ -327,7 +327,10 @@ mod tests {
         assert_eq!(p["driverKind"], "acp:codex-acp");
         assert_eq!(p["isolationMode"], "worktree");
         assert_eq!(p["autonomyProfile"], "A3");
-        assert_eq!(p["verifyCommands"], json!(["cargo test --features a,b", "./verify.sh"]));
+        assert_eq!(
+            p["verifyCommands"],
+            json!(["cargo test --features a,b", "./verify.sh"])
+        );
         assert_eq!(p["protectedPaths"], json!(["verify.sh", "guard.spec"]));
         assert_eq!(p["maxAttempts"], 8);
         assert_eq!(p["budgetUsd"], 12.5);

@@ -1,5 +1,5 @@
 use clap::{CommandFactory, Parser, Subcommand};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use workstation_server::rpc_pipe::RpcPipe;
 
@@ -394,9 +394,7 @@ enum GateSubcommand {
 #[derive(Debug, Subcommand)]
 enum PoolSubcommand {
     /// Import directories into the workspace pool
-    Import {
-        paths: Vec<String>,
-    },
+    Import { paths: Vec<String> },
 }
 
 fn split_csv(opt: Option<&str>) -> Vec<String> {
@@ -766,15 +764,14 @@ fn build_rpc_request(cmd: &Command) -> Result<Value, String> {
             sub: Some(GateSubcommand::Resolve { .. }),
             ..
         } => {
-            unreachable!("gate resolve is handled asynchronously so missing --choice can query recommended choice")
+            unreachable!(
+                "gate resolve is handled asynchronously so missing --choice can query recommended choice"
+            )
         }
         Command::Pool { sub } => match sub {
             Some(PoolSubcommand::Import { paths }) => {
-                let filtered: Vec<String> = paths
-                    .iter()
-                    .filter(|s| !s.contains('='))
-                    .cloned()
-                    .collect();
+                let filtered: Vec<String> =
+                    paths.iter().filter(|s| !s.contains('=')).cloned().collect();
                 json!({ "method": "pool.import", "params": { "paths": filtered } })
             }
             None => json!({ "method": "pool.list", "params": {} }),
@@ -792,7 +789,11 @@ fn build_rpc_request(cmd: &Command) -> Result<Value, String> {
 fn resolve_socket(cli: &Cli) -> PathBuf {
     cli.socket
         .clone()
-        .or_else(|| std::env::var("WORKSTATION_CORE_SOCKET").ok().map(PathBuf::from))
+        .or_else(|| {
+            std::env::var("WORKSTATION_CORE_SOCKET")
+                .ok()
+                .map(PathBuf::from)
+        })
         .unwrap_or_else(|| {
             let h = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
             PathBuf::from(h).join(".workstation/workstation.sock")
@@ -848,7 +849,11 @@ async fn main() {
                 Some(c) => c,
                 None => {
                     let listed = pipe
-                        .request("gate.list", json!({ "status": "all", "limit": 500 }), 10_000)
+                        .request(
+                            "gate.list",
+                            json!({ "status": "all", "limit": 500 }),
+                            10_000,
+                        )
                         .await;
                     let found = listed.ok().and_then(|v| {
                         v.get("gates").and_then(Value::as_array).and_then(|arr| {
@@ -872,9 +877,7 @@ async fn main() {
                                         .and_then(Value::as_array)
                                         .map(|a| {
                                             a.iter()
-                                                .filter_map(|c| {
-                                                    c.get("id").and_then(Value::as_str)
-                                                })
+                                                .filter_map(|c| c.get("id").and_then(Value::as_str))
                                                 .collect()
                                         })
                                         .unwrap_or_default();
@@ -996,16 +999,21 @@ mod tests {
             launch_req["params"]["protectedPaths"],
             json!(["verify.sh", "guard.spec"])
         );
-        assert_eq!(launch_req["params"]["verifyCommands"], json!(["cargo test"]));
+        assert_eq!(
+            launch_req["params"]["verifyCommands"],
+            json!(["cargo test"])
+        );
         assert_eq!(launch_req["params"]["templateVersion"], 2);
     }
 
     #[test]
     fn global_socket_works_before_or_after_subcommand() {
-        let before = Cli::try_parse_from(["workstation", "--socket", "/tmp/a.sock", "doctor"]).unwrap();
+        let before =
+            Cli::try_parse_from(["workstation", "--socket", "/tmp/a.sock", "doctor"]).unwrap();
         assert_eq!(before.socket, Some(PathBuf::from("/tmp/a.sock")));
 
-        let after = Cli::try_parse_from(["workstation", "doctor", "--socket", "/tmp/b.sock"]).unwrap();
+        let after =
+            Cli::try_parse_from(["workstation", "doctor", "--socket", "/tmp/b.sock"]).unwrap();
         assert_eq!(after.socket, Some(PathBuf::from("/tmp/b.sock")));
     }
 

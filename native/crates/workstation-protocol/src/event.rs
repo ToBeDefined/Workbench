@@ -1,6 +1,8 @@
 pub const TASK_DONE_KIND: &str = "task_done";
 
-pub fn default_event_schema_version() -> i64 { 1 }
+pub fn default_event_schema_version() -> i64 {
+    1
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +67,7 @@ impl TaskDonePayload {
     }
 
     pub fn to_value(&self) -> Value {
-        serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({ "summary": self.summary }))
+        serde_json::to_value(self)
+            .unwrap_or_else(|_| serde_json::json!({ "summary": self.summary }))
     }
 }

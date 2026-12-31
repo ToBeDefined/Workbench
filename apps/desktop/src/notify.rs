@@ -155,11 +155,14 @@ impl RecordingNotifier {
 
 impl Notifier for RecordingNotifier {
     fn notify(&self, title: &str, body: &str, sound: Option<&str>) {
-        self.notifications.lock().unwrap().push(RecordedNotification {
-            title: title.to_string(),
-            body: body.to_string(),
-            sound: sound.map(str::to_string),
-        });
+        self.notifications
+            .lock()
+            .unwrap()
+            .push(RecordedNotification {
+                title: title.to_string(),
+                body: body.to_string(),
+                sound: sound.map(str::to_string),
+            });
     }
 
     fn set_dock_badge(&self, count: usize) {

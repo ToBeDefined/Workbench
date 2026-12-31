@@ -33,10 +33,10 @@ pub fn summarize_args(v: &Value, max: usize) -> String {
             "query",
             "url",
         ] {
-            if let Some(s) = m.get(k).and_then(Value::as_str) {
-                if !s.trim().is_empty() {
-                    return truncate_chars(s.trim(), max);
-                }
+            if let Some(s) = m.get(k).and_then(Value::as_str)
+                && !s.trim().is_empty()
+            {
+                return truncate_chars(s.trim(), max);
             }
         }
     }
@@ -175,20 +175,20 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                         .unwrap_or(&Value::Null),
                     220,
                 );
-                if !id.is_empty() {
-                    if let Some(idx) = tool_pos.remove(id) {
-                        if let Some(item) = items.get_mut(idx) {
-                            item.state = if is_err {
-                                "failed".into()
-                            } else {
-                                "done".into()
-                            };
-                            if is_err && !preview.is_empty() {
-                                item.text = format!("{}\n{}", item.text, preview);
-                            }
+                if !id.is_empty()
+                    && let Some(idx) = tool_pos.remove(id)
+                {
+                    if let Some(item) = items.get_mut(idx) {
+                        item.state = if is_err {
+                            "failed".into()
+                        } else {
+                            "done".into()
+                        };
+                        if is_err && !preview.is_empty() {
+                            item.text = format!("{}\n{}", item.text, preview);
                         }
-                        continue;
                     }
+                    continue;
                 }
                 if is_err {
                     let tn = if str_of("toolName").is_empty() {
@@ -213,10 +213,10 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     .and_then(Value::as_str)
                     .unwrap_or_else(|| str_of("summary"));
                 let mut vstatus = str_of("status");
-                if vstatus.is_empty() {
-                    if let Some(v) = ver {
-                        vstatus = v.get("status").and_then(Value::as_str).unwrap_or("");
-                    }
+                if vstatus.is_empty()
+                    && let Some(v) = ver
+                {
+                    vstatus = v.get("status").and_then(Value::as_str).unwrap_or("");
                 }
                 let passed = vstatus == "passed" || vstatus == "succeeded";
                 emit!(
@@ -334,7 +334,10 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
                     .map(|a| a.len())
                     .unwrap_or(0);
                 let summary = if removed_n > 0 {
-                    format!("已恢复至第 {} 轮前快照（treeHash {}，清理 {} 个新增文件）", attempt, short_th, removed_n)
+                    format!(
+                        "已恢复至第 {} 轮前快照（treeHash {}，清理 {} 个新增文件）",
+                        attempt, short_th, removed_n
+                    )
                 } else {
                     format!("已恢复至第 {} 轮前快照（treeHash {}）", attempt, short_th)
                 };
@@ -358,7 +361,7 @@ pub fn build_timeline(events: &[Value]) -> Vec<TimelineItem> {
 }
 
 pub fn split_verify_commands(text: &str) -> Vec<String> {
-    text.split(|c: char| c == '\n' || c == ';' || c == '\r')
+    text.split(['\n', ';', '\r'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
@@ -366,7 +369,7 @@ pub fn split_verify_commands(text: &str) -> Vec<String> {
 }
 
 pub fn split_protected_paths(text: &str) -> Vec<String> {
-    text.split(|c: char| c == ',' || c == ';' || c == '\n' || c == '\r')
+    text.split([',', ';', '\n', '\r'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
@@ -380,11 +383,11 @@ pub fn build_mobile_steps_from_text(assert_text: &str, steps_text: &str) -> Vec<
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if line.starts_with('{') {
-            if let Ok(v) = serde_json::from_str::<Value>(line) {
-                steps.push(v);
-                continue;
-            }
+        if line.starts_with('{')
+            && let Ok(v) = serde_json::from_str::<Value>(line)
+        {
+            steps.push(v);
+            continue;
         }
         if let Some((verb, arg)) = line.split_once(':') {
             let verb = verb.trim();
@@ -436,7 +439,7 @@ pub fn driver_label(driver: &str) -> String {
         match driver {
             "omp-rpc" => "omp-rpc".to_string(),
             "acp" => "ACP".to_string(),
-            other if other.is_empty() => "默认 Harness".to_string(),
+            "" => "默认 Harness".to_string(),
             other => other.to_string(),
         }
     }
@@ -495,7 +498,12 @@ mod tests {
         );
         assert_eq!(
             split_protected_paths("verify.sh, guard.spec; tests/e2e.rs\nscripts/check.sh\r\n  "),
-            vec!["verify.sh", "guard.spec", "tests/e2e.rs", "scripts/check.sh"]
+            vec![
+                "verify.sh",
+                "guard.spec",
+                "tests/e2e.rs",
+                "scripts/check.sh"
+            ]
         );
         assert!(split_protected_paths(" , ; \n ").is_empty());
     }

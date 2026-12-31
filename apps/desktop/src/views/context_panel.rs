@@ -1,4 +1,4 @@
-use crate::state::{node_status_zh, Store};
+use crate::state::{Store, node_status_zh};
 use crate::theme as t;
 use crate::types::{Hypothesis, PlanStep, WorkUnit, WorkflowNode, status_label_zh, status_tone};
 use crate::ui_kit as k;
@@ -374,8 +374,16 @@ fn dag_view(st: Store) -> View {
 }
 
 fn dag_node_card(st: Store, n: WorkflowNode) -> View {
-    let kind_lbl = if n.kind_label.is_empty() { n.kind.clone() } else { n.kind_label.clone() };
-    let title = if n.title.is_empty() { n.node_id.clone() } else { n.title.clone() };
+    let kind_lbl = if n.kind_label.is_empty() {
+        n.kind.clone()
+    } else {
+        n.kind_label.clone()
+    };
+    let title = if n.title.is_empty() {
+        n.node_id.clone()
+    } else {
+        n.title.clone()
+    };
     let summary = n.summary.clone();
     let has_summary = !summary.is_empty();
     let child_tid = n.child_task_id.clone().unwrap_or_default();
@@ -388,13 +396,23 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
     let has_cmd = !cmd.trim().is_empty();
     let has_goal = !has_cmd && !goal.trim().is_empty();
     let can_edit = st.wf_graph_supported.get();
-    let editable_status = matches!(status.as_str(), "pending" | "failed" | "done" | "skipped" | "cancelled");
-    let retryable_status = matches!(status.as_str(), "done" | "failed" | "skipped" | "waiting_gate" | "cancelled");
+    let editable_status = matches!(
+        status.as_str(),
+        "pending" | "failed" | "done" | "skipped" | "cancelled"
+    );
+    let retryable_status = matches!(
+        status.as_str(),
+        "done" | "failed" | "skipped" | "waiting_gate" | "cancelled"
+    );
     let removable_status = status != "running" && status != "removed";
 
     let mut dep_block = view().flex_col().gap(px(4.0));
     if deps.is_empty() {
-        dep_block = dep_block.child(k::text_label("并行起点（无前置依赖）", 10.8, t::text_muted()));
+        dep_block = dep_block.child(k::text_label(
+            "并行起点（无前置依赖）",
+            10.8,
+            t::text_muted(),
+        ));
     } else {
         let mut idx = 0;
         while idx < deps.len().min(24) {
@@ -405,7 +423,13 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
                 .map(|d| k::pill(d.clone(), "accent").into_element())
                 .collect();
             idx += 8;
-            dep_block = dep_block.child(view().flex_row().gap(px(4.0)).items_center().children(row_kids));
+            dep_block = dep_block.child(
+                view()
+                    .flex_row()
+                    .gap(px(4.0))
+                    .items_center()
+                    .children(row_kids),
+            );
         }
     }
 
@@ -413,19 +437,36 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
     if has_child {
         let st_j = st.clone();
         let tid = child_tid.clone();
-        let lbl = if status == "running" { "打开子任务 →".to_string() } else { format!("打开子任务 {} →", crate::timeline::truncate_chars(&tid, 14)) };
+        let lbl = if status == "running" {
+            "打开子任务 →".to_string()
+        } else {
+            format!("打开子任务 {} →", crate::timeline::truncate_chars(&tid, 14))
+        };
         btns.push(
-            k::btn_small(lbl, k::BtnKind::Secondary, &format!("wf-open-child-{}", node_id), move || st_j.select_task(&tid))
-                .into_element(),
+            k::btn_small(
+                lbl,
+                k::BtnKind::Secondary,
+                &format!("wf-open-child-{}", node_id),
+                move || st_j.select_task(&tid),
+            )
+            .into_element(),
         );
         if status == "running" {
             let st_s = st.clone();
             let tid_s = child_tid.clone();
             btns.push(
-                k::btn_small("插话纠偏", k::BtnKind::Secondary, &format!("wf-steer-{}", node_id), move || {
-                    st_s.select_task(&tid_s);
-                    st_s.set_notice("已进入节点子任务会话，可直接在底部输入框输入插话并发送", "info");
-                })
+                k::btn_small(
+                    "插话纠偏",
+                    k::BtnKind::Secondary,
+                    &format!("wf-steer-{}", node_id),
+                    move || {
+                        st_s.select_task(&tid_s);
+                        st_s.set_notice(
+                            "已进入节点子任务会话，可直接在底部输入框输入插话并发送",
+                            "info",
+                        );
+                    },
+                )
                 .into_element(),
             );
         }
@@ -434,24 +475,39 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
         let st_e = st.clone();
         let nid = node_id.clone();
         btns.push(
-            k::btn_small("编辑", k::BtnKind::Secondary, &format!("wf-edit-{}", node_id), move || st_e.open_wf_edit_node(&nid))
-                .into_element(),
+            k::btn_small(
+                "编辑",
+                k::BtnKind::Secondary,
+                &format!("wf-edit-{}", node_id),
+                move || st_e.open_wf_edit_node(&nid),
+            )
+            .into_element(),
         );
     }
     if can_edit && retryable_status {
         let st_r = st.clone();
         let nid = node_id.clone();
         btns.push(
-            k::btn_small("重跑", k::BtnKind::Primary, &format!("wf-retry-{}", node_id), move || st_r.retry_wf_node(&nid, false))
-                .into_element(),
+            k::btn_small(
+                "重跑",
+                k::BtnKind::Primary,
+                &format!("wf-retry-{}", node_id),
+                move || st_r.retry_wf_node(&nid, false),
+            )
+            .into_element(),
         );
     }
     if can_edit && removable_status {
         let st_rm = st.clone();
         let nid = node_id.clone();
         btns.push(
-            k::btn_small("移除", k::BtnKind::Ghost, &format!("wf-remove-{}", node_id), move || st_rm.request_wf_remove(&nid))
-                .into_element(),
+            k::btn_small(
+                "移除",
+                k::BtnKind::Ghost,
+                &format!("wf-remove-{}", node_id),
+                move || st_rm.request_wf_remove(&nid),
+            )
+            .into_element(),
         );
     }
 
@@ -476,7 +532,11 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
                         .gap(px(8.0))
                         .child(k::pill(kind_lbl, "accent"))
                         .child(k::text_label(title, 12.5, t::text()))
-                        .child(k::text_label(format!("尝试 {}", n.attempt), 10.5, t::text_muted())),
+                        .child(k::text_label(
+                            format!("尝试 {}", n.attempt),
+                            10.5,
+                            t::text_muted(),
+                        )),
                 )
                 .child(k::pill(node_status_zh(&status), status_tone(&status))),
         )
@@ -500,7 +560,11 @@ fn dag_node_card(st: Store, n: WorkflowNode) -> View {
                 .child(k::mono_label(format!("$ {}", cmd), 11.0, t::code_fg())),
         );
     } else if has_goal {
-        card_v = card_v.child(k::text_label(crate::timeline::truncate_chars(goal.trim(), 120), 11.2, t::text_muted()));
+        card_v = card_v.child(k::text_label(
+            crate::timeline::truncate_chars(goal.trim(), 120),
+            11.2,
+            t::text_muted(),
+        ));
     }
     if has_summary {
         card_v = card_v.child(k::text_label(summary, 11.5, t::text_sec()));

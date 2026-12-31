@@ -360,10 +360,10 @@ pub fn set_active_by_id(id: &str) -> bool {
 }
 
 fn storage_file() -> Option<std::path::PathBuf> {
-    if let Ok(p) = std::env::var("WORKSTATION_THEME_FILE") {
-        if !p.is_empty() {
-            return Some(std::path::PathBuf::from(p));
-        }
+    if let Ok(p) = std::env::var("WORKSTATION_THEME_FILE")
+        && !p.is_empty()
+    {
+        return Some(std::path::PathBuf::from(p));
     }
     std::env::var("HOME")
         .ok()
@@ -381,12 +381,12 @@ fn persist_theme_id(id: &str) -> std::io::Result<()> {
 }
 
 pub fn init_from_storage() {
-    if let Some(path) = storage_file() {
-        if let Ok(saved) = std::fs::read_to_string(path) {
-            let trimmed = saved.trim();
-            if let Some((idx, _)) = PALETTES.iter().enumerate().find(|(_, p)| p.id == trimmed) {
-                ACTIVE_IDX.store(idx, Ordering::Relaxed);
-            }
+    if let Some(path) = storage_file()
+        && let Ok(saved) = std::fs::read_to_string(path)
+    {
+        let trimmed = saved.trim();
+        if let Some((idx, _)) = PALETTES.iter().enumerate().find(|(_, p)| p.id == trimmed) {
+            ACTIVE_IDX.store(idx, Ordering::Relaxed);
         }
     }
 }

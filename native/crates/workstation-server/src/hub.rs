@@ -33,9 +33,26 @@ impl Hub {
         }
     }
 
-    pub fn register(&self, tx: mpsc::Sender<Value>, scopes: Vec<String>, principal_id: String, peer: String, full_scopes: bool) -> u64 {
+    pub fn register(
+        &self,
+        tx: mpsc::Sender<Value>,
+        scopes: Vec<String>,
+        principal_id: String,
+        peer: String,
+        full_scopes: bool,
+    ) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.clients.lock().insert(id, ClientHandle { id, tx, scopes, principal_id, peer, full_scopes });
+        self.clients.lock().insert(
+            id,
+            ClientHandle {
+                id,
+                tx,
+                scopes,
+                principal_id,
+                peer,
+                full_scopes,
+            },
+        );
         id
     }
 
@@ -57,17 +74,35 @@ impl Hub {
 }
 
 impl Default for Hub {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 pub fn has_scope(scopes: &[String], full: bool, required: &str) -> bool {
-    if full { return true; }
-    if scopes.iter().any(|s| s == "local:all" || s == "*" || s == required) { return true; }
+    if full {
+        return true;
+    }
+    if scopes
+        .iter()
+        .any(|s| s == "local:all" || s == "*" || s == required)
+    {
+        return true;
+    }
     match required {
-        "local:read" => scopes.iter().any(|s| matches!(s.as_str(), "task:read" | "gate:read" | "evidence:read")),
+        "local:read" => scopes
+            .iter()
+            .any(|s| matches!(s.as_str(), "task:read" | "gate:read" | "evidence:read")),
         "local:control" => scopes.iter().any(|s| s == "local:control"),
-        "task:submit" => scopes.iter().any(|s| s == "task:submit" || s == "local:control"),
-        "gate:resolve" => scopes.iter().any(|s| matches!(s.as_str(), "gate:resolve" | "gate:resolve:elevated" | "local:control")),
+        "task:submit" => scopes
+            .iter()
+            .any(|s| s == "task:submit" || s == "local:control"),
+        "gate:resolve" => scopes.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "gate:resolve" | "gate:resolve:elevated" | "local:control"
+            )
+        }),
         _ => false,
     }
 }

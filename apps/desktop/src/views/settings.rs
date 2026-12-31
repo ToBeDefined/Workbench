@@ -103,10 +103,12 @@ fn connection_card(st: Store) -> View {
                     .border_color(t::bad().opacity(0.35))
                     .test_id("settings-conn-error")
                     .child(
-                        text(move || k::sh(format!("最近连接错误：{}", st_et.last_conn_error.get())))
-                            .text_size(px(11.5))
-                            .text_color(t::bad())
-                            .select_text(),
+                        text(move || {
+                            k::sh(format!("最近连接错误：{}", st_et.last_conn_error.get()))
+                        })
+                        .text_size(px(11.5))
+                        .text_color(t::bad())
+                        .select_text(),
                     )
                     .into_element()
             },
@@ -306,11 +308,7 @@ fn doctor_section(st: Store) -> View {
                             if let Some(h) = s.doctor_health.get() {
                                 k::sh(format!(
                                     "Server 健康：{} v{} · PID {} · 客户端 {} · {}",
-                                    h.engine,
-                                    h.version,
-                                    h.pid,
-                                    h.connected_clients,
-                                    h.socket_path
+                                    h.engine, h.version, h.pid, h.connected_clients, h.socket_path
                                 ))
                             } else {
                                 k::sh(String::new())
@@ -363,12 +361,7 @@ fn doctor_section(st: Store) -> View {
                                 .border(px(1.0))
                                 .border_color(t::tone_color(tone).opacity(0.35))
                                 .test_id(&tid)
-                                .child(
-                                    view()
-                                        .size(px(6.5))
-                                        .rounded_full()
-                                        .bg(t::tone_color(tone)),
-                                )
+                                .child(view().size(px(6.5)).rounded_full().bg(t::tone_color(tone)))
                                 .child(
                                     text(detail)
                                         .text_size(px(11.2))
@@ -409,7 +402,10 @@ fn dpop_card(st: Store) -> View {
                 .justify_between()
                 .child(k::text_label("设备公钥 JWK", 12.0, t::text_muted()))
                 .child(k::btn_small("复制公钥 JWK", k::BtnKind::Ghost, "btn-copy-jwk", move || {
-                    let _ = set_clipboard_text(st_copy_jwk.dpop_jwk.get());
+                    let jwk = st_copy_jwk.dpop_jwk.get();
+                    spawn(async move {
+                        let _ = set_clipboard_text(jwk).await;
+                    });
                     st_copy_jwk.set_notice("设备公钥 JWK 已复制到剪贴板", "ok");
                 })),
         )
@@ -441,7 +437,10 @@ fn dpop_card(st: Store) -> View {
                     .gap(px(8.0))
                     .child(k::mono_label("Token 已生成并填入上方输入框（点击复制）", 11.0, t::ok()))
                     .child(k::btn_small("复制 Token", k::BtnKind::Secondary, "btn-copy-minted-token", move || {
-                        let _ = set_clipboard_text(st_c.minted_token.get());
+                        let tok = st_c.minted_token.get();
+                        spawn(async move {
+                            let _ = set_clipboard_text(tok).await;
+                        });
                         st_c.set_notice("远程 Token 已复制（请妥善保存）", "ok");
                     }))
                     .into_element()
@@ -606,66 +605,67 @@ pub fn step_up_modal(st: Store) -> AnyElement {
         420.0,
         move || st_dismiss.step_up_open.set(false),
         move || {
-        let st_c1 = st_close.clone();
-        let st_c2 = st_close2.clone();
-        let st_s = st_submit.clone();
-        let st_cd = st_code.clone();
-        let st_e = st_err.clone();
-        view()
-            .flex_col()
-            .child(k::modal_header(
-                "安全二次提权 (TOTP)",
-                "高危门禁需要 6 位动态验证码换取 5 分钟提权凭证",
-                move || {
-                    st_c1.step_up_open.set(false);
-                },
-                "btn-close-step-up",
-            ))
-            .child(
-                view()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .p(px(20.0))
-                    .child(
-                        k::text_field(
-                            st_cd.step_up_code,
-                            "输入 6 位 TOTP 验证码",
-                            "input-step-up-code",
-                            false,
-                            40.0,
+            let st_c1 = st_close.clone();
+            let st_c2 = st_close2.clone();
+            let st_s = st_submit.clone();
+            let st_cd = st_code.clone();
+            let st_e = st_err.clone();
+            view()
+                .flex_col()
+                .child(k::modal_header(
+                    "安全二次提权 (TOTP)",
+                    "高危门禁需要 6 位动态验证码换取 5 分钟提权凭证",
+                    move || {
+                        st_c1.step_up_open.set(false);
+                    },
+                    "btn-close-step-up",
+                ))
+                .child(
+                    view()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .p(px(20.0))
+                        .child(
+                            k::text_field(
+                                st_cd.step_up_code,
+                                "输入 6 位 TOTP 验证码",
+                                "input-step-up-code",
+                                false,
+                                40.0,
+                            )
+                            .auto_focus(true),
                         )
-                        .auto_focus(true),
-                    )
-                    .child(
-                        text(move || k::sh(st_e.step_up_error.get()))
-                            .text_size(px(11.5))
-                            .text_color(t::bad()),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(k::btn_small(
-                                "取消",
-                                k::BtnKind::Secondary,
-                                "btn-cancel-step-up",
-                                move || {
-                                    st_c2.step_up_open.set(false);
-                                },
-                            ))
-                            .child(k::btn(
-                                "提权并继续审批",
-                                k::BtnKind::Primary,
-                                "btn-submit-step-up",
-                                move || {
-                                    st_s.submit_step_up();
-                                },
-                            )),
-                    ),
-            )
-            .into_element()
-    })
+                        .child(
+                            text(move || k::sh(st_e.step_up_error.get()))
+                                .text_size(px(11.5))
+                                .text_color(t::bad()),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .justify_end()
+                                .gap(px(8.0))
+                                .child(k::btn_small(
+                                    "取消",
+                                    k::BtnKind::Secondary,
+                                    "btn-cancel-step-up",
+                                    move || {
+                                        st_c2.step_up_open.set(false);
+                                    },
+                                ))
+                                .child(k::btn(
+                                    "提权并继续审批",
+                                    k::BtnKind::Primary,
+                                    "btn-submit-step-up",
+                                    move || {
+                                        st_s.submit_step_up();
+                                    },
+                                )),
+                        ),
+                )
+                .into_element()
+        },
+    )
 }
 
 fn divider() -> View {

@@ -1,4 +1,4 @@
-.PHONY: build test verify app release-bins install-local clean verify-live-mobile demo fmt lint install-hooks
+.PHONY: build test fmt fmt-check lint verify app release-bins install-local clean verify-live-mobile demo install-hooks
 
 CARGO ?= cargo
 
@@ -10,9 +10,11 @@ fmt:
 	$(CARGO) fmt --manifest-path native/Cargo.toml --all
 	$(CARGO) fmt --manifest-path apps/desktop/Cargo.toml --all
 
-lint:
+fmt-check:
 	$(CARGO) fmt --manifest-path native/Cargo.toml --all -- --check
 	$(CARGO) fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
+
+lint: fmt-check
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings
 	@bash -euo pipefail -c ' \

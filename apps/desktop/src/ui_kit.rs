@@ -1,7 +1,7 @@
 use crate::theme as t;
-use nsh_core::{AccessibilityState, Checked};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
+use nsh_core::{AccessibilityState, Checked};
 use std::sync::{Arc, OnceLock};
 
 pub const MIN_POINTER_TARGET_PX: f32 = 24.0;
@@ -241,7 +241,7 @@ where
                 .border_color(t::focus_ring())
         })
         .active(|s| s.scale(0.97).opacity(0.92))
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(label_s)
                 .text_size(px(font_size))
@@ -499,10 +499,7 @@ pub fn some_sh(s: impl Into<String>) -> Option<SharedString> {
     Some(SharedString::from(s.into()))
 }
 
-pub fn interactive_row(
-    test_id: &str,
-    on_press: impl Fn() + 'static,
-) -> nsh_base::ButtonElement {
+pub fn interactive_row(test_id: &str, on_press: impl Fn() + 'static) -> nsh_base::ButtonElement {
     let b = nsh_base::button()
         .cursor_pointer()
         .focus_visible(|s| {
@@ -510,7 +507,7 @@ pub fn interactive_row(
                 .ring_color(t::focus_ring())
                 .border_color(t::focus_ring())
         })
-        .on_press(move || on_press());
+        .on_press(on_press);
     if test_id.is_empty() {
         b
     } else {
@@ -531,7 +528,7 @@ pub fn icon_btn(
                 .ring_color(t::focus_ring())
                 .border_color(t::focus_ring())
         })
-        .on_press(move || on_press());
+        .on_press(on_press);
     if test_id.is_empty() {
         b
     } else {
@@ -571,7 +568,7 @@ pub fn tab_btn(
                 .ring_color(t::focus_ring())
                 .border_color(t::focus_ring())
         })
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(label.into())
                 .text_size(px(12.5))
@@ -641,7 +638,7 @@ pub fn toggle_btn(
                 .ring_color(t::focus_ring())
                 .border_color(t::focus_ring())
         })
-        .on_press(move || on_press())
+        .on_press(on_press)
         .child(
             text(label)
                 .text_size(px(11.5))
@@ -789,7 +786,9 @@ mod tests {
     #[test]
     fn min_pointer_target_meets_wcag_24px_floor() {
         assert_eq!(MIN_POINTER_TARGET_PX, 24.0);
-        assert!(MIN_POINTER_TARGET_PX >= 24.0);
+        const {
+            assert!(MIN_POINTER_TARGET_PX >= 24.0);
+        }
     }
 
     #[test]
