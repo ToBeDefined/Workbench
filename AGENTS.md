@@ -13,7 +13,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `crates/cmd-guard/` — Shell command static risk analyzer (`workstation-cmd-guard`).
   - `crates/tree-hash/` — Git tree OID calculation (`workstation-tree-hash`).
   - `crates/log-digest/` — Streaming log root-cause fingerprinting (`workstation-log-digest`).
-- `apps/desktop/` — Pure Rust NSH native macOS desktop app workspace (`apps/desktop/Cargo.toml`, zero WebView, zero QuickJS):
+- `apps/desktop/` — Pure Rust NSH native macOS desktop app workspace (`apps/desktop/Cargo.toml`, edition 2024, zero WebView, zero QuickJS):
   - `crates/workstation-desktop-core/` — Pure MVI reducer and state mapping core (no UI framework dependencies).
   - `scripts/` — `build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
