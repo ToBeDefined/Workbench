@@ -19,6 +19,169 @@ local function truthy(v, msg)
 	end
 end
 
+local function jsonEncode(val)
+	local t = type(val)
+	if val == nil then
+		return "null"
+	end
+	if t == "boolean" then
+		return val and "true" or "false"
+	end
+	if t == "number" then
+		return tostring(val)
+	end
+	if t == "string" then
+		local s = val:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", "\\n"):gsub("\r", "\\r"):gsub("\t", "\\t")
+		return '"' .. s .. '"'
+	end
+	if t == "table" then
+		local isArr = true
+		local maxIdx = 0
+		local count = 0
+		for k in pairs(val) do
+			count += 1
+			if type(k) ~= "number" or k < 1 or math.floor(k) ~= k then
+				isArr = false
+				break
+			end
+			if k > maxIdx then
+				maxIdx = k
+			end
+		end
+		if isArr and count == maxIdx then
+			local out = {}
+			for i = 1, maxIdx do
+				table.insert(out, jsonEncode(val[i]))
+			end
+			return "[" .. table.concat(out, ",") .. "]"
+		end
+		local out = {}
+		for k, v in pairs(val) do
+			if v ~= nil then
+				table.insert(out, jsonEncode(tostring(k)) .. ":" .. jsonEncode(v))
+			end
+		end
+		return "{" .. table.concat(out, ",") .. "}"
+	end
+	error("UNSERIALIZABLE_VALUE: " .. t, 2)
+end
+
+local function jsonDecode(str)
+	local i = 1
+	local n = #str
+	local function skip()
+		while i <= n and str:sub(i, i):match("%s") do
+			i += 1
+		end
+	end
+	local parseVal
+	local function parseStr()
+		i += 1
+		local out = {}
+		while i <= n do
+			local c = str:sub(i, i)
+			if c == '"' then
+				i += 1
+				return table.concat(out)
+			end
+			if c == "\\" then
+				i += 1
+				local esc = str:sub(i, i)
+				if esc == "n" then
+					table.insert(out, "\n")
+				elseif esc == "r" then
+					table.insert(out, "\r")
+				elseif esc == "t" then
+					table.insert(out, "\t")
+				else
+					table.insert(out, esc)
+				end
+			else
+				table.insert(out, c)
+			end
+			i += 1
+		end
+		error("unterminated JSON string")
+	end
+	parseVal = function()
+		skip()
+		local c = str:sub(i, i)
+		if c == '"' then
+			return parseStr()
+		elseif c == "{" then
+			i += 1
+			skip()
+			local obj = {}
+			if str:sub(i, i) == "}" then
+				i += 1
+				return obj
+			end
+			while i <= n do
+				skip()
+				local k = parseStr()
+				skip()
+				if str:sub(i, i) ~= ":" then
+					error("expected ':' in JSON object")
+				end
+				i += 1
+				obj[k] = parseVal()
+				skip()
+				local sep = str:sub(i, i)
+				if sep == "}" then
+					i += 1
+					return obj
+				end
+				if sep ~= "," then
+					error("expected ',' or '}' in JSON object")
+				end
+				i += 1
+			end
+			return obj
+		elseif c == "[" then
+			i += 1
+			skip()
+			local arr = {}
+			if str:sub(i, i) == "]" then
+				i += 1
+				return arr
+			end
+			while i <= n do
+				table.insert(arr, parseVal())
+				skip()
+				local sep = str:sub(i, i)
+				if sep == "]" then
+					i += 1
+					return arr
+				end
+				if sep ~= "," then
+					error("expected ',' or ']' in JSON array")
+				end
+				i += 1
+			end
+			return arr
+		elseif str:sub(i, i + 3) == "true" then
+			i += 4
+			return true
+		elseif str:sub(i, i + 4) == "false" then
+			i += 5
+			return false
+		elseif str:sub(i, i + 3) == "null" then
+			i += 4
+			return nil
+		else
+			local numStr = str:match("^-?%d+%.?%d*[eE]?[+-]?%d*", i)
+			if not numStr then
+				error("invalid JSON token at " .. tostring(i))
+			end
+			i += #numStr
+			return tonumber(numStr)
+		end
+	end
+	return parseVal()
+end
+
+local fakeJson = { encode = jsonEncode, decode = jsonDecode }
+
 local function makeFakeTimers()
 	local t = {
 		now = 0,
@@ -316,9 +479,9 @@ do
 		gateNotes = state.gateNotes,
 		nativeLeaves = {},
 	}
-	local encoded = tern.json.encode(modelSample)
+	local encoded = fakeJson.encode(modelSample)
 	truthy(type(encoded) == "string" and #encoded > 2, "model encodes to JSON")
-	local decoded = tern.json.decode(encoded)
+	local decoded = fakeJson.decode(encoded)
 	truthy(type(decoded) == "table", "model JSON decodes back to table")
 
 	store:unmountBlock(state, bareCx)
@@ -846,9 +1009,33 @@ do
 
 	local statusEvents = {}
 	local pushedEvents = {}
+	local debugLogs = {}
+	local bcTimers = makeFakeTimers()
+	local bcNow = 100
 	local bc = bridgeClient.create({
 		argv = { "workstation-stdio-bridge", "--socket", "/tmp/fake.sock" },
-		processSpawn = spawnMock,
+		getenv = function(_k) return nil end,
+		now = function()
+			bcNow += 1
+			return bcNow
+		end,
+		timer = function(delayMs, fn)
+			local h = bcTimers.setTimer(delayMs, function()
+				fn(nil)
+			end)
+			return {
+				cancel = function(_self)
+					bcTimers.cancelTimer(h)
+				end,
+			}
+		end,
+		json = fakeJson,
+		log = {
+			debug = function(msg)
+				table.insert(debugLogs, msg)
+			end,
+		},
+		process = { spawn = spawnMock },
 		onStatus = function(connected, info)
 			table.insert(statusEvents, { connected = connected, info = info })
 		end,
@@ -861,42 +1048,54 @@ do
 	eq(bc:isConnected(), false, "bridge-client stays disconnected immediately after spawnProcess")
 	truthy(#statusEvents >= 1 and statusEvents[#statusEvents].connected == false, "spawnProcess notifies disconnected/connecting status")
 
+	-- Non-JSON stdout line is logged via injected log.debug without crashing.
+	spawnedOpts.stdout("not-json-line")
+	truthy(#debugLogs >= 1, "non-JSON line logged via injected log.debug")
+
 	-- Queue an RPC and simulate a disconnected status push -> must fail pending immediately with BRIDGE_DISCONNECTED.
 	local pendingErr = nil
 	local reqId1 = bc:request("task.list", { limit = 5 }, function(_res, err)
 		pendingErr = err
 	end)
 	truthy(type(reqId1) == "string", "request returns id")
-	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected", reason = "socket_eof" } }))
+	spawnedOpts.stdout(fakeJson.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected", reason = "socket_eof" } }))
 	truthy(pendingErr ~= nil and pendingErr.code == "BRIDGE_DISCONNECTED", "disconnected status push fails pending RPCs with BRIDGE_DISCONNECTED")
 	eq(bc:isConnected(), false, "isConnected remains false after disconnected push")
 	eq(#pushedEvents, 0, "status push intercepted and not forwarded to generic onPush")
 
 	-- Connected status push flips isConnected() to true and notifies listeners.
-	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "connected" } }))
+	spawnedOpts.stdout(fakeJson.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "connected" } }))
 	eq(bc:isConnected(), true, "connected status push sets isConnected() = true")
 	eq(statusEvents[#statusEvents].connected, true, "onStatus notified true on connected push")
 
 	-- Reconnected status push after disconnect flips isConnected() back to true.
-	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected" } }))
+	spawnedOpts.stdout(fakeJson.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected" } }))
 	eq(bc:isConnected(), false, "disconnected status push sets isConnected() = false")
-	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "reconnected" } }))
+	spawnedOpts.stdout(fakeJson.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "reconnected" } }))
 	eq(bc:isConnected(), true, "reconnected status push sets isConnected() = true")
 
 	-- Backward compatibility: older bridge without status push flips connected=true on first valid RPC response,
 	-- while BRIDGE_DISCONNECTED error response keeps connected=false.
-	spawnedOpts.stdout(tern.json.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected" } }))
+	spawnedOpts.stdout(fakeJson.encode({ type = "push", channel = "bridge", data = { kind = "status", state = "disconnected" } }))
 	local reqIdDown = bc:request("task.list", {}, function() end)
-	spawnedOpts.stdout(tern.json.encode({ id = reqIdDown, error = { code = "BRIDGE_DISCONNECTED", message = "down" } }))
+	spawnedOpts.stdout(fakeJson.encode({ id = reqIdDown, error = { code = "BRIDGE_DISCONNECTED", message = "down" } }))
 	eq(bc:isConnected(), false, "BRIDGE_DISCONNECTED error response does not mark bridge connected")
 
 	local gotCompatRes = nil
 	local reqIdCompat = bc:request("task.list", {}, function(res, _err)
 		gotCompatRes = res
 	end)
-	spawnedOpts.stdout(tern.json.encode({ id = reqIdCompat, result = { tasks = {} } }))
+	spawnedOpts.stdout(fakeJson.encode({ id = reqIdCompat, result = { tasks = {} } }))
 	truthy(gotCompatRes ~= nil, "compat RPC response delivered")
 	eq(bc:isConnected(), true, "first valid RPC response flips isConnected() = true for legacy bridge compatibility")
+
+	-- Request timeout fires via injected fake timer.
+	local timeoutErr = nil
+	bc:request("task.slow", {}, function(_res, err)
+		timeoutErr = err
+	end, 250)
+	bcTimers.advance(250)
+	truthy(timeoutErr ~= nil and timeoutErr.code == "TIMEOUT", "request timeout fires via injected timer")
 
 	bc:stop()
 
