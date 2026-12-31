@@ -28,7 +28,7 @@ The repository root and both Rust workspaces pin `channel = "stable"`, `profile 
 
 - Production builds, hooks, and verification require **no Node.js, npm, or third-party hook managers**.
 - Required tools: Rust toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`), `bash`, `python3`, `git`, `make`.
-- Optional tools: `shellcheck` (automatically used by `make lint` and `.githooks/pre-commit` when present in `PATH`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
+- Optional tools: `shellcheck` (automatically used by `make lint` and `.githooks/pre-commit` when present in `PATH`), `cargo-audit` (for `make audit`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
 
 ## First-Time Setup: Git Hooks
 
@@ -63,6 +63,7 @@ make verify         # Run full 8-stage offline verification suite (scripts/verif
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
 make e2e            # Run macOS AppKit headless E2E gallery suite (requires pinned nsh CLI)
 make coverage       # Run cargo-llvm-cov summary on pure core crates (requires cargo-llvm-cov)
+make audit          # Audit native/Cargo.lock and apps/desktop/Cargo.lock against RustSec advisories and yanked crates (requires cargo-audit; network access needed)
 ```
 
 Additional verification flags on `scripts/verify.sh`:
@@ -105,7 +106,14 @@ make preflight
 #    desktop purity gates/tests, Workstation.app bundle + --self-test, CLI smoke + schema diff,
 #    and CI-safe Tern manifest/script static checks)
 bash scripts/verify.sh --ci
+
+# 4. Dependency security audit (matches .github/workflows/security-audit.yml and the
+#    audit gate in .github/workflows/release.yml; requires network access to fetch the
+#    RustSec Advisory Database and respects optional time-bounded ignores in .cargo/audit.toml)
+make audit
 ```
+
+`.github/workflows/security-audit.yml` (`security-audit`) runs `cargo audit --deny yanked` on both `native/Cargo.lock` and `apps/desktop/Cargo.lock` on `ubuntu-latest` for every pull request, push to `main`, daily schedule, and manual dispatch. `.github/workflows/release.yml` runs the same Linux `audit` gate before `publish` can release tagged binaries. `scripts/verify.sh` remains strictly offline and does not invoke `cargo-audit`.
 
 ## Guardrails for Coding Agents
 

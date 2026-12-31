@@ -1,4 +1,4 @@
-.PHONY: build test fmt fmt-check lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage demo install-hooks
+.PHONY: build test fmt fmt-check lint preflight verify update-schemas app release-bins install-local clean verify-live-mobile e2e coverage audit demo install-hooks
 
 CARGO ?= cargo
 
@@ -66,6 +66,14 @@ coverage:
 	fi
 	$(CARGO) llvm-cov --manifest-path native/Cargo.toml -p workstation-domain -p workstation-protocol -p workstation-application -p workstation-cmd-guard -p workstation-tree-hash -p workstation-log-digest --summary-only
 	$(CARGO) llvm-cov --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core --summary-only
+
+audit:
+	@if ! $(CARGO) audit --version >/dev/null 2>&1; then \
+		echo "cargo-audit not installed. Install via: cargo install --locked cargo-audit" >&2; \
+		exit 1; \
+	fi
+	$(CARGO) audit --file native/Cargo.lock --deny yanked
+	$(CARGO) audit --file apps/desktop/Cargo.lock --deny yanked
 
 update-schemas:
 	bash scripts/verify.sh --update-schemas
