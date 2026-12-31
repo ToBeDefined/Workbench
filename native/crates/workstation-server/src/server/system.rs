@@ -583,7 +583,7 @@ async fn handle_auth_step_up(
             "TOTP step-up secret not configured on server",
         )
     })?;
-    if !state.auth.verify_totp(secret, code) {
+    if !state.auth.verify_totp(secret, code).await {
         state.auth.record_auth_failure(ip_key);
         state.auth.record_auth_failure(&principal_key);
         return Err(RpcError::forbidden("invalid or replayed TOTP code"));
@@ -685,8 +685,10 @@ async fn handle_workstation_launch(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
             src_tpl_ver = req.template_version;
-            serde_json::from_value(v.clone())
-                .map_err(|e| RpcError::invalid(format!("workflowSpec 格式错误: {}", e)))?
+            let sp = serde_json::from_value(v.clone())
+                .map_err(|e| RpcError::invalid(format!("workflowSpec 格式错误: {}", e)))?;
+            reject_remote_workflow_spec_overrides(auth, &sp)?;
+            sp
         } else if let Some(tid) = req
             .template_id
             .as_deref()
@@ -697,6 +699,7 @@ async fn handle_workstation_launch(
                 .store
                 .resolve_workflow_template_spec(tid, req.template_version)
                 .await?;
+            reject_remote_workflow_spec_overrides(auth, &sp)?;
             src_tpl_id = Some(tid.to_string());
             src_tpl_ver = Some(ver);
             sp
@@ -707,9 +710,6 @@ async fn handle_workstation_launch(
                 &req.verify_commands,
             )
         };
-        if req.workflow_spec.is_some() {
-            reject_remote_workflow_spec_overrides(auth, &ws)?;
-        }
         ws.graph_version = 1;
         if let Err(e) = crate::workflow::validate_dag(&ws) {
             return Err(RpcError::invalid(e));

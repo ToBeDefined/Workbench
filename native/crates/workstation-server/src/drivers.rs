@@ -1,3 +1,4 @@
+use crate::tail_buffer::TailBuffer;
 use crate::types::{RpcError, RpcResult, new_id, now_ms};
 use base64::Engine;
 use serde_json::{Value, json};
@@ -84,6 +85,7 @@ pub struct DriverHandle {
     pub pgid: i32,
     pub thread_id: String,
     pub driver_kind: String,
+    pub closing: Arc<AtomicBool>,
 }
 
 impl DriverHandle {
@@ -151,6 +153,7 @@ impl DriverHandle {
     }
 
     pub fn close(&self) {
+        self.closing.store(true, Ordering::SeqCst);
         let _ = self.tx.send(DriverCmd::Close);
         #[cfg(unix)]
         unsafe {
@@ -615,7 +618,7 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
     let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
 
     // stderr tail ring for crash diagnostics
-    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(16 * 1024)));
     {
         let st = stderr_tail.clone();
         tokio::spawn(async move {
@@ -628,10 +631,6 @@ async fn spawn_omp(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandl
                     Ok(_) => {
                         let mut s = st.lock().await;
                         s.push_str(&line);
-                        if s.len() > 16 * 1024 {
-                            let keep = s.len() - 16 * 1024;
-                            s.drain(..keep);
-                        }
                     }
                 }
             }
@@ -749,7 +748,7 @@ async fn start_omp_tasks(
     mut child: Child,
     stdin_shared: StdinShared,
     pending: PendingMap,
-    stderr_tail: Arc<Mutex<String>>,
+    stderr_tail: Arc<Mutex<TailBuffer>>,
     early: Vec<Value>,
     thread_id: String,
     pgid: i32,
@@ -763,6 +762,7 @@ async fn start_omp_tasks(
     let turn_epoch_w = turn_epoch.clone();
     let closing = Arc::new(AtomicBool::new(false));
     let closing_w = closing.clone();
+    let closing_h = closing.clone();
 
     // Writer loop
     let ev_tx_w = ev_tx.clone();
@@ -1005,10 +1005,10 @@ async fn start_omp_tasks(
                         }
                     });
                     *last_prompt_outcome.lock().await = (st.clone(), err.clone());
-                    if f.get("sessionSettled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                        && !closing.load(Ordering::SeqCst)
+                    if !closing.load(Ordering::SeqCst)
+                        && f.get("sessionSettled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
                     {
                         let pid = f.get("id").and_then(Value::as_str).map(|s| s.to_string());
                         let _ = ev_tx.send(AgentEvent::TurnSettled {
@@ -1091,7 +1091,7 @@ async fn start_omp_tasks(
                 -1
             }
         };
-        let tail = stderr_tail.lock().await.clone();
+        let tail = stderr_tail.lock().await.to_tail_string();
         let _ = ev_tx.send(AgentEvent::Exited {
             code,
             stderr_tail: tail,
@@ -1104,6 +1104,7 @@ async fn start_omp_tasks(
         pgid,
         thread_id,
         driver_kind: "omp-rpc".into(),
+        closing: closing_h,
     })
 }
 
@@ -1143,7 +1144,7 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
     let stdin_shared: StdinShared = Arc::new(tokio::sync::Mutex::new(stdin));
     let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
 
-    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    let stderr_tail = Arc::new(Mutex::new(TailBuffer::new(16 * 1024)));
     {
         let st = stderr_tail.clone();
         tokio::spawn(async move {
@@ -1156,10 +1157,6 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
                     Ok(_) => {
                         let mut s = st.lock().await;
                         s.push_str(&l);
-                        if s.len() > 16 * 1024 {
-                            let k = s.len() - 16 * 1024;
-                            s.drain(..k);
-                        }
                     }
                 }
             }
@@ -1365,7 +1362,7 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
             }
         }
         *active_prompt_r.lock().await = None;
-        let tail = stderr_for_r.lock().await.clone();
+        let tail = stderr_for_r.lock().await.to_tail_string();
         let _ = ev_tx.send(AgentEvent::Exited {
             code: -1,
             stderr_tail: tail,
@@ -1481,6 +1478,7 @@ async fn spawn_acp(spec: &SpawnDriverSpec) -> RpcResult<DriverHandle> {
         pgid,
         thread_id,
         driver_kind: spec.driver_kind.clone(),
+        closing: Arc::new(AtomicBool::new(false)),
     })
 }
 
