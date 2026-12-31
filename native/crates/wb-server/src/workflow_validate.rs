@@ -86,14 +86,21 @@ pub fn node_exec_cwd(node_cwd: Option<&str>, base_cwd: &str) -> String {
     let p = match raw {
         Some(c) => {
             let pb = std::path::PathBuf::from(c);
-            if pb.is_absolute() { pb } else { std::path::PathBuf::from(base_cwd).join(pb) }
+            if pb.is_absolute() {
+                pb
+            } else {
+                std::path::PathBuf::from(base_cwd).join(pb)
+            }
         }
         None => std::path::PathBuf::from(base_cwd),
     };
-    std::fs::canonicalize(&p).unwrap_or(p).to_string_lossy().into_owned()
+    std::fs::canonicalize(&p)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .into_owned()
 }
 
-fn find(root: &mut Vec<usize>, mut i: usize) -> usize {
+fn find(root: &mut [usize], mut i: usize) -> usize {
     while root[i] != i {
         root[i] = root[root[i]];
         i = root[i];
@@ -107,46 +114,105 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
     let mut hints: Vec<ValidationIssue> = Vec::new();
 
     if spec.nodes.is_empty() {
-        errors.push(issue("empty_graph", None, "工作流至少需要一个节点（空图不可发布或启动）"));
+        errors.push(issue(
+            "empty_graph",
+            None,
+            "工作流至少需要一个节点（空图不可发布或启动）",
+        ));
     }
     if spec.nodes.len() > 64 {
-        errors.push(issue("too_many_nodes", None, format!("单个工作流最多 64 个节点（当前 {} 个）", spec.nodes.len())));
+        errors.push(issue(
+            "too_many_nodes",
+            None,
+            format!("单个工作流最多 64 个节点（当前 {} 个）", spec.nodes.len()),
+        ));
     }
 
     let mp = spec.max_parallel.unwrap_or(3);
     if mp == 0 || mp > 16 {
-        errors.push(issue("invalid_max_parallel", None, format!("maxParallel 必须在 1..=16 之间（当前 {}）", mp)));
+        errors.push(issue(
+            "invalid_max_parallel",
+            None,
+            format!("maxParallel 必须在 1..=16 之间（当前 {}）", mp),
+        ));
     } else if mp > 8 {
-        warnings.push(issue("high_parallelism", None, format!("maxParallel={} 较高，同时启动多个子 Agent 与构建任务可能争抢 CPU/内存/设备资源", mp)));
+        warnings.push(issue(
+            "high_parallelism",
+            None,
+            format!(
+                "maxParallel={} 较高，同时启动多个子 Agent 与构建任务可能争抢 CPU/内存/设备资源",
+                mp
+            ),
+        ));
     }
 
     let mut seen_ids: HashSet<&str> = HashSet::new();
     for n in &spec.nodes {
         if !valid_node_id(&n.id) {
-            errors.push(issue("invalid_node_id", Some(&n.id), format!("节点 id 非法（仅允许 1..=64 位字母、数字与 _.-）：「{}」", n.id)));
+            errors.push(issue(
+                "invalid_node_id",
+                Some(&n.id),
+                format!(
+                    "节点 id 非法（仅允许 1..=64 位字母、数字与 _.-）：「{}」",
+                    n.id
+                ),
+            ));
         }
         if !seen_ids.insert(n.id.as_str()) {
-            errors.push(issue("duplicate_node_id", Some(&n.id), format!("节点 id 重复: {}", n.id)));
+            errors.push(issue(
+                "duplicate_node_id",
+                Some(&n.id),
+                format!("节点 id 重复: {}", n.id),
+            ));
         }
         if !valid_node_kind(&n.kind) {
-            errors.push(issue("invalid_kind", Some(&n.id), format!("节点 {} kind 必须是 agent/command/mobile/gate，收到 {}", n.id, n.kind)));
+            errors.push(issue(
+                "invalid_kind",
+                Some(&n.id),
+                format!(
+                    "节点 {} kind 必须是 agent/command/mobile/gate，收到 {}",
+                    n.id, n.kind
+                ),
+            ));
         }
         if n.title.chars().count() > 300 {
-            errors.push(issue("invalid_title", Some(&n.id), format!("节点 {} 标题超过 300 字符上限", n.id)));
+            errors.push(issue(
+                "invalid_title",
+                Some(&n.id),
+                format!("节点 {} 标题超过 300 字符上限", n.id),
+            ));
         }
         if let Some(t) = n.timeout_sec {
             if !(10..=14_400).contains(&t) {
-                errors.push(issue("invalid_timeout", Some(&n.id), format!("节点 {} timeoutSec 必须在 10..=14400 秒之间（当前 {}）", n.id, t)));
+                errors.push(issue(
+                    "invalid_timeout",
+                    Some(&n.id),
+                    format!(
+                        "节点 {} timeoutSec 必须在 10..=14400 秒之间（当前 {}）",
+                        n.id, t
+                    ),
+                ));
             }
         }
         if let Some(r) = n.auto_retry {
             if r > 5 {
-                errors.push(issue("invalid_auto_retry", Some(&n.id), format!("节点 {} autoRetry 必须在 0..=5 之间（当前 {}）", n.id, r)));
+                errors.push(issue(
+                    "invalid_auto_retry",
+                    Some(&n.id),
+                    format!("节点 {} autoRetry 必须在 0..=5 之间（当前 {}）", n.id, r),
+                ));
             }
         }
         if let Some(of) = n.on_failure.as_deref() {
             if !matches!(of, "gate" | "skip" | "fail") {
-                errors.push(issue("invalid_on_failure", Some(&n.id), format!("节点 {} onFailure 必须是 gate/skip/fail（当前 {}）", n.id, of)));
+                errors.push(issue(
+                    "invalid_on_failure",
+                    Some(&n.id),
+                    format!(
+                        "节点 {} onFailure 必须是 gate/skip/fail（当前 {}）",
+                        n.id, of
+                    ),
+                ));
             }
         }
     }
@@ -157,15 +223,27 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
         let mut local_seen: HashSet<&str> = HashSet::new();
         for d in &n.depends_on {
             if !local_seen.insert(d.as_str()) {
-                hints.push(issue("duplicate_dependency", Some(&n.id), format!("节点 {} 重复声明了依赖 {}（已自动去重）", n.id, d)));
+                hints.push(issue(
+                    "duplicate_dependency",
+                    Some(&n.id),
+                    format!("节点 {} 重复声明了依赖 {}（已自动去重）", n.id, d),
+                ));
                 continue;
             }
             if d == &n.id {
-                errors.push(issue("self_dependency", Some(&n.id), format!("节点 {} 不能依赖自身", n.id)));
+                errors.push(issue(
+                    "self_dependency",
+                    Some(&n.id),
+                    format!("节点 {} 不能依赖自身", n.id),
+                ));
                 continue;
             }
             if !known_ids.contains(d.as_str()) {
-                errors.push(issue("dangling_dependency", Some(&n.id), format!("节点 {} 依赖了不存在的节点 {}", n.id, d)));
+                errors.push(issue(
+                    "dangling_dependency",
+                    Some(&n.id),
+                    format!("节点 {} 依赖了不存在的节点 {}", n.id, d),
+                ));
                 continue;
             }
             edge_count += 1;
@@ -175,11 +253,22 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
     // Kahn topological check on valid unique edges.
     let mut indeg: HashMap<&str, usize> = HashMap::new();
     for n in &spec.nodes {
-        if !seen_ids.contains(n.id.as_str()) { continue; }
-        let uniq: HashSet<&str> = n.depends_on.iter().map(|s| s.as_str()).filter(|d| known_ids.contains(d) && *d != n.id.as_str()).collect();
+        if !seen_ids.contains(n.id.as_str()) {
+            continue;
+        }
+        let uniq: HashSet<&str> = n
+            .depends_on
+            .iter()
+            .map(|s| s.as_str())
+            .filter(|d| known_ids.contains(d) && *d != n.id.as_str())
+            .collect();
         indeg.entry(n.id.as_str()).or_insert(uniq.len());
     }
-    let mut q: VecDeque<&str> = indeg.iter().filter(|(_, d)| **d == 0).map(|(k, _)| *k).collect();
+    let mut q: VecDeque<&str> = indeg
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(k, _)| *k)
+        .collect();
     let mut seen_topo = 0usize;
     let mut topo_order: Vec<&str> = Vec::new();
     while let Some(cur) = q.pop_front() {
@@ -188,25 +277,43 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
         for n in &spec.nodes {
             if n.depends_on.iter().any(|d| d == cur) {
                 if let Some(e) = indeg.get_mut(n.id.as_str()) {
-                    if *e > 0 { *e -= 1; }
-                    if *e == 0 { q.push_back(n.id.as_str()); }
+                    if *e > 0 {
+                        *e -= 1;
+                    }
+                    if *e == 0 {
+                        q.push_back(n.id.as_str());
+                    }
                 }
             }
         }
     }
     let has_cycle = seen_topo < indeg.len();
     if has_cycle {
-        let cyclic: Vec<&str> = indeg.iter().filter(|(_, d)| **d > 0).map(|(k, _)| *k).collect();
+        let cyclic: Vec<&str> = indeg
+            .iter()
+            .filter(|(_, d)| **d > 0)
+            .map(|(k, _)| *k)
+            .collect();
         let first = cyclic.first().copied();
-        errors.push(issue("cycle_dependency", first, format!("工作流 DAG 存在循环依赖，涉及节点: {}", cyclic.join(", "))));
+        errors.push(issue(
+            "cycle_dependency",
+            first,
+            format!("工作流 DAG 存在循环依赖，涉及节点: {}", cyclic.join(", ")),
+        ));
     }
 
     // Per-kind checks.
     for n in &spec.nodes {
         match n.kind.as_str() {
             "command" => {
-                let has_direct = n.command.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) || !n.verify_commands.is_empty();
-                let has_parent = !ctx.verify_commands.is_empty() || !ctx.detected_commands.is_empty();
+                let has_direct = n
+                    .command
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+                    || !n.verify_commands.is_empty();
+                let has_parent =
+                    !ctx.verify_commands.is_empty() || !ctx.detected_commands.is_empty();
                 if !has_direct && !has_parent {
                     if ctx.mode == "template" {
                         hints.push(issue("command_inherits_verify", Some(&n.id), format!("命令节点「{}」未配置固定命令：运行时将优先继承父任务验收命令，若父级未配置且目录无法探测命令则可能失败；如需开箱即用建议补充 command", n.title)));
@@ -214,7 +321,14 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
                         errors.push(issue("command_missing_command", Some(&n.id), format!("命令节点「{}」未配置 command / verifyCommands，且父任务验收命令与目录自动探测均为空，执行时必然失败", n.title)));
                     }
                 } else if !has_direct && has_parent {
-                    hints.push(issue("command_inherits_verify", Some(&n.id), format!("命令节点「{}」未指定固定 command，将继承父级验收命令或目录探测命令", n.title)));
+                    hints.push(issue(
+                        "command_inherits_verify",
+                        Some(&n.id),
+                        format!(
+                            "命令节点「{}」未指定固定 command，将继承父级验收命令或目录探测命令",
+                            n.title
+                        ),
+                    ));
                 }
             }
             "agent" => {
@@ -231,17 +345,26 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
                     hints.push(issue("mobile_default_platform", Some(&n.id), format!("移动端节点「{}」未单独配置 mobile 参数，默认使用 platform=ios 与父级默认配置", n.title)));
                 }
             }
-            "gate" => {
-                if n.goal.as_deref().unwrap_or("").trim().is_empty() {
-                    hints.push(issue("approval_no_notes", Some(&n.id), format!("人工审批节点「{}」未填写审批要点 goal，建议写明放行标准、风险与验收证据", n.title)));
-                }
+            "gate" if n.goal.as_deref().unwrap_or("").trim().is_empty() => {
+                hints.push(issue(
+                    "approval_no_notes",
+                    Some(&n.id),
+                    format!(
+                        "人工审批节点「{}」未填写审批要点 goal，建议写明放行标准、风险与验收证据",
+                        n.title
+                    ),
+                ));
             }
             _ => {}
         }
     }
 
     // Graph-level quality warnings.
-    let verify_anchors = spec.nodes.iter().filter(|n| matches!(n.kind.as_str(), "command" | "mobile") && !n.optional.unwrap_or(false)).count();
+    let verify_anchors = spec
+        .nodes
+        .iter()
+        .filter(|n| matches!(n.kind.as_str(), "command" | "mobile") && !n.optional.unwrap_or(false))
+        .count();
     if !spec.nodes.is_empty() && verify_anchors == 0 {
         warnings.push(issue("no_independent_verify", None, "图中没有非可选的 command/mobile 独立验收锚点节点，交付质量主要依赖 Agent 自报；建议至少保留一个独立命令或移动端复验节点"));
     }
@@ -250,18 +373,26 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
         let mut v: Vec<&str> = Vec::new();
         let mut s: HashSet<&str> = HashSet::new();
         for n in &spec.nodes {
-            if s.insert(n.id.as_str()) { v.push(n.id.as_str()); }
+            if s.insert(n.id.as_str()) {
+                v.push(n.id.as_str());
+            }
         }
         v
     };
-    let idx_of: HashMap<&str, usize> = uniq_nodes.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let idx_of: HashMap<&str, usize> = uniq_nodes
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (*id, i))
+        .collect();
     let mut parent_uf: Vec<usize> = (0..uniq_nodes.len()).collect();
     for n in &spec.nodes {
         if let Some(&ui) = idx_of.get(n.id.as_str()) {
             for d in dedup_nonempty(&n.depends_on) {
                 if let Some(&di) = idx_of.get(d.as_str()) {
                     let (ra, rb) = (find(&mut parent_uf, ui), find(&mut parent_uf, di));
-                    if ra != rb { parent_uf[ra] = rb; }
+                    if ra != rb {
+                        parent_uf[ra] = rb;
+                    }
                 }
             }
         }
@@ -283,16 +414,22 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
         let mut weight: HashMap<&str, u64> = HashMap::new();
         for layer in &layers {
             for id in layer {
-                let Some(n) = spec.nodes.iter().find(|x| x.id == *id) else { continue };
+                let Some(n) = spec.nodes.iter().find(|x| x.id == *id) else {
+                    continue;
+                };
                 let dur = n.timeout_sec.unwrap_or(45 * 60);
                 let mut best_up = 0u64;
                 for d in dedup_nonempty(&n.depends_on) {
                     if let Some(&w) = weight.get(d.as_str()) {
-                        if w > best_up { best_up = w; }
+                        if w > best_up {
+                            best_up = w;
+                        }
                     }
                 }
                 let w = best_up.saturating_add(dur);
-                if w > estimated_timeout_sec { estimated_timeout_sec = w; }
+                if w > estimated_timeout_sec {
+                    estimated_timeout_sec = w;
+                }
                 weight.insert(n.id.as_str(), w);
             }
         }
@@ -315,12 +452,25 @@ pub fn validate_workflow_spec(spec: &WorkflowSpec, ctx: &ValidateContext) -> Wor
         let mut cwd_pairs = 0usize;
         for i in 0..spec.nodes.len() {
             for j in (i + 1)..spec.nodes.len() {
-                if cwd_pairs >= 8 { break; }
+                if cwd_pairs >= 8 {
+                    break;
+                }
                 let (a, b) = (&spec.nodes[i], &spec.nodes[j]);
-                if a.id == b.id { continue; }
-                let independent = !desc.get(a.id.as_str()).map(|s| s.contains(b.id.as_str())).unwrap_or(false)
-                    && !desc.get(b.id.as_str()).map(|s| s.contains(a.id.as_str())).unwrap_or(false);
-                if independent && node_exec_cwd(a.cwd.as_deref(), &base_cwd_str) == node_exec_cwd(b.cwd.as_deref(), &base_cwd_str) {
+                if a.id == b.id {
+                    continue;
+                }
+                let independent = !desc
+                    .get(a.id.as_str())
+                    .map(|s| s.contains(b.id.as_str()))
+                    .unwrap_or(false)
+                    && !desc
+                        .get(b.id.as_str())
+                        .map(|s| s.contains(a.id.as_str()))
+                        .unwrap_or(false);
+                if independent
+                    && node_exec_cwd(a.cwd.as_deref(), &base_cwd_str)
+                        == node_exec_cwd(b.cwd.as_deref(), &base_cwd_str)
+                {
                     cwd_pairs += 1;
                     warnings.push(issue("parallel_cwd_contention", Some(&b.id), format!("节点「{}」与「{}」无先后依赖但目标工作目录相同，运行时会按目录互斥串行执行以避免文件冲突（如需真正并行请分配不同 cwd）", a.title, b.title)));
                 }
@@ -370,11 +520,17 @@ mod tests {
             { "id": "c", "title": "验收", "kind": "command", "command": "true", "dependsOn": ["g"], "autoRetry": 2, "onFailure": "skip" }
         ]}));
         assert!(validate_dag(&s).is_ok());
-        let bad_id = spec(json!({ "nodes": [{ "id": "has space", "title": "A", "kind": "command", "command": "true" }] }));
+        let bad_id = spec(
+            json!({ "nodes": [{ "id": "has space", "title": "A", "kind": "command", "command": "true" }] }),
+        );
         assert!(validate_dag(&bad_id).is_err());
-        let bad_retry = spec(json!({ "nodes": [{ "id": "a", "title": "A", "kind": "command", "command": "true", "autoRetry": 9 }] }));
+        let bad_retry = spec(
+            json!({ "nodes": [{ "id": "a", "title": "A", "kind": "command", "command": "true", "autoRetry": 9 }] }),
+        );
         assert!(validate_dag(&bad_retry).is_err());
-        let bad_of = spec(json!({ "nodes": [{ "id": "a", "title": "A", "kind": "command", "command": "true", "onFailure": "explode" }] }));
+        let bad_of = spec(
+            json!({ "nodes": [{ "id": "a", "title": "A", "kind": "command", "command": "true", "onFailure": "explode" }] }),
+        );
         assert!(validate_dag(&bad_of).is_err());
     }
 
@@ -384,12 +540,22 @@ mod tests {
         let mut ctx = ValidateContext::default();
         let v_inst = validate_workflow_spec(&s, &ctx);
         assert!(!v_inst.ok);
-        assert!(v_inst.errors.iter().any(|e| e.code == "command_missing_command"));
+        assert!(v_inst
+            .errors
+            .iter()
+            .any(|e| e.code == "command_missing_command"));
 
         ctx.mode = "template".into();
         let v_tpl = validate_workflow_spec(&s, &ctx);
-        assert!(v_tpl.ok, "template without fixed command is allowed via inheritance hint: {:?}", v_tpl.errors);
-        assert!(v_tpl.hints.iter().any(|h| h.code == "command_inherits_verify"));
+        assert!(
+            v_tpl.ok,
+            "template without fixed command is allowed via inheritance hint: {:?}",
+            v_tpl.errors
+        );
+        assert!(v_tpl
+            .hints
+            .iter()
+            .any(|h| h.code == "command_inherits_verify"));
 
         ctx.mode = "instance".into();
         ctx.detected_commands = vec!["cargo test".into()];
@@ -406,12 +572,19 @@ mod tests {
                 { "id": "a2", "title": "A2", "kind": "agent", "goal": "y" }
             ]
         }));
-        let ctx = ValidateContext { mode: "instance".into(), base_cwd: Some("/tmp".into()), ..Default::default() };
+        let ctx = ValidateContext {
+            mode: "instance".into(),
+            base_cwd: Some("/tmp".into()),
+            ..Default::default()
+        };
         let v = validate_workflow_spec(&s, &ctx);
         assert!(v.ok);
         assert!(v.warnings.iter().any(|w| w.code == "no_independent_verify"));
         assert!(v.warnings.iter().any(|w| w.code == "disconnected_graph"));
-        assert!(v.warnings.iter().any(|w| w.code == "parallel_cwd_contention"));
+        assert!(v
+            .warnings
+            .iter()
+            .any(|w| w.code == "parallel_cwd_contention"));
         assert_eq!(v.stats.components, 2);
         assert_eq!(v.stats.critical_path_length, 1);
 
@@ -430,7 +603,13 @@ mod tests {
 
     #[test]
     fn interpolate_text_replaces_supported_placeholders() {
-        let out = interpolate_text("目标={{goal}}；cwd={{task.cwd}}；节点={{node.title}}({{node.id}})", "交付登录", "/repo", "impl", "实现登录");
+        let out = interpolate_text(
+            "目标={{goal}}；cwd={{task.cwd}}；节点={{node.title}}({{node.id}})",
+            "交付登录",
+            "/repo",
+            "impl",
+            "实现登录",
+        );
         assert_eq!(out, "目标=交付登录；cwd=/repo；节点=实现登录(impl)");
     }
 }

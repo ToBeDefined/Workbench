@@ -6,10 +6,16 @@ use tokio::process::Command;
 
 pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(cwd).args(args)
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.arg("-C")
+        .arg(cwd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
-    let res = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await;
+    let res =
+        tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await;
     match res {
         Ok(Ok(out)) => (
             out.status.code().unwrap_or(-1) as i64,
@@ -23,9 +29,15 @@ pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String
 
 pub fn is_git_repo(cwd: &Path) -> bool {
     std::process::Command::new("git")
-        .arg("-C").arg(cwd).args(["rev-parse", "--is-inside-work-tree"])
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .status().map(|s| s.success()).unwrap_or(false)
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 pub async fn create_worktree(repo_cwd: &Path, target_dir: &Path) -> RpcResult<String> {
@@ -33,9 +45,18 @@ pub async fn create_worktree(repo_cwd: &Path, target_dir: &Path) -> RpcResult<St
         std::fs::create_dir_all(parent).map_err(internal_err)?;
     }
     let t = target_dir.to_string_lossy().to_string();
-    let (code, _out, err) = run_git(repo_cwd, &["worktree", "add", "--detach", &t, "HEAD"], 60_000).await;
+    let (code, _out, err) = run_git(
+        repo_cwd,
+        &["worktree", "add", "--detach", &t, "HEAD"],
+        60_000,
+    )
+    .await;
     if code != 0 {
-        return Err(RpcError::new("WORKSPACE_ERROR", format!("git worktree add failed: {}", err)).with_reason("worktree_create_failed"));
+        return Err(RpcError::new(
+            "WORKSPACE_ERROR",
+            format!("git worktree add failed: {}", err),
+        )
+        .with_reason("worktree_create_failed"));
     }
     Ok(t)
 }
@@ -47,9 +68,18 @@ pub async fn remove_worktree(repo_cwd: &Path, target_dir: &Path) {
 
 pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Value)> {
     if !is_git_repo(cwd) {
-        return Ok((Vec::new(), String::new(), json!({ "cwd": cwd, "isGitRepo": false, "files": 0 })));
+        return Ok((
+            Vec::new(),
+            String::new(),
+            json!({ "cwd": cwd, "isGitRepo": false, "files": 0 }),
+        ));
     }
-    let (code, status_out, _) = run_git(cwd, &["status", "--porcelain=v1", "-z", "--untracked-files=all"], 20_000).await;
+    let (code, status_out, _) = run_git(
+        cwd,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        20_000,
+    )
+    .await;
     if code != 0 {
         return Err(RpcError::new("WORKSPACE_ERROR", "git status failed"));
     }
@@ -62,31 +92,53 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
     while i < parts.len() && files.len() < 100 {
         let entry = parts[i];
         i += 1;
-        if entry.len() < 4 { continue; }
+        if entry.len() < 4 {
+            continue;
+        }
         let xy = &entry[..2];
         let path = entry[3..].to_string();
         let mut old_path = None;
-        if xy.starts_with('R') || xy.starts_with('C') {
-            if i < parts.len() {
-                old_path = Some(parts[i].to_string());
-                i += 1;
-            }
+        if (xy.starts_with('R') || xy.starts_with('C')) && i < parts.len() {
+            old_path = Some(parts[i].to_string());
+            i += 1;
         }
-        if path.starts_with(".git/") { continue; }
+        if path.starts_with(".git/") {
+            continue;
+        }
         let full = cwd_path.join(&path);
         let new_content = if full.is_file() {
             read_capped(&full, 1024 * 1024)
-        } else { String::new() };
+        } else {
+            String::new()
+        };
         let old_path_str = old_path.clone().unwrap_or_else(|| path.clone());
         let old_content = if xy == "??" {
             String::new()
         } else {
-            let (gc, gout, _) = run_git(cwd, &["show", &format!("HEAD:{}", old_path_str)], 10_000).await;
-            if gc == 0 { truncate_bytes(&gout, 1024 * 1024) } else { String::new() }
+            let (gc, gout, _) =
+                run_git(cwd, &["show", &format!("HEAD:{}", old_path_str)], 10_000).await;
+            if gc == 0 {
+                truncate_bytes(&gout, 1024 * 1024)
+            } else {
+                String::new()
+            }
         };
-        let status_label = if xy == "??" { "added" } else if xy.contains('D') { "deleted" } else if xy.contains('R') { "renamed" } else { "modified" };
+        let status_label = if xy == "??" {
+            "added"
+        } else if xy.contains('D') {
+            "deleted"
+        } else if xy.contains('R') {
+            "renamed"
+        } else {
+            "modified"
+        };
         let (adds, dels) = count_line_delta(&old_content, &new_content);
-        let (_, patch_txt, _) = run_git(cwd, &["diff", "--no-ext-diff", "-M", "HEAD", "--", &path], 10_000).await;
+        let (_, patch_txt, _) = run_git(
+            cwd,
+            &["diff", "--no-ext-diff", "-M", "HEAD", "--", &path],
+            10_000,
+        )
+        .await;
         if xy == "??" {
             let lines: Vec<&str> = new_content.lines().take(2000).collect();
             let mut hunk = String::new();
@@ -98,11 +150,18 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
             patches.push_str(&format!("diff --git a/{} b/{}\nnew file mode 100644\n--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n{}", path, path, path, lines.len(), hunk));
         } else if !patch_txt.is_empty() {
             patches.push_str(&patch_txt);
-            if !patch_txt.ends_with('\n') { patches.push('\n'); }
+            if !patch_txt.ends_with('\n') {
+                patches.push('\n');
+            }
         }
         files.push(DiffFileEntry {
-            path, old_path, status: status_label.to_string(),
-            old_content, new_content, additions: adds, deletions: dels,
+            path,
+            old_path,
+            status: status_label.to_string(),
+            old_content,
+            new_content,
+            additions: adds,
+            deletions: dels,
         });
     }
 
@@ -125,42 +184,74 @@ fn read_capped(path: &PathBuf, max: usize) -> String {
 }
 
 fn truncate_bytes(s: &str, max: usize) -> String {
-    if s.len() <= max { return s.to_string(); }
+    if s.len() <= max {
+        return s.to_string();
+    }
     let mut end = max;
-    while !s.is_char_boundary(end) && end > 0 { end -= 1; }
+    while !s.is_char_boundary(end) && end > 0 {
+        end -= 1;
+    }
     s[..end].to_string()
 }
 
 fn count_line_delta(old: &str, new: &str) -> (i64, i64) {
     use std::collections::HashMap;
     let mut counts: HashMap<&str, i64> = HashMap::new();
-    for l in old.lines() { *counts.entry(l).or_insert(0) += 1; }
+    for l in old.lines() {
+        *counts.entry(l).or_insert(0) += 1;
+    }
     let mut adds = 0i64;
     for l in new.lines() {
         let e = counts.entry(l).or_insert(0);
-        if *e > 0 { *e -= 1; } else { adds += 1; }
+        if *e > 0 {
+            *e -= 1;
+        } else {
+            adds += 1;
+        }
     }
     let dels: i64 = counts.values().filter(|&&v| v > 0).sum();
     (adds, dels)
 }
 
 pub async fn repo_tree(cwd: &str, subdir: &str, limit: i64) -> RpcResult<Value> {
-    let root = std::fs::canonicalize(cwd).map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
+    let root = std::fs::canonicalize(cwd)
+        .map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
     let rel = subdir.trim().trim_matches('/');
-    if rel.split('/').any(|seg| seg == ".." || seg == ".git") { return Err(RpcError::forbidden("路径越界不允许")); }
-    let target = if rel.is_empty() { root.clone() } else { root.join(rel) };
-    let canon = std::fs::canonicalize(&target).map_err(|e| RpcError::not_found(format!("目录不存在: {}", e)))?;
-    if !canon.starts_with(&root) { return Err(RpcError::forbidden("目录越界")); }
+    if rel.split('/').any(|seg| seg == ".." || seg == ".git") {
+        return Err(RpcError::forbidden("路径越界不允许"));
+    }
+    let target = if rel.is_empty() {
+        root.clone()
+    } else {
+        root.join(rel)
+    };
+    let canon = std::fs::canonicalize(&target)
+        .map_err(|e| RpcError::not_found(format!("目录不存在: {}", e)))?;
+    if !canon.starts_with(&root) {
+        return Err(RpcError::forbidden("目录越界"));
+    }
     let lim = limit.clamp(1, 500) as usize;
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let rd = std::fs::read_dir(&canon).map_err(RpcError::internal)?;
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if matches!(name.as_str(), ".git" | "node_modules" | "target" | "DerivedData" | ".gradle" | "Pods" | ".build") { continue; }
-        let ft = match e.file_type() { Ok(f) => f, Err(_) => continue };
+        if matches!(
+            name.as_str(),
+            ".git" | "node_modules" | "target" | "DerivedData" | ".gradle" | "Pods" | ".build"
+        ) {
+            continue;
+        }
+        let ft = match e.file_type() {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
         let p = e.path();
-        let rel_p = p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+        let rel_p = p
+            .strip_prefix(&root)
+            .unwrap_or(&p)
+            .to_string_lossy()
+            .replace('\\', "/");
         if ft.is_dir() {
             dirs.push(json!({ "name": name, "path": rel_p, "isDir": true, "size": 0 }));
         } else if ft.is_file() {
@@ -172,8 +263,13 @@ pub async fn repo_tree(cwd: &str, subdir: &str, limit: i64) -> RpcResult<Value> 
     files.sort_by_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
     dirs.extend(files);
     dirs.truncate(lim);
-    let parent: Value = if rel.is_empty() { Value::Null } else {
-        let pdir = std::path::Path::new(rel).parent().map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+    let parent: Value = if rel.is_empty() {
+        Value::Null
+    } else {
+        let pdir = std::path::Path::new(rel)
+            .parent()
+            .map(|x| x.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
         json!(pdir)
     };
     Ok(json!({ "cwd": root.to_string_lossy(), "subdir": rel, "parent": parent, "entries": dirs }))
@@ -181,17 +277,30 @@ pub async fn repo_tree(cwd: &str, subdir: &str, limit: i64) -> RpcResult<Value> 
 
 pub async fn repo_read_file(cwd: &str, rel: &str) -> RpcResult<Value> {
     let r = rel.trim();
-    if r.is_empty() || r.starts_with(".git/") || r == ".git" { return Err(RpcError::forbidden("不允许读取该路径")); }
+    if r.is_empty() || r.starts_with(".git/") || r == ".git" {
+        return Err(RpcError::forbidden("不允许读取该路径"));
+    }
     let full = {
         let p = std::path::Path::new(r);
-        if p.is_absolute() { r.to_string() } else { std::path::Path::new(cwd).join(p).to_string_lossy().into_owned() }
+        if p.is_absolute() {
+            r.to_string()
+        } else {
+            std::path::Path::new(cwd)
+                .join(p)
+                .to_string_lossy()
+                .into_owned()
+        }
     };
-    let content = crate::drivers::read_workspace_file(cwd, &full).map_err(|e| RpcError::forbidden(e))?;
+    let content = crate::drivers::read_workspace_file(cwd, &full).map_err(RpcError::forbidden)?;
     let total_bytes = content.len();
     let max_chars = 512 * 1024;
     let (text, truncated) = if content.len() > max_chars {
         (truncate_chars(&content, max_chars), true)
-    } else { (content, false) };
+    } else {
+        (content, false)
+    };
     let lines = text.lines().count();
-    Ok(json!({ "path": r, "content": text, "truncated": truncated, "totalBytes": total_bytes, "lines": lines }))
+    Ok(
+        json!({ "path": r, "content": text, "truncated": truncated, "totalBytes": total_bytes, "lines": lines }),
+    )
 }

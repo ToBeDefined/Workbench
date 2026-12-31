@@ -362,13 +362,18 @@ fn utility_section(st: Store) -> View {
                         st_t.term_window_open.set(true);
                     },
                 ))
-                .child(k::btn_small("编排", k::BtnKind::Ghost, "btn-open-studio-window", {
-                    let st_ws = st.clone();
-                    move || {
-                        st_ws.set_tab("workflow_studio");
-                        st_ws.wf_studio.window_open.set(true);
-                    }
-                })),
+                .child(k::btn_small(
+                    "编排",
+                    k::BtnKind::Ghost,
+                    "btn-open-studio-window",
+                    {
+                        let st_ws = st.clone();
+                        move || {
+                            st_ws.set_tab("workflow_studio");
+                            st_ws.wf_studio.window_open.set(true);
+                        }
+                    },
+                )),
         );
 
     view()

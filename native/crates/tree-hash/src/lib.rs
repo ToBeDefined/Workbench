@@ -51,7 +51,9 @@ fn file_is_executable(_meta: &fs::Metadata) -> bool {
 #[cfg(unix)]
 fn mtime_nanos(meta: &fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
-    (meta.mtime().max(0) as u64).saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec() as u64)
+    (meta.mtime().max(0) as u64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(meta.mtime_nsec() as u64)
 }
 
 #[cfg(not(unix))]
@@ -93,10 +95,20 @@ static BLOB_CACHE: OnceLock<Mutex<BlobCache>> = OnceLock::new();
 const MAX_CACHE_ENTRIES: usize = 30_000;
 
 fn blob_cache() -> &'static Mutex<BlobCache> {
-    BLOB_CACHE.get_or_init(|| Mutex::new(BlobCache { map: HashMap::new() }))
+    BLOB_CACHE.get_or_init(|| {
+        Mutex::new(BlobCache {
+            map: HashMap::new(),
+        })
+    })
 }
 
-fn cache_key(worktree: &Path, rel: &Path, meta: &fs::Metadata, mode_str: &str, format: ObjectFormat) -> String {
+fn cache_key(
+    worktree: &Path,
+    rel: &Path,
+    meta: &fs::Metadata,
+    mode_str: &str,
+    format: ObjectFormat,
+) -> String {
     let fmt = match format {
         ObjectFormat::Sha1 => "sha1",
         ObjectFormat::Sha256 => "sha256",
@@ -119,13 +131,19 @@ struct DirBuilder {
 }
 
 enum DirChildSlot {
-    File { mode: Vec<u8>, is_tree_like: bool, oid: Vec<u8> },
+    File {
+        mode: Vec<u8>,
+        is_tree_like: bool,
+        oid: Vec<u8>,
+    },
     Dir(Box<DirBuilder>),
 }
 
 impl DirBuilder {
     fn new() -> Self {
-        Self { children: HashMap::new() }
+        Self {
+            children: HashMap::new(),
+        }
     }
 
     fn insert(&mut self, path: &[Vec<u8>], mode: Vec<u8>, is_tree_like: bool, oid: Vec<u8>) {
@@ -135,7 +153,11 @@ impl DirBuilder {
         if path.len() == 1 {
             self.children.insert(
                 path[0].clone(),
-                DirChildSlot::File { mode, is_tree_like, oid },
+                DirChildSlot::File {
+                    mode,
+                    is_tree_like,
+                    oid,
+                },
             );
             return;
         }
@@ -155,7 +177,12 @@ impl DirBuilder {
     }
 }
 
-fn encode_dir(builder: &DirBuilder, format: ObjectFormat, write_objects: bool, git_common_dir: Option<&Path>) -> io::Result<(Vec<u8>, usize)> {
+fn encode_dir(
+    builder: &DirBuilder,
+    format: ObjectFormat,
+    write_objects: bool,
+    git_common_dir: Option<&Path>,
+) -> io::Result<(Vec<u8>, usize)> {
     let mut keys: Vec<&Vec<u8>> = builder.children.keys().collect();
     // Git base_name_compare: tree/gitlink sorts as name + '/'.
     let mut sort_keys: HashMap<Vec<u8>, Vec<u8>> = HashMap::with_capacity(keys.len());
@@ -213,7 +240,13 @@ fn encode_dir(builder: &DirBuilder, format: ObjectFormat, write_objects: bool, g
 mod zlib_sys {
     #[link(name = "z")]
     unsafe extern "C" {
-        fn compress2(dest: *mut u8, dest_len: *mut usize, source: *const u8, source_len: usize, level: i32) -> i32;
+        fn compress2(
+            dest: *mut u8,
+            dest_len: *mut usize,
+            source: *const u8,
+            source_len: usize,
+            level: i32,
+        ) -> i32;
         fn compressBound(source_len: usize) -> usize;
     }
 
@@ -224,7 +257,9 @@ mod zlib_sys {
             let mut out_len = bound;
             let rc = compress2(out.as_mut_ptr(), &mut out_len, data.as_ptr(), data.len(), 6);
             if rc != 0 {
-                return Err(std::io::Error::other(format!("zlib compress2 failed rc={rc}")));
+                return Err(std::io::Error::other(format!(
+                    "zlib compress2 failed rc={rc}"
+                )));
             }
             out.truncate(out_len);
             Ok(out)
@@ -245,12 +280,12 @@ fn write_loose_object(common_git_dir: &Path, oid_raw: &[u8], full_obj: &[u8]) ->
     fs::create_dir_all(&sub)?;
 
     #[cfg(all(unix, target_pointer_width = "64"))]
-    let compressed = {
-        let z = zlib_sys::compress_level6(full_obj)?;
-        z
-    };
+    let compressed = { zlib_sys::compress_level6(full_obj)? };
     #[cfg(not(all(unix, target_pointer_width = "64")))]
-    return Err(io::Error::new(io::ErrorKind::Unsupported, "loose object writer supported on 64-bit unix targets"));
+    return Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "loose object writer supported on 64-bit unix targets",
+    ));
 
     #[cfg(all(unix, target_pointer_width = "64"))]
     {
@@ -279,7 +314,7 @@ fn write_loose_object(common_git_dir: &Path, oid_raw: &[u8], full_obj: &[u8]) ->
 fn resolve_git_common_dir(worktree: &Path) -> Option<PathBuf> {
     let dot_git = worktree.join(".git");
     if dot_git.is_dir() {
-        return fs::canonicalize(&dot_git).ok().or_else(|| Some(dot_git));
+        return fs::canonicalize(&dot_git).ok().or(Some(dot_git));
     }
     if dot_git.is_file() {
         let content = fs::read_to_string(&dot_git).ok()?;
@@ -287,7 +322,11 @@ fn resolve_git_common_dir(worktree: &Path) -> Option<PathBuf> {
         let raw_target = line["gitdir:".len()..].trim();
         let gitdir_path = {
             let p = PathBuf::from(raw_target);
-            if p.is_absolute() { p } else { worktree.join(p) }
+            if p.is_absolute() {
+                p
+            } else {
+                worktree.join(p)
+            }
         };
         let gitdir_canon = fs::canonicalize(&gitdir_path).unwrap_or(gitdir_path.clone());
         let commondir_file = gitdir_canon.join("commondir");
@@ -318,7 +357,9 @@ fn gitlink_head_oid(worktree: &Path, sub_dir: &Path, format: ObjectFormat) -> Op
     if out.status.success() {
         let hexs = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if let Ok(raw) = hex::decode(&hexs) {
-            if (format == ObjectFormat::Sha1 && raw.len() == 20) || (format == ObjectFormat::Sha256 && raw.len() == 32) {
+            if (format == ObjectFormat::Sha1 && raw.len() == 20)
+                || (format == ObjectFormat::Sha256 && raw.len() == 32)
+            {
                 return Some(raw);
             }
         }
@@ -351,10 +392,14 @@ fn compute_internal(
         std::env::current_dir()?.join(worktree)
     };
     if !worktree_abs.is_dir() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, format!("worktree directory not found: {}", worktree_abs.display())));
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("worktree directory not found: {}", worktree_abs.display()),
+        ));
     }
 
-    let nested_gitlinks: std::sync::Arc<Mutex<Vec<PathBuf>>> = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let nested_gitlinks: std::sync::Arc<Mutex<Vec<PathBuf>>> =
+        std::sync::Arc::new(Mutex::new(Vec::new()));
     let nested_clone = std::sync::Arc::clone(&nested_gitlinks);
 
     let mut walk_builder = ignore::WalkBuilder::new(&worktree_abs);
@@ -375,7 +420,11 @@ fn compute_internal(
             if trimmed.is_empty() {
                 continue;
             }
-            let pat = if trimmed.starts_with('!') { trimmed.to_string() } else { format!("!{trimmed}") };
+            let pat = if trimmed.starts_with('!') {
+                trimmed.to_string()
+            } else {
+                format!("!{trimmed}")
+            };
             let _ = ob.add(&pat);
         }
         if let Ok(ov) = ob.build() {
@@ -446,7 +495,11 @@ fn compute_internal(
             });
         } else if ft.is_file() {
             let exec = file_is_executable(&meta);
-            let (mode_str, mode_bytes): (&'static str, &[u8]) = if exec { ("100755", b"100755") } else { ("100644", b"100644") };
+            let (mode_str, mode_bytes): (&'static str, &[u8]) = if exec {
+                ("100755", b"100755")
+            } else {
+                ("100644", b"100644")
+            };
             tasks.push(LeafTask {
                 abs_path: abs,
                 rel_path: rel,
@@ -460,9 +513,13 @@ fn compute_internal(
     }
 
     // Parallel blob hashing with bounded per-worker memory; OnceLock per task slot avoids mutex contention.
-    let slots: Vec<OnceLock<(Vec<u8>, Vec<u8>)>> = (0..tasks.len()).map(|_| OnceLock::new()).collect();
+    let slots: Vec<OnceLock<(Vec<u8>, Vec<u8>)>> =
+        (0..tasks.len()).map(|_| OnceLock::new()).collect();
     let next_idx = AtomicUsize::new(0);
-    let worker_count = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
+    let worker_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 8);
     let tasks_ref = &tasks;
     let slots_ref = &slots;
 
@@ -487,7 +544,9 @@ fn compute_internal(
                     }
                 }
                 let body: Option<Vec<u8>> = if t.is_symlink {
-                    fs::read_link(&t.abs_path).ok().map(|target| os_bytes(target.as_os_str()))
+                    fs::read_link(&t.abs_path)
+                        .ok()
+                        .map(|target| os_bytes(target.as_os_str()))
                 } else {
                     fs::read(&t.abs_path).ok()
                 };
@@ -508,9 +567,16 @@ fn compute_internal(
         }
     });
 
-    let git_common_dir = if write_objects { git_common_objects_root(&worktree_abs) } else { None };
+    let git_common_dir = if write_objects {
+        git_common_objects_root(&worktree_abs)
+    } else {
+        None
+    };
     if write_objects && git_common_dir.is_none() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "writeObjects requested but repository git common dir could not be resolved"));
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "writeObjects requested but repository git common dir could not be resolved",
+        ));
     }
 
     let mut dir_root = DirBuilder::new();
@@ -530,7 +596,7 @@ fn compute_internal(
                         };
                         let (re_oid, re_full) = make_object(format, "blob", &body);
                         if &re_oid != oid {
-                            return Err(io::Error::new(io::ErrorKind::Other, "file changed while hashing blobs"));
+                            return Err(io::Error::other("file changed while hashing blobs"));
                         }
                         write_loose_object(gcd, &re_oid, &re_full)?;
                     } else {
@@ -550,7 +616,8 @@ fn compute_internal(
                 Ok(r) => r,
                 Err(_) => continue,
             };
-            let components: Vec<Vec<u8>> = rel.components().map(|c| os_bytes(c.as_os_str())).collect();
+            let components: Vec<Vec<u8>> =
+                rel.components().map(|c| os_bytes(c.as_os_str())).collect();
             if components.iter().any(|c| c == b".git") {
                 continue;
             }
@@ -561,9 +628,12 @@ fn compute_internal(
         }
     }
 
-    let (root_oid, counted_files) = encode_dir(&dir_root, format, write_objects, git_common_dir.as_deref())?;
+    let (root_oid, counted_files) =
+        encode_dir(&dir_root, format, write_objects, git_common_dir.as_deref())?;
     if counted_files != file_count {
-        return Err(io::Error::other("internal file count mismatch while assembling tree"));
+        return Err(io::Error::other(
+            "internal file count mismatch while assembling tree",
+        ));
     }
 
     Ok(TreeHashOutput {
@@ -572,17 +642,31 @@ fn compute_internal(
     })
 }
 
-pub fn compute_tree_oid(worktree: &Path, excludes: &[String], repo_object_format: ObjectFormat) -> io::Result<TreeHashOutput> {
+pub fn compute_tree_oid(
+    worktree: &Path,
+    excludes: &[String],
+    repo_object_format: ObjectFormat,
+) -> io::Result<TreeHashOutput> {
     compute_internal(worktree, excludes, repo_object_format, false, true)
 }
 
-pub fn compute_tree_oid_uncached(worktree: &Path, excludes: &[String], repo_object_format: ObjectFormat) -> io::Result<TreeHashOutput> {
+pub fn compute_tree_oid_uncached(
+    worktree: &Path,
+    excludes: &[String],
+    repo_object_format: ObjectFormat,
+) -> io::Result<TreeHashOutput> {
     compute_internal(worktree, excludes, repo_object_format, false, false)
 }
 
 /// Runs reference `git write-tree` with an isolated temporary GIT_INDEX_FILE (never touches real .git/index).
-pub fn reference_git_write_tree(worktree: &Path, write_tree_to_repo: bool) -> io::Result<(String, usize)> {
-    let nanos = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_nanos();
+pub fn reference_git_write_tree(
+    worktree: &Path,
+    write_tree_to_repo: bool,
+) -> io::Result<(String, usize)> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_nanos();
     let tmp_dir = std::env::temp_dir().join(format!("wb-tree-ref-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&tmp_dir)?;
     #[cfg(unix)]
@@ -594,15 +678,20 @@ pub fn reference_git_write_tree(worktree: &Path, write_tree_to_repo: bool) -> io
     let result = (|| -> io::Result<(String, usize)> {
         let run_git = |args: &[&str]| -> io::Result<std::process::Output> {
             let mut cmd = Command::new("git");
-            cmd.args(["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never"])
-                .args(args)
-                .current_dir(worktree)
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .env("GIT_INDEX_FILE", &tmp_index)
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+            cmd.args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "protocol.ext.allow=never",
+            ])
+            .args(args)
+            .current_dir(worktree)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_INDEX_FILE", &tmp_index)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
             cmd.output()
         };
 
@@ -615,22 +704,35 @@ pub fn reference_git_write_tree(worktree: &Path, write_tree_to_repo: bool) -> io
         }
         let add_out = run_git(&["add", "-A", "--", "."])?;
         if !add_out.status.success() {
-            return Err(io::Error::other(format!("git add -A failed: {}", String::from_utf8_lossy(&add_out.stderr))));
+            return Err(io::Error::other(format!(
+                "git add -A failed: {}",
+                String::from_utf8_lossy(&add_out.stderr)
+            )));
         }
         let write_out = run_git(&["write-tree"])?;
         if !write_out.status.success() {
             return Err(io::Error::other("git write-tree failed"));
         }
-        let tree_oid = String::from_utf8_lossy(&write_out.stdout).trim().to_string();
+        let tree_oid = String::from_utf8_lossy(&write_out.stdout)
+            .trim()
+            .to_string();
 
         let ls_out = run_git(&["ls-files", "--cached", "-z"])?;
-        let file_count = ls_out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
+        let file_count = ls_out
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .count();
         let _ = write_tree_to_repo;
         Ok((tree_oid, file_count))
     })();
 
     // Clean exact temp index dir we created.
-    if tmp_dir.file_name().map(|s| s.to_string_lossy().starts_with("wb-tree-ref-")).unwrap_or(false) {
+    if tmp_dir
+        .file_name()
+        .map(|s| s.to_string_lossy().starts_with("wb-tree-ref-"))
+        .unwrap_or(false)
+    {
         let _ = fs::remove_dir_all(&tmp_dir);
     }
     result
@@ -649,14 +751,29 @@ pub fn handle(params: &Value) -> Value {
     let excludes: Vec<String> = params
         .get("excludes")
         .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default();
-    let format = match params.get("objectFormat").and_then(Value::as_str).or_else(|| params.get("format").and_then(Value::as_str)) {
+    let format = match params
+        .get("objectFormat")
+        .and_then(Value::as_str)
+        .or_else(|| params.get("format").and_then(Value::as_str))
+    {
         Some("sha256") => ObjectFormat::Sha256,
         _ => ObjectFormat::Sha1,
     };
-    let write_objects = params.get("writeObjects").and_then(Value::as_bool).or_else(|| params.get("write_objects").and_then(Value::as_bool)).unwrap_or(false);
-    let verify_git = params.get("verifyGit").and_then(Value::as_bool).unwrap_or(true);
+    let write_objects = params
+        .get("writeObjects")
+        .and_then(Value::as_bool)
+        .or_else(|| params.get("write_objects").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let verify_git = params
+        .get("verifyGit")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
 
     match compute_internal(&worktree, &excludes, format, write_objects, true) {
         Ok(out) => {
@@ -665,7 +782,9 @@ pub fn handle(params: &Value) -> Value {
                     Ok((ref_oid, ref_count)) => {
                         if out.tree_oid != ref_oid || out.file_count != ref_count {
                             // Mismatch: recompute WITHOUT metadata cache and verify once more.
-                            if let Ok(nocache) = compute_internal(&worktree, &excludes, format, write_objects, false) {
+                            if let Ok(nocache) =
+                                compute_internal(&worktree, &excludes, format, write_objects, false)
+                            {
                                 if nocache.tree_oid == ref_oid && nocache.file_count == ref_count {
                                     return json!({
                                         "treeOid": nocache.tree_oid,
@@ -726,8 +845,12 @@ mod tests {
     }
 
     fn make_temp_root(tag: &str) -> PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let p = std::env::temp_dir().join(format!("wb-treehash-{tag}-{}-{nanos}", std::process::id()));
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let p =
+            std::env::temp_dir().join(format!("wb-treehash-{tag}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&p).unwrap();
         p
     }
@@ -735,7 +858,10 @@ mod tests {
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self) -> u64 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             self.0 >> 16
         }
         fn pct(&mut self, n: u64) -> u64 {
@@ -758,7 +884,11 @@ mod tests {
             // Base tracked files committed first.
             fs::write(repo.join("README.md"), format!("hello {case_idx}\n")).unwrap();
             fs::create_dir_all(repo.join("src/nested/deep")).unwrap();
-            fs::write(repo.join("src/nested/deep/code.ts"), "export const x = 1;\n").unwrap();
+            fs::write(
+                repo.join("src/nested/deep/code.ts"),
+                "export const x = 1;\n",
+            )
+            .unwrap();
             fs::write(repo.join("tracked-to-delete.txt"), "delete me\n").unwrap();
             git_ok(&repo, &["add", "-A"]);
             git_ok(&repo, &["commit", "-m", "base"]);
@@ -768,12 +898,24 @@ mod tests {
                 fs::remove_file(repo.join("tracked-to-delete.txt")).unwrap();
             }
             if rng.pct(2) == 0 {
-                fs::rename(repo.join("src/nested/deep/code.ts"), repo.join("src/nested/renamed_中文.ts")).unwrap();
+                fs::rename(
+                    repo.join("src/nested/deep/code.ts"),
+                    repo.join("src/nested/renamed_中文.ts"),
+                )
+                .unwrap();
             }
 
             fs::create_dir_all(repo.join("目录 子/深层")).unwrap();
-            fs::write(repo.join("目录 子/深层/中文文件 名.txt"), format!("cjk content {}\n", rng.next())).unwrap();
-            fs::write(repo.join(format!("random_{}.txt", rng.pct(10_000))), format!("data {}\n", rng.next())).unwrap();
+            fs::write(
+                repo.join("目录 子/深层/中文文件 名.txt"),
+                format!("cjk content {}\n", rng.next()),
+            )
+            .unwrap();
+            fs::write(
+                repo.join(format!("random_{}.txt", rng.pct(10_000))),
+                format!("data {}\n", rng.next()),
+            )
+            .unwrap();
 
             let exec_path = repo.join("run-script.sh");
             fs::write(&exec_path, "#!/bin/sh\necho ok\n").unwrap();
@@ -819,17 +961,26 @@ mod tests {
                 fs::write(sub.join("inner.txt"), format!("inner {}\n", case_idx)).unwrap();
                 git_ok(&sub, &["add", "-A"]);
                 git_ok(&sub, &["commit", "-m", "inner"]);
-                fs::write(sub.join("inner-uncommitted.txt"), "untracked inside nested repo should not appear as regular file\n").unwrap();
+                fs::write(
+                    sub.join("inner-uncommitted.txt"),
+                    "untracked inside nested repo should not appear as regular file\n",
+                )
+                .unwrap();
             }
 
-            let expected = reference_git_write_tree(&repo, false).expect("reference git write-tree");
-            let got = compute_tree_oid(&repo, &[], ObjectFormat::Sha1).expect("rust compute_tree_oid");
+            let expected =
+                reference_git_write_tree(&repo, false).expect("reference git write-tree");
+            let got =
+                compute_tree_oid(&repo, &[], ObjectFormat::Sha1).expect("rust compute_tree_oid");
             assert_eq!(
                 got.tree_oid, expected.0,
                 "case {case_idx} treeOid mismatch (fileCount rust={} git={})",
                 got.file_count, expected.1
             );
-            assert_eq!(got.file_count, expected.1, "case {case_idx} fileCount mismatch");
+            assert_eq!(
+                got.file_count, expected.1,
+                "case {case_idx} fileCount mismatch"
+            );
 
             // Cache-hit second run must also match and ignore .git internal changes.
             let got_cached = compute_tree_oid(&repo, &[], ObjectFormat::Sha1).unwrap();
@@ -837,7 +988,9 @@ mod tests {
         }
 
         // Clean fixture root safely.
-        let _ = Command::new("chmod").args(["-R", "u+w", root.to_str().unwrap()]).status();
+        let _ = Command::new("chmod")
+            .args(["-R", "u+w", root.to_str().unwrap()])
+            .status();
         fs::remove_dir_all(&root).ok();
     }
 
@@ -854,8 +1007,14 @@ mod tests {
         git_ok(&main_repo, &["commit", "-m", "base"]);
 
         let wt = root.join("wt-linked");
-        git_ok(&main_repo, &["worktree", "add", "--detach", wt.to_str().unwrap(), "HEAD"]);
-        assert!(wt.join(".git").is_file(), "linked worktree must have .git pointer file");
+        git_ok(
+            &main_repo,
+            &["worktree", "add", "--detach", wt.to_str().unwrap(), "HEAD"],
+        );
+        assert!(
+            wt.join(".git").is_file(),
+            "linked worktree must have .git pointer file"
+        );
 
         fs::write(wt.join("new-file.swift"), "struct NewType {}\n").unwrap();
         fs::create_dir_all(wt.join("Sources")).unwrap();
@@ -875,7 +1034,11 @@ mod tests {
             .current_dir(&wt_c)
             .output()
             .unwrap();
-        assert!(out_ls.status.success(), "git ls-tree failed on written tree: {}", String::from_utf8_lossy(&out_ls.stderr));
+        assert!(
+            out_ls.status.success(),
+            "git ls-tree failed on written tree: {}",
+            String::from_utf8_lossy(&out_ls.stderr)
+        );
         assert!(String::from_utf8_lossy(&out_ls.stdout).contains("Lib.swift"));
 
         // Ensure original .git/index untouched by compute (compare mtime/content before/after another compute).
@@ -883,7 +1046,9 @@ mod tests {
         // Linked worktree index lives in worktree gitdir index; also check no new lock left in common git dir.
         let _ = common_idx;
 
-        let _ = Command::new("chmod").args(["-R", "u+w", root.to_str().unwrap()]).status();
+        let _ = Command::new("chmod")
+            .args(["-R", "u+w", root.to_str().unwrap()])
+            .status();
         fs::remove_dir_all(&root).ok();
     }
 
@@ -899,14 +1064,20 @@ mod tests {
         // Pure compute with custom excludes vs reference via git pathspec-independent check:
         let a = compute_tree_oid(&root, &["skip.txt".to_string()], ObjectFormat::Sha1).unwrap();
         let b = compute_tree_oid(&root, &[], ObjectFormat::Sha1).unwrap();
-        assert_ne!(a.tree_oid, b.tree_oid, "custom excludes must affect pure tree hash");
+        assert_ne!(
+            a.tree_oid, b.tree_oid,
+            "custom excludes must affect pure tree hash"
+        );
         assert_eq!(a.file_count, 1);
         assert_eq!(b.file_count, 2);
 
         // With verifyGit=false explicit custom excludes returns pure compute; with verifyGit default true on custom excludes
         // reference git write-tree uses .gitignore only -> mismatch intentionally surfaces safe error!
         let v = handle(&json!({ "worktree": root.to_str().unwrap(), "excludes": ["skip.txt"] }));
-        assert!(v.get("error").is_some(), "custom excludes diverging from git write-tree must fail safe, never return wrong hash");
+        assert!(
+            v.get("error").is_some(),
+            "custom excludes diverging from git write-tree must fail safe, never return wrong hash"
+        );
 
         fs::remove_dir_all(&root).ok();
     }

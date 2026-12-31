@@ -10,8 +10,12 @@ pub async fn run_stdio_bridge(socket: String) {
             match stdin.read_until(b'\n', &mut line).await {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
-                    if line.iter().all(|b| b.is_ascii_whitespace()) { continue; }
-                    if stdin_tx.send(line).is_err() { break; }
+                    if line.iter().all(|b| b.is_ascii_whitespace()) {
+                        continue;
+                    }
+                    if stdin_tx.send(line).is_err() {
+                        break;
+                    }
                 }
             }
         }
@@ -24,7 +28,10 @@ pub async fn run_stdio_bridge(socket: String) {
         let stream = UnixStream::connect(&socket).await;
         let Ok(s) = stream else {
             attempt += 1;
-            tokio::time::sleep(std::time::Duration::from_millis((200u64 * 2u64.pow(attempt.min(6))).min(5000))).await;
+            tokio::time::sleep(std::time::Duration::from_millis(
+                (200u64 * 2u64.pow(attempt.min(6))).min(5000),
+            ))
+            .await;
             continue;
         };
         attempt = 0;

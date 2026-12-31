@@ -1,6 +1,6 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use schemars::JsonSchema;
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -28,7 +28,13 @@ pub fn canonical_json(v: &Value) -> String {
                 keys.sort();
                 let inner: Vec<String> = keys
                     .into_iter()
-                    .map(|k| format!("{}:{}", serde_json::to_string(k).unwrap_or_default(), canon(&map[k])))
+                    .map(|k| {
+                        format!(
+                            "{}:{}",
+                            serde_json::to_string(k).unwrap_or_default(),
+                            canon(&map[k])
+                        )
+                    })
                     .collect();
                 format!("{{{}}}", inner.join(","))
             }
@@ -317,7 +323,7 @@ pub struct RpcError {
     pub reason_code: Option<String>,
     pub retryable: bool,
     pub http_status: u16,
-    pub details: Option<Value>,
+    pub details: Option<Box<Value>>,
 }
 
 impl RpcError {
@@ -375,11 +381,11 @@ impl RpcError {
             reason_code: w.reason_code,
             retryable: w.retryable,
             http_status: d.http_status(),
-            details: w.details,
+            details: w.details.map(Box::new),
         }
     }
     pub fn with_details(mut self, details: Value) -> Self {
-        self.details = Some(details);
+        self.details = Some(Box::new(details));
         self
     }
     pub fn with_reason(mut self, r: &str) -> Self {
@@ -389,12 +395,16 @@ impl RpcError {
     pub fn to_value(&self) -> Value {
         wb_protocol::WireErrorPayload {
             code: self.code.clone(),
-            domain_code: self.domain_code.clone().unwrap_or_else(|| self.code.clone()),
+            domain_code: self
+                .domain_code
+                .clone()
+                .unwrap_or_else(|| self.code.clone()),
             message: self.message.clone(),
             reason_code: self.reason_code.clone(),
             retryable: self.retryable,
-            details: self.details.clone(),
-        }.to_value()
+            details: self.details.as_deref().cloned(),
+        }
+        .to_value()
     }
 }
 
@@ -407,21 +417,50 @@ impl std::fmt::Display for RpcError {
 impl std::error::Error for RpcError {}
 
 impl From<wb_domain::DomainError> for RpcError {
-    fn from(d: wb_domain::DomainError) -> Self { Self::from_domain(&d) }
+    fn from(d: wb_domain::DomainError) -> Self {
+        Self::from_domain(&d)
+    }
 }
 
 impl From<wb_application::AppError> for RpcError {
     fn from(a: wb_application::AppError) -> Self {
         match a {
             wb_application::AppError::Domain(d) => Self::from_domain(&d),
-            wb_application::AppError::Infra { code, message, retryable } => {
+            wb_application::AppError::Infra {
+                code,
+                message,
+                retryable,
+            } => {
                 let mut e = Self::new(&code, message);
                 e.retryable = retryable;
-                e.http_status = if code == "NOT_FOUND" { 404 } else if code == "VERSION_CONFLICT" { 409 } else if retryable { 503 } else if code == "INTERNAL_ERROR" { 500 } else { 400 };
+                e.http_status = if code == "NOT_FOUND" {
+                    404
+                } else if code == "VERSION_CONFLICT" {
+                    409
+                } else if retryable {
+                    503
+                } else if code == "INTERNAL_ERROR" {
+                    500
+                } else {
+                    400
+                };
                 e
             }
-            wb_application::AppError::Wire { code, domain_code, message, retryable, http_status, details } => RpcError {
-                code, domain_code, message, reason_code: None, retryable, http_status, details,
+            wb_application::AppError::Wire {
+                code,
+                domain_code,
+                message,
+                retryable,
+                http_status,
+                details,
+            } => RpcError {
+                code,
+                domain_code,
+                message,
+                reason_code: None,
+                retryable,
+                http_status,
+                details: details.map(Box::new),
             },
         }
     }

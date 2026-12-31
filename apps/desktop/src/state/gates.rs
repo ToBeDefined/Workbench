@@ -15,7 +15,14 @@ impl Store {
         self.resolve_gate_with_note(gate_id, choice, digest, revision, "");
     }
 
-    pub fn resolve_gate_with_note(&self, gate_id: &str, choice: &str, digest: &str, revision: i64, note: &str) {
+    pub fn resolve_gate_with_note(
+        &self,
+        gate_id: &str,
+        choice: &str,
+        digest: &str,
+        revision: i64,
+        note: &str,
+    ) {
         self.busy_gate.set(gate_id.to_string());
         let mut p = json!({ "gateId": gate_id, "choice": choice });
         if !digest.is_empty() {

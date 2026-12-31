@@ -1,10 +1,22 @@
-.PHONY: build test verify app release-bins install-local clean verify-live-mobile demo
+.PHONY: build test fmt fmt-check lint verify app release-bins install-local clean verify-live-mobile demo
 
 CARGO ?= cargo
 
 build:
 	$(CARGO) build --manifest-path native/Cargo.toml -p wb-server
 	$(CARGO) build --manifest-path apps/desktop/Cargo.toml
+
+fmt:
+	$(CARGO) fmt --manifest-path native/Cargo.toml --all
+	$(CARGO) fmt --manifest-path apps/desktop/Cargo.toml --all
+
+fmt-check:
+	$(CARGO) fmt --manifest-path native/Cargo.toml --all -- --check
+	$(CARGO) fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
+
+lint:
+	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
+	cd apps/desktop && $(CARGO) clippy --workspace --all-targets -- -D warnings
 
 test: build
 	bash scripts/architecture-guard.sh

@@ -17,7 +17,13 @@ pub struct WireErrorPayload {
 }
 
 impl WireErrorPayload {
-    pub fn new(code: &str, message: impl Into<String>, reason_code: Option<String>, retryable: bool, details: Option<Value>) -> Self {
+    pub fn new(
+        code: &str,
+        message: impl Into<String>,
+        reason_code: Option<String>,
+        retryable: bool,
+        details: Option<Value>,
+    ) -> Self {
         Self {
             code: code.to_string(),
             domain_code: code.to_string(),

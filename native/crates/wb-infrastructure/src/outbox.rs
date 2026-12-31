@@ -19,8 +19,15 @@ pub fn emit_event_tx(
     let ts = now_ms();
     let mut task_seq = 0i64;
     if let Some(tid) = task_id {
-        conn.execute("UPDATE tasks SET last_task_seq = last_task_seq + 1 WHERE id = ?", params![tid])?;
-        task_seq = conn.query_row("SELECT last_task_seq FROM tasks WHERE id = ?", params![tid], |r| r.get(0))?;
+        conn.execute(
+            "UPDATE tasks SET last_task_seq = last_task_seq + 1 WHERE id = ?",
+            params![tid],
+        )?;
+        task_seq = conn.query_row(
+            "SELECT last_task_seq FROM tasks WHERE id = ?",
+            params![tid],
+            |r| r.get(0),
+        )?;
     }
     let pj = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
     conn.execute(
@@ -29,7 +36,10 @@ pub fn emit_event_tx(
     )?;
     let seq = conn.last_insert_rowid();
     if let Some(tid) = task_id {
-        conn.execute("UPDATE tasks SET last_event_seq = ? WHERE id = ?", params![seq, tid])?;
+        conn.execute(
+            "UPDATE tasks SET last_event_seq = ? WHERE id = ?",
+            params![seq, tid],
+        )?;
     }
     Ok(EventEnvelope {
         seq,

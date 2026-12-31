@@ -34,38 +34,90 @@ pub struct OutboxEvent {
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, AppError>> + Send + 'a>>;
 
 pub trait UnitOfWorkTx {
-    fn idempotency_lookup(&mut self, scope: &str, task_id: &str, key: &str) -> Result<Option<String>, AppError>;
-    fn idempotency_record(&mut self, scope: &str, task_id: &str, key: &str, response_json: &str, now_ms: i64) -> Result<(), AppError>;
+    fn idempotency_lookup(
+        &mut self,
+        scope: &str,
+        task_id: &str,
+        key: &str,
+    ) -> Result<Option<String>, AppError>;
+    fn idempotency_record(
+        &mut self,
+        scope: &str,
+        task_id: &str,
+        key: &str,
+        response_json: &str,
+        now_ms: i64,
+    ) -> Result<(), AppError>;
 
     fn task_header(&mut self, task_id: &str) -> Result<Option<TaskHeader>, AppError>;
-    fn load_spec_and_layout(&mut self, task_id: &str) -> Result<(Option<String>, Option<String>), AppError>;
-    fn graph_version_spec(&mut self, task_id: &str, graph_version: i64, current_version: i64) -> Result<Option<Value>, AppError>;
-    fn runtime_states(&mut self, task_id: &str) -> Result<HashMap<String, NodeRuntimeInfo>, AppError>;
-
-    fn save_graph_spec(&mut self, task_id: &str, spec_json: &str, layout_json: Option<&str>, next_version: i64, now_ms: i64) -> Result<(), AppError>;
-    fn write_node_rows(&mut self, task_id: &str, writes: &[NodeRowWrite], now_ms: i64) -> Result<(), AppError>;
-    fn cancel_open_gates_for_nodes(&mut self, task_id: &str, node_ids: &[String], now_ms: i64) -> Result<Vec<String>, AppError>;
-    fn prune_graph_history(&mut self, task_id: &str, keep_from_version: i64, now_ms: i64) -> Result<(), AppError>;
-    fn insert_graph_version(
+    fn load_spec_and_layout(
+        &mut self,
+        task_id: &str,
+    ) -> Result<(Option<String>, Option<String>), AppError>;
+    fn graph_version_spec(
         &mut self,
         task_id: &str,
         graph_version: i64,
-        previous_version: i64,
+        current_version: i64,
+    ) -> Result<Option<Value>, AppError>;
+    fn runtime_states(
+        &mut self,
+        task_id: &str,
+    ) -> Result<HashMap<String, NodeRuntimeInfo>, AppError>;
+
+    fn save_graph_spec(
+        &mut self,
+        task_id: &str,
         spec_json: &str,
-        ops_json: &str,
-        actor: &str,
-        reason: &str,
-        idem_key: Option<&str>,
+        layout_json: Option<&str>,
+        next_version: i64,
         now_ms: i64,
     ) -> Result<(), AppError>;
+    fn write_node_rows(
+        &mut self,
+        task_id: &str,
+        writes: &[NodeRowWrite],
+        now_ms: i64,
+    ) -> Result<(), AppError>;
+    fn cancel_open_gates_for_nodes(
+        &mut self,
+        task_id: &str,
+        node_ids: &[String],
+        now_ms: i64,
+    ) -> Result<Vec<String>, AppError>;
+    fn prune_graph_history(
+        &mut self,
+        task_id: &str,
+        keep_from_version: i64,
+        now_ms: i64,
+    ) -> Result<(), AppError>;
+    fn insert_graph_version(&mut self, record: GraphVersionInsert<'_>) -> Result<(), AppError>;
     fn revive_task_to_ready(&mut self, task_id: &str) -> Result<(), AppError>;
     fn clear_waiting_gate_if_no_open_gates(&mut self, task_id: &str) -> Result<(), AppError>;
 }
 
+pub struct GraphVersionInsert<'a> {
+    pub task_id: &'a str,
+    pub graph_version: i64,
+    pub previous_version: i64,
+    pub spec_json: &'a str,
+    pub ops_json: &'a str,
+    pub actor: &'a str,
+    pub reason: &'a str,
+    pub idem_key: Option<&'a str>,
+    pub now_ms: i64,
+}
+
+pub type UnitOfWorkFn<T> = Box<
+    dyn FnOnce(&mut dyn UnitOfWorkTx, &mut Vec<OutboxEvent>) -> Result<T, AppError>
+        + Send
+        + 'static,
+>;
+
 pub trait UnitOfWork: Send + Sync {
     fn run<T: Send + 'static>(
         &self,
-        work: Box<dyn FnOnce(&mut dyn UnitOfWorkTx, &mut Vec<OutboxEvent>) -> Result<T, AppError> + Send + 'static>,
+        work: UnitOfWorkFn<T>,
     ) -> Pin<Box<dyn Future<Output = Result<T, AppError>> + Send>>;
 }
 

@@ -9,7 +9,6 @@ pub mod gitlab;
 pub mod gitops;
 pub mod hub;
 pub mod mobile;
-pub mod workflow;
 pub mod ndjson;
 pub mod policy;
 pub mod read_model;
@@ -19,6 +18,7 @@ pub mod store;
 pub mod supervisor;
 pub mod types;
 pub mod verify;
+pub mod workflow;
 pub mod workflow_edit;
 pub mod workflow_templates;
 pub mod workflow_validate;
@@ -70,12 +70,21 @@ pub struct AppState {
 
 impl AppState {
     pub async fn acceptance_criteria(&self, task_id: &str) -> Vec<String> {
-        let wus = self.store.list_work_units(task_id).await.unwrap_or_default();
+        let wus = self
+            .store
+            .list_work_units(task_id)
+            .await
+            .unwrap_or_default();
         wus.into_iter().map(|w| w.title).collect()
     }
 
     pub async fn max_attempts(&self, store: &store::Store, task_id: &str) -> Option<i64> {
-        store.get_task(task_id).await.ok().flatten().map(|t| t.max_attempts)
+        store
+            .get_task(task_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|t| t.max_attempts)
     }
 
     pub fn spawn_maintenance(self: &Arc<Self>) {
@@ -104,10 +113,15 @@ impl AppState {
         let _ = self.shutdown_tx.send(true);
         if let Ok(map) = self.supervisor.runtimes.try_lock() {
             for rt in map.values() {
-                rt.flags.cancel_requested.store(true, std::sync::atomic::Ordering::SeqCst);
-                rt.cancel_signal.store(true, std::sync::atomic::Ordering::SeqCst);
+                rt.flags
+                    .cancel_requested
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                rt.cancel_signal
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
                 if let Ok(mut g) = rt.driver.try_lock() {
-                    if let Some(h) = g.take() { h.close(); }
+                    if let Some(h) = g.take() {
+                        h.close();
+                    }
                 }
             }
         }

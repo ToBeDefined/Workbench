@@ -113,7 +113,9 @@ impl Store {
         }
         if m == "workflow" {
             let tpl = self.launch_tpl_choice.get().trim().to_string();
-            if !tpl.is_empty() { p["templateId"] = json!(tpl); }
+            if !tpl.is_empty() {
+                p["templateId"] = json!(tpl);
+            }
         }
         if self.launch_mobile_on.get() {
             let plat = self.launch_mobile_plat.get();

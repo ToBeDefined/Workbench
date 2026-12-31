@@ -123,7 +123,12 @@ impl RpcTransport for WfMockTransport {
                 let (gv0, n0) = (st.version, st.nodes.len());
                 st.trace.push(format!("getGraph gv={} n={}", gv0, n0));
                 let mp: i64 = 3;
-                let layers: Vec<Vec<String>> = vec![st.nodes.iter().map(|n| n["nodeId"].as_str().unwrap_or("").to_string()).collect()];
+                let layers: Vec<Vec<String>> = vec![
+                    st.nodes
+                        .iter()
+                        .map(|n| n["nodeId"].as_str().unwrap_or("").to_string())
+                        .collect(),
+                ];
                 Ok(json!({
                     "taskId": "task_wf_ui", "mode": "workflow", "supported": true,
                     "graphVersion": st.version, "maxParallel": mp,
@@ -136,7 +141,10 @@ impl RpcTransport for WfMockTransport {
                 st.trace.push(format!("mutate start gv={}", gv0));
                 if st.fail_next_version_conflict {
                     st.fail_next_version_conflict = false;
-                    return Err(RpcError::new("VERSION_CONFLICT", "工作流图版本已变化（期望 v1，当前 v2）"));
+                    return Err(RpcError::new(
+                        "VERSION_CONFLICT",
+                        "工作流图版本已变化（期望 v1，当前 v2）",
+                    ));
                 }
                 st.mutations.push(params.clone());
                 let ops = params["ops"].as_array().cloned().unwrap_or_default();
@@ -150,7 +158,11 @@ impl RpcTransport for WfMockTransport {
                             } else {
                                 n["id"].as_str().unwrap_or("").to_string()
                             };
-                            let deps = if n["dependsOn"].as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+                            let deps = if n["dependsOn"]
+                                .as_array()
+                                .map(|a| !a.is_empty())
+                                .unwrap_or(false)
+                            {
                                 n["dependsOn"].clone()
                             } else {
                                 op["insertAfter"].clone()
@@ -180,8 +192,12 @@ impl RpcTransport for WfMockTransport {
             "gate.resolve" => {
                 st.gate_resolves.push(params.clone());
                 let gid = params["gateId"].as_str().unwrap_or("");
-                if gid == "gate_verify_req" { st.verify_gate_open = false; }
-                if gid == "gate_child_budget" { st.child_gate_open = false; }
+                if gid == "gate_verify_req" {
+                    st.verify_gate_open = false;
+                }
+                if gid == "gate_child_budget" {
+                    st.child_gate_open = false;
+                }
                 Ok(json!({ "ok": true, "status": "resolved" }))
             }
             "context.events" => Ok(json!({ "events": [] })),
@@ -191,16 +207,24 @@ impl RpcTransport for WfMockTransport {
         }
     }
 
-    fn is_connected(&self) -> bool { true }
-    fn kind_label(&self) -> String { "mock".to_string() }
-    fn endpoint_label(&self) -> String { "mock://wf".to_string() }
+    fn is_connected(&self) -> bool {
+        true
+    }
+    fn kind_label(&self) -> String {
+        "mock".to_string()
+    }
+    fn endpoint_label(&self) -> String {
+        "mock://wf".to_string()
+    }
     fn close(&self) {}
 }
 
 #[component]
 fn WfMockRoot() -> impl IntoElement {
     theme::apply_active_theme();
-    let tr = Arc::new(WfMockTransport { state: shared_state().clone() });
+    let tr = Arc::new(WfMockTransport {
+        state: shared_state().clone(),
+    });
     let st = Store::with_transport(tr);
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
@@ -241,7 +265,10 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
     unsafe {
         std::env::set_var(
             "WORKBENCH_CORE_SOCKET",
-            format!("/tmp/wb-wf-headless-nonexistent-{}.sock", std::process::id()),
+            format!(
+                "/tmp/wb-wf-headless-nonexistent-{}.sock",
+                std::process::id()
+            ),
         );
     }
     *shared_state().lock().unwrap() = WfMock::default();
@@ -265,81 +292,144 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         .expect("press provide_and_retry button");
     for _ in 0..50 {
         advance(&mut app, 80);
-        if shared_state().lock().unwrap().gate_resolves.iter().any(|g| g["gateId"] == "gate_verify_req") {
+        if shared_state()
+            .lock()
+            .unwrap()
+            .gate_resolves
+            .iter()
+            .any(|g| g["gateId"] == "gate_verify_req")
+        {
             break;
         }
     }
     {
         let st = shared_state().lock().unwrap();
-        let g = st.gate_resolves.iter().find(|g| g["gateId"] == "gate_verify_req").expect("verify gate resolve issued");
+        let g = st
+            .gate_resolves
+            .iter()
+            .find(|g| g["gateId"] == "gate_verify_req")
+            .expect("verify gate resolve issued");
         assert_eq!(g["choice"], "provide_and_retry");
-        assert_eq!(g["note"], "cargo test --lib", "typed note must be sent to gate.resolve");
+        assert_eq!(
+            g["note"], "cargo test --lib",
+            "typed note must be sent to gate.resolve"
+        );
     }
 
     // Child budget gate resolved directly from parent dashboard (no need to enter child task).
     for _ in 0..50 {
         advance(&mut app, 80);
-        if !screen_has(&mut app, "子任务预算上限门禁标题") { break; }
+        if !screen_has(&mut app, "子任务预算上限门禁标题") {
+            break;
+        }
     }
     assert!(app.shows("追加轮次继续自修复") || screen_has(&mut app, "追加轮次继续自修复"));
     let pressed_child = app.press("id:gate-gate_child_budget-continue_more").is_ok();
     assert!(pressed_child, "child gate button clickable by test id");
     for _ in 0..50 {
         advance(&mut app, 80);
-        if shared_state().lock().unwrap().gate_resolves.iter().any(|g| g["gateId"] == "gate_child_budget") { break; }
+        if shared_state()
+            .lock()
+            .unwrap()
+            .gate_resolves
+            .iter()
+            .any(|g| g["gateId"] == "gate_child_budget")
+        {
+            break;
+        }
     }
-    assert!(shared_state().lock().unwrap().gate_resolves.iter().any(|g| g["gateId"] == "gate_child_budget" && g["choice"] == "continue_more"));
+    assert!(
+        shared_state()
+            .lock()
+            .unwrap()
+            .gate_resolves
+            .iter()
+            .any(|g| g["gateId"] == "gate_child_budget" && g["choice"] == "continue_more")
+    );
 
     // 2. Switch to context -> DAG subtab.
     app.press("id:tab-context").expect("switch to context tab");
     advance(&mut app, 200);
     app.press("id:ctx-sub-dag").expect("switch to DAG subtab");
-    assert!(pump_until(&mut app, "工作流 DAG · 动态编排"), "DAG heading visible");
-    assert!(pump_until(&mut app, "图 v1"), "graph version badge v1 visible");
+    assert!(
+        pump_until(&mut app, "工作流 DAG · 动态编排"),
+        "DAG heading visible"
+    );
+    assert!(
+        pump_until(&mut app, "图 v1"),
+        "graph version badge v1 visible"
+    );
     assert!(screen_has(&mut app, "实现模块") && screen_has(&mut app, "独立复验"));
 
     // 3. Add node via modal.
-    app.press("id:btn-wf-add-node").expect("open add node modal");
-    assert!(pump_until(&mut app, "动态工作流节点编辑"), "wf node modal opened");
+    app.press("id:btn-wf-add-node")
+        .expect("open add node modal");
+    assert!(
+        pump_until(&mut app, "动态工作流节点编辑"),
+        "wf node modal opened"
+    );
     app.type_text("id:input-wf-node-id", "dyn_test").unwrap();
-    app.type_text("id:input-wf-node-title", "动态补充测试").unwrap();
-    app.type_text("id:input-wf-node-command", "touch dynamic_ui.txt").unwrap();
+    app.type_text("id:input-wf-node-title", "动态补充测试")
+        .unwrap();
+    app.type_text("id:input-wf-node-command", "touch dynamic_ui.txt")
+        .unwrap();
     advance(&mut app, 150);
     app.press("id:btn-wf-save-node").expect("press save node");
 
     let mut saved = false;
     for _ in 0..60 {
         advance(&mut app, 100);
-        if !screen_has(&mut app, "动态工作流节点编辑") && screen_has(&mut app, "动态补充测试") && app.shows("图 v2") {
+        if !screen_has(&mut app, "动态工作流节点编辑")
+            && screen_has(&mut app, "动态补充测试")
+            && app.shows("图 v2")
+        {
             saved = true;
             break;
         }
     }
-    assert!(saved, "added node appears in DAG with bumped version v2; trace={:?}", shared_state().lock().unwrap().trace);
+    assert!(
+        saved,
+        "added node appears in DAG with bumped version v2; trace={:?}",
+        shared_state().lock().unwrap().trace
+    );
     {
         let st = shared_state().lock().unwrap();
         assert_eq!(st.mutations.len(), 1);
         assert_eq!(st.mutations[0]["expectedGraphVersion"], 1);
         assert_eq!(st.mutations[0]["ops"][0]["op"], "addNode");
         assert_eq!(st.mutations[0]["ops"][0]["node"]["title"], "动态补充测试");
-        assert_eq!(st.mutations[0]["ops"][0]["node"]["command"], "touch dynamic_ui.txt");
+        assert_eq!(
+            st.mutations[0]["ops"][0]["node"]["command"],
+            "touch dynamic_ui.txt"
+        );
     }
 
     // 4. Version conflict on save -> modal stays open with draft; second save succeeds.
     shared_state().lock().unwrap().fail_next_version_conflict = true;
-    app.press("id:btn-wf-add-node").expect("open add node modal for conflict test");
+    app.press("id:btn-wf-add-node")
+        .expect("open add node modal for conflict test");
     assert!(pump_until(&mut app, "动态工作流节点编辑"));
-    app.type_text("id:input-wf-node-title", "冲突测试节点").unwrap();
+    app.type_text("id:input-wf-node-title", "冲突测试节点")
+        .unwrap();
     advance(&mut app, 100);
-    app.press("id:btn-wf-save-node").expect("save causing conflict");
-    assert!(pump_until_screen(&mut app, "草稿已保留"), "version conflict notice shown and draft preserved");
-    assert!(screen_has(&mut app, "动态工作流节点编辑"), "modal must stay open on VERSION_CONFLICT so user doesn't lose draft");
+    app.press("id:btn-wf-save-node")
+        .expect("save causing conflict");
+    assert!(
+        pump_until_screen(&mut app, "草稿已保留"),
+        "version conflict notice shown and draft preserved"
+    );
+    assert!(
+        screen_has(&mut app, "动态工作流节点编辑"),
+        "modal must stay open on VERSION_CONFLICT so user doesn't lose draft"
+    );
 
-    app.press("id:btn-wf-save-node").expect("save again after conflict refresh");
+    app.press("id:btn-wf-save-node")
+        .expect("save again after conflict refresh");
     let mut retry_ok = false;
     for _ in 0..60 {
         advance(&mut app, 100);
-        if !screen_has(&mut app, "动态工作流节点编辑") && screen_has(&mut app, "冲突测试节点") {
+        if !screen_has(&mut app, "动态工作流节点编辑") && screen_has(&mut app, "冲突测试节点")
+        {
             retry_ok = true;
             break;
         }
@@ -349,18 +439,27 @@ fn headless_dynamic_workflow_child_gates_add_conflict_remove_flow() {
         let st = shared_state().lock().unwrap();
         let last_save = st.mutations.last().unwrap();
         assert_eq!(last_save["ops"][0]["op"], "addNode");
-        assert_eq!(last_save["ops"][0]["node"]["title"], "冲突测试节点", "draft title typed before conflict must be preserved and submitted on retry");
+        assert_eq!(
+            last_save["ops"][0]["node"]["title"], "冲突测试节点",
+            "draft title typed before conflict must be preserved and submitted on retry"
+        );
     }
 
     // 5. Remove node with bypass preview modal.
-    app.press("id:wf-remove-dyn_test").expect("press remove on dyn_test");
-    assert!(pump_until(&mut app, "确认移除工作流节点"), "remove confirm modal opened");
+    app.press("id:wf-remove-dyn_test")
+        .expect("press remove on dyn_test");
+    assert!(
+        pump_until(&mut app, "确认移除工作流节点"),
+        "remove confirm modal opened"
+    );
     assert!(screen_has(&mut app, "bypass 自动接线"));
-    app.press("id:btn-wf-confirm-remove").expect("confirm remove");
+    app.press("id:btn-wf-confirm-remove")
+        .expect("confirm remove");
     let mut removed = false;
     for _ in 0..60 {
         advance(&mut app, 100);
-        if !screen_has(&mut app, "确认移除工作流节点") && !screen_has(&mut app, "动态补充测试") {
+        if !screen_has(&mut app, "确认移除工作流节点") && !screen_has(&mut app, "动态补充测试")
+        {
             removed = true;
             break;
         }

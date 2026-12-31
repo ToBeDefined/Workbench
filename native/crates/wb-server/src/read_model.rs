@@ -4,7 +4,9 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::Instant;
 
-static DEV_CACHE: std::sync::OnceLock<Mutex<Option<(Instant, Vec<DeviceLease>)>>> = std::sync::OnceLock::new();
+type DeviceCache = Mutex<Option<(Instant, Vec<DeviceLease>)>>;
+
+static DEV_CACHE: std::sync::OnceLock<DeviceCache> = std::sync::OnceLock::new();
 
 pub fn phase_text_cn(status: &str) -> &'static str {
     match status {
@@ -26,8 +28,16 @@ pub fn phase_text_cn(status: &str) -> &'static str {
 }
 
 pub async fn build_overview(state: &AppState, limit: i64) -> Value {
-    let tasks = state.store.list_tasks(None, limit.clamp(1, 200), None, None).await.unwrap_or_default();
-    let open_gates = state.store.list_gates(Some("open".into()), None, 500).await.unwrap_or_default();
+    let tasks = state
+        .store
+        .list_tasks(None, limit.clamp(1, 200), None, None)
+        .await
+        .unwrap_or_default();
+    let open_gates = state
+        .store
+        .list_gates(Some("open".into()), None, 500)
+        .await
+        .unwrap_or_default();
 
     let mut attention = Vec::new();
     for g in &open_gates {
@@ -36,7 +46,11 @@ pub async fn build_overview(state: &AppState, limit: i64) -> Value {
             "high" => "high",
             _ => "medium",
         };
-        let kind = if g.kind == "permission" { "gate" } else { g.kind.as_str() };
+        let kind = if g.kind == "permission" {
+            "gate"
+        } else {
+            g.kind.as_str()
+        };
         attention.push(json!({
             "id": format!("att_{}", g.id), "kind": kind, "severity": sev,
             "title": g.title, "summary": g.summary, "gateId": g.id,
@@ -45,9 +59,14 @@ pub async fn build_overview(state: &AppState, limit: i64) -> Value {
         }));
     }
 
-    let open_gate_task_ids: Vec<&str> = open_gates.iter().filter_map(|g| g.task_id.as_deref()).collect();
+    let open_gate_task_ids: Vec<&str> = open_gates
+        .iter()
+        .filter_map(|g| g.task_id.as_deref())
+        .collect();
     for t in &tasks {
-        if matches!(t.status.as_str(), "stagnated" | "budget_exhausted") && !open_gate_task_ids.contains(&t.id.as_str()) {
+        if matches!(t.status.as_str(), "stagnated" | "budget_exhausted")
+            && !open_gate_task_ids.contains(&t.id.as_str())
+        {
             attention.push(json!({
                 "id": format!("att_task_{}", t.id), "kind": if t.status == "stagnated" { "stagnation" } else { "budget" },
                 "severity": "high", "title": if t.status == "stagnated" { format!("任务陷入停滞：{}", t.title) } else { format!("任务预算耗尽：{}", t.title) },
@@ -93,14 +112,48 @@ pub async fn build_overview(state: &AppState, limit: i64) -> Value {
 }
 
 pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> {
-    let task = state.store.get_task(task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
-    let hyps = state.store.list_hypotheses(task_id).await.unwrap_or_default();
-    let decs = state.store.list_decisions(task_id).await.unwrap_or_default();
-    let wus = state.store.list_work_units(task_id).await.unwrap_or_default();
-    let vers = state.store.list_verifications(task_id, 20).await.unwrap_or_default();
-    let mut runs = state.store.recent_runs(task_id, 30).await.unwrap_or_default();
-    let open_gates = state.store.list_gates(None, Some(task_id.to_string()), 100).await.unwrap_or_default().into_iter().filter(|g| g.status == "open").collect::<Vec<_>>();
-    let open_gates_arr: Vec<Value> = open_gates.iter().map(|g| serde_json::to_value(g).unwrap_or(Value::Null)).collect();
+    let task = state
+        .store
+        .get_task(task_id)
+        .await?
+        .ok_or_else(|| RpcError::not_found("task not found"))?;
+    let hyps = state
+        .store
+        .list_hypotheses(task_id)
+        .await
+        .unwrap_or_default();
+    let decs = state
+        .store
+        .list_decisions(task_id)
+        .await
+        .unwrap_or_default();
+    let wus = state
+        .store
+        .list_work_units(task_id)
+        .await
+        .unwrap_or_default();
+    let vers = state
+        .store
+        .list_verifications(task_id, 20)
+        .await
+        .unwrap_or_default();
+    let mut runs = state
+        .store
+        .recent_runs(task_id, 30)
+        .await
+        .unwrap_or_default();
+    let open_gates = state
+        .store
+        .list_gates(None, Some(task_id.to_string()), 100)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|g| g.status == "open")
+        .collect::<Vec<_>>();
+    let open_gates_arr: Vec<Value> = open_gates
+        .iter()
+        .map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
+        .collect();
 
     let vers_json: Vec<Value> = vers.iter().map(|v| {
         json!({
@@ -122,8 +175,15 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         }
     }
 
-    let runs_json: Vec<Value> = runs.iter().map(|r| serde_json::to_value(r).unwrap_or(Value::Null)).collect();
-    let plan: Vec<Value> = wus.iter().rev().map(|w| json!({ "id": w.id, "title": w.title, "status": w.status })).collect();
+    let runs_json: Vec<Value> = runs
+        .iter()
+        .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+        .collect();
+    let plan: Vec<Value> = wus
+        .iter()
+        .rev()
+        .map(|w| json!({ "id": w.id, "title": w.title, "status": w.status }))
+        .collect();
     let in_flight = state.supervisor.is_turn_in_flight(task_id).await;
     let queued_count = state.store.queued_steer_count(task_id).await;
 
@@ -155,13 +215,21 @@ pub async fn build_resources(state: &AppState) -> Value {
     let devices = {
         let lock = DEV_CACHE.get_or_init(|| Mutex::new(None));
         let cached = lock.lock().ok().and_then(|g| {
-            g.as_ref().and_then(|(at, d)| if at.elapsed().as_secs() < 15 { Some(d.clone()) } else { None })
+            g.as_ref().and_then(|(at, d)| {
+                if at.elapsed().as_secs() < 15 {
+                    Some(d.clone())
+                } else {
+                    None
+                }
+            })
         });
         match cached {
             Some(d) => d,
             None => {
                 let d = crate::workspace::discover_devices(&state.store).await;
-                if let Ok(mut g) = lock.lock() { *g = Some((Instant::now(), d.clone())); }
+                if let Ok(mut g) = lock.lock() {
+                    *g = Some((Instant::now(), d.clone()));
+                }
                 d
             }
         }

@@ -43,7 +43,10 @@ pub fn node_status_zh(status: &str) -> String {
 }
 
 pub fn remove_bypass_preview(nodes: &[WorkflowNode], remove_id: &str) -> String {
-    let Some(target) = nodes.iter().find(|n| n.node_id == remove_id || n.id == remove_id) else {
+    let Some(target) = nodes
+        .iter()
+        .find(|n| n.node_id == remove_id || n.id == remove_id)
+    else {
         return "目标节点已不在当前图中，关闭后刷新即可。".to_string();
     };
     let mut lines = Vec::new();
@@ -51,7 +54,11 @@ pub fn remove_bypass_preview(nodes: &[WorkflowNode], remove_id: &str) -> String 
     let ups: Vec<String> = target
         .depends_on
         .iter()
-        .filter(|u| nodes.iter().any(|n| &n.node_id == *u && n.node_id != remove_id))
+        .filter(|u| {
+            nodes
+                .iter()
+                .any(|n| &n.node_id == *u && n.node_id != remove_id)
+        })
         .cloned()
         .collect();
     let mut affected = 0usize;
@@ -158,7 +165,11 @@ impl Store {
     }
 
     pub fn open_wf_add_node(&self, preset: &str) {
-        let deps = if preset == "root" { String::new() } else { self.wf_leaf_deps("") };
+        let deps = if preset == "root" {
+            String::new()
+        } else {
+            self.wf_leaf_deps("")
+        };
         self.wf_edit_target_id.set(String::new());
         self.wf_node_id.set(String::new());
         self.wf_node_title.set(String::new());
@@ -172,18 +183,28 @@ impl Store {
     }
 
     pub fn open_wf_edit_node(&self, node_id: &str) {
-        let Some(n) = self.wf_active_nodes().into_iter().find(|n| n.node_id == node_id) else {
+        let Some(n) = self
+            .wf_active_nodes()
+            .into_iter()
+            .find(|n| n.node_id == node_id)
+        else {
             self.set_notice("未找到该节点，请先刷新工作流图", "warn");
             return;
         };
         self.wf_edit_target_id.set(n.node_id.clone());
         self.wf_node_id.set(n.node_id.clone());
         self.wf_node_title.set(n.title.clone());
-        self.wf_node_kind.set(if n.kind.is_empty() { "command".to_string() } else { n.kind.clone() });
+        self.wf_node_kind.set(if n.kind.is_empty() {
+            "command".to_string()
+        } else {
+            n.kind.clone()
+        });
         self.wf_node_goal.set(n.goal.clone().unwrap_or_default());
-        self.wf_node_command.set(n.command.clone().unwrap_or_default());
+        self.wf_node_command
+            .set(n.command.clone().unwrap_or_default());
         self.wf_node_deps.set(n.depends_on.join(","));
-        self.wf_node_reset_rerun.set(matches!(n.status.as_str(), "failed" | "cancelled"));
+        self.wf_node_reset_rerun
+            .set(matches!(n.status.as_str(), "failed" | "cancelled"));
         self.wf_busy.set(false);
         self.wf_node_modal_open.set(true);
     }
@@ -200,7 +221,8 @@ impl Store {
         if preset == "root" {
             self.wf_node_deps.set(String::new());
         } else {
-            self.wf_node_deps.set(self.wf_leaf_deps(&self.wf_edit_target_id.get()));
+            self.wf_node_deps
+                .set(self.wf_leaf_deps(&self.wf_edit_target_id.get()));
         }
     }
 
@@ -219,7 +241,11 @@ impl Store {
             return;
         }
         let kind = self.wf_node_kind.get();
-        let kind = if kind.is_empty() { "command".to_string() } else { kind };
+        let kind = if kind.is_empty() {
+            "command".to_string()
+        } else {
+            kind
+        };
         if !matches!(kind.as_str(), "command" | "agent" | "mobile") {
             self.set_notice("节点类型必须是 command / agent / mobile", "warn");
             return;
@@ -245,11 +271,23 @@ impl Store {
                 "dependsOn": deps,
                 "verifyCommands": [],
             });
-            ops.push(json!({ "op": "addNode", "node": node_json, "insertAfter": deps, "before": [] }));
+            ops.push(
+                json!({ "op": "addNode", "node": node_json, "insertAfter": deps, "before": [] }),
+            );
         } else {
-            let orig = self.wf_active_nodes().into_iter().find(|n| n.node_id == edit_id);
-            let orig_status = orig.as_ref().map(|n| n.status.as_str()).unwrap_or("pending").to_string();
-            let orig_deps = orig.as_ref().map(|n| n.depends_on.clone()).unwrap_or_default();
+            let orig = self
+                .wf_active_nodes()
+                .into_iter()
+                .find(|n| n.node_id == edit_id);
+            let orig_status = orig
+                .as_ref()
+                .map(|n| n.status.as_str())
+                .unwrap_or("pending")
+                .to_string();
+            let orig_deps = orig
+                .as_ref()
+                .map(|n| n.depends_on.clone())
+                .unwrap_or_default();
             let is_done_like = matches!(orig_status.as_str(), "done" | "skipped");
             let reset_rerun = self.wf_node_reset_rerun.get();
             if is_done_like && !reset_rerun {
@@ -266,7 +304,9 @@ impl Store {
                 ops.push(json!({ "op": "setDependencies", "nodeId": edit_id, "dependsOn": deps }));
             }
             if reset_rerun {
-                ops.push(json!({ "op": "retryNode", "nodeId": edit_id, "includeDownstream": false }));
+                ops.push(
+                    json!({ "op": "retryNode", "nodeId": edit_id, "includeDownstream": false }),
+                );
             }
         }
 
@@ -328,7 +368,10 @@ impl Store {
         };
         let mut preview = remove_bypass_preview(&nodes, node_id);
         if target.locked {
-            preview = format!("注意：该节点标记为 locked 关键锚点，本次将强制移除。\n{}", preview);
+            preview = format!(
+                "注意：该节点标记为 locked 关键锚点，本次将强制移除。\n{}",
+                preview
+            );
         }
         self.wf_remove_target_id.set(node_id.to_string());
         self.wf_remove_preview.set(preview);
@@ -367,7 +410,10 @@ impl Store {
                 Ok(v) => {
                     st.wf_remove_open.set(false);
                     let ver = v.get("graphVersion").and_then(Value::as_i64).unwrap_or(0);
-                    st.set_notice(format!("节点已移除，下游已按 bypass 自动接线（图 v{}）", ver), "ok");
+                    st.set_notice(
+                        format!("节点已移除，下游已按 bypass 自动接线（图 v{}）", ver),
+                        "ok",
+                    );
                     st.refresh_workflow_graph();
                     st.refresh_ledger();
                     st.refresh_overview();
@@ -406,7 +452,10 @@ impl Store {
             match res {
                 Ok(v) => {
                     let ver = v.get("graphVersion").and_then(Value::as_i64).unwrap_or(0);
-                    st.set_notice(format!("已提交节点重跑（图 v{}），仅调度受影响节点", ver), "ok");
+                    st.set_notice(
+                        format!("已提交节点重跑（图 v{}），仅调度受影响节点", ver),
+                        "ok",
+                    );
                     st.refresh_workflow_graph();
                     st.refresh_ledger();
                     st.refresh_overview();
@@ -478,11 +527,19 @@ mod tests {
         let nodes = vec![n("root", &[]), n("mid", &["root"]), n("tail", &["mid"])];
         let p = remove_bypass_preview(&nodes, "mid");
         assert!(p.contains("节点mid"));
-        assert!(p.contains("节点tail 的新依赖将变为：root"), "preview text: {}", p);
+        assert!(
+            p.contains("节点tail 的新依赖将变为：root"),
+            "preview text: {}",
+            p
+        );
         assert!(p.contains("bypass"));
 
         let p_root = remove_bypass_preview(&nodes, "root");
-        assert!(p_root.contains("节点mid 的新依赖将变为：无（转为并行起点）"), "root bypass text: {}", p_root);
+        assert!(
+            p_root.contains("节点mid 的新依赖将变为：无（转为并行起点）"),
+            "root bypass text: {}",
+            p_root
+        );
     }
 
     #[test]

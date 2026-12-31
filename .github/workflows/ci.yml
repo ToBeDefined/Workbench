@@ -10,7 +10,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Check native Rust formatting
+        run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
+      - name: Lint native workspace with Clippy
+        run: cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
       - name: Build and test native crates and wb-server
         run: cargo test --manifest-path native/Cargo.toml --workspace
 
@@ -19,7 +23,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Check desktop Rust formatting
+        run: |
+          cd apps/desktop
+          cargo fmt --all -- --check
+      - name: Lint desktop workspace with Clippy
+        run: |
+          cd apps/desktop
+          cargo clippy --workspace --all-targets -- -D warnings
       - name: Build wb-server for client integration tests
         run: cargo build --manifest-path native/Cargo.toml -p wb-server --bins
       - name: Test NSH pure-Rust desktop client (zero window) and check zero QuickJS

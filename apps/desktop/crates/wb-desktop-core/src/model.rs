@@ -28,7 +28,9 @@ impl Default for DocSnapshot {
 
 impl DocSnapshot {
     pub fn spec_eq(&self, other: &Self) -> bool {
-        self.nodes == other.nodes && self.name == other.name && self.max_parallel == other.max_parallel
+        self.nodes == other.nodes
+            && self.name == other.name
+            && self.max_parallel == other.max_parallel
     }
 
     pub fn content_eq(&self, other: &Self) -> bool {
@@ -37,7 +39,11 @@ impl DocSnapshot {
 
     pub fn to_spec(&self) -> WorkflowSpec {
         WorkflowSpec {
-            name: if self.name.trim().is_empty() { None } else { Some(self.name.clone()) },
+            name: if self.name.trim().is_empty() {
+                None
+            } else {
+                Some(self.name.clone())
+            },
             max_parallel: self.max_parallel,
             graph_version: self.graph_version,
             nodes: self.nodes.clone(),
@@ -58,8 +64,13 @@ pub enum ModalKind {
 
 impl ModalKind {
     pub const ALL: [ModalKind; 7] = [
-        ModalKind::SaveAs, ModalKind::Publish, ModalKind::Launch, ModalKind::ApplyConfirm,
-        ModalKind::RemoveNode, ModalKind::Discard, ModalKind::MergeConflict,
+        ModalKind::SaveAs,
+        ModalKind::Publish,
+        ModalKind::Launch,
+        ModalKind::ApplyConfirm,
+        ModalKind::RemoveNode,
+        ModalKind::Discard,
+        ModalKind::MergeConflict,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -83,11 +94,24 @@ pub struct ModalRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BannerKind {
-    InstanceConflict { base_version: i64, remote_version: i64 },
-    InstanceRemoteAhead { remote_version: i64 },
-    DraftConflict { expected: i64, actual: i64 },
-    TemplateHeadConflict { expected: i64, actual: i64 },
-    MergeConflicts { count: usize },
+    InstanceConflict {
+        base_version: i64,
+        remote_version: i64,
+    },
+    InstanceRemoteAhead {
+        remote_version: i64,
+    },
+    DraftConflict {
+        expected: i64,
+        actual: i64,
+    },
+    TemplateHeadConflict {
+        expected: i64,
+        actual: i64,
+    },
+    MergeConflicts {
+        count: usize,
+    },
     LegacyInfo(String),
 }
 
@@ -119,7 +143,11 @@ pub struct WireFailure {
 
 impl WireFailure {
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { code: code.into(), message: message.into(), details: None }
+        Self {
+            code: code.into(),
+            message: message.into(),
+            details: None,
+        }
     }
 
     pub fn with_details(mut self, details: Option<Value>) -> Self {
@@ -128,7 +156,10 @@ impl WireFailure {
     }
 
     pub fn detail_i64(&self, key: &str) -> Option<i64> {
-        self.details.as_ref().and_then(|d| d.get(key)).and_then(Value::as_i64)
+        self.details
+            .as_ref()
+            .and_then(|d| d.get(key))
+            .and_then(Value::as_i64)
     }
 }
 
@@ -181,28 +212,67 @@ pub enum OpKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum StudioIntent {
     SwitchRightTab(String),
-    SelectNode { node_id: String },
-    SelectEdge { from: String, to: String },
+    SelectNode {
+        node_id: String,
+    },
+    SelectEdge {
+        from: String,
+        to: String,
+    },
     Deselect,
     DeselectEdge,
     ClearSelectedNode,
-    BeginConnect { node_id: String },
+    BeginConnect {
+        node_id: String,
+    },
     CancelConnect,
     ToggleMinimap,
-    SetPanZoom { pan_x: f64, pan_y: f64, zoom: f64 },
-    SetViewport { w: f64, h: f64 },
-    MinimapJump { gx: f64, gy: f64, node_w: f64, node_h: f64 },
-    OpenModal { kind: ModalKind, owner_window_id: String },
-    CloseModal { kind: ModalKind },
-    CloseModalsInWindow { window_id: String },
-    EscapeInWindow { window_id: String },
+    SetPanZoom {
+        pan_x: f64,
+        pan_y: f64,
+        zoom: f64,
+    },
+    SetViewport {
+        w: f64,
+        h: f64,
+    },
+    MinimapJump {
+        gx: f64,
+        gy: f64,
+        node_w: f64,
+        node_h: f64,
+    },
+    OpenModal {
+        kind: ModalKind,
+        owner_window_id: String,
+    },
+    CloseModal {
+        kind: ModalKind,
+    },
+    CloseModalsInWindow {
+        window_id: String,
+    },
+    EscapeInWindow {
+        window_id: String,
+    },
     DismissBanner,
     MarkLayoutDirty,
-    SaveDraft { force: bool, silent: bool },
+    SaveDraft {
+        force: bool,
+        silent: bool,
+    },
     SaveLayout,
-    Apply { start: bool, opts: ApplySpecOptions },
-    RebaseAndMerge { owner_window_id: String },
-    ResolveMergeConflict { key: String, resolution: MergeResolution },
+    Apply {
+        start: bool,
+        opts: ApplySpecOptions,
+    },
+    RebaseAndMerge {
+        owner_window_id: String,
+    },
+    ResolveMergeConflict {
+        key: String,
+        resolution: MergeResolution,
+    },
     Undo,
     Redo,
 }
@@ -210,16 +280,44 @@ pub enum StudioIntent {
 #[derive(Debug, Clone, PartialEq)]
 pub enum StudioEvent {
     Intent(StudioIntent),
-    DocLoaded { snapshot: DocSnapshot, doc_key: String, mode: String },
-    LocalDocEdited { snapshot: DocSnapshot, commit_undo: bool },
-    DraftSaveAck { request_id: u64, result: Result<DraftAckOk, WireFailure> },
-    LayoutSaveAck { request_id: u64, ok: bool },
-    ApplyCompleted { request_id: u64, result: Result<ApplyAckOk, WireFailure> },
-    RemoteGraphFetched { remote: DocSnapshot, owner_window_id: String },
-    RemoteDraftSnapshot { snapshot: DocSnapshot },
-    RemoteInstancePolled { remote: DocSnapshot },
-    RemoteGraphFetchFailed { message: String },
-    BannerRaised { kind: BannerKind, text: String },
+    DocLoaded {
+        snapshot: DocSnapshot,
+        doc_key: String,
+        mode: String,
+    },
+    LocalDocEdited {
+        snapshot: DocSnapshot,
+        commit_undo: bool,
+    },
+    DraftSaveAck {
+        request_id: u64,
+        result: Result<DraftAckOk, WireFailure>,
+    },
+    LayoutSaveAck {
+        request_id: u64,
+        ok: bool,
+    },
+    ApplyCompleted {
+        request_id: u64,
+        result: Result<ApplyAckOk, WireFailure>,
+    },
+    RemoteGraphFetched {
+        remote: DocSnapshot,
+        owner_window_id: String,
+    },
+    RemoteDraftSnapshot {
+        snapshot: DocSnapshot,
+    },
+    RemoteInstancePolled {
+        remote: DocSnapshot,
+    },
+    RemoteGraphFetchFailed {
+        message: String,
+    },
+    BannerRaised {
+        kind: BannerKind,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -251,11 +349,22 @@ pub enum Effect {
         owner_window_id: String,
         doc_epoch: u64,
     },
-    ScheduleAutosave { after_ms: i64 },
-    ScheduleLayoutSave { after_ms: i64 },
+    ScheduleAutosave {
+        after_ms: i64,
+    },
+    ScheduleLayoutSave {
+        after_ms: i64,
+    },
     PushUndoSnapshot,
-    ShowNotice { text: String, tone: String },
+    ShowNotice {
+        text: String,
+        tone: String,
+    },
     RefreshTemplates,
-    RefreshInstanceAfterApply { start: bool, graph_version: i64, noop: bool },
+    RefreshInstanceAfterApply {
+        start: bool,
+        graph_version: i64,
+        noop: bool,
+    },
     RefreshInstanceRuntime,
 }

@@ -1,5 +1,5 @@
+use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use serde_json::{Value, json};
 
 pub const DEFAULT_MAX_LINE: usize = 32 * 1024 * 1024;
 
@@ -37,7 +37,10 @@ impl<R: AsyncRead + Unpin> NdjsonReader<R> {
                     break;
                 }
                 if self.buf.len() >= self.max_line {
-                    return Err(anyhow::anyhow!("ndjson line exceeds {} bytes", self.max_line));
+                    return Err(anyhow::anyhow!(
+                        "ndjson line exceeds {} bytes",
+                        self.max_line
+                    ));
                 }
                 self.buf.push(byte[0]);
             }
@@ -47,8 +50,9 @@ impl<R: AsyncRead + Unpin> NdjsonReader<R> {
             if self.buf.iter().all(|b| b.is_ascii_whitespace()) {
                 continue;
             }
-            let v: Value = serde_json::from_slice(&self.buf)
-                .map_err(|e| anyhow::anyhow!("invalid JSON line ({} bytes): {}", self.buf.len(), e))?;
+            let v: Value = serde_json::from_slice(&self.buf).map_err(|e| {
+                anyhow::anyhow!("invalid JSON line ({} bytes): {}", self.buf.len(), e)
+            })?;
             return Ok(Some(v));
         }
     }
@@ -73,7 +77,13 @@ pub fn response_ok(id: &Value, result: Value) -> Value {
     json!({ "id": id, "result": result })
 }
 
-pub fn response_err(id: &Value, code: &str, message: &str, reason: Option<&str>, retryable: bool) -> Value {
+pub fn response_err(
+    id: &Value,
+    code: &str,
+    message: &str,
+    reason: Option<&str>,
+    retryable: bool,
+) -> Value {
     json!({
         "id": id,
         "error": { "code": code, "domainCode": code, "message": message, "reasonCode": reason, "retryable": retryable }

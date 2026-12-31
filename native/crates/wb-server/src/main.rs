@@ -3,14 +3,19 @@ use wb_server::server::start_server;
 use wb_server::ServerConfig;
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
 fn default_home() -> PathBuf {
-    std::env::var("WORKBENCH_HOME").map(PathBuf::from).unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-        PathBuf::from(home).join(".workbench")
-    })
+    std::env::var("WORKBENCH_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+            PathBuf::from(home).join(".workbench")
+        })
 }
 
 #[tokio::main]
@@ -18,21 +23,41 @@ async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sub = args.first().map(|s| s.as_str()).unwrap_or("serve");
 
-    let home = arg_value(&args, "--home").map(PathBuf::from).unwrap_or_else(default_home);
-    let socket = arg_value(&args, "--socket").map(PathBuf::from).or_else(|| {
-        std::env::var("WORKBENCH_CORE_SOCKET").ok().map(PathBuf::from)
-    }).unwrap_or_else(|| home.join("wb.sock"));
+    let home = arg_value(&args, "--home")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_home);
+    let socket = arg_value(&args, "--socket")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("WORKBENCH_CORE_SOCKET")
+                .ok()
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| home.join("wb.sock"));
 
     match sub {
         "schema" => {
-            println!("{}", serde_json::to_string_pretty(&wb_server::types::export_json_schemas()).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&wb_server::types::export_json_schemas())
+                    .unwrap_or_default()
+            );
             return;
         }
         "acp-stdio" => {
             std::env::set_var("WORKBENCH_CORE_SOCKET", &socket);
             std::env::set_var("WB_CORE_SOCKET", &socket);
-            let cwd = arg_value(&args, "--cwd").or_else(|| std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned())).unwrap_or_else(|| "/tmp".into());
-            if let Err(e) = wb_server::acp_stdio::run_acp_stdio(socket.clone(), cwd, "omp-rpc".to_string()).await {
+            let cwd = arg_value(&args, "--cwd")
+                .or_else(|| {
+                    std::env::current_dir()
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| "/tmp".into());
+            if let Err(e) =
+                wb_server::acp_stdio::run_acp_stdio(socket.clone(), cwd, "omp-rpc".to_string())
+                    .await
+            {
                 eprintln!("acp-stdio error: {}", e);
                 std::process::exit(1);
             }
@@ -76,9 +101,13 @@ async fn main() {
         "engine": "rust-wb-server", "pid": std::process::id(), "socket": socket, "home": home,
         "wssBind": wss_bind, "wssAddr": handle.local_addr.lock().unwrap().map(|a| a.to_string()), "ready": true
     });
-    eprintln!("WB_SERVER_READY {}", serde_json::to_string(&ready).unwrap_or_default());
+    eprintln!(
+        "WB_SERVER_READY {}",
+        serde_json::to_string(&ready).unwrap_or_default()
+    );
 
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("signal handler");
     tokio::select! {
         _ = sigterm.recv() => {}
         _ = tokio::signal::ctrl_c() => {}

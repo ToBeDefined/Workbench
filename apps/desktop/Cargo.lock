@@ -3516,7 +3516,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wb-domain",
- "wb-protocol",
 ]
 
 [[package]]
@@ -3526,16 +3525,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "wb-protocol"
-version = "0.1.0"
-dependencies = [
- "schemars",
- "serde",
- "serde_json",
- "wb-domain",
 ]
 
 [[package]]
@@ -3796,7 +3785,6 @@ dependencies = [
  "tokio-tungstenite 0.24.0",
  "wb-desktop-core",
  "wb-domain",
- "wb-protocol",
 ]
 
 [[package]]

@@ -1,10 +1,10 @@
 use crate::hub::Hub;
 use crate::store::Store;
-use crate::{AppState};
+use crate::AppState;
 use std::sync::Arc;
 use wb_application::{
-    AppError, BoxFuture, EventBroadcaster, TemplateAppService, TemplateGateway,
-    InstanceGraphAppService,
+    AppError, BoxFuture, EventBroadcaster, InstanceGraphAppService, TemplateAppService,
+    TemplateGateway,
 };
 use wb_infrastructure::{SqliteUnitOfWork, SystemClock};
 use wb_protocol::{EventEnvelope, TemplateInput};
@@ -17,7 +17,10 @@ impl EventBroadcaster for HubEventBroadcaster {
 }
 
 pub fn graph_app_service(state: &AppState) -> InstanceGraphAppService<SqliteUnitOfWork> {
-    let uow = SqliteUnitOfWork::new(state.store.db.clone(), Arc::new(HubEventBroadcaster(state.hub.clone())));
+    let uow = SqliteUnitOfWork::new(
+        state.store.db.clone(),
+        Arc::new(HubEventBroadcaster(state.hub.clone())),
+    );
     InstanceGraphAppService::new(uow, Arc::new(SystemClock))
 }
 
@@ -28,20 +31,24 @@ pub struct StoreTemplateGateway {
 impl TemplateGateway for StoreTemplateGateway {
     fn create_template(&self, input: TemplateInput) -> BoxFuture<'_, serde_json::Value> {
         let store = self.store.clone();
-        Box::pin(async move {
-            store.create_template(input).await.map_err(app_err_from_rpc)
-        })
+        Box::pin(async move { store.create_template(input).await.map_err(app_err_from_rpc) })
     }
     fn save_draft(&self, input: TemplateInput) -> BoxFuture<'_, serde_json::Value> {
         let store = self.store.clone();
         Box::pin(async move {
-            store.save_template_draft(input).await.map_err(app_err_from_rpc)
+            store
+                .save_template_draft(input)
+                .await
+                .map_err(app_err_from_rpc)
         })
     }
     fn publish_template(&self, input: TemplateInput) -> BoxFuture<'_, serde_json::Value> {
         let store = self.store.clone();
         Box::pin(async move {
-            store.publish_template(input).await.map_err(app_err_from_rpc)
+            store
+                .publish_template(input)
+                .await
+                .map_err(app_err_from_rpc)
         })
     }
     fn rollback_template(&self, input: TemplateInput) -> BoxFuture<'_, serde_json::Value> {
@@ -49,7 +56,10 @@ impl TemplateGateway for StoreTemplateGateway {
         Box::pin(async move {
             let id = input.resolved_id().unwrap_or_default();
             let ver = input.version.unwrap_or(0);
-            store.rollback_template(&id, ver, input.note, input.expected_head_version).await.map_err(app_err_from_rpc)
+            store
+                .rollback_template(&id, ver, input.note, input.expected_head_version)
+                .await
+                .map_err(app_err_from_rpc)
         })
     }
 }
@@ -61,10 +71,12 @@ fn app_err_from_rpc(e: crate::types::RpcError) -> AppError {
         message: e.message,
         retryable: e.retryable,
         http_status: e.http_status,
-        details: e.details,
+        details: e.details.map(|v| *v),
     }
 }
 
 pub fn template_app_service(state: &AppState) -> TemplateAppService {
-    TemplateAppService::new(Arc::new(StoreTemplateGateway { store: state.store.clone() }))
+    TemplateAppService::new(Arc::new(StoreTemplateGateway {
+        store: state.store.clone(),
+    }))
 }

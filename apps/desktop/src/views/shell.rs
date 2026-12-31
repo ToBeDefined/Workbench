@@ -62,7 +62,9 @@ pub fn app_shell(st: Store) -> AnyElement {
             st_esc.mr_draft_open.set(false);
         } else if st_esc.shot_zoom_open.get() {
             st_esc.shot_zoom_open.set(false);
-        } else if st_esc.active_tab.get() == "workflow_studio" || st_esc.studio_has_blocking_modal_in_window("main") {
+        } else if st_esc.active_tab.get() == "workflow_studio"
+            || st_esc.studio_has_blocking_modal_in_window("main")
+        {
             st_esc.studio_escape_action_in_window("main");
         }
     });
@@ -74,13 +76,17 @@ pub fn app_shell(st: Store) -> AnyElement {
         };
         let st_k = st.clone();
         on_key_with("mod+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" && !st_k.studio_has_blocking_modal_in_window("main") {
+            if st_k.active_tab.get() == "workflow_studio"
+                && !st_k.studio_has_blocking_modal_in_window("main")
+            {
                 st_k.studio_undo();
             }
         });
         let st_k = st.clone();
         on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-            if st_k.active_tab.get() == "workflow_studio" && !st_k.studio_has_blocking_modal_in_window("main") {
+            if st_k.active_tab.get() == "workflow_studio"
+                && !st_k.studio_has_blocking_modal_in_window("main")
+            {
                 st_k.studio_redo();
             }
         });
@@ -120,7 +126,10 @@ pub fn app_shell(st: Store) -> AnyElement {
                 .flex_row()
                 .overflow_hidden()
                 .child(when(
-                    move || st_sb_cond.sidebar_open.get() && st_sb_cond.active_tab.get() != "workflow_studio",
+                    move || {
+                        st_sb_cond.sidebar_open.get()
+                            && st_sb_cond.active_tab.get() != "workflow_studio"
+                    },
                     move || {
                         let m = motion().entering(MotionPreset::FadeInLeft);
                         view()
@@ -509,17 +518,33 @@ fn detached_windows(st: Store) -> AnyElement {
                                 let st_esc = sb.clone();
                                 on_key_with(
                                     "escape",
-                                    KeyOptions { scope: KeyScope::Window, when: nsh_core::keymap::When::Always, ..Default::default() },
-                                    move |_| { st_esc.studio_escape_action_in_window("studio-detached"); },
+                                    KeyOptions {
+                                        scope: KeyScope::Window,
+                                        when: nsh_core::keymap::When::Always,
+                                        ..Default::default()
+                                    },
+                                    move |_| {
+                                        st_esc.studio_escape_action_in_window("studio-detached");
+                                    },
                                 );
-                                let key_opts_ne = || KeyOptions { scope: KeyScope::Window, when: nsh_core::keymap::When::NotEditing, ..Default::default() };
+                                let key_opts_ne = || KeyOptions {
+                                    scope: KeyScope::Window,
+                                    when: nsh_core::keymap::When::NotEditing,
+                                    ..Default::default()
+                                };
                                 let st_u = sb.clone();
                                 on_key_with("mod+z", key_opts_ne(), move |_| {
-                                    if !st_u.studio_has_blocking_modal_in_window("studio-detached") { st_u.studio_undo(); }
+                                    if !st_u.studio_has_blocking_modal_in_window("studio-detached")
+                                    {
+                                        st_u.studio_undo();
+                                    }
                                 });
                                 let st_r = sb.clone();
                                 on_key_with("mod+shift+z", key_opts_ne(), move |_| {
-                                    if !st_r.studio_has_blocking_modal_in_window("studio-detached") { st_r.studio_redo(); }
+                                    if !st_r.studio_has_blocking_modal_in_window("studio-detached")
+                                    {
+                                        st_r.studio_redo();
+                                    }
                                 });
                                 let st_d1 = sb.clone();
                                 on_key_with("backspace", key_opts_ne(), move |_| {
@@ -537,8 +562,14 @@ fn detached_windows(st: Store) -> AnyElement {
                                     .w_full()
                                     .h_full()
                                     .bg(t::bg())
-                                    .child(super::workflow_studio::studio_root_in_window(sb.clone(), win_id));
-                                for m in super::studio_modals::studio_modals_for_window(sb.clone(), win_id) {
+                                    .child(super::workflow_studio::studio_root_in_window(
+                                        sb.clone(),
+                                        win_id,
+                                    ));
+                                for m in super::studio_modals::studio_modals_for_window(
+                                    sb.clone(),
+                                    win_id,
+                                ) {
                                     root = root.child(m);
                                 }
                                 root = root.child(toast_overlay(sb.clone()));

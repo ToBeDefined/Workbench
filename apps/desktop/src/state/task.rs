@@ -78,7 +78,10 @@ impl Store {
                         st.ledger.set(m);
                         st.infra.dirty_mission.store(false, Ordering::SeqCst);
                         if is_wf {
-                            if st.ctx_subtab.get() == "dag" || st.wf_graph_supported.get() || st.wf_graph_nodes.get().is_empty() {
+                            if st.ctx_subtab.get() == "dag"
+                                || st.wf_graph_supported.get()
+                                || st.wf_graph_nodes.get().is_empty()
+                            {
                                 st.refresh_workflow_graph();
                             }
                         } else {

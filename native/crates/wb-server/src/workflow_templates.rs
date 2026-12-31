@@ -25,7 +25,10 @@ fn build_spec(name: &str, max_parallel: usize, nodes: Vec<Value>) -> WorkflowSpe
         name: Some(name.to_string()),
         max_parallel: Some(max_parallel),
         graph_version: 1,
-        nodes: nodes.into_iter().map(crate::workflow::node_from_json).collect(),
+        nodes: nodes
+            .into_iter()
+            .map(crate::workflow::node_from_json)
+            .collect(),
     }
 }
 
@@ -209,7 +212,10 @@ pub fn builtin_template_seeds() -> Vec<TemplateSeed> {
 }
 
 fn finite_num(v: Option<&Value>, default: f64, min: f64, max: f64) -> f64 {
-    v.and_then(Value::as_f64).filter(|f| f.is_finite()).map(|f| f.clamp(min, max)).unwrap_or(default)
+    v.and_then(Value::as_f64)
+        .filter(|f| f.is_finite())
+        .map(|f| f.clamp(min, max))
+        .unwrap_or(default)
 }
 
 /// Build a complete layout JSON: keeps existing coordinates for surviving nodes, fills sensible
@@ -231,8 +237,18 @@ pub fn complete_layout(layout: Option<&Value>, spec: &WorkflowSpec) -> Value {
         }
     }
 
-    let pan_x = finite_num(layout.and_then(|l| l.get("panX")), 24.0, -1_000_000.0, 1_000_000.0);
-    let pan_y = finite_num(layout.and_then(|l| l.get("panY")), 24.0, -1_000_000.0, 1_000_000.0);
+    let pan_x = finite_num(
+        layout.and_then(|l| l.get("panX")),
+        24.0,
+        -1_000_000.0,
+        1_000_000.0,
+    );
+    let pan_y = finite_num(
+        layout.and_then(|l| l.get("panY")),
+        24.0,
+        -1_000_000.0,
+        1_000_000.0,
+    );
     let zoom = finite_num(layout.and_then(|l| l.get("zoom")), 1.0, 0.5, 2.0);
     json!({ "nodes": nodes_obj, "panX": pan_x, "panY": pan_y, "zoom": zoom })
 }
@@ -259,7 +275,11 @@ fn clean_category(cat: Option<&str>) -> String {
 }
 
 fn clean_template_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    !id.is_empty()
+        && id.len() <= 80
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
 }
 
 fn canonical_template_spec(mut spec: WorkflowSpec) -> WorkflowSpec {
@@ -270,22 +290,39 @@ fn canonical_template_spec(mut spec: WorkflowSpec) -> WorkflowSpec {
     spec
 }
 
-fn preflight_template_errors(spec: &WorkflowSpec) -> Result<crate::workflow_validate::WorkflowValidation, String> {
-    let v = validate_workflow_spec(spec, &ValidateContext {
-        mode: "template".into(),
-        base_cwd: None,
-        verify_commands: Vec::new(),
-        detected_commands: Vec::new(),
-        has_parent_mobile: spec.nodes.iter().any(|n| n.kind == "mobile" && n.mobile.is_some()),
-    });
+fn preflight_template_errors(
+    spec: &WorkflowSpec,
+) -> Result<crate::workflow_validate::WorkflowValidation, String> {
+    let v = validate_workflow_spec(
+        spec,
+        &ValidateContext {
+            mode: "template".into(),
+            base_cwd: None,
+            verify_commands: Vec::new(),
+            detected_commands: Vec::new(),
+            has_parent_mobile: spec
+                .nodes
+                .iter()
+                .any(|n| n.kind == "mobile" && n.mobile.is_some()),
+        },
+    );
     if !v.ok {
         let msgs: Vec<String> = v.errors.iter().take(4).map(|e| e.message.clone()).collect();
-        return Err(format!("模板预检存在 {} 个错误：{}", v.errors.len(), msgs.join("；")));
+        return Err(format!(
+            "模板预检存在 {} 个错误：{}",
+            v.errors.len(),
+            msgs.join("；")
+        ));
     }
     Ok(v)
 }
 
-fn read_versions_meta_conn(conn: &rusqlite::Connection, template_id: &str, limit: i64, offset: i64) -> rusqlite::Result<Vec<Value>> {
+fn read_versions_meta_conn(
+    conn: &rusqlite::Connection,
+    template_id: &str,
+    limit: i64,
+    offset: i64,
+) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = conn.prepare(
         "SELECT version, note, created_at, COALESCE(json_array_length(json_extract(spec_json, '$.nodes')), 0) \
          FROM workflow_template_versions WHERE template_id=?1 ORDER BY version DESC LIMIT ?2 OFFSET ?3"
@@ -299,25 +336,90 @@ fn read_versions_meta_conn(conn: &rusqlite::Connection, template_id: &str, limit
         }))
     })?;
     let mut out = Vec::new();
-    for r in rows { out.push(r?); }
+    for r in rows {
+        out.push(r?);
+    }
     Ok(out)
 }
 
-fn read_template_detail_conn(conn: &rusqlite::Connection, id: &str) -> anyhow::Result<Option<(Value, Vec<Value>)>> {
-    let row: Option<(String, String, String, String, i64, i64, Option<String>, String, Option<String>, i64, i64, i64, i64, i64)> = conn.query_row(
+type TemplateDetailRow = (
+    String,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    Option<String>,
+    String,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+);
+type TemplateDraftRow = (
+    i64,
+    i64,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+);
+type TemplatePublishRow = (
+    i64,
+    i64,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+);
+
+fn read_template_detail_conn(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> anyhow::Result<Option<(Value, Vec<Value>)>> {
+    let row: Option<TemplateDetailRow> = conn.query_row(
         "SELECT name, description, category, tags_json, builtin, head_version, published_spec_json, layout_json, draft_json, archived, use_count, last_used_at, created_at, updated_at FROM workflow_templates WHERE id=?1",
         params![id],
         |r| Ok((
             r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?,
         )),
     ).optional()?;
-    let Some((name, description, category, tags_json, builtin, head_version, pub_spec, layout_js, draft_js, archived, use_count, last_used_at, created_at, updated_at)) = row else {
+    let Some((
+        name,
+        description,
+        category,
+        tags_json,
+        builtin,
+        head_version,
+        pub_spec,
+        layout_js,
+        draft_js,
+        archived,
+        use_count,
+        last_used_at,
+        created_at,
+        updated_at,
+    )) = row
+    else {
         return Ok(None);
     };
     let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
-    let published_spec: Value = pub_spec.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+    let published_spec: Value = pub_spec
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
     let layout: Value = serde_json::from_str(&layout_js).unwrap_or_else(|_| json!({}));
-    let draft: Value = draft_js.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+    let draft: Value = draft_js
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
     let has_draft = !draft.is_null();
     let versions = read_versions_meta_conn(conn, id, 20, 0)?;
     let template = json!({
@@ -331,7 +433,9 @@ fn read_template_detail_conn(conn: &rusqlite::Connection, id: &str) -> anyhow::R
 }
 
 fn escape_like(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 impl Store {
@@ -367,7 +471,14 @@ impl Store {
         }).await
     }
 
-    pub async fn list_templates(&self, category: Option<String>, query: Option<String>, include_archived: bool, limit: i64, offset: i64) -> RpcResult<Value> {
+    pub async fn list_templates(
+        &self,
+        category: Option<String>,
+        query: Option<String>,
+        include_archived: bool,
+        limit: i64,
+        offset: i64,
+    ) -> RpcResult<Value> {
         self.db.run(move |conn| -> anyhow::Result<Value> {
             let mut conds: Vec<String> = Vec::new();
             let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -427,9 +538,14 @@ impl Store {
 
     pub async fn get_template(&self, id: &str) -> RpcResult<Option<Value>> {
         let id_c = id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<Value>> {
-            Ok(read_template_detail_conn(conn, &id_c)?.map(|(template, versions)| json!({ "template": template, "versions": versions })))
-        }).await.map_err(RpcError::internal)
+        self.db
+            .run(move |conn| -> anyhow::Result<Option<Value>> {
+                Ok(read_template_detail_conn(conn, &id_c)?.map(
+                    |(template, versions)| json!({ "template": template, "versions": versions }),
+                ))
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn create_template(&self, input: TemplateInput) -> RpcResult<Value> {
@@ -498,10 +614,12 @@ impl Store {
     }
 
     pub async fn save_template_draft(&self, input: TemplateInput) -> RpcResult<Value> {
-        let id = input.resolved_id().ok_or_else(|| RpcError::invalid("模板 id 不能为空"))?;
+        let id = input
+            .resolved_id()
+            .ok_or_else(|| RpcError::invalid("模板 id 不能为空"))?;
         self.tx(move |conn, _hub| -> anyhow::Result<Value> {
             let tx = conn.transaction()?;
-            let row: Option<(i64, i64, String, String, String, String, Option<String>, i64)> = tx.query_row(
+            let row: Option<TemplateDraftRow> = tx.query_row(
                 "SELECT builtin, head_version, name, description, category, tags_json, draft_json, updated_at FROM workflow_templates WHERE id=?1",
                 params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
             ).optional()?;
@@ -546,10 +664,12 @@ impl Store {
     }
 
     pub async fn publish_template(&self, input: TemplateInput) -> RpcResult<Value> {
-        let id = input.resolved_id().ok_or_else(|| RpcError::invalid("模板 id 不能为空"))?;
+        let id = input
+            .resolved_id()
+            .ok_or_else(|| RpcError::invalid("模板 id 不能为空"))?;
         self.tx(move |conn, _hub| -> anyhow::Result<Value> {
             let tx = conn.transaction()?;
-            let row: Option<(i64, i64, String, String, String, String, String, Option<String>, i64)> = tx.query_row(
+            let row: Option<TemplatePublishRow> = tx.query_row(
                 "SELECT builtin, head_version, name, description, category, tags_json, layout_json, draft_json, updated_at FROM workflow_templates WHERE id=?1",
                 params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
             ).optional()?;
@@ -617,7 +737,13 @@ impl Store {
         }).await
     }
 
-    pub async fn rollback_template(&self, template_id: &str, version: i64, note: Option<String>, expected_head_version: Option<i64>) -> RpcResult<Value> {
+    pub async fn rollback_template(
+        &self,
+        template_id: &str,
+        version: i64,
+        note: Option<String>,
+        expected_head_version: Option<i64>,
+    ) -> RpcResult<Value> {
         let row: Option<(String, String)> = self.db.run({
             let tid = template_id.to_string();
             move |conn| -> anyhow::Result<Option<(String, String)>> {
@@ -628,29 +754,57 @@ impl Store {
             }
         }).await.map_err(RpcError::internal)?;
         let Some((spec_js, layout_js)) = row else {
-            return Err(RpcError::not_found(format!("模板 {} 的版本 v{} 不存在或已超出 50 版保留窗口", template_id, version)));
+            return Err(RpcError::not_found(format!(
+                "模板 {} 的版本 v{} 不存在或已超出 50 版保留窗口",
+                template_id, version
+            )));
         };
-        let spec: WorkflowSpec = serde_json::from_str(&spec_js).map_err(|e| RpcError::internal(format!("stored template version parse failed: {}", e)))?;
+        let spec: WorkflowSpec = serde_json::from_str(&spec_js).map_err(|e| {
+            RpcError::internal(format!("stored template version parse failed: {}", e))
+        })?;
         let layout: Value = serde_json::from_str(&layout_js).unwrap_or_else(|_| json!({}));
-        let n = note.map(|s| format!("回滚自 v{}（{}）", version, truncate_chars(&s, 120))).unwrap_or_else(|| format!("回滚自 v{}", version));
+        let n = note
+            .map(|s| format!("回滚自 v{}（{}）", version, truncate_chars(&s, 120)))
+            .unwrap_or_else(|| format!("回滚自 v{}", version));
         self.publish_template(TemplateInput {
-            id: Some(template_id.to_string()), spec: Some(spec), layout: Some(layout), note: Some(n),
-            expected_head_version, ..Default::default()
-        }).await
+            id: Some(template_id.to_string()),
+            spec: Some(spec),
+            layout: Some(layout),
+            note: Some(n),
+            expected_head_version,
+            ..Default::default()
+        })
+        .await
     }
 
-    pub async fn list_template_versions(&self, template_id: &str, limit: i64, offset: i64) -> RpcResult<Value> {
+    pub async fn list_template_versions(
+        &self,
+        template_id: &str,
+        limit: i64,
+        offset: i64,
+    ) -> RpcResult<Value> {
         let tid = template_id.to_string();
         let lim = limit.clamp(1, 50);
         let off = offset.max(0);
-        self.db.run(move |conn| -> anyhow::Result<Value> {
-            let total: i64 = conn.query_row("SELECT COUNT(*) FROM workflow_template_versions WHERE template_id=?1", params![tid], |r| r.get(0))?;
-            let versions = read_versions_meta_conn(conn, &tid, lim, off)?;
-            Ok(json!({ "templateId": tid, "versions": versions, "total": total }))
-        }).await.map_err(RpcError::internal)
+        self.db
+            .run(move |conn| -> anyhow::Result<Value> {
+                let total: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM workflow_template_versions WHERE template_id=?1",
+                    params![tid],
+                    |r| r.get(0),
+                )?;
+                let versions = read_versions_meta_conn(conn, &tid, lim, off)?;
+                Ok(json!({ "templateId": tid, "versions": versions, "total": total }))
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
-    pub async fn get_template_version(&self, template_id: &str, version: i64) -> RpcResult<Option<Value>> {
+    pub async fn get_template_version(
+        &self,
+        template_id: &str,
+        version: i64,
+    ) -> RpcResult<Option<Value>> {
         let tid = template_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<Option<Value>> {
             let row: Option<(String, String, String, i64)> = conn.query_row(
@@ -668,28 +822,56 @@ impl Store {
 
     pub async fn archive_template(&self, id: &str, archived: bool) -> RpcResult<Value> {
         let id_c = id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Value> {
-            let builtin: Option<i64> = conn.query_row("SELECT builtin FROM workflow_templates WHERE id=?1", params![id_c], |r| r.get(0)).optional()?;
-            let Some(b) = builtin else { return Err(anyhow::anyhow!("NOT_FOUND:模板不存在: {}", id_c)); };
-            if b != 0 {
-                return Err(anyhow::anyhow!("INVALID_INPUT:内置模板不可归档"));
-            }
-            let now = now_ms();
-            conn.execute("UPDATE workflow_templates SET archived=?1, updated_at=?2 WHERE id=?3", params![if archived { 1 } else { 0 }, now, id_c])?;
-            Ok(json!({ "id": id_c, "archived": archived }))
-        }).await.map_err(crate::store::map_anyhow_err)
+        self.db
+            .run(move |conn| -> anyhow::Result<Value> {
+                let builtin: Option<i64> = conn
+                    .query_row(
+                        "SELECT builtin FROM workflow_templates WHERE id=?1",
+                        params![id_c],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(b) = builtin else {
+                    return Err(anyhow::anyhow!("NOT_FOUND:模板不存在: {}", id_c));
+                };
+                if b != 0 {
+                    return Err(anyhow::anyhow!("INVALID_INPUT:内置模板不可归档"));
+                }
+                let now = now_ms();
+                conn.execute(
+                    "UPDATE workflow_templates SET archived=?1, updated_at=?2 WHERE id=?3",
+                    params![if archived { 1 } else { 0 }, now, id_c],
+                )?;
+                Ok(json!({ "id": id_c, "archived": archived }))
+            })
+            .await
+            .map_err(crate::store::map_anyhow_err)
     }
 
-    pub async fn duplicate_template(&self, id: &str, name: Option<String>, version: Option<i64>) -> RpcResult<Value> {
+    pub async fn duplicate_template(
+        &self,
+        id: &str,
+        name: Option<String>,
+        version: Option<i64>,
+    ) -> RpcResult<Value> {
         let id_c = id.to_string();
-        let src = self.get_template(&id_c).await?.ok_or_else(|| RpcError::not_found(format!("源模板不存在: {}", id_c)))?;
+        let src = self
+            .get_template(&id_c)
+            .await?
+            .ok_or_else(|| RpcError::not_found(format!("源模板不存在: {}", id_c)))?;
         let t = src.get("template").cloned().unwrap_or(Value::Null);
-        let src_name = t.get("name").and_then(Value::as_str).unwrap_or("工作流模板");
+        let src_name = t
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("工作流模板");
         let mut spec_val = t.get("publishedSpec").cloned().unwrap_or(Value::Null);
         let mut layout_val = t.get("layout").cloned().unwrap_or(Value::Null);
 
         if let Some(v) = version {
-            let vv = self.get_template_version(&id_c, v).await?.ok_or_else(|| RpcError::not_found(format!("模板版本 v{} 不存在", v)))?;
+            let vv = self
+                .get_template_version(&id_c, v)
+                .await?
+                .ok_or_else(|| RpcError::not_found(format!("模板版本 v{} 不存在", v)))?;
             spec_val = vv.get("spec").cloned().unwrap_or(Value::Null);
             layout_val = vv.get("layout").cloned().unwrap_or(Value::Null);
         } else if spec_val.is_null() {
@@ -698,22 +880,44 @@ impl Store {
                 layout_val = d.get("layout").cloned().unwrap_or(Value::Null);
             }
         }
-        let spec: WorkflowSpec = serde_json::from_value(spec_val).map_err(|e| RpcError::internal(format!("源模板 spec 解析失败: {}", e)))?;
+        let spec: WorkflowSpec = serde_json::from_value(spec_val)
+            .map_err(|e| RpcError::internal(format!("源模板 spec 解析失败: {}", e)))?;
         let layout: Value = layout_val;
-        let new_name = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{} 副本", src_name));
-        let tags: Vec<String> = t.get("tags").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let new_name = name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("{} 副本", src_name));
+        let tags: Vec<String> = t
+            .get("tags")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
         self.create_template(TemplateInput {
             name: Some(new_name),
-            description: t.get("description").and_then(Value::as_str).map(|s| format!("{}（另存自 {}）", s, id_c)).map(|s| truncate_chars(&s, 1900).to_string()),
-            category: t.get("category").and_then(Value::as_str).map(|s| s.to_string()),
+            description: t
+                .get("description")
+                .and_then(Value::as_str)
+                .map(|s| format!("{}（另存自 {}）", s, id_c))
+                .map(|s| truncate_chars(&s, 1900).to_string()),
+            category: t
+                .get("category")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string()),
             tags: Some(tags),
-            spec: Some(spec), layout: Some(layout), publish: Some(true),
+            spec: Some(spec),
+            layout: Some(layout),
+            publish: Some(true),
             note: Some(format!("另存自模板 {}", id_c)),
             ..Default::default()
-        }).await
+        })
+        .await
     }
 
-    pub async fn resolve_workflow_template_spec(&self, template_id: &str, version: Option<i64>) -> RpcResult<(WorkflowSpec, i64)> {
+    pub async fn resolve_workflow_template_spec(
+        &self,
+        template_id: &str,
+        version: Option<i64>,
+    ) -> RpcResult<(WorkflowSpec, i64)> {
         let tid = template_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<(WorkflowSpec, i64)> {
             let row: Option<(i64, Option<String>, Option<String>, String)> = conn.query_row(
@@ -750,7 +954,13 @@ impl Store {
         }).await;
     }
 
-    pub async fn record_initial_workflow_graph_version(&self, task_id: &str, spec: &WorkflowSpec, actor: &str, reason: &str) -> RpcResult<()> {
+    pub async fn record_initial_workflow_graph_version(
+        &self,
+        task_id: &str,
+        spec: &WorkflowSpec,
+        actor: &str,
+        reason: &str,
+    ) -> RpcResult<()> {
         let tid = task_id.to_string();
         let sj = serde_json::to_string(spec).map_err(RpcError::internal)?;
         let actor_s = truncate_chars(actor, 120).to_string();
@@ -790,7 +1000,11 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn get_workflow_graph_version_entry(&self, task_id: &str, graph_version: i64) -> RpcResult<Option<Value>> {
+    pub async fn get_workflow_graph_version_entry(
+        &self,
+        task_id: &str,
+        graph_version: i64,
+    ) -> RpcResult<Option<Value>> {
         let tid = task_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<Option<Value>> {
             let row: Option<(i64, String, String, String, i64)> = conn.query_row(
@@ -819,22 +1033,34 @@ mod tests {
             assert!(ids.insert(s.id), "unique seed id {}", s.id);
             assert!(validate_dag(&s.spec).is_ok(), "seed {} dag invalid", s.id);
             let pre = preflight_template_errors(&s.spec);
-            assert!(pre.is_ok(), "seed {} preflight failed: {:?}", s.id, pre.err());
+            assert!(
+                pre.is_ok(),
+                "seed {} preflight failed: {:?}",
+                s.id,
+                pre.err()
+            );
         }
     }
 
     #[test]
     fn complete_layout_preserves_user_pos_fills_missing_and_drops_stale() {
-        let spec = build_spec("T", 2, vec![
-            json!({ "id": "a", "title": "A", "kind": "command", "command": "true" }),
-            json!({ "id": "b", "title": "B", "kind": "command", "command": "true", "dependsOn": ["a"] }),
-            json!({ "id": "c", "title": "C", "kind": "command", "command": "true", "dependsOn": ["b"] }),
-        ]);
+        let spec = build_spec(
+            "T",
+            2,
+            vec![
+                json!({ "id": "a", "title": "A", "kind": "command", "command": "true" }),
+                json!({ "id": "b", "title": "B", "kind": "command", "command": "true", "dependsOn": ["a"] }),
+                json!({ "id": "c", "title": "C", "kind": "command", "command": "true", "dependsOn": ["b"] }),
+            ],
+        );
         let input = json!({ "nodes": { "a": { "x": 500.0, "y": 600.0 }, "stale": { "x": 1, "y": 2 } }, "zoom": 99.0 });
         let out = complete_layout(Some(&input), &spec);
         assert_eq!(out["nodes"]["a"]["x"], 500.0);
         assert_eq!(out["nodes"]["a"]["y"], 600.0);
-        assert!(out["nodes"].get("stale").is_none(), "stale node layout key must be dropped");
+        assert!(
+            out["nodes"].get("stale").is_none(),
+            "stale node layout key must be dropped"
+        );
         assert!(out["nodes"].get("b").is_some() && out["nodes"].get("c").is_some());
         assert_eq!(out["zoom"], 2.0, "zoom clamped to upper bound 2.0");
     }
