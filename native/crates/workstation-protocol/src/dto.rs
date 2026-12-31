@@ -268,3 +268,62 @@ pub struct WorkflowDiffRequest {
     #[serde(default)]
     pub target_graph_version: Option<i64>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ValidationIssue {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowStats {
+    pub node_count: usize,
+    pub edge_count: usize,
+    pub layer_count: usize,
+    pub critical_path_length: usize,
+    pub components: usize,
+    pub max_parallel: usize,
+    pub estimated_timeout_sec: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowValidation {
+    pub ok: bool,
+    pub errors: Vec<ValidationIssue>,
+    pub warnings: Vec<ValidationIssue>,
+    pub hints: Vec<ValidationIssue>,
+    pub stats: WorkflowStats,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GateChoice {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointRecord {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub run_id: String,
+    #[serde(default)]
+    pub attempt: i64,
+    #[serde(default)]
+    pub tree_oid: String,
+    #[serde(default)]
+    pub tree_hash: String,
+    #[serde(default)]
+    pub ref_name: String,
+    #[serde(default)]
+    pub created_at: i64,
+}
