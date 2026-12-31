@@ -211,6 +211,9 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
     }
 
     let supervisor = Arc::new(Supervisor::new(config.home.clone(), config.omp_bin.clone()));
+    for tid in store.list_local_trusted_task_ids().await {
+        supervisor.authorize_local_task(&tid);
+    }
     let gitlab = GitlabClient::from_env().with_runtime(store.clone(), config.home.clone());
     let auth = crate::auth::AuthManager::load_or_init(store.clone(), &config.home);
     let (shutdown_tx, _) = watch::channel(false);
@@ -582,7 +585,7 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
 
         "workstation.launch" => {
             need_scope(auth, "task:submit")?;
-            handle_workstation_launch(state, &params).await
+            handle_workstation_launch(state, &params, auth).await
         }
 
         "workstation.overview" => {
@@ -716,9 +719,10 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "thread.switchDriver" => {
             need_scope(auth, "local:control")?;
             let target = params.get("targetDriverKind").or_else(|| params.get("targetDriver")).and_then(Value::as_str).ok_or_else(|| RpcError::invalid("targetDriverKind required"))?;
-            let task = resolve_task_for_context(state, &params).await?;
             let cmd = params.get("driverCommand").and_then(Value::as_str).map(|s| s.to_string());
-            state.supervisor.switch_driver(state, &task.id, target, cmd).await
+            reject_remote_driver_overrides(auth, Some(target), cmd.as_deref())?;
+            let task = resolve_task_for_context(state, &params).await?;
+            state.supervisor.switch_driver(state, &task.id, target, cmd, auth.full).await
         }
 
         "context.events" | "events.history" => {
@@ -844,8 +848,14 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             need_scope(auth, "task:submit")?;
             let tid = params.get("taskId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid("taskId required"))?;
             let t = state.store.get_task(tid).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
+            check_remote_verify_commands(auth, &t.verify_commands, &t.effective_cwd, &t.autonomy_profile)?;
+            let policy_profile = if auth.full {
+                state.supervisor.effective_verify_policy_profile(&t.id, &t.autonomy_profile)
+            } else {
+                &t.autonomy_profile
+            };
             let snap = crate::verify::snapshot_protected(Path::new(&t.effective_cwd), &t.protected_paths);
-            let res = crate::verify::execute_verification(&t.verify_commands, Path::new(&t.effective_cwd), &snap, crate::verify::VERIFY_TIMEOUT_MS).await;
+            let res = crate::verify::execute_verification_with_policy(&t.verify_commands, Path::new(&t.effective_cwd), &snap, crate::verify::VERIFY_TIMEOUT_MS, None, policy_profile).await;
             Ok(json!({ "status": res.status, "summary": res.summary, "treeHash": res.tree_hash, "signatureHash": res.signature_hash, "protectedViolations": res.protected_violations }))
         }
 
@@ -940,6 +950,7 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
                 task_rec = state.store.get_task(tid).await?.or(None);
                 if task_rec.is_none() { return Err(RpcError::not_found("task not found")); }
             }
+            let inline_spec = params.get("spec").is_some();
             let m_spec: crate::mobile::MobileVerifySpec = if let Some(sv) = params.get("spec") {
                 serde_json::from_value(sv.clone()).map_err(|e| RpcError::invalid(format!("invalid mobile spec: {}", e)))?
             } else if let Some(tid) = &tid_opt {
@@ -948,6 +959,17 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             } else { return Err(RpcError::invalid("either taskId or spec is required")); };
             let cwd_str = params.get("cwd").and_then(Value::as_str).map(|s| s.to_string())
                 .or_else(|| task_rec.as_ref().map(|t| t.effective_cwd.clone())).unwrap_or_else(|| ".".into());
+            let task_profile = task_rec.as_ref().map(|t| t.autonomy_profile.as_str()).unwrap_or("A2");
+            if inline_spec {
+                reject_remote_mobile_build_override(auth, &m_spec)?;
+            } else if let Some(bc) = m_spec.build_command.as_deref().filter(|s| !s.trim().is_empty()) {
+                check_remote_verify_commands(auth, &[bc.to_string()], &cwd_str, task_profile)?;
+            }
+            let policy_profile = if auth.full && crate::policy::autonomy_rank(task_profile) < 3 {
+                "A3".to_string()
+            } else {
+                task_profile.to_string()
+            };
             let run_task_id = tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
             let st_c = state.store.clone();
             let tools = crate::mobile::MobileToolBins::from(&state.config);
@@ -955,12 +977,12 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
             if params.get("background").and_then(Value::as_bool).unwrap_or(true) {
                 let bg_tid = run_task_id.clone();
                 tokio::spawn(async move {
-                    let r = crate::mobile::run_mobile_verify(&st_c, &bg_tid, &cwd_p, &m_spec, &tools).await;
+                    let r = crate::mobile::run_mobile_verify_with_policy(&st_c, &bg_tid, &cwd_p, &m_spec, &tools, &policy_profile).await;
                     st_c.record_mobile_adhoc_done(&bg_tid, r.passed).await.ok();
                 });
                 Ok(json!({ "started": true, "taskId": run_task_id }))
             } else {
-                let r = crate::mobile::run_mobile_verify(&st_c, &run_task_id, &cwd_p, &m_spec, &tools).await;
+                let r = crate::mobile::run_mobile_verify_with_policy(&st_c, &run_task_id, &cwd_p, &m_spec, &tools, &policy_profile).await;
                 Ok(crate::mobile::to_value(&r))
             }
         }
@@ -1023,6 +1045,7 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "workflow.mutate" => {
             need_scope(auth, "task:submit")?;
             let req: workstation_protocol::WorkflowMutateRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("workflow.mutate ops 参数格式错误: {}", e)))?;
+            reject_remote_workflow_mutate_overrides(auth, &req)?;
             state.supervisor.mutate_workflow_request(state, req).await
         }
 
@@ -1042,12 +1065,14 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "workflow.createTemplate" => {
             need_scope(auth, "task:submit")?;
             let input: workstation_protocol::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("createTemplate 参数格式错误: {}", e)))?;
+            if let Some(sp) = input.spec.as_ref() { reject_remote_workflow_spec_overrides(auth, sp)?; }
             crate::app_runtime::template_app_service(state).create_template(input).await.map_err(RpcError::from)
         }
 
         "workflow.saveDraft" => {
             need_scope(auth, "task:submit")?;
             let input: workstation_protocol::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("saveDraft 参数格式错误: {}", e)))?;
+            if let Some(sp) = input.spec.as_ref() { reject_remote_workflow_spec_overrides(auth, sp)?; }
             let actor = workstation_application::ActorContext::from_actor_id(params.get("actor").and_then(Value::as_str).unwrap_or("local-user"));
             crate::app_runtime::template_app_service(state).save_draft(input, &actor).await.map_err(RpcError::from)
         }
@@ -1055,6 +1080,7 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "workflow.publishTemplate" => {
             need_scope(auth, "task:submit")?;
             let input: workstation_protocol::TemplateInput = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("publishTemplate 参数格式错误: {}", e)))?;
+            if let Some(sp) = input.spec.as_ref() { reject_remote_workflow_spec_overrides(auth, sp)?; }
             let actor = workstation_application::ActorContext::from_actor_id(params.get("actor").and_then(Value::as_str).unwrap_or("local-user"));
             crate::app_runtime::template_app_service(state).publish_template(input, &actor).await.map_err(RpcError::from)
         }
@@ -1167,6 +1193,7 @@ pub async fn invoke_method(state: &Arc<AppState>, method: &str, params: Value, a
         "workflow.applySpec" => {
             need_scope(auth, "task:submit")?;
             let cmd: workstation_protocol::ApplyGraphRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("applySpec 参数格式错误: {}", e)))?;
+            reject_remote_workflow_spec_overrides(auth, &cmd.spec)?;
             state.supervisor.apply_workflow_request(state, cmd).await
         }
 
@@ -1430,12 +1457,186 @@ fn is_allowed_setting_key(k: &str) -> bool {
     matches!(k, "gitlab.baseUrl" | "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel")
 }
 
-async fn handle_workstation_launch(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+fn reject_remote_driver_overrides(
+    auth: &ConnAuth,
+    driver_kind: Option<&str>,
+    driver_command: Option<&str>,
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    if driver_command.map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        return Err(RpcError::forbidden(
+            "custom driverCommand is not allowed on remote sessions (requires local UDS auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    if let Some(dk) = driver_kind.map(str::trim).filter(|s| !s.is_empty()) {
+        if !drivers::is_allowlisted_driver_kind(dk) {
+            return Err(RpcError::forbidden(format!(
+                "custom driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
+                dk
+            ))
+            .with_reason("local_only"));
+        }
+    }
+    Ok(())
+}
+
+fn reject_remote_mobile_build_override(
+    auth: &ConnAuth,
+    spec: &crate::mobile::MobileVerifySpec,
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    if spec.build_command.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        return Err(RpcError::forbidden(
+            "custom mobile.buildCommand is not allowed on remote sessions (requires local UDS auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    Ok(())
+}
+
+fn reject_remote_workflow_node_overrides(
+    auth: &ConnAuth,
+    node: &workstation_domain::WorkflowNodeSpec,
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    if let Some(dk) = node.driver_kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !drivers::is_allowlisted_driver_kind(dk) {
+            return Err(RpcError::forbidden(format!(
+                "custom workflow node driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
+                dk
+            ))
+            .with_reason("local_only"));
+        }
+    }
+    if node.command.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        return Err(RpcError::forbidden(
+            "custom workflow command node overrides are not allowed on remote sessions (requires local UDS auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    if !node.verify_commands.is_empty() {
+        return Err(RpcError::forbidden(
+            "custom workflow node verifyCommands are not allowed on remote sessions (requires local UDS auth.full)",
+        )
+        .with_reason("local_only"));
+    }
+    if let Some(ms) = node.mobile.as_ref() {
+        reject_remote_mobile_build_override(auth, ms)?;
+    }
+    Ok(())
+}
+
+fn reject_remote_workflow_spec_overrides(
+    auth: &ConnAuth,
+    spec: &crate::workflow::WorkflowSpec,
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    for node in &spec.nodes {
+        reject_remote_workflow_node_overrides(auth, node)?;
+    }
+    Ok(())
+}
+
+fn reject_remote_workflow_mutate_overrides(
+    auth: &ConnAuth,
+    req: &workstation_protocol::WorkflowMutateRequest,
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    for op in &req.ops {
+        match op {
+            workstation_domain::GraphOp::AddNode { node, .. } => {
+                reject_remote_workflow_node_overrides(auth, node)?;
+            }
+            workstation_domain::GraphOp::UpdateNode { patch, .. } => {
+                if patch.get("command").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false) {
+                    return Err(RpcError::forbidden(
+                        "custom workflow command node overrides are not allowed on remote sessions (requires local UDS auth.full)",
+                    )
+                    .with_reason("local_only"));
+                }
+                if patch.get("verifyCommands").and_then(Value::as_array).map(|a| !a.is_empty()).unwrap_or(false) {
+                    return Err(RpcError::forbidden(
+                        "custom workflow node verifyCommands are not allowed on remote sessions (requires local UDS auth.full)",
+                    )
+                    .with_reason("local_only"));
+                }
+                if let Some(dk) = patch.get("driverKind").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    if !drivers::is_allowlisted_driver_kind(dk) {
+                        return Err(RpcError::forbidden(format!(
+                            "custom workflow node driverKind '{}' is not allowed on remote sessions (requires local UDS auth.full)",
+                            dk
+                        ))
+                        .with_reason("local_only"));
+                    }
+                }
+                if patch
+                    .get("mobile")
+                    .and_then(|m| m.get("buildCommand").or_else(|| m.get("build_command")))
+                    .and_then(Value::as_str)
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+                {
+                    return Err(RpcError::forbidden(
+                        "custom mobile.buildCommand is not allowed on remote sessions (requires local UDS auth.full)",
+                    )
+                    .with_reason("local_only"));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_remote_verify_commands(
+    auth: &ConnAuth,
+    commands: &[String],
+    cwd: &str,
+    autonomy_profile: &str,
+) -> RpcResult<()> {
+    if auth.full {
+        return Ok(());
+    }
+    for cmd in commands {
+        let (decision, analysis) = crate::policy::evaluate_shell_with_analysis(cmd, cwd, autonomy_profile);
+        if !decision.allowed_without_gate || !analysis.parse_ok {
+            return Err(RpcError::forbidden(format!(
+                "command '{}' blocked by shell policy on remote session (risk={}): {}",
+                cmd, decision.risk_class, decision.reason
+            ))
+            .with_reason("command_policy_denied"));
+        }
+    }
+    Ok(())
+}
+
+async fn handle_workstation_launch(state: &Arc<AppState>, params: &Value, auth: &ConnAuth) -> RpcResult<Value> {
             let mut req: LaunchRequest = serde_json::from_value(params.clone()).map_err(|e| RpcError::invalid(format!("invalid launch params: {}", e)))?;
             if req.goal.trim().is_empty() { return Err(RpcError::invalid("goal must not be empty")); }
             let mode = req.mode.clone().unwrap_or_else(|| "autonomy".into());
             if !matches!(mode.as_str(), "autonomy" | "workflow" | "session") {
                 return Err(RpcError::invalid(format!("unknown launch mode '{}'", mode)));
+            }
+            reject_remote_driver_overrides(auth, req.driver_kind.as_deref(), req.driver_command.as_deref())?;
+            if !auth.full && !req.verify_commands.is_empty() {
+                return Err(RpcError::forbidden(
+                    "custom verifyCommands are not allowed on remote sessions (requires local UDS auth.full)",
+                )
+                .with_reason("local_only"));
+            }
+            if let Some(ms) = &req.mobile {
+                reject_remote_mobile_build_override(auth, ms)?;
             }
             if req.isolation_mode.is_none() { req.isolation_mode = Some("auto".into()); }
             if req.autonomy_profile.is_none() { req.autonomy_profile = Some("A2".into()); }
@@ -1469,6 +1670,9 @@ async fn handle_workstation_launch(state: &Arc<AppState>, params: &Value) -> Rpc
                 } else {
                     crate::workflow::builtin_workflow_with_verify(&req.goal, req.mobile.clone(), &req.verify_commands)
                 };
+                if req.workflow_spec.is_some() {
+                    reject_remote_workflow_spec_overrides(auth, &ws)?;
+                }
                 ws.graph_version = 1;
                 if let Err(e) = crate::workflow::validate_dag(&ws) { return Err(RpcError::invalid(e)); }
                 req.workflow_spec = Some(serde_json::to_value(&ws).unwrap_or(Value::Null));
@@ -1524,9 +1728,14 @@ async fn handle_workstation_launch(state: &Arc<AppState>, params: &Value) -> Rpc
                     state.store.touch_template_used(tid).await;
                 }
             }
-            if let Some(cmd) = &req.driver_command {
-                let key = if task.driver_kind.starts_with("acp") { format!("__task_acp:{}", task.id) } else { format!("__task_driver:{}", task.id) };
-                state.supervisor.driver_env_extra.lock().unwrap().insert(key, cmd.clone());
+            let origin = if auth.full { "local" } else { "remote" };
+            state.store.meta_set(&format!("task_origin:{}", task.id), origin).await.ok();
+            if auth.full {
+                state.supervisor.authorize_local_task(&task.id);
+                if let Some(cmd) = &req.driver_command {
+                    let key = if task.driver_kind.starts_with("acp") { format!("__task_acp:{}", task.id) } else { format!("__task_driver:{}", task.id) };
+                    state.supervisor.driver_env_extra.lock().unwrap().insert(key, cmd.clone());
+                }
             }
             if mode != "session" {
                 // Seed plan work units from acceptance criteria criteria items

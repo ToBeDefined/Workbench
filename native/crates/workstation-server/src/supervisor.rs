@@ -46,6 +46,7 @@ pub struct Supervisor {
     pub home: PathBuf,
     pub default_omp_bin: Option<String>,
     pub driver_env_extra: std::sync::Mutex<HashMap<String, String>>,
+    pub local_trusted_tasks: std::sync::Mutex<std::collections::HashSet<String>>,
     pub gate_timeout_ms: u64,
 }
 
@@ -58,7 +59,24 @@ impl Supervisor {
             home,
             default_omp_bin,
             driver_env_extra: std::sync::Mutex::new(HashMap::new()),
+            local_trusted_tasks: std::sync::Mutex::new(std::collections::HashSet::new()),
             gate_timeout_ms: 15 * 60_000,
+        }
+    }
+
+    pub fn authorize_local_task(&self, task_id: &str) {
+        self.local_trusted_tasks.lock().unwrap().insert(task_id.to_string());
+    }
+
+    pub fn is_local_trusted(&self, task_id: &str) -> bool {
+        self.local_trusted_tasks.lock().unwrap().contains(task_id)
+    }
+
+    pub fn effective_verify_policy_profile<'a>(&self, task_id: &str, task_profile: &'a str) -> &'a str {
+        if self.is_local_trusted(task_id) && policy::autonomy_rank(task_profile) < 3 {
+            "A3"
+        } else {
+            task_profile
         }
     }
 
@@ -131,15 +149,30 @@ impl Supervisor {
         drop(slot);
 
         let resume_id = if task.thread_id.is_some() && task.attempt == 0 { None } else { task.thread_id.clone() };
-        let task_cmd_override: Option<String> = self.driver_env_extra.lock().unwrap().get(&format!("__task_driver:{}", task.id)).cloned();
+        let allow_custom = self.is_local_trusted(&task.id);
+        if !allow_custom && !drivers::is_allowlisted_driver_kind(&task.driver_kind) {
+            return Err(RpcError::forbidden(format!(
+                "driverKind '{}' is not permitted for non-local tasks (requires auth.full)",
+                task.driver_kind
+            ))
+            .with_reason("driver_kind_not_allowed"));
+        }
+        let task_cmd_override: Option<String> = if allow_custom {
+            self.driver_env_extra.lock().unwrap().get(&format!("__task_driver:{}", task.id)).cloned()
+        } else {
+            None
+        };
         let driver_cmd = if task.driver_kind == "omp-rpc" && task_cmd_override.is_some() {
             task_cmd_override.clone()
         } else if task.driver_kind.starts_with("acp") {
-            let task_acp = self.driver_env_extra.lock().unwrap().get(&format!("__task_acp:{}", task.id)).cloned();
-            let global_acp = self.driver_env_extra.lock().unwrap().get("__acp_command").cloned();
-            let suffix = task.driver_kind.strip_prefix("acp:").map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty() && s != "acp" && s != "acp-v1");
-            task_acp.or(suffix).or(global_acp).or_else(|| Some("claude-code-acp".into()))
+            if allow_custom {
+                let task_acp = self.driver_env_extra.lock().unwrap().get(&format!("__task_acp:{}", task.id)).cloned();
+                let suffix = task.driver_kind.strip_prefix("acp:").map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty() && s != "acp" && s != "acp-v1");
+                task_acp.or(suffix).or_else(|| Some("claude-code-acp".into()))
+            } else {
+                Some("claude-code-acp".into())
+            }
         } else {
             self.default_omp_bin.clone()
         };
@@ -158,6 +191,8 @@ impl Supervisor {
             max_time: None,
             driver_command: driver_cmd,
             env_extra,
+            allow_custom_binary: allow_custom,
+            server_default_omp: self.default_omp_bin.clone(),
         };
         drivers::spawn_driver(&spec, &self.home).await
     }
@@ -422,8 +457,9 @@ impl Supervisor {
                 state.store.upsert_hypothesis(&task_id, &hyp_id, &format!("第 {} 轮实现方案可满足目标并通过独立验收", attempt), "proposed", &truncate_chars(&pump_res.last_text, 600)).await.ok();
 
                 let cmds = self.store_task(&state.store, &task_id).await.map(|t| t.verify_commands).unwrap_or_else(|_| task.verify_commands.clone());
+                let verify_profile = self.effective_verify_policy_profile(&task_id, &task.autonomy_profile);
 
-                let mut ver = verify::execute_verification_with_cancel(&cmds, std::path::Path::new(&eff_cwd), &prot_snap, verify::VERIFY_TIMEOUT_MS, Some(rt.cancel_signal.clone())).await;
+                let mut ver = verify::execute_verification_with_policy(&cmds, std::path::Path::new(&eff_cwd), &prot_snap, verify::VERIFY_TIMEOUT_MS, Some(rt.cancel_signal.clone()), verify_profile).await;
                 if rt.flags.cancel_requested.load(Ordering::SeqCst) || ver.status == "cancelled" {
                     handle.close();
                     state.store.finish_run(&run_id, "cancelled", None, "cancelled during verification", &base_tree, "", Some("cancelled"), 0.0).await.ok();
@@ -1308,19 +1344,43 @@ impl Supervisor {
         }
     }
 
-    pub async fn switch_driver(self: &Arc<Self>, state: &Arc<AppState>, task_id: &str, target_driver_kind: &str, driver_command: Option<String>) -> RpcResult<Value> {
+    pub async fn switch_driver(self: &Arc<Self>, state: &Arc<AppState>, task_id: &str, target_driver_kind: &str, driver_command: Option<String>, allow_custom_override: bool) -> RpcResult<Value> {
+        if !allow_custom_override {
+            if driver_command.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+                return Err(RpcError::forbidden("custom driverCommand requires local UDS (auth.full)").with_reason("local_only"));
+            }
+            if !drivers::is_allowlisted_driver_kind(target_driver_kind) {
+                return Err(RpcError::forbidden(format!(
+                    "custom driverKind '{}' requires local UDS (auth.full)",
+                    target_driver_kind
+                ))
+                .with_reason("local_only"));
+            }
+        }
         let task = state.store.get_task(task_id).await?.ok_or_else(|| RpcError::not_found("task not found"))?;
         let is_acp = target_driver_kind.starts_with("acp");
 
         let resolved_cmd: Option<String> = if is_acp {
-            driver_command.clone().or_else(|| self.driver_env_extra.lock().unwrap().get(&format!("__task_acp:{}", task_id)).cloned())
-                .or_else(|| self.driver_env_extra.lock().unwrap().get("__acp_command").cloned())
-                .or_else(|| target_driver_kind.strip_prefix("acp:").map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s != "acp" && s != "acp-v1"))
-                .or_else(|| Some("claude-code-acp".into()))
-        } else {
+            if allow_custom_override {
+                driver_command.clone().or_else(|| self.driver_env_extra.lock().unwrap().get(&format!("__task_acp:{}", task_id)).cloned())
+                    .or_else(|| target_driver_kind.strip_prefix("acp:").map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s != "acp" && s != "acp-v1"))
+                    .or_else(|| Some("claude-code-acp".into()))
+            } else {
+                Some("claude-code-acp".into())
+            }
+        } else if allow_custom_override {
             driver_command.clone().or_else(|| self.driver_env_extra.lock().unwrap().get(&format!("__task_driver:{}", task_id)).cloned())
                 .or_else(|| self.default_omp_bin.clone())
+        } else {
+            self.default_omp_bin.clone()
         };
+
+        drivers::validate_driver_binary(
+            target_driver_kind,
+            resolved_cmd.as_deref(),
+            self.default_omp_bin.as_deref(),
+            allow_custom_override,
+        )?;
 
         if let Some(c) = &resolved_cmd {
             let exe = first_command_token(c);
@@ -1351,13 +1411,18 @@ impl Supervisor {
         state.store.save_capsule(task_id, &task.driver_kind, target_driver_kind, &cap.summary_markdown, cap.estimated_tokens, cap.omitted_count, &cap.capsule).await.ok();
         state.store.add_decision(task_id, &format!("跨 Harness 切换到 {}", target_driver_kind), &format!("上下文胶囊估算 {} tokens，省略 {} 条历史事件", cap.estimated_tokens, cap.omitted_count)).await.ok();
 
-        if let Some(cmd) = &driver_command {
-            let key = if is_acp { format!("__task_acp:{}", task_id) } else { format!("__task_driver:{}", task_id) };
-            self.driver_env_extra.lock().unwrap().insert(key, cmd.clone());
+        if allow_custom_override {
+            self.authorize_local_task(task_id);
+            if let Some(cmd) = &driver_command {
+                let key = if is_acp { format!("__task_acp:{}", task_id) } else { format!("__task_driver:{}", task_id) };
+                self.driver_env_extra.lock().unwrap().insert(key, cmd.clone());
+            }
         }
 
         let new_driver_kind = if is_acp {
-            if target_driver_kind == "acp" || target_driver_kind == "acp-v1" {
+            if !allow_custom_override {
+                "acp-v1".into()
+            } else if target_driver_kind == "acp" || target_driver_kind == "acp-v1" {
                 format!("acp:{}", resolved_cmd.clone().unwrap_or_else(|| "claude-code-acp".into()))
             } else {
                 target_driver_kind.to_string()

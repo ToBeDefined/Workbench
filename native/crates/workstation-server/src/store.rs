@@ -1294,6 +1294,14 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
+    pub async fn list_local_trusted_task_ids(&self) -> Vec<String> {
+        self.db.run(|conn| -> anyhow::Result<Vec<String>> {
+            let mut st = conn.prepare("SELECT substr(key, 13) FROM meta WHERE key LIKE 'task_origin:%' AND value = 'local'")?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        }).await.unwrap_or_default()
+    }
+
     pub fn artifacts_dir(&self) -> PathBuf {
         self.db.path().parent().map(|p| p.join("artifacts")).unwrap_or_else(|| PathBuf::from("/tmp/workstation-artifacts"))
     }
