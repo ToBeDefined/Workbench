@@ -15,6 +15,31 @@ local VALID_TABS = {
 	mr = true,
 }
 
+local TAB_CAPABILITIES = {
+	mr = "gitops",
+}
+
+M.DEFAULT_DRIVERS = {
+	{
+		id = "omp-rpc",
+		label = "omp RPC",
+		aliases = {},
+		available = true,
+		capabilities = { "streaming", "steer", "workflow" },
+		supportsCustomCommand = true,
+		isFallback = true,
+	},
+	{
+		id = "acp",
+		label = "ACP Agent",
+		aliases = { "acp-v1" },
+		available = true,
+		capabilities = { "stdio" },
+		supportsCustomCommand = true,
+		isFallback = true,
+	},
+}
+
 local function shallowCopy(t)
 	local out = {}
 	if type(t) == "table" then
@@ -122,6 +147,10 @@ function M.init(opts)
 		pendingGateIds = {},
 		gateNotes = {},
 		viewMode = tostring(o.viewMode or "default"),
+		capabilities = if type(o.capabilities) == "table" then normalizeList(o.capabilities) else {},
+		availableDrivers = if type(o.availableDrivers) == "table" then normalizeList(o.availableDrivers) else {},
+		capabilitiesLoaded = o.capabilitiesLoaded == true,
+		capabilityManifest = if type(o.capabilityManifest) == "table" then shallowCopy(o.capabilityManifest) else nil,
 	}
 end
 
@@ -206,6 +235,19 @@ function M.applySnapshot(state, snapshot)
 		nextState.gateNotes = notes
 	else
 		nextState.gateNotes = shallowCopy(state.gateNotes)
+	end
+
+	if snapshot.capabilities ~= nil then
+		nextState.capabilities = normalizeList(snapshot.capabilities)
+	end
+	if snapshot.availableDrivers ~= nil then
+		nextState.availableDrivers = normalizeList(snapshot.availableDrivers)
+	end
+	if snapshot.capabilitiesLoaded ~= nil then
+		nextState.capabilitiesLoaded = snapshot.capabilitiesLoaded == true
+	end
+	if type(snapshot.capabilityManifest) == "table" then
+		nextState.capabilityManifest = shallowCopy(snapshot.capabilityManifest)
 	end
 
 	local tab = tostring(state.activeTab or state.selectedTab or "overview")
@@ -301,6 +343,30 @@ function M.applyEvent(state, actionEvent)
 		local nextState = shallowCopy(state)
 		nextState.offline = false
 		nextState.bridgeConnected = true
+		return nextState
+	end
+
+	if kind == "capabilities_loaded" then
+		local nextState = shallowCopy(state)
+		local manifest = if type(actionEvent.manifest) == "table" then actionEvent.manifest elseif type(actionEvent.capabilityManifest) == "table" then actionEvent.capabilityManifest else nil
+		local rawCaps = actionEvent.capabilities or (manifest and manifest.capabilities)
+		local rawDrivers = actionEvent.availableDrivers or actionEvent.drivers or (manifest and manifest.drivers)
+		if type(rawCaps) == "table" then
+			nextState.capabilities = normalizeList(rawCaps)
+			nextState.capabilitiesLoaded = true
+		end
+		if type(rawDrivers) == "table" then
+			nextState.availableDrivers = normalizeList(rawDrivers)
+		end
+		if manifest ~= nil then
+			nextState.capabilityManifest = shallowCopy(manifest)
+		end
+		return nextState
+	end
+
+	if kind == "capabilities_reset" then
+		local nextState = shallowCopy(state)
+		nextState.capabilitiesLoaded = false
 		return nextState
 	end
 
@@ -465,6 +531,10 @@ function M.decodeIntent(key, evName, value)
 	if key == "launch-driver" and name == "input" then
 		return { kind = "launch_field", field = "driverKind", value = v }
 	end
+	local drvOpt = string.match(key, "^launch%-driver%-opt:(.+)$")
+	if drvOpt and drvOpt ~= "" and name == "click" then
+		return { kind = "launch_choice", field = "driverKind", value = drvOpt }
+	end
 	if key == "launch-verify" and name == "input" then
 		return { kind = "launch_field", field = "verifyText", value = v }
 	end
@@ -566,6 +636,153 @@ function M.decodeIntent(key, evName, value)
 	end
 
 	return nil
+end
+
+function M.hasCapability(stateOrModel, capabilityId): boolean
+	if type(capabilityId) ~= "string" or capabilityId == "" then
+		return true
+	end
+	if type(stateOrModel) ~= "table" then
+		return true
+	end
+	if stateOrModel.offline == true or stateOrModel.bridgeConnected == false then
+		return true
+	end
+	if stateOrModel.capabilitiesLoaded ~= true then
+		return true
+	end
+	local caps = stateOrModel.capabilities
+	if type(caps) ~= "table" then
+		return false
+	end
+	if caps[capabilityId] == true then
+		return true
+	end
+	for _, cap in caps do
+		if type(cap) == "string" and cap == capabilityId then
+			return true
+		elseif type(cap) == "table" and tostring(cap.id or "") == capabilityId then
+			return true
+		end
+	end
+	return false
+end
+
+function M.supportsMethod(stateOrModel, methodName): boolean
+	if type(methodName) ~= "string" or methodName == "" then
+		return true
+	end
+	if type(stateOrModel) ~= "table" then
+		return true
+	end
+	if stateOrModel.offline == true or stateOrModel.bridgeConnected == false then
+		return true
+	end
+	if stateOrModel.capabilitiesLoaded ~= true then
+		return true
+	end
+	local caps = stateOrModel.capabilities
+	if type(caps) ~= "table" then
+		return false
+	end
+	for _, cap in caps do
+		if type(cap) == "table" and type(cap.methods) == "table" then
+			for _, mName in cap.methods do
+				if tostring(mName) == methodName then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+function M.resolveDrivers(stateOrModel): { { [string]: any } }
+	local source = nil
+	if type(stateOrModel) == "table" then
+		if type(stateOrModel.availableDrivers) == "table" and #stateOrModel.availableDrivers > 0 then
+			source = stateOrModel.availableDrivers
+		elseif type(stateOrModel.capabilityManifest) == "table"
+			and type(stateOrModel.capabilityManifest.drivers) == "table"
+			and #stateOrModel.capabilityManifest.drivers > 0
+		then
+			source = stateOrModel.capabilityManifest.drivers
+		end
+	end
+	local list = source or M.DEFAULT_DRIVERS
+	local out = {}
+	local seen = {}
+	for _, item in list do
+		if type(item) == "table" then
+			local id = item.id or item.kind
+			if id ~= nil and tostring(id) ~= "" then
+				local idStr = tostring(id)
+				if not seen[idStr] then
+					seen[idStr] = true
+					local copy = shallowCopy(item)
+					copy.id = idStr
+					if type(copy.label) ~= "string" or copy.label == "" then
+						copy.label = idStr
+					end
+					if type(copy.aliases) ~= "table" then
+						copy.aliases = {}
+					end
+					if type(copy.capabilities) ~= "table" then
+						copy.capabilities = {}
+					end
+					copy.available = copy.available == true
+					copy.supportsCustomCommand = copy.supportsCustomCommand == true
+					table.insert(out, copy)
+				end
+			end
+		end
+	end
+	if #out == 0 then
+		for _, item in M.DEFAULT_DRIVERS do
+			table.insert(out, shallowCopy(item))
+		end
+	end
+	return out
+end
+
+function M.findDriver(stateOrModel, driverIdOrAlias): { [string]: any }?
+	if type(driverIdOrAlias) ~= "string" or driverIdOrAlias == "" then
+		return nil
+	end
+	local drivers = M.resolveDrivers(stateOrModel)
+	for _, drv in drivers do
+		if drv.id == driverIdOrAlias then
+			return drv
+		end
+		if type(drv.aliases) == "table" then
+			for _, alias in drv.aliases do
+				if tostring(alias) == driverIdOrAlias then
+					return drv
+				end
+			end
+		end
+	end
+	-- Match custom command prefixes like "acp:<cmd>"
+	local prefix = string.match(driverIdOrAlias, "^([^:]+):.+$")
+	if prefix and prefix ~= "" then
+		for _, drv in drivers do
+			if drv.supportsCustomCommand == true and drv.id == prefix then
+				return drv
+			end
+		end
+	end
+	return nil
+end
+
+function M.isTabEnabled(stateOrModel, tabId): boolean
+	if type(tabId) ~= "string" or not VALID_TABS[tabId] then
+		return false
+	end
+	local reqCap = TAB_CAPABILITIES[tabId]
+	if reqCap == nil then
+		return true
+	end
+	return M.hasCapability(stateOrModel, reqCap)
 end
 
 M.tabs = { "overview", "detail", "gates", "evidence" }

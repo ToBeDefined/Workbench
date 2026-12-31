@@ -5,11 +5,14 @@ pub mod model;
 pub mod patch;
 pub mod planner;
 pub mod task_status;
+pub mod validate;
 
 pub use error::{DomainError, DomainIssue};
 pub use graph::{
-    downstream_closure, topo_layers, valid_node_id, valid_node_kind, validate_dag,
-    validate_dag_domain,
+    DagNode, DagNodeMut, connect_nodes, connected_component_count, dedup_strings, disconnect_nodes,
+    downstream_closure, downstream_closure_nodes, leaf_ids, node_exists, norm_opt, pos_of_node,
+    reachable_upstream_from, remove_node_and_bypass, rename_node, topo_layers, topo_layers_nodes,
+    valid_node_id, valid_node_kind, validate_dag, validate_dag_domain,
 };
 pub use merge3::{
     Merge3Outcome, Merge3SpecOutcome, MergeConflict, MergeConflictKind, MergeResolution,
@@ -21,9 +24,15 @@ pub use model::{
     builtin_workflow_with_verify, default_graph_version,
 };
 pub use patch::{FieldPatch, double_option};
+pub use planner::{
+    ModifiedNodeDiff, NodePatch, WorkflowSpecDiff, changed_node_fields, diff_workflow_nodes,
+    diff_workflow_specs, exec_params_changed,
+};
 pub use task_status::{
     LifecycleIntent, NodeRunState, TaskStatus, WorkflowFacts, can_mark_workflow_done,
     derive_workflow_status,
 };
-
-pub use planner::{NodePatch, diff_workflow_specs};
+pub use validate::{
+    PreflightContext, PreflightIssue, PreflightReport, PreflightStats, preflight_validate_nodes,
+    preflight_validate_spec, resolve_cwd_lexical,
+};
