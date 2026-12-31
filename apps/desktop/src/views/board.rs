@@ -8,7 +8,6 @@ use nsh_core::prelude::*;
 pub fn board_view(st: Store) -> View {
     let st_win = st.clone();
     let st_ref = st.clone();
-    let st_new = st.clone();
     let st_bf = st.clone();
     view()
         .flex_1()
@@ -37,9 +36,6 @@ pub fn board_view(st: Store) -> View {
                         }))
                         .child(k::btn_small("刷新看板", k::BtnKind::Secondary, "btn-refresh-board", move || {
                             st_ref.refresh_overview();
-                        }))
-                        .child(k::btn("+ 派发新任务", k::BtnKind::Primary, "btn-board-new-task", move || {
-                            st_new.open_composer();
                         })),
                 ),
         )
@@ -242,21 +238,97 @@ fn attention_row(st: Store, item: ReadSignal<AttentionItem>) -> View {
 fn board_task_list(st: Store) -> View {
     let st_items = st.clone();
     let st_row = st.clone();
-    card()
-        .flex_1()
-        .h_full()
-        .child(
-            scroll()
-                .w_full()
-                .h_full()
-                .child(view().flex_col().gap(px(7.0)).p(px(12.0)).child(each(
+    let st_load = st.clone();
+    let st_err_c = st.clone();
+    let st_err_b = st.clone();
+    let st_zero_c = st.clone();
+    let st_zero_b = st.clone();
+    let st_filt_c = st.clone();
+    let st_filt_b = st.clone();
+    card().flex_1().h_full().child(
+        scroll().w_full().h_full().child(
+            view()
+                .flex_col()
+                .gap(px(7.0))
+                .p(px(12.0))
+                .child(when(
+                    move || {
+                        st_load.overview_state.get().is_loading()
+                            && st_load.overview.get().missions.is_empty()
+                    },
+                    || k::loading_state("正在加载任务列表…", "board-loading-state").into_element(),
+                ))
+                .child(when(
+                    move || {
+                        st_err_c.overview_state.get().is_error()
+                            && st_err_c.overview.get().missions.is_empty()
+                    },
+                    move || {
+                        let msg = st_err_b
+                            .overview_state
+                            .get()
+                            .error_message()
+                            .unwrap_or("加载失败")
+                            .to_string();
+                        let st_retry = st_err_b.clone();
+                        k::error_state(
+                            "无法加载任务看板",
+                            msg,
+                            "重新加载",
+                            "btn-board-retry",
+                            move || st_retry.refresh_overview(),
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(when(
+                    move || {
+                        !st_zero_c.overview_state.get().is_loading()
+                            && !st_zero_c.overview_state.get().is_error()
+                            && st_zero_c.overview.get().missions.is_empty()
+                    },
+                    move || {
+                        let st_open = st_zero_b.clone();
+                        k::empty_state_with_action(
+                            "",
+                            "暂无任务",
+                            "点击右上角「+ 新建任务」或下方按钮派发首个 Super-agent 自主任务",
+                            "+ 新建任务",
+                            k::BtnKind::Secondary,
+                            "btn-board-empty-new",
+                            move || st_open.open_composer(),
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(when(
+                    move || {
+                        !st_filt_c.overview.get().missions.is_empty()
+                            && filter_board_tasks(&st_filt_c).is_empty()
+                    },
+                    move || {
+                        let st_reset = st_filt_b.clone();
+                        k::empty_state_with_action(
+                            "",
+                            "当前筛选条件下没有匹配任务",
+                            "尝试切换筛选状态或重置为「全部」查看所有任务",
+                            "重置筛选",
+                            k::BtnKind::Secondary,
+                            "btn-board-reset-filter",
+                            move || st_reset.board_filter.set("all".to_string()),
+                        )
+                        .into_element()
+                    },
+                ))
+                .child(each(
                     move || filter_board_tasks(&st_items),
                     |m: &TaskSummary| m.id.clone(),
                     move |item: ReadSignal<TaskSummary>, _| -> AnyElement {
                         board_task_row(st_row.clone(), item).into_element()
                     },
-                ))),
-        )
+                )),
+        ),
+    )
 }
 
 fn filter_board_tasks(st: &Store) -> Vec<TaskSummary> {
@@ -265,16 +337,7 @@ fn filter_board_tasks(st: &Store) -> Vec<TaskSummary> {
         .get()
         .missions
         .into_iter()
-        .filter(|m| match f.as_str() {
-            "active" => matches!(
-                m.status.as_str(),
-                "running" | "repairing" | "verifying" | "ready"
-            ),
-            "gates" => m.status == "waiting_gate",
-            "done" => matches!(m.status.as_str(), "done" | "succeeded" | "completed"),
-            "failed" => matches!(m.status.as_str(), "failed" | "cancelled" | "canceled"),
-            _ => true,
-        })
+        .filter(|m| crate::types::task_matches_filter(&m.status, &f))
         .collect()
 }
 
