@@ -18,17 +18,17 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `scripts/` — `build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
 - `contracts/` — Exported RPC JSON schemas (`workstation-server-schemas.json`).
-- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), desktop purity checks (`desktop-purity-check.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
+- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
-The repository root and both Rust workspaces pin `channel = "stable"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in `rust-toolchain.toml`, `native/rust-toolchain.toml`, and `apps/desktop/rust-toolchain.toml`.
+The repository root and both Rust workspaces pin `channel = "1.99.1"`, `profile = "minimal"`, and `components = ["rustfmt", "clippy"]` in `rust-toolchain.toml`, `native/rust-toolchain.toml`, and `apps/desktop/rust-toolchain.toml`, and enforce `rust-version = "1.99.1"` (MSRV) across `native/` (`[workspace.package]` inherited by all member crates) and `apps/desktop/` (`workstation-desktop`, `workstation-desktop-core`, `workstation-ui-kit`). To upgrade the toolchain manually, update `channel` in all three `rust-toolchain.toml` files (and bump `rust-version` in `native/Cargo.toml` and the three `apps/desktop` manifests if raising the MSRV), then run `bash scripts/architecture-guard.sh`, `make preflight`, and `make lint` to verify no new formatting or `-D warnings` Clippy regressions before committing.
 
 ## Prerequisites & Zero-Node Rule
 
 - Production builds, hooks, and verification require **no Node.js, npm, or third-party hook managers**.
 - Required tools: Rust toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`), `bash`, `python3`, `git`, `make`.
-- Optional tools: `shellcheck` (automatically used by `make lint` and `.githooks/pre-commit` when present in `PATH`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
+- Optional tools: `shellcheck` (automatically used by `make lint`, `.githooks/pre-commit`, and `actionlint` when present in `PATH`), `actionlint` (automatically used by `scripts/lint-workflows.sh`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
 
 ## First-Time Setup: Git Hooks
 
@@ -44,10 +44,11 @@ On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails
 
 - Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
 - Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
+- Staged `rust-toolchain.toml` / `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
 - Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
 - Staged `*.sh` (and `.githooks/pre-commit`) -> `bash -n` and `shellcheck` (when present in `PATH`)
 - Staged `*.py` -> `python3 -m py_compile`
+- Staged `.github/workflows/*.yml`, `.github/workflows/*.yaml`, or `scripts/lint-workflows.sh` -> `bash scripts/lint-workflows.sh` (offline 40-char commit SHA-pinning check + `actionlint` when present in `PATH`)
 
 ## Fast Local Checks & Common Make Targets
 
@@ -56,8 +57,8 @@ Run these before committing or opening a pull request:
 ```bash
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
-make lint           # Check formatting, run clippy (-D warnings), and syntax-check all .sh/.py scripts
-make preflight      # Fast local preflight (fmt-check, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
+make lint           # Check formatting, run clippy (-D warnings), syntax-check all .sh/.py scripts, and lint .github/workflows/ (SHA-pinning + optional actionlint)
+make preflight      # Fast local preflight (fmt-check, workflow linting, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -101,7 +102,8 @@ The `preflight` and `native-and-desktop` jobs map directly to the local commands
 cargo fetch --manifest-path native/Cargo.toml --locked
 cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
-# 2. Fast pre-flight checks (matches Linux preflight job: fmt-check, architecture guards,
+# 2. Fast pre-flight checks (matches Linux preflight job: fmt-check, workflow linting via
+#    scripts/lint-workflows.sh [run with --strict in CI], architecture guards,
 #    clippy --all-targets --locked -D warnings on native/ workspace + workstation-desktop-core
 #    + workstation-ui-kit, cargo test --locked across the 7 non-server native crates
 #    + workstation-desktop-core + workstation-ui-kit, and workstation-server check + gitops unit tests)

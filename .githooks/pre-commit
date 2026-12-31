@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pre-commit hook for Workstation.
-# Inspects only staged files and fails fast on Rust formatting/clippy or shell/Python syntax errors.
+# Inspects only staged files and fails fast on Rust formatting/clippy, workflow lint, or shell/Python syntax errors.
 # Zero-Node, offline-ready, compatible with macOS bash 3.2+ and Linux bash.
 set -euo pipefail
 
@@ -11,6 +11,7 @@ check_native_rs=0
 check_desktop_rs=0
 check_arch_guard=0
 check_design_tokens=0
+check_workflows=0
 staged_sh=()
 staged_py=()
 
@@ -24,11 +25,14 @@ while IFS= read -r -d '' file; do
       check_desktop_rs=1
       check_arch_guard=1
       ;;
-    native/*Cargo.toml|native/Cargo.lock|apps/desktop/*Cargo.toml|apps/desktop/Cargo.lock|scripts/architecture-guard.sh)
+    rust-toolchain.toml|native/rust-toolchain.toml|apps/desktop/rust-toolchain.toml|native/*Cargo.toml|native/Cargo.lock|apps/desktop/*Cargo.toml|apps/desktop/Cargo.lock|scripts/architecture-guard.sh)
       check_arch_guard=1
       ;;
     design-system/*|clients/tern-plugin/tokens.css)
       check_design_tokens=1
+      ;;
+    .github/workflows/*.yml|.github/workflows/*.yaml|scripts/lint-workflows.sh)
+      check_workflows=1
       ;;
   esac
   case "$file" in
@@ -116,4 +120,12 @@ if [ "${#staged_py[@]}" -gt 0 ]; then
       exit 1
     fi
   done
+fi
+
+if [ "$check_workflows" -eq 1 ]; then
+  echo "pre-commit: linting GitHub Actions workflows (scripts/lint-workflows.sh)..."
+  if ! bash scripts/lint-workflows.sh; then
+    echo "pre-commit: workflow lint failed." >&2
+    exit 1
+  fi
 fi

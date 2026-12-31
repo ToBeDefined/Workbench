@@ -21,7 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.check-version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate Cargo manifest parity and release tag
         id: check-version
@@ -108,8 +108,16 @@ jobs:
 
       - name: Verify Rust toolchain
         run: |
-          rustc --version
+          set -euo pipefail
+          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+          RUSTC_VERSION_LINE="$(rustc --version)"
+          echo "$RUSTC_VERSION_LINE"
           cargo --version
+          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
+          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
+            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
+            exit 1
+          fi
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -168,8 +176,16 @@ jobs:
 
       - name: Verify Rust toolchain
         run: |
-          rustc --version
+          set -euo pipefail
+          PINNED_RUST="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+          RUSTC_VERSION_LINE="$(rustc --version)"
+          echo "$RUSTC_VERSION_LINE"
           cargo --version
+          ACTUAL_RUST="$(printf '%s\n' "$RUSTC_VERSION_LINE" | awk '{print $2}')"
+          if [ "$ACTUAL_RUST" != "$PINNED_RUST" ]; then
+            echo "ERROR: active rustc version '$ACTUAL_RUST' does not match pinned '$PINNED_RUST' in rust-toolchain.toml" >&2
+            exit 1
+          fi
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
