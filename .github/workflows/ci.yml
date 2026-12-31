@@ -75,18 +75,30 @@ jobs:
           cargo fmt --manifest-path native/Cargo.toml --all -- --check
           cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
 
+      - name: Run Clippy on Linux-compatible workspaces
+        run: |
+          cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path apps/desktop/Cargo.toml \
+            -p workstation-desktop-core \
+            -p workstation-ui-kit \
+            --all-targets \
+            --locked \
+            -- -D warnings
+
       - name: Test platform-independent Rust crates on Linux
         run: |
           cargo test --manifest-path native/Cargo.toml \
             -p workstation-domain \
             -p workstation-protocol \
             -p workstation-application \
+            -p workstation-infrastructure \
             -p workstation-cmd-guard \
             -p workstation-tree-hash \
             -p workstation-log-digest \
             --locked
           cargo test --manifest-path apps/desktop/Cargo.toml \
             -p workstation-desktop-core \
+            -p workstation-ui-kit \
             --locked
 
   native-and-desktop:
