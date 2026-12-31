@@ -18,7 +18,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `scripts/` — `build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
 - `contracts/` — Exported RPC JSON schemas (`workstation-server-schemas.json`).
-- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
+- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), Tern manifest validation (`tern-manifest-check.py`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
@@ -42,10 +42,12 @@ This ensures `.githooks/pre-commit` is executable and configures `git config cor
 
 On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails fast on any error:
 
-- Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `rust-toolchain.toml` / `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
-- Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
+- Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings`, and `bash scripts/architecture-guard.sh`
+- Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets --locked -- -D warnings`, `bash scripts/architecture-guard.sh`, and `bash scripts/desktop-purity-check.sh source`
+- Staged `rust-toolchain.toml` / `native/rust-toolchain.toml` / `apps/desktop/rust-toolchain.toml` / `native/**/Cargo.toml` / `native/Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
+- Staged `apps/desktop/**/Cargo.toml` / `apps/desktop/Cargo.lock` -> `bash scripts/architecture-guard.sh` and `bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked`
+- Staged `scripts/desktop-purity-check.sh` -> `bash scripts/desktop-purity-check.sh source`, `bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked`, `bash -n`, and `shellcheck` (when present in `PATH`)
+- Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check` and `python3 -m unittest discover -s design-system -p "test_*.py"`
 - Staged `*.sh` (and `.githooks/pre-commit`) -> `bash -n` and `shellcheck` (when present in `PATH`)
 - Staged `*.py` -> `python3 -m py_compile` and `ruff check` (when present in `PATH`)
 - Staged `.github/workflows/*.yml`, `.github/workflows/*.yaml`, or `scripts/lint-workflows.sh` -> `bash scripts/lint-workflows.sh` (offline 40-char commit SHA-pinning check + `actionlint` when present in `PATH`)
@@ -58,7 +60,7 @@ Run these before committing or opening a pull request:
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint           # Check formatting, run clippy (-D warnings), lint/syntax-check all .sh/.py scripts (shellcheck/ruff when in PATH), and lint .github/workflows/ (SHA-pinning + optional actionlint)
-make preflight      # Fast local preflight (fmt-check, workflow linting, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
+make preflight      # Fast local preflight (fmt-check, workflow linting, architecture guards, desktop purity checks, Tern manifest check, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -105,9 +107,10 @@ cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
 # 2. Fast pre-flight checks (matches Linux preflight job: fmt-check, workflow linting via
 #    scripts/lint-workflows.sh [run with --strict in CI], architecture guards,
-#    clippy --all-targets --locked -D warnings on native/ workspace + workstation-desktop-core
-#    + workstation-ui-kit, cargo test --locked across the 7 non-server native crates
-#    + workstation-desktop-core + workstation-ui-kit, and workstation-server check + gitops unit tests)
+#    desktop purity checks, Tern manifest check, clippy --all-targets --locked -D warnings
+#    on native/ workspace + workstation-desktop-core + workstation-ui-kit, cargo test --locked
+#    across the 7 non-server native crates + workstation-desktop-core + workstation-ui-kit,
+#    and workstation-server check + gitops unit tests)
 make preflight
 
 # 3. Full headless offline CI verification (stages 1-8: architecture guards,

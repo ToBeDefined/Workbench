@@ -445,9 +445,8 @@ impl Supervisor {
             .unwrap_or_default();
         if let Some(cwd) = cwd_hint {
             let p = std::path::Path::new(cwd);
-            for cp in &deleted {
-                crate::gitops::delete_checkpoint_ref(p, &cp.ref_name).await;
-            }
+            let refs: Vec<&str> = deleted.iter().map(|cp| cp.ref_name.as_str()).collect();
+            crate::gitops::delete_checkpoint_refs(p, &refs).await;
         }
         crate::gitops::cleanup_checkpoint_dir(&self.home, task_id);
     }

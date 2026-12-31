@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref_name, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   LUNE_VERSION: "0.11.2"
@@ -131,6 +131,12 @@ jobs:
 
       - name: Run architecture guards & design-token sync check
         run: bash scripts/architecture-guard.sh
+
+      - name: Run desktop purity & Tern manifest checks
+        run: |
+          bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked
+          bash scripts/desktop-purity-check.sh source
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/tern-manifest-check.py
 
       - name: Install Ruff
         env:

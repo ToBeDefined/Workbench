@@ -401,3 +401,282 @@ async fn execute_verification_multi_command_merges_digests_without_rescanning() 
     assert!(res.full_log.contains("src/b.rs:20:5: error"));
     assert!(res.full_log.contains("src/c.rs:30:1: error"));
 }
+
+#[cfg(unix)]
+async fn create_checkpoint_refs_batch(repo: &Path, ref_names: &[String], oid: &str) {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(repo)
+        .args(["update-ref", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().expect("spawn git update-ref --stdin");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut payload = String::new();
+    for r in ref_names {
+        payload.push_str(&format!("update {r} {oid}\n"));
+    }
+    stdin.write_all(payload.as_bytes()).await.unwrap();
+    stdin.shutdown().await.unwrap();
+    drop(stdin);
+    let out = child.wait_with_output().await.unwrap();
+    assert!(
+        out.status.success(),
+        "create_checkpoint_refs_batch failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_latency() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use workstation_server::{
+        AppState, ServerConfig, auth::AuthManager, db::Db, gitlab::GitlabClient, hub::Hub,
+        store::Store, supervisor::Supervisor, types::*,
+    };
+
+    let _serial = perf_test_lock().lock().await;
+    let work = tempfile::tempdir().unwrap();
+    let home = work.path().join("home");
+    let repo = work.path().join("repo");
+    let non_git = work.path().join("non_git");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&non_git).unwrap();
+
+    init_git_repo(&repo).await;
+    std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+    let (c, _, e) = gitops::run_git(&repo, &["add", "seed.txt"], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+    let (c, _, e) = gitops::run_git(&repo, &["commit", "-q", "-m", "seed"], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+    let (c, tree_oid_raw, e) = gitops::run_git(&repo, &["rev-parse", "HEAD^{tree}"], 10_000).await;
+    assert_eq!(c, 0, "{e}");
+    let tree_oid = tree_oid_raw.trim().to_string();
+
+    // Build AppState backed by an isolated SQLite DB
+    let hub = Arc::new(Hub::new());
+    let db = Db::open(&home.join("workstation-server.db")).await.unwrap();
+    let store = Store::new(db, hub.clone());
+    let supervisor = Arc::new(Supervisor::new(home.clone(), None));
+    let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
+    let auth = AuthManager::load_or_init(store.clone(), &home);
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let state = Arc::new(AppState {
+        config: ServerConfig {
+            home: home.clone(),
+            socket_path: home.join("workstation.sock"),
+            ..Default::default()
+        },
+        store: store.clone(),
+        hub,
+        supervisor: supervisor.clone(),
+        gitlab,
+        auth,
+        started_at: now_ms(),
+        shutdown_tx,
+    });
+
+    // Install counting `git` shim in a temp bin dir prepended to PATH
+    let real_git = std::process::Command::new("which")
+        .arg("git")
+        .output()
+        .ok()
+        .and_then(|o| {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if s.is_empty() { None } else { Some(s) }
+        })
+        .unwrap_or_else(|| "/usr/bin/git".to_string());
+    let shim_dir = work.path().join("shim");
+    std::fs::create_dir_all(&shim_dir).unwrap();
+    let count_log = work.path().join("git_checkpoint_calls.log");
+    let shim_git = shim_dir.join("git");
+    std::fs::write(
+        &shim_git,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> \"{}\"\nexec \"{}\" \"$@\"\n",
+            count_log.display(),
+            real_git
+        ),
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&shim_git).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&shim_git, perms).unwrap();
+
+    let count_lines = |log_path: &Path| -> Vec<String> {
+        std::fs::read_to_string(log_path)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect()
+    };
+
+    let orig_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut new_path = std::ffi::OsString::from(shim_dir.as_os_str());
+    new_path.push(":");
+    new_path.push(&orig_path);
+
+    let (
+        empty_spawns,
+        non_git_spawns,
+        serial_spawns,
+        batched_spawns,
+        serial_durations,
+        batched_durations,
+    ) = {
+        let _restore_path = PathRestoreGuard(orig_path);
+        // Safety: serialized via `perf_test_lock()`; `PathRestoreGuard` restores `PATH`
+        // before `work` (and `shim_dir`) is dropped even on unwind.
+        unsafe {
+            std::env::set_var("PATH", &new_path);
+        }
+
+        // 1. Empty / all-empty ref lists must spawn 0 git processes
+        let _ = std::fs::remove_file(&count_log);
+        gitops::delete_checkpoint_refs(&repo, &[]).await;
+        gitops::delete_checkpoint_refs(&repo, &["", ""]).await;
+        let empty_spawns = count_lines(&count_log).len();
+
+        // 2. Non-Git directory must spawn 0 git processes (in-process is_git_repo)
+        let _ = std::fs::remove_file(&count_log);
+        gitops::delete_checkpoint_refs(&non_git, &["refs/workbench/checkpoints/t/r1"]).await;
+        let non_git_spawns = count_lines(&count_log).len();
+
+        let runs = 5usize;
+        let mut serial_durations = Vec::with_capacity(runs);
+        let mut batched_durations = Vec::with_capacity(runs);
+        let mut serial_spawns = 0usize;
+        let mut batched_spawns = 0usize;
+        let repo_str = repo.to_string_lossy().into_owned();
+
+        // 3. Measure serial baseline (50 calls to delete_checkpoint_ref -> 50 spawns)
+        for iter in 0..runs {
+            let task_id = format!("task_serial_{iter}");
+            let ref_names: Vec<String> = (0..50)
+                .map(|i| gitops::checkpoint_ref_name(&task_id, &format!("run_{i:03}")))
+                .collect();
+            create_checkpoint_refs_batch(&repo, &ref_names, &tree_oid).await;
+
+            let _ = std::fs::remove_file(&count_log);
+            let t0 = Instant::now();
+            for r in &ref_names {
+                gitops::delete_checkpoint_ref(&repo, r).await;
+            }
+            serial_durations.push(t0.elapsed());
+            if iter == 0 {
+                serial_spawns = count_lines(&count_log).len();
+            }
+        }
+
+        // 4. Measure batched cleanup_task_checkpoints (50 checkpoints -> 1 spawn)
+        for iter in 0..runs {
+            let req: LaunchRequest = serde_json::from_value(json!({
+                "goal": format!("bench checkpoint cleanup {iter}"),
+                "cwd": &repo_str,
+            }))
+            .unwrap();
+            let (task, _) = store.create_task(&req, "in-place").await.unwrap();
+            let task_id = task.id;
+            let ref_names: Vec<String> = (0..50)
+                .map(|i| gitops::checkpoint_ref_name(&task_id, &format!("run_{i:03}")))
+                .collect();
+            create_checkpoint_refs_batch(&repo, &ref_names, &tree_oid).await;
+
+            for (i, ref_name) in ref_names.iter().enumerate() {
+                let cp = CheckpointRecord {
+                    id: format!("chk_{iter}_{i:03}"),
+                    task_id: task_id.clone(),
+                    run_id: format!("run_{i:03}"),
+                    attempt: i as i64 + 1,
+                    tree_oid: tree_oid.clone(),
+                    tree_hash: tree_oid.clone(),
+                    ref_name: ref_name.clone(),
+                    created_at: now_ms(),
+                };
+                store.insert_checkpoint(&cp).await.unwrap();
+            }
+            let cp_dir = home.join("checkpoints").join(&task_id);
+            std::fs::create_dir_all(&cp_dir).unwrap();
+            std::fs::write(cp_dir.join("dummy.index"), b"tmp").unwrap();
+
+            let _ = std::fs::remove_file(&count_log);
+            let t0 = Instant::now();
+            supervisor
+                .cleanup_task_checkpoints(&state, &task_id, Some(&repo_str))
+                .await;
+            batched_durations.push(t0.elapsed());
+            if iter == 0 {
+                batched_spawns = count_lines(&count_log).len();
+            }
+
+            // Confirm checkpoint dir removed, DB rows deleted, and all 50 refs deleted
+            assert!(!cp_dir.exists(), "checkpoint dir should be removed");
+            assert!(
+                store
+                    .list_checkpoints(&task_id, 100)
+                    .await
+                    .unwrap_or_default()
+                    .is_empty(),
+                "SQLite checkpoints should be deleted"
+            );
+            if iter == 0 {
+                for r in &ref_names {
+                    let (c, _, _) =
+                        gitops::run_git(&repo, &["rev-parse", "--verify", r], 10_000).await;
+                    assert_ne!(c, 0, "expected ref {r} to be deleted");
+                }
+            }
+        }
+
+        (
+            empty_spawns,
+            non_git_spawns,
+            serial_spawns,
+            batched_spawns,
+            serial_durations,
+            batched_durations,
+        )
+    };
+
+    assert_eq!(empty_spawns, 0, "empty ref list must spawn 0 git processes");
+    assert_eq!(
+        non_git_spawns, 0,
+        "non-Git dir must spawn 0 git processes with in-process is_git_repo"
+    );
+    assert_eq!(
+        serial_spawns, 50,
+        "serial baseline for 50 checkpoints should spawn 50 git processes"
+    );
+    assert_eq!(
+        batched_spawns, 1,
+        "batched cleanup_task_checkpoints for 50 checkpoints must spawn exactly 1 git process"
+    );
+
+    let mut serial_sorted = serial_durations;
+    let mut batched_sorted = batched_durations;
+    serial_sorted.sort();
+    batched_sorted.sort();
+    let serial_median = serial_sorted[serial_sorted.len() / 2];
+    let batched_median = batched_sorted[batched_sorted.len() / 2];
+    let reduction_pct = if serial_median.as_nanos() > 0 {
+        (1.0 - (batched_median.as_secs_f64() / serial_median.as_secs_f64())) * 100.0
+    } else {
+        0.0
+    };
+    eprintln!(
+        "[checkpoint-cleanup-bench] 50 checkpoints: serial_spawns={serial_spawns} batched_spawns={batched_spawns} serial_median={serial_median:?} batched_median={batched_median:?} reduction={reduction_pct:.1}%"
+    );
+    assert!(
+        reduction_pct >= 80.0,
+        "expected >= 80% median latency reduction (serial={serial_median:?}, batched={batched_median:?}, reduction={reduction_pct:.1}%)"
+    );
+}

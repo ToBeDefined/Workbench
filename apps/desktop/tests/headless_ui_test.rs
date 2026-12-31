@@ -2425,6 +2425,466 @@ fn terminal_panel_displays_real_cwd_and_spawn_error_recovery_banner() {
 }
 
 #[test]
+fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use workstation_desktop::state::{
+        FALLBACK_POLL_INTERVAL_MS, HEALTHY_PUSH_POLL_INTERVAL_MS, LoadState, now_ms,
+    };
+
+    struct ConfigurablePollTransport {
+        calls: Mutex<Vec<String>>,
+        overview_status: Mutex<String>,
+        mission_status: Mutex<String>,
+        turn_in_flight: AtomicBool,
+        fail_bridge_sub: AtomicBool,
+        fail_hub_sub: AtomicBool,
+    }
+
+    impl ConfigurablePollTransport {
+        fn new() -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                overview_status: Mutex::new("running".to_string()),
+                mission_status: Mutex::new("running".to_string()),
+                turn_in_flight: AtomicBool::new(false),
+                fail_bridge_sub: AtomicBool::new(false),
+                fail_hub_sub: AtomicBool::new(false),
+            }
+        }
+
+        fn call_count(&self, method: &str) -> usize {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|m| m.as_str() == method)
+                .count()
+        }
+
+        fn clear_calls(&self) {
+            self.calls.lock().unwrap().clear();
+        }
+    }
+
+    impl RpcTransport for ConfigurablePollTransport {
+        fn call(
+            &self,
+            method: &str,
+            _params: Value,
+            _timeout: Duration,
+        ) -> Result<Value, RpcError> {
+            self.calls.lock().unwrap().push(method.to_string());
+            match method {
+                "workstation.overview" => {
+                    let st = self.overview_status.lock().unwrap().clone();
+                    Ok(json!({
+                        "attention": {"total": 0, "items": []},
+                        "missions": [{
+                            "id": "task_poll_1",
+                            "title": "Poll regression task",
+                            "objective": "Verify equality guards and push-aware polling",
+                            "status": st,
+                            "mode": "autonomy",
+                            "driverKind": "omp-rpc",
+                            "autonomyProfile": "A2",
+                            "spentUsd": 0.1,
+                            "attempt": 1,
+                            "maxAttempts": 4,
+                            "updatedAt": 1000,
+                            "cwd": "/tmp",
+                            "effectiveCwd": "/tmp",
+                            "phaseText": "working"
+                        }],
+                        "openGates": [],
+                        "stats": {"activeTasks": 1, "openGates": 0, "doneTasks": 0, "failedTasks": 0, "attentionCount": 0}
+                    }))
+                }
+                "workstation.mission" => {
+                    let st = self.mission_status.lock().unwrap().clone();
+                    let in_flight = self.turn_in_flight.load(Ordering::SeqCst);
+                    Ok(json!({
+                        "task": {
+                            "id": "task_poll_1",
+                            "title": "Poll regression task",
+                            "objective": "Verify equality guards and push-aware polling",
+                            "status": st,
+                            "mode": "autonomy",
+                            "driverKind": "omp-rpc",
+                            "autonomyProfile": "A2",
+                            "cwd": "/tmp",
+                            "effectiveCwd": "/tmp",
+                            "isolationMode": "in-place",
+                            "spentUsd": 0.1,
+                            "attempt": 1,
+                            "maxAttempts": 4,
+                            "createdAt": 900,
+                            "updatedAt": 1000
+                        },
+                        "mode": "autonomy",
+                        "phaseText": "working",
+                        "isGitRepo": true,
+                        "steerQueue": {"queuedCount": 0, "turnInFlight": in_flight},
+                        "openGates": [],
+                        "plan": [],
+                        "workUnits": [],
+                        "hypotheses": [],
+                        "decisions": [],
+                        "verifications": [],
+                        "workflowNodes": [],
+                        "mobileRuns": []
+                    }))
+                }
+                "context.events" => Ok(json!({"events": []})),
+                "bridge.subscribe" => {
+                    if self.fail_bridge_sub.load(Ordering::SeqCst) {
+                        Err(RpcError::new("SUB_FAIL", "bridge.subscribe failed"))
+                    } else {
+                        Ok(json!({"ok": true}))
+                    }
+                }
+                "live.subscribe" => {
+                    if self.fail_hub_sub.load(Ordering::SeqCst) {
+                        Err(RpcError::new("SUB_FAIL", "live.subscribe failed"))
+                    } else {
+                        Ok(json!({"ok": true}))
+                    }
+                }
+                _ => Ok(json!({})),
+            }
+        }
+        fn is_connected(&self) -> bool {
+            true
+        }
+        fn kind_label(&self) -> String {
+            "configurable-poll".to_string()
+        }
+        fn endpoint_label(&self) -> String {
+            "mock://configurable-poll".to_string()
+        }
+        fn close(&self) {}
+    }
+
+    #[derive(Default)]
+    struct PollCounters {
+        ov_fires: AtomicUsize,
+        ov_state_fires: AtomicUsize,
+        ledger_fires: AtomicUsize,
+        ledger_state_fires: AtomicUsize,
+        mobile_fires: AtomicUsize,
+        mobile_state_fires: AtomicUsize,
+    }
+
+    type PollAction = Box<dyn FnOnce(&Store) + Send + 'static>;
+
+    static POLL_TRANSPORT: OnceLock<Arc<ConfigurablePollTransport>> = OnceLock::new();
+    static POLL_COUNTERS: OnceLock<PollCounters> = OnceLock::new();
+    static POLL_ACTION: OnceLock<Mutex<Option<PollAction>>> = OnceLock::new();
+
+    let transport = POLL_TRANSPORT
+        .get_or_init(|| Arc::new(ConfigurablePollTransport::new()))
+        .clone();
+    let counters = POLL_COUNTERS.get_or_init(PollCounters::default);
+    let _ = POLL_ACTION.get_or_init(|| Mutex::new(None));
+
+    #[component]
+    fn PollRegressionRoot() -> impl IntoElement {
+        theme::apply_active_theme();
+        let tr = POLL_TRANSPORT.get().unwrap().clone();
+        let st = Store::with_transport(tr);
+        let c = POLL_COUNTERS.get().unwrap();
+
+        let s1 = st.clone();
+        effect(move || {
+            let _ = s1.overview.get();
+            c.ov_fires.fetch_add(1, Ordering::SeqCst);
+        });
+        let s2 = st.clone();
+        effect(move || {
+            let _ = s2.overview_state.get();
+            c.ov_state_fires.fetch_add(1, Ordering::SeqCst);
+        });
+        let s3 = st.clone();
+        effect(move || {
+            let _ = s3.ledger.get();
+            c.ledger_fires.fetch_add(1, Ordering::SeqCst);
+        });
+        let s4 = st.clone();
+        effect(move || {
+            let _ = s4.ledger_state.get();
+            c.ledger_state_fires.fetch_add(1, Ordering::SeqCst);
+        });
+        let s5 = st.clone();
+        effect(move || {
+            let _ = s5.mobile_runs.get();
+            c.mobile_fires.fetch_add(1, Ordering::SeqCst);
+        });
+        let s6 = st.clone();
+        effect(move || {
+            let _ = s6.mobile_runs_state.get();
+            c.mobile_state_fires.fetch_add(1, Ordering::SeqCst);
+        });
+
+        let st_act = st.clone();
+        view()
+            .w_full()
+            .h_full()
+            .flex_col()
+            .child(
+                nsh_base::button()
+                    .test_id("btn-poll-reg-action")
+                    .on_press(move || {
+                        if let Some(act) = POLL_ACTION.get().unwrap().lock().unwrap().take() {
+                            act(&st_act);
+                        }
+                    })
+                    .child(text("poll-act")),
+            )
+            .child(app_shell(st))
+    }
+
+    let run_on_poll = |app: &mut Headless, f: Box<dyn FnOnce(&Store) + Send + 'static>| {
+        *POLL_ACTION.get().unwrap().lock().unwrap() = Some(f);
+        app.press("id:btn-poll-reg-action")
+            .expect("press poll regression action");
+        app.settle();
+    };
+
+    let pump_async = |app: &mut Headless| {
+        for _ in 0..8 {
+            app.run_for(Duration::from_millis(40)).ok();
+            app.settle();
+            std::thread::sleep(Duration::from_millis(12));
+        }
+    };
+
+    let mut cfg = EngineConfig::new(Root::of::<PollRegressionRoot>());
+    cfg.viewport = Size::new(px(1200.0), px(760.0));
+    cfg.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+    let mut app = Headless::start(cfg).expect("start headless poll regression app");
+    app.first_render().expect("first render");
+
+    // 1. Initial load & push subscription setup.
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            st.connected.set(true);
+            st.active_tab.set("task".to_string());
+            st.selected_id.set("task_poll_1".to_string());
+            st.infra.dirty_overview.store(false, Ordering::SeqCst);
+            st.infra.dirty_mission.store(false, Ordering::SeqCst);
+            st.infra.dirty_timeline.store(false, Ordering::SeqCst);
+            st.subscribe_streams_if_needed();
+            st.refresh_overview();
+            st.refresh_ledger();
+        }),
+    );
+    pump_async(&mut app);
+
+    let ov_arc_slot: Arc<Mutex<Option<Arc<workstation_desktop::types::Overview>>>> =
+        Arc::new(Mutex::new(None));
+    let ledger_arc_slot: Arc<Mutex<Option<Arc<workstation_desktop::types::Mission>>>> =
+        Arc::new(Mutex::new(None));
+    let ov_s = ov_arc_slot.clone();
+    let l_s = ledger_arc_slot.clone();
+    run_on_poll(
+        &mut app,
+        Box::new(move |st| {
+            assert_eq!(st.overview_state.get_untracked(), LoadState::Ready(()));
+            assert_eq!(st.ledger_state.get_untracked(), LoadState::Ready(()));
+            assert!(
+                st.push_streams_healthy(),
+                "both domain and hub push streams should be healthy after subscribe"
+            );
+            assert_eq!(
+                st.poll_fallback_interval_ms(),
+                HEALTHY_PUSH_POLL_INTERVAL_MS
+            );
+            *ov_s.lock().unwrap() = Some(st.overview.get_untracked());
+            *l_s.lock().unwrap() = Some(st.ledger.get_untracked());
+        }),
+    );
+
+    // 2. Identical overview and mission responses must not re-trigger downstream effects.
+    let base_ov = counters.ov_fires.load(Ordering::SeqCst);
+    let base_ovs = counters.ov_state_fires.load(Ordering::SeqCst);
+    let base_l = counters.ledger_fires.load(Ordering::SeqCst);
+    let base_ls = counters.ledger_state_fires.load(Ordering::SeqCst);
+    let base_m = counters.mobile_fires.load(Ordering::SeqCst);
+    let base_ms = counters.mobile_state_fires.load(Ordering::SeqCst);
+
+    for _ in 0..3 {
+        run_on_poll(
+            &mut app,
+            Box::new(|st| {
+                st.refresh_overview();
+                st.refresh_ledger();
+            }),
+        );
+        pump_async(&mut app);
+    }
+
+    let ov_arc = ov_arc_slot.lock().unwrap().clone().unwrap();
+    let ledger_arc = ledger_arc_slot.lock().unwrap().clone().unwrap();
+    run_on_poll(
+        &mut app,
+        Box::new(move |st| {
+            assert!(Arc::ptr_eq(&st.overview.get_untracked(), &ov_arc));
+            assert!(Arc::ptr_eq(&st.ledger.get_untracked(), &ledger_arc));
+        }),
+    );
+    assert_eq!(counters.ov_fires.load(Ordering::SeqCst), base_ov);
+    assert_eq!(counters.ov_state_fires.load(Ordering::SeqCst), base_ovs);
+    assert_eq!(counters.ledger_fires.load(Ordering::SeqCst), base_l);
+    assert_eq!(counters.ledger_state_fires.load(Ordering::SeqCst), base_ls);
+    assert_eq!(counters.mobile_fires.load(Ordering::SeqCst), base_m);
+    assert_eq!(counters.mobile_state_fires.load(Ordering::SeqCst), base_ms);
+
+    // 3. While push streams are healthy, a 4s elapsed window must NOT trigger fallback poll.
+    transport.clear_calls();
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            st.infra
+                .last_poll_ms
+                .store(now_ms().saturating_sub(4_000), Ordering::SeqCst);
+            st.tick_poll_fallback();
+        }),
+    );
+    pump_async(&mut app);
+    assert_eq!(
+        transport.call_count("workstation.overview"),
+        0,
+        "healthy push streams should suppress 3s fallback overview poll"
+    );
+    assert_eq!(
+        transport.call_count("workstation.mission"),
+        0,
+        "healthy push streams should suppress 3s fallback mission poll"
+    );
+
+    // 4. Once the 20s safety-net interval elapses, active task polls both overview and mission.
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            st.infra.last_poll_ms.store(
+                now_ms().saturating_sub(HEALTHY_PUSH_POLL_INTERVAL_MS + 1_000),
+                Ordering::SeqCst,
+            );
+            st.tick_poll_fallback();
+        }),
+    );
+    pump_async(&mut app);
+    assert_eq!(transport.call_count("workstation.overview"), 1);
+    assert_eq!(transport.call_count("workstation.mission"), 1);
+
+    // 5. Transition task to terminal status ("done", turn_in_flight = false):
+    //    changed payload MUST trigger overview + ledger effects once, then fallback poll skips mission.
+    *transport.overview_status.lock().unwrap() = "done".to_string();
+    *transport.mission_status.lock().unwrap() = "done".to_string();
+    transport.turn_in_flight.store(false, Ordering::SeqCst);
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            st.refresh_overview();
+            st.refresh_ledger();
+        }),
+    );
+    pump_async(&mut app);
+    assert_eq!(counters.ov_fires.load(Ordering::SeqCst), base_ov + 1);
+    assert_eq!(counters.ledger_fires.load(Ordering::SeqCst), base_l + 1);
+
+    transport.clear_calls();
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            st.infra.last_poll_ms.store(
+                now_ms().saturating_sub(HEALTHY_PUSH_POLL_INTERVAL_MS + 1_000),
+                Ordering::SeqCst,
+            );
+            st.tick_poll_fallback();
+        }),
+    );
+    pump_async(&mut app);
+    assert_eq!(
+        transport.call_count("workstation.overview"),
+        1,
+        "safety-net overview poll should still run"
+    );
+    assert_eq!(
+        transport.call_count("workstation.mission"),
+        0,
+        "terminal task with no in-flight turn must skip fallback ledger poll"
+    );
+
+    // 6. If a terminal task still has an in-flight turn, fallback poll must NOT skip ledger.
+    transport.turn_in_flight.store(true, Ordering::SeqCst);
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            st.refresh_ledger();
+        }),
+    );
+    pump_async(&mut app);
+    transport.clear_calls();
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            st.infra.last_poll_ms.store(
+                now_ms().saturating_sub(HEALTHY_PUSH_POLL_INTERVAL_MS + 1_000),
+                Ordering::SeqCst,
+            );
+            st.tick_poll_fallback();
+        }),
+    );
+    pump_async(&mut app);
+    assert_eq!(
+        transport.call_count("workstation.mission"),
+        1,
+        "in-flight turn must keep fallback ledger polling active"
+    );
+
+    // 7. When push subscription fails on reconnect, fallback cadence reverts to 3,000 ms.
+    transport.fail_bridge_sub.store(true, Ordering::SeqCst);
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            st.infra
+                .push_tx
+                .send(("workstation_nsh_open".to_string(), json!({})))
+                .unwrap();
+            st.tick_pushes();
+        }),
+    );
+    pump_async(&mut app);
+
+    transport.clear_calls();
+    run_on_poll(
+        &mut app,
+        Box::new(|st| {
+            assert!(
+                !st.push_streams_healthy(),
+                "failed bridge.subscribe must mark push streams unhealthy"
+            );
+            assert_eq!(st.poll_fallback_interval_ms(), FALLBACK_POLL_INTERVAL_MS);
+            st.infra.dirty_overview.store(false, Ordering::SeqCst);
+            st.infra.dirty_mission.store(false, Ordering::SeqCst);
+            st.infra.dirty_timeline.store(false, Ordering::SeqCst);
+            st.infra.last_poll_ms.store(
+                now_ms().saturating_sub(FALLBACK_POLL_INTERVAL_MS + 500),
+                Ordering::SeqCst,
+            );
+            st.tick_poll_fallback();
+        }),
+    );
+    pump_async(&mut app);
+    assert_eq!(
+        transport.call_count("workstation.overview"),
+        1,
+        "unhealthy push streams must restore 3s fallback polling cadence"
+    );
+}
+
+#[test]
 fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
     #[component]
     fn LiveTermPanelRoot() -> impl IntoElement {

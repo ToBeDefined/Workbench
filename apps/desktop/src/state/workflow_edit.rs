@@ -101,7 +101,7 @@ impl Store {
         if self.wf_graph_supported.get() {
             self.wf_graph_nodes.get()
         } else {
-            self.ledger.get().workflow_nodes
+            self.ledger.get().workflow_nodes.clone()
         }
     }
 
