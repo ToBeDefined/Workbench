@@ -1,10 +1,10 @@
 use super::helpers::{
-    build_repair_prompt, char_prefix_bytes, floor_char_boundary, short6, tracing_eprintln,
-    truncate_json,
+    build_repair_prompt, char_prefix_bytes, short6, tracing_eprintln, truncate_json,
 };
 use super::{LoopGuard, Supervisor, TaskRuntime};
 use crate::AppState;
 use crate::drivers::{AgentEvent, DriverHandle};
+use crate::tail_buffer::TailBuffer;
 use crate::types::*;
 use crate::verify;
 use crate::workspace;
@@ -1331,6 +1331,7 @@ impl Supervisor {
             tokens: 0,
             cost_usd: 0.0,
         };
+        let mut text_tail = TailBuffer::new(32 * 1024);
         let responder = handle.ui_responder();
         let turn_deadline_ms = self.clock.monotonic_ms().saturating_add(30 * 60 * 1000);
         let mut interrupt_sent_at_ms: Option<u64> = None;
@@ -1354,7 +1355,7 @@ impl Supervisor {
                 self.cancel_task_open_gates(state, task_id).await;
                 emit_stream_end("cancelled");
                 out.outcome = PumpOutcome::Cancelled;
-                return out;
+                break;
             }
             if rt.flags.interrupt_requested.load(Ordering::SeqCst)
                 || rt.flags.pause_requested.load(Ordering::SeqCst)
@@ -1375,7 +1376,7 @@ impl Supervisor {
                     rt.flags.interrupt_requested.store(false, Ordering::SeqCst);
                     emit_stream_end("interrupted");
                     out.outcome = PumpOutcome::Interrupted;
-                    return out;
+                    break;
                 }
             }
 
@@ -1385,7 +1386,7 @@ impl Supervisor {
                     reason: "turn timed out after 30 minutes".into(),
                 };
                 handle.interrupt().await.ok();
-                return out;
+                break;
             }
 
             if dialog_fut.is_none()
@@ -1411,20 +1412,23 @@ impl Supervisor {
                         drop(dialog_fut.take());
                         emit_stream_end("driver_closed");
                         out.outcome = PumpOutcome::DriverDied { reason: "driver event stream closed".into() };
-                        return out;
+                        break;
                     };
                     match ev {
                         AgentEvent::TextDelta(d) => {
-                            out.last_text.push_str(&d);
-                            if out.last_text.len() > 32 * 1024 { let keep = floor_char_boundary(&out.last_text, out.last_text.len() - 32 * 1024); out.last_text.drain(..keep); }
+                            text_tail.push_str(&d);
                             state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "text_delta", "text": d }));
                         }
                         AgentEvent::ThoughtDelta(d) => {
                             state.hub.publish_push(&format!("task_stream:{}", task_id), json!({ "kind": "thought_delta", "text": d }));
                         }
                         AgentEvent::AssistantMessage { text, tokens, cost_usd } => {
-                            if out.last_text.is_empty() || out.last_text.ends_with(&text) || text.len() > out.last_text.len() / 2 {
-                                let pfx = char_prefix_bytes(&text, 80); if pfx.is_empty() || !out.last_text.contains(pfx) { out.last_text.push_str(&text); }
+                            let tail = text_tail.as_tail();
+                            if tail.is_empty() || tail.ends_with(&text) || text.len() > tail.len() / 2 {
+                                let pfx = char_prefix_bytes(&text, 80);
+                                if pfx.is_empty() || !tail.contains(pfx) {
+                                    text_tail.push_str(&text);
+                                }
                             }
                             out.tokens += tokens;
                             out.cost_usd += cost_usd;
@@ -1468,22 +1472,24 @@ impl Supervisor {
                             {
                                 emit_stream_end("interrupted");
                                 out.outcome = PumpOutcome::Interrupted;
-                                return out;
+                                break;
                             }
                             emit_stream_end("turn_settled");
                             out.outcome = PumpOutcome::Settled { status, error };
-                            return out;
+                            break;
                         }
                         AgentEvent::Exited { code, stderr_tail } => {
                             drop(dialog_fut.take());
                             emit_stream_end("driver_exited");
                             out.outcome = PumpOutcome::DriverDied { reason: format!("exit code {}, stderr: {}", code, truncate_chars(&stderr_tail, 1000)) };
-                            return out;
+                            break;
                         }
                     }
                 }
             }
         }
+        out.last_text = text_tail.into_tail_string();
+        out
     }
 }
 
