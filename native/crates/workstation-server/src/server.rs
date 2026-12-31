@@ -860,13 +860,13 @@ pub async fn invoke_method(
         }
 
         "workstation.overview" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
             Ok(read_model::build_overview(state, limit).await)
         }
 
         "workstation.mission" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("taskId")
                 .and_then(Value::as_str)
@@ -880,7 +880,7 @@ pub async fn invoke_method(
         }
 
         "task.list" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
             let status = params
                 .get("status")
@@ -910,7 +910,7 @@ pub async fn invoke_method(
         }
 
         "thread.list" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params.get("taskId").and_then(Value::as_str);
             let mut threads = Vec::new();
             if let Some(tid) = tid {
@@ -938,7 +938,7 @@ pub async fn invoke_method(
         }
 
         "task.get" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("taskId")
                 .or_else(|| params.get("id"))
@@ -987,7 +987,7 @@ pub async fn invoke_method(
         }
 
         "task.checkpoints" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("taskId")
                 .or_else(|| params.get("id"))
@@ -1046,7 +1046,7 @@ pub async fn invoke_method(
         }
 
         "gate.list" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "gate:read")?;
             let status = params
                 .get("status")
                 .and_then(Value::as_str)
@@ -1099,7 +1099,7 @@ pub async fn invoke_method(
         }
 
         "context.preview" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let target = params
                 .get("targetDriverKind")
                 .or_else(|| params.get("targetDriver"))
@@ -1136,7 +1136,7 @@ pub async fn invoke_method(
         }
 
         "context.events" | "events.history" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let mut tid = params
                 .get("taskId")
                 .and_then(Value::as_str)
@@ -1181,7 +1181,7 @@ pub async fn invoke_method(
         }
 
         "events.subscribe" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let sub_id = new_id("sub");
             Ok(json!({ "subscriptionId": sub_id, "subscribed": true, "ack": true }))
         }
@@ -1298,7 +1298,7 @@ pub async fn invoke_method(
         }
 
         "repo.diff" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "repo:read")?;
             let cwd_str = params
                 .get("cwd")
                 .or_else(|| params.get("repoPath"))
@@ -1410,7 +1410,7 @@ pub async fn invoke_method(
         }
 
         "gitlab.listMrs" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "gitlab:read")?;
             let pid = params
                 .get("projectId")
                 .or_else(|| params.get("project"))
@@ -1423,7 +1423,7 @@ pub async fn invoke_method(
         }
 
         "gitlab.getMrDiff" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "gitlab:read")?;
             let pid = params
                 .get("projectId")
                 .and_then(Value::as_str)
@@ -1577,7 +1577,7 @@ pub async fn invoke_method(
         "auth.stepUp" => handle_auth_step_up(state, &params, auth).await,
 
         "repo.tree" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "repo:read")?;
             let cwd = params
                 .get("cwd")
                 .or_else(|| params.get("repoPath"))
@@ -1590,7 +1590,7 @@ pub async fn invoke_method(
             crate::gitops::repo_tree(&canon_cwd, sub, lim, &state.config.home).await
         }
         "repo.file" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "repo:read")?;
             let cwd = params
                 .get("cwd")
                 .or_else(|| params.get("repoPath"))
@@ -1605,7 +1605,7 @@ pub async fn invoke_method(
             crate::gitops::repo_read_file(&canon_cwd, rel, &state.config.home).await
         }
         "mobile.devices" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "evidence:read")?;
             let tools = crate::mobile::MobileToolBins::from(&state.config);
             Ok(crate::mobile::list_mobile_devices(
                 &state.store,
@@ -1615,7 +1615,7 @@ pub async fn invoke_method(
             .await)
         }
         "mobile.runs" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "evidence:read")?;
             let tid = params
                 .get("taskId")
                 .and_then(Value::as_str)
@@ -1624,7 +1624,7 @@ pub async fn invoke_method(
             Ok(json!({ "runs": state.store.list_mobile_runs(tid, lim).await }))
         }
         "mobile.artifact" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "evidence:read")?;
             let pstr = params
                 .get("path")
                 .and_then(Value::as_str)
@@ -1759,7 +1759,7 @@ pub async fn invoke_method(
             Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk, &tools).await? }))
         }
         "workflow.nodes" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("taskId")
                 .and_then(Value::as_str)
@@ -1771,7 +1771,7 @@ pub async fn invoke_method(
         }
 
         "workflow.getGraph" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("taskId")
                 .and_then(Value::as_str)
@@ -1866,7 +1866,7 @@ pub async fn invoke_method(
         }
 
         "workflow.listTemplates" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let q: workstation_protocol::TemplateListQuery = serde_json::from_value(params.clone())
                 .map_err(|e| RpcError::invalid(format!("listTemplates 参数格式错误: {}", e)))?;
             state
@@ -1876,7 +1876,7 @@ pub async fn invoke_method(
         }
 
         "workflow.getTemplate" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let id = params
                 .get("id")
                 .or_else(|| params.get("templateId"))
@@ -1942,7 +1942,7 @@ pub async fn invoke_method(
         }
 
         "workflow.listTemplateVersions" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("templateId")
                 .or_else(|| params.get("id"))
@@ -1954,7 +1954,7 @@ pub async fn invoke_method(
         }
 
         "workflow.getTemplateVersion" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("templateId")
                 .or_else(|| params.get("id"))
@@ -2026,7 +2026,7 @@ pub async fn invoke_method(
         }
 
         "workflow.validate" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let req: workstation_protocol::WorkflowValidateRequest =
                 serde_json::from_value(params.clone())
                     .map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
@@ -2056,7 +2056,7 @@ pub async fn invoke_method(
         }
 
         "workflow.diff" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let req: workstation_protocol::WorkflowDiffRequest =
                 serde_json::from_value(params.clone())
                     .map_err(|e| RpcError::invalid(format!("diff 参数格式错误: {}", e)))?;
@@ -2102,7 +2102,7 @@ pub async fn invoke_method(
         }
 
         "workflow.history" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("taskId")
                 .and_then(Value::as_str)
@@ -2112,7 +2112,7 @@ pub async fn invoke_method(
         }
 
         "workflow.getVersion" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "task:read")?;
             let tid = params
                 .get("taskId")
                 .and_then(Value::as_str)
@@ -2217,9 +2217,9 @@ pub async fn invoke_method(
                 .await
         }
         "settings.get" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "settings:read")?;
             let key = params.get("key").and_then(Value::as_str).unwrap_or("");
-            if !is_allowed_setting_key(key) {
+            if !is_readable_setting_key(key) {
                 return Err(RpcError::forbidden("setting key not in allowlist"));
             }
             Ok(json!({ "key": key, "value": state.store.meta_get(key).await }))
@@ -2227,7 +2227,7 @@ pub async fn invoke_method(
         "settings.set" => {
             need_scope(auth, "local:control")?;
             let key = params.get("key").and_then(Value::as_str).unwrap_or("");
-            if !is_allowed_setting_key(key) {
+            if !is_writable_setting_key(key) {
                 return Err(RpcError::forbidden("setting key not in allowlist"));
             }
             let val = params.get("value").and_then(Value::as_str).unwrap_or("");
@@ -2235,7 +2235,7 @@ pub async fn invoke_method(
             Ok(json!({ "ok": true }))
         }
         "gitlab.getConfig" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "gitlab:read")?;
             Ok(state.gitlab.public_config().await)
         }
         "gitlab.setConfig" => {
@@ -2259,18 +2259,18 @@ pub async fn invoke_method(
             Ok(state.gitlab.public_config().await)
         }
         "gitlab.testConnection" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "gitlab:read")?;
             state.gitlab.test_connection().await
         }
         "gitlab.listProjects" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "gitlab:read")?;
             state
                 .gitlab
                 .list_projects(params.get("search").and_then(Value::as_str))
                 .await
         }
         "gitlab.getMr" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "gitlab:read")?;
             let pid = params
                 .get("projectId")
                 .and_then(Value::as_str)
@@ -2283,7 +2283,7 @@ pub async fn invoke_method(
         }
 
         "mr.list" => {
-            need_scope(auth, "local:read")?;
+            need_scope(auth, "gitlab:read")?;
             if let Some(pid) = params.get("projectId").and_then(Value::as_str) {
                 return state
                     .gitlab
@@ -2449,6 +2449,32 @@ async fn handle_bridge_local(
                         .unwrap_or(0)
                 });
 
+            // Authorize core_method before running snapshotMethod or registering any subscription (fail-closed).
+            let topic_f = if core_method == "events.subscribe" {
+                need_scope(auth, "task:read")?;
+                None
+            } else {
+                need_scope(auth, "local:read")?;
+                let topic = base_params
+                    .get("topic")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&channel)
+                    .to_string();
+                if !auth.full {
+                    if topic == "*" {
+                        return Err(RpcError::forbidden(
+                            "wildcard topic subscription is not allowed on remote bridge.subscribe",
+                        )
+                        .with_reason("local_only"));
+                    }
+                    return Err(RpcError::forbidden(
+                        "custom topic bridge.subscribe is only allowed on local UDS",
+                    )
+                    .with_reason("local_only"));
+                }
+                Some(topic)
+            };
+
             let snap_method = params
                 .get("snapshotMethod")
                 .and_then(Value::as_str)
@@ -2474,7 +2500,6 @@ async fn handle_bridge_local(
 
             let ev_state = EventSubState::new_buffering(after_seq);
             if core_method == "events.subscribe" {
-                need_scope(auth, "local:read")?;
                 let task_filter = base_params
                     .get("taskId")
                     .and_then(Value::as_str)
@@ -2504,11 +2529,7 @@ async fn handle_bridge_local(
                     return Err(e);
                 }
             } else {
-                let topic_f = base_params
-                    .get("topic")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&channel)
-                    .to_string();
+                let topic_f = topic_f.unwrap_or_else(|| channel.clone());
                 let ack = invoke_method(state, core_method, base_params, auth).await?;
                 subs.lock().insert(
                     sub_key.clone(),
@@ -2567,7 +2588,7 @@ async fn handle_generic_subscribe(
     out_tx: &mpsc::Sender<Value>,
     auth: &ConnAuth,
 ) -> RpcResult<Value> {
-    need_scope(auth, "local:read")?;
+    need_scope(auth, "task:read")?;
     if method == "live.subscribe" || method == "overview.subscribe" {
         let channel = params
             .get("channel")
@@ -2647,10 +2668,17 @@ async fn handle_generic_subscribe(
     Ok(json!({ "subscriptionId": sub_id, "subscribed": true }))
 }
 
-fn is_allowed_setting_key(k: &str) -> bool {
+fn is_readable_setting_key(k: &str) -> bool {
     matches!(
         k,
         "gitlab.baseUrl" | "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel"
+    )
+}
+
+fn is_writable_setting_key(k: &str) -> bool {
+    matches!(
+        k,
+        "gitlab.projectId" | "ui.defaultTab" | "workflow.maxParallel"
     )
 }
 

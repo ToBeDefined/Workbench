@@ -1636,13 +1636,13 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
         .is_err()
     );
 
-    // Mint a remote read-only token (task:read)
+    // Mint a remote read-only token (local:read, which implies repo:read + system.health)
     let sk = SigningKey::from_bytes(&[19u8; 32]);
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let jwk =
         json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
     let tok_read = local.request("auth.createToken", json!({
-        "principalId": "remote-reader", "scopes": ["task:read"], "ttlMs": 600_000, "jwk": jwk
+        "principalId": "remote-reader", "scopes": ["local:read"], "ttlMs": 600_000, "jwk": jwk
     }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
 
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();

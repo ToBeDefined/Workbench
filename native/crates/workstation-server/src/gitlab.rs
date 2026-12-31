@@ -12,6 +12,72 @@ pub struct GitlabClient {
     client: reqwest::Client,
 }
 
+fn build_http_client() -> reqwest::Client {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("too many redirects");
+        }
+        if let Some(prev) = attempt.previous().last() {
+            let same_origin = prev.scheme() == attempt.url().scheme()
+                && prev.host_str() == attempt.url().host_str()
+                && prev.port_or_known_default() == attempt.url().port_or_known_default();
+            if !same_origin {
+                return attempt.error("refusing cross-origin redirect for GitLab request");
+            }
+        }
+        attempt.follow()
+    });
+    reqwest::Client::builder()
+        .redirect(policy)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+pub fn validate_gitlab_base_url(raw: &str) -> RpcResult<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(RpcError::invalid(
+            "GitLab URL 不能为空，必须使用 https://（本机回环测试可用 http://127.0.0.1）",
+        ));
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| RpcError::invalid(format!("GitLab URL 格式无效: {}", e)))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(RpcError::invalid("GitLab URL 不能包含嵌入的用户名或密码"));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(RpcError::invalid("GitLab URL 不能包含查询参数或片段"));
+    }
+    let host_str = parsed
+        .host_str()
+        .ok_or_else(|| RpcError::invalid("GitLab URL 缺少主机名"))?;
+    match parsed.scheme() {
+        "https" => {}
+        "http" => {
+            let unbracketed = host_str
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(host_str);
+            let is_loopback = unbracketed.eq_ignore_ascii_case("localhost")
+                || unbracketed
+                    .parse::<std::net::IpAddr>()
+                    .map(|ip| ip.is_loopback())
+                    .unwrap_or(false);
+            if !is_loopback {
+                return Err(RpcError::invalid(
+                    "GitLab URL 必须使用 https://（本机回环测试可用 http://127.0.0.1）",
+                ));
+            }
+        }
+        _ => {
+            return Err(RpcError::invalid(
+                "GitLab URL 必须使用 https://（本机回环测试可用 http://127.0.0.1）",
+            ));
+        }
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_string())
+}
+
 impl GitlabClient {
     pub fn from_env() -> Self {
         let base = std::env::var("WORKSTATION_GITLAB_URL")
@@ -26,7 +92,7 @@ impl GitlabClient {
             token,
             store: None,
             home: None,
-            client: reqwest::Client::new(),
+            client: build_http_client(),
         }
     }
 
@@ -36,22 +102,13 @@ impl GitlabClient {
         self
     }
 
-    async fn effective(&self) -> (String, Option<String>, String) {
-        let mut base = self.base_url.clone();
+    async fn load_token(&self) -> (Option<String>, String) {
         let mut token = self.token.clone();
         let mut source = if token.is_some() {
             "env_or_config".into()
         } else {
             "none".into()
         };
-        if let Some(st) = &self.store
-            && let Some(b) = st
-                .meta_get("gitlab.baseUrl")
-                .await
-                .filter(|s| !s.trim().is_empty())
-        {
-            base = b.trim_end_matches('/').to_string();
-        }
         if let Some(h) = &self.home {
             let p = h.join("secrets/gitlab-token");
             if let Ok(raw) = tokio::fs::read_to_string(&p).await {
@@ -62,26 +119,42 @@ impl GitlabClient {
                 }
             }
         }
-        (base, token, source)
+        (token, source)
+    }
+
+    async fn effective(&self) -> RpcResult<(String, Option<String>, String)> {
+        let mut base = self.base_url.clone();
+        if let Some(st) = &self.store
+            && let Some(b) = st
+                .meta_get("gitlab.baseUrl")
+                .await
+                .filter(|s| !s.trim().is_empty())
+        {
+            base = b;
+        }
+        let validated_base = validate_gitlab_base_url(&base)?;
+        let (token, source) = self.load_token().await;
+        Ok((validated_base, token, source))
     }
 
     pub async fn public_config(&self) -> Value {
-        let (base, tok, src) = self.effective().await;
-        json!({ "baseUrl": base, "hasToken": tok.is_some(), "tokenSource": src })
+        match self.effective().await {
+            Ok((base, tok, src)) => {
+                json!({ "baseUrl": base, "hasToken": tok.is_some(), "tokenSource": src })
+            }
+            Err(_) => {
+                let fallback = validate_gitlab_base_url(&self.base_url)
+                    .unwrap_or_else(|_| "https://gitlab.com".to_string());
+                let (tok, src) = self.load_token().await;
+                json!({ "baseUrl": fallback, "hasToken": tok.is_some(), "tokenSource": src })
+            }
+        }
     }
 
     pub async fn set_base_url(&self, url: &str) -> RpcResult<()> {
-        let u = url.trim().trim_end_matches('/');
-        if !(u.starts_with("https://")
-            || u.starts_with("http://127.0.0.1")
-            || u.starts_with("http://localhost"))
-        {
-            return Err(RpcError::invalid(
-                "GitLab URL 必须使用 https://（本机回环测试可用 http://127.0.0.1）",
-            ));
-        }
+        let normalized = validate_gitlab_base_url(url)?;
         if let Some(st) = &self.store {
-            st.meta_set("gitlab.baseUrl", u).await?;
+            st.meta_set("gitlab.baseUrl", &normalized).await?;
         }
         Ok(())
     }
@@ -133,7 +206,7 @@ impl GitlabClient {
     }
 
     pub async fn list_projects(&self, search: Option<&str>) -> RpcResult<Value> {
-        let (base, tok, _) = self.effective().await;
+        let (base, tok, _) = self.effective().await?;
         let q = search.map(enc).unwrap_or_default();
         let url = format!(
             "{}/api/v4/projects?membership=true&simple=true&per_page=30&order_by=last_activity_at&search={}",
@@ -160,7 +233,7 @@ impl GitlabClient {
     }
 
     pub async fn test_connection(&self) -> RpcResult<Value> {
-        let (base, tok, src) = self.effective().await;
+        let (base, tok, src) = self.effective().await?;
         let url = format!("{}/api/v4/projects?per_page=1&membership=true", base);
         let resp = self
             .authed(reqwest::Method::GET, &url, &tok)
@@ -186,7 +259,7 @@ impl GitlabClient {
     }
 
     pub async fn list_mrs(&self, project_id: &str, state: Option<&str>) -> RpcResult<Value> {
-        let (base, tok, _) = self.effective().await;
+        let (base, tok, _) = self.effective().await?;
         let st = state.unwrap_or("opened");
         let url = format!(
             "{}/api/v4/projects/{}/merge_requests?state={}&per_page=50&order_by=updated_at&sort=desc",
@@ -220,7 +293,7 @@ impl GitlabClient {
     }
 
     pub async fn get_mr(&self, project_id: &str, iid: i64) -> RpcResult<Value> {
-        let (base, tok, _) = self.effective().await;
+        let (base, tok, _) = self.effective().await?;
         let url = format!(
             "{}/api/v4/projects/{}/merge_requests/{}",
             base,
@@ -254,7 +327,7 @@ impl GitlabClient {
         project_id: &str,
         iid: i64,
     ) -> RpcResult<(Vec<DiffFileEntry>, String, Value)> {
-        let (base, tok, _) = self.effective().await;
+        let (base, tok, _) = self.effective().await?;
         let url = format!(
             "{}/api/v4/projects/{}/merge_requests/{}/diffs?per_page=100",
             base,
@@ -377,7 +450,7 @@ impl GitlabClient {
         title: &str,
         description: &str,
     ) -> RpcResult<Value> {
-        let (base, tok, _) = self.effective().await;
+        let (base, tok, _) = self.effective().await?;
         let url = format!(
             "{}/api/v4/projects/{}/merge_requests",
             base,
@@ -479,4 +552,56 @@ fn enc(s: &str) -> String {
 
 fn internal_err<E: std::fmt::Display>(e: E) -> RpcError {
     RpcError::internal(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_gitlab_base_url;
+
+    #[test]
+    fn validate_gitlab_base_url_accepts_https_and_loopback_http() {
+        assert_eq!(
+            validate_gitlab_base_url("https://gitlab.example.com/").unwrap(),
+            "https://gitlab.example.com"
+        );
+        assert_eq!(
+            validate_gitlab_base_url("https://gitlab.example.com/subpath/").unwrap(),
+            "https://gitlab.example.com/subpath"
+        );
+        assert_eq!(
+            validate_gitlab_base_url("http://127.0.0.1:8080/").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            validate_gitlab_base_url("http://localhost:8080").unwrap(),
+            "http://localhost:8080"
+        );
+        assert_eq!(
+            validate_gitlab_base_url("http://[::1]:8080").unwrap(),
+            "http://[::1]:8080"
+        );
+    }
+
+    #[test]
+    fn validate_gitlab_base_url_rejects_non_https_and_bypass_urls() {
+        for bad in [
+            "",
+            "   ",
+            "http://gitlab.example.com",
+            "http://localhost.evil.com",
+            "http://127.0.0.1.evil.com",
+            "http://127.0.0.1@evil.com",
+            "https://user:pass@gitlab.example.com",
+            "https://gitlab.example.com?foo=bar",
+            "https://gitlab.example.com#frag",
+            "file:///etc/passwd",
+            "ftp://gitlab.example.com",
+            "not a url",
+        ] {
+            assert!(
+                validate_gitlab_base_url(bad).is_err(),
+                "expected invalid URL to be rejected: {bad:?}"
+            );
+        }
+    }
 }

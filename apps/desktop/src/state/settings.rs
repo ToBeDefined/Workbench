@@ -104,9 +104,17 @@ impl Store {
         }
         let preset = self.mint_preset.get();
         let scopes: Vec<&str> = if preset == "readonly" {
-            vec!["task:read", "gate:read"]
+            vec!["task:read", "gate:read", "evidence:read"]
         } else {
-            vec!["task:read", "gate:read", "task:submit", "gate:resolve"]
+            vec![
+                "task:read",
+                "gate:read",
+                "evidence:read",
+                "repo:read",
+                "gitlab:read",
+                "task:submit",
+                "gate:resolve",
+            ]
         };
         let jwk = self.infra.dpop.public_jwk_value();
         let jkt = self.infra.dpop.thumbprint();
