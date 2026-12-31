@@ -5,10 +5,22 @@ use std::process::Stdio;
 use tokio::process::Command;
 
 pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String, String) {
+    run_git_with_env(cwd, args, &[], timeout_ms).await
+}
+
+pub async fn run_git_with_env(
+    cwd: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    timeout_ms: u64,
+) -> (i64, String, String) {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(args)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat");
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
     let res = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await;
     match res {
         Ok(Ok(out)) => (
@@ -18,6 +30,204 @@ pub async fn run_git(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i64, String
         ),
         Ok(Err(e)) => (127, String::new(), e.to_string()),
         Err(_) => (-9, String::new(), "git command timed out".into()),
+    }
+}
+
+pub fn checkpoint_ref_name(task_id: &str, run_id: &str) -> String {
+    format!("refs/workbench/checkpoints/{}/{}", sanitize_ref_segment(task_id), sanitize_ref_segment(run_id))
+}
+
+fn sanitize_ref_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('.');
+    if trimmed.is_empty() { "unknown".into() } else { trimmed.to_string() }
+}
+
+struct TempFileGuard(PathBuf);
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn resolve_repo_root(cwd: &Path) -> RpcResult<PathBuf> {
+    let (code, out, err) = run_git(cwd, &["rev-parse", "--show-toplevel"], 10_000).await;
+    if code != 0 || out.trim().is_empty() {
+        return Err(RpcError::new("WORKSPACE_ERROR", format!("git rev-parse --show-toplevel failed: {}", err.trim())));
+    }
+    Ok(PathBuf::from(out.trim()))
+}
+
+fn is_protected_build_or_meta_path(rel: &str) -> bool {
+    let norm = rel.trim_start_matches("./").replace('\\', "/");
+    if norm.is_empty() || norm.starts_with('/') || norm.split('/').any(|s| s == "..") {
+        return true;
+    }
+    let first = norm.split('/').next().unwrap_or("");
+    matches!(first, ".git" | "target" | "node_modules" | ".workstation" | ".workbench")
+}
+
+/// Captures a shadow-tree snapshot of the current working tree using an isolated temporary
+/// `GIT_INDEX_FILE` under `<home>/checkpoints/<task_id>/` and pins it under
+/// `refs/workbench/checkpoints/<task_id>/<run_id>`.
+/// Returns `Ok(None)` if `cwd` is not inside a Git repository.
+pub async fn create_checkpoint_snapshot(
+    cwd: &Path,
+    home: &Path,
+    task_id: &str,
+    run_id: &str,
+) -> RpcResult<Option<(String, String)>> {
+    if !is_git_repo(cwd) {
+        return Ok(None);
+    }
+    let repo_root = resolve_repo_root(cwd).await?;
+    let cp_dir = home.join("checkpoints").join(sanitize_ref_segment(task_id));
+    std::fs::create_dir_all(&cp_dir).map_err(RpcError::internal)?;
+
+    let idx_path = cp_dir.join(format!("{}-{}.index", sanitize_ref_segment(run_id), new_id("idx")));
+    let _ = std::fs::remove_file(&idx_path);
+    let _guard = TempFileGuard(idx_path.clone());
+    let idx_str = idx_path.to_string_lossy().into_owned();
+    let envs = [("GIT_INDEX_FILE", idx_str.as_str())];
+
+    let (code, _out, err) = run_git_with_env(
+        &repo_root,
+        &[
+            "add",
+            "-A",
+            "--",
+            ".",
+            ":(exclude)target",
+            ":(exclude)node_modules",
+            ":(exclude).workstation",
+            ":(exclude).workbench",
+        ],
+        &envs,
+        60_000,
+    )
+    .await;
+    if code != 0 {
+        return Err(RpcError::new("CHECKPOINT_ERROR", format!("git add -A failed: {}", err.trim())));
+    }
+
+    let (code, tree_out, err) = run_git_with_env(&repo_root, &["write-tree"], &envs, 30_000).await;
+    if code != 0 {
+        return Err(RpcError::new("CHECKPOINT_ERROR", format!("git write-tree failed: {}", err.trim())));
+    }
+    let tree_oid = tree_out.trim().to_string();
+    if tree_oid.is_empty() {
+        return Err(RpcError::new("CHECKPOINT_ERROR", "git write-tree returned empty tree oid"));
+    }
+
+    let ref_name = checkpoint_ref_name(task_id, run_id);
+    let (code, _out, err) = run_git(&repo_root, &["update-ref", &ref_name, &tree_oid], 15_000).await;
+    if code != 0 {
+        return Err(RpcError::new("CHECKPOINT_ERROR", format!("git update-ref failed: {}", err.trim())));
+    }
+
+    Ok(Some((tree_oid, ref_name)))
+}
+
+/// Restores the working tree to `tree_oid` using an isolated temporary `GIT_INDEX_FILE`
+/// under `<home>/checkpoints/<task_id>/` without touching `HEAD`, branches, stash, or `.git/index`.
+/// Removes files created after the checkpoint while respecting ignored and build directories.
+pub async fn restore_checkpoint_snapshot(
+    cwd: &Path,
+    home: &Path,
+    task_id: &str,
+    tree_oid: &str,
+) -> RpcResult<Vec<String>> {
+    if !is_git_repo(cwd) {
+        return Err(RpcError::invalid("workspace is not a git repository").with_reason("not_git_repo"));
+    }
+    let repo_root = resolve_repo_root(cwd).await?;
+
+    let (code, kind_out, err) = run_git(&repo_root, &["cat-file", "-t", tree_oid], 10_000).await;
+    if code != 0 || kind_out.trim() != "tree" {
+        return Err(RpcError::not_found(format!("checkpoint tree object not found: {}", err.trim())));
+    }
+
+    let cp_dir = home.join("checkpoints").join(sanitize_ref_segment(task_id));
+    std::fs::create_dir_all(&cp_dir).map_err(RpcError::internal)?;
+
+    let idx_path = cp_dir.join(format!("restore-{}.index", new_id("idx")));
+    let _ = std::fs::remove_file(&idx_path);
+    let _guard = TempFileGuard(idx_path.clone());
+    let idx_str = idx_path.to_string_lossy().into_owned();
+    let envs = [("GIT_INDEX_FILE", idx_str.as_str())];
+
+    let (code, _out, err) = run_git_with_env(&repo_root, &["read-tree", tree_oid], &envs, 30_000).await;
+    if code != 0 {
+        return Err(RpcError::new("REWIND_ERROR", format!("git read-tree failed: {}", err.trim())));
+    }
+
+    // Files present in the worktree that are NOT in the target tree and NOT gitignored
+    let (code, others_out, err) = run_git_with_env(
+        &repo_root,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        &envs,
+        30_000,
+    )
+    .await;
+    if code != 0 {
+        return Err(RpcError::new("REWIND_ERROR", format!("git ls-files failed: {}", err.trim())));
+    }
+
+    let mut removed = Vec::new();
+    for rel in others_out.split('\0').filter(|s| !s.is_empty()) {
+        if is_protected_build_or_meta_path(rel) {
+            continue;
+        }
+        let full = repo_root.join(rel);
+        if full.symlink_metadata().is_ok() {
+            let res = if full.is_dir() && !full.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                std::fs::remove_dir_all(&full)
+            } else {
+                std::fs::remove_file(&full)
+            };
+            if res.is_ok() {
+                removed.push(rel.to_string());
+                // Prune any newly emptied parent directories up to repo_root
+                let mut parent = full.parent();
+                while let Some(dir) = parent {
+                    if dir == repo_root || !dir.starts_with(&repo_root) {
+                        break;
+                    }
+                    if std::fs::remove_dir(dir).is_err() {
+                        break;
+                    }
+                    parent = dir.parent();
+                }
+            }
+        }
+    }
+
+    let (code, _out, err) = run_git_with_env(&repo_root, &["checkout-index", "-a", "-f"], &envs, 60_000).await;
+    if code != 0 {
+        return Err(RpcError::new("REWIND_ERROR", format!("git checkout-index failed: {}", err.trim())));
+    }
+
+    Ok(removed)
+}
+
+pub async fn delete_checkpoint_ref(cwd: &Path, ref_name: &str) {
+    if ref_name.is_empty() || !is_git_repo(cwd) {
+        return;
+    }
+    let _ = run_git(cwd, &["update-ref", "-d", ref_name], 10_000).await;
+}
+
+pub fn cleanup_checkpoint_dir(home: &Path, task_id: &str) {
+    let dir = home.join("checkpoints").join(sanitize_ref_segment(task_id));
+    if dir.exists() {
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -72,10 +282,18 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
                 i += 1;
             }
         }
-        if path.starts_with(".git/") { continue; }
+        if crate::drivers::has_sensitive_dir_component(Path::new(&path)) { continue; }
         let full = cwd_path.join(&path);
-        let new_content = if full.is_file() {
-            read_capped(&full, 1024 * 1024)
+        let new_content = if let Ok(canon_full) = std::fs::canonicalize(&full) {
+            let canon_cwd = std::fs::canonicalize(&cwd_path).unwrap_or_else(|_| cwd_path.clone());
+            if canon_full.starts_with(&canon_cwd)
+                && !crate::drivers::has_sensitive_dir_component(&canon_full)
+                && canon_full.is_file()
+            {
+                read_capped(&canon_full, 1024 * 1024)
+            } else {
+                String::new()
+            }
         } else { String::new() };
         let old_path_str = old_path.clone().unwrap_or_else(|| path.clone());
         let old_content = if xy == "??" {
@@ -84,25 +302,45 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
             let (gc, gout, _) = run_git(cwd, &["show", &format!("HEAD:{}", old_path_str)], 10_000).await;
             if gc == 0 { truncate_bytes(&gout, 1024 * 1024) } else { String::new() }
         };
-        let status_label = if xy == "??" { "added" } else if xy.contains('D') { "deleted" } else if xy.contains('R') { "renamed" } else { "modified" };
+        let xy_bytes = xy.as_bytes();
+        let x_ch = xy_bytes.first().copied().unwrap_or(b' ') as char;
+        let y_ch = xy_bytes.get(1).copied().unwrap_or(b' ') as char;
+        let (staged, unstaged) = if xy == "??" {
+            (false, true)
+        } else {
+            (x_ch != ' ' && x_ch != '?', y_ch != ' ')
+        };
+        let status_label = if xy == "??" {
+            "added"
+        } else if xy.contains('D') {
+            "deleted"
+        } else if xy.contains('R') {
+            "renamed"
+        } else if x_ch == 'A' {
+            "added"
+        } else {
+            "modified"
+        };
         let (adds, dels) = count_line_delta(&old_content, &new_content);
         let (_, patch_txt, _) = run_git(cwd, &["diff", "--no-ext-diff", "-M", "HEAD", "--", &path], 10_000).await;
         if xy == "??" {
-            let lines: Vec<&str> = new_content.lines().take(2000).collect();
-            let mut hunk = String::new();
-            for l in &lines {
-                hunk.push('+');
-                hunk.push_str(l);
-                hunk.push('\n');
-            }
-            patches.push_str(&format!("diff --git a/{} b/{}\nnew file mode 100644\n--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n{}", path, path, path, lines.len(), hunk));
+            patches.push_str(&format_untracked_patch(&path, &new_content));
         } else if !patch_txt.is_empty() {
             patches.push_str(&patch_txt);
             if !patch_txt.ends_with('\n') { patches.push('\n'); }
+        } else if status_label == "added" && !new_content.is_empty() {
+            let (_, cached_txt, _) = run_git(cwd, &["diff", "--no-ext-diff", "--cached", "--", &path], 10_000).await;
+            if !cached_txt.is_empty() {
+                patches.push_str(&cached_txt);
+                if !cached_txt.ends_with('\n') { patches.push('\n'); }
+            } else {
+                patches.push_str(&format_untracked_patch(&path, &new_content));
+            }
         }
         files.push(DiffFileEntry {
             path, old_path, status: status_label.to_string(),
             old_content, new_content, additions: adds, deletions: dels,
+            staged, unstaged,
         });
     }
 
@@ -115,6 +353,149 @@ pub async fn repo_diff(cwd: &Path) -> RpcResult<(Vec<DiffFileEntry>, String, Val
         "truncated": patches.len() > 4 * 1024 * 1024 || parts.len() > 200,
     });
     Ok((files, truncate_bytes(&patches, 4 * 1024 * 1024), summary))
+}
+
+fn format_untracked_patch(path: &str, new_content: &str) -> String {
+    if new_content.contains('\0') {
+        return format!(
+            "diff --git a/{path} b/{path}\nnew file mode 100644\nBinary files /dev/null and b/{path} differ\n"
+        );
+    }
+    let lines: Vec<&str> = new_content.lines().take(2000).collect();
+    if lines.is_empty() {
+        return format!("diff --git a/{path} b/{path}\nnew file mode 100644\n");
+    }
+    let mut hunk = String::new();
+    for l in &lines {
+        hunk.push('+');
+        hunk.push_str(l);
+        hunk.push('\n');
+    }
+    format!(
+        "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{} @@\n{hunk}",
+        lines.len()
+    )
+}
+
+pub fn validate_repo_rel_path(cwd: &Path, rel_path: &str) -> RpcResult<String> {
+    let raw = rel_path.trim();
+    if raw.is_empty() || raw.contains('\0') {
+        return Err(RpcError::invalid("path required"));
+    }
+    let norm_slashes = raw.replace('\\', "/");
+    if norm_slashes.starts_with('/') || Path::new(raw).is_absolute() {
+        return Err(RpcError::forbidden("不允许使用绝对路径").with_reason("path_traversal"));
+    }
+    let mut clean_parts: Vec<&str> = Vec::new();
+    for seg in norm_slashes.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." || seg == ".git" {
+            return Err(RpcError::forbidden("不允许路径穿越或访问 .git 目录").with_reason("path_traversal"));
+        }
+        clean_parts.push(seg);
+    }
+    if clean_parts.is_empty() {
+        return Err(RpcError::invalid("path required"));
+    }
+    let norm = clean_parts.join("/");
+    let root = std::fs::canonicalize(cwd)
+        .map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
+    let target = root.join(&norm);
+    // Verify nearest existing ancestor stays inside repo root to prevent symlink escape.
+    let mut cur = target.parent().unwrap_or(&root);
+    while !cur.exists() {
+        match cur.parent() {
+            Some(p) => cur = p,
+            None => break,
+        }
+    }
+    let canon_ancestor = std::fs::canonicalize(cur)
+        .map_err(|_| RpcError::forbidden("路径越界不允许").with_reason("path_traversal"))?;
+    if !canon_ancestor.starts_with(&root) {
+        return Err(RpcError::forbidden("路径越界不允许").with_reason("path_traversal"));
+    }
+    Ok(norm)
+}
+
+pub fn is_protected_path(norm_rel: &str, protected_paths: &[String]) -> bool {
+    let target = norm_rel.trim().trim_start_matches("./").replace('\\', "/");
+    protected_paths.iter().any(|p| {
+        let r = p
+            .trim()
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .replace('\\', "/");
+        if r.is_empty() {
+            return false;
+        }
+        target == r
+            || target.starts_with(&format!("{}/", r))
+            || target.ends_with(&format!("/{}", r))
+    })
+}
+
+pub async fn repo_stage(cwd: &Path, rel_path: &str) -> RpcResult<Value> {
+    if !is_git_repo(cwd) {
+        return Err(RpcError::new("WORKSPACE_ERROR", "not a git repository"));
+    }
+    let norm = validate_repo_rel_path(cwd, rel_path)?;
+    let (code, _out, err) = run_git(cwd, &["add", "--", &norm], 15_000).await;
+    if code != 0 {
+        return Err(RpcError::new("WORKSPACE_ERROR", format!("git add failed: {}", err.trim())));
+    }
+    Ok(json!({ "ok": true, "path": norm, "action": "stage" }))
+}
+
+pub async fn repo_unstage(cwd: &Path, rel_path: &str) -> RpcResult<Value> {
+    if !is_git_repo(cwd) {
+        return Err(RpcError::new("WORKSPACE_ERROR", "not a git repository"));
+    }
+    let norm = validate_repo_rel_path(cwd, rel_path)?;
+    let (has_head, _, _) = run_git(cwd, &["rev-parse", "--verify", "HEAD"], 5_000).await;
+    let (code, _out, err) = if has_head == 0 {
+        run_git(cwd, &["reset", "HEAD", "--", &norm], 15_000).await
+    } else {
+        run_git(cwd, &["rm", "--cached", "--", &norm], 15_000).await
+    };
+    if code != 0 {
+        return Err(RpcError::new("WORKSPACE_ERROR", format!("git unstage failed: {}", err.trim())));
+    }
+    Ok(json!({ "ok": true, "path": norm, "action": "unstage" }))
+}
+
+pub async fn repo_discard(cwd: &Path, rel_path: &str, protected_paths: &[String]) -> RpcResult<Value> {
+    if !is_git_repo(cwd) {
+        return Err(RpcError::new("WORKSPACE_ERROR", "not a git repository"));
+    }
+    let norm = validate_repo_rel_path(cwd, rel_path)?;
+    if is_protected_path(&norm, protected_paths) {
+        return Err(
+            RpcError::forbidden(format!("受保护路径不允许丢弃: {}", norm))
+                .with_reason("protected_path"),
+        );
+    }
+    let (in_head, _, _) = run_git(cwd, &["cat-file", "-e", &format!("HEAD:{}", norm)], 5_000).await;
+    if in_head == 0 {
+        let _ = run_git(cwd, &["reset", "HEAD", "--", &norm], 15_000).await;
+        let (code, _out, err) = run_git(cwd, &["checkout", "HEAD", "--", &norm], 15_000).await;
+        if code != 0 {
+            return Err(RpcError::new("WORKSPACE_ERROR", format!("git checkout HEAD failed: {}", err.trim())));
+        }
+        Ok(json!({ "ok": true, "path": norm, "action": "discard", "mode": "restored_head" }))
+    } else {
+        let _ = run_git(cwd, &["rm", "--cached", "-f", "--ignore-unmatch", "--", &norm], 15_000).await;
+        let full = cwd.join(&norm);
+        if full.symlink_metadata().is_ok() {
+            if full.is_dir() && !full.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                return Err(RpcError::forbidden("不允许直接删除目录"));
+            }
+            std::fs::remove_file(&full)
+                .map_err(|e| RpcError::new("WORKSPACE_ERROR", format!("delete untracked file failed: {}", e)))?;
+        }
+        Ok(json!({ "ok": true, "path": norm, "action": "discard", "mode": "deleted_untracked" }))
+    }
 }
 
 fn read_capped(path: &PathBuf, max: usize) -> String {
@@ -144,22 +525,59 @@ fn count_line_delta(old: &str, new: &str) -> (i64, i64) {
     (adds, dels)
 }
 
-pub async fn repo_tree(cwd: &str, subdir: &str, limit: i64) -> RpcResult<Value> {
-    let root = std::fs::canonicalize(cwd).map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
-    let rel = subdir.trim().trim_matches('/');
-    if rel.split('/').any(|seg| seg == ".." || seg == ".git") { return Err(RpcError::forbidden("路径越界不允许")); }
+pub async fn repo_tree(root: &Path, subdir: &str, limit: i64, server_home: &Path) -> RpcResult<Value> {
+    let root = std::fs::canonicalize(root).map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
+    if crate::workspace::is_inside_server_home(&root, server_home) {
+        return Err(RpcError::forbidden("不允许访问服务端数据目录"));
+    }
+    if crate::drivers::has_sensitive_dir_component(&root) {
+        return Err(RpcError::forbidden("不允许访问敏感或 .git 目录"));
+    }
+    let raw_sub = subdir.trim();
+    if !raw_sub.is_empty() {
+        let sub_path = Path::new(raw_sub);
+        if sub_path.is_absolute()
+            || sub_path.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+            || crate::drivers::has_sensitive_dir_component(sub_path)
+        {
+            return Err(RpcError::forbidden("路径越界不允许"));
+        }
+    }
+    let rel = raw_sub.trim_matches('/');
     let target = if rel.is_empty() { root.clone() } else { root.join(rel) };
     let canon = std::fs::canonicalize(&target).map_err(|e| RpcError::not_found(format!("目录不存在: {}", e)))?;
     if !canon.starts_with(&root) { return Err(RpcError::forbidden("目录越界")); }
+    if crate::workspace::is_inside_server_home(&canon, server_home) {
+        return Err(RpcError::forbidden("不允许访问服务端数据目录"));
+    }
+    if crate::drivers::has_sensitive_dir_component(&canon) {
+        return Err(RpcError::forbidden("不允许访问敏感或 .git 目录"));
+    }
     let lim = limit.clamp(1, 500) as usize;
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let rd = std::fs::read_dir(&canon).map_err(RpcError::internal)?;
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if matches!(name.as_str(), ".git" | "node_modules" | "target" | "DerivedData" | ".gradle" | "Pods" | ".build") { continue; }
+        if matches!(
+            name.as_str(),
+            ".git" | ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker"
+                | "node_modules" | "target" | "DerivedData" | ".gradle" | "Pods" | ".build"
+        ) {
+            continue;
+        }
         let ft = match e.file_type() { Ok(f) => f, Err(_) => continue };
         let p = e.path();
+        if crate::workspace::is_inside_server_home(&p, server_home) {
+            continue;
+        }
         let rel_p = p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
         if ft.is_dir() {
             dirs.push(json!({ "name": name, "path": rel_p, "isDir": true, "size": 0 }));
@@ -179,14 +597,46 @@ pub async fn repo_tree(cwd: &str, subdir: &str, limit: i64) -> RpcResult<Value> 
     Ok(json!({ "cwd": root.to_string_lossy(), "subdir": rel, "parent": parent, "entries": dirs }))
 }
 
-pub async fn repo_read_file(cwd: &str, rel: &str) -> RpcResult<Value> {
+pub async fn repo_read_file(root: &Path, rel: &str, server_home: &Path) -> RpcResult<Value> {
+    let root = std::fs::canonicalize(root).map_err(|e| RpcError::not_found(format!("工程目录不存在: {}", e)))?;
+    if crate::workspace::is_inside_server_home(&root, server_home) {
+        return Err(RpcError::forbidden("不允许读取服务端数据目录"));
+    }
+    if crate::drivers::has_sensitive_dir_component(&root) {
+        return Err(RpcError::forbidden("不允许读取敏感或 .git 目录"));
+    }
     let r = rel.trim();
-    if r.is_empty() || r.starts_with(".git/") || r == ".git" { return Err(RpcError::forbidden("不允许读取该路径")); }
-    let full = {
-        let p = std::path::Path::new(r);
-        if p.is_absolute() { r.to_string() } else { std::path::Path::new(cwd).join(p).to_string_lossy().into_owned() }
-    };
-    let content = crate::drivers::read_workspace_file(cwd, &full).map_err(|e| RpcError::forbidden(e))?;
+    if r.is_empty() {
+        return Err(RpcError::forbidden("不允许读取该路径"));
+    }
+    let rel_path = Path::new(r);
+    if rel_path.is_absolute()
+        || rel_path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::RootDir | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(RpcError::forbidden("不允许读取绝对路径"));
+    }
+    let joined = root.join(rel_path);
+    let canon = std::fs::canonicalize(&joined)
+        .map_err(|e| RpcError::forbidden(format!("cannot resolve path '{}': {}", r, e)))?;
+    if !canon.starts_with(&root) {
+        return Err(RpcError::forbidden("路径越界不允许"));
+    }
+    if crate::workspace::is_inside_server_home(&canon, server_home) {
+        return Err(RpcError::forbidden("不允许读取服务端数据目录"));
+    }
+    if crate::drivers::has_sensitive_dir_component(&canon) {
+        return Err(RpcError::forbidden("不允许读取敏感或 .git 目录"));
+    }
+    let content = crate::drivers::read_workspace_file(
+        &root.to_string_lossy(),
+        &canon.to_string_lossy(),
+    )
+    .map_err(RpcError::forbidden)?;
     let total_bytes = content.len();
     let max_chars = 512 * 1024;
     let (text, truncated) = if content.len() > max_chars {
@@ -194,4 +644,138 @@ pub async fn repo_read_file(cwd: &str, rel: &str) -> RpcResult<Value> {
     } else { (content, false) };
     let lines = text.lines().count();
     Ok(json!({ "path": r, "content": text, "truncated": truncated, "totalBytes": total_bytes, "lines": lines }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify::tree_hash_of;
+
+    async fn init_git_repo(dir: &Path) {
+        let (c, _, e) = run_git(dir, &["init", "-q"], 10_000).await;
+        assert_eq!(c, 0, "git init failed: {e}");
+        let (c, _, _) = run_git(dir, &["config", "user.email", "test@workstation.local"], 10_000).await;
+        assert_eq!(c, 0);
+        let (c, _, _) = run_git(dir, &["config", "user.name", "Test User"], 10_000).await;
+        assert_eq!(c, 0);
+    }
+
+    #[tokio::test]
+    async fn snapshot_and_restore_preserves_git_state_and_matches_tree_hash() {
+        let work = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let repo = work.path();
+        init_git_repo(repo).await;
+
+        std::fs::write(repo.join(".gitignore"), "ignored_build/\n").unwrap();
+        std::fs::write(repo.join("tracked.txt"), "v1\n").unwrap();
+        std::fs::write(repo.join("to_delete.txt"), "keep me\n").unwrap();
+        let (c, _, e) = run_git(repo, &["add", ".gitignore", "tracked.txt", "to_delete.txt"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+        let (c, _, e) = run_git(repo, &["commit", "-q", "-m", "initial"], 10_000).await;
+        assert_eq!(c, 0, "{e}");
+
+        // Add an untracked file and ignored/build dirs before snapshot
+        std::fs::write(repo.join("untracked_pre.txt"), "pre-turn untracked\n").unwrap();
+        std::fs::create_dir_all(repo.join("ignored_build")).unwrap();
+        std::fs::write(repo.join("ignored_build/cache.bin"), "build-cache").unwrap();
+        std::fs::create_dir_all(repo.join("target")).unwrap();
+        std::fs::write(repo.join("target/artifact.o"), "rust-artifact").unwrap();
+
+        let (head_before, _, _) = run_git(repo, &["rev-parse", "HEAD"], 10_000).await;
+        assert_eq!(head_before, 0);
+        let (_, head_sha_before, _) = run_git(repo, &["rev-parse", "HEAD"], 10_000).await;
+        let (_, status_before, _) = run_git(repo, &["status", "--porcelain=v1"], 10_000).await;
+        let (_, branches_before, _) = run_git(repo, &["branch", "--list"], 10_000).await;
+        let (_, stash_before, _) = run_git(repo, &["stash", "list"], 10_000).await;
+        let (hash_before, _) = tree_hash_of(repo);
+
+        // Capture shadow-tree snapshot
+        let snap = create_checkpoint_snapshot(repo, home.path(), "task_1", "run_1")
+            .await
+            .expect("snapshot should succeed")
+            .expect("git repo should produce snapshot");
+        let (tree_oid, ref_name) = snap;
+        assert_eq!(ref_name, "refs/workbench/checkpoints/task_1/run_1");
+
+        // Verify snapshot did not alter treeHash, git status, HEAD, branches, or stash
+        let (hash_after_snap, _) = tree_hash_of(repo);
+        assert_eq!(hash_before, hash_after_snap);
+        let (_, status_after_snap, _) = run_git(repo, &["status", "--porcelain=v1"], 10_000).await;
+        assert_eq!(status_before, status_after_snap);
+        let (_, head_sha_after_snap, _) = run_git(repo, &["rev-parse", "HEAD"], 10_000).await;
+        assert_eq!(head_sha_before, head_sha_after_snap);
+        let (_, branches_after_snap, _) = run_git(repo, &["branch", "--list"], 10_000).await;
+        assert_eq!(branches_before, branches_after_snap);
+        let (_, stash_after_snap, _) = run_git(repo, &["stash", "list"], 10_000).await;
+        assert_eq!(stash_before, stash_after_snap);
+
+        // Verify ref is pinned
+        let (c, ref_oid, _) = run_git(repo, &["rev-parse", &ref_name], 10_000).await;
+        assert_eq!(c, 0);
+        assert_eq!(ref_oid.trim(), tree_oid);
+
+        // Simulate agent turn making unwanted edits: modify, delete, create nested untracked file, update build cache
+        std::fs::write(repo.join("tracked.txt"), "BROKEN v2\n").unwrap();
+        std::fs::remove_file(repo.join("to_delete.txt")).unwrap();
+        std::fs::write(repo.join("untracked_pre.txt"), "corrupted\n").unwrap();
+        std::fs::create_dir_all(repo.join("src/extra")).unwrap();
+        std::fs::write(repo.join("src/extra/new_file.rs"), "fn bad() {}\n").unwrap();
+        std::fs::write(repo.join("ignored_build/cache.bin"), "build-cache-v2").unwrap();
+        std::fs::write(repo.join("target/artifact.o"), "rust-artifact-v2").unwrap();
+
+        let (hash_dirty, _) = tree_hash_of(repo);
+        assert_ne!(hash_dirty, hash_before);
+
+        // Restore to checkpoint
+        let removed = restore_checkpoint_snapshot(repo, home.path(), "task_1", &tree_oid)
+            .await
+            .expect("restore should succeed");
+        assert!(removed.iter().any(|p| p == "src/extra/new_file.rs"), "removed={removed:?}");
+
+        // Verify files & treeHash match snapshot exactly
+        assert_eq!(std::fs::read_to_string(repo.join("tracked.txt")).unwrap(), "v1\n");
+        assert_eq!(std::fs::read_to_string(repo.join("to_delete.txt")).unwrap(), "keep me\n");
+        assert_eq!(std::fs::read_to_string(repo.join("untracked_pre.txt")).unwrap(), "pre-turn untracked\n");
+        assert!(!repo.join("src/extra/new_file.rs").exists());
+        assert!(!repo.join("src/extra").exists());
+
+        // Ignored & build directories must be preserved untouched
+        assert_eq!(std::fs::read_to_string(repo.join("ignored_build/cache.bin")).unwrap(), "build-cache-v2");
+        assert_eq!(std::fs::read_to_string(repo.join("target/artifact.o")).unwrap(), "rust-artifact-v2");
+
+        let (hash_restored, _) = tree_hash_of(repo);
+        assert_eq!(hash_restored, hash_before);
+
+        // Real git index, HEAD, branches, and stash must still be untouched
+        let (_, head_sha_after, _) = run_git(repo, &["rev-parse", "HEAD"], 10_000).await;
+        assert_eq!(head_sha_before, head_sha_after);
+        let (_, status_after, _) = run_git(repo, &["status", "--porcelain=v1"], 10_000).await;
+        assert_eq!(status_before, status_after);
+
+        // Delete ref & cleanup dir
+        delete_checkpoint_ref(repo, &ref_name).await;
+        let (c, _, _) = run_git(repo, &["rev-parse", "--verify", &ref_name], 10_000).await;
+        assert_ne!(c, 0);
+        cleanup_checkpoint_dir(home.path(), "task_1");
+        assert!(!home.path().join("checkpoints/task_1").exists());
+    }
+
+    #[tokio::test]
+    async fn non_git_workspace_returns_none_on_snapshot_and_rejects_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("hello.txt"), "world\n").unwrap();
+
+        let snap = create_checkpoint_snapshot(dir.path(), home.path(), "task_ng", "run_1")
+            .await
+            .expect("non-git snapshot should return Ok(None)");
+        assert!(snap.is_none());
+
+        let err = restore_checkpoint_snapshot(dir.path(), home.path(), "task_ng", "deadbeef")
+            .await
+            .expect_err("non-git restore must fail");
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert_eq!(err.reason_code.as_deref(), Some("not_git_repo"));
+    }
 }

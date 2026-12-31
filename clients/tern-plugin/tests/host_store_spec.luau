@@ -615,13 +615,127 @@ do
 	st4:unmountBlock(gs4, mcx4)
 end
 
+-- Evidence tab: select_tab & refresh invoke mobile.runs + mobile.devices, map state, and wire mobile.artifact.
+do
+	local evidenceView = require("../views/evidence")
+	local timers5 = makeFakeTimers()
+	local mb5 = makeMockBridge()
+	mb5.responder = function(method, params, cb)
+		if method == "mobile.runs" then
+			cb({
+				runs = {
+					{
+						id = "mvr_ios_1",
+						taskId = "task_1",
+						platform = "ios",
+						deviceId = "ios:iPhone-16",
+						status = "passed",
+						passed = true,
+						summary = "iOS smoke passed",
+						steps = {
+							{ index = 0, action = "launch", label = "启动应用", status = "passed", detail = "ok", screenshotPath = "/tmp/workstation-artifacts/ios-launch.png", durationMs = 800 },
+						},
+						screenshots = { "/tmp/workstation-artifacts/ios-launch.png" },
+						durationMs = 1500,
+						createdAt = 1700000001000,
+					},
+					{
+						id = "mvr_and_1",
+						taskId = "task_1",
+						platform = "android",
+						deviceId = "android:emulator-5554",
+						status = "failed",
+						passed = false,
+						summary = "Android login assertion failed",
+						steps = {
+							{ index = 0, action = "assert", label = "登录页检查", status = "failed", detail = "missing button", durationMs = 500 },
+						},
+						screenshots = {},
+						durationMs = 1200,
+						createdAt = 1700000000000,
+					},
+				},
+			}, nil)
+			return true
+		end
+		if method == "mobile.devices" then
+			cb({
+				devices = {
+					{ id = "sim-1", name = "iPhone 16 Pro", platform = "ios", state = "booted" },
+					{ id = "emu-1", name = "Pixel 8", platform = "android", state = "shutdown" },
+				},
+			}, nil)
+			return true
+		end
+		if method == "mobile.artifact" then
+			cb({ path = params.path, bytes = 2048, base64 = "iVBORw0KGgo=" }, nil)
+			return true
+		end
+		return false
+	end
+
+	local st5 = hostStore.create({
+		decodeIntent = vm.decodeIntent,
+		applyEvent = vm.applyEvent,
+		setTimer = timers5.setTimer,
+		cancelTimer = timers5.cancelTimer,
+		now = function() return timers5.now end,
+		bridge = mb5,
+	})
+	st5.bridge = mb5
+
+	local openedPaths = {}
+	local mcx5 = {
+		pane = 905,
+		render = function() end,
+		toast = function() end,
+		open = function(_self, p, _how) table.insert(openedPaths, p) end,
+	}
+	local evState = freshState()
+	st5:initBlock(evState, mcx5, {}, nil)
+	eq(mb5.methodCounts["mobile.runs"] or 0, 0, "mobile.runs not called before selecting evidence tab")
+
+	-- Selecting evidence tab triggers mobile.runs and mobile.devices.
+	st5:event(evState, { key = "tab", ev = "change", value = "evidence" }, mcx5)
+	eq(mb5.methodCounts["mobile.runs"], 1, "select_tab evidence calls mobile.runs")
+	eq(mb5.methodCounts["mobile.devices"], 1, "select_tab evidence calls mobile.devices")
+	eq(evState.mobile.ios.status, "passed", "iOS platform status mapped from mobile.runs")
+	eq(evState.mobile.android.status, "failed", "Android platform status mapped from mobile.runs")
+	truthy(#evState.failures >= 1, "failed Android run populated state.failures")
+	truthy(#evState.evidence >= 3, "screenshot + run records populated state.evidence")
+
+	-- Render views/evidence.luau with populated state.
+	local recEv = shared.createFakeUi()
+	evidenceView.render(recEv.ui, evState, { shared = shared })
+	recEv.ui.assertUniqueKeys()
+	eq(recEv.nodes["ev-empty"], nil, "evidence empty state hidden when items present")
+	truthy(recEv.nodes["ev-fail-1"] ~= nil, "failure summary rendered")
+	truthy(recEv.nodes["evidence-open-mvr_ios_1-shot-1"] ~= nil, "screenshot artifact button rendered")
+	truthy(recEv.nodes["evidence-refresh"] ~= nil, "evidence refresh button rendered")
+
+	-- Clicking screenshot artifact invokes mobile.artifact and opens canonical path.
+	st5:event(evState, { key = "evidence-open-mvr_ios_1-shot-1", ev = "click", value = "" }, mcx5)
+	eq(mb5.methodCounts["mobile.artifact"], 1, "clicking screenshot invokes mobile.artifact")
+	eq(openedPaths[1], "/tmp/workstation-artifacts/ios-launch.png", "canonical artifact path opened via cx:open")
+
+	-- Manual refresh & evidence-refresh re-fetch mobile.runs and mobile.devices.
+	st5:event(evState, { key = "workstation-refresh", ev = "refresh", value = "" }, mcx5)
+	eq(mb5.methodCounts["mobile.runs"], 2, "manual refresh on evidence tab re-fetches mobile.runs")
+	eq(mb5.methodCounts["mobile.devices"], 2, "manual refresh on evidence tab re-fetches mobile.devices")
+
+	st5:event(evState, { key = "evidence-refresh", ev = "click", value = "" }, mcx5)
+	eq(mb5.methodCounts["mobile.runs"], 3, "evidence-refresh button re-fetches mobile.runs")
+
+	st5:unmountBlock(evState, mcx5)
+end
+
 -- Initial outage, TIMEOUT / BRIDGE_DISCONNECTED snapshot failures, mid-session disconnect,
 -- reconnect re-subscription with afterSeq, bridge-client status pushes, and offline UI/Omni rendering.
 do
 	-- A. Initial outage: store starts offline/disconnected and stays offline on BRIDGE_DISCONNECTED and TIMEOUT.
-	local timers5 = makeFakeTimers()
-	local mb5 = makeMockBridge()
-	mb5.responder = function(method, _params, cb)
+	local timers6 = makeFakeTimers()
+	local mb6 = makeMockBridge()
+	mb6.responder = function(method, _params, cb)
 		if method == "task.list" then
 			cb(nil, { message = "workstation-server socket is disconnected", code = "BRIDGE_DISCONNECTED" })
 			return true
@@ -636,62 +750,62 @@ do
 		end
 		return false
 	end
-	local st5 = hostStore.create({
+	local st6 = hostStore.create({
 		decodeIntent = vm.decodeIntent,
 		applyEvent = vm.applyEvent,
-		setTimer = timers5.setTimer,
-		cancelTimer = timers5.cancelTimer,
-		now = function() return timers5.now end,
-		bridge = mb5,
+		setTimer = timers6.setTimer,
+		cancelTimer = timers6.cancelTimer,
+		now = function() return timers6.now end,
+		bridge = mb6,
 	})
-	eq(st5.bridgeConnected, false, "host-store initializes bridgeConnected = false until verified")
+	eq(st6.bridgeConnected, false, "host-store initializes bridgeConnected = false until verified")
 
-	local cx5 = makeCx(801)
-	local s5 = {
+	local cx6 = makeCx(801)
+	local s6 = {
 		activeTab = "overview", selectedTab = "overview", selectedTaskId = nil,
 		tasks = {}, gates = {}, attentionItems = {}, gateNotes = {}, pendingGateIds = {},
 		lastSeq = 0, snapshotVersion = 0, offline = true, bridgeConnected = false, loading = true,
 	}
-	st5:initBlock(s5, cx5, {}, nil)
-	eq(s5.offline, true, "initial outage keeps state.offline = true")
-	eq(s5.bridgeConnected, false, "initial outage keeps state.bridgeConnected = false")
-	eq(s5.loading, false, "initial outage clears loading flag")
-	eq(s5.lastError, "workstation-server socket is disconnected", "initial outage surfaces lastError")
+	st6:initBlock(s6, cx6, {}, nil)
+	eq(s6.offline, true, "initial outage keeps state.offline = true")
+	eq(s6.bridgeConnected, false, "initial outage keeps state.bridgeConnected = false")
+	eq(s6.loading, false, "initial outage clears loading flag")
+	eq(s6.lastError, "workstation-server socket is disconnected", "initial outage surfaces lastError")
 
 	-- Connect and receive live events to advance lastSeq.
-	mb5.responder = function(method, _params, cb)
+	mb6.responder = function(method, _params, cb)
 		if method == "task.list" then
 			cb({ tasks = { { id = "t-live", title = "Live task", status = "running" } } }, nil)
 			return true
 		end
 		return false
 	end
-	st5:handlePush("bridge", { kind = "status", state = "connected" })
-	eq(st5.bridgeConnected, true, "status push connected sets store.bridgeConnected = true")
-	eq(s5.offline, false, "status push connected clears state.offline")
-	eq(s5.lastError, nil, "status push connected clears lastError")
+	st6:handlePush("bridge", { kind = "status", state = "connected" })
+	eq(st6.bridgeConnected, true, "status push connected sets store.bridgeConnected = true")
+	eq(s6.offline, false, "status push connected clears state.offline")
+	eq(s6.lastError, nil, "status push connected clears lastError")
 
-	st5:handlePush("mission", { seq = 42, type = "task.upsert", task = { id = "t-live", title = "Live task", status = "running" } })
-	eq(s5.lastSeq, 42, "lastSeq advanced to 42")
+	st6:handlePush("mission", { seq = 42, type = "task.upsert", task = { id = "t-live", title = "Live task", status = "running" } })
+	eq(s6.lastSeq, 42, "lastSeq advanced to 42")
 
 	-- TIMEOUT error on requestSnapshot must mark store and state offline and preserve lastError.
-	mb5.responder = function(method, _params, cb)
+	mb6.responder = function(method, _params, cb)
 		if method == "task.list" then
 			cb(nil, { message = "request timed out: task.list", code = "TIMEOUT" })
 			return true
 		end
 		return false
 	end
-	st5:requestSnapshot(s5, nil)
-	eq(s5.offline, true, "TIMEOUT error from requestSnapshot marks state.offline = true")
-	eq(s5.bridgeConnected, false, "TIMEOUT error marks state.bridgeConnected = false")
-	eq(st5.bridgeConnected, false, "TIMEOUT error marks store.bridgeConnected = false")
-	eq(s5.lastError, "request timed out: task.list", "TIMEOUT error sets state.lastError")
+	st6:requestSnapshot(s6, nil)
+	eq(s6.offline, true, "TIMEOUT error from requestSnapshot marks state.offline = true")
+	eq(s6.bridgeConnected, false, "TIMEOUT error marks state.bridgeConnected = false")
+	eq(st6.bridgeConnected, false, "TIMEOUT error marks store.bridgeConnected = false")
+	eq(s6.lastError, "request timed out: task.list", "TIMEOUT error sets state.lastError")
 
 	-- Reconnect push must re-subscribe active channels with afterSeq = 42 and refresh snapshots.
 	local resubCalls = {}
 	local snapCount = 0
-	mb5.responder = function(method, params, cb)
+	mb6.responder = function(method, params, cb)
 		if method == "bridge.subscribe" then
 			table.insert(resubCalls, params)
 			cb({ ok = true, subscribed = true }, nil)
@@ -704,14 +818,14 @@ do
 		end
 		return false
 	end
-	st5:handlePush("bridge", { kind = "status", state = "reconnected" })
+	st6:handlePush("bridge", { kind = "status", state = "reconnected" })
 	truthy(#resubCalls >= 1, "reconnected push re-subscribes active channels")
 	eq(resubCalls[1].channel, "mission", "re-subscribed mission channel")
 	eq(resubCalls[1].params.afterSeq, 42, "re-subscription carries afterSeq = lastSeq (42)")
 	truthy(snapCount >= 1, "reconnected push refreshes snapshot")
-	eq(s5.offline, false, "state returns online after reconnect")
-	eq(s5.bridgeConnected, true, "bridgeConnected returns true after reconnect")
-	st5:unmountBlock(s5, cx5)
+	eq(s6.offline, false, "state returns online after reconnect")
+	eq(s6.bridgeConnected, true, "bridgeConnected returns true after reconnect")
+	st6:unmountBlock(s6, cx6)
 
 	-- B. bridge-client.luau: starts disconnected on spawn, intercepts status pushes, fails pending on disconnect,
 	-- and preserves backward compatibility on first valid RPC response.

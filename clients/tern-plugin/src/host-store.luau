@@ -144,7 +144,7 @@ function M.create(opts)
 		return tern.now()
 	end
 	local bridge = o.bridge
-	local refreshOverviewAggregate, refreshMissionLedger, refreshResourcesData
+	local refreshOverviewAggregate, refreshMissionLedger, refreshResourcesData, refreshEvidenceData
 
 	local store = {
 		bridge = bridge,
@@ -418,6 +418,9 @@ function M.create(opts)
 			if state.selectedTaskId ~= nil then
 				refreshMissionLedger(state, existing, true)
 			end
+			if state.activeTab == "evidence" then
+				refreshEvidenceData(state, existing, true)
+			end
 			return state
 		end
 
@@ -466,6 +469,8 @@ function M.create(opts)
 		end
 		if state.activeTab == "pool" then
 			refreshResourcesData(state, inst)
+		elseif state.activeTab == "evidence" then
+			refreshEvidenceData(state, inst, true)
 		end
 		return state
 	end
@@ -840,6 +845,176 @@ function M.create(opts)
 		end)
 	end
 
+	local lastEvidenceFetchAt = -100000
+	local cachedMobileRuns = nil
+	local cachedMobileDevices = nil
+
+	local function buildEvidenceFromMobile(runs, devices)
+		local ios = { status = "unverified", checks = {} }
+		local android = { status = "unverified", checks = {} }
+		local failures = {}
+		local evidence = {}
+
+		local iosHasRun = false
+		local androidHasRun = false
+
+		for i, run in runs or {} do
+			if type(run) == "table" then
+				local plat = tostring(run.platform or ""):lower()
+				local runId = tostring(run.id or ("run-" .. tostring(i)))
+				local status = tostring(run.status or (run.passed == true and "passed" or "failed"))
+				local summary = tostring(run.summary or "")
+				local platLabel = if plat == "ios" then "iOS" elseif plat == "android" then "Android" else tostring(run.platform or "Mobile")
+				local steps = type(run.steps) == "table" and run.steps or {}
+
+				local targetPlat = nil
+				if plat == "ios" and not iosHasRun then
+					iosHasRun = true
+					targetPlat = ios
+				elseif plat == "android" and not androidHasRun then
+					androidHasRun = true
+					targetPlat = android
+				end
+				if targetPlat ~= nil then
+					targetPlat.status = status
+					if summary ~= "" then
+						targetPlat.summary = summary
+					end
+					if #steps > 0 then
+						for sIdx, step in steps do
+							if type(step) == "table" then
+								table.insert(targetPlat.checks, {
+									name = tostring(step.label or step.action or ("step-" .. tostring(sIdx))),
+									status = tostring(step.status or "unknown"),
+								})
+							end
+						end
+					else
+						table.insert(targetPlat.checks, {
+							name = tostring(run.deviceId or platLabel),
+							status = status,
+						})
+					end
+				end
+
+				local failedStatus = status:lower()
+				if run.passed == false or failedStatus == "failed" or failedStatus == "error" or failedStatus == "infra_busy" then
+					local failText = if summary ~= "" then ("[" .. platLabel .. "] " .. summary) else ("[" .. platLabel .. "] 验证失败（" .. status .. "）")
+					table.insert(failures, { summary = failText, runId = runId, platform = plat })
+				end
+				for _, step in steps do
+					if type(step) == "table" and tostring(step.status or ""):lower() == "failed" then
+						local detail = tostring(step.detail or "")
+						local label = tostring(step.label or step.action or "步骤")
+						local msg = "[" .. platLabel .. "] " .. label .. (detail ~= "" and ("：" .. detail) or " 失败")
+						table.insert(failures, { summary = msg, runId = runId, platform = plat })
+					end
+				end
+
+				local seenShots = {}
+				local shotIdx = 0
+				local function addShot(shotPath, stepLabel)
+					if type(shotPath) ~= "string" or shotPath == "" or seenShots[shotPath] then
+						return
+					end
+					seenShots[shotPath] = true
+					shotIdx += 1
+					table.insert(evidence, {
+						id = runId .. "-shot-" .. tostring(shotIdx),
+						artifactId = shotPath,
+						path = shotPath,
+						kind = "screenshot",
+						label = "[" .. platLabel .. "] " .. (stepLabel ~= nil and stepLabel ~= "" and stepLabel or ("截图 #" .. tostring(shotIdx))),
+						status = status,
+						summary = shotPath,
+						runId = runId,
+						taskId = run.taskId,
+					})
+				end
+
+				if type(run.screenshots) == "table" then
+					for _, sp in run.screenshots do
+						addShot(sp, nil)
+					end
+				end
+				for _, step in steps do
+					if type(step) == "table" and type(step.screenshotPath) == "string" and step.screenshotPath ~= "" then
+						addShot(step.screenshotPath, tostring(step.label or step.action or ""))
+					end
+				end
+
+				table.insert(evidence, {
+					id = runId,
+					artifactId = runId,
+					kind = "mobile_run",
+					label = "[" .. platLabel .. "] " .. tostring(run.deviceId or "验证运行"),
+					status = status,
+					summary = summary ~= "" and summary or ("共 " .. tostring(#steps) .. " 个步骤"),
+					runId = runId,
+					taskId = run.taskId,
+				})
+			end
+		end
+
+		for _, dev in devices or {} do
+			if type(dev) == "table" then
+				local plat = tostring(dev.platform or ""):lower()
+				local devName = tostring(dev.name or dev.id or "device")
+				local devState = tostring(dev.state or "unknown")
+				if plat == "ios" and not iosHasRun then
+					table.insert(ios.checks, { name = devName, status = devState })
+				elseif plat == "android" and not androidHasRun then
+					table.insert(android.checks, { name = devName, status = devState })
+				end
+			end
+		end
+
+		return { ios = ios, android = android }, failures, evidence
+	end
+
+	local function applyMobileEvidenceToInstances(state)
+		local mobileObj, failures, evidence = buildEvidenceFromMobile(cachedMobileRuns, cachedMobileDevices)
+		state.mobile = mobileObj
+		state.failures = failures
+		state.evidence = evidence
+		for _, target in store.instances do
+			if not target.closed then
+				target.state.mobile = mobileObj
+				target.state.failures = failures
+				target.state.evidence = evidence
+				scheduleRender(target)
+			end
+		end
+	end
+
+	refreshEvidenceData = function(state, inst, force)
+		local now = nowFn()
+		if not force and now - lastEvidenceFetchAt < 1000 then
+			return
+		end
+		lastEvidenceFetchAt = now
+
+		bridgeRequest("mobile.runs", { limit = 20 }, function(res, err)
+			if err ~= nil then
+				state.lastError = "获取验证运行记录失败：" .. tostring(type(err) == "table" and (err.message or err.code) or err)
+				scheduleStateRender(state, inst)
+				return
+			end
+			if type(res) == "table" and type(res.runs) == "table" then
+				cachedMobileRuns = res.runs
+				state.lastError = nil
+				applyMobileEvidenceToInstances(state)
+			end
+		end)
+
+		bridgeRequest("mobile.devices", {}, function(res, _err)
+			if type(res) == "table" and type(res.devices) == "table" then
+				cachedMobileDevices = res.devices
+				applyMobileEvidenceToInstances(state)
+			end
+		end)
+	end
+
 	function store:event(state, ev, cx)
 		if cx ~= nil then
 			local inst0 = store.byState[state]
@@ -868,6 +1043,8 @@ function M.create(opts)
 				refreshResourcesData(state, inst)
 			elseif intent.tab == "detail" then
 				refreshMissionLedger(state, inst, true)
+			elseif intent.tab == "evidence" then
+				refreshEvidenceData(state, inst, true)
 			elseif intent.tab == "attention" or intent.tab == "overview" then
 				refreshOverviewAggregate(state, inst, true)
 			end
@@ -1071,6 +1248,11 @@ function M.create(opts)
 			return
 		end
 
+		if intent.kind == "refresh_evidence" then
+			refreshEvidenceData(state, inst, true)
+			return
+		end
+
 		if intent.kind == "open_evidence_report" then
 			local evId = tostring(intent.evidenceId or "")
 			local found = nil
@@ -1081,10 +1263,30 @@ function M.create(opts)
 				end
 			end
 			local path = type(found) == "table" and (found.reportPath or found.path or found.artifactPath or found.filePath) or nil
+			local isPng = type(path) == "string" and string.match(path:lower(), "%.png$") ~= nil
+			if isPng then
+				bridgeRequest("mobile.artifact", { path = path }, function(res, err)
+					if err ~= nil then
+						local errMsg = tostring(type(err) == "table" and (err.message or err.code) or err)
+						state.lastError = "读取截图产物失败：" .. errMsg
+						safeToast(inst, "error", "无法打开截图产物", errMsg)
+						scheduleStateRender(state, inst)
+						return
+					end
+					local resolvedPath = tostring(type(res) == "table" and type(res.path) == "string" and res.path or path or "")
+					local cxNow = inst.cx
+					if cxNow ~= nil and type(cxNow.open) == "function" and string.sub(resolvedPath, 1, 1) == "/" and string.find(resolvedPath, "[%z\r\n]") == nil then
+						pcall(function() cxNow:open(resolvedPath, "tab") end)
+					end
+					local sizeNote = type(res) == "table" and type(res.bytes) == "number" and (" (" .. tostring(res.bytes) .. " bytes)") or ""
+					safeToast(inst, "info", "已打开截图产物", tostring(found.label or evId) .. sizeNote)
+				end)
+				return
+			end
 			if type(path) == "string" and string.sub(path, 1, 1) == "/" and string.find(path, "[%z\r\n]") == nil then
-				local cx = inst.cx
-				if cx ~= nil and type(cx.open) == "function" then
-					pcall(function() cx:open(path, "tab") end)
+				local cxNow = inst.cx
+				if cxNow ~= nil and type(cxNow.open) == "function" then
+					pcall(function() cxNow:open(path, "tab") end)
 					safeToast(inst, "info", "已打开验证报告", tostring(found.label or evId))
 					return
 				end
@@ -1096,7 +1298,15 @@ function M.create(opts)
 
 		if intent.kind == "refresh" then
 			store:requestSnapshot(state, nil)
-			refreshOverviewAggregate(state, inst, true)
+			if state.activeTab == "evidence" then
+				refreshEvidenceData(state, inst, true)
+			elseif state.activeTab == "pool" then
+				refreshResourcesData(state, inst)
+			elseif state.activeTab == "detail" then
+				refreshMissionLedger(state, inst, true)
+			else
+				refreshOverviewAggregate(state, inst, true)
+			end
 			return
 		end
 

@@ -33,7 +33,9 @@ impl Store {
                     let has_sel = !st.selected_id.get().is_empty();
                     let sel_exists =
                         has_sel && ov.missions.iter().any(|m| m.id == st.selected_id.get());
+                    let open_gates = ov.stats.open_gates.max(0) as usize;
                     st.overview.set(ov);
+                    st.set_dock_badge(open_gates);
                     if !has_sel || (!sel_exists && st.active_tab.get() == "task") {
                         let missions = &st.overview.get().missions;
                         if let Some(pick) = missions
@@ -53,6 +55,10 @@ impl Store {
                 }
                 Err(e) => {
                     st.connected.set(false);
+                    st.set_dock_badge(0);
+                    if st.last_conn_error.get().is_empty() {
+                        st.last_conn_error.set(e.to_string());
+                    }
                     if st.overview.get().missions.is_empty() {
                         st.set_notice(format!("连接 Server 失败: {e}"), "bad");
                     }
@@ -114,6 +120,48 @@ impl Store {
         );
     }
 
+    pub fn set_dock_badge(&self, count: usize) {
+        self.infra.notifier.set_dock_badge(count);
+    }
+
+    pub(super) fn enrich_notification_body(
+        ov: &Overview,
+        ev: &crate::store_logic::PushNotificationEvent,
+    ) -> String {
+        if ev.reason == "gate_opened" && !ev.gate_id.is_empty() {
+            if let Some(gate) = ov.open_gates.iter().find(|g| g.id == ev.gate_id) {
+                if !gate.title.trim().is_empty() {
+                    return gate.title.clone();
+                }
+            }
+        }
+        if !ev.task_id.is_empty() {
+            if let Some(mission) = ov.missions.iter().find(|m| m.id == ev.task_id) {
+                if !mission.title.trim().is_empty() {
+                    return format!("{} · {}", mission.title, ev.body);
+                }
+            }
+        }
+        ev.body.clone()
+    }
+
+    pub fn jump_to_first_pending_gate(&self) {
+        let ov = self.overview.get();
+        let target_id = ov
+            .missions
+            .iter()
+            .find(|m| m.status == "waiting_gate")
+            .map(|m| m.id.clone())
+            .or_else(|| {
+                ov.open_gates
+                    .iter()
+                    .find_map(|g| g.task_id.clone().filter(|id| !id.is_empty()))
+            });
+        if let Some(id) = target_id {
+            self.select_task(&id);
+        }
+    }
+
     pub fn select_task(&self, task_id: &str) {
         if task_id.is_empty() {
             return;
@@ -128,6 +176,11 @@ impl Store {
         self.diff_files.set(Vec::new());
         self.diff_patch.set(String::new());
         self.diff_summary.set(String::new());
+        self.diff_discard_target.set(String::new());
+        self.diff_discard_untracked.set(false);
+        self.diff_review_line_range.set(String::new());
+        self.diff_review_input.set(String::new());
+        self.diff_review_queue.set(Vec::new());
         self.mobile_sel_run.set(0);
         self.mobile_shot_uri.set(String::new());
         let m = self.ledger.get();
@@ -213,6 +266,84 @@ impl Store {
                 st.refresh_ledger();
             }
         });
+    }
+
+    pub fn checkpoint_by_id(&self, checkpoint_id: &str) -> Option<Checkpoint> {
+        if checkpoint_id.is_empty() {
+            return None;
+        }
+        self.ledger
+            .get()
+            .checkpoints
+            .into_iter()
+            .find(|c| c.id == checkpoint_id)
+    }
+
+    pub fn checkpoint_for_verification(&self, v: &Verification) -> Option<Checkpoint> {
+        let cps = self.ledger.get().checkpoints;
+        if let Some(rid) = v.run_id.as_deref() {
+            if let Some(found) = cps.iter().find(|c| c.run_id == rid) {
+                return Some(found.clone());
+            }
+        }
+        cps.into_iter().find(|c| c.attempt == v.attempt)
+    }
+
+    pub fn request_rewind(&self, cp: Checkpoint) {
+        if !self.ledger.get().is_git_repo {
+            self.set_notice("当前工作区不是 Git 仓库，无法执行回退", "warn");
+            return;
+        }
+        self.rewind_target_checkpoint.set(Some(cp));
+        self.rewind_modal_open.set(true);
+    }
+
+    pub fn cancel_rewind(&self) {
+        if self.rewind_busy.get() {
+            return;
+        }
+        self.rewind_modal_open.set(false);
+        self.rewind_target_checkpoint.set(None);
+    }
+
+    pub fn confirm_rewind(&self) {
+        if self.rewind_busy.get() {
+            return;
+        }
+        let tid = self.selected_id.get();
+        let Some(cp) = self.rewind_target_checkpoint.get() else {
+            return;
+        };
+        if tid.is_empty() || cp.id.is_empty() {
+            return;
+        }
+        self.rewind_busy.set(true);
+        let attempt = cp.attempt;
+        self.rpc_silent::<Value, _>(
+            "task.rewind",
+            json!({"taskId": tid, "checkpointId": cp.id}),
+            30,
+            move |st, res| {
+                st.rewind_busy.set(false);
+                match res {
+                    Ok(_) => {
+                        st.rewind_modal_open.set(false);
+                        st.rewind_target_checkpoint.set(None);
+                        st.set_notice(
+                            format!("已回退工作区到第 {attempt} 轮快照（对话历史已保留）"),
+                            "ok",
+                        );
+                        st.refresh_overview();
+                        st.refresh_ledger();
+                        st.load_timeline();
+                        st.load_diff();
+                    }
+                    Err(e) => {
+                        st.set_notice(format!("回退失败: {e}"), "bad");
+                    }
+                }
+            },
+        );
     }
 
     pub fn preview_capsule(&self) {

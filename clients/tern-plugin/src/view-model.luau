@@ -551,6 +551,9 @@ function M.decodeIntent(key, evName, value)
 	if key == "detail-refresh-ledger" and name == "click" then
 		return { kind = "refresh_ledger" }
 	end
+	if key == "evidence-refresh" and name == "click" then
+		return { kind = "refresh_evidence" }
+	end
 	if key == "att-go-new" and name == "click" then
 		return { kind = "select_tab", tab = "launch" }
 	end

@@ -1,4 +1,7 @@
+pub mod config;
+pub mod display;
 pub mod dpop;
+pub mod notify;
 pub mod pty;
 pub mod rpc;
 pub mod state;
@@ -27,7 +30,10 @@ pub fn App() -> impl IntoElement {
     theme::apply_active_theme();
     let st = Store::new(default_local_socket());
     if st.launch_cwd.get().is_empty() {
-        st.launch_cwd.set(std::env::var("HOME").unwrap_or_default());
+        let initial_cwd = st
+            .most_recent_valid_repo()
+            .unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
+        st.launch_cwd.set(initial_cwd);
     }
     st.start_engine_loops();
 
