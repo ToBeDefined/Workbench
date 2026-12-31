@@ -381,7 +381,8 @@ fn headless_keyboard_navigation_roles_focus_rings_and_activation() {
         tab_until_focused_has_ring(&mut app, "id:task-row-task_headless_1", 30),
         "task row should be keyboard focusable with a visible focus ring"
     );
-    app.press_key("return").expect("activate task row via Return");
+    app.press_key("return")
+        .expect("activate task row via Return");
     advance(&mut app, 200);
 
     // 3. Migrated workspace sub-tab has tab role, focus ring, and switches to diff tab via keyboard.
@@ -413,7 +414,8 @@ fn headless_keyboard_navigation_roles_focus_rings_and_activation() {
         tab_until_focused_has_ring(&mut app, "id:local-diff-all", 25),
         "toggle_btn local-diff-all should be keyboard focusable with a visible focus ring"
     );
-    app.press_key("space").expect("toggle local-diff-all via Space");
+    app.press_key("space")
+        .expect("toggle local-diff-all via Space");
     advance(&mut app, 150);
     let after = app
         .screen()
@@ -503,7 +505,8 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
             .expect("modal close button has accessible label"),
         "modal_header close button must expose accessible label"
     );
-    app.press_char("x").expect("type into auto-focused omni goal");
+    app.press_char("x")
+        .expect("type into auto-focused omni goal");
     advance(&mut app, 50);
     assert_eq!(
         app.screen()
@@ -546,7 +549,8 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
     app.press_key("return").expect("open new-task via Return");
     advance(&mut app, 300);
     assert!(app.shows("新建 Super-agent 任务"), "new-task modal open");
-    app.press_char("g").expect("type into auto-focused input-goal");
+    app.press_char("g")
+        .expect("type into auto-focused input-goal");
     advance(&mut app, 50);
     assert_eq!(
         app.screen()
@@ -587,7 +591,8 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
         "draft_mr_modal should place initial focus on input-mr-source"
     );
     // Shift+Tab from input-mr-source should reach btn-close-draft-mr (wrapping inside modal).
-    app.press_key("shift+tab").expect("shift+tab to close button");
+    app.press_key("shift+tab")
+        .expect("shift+tab to close button");
     advance(&mut app, 50);
     app.press_key("return")
         .expect("activate header close button via Return");
@@ -669,9 +674,7 @@ struct DynamicGateTransport {
 
 impl RpcTransport for DynamicGateTransport {
     fn call(&self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, RpcError> {
-        let gates = self
-            .open_gates
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let gates = self.open_gates.load(std::sync::atomic::Ordering::SeqCst);
         match method {
             "workstation.overview" => {
                 let missions = if gates > 0 {
@@ -783,7 +786,9 @@ impl RpcTransport for DynamicGateTransport {
                 "plan": [], "workUnits": [], "hypotheses": [], "decisions": [], "verifications": [], "workflowNodes": [], "mobileRuns": []
             })),
             "context.events" => Ok(json!({"events": []})),
-            "repo.diff" => Ok(json!({"files": [], "patch": "", "summary": {"additions": 0, "deletions": 0, "files": 0, "isGitRepo": true, "cwd": "/tmp"}})),
+            "repo.diff" => Ok(
+                json!({"files": [], "patch": "", "summary": {"additions": 0, "deletions": 0, "files": 0, "isGitRepo": true, "cwd": "/tmp"}}),
+            ),
             _ => Ok(json!({})),
         }
     }
@@ -800,24 +805,15 @@ impl RpcTransport for DynamicGateTransport {
     fn close(&self) {}
 }
 
-fn shared_notify_harness() -> &'static Mutex<
-    Option<(
-        Arc<DynamicGateTransport>,
-        Arc<RecordingNotifier>,
-        std::sync::mpsc::Sender<(String, Value)>,
-        Signal<String>,
-    )>,
-> {
-    static HARNESS: OnceLock<
-        Mutex<
-            Option<(
-                Arc<DynamicGateTransport>,
-                Arc<RecordingNotifier>,
-                std::sync::mpsc::Sender<(String, Value)>,
-                Signal<String>,
-            )>,
-        >,
-    > = OnceLock::new();
+type NotifyHarnessState = (
+    Arc<DynamicGateTransport>,
+    Arc<RecordingNotifier>,
+    std::sync::mpsc::Sender<(String, Value)>,
+    Signal<String>,
+);
+
+fn shared_notify_harness() -> &'static Mutex<Option<NotifyHarnessState>> {
+    static HARNESS: OnceLock<Mutex<Option<NotifyHarnessState>>> = OnceLock::new();
     HARNESS.get_or_init(|| Mutex::new(None))
 }
 
@@ -1067,7 +1063,8 @@ fn StatusCuesRoot() -> impl IntoElement {
 
 #[test]
 fn headless_status_cues_and_toast_severity_badges() {
-    let mut app = Headless::start(desktop_config::<StatusCuesRoot>()).expect("start StatusCuesRoot");
+    let mut app =
+        Headless::start(desktop_config::<StatusCuesRoot>()).expect("start StatusCuesRoot");
     app.first_render().expect("first render");
     advance(&mut app, 250);
 
@@ -1077,7 +1074,8 @@ fn headless_status_cues_and_toast_severity_badges() {
         app.screen().texts()
     );
 
-    app.press("id:test-wss-offline").expect("switch to offline WSS");
+    app.press("id:test-wss-offline")
+        .expect("switch to offline WSS");
     advance(&mut app, 150);
     assert!(
         app.shows("○") && app.shows("远程 WSS · 未连接"),
@@ -1109,7 +1107,8 @@ fn headless_status_cues_and_toast_severity_badges() {
         app.screen().texts()
     );
 
-    app.press("id:test-toast-unknown").expect("trigger unknown tone toast");
+    app.press("id:test-toast-unknown")
+        .expect("trigger unknown tone toast");
     advance(&mut app, 150);
     assert!(
         app.shows("i 提示") && app.shows("普通通知"),
@@ -1119,7 +1118,10 @@ fn headless_status_cues_and_toast_severity_badges() {
 
     app.press("id:btn-dismiss-toast").expect("dismiss toast");
     advance(&mut app, 150);
-    assert!(!app.shows("普通通知"), "toast dismissed via btn-dismiss-toast");
+    assert!(
+        !app.shows("普通通知"),
+        "toast dismissed via btn-dismiss-toast"
+    );
 }
 
 #[component]
@@ -1272,8 +1274,7 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
         pump_until_banner(&mut app, "IOS · 通过 · 第 2/2 张截图 · 登录页断言通过"),
         "inline caption updates screenshot index when switching screenshots"
     );
-    app.press("id:btn-zoom-shot")
-        .expect("open shot zoom modal");
+    app.press("id:btn-zoom-shot").expect("open shot zoom modal");
     advance(&mut app, 250);
     assert!(
         app.shows("IOS · 通过 · 第 2/2 张截图 · 登录页断言通过"),

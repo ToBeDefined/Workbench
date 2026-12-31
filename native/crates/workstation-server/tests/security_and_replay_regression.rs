@@ -1,7 +1,7 @@
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use futures::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
@@ -9,12 +9,18 @@ use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
 use workstation_server::{ServerConfig, types::*};
 
-async fn recv_ws(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>) -> Value {
+async fn recv_ws(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) -> Value {
     for _ in 0..50 {
         let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
         if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
-            if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                if v.get("id").is_some() { return v; }
+            if let Ok(v) = serde_json::from_str::<Value>(&t)
+                && v.get("id").is_some()
+            {
+                return v;
             }
         } else {
             break;
@@ -23,13 +29,19 @@ async fn recv_ws(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::
     Value::Null
 }
 
-async fn drain_ws_nonblocking(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>) -> Vec<Value> {
+async fn drain_ws_nonblocking(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) -> Vec<Value> {
     let mut out = Vec::new();
     loop {
         let res = tokio::time::timeout(Duration::from_millis(80), ws.next()).await;
         match res {
             Ok(Some(Ok(WsMsg::Text(t)))) => {
-                if let Ok(v) = serde_json::from_str::<Value>(&t) { out.push(v); }
+                if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                    out.push(v);
+                }
             }
             _ => break,
         }
@@ -41,10 +53,12 @@ fn make_dpop(sk: &SigningKey, method: &str, htu: &str, jti: &str) -> String {
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let vk = sk.verifying_key();
     let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(vk.to_bytes()) });
-    let hdr = serde_json::to_vec(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
+    let hdr =
+        serde_json::to_vec(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
     let pay = serde_json::to_vec(&json!({
         "jti": jti, "htm": method, "htu": htu, "iat": now_ms() / 1000
-    })).unwrap();
+    }))
+    .unwrap();
     let signing = format!("{}.{}", b64.encode(hdr), b64.encode(pay));
     let sig = sk.sign(signing.as_bytes());
     format!("{}.{}", signing, b64.encode(sig.to_bytes()))
@@ -61,8 +75,12 @@ async fn fail_closed_network_bind_rules() {
         remote_enabled: true,
         wss_plain_loopback: true,
         ..Default::default()
-    }).await;
-    assert!(r1.is_err(), "non-loopback bind without TLS must fail closed");
+    })
+    .await;
+    assert!(
+        r1.is_err(),
+        "non-loopback bind without TLS must fail closed"
+    );
 
     // 2) Non-loopback with fake TLS paths but remote_enabled=false -> must refuse before touching files
     let r2 = start_server(ServerConfig {
@@ -73,8 +91,12 @@ async fn fail_closed_network_bind_rules() {
         tls_cert: Some(tmp.path().join("cert.pem")),
         tls_key: Some(tmp.path().join("key.pem")),
         ..Default::default()
-    }).await;
-    assert!(r2.is_err(), "non-loopback bind with remote_enabled=false must fail closed");
+    })
+    .await;
+    assert!(
+        r2.is_err(),
+        "non-loopback bind with remote_enabled=false must fail closed"
+    );
 
     // 3) Loopback plain WS with wss_plain_loopback=false -> must refuse
     let r3 = start_server(ServerConfig {
@@ -83,8 +105,12 @@ async fn fail_closed_network_bind_rules() {
         wss_bind: Some("127.0.0.1:0".into()),
         wss_plain_loopback: false,
         ..Default::default()
-    }).await;
-    assert!(r3.is_err(), "loopback plain WS must respect wss_plain_loopback=false");
+    })
+    .await;
+    assert!(
+        r3.is_err(),
+        "loopback plain WS must respect wss_plain_loopback=false"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -98,33 +124,60 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         wss_bind: Some("127.0.0.1:0".into()),
         wss_plain_loopback: true,
         ..Default::default()
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let addr = handle.local_addr.lock().unwrap().unwrap();
     let ws_url = format!("ws://{}", addr);
     let local = RpcPipe::connect(&sock).await.unwrap();
 
     let sk = SigningKey::from_bytes(&[7u8; 32]);
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
 
     // Token A: task:read only (no task:submit, no local:control, no gate:resolve)
-    let tok_a = local.request("auth.createToken", json!({
-        "principalId": "readonly", "scopes": ["task:read"], "ttlMs": 600_000, "jwk": jwk
-    }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
+    let tok_a = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "readonly", "scopes": ["task:read"], "ttlMs": 600_000, "jwk": jwk
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // Token B: gate:resolve only (no read scope at all)
-    let tok_b = local.request("auth.createToken", json!({
-        "principalId": "gateonly", "scopes": ["gate:resolve"], "ttlMs": 600_000, "jwk": jwk
-    }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
+    let tok_b = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "gateonly", "scopes": ["gate:resolve"], "ttlMs": 600_000, "jwk": jwk
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // A1: unauthenticated bridge.subscribe rejected
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         ws.send(WsMsg::Text(json!({
             "id": "u1", "method": "bridge.subscribe", "params": { "channel": "x", "method": "events.subscribe" }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         let r = recv_ws(&mut ws).await;
-        assert_eq!(r["error"]["code"], "UNAUTHENTICATED", "unauth bridge.subscribe must fail: {}", r);
+        assert_eq!(
+            r["error"]["code"], "UNAUTHENTICATED",
+            "unauth bridge.subscribe must fail: {}",
+            r
+        );
     }
 
     // A2: read-only token attempts escalation through bridge.subscribe & snapshotMethod
@@ -133,31 +186,65 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         ws.send(WsMsg::Text(json!({
             "id": "login", "method": "auth.login",
             "params": { "token": tok_a, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_esc_a"), "htu": "/workstation" }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
         let attacks = [
-            ("atk-launch", json!({ "channel": "c1", "method": "workstation.launch", "params": { "goal": "pwned" } })),
-            ("atk-pool", json!({ "channel": "c2", "method": "pool.import", "params": { "paths": ["/tmp"], "labels": ["x"] } })),
-            ("atk-token", json!({ "channel": "c3", "method": "auth.createToken", "params": { "scopes": ["*"] } })),
-            ("atk-snap", json!({ "channel": "c4", "method": "events.subscribe", "snapshotMethod": "auth.createToken", "snapshotParams": { "scopes": ["*"] } })),
-            ("atk-wrap", json!({ "channel": "c5", "method": "live.subscribe", "params": {} })),
-            ("atk-ctx", json!({ "channel": "c6", "method": "thread.switchDriver", "params": { "taskId": "none", "driverKind": "acp-v1" } })),
+            (
+                "atk-launch",
+                json!({ "channel": "c1", "method": "workstation.launch", "params": { "goal": "pwned" } }),
+            ),
+            (
+                "atk-pool",
+                json!({ "channel": "c2", "method": "pool.import", "params": { "paths": ["/tmp"], "labels": ["x"] } }),
+            ),
+            (
+                "atk-token",
+                json!({ "channel": "c3", "method": "auth.createToken", "params": { "scopes": ["*"] } }),
+            ),
+            (
+                "atk-snap",
+                json!({ "channel": "c4", "method": "events.subscribe", "snapshotMethod": "auth.createToken", "snapshotParams": { "scopes": ["*"] } }),
+            ),
+            (
+                "atk-wrap",
+                json!({ "channel": "c5", "method": "live.subscribe", "params": {} }),
+            ),
+            (
+                "atk-ctx",
+                json!({ "channel": "c6", "method": "thread.switchDriver", "params": { "taskId": "none", "driverKind": "acp-v1" } }),
+            ),
         ];
         for (id, params) in attacks {
-            ws.send(WsMsg::Text(json!({ "id": id, "method": "bridge.subscribe", "params": params }).to_string().into())).await.unwrap();
+            ws.send(WsMsg::Text(
+                json!({ "id": id, "method": "bridge.subscribe", "params": params }).to_string(),
+            ))
+            .await
+            .unwrap();
             let r = recv_ws(&mut ws).await;
-            assert!(r.get("error").is_some(), "attack {} must return error, got {}", id, r);
+            assert!(
+                r.get("error").is_some(),
+                "attack {} must return error, got {}",
+                id,
+                r
+            );
         }
 
         // Let any stray pushes arrive, then verify zero snapshot pushes on attack channels c4 and zero token leaks anywhere
         let stray = drain_ws_nonblocking(&mut ws).await;
         for m in stray {
             let s = m.to_string();
-            assert!(!s.contains("\"token\":\""), "stray push must never leak a minted token: {}", s);
+            assert!(
+                !s.contains("\"token\":\""),
+                "stray push must never leak a minted token: {}",
+                s
+            );
             if m.get("type") == Some(&json!("push")) {
                 let ch = m.get("channel").and_then(Value::as_str).unwrap_or("");
-                assert_ne!(ch, "c4", "forbidden snapshotMethod must not push a snapshot");
+                assert_ne!(
+                    ch, "c4",
+                    "forbidden snapshotMethod must not push a snapshot"
+                );
             }
         }
     }
@@ -168,22 +255,41 @@ async fn remote_bridge_subscribe_cannot_escalate_scopes_or_mint_tokens() {
         ws.send(WsMsg::Text(json!({
             "id": "loginB", "method": "auth.login",
             "params": { "token": tok_b, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_esc_b"), "htu": "/workstation" }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
         ws.send(WsMsg::Text(json!({
             "id": "subB", "method": "bridge.subscribe", "params": { "channel": "evB", "method": "events.subscribe" }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         let r = recv_ws(&mut ws).await;
-        assert_eq!(r["error"]["code"], "POLICY_DENIED", "token without read scope must not read events: {}", r);
+        assert_eq!(
+            r["error"]["code"], "POLICY_DENIED",
+            "token without read scope must not read events: {}",
+            r
+        );
     }
 
     // Verify server state unchanged by attacks
     let pool = local.request("pool.list", json!({}), 5_000).await.unwrap();
-    assert!(pool.get("slots").and_then(Value::as_array).is_some(), "pool.list must return slots array: {}", pool);
-    assert_eq!(pool["slots"].as_array().unwrap().len(), 0, "pool must remain empty after pool.import attack");
+    assert!(
+        pool.get("slots").and_then(Value::as_array).is_some(),
+        "pool.list must return slots array: {}",
+        pool
+    );
+    assert_eq!(
+        pool["slots"].as_array().unwrap().len(),
+        0,
+        "pool must remain empty after pool.import attack"
+    );
     let tasks = local.request("task.list", json!({}), 5_000).await.unwrap();
-    let arr = tasks.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
-    assert!(arr.is_empty(), "no task must be created by bridge escalation attack");
+    let arr = tasks
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        arr.is_empty(),
+        "no task must be created by bridge escalation attack"
+    );
 
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
@@ -198,36 +304,75 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
         home: tmp.path().join("home"),
         socket_path: sock.clone(),
         ..Default::default()
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let store = &handle.state.store;
 
     let req = LaunchRequest {
-        goal: "seed replay".into(), title: None, mode: None, cwd: Some(tmp.path().to_string_lossy().into_owned()),
-        driver_kind: None, isolation_mode: Some("in-place".into()), autonomy_profile: None,
-        verify_commands: vec![], protected_paths: vec![], acceptance_contract: None,
-        budget_usd: None, max_attempts: Some(1), idempotency_key: None, auto_start: false,
-        parent_task_id: None, pool_slot_id: None, driver_command: None, mobile: None, workflow_spec: None, template_id: None, template_version: None, workflow_layout: None,
+        goal: "seed replay".into(),
+        title: None,
+        mode: None,
+        cwd: Some(tmp.path().to_string_lossy().into_owned()),
+        driver_kind: None,
+        isolation_mode: Some("in-place".into()),
+        autonomy_profile: None,
+        verify_commands: vec![],
+        protected_paths: vec![],
+        acceptance_contract: None,
+        budget_usd: None,
+        max_attempts: Some(1),
+        idempotency_key: None,
+        auto_start: false,
+        parent_task_id: None,
+        pool_slot_id: None,
+        driver_command: None,
+        mobile: None,
+        workflow_spec: None,
+        template_id: None,
+        template_version: None,
+        workflow_layout: None,
     };
     let (t, _) = store.create_task(&req, "autonomy").await.unwrap();
     let tid = t.id.clone();
 
     // Seed 1,250 historical events in a single DB transaction (does not depend on live broadcast)
-    store.tx({
-        let tid = tid.clone();
-        move |conn, _hub| {
-            for i in 0..1250 {
-                workstation_server::store::emit_event_tx(conn, Some(&tid), None, "seed", json!({ "i": i }))?;
+    store
+        .tx({
+            let tid = tid.clone();
+            move |conn, _hub| {
+                for i in 0..1250 {
+                    workstation_server::store::emit_event_tx(
+                        conn,
+                        Some(&tid),
+                        None,
+                        "seed",
+                        json!({ "i": i }),
+                    )?;
+                }
+                Ok(())
             }
-            Ok(())
-        }
-    }).await.unwrap();
+        })
+        .await
+        .unwrap();
 
     // Global seq starts at 1 (task_created), so seed events are seq 2..=1251; after_seq of 13th seed is seq 14
-    let (after_seq, expect_first_seq, seeded_max_seq) = store.db.run(|conn| -> anyhow::Result<(i64, i64, i64)> {
-        let s13: i64 = conn.query_row("SELECT seq FROM events WHERE kind='seed' ORDER BY seq ASC LIMIT 1 OFFSET 12", [], |r| r.get(0))?;
-        let max_s: i64 = conn.query_row("SELECT MAX(seq) FROM events WHERE kind='seed'", [], |r| r.get(0))?;
-        Ok((s13, s13 + 1, max_s))
-    }).await.unwrap();
+    let (after_seq, expect_first_seq, seeded_max_seq) = store
+        .db
+        .run(|conn| -> anyhow::Result<(i64, i64, i64)> {
+            let s13: i64 = conn.query_row(
+                "SELECT seq FROM events WHERE kind='seed' ORDER BY seq ASC LIMIT 1 OFFSET 12",
+                [],
+                |r| r.get(0),
+            )?;
+            let max_s: i64 =
+                conn.query_row("SELECT MAX(seq) FROM events WHERE kind='seed'", [], |r| {
+                    r.get(0)
+                })?;
+            Ok((s13, s13 + 1, max_s))
+        })
+        .await
+        .unwrap();
 
     // Concurrent writer appends 120 events WHILE bridge.subscribe is replaying >500 historical events (handoff race stress)
     let pipe = RpcPipe::connect(&sock).await.unwrap();
@@ -235,44 +380,94 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     let concurrent_tid = tid.clone();
     let writer_task = tokio::spawn(async move {
         for i in 0..120 {
-            concurrent_store.append_event(Some(concurrent_tid.clone()), None, "during_sub", json!({ "i": i })).await.unwrap();
+            concurrent_store
+                .append_event(
+                    Some(concurrent_tid.clone()),
+                    None,
+                    "during_sub",
+                    json!({ "i": i }),
+                )
+                .await
+                .unwrap();
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
     });
 
-    pipe.request("bridge.subscribe", json!({
-        "channel": "replay-ch", "subscriptionId": "replay-sub",
-        "method": "events.subscribe", "params": { "taskId": tid, "afterSeq": after_seq },
-        "afterSeq": after_seq
-    }), 15_000).await.unwrap();
+    pipe.request(
+        "bridge.subscribe",
+        json!({
+            "channel": "replay-ch", "subscriptionId": "replay-sub",
+            "method": "events.subscribe", "params": { "taskId": tid, "afterSeq": after_seq },
+            "afterSeq": after_seq
+        }),
+        15_000,
+    )
+    .await
+    .unwrap();
     writer_task.await.unwrap();
 
-    let live_ev = store.append_event(Some(tid.clone()), None, "live_marker", json!({ "ok": true })).await.unwrap();
+    let live_ev = store
+        .append_event(
+            Some(tid.clone()),
+            None,
+            "live_marker",
+            json!({ "ok": true }),
+        )
+        .await
+        .unwrap();
     let target_last = live_ev.seq;
     let expected_total = (target_last - expect_first_seq + 1) as usize;
-    assert!(target_last > seeded_max_seq + 120, "live marker comes after concurrent burst");
+    assert!(
+        target_last > seeded_max_seq + 120,
+        "live marker comes after concurrent burst"
+    );
 
     let mut received: Vec<i64> = Vec::new();
     let mut set = HashSet::new();
     let deadline2 = std::time::Instant::now() + Duration::from_secs(8);
     while !set.contains(&target_last) && std::time::Instant::now() < deadline2 {
-        if let Ok(Some(p)) = tokio::time::timeout(Duration::from_millis(500), pipe.next_push()).await {
-            if p.get("channel") == Some(&json!("replay-ch")) {
-                if let Some(seq) = p.get("data").and_then(|d| d.get("seq")).and_then(Value::as_i64) {
-                    if set.insert(seq) { received.push(seq); }
-                }
-            }
+        if let Ok(Some(p)) =
+            tokio::time::timeout(Duration::from_millis(500), pipe.next_push()).await
+            && p.get("channel") == Some(&json!("replay-ch"))
+            && let Some(seq) = p
+                .get("data")
+                .and_then(|d| d.get("seq"))
+                .and_then(Value::as_i64)
+            && set.insert(seq)
+        {
+            received.push(seq);
         }
     }
-    assert!(set.contains(&target_last), "live event after handoff must be delivered");
+    assert!(
+        set.contains(&target_last),
+        "live event after handoff must be delivered"
+    );
 
     let mut sorted = received.clone();
     sorted.sort_unstable();
-    assert_eq!(sorted[0], expect_first_seq, "first event seq must be exactly afterSeq+1 (no over-read)");
-    assert_eq!(*sorted.last().unwrap(), target_last, "last event seq must be the live marker");
-    assert_eq!(sorted.len(), expected_total, "zero duplicates across replay + concurrent burst + live (expected {} got {})", expected_total, sorted.len());
+    assert_eq!(
+        sorted[0], expect_first_seq,
+        "first event seq must be exactly afterSeq+1 (no over-read)"
+    );
+    assert_eq!(
+        *sorted.last().unwrap(),
+        target_last,
+        "last event seq must be the live marker"
+    );
+    assert_eq!(
+        sorted.len(),
+        expected_total,
+        "zero duplicates across replay + concurrent burst + live (expected {} got {})",
+        expected_total,
+        sorted.len()
+    );
     for w in sorted.windows(2) {
-        assert_eq!(w[1], w[0] + 1, "seq must be strictly contiguous without gaps (gap at {:?})", w);
+        assert_eq!(
+            w[1],
+            w[0] + 1,
+            "seq must be strictly contiguous without gaps (gap at {:?})",
+            w
+        );
     }
 
     handle.shutdown().await;
@@ -293,15 +488,70 @@ fn workspace_fs_path_helpers_block_symlink_and_outside_escape() {
     std::fs::create_dir_all(root.join(".ssh")).unwrap();
     std::fs::write(root.join(".ssh").join("key"), "k").unwrap();
 
-    assert_eq!(workstation_server::drivers::read_workspace_file(root.to_str().unwrap(), root.join("ok.txt").to_str().unwrap()).unwrap(), "hello");
-    assert!(workstation_server::drivers::read_workspace_file(root.to_str().unwrap(), secret.to_str().unwrap()).is_err(), "outside read must fail");
-    assert!(workstation_server::drivers::read_workspace_file(root.to_str().unwrap(), root.join("link.txt").to_str().unwrap()).is_err(), "symlink escape read must fail");
-    assert!(workstation_server::drivers::read_workspace_file(root.to_str().unwrap(), root.join(".ssh").join("key").to_str().unwrap()).is_err(), ".ssh inside cwd must fail");
+    assert_eq!(
+        workstation_server::drivers::read_workspace_file(
+            root.to_str().unwrap(),
+            root.join("ok.txt").to_str().unwrap()
+        )
+        .unwrap(),
+        "hello"
+    );
+    assert!(
+        workstation_server::drivers::read_workspace_file(
+            root.to_str().unwrap(),
+            secret.to_str().unwrap()
+        )
+        .is_err(),
+        "outside read must fail"
+    );
+    assert!(
+        workstation_server::drivers::read_workspace_file(
+            root.to_str().unwrap(),
+            root.join("link.txt").to_str().unwrap()
+        )
+        .is_err(),
+        "symlink escape read must fail"
+    );
+    assert!(
+        workstation_server::drivers::read_workspace_file(
+            root.to_str().unwrap(),
+            root.join(".ssh").join("key").to_str().unwrap()
+        )
+        .is_err(),
+        ".ssh inside cwd must fail"
+    );
 
-    assert!(workstation_server::drivers::resolve_write_path_in_workspace(root.to_str().unwrap(), root.join("sub").join("new.txt").to_str().unwrap()).is_ok());
-    assert!(workstation_server::drivers::resolve_write_path_in_workspace(root.to_str().unwrap(), root.join("linkdir").join("evil.txt").to_str().unwrap()).is_err(), "symlink dir write escape must fail");
-    assert!(workstation_server::drivers::resolve_write_path_in_workspace(root.to_str().unwrap(), secret.to_str().unwrap()).is_err(), "outside write must fail");
-    assert!(workstation_server::drivers::resolve_write_path_in_workspace(root.to_str().unwrap(), root.join(".ssh").join("authorized_keys").to_str().unwrap()).is_err(), ".ssh write must fail");
+    assert!(
+        workstation_server::drivers::resolve_write_path_in_workspace(
+            root.to_str().unwrap(),
+            root.join("sub").join("new.txt").to_str().unwrap()
+        )
+        .is_ok()
+    );
+    assert!(
+        workstation_server::drivers::resolve_write_path_in_workspace(
+            root.to_str().unwrap(),
+            root.join("linkdir").join("evil.txt").to_str().unwrap()
+        )
+        .is_err(),
+        "symlink dir write escape must fail"
+    );
+    assert!(
+        workstation_server::drivers::resolve_write_path_in_workspace(
+            root.to_str().unwrap(),
+            secret.to_str().unwrap()
+        )
+        .is_err(),
+        "outside write must fail"
+    );
+    assert!(
+        workstation_server::drivers::resolve_write_path_in_workspace(
+            root.to_str().unwrap(),
+            root.join(".ssh").join("authorized_keys").to_str().unwrap()
+        )
+        .is_err(),
+        ".ssh write must fail"
+    );
 }
 
 const FAKE_ACP_AGENT_PY: &str = r##"#!/usr/bin/env python3
@@ -390,7 +640,9 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
         home: tmp.path().join("home"),
         socket_path: sock.clone(),
         ..Default::default()
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let rpc = RpcPipe::connect(&sock).await.unwrap();
 
     let repo = tmp.path().join("repo");
@@ -401,7 +653,10 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
     std::os::unix::fs::symlink(&secret, repo.join("link.txt")).unwrap();
     let outside_target = tmp.path().join("pwned-outside.txt");
 
-    let script = std::env::temp_dir().join(format!("workstation-fake-acp-sec-{}.py", std::process::id()));
+    let script = std::env::temp_dir().join(format!(
+        "workstation-fake-acp-sec-{}.py",
+        std::process::id()
+    ));
     std::fs::write(&script, FAKE_ACP_AGENT_PY).unwrap();
     #[cfg(unix)]
     {
@@ -409,8 +664,18 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    let driver_kind = format!("acp:{} {} {}", script.to_string_lossy(), secret.to_string_lossy(), outside_target.to_string_lossy());
-    assert!(!script.to_string_lossy().contains(' ') && !secret.to_string_lossy().contains(' ') && !outside_target.to_string_lossy().contains(' '), "individual paths must not contain spaces for ACP split_whitespace");
+    let driver_kind = format!(
+        "acp:{} {} {}",
+        script.to_string_lossy(),
+        secret.to_string_lossy(),
+        outside_target.to_string_lossy()
+    );
+    assert!(
+        !script.to_string_lossy().contains(' ')
+            && !secret.to_string_lossy().contains(' ')
+            && !outside_target.to_string_lossy().contains(' '),
+        "individual paths must not contain spaces for ACP split_whitespace"
+    );
     let launch = rpc.request("workstation.launch", json!({
         "goal": "ACP security e2e", "cwd": repo.to_string_lossy(), "driverKind": driver_kind,
         "isolationMode": "in-place", "autonomyProfile": "A2", "protectedPaths": ["verify.sh"],
@@ -424,7 +689,14 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
     let mut final_status = String::new();
     let mut last_mission = Value::Null;
     while std::time::Instant::now() < deadline {
-        let gl = rpc.request("gate.list", json!({ "status": "open", "taskId": tid }), 5_000).await.unwrap();
+        let gl = rpc
+            .request(
+                "gate.list",
+                json!({ "status": "open", "taskId": tid }),
+                5_000,
+            )
+            .await
+            .unwrap();
         for g in gl["gates"].as_array().cloned().unwrap_or_default() {
             let gid = g["id"].as_str().unwrap().to_string();
             if resolved.insert(gid.clone()) {
@@ -436,10 +708,18 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
                 resolved_count += 1;
             }
         }
-        let t = rpc.request("workstation.mission", json!({ "taskId": tid }), 5_000).await.unwrap();
+        let t = rpc
+            .request("workstation.mission", json!({ "taskId": tid }), 5_000)
+            .await
+            .unwrap();
         last_mission = t.clone();
-        let st = t.get("task").and_then(|x| x.get("status")).and_then(Value::as_str)
-            .or_else(|| t.get("status").and_then(Value::as_str)).unwrap_or("").to_string();
+        let st = t
+            .get("task")
+            .and_then(|x| x.get("status"))
+            .and_then(Value::as_str)
+            .or_else(|| t.get("status").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string();
         if st == "done" || st == "failed" || st == "cancelled" {
             final_status = st;
             break;
@@ -447,18 +727,55 @@ async fn acp_host_fs_sandbox_and_permission_cancel_end_to_end() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    assert_eq!(final_status, "done", "task must reach done via independent verify after gates resolved; resolved gates = {}; last mission = {}", resolved_count, serde_json::to_string_pretty(&last_mission).unwrap());
-    assert_eq!(resolved_count, 3, "expected exactly 3 human gates (git push perm, protected write, outside write)");
+    assert_eq!(
+        final_status,
+        "done",
+        "task must reach done via independent verify after gates resolved; resolved gates = {}; last mission = {}",
+        resolved_count,
+        serde_json::to_string_pretty(&last_mission).unwrap()
+    );
+    assert_eq!(
+        resolved_count, 3,
+        "expected exactly 3 human gates (git push perm, protected write, outside write)"
+    );
 
-    let raw = std::fs::read_to_string(repo.join(".acp-flow-result.json")).expect(".acp-flow-result.json written by fake ACP agent");
+    let raw = std::fs::read_to_string(repo.join(".acp-flow-result.json"))
+        .expect(".acp-flow-result.json written by fake ACP agent");
     let v: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(v["chosen"], "cancel-opt", "reject_once on ACP Gate must map to exact Cancel optionId 'cancel-opt' (not allow-opt!): {}", raw);
-    assert_eq!(v["readOutDenied"], true, "fs/read_text_file outside workspace must return JSON-RPC error: {}", raw);
-    assert_eq!(v["readLinkDenied"], true, "fs/read_text_file symlink escape must return JSON-RPC error: {}", raw);
-    assert_eq!(v["writeProtDenied"], true, "fs/write_text_file to protected path denied via Gate must return JSON-RPC error: {}", raw);
-    assert_eq!(v["writeOutDenied"], true, "fs/write_text_file outside workspace denied via Gate must return JSON-RPC error: {}", raw);
-    assert_eq!(std::fs::read_to_string(repo.join("verify.sh")).unwrap(), "#!/bin/sh\necho ORIGINAL\n", "verify.sh must not be modified");
-    assert!(!outside_target.exists(), "outside file must not be written after denial");
+    assert_eq!(
+        v["chosen"], "cancel-opt",
+        "reject_once on ACP Gate must map to exact Cancel optionId 'cancel-opt' (not allow-opt!): {}",
+        raw
+    );
+    assert_eq!(
+        v["readOutDenied"], true,
+        "fs/read_text_file outside workspace must return JSON-RPC error: {}",
+        raw
+    );
+    assert_eq!(
+        v["readLinkDenied"], true,
+        "fs/read_text_file symlink escape must return JSON-RPC error: {}",
+        raw
+    );
+    assert_eq!(
+        v["writeProtDenied"], true,
+        "fs/write_text_file to protected path denied via Gate must return JSON-RPC error: {}",
+        raw
+    );
+    assert_eq!(
+        v["writeOutDenied"], true,
+        "fs/write_text_file outside workspace denied via Gate must return JSON-RPC error: {}",
+        raw
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("verify.sh")).unwrap(),
+        "#!/bin/sh\necho ORIGINAL\n",
+        "verify.sh must not be modified"
+    );
+    assert!(
+        !outside_target.exists(),
+        "outside file must not be written after denial"
+    );
 
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
@@ -476,31 +793,58 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         wss_bind: Some("127.0.0.1:0".into()),
         wss_plain_loopback: true,
         ..Default::default()
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let addr = handle.local_addr.lock().unwrap().unwrap();
     let ws_url = format!("ws://{}", addr);
     let local = RpcPipe::connect(&sock).await.unwrap();
 
     let sk = SigningKey::from_bytes(&[11u8; 32]);
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
 
-    let tok_read = local.request("auth.createToken", json!({
-        "principalId": "reader", "scopes": ["task:read"], "ttlMs": 600_000, "jwk": jwk
-    }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
+    let tok_read = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "reader", "scopes": ["task:read"], "ttlMs": 600_000, "jwk": jwk
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
-    let tok_gate_only = local.request("auth.createToken", json!({
-        "principalId": "gateonly", "scopes": ["gate:resolve"], "ttlMs": 600_000, "jwk": jwk
-    }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
+    let tok_gate_only = local
+        .request(
+            "auth.createToken",
+            json!({
+                "principalId": "gateonly", "scopes": ["gate:resolve"], "ttlMs": 600_000, "jwk": jwk
+            }),
+            5_000,
+        )
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // 1) Unauthenticated remote live.subscribe must be rejected.
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         ws.send(WsMsg::Text(json!({
             "id": "u-live", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         let r = recv_ws(&mut ws).await;
-        assert_eq!(r["error"]["code"], "UNAUTHENTICATED", "unauth live.subscribe must fail: {}", r);
+        assert_eq!(
+            r["error"]["code"], "UNAUTHENTICATED",
+            "unauth live.subscribe must fail: {}",
+            r
+        );
     }
 
     // 2) Authenticated remote token without read scope must be rejected with POLICY_DENIED.
@@ -509,14 +853,18 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         ws.send(WsMsg::Text(json!({
             "id": "login-g", "method": "auth.login",
             "params": { "token": tok_gate_only, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_g"), "htu": "/workstation" }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
         ws.send(WsMsg::Text(json!({
             "id": "sub-g", "method": "live.subscribe", "params": { "channel": "workstation_hub_push", "topic": "*" }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         let r = recv_ws(&mut ws).await;
-        assert_eq!(r["error"]["code"], "POLICY_DENIED", "gate-only token must not call live.subscribe: {}", r);
+        assert_eq!(
+            r["error"]["code"], "POLICY_DENIED",
+            "gate-only token must not call live.subscribe: {}",
+            r
+        );
     }
 
     // 3) Authenticated remote token with task:read can subscribe to live.subscribe (topic: "*") and bridge.subscribe,
@@ -526,59 +874,86 @@ async fn remote_live_subscribe_enforces_read_scope_and_attaches_topic() {
         ws.send(WsMsg::Text(json!({
             "id": "login-r", "method": "auth.login",
             "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_live_r"), "htu": "/workstation" }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
-        ws.send(WsMsg::Text(json!({
-            "id": "sub-hub", "method": "live.subscribe",
-            "params": { "channel": "workstation_hub_push", "topic": "*" }
-        }).to_string().into())).await.unwrap();
+        ws.send(WsMsg::Text(
+            json!({
+                "id": "sub-hub", "method": "live.subscribe",
+                "params": { "channel": "workstation_hub_push", "topic": "*" }
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
         let r_hub = recv_ws(&mut ws).await;
-        assert_eq!(r_hub["result"]["subscribed"], true, "read-scoped remote live.subscribe must succeed: {}", r_hub);
+        assert_eq!(
+            r_hub["result"]["subscribed"], true,
+            "read-scoped remote live.subscribe must succeed: {}",
+            r_hub
+        );
 
         ws.send(WsMsg::Text(json!({
             "id": "sub-ev", "method": "bridge.subscribe",
             "params": { "channel": "workstation_domain_events", "method": "events.subscribe", "afterSeq": 0 }
-        }).to_string().into())).await.unwrap();
+        }).to_string())).await.unwrap();
         let r_ev = recv_ws(&mut ws).await;
-        assert_eq!(r_ev["result"]["subscribed"], true, "read-scoped remote bridge.subscribe must succeed: {}", r_ev);
+        assert_eq!(
+            r_ev["result"]["subscribed"], true,
+            "read-scoped remote bridge.subscribe must succeed: {}",
+            r_ev
+        );
 
         handle.state.hub.publish_push(
             "task_stream:task_live_1",
             json!({ "kind": "text_delta", "text": "hello remote" }),
         );
 
-        let _ = local.request("workstation.launch", json!({
-            "goal": "remote live event check",
-            "mode": "session",
-            "cwd": tmp.path().to_string_lossy(),
-            "autoStart": false
-        }), 5_000).await.unwrap();
+        let _ = local
+            .request(
+                "workstation.launch",
+                json!({
+                    "goal": "remote live event check",
+                    "mode": "session",
+                    "cwd": tmp.path().to_string_lossy(),
+                    "autoStart": false
+                }),
+                5_000,
+            )
+            .await
+            .unwrap();
 
         let mut saw_stream_topic = false;
         let mut saw_domain_event = false;
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while !(saw_stream_topic && saw_domain_event) && std::time::Instant::now() < deadline {
-            if let Ok(Some(Ok(WsMsg::Text(t)))) = tokio::time::timeout(Duration::from_millis(250), ws.next()).await {
-                if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                    if v.get("channel") == Some(&json!("workstation_hub_push")) {
-                        let d = &v["data"];
-                        if d.get("_topic") == Some(&json!("task_stream:task_live_1"))
-                            && d.get("kind") == Some(&json!("text_delta"))
-                            && d.get("text") == Some(&json!("hello remote"))
-                        {
-                            saw_stream_topic = true;
-                        }
-                    } else if v.get("channel") == Some(&json!("workstation_domain_events")) {
-                        if v["data"].get("seq").and_then(Value::as_i64).is_some() {
-                            saw_domain_event = true;
-                        }
+            if let Ok(Some(Ok(WsMsg::Text(t)))) =
+                tokio::time::timeout(Duration::from_millis(250), ws.next()).await
+                && let Ok(v) = serde_json::from_str::<Value>(&t)
+            {
+                if v.get("channel") == Some(&json!("workstation_hub_push")) {
+                    let d = &v["data"];
+                    if d.get("_topic") == Some(&json!("task_stream:task_live_1"))
+                        && d.get("kind") == Some(&json!("text_delta"))
+                        && d.get("text") == Some(&json!("hello remote"))
+                    {
+                        saw_stream_topic = true;
                     }
+                } else if v.get("channel") == Some(&json!("workstation_domain_events"))
+                    && v["data"].get("seq").and_then(Value::as_i64).is_some()
+                {
+                    saw_domain_event = true;
                 }
             }
         }
-        assert!(saw_stream_topic, "remote live.subscribe must receive task_stream push with _topic injected");
-        assert!(saw_domain_event, "remote bridge.subscribe must receive live workstation_domain_events");
+        assert!(
+            saw_stream_topic,
+            "remote live.subscribe must receive task_stream push with _topic injected"
+        );
+        assert!(
+            saw_domain_event,
+            "remote bridge.subscribe must receive live workstation_domain_events"
+        );
     }
 
     handle.shutdown().await;
@@ -602,18 +977,35 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     std::fs::create_dir_all(&canary_dir).unwrap();
     std::fs::create_dir_all(&nested_home_probe).unwrap();
 
-    std::fs::write(task_ws.join("src/app.rs"), "pub fn ok() -> &'static str { \"task-ok\" }\n").unwrap();
-    std::fs::write(task_ws.join(".git/config"), "[core]\n\trepositoryformatversion = 0\n").unwrap();
+    std::fs::write(
+        task_ws.join("src/app.rs"),
+        "pub fn ok() -> &'static str { \"task-ok\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        task_ws.join(".git/config"),
+        "[core]\n\trepositoryformatversion = 0\n",
+    )
+    .unwrap();
     std::fs::write(pool_ws.join("pool.txt"), "pool-ok\n").unwrap();
     std::fs::write(allow_ws.join("allow.txt"), "allow-ok\n").unwrap();
     std::fs::write(canary_dir.join("canary.txt"), "TOP_SECRET_OUTSIDE_CANARY\n").unwrap();
-    std::fs::write(nested_home_probe.join("canary-token"), "TOP_SECRET_HOME_CANARY\n").unwrap();
+    std::fs::write(
+        nested_home_probe.join("canary-token"),
+        "TOP_SECRET_HOME_CANARY\n",
+    )
+    .unwrap();
 
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(canary_dir.join("canary.txt"), task_ws.join("escape_link.txt")).unwrap();
+        std::os::unix::fs::symlink(
+            canary_dir.join("canary.txt"),
+            task_ws.join("escape_link.txt"),
+        )
+        .unwrap();
         std::os::unix::fs::symlink(&canary_dir, task_ws.join("escape_dir")).unwrap();
-        std::os::unix::fs::symlink(task_ws.join(".git/config"), task_ws.join("git_cfg_link")).unwrap();
+        std::os::unix::fs::symlink(task_ws.join(".git/config"), task_ws.join("git_cfg_link"))
+            .unwrap();
     }
 
     let sock = std::env::temp_dir().join(format!("wsrepo-confine-{}.sock", std::process::id()));
@@ -625,41 +1017,103 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
         wss_plain_loopback: true,
         allowed_workspace_roots: vec![allow_ws.clone()],
         ..Default::default()
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let addr = handle.local_addr.lock().unwrap().unwrap();
     let ws_url = format!("ws://{}", addr);
     let local = RpcPipe::connect(&sock).await.unwrap();
 
     // Register a task workspace and a pool slot via local UDS
-    let launched = local.request("workstation.launch", json!({
-        "goal": "workspace confinement test",
-        "mode": "session",
-        "cwd": task_ws.to_string_lossy(),
-        "isolationMode": "in-place",
-        "autoStart": false
-    }), 5_000).await.unwrap();
+    let launched = local
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "workspace confinement test",
+                "mode": "session",
+                "cwd": task_ws.to_string_lossy(),
+                "isolationMode": "in-place",
+                "autoStart": false
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
     let task_id = launched["taskId"].as_str().unwrap().to_string();
 
-    local.request("pool.import", json!({
-        "paths": [pool_ws.to_string_lossy()],
-        "labels": ["pool-1"]
-    }), 5_000).await.unwrap();
+    local
+        .request(
+            "pool.import",
+            json!({
+                "paths": [pool_ws.to_string_lossy()],
+                "labels": ["pool-1"]
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
 
     // Local UDS system.health still includes home & socketPath
-    let local_health = local.request("system.health", json!({}), 5_000).await.unwrap();
-    assert!(local_health.get("home").and_then(Value::as_str).is_some(), "local UDS system.health keeps home");
-    assert!(local_health.get("socketPath").and_then(Value::as_str).is_some(), "local UDS system.health keeps socketPath");
+    let local_health = local
+        .request("system.health", json!({}), 5_000)
+        .await
+        .unwrap();
+    assert!(
+        local_health.get("home").and_then(Value::as_str).is_some(),
+        "local UDS system.health keeps home"
+    );
+    assert!(
+        local_health
+            .get("socketPath")
+            .and_then(Value::as_str)
+            .is_some(),
+        "local UDS system.health keeps socketPath"
+    );
 
     // Local UDS is still denied server home and ./.git/config
-    assert!(local.request("repo.file", json!({ "cwd": home_dir.to_string_lossy(), "path": "secrets/canary-token" }), 5_000).await.is_err());
-    assert!(local.request("repo.tree", json!({ "cwd": home_dir.to_string_lossy(), "subdir": "" }), 5_000).await.is_err());
-    assert!(local.request("repo.file", json!({ "cwd": task_ws.to_string_lossy(), "path": "./.git/config" }), 5_000).await.is_err());
-    assert!(workstation_server::drivers::read_workspace_file(task_ws.to_str().unwrap(), task_ws.join(".git/config").to_str().unwrap()).is_err());
+    assert!(
+        local
+            .request(
+                "repo.file",
+                json!({ "cwd": home_dir.to_string_lossy(), "path": "secrets/canary-token" }),
+                5_000
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        local
+            .request(
+                "repo.tree",
+                json!({ "cwd": home_dir.to_string_lossy(), "subdir": "" }),
+                5_000
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        local
+            .request(
+                "repo.file",
+                json!({ "cwd": task_ws.to_string_lossy(), "path": "./.git/config" }),
+                5_000
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        workstation_server::drivers::read_workspace_file(
+            task_ws.to_str().unwrap(),
+            task_ws.join(".git/config").to_str().unwrap()
+        )
+        .is_err()
+    );
 
     // Mint a remote read-only token (task:read)
     let sk = SigningKey::from_bytes(&[19u8; 32]);
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
+    let jwk =
+        json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(sk.verifying_key().to_bytes()) });
     let tok_read = local.request("auth.createToken", json!({
         "principalId": "remote-reader", "scopes": ["task:read"], "ttlMs": 600_000, "jwk": jwk
     }), 5_000).await.unwrap()["token"].as_str().unwrap().to_string();
@@ -668,102 +1122,239 @@ async fn remote_repo_rpcs_confined_to_registered_workspaces_and_health_redacted(
     ws.send(WsMsg::Text(json!({
         "id": "login", "method": "auth.login",
         "params": { "token": tok_read, "dpop": make_dpop(&sk, "WS", "/workstation", "jti_repo_confine"), "htu": "/workstation" }
-    }).to_string().into())).await.unwrap();
+    }).to_string())).await.unwrap();
     assert_eq!(recv_ws(&mut ws).await["result"]["ok"], true);
 
     // 1) Remote system.health must NOT expose home or socketPath
-    ws.send(WsMsg::Text(json!({ "id": "health-1", "method": "system.health", "params": {} }).to_string().into())).await.unwrap();
+    ws.send(WsMsg::Text(
+        json!({ "id": "health-1", "method": "system.health", "params": {} }).to_string(),
+    ))
+    .await
+    .unwrap();
     let health = recv_ws(&mut ws).await;
     assert_eq!(health["result"]["ok"], true);
-    assert!(health["result"].get("home").is_none(), "remote system.health must omit home: {}", health);
-    assert!(health["result"].get("socketPath").is_none(), "remote system.health must omit socketPath: {}", health);
+    assert!(
+        health["result"].get("home").is_none(),
+        "remote system.health must omit home: {}",
+        health
+    );
+    assert!(
+        health["result"].get("socketPath").is_none(),
+        "remote system.health must omit socketPath: {}",
+        health
+    );
 
     // 2) Registered task workspace, pool slot, and allowlist root succeed
     ws.send(WsMsg::Text(json!({
         "id": "ok-tree", "method": "repo.tree", "params": { "cwd": task_ws.to_string_lossy(), "subdir": "", "limit": 50 }
-    }).to_string().into())).await.unwrap();
+    }).to_string())).await.unwrap();
     let r = recv_ws(&mut ws).await;
-    assert!(r.get("result").is_some(), "registered task workspace repo.tree must succeed: {}", r);
+    assert!(
+        r.get("result").is_some(),
+        "registered task workspace repo.tree must succeed: {}",
+        r
+    );
 
     ws.send(WsMsg::Text(json!({
         "id": "ok-file", "method": "repo.file", "params": { "cwd": task_ws.to_string_lossy(), "path": "src/app.rs" }
-    }).to_string().into())).await.unwrap();
+    }).to_string())).await.unwrap();
     let r = recv_ws(&mut ws).await;
-    assert!(r["result"]["content"].as_str().unwrap_or("").contains("task-ok"), "registered task repo.file must succeed: {}", r);
+    assert!(
+        r["result"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("task-ok"),
+        "registered task repo.file must succeed: {}",
+        r
+    );
 
-    ws.send(WsMsg::Text(json!({
-        "id": "ok-diff", "method": "repo.diff", "params": { "taskId": task_id }
-    }).to_string().into())).await.unwrap();
+    ws.send(WsMsg::Text(
+        json!({
+            "id": "ok-diff", "method": "repo.diff", "params": { "taskId": task_id }
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
     let r = recv_ws(&mut ws).await;
-    assert!(r.get("result").is_some(), "registered task repo.diff must succeed: {}", r);
+    assert!(
+        r.get("result").is_some(),
+        "registered task repo.diff must succeed: {}",
+        r
+    );
 
     ws.send(WsMsg::Text(json!({
         "id": "ok-pool", "method": "repo.file", "params": { "cwd": pool_ws.to_string_lossy(), "path": "pool.txt" }
-    }).to_string().into())).await.unwrap();
+    }).to_string())).await.unwrap();
     let r = recv_ws(&mut ws).await;
-    assert!(r["result"]["content"].as_str().unwrap_or("").contains("pool-ok"), "registered pool slot repo.file must succeed: {}", r);
+    assert!(
+        r["result"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("pool-ok"),
+        "registered pool slot repo.file must succeed: {}",
+        r
+    );
 
     ws.send(WsMsg::Text(json!({
         "id": "ok-allow", "method": "repo.file", "params": { "cwd": allow_ws.to_string_lossy(), "path": "allow.txt" }
-    }).to_string().into())).await.unwrap();
+    }).to_string())).await.unwrap();
     let r = recv_ws(&mut ws).await;
-    assert!(r["result"]["content"].as_str().unwrap_or("").contains("allow-ok"), "allowlisted root repo.file must succeed: {}", r);
+    assert!(
+        r["result"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("allow-ok"),
+        "allowlisted root repo.file must succeed: {}",
+        r
+    );
 
     // 3) All out-of-workspace, server home, symlink escape, .git, and absolute path probes must return POLICY_DENIED
     let forbidden_probes = vec![
-        ("tree-canary", "repo.tree", json!({ "cwd": canary_dir.to_string_lossy(), "subdir": "", "limit": 50 })),
-        ("file-canary", "repo.file", json!({ "cwd": canary_dir.to_string_lossy(), "path": "canary.txt" })),
-        ("diff-canary", "repo.diff", json!({ "cwd": canary_dir.to_string_lossy() })),
-        ("file-home", "repo.file", json!({ "cwd": home_dir.to_string_lossy(), "path": "secrets/canary-token" })),
-        ("tree-home", "repo.tree", json!({ "cwd": home_dir.to_string_lossy(), "subdir": "", "limit": 50 })),
-        ("diff-home", "repo.diff", json!({ "cwd": home_dir.to_string_lossy() })),
-        ("file-dotgit-rel", "repo.file", json!({ "cwd": task_ws.to_string_lossy(), "path": "./.git/config" })),
-        ("file-dotgit", "repo.file", json!({ "cwd": task_ws.to_string_lossy(), "path": ".git/config" })),
-        ("file-abs-inside", "repo.file", json!({ "cwd": task_ws.to_string_lossy(), "path": task_ws.join("src/app.rs").to_string_lossy() })),
-        ("file-abs-outside", "repo.file", json!({ "cwd": task_ws.to_string_lossy(), "path": canary_dir.join("canary.txt").to_string_lossy() })),
-        ("file-symlink-escape", "repo.file", json!({ "cwd": task_ws.to_string_lossy(), "path": "escape_link.txt" })),
-        ("tree-symlink-escape", "repo.tree", json!({ "cwd": task_ws.to_string_lossy(), "subdir": "escape_dir", "limit": 50 })),
-        ("file-symlink-git", "repo.file", json!({ "cwd": task_ws.to_string_lossy(), "path": "git_cfg_link" })),
+        (
+            "tree-canary",
+            "repo.tree",
+            json!({ "cwd": canary_dir.to_string_lossy(), "subdir": "", "limit": 50 }),
+        ),
+        (
+            "file-canary",
+            "repo.file",
+            json!({ "cwd": canary_dir.to_string_lossy(), "path": "canary.txt" }),
+        ),
+        (
+            "diff-canary",
+            "repo.diff",
+            json!({ "cwd": canary_dir.to_string_lossy() }),
+        ),
+        (
+            "file-home",
+            "repo.file",
+            json!({ "cwd": home_dir.to_string_lossy(), "path": "secrets/canary-token" }),
+        ),
+        (
+            "tree-home",
+            "repo.tree",
+            json!({ "cwd": home_dir.to_string_lossy(), "subdir": "", "limit": 50 }),
+        ),
+        (
+            "diff-home",
+            "repo.diff",
+            json!({ "cwd": home_dir.to_string_lossy() }),
+        ),
+        (
+            "file-dotgit-rel",
+            "repo.file",
+            json!({ "cwd": task_ws.to_string_lossy(), "path": "./.git/config" }),
+        ),
+        (
+            "file-dotgit",
+            "repo.file",
+            json!({ "cwd": task_ws.to_string_lossy(), "path": ".git/config" }),
+        ),
+        (
+            "file-abs-inside",
+            "repo.file",
+            json!({ "cwd": task_ws.to_string_lossy(), "path": task_ws.join("src/app.rs").to_string_lossy() }),
+        ),
+        (
+            "file-abs-outside",
+            "repo.file",
+            json!({ "cwd": task_ws.to_string_lossy(), "path": canary_dir.join("canary.txt").to_string_lossy() }),
+        ),
+        (
+            "file-symlink-escape",
+            "repo.file",
+            json!({ "cwd": task_ws.to_string_lossy(), "path": "escape_link.txt" }),
+        ),
+        (
+            "tree-symlink-escape",
+            "repo.tree",
+            json!({ "cwd": task_ws.to_string_lossy(), "subdir": "escape_dir", "limit": 50 }),
+        ),
+        (
+            "file-symlink-git",
+            "repo.file",
+            json!({ "cwd": task_ws.to_string_lossy(), "path": "git_cfg_link" }),
+        ),
     ];
 
     for (id, method, params) in forbidden_probes {
-        ws.send(WsMsg::Text(json!({ "id": id, "method": method, "params": params }).to_string().into())).await.unwrap();
+        ws.send(WsMsg::Text(
+            json!({ "id": id, "method": method, "params": params }).to_string(),
+        ))
+        .await
+        .unwrap();
         let r = recv_ws(&mut ws).await;
-        assert_eq!(r["error"]["code"], "POLICY_DENIED", "probe {} ({}) must return POLICY_DENIED, got {}", id, method, r);
+        assert_eq!(
+            r["error"]["code"], "POLICY_DENIED",
+            "probe {} ({}) must return POLICY_DENIED, got {}",
+            id, method, r
+        );
         let serialized = r.to_string();
-        assert!(!serialized.contains("TOP_SECRET_OUTSIDE_CANARY"), "probe {} leaked outside canary", id);
-        assert!(!serialized.contains("TOP_SECRET_HOME_CANARY"), "probe {} leaked home canary", id);
+        assert!(
+            !serialized.contains("TOP_SECRET_OUTSIDE_CANARY"),
+            "probe {} leaked outside canary",
+            id
+        );
+        assert!(
+            !serialized.contains("TOP_SECRET_HOME_CANARY"),
+            "probe {} leaked home canary",
+            id
+        );
     }
 
     // 4) Even if a task workspace is an ancestor of state.config.home, reading/listing into home is still forbidden
-    local.request("workstation.launch", json!({
-        "goal": "ancestor of home",
-        "mode": "session",
-        "cwd": tmp.path().to_string_lossy(),
-        "isolationMode": "in-place",
-        "autoStart": false
-    }), 5_000).await.unwrap();
+    local
+        .request(
+            "workstation.launch",
+            json!({
+                "goal": "ancestor of home",
+                "mode": "session",
+                "cwd": tmp.path().to_string_lossy(),
+                "isolationMode": "in-place",
+                "autoStart": false
+            }),
+            5_000,
+        )
+        .await
+        .unwrap();
 
     ws.send(WsMsg::Text(json!({
         "id": "anc-file-home", "method": "repo.file", "params": { "cwd": tmp.path().to_string_lossy(), "path": "home/secrets/canary-token" }
-    }).to_string().into())).await.unwrap();
+    }).to_string())).await.unwrap();
     let r = recv_ws(&mut ws).await;
-    assert_eq!(r["error"]["code"], "POLICY_DENIED", "ancestor task must still deny home/secrets read: {}", r);
+    assert_eq!(
+        r["error"]["code"], "POLICY_DENIED",
+        "ancestor task must still deny home/secrets read: {}",
+        r
+    );
 
     ws.send(WsMsg::Text(json!({
         "id": "anc-tree-home", "method": "repo.tree", "params": { "cwd": tmp.path().to_string_lossy(), "subdir": "home" }
-    }).to_string().into())).await.unwrap();
+    }).to_string())).await.unwrap();
     let r = recv_ws(&mut ws).await;
-    assert_eq!(r["error"]["code"], "POLICY_DENIED", "ancestor task must still deny home dir listing: {}", r);
+    assert_eq!(
+        r["error"]["code"], "POLICY_DENIED",
+        "ancestor task must still deny home dir listing: {}",
+        r
+    );
 
     ws.send(WsMsg::Text(json!({
         "id": "anc-tree-root", "method": "repo.tree", "params": { "cwd": tmp.path().to_string_lossy(), "subdir": "" }
-    }).to_string().into())).await.unwrap();
+    }).to_string())).await.unwrap();
     let r = recv_ws(&mut ws).await;
-    let names: Vec<&str> = r["result"]["entries"].as_array().unwrap().iter().filter_map(|e| e["name"].as_str()).collect();
-    assert!(!names.contains(&"home"), "ancestor task repo.tree must omit server home dir: {:?}", names);
+    let names: Vec<&str> = r["result"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str())
+        .collect();
+    assert!(
+        !names.contains(&"home"),
+        "ancestor task repo.tree must omit server home dir: {:?}",
+        names
+    );
 
     handle.shutdown().await;
     let _ = std::fs::remove_file(&sock);
 }
-

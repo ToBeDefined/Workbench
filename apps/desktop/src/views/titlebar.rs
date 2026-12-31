@@ -31,7 +31,9 @@ pub fn unified_titlebar(st: Store) -> impl IntoElement {
                 .gap(px(9.0))
                 .child(
                     k::icon_button(
-                        Some(k::svg_icon(&k::icon_paths("sidebar", "#9C9588"), 15.0).into_element()),
+                        Some(
+                            k::svg_icon(&k::icon_paths("sidebar", "#9C9588"), 15.0).into_element(),
+                        ),
                         "侧栏",
                         "切换任务侧栏",
                         k::BtnKind::Ghost,

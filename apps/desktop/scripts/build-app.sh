@@ -12,7 +12,7 @@ MACOS="$CONTENTS/MacOS"
 cd "$ROOT"
 
 if [ "${NSH_SKIP_BUILD:-0}" != "1" ]; then
-  cargo build --release
+  cargo build --release --locked
 fi
 
 BIN="$ROOT/target/release/workstation-desktop"
@@ -22,7 +22,7 @@ if otool -L "$BIN" | grep -E 'WebKit|JavaScriptCore'; then
   echo "FAIL: binary links WebKit or JavaScriptCore" >&2
   exit 1
 fi
-if cargo tree --edges normal | grep -qiE 'quickjs|nsh-js'; then
+if cargo tree --locked --edges normal | grep -qiE 'quickjs|nsh-js'; then
   echo "FAIL: QuickJS found in normal dependency tree" >&2
   exit 1
 fi

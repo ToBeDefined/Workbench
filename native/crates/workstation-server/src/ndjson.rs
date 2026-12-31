@@ -1,5 +1,5 @@
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
 pub const DEFAULT_MAX_LINE: usize = 32 * 1024 * 1024;
 const READ_BUF_CAPACITY: usize = 64 * 1024;
@@ -35,7 +35,10 @@ impl<R: AsyncRead + Unpin> NdjsonReader<R> {
                 }
                 if let Some(pos) = available.iter().position(|&b| b == b'\n') {
                     if self.buf.len().saturating_add(pos) > self.max_line {
-                        return Err(anyhow::anyhow!("ndjson line exceeds {} bytes", self.max_line));
+                        return Err(anyhow::anyhow!(
+                            "ndjson line exceeds {} bytes",
+                            self.max_line
+                        ));
                     }
                     self.buf.extend_from_slice(&available[..pos]);
                     self.reader.consume(pos + 1);
@@ -43,7 +46,10 @@ impl<R: AsyncRead + Unpin> NdjsonReader<R> {
                 }
                 let chunk_len = available.len();
                 if self.buf.len().saturating_add(chunk_len) > self.max_line {
-                    return Err(anyhow::anyhow!("ndjson line exceeds {} bytes", self.max_line));
+                    return Err(anyhow::anyhow!(
+                        "ndjson line exceeds {} bytes",
+                        self.max_line
+                    ));
                 }
                 self.buf.extend_from_slice(available);
                 self.reader.consume(chunk_len);
@@ -54,8 +60,9 @@ impl<R: AsyncRead + Unpin> NdjsonReader<R> {
             if self.buf.iter().all(|b| b.is_ascii_whitespace()) {
                 continue;
             }
-            let v: Value = serde_json::from_slice(&self.buf)
-                .map_err(|e| anyhow::anyhow!("invalid JSON line ({} bytes): {}", self.buf.len(), e))?;
+            let v: Value = serde_json::from_slice(&self.buf).map_err(|e| {
+                anyhow::anyhow!("invalid JSON line ({} bytes): {}", self.buf.len(), e)
+            })?;
             return Ok(Some(v));
         }
     }
@@ -80,7 +87,13 @@ pub fn response_ok(id: &Value, result: Value) -> Value {
     json!({ "id": id, "result": result })
 }
 
-pub fn response_err(id: &Value, code: &str, message: &str, reason: Option<&str>, retryable: bool) -> Value {
+pub fn response_err(
+    id: &Value,
+    code: &str,
+    message: &str,
+    reason: Option<&str>,
+    retryable: bool,
+) -> Value {
     json!({
         "id": id,
         "error": { "code": code, "domainCode": code, "message": message, "reasonCode": reason, "retryable": retryable }
@@ -96,8 +109,8 @@ mod tests {
     use super::*;
     use std::io::Cursor;
     use std::pin::Pin;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Poll};
     use tokio::io::ReadBuf;
 
@@ -122,8 +135,14 @@ mod tests {
         let input = b"{\"id\":1,\"ok\":true}\n{\"id\":2,\"msg\":\"hello\"}\n{\"id\":3}\n";
         let mut reader = NdjsonReader::new(Cursor::new(input.as_slice()));
 
-        assert_eq!(reader.next_value().await.unwrap(), Some(json!({"id": 1, "ok": true})));
-        assert_eq!(reader.next_value().await.unwrap(), Some(json!({"id": 2, "msg": "hello"})));
+        assert_eq!(
+            reader.next_value().await.unwrap(),
+            Some(json!({"id": 1, "ok": true}))
+        );
+        assert_eq!(
+            reader.next_value().await.unwrap(),
+            Some(json!({"id": 2, "msg": "hello"}))
+        );
         assert_eq!(reader.next_value().await.unwrap(), Some(json!({"id": 3})));
         assert_eq!(reader.next_value().await.unwrap(), None);
     }
@@ -134,7 +153,10 @@ mod tests {
         let mut reader = NdjsonReader::new(Cursor::new(input.as_slice()));
 
         assert_eq!(reader.next_value().await.unwrap(), Some(json!({"a": 1})));
-        assert_eq!(reader.next_value().await.unwrap(), Some(json!({"b": "two"})));
+        assert_eq!(
+            reader.next_value().await.unwrap(),
+            Some(json!({"b": "two"}))
+        );
         assert_eq!(reader.next_value().await.unwrap(), None);
     }
 
@@ -152,7 +174,10 @@ mod tests {
         let input = b"{\"first\":1}\n{\"last\":2}";
         let mut reader = NdjsonReader::new(Cursor::new(input.as_slice()));
 
-        assert_eq!(reader.next_value().await.unwrap(), Some(json!({"first": 1})));
+        assert_eq!(
+            reader.next_value().await.unwrap(),
+            Some(json!({"first": 1}))
+        );
         assert_eq!(reader.next_value().await.unwrap(), Some(json!({"last": 2})));
         assert_eq!(reader.next_value().await.unwrap(), None);
     }
@@ -166,19 +191,28 @@ mod tests {
         let mut with_nl = frame.as_bytes().to_vec();
         with_nl.push(b'\n');
         let mut reader = NdjsonReader::with_limit(Cursor::new(with_nl), max_line);
-        assert_eq!(reader.next_value().await.unwrap(), Some(json!({"a": "123456"})));
+        assert_eq!(
+            reader.next_value().await.unwrap(),
+            Some(json!({"a": "123456"}))
+        );
         assert_eq!(reader.next_value().await.unwrap(), None);
 
         // Exact max_line at EOF without newline
         let mut reader_eof = NdjsonReader::with_limit(Cursor::new(frame.as_bytes()), max_line);
-        assert_eq!(reader_eof.next_value().await.unwrap(), Some(json!({"a": "123456"})));
+        assert_eq!(
+            reader_eof.next_value().await.unwrap(),
+            Some(json!({"a": "123456"}))
+        );
         assert_eq!(reader_eof.next_value().await.unwrap(), None);
 
         // max_line + 1 with newline must fail without growing buf past max_line
         let oversized = b"{\"a\":\"1234567\"}\n"; // 15 bytes before '\n'
         let mut reader_over = NdjsonReader::with_limit(Cursor::new(oversized.as_slice()), max_line);
         let err = reader_over.next_value().await.unwrap_err();
-        assert!(err.to_string().contains("exceeds"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("exceeds"),
+            "unexpected error: {err}"
+        );
         assert!(reader_over.buf.len() <= max_line);
 
         // Unterminated oversized stream spanning multiple 64 KiB buffer fills
@@ -186,7 +220,10 @@ mod tests {
         let unterminated = vec![b'a'; limit + 64 * 1024];
         let mut reader_unterm = NdjsonReader::with_limit(Cursor::new(unterminated), limit);
         let err = reader_unterm.next_value().await.unwrap_err();
-        assert!(err.to_string().contains("exceeds"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("exceeds"),
+            "unexpected error: {err}"
+        );
         assert!(reader_unterm.buf.len() <= limit);
     }
 
@@ -203,7 +240,11 @@ mod tests {
             reads: reads.clone(),
         };
         let mut reader = NdjsonReader::new(counting);
-        let val = reader.next_value().await.unwrap().expect("expected 512 KiB frame");
+        let val = reader
+            .next_value()
+            .await
+            .unwrap()
+            .expect("expected 512 KiB frame");
         assert_eq!(val["id"], json!(1));
         assert_eq!(val["pad"].as_str().map(|s| s.len()), Some(pad_len));
 
@@ -221,8 +262,14 @@ mod tests {
         let mut reader = NdjsonReader::new(Cursor::new(&input[..]));
 
         assert_eq!(reader.next_value().await.unwrap(), Some(json!({ "a": 1 })));
-        assert_eq!(reader.next_value().await.unwrap(), Some(json!({ "b": "two" })));
-        assert_eq!(reader.next_value().await.unwrap(), Some(json!({ "c": true })));
+        assert_eq!(
+            reader.next_value().await.unwrap(),
+            Some(json!({ "b": "two" }))
+        );
+        assert_eq!(
+            reader.next_value().await.unwrap(),
+            Some(json!({ "c": true }))
+        );
         assert_eq!(reader.next_value().await.unwrap(), None);
     }
 
@@ -274,7 +321,10 @@ mod tests {
         }
 
         assert!(buf.ends_with(b"\n"));
-        let lines: Vec<&[u8]> = buf.split(|b| *b == b'\n').filter(|s| !s.is_empty()).collect();
+        let lines: Vec<&[u8]> = buf
+            .split(|b| *b == b'\n')
+            .filter(|s| !s.is_empty())
+            .collect();
         assert_eq!(lines.len(), values.len());
 
         let mut reader = NdjsonReader::new(Cursor::new(buf));

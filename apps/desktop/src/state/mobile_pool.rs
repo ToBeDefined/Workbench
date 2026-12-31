@@ -136,12 +136,12 @@ impl Store {
         *self.infra.last_shot_req.lock().unwrap() = p.clone();
         self.rpc_silent::<Value, _>("mobile.artifact", json!({"path": p}), 20, |st, res| {
             let req = st.infra.last_shot_req.lock().unwrap().clone();
-            if let Ok(v) = res.as_ref() {
-                if let Some(rp) = v.get("path").and_then(Value::as_str) {
-                    if rp != req && !req.ends_with(rp) {
-                        return;
-                    }
-                }
+            if let Ok(v) = res.as_ref()
+                && let Some(rp) = v.get("path").and_then(Value::as_str)
+                && rp != req
+                && !req.ends_with(rp)
+            {
+                return;
             }
             match res {
                 Ok(v) => {

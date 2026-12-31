@@ -303,9 +303,7 @@ fn headless_timeline_and_verification_rewind_modal_triggers_rpc_and_refresh() {
         advance(&mut app, 80);
         let calls = calls_log().lock().unwrap();
         for (m, p) in calls.iter().skip(pre_rewind_calls) {
-            if m == "task.rewind"
-                && p["taskId"] == "task_cp_1"
-                && p["checkpointId"] == "chk_turn_1"
+            if m == "task.rewind" && p["taskId"] == "task_cp_1" && p["checkpointId"] == "chk_turn_1"
             {
                 saw_rewind = true;
             }
@@ -363,7 +361,10 @@ fn headless_non_git_workspace_shows_notice_and_disables_rewind() {
     app.first_render().expect("first render");
 
     assert!(
-        pump_until(&mut app, "当前工作区不是 Git 仓库，已禁用每轮快照与工作区回退功能"),
+        pump_until(
+            &mut app,
+            "当前工作区不是 Git 仓库，已禁用每轮快照与工作区回退功能"
+        ),
         "non-Git checkpoint notice must be displayed; texts: {:?}",
         app.screen().texts()
     );

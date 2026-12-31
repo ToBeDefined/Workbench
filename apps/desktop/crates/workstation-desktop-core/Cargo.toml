@@ -9,6 +9,5 @@ path = "src/lib.rs"
 
 [dependencies]
 workstation-domain = { path = "../../../../native/crates/workstation-domain" }
-workstation-protocol = { path = "../../../../native/crates/workstation-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

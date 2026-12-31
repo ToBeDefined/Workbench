@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha1::Digest;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsStr;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -118,7 +118,9 @@ fn file_is_executable(_meta: &fs::Metadata) -> bool {
 #[cfg(unix)]
 fn mtime_nanos(meta: &fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
-    (meta.mtime().max(0) as u64).saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec() as u64)
+    (meta.mtime().max(0) as u64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(meta.mtime_nsec() as u64)
 }
 
 #[cfg(not(unix))]
@@ -176,7 +178,9 @@ fn stream_hash_file(
             return Ok((hasher.finalize(), file_len == expected_meta_len));
         }
         if attempt == 1 {
-            return Err(io::Error::other("file size changed while streaming blob hash"));
+            return Err(io::Error::other(
+                "file size changed while streaming blob hash",
+            ));
         }
     }
     unreachable!()
@@ -295,7 +299,13 @@ struct BlobCacheKeyRef<'a> {
 }
 
 impl<'a> BlobCacheKeyRef<'a> {
-    fn new(worktree: &'a Path, rel_path: &'a Path, meta: &fs::Metadata, mode: &'static str, format: ObjectFormat) -> Self {
+    fn new(
+        worktree: &'a Path,
+        rel_path: &'a Path,
+        meta: &fs::Metadata,
+        mode: &'static str,
+        format: ObjectFormat,
+    ) -> Self {
         Self {
             worktree,
             rel_path,
@@ -447,7 +457,9 @@ struct ShardedBlobCache {
 impl ShardedBlobCache {
     fn new(num_shards: usize, max_entries_per_shard: usize) -> Self {
         let count = num_shards.max(1);
-        let shards = (0..count).map(|_| Mutex::new(LruShard::new(max_entries_per_shard))).collect();
+        let shards = (0..count)
+            .map(|_| Mutex::new(LruShard::new(max_entries_per_shard)))
+            .collect();
         Self { shards }
     }
 
@@ -477,12 +489,19 @@ impl ShardedBlobCache {
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.shards.iter().map(|s| s.lock().map(|g| g.len()).unwrap_or(0)).sum()
+        self.shards
+            .iter()
+            .map(|s| s.lock().map(|g| g.len()).unwrap_or(0))
+            .sum()
     }
 
     #[cfg(test)]
     fn max_shard_len(&self) -> usize {
-        self.shards.iter().map(|s| s.lock().map(|g| g.len()).unwrap_or(0)).max().unwrap_or(0)
+        self.shards
+            .iter()
+            .map(|s| s.lock().map(|g| g.len()).unwrap_or(0))
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -500,8 +519,14 @@ fn git_base_name_cmp(a: &[u8], a_is_tree: bool, b: &[u8], b_is_tree: bool) -> Or
     let min_len = a.len().min(b.len());
     match a[..min_len].cmp(&b[..min_len]) {
         Ordering::Equal => {
-            let a_next = a.get(min_len).copied().or_else(|| a_is_tree.then_some(b'/'));
-            let b_next = b.get(min_len).copied().or_else(|| b_is_tree.then_some(b'/'));
+            let a_next = a
+                .get(min_len)
+                .copied()
+                .or_else(|| a_is_tree.then_some(b'/'));
+            let b_next = b
+                .get(min_len)
+                .copied()
+                .or_else(|| b_is_tree.then_some(b'/'));
             match a_next.cmp(&b_next) {
                 Ordering::Equal => a.len().cmp(&b.len()),
                 other => other,
@@ -528,7 +553,9 @@ impl DirChildSlot {
 
 impl DirBuilder {
     fn new() -> Self {
-        Self { children: HashMap::new() }
+        Self {
+            children: HashMap::new(),
+        }
     }
 
     fn insert(&mut self, path: &[Vec<u8>], mode: &'static [u8], oid: RawOid) {
@@ -536,10 +563,8 @@ impl DirBuilder {
             return;
         }
         if path.len() == 1 {
-            self.children.insert(
-                path[0].clone(),
-                DirChildSlot::File { mode, oid },
-            );
+            self.children
+                .insert(path[0].clone(), DirChildSlot::File { mode, oid });
             return;
         }
         let entry = self
@@ -558,7 +583,12 @@ impl DirBuilder {
     }
 }
 
-fn encode_dir(builder: &DirBuilder, format: ObjectFormat, write_objects: bool, git_common_dir: Option<&Path>) -> io::Result<(RawOid, usize)> {
+fn encode_dir(
+    builder: &DirBuilder,
+    format: ObjectFormat,
+    write_objects: bool,
+    git_common_dir: Option<&Path>,
+) -> io::Result<(RawOid, usize)> {
     let mut entries: Vec<(&[u8], &DirChildSlot)> = builder
         .children
         .iter()
@@ -593,10 +623,8 @@ fn encode_dir(builder: &DirBuilder, format: ObjectFormat, write_objects: bool, g
     }
 
     let tree_oid = hash_object_bytes(format, "tree", &body);
-    if write_objects {
-        if let Some(gcd) = git_common_dir {
-            write_loose_object_parts(gcd, tree_oid.as_slice(), "tree", &body)?;
-        }
+    if write_objects && let Some(gcd) = git_common_dir {
+        write_loose_object_parts(gcd, tree_oid.as_slice(), "tree", &body)?;
     }
     Ok((tree_oid, file_count))
 }
@@ -636,7 +664,12 @@ mod zlib_sys {
     #[link(name = "z")]
     unsafe extern "C" {
         fn zlibVersion() -> *const c_char;
-        fn deflateInit_(strm: *mut ZStream, level: c_int, version: *const c_char, stream_size: c_int) -> c_int;
+        fn deflateInit_(
+            strm: *mut ZStream,
+            level: c_int,
+            version: *const c_char,
+            stream_size: c_int,
+        ) -> c_int;
         fn deflate(strm: *mut ZStream, flush: c_int) -> c_int;
         fn deflateEnd(strm: *mut ZStream) -> c_int;
     }
@@ -675,7 +708,9 @@ mod zlib_sys {
                 )
             };
             if rc != Z_OK {
-                return Err(io::Error::other(format!("zlib deflateInit_ failed rc={rc}")));
+                return Err(io::Error::other(format!(
+                    "zlib deflateInit_ failed rc={rc}"
+                )));
             }
             Ok(Self {
                 strm,
@@ -722,7 +757,9 @@ mod zlib_sys {
                     break;
                 }
                 if rc != Z_OK && rc != Z_BUF_ERROR {
-                    return Err(io::Error::other(format!("zlib deflate finish failed rc={rc}")));
+                    return Err(io::Error::other(format!(
+                        "zlib deflate finish failed rc={rc}"
+                    )));
                 }
             }
             self.writer.flush()?;
@@ -766,16 +803,17 @@ fn finalize_loose_tmp(tmp: &Path, target: &Path) -> io::Result<()> {
         Ok(()) => Ok(()),
         Err(e) => {
             let _ = fs::remove_file(tmp);
-            if target.exists() {
-                Ok(())
-            } else {
-                Err(e)
-            }
+            if target.exists() { Ok(()) } else { Err(e) }
         }
     }
 }
 
-fn write_loose_object_parts(common_git_dir: &Path, oid_raw: &[u8], kind: &str, body: &[u8]) -> io::Result<()> {
+fn write_loose_object_parts(
+    common_git_dir: &Path,
+    oid_raw: &[u8],
+    kind: &str,
+    body: &[u8],
+) -> io::Result<()> {
     let (sub, target) = loose_object_paths(common_git_dir, oid_raw);
     if target.exists() {
         return Ok(());
@@ -785,7 +823,10 @@ fn write_loose_object_parts(common_git_dir: &Path, oid_raw: &[u8], kind: &str, b
     #[cfg(not(all(unix, target_pointer_width = "64")))]
     {
         let _ = (kind, body);
-        return Err(io::Error::new(io::ErrorKind::Unsupported, "loose object writer supported on 64-bit unix targets"));
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "loose object writer supported on 64-bit unix targets",
+        ));
     }
 
     #[cfg(all(unix, target_pointer_width = "64"))]
@@ -828,7 +869,10 @@ fn write_loose_blob_file_streaming(
     #[cfg(not(all(unix, target_pointer_width = "64")))]
     {
         let _ = (path, format, buf);
-        return Err(io::Error::new(io::ErrorKind::Unsupported, "loose object writer supported on 64-bit unix targets"));
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "loose object writer supported on 64-bit unix targets",
+        ));
     }
 
     #[cfg(all(unix, target_pointer_width = "64"))]
@@ -876,7 +920,7 @@ fn write_loose_blob_file_streaming(
 fn resolve_git_common_dir(worktree: &Path) -> Option<PathBuf> {
     let dot_git = worktree.join(".git");
     if dot_git.is_dir() {
-        return fs::canonicalize(&dot_git).ok().or_else(|| Some(dot_git));
+        return fs::canonicalize(&dot_git).ok().or(Some(dot_git));
     }
     if dot_git.is_file() {
         let content = fs::read_to_string(&dot_git).ok()?;
@@ -888,12 +932,12 @@ fn resolve_git_common_dir(worktree: &Path) -> Option<PathBuf> {
         };
         let gitdir_canon = fs::canonicalize(&gitdir_path).unwrap_or(gitdir_path.clone());
         let commondir_file = gitdir_canon.join("commondir");
-        if commondir_file.is_file() {
-            if let Ok(rel) = fs::read_to_string(&commondir_file) {
-                let cand = gitdir_canon.join(rel.trim());
-                if let Ok(c) = fs::canonicalize(&cand) {
-                    return Some(c);
-                }
+        if commondir_file.is_file()
+            && let Ok(rel) = fs::read_to_string(&commondir_file)
+        {
+            let cand = gitdir_canon.join(rel.trim());
+            if let Ok(c) = fs::canonicalize(&cand) {
+                return Some(c);
             }
         }
         return Some(gitdir_canon);
@@ -914,10 +958,10 @@ fn gitlink_head_oid(worktree: &Path, sub_dir: &Path, format: ObjectFormat) -> Op
         .ok()?;
     if out.status.success() {
         let hexs = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if let Ok(raw) = hex::decode(&hexs) {
-            if let Some(oid) = RawOid::from_slice(format, &raw) {
-                return Some(oid);
-            }
+        if let Ok(raw) = hex::decode(&hexs)
+            && let Some(oid) = RawOid::from_slice(format, &raw)
+        {
+            return Some(oid);
         }
     }
     // Unborn nested gitlink fallback: empty tree oid never equals commit; return None so caller skips/fails safe.
@@ -948,12 +992,22 @@ fn compute_internal(
         std::env::current_dir()?.join(worktree)
     };
     if !worktree_abs.is_dir() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, format!("worktree directory not found: {}", worktree_abs.display())));
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("worktree directory not found: {}", worktree_abs.display()),
+        ));
     }
 
-    let git_common_dir = if write_objects { git_common_objects_root(&worktree_abs) } else { None };
+    let git_common_dir = if write_objects {
+        git_common_objects_root(&worktree_abs)
+    } else {
+        None
+    };
     if write_objects && git_common_dir.is_none() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "writeObjects requested but repository git common dir could not be resolved"));
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "writeObjects requested but repository git common dir could not be resolved",
+        ));
     }
 
     let nested_gitlinks: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
@@ -977,7 +1031,11 @@ fn compute_internal(
             if trimmed.is_empty() {
                 continue;
             }
-            let pat = if trimmed.starts_with('!') { trimmed.to_string() } else { format!("!{trimmed}") };
+            let pat = if trimmed.starts_with('!') {
+                trimmed.to_string()
+            } else {
+                format!("!{trimmed}")
+            };
             let _ = ob.add(&pat);
         }
         if let Ok(ov) = ob.build() {
@@ -1048,7 +1106,11 @@ fn compute_internal(
             });
         } else if ft.is_file() {
             let exec = file_is_executable(&meta);
-            let (mode_str, mode_bytes): (&'static str, &'static [u8]) = if exec { ("100755", b"100755") } else { ("100644", b"100644") };
+            let (mode_str, mode_bytes): (&'static str, &'static [u8]) = if exec {
+                ("100755", b"100755")
+            } else {
+                ("100644", b"100644")
+            };
             tasks.push(LeafTask {
                 abs_path: abs,
                 rel_path: rel,
@@ -1064,7 +1126,10 @@ fn compute_internal(
     // Parallel streaming blob hashing with bounded per-worker buffers; slots store only raw OID bytes.
     let slots: Vec<OnceLock<RawOid>> = (0..tasks.len()).map(|_| OnceLock::new()).collect();
     let next_idx = AtomicUsize::new(0);
-    let worker_count = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
+    let worker_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 8);
     let tasks_ref = &tasks;
     let slots_ref = &slots;
     let gcd_ref = git_common_dir.as_deref();
@@ -1086,9 +1151,14 @@ fn compute_internal(
                         break;
                     }
                     let t = &tasks_ref[i];
-                    let key_ref = BlobCacheKeyRef::new(wt_ref, &t.rel_path, &t.meta, t.mode_str, format);
+                    let key_ref =
+                        BlobCacheKeyRef::new(wt_ref, &t.rel_path, &t.meta, t.mode_str, format);
 
-                    let cached_oid = if use_cache { blob_cache().get(&key_ref) } else { None };
+                    let cached_oid = if use_cache {
+                        blob_cache().get(&key_ref)
+                    } else {
+                        None
+                    };
                     let oid = if let Some(hit) = cached_oid {
                         hit
                     } else if t.is_symlink {
@@ -1100,11 +1170,12 @@ fn compute_internal(
                         if use_cache {
                             blob_cache().insert(key_ref, oid);
                         }
-                        if let Some(gcd) = gcd_ref {
-                            if let Err(e) = write_loose_object_parts(gcd, oid.as_slice(), "blob", &target_bytes) {
-                                let _ = first_err_ref.set(e);
-                                break;
-                            }
+                        if let Some(gcd) = gcd_ref
+                            && let Err(e) =
+                                write_loose_object_parts(gcd, oid.as_slice(), "blob", &target_bytes)
+                        {
+                            let _ = first_err_ref.set(e);
+                            break;
                         }
                         let _ = slots_ref[i].set(oid);
                         continue;
@@ -1129,13 +1200,24 @@ fn compute_internal(
                                     if re_oid != oid {
                                         Err(io::Error::other("file changed while hashing blobs"))
                                     } else {
-                                        write_loose_object_parts(gcd, re_oid.as_slice(), "blob", &target_bytes)
+                                        write_loose_object_parts(
+                                            gcd,
+                                            re_oid.as_slice(),
+                                            "blob",
+                                            &target_bytes,
+                                        )
                                     }
                                 }
                                 Err(e) => Err(e),
                             }
                         } else {
-                            write_loose_blob_file_streaming(gcd, &t.abs_path, oid, format, &mut stream_buf)
+                            write_loose_blob_file_streaming(
+                                gcd,
+                                &t.abs_path,
+                                oid,
+                                format,
+                                &mut stream_buf,
+                            )
                         };
                         if let Err(e) = write_res {
                             let _ = first_err_ref.set(e);
@@ -1170,7 +1252,8 @@ fn compute_internal(
                 Ok(r) => r,
                 Err(_) => continue,
             };
-            let components: Vec<Vec<u8>> = rel.components().map(|c| os_bytes(c.as_os_str())).collect();
+            let components: Vec<Vec<u8>> =
+                rel.components().map(|c| os_bytes(c.as_os_str())).collect();
             if components.iter().any(|c| c == b".git") {
                 continue;
             }
@@ -1181,9 +1264,12 @@ fn compute_internal(
         }
     }
 
-    let (root_oid, counted_files) = encode_dir(&dir_root, format, write_objects, git_common_dir.as_deref())?;
+    let (root_oid, counted_files) =
+        encode_dir(&dir_root, format, write_objects, git_common_dir.as_deref())?;
     if counted_files != file_count {
-        return Err(io::Error::other("internal file count mismatch while assembling tree"));
+        return Err(io::Error::other(
+            "internal file count mismatch while assembling tree",
+        ));
     }
 
     Ok(TreeHashOutput {
@@ -1192,18 +1278,35 @@ fn compute_internal(
     })
 }
 
-pub fn compute_tree_oid(worktree: &Path, excludes: &[String], repo_object_format: ObjectFormat) -> io::Result<TreeHashOutput> {
+pub fn compute_tree_oid(
+    worktree: &Path,
+    excludes: &[String],
+    repo_object_format: ObjectFormat,
+) -> io::Result<TreeHashOutput> {
     compute_internal(worktree, excludes, repo_object_format, false, true)
 }
 
-pub fn compute_tree_oid_uncached(worktree: &Path, excludes: &[String], repo_object_format: ObjectFormat) -> io::Result<TreeHashOutput> {
+pub fn compute_tree_oid_uncached(
+    worktree: &Path,
+    excludes: &[String],
+    repo_object_format: ObjectFormat,
+) -> io::Result<TreeHashOutput> {
     compute_internal(worktree, excludes, repo_object_format, false, false)
 }
 
 /// Runs reference `git write-tree` with an isolated temporary GIT_INDEX_FILE (never touches real .git/index).
-pub fn reference_git_write_tree(worktree: &Path, write_tree_to_repo: bool) -> io::Result<(String, usize)> {
-    let nanos = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_nanos();
-    let tmp_dir = std::env::temp_dir().join(format!("workstation-tree-ref-{}-{nanos}", std::process::id()));
+pub fn reference_git_write_tree(
+    worktree: &Path,
+    write_tree_to_repo: bool,
+) -> io::Result<(String, usize)> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_nanos();
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "workstation-tree-ref-{}-{nanos}",
+        std::process::id()
+    ));
     fs::create_dir_all(&tmp_dir)?;
     #[cfg(unix)]
     {
@@ -1214,15 +1317,20 @@ pub fn reference_git_write_tree(worktree: &Path, write_tree_to_repo: bool) -> io
     let result = (|| -> io::Result<(String, usize)> {
         let run_git = |args: &[&str]| -> io::Result<std::process::Output> {
             let mut cmd = Command::new("git");
-            cmd.args(["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never"])
-                .args(args)
-                .current_dir(worktree)
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .env("GIT_INDEX_FILE", &tmp_index)
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+            cmd.args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "protocol.ext.allow=never",
+            ])
+            .args(args)
+            .current_dir(worktree)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_INDEX_FILE", &tmp_index)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
             cmd.output()
         };
 
@@ -1235,22 +1343,35 @@ pub fn reference_git_write_tree(worktree: &Path, write_tree_to_repo: bool) -> io
         }
         let add_out = run_git(&["add", "-A", "--", "."])?;
         if !add_out.status.success() {
-            return Err(io::Error::other(format!("git add -A failed: {}", String::from_utf8_lossy(&add_out.stderr))));
+            return Err(io::Error::other(format!(
+                "git add -A failed: {}",
+                String::from_utf8_lossy(&add_out.stderr)
+            )));
         }
         let write_out = run_git(&["write-tree"])?;
         if !write_out.status.success() {
             return Err(io::Error::other("git write-tree failed"));
         }
-        let tree_oid = String::from_utf8_lossy(&write_out.stdout).trim().to_string();
+        let tree_oid = String::from_utf8_lossy(&write_out.stdout)
+            .trim()
+            .to_string();
 
         let ls_out = run_git(&["ls-files", "--cached", "-z"])?;
-        let file_count = ls_out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
+        let file_count = ls_out
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .count();
         let _ = write_tree_to_repo;
         Ok((tree_oid, file_count))
     })();
 
     // Clean exact temp index dir we created.
-    if tmp_dir.file_name().map(|s| s.to_string_lossy().starts_with("workstation-tree-ref-")).unwrap_or(false) {
+    if tmp_dir
+        .file_name()
+        .map(|s| s.to_string_lossy().starts_with("workstation-tree-ref-"))
+        .unwrap_or(false)
+    {
         let _ = fs::remove_dir_all(&tmp_dir);
     }
     result
@@ -1269,14 +1390,29 @@ pub fn handle(params: &Value) -> Value {
     let excludes: Vec<String> = params
         .get("excludes")
         .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default();
-    let format = match params.get("objectFormat").and_then(Value::as_str).or_else(|| params.get("format").and_then(Value::as_str)) {
+    let format = match params
+        .get("objectFormat")
+        .and_then(Value::as_str)
+        .or_else(|| params.get("format").and_then(Value::as_str))
+    {
         Some("sha256") => ObjectFormat::Sha256,
         _ => ObjectFormat::Sha1,
     };
-    let write_objects = params.get("writeObjects").and_then(Value::as_bool).or_else(|| params.get("write_objects").and_then(Value::as_bool)).unwrap_or(false);
-    let verify_git = params.get("verifyGit").and_then(Value::as_bool).unwrap_or(true);
+    let write_objects = params
+        .get("writeObjects")
+        .and_then(Value::as_bool)
+        .or_else(|| params.get("write_objects").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let verify_git = params
+        .get("verifyGit")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
 
     match compute_internal(&worktree, &excludes, format, write_objects, true) {
         Ok(out) => {
@@ -1285,16 +1421,18 @@ pub fn handle(params: &Value) -> Value {
                     Ok((ref_oid, ref_count)) => {
                         if out.tree_oid != ref_oid || out.file_count != ref_count {
                             // Mismatch: recompute WITHOUT metadata cache and verify once more.
-                            if let Ok(nocache) = compute_internal(&worktree, &excludes, format, write_objects, false) {
-                                if nocache.tree_oid == ref_oid && nocache.file_count == ref_count {
-                                    return json!({
-                                        "treeOid": nocache.tree_oid,
-                                        "fileCount": nocache.file_count,
-                                        "verified": true,
-                                        "recomputedWithoutCache": true,
-                                        "objectsWritten": write_objects,
-                                    });
-                                }
+                            if let Ok(nocache) =
+                                compute_internal(&worktree, &excludes, format, write_objects, false)
+                                && nocache.tree_oid == ref_oid
+                                && nocache.file_count == ref_count
+                            {
+                                return json!({
+                                    "treeOid": nocache.tree_oid,
+                                    "fileCount": nocache.file_count,
+                                    "verified": true,
+                                    "recomputedWithoutCache": true,
+                                    "objectsWritten": write_objects,
+                                });
                             }
                             // Still mismatched -> refuse to return wrong treeHash!
                             return json!({
@@ -1346,8 +1484,14 @@ mod tests {
     }
 
     fn make_temp_root(tag: &str) -> PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let p = std::env::temp_dir().join(format!("workstation-treehash-{tag}-{}-{nanos}", std::process::id()));
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let p = std::env::temp_dir().join(format!(
+            "workstation-treehash-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
         fs::create_dir_all(&p).unwrap();
         p
     }
@@ -1355,7 +1499,10 @@ mod tests {
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self) -> u64 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             self.0 >> 16
         }
         fn pct(&mut self, n: u64) -> u64 {
@@ -1378,7 +1525,11 @@ mod tests {
             // Base tracked files committed first.
             fs::write(repo.join("README.md"), format!("hello {case_idx}\n")).unwrap();
             fs::create_dir_all(repo.join("src/nested/deep")).unwrap();
-            fs::write(repo.join("src/nested/deep/code.ts"), "export const x = 1;\n").unwrap();
+            fs::write(
+                repo.join("src/nested/deep/code.ts"),
+                "export const x = 1;\n",
+            )
+            .unwrap();
             fs::write(repo.join("tracked-to-delete.txt"), "delete me\n").unwrap();
             git_ok(&repo, &["add", "-A"]);
             git_ok(&repo, &["commit", "-m", "base"]);
@@ -1388,12 +1539,24 @@ mod tests {
                 fs::remove_file(repo.join("tracked-to-delete.txt")).unwrap();
             }
             if rng.pct(2) == 0 {
-                fs::rename(repo.join("src/nested/deep/code.ts"), repo.join("src/nested/renamed_中文.ts")).unwrap();
+                fs::rename(
+                    repo.join("src/nested/deep/code.ts"),
+                    repo.join("src/nested/renamed_中文.ts"),
+                )
+                .unwrap();
             }
 
             fs::create_dir_all(repo.join("目录 子/深层")).unwrap();
-            fs::write(repo.join("目录 子/深层/中文文件 名.txt"), format!("cjk content {}\n", rng.next())).unwrap();
-            fs::write(repo.join(format!("random_{}.txt", rng.pct(10_000))), format!("data {}\n", rng.next())).unwrap();
+            fs::write(
+                repo.join("目录 子/深层/中文文件 名.txt"),
+                format!("cjk content {}\n", rng.next()),
+            )
+            .unwrap();
+            fs::write(
+                repo.join(format!("random_{}.txt", rng.pct(10_000))),
+                format!("data {}\n", rng.next()),
+            )
+            .unwrap();
 
             let exec_path = repo.join("run-script.sh");
             fs::write(&exec_path, "#!/bin/sh\necho ok\n").unwrap();
@@ -1427,7 +1590,11 @@ mod tests {
             fs::create_dir_all(repo.join("empty-dir/nested-empty")).unwrap();
 
             // Extra internal files inside .git must NEVER affect hash.
-            fs::write(repo.join(".git/workstation-internal-scratch.tmp"), b"never hash me").unwrap();
+            fs::write(
+                repo.join(".git/workstation-internal-scratch.tmp"),
+                b"never hash me",
+            )
+            .unwrap();
 
             // Nested git repository (gitlink) in some fixtures.
             if case_idx % 10 == 0 {
@@ -1439,17 +1606,26 @@ mod tests {
                 fs::write(sub.join("inner.txt"), format!("inner {}\n", case_idx)).unwrap();
                 git_ok(&sub, &["add", "-A"]);
                 git_ok(&sub, &["commit", "-m", "inner"]);
-                fs::write(sub.join("inner-uncommitted.txt"), "untracked inside nested repo should not appear as regular file\n").unwrap();
+                fs::write(
+                    sub.join("inner-uncommitted.txt"),
+                    "untracked inside nested repo should not appear as regular file\n",
+                )
+                .unwrap();
             }
 
-            let expected = reference_git_write_tree(&repo, false).expect("reference git write-tree");
-            let got = compute_tree_oid(&repo, &[], ObjectFormat::Sha1).expect("rust compute_tree_oid");
+            let expected =
+                reference_git_write_tree(&repo, false).expect("reference git write-tree");
+            let got =
+                compute_tree_oid(&repo, &[], ObjectFormat::Sha1).expect("rust compute_tree_oid");
             assert_eq!(
                 got.tree_oid, expected.0,
                 "case {case_idx} treeOid mismatch (fileCount rust={} git={})",
                 got.file_count, expected.1
             );
-            assert_eq!(got.file_count, expected.1, "case {case_idx} fileCount mismatch");
+            assert_eq!(
+                got.file_count, expected.1,
+                "case {case_idx} fileCount mismatch"
+            );
 
             // Cache-hit second run must also match and ignore .git internal changes.
             let got_cached = compute_tree_oid(&repo, &[], ObjectFormat::Sha1).unwrap();
@@ -1457,7 +1633,9 @@ mod tests {
         }
 
         // Clean fixture root safely.
-        let _ = Command::new("chmod").args(["-R", "u+w", root.to_str().unwrap()]).status();
+        let _ = Command::new("chmod")
+            .args(["-R", "u+w", root.to_str().unwrap()])
+            .status();
         fs::remove_dir_all(&root).ok();
     }
 
@@ -1474,8 +1652,14 @@ mod tests {
         git_ok(&main_repo, &["commit", "-m", "base"]);
 
         let wt = root.join("wt-linked");
-        git_ok(&main_repo, &["worktree", "add", "--detach", wt.to_str().unwrap(), "HEAD"]);
-        assert!(wt.join(".git").is_file(), "linked worktree must have .git pointer file");
+        git_ok(
+            &main_repo,
+            &["worktree", "add", "--detach", wt.to_str().unwrap(), "HEAD"],
+        );
+        assert!(
+            wt.join(".git").is_file(),
+            "linked worktree must have .git pointer file"
+        );
 
         fs::write(wt.join("new-file.swift"), "struct NewType {}\n").unwrap();
         fs::create_dir_all(wt.join("Sources")).unwrap();
@@ -1495,7 +1679,11 @@ mod tests {
             .current_dir(&wt_c)
             .output()
             .unwrap();
-        assert!(out_ls.status.success(), "git ls-tree failed on written tree: {}", String::from_utf8_lossy(&out_ls.stderr));
+        assert!(
+            out_ls.status.success(),
+            "git ls-tree failed on written tree: {}",
+            String::from_utf8_lossy(&out_ls.stderr)
+        );
         assert!(String::from_utf8_lossy(&out_ls.stdout).contains("Lib.swift"));
 
         // Ensure original .git/index untouched by compute (compare mtime/content before/after another compute).
@@ -1503,7 +1691,9 @@ mod tests {
         // Linked worktree index lives in worktree gitdir index; also check no new lock left in common git dir.
         let _ = common_idx;
 
-        let _ = Command::new("chmod").args(["-R", "u+w", root.to_str().unwrap()]).status();
+        let _ = Command::new("chmod")
+            .args(["-R", "u+w", root.to_str().unwrap()])
+            .status();
         fs::remove_dir_all(&root).ok();
     }
 
@@ -1519,14 +1709,20 @@ mod tests {
         // Pure compute with custom excludes vs reference via git pathspec-independent check:
         let a = compute_tree_oid(&root, &["skip.txt".to_string()], ObjectFormat::Sha1).unwrap();
         let b = compute_tree_oid(&root, &[], ObjectFormat::Sha1).unwrap();
-        assert_ne!(a.tree_oid, b.tree_oid, "custom excludes must affect pure tree hash");
+        assert_ne!(
+            a.tree_oid, b.tree_oid,
+            "custom excludes must affect pure tree hash"
+        );
         assert_eq!(a.file_count, 1);
         assert_eq!(b.file_count, 2);
 
         // With verifyGit=false explicit custom excludes returns pure compute; with verifyGit default true on custom excludes
         // reference git write-tree uses .gitignore only -> mismatch intentionally surfaces safe error!
         let v = handle(&json!({ "worktree": root.to_str().unwrap(), "excludes": ["skip.txt"] }));
-        assert!(v.get("error").is_some(), "custom excludes diverging from git write-tree must fail safe, never return wrong hash");
+        assert!(
+            v.get("error").is_some(),
+            "custom excludes diverging from git write-tree must fail safe, never return wrong hash"
+        );
 
         fs::remove_dir_all(&root).ok();
     }
@@ -1586,7 +1782,9 @@ mod tests {
         assert_eq!(got.tree_oid, expected.0);
         assert_eq!(got.file_count, expected.1);
 
-        let _ = Command::new("chmod").args(["-R", "u+w", root.to_str().unwrap()]).status();
+        let _ = Command::new("chmod")
+            .args(["-R", "u+w", root.to_str().unwrap()])
+            .status();
         fs::remove_dir_all(&root).ok();
     }
 
@@ -1657,7 +1855,11 @@ mod tests {
             assert!(sharded.max_shard_len() <= 4, "shard exceeded cap");
         }
         assert!(sharded.len() <= 32);
-        assert!(sharded.len() >= 24, "sharded cache should stay well-populated, got {}", sharded.len());
+        assert!(
+            sharded.len() >= 24,
+            "sharded cache should stay well-populated, got {}",
+            sharded.len()
+        );
     }
 
     #[test]
@@ -1691,10 +1893,16 @@ mod tests {
             .current_dir(&root)
             .output()
             .unwrap();
-        assert!(cat.status.success(), "git cat-file failed: {}", String::from_utf8_lossy(&cat.stderr));
+        assert!(
+            cat.status.success(),
+            "git cat-file failed: {}",
+            String::from_utf8_lossy(&cat.stderr)
+        );
         assert_eq!(cat.stdout, payload);
 
-        let _ = Command::new("chmod").args(["-R", "u+w", root.to_str().unwrap()]).status();
+        let _ = Command::new("chmod")
+            .args(["-R", "u+w", root.to_str().unwrap()])
+            .status();
         fs::remove_dir_all(&root).ok();
     }
 
@@ -1720,7 +1928,7 @@ mod tests {
         fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{symlink, PermissionsExt};
+            use std::os::unix::fs::{PermissionsExt, symlink};
             let script = root.join("run.sh");
             fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
             fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1742,7 +1950,9 @@ mod tests {
         assert_eq!(uncached.tree_oid, expected.0);
         assert_eq!(uncached.file_count, expected.1);
 
-        let _ = Command::new("chmod").args(["-R", "u+w", root.to_str().unwrap()]).status();
+        let _ = Command::new("chmod")
+            .args(["-R", "u+w", root.to_str().unwrap()])
+            .status();
         fs::remove_dir_all(&root).ok();
     }
 

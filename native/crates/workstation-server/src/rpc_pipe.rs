@@ -1,11 +1,11 @@
-use crate::types::{new_id, RpcError, RpcResult};
-use serde_json::{json, Value};
+use crate::types::{RpcError, RpcResult, new_id};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 pub struct RpcPipe {
     tx: mpsc::UnboundedSender<Value>,
@@ -17,8 +17,16 @@ pub struct RpcPipe {
 
 impl RpcPipe {
     pub async fn connect(socket_path: &Path) -> RpcResult<Self> {
-        let stream = UnixStream::connect(socket_path).await.map_err(|e| RpcError::new("BRIDGE_UNAVAILABLE", format!("connect {} failed: {}", socket_path.display(), e)))?;
-        Ok(Self::from_stream_with_path(stream, socket_path.to_path_buf()))
+        let stream = UnixStream::connect(socket_path).await.map_err(|e| {
+            RpcError::new(
+                "BRIDGE_UNAVAILABLE",
+                format!("connect {} failed: {}", socket_path.display(), e),
+            )
+        })?;
+        Ok(Self::from_stream_with_path(
+            stream,
+            socket_path.to_path_buf(),
+        ))
     }
 
     pub fn from_stream(stream: UnixStream) -> Self {
@@ -37,7 +45,8 @@ impl RpcPipe {
     {
         let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
         let (push_tx, push_rx) = mpsc::unbounded_channel::<Value>();
-        let pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let mut writer = w;
@@ -61,12 +70,20 @@ impl RpcPipe {
                 match reader.read_until(b'\n', &mut line).await {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
-                        let Ok(v): serde_json::Result<Value> = serde_json::from_slice(&line) else { continue };
-                        if v.get("id").is_some() && (v.get("result").is_some() || v.get("error").is_some()) {
-                            if let Some(id) = v.get("id").and_then(Value::as_str) {
-                                if let Some(tx) = pending_r.lock().await.remove(id) { let _ = tx.send(v); }
+                        let Ok(v): serde_json::Result<Value> = serde_json::from_slice(&line) else {
+                            continue;
+                        };
+                        if v.get("id").is_some()
+                            && (v.get("result").is_some() || v.get("error").is_some())
+                        {
+                            if let Some(id) = v.get("id").and_then(Value::as_str)
+                                && let Some(tx) = pending_r.lock().await.remove(id)
+                            {
+                                let _ = tx.send(v);
                             }
-                        } else if v.get("type").and_then(Value::as_str) == Some("push") || v.get("channel").is_some() {
+                        } else if v.get("type").and_then(Value::as_str) == Some("push")
+                            || v.get("channel").is_some()
+                        {
                             let _ = push_tx.send(v);
                         }
                     }
@@ -75,11 +92,19 @@ impl RpcPipe {
             closed_r.store(true, std::sync::atomic::Ordering::SeqCst);
             let mut map = pending_r.lock().await;
             for (_, tx) in map.drain() {
-                let _ = tx.send(json!({ "error": { "code": "BRIDGE_EXIT", "message": "connection closed" } }));
+                let _ = tx.send(
+                    json!({ "error": { "code": "BRIDGE_EXIT", "message": "connection closed" } }),
+                );
             }
         });
 
-        Self { tx, pending, push_rx: Arc::new(Mutex::new(push_rx)), closed, socket_path }
+        Self {
+            tx,
+            pending,
+            push_rx: Arc::new(Mutex::new(push_rx)),
+            closed,
+            socket_path,
+        }
     }
 
     pub async fn next_push(&self) -> Option<Value> {
@@ -94,15 +119,30 @@ impl RpcPipe {
         let id = new_id("req");
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id.clone(), tx);
-        if self.tx.send(json!({ "id": id, "method": method, "params": params })).is_err() {
+        if self
+            .tx
+            .send(json!({ "id": id, "method": method, "params": params }))
+            .is_err()
+        {
             return Err(RpcError::new("BRIDGE_UNAVAILABLE", "pipe closed"));
         }
         match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx).await {
             Ok(Ok(v)) => {
                 if let Some(err) = v.get("error") {
-                    let code = err.get("code").and_then(Value::as_str).unwrap_or("REMOTE_ERROR").to_string();
-                    let msg = err.get("message").and_then(Value::as_str).unwrap_or("remote error").to_string();
-                    let reason = err.get("reasonCode").and_then(Value::as_str).map(|s| s.to_string());
+                    let code = err
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .unwrap_or("REMOTE_ERROR")
+                        .to_string();
+                    let msg = err
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("remote error")
+                        .to_string();
+                    let reason = err
+                        .get("reasonCode")
+                        .and_then(Value::as_str)
+                        .map(|s| s.to_string());
                     let mut e = RpcError::new(&code, msg);
                     e.reason_code = reason;
                     return Err(e);
@@ -110,11 +150,19 @@ impl RpcPipe {
                 Ok(v.get("result").cloned().unwrap_or(Value::Null))
             }
             Ok(Err(_)) => Err(RpcError::new("BRIDGE_EXIT", "pipe closed before response")),
-            Err(_) => Err(RpcError::new("TIMEOUT", format!("rpc {} timed out", method))),
+            Err(_) => Err(RpcError::new(
+                "TIMEOUT",
+                format!("rpc {} timed out", method),
+            )),
         }
     }
 
-    pub async fn subscribe_events(&self, channel: &str, task_id: Option<&str>, after_seq: i64) -> RpcResult<Value> {
+    pub async fn subscribe_events(
+        &self,
+        channel: &str,
+        task_id: Option<&str>,
+        after_seq: i64,
+    ) -> RpcResult<Value> {
         self.request("bridge.subscribe", json!({
             "channel": channel, "subscriptionId": channel, "method": "events.subscribe",
             "params": { "taskId": task_id, "channel": channel, "afterSeq": after_seq }, "afterSeq": after_seq

@@ -18,6 +18,7 @@ unsafe impl Sync for PtySession {}
 impl PtySession {
     pub fn spawn_shell(cwd: &str, cols: u16, rows: u16) -> io::Result<Arc<Self>> {
         let mut master: c_int = -1;
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut ws = libc::winsize {
             ws_row: rows.max(4),
             ws_col: cols.max(20),
@@ -32,11 +33,15 @@ impl PtySession {
         .unwrap_or_else(|_| CString::new("/").unwrap());
 
         unsafe {
+            #[cfg(target_os = "macos")]
+            let winp: *mut libc::winsize = &mut ws;
+            #[cfg(not(target_os = "macos"))]
+            let winp: *const libc::winsize = &ws;
             let pid = libc::forkpty(
                 &mut master,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &mut ws,
+                winp,
             );
             if pid < 0 {
                 return Err(io::Error::last_os_error());

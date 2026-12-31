@@ -1,10 +1,10 @@
 use crate::db::Db;
 use crate::hub::Hub;
-use std::sync::Arc;
 use crate::types::*;
-use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde_json::{json, Value};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 const TASK_COLS: &str = "id,title,objective,status,mode,driver_kind,cwd,effective_cwd,workspace_mode,isolation_mode,autonomy_profile,verify_commands_json,protected_paths_json,budget_usd,spent_usd,attempt,max_attempts,thread_id,active_run_id,pool_slot_id,parent_task_id,last_task_seq,created_at,updated_at,failure_sig,repeat_fail_count";
 const GATE_COLS: &str = "id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,revision,choice,created_at,resolved_at";
@@ -13,47 +13,89 @@ fn task_from_row(r: &Row) -> rusqlite::Result<TaskRecord> {
     let vj: String = r.get(11)?;
     let pj: String = r.get(12)?;
     Ok(TaskRecord {
-        id: r.get(0)?, title: r.get(1)?, objective: r.get(2)?, status: r.get(3)?, mode: r.get(4)?,
-        driver_kind: r.get(5)?, cwd: r.get(6)?, effective_cwd: r.get(7)?, workspace_mode: r.get(8)?,
-        isolation_mode: r.get(9)?, autonomy_profile: r.get(10)?,
+        id: r.get(0)?,
+        title: r.get(1)?,
+        objective: r.get(2)?,
+        status: r.get(3)?,
+        mode: r.get(4)?,
+        driver_kind: r.get(5)?,
+        cwd: r.get(6)?,
+        effective_cwd: r.get(7)?,
+        workspace_mode: r.get(8)?,
+        isolation_mode: r.get(9)?,
+        autonomy_profile: r.get(10)?,
         verify_commands: serde_json::from_str(&vj).unwrap_or_default(),
         protected_paths: serde_json::from_str(&pj).unwrap_or_default(),
-        budget_usd: r.get(13)?, spent_usd: r.get(14)?, attempt: r.get(15)?, max_attempts: r.get(16)?,
-        thread_id: r.get(17)?, active_run_id: r.get(18)?, pool_slot_id: r.get(19)?, parent_task_id: r.get(20)?,
-        last_seq: r.get(21)?, created_at: r.get(22)?, updated_at: r.get(23)?,
-        failure_sig: r.get(24)?, repeat_fail_count: r.get(25)?,
+        budget_usd: r.get(13)?,
+        spent_usd: r.get(14)?,
+        attempt: r.get(15)?,
+        max_attempts: r.get(16)?,
+        thread_id: r.get(17)?,
+        active_run_id: r.get(18)?,
+        pool_slot_id: r.get(19)?,
+        parent_task_id: r.get(20)?,
+        last_seq: r.get(21)?,
+        created_at: r.get(22)?,
+        updated_at: r.get(23)?,
+        failure_sig: r.get(24)?,
+        repeat_fail_count: r.get(25)?,
     })
 }
 
 fn gate_from_row(r: &Row) -> rusqlite::Result<GateRecord> {
     let cj: String = r.get(8)?;
     Ok(GateRecord {
-        id: r.get(0)?, task_id: r.get(1)?, kind: r.get(2)?, status: r.get(3)?, title: r.get(4)?,
-        summary: r.get(5)?, risk_class: r.get(6)?, action_digest: r.get(7)?,
-        choices: serde_json::from_str(&cj).unwrap_or_default(), recommended: r.get(9)?,
-        revision: r.get(10)?, choice: r.get(11)?, created_at: r.get(12)?, resolved_at: r.get(13)?,
+        id: r.get(0)?,
+        task_id: r.get(1)?,
+        kind: r.get(2)?,
+        status: r.get(3)?,
+        title: r.get(4)?,
+        summary: r.get(5)?,
+        risk_class: r.get(6)?,
+        action_digest: r.get(7)?,
+        choices: serde_json::from_str(&cj).unwrap_or_default(),
+        recommended: r.get(9)?,
+        revision: r.get(10)?,
+        choice: r.get(11)?,
+        created_at: r.get(12)?,
+        resolved_at: r.get(13)?,
     })
 }
 
 fn pool_from_row(r: &Row) -> rusqlite::Result<PoolSlot> {
     Ok(PoolSlot {
-        id: r.get(0)?, root_path: r.get(1)?, label: r.get(2)?, state: r.get(3)?,
-        holder_task_id: r.get(4)?, lease_expires_at: r.get(5)?, project_mode: r.get(6)?,
+        id: r.get(0)?,
+        root_path: r.get(1)?,
+        label: r.get(2)?,
+        state: r.get(3)?,
+        holder_task_id: r.get(4)?,
+        lease_expires_at: r.get(5)?,
+        project_mode: r.get(6)?,
     })
 }
 
 fn dev_from_row(r: &Row) -> rusqlite::Result<DeviceLease> {
     Ok(DeviceLease {
-        device_id: r.get(0)?, platform: r.get(1)?, name: r.get(2)?, state: r.get(3)?,
-        holder_task_id: r.get(4)?, lease_expires_at: r.get(5)?,
+        device_id: r.get(0)?,
+        platform: r.get(1)?,
+        name: r.get(2)?,
+        state: r.get(3)?,
+        holder_task_id: r.get(4)?,
+        lease_expires_at: r.get(5)?,
     })
 }
 
 fn event_from_row(r: &Row) -> rusqlite::Result<EventEnvelope> {
     let pj: String = r.get(6)?;
     Ok(EventEnvelope {
-        seq: r.get(0)?, task_id: r.get(1)?, task_seq: r.get(2)?, run_id: r.get(3)?,
-        kind: r.get(4)?, ts: r.get(5)?, schema_version: workstation_protocol::event::default_event_schema_version(), payload: serde_json::from_str(&pj).unwrap_or(Value::Null),
+        seq: r.get(0)?,
+        task_id: r.get(1)?,
+        task_seq: r.get(2)?,
+        run_id: r.get(3)?,
+        kind: r.get(4)?,
+        ts: r.get(5)?,
+        schema_version: workstation_protocol::event::default_event_schema_version(),
+        payload: serde_json::from_str(&pj).unwrap_or(Value::Null),
     })
 }
 
@@ -66,7 +108,9 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(db: Db, hub: Arc<Hub>) -> Self { Self { db, hub } }
+    pub fn new(db: Db, hub: Arc<Hub>) -> Self {
+        Self { db, hub }
+    }
 
     pub async fn tx<F, T>(&self, f: F) -> RpcResult<T>
     where
@@ -74,10 +118,17 @@ impl Store {
         T: Send + 'static,
     {
         let hub = self.hub.clone();
-        self.db.run(move |conn| f(conn, &hub)).await.map_err(map_anyhow_err)
+        self.db
+            .run(move |conn| f(conn, &hub))
+            .await
+            .map_err(map_anyhow_err)
     }
 
-    pub async fn create_task(&self, req: &LaunchRequest, mode: &str) -> RpcResult<(TaskRecord, bool)> {
+    pub async fn create_task(
+        &self,
+        req: &LaunchRequest,
+        mode: &str,
+    ) -> RpcResult<(TaskRecord, bool)> {
         let req_c = req.clone();
         let mode_c = mode.to_string();
         self.tx(move |conn, _hub| -> anyhow::Result<(TaskRecord, bool)> {
@@ -117,9 +168,18 @@ impl Store {
 
     pub async fn get_task(&self, id: &str) -> RpcResult<Option<TaskRecord>> {
         let id = id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<TaskRecord>> {
-            Ok(conn.query_row(&format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS), params![id], task_from_row).optional()?)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .run(move |conn| -> anyhow::Result<Option<TaskRecord>> {
+                Ok(conn
+                    .query_row(
+                        &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+                        params![id],
+                        task_from_row,
+                    )
+                    .optional()?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn get_task_by_thread(&self, thread_id: &str) -> RpcResult<Option<TaskRecord>> {
@@ -129,38 +189,56 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn list_tasks(&self, status: Option<String>, limit: i64, cursor_updated_at: Option<i64>, cursor_id: Option<String>) -> RpcResult<Vec<TaskRecord>> {
+    pub async fn list_tasks(
+        &self,
+        status: Option<String>,
+        limit: i64,
+        cursor_updated_at: Option<i64>,
+        cursor_id: Option<String>,
+    ) -> RpcResult<Vec<TaskRecord>> {
         let lim = limit.clamp(1, 200);
-        self.db.run(move |conn| -> anyhow::Result<Vec<TaskRecord>> {
-            let mut sql = format!("SELECT {} FROM tasks", TASK_COLS);
-            let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-            let mut conds = Vec::new();
-            if let Some(st) = status.filter(|s| !s.is_empty() && s != "all") {
-                conds.push("status = ?");
-                binds.push(Box::new(st));
-            }
-            if let (Some(ts), Some(id)) = (cursor_updated_at, cursor_id.filter(|s| !s.is_empty())) {
-                conds.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
-                binds.push(Box::new(ts));
-                binds.push(Box::new(ts));
-                binds.push(Box::new(id));
-            }
-            if !conds.is_empty() {
-                sql.push_str(" WHERE ");
-                sql.push_str(&conds.join(" AND "));
-            }
-            sql.push_str(" ORDER BY updated_at DESC, id DESC LIMIT ?");
-            binds.push(Box::new(lim));
-            let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(refs.as_slice(), task_from_row)?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .run(move |conn| -> anyhow::Result<Vec<TaskRecord>> {
+                let mut sql = format!("SELECT {} FROM tasks", TASK_COLS);
+                let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+                let mut conds = Vec::new();
+                if let Some(st) = status.filter(|s| !s.is_empty() && s != "all") {
+                    conds.push("status = ?");
+                    binds.push(Box::new(st));
+                }
+                if let (Some(ts), Some(id)) =
+                    (cursor_updated_at, cursor_id.filter(|s| !s.is_empty()))
+                {
+                    conds.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
+                    binds.push(Box::new(ts));
+                    binds.push(Box::new(ts));
+                    binds.push(Box::new(id));
+                }
+                if !conds.is_empty() {
+                    sql.push_str(" WHERE ");
+                    sql.push_str(&conds.join(" AND "));
+                }
+                sql.push_str(" ORDER BY updated_at DESC, id DESC LIMIT ?");
+                binds.push(Box::new(lim));
+                let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt.query_map(refs.as_slice(), task_from_row)?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r?);
+                }
+                Ok(out)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
-    pub async fn update_task_status(&self, id: &str, status: &str, emit_kind: Option<&str>) -> RpcResult<TaskRecord> {
+    pub async fn update_task_status(
+        &self,
+        id: &str,
+        status: &str,
+        emit_kind: Option<&str>,
+    ) -> RpcResult<TaskRecord> {
         let id = id.to_string();
         let st = status.to_string();
         let ek = emit_kind.map(|s| s.to_string());
@@ -178,12 +256,33 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn append_task_done(&self, task_id: &str, run_id: Option<String>, payload: workstation_protocol::TaskDonePayload) -> RpcResult<EventEnvelope> {
-        self.append_event(Some(task_id.to_string()), run_id, workstation_protocol::event::TASK_DONE_KIND, payload.to_value()).await
+    pub async fn append_task_done(
+        &self,
+        task_id: &str,
+        run_id: Option<String>,
+        payload: workstation_protocol::TaskDonePayload,
+    ) -> RpcResult<EventEnvelope> {
+        self.append_event(
+            Some(task_id.to_string()),
+            run_id,
+            workstation_protocol::event::TASK_DONE_KIND,
+            payload.to_value(),
+        )
+        .await
     }
 
-    pub async fn record_mobile_adhoc_done(&self, task_id: &str, passed: bool) -> RpcResult<EventEnvelope> {
-        self.append_event(Some(task_id.to_string()), None, "mobile_adhoc_done", json!({ "passed": passed })).await
+    pub async fn record_mobile_adhoc_done(
+        &self,
+        task_id: &str,
+        passed: bool,
+    ) -> RpcResult<EventEnvelope> {
+        self.append_event(
+            Some(task_id.to_string()),
+            None,
+            "mobile_adhoc_done",
+            json!({ "passed": passed }),
+        )
+        .await
     }
 
     pub async fn patch_task(&self, id: &str, patch: Value) -> RpcResult<TaskRecord> {
@@ -232,7 +331,14 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn insert_run(&self, id: &str, task_id: &str, attempt: i64, kind: &str, status: &str) -> RpcResult<RunRecord> {
+    pub async fn insert_run(
+        &self,
+        id: &str,
+        task_id: &str,
+        attempt: i64,
+        kind: &str,
+        status: &str,
+    ) -> RpcResult<RunRecord> {
         let id = id.to_string();
         let tid = task_id.to_string();
         let k = kind.to_string();
@@ -244,7 +350,18 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn finish_run(&self, run_id: &str, status: &str, exit_code: Option<i64>, summary: &str, tree_hash: &str, failure_sig: &str, verify_status: Option<&str>, cost_usd: f64) -> RpcResult<()> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn finish_run(
+        &self,
+        run_id: &str,
+        status: &str,
+        exit_code: Option<i64>,
+        summary: &str,
+        tree_hash: &str,
+        failure_sig: &str,
+        verify_status: Option<&str>,
+        cost_usd: f64,
+    ) -> RpcResult<()> {
         let rid = run_id.to_string();
         let st = status.to_string();
         let sm = truncate_chars(summary, 4096);
@@ -275,7 +392,13 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn append_event(&self, task_id: Option<String>, run_id: Option<String>, kind: &str, payload: Value) -> RpcResult<EventEnvelope> {
+    pub async fn append_event(
+        &self,
+        task_id: Option<String>,
+        run_id: Option<String>,
+        kind: &str,
+        payload: Value,
+    ) -> RpcResult<EventEnvelope> {
         let k = kind.to_string();
         self.tx(move |conn, _hub| -> anyhow::Result<EventEnvelope> {
             let tx = conn.transaction()?;
@@ -283,10 +406,17 @@ impl Store {
             tx.commit()?;
             _hub.publish_event(ev.clone());
             Ok(ev)
-        }).await.map_err(RpcError::internal)
+        })
+        .await
+        .map_err(RpcError::internal)
     }
 
-    pub async fn events_after(&self, task_id: Option<String>, after_seq: i64, limit: i64) -> RpcResult<Vec<EventEnvelope>> {
+    pub async fn events_after(
+        &self,
+        task_id: Option<String>,
+        after_seq: i64,
+        limit: i64,
+    ) -> RpcResult<Vec<EventEnvelope>> {
         let lim = limit.clamp(1, 500);
         self.db.run(move |conn| -> anyhow::Result<Vec<EventEnvelope>> {
             let mut out = Vec::new();
@@ -303,7 +433,14 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn upsert_hypothesis(&self, task_id: &str, id: &str, statement: &str, status: &str, evidence: &str) -> RpcResult<()> {
+    pub async fn upsert_hypothesis(
+        &self,
+        task_id: &str,
+        id: &str,
+        statement: &str,
+        status: &str,
+        evidence: &str,
+    ) -> RpcResult<()> {
         let tid = task_id.to_string();
         let hid = id.to_string();
         let st = truncate_chars(statement, 2048);
@@ -333,7 +470,13 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn upsert_work_unit(&self, task_id: &str, id: &str, title: &str, status: &str) -> RpcResult<()> {
+    pub async fn upsert_work_unit(
+        &self,
+        task_id: &str,
+        id: &str,
+        title: &str,
+        status: &str,
+    ) -> RpcResult<()> {
         let tid = task_id.to_string();
         let wid = id.to_string();
         let t = truncate_chars(title, 512);
@@ -358,7 +501,11 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn list_verifications(&self, task_id: &str, limit: i64) -> RpcResult<Vec<VerificationRecord>> {
+    pub async fn list_verifications(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<Vec<VerificationRecord>> {
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 100);
         self.db.run(move |conn| -> anyhow::Result<Vec<VerificationRecord>> {
@@ -401,7 +548,11 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn list_checkpoints(&self, task_id: &str, limit: i64) -> RpcResult<Vec<CheckpointRecord>> {
+    pub async fn list_checkpoints(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<Vec<CheckpointRecord>> {
         let tid = task_id.to_string();
         let lim = limit.clamp(1, 200);
         self.db.run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
@@ -448,7 +599,11 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn prune_old_checkpoints(&self, task_id: &str, keep: usize) -> RpcResult<Vec<CheckpointRecord>> {
+    pub async fn prune_old_checkpoints(
+        &self,
+        task_id: &str,
+        keep: usize,
+    ) -> RpcResult<Vec<CheckpointRecord>> {
         let tid = task_id.to_string();
         let keep_i64 = keep as i64;
         self.db.run(move |conn| -> anyhow::Result<Vec<CheckpointRecord>> {
@@ -616,7 +771,20 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn create_gate(&self, task_id: Option<String>, kind: &str, title: &str, summary: &str, risk_class: &str, action: &Value, choices: Vec<GateChoice>, recommended: Option<String>, context: Value, idempotency_key: Option<String>) -> RpcResult<(GateRecord, bool)> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_gate(
+        &self,
+        task_id: Option<String>,
+        kind: &str,
+        title: &str,
+        summary: &str,
+        risk_class: &str,
+        action: &Value,
+        choices: Vec<GateChoice>,
+        recommended: Option<String>,
+        context: Value,
+        idempotency_key: Option<String>,
+    ) -> RpcResult<(GateRecord, bool)> {
         let kd = kind.to_string();
         let tt = truncate_chars(title, 512);
         let sm = truncate_chars(summary, 4096);
@@ -653,7 +821,10 @@ impl Store {
         self.resolve_gate_with_transition(req).await.map(|(g, _)| g)
     }
 
-    pub async fn resolve_gate_with_transition(&self, req: &GateResolveRequest) -> RpcResult<(GateRecord, bool)> {
+    pub async fn resolve_gate_with_transition(
+        &self,
+        req: &GateResolveRequest,
+    ) -> RpcResult<(GateRecord, bool)> {
         let r = req.clone();
         self.tx(move |conn, _hub| -> anyhow::Result<(GateRecord, bool)> {
             let tx = conn.transaction()?;
@@ -668,16 +839,14 @@ impl Store {
                 }
                 return Err(anyhow::anyhow!("GATE_ALREADY_RESOLVED:gate {} already {}", g.id, g.status));
             }
-            if let Some(exp) = r.expected_revision {
-                if exp != g.revision {
+            if let Some(exp) = r.expected_revision
+                && exp != g.revision {
                     return Err(anyhow::anyhow!("VERSION_CONFLICT:gate revision mismatch"));
                 }
-            }
-            if let Some(d) = &r.action_digest {
-                if d != &g.action_digest {
+            if let Some(d) = &r.action_digest
+                && d != &g.action_digest {
                     return Err(anyhow::anyhow!("VERSION_CONFLICT:gate actionDigest mismatch"));
                 }
-            }
             if !g.choices.is_empty() && !g.choices.iter().any(|c| c.id == r.choice) {
                 let allowed: Vec<&str> = g.choices.iter().map(|c| c.id.as_str()).collect();
                 return Err(anyhow::anyhow!("INVALID_INPUT:choice '{}' 不在该门禁允许的选项内（可选: {}）", r.choice, allowed.join(", ")));
@@ -718,54 +887,97 @@ impl Store {
 
     pub async fn get_gate_note(&self, gate_id: &str) -> Option<String> {
         let gid = gate_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<String>> {
-            let s: Option<String> = conn.query_row("SELECT note FROM gate_notes WHERE gate_id=?", params![gid], |r| r.get(0)).optional()?;
-            Ok(s)
-        }).await.ok().flatten()
+        self.db
+            .run(move |conn| -> anyhow::Result<Option<String>> {
+                let s: Option<String> = conn
+                    .query_row(
+                        "SELECT note FROM gate_notes WHERE gate_id=?",
+                        params![gid],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                Ok(s)
+            })
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn get_gate(&self, gate_id: &str) -> RpcResult<Option<GateRecord>> {
         let gid = gate_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<GateRecord>> {
-            Ok(conn.query_row(&format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS), params![gid], gate_from_row).optional()?)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .run(move |conn| -> anyhow::Result<Option<GateRecord>> {
+                Ok(conn
+                    .query_row(
+                        &format!("SELECT {} FROM gates WHERE id = ?", GATE_COLS),
+                        params![gid],
+                        gate_from_row,
+                    )
+                    .optional()?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn get_gate_context(&self, gate_id: &str) -> Value {
         let gid = gate_id.to_string();
-        let s = self.db.run(move |conn| -> anyhow::Result<String> {
-            Ok(conn.query_row("SELECT context_json FROM gates WHERE id=?", params![gid], |r| r.get(0)).unwrap_or_else(|_| "{}".into()))
-        }).await.unwrap_or_else(|_| "{}".into());
+        let s = self
+            .db
+            .run(move |conn| -> anyhow::Result<String> {
+                Ok(conn
+                    .query_row(
+                        "SELECT context_json FROM gates WHERE id=?",
+                        params![gid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or_else(|_| "{}".into()))
+            })
+            .await
+            .unwrap_or_else(|_| "{}".into());
         serde_json::from_str(&s).unwrap_or_else(|_| json!({}))
     }
 
-    pub async fn list_gates(&self, status: Option<String>, task_id: Option<String>, limit: i64) -> RpcResult<Vec<GateRecord>> {
+    pub async fn list_gates(
+        &self,
+        status: Option<String>,
+        task_id: Option<String>,
+        limit: i64,
+    ) -> RpcResult<Vec<GateRecord>> {
         let lim = limit.clamp(1, 500);
-        self.db.run(move |conn| -> anyhow::Result<Vec<GateRecord>> {
-            let mut sql = format!("SELECT {} FROM gates", GATE_COLS);
-            let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-            let mut conds = Vec::new();
-            if let Some(st) = status.clone().filter(|s| !s.is_empty() && s != "all") {
-                conds.push("status = ?");
-                binds.push(Box::new(st));
-            }
-            if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
-                conds.push("task_id = ?");
-                binds.push(Box::new(tid));
-            }
-            if !conds.is_empty() {
-                sql.push_str(" WHERE ");
-                sql.push_str(&conds.join(" AND "));
-            }
-            sql.push_str(if status.as_deref() == Some("open") { " ORDER BY created_at ASC, id ASC LIMIT ?" } else { " ORDER BY created_at DESC, id DESC LIMIT ?" });
-            binds.push(Box::new(lim));
-            let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(refs.as_slice(), gate_from_row)?;
-            let mut out = Vec::new();
-            for r in rows { out.push(r?); }
-            Ok(out)
-        }).await.map_err(RpcError::internal)
+        self.db
+            .run(move |conn| -> anyhow::Result<Vec<GateRecord>> {
+                let mut sql = format!("SELECT {} FROM gates", GATE_COLS);
+                let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+                let mut conds = Vec::new();
+                if let Some(st) = status.clone().filter(|s| !s.is_empty() && s != "all") {
+                    conds.push("status = ?");
+                    binds.push(Box::new(st));
+                }
+                if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
+                    conds.push("task_id = ?");
+                    binds.push(Box::new(tid));
+                }
+                if !conds.is_empty() {
+                    sql.push_str(" WHERE ");
+                    sql.push_str(&conds.join(" AND "));
+                }
+                sql.push_str(if status.as_deref() == Some("open") {
+                    " ORDER BY created_at ASC, id ASC LIMIT ?"
+                } else {
+                    " ORDER BY created_at DESC, id DESC LIMIT ?"
+                });
+                binds.push(Box::new(lim));
+                let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt.query_map(refs.as_slice(), gate_from_row)?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r?);
+                }
+                Ok(out)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn enqueue_steer(&self, task_id: &str, text: &str, mode: &str) -> RpcResult<String> {
@@ -779,7 +991,11 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn drain_queued_steer(&self, task_id: &str, limit: i64) -> RpcResult<Vec<(String, String)>> {
+    pub async fn drain_queued_steer(
+        &self,
+        task_id: &str,
+        limit: i64,
+    ) -> RpcResult<Vec<(String, String)>> {
         let tid = task_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<Vec<(String, String)>> {
             let tx = conn.transaction()?;
@@ -811,7 +1027,9 @@ impl Store {
     }
 
     pub async fn consume_steer_ids(&self, ids: &[String]) -> RpcResult<usize> {
-        if ids.is_empty() { return Ok(0); }
+        if ids.is_empty() {
+            return Ok(0);
+        }
         let ids_c = ids.to_vec();
         self.db.run(move |conn| -> anyhow::Result<usize> {
             let now = now_ms();
@@ -824,19 +1042,33 @@ impl Store {
     }
 
     pub async fn mark_gates_consumed(&self, ids: &[String]) -> RpcResult<()> {
-        if ids.is_empty() { return Ok(()); }
+        if ids.is_empty() {
+            return Ok(());
+        }
         let ids_c = ids.to_vec();
-        self.db.run(move |conn| -> anyhow::Result<()> {
-            let now = now_ms();
-            for id in &ids_c {
-                conn.execute("UPDATE gates SET consumed_at=?1 WHERE id=?2 AND consumed_at IS NULL", params![now, id])?;
-            }
-            Ok(())
-        }).await.map_err(RpcError::internal)
+        self.db
+            .run(move |conn| -> anyhow::Result<()> {
+                let now = now_ms();
+                for id in &ids_c {
+                    conn.execute(
+                        "UPDATE gates SET consumed_at=?1 WHERE id=?2 AND consumed_at IS NULL",
+                        params![now, id],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
-    pub async fn list_unconsumed_resolved_gates(&self, task_id: &str, kinds: &[&str]) -> Vec<(GateRecord, Value)> {
-        if kinds.is_empty() { return Vec::new(); }
+    pub async fn list_unconsumed_resolved_gates(
+        &self,
+        task_id: &str,
+        kinds: &[&str],
+    ) -> Vec<(GateRecord, Value)> {
+        if kinds.is_empty() {
+            return Vec::new();
+        }
         let tid = task_id.to_string();
         let ks: Vec<String> = kinds.iter().map(|s| s.to_string()).collect();
         self.db.run(move |conn| -> anyhow::Result<Vec<(GateRecord, Value)>> {
@@ -867,7 +1099,10 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
-    pub async fn open_workflow_gate_node_ids(&self, task_id: &str) -> std::collections::HashSet<String> {
+    pub async fn open_workflow_gate_node_ids(
+        &self,
+        task_id: &str,
+    ) -> std::collections::HashSet<String> {
         let tid = task_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<std::collections::HashSet<String>> {
             let mut stmt = conn.prepare(
@@ -882,9 +1117,16 @@ impl Store {
 
     pub async fn has_open_gates(&self, task_id: &str) -> bool {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<bool> {
-            Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM gates WHERE task_id=?1 AND status='open')", params![tid], |r| r.get::<_, i64>(0))? != 0)
-        }).await.unwrap_or(false)
+        self.db
+            .run(move |conn| -> anyhow::Result<bool> {
+                Ok(conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM gates WHERE task_id=?1 AND status='open')",
+                    params![tid],
+                    |r| r.get::<_, i64>(0),
+                )? != 0)
+            })
+            .await
+            .unwrap_or(false)
     }
 
     pub async fn last_workflow_budget_gate_base(&self, task_id: &str) -> Option<f64> {
@@ -898,7 +1140,10 @@ impl Store {
         }).await.ok().flatten()
     }
 
-    pub async fn child_runtime_map(&self, parent_id: &str) -> std::collections::HashMap<String, (String, i64)> {
+    pub async fn child_runtime_map(
+        &self,
+        parent_id: &str,
+    ) -> std::collections::HashMap<String, (String, i64)> {
         let p = parent_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<std::collections::HashMap<String, (String, i64)>> {
             let mut stmt = conn.prepare(
@@ -911,7 +1156,11 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
-    pub async fn cancel_open_workflow_gates(&self, task_id: &str, reason: &str) -> RpcResult<usize> {
+    pub async fn cancel_open_workflow_gates(
+        &self,
+        task_id: &str,
+        reason: &str,
+    ) -> RpcResult<usize> {
         let tid = task_id.to_string();
         let rsn = truncate_chars(reason, 300).to_string();
         self.tx(move |conn, hub| -> anyhow::Result<usize> {
@@ -936,12 +1185,26 @@ impl Store {
 
     pub async fn queued_steer_count(&self, task_id: &str) -> i64 {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<i64> {
-            Ok(conn.query_row("SELECT COUNT(*) FROM steer_items WHERE task_id=? AND status='queued'", params![tid], |r| r.get(0)).unwrap_or(0))
-        }).await.unwrap_or(0)
+        self.db
+            .run(move |conn| -> anyhow::Result<i64> {
+                Ok(conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM steer_items WHERE task_id=? AND status='queued'",
+                        params![tid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0))
+            })
+            .await
+            .unwrap_or(0)
     }
 
-    pub async fn import_pool_slots(&self, paths: Vec<String>, labels: Vec<String>, reset_cmd: Option<String>) -> RpcResult<Vec<PoolSlot>> {
+    pub async fn import_pool_slots(
+        &self,
+        paths: Vec<String>,
+        labels: Vec<String>,
+        reset_cmd: Option<String>,
+    ) -> RpcResult<Vec<PoolSlot>> {
         self.db.run(move |conn| -> anyhow::Result<Vec<PoolSlot>> {
             let tx = conn.transaction()?;
             for (i, p) in paths.iter().enumerate() {
@@ -986,17 +1249,21 @@ impl Store {
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             let mut out = Vec::new();
             for r in rows {
-                if let Ok(p) = r {
-                    if !p.trim().is_empty() {
+                if let Ok(p) = r
+                    && !p.trim().is_empty() {
                         out.push(p);
                     }
-                }
             }
             Ok(out)
         }).await.unwrap_or_default()
     }
 
-    pub async fn acquire_pool_slot(&self, task_id: &str, preferred_id: Option<String>, ttl_ms: i64) -> RpcResult<PoolSlot> {
+    pub async fn acquire_pool_slot(
+        &self,
+        task_id: &str,
+        preferred_id: Option<String>,
+        ttl_ms: i64,
+    ) -> RpcResult<PoolSlot> {
         let tid = task_id.to_string();
         let pref = preferred_id;
         self.db.run(move |conn| -> anyhow::Result<PoolSlot> {
@@ -1023,49 +1290,77 @@ impl Store {
         })
     }
 
-    pub async fn release_pool_slot(&self, slot_id: &str, task_id: &str, quarantine: bool) -> RpcResult<()> {
+    pub async fn release_pool_slot(
+        &self,
+        slot_id: &str,
+        task_id: &str,
+        quarantine: bool,
+    ) -> RpcResult<()> {
         let sid = slot_id.to_string();
         let sid_inner = sid.clone();
         let tid = task_id.to_string();
         let ok = self.db.run(move |conn| -> anyhow::Result<bool> {
             let tx = conn.transaction()?;
             let holder: Option<Option<String>> = tx.query_row("SELECT holder_task_id FROM pool_slots WHERE id=?", params![sid_inner], |r| r.get(0)).optional()?;
-            if let Some(h) = holder.flatten() {
-                if h != tid { return Ok(false); }
-            }
+            if let Some(h) = holder.flatten()
+                && h != tid { return Ok(false); }
             let _ = quarantine;
             tx.execute("UPDATE pool_slots SET state='releasing', holder_task_id=NULL, lease_expires_at=NULL WHERE id=?", params![sid_inner])?;
             tx.execute("DELETE FROM writer_leases WHERE scope=? AND holder_task_id=?", params![format!("slot:{}", sid_inner), tid])?;
             tx.commit()?;
             Ok(true)
         }).await.map_err(RpcError::internal)?;
-        if !ok { return Err(RpcError::forbidden("不能释放由其他任务持有的目录槽位")); }
+        if !ok {
+            return Err(RpcError::forbidden("不能释放由其他任务持有的目录槽位"));
+        }
 
-        let (root_path, reset_cmd): (String, Option<String>) = self.db.run({
-            let sid = sid.clone();
-            move |conn| -> anyhow::Result<(String, Option<String>)> {
-                Ok(conn.query_row("SELECT root_path, reset_cmd FROM pool_slots WHERE id=?", params![sid], |r| Ok((r.get(0)?, r.get(1)?)))?)
-            }
-        }).await.map_err(RpcError::internal)?;
+        let (root_path, reset_cmd): (String, Option<String>) = self
+            .db
+            .run({
+                let sid = sid.clone();
+                move |conn| -> anyhow::Result<(String, Option<String>)> {
+                    Ok(conn.query_row(
+                        "SELECT root_path, reset_cmd FROM pool_slots WHERE id=?",
+                        params![sid],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )?)
+                }
+            })
+            .await
+            .map_err(RpcError::internal)?;
 
         let mut final_state = if quarantine { "quarantined" } else { "idle" };
-        if !quarantine {
-            if let Some(cmd) = reset_cmd.filter(|s| !s.trim().is_empty()) {
-                let r = crate::verify::run_shell_capture(&cmd, &std::path::PathBuf::from(&root_path), 60_000).await;
-                if r.exit_code != 0 || r.timed_out {
-                    final_state = "quarantined";
-                }
+        if !quarantine && let Some(cmd) = reset_cmd.filter(|s| !s.trim().is_empty()) {
+            let r = crate::verify::run_shell_capture(
+                &cmd,
+                &std::path::PathBuf::from(&root_path),
+                60_000,
+            )
+            .await;
+            if r.exit_code != 0 || r.timed_out {
+                final_state = "quarantined";
             }
         }
         let st = final_state.to_string();
-        self.db.run(move |conn| -> anyhow::Result<()> {
-            conn.execute("UPDATE pool_slots SET state=? WHERE id=? AND state='releasing'", params![st, sid])?;
-            Ok(())
-        }).await.map_err(RpcError::internal)?;
+        self.db
+            .run(move |conn| -> anyhow::Result<()> {
+                conn.execute(
+                    "UPDATE pool_slots SET state=? WHERE id=? AND state='releasing'",
+                    params![st, sid],
+                )?;
+                Ok(())
+            })
+            .await
+            .map_err(RpcError::internal)?;
         Ok(())
     }
 
-    pub async fn acquire_writer_lease(&self, scope: &str, task_id: &str, ttl_ms: i64) -> RpcResult<()> {
+    pub async fn acquire_writer_lease(
+        &self,
+        scope: &str,
+        task_id: &str,
+        ttl_ms: i64,
+    ) -> RpcResult<()> {
         let sc = scope.to_string();
         let tid = task_id.to_string();
         let holder = self.db.run(move |conn| -> anyhow::Result<Option<String>> {
@@ -1082,7 +1377,10 @@ impl Store {
             Ok(None)
         }).await.map_err(RpcError::internal)?;
         match holder {
-            Some(h) if h != task_id => Err(RpcError::conflict("WORKSPACE_BUSY", format!("写者租约已被任务 {} 持有", h))),
+            Some(h) if h != task_id => Err(RpcError::conflict(
+                "WORKSPACE_BUSY",
+                format!("写者租约已被任务 {} 持有", h),
+            )),
             _ => Ok(()),
         }
     }
@@ -1090,10 +1388,16 @@ impl Store {
     pub async fn release_writer_lease(&self, scope: &str, task_id: &str) -> RpcResult<()> {
         let sc = scope.to_string();
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<()> {
-            conn.execute("DELETE FROM writer_leases WHERE scope=? AND holder_task_id=?", params![sc, tid])?;
-            Ok(())
-        }).await.map_err(RpcError::internal)
+        self.db
+            .run(move |conn| -> anyhow::Result<()> {
+                conn.execute(
+                    "DELETE FROM writer_leases WHERE scope=? AND holder_task_id=?",
+                    params![sc, tid],
+                )?;
+                Ok(())
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn upsert_devices(&self, devices: Vec<DeviceLease>) -> RpcResult<Vec<DeviceLease>> {
@@ -1124,7 +1428,12 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
-    pub async fn acquire_device(&self, device_id: &str, task_id: &str, ttl_ms: i64) -> RpcResult<DeviceLease> {
+    pub async fn acquire_device(
+        &self,
+        device_id: &str,
+        task_id: &str,
+        ttl_ms: i64,
+    ) -> RpcResult<DeviceLease> {
         let did = device_id.to_string();
         let did_out = did.clone();
         let did_name = did.clone();
@@ -1144,7 +1453,11 @@ impl Store {
             tx.commit()?;
             Ok((DeviceLease { device_id: did_out, platform: plat, name: cur.map(|c| c.name).unwrap_or_else(|| did_name), state: "leased".into(), holder_task_id: Some(tid), lease_expires_at: Some(exp) }, true))
         }).await.map_err(RpcError::internal)?;
-        if res.1 { Ok(res.0) } else { Err(RpcError::conflict("WORKSPACE_BUSY", "设备已被其他任务占用")) }
+        if res.1 {
+            Ok(res.0)
+        } else {
+            Err(RpcError::conflict("WORKSPACE_BUSY", "设备已被其他任务占用"))
+        }
     }
 
     pub async fn release_device(&self, device_id: &str, task_id: &str) -> RpcResult<()> {
@@ -1170,7 +1483,17 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn save_capsule(&self, task_id: &str, from_driver: &str, to_driver: &str, summary_md: &str, est_tokens: i64, omitted: i64, capsule: &Value) -> RpcResult<String> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_capsule(
+        &self,
+        task_id: &str,
+        from_driver: &str,
+        to_driver: &str,
+        summary_md: &str,
+        est_tokens: i64,
+        omitted: i64,
+        capsule: &Value,
+    ) -> RpcResult<String> {
         let tid = task_id.to_string();
         let fd = from_driver.to_string();
         let td = to_driver.to_string();
@@ -1224,13 +1547,12 @@ impl Store {
                     rs.flatten().collect()
                 };
                 for (rid, ej) in olds {
-                    if let Ok(v) = serde_json::from_str::<Value>(&ej) {
-                        if let Some(arr) = v.get("screenshots").and_then(Value::as_array) {
+                    if let Ok(v) = serde_json::from_str::<Value>(&ej)
+                        && let Some(arr) = v.get("screenshots").and_then(Value::as_array) {
                             for p in arr.iter().filter_map(Value::as_str) {
                                 let _ = std::fs::remove_file(p);
                             }
                         }
-                    }
                     conn.execute("DELETE FROM mobile_runs WHERE id=?", params![rid])?;
                 }
             }
@@ -1263,11 +1585,25 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn get_task_mobile_spec(&self, task_id: &str) -> Option<crate::mobile::MobileVerifySpec> {
+    pub async fn get_task_mobile_spec(
+        &self,
+        task_id: &str,
+    ) -> Option<crate::mobile::MobileVerifySpec> {
         let tid = task_id.to_string();
-        let row: Option<String> = self.db.run(move |conn| -> anyhow::Result<Option<String>> {
-            Ok(conn.query_row("SELECT mobile_spec_json FROM task_specs WHERE task_id=?1", params![tid], |r| r.get(0)).optional()?)
-        }).await.ok().flatten();
+        let row: Option<String> = self
+            .db
+            .run(move |conn| -> anyhow::Result<Option<String>> {
+                Ok(conn
+                    .query_row(
+                        "SELECT mobile_spec_json FROM task_specs WHERE task_id=?1",
+                        params![tid],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+            .ok()
+            .flatten();
         row.and_then(|s| serde_json::from_str(&s).ok())
     }
 
@@ -1282,14 +1618,43 @@ impl Store {
 
     pub async fn get_workflow_spec(&self, task_id: &str) -> Option<Value> {
         let tid = task_id.to_string();
-        let row: Option<String> = self.db.run(move |conn| -> anyhow::Result<Option<String>> {
-            Ok(conn.query_row("SELECT workflow_spec_json FROM task_specs WHERE task_id=?1", params![tid], |r| r.get(0)).optional()?)
-        }).await.ok().flatten();
+        let row: Option<String> = self
+            .db
+            .run(move |conn| -> anyhow::Result<Option<String>> {
+                Ok(conn
+                    .query_row(
+                        "SELECT workflow_spec_json FROM task_specs WHERE task_id=?1",
+                        params![tid],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+            .ok()
+            .flatten();
         row.and_then(|s| serde_json::from_str(&s).ok())
     }
 
-    pub async fn insert_mobile_run(&self, id: &str, task_id: &str, platform: &str, device_id: &str, status: &str, summary: &str, evidence: &Value) -> RpcResult<()> {
-        let (id_c, tid_c, p_c, d_c, st_c, sm_c, ej_c) = (id.to_string(), task_id.to_string(), platform.to_string(), device_id.to_string(), status.to_string(), truncate_chars(summary, 4000).to_string(), evidence.to_string());
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_mobile_run(
+        &self,
+        id: &str,
+        task_id: &str,
+        platform: &str,
+        device_id: &str,
+        status: &str,
+        summary: &str,
+        evidence: &Value,
+    ) -> RpcResult<()> {
+        let (id_c, tid_c, p_c, d_c, st_c, sm_c, ej_c) = (
+            id.to_string(),
+            task_id.to_string(),
+            platform.to_string(),
+            device_id.to_string(),
+            status.to_string(),
+            truncate_chars(summary, 4000).to_string(),
+            evidence.to_string(),
+        );
         self.db.run(move |conn| -> anyhow::Result<()> {
             conn.execute("INSERT INTO mobile_runs(id, task_id, platform, device_id, status, summary, evidence_json, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![id_c, tid_c, p_c, d_c, st_c, sm_c, ej_c, now_ms()])?;
@@ -1314,8 +1679,28 @@ impl Store {
         }).await.unwrap_or_default()
     }
 
-    pub async fn upsert_workflow_node(&self, parent_id: &str, node_id: &str, title: &str, kind: &str, status: &str, child_task_id: Option<&str>, summary: &str, attempt: Option<i64>) -> RpcResult<()> {
-        let (p, n, t, k, s, ct, sm, at) = (parent_id.to_string(), node_id.to_string(), truncate_chars(title, 300).to_string(), kind.to_string(), status.to_string(), child_task_id.map(|s| s.to_string()), truncate_chars(summary, 4000).to_string(), attempt);
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_workflow_node(
+        &self,
+        parent_id: &str,
+        node_id: &str,
+        title: &str,
+        kind: &str,
+        status: &str,
+        child_task_id: Option<&str>,
+        summary: &str,
+        attempt: Option<i64>,
+    ) -> RpcResult<()> {
+        let (p, n, t, k, s, ct, sm, at) = (
+            parent_id.to_string(),
+            node_id.to_string(),
+            truncate_chars(title, 300).to_string(),
+            kind.to_string(),
+            status.to_string(),
+            child_task_id.map(|s| s.to_string()),
+            truncate_chars(summary, 4000).to_string(),
+            attempt,
+        );
         self.db.run(move |conn| -> anyhow::Result<()> {
             conn.execute(
                 "INSERT INTO workflow_nodes(parent_task_id, node_id, title, kind, status, child_task_id, attempt, summary, updated_at) VALUES(?1,?2,?3,?4,?5,?6,COALESCE(?7,0),?8,?9) \
@@ -1328,9 +1713,10 @@ impl Store {
 
     pub async fn list_workflow_nodes(&self, parent_id: &str) -> Vec<Value> {
         let p = parent_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Vec<Value>> {
-            Ok(list_wfn_conn(conn, &p))
-        }).await.unwrap_or_default()
+        self.db
+            .run(move |conn| -> anyhow::Result<Vec<Value>> { Ok(list_wfn_conn(conn, &p)) })
+            .await
+            .unwrap_or_default()
     }
 
     pub async fn list_child_open_gates(&self, parent_id: &str) -> Vec<GateRecord> {
@@ -1349,9 +1735,18 @@ impl Store {
 
     pub async fn sum_child_spent(&self, parent_id: &str) -> f64 {
         let p = parent_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<f64> {
-            Ok(conn.query_row("SELECT COALESCE(SUM(spent_usd), 0) FROM tasks WHERE parent_task_id=?1", params![p], |r| r.get(0)).unwrap_or(0.0))
-        }).await.unwrap_or(0.0)
+        self.db
+            .run(move |conn| -> anyhow::Result<f64> {
+                Ok(conn
+                    .query_row(
+                        "SELECT COALESCE(SUM(spent_usd), 0) FROM tasks WHERE parent_task_id=?1",
+                        params![p],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0.0))
+            })
+            .await
+            .unwrap_or(0.0)
     }
 
     pub async fn list_child_paused_tasks(&self, parent_id: &str) -> Vec<String> {
@@ -1365,9 +1760,18 @@ impl Store {
 
     pub async fn get_workflow_graph_version(&self, task_id: &str) -> i64 {
         let tid = task_id.to_string();
-        self.db.run(move |conn| -> anyhow::Result<i64> {
-            Ok(conn.query_row("SELECT workflow_graph_version FROM tasks WHERE id=?", params![tid], |r| r.get(0)).unwrap_or(1))
-        }).await.unwrap_or(1)
+        self.db
+            .run(move |conn| -> anyhow::Result<i64> {
+                Ok(conn
+                    .query_row(
+                        "SELECT workflow_graph_version FROM tasks WHERE id=?",
+                        params![tid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(1))
+            })
+            .await
+            .unwrap_or(1)
     }
 
     pub async fn save_workflow_layout(&self, task_id: &str, layout: &Value) -> RpcResult<i64> {
@@ -1383,7 +1787,10 @@ impl Store {
         }).await.map_err(RpcError::internal)
     }
 
-    pub async fn get_workflow_layout_and_origin(&self, task_id: &str) -> (Value, Option<String>, Option<i64>) {
+    pub async fn get_workflow_layout_and_origin(
+        &self,
+        task_id: &str,
+    ) -> (Value, Option<String>, Option<i64>) {
         let tid = task_id.to_string();
         self.db.run(move |conn| -> anyhow::Result<(Value, Option<String>, Option<i64>)> {
             let row: Option<(Option<String>, Option<String>, Option<i64>)> = conn.query_row(
@@ -1397,7 +1804,13 @@ impl Store {
         }).await.unwrap_or_else(|_| (json!({}), None, None))
     }
 
-    pub async fn set_task_workflow_origin_and_layout(&self, task_id: &str, template_id: Option<&str>, template_version: Option<i64>, layout: Option<&Value>) -> RpcResult<()> {
+    pub async fn set_task_workflow_origin_and_layout(
+        &self,
+        task_id: &str,
+        template_id: Option<&str>,
+        template_version: Option<i64>,
+        layout: Option<&Value>,
+    ) -> RpcResult<()> {
         let tid = task_id.to_string();
         let sid = template_id.map(|s| truncate_chars(s, 80).to_string());
         let lj = layout.map(|l| truncate_chars(&l.to_string(), 256 * 1024).to_string());
@@ -1428,9 +1841,8 @@ impl Store {
             };
             for gid in orphan_driver_gates {
                 let changed = tx.execute("UPDATE gates SET status='cancelled', revision=revision+1, resolved_at=? WHERE id=? AND status='open'", params![now, gid])?;
-                if changed > 0 {
-                    if let Ok(ev) = emit_event_tx(&tx, None, None, "gate_cancelled", json!({ "gateId": gid, "reason": "server_restart_orphan_dialog" })) { evs.push(ev); }
-                }
+                if changed > 0
+                    && let Ok(ev) = emit_event_tx(&tx, None, None, "gate_cancelled", json!({ "gateId": gid, "reason": "server_restart_orphan_dialog" })) { evs.push(ev); }
             }
 
             let wf_reset = tx.execute("UPDATE workflow_nodes SET status='pending', summary='服务重启：中断节点已重置为待执行（已完成节点保留）', updated_at=? WHERE status='running'", params![now])?;
@@ -1458,8 +1870,8 @@ impl Store {
 
         let mut gates_created = 0usize;
         for (tid, _mode, needs_gate) in &interrupted {
-            if *needs_gate {
-                if let Ok((g, created)) = self.create_gate(
+            if *needs_gate
+                && let Ok((g, created)) = self.create_gate(
                     Some(tid.clone()), "interrupted", "服务重启导致任务中断",
                     "后台服务进程重启，正在执行的轮次已安全停止；已完成的工作流节点与代码改动均已保留。",
                     "medium", &json!({ "kind": "interrupted", "reason": "server_restart" }),
@@ -1468,14 +1880,12 @@ impl Store {
                         GateChoice { id: "abort".into(), label: "终止任务".into() },
                     ], Some("resume_interrupted".into()), json!({ "reason": "server_restart" }),
                     None,
-                ).await {
-                    if created {
+                ).await
+                    && created {
                         gates_created += 1;
                         self.patch_task(tid, json!({ "status": "waiting_gate" })).await.ok();
                         self.hub.publish_push("overview", json!({ "reason": "recovery_gate_opened", "taskId": tid, "gateId": g.id }));
                     }
-                }
-            }
         }
         Ok(json!({ "interruptedTasks": interrupted.len(), "recoveryGatesCreated": gates_created }))
     }
@@ -1506,13 +1916,24 @@ impl Store {
 
     pub async fn meta_get(&self, key: &str) -> Option<String> {
         let k = key.to_string();
-        self.db.run(move |conn| -> anyhow::Result<Option<String>> {
-            Ok(conn.query_row("SELECT value FROM meta WHERE key=?1", params![k], |r| r.get(0)).optional()?)
-        }).await.ok().flatten()
+        self.db
+            .run(move |conn| -> anyhow::Result<Option<String>> {
+                Ok(conn
+                    .query_row("SELECT value FROM meta WHERE key=?1", params![k], |r| {
+                        r.get(0)
+                    })
+                    .optional()?)
+            })
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn meta_set(&self, key: &str, value: &str) -> RpcResult<()> {
-        let (k, v) = (key.to_string(), truncate_chars(value, 32 * 1024).to_string());
+        let (k, v) = (
+            key.to_string(),
+            truncate_chars(value, 32 * 1024).to_string(),
+        );
         self.db.run(move |conn| -> anyhow::Result<()> {
             conn.execute("INSERT INTO meta(key, value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![k, v])?;
             Ok(())
@@ -1520,10 +1941,13 @@ impl Store {
     }
 
     pub fn artifacts_dir(&self) -> PathBuf {
-        self.db.path().parent().map(|p| p.join("artifacts")).unwrap_or_else(|| PathBuf::from("/tmp/workstation-artifacts"))
+        self.db
+            .path()
+            .parent()
+            .map(|p| p.join("artifacts"))
+            .unwrap_or_else(|| PathBuf::from("/tmp/workstation-artifacts"))
     }
 }
-
 
 fn list_wfn_conn(conn: &Connection, parent_id: &str) -> Vec<Value> {
     let mut stmt = match conn.prepare("SELECT node_id, title, kind, status, child_task_id, attempt, summary, updated_at FROM workflow_nodes WHERE parent_task_id=?1 AND status != 'removed' ORDER BY rowid ASC LIMIT 200") {

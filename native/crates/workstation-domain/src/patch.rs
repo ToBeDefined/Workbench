@@ -17,20 +17,28 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for FieldPatch<T> {
         Ok(match v {
             Value::Null => FieldPatch::Clear,
             Value::Object(mut obj) if obj.contains_key("op") => {
-                let op = obj.remove("op").and_then(|x| x.as_str().map(|s| s.to_string())).ok_or_else(|| D::Error::custom("FieldPatch.op 必须是字符串"))?;
+                let op = obj
+                    .remove("op")
+                    .and_then(|x| x.as_str().map(|s| s.to_string()))
+                    .ok_or_else(|| D::Error::custom("FieldPatch.op 必须是字符串"))?;
                 match op.as_str() {
                     "keep" => FieldPatch::Keep,
                     "clear" => FieldPatch::Clear,
                     "set" => {
                         let raw = obj.remove("value").unwrap_or(Value::Null);
-                        let val: T = serde_json::from_value(raw).map_err(|e| D::Error::custom(format!("FieldPatch.set value 格式错误: {}", e)))?;
+                        let val: T = serde_json::from_value(raw).map_err(|e| {
+                            D::Error::custom(format!("FieldPatch.set value 格式错误: {}", e))
+                        })?;
                         FieldPatch::Set { value: val }
                     }
-                    other => return Err(D::Error::custom(format!("未知 FieldPatch.op: {}", other))),
+                    other => {
+                        return Err(D::Error::custom(format!("未知 FieldPatch.op: {}", other)));
+                    }
                 }
             }
             other => {
-                let val: T = serde_json::from_value(other).map_err(|e| D::Error::custom(format!("FieldPatch value 格式错误: {}", e)))?;
+                let val: T = serde_json::from_value(other)
+                    .map_err(|e| D::Error::custom(format!("FieldPatch value 格式错误: {}", e)))?;
                 FieldPatch::Set { value: val }
             }
         })
@@ -94,13 +102,17 @@ mod tests {
         assert_eq!(a, FieldPatch::Clear);
         let b: FieldPatch<u64> = serde_json::from_value(serde_json::json!(null)).unwrap();
         assert_eq!(b, FieldPatch::Clear);
-        let c: FieldPatch<u64> = serde_json::from_value(serde_json::json!({"op":"set","value":120})).unwrap();
+        let c: FieldPatch<u64> =
+            serde_json::from_value(serde_json::json!({"op":"set","value":120})).unwrap();
         assert_eq!(c, FieldPatch::Set { value: 120 });
         let d: FieldPatch<u64> = serde_json::from_value(serde_json::json!(45)).unwrap();
         assert_eq!(d, FieldPatch::Set { value: 45 });
         let e: FieldPatch<u64> = serde_json::from_value(serde_json::json!({"op":"keep"})).unwrap();
         assert!(!e.is_mutation());
-        assert_eq!(serde_json::to_value(FieldPatch::<u64>::Clear).unwrap(), serde_json::json!({"op":"clear"}));
+        assert_eq!(
+            serde_json::to_value(FieldPatch::<u64>::Clear).unwrap(),
+            serde_json::json!({"op":"clear"})
+        );
     }
 
     #[derive(Deserialize)]

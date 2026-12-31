@@ -277,7 +277,11 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         .expect("launch via local UDS");
     let tid = launched["taskId"].as_str().unwrap().to_string();
     let _ = local_uds
-        .call("task.cancel", json!({"taskId": tid}), Duration::from_secs(8))
+        .call(
+            "task.cancel",
+            json!({"taskId": tid}),
+            Duration::from_secs(8),
+        )
         .expect("cancel via local UDS");
 
     let mut wss_saw_ev = false;

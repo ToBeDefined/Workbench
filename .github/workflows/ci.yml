@@ -2,7 +2,15 @@ name: native-ci
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   rust-server-and-native:
@@ -10,24 +18,59 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Check native Rust formatting
+        run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
+      - name: Lint native workspace with Clippy
+        run: cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
       - name: Build and test native crates and workstation-server
-        run: cargo test --manifest-path native/Cargo.toml --workspace
+        run: cargo test --manifest-path native/Cargo.toml --workspace --locked
+      - name: Build workstation-server binary for desktop integration tests
+        run: cargo build --manifest-path native/Cargo.toml -p workstation-server --bins --locked
+      - name: Upload workstation-server binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: workstation-server-bin
+          path: native/target/debug/workstation-server
+          retention-days: 1
+          if-no-files-found: error
 
   nsh-desktop-app:
+    needs: rust-server-and-native
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
-      - name: Build workstation-server for client integration tests
-        run: cargo build --manifest-path native/Cargo.toml -p workstation-server --bins
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop
+      - name: Check desktop Rust formatting
+        run: |
+          cd apps/desktop
+          cargo fmt --all -- --check
+      - name: Lint desktop workspace with Clippy
+        run: |
+          cd apps/desktop
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Download workstation-server binary
+        uses: actions/download-artifact@v4
+        with:
+          name: workstation-server-bin
+          path: native/target/debug
+      - name: Mark workstation-server binary executable
+        run: chmod +x native/target/debug/workstation-server
       - name: Test NSH pure-Rust desktop client (zero window) and check zero QuickJS
         run: |
           cd apps/desktop
-          cargo tree --edges normal | (! grep -qiE 'quickjs|nsh-js')
-          WORKSTATION_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/workstation-server" cargo test --workspace -- --test-threads=1
+          cargo tree --locked --edges normal | (! grep -qiE 'quickjs|nsh-js')
+          WORKSTATION_SERVER_BIN="$GITHUB_WORKSPACE/native/target/debug/workstation-server" cargo test --workspace --locked -- --test-threads=1
       - name: Architecture & layering guards
-        run: bash scripts/architecture-guard.sh
+        run: |
+          cargo fetch --manifest-path native/Cargo.toml --locked
+          bash scripts/architecture-guard.sh
       - name: Build Workstation.app bundle
         run: bash apps/desktop/scripts/build-app.sh
