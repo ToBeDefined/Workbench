@@ -61,13 +61,25 @@ fi
 BIN="$ROOT/target/$PROFILE/workstation-desktop"
 test -x "$BIN"
 
-if otool -L "$BIN" | grep -E 'WebKit|JavaScriptCore'; then
+OTOOL_OUT="$(otool -L "$BIN")"
+grep_status=0
+grep -E 'WebKit|JavaScriptCore' <<< "$OTOOL_OUT" || grep_status=$?
+if [ "$grep_status" -eq 0 ]; then
   echo "FAIL: binary links WebKit or JavaScriptCore" >&2
   exit 1
+elif [ "$grep_status" -ne 1 ]; then
+  echo "FAIL: grep failed while checking binary linkage (exit $grep_status)" >&2
+  exit "$grep_status"
 fi
-if grep -qiE 'quickjs|nsh-js' < <(cargo tree --locked --edges normal); then
+CARGO_TREE_OUT="$(cargo tree --locked --edges normal)"
+grep_status=0
+grep -qiE 'quickjs|nsh-js' <<< "$CARGO_TREE_OUT" || grep_status=$?
+if [ "$grep_status" -eq 0 ]; then
   echo "FAIL: QuickJS found in normal dependency tree" >&2
   exit 1
+elif [ "$grep_status" -ne 1 ]; then
+  echo "FAIL: grep failed while checking normal dependency tree (exit $grep_status)" >&2
+  exit "$grep_status"
 fi
 
 rm -rf "$APP_DIR"

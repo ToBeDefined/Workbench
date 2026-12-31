@@ -24,9 +24,15 @@ fi
 bash "$REPO/scripts/architecture-guard.sh"
 
 echo "==> [1/5] Verify zero QuickJS / nsh-js in normal dependency tree"
-if (cd "$HERE" && grep -qiE 'quickjs|nsh-js' < <(cargo tree --edges normal)); then
+DESKTOP_TREE="$(cd "$HERE" && cargo tree --edges normal)"
+grep_status=0
+grep -qiE 'quickjs|nsh-js' <<< "$DESKTOP_TREE" || grep_status=$?
+if [ "$grep_status" -eq 0 ]; then
   echo "FAIL: QuickJS found in production dependency tree" >&2
   exit 1
+elif [ "$grep_status" -ne 1 ]; then
+  echo "FAIL: grep failed while checking production dependency tree (exit $grep_status)" >&2
+  exit "$grep_status"
 fi
 echo "  OK: pure Rust NSH dependency tree has no QuickJS"
 

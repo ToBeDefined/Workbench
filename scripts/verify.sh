@@ -108,13 +108,24 @@ echo "==> [4/8] cargo test native workspace (native crates unit tests + workstat
 cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=4
 
 echo "==> [5/8] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
-if grep -qiE 'quickjs|nsh-js' < <(cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} --edges normal); then
+DESKTOP_TREE="$(cargo tree --manifest-path apps/desktop/Cargo.toml ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} --edges normal)"
+grep_status=0
+grep -qiE 'quickjs|nsh-js' <<< "$DESKTOP_TREE" || grep_status=$?
+if [ "$grep_status" -eq 0 ]; then
   echo "FAIL: QuickJS / nsh-js found in NSH desktop normal dependencies" >&2
   exit 1
+elif [ "$grep_status" -ne 1 ]; then
+  echo "FAIL: grep failed while checking NSH desktop normal dependencies (exit $grep_status)" >&2
+  exit "$grep_status"
 fi
-if grep -rn "web_view(" apps/desktop/src apps/desktop/crates/workstation-ui-kit/src; then
+grep_status=0
+grep -rn "web_view(" apps/desktop/src apps/desktop/crates/workstation-ui-kit/src || grep_status=$?
+if [ "$grep_status" -eq 0 ]; then
   echo "FAIL: WebView element constructed in desktop or ui-kit src" >&2
   exit 1
+elif [ "$grep_status" -ne 1 ]; then
+  echo "FAIL: grep failed while scanning desktop/ui-kit src for web_view( (exit $grep_status)" >&2
+  exit "$grep_status"
 fi
 (
   cd apps/desktop
@@ -125,9 +136,15 @@ echo "==> [6/8] Build Workstation.app (profile: $APP_PROFILE, pure Rust NSH, zer
 bash apps/desktop/scripts/build-app.sh "--$APP_PROFILE" "$REPO/dist/desktop"
 APP_DIR="$REPO/dist/desktop/Workstation.app"
 codesign --verify --verbose=1 "$APP_DIR"
-if otool -L "$APP_DIR/Contents/MacOS/Workstation" | grep -E 'WebKit|JavaScriptCore'; then
+OTOOL_OUT="$(otool -L "$APP_DIR/Contents/MacOS/Workstation")"
+grep_status=0
+grep -E 'WebKit|JavaScriptCore' <<< "$OTOOL_OUT" || grep_status=$?
+if [ "$grep_status" -eq 0 ]; then
   echo "FAIL: packaged Workstation binary links WebKit or JavaScriptCore" >&2
   exit 1
+elif [ "$grep_status" -ne 1 ]; then
+  echo "FAIL: grep failed while checking packaged Workstation binary linkage (exit $grep_status)" >&2
+  exit "$grep_status"
 fi
 
 SOCK="$TMP/workstation.sock"
