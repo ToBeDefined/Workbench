@@ -42,10 +42,12 @@ This ensures `.githooks/pre-commit` is executable and configures `git config cor
 
 On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails fast on any error:
 
-- Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings`, and `bash scripts/architecture-guard.sh`
-- Staged `rust-toolchain.toml` / `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
-- Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
+- Staged `native/**/*.rs` -> `cargo fmt --manifest-path native/Cargo.toml --all -- --check`, `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings`, and `bash scripts/architecture-guard.sh`
+- Staged `apps/desktop/**/*.rs` -> `cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check`, `cargo clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets --locked -- -D warnings`, `bash scripts/architecture-guard.sh`, and `bash scripts/desktop-purity-check.sh source`
+- Staged `rust-toolchain.toml` / `native/rust-toolchain.toml` / `apps/desktop/rust-toolchain.toml` / `native/**/Cargo.toml` / `native/Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
+- Staged `apps/desktop/**/Cargo.toml` / `apps/desktop/Cargo.lock` -> `bash scripts/architecture-guard.sh` and `bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked`
+- Staged `scripts/desktop-purity-check.sh` -> `bash scripts/desktop-purity-check.sh source`, `bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked`, `bash -n`, and `shellcheck` (when present in `PATH`)
+- Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check` and `python3 -m unittest discover -s design-system -p "test_*.py"`
 - Staged `*.sh` (and `.githooks/pre-commit`) -> `bash -n` and `shellcheck` (when present in `PATH`)
 - Staged `*.py` -> `python3 -m py_compile` and `ruff check` (when present in `PATH`)
 - Staged `.github/workflows/*.yml`, `.github/workflows/*.yaml`, or `scripts/lint-workflows.sh` -> `bash scripts/lint-workflows.sh` (offline 40-char commit SHA-pinning check + `actionlint` when present in `PATH`)
