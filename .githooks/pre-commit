@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pre-commit hook for Workstation.
-# Inspects only staged files and fails fast on Rust formatting/clippy or shell/Python syntax errors.
+# Inspects only staged files and fails fast on Rust formatting/clippy, workflow lint, or shell/Python syntax errors.
 # Zero-Node, offline-ready, compatible with macOS bash 3.2+ and Linux bash.
 set -euo pipefail
 
@@ -11,6 +11,7 @@ check_native_rs=0
 check_desktop_rs=0
 check_arch_guard=0
 check_design_tokens=0
+check_workflows=0
 staged_scripts=()
 
 while IFS= read -r -d '' file; do
@@ -28,6 +29,9 @@ while IFS= read -r -d '' file; do
       ;;
     design-system/*|clients/tern-plugin/tokens.css)
       check_design_tokens=1
+      ;;
+    .github/workflows/*.yml|.github/workflows/*.yaml|scripts/lint-workflows.sh)
+      check_workflows=1
       ;;
   esac
   case "$file" in
@@ -82,6 +86,14 @@ fi
 if [ "${#staged_scripts[@]}" -gt 0 ]; then
   if ! bash scripts/lint-scripts.sh "${staged_scripts[@]}"; then
     echo "pre-commit: script linting failed." >&2
+    exit 1
+  fi
+fi
+
+if [ "$check_workflows" -eq 1 ]; then
+  echo "pre-commit: linting GitHub Actions workflows (scripts/lint-workflows.sh)..."
+  if ! bash scripts/lint-workflows.sh; then
+    echo "pre-commit: workflow lint failed." >&2
     exit 1
   fi
 fi

@@ -18,7 +18,7 @@ Guidance for contributors and coding agents working in the **Workstation** repos
   - `scripts/` — `build-app.sh`, `setup-nsh-cli.sh`, `verify-e2e.sh`, `demo_fixture.py`.
 - `clients/tern-plugin/` — Tern Luau plugin and verification runner (`scripts/verify.py`).
 - `contracts/` — Exported RPC JSON schemas (`workstation-server-schemas.json`).
-- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), desktop purity checks (`desktop-purity-check.sh`), shared shell/Python linter (`lint-scripts.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
+- `scripts/` — Offline verification (`verify.sh`), architecture guards (`architecture-guard.sh`), shared shell/Python linter (`lint-scripts.sh`), workflow linter (`lint-workflows.sh`), desktop purity checks (`desktop-purity-check.sh`), demo launcher (`run-demo.sh`), mobile verification (`verify-live-mobile.sh`), and local installer (`install-local.sh`).
 - `.githooks/` — Versioned native Git hooks (`pre-commit`).
 - `docs/`, `evals/`, `plan/` — Architecture/design docs, benchmark fixtures, and archived plans.
 
@@ -28,7 +28,7 @@ The repository root and both Rust workspaces pin `channel = "stable"`, `profile 
 
 - Production builds, hooks, and verification require **no Node.js, npm, or third-party hook managers**.
 - Required tools: Rust toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`), `bash`, `python3`, `git`, `make`.
-- Optional tools: `shellcheck` (automatically used by `scripts/lint-scripts.sh` via `make lint-scripts`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`, with a `stderr` warning if absent locally; required in CI via `--strict`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
+- Optional tools: `shellcheck` (automatically used by `scripts/lint-scripts.sh` via `make lint-scripts`, `make lint`, `make preflight`, `.githooks/pre-commit`, and `actionlint` when present in `PATH`, with a `stderr` warning if absent locally; required in CI via `--strict`), `actionlint` (automatically used by `scripts/lint-workflows.sh`, `make lint`, `make preflight`, and `.githooks/pre-commit` when present in `PATH`; required in CI `preflight`), `luau-lsp`, and Tern binary (for Luau plugin verification on macOS).
 
 ## First-Time Setup: Git Hooks
 
@@ -47,6 +47,7 @@ On `git commit`, `.githooks/pre-commit` inspects **only staged files** and fails
 - Staged `Cargo.toml` / `Cargo.lock` / `scripts/architecture-guard.sh` -> `bash scripts/architecture-guard.sh`
 - Staged `design-system/*` or `clients/tern-plugin/tokens.css` -> `python3 design-system/sync_tokens.py --check`
 - Staged `*.sh` (and `.githooks/pre-commit`) and `*.py` -> `bash scripts/lint-scripts.sh` (`bash -n`, `shellcheck` when present in `PATH` with a `stderr` warning if absent, and `python3 -m py_compile`)
+- Staged `.github/workflows/*.yml`, `.github/workflows/*.yaml`, or `scripts/lint-workflows.sh` -> `bash scripts/lint-workflows.sh` (offline 40-char commit SHA-pinning check + `actionlint` when present in `PATH`)
 
 ## Fast Local Checks & Common Make Targets
 
@@ -56,8 +57,8 @@ Run these before committing or opening a pull request:
 make fmt            # Format both Rust workspaces (native/ and apps/desktop/)
 make fmt-check      # Check Rust formatting without modifying files (matches CI)
 make lint-scripts   # Check .githooks/pre-commit and all tracked/untracked .sh/.py scripts via scripts/lint-scripts.sh
-make lint           # Check formatting, lint scripts (make lint-scripts), and run clippy (-D warnings)
-make preflight      # Fast local preflight (fmt-check, lint-scripts, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
+make lint           # Check formatting, lint scripts (make lint-scripts), run clippy (-D warnings), and lint .github/workflows/ (SHA-pinning + optional actionlint)
+make preflight      # Fast local preflight (fmt-check, lint-scripts, workflow linting, architecture guards, Linux-compatible clippy -D warnings, 9 platform-independent crate test suites, and workstation-server gitops unit tests)
 make test           # Build + architecture guards + workspace tests + Tern plugin unit suites and smoke
 make verify         # Run full 8-stage offline verification suite (scripts/verify.sh; check-only schema diff)
 make update-schemas # Refresh contracts/workstation-server-schemas.json via scripts/verify.sh --update-schemas
@@ -102,7 +103,8 @@ cargo fetch --manifest-path native/Cargo.toml --locked
 cargo fetch --manifest-path apps/desktop/Cargo.toml --locked
 
 # 2. Fast pre-flight checks (matches Linux preflight job: fmt-check, lint-scripts
-#    [CI runs scripts/lint-scripts.sh --strict], architecture guards,
+#    [CI runs scripts/lint-scripts.sh --strict], workflow linting via
+#    scripts/lint-workflows.sh [run with --strict in CI], architecture guards,
 #    clippy --all-targets --locked -D warnings on native/ workspace + workstation-desktop-core
 #    + workstation-ui-kit, cargo test --locked across the 7 non-server native crates
 #    + workstation-desktop-core + workstation-ui-kit, and workstation-server check + gitops unit tests)

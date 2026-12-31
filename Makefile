@@ -20,6 +20,7 @@ lint-scripts:
 lint: fmt-check lint-scripts
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml --workspace --all-targets -- -D warnings
+	bash scripts/lint-workflows.sh
 
 install-hooks:
 	chmod +x .githooks/pre-commit
@@ -50,6 +51,7 @@ test: build
 	'
 
 preflight: fmt-check lint-scripts
+	bash scripts/lint-workflows.sh
 	bash scripts/architecture-guard.sh
 	$(CARGO) clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy --manifest-path apps/desktop/Cargo.toml -p workstation-desktop-core -p workstation-ui-kit --all-targets --locked -- -D warnings
