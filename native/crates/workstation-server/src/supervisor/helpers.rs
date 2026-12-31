@@ -400,7 +400,7 @@ pub(super) fn tracing_eprintln(msg: &str) {
     eprintln!("[workstation-supervisor] {}", msg);
 }
 
-pub(super) fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+pub(crate) fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
     if idx >= s.len() {
         return s.len();
     }

@@ -16,6 +16,7 @@ pub mod rpc_pipe;
 pub mod server;
 pub mod store;
 pub mod supervisor;
+pub(crate) mod tail_buffer;
 pub mod types;
 pub mod verify;
 pub mod workflow;

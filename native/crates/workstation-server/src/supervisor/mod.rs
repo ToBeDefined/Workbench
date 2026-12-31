@@ -1,6 +1,6 @@
 mod driver_registry;
 mod engine;
-mod helpers;
+pub(crate) mod helpers;
 mod lifecycle;
 mod ui_gates;
 mod workflow_ops;
