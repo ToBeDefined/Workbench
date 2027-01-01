@@ -3032,3 +3032,603 @@ fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
         app.screen().texts()
     );
 }
+
+#[test]
+fn headless_studio_canvas_accessibility_and_single_pointer_controls() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
+    use std::collections::HashMap;
+    use workstation_desktop::state::workflow_studio::StudioViewport;
+    use workstation_desktop::studio_model as sm;
+
+    type Hook = Box<dyn FnOnce(&Store) + Send>;
+    static STUDIO_HOOK: OnceLock<Mutex<Option<Hook>>> = OnceLock::new();
+    let hook_slot = STUDIO_HOOK.get_or_init(|| Mutex::new(None));
+    *hook_slot.lock().unwrap() = None;
+
+    #[component]
+    fn StudioA11yRoot() -> impl IntoElement {
+        theme::apply_active_theme();
+        let mock = Arc::new(MockTransport);
+        let st = Store::with_transport(mock);
+        st.active_tab.set("workflow_studio".into());
+        st.wf_studio.mode.set("template".into());
+        st.wf_studio.current_tpl_id.set("tpl-a11y".into());
+        st.wf_studio.current_tpl_builtin.set(false);
+        st.wf_studio.viewport_w.set(1280.0);
+        st.wf_studio.viewport_h.set(760.0);
+        st.wf_studio.minimap_open.set(true);
+
+        let nodes = vec![
+            sm::StudioNodeSpec {
+                id: "impl".into(),
+                title: "实现节点".into(),
+                kind: "agent".into(),
+                depends_on: vec![],
+                ..Default::default()
+            },
+            sm::StudioNodeSpec {
+                id: "verify".into(),
+                title: "验收节点".into(),
+                kind: "command".into(),
+                depends_on: vec!["impl".into()],
+                ..Default::default()
+            },
+            sm::StudioNodeSpec {
+                id: "signoff".into(),
+                title: "审批节点".into(),
+                kind: "gate".into(),
+                depends_on: vec!["verify".into()],
+                ..Default::default()
+            },
+        ];
+        let mut pos = HashMap::new();
+        pos.insert("impl".into(), (48.0, 60.0));
+        pos.insert("verify".into(), (336.0, 60.0));
+        pos.insert("signoff".into(), (624.0, 60.0));
+        st.wf_studio.nodes.set(nodes);
+        st.wf_studio.positions.set(pos);
+        st.wf_studio.viewport.set(StudioViewport {
+            pan_x: 24.0,
+            pan_y: 24.0,
+            zoom: 1.0,
+        });
+        st.studio_recompute_local_validation();
+        st.studio_reset_core_doc_from_signals(false);
+
+        let st_h = st.clone();
+        view()
+            .w_full()
+            .h_full()
+            .child(app_shell(st))
+            .child(
+                view()
+                    .w(px(2.0))
+                    .h(px(2.0))
+                    .test_id("studio-a11y-hook")
+                    .on_press(move || {
+                        if let Some(f) = STUDIO_HOOK.get().unwrap().lock().unwrap().take() {
+                            f(&st_h);
+                        }
+                    }),
+            )
+            .into_element()
+    }
+
+    let on_store = |app: &mut Headless, f: Hook| {
+        *STUDIO_HOOK.get().unwrap().lock().unwrap() = Some(f);
+        app.press("id:studio-a11y-hook")
+            .expect("press studio-a11y-hook");
+        app.settle();
+    };
+
+    let mut cfg = desktop_config::<StudioA11yRoot>();
+    cfg.viewport = Size::new(px(1440.0), px(900.0));
+    let mut app = Headless::start(cfg).expect("start StudioA11yRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 150);
+
+    // 1. Verify accessible roles and non-empty labels on pan, edge-cycle, edge-list, and minimap controls.
+    for selector in [
+        "role:button[向左平移画布]",
+        "role:button[向上平移画布]",
+        "role:button[向下平移画布]",
+        "role:button[向右平移画布]",
+        "role:button[居中适应画布]",
+        "role:button[上一条连线]",
+        "role:button[下一条连线]",
+        "role:button[缩略图适应画布]",
+        "role:button[定位到节点 实现节点]",
+        "role:button[定位到节点 验收节点]",
+        "role:button[选择连线 impl → verify]",
+        "role:button[选择连线 verify → signoff]",
+        "role:button[节点 实现节点 (智能体实现)]",
+    ] {
+        assert!(
+            app.screen().matches(selector).expect("query a11y selector"),
+            "expected accessible control matching {selector}"
+        );
+    }
+
+    // 2. Verify keyboard focusability and visible focus rings on minimap, pan, edge-cycle, and edge-list controls.
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:studio-minimap-fit", 80),
+        "studio-minimap-fit must be keyboard focusable with a visible focus ring"
+    );
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:studio-minimap-jump-impl", 10),
+        "studio-minimap-jump-impl must be keyboard focusable with a visible focus ring"
+    );
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:btn-studio-pan-left", 20),
+        "btn-studio-pan-left must be keyboard focusable with a visible focus ring"
+    );
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:btn-studio-edge-prev", 20),
+        "btn-studio-edge-prev must be keyboard focusable with a visible focus ring"
+    );
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:studio-edge-item-impl-verify", 40),
+        "studio-edge-item-impl-verify must be keyboard focusable with a visible focus ring"
+    );
+
+    // 3. Single-pointer viewport panning (zero dragging).
+    app.press("id:btn-studio-pan-right")
+        .expect("pan right button");
+    app.press("id:btn-studio-pan-down")
+        .expect("pan down button");
+    advance(&mut app, 80);
+    let vp_slot = Arc::new(Mutex::new((0.0_f64, 0.0_f64)));
+    let vp_s = vp_slot.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            let vp = st.wf_studio.viewport.get();
+            *vp_s.lock().unwrap() = (vp.pan_x, vp.pan_y);
+        }),
+    );
+    assert_eq!(*vp_slot.lock().unwrap(), (24.0 - 64.0, 24.0 - 64.0));
+
+    // 4. Single-pointer minimap jump centers and selects target node.
+    app.press("id:studio-minimap-jump-verify")
+        .expect("press minimap jump verify");
+    advance(&mut app, 100);
+    for selector in [
+        "role:button[向左微调节点]",
+        "role:button[向上微调节点]",
+        "role:button[向下微调节点]",
+        "role:button[向右微调节点]",
+    ] {
+        assert!(
+            app.screen().matches(selector).expect("query nudge button"),
+            "expected accessible nudge button matching {selector}"
+        );
+    }
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:btn-studio-nudge-left", 80),
+        "btn-studio-nudge-left must be keyboard focusable with a visible focus ring"
+    );
+
+    // 5. Single-pointer node nudge updates position, marks dirty, syncs X/Y inputs, and pushes undo.
+    app.press("id:btn-studio-nudge-right").expect("nudge right");
+    app.press("id:btn-studio-nudge-down").expect("nudge down");
+    advance(&mut app, 80);
+    let check_slot = Arc::new(Mutex::new((
+        (0.0_f64, 0.0_f64),
+        String::new(),
+        String::new(),
+        false,
+        false,
+        false,
+    )));
+    let cs = check_slot.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            let pos = st.wf_studio.positions.get()["verify"];
+            *cs.lock().unwrap() = (
+                pos,
+                st.wf_studio.sel_pos_x.get(),
+                st.wf_studio.sel_pos_y.get(),
+                st.wf_studio.draft_dirty.get(),
+                st.wf_studio.layout_dirty.get(),
+                st.studio_can_undo(),
+            );
+        }),
+    );
+    let (pos_after, sx, sy, draft_dirty, layout_dirty, can_undo) =
+        check_slot.lock().unwrap().clone();
+    assert_eq!(pos_after, (336.0 + sm::GRID_SNAP, 60.0 + sm::GRID_SNAP));
+    assert_eq!(sx, "348");
+    assert_eq!(sy, "72");
+    assert!(draft_dirty, "template mode nudge must mark draft_dirty");
+    assert!(layout_dirty, "nudge must mark layout_dirty");
+    assert!(can_undo, "nudge must push undo snapshot");
+
+    // 6. Numeric coordinate edits update position and undo cleanly; instance mode marks layout_dirty.
+    on_store(
+        &mut app,
+        Box::new(|st| {
+            st.studio_set_selected_node_pos(420.0, 144.0);
+        }),
+    );
+    let pos_edit = Arc::new(Mutex::new((
+        (0.0_f64, 0.0_f64),
+        String::new(),
+        String::new(),
+    )));
+    let pe = pos_edit.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *pe.lock().unwrap() = (
+                st.wf_studio.positions.get()["verify"],
+                st.wf_studio.sel_pos_x.get(),
+                st.wf_studio.sel_pos_y.get(),
+            );
+        }),
+    );
+    assert_eq!(pos_edit.lock().unwrap().0, (420.0, 144.0));
+    assert_eq!(pos_edit.lock().unwrap().1, "420");
+    assert_eq!(pos_edit.lock().unwrap().2, "144");
+
+    on_store(
+        &mut app,
+        Box::new(|st| {
+            st.studio_undo();
+        }),
+    );
+    let pe2 = pos_edit.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *pe2.lock().unwrap() = (
+                st.wf_studio.positions.get()["verify"],
+                st.wf_studio.sel_pos_x.get(),
+                st.wf_studio.sel_pos_y.get(),
+            );
+        }),
+    );
+    assert_eq!(
+        pos_edit.lock().unwrap().0,
+        (348.0, 72.0),
+        "undo must restore previous node coordinates"
+    );
+    assert_eq!(pos_edit.lock().unwrap().1, "348");
+    assert_eq!(pos_edit.lock().unwrap().2, "72");
+
+    // Instance mode coordinate edit marks layout_dirty cleanly.
+    let inst_dirty = Arc::new(Mutex::new(false));
+    let id_slot = inst_dirty.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            st.wf_studio.mode.set("instance".into());
+            st.wf_studio.layout_dirty.set(false);
+            st.studio_nudge_selected_node(sm::GRID_SNAP, 0.0, true);
+            *id_slot.lock().unwrap() = st.wf_studio.layout_dirty.get();
+            st.wf_studio.mode.set("template".into());
+        }),
+    );
+    assert!(
+        *inst_dirty.lock().unwrap(),
+        "instance mode nudge must mark layout_dirty"
+    );
+
+    // 7. Single-pointer edge picker: select edge via bottom strip / inspector list and delete via button.
+    app.press("id:studio-deselect-node")
+        .expect("deselect node to show global edge list");
+    advance(&mut app, 80);
+    app.press("id:studio-edge-item-impl-verify")
+        .expect("select edge impl -> verify");
+    advance(&mut app, 80);
+    assert!(
+        app.shows("连线依赖详情"),
+        "selecting edge via single-pointer list opens edge_props_view"
+    );
+    app.press("id:studio-edge-props-next")
+        .expect("cycle to next edge");
+    advance(&mut app, 80);
+    let edge_slot = Arc::new(Mutex::new(None::<(String, String)>));
+    let es = edge_slot.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *es.lock().unwrap() = st.wf_studio.selected_edge.get();
+        }),
+    );
+    assert_eq!(
+        *edge_slot.lock().unwrap(),
+        Some(("verify".to_string(), "signoff".to_string()))
+    );
+    app.press("id:inspector-delete-edge")
+        .expect("delete selected edge");
+    advance(&mut app, 80);
+    let edges_left = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let el = edges_left.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *el.lock().unwrap() = st.studio_all_edges();
+        }),
+    );
+    assert_eq!(
+        *edges_left.lock().unwrap(),
+        vec![("impl".to_string(), "verify".to_string())]
+    );
+}
+
+#[test]
+fn headless_studio_canvas_keyboard_shortcuts_main_and_detached() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
+    use std::collections::HashMap;
+    use workstation_desktop::state::workflow_studio::StudioViewport;
+    use workstation_desktop::studio_model as sm;
+
+    type Hook = Box<dyn FnOnce(&Store) + Send>;
+    static KEY_HOOK: OnceLock<Mutex<Option<Hook>>> = OnceLock::new();
+    let hook_slot = KEY_HOOK.get_or_init(|| Mutex::new(None));
+    *hook_slot.lock().unwrap() = None;
+
+    #[component]
+    fn StudioKeyRoot() -> impl IntoElement {
+        theme::apply_active_theme();
+        let mock = Arc::new(MockTransport);
+        let st = Store::with_transport(mock);
+        st.active_tab.set("workflow_studio".into());
+        st.wf_studio.mode.set("template".into());
+        st.wf_studio.current_tpl_id.set("tpl-keys".into());
+        st.wf_studio.current_tpl_builtin.set(false);
+        st.wf_studio.viewport_w.set(1280.0);
+        st.wf_studio.viewport_h.set(760.0);
+
+        let nodes = vec![
+            sm::StudioNodeSpec {
+                id: "n1".into(),
+                title: "节点一".into(),
+                kind: "agent".into(),
+                depends_on: vec![],
+                ..Default::default()
+            },
+            sm::StudioNodeSpec {
+                id: "n2".into(),
+                title: "节点二".into(),
+                kind: "command".into(),
+                depends_on: vec!["n1".into()],
+                ..Default::default()
+            },
+        ];
+        let mut pos = HashMap::new();
+        pos.insert("n1".into(), (48.0, 48.0));
+        pos.insert("n2".into(), (336.0, 48.0));
+        st.wf_studio.nodes.set(nodes);
+        st.wf_studio.positions.set(pos);
+        st.wf_studio.viewport.set(StudioViewport {
+            pan_x: 24.0,
+            pan_y: 24.0,
+            zoom: 1.0,
+        });
+        st.studio_recompute_local_validation();
+        st.studio_reset_core_doc_from_signals(false);
+
+        let st_h = st.clone();
+        view()
+            .w_full()
+            .h_full()
+            .child(app_shell(st))
+            .child(
+                view()
+                    .w(px(2.0))
+                    .h(px(2.0))
+                    .test_id("studio-key-hook")
+                    .on_press(move || {
+                        if let Some(f) = KEY_HOOK.get().unwrap().lock().unwrap().take() {
+                            f(&st_h);
+                        }
+                    }),
+            )
+            .into_element()
+    }
+
+    let on_store = |app: &mut Headless, f: Hook| {
+        *KEY_HOOK.get().unwrap().lock().unwrap() = Some(f);
+        app.press("id:studio-key-hook")
+            .expect("press studio-key-hook");
+        app.settle();
+    };
+
+    let mut cfg = desktop_config::<StudioKeyRoot>();
+    cfg.viewport = Size::new(px(1440.0), px(900.0));
+    let mut app = Headless::start(cfg).expect("start StudioKeyRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 120);
+
+    // 1. Directional panning with arrows when no node is selected.
+    app.press_key("right").expect("pan right via arrow");
+    app.press_key("shift+down")
+        .expect("fine pan down via shift+arrow");
+    advance(&mut app, 80);
+    let vp_slot = Arc::new(Mutex::new((0.0_f64, 0.0_f64, 1.0_f64)));
+    let vp_s = vp_slot.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            let vp = st.wf_studio.viewport.get();
+            *vp_s.lock().unwrap() = (vp.pan_x, vp.pan_y, vp.zoom);
+        }),
+    );
+    assert_eq!(vp_slot.lock().unwrap().0, 24.0 - 64.0);
+    assert_eq!(vp_slot.lock().unwrap().1, 24.0 - 16.0);
+
+    // 2. Cycle nodes with ']' and '[', nudge selected node with arrows & Shift+arrows, pan with Alt+arrows.
+    app.press_key("]").expect("select first node");
+    advance(&mut app, 80);
+    app.press_key("right").expect("nudge node right by grid");
+    app.press_key("shift+down")
+        .expect("fine nudge node down by 2px");
+    advance(&mut app, 80);
+    let node_slot = Arc::new(Mutex::new((String::new(), (0.0_f64, 0.0_f64))));
+    let ns = node_slot.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            let id = st.wf_studio.selected_node.get();
+            let pos = st.wf_studio.positions.get()[&id];
+            *ns.lock().unwrap() = (id, pos);
+        }),
+    );
+    assert_eq!(node_slot.lock().unwrap().0, "n1");
+    assert_eq!(node_slot.lock().unwrap().1, (48.0 + sm::GRID_SNAP, 50.0));
+
+    let vp_before_alt = Arc::new(Mutex::new((0.0_f64, 0.0_f64)));
+    let vba = vp_before_alt.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            let vp = st.wf_studio.viewport.get();
+            *vba.lock().unwrap() = (vp.pan_x, vp.pan_y);
+        }),
+    );
+    app.press_key("alt+left")
+        .expect("alt+left pans viewport even with node selected");
+    advance(&mut app, 80);
+    let vp_after_alt = Arc::new(Mutex::new((0.0_f64, 0.0_f64)));
+    let vaa = vp_after_alt.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            let vp = st.wf_studio.viewport.get();
+            *vaa.lock().unwrap() = (vp.pan_x, vp.pan_y);
+        }),
+    );
+    assert_eq!(
+        vp_after_alt.lock().unwrap().0,
+        vp_before_alt.lock().unwrap().0 + 64.0
+    );
+
+    // 3. When::NotEditing guardrail: typing into inspector input must NOT nudge node or open delete modal.
+    app.type_text("id:studio-ins-title", "X")
+        .expect("focus and type in node title input");
+    app.press_key("right")
+        .expect("right arrow inside text input");
+    app.press_key("backspace")
+        .expect("backspace inside text input");
+    advance(&mut app, 80);
+    let editing_guard = Arc::new(Mutex::new(((0.0_f64, 0.0_f64), false)));
+    let eg = editing_guard.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *eg.lock().unwrap() = (
+                st.wf_studio.positions.get()["n1"],
+                st.wf_studio.remove_node_open.get(),
+            );
+        }),
+    );
+    assert_eq!(
+        editing_guard.lock().unwrap().0,
+        (60.0, 50.0),
+        "arrow key while editing text input must not nudge node"
+    );
+    assert!(
+        !editing_guard.lock().unwrap().1,
+        "backspace while editing text input must not trigger node delete modal"
+    );
+
+    // Blur input by pressing Escape (clears nothing destructive) or pressing a non-input button.
+    app.press("id:btn-studio-pan-fit")
+        .expect("move focus out of text input");
+    advance(&mut app, 80);
+
+    // 4. Blocking modal guardrail: shortcuts ignored while SaveAs modal is open.
+    let pos_before_modal = Arc::new(Mutex::new((0.0_f64, 0.0_f64)));
+    let pbm = pos_before_modal.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *pbm.lock().unwrap() = st.wf_studio.positions.get()["n1"];
+            st.studio_set_window_hint("main");
+            st.studio_open_save_as_modal();
+        }),
+    );
+    advance(&mut app, 80);
+    app.press_key("right")
+        .expect("right arrow while blocking modal open");
+    advance(&mut app, 80);
+    app.press_key("escape")
+        .expect("escape closes blocking modal");
+    advance(&mut app, 80);
+    let pos_after_modal = Arc::new(Mutex::new((0.0_f64, 0.0_f64)));
+    let pam = pos_after_modal.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *pam.lock().unwrap() = st.wf_studio.positions.get()["n1"];
+        }),
+    );
+    assert_eq!(
+        *pos_after_modal.lock().unwrap(),
+        *pos_before_modal.lock().unwrap(),
+        "shortcuts must be ignored while a blocking modal is open"
+    );
+
+    // 5. Zoom, reset, fit, and edge cycle + keyboard delete.
+    app.press_key("=").expect("zoom in");
+    advance(&mut app, 60);
+    let z_slot = Arc::new(Mutex::new(1.0_f64));
+    let zs = z_slot.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *zs.lock().unwrap() = st.wf_studio.viewport.get().zoom;
+        }),
+    );
+    assert!(*z_slot.lock().unwrap() > 1.0);
+    app.press_key("0").expect("zoom reset");
+    advance(&mut app, 60);
+    let zs2 = z_slot.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *zs2.lock().unwrap() = st.wf_studio.viewport.get().zoom;
+        }),
+    );
+    assert!((*z_slot.lock().unwrap() - 1.0).abs() < 1e-3);
+
+    app.press_key("shift+]").expect("cycle to first edge");
+    advance(&mut app, 80);
+    app.press_key("delete")
+        .expect("delete selected edge via Delete key");
+    advance(&mut app, 80);
+    let edges_count = Arc::new(Mutex::new(99_usize));
+    let ec = edges_count.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *ec.lock().unwrap() = st.studio_all_edges().len();
+        }),
+    );
+    assert_eq!(
+        *edges_count.lock().unwrap(),
+        0,
+        "Delete key must delete the keyboard-selected edge"
+    );
+
+    // 6. Detached studio window registers the same keyboard shortcuts without panic.
+    on_store(
+        &mut app,
+        Box::new(|st| {
+            st.wf_studio.window_open.set(true);
+        }),
+    );
+    advance(&mut app, 120);
+    let detached_open = Arc::new(Mutex::new(false));
+    let dopen = detached_open.clone();
+    on_store(
+        &mut app,
+        Box::new(move |st| {
+            *dopen.lock().unwrap() = st.wf_studio.window_open.get();
+            st.wf_studio.window_open.set(false);
+        }),
+    );
+    assert!(*detached_open.lock().unwrap());
+}
