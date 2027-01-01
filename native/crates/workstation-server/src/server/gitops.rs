@@ -430,4 +430,160 @@ mod tests {
             .unwrap_err();
         assert_eq!(bad_mode.code, "INVALID_INPUT");
     }
+
+    #[tokio::test]
+    async fn gitops_methods_enforce_scopes_validation_not_found_and_fs_handlers() {
+        use crate::server::registry::{
+            assert_missing_scopes_rejected, assert_rpc_err, dispatch_local, dispatch_remote,
+        };
+
+        let (_dir, state) = AppState::for_test().await;
+        let ws_temp = tempfile::tempdir().unwrap();
+        let ws_dir = ws_temp.path().join("repo_ws");
+        std::fs::create_dir_all(ws_dir.join("src")).unwrap();
+        std::fs::write(ws_dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+
+        // Table-driven scope enforcement across all 19 gitops methods.
+        let scope_cases: Vec<(&str, Value, &[&str])> = vec![
+            ("repo.diff", json!({}), &["gitlab:read"]),
+            ("repo.branchInfo", json!({}), &["gitlab:read"]),
+            ("repo.stage", json!({}), &["repo:read"]),
+            ("repo.unstage", json!({}), &["repo:read"]),
+            ("repo.discard", json!({}), &["repo:read"]),
+            ("repo.commit", json!({}), &["repo:read"]),
+            ("repo.push", json!({}), &["repo:read"]),
+            ("repo.tree", json!({}), &["gitlab:read"]),
+            ("repo.file", json!({}), &["gitlab:read"]),
+            ("github.createDraftPr", json!({}), &["repo:read"]),
+            ("gitlab.listMrs", json!({}), &["repo:read"]),
+            ("gitlab.getMrDiff", json!({}), &["repo:read"]),
+            ("gitlab.createDraftMr", json!({}), &["gitlab:read"]),
+            ("gitlab.getConfig", json!({}), &["repo:read"]),
+            ("gitlab.setConfig", json!({}), &["gitlab:read"]),
+            ("gitlab.testConnection", json!({}), &["repo:read"]),
+            ("gitlab.listProjects", json!({}), &["repo:read"]),
+            ("gitlab.getMr", json!({}), &["repo:read"]),
+            ("mr.list", json!({}), &["repo:read"]),
+        ];
+        assert_missing_scopes_rejected(&GITOPS_CAPABILITY, &state, &scope_cases).await;
+
+        // Invalid parameters across all parameter-validating methods.
+        let ws_str = ws_dir.to_string_lossy().into_owned();
+        let invalid_cases = [
+            ("repo.branchInfo", json!({})),
+            ("repo.stage", json!({})),
+            ("repo.stage", json!({ "path": "a.rs" })),
+            ("repo.unstage", json!({})),
+            ("repo.discard", json!({})),
+            ("repo.commit", json!({})),
+            ("repo.commit", json!({ "cwd": ws_str, "message": 123 })),
+            ("repo.push", json!({})),
+            ("repo.push", json!({ "cwd": ws_str, "force": "nope" })),
+            ("repo.tree", json!({})),
+            ("repo.file", json!({})),
+            ("repo.file", json!({ "cwd": ws_str })),
+            ("github.createDraftPr", json!({})),
+            (
+                "github.createDraftPr",
+                json!({ "cwd": ws_str, "title": 123 }),
+            ),
+            ("gitlab.listMrs", json!({})),
+            ("gitlab.getMrDiff", json!({})),
+            ("gitlab.getMrDiff", json!({ "projectId": "p" })),
+            ("gitlab.createDraftMr", json!({})),
+            ("gitlab.createDraftMr", json!({ "projectId": "p" })),
+            ("gitlab.getMr", json!({})),
+            ("gitlab.getMr", json!({ "projectId": "p" })),
+        ];
+        for (method, params) in invalid_cases {
+            let err = dispatch_local(&GITOPS_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "INVALID_INPUT", None);
+        }
+
+        // Unknown taskId maps to NOT_FOUND.
+        for (method, params) in [
+            ("repo.diff", json!({ "taskId": "missing_task" })),
+            ("repo.branchInfo", json!({ "taskId": "missing_task" })),
+            (
+                "repo.stage",
+                json!({ "taskId": "missing_task", "path": "a.rs" }),
+            ),
+            (
+                "repo.unstage",
+                json!({ "taskId": "missing_task", "path": "a.rs" }),
+            ),
+            (
+                "repo.discard",
+                json!({ "taskId": "missing_task", "path": "a.rs" }),
+            ),
+            ("repo.commit", json!({ "taskId": "missing_task" })),
+            ("repo.push", json!({ "taskId": "missing_task" })),
+            ("github.createDraftPr", json!({ "taskId": "missing_task" })),
+        ] {
+            let err = dispatch_local(&GITOPS_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "NOT_FOUND", None);
+        }
+
+        // Remote gitlab.setConfig is rejected as local_only even with local:control.
+        let remote_err = dispatch_remote(
+            &GITOPS_CAPABILITY,
+            &state,
+            &["local:control"],
+            "gitlab.setConfig",
+            json!({ "baseUrl": "https://gitlab.example.com" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_err, "POLICY_DENIED", Some("local_only"));
+
+        // In-process filesystem handlers: repo.tree and repo.file.
+        let tree = dispatch_local(
+            &GITOPS_CAPABILITY,
+            &state,
+            "repo.tree",
+            json!({ "cwd": ws_dir.to_string_lossy() }),
+        )
+        .await
+        .unwrap();
+        assert!(tree.get("entries").and_then(Value::as_array).is_some());
+
+        let file = dispatch_local(
+            &GITOPS_CAPABILITY,
+            &state,
+            "repo.file",
+            json!({ "cwd": ws_dir.to_string_lossy(), "path": "src/lib.rs" }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            file["content"]
+                .as_str()
+                .unwrap_or("")
+                .contains("pub fn ok()")
+        );
+
+        // Unconfigured GitLab client rejects testConnection / listProjects without network.
+        let tc_err = dispatch_local(
+            &GITOPS_CAPABILITY,
+            &state,
+            "gitlab.testConnection",
+            json!({}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(tc_err.code, "UPSTREAM_ERROR");
+        let lp_err = dispatch_local(&GITOPS_CAPABILITY, &state, "gitlab.listProjects", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(lp_err.code, "UPSTREAM_ERROR");
+
+        let unknown = dispatch_local(&GITOPS_CAPABILITY, &state, "gitops.unknown", json!({}))
+            .await
+            .unwrap_err();
+        assert_rpc_err(&unknown, "METHOD_NOT_FOUND", Some("method_not_found"));
+    }
 }

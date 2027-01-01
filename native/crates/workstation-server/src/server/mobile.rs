@@ -270,4 +270,98 @@ mod tests {
         assert_eq!(blocked.code, "POLICY_DENIED");
         assert_eq!(blocked.reason_code.as_deref(), Some("local_only"));
     }
+
+    #[tokio::test]
+    async fn mobile_methods_enforce_scopes_validation_and_not_found() {
+        use crate::server::registry::{
+            assert_missing_scopes_rejected, assert_rpc_err, dispatch_local,
+        };
+
+        let (_dir, state) = AppState::for_test().await;
+
+        // Table-driven scope enforcement across all 6 mobile methods.
+        let scope_cases: Vec<(&str, Value, &[&str])> = vec![
+            ("mobile.devices", json!({}), &["task:read"]),
+            ("mobile.runs", json!({}), &["task:read"]),
+            ("mobile.artifact", json!({}), &["task:read"]),
+            ("mobile.verify", json!({}), &["evidence:read"]),
+            ("mobile.boot", json!({}), &["task:submit"]),
+            ("mobile.shutdown", json!({}), &["task:submit"]),
+        ];
+        assert_missing_scopes_rejected(&MOBILE_CAPABILITY, &state, &scope_cases).await;
+
+        // Invalid parameters for all parameter-validating methods.
+        let invalid_cases = [
+            ("mobile.artifact", json!({})),
+            ("mobile.verify", json!({})),
+            ("mobile.verify", json!({ "spec": "bad" })),
+            ("mobile.boot", json!({})),
+            ("mobile.shutdown", json!({})),
+        ];
+        for (method, params) in invalid_cases {
+            let err = dispatch_local(&MOBILE_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "INVALID_INPUT", None);
+        }
+
+        // Missing entity error mapping.
+        let missing_task = dispatch_local(
+            &MOBILE_CAPABILITY,
+            &state,
+            "mobile.verify",
+            json!({ "taskId": "task_does_not_exist" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&missing_task, "NOT_FOUND", None);
+
+        let missing_artifact = dispatch_local(
+            &MOBILE_CAPABILITY,
+            &state,
+            "mobile.artifact",
+            json!({ "path": "/nonexistent/artifact.png" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&missing_artifact, "NOT_FOUND", None);
+
+        // Non-png artifact rejected with INVALID_INPUT.
+        let artifacts_dir = state.store.artifacts_dir();
+        std::fs::create_dir_all(&artifacts_dir).unwrap();
+        let txt_path = artifacts_dir.join("notes.txt");
+        std::fs::write(&txt_path, b"hello").unwrap();
+        let bad_ext = dispatch_local(
+            &MOBILE_CAPABILITY,
+            &state,
+            "mobile.artifact",
+            json!({ "path": txt_path.to_string_lossy() }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&bad_ext, "INVALID_INPUT", None);
+
+        // Task without mobileSpec rejects mobile.verify when no inline spec is provided.
+        let ws = tempfile::tempdir().unwrap();
+        let (task, _) = state
+            .store
+            .create_task(&test_launch_req("no mobile spec", ws.path()), "autonomy")
+            .await
+            .unwrap();
+        let no_spec = dispatch_local(
+            &MOBILE_CAPABILITY,
+            &state,
+            "mobile.verify",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&no_spec, "INVALID_INPUT", None);
+
+        // Unknown method returns METHOD_NOT_FOUND.
+        let unknown = dispatch_local(&MOBILE_CAPABILITY, &state, "mobile.unknown", json!({}))
+            .await
+            .unwrap_err();
+        assert_rpc_err(&unknown, "METHOD_NOT_FOUND", Some("method_not_found"));
+    }
 }

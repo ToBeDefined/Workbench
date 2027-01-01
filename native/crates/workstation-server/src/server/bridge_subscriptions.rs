@@ -438,7 +438,7 @@ impl BridgeSubscriptionCoordinator {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn replay_events_catchup(
+    pub(super) async fn replay_events_catchup(
         state: &Arc<AppState>,
         membership: Option<SubMembership<'_>>,
         task_filter: &Option<String>,
@@ -497,7 +497,7 @@ impl BridgeSubscriptionCoordinator {
     /// Drains buffered live events and attempts to transition the subscription to
     /// live mode. Returns `Ok(true)` if live mode was activated, or `Ok(false)` if
     /// `needs_catchup` was set during draining and another SQLite pass is required.
-    async fn drain_pending_and_activate_live(
+    pub(super) async fn drain_pending_and_activate_live(
         membership: Option<SubMembership<'_>>,
         ev_state: &Arc<StdMutex<EventSubState>>,
         channel: &str,

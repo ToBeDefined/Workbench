@@ -500,4 +500,346 @@ mod tests {
         assert_eq!(err.code, "POLICY_DENIED");
         assert_eq!(err.reason_code.as_deref(), Some("local_only"));
     }
+
+    #[tokio::test]
+    async fn workflow_methods_enforce_scopes_validation_remote_guards_and_happy_paths() {
+        use crate::server::registry::{
+            assert_missing_scopes_rejected, assert_rpc_err, dispatch_local, dispatch_remote,
+        };
+
+        let (dir, state) = AppState::for_test().await;
+
+        // Table-driven missing scope checks across all 20 workflow methods.
+        let scope_cases: Vec<(&str, Value, &[&str])> = vec![
+            ("workflow.nodes", json!({}), &["gate:read"]),
+            ("workflow.getGraph", json!({}), &["gate:read"]),
+            ("workflow.mutate", json!({}), &["task:read"]),
+            ("workflow.listTemplates", json!({}), &["gate:read"]),
+            ("workflow.getTemplate", json!({}), &["gate:read"]),
+            ("workflow.createTemplate", json!({}), &["task:read"]),
+            ("workflow.saveDraft", json!({}), &["task:read"]),
+            ("workflow.publishTemplate", json!({}), &["task:read"]),
+            ("workflow.listTemplateVersions", json!({}), &["gate:read"]),
+            ("workflow.getTemplateVersion", json!({}), &["gate:read"]),
+            ("workflow.rollbackTemplate", json!({}), &["task:read"]),
+            ("workflow.duplicateTemplate", json!({}), &["task:read"]),
+            ("workflow.archiveTemplate", json!({}), &["task:read"]),
+            ("workflow.validate", json!({}), &["gate:read"]),
+            ("workflow.diff", json!({}), &["gate:read"]),
+            ("workflow.saveLayout", json!({}), &["task:read"]),
+            ("workflow.history", json!({}), &["gate:read"]),
+            ("workflow.getVersion", json!({}), &["gate:read"]),
+            ("workflow.applySpec", json!({}), &["task:read"]),
+            ("workflow.rollback", json!({}), &["task:read"]),
+        ];
+        assert_missing_scopes_rejected(&WORKFLOW_CAPABILITY, &state, &scope_cases).await;
+
+        // Invalid parameters across parameter-validating methods.
+        let invalid_cases = [
+            ("workflow.nodes", json!({})),
+            ("workflow.getGraph", json!({})),
+            ("workflow.mutate", json!({})),
+            ("workflow.getTemplate", json!({})),
+            ("workflow.listTemplateVersions", json!({})),
+            ("workflow.getTemplateVersion", json!({})),
+            ("workflow.getTemplateVersion", json!({ "templateId": "x" })),
+            ("workflow.rollbackTemplate", json!({})),
+            ("workflow.duplicateTemplate", json!({})),
+            ("workflow.archiveTemplate", json!({})),
+            ("workflow.validate", json!({})),
+            ("workflow.saveLayout", json!({ "layout": {} })),
+            ("workflow.history", json!({})),
+            ("workflow.getVersion", json!({})),
+            ("workflow.getVersion", json!({ "taskId": "t1" })),
+            ("workflow.applySpec", json!({})),
+            ("workflow.rollback", json!({})),
+            ("workflow.rollback", json!({ "taskId": "t1" })),
+        ];
+        for (method, params) in invalid_cases {
+            let err = dispatch_local(&WORKFLOW_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "INVALID_INPUT", None);
+        }
+
+        // Missing entity error mapping.
+        for (method, params) in [
+            ("workflow.getTemplate", json!({ "id": "missing_tpl" })),
+            (
+                "workflow.getTemplateVersion",
+                json!({ "templateId": "missing_tpl", "version": 1 }),
+            ),
+            (
+                "workflow.rollback",
+                json!({ "taskId": "missing_task", "targetGraphVersion": 1 }),
+            ),
+        ] {
+            let err = dispatch_local(&WORKFLOW_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "NOT_FOUND", None);
+        }
+
+        // Full SQLite-backed template lifecycle happy path + remote rollbackTemplate guard.
+        let safe_spec = json!({
+            "name": "Safe Template",
+            "nodes": [{ "id": "a", "title": "Plan", "kind": "agent", "prompt": "plan" }]
+        });
+        let cmd_spec = json!({
+            "name": "Cmd Template",
+            "nodes": [{ "id": "c", "title": "Run", "kind": "command", "command": "echo hi" }]
+        });
+
+        let created = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.createTemplate",
+            json!({ "name": "My Tpl", "category": "dev", "spec": cmd_spec }),
+        )
+        .await
+        .unwrap();
+        let tpl_id = created["template"]["id"]
+            .as_str()
+            .or_else(|| created["id"].as_str())
+            .expect("template id")
+            .to_string();
+
+        let listed = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.listTemplates",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert!(!listed["templates"].as_array().unwrap().is_empty());
+
+        let fetched = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.getTemplate",
+            json!({ "id": tpl_id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fetched["template"]["id"]
+                .as_str()
+                .or_else(|| fetched["id"].as_str()),
+            Some(tpl_id.as_str())
+        );
+
+        let _draft = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.saveDraft",
+            json!({ "id": tpl_id, "name": "My Tpl v2", "spec": safe_spec }),
+        )
+        .await
+        .unwrap();
+
+        let _pub = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.publishTemplate",
+            json!({ "id": tpl_id, "name": "My Tpl v2", "spec": safe_spec }),
+        )
+        .await
+        .unwrap();
+
+        let versions = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.listTemplateVersions",
+            json!({ "templateId": tpl_id }),
+        )
+        .await
+        .unwrap();
+        assert!(versions["versions"].as_array().unwrap().len() >= 2);
+
+        let v1 = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.getTemplateVersion",
+            json!({ "templateId": tpl_id, "version": 1 }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(v1["version"], 1);
+
+        // Remote rollbackTemplate to v1 (which has a command node) is blocked as local_only.
+        let remote_rb_tpl = dispatch_remote(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            &["task:submit"],
+            "workflow.rollbackTemplate",
+            json!({ "templateId": tpl_id, "version": 1 }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_rb_tpl, "POLICY_DENIED", Some("local_only"));
+
+        let _rb_tpl = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.rollbackTemplate",
+            json!({ "templateId": tpl_id, "version": 1 }),
+        )
+        .await
+        .unwrap();
+
+        let dup = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.duplicateTemplate",
+            json!({ "id": tpl_id, "name": "Dup Tpl" }),
+        )
+        .await
+        .unwrap();
+        assert!(dup["template"]["id"].is_string() || dup["id"].is_string());
+
+        let arch = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.archiveTemplate",
+            json!({ "id": tpl_id, "archived": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(arch["archived"], true);
+
+        // Workflow instance graph happy paths: nodes, validate, diff, saveLayout, history, getVersion, applySpec, rollback.
+        let (wf_task, _) = state
+            .store
+            .create_task(&test_launch_req("wf ops", dir.path()), "workflow")
+            .await
+            .unwrap();
+        let initial_spec: crate::workflow::WorkflowSpec =
+            serde_json::from_value(cmd_spec.clone()).unwrap();
+        state
+            .store
+            .set_task_workflow_spec(&wf_task.id, &cmd_spec.to_string())
+            .await
+            .unwrap();
+        state
+            .store
+            .record_initial_workflow_graph_version(&wf_task.id, &initial_spec, "launch", "init")
+            .await
+            .unwrap();
+
+        let nodes = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.nodes",
+            json!({ "taskId": wf_task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(nodes["graphVersion"], 1);
+
+        let validated = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.validate",
+            json!({ "spec": safe_spec }),
+        )
+        .await
+        .unwrap();
+        assert!(validated.get("ok").is_some() || validated.get("errors").is_some());
+
+        let diffed = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.diff",
+            json!({ "baseSpec": cmd_spec, "targetSpec": safe_spec }),
+        )
+        .await
+        .unwrap();
+        assert!(diffed.is_object());
+
+        let layout = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.saveLayout",
+            json!({ "taskId": wf_task.id, "layout": { "nodes": {} } }),
+        )
+        .await
+        .unwrap();
+        assert!(layout.is_object());
+
+        let hist = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.history",
+            json!({ "taskId": wf_task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hist["versions"].as_array().unwrap().len(), 1);
+
+        let gv1 = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.getVersion",
+            json!({ "taskId": wf_task.id, "graphVersion": 1 }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            gv1["graphVersion"]
+                .as_i64()
+                .or_else(|| gv1["version"]["graphVersion"].as_i64())
+                .or_else(|| gv1["version"]["version"].as_i64()),
+            Some(1)
+        );
+
+        // Remote applySpec with command node is rejected as local_only.
+        let remote_apply = dispatch_remote(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            &["task:submit"],
+            "workflow.applySpec",
+            json!({ "taskId": wf_task.id, "spec": cmd_spec, "start": false }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_apply, "POLICY_DENIED", Some("local_only"));
+
+        let applied = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.applySpec",
+            json!({ "taskId": wf_task.id, "spec": safe_spec, "start": false }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(applied["graphVersion"], 2);
+
+        // Remote rollback to v1 (command node) is rejected as local_only.
+        let remote_rb = dispatch_remote(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            &["task:submit"],
+            "workflow.rollback",
+            json!({ "taskId": wf_task.id, "targetGraphVersion": 1, "start": false }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_rb, "POLICY_DENIED", Some("local_only"));
+
+        let rolled = dispatch_local(
+            &WORKFLOW_CAPABILITY,
+            &state,
+            "workflow.rollback",
+            json!({ "taskId": wf_task.id, "targetGraphVersion": 1, "start": false }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rolled["graphVersion"], 3);
+
+        let unknown = dispatch_local(&WORKFLOW_CAPABILITY, &state, "workflow.unknown", json!({}))
+            .await
+            .unwrap_err();
+        assert_rpc_err(&unknown, "METHOD_NOT_FOUND", Some("method_not_found"));
+    }
 }

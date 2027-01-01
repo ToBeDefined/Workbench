@@ -400,4 +400,247 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, "POLICY_DENIED");
     }
+
+    #[tokio::test]
+    async fn task_methods_enforce_scopes_validation_not_found_and_happy_paths() {
+        use crate::server::registry::{
+            assert_missing_scopes_rejected, assert_rpc_err, dispatch_local, dispatch_remote,
+        };
+
+        let (dir, state) = AppState::for_test().await;
+
+        // Table-driven missing scope checks across all 19 task methods.
+        let scope_cases: Vec<(&str, Value, &[&str])> = vec![
+            ("task.list", json!({}), &["gate:read"]),
+            ("thread.list", json!({}), &["gate:read"]),
+            ("task.get", json!({}), &["gate:read"]),
+            ("turn.interrupt", json!({}), &["task:read"]),
+            ("task.cancel", json!({}), &["task:read"]),
+            ("task.pause", json!({}), &["task:read"]),
+            ("task.resume", json!({}), &["task:read"]),
+            ("task.retry", json!({}), &["task:read"]),
+            ("task.checkpoints", json!({}), &["gate:read"]),
+            ("task.rewind", json!({}), &["task:read"]),
+            ("task.archive", json!({}), &["task:read"]),
+            ("task.delete", json!({}), &["task:read"]),
+            ("prompt.submit", json!({}), &["task:read"]),
+            ("gate.list", json!({}), &["task:read"]),
+            ("gate.resolve", json!({}), &["gate:read"]),
+            ("context.preview", json!({}), &["gate:read"]),
+            ("context.events", json!({}), &["gate:read"]),
+            ("events.history", json!({}), &["gate:read"]),
+            ("thread.switchDriver", json!({}), &["task:submit"]),
+        ];
+        assert_missing_scopes_rejected(&TASK_CAPABILITY, &state, &scope_cases).await;
+
+        // Invalid parameters across parameter-validating methods.
+        let invalid_cases = [
+            ("task.get", json!({})),
+            ("turn.interrupt", json!({})),
+            ("task.cancel", json!({})),
+            ("task.pause", json!({})),
+            ("task.resume", json!({})),
+            ("task.retry", json!({})),
+            ("task.checkpoints", json!({})),
+            ("task.rewind", json!({})),
+            ("task.rewind", json!({ "taskId": "t1" })),
+            ("task.archive", json!({})),
+            ("task.delete", json!({})),
+            ("prompt.submit", json!({})),
+            ("gate.resolve", json!({})),
+            ("thread.switchDriver", json!({})),
+        ];
+        for (method, params) in invalid_cases {
+            let err = dispatch_local(&TASK_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "INVALID_INPUT", None);
+        }
+
+        // Missing entity error mapping.
+        for (method, params) in [
+            ("task.get", json!({ "taskId": "missing" })),
+            ("turn.interrupt", json!({ "taskId": "missing" })),
+            ("task.pause", json!({ "taskId": "missing" })),
+            ("task.resume", json!({ "taskId": "missing" })),
+            ("task.retry", json!({ "taskId": "missing" })),
+            ("task.checkpoints", json!({ "taskId": "missing" })),
+            (
+                "task.rewind",
+                json!({ "taskId": "missing", "checkpointId": "chk_1" }),
+            ),
+            ("task.archive", json!({ "taskId": "missing" })),
+            ("task.delete", json!({ "taskId": "missing" })),
+            (
+                "gate.resolve",
+                json!({ "gateId": "missing_gate", "choice": "allow_once" }),
+            ),
+            ("context.preview", json!({ "taskId": "missing" })),
+            (
+                "thread.switchDriver",
+                json!({ "taskId": "missing", "targetDriverKind": "omp-rpc" }),
+            ),
+        ] {
+            let err = dispatch_local(&TASK_CAPABILITY, &state, method, params)
+                .await
+                .unwrap_err();
+            assert_rpc_err(&err, "NOT_FOUND", None);
+        }
+
+        // Create a task and exercise SQLite-backed happy paths + remote guards.
+        let (task, _) = state
+            .store
+            .create_task(&test_launch_req("task rpc happy", dir.path()), "autonomy")
+            .await
+            .unwrap();
+
+        let threads = dispatch_local(&TASK_CAPABILITY, &state, "thread.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(threads["threads"].as_array().unwrap().len(), 1);
+        let thread_by_id = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "thread.list",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(thread_by_id["threads"][0]["taskId"], task.id);
+
+        let preview = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "context.preview",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview["taskId"], task.id);
+
+        let ctx_events = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "context.events",
+            json!({ "taskId": task.id, "limit": 10 }),
+        )
+        .await
+        .unwrap();
+        assert!(ctx_events["events"].is_array());
+
+        let hist_events = dispatch_remote(
+            &TASK_CAPABILITY,
+            &state,
+            &["task:read"],
+            "events.history",
+            json!({ "taskId": task.id, "tail": true, "limit": 10 }),
+        )
+        .await
+        .unwrap();
+        assert!(hist_events["events"].is_array());
+
+        // Remote thread.switchDriver rejects driverCommand override.
+        let switch_blocked = dispatch_remote(
+            &TASK_CAPABILITY,
+            &state,
+            &["local:control"],
+            "thread.switchDriver",
+            json!({
+                "taskId": task.id,
+                "targetDriverKind": "omp-rpc",
+                "driverCommand": "/tmp/evil"
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&switch_blocked, "POLICY_DENIED", Some("local_only"));
+
+        // Gate list & remote gate.resolve step-up guard + local resolve.
+        let (gate, _) = state
+            .store
+            .create_gate(
+                Some(task.id.clone()),
+                "permission",
+                "Approve high risk",
+                "summary",
+                "high",
+                &json!({ "kind": "permission" }),
+                vec![GateChoice {
+                    id: "allow_once".into(),
+                    label: "Allow".into(),
+                }],
+                Some("allow_once".into()),
+                json!({}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let listed_gates = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "gate.list",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed_gates["gates"].as_array().unwrap().len(), 1);
+
+        let remote_gate_err = dispatch_remote(
+            &TASK_CAPABILITY,
+            &state,
+            &["gate:resolve"],
+            "gate.resolve",
+            json!({ "gateId": gate.id, "choice": "allow_once" }),
+        )
+        .await
+        .unwrap_err();
+        assert_rpc_err(&remote_gate_err, "POLICY_DENIED", Some("step_up_required"));
+
+        let resolved = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "gate.resolve",
+            json!({ "gateId": gate.id, "choice": "allow_once" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved["status"], "resolved");
+
+        // Lifecycle operations: cancel, archive, delete.
+        let cancelled = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "task.cancel",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+
+        let archived = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "task.archive",
+            json!({ "taskId": task.id, "archived": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(archived["archived"], true);
+
+        let deleted = dispatch_local(
+            &TASK_CAPABILITY,
+            &state,
+            "task.delete",
+            json!({ "taskId": task.id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(deleted["deleted"], true);
+
+        let unknown = dispatch_local(&TASK_CAPABILITY, &state, "task.unknown", json!({}))
+            .await
+            .unwrap_err();
+        assert_rpc_err(&unknown, "METHOD_NOT_FOUND", Some("method_not_found"));
+    }
 }

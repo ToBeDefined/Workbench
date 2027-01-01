@@ -791,7 +791,7 @@ impl SystemOpsAppService {
 
     pub async fn policy_delete_rule(
         &self,
-        id: &str,
+        id: Option<&str>,
         actor: &ActorContext,
     ) -> Result<Value, AppError> {
         if actor.is_remote() {
@@ -800,6 +800,7 @@ impl SystemOpsAppService {
                 "local_only",
             ));
         }
+        let id = id.ok_or_else(|| AppError::invalid("id required"))?;
         self.port.delete_policy_rule(id).await?;
         Ok(json!({ "ok": true, "id": id }))
     }
