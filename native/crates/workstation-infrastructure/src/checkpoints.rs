@@ -1,7 +1,8 @@
 use crate::outbox::emit_event_tx;
+use crate::tasks::{TASK_COLS, task_from_row};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
-use serde_json::Value;
-use workstation_protocol::{CheckpointRecord, EventEnvelope};
+use serde_json::{Value, json};
+use workstation_protocol::{CheckpointRecord, EventEnvelope, TaskRecord};
 
 pub fn checkpoint_from_row(r: &Row) -> rusqlite::Result<CheckpointRecord> {
     Ok(CheckpointRecord {
@@ -119,6 +120,43 @@ pub fn delete_task_checkpoints_tx(
     };
     tx.execute("DELETE FROM checkpoints WHERE task_id=?", params![task_id])?;
     Ok(existing)
+}
+
+pub fn record_workspace_rewound_tx(
+    tx: &Transaction<'_>,
+    task_id: &str,
+    cp: &CheckpointRecord,
+    restored_tree_hash: &str,
+    removed_files: &[String],
+    now_ms: i64,
+) -> rusqlite::Result<(TaskRecord, EventEnvelope)> {
+    tx.execute(
+        "UPDATE tasks SET repeat_fail_count=0, failure_sig='', active_run_id=NULL, \
+         status=CASE WHEN status IN ('running','repairing','verifying','stagnated','failed','budget_exhausted','paused') THEN 'ready' ELSE status END, \
+         updated_at=?1 WHERE id=?2",
+        params![now_ms, task_id],
+    )?;
+    let task: TaskRecord = tx.query_row(
+        &format!("SELECT {} FROM tasks WHERE id = ?", TASK_COLS),
+        params![task_id],
+        task_from_row,
+    )?;
+    let ev = emit_event_tx(
+        tx,
+        Some(task_id),
+        Some(&cp.run_id),
+        "workspace_rewound",
+        json!({
+            "checkpointId": cp.id,
+            "runId": cp.run_id,
+            "attempt": cp.attempt,
+            "treeOid": cp.tree_oid,
+            "treeHash": cp.tree_hash,
+            "restoredTreeHash": restored_tree_hash,
+            "removedFiles": removed_files,
+        }),
+    )?;
+    Ok((task, ev))
 }
 
 #[cfg(test)]

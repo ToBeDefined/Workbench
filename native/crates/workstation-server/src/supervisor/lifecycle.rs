@@ -6,6 +6,17 @@ use crate::workspace;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use workstation_application::supervisor_policy::{
+    self, SupervisorLifecycleError, pause_target_status,
+};
+
+fn map_lifecycle_err(err: SupervisorLifecycleError) -> RpcError {
+    match err {
+        SupervisorLifecycleError::InvalidState { reason, message } => {
+            RpcError::invalid(message).with_reason(reason)
+        }
+    }
+}
 
 impl Supervisor {
     pub async fn submit_prompt(
@@ -187,11 +198,7 @@ impl Supervisor {
         let task = self.store_task(&state.store, task_id).await?;
         let rt = self.get_or_create_rt(task_id).await;
         self.stop_loop_for_pause(&rt).await;
-        let target_status = if task.mode == "session" {
-            "ready"
-        } else {
-            "paused"
-        };
+        let target_status = pause_target_status(&task.mode);
         let updated = if matches!(task.status.as_str(), "done" | "failed" | "cancelled") {
             self.store_task(&state.store, task_id).await?
         } else {
@@ -209,13 +216,8 @@ impl Supervisor {
 
     pub async fn pause_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
         let task = self.store_task(&state.store, task_id).await?;
-        if matches!(task.status.as_str(), "done" | "failed" | "cancelled") {
-            return Err(RpcError::invalid(format!(
-                "task '{}' is '{}' and cannot be paused",
-                task.id, task.status
-            ))
-            .with_reason("invalid_task_state"));
-        }
+        supervisor_policy::validate_pause_transition(&task.id, &task.status)
+            .map_err(map_lifecycle_err)?;
         let rt = self.get_or_create_rt(task_id).await;
         self.stop_loop_for_pause(&rt).await;
         let updated = state
@@ -235,13 +237,8 @@ impl Supervisor {
         task_id: &str,
     ) -> RpcResult<TaskRecord> {
         let task = self.store_task(&state.store, task_id).await?;
-        if task.status != "paused" {
-            return Err(RpcError::invalid(format!(
-                "task '{}' is '{}' and cannot be resumed (must be paused)",
-                task.id, task.status
-            ))
-            .with_reason("invalid_task_state"));
-        }
+        supervisor_policy::validate_resume_transition(&task.id, &task.status)
+            .map_err(map_lifecycle_err)?;
         let updated = state
             .store
             .update_task_status(task_id, "ready", Some("task_resumed"))
@@ -261,21 +258,13 @@ impl Supervisor {
         task_id: &str,
     ) -> RpcResult<TaskRecord> {
         let task = self.store_task(&state.store, task_id).await?;
-        if !matches!(
-            task.status.as_str(),
-            "failed" | "cancelled" | "stagnated" | "budget_exhausted"
-        ) {
-            return Err(RpcError::invalid(format!(
-                "task '{}' is '{}' and cannot be retried (must be failed, cancelled, stagnated, or budget_exhausted)",
-                task.id, task.status
-            ))
-            .with_reason("invalid_task_state"));
-        }
-        let next_max_attempts = if task.attempt >= task.max_attempts {
-            (task.attempt + 1).max(task.max_attempts + 1).clamp(1, 50)
-        } else {
-            task.max_attempts
-        };
+        let next_max_attempts = supervisor_policy::plan_retry_transition(
+            &task.id,
+            &task.status,
+            task.attempt,
+            task.max_attempts,
+        )
+        .map_err(map_lifecycle_err)?;
         self.cancel_task_open_gates(state, task_id).await;
         let updated = state
             .store
@@ -464,21 +453,9 @@ impl Supervisor {
     ) -> RpcResult<Value> {
         let task = self.store_task(&state.store, task_id).await?;
         if archived {
-            let is_active_status = matches!(
-                task.status.as_str(),
-                "running" | "repairing" | "verifying" | "queued_lease" | "waiting_gate"
-            );
-            let is_terminal_status = matches!(
-                task.status.as_str(),
-                "done" | "failed" | "cancelled" | "stagnated" | "budget_exhausted"
-            );
-            if is_active_status || (!is_terminal_status && self.is_turn_in_flight(task_id).await) {
-                return Err(RpcError::invalid(format!(
-                    "cannot archive active task '{}' in status '{}'; pause or cancel it first",
-                    task.id, task.status
-                ))
-                .with_reason("invalid_task_state"));
-            }
+            let in_flight = self.is_turn_in_flight(task_id).await;
+            supervisor_policy::validate_archive_transition(&task.id, &task.status, in_flight)
+                .map_err(map_lifecycle_err)?;
             self.cleanup_task_checkpoints(state, task_id, Some(&task.effective_cwd))
                 .await;
         }

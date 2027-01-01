@@ -1,6 +1,6 @@
 use super::helpers::{
-    build_choices_from_acp, command_sig, is_allow_choice, looks_allow, looks_reject,
-    pick_acp_option, pick_omp_option, short6, worst_policy_decision_with_rules,
+    build_choices_from_acp, command_sig, is_allow_choice, pick_acp_option, pick_omp_option, short6,
+    worst_policy_decision_with_rules,
 };
 use super::{Clock, Supervisor, TaskRuntime};
 use crate::AppState;
@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::broadcast;
+use workstation_application::supervisor_policy;
 
 impl Supervisor {
     #[allow(clippy::too_many_arguments)]
@@ -539,15 +540,12 @@ impl Supervisor {
             .map(|t| t.autonomy_profile.clone())
             .unwrap_or_else(|| "A2".into());
 
-        let is_permission = if approval_flag == Some(true) || method == "confirm" {
-            true
-        } else if approval_flag == Some(false) {
-            false
-        } else {
-            method == "select"
-                && (!command.is_empty()
-                    || options.iter().any(|o| looks_allow(o) || looks_reject(o)))
-        };
+        let is_permission = supervisor_policy::classify_ui_dialog_is_permission(
+            method,
+            approval_flag,
+            command,
+            &options,
+        );
 
         if is_permission {
             let ws_root = task
@@ -604,56 +602,11 @@ impl Supervisor {
             let can_allow_workspace = !is_high_or_critical
                 && !best_cmd.trim().is_empty()
                 && !policy::extract_rule_specs_from_command(&best_cmd).is_empty();
-            let g_choices: Vec<GateChoice> = if is_high_or_critical {
-                vec![
-                    GateChoice {
-                        id: "allow_once".into(),
-                        label: "仅批准本次".to_string(),
-                    },
-                    GateChoice {
-                        id: "reject_once".into(),
-                        label: "拒绝".to_string(),
-                    },
-                ]
-            } else if method == "confirm" {
-                let mut choices = vec![GateChoice {
-                    id: "allow_once".into(),
-                    label: "确认".to_string(),
-                }];
-                if can_allow_workspace {
-                    choices.push(GateChoice {
-                        id: "allow_workspace".into(),
-                        label: "当前工作区始终允许".to_string(),
-                    });
-                }
-                choices.push(GateChoice {
-                    id: "reject_once".into(),
-                    label: "取消".to_string(),
-                });
-                choices
-            } else {
-                let mut choices = vec![
-                    GateChoice {
-                        id: "allow_once".into(),
-                        label: "批准一次".to_string(),
-                    },
-                    GateChoice {
-                        id: "allow_session".into(),
-                        label: "本任务内允许同类低风险操作".to_string(),
-                    },
-                ];
-                if can_allow_workspace {
-                    choices.push(GateChoice {
-                        id: "allow_workspace".into(),
-                        label: "当前工作区始终允许".to_string(),
-                    });
-                }
-                choices.push(GateChoice {
-                    id: "reject_once".into(),
-                    label: "拒绝".to_string(),
-                });
-                choices
-            };
+            let g_choices = supervisor_policy::build_omp_permission_choices(
+                method,
+                &dec.risk_class,
+                can_allow_workspace,
+            );
             let mut gctx = params.clone();
             if let Some(m) = gctx.as_object_mut() {
                 m.insert("uiRequestId".into(), json!(id));
@@ -987,7 +940,12 @@ impl Supervisor {
                         .await
                         .ok()
                         .flatten()
-                        .map(|t| (t.max_attempts + 10).max(t.attempt + 5))
+                        .map(|t| {
+                            supervisor_policy::compute_stagnation_retry_max_attempts(
+                                t.attempt,
+                                t.max_attempts,
+                            )
+                        })
                         .unwrap_or(20);
                     state
                         .store
@@ -1038,7 +996,8 @@ impl Supervisor {
                         .flatten()
                         .map(|t| t.attempt)
                         .unwrap_or(4);
-                    state.store.patch_task(tid, json!({ "status": "ready", "maxAttempts": cur + 5, "repeatFailCount": 0 })).await.ok();
+                    let next_max = supervisor_policy::compute_budget_continue_max_attempts(cur);
+                    state.store.patch_task(tid, json!({ "status": "ready", "maxAttempts": next_max, "repeatFailCount": 0 })).await.ok();
                     self.ensure_loop_running(
                         state.clone(),
                         tid,
@@ -1071,12 +1030,7 @@ impl Supervisor {
                         .get_gate_note(&gate.id)
                         .await
                         .unwrap_or_default();
-                    let cmds: Vec<String> = note
-                        .lines()
-                        .flat_map(|l| l.split(';'))
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
+                    let cmds = supervisor_policy::parse_verify_commands_from_note(&note);
                     if cmds.is_empty() {
                         state
                             .store

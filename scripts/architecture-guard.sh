@@ -347,13 +347,13 @@ for cf in capability_files:
 if checked_arms < 60:
     raise SystemExit(f"ARCH_GUARD_FAIL: expected at least 60 RPC arms across capability modules, found {checked_arms}")
 
-# Offloaded store modules must not re-introduce direct rusqlite usage
-for pure_store_rel in ("store/events.rs",):
-    pure_store_file = srv / pure_store_rel
-    if "rusqlite" in pure_store_file.read_text(encoding="utf-8"):
-        raise SystemExit(
-            f"ARCH_GUARD_FAIL: {pure_store_rel} must not reference rusqlite directly (SQL offloaded to workstation-infrastructure)"
-        )
+# Offloaded orchestration & store modules must not re-introduce direct rusqlite usage
+for pure_rel in ("supervisor", "workflow.rs", "store/events.rs", "store/checkpoints.rs", "store/policy_rules.rs"):
+    for pure_file in rs_files(srv / pure_rel):
+        if "rusqlite" in pure_file.read_text(encoding="utf-8"):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {pure_file.relative_to(srv)} must not reference rusqlite directly (SQL offloaded to workstation-infrastructure / Store)"
+            )
 
 store_mod = srv / "store/mod.rs"
 assert store_mod.is_file(), f"missing {store_mod}"
@@ -385,7 +385,7 @@ if "merge3_specs_with_resolutions" not in core_reducer or "sent_local_rev" not i
     raise SystemExit("ARCH_GUARD_FAIL: workstation-desktop-core reducer must perform merge3 and sent_local_rev checks")
 
 print(
-    f"  OK: {checked_arms} thin RPC arms (<=18 lines), zero rusqlite in server/ & store/events.rs, workstation_infrastructure isolated, "
+    f"  OK: {checked_arms} thin RPC arms (<=18 lines), zero rusqlite in server/, supervisor/, workflow.rs & offloaded store modules, workstation_infrastructure isolated, "
     "zero literal task_done, DomainError downcast, retryable=false default, Reducer save/apply/merge wiring"
 )
 PY

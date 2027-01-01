@@ -472,22 +472,12 @@ impl Supervisor {
             }
         }
 
-        let new_driver_kind = if is_acp {
-            if !allow_custom_override {
-                "acp-v1".into()
-            } else if target_driver_kind == "acp" || target_driver_kind == "acp-v1" {
-                format!(
-                    "acp:{}",
-                    resolved_cmd
-                        .clone()
-                        .unwrap_or_else(|| "claude-code-acp".into())
-                )
-            } else {
-                target_driver_kind.to_string()
-            }
-        } else {
-            "omp-rpc".into()
-        };
+        let new_driver_kind =
+            workstation_application::supervisor_policy::resolve_switched_driver_kind(
+                target_driver_kind,
+                resolved_cmd.as_deref(),
+                allow_custom_override,
+            );
         state
             .store
             .patch_task(
@@ -496,20 +486,10 @@ impl Supervisor {
             )
             .await
             .ok();
-        let dk = new_driver_kind.clone();
-        let tid = task_id.to_string();
         state
             .store
-            .db
-            .run(move |conn| -> anyhow::Result<()> {
-                conn.execute(
-                    "UPDATE tasks SET driver_kind=? WHERE id=?",
-                    rusqlite::params![dk, tid],
-                )?;
-                Ok(())
-            })
-            .await
-            .map_err(internal_err)?;
+            .set_task_driver_kind(task_id, &new_driver_kind)
+            .await?;
 
         let first_prompt = if task.mode == "workflow" {
             None

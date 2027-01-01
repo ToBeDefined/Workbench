@@ -6,11 +6,13 @@ pub mod idempotency;
 pub mod maintenance;
 pub mod meta;
 pub mod outbox;
+pub mod policy_rules;
+pub mod tasks;
 pub mod uow;
 
 pub use checkpoints::{
     checkpoint_from_row, delete_task_checkpoints_tx, get_checkpoint_conn, insert_checkpoint_tx,
-    list_checkpoints_conn, prune_old_checkpoints_tx,
+    list_checkpoints_conn, prune_old_checkpoints_tx, record_workspace_rewound_tx,
 };
 pub use clock::SystemClock;
 pub use db::Db;
@@ -21,4 +23,9 @@ pub use idempotency::{IDEMPOTENCY_TTL_MS, SqliteIdempotencyRepo, prune_expired_i
 pub use maintenance::{db_stats_conn, sweep_storage_conn};
 pub use meta::{list_local_trusted_task_ids_conn, meta_get_conn, meta_set_conn};
 pub use outbox::{emit_event_tx, emit_event_tx_with_clock};
+pub use policy_rules::{
+    delete_policy_rule_conn, list_active_policy_rules_for_workspace_conn, list_policy_rules_conn,
+    policy_rule_from_row, upsert_policy_rule_conn,
+};
+pub use tasks::{TASK_COLS, set_task_driver_kind_conn, task_from_row};
 pub use uow::SqliteUnitOfWork;

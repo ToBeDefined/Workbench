@@ -1,21 +1,12 @@
 use crate::policy;
 use crate::types::*;
-use serde_json::{Value, json};
 
-pub(super) fn first_command_token(cmd: &str) -> String {
-    let t = cmd.trim();
-    if let Some(rest) = t.strip_prefix('"')
-        && let Some(end) = rest.find('"')
-    {
-        return rest[..end].to_string();
-    }
-    if let Some(rest) = t.strip_prefix('\'')
-        && let Some(end) = rest.find('\'')
-    {
-        return rest[..end].to_string();
-    }
-    t.split_whitespace().next().unwrap_or(t).to_string()
-}
+pub(crate) use workstation_application::supervisor_policy::floor_char_boundary;
+pub(super) use workstation_application::supervisor_policy::{
+    build_choices_from_acp, build_repair_prompt, char_prefix_bytes,
+    contains_shell_control_or_subshell, extract_command_candidates, first_command_token,
+    is_allow_choice, pick_acp_option, pick_omp_option, risk_severity, short6, truncate_json,
+};
 
 pub(super) fn executable_available(exe: &str) -> bool {
     if exe.trim().is_empty() {
@@ -33,66 +24,6 @@ pub(super) fn executable_available(exe: &str) -> bool {
         }
     }
     false
-}
-
-pub(super) fn is_allow_choice(c: &str) -> bool {
-    matches!(
-        c.to_lowercase().as_str(),
-        "allow_once" | "allow_session" | "allow_workspace" | "allow_always"
-    )
-}
-
-pub(super) fn risk_severity(r: &str) -> u8 {
-    match r {
-        "critical" => 4,
-        "high" => 3,
-        "medium" => 2,
-        _ => 1,
-    }
-}
-
-pub(super) fn extract_command_candidates(
-    explicit_cmd: &str,
-    title: &str,
-    summary: &str,
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut push = |s: &str| {
-        let t = s.trim();
-        if !t.is_empty() && !out.iter().any(|x| x == t) {
-            out.push(t.to_string());
-        }
-    };
-    if !explicit_cmd.trim().is_empty() {
-        push(explicit_cmd);
-    }
-    push(title);
-    if !summary.trim().is_empty() {
-        push(summary);
-    }
-    for src in [title, summary] {
-        if let Some(pos) = src.find(": ") {
-            let tail = src[pos + 2..].trim();
-            if !tail.is_empty() {
-                push(tail);
-            }
-        }
-        // Extract backtick-quoted command snippets (common in approval titles)
-        let mut rest = src;
-        while let Some(a) = rest.find('`') {
-            let after = &rest[a + 1..];
-            if let Some(b) = after.find('`') {
-                push(&after[..b]);
-                rest = &after[b + 1..];
-            } else {
-                break;
-            }
-        }
-    }
-    if out.is_empty() {
-        out.push(title.to_string());
-    }
-    out
 }
 
 pub(super) fn worst_policy_decision_with_rules(
@@ -140,189 +71,6 @@ pub(super) fn worst_policy_decision_with_rules(
 
     let (d, c, matched, _) = best.unwrap();
     (d, c, matched)
-}
-
-pub(super) fn looks_allow(o: &str) -> bool {
-    let l = o.to_lowercase();
-    (l.contains("allow")
-        || l.contains("approve")
-        || l.contains("yes")
-        || l.contains("允许")
-        || l.contains("批准")
-        || l == "y")
-        && !looks_reject(o)
-}
-
-pub(super) fn looks_reject(o: &str) -> bool {
-    let l = o.to_lowercase();
-    l.contains("reject")
-        || l.contains("deny")
-        || l == "no"
-        || l.starts_with("no ")
-        || l.contains("cancel")
-        || l.contains("abort")
-        || l.contains("拒绝")
-        || l.contains("取消")
-        || l.contains("never")
-        || l.contains("不允许")
-        || l.contains("不要")
-}
-
-pub(super) fn pick_omp_option(options: &[String], allow: bool) -> String {
-    if allow {
-        if let Some(o) = options.iter().find(|o| {
-            looks_allow(o)
-                && !o.to_lowercase().contains("always")
-                && !o.to_lowercase().contains("session")
-        }) {
-            return o.clone();
-        }
-        if let Some(o) = options.iter().find(|o| looks_allow(o)) {
-            return o.clone();
-        }
-        options.first().cloned().unwrap_or_else(|| "yes".into())
-    } else {
-        if let Some(o) = options.iter().find(|o| looks_reject(o)) {
-            return o.clone();
-        }
-        options.last().cloned().unwrap_or_else(|| "no".into())
-    }
-}
-
-pub(super) fn pick_acp_option(options: &[Value], allow: bool) -> Option<String> {
-    let mut fallback = None;
-    for o in options {
-        let oid = o.get("optionId").and_then(Value::as_str)?;
-        let kind = o
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_lowercase();
-        let name = o.get("name").and_then(Value::as_str).unwrap_or("");
-        let good = if allow {
-            kind.contains("allow") || kind.contains("proceed") || looks_allow(name)
-        } else {
-            kind.contains("reject") || kind.contains("cancel") || looks_reject(name)
-        };
-        if good {
-            if allow && kind.contains("always") {
-                if fallback.is_none() {
-                    fallback = Some(oid.to_string());
-                }
-                continue;
-            }
-            return Some(oid.to_string());
-        }
-    }
-    fallback
-}
-
-pub(super) fn build_choices_from_acp(options: &[Value]) -> (Vec<GateChoice>, Value) {
-    if options.is_empty() {
-        return (
-            vec![
-                GateChoice {
-                    id: "allow_once".into(),
-                    label: "批准".into(),
-                },
-                GateChoice {
-                    id: "reject_once".into(),
-                    label: "拒绝".into(),
-                },
-            ],
-            json!({
-                "allow_once": { "optionId": Value::Null, "kind": "allow_once", "isAllow": true },
-                "reject_once": { "optionId": Value::Null, "kind": "reject_once", "isAllow": false },
-            }),
-        );
-    }
-    let mut out: Vec<GateChoice> = Vec::new();
-    let mut map = serde_json::Map::new();
-    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (i, o) in options.iter().enumerate() {
-        let label = o
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("选项")
-            .to_string();
-        let kind = o
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_lowercase();
-        let is_allow = if kind.contains("reject") || kind.contains("cancel") || looks_reject(&label)
-        {
-            false
-        } else if kind.contains("allow") || kind.contains("proceed") || looks_allow(&label) {
-            true
-        } else {
-            // Unknown option kind/label: never silently treated as allow; map to explicit optionId but require explicit click
-            false
-        };
-        let base = if !is_allow {
-            if kind.contains("reject") || kind.contains("cancel") || looks_reject(&label) {
-                "reject_once".to_string()
-            } else {
-                format!("opt_{}", i)
-            }
-        } else if kind.contains("always") || kind.contains("session") {
-            "allow_session".to_string()
-        } else {
-            "allow_once".to_string()
-        };
-        let mut id = base.clone();
-        if used.contains(&id) {
-            id = format!("{}_{}", base, i);
-        }
-        used.insert(id.clone());
-        let oid = o.get("optionId").cloned().unwrap_or(Value::Null);
-        map.insert(
-            id.clone(),
-            json!({ "optionId": oid, "kind": kind, "isAllow": is_allow }),
-        );
-        out.push(GateChoice { id, label });
-    }
-    (out, Value::Object(map))
-}
-
-fn contains_shell_control_or_subshell(cmd: &str) -> bool {
-    if cmd.contains('\n') || cmd.contains('\r') {
-        return true;
-    }
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut chars = cmd.chars().peekable();
-    while let Some(c) = chars.next() {
-        if in_single {
-            if c == '\'' {
-                in_single = false;
-            }
-            continue;
-        }
-        if in_double {
-            if c == '\\' {
-                let _ = chars.next();
-                continue;
-            }
-            if c == '"' {
-                in_double = false;
-            } else if c == '`' || (c == '$' && chars.peek() == Some(&'(')) {
-                return true;
-            }
-            continue;
-        }
-        match c {
-            '\'' => in_single = true,
-            '"' => in_double = true,
-            '\\' => {
-                let _ = chars.next();
-            }
-            ';' | '|' | '&' | '(' | ')' | '{' | '}' | '<' | '>' | '`' => return true,
-            '$' if chars.peek() == Some(&'(') => return true,
-            _ => {}
-        }
-    }
-    in_single || in_double
 }
 
 pub(super) fn command_sig(cmd: &str, title: &str) -> Option<String> {
@@ -374,44 +122,8 @@ pub(super) fn command_sig(cmd: &str, title: &str) -> Option<String> {
     Some(format!("cmd:{}", sha256_hex(&canonical)))
 }
 
-pub(super) fn build_repair_prompt(goal: &str, evidence: &str) -> String {
-    let evidence_short = truncate_chars(evidence, 4200);
-    format!(
-        "Core 独立验收未通过（你的自报不能替代独立验证结果）。请根据以下证据修复根因并重新验证。\n原始目标：{}\n\n独立验收证据：\n{}\n\n注意：遵守所有保护路径约束，禁止通过篡改/删除测试断言或降低验收脚本来通过测试。完成后简要说明根因与修复点。",
-        truncate_chars(goal, 1500),
-        evidence_short
-    )
-}
-
-pub(super) fn truncate_json(v: &Value, max_chars: usize) -> Value {
-    let s = serde_json::to_string(v).unwrap_or_default();
-    if s.len() <= max_chars {
-        return v.clone();
-    }
-    Value::String(truncate_chars(&s, max_chars))
-}
-
-pub(super) fn short6(s: &str) -> String {
-    let v: Vec<char> = s.chars().rev().take(6).collect();
-    v.into_iter().rev().collect()
-}
-
 pub(super) fn tracing_eprintln(msg: &str) {
     eprintln!("[workstation-supervisor] {}", msg);
-}
-
-pub(crate) fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
-    if idx >= s.len() {
-        return s.len();
-    }
-    while idx > 0 && !s.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    idx
-}
-
-pub(super) fn char_prefix_bytes(s: &str, max_bytes: usize) -> &str {
-    &s[..floor_char_boundary(s, max_bytes.min(s.len()))]
 }
 
 #[cfg(test)]

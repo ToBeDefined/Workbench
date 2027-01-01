@@ -724,6 +724,18 @@ impl Store {
             Ok(id)
         }).await.map_err(RpcError::internal)
     }
+
+    pub async fn set_task_driver_kind(&self, task_id: &str, driver_kind: &str) -> RpcResult<()> {
+        let tid = task_id.to_string();
+        let dk = driver_kind.to_string();
+        self.db
+            .run(move |conn| -> anyhow::Result<()> {
+                super::infra_tasks::set_task_driver_kind_conn(conn, &tid, &dk)?;
+                Ok(())
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
 }
 
 #[cfg(test)]
