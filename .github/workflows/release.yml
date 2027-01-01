@@ -206,7 +206,7 @@ jobs:
             exit 1
           fi
 
-          "$BIN_DIR/workstation" --socket "$SOCK" doctor | python3 -c "import sys, json; d = json.load(sys.stdin); assert 'checks' in d, d"
+          "$BIN_DIR/workstation" --json --socket "$SOCK" doctor | python3 -c "import sys, json; d = json.load(sys.stdin); assert 'checks' in d, d"
 
           TMP_SCHEMA="$TMP/workstation-server-schemas.json"
           "$BIN_DIR/workstation-server" schema > "$TMP_SCHEMA"
@@ -524,7 +524,7 @@ jobs:
             exit 1
           fi
 
-          "$TMP/server/workstation" --socket "$SOCK" doctor | python3 -c "import sys, json; d = json.load(sys.stdin); assert 'checks' in d, d"
+          "$TMP/server/workstation" --json --socket "$SOCK" doctor | python3 -c "import sys, json; d = json.load(sys.stdin); assert 'checks' in d, d"
 
           SELF_OUT="$("$APP_BIN" --self-test --server-socket "$SOCK")"
           echo "Extracted Workstation.app --self-test output: $SELF_OUT"

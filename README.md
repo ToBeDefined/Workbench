@@ -30,17 +30,18 @@ cd Workstation
 
 make install-hooks   # 安装 Git pre-commit 钩子
 make build           # 编译服务端、CLI 与桌面 App
-make app             # 可选：打包 release 版 dist/desktop/Workstation.app
+make install-local   # 安装本机常驻服务（launchd）、CLI（~/.workstation/bin/workstation）与桌面 App
+make app             # 可选：仅打包 release 版 dist/desktop/Workstation.app
 ```
 
-以隔离演示模式启动（不修改系统 launchd 或 Tern 配置）：
+若不想修改系统 launchd 或 Tern 配置，也可以隔离演示模式启动：
 
 ```bash
 bash scripts/run-demo.sh          # 启动演示环境
 bash scripts/run-demo.sh --stop   # 停止演示环境
 ```
 
-本机常驻服务安装（launchd）与 CLI 用法见 [使用指南](docs/guides/user-guide.md)。
+详细安装步骤与 CLI 用法见 [使用指南](docs/guides/user-guide.md)。
 
 ## 文档
 
