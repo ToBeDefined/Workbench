@@ -158,7 +158,6 @@ pub struct Store {
     last_conn_error: Signal<String>,
     notice: Signal<String>,
     notice_tone: Signal<String>,
-    notice_seq: Signal<u64>,
     toast_visible: Signal<bool>,
     theme_epoch: Signal<u64>,
     theme_modal_open: Signal<bool>,
@@ -173,7 +172,6 @@ pub struct Store {
     pub task_search: Signal<String>,
     task_filter: Signal<String>,
     board_filter: Signal<String>,
-    utility_open: Signal<bool>,
 
     ledger: Signal<Arc<Mission>>,
     ledger_state: Signal<LoadState<()>>,
@@ -187,7 +185,6 @@ pub struct Store {
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub steer_text: Signal<String>,
     steer_mode: Signal<String>,
-    cancel_confirm_task_id: Signal<String>,
 
     busy_gate: Signal<String>,
     focused_gate_id: Signal<String>,
@@ -231,7 +228,6 @@ pub struct Store {
     diff_all_files: Signal<bool>,
     diff_layout: Signal<String>,
     diff_loading: Signal<bool>,
-    diff_state: Signal<LoadState<()>>,
     diff_mutating: Signal<bool>,
     diff_discard_target: Signal<String>,
     diff_discard_untracked: Signal<bool>,
@@ -258,12 +254,6 @@ pub struct Store {
     mobile_sel_from_all: Signal<bool>,
     mobile_shot_uri: Signal<String>,
     shot_zoom_open: Signal<bool>,
-    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
-    pub mobile_adhoc_cwd: Signal<String>,
-    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
-    pub mobile_adhoc_assert: Signal<String>,
-    /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
-    pub mobile_adhoc_steps: Signal<String>,
     mobile_busy: Signal<bool>,
     mobile_runs_state: Signal<LoadState<()>>,
 
@@ -272,7 +262,6 @@ pub struct Store {
     capsule_md: Signal<String>,
     capsule_meta: Signal<String>,
     capsule_loading: Signal<bool>,
-    capsule_state: Signal<LoadState<()>>,
 
     composer_open: Signal<bool>,
     composer_advanced_open: Signal<bool>,
@@ -324,7 +313,6 @@ pub struct Store {
     mr_diff_sel: Signal<usize>,
     mr_diff_layout: Signal<String>,
     mr_loading: Signal<bool>,
-    mr_state: Signal<LoadState<()>>,
     gitlab_config: Signal<GitLabConfig>,
     mr_draft_open: Signal<bool>,
     mr_draft_provider: Signal<String>,
@@ -348,21 +336,18 @@ pub struct Store {
     pub mr_draft_desc: Signal<String>,
     mr_draft_busy: Signal<bool>,
     mr_draft_step_status: Signal<DraftStepStatus>,
-    mr_draft_url: Signal<String>,
     mr_draft_result: Signal<DraftMrResult>,
 
     code_root: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub code_root_input: Signal<String>,
     code_subdir: Signal<String>,
-    code_parent: Signal<String>,
     code_entries: Signal<Vec<RepoEntry>>,
     code_sel_path: Signal<String>,
     code_file_content: Signal<String>,
     code_file_info: Signal<String>,
     code_err: Signal<String>,
     code_loading: Signal<bool>,
-    code_state: Signal<LoadState<()>>,
 
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub local_socket_input: Signal<String>,
@@ -407,8 +392,6 @@ pub struct Store {
     diff_window_open: Signal<bool>,
     board_window_open: Signal<bool>,
     term_window_open: Signal<bool>,
-    terminal_cwd: Signal<String>,
-    terminal_session: Signal<u64>,
 }
 
 macro_rules! readonly_signal_getters {
@@ -432,7 +415,6 @@ readonly_signal_getters! {
     last_conn_error: String,
     notice: String,
     notice_tone: String,
-    notice_seq: u64,
     toast_visible: bool,
     theme_epoch: u64,
     theme_modal_open: bool,
@@ -445,7 +427,6 @@ readonly_signal_getters! {
     overview_state: LoadState<()>,
     task_filter: String,
     board_filter: String,
-    utility_open: bool,
 
     ledger: Arc<Mission>,
     ledger_state: LoadState<()>,
@@ -457,7 +438,6 @@ readonly_signal_getters! {
     timeline_loading_older: bool,
     stream_text: String,
     steer_mode: String,
-    cancel_confirm_task_id: String,
 
     busy_gate: String,
     focused_gate_id: String,
@@ -492,7 +472,6 @@ readonly_signal_getters! {
     diff_all_files: bool,
     diff_layout: String,
     diff_loading: bool,
-    diff_state: LoadState<()>,
     diff_mutating: bool,
     diff_discard_target: String,
     diff_discard_untracked: bool,
@@ -521,7 +500,6 @@ readonly_signal_getters! {
     capsule_md: String,
     capsule_meta: String,
     capsule_loading: bool,
-    capsule_state: LoadState<()>,
 
     composer_open: bool,
     composer_advanced_open: bool,
@@ -551,7 +529,6 @@ readonly_signal_getters! {
     mr_diff_sel: usize,
     mr_diff_layout: String,
     mr_loading: bool,
-    mr_state: LoadState<()>,
     gitlab_config: GitLabConfig,
     mr_draft_open: bool,
     mr_draft_provider: String,
@@ -565,19 +542,16 @@ readonly_signal_getters! {
     mr_draft_do_push: bool,
     mr_draft_busy: bool,
     mr_draft_step_status: DraftStepStatus,
-    mr_draft_url: String,
     mr_draft_result: DraftMrResult,
 
     code_root: String,
     code_subdir: String,
-    code_parent: String,
     code_entries: Vec<RepoEntry>,
     code_sel_path: String,
     code_file_content: String,
     code_file_info: String,
     code_err: String,
     code_loading: bool,
-    code_state: LoadState<()>,
 
     remote_insecure: bool,
     doctor_report: Option<DoctorReport>,
@@ -604,8 +578,6 @@ readonly_signal_getters! {
     diff_window_open: bool,
     board_window_open: bool,
     term_window_open: bool,
-    terminal_cwd: String,
-    terminal_session: u64,
 }
 
 impl Store {
@@ -619,7 +591,6 @@ impl Store {
     pub fn set_notice(&self, msg: impl Into<String>, tone: &str) {
         self.notice.set(msg.into());
         self.notice_tone.set(tone.to_string());
-        self.notice_seq.update(|n| *n += 1);
         let ttl = workstation_desktop_core::toast_ttl_ms(tone);
         self.infra
             .toast_expire_ms
