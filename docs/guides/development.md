@@ -4,7 +4,7 @@
 
 ## 环境依赖
 
-- **macOS**（桌面 App 基于 AppKit / CoreText 原生渲染，CI 运行于 `macos-15`）。
+- **macOS**（桌面 App 基于 AppKit / CoreText 原生渲染，CI 运行于 `macos-latest`）。
 - **Rust toolchain**：固定稳定版 **`1.99.1`**（`cargo`、`rustc`、`rustfmt`、`clippy`）。仓库根目录与两个 Rust workspace 均通过 `rust-toolchain.toml`（`rust-toolchain.toml`、`native/rust-toolchain.toml`、`apps/desktop/rust-toolchain.toml`）锁定 `channel = "1.99.1"`、`profile = "minimal"` 与 `components = ["rustfmt", "clippy"]`，并在 `native/Cargo.toml`（全部 8 个子 crate 通过 `rust-version.workspace = true` 继承）与 `apps/desktop` 的 3 个 manifest 中统一声明 `rust-version = "1.99.1"`（满足 NSH `0.11.1` 的 `1.97` 最低版本要求）。如需手动升级工具链：同步修改上述 3 个 `rust-toolchain.toml` 中的 `channel`（若需提升 MSRV，同步更新 `native/Cargo.toml` 与 `apps/desktop` 3 个 `Cargo.toml` 中的 `rust-version`），随后运行 `bash scripts/architecture-guard.sh`、`make preflight` 与 `make lint` 确认格式与 `-D warnings` Clippy 全部通过后再提交。
 - **`python3`**：用于 Schema JSON 校验与 Luau 测试包装器。**生产构建与测试均不需要 Node.js / npm**。
 - **可选工具**：
