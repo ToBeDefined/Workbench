@@ -6,6 +6,7 @@ pub mod model;
 pub mod reducer;
 pub mod settings;
 pub mod store_helpers;
+pub mod store_logic;
 pub mod studio_bridge;
 pub mod task_state;
 pub mod vm;
@@ -47,6 +48,12 @@ pub use store_helpers::{
     toast_ttl_ms, truncate_chars, CapsulePreviewVm, EventDedup, OverviewErrorResolution,
     COALESCE_DEBOUNCE_MS, COALESCE_MAX_WINDOW_MS, FALLBACK_POLL_INTERVAL_MS,
     HEALTHY_PUSH_POLL_INTERVAL_MS, MAX_NOTIFIED_EVENTS, TOAST_TTL_BAD_MS, TOAST_TTL_DEFAULT_MS,
+};
+pub use store_logic::{
+    mission_pipeline, mission_status_rank, reduce_push_batch, resolve_escape_action,
+    resolve_mod_enter_action, sort_missions_for_sidebar, ConnectionEvent, EnterAction,
+    EscapeAction, PushBatchOutcome, PushNotificationEvent, ShellModalState, SidebarMissionSortKey,
+    StageState, PIPELINE_STAGE_LABELS,
 };
 pub use studio_bridge::{
     clean_json_nulls, dedup_strings, from_domain_node, spec_value_from_snapshot, studio_nodes_vec,

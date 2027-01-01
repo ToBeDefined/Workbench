@@ -2,8 +2,10 @@ use super::*;
 
 impl Store {
     pub fn refresh_resources(&self) {
-        if self.resources.get().pool_slots.is_empty() && !self.resources_state.get().is_loading() {
-            self.resources_state.set(LoadState::Loading);
+        if self.pool.resources.get().pool_slots.is_empty()
+            && !self.pool.resources_state.get().is_loading()
+        {
+            self.pool.resources_state.set(LoadState::Loading);
         }
         self.rpc_silent::<Resources, _>(
             "workstation.resources",
@@ -12,35 +14,35 @@ impl Store {
             |st, res| match res {
                 Ok(r) => {
                     let is_empty = r.pool_slots.is_empty() && r.devices.is_empty();
-                    st.resources.set(r);
-                    st.resources_state.set(if is_empty {
+                    st.pool.resources.set(r);
+                    st.pool.resources_state.set(if is_empty {
                         LoadState::Empty
                     } else {
                         LoadState::Ready(())
                     });
                 }
                 Err(e) => {
-                    st.resources_state.set(LoadState::Error(e.to_string()));
+                    st.pool.resources_state.set(LoadState::Error(e.to_string()));
                 }
             },
         );
     }
 
     pub fn import_pool(&self) {
-        let p = self.pool_path.get().trim().to_string();
+        let p = self.pool.pool_path.get().trim().to_string();
         if p.is_empty() {
             self.set_notice(crate::ui_copy::POOL_IMPORT_EMPTY_NOTICE, "warn");
             return;
         }
         self.rpc_do::<Value, _>("pool.import", json!({"paths": [p]}), 20, |st, _| {
-            st.pool_path.set(String::new());
+            st.pool.pool_path.set(String::new());
             st.set_notice("已导入目录池槽位", "ok");
             st.refresh_resources();
         });
     }
 
     pub fn load_mobile_devices(&self) {
-        let pf = self.mobile_platform_filter.get();
+        let pf = self.mobile.mobile_platform_filter.get();
         let p = if pf == "all" || pf.is_empty() {
             json!({})
         } else {
@@ -48,13 +50,13 @@ impl Store {
         };
         self.rpc_silent::<MobileDevicesResponse, _>("mobile.devices", p, 20, |st, res| {
             if let Ok(r) = res {
-                st.mobile_devices.set(r.devices);
+                st.mobile.mobile_devices.set(r.devices);
             }
         });
     }
 
     pub fn set_mobile_platform_filter(&self, pf: &str) {
-        self.mobile_platform_filter.set(pf.to_string());
+        self.mobile.mobile_platform_filter.set(pf.to_string());
         self.load_mobile_devices();
     }
 
@@ -75,12 +77,12 @@ impl Store {
     }
 
     pub fn load_mobile_runs_task(&self) {
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             return;
         }
-        if self.mobile_runs.get().is_empty() {
-            self.mobile_runs_state.set(LoadState::Loading);
+        if self.mobile.mobile_runs.get().is_empty() {
+            self.mobile.mobile_runs_state.set(LoadState::Loading);
         }
         let tid_check = tid.clone();
         self.rpc_silent::<MobileRunsResponse, _>(
@@ -88,22 +90,24 @@ impl Store {
             json!({"taskId": tid, "limit": 20}),
             15,
             move |st, res| {
-                if st.selected_id.get() != tid_check {
+                if st.nav.selected_id.get() != tid_check {
                     return;
                 }
                 match res {
                     Ok(r) => {
                         let is_empty = r.runs.is_empty();
-                        st.mobile_runs.set(r.runs.clone());
+                        st.mobile.mobile_runs.set(r.runs.clone());
                         st.pick_first_screenshot(&r.runs);
-                        st.mobile_runs_state.set(if is_empty {
+                        st.mobile.mobile_runs_state.set(if is_empty {
                             LoadState::Empty
                         } else {
                             LoadState::Ready(())
                         });
                     }
                     Err(e) => {
-                        st.mobile_runs_state.set(LoadState::Error(e.to_string()));
+                        st.mobile
+                            .mobile_runs_state
+                            .set(LoadState::Error(e.to_string()));
                     }
                 }
             },
@@ -117,7 +121,7 @@ impl Store {
             15,
             |st, res| {
                 if let Ok(r) = res {
-                    st.mobile_all_runs.set(r.runs);
+                    st.mobile.mobile_all_runs.set(r.runs);
                 }
             },
         );
@@ -126,9 +130,9 @@ impl Store {
     pub(super) fn pick_first_screenshot(&self, runs: &[MobileRun]) {
         for (run_idx, r) in runs.iter().enumerate() {
             if let Some(path) = r.screenshots.first() {
-                if self.mobile_shot_uri.get().is_empty() {
-                    self.mobile_sel_run.set(run_idx);
-                    self.mobile_sel_from_all.set(false);
+                if self.mobile.mobile_shot_uri.get().is_empty() {
+                    self.mobile.mobile_sel_run.set(run_idx);
+                    self.mobile.mobile_sel_from_all.set(false);
                     self.select_mobile_shot_at(0, path);
                 }
                 return;
@@ -138,24 +142,24 @@ impl Store {
 
     pub fn select_mobile_run(&self, idx: usize, from_all: bool) {
         let runs = if from_all {
-            self.mobile_all_runs.get()
+            self.mobile.mobile_all_runs.get()
         } else {
-            self.mobile_runs.get()
+            self.mobile.mobile_runs.get()
         };
         if let Some(r) = runs.get(idx) {
-            self.mobile_sel_run.set(idx);
-            self.mobile_sel_from_all.set(from_all);
+            self.mobile.mobile_sel_run.set(idx);
+            self.mobile.mobile_sel_from_all.set(from_all);
             if let Some(path) = r.screenshots.first() {
                 self.select_mobile_shot_at(0, path);
             } else {
-                self.mobile_sel_shot.set(0);
-                self.mobile_shot_uri.set(String::new());
+                self.mobile.mobile_sel_shot.set(0);
+                self.mobile.mobile_shot_uri.set(String::new());
             }
         }
     }
 
     pub fn select_mobile_shot_at(&self, shot_idx: usize, path: &str) {
-        self.mobile_sel_shot.set(shot_idx);
+        self.mobile.mobile_sel_shot.set(shot_idx);
         self.select_mobile_shot(path);
     }
 
@@ -181,7 +185,8 @@ impl Store {
                             let _ = std::fs::create_dir_all(&dir);
                             let file = dir.join(format!("shot-{}.png", hex::encode(&h[..8])));
                             if std::fs::write(&file, &bytes).is_ok() {
-                                st.mobile_shot_uri
+                                st.mobile
+                                    .mobile_shot_uri
                                     .set(format!("file://{}", file.to_string_lossy()));
                             }
                         }
@@ -201,7 +206,7 @@ impl Store {
         steps_text: &str,
     ) {
         let cwd_s = if cwd.trim().is_empty() {
-            self.launch_cwd.get().trim().to_string()
+            self.launch.launch_cwd.get().trim().to_string()
         } else {
             cwd.trim().to_string()
         };
@@ -223,12 +228,12 @@ impl Store {
                 "steps": build_mobile_steps_from_text(assert_text, steps_text),
             }
         });
-        if self.mobile_busy.get() {
+        if self.mobile.mobile_busy.get() {
             return;
         }
-        self.mobile_busy.set(true);
+        self.mobile.mobile_busy.set(true);
         self.rpc_silent::<Value, _>("mobile.verify", p, 35, |st, res| {
-            st.mobile_busy.set(false);
+            st.mobile.mobile_busy.set(false);
             match res {
                 Ok(_) => {
                     st.set_notice(
@@ -243,15 +248,15 @@ impl Store {
     }
 
     pub fn run_mobile_for_task(&self) {
-        if self.mobile_busy.get() {
+        if self.mobile.mobile_busy.get() {
             return;
         }
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             self.set_notice("请先选择任务", "warn");
             return;
         }
-        let pf = self.mobile_platform_filter.get();
+        let pf = self.mobile.mobile_platform_filter.get();
         let plat = if pf == "android" { "android" } else { "ios" };
         let p = json!({
             "taskId": tid,
@@ -262,9 +267,9 @@ impl Store {
                 "steps": [{"action": "screenshot", "label": "launched_screen"}]
             }
         });
-        self.mobile_busy.set(true);
+        self.mobile.mobile_busy.set(true);
         self.rpc_silent::<Value, _>("mobile.verify", p, 35, |st, res| {
-            st.mobile_busy.set(false);
+            st.mobile.mobile_busy.set(false);
             match res {
                 Ok(_) => {
                     st.set_notice("已在后台启动移动构建、安装、启动与截图流程", "ok");

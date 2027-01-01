@@ -16,13 +16,7 @@ pub type PushCallback = Arc<dyn Fn(String, Value) + Send + Sync>;
 pub type ErrorCallback = Arc<dyn Fn(String) + Send + Sync>;
 pub type LifecycleCallback = Arc<dyn Fn(ConnectionEvent) + Send + Sync>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConnectionEvent {
-    Connecting,
-    Connected { scopes: Vec<String> },
-    Failed { error: String },
-    Disconnected { reason: Option<String> },
-}
+pub use workstation_desktop_core::ConnectionEvent;
 
 #[derive(Debug, Clone, Copy)]
 pub struct WsHeartbeatConfig {
@@ -47,7 +41,7 @@ pub fn sanitize_connection_error(raw: &str, token: &str) -> String {
         out = out.replace(trimmed_tok, "[REDACTED]");
     }
     if out.contains("-----BEGIN") && out.contains("PRIVATE KEY") {
-        return "TLS/DPoP 密钥配置错误（敏感内容已隐藏）".to_string();
+        return "TLS_KEY_CONFIG_ERROR".to_string();
     }
     // Redact `Bearer <secret>` or `"token":"<secret>"` patterns if any appear.
     for prefix in ["Bearer ", "bearer ", "\"token\":\""] {
@@ -114,6 +108,17 @@ impl RpcError {
         }
     }
 
+    pub fn transport(code: &str, reason_code: &str, details: Value) -> Self {
+        Self {
+            code: code.to_string(),
+            domain_code: String::new(),
+            message: String::new(),
+            reason_code: reason_code.to_string(),
+            retryable: false,
+            details: Box::new(details),
+        }
+    }
+
     pub fn from_wire(v: &Value) -> Self {
         Self {
             code: v
@@ -129,7 +134,11 @@ impl RpcError {
             message: v
                 .get("message")
                 .and_then(Value::as_str)
-                .unwrap_or_else(|| v.get("code").and_then(Value::as_str).unwrap_or("未知错误"))
+                .unwrap_or_else(|| {
+                    v.get("code")
+                        .and_then(Value::as_str)
+                        .unwrap_or("UNKNOWN_ERROR")
+                })
                 .to_string(),
             reason_code: v
                 .get("reasonCode")
@@ -158,11 +167,7 @@ impl RpcError {
 
 impl std::fmt::Display for RpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.message.is_empty() {
-            write!(f, "{}", self.code)
-        } else {
-            write!(f, "{}", self.message)
-        }
+        write!(f, "{}", crate::ui_copy::format_rpc_error(self))
     }
 }
 
@@ -193,8 +198,13 @@ pub fn call_typed<T: DeserializeOwned>(
     timeout: Duration,
 ) -> Result<T, RpcError> {
     let v = transport.call(method, params, timeout)?;
-    serde_json::from_value(v)
-        .map_err(|e| RpcError::new("DECODE_ERROR", format!("{method} 响应解析失败: {e}")))
+    serde_json::from_value(v).map_err(|e| {
+        RpcError::transport(
+            "DECODE_ERROR",
+            "RESPONSE_DECODE_FAILED",
+            json!({ "method": method, "error": e.to_string() }),
+        )
+    })
 }
 
 pub fn fetch_capabilities(
@@ -301,7 +311,7 @@ impl UdsClient {
                             Err(e) => {
                                 if !inner.closed.load(Ordering::SeqCst) {
                                     let msg = sanitize_connection_error(
-                                        &format!("UDS 连接失败 ({}): {e}", inner.socket_path),
+                                        &format!("UDS_CONNECT_FAILED ({}): {e}", inner.socket_path),
                                         "",
                                     );
                                     *inner.last_error.lock().unwrap() = msg.clone();
@@ -364,10 +374,14 @@ impl UdsInner {
             .map(|(_, ch)| ch)
             .collect();
         (self.on_lifecycle)(ConnectionEvent::Disconnected {
-            reason: Some("UDS 连接已断开".to_string()),
+            reason: Some("UDS_DISCONNECTED".to_string()),
         });
         for ch in pend {
-            let _ = ch.send(Err(RpcError::new("BRIDGE_EXIT", "连接已断开")));
+            let _ = ch.send(Err(RpcError::transport(
+                "BRIDGE_EXIT",
+                "CONNECTION_CLOSED",
+                Value::Null,
+            )));
         }
     }
 
@@ -470,12 +484,13 @@ impl UdsInner {
         timeout: Duration,
     ) -> Result<Value, RpcError> {
         if self.closed.load(Ordering::SeqCst) {
-            return Err(RpcError::new("CLOSED", "客户端已关闭"));
+            return Err(RpcError::transport("CLOSED", "CLIENT_CLOSED", Value::Null));
         }
         if !self.connected.load(Ordering::SeqCst) {
-            return Err(RpcError::new(
+            return Err(RpcError::transport(
                 "BRIDGE_UNAVAILABLE",
-                format!("无法连接 Core Server ({})", self.socket_path),
+                "UDS_NOT_CONNECTED",
+                json!({ "socket": self.socket_path }),
             ));
         }
         let id = format!("nsh-{}", self.seq.fetch_add(1, Ordering::SeqCst));
@@ -494,7 +509,11 @@ impl UdsInner {
         } else {
             drop(writer_guard);
             self.pending.lock().unwrap().remove(&id);
-            return Err(RpcError::new("BRIDGE_UNAVAILABLE", "未连接到 Server"));
+            return Err(RpcError::transport(
+                "BRIDGE_UNAVAILABLE",
+                "SERVER_NOT_CONNECTED",
+                Value::Null,
+            ));
         }
         drop(writer_guard);
 
@@ -502,9 +521,17 @@ impl UdsInner {
             Ok(res) => res,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.pending.lock().unwrap().remove(&id);
-                Err(RpcError::new("TIMEOUT", format!("请求 {method} 超时")))
+                Err(RpcError::transport(
+                    "TIMEOUT",
+                    "REQUEST_TIMEOUT",
+                    json!({ "method": method }),
+                ))
             }
-            Err(_) => Err(RpcError::new("BRIDGE_EXIT", "连接已断开")),
+            Err(_) => Err(RpcError::transport(
+                "BRIDGE_EXIT",
+                "CONNECTION_CLOSED",
+                Value::Null,
+            )),
         }
     }
 }
@@ -532,11 +559,15 @@ impl UdsClient {
             .map(|(_, ch)| ch)
             .collect();
         for ch in pend {
-            let _ = ch.send(Err(RpcError::new("CLOSED", "客户端已关闭")));
+            let _ = ch.send(Err(RpcError::transport(
+                "CLOSED",
+                "CLIENT_CLOSED",
+                Value::Null,
+            )));
         }
         if was_conn {
             (self.inner.on_lifecycle)(ConnectionEvent::Disconnected {
-                reason: Some("客户端已关闭".to_string()),
+                reason: Some("CLIENT_CLOSED".to_string()),
             });
         }
     }
@@ -552,7 +583,7 @@ impl RpcTransport for UdsClient {
     }
 
     fn kind_label(&self) -> String {
-        "本地 UDS".to_string()
+        crate::ui_copy::transport_kind_label("uds").to_string()
     }
 
     fn endpoint_label(&self) -> String {
@@ -605,9 +636,10 @@ pub struct WsClient {
 impl WsClient {
     pub fn validate_url(raw_url: &str) -> Result<(String, String), RpcError> {
         if !(raw_url.starts_with("wss://") || raw_url.starts_with("ws://")) {
-            return Err(RpcError::new(
+            return Err(RpcError::transport(
                 "INVALID_URL",
-                "地址必须以 wss:// 或 ws:// 开头",
+                "INVALID_WS_SCHEME",
+                Value::Null,
             ));
         }
         let mut url = raw_url.trim_end_matches('/').to_string();
@@ -615,7 +647,7 @@ impl WsClient {
             url.push_str("/workstation");
         }
         let htu = derive_dpop_htu(&url)
-            .ok_or_else(|| RpcError::new("INVALID_URL", "无法从连接地址推导合法的 DPoP htu"))?;
+            .ok_or_else(|| RpcError::transport("INVALID_URL", "INVALID_DPOP_HTU", Value::Null))?;
         Ok((url, htu))
     }
 
@@ -747,7 +779,11 @@ impl WsClient {
             .unwrap_or("")
             .to_string();
         if token.is_empty() {
-            return Err(RpcError::new("STEP_UP_FAILED", "auth.stepUp 返回空 token"));
+            return Err(RpcError::transport(
+                "STEP_UP_FAILED",
+                "EMPTY_STEP_UP_TOKEN",
+                Value::Null,
+            ));
         }
         self.set_token(&token);
         self.relogin_with_token(&token)
@@ -798,7 +834,7 @@ impl Drop for WsClient {
 impl RpcTransport for WsClient {
     fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
         if self.shared.closed.load(Ordering::SeqCst) {
-            return Err(RpcError::new("CLOSED", "客户端已关闭"));
+            return Err(RpcError::transport("CLOSED", "CLIENT_CLOSED", Value::Null));
         }
         let id = format!("wss-{}", self.shared.seq.fetch_add(1, Ordering::SeqCst));
         let (tx, rx) = mpsc::channel();
@@ -811,12 +847,13 @@ impl RpcTransport for WsClient {
                 timeout,
                 reply: tx,
             })
-            .map_err(|_| RpcError::new("CLOSED", "WSS 工作线程已退出"))?;
+            .map_err(|_| RpcError::transport("CLOSED", "WSS_WORKER_EXITED", Value::Null))?;
         rx.recv_timeout(timeout + Duration::from_secs(2))
             .unwrap_or_else(|_| {
-                Err(RpcError::new(
+                Err(RpcError::transport(
                     "TIMEOUT",
-                    format!("{method} 请求超时或未连接"),
+                    "WSS_TIMEOUT_OR_DISCONNECTED",
+                    json!({ "method": method }),
                 ))
             })
     }
@@ -826,7 +863,7 @@ impl RpcTransport for WsClient {
     }
 
     fn kind_label(&self) -> String {
-        "远程 WSS".to_string()
+        crate::ui_copy::transport_kind_label("wss").to_string()
     }
 
     fn endpoint_label(&self) -> String {
@@ -971,9 +1008,10 @@ async fn run_ws_lifecycle(
                 cmd = cmd_rx.recv() => {
                     match cmd {
                         Some(WsCmd::Call { reply, method, .. }) => {
-                            let _ = reply.send(Err(RpcError::new(
+                            let _ = reply.send(Err(RpcError::transport(
                                 "BRIDGE_UNAVAILABLE",
-                                format!("{method}: WSS 尚未连接或正在重连"),
+                                "WSS_RECONNECTING",
+                                json!({ "method": method }),
                             )));
                         }
                         Some(WsCmd::Close) | None => {
@@ -1005,17 +1043,16 @@ fn drain_cmd_fast(
     while let Ok(cmd) = cmd_rx.try_recv() {
         match cmd {
             WsCmd::Call { reply, method, .. } => {
-                let code = if shared.closed.load(Ordering::SeqCst) {
-                    "CLOSED"
+                let (code, reason) = if shared.closed.load(Ordering::SeqCst) {
+                    ("CLOSED", "CLIENT_CLOSED")
                 } else {
-                    "BRIDGE_UNAVAILABLE"
+                    ("BRIDGE_UNAVAILABLE", "WSS_NOT_AUTHENTICATED")
                 };
-                let msg = if shared.closed.load(Ordering::SeqCst) {
-                    "客户端已关闭"
-                } else {
-                    "WSS 尚未连接或未完成鉴权"
-                };
-                let _ = reply.send(Err(RpcError::new(code, format!("{method}: {msg}"))));
+                let _ = reply.send(Err(RpcError::transport(
+                    code,
+                    reason,
+                    json!({ "method": method }),
+                )));
             }
             WsCmd::Close => return true,
         }
@@ -1116,7 +1153,11 @@ async fn run_authenticated_session(
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(WsCmd::Call { reply, method, .. }) => {
-                        let _ = reply.send(Err(RpcError::new("BRIDGE_UNAVAILABLE", format!("{method}: WSS 鉴权中"))));
+                        let _ = reply.send(Err(RpcError::transport(
+                            "BRIDGE_UNAVAILABLE",
+                            "WSS_AUTHENTICATING",
+                            json!({ "method": method }),
+                        )));
                     }
                     Some(WsCmd::Close) | None => {
                         let _ = sink.send(Message::Close(None)).await;
@@ -1180,7 +1221,11 @@ async fn run_authenticated_session(
                 match cmd {
                     WsCmd::Call { id, method, params, timeout, reply } => {
                         if shared.closed.load(Ordering::SeqCst) {
-                            let _ = reply.send(Err(RpcError::new("CLOSED", "客户端已关闭")));
+                            let _ = reply.send(Err(RpcError::transport(
+                                "CLOSED",
+                                "CLIENT_CLOSED",
+                                Value::Null,
+                            )));
                             break Err("client closed".to_string());
                         }
                         let (otx, orx) = tokio::sync::oneshot::channel();
@@ -1197,7 +1242,11 @@ async fn run_authenticated_session(
                         let frame = json!({ "id": id, "method": method, "params": params }).to_string();
                         if sink.send(Message::Text(frame.into())).await.is_err() {
                             if let Some(p) = pending.remove(&id) {
-                                let _ = p.tx.send(Err(RpcError::new("BRIDGE_WRITE_FAILED", "WSS 发送失败")));
+                                let _ = p.tx.send(Err(RpcError::transport(
+                                    "BRIDGE_WRITE_FAILED",
+                                    "WSS_SEND_FAILED",
+                                    Value::Null,
+                                )));
                             }
                             break Err("WSS write failed".to_string());
                         }
@@ -1233,7 +1282,11 @@ async fn run_authenticated_session(
                     .collect();
                 for id in expired {
                     if let Some(p) = pending.remove(&id) {
-                        let _ = p.tx.send(Err(RpcError::new("TIMEOUT", format!("请求 {} 超时", p.method))));
+                        let _ = p.tx.send(Err(RpcError::transport(
+                            "TIMEOUT",
+                            "REQUEST_TIMEOUT",
+                            json!({ "method": p.method }),
+                        )));
                     }
                 }
             }
@@ -1241,8 +1294,11 @@ async fn run_authenticated_session(
     };
 
     for (_, p) in pending.drain() {
-        let _ =
-            p.tx.send(Err(RpcError::new("DISCONNECTED", "WSS 连接已断开")));
+        let _ = p.tx.send(Err(RpcError::transport(
+            "DISCONNECTED",
+            "WSS_DISCONNECTED",
+            Value::Null,
+        )));
     }
     result
 }
@@ -1313,8 +1369,10 @@ fn build_tls_connector(shared: &WsShared) -> Result<Option<tokio_tungstenite::Co
         if let Some(pem) = &shared.ca_pem {
             let mut reader = std::io::BufReader::new(&pem[..]);
             for cert in rustls_pemfile::certs(&mut reader) {
-                let cert = cert.map_err(|e| format!("解析 CA PEM 失败: {e}"))?;
-                roots.add(cert).map_err(|e| format!("无效 CA 证书: {e}"))?;
+                let cert = cert.map_err(|e| format!("CA_PEM_PARSE_ERROR: {e}"))?;
+                roots
+                    .add(cert)
+                    .map_err(|e| format!("INVALID_CA_CERT: {e}"))?;
             }
         }
         builder.with_root_certificates(roots).with_no_client_auth()
@@ -1511,7 +1569,7 @@ mod lifecycle_tests {
             "",
         );
         assert!(!key_err.contains("MIIE"));
-        assert!(key_err.contains("密钥配置错误"));
+        assert_eq!(key_err, "TLS_KEY_CONFIG_ERROR");
     }
 
     #[test]
@@ -1547,7 +1605,7 @@ mod lifecycle_tests {
         ws.close();
         let err = saw_failed.expect("expected ConnectionEvent::Failed for malformed CA PEM");
         assert!(
-            err.contains("CA") || err.contains("PEM") || err.contains("证书"),
+            err.contains("CA") || err.contains("PEM"),
             "unexpected CA error message: {err}"
         );
         assert!(!err.contains("secret-tok-123"));

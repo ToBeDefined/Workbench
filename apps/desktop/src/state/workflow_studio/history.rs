@@ -1,4 +1,4 @@
-use super::{StudioSnapshot, StudioViewport};
+use super::StudioSnapshot;
 use crate::state::*;
 use crate::studio_model as m;
 use workstation_desktop_core::ModalKind;
@@ -98,18 +98,23 @@ impl Store {
         s.positions.set(snap.positions);
         s.graph_name.set(snap.name);
         s.max_parallel.set(snap.max_parallel);
-        if !s.selected_node.get().is_empty() && !m::node_exists(&snap.nodes, &s.selected_node.get())
-        {
-            s.selected_node.set(String::new());
-        }
-        if let Some((f, t)) = s.selected_edge.get() {
-            let still = snap
+        let clear_sel_node = !s.selected_node.get().is_empty()
+            && !m::node_exists(&snap.nodes, &s.selected_node.get());
+        let clear_sel_edge = s.selected_edge.get().is_some_and(|(f, t)| {
+            !snap
                 .nodes
                 .iter()
-                .any(|n| n.id == t && n.depends_on.contains(&f));
-            if !still {
-                s.selected_edge.set(None);
-            }
+                .any(|n| n.id == t && n.depends_on.contains(&f))
+        });
+        if clear_sel_node || clear_sel_edge {
+            self.studio_mutate_ui(|c| {
+                if clear_sel_node {
+                    c.selected_node.clear();
+                }
+                if clear_sel_edge {
+                    c.selected_edge = None;
+                }
+            });
         }
         self.sync_selected_form();
         self.after_studio_doc_change(false);
@@ -200,11 +205,6 @@ impl Store {
         let (px, py, z) = m::pan_zoom_from_layout(layout);
         s.nodes.set(nodes.clone());
         s.positions.set(pos);
-        s.viewport.set(StudioViewport {
-            pan_x: px,
-            pan_y: py,
-            zoom: z,
-        });
         s.graph_name.set(name.clone());
         s.current_tpl_name.set(name.clone());
         s.max_parallel.set(max_parallel.clone());
@@ -213,9 +213,14 @@ impl Store {
             s.baseline_name.set(name);
             s.baseline_max_parallel.set(max_parallel);
         }
-        s.selected_node.set(String::new());
-        s.selected_edge.set(None);
-        s.connect_from.set(String::new());
+        self.studio_mutate_ui(|c| {
+            c.pan_x = px;
+            c.pan_y = py;
+            c.zoom = z;
+            c.selected_node.clear();
+            c.selected_edge = None;
+            c.connect_from.clear();
+        });
         s.graph_dirty.set(false);
         s.draft_dirty.set(false);
         s.layout_dirty.set(false);
@@ -241,11 +246,7 @@ impl Store {
         let s = &self.wf_studio;
         let (px, py, z) =
             m::fit_viewport(&s.positions.get(), s.viewport_w.get(), s.viewport_h.get());
-        s.viewport.set(StudioViewport {
-            pan_x: px,
-            pan_y: py,
-            zoom: z,
-        });
+        self.studio_set_viewport_canonical(px, py, z);
         s.layout_dirty.set(true);
         self.schedule_studio_layout_save();
     }
@@ -328,7 +329,7 @@ impl Store {
             let tid = if !self.wf_studio.instance_task_id.get().is_empty() {
                 self.wf_studio.instance_task_id.get()
             } else {
-                self.selected_id.get()
+                self.nav.selected_id.get()
             };
             if !tid.is_empty() {
                 self.load_studio_instance(&tid);
@@ -354,7 +355,7 @@ impl Store {
     }
 
     pub fn studio_open_template_mode(&self) {
-        self.active_tab.set("workflow_studio".to_string());
+        self.nav.active_tab.set("workflow_studio".to_string());
         self.refresh_studio_templates();
         if self.wf_studio.mode.get() == "template" && !self.has_studio_unsaved_work() {
             if !self.wf_studio.current_tpl_id.get().is_empty() {
@@ -369,13 +370,13 @@ impl Store {
     }
 
     pub fn studio_open_instance_for_task(&self, task_id: &str) {
-        self.active_tab.set("workflow_studio".to_string());
+        self.nav.active_tab.set("workflow_studio".to_string());
         self.refresh_studio_templates();
         self.run_guarded_studio_action(&format!("open_instance:{}", task_id));
     }
 
     pub fn studio_open_instance_current(&self) {
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if tid.is_empty() {
             self.set_notice("请先在左侧选择一个工作流任务", "warn");
             return;

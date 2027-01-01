@@ -160,27 +160,27 @@ fn PerfRoot() -> impl IntoElement {
 
     let st_ov = st.clone();
     effect(move || {
-        let _ = st_ov.overview.get();
+        let _ = st_ov.nav.overview.get();
         c.ov_writes.fetch_add(1, Ordering::SeqCst);
     });
     let st_ovs = st.clone();
     effect(move || {
-        let _ = st_ovs.overview_state.get();
+        let _ = st_ovs.nav.overview_state.get();
         c.ov_state_writes.fetch_add(1, Ordering::SeqCst);
     });
     let st_l = st.clone();
     effect(move || {
-        let _ = st_l.ledger.get();
+        let _ = st_l.mission.ledger.get();
         c.ledger_writes.fetch_add(1, Ordering::SeqCst);
     });
     let st_ls = st.clone();
     effect(move || {
-        let _ = st_ls.ledger_state.get();
+        let _ = st_ls.mission.ledger_state.get();
         c.ledger_state_writes.fetch_add(1, Ordering::SeqCst);
     });
     let st_m = st.clone();
     effect(move || {
-        let _ = st_m.mobile_runs.get();
+        let _ = st_m.mobile.mobile_runs.get();
         c.mobile_writes.fetch_add(1, Ordering::SeqCst);
     });
     let st_lc = st.clone();
@@ -233,7 +233,7 @@ fn arc_signals_eq_guards_and_view_helpers_avoid_clone_churn() {
 
     // Initial load transitions Idle -> Loading -> Ready and populates Arc snapshots.
     run_on_perf(&mut app, |st| {
-        st.selected_id.set("task_000".to_string());
+        st.nav.selected_id.set("task_000".to_string());
         st.refresh_overview();
         st.refresh_ledger();
     });
@@ -244,12 +244,15 @@ fn arc_signals_eq_guards_and_view_helpers_avoid_clone_churn() {
     let ov_s = ov_arc_slot.clone();
     let l_s = ledger_arc_slot.clone();
     run_on_perf(&mut app, move |st| {
-        assert_eq!(st.overview.get_untracked().missions.len(), 100);
-        assert_eq!(st.ledger.get_untracked().checkpoints.len(), 50);
-        assert_eq!(st.overview_state.get_untracked(), LoadState::Ready(()));
-        assert_eq!(st.ledger_state.get_untracked(), LoadState::Ready(()));
-        *ov_s.lock().unwrap() = Some(st.overview.get_untracked());
-        *l_s.lock().unwrap() = Some(st.ledger.get_untracked());
+        assert_eq!(st.nav.overview.get_untracked().missions.len(), 100);
+        assert_eq!(st.mission.ledger.get_untracked().checkpoints.len(), 50);
+        assert_eq!(st.nav.overview_state.get_untracked(), LoadState::Ready(()));
+        assert_eq!(
+            st.mission.ledger_state.get_untracked(),
+            LoadState::Ready(())
+        );
+        *ov_s.lock().unwrap() = Some(st.nav.overview.get_untracked());
+        *l_s.lock().unwrap() = Some(st.mission.ledger.get_untracked());
     });
 
     let c = perf_counters();
@@ -274,13 +277,13 @@ fn arc_signals_eq_guards_and_view_helpers_avoid_clone_churn() {
     let ov_chk = ov_before.clone();
     let l_chk = ledger_before.clone();
     run_on_perf(&mut app, move |st| {
-        assert!(Arc::ptr_eq(&st.overview.get_untracked(), &ov_chk));
-        assert!(Arc::ptr_eq(&st.ledger.get_untracked(), &l_chk));
+        assert!(Arc::ptr_eq(&st.nav.overview.get_untracked(), &ov_chk));
+        assert!(Arc::ptr_eq(&st.mission.ledger.get_untracked(), &l_chk));
 
         // Verify O(1) Arc handle sharing across repeated reads and helpers.
         for _ in 0..25 {
-            let ov_read = st.overview.get_untracked();
-            let ledger_read = st.ledger.get_untracked();
+            let ov_read = st.nav.overview.get_untracked();
+            let ledger_read = st.mission.ledger.get_untracked();
             assert!(Arc::ptr_eq(&ov_read, &ov_chk));
             assert!(Arc::ptr_eq(&ledger_read, &l_chk));
             let stages = pipeline_now(st);
@@ -290,9 +293,9 @@ fn arc_signals_eq_guards_and_view_helpers_avoid_clone_churn() {
 
         // Verify has_matching_mission matches !filter_missions().is_empty() across filters and search queries.
         for filter in ["all", "active", "gates", "archived"] {
-            st.task_filter.set(filter.to_string());
+            st.nav.task_filter.set(filter.to_string());
             for query in ["", "mission #42", "nonexistent-xyz-query"] {
-                st.task_search.set(query.to_string());
+                st.nav.task_search.set(query.to_string());
                 assert_eq!(
                     has_matching_mission(st),
                     !filter_missions(st).is_empty(),
@@ -320,7 +323,7 @@ fn arc_signals_eq_guards_and_view_helpers_avoid_clone_churn() {
     run_on_perf(&mut app, move |st| {
         let mut modified_ov = (*ov_clone_base).clone();
         modified_ov.stats.active_tasks += 1;
-        st.overview.set(Arc::new(modified_ov));
+        st.nav.overview.set(Arc::new(modified_ov));
     });
     app.settle();
     assert_eq!(
@@ -380,13 +383,13 @@ fn refresh_overview_bridge_unavailable_preserves_exact_transport_error() {
             .replace(Arc::new(FailingBridgeTransport {
                 last_err: Some("WSS auth.login failed: invalid token".to_string()),
             }));
-        st.last_conn_error.set(String::new());
+        st.conn.last_conn_error.set(String::new());
         st.refresh_overview();
     });
     pump_perf(&mut app);
     run_on_perf(&mut app, |st| {
         assert_eq!(
-            st.last_conn_error.get_untracked(),
+            st.conn.last_conn_error.get_untracked(),
             "WSS auth.login failed: invalid token",
             "BRIDGE_UNAVAILABLE must surface transport.last_error() instead of generic reconnecting message"
         );
@@ -399,14 +402,15 @@ fn refresh_overview_bridge_unavailable_preserves_exact_transport_error() {
             .lock()
             .unwrap()
             .replace(Arc::new(FailingBridgeTransport { last_err: None }));
-        st.last_conn_error
+        st.conn
+            .last_conn_error
             .set("WSS auth.login failed: existing".to_string());
         st.refresh_overview();
     });
     pump_perf(&mut app);
     run_on_perf(&mut app, |st| {
         assert_eq!(
-            st.last_conn_error.get_untracked(),
+            st.conn.last_conn_error.get_untracked(),
             "WSS auth.login failed: existing",
             "BRIDGE_UNAVAILABLE must not clobber existing last_conn_error"
         );

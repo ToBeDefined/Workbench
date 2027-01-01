@@ -7,26 +7,26 @@ use workstation_desktop_core::{
 impl Store {
     fn snapshot_gate_state(&self) -> GateState {
         GateState {
-            busy_gate: self.busy_gate.get(),
+            busy_gate: self.gates.busy_gate.get(),
             pending_gate: self.infra.pending_gate.lock().unwrap().clone(),
-            step_up_open: self.step_up_open.get(),
-            step_up_busy: self.step_up_busy.get(),
-            step_up_code: self.step_up_code.get(),
-            step_up_error: self.step_up_error.get(),
-            gate_input_error_id: self.gate_input_error_id.get(),
-            gate_input_error: self.gate_input_error.get(),
+            step_up_open: self.settings.step_up_open.get(),
+            step_up_busy: self.settings.step_up_busy.get(),
+            step_up_code: self.settings.step_up_code.get(),
+            step_up_error: self.settings.step_up_error.get(),
+            gate_input_error_id: self.gates.gate_input_error_id.get(),
+            gate_input_error: self.gates.gate_input_error.get(),
         }
     }
 
     fn sync_gate_state(&self, next: GateState) {
-        self.busy_gate.set(next.busy_gate);
+        self.gates.busy_gate.set(next.busy_gate);
         *self.infra.pending_gate.lock().unwrap() = next.pending_gate;
-        self.step_up_open.set(next.step_up_open);
-        self.step_up_busy.set(next.step_up_busy);
-        self.step_up_code.set(next.step_up_code);
-        self.step_up_error.set(next.step_up_error);
-        self.gate_input_error_id.set(next.gate_input_error_id);
-        self.gate_input_error.set(next.gate_input_error);
+        self.settings.step_up_open.set(next.step_up_open);
+        self.settings.step_up_busy.set(next.step_up_busy);
+        self.settings.step_up_code.set(next.step_up_code);
+        self.settings.step_up_error.set(next.step_up_error);
+        self.gates.gate_input_error_id.set(next.gate_input_error_id);
+        self.gates.gate_input_error.set(next.gate_input_error);
     }
 
     fn dispatch_gate_event(&self, event: GateEvent) -> Vec<GateEffect> {
@@ -42,8 +42,8 @@ impl Store {
                 GateEffect::CallResolveRpc { .. } | GateEffect::CallStepUpRpc { .. } => {}
                 GateEffect::ClearGateNote { gate_id } => {
                     self.gate_note_signal(&gate_id).set(String::new());
-                    if self.focused_gate_id.get_untracked() == gate_id {
-                        self.focused_gate_id.set(String::new());
+                    if self.gates.focused_gate_id.get_untracked() == gate_id {
+                        self.gates.focused_gate_id.set(String::new());
                     }
                 }
                 GateEffect::SetNotice { message, tone } => {
@@ -53,7 +53,7 @@ impl Store {
                     self.mark_dirty_scoped(true, true, true, false);
                 }
                 GateEffect::SetActiveScopes(scopes) => {
-                    self.active_scopes.set(scopes);
+                    self.conn.active_scopes.set(scopes);
                 }
                 GateEffect::RetryPendingGate(pending) => {
                     self.resolve_gate_with_note(
@@ -87,7 +87,7 @@ impl Store {
     }
 
     pub fn lookup_gate_choice_label(&self, gate_id: &str, choice_id: &str) -> Option<String> {
-        let ledger = self.ledger.get();
+        let ledger = self.mission.ledger.get();
         let in_ledger = ledger
             .open_gates
             .iter()
@@ -99,7 +99,7 @@ impl Store {
         if in_ledger.is_some() {
             return in_ledger;
         }
-        let overview = self.overview.get();
+        let overview = self.nav.overview.get();
         overview
             .open_gates
             .iter()
@@ -120,7 +120,7 @@ impl Store {
     }
 
     pub fn lookup_gate_input_meta(&self, gate_id: &str) -> Option<GateResolveInputMeta> {
-        let ledger = self.ledger.get();
+        let ledger = self.mission.ledger.get();
         if let Some(g) = ledger
             .open_gates
             .iter()
@@ -133,7 +133,7 @@ impl Store {
                 prefill: g.prefill.clone(),
             });
         }
-        let overview = self.overview.get();
+        let overview = self.nav.overview.get();
         if let Some(g) = overview.open_gates.iter().find(|g| g.id == gate_id) {
             return Some(GateResolveInputMeta {
                 kind: g.kind.clone(),

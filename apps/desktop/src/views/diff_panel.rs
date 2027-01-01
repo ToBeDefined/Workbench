@@ -90,7 +90,7 @@ pub fn diff_panel(
                         },
                     )
                     .opacity(move || {
-                        if st_op.diff_mutating.get() {
+                        if st_op.diff.diff_mutating.get() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -126,7 +126,7 @@ pub fn diff_panel(
                         },
                     )
                     .opacity(move || {
-                        if st_op.diff_mutating.get() {
+                        if st_op.diff.diff_mutating.get() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -159,7 +159,7 @@ pub fn diff_panel(
                         },
                     )
                     .opacity(move || {
-                        if st_op.diff_mutating.get() {
+                        if st_op.diff.diff_mutating.get() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -177,14 +177,14 @@ pub fn diff_panel(
         right_tools.push(
             k::toggle_btn(
                 move || {
-                    let n = st_rev_lbl.diff_review_queue.get().len();
+                    let n = st_rev_lbl.diff.diff_review_queue.get().len();
                     if n == 0 {
                         k::sh("评审批注")
                     } else {
                         k::sh(format!("评审批注 ({n})"))
                     }
                 },
-                move || st_rev_act.diff_review_open.get(),
+                move || st_rev_act.diff.diff_review_open.get(),
                 &format!("{prefix}btn-toggle-review"),
                 move || st_rev_tog.toggle_diff_review(),
             )
@@ -262,7 +262,7 @@ pub fn diff_panel(
             k::btn_small_loading(
                 "刷新",
                 "刷新中…",
-                st.diff_loading,
+                st.diff.diff_loading,
                 k::BtnKind::Secondary,
                 &format!("{prefix}btn-refresh-diff"),
                 move || {
@@ -422,7 +422,7 @@ pub fn diff_panel(
         .h_full()
         .flex_col()
         .child(when(
-            move || files_sig.get().is_empty() && !st_empty.diff_loading.get(),
+            move || files_sig.get().is_empty() && !st_empty.diff.diff_loading.get(),
             || {
                 k::empty_state(
                     "",
@@ -526,7 +526,7 @@ pub fn diff_panel(
                 )
                 .when(interactive, move |v| {
                     v.child(when(
-                        move || st_drawer_open.diff_review_open.get(),
+                        move || st_drawer_open.diff.diff_review_open.get(),
                         move || {
                             review_drawer(st_drawer.clone(), files_sig, sel_sig, &prefix_drawer)
                                 .into_element()
@@ -691,7 +691,7 @@ fn file_row(
                             st_c.stage_diff_file(&item.get().path);
                         })
                         .opacity(move || {
-                            if st_op.diff_mutating.get() {
+                            if st_op.diff.diff_mutating.get() {
                                 0.45_f32
                             } else {
                                 1.0_f32
@@ -710,7 +710,7 @@ fn file_row(
                             st_c.unstage_diff_file(&item.get().path);
                         })
                         .opacity(move || {
-                            if st_op.diff_mutating.get() {
+                            if st_op.diff.diff_mutating.get() {
                                 0.45_f32
                             } else {
                                 1.0_f32
@@ -729,7 +729,7 @@ fn file_row(
                         st_c.request_discard_diff_file(&f.path, untracked);
                     })
                     .opacity(move || {
-                        if st_op.diff_mutating.get() {
+                        if st_op.diff.diff_mutating.get() {
                             0.45_f32
                         } else {
                             1.0_f32
@@ -797,7 +797,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
     let st_body = st.clone();
     let prefix_s = prefix.to_string();
     k::modal_card(
-        move || !st_open.diff_discard_target.get().is_empty(),
+        move || !st_open.diff.diff_discard_target.get().is_empty(),
         &format!("{prefix_s}discard-confirm-modal"),
         440.0,
         260.0,
@@ -827,7 +827,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                         .py(px(16.0))
                         .child(
                             k::well().px(px(10.0)).py(px(8.0)).child(
-                                text(move || k::sh(st_path.diff_discard_target.get()))
+                                text(move || k::sh(st_path.diff.diff_discard_target.get()))
                                     .text_size(px(12.0))
                                     .font_family("SF Mono, Menlo, monospace")
                                     .text_color(t::text()),
@@ -835,7 +835,7 @@ fn discard_confirm_modal(st: Store, prefix: &str) -> AnyElement {
                         )
                         .child(k::text_label_dyn(
                             move || {
-                                if st_untr.diff_discard_untracked.get() {
+                                if st_untr.diff.diff_discard_untracked.get() {
                                     k::sh("该文件为未跟踪新文件，确认后将从磁盘永久删除。")
                                 } else {
                                     k::sh("确认后将恢复为 HEAD 版本内容，未提交改动将丢失。")
@@ -910,7 +910,12 @@ fn review_drawer(
                         .gap(px(6.0))
                         .child(k::heading("Diff 评审批注", 13.0))
                         .child(k::pill(
-                            move || k::sh(format!("{} 条", st_count.diff_review_queue.get().len())),
+                            move || {
+                                k::sh(format!(
+                                    "{} 条",
+                                    st_count.diff.diff_review_queue.get().len()
+                                ))
+                            },
                             "accent",
                         )),
                 )
@@ -920,7 +925,7 @@ fn review_drawer(
                     "关闭 Diff 评审批注",
                     k::BtnKind::Ghost,
                     &format!("{prefix_s}btn-close-review"),
-                    move || st_close.diff_review_open.set(false),
+                    move || st_close.diff.diff_review_open.set(false),
                 )),
         )
         .child(
@@ -943,7 +948,7 @@ fn review_drawer(
         )
         .child(k::labeled_text_field(
             "行号或范围（可选）",
-            st.diff_review_line_range,
+            st.diff.diff_review_line_range,
             "如 42 或 42-58",
             &format!("{prefix_s}input-review-lines"),
             false,
@@ -951,7 +956,7 @@ fn review_drawer(
         ))
         .child(k::labeled_text_field(
             "评审意见",
-            st.diff_review_input,
+            st.diff.diff_review_input,
             "输入针对当前文件的评审意见...",
             &format!("{prefix_s}input-review-comment"),
             true,
@@ -998,9 +1003,14 @@ fn review_drawer(
                                 },
                             )
                             .opacity(move || {
-                                if st_send_op.diff_review_sending.get()
-                                    || (st_send_lbl.diff_review_queue.get().is_empty()
-                                        && st_send_lbl.diff_review_input.get().trim().is_empty())
+                                if st_send_op.diff.diff_review_sending.get()
+                                    || (st_send_lbl.diff.diff_review_queue.get().is_empty()
+                                        && st_send_lbl
+                                            .diff
+                                            .diff_review_input
+                                            .get()
+                                            .trim()
+                                            .is_empty())
                                 {
                                     0.55_f32
                                 } else {
@@ -1015,7 +1025,7 @@ fn review_drawer(
                 .flex_1()
                 .w_full()
                 .child(view().flex_col().gap(px(6.0)).child(each(
-                    move || st_list.diff_review_queue.get(),
+                    move || st_list.diff.diff_review_queue.get(),
                     |c: &DiffReviewComment| c.id.clone(),
                     move |item: ReadSignal<DiffReviewComment>,
                           idx: ReadSignal<usize>|

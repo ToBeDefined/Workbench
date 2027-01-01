@@ -1,0 +1,270 @@
+use super::LoadState;
+use crate::types::*;
+use nsh_core::prelude::Signal;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct ConnectionThemeStore {
+    pub connected: Signal<bool>,
+    pub conn_mode: Signal<String>,
+    pub conn_endpoint: Signal<String>,
+    pub active_scopes: Signal<String>,
+    pub capabilities: Signal<workstation_desktop_core::CapabilityState>,
+    pub last_conn_error: Signal<String>,
+    pub notice: Signal<String>,
+    pub notice_tone: Signal<String>,
+    pub notice_seq: Signal<u64>,
+    pub toast_visible: Signal<bool>,
+    pub theme_epoch: Signal<u64>,
+    pub theme_modal_open: Signal<bool>,
+    pub theme_id: Signal<String>,
+}
+
+#[derive(Clone)]
+pub struct NavigationStore {
+    pub active_tab: Signal<String>,
+    pub sidebar_open: Signal<bool>,
+    pub selected_id: Signal<String>,
+    pub overview: Signal<Arc<Overview>>,
+    pub overview_state: Signal<LoadState<()>>,
+    pub task_search: Signal<String>,
+    pub task_filter: Signal<String>,
+    pub board_filter: Signal<String>,
+    pub utility_open: Signal<bool>,
+}
+
+#[derive(Clone)]
+pub struct MissionStore {
+    pub ledger: Signal<Arc<Mission>>,
+    pub ledger_state: Signal<LoadState<()>>,
+    pub detail_tab: Signal<String>,
+    pub timeline: Signal<Arc<Vec<Arc<TimelineItem>>>>,
+    pub timeline_state: Signal<LoadState<()>>,
+    pub timeline_has_more: Signal<bool>,
+    pub timeline_oldest_seq: Signal<i64>,
+    pub timeline_loading_older: Signal<bool>,
+    pub stream_text: Signal<String>,
+    pub steer_text: Signal<String>,
+    pub steer_mode: Signal<String>,
+    pub cancel_confirm_task_id: Signal<String>,
+}
+
+#[derive(Clone)]
+pub struct GatesRewindStore {
+    pub busy_gate: Signal<String>,
+    pub focused_gate_id: Signal<String>,
+    pub gate_input_error_id: Signal<String>,
+    pub gate_input_error: Signal<String>,
+    pub cancel_modal_open: Signal<bool>,
+    pub cancel_target_id: Signal<String>,
+    pub cancel_target_title: Signal<String>,
+    pub rewind_modal_open: Signal<bool>,
+    pub rewind_target_checkpoint: Signal<Option<Checkpoint>>,
+    pub rewind_busy: Signal<bool>,
+}
+
+#[derive(Clone)]
+pub struct WorkflowGraphStore {
+    pub wf_graph_nodes: Signal<Vec<WorkflowNode>>,
+    pub wf_graph_version: Signal<i64>,
+    pub wf_max_parallel: Signal<String>,
+    pub wf_graph_supported: Signal<bool>,
+    pub wf_graph_error: Signal<String>,
+    pub wf_node_modal_open: Signal<bool>,
+    pub wf_edit_target_id: Signal<String>,
+    pub wf_node_id: Signal<String>,
+    pub wf_node_title: Signal<String>,
+    pub wf_node_kind: Signal<String>,
+    pub wf_node_goal: Signal<String>,
+    pub wf_node_command: Signal<String>,
+    pub wf_node_deps: Signal<String>,
+    pub wf_node_reset_rerun: Signal<bool>,
+    pub wf_remove_open: Signal<bool>,
+    pub wf_remove_target_id: Signal<String>,
+    pub wf_remove_preview: Signal<String>,
+    pub wf_busy: Signal<bool>,
+}
+
+#[derive(Clone)]
+pub struct DiffReviewStore {
+    pub diff_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    pub diff_patch: Signal<Arc<String>>,
+    pub diff_summary: Signal<String>,
+    pub diff_sel: Signal<usize>,
+    pub diff_all_files: Signal<bool>,
+    pub diff_layout: Signal<String>,
+    pub diff_loading: Signal<bool>,
+    pub diff_state: Signal<LoadState<()>>,
+    pub diff_mutating: Signal<bool>,
+    pub diff_discard_target: Signal<String>,
+    pub diff_discard_untracked: Signal<bool>,
+    pub diff_review_open: Signal<bool>,
+    pub diff_review_line_range: Signal<String>,
+    pub diff_review_input: Signal<String>,
+    pub diff_review_queue: Signal<Vec<DiffReviewComment>>,
+    pub diff_review_sending: Signal<bool>,
+}
+
+#[derive(Clone)]
+pub struct ResourcesPoolStore {
+    pub resources: Signal<Resources>,
+    pub resources_state: Signal<LoadState<()>>,
+    pub pool_path: Signal<String>,
+    pub pool_subtab: Signal<String>,
+}
+
+#[derive(Clone)]
+pub struct MobileStore {
+    pub mobile_devices: Signal<Vec<MobileDevice>>,
+    pub mobile_platform_filter: Signal<String>,
+    pub mobile_runs: Signal<Vec<MobileRun>>,
+    pub mobile_all_runs: Signal<Vec<MobileRun>>,
+    pub mobile_sel_run: Signal<usize>,
+    pub mobile_sel_shot: Signal<usize>,
+    pub mobile_sel_from_all: Signal<bool>,
+    pub mobile_shot_uri: Signal<String>,
+    pub shot_zoom_open: Signal<bool>,
+    pub mobile_adhoc_cwd: Signal<String>,
+    pub mobile_adhoc_assert: Signal<String>,
+    pub mobile_adhoc_steps: Signal<String>,
+    pub mobile_busy: Signal<bool>,
+    pub mobile_runs_state: Signal<LoadState<()>>,
+}
+
+#[derive(Clone)]
+pub struct ContextCapsuleStore {
+    pub ctx_subtab: Signal<String>,
+    pub capsule_driver: Signal<String>,
+    pub capsule_md: Signal<String>,
+    pub capsule_meta: Signal<String>,
+    pub capsule_loading: Signal<bool>,
+    pub capsule_state: Signal<LoadState<()>>,
+}
+
+#[derive(Clone)]
+pub struct LaunchComposerStore {
+    pub composer_open: Signal<bool>,
+    pub composer_advanced_open: Signal<bool>,
+    pub launch_goal: Signal<String>,
+    pub launch_cwd: Signal<String>,
+    pub recent_repos: Signal<Vec<String>>,
+    pub launch_verify: Signal<String>,
+    pub launch_protected: Signal<String>,
+    pub launch_mode: Signal<String>,
+    pub launch_tpl_choice: Signal<String>,
+    pub launch_iso: Signal<String>,
+    pub launch_auto: Signal<String>,
+    pub launch_driver: Signal<String>,
+    pub launch_acp_cmd: Signal<String>,
+    pub launch_max_attempts: Signal<String>,
+    pub launch_budget: Signal<String>,
+    pub launch_mobile_on: Signal<bool>,
+    pub launch_mobile_plat: Signal<String>,
+    pub launch_mobile_assert: Signal<String>,
+    pub launch_busy: Signal<bool>,
+}
+
+#[derive(Clone)]
+pub struct OmniboxStore {
+    pub omni_open: Signal<bool>,
+    pub omni_goal: Signal<String>,
+    pub omni_mode: Signal<String>,
+    pub omni_warroom: Signal<bool>,
+}
+
+#[derive(Clone)]
+pub struct GitLabMrStore {
+    pub mr_project_id: Signal<String>,
+    pub mr_state_filter: Signal<String>,
+    pub mr_search: Signal<String>,
+    pub mr_list: Signal<Vec<MRItem>>,
+    pub mr_projects: Signal<Vec<GitLabProject>>,
+    pub mr_sel: Signal<i64>,
+    pub mr_detail: Signal<MRItem>,
+    pub mr_files: Signal<Arc<Vec<Arc<DiffFile>>>>,
+    pub mr_patch: Signal<Arc<String>>,
+    pub mr_summary: Signal<String>,
+    pub mr_all_files: Signal<bool>,
+    pub mr_diff_sel: Signal<usize>,
+    pub mr_diff_layout: Signal<String>,
+    pub mr_loading: Signal<bool>,
+    pub mr_state: Signal<LoadState<()>>,
+    pub gitlab_config: Signal<GitLabConfig>,
+    pub mr_draft_open: Signal<bool>,
+    pub mr_draft_provider: Signal<String>,
+    pub mr_draft_branch_loading: Signal<bool>,
+    pub mr_draft_detached: Signal<bool>,
+    pub mr_draft_dirty_count: Signal<i64>,
+    pub mr_draft_ahead: Signal<i64>,
+    pub mr_draft_behind: Signal<i64>,
+    pub mr_draft_remote_url: Signal<String>,
+    pub mr_draft_source: Signal<String>,
+    pub mr_draft_target: Signal<String>,
+    pub mr_draft_commit_msg: Signal<String>,
+    pub mr_draft_do_commit: Signal<bool>,
+    pub mr_draft_do_push: Signal<bool>,
+    pub mr_draft_title: Signal<String>,
+    pub mr_draft_desc: Signal<String>,
+    pub mr_draft_busy: Signal<bool>,
+    pub mr_draft_step_status: Signal<String>,
+    pub mr_draft_url: Signal<String>,
+    pub mr_draft_result: Signal<String>,
+}
+
+#[derive(Clone)]
+pub struct CodeBrowserStore {
+    pub code_root: Signal<String>,
+    pub code_root_input: Signal<String>,
+    pub code_subdir: Signal<String>,
+    pub code_parent: Signal<String>,
+    pub code_entries: Signal<Vec<RepoEntry>>,
+    pub code_sel_path: Signal<String>,
+    pub code_file_content: Signal<String>,
+    pub code_file_info: Signal<String>,
+    pub code_err: Signal<String>,
+    pub code_loading: Signal<bool>,
+    pub code_state: Signal<LoadState<()>>,
+}
+
+#[derive(Clone)]
+pub struct SettingsAuthStore {
+    pub local_socket_input: Signal<String>,
+    pub remote_url: Signal<String>,
+    pub remote_token: Signal<String>,
+    pub remote_ca_path: Signal<String>,
+    pub remote_insecure: Signal<bool>,
+    pub doctor_report: Signal<Option<DoctorReport>>,
+    pub doctor_health: Signal<Option<SystemHealth>>,
+    pub doctor_error: Signal<String>,
+    pub doctor_busy: Signal<bool>,
+    pub dpop_jwk: Signal<String>,
+    pub dpop_jkt: Signal<String>,
+    pub mint_preset: Signal<String>,
+    pub minted_token: Signal<String>,
+    pub mint_status: Signal<String>,
+    pub mint_busy: Signal<bool>,
+    pub gl_base_url: Signal<String>,
+    pub gl_token: Signal<String>,
+    pub gl_status: Signal<String>,
+    pub gl_busy: Signal<bool>,
+    pub policy_rules: Signal<Vec<PolicyRule>>,
+    pub policy_rule_scope: Signal<String>,
+    pub policy_rule_workspace: Signal<String>,
+    pub policy_rule_command: Signal<String>,
+    pub policy_rule_status: Signal<String>,
+    pub policy_rule_busy: Signal<bool>,
+    pub step_up_open: Signal<bool>,
+    pub step_up_code: Signal<String>,
+    pub step_up_error: Signal<String>,
+    pub step_up_busy: Signal<bool>,
+    pub dev_diagnostics: Signal<bool>,
+}
+
+#[derive(Clone)]
+pub struct WindowControlsStore {
+    pub diff_window_open: Signal<bool>,
+    pub board_window_open: Signal<bool>,
+    pub term_window_open: Signal<bool>,
+    pub terminal_cwd: Signal<String>,
+    pub terminal_session: Signal<u64>,
+}

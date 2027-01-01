@@ -353,16 +353,18 @@ impl Store {
                 p.insert(new_id.clone(), pos);
             }
         });
-        s.selected_node.set(new_id.clone());
-        if s.connect_from.get() == old_id {
-            s.connect_from.set(new_id.clone());
-        }
-        if let Some((f, t)) = s.selected_edge.get() {
-            s.selected_edge.set(Some((
-                if f == old_id { new_id.clone() } else { f },
-                if t == old_id { new_id } else { t },
-            )));
-        }
+        self.studio_mutate_ui(|c| {
+            c.selected_node = new_id.clone();
+            if c.connect_from == old_id {
+                c.connect_from = new_id.clone();
+            }
+            if let Some((f, t)) = c.selected_edge.take() {
+                c.selected_edge = Some((
+                    if f == old_id { new_id.clone() } else { f },
+                    if t == old_id { new_id.clone() } else { t },
+                ));
+            }
+        });
         self.after_studio_doc_change(true);
         self.sync_selected_form();
         self.set_notice("节点 ID 已重命名，所有依赖引用同步更新", "ok");

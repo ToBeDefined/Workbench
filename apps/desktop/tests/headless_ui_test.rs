@@ -512,7 +512,8 @@ fn ModalLifecycleRoot() -> impl IntoElement {
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     // Seed a screenshot URI so shot_zoom_modal can be opened via keyboard.
-    st.mobile_shot_uri
+    st.mobile
+        .mobile_shot_uri
         .set("data:image/png;base64,iVBORw0KGgo=".to_string());
     let st_mr = st.clone();
     let st_su = st.clone();
@@ -531,19 +532,19 @@ fn ModalLifecycleRoot() -> impl IntoElement {
                     "Open Draft MR",
                     workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-draft-mr",
-                    move || st_mr.mr_draft_open.set(true),
+                    move || st_mr.mr.mr_draft_open.set(true),
                 ))
                 .child(workstation_desktop::ui_kit::btn_small(
                     "Open Step Up",
                     workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-step-up",
-                    move || st_su.step_up_open.set(true),
+                    move || st_su.settings.step_up_open.set(true),
                 ))
                 .child(workstation_desktop::ui_kit::btn_small(
                     "Open Shot Zoom",
                     workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-open-shot-zoom",
-                    move || st_sz.shot_zoom_open.set(true),
+                    move || st_sz.mobile.shot_zoom_open.set(true),
                 )),
         )
         .child(app_shell(st))
@@ -1356,7 +1357,7 @@ fn NotifyHarnessRoot() -> impl IntoElement {
     let notifier = RecordingNotifier::new();
     let st = Store::with_transport_and_notifier(transport.clone(), notifier.clone());
     let push_tx = st.infra.push_tx.clone();
-    let selected_id = st.selected_id;
+    let selected_id = st.nav.selected_id;
     *shared_notify_harness().lock().unwrap() = Some((transport, notifier, push_tx, selected_id));
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
@@ -1583,8 +1584,8 @@ fn StatusCuesRoot() -> impl IntoElement {
                     workstation_desktop::ui_kit::BtnKind::Secondary,
                     "test-wss-offline",
                     move || {
-                        st_wss_off.conn_mode.set("wss".to_string());
-                        st_wss_off.connected.set(false);
+                        st_wss_off.conn.conn_mode.set("wss".to_string());
+                        st_wss_off.conn.connected.set(false);
                     },
                 )),
         )
@@ -2733,32 +2734,32 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
 
         let s1 = st.clone();
         effect(move || {
-            let _ = s1.overview.get();
+            let _ = s1.nav.overview.get();
             c.ov_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s2 = st.clone();
         effect(move || {
-            let _ = s2.overview_state.get();
+            let _ = s2.nav.overview_state.get();
             c.ov_state_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s3 = st.clone();
         effect(move || {
-            let _ = s3.ledger.get();
+            let _ = s3.mission.ledger.get();
             c.ledger_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s4 = st.clone();
         effect(move || {
-            let _ = s4.ledger_state.get();
+            let _ = s4.mission.ledger_state.get();
             c.ledger_state_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s5 = st.clone();
         effect(move || {
-            let _ = s5.mobile_runs.get();
+            let _ = s5.mobile.mobile_runs.get();
             c.mobile_fires.fetch_add(1, Ordering::SeqCst);
         });
         let s6 = st.clone();
         effect(move || {
-            let _ = s6.mobile_runs_state.get();
+            let _ = s6.mobile.mobile_runs_state.get();
             c.mobile_state_fires.fetch_add(1, Ordering::SeqCst);
         });
 
@@ -2805,9 +2806,9 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
     run_on_poll(
         &mut app,
         Box::new(|st| {
-            st.connected.set(true);
-            st.active_tab.set("task".to_string());
-            st.selected_id.set("task_poll_1".to_string());
+            st.conn.connected.set(true);
+            st.nav.active_tab.set("task".to_string());
+            st.nav.selected_id.set("task_poll_1".to_string());
             st.infra.dirty_overview.store(false, Ordering::SeqCst);
             st.infra.dirty_mission.store(false, Ordering::SeqCst);
             st.infra.dirty_timeline.store(false, Ordering::SeqCst);
@@ -2827,8 +2828,11 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
     run_on_poll(
         &mut app,
         Box::new(move |st| {
-            assert_eq!(st.overview_state.get_untracked(), LoadState::Ready(()));
-            assert_eq!(st.ledger_state.get_untracked(), LoadState::Ready(()));
+            assert_eq!(st.nav.overview_state.get_untracked(), LoadState::Ready(()));
+            assert_eq!(
+                st.mission.ledger_state.get_untracked(),
+                LoadState::Ready(())
+            );
             assert!(
                 st.push_streams_healthy(),
                 "both domain and hub push streams should be healthy after subscribe"
@@ -2837,8 +2841,8 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
                 st.poll_fallback_interval_ms(),
                 HEALTHY_PUSH_POLL_INTERVAL_MS
             );
-            *ov_s.lock().unwrap() = Some(st.overview.get_untracked());
-            *l_s.lock().unwrap() = Some(st.ledger.get_untracked());
+            *ov_s.lock().unwrap() = Some(st.nav.overview.get_untracked());
+            *l_s.lock().unwrap() = Some(st.mission.ledger.get_untracked());
         }),
     );
 
@@ -2866,8 +2870,8 @@ fn identical_polls_skip_downstream_effects_and_fallback_poll_backs_off() {
     run_on_poll(
         &mut app,
         Box::new(move |st| {
-            assert!(Arc::ptr_eq(&st.overview.get_untracked(), &ov_arc));
-            assert!(Arc::ptr_eq(&st.ledger.get_untracked(), &ledger_arc));
+            assert!(Arc::ptr_eq(&st.nav.overview.get_untracked(), &ov_arc));
+            assert!(Arc::ptr_eq(&st.mission.ledger.get_untracked(), &ledger_arc));
         }),
     );
     assert_eq!(counters.ov_fires.load(Ordering::SeqCst), base_ov);

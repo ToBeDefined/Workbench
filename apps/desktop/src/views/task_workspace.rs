@@ -28,12 +28,13 @@ pub fn task_workspace(st: Store) -> View {
 }
 
 fn display_title(st: &Store) -> String {
-    let l = st.ledger.get();
+    let l = st.mission.ledger.get();
     if !l.task.title.is_empty() {
         return l.task.title.clone();
     }
-    let sel = st.selected_id.get();
-    st.overview
+    let sel = st.nav.selected_id.get();
+    st.nav
+        .overview
         .get()
         .missions
         .iter()
@@ -43,12 +44,13 @@ fn display_title(st: &Store) -> String {
 }
 
 fn current_task_driver(st: &Store) -> String {
-    let sel = st.selected_id.get();
-    let l = st.ledger.get();
+    let sel = st.nav.selected_id.get();
+    let l = st.mission.ledger.get();
     if l.task.id == sel && !l.task.driver_kind.is_empty() {
         return l.task.driver_kind.clone();
     }
-    st.overview
+    st.nav
+        .overview
         .get()
         .missions
         .iter()
@@ -58,8 +60,8 @@ fn current_task_driver(st: &Store) -> String {
 }
 
 pub(crate) fn current_task_lifecycle_state(st: &Store) -> (String, bool, bool) {
-    let sel = st.selected_id.get();
-    let l = st.ledger.get();
+    let sel = st.nav.selected_id.get();
+    let l = st.mission.ledger.get();
     if l.task.id == sel && !l.task.status.is_empty() {
         return (
             l.task.status.clone(),
@@ -67,7 +69,7 @@ pub(crate) fn current_task_lifecycle_state(st: &Store) -> (String, bool, bool) {
             l.steer_queue.turn_in_flight,
         );
     }
-    let ov = st.overview.get();
+    let ov = st.nav.overview.get();
     let ov_item = ov.missions.iter().find(|m| m.id == sel);
     let status = ov_item
         .map(|m| m.status.clone())
@@ -125,8 +127,9 @@ fn workspace_header(st: Store) -> View {
                                         .flex_shrink(1.0),
                                 )
                                 .child(k::status_pill_dynamic(move || {
-                                    let sel = st_spill.selected_id.get();
+                                    let sel = st_spill.nav.selected_id.get();
                                     st_spill
+                                        .nav
                                         .overview
                                         .get()
                                         .missions
@@ -134,7 +137,7 @@ fn workspace_header(st: Store) -> View {
                                         .find(|m| m.id == sel)
                                         .map(|m| m.status.clone())
                                         .unwrap_or_else(|| {
-                                            st_spill.ledger.get().task.status.clone()
+                                            st_spill.mission.ledger.get().task.status.clone()
                                         })
                                 }))
                                 .child(
@@ -145,7 +148,7 @@ fn workspace_header(st: Store) -> View {
                                         .bg(t::chip_bg())
                                         .child(
                                             text(move || {
-                                                let l = st_mpill.ledger.get();
+                                                let l = st_mpill.mission.ledger.get();
                                                 let mode: &str = if l.task.mode.is_empty() {
                                                     l.mode.as_str()
                                                 } else {
@@ -176,7 +179,7 @@ fn workspace_header(st: Store) -> View {
                                 .gap(px(12.0))
                                 .child(
                                     text(move || {
-                                        let l = st_cwd.ledger.get();
+                                        let l = st_cwd.mission.ledger.get();
                                         k::sh(crate::timeline::truncate_chars(
                                             &l.task.effective_cwd,
                                             52,
@@ -189,7 +192,7 @@ fn workspace_header(st: Store) -> View {
                                 )
                                 .child(
                                     text(move || {
-                                        let l = st_meta.ledger.get();
+                                        let l = st_meta.mission.ledger.get();
                                         let tsk = &l.task;
                                         k::sh(workstation_desktop_core::format_task_header_meta(
                                             l.budget.attempt.max(tsk.attempt),
@@ -224,7 +227,7 @@ fn workspace_header(st: Store) -> View {
                         .child(k::btn_small_loading(
                             "移动验证",
                             "验证中…",
-                            st.mobile_busy,
+                            st.mobile.mobile_busy,
                             k::BtnKind::Secondary,
                             "btn-task-run-mobile",
                             move || {
@@ -328,7 +331,7 @@ fn lifecycle_action_controls(st: Store) -> View {
                         k::BtnKind::Secondary,
                         "btn-interrupt-turn",
                         move || {
-                            let tid = st_int.selected_id.get();
+                            let tid = st_int.nav.selected_id.get();
                             st_int.interrupt_turn(&tid);
                         },
                     ))
@@ -337,7 +340,7 @@ fn lifecycle_action_controls(st: Store) -> View {
                         k::BtnKind::Secondary,
                         "btn-pause-task",
                         move || {
-                            let tid = st_pau.selected_id.get();
+                            let tid = st_pau.nav.selected_id.get();
                             st_pau.pause_or_resume_task(&tid, true);
                         },
                     ))
@@ -359,7 +362,7 @@ fn lifecycle_action_controls(st: Store) -> View {
                     k::BtnKind::Primary,
                     "btn-resume-task",
                     move || {
-                        let tid = st_res.selected_id.get();
+                        let tid = st_res.nav.selected_id.get();
                         st_res.pause_or_resume_task(&tid, false);
                     },
                 )
@@ -377,7 +380,7 @@ fn lifecycle_action_controls(st: Store) -> View {
             move || {
                 let st_ret = st_b_ret.clone();
                 k::btn_small("重试", k::BtnKind::Primary, "btn-retry-task", move || {
-                    let tid = st_ret.selected_id.get();
+                    let tid = st_ret.nav.selected_id.get();
                     st_ret.retry_task(&tid);
                 })
                 .into_element()
@@ -398,7 +401,7 @@ fn lifecycle_action_controls(st: Store) -> View {
                     k::BtnKind::Secondary,
                     "btn-verify-task",
                     move || {
-                        let tid = st_ver.selected_id.get();
+                        let tid = st_ver.nav.selected_id.get();
                         st_ver.run_verify(&tid);
                     },
                 )
@@ -420,7 +423,7 @@ fn lifecycle_action_controls(st: Store) -> View {
                     k::BtnKind::Secondary,
                     "btn-archive-task",
                     move || {
-                        let tid = st_arc.selected_id.get();
+                        let tid = st_arc.nav.selected_id.get();
                         st_arc.set_task_archived(&tid, true);
                     },
                 )
@@ -442,7 +445,7 @@ fn lifecycle_action_controls(st: Store) -> View {
                     k::BtnKind::Secondary,
                     "btn-restore-task",
                     move || {
-                        let tid = st_res.selected_id.get();
+                        let tid = st_res.nav.selected_id.get();
                         st_res.set_task_archived(&tid, false);
                     },
                 )
@@ -464,7 +467,7 @@ fn lifecycle_action_controls(st: Store) -> View {
                     k::BtnKind::Danger,
                     "btn-cancel-task",
                     move || {
-                        let tid = st_can.selected_id.get();
+                        let tid = st_can.nav.selected_id.get();
                         st_can.request_cancel_task(&tid);
                     },
                 )
@@ -474,13 +477,13 @@ fn lifecycle_action_controls(st: Store) -> View {
 }
 
 pub(crate) fn pipeline_now(st: &Store) -> [crate::store_logic::StageState; 4] {
-    let l = st.ledger.get();
-    let sel = st.selected_id.get();
+    let l = st.mission.ledger.get();
+    let sel = st.nav.selected_id.get();
     let status_owned;
     let status: &str = if !l.task.status.is_empty() {
         &l.task.status
     } else {
-        let ov = st.overview.get();
+        let ov = st.nav.overview.get();
         status_owned = ov
             .missions
             .iter()
@@ -624,7 +627,7 @@ fn sub_tabs_bar(st: Store) -> View {
         )
         .child(
             text(move || {
-                let l = st_q.ledger.get();
+                let l = st_q.mission.ledger.get();
                 let n = l.open_gates.len() + l.child_open_gates.len();
                 if n > 0 {
                     k::sh(format!("◆ {n} 个门禁待裁决 · 跨标签置顶"))
@@ -644,7 +647,7 @@ fn sub_tab_btn(label: &str, id: &str, tid: &str, st: Store) -> nsh_base::ButtonE
     let id_press = id.to_string();
     k::tab_btn(
         label.to_string(),
-        move || st_act.detail_tab.get() == id_act,
+        move || st_act.mission.detail_tab.get() == id_act,
         tid,
         move || st_press.set_detail_tab(&id_press),
     )
@@ -662,23 +665,23 @@ fn detail_router(st: Store) -> AnyElement {
         .h_full()
         .pt(px(12.0))
         .child(when(
-            move || st_session.detail_tab.get() == "session",
+            move || st_session.mission.detail_tab.get() == "session",
             move || session_tab(st_session.clone()).into_element(),
         ))
         .child(when(
-            move || st_changes.detail_tab.get() == "changes",
+            move || st_changes.mission.detail_tab.get() == "changes",
             move || changes_tab(st_changes.clone()).into_element(),
         ))
         .child(when(
-            move || st_verify.detail_tab.get() == "verify",
+            move || st_verify.mission.detail_tab.get() == "verify",
             move || super::pool_mobile::task_verify_tab(st_verify.clone()).into_element(),
         ))
         .child(when(
-            move || st_ctx.detail_tab.get() == "context",
+            move || st_ctx.mission.detail_tab.get() == "context",
             move || super::context_panel::context_tab(st_ctx.clone()).into_element(),
         ))
         .child(when(
-            move || st_term.detail_tab.get() == "terminal",
+            move || st_term.mission.detail_tab.get() == "terminal",
             move || {
                 super::terminal_view::terminal_panel(st_term.clone(), None, false).into_element()
             },
@@ -689,12 +692,12 @@ fn detail_router(st: Store) -> AnyElement {
 fn changes_tab(st: Store) -> View {
     let st_refresh = st.clone();
     super::diff_panel::diff_panel(
-        st.diff_files,
-        st.diff_patch,
-        st.diff_summary,
-        st.diff_sel,
-        st.diff_all_files,
-        st.diff_layout,
+        st.diff.diff_files,
+        st.diff.diff_patch,
+        st.diff.diff_summary,
+        st.diff.diff_sel,
+        st.diff.diff_all_files,
+        st.diff.diff_layout,
         move || st_refresh.load_diff(),
         Some(|s: Store| s.open_diff_window()),
         st,
@@ -713,9 +716,10 @@ fn session_tab(st: Store) -> View {
         .flex_col()
         .gap(px(10.0))
         .child(when(
-            move || st_lerr_c.ledger_state.get().is_error(),
+            move || st_lerr_c.mission.ledger_state.get().is_error(),
             move || {
                 let msg = st_lerr_b
+                    .mission
                     .ledger_state
                     .get()
                     .error_message()
@@ -751,7 +755,7 @@ fn session_tab(st: Store) -> View {
         ))
         .child(when(
             move || {
-                let l = st_ng.ledger.get();
+                let l = st_ng.mission.ledger.get();
                 !l.task.id.is_empty() && !l.is_git_repo
             },
             || {
@@ -792,8 +796,8 @@ fn timeline_scroll(st: Store) -> View {
     let st_eff = st.clone();
 
     effect(move || {
-        let tid = st_eff.selected_id.get();
-        let items = st_eff.timeline.get();
+        let tid = st_eff.nav.selected_id.get();
+        let items = st_eff.mission.timeline.get();
         let n = items.len();
         let tail_seq = items.last().map(|it| it.seq).unwrap_or(0);
         let should_scroll = last_state.with(|cur| {
@@ -825,7 +829,7 @@ fn timeline_scroll(st: Store) -> View {
                         .px(px(2.0))
                         .py(px(2.0))
                         .child(when(
-                            move || st_more_cond.timeline_has_more.get(),
+                            move || st_more_cond.mission.timeline_has_more.get(),
                             move || {
                                 let st_load = st_more_btn.clone();
                                 let st_lbl = st_more_btn.clone();
@@ -860,7 +864,7 @@ fn timeline_scroll(st: Store) -> View {
                                         .hover(|s| s.bg(t::btn_sec_hover()))
                                         .child(
                                             text(move || {
-                                                if st_lbl.timeline_loading_older.get() {
+                                                if st_lbl.mission.timeline_loading_older.get() {
                                                     k::sh("正在加载更早事件…")
                                                 } else {
                                                     k::sh("加载更早事件")
@@ -875,7 +879,7 @@ fn timeline_scroll(st: Store) -> View {
                             },
                         ))
                         .child(each(
-                            move || st_items.timeline.get().as_ref().clone(),
+                            move || st_items.mission.timeline.get().as_ref().clone(),
                             |it: &Arc<TimelineItem>| format!("{}-{}", it.seq, it.ts),
                             move |item: ReadSignal<Arc<TimelineItem>>, _idx: ReadSignal<usize>| -> AnyElement {
                                 timeline_row(st_row.clone(), item).into_element()
@@ -884,9 +888,9 @@ fn timeline_scroll(st: Store) -> View {
                         .child(live_stream_bubble(st_live))
                         .child(when(
                             move || {
-                                st_load_cond.timeline_state.get().is_loading()
-                                    && st_load_cond.timeline.get().is_empty()
-                                    && st_load_cond.stream_text.get().is_empty()
+                                st_load_cond.mission.timeline_state.get().is_loading()
+                                    && st_load_cond.mission.timeline.get().is_empty()
+                                    && st_load_cond.mission.stream_text.get().is_empty()
                             },
                             || {
                                 k::loading_state("正在加载执行时间线…", "timeline-loading-state")
@@ -895,12 +899,12 @@ fn timeline_scroll(st: Store) -> View {
                         ))
                         .child(when(
                             move || {
-                                st_err_cond.timeline_state.get().is_error()
-                                    && st_err_cond.timeline.get().is_empty()
+                                st_err_cond.mission.timeline_state.get().is_error()
+                                    && st_err_cond.mission.timeline.get().is_empty()
                             },
                             move || {
                                 let msg = st_err_body
-                                    .timeline_state
+                                    .mission.timeline_state
                                     .get()
                                     .error_message()
                                     .unwrap_or("加载失败")
@@ -918,10 +922,10 @@ fn timeline_scroll(st: Store) -> View {
                         ))
                         .child(when(
                             move || {
-                                !st_hint_cond.timeline_state.get().is_loading()
-                                    && !st_hint_cond.timeline_state.get().is_error()
-                                    && st_hint_cond.timeline.get().is_empty()
-                                    && st_hint_cond.stream_text.get().is_empty()
+                                !st_hint_cond.mission.timeline_state.get().is_loading()
+                                    && !st_hint_cond.mission.timeline_state.get().is_error()
+                                    && st_hint_cond.mission.timeline.get().is_empty()
+                                    && st_hint_cond.mission.stream_text.get().is_empty()
                             },
                             move || {
                                 view()
@@ -941,7 +945,7 @@ fn timeline_scroll(st: Store) -> View {
 fn live_stream_bubble(st: Store) -> AnyElement {
     let st_md = st.clone();
     when(
-        move || !st.stream_text.get().is_empty(),
+        move || !st.mission.stream_text.get().is_empty(),
         move || {
             view()
                 .w_full()
@@ -965,7 +969,7 @@ fn live_stream_bubble(st: Store) -> AnyElement {
                 .child(
                     text_view()
                         .w_full()
-                        .markdown(move || k::some_sh(st_md.stream_text.get()))
+                        .markdown(move || k::some_sh(st_md.mission.stream_text.get()))
                         .options(streaming_md_opts()),
                 )
                 .into_element()
@@ -997,7 +1001,7 @@ fn resolve_checkpoint(st: &Store, it: &TimelineItem) -> Option<crate::types::Che
         } else {
             Some(crate::types::Checkpoint {
                 id: it.checkpoint_id.clone(),
-                task_id: st.selected_id.get(),
+                task_id: st.nav.selected_id.get(),
                 run_id: String::new(),
                 attempt: it.attempt,
                 tree_oid: String::new(),
@@ -1123,7 +1127,7 @@ fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> AnyElement {
                 .child(when(
                     move || {
                         let it = item.get();
-                        st_can.ledger.get().is_git_repo
+                        st_can.mission.ledger.get().is_git_repo
                             && resolve_checkpoint(&st_can, &it).is_some()
                     },
                     move || {
@@ -1145,7 +1149,7 @@ fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> AnyElement {
                 .child(when(
                     move || {
                         let it = item.get();
-                        !(st_no_git.ledger.get().is_git_repo
+                        !(st_no_git.mission.ledger.get().is_git_repo
                             && resolve_checkpoint(&st_no_git, &it).is_some())
                     },
                     move || {
@@ -1374,7 +1378,7 @@ fn gate_strip(st: Store) -> AnyElement {
     let st_cond = st.clone();
     when(
         move || {
-            let l = st_cond.ledger.get();
+            let l = st_cond.mission.ledger.get();
             !l.open_gates.is_empty() || !l.child_open_gates.is_empty()
         },
         move || {
@@ -1389,14 +1393,21 @@ fn gate_strip(st: Store) -> AnyElement {
                 .flex_col()
                 .gap(px(8.0))
                 .child(each(
-                    move || st_items.ledger.get().open_gates.clone(),
+                    move || st_items.mission.ledger.get().open_gates.clone(),
                     |g: &Gate| g.id.clone(),
                     move |g: ReadSignal<Gate>, _| -> AnyElement {
                         gate_card(st_rows.clone(), g).into_element()
                     },
                 ))
                 .child(when(
-                    move || !st_child_cond.ledger.get().child_open_gates.is_empty(),
+                    move || {
+                        !st_child_cond
+                            .mission
+                            .ledger
+                            .get()
+                            .child_open_gates
+                            .is_empty()
+                    },
                     move || {
                         let st_ci = st_child_items.clone();
                         let st_cr = st_child_rows.clone();
@@ -1413,7 +1424,7 @@ fn gate_strip(st: Store) -> AnyElement {
                                 .test_id("child-gates-banner"),
                             )
                             .child(each(
-                                move || st_ci.ledger.get().child_open_gates.clone(),
+                                move || st_ci.mission.ledger.get().child_open_gates.clone(),
                                 |g: &Gate| g.id.clone(),
                                 move |g: ReadSignal<Gate>, _| -> AnyElement {
                                     gate_card(st_cr.clone(), g).into_element()
@@ -1609,7 +1620,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                 };
                 let note_sig_field = st_note.gate_note_signal_with_prefill(&g.id, prefill);
                 let is_secret = spec.is_secret;
-                let should_focus = st_note.focused_gate_id.get_untracked() == g.id;
+                let should_focus = st_note.gates.focused_gate_id.get_untracked() == g.id;
                 k::labeled_text_field_with(
                     spec.label,
                     note_sig_field,
@@ -1628,13 +1639,13 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
         .child(when(
             move || {
                 let g = gate.get();
-                st_err_c.gate_input_error_id.get() == g.id
-                    && !st_err_c.gate_input_error.get().is_empty()
+                st_err_c.gates.gate_input_error_id.get() == g.id
+                    && !st_err_c.gates.gate_input_error.get().is_empty()
             },
             move || {
                 let g = gate.get();
                 let st_msg = st_err_b.clone();
-                text(move || k::sh(st_msg.gate_input_error.get()))
+                text(move || k::sh(st_msg.gates.gate_input_error.get()))
                     .test_id(&format!("gate-input-error-{}", g.id))
                     .text_size(px(11.5))
                     .text_color(t::bad())
@@ -1673,7 +1684,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                                 k::btn(a0.label, a0.kind, &tid, move || {
                                     let g = gate.get();
                                     let choice_id = act.get().id;
-                                    if st_b.busy_gate.get() == g.id {
+                                    if st_b.gates.busy_gate.get() == g.id {
                                         return;
                                     }
                                     let note = st_b.gate_note_signal(&g.id).get();
@@ -1689,7 +1700,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                             },
                         ))
                         .child(when(
-                            move || st_badge.busy_gate.get() == gate.get().id,
+                            move || st_badge.gates.busy_gate.get() == gate.get().id,
                             || k::text_label("正在提交裁决…", 11.5, t::warn()).into_element(),
                         )),
                 )
@@ -1802,7 +1813,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                                 .child(k::btn_small(a0.label, a0.kind, &tid, move || {
                                     let g = gate.get();
                                     let choice_id = act.get().id;
-                                    if st_m.busy_gate.get() == g.id {
+                                    if st_m.gates.busy_gate.get() == g.id {
                                         return;
                                     }
                                     more_open.set(false);
@@ -1851,14 +1862,14 @@ fn steer_composer(st: Store) -> View {
                         .child(k::text_label("插话纠偏 / 追加需求", 11.5, t::text_sec()))
                         .child(k::select_pills(
                             &[("auto", "自动"), ("steer", "引导"), ("interrupt", "打断")],
-                            st.steer_mode,
-                            move |v| st_m.steer_mode.set(v),
+                            st.mission.steer_mode,
+                            move |v| st_m.mission.steer_mode.set(v),
                             "steer-mode-",
                         )),
                 )
                 .child(
                     text(move || {
-                        let l = st_s.ledger.get();
+                        let l = st_s.mission.ledger.get();
                         let q = &l.steer_queue;
                         k::sh(workstation_desktop_core::format_steer_queue_status(
                             q.turn_in_flight,
@@ -1877,7 +1888,7 @@ fn steer_composer(st: Store) -> View {
                 .gap(px(8.0))
                 .child(view().flex_1().child(k::labeled_text_field(
                     "补充指令或纠偏内容",
-                    st_i.steer_text,
+                    st_i.mission.steer_text,
                     crate::ui_copy::STEER_INPUT_PLACEHOLDER,
                     "input-steer",
                     true,

@@ -195,7 +195,7 @@ impl RpcTransport for MockInputAndPolicyTransport {
 fn MockInputPolicyRoot() -> impl IntoElement {
     theme::apply_active_theme();
     let st = Store::with_transport(Arc::new(MockInputAndPolicyTransport));
-    st.dev_diagnostics.set(false);
+    st.settings.dev_diagnostics.set(false);
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
     *captured_store().lock().unwrap() = Some(st.clone());
@@ -469,8 +469,8 @@ impl RpcTransport for MockAttentionRoutingTransport {
 fn MockAttentionRoutingRoot() -> impl IntoElement {
     theme::apply_active_theme();
     let st = Store::with_transport(Arc::new(MockAttentionRoutingTransport));
-    st.dev_diagnostics.set(false);
-    st.active_tab.set("board".to_string());
+    st.settings.dev_diagnostics.set(false);
+    st.nav.active_tab.set("board".to_string());
     let t = st.transport().expect("transport set");
     st.start_engine_loops_with(t);
     *captured_store().lock().unwrap() = Some(st.clone());

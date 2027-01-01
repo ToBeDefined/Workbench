@@ -59,7 +59,7 @@ pub fn resolve_terminal_cwd(st: &Store, cwd_override: Option<&str>) -> String {
     {
         return o.trim().to_string();
     }
-    let eff = st.ledger.get().task.effective_cwd.clone();
+    let eff = st.mission.ledger.get().task.effective_cwd.clone();
     if !eff.trim().is_empty() {
         return eff;
     }
@@ -121,7 +121,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                 k::BtnKind::Ghost,
                 "btn-term-popout",
                 move || {
-                    st_pop.term_window_open.set(true);
+                    st_pop.windows.term_window_open.set(true);
                 },
             )
             .into_element(),
@@ -197,7 +197,7 @@ pub fn terminal_panel(st: Store, cwd_override: Option<String>, popout: bool) -> 
                     move || {
                         vec![format!(
                             "{}-{}",
-                            st_sess_items.selected_id.get(),
+                            st_sess_items.nav.selected_id.get(),
                             local_session.get()
                         )]
                     },

@@ -761,7 +761,7 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
                 } else {
                     t.name.clone()
                 };
-                let sig_choice = cb.launch_tpl_choice;
+                let sig_choice = cb.launch.launch_tpl_choice;
                 let tid_sel = t.id.clone();
                 let tid_press = tid.clone();
                 k::interactive_row(&format!("studio-composer-tpl-{}", tid), {
@@ -831,7 +831,7 @@ pub fn composer_workflow_tpl_picker(st: Store) -> View {
                 .child(k::toggle_btn(
                     "标准双阶段默认",
                     {
-                        let sig = st.launch_tpl_choice;
+                        let sig = st.launch.launch_tpl_choice;
                         move || sig.get().is_empty()
                     },
                     "studio-composer-tpl-default",

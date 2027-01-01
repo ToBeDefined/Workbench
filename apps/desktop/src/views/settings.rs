@@ -50,9 +50,15 @@ fn connection_card(st: Store) -> View {
                 .child({
                     let st_cb_lbl = st_cb.clone();
                     k::status_badge_dynamic(
-                        move || if st_cb.connected.get() { "ok" } else { "bad" },
                         move || {
-                            if st_cb_lbl.connected.get() {
+                            if st_cb.conn.connected.get() {
+                                "ok"
+                            } else {
+                                "bad"
+                            }
+                        },
+                        move || {
+                            if st_cb_lbl.conn.connected.get() {
                                 "已连接".to_string()
                             } else {
                                 "未连接".to_string()
@@ -62,12 +68,12 @@ fn connection_card(st: Store) -> View {
                 }),
         )
         .child(k::kv_row("当前通道", move || {
-            let mode = st_cur.conn_mode.get();
-            if st_cur.dev_diagnostics.get() {
+            let mode = st_cur.conn.conn_mode.get();
+            if st_cur.settings.dev_diagnostics.get() {
                 k::sh(format!(
                     "{} · {}",
                     mode.to_uppercase(),
-                    st_cur.conn_endpoint.get()
+                    st_cur.conn.conn_endpoint.get()
                 ))
             } else if mode == "wss" {
                 k::sh("远程安全连接 (WSS)")
@@ -76,10 +82,10 @@ fn connection_card(st: Store) -> View {
             }
         }))
         .child(k::kv_row("有效权限 Scopes", move || {
-            k::sh(st_sc.active_scopes.get())
+            k::sh(st_sc.conn.active_scopes.get())
         }))
         .child(when(
-            move || !st_err_cond.last_conn_error.get().is_empty(),
+            move || !st_err_cond.conn.last_conn_error.get().is_empty(),
             move || {
                 let st_et = st_err_body.clone();
                 view()
@@ -93,7 +99,10 @@ fn connection_card(st: Store) -> View {
                     .test_id("settings-conn-error")
                     .child(
                         text(move || {
-                            k::sh(format!("最近连接错误：{}", st_et.last_conn_error.get()))
+                            k::sh(format!(
+                                "最近连接错误：{}",
+                                st_et.conn.last_conn_error.get()
+                            ))
                         })
                         .text_size(px(11.5))
                         .text_color(t::bad())
@@ -116,7 +125,7 @@ fn connection_card(st: Store) -> View {
                 .child(
                     k::labeled_text_field(
                         "本地 Socket 路径",
-                        st.local_socket_input,
+                        st.settings.local_socket_input,
                         "~/.workstation/workstation.sock",
                         "input-local-socket",
                         false,
@@ -129,7 +138,7 @@ fn connection_card(st: Store) -> View {
                     k::BtnKind::Primary,
                     "btn-connect-local",
                     move || {
-                        let sock = st_local.local_socket_input.get();
+                        let sock = st_local.settings.local_socket_input.get();
                         st_local.connect_local(&sock);
                     },
                 )),
@@ -142,7 +151,7 @@ fn connection_card(st: Store) -> View {
         ))
         .child(k::labeled_text_field(
             "远程 WSS 地址",
-            st.remote_url,
+            st.settings.remote_url,
             "wss://your-host.example.com/ws（仅填域名自动补 /ws）",
             "input-remote-url",
             false,
@@ -150,7 +159,7 @@ fn connection_card(st: Store) -> View {
         ))
         .child(k::labeled_text_field_with(
             "远程访问 Token",
-            st.remote_token,
+            st.settings.remote_token,
             "输入 Token 或点击下方一键签发",
             "input-remote-token",
             false,
@@ -165,7 +174,7 @@ fn connection_card(st: Store) -> View {
                 .child(
                     k::labeled_text_field(
                         "自定义根 CA 证书路径（可选）",
-                        st.remote_ca_path,
+                        st.settings.remote_ca_path,
                         "/path/to/ca.pem（留空使用系统/webpki 根证书）",
                         "input-remote-ca",
                         false,
@@ -175,22 +184,22 @@ fn connection_card(st: Store) -> View {
                 )
                 .child(k::toggle_btn(
                     move || {
-                        if st_insec_lbl.remote_insecure.get() {
+                        if st_insec_lbl.settings.remote_insecure.get() {
                             "已开启跳过 TLS 校验（危险）".to_string()
                         } else {
                             "跳过 TLS 校验（仅自签开发）".to_string()
                         }
                     },
-                    move || st_insec_bg.remote_insecure.get(),
+                    move || st_insec_bg.settings.remote_insecure.get(),
                     "btn-remote-insecure",
                     move || {
-                        let cur = st_insec_set.remote_insecure.get();
-                        st_insec_set.remote_insecure.set(!cur);
+                        let cur = st_insec_set.settings.remote_insecure.get();
+                        st_insec_set.settings.remote_insecure.set(!cur);
                     },
                 )),
         )
         .child(when(
-            move || st_insec_warn.remote_insecure.get(),
+            move || st_insec_warn.settings.remote_insecure.get(),
             || {
                 k::text_label(
                     "警告：跳过 TLS 证书校验仅用于临时自签联调，生产远程请配置 CA 证书路径。",
@@ -259,7 +268,7 @@ fn doctor_section(st: Store) -> View {
                         .items_center()
                         .gap(px(8.0))
                         .child(when(
-                            move || st_busy.doctor_busy.get(),
+                            move || st_busy.settings.doctor_busy.get(),
                             || {
                                 k::text_label("正在执行诊断…", 11.0, t::accent_soft())
                                     .into_element()
@@ -276,7 +285,7 @@ fn doctor_section(st: Store) -> View {
                         .child(k::btn_small_loading(
                             "Run Doctor",
                             "诊断中…",
-                            st.doctor_busy,
+                            st.settings.doctor_busy,
                             k::BtnKind::Secondary,
                             "btn-run-doctor",
                             move || {
@@ -292,17 +301,17 @@ fn doctor_section(st: Store) -> View {
                 .py(px(7.0))
                 .test_id("capability-discovery-status")
                 .child(
-                    text(move || k::sh(st_cap_summary.capabilities.get().summary_line()))
+                    text(move || k::sh(st_cap_summary.conn.capabilities.get().summary_line()))
                         .text_size(px(11.2))
                         .font_family("SF Mono, Menlo, monospace")
                         .text_color(t::text_sec()),
                 ),
         )
         .child(when(
-            move || !st_err_c.doctor_error.get().is_empty(),
+            move || !st_err_c.settings.doctor_error.get().is_empty(),
             move || {
                 let s = st_err_b.clone();
-                text(move || k::sh(s.doctor_error.get()))
+                text(move || k::sh(s.settings.doctor_error.get()))
                     .text_size(px(11.3))
                     .text_color(t::bad())
                     .test_id("doctor-error")
@@ -310,7 +319,7 @@ fn doctor_section(st: Store) -> View {
             },
         ))
         .child(when(
-            move || st_health_c.doctor_health.get().is_some(),
+            move || st_health_c.settings.doctor_health.get().is_some(),
             move || {
                 let s = st_health_b.clone();
                 k::well()
@@ -320,7 +329,7 @@ fn doctor_section(st: Store) -> View {
                     .test_id("doctor-health")
                     .child(
                         text(move || {
-                            if let Some(h) = s.doctor_health.get() {
+                            if let Some(h) = s.settings.doctor_health.get() {
                                 k::sh(format!(
                                     "Server 健康：{} v{} · PID {} · 客户端 {} · {}",
                                     h.engine, h.version, h.pid, h.connected_clients, h.socket_path
@@ -337,7 +346,7 @@ fn doctor_section(st: Store) -> View {
             },
         ))
         .child(when(
-            move || st_rep_c.doctor_report.get().is_some(),
+            move || st_rep_c.settings.doctor_report.get().is_some(),
             move || {
                 let s_items = st_rep_items.clone();
                 view()
@@ -349,6 +358,7 @@ fn doctor_section(st: Store) -> View {
                     .child(each(
                         move || {
                             s_items
+                                .settings
                                 .doctor_report
                                 .get()
                                 .map(|r| r.checks)
@@ -410,7 +420,7 @@ fn dpop_card(st: Store) -> View {
             t::text_muted(),
         ))
         .child(k::kv_row("公钥指纹 JKT", move || {
-            k::sh(st_jkt.dpop_jkt.get())
+            k::sh(st_jkt.settings.dpop_jkt.get())
         }))
         .child(
             view()
@@ -423,7 +433,7 @@ fn dpop_card(st: Store) -> View {
                     k::BtnKind::Ghost,
                     "btn-copy-jwk",
                     move || {
-                        let jwk = st_copy_jwk.dpop_jwk.get();
+                        let jwk = st_copy_jwk.settings.dpop_jwk.get();
                         spawn(async move {
                             let _ = set_clipboard_text(jwk).await;
                         });
@@ -442,14 +452,14 @@ fn dpop_card(st: Store) -> View {
                         ("operator", "操作员（读+任务+审批）"),
                         ("readonly", "只读观察"),
                     ],
-                    st.mint_preset,
-                    move |v| st_mint.mint_preset.set(v),
+                    st.settings.mint_preset,
+                    move |v| st_mint.settings.mint_preset.set(v),
                     "mint-preset-",
                 ))
                 .child(k::btn_loading(
                     "一键签发 7 天远程 Token",
                     "签发中…",
-                    st.mint_busy,
+                    st.settings.mint_busy,
                     k::BtnKind::Primary,
                     "btn-mint-token",
                     {
@@ -459,12 +469,12 @@ fn dpop_card(st: Store) -> View {
                 )),
         )
         .child(k::text_label_dyn(
-            move || k::sh(st_mstat.mint_status.get()),
+            move || k::sh(st_mstat.settings.mint_status.get()),
             11.3,
             t::text_sec(),
         ))
         .child(when(
-            move || !st_tok_cond.minted_token.get().is_empty(),
+            move || !st_tok_cond.settings.minted_token.get().is_empty(),
             move || {
                 let st_c = st_tok_body.clone();
                 view()
@@ -481,7 +491,7 @@ fn dpop_card(st: Store) -> View {
                         k::BtnKind::Secondary,
                         "btn-copy-minted-token",
                         move || {
-                            let tok = st_c.minted_token.get();
+                            let tok = st_c.settings.minted_token.get();
                             spawn(async move {
                                 let _ = set_clipboard_text(tok).await;
                             });
@@ -509,7 +519,7 @@ fn gitlab_card(st: Store) -> View {
         ))
         .child(k::labeled_text_field(
             "GitLab 地址",
-            st.gl_base_url,
+            st.settings.gl_base_url,
             "https://gitlab.example.com",
             "input-gl-base",
             false,
@@ -517,7 +527,7 @@ fn gitlab_card(st: Store) -> View {
         ))
         .child(k::labeled_text_field_with(
             "GitLab Personal Access Token",
-            st.gl_token,
+            st.settings.gl_token,
             "glpat-…（输入后点保存，不回显）",
             "input-gl-token",
             false,
@@ -532,7 +542,7 @@ fn gitlab_card(st: Store) -> View {
                 .child(k::btn_loading(
                     "保存 GitLab 配置",
                     "保存中…",
-                    st.gl_busy,
+                    st.settings.gl_busy,
                     k::BtnKind::Primary,
                     "btn-save-gitlab",
                     move || st_save.save_gitlab_settings(),
@@ -540,14 +550,14 @@ fn gitlab_card(st: Store) -> View {
                 .child(k::btn_loading(
                     "测试连接",
                     "测试中…",
-                    st.gl_busy,
+                    st.settings.gl_busy,
                     k::BtnKind::Secondary,
                     "btn-test-gitlab",
                     move || st_test.test_gitlab_connection(),
                 )),
         )
         .child(k::text_label_dyn(
-            move || k::sh(st_glstat.gl_status.get()),
+            move || k::sh(st_glstat.settings.gl_status.get()),
             11.3,
             t::text_sec(),
         ))
@@ -567,7 +577,7 @@ fn appearance_card(st: Store) -> View {
                 .child(k::heading("外观主题", 14.0))
                 .child(
                     text(move || {
-                        let tid = st_cur_t.theme_id.get();
+                        let tid = st_cur_t.conn.theme_id.get();
                         let name = t::palette_by_id(&tid).map(|p| p.name).unwrap_or("冰川青蓝");
                         k::sh(format!("当前主题：{name}"))
                     })
@@ -610,16 +620,16 @@ fn developer_diagnostics_card(st: Store) -> View {
                 .child(k::heading("开发者诊断 (Developer Diagnostics)", 14.0))
                 .child(k::toggle_btn(
                     move || {
-                        if st_lbl.dev_diagnostics.get() {
+                        if st_lbl.settings.dev_diagnostics.get() {
                             "已开启开发者诊断".to_string()
                         } else {
                             "开启开发者诊断".to_string()
                         }
                     },
-                    move || st_bg.dev_diagnostics.get(),
+                    move || st_bg.settings.dev_diagnostics.get(),
                     "btn-toggle-dev-diagnostics",
                     move || {
-                        let next = !st_set.dev_diagnostics.get();
+                        let next = !st_set.settings.dev_diagnostics.get();
                         st_set.set_dev_diagnostics(next);
                     },
                 )),
@@ -630,7 +640,7 @@ fn developer_diagnostics_card(st: Store) -> View {
             t::text_muted(),
         ))
         .child(when(
-            move || st_cond.dev_diagnostics.get(),
+            move || st_cond.settings.dev_diagnostics.get(),
             move || {
                 let st_ep = st_body.clone();
                 view()
@@ -675,7 +685,7 @@ fn developer_diagnostics_card(st: Store) -> View {
 }
 
 pub fn step_up_modal(st: Store) -> AnyElement {
-    let st_open = st.step_up_open;
+    let st_open = st.settings.step_up_open;
     let st_dismiss = st.clone();
     let st_close = st.clone();
     let st_close2 = st.clone();
@@ -687,7 +697,7 @@ pub fn step_up_modal(st: Store) -> AnyElement {
         "modal-step-up",
         440.0,
         420.0,
-        move || st_dismiss.step_up_open.set(false),
+        move || st_dismiss.settings.step_up_open.set(false),
         move || {
             let st_c1 = st_close.clone();
             let st_c2 = st_close2.clone();
@@ -700,7 +710,7 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                     "安全二次提权 (TOTP)",
                     "高危门禁需要 6 位动态验证码换取 5 分钟提权凭证",
                     move || {
-                        st_c1.step_up_open.set(false);
+                        st_c1.settings.step_up_open.set(false);
                     },
                     "btn-close-step-up",
                 ))
@@ -711,7 +721,7 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                         .p(px(20.0))
                         .child(k::labeled_text_field_with(
                             "6 位 TOTP 验证码",
-                            st_cd.step_up_code,
+                            st_cd.settings.step_up_code,
                             "例如 123456",
                             "input-step-up-code",
                             false,
@@ -719,7 +729,7 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                             |i| i.auto_focus(true),
                         ))
                         .child(
-                            text(move || k::sh(st_e.step_up_error.get()))
+                            text(move || k::sh(st_e.settings.step_up_error.get()))
                                 .text_size(px(11.5))
                                 .text_color(t::bad()),
                         )
@@ -733,7 +743,7 @@ pub fn step_up_modal(st: Store) -> AnyElement {
                                     k::BtnKind::Secondary,
                                     "btn-cancel-step-up",
                                     move || {
-                                        st_c2.step_up_open.set(false);
+                                        st_c2.settings.step_up_open.set(false);
                                     },
                                 ))
                                 .child(k::btn(
@@ -796,17 +806,17 @@ fn allowlist_rules_card(st: Store) -> View {
                 .gap(px(10.0))
                 .child(k::select_pills(
                     &[("workspace", "工作区范围"), ("global", "全局范围")],
-                    st.policy_rule_scope,
-                    move |v| st_scope.policy_rule_scope.set(v),
+                    st.settings.policy_rule_scope,
+                    move |v| st_scope.settings.policy_rule_scope.set(v),
                     "policy-scope-",
                 )),
         )
         .child(when(
-            move || st_scope_ws.policy_rule_scope.get() != "global",
+            move || st_scope_ws.settings.policy_rule_scope.get() != "global",
             move || {
                 k::labeled_text_field(
                     "工作区根目录",
-                    st_ws_field.policy_rule_workspace,
+                    st_ws_field.settings.policy_rule_workspace,
                     "/path/to/workspace",
                     "input-policy-workspace",
                     false,
@@ -823,7 +833,7 @@ fn allowlist_rules_card(st: Store) -> View {
                 .child(
                     k::labeled_text_field(
                         "允许的命令前缀",
-                        st.policy_rule_command,
+                        st.settings.policy_rule_command,
                         "例如 cargo test 或 pnpm lint",
                         "input-policy-command",
                         false,
@@ -839,13 +849,13 @@ fn allowlist_rules_card(st: Store) -> View {
                 )),
         )
         .child(k::text_label_dyn(
-            move || k::sh(st_stat.policy_rule_status.get()),
+            move || k::sh(st_stat.settings.policy_rule_status.get()),
             11.3,
             t::text_sec(),
         ))
         .child(divider())
         .child(when(
-            move || st_empty.policy_rules.get().is_empty(),
+            move || st_empty.settings.policy_rules.get().is_empty(),
             || {
                 k::text_label("暂无持久化白名单规则。", 11.5, t::text_muted()).into_element()
             },
@@ -856,7 +866,7 @@ fn allowlist_rules_card(st: Store) -> View {
                 .gap(px(6.0))
                 .test_id("policy-rules-list")
                 .child(each(
-                    move || st_list.policy_rules.get(),
+                    move || st_list.settings.policy_rules.get(),
                     |r: &crate::types::PolicyRule| r.id.clone(),
                     move |item: ReadSignal<crate::types::PolicyRule>, _| -> AnyElement {
                         let r = item.get();

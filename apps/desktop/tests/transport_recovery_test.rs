@@ -781,7 +781,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
     let specific_clone = specific_err.clone();
     run_on_rec(&mut app, move |st| {
         let current_gen = st.infra.transport_gen.load(Ordering::SeqCst);
-        st.conn_mode.set("wss".to_string());
+        st.conn.conn_mode.set("wss".to_string());
         st.infra
             .tagged_push_tx
             .send((
@@ -791,7 +791,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
             ))
             .unwrap();
         st.tick_pushes();
-        assert_eq!(st.last_conn_error.get(), specific_clone);
+        assert_eq!(st.conn.last_conn_error.get(), specific_clone);
         st.refresh_overview();
     });
 
@@ -803,7 +803,7 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
     let expected = specific_err.clone();
     run_on_rec(&mut app, move |st| {
         assert_eq!(
-            st.last_conn_error.get(),
+            st.conn.last_conn_error.get(),
             expected,
             "generic workstation.overview disconnect error must not overwrite ConnectionEvent::Failed"
         );
@@ -814,8 +814,8 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
     run_on_rec(&mut app, |st| {
         st.refresh_overview();
         st.infra.transport_gen.fetch_add(1, Ordering::SeqCst);
-        st.connected.set(true);
-        st.last_conn_error.set(String::new());
+        st.conn.connected.set(true);
+        st.conn.last_conn_error.set(String::new());
     });
 
     for _ in 0..8 {
@@ -825,11 +825,11 @@ fn overview_disconnect_rpc_error_does_not_clobber_specific_transport_failure() {
 
     run_on_rec(&mut app, |st| {
         assert!(
-            st.connected.get(),
+            st.conn.connected.get(),
             "stale-generation overview RPC failure must not flip connected to false"
         );
         assert!(
-            st.last_conn_error.get().is_empty(),
+            st.conn.last_conn_error.get().is_empty(),
             "stale-generation overview RPC failure must not write last_conn_error"
         );
     });

@@ -3,32 +3,36 @@ use workstation_desktop_core::{build_mint_remote_token_payload, reduce_mint_remo
 
 impl Store {
     pub fn run_doctor(&self) {
-        if self.doctor_busy.get() {
+        if self.settings.doctor_busy.get() {
             return;
         }
-        self.doctor_busy.set(true);
-        self.doctor_error.set(String::new());
+        self.settings.doctor_busy.set(true);
+        self.settings.doctor_error.set(String::new());
         self.refresh_capabilities();
         self.rpc_silent::<DoctorReport, _>("doctor", json!({}), 12, |st, res| {
-            st.doctor_busy.set(false);
+            st.settings.doctor_busy.set(false);
             match res {
                 Ok(report) => {
-                    st.doctor_report.set(Some(report));
+                    st.settings.doctor_report.set(Some(report));
                 }
                 Err(e) => {
-                    st.doctor_report.set(None);
-                    st.doctor_error.set(format!("doctor 诊断失败: {e}"));
+                    st.settings.doctor_report.set(None);
+                    st.settings
+                        .doctor_error
+                        .set(format!("doctor 诊断失败: {e}"));
                 }
             }
         });
         self.rpc_silent::<SystemHealth, _>("system.health", json!({}), 12, |st, res| match res {
             Ok(health) => {
-                st.doctor_health.set(Some(health));
+                st.settings.doctor_health.set(Some(health));
             }
             Err(e) => {
-                st.doctor_health.set(None);
-                if st.doctor_error.get().is_empty() {
-                    st.doctor_error.set(format!("system.health 检查失败: {e}"));
+                st.settings.doctor_health.set(None);
+                if st.settings.doctor_error.get().is_empty() {
+                    st.settings
+                        .doctor_error
+                        .set(format!("system.health 检查失败: {e}"));
                 }
             }
         });
@@ -41,20 +45,20 @@ impl Store {
                     "当前状态：baseUrl={}，已配置 Token={}（来源 {}）",
                     cfg.base_url, cfg.has_token, cfg.token_source
                 );
-                st.gl_base_url.set(cfg.base_url.clone());
-                st.gl_status.set(status);
-                st.gitlab_config.set(cfg);
+                st.settings.gl_base_url.set(cfg.base_url.clone());
+                st.settings.gl_status.set(status);
+                st.mr.gitlab_config.set(cfg);
             }
         });
     }
 
     pub fn save_gitlab_settings(&self) {
-        if self.gl_busy.get() {
+        if self.settings.gl_busy.get() {
             return;
         }
-        let base = self.gl_base_url.get().trim().to_string();
-        let tok = self.gl_token.get();
-        self.gl_busy.set(true);
+        let base = self.settings.gl_base_url.get().trim().to_string();
+        let tok = self.settings.gl_token.get();
+        self.settings.gl_busy.set(true);
         let mut p = json!({});
         if !base.is_empty() {
             p["baseUrl"] = json!(base);
@@ -63,11 +67,11 @@ impl Store {
             p["token"] = json!(tok);
         }
         self.rpc_silent::<GitLabConfig, _>("gitlab.setConfig", p, 15, |st, res| {
-            st.gl_busy.set(false);
+            st.settings.gl_busy.set(false);
             match res {
                 Ok(cfg) => {
-                    st.gl_token.set(String::new());
-                    st.gl_status.set(format!(
+                    st.settings.gl_token.set(String::new());
+                    st.settings.gl_status.set(format!(
                         "{}（Token 状态：{}）",
                         crate::ui_copy::GITLAB_SAVED_NOTICE,
                         if cfg.has_token {
@@ -76,9 +80,10 @@ impl Store {
                             "未配置"
                         }
                     ));
-                    st.gitlab_config.set(cfg);
+                    st.mr.gitlab_config.set(cfg);
                 }
                 Err(e) => st
+                    .settings
                     .gl_status
                     .set(format!("保存失败（仅允许在本机 UDS 配置凭证）: {e}")),
             }
@@ -86,24 +91,27 @@ impl Store {
     }
 
     pub fn test_gitlab_connection(&self) {
-        if self.gl_busy.get() {
+        if self.settings.gl_busy.get() {
             return;
         }
-        self.gl_busy.set(true);
-        self.gl_status.set("正在测试 GitLab 连接…".to_string());
+        self.settings.gl_busy.set(true);
+        self.settings
+            .gl_status
+            .set("正在测试 GitLab 连接…".to_string());
         self.rpc_silent::<Value, _>("gitlab.testConnection", json!({}), 25, |st, res| {
-            st.gl_busy.set(false);
+            st.settings.gl_busy.set(false);
             match res {
                 Ok(_) => st
+                    .settings
                     .gl_status
                     .set("GitLab 连接测试成功（认证与地址均可用）".to_string()),
-                Err(e) => st.gl_status.set(format!("连接失败: {e}")),
+                Err(e) => st.settings.gl_status.set(format!("连接失败: {e}")),
             }
         });
     }
 
     pub fn mint_remote_token(&self) {
-        let transport = if self.conn_mode.get() != "wss" {
+        let transport = if self.conn.conn_mode.get() != "wss" {
             self.transport().filter(|t| t.is_connected())
         } else {
             None
@@ -112,16 +120,17 @@ impl Store {
     }
 
     pub fn mint_remote_token_with_transport(&self, transport: Option<Arc<dyn RpcTransport>>) {
-        if self.mint_busy.get() {
+        if self.settings.mint_busy.get() {
             return;
         }
-        let preset = self.mint_preset.get();
+        let preset = self.settings.mint_preset.get();
         let jwk = self.infra.dpop.public_jwk_value();
         let jkt = self.infra.dpop.thumbprint();
         let payload = build_mint_remote_token_payload(&preset, &jkt, jwk);
         let sock = self.local_socket_path();
-        self.mint_busy.set(true);
-        self.mint_status
+        self.settings.mint_busy.set(true);
+        self.settings
+            .mint_status
             .set("正在通过本机 UDS 签发绑定设备公钥的远程 Token…".to_string());
         let st = self.clone();
         rpc_spawn(async move {
@@ -146,12 +155,12 @@ impl Store {
                 Err(e) => Err(e.to_string()),
             };
             let outcome = reduce_mint_remote_token_result(mapped);
-            st.mint_busy.set(false);
+            st.settings.mint_busy.set(false);
             if let Some(token) = outcome.token {
-                st.minted_token.set(token.clone());
-                st.remote_token.set(token);
+                st.settings.minted_token.set(token.clone());
+                st.settings.remote_token.set(token);
             }
-            st.mint_status.set(outcome.status);
+            st.settings.mint_status.set(outcome.status);
         });
     }
 }
@@ -159,9 +168,9 @@ impl Store {
 impl Store {
     pub fn set_theme_preset(&self, id: &str) {
         if crate::theme::set_active_by_id(id) {
-            self.theme_id.set(id.to_string());
-            self.theme_epoch.update(|n| *n += 1);
-            self.theme_modal_open.set(false);
+            self.conn.theme_id.set(id.to_string());
+            self.conn.theme_epoch.update(|n| *n += 1);
+            self.conn.theme_modal_open.set(false);
             self.set_notice(
                 format!("主题色已切换为「{}」", crate::theme::current().name),
                 "ok",
@@ -170,19 +179,19 @@ impl Store {
     }
 
     pub fn open_theme_modal(&self) {
-        self.theme_modal_open.set(true);
+        self.conn.theme_modal_open.set(true);
     }
 
     pub fn load_policy_rules(&self) {
-        if self.policy_rule_workspace.get().trim().is_empty() {
-            let default_ws = self.ledger.get().task.cwd.clone();
+        if self.settings.policy_rule_workspace.get().trim().is_empty() {
+            let default_ws = self.mission.ledger.get().task.cwd.clone();
             let fallback_ws = if default_ws.trim().is_empty() {
-                self.launch_cwd.get()
+                self.launch.launch_cwd.get()
             } else {
                 default_ws
             };
             if !fallback_ws.trim().is_empty() {
-                self.policy_rule_workspace.set(fallback_ws);
+                self.settings.policy_rule_workspace.set(fallback_ws);
             }
         }
         self.rpc_silent::<PolicyRulesResp, _>(
@@ -191,10 +200,11 @@ impl Store {
             15,
             |st, res| match res {
                 Ok(resp) => {
-                    st.policy_rules.set(resp.rules);
+                    st.settings.policy_rules.set(resp.rules);
                 }
                 Err(e) => {
-                    st.policy_rule_status
+                    st.settings
+                        .policy_rule_status
                         .set(format!("加载白名单规则失败: {e}"));
                 }
             },
@@ -202,29 +212,33 @@ impl Store {
     }
 
     pub fn add_policy_rule(&self) {
-        if self.policy_rule_busy.get() {
+        if self.settings.policy_rule_busy.get() {
             return;
         }
-        let scope = self.policy_rule_scope.get().trim().to_string();
+        let scope = self.settings.policy_rule_scope.get().trim().to_string();
         let scope = if scope.is_empty() {
             "workspace".to_string()
         } else {
             scope
         };
-        let workspace_root = self.policy_rule_workspace.get().trim().to_string();
-        let command_prefix = self.policy_rule_command.get().trim().to_string();
+        let workspace_root = self.settings.policy_rule_workspace.get().trim().to_string();
+        let command_prefix = self.settings.policy_rule_command.get().trim().to_string();
         if command_prefix.is_empty() {
-            self.policy_rule_status
+            self.settings
+                .policy_rule_status
                 .set("请输入命令前缀，例如 cargo test 或 pnpm lint".to_string());
             return;
         }
         if scope == "workspace" && workspace_root.is_empty() {
-            self.policy_rule_status
+            self.settings
+                .policy_rule_status
                 .set("工作区规则需要填写工作区目录路径".to_string());
             return;
         }
-        self.policy_rule_busy.set(true);
-        self.policy_rule_status.set("正在保存规则…".to_string());
+        self.settings.policy_rule_busy.set(true);
+        self.settings
+            .policy_rule_status
+            .set("正在保存规则…".to_string());
         let mut payload = json!({
             "scope": scope,
             "commandPrefix": command_prefix,
@@ -234,17 +248,20 @@ impl Store {
             payload["workspaceRoot"] = json!(workspace_root);
         }
         self.rpc_silent::<Value, _>("policy.addRule", payload, 15, |st, res| {
-            st.policy_rule_busy.set(false);
+            st.settings.policy_rule_busy.set(false);
             match res {
                 Ok(_) => {
-                    st.policy_rule_command.set(String::new());
-                    st.policy_rule_status
+                    st.settings.policy_rule_command.set(String::new());
+                    st.settings
+                        .policy_rule_status
                         .set("已添加命令白名单规则".to_string());
                     st.set_notice("已添加命令白名单规则", "ok");
                     st.load_policy_rules();
                 }
                 Err(e) => {
-                    st.policy_rule_status.set(format!("添加规则失败: {e}"));
+                    st.settings
+                        .policy_rule_status
+                        .set(format!("添加规则失败: {e}"));
                     st.set_notice(format!("添加规则失败: {e}"), "bad");
                 }
             }
@@ -253,20 +270,24 @@ impl Store {
 
     pub fn delete_policy_rule(&self, id: &str) {
         let rid = id.trim().to_string();
-        if rid.is_empty() || self.policy_rule_busy.get() {
+        if rid.is_empty() || self.settings.policy_rule_busy.get() {
             return;
         }
-        self.policy_rule_busy.set(true);
+        self.settings.policy_rule_busy.set(true);
         self.rpc_silent::<Value, _>("policy.deleteRule", json!({ "id": rid }), 15, |st, res| {
-            st.policy_rule_busy.set(false);
+            st.settings.policy_rule_busy.set(false);
             match res {
                 Ok(_) => {
-                    st.policy_rule_status.set("已删除白名单规则".to_string());
+                    st.settings
+                        .policy_rule_status
+                        .set("已删除白名单规则".to_string());
                     st.set_notice("已删除白名单规则", "ok");
                     st.load_policy_rules();
                 }
                 Err(e) => {
-                    st.policy_rule_status.set(format!("删除规则失败: {e}"));
+                    st.settings
+                        .policy_rule_status
+                        .set(format!("删除规则失败: {e}"));
                     st.set_notice(format!("删除规则失败: {e}"), "bad");
                 }
             }
@@ -356,7 +377,7 @@ mod tests {
             .take()
             .expect("scenario config must be set");
         let store = Store::with_transport(cfg.transport);
-        store.mint_preset.set(cfg.preset);
+        store.settings.mint_preset.set(cfg.preset);
         let jkt = store.infra.dpop.thumbprint();
         let jwk = store.infra.dpop.public_jwk_value();
         store.mint_remote_token();
@@ -364,10 +385,10 @@ mod tests {
         let st_eff = store.clone();
         effect(move || {
             let mut snap = scenario_snap().lock().unwrap();
-            snap.busy = st_eff.mint_busy.get();
-            snap.minted_token = st_eff.minted_token.get();
-            snap.remote_token = st_eff.remote_token.get();
-            snap.status = st_eff.mint_status.get();
+            snap.busy = st_eff.settings.mint_busy.get();
+            snap.minted_token = st_eff.settings.minted_token.get();
+            snap.remote_token = st_eff.settings.remote_token.get();
+            snap.status = st_eff.settings.mint_status.get();
             snap.jkt = jkt.clone();
             snap.jwk = jwk.clone();
         });

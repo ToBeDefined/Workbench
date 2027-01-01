@@ -294,7 +294,7 @@ impl Store {
             let local_v = s.validation.get();
             if !local_v.ok {
                 self.studio_close_modal_core(ModalKind::SaveAs);
-                s.right_tab.set("check".into());
+                self.studio_select_right_tab("check");
                 self.set_notice(
                     "画布存在预检错误，请先修复后再发布模板（或取消勾选「立即发布 v1」先存草稿）",
                     "warn",
@@ -399,7 +399,7 @@ impl Store {
         }
         let v = s.validation.get();
         if !v.ok {
-            s.right_tab.set("check".into());
+            self.studio_select_right_tab("check");
             self.set_notice(
                 format!("预检发现 {} 个错误，请先修复后再发布版本", v.errors.len()),
                 "warn",
@@ -430,7 +430,7 @@ impl Store {
         }
         if !s.validation.get().ok {
             self.studio_close_modal_core(ModalKind::Publish);
-            s.right_tab.set("check".into());
+            self.studio_select_right_tab("check");
             self.set_notice("预检未通过，请修复错误后重试", "warn");
             return;
         }

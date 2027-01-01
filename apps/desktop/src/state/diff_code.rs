@@ -6,22 +6,22 @@ use workstation_desktop_core::{
 
 impl Store {
     pub fn is_diff_surface_visible(&self) -> bool {
-        self.diff_window_open.get()
-            || (self.active_tab.get() == "task" && self.detail_tab.get() == "changes")
+        self.windows.diff_window_open.get()
+            || (self.nav.active_tab.get() == "task" && self.mission.detail_tab.get() == "changes")
     }
 
     pub fn open_diff_window(&self) {
-        self.diff_window_open.set(true);
-        let tid = self.selected_id.get();
+        self.windows.diff_window_open.set(true);
+        let tid = self.nav.selected_id.get();
         let needs_load = self.infra.diff_loaded_task_id.lock().unwrap().as_str() != tid.as_str()
-            || self.diff_files.get().is_empty();
+            || self.diff.diff_files.get().is_empty();
         if needs_load {
             self.load_diff();
         }
     }
 
     pub fn load_diff(&self) {
-        self.load_diff_for(&self.selected_id.get());
+        self.load_diff_for(&self.nav.selected_id.get());
     }
 
     pub fn load_diff_for(&self, task_id: &str) {
@@ -29,25 +29,27 @@ impl Store {
         if !task_id.is_empty() {
             p["taskId"] = json!(task_id);
         } else {
-            let cwd = self.launch_cwd.get();
+            let cwd = self.launch.launch_cwd.get();
             if cwd.trim().is_empty() {
                 return;
             }
             p["cwd"] = json!(cwd);
         }
         let requested_tid = task_id.to_string();
-        self.diff_loading.set(true);
-        self.diff_state.set(LoadState::Loading);
+        self.diff.diff_loading.set(true);
+        self.diff.diff_state.set(LoadState::Loading);
         self.rpc_silent::<DiffResponse, _>("repo.diff", p, 30, move |st, res| {
-            st.diff_loading.set(false);
-            if !requested_tid.is_empty() && st.selected_id.get() != requested_tid {
+            st.diff.diff_loading.set(false);
+            if !requested_tid.is_empty() && st.nav.selected_id.get() != requested_tid {
                 return;
             }
             match res {
                 Ok(d) => {
                     let mut files = d.files;
-                    let prev_files = st.diff_files.get();
-                    let prev_path = prev_files.get(st.diff_sel.get()).map(|f| f.path.clone());
+                    let prev_files = st.diff.diff_files.get();
+                    let prev_path = prev_files
+                        .get(st.diff.diff_sel.get())
+                        .map(|f| f.path.clone());
                     let next_sel =
                         sort_diff_items_and_select(&mut files, prev_path.as_deref(), |f| {
                             f.path.as_str()
@@ -55,15 +57,15 @@ impl Store {
                     let is_empty = files.is_empty();
                     let arc_files: Arc<Vec<Arc<DiffFile>>> =
                         Arc::new(files.into_iter().map(Arc::new).collect());
-                    st.diff_sel.set(next_sel);
-                    st.diff_files.set(arc_files);
-                    st.diff_patch.set(Arc::new(d.patch));
-                    st.diff_summary.set(format_diff_summary(
+                    st.diff.diff_sel.set(next_sel);
+                    st.diff.diff_files.set(arc_files);
+                    st.diff.diff_patch.set(Arc::new(d.patch));
+                    st.diff.diff_summary.set(format_diff_summary(
                         is_empty,
                         d.summary.additions,
                         d.summary.deletions,
                     ));
-                    st.diff_state.set(if is_empty {
+                    st.diff.diff_state.set(if is_empty {
                         LoadState::Empty
                     } else {
                         LoadState::Ready(())
@@ -71,7 +73,7 @@ impl Store {
                     *st.infra.diff_loaded_task_id.lock().unwrap() = requested_tid;
                 }
                 Err(e) => {
-                    st.diff_state.set(LoadState::Error(e.to_string()));
+                    st.diff.diff_state.set(LoadState::Error(e.to_string()));
                     st.set_notice(format!("加载 Diff 失败: {e}"), "bad");
                 }
             }
@@ -80,21 +82,21 @@ impl Store {
 
     pub fn open_diff_for_task(&self, task_id: &str) {
         if !task_id.is_empty() {
-            self.selected_id.set(task_id.to_string());
+            self.nav.selected_id.set(task_id.to_string());
         }
-        self.active_tab.set("task".to_string());
-        self.detail_tab.set("changes".to_string());
-        self.load_diff_for(&self.selected_id.get());
+        self.nav.active_tab.set("task".to_string());
+        self.mission.detail_tab.set("changes".to_string());
+        self.load_diff_for(&self.nav.selected_id.get());
     }
 
     fn diff_target_params(&self, path: &str) -> Option<Value> {
         let mut p = json!({ "path": path });
-        let tid = self.selected_id.get();
+        let tid = self.nav.selected_id.get();
         if !tid.is_empty() {
             p["taskId"] = json!(tid);
             Some(p)
         } else {
-            let cwd = self.launch_cwd.get();
+            let cwd = self.launch.launch_cwd.get();
             if cwd.trim().is_empty() {
                 None
             } else {
@@ -105,7 +107,7 @@ impl Store {
     }
 
     pub fn stage_diff_file(&self, path: &str) {
-        if self.diff_mutating.get() || path.trim().is_empty() {
+        if self.diff.diff_mutating.get() || path.trim().is_empty() {
             return;
         }
         let Some(params) = self.diff_target_params(path) else {
@@ -113,9 +115,9 @@ impl Store {
             return;
         };
         let p_owned = path.to_string();
-        self.diff_mutating.set(true);
+        self.diff.diff_mutating.set(true);
         self.rpc_silent::<Value, _>("repo.stage", params, 20, move |st, res| {
-            st.diff_mutating.set(false);
+            st.diff.diff_mutating.set(false);
             match res {
                 Ok(_) => st.set_notice(format!("已暂存: {p_owned}"), "ok"),
                 Err(e) => st.set_notice(format!("暂存失败: {e}"), "bad"),
@@ -125,7 +127,7 @@ impl Store {
     }
 
     pub fn unstage_diff_file(&self, path: &str) {
-        if self.diff_mutating.get() || path.trim().is_empty() {
+        if self.diff.diff_mutating.get() || path.trim().is_empty() {
             return;
         }
         let Some(params) = self.diff_target_params(path) else {
@@ -133,9 +135,9 @@ impl Store {
             return;
         };
         let p_owned = path.to_string();
-        self.diff_mutating.set(true);
+        self.diff.diff_mutating.set(true);
         self.rpc_silent::<Value, _>("repo.unstage", params, 20, move |st, res| {
-            st.diff_mutating.set(false);
+            st.diff.diff_mutating.set(false);
             match res {
                 Ok(_) => st.set_notice(format!("已取消暂存: {p_owned}"), "info"),
                 Err(e) => st.set_notice(format!("取消暂存失败: {e}"), "bad"),
@@ -145,36 +147,36 @@ impl Store {
     }
 
     pub fn request_discard_diff_file(&self, path: &str, untracked: bool) {
-        if self.diff_mutating.get() || path.trim().is_empty() {
+        if self.diff.diff_mutating.get() || path.trim().is_empty() {
             return;
         }
-        self.diff_discard_target.set(path.to_string());
-        self.diff_discard_untracked.set(untracked);
+        self.diff.diff_discard_target.set(path.to_string());
+        self.diff.diff_discard_untracked.set(untracked);
     }
 
     pub fn cancel_discard_diff_file(&self) {
-        self.diff_discard_target.set(String::new());
-        self.diff_discard_untracked.set(false);
+        self.diff.diff_discard_target.set(String::new());
+        self.diff.diff_discard_untracked.set(false);
     }
 
     pub fn confirm_discard_diff_file(&self) {
-        if self.diff_mutating.get() {
+        if self.diff.diff_mutating.get() {
             return;
         }
-        let path = self.diff_discard_target.get();
+        let path = self.diff.diff_discard_target.get();
         if path.trim().is_empty() {
             return;
         }
-        self.diff_discard_target.set(String::new());
-        self.diff_discard_untracked.set(false);
+        self.diff.diff_discard_target.set(String::new());
+        self.diff.diff_discard_untracked.set(false);
         let Some(params) = self.diff_target_params(&path) else {
             self.set_notice("请先选择任务或设置工程目录", "warn");
             return;
         };
         let p_owned = path.clone();
-        self.diff_mutating.set(true);
+        self.diff.diff_mutating.set(true);
         self.rpc_silent::<Value, _>("repo.discard", params, 20, move |st, res| {
-            st.diff_mutating.set(false);
+            st.diff.diff_mutating.set(false);
             match res {
                 Ok(_) => st.set_notice(format!("已丢弃改动: {p_owned}"), "ok"),
                 Err(e) => st.set_notice(format!("丢弃失败: {e}"), "bad"),
@@ -184,42 +186,44 @@ impl Store {
     }
 
     pub fn toggle_diff_review(&self) {
-        self.diff_review_open.set(!self.diff_review_open.get());
+        self.diff
+            .diff_review_open
+            .set(!self.diff.diff_review_open.get());
     }
 
     pub fn add_diff_review_comment(&self, path: &str) {
-        let mut q = self.diff_review_queue.get();
-        let body = self.diff_review_input.get();
-        let line_range = self.diff_review_line_range.get();
+        let mut q = self.diff.diff_review_queue.get();
+        let body = self.diff.diff_review_input.get();
+        let line_range = self.diff.diff_review_line_range.get();
         if let Err(msg) = add_review_comment(&mut q, path, &body, &line_range, now_ms()) {
             self.set_notice(msg, "warn");
             return;
         }
-        self.diff_review_queue.set(q);
-        self.diff_review_input.set(String::new());
-        self.diff_review_line_range.set(String::new());
+        self.diff.diff_review_queue.set(q);
+        self.diff.diff_review_input.set(String::new());
+        self.diff.diff_review_line_range.set(String::new());
     }
 
     pub fn remove_diff_review_comment(&self, id: &str) {
-        let mut q = self.diff_review_queue.get();
+        let mut q = self.diff.diff_review_queue.get();
         remove_review_comment(&mut q, id);
-        self.diff_review_queue.set(q);
+        self.diff.diff_review_queue.set(q);
     }
 
     pub fn clear_diff_review_comments(&self) {
-        let mut q = self.diff_review_queue.get();
+        let mut q = self.diff.diff_review_queue.get();
         clear_review_comments(&mut q);
-        self.diff_review_queue.set(q);
+        self.diff.diff_review_queue.set(q);
     }
 
     pub fn submit_diff_review_comments(&self, active_path: &str) {
-        if self.diff_review_sending.get() {
+        if self.diff.diff_review_sending.get() {
             return;
         }
-        let tid = self.selected_id.get();
-        let queue = self.diff_review_queue.get();
-        let draft_body = self.diff_review_input.get();
-        let draft_lines = self.diff_review_line_range.get();
+        let tid = self.nav.selected_id.get();
+        let queue = self.diff.diff_review_queue.get();
+        let draft_body = self.diff.diff_review_input.get();
+        let draft_lines = self.diff.diff_review_line_range.get();
         let prepared = match prepare_review_submission(
             &tid,
             &queue,
@@ -237,20 +241,20 @@ impl Store {
         let prompt_text = prepared.prompt_text;
         let note_count = prepared.note_count;
         let used_draft = prepared.used_draft;
-        self.diff_review_sending.set(true);
+        self.diff.diff_review_sending.set(true);
         self.rpc_silent::<Value, _>(
             "prompt.submit",
             json!({ "taskId": tid, "text": prompt_text, "mode": "auto" }),
             20,
             move |st, res| {
-                st.diff_review_sending.set(false);
+                st.diff.diff_review_sending.set(false);
                 match res {
                     Ok(v) => {
                         let status = v.get("status").and_then(Value::as_str).unwrap_or("ok");
-                        st.diff_review_queue.set(Vec::new());
+                        st.diff.diff_review_queue.set(Vec::new());
                         if used_draft {
-                            st.diff_review_input.set(String::new());
-                            st.diff_review_line_range.set(String::new());
+                            st.diff.diff_review_input.set(String::new());
+                            st.diff.diff_review_line_range.set(String::new());
                         }
                         st.set_notice(
                             format!("已发送 {note_count} 条 Diff 评审意见到任务（{status}）"),
@@ -266,60 +270,60 @@ impl Store {
     }
 
     pub fn ensure_code_loaded(&self) {
-        if self.code_root.get().is_empty() {
+        if self.code.code_root.get().is_empty() {
             self.open_code_root("");
         } else {
-            self.load_code_tree(&self.code_subdir.get());
+            self.load_code_tree(&self.code.code_subdir.get());
         }
     }
 
     pub fn open_code_root(&self, path: &str) {
         let mut p = path.trim().to_string();
         if p.is_empty() {
-            let l = self.ledger.get();
+            let l = self.mission.ledger.get();
             p = if !l.task.effective_cwd.is_empty() {
                 l.task.effective_cwd.clone()
             } else {
                 l.task.cwd.clone()
             };
             if p.is_empty() {
-                p = self.launch_cwd.get();
+                p = self.launch.launch_cwd.get();
             }
         }
         if p.is_empty() {
             self.set_notice("请输入要浏览的工程目录路径（或先选择一个任务）", "warn");
             return;
         }
-        self.code_root.set(p.clone());
-        self.code_root_input.set(p);
-        self.code_subdir.set(String::new());
-        self.code_sel_path.set(String::new());
-        self.code_file_content.set(String::new());
+        self.code.code_root.set(p.clone());
+        self.code.code_root_input.set(p);
+        self.code.code_subdir.set(String::new());
+        self.code.code_sel_path.set(String::new());
+        self.code.code_file_content.set(String::new());
         self.load_code_tree("");
     }
 
     pub fn load_code_tree(&self, subdir: &str) {
-        let root = self.code_root.get();
+        let root = self.code.code_root.get();
         if root.is_empty() {
             return;
         }
-        self.code_loading.set(true);
-        self.code_state.set(LoadState::Loading);
+        self.code.code_loading.set(true);
+        self.code.code_state.set(LoadState::Loading);
         let sub = subdir.to_string();
         self.rpc_silent::<RepoTree, _>(
             "repo.tree",
             json!({"cwd": root, "subdir": sub, "limit": 500}),
             20,
             |st, res| {
-                st.code_loading.set(false);
+                st.code.code_loading.set(false);
                 match res {
                     Ok(t) => {
                         let is_empty = t.entries.is_empty();
-                        st.code_err.set(String::new());
-                        st.code_subdir.set(t.subdir.clone());
-                        st.code_parent.set(t.parent.unwrap_or_default());
-                        st.code_entries.set(t.entries);
-                        st.code_state.set(if is_empty {
+                        st.code.code_err.set(String::new());
+                        st.code.code_subdir.set(t.subdir.clone());
+                        st.code.code_parent.set(t.parent.unwrap_or_default());
+                        st.code.code_entries.set(t.entries);
+                        st.code.code_state.set(if is_empty {
                             LoadState::Empty
                         } else {
                             LoadState::Ready(())
@@ -327,8 +331,8 @@ impl Store {
                     }
                     Err(e) => {
                         let err_s = e.to_string();
-                        st.code_err.set(err_s.clone());
-                        st.code_state.set(LoadState::Error(err_s));
+                        st.code.code_err.set(err_s.clone());
+                        st.code.code_state.set(LoadState::Error(err_s));
                     }
                 }
             },
@@ -344,28 +348,28 @@ impl Store {
     }
 
     pub fn select_code_file(&self, rel_path: &str) {
-        let root = self.code_root.get();
-        self.code_sel_path.set(rel_path.to_string());
-        self.code_loading.set(true);
+        let root = self.code.code_root.get();
+        self.code.code_sel_path.set(rel_path.to_string());
+        self.code.code_loading.set(true);
         let rel_check = rel_path.to_string();
         self.rpc_silent::<RepoFile, _>(
             "repo.file",
             json!({"cwd": root, "path": rel_path}),
             25,
             move |st, res| {
-                st.code_loading.set(false);
-                if st.code_sel_path.get() != rel_check {
+                st.code.code_loading.set(false);
+                if st.code.code_sel_path.get() != rel_check {
                     return;
                 }
                 match res {
                     Ok(f) => {
                         let trunc = if f.truncated { "（已截断）" } else { "" };
-                        st.code_file_info.set(format!(
+                        st.code.code_file_info.set(format!(
                             "{} 行 · {} bytes {}",
                             f.lines, f.total_bytes, trunc
                         ));
-                        st.code_file_content.set(f.content);
-                        st.code_err.set(String::new());
+                        st.code.code_file_content.set(f.content);
+                        st.code.code_err.set(String::new());
                     }
                     Err(e) => st.set_notice(format!("读取文件失败: {e}"), "bad"),
                 }
