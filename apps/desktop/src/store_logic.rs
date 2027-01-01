@@ -470,6 +470,89 @@ pub fn resolve_mod_enter_action(
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ShellModalState {
+    pub cancel_modal_open: bool,
+    pub theme_modal_open: bool,
+    pub omni_open: bool,
+    pub composer_open: bool,
+    pub step_up_open: bool,
+    pub mr_draft_open: bool,
+    pub shot_zoom_open: bool,
+    pub wf_node_modal_open: bool,
+    pub wf_remove_open: bool,
+    pub rewind_modal_open: bool,
+    pub diff_discard_open: bool,
+    pub workflow_studio_active: bool,
+    pub studio_blocking_modal: bool,
+}
+
+impl ShellModalState {
+    /// Returns true when any desktop modal or Workflow Studio blocking modal is open,
+    /// which must block `mod+enter` steer submission.
+    pub fn has_blocking_modal(&self) -> bool {
+        self.cancel_modal_open
+            || self.theme_modal_open
+            || self.omni_open
+            || self.composer_open
+            || self.step_up_open
+            || self.mr_draft_open
+            || self.shot_zoom_open
+            || self.wf_node_modal_open
+            || self.wf_remove_open
+            || self.rewind_modal_open
+            || self.diff_discard_open
+            || self.studio_blocking_modal
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscapeAction {
+    DismissCancelModal,
+    CloseThemeModal,
+    CloseOmni,
+    CloseComposer,
+    CloseStepUp,
+    CloseMrDraft,
+    CloseShotZoom,
+    CloseWfNodeModal,
+    CancelWfRemove,
+    CancelRewind,
+    CancelDiscardDiffFile,
+    WorkflowStudio,
+    None,
+}
+
+pub fn resolve_escape_action(state: ShellModalState) -> EscapeAction {
+    if state.cancel_modal_open {
+        EscapeAction::DismissCancelModal
+    } else if state.theme_modal_open {
+        EscapeAction::CloseThemeModal
+    } else if state.omni_open {
+        EscapeAction::CloseOmni
+    } else if state.composer_open {
+        EscapeAction::CloseComposer
+    } else if state.step_up_open {
+        EscapeAction::CloseStepUp
+    } else if state.mr_draft_open {
+        EscapeAction::CloseMrDraft
+    } else if state.shot_zoom_open {
+        EscapeAction::CloseShotZoom
+    } else if state.wf_node_modal_open {
+        EscapeAction::CloseWfNodeModal
+    } else if state.wf_remove_open {
+        EscapeAction::CancelWfRemove
+    } else if state.rewind_modal_open {
+        EscapeAction::CancelRewind
+    } else if state.diff_discard_open {
+        EscapeAction::CancelDiscardDiffFile
+    } else if state.workflow_studio_active || state.studio_blocking_modal {
+        EscapeAction::WorkflowStudio
+    } else {
+        EscapeAction::None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -799,6 +882,182 @@ mod tests {
             resolve_mod_enter_action(false, false, "task", false),
             EnterAction::None
         );
+    }
+
+    #[test]
+    fn escape_action_respects_modal_precedence_and_studio_fallback() {
+        assert_eq!(
+            resolve_escape_action(ShellModalState::default()),
+            EscapeAction::None
+        );
+        assert!(!ShellModalState::default().has_blocking_modal());
+
+        let mut state = ShellModalState {
+            cancel_modal_open: true,
+            theme_modal_open: true,
+            omni_open: true,
+            composer_open: true,
+            step_up_open: true,
+            mr_draft_open: true,
+            shot_zoom_open: true,
+            wf_node_modal_open: true,
+            wf_remove_open: true,
+            rewind_modal_open: true,
+            diff_discard_open: true,
+            workflow_studio_active: true,
+            studio_blocking_modal: true,
+        };
+
+        assert_eq!(
+            resolve_escape_action(state),
+            EscapeAction::DismissCancelModal
+        );
+        state.cancel_modal_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CloseThemeModal);
+        state.theme_modal_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CloseOmni);
+        state.omni_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CloseComposer);
+        state.composer_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CloseStepUp);
+        state.step_up_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CloseMrDraft);
+        state.mr_draft_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CloseShotZoom);
+        state.shot_zoom_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CloseWfNodeModal);
+        state.wf_node_modal_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CancelWfRemove);
+        state.wf_remove_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::CancelRewind);
+        state.rewind_modal_open = false;
+        assert_eq!(
+            resolve_escape_action(state),
+            EscapeAction::CancelDiscardDiffFile
+        );
+        state.diff_discard_open = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::WorkflowStudio);
+        state.studio_blocking_modal = false;
+        assert!(!state.has_blocking_modal());
+        assert_eq!(resolve_escape_action(state), EscapeAction::WorkflowStudio);
+        state.workflow_studio_active = false;
+        assert_eq!(resolve_escape_action(state), EscapeAction::None);
+    }
+
+    #[test]
+    fn every_blocking_modal_has_an_escape_dismissal_action() {
+        let cases: [(&str, ShellModalState, EscapeAction); 12] = [
+            (
+                "cancel_modal_open",
+                ShellModalState {
+                    cancel_modal_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::DismissCancelModal,
+            ),
+            (
+                "theme_modal_open",
+                ShellModalState {
+                    theme_modal_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CloseThemeModal,
+            ),
+            (
+                "omni_open",
+                ShellModalState {
+                    omni_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CloseOmni,
+            ),
+            (
+                "composer_open",
+                ShellModalState {
+                    composer_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CloseComposer,
+            ),
+            (
+                "step_up_open",
+                ShellModalState {
+                    step_up_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CloseStepUp,
+            ),
+            (
+                "mr_draft_open",
+                ShellModalState {
+                    mr_draft_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CloseMrDraft,
+            ),
+            (
+                "shot_zoom_open",
+                ShellModalState {
+                    shot_zoom_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CloseShotZoom,
+            ),
+            (
+                "wf_node_modal_open",
+                ShellModalState {
+                    wf_node_modal_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CloseWfNodeModal,
+            ),
+            (
+                "wf_remove_open",
+                ShellModalState {
+                    wf_remove_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CancelWfRemove,
+            ),
+            (
+                "rewind_modal_open",
+                ShellModalState {
+                    rewind_modal_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CancelRewind,
+            ),
+            (
+                "diff_discard_open",
+                ShellModalState {
+                    diff_discard_open: true,
+                    ..Default::default()
+                },
+                EscapeAction::CancelDiscardDiffFile,
+            ),
+            (
+                "studio_blocking_modal",
+                ShellModalState {
+                    studio_blocking_modal: true,
+                    ..Default::default()
+                },
+                EscapeAction::WorkflowStudio,
+            ),
+        ];
+
+        for (name, state, expected) in cases {
+            assert!(
+                state.has_blocking_modal(),
+                "{name} must block mod+enter steer submission"
+            );
+            let action = resolve_escape_action(state);
+            assert_ne!(
+                action,
+                EscapeAction::None,
+                "{name} blocks mod+enter so it must also have an Escape dismissal action"
+            );
+            assert_eq!(action, expected, "{name} resolved to unexpected action");
+        }
     }
 }
 
