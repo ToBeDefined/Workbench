@@ -57,7 +57,7 @@ fn compute_totp(secret_hex: &str) -> String {
 }
 
 fn mint_token(sock: &str, scopes: &[&str], dpop: &DPoPKey) -> String {
-    let c = UdsClient::new(sock, Arc::new(|_| {}), Arc::new(|_, _| {}), Arc::new(|| {}));
+    let c = UdsClient::new_with_lifecycle(sock, Arc::new(|_| {}), Arc::new(|_, _| {}));
     let deadline = Instant::now() + Duration::from_secs(5);
     while !c.is_connected() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(40));
@@ -271,11 +271,10 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     };
 
     // Wait for server readiness via UDS health + TCP listener.
-    let local_uds = UdsClient::new(
+    let local_uds = UdsClient::new_with_lifecycle(
         sock.to_string_lossy().to_string(),
         Arc::new(|_| {}),
         Arc::new(|_, _| {}),
-        Arc::new(|| {}),
     );
     assert!(
         wait_connected(local_uds.as_ref(), 10),
@@ -292,7 +291,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     );
 
     // 1. Strict TLS without custom CA must reject self-signed server cert.
-    let strict_ws = WsClient::new(
+    let strict_ws = WsClient::new_with_lifecycle(
         &format!("wss://localhost:{port}/workstation"),
         &operator_token,
         key_a.clone(),
@@ -300,7 +299,6 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         false,
         Arc::new(|_| {}),
         Arc::new(|_, _| {}),
-        Arc::new(|| {}),
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(900));
@@ -314,7 +312,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     let ws_pushes: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> =
         Arc::new(std::sync::Mutex::new(Vec::new()));
     let ws_pushes_cb = ws_pushes.clone();
-    let ws = WsClient::new(
+    let ws = WsClient::new_with_lifecycle(
         &format!("wss://localhost:{port}/workstation"),
         &operator_token,
         key_a.clone(),
@@ -322,7 +320,6 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         false,
         Arc::new(|_| {}),
         Arc::new(move |ch, data| ws_pushes_cb.lock().unwrap().push((ch, data))),
-        Arc::new(|| {}),
     )
     .unwrap();
     assert!(
@@ -421,7 +418,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
 
     // 2c. Remote WSS token lacking read scope (gate:resolve only) must be rejected on live.subscribe.
     let gate_only_token = mint_token(&sock.to_string_lossy(), &["gate:resolve"], &key_a);
-    let gate_ws = WsClient::new(
+    let gate_ws = WsClient::new_with_lifecycle(
         &format!("wss://localhost:{port}/workstation"),
         &gate_only_token,
         key_a.clone(),
@@ -429,7 +426,6 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         false,
         Arc::new(|_| {}),
         Arc::new(|_, _| {}),
-        Arc::new(|| {}),
     )
     .unwrap();
     assert!(
@@ -449,7 +445,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
 
     // 3. Stolen token replayed from another device key (wrong DPoP JWK) is rejected.
     let attacker_key = Arc::new(DPoPKey::generate_ephemeral());
-    let stolen = WsClient::new(
+    let stolen = WsClient::new_with_lifecycle(
         &format!("wss://localhost:{port}/workstation"),
         &operator_token,
         attacker_key,
@@ -457,7 +453,6 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         false,
         Arc::new(|_| {}),
         Arc::new(|_, _| {}),
-        Arc::new(|| {}),
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(1200));
@@ -469,7 +464,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
 
     // 4. Read-only scope token cannot launch tasks remotely.
     let ro_token = mint_token(&sock.to_string_lossy(), &["task:read"], &key_a);
-    let ro_ws = WsClient::new(
+    let ro_ws = WsClient::new_with_lifecycle(
         &format!("wss://localhost:{port}/workstation"),
         &ro_token,
         key_a.clone(),
@@ -477,7 +472,6 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
         false,
         Arc::new(|_| {}),
         Arc::new(|_, _| {}),
-        Arc::new(|| {}),
     )
     .unwrap();
     assert!(
