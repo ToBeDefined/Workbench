@@ -89,27 +89,33 @@ impl Store {
                 Err(e) => {
                     st.connected.set(false);
                     st.set_dock_badge(0);
-                    let effective_err = if e.code == "BRIDGE_UNAVAILABLE" {
-                        if let Some(tr_err) = st.transport().and_then(|tr| tr.last_error()) {
-                            tr_err
+                    let err_s = e.to_string();
+                    let existing_err = st.last_conn_error.get_untracked();
+                    let transport_err = st
+                        .transport()
+                        .and_then(|tr| tr.last_error())
+                        .filter(|s| !s.is_empty());
+                    let is_generic = e.is_generic_disconnect();
+                    let had_specific_err = transport_err.is_some() || !existing_err.is_empty();
+                    let display_err = if is_generic {
+                        if let Some(te) = transport_err {
+                            te
+                        } else if !existing_err.is_empty() {
+                            existing_err
                         } else {
-                            let existing = st.last_conn_error.get_untracked();
-                            if !existing.is_empty() {
-                                existing
-                            } else {
-                                e.to_string()
-                            }
+                            err_s
                         }
                     } else {
-                        e.to_string()
+                        err_s
                     };
-                    if st.last_conn_error.get_untracked() != effective_err {
-                        st.last_conn_error.set(effective_err.clone());
+                    if st.last_conn_error.get_untracked() != display_err {
+                        st.last_conn_error.set(display_err.clone());
                     }
                     if st.overview.get_untracked().missions.is_empty() {
-                        st.overview_state
-                            .set(LoadState::Error(effective_err.clone()));
-                        st.set_notice(format!("连接 Server 失败: {effective_err}"), "bad");
+                        st.overview_state.set(LoadState::Error(display_err.clone()));
+                        if !(is_generic && had_specific_err) {
+                            st.set_notice(format!("连接 Server 失败: {display_err}"), "bad");
+                        }
                     }
                 }
             }
