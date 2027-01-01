@@ -965,14 +965,6 @@ impl Store {
         }).await.map_err(crate::store::map_anyhow_err)
     }
 
-    pub(crate) async fn touch_template_used(&self, template_id: &str) {
-        let tid = template_id.to_string();
-        let _ = self.db.run(move |conn| -> anyhow::Result<()> {
-            conn.execute("UPDATE workflow_templates SET use_count=use_count+1, last_used_at=?1 WHERE id=?2", params![now_ms(), tid])?;
-            Ok(())
-        }).await;
-    }
-
     pub async fn record_initial_workflow_graph_version(
         &self,
         task_id: &str,

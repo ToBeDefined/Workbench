@@ -97,6 +97,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
     let auth = crate::auth::AuthManager::load_or_init(store.clone(), &config.home);
     let (shutdown_tx, _) = watch::channel(false);
 
+    let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&config);
     let state = Arc::new(AppState {
         config: config.clone(),
         store,
@@ -104,6 +105,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         supervisor,
         gitlab,
         auth,
+        workspace_roots_cache,
         started_at: now_ms(),
         shutdown_tx,
     });
