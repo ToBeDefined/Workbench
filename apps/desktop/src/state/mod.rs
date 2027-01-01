@@ -184,6 +184,7 @@ pub struct Store {
     pub timeline_oldest_seq: Signal<i64>,
     pub timeline_loading_older: Signal<bool>,
     pub stream_text: Signal<String>,
+    pub stream_thought: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
 
@@ -225,6 +226,7 @@ pub struct Store {
     pub diff_all_files: Signal<bool>,
     pub diff_layout: Signal<String>,
     pub diff_loading: Signal<bool>,
+    pub diff_error: Signal<String>,
     pub diff_mutating: Signal<bool>,
     pub diff_discard_target: Signal<String>,
     pub diff_discard_untracked: Signal<bool>,
@@ -295,6 +297,8 @@ pub struct Store {
     pub mr_all_files: Signal<bool>,
     pub mr_diff_sel: Signal<usize>,
     pub mr_diff_layout: Signal<String>,
+    pub mr_diff_loading: Signal<bool>,
+    pub mr_diff_error: Signal<String>,
     pub mr_loading: Signal<bool>,
     pub gitlab_config: Signal<GitLabConfig>,
     pub mr_draft_open: Signal<bool>,
@@ -314,6 +318,7 @@ pub struct Store {
     pub mr_draft_desc: Signal<String>,
     pub mr_draft_busy: Signal<bool>,
     pub mr_draft_step_status: Signal<String>,
+    pub mr_draft_url: Signal<String>,
     pub mr_draft_result: Signal<String>,
 
     pub code_root: Signal<String>,

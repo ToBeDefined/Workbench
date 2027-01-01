@@ -478,6 +478,8 @@ fn DiffA11yRoot() -> impl IntoElement {
     let sel = signal(0_usize);
     let all = signal(false);
     let layout = signal("unified".to_string());
+    let loading = signal(false);
+    let error = signal(String::new());
     st.diff_mutating.set(true);
     diff_panel(
         files,
@@ -486,6 +488,10 @@ fn DiffA11yRoot() -> impl IntoElement {
         sel,
         all,
         layout,
+        loading,
+        error,
+        "工作区干净 · 暂无文件差异",
+        "任务修改文件后会在这里实时展示",
         || {},
         None,
         st,
