@@ -1,6 +1,10 @@
 use super::*;
 
 impl Store {
+    pub fn set_steer_mode(&self, mode: String) {
+        self.steer_mode.set(mode);
+    }
+
     pub fn submit_steer(&self) {
         let tid = self.selected_id.get();
         let text = self.steer_text.get().trim().to_string();
