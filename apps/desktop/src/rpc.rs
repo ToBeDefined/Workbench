@@ -1289,8 +1289,9 @@ fn handle_ws_value(shared: &Arc<WsShared>, v: &Value, pending: &mut HashMap<Stri
     }
 }
 
-#[allow(deprecated)]
 fn build_tls_connector(shared: &WsShared) -> Result<Option<tokio_tungstenite::Connector>, String> {
+    use rustls::pki_types::pem::PemObject;
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     if shared.url.starts_with("ws://") {
         return Ok(None);
     }
@@ -1298,7 +1299,7 @@ fn build_tls_connector(shared: &WsShared) -> Result<Option<tokio_tungstenite::Co
         return Ok(None);
     }
     let builder = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
     .map_err(|e| e.to_string())?;
@@ -1311,8 +1312,7 @@ fn build_tls_connector(shared: &WsShared) -> Result<Option<tokio_tungstenite::Co
     } else {
         let mut roots = rustls::RootCertStore::empty();
         if let Some(pem) = &shared.ca_pem {
-            let mut reader = std::io::BufReader::new(&pem[..]);
-            for cert in rustls_pemfile::certs(&mut reader) {
+            for cert in rustls::pki_types::CertificateDer::pem_slice_iter(pem) {
                 let cert = cert.map_err(|e| format!("解析 CA PEM 失败: {e}"))?;
                 roots.add(cert).map_err(|e| format!("无效 CA 证书: {e}"))?;
             }
