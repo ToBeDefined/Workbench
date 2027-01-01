@@ -45,6 +45,7 @@ pub fn emit_event_tx_with_clock(
         params![task_id, task_seq, run_id, kind, ts, pj],
     )?;
     let seq = conn.last_insert_rowid();
+    crate::events::index_event_fts_tx(conn, seq, task_id, kind, &payload)?;
     if let Some(tid) = task_id {
         conn.execute(
             "UPDATE tasks SET last_event_seq = ? WHERE id = ?",

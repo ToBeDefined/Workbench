@@ -247,16 +247,17 @@ fn headless_offline_shell_modal_and_sidebar() {
 
     app.press("id:btn-omni").expect("open omni");
     advance(&mut app, 400);
+    assert!(app.shows("⌘K 命令面板"), "omni command palette visible");
+    app.press("id:btn-omni-switch-dispatch")
+        .expect("switch to quick dispatch mode");
+    advance(&mut app, 200);
     assert!(
-        app.shows("一句话交给 Super-agent，自动进入自主验收闭环"),
-        "omni modal visible"
+        app.shows("一句话交给 Super-agent，自动进入自主验收闭环（Esc 返回命令面板）"),
+        "quick dispatch mode visible"
     );
     app.press("id:btn-cancel-omni").expect("close omni");
     advance(&mut app, 500);
-    assert!(
-        !app.shows("一句话交给 Super-agent，自动进入自主验收闭环"),
-        "omni modal closed"
-    );
+    assert!(!app.shows("⌘K 命令面板"), "omni modal closed");
 }
 
 #[test]
@@ -566,10 +567,10 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
     );
     app.press_key("return").expect("open omni via Return");
     advance(&mut app, 300);
-    assert!(app.shows("⌘K 快速派发"), "omni modal open");
+    assert!(app.shows("⌘K 命令面板"), "omni modal open");
     assert!(
         app.screen()
-            .matches("role:button[关闭 ⌘K 快速派发]")
+            .matches("role:button[关闭 ⌘K 命令面板]")
             .expect("modal close button has accessible label"),
         "modal_header close button must expose accessible label"
     );
@@ -596,17 +597,17 @@ fn headless_modal_focus_initial_trap_and_restore_all_five_modals() {
     }
     app.press_key("escape").expect("close omni via Escape");
     advance(&mut app, 300);
-    assert!(!app.shows("⌘K 快速派发"), "omni modal closed on Escape");
+    assert!(!app.shows("⌘K 命令面板"), "omni modal closed on Escape");
     // Pressing Return immediately reopens omni, proving focus restored to btn-omni.
     app.press_key("return")
         .expect("Return reopens omni from restored trigger focus");
     advance(&mut app, 300);
     assert!(
-        app.shows("⌘K 快速派发"),
+        app.shows("⌘K 命令面板"),
         "closing modal-omni via Escape must restore focus to btn-omni"
     );
-    app.press("id:btn-cancel-omni")
-        .expect("close omni via Cancel");
+    app.press("id:btn-close-omni")
+        .expect("close omni via header close button");
     advance(&mut app, 300);
 
     // --- 2. modal-new-task: initial focus on input-goal, Escape closes & restores focus to btn-new-task ---
@@ -744,14 +745,14 @@ fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
     app.first_render().expect("first render");
     advance(&mut app, 250);
 
-    // 1. Open Quick Dispatch modal
+    // 1. Open Command Palette modal
     app.press("id:btn-omni").expect("open omni modal");
     advance(&mut app, 300);
-    assert!(app.shows("⌘K 快速派发"), "omni modal should be open");
+    assert!(app.shows("⌘K 命令面板"), "omni modal should be open");
 
     // Clicking inside the modal card must NOT dismiss it
-    app.press("id:toggle-omni-warroom")
-        .expect("click inside omni modal card");
+    app.press("id:btn-omni-switch-dispatch")
+        .expect("click inside omni modal card to enter quick dispatch");
     advance(&mut app, 150);
     assert!(
         app.shows("⌘K 快速派发"),
@@ -763,7 +764,7 @@ fn headless_modal_backdrop_dismiss_and_card_click_isolation() {
         .expect("click omni modal backdrop");
     advance(&mut app, 300);
     assert!(
-        !app.shows("⌘K 快速派发"),
+        !app.shows("⌘K 快速派发") && !app.shows("⌘K 命令面板"),
         "clicking backdrop must close omni modal"
     );
 
@@ -905,10 +906,13 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
     app.press_key("escape").expect("close composer");
     advance(&mut app, 250);
 
-    // 2. Launch via Quick Dispatch and verify it omits all hidden composer fields
+    // 2. Launch via Quick Dispatch mode inside Command Palette and verify it omits all hidden composer fields
     shared_calls().lock().unwrap().clear();
     app.press("id:btn-omni").expect("open omni");
     advance(&mut app, 300);
+    app.press("id:btn-omni-switch-dispatch")
+        .expect("switch to quick dispatch mode");
+    advance(&mut app, 150);
     app.type_text("id:input-omni-goal", "Simple quick dispatch task")
         .expect("type omni goal");
     app.press_key("mod+enter")
@@ -1162,6 +1166,9 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
     slow_launch_calls().lock().unwrap().clear();
     app.press("id:btn-omni").expect("open omni");
     advance(&mut app, 250);
+    app.press("id:btn-omni-switch-dispatch")
+        .expect("switch to quick dispatch mode");
+    advance(&mut app, 150);
     app.type_text("id:input-omni-goal", "Double submit omni")
         .expect("type omni goal");
     slow_launch_gate().arm();
@@ -1752,9 +1759,18 @@ fn headless_labeled_inputs_icon_buttons_and_captioned_screenshots() {
         .expect("type code root");
     advance(&mut app, 100);
 
-    // 5. Omni modal and New Task Composer render visible labels and icon_button close control.
+    // 5. Omni modal (Command Palette + Quick Dispatch) and New Task Composer render visible labels and icon_button close control.
     app.press("id:btn-omni").expect("open omni modal");
     advance(&mut app, 250);
+    assert!(
+        app.screen()
+            .matches("role:button[关闭 ⌘K 命令面板]")
+            .expect("palette close button role+label"),
+        "modal_header close button exposes accessible label"
+    );
+    app.press("id:btn-omni-switch-dispatch")
+        .expect("switch to quick dispatch mode");
+    advance(&mut app, 150);
     assert!(app.shows("任务目标"), "omni goal label visible");
     assert!(app.shows("工程目录（可选）"), "omni cwd label visible");
     assert!(
@@ -3066,4 +3082,85 @@ fn terminal_panel_runs_event_driven_shell_and_restarts_without_blocking() {
         "terminal panel should remain Running after restart; texts={:?}",
         app.screen().texts()
     );
+}
+
+#[test]
+fn headless_command_palette_shortcuts_and_cheatsheet() {
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
+    shared_calls().lock().unwrap().clear();
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot");
+    app.first_render().expect("first render");
+    advance(&mut app, 300);
+
+    // 1. Open Command Palette via mod+k, verify grouped sections (Actions, Views, Tasks)
+    app.press_key("mod+k").expect("open palette with mod+k");
+    advance(&mut app, 250);
+    assert!(app.shows("⌘K 命令面板"), "command palette header visible");
+    assert!(app.shows("快捷操作"), "Actions section visible");
+    assert!(app.shows("视图切换"), "Views section visible");
+    assert!(app.shows("任务"), "Tasks section visible");
+
+    // 2. Typing a query prefills quick-dispatch fallback and switching mode preserves it
+    app.type_text("id:input-omni-goal", "fix-oauth-timeout")
+        .expect("type query into palette");
+    advance(&mut app, 100);
+    app.press("id:btn-omni-switch-dispatch")
+        .expect("enter quick dispatch from palette");
+    advance(&mut app, 150);
+    assert!(app.shows("⌘K 快速派发"), "quick dispatch header visible");
+    assert_eq!(
+        app.screen()
+            .input_field_text("id:input-omni-goal")
+            .expect("read prefilled omni goal"),
+        Some("fix-oauth-timeout"),
+        "quick dispatch must prefill the palette query"
+    );
+
+    // Escape in quick dispatch returns to command palette, second Escape closes palette
+    app.press_key("escape")
+        .expect("escape back to command palette");
+    advance(&mut app, 150);
+    assert!(
+        app.shows("⌘K 命令面板"),
+        "first Escape returns from quick dispatch to command palette"
+    );
+    app.press_key("escape").expect("escape closes palette");
+    advance(&mut app, 250);
+    assert!(
+        !app.shows("⌘K 命令面板"),
+        "second Escape closes command palette"
+    );
+
+    // 3. Open Shortcuts Cheatsheet via mod+/ and dismiss with Escape
+    app.press_key("mod+/")
+        .expect("open shortcuts cheatsheet via mod+/");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("键盘快捷键速查表"),
+        "shortcuts cheatsheet modal visible"
+    );
+    app.press_key("escape")
+        .expect("dismiss shortcuts cheatsheet with Escape");
+    advance(&mut app, 250);
+    assert!(
+        !app.shows("键盘快捷键速查表"),
+        "shortcuts cheatsheet closed on Escape"
+    );
+
+    // 4. Open Settings via mod+, and verify the shortcuts button opens the cheatsheet
+    app.press_key("mod+,").expect("open settings via mod+,");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("查看快捷键速查表 (?)"),
+        "settings view exposes shortcuts cheatsheet trigger"
+    );
+    app.press("id:btn-open-shortcuts")
+        .expect("open cheatsheet from settings");
+    advance(&mut app, 250);
+    assert!(
+        app.shows("键盘快捷键速查表"),
+        "cheatsheet opens from settings button"
+    );
+    app.press_key("escape").expect("close cheatsheet");
+    advance(&mut app, 200);
 }

@@ -139,6 +139,9 @@ pub struct StoreInfra {
     pub studio_req_seq: AtomicU64,
     pub studio_tpl_seq: AtomicU64,
     pub studio_rt_seq: AtomicU64,
+    pub omni_search_due_ms: AtomicU64,
+    pub omni_search_req_seq: AtomicU64,
+    pub omni_last_sent_query: Mutex<String>,
 }
 
 #[derive(Clone)]
@@ -157,6 +160,7 @@ pub struct Store {
     pub toast_visible: Signal<bool>,
     pub theme_epoch: Signal<u64>,
     pub theme_modal_open: Signal<bool>,
+    pub shortcuts_modal_open: Signal<bool>,
     pub theme_id: Signal<String>,
 
     pub active_tab: Signal<String>,
@@ -165,6 +169,7 @@ pub struct Store {
     pub overview: Signal<Arc<Overview>>,
     pub overview_state: Signal<LoadState<()>>,
     pub task_search: Signal<String>,
+    pub sidebar_search_focus_seq: Signal<u64>,
     pub task_filter: Signal<String>,
     pub board_filter: Signal<String>,
     pub utility_open: Signal<bool>,
@@ -177,6 +182,7 @@ pub struct Store {
     pub timeline_has_more: Signal<bool>,
     pub timeline_oldest_seq: Signal<i64>,
     pub timeline_loading_older: Signal<bool>,
+    pub highlighted_event_seq: Signal<i64>,
     pub stream_text: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
@@ -281,6 +287,12 @@ pub struct Store {
     pub omni_goal: Signal<String>,
     pub omni_mode: Signal<String>,
     pub omni_warroom: Signal<bool>,
+    pub omni_query: Signal<String>,
+    pub omni_dispatch_mode: Signal<bool>,
+    pub omni_selected_idx: Signal<usize>,
+    pub omni_remote_tasks: Signal<Vec<TaskSearchTaskHit>>,
+    pub omni_remote_events: Signal<Vec<TaskSearchEventHit>>,
+    pub omni_searching: Signal<bool>,
 
     pub mr_project_id: Signal<String>,
     pub mr_state_filter: Signal<String>,

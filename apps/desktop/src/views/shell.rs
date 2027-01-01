@@ -8,6 +8,7 @@ use nsh_core::prelude::*;
 fn shell_modal_state(st: &Store) -> crate::store_logic::ShellModalState {
     crate::store_logic::ShellModalState {
         cancel_modal_open: st.cancel_modal_open.get(),
+        shortcuts_modal_open: st.shortcuts_modal_open.get(),
         theme_modal_open: st.theme_modal_open.get(),
         omni_open: st.omni_open.get(),
         composer_open: st.composer_open.get(),
@@ -39,7 +40,7 @@ pub fn app_shell(st: Store) -> AnyElement {
         move |_| {
             use crate::store_logic::EnterAction;
             let action = crate::store_logic::resolve_mod_enter_action(
-                st_enter.omni_open.get(),
+                st_enter.omni_open.get() && st_enter.omni_dispatch_mode.get(),
                 st_enter.composer_open.get(),
                 &st_enter.active_tab.get(),
                 !st_enter.selected_id.get().is_empty(),
@@ -59,10 +60,10 @@ pub fn app_shell(st: Store) -> AnyElement {
     );
 
     on_key("mod+k", move |_| {
-        let open = !st_k.omni_open.get();
-        st_k.omni_open.set(open);
-        if open {
-            st_k.close_composer();
+        if st_k.omni_open.get() {
+            st_k.close_omni_palette();
+        } else {
+            st_k.open_omni_palette();
         }
     });
     on_key("mod+b", move |_| {
@@ -72,6 +73,20 @@ pub fn app_shell(st: Store) -> AnyElement {
     on_key("mod+n", move |_| {
         st_n.open_composer();
     });
+    {
+        let st_settings = st.clone();
+        on_key("mod+,", move |_| {
+            st_settings.set_tab("settings");
+        });
+        let st_find = st.clone();
+        on_key("mod+shift+f", move |_| {
+            st_find.focus_sidebar_search();
+        });
+        let st_help_mod = st.clone();
+        on_key("mod+/", move |_| {
+            st_help_mod.toggle_shortcuts_modal();
+        });
+    }
     on_key_with(
         "escape",
         nsh_core::element::KeyOptions {
@@ -82,8 +97,15 @@ pub fn app_shell(st: Store) -> AnyElement {
             use crate::store_logic::EscapeAction;
             match crate::store_logic::resolve_escape_action(shell_modal_state(&st_esc)) {
                 EscapeAction::DismissCancelModal => st_esc.dismiss_cancel_modal(),
+                EscapeAction::CloseShortcutsModal => st_esc.close_shortcuts_modal(),
                 EscapeAction::CloseThemeModal => st_esc.theme_modal_open.set(false),
-                EscapeAction::CloseOmni => st_esc.omni_open.set(false),
+                EscapeAction::CloseOmni => {
+                    if st_esc.omni_dispatch_mode.get() {
+                        st_esc.exit_omni_dispatch_mode();
+                    } else {
+                        st_esc.close_omni_palette();
+                    }
+                }
                 EscapeAction::CloseComposer => st_esc.close_composer(),
                 EscapeAction::CloseStepUp => st_esc.step_up_open.set(false),
                 EscapeAction::CloseMrDraft => st_esc.mr_draft_open.set(false),
@@ -133,6 +155,25 @@ pub fn app_shell(st: Store) -> AnyElement {
                 st_k.studio_shortcut_delete_in_window("main");
             }
         });
+        let st_help_q = st.clone();
+        on_key_with("shift+/", key_opts_ne(), move |_| {
+            if !shell_modal_state(&st_help_q).has_blocking_modal() {
+                st_help_q.open_shortcuts_modal();
+            }
+        });
+        for key in ["1", "2", "3", "4", "5"] {
+            let st_d = st.clone();
+            on_key_with(key, key_opts_ne(), move |_| {
+                if let Some(detail_tab) = crate::store_logic::resolve_detail_tab_shortcut(
+                    key,
+                    &st_d.effective_tab(),
+                    !st_d.selected_id.get().is_empty(),
+                    shell_modal_state(&st_d),
+                ) {
+                    st_d.set_detail_tab(detail_tab);
+                }
+            });
+        }
     }
 
     let st_sb_cond = st.clone();

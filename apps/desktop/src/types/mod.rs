@@ -17,8 +17,8 @@ pub use workstation_desktop_core::{
     DiffReviewComment, is_terminal_task_status, null_to_default, task_matches_filter,
 };
 pub use workstation_protocol::{
-    CapabilityManifest, CheckpointRecord as Checkpoint, GateChoice, ValidationIssue, WorkflowStats,
-    WorkflowValidation,
+    CapabilityManifest, CheckpointRecord as Checkpoint, GateChoice, TaskSearchEventHit,
+    TaskSearchResponse, TaskSearchTaskHit, ValidationIssue, WorkflowStats, WorkflowValidation,
 };
 
 pub use git_repo::{

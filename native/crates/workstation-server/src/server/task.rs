@@ -18,6 +18,7 @@ pub(super) static TASK_CAPABILITY: TaskCapability = TaskCapability;
 
 const METHODS: &[&str] = &[
     "task.list",
+    "task.search",
     "thread.list",
     "task.get",
     "turn.interrupt",
@@ -72,6 +73,11 @@ impl RpcCapabilityModule for TaskCapability {
                 "task.list" => {
                     need_scope(auth, "task:read")?;
                     handle_task_list(state, auth, &params).await
+                }
+
+                "task.search" => {
+                    need_scope(auth, "task:read")?;
+                    handle_task_search(state, auth, &params).await
                 }
 
                 "thread.list" => {
@@ -318,6 +324,26 @@ async fn handle_task_list(
     Ok(
         json!({ "tasks": tasks, "gates": open_g, "nextCursor": next, "seq": seq_max, "version": seq_max }),
     )
+}
+
+async fn handle_task_search(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let query = params
+        .get("query")
+        .or_else(|| params.get("q"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let limit = params.get("limit").and_then(Value::as_i64);
+    let (include_gates, include_evidence) = event_visibility_flags(auth);
+    let resp = state
+        .store
+        .search_tasks_and_events(query, limit, include_gates, include_evidence)
+        .await?;
+    serde_json::to_value(resp).map_err(RpcError::internal)
 }
 
 async fn handle_thread_list(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
@@ -623,5 +649,23 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, "POLICY_DENIED");
+
+        // task.search returns matching tasks and enforces task:read scope.
+        let searched = TASK_CAPABILITY
+            .dispatch(
+                &ctx,
+                "task.search",
+                json!({ "query": &task.title, "limit": 10 }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(searched["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(searched["tasks"][0]["taskId"], task.id);
+
+        let search_denied = TASK_CAPABILITY
+            .dispatch(&denied_ctx, "task.search", json!({ "query": &task.title }))
+            .await
+            .unwrap_err();
+        assert_eq!(search_denied.code, "POLICY_DENIED");
     }
 }

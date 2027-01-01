@@ -83,6 +83,27 @@ impl Store {
             .ok()
             .flatten()
     }
+
+    pub async fn search_tasks_and_events(
+        &self,
+        query: String,
+        limit: Option<i64>,
+        include_gates: bool,
+        include_evidence: bool,
+    ) -> RpcResult<TaskSearchResponse> {
+        self.db
+            .read(move |conn| {
+                Ok(infra_events::search_tasks_and_events_conn(
+                    conn,
+                    &query,
+                    limit,
+                    include_gates,
+                    include_evidence,
+                )?)
+            })
+            .await
+            .map_err(RpcError::internal)
+    }
 }
 
 #[cfg(test)]
@@ -181,5 +202,198 @@ mod pagination_tests {
         assert_eq!(fwd[0].kind, "task_created");
         assert_eq!(fwd[1].payload["text"], "msg-1");
         assert_eq!(fwd[5].payload["text"], "msg-5");
+    }
+
+    #[tokio::test]
+    async fn fts5_search_indexes_events_escapes_queries_filters_secrets_and_cleans_on_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("fts_test.db")).await.unwrap();
+        let hub = Arc::new(Hub::new());
+        let store = Store::new(db.clone(), hub);
+
+        let req: LaunchRequest = serde_json::from_value(json!({
+            "goal": "Investigate checkout timeout regression",
+            "cwd": dir.path().to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
+
+        let ev_hit = store
+            .append_event(
+                Some(task.id.clone()),
+                None,
+                "agent_message",
+                json!({
+                    "text": "Found ECONNREFUSED in PaymentGateway.swift during retry loop"
+                }),
+            )
+            .await
+            .unwrap();
+
+        // Secret tokens and base64 screenshots must not be indexed in plaintext.
+        store
+            .append_event(
+                Some(task.id.clone()),
+                None,
+                "agent_message",
+                json!({
+                    "text": "Authorization: Bearer sk-live-secret-999999999999 and ghp_supersecrettoken12345"
+                }),
+            )
+            .await
+            .unwrap();
+        store
+            .append_event(
+                Some(task.id.clone()),
+                None,
+                "tool_result",
+                json!({
+                    "text": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA"
+                }),
+            )
+            .await
+            .unwrap();
+        store
+            .append_event(
+                Some(task.id.clone()),
+                None,
+                "gate_opened",
+                json!({
+                    "title": "Approve production deploy gate",
+                    "isSecret": false
+                }),
+            )
+            .await
+            .unwrap();
+
+        db.reset_read_count();
+        let res = store
+            .search_tasks_and_events("ECONNREFUSED".to_string(), Some(20), true, true)
+            .await
+            .unwrap();
+        assert!(db.read_count() >= 1, "task.search must use Db::read pool");
+        assert_eq!(res.events.len(), 1);
+        assert_eq!(res.events[0].task_id, task.id);
+        assert_eq!(res.events[0].seq, ev_hit.seq);
+        assert_eq!(res.events[0].kind, "agent_message");
+        assert!(res.events[0].snippet.contains("ECONNREFUSED"));
+
+        // Secrets and base64 blobs must not match.
+        let secret_res = store
+            .search_tasks_and_events("sk-live-secret".to_string(), Some(20), true, true)
+            .await
+            .unwrap();
+        assert!(secret_res.events.is_empty());
+        let ghp_res = store
+            .search_tasks_and_events("ghp_supersecrettoken".to_string(), Some(20), true, true)
+            .await
+            .unwrap();
+        assert!(ghp_res.events.is_empty());
+        let b64_res = store
+            .search_tasks_and_events("iVBORw0KGgo".to_string(), Some(20), true, true)
+            .await
+            .unwrap();
+        assert!(b64_res.events.is_empty());
+
+        // Visibility flags must hide gate events when include_gates=false.
+        let with_gates = store
+            .search_tasks_and_events("production deploy".to_string(), Some(20), true, true)
+            .await
+            .unwrap();
+        assert_eq!(with_gates.events.len(), 1);
+        let without_gates = store
+            .search_tasks_and_events("production deploy".to_string(), Some(20), false, true)
+            .await
+            .unwrap();
+        assert!(without_gates.events.is_empty());
+
+        // Punctuation, unbalanced quotes, and bare FTS5 operators must never error.
+        for tricky in [
+            "\"unbalanced quote",
+            "AND OR NOT NEAR () * ^ :",
+            "??? !!! ---",
+            "PaymentGateway.swift:42",
+            "",
+            "   ",
+        ] {
+            let r = store
+                .search_tasks_and_events(tricky.to_string(), Some(100), true, true)
+                .await;
+            assert!(r.is_ok(), "query {tricky:?} failed: {:?}", r.err());
+        }
+
+        // Deleting the event row must trigger events_fts_ad and remove it from FTS5.
+        let seq_to_delete = ev_hit.seq;
+        db.run(move |conn| {
+            conn.execute("DELETE FROM events WHERE seq = ?1", [seq_to_delete])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let after_delete = store
+            .search_tasks_and_events("ECONNREFUSED".to_string(), Some(20), true, true)
+            .await
+            .unwrap();
+        assert!(
+            after_delete.events.is_empty(),
+            "AFTER DELETE trigger must remove deleted event from events_fts"
+        );
+    }
+
+    #[tokio::test]
+    async fn task_search_rpc_enforces_task_read_scope() {
+        use crate::AppState;
+        use crate::server::registry::{RpcRouter, local_test_auth, remote_test_auth};
+
+        let (dir, state) = AppState::for_test().await;
+        let (task, _) = state
+            .store
+            .create_task(
+                &crate::store::test_launch_req("Searchable task", dir.path()),
+                "autonomy",
+            )
+            .await
+            .unwrap();
+        state
+            .store
+            .append_event(
+                Some(task.id.clone()),
+                None,
+                "agent_message",
+                json!({ "text": "UniqueTranscriptNeedle42 in parser.rs" }),
+            )
+            .await
+            .unwrap();
+
+        let router = RpcRouter::with_builtins();
+        let auth = local_test_auth();
+        let found = router
+            .dispatch(
+                &state,
+                "task.search",
+                json!({
+                    "query": "UniqueTranscriptNeedle42",
+                    "limit": 10
+                }),
+                &auth,
+            )
+            .await
+            .unwrap();
+        assert_eq!(found["events"].as_array().unwrap().len(), 1);
+        assert_eq!(found["events"][0]["taskId"], task.id);
+
+        let denied_auth = remote_test_auth(&[]);
+        let err = router
+            .dispatch(
+                &state,
+                "task.search",
+                json!({
+                    "query": "UniqueTranscriptNeedle42"
+                }),
+                &denied_auth,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "POLICY_DENIED");
     }
 }

@@ -284,6 +284,8 @@ impl Store {
             match res {
                 Ok(r) => {
                     st.omni_open.set(false);
+                    st.omni_dispatch_mode.set(false);
+                    st.omni_query.set(String::new());
                     st.omni_goal.set(String::new());
                     st.select_task(&r.task_id);
                     if warroom {
@@ -301,6 +303,202 @@ impl Store {
                 Err(e) => st.set_notice(format!("派发失败: {e}"), "bad"),
             }
         });
+    }
+
+    pub fn open_omni_palette(&self) {
+        self.composer_open.set(false);
+        self.shortcuts_modal_open.set(false);
+        self.omni_dispatch_mode.set(false);
+        self.omni_query.set(String::new());
+        self.omni_selected_idx.set(0);
+        self.omni_remote_tasks.set(Vec::new());
+        self.omni_remote_events.set(Vec::new());
+        self.omni_searching.set(false);
+        self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
+        self.infra.omni_last_sent_query.lock().unwrap().clear();
+        self.omni_open.set(true);
+    }
+
+    pub fn close_omni_palette(&self) {
+        self.omni_open.set(false);
+        self.omni_dispatch_mode.set(false);
+        self.omni_searching.set(false);
+        self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
+    }
+
+    pub fn enter_omni_dispatch_mode(&self, prefill: &str) {
+        self.omni_searching.set(false);
+        self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
+        if !prefill.trim().is_empty() {
+            self.omni_goal.set(prefill.trim().to_string());
+        }
+        if self.launch_cwd.get().is_empty() {
+            let cwd = self.ledger.get().task.effective_cwd.clone();
+            if !cwd.is_empty() {
+                self.launch_cwd.set(cwd);
+            }
+        }
+        self.omni_dispatch_mode.set(true);
+    }
+
+    pub fn exit_omni_dispatch_mode(&self) {
+        self.omni_dispatch_mode.set(false);
+    }
+
+    pub fn set_omni_query(&self, query: String) {
+        self.omni_query.set(query.clone());
+        self.omni_selected_idx.set(0);
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
+            self.infra.omni_last_sent_query.lock().unwrap().clear();
+            self.omni_remote_tasks.set(Vec::new());
+            self.omni_remote_events.set(Vec::new());
+            self.omni_searching.set(false);
+        } else {
+            self.infra
+                .omni_search_due_ms
+                .store(now_ms().saturating_add(150), Ordering::SeqCst);
+        }
+    }
+
+    pub fn tick_omni_search(&self) {
+        if !self.omni_open.get_untracked() || self.omni_dispatch_mode.get_untracked() {
+            return;
+        }
+        let due = self.infra.omni_search_due_ms.load(Ordering::SeqCst);
+        if due == 0 || now_ms() < due {
+            return;
+        }
+        self.infra.omni_search_due_ms.store(0, Ordering::SeqCst);
+        let query = self.omni_query.get_untracked().trim().to_string();
+        if query.is_empty() {
+            self.omni_remote_tasks.set(Vec::new());
+            self.omni_remote_events.set(Vec::new());
+            self.omni_searching.set(false);
+            return;
+        }
+        {
+            let mut last = self.infra.omni_last_sent_query.lock().unwrap();
+            if *last == query {
+                return;
+            }
+            *last = query.clone();
+        }
+        let req_seq = self
+            .infra
+            .omni_search_req_seq
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        self.omni_searching.set(true);
+        self.rpc_silent::<TaskSearchResponse, _>(
+            "task.search",
+            json!({"query": query, "limit": 20}),
+            10,
+            move |st, res| {
+                if st.infra.omni_search_req_seq.load(Ordering::SeqCst) != req_seq {
+                    return;
+                }
+                st.omni_searching.set(false);
+                match res {
+                    Ok(resp) => {
+                        st.omni_remote_tasks.set(resp.tasks);
+                        st.omni_remote_events.set(resp.events);
+                    }
+                    Err(_) => {
+                        st.omni_remote_tasks.set(Vec::new());
+                        st.omni_remote_events.set(Vec::new());
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn palette_items(&self) -> Vec<crate::store_logic::PaletteItem> {
+        let q = self.omni_query.get();
+        let ov = self.overview.get();
+        let remote_tasks = self.omni_remote_tasks.get();
+        let remote_events = self.omni_remote_events.get();
+        crate::store_logic::build_palette_items(&q, &ov.missions, &remote_tasks, &remote_events)
+    }
+
+    pub fn move_omni_selection(&self, delta: isize) {
+        let len = self.palette_items().len();
+        let cur = self.omni_selected_idx.get();
+        let next = crate::store_logic::step_palette_selection(cur, delta, len);
+        self.omni_selected_idx.set(next);
+    }
+
+    pub fn execute_selected_palette_item(&self) {
+        let items = self.palette_items();
+        if items.is_empty() {
+            return;
+        }
+        let idx =
+            crate::store_logic::clamp_palette_selection(self.omni_selected_idx.get(), items.len());
+        self.execute_palette_action(items[idx].action.clone());
+    }
+
+    pub fn execute_palette_action(&self, action: crate::store_logic::PaletteAction) {
+        use crate::store_logic::PaletteAction;
+        match action {
+            PaletteAction::QuickDispatch(prefill) => {
+                self.enter_omni_dispatch_mode(&prefill);
+            }
+            PaletteAction::NewTaskComposer => {
+                self.close_omni_palette();
+                self.open_composer();
+            }
+            PaletteAction::ToggleSidebar => {
+                self.close_omni_palette();
+                self.sidebar_open.update(|v| *v = !*v);
+            }
+            PaletteAction::FocusSidebarSearch => {
+                self.close_omni_palette();
+                self.focus_sidebar_search();
+            }
+            PaletteAction::OpenThemePicker => {
+                self.close_omni_palette();
+                self.theme_modal_open.set(true);
+            }
+            PaletteAction::OpenShortcuts => {
+                self.close_omni_palette();
+                self.open_shortcuts_modal();
+            }
+            PaletteAction::SwitchView(tab) => {
+                self.close_omni_palette();
+                self.set_tab(&tab);
+            }
+            PaletteAction::SelectTask(task_id) => {
+                self.close_omni_palette();
+                self.select_task(&task_id);
+            }
+            PaletteAction::JumpToEvent { task_id, seq } => {
+                self.close_omni_palette();
+                self.select_task_at_seq(&task_id, seq);
+            }
+        }
+    }
+
+    pub fn open_shortcuts_modal(&self) {
+        self.shortcuts_modal_open.set(true);
+    }
+
+    pub fn close_shortcuts_modal(&self) {
+        self.shortcuts_modal_open.set(false);
+    }
+
+    pub fn toggle_shortcuts_modal(&self) {
+        self.shortcuts_modal_open.update(|v| *v = !*v);
+    }
+
+    pub fn focus_sidebar_search(&self) {
+        self.sidebar_open.set(true);
+        if self.active_tab.get() == "workflow_studio" {
+            self.set_tab("task");
+        }
+        self.sidebar_search_focus_seq
+            .update(|seq| *seq = seq.saturating_add(1));
     }
 }
 

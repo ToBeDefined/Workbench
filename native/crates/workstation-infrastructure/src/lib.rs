@@ -17,7 +17,9 @@ pub use checkpoints::{
 pub use clock::SystemClock;
 pub use db::Db;
 pub use events::{
-    event_from_row, events_after_page_conn, last_agent_message_conn, recent_events_page_conn,
+    backfill_events_fts_conn, clamp_search_limit, event_from_row, events_after_page_conn,
+    extract_searchable_event_text, index_event_fts_tx, last_agent_message_conn,
+    recent_events_page_conn, sanitize_fts5_query, search_tasks_and_events_conn,
 };
 pub use idempotency::{IDEMPOTENCY_TTL_MS, SqliteIdempotencyRepo, prune_expired_idempotency_conn};
 pub use maintenance::{db_stats_conn, sweep_storage_conn};

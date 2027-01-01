@@ -677,9 +677,12 @@ fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
     app.press("id:btn-cancel-composer").expect("close composer");
     advance(&mut app, 300);
 
-    // Omnibar also shows recent-repository picker chips.
+    // Omnibar quick-dispatch mode also shows recent-repository picker chips.
     app.press("id:btn-omni").expect("open omnibar");
     advance(&mut app, 300);
+    app.press("id:btn-omni-switch-dispatch")
+        .expect("enter quick dispatch mode");
+    advance(&mut app, 150);
     assert!(
         screen_contains(&app, "repo-alpha") && screen_contains(&app, "repo-beta"),
         "omnibar must show persisted recent repo chips; screen={:?}",

@@ -202,8 +202,7 @@ fn pending_gates_pill(st: Store) -> AnyElement {
 fn omni_trigger(st: Store) -> nsh_base::ButtonElement {
     let st_press = st.clone();
     k::interactive_row("btn-omni", move || {
-        st_press.omni_goal.set(String::new());
-        st_press.omni_open.set(true);
+        st_press.open_omni_palette();
     })
     .w(px(196.0))
     .flex_row()

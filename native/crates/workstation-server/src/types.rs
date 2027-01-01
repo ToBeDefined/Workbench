@@ -54,7 +54,10 @@ pub fn action_digest(action: &Value) -> String {
 
 pub use workstation_domain::model::truncate_chars;
 
-pub use workstation_protocol::{CheckpointRecord, GateChoice, PolicyRuleRecord, TaskRecord};
+pub use workstation_protocol::{
+    CheckpointRecord, GateChoice, PolicyRuleRecord, TaskRecord, TaskSearchEventHit,
+    TaskSearchResponse, TaskSearchTaskHit,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

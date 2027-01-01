@@ -44,14 +44,27 @@ pub fn task_sidebar(st: Store) -> View {
         )
         .child(k::kbd_hint("⌘N"));
 
-    let search_box = view().px(px(12.0)).pb(px(8.0)).child(k::labeled_text_field(
-        "搜索任务",
-        st.task_search,
-        "标题、目标或目录…",
-        "input-task-search",
-        false,
-        32.0,
-    ));
+    let search_ref = element_ref();
+    let search_ref_eff = search_ref;
+    let st_focus = st.clone();
+    effect(move || {
+        if st_focus.sidebar_search_focus_seq.get() > 0 {
+            search_ref_eff.focus();
+        }
+    });
+
+    let search_box = view()
+        .px(px(12.0))
+        .pb(px(8.0))
+        .child(k::labeled_text_field_with(
+            "搜索任务",
+            st.task_search,
+            "标题、目标或目录…",
+            "input-task-search",
+            false,
+            32.0,
+            |i| i.element_ref(&search_ref),
+        ));
 
     let filter_row = view()
         .px(px(12.0))

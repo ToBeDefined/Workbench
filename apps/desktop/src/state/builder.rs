@@ -106,6 +106,9 @@ impl Store {
             studio_req_seq: AtomicU64::new(0),
             studio_tpl_seq: AtomicU64::new(0),
             studio_rt_seq: AtomicU64::new(0),
+            omni_search_due_ms: AtomicU64::new(0),
+            omni_search_req_seq: AtomicU64::new(0),
+            omni_last_sent_query: Mutex::new(String::new()),
         });
         let store = Self {
             infra,
@@ -121,6 +124,7 @@ impl Store {
             toast_visible: signal(false),
             theme_epoch: signal(0_u64),
             theme_modal_open: signal(false),
+            shortcuts_modal_open: signal(false),
             theme_id: signal(crate::theme::active_id().to_string()),
 
             active_tab: signal("task".to_string()),
@@ -129,6 +133,7 @@ impl Store {
             overview: signal(Arc::new(Overview::default())),
             overview_state: signal(LoadState::Idle),
             task_search: signal(String::new()),
+            sidebar_search_focus_seq: signal(0_u64),
             task_filter: signal("all".to_string()),
             board_filter: signal("all".to_string()),
             utility_open: signal(false),
@@ -141,6 +146,7 @@ impl Store {
             timeline_has_more: signal(false),
             timeline_oldest_seq: signal(0_i64),
             timeline_loading_older: signal(false),
+            highlighted_event_seq: signal(0_i64),
             stream_text: signal(String::new()),
             steer_text: signal(String::new()),
             steer_mode: signal("auto".to_string()),
@@ -245,6 +251,12 @@ impl Store {
             omni_goal: signal(String::new()),
             omni_mode: signal("autonomy".to_string()),
             omni_warroom: signal(false),
+            omni_query: signal(String::new()),
+            omni_dispatch_mode: signal(false),
+            omni_selected_idx: signal(0_usize),
+            omni_remote_tasks: signal(Vec::new()),
+            omni_remote_events: signal(Vec::new()),
+            omni_searching: signal(false),
 
             mr_project_id: signal(String::new()),
             mr_state_filter: signal("opened".to_string()),
