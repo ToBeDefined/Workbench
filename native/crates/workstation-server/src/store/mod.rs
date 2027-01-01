@@ -12,7 +12,7 @@ pub use tasks::ArchiveFilter;
 use crate::db::Db;
 use crate::hub::Hub;
 use crate::types::*;
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -183,20 +183,8 @@ pub(super) fn dev_from_row(r: &Row) -> rusqlite::Result<DeviceLease> {
     })
 }
 
-pub(super) fn event_from_row(r: &Row) -> rusqlite::Result<EventEnvelope> {
-    let pj: String = r.get(6)?;
-    Ok(EventEnvelope {
-        seq: r.get(0)?,
-        task_id: r.get(1)?,
-        task_seq: r.get(2)?,
-        run_id: r.get(3)?,
-        kind: r.get(4)?,
-        ts: r.get(5)?,
-        schema_version: workstation_protocol::event::default_event_schema_version(),
-        payload: serde_json::from_str(&pj).unwrap_or(Value::Null),
-    })
-}
-
+pub use workstation_infrastructure::checkpoints as infra_checkpoints;
+pub use workstation_infrastructure::events as infra_events;
 pub use workstation_infrastructure::outbox::emit_event_tx;
 
 pub type StatusChangeHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -405,112 +393,15 @@ impl Store {
     }
 
     pub async fn sweep_storage(&self, max_events_per_task: i64) -> RpcResult<u64> {
-        let cap = max_events_per_task.clamp(100, 50_000);
+        let now = now_ms();
         let (total_deleted, screenshot_paths) = self
             .db
-            .run(move |conn| -> anyhow::Result<(u64, Vec<String>)> {
-                let mut candidates: Vec<(String, i64)> = Vec::new();
-                {
-                    let mut stmt = conn.prepare(
-                        "SELECT id, last_task_seq FROM tasks WHERE last_task_seq > ?1 ORDER BY updated_at DESC LIMIT 500",
-                    )?;
-                    let rows = stmt.query_map(params![cap], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                    })?;
-                    for r in rows {
-                        candidates.push(r?);
-                    }
-                }
-                let mut total_deleted = 0u64;
-                'tasks_loop: for (tid, last_task_seq) in candidates {
-                    let min_seq: Option<i64> = conn.query_row(
-                        "SELECT MIN(task_seq) FROM events WHERE task_id=?1",
-                        params![tid],
-                        |r| r.get(0),
-                    )?;
-                    let Some(min_seq) = min_seq else {
-                        continue;
-                    };
-                    if last_task_seq - min_seq <= cap {
-                        continue;
-                    }
-                    let cutoff: Option<i64> = conn
-                        .query_row(
-                            "SELECT task_seq FROM events WHERE task_id=?1 ORDER BY task_seq DESC LIMIT 1 OFFSET ?2",
-                            params![tid, cap],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                    let Some(cut) = cutoff else {
-                        continue;
-                    };
-                    for _ in 0..40 {
-                        let n = conn.execute(
-                            "DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE task_id=?1 AND task_seq < ?2 LIMIT 500)",
-                            params![tid, cut],
-                        )?;
-                        if n == 0 {
-                            break;
-                        }
-                        total_deleted += n as u64;
-                        if total_deleted >= 20_000 {
-                            break 'tasks_loop;
-                        }
-                    }
-                }
-                // Bound mobile_runs to newest 50 per task; collect expired screenshot paths and
-                // delete DB rows in a batched transaction, then unlink files off the DB thread.
-                let mut m_tids: Vec<String> = Vec::new();
-                {
-                    let mut stmt =
-                        conn.prepare("SELECT DISTINCT task_id FROM mobile_runs LIMIT 200")?;
-                    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-                    for r in rows.flatten() {
-                        m_tids.push(r);
-                    }
-                }
-                let mut expired_run_ids: Vec<String> = Vec::new();
-                let mut screenshot_paths: Vec<String> = Vec::new();
-                for tid in m_tids {
-                    let mut old_stmt = conn.prepare(
-                        "SELECT id, evidence_json FROM mobile_runs WHERE task_id=?1 ORDER BY created_at DESC, id DESC LIMIT 200 OFFSET 50",
-                    )?;
-                    let rs = old_stmt.query_map(params![tid], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                    })?;
-                    for (rid, ej) in rs.flatten() {
-                        if let Ok(v) = serde_json::from_str::<Value>(&ej)
-                            && let Some(arr) = v.get("screenshots").and_then(Value::as_array)
-                        {
-                            for p in arr.iter().filter_map(Value::as_str) {
-                                screenshot_paths.push(p.to_string());
-                            }
-                        }
-                        expired_run_ids.push(rid);
-                    }
-                }
-                if !expired_run_ids.is_empty() {
-                    let tx = conn.transaction()?;
-                    {
-                        let mut del_stmt = tx.prepare("DELETE FROM mobile_runs WHERE id=?1")?;
-                        for rid in &expired_run_ids {
-                            del_stmt.execute(params![rid])?;
-                        }
-                    }
-                    tx.commit()?;
-                }
-                conn.execute(
-                    "DELETE FROM events WHERE ts < ? AND task_id IS NULL",
-                    params![now_ms() - 7 * 86_400_000],
-                )?;
-                conn.execute(
-                    "DELETE FROM gates WHERE status != 'open' AND COALESCE(resolved_at, created_at) < ?",
-                    params![now_ms() - 90 * 86_400_000],
-                )?;
-                let idem_cutoff = now_ms() - workstation_infrastructure::IDEMPOTENCY_TTL_MS;
-                total_deleted +=
-                    workstation_infrastructure::prune_expired_idempotency_conn(conn, idem_cutoff)?;
-                Ok((total_deleted, screenshot_paths))
+            .run(move |conn| {
+                workstation_infrastructure::maintenance::sweep_storage_conn(
+                    conn,
+                    max_events_per_task,
+                    now,
+                )
             })
             .await
             .map_err(RpcError::internal)?;
@@ -528,14 +419,14 @@ impl Store {
 
     pub async fn db_stats(&self) -> Value {
         let path = self.db.path().to_path_buf();
-        self.db.read(move |conn| -> anyhow::Result<Value> {
-            let max_seq: i64 = conn.query_row("SELECT COALESCE(MAX(seq),0) FROM events", [], |r| r.get(0)).unwrap_or(0);
-            let max_task_seq: i64 = conn.query_row("SELECT COALESCE(MAX(last_task_seq),0) FROM tasks", [], |r| r.get(0)).unwrap_or(0);
-            let open_gates: i64 = conn.query_row("SELECT COUNT(*) FROM gates WHERE status='open'", [], |r| r.get(0)).unwrap_or(0);
-            let active_tasks: i64 = conn.query_row("SELECT COUNT(*) FROM tasks WHERE status IN ('running','verifying','repairing','waiting_gate')", [], |r| r.get(0)).unwrap_or(0);
-            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            Ok(json!({ "eventsMaxSeq": max_seq, "maxTaskEventSeq": max_task_seq, "openGates": open_gates, "activeTasks": active_tasks, "dbFileBytes": size }))
-        }).await.unwrap_or_else(|_| json!({}))
+        self.db
+            .read(move |conn| {
+                Ok(workstation_infrastructure::maintenance::db_stats_conn(
+                    conn, &path,
+                ))
+            })
+            .await
+            .unwrap_or_else(|_| json!({}))
     }
 
     pub async fn recover_after_restart(&self) -> RpcResult<Value> {
@@ -606,35 +497,30 @@ impl Store {
     pub async fn meta_get(&self, key: &str) -> Option<String> {
         let k = key.to_string();
         self.db
-            .read(move |conn| -> anyhow::Result<Option<String>> {
-                Ok(conn
-                    .query_row("SELECT value FROM meta WHERE key=?1", params![k], |r| {
-                        r.get(0)
-                    })
-                    .optional()?)
-            })
+            .read(move |conn| Ok(workstation_infrastructure::meta::meta_get_conn(conn, &k)?))
             .await
             .ok()
             .flatten()
     }
 
     pub async fn meta_set(&self, key: &str, value: &str) -> RpcResult<()> {
-        let (k, v) = (
-            key.to_string(),
-            truncate_chars(value, 32 * 1024).to_string(),
-        );
-        self.db.run(move |conn| -> anyhow::Result<()> {
-            conn.execute("INSERT INTO meta(key, value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![k, v])?;
-            Ok(())
-        }).await.map_err(RpcError::internal)
+        let (k, v) = (key.to_string(), value.to_string());
+        self.db
+            .run(move |conn| {
+                workstation_infrastructure::meta::meta_set_conn(conn, &k, &v)?;
+                Ok(())
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn list_local_trusted_task_ids(&self) -> Vec<String> {
-        self.db.read(|conn| -> anyhow::Result<Vec<String>> {
-            let mut st = conn.prepare("SELECT substr(key, 13) FROM meta WHERE key LIKE 'task_origin:%' AND value = 'local'")?;
-            let rows = st.query_map([], |r| r.get::<_, String>(0))?;
-            Ok(rows.filter_map(|r| r.ok()).collect())
-        }).await.unwrap_or_default()
+        self.db
+            .read(|conn| {
+                Ok(workstation_infrastructure::meta::list_local_trusted_task_ids_conn(conn)?)
+            })
+            .await
+            .unwrap_or_default()
     }
 
     pub fn artifacts_dir(&self) -> PathBuf {

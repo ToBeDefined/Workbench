@@ -60,11 +60,22 @@ pub trait UnitOfWorkTx {
         graph_version: i64,
         current_version: i64,
     ) -> Result<Option<Value>, AppError>;
+    fn graph_version_entry(
+        &mut self,
+        task_id: &str,
+        graph_version: i64,
+    ) -> Result<Option<Value>, AppError>;
     fn runtime_states(
         &mut self,
         task_id: &str,
     ) -> Result<HashMap<String, NodeRuntimeInfo>, AppError>;
 
+    fn save_layout(
+        &mut self,
+        task_id: &str,
+        layout_json: &str,
+        now_ms: i64,
+    ) -> Result<(), AppError>;
     fn save_graph_spec(
         &mut self,
         task_id: &str,

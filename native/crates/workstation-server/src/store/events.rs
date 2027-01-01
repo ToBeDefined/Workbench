@@ -1,6 +1,5 @@
-use super::{Store, emit_event_tx, event_from_row};
+use super::{Store, emit_event_tx, infra_events};
 use crate::types::*;
-use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 impl Store {
@@ -38,25 +37,17 @@ impl Store {
         after_seq: i64,
         limit: i64,
     ) -> RpcResult<(Vec<EventEnvelope>, bool)> {
-        let lim = limit.clamp(1, 500);
-        let fetch = lim + 1;
-        self.db.read(move |conn| -> anyhow::Result<(Vec<EventEnvelope>, bool)> {
-            let mut out = Vec::new();
-            if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
-                let mut stmt = conn.prepare("SELECT seq,task_id,task_seq,run_id,kind,ts,payload_json FROM events WHERE task_id=? AND seq > ? ORDER BY seq ASC LIMIT ?")?;
-                let rows = stmt.query_map(params![tid, after_seq, fetch], event_from_row)?;
-                for r in rows { out.push(r?); }
-            } else {
-                let mut stmt = conn.prepare("SELECT seq,task_id,task_seq,run_id,kind,ts,payload_json FROM events WHERE seq > ? ORDER BY seq ASC LIMIT ?")?;
-                let rows = stmt.query_map(params![after_seq, fetch], event_from_row)?;
-                for r in rows { out.push(r?); }
-            }
-            let has_more = out.len() as i64 > lim;
-            if has_more {
-                out.truncate(lim as usize);
-            }
-            Ok((out, has_more))
-        }).await.map_err(RpcError::internal)
+        self.db
+            .read(move |conn| {
+                Ok(infra_events::events_after_page_conn(
+                    conn,
+                    task_id.as_deref(),
+                    after_seq,
+                    limit,
+                )?)
+            })
+            .await
+            .map_err(RpcError::internal)
     }
 
     pub async fn recent_events(&self, task_id: &str, limit: i64) -> Vec<EventEnvelope> {
@@ -71,48 +62,26 @@ impl Store {
         before_seq: Option<i64>,
         limit: i64,
     ) -> (Vec<EventEnvelope>, bool) {
-        let lim = limit.clamp(1, 500);
-        let fetch = lim + 1;
-        let before = before_seq.filter(|&s| s > 0);
-        self.db.read(move |conn| -> anyhow::Result<(Vec<EventEnvelope>, bool)> {
-            let mut out = Vec::new();
-            if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
-                if let Some(bseq) = before {
-                    let mut stmt = conn.prepare("SELECT seq,task_id,task_seq,run_id,kind,ts,payload_json FROM events WHERE task_id=?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3")?;
-                    let rows = stmt.query_map(params![tid, bseq, fetch], event_from_row)?;
-                    for r in rows { out.push(r?); }
-                } else {
-                    let mut stmt = conn.prepare("SELECT seq,task_id,task_seq,run_id,kind,ts,payload_json FROM events WHERE task_id=?1 ORDER BY seq DESC LIMIT ?2")?;
-                    let rows = stmt.query_map(params![tid, fetch], event_from_row)?;
-                    for r in rows { out.push(r?); }
-                }
-            } else if let Some(bseq) = before {
-                let mut stmt = conn.prepare("SELECT seq,task_id,task_seq,run_id,kind,ts,payload_json FROM events WHERE seq < ?1 ORDER BY seq DESC LIMIT ?2")?;
-                let rows = stmt.query_map(params![bseq, fetch], event_from_row)?;
-                for r in rows { out.push(r?); }
-            } else {
-                let mut stmt = conn.prepare("SELECT seq,task_id,task_seq,run_id,kind,ts,payload_json FROM events ORDER BY seq DESC LIMIT ?1")?;
-                let rows = stmt.query_map(params![fetch], event_from_row)?;
-                for r in rows { out.push(r?); }
-            }
-            let has_more = out.len() as i64 > lim;
-            if has_more {
-                out.truncate(lim as usize);
-            }
-            out.reverse(); // chronological ascending after backward keyset fetch
-            Ok((out, has_more))
-        }).await.unwrap_or_else(|_| (Vec::new(), false))
+        self.db
+            .read(move |conn| {
+                Ok(infra_events::recent_events_page_conn(
+                    conn,
+                    task_id.as_deref(),
+                    before_seq,
+                    limit,
+                )?)
+            })
+            .await
+            .unwrap_or_else(|_| (Vec::new(), false))
     }
 
     pub async fn last_agent_message(&self, task_id: &str) -> Option<String> {
         let tid = task_id.to_string();
-        self.db.read(move |conn| -> anyhow::Result<Option<String>> {
-            let pj: Option<String> = conn.query_row("SELECT payload_json FROM events WHERE task_id=?1 AND kind='agent_message' ORDER BY seq DESC LIMIT 1", params![tid], |r| r.get(0)).optional()?;
-            Ok(pj)
-        }).await.ok().flatten().and_then(|s| {
-            let v: Value = serde_json::from_str(&s).ok()?;
-            v.get("text").and_then(Value::as_str).map(|t| t.to_string())
-        })
+        self.db
+            .read(move |conn| Ok(infra_events::last_agent_message_conn(conn, &tid)?))
+            .await
+            .ok()
+            .flatten()
     }
 }
 

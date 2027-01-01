@@ -281,7 +281,7 @@ def find_arm_body(files: list[pathlib.Path], name: str) -> tuple[pathlib.Path, s
         )
     return matches[0]
 
-for arm in ("workflow.applySpec", "workflow.mutate", "workflow.diff", "workstation.launch"):
+for arm in ("workflow.applySpec", "workflow.mutate", "workflow.diff", "workflow.saveLayout", "workflow.getVersion", "workstation.launch"):
     arm_file, body = find_arm_body(server_files, arm)
     lines = [l for l in body.splitlines() if l.strip()]
     if len(lines) > 18:
@@ -293,56 +293,66 @@ for arm in ("workflow.applySpec", "workflow.mutate", "workflow.diff", "workstati
             f"ARCH_GUARD_FAIL: {arm_file.relative_to(srv)} RPC arm '{arm}' does not delegate to Supervisor/Application service"
         )
 
-thin_rpc_arms = (
-    # system.rs
-    "workstation.overview",
-    "workstation.mission",
-    "workstation.resources",
-    "events.subscribe",
-    "pool.list",
-    "device.list",
-    "driver.list",
-    "settings.get",
-    "settings.set",
-    # task.rs
-    "task.get",
-    "turn.interrupt",
-    "task.cancel",
-    "task.pause",
-    "task.rewind",
-    "task.archive",
-    "task.delete",
-    "prompt.submit",
-    "gate.list",
-    # workflow.rs
-    "workflow.nodes",
-    "workflow.getGraph",
-    "workflow.history",
-    "workflow.listTemplates",
-    "workflow.getTemplate",
-    "workflow.createTemplate",
-    "workflow.duplicateTemplate",
-    "workflow.archiveTemplate",
-    # gitops.rs
-    "repo.tree",
-    "repo.file",
-    "gitlab.listMrs",
-    "gitlab.getConfig",
-    "gitlab.testConnection",
-    "gitlab.listProjects",
-    "mr.list",
-    # mobile.rs
-    "mobile.devices",
-    "mobile.runs",
-    "mobile.boot",
-    "mobile.shutdown",
-)
-for arm in thin_rpc_arms:
-    arm_file, body = find_arm_body(server_files, arm)
-    lines = [l for l in body.splitlines() if l.strip()]
-    if len(lines) > 18:
+# Enforce <= 18 non-empty lines across ALL RPC dispatch arms in capability modules
+capability_files = [
+    srv / "server/system.rs",
+    srv / "server/task.rs",
+    srv / "server/workflow.rs",
+    srv / "server/gitops.rs",
+    srv / "server/mobile.rs",
+]
+arm_header_re = re.compile(r'^(?P<indent>[ \t]+)"[^"]+"(?:\s*\|\s*"[^"]+")*\s*=>\s*(?P<rest>.*)$')
+checked_arms = 0
+for cf in capability_files:
+    raw_lines = cf.read_text(encoding="utf-8").splitlines()
+    match_idx = next(
+        (i for i, l in enumerate(raw_lines) if l.strip() == "match method {"),
+        None,
+    )
+    if match_idx is None:
+        raise SystemExit(f"ARCH_GUARD_FAIL: missing 'match method {{' in {cf.relative_to(srv)}")
+    match_indent = len(raw_lines[match_idx]) - len(raw_lines[match_idx].lstrip())
+    arm_indent = " " * (match_indent + 4)
+    i = match_idx + 1
+    while i < len(raw_lines):
+        line = raw_lines[i]
+        if line == (" " * match_indent) + "}":
+            break
+        if line.startswith(arm_indent) and not line.startswith(arm_indent + " "):
+            m = arm_header_re.match(line)
+            if m:
+                checked_arms += 1
+                start = i
+                rest = m.group("rest").strip()
+                if rest.endswith("{"):
+                    end_marker = f"{arm_indent}}}"
+                    j = i + 1
+                    while j < len(raw_lines) and raw_lines[j] != end_marker:
+                        j += 1
+                    arm_lines = [l for l in raw_lines[start:j] if l.strip()]
+                    i = j + 1
+                else:
+                    j = i + 1
+                    while j < len(raw_lines) and not raw_lines[j - 1].rstrip().endswith(","):
+                        j += 1
+                    arm_lines = [l for l in raw_lines[start:j] if l.strip()]
+                    i = j
+                if len(arm_lines) > 18:
+                    header_preview = raw_lines[start].strip()
+                    raise SystemExit(
+                        f"ARCH_GUARD_FAIL: {cf.relative_to(srv)} RPC arm `{header_preview}` has {len(arm_lines)} lines (limit 18)"
+                    )
+                continue
+        i += 1
+if checked_arms < 60:
+    raise SystemExit(f"ARCH_GUARD_FAIL: expected at least 60 RPC arms across capability modules, found {checked_arms}")
+
+# Offloaded store modules must not re-introduce direct rusqlite usage
+for pure_store_rel in ("store/events.rs",):
+    pure_store_file = srv / pure_store_rel
+    if "rusqlite" in pure_store_file.read_text(encoding="utf-8"):
         raise SystemExit(
-            f"ARCH_GUARD_FAIL: {arm_file.relative_to(srv)} thin RPC arm '{arm}' grew to {len(lines)} lines (limit 18)"
+            f"ARCH_GUARD_FAIL: {pure_store_rel} must not reference rusqlite directly (SQL offloaded to workstation-infrastructure)"
         )
 
 store_mod = srv / "store/mod.rs"
@@ -375,7 +385,7 @@ if "merge3_specs_with_resolutions" not in core_reducer or "sent_local_rev" not i
     raise SystemExit("ARCH_GUARD_FAIL: workstation-desktop-core reducer must perform merge3 and sent_local_rev checks")
 
 print(
-    f"  OK: {4 + len(thin_rpc_arms)} thin RPC arms, zero rusqlite in server/, workstation_infrastructure isolated, "
+    f"  OK: {checked_arms} thin RPC arms (<=18 lines), zero rusqlite in server/ & store/events.rs, workstation_infrastructure isolated, "
     "zero literal task_done, DomainError downcast, retryable=false default, Reducer save/apply/merge wiring"
 )
 PY
