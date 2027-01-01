@@ -1031,6 +1031,7 @@ async fn storage_anti_bloat_keyset_pagination_and_sweep() {
             mobile: None,
             workflow_spec: None,
             template_id: None,
+            mcp_servers: vec![],
             template_version: None,
             workflow_layout: None,
         };
@@ -1256,6 +1257,7 @@ fn spawn_fake_omp_fixture(
         env_extra: std::collections::HashMap::new(),
         allow_custom_binary: true,
         server_default_omp: None,
+        mcp_servers: vec![],
     };
     (tmp, spec, home)
 }

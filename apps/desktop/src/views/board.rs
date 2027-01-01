@@ -458,10 +458,7 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                 .child(
                     text(move || {
                         let m = item.get();
-                        k::sh(format!(
-                            "#{}/{} · ${:.3}",
-                            m.attempt, m.max_attempts, m.spent_usd
-                        ))
+                        k::sh(format_board_task_meta(&m))
                     })
                     .text_size(px(10.8))
                     .text_color(t::text_muted())
@@ -469,4 +466,35 @@ fn board_task_row(st: Store, item: ReadSignal<TaskSummary>) -> nsh_base::ButtonE
                 )
                 .child(k::status_pill_dynamic(move || item.get().status)),
         )
+}
+
+pub(crate) fn format_board_task_meta(m: &TaskSummary) -> String {
+    let spend = workstation_desktop_core::format_spend_compact(m.spent_usd, m.cost_known, 3);
+    format!("#{}/{} · {}", m.attempt, m.max_attempts, spend)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn board_task_meta_formats_known_and_unknown_cost() {
+        let known = TaskSummary {
+            attempt: 2,
+            max_attempts: 4,
+            spent_usd: 0.125,
+            cost_known: true,
+            ..Default::default()
+        };
+        assert_eq!(format_board_task_meta(&known), "#2/4 · $0.125");
+
+        let unknown = TaskSummary {
+            attempt: 1,
+            max_attempts: 3,
+            spent_usd: 0.0,
+            cost_known: false,
+            ..Default::default()
+        };
+        assert_eq!(format_board_task_meta(&unknown), "#1/3 · —");
+    }
 }

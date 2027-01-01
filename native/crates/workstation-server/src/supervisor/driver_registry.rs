@@ -248,10 +248,36 @@ impl AgentDriverRegistry {
 }
 
 impl Supervisor {
+    #[cfg(test)]
     pub(super) async fn ensure_driver(
         &self,
         task: &TaskRecord,
         rt: &TaskRuntime,
+    ) -> RpcResult<DriverHandle> {
+        self.ensure_driver_with_mcp(task, rt, Vec::new()).await
+    }
+
+    pub(super) async fn resolve_mcp_servers_for_task(
+        &self,
+        store: &crate::store::Store,
+        task: &TaskRecord,
+    ) -> Vec<Value> {
+        let allow_custom = self.is_local_trusted(&task.id);
+        let registry = store.list_mcp_servers_raw().await;
+        let overrides = store.get_task_mcp_servers(&task.id).await;
+        crate::mcp::resolve_acp_mcp_servers(
+            &registry,
+            &overrides,
+            &task.effective_cwd,
+            allow_custom,
+        )
+    }
+
+    pub(super) async fn ensure_driver_with_mcp(
+        &self,
+        task: &TaskRecord,
+        rt: &TaskRuntime,
+        mcp_servers: Vec<Value>,
     ) -> RpcResult<DriverHandle> {
         let mut slot = rt.driver.lock().await;
         if slot.is_some() {
@@ -304,6 +330,7 @@ impl Supervisor {
             env_extra,
             allow_custom_binary: allow_custom,
             server_default_omp: self.default_omp_bin.clone(),
+            mcp_servers,
         };
         driver.spawn(&spec, &self.home).await
     }
