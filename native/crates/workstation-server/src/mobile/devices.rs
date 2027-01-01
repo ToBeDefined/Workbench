@@ -141,10 +141,6 @@ pub(super) fn parse_android_screen_size_output(out: &str) -> (f64, f64) {
     (1080.0, 2400.0)
 }
 
-pub async fn list_ios_simulators(tools: &MobileToolBins) -> Vec<Value> {
-    list_ios_simulators_with(tools, &MobileContext::system()).await
-}
-
 pub(super) async fn list_ios_simulators_with(
     tools: &MobileToolBins,
     ctx: &MobileContext,
@@ -160,10 +156,6 @@ pub(super) async fn list_ios_simulators_with(
         return Vec::new();
     }
     parse_ios_simulators_json(&out)
-}
-
-pub async fn list_android_targets(tools: &MobileToolBins) -> Vec<Value> {
-    list_android_targets_with(tools, &MobileContext::system()).await
 }
 
 pub(super) async fn list_android_targets_with(

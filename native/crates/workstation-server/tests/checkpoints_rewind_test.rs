@@ -1,4 +1,6 @@
-use ed25519_dalek::{Signer, SigningKey};
+mod common;
+
+use ed25519_dalek::SigningKey;
 use futures::SinkExt;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -281,46 +283,6 @@ fn write_verify_sh(dir: &Path) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-}
-
-fn make_dpop_jwt(sk: &SigningKey, jwk: &Value, method: &str, htu: &str, jti: &str) -> String {
-    use base64::Engine;
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let hdr =
-        serde_json::to_string(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
-    let pay = serde_json::to_string(&json!({
-        "htm": method,
-        "htu": htu,
-        "iat": now_ms() / 1000,
-        "jti": jti
-    }))
-    .unwrap();
-    let signing = format!(
-        "{}.{}",
-        b64.encode(hdr.as_bytes()),
-        b64.encode(pay.as_bytes())
-    );
-    let sig = sk.sign(signing.as_bytes());
-    format!("{}.{}", signing, b64.encode(sig.to_bytes()))
-}
-
-async fn recv_text(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> String {
-    use futures::StreamExt;
-    for _ in 0..20 {
-        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
-        if let Ok(Some(Ok(m))) = res {
-            if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
-                return t.to_string();
-            }
-        } else {
-            return String::new();
-        }
-    }
-    String::new()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -650,14 +612,14 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         let expected_htu = format!("http://{}/", addr);
-        let proof = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_cp_1");
+        let proof = common::make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_cp_1");
         ws.send(WsMsg::Text(
             json!({ "id": "l1", "method": "auth.login", "params": { "token": t_read_only, "dpop": proof, "htu": expected_htu } })
                 .to_string().into(),
         ))
         .await
         .unwrap();
-        let _ = recv_text(&mut ws).await;
+        let _ = common::recv_text(&mut ws).await;
 
         ws.send(WsMsg::Text(
             json!({ "id": "c1", "method": "task.checkpoints", "params": { "taskId": tid_a } })
@@ -666,7 +628,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         ))
         .await
         .unwrap();
-        let r1 = recv_text(&mut ws).await;
+        let r1 = common::recv_text(&mut ws).await;
         assert!(
             r1.contains("POLICY_DENIED"),
             "task.checkpoints must require local:read, got: {}",
@@ -679,7 +641,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         ))
         .await
         .unwrap();
-        let r2 = recv_text(&mut ws).await;
+        let r2 = common::recv_text(&mut ws).await;
         assert!(
             r2.contains("POLICY_DENIED"),
             "task.rewind must require task:submit, got: {}",
@@ -703,14 +665,14 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
     {
         let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
         let expected_htu = format!("http://{}/", addr);
-        let proof = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_cp_2");
+        let proof = common::make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_cp_2");
         ws.send(WsMsg::Text(
             json!({ "id": "l2", "method": "auth.login", "params": { "token": t_local_read, "dpop": proof, "htu": expected_htu } })
                 .to_string().into(),
         ))
         .await
         .unwrap();
-        let _ = recv_text(&mut ws).await;
+        let _ = common::recv_text(&mut ws).await;
 
         ws.send(WsMsg::Text(
             json!({ "id": "c2", "method": "task.checkpoints", "params": { "taskId": tid_a } })
@@ -719,7 +681,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         ))
         .await
         .unwrap();
-        let r1 = recv_text(&mut ws).await;
+        let r1 = common::recv_text(&mut ws).await;
         assert!(
             r1.contains("\"checkpoints\""),
             "local:read must allow task.checkpoints, got: {}",
@@ -732,7 +694,7 @@ async fn rewind_guardrails_cross_task_non_git_and_scopes() {
         ))
         .await
         .unwrap();
-        let r2 = recv_text(&mut ws).await;
+        let r2 = common::recv_text(&mut ws).await;
         assert!(
             r2.contains("POLICY_DENIED"),
             "local:read without task:submit must deny task.rewind, got: {}",

@@ -303,8 +303,11 @@ function M.create(ctx)
 		end
 		local paneKey = resolvePaneKey(state, inst)
 		local fetchState = getFetchState(paneKey)
+		if fetchState.inFlight then
+			return
+		end
 		local now = ctx.nowFn()
-		if not force and (fetchState.inFlight or (now - fetchState.lastFetchAt < 1500)) then
+		if not force and (now - fetchState.lastFetchAt < 1500) then
 			return
 		end
 		fetchState.lastFetchAt = now

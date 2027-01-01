@@ -1,0 +1,127 @@
+/* Shared offline accessibility kit for Workstation v2 HTML design prototypes.
+ * Satisfies WCAG 2.2 SC 2.4.1 (Bypass Blocks) and SC 2.4.7 (Focus Visible, G149/C40).
+ */
+
+:root {
+  --a11y-focus-ring: #38BDF8;
+  --a11y-focus-halo: #0B0F15;
+  --a11y-skip-bg: #0B0F15;
+  --a11y-skip-fg: #FFFFFF;
+}
+
+/* Light-theme halo overrides across all 3 light presets (porcelain, ivory, frost) */
+[data-theme="light"],
+[data-theme="porcelain"],
+[data-theme="ivory"],
+[data-theme="frost"],
+.theme-light,
+.theme-porcelain,
+.theme-ivory,
+.theme-frost {
+  --a11y-focus-ring: #0369A1;
+  --a11y-focus-halo: #FFFFFF;
+  --a11y-skip-bg: #0F172A;
+  --a11y-skip-fg: #FFFFFF;
+}
+
+/* Visually hidden helper for screen-reader-only headings/labels */
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* Skip-to-main-content link (WCAG 2.2 SC 2.4.1) */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100000;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--a11y-skip-bg);
+  color: var(--a11y-skip-fg);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  border: 2px solid var(--a11y-focus-ring);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+  transform: translateY(-200%);
+  transition: transform 0.12s ease;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--a11y-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Semantic button reset so converted <div>/<button> controls preserve pixel layout */
+.a11y-btn-reset {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+/* High-contrast two-color focus indicator (WCAG 2.2 SC 2.4.7, G149, C40) */
+:where(
+  a,
+  button,
+  input,
+  textarea,
+  select,
+  summary,
+  [tabindex]:not([tabindex="-1"]),
+  [role="button"],
+  [role="tab"],
+  .layer-card,
+  .palette-item,
+  .tpl-item,
+  .st-node,
+  tr.clickable
+):focus-visible {
+  outline: 2px solid var(--a11y-focus-ring) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 4px var(--a11y-focus-halo) !important;
+}
+
+/* Explicitly override `outline: none` on .term-input in workstation-v2 prototypes */
+.term-input:focus-visible,
+.term-input:focus {
+  outline: 2px solid #38BDF8 !important;
+  outline-offset: 2px !important;
+  border-radius: 4px;
+  box-shadow: 0 0 0 4px #0E131A !important;
+}
+
+/* Focus indicator for interactive SVG controls (edges, MVI nodes, crate nodes) */
+svg :where(path.hit, .mvi-node, [data-crate-click], [role="button"]):focus-visible {
+  outline: 2px solid var(--a11y-focus-ring) !important;
+  outline-offset: 2px !important;
+}
+
+svg path.hit:focus-visible {
+  stroke: var(--a11y-focus-ring) !important;
+  stroke-opacity: 0.75;
+}
+
+/* Main landmark target should not show an intrusive ring when skipped programmatically */
+main[tabindex="-1"]:focus:not(:focus-visible) {
+  outline: none;
+}

@@ -18,41 +18,6 @@ end)
 
 local M = {}
 
-local function nativeTokenForFile(fileOrPath, index)
-	local pathStr = ""
-	if type(fileOrPath) == "table" then
-		pathStr = tostring(fileOrPath.nativeTokenPath or fileOrPath.newPath or fileOrPath.path or fileOrPath.oldPath or "")
-	else
-		pathStr = tostring(fileOrPath or "")
-	end
-	local sanitized = string.gsub(pathStr, "[^A-Za-z0-9_.-]", "_")
-	if #sanitized > 96 then
-		sanitized = string.sub(sanitized, 1, 96)
-	end
-	return "mr-native-" .. tostring(index or 1) .. "-" .. sanitized
-end
-
-local function resolveNativeToken(file, index, model)
-	if type(file) == "table" then
-		if type(file.nativeToken) == "string" and file.nativeToken ~= "" then
-			return file.nativeToken
-		end
-		if type(file.nativeLeafToken) == "string" and file.nativeLeafToken ~= "" then
-			return file.nativeLeafToken
-		end
-	end
-	if type(model) == "table" and type(model.nativeLeafTokens) == "table" and type(file) == "table" then
-		local p = file.newPath or file.path or file.oldPath
-		if p ~= nil and type(model.nativeLeafTokens[p]) == "string" then
-			return model.nativeLeafTokens[p]
-		end
-	end
-	return nativeTokenForFile(file, index)
-end
-
-M.nativeTokenForFile = nativeTokenForFile
-M.resolveNativeToken = resolveNativeToken
-
 local function elText(ui, key, parent, tag, text, classes)
 	ui.el(key, parent, tag)
 	if classes ~= nil then
@@ -248,6 +213,11 @@ function M.renderMrTab(ui, model, deps)
 		}
 	end
 
+	local mrModel = type(deps) == "table" and deps.mrModel or nil
+	if type(mrModel) ~= "table" or type(mrModel.resolveNativeToken) ~= "function" then
+		error("views-mr.renderMrTab requires deps.mrModel.resolveNativeToken", 2)
+	end
+
 	if type(m.mrError) == "string" and m.mrError ~= "" then
 		local isConfigErr = type(m.mrConfig) == "table" and m.mrConfig.hasToken == false
 		local errClass = isConfigErr and "workstation-alert workstation-alert-warn" or "workstation-alert workstation-alert-bad"
@@ -382,7 +352,7 @@ function M.renderMrTab(ui, model, deps)
 		end
 		if type(f) == "table" then
 			local p = tostring(f.newPath or f.path or f.oldPath or "")
-			local token = resolveNativeToken(f, i, m)
+			local token = mrModel.resolveNativeToken(f, i, m)
 			tokensByFile[p] = token
 			local fKey = "mr-file:" .. tostring(i) .. ":" .. p
 			local isSel = p == selectedDiffFile

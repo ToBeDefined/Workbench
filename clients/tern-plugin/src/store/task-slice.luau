@@ -76,7 +76,7 @@ function M.create(ctx)
 			return tern.process.run(argv, runOpts, cb)
 		end
 
-	local overviewFetchAtByPane: { [any]: number } = {}
+	local overviewFetchByPane: { [any]: { lastFetchAt: number, inFlight: boolean } } = {}
 	local ledgerFetchAtByPane: { [any]: { [string]: number } } = {}
 
 	local function resolvePaneKey(state, inst): any
@@ -90,50 +90,47 @@ function M.create(ctx)
 		return "__default__"
 	end
 
+	local function getOverviewFetchState(paneKey): { lastFetchAt: number, inFlight: boolean }
+		local entry = overviewFetchByPane[paneKey]
+		if entry == nil then
+			entry = { lastFetchAt = -100000, inFlight = false }
+			overviewFetchByPane[paneKey] = entry
+		end
+		return entry
+	end
+
 	function slice.clearInstance(inst)
 		if type(inst) ~= "table" then
 			return
 		end
 		if inst.key ~= nil then
-			overviewFetchAtByPane[inst.key] = nil
+			overviewFetchByPane[inst.key] = nil
 			ledgerFetchAtByPane[inst.key] = nil
 		end
 		if inst.state ~= nil then
-			overviewFetchAtByPane[inst.state] = nil
+			overviewFetchByPane[inst.state] = nil
 			ledgerFetchAtByPane[inst.state] = nil
 		end
 	end
 
 	local function fetchTaskActivity(state, taskId, threadId, inst)
-		local function loadThreadEvents(tid)
-			ctx.bridgeRequest("context.events", { threadId = tid, afterSeq = 0, limit = 200 }, function(res, _err)
-				local list = (type(res) == "table" and type(res.events) == "table") and res.events or {}
-				local out = {}
-				local startIdx = math.max(1, #list - 19)
-				for i = startIdx, #list do
-					local ev = list[i]
-					table.insert(out, { id = tostring(i), text = M.summarizeActivityEvent(ev) })
-				end
-				state.taskActivity = { taskId = tostring(taskId), threadId = tostring(tid), events = out }
-				ctx.scheduleStateRender(state, inst)
-			end)
-		end
-
-		if type(threadId) == "string" and threadId ~= "" then
-			loadThreadEvents(threadId)
-			return
-		end
-
-		ctx.bridgeRequest("thread.list", { taskId = tostring(taskId), limit = 5 }, function(res, _err)
-			local threads = (type(res) == "table" and type(res.threads) == "table") and res.threads or {}
-			local first = threads[1]
-			local tid = type(first) == "table" and (first.id or first.threadId) or nil
-			if tid ~= nil and tostring(tid) ~= "" then
-				loadThreadEvents(tostring(tid))
-			else
-				state.taskActivity = { taskId = tostring(taskId), events = {} }
-				ctx.scheduleStateRender(state, inst)
+		local tidStr = tostring(taskId)
+		local knownThreadId = if type(threadId) == "string" and threadId ~= "" then threadId else nil
+		ctx.bridgeRequest("context.events", { taskId = tidStr, tail = true, limit = 20 }, function(res, _err)
+			if tostring(state.selectedTaskId or "") ~= tidStr then
+				return
 			end
+			local list = (type(res) == "table" and type(res.events) == "table") and res.events or {}
+			local out = {}
+			for i, ev in ipairs(list) do
+				table.insert(out, { id = tostring(i), text = M.summarizeActivityEvent(ev) })
+			end
+			local act: { [string]: any } = { taskId = tidStr, events = out }
+			if knownThreadId ~= nil then
+				act.threadId = knownThreadId
+			end
+			state.taskActivity = act
+			ctx.scheduleStateRender(state, inst)
 		end)
 	end
 
@@ -186,15 +183,23 @@ function M.create(ctx)
 	end
 
 	function slice.refreshOverviewAggregate(state, inst, force)
-		local paneKey = resolvePaneKey(state, inst)
-		local now = ctx.nowFn()
-		local lastOverviewFetchAt = overviewFetchAtByPane[paneKey] or -100000
-		if not force and now - lastOverviewFetchAt < 1500 then
+		if store.closed then
 			return
 		end
-		overviewFetchAtByPane[paneKey] = now
+		local paneKey = resolvePaneKey(state, inst)
+		local fetchState = getOverviewFetchState(paneKey)
+		if fetchState.inFlight then
+			return
+		end
+		local now = ctx.nowFn()
+		if not force and now - fetchState.lastFetchAt < 1500 then
+			return
+		end
+		fetchState.lastFetchAt = now
+		fetchState.inFlight = true
 		ctx.bridgeRequest("workstation.overview", { limit = 100 }, function(res, _err)
-			if type(res) ~= "table" then
+			fetchState.inFlight = false
+			if store.closed or type(res) ~= "table" then
 				return
 			end
 			if type(res.attention) == "table" and type(res.attention.items) == "table" then

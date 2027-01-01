@@ -40,6 +40,17 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 
 	local store: any = nil
 	local sharedBridge: any = nil
+	local SUMMARY_CACHE_TTL_MS = 5000
+	local summaryCache: { payload: { [string]: any }, fetchedAt: number }? = nil
+	local summaryInFlight = false
+	local summaryWaiters: { { ev: any, replyState: { done: boolean } } } = {}
+
+	local nowFn = d.now or function(): number
+		if ternApi ~= nil and type(ternApi.now) == "function" then
+			return ternApi.now()
+		end
+		return os.clock() * 1000
+	end
 
 	local function readLocalBridgeConfig(): { [string]: any }?
 		if not isObj(kvApi) or type(kvApi.get) ~= "function" then
@@ -271,72 +282,92 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 		model = function(state: MissionState, _cx: BlockCx): { [string]: any }
 			local tasks = state.tasks or {}
 			local summary = if state.loading then "Loading Mission Control…" elseif state.offline then "Offline · showing cached state" else ("Mission Control · " .. tostring(#tasks) .. " tasks")
-			local mrFields = buildMrModelFields(state)
-			return {
-				projects = mrFields.projects,
-				selectedProjectId = mrFields.selectedProjectId,
-				mrConfig = mrFields.mrConfig,
-				mrError = mrFields.mrError,
-				mrLoading = mrFields.mrLoading,
-				mrWebUrl = mrFields.mrWebUrl,
-				mrs = mrFields.mrs,
-				mr = mrFields.mr,
-				files = mrFields.files,
-				ciJobs = mrFields.ciJobs,
-				pipelines = mrFields.pipelines,
-				discussions = mrFields.discussions,
-				findings = mrFields.findings,
-				selectedMrIid = mrFields.selectedMrIid,
-				selectedDiffFile = mrFields.selectedDiffFile,
-				ciExpanded = mrFields.ciExpanded,
-				findingActionMenuFor = mrFields.findingActionMenuFor,
-				mrNotice = mrFields.mrNotice,
-				mrBaseSha = mrFields.mrBaseSha,
-				mrHeadSha = mrFields.mrHeadSha,
-				activeTab = state.activeTab or state.selectedTab or "overview",
+			local activeTab = state.activeTab or state.selectedTab or "overview"
+			local baseNativeLeaves: { [string]: any } = {}
+			if type(state.nativeLeaves) == "table" then
+				for k, v in pairs(state.nativeLeaves) do
+					baseNativeLeaves[k] = v
+				end
+			end
+
+			local out: { [string]: any } = {
+				mountKind = "block",
+				activeTab = activeTab,
 				selectedTab = state.selectedTab or state.activeTab or "overview",
 				selectedTaskId = state.selectedTaskId,
 				selectedGateId = state.selectedGateId,
 				lastSeq = tonumber(state.lastSeq) or 0,
 				viewMode = state.viewMode or "default",
 				snapshotVersion = tonumber(state.snapshotVersion) or 0,
-				tasks = tasks,
-				gates = state.gates or {},
-				evidence = state.evidence or {},
-				failures = state.failures or {},
-				plan = state.plan or {},
-				timeline = state.timeline or {},
-				cost = state.cost or {},
-				treeHash = tostring(state.treeHash or ""),
-				treeHashStatus = tostring(state.treeHashStatus or ""),
-				mobile = state.mobile or { ios = {}, android = {} },
-				filter = tostring(state.filter or ""),
+				summary = summary,
+				loading = state.loading == true,
 				offline = state.offline == true,
 				bridgeConnected = state.bridgeConnected == true,
-				pendingGateIds = state.pendingGateIds or {},
-				gateNotes = state.gateNotes or {},
-				loading = state.loading == true,
 				lastError = state.lastError,
 				capabilities = state.capabilities or {},
-				availableDrivers = state.availableDrivers or {},
 				capabilitiesLoaded = state.capabilitiesLoaded == true,
 				capabilityManifest = state.capabilityManifest,
 				capabilitiesError = state.capabilitiesError,
-				summary = summary,
-				launchForm = state.launchForm or { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" },
-				launchResult = state.launchResult,
-				launchBusy = state.launchBusy == true,
-				taskActivity = state.taskActivity,
-				missionLedger = state.missionLedger,
+				availableDrivers = state.availableDrivers or {},
+				tasks = tasks,
+				gates = state.gates or {},
 				attentionItems = state.attentionItems or {},
-				overviewMissions = state.overviewMissions or {},
-				resourcesData = state.resourcesData,
-				steerDraft = state.steerDraft or "",
-				steerMode = state.steerMode or "auto",
-				steerNotice = state.steerNotice,
-				mountKind = "block",
-				nativeLeaves = mrFields.nativeLeaves,
+				nativeLeaves = baseNativeLeaves,
 			}
+
+			if activeTab == "mr" then
+				local mrFields = buildMrModelFields(state)
+				out.projects = mrFields.projects
+				out.selectedProjectId = mrFields.selectedProjectId
+				out.mrConfig = mrFields.mrConfig
+				out.mrError = mrFields.mrError
+				out.mrLoading = mrFields.mrLoading
+				out.mrWebUrl = mrFields.mrWebUrl
+				out.mrs = mrFields.mrs
+				out.mr = mrFields.mr
+				out.files = mrFields.files
+				out.ciJobs = mrFields.ciJobs
+				out.pipelines = mrFields.pipelines
+				out.discussions = mrFields.discussions
+				out.findings = mrFields.findings
+				out.selectedMrIid = mrFields.selectedMrIid
+				out.selectedDiffFile = mrFields.selectedDiffFile
+				out.ciExpanded = mrFields.ciExpanded
+				out.findingActionMenuFor = mrFields.findingActionMenuFor
+				out.mrNotice = mrFields.mrNotice
+				out.mrBaseSha = mrFields.mrBaseSha
+				out.mrHeadSha = mrFields.mrHeadSha
+				out.nativeLeaves = mrFields.nativeLeaves
+			elseif activeTab == "overview" then
+				out.filter = tostring(state.filter or "")
+				out.overviewMissions = state.overviewMissions or {}
+			elseif activeTab == "launch" then
+				out.launchForm = state.launchForm or { goal = "", cwd = "", mode = "workflow", driverKind = "omp-rpc", isolationMode = "auto", autonomyProfile = "A2" }
+				out.launchResult = state.launchResult
+				out.launchBusy = state.launchBusy == true
+			elseif activeTab == "detail" then
+				out.taskActivity = state.taskActivity
+				out.missionLedger = state.missionLedger
+				out.plan = state.plan or {}
+				out.timeline = state.timeline or {}
+				out.cost = state.cost or {}
+				out.treeHash = tostring(state.treeHash or "")
+				out.treeHashStatus = tostring(state.treeHashStatus or "")
+				out.steerDraft = state.steerDraft or ""
+				out.steerMode = state.steerMode or "auto"
+				out.steerNotice = state.steerNotice
+			elseif activeTab == "gates" then
+				out.pendingGateIds = state.pendingGateIds or {}
+				out.gateNotes = state.gateNotes or {}
+			elseif activeTab == "evidence" then
+				out.evidence = state.evidence or {}
+				out.failures = state.failures or {}
+				out.mobile = state.mobile or { ios = {}, android = {} }
+			elseif activeTab == "pool" then
+				out.resourcesData = state.resourcesData
+			end
+
+			return out
 		end,
 
 		event = function(state: MissionState, ev: UiEvent, cx: BlockCx)
@@ -399,6 +430,7 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 					sharedBridge:stop()
 				end)
 				sharedBridge = nil
+				summaryCache = nil
 				store:setBridgeConnected(false)
 			end
 		end,
@@ -493,39 +525,93 @@ function M.create(deps: { [string]: any }?): { [string]: any }
 		end
 
 		if op == "workstation.mission_summary" then
-			local replyState = { done = false }
-			local tasksOut: { [string]: any } = {}
-			local gatesOut: { [string]: any } = {}
-			local lastErrOut: string? = nil
-			local remaining = 2
-			local function finishOne()
-				remaining -= 1
-				if remaining == 0 then
-					local connected = sharedBridge ~= nil and sharedBridge:isConnected()
-					safeReplyOnce(ev, replyState, {
-						tasks = tasksOut,
-						gates = gatesOut,
-						bridgeConnected = connected,
-						offline = not connected,
-						lastError = lastErrOut,
-					})
+			local connectedNow = sharedBridge ~= nil and type(sharedBridge.isConnected) == "function" and sharedBridge:isConnected() == true
+			if store ~= nil and not store.closed and store.bridgeConnected == true and connectedNow then
+				for _, inst in pairs(store.instances) do
+					if not inst.closed and type(inst.state) == "table" and next(inst.channels) ~= nil and inst.state.loading ~= true then
+						safeReplyOnce(ev, { done = false }, {
+							tasks = inst.state.tasks or {},
+							gates = inst.state.gates or {},
+							bridgeConnected = true,
+							offline = false,
+							lastError = inst.state.lastError,
+						})
+						return nil
+					end
 				end
 			end
+
+			local now = nowFn()
+			if summaryCache ~= nil and (now - summaryCache.fetchedAt) < SUMMARY_CACHE_TTL_MS and summaryCache.payload.bridgeConnected == connectedNow then
+				safeReplyOnce(ev, { done = false }, summaryCache.payload)
+				return nil
+			end
+
+			table.insert(summaryWaiters, { ev = ev, replyState = { done = false } })
+			if summaryInFlight then
+				return nil
+			end
+			summaryInFlight = true
+
+			local function flushSummary(payload: { [string]: any }, shouldCache: boolean)
+				summaryInFlight = false
+				if shouldCache then
+					summaryCache = { payload = payload, fetchedAt = nowFn() }
+				end
+				local waiters = summaryWaiters
+				summaryWaiters = {}
+				for _, w in ipairs(waiters) do
+					safeReplyOnce(w.ev, w.replyState, payload)
+				end
+			end
+
 			requestBridgeRpc("task.list", { limit = 50 }, function(res: any, err: any)
-				if type(res) == "table" and type(res.tasks) == "table" then
-					tasksOut = res.tasks
-				elseif err ~= nil and lastErrOut == nil then
+				local connected = sharedBridge ~= nil and type(sharedBridge.isConnected) == "function" and sharedBridge:isConnected() == true
+				local tasksOut: { [string]: any } = {}
+				local lastErrOut: string? = nil
+				if type(res) == "table" then
+					if type(res.tasks) == "table" then
+						tasksOut = res.tasks
+					end
+					if type(res.gates) == "table" then
+						flushSummary({
+							tasks = tasksOut,
+							gates = res.gates,
+							bridgeConnected = connected,
+							offline = not connected,
+							lastError = nil,
+						}, connected)
+						return
+					end
+					requestBridgeRpc("gate.list", { limit = 100 }, function(gRes: any, gErr: any)
+						local gConnected = sharedBridge ~= nil and type(sharedBridge.isConnected) == "function" and sharedBridge:isConnected() == true
+						local gatesOut: { [string]: any } = {}
+						if type(gRes) == "table" and type(gRes.gates) == "table" then
+							gatesOut = gRes.gates
+						elseif gErr ~= nil then
+							lastErrOut = tostring(type(gErr) == "table" and (gErr.message or gErr.code) or gErr)
+						end
+						flushSummary({
+							tasks = tasksOut,
+							gates = gatesOut,
+							bridgeConnected = gConnected,
+							offline = not gConnected,
+							lastError = lastErrOut,
+						}, gConnected and lastErrOut == nil)
+					end)
+					return
+				end
+
+				if err ~= nil then
 					lastErrOut = tostring(type(err) == "table" and (err.message or err.code) or err)
 				end
-				finishOne()
-			end)
-			requestBridgeRpc("gate.list", { limit = 100 }, function(res: any, err: any)
-				if type(res) == "table" and type(res.gates) == "table" then
-					gatesOut = res.gates
-				elseif err ~= nil and lastErrOut == nil then
-					lastErrOut = tostring(type(err) == "table" and (err.message or err.code) or err)
-				end
-				finishOne()
+				flushSummary({
+					tasks = tasksOut,
+					gates = {},
+					bridgeConnected = connected,
+					offline = not connected,
+					lastError = lastErrOut,
+				}, false)
 			end)
 			return nil
 		end

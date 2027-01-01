@@ -216,7 +216,7 @@ function M.create(opts)
 
 			capabilitiesSlice.syncToState(state)
 			store:requestSnapshot(state, nil)
-			capabilitiesSlice.refreshCapabilities(state, existing, true)
+			capabilitiesSlice.refreshCapabilities(state, existing, not store.capabilitiesLoaded)
 			if state.selectedTaskId ~= nil then
 				taskSlice.refreshMissionLedger(state, existing, true)
 			end
@@ -237,6 +237,14 @@ function M.create(opts)
 		end
 		if args[2] ~= nil and args[2] ~= "" then
 			tab = tostring(args[2])
+		end
+
+		local existingOpenInst = nil
+		for _, other in store.instances do
+			if not other.closed then
+				existingOpenInst = other
+				break
+			end
 		end
 
 		local lastSeq = tonumber(state.lastSeq) or tonumber(type(saved) == "table" and saved.lastSeq) or 0
@@ -263,11 +271,27 @@ function M.create(opts)
 		state.bridgeConnected = store.bridgeConnected and state.offline ~= true
 		state.offline = state.bridgeConnected == false
 
+		if existingOpenInst ~= nil and type(existingOpenInst.state) == "table" then
+			if type(state.attentionItems) ~= "table" or #state.attentionItems == 0 then
+				if type(existingOpenInst.state.attentionItems) == "table" and #existingOpenInst.state.attentionItems > 0 then
+					state.attentionItems = existingOpenInst.state.attentionItems
+				end
+			end
+			if type(state.overviewMissions) ~= "table" or #state.overviewMissions == 0 then
+				if type(existingOpenInst.state.overviewMissions) == "table" and #existingOpenInst.state.overviewMissions > 0 then
+					state.overviewMissions = existingOpenInst.state.overviewMissions
+				end
+			end
+		end
+
+		local forceCaps = (existingOpenInst == nil) and (store.capabilitiesLoaded ~= true)
+		local forceOverview = existingOpenInst == nil
+
 		capabilitiesSlice.syncToState(state)
 		channelSlice.initScopeChannels(inst, state, saved)
 		store:requestSnapshot(state, nil)
-		capabilitiesSlice.refreshCapabilities(state, inst, true)
-		taskSlice.refreshOverviewAggregate(state, inst, true)
+		capabilitiesSlice.refreshCapabilities(state, existingOpenInst or inst, forceCaps)
+		taskSlice.refreshOverviewAggregate(state, existingOpenInst or inst, forceOverview)
 		if state.selectedTaskId ~= nil then
 			taskSlice.refreshMissionLedger(state, inst, true)
 		end

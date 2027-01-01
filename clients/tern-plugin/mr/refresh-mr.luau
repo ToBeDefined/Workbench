@@ -36,10 +36,9 @@ local function applyMrDetailResult(md: any, mrRes: any, iidNum: number)
 	md.mrs = list
 end
 
-local function applyMrDiffResult(md: any, mp: any, diffRes: any, buildDiffLeafText: (any) -> string)
+local function applyMrDiffResult(md: any, mp: any, diffRes: any, ensureSelectedDiffLeaf: ((any, any) -> (string?, any))?)
 	local filesIn = type(diffRes.files) == "table" and diffRes.files or {}
 	local filesOut = {}
-	local leaves = {}
 	for i, f in ipairs(filesIn) do
 		if type(f) == "table" then
 			local copy = {}
@@ -51,12 +50,11 @@ local function applyMrDiffResult(md: any, mp: any, diffRes: any, buildDiffLeafTe
 			end
 			local tok = type(f.nativeToken) == "string" and f.nativeToken or mrModel.nativeTokenForFile(copy, i)
 			copy.nativeToken = tok
-			leaves[tok] = { kind = "diff", text = buildDiffLeafText(copy), lang = "diff" }
 			table.insert(filesOut, copy)
 		end
 	end
 	md.files = filesOut
-	md.nativeLeaves = leaves
+	md.nativeLeaves = {}
 	if diffRes.baseSha ~= nil then
 		md.baseSha = diffRes.baseSha
 	end
@@ -66,6 +64,9 @@ local function applyMrDiffResult(md: any, mp: any, diffRes: any, buildDiffLeafTe
 	if (mp.selectedDiffFile == nil or mp.selectedDiffFile == "") and type(filesOut[1]) == "table" then
 		mp.selectedDiffFile = filesOut[1].newPath or filesOut[1].path
 		mp.selectedFile = mp.selectedDiffFile
+	end
+	if type(ensureSelectedDiffLeaf) == "function" then
+		ensureSelectedDiffLeaf(md, mp)
 	end
 end
 
@@ -94,7 +95,7 @@ end
 function M.create(ops: { [string]: any }): { [string]: any }
 	local requestMrCore = ops.requestMrCore
 	local formatMrRpcError = ops.formatMrRpcError
-	local buildDiffLeafText = ops.buildDiffLeafText
+	local ensureSelectedDiffLeaf = ops.ensureSelectedDiffLeaf
 	local scheduleRender = ops.scheduleRender
 	local readSavedProjectId = ops.readSavedProjectId
 	local saveProjectId = ops.saveProjectId
@@ -189,7 +190,7 @@ function M.create(ops: { [string]: any }): { [string]: any }
 			if not isCurrentGen(state, gen) then
 				return
 			end
-			applyMrDiffResult(md, mp, diffRes, buildDiffLeafText)
+			applyMrDiffResult(md, mp, diffRes, ensureSelectedDiffLeaf)
 			finishOne()
 		end, function(err: any)
 			if not isCurrentGen(state, gen) then
@@ -539,7 +540,7 @@ function M.create(ops: { [string]: any }): { [string]: any }
 						if not isCurrentGen(state, gen) then
 							return
 						end
-						applyMrDiffResult(md, mp, diffRes, buildDiffLeafText)
+						applyMrDiffResult(md, mp, diffRes, ensureSelectedDiffLeaf)
 						detailPending -= 1
 						updateLoadingAndRender()
 					end, function(err: any)
