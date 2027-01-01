@@ -71,3 +71,53 @@ pub fn read_to_string_capped(path: &Path, max_bytes: u64) -> io::Result<String> 
     f.take(max_bytes).read_to_end(&mut out)?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::Write;
+
+    #[test]
+    fn handle_and_streaming_file_io_cover_text_file_tail_and_errors() {
+        let missing = handle(&json!({}));
+        assert!(missing.get("error").is_some());
+
+        let text_out = handle(&json!({
+            "text": "info: boot\nerror[E0425]: cannot find value `x`\n",
+        }));
+        assert!(text_out.get("error").is_none());
+        assert!(text_out["totalLines"].as_u64().unwrap_or(0) >= 2);
+
+        let tmp_path = std::env::temp_dir().join(format!(
+            "workstation-log-digest-io-{}.log",
+            std::process::id()
+        ));
+        {
+            let mut f = File::create(&tmp_path).expect("create temp log");
+            writeln!(f, "prefix line 1").unwrap();
+            writeln!(f, "prefix line 2").unwrap();
+            writeln!(f, "error: final failure marker").unwrap();
+        }
+
+        let (file_out, _ms) = handle_with_timing(&json!({
+            "filePath": tmp_path.to_string_lossy(),
+            "maxBytes": 40,
+        }));
+        assert!(file_out.get("error").is_none());
+
+        let full_res = digest_file_streaming(&tmp_path, None, DigestLimits::default())
+            .expect("full streaming digest");
+        assert!(full_res.total_lines >= 3);
+
+        let capped = read_to_string_capped(&tmp_path, 6).expect("capped read");
+        assert_eq!(capped, "prefix");
+
+        let _ = std::fs::remove_file(&tmp_path);
+
+        let missing_file = handle(&json!({
+            "file_path": tmp_path.to_string_lossy(),
+        }));
+        assert!(missing_file.get("error").is_some());
+    }
+}

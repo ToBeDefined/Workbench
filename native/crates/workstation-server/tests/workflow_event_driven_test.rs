@@ -351,8 +351,18 @@ async fn bench_5_stage_transition_latency_and_idle_8_node_qps() {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    // Give child drivers a moment to settle into SLEEP 30
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Give child drivers a moment to finish initial startup reads and settle into SLEEP 30.
+    // Under instrumented coverage builds (cargo-llvm-cov), spawning 8 child mock agents can
+    // occasionally exceed 500ms; wait up to 5s for a quiet 500ms window before measuring
+    // steady-state idle QPS (any real polling loop regression will still fail the 5s window).
+    let settle_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        env.state().store.db.reset_read_count();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if env.state().store.db.read_count() == 0 || Instant::now() >= settle_deadline {
+            break;
+        }
+    }
 
     env.state().store.db.reset_read_count();
     workstation_server::workflow::reset_wakeup_stats();
