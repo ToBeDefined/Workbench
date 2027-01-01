@@ -10,6 +10,7 @@ pub(super) static GITOPS_CAPABILITY: GitopsCapability = GitopsCapability;
 
 const METHODS: &[&str] = &[
     "repo.diff",
+    "repo.diffFile",
     "repo.branchInfo",
     "repo.stage",
     "repo.unstage",
@@ -68,6 +69,16 @@ impl RpcCapabilityModule for GitopsCapability {
                         .app_runtime
                         .gitops
                         .repo_diff(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "repo.diffFile" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .repo_diff_file(params, &actor)
                         .await
                         .map_err(RpcError::from)
                 }
@@ -396,5 +407,27 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(denied.code, "POLICY_DENIED");
+
+        // repo.diffFile enforces repo:read scope.
+        let denied_diff_file = GITOPS_CAPABILITY
+            .dispatch(
+                &denied_ctx,
+                "repo.diffFile",
+                json!({ "cwd": ".", "path": "a.rs" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(denied_diff_file.code, "POLICY_DENIED");
+
+        // repo.diff rejects unrecognized mode values.
+        let bad_mode = GITOPS_CAPABILITY
+            .dispatch(
+                &local_ctx,
+                "repo.diff",
+                json!({ "cwd": ".", "mode": "invalid_mode" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_mode.code, "INVALID_INPUT");
     }
 }

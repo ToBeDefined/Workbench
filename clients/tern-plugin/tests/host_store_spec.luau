@@ -1167,7 +1167,7 @@ do
 		offline = false,
 	})
 	omniUi.update(omniFake.ui, omniOnModel)
-	eq(omniFake.nodes["omni-conn"].text, "Core 在线 · 自主闭环", "omni header renders online copy when connected")
+	eq(omniFake.nodes["omni-conn"].text, "工作台在线 · 自主闭环", "omni header renders online copy when connected")
 	truthy(omniFake.nodes["omni-submit"].attrs.disabled ~= "true", "omni submit button enabled when online")
 	truthy(string.find(omniFake.nodes["omni-submit"].classes or "", "is-disabled", 1, true) == nil, "omni submit button clears is-disabled when online")
 	eq(omniFake.nodes["omni-submit"].binds.click, true, "omni submit button binds click when online")

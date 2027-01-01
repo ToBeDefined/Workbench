@@ -259,13 +259,14 @@ async fn uow_outbox_broadcasts_after_commit_and_envelope_has_schema_version() {
     assert_eq!(ok_out.result["graphVersion"], json!(2));
 
     // Outbox event is both persisted in DB and broadcast after commit with schemaVersion=1.
-    let ev: EventEnvelope = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let ev: std::sync::Arc<EventEnvelope> =
+        tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(ev.kind, "workflow_graph_mutated");
     assert_eq!(ev.schema_version, 1);
-    let ev_json = serde_json::to_value(&ev).unwrap();
+    let ev_json = serde_json::to_value(ev.as_ref()).unwrap();
     assert_eq!(ev_json["schemaVersion"], json!(1));
 
     let app_err = svc

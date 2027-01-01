@@ -2110,6 +2110,9 @@ impl GitOpsPort for ServerGitOpsPort {
         let auth = auth_from_actor(actor);
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
+            let mode =
+                crate::gitops::RepoDiffMode::parse(params.get("mode").and_then(Value::as_str))
+                    .map_err(app_err_from_rpc)?;
             let cwd_str = params
                 .get("cwd")
                 .or_else(|| params.get("repoPath"))
@@ -2131,10 +2134,47 @@ impl GitOpsPort for ServerGitOpsPort {
             let canon_cwd = crate::workspace::resolve_allowed_workspace_root(&state, &auth, &cwd)
                 .await
                 .map_err(app_err_from_rpc)?;
-            let (files, patch, summary) = crate::gitops::repo_diff(&canon_cwd)
+            let selected_path = match params
+                .get("selectedPath")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(raw) => {
+                    let norm = crate::gitops::validate_repo_rel_path(&canon_cwd, raw)
+                        .map_err(app_err_from_rpc)?;
+                    if crate::drivers::has_sensitive_dir_component(std::path::Path::new(&norm)) {
+                        return Err(app_err_from_rpc(
+                            RpcError::forbidden("sensitive path rejected")
+                                .with_reason("sensitive_path"),
+                        ));
+                    }
+                    Some(norm)
+                }
+                None => None,
+            };
+            let (files, patch, summary) =
+                crate::gitops::repo_diff_with_options(&canon_cwd, mode, selected_path.as_deref())
+                    .await
+                    .map_err(app_err_from_rpc)?;
+            Ok(json!({ "files": files, "patch": patch, "summary": summary }))
+        })
+    }
+
+    fn repo_diff_file(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::invalid("path required"))?;
+            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let entry = crate::gitops::repo_diff_file(&canon_cwd, path)
                 .await
                 .map_err(app_err_from_rpc)?;
-            Ok(json!({ "files": files, "patch": patch, "summary": summary }))
+            serde_json::to_value(entry).map_err(|e| AppError::internal(e.to_string()))
         })
     }
 

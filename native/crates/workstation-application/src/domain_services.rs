@@ -876,6 +876,14 @@ impl GitOpsAppService {
         self.port.repo_diff(params, actor).await
     }
 
+    pub async fn repo_diff_file(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.repo_diff_file(params, actor).await
+    }
+
     pub async fn repo_branch_info(
         &self,
         params: Value,

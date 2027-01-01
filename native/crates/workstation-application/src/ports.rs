@@ -430,6 +430,7 @@ pub trait SystemOpsPort: Send + Sync {
 
 pub trait GitOpsPort: Send + Sync {
     fn repo_diff(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn repo_diff_file(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_branch_info(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_commit(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_push(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;

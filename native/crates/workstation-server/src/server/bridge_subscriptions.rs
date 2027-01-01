@@ -2,12 +2,43 @@ use super::security::{event_visibility_flags, event_visible_to_auth};
 use super::transport::{EventSubState, SubSpec};
 use super::{ConnAuth, actor_from_auth, invoke_method, need_scope};
 use crate::AppState;
-use crate::types::{RpcError, RpcResult, new_id};
+use crate::types::{EventEnvelope, RpcError, RpcResult, new_id};
 use parking_lot::Mutex as StdMutex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
+
+pub(super) type SubMap = Arc<StdMutex<HashMap<String, SubSpec>>>;
+pub(super) type SubMembership<'a> = (&'a SubMap, &'a str);
+
+pub(super) fn event_envelope_to_json(ev: &EventEnvelope) -> Value {
+    json!({
+        "seq": ev.seq,
+        "taskSeq": ev.task_seq,
+        "taskId": ev.task_id,
+        "runId": ev.run_id,
+        "type": ev.kind,
+        "kind": ev.kind,
+        "eventType": ev.kind,
+        "ts": ev.ts,
+        "payload": ev.payload
+    })
+}
+
+pub(super) async fn send_cancellable(
+    tx: &mpsc::Sender<Value>,
+    frame: Value,
+    stop_rx: &mut watch::Receiver<bool>,
+) -> bool {
+    if *stop_rx.borrow() {
+        return false;
+    }
+    tokio::select! {
+        _ = crate::wait_for_true(stop_rx) => false,
+        res = tx.send(frame) => res.is_ok(),
+    }
+}
 
 pub(super) struct BridgeSubscriptionCoordinator;
 
@@ -24,8 +55,9 @@ struct EventSubActivation<'a> {
 impl BridgeSubscriptionCoordinator {
     pub(super) async fn handle_bridge_local(
         state: &Arc<AppState>,
-        subs: &Arc<StdMutex<HashMap<String, SubSpec>>>,
+        subs: &SubMap,
         out_tx: &mpsc::Sender<Value>,
+        stop_rx: &mut watch::Receiver<bool>,
         method: &str,
         params: Value,
         auth: &ConnAuth,
@@ -34,7 +66,7 @@ impl BridgeSubscriptionCoordinator {
             "bridge.ping" | "bridge.status" => {
                 Ok(json!({ "ok": true, "connected": true, "subscriptions": subs.lock().len() }))
             }
-            "bridge.subscribe" => Self::subscribe(state, subs, out_tx, params, auth).await,
+            "bridge.subscribe" => Self::subscribe(state, subs, out_tx, stop_rx, params, auth).await,
             "bridge.unsubscribe"
             | "subscription.unsubscribe"
             | "rpc.unsubscribe"
@@ -49,8 +81,9 @@ impl BridgeSubscriptionCoordinator {
 
     async fn subscribe(
         state: &Arc<AppState>,
-        subs: &Arc<StdMutex<HashMap<String, SubSpec>>>,
+        subs: &SubMap,
         out_tx: &mpsc::Sender<Value>,
+        stop_rx: &mut watch::Receiver<bool>,
         params: Value,
         auth: &ConnAuth,
     ) -> RpcResult<Value> {
@@ -132,11 +165,15 @@ impl BridgeSubscriptionCoordinator {
                     "snapshotMethod cannot be a bridge-local method",
                 ));
             }
+            // Invoke with the caller's real identity/scopes; failures are fail-closed (never leak cross-scope snapshots).
             let snap = invoke_method(state, &sm, snap_params, auth).await?;
             let wrapped = json!({ "kind": "snapshot", "afterSeq": after_seq, "snapshot": snap });
-            let _ = out_tx
-                .send(crate::ndjson::notification(&channel, wrapped))
-                .await;
+            let _ = send_cancellable(
+                out_tx,
+                crate::ndjson::notification(&channel, wrapped),
+                stop_rx,
+            )
+            .await;
         }
 
         let (include_gates, include_evidence) = event_visibility_flags(auth);
@@ -158,6 +195,7 @@ impl BridgeSubscriptionCoordinator {
                     include_gates,
                     include_evidence,
                 },
+                stop_rx,
             )
             .await?;
             Ok(
@@ -182,7 +220,7 @@ impl BridgeSubscriptionCoordinator {
         }
     }
 
-    fn unsubscribe(subs: &Arc<StdMutex<HashMap<String, SubSpec>>>, params: &Value) -> Value {
+    fn unsubscribe(subs: &SubMap, params: &Value) -> Value {
         let target = params
             .get("subscriptionId")
             .or_else(|| params.get("channel"))
@@ -205,13 +243,15 @@ impl BridgeSubscriptionCoordinator {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn handle_generic_subscribe(
         state: &Arc<AppState>,
-        subs: &Arc<StdMutex<HashMap<String, SubSpec>>>,
+        subs: &SubMap,
         _req_id: &Value,
         method: &str,
         mut params: Value,
         out_tx: &mpsc::Sender<Value>,
+        stop_rx: &mut watch::Receiver<bool>,
         auth: &ConnAuth,
     ) -> RpcResult<Value> {
         need_scope(auth, "task:read")?;
@@ -252,9 +292,9 @@ impl BridgeSubscriptionCoordinator {
                     .overview(100, json!({}), &actor)
                     .await
                     .map_err(RpcError::from)?;
-                let _ = out_tx
-                    .send(crate::ndjson::notification(&channel, snap))
-                    .await;
+                let _ =
+                    send_cancellable(out_tx, crate::ndjson::notification(&channel, snap), stop_rx)
+                        .await;
             }
             return Ok(json!({ "subscriptionId": sub_id, "subscribed": true, "channel": channel }));
         }
@@ -291,6 +331,7 @@ impl BridgeSubscriptionCoordinator {
                 include_gates,
                 include_evidence,
             },
+            stop_rx,
         )
         .await?;
         Ok(json!({ "subscriptionId": sub_id, "subscribed": true }))
@@ -298,19 +339,25 @@ impl BridgeSubscriptionCoordinator {
 
     async fn activate_event_subscription(
         state: &Arc<AppState>,
-        subs: &Arc<StdMutex<HashMap<String, SubSpec>>>,
+        subs: &SubMap,
         act: EventSubActivation<'_>,
+        stop_rx: &mut watch::Receiver<bool>,
     ) -> RpcResult<()> {
+        // 1) Catch up bulk historical backlog before registering in `subs`.
         Self::replay_events_catchup(
             state,
+            None,
             act.task_filter,
             act.ev_state,
             act.channel,
             act.out_tx,
+            stop_rx,
             act.include_gates,
             act.include_evidence,
         )
         .await?;
+        // 2) Register subscription in buffering mode so the live forwarder captures newly
+        //    broadcast events without advancing `last_seq` past un-replayed DB rows.
         subs.lock().insert(
             act.sub_key.to_string(),
             SubSpec {
@@ -323,19 +370,18 @@ impl BridgeSubscriptionCoordinator {
                 include_evidence: act.include_evidence,
             },
         );
-        let handoff_res = async {
-            Self::replay_events_catchup(
-                state,
-                act.task_filter,
-                act.ev_state,
-                act.channel,
-                act.out_tx,
-                act.include_gates,
-                act.include_evidence,
-            )
-            .await?;
-            Self::drain_pending_and_activate_live(act.ev_state, act.channel, act.out_tx).await
-        }
+        // 3) Replay any events committed between steps 1 and 2, then drain buffered live events and switch to live mode.
+        let handoff_res = Self::run_events_catchup_loop(
+            state,
+            Some((subs, act.sub_key)),
+            act.task_filter,
+            act.ev_state,
+            act.channel,
+            act.out_tx,
+            stop_rx,
+            act.include_gates,
+            act.include_evidence,
+        )
         .await;
         if let Err(e) = handoff_res {
             subs.lock().remove(act.sub_key);
@@ -344,16 +390,74 @@ impl BridgeSubscriptionCoordinator {
         Ok(())
     }
 
-    async fn replay_events_catchup(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn run_events_catchup_loop(
         state: &Arc<AppState>,
+        membership: Option<SubMembership<'_>>,
         task_filter: &Option<String>,
         ev_state: &Arc<StdMutex<EventSubState>>,
         channel: &str,
         out_tx: &mpsc::Sender<Value>,
+        stop_rx: &mut watch::Receiver<bool>,
         include_gates: bool,
         include_evidence: bool,
     ) -> RpcResult<()> {
         loop {
+            if *stop_rx.borrow() {
+                return Err(RpcError::internal("session stopped during catchup"));
+            }
+            if let Some((subs, sub_key)) = membership
+                && !subs.lock().contains_key(sub_key)
+            {
+                return Err(RpcError::internal("subscription removed during catchup"));
+            }
+            {
+                let mut guard = ev_state.lock();
+                guard.needs_catchup = false;
+            }
+            Self::replay_events_catchup(
+                state,
+                membership,
+                task_filter,
+                ev_state,
+                channel,
+                out_tx,
+                stop_rx,
+                include_gates,
+                include_evidence,
+            )
+            .await?;
+            let activated = Self::drain_pending_and_activate_live(
+                membership, ev_state, channel, out_tx, stop_rx,
+            )
+            .await?;
+            if activated {
+                return Ok(());
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn replay_events_catchup(
+        state: &Arc<AppState>,
+        membership: Option<SubMembership<'_>>,
+        task_filter: &Option<String>,
+        ev_state: &Arc<StdMutex<EventSubState>>,
+        channel: &str,
+        out_tx: &mpsc::Sender<Value>,
+        stop_rx: &mut watch::Receiver<bool>,
+        include_gates: bool,
+        include_evidence: bool,
+    ) -> RpcResult<()> {
+        loop {
+            if *stop_rx.borrow() {
+                return Err(RpcError::internal("session stopped during replay"));
+            }
+            if let Some((subs, sub_key)) = membership
+                && !subs.lock().contains_key(sub_key)
+            {
+                return Err(RpcError::internal("subscription removed during replay"));
+            }
             let from_seq = ev_state.lock().last_seq;
             let batch = state
                 .app_runtime
@@ -363,28 +467,24 @@ impl BridgeSubscriptionCoordinator {
                 .map_err(RpcError::from)?;
             let batch_len = batch.len();
             for ev in batch {
-                let should_send = {
+                let should_send = ev.seq > ev_state.lock().last_seq;
+                if should_send {
+                    if event_visible_to_auth(&ev.kind, include_gates, include_evidence) {
+                        let frame = event_envelope_to_json(&ev);
+                        if !send_cancellable(
+                            out_tx,
+                            crate::ndjson::notification(channel, frame),
+                            stop_rx,
+                        )
+                        .await
+                        {
+                            return Err(RpcError::internal("client channel closed during replay"));
+                        }
+                    }
                     let mut guard = ev_state.lock();
                     if ev.seq > guard.last_seq {
                         guard.last_seq = ev.seq;
-                        true
-                    } else {
-                        false
                     }
-                };
-                if should_send && event_visible_to_auth(&ev.kind, include_gates, include_evidence) {
-                    let frame = json!({
-                        "seq": ev.seq,
-                        "taskSeq": ev.task_seq,
-                        "taskId": ev.task_id,
-                        "type": ev.kind,
-                        "ts": ev.ts,
-                        "payload": ev.payload
-                    });
-                    out_tx
-                        .send(crate::ndjson::notification(channel, frame))
-                        .await
-                        .map_err(|_| RpcError::internal("client channel closed during replay"))?;
                 }
             }
             if batch_len < 500 {
@@ -394,41 +494,67 @@ impl BridgeSubscriptionCoordinator {
         Ok(())
     }
 
+    /// Drains buffered live events and attempts to transition the subscription to
+    /// live mode. Returns `Ok(true)` if live mode was activated, or `Ok(false)` if
+    /// `needs_catchup` was set during draining and another SQLite pass is required.
     async fn drain_pending_and_activate_live(
+        membership: Option<SubMembership<'_>>,
         ev_state: &Arc<StdMutex<EventSubState>>,
         channel: &str,
         out_tx: &mpsc::Sender<Value>,
-    ) -> RpcResult<()> {
+        stop_rx: &mut watch::Receiver<bool>,
+    ) -> RpcResult<bool> {
         loop {
+            if *stop_rx.borrow() {
+                return Err(RpcError::internal("session stopped during live handoff"));
+            }
+            if let Some((subs, sub_key)) = membership
+                && !subs.lock().contains_key(sub_key)
+            {
+                return Err(RpcError::internal(
+                    "subscription removed during live handoff",
+                ));
+            }
             let mut drained = {
                 let mut guard = ev_state.lock();
+                if guard.needs_catchup {
+                    if let Some(buf) = guard.pending.as_mut() {
+                        buf.clear();
+                    }
+                    return Ok(false);
+                }
                 match guard.pending.as_mut() {
                     Some(buf) if !buf.is_empty() => std::mem::take(buf),
                     Some(_) => {
                         guard.pending = None;
-                        return Ok(());
+                        guard.catchup_running = false;
+                        return Ok(true);
                     }
-                    None => return Ok(()),
+                    None => {
+                        guard.catchup_running = false;
+                        return Ok(true);
+                    }
                 }
             };
             drained.sort_by_key(|(seq, _)| *seq);
             for (seq, data) in drained {
-                let should_send = {
+                let should_send = seq > ev_state.lock().last_seq;
+                if should_send {
+                    if !send_cancellable(
+                        out_tx,
+                        crate::ndjson::notification(channel, data),
+                        stop_rx,
+                    )
+                    .await
+                    {
+                        return Err(RpcError::internal(
+                            "client channel closed during live handoff",
+                        ));
+                    }
                     let mut guard = ev_state.lock();
                     if seq > guard.last_seq {
                         guard.last_seq = seq;
-                        true
-                    } else {
-                        false
                     }
-                };
-                if should_send {
-                    out_tx
-                        .send(crate::ndjson::notification(channel, data))
-                        .await
-                        .map_err(|_| {
-                            RpcError::internal("client channel closed during live handoff")
-                        })?;
                 }
             }
         }

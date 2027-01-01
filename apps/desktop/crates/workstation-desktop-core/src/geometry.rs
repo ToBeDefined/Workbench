@@ -7,7 +7,7 @@ pub const ROW_GAP_Y: f64 = 150.0;
 pub const GRID_SNAP: f64 = 12.0;
 pub const MIN_ZOOM: f64 = 0.3;
 pub const MAX_ZOOM: f64 = 1.6;
-pub const PORT_OVERHANG_PX: f64 = 11.0;
+pub const PORT_OVERHANG_PX: f64 = 12.0;
 
 pub fn snap_grid(v: f64) -> f64 {
     (v / GRID_SNAP).round() * GRID_SNAP
