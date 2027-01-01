@@ -172,26 +172,12 @@ impl DriverHandle {
         Ok(())
     }
 
-    pub fn reply_ui(&self, id: &str, payload: Value) {
-        let _ = self.tx.send(DriverCmd::ReplyUi {
-            id: id.to_string(),
-            payload,
-        });
-    }
-
-    pub fn reply_acp(&self, id: Value, result: Value) {
+    #[cfg(test)]
+    pub(crate) fn reply_acp(&self, id: Value, result: Value) {
         let _ = self.tx.send(DriverCmd::ReplyAcp { id, result });
     }
 
-    pub fn reply_acp_error(&self, id: Value, code: i64, message: &str) {
-        let _ = self.tx.send(DriverCmd::ReplyAcpError {
-            id,
-            code,
-            message: message.to_string(),
-        });
-    }
-
-    pub fn ui_responder(&self) -> UiResponder {
+    pub(crate) fn ui_responder(&self) -> UiResponder {
         UiResponder {
             tx: self.tx.clone(),
         }
@@ -215,18 +201,18 @@ pub struct UiResponder {
 }
 
 impl UiResponder {
-    pub fn reply_ui(&self, id: &str, payload: Value) {
+    pub(crate) fn reply_ui(&self, id: &str, payload: Value) {
         let _ = self.tx.send(DriverCmd::ReplyUi {
             id: id.to_string(),
             payload,
         });
     }
 
-    pub fn reply_acp(&self, id: Value, result: Value) {
+    pub(crate) fn reply_acp(&self, id: Value, result: Value) {
         let _ = self.tx.send(DriverCmd::ReplyAcp { id, result });
     }
 
-    pub fn reply_acp_error(&self, id: Value, code: i64, message: &str) {
+    pub(crate) fn reply_acp_error(&self, id: Value, code: i64, message: &str) {
         let _ = self.tx.send(DriverCmd::ReplyAcpError {
             id,
             code,
@@ -335,7 +321,7 @@ fn make_command(
     cmd
 }
 
-pub fn resolve_omp_bin(explicit: Option<&str>) -> RpcResult<String> {
+pub(crate) fn resolve_omp_bin(explicit: Option<&str>) -> RpcResult<String> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let path_env = std::env::var("PATH").ok();
     resolve_omp_bin_with(explicit, home.as_deref(), path_env.as_deref())
@@ -386,7 +372,7 @@ pub(crate) fn resolve_omp_bin_with(
     .with_reason("omp_binary_not_found"))
 }
 
-pub fn write_overlay_yaml(home: &Path, tag: &str, _autonomy: &str) -> RpcResult<PathBuf> {
+pub(crate) fn write_overlay_yaml(home: &Path, tag: &str, _autonomy: &str) -> RpcResult<PathBuf> {
     let dir = home.join("overlays");
     std::fs::create_dir_all(&dir).map_err(internal_err)?;
     let safe_tag: String = tag

@@ -46,7 +46,7 @@ pub async fn run_acp_stdio(
 }
 
 /// Generic ACP v1 stdio server loop parameterized over async I/O streams and a [`PipeConnector`].
-pub async fn run_acp_stdio_with_io<R, W, C>(
+pub(crate) async fn run_acp_stdio_with_io<R, W, C>(
     mut reader: R,
     mut writer: W,
     connector: Arc<C>,
