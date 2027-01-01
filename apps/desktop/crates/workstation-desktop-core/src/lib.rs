@@ -20,9 +20,11 @@ pub use diff_review::{
     DiffReviewComment, PreparedReviewSubmission,
 };
 pub use gates::{
-    build_resolve_payload, is_step_up_required_error, is_valid_totp_code, reduce_gate, GateEffect,
-    GateEvent, GateIntent, GateNoticeTone, GatePendingAction, GateResolveError, GateResolvePayload,
-    GateState, GateStepUpError,
+    build_resolve_payload, has_non_empty_verify_command, is_input_bearing_gate_kind,
+    is_input_submit_choice, is_step_up_required_error, is_valid_totp_code, reduce_gate,
+    validate_gate_resolve_input, GateEffect, GateEvent, GateIntent, GateNoticeTone,
+    GatePendingAction, GateResolveError, GateResolveInputMeta, GateResolvePayload, GateState,
+    GateStepUpError,
 };
 pub use geometry::{
     bezier_controls, cubic_point, edge_polyline, fit_viewport, focus_pan, minimap_jump_pan,

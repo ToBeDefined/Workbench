@@ -11,7 +11,8 @@ fn format_canonical_path(canon: PathBuf) -> String {
     }
 }
 
-pub fn canonical_workspace_root(raw: &str) -> String {
+#[cfg(test)]
+fn canonical_workspace_root(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -32,7 +33,7 @@ async fn canonical_workspace_root_async(raw: &str) -> String {
 }
 
 impl Store {
-    pub async fn list_policy_rules(
+    pub(crate) async fn list_policy_rules(
         &self,
         scope: Option<String>,
         workspace_root: Option<String>,
@@ -59,7 +60,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn list_active_policy_rules_for_workspace(
+    pub(crate) async fn list_active_policy_rules_for_workspace(
         &self,
         workspace_root: &str,
     ) -> Vec<PolicyRuleRecord> {
@@ -72,7 +73,7 @@ impl Store {
             .unwrap_or_default()
     }
 
-    pub async fn add_policy_rule(
+    pub(crate) async fn add_policy_rule(
         &self,
         scope: &str,
         workspace_root: Option<&str>,
@@ -134,7 +135,7 @@ impl Store {
             .map_err(RpcError::internal)
     }
 
-    pub async fn delete_policy_rule(&self, id: &str) -> RpcResult<bool> {
+    pub(crate) async fn delete_policy_rule(&self, id: &str) -> RpcResult<bool> {
         let rid = id.trim().to_string();
         if rid.is_empty() {
             return Err(RpcError::invalid("policy rule id required"));

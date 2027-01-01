@@ -142,7 +142,7 @@ local baseModel = {
 }
 
 local recA = makeRecorder()
-local resA = viewsMr.renderMrTab(recA.ui, baseModel, {})
+local resA = viewsMr.renderMrTab(recA.ui, baseModel, { mrModel = mrModel })
 eq(resA.embedToken, tokA, "selected file A embed token")
 truthy(#recA.embeds >= 1, "ui.embed called for selected file A")
 eq(recA.embeds[#recA.embeds].kind, "native", "embed kind native")
@@ -159,12 +159,39 @@ modelB.discussions = baseModel.discussions
 modelB.ciJobs = baseModel.ciJobs
 
 local recB = makeRecorder()
-local resB = viewsMr.renderMrTab(recB.ui, modelB, {})
+local resB = viewsMr.renderMrTab(recB.ui, modelB, { mrModel = mrModel })
 eq(resB.embedToken, tokB, "selected file B embed token")
 truthy(resB.embedToken ~= resA.embedToken, "embed token differs after switching files")
 eq(baseModel.nativeLeaves[recB.embeds[#recB.embeds].token].text, patchB, "token B resolves to patch B")
 recA.assertTextLeaf()
 recB.assertTextLeaf()
+
+-- 2b. viewsMr delegates token resolution to injected mrModel (single-line file.token used, multi-line ignored, missing deps fails fast).
+do
+	local singleLineFile = { newPath = "Single.swift", token = "custom-single-line-tok" }
+	local multiLineFile = { newPath = "Multi.swift", token = "line1\nline2" }
+	local tokModel = {
+		activeTab = "mr",
+		selectedMrIid = 7,
+		selectedDiffFile = "Single.swift",
+		files = { singleLineFile, multiLineFile },
+	}
+	local recTok = makeRecorder()
+	local resTok = viewsMr.renderMrTab(recTok.ui, tokModel, { mrModel = mrModel })
+	eq(resTok.tokensByFile["Single.swift"], mrModel.resolveNativeToken(singleLineFile, 1, tokModel), "views-mr resolves single-line file.token identically to model-mr")
+	eq(resTok.tokensByFile["Single.swift"], "custom-single-line-tok", "single-line file.token preserved")
+	eq(resTok.embedToken, "custom-single-line-tok", "embed token uses single-line file.token")
+	eq(resTok.tokensByFile["Multi.swift"], mrModel.resolveNativeToken(multiLineFile, 2, tokModel), "views-mr ignores multi-line file.token identically to model-mr")
+	eq(resTok.tokensByFile["Multi.swift"], mrModel.nativeTokenForFile(multiLineFile, 2), "multi-line file.token falls back to nativeTokenForFile")
+	eq(viewsMr.nativeTokenForFile, nil, "views-mr no longer exports duplicate nativeTokenForFile")
+	eq(viewsMr.resolveNativeToken, nil, "views-mr no longer exports duplicate resolveNativeToken")
+
+	local okMissing, errMissing = pcall(function()
+		viewsMr.renderMrTab(makeRecorder().ui, tokModel, {})
+	end)
+	eq(okMissing, false, "renderMrTab fails fast when deps.mrModel is missing")
+	truthy(string.find(tostring(errMissing), "mrModel", 1, true) ~= nil, "missing mrModel error mentions mrModel")
+end
 
 -- Outdated discussion has list entry but NO data-line jump action and NO reply button.
 local oldDiscNode = recB.nodes["mr-discussion:D-old"]
@@ -232,7 +259,7 @@ do
 		discussions = { { id = "D-1", body = "请确认边界条件", line = 10, path = "a.luau" } },
 		mrError = nil,
 		mrNotice = "",
-	}, {})
+	}, { mrModel = mrModel })
 	eq(recCn.nodes["mr-page-title"].text, "合并请求", "page title is Chinese")
 	eq(recCn.nodes["mr-projects-title"].text, "GitLab 项目 (1)", "projects heading is Chinese")
 	eq(recCn.nodes["mr-list-title"].text, "合并请求 (1)", "MR list heading is Chinese")

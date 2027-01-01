@@ -89,11 +89,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-CARGO_LOCKED_ARGS=()
-if [ "$CI_MODE" -eq 1 ]; then
-  CARGO_LOCKED_ARGS=(--locked)
-fi
-
 if [ "$SKIP_PREFLIGHT_DUPS" -eq 1 ]; then
   echo "==> [1/8] Skipping architecture & layering guards (--skip-preflight-dups; covered by Linux preflight)"
 else
@@ -105,21 +100,21 @@ if [ "$SKIP_PREFLIGHT_DUPS" -eq 1 ]; then
   echo "==> [2/8] macOS Desktop Clippy lint gate (skipping cargo fmt and native/ + desktop-core/ui-kit clippy via --skip-preflight-dups)"
   (
     cd apps/desktop
-    cargo clippy -p workstation-desktop --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
+    cargo clippy -p workstation-desktop --all-targets --locked -- -D warnings
   )
 else
   echo "==> [2/8] Rust formatting & Clippy lint gates (native/ and apps/desktop/)"
   cargo fmt --manifest-path native/Cargo.toml --all -- --check
   cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
-  cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
+  cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
   (
     cd apps/desktop
-    cargo clippy --workspace --all-targets ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- -D warnings
+    cargo clippy --workspace --all-targets --locked -- -D warnings
   )
 fi
 
 echo "==> [3/8] cargo build native workspace tests + workstation-server / workstation / workstation-stdio-bridge"
-cargo test --manifest-path native/Cargo.toml --workspace --no-run ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"}
+cargo test --manifest-path native/Cargo.toml --workspace --no-run --locked
 for bin in workstation-server workstation workstation-stdio-bridge; do
   if [ ! -x "$BINS/$bin" ]; then
     echo "FAIL: expected native binary not built: $BINS/$bin" >&2
@@ -128,18 +123,18 @@ for bin in workstation-server workstation workstation-stdio-bridge; do
 done
 
 echo "==> [4/8] cargo test native workspace (native crates unit tests + workstation-server integration suites)"
-cargo test --manifest-path native/Cargo.toml --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=4
+cargo test --manifest-path native/Cargo.toml --workspace --locked -- --test-threads=4
 
 echo "==> [5/8] NSH desktop purity gates (zero QuickJS / WebView) + cargo tests (workstation-desktop-core + unit, Headless UI, PTY, UDS reconnect, TLS WSS+DPoP+TOTP)"
 if [ "$SKIP_PREFLIGHT_DUPS" -eq 1 ]; then
   echo "  Skipping desktop deps/source purity checks (--skip-preflight-dups; covered by Linux preflight)"
 else
-  bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$REPO/apps/desktop/Cargo.toml" ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"}
+  bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$REPO/apps/desktop/Cargo.toml" --locked
   bash "$REPO/scripts/desktop-purity-check.sh" source
 fi
 (
   cd apps/desktop
-  WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} -- --test-threads=4
+  WORKSTATION_SERVER_BIN="$BINS/workstation-server" cargo test --workspace --locked -- --test-threads=4
 )
 
 echo "==> [6/8] Build Workstation.app (profile: $APP_PROFILE, pure Rust NSH, zero WebView/QuickJS) + codesign verify + .app --self-test"
@@ -260,7 +255,7 @@ run_tern_unit_specs() {
 
   while IFS= read -r spec_path; do
     spec_rel="${spec_path#clients/tern-plugin/}"
-    python3 clients/tern-plugin/scripts/verify.py "$unit_flag" "$spec_rel" 2>&1 | grep -E "^unit OK"
+    python3 clients/tern-plugin/scripts/verify.py "$unit_flag" "$spec_rel"
   done < <(printf '%s\n' "${specs[@]}" | LC_ALL=C sort)
 }
 
@@ -271,26 +266,25 @@ elif [ "$SKIP_PREFLIGHT_DUPS" -eq 1 ]; then
 elif [ "$CI_MODE" -eq 1 ]; then
   echo "==> [8/8] Headless CI Tern Luau plugin verification (manifest, all Luau unit specs, luau-lsp typecheck)"
   PYTHONPYCACHEPREFIX="$TMP/pycache" python3 -m py_compile "$REPO/clients/tern-plugin/scripts/verify.py"
-  PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/scripts/tern-manifest-check.py" "$REPO/clients/tern-plugin"
-  run_tern_unit_specs --unit-headless
-  python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
+  bash "$REPO/scripts/check-tern-luau.sh" --strict
   if has_tern_bin; then
     echo "  Tern binary detected in CI; running GUI smoke check"
-    python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
+    python3 clients/tern-plugin/scripts/verify.py --mode smoke
   else
     echo "  Note: Tern binary not installed in CI; skipped GUI smoke check (headless Luau unit specs + luau-lsp typecheck passed)"
   fi
 else
   if has_tern_bin; then
-    echo "==> [8/8] Tern Luau plugin unit suites + smoke (+ typecheck when luau-lsp is available)"
+    echo "==> [8/8] Tern Luau plugin manifest + unit suites + smoke (+ typecheck when luau-lsp is available)"
+    PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/scripts/tern-manifest-check.py" "$REPO/clients/tern-plugin"
     run_tern_unit_specs --unit
-    python3 clients/tern-plugin/scripts/verify.py --mode smoke 2>&1 | grep -E "^smoke OK"
+    python3 clients/tern-plugin/scripts/verify.py --mode smoke
+    if has_luau_lsp; then
+      python3 clients/tern-plugin/scripts/verify.py --mode typecheck
+    fi
   else
-    echo "==> [8/8] Headless Tern Luau plugin unit suites (+ typecheck when luau-lsp is available; Tern.app absent)"
-    run_tern_unit_specs --unit-headless
-  fi
-  if has_luau_lsp; then
-    python3 clients/tern-plugin/scripts/verify.py --mode typecheck 2>&1 | grep -E "typecheck OK"
+    echo "==> [8/8] Headless Tern Luau plugin verification (manifest, headless unit specs, luau-lsp typecheck; Tern.app absent)"
+    bash "$REPO/scripts/check-tern-luau.sh"
   fi
 fi
 
