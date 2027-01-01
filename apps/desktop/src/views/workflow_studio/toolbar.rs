@@ -24,13 +24,13 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
 
     let row_primary = view()
         .w_full()
+        .h(px(46.0))
+        .flex_none()
         .flex_row()
         .items_center()
         .justify_between()
         .gap(px(8.0))
         .px(px(12.0))
-        .pt(px(7.0))
-        .pb(px(5.0))
         .child(
             view()
                 .flex_1()
@@ -284,12 +284,13 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
 
     let row_tools = view()
         .w_full()
+        .h(px(40.0))
+        .flex_none()
         .flex_row()
         .items_center()
         .justify_between()
         .gap(px(8.0))
         .px(px(12.0))
-        .py(px(5.0))
         .border_t(px(1.0))
         .border_color(t::hairline())
         .child(
@@ -397,6 +398,7 @@ pub(super) fn studio_toolbar_in_window(st: Store, window_id: &str) -> View {
 
     view()
         .w_full()
+        .h(px(87.0))
         .flex_none()
         .flex_col()
         .bg(t::bg_side())
