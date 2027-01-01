@@ -13,7 +13,7 @@ pub fn select_auto_task(
 ) -> Option<String> {
     let has_sel = !selected_id.is_empty();
     let sel_exists = has_sel && missions.iter().any(|m| m.id == selected_id);
-    if has_sel && (sel_exists || active_tab != "task") {
+    if active_tab != "task" || (has_sel && sel_exists) {
         return None;
     }
     let show_archived = task_filter == "archived";
@@ -139,6 +139,9 @@ mod tests {
             select_auto_task(&missions, "missing", "settings", "all"),
             None
         );
+        // Empty selection on another tab (e.g. fresh launch before overview RPC completes)
+        // must not auto-switch back to task tab
+        assert_eq!(select_auto_task(&missions, "", "settings", "all"), None);
         // Missing selection on task tab re-selects highest-priority active task
         assert_eq!(
             select_auto_task(&missions, "missing", "task", "all"),
