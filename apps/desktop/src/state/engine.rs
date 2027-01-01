@@ -133,6 +133,7 @@ impl Store {
         self.tick_refresh_coalescer();
         self.tick_poll_fallback();
         self.tick_workflow_studio();
+        self.tick_mr_poll();
     }
 
     pub fn tick_pushes(&self) {

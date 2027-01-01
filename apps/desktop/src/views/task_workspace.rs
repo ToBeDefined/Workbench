@@ -405,6 +405,157 @@ fn workspace_header(st: Store) -> View {
         )
 }
 
+fn lifecycle_action_btn(
+    st: Store,
+    action_key: &'static str,
+    label: &'static str,
+    busy_label: &'static str,
+    kind: k::BtnKind,
+    test_id: &'static str,
+    on_press: impl Fn(Store, String) + 'static,
+) -> nsh_base::ButtonElement {
+    let (base_bg, hover_bg, fg, border, weight) = match kind {
+        k::BtnKind::Primary => (
+            t::accent(),
+            t::accent_hover(),
+            t::accent_ink(),
+            t::primary_border(),
+            FontWeight::SEMIBOLD,
+        ),
+        k::BtnKind::Secondary => (
+            t::btn_sec(),
+            t::btn_sec_hover(),
+            t::text(),
+            t::border(),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Ghost => (
+            t::hover_tint(0.0),
+            t::hover_tint(0.065),
+            t::text_sec(),
+            t::hover_tint(0.0),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Danger => (
+            t::bad().opacity(0.10),
+            t::bad().opacity(0.19),
+            t::tone_color("bad"),
+            t::bad().opacity(0.25),
+            FontWeight::MEDIUM,
+        ),
+        k::BtnKind::Ok => (
+            t::ok().opacity(0.12),
+            t::ok().opacity(0.21),
+            t::tone_color("ok"),
+            t::ok().opacity(0.28),
+            FontWeight::MEDIUM,
+        ),
+    };
+    let st_dis = st.clone();
+    let st_op = st.clone();
+    let st_a11y = st.clone();
+    let st_hov = st.clone();
+    let st_act = st.clone();
+    let st_press = st.clone();
+    let st_dot = st.clone();
+    let st_txt = st;
+
+    nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
+        .border_curve(BorderCurve::Continuous)
+        .bg(base_bg)
+        .border(px(1.0))
+        .border_color(border)
+        .cursor_pointer()
+        .disabled(move || {
+            let tid = st_dis.selected_id.get();
+            st_dis.is_task_lifecycle_busy(&tid)
+        })
+        .opacity(move || {
+            let tid = st_op.selected_id.get();
+            if st_op.is_task_lifecycle_busy(&tid) {
+                0.45_f32
+            } else {
+                1.0_f32
+            }
+        })
+        .accessibility_state(move || {
+            let tid = st_a11y.selected_id.get();
+            let active = st_a11y.task_lifecycle_busy_action(&tid);
+            nsh_core::AccessibilityState {
+                busy: active == Some(action_key),
+                disabled: active.is_some(),
+                ..Default::default()
+            }
+        })
+        .transition_all()
+        .duration(160.0)
+        .ease_bezier(0.23, 1.0, 0.32, 1.0)
+        .hover(move |s| {
+            let tid = st_hov.selected_id.get();
+            if st_hov.is_task_lifecycle_busy(&tid) {
+                s
+            } else {
+                s.bg(hover_bg)
+            }
+        })
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(t::focus_ring())
+                .border_color(t::focus_ring())
+        })
+        .active(move |s| {
+            let tid = st_act.selected_id.get();
+            if st_act.is_task_lifecycle_busy(&tid) {
+                s
+            } else {
+                s.scale(0.97).opacity(0.92)
+            }
+        })
+        .on_press(move || {
+            let tid = st_press.selected_id.get();
+            if !st_press.is_task_lifecycle_busy(&tid) {
+                on_press(st_press.clone(), tid);
+            }
+        })
+        .child(when(
+            move || {
+                let tid = st_dot.selected_id.get();
+                st_dot.task_lifecycle_busy_action(&tid) == Some(action_key)
+            },
+            move || {
+                view()
+                    .size(px(6.0))
+                    .rounded_full()
+                    .bg(fg)
+                    .animate_pulse()
+                    .flex_none()
+                    .into_element()
+            },
+        ))
+        .child(
+            text(move || {
+                let tid = st_txt.selected_id.get();
+                if st_txt.task_lifecycle_busy_action(&tid) == Some(action_key) {
+                    k::sh(busy_label)
+                } else {
+                    k::sh(label)
+                }
+            })
+            .text_size(px(11.5))
+            .font_weight(weight)
+            .text_color(fg)
+            .number_of_lines(1),
+        )
+        .test_id(test_id)
+}
+
 fn lifecycle_action_controls(st: Store) -> View {
     let st_c_act = st.clone();
     let st_b_act = st.clone();
@@ -440,23 +591,23 @@ fn lifecycle_action_controls(st: Store) -> View {
                     .flex_row()
                     .items_center()
                     .gap(px(7.0))
-                    .child(k::btn_small(
+                    .child(lifecycle_action_btn(
+                        st_int,
+                        "interrupt",
                         "停止本轮",
+                        "正在停止…",
                         k::BtnKind::Secondary,
                         "btn-interrupt-turn",
-                        move || {
-                            let tid = st_int.selected_id.get();
-                            st_int.interrupt_turn(&tid);
-                        },
+                        move |s, tid| s.interrupt_turn(&tid),
                     ))
-                    .child(k::btn_small(
+                    .child(lifecycle_action_btn(
+                        st_pau,
+                        "pause",
                         "暂停",
+                        "正在暂停…",
                         k::BtnKind::Secondary,
                         "btn-pause-task",
-                        move || {
-                            let tid = st_pau.selected_id.get();
-                            st_pau.pause_or_resume_task(&tid, true);
-                        },
+                        move |s, tid| s.pause_or_resume_task(&tid, true),
                     ))
                     .into_element()
             },
@@ -470,15 +621,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_resume
             },
             move || {
-                let st_res = st_b_pau.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_pau.clone(),
+                    "resume",
                     "继续运行",
+                    "正在恢复…",
                     k::BtnKind::Primary,
                     "btn-resume-task",
-                    move || {
-                        let tid = st_res.selected_id.get();
-                        st_res.pause_or_resume_task(&tid, false);
-                    },
+                    move |s, tid| s.pause_or_resume_task(&tid, false),
                 )
                 .into_element()
             },
@@ -492,11 +642,15 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_retry
             },
             move || {
-                let st_ret = st_b_ret.clone();
-                k::btn_small("重试", k::BtnKind::Primary, "btn-retry-task", move || {
-                    let tid = st_ret.selected_id.get();
-                    st_ret.retry_task(&tid);
-                })
+                lifecycle_action_btn(
+                    st_b_ret.clone(),
+                    "retry",
+                    "重试",
+                    "正在重试…",
+                    k::BtnKind::Primary,
+                    "btn-retry-task",
+                    move |s, tid| s.retry_task(&tid),
+                )
                 .into_element()
             },
         ))
@@ -509,15 +663,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_verify
             },
             move || {
-                let st_ver = st_b_ver.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_ver.clone(),
+                    "verify",
                     "立即验证",
+                    "正在验证…",
                     k::BtnKind::Secondary,
                     "btn-verify-task",
-                    move || {
-                        let tid = st_ver.selected_id.get();
-                        st_ver.run_verify(&tid);
-                    },
+                    move |s, tid| s.run_verify(&tid),
                 )
                 .into_element()
             },
@@ -531,15 +684,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_archive
             },
             move || {
-                let st_arc = st_b_arc.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_arc.clone(),
+                    "archive",
                     "归档",
+                    "正在归档…",
                     k::BtnKind::Secondary,
                     "btn-archive-task",
-                    move || {
-                        let tid = st_arc.selected_id.get();
-                        st_arc.set_task_archived(&tid, true);
-                    },
+                    move |s, tid| s.set_task_archived(&tid, true),
                 )
                 .into_element()
             },
@@ -553,15 +705,14 @@ fn lifecycle_action_controls(st: Store) -> View {
                 .can_restore
             },
             move || {
-                let st_res = st_b_res.clone();
-                k::btn_small(
+                lifecycle_action_btn(
+                    st_b_res.clone(),
+                    "restore",
                     "恢复",
+                    "正在恢复…",
                     k::BtnKind::Secondary,
                     "btn-restore-task",
-                    move || {
-                        let tid = st_res.selected_id.get();
-                        st_res.set_task_archived(&tid, false);
-                    },
+                    move |s, tid| s.set_task_archived(&tid, false),
                 )
                 .into_element()
             },
