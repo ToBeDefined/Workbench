@@ -511,18 +511,32 @@ impl RpcTransport for RecordingRpcTransport {
                     .and_then(Value::as_str)
                     .unwrap_or("task-1");
                 let supported = self.instance_supported.load(Ordering::SeqCst);
-                Ok(json!({
-                    "taskId": tid,
-                    "supported": supported,
-                    "graphVersion": 3,
-                    "maxParallel": 3,
-                    "name": "Live Flow",
-                    "nodes": if supported {
-                        json!([{ "id": "n1", "nodeId": "n1", "title": "N1", "kind": "command", "status": "pending", "dependsOn": [] }])
+                let resp = GetGraphResp {
+                    task_id: tid.to_string(),
+                    mode: if supported {
+                        "workflow".to_string()
                     } else {
-                        json!([])
-                    }
-                }))
+                        "autonomy".to_string()
+                    },
+                    supported,
+                    graph_version: 3,
+                    max_parallel: 3,
+                    name: "Live Flow".to_string(),
+                    nodes: if supported {
+                        vec![NodeViewDto {
+                            node_id: "n1".to_string(),
+                            id: "n1".to_string(),
+                            title: "N1".to_string(),
+                            kind: "command".to_string(),
+                            status: "pending".to_string(),
+                            ..NodeViewDto::default()
+                        }]
+                    } else {
+                        Vec::new()
+                    },
+                    ..GetGraphResp::default()
+                };
+                Ok(serde_json::to_value(resp).expect("serialize GetGraphResp"))
             }
             "workflow.history" => {
                 let tid = params
@@ -543,21 +557,23 @@ impl RpcTransport for RecordingRpcTransport {
                     .and_then(Value::as_str)
                     .unwrap_or("task-wf");
                 let mode = self.mission_mode.lock().unwrap().clone();
+                let task = TaskRecord {
+                    id: tid.to_string(),
+                    title: "WF Mission".to_string(),
+                    objective: "obj".to_string(),
+                    status: "running".to_string(),
+                    mode: mode.clone(),
+                    driver_kind: "omp-rpc".to_string(),
+                    cwd: "/tmp".to_string(),
+                    effective_cwd: "/tmp".to_string(),
+                    isolation_mode: "in-place".to_string(),
+                    autonomy_profile: "A2".to_string(),
+                    attempt: 1,
+                    max_attempts: 4,
+                    ..TaskRecord::default()
+                };
                 Ok(json!({
-                    "task": {
-                        "id": tid,
-                        "title": "WF Mission",
-                        "objective": "obj",
-                        "status": "running",
-                        "mode": mode,
-                        "driverKind": "omp-rpc",
-                        "cwd": "/tmp",
-                        "effectiveCwd": "/tmp",
-                        "isolationMode": "in-place",
-                        "autonomyProfile": "A2",
-                        "attempt": 1,
-                        "maxAttempts": 4
-                    },
+                    "task": task,
                     "mode": mode,
                     "phaseText": "running"
                 }))
