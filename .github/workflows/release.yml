@@ -54,7 +54,7 @@ jobs:
   verify:
     name: Full macOS verification
     needs: [validate-version, audit]
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -91,7 +91,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: macos-latest
             arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -276,7 +276,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: macos-latest
             arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -396,12 +396,12 @@ jobs:
         run: bash scripts/macos-signing.sh cleanup
 
   smoke-test-release:
-    name: Smoke-test packaged release archives (macos-26 / arm64)
+    name: Smoke-test packaged release archives (macos-latest / arm64)
     needs:
       - verify
       - build-server
       - build-desktop
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
