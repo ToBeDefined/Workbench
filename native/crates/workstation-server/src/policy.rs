@@ -10,7 +10,7 @@ pub struct PolicyDecision {
     pub action_digest: String,
 }
 
-pub fn autonomy_rank(profile: &str) -> u8 {
+pub(crate) fn autonomy_rank(profile: &str) -> u8 {
     match profile {
         "A1" => 1,
         "A2" => 2,
@@ -20,7 +20,7 @@ pub fn autonomy_rank(profile: &str) -> u8 {
     }
 }
 
-pub fn evaluate_shell_with_analysis(
+pub(crate) fn evaluate_shell_with_analysis(
     command: &str,
     cwd: &str,
     autonomy_profile: &str,
@@ -35,7 +35,7 @@ pub fn evaluate_shell(command: &str, cwd: &str, autonomy_profile: &str) -> Polic
     evaluate_shell_with_analysis(command, cwd, autonomy_profile).0
 }
 
-pub fn risk_rank(risk: &str) -> u8 {
+pub(crate) fn risk_rank(risk: &str) -> u8 {
     match risk {
         "low" => 1,
         "medium" => 2,
@@ -97,7 +97,7 @@ fn shell_quote_token(token: &str) -> String {
 /// Validate and normalize `(program, prefix_tokens)` for persistent policy allowlist rules.
 /// Rejects empty/whitespace programs, empty-prefix wildcard rules for script interpreters or
 /// shell wrappers, and any prefix that triggers unsafe allowlist signals in `cmd-guard`.
-pub fn validate_policy_rule_spec(
+pub(crate) fn validate_policy_rule_spec(
     program: &str,
     prefix_tokens: &[String],
 ) -> Result<(String, Vec<String>), String> {
@@ -141,7 +141,7 @@ pub fn validate_policy_rule_spec(
     Ok((prog_norm, tokens_clean))
 }
 
-pub fn invocation_matches_rule(
+pub(crate) fn invocation_matches_rule(
     inv: &ShellInvocation,
     rule: &PolicyRuleRecord,
     cmd_risk: &str,
@@ -180,7 +180,7 @@ pub fn invocation_matches_rule(
         .all(|(expected, actual)| expected == actual)
 }
 
-pub fn matches_persistent_allowlist(
+pub(crate) fn matches_persistent_allowlist(
     analysis: &ShellAnalysis,
     decision: &PolicyDecision,
     rules: &[PolicyRuleRecord],
@@ -200,7 +200,7 @@ pub fn matches_persistent_allowlist(
     })
 }
 
-pub fn evaluate_shell_with_rules(
+pub(crate) fn evaluate_shell_with_rules(
     command: &str,
     cwd: &str,
     autonomy_profile: &str,
@@ -217,7 +217,7 @@ pub fn evaluate_shell_with_rules(
 
 /// Extract `(program, prefix_tokens)` rule specs from a command when the user approves it
 /// with `allow_workspace`. Requires clean parsing and refuses unsafe shell constructs.
-pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String>)> {
     let trimmed = command.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -258,7 +258,9 @@ pub fn extract_rule_specs_from_command(command: &str) -> Vec<(String, Vec<String
 
 /// Parse a user-entered command prefix string (e.g. `cargo test` or `pnpm lint`) into
 /// `(program, prefix_tokens)` for `policy.addRule`. Rejects compound/unparseable commands.
-pub fn parse_command_prefix_rule(command_prefix: &str) -> Result<(String, Vec<String>), String> {
+pub(crate) fn parse_command_prefix_rule(
+    command_prefix: &str,
+) -> Result<(String, Vec<String>), String> {
     let trimmed = command_prefix.trim();
     if trimmed.is_empty() {
         return Err("commandPrefix must not be empty".into());
@@ -385,7 +387,7 @@ fn is_readonly_plan_invocation(inv: &ShellInvocation) -> bool {
 
 /// Returns `true` iff `command` is a statically verifiable read-only inspection command
 /// safe to run during supervisor-enforced read-only plan mode.
-pub fn is_readonly_plan_shell_command(command: &str) -> bool {
+pub(crate) fn is_readonly_plan_shell_command(command: &str) -> bool {
     let trimmed = command.trim();
     if trimmed.is_empty() {
         return false;
@@ -407,7 +409,7 @@ pub fn is_readonly_plan_shell_command(command: &str) -> bool {
     analysis.invocations.iter().all(is_readonly_plan_invocation)
 }
 
-pub fn classify_analysis(
+pub(crate) fn classify_analysis(
     _command: &str,
     _cwd: &str,
     autonomy_profile: &str,
@@ -587,40 +589,6 @@ pub fn classify_analysis(
     }
 }
 
-pub fn gate_choices_for(risk_class: &str) -> Vec<crate::types::GateChoice> {
-    use crate::types::GateChoice;
-    match risk_class {
-        "critical" | "high" => vec![
-            GateChoice {
-                id: "allow_once".into(),
-                label: "仅批准本次".into(),
-            },
-            GateChoice {
-                id: "reject_once".into(),
-                label: "拒绝".into(),
-            },
-        ],
-        _ => vec![
-            GateChoice {
-                id: "allow_once".into(),
-                label: "批准一次".into(),
-            },
-            GateChoice {
-                id: "allow_session".into(),
-                label: "本任务内允许同类操作".into(),
-            },
-            GateChoice {
-                id: "allow_workspace".into(),
-                label: "当前工作区始终允许".into(),
-            },
-            GateChoice {
-                id: "reject_once".into(),
-                label: "拒绝".into(),
-            },
-        ],
-    }
-}
-
 fn is_safe_pool_reset_rm(argv: &[String]) -> bool {
     if argv.len() < 2 || workstation_cmd_guard::is_rm_recursive_force(argv) {
         return false;
@@ -658,7 +626,7 @@ fn is_safe_pool_reset_rm(argv: &[String]) -> bool {
 /// Validates a pool slot `resetCmd` before storing or executing it.
 /// Returns the shell policy profile (`"A2"` or `"A3"`) to pass to
 /// `verify::run_shell_capture_with_policy`, or an error reason if rejected.
-pub fn validate_pool_reset_command(cmd: &str, cwd: &str) -> Result<&'static str, String> {
+pub(crate) fn validate_pool_reset_command(cmd: &str, cwd: &str) -> Result<&'static str, String> {
     let trimmed = cmd.trim();
     if trimmed.is_empty() {
         return Err("resetCmd must not be empty".into());
