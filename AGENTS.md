@@ -72,8 +72,9 @@ make audit          # Audit native/Cargo.lock and apps/desktop/Cargo.lock agains
 Additional verification flags on `scripts/verify.sh`:
 
 ```bash
-bash scripts/verify.sh --ci              # Headless CI parity (stages 1-7 + Stage 8 Tern static check, plus unit suites/smoke/optional typecheck when tern is available; debug .app bundle)
-bash scripts/verify.sh --ci --release-app # Headless CI parity with full release .app bundle (used on main pushes)
+bash scripts/verify.sh --ci                      # Headless CI parity (stages 1-7 + Stage 8 Tern static check, plus unit suites/smoke/optional typecheck when tern is available; debug .app bundle)
+bash scripts/verify.sh --ci --skip-preflight-dups # CI macOS parity skipping checks already run by Linux preflight (architecture-guard, fmt, native clippy, desktop deps/source purity, Stage 8 Tern/Luau)
+bash scripts/verify.sh --ci --release-app        # Headless CI parity with full release .app bundle (used on main pushes)
 bash scripts/verify.sh --debug-app       # Fast Stage 6 debug .app bundle + --self-test
 bash scripts/verify.sh --skip-tern       # Skip Stage 8 Tern verification completely
 bash scripts/verify.sh --update-schemas  # Write updated RPC schemas to contracts/workstation-server-schemas.json
@@ -94,10 +95,10 @@ make install-hooks  # Configure git core.hooksPath to .githooks
 `.github/workflows/ci.yml` (`native-ci`) runs six jobs:
 
 - `changes` (`ubuntu-latest`): inspects changed paths on `pull_request` via `git diff --name-only` (and outputs `code=true` on `push` and `workflow_dispatch`). Pull requests touching only `docs/**`, `plan/**`, or `**/*.md` take the docs-only fast path (`code=false`), skipping code verification jobs.
-- `preflight` (`ubuntu-latest`): fast-fail Linux pre-flight checks (runs only when `changes.outputs.code == 'true'`).
-- `native-and-desktop` (`macos-26`): full macOS verification (runs after `preflight` only when `changes.outputs.code == 'true'`).
-- `coverage` (`ubuntu-latest`): `cargo-llvm-cov` line-coverage gates across `native/` and `workstation-desktop-core` (runs in parallel with `native-and-desktop` after `preflight` when `changes.outputs.code == 'true'`).
-- `desktop-e2e` (`macos-26`): headless NSH desktop E2E suites and screenshot assertions (runs in parallel with `native-and-desktop` after `preflight` when `changes.outputs.code == 'true'`).
+- `preflight` (`ubuntu-latest`): fast-fail Linux pre-flight checks (runs in parallel with `native-and-desktop`, `coverage`, and `desktop-e2e` after `changes` when `changes.outputs.code == 'true'`).
+- `native-and-desktop` (`macos-26`): full macOS verification via `scripts/verify.sh --ci --skip-preflight-dups` (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
+- `coverage` (`ubuntu-latest`): `cargo-llvm-cov` line-coverage gates across `native/` and `workstation-desktop-core` (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
+- `desktop-e2e` (`macos-26`): headless NSH desktop E2E suites and screenshot assertions (runs in parallel after `changes` when `changes.outputs.code == 'true'`).
 - `ci-gate` (`ubuntu-latest`, displayed as **`CI gate`**): always-run gate job (`if: always()`) that reports `success` on docs-only pull requests and requires `preflight`, `native-and-desktop`, `coverage`, and `desktop-e2e` to succeed on code changes. Configure **`CI gate`** as the required status check in GitHub branch protection rules or rulesets on `main`.
 
 The `preflight`, `native-and-desktop`, `coverage`, and `desktop-e2e` jobs map directly to the local commands below:

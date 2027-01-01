@@ -73,7 +73,7 @@ echo "==> [1/3] Measuring line coverage for native/ workspace"
   --workspace \
   ${CARGO_LOCKED_ARGS[@]+"${CARGO_LOCKED_ARGS[@]}"} \
   --no-report \
-  -- --test-threads=1
+  -- --test-threads=4
 
 "$CARGO_BIN" llvm-cov report \
   --manifest-path "$REPO/native/Cargo.toml" \

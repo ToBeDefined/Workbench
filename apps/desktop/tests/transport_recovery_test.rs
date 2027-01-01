@@ -309,6 +309,11 @@ impl RpcTransport for SpyTransport {
     }
 }
 
+fn env_serial_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
 fn spy_closed_counter() -> &'static Arc<AtomicUsize> {
     static COUNT: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
     COUNT.get_or_init(|| Arc::new(AtomicUsize::new(0)))
@@ -343,6 +348,7 @@ fn SwitchTestRoot() -> impl IntoElement {
 
 #[test]
 fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
+    let _serial = env_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let tmp_home = std::env::temp_dir().join(format!(
         "workstation-nsh-switch-home-{}",
         std::process::id()
@@ -437,6 +443,7 @@ fn switching_transports_five_times_closes_replaced_clients_and_stops_threads() {
 
 #[test]
 fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surface_inline() {
+    let _serial = env_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let (_guard, live_sock, port, cert) = spawn_wss_server("banner-doc-wss");
     let tmp_home =
         std::env::temp_dir().join(format!("workstation-nsh-rec-home-{}", std::process::id()));
@@ -601,6 +608,7 @@ fn disconnected_banner_persists_past_4600ms_toast_and_doctor_and_wss_errors_surf
 
 #[test]
 fn restart_restores_saved_connection_settings_and_recent_repo_picker() {
+    let _serial = env_serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let tmp_home = std::env::temp_dir().join(format!(
         "workstation-nsh-persist-home-{}",
         std::process::id()

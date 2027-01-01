@@ -59,6 +59,11 @@ struct PerfHarnessGlobals {
     save_layout_calls: Arc<AtomicUsize>,
 }
 
+fn serial_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 static HARNESS: OnceLock<PerfHarnessGlobals> = OnceLock::new();
 
 fn harness() -> &'static PerfHarnessGlobals {
@@ -196,6 +201,7 @@ fn is_grid_drawing(ops: &[CanvasOp]) -> bool {
 
 #[test]
 fn studio_drag_guards_subgrid_moves_defers_commit_and_preserves_undo_redo() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app = start_perf_app();
     let h = harness();
 
@@ -332,6 +338,7 @@ fn studio_drag_guards_subgrid_moves_defers_commit_and_preserves_undo_redo() {
 
 #[test]
 fn studio_pan_and_zoom_emit_single_viewport_notification_and_zero_card_rebuilds() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app = start_perf_app();
     let h = harness();
 
@@ -428,6 +435,7 @@ fn studio_pan_and_zoom_emit_single_viewport_notification_and_zero_card_rebuilds(
 
 #[test]
 fn studio_canvas_50_node_1080p_painter_and_headless_benchmark() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut app = start_perf_app();
     let h = harness();
 

@@ -125,6 +125,11 @@ fn start_server(tag: &str) -> (SrvGuard, String, String) {
     (guard, sock_s, work.to_string_lossy().to_string())
 }
 
+fn serial_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn infra_slot() -> &'static Mutex<Option<Arc<StoreInfra>>> {
     static SLOT: OnceLock<Mutex<Option<Arc<StoreInfra>>>> = OnceLock::new();
     SLOT.get_or_init(|| Mutex::new(None))
@@ -175,6 +180,7 @@ fn launch_external(sock: &str, params: Value) -> Value {
 
 #[test]
 fn external_client_changes_propagate_via_subscription_under_two_seconds() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let (_guard, sock, work) = start_server("a");
     unsafe {
         std::env::set_var("WORKSTATION_NSH_LIVE_TEST_SOCK", &sock);
@@ -219,6 +225,7 @@ fn external_client_changes_propagate_via_subscription_under_two_seconds() {
 
 #[test]
 fn live_text_delta_stream_reaches_bubble_then_clears_on_persisted_message() {
+    let _serial = serial_lock().lock().unwrap_or_else(|e| e.into_inner());
     let (_guard, sock, work) = start_server("b");
     unsafe {
         std::env::set_var("WORKSTATION_NSH_LIVE_TEST_SOCK", &sock);
