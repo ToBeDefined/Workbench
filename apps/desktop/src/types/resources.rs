@@ -135,3 +135,97 @@ pub struct SystemHealth {
     #[serde(default)]
     pub socket_path: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerEntry {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub transport: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub has_secrets: bool,
+    #[serde(default)]
+    pub secret_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerListResp {
+    #[serde(default)]
+    pub servers: Vec<McpServerEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerSummaryItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub transport: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub secret_count: usize,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InstructionFileItem {
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskInstructionsResp {
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub effective_cwd: String,
+    #[serde(default)]
+    pub files: Vec<InstructionFileItem>,
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerSummaryItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskCommandsResp {
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub commands: Vec<workstation_desktop_core::SlashCommandMeta>,
+}

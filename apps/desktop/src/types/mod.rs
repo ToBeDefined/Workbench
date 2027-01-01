@@ -31,8 +31,9 @@ pub use mission::{
     PlanStep, PolicyRulesResp, SteerQueue, TaskSummary, TimelineItem,
 };
 pub use resources::{
-    DoctorCheck, DoctorReport, MobileDevice, MobileDevicesResponse, MobileRun, MobileRunsResponse,
-    MobileStepResult, Resources, SystemHealth,
+    DoctorCheck, DoctorReport, InstructionFileItem, McpServerEntry, McpServerListResp,
+    McpServerSummaryItem, MobileDevice, MobileDevicesResponse, MobileRun, MobileRunsResponse,
+    MobileStepResult, Resources, SystemHealth, TaskCommandsResp, TaskInstructionsResp,
 };
 pub use status::{status_label_zh, status_tone};
 pub use workflow::{
