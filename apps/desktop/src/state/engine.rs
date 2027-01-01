@@ -90,6 +90,7 @@ impl Store {
         self.tick_poll_fallback();
         self.tick_workflow_studio();
         self.tick_omni_search();
+        self.tick_mr_poll();
     }
 
     pub fn tick_pushes(&self) {

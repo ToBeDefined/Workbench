@@ -150,6 +150,7 @@ pub struct StoreInfra {
     pub omni_search_due_ms: AtomicU64,
     pub omni_search_req_seq: AtomicU64,
     pub omni_last_sent_query: Mutex<String>,
+    pub mr_last_poll_ms: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -297,6 +298,14 @@ pub struct Store {
     pub omni_remote_events: Signal<Vec<TaskSearchEventHit>>,
     pub omni_searching: Signal<bool>,
 
+    pub mr_provider: Signal<String>,
+    pub mr_gh_repo: Signal<String>,
+    pub mr_gh_auth_error: Signal<String>,
+    pub mr_checks: Signal<Vec<PrCheckItem>>,
+    pub mr_checks_loading: Signal<bool>,
+    pub mr_comments: Signal<Vec<PrCommentItem>>,
+    pub mr_comments_loading: Signal<bool>,
+    pub mr_steer_sending: Signal<bool>,
     pub mr_project_id: Signal<String>,
     pub mr_state_filter: Signal<String>,
     pub mr_search: Signal<String>,
