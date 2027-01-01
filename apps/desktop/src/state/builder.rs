@@ -148,6 +148,7 @@ impl Store {
             timeline_oldest_seq: signal(0_i64),
             timeline_loading_older: signal(false),
             stream_text: signal(String::new()),
+            stream_thought: signal(String::new()),
             steer_text: signal(String::new()),
             steer_mode: signal("auto".to_string()),
 

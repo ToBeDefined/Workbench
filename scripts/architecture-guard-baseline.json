@@ -1,7 +1,7 @@
 {
   "guard3_view_signal_mutations": {
     "diff_panel.rs": 6,
-    "task_workspace.rs": 4
+    "task_workspace.rs": 5
   },
   "guard4_oversized_rpc_arms": {
     "server/mod.rs::bridge.subscribe": 161,

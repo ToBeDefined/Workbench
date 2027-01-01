@@ -163,10 +163,13 @@ impl Store {
                 match res {
                     Ok(m) => {
                         let is_wf = m.mode == "workflow";
-                        if should_clear_stream(&m.task.status, m.steer_queue.turn_in_flight)
-                            && !st.stream_text.get_untracked().is_empty()
-                        {
-                            st.stream_text.set(String::new());
+                        if should_clear_stream(&m.task.status, m.steer_queue.turn_in_flight) {
+                            if !st.stream_text.get_untracked().is_empty() {
+                                st.stream_text.set(String::new());
+                            }
+                            if !st.stream_thought.get_untracked().is_empty() {
+                                st.stream_thought.set(String::new());
+                            }
                         }
                         let mobile_empty = m.mobile_runs.is_empty();
                         let next_mobile_state = if mobile_empty {
@@ -256,8 +259,13 @@ impl Store {
                             .timeline_latest_seq
                             .store(new_latest, Ordering::SeqCst);
                     }
-                    if should_clear && !st.stream_text.get().is_empty() {
-                        st.stream_text.set(String::new());
+                    if should_clear {
+                        if !st.stream_text.get().is_empty() {
+                            st.stream_text.set(String::new());
+                        }
+                        if !st.stream_thought.get().is_empty() {
+                            st.stream_thought.set(String::new());
+                        }
                     }
 
                     if is_incremental {
@@ -463,6 +471,7 @@ impl Store {
         self.active_tab.set("task".to_string());
         self.detail_tab.set("session".to_string());
         self.stream_text.set(String::new());
+        self.stream_thought.set(String::new());
         self.capsule_md.set(String::new());
         self.capsule_meta.set(String::new());
         self.diff_sel.set(0);

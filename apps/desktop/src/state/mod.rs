@@ -190,6 +190,7 @@ pub struct Store {
     timeline_oldest_seq: Signal<i64>,
     timeline_loading_older: Signal<bool>,
     stream_text: Signal<String>,
+    stream_thought: Signal<String>,
     /// Form text-input two-way binding (`ui_kit::labeled_text_field`).
     pub steer_text: Signal<String>,
     steer_mode: Signal<String>,
@@ -449,6 +450,7 @@ readonly_signal_getters! {
     timeline_oldest_seq: i64,
     timeline_loading_older: bool,
     stream_text: String,
+    stream_thought: String,
     steer_mode: String,
 
     busy_gate: String,
