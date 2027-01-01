@@ -469,12 +469,14 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
     let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
     let auth = AuthManager::load_or_init(store.clone(), &home);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let cfg = ServerConfig {
+        home: home.clone(),
+        socket_path: home.join("workstation.sock"),
+        ..Default::default()
+    };
+    let workspace_roots_cache = workstation_server::workspace::WorkspaceRootsCache::new(&cfg);
     let state = Arc::new_cyclic(|weak| AppState {
-        config: ServerConfig {
-            home: home.clone(),
-            socket_path: home.join("workstation.sock"),
-            ..Default::default()
-        },
+        config: cfg,
         app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
             weak.clone(),
             store.clone(),
@@ -485,6 +487,7 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
         supervisor: supervisor.clone(),
         gitlab,
         auth,
+        workspace_roots_cache,
         started_at: now_ms(),
         shutdown_tx,
     });
@@ -683,5 +686,396 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
     assert!(
         reduction_pct >= 80.0,
         "expected >= 80% median latency reduction (serial={serial_median:?}, batched={batched_median:?}, reduction={reduction_pct:.1}%)"
+    );
+}
+
+#[tokio::test]
+async fn workflow_launch_64_nodes_10_criteria_commits_in_one_writer_job_and_publishes_atomically() {
+    use std::sync::Arc;
+    use workstation_server::{
+        AppState, ServerConfig,
+        auth::AuthManager,
+        db::Db,
+        gitlab::GitlabClient,
+        hub::Hub,
+        server::{ConnAuth, invoke_method},
+        store::Store,
+        supervisor::Supervisor,
+        types::now_ms,
+        workspace::WorkspaceRootsCache,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+
+    let hub = Arc::new(Hub::new());
+    let db = Db::open(&home.join("launch_batch.db")).await.unwrap();
+    let store = Store::new(db, hub.clone());
+    let supervisor = Arc::new(Supervisor::new(home.clone(), None));
+    let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
+    let auth = AuthManager::load_or_init(store.clone(), &home);
+    let cfg = ServerConfig {
+        home: home.clone(),
+        socket_path: home.join("workstation.sock"),
+        ..Default::default()
+    };
+    let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let state = Arc::new_cyclic(|weak| AppState {
+        config: cfg,
+        app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
+            weak.clone(),
+            store.clone(),
+            hub.clone(),
+        )),
+        store: store.clone(),
+        hub: hub.clone(),
+        supervisor,
+        gitlab,
+        auth,
+        workspace_roots_cache,
+        started_at: now_ms(),
+        shutdown_tx,
+    });
+
+    // Seed a workflow template so we can verify use_count increments once on launch and not on idempotency retry.
+    let tpl_id = "tpl_launch_batch_test";
+    let now = now_ms();
+    store
+        .db
+        .run(move |conn| {
+            conn.execute(
+                "INSERT INTO workflow_templates(id,name,description,category,tags_json,builtin,head_version,published_spec_json,layout_json,draft_json,archived,use_count,last_used_at,created_at,updated_at) VALUES(?1,'Test Tpl','','custom','[]',0,1,'{}','{}',NULL,0,0,0,?2,?2)",
+                rusqlite::params![tpl_id, now],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let mut nodes = Vec::with_capacity(64);
+    for i in 0..64 {
+        let deps = if i == 0 {
+            vec![]
+        } else {
+            vec![format!("n{}", i - 1)]
+        };
+        nodes.push(json!({
+            "id": format!("n{i}"),
+            "title": format!("Step {i}"),
+            "kind": "agent",
+            "goal": format!("Execute step {i}"),
+            "deps": deps,
+        }));
+    }
+    let criteria: Vec<_> = (0..12)
+        .map(|i| json!({ "description": format!("Acceptance criterion {i}") }))
+        .collect();
+
+    let launch_params = json!({
+        "goal": "Run 64-node batched workflow",
+        "mode": "workflow",
+        "cwd": ws.to_string_lossy().to_string(),
+        "autoStart": false,
+        "idempotencyKey": "idem-64-nodes-1",
+        "templateId": tpl_id,
+        "templateVersion": 1,
+        "workflowSpec": {
+            "name": "sixty-four",
+            "maxParallel": 4,
+            "nodes": nodes,
+        },
+        "acceptanceContract": {
+            "criteria": criteria,
+        },
+    });
+    let local_auth = ConnAuth {
+        scopes: vec!["*".into()],
+        full: true,
+        principal: "local".into(),
+        peer: "uds".into(),
+    };
+
+    let mut sub = hub.event_tx.subscribe();
+    store.db.reset_run_count();
+    let resp = invoke_method(
+        &state,
+        "workstation.launch",
+        launch_params.clone(),
+        &local_auth,
+    )
+    .await
+    .unwrap();
+    let writer_jobs = store.db.run_count();
+    assert_eq!(
+        writer_jobs, 1,
+        "64-node, 10-criterion workflow launch must commit in exactly 1 SQLite writer job, got {writer_jobs}"
+    );
+    assert_eq!(resp["reused"], json!(false));
+    assert_eq!(resp["graphVersion"], json!(1));
+    assert!(resp["preflight"].is_object());
+    let task_id = resp["taskId"].as_str().unwrap().to_string();
+
+    // Subscriber receiving `task_created` must immediately observe complete workflow rows.
+    let ev = tokio::time::timeout(Duration::from_secs(1), sub.recv())
+        .await
+        .expect("expected task_created event")
+        .expect("hub broadcast ok");
+    assert_eq!(ev.kind, "task_created");
+    assert_eq!(ev.task_id.as_deref(), Some(task_id.as_str()));
+    assert!(store.get_workflow_spec(&task_id).await.is_some());
+    assert_eq!(store.list_workflow_nodes(&task_id).await.len(), 64);
+    assert_eq!(store.list_work_units(&task_id).await.unwrap().len(), 10);
+    assert_eq!(
+        store
+            .meta_get(&format!("task_origin:{task_id}"))
+            .await
+            .as_deref(),
+        Some("local")
+    );
+    let history = store
+        .list_workflow_graph_history(&task_id, 10)
+        .await
+        .unwrap();
+    assert_eq!(history["versions"].as_array().unwrap().len(), 1);
+    let use_count: i64 = store
+        .db
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT use_count FROM workflow_templates WHERE id=?1",
+                rusqlite::params![tpl_id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(use_count, 1);
+
+    // Retrying with the same idempotencyKey returns reused=true and does NOT bump template use_count.
+    store.db.reset_run_count();
+    let retry_resp = invoke_method(&state, "workstation.launch", launch_params, &local_auth)
+        .await
+        .unwrap();
+    assert_eq!(retry_resp["reused"], json!(true));
+    assert_eq!(retry_resp["taskId"].as_str(), Some(task_id.as_str()));
+    assert_eq!(store.db.run_count(), 1);
+    let use_count_after: i64 = store
+        .db
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT use_count FROM workflow_templates WHERE id=?1",
+                rusqlite::params![tpl_id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(use_count_after, 1);
+}
+
+#[tokio::test]
+async fn create_launched_task_bundle_rolls_back_completely_on_failure() {
+    use std::sync::Arc;
+    use workstation_server::{
+        db::Db,
+        hub::Hub,
+        store::{LaunchTaskBundle, LaunchWorkflowNodeSeed, Store},
+        types::LaunchRequest,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let hub = Arc::new(Hub::new());
+    let db = Db::open(&tmp.path().join("rollback.db")).await.unwrap();
+    let store = Store::new(db, hub.clone());
+
+    // Inject a mid-transaction SQLite failure on work_units insert after tasks/task_specs/workflow_nodes/meta are written.
+    store
+        .db
+        .run(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER fail_wu_insert BEFORE INSERT ON work_units BEGIN SELECT RAISE(ABORT, 'injected_wu_failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let mut sub = hub.event_tx.subscribe();
+    let req: LaunchRequest = serde_json::from_value(json!({
+        "goal": "Rollback atomicity test",
+        "cwd": tmp.path().to_string_lossy().to_string(),
+    }))
+    .unwrap();
+    let bundle = LaunchTaskBundle {
+        req,
+        mode: "workflow".into(),
+        origin: "local".into(),
+        mobile_spec_json: None,
+        workflow_spec_json: Some("{\"nodes\":[]}".into()),
+        source_template_id: None,
+        source_template_version: None,
+        layout_json: Some("{}".into()),
+        workflow_nodes: vec![LaunchWorkflowNodeSeed {
+            node_id: "n0".into(),
+            title: "Node 0".into(),
+            kind: "agent".into(),
+        }],
+        initial_graph_version_spec_json: Some("{\"nodes\":[]}".into()),
+        initial_graph_version_actor: Some("launch".into()),
+        initial_graph_version_reason: Some("test".into()),
+        touch_template_id: None,
+        work_units: vec![("wu_crit_0".into(), "Criterion 0".into(), "pending".into())],
+    };
+
+    let err = store.create_launched_task_bundle(bundle).await;
+    assert!(
+        err.is_err(),
+        "expected injected trigger error to fail transaction"
+    );
+
+    // Verify complete rollback: 0 rows across all tables and 0 events published to Hub.
+    let counts: (i64, i64, i64, i64, i64, i64) = store
+        .db
+        .read(|conn| {
+            Ok((
+                conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM task_specs", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM workflow_nodes", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM workflow_graph_versions", [], |r| {
+                    r.get(0)
+                })?,
+                conn.query_row("SELECT COUNT(*) FROM work_units", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        counts,
+        (0, 0, 0, 0, 0, 0),
+        "all rows must roll back atomically"
+    );
+    assert!(
+        sub.try_recv().is_err(),
+        "task_created must not be published when transaction rolls back"
+    );
+}
+
+#[tokio::test]
+async fn workflow_launch_64_nodes_10_criteria_latency_benchmark_20_iters() {
+    use std::sync::Arc;
+    use workstation_server::{
+        AppState, ServerConfig,
+        auth::AuthManager,
+        db::Db,
+        gitlab::GitlabClient,
+        hub::Hub,
+        server::{ConnAuth, invoke_method},
+        store::Store,
+        supervisor::Supervisor,
+        types::now_ms,
+        workspace::WorkspaceRootsCache,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let hub = Arc::new(Hub::new());
+    let db = Db::open(&home.join("launch_bench.db")).await.unwrap();
+    let store = Store::new(db, hub.clone());
+    let supervisor = Arc::new(Supervisor::new(home.clone(), None));
+    let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
+    let auth = AuthManager::load_or_init(store.clone(), &home);
+    let cfg = ServerConfig {
+        home: home.clone(),
+        socket_path: home.join("workstation.sock"),
+        ..Default::default()
+    };
+    let workspace_roots_cache = WorkspaceRootsCache::new(&cfg);
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let state = Arc::new_cyclic(|weak| AppState {
+        config: cfg,
+        app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
+            weak.clone(),
+            store.clone(),
+            hub.clone(),
+        )),
+        store: store.clone(),
+        hub,
+        supervisor,
+        gitlab,
+        auth,
+        workspace_roots_cache,
+        started_at: now_ms(),
+        shutdown_tx,
+    });
+
+    let nodes: Vec<_> = (0..64)
+        .map(|i| {
+            let deps = if i == 0 {
+                vec![]
+            } else {
+                vec![format!("n{}", i - 1)]
+            };
+            json!({
+                "id": format!("n{i}"),
+                "title": format!("Step {i}"),
+                "kind": "agent",
+                "goal": format!("Execute step {i}"),
+                "deps": deps,
+            })
+        })
+        .collect();
+    let criteria: Vec<_> = (0..10)
+        .map(|i| json!({ "description": format!("Criterion {i}") }))
+        .collect();
+    let local_auth = ConnAuth {
+        scopes: vec!["*".into()],
+        full: true,
+        principal: "local".into(),
+        peer: "uds".into(),
+    };
+
+    let mut samples = Vec::with_capacity(20);
+    for i in 0..20 {
+        let params = json!({
+            "goal": format!("Bench workflow launch {i}"),
+            "mode": "workflow",
+            "cwd": ws.to_string_lossy().to_string(),
+            "autoStart": false,
+            "workflowSpec": { "name": format!("bench-{i}"), "maxParallel": 4, "nodes": nodes },
+            "acceptanceContract": { "criteria": criteria },
+        });
+        store.db.reset_run_count();
+        let t0 = Instant::now();
+        let resp = invoke_method(&state, "workstation.launch", params, &local_auth)
+            .await
+            .unwrap();
+        let dt = t0.elapsed();
+        assert_eq!(resp["reused"], json!(false));
+        assert_eq!(store.db.run_count(), 1);
+        samples.push(dt);
+    }
+
+    samples.sort();
+    let p50 = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95) / 100];
+    eprintln!(
+        "[workflow-launch-bench] 64 nodes + 10 criteria (20 iters, 1 writer job/launch): p50={p50:?} p95={p95:?}"
+    );
+    assert!(
+        p95 < Duration::from_millis(250),
+        "expected p95 batched 64-node launch < 250ms, got p50={p50:?} p95={p95:?}"
     );
 }

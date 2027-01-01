@@ -13,14 +13,14 @@ pub fn new_id(prefix: &str) -> String {
     format!("{}_{}", prefix, uuid::Uuid::new_v4().simple())
 }
 
-pub fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(data);
     hex::encode(h.finalize())
 }
 
-pub fn canonical_json(v: &Value) -> String {
+pub(crate) fn canonical_json(v: &Value) -> String {
     fn canon(v: &Value) -> String {
         match v {
             Value::Object(map) => {
@@ -454,9 +454,6 @@ impl RpcError {
         e.retryable = true;
         e
     }
-    pub fn storage_busy() -> Self {
-        Self::from_domain(&workstation_domain::DomainError::StorageBusy { backoff_ms: 200 })
-    }
     pub fn from_domain(d: &workstation_domain::DomainError) -> Self {
         let w = workstation_protocol::WireErrorPayload::from_domain(d);
         Self {
@@ -469,11 +466,7 @@ impl RpcError {
             details: w.details.map(Box::new),
         }
     }
-    pub fn with_details(mut self, details: Value) -> Self {
-        self.details = Some(Box::new(details));
-        self
-    }
-    pub fn with_reason(mut self, r: &str) -> Self {
+    pub(crate) fn with_reason(mut self, r: &str) -> Self {
         self.reason_code = Some(r.to_string());
         self
     }
@@ -554,7 +547,7 @@ impl From<workstation_application::AppError> for RpcError {
 
 pub type RpcResult<T> = Result<T, RpcError>;
 
-pub fn internal_err<E: std::fmt::Display>(e: E) -> RpcError {
+pub(crate) fn internal_err<E: std::fmt::Display>(e: E) -> RpcError {
     RpcError::internal(e.to_string())
 }
 

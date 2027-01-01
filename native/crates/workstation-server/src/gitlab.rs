@@ -13,6 +13,7 @@ pub struct GitlabClient {
 }
 
 fn build_http_client() -> reqwest::Client {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 5 {
             return attempt.error("too many redirects");
@@ -33,7 +34,7 @@ fn build_http_client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
-pub fn validate_gitlab_base_url(raw: &str) -> RpcResult<String> {
+pub(crate) fn validate_gitlab_base_url(raw: &str) -> RpcResult<String> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return Err(RpcError::invalid(
@@ -447,15 +448,6 @@ impl GitlabClient {
             "truncated": truncated,
         });
         Ok((out, full_patch, summary))
-    }
-
-    pub async fn get_mr_diff_files(
-        &self,
-        project_id: &str,
-        iid: i64,
-    ) -> RpcResult<Vec<DiffFileEntry>> {
-        let (files, _, _) = self.get_mr_diff(project_id, iid).await?;
-        Ok(files)
     }
 
     pub async fn create_draft_mr(

@@ -8,7 +8,7 @@ pub mod drivers;
 pub mod gitlab;
 pub mod gitops;
 pub mod hub;
-pub mod mobile;
+pub(crate) mod mobile;
 pub mod ndjson;
 pub mod policy;
 pub mod read_model;
@@ -20,9 +20,9 @@ pub(crate) mod tail_buffer;
 pub mod types;
 pub mod verify;
 pub mod workflow;
-pub mod workflow_edit;
+pub(crate) mod workflow_edit;
 pub mod workflow_templates;
-pub mod workflow_validate;
+pub(crate) mod workflow_validate;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -80,6 +80,7 @@ pub struct AppState {
     pub gitlab: gitlab::GitlabClient,
     pub auth: Arc<auth::AuthManager>,
     pub app_runtime: Arc<app_runtime::AppRuntime>,
+    pub workspace_roots_cache: workspace::WorkspaceRootsCache,
     pub started_at: i64,
     pub shutdown_tx: watch::Sender<bool>,
 }
@@ -171,6 +172,7 @@ impl AppState {
             Some(dir.path().to_path_buf()),
         );
         let (shutdown_tx, _) = watch::channel(false);
+        let workspace_roots_cache = workspace::WorkspaceRootsCache::new(&config);
         let state = Arc::new_cyclic(|weak| {
             let app_runtime = Arc::new(app_runtime::AppRuntime::new(
                 weak.clone(),
@@ -185,6 +187,7 @@ impl AppState {
                 gitlab,
                 auth,
                 app_runtime,
+                workspace_roots_cache,
                 started_at: types::now_ms(),
                 shutdown_tx,
             }

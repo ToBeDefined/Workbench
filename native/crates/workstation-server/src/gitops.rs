@@ -1381,10 +1381,6 @@ async fn validate_branch_name_with_runner(
     Ok(name)
 }
 
-pub async fn validate_branch_name(cwd: &Path, raw: &str) -> RpcResult<String> {
-    validate_branch_name_with_runner(&TokioCommandRunner, cwd, raw).await
-}
-
 pub fn validate_remote_name(raw: &str) -> RpcResult<String> {
     let name = raw.trim();
     if name.is_empty() || name.len() > 128 || name.starts_with('-') {
@@ -2953,6 +2949,7 @@ mod tests {
             ..Default::default()
         };
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&cfg);
         let state = Arc::new_cyclic(|weak| AppState {
             config: cfg,
             app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
@@ -2965,6 +2962,7 @@ mod tests {
             supervisor,
             gitlab: GitlabClient::from_env(),
             auth,
+            workspace_roots_cache,
             started_at: now_ms(),
             shutdown_tx,
         });

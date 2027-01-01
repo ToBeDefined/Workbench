@@ -98,6 +98,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
     let auth = crate::auth::AuthManager::load_or_init(store.clone(), &config.home);
     let (shutdown_tx, _) = watch::channel(false);
 
+    let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&config);
     let state = Arc::new_cyclic(|weak| {
         let app_runtime = Arc::new(crate::app_runtime::AppRuntime::new(
             weak.clone(),
@@ -112,6 +113,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
             gitlab,
             auth,
             app_runtime,
+            workspace_roots_cache,
             started_at: now_ms(),
             shutdown_tx,
         }
@@ -183,11 +185,11 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         *local_addr.lock().unwrap() = Some(actual);
 
         let acceptor = if has_tls {
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
             let certs = load_certs(config.tls_cert.as_ref().unwrap())?;
             let key = load_key(config.tls_key.as_ref().unwrap())?;
-            #[allow(deprecated)]
             let sc = rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
+                rustls::crypto::aws_lc_rs::default_provider(),
             ))
             .with_safe_default_protocol_versions()?
             .with_no_client_auth()
@@ -228,15 +230,16 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
 }
 
 fn load_certs(p: &Path) -> anyhow::Result<Vec<rustls::pki_types::CertificateDer<'static>>> {
-    let f = std::fs::File::open(p)?;
-    let mut rd = std::io::BufReader::new(f);
-    Ok(rustls_pemfile::certs(&mut rd).collect::<Result<Vec<_>, _>>()?)
+    use rustls::pki_types::pem::PemObject;
+    Ok(rustls::pki_types::CertificateDer::pem_file_iter(p)?.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn load_key(p: &Path) -> anyhow::Result<rustls::pki_types::PrivateKeyDer<'static>> {
-    let f = std::fs::File::open(p)?;
-    let mut rd = std::io::BufReader::new(f);
-    rustls_pemfile::private_key(&mut rd)?.ok_or_else(|| anyhow::anyhow!("no private key found"))
+    use rustls::pki_types::pem::PemObject;
+    rustls::pki_types::PrivateKeyDer::from_pem_file(p).map_err(|e| match e {
+        rustls::pki_types::pem::Error::NoItemsFound => anyhow::anyhow!("no private key found"),
+        other => anyhow::Error::new(other),
+    })
 }
 
 fn split_origin_and_path(normalized_uri: &str) -> Option<(&str, &str)> {

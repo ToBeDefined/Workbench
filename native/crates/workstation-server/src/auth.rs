@@ -1,7 +1,7 @@
 use crate::store::Store;
 use crate::types::*;
 use base64::Engine;
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -15,7 +15,6 @@ type VerifiedToken = (Vec<String>, String, Option<String>);
 
 pub struct AuthManager {
     pub store: Store,
-    pub signing_key: SigningKey,
     fail_locks: Mutex<HashMap<String, (u32, i64)>>,
     pub invites: Mutex<HashMap<String, InviteEntry>>,
 }
@@ -23,56 +22,21 @@ pub struct AuthManager {
 impl AuthManager {
     pub fn load_or_init(store: Store, home: &Path) -> Arc<Self> {
         std::fs::create_dir_all(home).ok();
-        let key_path = home.join("server-ed25519.key");
-        let sk = if key_path.exists() {
-            let bytes = std::fs::read(&key_path).unwrap_or_default();
-            if bytes.len() == 32 {
-                let mut arr = [0u8; 32];
-                arr.copy_from_slice(&bytes);
-                SigningKey::from_bytes(&arr)
-            } else {
-                Self::fresh_key(&key_path)
-            }
-        } else {
-            Self::fresh_key(&key_path)
-        };
         Arc::new(Self {
             store,
-            signing_key: sk,
             fail_locks: Mutex::new(HashMap::new()),
             invites: Mutex::new(HashMap::new()),
         })
     }
 
-    fn fresh_key(path: &Path) -> SigningKey {
-        let mut secret = [0u8; 32];
-        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut secret);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            let _ = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(path)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, &secret));
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = std::fs::write(path, secret);
-        }
-        SigningKey::from_bytes(&secret)
-    }
-
-    pub fn is_ip_locked(&self, ip: &str) -> bool {
+    pub(crate) fn is_ip_locked(&self, ip: &str) -> bool {
         let map = self.fail_locks.lock();
         map.get(ip)
             .map(|(_, until)| *until > now_ms())
             .unwrap_or(false)
     }
 
-    pub fn record_auth_failure(&self, ip: &str) {
+    pub(crate) fn record_auth_failure(&self, ip: &str) {
         let mut map = self.fail_locks.lock();
         let now = now_ms();
         let entry = map.entry(ip.to_string()).or_insert((0, 0));
@@ -86,7 +50,7 @@ impl AuthManager {
         }
     }
 
-    pub fn record_auth_success(&self, ip: &str) {
+    pub(crate) fn record_auth_success(&self, ip: &str) {
         self.fail_locks.lock().remove(ip);
     }
 
@@ -134,13 +98,7 @@ impl AuthManager {
         }).await.ok().flatten()
     }
 
-    pub fn sign_server_token(&self, payload: Value) -> String {
-        let b64p = B64_URL.encode(serde_json::to_vec(&payload).unwrap_or_default());
-        let sig = self.signing_key.sign(b64p.as_bytes());
-        format!("{}.{}", b64p, B64_URL.encode(sig.to_bytes()))
-    }
-
-    pub async fn dpop_verify(
+    pub(crate) async fn dpop_verify(
         &self,
         proof_jwt: &str,
         expected_method: &str,
@@ -235,18 +193,14 @@ impl AuthManager {
         Ok(jwk)
     }
 
-    pub fn jwk_thumbprint_of(jwk: &Value) -> String {
-        jwk_thumbprint(jwk)
-    }
-
-    pub async fn verify_totp(&self, secret_hex: &str, code: &str) -> bool {
+    pub(crate) async fn verify_totp(&self, secret_hex: &str, code: &str) -> bool {
         let scope_key = sha256_hex(secret_hex.as_bytes());
         let now_counter = (now_ms() / 1000 / 30) as u64;
         self.verify_totp_at(&scope_key, secret_hex, code, now_counter)
             .await
     }
 
-    pub async fn verify_totp_at(
+    pub(crate) async fn verify_totp_at(
         &self,
         scope_key: &str,
         secret_hex: &str,
@@ -311,7 +265,7 @@ impl AuthManager {
     }
 }
 
-pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -322,7 +276,7 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-pub fn jwk_thumbprint(jwk: &Value) -> String {
+pub(crate) fn jwk_thumbprint(jwk: &Value) -> String {
     let canon = json!({
         "crv": jwk.get("crv").and_then(Value::as_str).unwrap_or("Ed25519"),
         "kty": "OKP",
@@ -338,7 +292,7 @@ pub fn jwk_thumbprint(jwk: &Value) -> String {
 /// - omits default ports (`80` for `http`, `443` for `https`)
 /// - strips query and fragment components
 /// - rejects relative or malformed URIs
-pub fn normalize_htu(u: &str) -> Option<String> {
+pub(crate) fn normalize_htu(u: &str) -> Option<String> {
     let s = u.trim();
     let (raw_scheme, rest) = s.split_once("://")?;
     let scheme = match raw_scheme.to_ascii_lowercase().as_str() {
