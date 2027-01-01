@@ -157,10 +157,17 @@ impl WireWrite for WsW {
 
 pub(super) struct EventSubState {
     pub(super) last_seq: i64,
-    /// While `Some(buf)`, initial DB catchup is still running; the live forwarder
-    /// buffers matching events here instead of advancing `last_seq` or sending out
-    /// of order. Once catchup finishes and `buf` is drained, this becomes `None`.
+    /// While `Some(buf)`, initial DB catchup or lag recovery is running; the live
+    /// forwarder buffers matching events here instead of advancing `last_seq` or
+    /// sending out of order. Once catchup finishes and `buf` is drained, this
+    /// becomes `None`.
     pub(super) pending: Option<Vec<(i64, Value)>>,
+    /// True while a background catch-up or initial subscribe handoff task owns
+    /// SQLite replay for this subscription.
+    pub(super) catchup_running: bool,
+    /// Set when a lag/overflow occurs while `catchup_running` is true so the
+    /// active task performs another SQLite pass before returning to live mode.
+    pub(super) needs_catchup: bool,
 }
 
 impl EventSubState {
@@ -168,6 +175,8 @@ impl EventSubState {
         Arc::new(StdMutex::new(Self {
             last_seq: after_seq,
             pending: Some(Vec::new()),
+            catchup_running: true,
+            needs_catchup: false,
         }))
     }
 
@@ -175,6 +184,8 @@ impl EventSubState {
         Arc::new(StdMutex::new(Self {
             last_seq: 0,
             pending: None,
+            catchup_running: false,
+            needs_catchup: false,
         }))
     }
 }

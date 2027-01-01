@@ -104,6 +104,30 @@ impl Store {
             .await
             .map_err(RpcError::internal)
     }
+
+    #[cfg(test)]
+    pub(crate) async fn seed_events_for_test(
+        &self,
+        events: Vec<(Option<String>, String, Value)>,
+    ) -> RpcResult<Vec<EventEnvelope>> {
+        self.tx(move |conn, _hub| -> anyhow::Result<Vec<EventEnvelope>> {
+            let tx = conn.transaction()?;
+            let mut out = Vec::with_capacity(events.len());
+            for (task_id, kind, payload) in events {
+                out.push(emit_event_tx(
+                    &tx,
+                    task_id.as_deref(),
+                    None,
+                    &kind,
+                    payload,
+                )?);
+            }
+            tx.commit()?;
+            Ok(out)
+        })
+        .await
+        .map_err(RpcError::internal)
+    }
 }
 
 #[cfg(test)]
@@ -218,53 +242,42 @@ mod pagination_tests {
         .unwrap();
         let (task, _) = store.create_task(&req, "autonomy").await.unwrap();
 
-        let ev_hit = store
-            .append_event(
-                Some(task.id.clone()),
-                None,
-                "agent_message",
-                json!({
-                    "text": "Found ECONNREFUSED in PaymentGateway.swift during retry loop"
-                }),
-            )
+        let seeded = store
+            .seed_events_for_test(vec![
+                (
+                    Some(task.id.clone()),
+                    "agent_message".to_string(),
+                    json!({
+                        "text": "Found ECONNREFUSED in PaymentGateway.swift during retry loop"
+                    }),
+                ),
+                // Secret tokens and base64 screenshots must not be indexed in plaintext.
+                (
+                    Some(task.id.clone()),
+                    "agent_message".to_string(),
+                    json!({
+                        "text": "Authorization: Bearer sk-live-secret-999999999999 and ghp_supersecrettoken12345"
+                    }),
+                ),
+                (
+                    Some(task.id.clone()),
+                    "tool_result".to_string(),
+                    json!({
+                        "text": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA"
+                    }),
+                ),
+                (
+                    Some(task.id.clone()),
+                    "gate_opened".to_string(),
+                    json!({
+                        "title": "Approve production deploy gate",
+                        "isSecret": false
+                    }),
+                ),
+            ])
             .await
             .unwrap();
-
-        // Secret tokens and base64 screenshots must not be indexed in plaintext.
-        store
-            .append_event(
-                Some(task.id.clone()),
-                None,
-                "agent_message",
-                json!({
-                    "text": "Authorization: Bearer sk-live-secret-999999999999 and ghp_supersecrettoken12345"
-                }),
-            )
-            .await
-            .unwrap();
-        store
-            .append_event(
-                Some(task.id.clone()),
-                None,
-                "tool_result",
-                json!({
-                    "text": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA"
-                }),
-            )
-            .await
-            .unwrap();
-        store
-            .append_event(
-                Some(task.id.clone()),
-                None,
-                "gate_opened",
-                json!({
-                    "title": "Approve production deploy gate",
-                    "isSecret": false
-                }),
-            )
-            .await
-            .unwrap();
+        let ev_hit = seeded[0].clone();
 
         db.reset_read_count();
         let res = store
@@ -356,12 +369,11 @@ mod pagination_tests {
             .unwrap();
         state
             .store
-            .append_event(
+            .seed_events_for_test(vec![(
                 Some(task.id.clone()),
-                None,
-                "agent_message",
+                "agent_message".to_string(),
                 json!({ "text": "UniqueTranscriptNeedle42 in parser.rs" }),
-            )
+            )])
             .await
             .unwrap();
 

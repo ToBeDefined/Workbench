@@ -214,9 +214,19 @@ impl Store {
         }
         if out.clear_stream {
             self.stream_text.set(String::new());
+            self.stream_thought.set(String::new());
         }
         if !out.text_delta.is_empty() {
             self.stream_text.update(|s| s.push_str(&out.text_delta));
+        }
+        if !out.thought_delta.is_empty() {
+            self.stream_thought.update(|s| {
+                crate::store_logic::append_bounded_thought(
+                    s,
+                    &out.thought_delta,
+                    crate::store_logic::STREAM_THOUGHT_MAX_BYTES,
+                );
+            });
         }
         if out.opened {
             self.connected.set(true);
