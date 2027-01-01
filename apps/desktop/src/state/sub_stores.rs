@@ -13,7 +13,6 @@ pub struct ConnectionThemeStore {
     pub last_conn_error: Signal<String>,
     pub notice: Signal<String>,
     pub notice_tone: Signal<String>,
-    pub notice_seq: Signal<u64>,
     pub toast_visible: Signal<bool>,
     pub theme_epoch: Signal<u64>,
     pub theme_modal_open: Signal<bool>,
@@ -30,7 +29,6 @@ pub struct NavigationStore {
     pub task_search: Signal<String>,
     pub task_filter: Signal<String>,
     pub board_filter: Signal<String>,
-    pub utility_open: Signal<bool>,
 }
 
 #[derive(Clone)]
@@ -46,7 +44,6 @@ pub struct MissionStore {
     pub stream_text: Signal<String>,
     pub steer_text: Signal<String>,
     pub steer_mode: Signal<String>,
-    pub cancel_confirm_task_id: Signal<String>,
 }
 
 #[derive(Clone)]
@@ -94,7 +91,6 @@ pub struct DiffReviewStore {
     pub diff_all_files: Signal<bool>,
     pub diff_layout: Signal<String>,
     pub diff_loading: Signal<bool>,
-    pub diff_state: Signal<LoadState<()>>,
     pub diff_mutating: Signal<bool>,
     pub diff_discard_target: Signal<String>,
     pub diff_discard_untracked: Signal<bool>,
@@ -124,9 +120,6 @@ pub struct MobileStore {
     pub mobile_sel_from_all: Signal<bool>,
     pub mobile_shot_uri: Signal<String>,
     pub shot_zoom_open: Signal<bool>,
-    pub mobile_adhoc_cwd: Signal<String>,
-    pub mobile_adhoc_assert: Signal<String>,
-    pub mobile_adhoc_steps: Signal<String>,
     pub mobile_busy: Signal<bool>,
     pub mobile_runs_state: Signal<LoadState<()>>,
 }
@@ -138,7 +131,6 @@ pub struct ContextCapsuleStore {
     pub capsule_md: Signal<String>,
     pub capsule_meta: Signal<String>,
     pub capsule_loading: Signal<bool>,
-    pub capsule_state: Signal<LoadState<()>>,
 }
 
 #[derive(Clone)]
@@ -188,7 +180,6 @@ pub struct GitLabMrStore {
     pub mr_diff_sel: Signal<usize>,
     pub mr_diff_layout: Signal<String>,
     pub mr_loading: Signal<bool>,
-    pub mr_state: Signal<LoadState<()>>,
     pub gitlab_config: Signal<GitLabConfig>,
     pub mr_draft_open: Signal<bool>,
     pub mr_draft_provider: Signal<String>,
@@ -207,7 +198,6 @@ pub struct GitLabMrStore {
     pub mr_draft_desc: Signal<String>,
     pub mr_draft_busy: Signal<bool>,
     pub mr_draft_step_status: Signal<String>,
-    pub mr_draft_url: Signal<String>,
     pub mr_draft_result: Signal<String>,
 }
 
@@ -216,14 +206,12 @@ pub struct CodeBrowserStore {
     pub code_root: Signal<String>,
     pub code_root_input: Signal<String>,
     pub code_subdir: Signal<String>,
-    pub code_parent: Signal<String>,
     pub code_entries: Signal<Vec<RepoEntry>>,
     pub code_sel_path: Signal<String>,
     pub code_file_content: Signal<String>,
     pub code_file_info: Signal<String>,
     pub code_err: Signal<String>,
     pub code_loading: Signal<bool>,
-    pub code_state: Signal<LoadState<()>>,
 }
 
 #[derive(Clone)]
@@ -265,6 +253,4 @@ pub struct WindowControlsStore {
     pub diff_window_open: Signal<bool>,
     pub board_window_open: Signal<bool>,
     pub term_window_open: Signal<bool>,
-    pub terminal_cwd: Signal<String>,
-    pub terminal_session: Signal<u64>,
 }

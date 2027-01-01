@@ -152,6 +152,32 @@ pub fn format_gate_resolved_timeline(choice_id: &str, choice_label: Option<&str>
     format!("选择：{label}")
 }
 
+pub fn format_gate_summary(summary: &str, risk_class: &str) -> String {
+    let raw = summary.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+
+    let kept: Vec<&str> = raw
+        .split('·')
+        .map(str::trim)
+        .filter(|seg| !seg.is_empty())
+        .filter(|seg| !seg.starts_with("风险等级"))
+        .filter(|seg| !seg.starts_with("动作指纹"))
+        .collect();
+
+    if !kept.is_empty() {
+        return kept.join(" · ");
+    }
+
+    match risk_class.trim().to_ascii_lowercase().as_str() {
+        "critical" => "该操作属于严重风险动作，需要人工确认。".to_string(),
+        "high" => "该操作属于高风险动作，需要人工确认。".to_string(),
+        "medium" => "该操作存在一定风险，请确认后继续。".to_string(),
+        _ => "该操作需要人工确认后继续。".to_string(),
+    }
+}
+
 pub fn is_deny_choice(choice_id: &str, label: &str) -> bool {
     let id_low = choice_id.trim().to_ascii_lowercase();
     let lbl_low = label.trim().to_ascii_lowercase();
@@ -633,6 +659,23 @@ mod tests {
         assert_eq!(
             format_connection_error("UDS_CONNECT_FAILED (/tmp/a.sock): refused"),
             "UDS 连接失败 (/tmp/a.sock): refused"
+        );
+    }
+
+    #[test]
+    fn format_gate_summary_strips_raw_risk_and_digest_clutter() {
+        let raw = "风险等级 high · 推送到远程仓库属于外部可见动作，需要人工裁决 · 动作指纹 sha256:2e69f39";
+        assert_eq!(
+            format_gate_summary(raw, "high"),
+            "推送到远程仓库属于外部可见动作，需要人工裁决"
+        );
+        assert_eq!(
+            format_gate_summary("xcodebuild test -scheme Pay", "high"),
+            "xcodebuild test -scheme Pay"
+        );
+        assert_eq!(
+            format_gate_summary("风险等级 high · 动作指纹 sha256:abcdef", "high"),
+            "该操作属于高风险动作，需要人工确认。"
         );
     }
 }
