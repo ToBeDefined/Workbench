@@ -211,4 +211,44 @@ local resStr = m4.annotateMrOnPane({
 }, "@focused", reviewState)
 eq(resStr.applied, true, "string paneSpec applied")
 
+-- 6. Malformed findings & discussions with embedded NUL bytes in paths or math.huge lines are rejected.
+do
+	local malformedBuilt = m4.buildMrAnnotations({
+		mrIid = 99,
+		repo = repoRoot,
+		mergeBaseSha = mergeBase,
+		headSha = head,
+		discussions = {
+			{
+				id = "disc-nul-path",
+				resolved = false,
+				notes = {
+					{
+						id = 201,
+						body = "NUL path discussion",
+						position = { position_type = "text", head_sha = head, new_path = "Sources/Bad\0File.swift", new_line = 5 },
+					},
+				},
+			},
+			{
+				id = "disc-inf-line",
+				resolved = false,
+				notes = {
+					{
+						id = 202,
+						body = "Infinite line discussion",
+						position = { position_type = "text", head_sha = head, new_path = "Sources/Good.swift", new_line = math.huge },
+					},
+				},
+			},
+		},
+		findings = {
+			{ findingId = "find-nul-path", severity = "error", title = "Bad path", body = "Has NUL byte", path = "Sources/Bad\0Finding.swift", line = 10 },
+			{ findingId = "find-inf-line", severity = "warning", title = "Bad line", body = "Has huge line", path = "Sources/Good.swift", line = math.huge },
+		},
+	})
+	eq(#malformedBuilt.notes, 0, "malformed NUL-path and math.huge-line discussions/findings produce zero notes")
+	eq(malformedBuilt.files["Sources/Bad\0File.swift"], nil, "NUL-path discussion is excluded from file badges")
+end
+
 return { ok = true }

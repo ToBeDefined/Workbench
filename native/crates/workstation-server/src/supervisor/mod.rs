@@ -50,20 +50,20 @@ pub struct TaskRuntime {
 }
 
 impl TaskRuntime {
-    pub fn set_cancel(&self, cancelled: bool) {
+    pub(crate) fn set_cancel(&self, cancelled: bool) {
         self.cancel_signal.store(cancelled, Ordering::SeqCst);
         let _ = self.cancel_tx.send(cancelled);
     }
 
-    pub fn clear_pending_restart(&self) {
+    pub(crate) fn clear_pending_restart(&self) {
         self.loop_lifecycle.lock().pending_restart = None;
     }
 
-    pub fn has_pending_restart(&self) -> bool {
+    pub(crate) fn has_pending_restart(&self) -> bool {
         self.loop_lifecycle.lock().pending_restart.is_some()
     }
 
-    pub fn publish_status(&self, status: &str) {
+    pub(crate) fn publish_status(&self, status: &str) {
         self.status_tx.send_if_modified(|cur| {
             if cur.as_str() != status {
                 cur.clear();
@@ -119,7 +119,7 @@ impl Supervisor {
         )
     }
 
-    pub fn with_registry(
+    pub(crate) fn with_registry(
         home: PathBuf,
         default_omp_bin: Option<String>,
         driver_registry: Arc<AgentDriverRegistry>,
@@ -132,7 +132,7 @@ impl Supervisor {
         )
     }
 
-    pub fn with_registry_and_clock(
+    pub(crate) fn with_registry_and_clock(
         home: PathBuf,
         default_omp_bin: Option<String>,
         driver_registry: Arc<AgentDriverRegistry>,
@@ -160,12 +160,13 @@ impl Supervisor {
         }
     }
 
-    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
     }
 
-    pub fn store_ephemeral_secret_input(&self, gate_id: &str, value: String) {
+    pub(crate) fn store_ephemeral_secret_input(&self, gate_id: &str, value: String) {
         self.ephemeral_secret_inputs
             .lock()
             .insert(gate_id.to_string(), value);
@@ -175,18 +176,18 @@ impl Supervisor {
         self.ephemeral_secret_inputs.lock().remove(gate_id)
     }
 
-    pub fn authorize_local_task(&self, task_id: &str) {
+    pub(crate) fn authorize_local_task(&self, task_id: &str) {
         self.local_trusted_tasks
             .lock()
             .unwrap()
             .insert(task_id.to_string());
     }
 
-    pub fn is_local_trusted(&self, task_id: &str) -> bool {
+    pub(crate) fn is_local_trusted(&self, task_id: &str) -> bool {
         self.local_trusted_tasks.lock().unwrap().contains(task_id)
     }
 
-    pub fn effective_verify_policy_profile<'a>(
+    pub(crate) fn effective_verify_policy_profile<'a>(
         &self,
         task_id: &str,
         task_profile: &'a str,
@@ -203,11 +204,11 @@ impl Supervisor {
             .store(limit.max(1), Ordering::SeqCst);
     }
 
-    pub fn notify_gate_resolved(&self, gate: GateRecord) {
+    pub(crate) fn notify_gate_resolved(&self, gate: GateRecord) {
         let _ = self.gate_tx.send(gate);
     }
 
-    pub async fn is_turn_in_flight(&self, task_id: &str) -> bool {
+    pub(crate) async fn is_turn_in_flight(&self, task_id: &str) -> bool {
         let map = self.runtimes.lock().await;
         map.get(task_id)
             .map(|r| {
@@ -217,7 +218,7 @@ impl Supervisor {
             .unwrap_or(false)
     }
 
-    pub fn publish_task_status(&self, task_id: &str, status: &str) {
+    pub(crate) fn publish_task_status(&self, task_id: &str, status: &str) {
         let rt_opt = self.rt_index.lock().get(task_id).and_then(|w| w.upgrade());
         if let Some(rt) = rt_opt {
             rt.publish_status(status);
@@ -366,6 +367,7 @@ pub(crate) mod test_support {
             ..Default::default()
         };
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&cfg);
         Arc::new(AppState {
             config: cfg,
             store,
@@ -373,6 +375,7 @@ pub(crate) mod test_support {
             supervisor,
             gitlab: GitlabClient::from_env(),
             auth,
+            workspace_roots_cache,
             started_at: now_ms(),
             shutdown_tx,
         })

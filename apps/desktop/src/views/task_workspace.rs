@@ -1675,12 +1675,12 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
         .child(when(
             move || {
                 let g = gate.get();
-                !crate::display::format_gate_summary(&g.summary, &g.risk_class).is_empty()
+                !crate::ui_copy::format_gate_summary(&g.summary, &g.risk_class).is_empty()
             },
             move || {
                 text(move || {
                     let g = gate.get();
-                    k::sh(crate::display::format_gate_summary(
+                    k::sh(crate::ui_copy::format_gate_summary(
                         &g.summary,
                         &g.risk_class,
                     ))

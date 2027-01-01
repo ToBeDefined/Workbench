@@ -64,12 +64,8 @@ impl Store {
     }
 
     pub fn run_self_test_rpc(socket_path: &str) -> Result<Value, RpcError> {
-        let client = UdsClient::new(
-            socket_path,
-            Arc::new(|_| {}),
-            Arc::new(|_, _| {}),
-            Arc::new(|| {}),
-        );
+        let client =
+            UdsClient::new_with_lifecycle(socket_path, Arc::new(|_| {}), Arc::new(|_, _| {}));
         let deadline = Instant::now() + Duration::from_secs(5);
         while !client.is_connected() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
