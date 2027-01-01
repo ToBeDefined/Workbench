@@ -17,9 +17,11 @@ pub use driver_policy::{
 pub use error::AppError;
 pub use policy::{ActorContext, ActorKind, GraphMutationPolicy};
 pub use ports::{
-    BoxFuture, Clock, EngineControlPort, EventBroadcaster, GraphVersionInsert,
-    IdempotencyRepository, OutboxEvent, TaskHeader, TemplateGateway, UnitOfWork, UnitOfWorkFn,
-    UnitOfWorkTx,
+    AuthRepository, BoxFuture, CheckpointRepository, Clock, EngineControlPort, EventBroadcaster,
+    EventRepository, GateRepository, GraphVersionInsert, IdempotencyRepository, LeaseRepository,
+    MaintenanceRepository, MetaRepository, OutboxEvent, PolicyRuleRepository, TaskHeader,
+    TaskRepository, TemplateGateway, TemplateRepository, UnitOfWork, UnitOfWorkFn, UnitOfWorkTx,
+    WorkflowRepository,
 };
 pub use security_policy::{
     PolicyViolation, authorize_gate_resolution, check_writable_setting_key,

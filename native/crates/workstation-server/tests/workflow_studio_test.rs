@@ -731,13 +731,17 @@ async fn apply_spec_atomic_diff_history_rollback_layout_and_idempotency_no_meta(
     assert!(env.dir.join("d.txt").is_file() && env.dir.join("a.txt").is_file());
 
     // meta table must contain ZERO wf_mut / wf_budget keys after all these mutations.
-    let meta_junk: i64 = env.store().db.run(|conn| {
-        Ok(conn.query_row("SELECT COUNT(*) FROM meta WHERE key LIKE 'wf_mut:%' OR key LIKE 'wf_budget_done:%' OR key LIKE 'wf_budget_last:%'", [], |r| r.get(0))?)
-    }).await.unwrap();
-    assert_eq!(
-        meta_junk, 0,
-        "meta must not store workflow idempotency/budget keys"
-    );
+    for key in [
+        format!("wf_budget_done:{tid}"),
+        format!("wf_budget_last:{tid}"),
+        format!("wf_mut:{tid}:apply-1"),
+    ] {
+        assert!(
+            env.store().meta_get(&key).await.is_none(),
+            "meta must not store workflow idempotency/budget key {}",
+            key
+        );
+    }
 
     env.stop().await;
 }
@@ -854,44 +858,54 @@ async fn apply_spec_cas_running_guards_and_graph_version_retention_and_tombstone
         env.mutate_raw(&tid, json!([{ "op": "setMaxParallel", "maxParallel": mp }]))
             .await;
     }
-    let snap_cnt: i64 = env
-        .store()
-        .db
-        .run({
-            let t = tid.clone();
-            move |conn| {
-                Ok(conn.query_row(
-                    "SELECT COUNT(*) FROM workflow_graph_versions WHERE task_id=?1",
-                    rusqlite::params![t],
-                    |r| r.get(0),
-                )?)
-            }
-        })
-        .await
-        .unwrap();
+    let cur_gv = env.store().get_workflow_graph_version(&tid).await;
     assert!(
-        snap_cnt <= 100,
-        "workflow_graph_versions bounded at 100 per task, got {}",
-        snap_cnt
+        cur_gv > 105,
+        "expected >105 graph versions after mutations, got {}",
+        cur_gv
+    );
+    assert!(
+        env.store()
+            .get_workflow_graph_version_entry(&tid, 1)
+            .await
+            .unwrap()
+            .is_none(),
+        "workflow_graph_versions must prune oldest entries beyond 100-row retention window"
+    );
+    assert!(
+        env.store()
+            .get_workflow_graph_version_entry(&tid, cur_gv)
+            .await
+            .unwrap()
+            .is_some(),
+        "latest graph version snapshot must be retained"
     );
 
-    // Tombstone pruning: seed 120 fake removed rows directly, then trigger one mutation -> <=100 removed remain.
-    env.store().db.run({
-        let t = tid.clone();
-        move |conn| -> anyhow::Result<()> {
-            let now = now_ms();
-            for i in 0..120 {
-                conn.execute("INSERT OR REPLACE INTO workflow_nodes(parent_task_id, node_id, title, kind, status, attempt, summary, updated_at) VALUES(?1,?2,'t','command','removed',0,'',?3)", rusqlite::params![t, format!("dead_{}", i), now - 1000 + i])?;
-            }
-            Ok(())
-        }
-    }).await.unwrap();
+    // Tombstone pruning: seed 120 fake removed rows via Store, then trigger one mutation -> <=100 removed remain.
+    for i in 0..120 {
+        env.store()
+            .upsert_workflow_node(
+                &tid,
+                &format!("dead_{}", i),
+                "t",
+                "command",
+                "removed",
+                None,
+                "",
+                Some(0),
+            )
+            .await
+            .unwrap();
+    }
     env.mutate_raw(&tid, json!([{ "op": "setMaxParallel", "maxParallel": 4 }]))
         .await;
-    let rem_cnt: i64 = env.store().db.run({
-        let t = tid.clone();
-        move |conn| Ok(conn.query_row("SELECT COUNT(*) FROM workflow_nodes WHERE parent_task_id=?1 AND status='removed'", rusqlite::params![t], |r| r.get(0))?)
-    }).await.unwrap();
+    let rem_cnt = env
+        .store()
+        .list_workflow_nodes(&tid)
+        .await
+        .into_iter()
+        .filter(|n| n["status"] == "removed")
+        .count();
     assert!(
         rem_cnt <= 100,
         "removed tombstones pruned to <=100 per task, got {}",
@@ -1218,21 +1232,7 @@ async fn steer_directives_not_dropped_while_command_nodes_running_then_consumed_
 
     // Wait 1s across multiple workflow ticks while only command node is running; directive must remain queued in DB.
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    let still_queued: i64 = env
-        .store()
-        .db
-        .run({
-            let t = tid.clone();
-            move |conn| {
-                Ok(conn.query_row(
-                    "SELECT COUNT(*) FROM steer_items WHERE task_id=?1 AND status='queued'",
-                    rusqlite::params![t],
-                    |r| r.get(0),
-                )?)
-            }
-        })
-        .await
-        .unwrap();
+    let still_queued = env.store().peek_queued_steer(&tid, 100).await.len();
     assert_eq!(
         still_queued, 1,
         "queued directive must NOT be drained/consumed while no agent node starts"
@@ -1258,21 +1258,7 @@ async fn steer_directives_not_dropped_while_command_nodes_running_then_consumed_
         prompts.iter().map(|p| &p["msg"]).collect::<Vec<_>>()
     );
 
-    let queued_after: i64 = env
-        .store()
-        .db
-        .run({
-            let t = tid.clone();
-            move |conn| {
-                Ok(conn.query_row(
-                    "SELECT COUNT(*) FROM steer_items WHERE task_id=?1 AND status='queued'",
-                    rusqlite::params![t],
-                    |r| r.get(0),
-                )?)
-            }
-        })
-        .await
-        .unwrap();
+    let queued_after = env.store().peek_queued_steer(&tid, 100).await.len();
     assert_eq!(
         queued_after, 0,
         "directive marked consumed only after actual agent delivery"

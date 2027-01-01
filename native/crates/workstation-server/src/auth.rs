@@ -104,15 +104,12 @@ impl AuthManager {
         let token_hash = sha256_hex(token.as_bytes());
         let exp = ttl_ms.map(|t| now_ms() + t);
         let jkt = jwk.as_ref().map(jwk_thumbprint);
-        let scopes_c = scopes.clone();
-        let pid = principal_id.to_string();
-        let kd = kind.to_string();
         let token_c = token.clone();
-        self.store.db.run(move |conn| -> anyhow::Result<()> {
-            conn.execute("INSERT INTO auth_tokens(token_hash,principal_id,scopes_json,kind,created_at,expires_at,revoked,jwk_thumbprint) VALUES (?,?,?,?,?,?,0,?)",
-                rusqlite::params![token_hash, pid, serde_json::to_string(&scopes_c)?, kd, now_ms(), exp, jkt])?;
-            Ok(())
-        }).await.map_err(internal_err)?;
+        self.store
+            .auth
+            .insert_token(&token_hash, principal_id, scopes.clone(), kind, exp, jkt)
+            .await
+            .map_err(RpcError::from)?;
         Ok(
             json!({ "token": token_c, "tokenType": if jwk.is_some() { "DPoP" } else { "Bearer" }, "principalId": principal_id, "scopes": scopes, "expiresAt": exp }),
         )
@@ -120,18 +117,13 @@ impl AuthManager {
 
     pub async fn verify_token(&self, token: &str) -> Option<VerifiedToken> {
         let h = sha256_hex(token.as_bytes());
-        self.store.db.read(move |conn| -> anyhow::Result<Option<VerifiedToken>> {
-            let res = conn.query_row("SELECT scopes_json, principal_id, expires_at, revoked, jwk_thumbprint FROM auth_tokens WHERE token_hash=?1", rusqlite::params![h], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, i64>(3)?, r.get::<_, Option<String>>(4)?))
-            }).ok();
-            if let Some((sj, pid, exp, rev, thumb)) = res {
-                if rev != 0 { return Ok(None); }
-                if let Some(e) = exp && e < now_ms() { return Ok(None); }
-                let scopes: Vec<String> = serde_json::from_str(&sj).unwrap_or_default();
-                return Ok(Some((scopes, pid, thumb)));
-            }
-            Ok(None)
-        }).await.ok().flatten()
+        self.store
+            .auth
+            .verify_token(&h)
+            .await
+            .ok()
+            .flatten()
+            .map(|t| (t.scopes, t.principal_id, t.jwk_thumbprint))
     }
 
     pub fn sign_server_token(&self, payload: Value) -> String {
@@ -216,19 +208,7 @@ impl AuthManager {
             return Err("invalid jti".into());
         }
 
-        let jti_c = jti.to_string();
-        let inserted = self
-            .store
-            .db
-            .run(move |conn| -> anyhow::Result<bool> {
-                let n = conn.execute(
-                    "INSERT OR IGNORE INTO dpop_jti(jti, seen_at) VALUES (?, ?)",
-                    rusqlite::params![jti_c, now_ms()],
-                )?;
-                Ok(n == 1)
-            })
-            .await
-            .unwrap_or(false);
+        let inserted = self.store.auth.record_dpop_jti(jti).await.unwrap_or(false);
         if !inserted {
             return Err("dpop replay detected (jti already seen)".into());
         }
@@ -287,23 +267,10 @@ impl AuthManager {
             let Ok(ctr_i64) = i64::try_from(ctr) else {
                 return false;
             };
-            let scope_key = scope_key.to_string();
-            let updated_at = now_ms();
             return self
                 .store
-                .db
-                .run(move |conn| -> anyhow::Result<bool> {
-                    let n = conn.execute(
-                        "INSERT INTO totp_last_counter(scope_key, last_counter, updated_at) \
-                         VALUES (?1, ?2, ?3) \
-                         ON CONFLICT(scope_key) DO UPDATE SET \
-                             last_counter = excluded.last_counter, \
-                             updated_at = excluded.updated_at \
-                         WHERE excluded.last_counter > totp_last_counter.last_counter",
-                        rusqlite::params![scope_key, ctr_i64, updated_at],
-                    )?;
-                    Ok(n == 1)
-                })
+                .auth
+                .record_totp_counter(scope_key, ctr_i64)
                 .await
                 .unwrap_or(false);
         }
@@ -598,13 +565,8 @@ mod tests {
                 .await
         );
 
-        // Database error (missing table) must fail closed.
-        db.run(|conn| -> anyhow::Result<()> {
-            conn.execute("DROP TABLE totp_last_counter", [])?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+        // Database error (closed database) must fail closed.
+        db.close().await;
         let valid_code = gen_test_totp_code(secret_hex, 4000);
         assert!(
             !auth

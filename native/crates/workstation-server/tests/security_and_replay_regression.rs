@@ -341,42 +341,19 @@ async fn bridge_subscribe_replay_over_500_events_no_gap_no_duplicate_and_live_ha
     let tid = t.id.clone();
 
     // Seed 1,250 historical events in a single DB transaction (does not depend on live broadcast)
-    store
-        .tx({
-            let tid = tid.clone();
-            move |conn, _hub| {
-                for i in 0..1250 {
-                    workstation_server::store::emit_event_tx(
-                        conn,
-                        Some(&tid),
-                        None,
-                        "seed",
-                        json!({ "i": i }),
-                    )?;
-                }
-                Ok(())
-            }
+    let seed_batch: Vec<workstation_application::OutboxEvent> = (0..1250)
+        .map(|i| workstation_application::OutboxEvent {
+            task_id: Some(tid.clone()),
+            run_id: None,
+            kind: "seed".into(),
+            payload: json!({ "i": i }),
         })
-        .await
-        .unwrap();
+        .collect();
+    let seeded = store.append_events_batch(seed_batch, false).await.unwrap();
 
     // Global seq starts at 1 (task_created), so seed events are seq 2..=1251; after_seq of 13th seed is seq 14
-    let (after_seq, expect_first_seq, seeded_max_seq) = store
-        .db
-        .run(|conn| -> anyhow::Result<(i64, i64, i64)> {
-            let s13: i64 = conn.query_row(
-                "SELECT seq FROM events WHERE kind='seed' ORDER BY seq ASC LIMIT 1 OFFSET 12",
-                [],
-                |r| r.get(0),
-            )?;
-            let max_s: i64 =
-                conn.query_row("SELECT MAX(seq) FROM events WHERE kind='seed'", [], |r| {
-                    r.get(0)
-                })?;
-            Ok((s13, s13 + 1, max_s))
-        })
-        .await
-        .unwrap();
+    let s13 = seeded[12].seq;
+    let (after_seq, expect_first_seq, seeded_max_seq) = (s13, s13 + 1, seeded.last().unwrap().seq);
 
     // Concurrent writer appends 120 events WHILE bridge.subscribe is replaying >500 historical events (handoff race stress)
     let pipe = RpcPipe::connect(&sock).await.unwrap();

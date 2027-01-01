@@ -1,4 +1,4 @@
-use super::{Store, infra_policy_rules};
+use super::Store;
 use crate::types::*;
 use std::path::PathBuf;
 
@@ -28,16 +28,10 @@ impl Store {
         let ws_f = workspace_root
             .map(|s| canonical_workspace_root(&s))
             .filter(|s| !s.is_empty());
-        self.db
-            .run(move |conn| -> anyhow::Result<Vec<PolicyRuleRecord>> {
-                Ok(infra_policy_rules::list_policy_rules_conn(
-                    conn,
-                    scope_f.as_deref(),
-                    ws_f.as_deref(),
-                )?)
-            })
+        self.policy_rules
+            .list_policy_rules(scope_f, ws_f)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub async fn list_active_policy_rules_for_workspace(
@@ -45,10 +39,8 @@ impl Store {
         workspace_root: &str,
     ) -> Vec<PolicyRuleRecord> {
         let ws = canonical_workspace_root(workspace_root);
-        self.db
-            .run(move |conn| -> anyhow::Result<Vec<PolicyRuleRecord>> {
-                Ok(infra_policy_rules::list_active_policy_rules_for_workspace_conn(conn, &ws)?)
-            })
+        self.policy_rules
+            .list_active_policy_rules_for_workspace(&ws)
             .await
             .unwrap_or_default()
     }
@@ -94,24 +86,17 @@ impl Store {
             truncate_chars(created_by.trim(), 128)
         };
 
-        self.db
-            .run(move |conn| -> anyhow::Result<PolicyRuleRecord> {
-                let id = new_id("pr");
-                let now = now_ms();
-                Ok(infra_policy_rules::upsert_policy_rule_conn(
-                    conn,
-                    &id,
-                    &scope_norm,
-                    &ws_norm,
-                    &prog_norm,
-                    &tokens_clean,
-                    &risk_norm,
-                    now,
-                    &creator,
-                )?)
-            })
+        self.policy_rules
+            .upsert_policy_rule(
+                &scope_norm,
+                &ws_norm,
+                &prog_norm,
+                tokens_clean,
+                &risk_norm,
+                &creator,
+            )
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub async fn delete_policy_rule(&self, id: &str) -> RpcResult<bool> {
@@ -120,12 +105,10 @@ impl Store {
             return Err(RpcError::invalid("policy rule id required"));
         }
         let changed = self
-            .db
-            .run(move |conn| -> anyhow::Result<usize> {
-                Ok(infra_policy_rules::delete_policy_rule_conn(conn, &rid)?)
-            })
+            .policy_rules
+            .delete_policy_rule(&rid)
             .await
-            .map_err(RpcError::internal)?;
+            .map_err(RpcError::from)?;
         if changed == 0 {
             return Err(RpcError::not_found("policy rule not found"));
         }

@@ -108,9 +108,17 @@ async fn real_omp_local_slash_prompt_completes_without_model_via_supervisor() {
     );
 
     // command_output frame text must be captured as an agent_message event
-    let cnt: i64 = handle.state.store.db.run(|conn| -> anyhow::Result<i64> {
-        Ok(conn.query_row("SELECT COUNT(*) FROM events WHERE kind='agent_message' AND payload_json LIKE '%Workspace directories%'", [], |r| r.get(0))?)
-    }).await.unwrap();
+    let cnt = handle
+        .state
+        .store
+        .events_after(None, 0, 500)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| {
+            e.kind == "agent_message" && e.payload.to_string().contains("Workspace directories")
+        })
+        .count();
     assert!(
         cnt >= 1,
         "command_output text from /dirs should be recorded in agent_message events"

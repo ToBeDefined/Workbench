@@ -1,5 +1,104 @@
+use crate::db::Db;
+use crate::outbox::now_ms;
+use crate::util::{map_repo_anyhow, new_id};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::sync::Arc;
+use workstation_application::{BoxFuture, PolicyRuleRepository};
 use workstation_protocol::PolicyRuleRecord;
+
+pub struct SqlitePolicyRuleRepo {
+    pub db: Db,
+}
+
+impl SqlitePolicyRuleRepo {
+    pub fn new(db: Db) -> Arc<Self> {
+        Arc::new(Self { db })
+    }
+}
+
+impl PolicyRuleRepository for SqlitePolicyRuleRepo {
+    fn list_policy_rules(
+        &self,
+        scope: Option<String>,
+        workspace_root: Option<String>,
+    ) -> BoxFuture<'_, Vec<PolicyRuleRecord>> {
+        let db = self.db.clone();
+        Box::pin(async move {
+            db.run(move |conn| -> anyhow::Result<Vec<PolicyRuleRecord>> {
+                Ok(list_policy_rules_conn(
+                    conn,
+                    scope.as_deref(),
+                    workspace_root.as_deref(),
+                )?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn list_active_policy_rules_for_workspace(
+        &self,
+        workspace_root: &str,
+    ) -> BoxFuture<'_, Vec<PolicyRuleRecord>> {
+        let db = self.db.clone();
+        let ws = workspace_root.to_string();
+        Box::pin(async move {
+            db.run(move |conn| -> anyhow::Result<Vec<PolicyRuleRecord>> {
+                Ok(list_active_policy_rules_for_workspace_conn(conn, &ws)?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn upsert_policy_rule(
+        &self,
+        scope: &str,
+        workspace_root: &str,
+        program: &str,
+        prefix_tokens: Vec<String>,
+        max_risk_class: &str,
+        created_by: &str,
+    ) -> BoxFuture<'_, PolicyRuleRecord> {
+        let db = self.db.clone();
+        let scope_norm = scope.to_string();
+        let ws_norm = workspace_root.to_string();
+        let prog_norm = program.to_string();
+        let risk_norm = max_risk_class.to_string();
+        let creator = created_by.to_string();
+        Box::pin(async move {
+            db.run(move |conn| -> anyhow::Result<PolicyRuleRecord> {
+                let id = new_id("pr");
+                let now = now_ms();
+                Ok(upsert_policy_rule_conn(
+                    conn,
+                    &id,
+                    &scope_norm,
+                    &ws_norm,
+                    &prog_norm,
+                    &prefix_tokens,
+                    &risk_norm,
+                    now,
+                    &creator,
+                )?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn delete_policy_rule(&self, id: &str) -> BoxFuture<'_, usize> {
+        let db = self.db.clone();
+        let rid = id.to_string();
+        Box::pin(async move {
+            db.run(move |conn| -> anyhow::Result<usize> {
+                Ok(delete_policy_rule_conn(conn, &rid)?)
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+}
 
 pub fn policy_rule_from_row(r: &Row) -> rusqlite::Result<PolicyRuleRecord> {
     let tokens_json: String = r.get(4)?;

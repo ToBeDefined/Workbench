@@ -105,6 +105,14 @@ if ui_kit_direct_bad:
     )
 assert_pure(desktop_manifest, "workstation-ui-kit", ui_kit_banned_business, ("nsh-js", "quickjs"))
 print(f"  OK: workstation-ui-kit direct deps clean: {sorted(ui_kit_direct)}")
+
+server_manifest = repo / "native/crates/workstation-server/Cargo.toml"
+server_direct = direct_deps_from_manifest(server_manifest)
+if "rusqlite" in server_direct:
+    raise SystemExit(
+        "ARCH_GUARD_FAIL: workstation-server Cargo.toml must not directly depend on 'rusqlite' (all SQLite access must live in workstation-infrastructure)"
+    )
+print(f"  OK: workstation-server Cargo.toml has zero direct rusqlite dependency ({len(server_direct)} direct deps)")
 PY
 
 echo "==> [guard 2/6] Pure core & UI-kit source files never import forbidden runtime/business layers"
@@ -114,6 +122,7 @@ repo = pathlib.Path(sys.argv[1])
 checks = [
     (repo / "native/crates/workstation-domain/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "std::process::Command")),
     (repo / "native/crates/workstation-application/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core")),
+    (repo / "native/crates/workstation-server/src", ("rusqlite", "Db::run")),
     (repo / "apps/desktop/crates/workstation-desktop-core/src", ("rusqlite", "tokio::", "use nsh_", "nsh_core", "nsh_base")),
     (
         repo / "apps/desktop/crates/workstation-ui-kit/src",

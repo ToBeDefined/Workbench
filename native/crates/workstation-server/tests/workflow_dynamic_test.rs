@@ -1513,14 +1513,34 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
         1
     );
 
-    // Insert an orphan open permission gate directly into SQLite (as if driver dialog were pending at kill).
-    {
-        let conn = rusqlite::Connection::open(home.join("workstation-server.db")).unwrap();
-        conn.execute(
-            "INSERT INTO gates(id,task_id,kind,status,title,summary,risk_class,action_digest,choices_json,recommended,context_json,revision,created_at) VALUES ('g_orphan_perm',?1,'permission','open','权限','s','high','d','[{\"id\":\"allow_once\",\"label\":\"允许\"}]','allow_once','{}',1,?2)",
-            rusqlite::params![pool_tid, now_ms()],
-        ).unwrap();
-    }
+    // Insert an orphan open permission gate directly via Store (as if driver dialog were pending at kill).
+    let orphan_gate_id = {
+        let db = workstation_server::db::Db::open(&home.join("workstation-server.db"))
+            .await
+            .unwrap();
+        let hub = std::sync::Arc::new(workstation_server::hub::Hub::new());
+        let tmp_store = workstation_server::store::Store::new(db.clone(), hub);
+        let (g, _) = tmp_store
+            .create_gate(
+                Some(pool_tid.clone()),
+                "permission",
+                "权限",
+                "s",
+                "high",
+                &json!({ "d": "orphan" }),
+                vec![workstation_server::types::GateChoice {
+                    id: "allow_once".into(),
+                    label: "允许".into(),
+                }],
+                Some("allow_once".into()),
+                json!({}),
+                None,
+            )
+            .await
+            .unwrap();
+        db.close().await;
+        g.id
+    };
 
     // SIGKILL server process (no graceful shutdown).
     proc.kill().unwrap();
@@ -1548,7 +1568,7 @@ async fn sigkill_restart_recovers_leases_orphan_gates_and_done_workflow_nodes() 
     let g_orphan = handle2
         .state
         .store
-        .get_gate("g_orphan_perm")
+        .get_gate(&orphan_gate_id)
         .await
         .unwrap()
         .unwrap();

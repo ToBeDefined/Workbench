@@ -380,6 +380,310 @@ pub struct PolicyRuleRecord {
     pub created_by: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunRecord {
+    pub id: String,
+    pub task_id: String,
+    pub attempt: i64,
+    pub kind: String,
+    pub status: String,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    pub exit_code: Option<i64>,
+    pub failure_sig: String,
+    pub verify_status: Option<String>,
+    pub tree_hash: String,
+    pub cost_usd: f64,
+    pub tokens: i64,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HypothesisRecord {
+    pub id: String,
+    pub task_id: String,
+    pub statement: String,
+    pub status: String,
+    pub evidence: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionRecord {
+    pub id: String,
+    pub task_id: String,
+    pub title: String,
+    pub rationale: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkUnitRecord {
+    pub id: String,
+    pub task_id: String,
+    pub title: String,
+    pub status: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationRecord {
+    pub id: String,
+    pub task_id: String,
+    pub run_id: Option<String>,
+    pub attempt: i64,
+    pub status: String,
+    pub commands: Vec<String>,
+    pub tree_hash: String,
+    pub baseline_tree_hash: String,
+    pub protected_violations: Vec<String>,
+    pub log_digest: Value,
+    pub log_artifact_id: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GateRecord {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub kind: String,
+    pub status: String,
+    pub title: String,
+    pub summary: String,
+    pub risk_class: String,
+    pub action_digest: String,
+    pub choices: Vec<GateChoice>,
+    pub recommended: Option<String>,
+    pub revision: i64,
+    pub choice: Option<String>,
+    pub created_at: i64,
+    pub resolved_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_secret: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiline: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolSlot {
+    pub id: String,
+    pub root_path: String,
+    pub label: String,
+    pub state: String,
+    pub holder_task_id: Option<String>,
+    pub lease_expires_at: Option<i64>,
+    pub project_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceLease {
+    pub device_id: String,
+    pub platform: String,
+    pub name: String,
+    pub state: String,
+    pub holder_task_id: Option<String>,
+    pub lease_expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchRequest {
+    pub goal: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub driver_kind: Option<String>,
+    #[serde(default)]
+    pub isolation_mode: Option<String>,
+    #[serde(default)]
+    pub autonomy_profile: Option<String>,
+    #[serde(default)]
+    pub verify_commands: Vec<String>,
+    #[serde(default)]
+    pub protected_paths: Vec<String>,
+    #[serde(default)]
+    pub acceptance_contract: Option<Value>,
+    #[serde(default)]
+    pub budget_usd: Option<f64>,
+    #[serde(default)]
+    pub max_attempts: Option<i64>,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_start: bool,
+    #[serde(default)]
+    pub parent_task_id: Option<String>,
+    #[serde(default)]
+    pub pool_slot_id: Option<String>,
+    #[serde(default)]
+    pub driver_command: Option<String>,
+    #[serde(default)]
+    pub mobile: Option<MobileVerifySpec>,
+    #[serde(default)]
+    pub workflow_spec: Option<Value>,
+    #[serde(default)]
+    pub template_id: Option<String>,
+    #[serde(default)]
+    pub template_version: Option<i64>,
+    #[serde(default)]
+    pub workflow_layout: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GateResolveRequest {
+    pub gate_id: String,
+    pub choice: String,
+    #[serde(default, alias = "inputText", alias = "value", alias = "text")]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub expected_revision: Option<i64>,
+    #[serde(default)]
+    pub action_digest: Option<String>,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveFilter {
+    ActiveOnly,
+    IncludeAll,
+    ArchivedOnly,
+}
+
+impl ArchiveFilter {
+    pub fn from_rpc_params(params: &Value) -> Self {
+        if params
+            .get("archivedOnly")
+            .or_else(|| params.get("archived"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            Self::ArchivedOnly
+        } else if params
+            .get("includeArchived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            Self::IncludeAll
+        } else {
+            Self::ActiveOnly
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct OverviewSnapshot {
+    pub tasks: Vec<TaskRecord>,
+    pub open_gates: Vec<GateRecord>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MissionSnapshot {
+    pub task: TaskRecord,
+    pub hypotheses: Vec<HypothesisRecord>,
+    pub decisions: Vec<DecisionRecord>,
+    pub work_units: Vec<WorkUnitRecord>,
+    pub verifications: Vec<VerificationRecord>,
+    pub runs: Vec<RunRecord>,
+    pub open_gates: Vec<GateRecord>,
+    pub queued_steer_count: i64,
+    pub checkpoints: Vec<CheckpointRecord>,
+    pub child_open_gates: Vec<GateRecord>,
+    pub workflow_nodes: Vec<Value>,
+    pub mobile_runs: Vec<Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WorkflowGraphSnapshot {
+    pub task: TaskRecord,
+    pub graph_version: i64,
+    pub workflow_spec: Option<Value>,
+    pub runtime_nodes: Vec<Value>,
+    pub child_runtime_map: std::collections::HashMap<String, (String, i64)>,
+    pub raw_layout: Value,
+    pub source_template_id: Option<String>,
+    pub source_template_version: Option<i64>,
+    pub has_parent_mobile: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct WorkflowNodesSnapshot {
+    pub nodes: Vec<Value>,
+    pub spec: Option<Value>,
+    pub graph_version: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct CapsuleInputs {
+    pub hypotheses: Vec<HypothesisRecord>,
+    pub decisions: Vec<DecisionRecord>,
+    pub work_units: Vec<WorkUnitRecord>,
+    pub verifications: Vec<VerificationRecord>,
+    pub runs: Vec<RunRecord>,
+    pub event_count: i64,
+}
+
+#[derive(Debug, Clone)]
+pub enum PoolSlotReleaseCheck {
+    NotFound,
+    NotLeased,
+    WrongHolder,
+    Transitioned {
+        root_path: String,
+        reset_cmd: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateGateInput {
+    pub task_id: Option<String>,
+    pub kind: String,
+    pub title: String,
+    pub summary: String,
+    pub risk_class: String,
+    pub action: Value,
+    pub choices: Vec<GateChoice>,
+    pub recommended: Option<String>,
+    pub context: Value,
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedAuthToken {
+    pub scopes: Vec<String>,
+    pub principal_id: String,
+    pub jwk_thumbprint: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TemplateSeedOwned {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub spec: WorkflowSpec,
+    pub note: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

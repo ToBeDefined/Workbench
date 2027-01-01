@@ -2198,12 +2198,15 @@ name = "workstation-infrastructure"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "hex",
  "parking_lot",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
+ "uuid",
  "workstation-application",
  "workstation-domain",
  "workstation-protocol",
@@ -2247,7 +2250,6 @@ dependencies = [
  "parking_lot",
  "rand_core 0.6.4",
  "reqwest",
- "rusqlite",
  "rustls",
  "rustls-pemfile",
  "schemars",

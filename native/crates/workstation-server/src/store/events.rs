@@ -1,6 +1,7 @@
-use super::{Store, emit_event_tx, infra_events};
+use super::Store;
 use crate::types::*;
 use serde_json::Value;
+use workstation_application::OutboxEvent;
 
 impl Store {
     pub async fn append_event(
@@ -10,16 +11,21 @@ impl Store {
         kind: &str,
         payload: Value,
     ) -> RpcResult<EventEnvelope> {
-        let k = kind.to_string();
-        self.tx(move |conn, _hub| -> anyhow::Result<EventEnvelope> {
-            let tx = conn.transaction()?;
-            let ev = emit_event_tx(&tx, task_id.as_deref(), run_id.as_deref(), &k, payload)?;
-            tx.commit()?;
-            _hub.publish_event(ev.clone());
-            Ok(ev)
-        })
-        .await
-        .map_err(RpcError::internal)
+        self.events
+            .append_event(task_id, run_id, kind, payload)
+            .await
+            .map_err(RpcError::from)
+    }
+
+    pub async fn append_events_batch(
+        &self,
+        events: Vec<OutboxEvent>,
+        broadcast: bool,
+    ) -> RpcResult<Vec<EventEnvelope>> {
+        self.events
+            .append_events_batch(events, broadcast)
+            .await
+            .map_err(RpcError::from)
     }
 
     pub async fn events_after(
@@ -37,17 +43,10 @@ impl Store {
         after_seq: i64,
         limit: i64,
     ) -> RpcResult<(Vec<EventEnvelope>, bool)> {
-        self.db
-            .read(move |conn| {
-                Ok(infra_events::events_after_page_conn(
-                    conn,
-                    task_id.as_deref(),
-                    after_seq,
-                    limit,
-                )?)
-            })
+        self.events
+            .events_after_page(task_id, after_seq, limit)
             .await
-            .map_err(RpcError::internal)
+            .map_err(RpcError::from)
     }
 
     pub async fn recent_events(&self, task_id: &str, limit: i64) -> Vec<EventEnvelope> {
@@ -62,26 +61,14 @@ impl Store {
         before_seq: Option<i64>,
         limit: i64,
     ) -> (Vec<EventEnvelope>, bool) {
-        self.db
-            .read(move |conn| {
-                Ok(infra_events::recent_events_page_conn(
-                    conn,
-                    task_id.as_deref(),
-                    before_seq,
-                    limit,
-                )?)
-            })
+        self.events
+            .recent_events_page(task_id, before_seq, limit)
             .await
             .unwrap_or_else(|_| (Vec::new(), false))
     }
 
     pub async fn last_agent_message(&self, task_id: &str) -> Option<String> {
-        let tid = task_id.to_string();
-        self.db
-            .read(move |conn| Ok(infra_events::last_agent_message_conn(conn, &tid)?))
-            .await
-            .ok()
-            .flatten()
+        self.events.last_agent_message(task_id).await.ok().flatten()
     }
 }
 

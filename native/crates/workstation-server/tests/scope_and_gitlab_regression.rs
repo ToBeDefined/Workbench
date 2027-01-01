@@ -664,6 +664,7 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
             &serde_json::from_value::<LaunchRequest>(json!({
                 "goal": "Child task with open gate",
                 "cwd": cwd_str,
+                "parentTaskId": parent_task.id,
             }))
             .unwrap(),
             "task",
@@ -683,23 +684,8 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
         .await
         .unwrap();
 
-    // Link child_task -> parent_task and mark stagnated_task as stagnated.
-    let parent_id_c = parent_task.id.clone();
-    let child_id_c = child_task.id.clone();
-    let stagnated_id_c = stagnated_task.id.clone();
     store
-        .db
-        .run(move |conn| {
-            conn.execute(
-                "UPDATE tasks SET parent_task_id = ?1 WHERE id = ?2",
-                rusqlite::params![parent_id_c, child_id_c],
-            )?;
-            conn.execute(
-                "UPDATE tasks SET status = 'stagnated' WHERE id = ?1",
-                rusqlite::params![stagnated_id_c],
-            )?;
-            Ok(())
-        })
+        .update_task_status(&stagnated_task.id, "stagnated", None)
         .await
         .unwrap();
 

@@ -54,125 +54,12 @@ pub fn action_digest(action: &Value) -> String {
 
 pub use workstation_domain::model::truncate_chars;
 
-pub use workstation_protocol::{CheckpointRecord, GateChoice, PolicyRuleRecord, TaskRecord};
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RunRecord {
-    pub id: String,
-    pub task_id: String,
-    pub attempt: i64,
-    pub kind: String,
-    pub status: String,
-    pub started_at: i64,
-    pub ended_at: Option<i64>,
-    pub exit_code: Option<i64>,
-    pub failure_sig: String,
-    pub verify_status: Option<String>,
-    pub tree_hash: String,
-    pub cost_usd: f64,
-    pub tokens: i64,
-    pub summary: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verification: Option<Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct HypothesisRecord {
-    pub id: String,
-    pub task_id: String,
-    pub statement: String,
-    pub status: String,
-    pub evidence: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DecisionRecord {
-    pub id: String,
-    pub task_id: String,
-    pub title: String,
-    pub rationale: String,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkUnitRecord {
-    pub id: String,
-    pub task_id: String,
-    pub title: String,
-    pub status: String,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct VerificationRecord {
-    pub id: String,
-    pub task_id: String,
-    pub run_id: Option<String>,
-    pub attempt: i64,
-    pub status: String,
-    pub commands: Vec<String>,
-    pub tree_hash: String,
-    pub baseline_tree_hash: String,
-    pub protected_violations: Vec<String>,
-    pub log_digest: Value,
-    pub log_artifact_id: Option<String>,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GateRecord {
-    pub id: String,
-    pub task_id: Option<String>,
-    pub kind: String,
-    pub status: String,
-    pub title: String,
-    pub summary: String,
-    pub risk_class: String,
-    pub action_digest: String,
-    pub choices: Vec<GateChoice>,
-    pub recommended: Option<String>,
-    pub revision: i64,
-    pub choice: Option<String>,
-    pub created_at: i64,
-    pub resolved_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_secret: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefill: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multiline: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PoolSlot {
-    pub id: String,
-    pub root_path: String,
-    pub label: String,
-    pub state: String,
-    pub holder_task_id: Option<String>,
-    pub lease_expires_at: Option<i64>,
-    pub project_mode: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceLease {
-    pub device_id: String,
-    pub platform: String,
-    pub name: String,
-    pub state: String,
-    pub holder_task_id: Option<String>,
-    pub lease_expires_at: Option<i64>,
-}
+pub use workstation_protocol::{
+    ArchiveFilter, CapsuleInputs, CheckpointRecord, DecisionRecord, DeviceLease, GateChoice,
+    GateRecord, GateResolveRequest, HypothesisRecord, LaunchRequest, MissionSnapshot,
+    OverviewSnapshot, PolicyRuleRecord, PoolSlot, RunRecord, TaskRecord, VerificationRecord,
+    WorkUnitRecord, WorkflowGraphSnapshot, WorkflowNodesSnapshot,
+};
 
 pub use workstation_protocol::event::EventEnvelope;
 
@@ -317,58 +204,6 @@ pub struct CapsulePreview {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct LaunchRequest {
-    pub goal: String,
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub mode: Option<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub driver_kind: Option<String>,
-    #[serde(default)]
-    pub isolation_mode: Option<String>,
-    #[serde(default)]
-    pub autonomy_profile: Option<String>,
-    #[serde(default)]
-    pub verify_commands: Vec<String>,
-    #[serde(default)]
-    pub protected_paths: Vec<String>,
-    #[serde(default)]
-    pub acceptance_contract: Option<Value>,
-    #[serde(default)]
-    pub budget_usd: Option<f64>,
-    #[serde(default)]
-    pub max_attempts: Option<i64>,
-    #[serde(default)]
-    pub idempotency_key: Option<String>,
-    #[serde(default = "default_true")]
-    pub auto_start: bool,
-    #[serde(default)]
-    pub parent_task_id: Option<String>,
-    #[serde(default)]
-    pub pool_slot_id: Option<String>,
-    #[serde(default)]
-    pub driver_command: Option<String>,
-    #[serde(default)]
-    pub mobile: Option<crate::mobile::MobileVerifySpec>,
-    #[serde(default)]
-    pub workflow_spec: Option<serde_json::Value>,
-    #[serde(default)]
-    pub template_id: Option<String>,
-    #[serde(default)]
-    pub template_version: Option<i64>,
-    #[serde(default)]
-    pub workflow_layout: Option<serde_json::Value>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct PromptSubmitRequest {
     #[serde(default)]
     pub task_id: Option<String>,
@@ -383,21 +218,6 @@ pub struct PromptSubmitRequest {
 
 fn default_auto() -> String {
     "auto".into()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GateResolveRequest {
-    pub gate_id: String,
-    pub choice: String,
-    #[serde(default, alias = "inputText", alias = "value", alias = "text")]
-    pub note: Option<String>,
-    #[serde(default)]
-    pub expected_revision: Option<i64>,
-    #[serde(default)]
-    pub action_digest: Option<String>,
-    #[serde(default)]
-    pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -515,22 +335,26 @@ impl From<workstation_application::AppError> for RpcError {
                 code,
                 message,
                 retryable,
-            } => {
-                let mut e = Self::new(&code, message);
-                e.retryable = retryable;
-                e.http_status = if code == "NOT_FOUND" {
-                    404
-                } else if code == "VERSION_CONFLICT" {
-                    409
-                } else if retryable {
-                    503
-                } else if code == "INTERNAL_ERROR" {
-                    500
-                } else {
-                    400
-                };
-                e
-            }
+            } => match code.as_str() {
+                "GATE_NOT_FOUND" => Self::not_found(message).with_reason("gate_not_found"),
+                "POOL_EXHAUSTED" => {
+                    Self::conflict("WORKSPACE_BUSY", message).with_reason("pool_exhausted")
+                }
+                "WORKSPACE_BUSY"
+                | "GATE_ALREADY_RESOLVED"
+                | "VERSION_CONFLICT"
+                | "SLOT_NOT_LEASED" => Self::conflict(&code, message),
+                "NOT_FOUND" => Self::not_found(message),
+                "POLICY_DENIED" => Self::forbidden(message),
+                "INVALID_INPUT" => Self::invalid(message),
+                "INTERNAL_ERROR" => Self::internal(message),
+                _ => {
+                    let mut e = Self::new(&code, message);
+                    e.retryable = retryable;
+                    e.http_status = if retryable { 503 } else { 400 };
+                    e
+                }
+            },
             workstation_application::AppError::Wire {
                 code,
                 domain_code,
