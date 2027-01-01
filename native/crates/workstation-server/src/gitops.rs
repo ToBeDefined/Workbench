@@ -2953,6 +2953,7 @@ mod tests {
             ..Default::default()
         };
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let workspace_roots_cache = crate::workspace::WorkspaceRootsCache::new(&cfg);
         let state = Arc::new(AppState {
             config: cfg,
             store: store.clone(),
@@ -2960,6 +2961,7 @@ mod tests {
             supervisor,
             gitlab: GitlabClient::from_env(),
             auth,
+            workspace_roots_cache,
             started_at: now_ms(),
             shutdown_tx,
         });

@@ -7,7 +7,7 @@ mod tasks;
 mod workflows;
 
 pub use policy_rules::canonical_workspace_root;
-pub use tasks::ArchiveFilter;
+pub use tasks::{ArchiveFilter, LaunchTaskBundle, LaunchWorkflowNodeSeed};
 
 use crate::db::Db;
 use crate::hub::Hub;
@@ -16,6 +16,7 @@ use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct OverviewSnapshot {
     pub tasks: Vec<TaskRecord>,
@@ -151,6 +152,7 @@ pub(super) fn dev_from_row(r: &Row) -> rusqlite::Result<DeviceLease> {
 
 pub use workstation_infrastructure::checkpoints as infra_checkpoints;
 pub use workstation_infrastructure::events as infra_events;
+pub(super) use workstation_infrastructure::meta::meta_set_conn;
 pub use workstation_infrastructure::outbox::emit_event_tx;
 pub use workstation_infrastructure::policy_rules as infra_policy_rules;
 pub use workstation_infrastructure::tasks as infra_tasks;
@@ -162,6 +164,7 @@ pub struct Store {
     pub db: Db,
     pub hub: Arc<Hub>,
     status_hook: Arc<parking_lot::Mutex<Option<StatusChangeHook>>>,
+    pool_roots_generation: Arc<AtomicU64>,
 }
 
 impl Store {
@@ -170,7 +173,16 @@ impl Store {
             db,
             hub,
             status_hook: Arc::new(parking_lot::Mutex::new(None)),
+            pool_roots_generation: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub fn pool_roots_generation(&self) -> u64 {
+        self.pool_roots_generation.load(Ordering::Acquire)
+    }
+
+    pub(super) fn bump_pool_roots_generation(&self) {
+        self.pool_roots_generation.fetch_add(1, Ordering::Release);
     }
 
     pub fn set_status_hook(&self, hook: StatusChangeHook) {

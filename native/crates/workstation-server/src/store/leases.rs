@@ -12,7 +12,7 @@ impl Store {
         let reset_cmd = reset_cmd
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        self.db.run(move |conn| -> anyhow::Result<Vec<PoolSlot>> {
+        let out = self.db.run(move |conn| -> anyhow::Result<Vec<PoolSlot>> {
             let tx = conn.transaction()?;
             for (i, p) in paths.iter().enumerate() {
                 if p.trim().is_empty() { continue; }
@@ -29,7 +29,9 @@ impl Store {
             }
             tx.commit()?;
             Ok(out)
-        }).await.map_err(RpcError::internal)
+        }).await.map_err(RpcError::internal)?;
+        self.bump_pool_roots_generation();
+        Ok(out)
     }
 
     pub async fn list_pool_slots(&self) -> Vec<PoolSlot> {
