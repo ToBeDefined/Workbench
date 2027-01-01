@@ -24,6 +24,7 @@ impl Store {
             "settings" => {
                 self.load_gitlab_settings();
                 self.load_policy_rules();
+                self.load_mcp_servers();
             }
             _ => {}
         }
@@ -514,6 +515,10 @@ impl Store {
         self.subscribe_streams_if_needed();
         self.refresh_ledger();
         self.load_timeline();
+        self.load_task_commands();
+        if self.ctx_subtab.get() == "rules" {
+            self.load_task_instructions();
+        }
         if self.diff_window_open.get() {
             self.load_diff();
         }
@@ -587,6 +592,51 @@ impl Store {
         );
     }
 
+    pub fn load_task_instructions(&self) {
+        let tid = self.selected_id.get();
+        if tid.is_empty() {
+            self.task_instructions.set(TaskInstructionsResp::default());
+            self.task_instructions_error.set(String::new());
+            return;
+        }
+        self.task_instructions_loading.set(true);
+        self.task_instructions_error.set(String::new());
+        self.rpc_silent::<TaskInstructionsResp, _>(
+            "context.instructions",
+            json!({ "taskId": tid }),
+            15,
+            |st, res| {
+                st.task_instructions_loading.set(false);
+                match res {
+                    Ok(resp) => {
+                        st.task_instructions.set(resp);
+                    }
+                    Err(e) => {
+                        st.task_instructions_error
+                            .set(format!("加载项目指令与 MCP 失败: {e}"));
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn load_task_commands(&self) {
+        let tid = self.selected_id.get();
+        if tid.is_empty() {
+            self.task_commands.set(Vec::new());
+            return;
+        }
+        self.rpc_silent::<TaskCommandsResp, _>(
+            "context.commands",
+            json!({ "taskId": tid }),
+            15,
+            |st, res| {
+                if let Ok(resp) = res {
+                    st.task_commands.set(resp.commands);
+                }
+            },
+        );
+    }
     pub fn set_tab(&self, tab: &str) {
         if self.active_tab.get() != tab {
             self.dismiss_toast();
@@ -618,6 +668,7 @@ impl Store {
             "settings" => {
                 self.load_gitlab_settings();
                 self.load_policy_rules();
+                self.load_mcp_servers();
             }
             _ => {}
         }

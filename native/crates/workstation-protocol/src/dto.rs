@@ -417,6 +417,46 @@ pub struct TaskSearchResponse {
     pub events: Vec<TaskSearchEventHit>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceLease {
+    pub device_id: String,
+    pub platform: String,
+    pub name: String,
+    pub state: String,
+    pub holder_task_id: Option<String>,
+    pub lease_expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileStepResult {
+    pub index: usize,
+    pub action: String,
+    pub label: String,
+    pub status: String, // passed | failed | skipped
+    pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot_path: Option<String>,
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileRunResult {
+    pub id: String,
+    pub task_id: String,
+    pub platform: String,
+    pub device_id: String,
+    pub status: String, // passed | failed | infra_busy
+    pub passed: bool,
+    pub summary: String,
+    pub steps: Vec<MobileStepResult>,
+    pub screenshots: Vec<String>,
+    pub duration_ms: i64,
+    pub created_at: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
