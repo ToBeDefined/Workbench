@@ -1119,7 +1119,7 @@ fn review_drawer(
                     "关闭 Diff 评审批注",
                     k::BtnKind::Ghost,
                     &format!("{prefix_s}btn-close-review"),
-                    move || st_close.diff_review_open.set(false),
+                    move || st_close.close_diff_review(),
                 )),
         )
         .child(
