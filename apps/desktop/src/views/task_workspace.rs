@@ -81,35 +81,6 @@ pub(crate) fn current_task_lifecycle_state(st: &Store) -> (String, bool, bool) {
     (status, archived, in_flight)
 }
 
-fn is_active_lifecycle(status: &str, in_flight: bool) -> bool {
-    in_flight
-        || matches!(
-            status,
-            "running" | "repairing" | "verifying" | "queued_lease" | "waiting_gate"
-        )
-}
-
-fn is_terminal_lifecycle(status: &str) -> bool {
-    matches!(
-        status,
-        "done"
-            | "succeeded"
-            | "completed"
-            | "failed"
-            | "cancelled"
-            | "canceled"
-            | "stagnated"
-            | "budget_exhausted"
-    )
-}
-
-fn is_retryable_lifecycle(status: &str) -> bool {
-    matches!(
-        status,
-        "failed" | "cancelled" | "canceled" | "stagnated" | "budget_exhausted"
-    )
-}
-
 fn workspace_header(st: Store) -> View {
     let st_diff_win = st.clone();
     let st_mob = st.clone();
@@ -180,12 +151,10 @@ fn workspace_header(st: Store) -> View {
                                                 } else {
                                                     l.task.mode.as_str()
                                                 };
-                                                let label = match mode {
-                                                    "autonomy" => "自主闭环",
-                                                    "workflow" => "工作流 DAG",
-                                                    "session" => "会话模式",
-                                                    other => other,
-                                                };
+                                                let label =
+                                                    workstation_desktop_core::task_mode_label_zh(
+                                                        mode,
+                                                    );
                                                 k::sh(format!(
                                                     "{} · {}",
                                                     label,
@@ -222,20 +191,13 @@ fn workspace_header(st: Store) -> View {
                                     text(move || {
                                         let l = st_meta.ledger.get();
                                         let tsk = &l.task;
-                                        let budget = l
-                                            .budget
-                                            .budget_usd
-                                            .or(tsk.budget_usd)
-                                            .map(|b| format!(" / ${b:.2}"))
-                                            .unwrap_or_default();
-                                        k::sh(format!(
-                                            "尝试 {}/{} · ${:.3}{} · 隔离 {} · 队列 {}",
+                                        k::sh(workstation_desktop_core::format_task_header_meta(
                                             l.budget.attempt.max(tsk.attempt),
                                             l.budget.max_attempts.max(tsk.max_attempts),
                                             l.budget.spent_usd.max(tsk.spent_usd),
-                                            budget,
-                                            tsk.isolation_mode,
-                                            l.steer_queue.queued_count
+                                            l.budget.budget_usd.or(tsk.budget_usd),
+                                            &tsk.isolation_mode,
+                                            l.steer_queue.queued_count,
                                         ))
                                     })
                                     .text_size(px(11.0))
@@ -348,8 +310,11 @@ fn lifecycle_action_controls(st: Store) -> View {
         .gap(px(7.0))
         .child(when(
             move || {
-                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_act);
-                is_active_lifecycle(&status, in_flight)
+                let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_act);
+                workstation_desktop_core::derive_task_lifecycle_actions(
+                    &status, archived, in_flight,
+                )
+                .can_interrupt_and_pause
             },
             move || {
                 let st_int = st_b_act.clone();
@@ -381,8 +346,11 @@ fn lifecycle_action_controls(st: Store) -> View {
         ))
         .child(when(
             move || {
-                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_pau);
-                !is_active_lifecycle(&status, in_flight) && status == "paused"
+                let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_pau);
+                workstation_desktop_core::derive_task_lifecycle_actions(
+                    &status, archived, in_flight,
+                )
+                .can_resume
             },
             move || {
                 let st_res = st_b_pau.clone();
@@ -400,8 +368,11 @@ fn lifecycle_action_controls(st: Store) -> View {
         ))
         .child(when(
             move || {
-                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_ret);
-                !is_active_lifecycle(&status, in_flight) && is_retryable_lifecycle(&status)
+                let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_ret);
+                workstation_desktop_core::derive_task_lifecycle_actions(
+                    &status, archived, in_flight,
+                )
+                .can_retry
             },
             move || {
                 let st_ret = st_b_ret.clone();
@@ -414,9 +385,11 @@ fn lifecycle_action_controls(st: Store) -> View {
         ))
         .child(when(
             move || {
-                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_ver);
-                !is_active_lifecycle(&status, in_flight)
-                    && (status == "paused" || status == "ready" || is_terminal_lifecycle(&status))
+                let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_ver);
+                workstation_desktop_core::derive_task_lifecycle_actions(
+                    &status, archived, in_flight,
+                )
+                .can_verify
             },
             move || {
                 let st_ver = st_b_ver.clone();
@@ -435,9 +408,10 @@ fn lifecycle_action_controls(st: Store) -> View {
         .child(when(
             move || {
                 let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_arc);
-                !is_active_lifecycle(&status, in_flight)
-                    && !archived
-                    && (is_terminal_lifecycle(&status) || status == "ready")
+                workstation_desktop_core::derive_task_lifecycle_actions(
+                    &status, archived, in_flight,
+                )
+                .can_archive
             },
             move || {
                 let st_arc = st_b_arc.clone();
@@ -456,7 +430,10 @@ fn lifecycle_action_controls(st: Store) -> View {
         .child(when(
             move || {
                 let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_res);
-                !is_active_lifecycle(&status, in_flight) && archived
+                workstation_desktop_core::derive_task_lifecycle_actions(
+                    &status, archived, in_flight,
+                )
+                .can_restore
             },
             move || {
                 let st_res = st_b_res.clone();
@@ -474,8 +451,11 @@ fn lifecycle_action_controls(st: Store) -> View {
         ))
         .child(when(
             move || {
-                let (status, _, in_flight) = current_task_lifecycle_state(&st_c_can);
-                is_active_lifecycle(&status, in_flight) || status == "paused" || status == "ready"
+                let (status, archived, in_flight) = current_task_lifecycle_state(&st_c_can);
+                workstation_desktop_core::derive_task_lifecycle_actions(
+                    &status, archived, in_flight,
+                )
+                .can_cancel
             },
             move || {
                 let st_can = st_b_can.clone();
@@ -817,10 +797,9 @@ fn timeline_scroll(st: Store) -> View {
         let n = items.len();
         let tail_seq = items.last().map(|it| it.seq).unwrap_or(0);
         let should_scroll = last_state.with(|cur| {
-            let task_changed = cur.0 != tid;
-            let appended_at_tail =
-                !task_changed && n > 0 && (cur.2 == 0 || (tail_seq != 0 && tail_seq > cur.1));
-            let changed = task_changed || appended_at_tail;
+            let changed = workstation_desktop_core::should_auto_scroll_timeline(
+                &cur.0, cur.1, cur.2, &tid, tail_seq, n,
+            );
             *cur = (tid.clone(), tail_seq, n);
             changed
         });
@@ -1208,16 +1187,9 @@ fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> AnyElement {
                             text(move || {
                                 let it = item.get();
                                 let tone = tone_of(&it);
-                                let glyph = match it.kind.as_str() {
-                                    "done" => "✓",
-                                    "rewind" => "↺",
-                                    "verify" if tone == "ok" => "✓",
-                                    "verify" => "✕",
-                                    "error" => "!",
-                                    "gate" => "◆",
-                                    _ => "•",
-                                };
-                                k::sh(glyph)
+                                k::sh(workstation_desktop_core::timeline_event_glyph(
+                                    &it.kind, &tone,
+                                ))
                             })
                             .text_size(px(11.0))
                             .font_weight(FontWeight::BOLD)
@@ -1253,17 +1225,10 @@ fn timeline_row(st: Store, item: ReadSignal<Arc<TimelineItem>>) -> AnyElement {
     }
 }
 
-fn tool_is_running(it: &TimelineItem) -> bool {
-    it.state == "running"
-}
-
-fn tool_is_failed(it: &TimelineItem) -> bool {
-    it.state == "failed" || it.kind == "tool_err"
-}
-
 fn tool_card(item: ReadSignal<Arc<TimelineItem>>, m: Motion) -> View {
     let init = item.get();
-    let expanded = signal(tool_is_running(&init) || tool_is_failed(&init));
+    let init_badge = workstation_desktop_core::derive_tool_status_badge(&init.state, &init.kind);
+    let expanded = signal(init_badge.is_running || init_badge.is_failed);
     let toggle_tid = format!("tool-card-toggle-{}", init.seq);
 
     k::flat_card()
@@ -1272,7 +1237,7 @@ fn tool_card(item: ReadSignal<Arc<TimelineItem>>, m: Motion) -> View {
         .bg(t::sub_card())
         .border_color(move || {
             let it = item.get();
-            if tool_is_failed(&it) {
+            if workstation_desktop_core::derive_tool_status_badge(&it.state, &it.kind).is_failed {
                 t::bad().opacity(0.35)
             } else {
                 t::hairline()
@@ -1325,23 +1290,17 @@ fn tool_card(item: ReadSignal<Arc<TimelineItem>>, m: Motion) -> View {
                     .child(k::pill_dynamic(
                         move || {
                             let it = item.get();
-                            if tool_is_failed(&it) {
-                                k::sh("失败")
-                            } else if tool_is_running(&it) {
-                                k::sh("运行中")
-                            } else {
-                                k::sh("完成")
-                            }
+                            k::sh(
+                                workstation_desktop_core::derive_tool_status_badge(
+                                    &it.state, &it.kind,
+                                )
+                                .label,
+                            )
                         },
                         move || {
                             let it = item.get();
-                            if tool_is_failed(&it) {
-                                "bad"
-                            } else if tool_is_running(&it) {
-                                "accent"
-                            } else {
-                                "ok"
-                            }
+                            workstation_desktop_core::derive_tool_status_badge(&it.state, &it.kind)
+                                .tone
                         },
                     )),
                 )
@@ -1374,7 +1333,8 @@ fn tool_state_dot(item: ReadSignal<Arc<TimelineItem>>) -> View {
         .child(when(
             move || {
                 let it = item.get();
-                tool_is_running(&it) && !tool_is_failed(&it)
+                let b = workstation_desktop_core::derive_tool_status_badge(&it.state, &it.kind);
+                b.is_running && !b.is_failed
             },
             || {
                 view()
@@ -1388,14 +1348,18 @@ fn tool_state_dot(item: ReadSignal<Arc<TimelineItem>>) -> View {
         .child(when(
             move || {
                 let it = item.get();
-                !tool_is_running(&it) || tool_is_failed(&it)
+                let b = workstation_desktop_core::derive_tool_status_badge(&it.state, &it.kind);
+                !b.is_running || b.is_failed
             },
             move || {
                 view()
                     .size(px(7.0))
                     .rounded_full()
                     .bg(move || {
-                        if tool_is_failed(&item.get()) {
+                        let it = item.get();
+                        if workstation_desktop_core::derive_tool_status_badge(&it.state, &it.kind)
+                            .is_failed
+                        {
                             t::bad()
                         } else {
                             t::ok()
@@ -1592,7 +1556,7 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
                         text(move || {
                             k::sh(format!(
                                 "操作摘要：{}",
-                                short_digest(&gate.get().action_digest)
+                                workstation_desktop_core::short_digest(&gate.get().action_digest)
                             ))
                         })
                         .text_size(px(10.8))
@@ -1630,52 +1594,26 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
             },
             move || {
                 let g = gate.get();
-                let is_secret = g.kind == "input_request" && g.is_secret == Some(true);
-                let is_multiline = if g.kind == "verify_required" {
-                    true
-                } else if is_secret {
-                    false
-                } else {
-                    g.multiline.unwrap_or(false)
-                };
-                let prefill = if is_secret {
-                    None
-                } else {
+                let spec = workstation_desktop_core::derive_gate_input_spec(
+                    &g.kind,
+                    g.is_secret,
+                    g.multiline,
+                    g.prefill.as_deref(),
+                );
+                let prefill = if spec.use_prefill {
                     g.prefill.as_deref()
+                } else {
+                    None
                 };
                 let note_sig_field = st_note.gate_note_signal_with_prefill(&g.id, prefill);
-                let note_label = if g.kind == "verify_required" {
-                    "补充验收命令"
-                } else if is_secret {
-                    "敏感输入（已掩码，不落盘）"
-                } else if is_multiline {
-                    "多行输入内容"
-                } else {
-                    "门禁回复内容"
-                };
-                let note_placeholder = if g.kind == "verify_required" {
-                    "每行一条，如 cargo test 或 ./verify.sh"
-                } else if is_secret {
-                    "输入敏感内容（不会保存到日志或数据库）"
-                } else if prefill.is_some_and(|s| !s.is_empty()) {
-                    "输入回复文本（留空则使用预填内容）"
-                } else {
-                    "输入回复文本"
-                };
-                let height = if g.kind == "verify_required" {
-                    54.0
-                } else if is_multiline {
-                    72.0
-                } else {
-                    36.0
-                };
+                let is_secret = spec.is_secret;
                 k::labeled_text_field_with(
-                    note_label,
+                    spec.label,
                     note_sig_field,
-                    note_placeholder,
+                    spec.placeholder,
                     &format!("input-gate-note-{}", g.id),
-                    is_multiline,
-                    height,
+                    spec.is_multiline,
+                    spec.height,
                     move |i| {
                         if is_secret { i.masked(true) } else { i }
                     },
@@ -1865,13 +1803,6 @@ pub fn gate_card(st: Store, gate: ReadSignal<Gate>) -> View {
         ))
 }
 
-fn short_digest(d: &str) -> String {
-    if d.is_empty() {
-        return "无摘要".to_string();
-    }
-    d.chars().take(12).collect()
-}
-
 fn steer_composer(st: Store) -> View {
     let st_send = st.clone();
     let st_m = st.clone();
@@ -1909,11 +1840,10 @@ fn steer_composer(st: Store) -> View {
                     text(move || {
                         let l = st_s.ledger.get();
                         let q = &l.steer_queue;
-                        if q.turn_in_flight {
-                            k::sh(format!("Turn 进行中 · 队列 {} 条", q.queued_count))
-                        } else {
-                            k::sh("会话空闲 · 发送将开启新轮次".to_string())
-                        }
+                        k::sh(workstation_desktop_core::format_steer_queue_status(
+                            q.turn_in_flight,
+                            q.queued_count,
+                        ))
                     })
                     .text_size(px(10.5))
                     .font_family("SF Mono, Menlo, monospace")

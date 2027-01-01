@@ -3,8 +3,8 @@ use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 use workstation_desktop::notify::RecordingNotifier;
 use workstation_desktop::rpc::{RpcError, RpcTransport};
 use workstation_desktop::state::Store;
@@ -159,6 +159,24 @@ fn MockRoot() -> impl IntoElement {
     let tr = st.transport().expect("transport set");
     st.start_engine_loops_with(tr);
     app_shell(st)
+}
+
+fn pump_until(
+    app: &mut Headless,
+    timeout: Duration,
+    mut pred: impl FnMut(&mut Headless) -> bool,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        advance(app, 50);
+        if pred(app) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn pump_until_banner(app: &mut Headless, needle: &str) -> bool {
@@ -770,17 +788,22 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
 
     app.press("id:btn-launch-submit")
         .expect("submit composer launch");
-    for _ in 0..30 {
-        advance(&mut app, 80);
-        if shared_calls()
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(m, _)| m == "workstation.launch")
-        {
-            break;
-        }
-    }
+    assert!(
+        pump_until(&mut app, Duration::from_secs(5), |app| {
+            let launched = shared_calls()
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _)| m == "workstation.launch");
+            let backdrop_open = app
+                .screen()
+                .matches("id:modal-new-task-backdrop")
+                .unwrap_or(false);
+            launched && !backdrop_open && !app.shows("新建 Super-agent 任务")
+        }),
+        "composer launch should emit workstation.launch and close modal; texts: {:?}",
+        app.screen().texts()
+    );
 
     let launch_calls: Vec<Value> = shared_calls()
         .lock()
@@ -854,17 +877,22 @@ fn headless_composer_reset_omni_isolation_and_protected_paths() {
         .expect("type omni goal");
     app.press_key("mod+enter")
         .expect("submit omni via mod+enter");
-    for _ in 0..30 {
-        advance(&mut app, 80);
-        if shared_calls()
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(m, _)| m == "workstation.launch")
-        {
-            break;
-        }
-    }
+    assert!(
+        pump_until(&mut app, Duration::from_secs(5), |app| {
+            let launched = shared_calls()
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _)| m == "workstation.launch");
+            let backdrop_open = app
+                .screen()
+                .matches("id:modal-omni-backdrop")
+                .unwrap_or(false);
+            launched && !backdrop_open && !app.shows("⌘K 快速派发")
+        }),
+        "omni launch should emit workstation.launch and close modal; texts: {:?}",
+        app.screen().texts()
+    );
 
     let omni_calls: Vec<Value> = shared_calls()
         .lock()
@@ -968,6 +996,41 @@ fn headless_mod_enter_submits_composer_and_non_empty_steer_only() {
     );
 }
 
+struct LaunchGate {
+    released: Mutex<bool>,
+    cvar: Condvar,
+}
+
+impl LaunchGate {
+    fn new() -> Self {
+        Self {
+            released: Mutex::new(true),
+            cvar: Condvar::new(),
+        }
+    }
+
+    fn arm(&self) {
+        *self.released.lock().unwrap_or_else(|e| e.into_inner()) = false;
+    }
+
+    fn release(&self) {
+        *self.released.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.cvar.notify_all();
+    }
+
+    fn wait_until_released(&self, timeout: Duration) {
+        let guard = self.released.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self
+            .cvar
+            .wait_timeout_while(guard, timeout, |released| !*released);
+    }
+}
+
+fn slow_launch_gate() -> &'static LaunchGate {
+    static GATE: OnceLock<LaunchGate> = OnceLock::new();
+    GATE.get_or_init(LaunchGate::new)
+}
+
 fn slow_launch_calls() -> &'static Mutex<Vec<String>> {
     static CALLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
     CALLS.get_or_init(|| Mutex::new(Vec::new()))
@@ -979,7 +1042,7 @@ impl RpcTransport for SlowLaunchTransport {
     fn call(&self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, RpcError> {
         slow_launch_calls().lock().unwrap().push(method.to_string());
         if method == "workstation.launch" {
-            std::thread::sleep(Duration::from_millis(180));
+            slow_launch_gate().wait_until_released(Duration::from_secs(5));
             return Ok(json!({
                 "taskId": "task_slow_1",
                 "mode": "autonomy",
@@ -1014,6 +1077,7 @@ fn SlowLaunchRoot() -> impl IntoElement {
 #[test]
 fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
     slow_launch_calls().lock().unwrap().clear();
+    slow_launch_gate().release();
     let mut app =
         Headless::start(desktop_config::<SlowLaunchRoot>()).expect("start SlowLaunchRoot");
     app.first_render().expect("first render");
@@ -1024,6 +1088,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
     advance(&mut app, 250);
     app.type_text("id:input-goal", "Double submit composer")
         .expect("type composer goal");
+    slow_launch_gate().arm();
     app.press("id:btn-launch-submit")
         .expect("first composer submit");
     assert!(
@@ -1034,8 +1099,18 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
         app.press("id:btn-launch-submit").is_err(),
         "composer submit button must be disabled while launch_busy is true"
     );
-    std::thread::sleep(Duration::from_millis(260));
-    advance(&mut app, 200);
+    slow_launch_gate().release();
+    assert!(
+        pump_until(&mut app, Duration::from_secs(5), |app| {
+            let backdrop_open = app
+                .screen()
+                .matches("id:modal-new-task-backdrop")
+                .unwrap_or(false);
+            !backdrop_open && !app.shows("正在启动…") && !app.shows("新建 Super-agent 任务")
+        }),
+        "composer modal should close and clear busy state after launch; texts: {:?}",
+        app.screen().texts()
+    );
     let composer_launches = slow_launch_calls()
         .lock()
         .unwrap()
@@ -1053,6 +1128,7 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
     advance(&mut app, 250);
     app.type_text("id:input-omni-goal", "Double submit omni")
         .expect("type omni goal");
+    slow_launch_gate().arm();
     app.press("id:btn-launch-omni").expect("first omni submit");
     assert!(
         app.shows("派发中…"),
@@ -1062,8 +1138,18 @@ fn headless_launch_busy_blocks_double_submit_for_composer_and_omni() {
         app.press("id:btn-launch-omni").is_err(),
         "omni submit button must be disabled while launch_busy is true"
     );
-    std::thread::sleep(Duration::from_millis(260));
-    advance(&mut app, 200);
+    slow_launch_gate().release();
+    assert!(
+        pump_until(&mut app, Duration::from_secs(5), |app| {
+            let backdrop_open = app
+                .screen()
+                .matches("id:modal-omni-backdrop")
+                .unwrap_or(false);
+            !backdrop_open && !app.shows("派发中…") && !app.shows("⌘K 快速派发")
+        }),
+        "omni modal should close and clear busy state after launch; texts: {:?}",
+        app.screen().texts()
+    );
     let omni_launches = slow_launch_calls()
         .lock()
         .unwrap()

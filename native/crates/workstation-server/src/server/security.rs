@@ -2,40 +2,20 @@ use super::ConnAuth;
 use crate::drivers;
 use crate::types::{RpcError, RpcResult};
 
-pub(super) fn is_readable_setting_key(k: &str) -> bool {
-    matches!(
-        k,
-        "gitlab.baseUrl"
-            | "gitlab.projectId"
-            | "ui.defaultTab"
-            | "workflow.maxParallel"
-            | "git.allowHooks"
-            | "git.allowCustomSshCommand"
-    )
-}
-
-pub(super) fn is_writable_setting_key(k: &str) -> bool {
-    matches!(
-        k,
-        "gitlab.projectId"
-            | "ui.defaultTab"
-            | "workflow.maxParallel"
-            | "git.allowHooks"
-            | "git.allowCustomSshCommand"
-    )
-}
+pub(super) use workstation_application::security_policy::is_readable_setting_key;
+#[cfg(test)]
+use workstation_application::security_policy::is_writable_setting_key;
 
 pub(super) fn check_writable_setting_key(auth: &ConnAuth, k: &str) -> RpcResult<()> {
-    if !is_writable_setting_key(k) {
-        return Err(RpcError::forbidden("setting key not in allowlist"));
-    }
-    if matches!(k, "git.allowHooks" | "git.allowCustomSshCommand") && !auth.full {
-        return Err(RpcError::forbidden(
-            "git trust settings can only be changed on local UDS (auth.full)",
-        )
-        .with_reason("local_only"));
-    }
-    Ok(())
+    workstation_application::security_policy::check_writable_setting_key(auth.full, k).map_err(
+        |v| {
+            let err = RpcError::forbidden(v.message);
+            match v.reason {
+                Some(r) => err.with_reason(r),
+                None => err,
+            }
+        },
+    )
 }
 
 pub(super) fn reject_remote_driver_overrides(
@@ -68,29 +48,14 @@ pub(super) fn reject_remote_driver_overrides(
 }
 
 fn reject_remote_relative_subpath(raw: &str, label: &str) -> RpcResult<()> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    let path = std::path::Path::new(trimmed);
-    if path.is_absolute()
-        || path.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-            )
-        })
-        || drivers::has_sensitive_dir_component(path)
-    {
-        return Err(RpcError::forbidden(format!(
-            "{} '{}' must stay within the workspace root",
-            label, trimmed
-        ))
-        .with_reason("workspace_root_forbidden"));
-    }
-    Ok(())
+    workstation_application::driver_policy::validate_relative_subpath(raw, label).map_err(|err| {
+        match err {
+            workstation_application::DriverPolicyError::Invalid(msg) => RpcError::invalid(msg),
+            workstation_application::DriverPolicyError::Forbidden { reason, message } => {
+                RpcError::forbidden(message).with_reason(reason)
+            }
+        }
+    })
 }
 
 pub(super) fn reject_remote_mobile_build_override(

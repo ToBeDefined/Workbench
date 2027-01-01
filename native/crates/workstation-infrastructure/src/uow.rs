@@ -229,6 +229,34 @@ impl<'t> UnitOfWorkTx for SqliteTx<'t> {
         Ok(js.and_then(|s| serde_json::from_str::<Value>(&s).ok()))
     }
 
+    fn graph_version_entry(
+        &mut self,
+        task_id: &str,
+        graph_version: i64,
+    ) -> Result<Option<Value>, AppError> {
+        let row: Option<(i64, String, String, String, i64)> = self
+            .tx
+            .query_row(
+                "SELECT previous_version, spec_json, actor, reason, created_at \
+                 FROM workflow_graph_versions WHERE task_id=?1 AND graph_version=?2",
+                params![task_id, graph_version],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+            .map_err(map_sql_err)?;
+        Ok(row.map(|(prev, sj, actor, reason, ts)| {
+            json!({
+                "taskId": task_id,
+                "graphVersion": graph_version,
+                "previousVersion": prev,
+                "spec": serde_json::from_str::<Value>(&sj).unwrap_or(Value::Null),
+                "actor": actor,
+                "reason": reason,
+                "createdAt": ts,
+            })
+        }))
+    }
+
     fn runtime_states(
         &mut self,
         task_id: &str,
@@ -253,6 +281,22 @@ impl<'t> UnitOfWorkTx for SqliteTx<'t> {
             out.insert(k, v);
         }
         Ok(out)
+    }
+
+    fn save_layout(
+        &mut self,
+        task_id: &str,
+        layout_json: &str,
+        now_ms: i64,
+    ) -> Result<(), AppError> {
+        self.tx
+            .execute(
+                "INSERT INTO task_specs(task_id, layout_json, updated_at) VALUES(?1,?2,?3) \
+                 ON CONFLICT(task_id) DO UPDATE SET layout_json=excluded.layout_json, updated_at=excluded.updated_at",
+                params![task_id, layout_json, now_ms],
+            )
+            .map_err(map_sql_err)?;
+        Ok(())
     }
 
     fn save_graph_spec(

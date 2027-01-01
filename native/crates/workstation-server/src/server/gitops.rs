@@ -119,27 +119,7 @@ impl RpcCapabilityModule for GitopsCapability {
             match method {
                 "repo.diff" => {
                     need_scope(auth, "repo:read")?;
-                    let cwd_str = params
-                        .get("cwd")
-                        .or_else(|| params.get("repoPath"))
-                        .and_then(Value::as_str)
-                        .map(|s| s.to_string());
-                    let cwd = if let Some(c) = cwd_str {
-                        c
-                    } else if let Some(tid) = params.get("taskId").and_then(Value::as_str) {
-                        state
-                            .store
-                            .get_task(tid)
-                            .await?
-                            .ok_or_else(|| RpcError::not_found("task not found"))?
-                            .effective_cwd
-                    } else {
-                        ".".into()
-                    };
-                    let canon_cwd =
-                        crate::workspace::resolve_allowed_workspace_root(state, auth, &cwd).await?;
-                    let (files, patch, summary) = crate::gitops::repo_diff(&canon_cwd).await?;
-                    Ok(json!({ "files": files, "patch": patch, "summary": summary }))
+                    handle_repo_diff(state, auth, &params).await
                 }
 
                 "repo.branchInfo" => {
@@ -283,27 +263,7 @@ impl RpcCapabilityModule for GitopsCapability {
 
                 "gitlab.createDraftMr" => {
                     need_scope(auth, "local:control")?;
-                    let pid = params
-                        .get("projectId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("projectId required"))?;
-                    let sb = params
-                        .get("sourceBranch")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("sourceBranch required"))?;
-                    let tb = params
-                        .get("targetBranch")
-                        .and_then(Value::as_str)
-                        .unwrap_or("main");
-                    let title = params
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Workstation 交付");
-                    let desc = params
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    state.gitlab.create_draft_mr(pid, sb, tb, title, desc).await
+                    handle_gitlab_create_draft_mr(state, &params).await
                 }
 
                 "gitlab.getConfig" => {
@@ -312,23 +272,7 @@ impl RpcCapabilityModule for GitopsCapability {
                 }
                 "gitlab.setConfig" => {
                     need_scope(auth, "local:control")?;
-                    if !auth.full {
-                        return Err(RpcError::forbidden(
-                            "GitLab credentials can only be configured from local UDS",
-                        )
-                        .with_reason("local_only"));
-                    }
-                    if let Some(u) = params
-                        .get("baseUrl")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.trim().is_empty())
-                    {
-                        state.gitlab.set_base_url(u).await?;
-                    }
-                    if let Some(t) = params.get("token").and_then(Value::as_str) {
-                        state.gitlab.save_token(t).await?;
-                    }
-                    Ok(state.gitlab.public_config().await)
+                    handle_gitlab_set_config(state, auth, &params).await
                 }
                 "gitlab.testConnection" => {
                     need_scope(auth, "gitlab:read")?;
@@ -374,6 +318,84 @@ impl RpcCapabilityModule for GitopsCapability {
             }
         })
     }
+}
+
+async fn handle_repo_diff(
+    state: &crate::AppState,
+    auth: &super::ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let cwd_str = params
+        .get("cwd")
+        .or_else(|| params.get("repoPath"))
+        .and_then(Value::as_str)
+        .map(|s| s.to_string());
+    let cwd = if let Some(c) = cwd_str {
+        c
+    } else if let Some(tid) = params.get("taskId").and_then(Value::as_str) {
+        state
+            .store
+            .get_task(tid)
+            .await?
+            .ok_or_else(|| RpcError::not_found("task not found"))?
+            .effective_cwd
+    } else {
+        ".".into()
+    };
+    let canon_cwd = crate::workspace::resolve_allowed_workspace_root(state, auth, &cwd).await?;
+    let (files, patch, summary) = crate::gitops::repo_diff(&canon_cwd).await?;
+    Ok(json!({ "files": files, "patch": patch, "summary": summary }))
+}
+
+async fn handle_gitlab_create_draft_mr(
+    state: &crate::AppState,
+    params: &Value,
+) -> RpcResult<Value> {
+    let pid = params
+        .get("projectId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("projectId required"))?;
+    let sb = params
+        .get("sourceBranch")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("sourceBranch required"))?;
+    let tb = params
+        .get("targetBranch")
+        .and_then(Value::as_str)
+        .unwrap_or("main");
+    let title = params
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Workstation 交付");
+    let desc = params
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    state.gitlab.create_draft_mr(pid, sb, tb, title, desc).await
+}
+
+async fn handle_gitlab_set_config(
+    state: &crate::AppState,
+    auth: &super::ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    if !auth.full {
+        return Err(RpcError::forbidden(
+            "GitLab credentials can only be configured from local UDS",
+        )
+        .with_reason("local_only"));
+    }
+    if let Some(u) = params
+        .get("baseUrl")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        state.gitlab.set_base_url(u).await?;
+    }
+    if let Some(t) = params.get("token").and_then(Value::as_str) {
+        state.gitlab.save_token(t).await?;
+    }
+    Ok(state.gitlab.public_config().await)
 }
 
 #[cfg(test)]

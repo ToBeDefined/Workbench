@@ -7,7 +7,9 @@ use workstation_domain::planner::{
     ApplySpecOptions, PlannedMutation, diff_workflow_specs, plan_apply_spec, plan_graph_mutation,
 };
 use workstation_domain::{DomainError, WorkflowSpec};
-use workstation_protocol::{ApplyGraphRequest, TemplateInput, WorkflowMutateRequest};
+use workstation_protocol::{
+    ApplyGraphRequest, SaveLayoutRequest, SaveLayoutResponse, TemplateInput, WorkflowMutateRequest,
+};
 
 const GRAPH_IDEM_SCOPE: &str = "workflow.graph";
 
@@ -337,6 +339,72 @@ impl<U: UnitOfWork> InstanceGraphAppService<U> {
                 let t: WorkflowSpec = serde_json::from_value(target_v)
                     .map_err(|e| DomainError::invalid(format!("targetSpec 格式错误: {}", e)))?;
                 Ok(diff_workflow_specs(&b, &t))
+            }))
+            .await
+    }
+
+    pub async fn save_layout(
+        &self,
+        req: SaveLayoutRequest,
+    ) -> Result<SaveLayoutResponse, AppError> {
+        let now_ms = self.clock.now_ms();
+        let task_id = req.task_id;
+        let layout_json = truncate_str(&req.layout.to_string(), 256 * 1024);
+        self.uow
+            .run(Box::new(move |tx, _events| {
+                let header = tx
+                    .task_header(&task_id)?
+                    .ok_or_else(|| DomainError::not_found("任务", &task_id))?;
+                if header.mode != "workflow" {
+                    return Err(
+                        DomainError::invalid("只有 mode=workflow 的任务支持保存 DAG 布局").into(),
+                    );
+                }
+                tx.save_layout(&task_id, &layout_json, now_ms)?;
+                Ok(SaveLayoutResponse {
+                    ok: true,
+                    saved_at: now_ms,
+                    graph_version: header.graph_version,
+                })
+            }))
+            .await
+    }
+
+    pub async fn get_version_with_diff(
+        &self,
+        task_id: &str,
+        graph_version: i64,
+    ) -> Result<Value, AppError> {
+        let tid = task_id.to_string();
+        self.uow
+            .run(Box::new(move |tx, _events| {
+                let mut entry = tx
+                    .graph_version_entry(&tid, graph_version)?
+                    .ok_or_else(|| DomainError::SnapshotNotFound {
+                        task_id: tid.clone(),
+                        graph_version,
+                    })?;
+                let (cur_spec_json, _) = tx.load_spec_and_layout(&tid)?;
+                let diff_cur = if let Some(cur_sv) = cur_spec_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                {
+                    match (
+                        serde_json::from_value::<WorkflowSpec>(
+                            entry.get("spec").cloned().unwrap_or(Value::Null),
+                        ),
+                        serde_json::from_value::<WorkflowSpec>(cur_sv),
+                    ) {
+                        (Ok(hs), Ok(cs)) => diff_workflow_specs(&hs, &cs),
+                        _ => Value::Null,
+                    }
+                } else {
+                    Value::Null
+                };
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert("diffWithCurrent".into(), diff_cur);
+                }
+                Ok(entry)
             }))
             .await
     }
@@ -1171,5 +1239,96 @@ mod tests {
         assert_eq!(calls[0].0, "rollback_template");
         assert_eq!(calls[0].1.version, Some(3));
         assert_eq!(calls[0].1.resolved_id().as_deref(), Some("tpl-9"));
+    }
+
+    #[test]
+    fn graph_service_save_layout_persists_and_guards_mode() {
+        let (uow, svc) = make_graph_service(42_000);
+        let spec = base_spec(3);
+        seed_workflow_task(&uow, "wf-1", 3, Some(&spec));
+        uow.with_state(|st| {
+            st.tasks.insert(
+                "auto-1".into(),
+                TaskHeader {
+                    id: "auto-1".into(),
+                    mode: "autonomy".into(),
+                    status: "running".into(),
+                    objective: "autonomy".into(),
+                    graph_version: 1,
+                },
+            );
+        });
+
+        let ok = block_on(svc.save_layout(SaveLayoutRequest {
+            task_id: "wf-1".into(),
+            layout: json!({ "nodes": { "a": { "x": 10, "y": 20 } } }),
+        }))
+        .unwrap();
+        assert!(ok.ok);
+        assert_eq!(ok.saved_at, 42_000);
+        assert_eq!(ok.graph_version, 3);
+        uow.with_state(|st| {
+            assert!(st.layouts.get("wf-1").unwrap().contains("\"x\":10"));
+        });
+
+        let non_wf = block_on(svc.save_layout(SaveLayoutRequest {
+            task_id: "auto-1".into(),
+            layout: json!({}),
+        }))
+        .unwrap_err();
+        assert!(matches!(
+            non_wf,
+            AppError::Domain(DomainError::InvalidInput { .. })
+        ));
+
+        let missing = block_on(svc.save_layout(SaveLayoutRequest {
+            task_id: "missing-1".into(),
+            layout: json!({}),
+        }))
+        .unwrap_err();
+        assert!(matches!(
+            missing,
+            AppError::Domain(DomainError::NotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn graph_service_get_version_with_diff_computes_diff_and_handles_missing() {
+        let (uow, svc) = make_graph_service(1000);
+        let v1 = base_spec(1);
+        let mut v2 = base_spec(2);
+        v2.nodes.push(make_node("c"));
+        seed_workflow_task(&uow, "wf-2", 2, Some(&v2));
+        uow.with_state(|st| {
+            st.version_entries.insert(
+                ("wf-2".into(), 1),
+                json!({
+                    "graphVersion": 1,
+                    "spec": serde_json::to_value(&v1).unwrap(),
+                }),
+            );
+        });
+
+        let entry = block_on(svc.get_version_with_diff("wf-2", 1)).unwrap();
+        assert_eq!(entry["graphVersion"], 1);
+        let diff = &entry["diffWithCurrent"];
+        assert!(diff.is_object(), "expected diffWithCurrent object");
+        assert!(
+            diff["addedNodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n.as_str() == Some("c")),
+            "expected node c in addedNodes, got {diff}"
+        );
+
+        let missing = block_on(svc.get_version_with_diff("wf-2", 99)).unwrap_err();
+        assert!(matches!(
+            missing,
+            AppError::Domain(DomainError::SnapshotNotFound {
+                graph_version: 99,
+                ..
+            })
+        ));
     }
 }

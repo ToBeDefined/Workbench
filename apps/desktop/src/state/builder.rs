@@ -1,0 +1,336 @@
+use super::*;
+
+impl Store {
+    pub fn new(default_socket: String) -> Self {
+        Self::build(Some(default_socket), None, default_notifier())
+    }
+
+    pub fn with_transport(transport: Arc<dyn RpcTransport>) -> Self {
+        Self::build(None, Some(transport), default_notifier())
+    }
+
+    pub fn with_transport_and_notifier(
+        transport: Arc<dyn RpcTransport>,
+        notifier: Arc<dyn Notifier>,
+    ) -> Self {
+        Self::build(None, Some(transport), notifier)
+    }
+
+    fn build(
+        socket: Option<String>,
+        preset_transport: Option<Arc<dyn RpcTransport>>,
+        notifier: Arc<dyn Notifier>,
+    ) -> Self {
+        let (push_tx, push_rx) = mpsc::channel();
+        let (tagged_push_tx, tagged_push_rx) = mpsc::channel();
+        let dpop_dir = default_dpop_dir();
+        let (dpop, dpop_ephemeral_warning) = match DPoPKey::load_or_create(&dpop_dir) {
+            Ok(key) => (Arc::new(key), None),
+            Err(e) => {
+                log::warn!(
+                    "failed to load or persist DPoP key in {:?}: {e}; using ephemeral session key",
+                    dpop_dir
+                );
+                (
+                    Arc::new(DPoPKey::generate_ephemeral()),
+                    Some(format!(
+                        "设备 DPoP 密钥无法持久化，已改用临时会话密钥（重启后已签发的远程 Token 将失效）: {e}"
+                    )),
+                )
+            }
+        };
+        let persisted = DesktopConfig::load_default();
+        let env_socket_override = ["WORKSTATION_CORE_SOCKET"]
+            .iter()
+            .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()));
+        let local_socket = if env_socket_override.is_some() {
+            socket.unwrap_or_else(default_local_socket)
+        } else if !persisted.local_socket_path.trim().is_empty() {
+            persisted.local_socket_path.clone()
+        } else {
+            socket.unwrap_or_else(default_local_socket)
+        };
+        let dpop_jwk = dpop.public_jwk_json();
+        let dpop_jkt = dpop.thumbprint();
+        let infra = Arc::new(StoreInfra {
+            transport: Mutex::new(preset_transport),
+            local_client: Mutex::new(None),
+            local_socket: Mutex::new(local_socket.clone()),
+            dpop,
+            notifier,
+            notified_events: Mutex::new(EventDedup::default()),
+            push_tx,
+            push_rx: Mutex::new(push_rx),
+            tagged_push_tx,
+            tagged_push_rx: Mutex::new(tagged_push_rx),
+            dirty_overview: AtomicBool::new(true),
+            dirty_mission: AtomicBool::new(true),
+            dirty_timeline: AtomicBool::new(true),
+            dirty_resources: AtomicBool::new(false),
+            first_dirty_ms: AtomicU64::new(now_ms()),
+            last_dirty_ms: AtomicU64::new(now_ms()),
+            pending_connect_notice: AtomicBool::new(false),
+            toast_expire_ms: AtomicU64::new(0),
+            pending_gate: Mutex::new(None),
+            gate_note_signals: Mutex::new(std::collections::HashMap::new()),
+            wf_graph_req_seq: AtomicU64::new(0),
+            started: AtomicBool::new(false),
+            intervals_started: AtomicBool::new(false),
+            conn_epoch: AtomicU64::new(1),
+            transport_gen: AtomicU64::new(1),
+            domain_sub_epoch: AtomicU64::new(0),
+            domain_push_active_epoch: AtomicU64::new(0),
+            hub_push_active_epoch: AtomicU64::new(0),
+            stream_sub_keys: Mutex::new(std::collections::HashSet::new()),
+            last_poll_ms: AtomicU64::new(0),
+            last_shot_req: Mutex::new(String::new()),
+            last_seen_seq: Arc::new(std::sync::Mutex::new(0)),
+            timeline_raw_events: Mutex::new(TimelineRawStore::new()),
+            timeline_open_tools: Mutex::new(std::collections::HashMap::new()),
+            timeline_latest_seq: AtomicI64::new(0),
+            timeline_fallback_seq: AtomicI64::new(0),
+            timeline_req_seq: AtomicU64::new(0),
+            mission_req_seq: AtomicU64::new(0),
+            diff_loaded_task_id: Mutex::new(String::new()),
+            studio_history: Mutex::new(workflow_studio::StudioUndoHistory::default()),
+            studio_drag: Mutex::new(None),
+            studio_coalesce: Mutex::new((String::new(), 0)),
+            studio_autosave_due_ms: AtomicU64::new(0),
+            studio_layout_due_ms: AtomicU64::new(0),
+            studio_last_poll_ms: AtomicU64::new(0),
+            studio_last_val_edit_ms: AtomicU64::new(0),
+            studio_last_val_req_ms: AtomicU64::new(0),
+            studio_val_inflight: AtomicBool::new(false),
+            studio_val_dirty: AtomicBool::new(false),
+            studio_doc_epoch: AtomicU64::new(0),
+            studio_req_seq: AtomicU64::new(0),
+            studio_tpl_seq: AtomicU64::new(0),
+            studio_rt_seq: AtomicU64::new(0),
+        });
+        let store = Self {
+            infra,
+            connected: signal(false),
+            conn_mode: signal("uds".to_string()),
+            conn_endpoint: signal(local_socket.clone()),
+            active_scopes: signal("本机全权 (local UDS)".to_string()),
+            capabilities: signal(workstation_desktop_core::CapabilityState::default()),
+            last_conn_error: signal(String::new()),
+            notice: signal(String::new()),
+            notice_tone: signal("info".to_string()),
+            notice_seq: signal(0_u64),
+            toast_visible: signal(false),
+            theme_epoch: signal(0_u64),
+            theme_modal_open: signal(false),
+            theme_id: signal(crate::theme::active_id().to_string()),
+
+            active_tab: signal("task".to_string()),
+            sidebar_open: signal(true),
+            selected_id: signal(String::new()),
+            overview: signal(Arc::new(Overview::default())),
+            overview_state: signal(LoadState::Idle),
+            task_search: signal(String::new()),
+            task_filter: signal("all".to_string()),
+            board_filter: signal("all".to_string()),
+            utility_open: signal(false),
+
+            ledger: signal(Arc::new(Mission::default())),
+            ledger_state: signal(LoadState::Idle),
+            detail_tab: signal("session".to_string()),
+            timeline: signal(Arc::new(Vec::<Arc<TimelineItem>>::new())),
+            timeline_state: signal(LoadState::Idle),
+            timeline_has_more: signal(false),
+            timeline_oldest_seq: signal(0_i64),
+            timeline_loading_older: signal(false),
+            stream_text: signal(String::new()),
+            steer_text: signal(String::new()),
+            steer_mode: signal("auto".to_string()),
+            cancel_confirm_task_id: signal(String::new()),
+
+            busy_gate: signal(String::new()),
+            cancel_modal_open: signal(false),
+            cancel_target_id: signal(String::new()),
+            cancel_target_title: signal(String::new()),
+            rewind_modal_open: signal(false),
+            rewind_target_checkpoint: signal(None),
+            rewind_busy: signal(false),
+
+            wf_graph_nodes: signal(Vec::new()),
+            wf_graph_version: signal(0),
+            wf_max_parallel: signal("3".to_string()),
+            wf_graph_supported: signal(false),
+            wf_graph_error: signal(String::new()),
+            wf_node_modal_open: signal(false),
+            wf_edit_target_id: signal(String::new()),
+            wf_node_id: signal(String::new()),
+            wf_node_title: signal(String::new()),
+            wf_node_kind: signal("command".to_string()),
+            wf_node_goal: signal(String::new()),
+            wf_node_command: signal(String::new()),
+            wf_node_deps: signal(String::new()),
+            wf_node_reset_rerun: signal(false),
+            wf_remove_open: signal(false),
+            wf_remove_target_id: signal(String::new()),
+            wf_remove_preview: signal(String::new()),
+            wf_busy: signal(false),
+            wf_studio: workflow_studio::WorkflowStudioState::new(),
+
+            diff_files: signal(Arc::new(Vec::<Arc<DiffFile>>::new())),
+            diff_patch: signal(Arc::new(String::new())),
+            diff_summary: signal(String::new()),
+            diff_sel: signal(0_usize),
+            diff_all_files: signal(false),
+            diff_layout: signal("split".to_string()),
+            diff_loading: signal(false),
+            diff_state: signal(LoadState::Idle),
+            diff_mutating: signal(false),
+            diff_discard_target: signal(String::new()),
+            diff_discard_untracked: signal(false),
+            diff_review_open: signal(false),
+            diff_review_line_range: signal(String::new()),
+            diff_review_input: signal(String::new()),
+            diff_review_queue: signal(Vec::<DiffReviewComment>::new()),
+            diff_review_sending: signal(false),
+
+            resources: signal(Resources::default()),
+            resources_state: signal(LoadState::Idle),
+            pool_path: signal(String::new()),
+            pool_subtab: signal("pool".to_string()),
+
+            mobile_devices: signal(Vec::<MobileDevice>::new()),
+            mobile_platform_filter: signal("ios".to_string()),
+            mobile_runs: signal(Vec::<MobileRun>::new()),
+            mobile_all_runs: signal(Vec::<MobileRun>::new()),
+            mobile_sel_run: signal(0_usize),
+            mobile_sel_shot: signal(0_usize),
+            mobile_sel_from_all: signal(false),
+            mobile_shot_uri: signal(String::new()),
+            shot_zoom_open: signal(false),
+            mobile_adhoc_cwd: signal(String::new()),
+            mobile_adhoc_assert: signal(String::new()),
+            mobile_adhoc_steps: signal(String::new()),
+            mobile_busy: signal(false),
+            mobile_runs_state: signal(LoadState::Idle),
+
+            ctx_subtab: signal("plan".to_string()),
+            capsule_driver: signal("omp-rpc".to_string()),
+            capsule_md: signal(String::new()),
+            capsule_meta: signal(String::new()),
+            capsule_loading: signal(false),
+            capsule_state: signal(LoadState::Idle),
+
+            composer_open: signal(false),
+            composer_advanced_open: signal(false),
+            launch_goal: signal(String::new()),
+            launch_cwd: signal(String::new()),
+            recent_repos: signal(persisted.recent_repos.clone()),
+            launch_verify: signal(String::new()),
+            launch_protected: signal(String::new()),
+            launch_mode: signal("autonomy".to_string()),
+            launch_tpl_choice: signal(String::new()),
+            launch_iso: signal("auto".to_string()),
+            launch_auto: signal("A2".to_string()),
+            launch_driver: signal("omp-rpc".to_string()),
+            launch_acp_cmd: signal(String::new()),
+            launch_max_attempts: signal("4".to_string()),
+            launch_budget: signal(String::new()),
+            launch_mobile_on: signal(false),
+            launch_mobile_plat: signal("ios".to_string()),
+            launch_mobile_assert: signal(String::new()),
+            launch_busy: signal(false),
+
+            omni_open: signal(false),
+            omni_goal: signal(String::new()),
+            omni_mode: signal("autonomy".to_string()),
+            omni_warroom: signal(false),
+
+            mr_project_id: signal(String::new()),
+            mr_state_filter: signal("opened".to_string()),
+            mr_search: signal(String::new()),
+            mr_list: signal(Vec::<MRItem>::new()),
+            mr_projects: signal(Vec::<GitLabProject>::new()),
+            mr_sel: signal(0_i64),
+            mr_detail: signal(MRItem::default()),
+            mr_files: signal(Arc::new(Vec::<Arc<DiffFile>>::new())),
+            mr_patch: signal(Arc::new(String::new())),
+            mr_summary: signal(String::new()),
+            mr_all_files: signal(false),
+            mr_diff_sel: signal(0_usize),
+            mr_diff_layout: signal("split".to_string()),
+            mr_loading: signal(false),
+            mr_state: signal(LoadState::Idle),
+            gitlab_config: signal(GitLabConfig::default()),
+            mr_draft_open: signal(false),
+            mr_draft_provider: signal("gitlab".to_string()),
+            mr_draft_branch_loading: signal(false),
+            mr_draft_detached: signal(false),
+            mr_draft_dirty_count: signal(0_i64),
+            mr_draft_ahead: signal(0_i64),
+            mr_draft_behind: signal(0_i64),
+            mr_draft_remote_url: signal(String::new()),
+            mr_draft_source: signal(String::new()),
+            mr_draft_target: signal("main".to_string()),
+            mr_draft_commit_msg: signal(String::new()),
+            mr_draft_do_commit: signal(true),
+            mr_draft_do_push: signal(true),
+            mr_draft_title: signal(String::new()),
+            mr_draft_desc: signal(String::new()),
+            mr_draft_busy: signal(false),
+            mr_draft_step_status: signal(String::new()),
+            mr_draft_url: signal(String::new()),
+            mr_draft_result: signal(String::new()),
+
+            code_root: signal(String::new()),
+            code_root_input: signal(String::new()),
+            code_subdir: signal(String::new()),
+            code_parent: signal(String::new()),
+            code_entries: signal(Vec::<RepoEntry>::new()),
+            code_sel_path: signal(String::new()),
+            code_file_content: signal(String::new()),
+            code_file_info: signal(String::new()),
+            code_err: signal(String::new()),
+            code_loading: signal(false),
+            code_state: signal(LoadState::Idle),
+
+            local_socket_input: signal(local_socket),
+            remote_url: signal(persisted.remote_url.clone()),
+            remote_token: signal(String::new()),
+            remote_ca_path: signal(persisted.remote_ca_path.clone()),
+            remote_insecure: signal(persisted.remote_insecure),
+            doctor_report: signal(None),
+            doctor_health: signal(None),
+            doctor_error: signal(String::new()),
+            doctor_busy: signal(false),
+            dpop_jwk: signal(dpop_jwk),
+            dpop_jkt: signal(dpop_jkt),
+            mint_preset: signal("operator".to_string()),
+            minted_token: signal(String::new()),
+            mint_status: signal(String::new()),
+            mint_busy: signal(false),
+            gl_base_url: signal(String::new()),
+            gl_token: signal(String::new()),
+            gl_status: signal(String::new()),
+            gl_busy: signal(false),
+            policy_rules: signal(Vec::new()),
+            policy_rule_scope: signal("workspace".to_string()),
+            policy_rule_workspace: signal(String::new()),
+            policy_rule_command: signal(String::new()),
+            policy_rule_status: signal(String::new()),
+            policy_rule_busy: signal(false),
+            step_up_open: signal(false),
+            step_up_code: signal(String::new()),
+            step_up_error: signal(String::new()),
+            step_up_busy: signal(false),
+            dev_diagnostics: signal(persisted.dev_diagnostics),
+
+            diff_window_open: signal(false),
+            board_window_open: signal(false),
+            term_window_open: signal(false),
+            terminal_cwd: signal(String::new()),
+            terminal_session: signal(0_u64),
+        };
+        if let Some(warning) = dpop_ephemeral_warning {
+            store.set_notice(warning, "warn");
+        }
+        store
+    }
+}

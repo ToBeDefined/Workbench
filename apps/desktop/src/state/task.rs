@@ -89,32 +89,30 @@ impl Store {
                 Err(e) => {
                     st.connected.set(false);
                     st.set_dock_badge(0);
-                    let err_s = e.to_string();
                     let existing_err = st.last_conn_error.get_untracked();
                     let transport_err = st
                         .transport()
                         .and_then(|tr| tr.last_error())
                         .filter(|s| !s.is_empty());
-                    let is_generic = e.is_generic_disconnect();
-                    let had_specific_err = transport_err.is_some() || !existing_err.is_empty();
-                    let display_err = if is_generic {
-                        if let Some(te) = transport_err {
-                            te
-                        } else if !existing_err.is_empty() {
-                            existing_err
-                        } else {
-                            err_s
-                        }
-                    } else {
-                        err_s
-                    };
-                    if st.last_conn_error.get_untracked() != display_err {
-                        st.last_conn_error.set(display_err.clone());
+                    let overview_empty = st.overview.get_untracked().missions.is_empty();
+                    let res = workstation_desktop_core::resolve_overview_error(
+                        &e.to_string(),
+                        e.is_generic_disconnect(),
+                        transport_err.as_deref(),
+                        &existing_err,
+                        overview_empty,
+                    );
+                    if st.last_conn_error.get_untracked() != res.display_error {
+                        st.last_conn_error.set(res.display_error.clone());
                     }
-                    if st.overview.get_untracked().missions.is_empty() {
-                        st.overview_state.set(LoadState::Error(display_err.clone()));
-                        if !(is_generic && had_specific_err) {
-                            st.set_notice(format!("连接 Server 失败: {display_err}"), "bad");
+                    if overview_empty {
+                        st.overview_state
+                            .set(LoadState::Error(res.display_error.clone()));
+                        if res.show_notice {
+                            st.set_notice(
+                                format!("连接 Server 失败: {}", res.display_error),
+                                "bad",
+                            );
                         }
                     }
                 }
@@ -381,20 +379,28 @@ impl Store {
         ov: &Overview,
         ev: &crate::store_logic::PushNotificationEvent,
     ) -> String {
-        if ev.reason == "gate_opened"
-            && !ev.gate_id.is_empty()
-            && let Some(gate) = ov.open_gates.iter().find(|g| g.id == ev.gate_id)
-            && !gate.title.trim().is_empty()
-        {
-            return gate.title.clone();
-        }
-        if !ev.task_id.is_empty()
-            && let Some(mission) = ov.missions.iter().find(|m| m.id == ev.task_id)
-            && !mission.title.trim().is_empty()
-        {
-            return format!("{} · {}", mission.title, ev.body);
-        }
-        ev.body.clone()
+        let gate_title = if !ev.gate_id.is_empty() {
+            ov.open_gates
+                .iter()
+                .find(|g| g.id == ev.gate_id)
+                .map(|g| g.title.as_str())
+        } else {
+            None
+        };
+        let mission_title = if !ev.task_id.is_empty() {
+            ov.missions
+                .iter()
+                .find(|m| m.id == ev.task_id)
+                .map(|m| m.title.as_str())
+        } else {
+            None
+        };
+        workstation_desktop_core::enrich_notification_body(
+            &ev.reason,
+            gate_title,
+            mission_title,
+            &ev.body,
+        )
     }
 
     pub fn jump_to_first_pending_gate(&self) {
@@ -653,33 +659,9 @@ impl Store {
             |st, res| match res {
                 Ok(v) => {
                     let status = v.get("status").and_then(Value::as_str).unwrap_or("unknown");
-                    let summary = v
-                        .get("summary")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    let short = crate::timeline::truncate_chars(summary, 90);
-                    let (msg, tone) = match status {
-                        "passed" => (
-                            if short.is_empty() {
-                                "验证结果: passed".to_string()
-                            } else {
-                                format!("验证通过 (passed): {short}")
-                            },
-                            "ok",
-                        ),
-                        "none_configured" => {
-                            ("未配置独立验证命令 (none_configured)".to_string(), "warn")
-                        }
-                        _ => (
-                            if short.is_empty() {
-                                format!("验证未通过 ({status})")
-                            } else {
-                                format!("验证未通过 ({status}): {short}")
-                            },
-                            "bad",
-                        ),
-                    };
+                    let summary = v.get("summary").and_then(Value::as_str).unwrap_or("");
+                    let (msg, tone) =
+                        workstation_desktop_core::format_verify_run_notice(status, summary);
                     st.set_notice(msg, tone);
                     st.refresh_overview();
                     st.refresh_ledger();
@@ -835,18 +817,17 @@ impl Store {
                         let md = v
                             .get("summaryMarkdown")
                             .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
+                            .unwrap_or("");
                         let est = v
                             .get("estimatedTokens")
                             .and_then(Value::as_i64)
                             .unwrap_or(0);
                         let omit = v.get("omittedCount").and_then(Value::as_i64).unwrap_or(0);
-                        let is_empty = md.trim().is_empty();
-                        st.capsule_md.set(md);
-                        st.capsule_meta
-                            .set(format!("估算 {est} tokens · 省略 {omit} 条早期历史"));
-                        st.capsule_state.set(if is_empty {
+                        let preview =
+                            workstation_desktop_core::format_capsule_preview(md, est, omit);
+                        st.capsule_md.set(preview.markdown);
+                        st.capsule_meta.set(preview.meta_text);
+                        st.capsule_state.set(if preview.is_empty {
                             LoadState::Empty
                         } else {
                             LoadState::Ready(())

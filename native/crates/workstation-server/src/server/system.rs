@@ -158,80 +158,12 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "pool.import" => {
                     need_scope(auth, "local:control")?;
-                    if !auth.full {
-                        return Err(RpcError::forbidden(
-                            "pool.import is only allowed on local UDS",
-                        )
-                        .with_reason("local_only"));
-                    }
-                    let raw_paths: Vec<String> = params
-                        .get("paths")
-                        .and_then(Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if raw_paths.is_empty() {
-                        return Err(RpcError::invalid("paths must be non-empty"));
-                    }
-                    let labels: Vec<String> = params
-                        .get("labels")
-                        .and_then(Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let reset_cmd = params
-                        .get("resetCmd")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(|s| s.to_string());
-                    reject_remote_pool_reset_cmd(auth, reset_cmd.as_deref())?;
-                    let paths = resolve_pool_import_paths(state, auth, &raw_paths).await?;
-                    if let Some(cmd) = reset_cmd.as_deref() {
-                        crate::policy::validate_pool_reset_command(cmd, &paths[0]).map_err(
-                            |reason| {
-                                RpcError::forbidden(reason).with_reason("command_policy_denied")
-                            },
-                        )?;
-                    }
-                    let slots = state
-                        .store
-                        .import_pool_slots(paths, labels, reset_cmd)
-                        .await?;
-                    state
-                        .hub
-                        .publish_push("overview", json!({ "reason": "pool_changed" }));
-                    Ok(json!({ "slots": slots }))
+                    handle_pool_import(state, auth, &params).await
                 }
 
                 "pool.release" => {
                     need_scope(auth, "local:control")?;
-                    let slot_id = params
-                        .get("slotId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("slotId required"))?;
-                    let task_id = params.get("taskId").and_then(Value::as_str).unwrap_or("");
-                    if task_id.is_empty() {
-                        return Err(RpcError::invalid("taskId required to release a held slot"));
-                    }
-                    state
-                        .store
-                        .release_pool_slot(
-                            slot_id,
-                            task_id,
-                            params
-                                .get("quarantine")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
-                        )
-                        .await?;
-                    Ok(json!({ "ok": true }))
+                    handle_pool_release(state, &params).await
                 }
 
                 "device.list" => {
@@ -243,26 +175,7 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "device.acquire" => {
                     need_scope(auth, "local:control")?;
-                    let did = params
-                        .get("deviceId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("deviceId required"))?;
-                    let tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    let lease = state
-                        .store
-                        .acquire_device(
-                            did,
-                            tid,
-                            params
-                                .get("ttlMs")
-                                .and_then(Value::as_i64)
-                                .unwrap_or(30 * 60_000),
-                        )
-                        .await?;
-                    Ok(json!({ "lease": lease }))
+                    handle_device_acquire(state, &params).await
                 }
 
                 "device.release" => {
@@ -281,68 +194,12 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "verify.run" => {
                     need_scope(auth, "task:submit")?;
-                    let tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    let t = state
-                        .store
-                        .get_task(tid)
-                        .await?
-                        .ok_or_else(|| RpcError::not_found("task not found"))?;
-                    check_remote_verify_commands(
-                        auth,
-                        &t.verify_commands,
-                        &t.effective_cwd,
-                        &t.autonomy_profile,
-                    )?;
-                    let policy_profile = if auth.full {
-                        state
-                            .supervisor
-                            .effective_verify_policy_profile(&t.id, &t.autonomy_profile)
-                    } else {
-                        &t.autonomy_profile
-                    };
-                    let snap = crate::verify::snapshot_protected_async(
-                        Path::new(&t.effective_cwd),
-                        &t.protected_paths,
-                    )
-                    .await;
-                    let res = crate::verify::execute_verification_with_policy(
-                        &t.verify_commands,
-                        Path::new(&t.effective_cwd),
-                        &snap,
-                        crate::verify::VERIFY_TIMEOUT_MS,
-                        None,
-                        policy_profile,
-                    )
-                    .await;
-                    Ok(
-                        json!({ "status": res.status, "summary": res.summary, "treeHash": res.tree_hash, "signatureHash": res.signature_hash, "protectedViolations": res.protected_violations }),
-                    )
+                    handle_verify_run(state, auth, &params).await
                 }
 
                 "tools.exec" | "policy.analyzeCommand" => {
                     need_scope(auth, "local:read")?;
-                    let cmd = params.get("command").and_then(Value::as_str).unwrap_or("");
-                    let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or(".");
-                    let prof = params
-                        .get("autonomyProfile")
-                        .and_then(Value::as_str)
-                        .unwrap_or("A2");
-                    let rules = state
-                        .store
-                        .list_active_policy_rules_for_workspace(cwd)
-                        .await;
-                    let (dec, _, matched_rule) =
-                        crate::policy::evaluate_shell_with_rules(cmd, cwd, prof, &rules);
-                    Ok(json!({
-                        "allowedWithoutGate": dec.allowed_without_gate,
-                        "riskClass": dec.risk_class,
-                        "reason": dec.reason,
-                        "actionDigest": dec.action_digest,
-                        "matchedRule": matched_rule,
-                    }))
+                    handle_analyze_command(state, &params).await
                 }
 
                 "policy.listRules" => {
@@ -359,77 +216,7 @@ impl RpcCapabilityModule for SystemCapability {
                     Ok(json!({ "rules": rules }))
                 }
 
-                "policy.addRule" => {
-                    if !auth.full {
-                        return Err(RpcError::forbidden(
-                            "policy rule mutation is only allowed on local UDS",
-                        )
-                        .with_reason("local_only"));
-                    }
-                    need_scope(auth, "local:control")?;
-                    let workspace_root = params
-                        .get("workspaceRoot")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty());
-                    let scope = params.get("scope").and_then(Value::as_str).unwrap_or(
-                        if workspace_root.is_some() {
-                            "workspace"
-                        } else {
-                            "global"
-                        },
-                    );
-                    let max_risk_class = params
-                        .get("maxRiskClass")
-                        .and_then(Value::as_str)
-                        .unwrap_or("medium");
-                    let (program, prefix_tokens) = if let Some(cmd_prefix) = params
-                        .get("commandPrefix")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        crate::policy::parse_command_prefix_rule(cmd_prefix)
-                            .map_err(RpcError::invalid)?
-                    } else {
-                        let prog = params
-                            .get("program")
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .ok_or_else(|| {
-                                RpcError::invalid("commandPrefix or program is required")
-                            })?;
-                        let tokens: Vec<String> = params
-                            .get("prefixTokens")
-                            .and_then(Value::as_array)
-                            .map(|a| {
-                                a.iter()
-                                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        crate::policy::validate_policy_rule_spec(prog, &tokens)
-                            .map_err(RpcError::invalid)?
-                    };
-                    let created_by = if auth.principal.is_empty() {
-                        "user"
-                    } else {
-                        auth.principal.as_str()
-                    };
-                    let rule = state
-                        .store
-                        .add_policy_rule(
-                            scope,
-                            workspace_root,
-                            &program,
-                            prefix_tokens,
-                            max_risk_class,
-                            created_by,
-                        )
-                        .await?;
-                    Ok(json!({ "rule": rule }))
-                }
+                "policy.addRule" => handle_policy_add_rule(state, auth, &params).await,
 
                 "policy.deleteRule" => {
                     if !auth.full {
@@ -455,60 +242,11 @@ impl RpcCapabilityModule for SystemCapability {
 
                 "doctor" => {
                     need_scope(auth, "local:read")?;
-                    let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
-                    let git_ok = if tokio::fs::try_exists("/usr/bin/git").await.unwrap_or(false) {
-                        true
-                    } else {
-                        let mut cmd = tokio::process::Command::new("git");
-                        cmd.arg("--version")
-                            .stdin(std::process::Stdio::null())
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .kill_on_drop(true);
-                        tokio::time::timeout(std::time::Duration::from_secs(5), cmd.status())
-                            .await
-                            .ok()
-                            .and_then(|r| r.ok())
-                            .map(|s| s.success())
-                            .unwrap_or(false)
-                    };
-                    Ok(doctor_payload(
-                        omp.ok(),
-                        git_ok,
-                        &state.config.socket_path,
-                        auth.full,
-                    ))
+                    handle_doctor(state, auth).await
                 }
 
                 "auth.createToken" | "auth.createInvite" => {
-                    if !auth.full {
-                        return Err(RpcError::forbidden(
-                            "token minting is only allowed on local UDS",
-                        )
-                        .with_reason("local_only"));
-                    }
-                    let scopes: Vec<String> = params
-                        .get("scopes")
-                        .and_then(Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                                .collect()
-                        })
-                        .unwrap_or_else(|| vec!["task:read".into(), "gate:read".into()]);
-                    let pid = params
-                        .get("principalId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("remote-user");
-                    let ttl = params
-                        .get("ttlMs")
-                        .and_then(Value::as_i64)
-                        .or(Some(7 * 24 * 3_600_000));
-                    let jwk = params.get("jwk").cloned();
-                    state
-                        .auth
-                        .create_token(pid, scopes, ttl, jwk, "access")
-                        .await
+                    handle_auth_create_token(state, auth, &params).await
                 }
 
                 "auth.stepUp" => handle_auth_step_up(state, &params, auth).await,
@@ -557,6 +295,310 @@ pub(crate) fn build_capability_manifest(
         capabilities: super::registry::RpcRouter::default_router().capability_descriptors(),
         drivers,
     }
+}
+
+async fn handle_pool_import(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    if !auth.full {
+        return Err(
+            RpcError::forbidden("pool.import is only allowed on local UDS")
+                .with_reason("local_only"),
+        );
+    }
+    let raw_paths: Vec<String> = params
+        .get("paths")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if raw_paths.is_empty() {
+        return Err(RpcError::invalid("paths must be non-empty"));
+    }
+    let labels: Vec<String> = params
+        .get("labels")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let reset_cmd = params
+        .get("resetCmd")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    reject_remote_pool_reset_cmd(auth, reset_cmd.as_deref())?;
+    let paths = resolve_pool_import_paths(state, auth, &raw_paths).await?;
+    if let Some(cmd) = reset_cmd.as_deref() {
+        crate::policy::validate_pool_reset_command(cmd, &paths[0])
+            .map_err(|reason| RpcError::forbidden(reason).with_reason("command_policy_denied"))?;
+    }
+    let slots = state
+        .store
+        .import_pool_slots(paths, labels, reset_cmd)
+        .await?;
+    state
+        .hub
+        .publish_push("overview", json!({ "reason": "pool_changed" }));
+    Ok(json!({ "slots": slots }))
+}
+
+async fn handle_pool_release(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let slot_id = params
+        .get("slotId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("slotId required"))?;
+    let task_id = params.get("taskId").and_then(Value::as_str).unwrap_or("");
+    if task_id.is_empty() {
+        return Err(RpcError::invalid("taskId required to release a held slot"));
+    }
+    state
+        .store
+        .release_pool_slot(
+            slot_id,
+            task_id,
+            params
+                .get("quarantine")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        )
+        .await?;
+    Ok(json!({ "ok": true }))
+}
+
+async fn handle_device_acquire(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let did = params
+        .get("deviceId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("deviceId required"))?;
+    let tid = params
+        .get("taskId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+    let lease = state
+        .store
+        .acquire_device(
+            did,
+            tid,
+            params
+                .get("ttlMs")
+                .and_then(Value::as_i64)
+                .unwrap_or(30 * 60_000),
+        )
+        .await?;
+    Ok(json!({ "lease": lease }))
+}
+
+async fn handle_verify_run(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let tid = params
+        .get("taskId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+    let t = state
+        .store
+        .get_task(tid)
+        .await?
+        .ok_or_else(|| RpcError::not_found("task not found"))?;
+    check_remote_verify_commands(
+        auth,
+        &t.verify_commands,
+        &t.effective_cwd,
+        &t.autonomy_profile,
+    )?;
+    let policy_profile = if auth.full {
+        state
+            .supervisor
+            .effective_verify_policy_profile(&t.id, &t.autonomy_profile)
+    } else {
+        &t.autonomy_profile
+    };
+    let snap =
+        crate::verify::snapshot_protected_async(Path::new(&t.effective_cwd), &t.protected_paths)
+            .await;
+    let res = crate::verify::execute_verification_with_policy(
+        &t.verify_commands,
+        Path::new(&t.effective_cwd),
+        &snap,
+        crate::verify::VERIFY_TIMEOUT_MS,
+        None,
+        policy_profile,
+    )
+    .await;
+    Ok(json!({
+        "status": res.status,
+        "summary": res.summary,
+        "treeHash": res.tree_hash,
+        "signatureHash": res.signature_hash,
+        "protectedViolations": res.protected_violations
+    }))
+}
+
+async fn handle_analyze_command(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let cmd = params.get("command").and_then(Value::as_str).unwrap_or("");
+    let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or(".");
+    let prof = params
+        .get("autonomyProfile")
+        .and_then(Value::as_str)
+        .unwrap_or("A2");
+    let rules = state
+        .store
+        .list_active_policy_rules_for_workspace(cwd)
+        .await;
+    let (dec, _, matched_rule) = crate::policy::evaluate_shell_with_rules(cmd, cwd, prof, &rules);
+    Ok(json!({
+        "allowedWithoutGate": dec.allowed_without_gate,
+        "riskClass": dec.risk_class,
+        "reason": dec.reason,
+        "actionDigest": dec.action_digest,
+        "matchedRule": matched_rule,
+    }))
+}
+
+async fn handle_policy_add_rule(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    if !auth.full {
+        return Err(
+            RpcError::forbidden("policy rule mutation is only allowed on local UDS")
+                .with_reason("local_only"),
+        );
+    }
+    need_scope(auth, "local:control")?;
+    let workspace_root = params
+        .get("workspaceRoot")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let scope =
+        params
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or(if workspace_root.is_some() {
+                "workspace"
+            } else {
+                "global"
+            });
+    let max_risk_class = params
+        .get("maxRiskClass")
+        .and_then(Value::as_str)
+        .unwrap_or("medium");
+    let (program, prefix_tokens) = if let Some(cmd_prefix) = params
+        .get("commandPrefix")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        crate::policy::parse_command_prefix_rule(cmd_prefix).map_err(RpcError::invalid)?
+    } else {
+        let prog = params
+            .get("program")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| RpcError::invalid("commandPrefix or program is required"))?;
+        let tokens: Vec<String> = params
+            .get("prefixTokens")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        crate::policy::validate_policy_rule_spec(prog, &tokens).map_err(RpcError::invalid)?
+    };
+    let created_by = if auth.principal.is_empty() {
+        "user"
+    } else {
+        auth.principal.as_str()
+    };
+    let rule = state
+        .store
+        .add_policy_rule(
+            scope,
+            workspace_root,
+            &program,
+            prefix_tokens,
+            max_risk_class,
+            created_by,
+        )
+        .await?;
+    Ok(json!({ "rule": rule }))
+}
+
+async fn handle_doctor(state: &Arc<AppState>, auth: &ConnAuth) -> RpcResult<Value> {
+    let omp = drivers::resolve_omp_bin(state.config.omp_bin.as_deref());
+    let git_ok = if tokio::fs::try_exists("/usr/bin/git").await.unwrap_or(false) {
+        true
+    } else {
+        let mut cmd = tokio::process::Command::new("git");
+        cmd.arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        tokio::time::timeout(std::time::Duration::from_secs(5), cmd.status())
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+    Ok(doctor_payload(
+        omp.ok(),
+        git_ok,
+        &state.config.socket_path,
+        auth.full,
+    ))
+}
+
+async fn handle_auth_create_token(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    if !auth.full {
+        return Err(
+            RpcError::forbidden("token minting is only allowed on local UDS")
+                .with_reason("local_only"),
+        );
+    }
+    let scopes: Vec<String> = params
+        .get("scopes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_else(|| vec!["task:read".into(), "gate:read".into()]);
+    let pid = params
+        .get("principalId")
+        .and_then(Value::as_str)
+        .unwrap_or("remote-user");
+    let ttl = params
+        .get("ttlMs")
+        .and_then(Value::as_i64)
+        .or(Some(7 * 24 * 3_600_000));
+    let jwk = params.get("jwk").cloned();
+    state
+        .auth
+        .create_token(pid, scopes, ttl, jwk, "access")
+        .await
 }
 
 async fn handle_auth_step_up(
