@@ -96,6 +96,19 @@ pub fn icon_paths(name: &str, color_hex: &str) -> String {
     )
 }
 
+pub fn muted_icon_paths_for_palette(name: &str, palette: crate::tokens::Palette) -> String {
+    let color_hex = format!("#{:06X}", palette.text_muted);
+    icon_paths(name, &color_hex)
+}
+
+pub fn muted_icon_paths(name: &str) -> String {
+    muted_icon_paths_for_palette(name, crate::tokens::current())
+}
+
+pub fn themed_svg_icon(name: &str, size: f32) -> Svg {
+    svg_icon(&muted_icon_paths(name), size)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +125,14 @@ mod tests {
     fn icon_paths_falls_back_to_circle_for_unknown_name() {
         let svg_str = icon_paths("unknown-icon", "#FFFFFF");
         assert!(svg_str.contains("<circle cx=\"12\" cy=\"12\" r=\"8\"/>"));
+    }
+
+    #[test]
+    fn muted_icon_paths_uses_palette_text_muted_stroke() {
+        let dark_svg = muted_icon_paths_for_palette("sidebar", crate::tokens::PALETTE_GLACIER);
+        assert!(dark_svg.contains("stroke=\"#99A9BC\""));
+
+        let light_svg = muted_icon_paths_for_palette("search", crate::tokens::PALETTE_PORCELAIN);
+        assert!(light_svg.contains("stroke=\"#4F5E73\""));
     }
 }
