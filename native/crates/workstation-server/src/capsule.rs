@@ -206,6 +206,11 @@ mod tests {
             failure_sig: String::new(),
             repeat_fail_count: 0,
             archived_at: None,
+            pr_provider: None,
+            pr_url: None,
+            pr_number: None,
+            pr_head_sha: None,
+            ci_status: None,
         }
     }
 

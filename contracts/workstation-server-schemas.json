@@ -4011,6 +4011,13 @@
           "null"
         ]
       },
+      "ciStatus": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "createdAt": {
         "format": "int64",
         "type": "integer"
@@ -4054,6 +4061,35 @@
         ]
       },
       "poolSlotId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prHeadSha": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prNumber": {
+        "default": null,
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "prProvider": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "prUrl": {
+        "default": null,
         "type": [
           "string",
           "null"
