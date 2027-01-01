@@ -593,6 +593,7 @@ impl ArchiveFilter {
 pub struct OverviewSnapshot {
     pub tasks: Vec<TaskRecord>,
     pub open_gates: Vec<GateRecord>,
+    pub cost_known_tasks: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -609,6 +610,10 @@ pub struct MissionSnapshot {
     pub child_open_gates: Vec<GateRecord>,
     pub workflow_nodes: Vec<Value>,
     pub mobile_runs: Vec<Value>,
+    pub total_tokens: i64,
+    pub cost_known: bool,
+    pub context_used: Option<i64>,
+    pub context_size: Option<i64>,
 }
 
 #[derive(Debug, Clone)]

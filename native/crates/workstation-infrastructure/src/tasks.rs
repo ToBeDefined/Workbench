@@ -895,6 +895,7 @@ impl TaskRepository for SqliteTaskRepo {
         failure_sig: &str,
         verify_status: Option<String>,
         cost_usd: f64,
+        tokens: i64,
     ) -> BoxFuture<'_, ()> {
         let db = self.db.clone();
         let rid = run_id.to_string();
@@ -905,10 +906,37 @@ impl TaskRepository for SqliteTaskRepo {
         Box::pin(async move {
             db.run(move |conn| -> anyhow::Result<()> {
                 conn.execute(
-                    "UPDATE runs SET status=?, ended_at=?, exit_code=?, summary=?, tree_hash=?, failure_sig=?, verify_status=?, cost_usd=? WHERE id=?",
-                    params![st, now_ms(), exit_code, sm, th, fs, verify_status, cost_usd, rid],
+                    "UPDATE runs SET status=?, ended_at=?, exit_code=?, summary=?, tree_hash=?, failure_sig=?, verify_status=?, cost_usd=?, tokens=? WHERE id=?",
+                    params![
+                        st,
+                        now_ms(),
+                        exit_code,
+                        sm,
+                        th,
+                        fs,
+                        verify_status,
+                        cost_usd,
+                        tokens.max(0),
+                        rid
+                    ],
                 )?;
                 Ok(())
+            })
+            .await
+            .map_err(map_repo_anyhow)
+        })
+    }
+
+    fn task_total_tokens(&self, task_id: &str) -> BoxFuture<'_, i64> {
+        let db = self.db.clone();
+        let tid = task_id.to_string();
+        Box::pin(async move {
+            db.read(move |conn| -> anyhow::Result<i64> {
+                Ok(conn.query_row(
+                    "SELECT COALESCE(SUM(tokens), 0) FROM runs WHERE task_id = ?",
+                    params![tid],
+                    |r| r.get::<_, i64>(0),
+                )?)
             })
             .await
             .map_err(map_repo_anyhow)
@@ -1277,8 +1305,26 @@ impl TaskRepository for SqliteTaskRepo {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
                 let tasks = list_tasks_conn(&tx, None, archive_filter, lim, None, None)?;
                 let open_gates = list_gates_conn(&tx, Some("open"), None, 500)?;
+                let mut cost_known_tasks = std::collections::HashSet::new();
+                for t in &tasks {
+                    if t.spent_usd > 0.0 {
+                        cost_known_tasks.insert(t.id.clone());
+                    }
+                }
+                if let Ok(mut stmt) = tx.prepare(
+                    "SELECT DISTINCT task_id FROM events WHERE kind = 'turn_usage' AND task_id IS NOT NULL AND json_extract(payload_json, '$.costKnown') = 1",
+                ) && let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0))
+                {
+                    for tid in rows.flatten() {
+                        cost_known_tasks.insert(tid);
+                    }
+                }
                 tx.commit()?;
-                Ok(OverviewSnapshot { tasks, open_gates })
+                Ok(OverviewSnapshot {
+                    tasks,
+                    open_gates,
+                    cost_known_tasks,
+                })
             })
             .await
             .map_err(map_repo_anyhow)
@@ -1306,6 +1352,38 @@ impl TaskRepository for SqliteTaskRepo {
                 let child_open_gates = list_child_open_gates_conn(&tx, &tid)?;
                 let workflow_nodes = list_wfn_conn(&tx, &tid);
                 let mobile_runs = list_mobile_runs_conn(&tx, Some(&tid), 20)?;
+                let total_tokens: i64 = tx
+                    .query_row(
+                        "SELECT COALESCE(SUM(tokens), 0) FROM runs WHERE task_id = ?",
+                        params![tid],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap_or(0);
+                let mut cost_known = task.spent_usd > 0.0;
+                let mut context_used: Option<i64> = None;
+                let mut context_size: Option<i64> = None;
+                if !cost_known
+                    && let Ok(known_cnt) = tx.query_row(
+                        "SELECT COUNT(1) FROM events WHERE task_id = ? AND kind = 'turn_usage' AND json_extract(payload_json, '$.costKnown') = 1",
+                        params![tid],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    && known_cnt > 0
+                {
+                    cost_known = true;
+                }
+                if let Ok(payload_str) = tx.query_row(
+                    "SELECT payload_json FROM events WHERE task_id = ? AND kind = 'turn_usage' ORDER BY seq DESC LIMIT 1",
+                    params![tid],
+                    |r| r.get::<_, String>(0),
+                ) && let Ok(payload) = serde_json::from_str::<Value>(&payload_str)
+                {
+                    if payload.get("costKnown").and_then(Value::as_bool) == Some(true) {
+                        cost_known = true;
+                    }
+                    context_used = payload.get("contextUsed").and_then(Value::as_i64);
+                    context_size = payload.get("contextSize").and_then(Value::as_i64);
+                }
                 tx.commit()?;
                 Ok(Some(MissionSnapshot {
                     task,
@@ -1320,6 +1398,10 @@ impl TaskRepository for SqliteTaskRepo {
                     child_open_gates,
                     workflow_nodes,
                     mobile_runs,
+                    total_tokens,
+                    cost_known,
+                    context_used,
+                    context_size,
                 }))
             })
             .await

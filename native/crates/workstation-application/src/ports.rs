@@ -198,7 +198,9 @@ pub trait TaskRepository: Send + Sync {
         failure_sig: &str,
         verify_status: Option<String>,
         cost_usd: f64,
+        tokens: i64,
     ) -> BoxFuture<'_, ()>;
+    fn task_total_tokens(&self, task_id: &str) -> BoxFuture<'_, i64>;
     fn recent_runs(&self, task_id: &str, limit: i64) -> BoxFuture<'_, Vec<RunRecord>>;
     fn upsert_hypothesis(
         &self,

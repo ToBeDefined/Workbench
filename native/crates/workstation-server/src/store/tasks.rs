@@ -150,6 +150,7 @@ impl Store {
         failure_sig: &str,
         verify_status: Option<&str>,
         cost_usd: f64,
+        tokens: i64,
     ) -> RpcResult<()> {
         self.tasks
             .finish_run(
@@ -161,9 +162,14 @@ impl Store {
                 failure_sig,
                 verify_status.map(str::to_string),
                 cost_usd,
+                tokens,
             )
             .await
             .map_err(RpcError::from)
+    }
+
+    pub(crate) async fn task_total_tokens(&self, task_id: &str) -> i64 {
+        self.tasks.task_total_tokens(task_id).await.unwrap_or(0)
     }
 
     pub(crate) async fn recent_runs(&self, task_id: &str, limit: i64) -> RpcResult<Vec<RunRecord>> {
@@ -445,6 +451,7 @@ mod tests {
                 "",
                 Some("passed"),
                 0.42,
+                1250,
             )
             .await
             .unwrap();
@@ -453,6 +460,7 @@ mod tests {
         assert_eq!(runs[0].status, "done");
         assert_eq!(runs[0].exit_code, Some(0));
         assert_eq!(runs[0].verify_status.as_deref(), Some("passed"));
+        assert_eq!(runs[0].tokens, 1250);
 
         let ver = VerificationRecord {
             id: "ver-1".into(),
