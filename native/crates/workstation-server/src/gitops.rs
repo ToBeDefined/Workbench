@@ -2953,8 +2953,13 @@ mod tests {
             ..Default::default()
         };
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-        let state = Arc::new(AppState {
+        let state = Arc::new_cyclic(|weak| AppState {
             config: cfg,
+            app_runtime: Arc::new(crate::app_runtime::AppRuntime::new(
+                weak.clone(),
+                store.clone(),
+                hub.clone(),
+            )),
             store: store.clone(),
             hub,
             supervisor,

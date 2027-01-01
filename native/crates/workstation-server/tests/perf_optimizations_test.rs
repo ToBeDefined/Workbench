@@ -469,12 +469,17 @@ async fn cleanup_task_checkpoints_batches_50_refs_in_single_git_spawn_and_cuts_l
     let gitlab = GitlabClient::from_env().with_runtime(store.clone(), home.clone());
     let auth = AuthManager::load_or_init(store.clone(), &home);
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-    let state = Arc::new(AppState {
+    let state = Arc::new_cyclic(|weak| AppState {
         config: ServerConfig {
             home: home.clone(),
             socket_path: home.join("workstation.sock"),
             ..Default::default()
         },
+        app_runtime: Arc::new(workstation_server::app_runtime::AppRuntime::new(
+            weak.clone(),
+            store.clone(),
+            hub.clone(),
+        )),
         store: store.clone(),
         hub,
         supervisor: supervisor.clone(),

@@ -1,8 +1,8 @@
+use super::actor_from_auth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
-use super::security::{check_remote_verify_commands, reject_remote_mobile_build_override};
 use crate::types::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub(super) struct MobileCapability;
 
@@ -47,53 +47,90 @@ impl RpcCapabilityModule for MobileCapability {
         Box::pin(async move {
             let state = ctx.state;
             let auth = ctx.auth;
+            let actor = actor_from_auth(auth);
             match method {
                 "mobile.devices" => {
                     need_scope(auth, "evidence:read")?;
-                    let tools = crate::mobile::MobileToolBins::from(&state.config);
-                    Ok(crate::mobile::list_mobile_devices(
-                        &state.store,
-                        params.get("platform").and_then(Value::as_str),
-                        &tools,
-                        auth.full,
-                    )
-                    .await)
+                    let platform = params
+                        .get("platform")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    state
+                        .app_runtime
+                        .mobile
+                        .devices(platform, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "mobile.runs" => {
                     need_scope(auth, "evidence:read")?;
                     let tid = params
                         .get("taskId")
                         .and_then(Value::as_str)
-                        .map(|s| s.to_string());
+                        .map(str::to_string);
                     let lim = params.get("limit").and_then(Value::as_i64).unwrap_or(20);
-                    Ok(json!({ "runs": state.store.list_mobile_runs(tid, lim).await }))
+                    state
+                        .app_runtime
+                        .mobile
+                        .runs(tid, lim)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "mobile.artifact" => {
                     need_scope(auth, "evidence:read")?;
-                    handle_mobile_artifact(state, &params).await
+                    let path = params
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| RpcError::invalid("path required"))?;
+                    state
+                        .app_runtime
+                        .mobile
+                        .artifact(path)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "mobile.verify" => {
                     need_scope(auth, "task:submit")?;
-                    handle_mobile_verify(state, auth, &params).await
+                    let req = parse_mobile_verify_request(&params)?;
+                    state
+                        .app_runtime
+                        .mobile
+                        .verify(req, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "mobile.boot" => {
                     need_scope(auth, "local:control")?;
                     let dk = params
                         .get("deviceKey")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-                    let tools = crate::mobile::MobileToolBins::from(&state.config);
-                    Ok(json!({ "ok": crate::mobile::boot_mobile_device(dk, &tools).await? }))
+                    state
+                        .app_runtime
+                        .mobile
+                        .boot(dk)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 "mobile.shutdown" => {
                     need_scope(auth, "local:control")?;
                     let dk = params
                         .get("deviceKey")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("deviceKey required"))?;
-                    let tools = crate::mobile::MobileToolBins::from(&state.config);
-                    Ok(json!({ "ok": crate::mobile::shutdown_mobile_device(dk, &tools).await? }))
+                    state
+                        .app_runtime
+                        .mobile
+                        .shutdown(dk)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 _ => Err(
                     RpcError::new("METHOD_NOT_FOUND", format!("unknown method '{}'", method))
                         .with_reason("method_not_found"),
@@ -103,154 +140,33 @@ impl RpcCapabilityModule for MobileCapability {
     }
 }
 
-async fn handle_mobile_artifact(state: &crate::AppState, params: &Value) -> RpcResult<Value> {
-    let pstr = params
-        .get("path")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid("path required"))?
-        .to_string();
-    let artifacts_dir = state.store.artifacts_dir();
-    tokio::task::spawn_blocking(move || -> RpcResult<Value> {
-        let base_dir = std::fs::canonicalize(artifacts_dir)
-            .map_err(|_| RpcError::not_found("artifacts dir not found"))?;
-        let canon = std::fs::canonicalize(&pstr)
-            .map_err(|_| RpcError::not_found("screenshot artifact not found"))?;
-        if !canon.starts_with(&base_dir) {
-            return Err(RpcError::forbidden(
-                "artifact path must be inside workstation-server artifacts dir",
-            ));
-        }
-        if canon.extension().and_then(|s| s.to_str()) != Some("png") {
-            return Err(RpcError::invalid(
-                "only png screenshot artifacts are served",
-            ));
-        }
-        let meta = std::fs::metadata(&canon).map_err(RpcError::internal)?;
-        if meta.len() > 12 * 1024 * 1024 {
-            return Err(RpcError::invalid("screenshot file exceeds 12MB"));
-        }
-        use base64::Engine;
-        let bytes = std::fs::read(&canon).map_err(RpcError::internal)?;
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        Ok(json!({
-            "path": canon.to_string_lossy(),
-            "bytes": bytes.len(),
-            "base64": b64
-        }))
-    })
-    .await
-    .map_err(RpcError::internal)?
-}
-
-async fn handle_mobile_verify(
-    state: &crate::AppState,
-    auth: &super::ConnAuth,
+fn parse_mobile_verify_request(
     params: &Value,
-) -> RpcResult<Value> {
-    let tid_opt = params
-        .get("taskId")
-        .and_then(Value::as_str)
-        .map(|s| s.to_string());
-    let mut task_rec = None;
-    if let Some(tid) = &tid_opt {
-        task_rec = state.store.get_task(tid).await?.or(None);
-        if task_rec.is_none() {
-            return Err(RpcError::not_found("task not found"));
-        }
-    }
-    let inline_spec = params.get("spec").is_some();
-    let m_spec: crate::mobile::MobileVerifySpec = if let Some(sv) = params.get("spec") {
-        serde_json::from_value(sv.clone())
-            .map_err(|e| RpcError::invalid(format!("invalid mobile spec: {}", e)))?
-    } else if let Some(tid) = &tid_opt {
-        if let Some(ms) = state.store.get_task_mobile_spec(tid).await {
-            ms
-        } else {
-            return Err(RpcError::invalid(
-                "no mobileSpec on task and no spec param provided",
-            ));
-        }
-    } else {
-        return Err(RpcError::invalid("either taskId or spec is required"));
+) -> RpcResult<workstation_application::MobileVerifyRequest> {
+    let inline_spec = match params.get("spec") {
+        Some(sv) => Some(
+            serde_json::from_value(sv.clone())
+                .map_err(|e| RpcError::invalid(format!("invalid mobile spec: {}", e)))?,
+        ),
+        None => None,
     };
-    crate::mobile::validate_mobile_spec(&m_spec).map_err(RpcError::invalid)?;
-    if inline_spec {
-        reject_remote_mobile_build_override(auth, &m_spec)?;
-    }
-    let explicit_cwd = params
-        .get("cwd")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let cwd_p = if let Some(c) = explicit_cwd {
-        crate::workspace::resolve_allowed_workspace_root(state, auth, c).await?
-    } else if let Some(t) = task_rec.as_ref() {
-        let eff = t.effective_cwd.trim();
-        let wt_root = state.config.home.join("worktrees");
-        if let (Ok(canon_eff), Ok(canon_wt)) =
-            (std::fs::canonicalize(eff), std::fs::canonicalize(&wt_root))
-            && canon_eff.starts_with(&canon_wt)
-            && !crate::drivers::has_sensitive_dir_component(&canon_eff)
-        {
-            canon_eff
-        } else {
-            crate::workspace::resolve_allowed_workspace_root(state, auth, eff).await?
-        }
-    } else {
-        crate::workspace::resolve_allowed_workspace_root(state, auth, ".").await?
-    };
-    let cwd_str = cwd_p.to_string_lossy().into_owned();
-    let task_profile = task_rec
-        .as_ref()
-        .map(|t| t.autonomy_profile.as_str())
-        .unwrap_or("A2");
-    if !inline_spec
-        && let Some(bc) = m_spec
-            .build_command
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-    {
-        check_remote_verify_commands(auth, &[bc.to_string()], &cwd_str, task_profile)?;
-    }
-    let policy_profile = if auth.full && crate::policy::autonomy_rank(task_profile) < 3 {
-        "A3".to_string()
-    } else {
-        task_profile.to_string()
-    };
-    let run_task_id = tid_opt.unwrap_or_else(|| format!("adhoc_{}", &new_id("mvr")[..10]));
-    let st_c = state.store.clone();
-    let tools = crate::mobile::MobileToolBins::from(&state.config);
-    if params
-        .get("background")
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
-    {
-        let bg_tid = run_task_id.clone();
-        tokio::spawn(async move {
-            let r = crate::mobile::run_mobile_verify_with_policy(
-                &st_c,
-                &bg_tid,
-                &cwd_p,
-                &m_spec,
-                &tools,
-                &policy_profile,
-            )
-            .await;
-            st_c.record_mobile_adhoc_done(&bg_tid, r.passed).await.ok();
-        });
-        Ok(json!({ "started": true, "taskId": run_task_id }))
-    } else {
-        let r = crate::mobile::run_mobile_verify_with_policy(
-            &st_c,
-            &run_task_id,
-            &cwd_p,
-            &m_spec,
-            &tools,
-            &policy_profile,
-        )
-        .await;
-        Ok(crate::mobile::to_value(&r))
-    }
+    Ok(workstation_application::MobileVerifyRequest {
+        task_id: params
+            .get("taskId")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        inline_spec,
+        explicit_cwd: params
+            .get("cwd")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        background: params
+            .get("background")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    })
 }
 
 #[cfg(test)]
@@ -259,6 +175,7 @@ mod tests {
     use crate::AppState;
     use crate::server::registry::{local_test_auth, remote_test_auth};
     use crate::store::test_launch_req;
+    use serde_json::json;
 
     #[tokio::test]
     async fn mobile_runs_artifact_confinement_and_remote_verify_guard_work() {

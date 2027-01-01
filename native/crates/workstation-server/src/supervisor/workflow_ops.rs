@@ -55,8 +55,12 @@ impl Supervisor {
         let actor = workstation_application::ActorContext::from_actor_id(
             req.actor.as_deref().unwrap_or("local-user"),
         );
-        let svc = crate::app_runtime::graph_app_service(state);
-        let out = svc.mutate(req, &actor).await.map_err(RpcError::from)?;
+        let out = state
+            .app_runtime
+            .graph
+            .mutate(req, &actor)
+            .await
+            .map_err(RpcError::from)?;
         let mut res = out.result;
         let cancel_child_task_ids = out.cancel_child_task_ids;
         let should_spawn = out.should_spawn;
@@ -156,12 +160,46 @@ impl Supervisor {
     ) -> RpcResult<Value> {
         let task_id = cmd.task_id.clone();
         let start = cmd.start;
-        let fallback_spec = cmd.spec.clone();
+        let fallback_spec = Some(cmd.spec.clone());
         let actor = workstation_application::ActorContext::from_actor_id(
             cmd.actor.as_deref().unwrap_or("local-user"),
         );
-        let svc = crate::app_runtime::graph_app_service(state);
-        let out = svc.apply_spec(cmd, &actor).await.map_err(RpcError::from)?;
+        let out = state
+            .app_runtime
+            .graph
+            .apply_spec(cmd, &actor)
+            .await
+            .map_err(RpcError::from)?;
+        self.finish_apply_workflow_effects(state, &task_id, start, fallback_spec, out)
+            .await
+    }
+
+    pub async fn rollback_workflow_request(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        req: workstation_application::WorkflowRollbackRequest,
+        actor: &workstation_application::ActorContext,
+    ) -> RpcResult<Value> {
+        let task_id = req.task_id.clone();
+        let start = req.start;
+        let out = state
+            .app_runtime
+            .graph
+            .rollback(req, actor)
+            .await
+            .map_err(RpcError::from)?;
+        self.finish_apply_workflow_effects(state, &task_id, start, None, out)
+            .await
+    }
+
+    async fn finish_apply_workflow_effects(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        task_id: &str,
+        start: bool,
+        fallback_spec: Option<crate::workflow::WorkflowSpec>,
+        out: workstation_application::ApplyGraphOutcome,
+    ) -> RpcResult<Value> {
         let mut res = out.result;
         let cancel_child_task_ids = out.cancel_child_task_ids;
         let should_start_loop = out.should_spawn;
@@ -176,18 +214,18 @@ impl Supervisor {
                     .collect()
             })
             .unwrap_or_default();
-        self.cancel_running_workflow_nodes(&task_id, &cancel_node_ids)
+        self.cancel_running_workflow_nodes(task_id, &cancel_node_ids)
             .await;
         for cid in &cancel_child_task_ids {
             self.cancel_task(state, cid).await.ok();
         }
 
-        let rt = self.get_or_create_rt(&task_id).await;
+        let rt = self.get_or_create_rt(task_id).await;
         rt.wf_notify.notify_waiters();
 
         let task_now = state
             .store
-            .get_task(&task_id)
+            .get_task(task_id)
             .await?
             .ok_or_else(|| RpcError::not_found("task not found"))?;
         let detected = crate::verify::detect_verify_commands_async(std::path::Path::new(
@@ -198,7 +236,13 @@ impl Supervisor {
             .get("spec")
             .cloned()
             .and_then(|v| serde_json::from_value::<crate::workflow::WorkflowSpec>(v).ok())
-            .unwrap_or(fallback_spec);
+            .or(fallback_spec)
+            .unwrap_or(crate::workflow::WorkflowSpec {
+                name: None,
+                max_parallel: None,
+                graph_version: 0,
+                nodes: vec![],
+            });
         let preflight = crate::workflow_validate::validate_workflow_spec(
             &preflight_spec,
             &crate::workflow_validate::ValidateContext {
@@ -207,7 +251,7 @@ impl Supervisor {
                 verify_commands: task_now.verify_commands.clone(),
                 detected_commands: detected,
                 has_parent_mobile: task_now.mode == "workflow"
-                    && state.store.get_task_mobile_spec(&task_id).await.is_some(),
+                    && state.store.get_task_mobile_spec(task_id).await.is_some(),
             },
         );
 
@@ -215,7 +259,7 @@ impl Supervisor {
             let has_pending = should_start_loop
                 || state
                     .store
-                    .list_workflow_nodes(&task_id)
+                    .list_workflow_nodes(task_id)
                     .await
                     .iter()
                     .any(|r| r.get("status").and_then(Value::as_str) == Some("pending"));
@@ -226,18 +270,18 @@ impl Supervisor {
                 ) {
                     state
                         .store
-                        .patch_task(&task_id, json!({ "status": "ready" }))
+                        .patch_task(task_id, json!({ "status": "ready" }))
                         .await
                         .ok();
                 }
-                self.ensure_loop_running(state.clone(), &task_id, None)
+                self.ensure_loop_running(state.clone(), task_id, None)
                     .await
                     .ok();
             }
         }
 
-        let runtime_rows = state.store.list_workflow_nodes(&task_id).await;
-        let child_map = state.store.child_runtime_map(&task_id).await;
+        let runtime_rows = state.store.list_workflow_nodes(task_id).await;
+        let child_map = state.store.child_runtime_map(task_id).await;
         let merged_nodes = res
             .get("spec")
             .cloned()

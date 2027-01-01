@@ -1,14 +1,8 @@
-use super::ConnAuth;
+use super::actor_from_auth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
-use super::security::{
-    reject_remote_workflow_mutate_overrides, reject_remote_workflow_spec_overrides,
-};
-use crate::AppState;
 use crate::types::*;
-use serde_json::{Value, json};
-use std::path::Path;
-use std::sync::Arc;
+use serde_json::Value;
 
 pub(super) struct WorkflowCapability;
 
@@ -67,161 +61,208 @@ impl RpcCapabilityModule for WorkflowCapability {
         Box::pin(async move {
             let state = ctx.state;
             let auth = ctx.auth;
+            let actor = actor_from_auth(auth);
             match method {
                 "workflow.nodes" => {
                     need_scope(auth, "task:read")?;
-                    let tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    let snap = state.store.get_workflow_nodes_snapshot(tid).await?;
-                    Ok(json!({
-                        "nodes": snap.nodes,
-                        "spec": snap.spec,
-                        "graphVersion": snap.graph_version,
-                    }))
+                    let tid = req_str(&params, "taskId", "taskId required")?;
+                    state
+                        .app_runtime
+                        .workflow
+                        .nodes(tid)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.getGraph" => {
                     need_scope(auth, "task:read")?;
-                    let tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    crate::read_model::build_workflow_graph(state, tid).await
+                    let tid = req_str(&params, "taskId", "taskId required")?;
+                    state
+                        .app_runtime
+                        .workflow
+                        .get_graph(tid)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.mutate" => {
                     need_scope(auth, "task:submit")?;
                     let req: workstation_protocol::WorkflowMutateRequest =
-                        serde_json::from_value(params.clone()).map_err(|e| {
+                        serde_json::from_value(params).map_err(|e| {
                             RpcError::invalid(format!("workflow.mutate ops 参数格式错误: {}", e))
                         })?;
-                    reject_remote_workflow_mutate_overrides(auth, &req)?;
-                    state.supervisor.mutate_workflow_request(state, req).await
+                    state
+                        .app_runtime
+                        .workflow
+                        .mutate(req, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.listTemplates" => {
                     need_scope(auth, "task:read")?;
-                    let q: workstation_protocol::TemplateListQuery =
-                        serde_json::from_value(params.clone()).map_err(|e| {
+                    let q: workstation_protocol::TemplateListQuery = serde_json::from_value(params)
+                        .map_err(|e| {
                             RpcError::invalid(format!("listTemplates 参数格式错误: {}", e))
                         })?;
                     state
-                        .store
-                        .list_templates(q.category, q.query, q.include_archived, q.limit, q.offset)
+                        .app_runtime
+                        .workflow
+                        .list_templates(q)
                         .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.getTemplate" => {
                     need_scope(auth, "task:read")?;
-                    let id = params
-                        .get("id")
-                        .or_else(|| params.get("templateId"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("模板 id required"))?;
-                    let detail = state
-                        .store
+                    let id = req_str_alt(&params, "id", "templateId", "模板 id required")?;
+                    state
+                        .app_runtime
+                        .workflow
                         .get_template(id)
-                        .await?
-                        .ok_or_else(|| RpcError::not_found(format!("模板不存在: {}", id)))?;
-                    Ok(detail)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.createTemplate" => {
                     need_scope(auth, "task:submit")?;
-                    let input: workstation_protocol::TemplateInput =
-                        serde_json::from_value(params.clone()).map_err(|e| {
+                    let input: workstation_protocol::TemplateInput = serde_json::from_value(params)
+                        .map_err(|e| {
                             RpcError::invalid(format!("createTemplate 参数格式错误: {}", e))
                         })?;
-                    if let Some(sp) = input.spec.as_ref() {
-                        reject_remote_workflow_spec_overrides(auth, sp)?;
-                    }
-                    crate::app_runtime::template_app_service(state)
-                        .create_template(input)
+                    state
+                        .app_runtime
+                        .workflow
+                        .create_template(input, &actor)
                         .await
                         .map_err(RpcError::from)
                 }
 
                 "workflow.saveDraft" => {
                     need_scope(auth, "task:submit")?;
-                    handle_template_write(state, auth, &params, false).await
+                    let req_actor = params
+                        .get("actor")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let input: workstation_protocol::TemplateInput = serde_json::from_value(params)
+                        .map_err(|e| RpcError::invalid(format!("saveDraft 参数格式错误: {e}")))?;
+                    state
+                        .app_runtime
+                        .workflow
+                        .save_draft(input, req_actor.as_deref(), &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.publishTemplate" => {
                     need_scope(auth, "task:submit")?;
-                    handle_template_write(state, auth, &params, true).await
+                    let req_actor = params
+                        .get("actor")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let input: workstation_protocol::TemplateInput = serde_json::from_value(params)
+                        .map_err(|e| {
+                            RpcError::invalid(format!("publishTemplate 参数格式错误: {e}"))
+                        })?;
+                    state
+                        .app_runtime
+                        .workflow
+                        .publish_template(input, req_actor.as_deref(), &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.listTemplateVersions" => {
                     need_scope(auth, "task:read")?;
-                    let tid = params
-                        .get("templateId")
-                        .or_else(|| params.get("id"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("templateId required"))?;
+                    let tid = req_str_alt(&params, "templateId", "id", "templateId required")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(30);
                     let offset = params.get("offset").and_then(Value::as_i64).unwrap_or(0);
-                    state.store.list_template_versions(tid, limit, offset).await
+                    state
+                        .app_runtime
+                        .workflow
+                        .list_template_versions(tid, limit, offset)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.getTemplateVersion" => {
                     need_scope(auth, "task:read")?;
-                    handle_get_template_version(state, &params).await
+                    let tid = req_str_alt(&params, "templateId", "id", "templateId required")?;
+                    let ver = params
+                        .get("version")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| RpcError::invalid("version required"))?;
+                    state
+                        .app_runtime
+                        .workflow
+                        .get_template_version(tid, ver)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.rollbackTemplate" => {
                     need_scope(auth, "task:submit")?;
-                    handle_rollback_template(state, auth, &params).await
+                    let tid = req_str_alt(&params, "templateId", "id", "templateId required")?;
+                    let ver = params.get("version").and_then(Value::as_i64);
+                    let input = parse_rollback_template_input(tid, ver, &params);
+                    state
+                        .app_runtime
+                        .workflow
+                        .rollback_template(input, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.duplicateTemplate" => {
                     need_scope(auth, "task:submit")?;
-                    let id = params
-                        .get("id")
-                        .or_else(|| params.get("templateId"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("id required"))?;
+                    let id = req_str_alt(&params, "id", "templateId", "id required")?;
                     let name = params
                         .get("name")
                         .and_then(Value::as_str)
-                        .map(|s| s.to_string());
-                    let version = params.get("version").and_then(Value::as_i64);
-                    state.store.duplicate_template(id, name, version).await
+                        .map(str::to_string);
+                    let ver = params.get("version").and_then(Value::as_i64);
+                    state
+                        .app_runtime
+                        .workflow
+                        .duplicate_template(id, name, ver)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.archiveTemplate" => {
                     need_scope(auth, "task:submit")?;
-                    let id = params
-                        .get("id")
-                        .or_else(|| params.get("templateId"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("id required"))?;
+                    let id = req_str_alt(&params, "id", "templateId", "id required")?;
                     let archived = params
                         .get("archived")
                         .and_then(Value::as_bool)
                         .unwrap_or(true);
-                    state.store.archive_template(id, archived).await
+                    state
+                        .app_runtime
+                        .workflow
+                        .archive_template(id, archived)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.validate" => {
                     need_scope(auth, "task:read")?;
-                    handle_workflow_validate(state, auth, &params).await
+                    let req: workstation_protocol::WorkflowValidateRequest =
+                        serde_json::from_value(params)
+                            .map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
+                    state
+                        .app_runtime
+                        .workflow
+                        .validate(req, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.diff" => {
                     need_scope(auth, "task:read")?;
-                    let req: workstation_protocol::WorkflowDiffRequest =
-                        serde_json::from_value(params.clone())
-                            .map_err(|e| RpcError::invalid(format!("diff 参数格式错误: {}", e)))?;
-                    let q = workstation_application::DiffGraphQuery {
-                        task_id: req.task_id,
-                        base_spec: req.base_spec,
-                        target_spec: req.target_spec,
-                        base_graph_version: req.base_graph_version,
-                        target_graph_version: req.target_graph_version,
-                    };
-                    crate::app_runtime::graph_app_service(state)
+                    let q = parse_diff_query(params)?;
+                    state
+                        .app_runtime
+                        .graph
                         .diff(q)
                         .await
                         .map_err(RpcError::from)
@@ -230,10 +271,12 @@ impl RpcCapabilityModule for WorkflowCapability {
                 "workflow.saveLayout" => {
                     need_scope(auth, "task:submit")?;
                     let req: workstation_protocol::SaveLayoutRequest =
-                        serde_json::from_value(params.clone()).map_err(|e| {
+                        serde_json::from_value(params).map_err(|e| {
                             RpcError::invalid(format!("layout 参数格式错误: {}", e))
                         })?;
-                    let resp = crate::app_runtime::graph_app_service(state)
+                    let resp = state
+                        .app_runtime
+                        .graph
                         .save_layout(req)
                         .await
                         .map_err(RpcError::from)?;
@@ -242,26 +285,27 @@ impl RpcCapabilityModule for WorkflowCapability {
 
                 "workflow.history" => {
                     need_scope(auth, "task:read")?;
-                    let tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = req_str(&params, "taskId", "taskId required")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(30);
-                    state.store.list_workflow_graph_history(tid, limit).await
+                    state
+                        .app_runtime
+                        .workflow
+                        .history(tid, limit)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.getVersion" => {
                     need_scope(auth, "task:read")?;
-                    let tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| RpcError::invalid("taskId required"))?;
+                    let tid = req_str(&params, "taskId", "taskId required")?;
                     let gv = params
                         .get("graphVersion")
                         .or_else(|| params.get("version"))
                         .and_then(Value::as_i64)
                         .ok_or_else(|| RpcError::invalid("graphVersion required"))?;
-                    crate::app_runtime::graph_app_service(state)
+                    state
+                        .app_runtime
+                        .graph
                         .get_version_with_diff(tid, gv)
                         .await
                         .map_err(RpcError::from)
@@ -270,17 +314,28 @@ impl RpcCapabilityModule for WorkflowCapability {
                 "workflow.applySpec" => {
                     need_scope(auth, "task:submit")?;
                     let cmd: workstation_protocol::ApplyGraphRequest =
-                        serde_json::from_value(params.clone()).map_err(|e| {
+                        serde_json::from_value(params).map_err(|e| {
                             RpcError::invalid(format!("applySpec 参数格式错误: {}", e))
                         })?;
-                    reject_remote_workflow_spec_overrides(auth, &cmd.spec)?;
-                    state.supervisor.apply_workflow_request(state, cmd).await
+                    state
+                        .app_runtime
+                        .workflow
+                        .apply_spec(cmd, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
 
                 "workflow.rollback" => {
                     need_scope(auth, "task:submit")?;
-                    handle_workflow_rollback(state, auth, &params).await
+                    let req = parse_rollback_request(&params)?;
+                    state
+                        .app_runtime
+                        .workflow
+                        .rollback(req, &actor)
+                        .await
+                        .map_err(RpcError::from)
                 }
+
                 _ => Err(
                     RpcError::new("METHOD_NOT_FOUND", format!("unknown method '{}'", method))
                         .with_reason("method_not_found"),
@@ -290,194 +345,80 @@ impl RpcCapabilityModule for WorkflowCapability {
     }
 }
 
-async fn handle_template_write(
-    state: &Arc<AppState>,
-    auth: &ConnAuth,
-    params: &Value,
-    publish: bool,
-) -> RpcResult<Value> {
-    let label = if publish {
-        "publishTemplate"
-    } else {
-        "saveDraft"
-    };
-    let input: workstation_protocol::TemplateInput = serde_json::from_value(params.clone())
-        .map_err(|e| RpcError::invalid(format!("{label} 参数格式错误: {e}")))?;
-    if let Some(sp) = input.spec.as_ref() {
-        reject_remote_workflow_spec_overrides(auth, sp)?;
-    }
-    let actor = workstation_application::ActorContext::from_actor_id(
-        params
-            .get("actor")
-            .and_then(Value::as_str)
-            .unwrap_or("local-user"),
-    );
-    let svc = crate::app_runtime::template_app_service(state);
-    if publish {
-        svc.publish_template(input, &actor)
-            .await
-            .map_err(RpcError::from)
-    } else {
-        svc.save_draft(input, &actor).await.map_err(RpcError::from)
-    }
+fn req_str<'a>(params: &'a Value, key: &str, msg: &str) -> RpcResult<&'a str> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid(msg))
 }
 
-async fn handle_get_template_version(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
-    let tid = params
-        .get("templateId")
-        .or_else(|| params.get("id"))
+fn req_str_alt<'a>(params: &'a Value, primary: &str, alt: &str, msg: &str) -> RpcResult<&'a str> {
+    params
+        .get(primary)
+        .or_else(|| params.get(alt))
         .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid("templateId required"))?;
-    let version = params
-        .get("version")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RpcError::invalid("version required"))?;
-    let v = state
-        .store
-        .get_template_version(tid, version)
-        .await?
-        .ok_or_else(|| RpcError::not_found(format!("模板版本 v{} 不存在", version)))?;
-    Ok(v)
+        .ok_or_else(|| RpcError::invalid(msg))
 }
 
-async fn handle_rollback_template(
-    state: &Arc<AppState>,
-    auth: &ConnAuth,
+fn parse_diff_query(params: Value) -> RpcResult<workstation_application::DiffGraphQuery> {
+    let req: workstation_protocol::WorkflowDiffRequest = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid(format!("diff 参数格式错误: {}", e)))?;
+    Ok(workstation_application::DiffGraphQuery {
+        task_id: req.task_id,
+        base_spec: req.base_spec,
+        target_spec: req.target_spec,
+        base_graph_version: req.base_graph_version,
+        target_graph_version: req.target_graph_version,
+    })
+}
+
+fn parse_rollback_template_input(
+    tid: &str,
+    version: Option<i64>,
     params: &Value,
-) -> RpcResult<Value> {
-    let tid = params
-        .get("templateId")
-        .or_else(|| params.get("id"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid("templateId required"))?;
-    let version = params.get("version").and_then(Value::as_i64);
-    if !auth.full
-        && let Some(ver) = version
-        && let Some(v) = state.store.get_template_version(tid, ver).await?
-    {
-        let spec: crate::workflow::WorkflowSpec =
-            serde_json::from_value(v.get("spec").cloned().unwrap_or(Value::Null)).map_err(|e| {
-                RpcError::internal(format!("stored template version parse failed: {}", e))
-            })?;
-        reject_remote_workflow_spec_overrides(auth, &spec)?;
-    }
-    let note = params
-        .get("note")
-        .and_then(Value::as_str)
-        .map(|s| s.to_string());
-    let input = workstation_protocol::TemplateInput {
+) -> workstation_protocol::TemplateInput {
+    workstation_protocol::TemplateInput {
         id: Some(tid.to_string()),
         version,
-        note,
+        note: params
+            .get("note")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         expected_head_version: params.get("expectedHeadVersion").and_then(Value::as_i64),
         ..Default::default()
-    };
-    crate::app_runtime::template_app_service(state)
-        .rollback_template(input)
-        .await
-        .map_err(RpcError::from)
-}
-
-async fn handle_workflow_validate(
-    state: &Arc<AppState>,
-    auth: &ConnAuth,
-    params: &Value,
-) -> RpcResult<Value> {
-    let req: workstation_protocol::WorkflowValidateRequest = serde_json::from_value(params.clone())
-        .map_err(|e| RpcError::invalid(format!("spec 格式错误: {}", e)))?;
-    let mode = req.mode.unwrap_or_else(|| "instance".to_string());
-    let verify_commands = req.verify_commands.unwrap_or_default();
-    let cwd = match req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(c) => {
-            let canon = crate::workspace::resolve_allowed_workspace_root(state, auth, c).await?;
-            Some(canon.to_string_lossy().into_owned())
-        }
-        None => None,
-    };
-    let detected = match cwd.as_deref() {
-        Some(c) => crate::verify::detect_verify_commands_async(Path::new(c)).await,
-        None => Vec::new(),
-    };
-    let has_parent_mobile = req.has_parent_mobile.unwrap_or(false);
-    let v = crate::workflow_validate::validate_workflow_spec(
-        &req.spec,
-        &crate::workflow_validate::ValidateContext {
-            mode,
-            base_cwd: cwd,
-            verify_commands,
-            detected_commands: detected.clone(),
-            has_parent_mobile,
-        },
-    );
-    let mut vv = serde_json::to_value(v).unwrap_or(Value::Null);
-    if let Some(obj) = vv.as_object_mut() {
-        obj.insert("detectedCommands".into(), json!(detected));
     }
-    Ok(vv)
 }
 
-async fn handle_workflow_rollback(
-    state: &Arc<AppState>,
-    auth: &ConnAuth,
+fn parse_rollback_request(
     params: &Value,
-) -> RpcResult<Value> {
-    let tid = params
-        .get("taskId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid("taskId required"))?;
-    let target_gv = params
+) -> RpcResult<workstation_application::WorkflowRollbackRequest> {
+    let task_id = req_str(params, "taskId", "taskId required")?.to_string();
+    let target_graph_version = params
         .get("targetGraphVersion")
         .or_else(|| params.get("version"))
         .and_then(Value::as_i64)
         .ok_or_else(|| RpcError::invalid("targetGraphVersion required"))?;
-    let entry = state
-        .store
-        .get_workflow_graph_version_entry(tid, target_gv)
-        .await?
-        .ok_or_else(|| RpcError::not_found(format!("图版本 v{} 快照不存在", target_gv)))?;
-    let spec: crate::workflow::WorkflowSpec =
-        serde_json::from_value(entry.get("spec").cloned().unwrap_or(Value::Null))
-            .map_err(|e| RpcError::internal(format!("历史快照 spec 解析失败: {}", e)))?;
-    reject_remote_workflow_spec_overrides(auth, &spec)?;
-    let exp_gv = params.get("expectedGraphVersion").and_then(Value::as_i64);
-    let start = params.get("start").and_then(Value::as_bool).unwrap_or(true);
-    let reset_done_ids: Vec<String> = params
+    let reset_done_node_ids = params
         .get("resetDoneNodeIds")
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
                 .filter_map(Value::as_str)
-                .map(|s| s.to_string())
+                .map(str::to_string)
                 .collect()
         })
         .unwrap_or_default();
-    let (cur_layout, _, _) = state.store.get_workflow_layout_and_origin(tid).await;
-    let layout = crate::workflow_templates::complete_layout(Some(&cur_layout), &spec);
-    let opts = crate::workflow_edit::ApplySpecOptions {
-        reset_done_ids,
-        reset_changed_done: false,
+    Ok(workstation_application::WorkflowRollbackRequest {
+        task_id,
+        target_graph_version,
+        expected_graph_version: params.get("expectedGraphVersion").and_then(Value::as_i64),
+        start: params.get("start").and_then(Value::as_bool).unwrap_or(true),
+        reset_done_node_ids,
         force_locked: params
             .get("forceLocked")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        cancel_node_ids: Vec::new(),
-        detach_removed: false,
-    };
-    state
-        .supervisor
-        .apply_workflow_spec(
-            state,
-            tid,
-            exp_gv,
-            None,
-            "rollback",
-            &format!("回滚到图 v{}（生成新版本）", target_gv),
-            spec,
-            Some(layout),
-            opts,
-            start,
-        )
-        .await
+    })
 }
 
 #[cfg(test)]
@@ -486,6 +427,7 @@ mod tests {
     use crate::AppState;
     use crate::server::registry::{local_test_auth, remote_test_auth};
     use crate::store::test_launch_req;
+    use serde_json::json;
 
     #[tokio::test]
     async fn workflow_get_graph_and_remote_mutate_rejection_work_in_isolation() {

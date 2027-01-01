@@ -79,6 +79,7 @@ pub struct AppState {
     pub supervisor: Arc<supervisor::Supervisor>,
     pub gitlab: gitlab::GitlabClient,
     pub auth: Arc<auth::AuthManager>,
+    pub app_runtime: Arc<app_runtime::AppRuntime>,
     pub started_at: i64,
     pub shutdown_tx: watch::Sender<bool>,
 }
@@ -170,15 +171,23 @@ impl AppState {
             Some(dir.path().to_path_buf()),
         );
         let (shutdown_tx, _) = watch::channel(false);
-        let state = Arc::new(Self {
-            config,
-            store,
-            hub,
-            supervisor,
-            gitlab,
-            auth,
-            started_at: types::now_ms(),
-            shutdown_tx,
+        let state = Arc::new_cyclic(|weak| {
+            let app_runtime = Arc::new(app_runtime::AppRuntime::new(
+                weak.clone(),
+                store.clone(),
+                hub.clone(),
+            ));
+            Self {
+                config,
+                store,
+                hub,
+                supervisor,
+                gitlab,
+                auth,
+                app_runtime,
+                started_at: types::now_ms(),
+                shutdown_tx,
+            }
         });
         (dir, state)
     }

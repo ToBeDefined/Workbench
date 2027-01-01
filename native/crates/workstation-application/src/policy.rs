@@ -33,6 +33,57 @@ impl ActorContext {
             scopes: Vec::new(),
         }
     }
+
+    pub fn from_transport(
+        principal: impl Into<String>,
+        is_local_full: bool,
+        scopes: Vec<String>,
+    ) -> Self {
+        Self {
+            actor_id: principal.into(),
+            kind: if is_local_full {
+                ActorKind::LocalUser
+            } else {
+                ActorKind::RemoteUser
+            },
+            scopes,
+        }
+    }
+
+    pub fn with_requested_actor(&self, requested: Option<&str>) -> Self {
+        if self.kind == ActorKind::RemoteUser {
+            return self.clone();
+        }
+        match requested.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(req) => {
+                let mut ctx = Self::from_actor_id(req);
+                ctx.scopes = self.scopes.clone();
+                ctx
+            }
+            None => self.clone(),
+        }
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.kind == ActorKind::RemoteUser
+    }
+
+    pub fn is_local_full(&self) -> bool {
+        !self.is_remote()
+    }
+
+    pub fn has_scope(&self, required: &str) -> bool {
+        if self.is_local_full() {
+            return true;
+        }
+        self.has_explicit_scope(required)
+    }
+
+    pub fn has_explicit_scope(&self, required: &str) -> bool {
+        self.scopes
+            .iter()
+            .any(|s| s == required || s == "local:all")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
