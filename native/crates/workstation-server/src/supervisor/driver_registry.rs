@@ -405,6 +405,7 @@ impl Supervisor {
         if rt.flags.loop_running.load(Ordering::SeqCst)
             || rt.flags.turn_in_flight.load(Ordering::SeqCst)
         {
+            rt.clear_pending_restart();
             rt.flags.cancel_requested.store(true, Ordering::SeqCst);
             rt.set_cancel(true);
             rt.wf_notify.notify_waiters();

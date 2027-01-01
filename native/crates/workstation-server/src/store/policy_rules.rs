@@ -124,25 +124,15 @@ impl Store {
         } else {
             String::new()
         };
-        let prog_trimmed = program.trim();
-        if prog_trimmed.is_empty() {
-            return Err(RpcError::invalid("program must not be empty"));
-        }
-        let prog_norm = workstation_cmd_guard::normalize_program_name(prog_trimmed).to_string();
-        if prog_norm.is_empty() {
-            return Err(RpcError::invalid("program must not be empty"));
-        }
+        let (prog_norm, tokens_clean) =
+            crate::policy::validate_policy_rule_spec(program, &prefix_tokens)
+                .map_err(RpcError::invalid)?;
         let risk_norm = max_risk_class.trim().to_ascii_lowercase();
         if !matches!(risk_norm.as_str(), "low" | "medium") {
             return Err(RpcError::invalid(
                 "maxRiskClass must be 'low' or 'medium' (high/critical cannot be allowlisted)",
             ));
         }
-        let tokens_clean: Vec<String> = prefix_tokens
-            .into_iter()
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .collect();
         let tokens_json = serde_json::to_string(&tokens_clean).unwrap_or_else(|_| "[]".into());
         let creator = if created_by.trim().is_empty() {
             "user".to_string()

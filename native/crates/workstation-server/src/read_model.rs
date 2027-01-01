@@ -84,14 +84,21 @@ pub fn phase_text_cn(status: &str) -> &'static str {
     }
 }
 
-pub async fn build_overview(state: &AppState, limit: i64) -> Value {
-    build_overview_with_filter(state, limit, crate::store::ArchiveFilter::ActiveOnly).await
+pub async fn build_overview(state: &AppState, limit: i64, include_gates: bool) -> Value {
+    build_overview_with_filter(
+        state,
+        limit,
+        crate::store::ArchiveFilter::ActiveOnly,
+        include_gates,
+    )
+    .await
 }
 
 pub async fn build_overview_with_filter(
     state: &AppState,
     limit: i64,
     archive_filter: crate::store::ArchiveFilter,
+    include_gates: bool,
 ) -> Value {
     let snap = state
         .store
@@ -101,12 +108,16 @@ pub async fn build_overview_with_filter(
             tasks: Vec::new(),
             open_gates: Vec::new(),
         });
-    build_overview_from_snapshot(&snap, now_ms())
+    build_overview_from_snapshot(&snap, include_gates, now_ms())
 }
 
-pub fn build_overview_from_snapshot(snap: &OverviewSnapshot, ts: i64) -> Value {
+pub fn build_overview_from_snapshot(
+    snap: &OverviewSnapshot,
+    include_gates: bool,
+    ts: i64,
+) -> Value {
     let tasks = &snap.tasks;
-    let open_gates = &snap.open_gates;
+    let open_gates: &[GateRecord] = if include_gates { &snap.open_gates } else { &[] };
 
     let mut attention = Vec::new();
     for g in open_gates {
@@ -184,7 +195,11 @@ pub fn build_overview_from_snapshot(snap: &OverviewSnapshot, ts: i64) -> Value {
     })
 }
 
-pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> {
+pub async fn build_mission(
+    state: &AppState,
+    task_id: &str,
+    include_gates: bool,
+) -> RpcResult<Value> {
     let snap = state
         .store
         .get_mission_snapshot(task_id)
@@ -197,6 +212,7 @@ pub async fn build_mission(state: &AppState, task_id: &str) -> RpcResult<Value> 
         snap,
         in_flight,
         is_git_repo,
+        include_gates,
         now_ms(),
     ))
 }
@@ -205,6 +221,7 @@ pub fn build_mission_from_snapshot(
     snap: MissionSnapshot,
     in_flight: bool,
     is_git_repo: bool,
+    include_gates: bool,
     ts: i64,
 ) -> Value {
     let task = snap.task;
@@ -213,11 +230,19 @@ pub fn build_mission_from_snapshot(
     let wus = snap.work_units;
     let vers = snap.verifications;
     let mut runs = snap.runs;
-    let open_gates_arr: Vec<Value> = snap
-        .open_gates
-        .iter()
-        .map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
-        .collect();
+    let open_gates_arr: Vec<Value> = if include_gates {
+        snap.open_gates
+            .iter()
+            .map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let child_open_gates = if include_gates {
+        snap.child_open_gates
+    } else {
+        Vec::new()
+    };
 
     let vers_json: Vec<Value> = vers.iter().map(|v| {
         json!({
@@ -258,7 +283,7 @@ pub fn build_mission_from_snapshot(
         "isGitRepo": is_git_repo,
         "checkpoints": checkpoints,
         "openGates": open_gates_arr,
-        "childOpenGates": snap.child_open_gates,
+        "childOpenGates": child_open_gates,
         "hypotheses": hyps,
         "decisions": decs,
         "workUnits": wus,
@@ -523,7 +548,7 @@ mod tests {
             ],
         };
 
-        let ov = build_overview_from_snapshot(&snap, 9999);
+        let ov = build_overview_from_snapshot(&snap, true, 9999);
         assert_eq!(ov["ts"], 9999);
         assert_eq!(ov["stats"]["activeTasks"], 1);
         assert_eq!(ov["stats"]["doneTasks"], 1);
@@ -604,7 +629,7 @@ mod tests {
             mobile_runs: vec![],
         };
 
-        let m = build_mission_from_snapshot(snap, true, true, 12345);
+        let m = build_mission_from_snapshot(snap, true, true, true, 12345);
         assert_eq!(m["ts"], 12345);
         assert_eq!(m["phaseText"], "独立验收中");
         assert_eq!(m["isGitRepo"], true);

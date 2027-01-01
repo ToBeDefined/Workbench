@@ -8,6 +8,7 @@ use super::security::{
 };
 use crate::AppState;
 use crate::drivers;
+use crate::hub::has_scope;
 use crate::read_model;
 use crate::types::*;
 use serde_json::{Value, json};
@@ -119,7 +120,14 @@ impl RpcCapabilityModule for SystemCapability {
                     need_scope(auth, "task:read")?;
                     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(100);
                     let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
-                    Ok(read_model::build_overview_with_filter(state, limit, archive_filter).await)
+                    let include_gates = has_scope(&auth.scopes, auth.full, "gate:read");
+                    Ok(read_model::build_overview_with_filter(
+                        state,
+                        limit,
+                        archive_filter,
+                        include_gates,
+                    )
+                    .await)
                 }
 
                 "workstation.mission" => {
@@ -128,7 +136,8 @@ impl RpcCapabilityModule for SystemCapability {
                         .get("taskId")
                         .and_then(Value::as_str)
                         .ok_or_else(|| RpcError::invalid("taskId required"))?;
-                    read_model::build_mission(state, tid).await
+                    let include_gates = has_scope(&auth.scopes, auth.full, "gate:read");
+                    read_model::build_mission(state, tid, include_gates).await
                 }
 
                 "workstation.resources" => {
@@ -351,6 +360,12 @@ impl RpcCapabilityModule for SystemCapability {
                 }
 
                 "policy.addRule" => {
+                    if !auth.full {
+                        return Err(RpcError::forbidden(
+                            "policy rule mutation is only allowed on local UDS",
+                        )
+                        .with_reason("local_only"));
+                    }
                     need_scope(auth, "local:control")?;
                     let workspace_root = params
                         .get("workspaceRoot")
@@ -384,8 +399,7 @@ impl RpcCapabilityModule for SystemCapability {
                             .filter(|s| !s.is_empty())
                             .ok_or_else(|| {
                                 RpcError::invalid("commandPrefix or program is required")
-                            })?
-                            .to_string();
+                            })?;
                         let tokens: Vec<String> = params
                             .get("prefixTokens")
                             .and_then(Value::as_array)
@@ -395,7 +409,8 @@ impl RpcCapabilityModule for SystemCapability {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        (prog, tokens)
+                        crate::policy::validate_policy_rule_spec(prog, &tokens)
+                            .map_err(RpcError::invalid)?
                     };
                     let created_by = if auth.principal.is_empty() {
                         "user"
@@ -417,6 +432,12 @@ impl RpcCapabilityModule for SystemCapability {
                 }
 
                 "policy.deleteRule" => {
+                    if !auth.full {
+                        return Err(RpcError::forbidden(
+                            "policy rule deletion is only allowed on local UDS",
+                        )
+                        .with_reason("local_only"));
+                    }
                     need_scope(auth, "local:control")?;
                     let id = params
                         .get("id")

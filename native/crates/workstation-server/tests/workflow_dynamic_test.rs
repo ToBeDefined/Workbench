@@ -2037,3 +2037,128 @@ async fn workflow_prompt_submit_forwards_to_running_child_without_resetting_grap
     );
     env.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn done_workflow_rapid_append_apply_and_retry_reactivation_stress() {
+    let env = Env::start().await;
+    let dir = env.tmp.path().join("rapid_reactivate_dir");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let l = env
+        .launch(json!({
+            "goal": "高频 done 后立即追加重跑竞态回归测试",
+            "mode": "workflow",
+            "cwd": dir.to_string_lossy(),
+            "autoStart": true,
+            "workflowSpec": { "nodes": [
+                { "id": "n0", "title": "N0", "kind": "command", "command": "echo n0 >> steps.log" }
+            ]}
+        }))
+        .await;
+    let tid = l["taskId"].as_str().unwrap().to_string();
+
+    async fn wait_node_and_parent_done(env: &Env, tid: &str, node_id: &str, min_attempt: i64) {
+        let dl = Instant::now() + Duration::from_secs(20);
+        loop {
+            let g = env
+                .rpc
+                .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+                .await
+                .unwrap();
+            let node_ok = g["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["nodeId"] == node_id)
+                .map(|n| n["status"] == "done" && n["attempt"].as_i64().unwrap_or(0) >= min_attempt)
+                .unwrap_or(false);
+            if node_ok && env.task_status(tid).await == "done" {
+                return;
+            }
+            assert!(
+                Instant::now() < dl,
+                "node {node_id} (min_attempt={min_attempt}) and parent workflow must reach done"
+            );
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    }
+
+    wait_node_and_parent_done(&env, &tid, "n0", 1).await;
+
+    // Repeated rapid done -> workflow.mutate(addNode) cycles with minimal polling delay
+    // to exercise the exiting-loop window.
+    for i in 1..=8 {
+        let prev = format!("n{}", i - 1);
+        let nid = format!("n{}", i);
+        let r = env
+            .mutate(
+                &tid,
+                None,
+                json!([{
+                    "op": "addNode",
+                    "node": {
+                        "id": nid,
+                        "title": format!("N{}", i),
+                        "kind": "command",
+                        "command": format!("echo {} >> steps.log", nid)
+                    },
+                    "insertAfter": [prev]
+                }]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r["parentShouldRun"], true);
+        wait_node_and_parent_done(&env, &tid, &nid, 1).await;
+    }
+
+    // Immediate done -> workflow.apply(start: true) appending another node.
+    let g_cur = env
+        .rpc
+        .request("workflow.getGraph", json!({ "taskId": tid }), 10_000)
+        .await
+        .unwrap();
+    let mut spec = g_cur["spec"].clone();
+    spec["nodes"].as_array_mut().unwrap().push(json!({
+        "id": "n9",
+        "title": "N9",
+        "kind": "command",
+        "command": "echo n9 >> steps.log",
+        "dependsOn": ["n8"]
+    }));
+    let applied = env
+        .rpc
+        .request(
+            "workflow.applySpec",
+            json!({
+                "taskId": tid,
+                "spec": spec,
+                "start": true,
+                "reason": "rapid apply after done"
+            }),
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied["parentShouldRun"], true);
+    wait_node_and_parent_done(&env, &tid, "n9", 1).await;
+
+    // Immediate done -> workflow.mutate(retryNode) on tail node n9.
+    env.mutate(
+        &tid,
+        None,
+        json!([{ "op": "retryNode", "nodeId": "n9", "includeDownstream": false }]),
+    )
+    .await
+    .unwrap();
+    wait_node_and_parent_done(&env, &tid, "n9", 2).await;
+
+    let log = std::fs::read_to_string(dir.join("steps.log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n9"
+        ]
+    );
+    env.stop().await;
+}

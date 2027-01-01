@@ -284,7 +284,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     );
 
     let ca_pem = std::fs::read(&ca_cert).unwrap();
-    let key_a = Arc::new(DPoPKey::from_seed([42u8; 32]));
+    let key_a = Arc::new(DPoPKey::generate_ephemeral());
     let operator_token = mint_token(
         &sock.to_string_lossy(),
         &["task:read", "gate:read", "task:submit", "gate:resolve"],
@@ -448,7 +448,7 @@ fn wss_tls_dpop_scopes_and_totp_step_up_security() {
     gate_ws.close();
 
     // 3. Stolen token replayed from another device key (wrong DPoP JWK) is rejected.
-    let attacker_key = Arc::new(DPoPKey::from_seed([99u8; 32]));
+    let attacker_key = Arc::new(DPoPKey::generate_ephemeral());
     let stolen = WsClient::new(
         &format!("wss://localhost:{port}/workstation"),
         &operator_token,

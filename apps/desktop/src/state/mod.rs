@@ -403,10 +403,22 @@ impl Store {
     ) -> Self {
         let (push_tx, push_rx) = mpsc::channel();
         let (tagged_push_tx, tagged_push_rx) = mpsc::channel();
-        let dpop = Arc::new(
-            DPoPKey::load_or_create(&default_dpop_dir())
-                .unwrap_or_else(|_| DPoPKey::from_seed([9u8; 32])),
-        );
+        let dpop_dir = default_dpop_dir();
+        let (dpop, dpop_ephemeral_warning) = match DPoPKey::load_or_create(&dpop_dir) {
+            Ok(key) => (Arc::new(key), None),
+            Err(e) => {
+                log::warn!(
+                    "failed to load or persist DPoP key in {:?}: {e}; using ephemeral session key",
+                    dpop_dir
+                );
+                (
+                    Arc::new(DPoPKey::generate_ephemeral()),
+                    Some(format!(
+                        "设备 DPoP 密钥无法持久化，已改用临时会话密钥（重启后已签发的远程 Token 将失效）: {e}"
+                    )),
+                )
+            }
+        };
         let persisted = DesktopConfig::load_default();
         let env_socket_override = ["WORKSTATION_CORE_SOCKET"]
             .iter()
@@ -475,7 +487,7 @@ impl Store {
             studio_tpl_seq: AtomicU64::new(0),
             studio_rt_seq: AtomicU64::new(0),
         });
-        Self {
+        let store = Self {
             infra,
             connected: signal(false),
             conn_mode: signal("uds".to_string()),
@@ -695,7 +707,11 @@ impl Store {
             term_window_open: signal(false),
             terminal_cwd: signal(String::new()),
             terminal_session: signal(0_u64),
+        };
+        if let Some(warning) = dpop_ephemeral_warning {
+            store.set_notice(warning, "warn");
         }
+        store
     }
 
     pub fn transport(&self) -> Option<Arc<dyn RpcTransport>> {

@@ -24,13 +24,20 @@ impl DPoPKey {
                 signing: SigningKey::from_bytes(&seed),
             });
         }
-        let mut seed = [0u8; 32];
-        OsRng.fill_bytes(&mut seed);
-        let signing = SigningKey::from_bytes(&seed);
-        write_private_seed(&path, &seed)?;
-        Ok(Self { signing })
+        let key = Self::generate_ephemeral();
+        write_private_seed(&path, &key.seed())?;
+        Ok(key)
     }
 
+    pub fn generate_ephemeral() -> Self {
+        let mut seed = [0u8; 32];
+        OsRng.fill_bytes(&mut seed);
+        Self {
+            signing: SigningKey::from_bytes(&seed),
+        }
+    }
+
+    #[cfg(test)]
     pub fn from_seed(seed: [u8; 32]) -> Self {
         Self {
             signing: SigningKey::from_bytes(&seed),
@@ -155,5 +162,30 @@ mod tests {
             assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ephemeral_keys_are_unique_and_unwritable_path_errors() {
+        let k1 = DPoPKey::generate_ephemeral();
+        let k2 = DPoPKey::generate_ephemeral();
+        let legacy_hardcoded = DPoPKey::from_seed([9u8; 32]);
+
+        assert_ne!(k1.thumbprint(), k2.thumbprint());
+        assert_ne!(k1.thumbprint(), legacy_hardcoded.thumbprint());
+        assert_ne!(k2.thumbprint(), legacy_hardcoded.thumbprint());
+
+        let blocker = std::env::temp_dir().join(format!(
+            "workstation-nsh-dpop-unwritable-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&blocker);
+        fs::write(&blocker, b"not a directory").unwrap();
+        let unwritable_dir = blocker.join("nested");
+        let res = DPoPKey::load_or_create(&unwritable_dir);
+        let _ = fs::remove_file(&blocker);
+        assert!(
+            res.is_err(),
+            "load_or_create should return Err for an unwritable path"
+        );
     }
 }

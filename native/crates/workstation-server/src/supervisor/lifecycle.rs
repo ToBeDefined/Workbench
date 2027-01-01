@@ -155,6 +155,7 @@ impl Supervisor {
     }
 
     async fn stop_loop_for_pause(&self, rt: &Arc<super::TaskRuntime>) {
+        rt.clear_pending_restart();
         rt.flags.pause_requested.store(true, Ordering::SeqCst);
         rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
         rt.set_cancel(true);
@@ -245,7 +246,8 @@ impl Supervisor {
             .store
             .update_task_status(task_id, "ready", Some("task_resumed"))
             .await?;
-        self.spawn_loop(state.clone(), task_id, None).await?;
+        self.ensure_loop_running(state.clone(), task_id, None)
+            .await?;
         state.hub.publish_push(
             "overview",
             json!({ "reason": "task_resumed", "taskId": task_id }),
@@ -304,7 +306,8 @@ impl Supervisor {
             )
             .await
             .ok();
-        self.spawn_loop(state.clone(), task_id, None).await?;
+        self.ensure_loop_running(state.clone(), task_id, None)
+            .await?;
         state.hub.publish_push(
             "overview",
             json!({ "reason": "task_retried", "taskId": task_id }),
@@ -314,6 +317,7 @@ impl Supervisor {
 
     pub async fn cancel_task(&self, state: &Arc<AppState>, task_id: &str) -> RpcResult<TaskRecord> {
         let rt = self.get_or_create_rt(task_id).await;
+        rt.clear_pending_restart();
         rt.flags.cancel_requested.store(true, Ordering::SeqCst);
         rt.set_cancel(true);
         rt.flags.turn_in_flight.store(false, Ordering::SeqCst);
@@ -377,6 +381,7 @@ impl Supervisor {
         if rt.flags.turn_in_flight.load(Ordering::SeqCst)
             || rt.flags.loop_running.load(Ordering::SeqCst)
         {
+            rt.clear_pending_restart();
             rt.flags.rewind_requested.store(true, Ordering::SeqCst);
             rt.flags.interrupt_requested.store(true, Ordering::SeqCst);
             rt.set_cancel(true);
