@@ -19,6 +19,7 @@ local overview = requireOr(function() return require("overview") end, function()
 local detail = requireOr(function() return require("detail") end, function() return require("./views/detail") end)
 local gates = requireOr(function() return require("gates") end, function() return require("./views/gates") end)
 local evidence = requireOr(function() return require("evidence") end, function() return require("./views/evidence") end)
+local mrModel = requireOr(function() return require("model-mr") end, function() return require("./mr/model-mr") end)
 local viewsMr = requireOr(function() return require("views-mr") end, function() return require("./mr/views-mr") end)
 
 local TAB_VIEWS = {
@@ -43,7 +44,7 @@ local NAV_ITEMS = {
 	{ id = "mr", label = "合并请求", capability = "gitops" },
 }
 
-local deps = { shared = shared, viewsMr = viewsMr, viewModel = viewModel }
+local deps = { shared = shared, viewsMr = viewsMr, viewModel = viewModel, mrModel = mrModel }
 local prevState = nil
 local prevEmbedTokens = {}
 local lastMrSelection = { mrIid = nil, path = nil }
