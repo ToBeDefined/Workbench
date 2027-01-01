@@ -7,7 +7,49 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 NSH_BIN="${NSH_BIN:-$REPO/.workbench-local/tools/nsh-0.11.1/nsh/bin/nsh}"
 DEMO_DIR="${DEMO_DIR:-/tmp/workstation-nsh-e2e-verify}"
-SHOTS_OUT="${1:-/tmp/workstation-nsh-gallery}"
+CI_MODE=0
+SHOTS_OUT=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --ci)
+      CI_MODE=1
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: bash apps/desktop/scripts/verify-e2e.sh [--ci] [SHOTS_OUT]
+
+Options:
+  --ci        Skip architecture-guard, QuickJS dep check, and desktop cargo tests
+              (already enforced by preflight and native-and-desktop CI jobs),
+              and build only the workstation-server binary needed by demo_fixture.py.
+  -h, --help  Show this help message.
+
+Environment variables:
+  NSH_BIN               Path to pinned nsh 0.11.1 CLI binary.
+  NSH_CARGO_TARGET_DIR  Optional CARGO_TARGET_DIR dedicated to nsh Rust/dev-host builds.
+  DEMO_DIR              Isolated demo fixture directory (default: /tmp/workstation-nsh-e2e-verify).
+EOF
+      exit 0
+      ;;
+    -*)
+      echo "Unknown option: $1" >&2
+      echo "Usage: bash apps/desktop/scripts/verify-e2e.sh [--ci] [SHOTS_OUT]" >&2
+      exit 2
+      ;;
+    *)
+      if [ -z "$SHOTS_OUT" ]; then
+        SHOTS_OUT="$1"
+      else
+        echo "Unexpected positional argument: $1" >&2
+        exit 2
+      fi
+      ;;
+  esac
+  shift
+done
+
+SHOTS_OUT="${SHOTS_OUT:-/tmp/workstation-nsh-gallery}"
 
 cleanup() {
   python3 "$HERE/scripts/demo_fixture.py" stop --dir "$DEMO_DIR" >/dev/null 2>&1 || true
@@ -21,15 +63,21 @@ if [ ! -x "$NSH_BIN" ]; then
   exit 1
 fi
 
-bash "$REPO/scripts/architecture-guard.sh"
+if [ "$CI_MODE" -eq 1 ]; then
+  echo "==> [1/6] Skipping architecture-guard & QuickJS dep check in --ci mode (already enforced in preflight)"
+  echo "==> [2/6] Build workstation-server binary for E2E fixture (--ci: desktop cargo tests run in native-and-desktop)"
+  cargo build --manifest-path "$REPO/native/Cargo.toml" -p workstation-server --bin workstation-server --locked
+else
+  bash "$REPO/scripts/architecture-guard.sh"
 
-echo "==> [1/6] Verify zero QuickJS / nsh-js in normal dependency tree"
-bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$HERE/Cargo.toml"
-echo "  OK: pure Rust NSH dependency tree has no QuickJS"
+  echo "==> [1/6] Verify zero QuickJS / nsh-js in normal dependency tree"
+  bash "$REPO/scripts/desktop-purity-check.sh" deps --manifest-path "$HERE/Cargo.toml"
+  echo "  OK: pure Rust NSH dependency tree has no QuickJS"
 
-echo "==> [2/6] Build workstation-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
-cargo build --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
-(cd "$HERE" && cargo test -q --workspace -- --test-threads=1)
+  echo "==> [2/6] Build workstation-server and run cargo unit + integration tests (PTY, UDS reconnect, TLS WSS + DPoP + TOTP)"
+  cargo build --manifest-path "$REPO/native/Cargo.toml" -p workstation-server
+  (cd "$HERE" && cargo test -q --workspace -- --test-threads=1)
+fi
 
 rm -rf "$SHOTS_OUT"
 mkdir -p "$SHOTS_OUT"
@@ -39,7 +87,11 @@ run_nsh_test() {
   shift
   local log_file="$SHOTS_OUT/${log_name}.log"
   echo "  log: $log_file"
-  (cd "$HERE" && "$@" 2>&1 | tee "$log_file")
+  if [ -n "${NSH_CARGO_TARGET_DIR:-}" ]; then
+    (cd "$HERE" && CARGO_TARGET_DIR="$NSH_CARGO_TARGET_DIR" "$@" 2>&1 | tee "$log_file")
+  else
+    (cd "$HERE" && "$@" 2>&1 | tee "$log_file")
+  fi
 }
 
 echo "==> [3/6] Pre-build macOS NSH dev host and run offline desktop shell smoke test"
