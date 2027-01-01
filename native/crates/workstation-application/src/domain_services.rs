@@ -941,6 +941,46 @@ impl GitOpsAppService {
         self.port.github_create_draft_pr(params, actor).await
     }
 
+    pub async fn github_list_prs(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.github_list_prs(params, actor).await
+    }
+
+    pub async fn github_get_pr(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.github_get_pr(params, actor).await
+    }
+
+    pub async fn github_get_pr_diff(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.github_get_pr_diff(params, actor).await
+    }
+
+    pub async fn github_get_pr_checks(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.github_get_pr_checks(params, actor).await
+    }
+
+    pub async fn github_get_pr_comments(
+        &self,
+        params: Value,
+        actor: &ActorContext,
+    ) -> Result<Value, AppError> {
+        self.port.github_get_pr_comments(params, actor).await
+    }
+
     pub async fn repo_stage(&self, params: Value, actor: &ActorContext) -> Result<Value, AppError> {
         self.port.repo_stage(params, actor).await
     }
@@ -988,9 +1028,17 @@ impl GitOpsAppService {
         target_branch: &str,
         title: &str,
         description: &str,
+        task_id: Option<String>,
     ) -> Result<Value, AppError> {
         self.port
-            .gitlab_create_draft_mr(project_id, source_branch, target_branch, title, description)
+            .gitlab_create_draft_mr(
+                project_id,
+                source_branch,
+                target_branch,
+                title,
+                description,
+                task_id,
+            )
             .await
     }
 

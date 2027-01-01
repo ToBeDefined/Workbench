@@ -2345,6 +2345,16 @@ async fn resolve_gitops_target(
     Ok((canon, None))
 }
 
+fn parse_pr_number(params: &Value) -> Result<i64, AppError> {
+    params
+        .get("number")
+        .or_else(|| params.get("prNumber"))
+        .or_else(|| params.get("iid"))
+        .and_then(Value::as_i64)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| AppError::invalid("positive PR number required"))
+}
+
 struct ServerGitOpsPort {
     state: Weak<AppState>,
 }
@@ -2473,11 +2483,131 @@ impl GitOpsPort for ServerGitOpsPort {
         let auth = auth_from_actor(actor);
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
             let req: GithubCreateDraftPrRequest = serde_json::from_value(params).map_err(|e| {
                 AppError::invalid(format!("invalid github.createDraftPr params: {}", e))
             })?;
             let resp = crate::gitops::github_create_draft_pr(&canon_cwd, &req)
+                .await
+                .map_err(app_err_from_rpc)?;
+            if let Some(ref task_id) = tid {
+                let (code, head_out, _) =
+                    crate::gitops::run_git(&canon_cwd, &["rev-parse", "HEAD"], 5_000).await;
+                let head_sha = (code == 0)
+                    .then(|| head_out.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let _ = state
+                    .store
+                    .set_task_pr_link(
+                        task_id,
+                        "github",
+                        &resp.url,
+                        resp.number,
+                        head_sha.as_deref(),
+                        Some("pending"),
+                    )
+                    .await;
+            }
+            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
+
+    fn github_list_prs(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let pr_state = params.get("state").and_then(Value::as_str);
+            let limit = params.get("limit").and_then(Value::as_i64);
+            let resp = crate::gitops::github_list_prs(&canon_cwd, pr_state, limit)
+                .await
+                .map_err(app_err_from_rpc)?;
+            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
+
+    fn github_get_pr(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let number = parse_pr_number(&params)?;
+            let resp = crate::gitops::github_get_pr(&canon_cwd, number)
+                .await
+                .map_err(app_err_from_rpc)?;
+            if let Some(ref task_id) = tid
+                && let Ok(Some(task)) = state.store.get_task(task_id).await
+                && task.pr_provider.as_deref() == Some("github")
+                && task.pr_number == Some(number)
+                && !resp.ci_status.is_empty()
+                && resp.ci_status != "none"
+            {
+                let _ = state
+                    .store
+                    .set_task_ci_status(
+                        task_id,
+                        &resp.ci_status,
+                        (!resp.head_sha.is_empty()).then_some(resp.head_sha.as_str()),
+                    )
+                    .await;
+            }
+            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
+
+    fn github_get_pr_diff(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let number = parse_pr_number(&params)?;
+            let (files, patch, summary) = crate::gitops::github_get_pr_diff(&canon_cwd, number)
+                .await
+                .map_err(app_err_from_rpc)?;
+            Ok(json!({
+                "files": files,
+                "count": files.len(),
+                "patch": patch,
+                "summary": summary,
+            }))
+        })
+    }
+
+    fn github_get_pr_checks(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let (canon_cwd, tid) = resolve_gitops_target(&state, &auth, &params).await?;
+            let number = parse_pr_number(&params)?;
+            let resp = crate::gitops::github_get_pr_checks(&canon_cwd, number)
+                .await
+                .map_err(app_err_from_rpc)?;
+            if let Some(ref task_id) = tid
+                && let Ok(Some(task)) = state.store.get_task(task_id).await
+                && task.pr_provider.as_deref() == Some("github")
+                && task.pr_number == Some(number)
+            {
+                let _ = state
+                    .store
+                    .set_task_ci_status(task_id, &resp.summary.ci_status, None)
+                    .await;
+            }
+            serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
+        })
+    }
+
+    fn github_get_pr_comments(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value> {
+        let weak = self.state.clone();
+        let auth = auth_from_actor(actor);
+        Box::pin(async move {
+            let state = upgrade_state(&weak)?;
+            let (canon_cwd, _) = resolve_gitops_target(&state, &auth, &params).await?;
+            let number = parse_pr_number(&params)?;
+            let resp = crate::gitops::github_get_pr_comments(&canon_cwd, number)
                 .await
                 .map_err(app_err_from_rpc)?;
             serde_json::to_value(resp).map_err(|e| AppError::internal(e.to_string()))
@@ -2633,6 +2763,7 @@ impl GitOpsPort for ServerGitOpsPort {
         target_branch: &str,
         title: &str,
         description: &str,
+        task_id: Option<String>,
     ) -> BoxFuture<'_, Value> {
         let weak = self.state.clone();
         let pid = project_id.to_string();
@@ -2642,11 +2773,21 @@ impl GitOpsPort for ServerGitOpsPort {
         let desc = description.to_string();
         Box::pin(async move {
             let state = upgrade_state(&weak)?;
-            state
+            let created = state
                 .gitlab
                 .create_draft_mr(&pid, &sb, &tb, &title, &desc)
                 .await
-                .map_err(app_err_from_rpc)
+                .map_err(app_err_from_rpc)?;
+            if let Some(tid) = task_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let url = created.get("webUrl").and_then(Value::as_str).unwrap_or("");
+                let number = created.get("iid").and_then(Value::as_i64);
+                let head_sha = created.get("sha").and_then(Value::as_str);
+                let _ = state
+                    .store
+                    .set_task_pr_link(tid, "gitlab", url, number, head_sha, None)
+                    .await;
+            }
+            Ok(created)
         })
     }
 

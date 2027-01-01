@@ -11,6 +11,7 @@ path = "src/lib.rs"
 
 
 [dependencies]
+workstation-git-cmd = { path = "../git-cmd" }
 serde.workspace = true
 serde_json.workspace = true
 ignore.workspace = true

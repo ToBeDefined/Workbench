@@ -20,6 +20,11 @@ const METHODS: &[&str] = &[
     "repo.tree",
     "repo.file",
     "github.createDraftPr",
+    "github.listPrs",
+    "github.getPr",
+    "github.getPrDiff",
+    "github.getPrChecks",
+    "github.getPrComments",
     "gitlab.listMrs",
     "gitlab.getMrDiff",
     "gitlab.createDraftMr",
@@ -123,6 +128,56 @@ impl RpcCapabilityModule for GitopsCapability {
                         .map_err(RpcError::from)
                 }
 
+                "github.listPrs" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_list_prs(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.getPr" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_get_pr(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.getPrDiff" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_get_pr_diff(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.getPrChecks" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_get_pr_checks(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
+                "github.getPrComments" => {
+                    need_scope(auth, "repo:read")?;
+                    state
+                        .app_runtime
+                        .gitops
+                        .github_get_pr_comments(params, &actor)
+                        .await
+                        .map_err(RpcError::from)
+                }
+
                 "repo.stage" => {
                     need_scope(auth, "local:control")?;
                     state
@@ -205,11 +260,18 @@ impl RpcCapabilityModule for GitopsCapability {
 
                 "gitlab.createDraftMr" => {
                     need_scope(auth, "local:control")?;
-                    let (pid, sb, tb, title, desc) = parse_draft_mr(&params)?;
+                    let mr = parse_draft_mr(&params)?;
                     state
                         .app_runtime
                         .gitops
-                        .gitlab_create_draft_mr(pid, sb, tb, title, desc)
+                        .gitlab_create_draft_mr(
+                            mr.project_id,
+                            mr.source_branch,
+                            mr.target_branch,
+                            mr.title,
+                            mr.description,
+                            mr.task_id,
+                        )
                         .await
                         .map_err(RpcError::from)
                 }
@@ -316,16 +378,25 @@ fn req_project_and_iid(params: &Value) -> RpcResult<(&str, i64)> {
     Ok((pid, iid))
 }
 
-fn parse_draft_mr(params: &Value) -> RpcResult<(&str, &str, &str, &str, &str)> {
-    let pid = params
+struct DraftMrParams<'a> {
+    project_id: &'a str,
+    source_branch: &'a str,
+    target_branch: &'a str,
+    title: &'a str,
+    description: &'a str,
+    task_id: Option<String>,
+}
+
+fn parse_draft_mr(params: &Value) -> RpcResult<DraftMrParams<'_>> {
+    let project_id = params
         .get("projectId")
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::invalid("projectId required"))?;
-    let sb = params
+    let source_branch = params
         .get("sourceBranch")
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::invalid("sourceBranch required"))?;
-    let tb = params
+    let target_branch = params
         .get("targetBranch")
         .and_then(Value::as_str)
         .unwrap_or("main");
@@ -333,11 +404,24 @@ fn parse_draft_mr(params: &Value) -> RpcResult<(&str, &str, &str, &str, &str)> {
         .get("title")
         .and_then(Value::as_str)
         .unwrap_or("Workstation 交付");
-    let desc = params
+    let description = params
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or("");
-    Ok((pid, sb, tb, title, desc))
+    let task_id = params
+        .get("taskId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Ok(DraftMrParams {
+        project_id,
+        source_branch,
+        target_branch,
+        title,
+        description,
+        task_id,
+    })
 }
 
 #[cfg(test)]
@@ -431,6 +515,52 @@ mod tests {
         assert_eq!(bad_mode.code, "INVALID_INPUT");
     }
 
+    #[tokio::test]
+    async fn github_read_rpcs_enforce_repo_read_scope_and_validate_inputs() {
+        let (_dir, state) = AppState::for_test().await;
+        let no_scope = remote_test_auth(&["task:read"]);
+        let denied_ctx = RpcContext {
+            state: &state,
+            auth: &no_scope,
+        };
+        for method in [
+            "github.listPrs",
+            "github.getPr",
+            "github.getPrDiff",
+            "github.getPrChecks",
+            "github.getPrComments",
+        ] {
+            let err = GITOPS_CAPABILITY
+                .dispatch(&denied_ctx, method, json!({}))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code, "POLICY_DENIED",
+                "expected scope denial for {method}"
+            );
+        }
+
+        let local_auth = local_test_auth();
+        let local_ctx = RpcContext {
+            state: &state,
+            auth: &local_auth,
+        };
+        for method in [
+            "github.getPr",
+            "github.getPrDiff",
+            "github.getPrChecks",
+            "github.getPrComments",
+        ] {
+            let err = GITOPS_CAPABILITY
+                .dispatch(&local_ctx, method, json!({ "number": 0 }))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code, "INVALID_INPUT",
+                "expected invalid input for {method} with number=0"
+            );
+        }
+    }
     #[tokio::test]
     async fn gitops_methods_enforce_scopes_validation_not_found_and_fs_handlers() {
         use crate::server::registry::{

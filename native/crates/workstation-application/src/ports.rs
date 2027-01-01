@@ -450,6 +450,11 @@ pub trait GitOpsPort: Send + Sync {
     fn repo_commit(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_push(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn github_create_draft_pr(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn github_list_prs(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn github_get_pr(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn github_get_pr_diff(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn github_get_pr_checks(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
+    fn github_get_pr_comments(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_stage(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_unstage(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
     fn repo_discard(&self, params: Value, actor: &ActorContext) -> BoxFuture<'_, Value>;
@@ -464,6 +469,7 @@ pub trait GitOpsPort: Send + Sync {
         target_branch: &str,
         title: &str,
         description: &str,
+        task_id: Option<String>,
     ) -> BoxFuture<'_, Value>;
     fn gitlab_get_config(&self) -> BoxFuture<'_, Value>;
     fn gitlab_set_config(
