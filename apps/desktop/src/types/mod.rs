@@ -24,7 +24,8 @@ pub use workstation_protocol::{
 
 pub use git_repo::{
     DiffResponse, DiffSummary, GitLabConfig, GitLabProject, GitLabProjectsResponse, MRItem,
-    MRListResponse, RepoEntry, RepoFile, RepoTree,
+    MRListResponse, PrCheckItem, PrChecksResponse, PrChecksSummary, PrCommentItem,
+    PrCommentsResponse, RepoEntry, RepoFile, RepoTree,
 };
 pub use mission::{
     AttentionBlock, AttentionItem, Budget, LaunchResult, Mission, Overview, OverviewStats,

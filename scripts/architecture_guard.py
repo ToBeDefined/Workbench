@@ -27,10 +27,11 @@ SIDE_EFFECT_TOKENS: tuple[str, ...] = (
 @dataclass(frozen=True)
 class CrateDependencyPolicy:
     workspace: str
-    banned_exact: frozenset[str]
+    banned_exact: frozenset[str] = frozenset()
     banned_prefixes: tuple[str, ...] = ()
     direct_banned_exact: frozenset[str] = frozenset()
     direct_banned_prefixes: tuple[str, ...] = ()
+    std_only: bool = False
 
 
 _STANDALONE_UTILITY_BANNED_EXACT = frozenset(
@@ -87,19 +88,25 @@ CRATE_DEPENDENCY_POLICIES: dict[str, CrateDependencyPolicy] = {
         banned_exact=frozenset({"workstation-server", "nsh-core", "nsh-base", "nsh-engine"}),
         banned_prefixes=("nsh-",),
     ),
+    "workstation-git-cmd": CrateDependencyPolicy(
+        workspace="native",
+        std_only=True,
+    ),
     "workstation-cmd-guard": CrateDependencyPolicy(
         workspace="native",
-        banned_exact=_STANDALONE_UTILITY_BANNED_EXACT,
+        banned_exact=_STANDALONE_UTILITY_BANNED_EXACT
+        | {"workstation-git-cmd", "workstation-tree-hash", "workstation-log-digest"},
         banned_prefixes=("tokio", "nsh-"),
     ),
     "workstation-log-digest": CrateDependencyPolicy(
         workspace="native",
-        banned_exact=_STANDALONE_UTILITY_BANNED_EXACT,
+        banned_exact=_STANDALONE_UTILITY_BANNED_EXACT
+        | {"workstation-git-cmd", "workstation-tree-hash", "workstation-cmd-guard"},
         banned_prefixes=("tokio", "nsh-"),
     ),
     "workstation-tree-hash": CrateDependencyPolicy(
         workspace="native",
-        banned_exact=_STANDALONE_UTILITY_BANNED_EXACT,
+        banned_exact=_STANDALONE_UTILITY_BANNED_EXACT | {"workstation-cmd-guard", "workstation-log-digest"},
         banned_prefixes=("tokio", "nsh-"),
     ),
     "workstation-server": CrateDependencyPolicy(
@@ -141,6 +148,7 @@ CRATE_DEPENDENCY_POLICIES: dict[str, CrateDependencyPolicy] = {
                 "workstation-infrastructure",
                 "workstation-application",
                 "workstation-cmd-guard",
+                "workstation-git-cmd",
                 "workstation-log-digest",
                 "workstation-tree-hash",
                 "nsh-js",
@@ -338,6 +346,20 @@ def check_guard1_dependencies(
                 f"ARCH_GUARD_FAIL: {pkg} belongs to workspace {ws_key!r}, expected {policy.workspace!r}"
             )
 
+        if policy.std_only:
+            direct = direct_deps_from_manifest(crate_manifest)
+            if direct:
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: {pkg} must be std-only with zero dependencies, got {sorted(direct)}"
+                )
+            names = tree_fn(workspace_manifests[ws_key], pkg)
+            if names != {pkg}:
+                raise SystemExit(
+                    f"ARCH_GUARD_FAIL: {pkg} must have no transitive normal dependencies, got {sorted(names)}"
+                )
+            print(f"  OK: {pkg} is std-only (zero dependencies)")
+            continue
+
         if policy.direct_banned_exact or policy.direct_banned_prefixes:
             direct = direct_deps_from_manifest(crate_manifest)
             direct_bad = {
@@ -384,6 +406,68 @@ def check_guard2_pure_sources(repo: pathlib.Path) -> None:
             ("rusqlite", "tokio::", "use nsh_", "nsh_core", *SIDE_EFFECT_TOKENS),
         ),
         (
+            repo / "native/crates/git-cmd/src",
+            (
+                "rusqlite",
+                "reqwest",
+                "tokio::",
+                "use tokio",
+                "serde",
+                "workstation_domain",
+                "workstation_protocol",
+                "workstation_application",
+                "workstation_infrastructure",
+                "workstation_server",
+                "use nsh_",
+                "nsh_core",
+            ),
+        ),
+        (
+            repo / "native/crates/tree-hash/src",
+            (
+                "rusqlite",
+                "reqwest",
+                "tokio::",
+                "use tokio",
+                "workstation_infrastructure",
+                "workstation_server",
+                "use nsh_",
+                "nsh_core",
+                "GitCommandProfile::commit",
+                "GitCommandProfile::push",
+            ),
+        ),
+        (
+            repo / "native/crates/cmd-guard/src",
+            (
+                "rusqlite",
+                "reqwest",
+                "tokio::",
+                "use tokio",
+                "workstation_infrastructure",
+                "workstation_server",
+                "workstation_git_cmd",
+                "use nsh_",
+                "nsh_core",
+                "std::process::Command",
+            ),
+        ),
+        (
+            repo / "native/crates/log-digest/src",
+            (
+                "rusqlite",
+                "reqwest",
+                "tokio::",
+                "use tokio",
+                "workstation_infrastructure",
+                "workstation_server",
+                "workstation_git_cmd",
+                "use nsh_",
+                "nsh_core",
+                "std::process::Command",
+            ),
+        ),
+        (
             repo / "apps/desktop/crates/workstation-desktop-core/src",
             ("rusqlite", "tokio::", "use nsh_", "nsh_core", "nsh_base", *SIDE_EFFECT_TOKENS),
         ),
@@ -424,8 +508,27 @@ def check_guard2_pure_sources(repo: pathlib.Path) -> None:
                     raise SystemExit(
                         f"ARCH_GUARD_FAIL: {file_path.relative_to(repo)} contains forbidden token {needle!r}"
                     )
+    legacy_git_cmd = repo / "native/crates/tree-hash/src/git_cmd.rs"
+    if legacy_git_cmd.exists():
+        raise SystemExit(
+            "ARCH_GUARD_FAIL: native/crates/tree-hash/src/git_cmd.rs must not exist "
+            "(Git hardening lives in workstation-git-cmd)"
+        )
+
+    for pure_log_file in (
+        repo / "native/crates/log-digest/src/patterns.rs",
+        repo / "native/crates/log-digest/src/accumulator.rs",
+    ):
+        if not pure_log_file.is_file():
+            raise SystemExit(f"ARCH_GUARD_FAIL: missing expected log-digest pure module {pure_log_file}")
+        if "std::fs::File" in pure_log_file.read_text(encoding="utf-8"):
+            raise SystemExit(
+                f"ARCH_GUARD_FAIL: {pure_log_file.relative_to(repo)} contains forbidden token 'std::fs::File' "
+                "(file I/O must stay in io.rs)"
+            )
+
     print(
-        f"  OK: domain/protocol/application/desktop-core/ui-kit ({len(checks)} pure crates, {scanned_files} files) "
+        f"  OK: domain/protocol/application/utilities/desktop-core/ui-kit ({len(checks)} crates, {scanned_files} files) "
         "satisfy purity & side-effect boundaries"
     )
 

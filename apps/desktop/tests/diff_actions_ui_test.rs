@@ -577,6 +577,9 @@ fn local_diff_panel_git_actions_discard_confirm_and_review_drawer() {
     // Switch to MR view: verify read-only (no mutating buttons) and non-empty summary + full-patch mode
     app.press("GitLab MR").expect("open MR tab");
     advance(&mut app, 200);
+    app.press("id:mr-provider-gitlab")
+        .expect("switch to GitLab provider");
+    advance(&mut app, 150);
     app.type_text("id:input-mr-project", "42")
         .expect("type project id");
     app.press("id:btn-load-mrs").expect("load MRs");
@@ -990,8 +993,11 @@ fn mr_diff_panel_loading_error_retry_empty_copy_chips_and_disabled_url() {
         }
     }
 
-    // Open GitLab MR tab
+    // Open GitLab MR tab and switch provider to GitLab
     app.press("GitLab MR").expect("open MR tab");
+    advance(&mut app, 200);
+    app.press("id:mr-provider-gitlab")
+        .expect("switch to GitLab provider");
     advance(&mut app, 200);
 
     // Before selecting any MR, remote empty copy is shown and local workspace copy is NOT shown
