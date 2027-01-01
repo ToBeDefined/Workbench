@@ -167,11 +167,10 @@ jobs:
       - name: Run architecture guards & design-token sync check
         run: bash scripts/architecture-guard.sh
 
-      - name: Run desktop purity & Tern manifest checks
+      - name: Run desktop purity checks
         run: |
           bash scripts/desktop-purity-check.sh deps --manifest-path apps/desktop/Cargo.toml --locked
           bash scripts/desktop-purity-check.sh source
-          PYTHONDONTWRITEBYTECODE=1 python3 scripts/tern-manifest-check.py
 
       - name: Check shell & Python script syntax and lint
         run: bash scripts/lint-scripts.sh --strict
@@ -184,14 +183,8 @@ jobs:
           cargo fmt --manifest-path native/Cargo.toml --all -- --check
           cargo fmt --manifest-path apps/desktop/Cargo.toml --all -- --check
 
-      - name: Run headless Tern Luau unit specs and luau-lsp typecheck
-        run: |
-          set -euo pipefail
-          for spec_path in clients/tern-plugin/tests/*_spec.luau; do
-            spec_rel="tests/$(basename "$spec_path")"
-            python3 clients/tern-plugin/scripts/verify.py --unit-headless "$spec_rel"
-          done
-          python3 clients/tern-plugin/scripts/verify.py --mode typecheck
+      - name: Run headless Tern Luau checks (manifest, unit specs, luau-lsp typecheck)
+        run: bash scripts/check-tern-luau.sh --strict
 
       - name: Run Clippy on Linux-compatible workspaces
         run: |
