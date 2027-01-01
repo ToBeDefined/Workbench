@@ -190,12 +190,9 @@ impl UiResponder {
     }
 }
 
-pub const ALLOWED_ACP_BINARIES: &[&str] =
-    &["claude-code-acp", "codex-acp", "gemini-acp", "omp-acp"];
-
-pub fn is_allowlisted_driver_kind(kind: &str) -> bool {
-    matches!(kind, "omp-rpc" | "acp-v1" | "acp")
-}
+pub use workstation_application::driver_policy::{
+    ALLOWED_ACP_BINARIES, has_sensitive_dir_component, is_allowlisted_driver_kind,
+};
 
 pub fn validate_driver_binary(
     driver_kind: &str,
@@ -225,77 +222,19 @@ pub(crate) fn validate_driver_binary_with(
     allow_custom_binary: bool,
     extra_allowed_acp_bins: &[&str],
 ) -> RpcResult<()> {
-    if let Some(raw) = command {
-        if raw.contains('\0') {
-            return Err(RpcError::forbidden("driver command contains null byte")
-                .with_reason("driver_binary_not_allowed"));
+    workstation_application::driver_policy::validate_driver_binary_policy(
+        driver_kind,
+        command,
+        server_default_omp,
+        allow_custom_binary,
+        extra_allowed_acp_bins,
+    )
+    .map_err(|err| match err {
+        workstation_application::DriverPolicyError::Invalid(msg) => RpcError::invalid(msg),
+        workstation_application::DriverPolicyError::Forbidden { reason, message } => {
+            RpcError::forbidden(message).with_reason(reason)
         }
-        if raw.trim().is_empty() {
-            return Err(RpcError::invalid("empty driver command"));
-        }
-    }
-    if allow_custom_binary {
-        return Ok(());
-    }
-    let is_acp = driver_kind.starts_with("acp");
-    if !is_acp {
-        if driver_kind != "omp-rpc" {
-            return Err(RpcError::forbidden(format!(
-                "driverKind '{}' is not in server allowlist",
-                driver_kind
-            ))
-            .with_reason("driver_kind_not_allowed"));
-        }
-        if let Some(cmd) = command.map(str::trim).filter(|s| !s.is_empty()) {
-            let matches_server_default = server_default_omp
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|def| def == cmd)
-                .unwrap_or(false);
-            if !matches_server_default && cmd != "omp" {
-                return Err(RpcError::forbidden(format!(
-                    "driver binary '{}' is not allowed for non-local sessions (requires auth.full)",
-                    cmd
-                ))
-                .with_reason("driver_binary_not_allowed"));
-            }
-        }
-        return Ok(());
-    }
-
-    if !is_allowlisted_driver_kind(driver_kind) {
-        return Err(RpcError::forbidden(format!(
-            "ACP driverKind '{}' is not in server allowlist (requires auth.full)",
-            driver_kind
-        ))
-        .with_reason("driver_kind_not_allowed"));
-    }
-
-    if let Some(raw) = command.map(str::trim).filter(|s| !s.is_empty()) {
-        let parts: Vec<&str> = raw.split_whitespace().collect();
-        if parts.len() != 1 {
-            return Err(RpcError::forbidden(
-                "custom ACP driver arguments are not allowed for non-local sessions (requires auth.full)",
-            )
-            .with_reason("driver_binary_not_allowed"));
-        }
-        let prog = parts[0];
-        let allowed_exact = extra_allowed_acp_bins
-            .iter()
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .any(|a| a == prog);
-        let allowed_builtin =
-            !prog.contains('/') && !prog.contains('\\') && ALLOWED_ACP_BINARIES.contains(&prog);
-        if !allowed_builtin && !allowed_exact {
-            return Err(RpcError::forbidden(format!(
-                "ACP driver binary '{}' is not in server allowlist (requires auth.full)",
-                prog
-            ))
-            .with_reason("driver_binary_not_allowed"));
-        }
-    }
-    Ok(())
+    })
 }
 
 pub struct SpawnDriverSpec {
@@ -326,20 +265,7 @@ where
     K: Into<String>,
     V: Into<String>,
 {
-    let mut out = Vec::new();
-    for (k, v) in base_vars {
-        let k = k.into();
-        if k.starts_with("PI_") || k.starts_with("OMP_") {
-            continue;
-        }
-        out.push((k, v.into()));
-    }
-    out.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
-    out.push(("GIT_PAGER".into(), "cat".into()));
-    for (k, v) in extra {
-        out.push((k.clone(), v.clone()));
-    }
-    out
+    workstation_application::driver_policy::sanitize_driver_env(base_vars, extra)
 }
 
 fn make_command(
@@ -586,26 +512,7 @@ impl ChunkReassembler {
 }
 
 fn extract_assistant_text(msg: &Value) -> (String, i64) {
-    let mut out = String::new();
-    match msg.get("content") {
-        Some(Value::String(s)) => out.push_str(s),
-        Some(Value::Array(arr)) => {
-            for b in arr {
-                if b.get("type").and_then(Value::as_str) == Some("text")
-                    && let Some(t) = b.get("text").and_then(Value::as_str)
-                {
-                    out.push_str(t);
-                }
-            }
-        }
-        _ => {}
-    }
-    let usage = msg.get("usage").or_else(|| msg.get("usageTokens"));
-    let tokens = usage
-        .and_then(|u| u.get("totalTokens").or_else(|| u.get("total_tokens")))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    (out, tokens)
+    workstation_application::driver_policy::extract_assistant_text(msg)
 }
 
 pub async fn spawn_driver(spec: &SpawnDriverSpec, home: &Path) -> RpcResult<DriverHandle> {
@@ -1585,20 +1492,6 @@ where
         thread_id,
         driver_kind,
         closing: Arc::new(AtomicBool::new(false)),
-    })
-}
-
-pub fn has_sensitive_dir_component(p: &std::path::Path) -> bool {
-    p.components().any(|c| {
-        if let std::path::Component::Normal(os) = c {
-            let s = os.to_string_lossy();
-            matches!(
-                s.as_ref(),
-                ".git" | ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker"
-            )
-        } else {
-            false
-        }
     })
 }
 

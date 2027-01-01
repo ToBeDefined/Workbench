@@ -1,16 +1,27 @@
+pub mod driver_policy;
 pub mod error;
 pub mod policy;
 pub mod ports;
+pub mod security_policy;
 pub mod services;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+pub use driver_policy::{
+    ALLOWED_ACP_BINARIES, DriverPolicyError, extract_assistant_text, has_sensitive_dir_component,
+    is_allowlisted_driver_kind, sanitize_driver_env, validate_driver_binary_policy,
+    validate_relative_subpath,
+};
 pub use error::AppError;
 pub use policy::{ActorContext, ActorKind, GraphMutationPolicy};
 pub use ports::{
     BoxFuture, Clock, EngineControlPort, EventBroadcaster, GraphVersionInsert,
     IdempotencyRepository, OutboxEvent, TaskHeader, TemplateGateway, UnitOfWork, UnitOfWorkFn,
     UnitOfWorkTx,
+};
+pub use security_policy::{
+    PolicyViolation, authorize_gate_resolution, check_writable_setting_key,
+    is_readable_setting_key, is_writable_setting_key,
 };
 pub use services::{
     ApplyGraphOutcome, DiffGraphQuery, InstanceGraphAppService, TemplateAppService,

@@ -1,3 +1,4 @@
+use super::ConnAuth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
 use super::security::reject_remote_driver_overrides;
@@ -68,65 +69,12 @@ impl RpcCapabilityModule for TaskCapability {
             match method {
                 "task.list" => {
                     need_scope(auth, "task:read")?;
-                    let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
-                    let status = params
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .map(|s| s.to_string());
-                    let cur_ts = params.get("cursorUpdatedAt").and_then(Value::as_i64);
-                    let cur_id = params
-                        .get("cursorId")
-                        .and_then(Value::as_str)
-                        .map(|s| s.to_string());
-                    let archive_filter = crate::store::ArchiveFilter::from_rpc_params(&params);
-                    let tasks = state
-                        .store
-                        .list_tasks_with_archive(status, archive_filter, limit, cur_ts, cur_id)
-                        .await?;
-                    let next = tasks
-                        .last()
-                        .map(|t| json!({ "cursorUpdatedAt": t.updated_at, "cursorId": t.id }));
-                    let open_g = if has_scope(&auth.scopes, auth.full, "gate:read") {
-                        state
-                            .store
-                            .list_gates(Some("open".into()), None, 200)
-                            .await
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    let seq_max = tasks.iter().map(|t| t.last_seq).max().unwrap_or(0);
-                    Ok(
-                        json!({ "tasks": tasks, "gates": open_g, "nextCursor": next, "seq": seq_max, "version": seq_max }),
-                    )
+                    handle_task_list(state, auth, &params).await
                 }
 
                 "thread.list" => {
                     need_scope(auth, "task:read")?;
-                    let tid = params.get("taskId").and_then(Value::as_str);
-                    let mut threads = Vec::new();
-                    if let Some(tid) = tid {
-                        if let Some(t) = state.store.get_task(tid).await? {
-                            let id = t.thread_id.clone().unwrap_or_else(|| t.id.clone());
-                            threads.push(json!({ "id": id, "threadId": id, "taskId": t.id, "driverKind": t.driver_kind, "status": t.status, "title": t.title }));
-                        }
-                    } else {
-                        let ts = state
-                            .store
-                            .list_tasks(
-                                None,
-                                params.get("limit").and_then(Value::as_i64).unwrap_or(20),
-                                None,
-                                None,
-                            )
-                            .await
-                            .unwrap_or_default();
-                        for t in ts {
-                            let id = t.thread_id.clone().unwrap_or_else(|| t.id.clone());
-                            threads.push(json!({ "id": id, "threadId": id, "taskId": t.id, "driverKind": t.driver_kind, "status": t.status, "title": t.title }));
-                        }
-                    }
-                    Ok(json!({ "threads": threads }))
+                    handle_thread_list(state, &params).await
                 }
 
                 "task.get" => {
@@ -278,66 +226,7 @@ impl RpcCapabilityModule for TaskCapability {
                     if !has_scope(&auth.scopes, auth.full, "gate:resolve") {
                         return Err(RpcError::forbidden("missing scope gate:resolve"));
                     }
-                    let req: GateResolveRequest =
-                        serde_json::from_value(params.clone()).map_err(|e| {
-                            RpcError::invalid(format!("invalid gate.resolve params: {}", e))
-                        })?;
-                    let existing = state
-                        .store
-                        .get_gate(&req.gate_id)
-                        .await?
-                        .ok_or_else(|| RpcError::not_found("gate not found"))?;
-                    if !auth.full
-                        && existing.kind == "verify_required"
-                        && req.choice == "provide_and_retry"
-                    {
-                        return Err(RpcError::forbidden(
-                            "custom verifyCommands via verify_required gate are not allowed on remote sessions (requires local UDS auth.full)",
-                        )
-                        .with_reason("local_only"));
-                    }
-                    if !auth.full
-                        && matches!(existing.risk_class.as_str(), "high" | "critical")
-                        && !has_scope(&auth.scopes, false, "gate:resolve:elevated")
-                    {
-                        return Err(RpcError::forbidden(
-                            "high-risk remote gate requires step-up elevation (auth.stepUp)",
-                        )
-                        .with_reason("step_up_required"));
-                    }
-                    let is_secret_input =
-                        existing.kind == "input_request" && existing.is_secret == Some(true);
-                    if is_secret_input && let Some(note) = req.note.clone() {
-                        state
-                            .supervisor
-                            .store_ephemeral_secret_input(&req.gate_id, note);
-                    }
-                    let (updated, transitioned) =
-                        match state.store.resolve_gate_with_transition(&req).await {
-                            Ok(v) => v,
-                            Err(e) => {
-                                if is_secret_input {
-                                    let _ =
-                                        state.supervisor.take_ephemeral_secret_input(&req.gate_id);
-                                }
-                                return Err(e);
-                            }
-                        };
-                    if transitioned {
-                        state
-                            .supervisor
-                            .handle_gate_resolved_followup(state, &updated)
-                            .await;
-                    } else {
-                        state.supervisor.notify_gate_resolved(updated.clone());
-                    }
-                    state.hub.publish_push(
-                        "overview",
-                        json!({ "reason": "gate_resolved", "gateId": updated.id }),
-                    );
-                    Ok(
-                        json!({ "gateId": updated.id, "status": updated.status, "choice": updated.choice, "revision": updated.revision, "resolution": updated }),
-                    )
+                    handle_gate_resolve(state, auth, &params).await
                 }
 
                 "context.preview" => {
@@ -360,47 +249,7 @@ impl RpcCapabilityModule for TaskCapability {
 
                 "context.events" | "events.history" => {
                     need_scope(auth, "task:read")?;
-                    let mut tid = params
-                        .get("taskId")
-                        .and_then(Value::as_str)
-                        .map(|s| s.to_string());
-                    if tid.is_none()
-                        && let Some(th) = params.get("threadId").and_then(Value::as_str)
-                    {
-                        if let Ok(Some(t)) = state.store.get_task_by_thread(th).await {
-                            tid = Some(t.id);
-                        } else if let Ok(Some(t)) = state.store.get_task(th).await {
-                            tid = Some(t.id);
-                        }
-                    }
-                    let after = params
-                        .get("afterSeq")
-                        .or_else(|| params.get("after_seq"))
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0);
-                    let before = params
-                        .get("beforeSeq")
-                        .or_else(|| params.get("before_seq"))
-                        .and_then(Value::as_i64)
-                        .filter(|&s| s > 0);
-                    let tail = params.get("tail").and_then(Value::as_bool).unwrap_or(false);
-                    let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(200);
-                    let (evs, has_more) = if before.is_some() || (tail && tid.is_some()) {
-                        state.store.recent_events_page(tid, before, limit).await
-                    } else {
-                        state.store.events_after_page(tid, after, limit).await?
-                    };
-                    let arr: Vec<Value> = evs
-                        .into_iter()
-                        .map(|e| {
-                            let mut v = serde_json::to_value(&e).unwrap_or_else(|_| json!({}));
-                            if let Some(m) = v.as_object_mut() {
-                                m.insert("type".into(), Value::String(e.kind.clone()));
-                            }
-                            v
-                        })
-                        .collect();
-                    Ok(json!({ "events": arr, "hasMore": has_more }))
+                    handle_events_history(state, &params).await
                 }
 
                 "thread.switchDriver" => {
@@ -429,6 +278,174 @@ impl RpcCapabilityModule for TaskCapability {
             }
         })
     }
+}
+
+async fn handle_task_list(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(50);
+    let status = params
+        .get("status")
+        .and_then(Value::as_str)
+        .map(|s| s.to_string());
+    let cur_ts = params.get("cursorUpdatedAt").and_then(Value::as_i64);
+    let cur_id = params
+        .get("cursorId")
+        .and_then(Value::as_str)
+        .map(|s| s.to_string());
+    let archive_filter = crate::store::ArchiveFilter::from_rpc_params(params);
+    let tasks = state
+        .store
+        .list_tasks_with_archive(status, archive_filter, limit, cur_ts, cur_id)
+        .await?;
+    let next = tasks
+        .last()
+        .map(|t| json!({ "cursorUpdatedAt": t.updated_at, "cursorId": t.id }));
+    let open_g = if has_scope(&auth.scopes, auth.full, "gate:read") {
+        state
+            .store
+            .list_gates(Some("open".into()), None, 200)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let seq_max = tasks.iter().map(|t| t.last_seq).max().unwrap_or(0);
+    Ok(
+        json!({ "tasks": tasks, "gates": open_g, "nextCursor": next, "seq": seq_max, "version": seq_max }),
+    )
+}
+
+async fn handle_thread_list(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let tid = params.get("taskId").and_then(Value::as_str);
+    let mut threads = Vec::new();
+    if let Some(tid) = tid {
+        if let Some(t) = state.store.get_task(tid).await? {
+            let id = t.thread_id.clone().unwrap_or_else(|| t.id.clone());
+            threads.push(json!({ "id": id, "threadId": id, "taskId": t.id, "driverKind": t.driver_kind, "status": t.status, "title": t.title }));
+        }
+    } else {
+        let ts = state
+            .store
+            .list_tasks(
+                None,
+                params.get("limit").and_then(Value::as_i64).unwrap_or(20),
+                None,
+                None,
+            )
+            .await
+            .unwrap_or_default();
+        for t in ts {
+            let id = t.thread_id.clone().unwrap_or_else(|| t.id.clone());
+            threads.push(json!({ "id": id, "threadId": id, "taskId": t.id, "driverKind": t.driver_kind, "status": t.status, "title": t.title }));
+        }
+    }
+    Ok(json!({ "threads": threads }))
+}
+
+async fn handle_gate_resolve(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
+    let req: GateResolveRequest = serde_json::from_value(params.clone())
+        .map_err(|e| RpcError::invalid(format!("invalid gate.resolve params: {}", e)))?;
+    let existing = state
+        .store
+        .get_gate(&req.gate_id)
+        .await?
+        .ok_or_else(|| RpcError::not_found("gate not found"))?;
+    let has_elevated = has_scope(&auth.scopes, false, "gate:resolve:elevated");
+    workstation_application::security_policy::authorize_gate_resolution(
+        auth.full,
+        has_elevated,
+        &existing.kind,
+        &existing.risk_class,
+        &req.choice,
+    )
+    .map_err(|v| {
+        let err = RpcError::forbidden(v.message);
+        match v.reason {
+            Some(r) => err.with_reason(r),
+            None => err,
+        }
+    })?;
+    let is_secret_input = existing.kind == "input_request" && existing.is_secret == Some(true);
+    if is_secret_input && let Some(note) = req.note.clone() {
+        state
+            .supervisor
+            .store_ephemeral_secret_input(&req.gate_id, note);
+    }
+    let (updated, transitioned) = match state.store.resolve_gate_with_transition(&req).await {
+        Ok(v) => v,
+        Err(e) => {
+            if is_secret_input {
+                let _ = state.supervisor.take_ephemeral_secret_input(&req.gate_id);
+            }
+            return Err(e);
+        }
+    };
+    if transitioned {
+        state
+            .supervisor
+            .handle_gate_resolved_followup(state, &updated)
+            .await;
+    } else {
+        state.supervisor.notify_gate_resolved(updated.clone());
+    }
+    state.hub.publish_push(
+        "overview",
+        json!({ "reason": "gate_resolved", "gateId": updated.id }),
+    );
+    Ok(
+        json!({ "gateId": updated.id, "status": updated.status, "choice": updated.choice, "revision": updated.revision, "resolution": updated }),
+    )
+}
+
+async fn handle_events_history(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+    let mut tid = params
+        .get("taskId")
+        .and_then(Value::as_str)
+        .map(|s| s.to_string());
+    if tid.is_none()
+        && let Some(th) = params.get("threadId").and_then(Value::as_str)
+    {
+        if let Ok(Some(t)) = state.store.get_task_by_thread(th).await {
+            tid = Some(t.id);
+        } else if let Ok(Some(t)) = state.store.get_task(th).await {
+            tid = Some(t.id);
+        }
+    }
+    let after = params
+        .get("afterSeq")
+        .or_else(|| params.get("after_seq"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let before = params
+        .get("beforeSeq")
+        .or_else(|| params.get("before_seq"))
+        .and_then(Value::as_i64)
+        .filter(|&s| s > 0);
+    let tail = params.get("tail").and_then(Value::as_bool).unwrap_or(false);
+    let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(200);
+    let (evs, has_more) = if before.is_some() || (tail && tid.is_some()) {
+        state.store.recent_events_page(tid, before, limit).await
+    } else {
+        state.store.events_after_page(tid, after, limit).await?
+    };
+    let arr: Vec<Value> = evs
+        .into_iter()
+        .map(|e| {
+            let mut v = serde_json::to_value(&e).unwrap_or_else(|_| json!({}));
+            if let Some(m) = v.as_object_mut() {
+                m.insert("type".into(), Value::String(e.kind.clone()));
+            }
+            v
+        })
+        .collect();
+    Ok(json!({ "events": arr, "hasMore": has_more }))
 }
 
 async fn resolve_task_for_context(state: &Arc<AppState>, params: &Value) -> RpcResult<TaskRecord> {

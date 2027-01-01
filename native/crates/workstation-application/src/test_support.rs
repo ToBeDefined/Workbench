@@ -108,6 +108,7 @@ pub(crate) struct FakeUowState {
     pub(crate) specs: HashMap<String, String>,
     pub(crate) layouts: HashMap<String, String>,
     pub(crate) version_specs: HashMap<(String, i64), Value>,
+    pub(crate) version_entries: HashMap<(String, i64), Value>,
     pub(crate) runtime_states: HashMap<String, HashMap<String, NodeRuntimeInfo>>,
     pub(crate) idempotency: HashMap<(String, String, String), String>,
     pub(crate) open_gates: HashMap<(String, String), Vec<String>>,
@@ -206,6 +207,18 @@ impl UnitOfWorkTx for FakeUnitOfWorkTx {
             .cloned())
     }
 
+    fn graph_version_entry(
+        &mut self,
+        task_id: &str,
+        graph_version: i64,
+    ) -> Result<Option<Value>, AppError> {
+        Ok(self
+            .state
+            .version_entries
+            .get(&(task_id.to_string(), graph_version))
+            .cloned())
+    }
+
     fn runtime_states(
         &mut self,
         task_id: &str,
@@ -216,6 +229,18 @@ impl UnitOfWorkTx for FakeUnitOfWorkTx {
             .get(task_id)
             .cloned()
             .unwrap_or_default())
+    }
+
+    fn save_layout(
+        &mut self,
+        task_id: &str,
+        layout_json: &str,
+        _now_ms: i64,
+    ) -> Result<(), AppError> {
+        self.state
+            .layouts
+            .insert(task_id.to_string(), layout_json.to_string());
+        Ok(())
     }
 
     fn save_graph_spec(
