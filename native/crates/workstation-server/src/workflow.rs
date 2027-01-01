@@ -4,7 +4,6 @@
 //! and mobile verification nodes in topological order with bounded parallelism.
 
 use crate::AppState;
-use crate::mobile::{self, MobileVerifySpec};
 use crate::supervisor::Supervisor;
 use crate::types::{LaunchRequest, truncate_chars};
 use crate::verify;
@@ -14,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
+use workstation_domain::MobileVerifySpec;
 
 pub use workstation_domain::{WorkflowNodeSpec, WorkflowSpec, default_graph_version};
 
@@ -615,11 +615,11 @@ async fn execute_node_inner(
             if ms.platform.trim().is_empty() {
                 ms.platform = "ios".into();
             }
-            let tools = mobile::MobileToolBins::from(&state.config);
+            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
             let policy_profile = state
                 .supervisor
                 .effective_verify_policy_profile(&parent_task_id, &pctx.autonomy_profile);
-            let res = mobile::run_mobile_verify_with_policy(
+            let res = crate::app_runtime::mobile_run_verify_with_policy(
                 &state.store,
                 &parent_task_id,
                 &cwd_pb,

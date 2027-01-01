@@ -1355,8 +1355,8 @@ impl Supervisor {
                 )
                 .await
                 .ok();
-            let tools = crate::mobile::MobileToolBins::from(&state.config);
-            let m_res = crate::mobile::run_mobile_verify(
+            let tools = crate::app_runtime::mobile_tool_bins(&state.config);
+            let m_res = crate::app_runtime::mobile_run_verify(
                 &state.store,
                 task_id,
                 std::path::Path::new(input.eff_cwd),
@@ -1408,7 +1408,7 @@ impl Supervisor {
             }
             ver.summary = format!("{}\n\n[移动端验证] {}", ver.summary, m_res.summary);
             if let Some(obj) = ver.log_digest.as_object_mut() {
-                obj.insert("mobile".into(), crate::mobile::to_value(&m_res));
+                obj.insert("mobile".into(), crate::app_runtime::mobile_to_value(&m_res));
                 if !m_res.screenshots.is_empty() {
                     obj.insert("mobileScreenshots".into(), json!(m_res.screenshots));
                 }

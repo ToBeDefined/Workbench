@@ -13,49 +13,13 @@ pub fn new_id(prefix: &str) -> String {
     format!("{}_{}", prefix, uuid::Uuid::new_v4().simple())
 }
 
-pub(crate) fn sha256_hex(data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(data);
-    hex::encode(h.finalize())
-}
-
-pub(crate) fn canonical_json(v: &Value) -> String {
-    fn canon(v: &Value) -> String {
-        match v {
-            Value::Object(map) => {
-                let mut keys: Vec<&String> = map.keys().collect();
-                keys.sort();
-                let inner: Vec<String> = keys
-                    .into_iter()
-                    .map(|k| {
-                        format!(
-                            "{}:{}",
-                            serde_json::to_string(k).unwrap_or_default(),
-                            canon(&map[k])
-                        )
-                    })
-                    .collect();
-                format!("{{{}}}", inner.join(","))
-            }
-            Value::Array(arr) => {
-                let items: Vec<String> = arr.iter().map(canon).collect();
-                format!("[{}]", items.join(","))
-            }
-            other => serde_json::to_string(other).unwrap_or_default(),
-        }
-    }
-    canon(v)
-}
-
-pub fn action_digest(action: &Value) -> String {
-    format!("sha256:{}", sha256_hex(canonical_json(action).as_bytes()))
-}
+pub use workstation_application::policy::{action_digest, canonical_json, sha256_hex};
 
 pub use workstation_domain::model::truncate_chars;
 
 pub use workstation_protocol::{
-    CheckpointRecord, GateChoice, PolicyRuleRecord, PromptAttachment, TaskRecord,
+    CheckpointRecord, DeviceLease, GateChoice, MobileRunResult, MobileStepResult, PolicyRuleRecord,
+    PromptAttachment, TaskRecord,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -163,17 +127,6 @@ pub struct PoolSlot {
     pub holder_task_id: Option<String>,
     pub lease_expires_at: Option<i64>,
     pub project_mode: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceLease {
-    pub device_id: String,
-    pub platform: String,
-    pub name: String,
-    pub state: String,
-    pub holder_task_id: Option<String>,
-    pub lease_expires_at: Option<i64>,
 }
 
 pub use workstation_protocol::event::EventEnvelope;
@@ -354,7 +307,7 @@ pub struct LaunchRequest {
     #[serde(default)]
     pub driver_command: Option<String>,
     #[serde(default)]
-    pub mobile: Option<crate::mobile::MobileVerifySpec>,
+    pub mobile: Option<workstation_domain::MobileVerifySpec>,
     #[serde(default)]
     pub workflow_spec: Option<serde_json::Value>,
     #[serde(default)]
@@ -637,15 +590,15 @@ pub fn export_json_schemas() -> Value {
     );
     add(
         "mobileStep",
-        schemars::schema_for!(crate::mobile::MobileStep),
+        schemars::schema_for!(workstation_domain::MobileStep),
     );
     add(
         "mobileVerifySpec",
-        schemars::schema_for!(crate::mobile::MobileVerifySpec),
+        schemars::schema_for!(workstation_domain::MobileVerifySpec),
     );
     add(
         "mobileRunResult",
-        schemars::schema_for!(crate::mobile::MobileRunResult),
+        schemars::schema_for!(workstation_protocol::MobileRunResult),
     );
     add(
         "workflowNodeSpec",
