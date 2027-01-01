@@ -1,10 +1,32 @@
 use super::ConnAuth;
 use crate::drivers;
+use crate::hub::has_scope;
 use crate::types::{RpcError, RpcResult};
 
 pub(super) use workstation_application::security_policy::is_readable_setting_key;
 #[cfg(test)]
 use workstation_application::security_policy::is_writable_setting_key;
+
+pub(super) fn event_visibility_flags(auth: &ConnAuth) -> (bool, bool) {
+    (
+        has_scope(&auth.scopes, auth.full, "gate:read"),
+        has_scope(&auth.scopes, auth.full, "evidence:read"),
+    )
+}
+
+pub(super) fn event_visible_to_auth(
+    kind: &str,
+    include_gates: bool,
+    include_evidence: bool,
+) -> bool {
+    match kind {
+        "gate_opened" | "gate_resolved" | "gate_cancelled" | "workflow_approval_requested" => {
+            include_gates
+        }
+        "mobile_verify_completed" => include_evidence,
+        _ => true,
+    }
+}
 
 pub(super) fn check_writable_setting_key(auth: &ConnAuth, k: &str) -> RpcResult<()> {
     workstation_application::security_policy::check_writable_setting_key(auth.full, k).map_err(
@@ -539,5 +561,69 @@ mod tests {
         let err = check_remote_verify_commands(&remote, &risky, "/tmp", "A2").unwrap_err();
         assert_eq!(err.code, "POLICY_DENIED");
         assert_eq!(err.reason_code.as_deref(), Some("command_policy_denied"));
+    }
+
+    #[test]
+    fn event_visible_to_auth_enforces_gate_and_evidence_scopes() {
+        let gate_kinds = [
+            "gate_opened",
+            "gate_resolved",
+            "gate_cancelled",
+            "workflow_approval_requested",
+        ];
+        let public_kinds = [
+            "task_created",
+            "task_status",
+            "agent_message",
+            "workflow_node_started",
+        ];
+
+        for kind in gate_kinds {
+            assert!(!event_visible_to_auth(kind, false, false));
+            assert!(!event_visible_to_auth(kind, false, true));
+            assert!(event_visible_to_auth(kind, true, false));
+            assert!(event_visible_to_auth(kind, true, true));
+        }
+
+        assert!(!event_visible_to_auth(
+            "mobile_verify_completed",
+            false,
+            false
+        ));
+        assert!(!event_visible_to_auth(
+            "mobile_verify_completed",
+            true,
+            false
+        ));
+        assert!(event_visible_to_auth(
+            "mobile_verify_completed",
+            false,
+            true
+        ));
+        assert!(event_visible_to_auth("mobile_verify_completed", true, true));
+
+        for kind in public_kinds {
+            assert!(event_visible_to_auth(kind, false, false));
+            assert!(event_visible_to_auth(kind, true, true));
+        }
+
+        assert_eq!(event_visibility_flags(&local_auth()), (true, true));
+        assert_eq!(event_visibility_flags(&remote_auth()), (false, false));
+
+        let gate_only = ConnAuth {
+            scopes: vec!["task:read".into(), "gate:read".into()],
+            full: false,
+            principal: "gate-viewer".into(),
+            peer: "ws:127.0.0.1".into(),
+        };
+        assert_eq!(event_visibility_flags(&gate_only), (true, false));
+
+        let evidence_only = ConnAuth {
+            scopes: vec!["task:read".into(), "evidence:read".into()],
+            full: false,
+            principal: "evidence-viewer".into(),
+            peer: "ws:127.0.0.1".into(),
+        };
+        assert_eq!(event_visibility_flags(&evidence_only), (false, true));
     }
 }

@@ -20,6 +20,7 @@ use crate::types::*;
 use crate::{AppState, ServerConfig};
 use futures::StreamExt;
 use parking_lot::Mutex as StdMutex;
+use security::{event_visibility_flags, event_visible_to_auth};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -451,25 +452,53 @@ async fn run_session_with_mode<R: WireRead + 'static, W: WireWrite + 'static>(
                     _ = crate::wait_for_true(&mut stop_c) => { break; }
                     ev_res = ev_rx.recv() => {
                         let Ok(ev) = ev_res else { continue };
-                        let data = json!({
-                            "seq": ev.seq, "taskSeq": ev.task_seq, "taskId": ev.task_id, "runId": ev.run_id,
-                            "type": ev.kind, "kind": ev.kind, "eventType": ev.kind, "ts": ev.ts, "payload": ev.payload
-                        });
-                        let targets: Vec<(String, Arc<StdMutex<EventSubState>>)> = {
+                        let targets: Vec<(String, Arc<StdMutex<EventSubState>>, bool)> = {
                             let map = subs_c.lock();
-                            map.values().filter(|s| s.kind == "events" && s.task_id.as_ref().map(|t| t == ev.task_id.as_ref().unwrap_or(&String::new())).unwrap_or(true)).map(|s| (s.channel.clone(), s.ev_state.clone())).collect()
+                            map.values()
+                                .filter(|s| {
+                                    s.kind == "events"
+                                        && s.task_id
+                                            .as_ref()
+                                            .map(|t| t == ev.task_id.as_ref().unwrap_or(&String::new()))
+                                            .unwrap_or(true)
+                                })
+                                .map(|s| {
+                                    (
+                                        s.channel.clone(),
+                                        s.ev_state.clone(),
+                                        event_visible_to_auth(&ev.kind, s.include_gates, s.include_evidence),
+                                    )
+                                })
+                                .collect()
+                        };
+                        if targets.is_empty() {
+                            continue;
+                        }
+                        let data = if targets.iter().any(|(_, _, visible)| *visible) {
+                            Some(json!({
+                                "seq": ev.seq, "taskSeq": ev.task_seq, "taskId": ev.task_id, "runId": ev.run_id,
+                                "type": ev.kind, "kind": ev.kind, "eventType": ev.kind, "ts": ev.ts, "payload": ev.payload
+                            }))
+                        } else {
+                            None
                         };
                         let mut to_send: Vec<Value> = Vec::new();
-                        for (ch, st) in targets {
+                        for (ch, st, visible) in targets {
                             let mut guard = st.lock();
                             let last = guard.last_seq;
+                            if !visible {
+                                if guard.pending.is_none() && ev.seq > last {
+                                    guard.last_seq = ev.seq;
+                                }
+                                continue;
+                            }
                             if let Some(ref mut pending) = guard.pending {
                                 if ev.seq > last {
-                                    pending.push((ev.seq, data.clone()));
+                                    pending.push((ev.seq, data.clone().unwrap()));
                                 }
                             } else if ev.seq > last {
                                 guard.last_seq = ev.seq;
-                                to_send.push(crate::ndjson::notification(&ch, data.clone()));
+                                to_send.push(crate::ndjson::notification(&ch, data.clone().unwrap()));
                             }
                         }
                         for frame in to_send {
@@ -632,6 +661,8 @@ async fn replay_events_catchup(
     ev_state: &Arc<StdMutex<EventSubState>>,
     channel: &str,
     out_tx: &mpsc::Sender<Value>,
+    include_gates: bool,
+    include_evidence: bool,
 ) -> RpcResult<()> {
     loop {
         let from_seq = ev_state.lock().last_seq;
@@ -650,7 +681,7 @@ async fn replay_events_catchup(
                     false
                 }
             };
-            if should_send {
+            if should_send && event_visible_to_auth(&ev.kind, include_gates, include_evidence) {
                 let frame = json!({ "seq": ev.seq, "taskSeq": ev.task_seq, "taskId": ev.task_id, "type": ev.kind, "ts": ev.ts, "payload": ev.payload });
                 out_tx
                     .send(crate::ndjson::notification(channel, frame))
@@ -803,6 +834,7 @@ async fn handle_bridge_local(
                     .await;
             }
 
+            let (include_gates, include_evidence) = event_visibility_flags(auth);
             let ev_state = EventSubState::new_buffering(after_seq);
             if core_method == "events.subscribe" {
                 let task_filter = base_params
@@ -810,7 +842,16 @@ async fn handle_bridge_local(
                     .and_then(Value::as_str)
                     .map(|s| s.to_string());
                 // 1) Catch up bulk historical backlog before registering in `subs`.
-                replay_events_catchup(state, &task_filter, &ev_state, &channel, out_tx).await?;
+                replay_events_catchup(
+                    state,
+                    &task_filter,
+                    &ev_state,
+                    &channel,
+                    out_tx,
+                    include_gates,
+                    include_evidence,
+                )
+                .await?;
                 // 2) Register subscription in buffering mode so the live forwarder captures newly
                 //    broadcast events without advancing `last_seq` past un-replayed DB rows.
                 subs.lock().insert(
@@ -821,11 +862,22 @@ async fn handle_bridge_local(
                         topic: "events".into(),
                         task_id: task_filter.clone(),
                         ev_state: ev_state.clone(),
+                        include_gates,
+                        include_evidence,
                     },
                 );
                 // 3) Replay any events committed between steps 1 and 2, then drain buffered live events and switch to live mode.
                 let handoff_res = async {
-                    replay_events_catchup(state, &task_filter, &ev_state, &channel, out_tx).await?;
+                    replay_events_catchup(
+                        state,
+                        &task_filter,
+                        &ev_state,
+                        &channel,
+                        out_tx,
+                        include_gates,
+                        include_evidence,
+                    )
+                    .await?;
                     drain_pending_and_activate_live(&ev_state, &channel, out_tx).await
                 }
                 .await;
@@ -844,6 +896,8 @@ async fn handle_bridge_local(
                         topic: topic_f,
                         task_id: None,
                         ev_state: EventSubState::new_inactive(),
+                        include_gates,
+                        include_evidence,
                     },
                 );
                 return Ok(
@@ -894,6 +948,7 @@ async fn handle_generic_subscribe(
     auth: &ConnAuth,
 ) -> RpcResult<Value> {
     need_scope(auth, "task:read")?;
+    let (include_gates, include_evidence) = event_visibility_flags(auth);
     if method == "live.subscribe" || method == "overview.subscribe" {
         let channel = params
             .get("channel")
@@ -918,11 +973,12 @@ async fn handle_generic_subscribe(
                 topic: topic.clone(),
                 task_id: None,
                 ev_state: EventSubState::new_inactive(),
+                include_gates,
+                include_evidence,
             },
         );
         // Immediate initial snapshot push
         if topic == "overview" {
-            let include_gates = has_scope(&auth.scopes, auth.full, "gate:read");
             let snap = read_model::build_overview(state, 100, include_gates).await;
             let _ = out_tx
                 .send(crate::ndjson::notification(&channel, snap))
@@ -951,7 +1007,16 @@ async fn handle_generic_subscribe(
         .map(|s| s.to_string());
     let after = params.get("afterSeq").and_then(Value::as_i64).unwrap_or(0);
     let ev_state = EventSubState::new_buffering(after);
-    replay_events_catchup(state, &task_id, &ev_state, &channel, out_tx).await?;
+    replay_events_catchup(
+        state,
+        &task_id,
+        &ev_state,
+        &channel,
+        out_tx,
+        include_gates,
+        include_evidence,
+    )
+    .await?;
     subs.lock().insert(
         sub_id.clone(),
         SubSpec {
@@ -960,10 +1025,21 @@ async fn handle_generic_subscribe(
             topic: "events".into(),
             task_id: task_id.clone(),
             ev_state: ev_state.clone(),
+            include_gates,
+            include_evidence,
         },
     );
     let handoff_res = async {
-        replay_events_catchup(state, &task_id, &ev_state, &channel, out_tx).await?;
+        replay_events_catchup(
+            state,
+            &task_id,
+            &ev_state,
+            &channel,
+            out_tx,
+            include_gates,
+            include_evidence,
+        )
+        .await?;
         drain_pending_and_activate_live(&ev_state, &channel, out_tx).await
     }
     .await;

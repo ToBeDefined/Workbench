@@ -1,7 +1,9 @@
 use super::ConnAuth;
 use super::need_scope;
 use super::registry::{RpcCapabilityModule, RpcContext, RpcFuture};
-use super::security::reject_remote_driver_overrides;
+use super::security::{
+    event_visibility_flags, event_visible_to_auth, reject_remote_driver_overrides,
+};
 use crate::AppState;
 use crate::hub::has_scope;
 use crate::read_model;
@@ -249,7 +251,7 @@ impl RpcCapabilityModule for TaskCapability {
 
                 "context.events" | "events.history" => {
                     need_scope(auth, "task:read")?;
-                    handle_events_history(state, &params).await
+                    handle_events_history(state, auth, &params).await
                 }
 
                 "thread.switchDriver" => {
@@ -404,7 +406,11 @@ async fn handle_gate_resolve(
     )
 }
 
-async fn handle_events_history(state: &Arc<AppState>, params: &Value) -> RpcResult<Value> {
+async fn handle_events_history(
+    state: &Arc<AppState>,
+    auth: &ConnAuth,
+    params: &Value,
+) -> RpcResult<Value> {
     let mut tid = params
         .get("taskId")
         .and_then(Value::as_str)
@@ -430,10 +436,25 @@ async fn handle_events_history(state: &Arc<AppState>, params: &Value) -> RpcResu
         .filter(|&s| s > 0);
     let tail = params.get("tail").and_then(Value::as_bool).unwrap_or(false);
     let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(200);
-    let (evs, has_more) = if before.is_some() || (tail && tid.is_some()) {
-        state.store.recent_events_page(tid, before, limit).await
+    let (include_gates, include_evidence) = event_visibility_flags(auth);
+    let is_backward = before.is_some() || (tail && tid.is_some());
+    let (evs, has_more) = if include_gates && include_evidence {
+        if is_backward {
+            state.store.recent_events_page(tid, before, limit).await
+        } else {
+            state.store.events_after_page(tid, after, limit).await?
+        }
     } else {
-        state.store.events_after_page(tid, after, limit).await?
+        fetch_filtered_events_page(
+            state,
+            tid,
+            after,
+            before,
+            is_backward,
+            limit,
+            (include_gates, include_evidence),
+        )
+        .await?
     };
     let arr: Vec<Value> = evs
         .into_iter()
@@ -446,6 +467,78 @@ async fn handle_events_history(state: &Arc<AppState>, params: &Value) -> RpcResu
         })
         .collect();
     Ok(json!({ "events": arr, "hasMore": has_more }))
+}
+
+async fn fetch_filtered_events_page(
+    state: &Arc<AppState>,
+    tid: Option<String>,
+    after: i64,
+    before: Option<i64>,
+    is_backward: bool,
+    limit: i64,
+    visibility: (bool, bool),
+) -> RpcResult<(Vec<EventEnvelope>, bool)> {
+    let (include_gates, include_evidence) = visibility;
+    let lim = limit.clamp(1, 500) as usize;
+    let batch_limit = (lim as i64).clamp(64, 500);
+    if is_backward {
+        let mut cursor = before;
+        let mut collected_rev = Vec::with_capacity(lim);
+        let mut has_more = false;
+        'backward: loop {
+            let (batch, raw_has_more) = state
+                .store
+                .recent_events_page(tid.clone(), cursor, batch_limit)
+                .await;
+            let Some(oldest_seq) = batch.first().map(|e| e.seq) else {
+                break;
+            };
+            for ev in batch.into_iter().rev() {
+                if event_visible_to_auth(&ev.kind, include_gates, include_evidence) {
+                    if collected_rev.len() < lim {
+                        collected_rev.push(ev);
+                    } else {
+                        has_more = true;
+                        break 'backward;
+                    }
+                }
+            }
+            if !raw_has_more || oldest_seq <= 1 || cursor == Some(oldest_seq) {
+                break;
+            }
+            cursor = Some(oldest_seq);
+        }
+        collected_rev.reverse();
+        Ok((collected_rev, has_more))
+    } else {
+        let mut cursor = after;
+        let mut collected = Vec::with_capacity(lim);
+        let mut has_more = false;
+        'forward: loop {
+            let (batch, raw_has_more) = state
+                .store
+                .events_after_page(tid.clone(), cursor, batch_limit)
+                .await?;
+            if batch.is_empty() {
+                break;
+            }
+            for ev in batch {
+                cursor = ev.seq;
+                if event_visible_to_auth(&ev.kind, include_gates, include_evidence) {
+                    if collected.len() < lim {
+                        collected.push(ev);
+                    } else {
+                        has_more = true;
+                        break 'forward;
+                    }
+                }
+            }
+            if !raw_has_more {
+                break;
+            }
+        }
+        Ok((collected, has_more))
+    }
 }
 
 async fn resolve_task_for_context(state: &Arc<AppState>, params: &Value) -> RpcResult<TaskRecord> {
