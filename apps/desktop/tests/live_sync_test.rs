@@ -112,12 +112,8 @@ fn start_server(tag: &str) -> (SrvGuard, String, String) {
         sock_dir,
     };
     let sock_s = sock.to_string_lossy().to_string();
-    let probe = UdsClient::new(
-        sock_s.clone(),
-        Arc::new(|_| {}),
-        Arc::new(|_, _| {}),
-        Arc::new(|| {}),
-    );
+    let probe =
+        UdsClient::new_with_lifecycle(sock_s.clone(), Arc::new(|_| {}), Arc::new(|_, _| {}));
     let deadline = Instant::now() + Duration::from_secs(10);
     while !probe.is_connected() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(40));
@@ -150,12 +146,7 @@ fn pump_until(app: &mut Headless, budget: Duration, cond: impl Fn(&Headless) -> 
 }
 
 fn launch_external(sock: &str, params: Value) -> Value {
-    let c = UdsClient::new(
-        sock.to_string(),
-        Arc::new(|_| {}),
-        Arc::new(|_, _| {}),
-        Arc::new(|| {}),
-    );
+    let c = UdsClient::new_with_lifecycle(sock.to_string(), Arc::new(|_| {}), Arc::new(|_, _| {}));
     let deadline = Instant::now() + Duration::from_secs(5);
     while !c.is_connected() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(30));
@@ -262,12 +253,7 @@ fn live_text_delta_stream_reaches_bubble_then_clears_on_persisted_message() {
     );
 
     // Trigger prompt on selected task externally -> fake-omp streams 16 text_deltas over ~1s.
-    let c = UdsClient::new(
-        sock.clone(),
-        Arc::new(|_| {}),
-        Arc::new(|_, _| {}),
-        Arc::new(|| {}),
-    );
+    let c = UdsClient::new_with_lifecycle(sock.clone(), Arc::new(|_| {}), Arc::new(|_, _| {}));
     std::thread::sleep(Duration::from_millis(100));
     let _: Value = c
         .call(

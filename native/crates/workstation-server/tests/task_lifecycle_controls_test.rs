@@ -1,4 +1,6 @@
-use ed25519_dalek::{Signer, SigningKey};
+mod common;
+
+use ed25519_dalek::SigningKey;
 use futures::SinkExt;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -261,45 +263,6 @@ fn write_verify_sh(dir: &Path) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-}
-
-fn b64url(b: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
-}
-
-fn make_dpop_jwt(sk: &SigningKey, jwk: &Value, htm: &str, htu: &str, jti: &str) -> String {
-    let hdr = json!({ "typ": "dpop+jwt", "alg": "EdDSA", "jwk": jwk });
-    let iat = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    let body = json!({ "htm": htm, "htu": htu, "iat": iat, "jti": jti });
-    let input = format!(
-        "{}.{}",
-        b64url(serde_json::to_string(&hdr).unwrap().as_bytes()),
-        b64url(serde_json::to_string(&body).unwrap().as_bytes())
-    );
-    let sig = sk.sign(input.as_bytes());
-    format!("{}.{}", input, b64url(&sig.to_bytes()))
-}
-
-async fn recv_text<S>(ws: &mut S) -> String
-where
-    S: futures::Stream<
-            Item = Result<
-                tokio_tungstenite::tungstenite::Message,
-                tokio_tungstenite::tungstenite::Error,
-            >,
-        > + Unpin,
-{
-    use futures::StreamExt;
-    while let Some(Ok(m)) = ws.next().await {
-        if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
-            return t.to_string();
-        }
-    }
-    panic!("websocket closed before text response");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -710,7 +673,7 @@ async fn lifecycle_rpcs_require_task_submit_scope() {
     let jwk = json!({
         "kty": "OKP",
         "crv": "Ed25519",
-        "x": b64url(vk.as_bytes()),
+        "x": common::b64url(vk.as_bytes()),
     });
 
     let token = env
@@ -728,7 +691,7 @@ async fn lifecycle_rpcs_require_task_submit_scope() {
 
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
     let expected_htu = format!("http://{}/", addr);
-    let proof = make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_lc_1");
+    let proof = common::make_dpop_jwt(&sk, &jwk, "WS", &expected_htu, "jti_lc_1");
     ws.send(WsMsg::Text(
         json!({ "id": "l1", "method": "auth.login", "params": { "token": token, "dpop": proof, "htu": expected_htu } })
             .to_string()
@@ -736,7 +699,7 @@ async fn lifecycle_rpcs_require_task_submit_scope() {
     ))
     .await
     .unwrap();
-    let _ = recv_text(&mut ws).await;
+    let _ = common::recv_text_untimed(&mut ws).await;
 
     for (req_id, method, params) in [
         ("r_resume", "task.resume", json!({ "taskId": tid })),
@@ -754,7 +717,7 @@ async fn lifecycle_rpcs_require_task_submit_scope() {
         ))
         .await
         .unwrap();
-        let resp = recv_text(&mut ws).await;
+        let resp = common::recv_text_untimed(&mut ws).await;
         assert!(
             resp.contains("POLICY_DENIED"),
             "{} must require task:submit scope, got: {}",

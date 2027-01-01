@@ -125,6 +125,8 @@ pub struct WorkflowStudioState {
 
     pub sel_id_draft: Signal<String>,
     pub sel_title: Signal<String>,
+    pub sel_pos_x: Signal<String>,
+    pub sel_pos_y: Signal<String>,
     pub sel_kind: Signal<String>,
     pub sel_goal: Signal<String>,
     pub sel_notes: Signal<String>,
@@ -266,6 +268,8 @@ impl WorkflowStudioState {
 
             sel_id_draft: signal(String::new()),
             sel_title: signal(String::new()),
+            sel_pos_x: signal(String::new()),
+            sel_pos_y: signal(String::new()),
             sel_kind: signal("command".into()),
             sel_goal: signal(String::new()),
             sel_notes: signal(String::new()),

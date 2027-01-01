@@ -269,11 +269,10 @@ fn spawn_wss_server(tag: &str) -> (ServerGuard, PathBuf, u16, PathBuf) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let probe = UdsClient::new(
+    let probe = UdsClient::new_with_lifecycle(
         sock.to_string_lossy().to_string(),
         Arc::new(|_| {}),
         Arc::new(|_, _| {}),
-        Arc::new(|| {}),
     );
     while !probe.is_connected() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
