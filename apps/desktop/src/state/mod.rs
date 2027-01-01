@@ -236,6 +236,7 @@ pub struct Store {
     pub diff_review_input: Signal<String>,
     pub diff_review_queue: Signal<Vec<DiffReviewComment>>,
     pub diff_review_sending: Signal<bool>,
+    pub diff_review_confirm_clear: Signal<bool>,
 
     pub resources: Signal<Resources>,
     pub resources_state: Signal<LoadState<()>>,
