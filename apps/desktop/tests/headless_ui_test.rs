@@ -356,7 +356,9 @@ where
 }
 
 fn has_focus_ring_color(border_colors: &[u32; 4]) -> bool {
-    border_colors.iter().any(|&c| (c >> 8) == theme::FOCUS_RING)
+    border_colors
+        .iter()
+        .any(|&c| (c >> 8) == theme::current().focus_ring)
 }
 
 fn tab_until_focused_has_ring(app: &mut Headless, selector: &str, max_tabs: usize) -> bool {
@@ -466,6 +468,39 @@ fn headless_keyboard_navigation_roles_focus_rings_and_activation() {
     assert!(
         app.shows("任务看板 · 全局态势与门禁审批"),
         "board view rendered via keyboard navigation"
+    );
+}
+
+#[test]
+fn headless_light_palette_focus_ring_uses_porcelain_token() {
+    struct PaletteRestore(&'static str);
+    impl Drop for PaletteRestore {
+        fn drop(&mut self) {
+            theme::select_by_id(self.0);
+        }
+    }
+
+    let _serial = mock_root_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = PaletteRestore(theme::active_id());
+    assert!(
+        theme::select_by_id("porcelain"),
+        "porcelain light palette should be selectable"
+    );
+    assert_eq!(
+        theme::current().focus_ring,
+        theme::PALETTE_PORCELAIN.focus_ring
+    );
+
+    let mut app = Headless::start(desktop_config::<MockRoot>()).expect("start MockRoot Headless");
+    app.first_render().expect("first render");
+    assert!(
+        pump_until_banner(&mut app, "无头驱动任务：支付幂等重构"),
+        "mock task rendered under porcelain; texts: {:?}",
+        app.screen().texts()
+    );
+    assert!(
+        tab_until_focused_has_ring(&mut app, "id:btn-toggle-sidebar", 5),
+        "btn-toggle-sidebar should display porcelain focus ring (#4338CA) on light theme"
     );
 }
 

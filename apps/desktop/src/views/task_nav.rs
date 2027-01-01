@@ -360,7 +360,7 @@ fn utility_section(st: Store) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(k::svg_icon(&k::icon_paths("window", "#8C8579"), 12.0))
+                .child(k::themed_svg_icon("window", 12.0))
                 .child(k::text_label("独立窗口", 10.5, t::text_muted())),
         )
         .child(
@@ -416,7 +416,6 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> nsh_base::Bu
     let id_bg = id.to_string();
     let id_tx = id.to_string();
     let id_sel = id.to_string();
-    let icon_svg = k::icon_paths(icon_name, "#B3A48C");
     let label_s = label.to_string();
     k::interactive_row(&format!("nav-util-{}", id), move || {
         st_press.set_tab(&id_press)
@@ -438,7 +437,7 @@ fn button_row(st: Store, id: &str, icon_name: &str, label: &str) -> nsh_base::Bu
     .hover(|s| s.bg(t::hover_tint(0.04)))
     .transition_colors()
     .duration(150.0)
-    .child(k::svg_icon(&icon_svg, 15.0).w(px(16.0)))
+    .child(k::themed_svg_icon(icon_name, 15.0).w(px(16.0)))
     .child(
         text(label_s)
             .text_size(px(12.2))
