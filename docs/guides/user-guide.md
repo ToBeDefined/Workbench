@@ -63,23 +63,54 @@ bash scripts/run-demo.sh --stop
 
 ## 命令行操作（`workstation` CLI）
 
-编译后 CLI 位于 `native/target/debug/workstation`（`make install-local` 后安装于 `~/.workstation/bin/workstation`）。以下示例使用 `cargo run` 调用：
+编译后 CLI 位于 `native/target/debug/workstation`（`make install-local` 后安装于 `~/.workstation/bin/workstation`）。默认输出面向人工阅读的简洁英文摘要；传入全局 `--json` 选项可在 stdout 输出结构化 JSON，所有错误统一以英文（含恢复建议）输出到 stderr。
+
+退出码约定：`0` 成功、`2` 参数或门禁校验错误、`3` RPC 业务错误、`4` 无法连接 `workstation-server` socket。
+
+以下示例使用已安装的 `workstation`（未安装时可用 `cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation --` 替代）：
 
 ```bash
-# 健康检查与发起任务
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock doctor
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock launch --goal "修复 result 使其等于 42 并通过验收" --cwd /path/to/repo --isolation worktree --autonomy A3
+# 健康检查、概览与发起任务（加 --json 输出机器可读 JSON）
+workstation doctor
+workstation --json list --status running
+workstation launch --goal "修复 result 使其等于 42 并通过验收" --cwd /path/to/repo --isolation worktree --autonomy A3
+
+# 任务生命周期控制与独立验收
+workstation pause <taskId>
+workstation resume <taskId>
+workstation retry <taskId>
+workstation interrupt <taskId>
+workstation verify <taskId>
+workstation archive <taskId>            # 恢复归档可加 --unarchive
+workstation delete <taskId>
+workstation cancel <taskId>
+
+# 审批门禁查看与裁决
+workstation gate
+workstation gate resolve <gateId> --choice <choiceId>
+
+# 仓库与 GitOps 写操作（顶层 `workstation diff` 仍作为 `repo diff` 兼容别名）
+workstation repo diff --task <taskId>
+workstation repo stage --task <taskId> <path>
+workstation repo unstage --task <taskId> <path>
+workstation repo discard --task <taskId> <path>
+workstation repo commit --task <taskId> --message "feat: implement change"
+workstation repo push --task <taskId> --remote origin --branch <branch>
+workstation repo draft-pr --task <taskId> --source-branch <branch> --target-branch main --title "Draft: ..."
 
 # 动态工作流 DAG 在线编辑（先查看图版本与节点，再增/删/重跑）
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock workflow show --task <taskId>
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock workflow add --task <taskId> --node sec_scan --kind command --command "./scripts/sec-scan.sh" --after impl
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock workflow retry --task <taskId> --node verify --downstream
+workstation workflow show --task <taskId>
+workstation workflow add --task <taskId> --node sec_scan --kind command --command "./scripts/sec-scan.sh" --after impl
+workstation workflow retry --task <taskId> --node verify --downstream
 
 # 模板库与整图原子应用（Workflow Studio 对应能力）
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock workflow templates
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock launch --goal "实现导出功能" --mode workflow --tpl wft-builtin-delivery
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock workflow apply --task <taskId> --file graph.json
-cargo run --manifest-path native/Cargo.toml -p workstation-server --bin workstation -- --socket ~/.workstation/workstation.sock workflow validate --file graph.json --cwd /path/to/repo
+workstation workflow templates
+workstation launch --goal "实现导出功能" --mode workflow --tpl wft-builtin-delivery
+workstation workflow apply --task <taskId> --file graph.json
+workstation workflow validate --file graph.json --cwd /path/to/repo
+
+# 离线导出 RPC JSON Schema（无需启动服务端）
+workstation schemas
 ```
 
 ## 动态工作流 DAG（在线增删改、重跑与子门禁裁决）
