@@ -1,6 +1,8 @@
+mod common;
+
 use base64::Engine;
-use ed25519_dalek::{Signer, SigningKey};
-use futures::{SinkExt, StreamExt};
+use ed25519_dalek::SigningKey;
+use futures::SinkExt;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::sync::{
@@ -9,64 +11,9 @@ use std::sync::{
 };
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
+use workstation_server::ServerConfig;
 use workstation_server::rpc_pipe::RpcPipe;
 use workstation_server::server::start_server;
-use workstation_server::{ServerConfig, types::now_ms};
-
-async fn recv_ws_rpc(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> Value {
-    for _ in 0..50 {
-        let res = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
-        if let Ok(Some(Ok(WsMsg::Text(t)))) = res {
-            if let Ok(v) = serde_json::from_str::<Value>(&t)
-                && v.get("id").is_some()
-            {
-                return v;
-            }
-        } else {
-            break;
-        }
-    }
-    Value::Null
-}
-
-async fn drain_ws_messages(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> Vec<Value> {
-    let mut out = Vec::new();
-    loop {
-        let res = tokio::time::timeout(Duration::from_millis(120), ws.next()).await;
-        match res {
-            Ok(Some(Ok(WsMsg::Text(t)))) => {
-                if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                    out.push(v);
-                }
-            }
-            _ => break,
-        }
-    }
-    out
-}
-
-fn make_dpop(sk: &SigningKey, method: &str, htu: &str, jti: &str) -> String {
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let vk = sk.verifying_key();
-    let jwk = json!({ "kty": "OKP", "crv": "Ed25519", "x": b64.encode(vk.to_bytes()) });
-    let hdr =
-        serde_json::to_vec(&json!({ "alg": "EdDSA", "typ": "dpop+jwt", "jwk": jwk })).unwrap();
-    let pay = serde_json::to_vec(&json!({
-        "jti": jti, "htm": method, "htu": htu, "iat": now_ms() / 1000
-    }))
-    .unwrap();
-    let signing = format!("{}.{}", b64.encode(hdr), b64.encode(pay));
-    let sig = sk.sign(signing.as_bytes());
-    format!("{}.{}", signing, b64.encode(sig.to_bytes()))
-}
 
 async fn connect_and_login_ws(
     ws_url: &str,
@@ -92,7 +39,7 @@ async fn connect_and_login_ws(
             "method": "auth.login",
             "params": {
                 "token": token,
-                "dpop": make_dpop(sk, "WS", &expected_htu, jti),
+                "dpop": common::make_dpop(sk, "WS", &expected_htu, jti),
                 "htu": expected_htu,
             }
         })
@@ -101,7 +48,7 @@ async fn connect_and_login_ws(
     ))
     .await
     .unwrap();
-    let lr = recv_ws_rpc(&mut ws).await;
+    let lr = common::recv_ws_rpc(&mut ws).await;
     assert_eq!(lr["result"]["ok"], true, "WS login must succeed: {}", lr);
     ws
 }
@@ -121,7 +68,7 @@ async fn ws_call(
     ))
     .await
     .unwrap();
-    recv_ws_rpc(ws).await
+    common::recv_ws_rpc(ws).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -392,13 +339,13 @@ async fn remote_bridge_subscribe_rejects_wildcard_and_zero_scope_system_schemas_
         json!({ "kind": "text_delta", "text": "private output" }),
     );
 
-    let pushes_zero = drain_ws_messages(&mut ws_zero).await;
+    let pushes_zero = common::drain_ws(&mut ws_zero, Duration::from_millis(120)).await;
     assert!(
         pushes_zero.is_empty(),
         "rejected zero-scope client must receive zero pushes/snapshots, got: {:?}",
         pushes_zero
     );
-    let pushes_lr = drain_ws_messages(&mut ws_lr).await;
+    let pushes_lr = common::drain_ws(&mut ws_lr, Duration::from_millis(120)).await;
     assert!(
         pushes_lr.is_empty(),
         "rejected remote client must receive zero pushes, got: {:?}",
@@ -904,7 +851,7 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
         ))
         .await
         .unwrap();
-    let sub_frames = drain_ws_messages(&mut ws_task_only).await;
+    let sub_frames = common::drain_ws(&mut ws_task_only, Duration::from_millis(120)).await;
     let ov_push = sub_frames
         .iter()
         .find(|v| v.get("channel").and_then(Value::as_str) == Some("ov_ch"))
@@ -932,7 +879,7 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
         ))
         .await
         .unwrap();
-    let live_frames = drain_ws_messages(&mut ws_task_only).await;
+    let live_frames = common::drain_ws(&mut ws_task_only, Duration::from_millis(120)).await;
     let live_push = live_frames
         .iter()
         .find(|v| v.get("channel").and_then(Value::as_str) == Some("live_ov_ch"))
@@ -996,7 +943,7 @@ async fn task_read_models_require_gate_read_for_open_gate_metadata() {
         ))
         .await
         .unwrap();
-    let sub_ok_frames = drain_ws_messages(&mut ws_with_gate).await;
+    let sub_ok_frames = common::drain_ws(&mut ws_with_gate, Duration::from_millis(120)).await;
     let ov_ok_push = sub_ok_frames
         .iter()
         .find(|v| v.get("channel").and_then(Value::as_str) == Some("ov_ch_ok"))
@@ -1335,7 +1282,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
         ))
         .await
         .unwrap();
-    let bridge_catchup = drain_ws_messages(&mut ws_task_only).await;
+    let bridge_catchup = common::drain_ws(&mut ws_task_only, Duration::from_millis(120)).await;
     let bridge_ev_frames: Vec<&Value> = bridge_catchup
         .iter()
         .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_restricted"))
@@ -1365,7 +1312,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
         ))
         .await
         .unwrap();
-    let task_sub_catchup = drain_ws_messages(&mut ws_task_only).await;
+    let task_sub_catchup = common::drain_ws(&mut ws_task_only, Duration::from_millis(120)).await;
     let task_ev_frames: Vec<&Value> = task_sub_catchup
         .iter()
         .filter(|v| v.get("channel").and_then(Value::as_str) == Some("task_ev_restricted"))
@@ -1416,7 +1363,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
         ))
         .await
         .unwrap();
-    let gate_catchup: Vec<String> = drain_ws_messages(&mut ws_gate)
+    let gate_catchup: Vec<String> = common::drain_ws(&mut ws_gate, Duration::from_millis(120))
         .await
         .iter()
         .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_gate"))
@@ -1465,12 +1412,13 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
         ))
         .await
         .unwrap();
-    let evidence_catchup: Vec<String> = drain_ws_messages(&mut ws_evidence)
-        .await
-        .iter()
-        .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_evidence"))
-        .map(|v| event_kind(&v["data"]))
-        .collect();
+    let evidence_catchup: Vec<String> =
+        common::drain_ws(&mut ws_evidence, Duration::from_millis(120))
+            .await
+            .iter()
+            .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_evidence"))
+            .map(|v| event_kind(&v["data"]))
+            .collect();
     assert!(evidence_catchup.contains(&"mobile_verify_completed".to_string()));
     for gkind in gate_event_kinds {
         assert!(!evidence_catchup.iter().any(|k| k == gkind));
@@ -1494,7 +1442,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
         ))
         .await
         .unwrap();
-    let full_catchup: Vec<String> = drain_ws_messages(&mut ws_full)
+    let full_catchup: Vec<String> = common::drain_ws(&mut ws_full, Duration::from_millis(120))
         .await
         .iter()
         .filter(|v| v.get("channel").and_then(Value::as_str) == Some("task_ev_full"))
@@ -1553,7 +1501,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
         .unwrap();
 
     // task:read-only gets live agent_message on both channels, zero gate_resolved or mobile_verify_completed
-    let task_only_live = drain_ws_messages(&mut ws_task_only).await;
+    let task_only_live = common::drain_ws(&mut ws_task_only, Duration::from_millis(120)).await;
     for ch in ["bridge_ev_restricted", "task_ev_restricted"] {
         let ch_frames: Vec<&Value> = task_only_live
             .iter()
@@ -1572,7 +1520,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     }
 
     // gate:read gets live gate_resolved + agent_message, zero mobile_verify_completed
-    let gate_live: Vec<String> = drain_ws_messages(&mut ws_gate)
+    let gate_live: Vec<String> = common::drain_ws(&mut ws_gate, Duration::from_millis(120))
         .await
         .iter()
         .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_gate"))
@@ -1583,7 +1531,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     assert!(!gate_live.contains(&"mobile_verify_completed".to_string()));
 
     // evidence:read gets live mobile_verify_completed + agent_message, zero gate_resolved
-    let evidence_live: Vec<String> = drain_ws_messages(&mut ws_evidence)
+    let evidence_live: Vec<String> = common::drain_ws(&mut ws_evidence, Duration::from_millis(120))
         .await
         .iter()
         .filter(|v| v.get("channel").and_then(Value::as_str) == Some("bridge_ev_evidence"))
@@ -1594,7 +1542,7 @@ async fn remote_event_history_and_subscriptions_enforce_gate_and_evidence_scopes
     assert!(!evidence_live.contains(&"gate_resolved".to_string()));
 
     // full remote caller gets all three live events
-    let full_live: Vec<String> = drain_ws_messages(&mut ws_full)
+    let full_live: Vec<String> = common::drain_ws(&mut ws_full, Duration::from_millis(120))
         .await
         .iter()
         .filter(|v| v.get("channel").and_then(Value::as_str) == Some("task_ev_full"))
